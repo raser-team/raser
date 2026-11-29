@@ -3,6 +3,7 @@ core/model's Material, the ones the drift takes."""
 
 from __future__ import annotations
 
+import math
 from types import SimpleNamespace
 
 import devsim
@@ -65,13 +66,14 @@ def _nodes(name):
     [("Si", "Selberherr"), ("Si", "Reggiani"), ("SiC", "Das"), ("Diamond", "Pernegger")],
 )
 @pytest.mark.parametrize("doping", [1e12, 1e17, -1e19])
-@pytest.mark.parametrize("field", [1e3, 1e5])
+@pytest.mark.parametrize("field", [1e3, 1e5, -1e5])
 def test_the_solver_takes_the_mobility_of_the_drift(device, material, mobility_model, doping, field) -> None:
     device(material, repr(doping), field, mobility_model=mobility_model)
     drift = Material(material, mobility_model=mobility_model)
 
     for name, charge in (("Electron", -1), ("Hole", 1)):
-        expected = drift.cal_mobility(300.0, doping, charge, field)
+        # the mobility depends on the magnitude of the field
+        expected = drift.cal_mobility(300.0, doping, charge, abs(field))
         assert _edges(name + "Mobility") == pytest.approx([expected] * 10, rel=1e-9, abs=0)
         low_field = drift.cal_mobility(300.0, doping, charge, 0.0)
         assert _nodes(name + "LowFieldMobility") == pytest.approx([low_field] * 11, rel=1e-9, abs=0)
@@ -85,20 +87,19 @@ def test_the_solver_takes_the_low_field_mobilities_of_undoped_diamond(device) ->
     assert _nodes("HoleLowFieldMobility") == pytest.approx([2064.0] * 11, rel=1e-12, abs=0)
 
 
-@pytest.mark.parametrize(("material", "mobility_model"), [("Si", "Selberherr"), ("SiC", "Das")])
+@pytest.mark.parametrize(("material", "mobility_model"), [("Si", "Selberherr"), ("SiC", "Das"), ("Si", "Reggiani")])
 def test_an_edge_across_a_junction_takes_the_mean_of_the_mobilities_of_its_ends(device, material, mobility_model) -> None:
     # The fifth edge, from x = 4e-5 to 5e-5 cm, has 1e17 cm^-3 donors at one
-    # end and as many acceptors at the other: its net doping averages to 0.
+    # end and 1e15 cm^-3 acceptors at the other: its net doping averages to
+    # about 5e16 cm^-3, which is neither end.
     field = 1e5
-    device(material, "ifelse(x < 4.5e-5, 1e17, -1e17)", field, mobility_model=mobility_model)
+    device(material, "ifelse(x < 4.5e-5, 1e17, -1e15)", field, mobility_model=mobility_model)
     drift = Material(material, mobility_model=mobility_model)
 
     for name, charge in (("Electron", -1), ("Hole", 1)):
-        ends = [drift.cal_mobility(300.0, doping, charge, field) for doping in (1e17, -1e17)]
-        undoped = drift.cal_mobility(300.0, 0.0, charge, field)
+        ends = [drift.cal_mobility(300.0, doping, charge, field) for doping in (1e17, -1e15)]
         edge = _edges(name + "Mobility")[4]
         assert edge == pytest.approx(sum(ends) / 2, rel=1e-9, abs=0)
-        assert abs(edge / undoped - 1) > 0.01
 
 
 @pytest.mark.parametrize(
@@ -109,7 +110,7 @@ def test_an_edge_across_a_junction_takes_the_mean_of_the_mobilities_of_its_ends(
         ("Reggiani", "1e15"),
     ],
 )
-@pytest.mark.parametrize("field", [5e4, 1.3e5])
+@pytest.mark.parametrize("field", [5e4, 1.3e5, -1.3e5])
 def test_the_derivative_of_an_edge_mobility_in_the_potential_is_its_slope_in_the_field(
     device, mobility_model, doping, field
 ) -> None:
@@ -124,16 +125,22 @@ def test_the_derivative_of_an_edge_mobility_in_the_potential_is_its_slope_in_the
             def mobility(e):
                 return sum(drift.cal_mobility(300.0, net[end], charge, e) for end in (k, k + 1)) / 2
 
-            h = 1e-6 * field
-            slope = (mobility(field + h) - mobility(field - h)) / (2 * h)
-            # E = (Potential@n0 - Potential@n1) / STEP
-            assert derivative[k] == pytest.approx(slope / STEP, rel=1e-3, abs=0)
+            magnitude = abs(field)
+            h = 1e-6 * magnitude
+            slope = (mobility(magnitude + h) - mobility(magnitude - h)) / (2 * h)
+            # E = (Potential@n0 - Potential@n1) / STEP, so d|E|/dPotential@n0
+            # is +1/STEP where the field is positive and -1/STEP where it is
+            # negative.
+            assert derivative[k] == pytest.approx(math.copysign(1.0, field) * slope / STEP, rel=1e-3, abs=0)
         assert _edges(name + "Mobility:Potential@n1") == pytest.approx([-d for d in derivative], rel=1e-12, abs=0)
 
 
-@pytest.mark.parametrize(("material", "avalanche_model"), [("Si", "Okuto"), ("Si", "vanOverstraeten"), ("SiC", "Hatakeyama")])
+@pytest.mark.parametrize(
+    ("material", "avalanche_model"),
+    [("Si", "Okuto"), ("Si", "vanOverstraeten"), ("SiC", "Hatakeyama"), ("SiC", "Fine_exponential_models")],
+)
 def test_the_solver_takes_the_impact_ionization_the_device_names(device, material, avalanche_model) -> None:
-    field = 3e5 if material == "Si" else 2e6
+    field = 3e5 if material == "Si" else 2e6 if avalanche_model == "Hatakeyama" else 3e6
     device(material, "1e14", field, impact_model=avalanche_model)
     drift = Material(material, avalanche_model=avalanche_model)
 
