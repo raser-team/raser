@@ -128,6 +128,8 @@ raser analysis examples/HPK-Si-PiN/signal
 
   原因是该作业本应生成下游文件却缺失（例如文件被误删）；补齐缺失文件。
 
+0 事例作业仍是这个点的作业。`points.json` 里一个点的作业都已完成，节点里却找不到任何测这个点的已完成作业时，`collect` 不写这个点的分析节点，抛出 `ValueError: <实验文件夹>: <点名>: its jobs are done, but no finished job in nodes/ measures it`，后面接不计入的作业及其设置；这说明节点与 `points.json` 对不上，例如多位置链的各位置没有拼成一个作业。
+
 多位置实验按位置各算一份统计，写在 `result.json` 的 `positions.<position>` 下，每份的键与单位置时相同；各位置共用作业的 `deposit.h5`，`truth` 与 `deposited_energy` 都取自它，所以各位置的 `deposited_energy` 相同。位置 `<position>` 的统计读该作业的 `reconstruction.<position>.h5` 与 `current.<position>.h5`，事例表写成 `points/<点名>/analysis/events.<position>.h5`，单点图写在 `points/<点名>/analysis/plots/<position>/` 下；跨点结果也按位置分开，写在 `<实验文件夹>/analysis/<position>/` 下。
 
 ### 单点统计与绘图
