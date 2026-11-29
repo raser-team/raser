@@ -90,11 +90,9 @@ def conductive_of_region(device, region):
     def values(name):
         return devsim.get_node_model_values(device=device, region=region, name=name)
 
-    def mobility(name):
-        return float(devsim.get_parameter(device=device, region=region, name=name))
-
     return conductive(
-        values("Electrons"), values("Holes"), values("NetDoping"), mobility("mu_n"), mobility("mu_p")
+        values("Electrons"), values("Holes"), values("NetDoping"),
+        values("ElectronLowFieldMobility"), values("HoleLowFieldMobility"),
     ).astype(float)
 
 
@@ -128,6 +126,8 @@ def milestone_save_1D(device, v, path, is_tcad):
     TrappingRate_n = []
     TrappingRate_p = []
     Conductive = []
+    Mobility_n = []
+    Mobility_p = []
 
     for region in devsim.get_region_list(device=device):
         if ( devsim.get_material(device=device, region=region) == "Aluminum" or devsim.get_material(device=device, region=region) == "air"
@@ -144,15 +144,14 @@ def milestone_save_1D(device, v, path, is_tcad):
         TrappingRate_p.extend(devsim.get_node_model_values(device=device, region=region, name=trap_p))
         if not is_tcad:
             Conductive.extend(conductive_of_region(device, region))
-            mu_n, mu_p, permittivity = (
-                float(devsim.get_parameter(device=device, region=region, name=name))
-                for name in ("mu_n", "mu_p", "Permittivity")
-            )
+            Mobility_n.extend(devsim.get_node_model_values(device=device, region=region, name="ElectronLowFieldMobility"))
+            Mobility_p.extend(devsim.get_node_model_values(device=device, region=region, name="HoleLowFieldMobility"))
+            permittivity = float(devsim.get_parameter(device=device, region=region, name="Permittivity"))
 
     if not is_tcad:
         # The undepleted bulk at this bias, per area: its resistance and its
         # capacitance, which a run takes with the area factor of the device.
-        width, resistance = undepleted_bulk(x, Electrons, Holes, NetDoping, mu_n, mu_p)
+        width, resistance = undepleted_bulk(x, Electrons, Holes, NetDoping, Mobility_n, Mobility_p)
         layer = {
             "voltage_V": float(v),
             "undepleted_width_um": width * 1e4,
@@ -316,6 +315,8 @@ def milestone_save_2D(device, v, path, is_tcad, is_flip=False, axes=None):
     TrappingRate_n = []
     TrappingRate_p = []
     Conductive = []
+    Mobility_n = []
+    Mobility_p = []
     volumes = []
 
     for region in devsim.get_region_list(device=device):
@@ -336,10 +337,9 @@ def milestone_save_2D(device, v, path, is_tcad, is_flip=False, axes=None):
         if not is_tcad:
             Conductive.extend(conductive_of_region(device, region))
             volumes.extend(devsim.get_node_model_values(device=device, region=region, name="NodeVolume"))
-            mu_n, mu_p, permittivity = (
-                float(devsim.get_parameter(device=device, region=region, name=name))
-                for name in ("mu_n", "mu_p", "Permittivity")
-            )
+            Mobility_n.extend(devsim.get_node_model_values(device=device, region=region, name="ElectronLowFieldMobility"))
+            Mobility_p.extend(devsim.get_node_model_values(device=device, region=region, name="HoleLowFieldMobility"))
+            permittivity = float(devsim.get_parameter(device=device, region=region, name="Permittivity"))
 
     if not is_tcad and axes is not None and "z" in axes:
         # The undepleted bulk at this bias, per area: its mean width over the
@@ -350,7 +350,7 @@ def milestone_save_2D(device, v, path, is_tcad, is_flip=False, axes=None):
         for axis in axes:
             if axis != "z":
                 span *= float(np.max(coordinates[axis]) - np.min(coordinates[axis]))
-        width, resistance = undepleted_layer_of_mesh(volumes, span, Electrons, Holes, NetDoping, mu_n, mu_p)
+        width, resistance = undepleted_layer_of_mesh(volumes, span, Electrons, Holes, NetDoping, Mobility_n, Mobility_p)
         layer = {
             "voltage_V": float(v),
             "undepleted_width_um": width * 1e4,
@@ -500,10 +500,12 @@ def milestone_save_3D(device, v, path, is_tcad, is_flip=False, axes=None):
     Potential = []          
     NetDoping = []          
     Electrons = []
-    Holes = []              
-    TrappingRate_n = []     
-    TrappingRate_p = []    
+    Holes = []
+    TrappingRate_n = []
+    TrappingRate_p = []
     Conductive = []
+    Mobility_n = []
+    Mobility_p = []
     volumes = []
 
     
@@ -526,10 +528,9 @@ def milestone_save_3D(device, v, path, is_tcad, is_flip=False, axes=None):
         if not is_tcad:
             Conductive.extend(conductive_of_region(device, region))
             volumes.extend(devsim.get_node_model_values(device=device, region=region, name="NodeVolume"))
-            mu_n, mu_p, permittivity = (
-                float(devsim.get_parameter(device=device, region=region, name=name))
-                for name in ("mu_n", "mu_p", "Permittivity")
-            )
+            Mobility_n.extend(devsim.get_node_model_values(device=device, region=region, name="ElectronLowFieldMobility"))
+            Mobility_p.extend(devsim.get_node_model_values(device=device, region=region, name="HoleLowFieldMobility"))
+            permittivity = float(devsim.get_parameter(device=device, region=region, name="Permittivity"))
 
   
     if not is_tcad and axes is not None and "z" in axes:
@@ -541,7 +542,7 @@ def milestone_save_3D(device, v, path, is_tcad, is_flip=False, axes=None):
         for axis in axes:
             if axis != "z":
                 span *= float(np.max(coordinates[axis]) - np.min(coordinates[axis]))
-        width, resistance = undepleted_layer_of_mesh(volumes, span, Electrons, Holes, NetDoping, mu_n, mu_p)
+        width, resistance = undepleted_layer_of_mesh(volumes, span, Electrons, Holes, NetDoping, Mobility_n, Mobility_p)
         layer = {
             "voltage_V": float(v),
             "undepleted_width_um": width * 1e4,

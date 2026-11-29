@@ -37,7 +37,7 @@ def _solver_coefficients(field: float, temperature: float) -> tuple[float, float
         "abs": abs, "exp": math.exp, "log": math.log, "pow": math.pow, "tanh": math.tanh,
         "ifelse": lambda condition, if_true, if_false: if_true if condition else if_false,
     }
-    electron, hole = physics_avalanche.CreateImpactModel_Hatakeyama("d", "r")
+    electron, hole = physics_avalanche.ImpactCoefficients(Material("SiC").impact_ionization)
     return (
         eval(electron, {"__builtins__": {}}, names),
         eval(hole, {"__builtins__": {}}, names),

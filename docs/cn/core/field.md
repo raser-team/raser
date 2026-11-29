@@ -44,7 +44,7 @@ $$U_{\text{SRH}} = \frac{np - n_i^2}{\tau_p\,(n + n_1) + \tau_n\,(p + p_1)}, \qq
 
 其中 $n_i$ 为本征载流子浓度（$\text{cm}^{-3}$，由 [model.md](model.md) 的 `BAND_STRUCTURE` 在温度 $T$ 下给出），$\tau_n$、$\tau_p$ 为寿命（$\text{s}$）。
 
-代码对应关系：`physics_drift_diffusion.CreateSiliconDriftDiffusion` 依次建立 `CreatePE`（式 1）、`CreateBernoulli` 与 `CreateElectronCurrent`/`CreateHoleCurrent`（式 4、5）、`CreateSRH`（式 3、6）、`CreateECE`/`CreateHCE`（式 2）。`create_parameter.create_parameter` 按 DEVSIM 区域材料 `Silicon`、`SiliconCarbide`、`Diamond`、`gas` 写入常数。迁移率模型按名字注册，器件文件按名字选用，每种材料有缺省选用的模型（见 [model.md](model.md)）；DEVSIM 求解中各材料现在缺省选用的是与场强、掺杂无关的常数迁移率，取区域参数 `mu_n`、`mu_p`（Si `1450`/`500`，SiC `1100`/`114`，Diamond `1714`/`2064`，单位 $\text{cm}^2/(\text{V}\cdot\text{s})$）。寿命取 `SRH_LIFETIME`（Si `7e-3`/`7e-3` s，SiC `2.5e-6`/`0.5e-6` s，Diamond `5.6e-7`/`2.4e-7` s）；SiC 的电子寿命取自 [20]，空穴寿命 `0.5e-6` s 由组里的时间分辨光致发光测量确认 [21]。
+代码对应关系：`physics_drift_diffusion.CreateSiliconDriftDiffusion` 依次建立 `CreatePE`（式 1）、`CreateBernoulli` 与 `CreateElectronCurrent`/`CreateHoleCurrent`（式 4、5）、`CreateSRH`（式 3、6）、`CreateECE`/`CreateHCE`（式 2）。`create_parameter.create_parameter` 按 DEVSIM 区域材料 `Silicon`、`SiliconCarbide`、`Diamond`、`gas` 写入常数。式 (4) 的迁移率与 [current.md](current.md) 的漂移是同一个式子：器件 `Material` 的 `mobility`（模型由器件文件的可选键 `mobility_model` 选，不写时取材料缺省模型，见 [model.md](model.md)）。`physics_drift_diffusion.CreateMobility` 把它写成边模型 `ElectronMobility`、`HoleMobility`，$T$ 取区域参数 `T`，$E$ 取 `abs(ElectricField)`，边上的值是两端节点按各自净掺杂 `NetDoping@n0`、`NetDoping@n1` 求得的迁移率的平均（先求迁移率再平均，不先平均掺杂，pn 结两端异号的掺杂不会相消）；同一式子取 $N$ = `NetDoping`、$E = 0$ 写成节点模型 `ElectronLowFieldMobility`、`HoleLowFieldMobility`，供式 (19) 与未耗尽体区电阻使用。边模型对电势的导数按链式法则取 $\partial\mu/\partial E \cdot \partial|E|/\partial\psi$，其中 $\partial\mu/\partial E$ 用前向差分 $[\mu(E+h)-\mu(E)]/h$，$h = 10^{-5}|E| + 0.01\ \text{V/cm}$；它只进 Newton 的雅可比，不改变解。寿命取 `SRH_LIFETIME`（Si `7e-3`/`7e-3` s，SiC `2.5e-6`/`0.5e-6` s，Diamond `5.6e-7`/`2.4e-7` s）；SiC 的电子寿命取自 [20]，空穴寿命 `0.5e-6` s 由组里的时间分辨光致发光测量确认 [21]。
 
 所有电极按欧姆接触处理（各调用处 `set_contact_type` 均为 `None`）：电极节点上 $n = n_0$、$p = n_i^2/n_0$（$N_{\text{net}} > 0$）或 $p = p_0$、$n = n_i^2/p_0$（$N_{\text{net}} \le 0$），电势 $\psi = V_{\text{bias}} + V_T \ln(n_0/n_i)$ 或 $\psi = V_{\text{bias}} - V_T \ln(p_0/n_i)$，其中 $n_0 = 10^{-10} + \tfrac12\bigl|N_{\text{net}} + \sqrt{N_{\text{net}}^2 + 4n_i^2}\bigr|$，$p_0$ 同式但 $N_{\text{net}}$ 取负。方程组与接触条件改写自 DEVSIM 示例 [3]。
 
@@ -56,13 +56,13 @@ $$G_{\text{ii}} = \frac{\alpha_n(E)\,|J_n| + \alpha_p(E)\,|J_p|}{q} \tag{7}$$
 
 其中 $\alpha_n$、$\alpha_p$ 为电子、空穴碰撞电离系数（$\text{cm}^{-1}$），$E$ 为网格边上的场强（$\text{V/cm}$）。系数公式取自 [model.md](model.md)：判断阈值时用 $|E|$，其余处用 $|E| + 1\ \text{V/cm}$，使 $b/E$ 有限（`EDGE_FIELD`、`EDGE_FIELD_IN_THRESHOLDS`）。
 
-仅当 `has_avalanche` 为真（`enable_gain` 为真且 `avalanche_model` 非空）时，`physics_avalanche.CreateImpactGeneration` 按 `avalanche_model` 与区域材料选系数：
+仅当 `has_avalanche` 为真（器件文件 `enable_gain` 为真）时，`physics_avalanche.CreateImpactGeneration` 把器件 `Material` 的 `impact_ionization` 写成边模型 `Ion_coeff_n`、`Ion_coeff_p`，与 [current.md](current.md) 的倍增是同一个式子；模型由器件文件的 `avalanche_model` 选，不写时取材料缺省模型：
 
-- `"NoAvalanche"`：$G_{\text{ii}} = 0$；
-- 材料 `Silicon` 且名字不是 `"CustomAvalanche"`：van Overstraeten–de Man 系数 `VAN_OVERSTRAETEN` [4]；
-- 材料 `SiliconCarbide`，名字不是 `"CustomAvalanche"` 或 `"Fine_exponential_models"`：Hatakeyama 系数 `hatakeyama` [5]；
-- 材料 `SiliconCarbide` 且名字为 `"Fine_exponential_models"`：式 (9)；
-- 其余组合（包括 `"CustomAvalanche"`）：系数取函数参数 `custom_ion_n`、`custom_ion_p`，缺省 `'0'`。
+- `Silicon`：`"vanOverstraeten"`（缺省），van Overstraeten–de Man 系数 [4]；`"Okuto"`，Okuto–Crowell 系数（[model.md](model.md) 式 (13)）；
+- `SiliconCarbide`：`"Hatakeyama"`（缺省），Hatakeyama 系数 [5]；`"Fine_exponential_models"`，式 (9)；
+- `Diamond`：没有雪崩模型。
+
+名字不在该材料能选的模型里时，构造 `Material` 就抛出 `ValueError`，场求解与 current 都在这一步报错。
 
 SiC 区域另从 $G_{\text{ii}}$ 中减去陷阱辅助隧穿项 $R_{\text{TAT}}$（`CreateFESRH`），其场增强因子采用 Hurkx 形式并在 $F_{\text{sat}}$ 以上保持不变 [6]：
 
@@ -82,7 +82,7 @@ $$K(z) = \exp\!\int_b^z (\alpha_n - \alpha_p)\,dz', \qquad I_{\text{bd}} = \int_
 
 $$G(z) = \frac{K(z)}{1 - I_{\text{bd}}} - 1 \tag{11}$$
 
-其中 $W$ 为网格深度（$\text{cm}$），$I_{\text{bd}}$ 为击穿积分（无量纲），$G(z)$ 为深度 $z$ 处产生的一对载流子额外增加的对数。这里的系数由 `Material(material, avalanche_model=avalanche_model).cal_coefficient` 给出，只接受 `"vanOverstraeten"`、`"Okuto"`、`"Hatakeyama"`（见 [model.md](model.md)）。
+其中 $W$ 为网格深度（$\text{cm}$），$I_{\text{bd}}$ 为击穿积分（无量纲），$G(z)$ 为深度 $z$ 处产生的一对载流子额外增加的对数。这里的系数由器件 `Material` 的 `cal_coefficient` 给出，与式 (7) 的边模型是同一个式子（见 [model.md](model.md)）。
 
 ### 辐照缺陷与俘获率
 
@@ -167,7 +167,7 @@ $$C_j = \frac{\varepsilon_r\,|Q_j|}{V_1} \tag{18}$$
 
 $$\text{导电} \iff \rho < \rho_0 \ \ \text{或}\ \ \bigl(|N_{\text{net}}| > 0 \ \text{且}\ n_{\text{maj}} > 0.5\,|N_{\text{net}}|\bigr), \qquad \rho = \frac{1}{q(\mu_n n + \mu_p p)} \tag{19}$$
 
-其中 $\rho$ 为电阻率（$\Omega\cdot\text{cm}$），$\rho_0$ = `RESISTIVITY` $= 10\ \Omega\cdot\text{cm}$，$n_{\text{maj}}$ 为多子浓度（$N_{\text{net}} > 0$ 的 n 型节点取 $n$，$N_{\text{net}} < 0$ 的 p 型节点取 $p$），`UNDEPLETED` $= 0.5$ 为每个净掺杂离子对应的多子数阈值：第二条判多子是否还在、未被耗尽，从别处溢入的少子不算，少子只经第一条的电阻率计入，$q$ 取 `1.602176634e-19` C。无净掺杂的节点只看电阻率。DEVSIM 求解的场用该区域选用的迁移率（缺省为常数迁移率参数 `mu_n`、`mu_p`）；TCAD 导入的场用文件里每个节点的 `eMobility`、`hMobility`。实现为 `conductive.conductive`，判定结果写成 `Conductive_<V>V.pkl`，同时用于式 (16) 与 [current.md](current.md) 的“已收集”判定（`DevsimField.get_conductive`）。
+其中 $\rho$ 为电阻率（$\Omega\cdot\text{cm}$），$\rho_0$ = `RESISTIVITY` $= 10\ \Omega\cdot\text{cm}$，$n_{\text{maj}}$ 为多子浓度（$N_{\text{net}} > 0$ 的 n 型节点取 $n$，$N_{\text{net}} < 0$ 的 p 型节点取 $p$），`UNDEPLETED` $= 0.5$ 为每个净掺杂离子对应的多子数阈值：第二条判多子是否还在、未被耗尽，从别处溢入的少子不算，少子只经第一条的电阻率计入，$q$ 取 `1.602176634e-19` C。无净掺杂的节点只看电阻率。DEVSIM 求解的场用节点零场迁移率 `ElectronLowFieldMobility`、`HoleLowFieldMobility`（见式 (4) 下的说明）；TCAD 导入的场用文件里每个节点的 `eMobility`、`hMobility`。实现为 `conductive.conductive`，判定结果写成 `Conductive_<V>V.pkl`，同时用于式 (16) 与 [current.md](current.md) 的“已收集”判定（`DevsimField.get_conductive`）。
 
 $\rho_0$ 是固定的，不随信号频率变：电阻率为 $\rho$ 的区域在 $\omega\varepsilon\rho \ll 1$ 时才像导体（硅在 $\rho_0$ 处 $\varepsilon\rho \approx 10\ \text{ps}$），判据不看 $\omega$。按第二条并进电极的高阻未耗尽体区，它的频率依赖由式 (20) 的 $R_{\text{und}} \parallel C_{\text{und}}$ 补回。
 
@@ -283,7 +283,6 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 | `eps_0` | `8.8541878128e-14` | F/cm | 同上（取自 `core/model/constants.py`），及各材料 `Permittivity` | 无 |
 | `T0` | `300.0` | K | 同上，区域参数 | 无 |
 | `vel_mean` | `1e7` | cm/s | 缺陷俘获的热速度 $v_{\text{th}}$ | 无 |
-| `mu_n`, `mu_p` | Si `1450`/`500`；SiC `1100`/`114`；Diamond `1714`/`2064` | $\text{cm}^2/(\text{V}\cdot\text{s})$ | 常数迁移率 | 无（`parameter` 可覆盖任一区域参数） |
 | `taun`, `taup` | Si `7e-3`/`7e-3`；SiC `2.5e-6`/`0.5e-6`；Diamond `5.6e-7`/`2.4e-7` | s | `SRH_LIFETIME` | 无 |
 | `n1`, `p1` | $n_i$ | $\text{cm}^{-3}$ | SRH 陷阱取本征能级 | 无 |
 | `n_i`（`gas`） | `1e-9` | $\text{cm}^{-3}$ | 权重场介质 | 无 |
@@ -358,7 +357,7 @@ HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界�
 
 1. **包装器件**：`Reading(Detector(...))` 记下求解期间读取的属性、键与网格文件哈希。器件文件有 `frequency` 时覆盖小信号频率；`area_factor` 缺省 `1.0`；器件文件 `"field"` 段的 `solver`（求解器设置）也在这里读，使它进入节点号。HEMT 器件转交 `run_hemt_transport`，它不读 `frequency`。转交前先读 HEMT 求解要读的键（`hemt_physics` 的 `transport_v1`、`al_mole_fraction`、`ga_face`、`pseudomorphic_barrier`、`polarization_parameter_set`、`band_parameter_set`、`polarization_spread_nm`；`mesh.2D_mesh`、`mesh.plugin`、`mesh.gmsh_mesh`；`doping` 及其 `by_region`、`Donors`、`Acceptors`、`Donors_ir`、`Acceptors_ir`；`area_factor`、`U_const`、`parameter` 的存在性；温度与维数），使它们进入节点号。其中 `transport_v1`、`mesh.2D_mesh`、`doping.by_region` 按整块 JSON 哈希计入，不逐子键追踪。
 2. **建网格与常数**：见上节；`create_parameter` 写入温度与材料常数、可选 `parameter`、节点模型 `U_const`。
-3. **辐照与雪崩**：有 `irradiation` 块且不求权重场时启用辐照项；注量取 `field.irradiation_flux`，为 `null` 时取 `irradiation.irradiation_flux`。雪崩模型取 `avalanche_model`（`has_avalanche` 为假时为 `None`）。
+3. **辐照与雪崩**：有 `irradiation` 块且不求权重场时启用辐照项；注量取 `field.irradiation_flux`，为 `null` 时取 `irradiation.irradiation_flux`。`has_avalanche` 为真时建雪崩项，模型取 `Detector.avalanche_model`（器件文件不写时为材料缺省模型）。
 4. **电路**：在 `bias.electrode` 上接电压源 `V1`（直流 `0`，交流幅值 `ac.real`、`ac.imaginary`）。
 5. **初值**（`loop_section.initial_solver`）：先只解泊松方程，载流子取本征分布 $n = n_i e^{\psi/V_T}$、$p = n_i^2/n$，用 `initial` 的容差直流求解；再以本征浓度为初值建立式 (1)–(6) 并求解；然后删去本征载流子模型。启用辐照项时，式 (1)–(6) 先在注量为 $0$ 下求解，再把注量逐步升到目标值 $\Phi$：各缺陷的浓度参数 `N_t_irr_<缺陷>` 取 $g_{\text{int}}\Phi_k$，每步以上一步的解为初值，用 `initial` 的容差直流求解。初始步长为 $\Phi\times$ `flux_step.initial`；一步成功，步长乘 `flux_step.increase_factor`，下一步超过 $\Phi$ 时截到 $\Phi$；一步报 `"Convergence failure"`，退回上一步的解，步长乘 `flux_step.decrease_factor` 后重试；步长小于 $10^{-7}\,\Phi$ 时抛出 `RuntimeError`，写明器件名和停下时的注量。只解泊松方程、建立式 (1)–(6)（启用辐照项时在注量 $0$ 下）这两次求解不重试，升注量途中报 `"Convergence failure"` 以外的错也不重试：DEVSIM 报的错都改抛 `RuntimeError`，写明器件名、出错的是哪一次求解和 DEVSIM 的原话，提示先查掺杂（表达式与数值）和重掺杂层两侧的网格；这几处不写 `last_solvable.dd`。
 6. **零偏压**：在 $0\ \text{V}$ 求解并存盘，写 `0V.dd`、`0V.devsim`、`0V.parameters.json`，在 `node.json` 的 `solved.potential` 记 `0.0`。这一步也不重试：DEVSIM 报错时先在场节点目录写出出错时的状态 `last_solvable.dd`，再改抛 `RuntimeError`，写明器件名、“0 V 求解”和 DEVSIM 的原话。
@@ -513,7 +512,8 @@ HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界�
 | `doping.by_region.<region>` | 无 | $\text{cm}^{-3}$ | HEMT 区域级掺杂，`<region>` 取 `AlGaN_barrier` 或 `GaN_buffer`；可写 `Acceptors`、`Donors`、`Acceptors_ir`、`Donors_ir`，覆盖顶层同名值 |
 | `irradiation.irradiation_model` | 无块时 `None` | 无 | `"XingChen"`、`"Perugia"`、`"Schwandt"`、`"CommonDefect"`；其他名字为空缺陷表 |
 | `irradiation.irradiation_flux` | 无块时 `0` | $\text{cm}^{-2}$ | `field.irradiation_flux` 为 `null` 时的注量 |
-| `avalanche_model`, `enable_gain` | `None`, `False` | 无 | 两者都有效时启用式 (7) |
+| `mobility_model` | 材料缺省模型 | 无 | 式 (4) 的迁移率模型，见 [model.md](model.md) |
+| `avalanche_model`, `enable_gain` | 材料缺省模型, `False` | 无 | `enable_gain` 为真时启用式 (7)，系数取 `avalanche_model` |
 | `parameter` | 无 | 依参数 | 一个 `{"name", "value"}` 对象，在材料常数之后写入器件区域的一个 DEVSIM 区域参数，如 `{"name": "F_sat", "value": 2e5}`；一个器件文件写一个参数 |
 | `U_const` | `0` | $\text{cm}^{-3}\,\text{s}^{-1}$ | 附加复合率（数值或表达式） |
 | `frequency` | `ac.frequency` | Hz | 小信号与噪声频率 |

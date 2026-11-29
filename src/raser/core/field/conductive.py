@@ -17,7 +17,8 @@ def conductive(electrons, holes, net_doping, mu_n, mu_p):
     """Whether each node is conductive, as an array of bool.
 
     `electrons`, `holes` and `net_doping` are in cm^-3 at the nodes of the
-    solved field, the mobilities `mu_n` and `mu_p` in cm^2/(V s). A node is
+    solved field, the mobilities `mu_n` and `mu_p` in cm^2/(V s), each an
+    array with one value per node. A node is
     conductive when its resistivity 1 / (q (mu_n n + mu_p p)) is below
     RESISTIVITY, or when it is doped and not depleted: its majority carriers
     (electrons where `net_doping` > 0, holes where it is < 0) are more than
@@ -28,6 +29,8 @@ def conductive(electrons, holes, net_doping, mu_n, mu_p):
     electrons = np.asarray(electrons, dtype=float)
     holes = np.asarray(holes, dtype=float)
     net_doping = np.asarray(net_doping, dtype=float)
+    mu_n = np.asarray(mu_n, dtype=float)
+    mu_p = np.asarray(mu_p, dtype=float)
     doped = np.abs(net_doping)
     majority = np.where(net_doping > 0, electrons, holes)
     conductivity = ELEMENTARY_CHARGE * (mu_n * electrons + mu_p * holes)
@@ -48,6 +51,8 @@ def _of_undepleted_bulk(electrons, holes, net_doping, mu_n, mu_p):
     electrons = np.asarray(electrons, dtype=float)
     holes = np.asarray(holes, dtype=float)
     net_doping = np.asarray(net_doping, dtype=float)
+    mu_n = np.asarray(mu_n, dtype=float)
+    mu_p = np.asarray(mu_p, dtype=float)
     doped = np.abs(net_doping)
     majority = np.where(net_doping > 0, electrons, holes)
     conductivity = ELEMENTARY_CHARGE * (mu_n * electrons + mu_p * holes)
@@ -59,7 +64,8 @@ def undepleted_bulk(depth, electrons, holes, net_doping, mu_n, mu_p):
     """The bulk of a planar device that is not depleted, along its depth: its
     width in cm and its resistance times its area in Ohm cm^2.
 
-    `depth` is in cm at the nodes, the rest as for `conductive`. A node is of
+    `depth` is in cm at the nodes, the rest as for `conductive`, the
+    mobilities one value per node in the same order as `depth`. A node is of
     the undepleted bulk as `_of_undepleted_bulk` judges it. An interval
     between two such nodes is of the bulk, with the mean of their
     resistivities. A fully depleted device has no such interval: both values
@@ -71,8 +77,8 @@ def undepleted_bulk(depth, electrons, holes, net_doping, mu_n, mu_p):
         np.asarray(electrons, dtype=float)[order],
         np.asarray(holes, dtype=float)[order],
         np.asarray(net_doping, dtype=float)[order],
-        mu_n,
-        mu_p,
+        np.broadcast_to(np.asarray(mu_n, dtype=float), depth.shape)[order],
+        np.broadcast_to(np.asarray(mu_p, dtype=float), depth.shape)[order],
     )
     between = of_bulk[:-1] & of_bulk[1:]
     width = np.diff(depth)[between]

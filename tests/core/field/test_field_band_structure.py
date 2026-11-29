@@ -62,13 +62,6 @@ def test_the_solver_takes_the_other_bands_as_they_were(
     assert _solver_parameters(monkeypatch, material, 254.0)[name] == expected
 
 
-def test_the_solver_takes_the_low_field_mobilities_of_diamond(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Pernegger et al., J. Appl. Phys. 97 (2005) 073704: electrons 1714, holes 2064 cm2/(V s).
-    parameters = _solver_parameters(monkeypatch, "Diamond", 300.0)
-
-    assert (parameters["mu_n"], parameters["mu_p"]) == (1714.0, 2064.0)
-
-
 def test_the_global_constants_are_the_codata_2018_values(monkeypatch: pytest.MonkeyPatch) -> None:
     parameters = _solver_parameters(monkeypatch, "Silicon", 300.0)
 

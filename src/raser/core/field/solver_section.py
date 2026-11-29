@@ -277,6 +277,7 @@ def build(kwargs, write=True):
         irradiation_model=None
         irradiation_flux=0
     impact_model = _resolve_impact_model(MyDetector)
+    mobility_model = MyDetector.mobility_model
         
     if is_wf is True:
         readout_contacts=[]
@@ -389,6 +390,7 @@ def main(kwargs):
     weighting_tolerance, crosstalk_tolerance = built.weighting_tolerance, built.crosstalk_tolerance
     default_dimension, irradiation = built.default_dimension, built.irradiation
     irradiation_model, impact_model = built.irradiation_model, built.impact_model
+    mobility_model = built.mobility_model
     if is_wf:
         readout_contacts = built.readout_contacts
     else:
@@ -443,7 +445,7 @@ def main(kwargs):
             if has_potential and has_capacitance:
                 continue
 
-            loop.initial_solver(contact=contact,set_contact_type=None,impact_model=impact_model,irradiation_model=irradiation_model,irradiation_flux=irradiation_flux,)
+            loop.initial_solver(contact=contact,set_contact_type=None,impact_model=impact_model,irradiation_model=irradiation_model,irradiation_flux=irradiation_flux,mobility_model=mobility_model,)
             take_conductors_into_electrodes(
                 device, region, conductive_file, bias=v_goal,
                 cell_width=float(MyDetector.p_x) * 1e-4 if cells_either_side else None,
@@ -489,7 +491,7 @@ def main(kwargs):
                 json.dump(stored, stream, indent=1)
             
     elif is_wf is False:
-        loop.initial_solver(contact=bias_contact, set_contact_type=None, impact_model=impact_model, irradiation_model=irradiation_model, irradiation_flux=irradiation_flux,)
+        loop.initial_solver(contact=bias_contact, set_contact_type=None, impact_model=impact_model, irradiation_model=irradiation_model, irradiation_flux=irradiation_flux, mobility_model=mobility_model,)
         v_current = 0
         try:
             loop.loop_solver(circuit_contact=bias_contact, v_trial=0, area_factor=paras["area_factor"])
