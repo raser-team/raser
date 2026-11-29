@@ -11,6 +11,7 @@ Description:  physics_avalanche.py
 import devsim
 from .model_create import *
 
+from raser.core.model.impact_ionization import THORNBER
 from raser.core.model.impact_ionization import VAN_OVERSTRAETEN
 from raser.core.model.impact_ionization import hatakeyama
 from raser.core.model.recombination import TAT_FIELD_ENHANCEMENT
@@ -93,9 +94,11 @@ def CreateImpactModel_Hatakeyama(device, region):
 
 
 def CreateImpactModel_Fine_exponential_models(device, region):
-    
-    Ion_coeff_n  = "(ElectronCharge*(ElectricField+1) / epsilon_model_in) * exp(-(epsilon_model_in*epsilon_model_0/pow(ElectronCharge*(ElectricField+1)*lambda_model_n,2)))"
-    Ion_coeff_p  = "(ElectronCharge*(ElectricField+1) / epsilon_model_ip) * exp(-(epsilon_model_ip*epsilon_model_0/ElectronCharge*(ElectricField+1)*lambda_model_p*(epsilon_model_0+ElectronCharge*(ElectricField+1)*lambda_model_p)))"
+    """
+    Thornber Model with the 4H-SiC parameters of Konstantinov
+    """
+    Ion_coeff_n = THORNBER["electron"].devsim(E=EDGE_FIELD)
+    Ion_coeff_p = THORNBER["hole"].devsim(E=EDGE_FIELD)
 
     return Ion_coeff_n, Ion_coeff_p
 

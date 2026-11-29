@@ -109,18 +109,6 @@ def CreateSiliconConstant(T, device, region):
     devsim.set_parameter(device=device, region=region, name="taun", value=SRH_LIFETIME["Si"]["tau_n"])
     devsim.set_parameter(device=device, region=region, name="taup", value=SRH_LIFETIME["Si"]["tau_p"])
 
-def CreateFineExponentialModels(T, device, region):
-    epsilon_model_in = 10 * 1.6 * 1e-19  # J
-    epsilon_model_ip = 7 * 1.6 * 1e-19
-    epsilon_model_0 = 0.36 * 1.6 * 1e-19
-    lambda_model_n = 2.99 * 1e-7
-    lambda_model_p = 3.25 * 1e-7
-    devsim.set_parameter(device=device, region=region, name="epsilon_model_in", value=epsilon_model_in)
-    devsim.set_parameter(device=device, region=region, name="epsilon_model_ip", value=epsilon_model_ip)
-    devsim.set_parameter(device=device, region=region, name="epsilon_model_0", value=epsilon_model_0)
-    devsim.set_parameter(device=device, region=region, name="lambda_model_n", value=lambda_model_n)
-    devsim.set_parameter(device=device, region=region, name="lambda_model_p", value=lambda_model_p)
-
 def CreateTAT(T, device, region):
     '''saturation field of the trap assisted tunneling in SiC; a device file may set another'''
     devsim.set_parameter(device=device, region=region, name="F_sat", value=TAT_SATURATION_FIELD)
@@ -138,7 +126,6 @@ def create_parameter(MyDetector, device, region):
     CreateGlobalConstant(T, device, region)
     if devsim.get_material(device=device, region=region) == "SiliconCarbide":
         CreateSiliconCarbideConstant(T, device, region)
-        CreateFineExponentialModels(T, device, region)
         CreateTAT(T, device, region)
     elif devsim.get_material(device=device, region=region) == "Silicon":
         CreateSiliconConstant(T, device, region)
