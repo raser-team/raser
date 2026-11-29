@@ -76,7 +76,10 @@ class NuclideGeneratorAction(g4b.G4VUserPrimaryGeneratorAction):
 
 class DecayStackingAction(g4b.G4UserStackingAction):
     """What a radioactive decay leaves starts at the time 0, and the nucleus
-    it leaves is not followed: an event is one decay, not the chain.
+    it leaves is not followed: an event is one decay, not the chain. The
+    nucleus left is an ion of Geant4's ion table, of the subtype "generic";
+    an alpha is of the type "nucleus" too, but of the subtype "static", and
+    is followed.
 
     With `cone` [degree], what the decay emits goes isotropically within the
     cone around `axis`: a fraction (1 - cos cone) / 2 of all directions.
@@ -90,7 +93,8 @@ class DecayStackingAction(g4b.G4UserStackingAction):
     def ClassifyNewTrack(self, track):
         process = track.GetCreatorProcess()
         if process and process.GetProcessSubType() == RADIOACTIVE_DECAY:
-            if track.GetDefinition().GetParticleType() == "nucleus":
+            particle = track.GetDefinition()
+            if particle.GetParticleType() == "nucleus" and particle.GetParticleSubType() == "generic":
                 return g4b.fKill
             track.SetGlobalTime(0.0)
             if self.cos_cone is not None:
