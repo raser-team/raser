@@ -33,7 +33,7 @@ class _Field:
 
 def _device(**changes):
     device = dict(
-        dimension=2, is_plugin=lambda: False, material="Si", temperature=300.0,
+        dimension=2, is_plugin=lambda: False, material="Si", mobility_model=None, temperature=300.0,
         l_x=100.0, l_y=100.0, l_z=50.0, p_x=100.0, p_y=100.0, x_ele_num=1, y_ele_num=1,
         read_ele_num=1, read_out_contact=[{"x_span": 0, "y_span": 0, "name": "top"}],
         irradiation_model=None, det_model="planar", voltage=200.0, has_avalanche=True,

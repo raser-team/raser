@@ -19,7 +19,7 @@ where:
 - $N_{\text{eff}}(\mathbf{r})$: effective net doping concentration at position $\mathbf{r}$, $\text{cm}^{-3}$;
 - $\mu$: carrier mobility, $\text{cm}^2/(\text{V}\cdot\text{s})$.
 
-Mobility is computed by `Material(material).cal_mobility`; see [model.md](model.md) for parameterizations. Mobility models are registered by name and selected by name in the device file; each material has a default model: `"Selberherr"` for Si, `"Das"` for SiC (4H-SiC), and `"Pernegger"` for Diamond. `core/current` computes mobility using the model selected by the device. Carrier drift transport in semiconductors is covered in Ref. [1].
+Mobility is computed by `Material(material, mobility_model=mobility_model).cal_mobility`, the same formula as the field solve; see [model.md](model.md) for parameterizations. Mobility models are registered by name and selected in the device file by the optional key `mobility_model`; each material has a default model: `"Selberherr"` for Si, `"Das"` for SiC (4H-SiC), and `"Pernegger"` for Diamond. `core/current` computes mobility using the model selected by the device. Carrier drift transport in semiconductors is covered in Ref. [1].
 
 ### Diffusion
 
@@ -131,11 +131,12 @@ where:
 - $\int_{0}^{W} \alpha_p(z')\,K(z')\,dz'$: breakdown integral (dimensionless); when $\ge 1$, the device undergoes avalanche breakdown;
 - $M(z)$: total multiplication factor (dimensionless), and $G(z)$ is the number of extra secondary pairs per primary electron-hole pair (value returned by `planar_gain_at`).
 
-The 1D steady-state two-carrier multiplication integral is from Ref. [7]. Impact ionization coefficients are supplied by `Material(material, avalanche_model=avalanche_model).cal_coefficient` (see [model.md](model.md) for formulas and parameters), supporting three models:
+The 1D steady-state two-carrier multiplication integral is from Ref. [7]. Impact ionization coefficients are supplied by `Material(material, avalanche_model=avalanche_model).cal_coefficient`, the same formula as the field solve (see [model.md](model.md) for formulas and parameters), supporting four models:
 
 - `"vanOverstraeten"` (default for Si): van Overstraeten–de Man piecewise Chynoweth law, set to zero below $1.75\times 10^5\ \text{V/cm}$ [8]; the physical origin of the temperature factor introduced via the optical phonon energy $\hbar\omega = 0.063\ \text{eV}$ is given in [12], and this formulation is taken from [13].
 - `"Okuto"` (Si): Okuto–Crowell model, set to zero for fields not exceeding $1.0\times 10^5\ \text{V/cm}$ [9].
 - `"Hatakeyama"` (default for 4H-SiC): Hatakeyama anisotropic model evaluated at a $4^\circ$ off-axis angle from $\langle 0001\rangle$ toward $\langle 11\bar{2}0\rangle$, set to zero for fields not exceeding $10^4\ \text{V/cm}$ [10, 11]; the physical origin of the temperature factor introduced via the optical phonon energy $\hbar\omega = 0.19\ \text{eV}$ is given in [12], and the value is from [14] (given only for electrons in the original paper, while the code uses the same value for holes).
+- `"Fine_exponential_models"` (4H-SiC): the Thornber form with Konstantinov's 4H-SiC parameters, see Eq. (9) of [field.md](field.md).
 
 ## Algorithms
 
@@ -293,7 +294,7 @@ Limitation: `"local_path"` computes gain only once along primary carrier paths; 
 `collect_by_diffusion(my_d, pairs, positions, window, step)` (`diffusion.py`) simulates pure diffusion collection of electrons in low-bias, field-free pixel sensors:
 
 1. **Validation and geometry precomputation**: requires `my_d.is_pixel` to be true and `e_width_x`, `e_width_y` ($\mu\text{m}$) to be defined on the device. Computes intra-pixel margins `low_x = (p_x - e_width_x)/2`, `low_y = (p_y - e_width_y)/2`, and the centered pixel-array origin `first_x = (l_x - x_ele_num * p_x)/2`, `first_y = (l_y - y_ele_num * p_y)/2`.
-2. **Zero-field mobility and step standard deviation**: takes effective doping $N_{\text{eff}} = \text{Donors} - \text{Acceptors}$ ($\text{cm}^{-3}$), calls `Material(material).cal_mobility(T, N_eff, -1, 0)` for zero-field electron mobility $\mu_n(0)$, and computes the Gaussian displacement standard deviation $\sigma$ ($\mu\text{m}$) for time step `step` ($\text{s}$) using Eq. (3).
+2. **Zero-field mobility and step standard deviation**: takes effective doping $N_{\text{eff}} = \text{Donors} - \text{Acceptors}$ ($\text{cm}^{-3}$), calls `Material(material, mobility_model=mobility_model).cal_mobility(T, N_eff, -1, 0)` for zero-field electron mobility $\mu_n(0)$, and computes the Gaussian displacement standard deviation $\sigma$ ($\mu\text{m}$) for time step `step` ($\text{s}$) using Eq. (3).
 3. **Time binning**: sets step cap $K = \text{round}(\text{window} / \text{step})$, first-bin left edge $t_0 = \min_m t_m$, and latest creation time $t_{\max} = \max_m t_m$ ($0.0$ if no deposits). Helper `time_bin(t, t0, step)` computes $k = \lfloor q \rfloor$ for $q = (t - t_0)/\text{step}$, adding $1$ when $q - k > 1 - 10^{-9}$ to eliminate floating-point boundary error at integer steps. Total bin count is $n_{\text{bin}} = \text{time\_bin}(t_{\max}, t_0, \text{step}) + K + 1$.
 4. **2D random walk**: draws random numbers from dedicated random stream `stream("diffusion")` and iterates over each deposit cluster $(x, y, z, t, n_{\text{pairs}})$ satisfying $0 \le z \le l_z$, with starting bin $k_0 = \text{time\_bin}(t, t_0, \text{step})$, looping $k = 0, 1, \dots, K$:
    - if $0 < x < l_x$ and $0 < y < l_y$ does not hold, the cluster exits through a side face and terminates;
@@ -349,7 +350,8 @@ Users can configure only the keys listed in the table below; the mobility model 
 | `trapping_model.spatial_variation.interface.enabled` | `False` | None | When true, adds the trapping enhancement near the contacts |
 | `trapping_model.spatial_variation.interface.depth_um`, `.profile_um`, `.factor.electron`, `.factor.hole` | None (required when `interface.enabled` is true) | $\mu\text{m}$, $\mu\text{m}$, None, None | Range $d_0$, decay length $\lambda$, multiple $F$ at the contact; values have no source, to be fitted |
 | `trapping_model.enabled`, `trapping_model.lifetime_enabled` | Unrestricted when absent | None | Written `false`, switches trapping or lifetime decay off; can switch off only, never on |
-| `enable_gain`, `avalanche_model` | `False`, `None` | None | When both are active, `has_avalanche` is true and enables `CalCurrentGain`; supports `"vanOverstraeten"`, `"Okuto"`, `"Hatakeyama"` |
+| `mobility_model` | The material's default | None | Mobility model of the drift and the diffusion, see [model.md](model.md) |
+| `enable_gain`, `avalanche_model` | `False`, the material's default | None | `enable_gain` true makes `has_avalanche` true and enables `CalCurrentGain`; supports `"vanOverstraeten"`, `"Okuto"`, `"Hatakeyama"`, `"Fine_exponential_models"` |
 | `gain_pair_threshold` | `0.05` | pairs | Minimum accumulated pairs to trigger emission of a new gain cluster in `"local_path"` mode (negative values clamped to `0.0`) |
 | `gain_max_carriers` | `50000` | clusters | Maximum gain clusters allowed per event in `"local_path"` mode; unlimited when $\le 0$ |
 | `local_gain_emit_slices` | `1` | clusters | Number of sub-clusters evenly split along the step per emission in `"local_path"` mode (at least `1`) |
