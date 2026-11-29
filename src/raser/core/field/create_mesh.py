@@ -270,29 +270,6 @@ class DevsimMesh:
                     )
             return
 
-        doping = self.device_dict["doping"]
-                                                        
-        by_region = doping.get("by_region", {})
-        if not isinstance(by_region, dict):
-            raise TypeError("doping.by_region must be an object")
-        for region in self.semiconductor_regions:
-            local = by_region.get(region, {})
-            acceptors = str(local.get("Acceptors", doping["Acceptors"]))
-            donors = str(local.get("Donors", doping["Donors"]))
-            if "Acceptors_ir" in doping:
-                acceptors = f"({acceptors})+({doping['Acceptors_ir']})"
-            if "Donors_ir" in doping:
-                donors = f"({donors})+({doping['Donors_ir']})"
-
-            model_create.CreateNodeModel(self.device, region, "Acceptors", acceptors)
-            model_create.CreateNodeModel(self.device, region, "Donors", donors)
-            model_create.CreateNodeModel( 
-                self.device, region, "NetDoping", "Donors-Acceptors"
-            )
-            for name in ("Acceptors", "Donors", "NetDoping"):
-                devsim.edge_from_node_model(
-                    device=self.device, region=region, node_model=name
-                )
         '''
         Doping
         '''
