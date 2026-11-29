@@ -73,7 +73,9 @@ def resistive_row(
     square_ohm = sheet_resistance_ohm / length_m
     lines = []
     for number, name in enumerate(rc_nodes):
-        if node[number] != "0":
+        # a grounded RC node has its depleted layer between the ground and the
+        # back too; on a back that is the ground it is shorted, and left out
+        if node[number] != "0" or back != "0":
             lines.append(f"Clayer_{name} {node[number]} {back} {capacitance_f:.9g}")
         if number + 1 == len(rc_nodes) or node[number] == node[number + 1]:
             continue
@@ -186,7 +188,7 @@ def resistive_grid(
         for j in range(counts[1]):
             name = rc_nodes[i * counts[1] + j]
             here = node[i][j]
-            if here != "0":
+            if here != "0" or back != "0":
                 lines.append(
                     f"Clayer_{name} {here} {back} {capacitance_per_area_f_m2 * area_m2:.9g}"
                 )

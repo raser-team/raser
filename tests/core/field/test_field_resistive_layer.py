@@ -258,3 +258,25 @@ def test_strips_on_a_dielectric_over_a_grounded_layer_carry_no_net_charge():
         _rsd_strips(sheet_resistance=1000.0, grounded={"ring": [19, 19]}), rc_nodes
     )
     assert sum(_charges(in_contact, "n8")) > 0.5
+
+
+@pytest.mark.parametrize(("back", "layers"), [("undepleted", 5), ("0", 3)])
+def test_every_rc_node_has_its_depleted_layer_to_an_undepleted_back(back, layers):
+    rc_nodes = [f"n{k}" for k in range(5)]
+    circuit = resistive_row(
+        rc_nodes,
+        RC_NODE_M,
+        LENGTH_M,
+        SHEET_OHM,
+        PER_AREA_F_M2,
+        {"strip": (2, 2)},
+        {"left": (0, 0), "right": (4, 4)},
+        back=back,
+    )
+    clayer = [line.split() for line in circuit.lines if line.startswith("Clayer_")]
+    # the depleted layer of the grounded RC nodes lies between the ground and
+    # the undepleted back; on a back that is the ground it is shorted
+    assert len(clayer) == layers
+    per_rc_node = PER_AREA_F_M2 * RC_NODE_M * LENGTH_M
+    assert sum(float(line[3]) for line in clayer) == pytest.approx(layers * per_rc_node, rel=1e-9, abs=0)
+    assert all(line[2] == back for line in clayer)
