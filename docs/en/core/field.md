@@ -74,7 +74,7 @@ The coefficients of `"Fine_exponential_models"` take the Thornber form [13], wit
 
 $$\alpha_n = \frac{qE'}{\epsilon_{in}}\exp\!\Bigl[-\frac{\epsilon_{in}E_R}{(qE'\lambda_n)^2}\Bigr], \qquad \alpha_p = \frac{qE'}{\epsilon_{ip}}\exp\!\Bigl[-\frac{\epsilon_{ip}E_R}{qE'\lambda_p\,(E_R + qE'\lambda_p)}\Bigr] \tag{9}$$
 
-where $E' = E + 1\ \text{V/cm}$; $\epsilon_{in} = 10\ \text{eV}$ and $\epsilon_{ip} = 7\ \text{eV}$ are the effective ionization threshold energies of electrons and holes; $E_R = 3E_p = 0.36\ \text{eV}$, with $E_p = 0.12\ \text{eV}$ the optical phonon energy; $\lambda_n = 2.99\times10^{-7}\ \text{cm}$ and $\lambda_p = 3.25\times10^{-7}\ \text{cm}$ are the mean free paths; energies are converted to J using $1.602176634\times10^{-19}\ \text{J/eV}$, and $\alpha$ is in $\text{cm}^{-1}$. $\alpha_p$ is the Thornber expression with $E_{kT} = 0$; $\alpha_n$ is its high-field limit $qE'\lambda_n \gg E_R$, using only the high-field asymptote for electrons following [14].
+where $E' = |E| + 1\ \text{V/cm}$; $\epsilon_{in} = 10\ \text{eV}$ and $\epsilon_{ip} = 7\ \text{eV}$ are the effective ionization threshold energies of electrons and holes; $E_R = 3E_p = 0.36\ \text{eV}$, with $E_p = 0.12\ \text{eV}$ the optical phonon energy; $\lambda_n = 2.99\times10^{-7}\ \text{cm}$ and $\lambda_p = 3.25\times10^{-7}\ \text{cm}$ are the mean free paths; energies are put in eV and lengths in cm, so that $qE'\lambda$ is $E'\lambda$ in eV, and $\alpha$ is in $\text{cm}^{-1}$. $\alpha_p$ is the Thornber expression with $E_{kT} = 0$; $\alpha_n$ is its high-field limit $qE'\lambda_n \gg E_R$, using only the high-field asymptote for electrons following [14]. The formulas and parameters are `THORNBER` in `impact_ionization.py`; the parameters are checked against the table of [14] in the review [26], and the original of [14] was not checked.
 
 `DevsimField` also provides the steady-state 1D planar multiplication integral used by the `"planar_integral"` algorithm in [current.md](current.md). Integrating along depth $z$ starting from the face $b$ where electrons exit [7]:
 
@@ -267,8 +267,6 @@ The quantities in the table below are written into the code. The "Key" column st
 | `n_i` (`gas`) | `1e-9` | $\text{cm}^{-3}$ | Dielectric for weighting field | None |
 | `F_sat` | `1e5` | V/cm | `TAT_SATURATION_FIELD` | `parameter: {"name": "F_sat", ...}` |
 | `F_gamma` | `3.9e4` | V/cm | Eq. (8) | None |
-| `epsilon_model_in`, `_ip`, `_0` | `10`, `7`, `0.36` times `1.602176634e-19` | J | Eq. (9) | None |
-| `lambda_model_n`, `_p` | `2.99e-7`, `3.25e-7` | cm | Eq. (9) | None |
 | `EDGE_FIELD` offset | `1` | V/cm | $|E| + 1$ in impact ionization coefficients | None |
 | Defect energy conversion `e` | `1.602176634e-19` | J/eV | `CreateIrradiation` | None |
 | `CONDUCTOR_PERMITTIVITY` | `1e10` | None | Eq. (16), DEVSIM and TCAD weighting fields | None |
@@ -604,3 +602,4 @@ The slices and profiles of 2D and 3D plots follow `mesh_axes`, and the axis titl
 - [23] A. T. Collins, A. W. S. Williams, “The nature of the acceptor centre in semiconducting diamond”, J. Phys. C: Solid State Phys. 4 (1971) 1789, doi:10.1088/0022-3719/4/13/030
 - [24] R. G. Farrer, “On the substitutional nitrogen donor in diamond”, Solid State Commun. 7 (1969) 685, doi:10.1016/0038-1098(69)90593-6
 - [25] A. Mainwood, A. M. Stoneham, “Stability of electronic states of the vacancy in diamond”, J. Phys.: Condens. Matter 9 (1997) 2453, doi:10.1088/0953-8984/9/11/013
+- [26] J. Burin, P. Gaggl, S. Waid, A. Gsponer, T. Bergauer, “TCAD parameters for 4H-SiC: a review”, arXiv:2410.06798

@@ -74,7 +74,7 @@ $$R_{\text{TAT}} = \Gamma(|E|)\,U_{\text{const}}, \qquad \Gamma(F) = 2\sqrt{3\pi
 
 $$\alpha_n = \frac{qE'}{\epsilon_{in}}\exp\!\Bigl[-\frac{\epsilon_{in}E_R}{(qE'\lambda_n)^2}\Bigr], \qquad \alpha_p = \frac{qE'}{\epsilon_{ip}}\exp\!\Bigl[-\frac{\epsilon_{ip}E_R}{qE'\lambda_p\,(E_R + qE'\lambda_p)}\Bigr] \tag{9}$$
 
-其中 $E' = E + 1\ \text{V/cm}$；$\epsilon_{in} = 10\ \text{eV}$、$\epsilon_{ip} = 7\ \text{eV}$ 为电子、空穴的有效电离阈能；$E_R = 3E_p = 0.36\ \text{eV}$，$E_p = 0.12\ \text{eV}$ 为光学声子能量；$\lambda_n = 2.99\times10^{-7}\ \text{cm}$、$\lambda_p = 3.25\times10^{-7}\ \text{cm}$ 为平均自由程；能量按 $1.602176634\times10^{-19}\ \text{J/eV}$ 换成 J，$\alpha$ 单位 $\text{cm}^{-1}$。$\alpha_p$ 是 Thornber 式取 $E_{kT} = 0$；$\alpha_n$ 是它的高场极限 $qE'\lambda_n \gg E_R$，按 [14] 对电子只用高场渐近。
+其中 $E' = |E| + 1\ \text{V/cm}$；$\epsilon_{in} = 10\ \text{eV}$、$\epsilon_{ip} = 7\ \text{eV}$ 为电子、空穴的有效电离阈能；$E_R = 3E_p = 0.36\ \text{eV}$，$E_p = 0.12\ \text{eV}$ 为光学声子能量；$\lambda_n = 2.99\times10^{-7}\ \text{cm}$、$\lambda_p = 3.25\times10^{-7}\ \text{cm}$ 为平均自由程；能量以 eV、长度以 cm 代入，$qE'\lambda$ 即以 eV 计的 $E'\lambda$，$\alpha$ 单位 $\text{cm}^{-1}$。$\alpha_p$ 是 Thornber 式取 $E_{kT} = 0$；$\alpha_n$ 是它的高场极限 $qE'\lambda_n \gg E_R$，按 [14] 对电子只用高场渐近。式子与参数在 `impact_ionization.py` 的 `THORNBER` 中；参数核对自综述 [26] 收录的 [14] 参数表，[14] 原文未核对。
 
 `DevsimField` 另提供一维平板倍增的稳态积分，供 [current.md](current.md) 的 `"planar_integral"` 算法使用。沿深度 $z$，从电子离开的一面 $b$ 起积分 [7]：
 
@@ -267,8 +267,6 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 | `n_i`（`gas`） | `1e-9` | $\text{cm}^{-3}$ | 权重场介质 | 无 |
 | `F_sat` | `1e5` | V/cm | `TAT_SATURATION_FIELD` | `parameter: {"name": "F_sat", ...}` |
 | `F_gamma` | `3.9e4` | V/cm | 式 (8) | 无 |
-| `epsilon_model_in`, `_ip`, `_0` | `10`, `7`, `0.36` 乘 `1.602176634e-19` | J | 式 (9) | 无 |
-| `lambda_model_n`, `_p` | `2.99e-7`, `3.25e-7` | cm | 式 (9) | 无 |
 | `EDGE_FIELD` 偏移 | `1` | V/cm | 电离系数中 $|E| + 1$ | 无 |
 | 缺陷能量换算 `e` | `1.602176634e-19` | J/eV | `CreateIrradiation` | 无 |
 | `CONDUCTOR_PERMITTIVITY` | `1e10` | 无 | 式 (16)，DEVSIM 与 TCAD 权重场 | 无 |
@@ -604,3 +602,4 @@ HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界�
 - [23] A. T. Collins, A. W. S. Williams, “The nature of the acceptor centre in semiconducting diamond”, J. Phys. C: Solid State Phys. 4 (1971) 1789, doi:10.1088/0022-3719/4/13/030
 - [24] R. G. Farrer, “On the substitutional nitrogen donor in diamond”, Solid State Commun. 7 (1969) 685, doi:10.1016/0038-1098(69)90593-6
 - [25] A. Mainwood, A. M. Stoneham, “Stability of electronic states of the vacancy in diamond”, J. Phys.: Condens. Matter 9 (1997) 2453, doi:10.1088/0953-8984/9/11/013
+- [26] J. Burin, P. Gaggl, S. Waid, A. Gsponer, T. Bergauer, “TCAD parameters for 4H-SiC: a review”, arXiv:2410.06798

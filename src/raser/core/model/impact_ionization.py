@@ -61,6 +61,19 @@ OKUTO = {
 }
 
 
+# Thornber, J. Appl. Phys. 52 (1981) 279, with the 4H-SiC parameters of
+# Konstantinov, Wahab, Nordell and Lindefelt, Appl. Phys. Lett. 71 (1997) 90,
+# as tabulated by Burin et al., arXiv:2410.06798 (Kons97): ionization energies
+# eps_i of 10 eV for electrons and 7 eV for holes, mean free paths 29.9 and
+# 32.5 Angstrom, E_R = 3 x 120 meV, E_kT = 0; electrons take only the high-field
+# asymptote. Energies are in eV and lengths in cm, so that E * mfp is the energy
+# in eV a carrier gains over mfp in the field E in V/cm.
+THORNBER = {
+    "electron": Formula("E / eps_i * exp(-eps_i * E_R / pow(E * mfp, 2))", ["E"], eps_i=10.0, mfp=2.99e-7, E_R=0.36),
+    "hole": Formula("E / eps_i * exp(-eps_i * E_R / (E * mfp * (E_R + E * mfp)))", ["E"], eps_i=7.0, mfp=3.25e-7, E_R=0.36),
+}
+
+
 # Hatakeyama et al., Appl. Phys. Lett. 85 (2004) 1380: the coefficients of
 # 4H-SiC along <0001> and <11-20>; Hatakeyama, Nishio, Ota and Shinohe,
 # SISPAD 2005, "Physical modeling and scaling properties of 4H-SiC power

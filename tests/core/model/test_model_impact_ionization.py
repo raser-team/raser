@@ -2,7 +2,7 @@ import math
 
 import pytest
 
-from raser.core.model.impact_ionization import OKUTO, VAN_OVERSTRAETEN
+from raser.core.model.impact_ionization import OKUTO, THORNBER, VAN_OVERSTRAETEN
 
 
 def test_van_overstraeten_holes_take_the_low_field_set_below_e0() -> None:
@@ -39,3 +39,17 @@ def test_okuto_electrons_follow_the_squared_exponent_with_linear_temperature_ter
 
     assert OKUTO["electron"].value(E=field, T=temperature) == pytest.approx(expected, rel=1e-12)
     assert OKUTO["electron"].value(E=1e5, T=temperature) == 0.0
+
+
+@pytest.mark.parametrize("field", [3e6, 5e6])
+def test_thornber_coefficients_of_4h_sic_take_the_konstantinov_parameters(field: float) -> None:
+    # Konstantinov et al. (1997) as tabulated by Burin et al., arXiv:2410.06798
+    # (Kons97, the original not checked): electrons 10.0 eV and 29.9 Angstrom,
+    # high-field asymptote only; holes 7.0 eV and 32.5 Angstrom; 3 x 120 meV,
+    # E_kT = 0. The fields lie in the measured ranges, 2.5-10 MV/cm for
+    # electrons and 1.5-10 MV/cm for holes. In eV and cm, q F lambda = F lambda.
+    electron = field / 10.0 * math.exp(-10.0 * 0.36 / (field * 29.9e-8) ** 2)
+    hole = field / 7.0 * math.exp(-7.0 / ((field * 32.5e-8) ** 2 / 0.36 + field * 32.5e-8))
+
+    assert THORNBER["electron"].value(E=field) == pytest.approx(electron, rel=1e-12)
+    assert THORNBER["hole"].value(E=field) == pytest.approx(hole, rel=1e-12)
