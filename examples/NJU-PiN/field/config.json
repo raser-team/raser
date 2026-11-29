@@ -1,0 +1,9 @@
+{
+  "workflow": "field",
+  "device": "NJU-PiN",
+  "set": {
+    "irradiation_flux": null,
+    "mode": "full"
+  },
+  "scan": {}
+}

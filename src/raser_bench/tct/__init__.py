@@ -5,18 +5,11 @@ Description:  tct/__init__.py
 @version    : 2.0
 """
 
-import json
-from pathlib import Path
-
 from raser.lifecycle.experiment import Experiment
 from raser.lifecycle.slices import Slice
 from raser.lifecycle.workflow import Workflow
-from raser.stages import chain
 
-DEFAULTS = json.loads(
-    (Path(__file__).parent / "transient_current.json").read_text("utf-8")
-)
-KEYS = ("laser", "voltage", "amplifier")
+KEYS = ("laser", "voltage", "mode", "amplifier")
 COMPONENTS = {"laser": "laser"}  # kind of file -> option
 IN_FILE = {"voltage": "device.bias.voltage"}  # option -> where it sits in a file
 
@@ -50,16 +43,11 @@ class Tct(Experiment):
         return Workflow(
             name=cls.name,
             keys=KEYS,
-            defaults={
-                "laser": DEFAULTS["laser"],
-                "amplifier": chain.DEFAULTS["readout.amplifier"],
-                "sheet_resistance": None,
-            },
             components=COMPONENTS,
             in_file=IN_FILE,
             slices=(
                 Slice(
-                    "current", _currents, keys=("laser", "voltage"), kinds=("laser",)
+                    "current", _currents, keys=("laser", "voltage", "mode"), kinds=("laser",)
                 ),
                 Slice("readout", _waveforms, keys=("amplifier",), new_events=False),
             ),

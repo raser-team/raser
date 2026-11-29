@@ -44,10 +44,10 @@ def test_a_run_takes_the_field_at_its_flux_that_holds_its_bias(fields: Path) -> 
     _field(fields)
     _field(fields / "irradiation_flux_1e+15", flux=1e15)
 
-    assert solved_field(_device(), 100.0, 0) == fields
-    assert solved_field(_device(), 100.0, 1e15) == fields / "irradiation_flux_1e+15"
+    assert solved_field(_device(), 100.0, 0, "full") == fields
+    assert solved_field(_device(), 100.0, 1e15, "full") == fields / "irradiation_flux_1e+15"
     unrelated = _device(lambda content: content.update(capacitance_pF=9.9))
-    assert solved_field(unrelated, 0.0, 0) == fields
+    assert solved_field(unrelated, 0.0, 0, "full") == fields
 
 
 def test_a_field_that_does_not_serve_the_run_is_refused_with_what_is_missing(
@@ -58,19 +58,19 @@ def test_a_field_that_does_not_serve_the_run_is_refused_with_what_is_missing(
 
     _field(fields)
     with pytest.raises(FileNotFoundError, match=r"flux 1e\+15.*those solved: \[\(0.0, 'full'\)\]"):
-        solved_field(_device(), 100.0, 1e15)
+        solved_field(_device(), 100.0, 1e15, "full")
     with pytest.raises(FileNotFoundError, match=r"not solved at 150.0 V.*\[0.0, 100.0\]"):
-        solved_field(_device(), 150.0, 0)
+        solved_field(_device(), 150.0, 0, "full")
     other = _device(lambda content: content["doping"].update(Donors="1e18"))
     with pytest.raises(ValueError, match="another device .doping.Donors."):
-        solved_field(other, 100.0, 0)
+        solved_field(other, 100.0, 0, "full")
 
     _field(fields, solved={"potential": [0.0, 100.0], "weighting": [0.0]})
     with pytest.raises(FileNotFoundError, match=r"no weighting field at 100.0 V.*\[0.0\]"):
-        solved_field(_device(), 100.0, 0)
+        solved_field(_device(), 100.0, 0, "full")
     _field(fields, read=False)
     with pytest.raises(ValueError, match="nothing solved yet"):
-        solved_field(_device(), 100.0, 0)
+        solved_field(_device(), 100.0, 0, "full")
 
 
 def test_the_capacitance_of_a_field_is_its_specific_capacitance_times_the_area_factor(fields: Path) -> None:

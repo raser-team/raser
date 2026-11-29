@@ -21,7 +21,7 @@ from raser_bench.signal import WORKFLOW
 
 
 @pytest.fixture
-def experiment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+def experiment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, signal_config) -> dict[str, Any]:
     """A device "dev" biased at 200 V in a project of its own; the slices
     of the chain only note that they ran, and no generator is seeded."""
     monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path / "dev"))
@@ -57,6 +57,7 @@ def experiment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any
         for piece in chain.SLICES
     )
     toy = replace(WORKFLOW, slices=pieces, analysis=None)
+    signal_config(tmp_path / "dev" / "signal", "dev")
     return {"workflow": toy, "ran": ran, "started": started, "state": state, "root": tmp_path / "dev" / "signal", "seeds": seeds}
 
 
@@ -206,7 +207,7 @@ def _solved_field(project: Path, device: dict[str, Any], solved: dict[str, list[
         "keys": {"doping": {"Acceptors": device["doping"]["Acceptors"]}, "field": ["absent"]},
         "files": {},
     }
-    inputs = {"settings": field._settings({}, device), "read": read}
+    inputs = {"settings": field._settings({"mode": "full"}, device), "read": read}
     folder = project / "field" / "nodes" / nodes.node_of(inputs)
     part = nodes.start(folder, "field", inputs, {"code": "abc"})
     record = nodes.read(part)
@@ -222,7 +223,7 @@ def test_the_field_is_ready_only_as_raser_field_would_leave_it(
     device = device_json("HPK-Si-PiN")
     device["bias"]["voltage"] = 200.0
     folder = _solved_field(tmp_path, device)
-    options = {"voltage": 200.0, "irradiation_flux": None}
+    options = {"voltage": 200.0, "irradiation_flux": None, "mode": "full"}
 
     assert field.ready(options, {"device": device}) == folder
 
@@ -247,7 +248,7 @@ def test_of_the_fields_at_a_flux_the_one_of_this_device_is_taken(
     doped["doping"]["Acceptors"] = "1e13"
     plain = _solved_field(tmp_path, device)
     other = _solved_field(tmp_path, doped)
-    options = {"voltage": 200.0, "irradiation_flux": None}
+    options = {"voltage": 200.0, "irradiation_flux": None, "mode": "full"}
 
     assert plain != other
     assert field.ready(options, {"device": device}) == plain
@@ -261,7 +262,7 @@ def test_the_stamp_of_a_field_is_its_node_which_one_more_bias_leaves_and_another
     device = device_json("HPK-Si-PiN")
     device["bias"]["voltage"] = 200.0
     folder = _solved_field(tmp_path, device)
-    options = {"voltage": 200.0, "irradiation_flux": None}
+    options = {"voltage": 200.0, "irradiation_flux": None, "mode": "full"}
     first = field.stamp(options, {"device": device})
     assert first == folder.name
 
@@ -287,7 +288,7 @@ def test_a_change_of_the_device_that_the_field_does_not_read_takes_the_field_the
     folder = _solved_field(tmp_path, device)
 
     longer = {**device, "l_y": 2 * device["l_y"]}  # not read by this field
-    assert field.ready({"voltage": 200.0, "irradiation_flux": None, "device.l_y": longer["l_y"]}, {"device": longer}) == folder
+    assert field.ready({"voltage": 200.0, "irradiation_flux": None, "mode": "full", "device.l_y": longer["l_y"]}, {"device": longer}) == folder
 
 
 def test_a_node_that_has_the_field_at_a_bias_but_not_its_weighting_field_is_not_ready(
@@ -298,7 +299,7 @@ def test_a_node_that_has_the_field_at_a_bias_but_not_its_weighting_field_is_not_
     device["bias"]["voltage"] = 200.0
     _solved_field(tmp_path, device, {"potential": [0.0, 200.0], "weighting": [100.0]})
 
-    assert field.ready({"voltage": 200.0, "irradiation_flux": None}, {"device": device}) is None
+    assert field.ready({"voltage": 200.0, "irradiation_flux": None, "mode": "full"}, {"device": device}) is None
 
 
 def test_the_field_is_solved_for_the_device_as_the_point_changed_it(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -311,7 +312,13 @@ def test_the_field_is_solved_for_the_device_as_the_point_changed_it(monkeypatch:
     device = device_json("HPK-Si-PiN")
     device["bias"]["voltage"] = 300.0
     device["temperature"] = 280.0
-    options = {"voltage": 300.0, "irradiation_flux": None, "device.temperature": 280.0, "device.bias.voltage": 300.0}
+    options = {
+        "voltage": 300.0,
+        "irradiation_flux": None,
+        "mode": "full",
+        "device.temperature": 280.0,
+        "device.bias.voltage": 300.0,
+    }
 
     field.start({"batch": False, "mem": 1}, options, {"device": device})
 
@@ -352,7 +359,11 @@ def test_a_field_started_for_an_experiment_hands_its_job_the_command_that_waits(
     device = device_json("HPK-Si-PiN")
     waiting = {"command": ["-b", "signal", "HPK-Si-PiN"], "cwd": "/work", "seed_folder": "seed_1"}
 
-    field.start({"batch": True, "mem": 1, "_waiting": waiting}, {"voltage": None, "irradiation_flux": None}, {"device": device})
+    field.start(
+        {"batch": True, "mem": 1, "_waiting": waiting},
+        {"voltage": None, "irradiation_flux": None, "mode": "full"},
+        {"device": device},
+    )
 
     assert handed == [waiting]
 

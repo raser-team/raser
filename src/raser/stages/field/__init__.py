@@ -18,7 +18,6 @@ from pathlib import Path
 
 from raser.core.device.build_device import Detector
 from raser.core.field.reading import changed
-from raser.core.field.solved import DEFAULT_MODE
 from raser.core.field.solved import HAS_DEVSIM
 from raser.lifecycle import nodes
 from raser.lifecycle.slices import Shared
@@ -70,7 +69,7 @@ def _settings(options, device):
         {
             "voltage": float(bias) if bias is not None else float(my_d.voltage),
             "irradiation_flux": float(flux) if flux is not None else float(my_d.irradiation_flux),
-            "mode": options.get("mode") or DEFAULT_MODE,
+            "mode": options["mode"],
             **settings(options),
         }
     )
@@ -372,7 +371,6 @@ WORKFLOW = Workflow(
     job=solve,
     command=job_command,
     keys=("irradiation_flux", "mode"),
-    defaults={"irradiation_flux": None, "mode": DEFAULT_MODE},
     seeds=False,
     outdated=outdated,
     settings=settings,
@@ -445,10 +443,13 @@ def start(kwargs, options, files):
     not the device's; as jobs on the cluster when the command has -b."""
     device = files["device"]
     my_d = Detector(device["det_name"], device)
-    words = ["field", device["det_name"], "-bias", str(my_d.voltage)]
+    # Every setting of the field is given: its config may hold none.
+    words = ["field", device["det_name"], "-bias", str(my_d.voltage), "--mode", options["mode"]]
     flux = _flux_of_run(my_d, options)
     if flux != float(my_d.irradiation_flux):
         words += ["--scan", f"irradiation_flux={flux:g}"]
+    else:
+        words += ["--set", "irradiation_flux=null"]
     # What the point changed in the device file, the field is solved for too,
     # in a folder of its own; the bias is -bias.
     for address in sorted(key for key in options if key.startswith("device.") and key != "device.bias.voltage"):
@@ -502,7 +503,7 @@ def register(subparsers):
         "--mode",
         choices=("full", "semi_fast", "fast"),
         help="how the field is found: solved in full, the planar field with a solved weighting field, or closed forms; "
-        "full by default, fast where devsim is not installed",
+        "that of the field's config.json when not given",
     )
     parser.add_argument("-bias", help="bias voltage", type=float)
     parser.add_argument(

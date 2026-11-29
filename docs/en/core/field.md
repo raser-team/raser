@@ -443,7 +443,7 @@ On constructing `DevsimField(device_name, voltage, read_out_contact, bounds, res
 - `save_milestone.py`: disk saving, plotting, and `node.json` recording (`save_record`, `save_solved`).
 - `saved_point.py`: single-point small-signal capacitance from a saved point.
 - `reading.py`: `Reading` wrapper tracking device parts read during solving.
-- `solved.py`: reads capacitance and undepleted layer from a field node; `DEFAULT_MODE` (`"full"` when DEVSIM is installed, otherwise `"fast"`).
+- `solved.py`: reads capacitance and undepleted layer from a field node; `HAS_DEVSIM` (whether DEVSIM is installed).
 - `assets.py`: field filenames (`voltage_label`, `field_pickle_path`, `resolve_field_pickle`).
 - `devsim_field.py`: `DevsimField` interpolated queries, caching, and planar gain.
 - `interpolation.py`: 1D/2D/3D interpolators and central-difference function `calculate_gradient`.

@@ -4,7 +4,7 @@ Slice:        reconstruction, writes reconstruction.h5; with several
               positions reconstruction.<position> for each trigger.<position>
 Needs:        trigger (the events recorded) and digitizer (their digitized
               waveforms), trigger.<position> and digitizer.<position> with positions
-Options:      (their defaults are declared with the chain, in raser.stages.chain)
+Options:      (from the reconstruction section of config.json)
               threshold            of the times and the area [mV]
               amplitude_threshold  of the selected events [mV]
               fractions            of the constant-fraction times

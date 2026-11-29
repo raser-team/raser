@@ -92,8 +92,7 @@ class Workflow:
     # another. A slice is run again when what it or a slice it reads
     # (Slice.needs) reads changed; the slices it does not read stay as they are.
     slices: tuple = ()
-    keys: tuple = ()  # the options an experiment may set
-    defaults: Mapping = field(default_factory=dict)  # their values when nobody set them
+    keys: tuple = ()  # the options an experiment may set; their values are those of config.json
     components: Mapping = field(default_factory=dict)  # kind of json file -> the option naming it
     # Those of the options of `components` that may be null: a null one names
     # no file of its kind, as trigger.device names no trigger device of its own.
@@ -129,10 +128,9 @@ class Workflow:
     # the options of a command -> its experiment folder, for an experiment that
     # is not at work/<device>/<words>, such as one inside another experiment
     folder: Callable | None = None
-    # Groups of keys of which one is given: a key of a group given in a layer
-    # (the command line, then the config's "set", then the defaults) leaves
-    # out the others of its group from the layers below; two of a group in
-    # one layer are an error.
+    # Groups of keys of which one is given: a key of a group given on the
+    # command line leaves out the others of its group in the config's "set";
+    # two of a group in one layer are an error.
     exclusive: tuple = ()
     # More than one device: name -> (its device, None for the one the command
     # names; the positions it takes). Each device file is files[name]["device"],
@@ -157,9 +155,6 @@ class Workflow:
     # of a point together, so it is no slice of a job: the command runs it
     # when its jobs are done, and so does the last job on the cluster.
     analysis: Callable | None = None
-
-    def __post_init__(self):
-        _one_of_each_group(self.exclusive, self.defaults, f"the defaults of {self.name}")
 
     @property
     def words(self):
@@ -206,7 +201,7 @@ def execute(workflow, kwargs, register=True):
         return _run_job(workflow, kwargs)  # one of the jobs started below
 
     # The experiment: a folder with a config.json, here or at the default place.
-    # Its options are the defaults, then the config's "set", then the command line.
+    # Its options are the config's "set", then the command line.
     identity = {"workflow": workflow.name}
     if workflow.device:
         identity["device"] = kwargs["det_name"]
@@ -234,6 +229,11 @@ def execute(workflow, kwargs, register=True):
 def _execute(workflow, kwargs, register, root, config, identity, release):
     """execute, from the config of the experiment in `root` on; `release`
     lets go of the lock of the config."""
+    if not config and register:
+        raise FileNotFoundError(
+            f"{root / 'config.json'}: no such file; the settings of an experiment are those of its config.json. "
+            "Make a project with `raser new --from <example> <path>`"
+        )
     given = {key: kwargs[key] for key in workflow.keys if kwargs.get(key) is not None}
     # --set: one value at an address, written as --scan writes it.
     address = {name: key for key, name in config.get("names", {}).items()}
@@ -340,8 +340,9 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
         record.update(commit=commit, options=options, files=files)
         if workflow.settings:
             record["settings"] = workflow.settings(kwargs)
+        left_out = {key for key in scan if given_here.get(key) is None}  # scanned, and not in this point
         for k, piece in enumerate(workflow.slices):
-            record.setdefault("slices", {})[piece.name] = _read_by(workflow, kwargs, given_here, k)
+            record.setdefault("slices", {})[piece.name] = _read_by(workflow, kwargs, given_here, k, left_out)
             record.setdefault("held_in", {})[piece.name] = held_in[k]
         _stamp(workflow, record, options, files)
         record = json.loads(json.dumps(record))
@@ -518,16 +519,14 @@ def _close(handles) -> None:
 
 
 def _write_config(workflow, kwargs, register, root, config, identity, given, scan, same_seeds, address, fixed_here):
-    """config.json: made with what this command gives when there is none;
-    else what --scan and --set give joins it."""
+    """config.json: what --scan and --set give joins it. An experiment that
+    has none runs only for a shared slice of another (register=False): its
+    config names it and holds no settings, the command gives them all."""
     if not config:
         root.mkdir(parents=True, exist_ok=True)
-        new = {**identity, "set": given if register else {}, "scan": scan if register else {}}
+        new = {**identity, "set": {}, "scan": {}}
         if workflow.seeds:
             new["same_seeds"] = same_seeds
-        if workflow.sections:
-            # written whole: what the experiment takes where nothing is given
-            new["set"] = {**workflow.defaults, **new["set"]}
         _write(root / "config.json", written_config(workflow, new))
     elif register and (kwargs["scan"] or fixed_here):
         # A scan or a --set given to an experiment that exists joins its config,
@@ -998,14 +997,14 @@ def _points(workflow, kwargs, config, given) -> tuple[dict, dict]:
             **config,
             **{part: {key: v for key, v in config.get(part, {}).items() if not key.startswith(replaced)} for part in ("set", "scan")},
         }
-    fixed = {**workflow.defaults, **config.get("set", {}), **given}
+    fixed = {**config.get("set", {}), **given}
     if workflow.sections:
         # every setting is there, None where nothing sets it, as config.json holds them:
         # the first command and the ones after it read the same
         fixed = {**dict.fromkeys(workflow.keys), **fixed}
     # Of a group of keys of which one is given, the highest layer that gives
     # one decides; the others of the group from the layers below are left out.
-    layers = (("the command line", given), ('the "set" of config.json', config.get("set", {})), ("the defaults", workflow.defaults))
+    layers = (("the command line", given), ('the "set" of config.json', config.get("set", {})))
     for group in workflow.exclusive:
         top = next((layer for where, layer in layers if _one_of_each_group([group], layer, where)), None)
         for key in group:
@@ -1038,6 +1037,16 @@ def _points(workflow, kwargs, config, given) -> tuple[dict, dict]:
             for key in group:
                 if key != scanned[0]:
                     fixed.pop(key, None)
+    if not workflow.sections:
+        # Every setting is in the "set" of config.json, null where it takes none;
+        # of a group of keys, one of them.
+        there = {*config.get("set", {}), *given, *scan}
+        groups = [next((group for group in workflow.exclusive if key in group), (key,)) for key in workflow.keys]
+        if missing := [key for key, group in zip(workflow.keys, groups) if not there.intersection(group)]:
+            raise ValueError(
+                f'the "set" of the config.json of {workflow.name} has no {", ".join(missing)}: '
+                f"it holds every setting of the experiment, {', '.join(workflow.keys)}; null where none is taken"
+            )
     for key, values in scan.items():
         _check_folder_names(key, values)
     label = {key: _label(key, names, workflow) for key in scan}
@@ -1049,7 +1058,10 @@ def _points(workflow, kwargs, config, given) -> tuple[dict, dict]:
             )
     # A scanned address that no file of the run holds is told before any point is made.
     _point(
-        workflow, kwargs, {**dict.fromkeys(key for key in scan if "." in key and key not in workflow.keys), **fixed}
+        workflow,
+        kwargs,
+        {**dict.fromkeys(key for key in scan if "." in key and key not in workflow.keys), **fixed},
+        left_out=set(scan),
     )
     # folder inside the experiment -> (options, files, the options given, per
     # slice the folder of the point whose run holds it)
@@ -1061,7 +1073,7 @@ def _points(workflow, kwargs, config, given) -> tuple[dict, dict]:
         options the slice and the ones before it do not read, as far as those
         options do not make a measurement of its own (Slice.new_events)."""
         given_here = {**fixed, **values}
-        options, files = _point(workflow, kwargs, given_here)
+        options, files = _point(workflow, kwargs, given_here, left_out=set(scan) - set(values))
         name = "_".join(f"{label[key]}_{_text(options[key])}" for key in values)
         if name in points and any(points[name][0].get(key) != options.get(key) for key in scan):
             other = {key: points[name][0].get(key) for key in scan}
@@ -1085,8 +1097,10 @@ def _points(workflow, kwargs, config, given) -> tuple[dict, dict]:
     return scan, points, list(dict.fromkeys(asked))
 
 
-def _point(workflow, kwargs, options) -> tuple[dict, dict]:
-    """The options and json files of one run, from the options that were set."""
+def _point(workflow, kwargs, options, left_out=()) -> tuple[dict, dict]:
+    """The options and json files of one run, from the options that were set.
+    A scanned setting that the point leaves out names no file of it: the
+    slices it holds do not read that file."""
     options = dict(options)
 
     # The json files the run uses: the device, and the files its options name.
@@ -1097,7 +1111,7 @@ def _point(workflow, kwargs, options) -> tuple[dict, dict]:
     elif workflow.device:
         files["device"] = device_json(kwargs["det_name"])
     for kind, key in workflow.components.items():
-        if key in workflow.nullable and options.get(key) is None:
+        if (key in workflow.nullable or key in left_out) and options.get(key) is None:
             continue
         if options.get(key) is None:
             raise ValueError(f"config.json has no {key}: it names the {kind} of the experiment")
@@ -1139,7 +1153,7 @@ def _point(workflow, kwargs, options) -> tuple[dict, dict]:
 SLICED = ("options", "files", "slices")  # the part of a record that the slices judge
 
 
-def _read_by(workflow, kwargs, given, k) -> dict:
+def _read_by(workflow, kwargs, given, k, left_out=()) -> dict:
     """The options and files that the k-th slice reads, itself or through the
     slices it reads, when the options `given` were set. The options of the
     other slices are not given here: the files they name are left out, and a
@@ -1150,6 +1164,7 @@ def _read_by(workflow, kwargs, given, k) -> dict:
         replace(workflow, components=named),
         kwargs,
         {key: value for key, value in given.items() if key in mine},
+        left_out=left_out,
     )
     return {"options": {key: options[key] for key in options if key in mine}, "files": files}
 

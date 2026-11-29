@@ -3,9 +3,8 @@ an experiment run up to that stage, with what it lacks before it, the field
 among it. raser field is the stage command of the field.
 
 The target is an experiment folder, which its config.json names the
-workflow and the device of, or a device, whose experiment is
-work/<device>/signal, made with the defaults of the stages when it is not
-there."""
+workflow and the device of, or a device, whose experiment is the signal of
+its project, <project>/signal, run with the config.json there."""
 
 import json
 import os

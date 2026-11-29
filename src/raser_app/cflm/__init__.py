@@ -36,11 +36,6 @@ class Cflm(Experiment):
         return Workflow(
             name=cls.name,
             keys=tuple(key for key in chain.KEYS if not key.startswith("deposit.")),
-            defaults={
-                **{key: value for key, value in chain.DEFAULTS.items() if not key.startswith("deposit.")},
-                "current.plots": 0,
-                "digitizer.plots": 0,
-            },
             sections=chain.SECTIONS,
             scanned=chain.SCANNED,
             slots={key: kind for key, kind in chain.SLOTS.items() if not key.startswith("deposit.")},

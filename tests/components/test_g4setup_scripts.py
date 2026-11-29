@@ -82,8 +82,12 @@ def test_a_change_of_the_script_alone_makes_a_run_out_of_date(
     monkeypatch.setattr(workflow, "_commit", lambda: "abc")
     (project / "world.py").write_text(SCRIPT)
     toy = Workflow(
-        name="toy", job=lambda options: None, keys=("g4setup",), defaults={"g4setup": "world"},
+        name="toy", job=lambda options: None, keys=("g4setup",),
         components={"g4setup": "g4setup"}, readers={"g4setup": loader.read_g4setup}, device=False, seeds=False,
+    )
+    (tmp_path / "toy").mkdir()
+    (tmp_path / "toy" / "config.json").write_text(
+        json.dumps({"workflow": "toy", "set": {"g4setup": "world"}, "scan": {}})
     )
     kwargs = {"batch": False, "mem": 1, "dry_run": False, "scan": [], "_entry_command_prefix": ("toy",)}
     execute(toy, kwargs)

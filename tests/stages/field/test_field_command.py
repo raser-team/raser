@@ -22,7 +22,7 @@ def _parsed(*words: str) -> dict[str, Any]:
     argv = ["field", "HPK-Si-PiN", *words]
     run = {"_run_path": "/no such folder", "_files": {"device": device_json("HPK-Si-PiN")}}
     parsed = vars(build_parser().parse_args(argv))
-    parsed["mode"] = parsed["mode"] or field.WORKFLOW.defaults["mode"]
+    parsed["mode"] = parsed["mode"] or "full"
     return {**parsed, "_argv": argv, **run}
 
 
