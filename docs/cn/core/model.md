@@ -290,14 +290,14 @@ SRH 复合率公式见文献 [1]（第 1.5.4 节）与原始文献 [14]，Hurkx 
 
 ### 单一公式双端编译与求值（`formula.py`）
 
-为了让载流子漂移（Python 数值计算）与 DEVSIM 场求解器（符号表达式及其自动求导 `diff`）共用同一物理定义，`Formula(text, variables, **parameters)` 用 DEVSIM 表达式子集（`abs`、`exp`、`log`、`pow`、`sqrt`、`tanh`、`ifelse(condition, a, b)` 与幂运算符 `^`）只写一次公式，并按以下步骤初始化与求值：
+为了让载流子漂移（Python 数值计算）与 DEVSIM 场求解器（符号表达式及其自动求导 `diff`）共用同一物理定义，`Formula(text, variables, **parameters)` 用 DEVSIM 表达式子集（`abs`、`exp`、`log`、`pow`、`tanh`、`ifelse(condition, a, b)` 与幂运算符 `^`）只写一次公式，并按以下步骤初始化与求值：
 
 1. **参数词法替换（`_substitute` 与 `Formula.__init__`）**：将 `variables` 转为元组 `self.variables = tuple(variables)`。按 `**parameters` 的传入顺序遍历每个 `(name, value)`，用正则表达式 `(?<![\w.@])<name>(?![\w@])` 匹配独立的完整标识符（不匹配带小数点或 DEVSIM 节点后缀 `@n0`/`@n1` 的部分词），替换为加圆括号的 `f"({value})"` 存入 `self.text`。因为按顺序依次替换，排在前面的字符串参数可以引用自变量及排在它后面的参数（如 `BAND_STRUCTURE` 中 `n_i` 的公式先展开为 `N_c`、`N_v`、`E_g` 的关于 `T` 的子表达式，或 `_VAN_OVERSTRAETEN` 先展开 `gamma` 表达式再将其中 `hbarOmega`、`k`、`T0` 替换为数值）。
 2. **递归改写 `ifelse` 并编译 Python 字节码（`_closing` 与 `_python`）**：在 `self.text` 中用正则 `(?<!\w)ifelse\(` 搜索 `ifelse(`：
    - 若未找到，直接将字符串中的 `^` 替换为 Python 幂运算符 `**` 并返回；
    - 若找到，记左括号下标 `opening = match.end() - 1`，调用 `_closing(text, opening)` 从 `opening` 起逐字符扫描括号深度 `depth`（遇 `(` 加 `1`，遇 `)` 减 `1`，在 `depth == 1` 时记录顶层逗号下标，当 `depth == 0` 时返回右括号下标 `closing` 与逗号下标列表 `commas`）。若扫描完整个字符串 `depth` 仍未归零，抛出 `ValueError: unbalanced parentheses in <text>`；若顶层逗号个数 `len(commas) != 2`，抛出 `ValueError: ifelse takes three arguments in <text>`。随后对 `condition`、`if_true`、`if_false` 三个参数及括号前后的子串递归调用 `_python`，拼接为 Python 条件表达式 `(({if_true}) if ({condition}) else ({if_false}))`。
    - 调用 `compile(_python(self.text), "<formula>", "eval")` 生成字节码对象 `self._code`。
-3. **Python 数值求值（`Formula.value(**variables)`）**：核对传入的关键字参数名集合 `set(variables) == set(self.variables)`；若不相等，抛出 `ValueError: the formula takes <self.variables>, not <tuple(variables)>`。在屏蔽内置函数的受限全局字典 `{"__builtins__": {}, **_FUNCTIONS}`（仅开放 `_FUNCTIONS` 中的 `abs`、`math.exp`、`math.log`、`math.pow`、`math.sqrt`、`math.tanh`）中执行 `eval(self._code, ..., variables)` 返回结果。由于 `ifelse` 已转为 Python 三元条件表达式，求值具有短路特性，只计算命中的分支（例如当 $E = 0$ 时直接返回 `0`，不会触发另一分支中 `b / E` 的除零错误）。
+3. **Python 数值求值（`Formula.value(**variables)`）**：核对传入的关键字参数名集合 `set(variables) == set(self.variables)`；若不相等，抛出 `ValueError: the formula takes <self.variables>, not <tuple(variables)>`。在屏蔽内置函数的受限全局字典 `{"__builtins__": {}, **_FUNCTIONS}`（仅开放 `_FUNCTIONS` 中的 `abs`、`math.exp`、`math.log`、`math.pow`、`math.tanh`）中执行 `eval(self._code, ..., variables)` 返回结果。由于 `ifelse` 已转为 Python 三元条件表达式，求值具有短路特性，只计算命中的分支（例如当 $E = 0$ 时直接返回 `0`，不会触发另一分支中 `b / E` 的除零错误）。
 4. **DEVSIM 符号表达式生成（`Formula.devsim(in_conditions=None, **variables)`）**：首先核对 `set(variables) == set(self.variables)`，不一致时抛出 `ValueError: the formula takes <self.variables>, not <tuple(variables)>`。
    - 若传入了 `in_conditions` 字典，先对 `self.text` 调用 `_substitute_in_conditions(self.text, in_conditions)`：递归定位每一层 `ifelse(condition, if_true, if_false)`（括号不匹配或参数非 3 个时同样抛出 `ValueError`），**仅在第一个参数 `condition` 内**用 `_substitute` 将变量名替换为 `in_conditions` 给定的表达式；
    - 随后对整个表达式调用 `_substitute(..., variables)`，将其余位置的自变量名替换为求解器变量名或表达式。

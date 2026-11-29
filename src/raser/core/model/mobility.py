@@ -7,7 +7,7 @@ from .formula import Formula
 _SELBERHERR_HOLE = {
     "mu_LIF_p": "mu_LI_p / (1.0 + mu_LI_p * E / v_sat_p)",
     "mu_LI_p": "mu_min_p + (mu_L_p - mu_min_p) / (1.0 + pow(abs(N) / C_ref_p, alpha_p))",
-    "v_sat_p": "9.05e6 * sqrt(tanh(312.0 / T))",
+    "v_sat_p": "9.05e6 * pow(tanh(312.0 / T), 0.5)",
     "mu_L_p": "460.0 * pow(t, -2.18)",
     "mu_min_p": "45.0 * pow(t, -0.45)",
     "alpha_p": "0.72 * pow(t, 0.065)",
@@ -16,7 +16,7 @@ _SELBERHERR_HOLE = {
 _SELBERHERR_ELECTRON = {
     "mu_LIF_n": "2 * mu_LI_n / (1.0 + pow(1.0 + pow(2 * mu_LI_n * E / vsatn, beta_n), 1.0 / beta_n))",
     "mu_LI_n": "mu_min_n + (mu_L_n - mu_min_n) / (1.0 + pow(abs(N) / C_ref_n, alpha_n))",
-    "vsatn": "1.45e7 * sqrt(tanh(155.0 / T))",
+    "vsatn": "1.45e7 * pow(tanh(155.0 / T), 0.5)",
     "mu_L_n": "1430.0 * pow(t, -2.0)",
     "mu_min_n": "80.0 * pow(t, -0.45)",
     "beta_n": 2,
