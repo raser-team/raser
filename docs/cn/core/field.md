@@ -332,7 +332,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 
 只有一个半导体区域、没有别的区域的网格，结果与此前逐点相同。带 `"air"` 区域的二维网格（`ITk-Si-strip`、`DJLGAD_Ayyoub_strip`、`SiC_LGAD_strip`、`NJU-PiN` 的二维网格、`MIM-Diamond`）此前不解空气里的电势，空气区域只用来放电极；现在空气里也解，表面附近的电场会变，这些网格要补上 `interface`。
 
-HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界面。它的 `create_parameter` 转交 `hemt_material_params.initialize_hemt_materials`：按 `hemt_physics.al_mole_fraction` 和所选文献参数（`polarization_parameter_set` 取 `"ambacher_1999"` 或 `"lee_2002"`，`band_parameter_set` 另可取 `"ibbetson_2000_x034"`，缺省都是 `"ambacher_1999"`）给 `AlGaN_barrier`、`GaN_buffer` 写入有效态密度、禁带、介电常数、导带偏移 `EcOffset_eV`、极化面电荷 `SigmaPol_C_cm2` 与肖特基势垒 `SchottkyPhiBn_eV`。温度不是 `300` K、两个区域的材料不是 `AlGaN`、`GaN` 时抛出 `ValueError`。
+HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界面。它的 `create_parameter` 转交 `hemt_material_params.initialize_hemt_materials`：按 `hemt_physics` 的 Al 组分 `al_mole_fraction`、势垒是否赝晶 `pseudomorphic_barrier`、是否 Ga 面 `ga_face` 和所选文献参数（`polarization_parameter_set` 取 `"ambacher_1999"` 或 `"lee_2002"`，`band_parameter_set` 另可取 `"ibbetson_2000_x034"`，只用于 $x = 0.34$）给 `AlGaN_barrier`、`GaN_buffer` 写入有效态密度、禁带、介电常数、导带偏移 `EcOffset_eV`、极化面电荷 `SigmaPol_C_cm2` 与肖特基势垒 `SchottkyPhiBn_eV`。这五个键都要写，两个开关只取 `true`、`false`。有效态密度按电子有效质量 $0.22\,m_0$ 算，只有 `"lee_2002"` 能带参数让 AlGaN 的有效质量随 $x$ 变。缺键抛出 `KeyError`，开关不是布尔值抛出 `TypeError`；温度不是 `300` K、$x$ 不在 $[0, 1]$、`"ibbetson_2000_x034"` 用于 $|x - 0.34| > 0.002$、参数集名字不认得、两个区域的材料不是 `AlGaN`、`GaN` 时抛出 `ValueError`。
 
 ### 偏压扫描与收敛
 

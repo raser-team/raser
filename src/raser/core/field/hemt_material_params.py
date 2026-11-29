@@ -11,7 +11,7 @@ import math
 
 import devsim
 
-def _hemt_ambacher_values(x, pseudomorphic=True, ga_face=True):
+def _hemt_ambacher_values(x, pseudomorphic, ga_face):
     if not 0.0 <= x <= 1.0:
         raise ValueError("hemt_physics.al_mole_fraction must be between 0 and 1")
     a_gan = 3.189
@@ -39,8 +39,8 @@ def _hemt_ambacher_values(x, pseudomorphic=True, ga_face=True):
 def _hemt_literature_values(v, cfg):
     """Literature-based material sets; never fit intrinsic P to Hall ns."""
     x = v["x"]
-    pol = cfg.get("polarization_parameter_set", "ambacher_1999")
-    band = cfg.get("band_parameter_set", "ambacher_1999")
+    pol = cfg["polarization_parameter_set"]
+    band = cfg["band_parameter_set"]
 
     if pol not in ("ambacher_1999", "lee_2002"):
         raise ValueError("Unknown polarization model: " + str(pol))
@@ -53,7 +53,7 @@ def _hemt_literature_values(v, cfg):
         a0 = 3.189
         a1 = 3.189 - 0.077*x
         strain = ((a0-a1)/a1
-                  if cfg.get("pseudomorphic_barrier", True)
+                  if cfg["pseudomorphic_barrier"]
                   else 0.0)
 
         e31 = -0.22 - 0.36*x
@@ -66,7 +66,7 @@ def _hemt_literature_values(v, cfg):
         psp_al = -0.029-0.052*x
 
         sigma = (psp_ga-psp_al-ppz)*(
-            1 if cfg.get("ga_face", True) else -1
+            1 if cfg["ga_face"] else -1
         )
 
         v.update(
@@ -146,10 +146,13 @@ def initialize_hemt_materials(detector, device, create_global_constant, create_n
     if abs(temperature - 300.0) > 1e-8:
         raise ValueError("Initial HEMT parameterization is restricted to 300 K")
 
+    for key in ("pseudomorphic_barrier", "ga_face"):
+        if not isinstance(hp[key], bool):
+            raise TypeError(f"hemt_physics.{key} must be true or false")
     values = _hemt_ambacher_values(
         float(hp["al_mole_fraction"]),
-        pseudomorphic=bool(hp.get("pseudomorphic_barrier", True)),
-        ga_face=bool(hp.get("ga_face", True)),
+        pseudomorphic=hp["pseudomorphic_barrier"],
+        ga_face=hp["ga_face"],
     )
     values = _hemt_literature_values(values, hp)
     regions = devsim.get_region_list(device=device)
