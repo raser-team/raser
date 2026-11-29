@@ -314,18 +314,18 @@ def _forget_devices():
 def read_of(kwargs):
     """What a full solve of the field reads from the device, and the axes of
     its mesh: {"read": ..., "axes": [...]}, as node.json holds them. The
-    device is built once for the electric field and once for the weighting
-    field; nothing is solved and no file is written. A device whose
-    weighting field cannot be built has only the first."""
+    device is built once for the electric field and, when it has one, once
+    for the weighting field; nothing is solved and no file is written. A
+    HEMT device (hemt_physics.transport_model "drift_diffusion_v1" in its
+    file) is solved by its own transport solver, which has no weighting
+    field; every other device has one, and an error in building it is
+    raised."""
     built = build({**kwargs, "wf": False}, write=False)
     read = _merged({"attributes": {}, "keys": {}, "files": {}}, built.MyDetector.read)
     axes = list(mesh_axes(built.MyDetector))
     _forget_devices()
     if not built.hemt:
-        try:
-            read = _merged(read, build({**kwargs, "wf": True}, write=False).MyDetector.read)
-        except ValueError:
-            pass
+        read = _merged(read, build({**kwargs, "wf": True}, write=False).MyDetector.read)
         _forget_devices()
     return json.loads(json.dumps({"read": read, "axes": axes}))
 
