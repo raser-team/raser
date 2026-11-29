@@ -68,8 +68,8 @@ OKUTO = {
 # asymptote. Energies are in eV and lengths in cm, so that E * mfp is the energy
 # in eV a carrier gains over mfp in the field E in V/cm.
 THORNBER = {
-    "electron": Formula("E / eps_i * exp(-eps_i * E_R / pow(E * mfp, 2))", ["E"], eps_i=10.0, mfp=2.99e-7, E_R=0.36),
-    "hole": Formula("E / eps_i * exp(-eps_i * E_R / (E * mfp * (E_R + E * mfp)))", ["E"], eps_i=7.0, mfp=3.25e-7, E_R=0.36),
+    "electron": Formula("E / eps_i * exp(-eps_i * E_R / pow(E * mfp, 2))", ["E", "T"], eps_i=10.0, mfp=2.99e-7, E_R=0.36),
+    "hole": Formula("E / eps_i * exp(-eps_i * E_R / (E * mfp * (E_R + E * mfp)))", ["E", "T"], eps_i=7.0, mfp=3.25e-7, E_R=0.36),
 }
 
 

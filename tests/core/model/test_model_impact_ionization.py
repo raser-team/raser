@@ -51,5 +51,5 @@ def test_thornber_coefficients_of_4h_sic_take_the_konstantinov_parameters(field:
     electron = field / 10.0 * math.exp(-10.0 * 0.36 / (field * 29.9e-8) ** 2)
     hole = field / 7.0 * math.exp(-7.0 / ((field * 32.5e-8) ** 2 / 0.36 + field * 32.5e-8))
 
-    assert THORNBER["electron"].value(E=field) == pytest.approx(electron, rel=1e-12)
-    assert THORNBER["hole"].value(E=field) == pytest.approx(hole, rel=1e-12)
+    assert THORNBER["electron"].value(E=field, T=300.0) == pytest.approx(electron, rel=1e-12)
+    assert THORNBER["hole"].value(E=field, T=300.0) == pytest.approx(hole, rel=1e-12)

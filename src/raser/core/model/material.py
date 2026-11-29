@@ -20,6 +20,7 @@ from raser.supports.output import output
 
 from .constants import ELECTRON_MASS_KG
 from .impact_ionization import OKUTO
+from .impact_ionization import THORNBER
 from .impact_ionization import VAN_OVERSTRAETEN
 from .impact_ionization import hatakeyama
 from .mobility import MOBILITY
@@ -28,8 +29,16 @@ from .mobility import MOBILITY
 # 3rd ed. (2007), appendix G; 4H-SiC: 9.76, along the c axis; diamond: 5.7.
 RELATIVE_PERMITTIVITY = {"Si": 11.9, "SiC": 9.76, "Diamond": 5.7}
 
-# The impact ionization models each material can select.
-AVALANCHE_MODELS = {"Si": ("vanOverstraeten", "Okuto"), "SiC": ("Hatakeyama",), "Diamond": ()}
+# The impact ionization models each material can select, each name the two
+# Formula of its electrons and its holes.
+AVALANCHE_MODELS = {
+    "Si": {"vanOverstraeten": VAN_OVERSTRAETEN, "Okuto": OKUTO},
+    "SiC": {
+        "Hatakeyama": {"electron": hatakeyama("electron"), "hole": hatakeyama("hole")},
+        "Fine_exponential_models": THORNBER,
+    },
+    "Diamond": {},
+}
 
 class Material:
 
@@ -40,6 +49,15 @@ class Material:
             self.mobility_model = mobility_model
         if avalanche_model != None:
             self.avalanche_model = avalanche_model
+        self.mobility = MOBILITY.get((self.mat_name, self.mobility_model))
+        if self.mobility is None:
+            raise ValueError("Mobility model {} is not defined for {}".format(self.mobility_model, self.mat_name))
+        if self.avalanche_model is None:
+            self.impact_ionization = None
+        elif self.avalanche_model not in AVALANCHE_MODELS[self.mat_name]:
+            raise ValueError("Avalanche model {} is not defined for {}".format(self.avalanche_model, self.mat_name))
+        else:
+            self.impact_ionization = AVALANCHE_MODELS[self.mat_name][self.avalanche_model]
 
     def mat_database(self):
         m_e = ELECTRON_MASS_KG
@@ -65,11 +83,8 @@ class Material:
 
     def cal_mobility(self, temperature, input_doping, charge, electric_field):
         """ Define Mobility Model """
-        models = MOBILITY.get((self.mat_name, self.mobility_model))
-        if models is None:
-            raise ValueError("Mobility model {} is not defined for {}".format(self.mobility_model, self.mat_name))
         carrier = "hole" if charge > 0 else "electron"
-        return models[carrier].value(T=temperature, N=input_doping, E=electric_field)
+        return self.mobility[carrier].value(T=temperature, N=input_doping, E=electric_field)
     
     def draw_velocity(self, temperature, Neff):
         if plt is None:
@@ -107,34 +122,14 @@ class Material:
     def cal_coefficient(self, electric_field, charges, temperature):
         """ Define Avalanche Model """
 
-        if self.avalanche_model not in AVALANCHE_MODELS[self.mat_name]:
-            raise ValueError("Avalanche model {} is not defined for {}".format(self.avalanche_model, self.mat_name))
+        if self.impact_ionization is None:
+            raise ValueError("Material {} has no avalanche model".format(self.mat_name))
 
-        coefficient = 0.
-
-        E = electric_field # V/cm
-        T = temperature # K
-
-        # van Overstraeten – de Man Model
-        if(self.avalanche_model == 'vanOverstraeten'):
-            if( charges < 0 ):
-                coefficient = VAN_OVERSTRAETEN["electron"].value(E=E, T=T)
-            if( charges > 0 ):
-                coefficient = VAN_OVERSTRAETEN["hole"].value(E=E, T=T)
-
-        if(self.avalanche_model == 'Okuto'):
-            if( charges < 0):
-                coefficient = OKUTO["electron"].value(E=E, T=T)
-            if( charges > 0):
-                coefficient = OKUTO["hole"].value(E=E, T=T)
-
-        if(self.avalanche_model == 'Hatakeyama'):
-            if( charges < 0):
-                coefficient = hatakeyama("electron").value(E=E, T=T)
-            if (charges > 0):
-                coefficient = hatakeyama("hole").value(E=E, T=T)
-
-        return coefficient
+        if charges < 0:
+            return self.impact_ionization["electron"].value(E=electric_field, T=temperature)
+        if charges > 0:
+            return self.impact_ionization["hole"].value(E=electric_field, T=temperature)
+        return 0.
 
 
 def main():
