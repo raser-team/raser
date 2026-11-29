@@ -41,7 +41,7 @@ $$\Delta t = t_{\text{reco}} - t_{\text{truth}}, \qquad t_{\text{truth}} = \min_
 换源就是换装置 `source` 块指的源组件，链和输出不变：
 
 - **$\beta$ 源**：`device_alone` 写的是 `decay/Sr90`（`raser/components/deposit/decay/Sr90.json`，`"kind": "decay_source"`）。每个事例等概率抽取 $^{90}\text{Sr}$（`[38, 90]`）或子核 $^{90}\text{Y}$（`[39, 90]`）在 `decay/Sr90` 所带铜准直孔（`par_radius = 0`，孔半径 `500` $\mu\text{m}$、长 `3000` $\mu\text{m}$、外边长 `8000` $\mu\text{m}$，见 [`../components/deposit.md`](../components/deposit.md)）的入口面上静止衰变一次，实验从准直孔出口面的出射分布发出粒子。电子穿透器件，整条径迹穿过灵敏区，近似最小电离粒子。
-- **$\alpha$ 源**：例如 `decay/Am241`（`raser/components/deposit/decay/Am241.json`，`"kind": "decay_source"`，`par_type = "alpha"`，单能动能 `par_energy = 5.54` $\text{MeV}$）。$\alpha$ 粒子在器件表层很浅的深度内停下，能量沉积集中在入射面附近。
+- **$\alpha$ 源**：例如 `decay/Am241`（`raser/components/deposit/decay/Am241.json`，`"kind": "decay_source"`，`nuclides = [[95, 241]]`，Geant4 模拟 $^{241}\text{Am}$ 衰变，$\alpha$ 主线 $5.486\ \text{MeV}$）。$\alpha$ 粒子在器件表层很浅的深度内停下，能量沉积集中在入射面附近。
 - **激光**：单光子吸收（`"SPA"`）或双光子吸收（`"TPA"`），从顶面、底面或侧面（`"top"`、`"bottom"`、`"edge"`）入射，在焦点 $(x_{\text{focus}}, y_{\text{focus}}, z_{\text{focus}}) = (\text{fx\_rel}\cdot l_x,\, \text{fy\_rel}\cdot l_y,\, \text{fz\_rel}\cdot l_z)$（单位 $\mu\text{m}$）附近产生载流子。激光组件的键见 [`../components/deposit.md`](../components/deposit.md)。
 
 - **束流**：单能粒子束（`"kind": "beam"`），例如质子束 `beam/proton`（`raser/components/deposit/beam/proton.json`，`par_type = "proton"`，动能 `par_energy = 1000.0` $\text{MeV}$，横向随机偏移半宽 `par_randx = par_randy = 0` $\mu\text{m}$）。一个事例里可以发射单个粒子，也可以通过 `particles` 列表同时发射多个粒子（见 [`../apps/bmos.md`](../apps/bmos.md)）。

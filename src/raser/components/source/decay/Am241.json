@@ -1,7 +1,8 @@
 {
     "name" : "Am241",
     "kind" : "decay_source",
-    "description" : "Am-241 alpha source",
-    "par_type" : "alpha",
-    "par_energy" : 5.54
+    "description" : "Am-241 alpha source: every event is one decay of Am-241 at rest, at a point; what the decay emits goes isotropically within 1 degree of the axis",
+    "nuclides" : [[95, 241]],
+    "par_radius" : 0,
+    "par_cone" : 1
 }

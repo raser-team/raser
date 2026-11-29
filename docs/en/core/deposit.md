@@ -557,7 +557,7 @@ A `toy_mip` source may contain only the keys in the table below and the common k
 | `beam/electron`, `beam/muon`, `beam/pion`, `beam/proton` | `beam` | `e-`, `mu-`, `pi-`, `proton`, $1000\ \text{MeV}$ |
 | `beam/proton_3GeV_spread` | `beam` | $3000\ \text{MeV}$ protons, `par_randx = par_randy = 728.6` $\mu\text{m}$ |
 | `decay/Sr90` | `decay_source` | Nuclides Sr-90 and Y-90 with equal probability, `par_radius = 0` $\mu\text{m}$, copper collimator `collimator = {"material": "G4_Cu", "length": 3000, "radius": 500, "outer_side": 8000}` (typical copper collimator dimensions; the actual source used should match the physical object) |
-| `decay/Am241` | `decay_source` | Emits $5.54\ \text{MeV}$ `alpha` via `par_type` and `par_energy` |
+| `decay/Am241` | `decay_source` | Decays of $^{241}\text{Am}$ (`[95, 241]`) at rest at a point, the products going isotropically within $1^\circ$ of the axis; the $\alpha$ energies come from the Geant4 decay data (main lines $5.486$, $5.443$, $5.388\ \text{MeV}$) |
 | `toy/MIP` | `toy_mip` | Default track, `landau_sampling = true` |
 | `toy/MIP_pixel_edge`, `toy/MIP_pixel_edge_fast` | `toy_mip` | From $(600, 450, 0)$ to $(600, 450, 300)$ $\mu\text{m}$, `packets` equal to `50` and `5`, the latter without Landau sampling |
 | `toy/MIP_strip_edge` | `toy_mip` | Start $x$ sampled uniformly in $[150, 270]$ $\mu\text{m}$, standard deviation of $dx/dz$ equal to $10$ mrad |
