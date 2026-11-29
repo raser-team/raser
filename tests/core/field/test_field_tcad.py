@@ -142,3 +142,55 @@ def test_an_import_records_what_read_of_reads(tmp_path: Path, monkeypatch) -> No
     recorded = json.loads((folder / "node.json").read_text())
     assert recorded["read"] == tcad.read_of(Detector("CMOS_strip_tcad"))["read"]
     assert recorded["axes"] == tcad.read_of(Detector("CMOS_strip_tcad"))["axes"]
+
+
+def test_the_materials_of_a_cmos_strip_have_their_permittivities_or_conduct() -> None:
+    from raser.core.field.tcad import METALS, PERMITTIVITY
+
+    assert "Tungsten" in METALS
+    # an oxynitride between the oxide and the nitride, a silicon-rich oxide
+    # between the oxide and silicon
+    assert PERMITTIVITY["Oxide"] < PERMITTIVITY["Oxynitride"] < PERMITTIVITY["Nitride"]
+    assert PERMITTIVITY["Oxide"] < PERMITTIVITY["SRO"] < PERMITTIVITY["Silicon"]
+
+
+def _layer(name: str, material: str) -> None:
+    """A 1D layer 4 long of `material`, region "layer", between two electrodes."""
+    import devsim
+
+    devsim.create_1d_mesh(mesh=name)
+    devsim.add_1d_mesh_line(mesh=name, pos=0.0, ps=1.0, tag="left")
+    devsim.add_1d_mesh_line(mesh=name, pos=4.0, ps=1.0, tag="right")
+    devsim.add_1d_contact(mesh=name, name="left", tag="left", material="metal")
+    devsim.add_1d_contact(mesh=name, name="right", tag="right", material="metal")
+    devsim.add_1d_region(mesh=name, material=material, region="layer", tag1="left", tag2="right")
+    devsim.finalize_mesh(mesh=name)
+    devsim.create_device(mesh=name, device=name)
+
+
+@pytest.mark.parametrize(("material", "conducts"), [("Tungsten", True), ("Oxynitride", False)])
+def test_a_tungsten_region_of_a_tcad_file_conducts_everywhere(material: str, conducts: bool) -> None:
+    import devsim
+
+    from raser.core.field.tcad import conductive_nodes
+
+    _layer("wire", material)
+    try:
+        assert list(conductive_nodes("wire", "layer")) == [float(conducts)] * 5
+    finally:
+        devsim.delete_device(device="wire")
+        devsim.delete_mesh(mesh="wire")
+
+
+def test_a_region_of_a_material_not_known_is_refused_by_name() -> None:
+    import devsim
+
+    from raser.core.field.tcad import set_up_weighting
+
+    _layer("odd", "Hafnia")
+    try:
+        with pytest.raises(ValueError, match="layer.*Hafnia.*not known"):
+            set_up_weighting("odd", 1, {"layer": [0.0] * 5})
+    finally:
+        devsim.delete_device(device="odd")
+        devsim.delete_mesh(mesh="odd")
