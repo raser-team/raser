@@ -1,14 +1,15 @@
 {
     "det_name": "SiC-AC-LGAD",
     "det_model": "lgadstrip",
+    "electrodes": "strip",
     "material": "SiC",
 
     "l_x": 300,
     "l_y": 300,
     "l_z": 45,
 
-    "p_x": 100,
-    "read_ele_num": 3,
+    "p_x": 20,
+    "read_ele_num": 15,
 
     "doping": {
         "Acceptors": "3e19*step(3e-5-x)",
@@ -16,8 +17,8 @@
     },
 
     "U_const": -5e10,
-    "avalanche_bond": 3.0,
     "avalanche_model": "Hatakeyama",
+    "enable_gain": true,
     "parameter": {"name": "F_sat", "value": 1e5, "unit": "V/cm", "description": "saturation electricfield of TAT"},
 
     "bias": {
@@ -27,25 +28,22 @@
 
     "temperature": 300.0,
 
-    "area_factor": 1,
+    "area_factor": 0.03,
     "default_dimension": 2,
-    "read_out_contact": [
-        {"x_span": 0, "y_span": 0, "name": "top1"},
-        {"x_span": 0, "y_span": 0, "name": "top2"},
-        {"x_span": 0, "y_span": 0, "name": "top3"}
-    ],
+    "read_out_contact": [{"x_span": 0, "y_span": 0, "name": "node"}],
     "field_shift_x": 0,
 
-    "electrical": {
-        "bias_resistance_ohm": 1000000.0,
-        "ac_coupling_capacitance_pF": 3.109,
-        "sheet_resistance_ohm_per_square": 7000.0,
+    "comment": "p++ 3e19 over 0-0.3 um (measured device: p++ serves as both contact window and lateral resistive sheet). Sheet resistance 7000 ohm/sq: Asada 2018, Jpn. J. Appl. Phys. 57, 088002, p-type 4H-SiC measured fit extrapolated to 3e19 (rho ~ 0.211 ohm.cm) divided by the 0.295 um conducting thickness (5 nm depleted by charge balance) -> 7159; cross-checked with Burin 2025 (arXiv:2410.06798) TABLE XXX: 17 hole-mobility models + incomplete ionization, 8 of 10 models consistent at 2e18 predict 6.2-7.7 kohm/sq. No direct measurement exists: the p++ Van der Pauw structures in Gsponer 2025 (Sec. 6.3) failed because molten metal shorted the pads. The 0.3 um layer thickness is a literature assumption, pending SIMS/C-V.",
 
-        "_comment": "p++ 3e19 over 0-0.3 um (measured device: p++ serves as both contact window and lateral resistive sheet). Sheet resistance 7000 ohm/sq: Asada 2018, Jpn. J. Appl. Phys. 57, 088002, p-type 4H-SiC measured fit extrapolated to 3e19 (rho ~ 0.211 ohm.cm) divided by the 0.295 um conducting thickness (5 nm depleted by charge balance) -> 7159; cross-checked with Burin 2025 (arXiv:2410.06798) TABLE XXX: 17 hole-mobility models + incomplete ionization, 8 of 10 models consistent at 2e18 predict 6.2-7.7 kohm/sq. No direct measurement exists: the p++ Van der Pauw structures in Gsponer 2025 (Sec. 6.3) failed because molten metal shorted the pads. The 0.3 um layer thickness is a literature assumption, pending SIMS/C-V.",
-        "coupling_oxide_thickness_um": 0.2,
-        "pad_size_um": 60.0,
-        "pad_pitch_um": 100.0,
-        "pad_matrix": 3
+    "resistive_layer": {
+        "sheet_resistance": 7000.0,
+        "contact": "top",
+        "strips": {
+            "pad1": [1, 3],
+            "pad2": [6, 8],
+            "pad3": [11, 13]
+        },
+        "coupling": {"thickness": 0.2, "permittivity": 3.9}
     },
 
     "field": {
@@ -77,15 +75,8 @@
                 {"material": "air", "region": "air2", "xl": 0.0045, "xh": 0.0047}
             ],
             "contact": [
-                {"name": "top1", "material": "metal", "region": "SiC-AC-LGAD", "xl": 0, "xh": 0, "yl": 0.2e-2, "yh": 0.8e-2, "bloat": 1e-10},
-                {"name": "top2", "material": "metal", "region": "SiC-AC-LGAD", "xl": 0, "xh": 0, "yl": 1.2e-2, "yh": 1.8e-2, "bloat": 1e-10},
-                {"name": "top3", "material": "metal", "region": "SiC-AC-LGAD", "xl": 0, "xh": 0, "yl": 2.2e-2, "yh": 2.8e-2, "bloat": 1e-10},
+                {"name": "top", "material": "metal", "region": "SiC-AC-LGAD", "xl": 0, "xh": 0, "bloat": 1e-10},
                 {"name": "bot", "material": "metal", "region": "SiC-AC-LGAD", "xl": 0.0045, "xh": 0.0045, "bloat": 1e-10}
-            ],
-            "ac_contact": [
-                {"name": "top1", "material": "metal", "region": "SiC-AC-LGAD", "xl": 0, "xh": 0, "yl": 0.2e-2, "yh": 0.8e-2, "bloat": 1e-10},
-                {"name": "top2", "material": "metal", "region": "SiC-AC-LGAD", "xl": 0, "xh": 0, "yl": 1.2e-2, "yh": 1.8e-2, "bloat": 1e-10},
-                {"name": "top3", "material": "metal", "region": "SiC-AC-LGAD", "xl": 0, "xh": 0, "yl": 2.2e-2, "yh": 2.8e-2, "bloat": 1e-10}
             ]
         }
     }
