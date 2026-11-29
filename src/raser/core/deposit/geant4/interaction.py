@@ -7,7 +7,7 @@ Description:  interaction.py
 
 from typing import Any
 
-from raser.core.deposit.geant4.g4ppyy_runtime import g4b
+from raser.core.deposit.geant4.g4ppyy_runtime import g4b, hand_to_geant4
 from raser.supports.paths import component_path
 
 from ..deposits import Deposits, deposits_of_steps, joined
@@ -22,19 +22,6 @@ g4b.include("G4RadioactiveDecayPhysics.hh")
 g4b.include("G4HadronicParameters.hh")
 
 verbose = 0
-
-
-def _release_cppyy_ownership(value):
-    if isinstance(value, dict):
-        for item in value.values():
-            _release_cppyy_ownership(item)
-        return
-    if isinstance(value, (list, tuple, set)):
-        for item in value:
-            _release_cppyy_ownership(item)
-        return
-    if hasattr(value, "__python_owns__"):
-        value.__python_owns__ = False
 
 
 class GeneralG4Interaction:
@@ -244,16 +231,16 @@ class GeneralG4Interaction:
             return
 
         detector = self.my_g4d
-        _release_cppyy_ownership(vars(detector).values())
-        _release_cppyy_ownership(detector)
-        _release_cppyy_ownership(self.step_limiter_physics)
-        _release_cppyy_ownership(self.decay_physics)
-        _release_cppyy_ownership(self.physics_list)
+        hand_to_geant4(vars(detector))
+        hand_to_geant4(detector)
+        hand_to_geant4(self.step_limiter_physics)
+        hand_to_geant4(self.decay_physics)
+        hand_to_geant4(self.physics_list)
         for action in self.action_initialization.actions:
-            _release_cppyy_ownership(vars(action).values())
-            _release_cppyy_ownership(action)
-        _release_cppyy_ownership(self.action_initialization)
-        _release_cppyy_ownership(self.rand_engine)
+            hand_to_geant4(vars(action))
+            hand_to_geant4(action)
+        hand_to_geant4(self.action_initialization)
+        hand_to_geant4(self.rand_engine)
 
         self.my_g4d = None
         self.step_limiter_physics = None
