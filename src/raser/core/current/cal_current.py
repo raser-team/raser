@@ -182,7 +182,7 @@ class CalCurrent:
         logger.info("current calculation start...")
         self.t_bin = t_bin[1] if my_d.is_plugin() else t_bin[my_d.dimension]
         self.delta_t = delta_t[1] if my_d.is_plugin() else delta_t[my_d.dimension]
-        self.max_drift_time = max_drift_time_of(my_d, my_f, Material(my_d.material).cal_mobility)
+        self.max_drift_time = max_drift_time_of(my_d, my_f, Material(my_d.material, mobility_model=my_d.mobility_model).cal_mobility)
         creation_times = [float(position[3]) for position in track_position]
         # the window opens at the first creation; where it ends waits for the drift
         self.t_start = min(creation_times, default=0.0)
@@ -325,7 +325,7 @@ class CalCurrent:
         """Drift a cluster from each of `starts` (x, y, z [um], t [s]); None without any."""
         if not starts:
             return None
-        mobility = Material(my_d.material).cal_mobility
+        mobility = Material(my_d.material, mobility_model=my_d.mobility_model).cal_mobility
         clusters = [Cluster.starting(x, y, z, t, number) for (x, y, z, t), number in zip(starts, carriers)]
         # one cluster after another, each to its end: the order of the random draws
         for cluster in clusters:
