@@ -16,6 +16,7 @@ from .device_circuit import row_of_electrodes
 from .device_circuit import side_by_side
 from .solved import solved_capacitance
 from .solved import solved_undepleted
+from .solved import record_of
 
 VACUUM_PERMITTIVITY_F_M = 8.8541878128e-12
 VACUUM_PERMITTIVITY_F_CM = 8.8541878128e-14
@@ -170,8 +171,7 @@ def field_circuit(folder, my_d):
         row = json.loads(path.read_text(encoding="utf-8"))
     capacitance = None
     if row is None:
-        record = json.loads((Path(folder) / "run.json").read_text(encoding="utf-8"))
-        solved = record.get("solved", {}).get("capacitance", [])
+        solved = record_of(folder).get("solved", {}).get("capacitance", [])
         if float(my_d.voltage) in solved:
             capacitance = solved_capacitance(Path(folder), my_d.voltage)
     undepleted = None

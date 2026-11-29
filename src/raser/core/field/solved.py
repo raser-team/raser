@@ -7,10 +7,21 @@ records the flux, what the solve read from the device, and what is solved.
 
 import importlib.util
 import json
+from pathlib import Path
 
 from raser.supports.paths import project_path
 
 from .reading import changed
+
+NODE_RECORD = "node.json"
+
+
+def record_of(folder):
+    """What node.json of the field node `folder` records: the axes of its
+    files, what its solve read from the device and what it solved; {} when
+    there is none."""
+    record = Path(folder) / NODE_RECORD
+    return json.loads(record.read_text()) if record.is_file() else {}
 
 # The full and the semi_fast mode of a field are solved with devsim. Where
 # it is not installed the mode is the fast one, unless another is asked.
@@ -27,14 +38,20 @@ def _flux(record):
     return float(irradiation.get("irradiation_flux", 0))
 
 
+def _device_name(record):
+    """The name of the device a node.json record was solved for, as its read noted it."""
+    return record.get("read", {}).get("attributes", {}).get("det_name", "<device>")
+
+
 def solved_field(my_d, voltage, irradiation_flux, mode=DEFAULT_MODE):
     """The folder of the field of `my_d` at this flux, found in this mode,
     that holds the potential and the weighting field at this bias. An error
     says what is missing."""
     root = project_path("field")
     again = f"raser field {my_d.det_name} -bias {voltage} --mode {mode}"
+    # The options of a solve are in run.json, what it read and solved in node.json.
     records = {
-        path.parent: json.loads(path.read_text())
+        path.parent: {**json.loads(path.read_text()), **record_of(path.parent)}
         for path in [root / "run.json", *sorted(root.glob("*/run.json"))]
         if path.is_file()
     }
@@ -84,8 +101,8 @@ def solved_capacitance(folder, voltage):
     """The capacitance [F] of the device at this bias, as the field in
     `folder` gives it: the specific capacitance of the mesh times the area
     factor of the device. An error says what is missing."""
-    record = json.loads((folder / "run.json").read_text())
-    name = record["files"]["device"]["det_name"]
+    record = record_of(folder)
+    name = _device_name(record)
     solved = record.get("solved", {}).get("capacitance", [])
     if float(voltage) not in solved:
         raise FileNotFoundError(
@@ -101,13 +118,12 @@ def solved_undepleted(folder, voltage, area_cm2):
     gives it: (resistance [Ohm], capacitance [F]) of that layer for the area
     `area_cm2` [cm^2] the caller gives, or None when the device is fully
     depleted. An error says what is missing."""
-    record = json.loads((folder / "run.json").read_text())
-    device = record["files"]["device"]
+    record = record_of(folder)
     solved = record.get("solved", {}).get("undepleted", [])
     if float(voltage) not in solved:
         raise FileNotFoundError(
             f"the field in {folder} has no undepleted bulk at {voltage} V (solved at: {solved}): "
-            f"solve it with `raser field {device['det_name']} -bias {voltage}`"
+            f"solve it with `raser field {_device_name(record)} -bias {voltage}`"
         )
     layer = json.loads((folder / f"{float(voltage)}V.undepleted.json").read_text())
     if not layer["undepleted_width_um"]:

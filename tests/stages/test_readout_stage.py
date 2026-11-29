@@ -172,7 +172,7 @@ def test_a_planar_device_not_fully_depleted_is_read_out_through_its_undepleted_b
     # pF on 50 Ohm, lets it out after 0.26 ns
     field = tmp_path / "field"
     field.mkdir()
-    (field / "run.json").write_text(
+    (field / "node.json").write_text(
         json.dumps(
             {
                 "files": {"device": {"det_name": "HPK-Si-PiN", "area_factor": 0.0169}},
@@ -248,7 +248,7 @@ def test_a_row_of_strips_is_read_out_through_the_capacitances_its_field_stored(
     )
     # fully depleted at its bias
     bias_v = float(device["bias"]["voltage"])
-    (field / "run.json").write_text(
+    (field / "node.json").write_text(
         json.dumps(
             {
                 "files": {"device": {"det_name": "ITk-Si-strip"}},
@@ -304,7 +304,7 @@ def test_a_device_without_a_measured_capacitance_takes_the_one_its_field_solved(
     # quicker than the 0.85 ns of 50 Ohm on 16.9 pF: the peak is Q / C
     field = tmp_path / "field"
     field.mkdir()
-    (field / "run.json").write_text(
+    (field / "node.json").write_text(
         json.dumps(
             {
                 "files": {"device": {"det_name": "HPK-Si-PiN", "area_factor": 0.0169}},

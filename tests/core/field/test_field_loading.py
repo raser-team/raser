@@ -30,7 +30,7 @@ def _solved(folder: Path, axes: list[str]) -> None:
             "metadata": {"dimension": 1},
         }
         (folder / name).write_bytes(pickle.dumps(stored))
-    (folder / "run.json").write_text(json.dumps({"axes": axes}))
+    (folder / "node.json").write_text(json.dumps({"axes": axes}))
 
 
 def _field(folder: Path) -> DevsimField:
@@ -225,7 +225,7 @@ def test_devsim_field_loads_unstructured_3d_assets(tmp_path: Path) -> None:
         voltage=1,
     )
 
-    (tmp_path / "run.json").write_text(json.dumps({"axes": ["x", "y", "z"]}))
+    (tmp_path / "node.json").write_text(json.dumps({"axes": ["x", "y", "z"]}))
 
     field = DevsimField(
         "synthetic-3d",
@@ -253,7 +253,7 @@ def _write_field(directory: Path, points, potential, axes) -> None:
     ):
         _write_field_pickle(directory / name, points, values, voltage=voltage)
     if axes:
-        (directory / "run.json").write_text(json.dumps({"axes": list(axes)}))
+        (directory / "node.json").write_text(json.dumps({"axes": list(axes)}))
 
 
 def _grid_3d():
@@ -282,5 +282,5 @@ def test_a_field_folder_without_its_record_is_refused(tmp_path: Path) -> None:
     points = _grid_3d()
     _write_field(tmp_path, points, points[:, 0], axes=None)
 
-    with pytest.raises(FileNotFoundError, match="run.json is missing"):
+    with pytest.raises(FileNotFoundError, match="node.json is missing"):
         DevsimField("synthetic", 57, [{"name": "center"}], field_directory=tmp_path)

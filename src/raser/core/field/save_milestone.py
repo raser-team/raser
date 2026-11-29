@@ -19,6 +19,7 @@ from .create_parameter import create_parameter, delete_init
 from .conductive import conductive
 from .conductive import undepleted_bulk
 from .conductive import undepleted_layer_of_mesh
+from .solved import NODE_RECORD, record_of
 from raser.supports import figures
 from raser.supports.output import create_path
 
@@ -672,24 +673,19 @@ def milestone_save_wf_3D(device, v, path, contact_name, is_tcad, axes=None):
         pickle.dump(data, file)
 
 def save_record(path, **entries):
-    """Write what a solve records about its field into the run.json of the
-    field folder, beside what is recorded there already."""
-    record = {}
-    if os.path.exists(os.path.join(path, "run.json")):
-        with open(os.path.join(path, "run.json")) as file:
-            record = json.load(file)
+    """Write what a solve records about its field, the keys axes, read and
+    solved, into node.json of the field node, beside what is recorded there
+    already: the lifecycle writes its own keys into the same file."""
+    record = record_of(path)
     record.update(entries)
-    with open(os.path.join(path, "run.json"), "w") as file:
+    with open(os.path.join(path, NODE_RECORD), "w") as file:
         json.dump(record, file, indent=2)
 
 
 def save_solved(path, asset, at):
-    """Add to the "solved" entry of run.json that the folder now holds `asset`
+    """Add to the "solved" entry of node.json that the folder now holds `asset`
     at `at`: {"potential": [0, 100.0, 200.0], "weighting": [200.0], ...}."""
-    record = {}
-    if os.path.exists(os.path.join(path, "run.json")):
-        with open(os.path.join(path, "run.json")) as file:
-            record = json.load(file)
+    record = record_of(path)
     solved = record.get("solved", {})
     if at not in solved.setdefault(asset, []):
         solved[asset].append(at)

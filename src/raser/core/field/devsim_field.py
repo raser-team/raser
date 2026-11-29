@@ -83,7 +83,7 @@ class DevsimField:
             path = str(project_path("field", str(irradiation_flux))) + os.sep
 
         # The device axis along each coordinate of the stored points.
-        record = os.path.join(path, "run.json")
+        record = os.path.join(path, "node.json")
         if not os.path.exists(record):
             raise FileNotFoundError(
                 "{} is missing: solve the field again, or write the axes of its "

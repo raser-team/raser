@@ -110,7 +110,7 @@ def test_a_part_that_run_json_lists_as_solved_is_left_as_it_is(
     solves: list[str], tmp_path: Path, options: tuple[str, ...], solved: list[str]
 ) -> None:
     listed = {"potential": [0.0, 100.0, 200.0], "capacitance": [100.0], "weighting": [100.0, 200.0]}
-    (tmp_path / "run.json").write_text(json.dumps({"solved": listed}))
+    (tmp_path / "node.json").write_text(json.dumps({"solved": listed}))
 
     field.solve(_parsed(*options, folder=tmp_path))
 
