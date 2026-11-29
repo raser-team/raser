@@ -1,0 +1,251 @@
+from __future__ import annotations
+
+import json
+import os
+import sys
+from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from raser.cli.raser import build_parser
+from raser.core.device.build_device import Detector
+from raser.core.device.build_device import device_json
+from raser.core.field.reading import Reading
+from raser.lifecycle import nodes
+from raser.lifecycle import workflow
+from raser.lifecycle.slices import Shared
+from raser.lifecycle.workflow import execute
+from raser.stages import chain
+from raser.stages import field
+from raser_bench.signal import WORKFLOW
+
+
+def _device(acceptors: str | None = None) -> dict[str, Any]:
+    device = device_json("HPK-Si-PiN")
+    device["bias"]["voltage"] = 200.0
+    if acceptors is not None:
+        device["doping"]["Acceptors"] = acceptors
+    return device
+
+
+def _read(device: dict[str, Any]) -> dict[str, Any]:
+    """What a solve of `device` reads from it: its dimension and its acceptors."""
+    reading = Reading(Detector(device["det_name"], device))
+    reading.dimension
+    reading.device_dict["doping"]["Acceptors"]
+    return reading.read
+
+
+def _parsed(device: dict[str, Any], *words: str) -> dict[str, Any]:
+    """The options a job of the field command receives for `device`."""
+    argv = ["field", device["det_name"], *words]
+    parsed = vars(build_parser().parse_args(argv))
+    parsed["mode"] = parsed["mode"] or "full"
+    return {**parsed, "_argv": argv, "_run_path": "/no such folder", "_files": {"device": device}}
+
+
+@pytest.fixture
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
+    monkeypatch.setattr(workflow, "_commit", lambda: "abc")
+    return tmp_path
+
+
+@pytest.fixture
+def solved(project: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, list[Any]]:
+    """The biases read_of is called at (each call builds the device with devsim), and the folders the parts are solved in."""
+    seen: dict[str, list[Any]] = {"reads": [], "parts": [], "had_node_json": []}
+
+    def read_of(kwargs: dict[str, Any]) -> dict[str, Any]:
+        seen["reads"].append(kwargs["bias"])
+        return {"read": _read(kwargs["_files"]["device"])}
+
+    def parts(kwargs: dict[str, Any]) -> None:
+        seen["parts"].append(kwargs["_run_path"])
+        seen["had_node_json"].append((Path(kwargs["_run_path"]) / "node.json").is_file())
+
+    monkeypatch.setattr(field, "_read_of", read_of)
+    monkeypatch.setattr(field, "_parts", parts)
+    return seen
+
+
+def _node(
+    project: Path,
+    device: dict[str, Any],
+    *words: str,
+    state: str = "done",
+    solved: dict[str, list[float]] | None = None,
+    read: dict[str, Any] | None = None,
+) -> Path:
+    """A node of the field of `device` as the command `words` leaves it."""
+    inputs = {
+        "settings": field._settings(_parsed(device, *words), device),
+        "read": _read(device) if read is None else read,
+    }
+    folder = project / "field" / "nodes" / nodes.node_of(inputs)
+    part = nodes.start(folder, "field", inputs, {"code": "abc"})
+    record = nodes.read(part)
+    (part / "node.json").write_text(json.dumps({**record, "solved": solved or {}}))
+    if state == "done":
+        return nodes.finish(part)
+    os.replace(part, folder)  # a node that is still written: running
+    return folder
+
+
+def _settings(device: dict[str, Any], *words: str) -> dict[str, Any]:
+    return field._settings(_parsed(device, *words), device)
+
+
+# Deliberate change: find taking a node without comparing the recorded reading
+# with the device (`if not changed(...)` left out).
+def test_a_node_is_found_for_the_settings_when_what_it_read_from_the_device_is_still_there(
+    project: Path,
+) -> None:
+    device = _device()
+    folder = _node(project, device, "-bias", "200")
+
+    assert field.find(_settings(device, "-bias", "200"), device) == folder
+    assert field.find(_settings(_device("1e13"), "-bias", "200"), _device("1e13")) is None
+
+
+# Deliberate change: find taking a node in any state (the `state != "done"` test left out).
+def test_a_node_that_is_still_written_is_not_found(project: Path) -> None:
+    device = _device()
+    _node(project, device, "-bias", "200", state="running")
+
+    assert field.find(_settings(device, "-bias", "200"), device) is None
+
+
+# Deliberate change: find comparing only the voltage-free part of the settings
+# (`inputs.settings` compared without the voltage).
+def test_a_node_of_another_bias_is_not_found(project: Path) -> None:
+    device = _device()
+    _node(project, device, "-bias", "200")
+
+    assert field.find(_settings(device, "-bias", "300"), device) is None
+
+
+# Deliberate change: solve asking read_of again when the node is there
+# (find skipped), or the node named without what was read.
+def test_the_first_solve_builds_the_device_once_to_name_the_node_the_second_finds_the_node_by_its_reading(
+    project: Path, solved: dict[str, list[Any]]
+) -> None:
+    """The first solve calls read_of once, which builds the device with devsim, and
+    names the node by the settings and what the build read. The second solve does
+    not call read_of: it still compares the reading kept in node.json with the
+    device file (find), without devsim, and solves the parts in the node it found."""
+    device = _device()
+    parsed = _parsed(device, "-bias", "200")
+    name = nodes.node_of({"settings": field._settings(parsed, device), "read": _read(device)})
+    folder = project / "field" / "nodes" / name
+
+    field.solve(parsed)
+
+    assert solved["reads"] == [200.0]
+    assert solved["parts"] == [str(folder) + ".part"]
+    assert solved["had_node_json"] == [True]
+    assert nodes.read(folder)["state"] == "done"
+    assert not list((project / "field" / "nodes").glob("*.part"))
+
+    field.solve(parsed)
+
+    assert solved["reads"] == [200.0]
+    assert solved["parts"] == [str(folder) + ".part", str(folder)]
+
+
+# Deliberate change: point_name always writing the flux.
+def test_the_point_of_a_field_is_named_by_its_bias_and_by_a_flux_that_is_not_the_one_of_the_device() -> None:
+    device = _device()
+
+    assert field.point_name(_settings(device, "-bias", "200"), device) == "voltage_200"
+    irradiated = field._settings({**_parsed(device, "-bias", "200"), "irradiation_flux": 1e15}, device)
+    assert field.point_name(irradiated, device) == "irradiation_flux_1e+15_voltage_200"
+
+
+# Deliberate change: _view linking an absolute path, or writing the node of the
+# table row from the old node when a point is solved again.
+def test_the_point_is_a_relative_link_to_its_node_and_follows_the_node_of_a_changed_device(
+    project: Path, solved: dict[str, list[Any]]
+) -> None:
+    device = _device()
+    field.solve(_parsed(device, "-bias", "200"))
+    link = project / "field" / "points" / "voltage_200"
+    first = link.resolve()
+
+    assert link.is_symlink() and not os.path.isabs(os.readlink(link))
+    assert first.parent == (project / "field" / "nodes").resolve() and first.is_dir()
+    table = json.loads((project / "field" / "points.json").read_text())
+    assert table == {
+        "voltage_200": {
+            "values": {"voltage": 200, "irradiation_flux": 0, "mode": "full"},
+            "node": first.name,
+        }
+    }
+
+    changed = _device("1e13")  # a value the solve read is another now
+    field.solve(_parsed(changed, "-bias", "200"))
+
+    assert link.resolve() != first and link.resolve().is_dir()
+    assert first.is_dir()
+    table = json.loads((project / "field" / "points.json").read_text())
+    assert table["voltage_200"]["node"] == link.resolve().name
+
+
+# Deliberate change: ready asking only for the potential at the bias
+# (the weighting field left out of the test).
+def test_a_node_is_ready_when_it_has_both_the_field_and_the_weighting_field_at_the_bias(
+    project: Path,
+) -> None:
+    device = _device()
+    folder = _node(project, device, "-bias", "200", solved={"potential": [0.0, 200.0], "weighting": [100.0]})
+
+    assert field.ready({"mode": "full"}, {"device": device}) is None
+
+    record = nodes.read(folder)
+    record["solved"]["weighting"].append(200.0)  # the weighting field solved into the node
+    (folder / "node.json").write_text(json.dumps(record))
+
+    assert field.ready({"mode": "full"}, {"device": device}) == folder
+
+
+# Deliberate change: _write_points not linking the shared slices (the loop over
+# the shared slices left out), or writing another node into points.json.
+def test_the_view_of_an_experiment_links_the_field_node_of_each_point_and_names_it_in_points_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, signal_config
+) -> None:
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path / "dev"))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(workflow, "_commit", lambda: "abc")
+    monkeypatch.setattr(workflow, "device_json", lambda name: {"det_name": name, "bias": {"voltage": 200.0}})
+    monkeypatch.setitem(sys.modules, "raser.core.seeding", SimpleNamespace(seed_generators=lambda seed: None))
+    monkeypatch.setattr(
+        workflow, "_own_process", lambda flow, kwargs, words: workflow._run_job(flow, {**kwargs, "job_dir": words[-1]})
+    )
+    fields = {}
+    for voltage in (100, 300):
+        fields[voltage] = tmp_path / "fields" / f"{voltage}" / "field" / "nodes" / f"node{voltage:09d}"
+        fields[voltage].mkdir(parents=True)
+    shared = Shared(
+        ready=lambda options, files: fields[int(options["voltage"])],
+        start=lambda kwargs, options, files: None,
+        stamp=lambda options, files: str(options["voltage"]),
+    )
+    pieces = tuple(
+        replace(piece, run=lambda options: None, shared=shared if piece.shared else None) for piece in chain.SLICES
+    )
+    toy = replace(WORKFLOW, slices=pieces, analysis=None)
+    kwargs: dict[str, Any] = {"det_name": "dev", "jobs": None, "batch": False, "mem": 1, "seed": 1}
+    kwargs.update(dry_run=False, set=[], scan=["field.voltage=100,300"], same_seeds=False)
+    kwargs["_entry_command_prefix"] = ("signal",)
+    root = tmp_path / "dev" / "signal"
+    signal_config(root, "dev")
+
+    execute(toy, kwargs)
+    table = json.loads((root / "points.json").read_text())
+    for voltage in (100, 300):
+        point = f"voltage_{voltage}"
+        assert (root / "points" / point / "field").resolve() == fields[voltage].resolve()
+        assert table[point]["nodes"]["field"] == fields[voltage].name
