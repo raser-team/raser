@@ -12,7 +12,10 @@ from .deposits import EventDeposits
 # Mean energy to create one electron-hole pair [eV].
 PAIR_ENERGY_EV = {
     "Si": 3.6,
-    "SiC": 8.4,
+    # A. Gsponer et al., Nucl. Instrum. Methods Phys. Res. A 1064 (2024) 169412,
+    # doi:10.1016/j.nima.2024.169412: 4H-SiC p-n diode, alpha particles of
+    # 4.2-5.6 MeV against a silicon reference: (7.83 +- 0.02) eV.
+    "SiC": 7.83,
     # T. Shimaoka et al., Phys. Status Solidi A 213 (2016) 2629,
     # doi:10.1002/pssa.201600195: CVD diamond, 5.486 MeV alpha of Am-241.
     "Diamond": 13.1,

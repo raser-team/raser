@@ -39,8 +39,8 @@ def _mip(
 
 @pytest.mark.parametrize(
     ("material", "energy_per_piece"),
-    # 50 um pieces: 80 pairs/um * 3.6 eV and 55 pairs/um * 8.4 eV
-    [("Si", 0.0144), ("SiC", 0.0231)],
+    # 50 um pieces: 80 pairs/um * 3.6 eV and 55 pairs/um * 7.83 eV
+    [("Si", 0.0144), ("SiC", 0.0215325)],
 )
 def test_track_without_fluctuation_loses_the_energy_of_the_material(
     material: str, energy_per_piece: float
@@ -50,7 +50,7 @@ def test_track_without_fluctuation_loses_the_energy_of_the_material(
     assert deposits.generated_events == 2
     assert [event.event for event in deposits.events] == [0, 1]
     track = deposits.events[1]
-    assert track.e == pytest.approx([energy_per_piece] * 6)
+    assert track.e == pytest.approx([energy_per_piece] * 6, rel=1e-12, abs=0)
     assert track.z == pytest.approx([25.0, 75.0, 125.0, 175.0, 225.0, 275.0])
     assert track.x == pytest.approx([500.0] * 6)
     assert track.y == pytest.approx([400.0] * 6)

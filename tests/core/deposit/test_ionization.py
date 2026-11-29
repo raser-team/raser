@@ -24,7 +24,7 @@ def _deposits(energies: list[float]) -> EventDeposits:
     ("material", "energy_mev", "mean", "variance"),
     [
         ("Si", 0.036, 10000.0, 1150.0),
-        ("SiC", 0.084, 10000.0, 1280.0),
+        ("SiC", 0.0783, 10000.0, 1280.0),
         ("Diamond", 0.131, 10000.0, 3820.0),
     ],
 )
@@ -67,15 +67,15 @@ def test_without_fano_a_material_needs_no_fano_factor(
 
 
 def test_a_deposit_takes_the_material_of_the_detector_it_lies_in() -> None:
-    event = _deposits([0.036, 0.084, 0.036, 0.084])
+    event = _deposits([0.036, 0.0783, 0.036, 0.0783])
     event.detector = ["ref", "dut", "dut", "ref"]
 
     pairs, _ = ionized_pairs(event, {"ref": "Si", "dut": "SiC"}, fano=False)
 
-    # Si: 3.6 eV a pair, SiC: 8.4 eV a pair, whatever the order of the deposits
-    assert pairs == pytest.approx([10000.0, 10000.0, 0.036e6 / 8.4, 0.084e6 / 3.6])
+    # Si: 3.6 eV a pair, SiC: 7.83 eV a pair, whatever the order of the deposits
+    assert pairs == pytest.approx([10000.0, 10000.0, 0.036e6 / 7.83, 0.0783e6 / 3.6], rel=1e-12, abs=0)
     # with Fano, each deposit draws around the mean of its own material
-    event = _deposits([0.036] * 4000 + [0.084] * 4000)
+    event = _deposits([0.036] * 4000 + [0.0783] * 4000)
     event.detector = ["ref"] * 4000 + ["dut"] * 4000
     seeding.seed_generators(3)
     drawn, _ = ionized_pairs(event, {"ref": "Si", "dut": "SiC"})
