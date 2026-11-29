@@ -22,6 +22,8 @@ def _options(tmp_path, **counts):
         "fano": False,
         "edep_min": 0.0185,
         "require": "any",
+        "generated_limit": 10000000,
+        "plots": 0,
         **counts,
     }
 

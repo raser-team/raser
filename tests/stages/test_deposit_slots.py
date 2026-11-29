@@ -102,7 +102,14 @@ def _recorded(monkeypatch: pytest.MonkeyPatch, kwargs: dict[str, Any], slots: tu
         return 1
 
     monkeypatch.setattr(stage, "write_simulated_deposits", record)
-    base = {"_files": {"source": {}}, "seed": 1, "fano": False, "events_per_job": 5}
+    base = {
+        "_files": {"source": {}},
+        "seed": 1,
+        "fano": False,
+        "events_per_job": 5,
+        "generated_limit": 10000000,
+        "plots": 0,
+    }
     stage.deposits({**base, **kwargs}, slots)
     return seen[0]
 
