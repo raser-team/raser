@@ -104,6 +104,7 @@ def test_the_electric_field_of_a_row_is_read_in_one_cell(
         bounds={"x": [0.0, 1000.0], "z": [0.0, 50.0]},
         field_directory=tmp_path,
         pitch={"x": 100.0},
+        electrode_counts={"x": 10},
     )
 
     # ten cells of 100 um: a place is read as far into the cell of the field
@@ -136,7 +137,35 @@ def test_a_field_whose_mesh_does_not_fit_the_pitch_is_not_loaded(
             bounds={"x": [0.0, 1000.0], "z": [0.0, 50.0]},
             field_directory=tmp_path,
             pitch={"x": pitch_um},
+            electrode_counts={"x": round(1000.0 / pitch_um)},
         )
+
+
+def test_a_place_is_taken_back_from_the_edge_of_the_first_electrode(tmp_path: Path) -> None:
+    _solved(tmp_path, ["z", "x"])
+    # one cell of 75.5 um, the potential the place along x in um
+    across = [0.755e-2 * step / 4 for step in range(5)]
+    for name in FILES:
+        stored = {
+            "points": [[depth, x] for depth in (0.0, 0.0025, 0.005) for x in across],
+            "values": [x * 1e4 for _ in range(3) for x in across],
+            "metadata": {"dimension": 2},
+        }
+        (tmp_path / name).write_bytes(pickle.dumps(stored))
+    field = DevsimField(
+        "device",
+        57,
+        [{"name": "top", "x_span": 0, "y_span": 0}],
+        bounds={"x": [0.0, 3200.0], "z": [0.0, 50.0]},
+        field_directory=tmp_path,
+        pitch={"x": 75.5},
+        electrode_counts={"x": 40},
+    )
+
+    # the first of the 40 electrodes begins at (3200 - 40 * 75.5) / 2 = 90 um:
+    # the middle of the 13th, 90 + 12.5 * 75.5 = 1033.75 um, is the middle of
+    # the cell; counted from the edge of the device it would be 52.25 um in
+    assert field.get_potential(1033.75, 0.0, 25.0) == pytest.approx(37.75)
 
 
 def test_unstructured_3d_field_is_regularized_with_explicit_bins() -> None:
