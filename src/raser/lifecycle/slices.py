@@ -81,21 +81,26 @@ def upstream(slices, k) -> set[int]:
     return direct.union(*(upstream(slices, j) for j in direct))
 
 
-def owners(slices, key) -> set[int]:
+def owners(slices, key, idle=()) -> set[int]:
     """The slices that read the option or the kind of file `key`. One that no
     slice names counts for those that read no other slice: changing it runs
-    everything again."""
+    everything again. A key whose section is one this run left idle is read
+    by no slice at all: it is in no node."""
     named = {
         k
         for k, piece in enumerate(slices)
         if key in piece.keys or any(key == kind or key.startswith(kind + ".") for kind in piece.kinds)
     }
-    return named or {k for k in range(len(slices)) if not upstream(slices, k)}
+    if named:
+        return named
+    if "." in key and key.split(".", 1)[0] in idle:
+        return set()
+    return {k for k in range(len(slices)) if not upstream(slices, k)}
 
 
-def reads(slices, key, k) -> bool:
+def reads(slices, key, k, idle=()) -> bool:
     """Whether the k-th slice reads `key`, itself or through a slice it reads."""
-    return bool(owners(slices, key) & (upstream(slices, k) | {k}))
+    return bool(owners(slices, key, idle) & (upstream(slices, k) | {k}))
 
 
 def to_run_again(slices, old, record) -> set[int]:

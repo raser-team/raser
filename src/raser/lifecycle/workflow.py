@@ -156,6 +156,17 @@ class Workflow:
     # of a point together, so it is no slice of a job: the command runs it
     # when its jobs are done, and so does the last job on the cluster.
     analysis: Callable | None = None
+    # The settings of a run, the "set" of config.json with the command line
+    # --set applied -> the slices this run runs. Given, it replaces `slices`
+    # before the scan points are made; an experiment whose stages follow a
+    # setting, such as reconstruction.hits, chooses them so.
+    reslice: Callable | None = None
+    # The sections whose stages this run's settings dropped: their settings
+    # and the component files they name are in no node.
+    idle: tuple = ()
+    # Settings only this experiment has, beside those of its stages: its
+    # config.json writes them like the others, and one missing is told.
+    own_keys: tuple = ()
 
     @property
     def words(self):
@@ -169,6 +180,50 @@ class Workflow:
         parser.add_argument("--job-index", type=int, help=argparse.SUPPRESS)
         parser.set_defaults(_run=lambda kwargs: execute(self, kwargs))
         WORKFLOWS[self.name] = self
+
+
+def of_run(workflow, options):
+    """The slices a run already made has, from the options it was made with:
+    a workflow whose stages a setting chooses takes the slices that setting
+    gives, and the sections of the stages it leaves out are idle; the others
+    keep their own. A workflow already resliced keeps the stages it left out
+    idle while the new slices do not have them."""
+    if workflow.reslice is None:
+        return workflow
+    pieces = workflow.reslice(options)
+    kept = {piece.name.split(".", 1)[0] for piece in pieces}
+    before = {piece.name.split(".", 1)[0] for piece in workflow.slices}
+    return replace(workflow, slices=pieces, idle=tuple(sorted((set(workflow.idle) | before) - kept)))
+
+
+def _idle(workflow) -> tuple:
+    """The sections whose settings no slice of this run reads: those its
+    settings dropped, and the analysis, whose settings belong to the final
+    analysis and to no slice."""
+    return ("analysis", *workflow.idle) if "analysis" in workflow.sections else workflow.idle
+
+
+def options_of_run(workflow, folder) -> dict:
+    """The options the run in `folder` was made with, from its run.json. A
+    folder with no run.json is an experiment not run yet: the settings of its
+    config.json, as the command that runs it reads them."""
+    folder = Path(folder)
+    record = _read(folder / "run.json")
+    if record:
+        return record.get("options", {})
+    return read_config(workflow, folder).get("set", {})
+
+
+def given_by_set(config, kwargs) -> dict:
+    """The settings a command gives with --set, by their addresses in
+    config.json: each "address=value" is split at its first "=", the address
+    taken through the names config.json gives it, and the value parsed."""
+    address = {name: key for key, name in config.get("names", {}).items()}
+    given = {}
+    for item in kwargs.get("set") or []:
+        key, _, value = item.partition("=")
+        given[address.get(key, key)] = _parse(value)
+    return given
 
 
 def run_arguments(parser, seeds=True):
@@ -247,10 +302,7 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
     given = {key: kwargs[key] for key in workflow.keys if kwargs.get(key) is not None}
     # --set: one value at an address, written as --scan writes it.
     address = {name: key for key, name in config.get("names", {}).items()}
-    fixed_here = {}
-    for item in kwargs.get("set") or []:
-        key, _, value = item.partition("=")
-        fixed_here[address.get(key, key)] = _parse(value)
+    fixed_here = given_by_set(config, kwargs)
     scanned_here = {address.get(item.partition("=")[0], item.partition("=")[0]) for item in kwargs["scan"]}
     for key, value in fixed_here.items():
         if workflow.sections and key.split(".")[0] not in workflow.scanned:
@@ -274,6 +326,9 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
     if both := sorted(scanned_here & set(fixed_here)):
         raise ValueError(f"{', '.join(both)}: given to --set and to --scan at once; give it to one of them")
     given = {**given, **fixed_here}
+    # The stages of this run, chosen from the settings before any point is
+    # made: all of them, or only those the settings name.
+    workflow = of_run(workflow, {**config.get("set", {}), **given})
     scan, points, asked = _points(workflow, kwargs, config if register else {**config, "scan": {}}, given)
 
     # The seed folder of this command in every point, and the jobs left in it.
@@ -326,7 +381,7 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
             key: options[key]
             for key in scan
             if not workflow.slices
-            or any(workflow.slices[j].new_events for j in slices.owners(workflow.slices, key))
+            or any(workflow.slices[j].new_events for j in slices.owners(workflow.slices, key, _idle(workflow)))
         }
         record = {"seed": seed, "point": name, "same_seeds": same_seeds, "measured": measured}
         if not workflow.seeds:
@@ -709,11 +764,7 @@ def make_shared(workflow, kwargs, root) -> None:
     raser field <experiment> does; no job of the experiment runs. Its
     --scan and --set choose the points, for this command only."""
     config = read_config(workflow, root)
-    address = {name: key for key, name in config.get("names", {}).items()}
-    given = {}
-    for item in kwargs.get("set") or []:
-        key, _, value = item.partition("=")
-        given[address.get(key, key)] = _parse(value)
+    given = given_by_set(config, kwargs)
     _, points, asked = _points(workflow, kwargs, config, given)
     shared = [piece for piece in workflow.slices if piece.shared]
     needs = [(shared, *points[name][:2]) for name in asked]
@@ -1157,8 +1208,8 @@ def _points(workflow, kwargs, config, given) -> tuple[dict, dict]:
                 read = {
                     key: v
                     for key, v in values.items()
-                    if slices.reads(workflow.slices, key, k)
-                    or (not same_seeds and any(workflow.slices[j].new_events for j in slices.owners(workflow.slices, key)))
+                    if slices.reads(workflow.slices, key, k, _idle(workflow))
+                    or (not same_seeds and any(workflow.slices[j].new_events for j in slices.owners(workflow.slices, key, _idle(workflow))))
                 }
                 held_in.append(name if len(read) == len(values) else point(read))
         return name
@@ -1181,6 +1232,8 @@ def _point(workflow, kwargs, options, left_out=()) -> tuple[dict, dict]:
     elif workflow.device:
         files["device"] = device_json(kwargs["det_name"])
     for kind, key in workflow.components.items():
+        if key.split(".", 1)[0] in _idle(workflow):
+            continue  # no slice of that stage in this run reads the file
         if (key in workflow.nullable or key in left_out) and options.get(key) is None:
             continue
         if options.get(key) is None:
@@ -1228,7 +1281,7 @@ def _read_by(workflow, kwargs, given, k, left_out=()) -> dict:
     slices it reads, when the options `given` were set. The options of the
     other slices are not given here: the files they name are left out, and a
     value they would write into a file stays as the file has it."""
-    mine = {key for key in [*given, *workflow.keys] if slices.reads(workflow.slices, key, k)}
+    mine = {key for key in [*given, *workflow.keys] if slices.reads(workflow.slices, key, k, _idle(workflow))}
     named = {kind: key for kind, key in workflow.components.items() if key in mine}
     options, files = _point(
         replace(workflow, components=named),
@@ -1342,6 +1395,8 @@ def _run_job(workflow, kwargs):
 
 def _run_one_job(workflow, kwargs, folder, index):
     record = _read(folder / "run.json")
+    # A job of a process of its own runs the stages the run's settings chose.
+    workflow = of_run(workflow, record["options"])
     for line in waited_for_by(record):
         print(line)
     options = {**kwargs, **record["options"]}
@@ -1748,6 +1803,14 @@ def read_config(workflow, root) -> dict:
             else:
                 mine = [name.split(".", 1)[1] for name in workflow.keys if name.startswith(section + ".")]
                 raise ValueError(f"{path}: no {address}; the settings of {section} are {', '.join(mine) or 'none'}")
+    # A setting only this experiment has is written like the others: a
+    # missing one is not a null that a stage may tell, but a config at fault.
+    written = {*settings, *scan}
+    if missing := [key for key in workflow.own_keys if key not in written]:
+        raise ValueError(
+            f"{path}: no {', '.join(missing)}: the settings only this experiment has are written in its "
+            "config.json, like the settings of its stages"
+        )
     # A setting that is not written is null: the stage that needs a value of it tells.
     settings = {**{key: None for key in workflow.keys if key not in scan}, **settings}
     return {**{key: raw[key] for key in raw if key not in workflow.sections}, "set": settings, "scan": scan}
