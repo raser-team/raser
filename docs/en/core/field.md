@@ -516,7 +516,7 @@ Users can configure the device file keys in the table below and the solver setti
 | `irradiation.irradiation_model` | `None` if block absent | None | `"XingChen"`, `"Perugia"`, `"Schwandt"`, `"CommonDefect"`; other names yield an empty defect table |
 | `irradiation.irradiation_flux` | `0` if block absent | $\text{cm}^{-2}$ | Fluence when `field.irradiation_flux` is `null` |
 | `avalanche_model`, `enable_gain` | `None`, `False` | None | Enables Eq. (7) when both are active |
-| `parameter` | None | parameter-dependent | A `{"name", "value"}` object written as a DEVSIM region parameter after material constants, e.g. `{"name": "mu_n", "value": 1350}`, `{"name": "F_sat", "value": 2e5}`; one parameter per device file |
+| `parameter` | None | parameter-dependent | A `{"name", "value"}` object written as a DEVSIM region parameter after material constants, e.g. `{"name": "F_sat", "value": 2e5}`; one parameter per device file |
 | `U_const` | `0` | $\text{cm}^{-3}\,\text{s}^{-1}$ | Additional recombination rate (number or expression) |
 | `frequency` | `ac.frequency` | Hz | Small-signal and noise frequency |
 | `field.solver` | `SOLVER` | see table below | Deeply merged overrides for solver settings |
