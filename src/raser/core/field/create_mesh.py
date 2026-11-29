@@ -253,6 +253,11 @@ class DevsimMesh:
                 local = by_region.get(region, {})
                 if not isinstance(local, dict):
                     raise TypeError(f"doping.by_region[{region}] must be a mapping")
+                stray = set(local) - {"Acceptors", "Donors", "Acceptors_ir", "Donors_ir"}
+                if stray:
+                    raise ValueError(
+                        f"Unknown keys in doping.by_region[{region}]: {sorted(stray)}"
+                    )
                 for name in ("Acceptors", "Donors"):
                     expr = str(local.get(name, doping.get(name, "0")))
                     # Preserve optional radiation-induced additions if defined.
