@@ -344,6 +344,21 @@ class DevsimField:
                         self.name, self.voltage, (high - low) * 1e4, axis, cells, pitch * 1e4
                     )
                 )
+            # the weighting potential is solved on the cell of the electrode
+            # and s cells on either side of it
+            either_side = int(
+                (self.cells_either_side if axis == "x" else self.read_out_contact[0].get("y_span", 0)) or 0
+            )
+            w_low, w_high = self.weighting_ranges[self.axes.index(axis)]
+            should = (2 * either_side + 1) * pitch
+            if abs((w_high - w_low) - should) > 1e-6 * should:
+                raise ValueError(
+                    "the weighting potential of {} at {} V spans {:g} um along {}, the pitch is {:g} um "
+                    "with {} cells on either side: it should span {:g} um".format(
+                        self.name, self.voltage, (w_high - w_low) * 1e4, axis, pitch * 1e4,
+                        either_side, should * 1e4,
+                    )
+                )
 
     def _in_the_cell(self, x, y, z):
         """A position in cm, as the coordinates of the solved electric field.

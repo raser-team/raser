@@ -94,9 +94,8 @@ def test_the_electric_field_of_a_row_is_read_in_one_cell(
 ) -> None:
     _solved(tmp_path, ["z", "x"])
     for name in FILES:
-        # the weighting potential is on five cells: the cell is the pitch,
-        # whatever the width of the mesh of the weighting potential
-        _along_x(tmp_path, name, 5 if "weightingfield" in name else cells_of_the_field)
+        # the weighting potential is on the cell and one on either side
+        _along_x(tmp_path, name, 3 if "weightingfield" in name else cells_of_the_field)
     field = DevsimField(
         "device",
         57,
@@ -166,6 +165,33 @@ def test_a_place_is_taken_back_from_the_edge_of_the_first_electrode(tmp_path: Pa
     # the middle of the 13th, 90 + 12.5 * 75.5 = 1033.75 um, is the middle of
     # the cell; counted from the edge of the device it would be 52.25 um in
     assert field.get_potential(1033.75, 0.0, 25.0) == pytest.approx(37.75)
+
+
+@pytest.mark.parametrize(("cells", "loaded"), [(3, True), (5, False)])
+def test_a_weighting_potential_that_does_not_span_its_row_is_not_loaded(
+    tmp_path: Path, cells: int, loaded: bool
+) -> None:
+    _solved(tmp_path, ["z", "x"])
+    for name in FILES:
+        _along_x(tmp_path, name, cells if "weightingfield" in name else 1)
+
+    def load():
+        return DevsimField(
+            "device",
+            57,
+            [{"name": "top", "x_span": 1, "y_span": 0}],
+            bounds={"x": [0.0, 1000.0], "z": [0.0, 50.0]},
+            field_directory=tmp_path,
+            pitch={"x": 100.0},
+            electrode_counts={"x": 10},
+        )
+
+    if loaded:
+        load()
+    else:
+        # one cell on either side: the row is 300 um, the mesh 500 um
+        with pytest.raises(ValueError, match=r"device at 57 V spans 500 um along x.*100 um.*should span 300 um"):
+            load()
 
 
 def test_unstructured_3d_field_is_regularized_with_explicit_bins() -> None:
