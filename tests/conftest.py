@@ -18,6 +18,15 @@ if str(SOURCE_ROOT) not in sys.path:
     sys.path.insert(0, str(SOURCE_ROOT))
 
 
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    """Release what the runtimes of the tests registered, as raser does at
+    the end of its process: Geant4's managers left to the interpreter's exit
+    crash it (segmentation fault in ~G4VisManager)."""
+    from raser.supports import process
+
+    process.close()
+
+
 @pytest.fixture(autouse=True)
 def examples_of_the_test(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
     """The examples a project name is looked up in: an empty folder of the
