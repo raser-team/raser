@@ -30,6 +30,7 @@ LIBRARY = {  # command of the library -> the module that registers it
     "readout": "raser.stages.stage_commands",
     "reconstruction": "raser.stages.stage_commands",
     "status": "raser.lifecycle.status",
+    "new": "raser.lifecycle.new",
 }
 GROUP = "raser.experiments"  # the entry points of the experiments: command -> "<module>:<class>"
 

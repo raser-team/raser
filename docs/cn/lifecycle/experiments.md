@@ -1,6 +1,6 @@
 # 实验、扫描点与种子
 
-`src/raser/lifecycle/workflow.py` 与 `src/raser/core/seeding.py` 承接 [命令行接口（`raser`）](../cli.md) 分发的测试命令、应用命令、`raser new` 命令与 [仿真链与环节入口（`stages`）](../stages/README.md) 的八个环节命令，读取各实验类的定义。该模块负责从 `examples/` 复制建立新 project，定位 project 与实验文件夹，读写按八个环节分段的配置文件 `config.json`，应用 `--set` 与 `--scan` 的“段.键”地址展开参数扫描点，计算各环节节点的输入指纹并维护参数表 `points.json`、节点目录 `nodes/<环节>/<节点号>/`（含 `node.json`）与软链接视图 `points/<点名>/<环节>/<作业号>`，同时为测量环节与作业初始化随机数生成器及命名随机流。规划出的节点与作业交给 [片与重跑](slices.md) 执行指纹复用与代码版本核对，交由 [作业、日志、锁、断点续跑与集群提交](jobs.md) 对节点加锁并启动本地或集群作业；各环节完成后由 [统计分析环节（`stages/analysis`）](../stages/analysis.md) 汇总各扫描点结果并把跨点趋势图写进 `across` 节点，经 `<实验>/analysis` 查看。
+`src/raser/lifecycle/workflow.py`、`src/raser/lifecycle/new.py` 与 `src/raser/core/seeding.py` 承接 [命令行接口（`raser`）](../cli.md) 分发的测试命令、应用命令、`raser new` 命令与 [仿真链与环节入口（`stages`）](../stages/README.md) 的八个环节命令，读取各实验类的定义。该模块负责从 `examples/` 复制建立新 project，定位 project 与实验文件夹，读写按八个环节分段的配置文件 `config.json`，应用 `--set` 与 `--scan` 的“段.键”地址展开参数扫描点，计算各环节节点的输入指纹并维护参数表 `points.json`、节点目录 `nodes/<环节>/<节点号>/`（含 `node.json`）与软链接视图 `points/<点名>/<环节>/<作业号>`，同时为测量环节与作业初始化随机数生成器及命名随机流。规划出的节点与作业交给 [片与重跑](slices.md) 执行指纹复用与代码版本核对，交由 [作业、日志、锁、断点续跑与集群提交](jobs.md) 对节点加锁并启动本地或集群作业；各环节完成后由 [统计分析环节（`stages/analysis`）](../stages/analysis.md) 汇总各扫描点结果并把跨点趋势图写进 `across` 节点，经 `<实验>/analysis` 查看。
 
 ## 行为
 
