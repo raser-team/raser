@@ -41,10 +41,12 @@ resolution_default_3d = {'z': 0.5, 'x': 1, 'y': 1}
 class DevsimField:
     def __init__(self, device_name, voltage, read_out_contact, irradiation_flux=0,
                  bounds=None, resolution=None, field_set="default", field_directory=None,
-                 interpolation_bins=None, pitch=None):
+                 interpolation_bins=None, pitch=None, electrode_counts=None):
         self.name = device_name
         # the pitch of the read-out electrodes along x and y [um], as {"x": p_x, "y": p_y}
         self.pitch = pitch or {}
+        # how many read-out electrodes the row has along x and y, as {"x": n_x, "y": n_y}
+        self.electrode_counts = electrode_counts or {}
         self.voltage = voltage
         self.irradiation_flux = irradiation_flux
         self.read_out_contact = read_out_contact
@@ -278,7 +280,9 @@ class DevsimField:
     def _folded_axes(self):
         """The axes along which the device is wider than the mesh of its
         electric field, each with the edges of that mesh [cm], the edge of
-        the device the cells are counted from [cm] and the pitch [cm].
+        the first read-out electrode the cells are counted from, (l - n p) / 2
+        from the edge of the device as core/current places the electrodes
+        [cm], and the pitch [cm].
 
         Only a device that lists one read-out electrode for a row of equal
         ones has such axes: its field repeats from one pitch to the next.
@@ -298,7 +302,17 @@ class DevsimField:
                             self.name, self.voltage, (high - low) * 1e4, axis, (end - start) * 1e4, axis
                         )
                     )
-                folded.append((axis, low, high, start, float(self.pitch[axis]) * 1e-4))
+                if axis not in self.electrode_counts:
+                    raise ValueError(
+                        "the field of {} at {} V spans {:g} um along {}, less than the device, {:g} um: "
+                        "a position is taken back from the first electrode along {}, whose number of "
+                        "electrodes is not given".format(
+                            self.name, self.voltage, (high - low) * 1e4, axis, (end - start) * 1e4, axis
+                        )
+                    )
+                pitch = float(self.pitch[axis]) * 1e-4
+                first = start + ((end - start) - int(self.electrode_counts[axis]) * pitch) / 2
+                folded.append((axis, low, high, first, pitch))
         return folded
 
     def _check_mesh_against_pitch(self):
@@ -328,6 +342,21 @@ class DevsimField:
                     "the mesh of the field of {} at {} V spans {:g} um along {}, which is {:g} pitches of {:g} um: "
                     "a mesh narrower than the device has to span a whole number of pitches".format(
                         self.name, self.voltage, (high - low) * 1e4, axis, cells, pitch * 1e4
+                    )
+                )
+            # the weighting potential is solved on the cell of the electrode
+            # and s cells on either side of it
+            either_side = int(
+                (self.cells_either_side if axis == "x" else self.read_out_contact[0].get("y_span", 0)) or 0
+            )
+            w_low, w_high = self.weighting_ranges[self.axes.index(axis)]
+            should = (2 * either_side + 1) * pitch
+            if abs((w_high - w_low) - should) > 1e-6 * should:
+                raise ValueError(
+                    "the weighting potential of {} at {} V spans {:g} um along {}, the pitch is {:g} um "
+                    "with {} cells on either side: it should span {:g} um".format(
+                        self.name, self.voltage, (w_high - w_low) * 1e4, axis, pitch * 1e4,
+                        either_side, should * 1e4,
                     )
                 )
 

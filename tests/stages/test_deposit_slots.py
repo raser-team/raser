@@ -81,6 +81,7 @@ def test_only_the_field_lookup_of_a_device_of_several_leaves_the_project_of_the_
 
     class Device:
         irradiation_flux, voltage, device, bound, p_x, p_y = 0, -200, "LGAD", None, 0, 0
+        x_ele_num, y_ele_num = 1, 1
         read_out_contact: list[dict[str, Any]] = []
         device_dict: dict[str, Any] = {}
 
