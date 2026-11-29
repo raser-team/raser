@@ -27,8 +27,20 @@ from .weighting import CONDUCTOR_PERMITTIVITY
 MICROMETRE = 1e-4  # cm: a TDR file is in micrometres, a field folder in cm
 # What the conductive part is judged from, as a TDR file names them.
 CARRIERS = ("eDensity", "hDensity", "DopingConcentration", "eMobility", "hMobility")
-METALS = ("Aluminum",)
-PERMITTIVITY = {"Silicon": 11.9, "SiliconCarbide": 9.76, "Oxide": 3.9, "Nitride": 7.5}
+METALS = ("Aluminum", "Tungsten")
+# Oxynitride, SiOxNy, lies between the oxide and the nitride, about linearly in
+# its nitrogen: the middle, 3.9 + 0.5 * (7.5 - 3.9). SRO, a silicon-rich oxide,
+# lies between the oxide and silicon: a linear mixture with about 14 % of
+# silicon by volume in the oxide.
+# Neither is a measured value of the device.
+PERMITTIVITY = {
+    "Silicon": 11.9,
+    "SiliconCarbide": 9.76,
+    "Oxide": 3.9,
+    "Nitride": 7.5,
+    "Oxynitride": 5.7,
+    "SRO": 5.0,
+}
 
 
 def electrode_voltages(tdr):
