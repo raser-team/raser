@@ -76,8 +76,6 @@ $$\alpha_n = \frac{qE'}{\epsilon_{in}}\exp\!\Bigl[-\frac{\epsilon_{in}E_R}{(qE'\
 
 其中 $E' = E + 1\ \text{V/cm}$；$\epsilon_{in} = 10\ \text{eV}$、$\epsilon_{ip} = 7\ \text{eV}$ 为电子、空穴的有效电离阈能；$E_R = 3E_p = 0.36\ \text{eV}$，$E_p = 0.12\ \text{eV}$ 为光学声子能量；$\lambda_n = 2.99\times10^{-7}\ \text{cm}$、$\lambda_p = 3.25\times10^{-7}\ \text{cm}$ 为平均自由程；能量按 $1.602176634\times10^{-19}\ \text{J/eV}$ 换成 J，$\alpha$ 单位 $\text{cm}^{-1}$。$\alpha_p$ 是 Thornber 式取 $E_{kT} = 0$；$\alpha_n$ 是它的高场极限 $qE'\lambda_n \gg E_R$，按 [14] 对电子只用高场渐近。
 
-`avalanche_model` 为 `"Tunnel"` 时，在 $G_{\text{ii}}$ 上再加 $R_{\text{improved}} = 3.11\,|E|^{2.5}\exp(|E|/3\times10^4)$（`CreateTunnelModel_Zaiyi`），SiC 区域中 $R_{\text{TAT}}$ 被重新定义为不饱和的 $\Gamma(|E|)\,U_{\text{SRH}}$。
-
 `DevsimField` 另提供一维平板倍增的稳态积分，供 [current.md](current.md) 的 `"planar_integral"` 算法使用。沿深度 $z$，从电子离开的一面 $b$ 起积分 [7]：
 
 $$K(z) = \exp\!\int_b^z (\alpha_n - \alpha_p)\,dz', \qquad I_{\text{bd}} = \int_0^W \alpha_p K\,dz \tag{10}$$

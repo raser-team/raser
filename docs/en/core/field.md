@@ -76,8 +76,6 @@ $$\alpha_n = \frac{qE'}{\epsilon_{in}}\exp\!\Bigl[-\frac{\epsilon_{in}E_R}{(qE'\
 
 where $E' = E + 1\ \text{V/cm}$; $\epsilon_{in} = 10\ \text{eV}$ and $\epsilon_{ip} = 7\ \text{eV}$ are the effective ionization threshold energies of electrons and holes; $E_R = 3E_p = 0.36\ \text{eV}$, with $E_p = 0.12\ \text{eV}$ the optical phonon energy; $\lambda_n = 2.99\times10^{-7}\ \text{cm}$ and $\lambda_p = 3.25\times10^{-7}\ \text{cm}$ are the mean free paths; energies are converted to J using $1.602176634\times10^{-19}\ \text{J/eV}$, and $\alpha$ is in $\text{cm}^{-1}$. $\alpha_p$ is the Thornber expression with $E_{kT} = 0$; $\alpha_n$ is its high-field limit $qE'\lambda_n \gg E_R$, using only the high-field asymptote for electrons following [14].
 
-When `avalanche_model` is `"Tunnel"`, an additional term $R_{\text{improved}} = 3.11\,|E|^{2.5}\exp(|E|/3\times10^4)$ (`CreateTunnelModel_Zaiyi`) is added to $G_{\text{ii}}$, and in SiC regions $R_{\text{TAT}}$ is redefined as the unsaturated $\Gamma(|E|)\,U_{\text{SRH}}$.
-
 `DevsimField` also provides the steady-state 1D planar multiplication integral used by the `"planar_integral"` algorithm in [current.md](current.md). Integrating along depth $z$ starting from the face $b$ where electrons exit [7]:
 
 $$K(z) = \exp\!\int_b^z (\alpha_n - \alpha_p)\,dz', \qquad I_{\text{bd}} = \int_0^W \alpha_p K\,dz \tag{10}$$
