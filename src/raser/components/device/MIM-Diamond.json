@@ -22,7 +22,7 @@
   "field_source": "devsim",
   "field_dimension": 2,
   "default_dimension": 2,
-  "area_factor": 1,
+  "area_factor": 0.45,
   "read_out_contact": [
     {
       "x_span": 0,
