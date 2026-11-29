@@ -33,6 +33,12 @@ def deposits(kwargs, slots=None):
     generated_per_job generated events; one of the two is set. A job that
     recorded no event ends here."""
     files = kwargs["_files"]
+    if kwargs.get("require") is None:
+        raise ValueError(
+            "config.json has no deposit.require: it is the logic over the slots that records "
+            'an event ("any", "all", or slot names joined by AND, OR); a folder made before '
+            "the setting existed is made anew, or the setting is written into its deposit section"
+        )
     placed = detectors(kwargs, slots)
     events, generated = kwargs.get("events_per_job"), kwargs.get("generated_per_job")
     if (events is None) == (generated is None):
