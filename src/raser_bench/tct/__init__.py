@@ -9,9 +9,21 @@ from raser.lifecycle.experiment import Experiment
 from raser.lifecycle.slices import Slice
 from raser.lifecycle.workflow import Workflow
 
-KEYS = ("laser", "voltage", "mode", "amplifier")
-COMPONENTS = {"laser": "laser"}  # kind of file -> option
-IN_FILE = {"voltage": "device.bias.voltage"}  # option -> where it sits in a file
+SECTIONS = ("field", "deposit", "readout")
+KEYS = (
+    "field.voltage",
+    "field.mode",
+    "deposit.laser",
+    "readout.amplifier",
+    "readout.sheet_resistance",
+    "readout.pre_window_ns",
+    "readout.max_post_window_ns",
+    "readout.cable",
+)
+READOUT = KEYS[3:]  # those of the readout slice, as in the chain
+COMPONENTS = {"laser": "deposit.laser"}  # kind of file -> the setting naming it
+SLOTS = {"deposit.laser": "laser"}  # a key inside the laser is deposit.laser.<key>
+IN_FILE = {"field.voltage": "device.bias.voltage"}  # setting -> where it sits in a file
 
 
 def _currents(kwargs):
@@ -34,9 +46,6 @@ class Tct(Experiment):
     @classmethod
     def arguments(cls, parser) -> None:
         parser.add_argument("det_name", help="name of the detector")
-        parser.add_argument("laser", nargs="?", help="name of the laser")
-        parser.add_argument("-vol", "--voltage", type=float, help="bias voltage")
-        parser.add_argument("-amp", "--amplifier", type=str, help="amplifier")
 
     @classmethod
     def build(cls) -> Workflow:
@@ -45,11 +54,17 @@ class Tct(Experiment):
             keys=KEYS,
             components=COMPONENTS,
             in_file=IN_FILE,
+            sections=SECTIONS,
+            scanned=SECTIONS,
+            slots=SLOTS,
             slices=(
                 Slice(
-                    "current", _currents, keys=("laser", "voltage", "mode"), kinds=("laser",)
+                    "current",
+                    _currents,
+                    keys=("field.voltage", "field.mode", "deposit.laser"),
+                    kinds=("deposit.laser",),
                 ),
-                Slice("readout", _waveforms, keys=("amplifier",), new_events=False),
+                Slice("readout", _waveforms, keys=READOUT, new_events=False),
             ),
             seeds=False,
         )

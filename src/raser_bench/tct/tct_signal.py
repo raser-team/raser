@@ -21,7 +21,7 @@ def currents(kwargs):
     currents_0.h5, and the pictures of the pulse and of the currents in plots/."""
     files = kwargs["_files"]
     my_d = bdv.Detector(kwargs["det_name"], files["device"])
-    my_l = LaserInjection(my_d, dict(files["laser"]))
+    my_l = LaserInjection(my_d, dict(files["laser"]), kwargs["laser"])
     print(
         f"laser {kwargs['laser']}: {my_l.direction}, {my_l.wavelength * 1e3:.0f} nm, "
         f"focus at x, y, z = {my_l.fx_abs:.6g}, {my_l.fy_abs:.6g}, {my_l.fz_abs:.6g} um "

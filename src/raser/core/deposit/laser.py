@@ -94,13 +94,13 @@ def absorption_coefficient(material: str, wavelength: float, temperature: float 
         return 0.0
     return 100.0 * float(np.exp(np.interp(wavelength * 1e3, nm, np.log(per_cm))))
 
-def laser_deposits(my_d, laser_dic: dict) -> Deposits:
+def laser_deposits(my_d, laser_dic: dict, name: str) -> Deposits:
     """The pulse of the laser as the deposits of one event, 0, in the device:
     a deposit for every group of pairs, at its place (x, y, z) [um], with its
     pairs (the mean number, not drawn), its energy [MeV] (the pairs times the
     pair energy of the material), made around central_time over the group's
     time_FWHM. A group is a point: its step starts where it lies."""
-    laser = LaserInjection(my_d, laser_dic)
+    laser = LaserInjection(my_d, laser_dic, name)
     places = np.array(laser.track_position, dtype=float).reshape(-1, 4)
     pairs = [float(n) for n in laser.ionized_pairs]
     count = len(pairs)
@@ -133,6 +133,8 @@ class LaserInjection:
         the Detector
     laser_dic : dict
         the Parameter List of Your Laser
+    name : str
+        the name of the laser, given in the error of a laser that makes no pairs
     x_rel,y_rel,z_rel:
         the Normalized Coordinate for Laser Focus
         in Detector Coordinate System
@@ -140,7 +142,7 @@ class LaserInjection:
     ---------
         2021/09/13
     """
-    def __init__(self, my_d: Detector, laser_dic: dict):
+    def __init__(self, my_d: Detector, laser_dic: dict, name: str):
         #technique used
         self.tech = laser_dic["tech"]
         self.direction = laser_dic["direction"]
@@ -212,6 +214,11 @@ class LaserInjection:
             )
         elif self.tech != "SPA":
             raise NameError(self.tech)
+        if not self._absorptions:
+            raise ValueError(
+                f"laser {name}: {self.wavelength * 1e3:.0f} nm makes no pairs in {my_d.material} "
+                "(alpha = 0, one photon): give alpha [1/m] in the laser file, or take a laser of the material"
+            )
 
         print(len(self.ionized_pairs),"pairs of carrier models to drift")
         print(sum(self.ionized_pairs),"total pairs of carriers")

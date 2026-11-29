@@ -95,7 +95,7 @@ $$P(t) = \frac{2\sqrt{\ln 2}}{\sqrt{\pi}\,\text{FWHM}_t}\exp\!\left(-\frac{4\ln 
 ### 组件
 
 - [探测器组件（`components/device`）](../components/device.md)：提供被测器件的尺寸 `l_x`、`l_y`、`l_z`（$\mu\text{m}$）、材料 `material`、掺杂、偏压、温度、辐照与雪崩参数（如 `HPK-Si-PiN.json`、`NJU-PiN.json`）。
-- [能量沉积组件（`components/deposit`）](../components/deposit.md)：提供激光组件 JSON（如默认硅顶面红外激光 `LA01IR_top_Si.json`、侧面 `LA01IR_edge_Si.json`、红光 `LA01R_top_Si.json` / `LA01R_bottom_Si.json`、碳化硅紫外激光 `PIL037_top_SiC.json` / `PIL037_edge_SiC.json`、硅双光子激光 `TPA1550_top_Si.json` / `TPA1550_edge_Si.json`）及本征硅带间吸收系数表 `raser/components/deposit/absorption/Si.txt`。
+- [能量沉积组件（`components/deposit`）](../components/deposit.md)：提供激光组件 JSON（如硅顶面红外激光 `LA01IR_top_Si.json`、侧面 `LA01IR_edge_Si.json`、红光 `LA01R_top_Si.json` / `LA01R_bottom_Si.json`、碳化硅紫外激光 `PIL037_top_SiC.json` / `PIL037_edge_SiC.json`、硅双光子激光 `TPA1550_top_Si.json` / `TPA1550_edge_Si.json`）及本征硅带间吸收系数表 `raser/components/deposit/absorption/Si.txt`。
 - [前端读出电路组件（`components/readout`）](../components/readout.md)：提供以 `+` 串联的 SPICE 放大器级与终端负载子电路（默认 `SantaCruz+Gali52+Termination50`）。
 - [数字化器组件（`components/digitizer`）](../components/digitizer.md)：提供示波器或数字化板的采样与量化设置（默认 `MXR608A`）。
 - [触发组件（`components/trigger`）](../components/trigger.md)：提供独立触发设备的触发判选条件定义。
@@ -146,6 +146,10 @@ raser tct NJU-PiN --set deposit.laser=PIL037_top_SiC --scan deposit.laser.fz_rel
 | `deposit.laser.fz_rel` | `[0.1, 0.3, 0.5, 0.7, 0.9]`（扫描轴） | 无量纲 | 激光焦点在器件深度 $z$ 方向的相对坐标，绝对位置 $z_{\text{focus}} = \text{fz\_rel}\cdot l_z$（$\mu\text{m}$） |
 | `field.voltage` | `-500.0`（写 `null` 时取器件文件里的偏压） | $\text{V}$ | 被测器件反向偏置电压 |
 | `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | 无 | 以 `+` 连接的前端放大器与终端负载组件链 |
+| `readout.sheet_resistance` | `null`（取器件文件里阻性层的方块电阻） | $\Omega$ | 覆盖含 `resistive_layer` 器件的阻性层方阻 |
+| `readout.pre_window_ns` | `15.0` | $\text{ns}$ | 前段（基线段）的长度，在电流窗前补这么长的零电流段，见 [读出环节](../stages/readout.md) |
+| `readout.max_post_window_ns` | `1000.0` | $\text{ns}$ | 后段长度的上限，后段取放大器链回落时间与它中较小的一个 |
+| `readout.cable` | `null`（不接线缆） | 无 | 读出线缆组件名，或含 `name` 与 `length_m` 的对象 |
 | `deposit.laser.<激光键>` | 不写（用激光组件文件里的值） | 依键而定 | 覆写激光组件中的 `direction`、`tech`、`wavelength`（$\text{nm}$）、`refractionIndex`、`alpha`（$\text{m}^{-1}$）、`beta_2`（$\text{m/W}$）、`temporal_FWHM`（$\text{s}$）、`pulse_energy`（$\text{J}$）、`spacial_FWHM`（$\mu\text{m}$）、`l_Rayleigh`（$\mu\text{m}$）、`central_time`（$\text{s}$）、`pairs_per_group`（对）、`groups`（群） |
 
 其余参数（激光横截面切分的 `4` 同心环 $\times$ `8` 扇区、光路积分 `50` 倍细分、脉冲卷积单箱 `20` 倍中点采样、载流子漂移时间窗与时间步长档位 `t_bin`/`delta_t`、关闭载流子热扩散 `diffusion = False`、初始载流子三维分布图的 `50` 箱划分与二维密度图的 `200 × 200` 网格）全部写死在代码里。
