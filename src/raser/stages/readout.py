@@ -14,10 +14,10 @@ from raser.core.field.circuit_parameters import field_circuit
 from raser.core.field.circuit_parameters import part_of_row
 from raser.core.field.circuit_parameters import device_grid
 from raser.core.field.circuit_parameters import device_row
-from raser.core.field.solved import solved_field
 from raser.core.readout.job import write_waveforms
 from raser.core.readout.pulse_edge import pulse_edges
 from raser.core.readout.window import post_window
+from raser.stages.field import folder_of
 from raser.stages.files import field_project
 from raser.stages.files import output
 
@@ -140,11 +140,8 @@ def waveforms(kwargs, position=None):
             f"{my_d.det_name} has no resistive layer to give a sheet "
             f"resistance of {sheet_ohm} Ohm"
         )
-    flux = my_d.irradiation_flux
-    if kwargs.get("irradiation_flux") is not None:
-        flux = float(kwargs["irradiation_flux"])
     with field_project(kwargs):
-        directory = solved_field(my_d, my_d.voltage, flux)
+        directory = folder_of(kwargs)
     row, solved_f, undepleted = field_circuit(directory, my_d)
     if has_layer:
         build = device_grid if my_d.is_pixel else device_row

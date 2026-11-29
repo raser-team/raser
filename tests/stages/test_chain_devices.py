@@ -32,7 +32,9 @@ def two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         workflow, "_own_process", lambda flow, kwargs, words: workflow._run_job(flow, {**kwargs, "job_dir": words[-1]})
     )
     ran: list[str] = []
-    ready = Shared(ready=lambda options, files: Path("field"), start=lambda kwargs, options, files: None)
+    node = tmp_path / "fields" / "field" / "nodes" / "aaaaaaaaaaaa"
+    node.mkdir(parents=True)
+    ready = Shared(ready=lambda options, files: node, start=lambda kwargs, options, files: None)
     pieces = tuple(
         replace(piece, run=lambda options, name=piece.name: ran.append(name), shared=ready if piece.shared else None)
         for piece in chain.expand(DEVICES)

@@ -67,7 +67,7 @@ def test_only_the_field_lookup_of_a_device_of_several_leaves_the_project_of_the_
     monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path / "PiN"))
     seen: dict[str, str] = {}
 
-    def solved_field(my_d: Any, voltage: float, flux: float) -> str:
+    def folder_of(kwargs: dict[str, Any]) -> str:
         seen["field"] = os.environ["RASER_PROJECT_PATH"]
         return "folder"
 
@@ -75,7 +75,7 @@ def test_only_the_field_lookup_of_a_device_of_several_leaves_the_project_of_the_
         seen["drift"] = os.environ["RASER_PROJECT_PATH"]
         return kwargs["field_directory"]
 
-    monkeypatch.setattr(current, "solved_field", solved_field)
+    monkeypatch.setattr(current, "folder_of", folder_of)
     monkeypatch.setattr(current.devfield, "DevsimField", devsim_field)
     kwargs = chain._of({"det_name": "PiN", "_files": {"ref": {"device": {"det_name": "LGAD"}}}}, "ref")
 
