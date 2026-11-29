@@ -291,7 +291,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 | `resolution_default_3d` | `z: 0.5`, `x: 1`, `y: 1` | $\mu\text{m}$ | 同上 | 无 |
 | 三维规则化箱数 | `x: 30`, `y: 30`, `z: 30` | 个 | `interpolate_3d` | `field_interpolation_bins` |
 | IDW 近邻数、幂次、零距离 | `8`、`2`、`1e-15` | 个、无、cm | `_idw_grid_3d` | 无 |
-| TCAD 介电常数 | Silicon `11.9`、SiliconCarbide `9.76`、Oxide `3.9`、Nitride `7.5`；Aluminum 为导体 | 无 | `tcad.PERMITTIVITY`、`METALS` | 无 |
+| TCAD 介电常数 | Silicon `11.9`、SiliconCarbide `9.76`、Oxide `3.9`、Nitride `7.5`、Oxynitride `5.7`（介于 Oxide 与 Nitride 之间、随含氮量近似线性，取中点）、SRO `5.0`（硅富氧化物，介于 Oxide 与 Silicon 之间，按线性混合取氧化物里约含 14% 体积的硅）；Aluminum、Tungsten 为导体；Oxynitride、SRO 不是测量值 | 无 | `tcad.PERMITTIVITY`、`METALS` | 无 |
 | TCAD 电极钳位系数 | `1e20` | 无 | `set_up_weighting` 的 `Hold` | 无 |
 | TCAD 权重场收敛 | 绝对 `1e-6`、相对 `1e-6`、`20` 次 | 无 | `solve_weighting` | 无 |
 | `DEFAULT_RELATIVE_PERMITTIVITY` | `11.9` | 无 | `simple.py` 三维柱 | `relative_permittivity` |
@@ -421,7 +421,7 @@ HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界�
 1. **偏压**：读 `/collection/geometry_0/state_0` 中名为 `ContactExternalVoltage` 的数据集，取 `bias.electrode` 的电压。文件没有电极电压且 `field.voltage` 为 `null` 时、没有该电极时、或给出的偏压与文件不符时抛出 `ValueError`。
 2. **转换网格**：`tdr_reader.read_tdr` 读几何与节点数据集（只读体区域、位于节点上的标量或矢量数据集；元素类型混杂、区域多于一部分等情况抛出 `RuntimeError`），`tdr_import.import_tdr` 建 DEVSIM 网格与节点解（多行数据集命名为 `<name>_<row>`），写 `converted.devsim`。坐标由 $\mu\text{m}$ 乘 `1e-4` 换成 cm。
 3. **存场**：`save_milestone(..., is_tcad=True)` 把 `ElectrostaticPotential`、`DopingConcentration`、`eDensity`、`hDensity`、`eGapStatesRecombination`、`hGapStatesRecombination` 存为 `Potential`、`NetDoping`、`Electrons`、`Holes`、`TrappingRate_n`、`TrappingRate_p`。
-4. **导电区**：`Aluminum` 区域全部导电；没有 `eDensity`、`hDensity` 的区域不导电；半导体区域缺 `eDensity`、`hDensity`、`DopingConcentration`、`eMobility`、`hMobility` 之一时抛出 `ValueError`；其余按式 (19) 用节点迁移率判定，写 `Conductive_<V>V.pkl`。
+4. **导电区**：金属（`METALS`：`Aluminum`、`Tungsten`）区域全部导电；没有 `eDensity`、`hDensity` 的区域不导电；半导体区域缺 `eDensity`、`hDensity`、`DopingConcentration`、`eMobility`、`hMobility` 之一时抛出 `ValueError`；其余按式 (19) 用节点迁移率判定，写 `Conductive_<V>V.pkl`。
 5. **权重场**：每个区域的介电常数取 `PERMITTIVITY`（金属取 `1.0`，又是导体），不在表中的材料抛出 `ValueError`；边通量为式 (16)；与电极节点同位置的所有节点（含界面另一侧）以 $10^{20}(\phi - \phi_{\text{held}})$ 钳在电极电势；区域之间电势连续。每个读出电极置 $1$、其余置 $0$ 求解，电极不在文件中时抛出 `ValueError`。
 6. **记录**：写 `node.json` 的 `axes`、`read`，在 `solved.potential` 与 `solved.weighting` 记该偏压。导入途中读到的内容多于第 0 步时抛出 `RuntimeError`，写明器件名和多读的键：节点号是按第 0 步读到的内容算的。
 
