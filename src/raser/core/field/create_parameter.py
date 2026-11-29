@@ -137,7 +137,9 @@ def create_parameter(MyDetector, device, region):
     elif devsim.get_material(device=device, region=region) == "gas":
         CreateGasConstant(T, device, region)
 
-    if "parameter" in MyDetector.device_dict:
+    # The weighting field replaces the material by gas, which has none of
+    # the semiconductor's parameters: the device file's one is not set there.
+    if "parameter" in MyDetector.device_dict and devsim.get_material(device=device, region=region) != "gas":
         name = MyDetector.device_dict['parameter']['name']
         if name not in devsim.get_parameter_list(device=device, region=region):
             raise ValueError(f"the device file sets parameter {name}, which region {region} does not have")

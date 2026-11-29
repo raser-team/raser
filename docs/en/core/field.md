@@ -514,7 +514,7 @@ Users can configure the device file keys in the table below and the solver setti
 | `irradiation.irradiation_flux` | `0` if block absent | $\text{cm}^{-2}$ | Fluence when `field.irradiation_flux` is `null` |
 | `mobility_model` | The material's default | None | Mobility model of Eq. (4), see [model.md](model.md) |
 | `avalanche_model`, `enable_gain` | The material's default, `False` | None | `enable_gain` true enables Eq. (7), with the coefficients of `avalanche_model` |
-| `parameter` | None | parameter-dependent | A `{"name", "value"}` object written as a DEVSIM region parameter after material constants, e.g. `{"name": "F_sat", "value": 2e5}`; one parameter per device file. The name is one of the parameters the region already has, otherwise `ValueError: the device file sets parameter <name>, which region <region> does not have` |
+| `parameter` | None | parameter-dependent | A `{"name", "value"}` object written as a DEVSIM region parameter after material constants, e.g. `{"name": "F_sat", "value": 2e5}`; one parameter per device file. The name is one of the parameters the region already has, otherwise `ValueError: the device file sets parameter <name>, which region <region> does not have`. While the weighting field is built the region's material is the dielectric `gas`, and the parameter is not set |
 | `U_const` | `0` | $\text{cm}^{-3}\,\text{s}^{-1}$ | Additional recombination rate (number or expression) |
 | `frequency` | `ac.frequency` | Hz | Small-signal and noise frequency |
 | `field.solver` | `SOLVER` | see table below | Deeply merged overrides for solver settings |
