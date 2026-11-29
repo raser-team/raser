@@ -497,3 +497,88 @@ def test_field_gives_a_device_the_capacitance_of_its_weighting_field(tmp_path):
         "farad": pytest.approx(2.04399e-12, rel=1e-6, abs=0),
         "from": "field",
     }
+
+
+def _hpk_at_200_v(folder, **keys):
+    """HPK-Si-PiN at 200 V, fully depleted, in a field that solved 200 pF per
+    cm^2 of its mesh at that bias and stored 1 pF per cm^2 with its weighting
+    field."""
+    device = _device(bias={"electrode": "top", "voltage": 200.0}, **keys)
+    (folder / "node.json").write_text(
+        json.dumps(
+            {
+                "files": {"device": {"det_name": "HPK-Si-PiN", "area_factor": 0.0169}},
+                "solved": {
+                    "undepleted": [200.0],
+                    "capacitance": [200.0],
+                    "weighting": [200.0],
+                },
+            }
+        )
+    )
+    (folder / "200.0V.undepleted.json").write_text(
+        json.dumps({"undepleted_width_um": 0.0})
+    )
+    (folder / "200.0V.cv.json").write_text(
+        json.dumps({"specific_capacitance_pF": 200.0, "area_factor": 0.0169})
+    )
+    stored = field_pickle_path(
+        folder / "weightingfield" / "top", "Capacitance", 200.0
+    ).with_suffix(".json")
+    stored.parent.mkdir(parents=True)
+    stored.write_text(
+        json.dumps({"unit": "F/cm^2", "of": "top", "total": 1.0e-12, "to": {}})
+    )
+    return device
+
+
+def test_field_gives_a_device_on_a_resistive_layer_the_capacitance_it_solved_at_its_bias(
+    tmp_path,
+):
+    # the weighting field of a resistive layer is that of one plane electrode;
+    # the device takes the 200 pF per cm^2 it solved on its 0.0169 cm^2
+    device = _hpk_at_200_v(
+        tmp_path, resistive_layer={"sheet_resistance": 630.0, "contact": "top"}
+    )
+
+    _, solved_f, _ = field_circuit(tmp_path, device)
+
+    assert solved_f == pytest.approx(200.0e-12 * 0.0169, rel=1e-12, abs=0)
+
+
+def test_field_gives_the_same_device_without_a_resistive_layer_its_weighting_capacitance(
+    tmp_path,
+):
+    # 1 pF per cm^2 of the weighting field on the 0.0169 cm^2 of HPK-Si-PiN
+    device = _hpk_at_200_v(tmp_path)
+
+    _, solved_f, _ = field_circuit(tmp_path, device)
+
+    assert solved_f == pytest.approx(1.0e-12 * 0.0169, rel=1e-12, abs=0)
+
+
+def test_weighting_capacitance_in_the_unit_of_another_mesh_is_an_error(tmp_path):
+    # a two-dimensional mesh of MIM-Diamond has its capacitance per cm
+    content = json.loads(device_file("MIM-Diamond").read_text(encoding="utf-8"))
+    device = Detector("MIM-Diamond", content)
+    (tmp_path / "node.json").write_text(
+        json.dumps(
+            {
+                "files": {"device": {"det_name": "MIM-Diamond", "area_factor": 0.45}},
+                "solved": {"undepleted": [300.0], "weighting": [300.0]},
+            }
+        )
+    )
+    (tmp_path / "300.0V.undepleted.json").write_text(
+        json.dumps({"undepleted_width_um": 0.0})
+    )
+    stored = field_pickle_path(
+        tmp_path / "weightingfield" / "top", "Capacitance", 300.0
+    ).with_suffix(".json")
+    stored.parent.mkdir(parents=True)
+    stored.write_text(
+        json.dumps({"unit": "F/cm^2", "of": "top", "total": 4.5422e-12, "to": {}})
+    )
+
+    with pytest.raises(ValueError, match=r"in F/cm\^2; .* has it in F/cm$"):
+        field_circuit(tmp_path, device)
