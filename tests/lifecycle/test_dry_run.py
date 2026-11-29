@@ -53,7 +53,7 @@ def test_tct_dry_run_names_the_point_folders_under_the_tct_experiment(
     (experiment / "config.json").write_text(
         json.dumps(written_config(TCT, {**config, "device": "HPK-Si-PiN"}))
     )
-    command = "tct HPK-Si-PiN LA01IR_top_Si --scan voltage=200,300"
+    command = "tct HPK-Si-PiN --scan field.voltage=200,300"
 
     assert main([*command.split(), "--dry-run"]) == 0
     lines = capsys.readouterr().out.splitlines()

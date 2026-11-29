@@ -1,11 +1,16 @@
 {
   "workflow": "tct",
   "device": "NJU-PiN",
-  "set": {
-    "laser": "LA01IR_top_Si",
+  "field": {
     "voltage": null,
-    "mode": "full",
+    "mode": "full"
+  },
+  "deposit": {
+    "laser": "LA01IR_top_Si"
+  },
+  "readout": {
     "amplifier": "SantaCruz+Gali52+Termination50"
   },
-  "scan": {}
+  "names": {},
+  "same_seeds": false
 }
