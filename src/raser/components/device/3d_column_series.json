@@ -8,8 +8,8 @@
     "l_y" : 50,
     "l_z" : 100,
 
-    "p_x" : 25,
-    "p_y" : 25,
+    "p_x" : 50,
+    "p_y" : 50,
     "column_cell_x_um" : 50,
     "column_cell_y_um" : 50,
     "column_radius_um" : 3,

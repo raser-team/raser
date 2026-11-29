@@ -192,7 +192,7 @@ flowchart LR
 | 组件名 | 说明 | 出处 | 适用的器件或实验 |
 | --- | --- | --- | --- |
 | `3D-LGAD` | Si `lgad_pixel` 器件（$35 \times 35 \times 30\ \mu\text{m}$，3D） | 未注明 | |
-| `3d_column_series` | Si `3D_column_series` 器件（$50 \times 50 \times 100\ \mu\text{m}$，柱半径 $3\ \mu\text{m}$） | 未注明 | |
+| `3d_column_series` | Si `3D_column_series` 器件（$50 \times 50 \times 100\ \mu\text{m}$ 的一个柱单元，柱半径 $3\ \mu\text{m}$；节距 `p_x`、`p_y` 等于单元宽 $50\ \mu\text{m}$） | 未注明 | |
 | `3d_pixel` | Si `3D_pixel` 器件（一个 $25 \times 25\ \mu\text{m}$ 的单元，厚 $150\ \mu\text{m}$；四角的 $n^+$ 柱是读出 `anode_N1`–`anode_N4`，各代表一个角上像素在单元里的那一份，中心的 $p^+$ 柱是偏压电极 `cathode`；场由 TCAD 文件导入，文件不在库里） | 未注明 | `raser field 3d_pixel -ext=<TDR 文件>` |
 | `AlGaN_GaN_HEMT_TRANSPORT_V1` | GaN `planar` 器件（二维 AlGaN/GaN HEMT 直流转移特性模型） | `hemt_physics.model_provenance`：`Exploratory electron-only 2D drift-diffusion branch; no paper calibration` | `raser field`（HEMT `drift_diffusion_v1` 直流扫描） |
 | `CMOS_strip` | Si `strip` 器件（$3200 \times 2800 \times 150\ \mu\text{m}$，$40$ 条，间距 $75.5\ \mu\text{m}$，Gmsh 网格） | 未注明 | |

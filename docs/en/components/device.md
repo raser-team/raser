@@ -192,7 +192,7 @@ Three-region depth doping profile of `HPK-Si-PiN`: `0–1 um` at the surface is 
 | Component Name | Description | Source | Applicable Devices or Experiments |
 | --- | --- | --- | --- |
 | `3D-LGAD` | Si `lgad_pixel` device ($35 \times 35 \times 30\ \mu\text{m}$, 3D) | Unspecified | |
-| `3d_column_series` | Si `3D_column_series` device ($50 \times 50 \times 100\ \mu\text{m}$, column radius $3\ \mu\text{m}$) | Unspecified | |
+| `3d_column_series` | Si `3D_column_series` device (one $50 \times 50 \times 100\ \mu\text{m}$ column cell, column radius $3\ \mu\text{m}$; the pitches `p_x`, `p_y` equal the cell width, $50\ \mu\text{m}$) | Unspecified | |
 | `3d_pixel` | Si `3D_pixel` device (one $25 \times 25\ \mu\text{m}$ cell, $150\ \mu\text{m}$ thick; the $n^+$ columns at the four corners are the readouts `anode_N1`–`anode_N4`, each the share of one corner pixel in the cell, and the $p^+$ column at the centre is the bias electrode `cathode`; the field is imported from a TCAD file, which is not in the library) | Unspecified | `raser field 3d_pixel -ext=<TDR file>` |
 | `AlGaN_GaN_HEMT_TRANSPORT_V1` | GaN `planar` device (2D AlGaN/GaN HEMT DC transfer-characteristic model) | `hemt_physics.model_provenance`: `Exploratory electron-only 2D drift-diffusion branch; no paper calibration` | `raser field` (HEMT `drift_diffusion_v1` DC sweep) |
 | `CMOS_strip` | Si `strip` device ($3200 \times 2800 \times 150\ \mu\text{m}$, $40$ strips, pitch $75.5\ \mu\text{m}$, Gmsh mesh) | Unspecified | |
