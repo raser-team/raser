@@ -45,7 +45,7 @@ The table below lists all module-level constants, layout constraint tables, and 
 1. **Expand user directory**: compute `candidate = Path(device_name).expanduser()`.
 2. **Existing directory branch**: if `candidate.is_dir()` is true, return `candidate / "device.json"` inside that directory.
 3. **Explicit path branch**: if `candidate.suffix` is non-empty (has a file extension) or `len(candidate.parts) > 1` (contains multiple path segments), return `candidate` directly.
-4. **Workspace project branch**: call `work_root()` from [../supports/README.md](../supports/README.md) and form `project = work_root() / str(device_name) / "device.json"`; if `project.is_file()` is true, return `project`.
+4. **Project branch**: call `project_of(device_name)` from [../supports/README.md](../supports/README.md), which finds the project in `work/<name>/`, `examples/<name>/` and `./<name>/` in that order; when the project has its own `device.json`, return it; otherwise, when the `config.json` of an experiment in the project names another `device` (a project copied from an example under a new name), return the file of that device from the components.
 5. **Component directory lookup branch**: call `component_file_path("device", str(device_name))` to search in order for `<device_name>.json` under the project component directory `<project_root>/components/device/` (where `<project_root>` is environment variable `RASER_PROJECT_PATH`, defaulting to the current directory; see [engineering infrastructure](../supports/README.md)), each directory listed in `RASER_COMPONENT_PATH`, and the built-in `src/raser/components/device/`. If none of the candidate directories contains the file, `component_file_path` raises `FileNotFoundError` (message `Cannot find RASER component device/<device_name>.json:` followed by the search path list).
 6. **Load JSON dict**: `device_json(device_name)` opens the path returned by `device_file(device_name)` and parses it with `json.load`. If a path returned by step 2 or step 3 does not exist on disk, opening raises `FileNotFoundError`; if it points to a directory rather than a file, opening raises `IsADirectoryError`.
 
@@ -207,7 +207,7 @@ The device file has no `mesh` section: geometry (layer thicknesses, materials, a
 
 ### Input/Output Files and Plot Outputs
 
-- **Input files**: UTF-8 encoded device JSON file (`<work_root>/<device_name>/device.json`, `components/device/<device_name>.json`, or an explicit path) and auxiliary files resolved through `Detector.file(name)`.
+- **Input files**: UTF-8 encoded device JSON file (`<project>/device.json`, `components/device/<device_name>.json`, or an explicit path) and auxiliary files resolved through `Detector.file(name)`.
 - **Output files and datasets**: None. `core/device` only constructs `Detector` instances in memory and writes no disk data files, attributes, or datasets.
 - **Plot outputs**: None.
 

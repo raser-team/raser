@@ -131,10 +131,4 @@ Print the parameter table of `work/my-PiN` (status and node ID of each experimen
 raser status work/my-PiN
 ```
 
-Without running simulation, plot only the device's own geometry, electrodes, and doping:
-
-```bash
-raser device --draw HPK-Si-PiN
-```
-
 Add `--seed <integer>` to make results reproducible (for more options and scan usage, see [cli.md](cli.md) and [lifecycle/experiments.md](lifecycle/experiments.md)).

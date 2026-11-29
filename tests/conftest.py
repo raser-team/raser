@@ -18,6 +18,18 @@ if str(SOURCE_ROOT) not in sys.path:
     sys.path.insert(0, str(SOURCE_ROOT))
 
 
+@pytest.fixture(autouse=True)
+def examples_of_the_test(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """The examples a project name is looked up in: an empty folder of the
+    test, not examples/ of the source tree, which a test does not write."""
+    from raser.lifecycle import new
+    from raser.supports import paths
+
+    examples = tmp_path_factory.mktemp("examples")
+    monkeypatch.setattr(paths, "examples_root", lambda: examples)
+    monkeypatch.setattr(new, "examples_root", lambda: examples)
+
+
 @pytest.fixture
 def fields_ready(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
     """The field every point of the chain reads is there, a node folder:

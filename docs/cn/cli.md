@@ -1,6 +1,6 @@
 # 命令行接口（`raser`）
 
-`raser` 是统一命令行入口，`cli` 只负责把命令和参数分发给对应的环节、测试、应用或生命周期模块。环节名和它们的短命令、`status`、`new`、`model`、`device` 是保留字，实验文件夹不用这些名字。
+`raser` 是统一命令行入口，`cli` 只负责把命令和参数分发给对应的环节、测试、应用或生命周期模块。环节名和它们的短命令、`status`、`new`、`model`、`device` 是保留字，实验文件夹不用这些名字。只写名字的实验命令（`raser signal HPK-Si-PiN`、`raser bmos`）在进入子命令前定下 project，按 `work/<名字>/`、`examples/<名字>/`、`./<名字>/` 的顺序找，见[实验、扫描点与种子](lifecycle/experiments.md)。
 
 ## 命令
 
@@ -23,9 +23,8 @@
 | `raser reconstruction [路径]`（短命令 `reco`） | 在当前文件夹或给定路径的实验上跑到 `reconstruction`（从波形里取击中时间和幅度，束流测试里做径迹拟合），缺的上游自动补上 | [stages/reconstruction.md](stages/reconstruction.md) |
 | `raser analysis [路径]`（短命令 `ana`） | 在当前文件夹或给定路径的实验上跑到 `analysis`（统计效率、时间分辨，并在 `<实验>/analysis/` 下出趋势图），缺的上游自动补上 | [stages/analysis.md](stages/analysis.md) |
 | `raser status [路径]` | 打印 project 的参数表：各实验、各扫描点、各环节的状态和节点号 | [lifecycle/slices.md](lifecycle/slices.md) |
-| `raser new --from <示例> <路径>` | 把 `examples/<示例>` 整个复制成新 project，配置完整，之后和示例互不影响 | [lifecycle/experiments.md](lifecycle/experiments.md) |
+| `raser new --from <示例> <路径>` | 把 `examples/<示例>` 的 `config.json` 和 `device.json` 原位复制成新 project，不带运行写出的结果，之后和示例互不影响 | [lifecycle/experiments.md](lifecycle/experiments.md) |
 | `raser model --draw <模型>` | 画迁移率、碰撞电离系数等随电场、温度、掺杂的曲线 | [core/model.md](core/model.md) |
-| `raser device --draw <器件>` | 画几何、电极、掺杂 | [core/device.md](core/device.md) |
 | `raser <环节> --draw <对象>` | 画本环节的对象，例如 `readout` 画原理图和冲击响应，`field` 画网格和网格节点上的掺杂 | [stages/README.md](stages/README.md) |
 
 ## 全局选项

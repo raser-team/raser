@@ -87,7 +87,7 @@
 
 ### 查看进度
 
-`raser status [路径]` 打印 project 的参数表：各实验、各扫描点、各环节的状态和节点号。
+`raser status [路径]` 打印 project 的参数表：各实验、各扫描点、各环节的状态和节点号。路径可以是实验文件夹、project 文件夹，或 project 的名字（按 `work/<名字>/`、`examples/<名字>/`、`./<名字>/` 的顺序找）。
 
 ```bash
 raser status work/my-PiN

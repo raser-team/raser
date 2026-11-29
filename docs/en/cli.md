@@ -1,6 +1,6 @@
 # Command-Line Interface (`raser`)
 
-`raser` is the unified command-line entry point; `cli` is solely responsible for dispatching commands and arguments to the corresponding stage, benchmark, application, or lifecycle module. Stage names and their short commands, along with `status`, `new`, `model`, and `device`, are reserved words and are not used as experiment folder names.
+`raser` is the unified command-line entry point; `cli` is solely responsible for dispatching commands and arguments to the corresponding stage, benchmark, application, or lifecycle module. Stage names and their short commands, along with `status`, `new`, `model`, and `device`, are reserved words and are not used as experiment folder names. An experiment command that gives a name (`raser signal HPK-Si-PiN`, `raser bmos`) settles its project before the subcommand runs, looking in `work/<name>/`, `examples/<name>/` and `./<name>/` in that order; see [experiments, scan points, and seeds](lifecycle/experiments.md).
 
 ## Commands
 
@@ -23,9 +23,8 @@
 | `raser reconstruction [path]` (short command `reco`) | Runs the experiment in the current directory or at the given path up to `reconstruction` (extracting hit time and amplitude from waveforms, and performing track fitting in beam tests), filling in missing upstream stages automatically | [stages/reconstruction.md](stages/reconstruction.md) |
 | `raser analysis [path]` (short command `ana`) | Runs the experiment in the current directory or at the given path up to `analysis` (summarizing efficiency and time resolution and writing trend plots under `<experiment>/analysis/`), filling in missing upstream stages automatically | [stages/analysis.md](stages/analysis.md) |
 | `raser status [path]` | Prints the project's parameter table: status and node ID of each experiment, scan point, and stage | [lifecycle/slices.md](lifecycle/slices.md) |
-| `raser new --from <example> <path>` | Copies all of `examples/<example>` into a new project with a complete configuration, independent of the example thereafter | [lifecycle/experiments.md](lifecycle/experiments.md) |
+| `raser new --from <example> <path>` | Copies the `config.json` and `device.json` files of `examples/<example>`, at their places, into a new project, without what runs wrote there; independent of the example thereafter | [lifecycle/experiments.md](lifecycle/experiments.md) |
 | `raser model --draw <model>` | Plots curves such as mobility and impact ionization coefficient versus electric field, temperature, and doping | [core/model.md](core/model.md) |
-| `raser device --draw <device>` | Plots device geometry, electrodes, and doping | [core/device.md](core/device.md) |
 | `raser <stage> --draw <object>` | Plots objects of that stage, for example `readout` plots schematics and impulse responses, and `field` plots meshes and doping at mesh nodes | [stages/README.md](stages/README.md) |
 
 ## Global Options

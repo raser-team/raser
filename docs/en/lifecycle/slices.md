@@ -87,7 +87,7 @@ When a stage leaves nothing computable for downstream stages, the job ends there
 
 ### Checking Progress
 
-`raser status [path]` prints the project's parameter table: the status and node ID of each experiment, scan point, and stage.
+`raser status [path]` prints the project's parameter table: the status and node ID of each experiment, scan point, and stage. The path is an experiment folder, a project folder, or the name of a project (looked up in `work/<name>/`, `examples/<name>/` and `./<name>/` in that order).
 
 ```bash
 raser status work/my-PiN

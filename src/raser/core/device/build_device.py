@@ -15,7 +15,7 @@ from pathlib import Path
 
 from ..model.material import Material
 from raser.supports.paths import component_file_path
-from raser.supports.paths import work_root
+from raser.supports.paths import project_of
 
 EPSILON_0_F_PER_M = 8.8541878128e-12
 
@@ -28,16 +28,24 @@ LAYOUT_KEYS = {
 
 
 def device_file(device_name):
-    """The json of a device: a file, a folder holding device.json, or a name
-    looked up in work/<name>/device.json and then in the device components."""
+    """The json of a device: a file, a folder holding device.json, or a name:
+    the device.json of the project of that name (supports.paths.project_of),
+    else the device the experiments of that project name, else the device
+    of that name in the components."""
     candidate = Path(device_name).expanduser()
     if candidate.is_dir():
         return candidate / "device.json"
     if candidate.suffix or len(candidate.parts) > 1:
         return candidate
-    project = work_root() / str(device_name) / "device.json"
-    if project.is_file():
-        return project
+    project = project_of(str(device_name))
+    if (project / "device.json").is_file():
+        return project / "device.json"
+    # A project copied from an example under another name: the device its
+    # experiments name, from the components.
+    for config in sorted(project.glob("*/config.json")):
+        named = json.loads(config.read_text()).get("device")
+        if named is not None and named != str(device_name):
+            return component_file_path("device", named)
     return component_file_path("device", str(device_name))
 
 
