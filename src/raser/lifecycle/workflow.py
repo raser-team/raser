@@ -795,6 +795,19 @@ def jobs_of_points(root) -> list[tuple[str, dict, list[tuple[Path, dict]], list[
     def roots(chain) -> tuple:
         return tuple(chain[piece.name] for piece in own if not _needs(own, piece) and piece.name in chain)
 
+    def ends(chain) -> list[str]:
+        """The slices of the chain that no other slice of the chain reads."""
+        return [
+            piece.name
+            for piece in own
+            if piece.name in chain
+            and not any(
+                piece.name in _needs(own, other)
+                for other in own
+                if other.name in chain and other.name != piece.name
+            )
+        ]
+
     def settings(chain) -> dict:
         """What a job was set to, of what says what is measured: its last
         slice holds the settings of those it reads."""
@@ -802,7 +815,7 @@ def jobs_of_points(root) -> list[tuple[str, dict, list[tuple[Path, dict]], list[
         given = written[last][chain[last]]["inputs"]["settings"]
         return {key: value for key, value in given.items() if key not in counts}
 
-    everything = [chain for chain in _chains(own, written) if roots(chain) and finished(chain)]
+    everything = [chain for chain in _joined(_chains(own, written)) if roots(chain) and finished(chain)]
 
     def measures(chain, row) -> bool:
         return all(
@@ -823,8 +836,12 @@ def jobs_of_points(root) -> list[tuple[str, dict, list[tuple[Path, dict]], list[
         here = settings(next(iter(mine.values()))) if mine else {}
         apart: dict = {}  # what they are set to otherwise -> their deposits
         for chain in elsewhere:
-            theirs = settings(chain)
-            differ = {name: theirs.get(name) for name in sorted(set(theirs) | set(here)) if theirs.get(name) != here.get(name)}
+            differ: dict = {}
+            for name in ends(chain):
+                theirs = written[name][chain[name]]["inputs"]["settings"]
+                for key in sorted(set(theirs) | set(here)):
+                    if key not in counts and theirs.get(key) != here.get(key):
+                        differ[key] = theirs.get(key)
             if mine and any(key in row["values"] for key in differ):
                 continue  # measured at other values of the scan: set apart under the point of those values, if any
             apart.setdefault(json.dumps(differ if mine else {}, sort_keys=True, default=str), set()).add(roots(chain))
@@ -872,6 +889,50 @@ def _chains(own, same) -> list[dict]:
                 chains.append(chain)
                 seen.update(chain.items())
     return chains
+
+
+def _joined(chains) -> list[dict]:
+    """The chains of a job joined: the slices of several positions over one
+    deposit are one job, not one job each.
+
+    Two chains join into the items of both when they give the same node for
+    every slice they both have and both together have more slices than each
+    of them alone. Every such join is added to the set of chains, and the
+    joins are repeated until no new chain is formed; a chain is the same as
+    another when it has the same slice -> node items. The chains that remain
+    are those no other chain holds whole (every item of one among the items
+    of the other, which has more items), sorted by their sorted items."""
+
+    def agree(a, b) -> bool:
+        return all(a[name] == b[name] for name in a if name in b)
+
+    joined = {tuple(sorted(chain.items())): chain for chain in chains}
+    while True:
+        made = dict(joined)
+        every = list(joined.values())
+        for k, a in enumerate(every):
+            for b in every[k + 1 :]:
+                if not agree(a, b):
+                    continue
+                both = {**a, **b}
+                if len(both) <= len(a) or len(both) <= len(b):
+                    continue
+                made[tuple(sorted(both.items()))] = both
+        if len(made) == len(joined):
+            break
+        joined = made
+    every = list(joined.values())
+    return sorted(
+        (
+            chain
+            for chain in every
+            if not any(
+                len(other) > len(chain) and all(other.get(name) == node for name, node in chain.items())
+                for other in every
+            )
+        ),
+        key=lambda chain: sorted(chain.items()),
+    )
 
 
 def batches(jobs) -> str:
