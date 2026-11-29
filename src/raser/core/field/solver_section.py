@@ -216,6 +216,21 @@ def build(kwargs, write=True):
     paras["area_factor"] = float(MyDetector.device_dict.get("area_factor", 1.0))
     # HEMT_TRANSPORT_V1_DISPATCH
     if MyDetector.device_dict.get("hemt_physics", {}).get("transport_model") == "drift_diffusion_v1":
+        # What the HEMT solve reads from the device is read here as well,
+        # so that all of it is noted before the solve starts.
+        hp = MyDetector.device_dict["hemt_physics"]
+        for key in ("transport_v1", "al_mole_fraction", "ga_face", "pseudomorphic_barrier",
+                    "polarization_parameter_set", "band_parameter_set", "polarization_spread_nm"):
+            hp.get(key)
+        mesh = MyDetector.device_dict["mesh"]
+        mesh["2D_mesh"], mesh.get("plugin"), mesh.get("gmsh_mesh")
+        doping = MyDetector.device_dict.get("doping", {})
+        for key in ("by_region", "Donors", "Acceptors", "Donors_ir", "Acceptors_ir"):
+            doping.get(key)
+        MyDetector.device_dict.get("temperature"), MyDetector.device_dict.get("U_const")
+        MyDetector.dimension, MyDetector.temperature, MyDetector.device, MyDetector.region
+        MyDetector.p_x, MyDetector.det_name
+        mesh_axes(MyDetector)
         return SimpleNamespace(MyDetector=MyDetector, paras=paras, hemt=True)
     device = MyDetector.device
     region = MyDetector.region
@@ -312,6 +327,21 @@ def _forget_devices():
         devsim.set_parameter(name=name, value=value)
 
 
+def _check_read_all(MyDetector, read_when_built):
+    """Raise when the solve read from the device what its build did not."""
+    more = [
+        f"{kind}.{name}"
+        for kind in ("attributes", "keys", "files")
+        for name, value in json.loads(json.dumps(MyDetector.read))[kind].items()
+        if read_when_built[kind].get(name) != value
+    ]
+    if more:
+        raise RuntimeError(
+            f"{MyDetector.det_name}: the solve read {more} from the device after it was built; "
+            "everything a solve reads has to be read in solver_section.build"
+        )
+
+
 def read_of(kwargs):
     """What a full solve of the field reads from the device, and the axes of
     its mesh: {"read": ..., "axes": [...]}, as node.json holds them. The
@@ -339,10 +369,12 @@ def read_of(kwargs):
 def main(kwargs):
     built = build(kwargs)
     MyDetector, paras = built.MyDetector, built.paras
+    read_when_built = json.loads(json.dumps(MyDetector.read))
     if built.hemt:
         from .hemt_solver_2d_transport_v1 import run_hemt_transport
-        return run_hemt_transport(MyDetector, kwargs, paras)
-    read_when_built = json.loads(json.dumps(MyDetector.read))
+        result = run_hemt_transport(MyDetector, kwargs, paras)
+        _check_read_all(MyDetector, read_when_built)
+        return result
     is_cv, is_wf, is_noise = built.is_cv, built.is_wf, built.is_noise
     v_goal, irradiation_flux = built.v_goal, built.irradiation_flux
     configuration, device, region = built.configuration, built.device, built.region
@@ -518,17 +550,7 @@ def main(kwargs):
             print("Loop completed successfully.")
 
     # The number of the field node is computed from what the build read.
-    more = [
-        f"{kind}.{name}"
-        for kind in ("attributes", "keys", "files")
-        for name, value in json.loads(json.dumps(MyDetector.read))[kind].items()
-        if read_when_built[kind].get(name) != value
-    ]
-    if more:
-        raise RuntimeError(
-            f"{MyDetector.det_name}: the solve read {more} from the device after it was built; "
-            "everything a solve reads has to be read in solver_section.build"
-        )
+    _check_read_all(MyDetector, read_when_built)
     if is_wf != True:
         save_milestone.save_record(path, read=MyDetector.read)
 
