@@ -16,7 +16,7 @@
     },
 
     "bias" : {
-        "electrode" : "bot",
+        "electrode" : "Substrate",
         "voltage" : -210
     },
     
@@ -24,7 +24,7 @@
 
     "area_factor" : 0.28,
     "default_dimension" : 2,
-    "read_out_contact" : [{"x_span":2, "y_span":0, "name":"top"}],
+    "read_out_contact" : [{"x_span":2, "y_span":0, "name":"DC3"}],
     "field_shift_x" : 151,
     "mesh" : {
         "tcad_mesh" : {
