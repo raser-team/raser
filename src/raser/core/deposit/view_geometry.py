@@ -51,9 +51,9 @@ def view_geometry(
             "use a TSG or an OGL driver, or no output"
         )
     # g4ppyy creates the Geant4 managers when imported.
-    from raser.core.deposit.geant4.g4ppyy_runtime import g4b
+    from raser.core.deposit.geant4.g4ppyy_runtime import g4b, hand_to_geant4
 
-    from .geant4.interaction import GeneralG4Interaction, _release_cppyy_ownership
+    from .geant4.interaction import GeneralG4Interaction
 
     def command(text: str) -> None:
         status = g4b.G4UImanager.GetUIpointer().ApplyCommand(text)
@@ -110,6 +110,6 @@ def view_geometry(
         if session is not None:
             session.SessionStart()
     finally:
-        _release_cppyy_ownership(my_g4.visManager)
+        hand_to_geant4(my_g4.visManager)
         my_g4.visManager = None
         my_g4.close()
