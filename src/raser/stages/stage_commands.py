@@ -18,7 +18,7 @@ from raser.lifecycle.workflow import execute
 from raser.lifecycle.workflow import run_arguments
 from raser.stages import chain
 from raser.supports.paths import project_root_context
-from raser.supports.paths import work_root
+from raser.supports.paths import project_of
 
 # stage -> its short command and what it does; its settings are in config.json, given with --set and --scan
 STAGES = {
@@ -46,7 +46,7 @@ def _experiment(target):
             f"{target}: neither an experiment folder (a folder with a config.json) "
             "nor a device; give one of them, e.g. work/<device>/signal or HPK-Si-PiN"
         ) from None
-    return work_root() / target / "signal", ["signal"], target
+    return project_of(target) / "signal", ["signal"], target
 
 
 def run(stage, kwargs):

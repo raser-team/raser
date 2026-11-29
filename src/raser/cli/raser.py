@@ -17,6 +17,7 @@ from raser.supports.dependency import ROOT_MISSING
 from raser.supports.dependency import ROOT_MODULES
 from raser.supports.dependency import MissingDependency
 from raser.supports.paths import infer_project_root
+from raser.supports.paths import project_of
 from raser.supports.paths import REPO_ROOT
 from raser.supports.paths import project_root_context
 from raser.supports.paths import work_root
@@ -77,7 +78,10 @@ APPLICATIONS = {**LIBRARY, **experiments()}  # command -> the module that regist
 def _context(kwargs):
     argument = kwargs.get("_project")
     if argument is None:
-        project = work_root()
+        # An application's experiment folder is <project>/<application>:
+        # work/<application>, else examples/<application>, else ./<application>.
+        command = kwargs.get("_command")
+        project = project_of(command).parent if command in APPLICATIONS else work_root()
     else:
         project = infer_project_root(kwargs[argument])
     with project_root_context(project, kwargs.get("_components", ())):

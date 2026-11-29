@@ -1,6 +1,6 @@
 # Command-Line Interface (`raser`)
 
-`raser` is the unified command-line entry point; `cli` is solely responsible for dispatching commands and arguments to the corresponding stage, benchmark, application, or lifecycle module. Stage names and their short commands, along with `status`, `new`, `model`, and `device`, are reserved words and are not used as experiment folder names.
+`raser` is the unified command-line entry point; `cli` is solely responsible for dispatching commands and arguments to the corresponding stage, benchmark, application, or lifecycle module. Stage names and their short commands, along with `status`, `new`, `model`, and `device`, are reserved words and are not used as experiment folder names. An experiment command that gives a name (`raser signal HPK-Si-PiN`, `raser bmos`) settles its project before the subcommand runs, looking in `work/<name>/`, `examples/<name>/` and `./<name>/` in that order; see [experiments, scan points, and seeds](lifecycle/experiments.md).
 
 ## Commands
 

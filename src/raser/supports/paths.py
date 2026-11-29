@@ -38,6 +38,32 @@ def work_root():
     return Path(given) if given is not None else default_work_root()
 
 
+def examples_root(tree=REPO_ROOT):
+    """examples/ of the source tree, the example projects; None when raser
+    is installed as a package, which carries no examples."""
+    return tree / "examples" if tree is not None else None
+
+
+def named_projects(name: str) -> list[Path]:
+    """The places a project given by its name is looked up in, in order:
+    work/<name>, examples/<name>, ./<name>."""
+    examples = examples_root()
+    return [
+        work_root() / name,
+        *([examples / name] if examples is not None else []),
+        Path.cwd() / name,
+    ]
+
+
+def project_of(name: str) -> Path:
+    """The project `name` names: the first of named_projects that is a
+    folder; work/<name>, where a first run makes it, when none is."""
+    for project in named_projects(str(name)):
+        if project.is_dir():
+            return project
+    return work_root() / str(name)
+
+
 def project_root():
     return Path(os.environ.get("RASER_PROJECT_PATH", Path.cwd()))
 
@@ -67,7 +93,7 @@ def infer_project_root(input_value: str | os.PathLike | None):
         return project_root()
     if _is_path_input(input_value):
         return _project_root_from_path(Path(input_value).expanduser())
-    return work_root() / str(input_value)
+    return project_of(str(input_value))
 
 
 @contextmanager

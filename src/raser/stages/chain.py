@@ -15,7 +15,7 @@ from raser.lifecycle.slices import Slice
 from raser.lifecycle.workflow import Workflow
 from raser.stages import field
 from raser.supports.paths import project_root_context
-from raser.supports.paths import work_root
+from raser.supports.paths import project_of
 
 SECTIONS = ("field", "deposit", "current", "readout", "digitizer", "trigger", "reconstruction", "analysis")
 # What is measured is set up to the readout; from the digitizer on the events are analysed.
@@ -158,14 +158,14 @@ def _of(kwargs, device):
         "_files": {**kwargs["_files"], "device": device_file},
         "det_name": device_file["det_name"],
         # Where the field of this device is solved and found, see files.field_project.
-        "_field_project": str(work_root() / device_file["det_name"]),
+        "_field_project": str(project_of(device_file["det_name"])),
     }
 
 
 def _home(files):
     """The project of a device, work/<device>, where its field is solved and
     found, whichever device the command of the experiment is given."""
-    return project_root_context(work_root() / files["device"]["det_name"])
+    return project_root_context(project_of(files["device"]["det_name"]))
 
 
 def _field(kwargs, device=None):

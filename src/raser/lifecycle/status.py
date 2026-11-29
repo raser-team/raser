@@ -19,6 +19,7 @@ from raser.lifecycle.workflow import read_config
 from raser.lifecycle.workflow import stage_of
 from raser.lifecycle.workflow import waited_for_by
 from raser.supports.paths import project_root_context
+from raser.supports.paths import named_projects
 from raser.supports.paths import work_root
 
 STATES = ("done", "running", "submitted", "uncertain", "failed", "waiting", "not started")
@@ -176,7 +177,7 @@ def experiments(target) -> list[Path]:
     folder = Path(target).expanduser()
     if (folder / "config.json").is_file():
         return [folder.resolve()]
-    for project in (folder, work_root() / target):
+    for project in (folder, *named_projects(str(target))):
         if project.is_dir():
             found: set | list = {path.parent.resolve() for depth in ("*", "*/*") for path in project.glob(f"{depth}/config.json")}
             # a folder with a config.json inside an experiment is not one of the project
