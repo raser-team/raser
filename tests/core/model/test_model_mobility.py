@@ -22,3 +22,12 @@ def test_diamond_drift_velocity_matches_the_measurement_at_0p8_v_per_um(
     velocity = Material("Diamond").cal_mobility(300.0, 0.0, charge, field) * field
 
     assert velocity == pytest.approx(measured, rel=2e-2)
+
+
+@pytest.mark.parametrize("doping", [1.94e17, -1.94e17])
+def test_sic_electron_mobility_is_halved_at_the_reference_doping(doping: float) -> None:
+    # Schaffer et al., MRS Proc. 339 (1994) 595, 4H-SiC perpendicular to c:
+    # mu_max 947 cm^2/(V s), mu_min 0 and N_ref 1.94e17 cm^-3 for electrons.
+    mobility = Material("SiC").cal_mobility(300.0, doping, -1, 0.0)
+
+    assert mobility == pytest.approx(947.0 / 2, rel=1e-12)
