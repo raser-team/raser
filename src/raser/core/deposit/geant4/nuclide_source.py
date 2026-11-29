@@ -11,6 +11,7 @@ g4b.include("G4GeneralParticleSource.hh")
 g4b.include("G4IonTable.hh")
 
 RADIOACTIVE_DECAY = 210  # G4ProcessSubType of G4RadioactiveDecay
+PRIMARY = 1  # the track ID of the nuclide the source made: one per event
 
 
 def axis_and_plane(par_in, par_out):
@@ -75,15 +76,24 @@ class NuclideGeneratorAction(g4b.G4VUserPrimaryGeneratorAction):
 
 
 class DecayStackingAction(g4b.G4UserStackingAction):
-    """What a radioactive decay leaves starts at the time 0, and the nucleus
-    it leaves is not followed: an event is one decay, not the chain. The
-    nucleus left is an ion of Geant4's ion table, of the subtype "generic";
-    an alpha is of the type "nucleus" too, but of the subtype "static", and
-    is followed.
+    """An event is one decay of the nuclide the source made, with the
+    de-excitation of the nucleus it leaves, not the chain after it.
 
-    With `cone` [degree], what the decay emits goes isotropically within the
-    cone around `axis`: a fraction (1 - cos cone) / 2 of all directions.
-    Geant4's own /process/had/rdm/decayHalfAngle does this only around z."""
+    The nucleus left, an ion of Geant4's ion table of the subtype "generic",
+    is not followed when it is in its ground state. Left in an excited
+    level, it is stopped where it is and Geant4 lets it de-excite; what that
+    emits starts the half-life of the level later (59.5 keV of Np-237: about
+    67 ns). An alpha is of the type "nucleus" too, but of the subtype
+    "static", and is followed.
+
+    Time 0 is the decay of the nuclide the source made: what that decay
+    emits starts at 0, and what comes later keeps its delay from it.
+
+    With `cone` [degree], what the decay of the nuclide the source made
+    emits goes isotropically within the cone around `axis`: a fraction
+    (1 - cos cone) / 2 of all directions. What a de-excitation emits keeps
+    the direction Geant4 gives it. Geant4's own
+    /process/had/rdm/decayHalfAngle does this only around z."""
 
     def __init__(self, axis=None, first=None, second=None, cone=None):
         super().__init__()
@@ -92,19 +102,27 @@ class DecayStackingAction(g4b.G4UserStackingAction):
 
     def ClassifyNewTrack(self, track):
         process = track.GetCreatorProcess()
-        if process and process.GetProcessSubType() == RADIOACTIVE_DECAY:
-            particle = track.GetDefinition()
-            if particle.GetParticleType() == "nucleus" and particle.GetParticleSubType() == "generic":
-                return g4b.fKill
-            track.SetGlobalTime(0.0)
-            if self.cos_cone is not None:
-                generator = stream("source")
-                cos_theta = 1 - generator.Uniform(0, 1) * (1 - self.cos_cone)
-                sin_theta = math.sqrt(max(0.0, 1 - cos_theta * cos_theta))
-                turn = 2 * math.pi * generator.Uniform(0, 1)
-                track.SetMomentumDirection(g4b.G4ThreeVector(*[
-                    cos_theta * self.axis[i]
-                    + sin_theta * (math.cos(turn) * self.first[i] + math.sin(turn) * self.second[i])
-                    for i in range(3)
-                ]))
+        if not process or process.GetProcessSubType() != RADIOACTIVE_DECAY:
+            return g4b.fUrgent
+        particle = track.GetDefinition()
+        nucleus = particle.GetParticleType() == "nucleus" and particle.GetParticleSubType() == "generic"
+        if nucleus and particle.GetExcitationEnergy() == 0:
+            return g4b.fKill
+        if track.GetParentID() != PRIMARY:
+            # a de-excitation: its time counts from the decay of the primary
+            return g4b.fUrgent
+        track.SetGlobalTime(0.0)
+        if nucleus:
+            track.SetKineticEnergy(0.0)
+            return g4b.fUrgent
+        if self.cos_cone is not None:
+            generator = stream("source")
+            cos_theta = 1 - generator.Uniform(0, 1) * (1 - self.cos_cone)
+            sin_theta = math.sqrt(max(0.0, 1 - cos_theta * cos_theta))
+            turn = 2 * math.pi * generator.Uniform(0, 1)
+            track.SetMomentumDirection(g4b.G4ThreeVector(*[
+                cos_theta * self.axis[i]
+                + sin_theta * (math.cos(turn) * self.first[i] + math.sin(turn) * self.second[i])
+                for i in range(3)
+            ]))
         return g4b.fUrgent
