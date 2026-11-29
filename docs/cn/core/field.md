@@ -330,7 +330,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 8. **权重场**：半导体区域的材料换成 `"gas"`，只解电势，介电常数取原来那种半导体的值；`"air"`、`"SiO2"` 区域保持原样，用自己的介电常数；界面条件同第 5 条；电极一律设 $\psi_w$ 为 $1$ 或 $0$。
 9. **存盘与读取**：存盘遍历所有区域；未耗尽层、导电节点只在半导体区域里找。读回 `<V>V.devsim` 后照同名的 `<V>V.parameters.json` 把参数设回去。
 
-只有一个半导体区域、没有别的区域的网格，结果与此前逐点相同。带 `"air"` 区域的二维网格（`ITk-Si-strip`、`strip_ayyouby`、`SiC_LGAD_strip`、`NJU-PiN` 的二维网格、`MIM-Diamond`）此前不解空气里的电势，空气区域只用来放电极；现在空气里也解，表面附近的电场会变，这些网格要补上 `interface`。
+只有一个半导体区域、没有别的区域的网格，结果与此前逐点相同。带 `"air"` 区域的二维网格（`ITk-Si-strip`、`DJLGAD_Ayyoub_strip`、`SiC_LGAD_strip`、`NJU-PiN` 的二维网格、`MIM-Diamond`）此前不解空气里的电势，空气区域只用来放电极；现在空气里也解，表面附近的电场会变，这些网格要补上 `interface`。
 
 HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界面。
 

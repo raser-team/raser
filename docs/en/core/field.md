@@ -330,7 +330,7 @@ Every region of the mesh is solved, each by its own `material`; the solver does 
 8. **Weighting field**: the material of a semiconductor region is replaced by `"gas"`, which solves the potential only, with the permittivity of the semiconductor it stands for; `"air"` and `"SiO2"` regions stay as they are, with their own permittivity; the interface conditions are those of item 5; every electrode sets $\psi_w$ to $1$ or $0$.
 9. **Saving and reading**: saving goes over all regions; the undepleted layer and the conductive nodes are looked for in semiconductor regions only. After `<V>V.devsim` is loaded the parameters are set back from `<V>V.parameters.json` of the same name.
 
-A mesh with one semiconductor region and no other region gives the same result point by point as before. The two-dimensional meshes with `"air"` regions (`ITk-Si-strip`, `strip_ayyouby`, `SiC_LGAD_strip`, the two-dimensional mesh of `NJU-PiN`, `MIM-Diamond`) did not solve the potential in the air, which only held electrodes; now the air is solved too, the field near the surface changes, and these meshes need their `interface` entries.
+A mesh with one semiconductor region and no other region gives the same result point by point as before. The two-dimensional meshes with `"air"` regions (`ITk-Si-strip`, `DJLGAD_Ayyoub_strip`, `SiC_LGAD_strip`, the two-dimensional mesh of `NJU-PiN`, `MIM-Diamond`) did not solve the potential in the air, which only held electrodes; now the air is solved too, the field near the surface changes, and these meshes need their `interface` entries.
 
 A HEMT device still has its regions and its heterointerface handled by `run_hemt_transport`.
 
