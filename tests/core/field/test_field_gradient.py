@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import numpy as np
 import pytest
+from scipy.interpolate import LinearNDInterpolator
 from scipy.interpolate import interp1d
 
 from raser.core.field.gradient import STEP
@@ -40,3 +42,26 @@ def test_each_coordinate_keeps_to_its_own_ends() -> None:
 def test_a_point_outside_the_mesh_has_no_field(z: float) -> None:
     with pytest.raises(ValueError, match="outside the mesh"):
         gradient(lambda z: 0.0, [z], [(0.0, DEPTH)])
+
+
+def test_the_field_is_found_at_an_edge_whose_nodes_are_rounded() -> None:
+    # a solved mesh of x and z whose x = 0 edge ends in two nodes at
+    # -2.4e-16 cm, as Gmsh leaves the nodes where the edge meets a column; in
+    # between the nodes are at x = 0. The box of the mesh starts at -2.4e-16,
+    # and near the ends of the edge that place is outside the mesh
+    rounded = -2.4e-16
+    along = np.linspace(0.0, DEPTH, 62)
+    nodes = np.asarray(
+        [(rounded, 0.0), (rounded, DEPTH)]
+        + [(0.0, z) for z in along[1:-1]]
+        + [(x, z) for x in (DEPTH / 2, DEPTH) for z in along]
+    )
+    potential = LinearNDInterpolator(nodes, -3.0e4 * nodes[:, 0])  # 3e4 V/cm along x
+    ranges = [(nodes[:, 0].min(), nodes[:, 0].max()), (0.0, DEPTH)]
+    z = 0.02 * DEPTH
+    assert np.isnan(potential(rounded, z))
+
+    e_x, e_z = gradient(potential, [0.0, z], ranges)
+
+    assert -e_x == pytest.approx(3.0e4, rel=1e-6)
+    assert e_z == pytest.approx(0.0, abs=1e-6)
