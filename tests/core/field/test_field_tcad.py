@@ -90,3 +90,55 @@ def test_the_weighting_potential_falls_across_the_dielectric_and_is_flat_in_a_co
 
     assert of_top == pytest.approx(np.clip(1 - x / 6.0, 0, 1), abs=1e-6)
     assert of_bottom == pytest.approx(np.clip(x / 6.0, 0, 1), abs=1e-6)
+
+
+def _import_kwargs(tdr: Path) -> dict:
+    return {
+        "target": "CMOS_strip_tcad",
+        "cv": None,
+        "wf": False,
+        "noise": False,
+        "irradiation_flux": None,
+        "bias": None,
+        "input": str(tdr),
+    }
+
+
+def test_what_an_import_reads_is_found_without_a_mesh_of_the_device(tmp_path: Path, monkeypatch) -> None:
+    from raser.core.field import solver_section
+
+    monkeypatch.chdir(tmp_path)
+    # CMOS_strip_tcad has only a TCAD mesh: building it as a mesh of its own fails
+    found = solver_section.read_of(_import_kwargs(tmp_path / "not-read.tdr"))
+
+    assert found["axes"] == ["z", "x"]
+    assert set(found["read"]["keys"]["bias"]) == {"electrode"}
+    assert "read_out_contact" in found["read"]["keys"]
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_an_import_records_what_read_of_reads(tmp_path: Path, monkeypatch) -> None:
+    import json
+
+    from raser.core.device.build_device import Detector
+    from raser.core.field import tcad
+
+    my_d = Detector("CMOS_strip_tcad")
+    electrode = my_d.device_dict["bias"]["electrode"]
+    tdr = _tdr(tmp_path / "solved.tdr", {electrode: -210.0})
+    # the mesh, the field and the weighting potential are left out: only the
+    # reading of the device and the record are of this test
+    monkeypatch.setattr(tcad, "import_tdr", lambda *arguments: "converted")
+    monkeypatch.setattr(tcad, "save_milestone", lambda *arguments, **keywords: None)
+    monkeypatch.setattr(tcad.devsim, "get_region_list", lambda **keywords: [])
+    monkeypatch.setattr(tcad, "_store", lambda *arguments: None)
+    monkeypatch.setattr(tcad, "set_up_weighting", lambda *arguments: {})
+    monkeypatch.setattr(tcad, "solve_weighting", lambda *arguments: None)
+    folder = tmp_path / "field"
+    folder.mkdir()
+
+    tcad.import_field(tdr, my_d, folder)
+
+    recorded = json.loads((folder / "node.json").read_text())
+    assert recorded["read"] == tcad.read_of(Detector("CMOS_strip_tcad"))["read"]
+    assert recorded["axes"] == tcad.read_of(Detector("CMOS_strip_tcad"))["axes"]

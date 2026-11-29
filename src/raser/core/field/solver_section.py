@@ -24,6 +24,7 @@ from ..model.material import Material
 from ..device.build_device import Detector
 from .create_mesh import DevsimMesh
 from . import saved_point
+from . import tcad
 from .create_mesh import mesh_axes
 from .reading import Reading
 from .create_parameter import create_parameter
@@ -319,7 +320,12 @@ def read_of(kwargs):
     HEMT device (hemt_physics.transport_model "drift_diffusion_v1" in its
     file) is solved by its own transport solver, which has no weighting
     field; every other device has one, and an error in building it is
-    raised."""
+    raised. For a TCAD field to be imported, kwargs["input"], no device is
+    built: what the import reads is that of tcad.read_of."""
+    if kwargs.get("input") is not None:
+        simname = kwargs["target"]
+        MyDetector = Reading(Detector(simname, kwargs.get("_files", {}).get("device")))
+        return tcad.read_of(MyDetector)
     built = build({**kwargs, "wf": False}, write=False)
     read = _merged({"attributes": {}, "keys": {}, "files": {}}, built.MyDetector.read)
     axes = list(mesh_axes(built.MyDetector))

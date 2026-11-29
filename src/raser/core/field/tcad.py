@@ -6,6 +6,7 @@ the file, as for a field solved by devsim: what conducts in the solution is
 one potential with the electrode it touches, the rest is dielectric.
 """
 
+import json
 import os
 import pickle
 
@@ -208,18 +209,38 @@ def _store(path, values, points, bias, dimension):
         )
 
 
+def _reads(my_d):
+    """What an import takes from the device, read through `my_d`, a Reading:
+    the electrode of the bias, the dimension, the read-out electrodes and the
+    axes. Returns them."""
+    electrode = my_d.device_dict["bias"]["electrode"]
+    dimension = my_d.dimension
+    read_out = [contact["name"] for contact in my_d.device_dict["read_out_contact"]]
+    return electrode, dimension, read_out, mesh_axes(my_d)
+
+
+def read_of(my_d):
+    """What an import of a TCAD field reads from the device `my_d`, a
+    Detector or a Reading of one, and the axes of its files:
+    {"read": ..., "axes": [...]}, as node.json holds them. The TCAD file is
+    not read; devsim is not called."""
+    my_d = my_d if isinstance(my_d, Reading) else Reading(my_d)
+    axes = _reads(my_d)[3]
+    return json.loads(json.dumps({"read": my_d.read, "axes": list(axes)}))
+
+
 def import_field(tdr, my_d, folder, asked=None, flip=False):
     """Put the solution in `tdr` into `folder` as the field of `my_d` at the
     bias of the file, with its conductive part and the weighting potential of
     each read-out electrode, and list them in node.json as solved. Returns
     that bias."""
     my_d = Reading(my_d)
-    bias = bias_of(tdr, my_d.device_dict["bias"]["electrode"], asked)
-    dimension = my_d.dimension
-    read_out = [electrode["name"] for electrode in my_d.device_dict["read_out_contact"]]
+    electrode, dimension, read_out, axes = _reads(my_d)
+    read_first = json.loads(json.dumps(my_d.read))
+    bias = bias_of(tdr, electrode, asked)
     try:
         device = import_tdr(tdr, os.path.join(folder, "converted.devsim"))
-        save_milestone(device, bias, str(folder), dimension, None, False, is_tcad=True, is_flip=flip, axes=mesh_axes(my_d))
+        save_milestone(device, bias, str(folder), dimension, None, False, is_tcad=True, is_flip=flip, axes=axes)
         regions = devsim.get_region_list(device=device)
         is_conductive = {region: conductive_nodes(device, region) for region in regions}
         points = [
@@ -249,7 +270,18 @@ def import_field(tdr, my_d, folder, asked=None, flip=False):
             )
     finally:
         devsim.reset_devsim()
-    save_record(str(folder), axes=mesh_axes(my_d), read=my_d.read)
+    # the node is named by what read_of reads
+    more = [
+        f"{kind}.{name}"
+        for kind in ("attributes", "keys", "files")
+        for name, value in json.loads(json.dumps(my_d.read))[kind].items()
+        if read_first[kind].get(name) != value
+    ]
+    if more:
+        raise RuntimeError(
+            f"{my_d.det_name}: the import read {more} from the device besides what tcad.read_of reads"
+        )
+    save_record(str(folder), axes=list(axes), read=my_d.read)
     save_solved(str(folder), "potential", bias)
     save_solved(str(folder), "weighting", bias)
     return bias
