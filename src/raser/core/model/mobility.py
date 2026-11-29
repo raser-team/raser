@@ -84,7 +84,9 @@ _REGGIANI_ELECTRON = {
     "N_A": "ifelse(N < 0, -N, 0)",
 }
 
-# Das and Duttagupta 2015
+# Das and Duttagupta 2015; the doping parameters are those of Schaffer et al.
+# 1994 for 4H-SiC perpendicular to the c axis, as tabulated by Burin et al.,
+# arXiv:2410.06798.
 _DAS_HOLE = {
     "mu_LIF_p": "mu_LI_p / pow(1.0 + pow(mu_LI_p * E / v_sat_p, beta_p), 1.0 / beta_p)",
     "mu_LI_p": "mu_min_p + mu_L_p / (1.0 + pow(abs(N) / C_ref_p, alpha_p))",
@@ -103,7 +105,7 @@ _DAS_ELECTRON = {
     "mu_L_n": "947 * pow(t, -2)",
     "mu_min_n": 0,
     "alpha_n": 0.61,
-    "C_ref_n": 1.94e19,
+    "C_ref_n": 1.94e17,
 }
 
 # Pernegger et al., J. Appl. Phys. 97 (2005) 073704, doi:10.1063/1.1863417,
