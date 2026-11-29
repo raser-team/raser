@@ -91,11 +91,32 @@ def _write(tmp_path, pre_s, post_s):
         pre_window_s=pre_s,
         post_window_s=post_s,
     )
-    return bins, read_waveforms(out).events[0]
+    return current[0], read_waveforms(out).events[0]
+
+
+def _exact(current):
+    """Voltage of the pole on the bin centres, exactly, for the current as the
+    netlist gives it: no current at half a bin into the run, then the value
+    of each bin at its centre, a straight line between them."""
+    times = np.concatenate([[DT_S / 2], (np.arange(current.size) + 1.5) * DT_S])
+    values = np.concatenate([[0.0], current])
+    resistance = 1000.0
+    voltage = 0.0
+    exact = []
+    for k in range(current.size):
+        span = times[k + 1] - times[k]
+        slope = (values[k + 1] - values[k]) / span
+        # the voltage the ramp drives on its own, at the start and the end
+        start = resistance * (values[k] - slope * TAU_S)
+        end = resistance * (values[k + 1] - slope * TAU_S)
+        voltage = end + (voltage - start) * math.exp(-span / TAU_S)
+        exact.append(voltage)
+    return np.array(exact)
 
 
 def test_window_is_lengthened_before_and_after_the_currents(tmp_path):
-    bins, plain = _write(tmp_path, 0.0, 0.0)
+    current, plain = _write(tmp_path, 0.0, 0.0)
+    bins = current.size
     # 1.05 ns is 11 bins of 100 ps, 2.31 ns is 24
     _, padded = _write(tmp_path, 1.05e-9, 2.31e-9)
 
@@ -107,8 +128,13 @@ def test_window_is_lengthened_before_and_after_the_currents(tmp_path):
     # holds, and the current's own bins come out as without the lengthening
     assert padded.voltage[0, :n_pre] == pytest.approx(padded.voltage[0, 0], abs=1e-12)
     assert padded.voltage[0, 0] == pytest.approx(0.0, abs=1e-12)
+    # both runs give the current's own bins as the exact solution of the
+    # pole, within the 1e-3 of the peak the time steps of ngspice leave
+    exact = _exact(current)
+    peak = np.max(np.abs(exact))
+    assert plain.voltage[0] == pytest.approx(exact, abs=1e-3 * peak)
     assert padded.voltage[0, n_pre : n_pre + bins] == pytest.approx(
-        plain.voltage[0], abs=1e-9
+        exact, abs=1e-3 * peak
     )
     # after the current the output decays on, from where the window ended
     tail = padded.voltage[0, n_pre + bins :]
