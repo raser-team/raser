@@ -133,7 +133,7 @@ $$\alpha(E, T) = \begin{cases} 0, & E \le 10^4\ \text{V/cm} \\ \gamma(T)\,a\exp\
 - $k$：玻尔兹曼常数，`BOLTZMANN_EV_PER_K` $= 8.617333262\times 10^{-5}\ \text{eV/K}$（CODATA 2018）；
 - $\gamma(T)$：光学声子散射无量纲温度因子；$\hbar\omega$（代码中为 `hbarOmega`）为光学声子能量，$\text{eV}$；$T_0$ 为参考温度，$\text{K}$；
 - $E_0$：`"vanOverstraeten"` 模型的高低场分界场强，取 $4.0\times 10^5\ \text{V/cm}$；$a_{\text{low}}, a_{\text{high}}$ 为低场与高场指前因子，$\text{cm}^{-1}$；$b_{\text{low}}, b_{\text{high}}$ 为低场与高场临界电场，$\text{V/cm}$；
-- $\gamma_0, \delta$：`"Okuto"` 模型的电场幂指数（无量纲），分别取 $1.0$、$2.0$；`OKUTO` 的式子里 $\gamma_0$ 写作 `pow(E,1)`，$\delta$ 没有写进去，即按 $\delta = 1$ 计算；$a$ 为指前系数，$\text{V}^{-1}$；$b$ 为临界电场，$\text{V/cm}$；$c, d$ 为温度系数，$\text{K}^{-1}$；
+- $\gamma_0, \delta$：`"Okuto"` 模型的电场幂指数（无量纲），分别取 $1.0$、$2.0$；代码中为 `OKUTO` 的参数 `gamma`、`delta`；$a$ 为指前系数，$\text{V}^{-1}$；$b$ 为临界电场，$\text{V/cm}$；$c, d$ 为温度系数，$\text{K}^{-1}$；
 - $\theta$：`"Hatakeyama"` 模型中电场相对 $\langle 0001\rangle$ 朝向 $\langle 11\bar{2}0\rangle$ 的偏轴角（`angle_deg`），度，缺省取 `OFF_AXIS_DEG = 4.0`（对应 $4^\circ$ 偏轴 4H-SiC 外延片中垂直于表面的平面器件电场）；
 - $a_{0001}, a_{1120}$：4H-SiC 沿 $\langle 0001\rangle$ 与 $\langle 11\bar{2}0\rangle$ 方向的指前因子，$\text{cm}^{-1}$；$b_{0001}, b_{1120}$ 为两方向的临界电场，$\text{V/cm}$；$A$（无量纲）、$B$（$\text{V/cm}$）、$a$（$\text{cm}^{-1}$）与 $b(E)$（$\text{V/cm}$）为合成参数。
 
@@ -277,7 +277,7 @@ SRH 复合率公式见文献 [1]（第 1.5.4 节）与原始文献 [14]，Hurkx 
 | `x_step`, 采样点数 | — | — | — | `1000`, `1001` | $\text{V/cm}$, 点 | `material.py`（`Material.draw_velocity`），绘图的电场步长与采样点数（$0$ 至 $10^6\ \text{V/cm}$） |
 | `BOLTZMANN_EV_PER_K` | — | — | — | `8.617333262e-5` | $\text{eV/K}$ | `impact_ionization.py`（亦被 `incomplete_ionization.py` 导入），CODATA 2018 玻尔兹曼常数 |
 | `_VAN_OVERSTRAETEN` 阈值与常数 | $E_{\text{th}} = 1.75\times 10^5$，$E_0 = 4.0\times 10^5$，$\hbar\omega = 0.063$，$T_0 = 293.0$ | — | — | — | $\text{V/cm}$, $\text{V/cm}$, $\text{eV}$, $\text{K}$ | `impact_ionization.py`，van Overstraeten–de Man 碰撞电离阈值、高低场分界、光学声子能量与参考温度 |
-| `OKUTO` 阈值与常数 | $E_{\text{th}} = 1.0\times 10^5$，$T_0 = 300.0$，$\gamma_0 = 1.0$ | — | — | — | $\text{V/cm}$, $\text{K}$, 无量纲 | `impact_ionization.py`，Okuto–Crowell 碰撞电离阈值、参考温度与电场幂指数 |
+| `OKUTO` 阈值与常数 | $E_{\text{th}} = 1.0\times 10^5$，$T_0 = 300.0$，`gamma = 1.0`，`delta = 2.0` | — | — | — | $\text{V/cm}$, $\text{K}$, 无量纲, 无量纲 | `impact_ionization.py`，Okuto–Crowell 碰撞电离阈值、参考温度与指数 |
 | `_HATAKEYAMA` 阈值与常数 | — | $E_{\text{th}} = 10^4$，`OFF_AXIS_DEG = 4.0`，$\hbar\omega = 0.19$，$T_0 = 300.0$ | — | — | $\text{V/cm}$, 度, $\text{eV}$, $\text{K}$ | `impact_ionization.py`，Hatakeyama 碰撞电离阈值、偏轴角、光学声子能量与参考温度 |
 | `_K_J_PER_K`, 带隙换算因子 | — | — | — | `1.380649e-23`, `1.602176634e-19` | $\text{J/K}$, $\text{J/eV}$ | `band_structure.py`，计算 $n_i(T)$ 与 $E_g$ 所用的 CODATA 2018 玻尔兹曼常数和元电荷换算因子 |
 | `SRH_LIFETIME`（`tau_n`, `tau_p`） | `7e-3`, `7e-3` | `2.5e-6`, `0.5e-6` | `5.6e-7`, `2.4e-7` | — | $\text{s}$ | `recombination.py`，电子与空穴默认 SRH 寿命 |
