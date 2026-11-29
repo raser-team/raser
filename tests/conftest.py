@@ -32,11 +32,48 @@ def examples_of_the_test(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pyte
     """The examples a project name is looked up in: an empty folder of the
     test, not examples/ of the source tree, which a test does not write."""
     from raser.lifecycle import new
+    from raser.lifecycle import workflow
     from raser.supports import paths
 
     examples = tmp_path_factory.mktemp("examples")
     monkeypatch.setattr(paths, "examples_root", lambda: examples)
     monkeypatch.setattr(new, "examples_root", lambda: examples)
+    monkeypatch.setattr(workflow, "examples_root", lambda: examples)
+
+
+@pytest.fixture
+def write_config():
+    """Writes config.json of an experiment in a folder: the settings a test
+    runs it with, all of them, as a project made with raser new --from holds them."""
+
+    def write(folder: Path, config: dict) -> Path:
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "config.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+        return folder
+
+    return write
+
+
+@pytest.fixture
+def signal_config(write_config):
+    """Writes config.json of a signal experiment in a folder: that of the
+    example examples/HPK-Si-PiN/signal, on `device`, with `settings`
+    (address -> value) in place of its own and `scan` (address -> values)."""
+    from raser.lifecycle.workflow import read_config
+    from raser.lifecycle.workflow import written_config
+    from raser_bench.signal import WORKFLOW
+
+    def write(folder: Path, device: str, scan: dict | None = None, **settings) -> Path:
+        example = read_config(WORKFLOW, REPOSITORY_ROOT / "examples" / "HPK-Si-PiN" / "signal")
+        held = {
+            "workflow": "signal",
+            "device": device,
+            "set": {**example["set"], **settings},
+            "scan": {**example["scan"], **(scan or {})},
+        }
+        return write_config(folder, written_config(WORKFLOW, held))
+
+    return write
 
 
 @pytest.fixture

@@ -61,7 +61,7 @@ def test_a_shared_slice_that_is_not_ready_makes_its_jobs_wait(tmp_path: Path) ->
 
 def test_a_seed_folder_run_with_other_options_is_out_of_date_not_done(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
-    plain = Workflow(name="toy", job=print, keys=("x",), defaults={"x": 1}, device=False)
+    plain = Workflow(name="toy", job=print, keys=("x",), device=False)
     (tmp_path / "toy").mkdir()
     (tmp_path / "toy" / "config.json").write_text(json.dumps({"workflow": "toy", "set": {"x": 2}}))
     folder = tmp_path / "toy" / "seed_1"
@@ -77,7 +77,7 @@ def test_a_seed_folder_run_with_other_options_is_out_of_date_not_done(tmp_path: 
 
 def test_an_experiment_inside_is_no_seed_folder_and_a_point_without_runs_is_not_started(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
-    plain = Workflow(name="toy", job=print, keys=("x",), defaults={"x": 1}, device=False)
+    plain = Workflow(name="toy", job=print, keys=("x",), device=False)
     root = tmp_path / "toy"
     (root / "analysis").mkdir(parents=True)
     (root / "config.json").write_text(json.dumps({"workflow": "toy", "scan": {"x": [1, 2]}}))
@@ -92,10 +92,10 @@ def test_a_point_on_disk_that_the_config_does_not_ask_for_is_listed_as_another_e
     tmp_path: Path, monkeypatch
 ) -> None:
     monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
-    field = Workflow(name="toy", job=print, keys=("x",), defaults={"x": 1}, device=False, seeds=False)
+    field = Workflow(name="toy", job=print, keys=("x",), device=False, seeds=False)
     root = tmp_path / "toy"
     (root / "x_2" / "batch").mkdir(parents=True)
-    (root / "config.json").write_text(json.dumps({"workflow": "toy", "scan": {}}))
+    (root / "config.json").write_text(json.dumps({"workflow": "toy", "set": {"x": 1}, "scan": {}}))
     (root / "run.json").write_text(json.dumps({"point": "", "options": {"x": 1}, "files": {}}))
     (root / "x_2" / "run.json").write_text(json.dumps({"point": "x_2", "options": {"x": 2}, "files": {}}))
     mark(root / "x_2", 0).touch()

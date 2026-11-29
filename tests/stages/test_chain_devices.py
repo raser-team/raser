@@ -42,7 +42,11 @@ def two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     toy = Workflow(
         name="toy", keys=chain.keys_of(DEVICES), in_file=chain.in_file_of(DEVICES), slices=pieces, devices=DEVICES
     )
-    return {"workflow": toy, "ran": ran, "root": tmp_path / "devA" / "toy"}
+    config = {"workflow": "toy", "device": "devA", "set": dict.fromkeys(toy.keys), "scan": {}}
+    root = tmp_path / "devA" / "toy"
+    root.mkdir(parents=True)
+    (root / "config.json").write_text(json.dumps(config))
+    return {"workflow": toy, "ran": ran, "root": root, "config": config}
 
 
 def _kwargs(**given: Any) -> dict[str, Any]:
@@ -120,6 +124,8 @@ def test_a_slot_the_experiment_does_not_have_is_told_with_its_key(two: dict[str,
 def _deposit_node(two: dict[str, Any], *given: str) -> str:
     """The node of the deposits of a fresh run with the settings `given`."""
     shutil.rmtree(two["root"], ignore_errors=True)
+    two["root"].mkdir(parents=True)
+    (two["root"] / "config.json").write_text(json.dumps(two["config"]))
     execute(two["workflow"], _kwargs(set=list(given)))
     record = json.loads((two["root"] / "seed_1" / "run.json").read_text())
     return str(workflow.job_nodes(two["workflow"], record, 0)["deposit"][1])

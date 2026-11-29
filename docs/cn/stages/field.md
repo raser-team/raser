@@ -151,7 +151,6 @@ solving the field first: raser field HPK-Si-PiN --set field.voltage=200.0
 | 常数名 | 值 | 单位 | 定义位置与含义 |
 | --- | --- | --- | --- |
 | `HAS_DEVSIM` | `importlib.util.find_spec("devsim") is not None` | 无 | `core/field/solved.py`（`stages/field/__init__.py` 导入）；当前环境是否安装 `devsim` |
-| `DEFAULT_MODE` | `HAS_DEVSIM` 为真时 `"full"`，否则 `"fast"` | 无 | `core/field/solved.py`（`stages/field/__init__.py` 导入）；`ready` 调 `solved_field` 查找共享场时用的模式 |
 | 无辐照回退注量 | `0` | $\text{cm}^{-2}$ | `core/device/build_device.py`、`core/field/solved.py`；器件 JSON 无 `"irradiation"` 段时的默认注量 |
 | `per` 维度映射 | `{1: "cm^2", 2: "cm", 3: "device"}` | 无 | `stages/field/__init__.py` `_capacitance`；按 `my_d.dimension` 写入 `<voltage>V.cv.json` 的比电容归一化基准 |
 | 缺省 `area_factor` | `1.0` | 1D $\text{cm}^2$，2D $\text{cm}$，3D 无量纲 | `stages/field/__init__.py` `_capacitance`；器件 JSON 未给出 `area_factor` 时的默认换算因子 |
@@ -233,7 +232,7 @@ solving the field first: raser field HPK-Si-PiN --set field.voltage=200.0
 2. **确定运行辐照注量（`_flux_of_run(my_d, options)`）**：若 `field` 段配置给出了辐照注量，返回 `float(...)`（$\text{cm}^{-2}$）；否则返回 `float(my_d.irradiation_flux)`（无辐照段时为 `0.0` $\text{cm}^{-2}$）。
 3. **检查共享场节点就绪（`ready(options, files)`）**：
    - 取 `device = files["device"]` 构造 `my_d = Detector(device["det_name"], device)`。
-   - 调用 `solved_field(my_d, my_d.voltage, _flux_of_run(my_d, options))`（使用 `DEFAULT_MODE`）在 `work/<器件>/field/` 下匹配注量、模式、`read` 一致性（调用 `changed(old["read"], Detector(device["det_name"], device))` 逐项比对 `"attributes"`、`"keys"` 与外部网格文件 `"files"` 的 SHA-256 哈希）以及 `solved.potential`、`solved.weighting` 是否均含 `float(my_d.voltage)`；不匹配或未完成时返回 `None`，就绪时返回命中场节点目录 `folder`。
+   - 调用 `solved_field(my_d, my_d.voltage, _flux_of_run(my_d, options))`（模式取 `field.mode`）在 `work/<器件>/field/` 下匹配注量、模式、`read` 一致性（调用 `changed(old["read"], Detector(device["det_name"], device))` 逐项比对 `"attributes"`、`"keys"` 与外部网格文件 `"files"` 的 SHA-256 哈希）以及 `solved.potential`、`solved.weighting` 是否均含 `float(my_d.voltage)`；不匹配或未完成时返回 `None`，就绪时返回命中场节点目录 `folder`。
 4. **去重补算与等待（`_make_shared` 与 `start`）**：
    - 主命令遍历每个待运行扫描点所需的共享场，按器件与 `field` 段设置去重；当某组需求未在本次命令中启动且 `ready(options, files) is None` 时，调用 `start(kwargs, options, files)`：
      1. 组装 `raser field <device> --set field.voltage=<偏压>` 命令参数（若辐照注量不同于器件文件里的值，或扫描点改了器件文件里偏压以外的值，一并传入）。

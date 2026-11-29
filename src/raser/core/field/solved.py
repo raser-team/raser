@@ -23,10 +23,8 @@ def record_of(folder):
     record = Path(folder) / NODE_RECORD
     return json.loads(record.read_text()) if record.is_file() else {}
 
-# The full and the semi_fast mode of a field are solved with devsim. Where
-# it is not installed the mode is the fast one, unless another is asked.
+# The full and the semi_fast mode of a field are solved with devsim.
 HAS_DEVSIM = importlib.util.find_spec("devsim") is not None
-DEFAULT_MODE = "full" if HAS_DEVSIM else "fast"
 
 
 def _flux(record):
@@ -43,7 +41,7 @@ def _device_name(record):
     return record.get("read", {}).get("attributes", {}).get("det_name", "<device>")
 
 
-def solved_field(my_d, voltage, irradiation_flux, mode=DEFAULT_MODE):
+def solved_field(my_d, voltage, irradiation_flux, mode):
     """The folder of the field of `my_d` at this flux, found in this mode,
     that holds the potential and the weighting field at this bias. An error
     says what is missing."""

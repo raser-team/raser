@@ -90,7 +90,7 @@ def test_what_an_application_returns_does_not_become_the_exit_status(
 
 
 def test_global_batch_before_a_command_with_jobs_submits_each_job_itself(
-    work_root: Path, monkeypatch: pytest.MonkeyPatch
+    work_root: Path, monkeypatch: pytest.MonkeyPatch, signal_config
 ) -> None:
     submitted: list[tuple[bool, int]] = []
     monkeypatch.setattr(
@@ -98,6 +98,7 @@ def test_global_batch_before_a_command_with_jobs_submits_each_job_itself(
         "run_indexed_jobs",
         lambda *args, use_cluster, mem, **kwargs: submitted.append((use_cluster, mem)),
     )
+    signal_config(work_root / "HPK-Si-PiN" / "signal", "HPK-Si-PiN")
 
     assert main(["-bb", "signal", "HPK-Si-PiN", "-s", "2", "--seed", "1"]) == 0
     assert main(["-b", "signal", "HPK-Si-PiN", "-s", "2", "--seed", "2", "-mem", "3"]) == 0
@@ -106,25 +107,27 @@ def test_global_batch_before_a_command_with_jobs_submits_each_job_itself(
 
 
 def test_global_test_before_a_command_with_jobs_is_its_dry_run(
-    work_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    work_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, signal_config
 ) -> None:
     monkeypatch.setattr(
         jobs, "run_indexed_jobs", lambda *args, **kwargs: pytest.fail("submitted")
     )
+    experiment = work_root / "HPK-Si-PiN" / "signal"
+    signal_config(experiment, "HPK-Si-PiN")
 
     assert main(["-t", "-b", "signal", "HPK-Si-PiN", "-s", "2", "--seed", "1"]) == 0
 
-    folder = work_root / "HPK-Si-PiN" / "signal" / "seed_1"
+    folder = experiment / "seed_1"
     slices = [
         f"  {name:<15}jobs [0, 1]"
         for name in ("deposit", "field", "current", "readout", "digitizer", "trigger", "reconstruction")
     ]
     assert capsys.readouterr().out.splitlines() == [f"{folder}: jobs [0, 1]", *slices]
-    assert not work_root.exists()
+    assert sorted(path.name for path in experiment.iterdir()) == ["config.json"]
 
 
 def test_inside_an_experiment_folder_the_command_and_device_come_from_its_config(
-    work_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    work_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, signal_config
 ) -> None:
     submitted: list[tuple[list[str], bool, int]] = []
     monkeypatch.setattr(
@@ -135,8 +138,9 @@ def test_inside_an_experiment_folder_the_command_and_device_come_from_its_config
         ),
     )
     first = ["signal", "HPK-Si-PiN", "--scan", "field.voltage=200,300", "-s", "1", "--seed", "1"]
-    assert main(first) == 0
     experiment = work_root / "HPK-Si-PiN" / "signal"
+    signal_config(experiment, "HPK-Si-PiN")
+    assert main(first) == 0
     monkeypatch.chdir(experiment)
     capsys.readouterr()
 

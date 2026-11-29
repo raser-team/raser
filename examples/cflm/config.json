@@ -3,7 +3,8 @@
   "device": "NJU-PiN",
   "field": {
     "voltage": null,
-    "irradiation_flux": null
+    "irradiation_flux": null,
+    "mode": "full"
   },
   "deposit": {},
   "current": {

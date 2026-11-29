@@ -4,7 +4,6 @@ Building the command line imports this file: it loads nothing heavy. The
 slices import their stage when they run.
 """
 
-from collections.abc import Mapping
 from functools import partial
 
 from raser.components.loader import load_component
@@ -23,6 +22,7 @@ SCANNED = ("field", "deposit", "current", "readout")
 KEYS = (
     "field.voltage",
     "field.irradiation_flux",
+    "field.mode",
     "deposit.g4setup",
     "deposit.g4setup.source",
     "deposit.events_per_job",
@@ -80,33 +80,6 @@ def source_of(g4setup: dict) -> dict:
 
 DERIVED = {"source": ("g4setup", source_of)}  # kind of file -> (the kind it is read from, what reads it)
 OPEN_BLOCKS = ("g4setup.source",)  # a key of the source block of a g4setup replaces that of the source
-
-
-# What an experiment of the chain takes where its command gives nothing, until
-# the examples hold these values; an experiment declares only those it sets
-# otherwise. The edge of the pulses the thresholds are set on is as on a
-# scope; None: the one the readout wrote its pulses with.
-DEFAULTS = {
-    "deposit.g4setup": "device_alone",
-    "deposit.events_per_job": 1,
-    "deposit.require": "any",
-    "deposit.coincidence_window_ns": None,
-    "deposit.fano": True,
-    "deposit.plots": 100,
-    "current.plots": 100,
-    "readout.amplifier": "SantaCruz+Gali52+Termination50",
-    "readout.sheet_resistance": None,
-    "readout.pre_window_ns": 15.0,
-    "readout.max_post_window_ns": 1000.0,
-    "readout.cable": None,
-    "digitizer.device": "MXR608A",
-    "digitizer.plots": 100,
-    "trigger.device": None,
-    "reconstruction.threshold": 10.0,
-    "reconstruction.amplitude_threshold": 10.0,
-    "reconstruction.fractions": [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9],
-    "reconstruction.edge": None,
-}
 
 
 def run_arguments(parser):
@@ -292,7 +265,7 @@ def expand(devices=None, deposit=None) -> tuple:
             Slice(
                 name,
                 partial(_field, device=device) if several else _field,
-                keys=(f"{prefix}voltage", f"{prefix}irradiation_flux"),
+                keys=(f"{prefix}voltage", f"{prefix}irradiation_flux", "field.mode"),
                 shared=_shared_field(device) if several else field.SHARED,
                 needs=(),
             )
@@ -402,9 +375,6 @@ class Chain(Experiment):
     reconstruction for each position."""
 
     stages = SECTIONS
-    # What the experiment takes where the chain takes another value, until
-    # the values come from the config.json of the examples.
-    defaults: Mapping = {}
 
     @classmethod
     def build(cls) -> Workflow:
@@ -412,7 +382,6 @@ class Chain(Experiment):
         return Workflow(
             name=cls.name,
             keys=keys_of(devices),
-            defaults={**DEFAULTS, **cls.defaults},
             sections=SECTIONS,
             scanned=SCANNED,
             slots=SLOTS,

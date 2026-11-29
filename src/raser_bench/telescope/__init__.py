@@ -1,13 +1,7 @@
 """Telescope application package."""
 
-import json
-from pathlib import Path
-
 from raser.lifecycle.slices import Slice
 from raser.lifecycle.workflow import Workflow
-
-TAICHU_V1 = json.loads((Path(__file__).parent / "telescope.json").read_text("utf-8"))
-
 
 def _deposits(kwargs):
     from . import telescope_signal
@@ -45,7 +39,7 @@ def register(subparsers):
                 "--mode",
                 choices=("full", "fast"),
                 help="how the hits are found: Geant4 and diffusion, or straight "
-                "tracks whose charge goes to the pixel under them; full by default",
+                "tracks whose charge goes to the pixel under them; that of config.json when not given",
             )
             keys = ("events_per_job", "mode")
             job, slices = None, SLICES
@@ -57,9 +51,6 @@ def register(subparsers):
             job=job,
             slices=slices,
             keys=keys,
-            defaults={"events_per_job": TAICHU_V1["total_events"], "mode": "full"}
-            if keys
-            else {},
             device=False,
             command=command,
         ).attach(setup_parser)

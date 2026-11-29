@@ -43,7 +43,7 @@ def _parsed(device: dict[str, Any], *words: str) -> dict[str, Any]:
     """The options a job of the field command receives for `device`."""
     argv = ["field", device["det_name"], *words]
     parsed = vars(build_parser().parse_args(argv))
-    parsed["mode"] = parsed["mode"] or field.WORKFLOW.defaults["mode"]
+    parsed["mode"] = parsed["mode"] or "full"
     return {**parsed, "_argv": argv, "_run_path": "/no such folder", "_files": {"device": device}}
 
 
@@ -202,19 +202,19 @@ def test_a_node_is_ready_when_it_has_both_the_field_and_the_weighting_field_at_t
     device = _device()
     folder = _node(project, device, "-bias", "200", solved={"potential": [0.0, 200.0], "weighting": [100.0]})
 
-    assert field.ready({}, {"device": device}) is None
+    assert field.ready({"mode": "full"}, {"device": device}) is None
 
     record = nodes.read(folder)
     record["solved"]["weighting"].append(200.0)  # the weighting field solved into the node
     (folder / "node.json").write_text(json.dumps(record))
 
-    assert field.ready({}, {"device": device}) == folder
+    assert field.ready({"mode": "full"}, {"device": device}) == folder
 
 
 # Deliberate change: _write_points not linking the shared slices (the loop over
 # the shared slices left out), or writing another node into points.json.
 def test_the_view_of_an_experiment_links_the_field_node_of_each_point_and_names_it_in_points_json(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, signal_config
 ) -> None:
     monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path / "dev"))
     monkeypatch.chdir(tmp_path)
@@ -240,10 +240,10 @@ def test_the_view_of_an_experiment_links_the_field_node_of_each_point_and_names_
     kwargs: dict[str, Any] = {"det_name": "dev", "jobs": None, "batch": False, "mem": 1, "seed": 1}
     kwargs.update(dry_run=False, set=[], scan=["field.voltage=100,300"], same_seeds=False)
     kwargs["_entry_command_prefix"] = ("signal",)
+    root = tmp_path / "dev" / "signal"
+    signal_config(root, "dev")
 
     execute(toy, kwargs)
-
-    root = tmp_path / "dev" / "signal"
     table = json.loads((root / "points.json").read_text())
     for voltage in (100, 300):
         point = f"voltage_{voltage}"

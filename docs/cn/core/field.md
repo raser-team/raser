@@ -443,7 +443,7 @@ HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界�
 - `save_milestone.py`：存盘、画图与 `node.json` 记录（`save_record`、`save_solved`）。
 - `saved_point.py`：从存盘点求单点小信号电容。
 - `reading.py`：`Reading` 包装器，记下求解期间读取的器件部分。
-- `solved.py`：读场节点的电容与未耗尽层；`DEFAULT_MODE`（装有 DEVSIM 时为 `"full"`，否则 `"fast"`）。
+- `solved.py`：读场节点的电容与未耗尽层；`HAS_DEVSIM`（是否装有 DEVSIM）。
 - `assets.py`：场文件名（`voltage_label`、`field_pickle_path`、`resolve_field_pickle`）。
 - `devsim_field.py`：`DevsimField` 插值查询、缓存与平面增益。
 - `interpolation.py`：1D/2D/3D 插值器与中心差分函数 `calculate_gradient`。

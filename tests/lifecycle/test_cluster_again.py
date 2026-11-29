@@ -33,6 +33,11 @@ def cluster(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(workflow, "_commit", lambda: "abc")
     monkeypatch.setitem(sys.modules, "raser.core.seeding", SimpleNamespace(seed_generators=lambda seed: None))
+    for name in ("toy", "shared"):  # the experiments of this file, every setting in config.json
+        (tmp_path / name).mkdir(parents=True)
+        (tmp_path / name / "config.json").write_text(
+            json.dumps({"workflow": name, "set": {}, "scan": {}})
+        )
     submitted: list[str] = []
 
     def main(destination, command, mem, is_test=False):

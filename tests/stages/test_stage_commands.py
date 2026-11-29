@@ -11,8 +11,12 @@ from raser_app.cflm import WORKFLOW as CFLM
 from raser_bench.signal import WORKFLOW
 from raser.cli.raser import main
 from raser.lifecycle import jobs
+from raser.lifecycle.workflow import read_config
 from raser.lifecycle.workflow import written_config
 from raser.supports.paths import app_component_root
+
+
+EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
 
 
 @pytest.fixture
@@ -26,9 +30,22 @@ def work_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fields_ready: Non
 
 
 def _config(workflow, scan: dict | None = None) -> dict:
-    """config.json of an experiment of `workflow` on HPK-Si-PiN with the defaults of every setting."""
-    held = {"workflow": workflow.name, "device": "HPK-Si-PiN", "set": dict(workflow.defaults), "scan": scan or {}}
-    return written_config(workflow, held)
+    """config.json of the example of `workflow`, on HPK-Si-PiN, with `scan`."""
+    example = EXAMPLES / ("cflm" if workflow is CFLM else "HPK-Si-PiN/signal")
+    held = read_config(workflow, example)
+    return written_config(
+        workflow, {**held, "device": "HPK-Si-PiN", "scan": {**held.get("scan", {}), **(scan or {})}}
+    )
+
+
+def _field_config(folder: Path) -> None:
+    """config.json of the field of HPK-Si-PiN, all of its settings."""
+    folder.mkdir(parents=True)
+    (folder / "config.json").write_text(
+        json.dumps(
+            {"workflow": "field", "device": "HPK-Si-PiN", "set": {"irradiation_flux": None, "mode": "full"}, "scan": {}}
+        )
+    )
 
 
 def _slices(out: str) -> list[str]:
@@ -36,8 +53,10 @@ def _slices(out: str) -> list[str]:
 
 
 def test_a_stage_command_on_a_device_runs_its_signal_up_to_that_stage(
-    work_root: Path, capsys: pytest.CaptureFixture[str]
+    work_root: Path, capsys: pytest.CaptureFixture[str], signal_config
 ) -> None:
+    signal_config(work_root / "HPK-Si-PiN" / "signal", "HPK-Si-PiN")
+
     assert main(["current", "HPK-Si-PiN", "--seed", "1", "--dry-run"]) == 0
     out = capsys.readouterr().out
     assert out.splitlines()[0].startswith(f"{work_root / 'HPK-Si-PiN' / 'signal' / 'seed_1'}: ")
@@ -48,11 +67,12 @@ def test_a_stage_command_on_a_device_runs_its_signal_up_to_that_stage(
 
 
 def test_a_stage_command_on_an_experiment_folder_runs_that_experiment_and_records_full_names(
-    work_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    work_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], signal_config
 ) -> None:
     submitted: list[tuple[str, ...]] = []
     monkeypatch.setattr(jobs, "run_indexed_jobs", lambda prefix, tail, *a, **k: submitted.append((*prefix, *tail[:3])))
     experiment = work_root / "HPK-Si-PiN" / "signal"
+    signal_config(experiment, "HPK-Si-PiN")
 
     assert main(["rdo", "HPK-Si-PiN", "--seed", "1", "-s", "2"]) == 0  # makes work/HPK-Si-PiN/signal
     assert main(["signal", "HPK-Si-PiN", "--seed", "1", "-s", "2"]) == 0
@@ -71,11 +91,21 @@ def test_a_target_that_is_neither_an_experiment_nor_a_device_says_both_ways(work
         main(["readout", "no-such-thing", "--dry-run"])
 
 
+# Deliberate mistake that turns this red: make the signal folder and its config when there is none.
+def test_a_stage_command_on_a_device_without_a_signal_config_is_refused(work_root: Path) -> None:
+    with pytest.raises(FileNotFoundError) as refused:
+        main(["current", "HPK-Si-PiN", "--seed", "1", "--dry-run"])
+
+    assert "HPK-Si-PiN/signal/config.json" in str(refused.value)
+    assert not (work_root / "HPK-Si-PiN" / "signal").exists()
+
+
 def test_a_short_command_hands_its_jobs_the_full_name(
     work_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     submitted: list[tuple[str, ...]] = []
     monkeypatch.setattr(jobs, "run_indexed_jobs", lambda prefix, tail, *a, **k: submitted.append(tuple(prefix)))
+    _field_config(work_root / "HPK-Si-PiN" / "field")
 
     assert main(["-b", "fld", "HPK-Si-PiN"]) == 0
 
@@ -126,9 +156,10 @@ def test_a_stage_command_on_an_experiment_with_a_slice_per_position_runs_all_of_
 
 
 def test_a_batch_stage_command_given_a_relative_folder_records_where_it_is(
-    work_root: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    work_root: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, signal_config
 ) -> None:
     monkeypatch.setattr(jobs, "run_indexed_jobs", lambda *a, **k: None)
+    signal_config(work_root / "HPK-Si-PiN" / "signal", "HPK-Si-PiN")
     assert main(["rdo", "HPK-Si-PiN", "--seed", "1", "--dry-run"]) == 0
     experiment = work_root / "HPK-Si-PiN" / "signal"
     experiment.mkdir(parents=True, exist_ok=True)
@@ -162,15 +193,17 @@ def test_raser_field_on_an_experiment_solves_the_field_of_a_point_given_on_its_c
 
 
 def test_reco_runs_the_chain_up_to_the_reconstruction_of_the_waveforms(
-    work_root: Path, capsys: pytest.CaptureFixture[str]
+    work_root: Path, capsys: pytest.CaptureFixture[str], signal_config
 ) -> None:
+    signal_config(work_root / "HPK-Si-PiN" / "signal", "HPK-Si-PiN")
+
     assert main(["reco", "HPK-Si-PiN", "--seed", "1", "--set", "reconstruction.edge=rising", "--dry-run"]) == 0
 
     assert _slices(capsys.readouterr().out) == ["deposit", "field", "current", "readout", "digitizer", "trigger", "reconstruction"]
 
 
 def test_ana_is_the_last_stage_of_the_chain_and_the_whole_chain_ends_in_it(
-    work_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    work_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], signal_config
 ) -> None:
     from raser.stages import analysis
 
@@ -178,6 +211,7 @@ def test_ana_is_the_last_stage_of_the_chain_and_the_whole_chain_ends_in_it(
     monkeypatch.setattr(analysis, "collect", lambda root: analysed.append((root, os.environ["RASER_COMPONENT_PATH"])))
     monkeypatch.setattr(jobs, "run_indexed_jobs", lambda *a, **k: None)
     experiment = work_root / "HPK-Si-PiN" / "signal"
+    signal_config(experiment, "HPK-Si-PiN")
 
     assert main(["ana", "HPK-Si-PiN", "--seed", "1", "-s", "2"]) == 0  # every slice before it, then the analysis
     assert _slices(capsys.readouterr().out) == ["deposit", "field", "current", "readout", "digitizer", "trigger", "reconstruction"]
@@ -199,9 +233,10 @@ def test_ana_on_an_experiment_whose_chain_has_no_analysis_says_so(work_root: Pat
 
 
 def test_gen_takes_the_place_of_the_events_a_job_records_and_both_at_once_are_refused(
-    work_root: Path, monkeypatch: pytest.MonkeyPatch
+    work_root: Path, monkeypatch: pytest.MonkeyPatch, signal_config
 ) -> None:
     monkeypatch.setattr(jobs, "run_indexed_jobs", lambda *a, **k: None)
+    signal_config(work_root / "HPK-Si-PiN" / "signal", "HPK-Si-PiN")
 
     assert main(["dep", "HPK-Si-PiN", "--set", "deposit.generated_per_job=30", "--seed", "1", "-s", "2"]) == 0
 
