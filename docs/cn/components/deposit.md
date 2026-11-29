@@ -260,7 +260,7 @@ G4SETUP = {
 | `GENERATED_LIMIT` | `10000000` | 事例 | `src/raser/core/deposit/generation.py`，为录满目标记录事例数允许生成的最大源事例数默认上限 |
 | `EMISSION_BLOCK_DECAYS` | `1000000` | 衰变 | 带准直孔放射源出射分布每块实际送进 Geant4 的衰变数（落在被发射方向内） |
 | Geant4 `"Diamond"` 密度 | `3.52` | `g/cm^3` | `src/raser/core/deposit/geant4/detector_construction.py`，用碳（`"G4_C"`）构建金刚石探测器材料时的固定密度（PDG 原子与核性质表，diamond） |
-| Geant4 `"SiC"` 密度与原子配比 | `3.21`，`50 : 50` | `g/cm^3`, 无量纲 | `src/raser/core/deposit/geant4/detector_construction.py`，构建碳化硅探测器材料时的固定密度与硅、碳原子数配比（4H-SiC 密度引自 M. E. Levinshtein, S. L. Rumyantsev, M. S. Shur (eds.), *Properties of Advanced Semiconductor Materials*, Wiley (2001)） |
+| Geant4 `"SiC"` 密度与原子配比 | `3.211`，`50 : 50` | `g/cm^3`, 无量纲 | `src/raser/core/deposit/geant4/detector_construction.py`，构建碳化硅探测器材料时的固定密度与硅、碳原子数配比（4H-SiC 在 300 K 的密度，引自 Ioffe NSM 数据库 <https://www.ioffe.ru/SVA/NSM/Semicond/SiC/basic.html>，原始出处 Gomes de Mesquita (1967)） |
 | 放射性衰变时间阈值 | `1.0e60` | `year` | `src/raser/core/deposit/geant4/interaction.py`，传给 `SetTimeThresholdForRadioactiveDecay` 以允许任意长寿命核素衰变 |
 | `RADIOACTIVE_DECAY` | `210` | 无量纲 | `src/raser/core/deposit/geant4/nuclide_source.py`，`DecayStackingAction` 识别 `G4RadioactiveDecay` 产物的子过程编号 |
 | `PAIR_ENERGY_EV` | `"Si": 3.6`，`"SiC": 7.83`，`"Diamond": 13.1` | `eV` | `src/raser/core/deposit/ionization.py`，各材料产生一对电子-空穴对的平均电离能（硅值是 S. Navas et al. (PDG), *Phys. Rev. D* 110 (2024) 030001, doi:10.1103/PhysRevD.110.030001 第 35.8 节所给 3.65 eV 的近似；碳化硅值引自 A. Gsponer et al., *Nucl. Instrum. Methods Phys. Res. A* 1064 (2024) 169412, doi:10.1016/j.nima.2024.169412；金刚石值引自 T. Shimaoka et al., *Phys. Status Solidi A* 213 (2016) 2629, doi:10.1002/pssa.201600195） |

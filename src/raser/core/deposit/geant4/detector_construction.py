@@ -15,8 +15,9 @@ g4b.include("G4UserLimits.hh")
 
 # Colour of an object that gives none.
 OBJECT_COLOUR = (0.7, 0.7, 0.7)
-# The material of a SiC device: shares of atoms, density [g/cm3].
-SIC = {"density": 3.2, "elements": {"Si": 50, "C": 50}}
+# The material of a SiC device: shares of atoms, density [g/cm3] of 4H-SiC at
+# 300 K (Ioffe NSM archive, after Gomes de Mesquita 1967).
+SIC = {"density": 3.211, "elements": {"Si": 50, "C": 50}}
 
 
 class GeneralDetectorConstruction(g4b.G4VUserDetectorConstruction):
