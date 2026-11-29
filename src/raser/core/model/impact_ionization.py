@@ -47,6 +47,17 @@ VAN_OVERSTRAETEN = {
 }
 
 
+# Okuto and Crowell, Solid-State Electronics 18 (1975) 161: the pre-factor and
+# the critical field linear in T - T0, the field power 1. At a field not
+# above 1e5 V/cm the coefficient is taken to be zero.
+_OKUTO = "ifelse(E > 1e5, a*(1+c*(T-T0))*pow(E,1)*exp(-(b*(1+d*(T-T0)))/E), 0)"
+
+OKUTO = {
+    "electron": Formula(_OKUTO, ["E", "T"], T0=300.0, a=0.426, b=4.81e5, c=3.05e-4, d=6.86e-4),
+    "hole": Formula(_OKUTO, ["E", "T"], T0=300.0, a=0.243, b=6.53e5, c=5.35e-4, d=5.67e-4),
+}
+
+
 # Hatakeyama et al., Appl. Phys. Lett. 85 (2004) 1380: the coefficients of
 # 4H-SiC along <0001> and <11-20>; Hatakeyama, Nishio, Ota and Shinohe,
 # SISPAD 2005, "Physical modeling and scaling properties of 4H-SiC power
