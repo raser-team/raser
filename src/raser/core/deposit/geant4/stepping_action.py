@@ -4,9 +4,14 @@ g4b.include("G4UserSteppingAction.hh")
 
 class GeneralSteppingAction(g4b.G4UserSteppingAction):
     "My Stepping Action"
-    def __init__(self, eventAction):
+    def __init__(self, eventAction, observers=None):
         super().__init__()
         self.fEventAction = eventAction
+        # observers: the entry points of experiment scripts; those with a
+        # step method see the steps taken in the volumes they watch
+        self.observers = [
+            observer for observer in (observers or []) if hasattr(observer, "step")
+        ]
 
     def UserSteppingAction(self, step):
         edep = step.GetTotalEnergyDeposit()
@@ -22,3 +27,16 @@ class GeneralSteppingAction(g4b.G4UserSteppingAction):
             self.fEventAction.RecordDevice(
                 self.volume_name, edep, point_in, point_out, point_pre.GetGlobalTime()
             )
+        # the observers watch slots and objects alike; the step is given at
+        # its middle [um] in the world, and at the global time of its start [s]
+        for observer in self.observers:
+            if self.volume_name in observer.watched:
+                observer.step(
+                    self.fEventAction.event_number,
+                    self.volume_name,
+                    edep,
+                    (point_in.getX() + point_out.getX()) * 500,
+                    (point_in.getY() + point_out.getY()) * 500,
+                    (point_in.getZ() + point_out.getZ()) * 500,
+                    point_pre.GetGlobalTime() / g4b.s,
+                )

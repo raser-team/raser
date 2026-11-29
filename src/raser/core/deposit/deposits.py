@@ -28,7 +28,9 @@ source generated;
 recorded_events, those of them the file holds; generated_fraction, the part
 of what the source emits that was generated, such as the directions within
 the cone of a radioactive source (1 for a beam or a toy MIP, which emit
-nothing else); require, the logic expression over the slots that an event
+nothing else); dropped_primaries, the primary particles the observers
+dropped; vetoed_events, the events the observers vetoed; require, the logic
+expression over the slots that an event
 satisfies to be recorded; coincidence_window_ns, its window in time [ns],
 where there is one; and edep_min.<slot>, edep_max.<slot> [MeV], the window
 of the energy deposited in the slot, where it has that bound. The share of
@@ -86,6 +88,10 @@ class Deposits:
     # the seed of the job, which the event seeds are derived from; None when
     # unseeded or replayed from a plain event_seed
     seed: int | None = None
+    # primary particles dropped by the observers' primary methods
+    dropped_primaries: int = 0
+    # events vetoed by the observers' event methods
+    vetoed_events: int = 0
 
 
 def deposits_of_steps(
@@ -200,6 +206,8 @@ def write_deposits(path: str, deposits: Deposits) -> None:
         file.attrs["generated_events"] = deposits.generated_events
         file.attrs["recorded_events"] = len(events)
         file.attrs["generated_fraction"] = deposits.generated_fraction
+        file.attrs["dropped_primaries"] = deposits.dropped_primaries
+        file.attrs["vetoed_events"] = deposits.vetoed_events
         file.attrs["require"] = deposits.require
         if deposits.coincidence_window_ns is not None:
             file.attrs["coincidence_window_ns"] = deposits.coincidence_window_ns
@@ -229,6 +237,8 @@ def read_deposits(path: str) -> Deposits:
     with h5py.File(str(path), "r") as file:
         generated_events = int(file.attrs["generated_events"])
         generated_fraction = float(file.attrs["generated_fraction"])
+        dropped_primaries = int(file.attrs["dropped_primaries"])
+        vetoed_events = int(file.attrs["vetoed_events"])
         require = str(file.attrs["require"])
         window = file.attrs.get("coincidence_window_ns")
         coincidence_window_ns = None if window is None else float(window)
@@ -274,4 +284,6 @@ def read_deposits(path: str) -> Deposits:
         events,
         generated_fraction,
         seed,
+        dropped_primaries,
+        vetoed_events,
     )

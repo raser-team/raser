@@ -47,6 +47,7 @@ class GeneralG4Interaction:
         seed=None,
         start_event=0,
         event_seed=None,
+        observers=None,
     ):
         """
         Description:
@@ -106,6 +107,17 @@ class GeneralG4Interaction:
                 if job_seed is None
                 else as_positive_seed(job_seed, max_value=MAX_INT64)
             )
+        # observers: the entry points of experiment scripts; a name they watch
+        # is a logical volume of the setup, a slot or an object
+        self.observers = [] if observers is None else list(observers)
+        watched_names = {slot.name for slot in layout.slots}
+        watched_names.update(one.name for one in layout.objects)
+        for observer in self.observers:
+            if not hasattr(observer, "step"):
+                continue
+            for name in observer.watched:
+                if name not in watched_names:
+                    raise ValueError(f"watched volume {name!r} is not in setup")
         # g4_vis keeps its place among the arguments until the callers that
         # pass it by position are gone.
         if g4_vis:
@@ -200,6 +212,7 @@ class GeneralG4Interaction:
             parse_require(self.require, list(devices)),
             self.coincidence_window_ns,
             self.geant4_model,
+            observers=self.observers,
             **({"particles": g4_dic["particles"]} if "particles" in g4_dic else {}),
             **({"seed": self.seed} if self.seed is not None else {}),
             **({"start_event": self.start_event} if self.start_event else {}),
@@ -293,6 +306,10 @@ class GeneralG4Interaction:
             self.require,
             self.coincidence_window_ns,
             joined(per_detector),
+            dropped_primaries=getattr(
+                self.action_initialization.primary_action, "dropped_primaries", 0
+            ),
+            vetoed_events=self.action_initialization.event_action.vetoed_events,
         )
 
     def close(self):

@@ -5,6 +5,8 @@ Description:  primary_generator_action.py
 @version    : 2.0
 '''
 
+import math
+
 from raser.core.deposit.geant4.g4ppyy_runtime import g4b, reseed_clhep
 from raser.core.deposit.source_pose import axis_and_plane
 from raser.core.seeding import (
@@ -21,7 +23,7 @@ g4b.include("G4VUserPrimaryGeneratorAction.hh")
 
 class GeneralPrimaryGeneratorAction(g4b.G4VUserPrimaryGeneratorAction):
     "My Primary Generator Action"
-    def __init__(self,par_in,par_out,par_randx,par_randy,par_type,par_energy,geant4_model,particles=None,seed=None,start_event=0,event_seed=None):
+    def __init__(self,par_in,par_out,par_randx,par_randy,par_type,par_energy,geant4_model,particles=None,seed=None,start_event=0,event_seed=None,observers=None):
         super().__init__()
         self.geant4_model=geant4_model
         # seed: the seed of the job; every event draws from
@@ -34,6 +36,10 @@ class GeneralPrimaryGeneratorAction(g4b.G4VUserPrimaryGeneratorAction):
             if event_seed is None
             else as_positive_seed(event_seed, max_value=MAX_INT64)
         )
+        # observers: the entry points of experiment scripts; those with a
+        # primary method may drop particles before they are launched
+        self.observers = [] if observers is None else list(observers)
+        self.dropped_primaries = 0
         # Every event fires all the particles; without `particles` there is the
         # one the other arguments describe. A particle has par_in and par_out
         # [um], par_randx and par_randy [um], par_type and par_energy [MeV].
@@ -59,13 +65,18 @@ class GeneralPrimaryGeneratorAction(g4b.G4VUserPrimaryGeneratorAction):
             )
         particle_table = g4b.G4ParticleTable.GetParticleTable()
         guns = []
+        pdgs = []
         for one_type, one_energy in zip(types, energies):
             beam = g4b.G4ParticleGun(1)
             beam.SetParticleEnergy(one_energy*g4b.MeV)
-            beam.SetParticleDefinition(particle_table.FindParticle(one_type))
+            definition = particle_table.FindParticle(one_type)
+            beam.SetParticleDefinition(definition)
             guns.append(beam)
+            pdgs.append(int(definition.GetPDGEncoding()))
         return {
             "guns": guns,
+            "pdgs": pdgs,
+            "energies": energies,
             "position": par_in,
             "direction": [par_out[i] - par_in[i] for i in range(3)],
             "plane": axis_and_plane(par_in, par_out)[1:],
@@ -86,20 +97,66 @@ class GeneralPrimaryGeneratorAction(g4b.G4VUserPrimaryGeneratorAction):
             generator = generator_for_seed(subprocess_seed(ev_seed, "source"))
         else:
             generator = stream("source")
+        launches = []
         for shot in self.shots:
             rdo_x = generator.Uniform(-shot["randx"],shot["randx"])
             rdo_y = generator.Uniform(-shot["randy"],shot["randy"])
             generator.Uniform(-shot["randx"],shot["randx"])
             generator.Uniform(-shot["randy"],shot["randy"])
             first, second = shot["plane"]
-            direction = g4b.G4ThreeVector(
-                *(z + rdo_x * x + rdo_y * y for z, x, y in zip(shot["direction"], first, second))
-            )
-            beam = shot["guns"][0]
+            direction = [
+                z + rdo_x * x + rdo_y * y
+                for z, x, y in zip(shot["direction"], first, second)
+            ]
+            index = 0
             if len(shot["guns"]) > 1:
-                beam = shot["guns"][generator.Integer(len(shot["guns"]))]
-            beam.SetParticleMomentumDirection(direction)
-            beam.SetParticlePosition(g4b.G4ThreeVector(shot["position"][0]*g4b.um,
-                                                    shot["position"][1]*g4b.um,
-                                                    shot["position"][2]*g4b.um,))
+                index = generator.Integer(len(shot["guns"]))
+            length = math.sqrt(sum(one * one for one in direction))
+            launches.append({
+                "gun": shot["guns"][index],
+                "position": shot["position"],
+                "direction": direction,
+                # (pdg, x, y, z, dx, dy, dz, ekin, t): world um, unit
+                # direction cosines, MeV, s
+                "primary": (
+                    shot["pdgs"][index],
+                    *shot["position"],
+                    *(one / length for one in direction),
+                    shot["energies"][index],
+                    0.0,
+                ),
+            })
+        for launch in self._observed(event.GetEventID(), launches):
+            beam = launch["gun"]
+            beam.SetParticleMomentumDirection(g4b.G4ThreeVector(*launch["direction"]))
+            beam.SetParticlePosition(g4b.G4ThreeVector(launch["position"][0]*g4b.um,
+                                                    launch["position"][1]*g4b.um,
+                                                    launch["position"][2]*g4b.um,))
             beam.GeneratePrimaryVertex(event)
+
+    def _observed(self, event, launches):
+        """The launches the observers leave. Each observer with a primary
+        method receives the particle tuples of the launches left by the one
+        before it; it may only drop them, returning None to leave them all."""
+        for observer in self.observers:
+            if not hasattr(observer, "primary"):
+                continue
+            given = [launch["primary"] for launch in launches]
+            returned = observer.primary(event, given)
+            if returned is None:
+                continue
+            used = [False] * len(launches)
+            kept = []
+            for item in returned:
+                for k, launch in enumerate(launches):
+                    if not used[k] and launch["primary"] == item:
+                        used[k] = True
+                        kept.append(launch)
+                        break
+                else:
+                    raise ValueError(
+                        "observer returned a primary that it was not given"
+                    )
+            self.dropped_primaries += len(launches) - len(kept)
+            launches = kept
+        return launches

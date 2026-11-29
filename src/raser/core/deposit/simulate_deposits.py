@@ -187,6 +187,73 @@ def world_half_side(layout: Layout, configuration: dict) -> float:
     return half + layout.length / 2
 
 
+class WatchedEnergy:
+    """The energy deposited [MeV] and the earliest deposition time [s] in
+    each of the watched objects or slots.
+
+    After the run, ``energies[event][name]`` and ``first_times[event][name]``
+    hold the recorded events only, keyed by the Geant4 event number; an event
+    without a step in a name holds 0.0 and nan. A step cannot know whether
+    its event will be recorded, so the observer keeps data for every event
+    and drops the events that were not recorded when the run says so.
+    """
+
+    def __init__(self, names):
+        self.watched = tuple(names)
+        self.energies: dict[int, dict[str, float]] = {}
+        self.first_times: dict[int, dict[str, float]] = {}
+
+    def step(self, event, volume, e, x, y, z, t):
+        energies = self.energies.setdefault(event, {})
+        energies[volume] = energies.get(volume, 0.0) + e
+        first_times = self.first_times.setdefault(event, {})
+        if volume not in first_times or t < first_times[volume]:
+            first_times[volume] = t
+
+    def event(self, event, energies, first_times):
+        return None
+
+    def recorded(self, event: int, kept: bool) -> None:
+        """Called by the run at the end of every event, after it decided
+        whether the event is recorded: keep the event's data if it is
+        recorded, drop it otherwise."""
+        if not kept:
+            self.energies.pop(event, None)
+            self.first_times.pop(event, None)
+            return
+        energies = self.energies.setdefault(event, {})
+        first_times = self.first_times.setdefault(event, {})
+        for name in self.watched:
+            energies.setdefault(name, 0.0)
+            first_times.setdefault(name, math.nan)
+
+
+class PrimaryStart:
+    """The primary particles launched in each recorded event.
+
+    After the run, ``starts[event]`` is the list of
+    ``(particle, x, y, z, dx, dy, dz, ekin, t)`` tuples the observer was
+    given for that event, keyed by the Geant4 event number, for the recorded
+    events only. A primary cannot know whether its event will be recorded, so
+    the observer keeps data for every event and drops the events that were
+    not recorded when the run says so.
+    """
+
+    def __init__(self):
+        self.starts: dict[int, list] = {}
+
+    def primary(self, event, particles):
+        self.starts[event] = particles
+        return None
+
+    def recorded(self, event: int, kept: bool) -> None:
+        """Called by the run at the end of every event, after it decided
+        whether the event is recorded: keep the event's data if it is
+        recorded, drop it otherwise."""
+        if not kept:
+            self.starts.pop(event, None)
+
+
 def simulate_deposits(
     devices: Mapping,
     source: dict,
@@ -201,6 +268,7 @@ def simulate_deposits(
     generated_limit: int = GENERATED_LIMIT,
     picture: str | None = None,
     drawn: int = 0,
+    observers=None,
     *,
     start_event: int = 0,
     event_seed: int | None = None,
@@ -231,6 +299,8 @@ def simulate_deposits(
     picture is the path, without its extension, of a png of the Geant4
     geometry and the first `drawn` recorded events, drawn during the run;
     a toy MIP draws none.
+    observers are the entry points of experiment scripts, called by the
+    Geant4 run (see docs/en/core/deposit.md).
     """
     first_event = _start_event(start_event)
     replay_seed = (
@@ -253,7 +323,7 @@ def simulate_deposits(
     deposits = _energy_deposits(
         devices, source, g4setup, events, g4_seed, slice_seed, windows, require,
         coincidence_window_ns, generated, generated_limit, picture, drawn,
-        start_event=first_event, event_seed=replay_seed,
+        observers, start_event=first_event, event_seed=replay_seed,
     )
     deposits.generated_fraction = generated_fraction(source)
     materials = {
@@ -312,7 +382,7 @@ def _slice_seed(g4_seed) -> int | None:
 def _energy_deposits(
     devices, source, g4setup, events, g4_seed, slice_seed, windows, require,
     coincidence_window_ns, generated, generated_limit, picture=None, drawn=0,
-    *, start_event: int = 0, event_seed: int | None = None,
+    observers=None, *, start_event: int = 0, event_seed: int | None = None,
 ) -> Deposits:
     kind = source.get("kind")
     if kind != "toy_mip" and kind not in G4_KINDS:
@@ -325,6 +395,8 @@ def _energy_deposits(
     check_condition(list(devices), windows, require, coincidence_window_ns)
     setup = DEVICE_ALONE if g4setup is None else g4setup
     if kind == "toy_mip":
+        if observers is not None:
+            raise ValueError("observers need a Geant4 source")
         max_step = float(setup["maxstep"])
         return mip_deposits(
             devices, layout, source, events, max_step, windows, require,
@@ -343,7 +415,7 @@ def _energy_deposits(
         devices, layout, configuration,
         0 if slice_seed is None else slice_seed,
         picture=picture, drawn=drawn, seed=slice_seed,
-        start_event=start_event, event_seed=event_seed,
+        start_event=start_event, event_seed=event_seed, observers=observers,
     )
     try:
         return my_g4.deposits()
@@ -366,6 +438,7 @@ def write_simulated_deposits(
     generated_limit: int = GENERATED_LIMIT,
     picture: str | None = None,
     drawn: int = 0,
+    observers=None,
     *,
     start_event: int = 0,
     event_seed: int | None = None,
@@ -374,7 +447,7 @@ def write_simulated_deposits(
     start left there is replaced. Returns the number of recorded events."""
     deposits = simulate_deposits(
         devices, source, g4setup, events, g4_seed, windows, require, coincidence_window_ns,
-        fano, generated, generated_limit, picture, drawn,
+        fano, generated, generated_limit, picture, drawn, observers,
         start_event=start_event, event_seed=event_seed,
     )
     write_deposits(deposits_path, deposits)
