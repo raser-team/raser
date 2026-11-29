@@ -2584,3 +2584,46 @@ def test_a_job_of_before_is_set_apart_under_the_point_of_its_own_scanned_values(
         ("amplifier_standard", 1, [(1, {"source": "beta"})]),
     ]
 
+
+INSIDE = Workflow(
+    name="toy", job=lambda options: None, keys=("x",), device=False, seeds=False,
+    folder=lambda kwargs: Path(kwargs["inside"]) / "toy",
+)
+
+
+def _project_with_a_toy(project: Path) -> Path:
+    """A project whose toy experiment sets x to 1."""
+    (project / "toy").mkdir(parents=True)
+    (project / "toy" / "config.json").write_text(json.dumps({"workflow": "toy", "set": {"x": 1}, "scan": {}}))
+    return project / "toy" / "config.json"
+
+
+# Deliberate mistake that turns these red: no check of the folder, so --set
+# and --scan join config.json of the example.
+@pytest.mark.parametrize("given", [{"set": ["x=2"]}, {"scan": ["x=2,3"]}])
+def test_a_set_or_a_scan_given_to_an_example_is_refused_and_leaves_its_config_as_it_is(
+    started: list[Any], given: dict[str, Any]
+) -> None:
+    examples = workflow_module.examples_root()
+    config = _project_with_a_toy(examples / "toys")
+    before = config.read_bytes()
+
+    with pytest.raises(ValueError, match=r"is an example: .*raser new --from toys <path>"):
+        execute(INSIDE, _plain(inside=str(examples / "toys"), **given))
+
+    assert config.read_bytes() == before
+
+
+# Deliberate mistake that turns this red: a check that refuses any project
+# copied from an example, not the example itself.
+def test_a_set_given_to_a_copy_of_an_example_joins_the_config_of_the_copy(
+    started: list[Any], tmp_path: Path
+) -> None:
+    from raser.cli.raser import main
+
+    _project_with_a_toy(workflow_module.examples_root() / "toys")
+    assert main(["new", "--from", "toys", str(tmp_path / "work" / "toys")]) == 0
+
+    execute(INSIDE, _plain(inside=str(tmp_path / "work" / "toys"), set=["x=2"]))
+
+    assert json.loads((tmp_path / "work" / "toys" / "toy" / "config.json").read_text())["set"] == {"x": 2}

@@ -30,6 +30,7 @@ from raser.lifecycle import nodes
 from raser.lifecycle import scheduler
 from raser.lifecycle import slices
 from raser.supports.paths import REPO_ROOT
+from raser.supports.paths import examples_root
 from raser.supports.paths import project_path
 
 
@@ -234,6 +235,15 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
             f"{root / 'config.json'}: no such file; the settings of an experiment are those of its config.json. "
             "Make a project with `raser new --from <example> <path>`"
         )
+    # --scan and --set join config.json; that of an example stays as it is.
+    examples = examples_root()
+    if register and (kwargs["scan"] or kwargs.get("set")) and examples is not None:
+        if root.resolve().is_relative_to(examples.resolve()):
+            project = root.resolve().relative_to(examples.resolve()).parts[0]
+            raise ValueError(
+                f"{root} is an example: its config.json is changed in a copy of it, "
+                f"made with `raser new --from {project} <path>`"
+            )
     given = {key: kwargs[key] for key in workflow.keys if kwargs.get(key) is not None}
     # --set: one value at an address, written as --scan writes it.
     address = {name: key for key, name in config.get("names", {}).items()}
