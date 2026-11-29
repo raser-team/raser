@@ -90,6 +90,8 @@ raser reco examples/HPK-Si-PiN/signal --set reconstruction.threshold=15 --set re
 
 ### 单作业重建（`reconstruction.run` 与 `reconstruct`）
 
+实验的 `reconstruction.hits` 为 `"deposit"` 时（见[跑整链的实验类](README.md#跑整链的实验类)），本环节不读波形，下面几步都不做：读本作业的 `deposit.h5`，对这个位置所属的槽位调用[事件重建（`core/reconstruction`）](../core/reconstruction.md)的 `table_from_deposits`，把事件表写进 `reconstruction.h5`。
+
 1. **多位置预检**：给了位置且该位置本作业没有输入波形时，直接返回 `{"events": 0}`。
 2. **调用重建**：`reconstruct(数字波形, 被记录事例, 输出事件表, float(threshold), float(amplitude_threshold), tuple(float(part) for part in fractions), edge)`。
 3. **读入被记录事例的数字波形**：读 `trigger.h5` 的数据集 `event`，从 `digitizer.h5` 取出这些事例的码，按 $V = (\texttt{code} - 2^{N-1} + 0.5)\cdot\texttt{lsb\_V} + \texttt{offset\_V}$ 换回电压（单位 $\text{V}$，$N$ 为属性 `bits`）；每个电极第 $k$ 个点（从 `0` 起）的时刻为该电极的 `t0` $+ k\cdot$`sampling_period`（单位 $\text{s}$）。脉冲方向取 `digitizer.h5` 的属性 `pulse_edge`。数字波形的格式见[数字化环节（`stages/digitizer`）](digitizer.md)。
@@ -145,6 +147,7 @@ raser reco examples/HPK-Si-PiN/signal --set reconstruction.threshold=15 --set re
 | `reconstruction.amplitude_threshold` | `10.0` | $\text{mV}$ | 团簇种子通道的幅度阈值（环节内乘以 `1e-3` 换算为 $\text{V}$）；幅度不低于它的电极作种子，被 `trigger` 记录的事例里找到种子的记为 `selected`，`analysis` 的时间统计用 `selected` 事例 |
 | `reconstruction.edge` | `null`（各电极沿用 `readout` 给出的 `pulse_edge`） | 无 | 阈值作用的脉冲方向：`"rising"`（正脉冲）、`"falling"`（负脉冲）或 `null`（各电极沿用 `readout` 给出的 `pulse_edge`） |
 | `reconstruction.fractions` | `[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]` | 无 | 恒比定时（`CFD`）的幅度比例，每个元素严格位于 $(0, 1)$；写在 `config.json` 的 `reconstruction` 段里 |
+| `reconstruction.hits` | 这份示例没有这个键（只有声明了它的实验有，`telescope` 示例写 `"signal"`） | 无 | 击中从哪里来：`"signal"` 读 `trigger` 记录的数字波形，`"deposit"` 直接读 `deposit` 节点，沉积了电子-空穴对的像素记为过阈；声明了它的实验缺了报错 |
 
 `fractions` 的列表值带方括号和逗号，用命令行 `--set` 或 `--scan` 传入时报错：
 

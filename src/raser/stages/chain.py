@@ -8,6 +8,7 @@ from functools import partial
 
 from raser.components.loader import load_component
 from raser.components.loader import read_g4setup
+from raser.lifecycle.experiment import ONE
 from raser.lifecycle.experiment import Experiment
 from raser.lifecycle.slices import Shared
 from raser.lifecycle.slices import Slice
@@ -189,7 +190,7 @@ def _triggered(kwargs, device=None, position=None):
 def _reconstruction(kwargs, device=None, position=None):
     from . import reconstruction
 
-    return reconstruction.run(_of(kwargs, device), position)
+    return reconstruction.run(_of(kwargs, device), position, slot=device if device is not None else ONE)
 
 
 def _shared_field(device):
@@ -225,7 +226,16 @@ def _slot_bounds(devices) -> tuple:
     return tuple(f"deposit.{device}.{bound}" for device in devices for bound in EDEP_BOUNDS)
 
 
-def expand(devices=None, deposit=None) -> tuple:
+def _hits_error(hits) -> ValueError:
+    """The refusal of a value of `reconstruction.hits` that is neither of the
+    two: null is refused where the experiment declared the setting."""
+    return ValueError(
+        f"reconstruction.hits = {hits!r}: it is \"signal\" (the digitized waveforms the trigger "
+        "recorded) or \"deposit\" (the pixels the deposits lie in)"
+    )
+
+
+def expand(devices=None, deposit=None, hits=None) -> tuple:
     """The slices of the chain for the devices of an experiment, the table of
     Workflow.devices: name -> (device, positions). None is one device in one
     place, the chain as it always was: deposit, field, current, readout,
@@ -239,7 +249,16 @@ def expand(devices=None, deposit=None) -> tuple:
     digitizer, and the reconstruction the events the trigger recorded of the
     digitizer. `deposit` lets an experiment put its
     own energy deposition in place of the stage's, until the Geant4 world
-    scripts place its devices (a stopgap for cflm)."""
+    scripts place its devices (a stopgap for cflm).
+
+    `hits` is where the hits of the reconstruction come from: None, the
+    slices above as they always were; "signal", the same, the reconstruction
+    reading `reconstruction.hits` too; "deposit", the deposits only, a
+    reconstruction of each position reading the deposit slice itself, with no
+    field, current, readout, digitizer or trigger."""
+    if hits not in (None, "signal", "deposit"):
+        raise _hits_error(hits)
+    reading_hits = ("reconstruction.hits",) if hits is not None else ()
     devices = devices or {None: (None, [None])}
     several = len(devices) > 1
     if deposit is None:
@@ -256,6 +275,25 @@ def expand(devices=None, deposit=None) -> tuple:
             needs=(),
         )
     ]
+    if hits == "deposit":
+        for device, (_, positions) in devices.items():
+            for position in positions:
+                at = position if places else None
+                pieces.append(
+                    Slice(
+                        f"reconstruction.{at}" if at else "reconstruction",
+                        partial(_reconstruction, device=device if several else None, position=at)
+                        if at or several
+                        else _reconstruction,
+                        keys=(
+                            *(key for key in KEYS if key.startswith("reconstruction.")),
+                            *reading_hits,
+                        ),
+                        new_events=False,
+                        needs=("deposit",),
+                    )
+                )
+        return tuple(pieces)
     for device, (_, positions) in devices.items():
         prefix = f"field.{device}." if several else "field."
         name = f"field.{device}" if several else "field"
@@ -334,7 +372,10 @@ def expand(devices=None, deposit=None) -> tuple:
                     partial(_reconstruction, device=device if several else None, position=at)
                     if at or several
                     else _reconstruction,
-                    keys=tuple(key for key in KEYS if key.startswith("reconstruction.")),
+                    keys=(
+                        *(key for key in KEYS if key.startswith("reconstruction.")),
+                        *reading_hits,
+                    ),
                     new_events=False,
                     needs=(trigger, digitizer),
                 )
@@ -369,19 +410,41 @@ def in_file_of(devices) -> dict:
 SLICES = expand()
 
 
+def _by_hits(devices):
+    """The slices of a run of an experiment that says where its hits come
+    from, `reconstruction.hits`, as the settings of the run have it."""
+
+    def reslice(options):
+        # An options dict that does not hold the setting is no run of this
+        # experiment, as an older run.json: the chain as it always was. The
+        # experiment that declares it writes it, and null there is a value of
+        # neither of the two.
+        if "reconstruction.hits" in options and options["reconstruction.hits"] is None:
+            raise _hits_error(None)
+        return expand(devices, hits=options.get("reconstruction.hits"))
+
+    return reslice
+
+
 class Chain(Experiment):
     """An experiment that runs the chain for its devices: a field for each
     slot, and a current, a readout, a digitizer, a trigger and a
     reconstruction for each position."""
 
     stages = SECTIONS
+    # Settings only this experiment has, beside those of the chain, as
+    # "section.key" addresses; its config.json holds them as the others.
+    own_keys: tuple = ()
+    # The last stage of the experiment; `analyse` unless the experiment gives
+    # its own as a staticmethod.
+    analysis = staticmethod(analyse)
 
     @classmethod
     def build(cls) -> Workflow:
         devices = cls.table()
         return Workflow(
             name=cls.name,
-            keys=keys_of(devices),
+            keys=(*keys_of(devices), *cls.own_keys),
             sections=SECTIONS,
             scanned=SCANNED,
             slots=SLOTS,
@@ -394,7 +457,9 @@ class Chain(Experiment):
             slices=expand(devices) if devices else SLICES,
             exclusive=EXCLUSIVE,
             command=job_command,
-            analysis=analyse,
+            analysis=cls.analysis,
+            reslice=_by_hits(devices) if "reconstruction.hits" in cls.own_keys else None,
+            own_keys=cls.own_keys,
             devices=devices,
         )
 

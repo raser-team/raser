@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import shutil
 import sys
 from dataclasses import replace
@@ -10,14 +11,24 @@ from typing import Any
 
 import pytest
 
+from raser.core.reconstruction.event_table import read_event_table
+from raser.lifecycle import slices
 from raser.lifecycle import status
 from raser.lifecycle import workflow
+from raser.lifecycle.experiment import ONE
+from raser.lifecycle.experiment import REFERENCE
+from raser.lifecycle.experiment import Slot
 from raser.lifecycle.slices import Shared
+from raser.lifecycle.slices import Slice
 from raser.lifecycle.workflow import Workflow
 from raser.lifecycle.workflow import execute
+from raser.lifecycle.workflow import written_config
 from raser.stages import chain
+from raser.stages import stage_commands
+from raser_bench.tct import WORKFLOW as TCT
 
 DEVICES = {"A": ("devA", ["a1", "a2"]), "B": ("devB", ["b1", "b2"])}
+EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
 
 
 @pytest.fixture
@@ -139,3 +150,578 @@ def test_the_logic_and_the_bound_of_a_slot_make_new_deposits(two: dict[str, Any]
         _deposit_node(two, "deposit.B.edep_min=0.03"),
     ]
     assert len(set(nodes)) == 4
+
+
+def _own_analysis(root) -> None:
+    return None
+
+
+class _Analysed(chain.Chain):
+    name = "analysed"
+    analysis = staticmethod(_own_analysis)
+
+
+class _Plain(chain.Chain):
+    name = "plain"
+
+
+class Track(chain.Chain):
+    """Two pixel slots, the reference a component of the test, the device of
+    the command under test; the hits may come from the deposits."""
+
+    name = "pixeltrack"
+    devices = {"dut": Slot(), "ref": Slot(REFERENCE, "refpix")}
+    own_keys = ("reconstruction.hits", "analysis.plots")
+    analysis = staticmethod(_own_analysis)
+
+
+def _track_config(workflow_, device: str, **settings: Any) -> dict:
+    """config.json of a chain in sections, every setting of it, with `settings`."""
+    held = {
+        "workflow": workflow_.name,
+        "device": device,
+        "set": {**dict.fromkeys(workflow_.keys), **settings},
+        "scan": {},
+    }
+    return written_config(workflow_, held)
+
+
+def _pixel_device(name: str, x_ele_num: int, y_ele_num: int, p_x: float, p_y: float) -> dict:
+    return {
+        "det_name": name,
+        "det_model": "pixel",
+        "electrodes": "pixel",
+        "x_ele_num": x_ele_num,
+        "y_ele_num": y_ele_num,
+        "p_x": p_x,
+        "p_y": p_y,
+        "l_x": x_ele_num * p_x,
+        "l_y": y_ele_num * p_y,
+        "l_z": 50.0,
+        "default_dimension": 2,
+        "bias": {"voltage": 100.0},
+    }
+
+
+# Deliberate mistake that turns this red: build passes `analyse` again.
+def test_a_chain_experiment_takes_its_own_analysis() -> None:
+    assert _Analysed.workflow().analysis is _own_analysis
+    assert _Plain.workflow().analysis is chain.analyse
+
+
+# Deliberate mistake that turns this red: the own_keys check in read_config deleted.
+def test_the_own_keys_of_a_chain_experiment_are_settings_its_config_must_hold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write_config
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    workflow_ = Track.workflow()
+    assert "reconstruction.hits" in workflow_.keys and "analysis.plots" in workflow_.keys
+    config = _track_config(workflow_, "Pixel")
+    del config["reconstruction"]["hits"]
+    write_config(tmp_path / "pixeltrack", config)
+
+    with pytest.raises(ValueError, match="reconstruction.hits"):
+        execute(workflow_, _kwargs(det_name="Pixel"))
+
+    config = _track_config(workflow_, "Pixel")  # reconstruction.hits is there
+    del config["analysis"]["plots"]
+    write_config(tmp_path / "pixeltrack", config)
+
+    with pytest.raises(ValueError, match="analysis.plots"):
+        execute(workflow_, _kwargs(det_name="Pixel"))
+
+
+# Deliberate mistake that turns this red: a component file skipped when its section has no slice of the same name.
+def test_a_tct_run_reads_its_laser(tmp_path: Path, write_config) -> None:
+    folder = tmp_path / "HPK-Si-PiN" / "tct"
+    example = workflow.read_config(TCT, EXAMPLES / "NJU-PiN" / "tct")
+    write_config(folder, written_config(TCT, {**example, "device": "HPK-Si-PiN"}))
+    settings = workflow.read_config(TCT, folder)["set"]
+    kwargs = {"det_name": "HPK-Si-PiN"}
+
+    _, files = workflow._point(TCT, kwargs, settings)
+    assert set(files) == {"device", "laser"}
+
+    _, changed_files = workflow._point(TCT, kwargs, {**settings, "deposit.laser.pulse_energy": 2.46e-12})
+    assert changed_files["laser"]["pulse_energy"] == 2.46e-12
+    assert files["device"] == changed_files["device"]
+
+    def nodes_of(options):
+        """The fingerprint of each node of the run with `options`."""
+        reads = {
+            piece.name: workflow._read_by(TCT, kwargs, options, k)
+            for k, piece in enumerate(TCT.slices)
+        }
+        record = {"point": "", "slices": reads, "options": options}
+        return {name: node for name, (_, node) in workflow.job_nodes(TCT, record, 0).items()}
+
+    made = nodes_of(settings)
+    changed = nodes_of({**settings, "deposit.laser.pulse_energy": 2.46e-12})
+
+    assert changed["current"] != made["current"]
+    assert changed["readout"] != made["readout"]  # its node reads the current one
+
+
+# Deliberate mistake that turns this red: the trigger of one position left in, or the reconstruction still needing trigger.
+def test_hits_from_the_deposits_run_only_the_deposit_and_the_reconstruction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write_config
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    workflow_ = Track.workflow()
+
+    written = workflow_.reslice({"reconstruction.hits": "deposit"})
+    assert [piece.name for piece in written] == ["deposit", "reconstruction.dut", "reconstruction.ref"]
+    assert [piece.needs for piece in written[1:]] == [("deposit",), ("deposit",)]
+
+    signal = workflow_.reslice({"reconstruction.hits": "signal"})
+    expected = chain.expand(workflow_.devices)
+    assert [(piece.name, piece.needs) for piece in signal] == [(piece.name, piece.needs) for piece in expected]
+
+    with pytest.raises(ValueError, match="reconstruction.hits"):
+        workflow_.reslice({"reconstruction.hits": "pixels"})
+
+    write_config(
+        tmp_path / "pixeltrack",
+        _track_config(workflow_, "Pixel", **{"reconstruction.hits": "signal"}),
+    )
+    with pytest.raises(ValueError, match="reconstruction.hits"):
+        execute(workflow_, _kwargs(det_name="Pixel", scan=["reconstruction.hits=signal,deposit"]))
+    assert not (tmp_path / "pixeltrack" / "nodes").exists()
+    assert not (tmp_path / "pixeltrack" / "seed_1").exists()
+
+
+TRACK_SETTINGS = {
+    "deposit.g4setup": "device_alone",
+    "deposit.require": "any",
+    "deposit.events_per_job": 2,
+    "digitizer.device": "MXR608A",
+    "trigger.device": None,
+    "reconstruction.hits": "deposit",
+}
+
+
+@pytest.fixture
+def straight_track(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write_config
+) -> dict[str, Any]:
+    """The chain run with the hits from the deposits: a straight track that
+    crosses one pixel of each of the two slots. No field is solved, the
+    deposits are written by this test."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(workflow, "_commit", lambda: "abc")
+    monkeypatch.setitem(sys.modules, "raser.core.seeding", SimpleNamespace(seed_generators=lambda seed: None))
+    dut = _pixel_device("Pixel", 10, 8, 20.0, 30.0)
+    ref = _pixel_device("refpix", 10, 20, 40.0, 10.0)
+    for name, held in (("Pixel", dut), ("refpix", ref)):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "device.json").write_text(json.dumps(held))
+
+    x, y, z = 137.3, 111.1, 10.0
+
+    def deposits(kwargs, slots=None) -> None:
+        from raser.core.deposit.deposits import Deposits
+        from raser.core.deposit.deposits import EventDeposits
+        from raser.core.deposit.deposits import write_deposits
+        from raser.stages.files import output
+
+        events = [
+            EventDeposits(
+                number,
+                ["dut", "ref"],
+                [x, x],
+                [y, y],
+                [z, z],
+                [0.0, 0.0],
+                [0.05, 0.05],
+                pairs=[100.0, 100.0],
+            )
+            for number in (0, 1)
+        ]
+        write_deposits(output(kwargs, "deposit"), Deposits(2, {}, "any", None, events))
+
+    monkeypatch.setattr(chain, "_deposits", deposits)
+    workflow_ = Track.workflow()
+    # jobs_of_points and status find the workflow by the name in config.json.
+    monkeypatch.setitem(workflow.WORKFLOWS, workflow_.name, workflow_)
+    write_config(tmp_path / workflow_.name, _track_config(workflow_, "Pixel", **TRACK_SETTINGS))
+    execute(workflow_, _kwargs(det_name="Pixel"))
+    root = tmp_path / workflow_.name
+    return {
+        "workflow": workflow_,
+        "root": root,
+        "record": json.loads((root / "seed_1" / "run.json").read_text()),
+        "track": (x, y),
+        "centres": {"dut": (20.0, 30.0), "ref": (40.0, 10.0)},
+    }
+
+
+def _deposit_node_in_points(root: Path) -> str:
+    """The node of the deposits of the only point of the run in `root`, as
+    points.json lists it."""
+    ((row,)) = json.loads((root / "points.json").read_text()).values()
+    return row["nodes"]["deposit"][0]
+
+
+# Deliberate mistake that turns this red: x and y swapped when the pixel is found.
+def test_hits_from_the_deposits_are_the_pixels_a_straight_track_crosses(
+    straight_track: dict[str, Any],
+) -> None:
+    workflow_ = straight_track["workflow"]
+    root, record = straight_track["root"], straight_track["record"]
+    x, y = straight_track["track"]
+    pieces = replace(workflow_, slices=workflow_.reslice(record["options"]))
+    planned = workflow.job_nodes(pieces, record, 0)
+    hit_slots = {0: 0, 1: 0}
+    for slot, (p_x, p_y) in straight_track["centres"].items():
+        node = root / "nodes" / "reconstruction" / planned[f"reconstruction.{slot}"][1]
+        table = read_event_table(node / f"reconstruction.{slot}.h5")
+        for event in (0, 1):
+            hit_slots[event] += int(table.columns["clusters"][event] > 0)
+            assert int(table.columns["clusters"][event]) == 1
+            assert abs(float(table.columns["cluster_x"][event]) - (math.floor(x / p_x) + 0.5) * p_x) < 1e-9
+            assert abs(float(table.columns["cluster_y"][event]) - (math.floor(y / p_y) + 0.5) * p_y) < 1e-9
+    assert hit_slots == {0: 2, 1: 2}  # both slots, one cluster each
+
+    for stage in ("field", "current", "readout", "digitizer", "trigger"):
+        assert not (root / "nodes" / stage).exists()
+    assert not (root.parent / "Pixel" / "field").exists()
+    assert not (root.parent / "refpix" / "field").exists()
+
+
+class TwoPositions(chain.Chain):
+    """One pixel slot at two positions named otherwise than the slot; the hits
+    may come from the deposits."""
+
+    name = "two_positions"
+    devices = {ONE: Slot(positions=("p1", "p2"))}
+    own_keys = ("reconstruction.hits", "analysis.plots")
+    analysis = staticmethod(_own_analysis)
+
+
+# Deliberate mistake that turns this red: the slot of a deposit-mode reconstruction taken as its position name.
+def test_hits_from_the_deposits_of_a_slot_at_two_positions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write_config
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(workflow, "_commit", lambda: "abc")
+    monkeypatch.setitem(sys.modules, "raser.core.seeding", SimpleNamespace(seed_generators=lambda seed: None))
+    (tmp_path / "Pixel").mkdir()
+    (tmp_path / "Pixel" / "device.json").write_text(json.dumps(_pixel_device("Pixel", 10, 8, 20.0, 30.0)))
+
+    x, y, z = 137.3, 111.1, 10.0
+
+    def deposits(kwargs, slots=None) -> None:
+        from raser.core.deposit.deposits import Deposits
+        from raser.core.deposit.deposits import EventDeposits
+        from raser.core.deposit.deposits import write_deposits
+        from raser.stages.files import output
+
+        events = [
+            EventDeposits(
+                number,
+                [ONE, ONE],
+                [x, x],
+                [y, y],
+                [z, z],
+                [0.0, 0.0],
+                [0.05, 0.05],
+                pairs=[100.0, 100.0],
+            )
+            for number in (0, 1)
+        ]
+        write_deposits(output(kwargs, "deposit"), Deposits(2, {}, "any", None, events))
+
+    monkeypatch.setattr(chain, "_deposits", deposits)
+    workflow_ = TwoPositions.workflow()
+    monkeypatch.setitem(workflow.WORKFLOWS, workflow_.name, workflow_)
+    write_config(tmp_path / workflow_.name, _track_config(workflow_, "Pixel", **TRACK_SETTINGS))
+    execute(workflow_, _kwargs(det_name="Pixel"))
+
+    root = tmp_path / workflow_.name
+    record = json.loads((root / "seed_1" / "run.json").read_text())
+    planned = workflow.job_nodes(replace(workflow_, slices=workflow_.reslice(record["options"])), record, 0)
+    p_x, p_y = 20.0, 30.0
+    for position in ("p1", "p2"):
+        node = root / "nodes" / "reconstruction" / planned[f"reconstruction.{position}"][1]
+        table = read_event_table(node / f"reconstruction.{position}.h5")
+        for event in (0, 1):
+            assert int(table.columns["clusters"][event]) == 1
+            assert abs(float(table.columns["cluster_x"][event]) - (math.floor(x / p_x) + 0.5) * p_x) < 1e-9
+            assert abs(float(table.columns["cluster_y"][event]) - (math.floor(y / p_y) + 0.5) * p_y) < 1e-9
+
+
+# Deliberate mistake that turns this red: owners ignores sections (the old rule: an unnamed key goes to the root slices).
+def test_a_setting_of_a_stage_this_run_does_not_run_is_in_no_node() -> None:
+    workflow_ = Track.workflow()
+    from_deposits = workflow_.reslice({"reconstruction.hits": "deposit"})
+    for key in ("field.voltage", "readout.amplifier", "digitizer.device", "analysis.plots"):
+        assert slices.owners(from_deposits, key, workflow_.sections) == set()
+
+    from_signal = workflow_.reslice({"reconstruction.hits": "signal"})
+    assert slices.owners(from_signal, "analysis.plots", workflow_.sections) == set()
+    assert slices.owners(from_signal, "reconstruction.hits", workflow_.sections) == {
+        index for index, piece in enumerate(from_signal) if piece.name.startswith("reconstruction.")
+    }
+
+
+# Deliberate mistake that turns this red: a key of an unknown section, or an unknown key of a known section, let through as read by no slice.
+def test_a_misspelled_setting_is_still_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write_config
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    workflow_ = Track.workflow()
+
+    config = _track_config(workflow_, "Pixel", **TRACK_SETTINGS)
+    config["analysis"]["plot"] = 1
+    write_config(tmp_path / workflow_.name, config)
+    with pytest.raises(ValueError, match=r"analysis\.plot"):
+        workflow.read_config(workflow_, tmp_path / workflow_.name)
+
+    config = _track_config(workflow_, "Pixel", **TRACK_SETTINGS)
+    config["readuot"] = {"amplifier": "standard"}
+    write_config(tmp_path / workflow_.name, config)
+    with pytest.raises(ValueError, match="readuot"):
+        workflow.read_config(workflow_, tmp_path / workflow_.name)
+
+    write_config(tmp_path / workflow_.name, _track_config(workflow_, "Pixel", **TRACK_SETTINGS))
+    with pytest.raises(ValueError, match="no such setting"):
+        execute(workflow_, _kwargs(det_name="Pixel", set=["analysis.plot=1"]))
+
+
+# Deliberate mistake that turns this red: a key of the analysis section no slice names read by the root slices.
+def test_an_analysis_setting_changed_reuses_the_deposits_already_made(
+    straight_track: dict[str, Any],
+) -> None:
+    """This workflow has an analysis and no analysis slice: a setting of the
+    analysis is in no node, so every slice keeps its node."""
+    workflow_, root = straight_track["workflow"], straight_track["root"]
+    assert not any(piece.name == "analysis" for piece in workflow_.slices)
+    deposits_folder = root / "nodes" / "deposit"
+    ((before,)) = json.loads((root / "points.json").read_text()).values()
+    made = sorted(path.name for path in deposits_folder.iterdir())
+
+    execute(workflow_, _kwargs(det_name="Pixel", set=["analysis.plots=1"]))
+
+    ((after,)) = json.loads((root / "points.json").read_text()).values()
+    assert set(after["nodes"]) == {"deposit", "reconstruction.dut", "reconstruction.ref"}
+    assert after["nodes"] == before["nodes"]
+    assert sorted(path.name for path in deposits_folder.iterdir()) == made
+
+
+# Deliberate mistake that turns this red: reconstruction.hits entering the deposit fingerprint.
+def test_switching_the_hits_keeps_the_same_deposit_node(straight_track: dict[str, Any]) -> None:
+    workflow_, record = straight_track["workflow"], straight_track["record"]
+    deposit_node = workflow.job_nodes(workflow.of_run(workflow_, record["options"]), record, 0)["deposit"][1]
+
+    options = {**record["options"], "reconstruction.hits": "signal"}
+    signal_run = workflow.of_run(workflow_, options)
+    # The node of the deposits of the run the same config makes with the hits
+    # of the signal: its inputs are the reads the command would write into
+    # run.json for each slice, taken by workflow._read_by, and job_nodes names
+    # the node from them. Nothing runs, no field is solved and no waveform is
+    # digitized.
+    reads = {
+        piece.name: workflow._read_by(signal_run, _kwargs(det_name="Pixel"), options, index, set())
+        for index, piece in enumerate(signal_run.slices)
+    }
+    signal_node = workflow.job_nodes(signal_run, {**record, "slices": reads}, 0)["deposit"][1]
+
+    assert signal_node == deposit_node
+
+
+def _signal_workflow() -> Workflow:
+    """A stand-in chain where `reconstruction.hits` chooses its slices: the
+    deposits, a current and a reconstruction when the hits come from the
+    signal, the deposits and the reconstruction alone when they do not. The
+    slices only note that they ran."""
+    deposit = Slice("deposit", lambda options: None)
+    current = Slice("current", lambda options: None, needs=("deposit",))
+    reconstruction = Slice(
+        "reconstruction", lambda options: None, keys=("reconstruction.hits",), needs=("current",)
+    )
+
+    def reslice(options):
+        if options.get("reconstruction.hits") == "signal":
+            return deposit, current, reconstruction
+        return deposit, replace(reconstruction, needs=("deposit",))
+
+    return Workflow(
+        name="hits",
+        slices=(deposit, current, reconstruction),
+        keys=("reconstruction.hits",),
+        reslice=reslice,
+        device=False,
+    )
+
+
+# Deliberate mistake that turns this red: status reading the slices of the class (all eight stages) instead of of_run.
+def test_status_reads_a_run_with_the_slices_its_hits_chose(
+    straight_track: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write_config
+) -> None:
+    workflow_, root = straight_track["workflow"], straight_track["root"]
+    lines = status._lines(workflow_, root, {"det_name": "Pixel", "scan": []})
+    assert not any("out of date" in line for line in lines)
+    assert [line.split()[0] for line in lines[1:]] == ["deposit", "reconstruction.dut", "reconstruction.ref"]
+    assert all(line.endswith("1/1 done") for line in lines[1:])
+
+    ((point, values, jobs, others),) = workflow.jobs_of_points(root)
+    assert (point, values, others) == ("default", {}, [])
+    assert [sorted(mine) for _, mine in jobs] == [["deposit", "reconstruction.dut", "reconstruction.ref"]]
+
+    # The signal case runs no field either: its slices are stand-ins.
+    signal = _signal_workflow()
+    monkeypatch.setitem(workflow.WORKFLOWS, signal.name, signal)
+    write_config(
+        tmp_path / signal.name,
+        {"workflow": signal.name, "set": {"reconstruction.hits": "signal"}, "scan": {}},
+    )
+    execute(signal, _kwargs())
+
+    root = tmp_path / signal.name
+    lines = status._lines(signal, root, {"det_name": None, "scan": []})
+    assert not any("out of date" in line for line in lines)
+    assert [line.split()[0] for line in lines[1:]] == ["deposit", "current", "reconstruction"]
+    assert all(line.endswith("1/1 done") for line in lines[1:])
+
+    ((point, values, jobs, others),) = workflow.jobs_of_points(root)
+    assert (point, values, others) == ("default", {}, [])
+    assert [sorted(mine) for _, mine in jobs] == [["current", "deposit", "reconstruction"]]
+
+
+def _stand_in(piece: Slice, node: Path, ran: list[str]) -> Slice:
+    """The slice `piece` with its computing replaced: a stand-in that writes
+    the file of the slice into its node, notes that it ran, and leaves a
+    shared slice reading the field node `node`."""
+    def run(options):
+        folder = options.get("_node_paths", {}).get(piece.name)
+        if folder is not None:
+            Path(folder, f"{piece.name}.h5").write_bytes(b"")
+        ran.append(piece.name)
+        return {"field": str(node)} if piece.shared is not None else {}
+
+    shared = piece.shared
+    if shared is not None:
+        shared = Shared(
+            ready=lambda options, files: node,
+            start=lambda kwargs, options, files: None,
+            stamp=lambda options, files: "stand-in",
+        )
+    return replace(piece, run=run, shared=shared)
+
+
+@pytest.fixture
+def deposit_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write_config) -> dict[str, Any]:
+    """The chain of Track with every slice's computing replaced by a stand-in;
+    the devices, the field node, run.json and the marks are real. Its first
+    run is made with the hits from the deposits, seed 1."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(workflow, "_commit", lambda: "abc")
+    monkeypatch.setitem(sys.modules, "raser.core.seeding", SimpleNamespace(seed_generators=lambda seed: None))
+    for name, held in (
+        ("Pixel", _pixel_device("Pixel", 10, 8, 20.0, 30.0)),
+        ("refpix", _pixel_device("refpix", 10, 20, 40.0, 10.0)),
+    ):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "device.json").write_text(json.dumps(held))
+    node = tmp_path / "fields" / "field" / "nodes" / "aaaaaaaaaaaa"
+    node.mkdir(parents=True)
+    ran: list[str] = []
+    real = Track.workflow()
+    reslice = real.reslice
+
+    def stand_in_reslice(options):
+        return tuple(_stand_in(piece, node, ran) for piece in reslice(options))
+
+    workflow_ = replace(
+        real,
+        slices=tuple(_stand_in(piece, node, ran) for piece in real.slices),
+        reslice=stand_in_reslice,
+    )
+    monkeypatch.setitem(workflow.WORKFLOWS, workflow_.name, workflow_)
+    write_config(tmp_path / workflow_.name, _track_config(workflow_, "Pixel", **TRACK_SETTINGS))
+    execute(workflow_, _kwargs(det_name="Pixel", seed=1, set=["reconstruction.hits=deposit"]))
+    return {"workflow": workflow_, "root": tmp_path / workflow_.name, "ran": ran}
+
+
+def _run_of(root: Path, chain_: dict) -> str:
+    """The seed folder a job of `jobs_of_points` was run in, from the first
+    node of its chain."""
+    name, node = sorted(chain_.items())[0]
+    record = json.loads((root / "nodes" / workflow.stage_of(name) / node / "node.json").read_text())
+    return record["job"]["run"]
+
+
+# Deliberate mistake that turns this red: every folder read with the options of the first run.json found.
+def test_two_runs_with_other_hits_are_read_each_with_its_slices(deposit_run: dict[str, Any]) -> None:
+    workflow_, root = deposit_run["workflow"], deposit_run["root"]
+    deposit = ["deposit", "reconstruction.dut", "reconstruction.ref"]
+
+    ((point, values, jobs, others),) = workflow.jobs_of_points(root)
+    assert (point, values, others) == ("default", {}, [])
+    assert {_run_of(root, mine): sorted(mine) for _, mine in jobs} == {"seed_1": deposit}
+    first = [mine for _, mine in jobs]
+
+    execute(workflow_, _kwargs(det_name="Pixel", seed=2, set=["reconstruction.hits=signal"]))
+    signal = sorted(
+        piece.name for piece in workflow_.reslice({"reconstruction.hits": "signal"}) if not piece.shared
+    )
+
+    ((point, values, jobs, others),) = workflow.jobs_of_points(root)
+    assert (point, values, others) == ("default", {}, [(1, {"reconstruction.hits": "deposit"})])
+    assert {_run_of(root, mine): sorted(mine) for _, mine in jobs} == {"seed_2": signal}
+
+    lines = status._lines(workflow_, root, {"det_name": "Pixel", "scan": []})
+    blocks: dict[str, list[str]] = {}
+    folder = None
+    for line in lines:
+        if line.startswith(str(root)):
+            folder = "seed_1" if line.startswith(str(root / "seed_1")) else "seed_2" if line.startswith(str(root / "seed_2")) else None
+        if folder is not None:
+            blocks.setdefault(folder, []).append(line)
+    assert any("out of date" in line and "other options" in line for line in blocks["seed_1"])
+    assert not any("out of date" in line for line in blocks["seed_2"])
+    slices_1 = [line for line in blocks["seed_1"] if len(line.split()) > 1 and "/" in line.split()[1]]
+    assert slices_1
+    for line in slices_1:
+        done, _, total = line.split()[1].partition("/")
+        assert done == total
+        assert "not started" not in line and "waiting" not in line
+
+    # Seed 1 asked for again with the hits from the deposits: its nodes are
+    # reused, and config.json and points.json are those of this command.
+    execute(workflow_, _kwargs(det_name="Pixel", seed=1, set=["reconstruction.hits=deposit"]))
+
+    ((point, values, jobs, others),) = workflow.jobs_of_points(root)
+    assert (point, values, others) == ("default", {}, [(1, {"reconstruction.hits": "signal"})])
+    assert [mine for _, mine in jobs] == first
+
+
+# Deliberate mistake that turns this red: the slices chosen from the options of the last run instead of config.json merged with this --set.
+def test_a_stage_command_takes_the_hits_of_its_own_set(
+    deposit_run: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = deposit_run["root"]
+    seen: list[tuple[Any, dict]] = []
+    monkeypatch.setattr(stage_commands, "execute", lambda flow, options: seen.append((flow, options)))
+
+    stage_commands.run(
+        "digitizer",
+        {
+            "target": str(root),
+            "set": ["reconstruction.hits=signal"],
+            "scan": [],
+            "batch": False,
+            "mem": 1,
+            "seed": 1,
+            "jobs": None,
+            "same_seeds": False,
+            "dry_run": False,
+            "_components_of": {"pixeltrack": ()},
+            "_entry_command_prefix": ("pixeltrack",),
+        },
+    )
+
+    ((flow, options),) = seen
+    assert options["until"] == "digitizer"
+    assert "digitizer.dut" in [piece.name for piece in flow.slices]
+    assert "field.dut" in [piece.name for piece in flow.slices]

@@ -90,6 +90,8 @@ The constants below are hardcoded in module source code:
 
 ### Single-Job Reconstruction (`reconstruction.run` and `reconstruct`)
 
+When `reconstruction.hits` of the experiment is `"deposit"` (see [Experiment classes that run the chain](README.md#experiment-classes-that-run-the-chain)), this stage reads no waveform and none of the steps below are done: it reads `deposit.h5` of the job, calls `table_from_deposits` of [Event reconstruction (`core/reconstruction`)](../core/reconstruction.md) for the slot this position belongs to, and writes the event table to `reconstruction.h5`.
+
 1. **Multi-position pre-check**: When a position is given and that position has no input waveform in the current job, return `{"events": 0}` immediately.
 2. **Invoke reconstruction**: `reconstruct(digital_waveforms, recorded_events, output_event_table, float(threshold), float(amplitude_threshold), tuple(float(part) for part in fractions), edge)`.
 3. **Read digital waveforms of recorded events**: Read the `event` dataset from `trigger.h5`, fetch the codes of those events from `digitizer.h5`, and convert them back to voltage (in $\text{V}$) via $V = (\texttt{code} - 2^{N-1} + 0.5)\cdot\texttt{lsb\_V} + \texttt{offset\_V}$ (where $N$ is the `bits` attribute); the timestamp of the $k$-th sample (0-based) of each electrode is that electrode's `t0` $+ k\cdot$`sampling_period` (in $\text{s}$). Pulse edge directions are taken from the `pulse_edge` attribute of `digitizer.h5`. See [Digitization Stage (`stages/digitizer`)](digitizer.md) for the digital waveform format.
@@ -145,6 +147,7 @@ Only the keys listed below are configurable in this stage; millivolt-to-volt con
 | `reconstruction.amplitude_threshold` | `10.0` | $\text{mV}$ | Amplitude threshold for cluster seed channels (multiplied by `1e-3` inside the stage to convert to $\text{V}$); electrodes with amplitude at or above it become seeds, events recorded by `trigger` that find a seed are marked `selected`, and `analysis` timing statistics use `selected` events |
 | `reconstruction.edge` | `null` (each electrode inherits `pulse_edge` written by `readout`) | None | Pulse edge direction on which thresholds act: `"rising"` (positive pulse), `"falling"` (negative pulse), or `null` (each electrode inherits `pulse_edge` written by `readout`) |
 | `reconstruction.fractions` | `[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]` | None | Constant fraction discrimination (`CFD`) amplitude ratios, each strictly in $(0, 1)$; written in the `reconstruction` section of `config.json` |
+| `reconstruction.hits` | Not in this example (only an experiment that declares it has it; the `telescope` example writes `"signal"`) | None | Where the hits come from: `"signal"` reads the digitized waveforms recorded by `trigger`; `"deposit"` reads the `deposit` node directly, and a pixel with electron-hole pairs counts as over threshold; an experiment that declares it and lacks it is refused |
 
 Because the list value of `fractions` contains square brackets and commas, passing it on the command line via `--set` or `--scan` raises an error:
 
