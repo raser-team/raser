@@ -307,10 +307,10 @@ SRH 复合率公式见文献 [1]（第 1.5.4 节）与原始文献 [14]，Hurkx 
    - `charge > 0` 取 `"hole"`，否则取 `"electron"`，以 `value(T=temperature, N=input_doping, E=electric_field)` 求出这个载流子的 `Formula` 并返回。式子里 $t = T / 300$；`"Selberherr"`、`"Das"` 用 $|N|$ 代入式 (3)–(7)，`"Pernegger"` 不含 $N$；`"Reggiani"` 在 $N \ge 0$ 时取 $N_D = N, N_A = 0$，否则取 $N_A = -N, N_D = 0$，代入式 (8)–(10)。
 3. **求取碰撞电离系数（`Material.cal_coefficient(electric_field, charges, temperature)` 与 `hatakeyama`）**：
    - `self.impact_ionization` 为 `None`（`"Diamond"` 缺省）时抛出 `ValueError: Material <self.mat_name> has no avalanche model`；别的材料的模型名（如为 `"SiC"` 选 `"vanOverstraeten"`）在构造时已报错。
-   - 初始化 `coefficient = 0.0`，设 $E = \text{electric\_field}$，$T = \text{temperature}$。`charges` 取 `-1`（电子）或 `+1`（空穴）；`charges` 为 `0` 时 `coefficient` 为 `0.0`。
-   - 当 `avalanche_model == 'vanOverstraeten'` 时：按 `charges` 符号调用 `VAN_OVERSTRAETEN["electron"].value(E=E, T=T)` 或 `VAN_OVERSTRAETEN["hole"].value(E=E, T=T)`，由式 (11)–(12) 返回结果。
-   - 当 `avalanche_model == 'Okuto'` 时：按 `charges` 符号调用 `OKUTO["electron"].value(E=E, T=T)` 或 `OKUTO["hole"].value(E=E, T=T)`，由式 (13) 返回结果，$E \le 1.0\times 10^5\ \text{V/cm}$ 时为 $0$。
-   - 当 `avalanche_model == 'Hatakeyama'` 时：按 `charges` 符号调用带 `@functools.cache` 缓存的 `hatakeyama("electron")` 或 `hatakeyama("hole")`（`angle_deg` 取缺省 `OFF_AXIS_DEG`）。`hatakeyama` 首次对给定 `(carrier, angle_deg)` 执行时，将 `angle_deg`（默认 `4.0` 度）转为弧度求 `along_0001 = cos(angle)`、`along_1120 = sin(angle)`，按式 (14)–(15) 预算出浮点常数 `B`、`a`、`A` 与子表达式字符串 `b`，构造并返回 `Formula` 对象；随后调用 `.value(E=E, T=T)` 按式 (16) 返回电离系数。式 (15) 的 $b(E)$ 在默认 $4^\circ$ 偏角下定义于 $E \lesssim 1.16\times 10^8\ \text{V/cm}$（电子）与 $E \lesssim 9.44\times 10^7\ \text{V/cm}$（空穴）。
+   - `charges` 为 `-1`（电子）或 `+1`（空穴）：返回 `self.impact_ionization["electron"]` 或 `["hole"]` 的 `.value(E=electric_field, T=temperature)`；`charges` 为 `0` 时返回 `0.0`。
+   - `"vanOverstraeten"`：式 (11)–(12)。`"Okuto"`：式 (13)，$E \le 1.0\times 10^5\ \text{V/cm}$ 时为 $0$。`"Fine_exponential_models"`：`THORNBER`，[field.md](field.md) 的式 (9)，$E = 0$ 处为 $0$。
+   - `"Hatakeyama"`：`hatakeyama("electron")` 与 `hatakeyama("hole")` 的 `Formula`，在导入 `material.py` 时以缺省 `angle_deg = OFF_AXIS_DEG` 构造一次。`hatakeyama` 把 `angle_deg`（默认 `4.0` 度）转为弧度，求 `along_0001 = cos(angle)` 与 `along_1120 = sin(angle)`，按式 (14)–(15) 预算常数 `B`、`a`、`A` 与子表达式字符串 `b`；`.value(E=E, T=T)` 求式 (16)。
+   - 在缺省 $4^\circ$ 偏角下，式 (15) 的 $b(E)$ 定义于 $E \lesssim 1.16\times 10^8\ \text{V/cm}$（电子）与 $E \lesssim 9.44\times 10^7\ \text{V/cm}$（空穴）。
 4. **绘制漂移速度曲线（`Material.draw_velocity(temperature, Neff)`）**：
    - 检查 `plt is None`（环境中未安装 `matplotlib`）；若为 `None`，抛出 `RuntimeError: matplotlib is required for draw_velocity`。
    - 对 `i in range(1001)`、步长 `x_step = 1000`（即 $x = 1000\,i\ \text{V/cm}$，覆盖 $0$ 至 $10^6\ \text{V/cm}$），依次计算电子漂移速度 `y_e = x * self.cal_mobility(temperature, Neff, -1, x)` 与空穴漂移速度 `y_h = x * self.cal_mobility(temperature, Neff, +1, x)`（$\text{cm/s}$）。
