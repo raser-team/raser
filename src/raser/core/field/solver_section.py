@@ -431,7 +431,13 @@ def main(kwargs):
     elif is_wf == False:
         loop.initial_solver(contact=bias_contact, set_contact_type=None, impact_model=impact_model, irradiation_model=irradiation_model, irradiation_flux=irradiation_flux,)
         v_current = 0
-        loop.loop_solver(circuit_contact=bias_contact, v_trial=0, area_factor=paras["area_factor"])
+        try:
+            loop.loop_solver(circuit_contact=bias_contact, v_trial=0, area_factor=paras["area_factor"])
+        except devsim.error as error:
+            raise RuntimeError(
+                f"{MyDetector.det_name}: the solve at 0 V failed and is not retried: {error}; the state at "
+                f"the error is in {os.path.join(path, 'last_solvable.dd')}"
+            ) from error
         save_milestone.save_milestone(device=device, v=0, path=path, dimension=default_dimension, contact_name=bias_contact, is_wf=is_wf, axes=mesh_axes(MyDetector),)
         save_milestone.save_solved(path, "potential", 0.0)
         dd = os.path.join(path, '0V.dd')

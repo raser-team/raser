@@ -54,6 +54,11 @@ def raise_fluence(target, first_share, increase, decrease, solve, restore):
     return solved
 
 
+
+# An initial solve that fails is not retried: what its error says, and where to look.
+NOT_RETRIED = "failed and is not retried"
+LOOK_AT = "Look at the doping (its expressions and values) and at the mesh on either side of the heavily doped layers"
+
 class loop_section:
     def __init__(self, paras, device, region, solve_model, irradiation, path, with_noise=False):
         self.paras = paras
@@ -94,7 +99,10 @@ class loop_section:
             except devsim.error as error:
                 if "Convergence failure" in str(error):
                     return False
-                raise
+                raise RuntimeError(
+                    f"the initial solve of the drift-diffusion equations at a fluence of {flux:.3g} cm^-2 "
+                    f"{NOT_RETRIED}: {error}. {LOOK_AT}"
+                ) from error
             keep()
             print(f"{self.device}: the initial solution at a fluence of {flux:.3g} cm^-2 of {irradiation_flux:.3g}")
             return True
@@ -109,9 +117,18 @@ class loop_section:
         except RuntimeError as error:
             raise RuntimeError(f"{self.device}: {error}") from error
 
+    def _initial_solve(self, solve):
+        """A DC solve of the initial solution with the tolerances of `initial`;
+        an error of devsim is raised as a RuntimeError that names the device
+        and the solve, as it is not retried."""
+        try:
+            devsim.solve(type="dc", absolute_error=self.paras['absolute_error_Initial'], relative_error=self.paras['relative_error_Initial'], maximum_iterations=self.paras['maximum_iterations_Initial'],)
+        except devsim.error as error:
+            raise RuntimeError(f"{self.device}: {solve} {NOT_RETRIED}: {error}. {LOOK_AT}") from error
+
     def initial_solver(self, contact, set_contact_type, irradiation_model, irradiation_flux, impact_model,):
         initial.PotentialOnlyInitialSolution(device=self.device, region=self.region, circuit_contacts=contact, paras=self.paras, set_contact_type=set_contact_type,)
-        devsim.solve(type="dc", absolute_error=self.paras['absolute_error_Initial'], relative_error=self.paras['relative_error_Initial'], maximum_iterations=self.paras['maximum_iterations_Initial'],)
+        self._initial_solve("the initial solve of the Poisson equation alone")
         print("======================\nFirst initialize successfully\n===============================")
         if self.solve_model == "wf":
             pass
@@ -120,7 +137,7 @@ class loop_section:
             raised = irradiation_model is not None and irradiation_flux > 0
             initial.DriftDiffusionInitialSolution(device=self.device, region=self.region, circuit_contacts=contact,paras=self.paras,set_contact_type=set_contact_type,
                                                 irradiation_model=irradiation_model,irradiation_flux=0 if raised else irradiation_flux,impact_model=impact_model,)
-            devsim.solve(type="dc", absolute_error=self.paras['absolute_error_Initial'], relative_error=self.paras['relative_error_Initial'], maximum_iterations=self.paras['maximum_iterations_Initial'],)
+            self._initial_solve("the initial solve of the drift-diffusion equations")
             if raised:
                 self._raise_initial_fluence(irradiation_model, irradiation_flux)
 
