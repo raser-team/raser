@@ -468,8 +468,8 @@ class DevsimField:
         for a row of equal ones, core/current moves each electrode of the
         row onto the weighting potential of that one, which is solved on
         the cell of the electrode and s cells on either side of it: along x
-        and y its mesh spans 2 s + 1 pitches, whether or not the device is
-        wider than the mesh. Otherwise a ValueError names the device, the
+        and y its mesh spans 2 s + 1 pitches and starts at 0, whether or not
+        the device is wider than the mesh. Otherwise a ValueError names the device, the
         axis, the span of the mesh and the pitch.
         """
         for axis, (low, high) in zip(self.axes, self.potential_ranges):
@@ -509,6 +509,13 @@ class DevsimField:
                     "with {} cells on either side: it should span {:g} um".format(
                         self.name, self.voltage, (w_high - w_low) * 1e4, axis, pitch * 1e4,
                         either_side, should * 1e4,
+                    )
+                )
+            if abs(w_low) > 1e-6 * pitch:
+                raise ValueError(
+                    "the weighting potential of {} at {} V starts at {:g} um along {}: core/current moves each "
+                    "electrode onto a row of cells that starts at 0".format(
+                        self.name, self.voltage, w_low * 1e4, axis
                     )
                 )
 
