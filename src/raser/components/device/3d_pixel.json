@@ -4,15 +4,15 @@
     "electrodes" : "pixel",
     "material" : "Si",
 
-    "l_x" : 1000,
-    "l_y" : 1000,
+    "l_x" : 25,
+    "l_y" : 25,
     "l_z" : 150,
 
-    "p_x" : 25,
-    "p_y" : 25,
+    "p_x" : 12.5,
+    "p_y" : 12.5,
 
-    "x_ele_num" : 40,
-    "y_ele_num" : 40,
+    "x_ele_num" : 2,
+    "y_ele_num" : 2,
     
     "doping":{
         "Acceptors" : "0",
@@ -20,7 +20,7 @@
     },
 
     "bias" : {
-        "electrode" : "center",
+        "electrode" : "cathode",
         "voltage" : -500
     },
     
@@ -28,7 +28,12 @@
 
     "area_factor" : 0.015,
     "default_dimension" : 2,
-    "read_out_contact" : [{"x_span":0, "y_span":0, "name":"center"}],
+    "read_out_contact" : [
+        {"x_span":0, "y_span":0, "name":"anode_N1"},
+        {"x_span":0, "y_span":0, "name":"anode_N2"},
+        {"x_span":0, "y_span":0, "name":"anode_N3"},
+        {"x_span":0, "y_span":0, "name":"anode_N4"}
+    ],
     "field_shift_x" : 0,
     "field_shift_y" : 0,
 
