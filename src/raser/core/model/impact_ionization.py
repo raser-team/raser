@@ -49,13 +49,15 @@ VAN_OVERSTRAETEN = {
 
 
 # Okuto and Crowell, Solid-State Electronics 18 (1975) 161: the pre-factor and
-# the critical field linear in T - T0, the field power 1. At a field not
-# above 1e5 V/cm the coefficient is taken to be zero.
-_OKUTO = "ifelse(E > 1e5, a*(1+c*(T-T0))*pow(E,1)*exp(-(b*(1+d*(T-T0)))/E), 0)"
+# the critical field linear in T - T0, the field powers gamma = 1 and
+# delta = 2, as in the silicon defaults of the Okuto-Crowell model of
+# Sentaurus Device. At a field not above 1e5 V/cm the coefficient is taken to
+# be zero.
+_OKUTO = "ifelse(E > 1e5, a*(1+c*(T-T0))*pow(E,gamma)*exp(-pow(b*(1+d*(T-T0))/E,delta)), 0)"
 
 OKUTO = {
-    "electron": Formula(_OKUTO, ["E", "T"], T0=300.0, a=0.426, b=4.81e5, c=3.05e-4, d=6.86e-4),
-    "hole": Formula(_OKUTO, ["E", "T"], T0=300.0, a=0.243, b=6.53e5, c=5.35e-4, d=5.67e-4),
+    "electron": Formula(_OKUTO, ["E", "T"], T0=300.0, gamma=1.0, delta=2.0, a=0.426, b=4.81e5, c=3.05e-4, d=6.86e-4),
+    "hole": Formula(_OKUTO, ["E", "T"], T0=300.0, gamma=1.0, delta=2.0, a=0.243, b=6.53e5, c=5.35e-4, d=5.67e-4),
 }
 
 
