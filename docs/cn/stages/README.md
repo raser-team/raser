@@ -110,6 +110,15 @@ raser readout examples/HPK-Si-PiN/signal
 
 开启 `-g4_vis` 时，`chain.job_command` 把 `-g4_vis` 和 `--g4-vis-driver <驱动>` 加到每个作业的命令里，子进程照样打开 Geant4 可视化。
 
+### 跑整链的实验类
+
+跑整条链的测试或应用继承 `chain.Chain`，类里除了环节和器件（槽位，见[实验、扫描点与种子](../lifecycle/experiments.md#核心数据结构)的 `Slot`），还可以写两样：
+
+- **`analysis`**：实验的最后一环，写成 `analysis = staticmethod(<函数>)`。所有扫描点的作业跑完后调用一次，传入实验文件夹（`Path`）；不写时用 [`analysis`](analysis.md) 环节的跨点汇总。
+- **`own_keys`**：只有这个实验有的设置，写成八段之一的“段.键”地址的元组，例如 `telescope` 的 `("reconstruction.hits", "analysis.plots")`。它们和链的设置一样要写在 `config.json` 里，缺了报错。`analysis` 段的设置只给最后的 `analysis`，不进任何节点，改它们不重跑已有的节点。
+
+`own_keys` 里有 `reconstruction.hits` 的实验，读完 `config.json` 和 `--set` 之后、任何环节开跑之前，按它的值定这次跑哪些环节：`"signal"` 时是整条链；`"deposit"` 时只有 `deposit`、每个槽位各位置的 `reconstruction` 和最后的 `analysis`，`reconstruction` 直接读 `deposit` 节点，`field`、`current`、`readout`、`digitizer`、`trigger` 不跑，场也不补算，这几段的设置和它们点名的组件文件也不进任何节点。别的值报错。`reconstruction` 段的设置都是分析参数，不能扫描（见[实验、扫描点与种子](../lifecycle/experiments.md)“`config.json` 的格式”第 2 条），所以一次运行里各点跑的环节相同；要比较两种击中，分两次用 `--set` 跑。每次运行按它自己 `run.json` 里的设置定环节；环节命令按 `config.json` 合并 `--set` 之后的设置定。换了 `reconstruction.hits` 再跑的种子，和原来的种子不算同一个点的作业：统计只收与 `config.json` 现在的环节相同的运行，其余列为测了别的。
+
 ## 软件实现
 
 ### 源文件分工

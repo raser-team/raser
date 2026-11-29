@@ -15,6 +15,7 @@ from raser.lifecycle.workflow import WORKFLOWS
 from raser.lifecycle.workflow import _outdated
 from raser.lifecycle.workflow import _points
 from raser.lifecycle.workflow import flat
+from raser.lifecycle.workflow import of_run
 from raser.lifecycle.workflow import read_config
 from raser.lifecycle.workflow import stage_of
 from raser.lifecycle.workflow import waited_for_by
@@ -111,6 +112,7 @@ def folder_states(workflow, folder: Path, record: dict, ready=None) -> dict[str,
 
 def _folder_lines(workflow, folder: Path, record: dict, why: str | None, ready, note: str = "") -> list[str]:
     """The lines of one seed or point folder: its slices and their jobs."""
+    workflow = of_run(workflow, record.get("options") or {})
     held_in = record.get("held_in", {})
     if workflow.slices and set(held_in) != {piece.name for piece in workflow.slices}:
         # A run of an older raser, whose slices had other names.
@@ -136,6 +138,9 @@ def _runs(workflow, root: Path, name: str) -> list[Path]:
 
 def _lines(workflow, root: Path, kwargs) -> list[str]:
     config = read_config(workflow, root)
+    # The points are read from what config.json asks now; each run folder is
+    # read with the slices its own run.json chose.
+    workflow = of_run(workflow, config.get("set", {}))
     _, points, asked = _points(workflow, kwargs, config, {})
     lines = []
     for name in asked:

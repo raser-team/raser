@@ -110,6 +110,15 @@ Each stage is a module; `field` is the 1st stage and registers its command and p
 
 When `-g4_vis` is enabled, `chain.job_command` appends `-g4_vis` and `--g4-vis-driver <driver>` to each job command so that child processes also launch Geant4 visualization.
 
+### Experiment Classes That Run the Chain
+
+A bench or application that runs the whole chain subclasses `chain.Chain`. Besides its stages and devices (slots, see `Slot` in [Experiments, scan points and seeds](../lifecycle/experiments.md#core-data-structures)), the class may give two things:
+
+- **`analysis`**: the last stage of the experiment, written `analysis = staticmethod(<function>)`. It is called once after the jobs of every scan point are done, with the experiment folder (`Path`). Without it, the cross-point summary of the [`analysis`](analysis.md) stage is used.
+- **`own_keys`**: settings only this experiment has, a tuple of `"section.key"` addresses in one of the eight sections, such as `("reconstruction.hits", "analysis.plots")` of `telescope`. Like the settings of the chain, they must be written in `config.json`; a missing one is an error. The settings of the `analysis` section go to the final `analysis` only and are in no node; changing them reruns no node already made.
+
+An experiment whose `own_keys` hold `reconstruction.hits` decides which stages it runs from that value, after `config.json` and `--set` are read and before any stage starts: with `"signal"` the whole chain; with `"deposit"` only `deposit`, the `reconstruction` of each position of each slot and the final `analysis`. The `reconstruction` reads the `deposit` node directly, while `field`, `current`, `readout`, `digitizer` and `trigger` do not run and no field is solved; the settings of these sections and the component files they name are in no node either. Any other value is an error. The settings of the `reconstruction` section are analysis parameters and are not scanned (see item 2 of "Format of `config.json`" in [Experiments, scan points and seeds](../lifecycle/experiments.md)), so every point of a run runs the same stages; to compare the two kinds of hits, run twice with `--set`. Each run takes its stages from the settings in its own `run.json`; a stage command takes them from `config.json` merged with its `--set`. A seed run again with another `reconstruction.hits` is not a job of the same point as the seeds before it: the statistics take only the runs whose stages are those `config.json` gives now, and list the others as having measured something else.
+
 ## Software Implementation
 
 ### Source File Responsibilities

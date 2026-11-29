@@ -9,7 +9,7 @@
 独立运行 `raser field [路径]`（或 `raser fld [路径]`）时，不给路径即取当前文件夹，给出时取相对或绝对路径。传入 `--draw <对象>` 时只绘制网格和网格节点上的掺杂；常规求解时根据目标路径是否属于某个实验（含实验 `config.json`）区分两类目标：
 
 - **器件或工程路径**：按[器件模型（`core/device`）](../core/device.md)的规则查找器件定义（project 文件夹里有自己的器件文件就用自己的，只写名字时到内置[探测器组件（`components/device`）](../components/device.md)里找），在 `work/<器件>/field/nodes/<节点号>/`（或对应 project 根目录下的 `field/nodes/<节点号>/`）下求解或导入场节点。器件的几何写在器件文件里，网格属于 `field`：同一个器件可以有几套网格，用哪一套由 `field` 段的设置指定。IV 扫描、单点电容、权重场、噪声、UMFPACK 线性求解器、TCAD 导入及其坐标翻转这些求解开关也是 `field` 段的设置，用 `--set field.<键>=<值>` 改。配合 `--set` 或 `--scan` 时按“段.键”地址（如 `field.voltage`、`field.irradiation_flux`、`field.mode`）传入设置。
-- **实验文件夹路径**：当目标下存在实验的 `config.json` 时，命令读取其中的实验类定义、器件与分段配置，切到该实验所属的工程根目录与组件路径，逐扫描点检查并补算尚未就绪的共享场节点。配合 `--scan` 或 `--set` 仅筛选本次命令要准备的点（实验的 `config.json` 保持原样）；配合 `--dry-run` 只打印各点共享场是 `ready` 还是 `to be made`。
+- **实验文件夹路径**：当目标下存在实验的 `config.json` 时，命令读取其中的实验类定义、器件与分段配置，切到该实验所属的工程根目录与组件路径，按 `config.json` 合并本次 `--set` 之后的设置定这次跑哪些环节（`reconstruction.hits=deposit` 的链实验不跑 `field`，见[仿真链与环节入口](README.md#跑整链的实验类)），再逐扫描点检查并补算这些环节要的、尚未就绪的共享场节点。配合 `--scan` 或 `--set` 仅筛选本次命令要准备的点（实验的 `config.json` 保持原样）；配合 `--dry-run` 只打印各点共享场是 `ready` 还是 `to be made`。
 
 如果把共享场文件夹本身作为目标传入，命令立即中止：
 
