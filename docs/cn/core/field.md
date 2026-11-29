@@ -353,11 +353,11 @@ HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界�
 
 ### 建器件与求解两段
 
-`solver_section.main` 分成两段，场节点的节点号由前一段的结果算出（见 [`stages/field`](../stages/field.md)）。
+`solver_section.main` 分成建器件和求解两段；场节点的节点号由 `read_of` 的结果算出（见 [`stages/field`](../stages/field.md)），`read_of` 只做建器件那一段，导入 TCAD 场时连器件也不建。
 
-1. **建器件**（`solver_section.build(kwargs)`）：做“偏压扫描与收敛”的第 1–4 步，到 $0\ \text{V}$ 求解之前为止，返回建好的器件（`Reading` 包着的 `Detector`、求解参数、DEVSIM 里的器件名）。这一段读完求解要从器件取的全部属性、键和网格文件，包括后面才用到的 `bias.voltage`、缺陷模型和雪崩模型；求权重场时还包括 `read_out_contact`、`resistive_layer`、`p_x`、`l_z`、`read_ele_num`。
-2. **只取读到的内容**（`solver_section.read_of(kwargs)`）：收和 `main` 相同的 `kwargs`，先按求电场、再按求权重场各建一次器件，返回 `{"read": ..., "axes": [...]}`：`read` 是两次建器件读到的内容之并，格式同 `node.json` 的 `read`；`axes` 同 `mesh_axes`。返回值只含数、字符串、`null`、列表和字典，可直接写成 json。它不写任何文件、不建目录、不求解。
-3. **求解**（`solver_section.main(kwargs)`）：先 `build`，再做第 5 步起的各步。求解结束时把 `Reading` 记下的内容与建器件结束时的比一遍；多出任何一项就抛出 `RuntimeError`，写明器件名和多读的属性或键：节点号是按建器件时读到的内容算的，求解途中再读新的内容，节点号就漏了它。
+1. **建器件**（`solver_section.build(kwargs)`）：做“偏压扫描与收敛”的第 1–4 步，不含第 5 步的初值求解，返回建好的器件（`Reading` 包着的 `Detector`、求解参数、DEVSIM 里的器件名）。这一段读完求解要从器件取的全部属性、键和网格文件，包括后面才用到的 `bias.voltage`、缺陷模型和雪崩模型；求权重场时还包括 `read_out_contact`、`resistive_layer`、`p_x`、`l_z`、`read_ele_num`。
+2. **只取读到的内容**（`solver_section.read_of(kwargs)`）：收和 `main` 相同的 `kwargs`，先按求电场、再按求权重场各建一次器件（HEMT 器件由它自己的输运求解器解、没有权重场，只建电场那一次；其余器件建权重场时出的错照常抛出），返回 `{"read": ..., "axes": [...]}`：`read` 是这几次建器件读到的内容之并，格式同 `node.json` 的 `read`；`axes` 同 `mesh_axes`。返回值只含数、字符串、`null`、列表和字典，可直接写成 json。它不写任何文件、不建目录、不求解。导入 TCAD 场时（`kwargs` 的 `input` 给出 TCAD 文件）不建器件，返回 `tcad.read_of` 读到的内容。
+3. **求解**（`solver_section.main(kwargs)`）：先 `build`，再做第 5 步起的各步。求解结束时把 `Reading` 记下的内容与本次 `build` 结束时的比一遍；多出任何一项就抛出 `RuntimeError`，写明器件名和多读的属性或键：节点号按 `read_of` 读到的内容算，而 `read_of` 只跑 `build`，`build` 之后才读的内容不在节点号里。
 4. **补做子任务不改 `read`**：`read_of` 覆盖整套求解，所以在同一个节点上补做 IV 扫描、单点电容、权重场，`read` 都是同一份。
 
 ### 小信号电容与噪声
@@ -417,12 +417,13 @@ HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界�
 
 `tcad.import_field(tdr, my_d, folder, asked, flip)`：
 
+0. **读器件**：`tcad.read_of(my_d)` 只读导入要用的 `bias.electrode`、`dimension`、`read_out_contact` 与坐标轴，返回 `{"read": ..., "axes": [...]}`。`import_field` 先做这一步。TCAD 文件的内容不进 `read`，它的 SHA-256 记在场节点的设置里，也参与节点号。
 1. **偏压**：读 `/collection/geometry_0/state_0` 中名为 `ContactExternalVoltage` 的数据集，取 `bias.electrode` 的电压。文件没有电极电压且 `field.voltage` 为 `null` 时、没有该电极时、或给出的偏压与文件不符时抛出 `ValueError`。
 2. **转换网格**：`tdr_reader.read_tdr` 读几何与节点数据集（只读体区域、位于节点上的标量或矢量数据集；元素类型混杂、区域多于一部分等情况抛出 `RuntimeError`），`tdr_import.import_tdr` 建 DEVSIM 网格与节点解（多行数据集命名为 `<name>_<row>`），写 `converted.devsim`。坐标由 $\mu\text{m}$ 乘 `1e-4` 换成 cm。
 3. **存场**：`save_milestone(..., is_tcad=True)` 把 `ElectrostaticPotential`、`DopingConcentration`、`eDensity`、`hDensity`、`eGapStatesRecombination`、`hGapStatesRecombination` 存为 `Potential`、`NetDoping`、`Electrons`、`Holes`、`TrappingRate_n`、`TrappingRate_p`。
 4. **导电区**：`Aluminum` 区域全部导电；没有 `eDensity`、`hDensity` 的区域不导电；半导体区域缺 `eDensity`、`hDensity`、`DopingConcentration`、`eMobility`、`hMobility` 之一时抛出 `ValueError`；其余按式 (19) 用节点迁移率判定，写 `Conductive_<V>V.pkl`。
 5. **权重场**：每个区域的介电常数取 `PERMITTIVITY`（金属取 `1.0`，又是导体），不在表中的材料抛出 `ValueError`；边通量为式 (16)；与电极节点同位置的所有节点（含界面另一侧）以 $10^{20}(\phi - \phi_{\text{held}})$ 钳在电极电势；区域之间电势连续。每个读出电极置 $1$、其余置 $0$ 求解，电极不在文件中时抛出 `ValueError`。
-6. **记录**：写 `node.json` 的 `axes`、`read`，在 `solved.potential` 与 `solved.weighting` 记该偏压。
+6. **记录**：写 `node.json` 的 `axes`、`read`，在 `solved.potential` 与 `solved.weighting` 记该偏压。导入途中读到的内容多于第 0 步时抛出 `RuntimeError`，写明器件名和多读的键：节点号是按第 0 步读到的内容算的。
 
 ## 软件实现
 
