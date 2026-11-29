@@ -176,7 +176,7 @@ def test_charge_on_a_device_not_fully_depleted_is_held_back_by_its_undepleted_la
     at_dt = (np.exp(values * dt_s) - 1) * at_dt
     modes = np.exp(np.outer(values, times[late] - dt_s)) * (vectors[0] * at_dt)[:, None]
     expected = np.real(modes.sum(axis=0))
-    assert voltage[late] == pytest.approx(expected, rel=1e-2, abs=1e-8)
+    assert voltage[late] == pytest.approx(expected, rel=2e-3, abs=0)
     assert voltage.sum() * dt_s == pytest.approx(1.0 * 1e-9, rel=1e-2)
 
 
