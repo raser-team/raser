@@ -194,6 +194,38 @@ def test_a_weighting_potential_that_does_not_span_its_row_is_not_loaded(
             load()
 
 
+@pytest.mark.parametrize(("pitch_um", "loaded"), [(100.0, True), (50.0, False)])
+def test_a_cell_whose_pitch_is_not_its_width_is_not_loaded(
+    tmp_path: Path, pitch_um: float, loaded: bool
+) -> None:
+    # one read-out electrode on a device as wide as its mesh: nothing is
+    # folded, and core/current moves the weighting potential by
+    # (100 - 1 * pitch) / 2 along x, which is 25 um, half way out of the mesh,
+    # for a pitch of 50 um
+    _solved(tmp_path, ["z", "x"])
+    for name in FILES:
+        _along_x(tmp_path, name, 1)
+
+    def load():
+        return DevsimField(
+            "device",
+            57,
+            [{"name": "top", "x_span": 0, "y_span": 0}],
+            bounds={"x": [0.0, 100.0], "z": [0.0, 50.0]},
+            field_directory=tmp_path,
+            pitch={"x": pitch_um},
+            electrode_counts={"x": 1},
+        )
+
+    if loaded:
+        assert load().get_potential(30.0, 0.0, 25.0) == pytest.approx(30.0)
+    else:
+        with pytest.raises(
+            ValueError, match=r"spans 100 um along x.*50 um.*should span 50 um"
+        ):
+            load()
+
+
 def test_unstructured_3d_field_is_regularized_with_explicit_bins() -> None:
     points = np.asarray(
         [
