@@ -109,7 +109,7 @@ def write_points(points, results, folder):
     figures.save(figure, folder, "energy_resolution")
 
 
-def write_signals(points, jobs, folder):
+def write_signals(points, jobs, folder, position=None):
     """Write currents.png and deposited_energy.png (and .pdf) into `folder`,
     one curve per point: the induced current averaged over the recorded events
     of the point against time, and the distribution of the energy the events
@@ -120,8 +120,10 @@ def write_signals(points, jobs, folder):
     options of the point, in ascending order of the option when there is one
     and it is a number.
 
-    points : (folder name, options) of each point
-    jobs   : the (seed folder, job index) pairs of each point
+    points   : (folder name, options) of each point
+    jobs     : the (seed folder, job index) pairs of each point
+    position : the position whose current.<position> is read; None for a
+               chain with one position
     """
     folder = Path(folder)
     scanned = scanned_options(points)
@@ -137,7 +139,7 @@ def write_signals(points, jobs, folder):
         entries.sort(key=lambda entry: entry[1][scanned[0]])
     colors = figures.series(len(entries), numbers)
 
-    means = [(text, mean_current(point_jobs), color) for (text, _, point_jobs), color in zip(entries, colors)]
+    means = [(text, mean_current(point_jobs, position), color) for (text, _, point_jobs), color in zip(entries, colors)]
     means = [entry for entry in means if entry[1] is not None]
     if means:
         figure, axis = figures.new()

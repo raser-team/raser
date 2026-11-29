@@ -9,19 +9,23 @@ from raser.core.reconstruction.event_table import read_event_table
 
 from .files import job_file
 from .files import slice_file
+from .files import slice_name
 
 
-def point_tables(jobs):
+def point_tables(jobs, position=None):
     """The reconstruction tables of the finished jobs of a point that
     recorded events, as (place of the job in `jobs`, experiment folder, its nodes,
     table). The tables of a point were made with the same thresholds,
     fractions and edge.
 
-    jobs : (experiment folder, slice -> node) pairs, as lifecycle hands them out.
+    jobs     : (experiment folder, slice -> node) pairs, as lifecycle hands them out
+    position : the position of a chain of several, whose slice is
+               reconstruction.<position>; None for a chain of one
     """
     tables = []
+    name = slice_name("reconstruction", position)
     for place, (experiment, nodes) in enumerate(jobs):
-        path = job_file(experiment, nodes, "reconstruction")
+        path = job_file(experiment, nodes, name)
         if path is not None:
             tables.append((place, experiment, nodes, read_event_table(path)))
     settings = {table_setting(table) for *_, table in tables}

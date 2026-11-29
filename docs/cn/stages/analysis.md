@@ -128,7 +128,7 @@ raser analysis examples/HPK-Si-PiN/signal
 
   原因是该作业本应生成下游文件却缺失（例如文件被误删）；补齐缺失文件。
 
-局限：多位置链只写出带 `.<position>` 后缀的文件，`analysis` 现在不读它们，遇到这样的作业也抛出上面的报错；多位置的统计还没做。
+多位置实验按位置各算一份统计，写在 `result.json` 的 `positions.<position>` 下，每份的键与单位置时相同；各位置共用作业的 `deposit.h5`，`truth` 与 `deposited_energy` 都取自它，所以各位置的 `deposited_energy` 相同。位置 `<position>` 的统计读该作业的 `reconstruction.<position>.h5` 与 `current.<position>.h5`，事例表写成 `points/<点名>/analysis/events.<position>.h5`，单点图写在 `points/<点名>/analysis/plots/<position>/` 下；跨点结果也按位置分开，写在 `<实验文件夹>/analysis/<position>/` 下。
 
 ### 单点统计与绘图
 

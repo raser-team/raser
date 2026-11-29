@@ -4,6 +4,28 @@ from raser.core.deposit.deposits import read_deposits
 from raser.lifecycle.nodes import node_dir
 
 
+def positions(jobs):
+    """The positions of the jobs: the part after the dot of their slices
+    current.p, sorted; [] for jobs whose chain has one position.
+
+    jobs : (experiment folder, slice -> node) pairs, as lifecycle hands them out.
+    """
+    return sorted(
+        {
+            name.split(".", 1)[1]
+            for _, nodes in jobs
+            for name in nodes
+            if name.startswith("current.")
+        }
+    )
+
+
+def slice_name(name, position):
+    """The slice `name` of `position` ("current.a"), or `name` itself for a
+    chain with one position."""
+    return name if position is None else f"{name}.{position}"
+
+
 def slice_file(experiment, nodes, name):
     """Path of the file of the slice `name` ("deposit", "current",
     "readout") of a job: in the node of the slice.
