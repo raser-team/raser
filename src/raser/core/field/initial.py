@@ -66,7 +66,7 @@ def PotentialOnlyInitialSolution(device, region, paras, circuit_contacts, set_co
         elif paras["weightfield"] == True:
             CreateWeightingContact(device, i)
 
-def DriftDiffusionInitialSolution(device, region, paras, irradiation_model=None, irradiation_flux=1e15, impact_model=None, circuit_contacts=None, set_contact_type=None,):
+def DriftDiffusionInitialSolution(device, region, paras, irradiation_model=None, irradiation_flux=1e15, impact_model=None, mobility_model=None, circuit_contacts=None, set_contact_type=None,):
     if paras["Cylindrical_coordinate"]==True:
         switch_cylindrical_coordinate(device,region)
     else:
@@ -97,7 +97,7 @@ def DriftDiffusionInitialSolution(device, region, paras, irradiation_model=None,
     ### Set up equations
     ###
     
-    CreateSiliconDriftDiffusion(device, region, irradiation_model=irradiation_model, irradiation_flux=irradiation_flux, impact_model=impact_model,)
+    CreateSiliconDriftDiffusion(device, region, mobility_model=mobility_model, irradiation_model=irradiation_model, irradiation_flux=irradiation_flux, impact_model=impact_model,)
     for i in devsim.get_contact_list(device=device):
         if set_contact_type and i in set_contact_type:
             contact_type = set_contact_type[i]
