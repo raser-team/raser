@@ -58,7 +58,11 @@ def collect(root):
             error = written["notes"].get("error")
         nodes.link_view(root, name, "analysis", place)
         result = json.loads((place / "result.json").read_text())
-        print(f"{root}: {name}: {result['collection']['events']} events of {batches(jobs)}")
+        if "positions" in result:
+            for position, part in result["positions"].items():
+                print(f"{root}: {name}.{position}: {part['collection']['events']} events of {batches(jobs)}")
+        else:
+            print(f"{root}: {name}: {result['collection']['events']} events of {batches(jobs)}")
         if error is not None:
             print(f"{place}: {error}")
         print(f"{place / 'result.json'}")
@@ -66,5 +70,11 @@ def collect(root):
         done_jobs.append(jobs)
         results.append(result)
     if len(done) > 1:
-        write_points(done, results, root / "analysis")
-        write_signals(done, done_jobs, root / "analysis")
+        found = sorted({position for result in results for position in result.get("positions", {})})
+        if not found:
+            write_points(done, results, root / "analysis")
+            write_signals(done, done_jobs, root / "analysis")
+        else:
+            for position in found:
+                write_points(done, [result["positions"][position] for result in results], root / "analysis" / position)
+                write_signals(done, done_jobs, root / "analysis" / position, position=position)

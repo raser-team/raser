@@ -126,7 +126,7 @@ The table below lists all built-in constants and hardcoded parameters used in `s
 
   Cause: the job should have produced a downstream file that is missing (for example, deleted by mistake); restore the missing file.
 
-Limitation: multi-position chains write only files with a `.<position>` suffix; `analysis` does not currently read them and raises the error above on such jobs; multi-position statistics are not yet implemented.
+A multi-position experiment gets one set of statistics per position, written under `positions.<position>` of `result.json`, each with the same keys as a single-position result; all positions share the `deposit.h5` of the job, from which `truth` and `deposited_energy` are taken, so `deposited_energy` is the same for every position. The statistics of position `<position>` read `reconstruction.<position>.h5` and `current.<position>.h5` of each job, the event table is written as `points/<point>/analysis/events.<position>.h5` and the single-point plots under `points/<point>/analysis/plots/<position>/`; the cross-point results are split by position as well, under `<experiment_folder>/analysis/<position>/`.
 
 ### Per-Point Statistics and Plotting
 

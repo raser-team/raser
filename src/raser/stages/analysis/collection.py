@@ -7,14 +7,17 @@ from raser.core.analysis.collection import collection_efficiency
 from raser.core.analysis.resolution import NoSpread, TooFewValues, mad_core_resolution
 
 from .files import job_file
+from .files import slice_name
 
 
-def _job_events(tables):
+def _job_events(tables, position=None):
     """The events of the currents of each job of `tables`, and the event
     numbers of its reconstruction table: those the trigger recorded, all of
-    them among the currents."""
+    them among the currents. `position` names the slice current.<position>;
+    None is a chain of one."""
+    name = slice_name("current", position)
     for _, experiment, nodes, table in tables:
-        path = job_file(experiment, nodes, "current")
+        path = job_file(experiment, nodes, name)
         events = read_currents(path).events
         numbers, rows = {event.event for event in events}, {int(number) for number in table.columns["event"]}
         if rows - numbers:
@@ -22,29 +25,31 @@ def _job_events(tables):
         yield events, rows
 
 
-def event_efficiencies(tables):
+def event_efficiencies(tables, position=None):
     """Efficiency of every event of the currents of a point, recorded by the
     trigger or not.
 
-    tables : what `point_tables` gives
+    tables   : what `point_tables` gives
+    position : the position of a chain of several; None for a chain of one
     """
     efficiencies = [
         collection_efficiency([event.charge for event in events], [event.pairs for event in events])
-        for events, _ in _job_events(tables)
+        for events, _ in _job_events(tables, position)
     ]
     return np.concatenate(efficiencies) if efficiencies else np.empty(0)
 
 
-def event_charges(tables):
+def event_charges(tables, position=None):
     """Collected charge of every event of a point the trigger recorded [C]:
     the absolute value of the net charge of all read-out electrodes together,
     as in the efficiency.
 
-    tables : what `point_tables` gives
+    tables   : what `point_tables` gives
+    position : the position of a chain of several; None for a chain of one
     """
     charges = [
         np.abs([np.sum(event.charge) for event in events if event.event in rows])
-        for events, rows in _job_events(tables)
+        for events, rows in _job_events(tables, position)
     ]
     return np.concatenate(charges) if charges else np.empty(0)
 

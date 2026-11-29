@@ -161,6 +161,85 @@ def test_point_with_fewer_than_two_events_is_a_result_not_a_failure(tmp_path, mo
     assert f"no efficiency: {count} events in the point" in printed and f"no time resolution: {why}" in printed
 
 
+def _positioned_nodes(folder):
+    """The node of each slice of a job with the positions `a` and `b`: twelve
+    hex digits, a different one for each file."""
+    return {
+        name: hashlib.sha1(f"{folder}/{name}".encode()).hexdigest()[:12]
+        for name in (
+            "deposit",
+            "current.a", "readout.a", "reconstruction.a",
+            "current.b", "readout.b", "reconstruction.b",
+        )
+    }
+
+
+def _positioned_slice(folder, nodes, name):
+    """The file of the slice `name` of a job with positions, in the node of
+    the slice: reconstruction.a is in nodes/reconstruction/<node>/."""
+    path = folder / "nodes" / name.split(".")[0] / nodes[name] / f"{name}.h5"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _position(folder, nodes, position, scale, count, seed):
+    """The currents, waveforms and reconstruction of `count` events at
+    `position`, as in `_job`: 1000 pairs, 90 % collected, the triangle times
+    `scale`, the pulse within 30 ps of a deposit spread over 1 ns."""
+    rng = np.random.default_rng(seed)
+    truths = rng.normal(0.0, 1.0e-9, count)
+    starts = truths + rng.normal(0.0, 3.0e-11, count)
+    for number in range(count):
+        append_currents(
+            _positioned_slice(folder, nodes, f"current.{position}"),
+            ["top"],
+            1.0e-11,
+            EventCurrents(number, 0.0, np.zeros((1, 2)), np.array([-900 * E]), 1000.0),
+        )
+        samples = np.concatenate([np.zeros(BEFORE), scale * TRIANGLE])
+        append_waveforms(
+            _positioned_slice(folder, nodes, f"readout.{position}"),
+            ["top"],
+            DT,
+            BEFORE * DT,
+            EventWaveforms(number, starts[number] - BEFORE * DT, np.array([samples])),
+            pulse_edge=["falling"],
+        )
+    tabulate(
+        read_waveforms(_positioned_slice(folder, nodes, f"readout.{position}")),
+        _positioned_slice(folder, nodes, f"readout.{position}"),
+        _positioned_slice(folder, nodes, f"reconstruction.{position}"),
+        3, 5, (0.2, 0.5, 0.8), "falling",
+    )
+
+
+def test_each_position_has_its_own_statistics(tmp_path) -> None:
+    seed = tmp_path / "seed_1"
+    seed.mkdir()
+    nodes = _positioned_nodes(seed)
+    write_deposits(
+        str(_positioned_slice(seed, nodes, "deposit")),
+        Deposits(50, {}, "any", None, [
+            EventDeposits(number, ["Device"], [0.0], [0.0], [1.0], [0.0], [0.1], [1000.0])
+            for number in range(5)
+        ]),
+    )
+    _position(seed, nodes, "a", 1.0, 3, seed=4)
+    _position(seed, nodes, "b", 1.0, 5, seed=5)
+
+    write_point([(seed, nodes)], tmp_path / "out")
+
+    result = json.loads((tmp_path / "out" / "result.json").read_text())
+    assert "timing" not in result
+    positions = result["positions"]
+    assert positions["a"]["timing"]["events"] == 3
+    assert positions["b"]["timing"]["events"] == 5
+    assert positions["a"]["collection"]["events"] == 3
+    assert positions["b"]["collection"]["events"] == 5
+    assert (tmp_path / "out" / "events.a.h5").exists()
+    assert (tmp_path / "out" / "events.b.h5").exists()
+
+
 def test_enough_events_whose_fit_fails_are_an_error(tmp_path) -> None:
     # every deposit at 0 and every pulse starting there: time - truth is one value
     seed = tmp_path / "seed_1"

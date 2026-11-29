@@ -7,6 +7,7 @@ from raser.core.deposit.deposits import read_deposits
 
 from .files import job_file
 from .files import slice_file
+from .files import slice_name
 
 
 def event_energies(jobs):
@@ -33,7 +34,7 @@ def energy_spread(energies):
     return {"events": count, "mean": float(np.mean(energies)), "std": float(np.std(energies, ddof=1))}
 
 
-def mean_current(jobs):
+def mean_current(jobs, position=None):
     """The induced current of the recorded events of a point, averaged over
     the events, as (bin centres [s], current [A], number of events), or None
     when the jobs recorded no event.
@@ -44,11 +45,14 @@ def mean_current(jobs):
     the overlap, so that the charge of the event is kept. Where an event has
     no bin its current is zero, and every recorded event counts in the mean.
 
-    jobs : (experiment folder, slice -> node) pairs, as lifecycle hands them out
+    jobs     : (experiment folder, slice -> node) pairs, as lifecycle hands them out
+    position : the position of a chain of several, whose slice is
+               current.<position>; None for a chain of one
     """
     records, step = [], None
+    name = slice_name("current", position)
     for experiment, nodes in jobs:
-        path = job_file(experiment, nodes, "current")
+        path = job_file(experiment, nodes, name)
         if path is None:
             continue
         currents = read_currents(path)
