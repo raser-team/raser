@@ -198,11 +198,11 @@ The device file has no `mesh` section: geometry (layer thicknesses, materials, a
 | `ITk-md8` | Si `planar` device |
 | `ITk-Si-strip` | Si `strip` device |
 | `NJU-PiN` | SiC `planar` device |
-| `pixel_ayyouby` | Si `lgadpixel` device, 3×3 array of Ayyoub-style DJ-LGAD pixels (pitch `20 × 20 um`) |
+| `DJLGAD_Ayyoub_pixel` | Si `lgadpixel` device, 3×3 array of Ayyoub-style DJ-LGAD pixels (pitch `20 × 20 um`) |
 | `SICAR-1` | SiC `lgad` device |
 | `SICAR-1-PiN` | SiC `planar` device |
 | `SiC_LGAD_strip` | SiC `lgadstrip` device |
-| `strip_ayyouby` | Si `lgadstrip` device, 3-channel Ayyoub-style DJ-LGAD strip detector (pitch `20 um`) |
+| `DJLGAD_Ayyoub_strip` | Si `lgadstrip` device, 3-channel Ayyoub-style DJ-LGAD strip detector (pitch `20 um`) |
 | `TAICHU3` | Si `pixel` device |
 
 ### Input/Output Files and Plot Outputs

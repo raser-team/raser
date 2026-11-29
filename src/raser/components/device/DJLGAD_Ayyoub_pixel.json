@@ -1,5 +1,5 @@
 {
-    "det_name": "pixel_ayyouby",
+    "det_name": "DJLGAD_Ayyoub_pixel",
     "det_model": "lgadpixel",
     "electrodes": "pixel",
     "material": "Si",
@@ -78,7 +78,7 @@
     ],
     "mesh": {
         "gmsh_mesh": {
-            "file": "pixel_ayyouby.msh",
+            "file": "DJLGAD_Ayyoub_pixel.msh",
             "axes_um": {
                 "depth": [
                     0,
@@ -210,69 +210,69 @@
             },
             "region": [
                 {
-                    "region": "pixel_ayyouby",
+                    "region": "DJLGAD_Ayyoub_pixel",
                     "material": "Silicon",
-                    "gmsh_name": "pixel_ayyouby"
+                    "gmsh_name": "DJLGAD_Ayyoub_pixel"
                 }
             ],
             "contact": [
                 {
                     "name": "top1",
-                    "region": "pixel_ayyouby",
+                    "region": "DJLGAD_Ayyoub_pixel",
                     "material": "metal",
                     "gmsh_name": "top1"
                 },
                 {
                     "name": "top2",
-                    "region": "pixel_ayyouby",
+                    "region": "DJLGAD_Ayyoub_pixel",
                     "material": "metal",
                     "gmsh_name": "top2"
                 },
                 {
                     "name": "top3",
-                    "region": "pixel_ayyouby",
+                    "region": "DJLGAD_Ayyoub_pixel",
                     "material": "metal",
                     "gmsh_name": "top3"
                 },
                 {
                     "name": "top4",
-                    "region": "pixel_ayyouby",
+                    "region": "DJLGAD_Ayyoub_pixel",
                     "material": "metal",
                     "gmsh_name": "top4"
                 },
                 {
                     "name": "top5",
-                    "region": "pixel_ayyouby",
+                    "region": "DJLGAD_Ayyoub_pixel",
                     "material": "metal",
                     "gmsh_name": "top5"
                 },
                 {
                     "name": "top6",
-                    "region": "pixel_ayyouby",
+                    "region": "DJLGAD_Ayyoub_pixel",
                     "material": "metal",
                     "gmsh_name": "top6"
                 },
                 {
                     "name": "top7",
-                    "region": "pixel_ayyouby",
+                    "region": "DJLGAD_Ayyoub_pixel",
                     "material": "metal",
                     "gmsh_name": "top7"
                 },
                 {
                     "name": "top8",
-                    "region": "pixel_ayyouby",
+                    "region": "DJLGAD_Ayyoub_pixel",
                     "material": "metal",
                     "gmsh_name": "top8"
                 },
                 {
                     "name": "top9",
-                    "region": "pixel_ayyouby",
+                    "region": "DJLGAD_Ayyoub_pixel",
                     "material": "metal",
                     "gmsh_name": "top9"
                 },
                 {
                     "name": "bot",
-                    "region": "pixel_ayyouby",
+                    "region": "DJLGAD_Ayyoub_pixel",
                     "material": "metal",
                     "gmsh_name": "bot"
                 }

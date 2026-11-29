@@ -1,5 +1,5 @@
 {
-    "det_name": "strip_ayyouby",
+    "det_name": "DJLGAD_Ayyoub_strip",
     "det_model": "lgadstrip",
     "electrodes": "strip",
     "material": "Si",
@@ -238,7 +238,7 @@
             "region": [
                 {
                     "material": "Silicon",
-                    "region": "strip_ayyouby",
+                    "region": "DJLGAD_Ayyoub_strip",
                     "xl": 0,
                     "xh": 0.005,
                     "yl": 0,
@@ -261,7 +261,7 @@
                 {
                     "name": "top1",
                     "material": "metal",
-                    "region": "strip_ayyouby",
+                    "region": "DJLGAD_Ayyoub_strip",
                     "xl": 0,
                     "xh": 0,
                     "yl": 0.0,
@@ -271,7 +271,7 @@
                 {
                     "name": "top2",
                     "material": "metal",
-                    "region": "strip_ayyouby",
+                    "region": "DJLGAD_Ayyoub_strip",
                     "xl": 0,
                     "xh": 0,
                     "yl": 0.002,
@@ -281,7 +281,7 @@
                 {
                     "name": "top3",
                     "material": "metal",
-                    "region": "strip_ayyouby",
+                    "region": "DJLGAD_Ayyoub_strip",
                     "xl": 0,
                     "xh": 0,
                     "yl": 0.004,
@@ -291,7 +291,7 @@
                 {
                     "name": "bot",
                     "material": "metal",
-                    "region": "strip_ayyouby",
+                    "region": "DJLGAD_Ayyoub_strip",
                     "xl": 0.005,
                     "xh": 0.005,
                     "bloat": 1e-10
