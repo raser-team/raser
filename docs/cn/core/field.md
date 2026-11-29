@@ -338,7 +338,7 @@ HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界�
 
 `solver_section.main` 求电场时按以下顺序执行：
 
-1. **包装器件**：`Reading(Detector(...))` 记下求解期间读取的属性、键与网格文件哈希。器件文件有 `frequency` 时覆盖小信号频率；`area_factor` 缺省 `1.0`。HEMT 器件转交 `run_hemt_transport`。
+1. **包装器件**：`Reading(Detector(...))` 记下求解期间读取的属性、键与网格文件哈希。器件文件有 `frequency` 时覆盖小信号频率；`area_factor` 缺省 `1.0`。HEMT 器件转交 `run_hemt_transport`。转交前先读 HEMT 求解要读的键（`hemt_physics` 里求解用到的各键、`mesh.2D_mesh`、`doping`、温度与维数），使它们进入节点号。
 2. **建网格与常数**：见上节；`create_parameter` 写入温度与材料常数、可选 `parameter`、节点模型 `U_const`。
 3. **辐照与雪崩**：有 `irradiation` 块且不求权重场时启用辐照项；注量取 `field.irradiation_flux`，为 `null` 时取 `irradiation.irradiation_flux`。雪崩模型取 `avalanche_model`（`has_avalanche` 为假时为 `None`）。
 4. **电路**：在 `bias.electrode` 上接电压源 `V1`（直流 `0`，交流幅值 `ac.real`、`ac.imaginary`）。
@@ -357,7 +357,7 @@ HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界�
 
 1. **建器件**（`solver_section.build(kwargs)`）：做“偏压扫描与收敛”的第 1–4 步，不含第 5 步的初值求解，返回建好的器件（`Reading` 包着的 `Detector`、求解参数、DEVSIM 里的器件名）。这一段读完求解要从器件取的全部属性、键和网格文件，包括后面才用到的 `bias.voltage`、缺陷模型和雪崩模型；求权重场时还包括 `read_out_contact`、`resistive_layer`、`p_x`、`l_z`、`read_ele_num`。
 2. **只取读到的内容**（`solver_section.read_of(kwargs)`）：收和 `main` 相同的 `kwargs`，先按求电场、再按求权重场各建一次器件（HEMT 器件由它自己的输运求解器解、没有权重场，只建电场那一次；其余器件建权重场时出的错照常抛出），返回 `{"read": ..., "axes": [...]}`：`read` 是这几次建器件读到的内容之并，格式同 `node.json` 的 `read`；`axes` 同 `mesh_axes`。返回值只含数、字符串、`null`、列表和字典，可直接写成 json。它不写任何文件、不建目录、不求解。导入 TCAD 场时（`kwargs` 的 `input` 给出 TCAD 文件）不建器件，返回 `tcad.read_of` 读到的内容。
-3. **求解**（`solver_section.main(kwargs)`）：先 `build`，再做第 5 步起的各步。求解结束时把 `Reading` 记下的内容与本次 `build` 结束时的比一遍；多出任何一项就抛出 `RuntimeError`，写明器件名和多读的属性或键：节点号按 `read_of` 读到的内容算，而 `read_of` 只跑 `build`，`build` 之后才读的内容不在节点号里。
+3. **求解**（`solver_section.main(kwargs)`）：先 `build`，再做第 5 步起的各步。HEMT 器件在 `build` 之后由 `run_hemt_transport` 求解。两种器件求解结束时都把 `Reading` 记下的内容与本次 `build` 结束时的比一遍；多出任何一项就抛出 `RuntimeError`，写明器件名和多读的属性或键：节点号按 `read_of` 读到的内容算，而 `read_of` 只跑 `build`，`build` 之后才读的内容不在节点号里。
 4. **补做子任务不改 `read`**：`read_of` 覆盖整套求解，所以在同一个节点上补做 IV 扫描、单点电容、权重场，`read` 都是同一份。
 
 ### 小信号电容与噪声
