@@ -7,6 +7,7 @@ slices import their stage when they run.
 from collections.abc import Mapping
 from functools import partial
 
+from raser.components.loader import load_component
 from raser.components.loader import read_g4setup
 from raser.lifecycle.experiment import Experiment
 from raser.lifecycle.slices import Shared
@@ -22,8 +23,8 @@ SCANNED = ("field", "deposit", "current", "readout")
 KEYS = (
     "field.voltage",
     "field.irradiation_flux",
-    "deposit.source",
     "deposit.g4setup",
+    "deposit.g4setup.source",
     "deposit.events_per_job",
     "deposit.generated_per_job",
     "deposit.generated_limit",
@@ -49,7 +50,6 @@ KEYS = (
 )
 # kind of file -> the setting naming it; a setting that is null names no file
 COMPONENTS = {
-    "source": "deposit.source",
     "g4setup": "deposit.g4setup",
     "digitizer": "digitizer.device",
     "trigger": "trigger.device",
@@ -59,12 +59,27 @@ READERS = {"g4setup": read_g4setup}  # kind of file -> what reads the file its s
 # <section>.<slot> -> the kind of file: a key inside it is <section>.<slot>.<key>
 SLOTS = {
     "field.device": "device",
-    "deposit.source": "source",
     "deposit.g4setup": "g4setup",
     "digitizer.device": "digitizer",
     "trigger.device": "trigger",
 }
-IN_FILE = {"field.voltage": "device.bias.voltage"}  # setting -> where it sits in a file
+# setting -> where it sits in a file; the source is named in the g4setup
+IN_FILE = {"field.voltage": "device.bias.voltage", "deposit.g4setup.source": "g4setup.source.name"}
+
+
+def source_of(g4setup: dict) -> dict:
+    """The source the g4setup names: the file of its source component, whose
+    keys the keys of the source block of the g4setup other than name and angle
+    replace."""
+    block = g4setup.get("source", {})
+    if "name" not in block:
+        raise ValueError(f"the g4setup {g4setup.get('name')!r} has no source.name: it names the source component")
+    keys = {key: value for key, value in block.items() if key not in ("name", "angle")}
+    return {**load_component("source", block["name"])[1], **keys}
+
+
+DERIVED = {"source": ("g4setup", source_of)}  # kind of file -> (the kind it is read from, what reads it)
+OPEN_BLOCKS = ("g4setup.source",)  # a key of the source block of a g4setup replaces that of the source
 
 
 # What an experiment of the chain takes where its command gives nothing, until
@@ -72,7 +87,6 @@ IN_FILE = {"field.voltage": "device.bias.voltage"}  # setting -> where it sits i
 # otherwise. The edge of the pulses the thresholds are set on is as on a
 # scope; None: the one the readout wrote its pulses with.
 DEFAULTS = {
-    "deposit.source": "decay/Sr90",
     "deposit.g4setup": "device_alone",
     "deposit.events_per_job": 1,
     "deposit.require": "any",
@@ -265,7 +279,7 @@ def expand(devices=None, deposit=None) -> tuple:
             deposit,
             keys=DEPOSIT_KEYS + (_slot_bounds(devices) if several else ()),
             counts=("deposit.events_per_job", "deposit.generated_per_job", "deposit.plots"),
-            kinds=("deposit.source", "deposit.g4setup"),
+            kinds=("deposit.g4setup",),
             needs=(),
         )
     ]
@@ -371,7 +385,10 @@ def in_file_of(devices) -> dict:
     """Where the options of the devices sit in their files."""
     if len(devices) < 2:
         return IN_FILE
-    return {f"field.{device}.voltage": f"{device}.device.bias.voltage" for device in devices}
+    return {
+        **{f"field.{device}.voltage": f"{device}.device.bias.voltage" for device in devices},
+        "deposit.g4setup.source": IN_FILE["deposit.g4setup.source"],
+    }
 
 
 # A slice is named by the file it writes; its keys and kinds of file are what
@@ -402,6 +419,8 @@ class Chain(Experiment):
             components=COMPONENTS,
             nullable=NULLABLE,
             readers=READERS,
+            derived=DERIVED,
+            open_blocks=OPEN_BLOCKS,
             in_file=in_file_of(devices),
             slices=expand(devices) if devices else SLICES,
             exclusive=EXCLUSIVE,

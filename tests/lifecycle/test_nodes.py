@@ -32,9 +32,9 @@ def test_the_axes_after_the_measurement_leave_the_job_seed_as_it_is() -> None:
     assert nodes.measured(axes) == {"field.voltage": 100.0}
     assert nodes.job_seed(1, 0, nodes.measured(axes)) == at_100
     assert nodes.measured(
-        {"deposit.source": "bunch", "current.plots": 0, "trigger.device": None}
+        {"deposit.g4setup.source": "bunch", "current.plots": 0, "trigger.device": None}
     ) == {
-        "deposit.source": "bunch",
+        "deposit.g4setup.source": "bunch",
         "current.plots": 0,
     }
 
@@ -43,7 +43,7 @@ def test_another_bias_source_job_or_run_seed_is_another_measurement() -> None:
     seeds = {
         nodes.job_seed(1, 0, {"field.voltage": 100}),
         nodes.job_seed(1, 0, {"field.voltage": 200}),
-        nodes.job_seed(1, 0, {"field.voltage": 100, "deposit.source": "bunch"}),
+        nodes.job_seed(1, 0, {"field.voltage": 100, "deposit.g4setup.source": "bunch"}),
         nodes.job_seed(1, 0, {"field.voltage": 100, "current.plots": 0}),
         nodes.job_seed(1, 1, {"field.voltage": 100}),
         nodes.job_seed(2, 0, {"field.voltage": 100}),

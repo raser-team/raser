@@ -16,6 +16,7 @@ G4SETUP = {
     "maxstep": 2,
     "materials": {},
     "objects": {},
+    "source": {"name": "beam/electron_5GeV_spread"},
     "along_beam": [
         "source",
         {"gap": GAP_TO_FIRST},

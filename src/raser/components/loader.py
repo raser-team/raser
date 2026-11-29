@@ -3,6 +3,7 @@ components that are Python files, as the g4setups."""
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 from pathlib import Path
@@ -101,4 +102,4 @@ def read_g4setup(selector: str | Path) -> dict[str, Any]:
             "with its keys in G4SETUP"
         )
     path, module = load_python_component("g4setup", selector)
-    return {**module.G4SETUP, "file": str(selector), "sha256": module.SHA256}
+    return {**copy.deepcopy(module.G4SETUP), "file": str(selector), "sha256": module.SHA256}

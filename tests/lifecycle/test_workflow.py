@@ -2075,14 +2075,14 @@ def _in_sections(seen: list[tuple[str, Any, Any]]) -> Workflow:
     return Workflow(
         name="toy",
         slices=(
-            piece("deposit", ("deposit.plots", "deposit.source", "deposit.limit")),
+            piece("deposit", ("deposit.plots", "deposit.beam", "deposit.limit")),
             piece("current", ("current.plots",)),
             piece("readout", ("readout.amplifier",), kinds=("readout.amplifier",), new_events=False),
         ),
-        keys=("deposit.source", "deposit.plots", "deposit.limit", "current.plots", "readout.amplifier", "analysis.cuts"),
+        keys=("deposit.beam", "deposit.plots", "deposit.limit", "current.plots", "readout.amplifier", "analysis.cuts"),
         # deposit.limit is set by nothing: null in config.json
         defaults={
-            "deposit.source": "beta",
+            "deposit.beam": "beta",
             "deposit.plots": 7,
             "current.plots": 3,
             "readout.amplifier": "standard",
@@ -2109,7 +2109,7 @@ def test_a_config_in_sections_is_written_whole_and_each_stage_reads_its_own_sect
     assert _config(tmp_path) == {
         "workflow": "toy",
         "device": "dev",
-        "deposit": {"source": "beta", "plots": 7, "limit": None},
+        "deposit": {"beam": "beta", "plots": 7, "limit": None},
         "current": {"plots": 3},
         "readout": {"amplifier": "standard"},
         "analysis": {"cuts": [1, 2]},
@@ -2260,10 +2260,10 @@ def test_a_key_inside_a_component_is_given_through_its_slot_and_no_other_address
 
 # Deliberate change: the check dropped, so that the loader is given None and ends in a TypeError.
 def test_a_component_that_no_setting_names_is_told_by_its_address() -> None:
-    workflow = Workflow(name="toy", job=print, keys=("deposit.source",), components={"source": "deposit.source"}, device=False)
+    workflow = Workflow(name="toy", job=print, keys=("deposit.beam",), components={"source": "deposit.beam"}, device=False)
 
-    with pytest.raises(ValueError, match="config.json has no deposit.source: it names the source"):
-        workflow_module._point(workflow, {}, {"deposit.source": None})
+    with pytest.raises(ValueError, match="config.json has no deposit.beam: it names the source"):
+        workflow_module._point(workflow, {}, {"deposit.beam": None})
 
 
 # Deliberate change: the jobs of before set apart under every point of the scan,
