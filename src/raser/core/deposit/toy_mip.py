@@ -10,11 +10,7 @@ from raser.core.seeding import stream
 
 from .energy_loss import sample_fano_pairs
 from .energy_loss import sample_landau_energy_loss
-
-IONIZATION_ENERGY_EV = {
-    "Si": 3.6,
-    "SiC": 8.4,
-}
+from .ionization import PAIR_ENERGY_EV
 
 TOY_MIP_PAIRS_PER_UM = {
     "Si": 80.0,
@@ -55,9 +51,9 @@ class ToyMIPLineSource:
             raise ValueError("use energy_deposition_mev_per_um or pairs_per_um, not both")
 
         material = getattr(sensor, "material", "Si")
-        if material not in IONIZATION_ENERGY_EV:
+        if material not in TOY_MIP_PAIRS_PER_UM:
             raise ValueError(f"unsupported toyMIP material: {material}")
-        energy_loss_ev = IONIZATION_ENERGY_EV[material]
+        energy_loss_ev = PAIR_ENERGY_EV[material]
         if pairs_per_um is None and energy_deposition_mev_per_um is None:
             pairs_per_um = TOY_MIP_PAIRS_PER_UM[material]
         if pairs_per_um is not None:
