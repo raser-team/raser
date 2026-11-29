@@ -74,7 +74,7 @@ $$R_{\text{TAT}} = \Gamma(|E|)\,U_{\text{const}}, \qquad \Gamma(F) = 2\sqrt{3\pi
 
 $$\alpha_n = \frac{qE'}{\epsilon_{in}}\exp\!\Bigl[-\frac{\epsilon_{in}E_R}{(qE'\lambda_n)^2}\Bigr], \qquad \alpha_p = \frac{qE'}{\epsilon_{ip}}\exp\!\Bigl[-\frac{\epsilon_{ip}E_R}{qE'\lambda_p\,(E_R + qE'\lambda_p)}\Bigr] \tag{9}$$
 
-其中 $E' = |E| + 1\ \text{V/cm}$；$\epsilon_{in} = 10\ \text{eV}$、$\epsilon_{ip} = 7\ \text{eV}$ 为电子、空穴的有效电离阈能；$E_R = 3E_p = 0.36\ \text{eV}$，$E_p = 0.12\ \text{eV}$ 为光学声子能量；$\lambda_n = 2.99\times10^{-7}\ \text{cm}$、$\lambda_p = 3.25\times10^{-7}\ \text{cm}$ 为平均自由程；能量以 eV、长度以 cm 代入，$qE'\lambda$ 即以 eV 计的 $E'\lambda$，$\alpha$ 单位 $\text{cm}^{-1}$。$\alpha_p$ 是 Thornber 式取 $E_{kT} = 0$；$\alpha_n$ 是它的高场极限 $qE'\lambda_n \gg E_R$，按 [14] 对电子只用高场渐近。式子与参数在 `impact_ionization.py` 的 `THORNBER` 中；参数核对自综述 [26] 收录的 [14] 参数表，[14] 原文未核对。
+其中 $E' = |E| + 1\ \text{V/cm}$；$\epsilon_{in} = 10\ \text{eV}$、$\epsilon_{ip} = 7\ \text{eV}$ 为电子、空穴的有效电离阈能；$E_R = 3E_p = 0.36\ \text{eV}$，$E_p = 0.12\ \text{eV}$ 为光学声子能量；$\lambda_n = 2.99\times10^{-7}\ \text{cm}$、$\lambda_p = 3.25\times10^{-7}\ \text{cm}$ 为平均自由程；能量以 eV、长度以 cm 代入，$qE'\lambda$ 即以 eV 计的 $E'\lambda$，$\alpha$ 单位 $\text{cm}^{-1}$。$\alpha_p$ 是 Thornber 式取 $E_{kT} = 0$；$\alpha_n$ 是它的高场极限 $qE'\lambda_n \gg E_R$，按 [14] 对电子只用高场渐近。式子与参数在 `impact_ionization.py` 的 `THORNBER` 中；参数核对自综述 [26] 收录的 [14] 参数表，[14] 原文未核对。漂移侧直接取 $E$，在 $E = 0$ 处两者取 $0$，即式子的极限。
 
 `DevsimField` 另提供一维平板倍增的稳态积分，供 [current.md](current.md) 的 `"planar_integral"` 算法使用。沿深度 $z$，从电子离开的一面 $b$ 起积分 [7]：
 
