@@ -53,12 +53,18 @@ def _transient(dt, bins, raw, vectors):
 
     The integration is Gear's: with the trapezoidal default, ngspice 41
     does not return when the depletion capacitances meet at a shared node
-    that goes to ground through a resistor, its step collapsing."""
+    that goes to ground through a resistor, its step collapsing.
+
+    The longest step is a quarter of a bin. Every bin centre is a corner of
+    the current sources, where ngspice starts again at a low order, and the
+    error of the solve falls on those corners; with steps of a whole bin, its
+    own default, a pole of 10 ns on bins of 100 ps is 4e-4 of its peak off
+    the exact solution, with a quarter 5e-5."""
     return [
         ".options method=gear",
         f".save {' '.join(vectors)}",
         ".control",
-        f"tran {dt:.9g} {dt * (bins + 1):.9g}",
+        f"tran {dt:.9g} {dt * (bins + 1):.9g} 0 {dt / 4:.9g}",
         f"wrdata {raw} {' '.join(vectors)}",
         ".endc",
         ".end",

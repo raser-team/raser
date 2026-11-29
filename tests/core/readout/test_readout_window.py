@@ -129,12 +129,12 @@ def test_window_is_lengthened_before_and_after_the_currents(tmp_path):
     assert padded.voltage[0, :n_pre] == pytest.approx(padded.voltage[0, 0], abs=1e-12)
     assert padded.voltage[0, 0] == pytest.approx(0.0, abs=1e-12)
     # both runs give the current's own bins as the exact solution of the
-    # pole, within the 1e-3 of the peak the time steps of ngspice leave
+    # pole, within the 1e-4 of the peak that steps of a quarter bin leave
     exact = _exact(current)
     peak = np.max(np.abs(exact))
-    assert plain.voltage[0] == pytest.approx(exact, abs=1e-3 * peak)
+    assert plain.voltage[0] == pytest.approx(exact, abs=1e-4 * peak)
     assert padded.voltage[0, n_pre : n_pre + bins] == pytest.approx(
-        exact, abs=1e-3 * peak
+        exact, abs=1e-4 * peak
     )
     # after the current the output decays on, from where the window ended
     tail = padded.voltage[0, n_pre + bins :]
