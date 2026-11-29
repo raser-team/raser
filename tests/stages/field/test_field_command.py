@@ -14,19 +14,48 @@ from raser.core.device.build_device import Detector
 from raser.core.device.build_device import device_json
 from raser.core.field import saved_point
 from raser.core.field.reading import Reading
+from raser.lifecycle import nodes
 
 
-def _parsed(*words: str, folder: Path | str = "/no such folder") -> dict[str, Any]:
+def _parsed(*words: str) -> dict[str, Any]:
     """The options a job of the field command receives."""
     argv = ["field", "HPK-Si-PiN", *words]
-    run = {"_run_path": str(folder), "_files": {"device": device_json("HPK-Si-PiN")}}
+    run = {"_run_path": "/no such folder", "_files": {"device": device_json("HPK-Si-PiN")}}
     parsed = vars(build_parser().parse_args(argv))
     parsed["mode"] = parsed["mode"] or field.WORKFLOW.defaults["mode"]
     return {**parsed, "_argv": argv, **run}
 
 
+def _read() -> dict[str, Any]:
+    """What a solve of HPK-Si-PiN reads from it: the dimension of its field."""
+    reading = Reading(Detector("HPK-Si-PiN"))
+    reading.dimension
+    return reading.read
+
+
 @pytest.fixture
-def solves(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The project the field is solved in, and what the solve reads from the device."""
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
+    monkeypatch.setattr("raser.lifecycle.workflow._commit", lambda: "abc")
+    monkeypatch.setattr(
+        field, "_read_of", lambda kwargs: {"read": _read()}
+    )
+    return tmp_path
+
+
+def _node(project: Path, parsed: dict[str, Any], solved: dict[str, list[float]]) -> Path:
+    """The whole node of the field under the settings of `parsed`, with `solved` in its node.json."""
+    inputs = {"settings": field._settings(parsed, parsed["_files"]["device"]), "read": _read()}
+    folder = project / "field" / "nodes" / nodes.node_of(inputs)
+    part = nodes.start(folder, "field", inputs, {"code": "abc"})
+    record = nodes.read(part)
+    (part / "node.json").write_text(json.dumps({**record, "solved": solved}))
+    return nodes.finish(part)
+
+
+@pytest.fixture
+def solves(project: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """What a field command solves, and where it empties devsim, in order."""
     done: list[str] = []
 
@@ -106,13 +135,14 @@ def test_a_field_is_out_of_date_for_what_its_solve_read_its_flux_and_its_setting
         (("-iv", "-cv", "0", "-wf"), ["cv at 0.0"]),
     ],
 )
-def test_a_part_that_run_json_lists_as_solved_is_left_as_it_is(
-    solves: list[str], tmp_path: Path, options: tuple[str, ...], solved: list[str]
+def test_a_part_that_node_json_lists_as_solved_is_left_as_it_is(
+    solves: list[str], project: Path, options: tuple[str, ...], solved: list[str]
 ) -> None:
     listed = {"potential": [0.0, 100.0, 200.0], "capacitance": [100.0], "weighting": [100.0, 200.0]}
-    (tmp_path / "node.json").write_text(json.dumps({"solved": listed}))
+    parsed = _parsed(*options)
+    _node(project, parsed, listed)
 
-    field.solve(_parsed(*options, folder=tmp_path))
+    field.solve(parsed)
 
     assert solves == solved
 

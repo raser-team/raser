@@ -1,9 +1,12 @@
-"""Field application: the fields of a device, in work/<device>/field.
+"""The field stage: the fields of a device, in work/<device>/field.
 
-The folder holds the field at every bias that was saved; an irradiation flux
-that is scanned gets a folder of its own inside it. run.json there records
-what the solve read from the device: the field is solved again from the start
-when any of that has changed.
+A field is a node, field/nodes/<node>/, named by the fingerprint of its
+inputs: the settings of the field (the bias, the irradiation flux, the mode,
+the linear solver and the TCAD file it imports) and what the solve reads
+from the device. A node with the same settings whose recorded reading the
+device still gives is the field of a run; a run that has none solves one.
+field/points/<point> links each point, named by the settings, to its node
+now, and field/points.json is the table of them.
 """
 
 import argparse
@@ -17,13 +20,13 @@ from raser.core.device.build_device import Detector
 from raser.core.field.reading import changed
 from raser.core.field.solved import DEFAULT_MODE
 from raser.core.field.solved import HAS_DEVSIM
-from raser.core.field.solved import record_of
-from raser.core.field.solved import solved_field
+from raser.lifecycle import nodes
 from raser.lifecycle.slices import Shared
 from raser.lifecycle.workflow import WORKFLOWS
 from raser.lifecycle.workflow import Workflow
 from raser.lifecycle.workflow import execute
 from raser.lifecycle.workflow import make_shared
+from raser.supports.paths import project_path
 from raser.supports.paths import project_root_context
 
 
@@ -50,26 +53,125 @@ def _bias(kwargs):
 
 
 def _solved(kwargs, asset, at):
-    """Whether node.json of the folder lists `asset` at `at` among what is solved."""
-    listed = record_of(kwargs["_run_path"]).get("solved", {})
-    return at in listed.get(asset, [])
+    """Whether node.json of the field the parts write lists `asset` at `at` among what is solved."""
+    record = Path(kwargs["_run_path"]) / "node.json"
+    listed = json.loads(record.read_text()).get("solved", {}) if record.is_file() else {}
+    return float(at) in listed.get(asset, [])
+
+
+def _settings(options, device):
+    """The settings of the field a command or a run of the chain asks for,
+    that with what the solve reads name its node: the bias, the irradiation
+    flux (the device's when none is given), the mode, the linear solver and
+    the content of the TCAD file."""
+    my_d = Detector(device["det_name"], device)
+    bias, flux = options.get("bias"), options.get("irradiation_flux")
+    return nodes.canonical(
+        {
+            "voltage": float(bias) if bias is not None else float(my_d.voltage),
+            "irradiation_flux": float(flux) if flux is not None else float(my_d.irradiation_flux),
+            "mode": options.get("mode") or DEFAULT_MODE,
+            **settings(options),
+        }
+    )
+
+
+def _nodes():
+    return project_path("field", "nodes")
+
+
+def find(settings, device):
+    """The node of the field of `device` under these settings: a whole node
+    asked with them whose recorded reading the device still gives, as
+    `changed` compares it. None when there is none."""
+    my_d = Detector(device["det_name"], device)
+    for path in sorted(_nodes().glob("*/node.json")):
+        record = nodes.read(path.parent)
+        if record.get("state") != "done" or record["inputs"]["settings"] != settings:
+            continue
+        if not changed(record["inputs"]["read"], my_d):
+            return path.parent
+    return None
+
+
+def point_name(settings, device):
+    """The name of the point of the field under these settings: the bias
+    always, the flux when it is not the device's, the mode when it is not
+    full, in the order irradiation_flux, mode, voltage."""
+    my_d = Detector(device["det_name"], device)
+    named = []
+    if settings["irradiation_flux"] != nodes.canonical(float(my_d.irradiation_flux)):
+        named.append(("irradiation_flux", settings["irradiation_flux"]))
+    if settings["mode"] != "full":
+        named.append(("mode", settings["mode"]))
+    named.append(("voltage", settings["voltage"]))
+    return "_".join(f"{key}_{value:g}" if isinstance(value, (int, float)) else f"{key}_{value}" for key, value in named)
+
+
+def _view(settings, device, folder):
+    """field/points/<point> -> the node `folder`, and its row in field/points.json."""
+    root = project_path("field")
+    name = point_name(settings, device)
+    held = nodes.lock(root / "points")
+    try:
+        nodes.link(root / "points" / name, folder)
+        table = json.loads((root / "points.json").read_text()) if (root / "points.json").is_file() else {}
+        table[name] = {
+            "values": {key: settings[key] for key in ("voltage", "irradiation_flux", "mode")},
+            "node": Path(folder).name,
+        }
+        nodes.write_points(root, table)
+    finally:
+        if held is not None:
+            held.close()
+
+
+# What the solve of a field reads from its device, found in a process of its
+# own: finding it empties the devices of devsim in the process it runs in.
+_READ_OF = (
+    "import json, sys\n"
+    "from raser.core.field import solver_section\n"
+    "json.dump(solver_section.read_of(json.load(sys.stdin)), sys.stdout)\n"
+)
+
+
+def _read_of(kwargs):
+    """solver_section.read_of(kwargs), run in a process of its own: what the
+    solve reads from the device, and the axes of its mesh."""
+    import subprocess
+    import sys
+
+    given = {key: value for key, value in kwargs.items() if not callable(value)}
+    done = subprocess.run(
+        [sys.executable, "-c", _READ_OF],
+        input=json.dumps(given, default=str),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if done.returncode != 0:
+        raise RuntimeError(f"what the field of {kwargs['det_name']} reads could not be found:\n{done.stderr}")
+    return json.loads(done.stdout.strip().splitlines()[-1])
+
+
+def _solve_kwargs(kwargs, cv, wf):
+    """What the solver of the field is given: for the bias ramp, or for the weighting field."""
+    return {
+        **kwargs,
+        "target": kwargs["det_name"],
+        "bias": _bias(kwargs),
+        "cv": cv,
+        "wf": wf,
+        "solver": _solver(kwargs),
+        "_field_directory": kwargs["_run_path"],
+    }
 
 
 def _ramp_or_weighting(kwargs, cv, wf):
-    """One solve into the folder of the run: the bias ramp, or the weighting field."""
+    """One solve into the folder of the node: the bias ramp, or the weighting field."""
     from raser.core.field import solver_section
 
-    solver_section.main(
-        {
-            **kwargs,
-            "target": kwargs["det_name"],
-            "bias": _bias(kwargs),
-            "cv": cv,
-            "wf": wf,
-            "solver": _solver(kwargs),
-            "_field_directory": kwargs["_run_path"],
-        }
-    )
+    solver_section.main(_solve_kwargs(kwargs, cv, wf))
 
 
 def _capacitance(kwargs):
@@ -127,12 +229,11 @@ def _empty_devsim():
 
 
 def solve(kwargs):
-    """The parts that are named, in this order: -iv the field up to its bias
-    with its IV, -cv the capacitance at one bias the field was saved at, -wf
-    the weighting field of the read-out electrodes. With none named, the field
-    with its IV and its CV along the ramp, then the weighting field. A part
-    that run.json lists as solved is left as it is. With -ext nothing is
-    solved: the field is taken from a TCAD file.
+    """The field the command asks for, in its node: the node there is when
+    one was solved under these settings for the device as it is, the parts
+    it lacks solved into it; else a new node, named by these settings and
+    what the solve reads, written as <node>.part and named when it is whole.
+    Then field/points links the point to it.
 
     --mode says how the field is found: "full" solves the electric field
     and the weighting field on the mesh of the device; "semi_fast" takes the
@@ -144,6 +245,38 @@ def solve(kwargs):
         raise NotImplementedError(
             f"the {kwargs['mode']} mode of a field is not there yet: only `--mode full` is"
         )
+    device = kwargs["_files"]["device"]
+    asked = _settings(kwargs, device)
+    folder = find(asked, device)
+    inputs = None
+    if folder is None:
+        inputs = {"settings": asked, "read": _read_of(_solve_kwargs(kwargs, cv=False, wf=False))["read"]}
+        folder = _nodes() / nodes.node_of(inputs)
+    held = nodes.lock(folder)
+    try:
+        if (folder / "node.json").is_file():
+            _parts({**kwargs, "_run_path": str(folder)})
+        else:
+            from raser.lifecycle.workflow import _commit
+
+            part = nodes.start(folder, "field", inputs, {"code": _commit()})
+            _parts({**kwargs, "_run_path": str(part)})
+            nodes.finish(part)
+    finally:
+        if held is not None:
+            held.close()
+    _view(asked, device, folder)
+    return None
+
+
+def _parts(kwargs):
+    """The parts that are named, in this order: -iv the field up to its bias
+    with its IV, -cv the capacitance at one bias the field was saved at, -wf
+    the weighting field of the read-out electrodes. With none named, the field
+    with its IV and its CV along the ramp, then the weighting field, into the
+    folder of the node, kwargs["_run_path"]. A part that its node.json lists
+    as solved is left as it is. With -ext nothing is solved: the field is
+    taken from a TCAD file."""
     if kwargs["input"] is not None:
         return _import(kwargs)
     # Temporary: the HEMT solver is outside this command for now and is only
@@ -272,32 +405,38 @@ def _flux_of_run(my_d, options):
 
 
 def ready(options, files):
-    """The folder of the field a point of the chain takes, or None when
-    `raser field` has to solve it: there is none at its flux and mode, it
-    was solved for another device or under other "field" settings, or not
+    """The node of the field a point of the chain takes, or None when
+    `raser field` has to solve it: there is none under its settings for the
+    device as it is, or the one there is has no field or no weighting field
     at the bias of the point."""
     device = files["device"]
-    my_d = Detector(device["det_name"], device)
-    try:
-        folder = solved_field(my_d, my_d.voltage, _flux_of_run(my_d, options))
-    except (FileNotFoundError, ValueError):
+    asked = _settings(options, device)
+    folder = find(asked, device)
+    if folder is None:
         return None
-    old = {**json.loads((folder / "run.json").read_text()), **record_of(folder)}
-    if outdated(old, {"options": old["options"], "files": {"device": device}}) is not None:
+    solved = nodes.read(folder).get("solved", {})
+    bias = float(asked["voltage"])
+    if bias not in solved.get("potential", []) or bias not in solved.get("weighting", []):
         return None
     return folder
 
 
-def stamp(options, files):
-    """What tells one solve of the field a point takes from another: a
-    digest of what its run.json records it was solved from, or None when
-    it is not ready. A solve at one more bias leaves it as it is."""
-    folder = ready(options, files)
+def folder_of(kwargs):
+    """The node of the field a slice of the chain drifts in or reads its
+    circuit from; an error when it is not there, as the command of the chain
+    solves it before its jobs start."""
+    folder = ready(kwargs, kwargs["_files"])
     if folder is None:
-        return None
-    record = {**json.loads((folder / "run.json").read_text()), **record_of(folder)}
-    made_from = {key: record.get(key) for key in ("commit", "options", "files", "read")}
-    return hashlib.sha256(json.dumps(made_from, sort_keys=True).encode()).hexdigest()[:16]
+        name = kwargs["_files"]["device"]["det_name"]
+        raise FileNotFoundError(f"no field of {name} ready for this run: solve it with `raser field {name}`")
+    return folder
+
+
+def stamp(options, files):
+    """What tells one field a point takes from another: its node, or None
+    when it is not ready."""
+    folder = ready(options, files)
+    return None if folder is None else folder.name
 
 
 def start(kwargs, options, files):

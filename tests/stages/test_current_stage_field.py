@@ -18,9 +18,7 @@ def _taken(
         return "field"
 
     monkeypatch.setattr("raser.stages.current.devfield.DevsimField", field)
-    monkeypatch.setattr(
-        "raser.stages.current.solved_field", lambda my_d, voltage, flux: "folder"
-    )
+    monkeypatch.setattr("raser.stages.current.folder_of", lambda kwargs: "folder")
     device = SimpleNamespace(
         device="d", voltage=200.0, read_out_contact=read_out_contact, irradiation_flux=0.0,
         bound={}, device_dict=device_dict, p_x=50.0, p_y=50.0,

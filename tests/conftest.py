@@ -19,12 +19,14 @@ if str(SOURCE_ROOT) not in sys.path:
 
 
 @pytest.fixture
-def fields_ready(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The field every point of the chain reads is there: commands of the
-    chain do not solve one."""
+def fields_ready(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """The field every point of the chain reads is there, a node folder:
+    commands of the chain do not solve one."""
     from raser.stages import field
 
-    monkeypatch.setattr(field.SHARED, "ready", lambda options, files: Path("field"))
+    node = tmp_path_factory.mktemp("field") / "field" / "nodes" / "aaaaaaaaaaaa"
+    node.mkdir(parents=True)
+    monkeypatch.setattr(field.SHARED, "ready", lambda options, files: node)
 
 
 @pytest.fixture

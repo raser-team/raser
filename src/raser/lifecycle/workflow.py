@@ -451,12 +451,14 @@ def complete_points(root) -> list[str]:
     root = Path(root)
     done = []
     for name, row in _read(root / "points.json").items():
-        count = max(map(len, row["nodes"].values()))
+        # a list over the jobs for the slices run job by job; one node, as of a field, is no job
+        by_job = {piece: listed for piece, listed in row["nodes"].items() if isinstance(listed, list)}
+        count = max(map(len, by_job.values()))
         whole = True
         for index in range(count):
             states = [
                 nodes.read(place)["state"] if ((place := nodes.node_dir(root, stage_of(piece), listed[index])) / "node.json").is_file() else None
-                for piece, listed in row["nodes"].items()
+                for piece, listed in by_job.items()
             ]
             whole = whole and (None not in states or "ended" in states)
         if whole:
@@ -485,6 +487,14 @@ def _write_points(workflow, kwargs, root, scan, asked, todo) -> None:
                 place = nodes.node_dir(root, stage_of(piece), node)
                 if (place / "node.json").is_file():
                     nodes.link_view(root, record["view"], piece, place, job=index)
+        # The shared slices, a field, link the node the point takes, when it is there.
+        for piece in workflow.slices:
+            if piece.shared is None:
+                continue
+            place = piece.shared.ready(flat(workflow, record["options"], stage_of(piece.name)), record["files"])
+            if place is not None:
+                nodes.link_view(root, record["view"], piece.name, place)
+                table[piece.name] = Path(place).name
         measures = {
             piece: measured_thing(workflow, inputs) for piece, (inputs, _) in job_nodes(workflow, record, 0).items()
         }

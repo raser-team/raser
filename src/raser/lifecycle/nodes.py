@@ -221,8 +221,9 @@ def code_differs(record, code) -> str | None:
     return f"note: {record['stage']} node {record['node']} was written by {record.get('code')}, the code is {code} now"
 
 
-def _link(link, target) -> None:
-    link = Path(link)
+def link(place, target) -> None:
+    """`place` -> the node `target`, relative; a link that was there follows the new node."""
+    link = Path(place)
     target = Path(target)
     if not target.is_dir():
         raise FileNotFoundError(f"{target}: no node to link {link} to")
@@ -241,10 +242,10 @@ def link_view(root, point, stage, target, job=None) -> Path:
     node. A link that was there follows the new node."""
     if not point:
         raise ValueError("a point view needs a name")
-    link = Path(root) / "points" / point / stage
-    link = link if job is None else link / str(int(job))
-    _link(link, target)
-    return link
+    place = Path(root) / "points" / point / stage
+    place = place if job is None else place / str(int(job))
+    link(place, target)
+    return place
 
 
 def write_points(root, rows) -> Path:

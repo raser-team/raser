@@ -10,8 +10,8 @@ from typing import Any
 import pytest
 
 from raser.core.device.build_device import device_json
-from raser.core.field.solved import DEFAULT_MODE
 from raser.lifecycle import jobs
+from raser.lifecycle import nodes
 from raser.lifecycle import workflow
 from raser.lifecycle.slices import Shared
 from raser.lifecycle.workflow import execute
@@ -45,8 +45,10 @@ def experiment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any
     def shared_start(kwargs, options, files):
         started.append(options["voltage"])
 
+    node = tmp_path / "fields" / "field" / "nodes" / "aaaaaaaaaaaa"
+    node.mkdir(parents=True)
     shared = Shared(
-        ready=lambda options, files: Path("field") if state["ready"] else None,
+        ready=lambda options, files: node if state["ready"] else None,
         start=shared_start,
         stamp=lambda options, files: state["stamp"] if state["ready"] else None,
     )
@@ -196,21 +198,21 @@ def test_a_field_not_ready_is_started_once_for_the_points_that_share_it_and_thei
     assert experiment["ran"] == []
 
 
-def _solved_field(project: Path, device: dict[str, Any], point: str = "") -> Path:
-    """A field of `device` solved at 200 V, as `raser field` records it, in
-    the folder of a point of the field experiment."""
-    folder = project / "field" / point
-    folder.mkdir(parents=True)
-    record = {
-        "options": {"irradiation_flux": None, "mode": DEFAULT_MODE},
-        "files": {"device": device},
-        "read": {"attributes": {}, "keys": {"doping": {"Acceptors": device["doping"]["Acceptors"]}}, "files": {}},
-        "solved": {"potential": [0.0, 200.0], "weighting": [200.0]},
+def _solved_field(project: Path, device: dict[str, Any], solved: dict[str, list[float]] | None = None) -> Path:
+    """The node of a field of `device` solved at 200 V, as `raser field` records it,
+    in the nodes of the field of the project."""
+    read = {
+        "attributes": {},
+        "keys": {"doping": {"Acceptors": device["doping"]["Acceptors"]}, "field": ["absent"]},
+        "files": {},
     }
-    core = {key: record.pop(key) for key in ("axes", "read", "solved") if key in record}
-    (folder / "run.json").write_text(json.dumps(record))
-    (folder / "node.json").write_text(json.dumps(core))
-    return folder
+    inputs = {"settings": field._settings({}, device), "read": read}
+    folder = project / "field" / "nodes" / nodes.node_of(inputs)
+    part = nodes.start(folder, "field", inputs, {"code": "abc"})
+    record = nodes.read(part)
+    listed = solved if solved is not None else {"potential": [0.0, 200.0], "weighting": [200.0]}
+    (part / "node.json").write_text(json.dumps({**record, "solved": listed}))
+    return nodes.finish(part)
 
 
 def test_the_field_is_ready_only_as_raser_field_would_leave_it(
@@ -244,14 +246,15 @@ def test_of_the_fields_at_a_flux_the_one_of_this_device_is_taken(
     doped = json.loads(json.dumps(device))
     doped["doping"]["Acceptors"] = "1e13"
     plain = _solved_field(tmp_path, device)
-    other = _solved_field(tmp_path, doped, "doping.Acceptors_1e13")
+    other = _solved_field(tmp_path, doped)
     options = {"voltage": 200.0, "irradiation_flux": None}
 
+    assert plain != other
     assert field.ready(options, {"device": device}) == plain
     assert field.ready(options, {"device": doped}) == other
 
 
-def test_the_stamp_of_a_field_changes_with_a_solve_of_it_and_not_with_one_more_bias(
+def test_the_stamp_of_a_field_is_its_node_which_one_more_bias_leaves_and_another_solve_changes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
@@ -260,16 +263,19 @@ def test_the_stamp_of_a_field_changes_with_a_solve_of_it_and_not_with_one_more_b
     folder = _solved_field(tmp_path, device)
     options = {"voltage": 200.0, "irradiation_flux": None}
     first = field.stamp(options, {"device": device})
-    record = json.loads((folder / "node.json").read_text())
+    assert first == folder.name
 
+    record = nodes.read(folder)
     record["solved"]["potential"].append(300.0)  # another experiment's bias
     (folder / "node.json").write_text(json.dumps(record))
     assert field.stamp(options, {"device": device}) == first
 
-    run = json.loads((folder / "run.json").read_text())
-    run["commit"] = "def"  # solved again, by other code
-    (folder / "run.json").write_text(json.dumps(run))
-    assert field.stamp(options, {"device": device}) not in (first, None)
+    doped = json.loads(json.dumps(device))
+    doped["doping"]["Acceptors"] = "1e13"  # solved again, for another device
+    other = _solved_field(tmp_path, doped)
+    assert field.stamp(options, {"device": doped}) not in (first, None)
+    assert field.stamp(options, {"device": doped}) == other.name
+    assert field.stamp({**options, "irradiation_flux": 1e14}, {"device": device}) is None
 
 
 def test_a_change_of_the_device_that_the_field_does_not_read_takes_the_field_there_is(
@@ -282,6 +288,17 @@ def test_a_change_of_the_device_that_the_field_does_not_read_takes_the_field_the
 
     longer = {**device, "l_y": 2 * device["l_y"]}  # not read by this field
     assert field.ready({"voltage": 200.0, "irradiation_flux": None, "device.l_y": longer["l_y"]}, {"device": longer}) == folder
+
+
+def test_a_node_that_has_the_field_at_a_bias_but_not_its_weighting_field_is_not_ready(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
+    device = device_json("HPK-Si-PiN")
+    device["bias"]["voltage"] = 200.0
+    _solved_field(tmp_path, device, {"potential": [0.0, 200.0], "weighting": [100.0]})
+
+    assert field.ready({"voltage": 200.0, "irradiation_flux": None}, {"device": device}) is None
 
 
 def test_the_field_is_solved_for_the_device_as_the_point_changed_it(monkeypatch: pytest.MonkeyPatch) -> None:

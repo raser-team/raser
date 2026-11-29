@@ -6,7 +6,7 @@ from raser.core.current.cal_current import write_induced_currents
 from raser.core.deposit.deposits import read_deposits
 from raser.core.device import build_device as bdv
 from raser.core.field import devsim_field as devfield
-from raser.core.field.solved import solved_field
+from raser.stages.field import folder_of
 from raser.stages.files import field_project
 from raser.stages.files import output
 from raser.stages.files import plots
@@ -22,7 +22,7 @@ def solved(my_d, kwargs):
     if "resistive_layer" in my_d.device_dict:
         electrodes = [{"name": my_d.device_dict["resistive_layer"]["contact"]}]
     with field_project(kwargs):
-        directory = solved_field(my_d, my_d.voltage, flux)
+        directory = folder_of(kwargs)
     return devfield.DevsimField(
         my_d.device,
         my_d.voltage,
