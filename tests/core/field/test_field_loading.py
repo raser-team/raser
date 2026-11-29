@@ -226,6 +226,64 @@ def test_a_cell_whose_pitch_is_not_its_width_is_not_loaded(
             load()
 
 
+@pytest.mark.parametrize(
+    ("cells", "y_span", "pitch_um", "loaded"),
+    [(3, 1, 100.0, True), (1, 0, 100.0, True), (1, 0, 50.0, False), (3, 0, 100.0, False)],
+)
+def test_along_y_the_weighting_potential_spans_the_cells_of_its_y_span(
+    tmp_path: Path, cells: int, y_span: int, pitch_um: float, loaded: bool
+) -> None:
+    # along y the cells either side of the electrode's own are its y_span, not
+    # the cells of the row along x (x_span is 0 here)
+    _solved(tmp_path, ["z", "y"])
+    for name in FILES:
+        _along_x(tmp_path, name, cells if "weightingfield" in name else 1)
+
+    def load():
+        return DevsimField(
+            "device",
+            57,
+            [{"name": "top", "x_span": 0, "y_span": y_span}],
+            bounds={"y": [0.0, 100.0], "z": [0.0, 50.0]},
+            field_directory=tmp_path,
+            pitch={"y": pitch_um},
+            electrode_counts={"y": 1},
+        )
+
+    if loaded:
+        assert load().get_potential(0.0, 30.0, 25.0) == pytest.approx(30.0)
+    else:
+        with pytest.raises(ValueError, match=r"along y.*should span"):
+            load()
+
+
+def test_the_weighting_potentials_of_several_electrodes_span_the_device(
+    tmp_path: Path,
+) -> None:
+    # with several read-out electrodes listed none is moved: each weighting
+    # potential covers the whole device, whatever the pitch
+    _solved(tmp_path, ["z", "x"])
+    for name in FILES:
+        _along_x(tmp_path, name, 1)
+    (tmp_path / "weightingfield/bottom").mkdir()
+    _along_x(tmp_path, "weightingfield/bottom/Potential_57V.pkl", 1)
+
+    field = DevsimField(
+        "device",
+        57,
+        [
+            {"name": "top", "x_span": 0, "y_span": 0},
+            {"name": "bottom", "x_span": 0, "y_span": 0},
+        ],
+        bounds={"x": [0.0, 100.0], "z": [0.0, 50.0]},
+        field_directory=tmp_path,
+        pitch={"x": 50.0},
+        electrode_counts={"x": 2},
+    )
+
+    assert field.get_potential(30.0, 0.0, 25.0) == pytest.approx(30.0)
+
+
 def test_unstructured_3d_field_is_regularized_with_explicit_bins() -> None:
     points = np.asarray(
         [
