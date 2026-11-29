@@ -95,7 +95,7 @@ $$P(t) = \frac{2\sqrt{\ln 2}}{\sqrt{\pi}\,\text{FWHM}_t}\exp\!\left(-\frac{4\ln 
 ### 组件
 
 - [探测器组件（`components/device`）](../components/device.md)：提供被测器件的尺寸 `l_x`、`l_y`、`l_z`（$\mu\text{m}$）、材料 `material`、掺杂、偏压、温度、辐照与雪崩参数（如 `HPK-Si-PiN.json`、`NJU-PiN.json`）。
-- [能量沉积组件（`components/deposit`）](../components/deposit.md)：提供激光组件 JSON（如默认硅顶面红外激光 `LA01IR_top_Si.json`、侧面 `LA01IR_edge_Si.json`、红光 `LA01R_top_Si.json` / `LA01R_bottom_Si.json`、碳化硅紫外激光 `PIL037_top_SiC.json` / `PIL037_edge_SiC.json`、硅双光子激光 `TPA1550_top_Si.json` / `TPA1550_edge_Si.json`）及本征硅带间吸收系数表 `raser/components/deposit/absorption/Si.txt`。
+- [能量沉积组件（`components/deposit`）](../components/deposit.md)：提供激光组件 JSON（如硅顶面红外激光 `LA01IR_top_Si.json`、侧面 `LA01IR_edge_Si.json`、红光 `LA01R_top_Si.json` / `LA01R_bottom_Si.json`、碳化硅紫外激光 `PIL037_top_SiC.json` / `PIL037_edge_SiC.json`、硅双光子激光 `TPA1550_top_Si.json` / `TPA1550_edge_Si.json`）及本征硅带间吸收系数表 `raser/components/deposit/absorption/Si.txt`。
 - [前端读出电路组件（`components/readout`）](../components/readout.md)：提供以 `+` 串联的 SPICE 放大器级与终端负载子电路（默认 `SantaCruz+Gali52+Termination50`）。
 - [数字化器组件（`components/digitizer`）](../components/digitizer.md)：提供示波器或数字化板的采样与量化设置（默认 `MXR608A`）。
 - [触发组件（`components/trigger`）](../components/trigger.md)：提供独立触发设备的触发判选条件定义。
