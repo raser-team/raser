@@ -12,6 +12,7 @@ import json
 import math
 import os
 import time
+from types import SimpleNamespace
 
 import devsim 
 import numpy as np
@@ -190,7 +191,12 @@ def weighting_contacts(device_dict):
     return [device_dict["resistive_layer"]["contact"]]
 
 
-def main (kwargs):
+def build(kwargs, write=True):
+    """The device of a solve, built in devsim up to the solve at 0 V: the
+    detector that notes what is read from it, the mesh, the doping, the
+    parameters of the material and the source on the electrodes. Everything
+    the solve takes from the device is read here. With `write` false no file
+    is written. Returns what `main` goes on with."""
     simname = kwargs['target']
     is_cv = kwargs['cv']
     is_wf = kwargs["wf"]
@@ -209,8 +215,7 @@ def main (kwargs):
     paras["area_factor"] = float(MyDetector.device_dict.get("area_factor", 1.0))
     # HEMT_TRANSPORT_V1_DISPATCH
     if MyDetector.device_dict.get("hemt_physics", {}).get("transport_model") == "drift_diffusion_v1":
-        from .hemt_solver_2d_transport_v1 import run_hemt_transport
-        return run_hemt_transport(MyDetector, kwargs, paras)
+        return SimpleNamespace(MyDetector=MyDetector, paras=paras, hemt=True)
     device = MyDetector.device
     region = MyDetector.region
     field_directory = kwargs.get("_field_directory")
@@ -237,7 +242,7 @@ def main (kwargs):
         output_directory=field_directory,
         cells_either_side=cells_either_side,
     )
-    MyDevsimMesh.mesh_define()
+    MyDevsimMesh.mesh_define(write=write)
 
     default_dimension = MyDetector.dimension
     if "irradiation" in MyDetector.device_dict and not is_wf:
@@ -276,6 +281,73 @@ def main (kwargs):
         bias_contact = MyDetector.device_dict['bias']['electrode']
         devsim.circuit_element(name="V1", n1=physics_drift_diffusion.GetContactBiasName(bias_contact), n2=0,
                            value=0.0, acreal=paras['acreal'], acimag=paras['acimag'],)
+    # What the solve reads from the device further on is read here as well,
+    # so that all of it is noted before the solve starts.
+    mesh_axes(MyDetector)
+    if cells_either_side:
+        MyDetector.p_x, MyDetector.l_z, MyDetector.material
+    if not is_wf and v_goal is None:
+        MyDetector.device_dict['bias']['voltage']
+    return SimpleNamespace(**{name: value for name, value in locals().items() if name != "kwargs"}, hemt=False)
+
+
+def _merged(read, more):
+    """`read` with what `more` notes added to it."""
+    read["attributes"].update(more["attributes"])
+    read["files"].update(more["files"])
+    for key, value in more["keys"].items():
+        if isinstance(value, dict) and isinstance(read["keys"].get(key), dict):
+            read["keys"][key].update(value)
+        else:
+            read["keys"][key] = value
+    return read
+
+
+def _forget_devices():
+    """Empty devsim of its devices, meshes and circuit, keeping its settings."""
+    settings = {name: devsim.get_parameter(name=name) for name in devsim.get_parameter_list()}
+    devsim.reset_devsim()
+    for name, value in settings.items():
+        devsim.set_parameter(name=name, value=value)
+
+
+def read_of(kwargs):
+    """What a full solve of the field reads from the device, and the axes of
+    its mesh: {"read": ..., "axes": [...]}, as node.json holds them. The
+    device is built once for the electric field and, when it has one, once
+    for the weighting field; nothing is solved and no file is written. A
+    HEMT device (hemt_physics.transport_model "drift_diffusion_v1" in its
+    file) is solved by its own transport solver, which has no weighting
+    field; every other device has one, and an error in building it is
+    raised."""
+    built = build({**kwargs, "wf": False}, write=False)
+    read = _merged({"attributes": {}, "keys": {}, "files": {}}, built.MyDetector.read)
+    axes = list(mesh_axes(built.MyDetector))
+    _forget_devices()
+    if not built.hemt:
+        read = _merged(read, build({**kwargs, "wf": True}, write=False).MyDetector.read)
+        _forget_devices()
+    return json.loads(json.dumps({"read": read, "axes": axes}))
+
+
+def main(kwargs):
+    built = build(kwargs)
+    MyDetector, paras = built.MyDetector, built.paras
+    if built.hemt:
+        from .hemt_solver_2d_transport_v1 import run_hemt_transport
+        return run_hemt_transport(MyDetector, kwargs, paras)
+    read_when_built = json.loads(json.dumps(MyDetector.read))
+    is_cv, is_wf, is_noise = built.is_cv, built.is_wf, built.is_noise
+    v_goal, irradiation_flux = built.v_goal, built.irradiation_flux
+    configuration, device, region = built.configuration, built.device, built.region
+    field_directory, cells_either_side = built.field_directory, built.cells_either_side
+    weighting_tolerance, crosstalk_tolerance = built.weighting_tolerance, built.crosstalk_tolerance
+    default_dimension, irradiation = built.default_dimension, built.irradiation
+    irradiation_model, impact_model = built.irradiation_model, built.impact_model
+    if is_wf:
+        readout_contacts = built.readout_contacts
+    else:
+        bias_contact = built.bias_contact
     T1 = time.time()
     print("================RASER info============\nWelcome to RASER TCAD PART, mesh load successfully\n=============info===============")
     devsim.set_parameter(name = "debug_level", value="info")
@@ -433,6 +505,18 @@ def main (kwargs):
         else:
             print("Loop completed successfully.")
 
+    # The number of the field node is computed from what the build read.
+    more = [
+        f"{kind}.{name}"
+        for kind in ("attributes", "keys", "files")
+        for name, value in json.loads(json.dumps(MyDetector.read))[kind].items()
+        if read_when_built[kind].get(name) != value
+    ]
+    if more:
+        raise RuntimeError(
+            f"{MyDetector.det_name}: the solve read {more} from the device after it was built; "
+            "everything a solve reads has to be read in solver_section.build"
+        )
     if is_wf != True:
         save_milestone.save_record(path, read=MyDetector.read)
 

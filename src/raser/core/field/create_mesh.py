@@ -43,7 +43,9 @@ class DevsimMesh:
         self.output_directory = output_directory
         self.file = my_d.file
 
-    def mesh_define(self):
+    def mesh_define(self, write=True):
+        """Build the mesh and its doping in devsim; with `write`, draw the
+        doping and write the mesh into the output directory."""
         if self.cells_either_side:
             self.createRowOfCells()
         elif self.dimension == 1:
@@ -59,6 +61,8 @@ class DevsimMesh:
             raise ValueError(self.dimension)
 
         self.setDoping()
+        if not write:
+            return
         if self.output_directory is None:
             path = output(__file__, "default")
         else:
