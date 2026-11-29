@@ -54,7 +54,7 @@ def test_a_shared_slice_that_is_not_ready_makes_its_jobs_wait(tmp_path: Path) ->
     folder, record = _folder(tmp_path, 1)
     mark(folder, 0, "deposit").touch()
 
-    states = status.folder_states(CHAIN, folder, record, ready=lambda piece: False)
+    states = status.folder_states(CHAIN, folder, record, ready=lambda piece: None)
 
     assert states["field"]["waiting"] == [0]
 
@@ -184,11 +184,80 @@ def test_the_names_of_the_slices_stand_in_one_column_whatever_their_length(tmp_p
     )
     folder = tmp_path / "toy" / "seed_1"
     (folder / "batch").mkdir(parents=True)
-    record = {"seed": 1, "point": "", "jobs": 1, "held_in": {"deposit": "", "reconstruction.left": ""}}
+    record = _record(1, "", 1)
+    record["held_in"] = {"deposit": "", "reconstruction.left": ""}
+    record["slices"] = {"deposit": record["slices"]["deposit"], "reconstruction.left": record["slices"]["deposit"]}
+    found = workflow_module.job_nodes(long, record, 0)
 
     lines = status._folder_lines(long, folder, record, None, lambda piece: True)
 
     assert lines[1:] == [
-        "  deposit             0/1 done; not started [0]",
-        "  reconstruction.left 0/1 done; waiting [0]",
+        f"  deposit             0/1 done; not started [0]  node {found['deposit'][1]}",
+        f"  reconstruction.left 0/1 done; waiting [0]  node {found['reconstruction.left'][1]}",
     ]
+
+
+def _record(seed: int, point: str, jobs: int, x: int = 1) -> dict:
+    """The run.json of a seed folder of CHAIN, as a run writes it."""
+    reads = {"options": {"x": x}, "files": {}, "axes": {"x": x}}
+    return {
+        "seed": seed,
+        "point": point,
+        "jobs": jobs,
+        "same_seeds": False,
+        "measured": {},
+        "options": {"x": x},
+        "files": {},
+        "held_in": dict.fromkeys(("deposit", "field", "current"), point),
+        "slices": {"deposit": reads, "field": reads, "current": reads},
+    }
+
+
+def _run(folder: Path, record: dict) -> Path:
+    (folder / "batch").mkdir(parents=True)
+    (folder / "run.json").write_text(json.dumps(record))
+    return folder
+
+
+def _nodes_in(lines: list[str], folder: Path) -> dict[str, str]:
+    """slice -> what its line under `folder` prints after "node"."""
+    start = next(k for k, line in enumerate(lines) if line.startswith(f"{folder}:"))
+    found = {}
+    for line in lines[start + 1 :]:
+        if not line.startswith("  "):
+            break
+        if "  node " in line:
+            found[line.split()[0]] = line.split("  node ")[1]
+    return found
+
+
+def test_a_run_that_scanned_nothing_is_listed_with_its_nodes_after_the_config_scans(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
+    root = tmp_path / "toy"
+    root.mkdir()
+    (root / "config.json").write_text(json.dumps({"workflow": "toy", "scan": {"x": [1]}}))
+    plain = _run(root / "2026_1129_202359", _record(11, "", 1))
+    scanned = _run(root / "x_1" / "2026_1129_204311", _record(22, "x_1", 1))
+
+    lines = status._lines(CHAIN, root, {})
+
+    assert f"{plain}: not in this config" in lines
+    for folder, seed, point in ((plain, 11, ""), (scanned, 22, "x_1")):
+        found = workflow_module.job_nodes(CHAIN, _record(seed, point, 1), 0)
+        assert _nodes_in(lines, folder) == {"deposit": found["deposit"][1], "current": found["current"][1]}
+    assert _nodes_in(lines, plain)["deposit"] != _nodes_in(lines, scanned)["deposit"]  # each its own run
+
+
+def test_the_nodes_of_the_jobs_of_a_slice_stand_in_the_order_of_the_jobs(tmp_path: Path) -> None:
+    record = _record(1, "", 2)
+    folder = _run(tmp_path / "toy" / "seed_1", record)
+    first, second = (workflow_module.job_nodes(CHAIN, record, i)["deposit"][1] for i in (0, 1))
+
+    lines = status._folder_lines(CHAIN, folder, record, None, lambda piece: f"/fields/{piece.name}_node")
+
+    assert first != second
+    assert _nodes_in(lines, folder) == {
+        "deposit": f"{first}, {second}",
+        "field": "field_node",
+        "current": ", ".join(workflow_module.job_nodes(CHAIN, record, i)["current"][1] for i in (0, 1)),
+    }

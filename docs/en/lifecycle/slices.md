@@ -92,7 +92,7 @@ When a stage leaves nothing computable for downstream stages, the job ends there
 raser status work/my-PiN
 ```
 
-Each cell shows the status and node ID of that point at that stage. Status is formatted as `<completed_jobs>/<total_jobs> done`, for example `2/2 done`; unfinished jobs are listed by job index grouped by status after a semicolon. A job has seven possible statuses:
+Each cell shows the status and node ID of that point at that stage. Status is formatted as `<completed_jobs>/<total_jobs> done`, for example `2/2 done`; unfinished jobs are listed by job index grouped by status after a semicolon; the line ends with `node <node ID>`, the nodes of several jobs separated by commas in job order, and the field's only once it is ready. After the config starts scanning, the earlier runs that scanned nothing are still listed, marked `not in this config`. A job has seven possible statuses:
 
 - **`done`**: This job's result at this stage has finished writing.
 - **`running`**: Currently running.
