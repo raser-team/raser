@@ -1,5 +1,6 @@
 """A device file's `parameter` sets a parameter its region already has, and a
-name the region lacks is refused."""
+name the region lacks is refused. The gas region of the weighting field takes
+none of it."""
 
 from __future__ import annotations
 
@@ -59,3 +60,16 @@ def test_a_device_file_names_a_parameter_its_region_lacks(device) -> None:
             DEVICE,
             REGION,
         )
+
+
+def test_the_gas_region_of_the_weighting_field_takes_no_parameter_of_the_device_file(device) -> None:
+    device("gas")
+    # The weighting field solves the device with gas in place of its material,
+    # and gas has no F_sat: the device file's parameter is left out there.
+    create_parameter(
+        SimpleNamespace(device_dict={"temperature": 300.0, "parameter": {"name": "F_sat", "value": 2e5}}),
+        DEVICE,
+        REGION,
+    )
+
+    assert "F_sat" not in devsim.get_parameter_list(device=DEVICE, region=REGION)
