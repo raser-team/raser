@@ -1,0 +1,45 @@
+{
+  "workflow": "cflm",
+  "device": "NJU-PiN",
+  "field": {
+    "voltage": null,
+    "irradiation_flux": null
+  },
+  "deposit": {},
+  "current": {
+    "plots": 0
+  },
+  "readout": {
+    "amplifier": "SantaCruz+Gali52+Termination50",
+    "sheet_resistance": null,
+    "pre_window_ns": 15.0,
+    "max_post_window_ns": 1000.0,
+    "cable": null
+  },
+  "digitizer": {
+    "device": "MXR608A",
+    "plots": 0
+  },
+  "trigger": {
+    "device": null
+  },
+  "reconstruction": {
+    "threshold": 10.0,
+    "amplitude_threshold": 10.0,
+    "fractions": [
+      0.1,
+      0.2,
+      0.3,
+      0.4,
+      0.5,
+      0.6,
+      0.7,
+      0.8,
+      0.9
+    ],
+    "edge": null
+  },
+  "analysis": {},
+  "names": {},
+  "same_seeds": false
+}
