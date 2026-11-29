@@ -390,3 +390,50 @@ def test_residual_is_written_as_a_png_with_and_without_a_fit(tmp_path) -> None:
 
     assert png.name == "residual_dut.png"
     assert png.stat().st_size > 0
+
+
+def test_a_local_offset_of_a_tilted_dut_reads_on_the_untilted_axes() -> None:
+    """A (-3, +2) um local offset of a DUT tilted about y reads (3, -2) um."""
+    dut = Placement(
+        [0.0, 0.0, 30000.0],
+        "upstream",
+        0,
+        L,
+        L,
+        100.0,
+        10.0,
+        10.0,
+        rotation_y=30.0,
+    )
+    placements = {
+        "r0": place(0.0),
+        "r1": place(10000.0),
+        "r2": place(20000.0),
+        "dut": dut,
+    }
+    # 30 degrees about y, written out so that a wrong pose cannot hide here
+    c, s = np.cos(np.radians(30.0)), np.sin(np.radians(30.0))
+    turn = np.array([[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]])
+    normal = turn[:, 2]
+    middle = np.asarray(dut.front) + normal * dut.l_z / 2
+    z = (middle @ normal - BX * normal[0] - BY * normal[1]) / (
+        KX * normal[0] + KY * normal[1] + normal[2]
+    )
+    crossing = np.array([KX * z + BX, KY * z + BY, z])
+    local = (crossing - np.asarray(dut.front)) @ turn
+    z_middle = {"r0": 50.0, "r1": 10050.0, "r2": 20050.0}
+    hits = {slot: on_line(value) for slot, value in z_middle.items()}
+    hits["dut"] = SlotHits(
+        np.array([1]),
+        np.array([1]),
+        np.array([local[0] + dut.l_x / 2 - 3.0]),
+        np.array([local[1] + dut.l_y / 2 + 2.0]),
+    )
+    roles = {"r0": "reference", "r1": "reference", "r2": "reference", "dut": "dut"}
+
+    columns = track_events(hits, placements, roles).columns
+
+    assert columns["residual_x"][0, 3] == pytest.approx(3.0, abs=1e-9)
+    assert columns["residual_y"][0, 3] == pytest.approx(-2.0, abs=1e-9)
+    assert columns["residual_x"][0, :3] == pytest.approx(0.0, abs=1e-9)
+    assert columns["residual_y"][0, :3] == pytest.approx(0.0, abs=1e-9)

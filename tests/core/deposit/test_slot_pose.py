@@ -1,0 +1,108 @@
+"""Where a slot of the along_beam column sits when it is tilted."""
+
+import math
+from types import SimpleNamespace
+
+import pytest
+
+from raser.core.deposit.along_beam import parse_along_beam
+
+ROTATIONS = {0: (1, 0), 90: (0, 1), 180: (-1, 0), 270: (0, -1)}
+
+
+def _device(l_x=60.0, l_y=40.0, l_z=30.0):
+    return SimpleNamespace(l_x=l_x, l_y=l_y, l_z=l_z)
+
+
+def _slot(device=None, **keys):
+    """The one slot of a column, 50 um behind the source, at offset (11, -7)."""
+    item = {"slot": "s", "offset": [11.0, -7.0], **keys}
+    layout = parse_along_beam(
+        {"objects": {}, "along_beam": ["source", {"gap": 50.0}, item]},
+        {"s": _device() if device is None else device},
+    )
+    return layout.slots[0]
+
+
+def test_a_slot_tilted_about_y_is_as_deep_as_its_turned_bounding_box() -> None:
+    """Thirty degrees about y makes the slot 60 sin30 + 10 cos30 um deep."""
+    slot = _slot(_device(l_z=10.0), rotation_y=30.0)
+    expected = 60.0 * math.sin(math.radians(30.0)) + 10.0 * math.cos(math.radians(30.0))
+    assert slot.thickness == pytest.approx(expected, abs=1e-9)
+
+
+def test_a_beam_parallel_line_crosses_a_tilted_layer_over_its_turned_depth() -> None:
+    """A line along the beam meets a 30-degree layer over 10 / cos30 um."""
+    slot = _slot(_device(l_z=10.0), rotation_y=30.0)
+    first, second = slot.crossing((0.0, 0.0, 0.0), (0.0, 0.0, 1.0))
+    assert second - first == pytest.approx(
+        10.0 / math.cos(math.radians(30.0)), abs=1e-9
+    )
+
+
+@pytest.mark.parametrize(
+    ("rotation_x", "rotation_y"), [(0.0, 0.0), (17.0, -23.0), (-45.0, 60.0)]
+)
+@pytest.mark.parametrize("rotation_z", [0, 90, 180, 270])
+@pytest.mark.parametrize("facing", ["upstream", "downstream"])
+def test_device_and_world_are_one_point_both_ways_with_a_tilt(
+    rotation_x, rotation_y, rotation_z, facing
+) -> None:
+    """to_world then to_device gives back a point of a tilted device."""
+    slot = _slot(
+        _device(l_z=10.0),
+        facing=facing,
+        rotation_z=rotation_z,
+        rotation_x=rotation_x,
+        rotation_y=rotation_y,
+    )
+    for point in [(0.0, 0.0, 0.0), (60.0, 40.0, 10.0), (13.0, 31.0, 4.0)]:
+        assert slot.to_device(*slot.to_world(*point)) == pytest.approx(point, abs=1e-9)
+
+
+@pytest.mark.parametrize("rotation_z", [0, 90, 180, 270])
+@pytest.mark.parametrize("facing", ["upstream", "downstream"])
+def test_an_untilted_slot_matches_the_quarter_turn_table(rotation_z, facing) -> None:
+    """Without a tilt to_world is bit for bit the table of the parent commit."""
+    slot = _slot(_device(l_z=10.0), facing=facing, rotation_z=rotation_z)
+    cos, sin = ROTATIONS[rotation_z]
+    front_z = slot.z if facing == "upstream" else slot.z + slot.thickness
+    for x in (0.0, 60.0):
+        for y in (0.0, 40.0):
+            for z in (0.0, 10.0):
+                u, v, w = x - slot.l_x / 2, y - slot.l_y / 2, z
+                if facing == "downstream":
+                    u, w = -u, -w
+                expected = (
+                    11.0 + cos * u - sin * v,
+                    -7.0 + sin * u + cos * v,
+                    front_z + w,
+                )
+                assert slot.to_world(x, y, z) == expected
+
+
+def test_the_slots_block_is_merged_into_its_slot() -> None:
+    """Keys of slots.<name> reach the slot inside the column."""
+    setup = {
+        "objects": {},
+        "along_beam": ["source", {"slot": "s"}],
+        "slots": {"s": {"rotation_y": 30.0, "offset": [4.0, 5.0]}},
+    }
+    slot = parse_along_beam(setup, {"s": _device()}).slots[0]
+    assert slot.rotation_y == 30.0
+    assert slot.offset == (4.0, 5.0)
+
+
+@pytest.mark.parametrize(
+    ("slots", "message"),
+    [
+        ({"t": {"rotation_y": 10.0}}, "not in along_beam"),
+        ({"s": {"rotation_y": 90.0}}, "degrees below 90"),
+        ({"s": {"slot": "s"}}, "keys of a slot"),
+    ],
+)
+def test_a_slots_block_that_cannot_reach_its_slot_is_refused(slots, message) -> None:
+    """An unknown slot, a tilt of 90 degrees and a slot key inside the block raise."""
+    setup = {"objects": {}, "along_beam": ["source", {"slot": "s"}], "slots": slots}
+    with pytest.raises(ValueError, match=message):
+        parse_along_beam(setup, {"s": _device()})
