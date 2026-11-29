@@ -514,7 +514,7 @@ HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界�
 | `irradiation.irradiation_flux` | 无块时 `0` | $\text{cm}^{-2}$ | `field.irradiation_flux` 为 `null` 时的注量 |
 | `mobility_model` | 材料缺省模型 | 无 | 式 (4) 的迁移率模型，见 [model.md](model.md) |
 | `avalanche_model`, `enable_gain` | 材料缺省模型, `False` | 无 | `enable_gain` 为真时启用式 (7)，系数取 `avalanche_model` |
-| `parameter` | 无 | 依参数 | 一个 `{"name", "value"}` 对象，在材料常数之后写入器件区域的一个 DEVSIM 区域参数，如 `{"name": "F_sat", "value": 2e5}`；一个器件文件写一个参数 |
+| `parameter` | 无 | 依参数 | 一个 `{"name", "value"}` 对象，在材料常数之后写入器件区域的一个 DEVSIM 区域参数，如 `{"name": "F_sat", "value": 2e5}`；一个器件文件写一个参数。名字须是该区域已有的参数，否则抛出 `ValueError: the device file sets parameter <name>, which region <region> does not have` |
 | `U_const` | `0` | $\text{cm}^{-3}\,\text{s}^{-1}$ | 附加复合率（数值或表达式） |
 | `frequency` | `ac.frequency` | Hz | 小信号与噪声频率 |
 | `field.solver` | `SOLVER` | 见下表 | 逐层覆盖求解器设置 |
