@@ -51,3 +51,24 @@ def test_a_point_saved_without_its_parameters_is_an_error_that_says_to_solve_aga
     devsim.delete_mesh(mesh="bare")
     with pytest.raises(FileNotFoundError, match=r"1\.0V\.parameters\.json.*solved again"):
         load_point("bare", tmp_path / "1.0V.devsim")
+
+
+def test_a_saved_point_whose_electrons_underflowed_gives_its_capacitance(tmp_path) -> None:
+    from raser.core.device.build_device import Detector
+    from raser.core.field import saved_point, solver_section
+
+    solver_section._forget_devices()  # a saved point holds one device
+    folder = tmp_path / "field"
+    kwargs = {"target": "HPK-Si-PiN", "cv": None, "wf": False, "noise": False}
+    solver_section.main({**kwargs, "irradiation_flux": None, "bias": 10.0, "_field_directory": str(folder)})
+    # as a saved point of an undoped diamond reads back: some densities 0
+    electrons = devsim.get_node_model_values(device="HPK-Si-PiN", region="HPK-Si-PiN", name="Electrons")
+    zeros = [0.0] * 5 + list(electrons[5:])
+    devsim.set_node_values(device="HPK-Si-PiN", region="HPK-Si-PiN", name="Electrons", values=zeros)
+    save_point("HPK-Si-PiN", folder / "10.0V.devsim")
+    solver_section._forget_devices()
+
+    specific, _ = saved_point.capacitance(Detector("HPK-Si-PiN"), folder, 10.0, solver_section.SOLVER)
+
+    assert specific > 0
+    solver_section._forget_devices()

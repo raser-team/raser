@@ -50,7 +50,10 @@ def save_point(device, saved):
 
 def load_point(device, saved):
     """Read the state `save_point` wrote back into devsim: the global
-    parameters, the device, then its parameters and those of its regions."""
+    parameters, the device, then its parameters and those of its regions.
+    The electron and hole densities are held no lower than the smallest
+    positive float, as at the start of every step of the ramp: a density
+    that underflowed is read back as 0, which devsim does not start from."""
     saved = Path(saved)
     if not parameters_file(saved).exists():
         raise FileNotFoundError(
@@ -67,6 +70,14 @@ def load_point(device, saved):
     for region, of_region in parameters["regions"].items():
         for name, value in of_region.items():
             devsim.set_parameter(device=device, region=region, name=name, value=value)
+    for region in devsim.get_region_list(device=device):
+        for name in ("Electrons", "Holes"):
+            if name in devsim.get_node_model_list(device=device, region=region):
+                values = np.maximum(
+                    devsim.get_node_model_values(device=device, region=region, name=name),
+                    np.finfo(float).tiny,
+                )
+                devsim.set_node_values(device=device, region=region, name=name, values=list(values))
 
 
 def capacitance(my_d, folder, voltage, solver):
