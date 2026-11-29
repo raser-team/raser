@@ -192,7 +192,7 @@ flowchart LR
 | 组件名 | 说明 | 出处 | 适用的器件或实验 |
 | --- | --- | --- | --- |
 | `3D-LGAD` | Si `lgad_pixel` 器件（$35 \times 35 \times 30\ \mu\text{m}$，3D） | 未注明 | |
-| `3d_column_series` | Si `3D_column_series` 器件（$50 \times 50 \times 100\ \mu\text{m}$ 的一个柱单元，柱半径 $3\ \mu\text{m}$；节距 `p_x`、`p_y` 等于单元宽 $50\ \mu\text{m}$） | 未注明 | |
+| `3d_column_series` | Si `3D_column_series` 器件（$50 \times 50 \times 100\ \mu\text{m}$ 的一个柱单元，柱半径 $3\ \mu\text{m}$；节距 `p_x`、`p_y` 等于单元宽 $50\ \mu\text{m}$；二维横截面，Gmsh 网格） | 未注明 | |
 | `3d_pixel` | Si `3D_pixel` 器件（一个 $25 \times 25\ \mu\text{m}$ 的单元，厚 $150\ \mu\text{m}$；四角的 $n^+$ 柱是读出 `anode_N1`–`anode_N4`，各代表一个角上像素在单元里的那一份，中心的 $p^+$ 柱是偏压电极 `cathode`；场由 TCAD 文件导入，文件不在库里） | 未注明 | `raser field 3d_pixel -ext=<TDR 文件>` |
 | `AlGaN_GaN_HEMT_TRANSPORT_V1` | GaN `planar` 器件（二维 AlGaN/GaN HEMT 直流转移特性模型） | `hemt_physics.model_provenance`：`Exploratory electron-only 2D drift-diffusion branch; no paper calibration` | `raser field`（HEMT `drift_diffusion_v1` 直流扫描） |
 | `CMOS_strip` | Si `strip` 器件（$3200 \times 2800 \times 150\ \mu\text{m}$，$40$ 条，间距 $75.5\ \mu\text{m}$，Gmsh 网格） | 未注明 | |
@@ -217,3 +217,5 @@ flowchart LR
 | `TAICHU3` | Si `pixel` 器件（$1500 \times 1500 \times 20\ \mu\text{m}$，$60 \times 60$ 像素，间距 $25 \times 25\ \mu\text{m}$） | TAICHU3（太初 3 号）CMOS 像素传感器（组件型号 `TAICHU3` / `Taichu3`） | [`telescope`](../bench/telescope.md)（`taichu_v1` 默认传感器） |
 
 `CMOS_strip` 是 p 型体上的 n+ 条，条收集电子。正面每两条之间有一块 p-well（宽 $6\ \mu\text{m}$、深 $1.2\ \mu\text{m}$，受主 $10^{16}\ \text{cm}^{-3}$），不接任何电极；尺寸和掺杂取自器件文件，实物条间的 p 注入（文献里叫 p-stop）同样浮空（[arXiv:2409.17749](https://arxiv.org/abs/2409.17749)）。它不耗尽、是导电区，权重场里按一块浮空导体算，各条（权重势解在 $7$ 格上）的权重势在它上面加起来是 $0.778$。空穴进了导电区就不再漂移，所以电子由 n+ 条收集（权重势之和 $1$）、空穴停在 p-well 里的电子空穴对，各条合计只感应 $1 - 0.778 \approx 0.22$ 个电子电荷。模型让这些空穴在整个信号时间内留在 p-well 上，这假定它们泄放远慢于 ns 级的信号。模型的局限在 p-well 的静态电位：TCAD 仿真里浮空 p-stop 的电位随偏压、氧化层电荷（随电离辐照增加）和 p-stop 宽度而变（[Piemonte，RD50 2005](https://indico.cern.ch/event/427257/contributions/1899711/attachments/913369/1290341/Piemonte_Isol.pdf)），器件文件里没有氧化层和界面电荷，漂移场里 p-well 的电位和它的导电范围都不含这一项，所以落进 p-well 的空穴有多少、$0.778$ 这个值，在辐照后的器件上都可能变。
+
+`3d_column_series` 是 n 型体（施主 $10^{13}\ \text{cm}^{-3}$）里一个 $50 \times 50\ \mu\text{m}$ 柱单元的二维横截面：中心是 $p^+$ 读出柱 `readout`，四角是 $n^+$ 接地柱 `ground`，柱半径 $3\ \mu\text{m}$（网格里挖去的圆，即电极），柱心 $3.5\ \mu\text{m}$ 以内掺杂 $10^{19}\ \text{cm}^{-3}$（读出柱为受主，接地柱为施主），偏压 $-50\ \text{V}$ 加在读出柱上。场只在横截面内、沿深度为零，漂移时限由器件文件的 `max_drift_time_ns`（$20\ \text{ns}$）给出。网格 `3d_column_series.msh` 不随库提供，由同目录的脚本 `3d_column_series.py` 按器件文件里的 `column_cell_x_um`、`column_cell_y_um`、`column_radius_um`、`readout_column_x_um`、`readout_column_y_um`、`ground_columns_um` 用 Gmsh 生成。横截面假定柱贯穿全厚，柱端与正背面的效应不在内。
