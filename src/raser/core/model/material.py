@@ -9,7 +9,6 @@ Description:  Define physical models for different materials
 
 """ Define Material """
 
-import math
 import os
 
 try:
@@ -19,8 +18,10 @@ except ImportError:
 
 from raser.supports.output import output
 
+from .impact_ionization import OKUTO
 from .impact_ionization import VAN_OVERSTRAETEN
 from .impact_ionization import hatakeyama
+from .mobility import MOBILITY
 
 # Relative permittivity. Si: Sze and Ng, Physics of Semiconductor Devices,
 # 3rd ed. (2007), appendix G; 4H-SiC: 9.76, along the c axis; diamond: 5.7.
@@ -63,157 +64,11 @@ class Material:
 
     def cal_mobility(self, temperature, input_doping, charge, electric_field):
         """ Define Mobility Model """
-        # L for lattice
-        # I for impurity
-        # F for driving force (saturation)
-        # C for carrier (not included)
-        # S for surface (not included)
-
-        T = temperature # K
-        t = T/300
-        E = electric_field  # V/cm
-        Neff = input_doping # cm^-3
-
-        # SiC mobility
-        if(self.mat_name == 'SiC'):
-            if self.mobility_model == "Das":
-                Neff = abs(Neff)
-                if(charge>0):
-                    mu_L_p = 124 * math.pow(t, -2)
-                    mu_min_p = 15.9
-
-                    C_ref_p = 1.76e19
-                    alpha_p = 0.34
-                    mu_LI_p = mu_min_p + mu_L_p/(1.0 + math.pow(Neff / C_ref_p, alpha_p)) 
-
-                    beta_p = 1.213 * math.pow(t, 0.17)
-                    v_sat_p = 2e7 * math.pow(t, 0.52) # saturate velocity
-                    mu_LIF_p = mu_LI_p / (math.pow(1.0 + math.pow(mu_LI_p * E / v_sat_p, beta_p), 1.0 / beta_p))
-
-                    mu = mu_LIF_p
-                else:
-                    mu_L_n = 947 * math.pow(t, -2) # L for lattice
-                    mu_min_n = 0
-
-                    C_ref_n = 1.94e19
-                    alpha_n = 0.61
-                    mu_LI_n = mu_min_n + mu_L_n/ (1 + math.pow(Neff / C_ref_n, alpha_n))
-
-                    beta_n = 1 * math.pow(t, 0.66)
-                    v_sat_n = 2e7 * math.pow(t, 0.87)
-                    mu_LIF_n = mu_LI_n / (math.pow(1.0 + math.pow(mu_LI_n * E / v_sat_n, beta_n), 1.0/beta_n))
-
-                    mu = mu_LIF_n
-
-        # Diamond mobility
-        if(self.mat_name == 'Diamond'):
-            if self.mobility_model == "Pernegger":
-                # H. Pernegger et al., J. Appl. Phys. 97 (2005) 073704,
-                # doi:10.1063/1.1863417, Eq. (7): a 470 um single-crystal CVD
-                # diamond at room temperature, Am-241 alpha, 0.2-1.5 V/um.
-                if(charge>0):
-                    mu_0 = 2064.0 # cm2/(V s)
-                    v_sat = 1.41e7 # cm/s
-                else:
-                    mu_0 = 1714.0
-                    v_sat = 0.96e7
-
-                mu = mu_0 / (1.0 + mu_0 * E / v_sat)
-
-        # Si mobility
-        if(self.mat_name == 'Si'):
-            if self.mobility_model == "Selberherr":
-                """Selberherr 1990"""
-                Neff = abs(Neff)
-                if(charge>0):
-                    mu_L_p = 460.0 * math.pow(t, -2.18)
-                    mu_min_p = 45.0*math.pow(t, -0.45)
-
-                    alpha_p = 0.72*math.pow(t , 0.065)
-                    C_ref_p = 2.23e17*math.pow(t, 3.2)
-                    mu_LI_p = mu_min_p + (mu_L_p - mu_min_p)/(1.0 + math.pow(Neff / C_ref_p, alpha_p))
-
-                    beta_p = 1.0
-                    v_sat_p = 9.05e6 * math.sqrt(math.tanh(312.0/T))
-                    #v_sat_p = 1.45e7 * math.sqrt(math.tanh(312.0/T))
-                    mu_LIF_p = mu_LI_p / (1.0+ mu_LI_p * E / v_sat_p)
-
-                    mu = mu_LIF_p
-
-                else:
-                    mu_L_n = 1430.0 * math.pow(t, -2.0)
-                    mu_min_n = 80.0*math.pow(t, -0.45)
-
-                    alpha_n = 0.72*math.pow(t, 0.065)
-                    C_ref_n = 1.12e17*math.pow(t, 3.2)
-                    mu_LI_n = mu_min_n + (mu_L_n-mu_min_n)/ (1.0 + math.pow(Neff / C_ref_n, alpha_n))
-
-                    beta_n = 2
-                    vsatn = 1.45e7 * math.sqrt(math.tanh(155.0/T))
-                    mu_LIF_n = 2*mu_LI_n / (1.0+math.pow(1.0 + math.pow(2*mu_LI_n * E / vsatn, beta_n), 1.0/beta_n))
-
-                    mu = mu_LIF_n
-            
-            if self.mobility_model == "Reggiani":
-                """Reggiani 1999"""
-                if Neff >= 0:
-                    N_D = Neff
-                    N_A = 0
-                else:
-                    N_A = -Neff
-                    N_D = 0
-
-                if(charge>0):
-                    mu_L_p = 470.50 * math.pow(t, -2.16)
-                    mu_0_p_d = 90.0 * math.pow(t, -1.3)
-                    mu_0_p_a = 44.0 * math.pow(t, -0.8)
-                    mu_1_p_d = 28.2 * math.pow(t, -2.0)
-                    mu_1_p_a = 28.2 * math.pow(t, -0.2)
-                    mu_0_p = (mu_0_p_d * N_D + mu_0_p_a * N_A)/(N_D + N_A)
-                    mu_1_p = (mu_1_p_d * N_D + mu_1_p_a * N_A)/(N_D + N_A)
-
-                    alpha_p_d = 0.77
-                    alpha_p_a = 0.719
-                    C_r_p_d = 1.30e18 * math.pow(t, 2.2)
-                    C_r_p_a = 2.45e17 * math.pow(t, 3.1)
-                    C_s_p_d = 1.10e18 * math.pow(t, 6.2)
-                    C_s_p_a = 6.10e20
-                    mu_LI_p = mu_0_p\
-                            +(mu_L_p - mu_0_p)/(1.0 + math.pow(N_D / C_r_p_d, alpha_p_d) + math.pow(N_A / C_r_p_a, alpha_p_a))\
-                            - mu_1_p/(1.0 + math.pow(N_D/C_s_p_d + N_A / C_s_p_a, 2))
-
-                    beta_p_1 = 2*math.pow(t, -0.2) + 0.6*math.pow(N_A, 2)/(math.pow(N_A, 2) + math.pow(8e17, 2)) + 0.6*math.pow(N_D, 2)/(math.pow(N_D, 2) + math.pow(1e19, 2))
-                    beta_p_2 = 0.15*math.pow(t, 1) + 0.8*math.pow(N_A, 2)/(math.pow(N_A, 2) + math.pow(8e17, 2)) + 0.8*math.pow(N_D, 2)/(math.pow(N_D, 2) + math.pow(1e19, 2))
-                    v_sat_p = 9.1e6 * math.pow(t, -0.4)
-                    mu_LIF_p = mu_LI_p / math.pow((1.0+ math.pow(mu_LI_p * E / v_sat_p, beta_p_1+beta_p_2)), 1.0 / beta_p_1)
-
-                    mu = mu_LIF_p
-
-                else:
-                    mu_L_n = 1441.0 * math.pow(t, -2.45 + 0.07*t)
-                    mu_0_n_d = 62.2 * math.pow(t, -1.3)
-                    mu_0_n_a = 132.0 * math.pow(t, -1.3)
-                    mu_1_n_d = 48.6 * math.pow(t, -0.7)
-                    mu_1_n_a = 73.5 * math.pow(t, -1.25)
-                    mu_0_n = (mu_0_n_d * N_D + mu_0_n_a * N_A)/(N_D + N_A)
-                    mu_1_n = (mu_1_n_d * N_D + mu_1_n_a * N_A)/(N_D + N_A)
-
-                    alpha_n_d = 0.68
-                    alpha_n_a = 0.72
-                    C_r_n_d = 8.30e16 * math.pow(t, 3.65)
-                    C_r_n_a = 1.22e17 * math.pow(t, 2.65)
-                    C_s_n_d = 4e20
-                    C_s_n_a = 7e20
-                    mu_LI_n = mu_0_n\
-                            +(mu_L_n - mu_0_n)/(1.0 + math.pow(N_D / C_r_n_d, alpha_n_d) + math.pow(N_A / C_r_n_a, alpha_n_a))\
-                            - mu_1_n/(1.0 + math.pow(N_D/C_s_n_d + N_A / C_s_n_a, 2))
-
-                    beta_n = 2.1*math.pow(t, -0.2) + 2*math.pow(N_A, 2)/(math.pow(N_A, 2) + math.pow(1e19, 2)) + 3*math.pow(N_D, 2)/(math.pow(N_D, 2) + math.pow(1e19, 2))
-                    v_sat_n = 2.4e7 / (1 + 0.8*math.exp(t/2))
-                    mu_LIF_n = mu_LI_n / math.pow((1.0+ math.pow(mu_LI_n * E / v_sat_n, beta_n)), 1.0 / beta_n)
-
-                    mu = mu_LIF_n
-        return mu
+        models = MOBILITY.get((self.mat_name, self.mobility_model))
+        if models is None:
+            raise ValueError("Mobility model {} is not defined for {}".format(self.mobility_model, self.mat_name))
+        carrier = "hole" if charge > 0 else "electron"
+        return models[carrier].value(T=temperature, N=input_doping, E=electric_field)
     
     def draw_velocity(self, temperature, Neff):
         if plt is None:
@@ -267,35 +122,10 @@ class Material:
                 coefficient = VAN_OVERSTRAETEN["hole"].value(E=E, T=T)
 
         if(self.avalanche_model == 'Okuto'):
-
-            T0 = 300.0 # K
-            _gamma = 1.0 # 1
-            _delta = 2.0 # 1
-
-            # electron
             if( charges < 0):
-                a = 0.426 # V-1
-                b = 4.81e5 # V/cm
-                c = 3.05e-4 # K-1
-                d = 6.86e-4 # K-1
-
-                _lambda = 62.0e-8
-                _beta = 0.265283
-
-            # hole
+                coefficient = OKUTO["electron"].value(E=E, T=T)
             if( charges > 0):
-                a = 0.243 # V-1
-                b = 6.53e5 # V/cm
-                c = 5.35e-4 # K-1
-                d = 5.67e-4 # K-1
-
-                _lambda = 45.0e-8 # cm
-                _beta = 0.261395 # 1
-            
-            if(E>1.0e05):
-                coefficient = a*(1+c*(T-T0))*pow(E,_gamma)*math.exp(-(b*(1+d*(T-T0)))/E)
-            else:
-                coefficient = 0.
+                coefficient = OKUTO["hole"].value(E=E, T=T)
 
         if(self.avalanche_model == 'Hatakeyama'):
             if( charges < 0):
