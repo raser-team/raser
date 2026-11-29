@@ -25,7 +25,6 @@
 | `raser status [path]` | Prints the project's parameter table: status and node ID of each experiment, scan point, and stage | [lifecycle/slices.md](lifecycle/slices.md) |
 | `raser new --from <example> <path>` | Copies all of `examples/<example>` into a new project with a complete configuration, independent of the example thereafter | [lifecycle/experiments.md](lifecycle/experiments.md) |
 | `raser model --draw <model>` | Plots curves such as mobility and impact ionization coefficient versus electric field, temperature, and doping | [core/model.md](core/model.md) |
-| `raser device --draw <device>` | Plots device geometry, electrodes, and doping | [core/device.md](core/device.md) |
 | `raser <stage> --draw <object>` | Plots objects of that stage, for example `readout` plots schematics and impulse responses, and `field` plots meshes and doping at mesh nodes | [stages/README.md](stages/README.md) |
 
 ## Global Options

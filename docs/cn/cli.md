@@ -25,7 +25,6 @@
 | `raser status [路径]` | 打印 project 的参数表：各实验、各扫描点、各环节的状态和节点号 | [lifecycle/slices.md](lifecycle/slices.md) |
 | `raser new --from <示例> <路径>` | 把 `examples/<示例>` 整个复制成新 project，配置完整，之后和示例互不影响 | [lifecycle/experiments.md](lifecycle/experiments.md) |
 | `raser model --draw <模型>` | 画迁移率、碰撞电离系数等随电场、温度、掺杂的曲线 | [core/model.md](core/model.md) |
-| `raser device --draw <器件>` | 画几何、电极、掺杂 | [core/device.md](core/device.md) |
 | `raser <环节> --draw <对象>` | 画本环节的对象，例如 `readout` 画原理图和冲击响应，`field` 画网格和网格节点上的掺杂 | [stages/README.md](stages/README.md) |
 
 ## 全局选项
