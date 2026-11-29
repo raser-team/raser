@@ -71,7 +71,7 @@ Details of configuration merging, scan-point expansion, and job scheduling are i
 
 ## Results
 
-The results of an experiment are stored in two layers: content-addressed nodes underneath, and human-readable views organized by scan point on top. Parameters and results are matched by fingerprint rather than by folder name. Examples run in place inside `examples/` and store results in their own project, just like an SWB project; projects under `work/` behave the same way.
+The results of an experiment are stored in two layers: content-addressed nodes underneath, and human-readable views organized by scan point on top. Parameters and results are matched by fingerprint rather than by folder name. Result files are all in nodes. Outside the nodes are the settings file `config.json`, the parameter table `points.json` rebuilt from the nodes, views made only of symlinks, and the run records `runs/`: each time a command runs, its run record keeps the command, seed, options, number of jobs and each job's log; deleting it loses no result, and the next run reuses the nodes as before. Examples run in place inside `examples/` and store results in their own project, just like an SWB project; projects under `work/` behave the same way.
 
 ```text
 work/HPK-Si-PiN/                      # device project
@@ -79,14 +79,16 @@ work/HPK-Si-PiN/                      # device project
 │   ├── points.json                   # parameter table: point name -> bias, irradiation flux, field mode, and node ID
 │   ├── points/                       # views, all symlinks
 │   │   └── voltage_200 -> ../nodes/<node_id>
-│   └── nodes/<node_id>/              # nodes
+│   ├── nodes/<node_id>/              # nodes
+│   └── runs/<point>/                 # run records; fields have no seeds
 └── signal/                           # an experiment
     ├── config.json                   # settings, sectioned by stage
     ├── points.json                   # parameter table
     ├── nodes/                        # nodes, separated by stage
     │   ├── deposit/<node_id>/        #   files written by this stage, plus a node.json
     │   ├── current/<node_id>/
-    │   └── …
+    │   ├── …
+    │   └── across/<node_id>/         #   cross-point statistics and trend plots
     ├── points/                       # views, all symlinks
     │   ├── voltage_100/
     │   │   ├── field -> ../../../field/nodes/<node_id>
@@ -96,12 +98,16 @@ work/HPK-Si-PiN/                      # device project
     │   │   ├── …
     │   │   └── analysis -> ../../nodes/analysis/<node_id>
     │   └── voltage_200/
-    └── analysis/                     # cross-point statistics and trend plots
+    ├── analysis -> nodes/across/<node_id>
+    └── runs/                         # run records, one folder per point per seed
+        └── voltage_100/seed_1/
+            ├── run.json              #   command, seed, options, number of jobs
+            └── batch/                #   each job's log, job lock, done mark and cluster submission record
 ```
 
 ### Nodes
 
-One result computed by a stage for a given set of inputs is a node. `deposit` through `reconstruction` are computed per job, so however many jobs a scan point runs, each stage has that many nodes; `field` and `analysis` have one node per scan point. A node's inputs consist of four items:
+One result computed by a stage for a given set of inputs is a node. `deposit` through `reconstruction` are computed per job, so however many jobs a scan point runs, each stage has that many nodes; `field` and `analysis` have one node per scan point; the cross-point statistics are an `across` node, whose inputs are the point names, scan values and `analysis` node IDs of the points that have an `analysis` node, in the order of the points in the parameter table. A node's inputs consist of four items:
 
 - the setting values used by this stage;
 - the part of the component files used by this stage;
@@ -116,7 +122,7 @@ On each run, the program computes `points.json` from `config.json`: one row per 
 
 ### Views
 
-`points/<point>/<stage>/` is a folder containing one symlink per job at that scan point, named by the job index and pointing to that job's node at that stage; `field` and `analysis` have only one node per point, so `points/<point>/field` and `points/<point>/analysis` are symlinks directly. Point names are derived from scan-axis values, such as `voltage_100`, serving as human-readable entry points; if settings change or a scan axis is added, the point name may stay the same while the node it points to updates accordingly, so parameters and results always match. Every point is named by the values of all scan axes; an experiment that scans nothing has one point, named `default`, and with a scan there is no such point.
+`points/<point>/<stage>/` is a folder containing one symlink per job at that scan point, named by the job index and pointing to that job's node at that stage; `field` and `analysis` have only one node per point, so `points/<point>/field` and `points/<point>/analysis` are symlinks directly. `<experiment>/analysis` links to the `across` node of this set of points; with fewer than two points that have an `analysis` node there is no `across` node and no such link. Point names are derived from scan-axis values, such as `voltage_100`, serving as human-readable entry points; if settings change or a scan axis is added, the point name may stay the same while the node it points to updates accordingly, so parameters and results always match. Every point is named by the values of all scan axes; an experiment that scans nothing has one point, named `default`, and with a scan there is no such point.
 
 ### Reuse
 
@@ -141,7 +147,7 @@ Scan two things simultaneously on `signal`: `field.voltage=100,200`, and two val
 
 Then change the number of events per job from 20 to 40: all fingerprints change, everything is computed into new nodes, and the old nodes remain. Changing it back to 20 points the views back to the old nodes, and nothing needs to be recomputed.
 
-Changing the number of jobs per point from `-s 3` to `-s 5` (with the same `--seed`): the seeds of jobs 0, 1, and 2 remain unchanged, so their nodes are reused as usual and only jobs 3 and 4 are newly computed; because the jobs aggregated by `analysis` have changed, each point's `analysis` is computed into a new node, and the cross-point statistics under `<experiment>/analysis/` are rewritten accordingly.
+Changing the number of jobs per point from `-s 3` to `-s 5` (with the same `--seed`): the seeds of jobs 0, 1, and 2 remain unchanged, so their nodes are reused as usual and only jobs 3 and 4 are newly computed; because the jobs aggregated by `analysis` have changed, each point's `analysis` is computed into a new node, the cross-point statistics are computed into a new `across` node, and `<experiment>/analysis` is pointed at it; the old nodes stay.
 
 ## Chain
 
@@ -170,7 +176,7 @@ The eight stages are `field`, `deposit`, `current`, `readout`, `digitizer`, `tri
 7. `reconstruction`: extracts hit time and amplitude from waveforms, and performs track fitting in beam tests.
 8. `analysis`: summarizes efficiency and time resolution.
 
-- **Ownership of results and plots**: `analysis` is responsible for the results of the whole experiment; each scan point has its own results, and plots summarizing points and trends are written directly under `<experiment>/analysis/`. Each stage's own plots are placed in that stage's own output.
+- **Ownership of results and plots**: `analysis` is responsible for the results of the whole experiment; each scan point has its own results, and plots summarizing points and trends are written into the cross-point `across` node and viewed through `<experiment>/analysis`. Each stage's own plots are placed in that stage's own output.
 - **Shared field**: A device's field is an asset of that device, stored in `work/<device>/field/` and shared by all experiments on it.
 - **Staleness notices and node fingerprints**: Staleness checking only notifies: when the code version differs from the one recorded in a node, a notice is printed and the existing result is reused as usual. The identity of each stage node is determined by the fingerprint of the inputs it reads (`node.json`), and the node IDs used by each scan point are recorded in `points.json`.
 

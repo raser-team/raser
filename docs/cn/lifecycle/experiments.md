@@ -1,6 +1,6 @@
 # 实验、扫描点与种子
 
-`src/raser/lifecycle/workflow.py` 与 `src/raser/core/seeding.py` 承接 [命令行接口（`raser`）](../cli.md) 分发的测试命令、应用命令、`raser new` 命令与 [仿真链与环节入口（`stages`）](../stages/README.md) 的八个环节命令，读取各实验类的定义。该模块负责从 `examples/` 复制建立新 project，定位 project 与实验文件夹，读写按八个环节分段的配置文件 `config.json`，应用 `--set` 与 `--scan` 的“段.键”地址展开参数扫描点，计算各环节节点的输入指纹并维护参数表 `points.json`、节点目录 `nodes/<环节>/<节点号>/`（含 `node.json`）与软链接视图 `points/<点名>/<环节>/<作业号>`，同时为测量环节与作业初始化随机数生成器及命名随机流。规划出的节点与作业交给 [片与重跑](slices.md) 执行指纹复用与代码版本核对，交由 [作业、日志、锁、断点续跑与集群提交](jobs.md) 对节点加锁并启动本地或集群作业；各环节完成后由 [统计分析环节（`stages/analysis`）](../stages/analysis.md) 汇总各扫描点结果并在 `<实验>/analysis/` 下输出跨点趋势图。
+`src/raser/lifecycle/workflow.py` 与 `src/raser/core/seeding.py` 承接 [命令行接口（`raser`）](../cli.md) 分发的测试命令、应用命令、`raser new` 命令与 [仿真链与环节入口（`stages`）](../stages/README.md) 的八个环节命令，读取各实验类的定义。该模块负责从 `examples/` 复制建立新 project，定位 project 与实验文件夹，读写按八个环节分段的配置文件 `config.json`，应用 `--set` 与 `--scan` 的“段.键”地址展开参数扫描点，计算各环节节点的输入指纹并维护参数表 `points.json`、节点目录 `nodes/<环节>/<节点号>/`（含 `node.json`）与软链接视图 `points/<点名>/<环节>/<作业号>`，同时为测量环节与作业初始化随机数生成器及命名随机流。规划出的节点与作业交给 [片与重跑](slices.md) 执行指纹复用与代码版本核对，交由 [作业、日志、锁、断点续跑与集群提交](jobs.md) 对节点加锁并启动本地或集群作业；各环节完成后由 [统计分析环节（`stages/analysis`）](../stages/analysis.md) 汇总各扫描点结果并把跨点趋势图写进 `across` 节点，经 `<实验>/analysis` 查看。
 
 ## 行为
 
@@ -17,7 +17,7 @@ raser signal my-PiN
 
 引用器件时，若 project 文件夹下有自己的器件文件则优先使用该文件；只写器件名字时到 `raser/components/device/` 组件库中查找（组件定义见 [器件定义（`components/device`）](../components/device.md)）。组件库只用来找器件文件；project 本身要在上面三处之一，库里有这个器件也照样报错，新建 project 用 `raser new --from`。
 
-一个实验的结果分两层存放：底下是按输入内容指纹存放的节点，上面是给人按扫描点查看的软链接视图。器件 project 与实验文件夹的目录布局如下：
+一个实验的结果分两层存放：底下是按输入内容指纹存放的节点，上面是给人按扫描点查看的软链接视图。结果文件都在节点里；节点之外有 `config.json`、从节点重建的 `points.json`、软链接视图和运行记录 `runs/`，记每次跑命令时的命令、种子、选项、作业数和各作业的日志，删掉不丢结果。器件 project 与实验文件夹的目录布局如下：
 
 | 路径 | 内容 |
 | --- | --- |
@@ -27,7 +27,9 @@ raser signal my-PiN
 | `<实验>/points.json` | 参数表，每次运行时从 `config.json` 算出，一行一个扫描点，记录各扫描轴的取值以及每个环节用的节点号；`raser status` 打印这张表 |
 | `<实验>/nodes/<环节>/<节点号>/` | 环节节点文件夹，存放这一环节在该组输入下写出的文件、本环节图像和一份 `node.json`；`deposit` 到 `reconstruction` 每个作业一个节点，`analysis` 每个扫描点一个节点 |
 | `<实验>/points/<点名>/<环节>/<作业号>` | 扫描点视图：`deposit` 到 `reconstruction` 每个环节一个文件夹，每个作业一个指向 `../../../nodes/<环节>/<节点号>` 的软链接；`points/<点名>/field` 指向共享场节点、`points/<点名>/analysis` 指向 `../../nodes/analysis/<节点号>`，各是一个软链接 |
-| `<实验>/analysis/` | `analysis` 环节生成的跨扫描点统计和趋势图 |
+| `<实验>/nodes/across/<节点号>/` | 跨扫描点的统计和趋势图；输入是有 `analysis` 节点的各点的点名、扫描取值和 `analysis` 节点号，按参数表里点的顺序排列；这组点回到原样时复用 |
+| `<实验>/analysis` | 指向当前这组点的 `across` 节点的软链接；有 `analysis` 节点的点不到两个时没有 |
+| `<实验>/runs/<点名>/<种子标签>/` | 运行记录：`run.json` 记命令、种子、选项和作业数，`batch/` 放每个作业的日志 `job_<作业号>.log`、作业锁 `job_<作业号>.lock`、完成标记和集群提交记录；给了 `--seed` 时种子标签是 `seed_<种子>`，没给时是开跑的时间（如 `2026_1129_161500`），每次不带 `--seed` 跑都新开一个；场不分种子，运行记录在 `<器件 project>/field/runs/<点名>/` |
 
 在已含有效 `config.json` 的实验文件夹根目录下直接运行 `raser <选项>` 时，命令行入口会自动从 `config.json` 读出实验命令词和器件名，补在前导全局选项（`-b`、`-t` 等）之后。若未处于含有效 `config.json` 的实验文件夹根目录（例如进入了子文件夹，或当前目录没有 `config.json`）就直接运行 `raser -s 2`，命令行入口按原样解析参数并报错：
 
@@ -91,7 +93,7 @@ warning: <锁文件路径> cannot be locked here (Operation not supported): noth
 
 点名不参与派生：改了点名的写法，或加了一条与测量无关的扫描轴，作业种子不变。作业种子由字符串 `"<主种子>/<作业号>/<段.键>=<值>;<段.键>=<值>;…"`（测量相关的扫描轴按“段.键”的字母序排列，值按 JSON 写法）按式 (1) 同样的 SHA-256 映射得到；作业里各环节、各随机流的种子再由作业种子按名字派生（式 (1)），`readout` 的 NGspice 噪声种子也是其中一条。
 
-- **加作业**：同一个 `--seed` 下把 `-s 3` 改成 `-s 5`，作业 `0`、`1`、`2` 的种子不变，节点照常复用，只新算作业 `3`、`4`；每个点的 `analysis` 统计的作业变了，算成新节点，`<实验>/analysis/` 下的跨点统计随之重写。
+- **加作业**：同一个 `--seed` 下把 `-s 3` 改成 `-s 5`，作业 `0`、`1`、`2` 的种子不变，节点照常复用，只新算作业 `3`、`4`；每个点的 `analysis` 统计的作业变了，算成新节点，跨点统计也算成新的 `across` 节点，`<实验>/analysis` 改指过去，旧节点留着。
 - **扫偏压**：`--scan field.voltage=100,200` 时两个点的作业种子不同，`deposit`、`current` 各测各的。
 - **扫读出电阻**：只扫 `readout` 段的键时，各点的作业种子相同，`deposit`、`current` 的节点在各点之间共用。
 - **`--same-seeds`**：作业种子只由主种子和作业号派生，不含扫描轴取值，各扫描点的同号作业共用种子；扫描轴不被某个测量环节读到时，这个环节的节点在各点之间共用。
@@ -216,7 +218,8 @@ warning: <锁文件路径> cannot be locked here (Operation not supported): noth
 - **`<实验文件夹>/points.json`**：参数表 JSON 文件，每次运行时由程序从 `config.json` 算出，一行一个扫描点，记录各扫描轴的取值以及每个环节所用的节点号；`raser status` 读取并打印该表。
 - **`<实验文件夹>/nodes/<环节>/<节点号>/` 与 `<器件 project>/field/nodes/<节点号>/`**：按输入指纹命名的节点目录（写到一半时带 `.part` 后缀，写完后改为正式名字，每个节点单独加锁），存放该环节写出的数据文件（如 HDF5 文件与本环节图像，具体格式见 [仿真链与环节入口（`stages`）](../stages/README.md) 与 `docs/cn/core/` 各页）以及一份 `node.json`。`node.json` 原样记录决定节点指纹的四项输入（本环节用到的设置值、组件文件中用到的部分、上游各节点号、测量环节 `deposit` 与 `current` 的种子，以及 `readout`、`digitizer` 自己的种子），并另记代码版本、运行环境和运行状态。
 - **`<实验文件夹>/points/<点名>/<环节>/<作业号>`**：扫描点视图软链接，`<点名>` 按扫描轴取值命名（如 `voltage_100`）；`deposit` 到 `reconstruction` 每个作业一个，指向 `../../../nodes/<环节>/<节点号>`；`points/<点名>/field` 指向 `<器件 project>/field/nodes/<节点号>`，`points/<点名>/analysis` 指向 `../../nodes/analysis/<节点号>`。
-- **`<实验文件夹>/analysis/`**：`analysis` 环节输出的跨扫描点统计与趋势图目录。
+- **`<实验文件夹>/nodes/across/<节点号>/`** 与 **`<实验文件夹>/analysis`**：跨扫描点的统计与趋势图所在的节点，和指向它的软链接；有 `analysis` 节点的点不到两个时没有链接。
+- **`<实验文件夹>/runs/<点名>/<种子标签>/`** 与 **`<器件 project>/field/runs/<点名>/`**：运行记录，`run.json` 与 `batch/`；删掉不丢结果，节点照常复用。
 
 ### `config.json` 的格式
 

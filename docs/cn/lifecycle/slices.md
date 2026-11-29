@@ -145,12 +145,16 @@ raser status work/my-PiN
 
 ### 读写的文件
 
+结果文件都在节点里；节点之外有 `config.json`、从节点重建的 `points.json`、软链接视图和运行记录 `runs/`，记每次跑命令时的命令、种子、选项、作业数和各作业的日志，删掉不丢结果。
+
 - `<实验>/config.json`：本模块只读。写全这次运行用的设置，按 `field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis` 八段分开，格式见 [实验、扫描点与种子](experiments.md)。
 - `<实验>/points.json`：参数表。每次运行时从 `config.json` 算出，一行一个扫描点，写着各扫描轴的取值和每个环节用的节点号。`raser status` 打印它。
 - `<实验>/nodes/<环节>/<节点号>/`：节点。内有这个环节写出的文件和 `node.json`；写到一半带 `.part` 后缀。
 - `work/<器件>/field/nodes/<节点号>/`：器件的场节点，被这块器件的各个实验引用。
 - `work/<器件>/field/points.json` 与 `work/<器件>/field/points/<点名>`：场的参数表和视图，点名按偏压、辐照注量、场模式起，规则见[场求解环节（`stages/field`）](../stages/field.md)。
 - `<实验>/points/<点名>/<环节>/<作业号>`：视图，指向这个作业在这一环节的节点的软链接；`points/<点名>/field`、`points/<点名>/analysis` 各是一个软链接。
+- `<实验>/nodes/across/<节点号>/` 与 `<实验>/analysis`：跨点节点和指向它的软链接，有 `analysis` 节点的点不到两个时没有链接。
+- `<实验>/runs/<点名>/<种子标签>/`：运行记录，`run.json` 和放各作业日志、作业锁、完成标记与集群提交记录的 `batch/`；场的运行记录在 `work/<器件>/field/runs/<点名>/`。
 
 节点里各环节写出的数据文件，格式见 [场求解与加载（`core/field`）](../core/field.md)、[能量沉积与电离（`core/deposit`）](../core/deposit.md)、[载流子漂移与感应电流（`core/current`）](../core/current.md)、[电子学读出（`core/readout`）](../core/readout.md)、[数字化器（`core/digitizer`）](../core/digitizer.md)、[触发环节（`stages/trigger`）](../stages/trigger.md) 和 [事件重建（`core/reconstruction`）](../core/reconstruction.md)。
 
