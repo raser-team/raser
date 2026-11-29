@@ -11,6 +11,7 @@ this imports no Geant4.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -20,7 +21,47 @@ FACINGS = ("upstream", "downstream")
 # Colour of a slot that gives none.
 SLOT_COLOUR = (1.0, 0.1, 0.8)
 
-_SLOT_KEYS = {"slot", "facing", "offset", "rotation_z", "colour"}
+_SLOT_KEYS = {"slot", "facing", "offset", "rotation_x", "rotation_y", "rotation_z", "colour"}
+# A tilt about x or y is below this in magnitude [degree].
+MAX_TILT = 90.0
+
+
+def _turn(angle: float) -> tuple[float, float]:
+    """(cos, sin) of `angle` [degree]; exact for 0."""
+    if angle == 0:
+        return (1.0, 0.0)
+    radians = math.radians(angle)
+    return (math.cos(radians), math.sin(radians))
+
+
+def pose(rotation_x: float, rotation_y: float, rotation_z: int, facing: str):
+    """The active rotation of a device, as rows of a 3x3 matrix:
+    Rz(rotation_z) Ry(rotation_y) Rx(rotation_x) F, where F turns the device
+    about y by 180 degrees if it faces downstream. A vector of the device,
+    from the centre of the slot, times this is the vector in the world."""
+    cz, sz = ROTATIONS[rotation_z]
+    cy, sy = _turn(rotation_y)
+    cx, sx = _turn(rotation_x)
+    rz = ((cz, -sz, 0.0), (sz, cz, 0.0), (0.0, 0.0, 1.0))
+    ry = ((cy, 0.0, sy), (0.0, 1.0, 0.0), (-sy, 0.0, cy))
+    rx = ((1.0, 0.0, 0.0), (0.0, cx, -sx), (0.0, sx, cx))
+    f = 1.0 if facing == "upstream" else -1.0
+    matrix = ((f, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, f))
+    for left in (rx, ry, rz):
+        matrix = _product(left, matrix)
+    return matrix
+
+
+def _product(a, b):
+    return tuple(
+        tuple(sum(a[i][k] * b[k][j] for k in range(3)) for j in range(3)) for i in range(3)
+    )
+
+
+def _extent(matrix, sizes) -> tuple[float, float, float]:
+    """Full width [um] along x, y and z of the world of a box of `sizes`
+    turned by `matrix`."""
+    return tuple(sum(abs(matrix[i][j]) * sizes[j] for j in range(3)) for i in range(3))
 _OBJECT_KEYS = {"object", "offset"}
 
 
@@ -57,9 +98,12 @@ class PlacedSlot:
     """A slot of the column holding a device of the sizes l_x, l_y, l_z
     [um] and, around the active layer, the thickness t.
 
-    z is the front face of the slot in the column. `front` is the centre of
-    the face z = 0 of the device, its front face; facing "downstream" turns
-    the device about y, so that its front face is the one downstream.
+    The slot is a box l_x x l_y x (l_z + t) of the device, its active layer
+    at the front face z = 0 of the device. It is turned about its centre by
+    `pose`: rotation_x, rotation_y [degree], below 90 in magnitude, then
+    rotation_z; facing "downstream" turns the device about y, so that its
+    front face is the one downstream. z is where the turned box begins in
+    the column; its centre is at offset, z + thickness / 2.
     """
 
     name: str
@@ -72,53 +116,77 @@ class PlacedSlot:
     l_y: float
     l_z: float
     t: float
+    rotation_x: float = 0.0
+    rotation_y: float = 0.0
+
+    @property
+    def matrix(self):
+        return pose(self.rotation_x, self.rotation_y, self.rotation_z, self.facing)
+
+    @property
+    def tilted(self) -> bool:
+        return self.rotation_x != 0 or self.rotation_y != 0
+
+    @property
+    def _sizes(self) -> tuple[float, float, float]:
+        return (self.l_x, self.l_y, self.l_z + self.t)
+
+    @property
+    def _centre(self) -> tuple[float, float, float]:
+        return (self.offset[0], self.offset[1], self.z + self.thickness / 2)
 
     @property
     def thickness(self) -> float:
-        return self.l_z + self.t
+        """The length [um] of the turned slot along z."""
+        return _extent(self.matrix, self._sizes)[2]
 
     @property
     def front(self) -> tuple[float, float, float]:
         """The point P of the face z = 0 of the device, its middle, in the
         world [um]."""
-        z = self.z if self.facing == "upstream" else self.z + self.thickness
-        return (self.offset[0], self.offset[1], z)
+        return self.to_world(self.l_x / 2, self.l_y / 2, 0.0)
 
     @property
     def side(self) -> tuple[float, float]:
-        """Full width of the slot along x and y of the world [um], after the
-        rotation about z."""
-        if self.rotation_z in (90, 270):
-            return (self.l_y, self.l_x)
-        return (self.l_x, self.l_y)
+        """Full width of the turned slot along x and y of the world [um]."""
+        extent = _extent(self.matrix, self._sizes)
+        return (extent[0], extent[1])
 
     @property
     def active_z(self) -> tuple[float, float]:
-        """The z range [um] of the active layer in the world."""
-        if self.facing == "upstream":
-            return (self.z, self.z + self.l_z)
-        return (self.z + self.t, self.z + self.t + self.l_z)
+        """The z range [um] of the active layer in the world, of a slot that
+        is not tilted; a tilted layer has no z range of its own (ValueError)."""
+        if self.tilted:
+            raise ValueError(f"slot {self.name!r} is tilted: its active layer has no z range")
+        ends = sorted((self.front[2], self.to_world(self.l_x / 2, self.l_y / 2, self.l_z)[2]))
+        return (ends[0], ends[1])
 
     def to_world(self, x: float, y: float, z: float) -> tuple[float, float, float]:
         """The point (x, y, z) [um] of the coordinates of the device in the
         world."""
-        cos, sin = ROTATIONS[self.rotation_z]
-        u, v, w = x - self.l_x / 2, y - self.l_y / 2, z
-        if self.facing == "downstream":
-            u, w = -u, -w
-        px, py, pz = self.front
-        return (px + cos * u - sin * v, py + sin * u + cos * v, pz + w)
+        a = (x - self.l_x / 2, y - self.l_y / 2, z - (self.l_z + self.t) / 2)
+        m, c = self.matrix, self._centre
+        return tuple(c[i] + sum(m[i][j] * a[j] for j in range(3)) for i in range(3))
 
     def to_device(self, x: float, y: float, z: float) -> tuple[float, float, float]:
         """The point (x, y, z) [um] of the world in the coordinates of the
         device: the inverse of `to_world`."""
-        cos, sin = ROTATIONS[self.rotation_z]
-        px, py, pz = self.front
-        dx, dy, w = x - px, y - py, z - pz
-        u, v = cos * dx + sin * dy, -sin * dx + cos * dy
-        if self.facing == "downstream":
-            u, w = -u, -w
-        return (u + self.l_x / 2, v + self.l_y / 2, w)
+        m, c = self.matrix, self._centre
+        d = (x - c[0], y - c[1], z - c[2])
+        a = [sum(m[j][i] * d[j] for j in range(3)) for i in range(3)]
+        return (a[0] + self.l_x / 2, a[1] + self.l_y / 2, a[2] + (self.l_z + self.t) / 2)
+
+    def crossing(self, point, direction) -> tuple[float, float]:
+        """Where the line point + s * direction (world [um]) crosses the
+        front (device z = 0) and the back (device z = l_z) of the active
+        layer: the two values of s. ValueError if the line runs along the
+        layer."""
+        m = self.matrix
+        start = self.to_device(*point)
+        along = sum(m[j][2] * direction[j] for j in range(3))
+        if along == 0:
+            raise ValueError(f"the line runs along the active layer of slot {self.name!r}")
+        return (-start[2] / along, (self.l_z - start[2]) / along)
 
 
 @dataclass(frozen=True)
@@ -250,6 +318,7 @@ def parse_along_beam(g4setup: Mapping, devices: Mapping) -> Layout:
     and l_z. A column that does not start with "source", a negative gap, an
     object that the g4setup does not have, a name twice, a facing that is not
     "upstream" or "downstream", a rotation_z that is not 0, 90, 180 or 270,
+    a rotation_x or rotation_y not below 90 degrees in magnitude,
     items side by side that overlap, and slots that are not the devices are
     errors (ValueError).
     """
@@ -279,6 +348,8 @@ def parse_along_beam(g4setup: Mapping, devices: Mapping) -> Layout:
                         offset=offset,
                         facing=item.get("facing", "upstream"),
                         rotation_z=int(item.get("rotation_z", 0)),
+                        rotation_x=float(item.get("rotation_x", 0)),
+                        rotation_y=float(item.get("rotation_y", 0)),
                         colour=_colour(item),
                         l_x=float(device.l_x),
                         l_y=float(device.l_y),
@@ -344,6 +415,12 @@ def _structure(g4setup: Mapping):
     check_materials(g4setup)
     check_objects(g4setup)
     table = objects_of(g4setup)
+    # "slots": {name: {key: value}} replaces keys of the slot of that name in
+    # the column, so that a setting reaches a slot inside the list
+    overrides = dict(g4setup.get("slots") or {})
+    for name, keys in overrides.items():
+        if not isinstance(keys, dict) or "slot" in keys:
+            raise ValueError(f"slots.{name} of the g4setup is not an object of the keys of a slot")
     seen: set[str] = set()
     steps: list = []
     slots: list = []
@@ -351,6 +428,8 @@ def _structure(g4setup: Mapping):
     def member(item):
         if isinstance(item, str):
             item = {"object": item}
+        if isinstance(item, dict) and item.get("slot") in overrides:
+            item = {**item, **overrides[item["slot"]]}
         if not isinstance(item, dict):
             raise ValueError(f"item {item!r} of along_beam is not an object or a slot")
         kind = ("slot" in item) + ("object" in item)
@@ -380,6 +459,12 @@ def _structure(g4setup: Mapping):
                 raise ValueError(
                     f"slot {name!r} has rotation_z {rotation!r}: expected 0, 90, 180 or 270"
                 )
+            for axis in ("rotation_x", "rotation_y"):
+                tilt = item.get(axis, 0)
+                if isinstance(tilt, bool) or not isinstance(tilt, (int, float)) or not abs(tilt) < MAX_TILT:
+                    raise ValueError(
+                        f"slot {name!r} has {axis} {tilt!r}: expected degrees below {MAX_TILT:g} in magnitude"
+                    )
             slots.append((len(steps), item))
         return item
 
@@ -396,4 +481,7 @@ def _structure(g4setup: Mapping):
             steps.append([member(one) for one in item])
         else:
             steps.append([member(item)])
+    unknown = set(overrides) - {slot["slot"] for _, slot in slots}
+    if unknown:
+        raise ValueError(f"slots {sorted(unknown)} of the g4setup are not in along_beam")
     return steps, slots

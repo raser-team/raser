@@ -213,7 +213,9 @@ def _multi_slot_event(
     pieces, energies = [], {}
     for slot, my_d in devices.items():
         placed = layout.slot(slot)
-        front, back = (placed.to_device(*_point_on_track(slopes, z)) for z in placed.active_z)
+        # The world-z bounds bracket the entire tilted slot, including side crossings.
+        z_range = (placed.z, placed.z + placed.thickness) if placed.tilted else placed.active_z
+        front, back = (placed.to_device(*_point_on_track(slopes, z)) for z in z_range)
         slot_pieces = _pieces(slot, my_d, front, back, source, generator, max_step)
         energies[slot] = sum(piece[3] for piece in slot_pieces)
         pieces += slot_pieces

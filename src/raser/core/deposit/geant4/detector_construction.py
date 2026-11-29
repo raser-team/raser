@@ -99,13 +99,15 @@ class GeneralDetectorConstruction(g4b.G4VUserDetectorConstruction):
         # the centre of the layer in the world: half a thickness behind the
         # front face along the +z of the device, which faces downstream or
         # upstream
-        sign = 1 if slot.facing == "upstream" else -1
-        centre = (slot.front[0], slot.front[1], slot.front[2] + sign * slot.l_z / 2.0)
-        # the active rotation of the device is Rz(rotation_z) * Ry(180 deg
-        # if downstream); a placement takes the rotation of the frame, its inverse
+        centre = slot.to_world(slot.l_x / 2.0, slot.l_y / 2.0, slot.l_z / 2.0)
+        # the active rotation of the device is Rz(rotation_z) Ry(rotation_y)
+        # Rx(rotation_x) Ry(180 deg if downstream), as `pose`; a placement
+        # takes the rotation of the frame, its inverse
         rotation = g4b.G4RotationMatrix()
         if slot.facing == "downstream":
             rotation.rotateY(180 * g4b.deg)
+        rotation.rotateX(slot.rotation_x * g4b.deg)
+        rotation.rotateY(slot.rotation_y * g4b.deg)
         rotation.rotateZ(slot.rotation_z * g4b.deg)
         rotation.invert()
         self.rotations.append(rotation)

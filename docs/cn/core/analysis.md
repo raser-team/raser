@@ -55,7 +55,7 @@ $$\sigma_{68} = \frac{q_{0.84}(X_{\text{in}}) - q_{0.16}(X_{\text{in}})}{2} \tag
 
 几块器件沿束流排成望远镜时（见 [束流望远镜](../bench/telescope.md)），各槽位的团簇位置（[事件重建](reconstruction.md) 的 `cluster_x`、`cluster_y`）按槽位的摆放换到全局坐标（[能量沉积与电离](deposit.md#沿束流的一列) 的式 (17)–(18)，取器件坐标 $z = l_z/2$ 的中面）：
 
-$$\begin{pmatrix} X \\ Y \end{pmatrix} = \begin{pmatrix} P_x \\ P_y \end{pmatrix} + \begin{pmatrix} \cos\phi & -\sin\phi \\ \sin\phi & \cos\phi \end{pmatrix}\begin{pmatrix} s\,(\bar{x}_c - l_x/2) \\ \bar{y}_c - l_y/2 \end{pmatrix}, \qquad Z = P_z + s\,\frac{l_z}{2} \tag{12}$$
+$$\begin{pmatrix} X \\ Y \\ Z' \end{pmatrix} = \mathbf{P} + M \begin{pmatrix} \bar{x}_c - l_x/2 \\ \bar{y}_c - l_y/2 \\ l_z/2 \end{pmatrix}, \qquad Z = P_z + M_{zz}\,\frac{l_z}{2} \tag{12}$$
 
 对每个槽位都恰有一个团簇的事例，用参考层集合 $\mathcal{R}$ 的 $(Z_j, X_j)$ 与 $(Z_j, Y_j)$ 各做一次不加权的最小二乘直线拟合，再求各槽位的残差和参考径迹的卡方：
 
@@ -66,12 +66,19 @@ $$r_{x,s} = k_x Z_s + b_x - X_s, \qquad r_{y,s} = k_y Z_s + b_y - Y_s, \qquad \c
 其中：
 
 - $(\bar{x}_c, \bar{y}_c)$：团簇在槽位器件坐标中的位置，$\mu\text{m}$；
-- $\mathbf{P}$：槽位器件前表面中心的世界坐标，由 `along_beam` 按式 (17) 累加得到，$\mu\text{m}$；$\phi$：槽位的 `rotation_z`（度）；$s$：槽位 `facing` 为 `"upstream"` 时取 $+1$、为 `"downstream"` 时取 $-1$；$l_x, l_y, l_z$：该槽位器件的尺寸，$\mu\text{m}$；
+- $\mathbf{P}$：槽位器件前表面中心的世界坐标，$M$：槽位的转动，均见 [能量沉积与电离](deposit.md#沿束流的一列) 的式 (17)–(18)；$M_{zz}$：$M$ 第三行第三列的元素；不倾斜的槽位 $M$ 只含 `rotation_z` 的转角 $\phi$ 与 `facing` 的翻转，$Z' = Z$，式 (12) 即 $X = P_x + \cos\phi\, s(\bar{x}_c - l_x/2) - \sin\phi\,(\bar{y}_c - l_y/2)$、$Y = P_y + \sin\phi\, s(\bar{x}_c - l_x/2) + \cos\phi\,(\bar{y}_c - l_y/2)$、$Z = P_z + s\, l_z/2$，$s$ 在 `facing` 为 `"upstream"` 时取 $+1$、为 `"downstream"` 时取 $-1$；
+- $Z'$：团簇所在中面点的世界 $z$，倾斜的槽位上随团簇位置变；$Z$：槽位中面中心的世界 $z$；$l_x, l_y, l_z$：该槽位器件的尺寸，$\mu\text{m}$；
 - $(X, Y, Z)$：团簇的全局坐标，$\mu\text{m}$；$\bar{X}, \bar{Z}$：参考层上 $X_j$、$Z_j$ 的算术平均；$k_y$、$b_y$ 把式 (13) 的 $X$ 换成 $Y$；
 - $k_x, k_y$：径迹斜率，无量纲；$b_x, b_y$：径迹截距，$\mu\text{m}$；
 - $r_{x,s}, r_{y,s}$：槽位 $s$（参考层或被测器件）上径迹位置减团簇位置的残差，$\mu\text{m}$；
 - $q_{x,j}, q_{y,j}$：参考层 $j$ 的像素间距在全局 $x$、$y$ 方向的取值，$\mu\text{m}$：$\phi$ 为 $0$ 或 $180$ 时是 $(p_x, p_y)$，为 $90$ 或 $270$ 时是 $(p_y, p_x)$；
 - $\chi^2$：参考层残差按像素均匀分布方差归一化的和，无量纲。
+
+被测器件倾斜（`rotation_x` 或 `rotation_y` 不为 `0`）时，残差不在 $Z$ 处取，而在径迹与它的中面相交处取：记团簇点 $\mathbf{H} = (X, Y, Z')$，中面法向 $\mathbf{n}$ 为 $M$ 的第三列，径迹 $\mathbf{T}(\lambda) = (b_x, b_y, 0) + \lambda (k_x, k_y, 1)$，
+
+$$\lambda^* = \frac{(\mathbf{H} - \mathbf{T}(0)) \cdot \mathbf{n}}{(k_x, k_y, 1) \cdot \mathbf{n}}, \qquad \begin{pmatrix} r_{x,s} \\ r_{y,s} \\ \cdot \end{pmatrix} = M_0\, M^{\mathsf{T}} \bigl(\mathbf{T}(\lambda^*) - \mathbf{H}\bigr) \tag{14a}$$
+
+其中 $M_0$ 是同一槽位去掉倾角后的转动（只含 `rotation_z` 与 `facing`）。$\mathbf{T}(\lambda^*) - \mathbf{H}$ 落在中面内，$M_0 M^{\mathsf{T}}$ 把它转回不倾斜时的方向，所以 $r_{x,s}$、$r_{y,s}$ 仍沿槽位不倾斜时的全局 $x$、$y$，倾角为 $0$ 时式 (14a) 与式 (14) 相同。参考层不能倾斜：径迹只按参考层的 $Z$ 拟合。
 
 被测器件 $x$、$y$ 方向残差分布的宽度用上一节的截断高斯拟合求，得到残差标准差 $\sigma_{\text{Tol}}$。由 `tracking.py` 实现。束流望远镜的径迹拟合与残差见文献 [9]。
 
@@ -202,12 +209,12 @@ $$R_{\text{core}} = R(\mathcal{C}) \tag{17}$$
 
 ### 径迹拟合与被测器件残差宽度（`tracking.py`）
 
-`track_events(hits, placements, roles)` 把一个作业各槽位的重建结果拼成径迹。三个参数都是按槽位名取值的字典，槽位顺序取 `placements` 的顺序；函数只用传入的数据。`hits[槽位]` 是 `SlotHits(event, clusters, cluster_x, cluster_y)`，取自该槽位事件表的同名列。`placements[槽位]` 是 `Placement(front, facing, rotation_z, l_x, l_y, l_z, p_x, p_y)`，`front` 为式 (12) 的 $\mathbf{P}$（`[x, y, z]`，$\mu\text{m}$），由调用方从装置的 `along_beam` 求出。`roles[槽位]` 是 `"reference"` 或 `"dut"`。
+`track_events(hits, placements, roles)` 把一个作业各槽位的重建结果拼成径迹。三个参数都是按槽位名取值的字典，槽位顺序取 `placements` 的顺序；函数只用传入的数据。`hits[槽位]` 是 `SlotHits(event, clusters, cluster_x, cluster_y)`，取自该槽位事件表的同名列。`placements[槽位]` 是 `Placement(front, facing, rotation_z, l_x, l_y, l_z, p_x, p_y, rotation_x, rotation_y)`（`rotation_x`、`rotation_y` 为度，缺省 `0`），`front` 为式 (12) 的 $\mathbf{P}$（`[x, y, z]`，$\mu\text{m}$），由调用方从装置的 `along_beam` 求出。`roles[槽位]` 是 `"reference"` 或 `"dut"`。
 
-1. **输入检查**：三个字典的槽位名不相同时抛 `ValueError`（`the slots of hits, placements and roles differ`）；参考层少于 `2` 个，或参考层的 $Z$ 全相同时抛 `ValueError`（`a track needs reference layers at two or more z`）；`rotation_z` 不是 `0`、`90`、`180`、`270`，或 `facing` 不是 `"upstream"`、`"downstream"` 时抛 `ValueError`。
+1. **输入检查**：三个字典的槽位名不相同时抛 `ValueError`（`the slots of hits, placements and roles differ`）；参考层少于 `2` 个，或参考层的 $Z$ 全相同时抛 `ValueError`（`a track needs reference layers at two or more z`）；`rotation_z` 不是 `0`、`90`、`180`、`270`，或 `facing` 不是 `"upstream"`、`"downstream"` 时抛 `ValueError`；参考层倾斜时抛 `ValueError`（`reference slot <槽位> is tilted: the track is fitted to untilted layers`）。
 2. **事例对齐**：全部槽位事例号的并集升序排列，作为结果的行；某槽位没有记录的事例，该槽位团簇数记 `0`。
 3. **选中**：每个槽位都恰有 `1` 个团簇的事例记 `selected = True`。
-4. **坐标变换与拟合**：团簇数为 `1` 的槽位按式 (12) 求 $(X, Y)$，否则为 `NaN`。选中的事例按式 (13) 求 $k_x, b_x, k_y, b_y$，按式 (14) 求全部槽位的残差与 $\chi^2$；未选中的事例这些量为 `NaN`。
+4. **坐标变换与拟合**：团簇数为 `1` 的槽位按式 (12) 求 $(X, Y)$，否则为 `NaN`。选中的事例按式 (13) 求 $k_x, b_x, k_y, b_y$，按式 (14) 求全部槽位的残差与 $\chi^2$，倾斜的被测器件的残差改按式 (14a)；未选中的事例这些量为 `NaN`。
 5. 返回 `TrackEvents`：`slots`、`roles`、`z`（各槽位的 $Z$）与各列 `event`、`selected`、`x`、`y`（`(events, slots)`）、`kx`、`bx`、`ky`、`by`、`chi2`（`(events,)`）、`residual_x`、`residual_y`（`(events, slots)`）。
 
 `residual_widths(tracks)` 读一个扫描点各作业的 `TrackEvents`。各作业的 `slots`、`roles` 不相同时抛 `ValueError`。对每个角色为 `"dut"` 的槽位，把各作业选中事例的 `residual_x`、`residual_y` 分别接成一列，各调用一次 `core_width`，返回 `{槽位: {"x": 结果, "y": 结果}}`，结果是 `core_width` 的返回字典，单位 $\mu\text{m}$，其中 `"sigma"` 就是该方向的 $\sigma_{\text{Tol}}$。`core_width` 抛 `TooFewValues` 时，该方向的结果换成 `{"events": 样本数, "error": 报错文字}`。
