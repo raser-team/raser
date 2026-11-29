@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from raser.lifecycle import jobs
+from raser.lifecycle import nodes
 from raser.lifecycle import workflow as workflow_module
 from raser.lifecycle.slices import Slice
 from raser.lifecycle.workflow import Workflow
@@ -1354,6 +1355,130 @@ def test_a_job_counts_when_its_slices_have_their_nodes_or_one_of_them_ended_it(
     execute(ending, _counted(seed=7))
     ((_, _, jobs, _),) = workflow_module.jobs_of_points(experiment)
     assert [sorted(mine) for _, mine in jobs] == [["deposits"]]  # it recorded no event
+
+
+def _positions(ran: list[tuple[str, Any]]) -> Workflow:
+    """Two positions over one deposit: a current, a trigger and a
+    reconstruction of each, the positions meeting only at the deposit."""
+
+    def piece(name: str, key: str, needs: tuple) -> Slice:
+        def run(options: dict[str, Any]) -> None:
+            ran.append((name, options[key]))
+
+        return Slice(name, run, keys=(key,), needs=needs)
+
+    return Workflow(
+        name="toy",
+        slices=(
+            piece("deposits", "source", ()),
+            piece("currents.a", "voltage", ("deposits",)),
+            piece("currents.b", "voltage", ("deposits",)),
+            piece("trigger.a", "trigger", ("currents.a",)),
+            piece("trigger.b", "trigger", ("currents.b",)),
+            piece("reconstruction.a", "threshold", ("trigger.a", "currents.a")),
+            piece("reconstruction.b", "threshold", ("trigger.b", "currents.b")),
+        ),
+        keys=("source", "voltage", "trigger", "threshold"),
+        defaults={"source": "beta", "trigger": 1.0, "threshold": 10.0},
+        in_file={"voltage": "device.bias.voltage"},
+    )
+
+
+def test_the_positions_over_one_deposit_are_one_job(
+    started: list[Any],
+    seeded: list[int],
+    disk: dict[str, Any],
+    ran: list[tuple[str, Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workflow = _positions(ran)
+    monkeypatch.setitem(workflow_module.WORKFLOWS, "toy", workflow)
+
+    execute(workflow, _chain_kwargs())
+
+    ((name, values, jobs, others),) = workflow_module.jobs_of_points(tmp_path / "toy")
+    assert (name, values, len(jobs), others) == ("default", {}, 1, [])
+    ((_, chain),) = jobs
+    assert sorted(chain) == [
+        "currents.a",
+        "currents.b",
+        "deposits",
+        "reconstruction.a",
+        "reconstruction.b",
+        "trigger.a",
+        "trigger.b",
+    ]
+
+
+def test_another_threshold_gives_the_point_the_new_reconstructions_of_its_one_job(
+    started: list[Any],
+    seeded: list[int],
+    disk: dict[str, Any],
+    ran: list[tuple[str, Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workflow = _positions(ran)
+    monkeypatch.setitem(workflow_module.WORKFLOWS, "toy", workflow)
+    experiment = tmp_path / "toy"
+    execute(workflow, _chain_kwargs())
+    before = {
+        name: {
+            record["node"]
+            for record in (
+                nodes.read(path.parent)
+                for path in (experiment / "nodes" / workflow_module.stage_of(name)).glob("*/node.json")
+            )
+            if record["inputs"]["slice"] == name
+        }
+        for name in ("reconstruction.a", "reconstruction.b")
+    }
+
+    execute(workflow, _chain_kwargs(threshold=20.0))
+
+    ((_, _, jobs, others),) = workflow_module.jobs_of_points(experiment)
+    assert len(jobs) == 1
+    ((_, chain),) = jobs
+    for name in ("reconstruction.a", "reconstruction.b"):
+        node = nodes.node_dir(experiment, workflow_module.stage_of(name), chain[name]) / "node.json"
+        assert json.loads(node.read_text())["inputs"]["settings"]["threshold"] == 20.0
+        assert chain[name] not in before[name]
+    assert others == [(1, {"threshold": 10.0})]
+
+
+def test_the_positions_of_two_seeds_are_two_jobs(
+    started: list[Any],
+    seeded: list[int],
+    disk: dict[str, Any],
+    ran: list[tuple[str, Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workflow = _positions(ran)
+    monkeypatch.setitem(workflow_module.WORKFLOWS, "toy", workflow)
+    experiment = tmp_path / "toy"
+    execute(workflow, _chain_kwargs(seed=1))
+    execute(workflow, _chain_kwargs(seed=2))
+
+    ((_, _, jobs, others),) = workflow_module.jobs_of_points(experiment)
+    assert (len(jobs), others) == (2, [])
+    seven = [
+        "currents.a",
+        "currents.b",
+        "deposits",
+        "reconstruction.a",
+        "reconstruction.b",
+        "trigger.a",
+        "trigger.b",
+    ]
+    assert [sorted(chain) for _, chain in jobs] == [seven, seven]
+    (_, first), (_, second) = jobs
+    assert first["deposits"] != second["deposits"]
+    for _, chain in jobs:
+        for name in ("currents.a", "currents.b"):
+            node = nodes.node_dir(experiment, workflow_module.stage_of(name), chain[name]) / "node.json"
+            assert json.loads(node.read_text())["inputs"]["upstream"]["deposits"] == chain["deposits"]
 
 
 def test_each_job_of_a_point_has_nodes_of_its_own(
