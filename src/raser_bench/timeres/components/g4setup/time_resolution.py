@@ -14,7 +14,7 @@ G4SETUP = {
         "pcb1": {"shape": "box", "size": [20000, 20000, 1500], "hole": 500, "material": "SiO2", "colour": [0, 0.5, 0.8]},
         "pcb2": {"shape": "box", "size": [20000, 20000, 1500], "hole": 500, "material": "SiO2", "colour": [0, 0.5, 0.8]},
     },
-    "source": {"angle": 0},
+    "source": {"name": "decay/Sr90", "angle": 0},
     "along_beam": [
         "source",
         {"gap": 1990},

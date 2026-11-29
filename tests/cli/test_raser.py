@@ -176,8 +176,7 @@ def test_a_stage_command_given_inside_an_experiment_folder_is_not_taken_for_its_
                 "device": "HPK-Si-PiN",
                 "field": {"voltage": None, "irradiation_flux": None},
                 "deposit": {
-                    "source": "decay/Sr90",
-                    "g4setup": "device_alone",
+                    "g4setup": {"name": "device_alone", "source": "decay/Sr90"},
                     "events_per_job": 1,
                     "generated_per_job": None,
                     "generated_limit": None,

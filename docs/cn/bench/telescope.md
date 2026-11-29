@@ -138,7 +138,7 @@ r_{x,j} &= \hat{x}\!\left(z_j + \frac{l_{z,j}}{2}\right) - \bar{x}_{c,j}, & r_{y
 ```bash
 raser telescope <器件>
 raser telescope <器件> --scan field.voltage=-100,-200
-raser telescope <器件> --set deposit.source=toy/MIP_telescope --set reconstruction.hits=deposit
+raser telescope <器件> --set deposit.g4setup.source=toy/MIP_telescope --set reconstruction.hits=deposit
 ```
 
 第三行是快速跑法。改层间距、朝向或增减层，在 `config.json` 的 `deposit` 段把装置写成带 `name` 的对象、给出整列 `along_beam`，例如把第二块被测器件转 $90^\circ$：
@@ -155,7 +155,7 @@ raser telescope <器件> --set deposit.source=toy/MIP_telescope --set reconstruc
 | --- | --- | --- | --- |
 | `field.voltage` | `null`（取对应器件文件里的偏压） | $\text{V}$ | 该层器件偏置电压 |
 | `field.irradiation_flux` | `null`（取器件文件里的辐照注量，器件文件没有辐照块时为 `0`） | $\text{cm}^{-2}$ | 该层器件辐照注量（$1\ \text{MeV}$ 中子等效注量） |
-| `deposit.source` | 束流组件名 | 无 | 入射粒子束流组件名称或路径 |
+| `deposit.g4setup.source` | 不写（取 `telescope` 装置写的源 `beam/electron_5GeV_spread`） | 无 | 入射粒子束流组件名称或路径 |
 | `deposit.g4setup` | `"telescope"` | 无 | Geant4 束流望远镜装置组件名称或路径 |
 | `deposit.events_per_job` | `1000` | 事例 | 每作业需记录的有效沉积事例数（与 `deposit.generated_per_job` 互斥） |
 | `deposit.generated_per_job` | `null`（不用） | 事例 | 每作业由束流源生成的总事例数（与 `deposit.events_per_job` 互斥） |

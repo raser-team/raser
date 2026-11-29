@@ -138,7 +138,7 @@ Pass the name of the DUT placed in the middle of the telescope on the command li
 ```bash
 raser telescope <device>
 raser telescope <device> --scan field.voltage=-100,-200
-raser telescope <device> --set deposit.source=toy/MIP_telescope --set reconstruction.hits=deposit
+raser telescope <device> --set deposit.g4setup.source=toy/MIP_telescope --set reconstruction.hits=deposit
 ```
 
 The third line is the fast run. To change the layer spacing or orientation, or to add or remove layers, write the setup in the `deposit` section of `config.json` as an object with `name` and give the whole `along_beam` column; for example, to rotate the second DUT by $90^\circ$:
@@ -155,7 +155,7 @@ The table below lists the stage configuration keys shared between `telescope` an
 | --- | --- | --- | --- |
 | `field.voltage` | `null` (uses bias from the corresponding device file) | $\text{V}$ | Bias voltage of that layer's device |
 | `field.irradiation_flux` | `null` (uses irradiation fluence from the device file, or `0` if the device file has no irradiation block) | $\text{cm}^{-2}$ | Irradiation fluence of that layer's device ($1\ \text{MeV}$ neutron-equivalent fluence) |
-| `deposit.source` | Beam component name | None | Incident particle beam component name or path |
+| `deposit.g4setup.source` | not written (the source the `telescope` setup names, `beam/electron_5GeV_spread`) | None | Incident particle beam component name or path |
 | `deposit.g4setup` | `"telescope"` | None | Geant4 beam-telescope setup component name or path |
 | `deposit.events_per_job` | `1000` | events | Number of valid deposited events to record per job (mutually exclusive with `deposit.generated_per_job`) |
 | `deposit.generated_per_job` | `null` (unused) | events | Total number of events generated from the beam source per job (mutually exclusive with `deposit.events_per_job`) |

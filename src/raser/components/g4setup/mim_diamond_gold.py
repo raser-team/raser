@@ -12,7 +12,7 @@ G4SETUP = {
         "FrontAu": {"shape": "box", "size": [4500.0, 4500.0, 0.2], "material": "G4_Au", "colour": [1.0, 0.8, 0.0]},
         "BackAu": {"shape": "box", "size": [4500.0, 4500.0, 0.2], "material": "G4_Au", "colour": [1.0, 0.8, 0.0]},
     },
-    "source": {"angle": 0},
+    "source": {"name": "decay/Sr90", "angle": 0},
     # the alphas enter through the face z = l_z of the device, its top electrode
     "along_beam": ["source", {"gap": 0.3}, "FrontAu", {"slot": "Device", "facing": "downstream"}, "BackAu"],
     "maxstep": 2,

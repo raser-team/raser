@@ -102,7 +102,15 @@ class Workflow:
     # kind of file -> the function that reads the file its option names into
     # a dict, for a file that is not json, such as the SPICE files of a chain
     readers: Mapping = field(default_factory=dict)
+    # kind of file -> (the kind of file it is read from, the function that
+    # reads it from that file): a file that another one names, such as the
+    # source a g4setup names. Made after the options are written into the files.
+    derived: Mapping = field(default_factory=dict)
     in_file: Mapping = field(default_factory=dict)  # option -> where its value sits in a file
+    # Addresses of blocks inside a file, "<kind>.<key>...", whose keys may be
+    # new: a key given below one is added to the block, or replaces the key
+    # there; a file without the block gets an empty one.
+    open_blocks: tuple = ()
     device: bool = True  # the command names a device
     # False: nothing is drawn; a point holds one run, in its own folder, and its
     # job is started by every command: the job itself sees what is left to do.
@@ -1032,17 +1040,28 @@ def _point(workflow, kwargs, options) -> tuple[dict, dict]:
     addresses = {key: in_file(workflow, key) for key in options if "." in key and key not in workflow.keys}
     for key, address in {**addresses, **workflow.in_file}.items():
         *steps, last = address.split(".")
+        if key in workflow.in_file and steps[0] not in files and steps[0] not in ("device", *workflow.devices):
+            continue  # a file that this run does not read, as a slice that does not read the g4setup
         place, walked = files, "the files of this run"
+        block = next((block for block in workflow.open_blocks if address.startswith(block + ".")), None)
+        if block is not None and steps[0] in files:
+            inside = files[steps[0]]
+            for step in block.split(".")[1:]:
+                inside = inside.setdefault(step, {})
         for step in steps:
             if not isinstance(place, dict) or step not in place:
                 raise ValueError(f"{address}: no {step!r} in {walked}")
             place, walked = place[step], step if place is files else f"{walked}.{step}"
-        if key in addresses and (not isinstance(place, dict) or last not in place):
+        new = block is not None
+        if key in addresses and not new and (not isinstance(place, dict) or last not in place):
             raise ValueError(f"{address}: no {last!r} in {walked}")
         if options.get(key) is None:
-            options[key] = place[last]
+            options[key] = place.get(last) if new else place[last]
         else:
             place[last] = options[key]
+    for kind, (origin, read) in workflow.derived.items():
+        if origin in files:
+            files[kind] = read(files[origin])
     return options, files
 
 
@@ -1578,6 +1597,12 @@ def read_config(workflow, root) -> dict:
     return {**{key: raw[key] for key in raw if key not in workflow.sections}, "set": settings, "scan": scan}
 
 
+def _inside_slot(workflow, key) -> bool:
+    """Whether the setting `key` is a key inside the file of a slot, such as
+    deposit.g4setup.source in the g4setup."""
+    return key in workflow.keys and any(key.startswith(slot + ".") for slot in workflow.slots)
+
+
 def written_config(workflow, config) -> dict:
     """`config` as config.json holds it: for an experiment written in
     sections, each section with every setting of it, null where none is
@@ -1588,9 +1613,14 @@ def written_config(workflow, config) -> dict:
     values = {**config.get("set", {}), **config.get("scan", {})}
     out = {key: config[key] for key in ("workflow", "device") if key in config}
     for section in workflow.sections:
-        out[section] = {key.split(".", 1)[1]: values.get(key) for key in workflow.keys if key.startswith(section + ".")}
+        out[section] = {
+            key.split(".", 1)[1]: values.get(key)
+            for key in workflow.keys
+            if key.startswith(section + ".") and not _inside_slot(workflow, key)
+        }
     for address, value in values.items():
-        if address in workflow.keys:
+        inside = _inside_slot(workflow, address)
+        if address in workflow.keys and not (inside and value is not None):
             continue
         slot = next(slot for slot in workflow.slots if address.startswith(slot + "."))
         section, name = slot.split(".", 1)
