@@ -138,11 +138,17 @@ def left_at_the_ends(device, region, pitch):
     return float(np.abs(potential[ends]).max())
 
 
+# The unit of the capacitances of a mesh of each dimension: per area of a
+# one-dimensional mesh, per length of a two-dimensional one.
+CAPACITANCE_UNIT = {1: "F/cm^2", 2: "F/cm", 3: "F"}
+
+
 def capacitances(device, electrode, relative_permittivity):
-    """Capacitance in F/cm from `electrode` to every other one, in a solved
-    weighting field: `electrode` is at 1 V, the others at 0 V and the charge
-    on each is what it holds. The weighting field is solved in a dielectric
-    of the permittivity of vacuum, so that of the material is put back.
+    """Capacitance from `electrode` to every other one, in a solved weighting
+    field, in CAPACITANCE_UNIT of the mesh: `electrode` is at 1 V, the others
+    at 0 V and the charge on each is what it holds. The weighting field is
+    solved in a dielectric of the permittivity of vacuum, so that of the
+    material is put back.
     """
     return {
         name: abs(devsim.get_contact_charge(device=device, contact=name, equation="PotentialEquation"))
@@ -286,7 +292,9 @@ def build(kwargs, write=True):
     # so that all of it is noted before the solve starts.
     mesh_axes(MyDetector)
     if cells_either_side:
-        MyDetector.p_x, MyDetector.l_z, MyDetector.material
+        MyDetector.p_x, MyDetector.l_z
+    if is_wf:
+        MyDetector.material
     if not is_wf and v_goal is None:
         MyDetector.device_dict['bias']['voltage']
     return SimpleNamespace(**{name: value for name, value in locals().items() if name != "kwargs"}, hemt=False)
@@ -419,18 +427,20 @@ def main(kwargs):
 
             # Stored as the weighting field of the bias, as Potential_<bias>V.pkl.
             save_milestone.save_milestone(device=device, v=float(v_goal), path=folder_path,dimension=default_dimension,contact_name=contact,is_wf=is_wf,cells_either_side=cells_either_side or None,axes=mesh_axes(MyDetector),)
+            if not cells_either_side:
+                to_others = capacitances(device, contact, Material(MyDetector.material).permittivity)
+            stored = {
+                "unit": CAPACITANCE_UNIT[default_dimension],
+                "of": contact,
+                "total": sum(to_others.values()),
+                "to": to_others,
+            }
             if cells_either_side:
-                stored = {
-                    "unit": "F/cm",
-                    "of": contact,
-                    "total": sum(to_others.values()),
-                    "to": to_others,
-                    "neighbours_coupled": neighbours_coupled(to_others, crosstalk_tolerance),
-                }
-                with open(
-                    field_pickle_path(os.path.join(folder_path, contact), "Capacitance", float(v_goal)).with_suffix(".json"), "w"
-                ) as stream:
-                    json.dump(stored, stream, indent=1)
+                stored["neighbours_coupled"] = neighbours_coupled(to_others, crosstalk_tolerance)
+            with open(
+                field_pickle_path(os.path.join(folder_path, contact), "Capacitance", float(v_goal)).with_suffix(".json"), "w"
+            ) as stream:
+                json.dump(stored, stream, indent=1)
             save_milestone.save_solved(path, "weighting", float(v_goal))
             devsim.write_devices(file=os.path.join(folder_path,"weightingfield.dat"), type="tecplot")
             
