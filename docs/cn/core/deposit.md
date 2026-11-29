@@ -176,7 +176,7 @@ $$\varepsilon = \frac{\texttt{emitted}}{\texttt{decays}}, \qquad \dot{N}_{\text{
 - $\varepsilon$：出射概率，写作 `deposit.h5` 的属性 `emission_probability`（用到多块时取所用各块的 `sum(emitted) / sum(decays)`）；
 - $n_{\text{nuclides}}$：`nuclides` 中的核素种数；`activity`：每种核素的活度，$\text{Bq}$；$\dot{N}_{\text{emit}}$：准直孔出口面的出射率，$\text{s}^{-1}$。
 
-核素由 `NuclideGeneratorAction`（`G4GeneralParticleSource`，动能 $0$）产生，起始时刻置零与子核截断由 `DecayStackingAction` 完成，判据是轨迹的产生过程子类型为 `RADIOACTIVE_DECAY = 210`。生成第 `0` 块出射分布时，另以源自身跑一次将方向限制放宽到整个前半球（射程截断照常）的对照，把两次的出射概率之比及其统计误差与出射电子动能谱的比较结果写进 `node.json` 的 `emission_check` 键。Geant4 放射性衰变见文献 [5]。
+核素由 `NuclideGeneratorAction`（`G4GeneralParticleSource`，动能 $0$）产生，起始时刻置零与子核截断由 `DecayStackingAction` 完成，判据是轨迹的产生过程子类型为 `RADIOACTIVE_DECAY = 210`；截掉的只是衰变留下的反冲核（Geant4 离子表里子类型为 `generic` 的离子），$\alpha$ 粒子类型也是 `nucleus`、子类型为 `static`，照常输运。生成第 `0` 块出射分布时，另以源自身跑一次将方向限制放宽到整个前半球（射程截断照常）的对照，把两次的出射概率之比及其统计误差与出射电子动能谱的比较结果写进 `node.json` 的 `emission_check` 键。Geant4 放射性衰变见文献 [5]。
 
 ### 沿束流的一列
 
