@@ -1,5 +1,10 @@
 """The Geant4 runtime: g4ppyy and the release of its global managers."""
 
+# h5py first: a Geant4 built against another HDF5 (the LCG one on CVMFS)
+# brings that library into the process, and an h5py imported after it
+# resolves HDF5 calls into it ("ValueError: Not a datatype").
+import h5py  # noqa: F401
+
 from raser.supports import process
 from raser.supports.dependency import MissingDependency
 
