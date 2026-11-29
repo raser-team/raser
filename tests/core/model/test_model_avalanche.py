@@ -5,10 +5,8 @@ from raser.core.model.material import Material
 
 @pytest.mark.parametrize("material", ["Diamond", "SiC"])
 def test_an_avalanche_model_of_silicon_is_refused_for_another_material(material: str) -> None:
-    coefficient = Material(material, avalanche_model="vanOverstraeten").cal_coefficient
-
     with pytest.raises(ValueError, match=f"vanOverstraeten is not defined for {material}"):
-        coefficient(3.0e5, -1, 300.0)
+        Material(material, avalanche_model="vanOverstraeten")
 
 
 @pytest.mark.parametrize(
