@@ -317,7 +317,7 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 
 ### 激光载流子群
 
-`LaserInjection(my_d, laser_dic)` 读入激光键（见“接口”）。未给 `alpha` 时：器件材料为 `"SiC"` 时按式 (7a)、(7b) 以器件的 `temperature` 计算，$\hbar\omega > 3.8\ \text{eV}$ 时抛 `ValueError`；其他材料按式 (7) 查表，组件里没有 `deposit/absorption/<material>.txt` 时抛 `ValueError`，$10^3\lambda$ 小于表的最短波长时抛 `ValueError`，大于最长波长时 $\alpha = 0$。然后先在 $\alpha \ne 0$ 时用 $k = 2$、展宽 $\tau$ 加 SPA 群，再在 `tech == "TPA"` 时用 $k = 4$、展宽 $\tau/\sqrt{2}$ 加 TPA 群。`tech` 不是 `"SPA"`、`"TPA"` 时在加完 SPA 群之后抛 `NameError(tech)`。每次加群（`_add_groups`）的步骤：
+`LaserInjection(my_d, laser_dic, name)` 读入激光键（见“接口”），`name` 是激光的组件名。未给 `alpha` 时：器件材料为 `"SiC"` 时按式 (7a)、(7b) 以器件的 `temperature` 计算，$\hbar\omega > 3.8\ \text{eV}$ 时抛 `ValueError`；其他材料按式 (7) 查表，组件里没有 `deposit/absorption/<material>.txt` 时抛 `ValueError`，$10^3\lambda$ 小于表的最短波长时抛 `ValueError`，大于最长波长时 $\alpha = 0$。然后先在 $\alpha \ne 0$ 时用 $k = 2$、展宽 $\tau$ 加 SPA 群，再在 `tech == "TPA"` 时用 $k = 4$、展宽 $\tau/\sqrt{2}$ 加 TPA 群。`tech` 不是 `"SPA"`、`"TPA"` 时在加完 SPA 群之后抛 `NameError(tech)`。一种吸收都没有（$\alpha = 0$ 的单光子激光，如硅的激光照在碳化硅器件上）时抛 `ValueError`，信息里给出激光名、波长和器件材料。每次加群（`_add_groups`）的步骤：
 
 1. **光路坐标**（`_beam_frame`）：`"top"` 从 $z = 0$ 沿 $+z$，光路长 $l_z$，焦点 $s_f = f_z l_z$，横向坐标 $(u, v) = (x, y)$，中心 $(f_x l_x, f_y l_y)$；`"bottom"` 从 $z = l_z$ 沿 $-z$，光路长 $l_z$，$s_f = l_z - f_z l_z$，$z = l_z - s$；`"edge"` 从 $x = 0$ 沿 $+x$，光路长 $l_x$，$s_f = f_x l_x$，$(u, v) = (y, z)$，中心 $(f_y l_y, f_z l_z)$。其中 $f_x, f_y, f_z$ 为 `fx_rel`、`fy_rel`、`fz_rel`。其他 `direction` 抛 `NameError(direction)`。
 2. **光路采样**：最细尺度 $d = \min\bigl(L_{\text{beam}},\ z_R,\ 10^{6}/\alpha\bigr)$（$\alpha = 0$ 时第三项取 $L_{\text{beam}}$），在 $[0, L_{\text{beam}}]$ 上取 $\lceil 50 L_{\text{beam}}/d \rceil + 1$ 个等距点，按式 (10) 或 (11) 求 $dN/ds$，用梯形法累积得 $M(s)$（乘 $10^{-6}$ 换成每 $\mu\text{m}$），总对数 $N_{\text{tot}} = M(L_{\text{beam}})$。
@@ -325,7 +325,7 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 4. **去掉器件外的群**：只保留 $0 \le u \le$ 横向尺寸、$0 \le v \le$ 横向尺寸的群。近似：器件外的光不穿过器件（代码注释），去掉的群所带的对数随之舍去。
 5. 每个群记下位置与时刻 `central_time`（写入 `track_position`）、对数（`ionized_pairs`）、时间展宽（`time_FWHM`）。
 
-`laser_deposits(my_d, laser_dic)` 把这些群写成事例号 `0` 的一个事例：探测器名 `"Device"`，对数取上面的均值，能量取 $N \cdot \varepsilon \times 10^{-6}$（$\text{MeV}$，由对数按电离能折算），起点等于位置，`t_fwhm` 取 `time_FWHM`；`generated_events = 1`，没有群时事例列表为空。
+`laser_deposits(my_d, laser_dic, name)` 把这些群写成事例号 `0` 的一个事例：探测器名 `"Device"`，对数取上面的均值，能量取 $N \cdot \varepsilon \times 10^{-6}$（$\text{MeV}$，由对数按电离能折算），起点等于位置，`t_fwhm` 取 `time_FWHM`；`generated_events = 1`，没有群时事例列表为空。
 
 ### 文件的写出与读入
 

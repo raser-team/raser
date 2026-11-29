@@ -20,7 +20,7 @@ def _laser(name: str, size: tuple[float, float, float] = (50.0, 50.0, 50.0), **c
         else:
             laser[key] = value
     detector = SimpleNamespace(l_x=size[0], l_y=size[1], l_z=size[2], material="Si")
-    return LaserInjection(detector, laser)
+    return LaserInjection(detector, laser, name)
 
 
 # the two-photon beam the numbers below are worked out for, whatever the laser file says
@@ -143,7 +143,20 @@ def test_material_without_a_table_needs_alpha_in_the_laser_file() -> None:
     detector = SimpleNamespace(l_x=50.0, l_y=50.0, l_z=50.0, material="Diamond")
 
     with pytest.raises(ValueError, match="give alpha"):
-        LaserInjection(detector, laser)
+        LaserInjection(detector, laser, "LA01IR_top_Si")
+
+
+# Deliberate mistake that turns this red: drop the check of a laser that makes no pairs.
+def test_a_laser_the_device_material_does_not_absorb_is_refused_naming_laser_wavelength_and_material() -> None:
+    # 1064 nm is below the SiC gap: one photon makes no pair there, alpha = 0
+    with open(component_path("laser", "LA01IR_top_Si.json")) as file:
+        laser = json.load(file)
+    detector = SimpleNamespace(l_x=50.0, l_y=50.0, l_z=50.0, material="SiC", temperature=300.0)
+    assert absorption_coefficient("SiC", laser["wavelength"] * 1e-3, 300.0) == 0
+
+    with pytest.raises(ValueError) as error:
+        LaserInjection(detector, laser, "LA01IR_top_Si")
+    assert all(word in str(error.value) for word in ("LA01IR_top_Si", "1064 nm", "SiC"))
 
 
 def test_defects_absorb_their_share_of_the_photons_along_the_whole_beam() -> None:
@@ -185,12 +198,12 @@ def test_laser_pulse_is_one_event_of_deposits_with_the_spread_of_its_times(tmp_p
     with open(component_path("laser", "TPA1550_edge_Si.json")) as file:
         laser = {**json.load(file), **TPA, "alpha": 100.0}
     detector = SimpleNamespace(l_x=50.0, l_y=50.0, l_z=50.0, material="Si")
-    deposits = laser_deposits(detector, laser)
+    deposits = laser_deposits(detector, laser, "TPA1550_edge_Si")
     path = tmp_path / "deposit_0.h5"
     write_deposits(path, deposits)
     event = read_deposits(path).events[0]
 
-    groups = LaserInjection(detector, laser)
+    groups = LaserInjection(detector, laser, "TPA1550_edge_Si")
     assert deposits.generated_events == 1 and len(read_deposits(path).events) == 1
     assert sum(event.pairs) == pytest.approx(sum(groups.ionized_pairs))
     # 3.6 eV a pair in silicon
@@ -213,7 +226,7 @@ def test_two_photon_presets_make_a_signal_and_absorb_little(name: str) -> None:
         preset = json.load(file)
     w0 = preset["spacial_FWHM"] / math.sqrt(2 * math.log(2))
     assert preset["l_Rayleigh"] == pytest.approx(math.pi * w0**2 * preset["refractionIndex"] / 1.55, rel=0.01)
-    laser = LaserInjection(SimpleNamespace(l_x=50.0, l_y=50.0, l_z=50.0, material="Si"), preset)
+    laser = LaserInjection(SimpleNamespace(l_x=50.0, l_y=50.0, l_z=50.0, material="Si"), preset, name)
     photons = preset["pulse_energy"] * 1.55e-6 / H_C
     assert 100 < sum(laser.ionized_pairs) < 0.1 * photons
 
@@ -258,7 +271,7 @@ def test_sic_laser_takes_the_absorption_of_its_device_temperature() -> None:
     with open(component_path("laser", "PIL037_top_SiC.json")) as file:
         laser = json.load(file)
     detector = SimpleNamespace(l_x=50.0, l_y=50.0, l_z=50.0, material="SiC", temperature=300.0)
-    alpha = LaserInjection(detector, laser).alpha
+    alpha = LaserInjection(detector, laser, "PIL037_top_SiC").alpha
 
     assert alpha == absorption_coefficient("SiC", 0.375, 300.0)
     assert 900.0 < alpha < 910.0
