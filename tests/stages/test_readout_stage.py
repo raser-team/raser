@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -58,7 +59,7 @@ def _resistive_strips(tmp_path):
 def _field_gives(monkeypatch, solved_f=None, undepleted=None):
     """The field of the device gives the capacitance solved_f [F] of the whole
     device and the undepleted layer (ohm, farad), None where it gives none."""
-    monkeypatch.setattr(readout, "solved_field", lambda *_: None)
+    monkeypatch.setattr(readout, "folder_of", lambda kwargs: Path("field-node"))
     monkeypatch.setattr(
         readout, "field_circuit", lambda *_: (None, solved_f, undepleted)
     )
@@ -189,7 +190,7 @@ def test_a_planar_device_not_fully_depleted_is_read_out_through_its_undepleted_b
             }
         )
     )
-    monkeypatch.setattr(readout, "solved_field", lambda *_: field)
+    monkeypatch.setattr(readout, "folder_of", lambda kwargs: field)
     device = json.loads(device_file("HPK-Si-PiN").read_text(encoding="utf-8"))
     device["bias"] = {"electrode": "top", "voltage": 100.0}
     current = np.zeros((1, 2000))
@@ -259,7 +260,7 @@ def test_a_row_of_strips_is_read_out_through_the_capacitances_its_field_stored(
     (field / f"{bias_v}V.undepleted.json").write_text(
         json.dumps({"undepleted_width_um": 0.0})
     )
-    monkeypatch.setattr(readout, "solved_field", lambda *_: field)
+    monkeypatch.setattr(readout, "folder_of", lambda kwargs: field)
     # 1 fC on the second strip
     current = np.zeros((4, 200))
     current[1, :10] = 1e-15 / (10 * DT_S)
@@ -318,7 +319,7 @@ def test_a_device_without_a_measured_capacitance_takes_the_one_its_field_solved(
     (field / "200.0V.cv.json").write_text(
         json.dumps({"specific_capacitance_pF": 1000.0, "area_factor": 0.0169})
     )
-    monkeypatch.setattr(readout, "solved_field", lambda *_: field)
+    monkeypatch.setattr(readout, "folder_of", lambda kwargs: field)
     device = json.loads(device_file("HPK-Si-PiN").read_text(encoding="utf-8"))
     device.pop("capacitance_pF")
     dt = 5e-12
