@@ -161,8 +161,22 @@ def test_charge_on_a_device_not_fully_depleted_is_held_back_by_its_undepleted_la
     }
     assert from_field.lines == from_file.lines
     late = times > 5e-9
-    expected = 1.0 * 1e-9 * 20 / 80 / 160e-9 * np.exp(-(times - dt_s) / 160e-9)
-    assert voltage[late] == pytest.approx(expected[late], rel=1e-2, abs=1e-8)
+    # the exact voltage of this netlist on the 1 Ohm load: the pad and the
+    # undepleted node, the 1 ns of current between them; once the 15 ps of the
+    # load have passed it is the 20 / 80 left behind, coming with 160 ns
+    # (1 - dt / (2 * 160 ns) of the 1 / 80 of 1 nC a nanosecond, as the current
+    # takes 1 ns to come in)
+    capacitance = np.array([[20e-12, -20e-12], [-20e-12, 80e-12]])
+    conductance = np.diag([1 / (1.0 + 1e-6), 1 / 2e3])
+    rate = -np.linalg.solve(capacitance, conductance)
+    drive = np.linalg.solve(capacitance, np.array([1.0, -1.0])) * 1e-9 / dt_s
+    values, vectors = np.linalg.eig(rate)
+    # after the 1 ns of current, in the eigenbasis of the netlist
+    at_dt = np.linalg.solve(vectors, np.linalg.solve(rate, drive))
+    at_dt = (np.exp(values * dt_s) - 1) * at_dt
+    modes = np.exp(np.outer(values, times[late] - dt_s)) * (vectors[0] * at_dt)[:, None]
+    expected = np.real(modes.sum(axis=0))
+    assert voltage[late] == pytest.approx(expected, rel=1e-2, abs=1e-8)
     assert voltage.sum() * dt_s == pytest.approx(1.0 * 1e-9, rel=1e-2)
 
 
