@@ -43,6 +43,10 @@
             "pad2": [6, 8],
             "pad3": [11, 13]
         },
+        "grounded": {
+            "left": [0, 0],
+            "right": [14, 14]
+        },
         "coupling": {"thickness": 0.2, "permittivity": 3.9}
     },
 
