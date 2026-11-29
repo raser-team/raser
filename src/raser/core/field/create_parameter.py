@@ -124,8 +124,11 @@ def create_parameter(MyDetector, device, region):
         CreateGasConstant(T, device, region)
 
     if "parameter" in MyDetector.device_dict:
+        name = MyDetector.device_dict['parameter']['name']
+        if name not in devsim.get_parameter_list(device=device, region=region):
+            raise ValueError(f"the device file sets parameter {name}, which region {region} does not have")
         devsim.set_parameter(device=device, region=region,
-                             name=MyDetector.device_dict['parameter']['name'],
+                             name=name,
                              value=MyDetector.device_dict['parameter']['value'],)
         
     if "U_const" in MyDetector.device_dict:
