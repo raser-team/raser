@@ -211,7 +211,7 @@ def _store(path, values, points, bias, dimension):
 def import_field(tdr, my_d, folder, asked=None, flip=False):
     """Put the solution in `tdr` into `folder` as the field of `my_d` at the
     bias of the file, with its conductive part and the weighting potential of
-    each read-out electrode, and list them in run.json as solved. Returns
+    each read-out electrode, and list them in node.json as solved. Returns
     that bias."""
     my_d = Reading(my_d)
     bias = bias_of(tdr, my_d.device_dict["bias"]["electrode"], asked)

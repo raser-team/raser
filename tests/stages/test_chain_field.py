@@ -207,7 +207,9 @@ def _solved_field(project: Path, device: dict[str, Any], point: str = "") -> Pat
         "read": {"attributes": {}, "keys": {"doping": {"Acceptors": device["doping"]["Acceptors"]}}, "files": {}},
         "solved": {"potential": [0.0, 200.0], "weighting": [200.0]},
     }
+    core = {key: record.pop(key) for key in ("axes", "read", "solved") if key in record}
     (folder / "run.json").write_text(json.dumps(record))
+    (folder / "node.json").write_text(json.dumps(core))
     return folder
 
 
@@ -258,14 +260,15 @@ def test_the_stamp_of_a_field_changes_with_a_solve_of_it_and_not_with_one_more_b
     folder = _solved_field(tmp_path, device)
     options = {"voltage": 200.0, "irradiation_flux": None}
     first = field.stamp(options, {"device": device})
-    record = json.loads((folder / "run.json").read_text())
+    record = json.loads((folder / "node.json").read_text())
 
     record["solved"]["potential"].append(300.0)  # another experiment's bias
-    (folder / "run.json").write_text(json.dumps(record))
+    (folder / "node.json").write_text(json.dumps(record))
     assert field.stamp(options, {"device": device}) == first
 
-    record["commit"] = "def"  # solved again, by other code
-    (folder / "run.json").write_text(json.dumps(record))
+    run = json.loads((folder / "run.json").read_text())
+    run["commit"] = "def"  # solved again, by other code
+    (folder / "run.json").write_text(json.dumps(run))
     assert field.stamp(options, {"device": device}) not in (first, None)
 
 

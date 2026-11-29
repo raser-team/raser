@@ -17,6 +17,7 @@ from raser.core.device.build_device import Detector
 from raser.core.field.reading import changed
 from raser.core.field.solved import DEFAULT_MODE
 from raser.core.field.solved import HAS_DEVSIM
+from raser.core.field.solved import record_of
 from raser.core.field.solved import solved_field
 from raser.lifecycle.slices import Shared
 from raser.lifecycle.workflow import WORKFLOWS
@@ -49,9 +50,8 @@ def _bias(kwargs):
 
 
 def _solved(kwargs, asset, at):
-    """Whether run.json of the folder lists `asset` at `at` among what is solved."""
-    record = Path(kwargs["_run_path"]) / "run.json"
-    listed = json.loads(record.read_text()).get("solved", {}) if record.is_file() else {}
+    """Whether node.json of the folder lists `asset` at `at` among what is solved."""
+    listed = record_of(kwargs["_run_path"]).get("solved", {})
     return at in listed.get(asset, [])
 
 
@@ -282,7 +282,7 @@ def ready(options, files):
         folder = solved_field(my_d, my_d.voltage, _flux_of_run(my_d, options))
     except (FileNotFoundError, ValueError):
         return None
-    old = json.loads((folder / "run.json").read_text())
+    old = {**json.loads((folder / "run.json").read_text()), **record_of(folder)}
     if outdated(old, {"options": old["options"], "files": {"device": device}}) is not None:
         return None
     return folder
@@ -295,7 +295,7 @@ def stamp(options, files):
     folder = ready(options, files)
     if folder is None:
         return None
-    record = json.loads((folder / "run.json").read_text())
+    record = {**json.loads((folder / "run.json").read_text()), **record_of(folder)}
     made_from = {key: record.get(key) for key in ("commit", "options", "files", "read")}
     return hashlib.sha256(json.dumps(made_from, sort_keys=True).encode()).hexdigest()[:16]
 

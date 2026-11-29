@@ -313,7 +313,7 @@ def test_field_gives_a_planar_device_its_undepleted_bulk_for_its_area(tmp_path):
     # 10 um of the 50 um left undepleted at 100 V: 9.4 Ohm cm^2 and 262 pF per
     # cm^2 of the field, on the 0.0169 cm^2 of HPK-Si-PiN
     device = _device(bias={"electrode": "top", "voltage": 100.0})
-    (tmp_path / "run.json").write_text(
+    (tmp_path / "node.json").write_text(
         json.dumps(
             {
                 "files": {"device": {"det_name": "HPK-Si-PiN", "area_factor": 0.0169}},
@@ -353,7 +353,7 @@ def test_field_gives_a_row_of_strips_the_capacitances_it_stored(tmp_path):
     stored.parent.mkdir(parents=True)
     stored.write_text(json.dumps(ROW))
     # fully depleted at its bias of -500 V
-    (tmp_path / "run.json").write_text(
+    (tmp_path / "node.json").write_text(
         json.dumps(
             {
                 "files": {"device": {"det_name": "ITk-Si-strip"}},
@@ -382,7 +382,7 @@ def test_field_gives_a_row_on_a_resistive_layer_no_capacitances_between_strips(
         resistive_layer={"sheet_resistance": 1000.0, "strips": {"left": [2, 4]}},
     )
     bias_v = float(device.voltage)
-    (tmp_path / "run.json").write_text(
+    (tmp_path / "node.json").write_text(
         json.dumps(
             {
                 "files": {"device": {"det_name": "ITk-Si-strip"}},
@@ -403,7 +403,7 @@ def test_field_gives_a_device_the_capacitance_it_solved_at_its_bias(tmp_path):
     # 200 pF per cm^2 of the mesh on the 0.0169 cm^2 of HPK-Si-PiN at 200 V;
     # its file here has no measured capacitance
     device = _device()
-    (tmp_path / "run.json").write_text(
+    (tmp_path / "node.json").write_text(
         json.dumps(
             {
                 "files": {"device": {"det_name": "HPK-Si-PiN", "area_factor": 0.0169}},

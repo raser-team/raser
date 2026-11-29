@@ -21,13 +21,17 @@ def _device(change=lambda content: None) -> Detector:
 def _field(folder: Path, flux=None, solved=None, read=True, mode="full") -> None:
     """A field folder as a solve of HPK-Si-PiN leaves it."""
     reading = Reading(_device())
+    reading.det_name  # a solve reads the name of the device it builds
     reading.device_dict["doping"]["Donors"]
     record = {"options": {"irradiation_flux": flux, "mode": mode}, "files": {"device": device_json("HPK-Si-PiN")}}
     if read:
         record["read"] = reading.read
     record["solved"] = {"potential": [0.0, 100.0], "weighting": [0.0, 100.0]} if solved is None else solved
     folder.mkdir(parents=True, exist_ok=True)
+    # the lifecycle writes the options in run.json, the solve what it read and solved in node.json
+    core = {key: record.pop(key) for key in ("axes", "read", "solved") if key in record}
     (folder / "run.json").write_text(json.dumps(record))
+    (folder / "node.json").write_text(json.dumps(core))
 
 
 @pytest.fixture
