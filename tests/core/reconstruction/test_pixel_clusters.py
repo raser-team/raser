@@ -224,7 +224,7 @@ def test_event_table_of_deposits_is_read_back_from_its_file_as_written(
 @pytest.mark.root
 def test_hitmap_is_written_as_a_png(tmp_path) -> None:
     deposits = Deposits(
-        1, None, None, [deposit_event(1, [("a", 30.0, 80.0, 10.0, 100.0)])]
+        1, {}, "any", None, [deposit_event(1, [("a", 30.0, 80.0, 10.0, 100.0)])]
     )
     table = table_from_deposits(deposits, "a", DEVICE)
 
