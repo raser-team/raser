@@ -172,6 +172,8 @@ def draw_drift_path(my_d, deposits, my_f, my_current, path, event):
     
     # 添加图例
     legend = _place_legend(ROOT.gPad, [mg], 0.22, 0.18)
+    # the paths may leave no room: a white ground would hide some of them
+    legend.SetFillStyle(0)
     
     # 创建临时图形用于图例
     dummy_hole = ROOT.TGraph()
