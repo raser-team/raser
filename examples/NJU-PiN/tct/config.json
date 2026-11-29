@@ -9,7 +9,11 @@
     "laser": "PIL037_top_SiC"
   },
   "readout": {
-    "amplifier": "SantaCruz+Gali52+Termination50"
+    "amplifier": "SantaCruz+Gali52+Termination50",
+    "sheet_resistance": null,
+    "pre_window_ns": 15.0,
+    "max_post_window_ns": 1000.0,
+    "cable": null
   },
   "names": {},
   "same_seeds": false

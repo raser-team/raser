@@ -10,7 +10,17 @@ from raser.lifecycle.slices import Slice
 from raser.lifecycle.workflow import Workflow
 
 SECTIONS = ("field", "deposit", "readout")
-KEYS = ("field.voltage", "field.mode", "deposit.laser", "readout.amplifier")
+KEYS = (
+    "field.voltage",
+    "field.mode",
+    "deposit.laser",
+    "readout.amplifier",
+    "readout.sheet_resistance",
+    "readout.pre_window_ns",
+    "readout.max_post_window_ns",
+    "readout.cable",
+)
+READOUT = KEYS[3:]  # those of the readout slice, as in the chain
 COMPONENTS = {"laser": "deposit.laser"}  # kind of file -> the setting naming it
 SLOTS = {"deposit.laser": "laser"}  # a key inside the laser is deposit.laser.<key>
 IN_FILE = {"field.voltage": "device.bias.voltage"}  # setting -> where it sits in a file
@@ -54,7 +64,7 @@ class Tct(Experiment):
                     keys=("field.voltage", "field.mode", "deposit.laser"),
                     kinds=("deposit.laser",),
                 ),
-                Slice("readout", _waveforms, keys=("readout.amplifier",), new_events=False),
+                Slice("readout", _waveforms, keys=READOUT, new_events=False),
             ),
             seeds=False,
         )
