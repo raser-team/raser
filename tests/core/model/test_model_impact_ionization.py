@@ -53,3 +53,9 @@ def test_thornber_coefficients_of_4h_sic_take_the_konstantinov_parameters(field:
 
     assert THORNBER["electron"].value(E=field, T=300.0) == pytest.approx(electron, rel=1e-12)
     assert THORNBER["hole"].value(E=field, T=300.0) == pytest.approx(hole, rel=1e-12)
+
+
+def test_thornber_coefficients_are_zero_at_zero_field() -> None:
+    # the limit of both expressions as the field goes to zero
+    assert THORNBER["electron"].value(E=0.0, T=300.0) == 0.0
+    assert THORNBER["hole"].value(E=0.0, T=300.0) == 0.0
