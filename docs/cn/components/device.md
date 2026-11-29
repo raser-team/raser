@@ -5,9 +5,9 @@
 ```mermaid
 flowchart LR
     FILE["器件文件 (.json)"] --> DET["Detector 器件对象 (core/device)"]
-    DET -- "doping, bias, temperature, area_factor, default_dimension / field_dimension, read_out_contact, irradiation" --> FLD["field"]
+    DET -- "doping, bias, temperature, area_factor, default_dimension / field_dimension, read_out_contact, irradiation, material, mobility_model, enable_gain, avalanche_model" --> FLD["field"]
     DET -- "l_x, l_y, l_z, material" --> DEP["deposit"]
-    DET -- "read_out_contact, electrodes, irradiation, enable_trapping, trapping_model, enable_gain, avalanche_model, material, temperature" --> CUR["current"]
+    DET -- "read_out_contact, electrodes, irradiation, enable_trapping, trapping_model, enable_gain, avalanche_model, mobility_model, material, temperature" --> CUR["current"]
     DET -- "capacitance_pF, undepleted_resistance_ohm, undepleted_capacitance_pF, bias, read_out_contact" --> RDO["readout"]
     FLD -- "电场、权重势、俘获率、导电标志" --> CUR
     FLD -- "结电容、条间互容、未耗尽层电阻和电容" --> RDO
@@ -84,8 +84,9 @@ flowchart LR
 | `enable_lifetime_decay` | `False` | 无 | 为真时载流子按 `electron_lifetime`、`hole_lifetime` 作有限寿命衰减 |
 | `electron_lifetime`, `hole_lifetime` | 无（`enable_lifetime_decay` 为真时必填） | `s` | 电子、空穴的寿命，大于 `0` |
 | `trapping_model` | 缺省时确定性模式、不释放、俘获率倍率 `1`、无空间涨落 | 见 [current.md](../core/current.md#器件文件读取的键) | 俘获模型块，含 `mode`（`"deterministic"`、`"stochastic"`）、`electron_release_time`、`hole_release_time`（`s`）、`trapping_rate_scale`（`electron`、`hole`）与 `spatial_variation`；各键含义、缺省与待拟合的数值见 [current.md](../core/current.md#俘获) |
-| `avalanche_model` | `None` | 无 | 碰撞电离倍增模型名称，取 `"vanOverstraeten"`、`"Okuto"` 或 `"Hatakeyama"`（DEVSIM 场求解另支持 `"NoAvalanche"`、`"CustomAvalanche"`、`"Fine_exponential_models"`、`"Tunnel"`） |
-| `enable_gain` | `False` | 无 | 是否启用载流子雪崩倍增，为 `true` 时必须同时提供 `avalanche_model` |
+| `mobility_model` | 材料缺省模型（`"Si"`: `"Selberherr"`；`"SiC"`: `"Das"`；`"Diamond"`: `"Pernegger"`） | 无 | 迁移率模型名称，`"Si"` 另可取 `"Reggiani"`；场求解与 current 用同一个模型，名字不认识时抛出 `ValueError` |
+| `avalanche_model` | 材料缺省模型（`"Si"`: `"vanOverstraeten"`；`"SiC"`: `"Hatakeyama"`；`"Diamond"`: 无） | 无 | 碰撞电离倍增模型名称，`"Si"` 取 `"vanOverstraeten"`、`"Okuto"`，`"SiC"` 取 `"Hatakeyama"`、`"Fine_exponential_models"`；场求解与 current 用同一个模型，名字不认识时抛出 `ValueError` |
+| `enable_gain` | `False` | 无 | 是否启用载流子雪崩倍增；为 `true` 而材料没有雪崩模型（`"Diamond"`）时抛出 `ValueError` |
 | `gain_pair_threshold` | `0.05` | 对 | 多维场 `"local_path"` 倍增模式下触发发射新增益团簇的最小累积对数（负值截断为 `0.0`） |
 | `gain_max_carriers` | `50000` | 团簇 | 多维场 `"local_path"` 倍增模式下单事例允许生成的最大增益团簇数；$\le 0$ 时不设上限 |
 | `local_gain_emit_slices` | `1` | 团簇 | 多维场 `"local_path"` 倍增模式下每次发射沿步段等分生成的子团簇数（至少为 `1`） |
@@ -116,12 +117,11 @@ flowchart LR
 | `field_interpolation_bins` | `None`（3D 插值默认 `{"x": 30, "y": 30, "z": 30}`） | 个 | `DevsimField` 将三维非结构化点云插值到规则网格时的各轴箱数 |
 | `hemt_physics` | 无（可选） | 迁移率 `cm^2/(V s)`、电压 `V`、长度 `nm` | `hemt_physics.transport_model == "drift_diffusion_v1"` 时启用二维 AlGaN/GaN HEMT 直流转移特性求解器 |
 
-物理模型按名字注册，器件文件按名字选用；每种材料有缺省选用的模型（见 [`core/model`](../core/model.md)）。其余与器件物理和等效电路相关的参数（真空介电常数、各材料缺省选用的迁移率模型、导电区判定阈值、权重场导电边介电常数放大倍数、铝注入碳化硅阻性层拟合参数）均写死在代码里，器件文件中没有对应的键：
+物理模型按名字注册，器件文件按名字选用；每种材料有缺省选用的模型（见 [`core/model`](../core/model.md)）。其余与器件物理和等效电路相关的参数（真空介电常数、导电区判定阈值、权重场导电边介电常数放大倍数、铝注入碳化硅阻性层拟合参数）均写死在代码里，器件文件中没有对应的键：
 
 | 常数名或固定项 | 值 | 单位 | 定义位置与含义 |
 | --- | --- | --- | --- |
 | `EPSILON_0_F_PER_M` / `VACUUM_PERMITTIVITY_F_M` | `8.8541878128e-12` | `F/m` | `src/raser/core/device/build_device.py:20`、`src/raser/core/field/circuit_parameters.py:17`，平行板结电容与阻性层介电耦合电容计算使用的真空介电常数 |
-| 缺省迁移率模型 | `"Si"`: `"Selberherr"`；`"SiC"`: `"Das"`；`"Diamond"`: `"Pernegger"` | 无 | `src/raser/core/model/material.py:46`、`:53`、`:59`、`src/raser/core/current/cal_current.py:313`，各材料缺省选用的迁移率模型 |
 | `ELEMENTARY_CHARGE` / `ELEMENTARY_CHARGE_C` | `1.602176634e-19` | `C` | `src/raser/core/field/conductive.py:9`、`src/raser/core/field/implanted_aluminium.py:15`，电导率与阻性层方阻换算使用的元电荷 |
 | `RESISTIVITY` | `10.0` | `Ohm cm` | `src/raser/core/field/conductive.py:10`，判定网格节点为高导电区的电阻率上限 |
 | `UNDEPLETED` | `0.5` | 无量纲 | `src/raser/core/field/conductive.py:11`，判定有净掺杂节点尚未耗尽的载流子浓度与净掺杂浓度之比下限 |
@@ -142,7 +142,7 @@ flowchart LR
 2. **校验布局与生成派生属性（`Detector.__init__`）**：
    - 将 JSON 字典深拷贝为 `device_dict`，把所有顶层键写入 `Detector` 同名属性，并提取 `voltage = float(device_dict["bias"]["voltage"])`（单位 `V`）与 `dimension = device_dict.get("field_dimension", device_dict["default_dimension"])`。
    - 校验 `electrodes` 必须属于 `("pad", "strip", "pixel")`，且 `device_dict` 必须完整包含 `LAYOUT_KEYS[electrodes]` 中的键、不得包含其他布局的专属键，否则抛出 `ValueError`。
-   - 计算雪崩标志 `has_avalanche = (avalanche_model is not None) and bool(enable_gain)`；若 `enable_gain` 为真而 `avalanche_model` 为 `None`，抛出 `ValueError`。
+   - 读取可选键 `mobility_model`（不写时为 `None`，即材料缺省模型）；雪崩标志 `has_avalanche = bool(enable_gain)`；`has_avalanche` 为真时 `avalanche_model` 取 `Material(material, avalanche_model=...)` 的模型（不写时为材料缺省），材料没有雪崩模型时抛出 `ValueError`。
 
 ### `field` 环节（`stages/field`、`core/field`）
 

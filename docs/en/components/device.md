@@ -5,9 +5,9 @@ Device component files (`components/device/<device_name>.json` or `device.json` 
 ```mermaid
 flowchart LR
     FILE["Device file (.json)"] --> DET["Detector object (core/device)"]
-    DET -- "doping, bias, temperature, area_factor, default_dimension / field_dimension, read_out_contact, irradiation" --> FLD["field"]
+    DET -- "doping, bias, temperature, area_factor, default_dimension / field_dimension, read_out_contact, irradiation, material, mobility_model, enable_gain, avalanche_model" --> FLD["field"]
     DET -- "l_x, l_y, l_z, material" --> DEP["deposit"]
-    DET -- "read_out_contact, electrodes, irradiation, enable_trapping, trapping_model, enable_gain, avalanche_model, material, temperature" --> CUR["current"]
+    DET -- "read_out_contact, electrodes, irradiation, enable_trapping, trapping_model, enable_gain, avalanche_model, mobility_model, material, temperature" --> CUR["current"]
     DET -- "capacitance_pF, undepleted_resistance_ohm, undepleted_capacitance_pF, bias, read_out_contact" --> RDO["readout"]
     FLD -- "Electric field, weighting potential, trapping rate, conductive flag" --> CUR
     FLD -- "Junction capacitance, inter-strip capacitance, undepleted resistance and capacitance" --> RDO
@@ -84,8 +84,9 @@ The only keys users can set in a device JSON file are listed in the tables below
 | `enable_lifetime_decay` | `False` | None | When true, carriers decay with the finite lifetimes `electron_lifetime` and `hole_lifetime` |
 | `electron_lifetime`, `hole_lifetime` | None (required when `enable_lifetime_decay` is true) | `s` | Lifetime of electrons and holes, above `0` |
 | `trapping_model` | When omitted, deterministic mode, no release, trapping-rate scale `1`, no spatial variation | See [current.md](../core/current.md#keys-read-from-the-device-file) | Trapping-model block with `mode` (`"deterministic"`, `"stochastic"`), `electron_release_time`, `hole_release_time` (`s`), `trapping_rate_scale` (`electron`, `hole`), and `spatial_variation`; meanings, defaults, and values to be fitted are in [current.md](../core/current.md#trapping) |
-| `avalanche_model` | `None` | None | Impact-ionization multiplication model name: `"vanOverstraeten"`, `"Okuto"`, or `"Hatakeyama"` (DEVSIM field solving additionally supports `"NoAvalanche"`, `"CustomAvalanche"`, `"Fine_exponential_models"`, `"Tunnel"`) |
-| `enable_gain` | `False` | None | Whether to enable carrier avalanche multiplication; when `true`, `avalanche_model` must also be provided |
+| `mobility_model` | The material's default (`"Si"`: `"Selberherr"`; `"SiC"`: `"Das"`; `"Diamond"`: `"Pernegger"`) | None | Mobility model name, `"Reggiani"` also for `"Si"`; the field solve and current use the same model, and an unknown name raises `ValueError` |
+| `avalanche_model` | The material's default (`"Si"`: `"vanOverstraeten"`; `"SiC"`: `"Hatakeyama"`; `"Diamond"`: none) | None | Impact-ionization multiplication model name, `"vanOverstraeten"` or `"Okuto"` for `"Si"`, `"Hatakeyama"` or `"Fine_exponential_models"` for `"SiC"`; the field solve and current use the same model, and an unknown name raises `ValueError` |
+| `enable_gain` | `False` | None | Whether to enable carrier avalanche multiplication; `true` for a material without an avalanche model (`"Diamond"`) raises `ValueError` |
 | `gain_pair_threshold` | `0.05` | pairs | Minimum accumulated pair count required to emit a new gain cluster in multidimensional-field `"local_path"` multiplication mode (negative values are clamped to `0.0`) |
 | `gain_max_carriers` | `50000` | clusters | Maximum number of gain clusters allowed per event in multidimensional-field `"local_path"` multiplication mode; unlimited when $\le 0$ |
 | `local_gain_emit_slices` | `1` | clusters | Number of sub-clusters evenly split along the step segment per emission in multidimensional-field `"local_path"` multiplication mode (at least `1`) |
@@ -116,12 +117,11 @@ The only keys users can set in a device JSON file are listed in the tables below
 | `field_interpolation_bins` | `None` (`{"x": 30, "y": 30, "z": 30}` by default for 3D interpolation) | count | Per-axis bin counts used by `DevsimField` when interpolating a 3D unstructured point cloud onto a regular grid |
 | `hemt_physics` | None (optional) | `cm^2/(V s)` for mobility, `V` for voltage, `nm` for length | Enables the 2D AlGaN/GaN HEMT DC transfer-characteristic solver when `hemt_physics.transport_model == "drift_diffusion_v1"` |
 
-Physical models are registered by name and selected by name in device files; each material has default selected models (see [`core/model`](../core/model.md)). All remaining parameters related to device physics and equivalent circuits (vacuum permittivity, default selected mobility models for each material, conductive-region thresholds, weighting-field permittivity multiplier on conductive edges, and fit parameters for aluminum-implanted SiC resistive layers) are hardcoded in the code and have no corresponding keys in device files:
+Physical models are registered by name and selected by name in device files; each material has default selected models (see [`core/model`](../core/model.md)). All remaining parameters related to device physics and equivalent circuits (vacuum permittivity, conductive-region thresholds, weighting-field permittivity multiplier on conductive edges, and fit parameters for aluminum-implanted SiC resistive layers) are hardcoded in the code and have no corresponding keys in device files:
 
 | Constant or Fixed Item | Value | Unit | Definition Location and Meaning |
 | --- | --- | --- | --- |
 | `EPSILON_0_F_PER_M` / `VACUUM_PERMITTIVITY_F_M` | `8.8541878128e-12` | `F/m` | `src/raser/core/device/build_device.py:20`, `src/raser/core/field/circuit_parameters.py:17`, vacuum permittivity used in parallel-plate junction capacitance and resistive-layer dielectric coupling capacitance calculations |
-| Default mobility models | `"Si"`: `"Selberherr"`; `"SiC"`: `"Das"`; `"Diamond"`: `"Pernegger"` | None | `src/raser/core/model/material.py:46`, `:53`, `:59`, `src/raser/core/current/cal_current.py:313`, default selected mobility model for each material |
 | `ELEMENTARY_CHARGE` / `ELEMENTARY_CHARGE_C` | `1.602176634e-19` | `C` | `src/raser/core/field/conductive.py:9`, `src/raser/core/field/implanted_aluminium.py:15`, elementary charge used in conductivity and resistive-layer sheet-resistance conversions |
 | `RESISTIVITY` | `10.0` | `Ohm cm` | `src/raser/core/field/conductive.py:10`, upper resistivity threshold for classifying a mesh node as highly conductive |
 | `UNDEPLETED` | `0.5` | dimensionless | `src/raser/core/field/conductive.py:11`, lower threshold on the ratio of carrier concentration to net doping concentration for classifying a net-doped node as undepleted |
@@ -142,7 +142,7 @@ Physical models are registered by name and selected by name in device files; eac
 2. **Validating layout and deriving attributes (`Detector.__init__`)**:
    - Deep-copies the JSON dictionary into `device_dict`, assigns all top-level keys to identically named attributes of `Detector`, and extracts `voltage = float(device_dict["bias"]["voltage"])` (in `V`) and `dimension = device_dict.get("field_dimension", device_dict["default_dimension"])`.
    - Validates that `electrodes` is one of `("pad", "strip", "pixel")`, and that `device_dict` contains all keys in `LAYOUT_KEYS[electrodes]` and no keys exclusive to another layout; otherwise raises `ValueError`.
-   - Computes the avalanche flag `has_avalanche = (avalanche_model is not None) and bool(enable_gain)`; raises `ValueError` if `enable_gain` is true while `avalanche_model` is `None`.
+   - Reads the optional key `mobility_model` (`None` when absent, the material's default); the avalanche flag `has_avalanche = bool(enable_gain)`; when `has_avalanche` is true, `avalanche_model` is the model of `Material(material, avalanche_model=...)` (the material's default when absent), and a material without an avalanche model raises `ValueError`.
 
 ### `field` Stage (`stages/field`, `core/field`)
 

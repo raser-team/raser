@@ -52,6 +52,7 @@ def _lgad():
         dimension=1,
         is_plugin=lambda: False,
         material="Si",
+        mobility_model=None,
         temperature=300.0,
         l_x=100.0,
         l_y=100.0,
