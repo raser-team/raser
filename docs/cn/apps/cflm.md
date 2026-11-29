@@ -58,18 +58,13 @@ $$x = \frac{l_x}{2} - Y + (i + 0.5)\,l_x, \qquad y = \frac{l_y}{2} + Z - \bigl(1
 4. **24 路电子学读出、数字化、触发与事件重建（`readout`、`digitizer`、`trigger`、`reconstruction` 节点）**：各环节每个作业 `1` 个节点；对每个有上游 `.h5` 文件的位置 `<pos>`，依次在各自节点内执行：`readout` 调用 `ngspice` 求解前端放大器链输出电压波形并叠加频域热噪声，写出 `readout.<pos>.h5`；`digitizer` 按模拟带宽、采样率与量化位数把波形量化为码，写出 `digitizer.<pos>.h5`（格式见[`stages/digitizer`](../stages/digitizer.md)）；`trigger` 按触发条件判选被记录的事例，写出含事例号数据集 `event`（`int64`）的 `trigger.<pos>.h5`；`reconstruction` 读 `digitizer.<pos>.h5` 里被 `trigger.<pos>.h5` 记录的事例，按 `lsb_V`、`offset_V` 把量化码换回电压（$\text{V}$，采样时刻为 `t0 + k·sampling_period`），扣除前段内的基线提取幅度与定时特征，将找到团簇种子的事例记为 `selected`，写出 `reconstruction.<pos>.h5`。无上游文件的焊盘不写对应 `.h5` 文件。
 5. **统计（`analysis` 节点）**：每个扫描点 `1` 个 `analysis` 节点。局限：`analysis` 现在只统计单电极的结果，多电极、多位置的统计（例如 telescope 的残差、cflm 各焊盘的汇总）还没做。
 
-此外，`src/raser_app/cflm/` 下还包含一组独立于 `raser cflm` 仿真链的次级粒子分布辅助脚本：
-
-- `cflm_spd.py`（读取 `cflm_spd.json`：世界半边长 $6000\ \text{mm}$，铜管全长 `Pipe_Z = 6000` $\text{mm}$、中心 $z = 2000\ \text{mm}$，步长上限 $1\ \text{mm}$）：在无焊盘情况下记录从铜束流管穿出 $x = -31\ \text{mm}$ 与 $x = +31\ \text{mm}$ 平面的次级粒子名称与 $(z, y)$ 交点坐标，写出 `<PosBaseName>_nx.txt` 与 `<PosBaseName>_px.txt`；
-- `data_file.py`、`p1_sample.py`、`spd_dis.py`、`spd_plot.py`：`data_file.py` 读 `lossposition_CEPC.xlsx` 并写出 `src/raser_app/cflm/input/datafile_p1.root`（输入目录不在仓库中），其余脚本读这个 ROOT 文件或 `SecondaryParticle_*_{nx,px}.txt`，抽样泊松击中数或批量改写 `cflm_spd.json` 调用 `cflm_spd.main()` 并绘制次级 $\gamma$ 与 $e^-$ 的空间分布图。
-
 `cflm` 中的内置常数如下表：
 
 | 常数名或固定项 | 取值 | 单位 | 定义位置与含义 |
 | --- | --- | --- | --- |
 | `PADS` | `24` 个位置（`I_-3_0` 至 `II_2_1`） | 个 | `src/raser_app/cflm/__init__.py`，两侧（`I`、`II`）$\times$ `6` 行（`i = -3..2`）$\times$ `2` 列（`j = 0..1`）焊盘位置元组 |
 | 环节节点布局 | 每作业 `deposit` 至 `reconstruction` 各 `1` 个节点；每扫描点 `field`、`analysis` 各 `1` 个节点 | 节点 | `src/raser_app/cflm/__init__.py`，`deposit` 节点写单份 `deposit.h5`，`current` 至 `reconstruction` 节点内按 `24` 块焊盘位置各写带 `.<pos>` 后缀的文件 |
-| 世界立方体半边长 | `2000`（`cflm_p1.py`）；`6000`（`cflm_spd.py`） | $\text{mm}$ | `src/raser_app/cflm/cflm_p1.py`、`cflm_spd.py`，Geant4 世界体半尺寸 |
+| 世界立方体半边长 | `2000` | $\text{mm}$ | `src/raser_app/cflm/cflm_p1.py`，Geant4 世界体半尺寸 |
 | 束流管与焊盘旋转角 | `3 * pi / 2`（`270`） | $\text{rad}$（$\text{deg}$） | `src/raser_app/cflm/cflm_p1.py`，将焊盘局部坐标旋转贴合铜管两侧外壁的绕 $Z$ 轴旋转角 |
 | Geant4 `"SiC"` 密度与配比 | `3.21`（Ioffe NSM 数据库，Levinshtein et al. (2001)），`50 : 50` | $\text{g/cm}^3$, `%` | `src/raser_app/cflm/cflm_p1.py`，构建碳化硅焊盘材料时的固定密度与硅、碳原子百分比 |
 | 沉积步固定时刻 `t` | `0.0` | $\text{s}$ | `src/raser_app/cflm/deposits.py`，`cflm_p1` 沉积步未携带时间戳时写入 `deposit.h5` 的固定时刻 |
@@ -166,4 +161,3 @@ raser cflm --scan field.voltage=-300,-500
 | `nodes/reconstruction/<节点号>/reconstruction.<pos>.h5` | [`reconstruction`](../stages/reconstruction.md) | 焊盘 `<pos>` 对 `digitizer.<pos>.h5` 中被 `trigger.<pos>.h5` 记录事例重建的事件特征表（无对应输入时不写对应 `.h5`）：属性 `electrodes`、`threshold`、`amplitude_threshold`、`fractions`、`edge`；数据集 `event`、`selected`、`cluster_size`、`cluster_center`、`traced`、`baseline`、`noise`、`amplitude`、`above`、`ToA`、`ToT`、`CoG`、`area`、`CFD` | 电压与阈值 $\text{V}$，时间 $\text{s}$，面积 $\text{V}\cdot\text{s}$ |
 | `points/<点名>/analysis/result.json`, `events.h5` 及单点图；`work/cflm/analysis/points.json`, `trend.png`, `trend.pdf` | [`analysis`](../stages/analysis.md) | 局限：`analysis` 现在只统计单电极的结果，多电极、多位置的统计（例如 telescope 的残差、cflm 各焊盘的汇总）还没做。 | 电荷 $\text{C}$，电压 $\text{V}$，时间 $\text{s}$ |
 | `nodes/current/<节点号>/plots/<pos>/drift_path_<event>.png`, `.pdf`, `.root` 与 `current_<event>.png`, `.pdf`, `.root` | [`current`](../stages/current.md) | 当 `current.plots > 0` 时，为每个有沉积焊盘 `<pos>` 的前 `plots` 个束团绘制的三维/$x$-$z$ 载流子漂移路径图与电极感应电流波形图 | 空间坐标 $\mu\text{m}$，时间 `Time [ns]`，电流 `Current [μA]` |
-| `<PosBaseName>_nx.txt`, `<PosBaseName>_px.txt` | 独立脚本 `cflm_spd.py` | 穿出铜束流管外壁 $x = -31\ \text{mm}$（`_nx`）与 $x = +31\ \text{mm}$（`_px`）平面的次级粒子列表，每行三列：`<粒子名> <z坐标> <y坐标>` | $z$、$y$ 坐标单位均为 $\text{mm}$ |
