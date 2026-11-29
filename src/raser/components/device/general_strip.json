@@ -6,17 +6,12 @@
 
     "l_x" : 1000,
     "l_y" : 1000,
-    "l_z" : 180,
+    "l_z" : 301,
     "p_x" : 25,
     "read_ele_num" : 40,
 
-    "doping":{
-        "Donors" : "ifelse(0.2e-4>x&&x>0e-4&&45.25e-4>y&&y>30.25e-4,1e20,0)+ifelse(0.4e-4>x&&x>0.2e-4&&45.25e-4>y&&y>30.25e-4,3e18,0)+ifelse(1.2e-4>x&&x>0.4e-4&&46.75e-4>y&&y>28.75e-4,1e17,0)",
-        "Acceptors" : "ifelse(y>0&&y<3e-4&&x>0e-4&&x<1.2e-4,2e18,0)+ifelse(y>0&&y<3e-4&&x>1.2e-4&&x<1.6e-4,1e15,0)+ifelse(y>72.5e-4&&y<75.5e-4&&x>0e-4&&x<1.2e-4,2e18,0)+ifelse(y>72.5e-4&&y<75.5e-4&&x>1.2e-4&&x<1.6e-4,1e15,0)+ifelse(x>0&&x<177e-4,6.64e12,0)+ifelse(x>147e-4&&x<179e-4,1e17,0)+ifelse(x>179e-4&&x<180e-4,2e19,0)"
-    },
-
     "bias" : {
-        "electrode" : "bot",
+        "electrode" : "Substrate",
         "voltage" : -210
     },
     
@@ -24,7 +19,7 @@
 
     "area_factor" : 0.1,
     "default_dimension" : 2,
-    "read_out_contact" : [{"x_span":4, "y_span":0, "name":"top"}],
+    "read_out_contact" : [{"x_span":4, "y_span":0, "name":"DC5"}],
     "field_shift_x" : 100,
     "mesh" : {
         "tcad_mesh" : {
