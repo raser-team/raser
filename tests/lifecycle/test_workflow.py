@@ -2847,6 +2847,95 @@ def test_a_key_inside_a_component_named_by_a_string_goes_into_its_object(
     assert files["g4setup"]["source"]["par_radius"] == pytest.approx(1000, abs=0)
 
 
+def _fake_component(kind: str, selector: str) -> tuple[Path, dict[str, Any]]:
+    """The files a run reads, as a component loader: the g4setup has an offset
+    and a source block naming the source "src", which has a radius; the source
+    "edge" has a start as well."""
+    files: dict[str, dict[str, Any]] = {
+        "g4setup": {"name": "g4", "offset": [0, 0], "source": {"name": "src"}},
+        "src": {"name": "src", "par_radius": 500},
+        "edge": {"name": "edge", "start": [0, 0, 0], "par_radius": 500},
+    }
+    return Path(f"{selector}.json"), {"kind": kind, "selector": selector, **files[selector if kind == "source" else kind]}
+
+
+def _held_lists_workflow() -> Workflow:
+    """A chain written in sections with a g4setup slot whose source block is
+    open: a key below it is a key of the source file."""
+
+    def source_of(g4setup: dict[str, Any]) -> dict[str, Any]:
+        return _fake_component("source", g4setup["source"]["name"])[1]
+
+    return Workflow(
+        name="toy",
+        job=lambda options: None,
+        keys=("field.voltage", "deposit.g4setup"),
+        sections=("field", "deposit"),
+        scanned=("field", "deposit"),
+        components={"g4setup": "deposit.g4setup"},
+        slots={"deposit.g4setup": "g4setup"},
+        open_blocks=("g4setup.source",),
+        derived={"source": ("g4setup", source_of)},
+        device=False,
+        seeds=False,
+    )
+
+
+# Deliberate mistake that turns this red: the held-list check removed, so the run expands the two values into two points.
+def test_a_list_given_to_a_key_that_holds_a_list_in_its_component_file_is_refused(
+    started: list[Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write_config
+) -> None:
+    monkeypatch.setattr(workflow_module, "load_component", _fake_component)
+    workflow = _held_lists_workflow()
+    write_config(tmp_path, {"workflow": "toy", "deposit": {"g4setup": {"name": "g4", "offset": [-20, 0]}}})
+
+    with pytest.raises(ValueError, match="deposit.g4setup.offset"):
+        execute(workflow, _kwargs(dry_run=True))
+
+
+# Deliberate mistake that turns this red: only the source block of the g4setup looked at, not the source file it
+# derives, or the source of the g4setup's own block looked in instead of the one config.json names: the dry run
+# passes with three points.
+def test_a_list_given_to_a_key_the_source_block_does_not_hold_is_refused(
+    started: list[Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write_config
+) -> None:
+    monkeypatch.setattr(workflow_module, "load_component", _fake_component)
+    workflow = _held_lists_workflow()
+    write_config(
+        tmp_path,
+        {"workflow": "toy", "deposit": {"g4setup": {"name": "g4", "source": {"name": "edge", "start": [210, 270, 0]}}}},
+    )
+
+    with pytest.raises(ValueError, match="deposit.g4setup.source.start"):
+        execute(workflow, _kwargs(dry_run=True))
+
+
+# Deliberate mistake that turns this red: every list inside a component refused, whether or not its file holds one.
+def test_a_list_given_to_a_key_whose_file_holds_a_number_is_still_a_scan(
+    started: list[Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write_config
+) -> None:
+    monkeypatch.setattr(workflow_module, "load_component", _fake_component)
+    workflow = _held_lists_workflow()
+
+    voltage = tmp_path / "voltage"
+    write_config(voltage, {"workflow": "toy", "field": {"voltage": [100, 200]}, "deposit": {"g4setup": {"name": "g4"}}})
+    monkeypatch.chdir(voltage)
+    execute(workflow, _plain())
+    assert sorted(path.name for path in voltage.iterdir() if path.is_dir()) == ["voltage_100", "voltage_200"]
+
+    radius = tmp_path / "radius"
+    write_config(
+        radius,
+        {"workflow": "toy", "deposit": {"g4setup": {"name": "g4", "source": {"par_radius": [1000, 2000]}}}},
+    )
+    monkeypatch.chdir(radius)
+    execute(workflow, _plain())
+    assert sorted(path.name for path in radius.iterdir() if path.is_dir()) == [
+        "source.par_radius_1000",
+        "source.par_radius_2000",
+    ]
+
+
 # Deliberate mistake that turns this red: the environment taken as `{**os.environ, ...}` with nothing removed.
 def test_a_waiting_command_is_started_again_in_its_own_project(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

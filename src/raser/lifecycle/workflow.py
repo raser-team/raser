@@ -314,9 +314,14 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
     address = {name: key for key, name in config.get("names", {}).items()}
     fixed_here = given_by_set(config, kwargs)
     scanned_here = {address.get(item.partition("=")[0], item.partition("=")[0]) for item in kwargs["scan"]}
+    # Only a list is looked up in the files: any other value is told below as before.
+    listed = {key for key, value in fixed_here.items() if isinstance(value, list)}
+    held_here = _held_lists(workflow, kwargs, {**config.get("set", {}), **given}, listed)
     for key, value in fixed_here.items():
         if workflow.sections and key.split(".")[0] not in workflow.scanned:
             continue  # a setting of the analysis names no folder: any value
+        if isinstance(value, list) and key in held_here:
+            raise _held_list(key)
         if workflow.sections and isinstance(value, list):
             raise ValueError(f"{key}: a list of values is a scan; give it to --scan as {key}=" + ",".join(map(str, value)))
         _check_folder_names(key, [value])
@@ -1337,6 +1342,12 @@ def _points(workflow, kwargs, config, given) -> tuple[dict, dict]:
                 f'the "set" of the config.json of {workflow.name} has no {", ".join(missing)}: '
                 f"it holds every setting of the experiment, {', '.join(workflow.keys)}; null where none is taken"
             )
+    # A list given to a key whose component file holds a list would make the
+    # values points of the file's list, not of the key: told before any point.
+    held = _held_lists(workflow, kwargs, fixed, {*scan, *(key for key, value in fixed.items() if isinstance(value, list))})
+    for key in sorted(held):
+        if key in scan or isinstance(fixed.get(key), list):
+            raise _held_list(key)
     for key, values in scan.items():
         _check_folder_names(key, values)
     label = {key: _label(key, names, workflow) for key in scan}
@@ -1934,6 +1945,58 @@ def in_file(workflow, key) -> str:
             f"a key inside a component is <section>.<slot>.<key>, with the slots {', '.join(workflow.slots) or 'none'}"
         )
     return key
+
+
+_NOT_IN_FILES = object()
+
+
+def _value_at(held, steps):
+    """The value at the keys `steps` in `held`, or _NOT_IN_FILES when a step
+    is not there."""
+    for step in steps:
+        if not isinstance(held, dict) or step not in held:
+            return _NOT_IN_FILES
+        held = held[step]
+    return held
+
+
+def _value_in_files(files, workflow, address):
+    """The value of an address in the files of a run, or _NOT_IN_FILES. An
+    address under an open block is looked for in the block of its file first,
+    then in the file the block derives."""
+    block = next((block for block in workflow.open_blocks if address.startswith(block + ".")), None)
+    if block is None:
+        return _value_at(files, address.split("."))
+    kind, *inside = block.split(".")
+    rest = address[len(block) + 1 :].split(".")
+    value = _value_at(files.get(kind), [*inside, *rest])
+    if value is not _NOT_IN_FILES:
+        return value
+    return _value_at(files.get(inside[-1]), rest)
+
+
+def _held_lists(workflow, kwargs, fixed, keys) -> set[str]:
+    """The addresses in `keys`, keys inside a component, whose value in the
+    files of the run is a list. The files are read with what is given into
+    them but the lists, so that a source named in the source block of the
+    g4setup is the file looked in."""
+    inside = [key for key in keys if "." in key and key not in workflow.keys]
+    if not inside:
+        return set()
+    options = {key: value for key, value in fixed.items() if not (key in inside and isinstance(value, list))}
+    # A null option names no file of the run: the error for it is told where it
+    # was told before, by the point itself.
+    left_out = {key for key, value in options.items() if value is None}
+    files = _point(workflow, kwargs, options, left_out=left_out)[1]
+    return {key for key in inside if isinstance(_value_in_files(files, workflow, in_file(workflow, key)), list)}
+
+
+def _held_list(key) -> ValueError:
+    """The error of a list given to a key whose component file holds a list."""
+    return ValueError(
+        f"{key} holds a list in its component file: a list given to it in config.json, --set or --scan "
+        "is not taken; to change it, copy the component file into the project and change it there"
+    )
 
 
 def flat(workflow, options, stage) -> dict:
