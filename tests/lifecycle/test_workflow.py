@@ -20,6 +20,7 @@ from raser.lifecycle.slices import Shared
 from raser.lifecycle.slices import Slice
 from raser.lifecycle.workflow import Workflow
 from raser.lifecycle.workflow import execute
+from raser_bench.signal import WORKFLOW as SIGNAL
 
 
 @pytest.fixture
@@ -2799,3 +2800,47 @@ def test_a_set_given_to_a_copy_of_an_example_joins_the_config_of_the_copy(
 
     assert json.loads((tmp_path / "work" / "toys" / "toy" / "config.json").read_text())["set"] == {"x": 2}
 
+
+# Deliberate mistake that turns this red: a component named by a string is stepped into as it is.
+@pytest.mark.parametrize(
+    "order",
+    [
+        ("deposit.g4setup.source", "deposit.g4setup.source.par_radius"),
+        ("deposit.g4setup.source.par_radius", "deposit.g4setup.source"),
+    ],
+)
+def test_a_key_inside_a_component_named_by_a_string_goes_into_its_object(
+    order: tuple[str, str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    signal_config,
+    write_config,
+) -> None:
+    base = workflow_module.read_config(SIGNAL, signal_config(tmp_path / "base" / "signal", "dev"))
+    given = {"deposit.g4setup.source": "decay/Am241", "deposit.g4setup.source.par_radius": 1000}
+    config = {
+        "workflow": "signal",
+        "device": "dev",
+        "set": {
+            **{key: value for key, value in base["set"].items() if key not in given},
+            **{key: given[key] for key in order},
+        },
+        "scan": base["scan"],
+    }
+
+    written = workflow_module.written_config(SIGNAL, config)
+
+    assert written["deposit"]["g4setup"] == {
+        "name": "device_alone",
+        "source": {"name": "decay/Am241", "par_radius": 1000},
+    }
+
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path / "dev"))
+    monkeypatch.setattr(workflow_module, "device_json", lambda name: {"det_name": name, "bias": {"voltage": 200.0}})
+    folder = write_config(tmp_path / "dev" / "signal", written)
+    options, files = workflow_module._point(
+        SIGNAL, _kwargs(det_name="dev"), workflow_module.read_config(SIGNAL, folder)["set"]
+    )
+
+    assert options["deposit.g4setup.source"] == "decay/Am241"
+    assert files["g4setup"]["source"]["par_radius"] == pytest.approx(1000, abs=0)

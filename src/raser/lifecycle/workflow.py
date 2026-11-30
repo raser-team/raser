@@ -1996,8 +1996,14 @@ def written_config(workflow, config) -> dict:
             held = out[section][name] = {"name": held} if slot in workflow.keys else {}
         *steps, last = address[len(slot) + 1 :].split(".")
         for step in steps:
-            held = held.setdefault(step, {})
-        held[last] = value
+            below = held.setdefault(step, {})
+            if isinstance(below, str):
+                below = held[step] = {"name": below}
+            held = below
+        if isinstance(value, str) and isinstance(held.get(last), dict):
+            held[last]["name"] = value
+        else:
+            held[last] = value
     out["names"] = config.get("names", {})
     out["same_seeds"] = config.get("same_seeds", False)
     return out
