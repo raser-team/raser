@@ -42,15 +42,19 @@ class Running(SystemExit):
     The command stops with the message alone."""
 
 
-def _lock(path, what) -> object | None:
+def _lock(path, what, wait=False) -> object | None:
     """Hold the lock on `path` until the handle it returns is closed or the
     process ends; Running when another process holds it. A file system that
-    cannot lock, as some network ones, gets a warning, and the run goes on."""
+    cannot lock, as some network ones, gets a warning, and the run goes on.
+    With wait, it waits for the other process instead."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     handle = open(path, "a")
     try:
-        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if wait:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+        else:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         handle.close()
         raise Running(f"{what} is run by another process now; run the command again when it is done") from None
@@ -81,6 +85,12 @@ def _folder_lock(folder) -> Path:
     """The lock of a seed or point folder, beside it, so that it holds when the folder is put aside."""
     folder = Path(folder)
     return folder.parent / f".{folder.name}.lock"
+
+
+def _waiting_lock(folder) -> Path:
+    """The lock of the list of commands that wait for the jobs of a folder, beside it."""
+    folder = Path(folder)
+    return folder.parent / f".{folder.name}.waiting.lock"
 
 
 @dataclass(frozen=True)
@@ -702,10 +712,8 @@ def _run_points(workflow, kwargs, todo, label, elsewhere) -> list:
             slices.forget(workflow.slices, folder)
             for i in left:
                 _done(folder, i).unlink(missing_ok=True)
-        if kwargs.get("_waiting") is not None and left:
-            # The commands that wait for this job, kept over a new run of it.
-            listed = _read(folder / "run.json").get("waiting", [])
-            record["waiting"] = listed + [kwargs["_waiting"]] * (kwargs["_waiting"] not in listed)
+        # The command that waits for this job, kept over a new run of it.
+        entry = kwargs.get("_waiting") if left else None
         if left or (waiting and kwargs["batch"]):  # a run whose jobs all wait goes on from its record
             (folder / "batch").mkdir(parents=True, exist_ok=True)
             # The most jobs the seed folder was asked for, for raser status;
@@ -720,7 +728,7 @@ def _run_points(workflow, kwargs, todo, label, elsewhere) -> list:
                 record["command"] = _without_seed_folder(kwargs.get("_argv") or [])
                 record["cwd"] = os.getcwd()
                 left = _not_submitted(folder, left, names.split(",") if workflow.slices else ["job"])
-            _write(folder / "run.json", record)
+            _write_record(folder, record, entry)
             if not left:
                 continue
             try:
@@ -1819,9 +1827,13 @@ def _start_again(workflow, record, folder, progress) -> None:
         if depth >= _WAITING_DEPTH:
             print(f"not starting raser {' '.join(words)}: {depth} starts deep")
         elif _run_again(words, entry["cwd"], depth, entry.get("project")):
-            done = _read(folder / "run.json")
-            done["waiting"] = [other for other in done.get("waiting", []) if other != entry]
-            _write(folder / "run.json", done)
+            held = _lock(_waiting_lock(folder), f"the waiting list of {folder}", wait=True)
+            try:
+                done = _read(folder / "run.json")
+                done["waiting"] = [other for other in done.get("waiting", []) if other != entry]
+                _write(folder / "run.json", done)
+            finally:
+                _close([held])
     # Its own command, for the jobs of the run that wait for this one; a job
     # of a workflow without slices leaves none waiting.
     if not workflow.slices or not record.get("command"):
@@ -2112,6 +2124,21 @@ def _write(path, content) -> None:
     except BaseException:
         part.unlink(missing_ok=True)
         raise
+
+
+def _write_record(folder, record, entry) -> None:
+    """run.json of `folder` holding `record`; `entry`, a command that waits
+    for the jobs of the folder, joins the commands listed there now. The list
+    is read again under its lock, so that a job taking a command off it and
+    this command adding one do not write over each other."""
+    held = _lock(_waiting_lock(folder), f"the waiting list of {folder}", wait=True)
+    try:
+        if entry is not None:
+            listed = _read(folder / "run.json").get("waiting", [])
+            record["waiting"] = listed + [entry] * (entry not in listed)
+        _write(folder / "run.json", record)
+    finally:
+        _close([held])
 
 
 def _commit() -> str:

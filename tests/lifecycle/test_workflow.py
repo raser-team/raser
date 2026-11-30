@@ -2918,3 +2918,47 @@ def test_a_run_json_read_while_it_is_written_is_whole(tmp_path: Path) -> None:
     assert reads[0] >= 10
 
 
+# Deliberate mistake that turns this red: _start_again takes the entry off without the lock.
+def test_a_command_added_while_a_job_takes_another_off_the_waiting_list_stays_on_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "field"
+    folder.mkdir()
+    done_one = {"command": ["toy", "a"], "cwd": str(tmp_path), "seed_folder": None, "project": None}
+    new_one = {"command": ["toy", "b"], "cwd": str(tmp_path), "seed_folder": None, "project": None}
+    workflow_module._write(folder / "run.json", {"waiting": [done_one]})
+    monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
+    monkeypatch.delenv("RASER_RESUBMIT_DEPTH", raising=False)
+    monkeypatch.setattr(workflow_module, "_run_again", lambda *args: True)
+
+    # The job has read the list it takes done_one off; the command adds new_one now.
+    job_read, command_wrote = threading.Event(), threading.Event()
+    read = workflow_module._read
+    reads_of_job: list[Path] = []
+
+    def read_and_pause(path):
+        content = read(path)
+        if threading.current_thread() is job:
+            reads_of_job.append(path)
+            if len(reads_of_job) == 2:
+                job_read.set()
+                command_wrote.wait(timeout=1)
+        return content
+
+    monkeypatch.setattr(workflow_module, "_read", read_and_pause)
+    job = threading.Thread(
+        target=workflow_module._start_again, args=(Workflow(name="toy", device=False), {}, folder, True)
+    )
+    job.start()
+    assert job_read.wait(timeout=5)
+
+    def command() -> None:
+        workflow_module._write_record(folder, {"seed": 1}, new_one)
+        command_wrote.set()
+
+    adding = threading.Thread(target=command)
+    adding.start()
+    job.join()
+    adding.join()
+
+    assert read(folder / "run.json")["waiting"] == [new_one]
