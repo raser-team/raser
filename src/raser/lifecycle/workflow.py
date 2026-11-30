@@ -2130,12 +2130,16 @@ def _write_record(folder, record, entry) -> None:
     """run.json of `folder` holding `record`; `entry`, a command that waits
     for the jobs of the folder, joins the commands listed there now. The list
     is read again under its lock, so that a job taking a command off it and
-    this command adding one do not write over each other."""
+    this command adding one do not write over each other. A record with no
+    list of its own keeps the one there."""
     held = _lock(_waiting_lock(folder), f"the waiting list of {folder}", wait=True)
     try:
+        listed = _read(folder / "run.json").get("waiting", [])
         if entry is not None:
-            listed = _read(folder / "run.json").get("waiting", [])
             record["waiting"] = listed + [entry] * (entry not in listed)
+        elif listed and "waiting" not in record:
+            # A run that no command waits for keeps those that wait for the folder.
+            record["waiting"] = listed
         _write(folder / "run.json", record)
     finally:
         _close([held])

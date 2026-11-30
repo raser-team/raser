@@ -2962,3 +2962,29 @@ def test_a_command_added_while_a_job_takes_another_off_the_waiting_list_stays_on
     adding.join()
 
     assert read(folder / "run.json")["waiting"] == [new_one]
+
+
+# Deliberate mistake that turns this red: the elif that keeps the list on disk removed.
+def test_a_run_that_waits_for_nobody_keeps_the_commands_waiting_for_the_folder(tmp_path: Path) -> None:
+    folder = tmp_path / "field"
+    folder.mkdir()
+    waiter = {"command": ["toy", "a"], "cwd": str(tmp_path), "seed_folder": None, "project": None}
+    workflow_module._write(folder / "run.json", {"seed": 0, "waiting": [waiter]})
+
+    workflow_module._write_record(folder, {"seed": 1}, None)
+
+    assert json.loads((folder / "run.json").read_text()) == {"seed": 1, "waiting": [waiter]}
+
+
+# Deliberate mistake that turns this red: the entry added without "* (entry not in listed)".
+def test_a_waiting_command_joins_those_listed_once(tmp_path: Path) -> None:
+    folder = tmp_path / "field"
+    folder.mkdir()
+    first = {"command": ["toy", "a"], "cwd": str(tmp_path), "seed_folder": None, "project": None}
+    second = {"command": ["toy", "b"], "cwd": str(tmp_path), "seed_folder": None, "project": None}
+    workflow_module._write(folder / "run.json", {"waiting": [first]})
+
+    workflow_module._write_record(folder, {"seed": 1}, second)
+    workflow_module._write_record(folder, {"seed": 1}, second)
+
+    assert json.loads((folder / "run.json").read_text())["waiting"] == [first, second]
