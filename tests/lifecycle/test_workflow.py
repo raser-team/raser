@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import sys
+import threading
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -2888,3 +2889,32 @@ def test_a_waiting_command_is_started_again_in_its_own_project(
 
     assert seen[0]["RASER_PROJECT_PATH"] == str(experiment)
     assert "RASER_PROJECT_PATH" not in seen[1]
+
+
+def test_a_run_json_read_while_it_is_written_is_whole(tmp_path: Path) -> None:
+    path = tmp_path / "run.json"
+    content = {"rows": [{"i": i, "text": "x" * 100} for i in range(2000)]}
+    workflow_module._write(path, content)
+    done = threading.Event()
+    failures: list[BaseException] = []
+    reads = [0]
+
+    def read() -> None:
+        while not done.is_set():
+            try:
+                workflow_module._read(path)
+            except BaseException as error:
+                failures.append(error)
+            reads[0] += 1
+
+    reader = threading.Thread(target=read)
+    reader.start()
+    for n in range(300):
+        workflow_module._write(path, {**content, "n": n})
+    done.set()
+    reader.join()
+
+    assert failures == []
+    assert reads[0] >= 10
+
+
