@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import argparse
+import importlib
 import json
 import math
 import shutil
@@ -12,6 +14,8 @@ from typing import Any
 import pytest
 
 from raser.core.reconstruction.event_table import read_event_table
+from raser.lifecycle import jobs
+from raser.lifecycle import nodes
 from raser.lifecycle import slices
 from raser.lifecycle import status
 from raser.lifecycle import workflow
@@ -742,3 +746,275 @@ def test_a_stage_command_takes_the_hits_of_its_own_set(
     assert options["until"] == "digitizer"
     assert "digitizer.dut" in [piece.name for piece in flow.slices]
     assert "field.dut" in [piece.name for piece in flow.slices]
+
+
+# Deliberate mistake that turns this red: put back `workflow.device and` in the condition.
+def test_reference_slots_read_their_own_devices_when_the_command_names_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    devices = {"A": ("devA", ["a1"]), "B": ("devB", ["b1"])}
+    bias = {"devA": 100.0, "devB": 100.0}
+    monkeypatch.setattr(
+        workflow, "device_json", lambda name: {"det_name": name, "bias": {"voltage": bias[name]}}
+    )
+    toy = Workflow(name="toy", device=False, devices=devices, slices=chain.expand(devices))
+    kwargs = {key: value for key, value in _kwargs().items() if key != "det_name"}
+
+    _, files = workflow._point(toy, kwargs, {})
+
+    assert set(files) == {"A", "B"}
+    assert files["A"]["device"]["det_name"] == "devA"
+    assert files["B"]["device"]["det_name"] == "devB"
+
+    def fingerprints(point_files: dict) -> dict[str, str]:
+        """The node of each slot's slices, named by the device file it reads:
+        its own, with nothing of the other slot."""
+        return {
+            slot: nodes.node_of({"slice": f"field.{slot}", "components": point_files[slot]})
+            for slot in devices
+        }
+
+    before = fingerprints(files)
+    bias["devB"] = 200.0
+    _, changed = workflow._point(toy, kwargs, {})
+    after = fingerprints(changed)
+
+    assert after["B"] != before["B"]
+    assert after["A"] == before["A"]
+
+
+# Deliberate mistake that turns this red: `elif workflow.device:` in `_point` becomes `else:`.
+def test_the_files_of_the_telescope_are_unchanged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    telescope_command = importlib.import_module("raser_bench.telescope")
+    parser = argparse.ArgumentParser()
+    telescope_command.register(parser.add_subparsers())
+    monkeypatch.chdir(tmp_path)
+    flow = workflow.WORKFLOWS["telescope taichu_v1"]
+
+    _, files = workflow._point(flow, {}, {"events_per_job": 1000, "mode": "full"})
+
+    assert files == {}
+
+
+# Deliberate mistake that turns this red: remove the guard (a KeyError on det_name comes instead).
+def test_a_tested_slot_of_a_command_with_no_device_is_told() -> None:
+    devices = {"A": (None, ["a1"]), "B": ("devB", ["b1"])}
+    toy = Workflow(name="toy", device=False, devices=devices, slices=chain.expand(devices))
+
+    with pytest.raises(ValueError, match="the slot A takes the device of the command") as error:
+        workflow._point(toy, {}, {})
+
+    assert "and this command names none" in str(error.value)
+
+
+# Deliberate mistake that turns this red: `device_json(kwargs.get("det_name"))` for reference slots.
+def test_reference_slots_with_hits_from_the_deposits_run_without_a_device(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    devices = {"A": ("devA", ["a1"]), "B": ("devB", ["b1"])}
+    called: list[Any] = []
+
+    def device_json(name):
+        called.append(name)
+        return {"det_name": name, "bias": {"voltage": 100.0}}
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(workflow, "_commit", lambda: "abc")
+    monkeypatch.setattr(workflow, "device_json", device_json)
+    toy = Workflow(
+        name="toy",
+        device=False,
+        keys=chain.keys_of(devices),
+        nullable=chain.keys_of(devices),
+        in_file=chain.in_file_of(devices),
+        slices=chain.expand(devices, hits="deposit"),
+        devices=devices,
+    )
+    assert not any(piece.shared for piece in toy.slices)  # no field slice, nothing shared
+    (tmp_path / "config.json").write_text(
+        json.dumps({"workflow": toy.name, "set": dict.fromkeys(toy.keys), "scan": {}})
+    )
+
+    execute(toy, _kwargs(dry_run=True))
+
+    assert set(called) == {"devA", "devB"}
+    assert None not in called
+
+
+# Deliberate mistake that turns this red: in `_of`, det_name = kwargs.get("det_name") whatever `name` is.
+def test_reference_slots_with_a_field_see_each_its_own_device(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    devices = {"A": ("devA", ["a1"]), "B": ("devB", ["b1"])}
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(workflow, "_commit", lambda: "abc")
+    monkeypatch.setattr(
+        workflow, "device_json", lambda name: {"det_name": name, "bias": {"voltage": 100.0}}
+    )
+    ready_calls: list[tuple[str, str]] = []
+    node = tmp_path / "fields" / "field" / "nodes" / "aaaaaaaaaaaa"
+
+    def ready(options, files):
+        ready_calls.append((options["det_name"], files["device"]["det_name"]))
+        return node
+
+    monkeypatch.setattr(chain.field, "ready", ready)
+    monkeypatch.setattr(chain.field, "start", lambda kwargs, options, files: None)
+    monkeypatch.setattr(chain.field, "stamp", lambda options, files: None)
+
+    toy = Workflow(
+        name="toy",
+        device=False,
+        keys=chain.keys_of(devices),
+        nullable=chain.keys_of(devices),
+        in_file=chain.in_file_of(devices),
+        slices=tuple(replace(piece, run=lambda options: None) for piece in chain.expand(devices)),
+        devices=devices,
+    )
+    (tmp_path / "config.json").write_text(
+        json.dumps({"workflow": toy.name, "set": dict.fromkeys(toy.keys), "scan": {}})
+    )
+
+    workflow.make_shared(toy, _kwargs(dry_run=True), tmp_path)
+    execute(toy, _kwargs(dry_run=True))
+
+    assert set(ready_calls) == {("devA", "devA"), ("devB", "devB")}
+    assert all(first == second and first is not None for first, second in ready_calls)
+
+
+# Deliberate mistake that turns this red: _field_project taken again from project_of(device_file["det_name"]).
+def test_the_field_of_each_slot_is_in_the_project_its_table_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    from raser.supports import paths
+
+    work, examples = tmp_path / "work", tmp_path / "examples"
+    (work / "b-PiN" / "timeres").mkdir(parents=True)
+    (work / "b-PiN" / "timeres" / "config.json").write_text(json.dumps({"device": "HPK-Si-PiN"}))
+    (examples / "HPK-Si-PiN").mkdir(parents=True)
+    (examples / "refdev").mkdir()
+    monkeypatch.setattr(paths, "work_root", lambda: work)
+    monkeypatch.setattr(paths, "examples_root", lambda: examples)
+    monkeypatch.setattr(chain, "work_root", lambda: work)
+    monkeypatch.setattr(chain, "examples_root", lambda: examples)
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(work / "b-PiN"))
+    # The component a project copied from an example has: no device.json of its own.
+    monkeypatch.setattr(
+        workflow,
+        "device_json",
+        lambda name: {"det_name": "HPK-Si-PiN" if name == "b-PiN" else name, "bias": {"voltage": 100.0}},
+    )
+    table = {"ref": ("refdev", ["ref"]), "dut": (None, ["dut"])}
+    files = {
+        "dut": {"device": workflow.device_json("b-PiN")},
+        "ref": {"device": workflow.device_json("refdev")},
+    }
+    kwargs = {"det_name": "b-PiN", "_files": files}
+
+    tested = chain._of(kwargs, "dut", None)
+    assert tested["det_name"] == "b-PiN"
+    assert Path(tested["_field_project"]) == work / "b-PiN"
+
+    reference = chain._of(kwargs, "ref", "refdev")
+    assert reference["det_name"] == "refdev"
+    assert Path(reference["_field_project"]) == work / "refdev"  # not examples/refdev
+
+    # The experiment run in its example keeps the example's reference device.
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(examples / "HPK-Si-PiN"))
+    assert Path(chain._of(kwargs, "ref", "refdev")["_field_project"]) == examples / "refdev"
+
+    # Each field is solved in that project, and nothing is written among the examples.
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(work / "b-PiN"))
+    started: list[Path] = []
+
+    def start(given, options, given_files):
+        started.append(Path(os.environ["RASER_PROJECT_PATH"]))
+
+    monkeypatch.setattr(chain.field, "start", start)
+    pieces = {piece.name: piece for piece in chain.expand(table)}
+    before = sorted(path for path in examples.rglob("*"))
+    pieces["field.dut"].shared.start(kwargs, {}, files)
+    pieces["field.ref"].shared.start(kwargs, {}, files)
+    assert started == [work / "b-PiN", work / "refdev"]
+    assert sorted(path for path in examples.rglob("*")) == before
+
+
+@pytest.fixture
+def waiting_on_field(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """Two devices whose fields are not ready and are made by another
+    command: the one this command would make is run elsewhere."""
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path / "devA"))
+    monkeypatch.delenv("RASER_SUBMIT_QUEUE", raising=False)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(workflow, "_commit", lambda: "abc")
+    monkeypatch.setattr(workflow, "device_json", lambda name: {"det_name": name, "bias": {"voltage": 100.0}})
+    monkeypatch.setitem(sys.modules, "raser.core.seeding", SimpleNamespace(seed_generators=lambda seed: None))
+    monkeypatch.setattr(
+        workflow, "_own_process", lambda flow, kwargs, words: workflow._run_job(flow, {**kwargs, "job_dir": words[-1]})
+    )
+
+    def never_ready(options, files):
+        return None
+
+    def running(kwargs, options, files):
+        raise workflow.Running("the field is run by another process now")
+
+    def use(start) -> Workflow:
+        """The toy whose fields are made by `start`."""
+        shared = Shared(ready=never_ready, start=start)
+        pieces = tuple(
+            replace(piece, run=lambda options: None, shared=shared if piece.shared else None)
+            for piece in chain.expand(DEVICES)
+        )
+        return Workflow(
+            name="toy",
+            keys=chain.keys_of(DEVICES),
+            nullable=chain.keys_of(DEVICES),  # the slices only record: no setting of it is read
+            in_file=chain.in_file_of(DEVICES),
+            slices=pieces,
+            devices=DEVICES,
+        )
+
+    config = {"workflow": "toy", "device": "devA", "set": dict.fromkeys(chain.keys_of(DEVICES)), "scan": {}}
+    root = tmp_path / "devA" / "toy"
+    root.mkdir(parents=True)
+    (root / "config.json").write_text(json.dumps(config))
+    return {"workflow": use(running), "use": use, "root": root, "config": config}
+
+
+# Deliberate mistake that turns this red: the point appended to `failed` with -b as well.
+def test_a_point_waiting_for_its_field_on_the_cluster_is_no_failure(
+    waiting_on_field: dict[str, Any], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    started: list[Any] = []
+    monkeypatch.setattr(jobs, "run_indexed_jobs", lambda *args, **options: started.append(args))
+    monkeypatch.setattr(workflow, "_own_process", lambda *args: started.append(args))
+
+    execute(waiting_on_field["use"](lambda kwargs, options, files: None), _kwargs(batch=True))
+
+    printed = capsys.readouterr().out
+    assert "they start again by themselves" in printed
+    record = json.loads((waiting_on_field["root"] / "seed_1" / "run.json").read_text())
+    assert "command" in record
+    assert started == []
+
+    with pytest.raises(SystemExit) as stopped:
+        execute(waiting_on_field["workflow"], _kwargs(batch=False))
+    assert "points failed" in str(stopped.value)
+
+
+# Deliberate mistake that turns this red: _run_points ignores `elsewhere`.
+def test_a_point_whose_field_another_command_makes_is_a_failure_on_the_cluster_too(
+    waiting_on_field: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        execute(waiting_on_field["workflow"], _kwargs(batch=True))
+    assert "points failed" in str(stopped.value)
+
+    printed = capsys.readouterr().out
+    assert "run the command again when it is done" in printed
+    assert "by themselves" not in printed

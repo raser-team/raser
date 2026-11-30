@@ -2844,3 +2844,47 @@ def test_a_key_inside_a_component_named_by_a_string_goes_into_its_object(
 
     assert options["deposit.g4setup.source"] == "decay/Am241"
     assert files["g4setup"]["source"]["par_radius"] == pytest.approx(1000, abs=0)
+
+
+# Deliberate mistake that turns this red: the environment taken as `{**os.environ, ...}` with nothing removed.
+def test_a_waiting_command_is_started_again_in_its_own_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    field_project = tmp_path / "work" / "dev"
+    experiment = tmp_path / "work" / "b-PiN" / "toy"
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(field_project))
+    monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
+    folder = tmp_path / "field"
+    folder.mkdir()
+    (folder / "run.json").write_text(
+        json.dumps(
+            {
+                "waiting": [
+                    {
+                        "command": ["toy", "b-PiN"],
+                        "cwd": str(experiment),
+                        "seed_folder": "seed_1",
+                        "project": str(experiment),
+                    },
+                    {
+                        "command": ["toy", "b-PiN"],
+                        "cwd": str(experiment),
+                        "seed_folder": "seed_1",
+                        "project": None,
+                    },
+                ]
+            }
+        )
+    )
+    seen: list[dict] = []
+
+    def run(words, cwd, env, check):
+        seen.append(env)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(workflow_module.subprocess, "run", run)
+
+    workflow_module._start_again(Workflow(name="toy", device=False), {}, folder, progress=1)
+
+    assert seen[0]["RASER_PROJECT_PATH"] == str(experiment)
+    assert "RASER_PROJECT_PATH" not in seen[1]

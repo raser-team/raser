@@ -271,8 +271,8 @@ def test_a_seed_folder_whose_jobs_all_wait_records_the_command_that_goes_on_in_i
         device=False,
     )
 
-    with pytest.raises(SystemExit):
-        execute(toy, _kwargs(seed=None, _argv=["-b", "toy", "-s", "2"]))
+    # The jobs wait for a field this command starts: no point fails, the field starts them again.
+    execute(toy, _kwargs(seed=None, _argv=["-b", "toy", "-s", "2"]))
 
     (record,) = [json.loads(path.read_text()) for path in (tmp_path / "toy").glob("*/run.json")]
     assert record["command"] == ["-b", "toy", "-s", "2"] and cluster["submitted"] == []

@@ -14,8 +14,11 @@ from raser.lifecycle.slices import Shared
 from raser.lifecycle.slices import Slice
 from raser.lifecycle.workflow import Workflow
 from raser.stages import field
-from raser.supports.paths import project_root_context
+from raser.supports.paths import examples_root
 from raser.supports.paths import project_of
+from raser.supports.paths import project_root
+from raser.supports.paths import project_root_context
+from raser.supports.paths import work_root
 
 SECTIONS = ("field", "deposit", "current", "readout", "digitizer", "trigger", "reconstruction", "analysis")
 # What is measured is set up to the readout; from the digitizer on the events are analysed.
@@ -134,34 +137,60 @@ def _deposits(kwargs, slots=None):
     deposit.deposits(kwargs, slots)
 
 
-def _of(kwargs, device):
+def _field_project(name, device):
+    """The project the field of a slot is solved and found in: that of the
+    device `name` names. A reference device, `device` its row of the table,
+    whose project is one of the examples is taken from work/ while the
+    command of the experiment runs outside them. A tested slot, `device`
+    None, is the project of the device of the command; with no name, the
+    options of a run that do not hold that device, it is the project the
+    command runs in."""
+    if name is None:
+        return project_root()
+    project = project_of(name)
+    examples = examples_root()
+    if (
+        device is not None
+        and examples is not None
+        and project.resolve().is_relative_to(examples.resolve())
+        and not project_root().resolve().is_relative_to(examples.resolve())
+    ):
+        return work_root() / name
+    return project
+
+
+def _of(kwargs, device, name=None):
     """The options and files of a job as one device of it sees them: its
-    own options without the prefix <device>., its file as files["device"]."""
+    own options without the prefix <device>., its file as files["device"].
+    `name` is the device its row of the table names, None for the slot the
+    command tests, whose device is the one the command names."""
     if device is None:
         return kwargs
     prefix = device + "."
     seen = {**kwargs, **{key[len(prefix):]: value for key, value in kwargs.items() if key.startswith(prefix)}}
     device_file = kwargs["_files"][device]["device"]
+    det_name = kwargs.get("det_name") if name is None else name
     return {
         **seen,
         "_files": {**kwargs["_files"], "device": device_file},
-        "det_name": device_file["det_name"],
+        "det_name": det_name,
         # Where the field of this device is solved and found, see files.field_project.
-        "_field_project": str(project_of(device_file["det_name"])),
+        "_field_project": str(_field_project(det_name, name)),
     }
 
 
-def _home(files):
-    """The project of a device, work/<device>, where its field is solved and
-    found, whichever device the command of the experiment is given."""
-    return project_root_context(project_of(files["device"]["det_name"]))
+def _home(kwargs, device):
+    """The project of a slot's field, where it is solved and found,
+    whichever project the command of the experiment runs in; `kwargs` is
+    what _of gives, `device` the row of the table of the slot."""
+    return project_root_context(_field_project(kwargs.get("det_name"), device))
 
 
-def _field(kwargs, device=None):
+def _field(kwargs, device=None, name=None):
     """The field the currents take: found, not solved. A command of the
     chain solves it before the jobs start."""
-    kwargs = _of(kwargs, device)
-    shared = field.SHARED if device is None else _shared_field(device)
+    kwargs = _of(kwargs, device, name)
+    shared = field.SHARED if device is None else _shared_field(device, name)
     folder = shared.ready(kwargs, kwargs["_files"])
     if folder is None:
         raise FileNotFoundError(
@@ -170,25 +199,25 @@ def _field(kwargs, device=None):
     return {"field": str(folder)}
 
 
-def _currents(kwargs, device=None, position=None):
+def _currents(kwargs, device=None, position=None, name=None):
     from . import current
 
-    return current.currents(_of(kwargs, device), position)
+    return current.currents(_of(kwargs, device, name), position)
 
 
-def _waveforms(kwargs, device=None, position=None):
+def _waveforms(kwargs, device=None, position=None, name=None):
     from . import readout
 
-    return readout.waveforms(_of(kwargs, device), position)
+    return readout.waveforms(_of(kwargs, device, name), position)
 
 
-def _digitized(kwargs, device=None, position=None):
+def _digitized(kwargs, device=None, position=None, name=None):
     from . import digitizer
 
-    return digitizer.digitized(_of(kwargs, device), position)
+    return digitizer.digitized(_of(kwargs, device, name), position)
 
 
-def _triggered(kwargs, device=None, position=None):
+def _triggered(kwargs, device=None, position=None, name=None):
     """The trigger of the digitizer of each position. A trigger device of
     its own judges an event over all the positions at once, in one node that
     holds a file for each: the chain does not run that yet."""
@@ -199,33 +228,38 @@ def _triggered(kwargs, device=None, position=None):
             f"trigger.device {kwargs['device']}: a trigger device of its own is not run by the chain yet; "
             "set trigger.device to null for the trigger of digitizer.device"
         )
-    return trigger.triggered(_of(kwargs, device), position)
+    return trigger.triggered(_of(kwargs, device, name), position)
 
 
-def _reconstruction(kwargs, device=None, position=None):
+def _reconstruction(kwargs, device=None, position=None, name=None):
     from . import reconstruction
 
-    return reconstruction.run(_of(kwargs, device), position, slot=device if device is not None else ONE)
+    return reconstruction.run(_of(kwargs, device, name), position, slot=device if device is not None else ONE)
 
 
-def _shared_field(device):
+def _shared_field(device, name=None):
     """The field of one of several devices, shared as field.SHARED is."""
 
     def seen(options, files):
-        of = _of({**options, "_files": files}, device)
+        of = _of({**options, "_files": files}, device, name)
         return of, of["_files"]
 
     def ready(options, files):
-        with _home(seen(options, files)[1]):
-            return field.ready(*seen(options, files))
+        of, files = seen(options, files)
+        with _home(of, name):
+            return field.ready(of, files)
 
     def start(kwargs, options, files):
-        with _home(seen(options, files)[1]):
-            field.start(kwargs, *seen(options, files))
+        # The device of the command names the tested slot's field, though the
+        # options of a point do not hold it.
+        of, files = seen({**options, "det_name": kwargs.get("det_name")}, files)
+        with _home(of, name):
+            field.start(kwargs, of, files)
 
     def stamp(options, files):
-        with _home(seen(options, files)[1]):
-            return field.stamp(*seen(options, files))
+        of, files = seen(options, files)
+        with _home(of, name):
+            return field.stamp(of, files)
 
     return Shared(ready=ready, start=start, stamp=stamp)
 
@@ -304,13 +338,18 @@ def expand(devices=None, deposit=None, hits=None) -> tuple:
         )
     ]
     if hits == "deposit":
-        for device, (_, positions) in devices.items():
+        for device, (named, positions) in devices.items():
             for position in positions:
                 at = position if places else None
                 pieces.append(
                     Slice(
                         f"reconstruction.{at}" if at else "reconstruction",
-                        partial(_reconstruction, device=device if several else None, position=at)
+                        partial(
+                            _reconstruction,
+                            device=device if several else None,
+                            position=at,
+                            name=named if several else None,
+                        )
                         if at or several
                         else _reconstruction,
                         keys=(
@@ -322,17 +361,18 @@ def expand(devices=None, deposit=None, hits=None) -> tuple:
                     )
                 )
         return tuple(pieces)
-    for device, (_, positions) in devices.items():
+    for device, (named, positions) in devices.items():
         prefix = f"field.{device}." if several else "field."
         name = f"field.{device}" if several else "field"
         # The field is shared by the experiments of a device, in work/<device>/field;
-        # it and the deposits do not read each other.
+        # it and the deposits do not read each other. The device of the slot is
+        # the one its row of the table names, None for the one the command tests.
         pieces.append(
             Slice(
                 name,
-                partial(_field, device=device) if several else _field,
+                partial(_field, device=device, name=named if several else None) if several else _field,
                 keys=(f"{prefix}voltage", f"{prefix}irradiation_flux", "field.mode"),
-                shared=_shared_field(device) if several else field.SHARED,
+                shared=_shared_field(device, named if several else None) if several else field.SHARED,
                 needs=(),
             )
         )
@@ -342,7 +382,14 @@ def expand(devices=None, deposit=None, hits=None) -> tuple:
             pieces.append(
                 Slice(
                     current,
-                    partial(_currents, device=device if several else None, position=at) if at or several else _currents,
+                    partial(
+                        _currents,
+                        device=device if several else None,
+                        position=at,
+                        name=named if several else None,
+                    )
+                    if at or several
+                    else _currents,
                     keys=("current.plots",),
                     counts=("current.plots",),
                     needs=("deposit", name),
@@ -354,7 +401,14 @@ def expand(devices=None, deposit=None, hits=None) -> tuple:
             pieces.append(
                 Slice(
                     readout,
-                    partial(_waveforms, device=device if several else None, position=at) if at or several else _waveforms,
+                    partial(
+                        _waveforms,
+                        device=device if several else None,
+                        position=at,
+                        name=named if several else None,
+                    )
+                    if at or several
+                    else _waveforms,
                     keys=(
                         "readout.amplifier",
                         "readout.sheet_resistance",
@@ -366,7 +420,11 @@ def expand(devices=None, deposit=None, hits=None) -> tuple:
                     needs=(current, name),
                 )
             )
-            of = {"device": device if several else None, "position": at}
+            of = {
+                "device": device if several else None,
+                "position": at,
+                "name": named if several else None,
+            }
             # What the digitizer draws, its clock phase and its jitter, is of
             # its own seed: the seed of the slice, which holds its position.
             digitizer = f"digitizer.{at}" if at else "digitizer"
@@ -397,7 +455,12 @@ def expand(devices=None, deposit=None, hits=None) -> tuple:
             pieces.append(
                 Slice(
                     f"reconstruction.{at}" if at else "reconstruction",
-                    partial(_reconstruction, device=device if several else None, position=at)
+                    partial(
+                        _reconstruction,
+                        device=device if several else None,
+                        position=at,
+                        name=named if several else None,
+                    )
                     if at or several
                     else _reconstruction,
                     keys=(

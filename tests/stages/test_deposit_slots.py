@@ -51,7 +51,7 @@ def test_the_field_of_a_device_of_several_is_found_in_its_own_project(
 
     monkeypatch.setattr(chain.field, "ready", ready)
     kwargs = {"det_name": "PiN", "_files": {"ref": {"device": {"det_name": "LGAD"}}}}
-    assert chain._field(kwargs, device="ref") == {"field": "folder"}
+    assert chain._field(kwargs, device="ref", name="LGAD") == {"field": "folder"}
     assert seen == [str(tmp_path / "LGAD")]
 
 
@@ -77,7 +77,7 @@ def test_only_the_field_lookup_of_a_device_of_several_leaves_the_project_of_the_
 
     monkeypatch.setattr(current, "folder_of", folder_of)
     monkeypatch.setattr(current.devfield, "DevsimField", devsim_field)
-    kwargs = chain._of({"det_name": "PiN", "_files": {"ref": {"device": {"det_name": "LGAD"}}}}, "ref")
+    kwargs = chain._of({"det_name": "PiN", "_files": {"ref": {"device": {"det_name": "LGAD"}}}}, "ref", "LGAD")
 
     class Device:
         irradiation_flux, voltage, device, bound, p_x, p_y = 0, -200, "LGAD", None, 0, 0

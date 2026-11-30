@@ -491,8 +491,9 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
             "command": _without_seed_folder(kwargs.get("_argv") or []),
             "cwd": os.getcwd(),
             "seed_folder": label or None,
+            "project": os.environ.get("RASER_PROJECT_PATH"),
         }
-        _make_shared(
+        elsewhere = _make_shared(
             workflow, {**kwargs, "_waiting": waiting} if kwargs["batch"] else kwargs, [need for *_, need in todo], root
         )
         for folder, left, stale, record, run_again, before, names, (shared, options, files) in todo:
@@ -501,7 +502,7 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
         # points of its own beside them (register=False) leaves it as it is.
         if workflow.slices and register:
             _write_points(workflow, kwargs, root, scan, asked, todo)
-        failed = _run_points(workflow, kwargs, todo, label)
+        failed = _run_points(workflow, kwargs, todo, label, elsewhere)
     finally:
         _close(held)
     if failed:
@@ -642,9 +643,11 @@ def _write_config(workflow, kwargs, register, root, config, identity, given, sca
         _write(root / "config.json", written_config(workflow, {**config, "scan": written, "set": {**kept, **fixed_here}}))
 
 
-def _run_points(workflow, kwargs, todo, label) -> list:
+def _run_points(workflow, kwargs, todo, label, elsewhere) -> list:
     """Start the jobs of every point of `todo`, in folders this command
-    holds; what failed, a line each."""
+    holds; what failed, a line each. `elsewhere` holds the keys of the shared
+    slices another command is making: nothing starts this command again when
+    one of them is done."""
     failed: list = []
     for folder, left, stale, record, run_again, before, names, (shared, options, files) in todo:
         if (stale or run_again) and (running := _running_jobs(folder)):
@@ -664,7 +667,7 @@ def _run_points(workflow, kwargs, todo, label) -> list:
                 if all(slices.mark(held_by[piece.name], i, piece.name).exists() for piece in workflow.slices):
                     _done(folder, i).touch()
         unready = [
-            piece.name
+            piece
             for piece in shared
             if piece.shared.ready(flat(workflow, options, stage_of(piece.name)), files) is None
         ]
@@ -676,11 +679,23 @@ def _run_points(workflow, kwargs, todo, label) -> list:
         if waiting:
             left = [i for i in left if i not in waiting]
             needed = ", ".join(
-                [f"{name}, shared with other experiments" for name in unready]
+                [f"{piece.name}, shared with other experiments" for piece in unready]
                 + [f"{piece} in {place}" for piece, place in before]
             )
-            print(f"{folder}: jobs {waiting} wait for {needed}; run the command again when it is done")
-            failed.append(f"  {folder}: jobs {waiting} wait for {needed}")
+            if (
+                kwargs["batch"]
+                and unready
+                and not before
+                and not any(_shared_key(piece, options, files) in elsewhere for piece in unready)
+            ):
+                # The shared slice starts the command again when it is done.
+                print(
+                    f"{folder}: jobs {waiting} wait for {needed}; "
+                    "they start again by themselves when it is done"
+                )
+            else:
+                print(f"{folder}: jobs {waiting} wait for {needed}; run the command again when it is done")
+                failed.append(f"  {folder}: jobs {waiting} wait for {needed}")
         if stale and workflow.seeds:
             folder.rename(folder.with_name(f"{label}_{time.strftime('%Y_%m%d_%H%M%S')}"))
         elif stale:  # a point without seeds has no folder of its own to set aside
@@ -734,15 +749,22 @@ def _stamp(workflow, record, options, files) -> None:
             }
 
 
-def _make_shared(workflow, kwargs, needs, root) -> None:
+def _shared_key(piece, options, files) -> str:
+    """The key of a shared slice: the points that read the same of it share one."""
+    return json.dumps([piece.name, {key: options.get(key) for key in piece.keys}, files.get("device")])
+
+
+def _make_shared(workflow, kwargs, needs, root) -> set[str]:
     """Make what the points share and is not ready, once for all the points
     that read the same of it. `needs` holds, per point, (its shared slices,
     its options, its files). A shared slice that another command is making
-    is left to it: the points wait."""
+    is left to it: the points wait. The keys of those are returned: nothing
+    of this command starts it again when the other one is done."""
     started = set()
+    elsewhere: set[str] = set()
     for shared, options, files in needs:
         for piece in shared:
-            same = json.dumps([piece.name, {key: options.get(key) for key in piece.keys}, files.get("device")])
+            same = _shared_key(piece, options, files)
             options = flat(workflow, options, stage_of(piece.name))
             if same not in started and piece.shared.ready(options, files) is None:
                 started.add(same)
@@ -750,12 +772,14 @@ def _make_shared(workflow, kwargs, needs, root) -> None:
                     piece.shared.start(kwargs, options, files)
                 except Running as running:  # another command makes it: the point waits
                     print(f"{piece.name}: {running}")
+                    elsewhere.add(same)
                     continue
                 if not kwargs["batch"] and not kwargs["dry_run"] and piece.shared.ready(options, files) is None:
                     raise RuntimeError(
                         f"{piece.name} was made in this process and is still not ready for a point of "
                         f"{root}: waiting would not help"
                     )
+    return elsewhere
 
 
 def make_shared(workflow, kwargs, root) -> None:
@@ -1363,8 +1387,13 @@ def _point(workflow, kwargs, options, left_out=()) -> tuple[dict, dict]:
 
     # The json files the run uses: the device, and the files its options name.
     files = {}
-    if workflow.device and len(workflow.devices) > 1:
+    if len(workflow.devices) > 1:
         for name, (device, _) in workflow.devices.items():
+            if device is None and not workflow.device:
+                raise ValueError(
+                    f"{workflow.name}: the slot {name} takes the device of the command, "
+                    "and this command names none"
+                )
             files[name] = {"device": device_json(kwargs["det_name"] if device is None else device)}
     elif workflow.device:
         files["device"] = device_json(kwargs["det_name"])
@@ -1789,7 +1818,7 @@ def _start_again(workflow, record, folder, progress) -> None:
         words = [*entry["command"], *(["--seed-folder", entry["seed_folder"]] if entry["seed_folder"] else [])]
         if depth >= _WAITING_DEPTH:
             print(f"not starting raser {' '.join(words)}: {depth} starts deep")
-        elif _run_again(words, entry["cwd"], depth):
+        elif _run_again(words, entry["cwd"], depth, entry.get("project")):
             done = _read(folder / "run.json")
             done["waiting"] = [other for other in done.get("waiting", []) if other != entry]
             _write(folder / "run.json", done)
@@ -1800,7 +1829,12 @@ def _start_again(workflow, record, folder, progress) -> None:
     if depth >= len(workflow.slices):
         print(f"not starting the command again: {depth} starts deep, as many as the slices of the chain")
         return
-    _run_again([*record["command"], *(["--seed-folder", folder.name] if workflow.seeds else [])], record["cwd"], depth)
+    _run_again(
+        [*record["command"], *(["--seed-folder", folder.name] if workflow.seeds else [])],
+        record["cwd"],
+        depth,
+        os.environ.get("RASER_PROJECT_PATH"),
+    )
 
 
 def waited_for_by(record) -> list[str]:
@@ -1812,10 +1846,16 @@ def waited_for_by(record) -> list[str]:
     ]
 
 
-def _run_again(words, cwd, depth) -> bool:
-    """Start `raser <words>` in `cwd` one start deeper; whether it started."""
+def _run_again(words, cwd, depth, project) -> bool:
+    """Start `raser <words>` in `cwd` one start deeper, in `project`; whether
+    it started. The command runs in the project it was made in, not in the
+    one this job runs in; no project, its environment holds none."""
     print("starting the command again: raser " + " ".join(words))
     environment = {**os.environ, "RASER_RESUBMIT_DEPTH": str(depth + 1)}
+    if project is None:
+        environment.pop("RASER_PROJECT_PATH", None)
+    else:
+        environment["RASER_PROJECT_PATH"] = str(project)
     # Another job that ended at the same time may hold the folders: try again a few times.
     for attempt in range(_STARTS):
         if attempt:

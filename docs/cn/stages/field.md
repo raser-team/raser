@@ -89,7 +89,13 @@ ValueError: <det_name> has no irradiation_model: its field cannot be solved at t
 <folder>: jobs <waiting> wait for <name>, shared with other experiments; run the command again when it is done
 ```
 
-原因：该扫描点依赖的共享场节点尚未就绪或正由另一进程求解。本地运行需等对方结束后重跑原命令；集群 `-b` 模式下（未走宿主机提交队列时），场作业完成后会自动重新拉起等待它的下游实验命令，作业日志与集群自动续跑见[作业、日志、锁、断点续跑与集群提交](../lifecycle/jobs.md)。
+原因：该扫描点依赖的共享场节点尚未就绪或正由另一进程求解。本地运行需等对方结束后重跑原命令。集群 `-b` 模式下（未走宿主机提交队列时），场作业由本命令提交、本命令已记进它的等待列表的，打印的是
+
+```text
+<folder>: jobs <waiting> wait for <name>, shared with other experiments; they start again by themselves when it is done
+```
+
+这个扫描点不记失败，场作业完成后在原工作目录、原 project 下重新拉起本命令；场由另一条命令正在求解时，本命令没有记进等待列表，打印的仍是 `...; run the command again when it is done`，这个扫描点记失败，场算完后不会自动重拉，要自己再运行原命令。作业日志与集群自动续跑见[作业、日志、锁、断点续跑与集群提交](../lifecycle/jobs.md)。
 
 如果本地进程跑完 `raser field` 后该共享场仍判定未就绪，主命令直接报错中止：
 

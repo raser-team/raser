@@ -89,7 +89,13 @@ If another process is currently solving the same shared field node (node lock co
 <folder>: jobs <waiting> wait for <name>, shared with other experiments; run the command again when it is done
 ```
 
-Cause: the shared field node required by that scan point is not yet ready or is being solved by another process. In local runs, wait until the other process finishes and rerun the original command; in cluster `-b` mode (when not using a host submission queue), completion of the field job automatically relaunches the waiting downstream experiment command—see [Jobs, Logs, Locks, Resuming, and Cluster Submission](../lifecycle/jobs.md) for job logs and automatic cluster resume.
+Cause: the shared field node required by that scan point is not yet ready or is being solved by another process. In local runs, wait until the other process finishes and rerun the original command. In cluster `-b` mode (when not using a host submission queue), when this command submitted the field job and is recorded in its waiting list, the message is
+
+```text
+<folder>: jobs <waiting> wait for <name>, shared with other experiments; they start again by themselves when it is done
+```
+
+The scan point is not counted as failed, and when the field job finishes it relaunches this command in its original working directory and project; when another command is solving the field, this command is not recorded in the waiting list, so the message is still `...; run the command again when it is done`, the point is counted as failed, and nothing restarts it when the field is done: run the original command again yourself. See [Jobs, Logs, Locks, Resuming, and Cluster Submission](../lifecycle/jobs.md) for job logs and automatic cluster resume.
 
 If the shared field is still reported as unready after `raser field` completes inside the local process, the main command aborts immediately:
 
