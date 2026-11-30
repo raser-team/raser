@@ -51,7 +51,12 @@ def two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         for piece in chain.expand(DEVICES)
     )
     toy = Workflow(
-        name="toy", keys=chain.keys_of(DEVICES), in_file=chain.in_file_of(DEVICES), slices=pieces, devices=DEVICES
+        name="toy",
+        keys=chain.keys_of(DEVICES),
+        nullable=chain.keys_of(DEVICES),  # the slices only record: no setting of it is read
+        in_file=chain.in_file_of(DEVICES),
+        slices=pieces,
+        devices=DEVICES,
     )
     config = {"workflow": "toy", "device": "devA", "set": dict.fromkeys(toy.keys), "scan": {}}
     root = tmp_path / "devA" / "toy"
@@ -291,11 +296,23 @@ def test_hits_from_the_deposits_run_only_the_deposit_and_the_reconstruction(
 
 
 TRACK_SETTINGS = {
+    "field.mode": "full",
     "deposit.g4setup": "device_alone",
     "deposit.require": "any",
     "deposit.events_per_job": 2,
+    "deposit.generated_limit": 10000000,
+    "deposit.fano": True,
+    "deposit.plots": 0,
+    "current.plots": 0,
+    "readout.amplifier": "standard",
+    "readout.pre_window_ns": 15.0,
+    "readout.max_post_window_ns": 1000.0,
     "digitizer.device": "MXR608A",
+    "digitizer.plots": 0,
     "trigger.device": None,
+    "reconstruction.threshold": 10.0,
+    "reconstruction.amplitude_threshold": 10.0,
+    "reconstruction.fractions": [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9],
     "reconstruction.hits": "deposit",
 }
 

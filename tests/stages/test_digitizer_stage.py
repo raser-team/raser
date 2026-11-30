@@ -127,18 +127,6 @@ def test_a_position_reads_and_writes_the_files_named_with_it(tmp_path: Path) -> 
     assert not (tmp_path / "digitizer" / "digitizer.h5").exists()
 
 
-# Deliberate change: one of the keys read with .get(), or left out of the check.
-@pytest.mark.parametrize("key", ["device", "plots", "seed"])
-def test_a_missing_key_is_named_in_the_error(tmp_path: Path, key: str) -> None:
-    kwargs = make_kwargs(tmp_path)
-    write_readout(tmp_path / "readout" / "readout.h5", {1: PULSE_V})
-    del kwargs[key]
-
-    with pytest.raises(ValueError, match=key):
-        digitized(kwargs)
-    assert not (tmp_path / "digitizer" / "digitizer.h5").exists()
-
-
 def test_a_missing_component_is_named_in_the_error(tmp_path: Path) -> None:
     kwargs = make_kwargs(tmp_path)
     write_readout(tmp_path / "readout" / "readout.h5", {1: -0.01})

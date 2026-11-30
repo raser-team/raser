@@ -88,6 +88,8 @@ def _settings(options, device):
     file for an imported field, else the one given, else the device's), the
     irradiation flux (the device's when none is given), the mode, the linear
     solver, the content of the TCAD file and whether it is flipped."""
+    if options.get("mode") is None:
+        raise ValueError("config.json has no field.mode")
     my_d = Detector(device["det_name"], device)
     bias = options.get("bias")
     if options.get("input") is not None:
@@ -519,6 +521,8 @@ def start(kwargs, options, files):
     not ready, at the flux of the point in a folder of its own when that is
     not the device's; as jobs on the cluster when the command has -b."""
     device = files["device"]
+    if options.get("mode") is None:
+        raise ValueError("config.json has no field.mode")
     my_d = Detector(device["det_name"], device)
     # Every setting of the field is given: its config may hold none.
     words = ["field", device["det_name"], "-bias", str(my_d.voltage), "--mode", options["mode"]]

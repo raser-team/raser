@@ -34,7 +34,7 @@ The first command prints `<experiment_folder_abspath>: field ready for <options>
 
 ### Three Solving Paths and Subtasks
 
-Every non-`--dry-run` field-solving job first checks `field.mode`, then dispatches according to the `field` section settings along one of three paths: external TCAD import, HEMT DC transport, or standard DEVSIM solving. When `field.mode` is `"fast"` and `devsim` is not installed, the job prints `devsim is not installed: the field of <det_name> is found in the fast mode, not the full one` at startup. Only `"full"` mode is currently implemented; when `field.mode` is `"semi_fast"` or `"fast"`, it immediately raises:
+When `field.mode` is `null`, the command reports `config.json has no field.mode` before it computes a field node id or builds the solve command. Every non-`--dry-run` field-solving job first checks `field.mode`, then dispatches according to the `field` section settings along one of three paths: external TCAD import, HEMT DC transport, or standard DEVSIM solving. When `field.mode` is `"fast"` and `devsim` is not installed, the job prints `devsim is not installed: the field of <det_name> is found in the fast mode, not the full one` at startup. Only `"full"` mode is currently implemented; when `field.mode` is `"semi_fast"` or `"fast"`, it immediately raises:
 
 ```text
 NotImplementedError: the <mode> mode of a field is not there yet: only field.mode 'full' is

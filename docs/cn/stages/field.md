@@ -34,7 +34,7 @@ raser field my-PiN --set field.voltage=200 --set field.<键>=<值>
 
 ### 三条求解路径与子任务
 
-每次非 `--dry-run` 的场求解作业先核对 `field.mode`，再按 `field` 段的设置走外部 TCAD 导入、HEMT 直流输运或常规 DEVSIM 求解三条路径之一。`field.mode` 为 `"fast"` 且未安装 `devsim` 时，作业开始时先打印 `devsim is not installed: the field of <det_name> is found in the fast mode, not the full one`。当前只实现了 `"full"` 模式，`field.mode` 为 `"semi_fast"` 或 `"fast"` 时直接报错：
+`field.mode` 写 `null` 时，命令在算场节点号、拼求解命令之前报 `config.json has no field.mode`。每次非 `--dry-run` 的场求解作业先核对 `field.mode`，再按 `field` 段的设置走外部 TCAD 导入、HEMT 直流输运或常规 DEVSIM 求解三条路径之一。`field.mode` 为 `"fast"` 且未安装 `devsim` 时，作业开始时先打印 `devsim is not installed: the field of <det_name> is found in the fast mode, not the full one`。当前只实现了 `"full"` 模式，`field.mode` 为 `"semi_fast"` 或 `"fast"` 时直接报错：
 
 ```text
 NotImplementedError: the <mode> mode of a field is not there yet: only field.mode 'full' is

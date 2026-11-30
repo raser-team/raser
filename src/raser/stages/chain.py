@@ -55,7 +55,22 @@ COMPONENTS = {
     "digitizer": "digitizer.device",
     "trigger": "trigger.device",
 }
-NULLABLE = ("trigger.device",)  # null: the trigger of digitizer.device, no file of a trigger device
+# The settings whose page gives null a meaning: null is a value of theirs, not
+# a key their section lacks.
+NULLABLE = (
+    "field.voltage",
+    "field.irradiation_flux",
+    "deposit.g4setup.source",
+    "deposit.generated_per_job",
+    "deposit.events_per_job",
+    "deposit.edep_min",
+    "deposit.edep_max",
+    "deposit.coincidence_window_ns",
+    "readout.sheet_resistance",
+    "readout.cable",
+    "trigger.device",
+    "reconstruction.edge",
+)
 READERS = {"g4setup": read_g4setup}  # kind of file -> what reads the file its setting names
 # <section>.<slot> -> the kind of file: a key inside it is <section>.<slot>.<key>
 SLOTS = {
@@ -224,6 +239,19 @@ EXCLUSIVE = (("deposit.events_per_job", "deposit.generated_per_job"),)
 def _slot_bounds(devices) -> tuple:
     """The energy bounds each slot of several may set for itself."""
     return tuple(f"deposit.{device}.{bound}" for device in devices for bound in EDEP_BOUNDS)
+
+
+def nullable_of(devices) -> tuple:
+    """NULLABLE, and with several devices the field settings and the energy
+    bounds of each slot under its name, as keys_of builds those keys."""
+    if len(devices) < 2:
+        return NULLABLE
+    own = ("voltage", "irradiation_flux")
+    return (
+        *NULLABLE,
+        *(f"field.{device}.{key}" for device in devices for key in own),
+        *_slot_bounds(devices),
+    )
 
 
 def _hits_error(hits) -> ValueError:
@@ -449,7 +477,7 @@ class Chain(Experiment):
             scanned=SCANNED,
             slots=SLOTS,
             components=COMPONENTS,
-            nullable=NULLABLE,
+            nullable=nullable_of(devices),
             readers=READERS,
             derived=DERIVED,
             open_blocks=OPEN_BLOCKS,

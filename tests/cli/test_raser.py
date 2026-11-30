@@ -178,12 +178,12 @@ def test_a_stage_command_given_inside_an_experiment_folder_is_not_taken_for_its_
             {
                 "workflow": "signal",
                 "device": "HPK-Si-PiN",
-                "field": {"voltage": None, "irradiation_flux": None},
+                "field": {"voltage": None, "irradiation_flux": None, "mode": "full"},
                 "deposit": {
                     "g4setup": {"name": "device_alone", "source": "decay/Sr90"},
                     "events_per_job": 1,
                     "generated_per_job": None,
-                    "generated_limit": None,
+                    "generated_limit": 10000000,
                     "edep_min": None,
                     "edep_max": None,
                     "require": "any",
@@ -192,7 +192,13 @@ def test_a_stage_command_given_inside_an_experiment_folder_is_not_taken_for_its_
                     "plots": 100,
                 },
                 "current": {"plots": 100},
-                "readout": {"amplifier": "SantaCruz+Gali52+Termination50", "sheet_resistance": None},
+                "readout": {
+                    "amplifier": "SantaCruz+Gali52+Termination50",
+                    "sheet_resistance": None,
+                    "pre_window_ns": 15.0,
+                    "max_post_window_ns": 1000.0,
+                    "cable": None,
+                },
                 "digitizer": {"device": "MXR608A", "plots": 100},
                 "trigger": {"device": None},
                 "reconstruction": {

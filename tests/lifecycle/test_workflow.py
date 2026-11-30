@@ -2502,6 +2502,7 @@ def _in_sections(seen: list[tuple[str, Any, Any]]) -> Workflow:
             piece("readout", ("readout.amplifier",), kinds=("readout.amplifier",), new_events=False),
         ),
         keys=("deposit.beam", "deposit.plots", "deposit.limit", "current.plots", "readout.amplifier", "analysis.cuts"),
+        nullable=("deposit.limit",),  # the page of this toy gives null a meaning
         components={"afe": "readout.amplifier"},
         sections=("deposit", "current", "readout", "analysis"),
         scanned=("deposit", "current", "readout"),
@@ -2685,7 +2686,8 @@ def test_a_config_that_holds_what_no_stage_knows_is_refused(
     assert seen == []
 
 
-def test_a_setting_that_config_json_does_not_write_is_null(
+# Deliberate mistake that turns this red: the point check of null settings removed.
+def test_a_setting_that_config_json_does_not_write_is_told_before_a_slice_runs(
     started: list[Any], seeded: list[int], disk: dict[str, Any], tmp_path: Path
 ) -> None:
     seen: list[tuple[str, Any, Any]] = []
@@ -2697,9 +2699,10 @@ def test_a_setting_that_config_json_does_not_write_is_null(
     (tmp_path / "toy" / "config.json").write_text(json.dumps(config))
     del seen[:]
 
-    execute(workflow, _chain_kwargs(seed=7))
+    with pytest.raises(ValueError, match=r"config\.json has no current\.plots"):
+        execute(workflow, _chain_kwargs(seed=7))
 
-    assert ("current", None, "standard") in seen
+    assert seen == []
 
 
 def test_a_key_inside_a_component_is_given_through_its_slot_and_no_other_address_is_a_setting(
@@ -2795,3 +2798,4 @@ def test_a_set_given_to_a_copy_of_an_example_joins_the_config_of_the_copy(
     execute(INSIDE, _plain(inside=str(tmp_path / "work" / "toys"), set=["x=2"]))
 
     assert json.loads((tmp_path / "work" / "toys" / "toy" / "config.json").read_text())["set"] == {"x": 2}
+

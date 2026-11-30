@@ -95,9 +95,9 @@ class Workflow:
     slices: tuple = ()
     keys: tuple = ()  # the options an experiment may set; their values are those of config.json
     components: Mapping = field(default_factory=dict)  # kind of json file -> the option naming it
-    # Those of the options of `components` that may be null: a null one names
-    # no file of its kind, as trigger.device names no trigger device of its own.
-    # Any other one that is null is an error.
+    # The options that may be null, each whose page gives null a meaning, as
+    # trigger.device names no trigger device of its own. Any other option that
+    # a slice of the run reads and that is null is an error.
     nullable: tuple = ()
     # kind of file -> the function that reads the file its option names into
     # a dict, for a file that is not json, such as the SPICE files of a chain
@@ -1404,6 +1404,15 @@ def _point(workflow, kwargs, options, left_out=()) -> tuple[dict, dict]:
             options[key] = place.get(last) if new else place[last]
         else:
             place[last] = options[key]
+
+    # Every setting a slice of this run reads is given a value: a null one
+    # whose page gives null no meaning is a config.json that lacks it. Told by
+    # its full address, "section.key": "plots" names a setting of each section.
+    read_keys = {key for piece in workflow.slices for key in piece.keys}
+    for key in sorted(read_keys):
+        if key in options and options[key] is None and key not in workflow.nullable and key not in left_out:
+            raise ValueError(f"config.json has no {key}")
+
     for kind, (origin, read) in workflow.derived.items():
         if origin in files:
             files[kind] = read(files[origin])
