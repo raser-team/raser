@@ -44,7 +44,7 @@ $$E_k = \texttt{GetTotalEnergyDeposit}, \qquad \mathbf{r}_k = \tfrac{1}{2}\bigl(
 - $\mathbf{r}_k$：沉积步位置，取步中点，$\mu\text{m}$（代码注释说明：步的两端在器件表面上，舍入误差可能把端点落到器件外）；
 - $\ell_k$：步长，$\mu\text{m}$；$s_{\max}$：装置的 `maxstep`，$\mu\text{m}$。
 
-器件材料在 Geant4 里按 `material` 建：`"Si"` 用 NIST 的 `G4_Si`；`"Diamond"` 用密度改为 $3.52\ \text{g/cm}^3$ 的 `G4_C`（代码注释：NIST 的 `G4_C` 是 $2.0\ \text{g/cm}^3$ 的石墨）；`"SiC"` 是 Si、C 原子数各占一半、密度 $3.211\ \text{g/cm}^3$ 的化合物。金刚石密度取自 PDG 的原子与核性质表 [8]，4H-SiC 密度取自文献 [13]。器件的 `material` 只取 `"Si"`、`"SiC"`、`"Diamond"`（有电离能和 Fano 因子的三种）；`G4SETUP["materials"]` 里定义的名字和以 `"G4_"` 开头的 Geant4 NIST 材料名只用于 `objects` 的 `material`。
+器件材料在 Geant4 里按 `material` 建：`"Si"` 用 NIST 的 `G4_Si`；`"Diamond"` 用密度改为 $3.52\ \text{g/cm}^3$ 的 `G4_C`（代码注释：NIST 的 `G4_C` 是 $2.0\ \text{g/cm}^3$ 的石墨）；`"SiC"` 是 Si、C 原子数各占一半、密度 $3.211\ \text{g/cm}^3$ 的化合物。金刚石密度取自 PDG 的原子与核性质表 [8]，4H-SiC 密度取自文献 [13]。器件的 `material` 只取 `"Si"`、`"SiC"`、`"Diamond"`（有电离能和 Fano 因子的三种）；`G4SETUP["materials"]` 里定义的名字和以 `"G4_"` 开头的 Geant4 NIST 材料名只用于 `objects` 的 `material`。按原子数份额给出的材料（`"SiC"` 和 `materials` 里的自定义材料）都由 `geant4/detector_construction.py` 的 `material_of` 按式 (25) 换成质量份额建出，应用（如 [cflm](../apps/cflm.md) 的焊盘）也调用它；建出的材料归 Geant4 的材料表所有，不由 Python 持有：由 Python 持有时，引用一丢，表里就留下失效的一项。
 
 ### toy MIP 径迹
 

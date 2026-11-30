@@ -1,6 +1,7 @@
 #!/usr/bin/env python3 
 import math
 from raser.core.deposit.geant4.g4ppyy_runtime import claim_run, g4b, hand_to_geant4, volumes_to_geant4_on_error
+from raser.core.deposit.geant4.detector_construction import SIC, material_of
 g4b.include("G4VUserDetectorConstruction.hh")
 g4b.include("G4UserLimits.hh")
 g4b.include("G4VUserActionInitialization.hh")
@@ -233,9 +234,7 @@ class cflmDetectorConstruction(g4b.G4VUserDetectorConstruction):
         if material == "Si":
             self.compound = self.nist.FindOrBuildMaterial("G4_Si")
         elif material == "SiC":
-            self.compound = g4b.G4Material("SiC", 3.2 * g4b.g / g4b.cm3, 2)
-            self.compound.AddElement(self.nist.FindOrBuildElement("Si", False), 50 * g4b.perCent)
-            self.compound.AddElement(self.nist.FindOrBuildElement("C", False), 50 * g4b.perCent)
+            self.compound = material_of(self.nist, "SiC", SIC["density"], SIC["elements"])
         else:
             raise ValueError(f"the Geant4 of cflm builds pads of Si or SiC, not of {material}")
 

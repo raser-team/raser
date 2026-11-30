@@ -20,6 +20,28 @@ OBJECT_COLOUR = (0.7, 0.7, 0.7)
 SIC = {"density": 3.211, "elements": {"Si": 50, "C": 50}}
 
 
+def material_of(nist, name, density, elements):
+    """The material `name` of `density` [g/cm3] from `elements`, the
+    shares of atoms by symbol; Geant4 takes the shares of the mass, which
+    are n_i A_i / sum_j n_j A_j (equation (25))."""
+    if name in list(nist.GetNistMaterialNames()):
+        raise ValueError(f"material {name!r} conflicts with a NIST material name")
+    found = {}
+    for symbol in elements:
+        element = nist.FindOrBuildElement(symbol, False)
+        if not element:
+            raise ValueError(f"unknown Geant4 element {symbol!r} in material {name!r}")
+        found[symbol] = element
+    masses = {symbol: share * found[symbol].GetA() for symbol, share in elements.items()}
+    total = sum(masses.values())
+    material = g4b.G4Material(name, density * g4b.g / g4b.cm3, len(elements))
+    # the material table of Geant4 keeps it: Python deleting it would leave the table a dangling entry
+    material.__python_owns__ = False
+    for symbol, element in found.items():
+        material.AddElement(element, float(masses[symbol] / total))
+    return material
+
+
 class GeneralDetectorConstruction(g4b.G4VUserDetectorConstruction):
     "My Detector Construction"
 
@@ -65,24 +87,8 @@ class GeneralDetectorConstruction(g4b.G4VUserDetectorConstruction):
             )
 
     def create_material(self, name, density, elements):
-        """The material `name` of `density` [g/cm3] from `elements`, the
-        shares of atoms by symbol; Geant4 takes the shares of the mass, which
-        are n_i A_i / sum_j n_j A_j (equation (25))."""
-        if name in list(self.nist.GetNistMaterialNames()):
-            raise ValueError(f"material {name!r} conflicts with a NIST material name")
-        found = {}
-        for symbol in elements:
-            element = self.nist.FindOrBuildElement(symbol, False)
-            if not element:
-                raise ValueError(f"unknown Geant4 element {symbol!r} in material {name!r}")
-            found[symbol] = element
-        masses = {symbol: share * found[symbol].GetA() for symbol, share in elements.items()}
-        total = sum(masses.values())
-        material = g4b.G4Material(name, density * g4b.g / g4b.cm3, len(elements))
-        for symbol, element in found.items():
-            material.AddElement(element, float(masses[symbol] / total))
-        self.materials[name] = material
-        return material
+        self.materials[name] = material_of(self.nist, name, density, elements)
+        return self.materials[name]
 
     def create_slot(self, slot, my_d):
         """The active layer of the device of `slot`: a box l_x x l_y x l_z

@@ -37,7 +37,7 @@ $$x = \frac{l_x}{2} - Y + (i + 0.5)\,l_x, \qquad y = \frac{l_y}{2} + Z - \bigl(1
   - 世界立方体 `world`：材料 `"G4_AIR"`，半尺寸为 $2000\ \text{mm} \times 2000\ \text{mm} \times 2000\ \text{mm}$；
   - 铜束流管 `pipe`：`G4Tubs` 圆柱管，材料 `"G4_Cu"`，内半径 `Rmin = 28` $\text{mm}$，外半径 `Rmax = 31` $\text{mm}$（管壁厚 $3\ \text{mm}$），全长 `Pipe_Z = 700` $\text{mm}$（半长 $350\ \text{mm}$），起始方位角 `PipeSphi = 0` $\text{deg}$、张角 `PipeDphi = 360` $\text{deg}$，中心坐标 `[0, 0, 250]` $\text{mm}$（沿束流方向覆盖 $z \in [-100, 600]\ \text{mm}$）；
   - 管内真空 `vacuum`：`G4Tubs` 圆柱，材料 `"G4_Galactic"`，内半径 `VACmin = 0` $\text{mm}$，外半径 `VACmax = 28` $\text{mm}$，全长 `VAC_Z = 700` $\text{mm}$，中心坐标 `[0, 0, 250]` $\text{mm}$。
-- **24 块探测焊盘（`detector_<side>_<i>_<j>`）**：两侧（`I` 在 $x \le -31\ \text{mm}$，`II` 在 $x \ge +31\ \text{mm}$）各排 $6\text{ 行} \times 2\text{ 列} = 12$ 块焊盘，共 `24` 块，沿束流方向从 `pads_from_z_mm = 225` $\text{mm}$ 开始排布。`pad_material` 仅支持器件材料 `material == "Si"`（取 `"G4_Si"`）或 `"SiC"`（按 4H-SiC 密度 $3.21\ \text{g/cm}^3$（Ioffe NSM 数据库，M. E. Levinshtein, S. L. Rumyantsev, M. S. Shur (eds.), *Properties of Advanced Semiconductor Materials*, Wiley (2001)）、Si 与 C 原子百分比 $50\% : 50\%$ 构建 `G4Material`；传入其他材料抛出 `ValueError`），焊盘内最大步长 `maxStep = 2` $\mu\text{m}$。
+- **24 块探测焊盘（`detector_<side>_<i>_<j>`）**：两侧（`I` 在 $x \le -31\ \text{mm}$，`II` 在 $x \ge +31\ \text{mm}$）各排 $6\text{ 行} \times 2\text{ 列} = 12$ 块焊盘，共 `24` 块，沿束流方向从 `pads_from_z_mm = 225` $\text{mm}$ 开始排布。`pad_material` 仅支持器件材料 `material == "Si"`（取 `"G4_Si"`）或 `"SiC"`（用核心的 `material_of`（`src/raser/core/deposit/geant4/detector_construction.py`）按 `SIC` 构建 `G4Material`：4H-SiC 密度 $3.211\ \text{g/cm}^3$（Ioffe NSM 数据库），Si 与 C 原子数 $1 : 1$，即质量分数 Si $0.7005$、C $0.2995$；传入其他材料抛出 `ValueError`），焊盘内最大步长 `maxStep = 2` $\mu\text{m}$。
 - **丢失电子粒子枪（`cflmPrimaryGeneratorAction`）**：每次运行模拟 `BeamOn = 1` 个束团（事例），每个束团通过 `G4ParticleGun` 同时发射 `NumofGun = 3` 个丢失电子（`par_type = "e-"`），3 个丢失电子的动能 `par_energy`（$\text{GeV}$）、起始位置 `par_in`（$\text{mm}$）与动量方向向量 `par_direct`（无量纲方向分量）如下表：
 
 | 电子序号 | 动能 `par_energy`（$\text{GeV}$） | 起始坐标 `par_in` $[X_0, Y_0, Z_0]$（$\text{mm}$） | 动量方向向量 `par_direct` $[d_x, d_y, d_z]$ |
@@ -66,7 +66,7 @@ $$x = \frac{l_x}{2} - Y + (i + 0.5)\,l_x, \qquad y = \frac{l_y}{2} + Z - \bigl(1
 | 环节节点布局 | 每作业 `deposit` 至 `reconstruction` 各 `1` 个节点；每扫描点 `field`、`analysis` 各 `1` 个节点 | 节点 | `src/raser_app/cflm/__init__.py`，`deposit` 节点写单份 `deposit.h5`，`current` 至 `reconstruction` 节点内按 `24` 块焊盘位置各写带 `.<pos>` 后缀的文件 |
 | 世界立方体半边长 | `2000` | $\text{mm}$ | `src/raser_app/cflm/cflm_p1.py`，Geant4 世界体半尺寸 |
 | 束流管与焊盘旋转角 | `3 * pi / 2`（`270`） | $\text{rad}$（$\text{deg}$） | `src/raser_app/cflm/cflm_p1.py`，将焊盘局部坐标旋转贴合铜管两侧外壁的绕 $Z$ 轴旋转角 |
-| Geant4 `"SiC"` 密度与配比 | `3.21`（Ioffe NSM 数据库，Levinshtein et al. (2001)），`50 : 50` | $\text{g/cm}^3$, `%` | `src/raser_app/cflm/cflm_p1.py`，构建碳化硅焊盘材料时的固定密度与硅、碳原子百分比 |
+| Geant4 `"SiC"` 密度与配比 | `3.211`（Ioffe NSM 数据库），原子数 `1 : 1`（质量分数 Si `0.7005`、C `0.2995`） | $\text{g/cm}^3$ | `src/raser/core/deposit/geant4/detector_construction.py` 的 `SIC`，cflm 的 `pad_material` 由 `material_of` 构建碳化硅焊盘材料 |
 | 沉积步固定时刻 `t` | `0.0` | $\text{s}$ | `src/raser_app/cflm/deposits.py`，`cflm_p1` 沉积步未携带时间戳时写入 `deposit.h5` 的固定时刻 |
 
 ## 用到的环节和组件
