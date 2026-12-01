@@ -3,7 +3,7 @@
     "kind": "toy_mip",
     "description": "Straight toy MIP crossing a strip boundary.",
     "start": [210.0, 270.0, 0.0],
-    "end": [210.0, 270.0, 67.3],
+    "end": [210.0, 270.0, 66.3],
     "position_range_um": {
         "x": [150.0, 270.0],
         "y": [270.0, 270.0]
