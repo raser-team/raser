@@ -1,11 +1,10 @@
 import json
 import subprocess
 import sys
-from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
-from raser.core.deposit.along_beam import parse_along_beam
 from raser.supports.paths import component_path
 
 pytestmark = pytest.mark.geant4
@@ -61,6 +60,17 @@ def _setup(column):
     }
 
 
+def _independent_pose(rotation_x, rotation_y, rotation_z, facing):
+    angles = np.radians([rotation_x, rotation_y, rotation_z])
+    cx, cy, cz = np.cos(angles)
+    sx, sy, sz = np.sin(angles)
+    rx = np.array(((1, 0, 0), (0, cx, -sx), (0, sx, cx)))
+    ry = np.array(((cy, 0, sy), (0, 1, 0), (-sy, 0, cy)))
+    rz = np.array(((cz, -sz, 0), (sz, cz, 0), (0, 0, 1)))
+    f = np.diag((-1, 1, -1)) if facing == "downstream" else np.eye(3)
+    return rz @ ry @ rx @ f
+
+
 @pytest.mark.parametrize("rotation_z", [0, 90, 180, 270])
 @pytest.mark.parametrize("facing", ["upstream", "downstream"])
 def test_a_pencil_beam_lands_in_a_slot_where_the_transform_says(
@@ -84,9 +94,12 @@ def test_a_pencil_beam_lands_in_a_slot_where_the_transform_says(
         "offset": [30, -20],
     }
     setup = _setup(["source", {"gap": 500}, slot])
-    placed = parse_along_beam(setup, {"ref": SimpleNamespace(**device)}).slots[0]
+    matrix = _independent_pose(0.0, 0.0, rotation_z, facing)
+    half = np.array((device["l_x"], device["l_y"], device["l_z"])) / 2
     # where each beam crosses the slot, in the coordinates of the device
-    crossings = [placed.to_device(30.0 + x, -20.0 + y, 0) for x, y in points]
+    crossings = [
+        tuple((half + matrix.T @ np.array((x, y, 0.0)))[:2]) for x, y in points
+    ]
     inside = [
         0 <= c[0] <= device["l_x"] and 0 <= c[1] <= device["l_y"] for c in crossings
     ]
