@@ -31,3 +31,13 @@ def test_sic_electron_mobility_is_halved_at_the_reference_doping(doping: float) 
     mobility = Material("SiC").cal_mobility(300.0, doping, -1, 0.0)
 
     assert mobility == pytest.approx(947.0 / 2, rel=1e-12)
+
+
+@pytest.mark.parametrize("charge", [+1, -1])
+def test_reggiani_mobility_at_zero_doping_is_the_donor_side_limit(charge: int) -> None:
+    # Zero doping takes the donor-side Reggiani mobility limit.
+    material = Material("Si", mobility_model="Reggiani")
+    zero_doping = material.cal_mobility(300.0, 0.0, charge, 0.0)
+    donor_side = material.cal_mobility(300.0, 1e-3, charge, 0.0)
+
+    assert zero_doping == pytest.approx(donor_side, rel=1e-6, abs=0)

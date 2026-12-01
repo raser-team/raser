@@ -24,7 +24,8 @@ _SELBERHERR_ELECTRON = {
     "C_ref_n": "1.12e17 * pow(t, 3.2)",
 }
 
-# Reggiani 1999
+# Reggiani 1999. The model is discontinuous at N = 0, with limits
+# mu_LI(0+) = mu_L - mu_1_d and mu_LI(0-) = mu_L - mu_1_a; N = 0 takes the donor side.
 _REGGIANI_HOLE = {
     "mu_LIF_p": "mu_LI_p / pow(1.0 + pow(mu_LI_p * E / v_sat_p, beta_p_1 + beta_p_2), 1.0 / beta_p_1)",
     "mu_LI_p": (
@@ -40,8 +41,8 @@ _REGGIANI_HOLE = {
         "0.15 * pow(t, 1) + 0.8 * pow(N_A, 2) / (pow(N_A, 2) + pow(8e17, 2))"
         " + 0.8 * pow(N_D, 2) / (pow(N_D, 2) + pow(1e19, 2))"
     ),
-    "mu_0_p": "(mu_0_p_d * N_D + mu_0_p_a * N_A) / (N_D + N_A)",
-    "mu_1_p": "(mu_1_p_d * N_D + mu_1_p_a * N_A) / (N_D + N_A)",
+    "mu_0_p": "ifelse(N >= 0, mu_0_p_d, mu_0_p_a)",
+    "mu_1_p": "ifelse(N >= 0, mu_1_p_d, mu_1_p_a)",
     "mu_L_p": "470.50 * pow(t, -2.16)",
     "mu_0_p_d": "90.0 * pow(t, -1.3)",
     "mu_0_p_a": "44.0 * pow(t, -0.8)",
@@ -67,8 +68,8 @@ _REGGIANI_ELECTRON = {
         "2.1 * pow(t, -0.2) + 2 * pow(N_A, 2) / (pow(N_A, 2) + pow(1e19, 2))"
         " + 3 * pow(N_D, 2) / (pow(N_D, 2) + pow(1e19, 2))"
     ),
-    "mu_0_n": "(mu_0_n_d * N_D + mu_0_n_a * N_A) / (N_D + N_A)",
-    "mu_1_n": "(mu_1_n_d * N_D + mu_1_n_a * N_A) / (N_D + N_A)",
+    "mu_0_n": "ifelse(N >= 0, mu_0_n_d, mu_0_n_a)",
+    "mu_1_n": "ifelse(N >= 0, mu_1_n_d, mu_1_n_a)",
     "mu_L_n": "1441.0 * pow(t, -2.45 + 0.07 * t)",
     "mu_0_n_d": "62.2 * pow(t, -1.3)",
     "mu_0_n_a": "132.0 * pow(t, -1.3)",
