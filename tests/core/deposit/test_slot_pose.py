@@ -3,6 +3,7 @@
 import math
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from raser.core.deposit.along_beam import parse_along_beam
@@ -22,6 +23,17 @@ def _slot(device=None, **keys):
         {"s": _device() if device is None else device},
     )
     return layout.slots[0]
+
+
+def _independent_pose(rotation_x, rotation_y, rotation_z, facing):
+    angles = np.radians([rotation_x, rotation_y, rotation_z])
+    cx, cy, cz = np.cos(angles)
+    sx, sy, sz = np.sin(angles)
+    rx = np.array(((1, 0, 0), (0, cx, -sx), (0, sx, cx)))
+    ry = np.array(((cy, 0, sy), (0, 1, 0), (-sy, 0, cy)))
+    rz = np.array(((cz, -sz, 0), (sz, cz, 0), (0, 0, 1)))
+    f = np.diag((-1, 1, -1)) if facing == "downstream" else np.eye(3)
+    return rz @ ry @ rx @ f
 
 
 def test_a_slot_tilted_about_y_is_as_deep_as_its_turned_bounding_box() -> None:
@@ -58,6 +70,42 @@ def test_device_and_world_are_one_point_both_ways_with_a_tilt(
     )
     for point in [(0.0, 0.0, 0.0), (60.0, 40.0, 10.0), (13.0, 31.0, 4.0)]:
         assert slot.to_device(*slot.to_world(*point)) == pytest.approx(point, abs=1e-9)
+
+
+@pytest.mark.parametrize(
+    ("rotation_x", "rotation_y", "rotation_z", "facing"),
+    [
+        (17.0, -23.0, 90, "downstream"),
+        (-31.0, 12.0, 270, "upstream"),
+        (15.0, 30.0, 0, "downstream"),
+    ],
+)
+def test_a_slot_world_pose_matches_the_active_rotation(
+    rotation_x, rotation_y, rotation_z, facing
+) -> None:
+    """A slot's corners and interior point use the documented active pose."""
+    device = _device(l_x=60.0, l_y=40.0, l_z=30.0)
+    slot = _slot(
+        device,
+        rotation_x=rotation_x,
+        rotation_y=rotation_y,
+        rotation_z=rotation_z,
+        facing=facing,
+    )
+    matrix = _independent_pose(rotation_x, rotation_y, rotation_z, facing)
+    sizes = np.array((device.l_x, device.l_y, device.l_z))
+    # the slot starts 50 um behind the source and is as deep as its turned box
+    centre = np.array((11.0, -7.0, 50.0 + np.abs(matrix[2]) @ sizes / 2))
+    points = [
+        (0.0, 0.0, 0.0),
+        (device.l_x, device.l_y, device.l_z),
+        (device.l_x, 0.0, device.l_z),
+        (0.1 * device.l_x, 0.7 * device.l_y, 0.3 * device.l_z),
+    ]
+    for point in points:
+        local = np.array(point) - sizes / 2
+        expected = centre + matrix @ local
+        assert slot.to_world(*point) == pytest.approx(tuple(expected), abs=1e-9)
 
 
 @pytest.mark.parametrize("rotation_z", [0, 90, 180, 270])
