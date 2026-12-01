@@ -459,3 +459,13 @@ def test_a_track_along_the_plane_of_a_tilted_dut_is_refused() -> None:
 
     with pytest.raises(ValueError, match="event 7 runs along the plane of slot dut"):
         track_events(hits, placements, roles)
+
+
+@pytest.mark.parametrize("tilt", [float("nan"), 90.0, True, "30"])
+def test_a_dut_tilt_that_is_not_below_90_degrees_is_refused(tilt) -> None:
+    """A tilt that along_beam would refuse raises: NaN, 90 degrees, a bool, a string."""
+    hits, placements, roles = telescope()
+    placements["dut"].rotation_y = tilt
+
+    with pytest.raises(ValueError, match="slot 'dut' has rotation_y"):
+        track_events(hits, placements, roles)

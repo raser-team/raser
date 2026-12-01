@@ -28,7 +28,7 @@ from pathlib import Path
 
 import numpy as np
 
-from raser.core.deposit.along_beam import pose
+from raser.core.deposit.along_beam import MAX_TILT, pose
 from raser.supports import figures
 
 from .resolution import TooFewValues
@@ -106,6 +106,12 @@ def track_events(
             raise ValueError(
                 f"rotation_z {placements[slot].rotation_z} of slot {slot}: one of 0, 90, 180, 270"
             )
+        for axis in ("rotation_x", "rotation_y"):
+            tilt = getattr(placements[slot], axis)
+            if isinstance(tilt, bool) or not isinstance(tilt, (int, float)) or not abs(tilt) < MAX_TILT:
+                raise ValueError(
+                    f"slot {slot!r} has {axis} {tilt!r}: expected degrees below {MAX_TILT:g} in magnitude"
+                )
         if roles[slot] == "reference" and placements[slot].tilted:
             raise ValueError(f"reference slot {slot} is tilted: the track is fitted to untilted layers")
     # the z of the middle of the active layer, at its centre
