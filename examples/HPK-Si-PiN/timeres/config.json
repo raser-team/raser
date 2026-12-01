@@ -42,7 +42,12 @@
     "plots": 0
   },
   "trigger": {
-    "device": null
+    "device": null,
+    "mode": "edge",
+    "source": "CH1",
+    "slope": "falling",
+    "level_V": -0.002,
+    "channels": null
   },
   "reconstruction": {
     "threshold": 10.0,
