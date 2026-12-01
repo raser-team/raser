@@ -108,7 +108,7 @@ The `"Selberherr"` model for silicon is from Ref. [2], and the `"Reggiani"` mode
 
 ### Impact Ionization Coefficients
 
-Under high electric fields, drifting carriers acquire kinetic energy exceeding the band-gap ionization threshold within a free path and collide with the lattice to create secondary electron-hole pairs; the average number of secondary pairs generated per unit drift path length is the impact ionization coefficient $\alpha(E, T)$. Three models are implemented in code:
+Under high electric fields, drifting carriers acquire kinetic energy exceeding the band-gap ionization threshold within a free path and collide with the lattice to create secondary electron-hole pairs; the average number of secondary pairs generated per unit drift path length is the impact ionization coefficient $\alpha(E, T)$. Four models are implemented in code:
 
 1. **van Overstraeten–de Man model (`"vanOverstraeten"`, default for `"Si"`)**: joins low-field and high-field Chynoweth laws at $E_0 = 4.0\times 10^5\ \text{V/cm}$, sets the coefficient to zero below the fit lower bound $1.75\times 10^5\ \text{V/cm}$, and introduces a temperature scaling factor $\gamma(T)$ via the optical phonon energy $\hbar\omega$:
 
@@ -128,6 +128,10 @@ $$a = a_{1120}^{(B\sin\theta / b_{1120})^2}\,a_{0001}^{(B\cos\theta / b_{0001})^
 
 $$\alpha(E, T) = \begin{cases} 0, & E \le 10^4\ \text{V/cm} \\ \gamma(T)\,a\exp\!\left(-\dfrac{\gamma(T)\,b(E)}{E}\right), & E > 10^4\ \text{V/cm} \end{cases} \tag{16}$$
 
+4. **Thornber model (`"Fine_exponential_models"`, selectable for `"SiC"`)**: takes the form of Thornber [24] with the parameters measured by Konstantinov et al. on 4H-SiC [25], independent of the temperature, and $0$ at $E = 0$, the limit of the expressions. $\alpha_p$ is the Thornber expression with $E_{kT} = 0$; $\alpha_n$ is its high-field limit $qE\lambda_n \gg E_R$, using only the high-field asymptote for electrons following [25]:
+
+$$\alpha_n(E) = \frac{qE}{\epsilon_{in}}\exp\!\Bigl[-\frac{\epsilon_{in}E_R}{(qE\lambda_n)^2}\Bigr], \qquad \alpha_p(E) = \frac{qE}{\epsilon_{ip}}\exp\!\Bigl[-\frac{\epsilon_{ip}E_R}{qE\lambda_p\,(E_R + qE\lambda_p)}\Bigr] \tag{17}$$
+
 where:
 
 - $\alpha(E, T)$: impact ionization coefficient, $\text{cm}^{-1}$;
@@ -137,9 +141,10 @@ where:
 - $E_0$: low/high-field boundary in `"vanOverstraeten"`, $4.0\times 10^5\ \text{V/cm}$; $a_{\text{low}}, a_{\text{high}}$ are low-field and high-field prefactors, $\text{cm}^{-1}$; $b_{\text{low}}, b_{\text{high}}$ are low-field and high-field critical electric fields, $\text{V/cm}$;
 - $\gamma_0, \delta$: electric-field exponents in `"Okuto"` (dimensionless), equal to $1.0$ and $2.0$ respectively; the parameters `gamma` and `delta` of `OKUTO` in code; $a$ is the prefactor, $\text{V}^{-1}$; $b$ is the critical electric field, $\text{V/cm}$; $c, d$ are temperature coefficients, $\text{K}^{-1}$;
 - $\theta$: off-axis angle (`angle_deg`) of the electric field from $\langle 0001\rangle$ toward $\langle 11\bar{2}0\rangle$ in `"Hatakeyama"`, in degrees, defaulting to `OFF_AXIS_DEG = 4.0` (corresponding to a surface-normal planar device electric field on a $4^\circ$ off-axis 4H-SiC epitaxial wafer);
-- $a_{0001}, a_{1120}$: 4H-SiC prefactors along $\langle 0001\rangle$ and $\langle 11\bar{2}0\rangle$, $\text{cm}^{-1}$; $b_{0001}, b_{1120}$ are the critical fields along those two axes, $\text{V/cm}$; $A$ (dimensionless), $B$ ($\text{V/cm}$), $a$ ($\text{cm}^{-1}$), and $b(E)$ ($\text{V/cm}$) are the synthesized parameters.
+- $a_{0001}, a_{1120}$: 4H-SiC prefactors along $\langle 0001\rangle$ and $\langle 11\bar{2}0\rangle$, $\text{cm}^{-1}$; $b_{0001}, b_{1120}$ are the critical fields along those two axes, $\text{V/cm}$; $A$ (dimensionless), $B$ ($\text{V/cm}$), $a$ ($\text{cm}^{-1}$), and $b(E)$ ($\text{V/cm}$) are the synthesized parameters;
+- $\epsilon_{in}, \epsilon_{ip}$: effective ionization threshold energies of electrons and holes in `"Fine_exponential_models"` (`eps_i` in code), $\text{eV}$; $E_R = 3E_p$ (`E_R`), with $E_p = 0.12\ \text{eV}$ the optical phonon energy; $\lambda_n, \lambda_p$ are the mean free paths (`mfp`), $\text{cm}$; energies are put in $\text{eV}$ and lengths in $\text{cm}$, so that $qE\lambda$ is $E\lambda$ in $\text{eV}$.
 
-All parameter values for the three impact ionization models are listed below:
+All parameter values for the four impact ionization models are listed below:
 
 | Model | Common Parameters | Carrier | Carrier-Specific Parameters |
 | --- | --- | --- | --- |
@@ -149,22 +154,24 @@ All parameter values for the three impact ionization models are listed below:
 | `"Okuto"` | Same as above | hole (`charges > 0`) | $a = 0.243\ \text{V}^{-1}$, $b = 6.53\times 10^5\ \text{V/cm}$, $c = 5.35\times 10^{-4}\ \text{K}^{-1}$, $d = 5.67\times 10^{-4}\ \text{K}^{-1}$ |
 | `"Hatakeyama"` | $E_{\text{th}} = 10^4\ \text{V/cm}$, $\theta = 4.0^\circ$ (`OFF_AXIS_DEG`), $\hbar\omega = 0.19\ \text{eV}$, $T_0 = 300.0\ \text{K}$ | electron (`charges < 0`) | $a_{0001} = 1.76\times 10^8\ \text{cm}^{-1}$, $a_{1120} = 2.10\times 10^7\ \text{cm}^{-1}$, $b_{0001} = 3.30\times 10^7\ \text{V/cm}$, $b_{1120} = 1.70\times 10^7\ \text{V/cm}$ |
 | `"Hatakeyama"` | Same as above | hole (`charges > 0`) | $a_{0001} = 3.41\times 10^8\ \text{cm}^{-1}$, $a_{1120} = 2.96\times 10^7\ \text{cm}^{-1}$, $b_{0001} = 2.50\times 10^7\ \text{V/cm}$, $b_{1120} = 1.60\times 10^7\ \text{V/cm}$ |
+| `"Fine_exponential_models"` | $E_R = 0.36\ \text{eV}$ | Electron (`charges < 0`) | $\epsilon_{in} = 10\ \text{eV}$, $\lambda_n = 2.99\times 10^{-7}\ \text{cm}$ |
+| `"Fine_exponential_models"` | Same as above | Hole (`charges > 0`) | $\epsilon_{ip} = 7\ \text{eV}$, $\lambda_p = 3.25\times 10^{-7}\ \text{cm}$ |
 
 The dictionaries `VAN_OVERSTRAETEN`, `OKUTO` and `THORNBER` and the function `hatakeyama(carrier, angle_deg=OFF_AXIS_DEG)` are defined in `impact_ionization.py` (returning `Formula` objects with independent variables `["E", "T"]`, `THORNBER` independent of the temperature), and the unified Python evaluation entry point is `Material.cal_coefficient(electric_field, charges, temperature)` in `material.py`. The default `avalanche_model` of `Material` is `"vanOverstraeten"` for `"Si"`, `"Hatakeyama"` for `"SiC"`, and `None` for `"Diamond"` (a code comment notes that undoped MIM diamond devices have no gain). The device file selects one by `avalanche_model`, the default when absent. The models each material can select are listed in `AVALANCHE_MODELS` in `material.py`, each name giving an electron and a hole `Formula`: `"vanOverstraeten"` and `"Okuto"` for `"Si"`, `"Hatakeyama"` and `"Fine_exponential_models"` for `"SiC"`, none for `"Diamond"`. In call relationships:
 
-- `CreateImpactGeneration` (`src/raser/core/field/physics_avalanche.py`) in [field.md](field.md) calls `.devsim(EDGE_FIELD_IN_THRESHOLDS, E=EDGE_FIELD, T="T")` on `impact_ionization["electron"]`, `["hole"]` of the device's `Material` to generate the DEVSIM continuity-equation edge models `Ion_coeff_n` and `Ion_coeff_p`; `"Hatakeyama"` takes the default `OFF_AXIS_DEG = 4.0` degrees, and the formula of `"Fine_exponential_models"` is Eq. (9) of [field.md](field.md);
+- `CreateImpactGeneration` (`src/raser/core/field/physics_avalanche.py`) in [field.md](field.md) calls `.devsim(EDGE_FIELD_IN_THRESHOLDS, E=EDGE_FIELD, T="T")` on `impact_ionization["electron"]`, `["hole"]` of the device's `Material` to generate the DEVSIM continuity-equation edge models `Ion_coeff_n` and `Ion_coeff_p`; `"Hatakeyama"` takes the default `OFF_AXIS_DEG = 4.0` degrees, and `"Fine_exponential_models"` is Eq. (17);
 - `DevsimField._integrate_planar_gain` (`src/raser/core/field/devsim_field.py`) in [field.md](field.md) calls `Material(my_d.material, avalanche_model=my_d.avalanche_model).cal_coefficient(abs(E), ±1, my_d.temperature)` to integrate along the 1D centerline depth profile for the steady-state planar multiplication factor (used by `CalCurrentGain._build_planar_gain_carriers` in [current.md](current.md));
 - `CalCurrentGain._build_local_gain_carriers` (`src/raser/core/current/cal_current.py`) in [current.md](current.md) calls `Material(my_d.material, avalanche_model=my_d.avalanche_model).cal_coefficient(field, charge_sign, my_d.temperature)` to integrate impact ionization coefficients piecewise along primary carrier drift paths in multi-dimensional fields.
 
-The van Overstraeten–de Man model is from Ref. [4], the Okuto–Crowell model is from Ref. [5], and the Hatakeyama principal-axis parameters and off-axis synthesis formulas are from Refs. [6, 7]. The physical origin of the temperature factor $\gamma(T)$ introduced via the optical phonon energy $\hbar\omega$ is given in Ref. [16]; the formulation of `"vanOverstraeten"` using $\hbar\omega = 0.063\ \text{eV}$ is taken from Ref. [17]; and $\hbar\omega = 0.19\ \text{eV}$ for `"Hatakeyama"` is from Ref. [18], where it is given only for electrons while the code uses the same value for holes.
+The van Overstraeten–de Man model is from Ref. [4], the Okuto–Crowell model is from Ref. [5], and the Hatakeyama principal-axis parameters and off-axis synthesis formulas are from Refs. [6, 7], the Thornber form is from Ref. [24], and its 4H-SiC parameters are from Ref. [25] (the values are checked against the table of Ref. [25] in the review [23]; the original of Ref. [25] was not checked). The physical origin of the temperature factor $\gamma(T)$ introduced via the optical phonon energy $\hbar\omega$ is given in Ref. [16]; the formulation of `"vanOverstraeten"` using $\hbar\omega = 0.063\ \text{eV}$ is taken from Ref. [17]; and $\hbar\omega = 0.19\ \text{eV}$ for `"Hatakeyama"` is from Ref. [18], where it is given only for electrons while the code uses the same value for holes.
 
 ### Band Structure and Intrinsic Carrier Concentration
 
 In a non-degenerate semiconductor in thermal equilibrium, the conduction-band effective density of states $N_c(T)$ and valence-band effective density of states $N_v(T)$ scale as $T^{1.5}$ with temperature and together with the band gap $E_g$ determine the intrinsic carrier concentration $n_i(T)$:
 
-$$N_c(T) = N_{c0}\left(\frac{T}{T_{\text{ref}}}\right)^{1.5}, \qquad N_v(T) = N_{v0}\left(\frac{T}{T_{\text{ref}}}\right)^{1.5} \tag{17}$$
+$$N_c(T) = N_{c0}\left(\frac{T}{T_{\text{ref}}}\right)^{1.5}, \qquad N_v(T) = N_{v0}\left(\frac{T}{T_{\text{ref}}}\right)^{1.5} \tag{18}$$
 
-$$n_i(T) = \sqrt{N_c(T)\,N_v(T)}\,\exp\!\left(-\frac{E_g}{2 k T}\right) \tag{18}$$
+$$n_i(T) = \sqrt{N_c(T)\,N_v(T)}\,\exp\!\left(-\frac{E_g}{2 k T}\right) \tag{19}$$
 
 where:
 
@@ -188,19 +195,19 @@ This model is built by `_material` in `band_structure.py` as the dictionary `BAN
 
 Substitutional dopants can occupy crystallographically inequivalent lattice sites of different symmetry (such as hexagonal and cubic sites in 4H-SiC, each with fraction $0.5$), and at heavy doping the ionization energy decreases linearly with the cube root of total dopant concentration $N$ according to the Pearson–Bardeen relation; when the ionization energy is not negligible, each level is only partially ionized under Boltzmann statistics. The effective ionization energy $\Delta E_i(N)$, characteristic carrier concentration $n_{1,i}(T)$, and total ionized fraction $N_{\text{ion}}/N$ for the $i$-th site level are:
 
-$$\Delta E_i(N) = \Delta E_{0,i} - \alpha_{\text{fall}}\,N^{1/3} \tag{19}$$
+$$\Delta E_i(N) = \Delta E_{0,i} - \alpha_{\text{fall}}\,N^{1/3} \tag{20}$$
 
-$$n_{1,i}(T) = N_{\text{band}}\exp\!\left(-\frac{\Delta E_i(N)}{k T}\right) \tag{20}$$
+$$n_{1,i}(T) = N_{\text{band}}\exp\!\left(-\frac{\Delta E_i(N)}{k T}\right) \tag{21}$$
 
-$$\frac{N_{\text{ion}}}{N} = \sum_{i} \begin{cases} \dfrac{f_i\,n_{1,i}(T)}{n_{1,i}(T) + g\,c}, & c > 0 \\ f_i, & c \le 0 \end{cases} \tag{21}$$
+$$\frac{N_{\text{ion}}}{N} = \sum_{i} \begin{cases} \dfrac{f_i\,n_{1,i}(T)}{n_{1,i}(T) + g\,c}, & c > 0 \\ f_i, & c \le 0 \end{cases} \tag{22}$$
 
 For a semiconductor layer containing a single-level acceptor concentration $N_A$ (partially ionized) and a fully ionized compensating donor concentration $N_D$, neglecting free electrons and intrinsic carrier concentration $n_i$, the free hole concentration $p$ solved from the charge-neutrality condition $p + N_D = N_A^-$, i.e., $p(p + N_D) = (N_A - N_D - p)\,p_1 / g$ (where $p_1 = N_v(T)\exp\!\left(-\Delta E(N_A)/(k T)\right)$), is:
 
-$$a = \frac{N_v(T)}{g}\exp\!\left(-\frac{\Delta E(N_A)}{k T}\right), \qquad s = \sqrt{a\,(N_A - N_D)}, \qquad t = \frac{N_D + a}{s} \tag{22}$$
+$$a = \frac{N_v(T)}{g}\exp\!\left(-\frac{\Delta E(N_A)}{k T}\right), \qquad s = \sqrt{a\,(N_A - N_D)}, \qquad t = \frac{N_D + a}{s} \tag{23}$$
 
-$$p = \frac{2 s}{t + \sqrt{t^2 + 4}} \tag{23}$$
+$$p = \frac{2 s}{t + \sqrt{t^2 + 4}} \tag{24}$$
 
-Eq. (23) is the positive root of $p^2 + (N_D + a)\,p - a\,(N_A - N_D) = 0$ written without a subtraction, which avoids cancellation: in freeze-out, where $p$ is tens of orders of magnitude below $N_D$, its error is only the rounding of double precision. Below the smallest positive normal float (about $2.2\times10^{-308}\ \text{cm}^{-3}$) $p$ loses its significant digits one by one, and further down it rounds to $0$. $s$ is computed as $\sqrt{(N_v/g)(N_A - N_D)}$ times $\exp\!\left(-\Delta E/(4 k T)\right)$ twice, so that $s$ is still a number where $a$ is below the smallest positive float. For $s = 0$ ($N_A = N_D$, or $s$ itself below the smallest positive float) $p = 0$; $N_A < N_D$ raises `ValueError`.
+Eq. (24) is the positive root of $p^2 + (N_D + a)\,p - a\,(N_A - N_D) = 0$ written without a subtraction, which avoids cancellation: in freeze-out, where $p$ is tens of orders of magnitude below $N_D$, its error is only the rounding of double precision. Below the smallest positive normal float (about $2.2\times10^{-308}\ \text{cm}^{-3}$) $p$ loses its significant digits one by one, and further down it rounds to $0$. $s$ is computed as $\sqrt{(N_v/g)(N_A - N_D)}$ times $\exp\!\left(-\Delta E/(4 k T)\right)$ twice, so that $s$ is still a number where $a$ is below the smallest positive float. For $s = 0$ ($N_A = N_D$, or $s$ itself below the smallest positive float) $p = 0$; $N_A < N_D$ raises `ValueError`.
 
 where:
 
@@ -215,7 +222,7 @@ where:
 - $k$: Boltzmann constant, `BOLTZMANN_EV_PER_K` $= 8.617333262\times 10^{-5}\ \text{eV/K}$;
 - $T$: temperature (`T` or `temperature_k`), $\text{K}$;
 - $N_A, N_D$: acceptor concentration (`acceptors_cm3`) and compensating donor concentration (`donors_cm3`), $\text{cm}^{-3}$;
-- $\Delta E(N_A)$: effective ionization energy at acceptor concentration $N_A$ (computed by Eq. (19)), $\text{eV}$;
+- $\Delta E(N_A)$: effective ionization energy at acceptor concentration $N_A$ (computed by Eq. (20)), $\text{eV}$;
 - $p_1$: characteristic hole concentration of the single-level acceptor $N_v(T)\exp\!\left(-\Delta E(N_A)/(k T)\right)$, $\text{cm}^{-3}$;
 - $a, s, p$: reduced characteristic hole concentration ($p_1 / g$), concentration scale (`scale_cm3` in code), and the resulting free hole concentration (return value), $\text{cm}^{-3}$;
 - $t$: $N_D + a$ in units of $s$ (`taken` in code), dimensionless.
@@ -242,9 +249,9 @@ The dopant table is defined in `DOPANTS` and `Dopant` in `dopants.py`; the ioniz
 
 Non-equilibrium electrons and holes undergo indirect recombination or thermal generation via localized deep-level trap centers in the band gap (Shockley-Read-Hall process); in 4H-SiC at high electric fields, the local field also introduces a Hurkx trap-assisted tunneling (TAT) field-enhancement factor with a saturation field cap. The SRH net recombination rate $U_{\text{SRH}}$ and the TAT field-enhancement factor $\Gamma_{\text{TAT}}(E, F_{\text{sat}})$ are:
 
-$$U_{\text{SRH}} = \frac{n p - n_i^2}{\tau_p (n + n_1) + \tau_n (p + p_1)} \tag{24}$$
+$$U_{\text{SRH}} = \frac{n p - n_i^2}{\tau_p (n + n_1) + \tau_n (p + p_1)} \tag{25}$$
 
-$$\Gamma_{\text{TAT}}(E, F_{\text{sat}}) = \begin{cases} 2\sqrt{3\pi}\,\dfrac{E}{F_\gamma}\exp\!\left[\left(\dfrac{E}{F_\gamma}\right)^2\right], & E < F_{\text{sat}} \\ 2\sqrt{3\pi}\,\dfrac{F_{\text{sat}}}{F_\gamma}\exp\!\left[\left(\dfrac{F_{\text{sat}}}{F_\gamma}\right)^2\right], & E \ge F_{\text{sat}} \end{cases} \tag{25}$$
+$$\Gamma_{\text{TAT}}(E, F_{\text{sat}}) = \begin{cases} 2\sqrt{3\pi}\,\dfrac{E}{F_\gamma}\exp\!\left[\left(\dfrac{E}{F_\gamma}\right)^2\right], & E < F_{\text{sat}} \\ 2\sqrt{3\pi}\,\dfrac{F_{\text{sat}}}{F_\gamma}\exp\!\left[\left(\dfrac{F_{\text{sat}}}{F_\gamma}\right)^2\right], & E \ge F_{\text{sat}} \end{cases} \tag{26}$$
 
 where:
 
@@ -314,7 +321,7 @@ So that carrier drift (Python numerical evaluation) and the DEVSIM field solver 
 3. **Computing impact ionization coefficients (`Material.cal_coefficient(electric_field, charges, temperature)` and `hatakeyama`)**:
    - Raises `ValueError: Material <self.mat_name> has no avalanche model` when `self.impact_ionization` is `None` (the `"Diamond"` default); a model name of another material (such as `"vanOverstraeten"` for `"SiC"`) has already failed at construction.
    - `charges` is `-1` (electron) or `+1` (hole): `.value(E=electric_field, T=temperature)` of `self.impact_ionization["electron"]` or `["hole"]` is returned; for `charges` `0` it returns `0.0`.
-   - `"vanOverstraeten"`: Eqs. (11)–(12). `"Okuto"`: Eq. (13), $0$ for $E \le 1.0\times 10^5\ \text{V/cm}$. `"Fine_exponential_models"`: `THORNBER`, Eq. (9) of [field.md](field.md), $0$ at $E = 0$.
+   - `"vanOverstraeten"`: Eqs. (11)–(12). `"Okuto"`: Eq. (13), $0$ for $E \le 1.0\times 10^5\ \text{V/cm}$. `"Fine_exponential_models"`: `THORNBER`, Eq. (17), $0$ at $E = 0$.
    - `"Hatakeyama"`: the `Formula` of `hatakeyama("electron")` and `hatakeyama("hole")`, built once at import of `material.py` with the default `angle_deg = OFF_AXIS_DEG`. `hatakeyama` converts `angle_deg` (default `4.0` degrees) to radians, computes `along_0001 = cos(angle)` and `along_1120 = sin(angle)`, precomputes the constants `B`, `a`, `A` and the sub-expression string `b` via Eqs. (14)–(15); `.value(E=E, T=T)` evaluates Eq. (16).
    - At the default $4^\circ$ off-axis angle, $b(E)$ in Eq. (15) is defined for $E \lesssim 1.16\times 10^8\ \text{V/cm}$ (electrons) and $E \lesssim 9.44\times 10^7\ \text{V/cm}$ (holes).
 4. **Plotting drift velocity curves (`Material.draw_velocity(temperature, Neff)`)**:
@@ -331,7 +338,7 @@ So that carrier drift (Python numerical evaluation) and the DEVSIM field solver 
    - Checks `dopant.kind != "acceptor" or len(dopant.levels) != 1`; if the dopant is not a single-level acceptor (e.g. donors `"N"`, `"P"`), raises `ValueError: <element> in <material> is not an acceptor of one level`.
    - Raises `ValueError` naming both concentrations if `acceptors_cm3 < donors_cm3`.
    - Calls `_levels(dopant, acceptors_cm3)` to obtain the sole ionization energy `level_ev` ($\text{eV}$), and calls `BAND_STRUCTURE[material]["N_v"].value(T=temperature_k)` to compute the valence-band effective density of states $N_v(T)$ ($\text{cm}^{-3}$).
-   - Evaluates `scale_cm3` and `taken` by Eq. (22); returns $0$ if `scale_cm3` is $0$, otherwise the free hole concentration of Eq. (23) ($\text{cm}^{-3}$). Approximation: valid above donor freeze-out where compensating donors $N_D$ are fully ionized, with free electrons and intrinsic carrier concentration $n_i$ neglected, for p-type regions with $N_A \ge N_D$.
+   - Evaluates `scale_cm3` and `taken` by Eq. (23); returns $0$ if `scale_cm3` is $0$, otherwise the free hole concentration of Eq. (24) ($\text{cm}^{-3}$). Approximation: valid above donor freeze-out where compensating donors $N_D$ are fully ionized, with free electrons and intrinsic carrier concentration $n_i$ neglected, for p-type regions with $N_A \ge N_D$.
 
 ## Software Implementation
 
@@ -407,3 +414,5 @@ On the command line, use `raser model --draw <model>` to plot curves of physical
 - [21] Z. Li et al., “Mechanisms of proton irradiation-induced defects on the electrical performance of 4H-SiC PIN detectors”, JINST 21 (2026) P03010, doi:10.1088/1748-0221/21/03/P03010, arXiv:2503.09016
 - [22] H. Pernegger et al., “Charge-carrier properties in synthetic single-crystal diamond measured with the transient-current technique”, J. Appl. Phys. 97 (2005) 073704, doi:10.1063/1.1863417
 - [23] J. Burin, P. Gaggl, S. Waid, A. Gsponer, T. Bergauer, “TCAD parameters for 4H-SiC: a review”, arXiv:2410.06798
+- [24] K. K. Thornber, “Applications of scaling to problems in high-field electronic transport”, J. Appl. Phys. 52 (1981) 279, doi:10.1063/1.328490
+- [25] A. O. Konstantinov, Q. Wahab, N. Nordell, U. Lindefelt, “Ionization rates and critical fields in 4H silicon carbide”, Appl. Phys. Lett. 71 (1997) 90, doi:10.1063/1.119478

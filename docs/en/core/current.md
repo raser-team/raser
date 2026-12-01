@@ -136,7 +136,7 @@ The 1D steady-state two-carrier multiplication integral is from Ref. [7]. Impact
 - `"vanOverstraeten"` (default for Si): van Overstraeten–de Man piecewise Chynoweth law, set to zero below $1.75\times 10^5\ \text{V/cm}$ [8]; the physical origin of the temperature factor introduced via the optical phonon energy $\hbar\omega = 0.063\ \text{eV}$ is given in [12], and this formulation is taken from [13].
 - `"Okuto"` (Si): Okuto–Crowell model, set to zero for fields not exceeding $1.0\times 10^5\ \text{V/cm}$ [9].
 - `"Hatakeyama"` (default for 4H-SiC): Hatakeyama anisotropic model evaluated at a $4^\circ$ off-axis angle from $\langle 0001\rangle$ toward $\langle 11\bar{2}0\rangle$, set to zero for fields not exceeding $10^4\ \text{V/cm}$ [10, 11]; the physical origin of the temperature factor introduced via the optical phonon energy $\hbar\omega = 0.19\ \text{eV}$ is given in [12], and the value is from [14] (given only for electrons in the original paper, while the code uses the same value for holes).
-- `"Fine_exponential_models"` (4H-SiC): the Thornber form with Konstantinov's 4H-SiC parameters, see Eq. (9) of [field.md](field.md).
+- `"Fine_exponential_models"` (4H-SiC): the Thornber form with Konstantinov's 4H-SiC parameters, see Eq. (17) of [model.md](model.md).
 
 ## Algorithms
 
