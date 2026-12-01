@@ -38,6 +38,9 @@ from .resolution import core_width
 ROTATIONS = {0: (1.0, 0.0), 90: (0.0, 1.0), 180: (-1.0, 0.0), 270: (0.0, -1.0)}
 # the sign of the device x axis along global x, and of the thickness direction
 FACINGS = {"upstream": 1.0, "downstream": -1.0}
+# a track closer than this to the plane of a tilted slot [rad] is taken to run
+# along it: the crossing point would be the rounding error of the dot product
+PARALLEL_ANGLE = 1e-12
 ROLES = ("reference", "dut")
 BINS = 64
 
@@ -181,7 +184,9 @@ def track_events(
             for s, slot in enumerate(slots):
                 if placements[slot].tilted:
                     hit = np.stack([x[selected, s], y[selected, s], hit_z[selected, s]], axis=1)
-                    rx, ry = _tilted_residuals(fit, placements[slot], hit)
+                    rx, ry = _tilted_residuals(
+                        fit, placements[slot], hit, slot, events[selected]
+                    )
                     columns["residual_x"][np.flatnonzero(selected), s] = rx
                     residual[:, s] = ry
         columns[f"k{axis}"][selected] = slope
@@ -207,19 +212,30 @@ def _hit_points(hit: SlotHits, place: Placement) -> np.ndarray:
     return np.asarray(place.front, dtype="float64") + local @ place.matrix.T
 
 
-def _tilted_residuals(fit, place: Placement, hit):
+def _tilted_residuals(fit, place: Placement, hit, slot: str, events: np.ndarray):
     """Track minus cluster on the plane of a tilted slot [um], along the
     global x and y that the slot would have without its tilt.
 
     hit (events, 3) is the cluster H in the world, on the middle plane of the
     active layer; the track meets that plane, of normal n, at T; T - H lies
     in the plane. It is turned back by the tilt alone, so that an untilted
-    slot gets the residual of the untilted formula."""
+    slot gets the residual of the untilted formula. A track that runs along
+    the plane never meets it and raises ValueError."""
     m = place.matrix
     normal = m[:, 2]
     direction = np.stack([fit["kx"], fit["ky"], np.ones(len(hit))], axis=1)
     base = np.stack([fit["bx"], fit["by"], np.zeros(len(hit))], axis=1)
-    s = ((hit - base) @ normal) / (direction @ normal)
+    along = direction @ normal
+    # the normal is a unit vector: the sine of the angle between track and plane
+    angle = np.arcsin(np.minimum(np.abs(along) / np.linalg.norm(direction, axis=1), 1.0))
+    parallel = np.flatnonzero(angle < PARALLEL_ANGLE)
+    if len(parallel):
+        i = parallel[0]
+        raise ValueError(
+            f"the track of event {events[i]} runs along the plane of slot {slot}: "
+            f"{angle[i]:.3g} rad between them, below {PARALLEL_ANGLE:g} rad"
+        )
+    s = ((hit - base) @ normal) / along
     difference = base + s[:, None] * direction - hit
     untilted = np.array(pose(0.0, 0.0, int(place.rotation_z), place.facing))
     turned = difference @ m @ untilted.T

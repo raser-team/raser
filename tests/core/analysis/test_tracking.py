@@ -437,3 +437,25 @@ def test_a_local_offset_of_a_tilted_dut_reads_on_the_untilted_axes() -> None:
     assert columns["residual_y"][0, 3] == pytest.approx(-2.0, abs=1e-9)
     assert columns["residual_x"][0, :3] == pytest.approx(0.0, abs=1e-9)
     assert columns["residual_y"][0, :3] == pytest.approx(0.0, abs=1e-9)
+
+
+def test_a_track_along_the_plane_of_a_tilted_dut_is_refused() -> None:
+    """A track of slope -cot30 in x never meets a DUT tilted 30 degrees about y."""
+    slope = -1.0 / np.tan(np.radians(30.0))
+    placements = {
+        "r0": place(0.0),
+        "r1": place(10000.0),
+        "r2": place(20000.0),
+        "dut": Placement(
+            [0.0, 0.0, 30000.0], "upstream", 0, L, L, 100.0, 10.0, 10.0, rotation_y=30.0
+        ),
+    }
+    hits = {
+        slot: hits_at(slope * z, 0.0, events=(7,))
+        for slot, z in (("r0", 50.0), ("r1", 10050.0), ("r2", 20050.0))
+    }
+    hits["dut"] = hits_at(0.0, 0.0, events=(7,))
+    roles = {"r0": "reference", "r1": "reference", "r2": "reference", "dut": "dut"}
+
+    with pytest.raises(ValueError, match="event 7 runs along the plane of slot dut"):
+        track_events(hits, placements, roles)

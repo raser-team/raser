@@ -214,7 +214,7 @@ $$R_{\text{core}} = R(\mathcal{C}) \tag{17}$$
 1. **输入检查**：三个字典的槽位名不相同时抛 `ValueError`（`the slots of hits, placements and roles differ`）；参考层少于 `2` 个，或参考层的 $Z$ 全相同时抛 `ValueError`（`a track needs reference layers at two or more z`）；`rotation_z` 不是 `0`、`90`、`180`、`270`，或 `facing` 不是 `"upstream"`、`"downstream"` 时抛 `ValueError`；参考层倾斜时抛 `ValueError`（`reference slot <槽位> is tilted: the track is fitted to untilted layers`）。
 2. **事例对齐**：全部槽位事例号的并集升序排列，作为结果的行；某槽位没有记录的事例，该槽位团簇数记 `0`。
 3. **选中**：每个槽位都恰有 `1` 个团簇的事例记 `selected = True`。
-4. **坐标变换与拟合**：团簇数为 `1` 的槽位按式 (12) 求 $(X, Y)$，否则为 `NaN`。选中的事例按式 (13) 求 $k_x, b_x, k_y, b_y$，按式 (14) 求全部槽位的残差与 $\chi^2$，倾斜的被测器件的残差改按式 (14a)；未选中的事例这些量为 `NaN`。
+4. **坐标变换与拟合**：团簇数为 `1` 的槽位按式 (12) 求 $(X, Y)$，否则为 `NaN`。选中的事例按式 (13) 求 $k_x, b_x, k_y, b_y$，按式 (14) 求全部槽位的残差与 $\chi^2$，倾斜的被测器件的残差改按式 (14a)；未选中的事例这些量为 `NaN`。径迹与倾斜被测器件中面的夹角小于 $10^{-12}$ rad 时，式 (14a) 的分母近乎为 0，径迹与中面不相交，抛 `ValueError`（`the track of event <事例> runs along the plane of slot <槽位>: <夹角> rad between them, below 1e-12 rad`）。
 5. 返回 `TrackEvents`：`slots`、`roles`、`z`（各槽位的 $Z$）与各列 `event`、`selected`、`x`、`y`（`(events, slots)`）、`kx`、`bx`、`ky`、`by`、`chi2`（`(events,)`）、`residual_x`、`residual_y`（`(events, slots)`）。
 
 `residual_widths(tracks)` 读一个扫描点各作业的 `TrackEvents`。各作业的 `slots`、`roles` 不相同时抛 `ValueError`。对每个角色为 `"dut"` 的槽位，把各作业选中事例的 `residual_x`、`residual_y` 分别接成一列，各调用一次 `core_width`，返回 `{槽位: {"x": 结果, "y": 结果}}`，结果是 `core_width` 的返回字典，单位 $\mu\text{m}$，其中 `"sigma"` 就是该方向的 $\sigma_{\text{Tol}}$。`core_width` 抛 `TooFewValues` 时，该方向的结果换成 `{"events": 样本数, "error": 报错文字}`。
