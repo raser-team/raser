@@ -294,6 +294,20 @@ def test_the_field_is_ready_only_as_raser_field_would_leave_it(
     assert field.ready({**options, "irradiation_flux": 1e14}, {"device": irradiated}) is None  # another flux
 
 
+def test_the_current_slice_finds_the_field_of_its_mode_beside_the_mode_of_the_trigger(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
+    device = device_json("HPK-Si-PiN")
+    device["bias"]["voltage"] = 200.0
+    folder = _solved_field(tmp_path, device)
+    options = {**dict.fromkeys(chain.KEYS), "field.mode": "full", "trigger.mode": "edge"}
+    seen = workflow.flat(WORKFLOW, options, "current")
+
+    assert seen["mode"] == "edge"
+    assert field.folder_of({**seen, "_files": {"device": device}}) == folder
+
+
 def test_of_the_fields_at_a_flux_the_one_of_this_device_is_taken(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

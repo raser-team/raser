@@ -259,6 +259,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 5. **参数表记录、视图链接与作业内校验（`chain._field`）**：
    - 共享场节点就绪后，主命令将该场节点的 `<节点号>` 写入实验的 `points.json`，将 `points/<点名>/field` 软链接指向该场节点，并将该 `<节点号>` 作为上游节点号传给 `current` 与 `readout` 计算各自的节点指纹。
    - 作业执行 `field` 校验时，`_field(kwargs, device)` 先经 `_of(kwargs, device)` 切换到对应器件视图，再调用 `ready(kwargs, kwargs["_files"])`；返回 `None` 时抛出 `FileNotFoundError(f"no field of {kwargs['det_name']} ready for this run: solve it with `raser field {kwargs['det_name']}`")`。
+   - `current` 与 `readout` 作业找它们读的场时（`folder_of(kwargs)`），场模式取 `field.mode`：这两个环节看到的裸名 `mode` 是 `trigger.mode`。
 
 ## 软件实现
 
