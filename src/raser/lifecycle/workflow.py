@@ -31,6 +31,7 @@ from raser.lifecycle import scheduler
 from raser.lifecycle import slices
 from raser.supports.paths import REPO_ROOT
 from raser.supports.paths import examples_root
+from raser.supports.paths import project_of
 from raser.supports.paths import project_path
 
 
@@ -263,6 +264,21 @@ def execute(workflow, kwargs, register=True):
     switch: a shared slice that a point of another experiment needs, such
     as its field, is made so, and the experiment of the shared slice does
     not take that point for one of its own."""
+    # An application's command names no device: it is the one its config.json
+    # names, from its experiment folder, here or at the default place. Told
+    # before any job or file is made, for the command and for its jobs.
+    if kwargs.get("_application") and kwargs.get("det_name") is None:
+        here = Path.cwd() / "config.json"
+        folder = (
+            Path.cwd()
+            if _read(here).get("workflow") == workflow.name
+            else project_of(workflow.words[0])
+        )
+        named = _read(Path(folder) / "config.json").get("device")
+        if named is None:
+            raise ValueError("config.json has no device")
+        kwargs["det_name"] = named
+
     if kwargs.get("job_dir"):
         return _run_job(workflow, kwargs)  # one of the jobs started below
 
@@ -274,7 +290,13 @@ def execute(workflow, kwargs, register=True):
     root = Path(workflow.folder(kwargs)) if workflow.folder else Path.cwd()
     config = _read(root / "config.json")
     if not workflow.folder and any(config.get(key) != value for key, value in identity.items()):
-        root = Path(project_path(*workflow.words))
+        # An application is one experiment folder, work/<application>; any
+        # other experiment is <project>/<command words>.
+        root = (
+            project_of(workflow.words[0])
+            if kwargs.get("_application")
+            else Path(project_path(*workflow.words))
+        )
     # One command at a time reads and writes the config of an experiment: it
     # is read again under the lock, and the lock is let go once the command
     # holds the folders it writes and has written the config.
@@ -1494,7 +1516,7 @@ def _start(workflow, kwargs, folder, left, alone) -> None:
             _run_job(workflow, {**kwargs, "job_dir": str(folder)})  # in this process
         return
     tail = workflow.words[1:]
-    if workflow.device:
+    if workflow.device and not kwargs.get("_application"):
         tail.append(kwargs["det_name"])
     if workflow.command:
         tail += workflow.command(kwargs)

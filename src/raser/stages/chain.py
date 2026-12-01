@@ -137,20 +137,20 @@ def _deposits(kwargs, slots=None):
     deposit.deposits(kwargs, slots)
 
 
-def _field_project(name, device):
+def _field_project(name, device, application=False):
     """The project the field of a slot is solved and found in: that of the
-    device `name` names. A reference device, `device` its row of the table,
-    whose project is one of the examples is taken from work/ while the
-    command of the experiment runs outside them. A tested slot, `device`
-    None, is the project of the device of the command; with no name, the
-    options of a run that do not hold that device, it is the project the
-    command runs in."""
+    device `name` names. A reference device, `device` its row of the table, or
+    a tested slot of an application, `application`, whose project is one of the
+    examples is taken from work/ while the command of the experiment runs
+    outside them. A tested slot, `device` None, is the project of the device
+    of the command; with no name, the options of a run that do not hold that
+    device, it is the project the command runs in."""
     if name is None:
         return project_root()
     project = project_of(name)
     examples = examples_root()
     if (
-        device is not None
+        (device is not None or application)
         and examples is not None
         and project.resolve().is_relative_to(examples.resolve())
         and not project_root().resolve().is_relative_to(examples.resolve())
@@ -163,9 +163,17 @@ def _of(kwargs, device, name=None):
     """The options and files of a job as one device of it sees them: its
     own options without the prefix <device>., its file as files["device"].
     `name` is the device its row of the table names, None for the slot the
-    command tests, whose device is the one the command names."""
+    command tests, whose device is the one the command names. The tested slot
+    of an application reads its field in the project of its device."""
     if device is None:
-        return kwargs
+        if not kwargs.get("_application"):
+            return kwargs
+        return {
+            **kwargs,
+            "_field_project": str(
+                _field_project(kwargs.get("det_name"), None, application=True)
+            ),
+        }
     prefix = device + "."
     seen = {**kwargs, **{key[len(prefix):]: value for key, value in kwargs.items() if key.startswith(prefix)}}
     device_file = kwargs["_files"][device]["device"]
@@ -175,7 +183,9 @@ def _of(kwargs, device, name=None):
         "_files": {**kwargs["_files"], "device": device_file},
         "det_name": det_name,
         # Where the field of this device is solved and found, see files.field_project.
-        "_field_project": str(_field_project(det_name, name)),
+        "_field_project": str(
+            _field_project(det_name, name, application=bool(kwargs.get("_application")))
+        ),
     }
 
 
@@ -183,14 +193,47 @@ def _home(kwargs, device):
     """The project of a slot's field, where it is solved and found,
     whichever project the command of the experiment runs in; `kwargs` is
     what _of gives, `device` the row of the table of the slot."""
-    return project_root_context(_field_project(kwargs.get("det_name"), device))
+    return project_root_context(
+        _field_project(
+            kwargs.get("det_name"), device, application=bool(kwargs.get("_application"))
+        )
+    )
+
+
+def _tested_field():
+    """The field of the one device of an application, shared as field.SHARED
+    is: found and solved in the project of that device, work/<device> when
+    the device is one of the examples and the command runs outside them."""
+
+    def project(files):
+        return project_root_context(
+            _field_project(files["device"]["det_name"], None, application=True)
+        )
+
+    def ready(options, files):
+        with project(files):
+            return field.SHARED.ready(options, files)
+
+    def start(kwargs, options, files):
+        with project(files):
+            field.SHARED.start(kwargs, options, files)
+
+    def stamp(options, files):
+        with project(files):
+            return field.SHARED.stamp(options, files)
+
+    return Shared(ready=ready, start=start, stamp=stamp)
 
 
 def _field(kwargs, device=None, name=None):
     """The field the currents take: found, not solved. A command of the
     chain solves it before the jobs start."""
     kwargs = _of(kwargs, device, name)
-    shared = field.SHARED if device is None else _shared_field(device, name)
+    shared = (
+        _shared_field(device, name)
+        if device is not None
+        else (_tested_field() if kwargs.get("_application") else field.SHARED)
+    )
     folder = shared.ready(kwargs, kwargs["_files"])
     if folder is None:
         raise FileNotFoundError(
@@ -297,7 +340,7 @@ def _hits_error(hits) -> ValueError:
     )
 
 
-def expand(devices=None, deposit=None, hits=None) -> tuple:
+def expand(devices=None, deposit=None, hits=None, application=False) -> tuple:
     """The slices of the chain for the devices of an experiment, the table of
     Workflow.devices: name -> (device, positions). None is one device in one
     place, the chain as it always was: deposit, field, current, readout,
@@ -317,7 +360,10 @@ def expand(devices=None, deposit=None, hits=None) -> tuple:
     slices above as they always were; "signal", the same, the reconstruction
     reading `reconstruction.hits` too; "deposit", the deposits only, a
     reconstruction of each position reading the deposit slice itself, with no
-    field, current, readout, digitizer or trigger."""
+    field, current, readout, digitizer or trigger.
+
+    `application` says the one device is that of an application, whose field
+    is solved and found in the project of its device, not of the application."""
     if hits not in (None, "signal", "deposit"):
         raise _hits_error(hits)
     reading_hits = ("reconstruction.hits",) if hits is not None else ()
@@ -372,7 +418,11 @@ def expand(devices=None, deposit=None, hits=None) -> tuple:
                 name,
                 partial(_field, device=device, name=named if several else None) if several else _field,
                 keys=(f"{prefix}voltage", f"{prefix}irradiation_flux", "field.mode"),
-                shared=_shared_field(device, named if several else None) if several else field.SHARED,
+                shared=(
+                    _shared_field(device, named)
+                    if several
+                    else (_tested_field() if application else field.SHARED)
+                ),
                 needs=(),
             )
         )
@@ -501,7 +551,7 @@ def in_file_of(devices) -> dict:
 SLICES = expand()
 
 
-def _by_hits(devices):
+def _by_hits(devices, application=False):
     """The slices of a run of an experiment that says where its hits come
     from, `reconstruction.hits`, as the settings of the run have it."""
 
@@ -512,7 +562,9 @@ def _by_hits(devices):
         # neither of the two.
         if "reconstruction.hits" in options and options["reconstruction.hits"] is None:
             raise _hits_error(None)
-        return expand(devices, hits=options.get("reconstruction.hits"))
+        return expand(
+            devices, hits=options.get("reconstruction.hits"), application=application
+        )
 
     return reslice
 
@@ -533,6 +585,13 @@ class Chain(Experiment):
     @classmethod
     def build(cls) -> Workflow:
         devices = cls.table()
+        if devices:
+            pieces = expand(devices, application=cls.application)
+        elif cls.application:
+            # An application of one device takes it from its config.json.
+            pieces = expand(None, application=True)
+        else:
+            pieces = SLICES
         return Workflow(
             name=cls.name,
             keys=(*keys_of(devices), *cls.own_keys),
@@ -545,15 +604,24 @@ class Chain(Experiment):
             derived=DERIVED,
             open_blocks=OPEN_BLOCKS,
             in_file=in_file_of(devices),
-            slices=expand(devices) if devices else SLICES,
+            slices=pieces,
             exclusive=EXCLUSIVE,
             command=job_command,
             analysis=cls.analysis,
-            reslice=_by_hits(devices) if "reconstruction.hits" in cls.own_keys else None,
+            reslice=(
+                _by_hits(devices, cls.application)
+                if "reconstruction.hits" in cls.own_keys
+                else None
+            ),
             own_keys=cls.own_keys,
             devices=devices,
         )
 
     @classmethod
     def arguments(cls, parser) -> None:
-        add_arguments(parser)
+        # An application takes the device from its config.json, so its command
+        # names none.
+        if cls.application:
+            run_arguments(parser)
+        else:
+            add_arguments(parser)

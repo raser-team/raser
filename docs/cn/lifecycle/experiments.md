@@ -132,7 +132,7 @@ warning: <锁文件路径> cannot be locked here (Operation not supported): noth
    - `not config.is_file()`；
    - `{"-h", "--help", "--version"}.intersection(argv)` 非空；
    - `argv` 中存在任一参数属于已注册命令表 `APPLICATIONS` 或短别名表 `SHORT`。
-   否则读取 `config.json` 提取实验命令词 `words` 与器件名 `device`（无器件应用为空列表 `[]`）；若 `words` 为空或首词未注册，原样返回 `argv`。否则从下标 `lead = 0` 起向右跳过满足 `argv[lead] in GLOBAL_OPTIONS` 或 `re.fullmatch(r"-b+", argv[lead])` 的全部前导全局选项，返回 `[*argv[:lead], *words, *device, *argv[lead:]]`。
+   否则读取 `config.json` 提取实验命令词 `words` 与器件名 `device`（应用的器件由它自己从 `config.json` 读取，这里为空列表 `[]`）；若 `words` 为空或首词未注册，原样返回 `argv`。否则从下标 `lead = 0` 起向右跳过满足 `argv[lead] in GLOBAL_OPTIONS` 或 `re.fullmatch(r"-b+", argv[lead])` 的全部前导全局选项，返回 `[*argv[:lead], *words, *device, *argv[lead:]]`。
 2. **顶层全局选项归并**：调用 `build_parser().parse_args(argv)` 得字典 `kwargs`，将子命令名还原为 `command = SHORT.get(kwargs["_command"], kwargs["_command"])`（为 `None` 时打印帮助并返回退出码 `1`）。若顶层 `-b`/`--batch` 累计计数 `kwargs["global_batch"] != 0`，执行：
    - `kwargs["dry_run"] = kwargs["dry_run"] or kwargs["test"]`；
    - `kwargs["batch"] = True`；
@@ -183,7 +183,7 @@ warning: <锁文件路径> cannot be locked here (Operation not supported): noth
 | 数据结构与字段 | 类型与默认值 | 单位 | 含义 |
 | --- | --- | --- | --- |
 | 实验基类与实验子类 | Python 类 | 无 | `raser_bench`、`raser_app` 及用户自定义实验继承的基类，声明实验包含的环节、器件清单、各器件角色（如被测器件、参考器件），通过包入口点 `raser.experiments` 或 project 文件夹自动发现并按名字注册（见[架构总纲](../architecture.md#实验是-python-类)） |
-| `Experiment` 的类属性 | `name`（命令词）、`stages`（环节）、`devices`（槽位名 → `Slot`，按实验里的顺序）、`components`、`application`（默认 `False`） | 无 | 一个器件的实验只有槽位 `Device`；槽位名只用字母、数字、`_`、`-`；`application` 为 `True` 时输出放在 `work/<名字>/`，否则放在 `work/<器件>/<名字>/` |
+| `Experiment` 的类属性 | `name`（命令词）、`stages`（环节）、`devices`（槽位名 → `Slot`，按实验里的顺序）、`components`、`application`（默认 `False`） | 无 | 一个器件的实验只有槽位 `Device`；槽位名只用字母、数字、`_`、`-`；`application` 为 `True` 时输出放在 `work/<名字>/`，命令不带器件，被测槽位的器件取 `config.json` 的 `device`，缺这一项时在任何作业开始前报 `config.json has no device`；否则输出放在 `work/<器件>/<名字>/` |
 | `Slot(role, device, positions)` | `role` 为 `"tested"`（默认）或 `"reference"`；`device` 默认 `None`；`positions` 默认 `()` | 无 | 被测槽位由命令行给的器件占用，不写 `device`；参考槽位必须写 `device`；至少有一个被测槽位；`positions` 是这块器件占的各个位置，不写时只有一个位置、名字同槽位 |
 | `Running` | `SystemExit` 子类 | 无 | 目标锁文件已被另一进程持有时抛出的并发占用退出异常 |
 | `seeding._job_seed` | `int \| None`，默认 `None` | 无 | 当前由 `seed_generators` 写入的整数随机种子（范围 $[1, 2^{31}-1]$） |

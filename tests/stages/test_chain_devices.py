@@ -943,6 +943,64 @@ def test_the_field_of_each_slot_is_in_the_project_its_table_names(
     assert sorted(path for path in examples.rglob("*")) == before
 
 
+# Deliberate mistake that turns this red: the application branch of _field_project removed.
+def test_the_field_of_an_application_is_solved_in_work_when_its_device_is_an_example(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from raser.supports import paths
+
+    work, examples = tmp_path / "work", tmp_path / "examples"
+    (examples / "NJU-PiN").mkdir(parents=True)
+    monkeypatch.setattr(paths, "work_root", lambda: work)
+    monkeypatch.setattr(paths, "examples_root", lambda: examples)
+    monkeypatch.setattr(chain, "work_root", lambda: work)
+    monkeypatch.setattr(chain, "examples_root", lambda: examples)
+
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(work / "bmos"))
+    assert Path(chain._field_project("NJU-PiN", None, application=True)) == work / "NJU-PiN"
+
+    # Run in its example, the application keeps the device of the example.
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(examples / "bmos"))
+    assert Path(chain._field_project("NJU-PiN", None, application=True)) == examples / "NJU-PiN"
+
+    # A test's tested slot is unchanged: the project of the device it names.
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(work / "bmos"))
+    assert Path(chain._field_project("NJU-PiN", None)) == examples / "NJU-PiN"
+
+
+# Deliberate mistake that turns this red: expand gives field.SHARED to an application too.
+def test_the_field_of_an_application_with_one_device_is_looked_for_in_the_project_of_its_device(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from raser.supports import paths
+    from raser.stages import field
+
+    work, examples = tmp_path / "work", tmp_path / "examples"
+    (examples / "NJU-PiN").mkdir(parents=True)
+    monkeypatch.setattr(paths, "work_root", lambda: work)
+    monkeypatch.setattr(paths, "examples_root", lambda: examples)
+    monkeypatch.setattr(chain, "work_root", lambda: work)
+    monkeypatch.setattr(chain, "examples_root", lambda: examples)
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(work / "bmos"))
+
+    seen: list[Path] = []
+
+    def ready(options, files):
+        seen.append(paths.project_root())
+        return None
+
+    monkeypatch.setattr(field.SHARED, "ready", ready)
+    files = {"device": {"det_name": "NJU-PiN"}}
+    shared = {piece.name: piece for piece in chain.expand(None, application=True)}["field"].shared
+    shared.ready({}, files)
+    assert seen == [work / "NJU-PiN"]
+
+    seen.clear()
+    shared = {piece.name: piece for piece in chain.expand(None)}["field"].shared
+    shared.ready({}, files)
+    assert seen == [work / "bmos"]
+
+
 @pytest.fixture
 def waiting_on_field(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """Two devices whose fields are not ready and are made by another

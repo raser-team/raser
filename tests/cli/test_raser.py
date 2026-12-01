@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 import json
@@ -11,10 +12,12 @@ import pytest
 from raser.cli.raser import main
 from raser.stages import field
 from raser.lifecycle import jobs
+from raser.lifecycle import workflow
 from raser.supports import process
 
 
 SOURCE_ROOT = Path(__file__).resolve().parents[2] / "src"
+EXAMPLES_ROOT = Path(__file__).resolve().parents[2] / "examples"
 
 
 @pytest.fixture
@@ -87,6 +90,43 @@ def test_what_an_application_returns_does_not_become_the_exit_status(
     monkeypatch.setattr(field, "run", lambda kwargs: {"plan": "field"})
 
     assert main(["field", "HPK-Si-PiN"]) == 0
+
+
+@pytest.mark.parametrize("app", ["bmos", "cflm"])
+# Deliberate mistake that turns this red: `application = True` removed from the class.
+def test_an_application_runs_in_its_own_project_with_the_device_its_config_names(
+    app: str, work_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    experiment = work_root / app
+    experiment.mkdir(parents=True)
+    shutil.copyfile(EXAMPLES_ROOT / app / "config.json", experiment / "config.json")
+    named: list[str] = []
+    reads = workflow.device_json
+    def reading(name):
+        named.append(name)
+        return reads(name)
+
+    monkeypatch.setattr(workflow, "device_json", reading)
+
+    assert main([app, "--dry-run"]) == 0
+
+    printed = Path(capsys.readouterr().out.splitlines()[0].split(":")[0])
+    assert printed.parent.resolve() == experiment.resolve()
+    assert set(named) == {"NJU-PiN"}
+
+
+# Deliberate mistake that turns this red: config["device"] taken as it is, None, instead of the check.
+def test_an_application_whose_config_names_no_device_is_told(work_root: Path) -> None:
+    experiment = work_root / "bmos"
+    experiment.mkdir(parents=True)
+    config = json.loads((EXAMPLES_ROOT / "bmos" / "config.json").read_text())
+    config.pop("device")
+    (experiment / "config.json").write_text(json.dumps(config))
+
+    with pytest.raises(ValueError, match=r"config\.json has no device"):
+        main(["bmos", "--dry-run"])
+
+    assert [path.name for path in work_root.iterdir()] == ["bmos"]
 
 
 def test_global_batch_before_a_command_with_jobs_submits_each_job_itself(
@@ -162,6 +202,30 @@ def test_inside_an_experiment_folder_the_command_and_device_come_from_its_config
         "deposit,field,current,readout,digitizer,trigger,reconstruction",
     ]  # each voltage is measured anew
     assert submitted == [(["signal", "HPK-Si-PiN", *every], True, 2)] * 2
+
+
+# Deliberate mistake that turns this red: the shortcut adds the device word for an application too.
+def test_the_shortcut_inside_an_application_runs_it_in_its_own_project(
+    work_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    experiment = work_root / "bmos"
+    experiment.mkdir(parents=True)
+    shutil.copyfile(EXAMPLES_ROOT / "bmos" / "config.json", experiment / "config.json")
+    seen: list[str | None] = []
+    reads = workflow.device_json
+
+    def device(name: str) -> dict:
+        seen.append(os.environ.get("RASER_PROJECT_PATH"))
+        return reads(name)
+
+    monkeypatch.setattr(workflow, "device_json", device)
+    monkeypatch.chdir(experiment)
+
+    assert main(["--dry-run"]) == 0
+
+    assert seen and set(seen) == {str(experiment)}
+    printed = Path(capsys.readouterr().out.splitlines()[0].split(":")[0])
+    assert printed.parent.resolve() == experiment.resolve()
 
 
 @pytest.mark.parametrize("command", ["reconstruction", "reco"])

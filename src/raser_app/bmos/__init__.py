@@ -11,6 +11,7 @@ from raser.stages import chain
 class Bmos(chain.Chain):
     name = "bmos"
     help = "Beam Monitor Online System"
+    application = True
     components = ("raser_app/bmos",)
 
 
