@@ -142,7 +142,7 @@ $$\alpha_n(E) = \frac{qE}{\epsilon_{in}}\exp\!\Bigl[-\frac{\epsilon_{in}E_R}{(qE
 - $\gamma_0, \delta$：`"Okuto"` 模型的电场幂指数（无量纲），分别取 $1.0$、$2.0$；代码中为 `OKUTO` 的参数 `gamma`、`delta`；$a$ 为指前系数，$\text{V}^{-1}$；$b$ 为临界电场，$\text{V/cm}$；$c, d$ 为温度系数，$\text{K}^{-1}$；
 - $\theta$：`"Hatakeyama"` 模型中电场相对 $\langle 0001\rangle$ 朝向 $\langle 11\bar{2}0\rangle$ 的偏轴角（`angle_deg`），度，缺省取 `OFF_AXIS_DEG = 4.0`（对应 $4^\circ$ 偏轴 4H-SiC 外延片中垂直于表面的平面器件电场）；
 - $a_{0001}, a_{1120}$：4H-SiC 沿 $\langle 0001\rangle$ 与 $\langle 11\bar{2}0\rangle$ 方向的指前因子，$\text{cm}^{-1}$；$b_{0001}, b_{1120}$ 为两方向的临界电场，$\text{V/cm}$；$A$（无量纲）、$B$（$\text{V/cm}$）、$a$（$\text{cm}^{-1}$）与 $b(E)$（$\text{V/cm}$）为合成参数；
-- $\epsilon_{in}, \epsilon_{ip}$：`"Fine_exponential_models"` 中电子、空穴的有效电离阈能（代码中为 `eps_i`），$\text{eV}$；$E_R = 3E_p$（`E_R`），$E_p = 0.12\ \text{eV}$ 为光学声子能量；$\lambda_n, \lambda_p$ 为平均自由程（`mfp`），$\text{cm}$；能量以 $\text{eV}$、长度以 $\text{cm}$ 代入，$qE\lambda$ 即以 $\text{eV}$ 计的 $E\lambda$。
+- $\epsilon_{in}, \epsilon_{ip}$：`"Fine_exponential_models"` 中电子、空穴的有效电离阈能（代码中为 `eps_i`），$\text{eV}$；$E_R = 3E_p$（`E_R`），$E_p = 0.12\ \text{eV}$ 为光学声子能量；$\lambda_n, \lambda_p$ 为平均自由程（`mfp`），$\text{cm}$；能量以 $\text{eV}$、长度以 $\text{cm}$ 代入，$q = 1\ \text{e}$，$qE\lambda$ 即以 $\text{eV}$ 计的 $E\lambda$，$qE/\epsilon$ 即以 $\text{cm}^{-1}$ 计的 $E/\epsilon$，与代码的 `E * mfp`、`E / eps_i` 逐项相同。
 
 四种碰撞电离模型的全部参数取值如下表：
 
