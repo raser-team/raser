@@ -212,7 +212,7 @@ Three-region depth doping profile of `HPK-Si-PiN`: `0–1 um` at the surface is 
 | `DJLGAD_Ayyoub_pixel` | Si `lgadpixel` device, 3×3 array Ayyoub-style DJ-LGAD pixel (pitch $20 \times 20\ \mu\text{m}$) | `comment`: Ayyoub-style 3×3 DJ-LGAD pixel model | |
 | `SICAR-1` | SiC `lgad` device ($1000 \times 1000 \times 32.5\ \mu\text{m}$, 1D) | SICAR-1 4H-SiC LGAD (component model `SICAR-1`) | |
 | `SICAR-1-PiN` | SiC `planar` device ($1000 \times 1000 \times 50\ \mu\text{m}$, 1D) | SICAR-1 4H-SiC PiN (component model `SICAR-1-PiN`) | |
-| `SiC_LGAD_strip` | SiC `lgadstrip` device ($420 \times 420 \times 67.3\ \mu\text{m}$, $3$ strips, pitch $120\ \mu\text{m}$) | Unspecified | |
+| `SiC_LGAD_strip` | SiC `lgadstrip` device ($420 \times 420 \times 67.3\ \mu\text{m}$, $3$ strips, pitch $120\ \mu\text{m}$, 2D, `area_factor` the length across the solved plane $0.042\ \text{cm}$) | Unspecified | |
 | `DJLGAD_Ayyoub_strip` | Si `lgadstrip` device, three-channel Ayyoub-style DJ-LGAD strip detector (pitch $20\ \mu\text{m}$) | `comment`: Ayyoub-style three-channel DJ-LGAD strip model | |
 | `TAICHU3` | Si `pixel` device ($1500 \times 1500 \times 20\ \mu\text{m}$, $60 \times 60$ pixels, pitch $25 \times 25\ \mu\text{m}$) | TAICHU3 CMOS pixel sensor (component model `TAICHU3` / `Taichu3`) | [`telescope`](../bench/telescope.md) (default sensor for `taichu_v1`) |
 

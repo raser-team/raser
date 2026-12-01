@@ -212,7 +212,7 @@ flowchart LR
 | `DJLGAD_Ayyoub_pixel` | Si `lgadpixel` 器件，3×3 阵列 Ayyoub 风格 DJ-LGAD 像素（间距 $20 \times 20\ \mu\text{m}$） | `comment`：Ayyoub 风格 3×3 DJ-LGAD 像素模型 | |
 | `SICAR-1` | SiC `lgad` 器件（$1000 \times 1000 \times 32.5\ \mu\text{m}$，1D） | SICAR-1 4H-SiC LGAD（组件型号 `SICAR-1`） | |
 | `SICAR-1-PiN` | SiC `planar` 器件（$1000 \times 1000 \times 50\ \mu\text{m}$，1D） | SICAR-1 4H-SiC PiN（组件型号 `SICAR-1-PiN`） | |
-| `SiC_LGAD_strip` | SiC `lgadstrip` 器件（$420 \times 420 \times 67.3\ \mu\text{m}$，$3$ 条，间距 $120\ \mu\text{m}$） | 未注明 | |
+| `SiC_LGAD_strip` | SiC `lgadstrip` 器件（$420 \times 420 \times 67.3\ \mu\text{m}$，$3$ 条，间距 $120\ \mu\text{m}$，二维，`area_factor` 取垂直于求解平面的长度 $0.042\ \text{cm}$） | 未注明 | |
 | `DJLGAD_Ayyoub_strip` | Si `lgadstrip` 器件，三通道 Ayyoub 风格 DJ-LGAD 条形探测器（间距 $20\ \mu\text{m}$） | `comment`：Ayyoub 风格三通道 DJ-LGAD 条形模型 | |
 | `TAICHU3` | Si `pixel` 器件（$1500 \times 1500 \times 20\ \mu\text{m}$，$60 \times 60$ 像素，间距 $25 \times 25\ \mu\text{m}$） | TAICHU3（太初 3 号）CMOS 像素传感器（组件型号 `TAICHU3` / `Taichu3`） | [`telescope`](../bench/telescope.md)（`taichu_v1` 默认传感器） |
 
