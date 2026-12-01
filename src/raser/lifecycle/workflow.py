@@ -1537,7 +1537,7 @@ def _start(workflow, kwargs, folder, left, alone) -> None:
         len(left),
         use_cluster=kwargs["batch"],
         mem=kwargs["mem"],
-        destination=workflow.words[0],
+        destination="." if kwargs.get("_application") else workflow.words[0],
         indices=left,
         log_folder=None if kwargs["batch"] else Path(folder) / "batch",
         submitted=(lambda index, job: _note_submitted(folder, index, names, job)) if kwargs["batch"] else None,

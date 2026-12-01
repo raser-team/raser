@@ -12,6 +12,7 @@ import pytest
 from raser.cli.raser import main
 from raser.stages import field
 from raser.lifecycle import jobs
+from raser.lifecycle import scheduler
 from raser.lifecycle import workflow
 from raser.supports import process
 
@@ -113,6 +114,35 @@ def test_an_application_runs_in_its_own_project_with_the_device_its_config_names
     printed = Path(capsys.readouterr().out.splitlines()[0].split(":")[0])
     assert printed.parent.resolve() == experiment.resolve()
     assert set(named) == {"NJU-PiN"}
+
+
+# Deliberate mistake that turns this red: pass workflow.words[0] as the application job destination.
+def test_an_application_cluster_jobs_use_its_project_jobs(
+    work_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    experiment = work_root / "bmos"
+    experiment.mkdir(parents=True)
+    shutil.copyfile(EXAMPLES_ROOT / "bmos" / "config.json", experiment / "config.json")
+    seen: list[scheduler.ClusterJobPlan] = []
+
+    def submit(plan: scheduler.ClusterJobPlan) -> None:
+        seen.append(plan)
+
+    monkeypatch.setattr(scheduler, "submit_job", submit)
+    monkeypatch.setenv("RASER_SCHEDULER", "hep_sub")
+
+    assert main(["-b", "bmos", "-s", "1", "--seed", "1"]) == 0
+
+    assert len(seen) == 1
+    plan = seen[0]
+    jobs = str(experiment / "jobs")
+    assert str(plan.job_file.parent) == jobs
+    assert plan.job_file.is_file()
+    output = plan.submit_command[plan.submit_command.index("-o") + 1]
+    error = plan.submit_command[plan.submit_command.index("-e") + 1]
+    assert output == jobs
+    assert error == jobs
+    assert all("/./" not in value for value in (str(plan.job_file), output, error))
 
 
 # Deliberate mistake that turns this red: config["device"] taken as it is, None, instead of the check.
