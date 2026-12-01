@@ -98,7 +98,7 @@ The built-in constants across the full chain are listed below:
 - [Detector components (`components/device`)](../components/device.md): provides dimensions, material, doping, bias voltage, temperature, irradiation model, avalanche model, and equivalent circuit parameters of the device under test (such as `HPK-Si-PiN.json`, `NJU-PiN.json`).
 - [Energy deposition components (`components/deposit`)](../components/deposit.md): provides radioactive sources and beams (such as `decay/Sr90.json`, `decay/Am241.json`, `beam/proton.json`), lasers (such as `PIL037_top_SiC.json`), and Geant4 setups (such as default `device_alone.py`, `pcb_readout_gdml.py`).
 - [Front-end readout circuit components (`components/readout`)](../components/readout.md): provides SPICE amplifier stages and termination load subcircuits cascaded with `+` (default `SantaCruz+Gali52+Termination50`).
-- [Digitizer components (`components/digitizer`)](../components/digitizer.md): provides sampling and quantization settings of an oscilloscope or digitizer board; for devices that also perform triggering (such as an oscilloscope `MXR608A`), their trigger conditions are specified here as well.
+- [Digitizer components (`components/digitizer`)](../components/digitizer.md): provides sampling and quantization settings of an oscilloscope or digitizer board; the trigger condition of the oscilloscope is written in the `trigger` section of `config.json`.
 - [Trigger components (`components/trigger`)](../components/trigger.md): provides trigger selection condition definitions for standalone trigger devices.
 
 ## Usage and Configuration

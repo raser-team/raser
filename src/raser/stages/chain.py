@@ -51,6 +51,11 @@ KEYS = (
     "digitizer.offset_V",
     "digitizer.plots",
     "trigger.device",
+    "trigger.mode",
+    "trigger.source",
+    "trigger.slope",
+    "trigger.level_V",
+    "trigger.channels",
     "reconstruction.threshold",
     "reconstruction.amplitude_threshold",
     "reconstruction.fractions",
@@ -78,6 +83,11 @@ NULLABLE = (
     "digitizer.full_scale_V",
     "digitizer.offset_V",
     "trigger.device",
+    "trigger.mode",
+    "trigger.source",
+    "trigger.slope",
+    "trigger.level_V",
+    "trigger.channels",
     "reconstruction.edge",
 )
 READERS = {"g4setup": read_g4setup}  # kind of file -> what reads the file its setting names
@@ -268,15 +278,21 @@ def _digitized(kwargs, device=None, position=None, name=None):
 
 
 def _triggered(kwargs, device=None, position=None, name=None):
-    """The trigger of the digitizer of each position. A trigger device of
+    """The oscilloscope's own trigger at each position. A trigger device of
     its own judges an event over all the positions at once, in one node that
     holds a file for each: the chain does not run that yet."""
     from . import trigger
 
     if kwargs["device"] is not None:
+        written = [key for key in trigger.SETTINGS if kwargs[key] is not None]
+        if written:
+            raise ValueError(
+                f"trigger.device {kwargs['device']} and trigger.{written[0]}: the trigger is either a "
+                "trigger device of its own or the oscilloscope's own, choose one"
+            )
         raise ValueError(
             f"trigger.device {kwargs['device']}: a trigger device of its own is not run by the chain yet; "
-            "set trigger.device to null for the trigger of digitizer.device"
+            "set trigger.device to null for the oscilloscope's own trigger"
         )
     return trigger.triggered(_of(kwargs, device, name), position)
 
@@ -502,14 +518,12 @@ def expand(devices=None, deposit=None, hits=None, application=False) -> tuple:
                     needs=(readout,),
                 )
             )
-            # The level of the trigger is a key of digitizer.device that the
-            # digitizer does not use: both slices read the file.
             trigger = f"trigger.{at}" if at else "trigger"
             pieces.append(
                 Slice(
                     trigger,
                     partial(_triggered, **of) if at or several else _triggered,
-                    keys=("trigger.device", "digitizer.device"),
+                    keys=tuple(key for key in KEYS if key.startswith("trigger.")),
                     kinds=("trigger.device",),
                     new_events=False,
                     needs=(digitizer,),

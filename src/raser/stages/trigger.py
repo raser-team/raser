@@ -1,4 +1,4 @@
-"""The trigger slice of a signal job: the trigger of the digitizer, or a
+"""The trigger slice of a signal job: the oscilloscope's own trigger, or a
 trigger device of its own over several positions."""
 
 import os
@@ -20,30 +20,46 @@ def _component(kwargs, kind, address):
     return kwargs["_files"][kind]
 
 
+SETTINGS = ("mode", "source", "slope", "level_V", "channels")  # the keys of the trigger section the oscilloscope reads
+
+
 def triggered(kwargs, position=None):
-    """The events the trigger of the digitizer component of the slot
-    digitizer.device records, as the "trigger" object of the component
-    (kwargs["_files"]["digitizer"]) sets it: trigger.h5
-    (event numbers and trigger times [s]) and the picture trigger_amplitude in
-    plots/ of its node. Returns {"events": the number of events recorded}.
+    """The events the oscilloscope's own trigger records, as the settings
+    trigger.mode, .source, .slope, .level_V and .channels (kwargs under
+    their bare names) set it: trigger.h5 (event numbers and trigger times
+    [s]) and the picture trigger_amplitude in plots/ of its node. Returns
+    {"events": the number of events recorded}.
+
+    An edge whose slope or level_V is null has it set from the file it
+    triggers on, and one line printed says what it is.
 
     With a position, the slice trigger.<position> on the file of
     digitizer.<position>; a position that left no digitized waveforms leaves
-    no file and {"events": 0}.
-
-    A component without a "trigger" object is a ValueError."""
+    no file and {"events": 0}."""
     upstream = "digitizer" if position is None else f"digitizer.{position}"
     name = "trigger" if position is None else f"trigger.{position}"
+    conditions = TriggerConditions.from_settings({key: kwargs[key] for key in SETTINGS})
     if position is not None and not os.path.exists(output(kwargs, upstream)):
         return {"events": 0}
-    values = _component(kwargs, "digitizer", "digitizer.device")
-    if "trigger" not in values:
-        raise ValueError("the component digitizer.device has no trigger")
-    conditions = TriggerConditions.from_component(values["trigger"])
-    write_triggered(
-        output(kwargs, upstream), output(kwargs, name), conditions, plots(kwargs, name)
-    )
+    used = write_triggered(output(kwargs, upstream), output(kwargs, name), conditions, plots(kwargs, name))
+    condition = conditions.conditions[0]
+    if used is not None and (condition.slope is None or condition.level_V is None):
+        print(f"{output(kwargs, name)}: {_said(condition.channel, used)}", flush=True)
     return {"events": int(read_triggered(output(kwargs, name)).event.size)}
+
+
+def _said(channel, used):
+    """The line that says the slope and level an edge used and where they come from."""
+    if used["level_from"] == "none":
+        level = "level unset, no waveform"
+    elif used["level_from"] == "waveforms":
+        level = f"level from the waveforms: baseline {used['baseline_V']:.3g} V, noise {used['noise_V']:.3g} V"
+    else:
+        level = "level from config.json"
+    return (
+        f"trigger on {channel} {used['slope']} at {used['level_V']:.3g} V "
+        f"(slope from {'pulse_edge' if used['slope_from'] == 'pulse_edge' else 'config.json'}, {level})"
+    )
 
 
 def coincident(kwargs, positions):

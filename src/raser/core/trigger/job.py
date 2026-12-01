@@ -9,9 +9,11 @@ from raser.core.digitizer.digital_waveforms import read_digitized
 from raser.core.digitizer.quantize import to_volts
 
 from .coincidence import CoincidenceSettings, coincidence_time
+from .conditions import TriggerCondition
 from .conditions import TriggerConditions
 from .crossing import first_crossing, state_intervals
 from .draw import amplitude, draw_trigger_amplitude
+from .level import level_from_waveforms
 
 
 @dataclass(frozen=True)
@@ -88,10 +90,13 @@ def _trigger_time(event, digitized, conditions):
     return _pattern_time(event, digitized, conditions)
 
 
-def _write_trigger_file(path, events_seen, events, trigger_times):
-    """Write ``trigger.h5``: attribute events_seen, datasets event and trigger_time (s)."""
+def _write_trigger_file(path, events_seen, events, trigger_times, attributes=None):
+    """Write ``trigger.h5``: attribute events_seen and the `attributes`,
+    datasets event and trigger_time (s)."""
     with h5py.File(str(path), "w") as output:
         output.attrs["events_seen"] = int(events_seen)
+        for key, value in (attributes or {}).items():
+            output.attrs[key] = value
         output.create_dataset(
             "event", data=np.asarray(events, dtype=np.int64), dtype="int64"
         )
@@ -199,10 +204,53 @@ def write_coincidence(
         draw_trigger_amplitude(plot_path, panels)
 
 
+def _edge_set(digitizer_path, digitized, condition):
+    """The edge `condition` with its slope and level set, and what sets them:
+    a slope left None takes the pulse_edge of the source electrode, a level
+    left None is set from all samples of the source channel (Eq. (4)), NaN
+    when the channel has no sample."""
+    if condition.slope is not None:
+        slope, slope_from = condition.slope, "config"
+    else:
+        slope, slope_from = digitized.pulse_edge[condition.place], "pulse_edge"
+    used = {"slope": slope, "slope_from": slope_from}
+    if condition.level_V is not None:
+        level, level_from = condition.level_V, "config"
+    else:
+        name = digitized.electrodes[condition.place]
+        volts = [
+            to_volts(
+                event.code[list(event.electrodes).index(name)],
+                digitized.bits,
+                digitized.lsb_V,
+                digitized.offset_V,
+            )
+            for event in digitized.events
+            if name in event.electrodes
+        ]
+        if not volts:
+            level, level_from = float("nan"), "none"
+        else:
+            try:
+                level, baseline, noise = level_from_waveforms(np.concatenate(volts), slope)
+            except ValueError as error:
+                raise ValueError(f"{digitizer_path} {condition.channel}: {error}") from error
+            level_from = "waveforms"
+            used.update(baseline_V=baseline, noise_V=noise)
+    used.update(level_V=float(level), level_from=level_from)
+    return TriggerCondition(condition.channel, float(level), slope=slope), used
+
+
 def write_triggered(
     digitizer_path, trigger_path, conditions: TriggerConditions, plot_path
 ):
-    """Write event numbers and trigger times to ``trigger.h5``."""
+    """Write event numbers and trigger times to ``trigger.h5``.
+
+    An edge whose slope or level is None has it set first (see _edge_set);
+    the slope and level used and where they come from are attributes of the
+    file. Returns them for an edge, as a dict with the keys slope, level_V
+    [V], slope_from, level_from, and baseline_V and noise_V [V] when the
+    level is set from the waveforms; None for a pattern."""
     digitized = read_digitized(digitizer_path)
     for condition in conditions:
         if condition.place >= len(digitized.electrodes):
@@ -210,6 +258,10 @@ def write_triggered(
                 f"trigger channel {condition.channel} is outside the "
                 f"{len(digitized.electrodes)} electrodes of {digitizer_path}"
             )
+    used = None
+    if conditions.mode == "edge":
+        edge, used = _edge_set(digitizer_path, digitized, conditions.conditions[0])
+        conditions = TriggerConditions("edge", (edge,))
     recorded = []
     for event in digitized.events:
         trigger_time = _trigger_time(event, digitized, conditions)
@@ -220,6 +272,9 @@ def write_triggered(
         len(digitized.events),
         [item[0].event for item in recorded],
         [item[1] for item in recorded],
+        None
+        if used is None
+        else {key: used[key] for key in ("slope", "level_V", "slope_from", "level_from")},
     )
     recorded_numbers = {item[0].event for item in recorded}
     panels = []
@@ -242,6 +297,7 @@ def write_triggered(
         panels.append((condition.channel, kept, dropped, condition.level_V))
     if any(kept or dropped for _, kept, dropped, _ in panels):
         draw_trigger_amplitude(plot_path, panels)
+    return used
 
 
 def read_triggered(path):

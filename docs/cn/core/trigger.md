@@ -1,6 +1,6 @@
 # 触发（`core/trigger`）
 
-`src/raser/core/trigger/` 是[触发环节（`stages/trigger`）](../stages/trigger.md)的底层模块。它接[数字化器（`core/digitizer`）](digitizer.md)写出的数字波形，按触发条件逐个事例判断记不记录，并给出被记录事例的触发时刻。触发条件写在兼管触发的示波器的组件里（[数字化器组件](../components/digitizer.md#触发条件)），或独立触发设备的组件里（[触发组件](../components/trigger.md#符合条件)）。
+`src/raser/core/trigger/` 是[触发环节（`stages/trigger`）](../stages/trigger.md)的底层模块。它接[数字化器（`core/digitizer`）](digitizer.md)写出的数字波形，按触发条件逐个事例判断记不记录，并给出被记录事例的触发时刻。示波器自己的触发条件写在 `config.json` 的 `trigger` 段（[触发环节的设置](../stages/trigger.md#设置)），独立触发设备的符合条件写在它的组件里（[触发组件](../components/trigger.md#符合条件)）。
 
 ## 物理
 
@@ -29,6 +29,20 @@ $$t_{\text{trig}} = \min\Bigl\{\, t \;:\; t \in \bigcap_{s} I_s \Bigr\},\qquad t
 
 码型在记录开头就已成立时，要先不成立，之后再成立才触发。各通道可以在不同设备上，时刻都按各自的 `t0` 算。
 
+### 由波形定电平
+
+边沿触发的电平留空时，取信源通道在这个节点里全部事例的全部采样点电压 $\hat V_j$，按下式定：
+
+$$b = \operatorname{median}_j \hat V_j,\qquad \sigma = 1.4826\,\operatorname{median}_j \lvert \hat V_j - b\rvert,\qquad L = b \mp k\sigma \tag{4}$$
+
+其中：
+
+- $b$：基线（$\text{V}$）；
+- $\sigma$：噪声（$\text{V}$），系数 $1.4826$ 使它对高斯噪声等于均方根；中位数和绝对中位差几乎不受只占少数采样点的脉冲影响；
+- $k = 5$；下降沿取减号，上升沿取加号。
+
+$\sigma = 0$ 时报错。留空的触发沿取信源电极的 `pulse_edge`。
+
 ### 槽位之间的符合
 
 独立触发设备对每个槽位求命中时刻 $t_s$：该槽位各电极按所设方向第一次越过电平的时刻（边沿触发的判断）里最早的一个；没有电极越过时该槽位不命中。符合时间窗为 $W$ 时，触发时刻是
@@ -39,7 +53,7 @@ $$t_{\text{trig}} = \min\Bigl\{\, t \in \{t_s\} \;:\; E\bigl(\{\, s : t - W \le 
 
 ## 算法
 
-1. **读入**：数字波形文件和触发条件。触发条件里的通道超出 `electrodes` 时报错。
+1. **读入**：数字波形文件和触发条件。触发条件里的通道超出 `electrodes` 时报错。边沿触发留空的触发沿取信源电极的 `pulse_edge`，留空的电平按式 (4) 定。
 2. **逐事例判断**：示波器的触发条件：用到的通道在该事例没有数字波形时，这个事例不记录；否则把这些通道的码换回电压，按边沿或码型求触发时刻，求不出来就不记录。独立触发设备：对各槽位的数字波形求命中时刻，按式 (3) 求触发时刻；在该事例没有数字波形的槽位不命中，整个数字波形文件都没有的槽位（上游在这个位置没留下波形）在所有事例里都不命中。
 3. **写出**：被记录事例的事例号和触发时刻交给触发环节写进 `trigger.h5`。
 
@@ -48,17 +62,18 @@ $$t_{\text{trig}} = \min\Bigl\{\, t \in \{t_s\} \;:\; E\bigl(\{\, s : t - W \le 
 ### 模块与函数分工
 
 - `__init__.py`：包文档字符串。
-- `conditions.py`：`TriggerConditions`，由示波器组件的 `trigger` 建成；缺键、多键或取值不合法时报错。
+- `conditions.py`：`TriggerConditions`，由 `trigger` 段的 `mode`、`source`、`slope`、`level_V`、`channels` 建成，边沿触发的 `slope`、`level_V` 可以留空；缺键、多键或取值不合法时报错。
+- `level.py`：式 (4)。
 - `coincidence.py`：逻辑式的解析和求值、式 (3)。
 - `crossing.py`：式 (1) 与按电平分段。
-- `job.py`：`write_triggered`（示波器的触发：边沿、式 (2)）和 `write_coincidence`（独立触发设备：式 (3)，一次读所有槽位的文件），一个作业从数字波形文件到 `trigger.h5`。
+- `job.py`：`write_triggered`（示波器的触发：先定好留空的触发沿和电平，再判边沿或式 (2)，返回用的触发沿、电平和它们的来源）和 `write_coincidence`（独立触发设备：式 (3)，一次读所有槽位的文件），一个作业从数字波形文件到 `trigger.h5`。
 - `draw.py`：本环节的图。
 
 ## 接口
 
 ### 设置
 
-示波器组件的 `trigger`，键见[数字化器组件](../components/digitizer.md#触发条件)；独立触发设备的键见[触发组件](../components/trigger.md#键的含义)。
+示波器的触发条件是 `trigger` 段的键，见[触发环节的设置](../stages/trigger.md#设置)；独立触发设备的键见[触发组件](../components/trigger.md#键的含义)。
 
 ### 输入
 
@@ -71,6 +86,10 @@ $$t_{\text{trig}} = \min\Bigl\{\, t \in \{t_s\} \;:\; E\bigl(\{\, s : t - W \le 
 | 类别 | 名称 | 形状与类型 | 单位 | 含义 |
 | --- | --- | --- | --- | --- |
 | 属性 | `events_seen` | 整数 | 个 | `digitizer.h5` 里的事例总数；独立触发设备为各槽位文件里出现过的事例号的个数 |
+| 属性 | `slope` | 字符串 | 无 | 边沿触发实际用的触发沿；只有边沿触发写 |
+| 属性 | `level_V` | 浮点数 | $\text{V}$ | 边沿触发实际用的电平，未定时为 NaN；只有边沿触发写 |
+| 属性 | `slope_from` | 字符串 | 无 | `"config"` 或 `"pulse_edge"`；只有边沿触发写 |
+| 属性 | `level_from` | 字符串 | 无 | `"config"`、`"waveforms"`，或没有波形时的 `"none"`；只有边沿触发写 |
 | 数据集 | `event` | `(recorded,)`, `int64` | 无 | 被记录事例的事例号 |
 | 数据集 | `trigger_time` | `(recorded,)`, `float64` | $\text{s}$ | 被记录事例的触发时刻 |
 

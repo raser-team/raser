@@ -35,6 +35,13 @@ def _settings(channels=3):
     )
 
 
+def _from(values):
+    """The condition of a trigger section that writes only `values`."""
+    return TriggerConditions.from_settings(
+        {key: values.get(key) for key in ("mode", "source", "slope", "level_V", "channels")}
+    )
+
+
 def _write(path, values, t0=None, electrodes=None, file_electrodes=None):
     """Write one event; ``file_electrodes`` are all electrodes of the file, if more than stored."""
     config = _settings(max(3, len(values)))
@@ -106,7 +113,7 @@ def test_edge_trigger_records_both_directions(tmp_path):
     write_triggered(
         path,
         falling,
-        TriggerConditions.from_component(
+        _from(
             {"mode": "edge", "source": "CH1", "level_V": 0.0, "slope": "falling"}
         ),
         plot_path=tmp_path / "plots",
@@ -114,7 +121,7 @@ def test_edge_trigger_records_both_directions(tmp_path):
     write_triggered(
         path,
         rising,
-        TriggerConditions.from_component(
+        _from(
             {"mode": "edge", "source": "CH2", "level_V": 0.0, "slope": "rising"}
         ),
         plot_path=tmp_path / "plots",
@@ -129,7 +136,7 @@ def test_edge_trigger_of_a_record_starting_on_the_far_side_records_the_return_cr
     path = tmp_path / "digitizer.h5"
     output = tmp_path / "trigger.h5"
     _write(path, [[-1.0, 1.0, -1.0]])
-    conditions = TriggerConditions.from_component(
+    conditions = _from(
         {"mode": "edge", "source": "CH1", "level_V": 0.0, "slope": "falling"}
     )
     write_triggered(path, output, conditions, plot_path=tmp_path / "plots")
@@ -140,7 +147,7 @@ def test_pattern_requires_all_channels_and_uses_intersection_start(tmp_path):
     path = tmp_path / "digitizer.h5"
     output = tmp_path / "trigger.h5"
     _write(path, [[1.0, -1.0, -1.0], [1.0, 1.0, -1.0]])
-    conditions = TriggerConditions.from_component(
+    conditions = _from(
         {
             "mode": "pattern",
             "channels": {
@@ -157,7 +164,7 @@ def test_pattern_missing_channel_does_not_record(tmp_path):
     path = tmp_path / "digitizer.h5"
     output = tmp_path / "trigger.h5"
     _write(path, [[1.0, -1.0, -1.0]], electrodes=["a"], file_electrodes=["a", "b"])
-    conditions = TriggerConditions.from_component(
+    conditions = _from(
         {
             "mode": "pattern",
             "channels": {
@@ -174,7 +181,7 @@ def test_pattern_uses_different_electrode_t0_values(tmp_path):
     path = tmp_path / "digitizer.h5"
     output = tmp_path / "trigger.h5"
     _write(path, [[1.0, -1.0], [1.0, -1.0]], t0=[0.0, 0.2e-9])
-    conditions = TriggerConditions.from_component(
+    conditions = _from(
         {
             "mode": "pattern",
             "channels": {
@@ -191,7 +198,7 @@ def test_pattern_starting_already_valid_must_leave_and_reenter(tmp_path):
     path = tmp_path / "digitizer.h5"
     output = tmp_path / "trigger.h5"
     _write(path, [[-1.0, -1.0, 1.0], [-1.0, -1.0, 1.0]])
-    conditions = TriggerConditions.from_component(
+    conditions = _from(
         {
             "mode": "pattern",
             "channels": {
@@ -211,7 +218,7 @@ def test_trigger_file_contains_only_documented_content(tmp_path):
     write_triggered(
         path,
         output,
-        TriggerConditions.from_component(
+        _from(
             {"mode": "edge", "source": "CH1", "level_V": 0.0, "slope": "falling"}
         ),
         plot_path=tmp_path / "plots",
@@ -229,7 +236,7 @@ def test_pattern_valid_from_the_start_of_the_later_channel_does_not_trigger(tmp_
     path = tmp_path / "digitizer.h5"
     output = tmp_path / "trigger.h5"
     _write(path, [[-1.0, -1.0, -1.0], [-1.0, -1.0, -1.0]], t0=[0.0, 0.2e-9])
-    conditions = TriggerConditions.from_component(
+    conditions = _from(
         {
             "mode": "pattern",
             "channels": {
@@ -284,7 +291,7 @@ def test_write_triggered_hands_recorded_and_discarded_amplitudes_to_the_plot(
     write_triggered(
         path,
         tmp_path / "trigger.h5",
-        TriggerConditions.from_component(
+        _from(
             {"mode": "edge", "source": "CH1", "level_V": -0.25, "slope": "falling"}
         ),
         plot_path=tmp_path / "plots",
@@ -305,7 +312,7 @@ def _midpoint_level(code=2048):
 
 
 def _edge(level, slope, source="CH1"):
-    return TriggerConditions.from_component(
+    return _from(
         {"mode": "edge", "source": source, "level_V": level, "slope": slope}
     )
 
@@ -385,7 +392,7 @@ def test_a_record_starting_on_the_level_triggers_on_the_next_real_crossing(
 # Deliberate change that breaks the "high" tests: the state test of
 # state_intervals for "high" made the same as for "low".
 def _pattern(states):
-    return TriggerConditions.from_component(
+    return _from(
         {
             "mode": "pattern",
             "channels": {
@@ -494,12 +501,13 @@ def test_channel_nine_of_eight_channel_devices_is_on_the_second_device_and_trigg
 # TriggerConditions replaced so that a bool or a string level is accepted.
 @pytest.mark.parametrize("level", ["0.1", True, False, None])
 def test_edge_and_pattern_levels_reject_strings_and_bools(level):
+    if level is not None:  # an edge level left null is set from the waveforms
+        with pytest.raises(ValueError, match="level_V"):
+            _from(
+                {"mode": "edge", "source": "CH1", "level_V": level, "slope": "falling"}
+            )
     with pytest.raises(ValueError, match="level_V"):
-        TriggerConditions.from_component(
-            {"mode": "edge", "source": "CH1", "level_V": level, "slope": "falling"}
-        )
-    with pytest.raises(ValueError, match="level_V"):
-        TriggerConditions.from_component(
+        _from(
             {
                 "mode": "pattern",
                 "channels": {"CH1": {"level_V": level, "state": "low"}},
@@ -507,17 +515,26 @@ def test_edge_and_pattern_levels_reject_strings_and_bools(level):
         )
 
 
-# Deliberate change: "slope" taken out of the keys an edge condition requires.
-def test_a_missing_slope_is_named():
-    with pytest.raises(ValueError, match="'slope'"):
-        TriggerConditions.from_component(
-            {"mode": "edge", "source": "CH1", "level_V": 0.0}
-        )
+# Deliberate changes: a missing mode, source or channels taken as a default;
+# a key the mode does not use dropped silently.
+@pytest.mark.parametrize(
+    "values, named",
+    [
+        ({"source": "CH1"}, "trigger.mode"),
+        ({"mode": "edge", "level_V": 0.0}, "trigger.source"),
+        ({"mode": "pattern"}, "trigger.channels"),
+        ({"mode": "edge", "source": "CH1", "channels": {"CH1": {"level_V": 0.0, "state": "low"}}}, "trigger.channels is not used"),
+        ({"mode": "pattern", "slope": "falling", "channels": {"CH1": {"level_V": 0.0, "state": "low"}}}, "trigger.slope is not used"),
+    ],
+)
+def test_a_missing_or_unused_key_is_named(values, named):
+    with pytest.raises(ValueError, match=named):
+        _from(values)
 
 
 def test_a_missing_state_is_named():
     with pytest.raises(ValueError, match="'state'"):
-        TriggerConditions.from_component(
+        _from(
             {"mode": "pattern", "channels": {"CH1": {"level_V": 0.0}}}
         )
 
@@ -641,7 +658,7 @@ def test_pattern_triggers_when_a_channel_leaves_a_plateau_on_the_level(tmp_path)
     # the digitizer reads 0 V back as half a step, 2**-12 V: CH1 sits on that
     # level from 1 ns to 2 ns and is low only after 2 ns
     _write(path, [[1.0, 0.0, 0.0, -1.0], [-1.0, -1.0, -1.0, -1.0]])
-    conditions = TriggerConditions.from_component(
+    conditions = _from(
         {
             "mode": "pattern",
             "channels": {
@@ -664,3 +681,116 @@ def test_crossing_time_of_float32_sample_times_is_computed_in_double_precision()
         float(current_time) - float(previous_time)
     )
     assert crossing_time(1.0, -3.0, 0.0, previous_time, current_time) == expected
+
+
+SIGMA_V = 0.5e-3  # the noise of the waveforms of the level tests
+SAMPLES = 1000  # per event; the pulse is one of them, 0.1 % of the samples
+
+
+def _fine_settings():
+    """A digitizer whose step of 4.9 uV is far below SIGMA_V."""
+    return DigitizerSettings.from_component(
+        "fine",
+        {"channels": 1, "bits": 14, "max_sampling_rate_GSps": 20, "response": "none", "aperture_jitter_ps": 0},
+        1,
+        0.08,
+        0,
+    )
+
+
+def _waves(events, pulse_V, seed):
+    """(events, SAMPLES) [V]: white noise of SIGMA_V about 0 V and one sample
+    of `pulse_V` in the middle of each event."""
+    volts = np.random.default_rng(seed).normal(0.0, SIGMA_V, (events, SAMPLES))
+    volts[:, SAMPLES // 2] = pulse_V
+    return volts
+
+
+def _store(path, waves, pulse_edge, first=1):
+    """The rows of `waves` as the events `first`, ... of the electrode "a"."""
+    config = _fine_settings()
+    for number, row in enumerate(waves, start=first):
+        codes, clipped = quantize(row[np.newaxis, :], config)
+        append_digitized(
+            path,
+            ["a"],
+            DigitizerFileSettings.from_settings(config, "fine", 1.0e-9, "config", 0),
+            EventDigitized(number, codes, clipped, np.zeros(1), ["a"], np.zeros(1, dtype=bool)),
+            [pulse_edge],
+        )
+
+
+def _delta(n):
+    """The statistical error [V] of the level from n samples of noise SIGMA_V."""
+    return 5.97 * SIGMA_V / np.sqrt(n)
+
+
+def _attributes(path):
+    with h5py.File(str(path), "r") as file:
+        return dict(file.attrs)
+
+
+# T1. Deliberate changes: the sign of the level reversed; the noise taken as the
+# standard deviation, which the pulses pull wider.
+def test_a_level_left_null_lies_five_noise_widths_below_the_baseline(tmp_path):
+    path = tmp_path / "digitizer.h5"
+    _store(path, _waves(200, -0.020, seed=1), "falling")
+    output = tmp_path / "trigger.h5"
+    used = write_triggered(path, output, _from({"mode": "edge", "source": "CH1"}), plot_path=tmp_path / "plots")
+
+    expected = -5 * SIGMA_V
+    assert used["level_V"] == pytest.approx(expected, rel=0, abs=5 * _delta(200 * SAMPLES))
+    attributes = _attributes(output)
+    assert attributes["slope"] == "falling" and attributes["slope_from"] == "pulse_edge"
+    assert attributes["level_from"] == "waveforms"
+    assert attributes["level_V"] == used["level_V"]
+    assert read_triggered(output).event.size == 200  # every pulse of -20 mV crosses it
+
+
+# T2. Deliberate change: the slope fixed to falling instead of read from pulse_edge.
+@pytest.mark.parametrize("pulse_edge, pulse_V, sign", [("rising", 0.020, 1), ("falling", -0.020, -1)])
+def test_a_slope_left_null_follows_the_pulse_edge_of_the_source(tmp_path, pulse_edge, pulse_V, sign):
+    path = tmp_path / "digitizer.h5"
+    _store(path, _waves(200, pulse_V, seed=2), pulse_edge)
+    used = write_triggered(path, tmp_path / "trigger.h5", _from({"mode": "edge", "source": "CH1"}), plot_path=tmp_path / "plots")
+
+    assert used["slope"] == pulse_edge
+    assert used["level_V"] == pytest.approx(sign * 5 * SIGMA_V, rel=0, abs=5 * _delta(200 * SAMPLES))
+
+
+# T3. Deliberate change: the level set from the waveforms even when written.
+def test_a_written_level_is_used_as_written(tmp_path):
+    path = tmp_path / "digitizer.h5"
+    _store(path, _waves(20, -0.020, seed=3), "falling", first=1)
+    _store(path, _waves(20, -0.005, seed=4), "falling", first=21)  # pulses that stop short of -10 mV
+    output = tmp_path / "trigger.h5"
+    used = write_triggered(
+        path, output, _from({"mode": "edge", "source": "CH1", "slope": "falling", "level_V": -0.010}), plot_path=tmp_path / "plots"
+    )
+
+    assert used["level_V"] == -0.010 and used["level_from"] == "config" and used["slope_from"] == "config"
+    assert read_triggered(output).event.tolist() == list(range(1, 21))
+
+
+# T7. Deliberate change: the check of a noise of 0 dropped, so that the level is the baseline.
+def test_waveforms_without_noise_ask_for_a_written_level(tmp_path):
+    path = tmp_path / "digitizer.h5"
+    _write(path, [[0.0] * 9 + [-1.0]])
+    with pytest.raises(ValueError, match=r"CH1.*write trigger.level_V"):
+        write_triggered(path, tmp_path / "trigger.h5", _from({"mode": "edge", "source": "CH1"}), plot_path=tmp_path / "plots")
+
+
+# T8. Deliberate change: the noise estimated from the first event alone.
+def test_a_level_set_per_job_stays_within_the_error_of_its_samples(tmp_path):
+    jobs = 10
+    waves = _waves(200, -0.020, seed=5)
+    whole = tmp_path / "whole.h5"
+    _store(whole, waves, "falling")
+    condition = _from({"mode": "edge", "source": "CH1"})
+    level = write_triggered(whole, tmp_path / "whole_trigger.h5", condition, plot_path=tmp_path / "plots")["level_V"]
+    # the same waveforms, the events of each job in a file of its own
+    for index, part_waves in enumerate(np.split(waves, jobs)):
+        part = tmp_path / f"job{index}.h5"
+        _store(part, part_waves, "falling", first=1 + index * len(part_waves))
+        own = write_triggered(part, tmp_path / f"job{index}_trigger.h5", condition, plot_path=tmp_path / "plots")["level_V"]
+        assert own == pytest.approx(level, rel=0, abs=5 * _delta(200 * SAMPLES / jobs))

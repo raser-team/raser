@@ -1,6 +1,6 @@
 # 触发组件（`components/trigger`）
 
-`components/trigger/` 放独立触发设备的触发条件，描述一台真实触发设备按什么条件决定记录哪些事例。[`trigger`](../stages/trigger.md) 环节读这里的组件，从 [`digitizer`](../stages/digitizer.md) 输出的数字波形里挑出满足条件的事例，交给 [`reconstruction`](../stages/reconstruction.md)；一个事例记不记录，由触发条件决定。一台设备同时管采样和触发时（例如示波器），触发条件和采样设置放在一起，写在 [`components/digitizer/`](digitizer.md) 的那一份文件里，`trigger` 环节读那一份（见 [架构总纲](../architecture.md#组件)）。
+`components/trigger/` 放独立触发设备的触发条件，描述一台真实触发设备按什么条件决定记录哪些事例。[`trigger`](../stages/trigger.md) 环节读这里的组件，从 [`digitizer`](../stages/digitizer.md) 输出的数字波形里挑出满足条件的事例，交给 [`reconstruction`](../stages/reconstruction.md)；一个事例记不记录，由触发条件决定。示波器自己的触发不用组件，条件写在 `config.json` 的 `trigger` 段（见[触发环节的设置](../stages/trigger.md#设置)）。
 
 查找组件时，project 文件夹里自己的组件优先，找不到再到组件库按名字找。
 
@@ -36,7 +36,7 @@
 
 一个事例记不记录，由这里的触发条件决定；要调触发阈值，改触发条件。[`reconstruction`](../stages/reconstruction.md) 段里的 `reconstruction.threshold` 和 `reconstruction.amplitude_threshold` 是重建用的阈值，作用在已被记录的事例上：`reconstruction.threshold` 用于过阈定时；`reconstruction.amplitude_threshold` 是团簇种子通道的幅度阈值，被记录的事例里找到种子的记为 `selected`。
 
-`trigger.device` 是槽位，组件里的量在 `config.json` 中按“段.槽位.键”寻址：独立触发设备的量写成 `trigger.device.<键>`（写入 `trigger.device` 对象的键下）；`trigger` 段是分析参数，其中的列表是参数自身值，不是扫描。兼管触发的示波器，触发条件在 `digitizer.device` 槽位里，按 `digitizer.device.trigger.<键>` 寻址，例如在 `digitizer.device` 对象里写 `"trigger": {"level_V": -0.005}`（见[数字化器组件](digitizer.md#触发条件)）。换设备时把 `trigger.device` 写成新的组件名字符串（或带新 `name` 的对象），原来对象里的覆盖键需一并去掉。环节本身的设置见[触发环节](../stages/trigger.md#设置)。
+`trigger.device` 是槽位，组件里的量在 `config.json` 中按“段.槽位.键”寻址：独立触发设备的量写成 `trigger.device.<键>`（写入 `trigger.device` 对象的键下）；`trigger` 段是分析参数，其中的列表是参数自身值，不是扫描。选用独立触发设备时，`trigger` 段的其他键留空；示波器的触发条件写在 `config.json` 的 `trigger` 段。换设备时把 `trigger.device` 写成新的组件名字符串（或带新 `name` 的对象），原来对象里的覆盖键需一并去掉。环节本身的设置见[触发环节](../stages/trigger.md#设置)。
 
 ## 读进程序以后怎么用
 
@@ -48,4 +48,4 @@
 | --- | --- | --- | --- |
 | `coincidence` | 甄别加符合的逻辑单元 | 无（通用逻辑，阈值取 `MXR608A` 实测时的触发电平 $-2\ \text{mV}$） | 几块器件之间的符合，例如 `timeres` |
 
-兼管触发的示波器的触发条件放在 [`components/digitizer/`](digitizer.md#触发条件) 下。
+示波器自己的触发条件写在 `config.json` 的 `trigger` 段，见[触发环节的设置](../stages/trigger.md#设置)。

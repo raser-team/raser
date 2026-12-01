@@ -145,10 +145,31 @@ def test_another_digitizer_runs_the_digitizer_and_what_follows_it_alone(
     assert files["digitizer"]["bits"] == 14 and "trigger" not in files
 
 
-# Deliberate change: the check dropped, so that the trigger of the digitizer is taken silently.
+# Deliberate change: the check dropped, so that the oscilloscope's own trigger is taken silently.
 def test_a_trigger_device_of_its_own_is_told_not_to_run_yet() -> None:
+    unset = dict.fromkeys(("mode", "source", "slope", "level_V", "channels"))
     with pytest.raises(ValueError, match="trigger.device coincidence: a trigger device of its own is not run"):
-        chain._triggered({"device": "coincidence", "_files": {}})
+        chain._triggered({"device": "coincidence", **unset, "_files": {}})
+
+
+# T5. Deliberate change: the check dropped, so that one of the two triggers is ignored.
+def test_a_trigger_device_and_a_level_of_the_oscilloscope_are_one_too_many() -> None:
+    written = {**dict.fromkeys(("mode", "source", "slope", "channels")), "level_V": -0.002}
+    with pytest.raises(ValueError, match="trigger.device coincidence and trigger.level_V.*choose one"):
+        chain._triggered({"device": "coincidence", **written, "_files": {}})
+
+
+# T4. Deliberate change: trigger.level_V among the keys of the digitizer slice.
+def test_another_trigger_level_runs_the_trigger_and_what_follows_it_alone(
+    experiment: dict[str, Any], signal_config
+) -> None:
+    execute(experiment["workflow"], _kwargs())
+    experiment["ran"].clear()
+
+    signal_config(experiment["root"], "dev", **{"trigger.level_V": -0.005})
+    execute(experiment["workflow"], _kwargs())
+
+    assert experiment["ran"] == ["trigger", "reconstruction"]
 
 
 def test_another_sheet_resistance_runs_the_readout_and_what_follows_it_alone(

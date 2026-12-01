@@ -56,6 +56,11 @@ def make_kwargs(tmp_path: Path, *names: str) -> dict:
         "plots": 2,
         "seed": 7,
         "job_index": 0,
+        "mode": "edge",
+        "source": "CH1",
+        "slope": "falling",
+        "level_V": -0.002,
+        "channels": None,
     }
 
 
@@ -77,7 +82,7 @@ def test_the_events_whose_pulse_crosses_the_level_are_recorded(tmp_path: Path) -
     assert triggered(kwargs) == {"events": 2}
 
     record = read_triggered(tmp_path / "trigger" / "trigger.h5")
-    # the level of toy is -2 mV, falling; the pulse of 10 mV begins at bin 50
+    # the level is -2 mV, falling; the pulse of 10 mV begins at bin 50
     assert record.event.tolist() == [3, 8]
     assert record.events_seen == 3
     assert record.trigger_time == pytest.approx([50 * DT_S, 50 * DT_S], abs=DT_S)
@@ -85,14 +90,13 @@ def test_the_events_whose_pulse_crosses_the_level_are_recorded(tmp_path: Path) -
     assert not (tmp_path / "digitizer" / "trigger.h5").exists()
 
 
-# Deliberate change: the missing "trigger" key of the component answered with a
-# default condition.
-def test_a_component_without_a_trigger_is_refused(tmp_path: Path) -> None:
+# Deliberate change: a missing trigger.mode answered with a default condition.
+def test_a_trigger_section_without_a_mode_is_refused(tmp_path: Path) -> None:
     kwargs = make_kwargs(tmp_path)
     _digitize(tmp_path, kwargs, {1: PULSE_V}, None)
-    del kwargs["_files"]["digitizer"]["trigger"]
+    kwargs["mode"] = None
 
-    with pytest.raises(ValueError, match="trigger"):
+    with pytest.raises(ValueError, match="no trigger.mode"):
         triggered(kwargs)
     assert not (tmp_path / "trigger" / "trigger.h5").exists()
 
