@@ -903,3 +903,67 @@ def test_each_bias_of_a_field_keeps_its_own_trapping_record(tmp_path: Path) -> N
     )
     assert with_trapping.has_trapping is True
     assert with_trapping.get_trap_e_cached(0.0, 0.0, 25.0) == pytest.approx(28.5)
+
+
+def _on_mesh(folder: Path, axes: list[str], ends_um: dict[str, tuple[float, float]]) -> None:
+    """Every stored quantity on a mesh from end to end along each axis [um],
+    five nodes a side, whose value is the place along the last axis in um."""
+    lines = [np.linspace(*ends_um[axis], 5) * 1e-4 for axis in axes]
+    points = np.stack(np.meshgrid(*lines, indexing="ij"), axis=-1).reshape(-1, len(axes))
+    for name in FILES:
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        stored = {
+            "points": points[:, 0].tolist() if len(axes) == 1 else points.tolist(),
+            "values": (points[:, -1] * 1e4).tolist(),
+            "metadata": {"dimension": len(axes)},
+        }
+        (folder / name).write_bytes(pickle.dumps(stored))
+    (folder / "node.json").write_text(json.dumps({"axes": axes}))
+
+
+@pytest.mark.parametrize(
+    ("axes", "mesh_um", "said"),
+    [
+        # drawn about 0: a deposit at 30 um would be read 30 um off its place
+        (["z", "x"], {"z": (0.0, 50.0), "x": (-50.0, 50.0)}, "starts at -50 um along x, the device at 0 um"),
+        (["z"], {"z": (-25.0, 25.0)}, "starts at -25 um along z, the device at 0 um"),
+        # the last micrometre of the device has no field
+        (["z"], {"z": (0.0, 49.0)}, "ends at 49 um along z, short of the device, which ends at 50 um"),
+    ],
+)
+def test_a_field_whose_mesh_is_not_on_the_device_is_not_loaded(
+    tmp_path: Path, axes: list[str], mesh_um: dict, said: str
+) -> None:
+    _on_mesh(tmp_path, axes, mesh_um)
+
+    with pytest.raises(ValueError, match=f"the field of device at 57 V {said}"):
+        DevsimField(
+            "device", 57, [{"name": "top"}], bounds={"x": [0.0, 100.0], "z": [0.0, 50.0]}, field_directory=tmp_path
+        )
+
+
+def test_a_field_reaching_into_the_substrate_is_loaded(tmp_path: Path) -> None:
+    # the device is the 50 um above a substrate of 100 um the field is solved on too
+    _on_mesh(tmp_path, ["z"], {"z": (0.0, 150.0)})
+
+    field = DevsimField("device", 57, [{"name": "top"}], bounds={"z": [0.0, 50.0]}, field_directory=tmp_path)
+
+    assert field.get_potential(0.0, 0.0, 30.0) == pytest.approx(30.0)
+
+
+def test_a_field_taken_back_by_the_pitch_is_loaded(tmp_path: Path) -> None:
+    # the mesh is one pitch of a device two pitches wide: along x it ends half
+    # way, and a place in the second pitch is read in the first
+    _on_mesh(tmp_path, ["z", "x"], {"z": (0.0, 50.0), "x": (0.0, 50.0)})
+
+    field = DevsimField(
+        "device",
+        57,
+        [{"name": "top", "x_span": 0, "y_span": 0}],
+        bounds={"x": [0.0, 100.0], "z": [0.0, 50.0]},
+        field_directory=tmp_path,
+        pitch={"x": 50.0},
+        electrode_counts={"x": 2},
+    )
+
+    assert field.get_potential(80.0, 0.0, 25.0) == pytest.approx(30.0)
