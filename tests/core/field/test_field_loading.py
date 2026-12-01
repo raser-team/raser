@@ -298,19 +298,26 @@ def test_the_weighting_potentials_of_several_electrodes_span_the_device(
 
 
 @pytest.mark.parametrize(
-    ("axis", "start_um", "loaded"),
-    [("x", 0.0, True), ("x", -25.0, False), ("x", 25.0, False), ("y", -25.0, False)],
+    ("axis", "either_side", "start_um", "loaded"),
+    [
+        ("x", 0, 0.0, True),
+        ("x", 0, -25.0, False),
+        ("x", 0, 25.0, False),
+        ("y", 0, -25.0, False),
+        ("x", 1, -50.0, False),
+    ],
 )
 def test_a_weighting_potential_that_does_not_start_at_0_is_not_loaded(
-    tmp_path: Path, axis: str, start_um: float, loaded: bool
+    tmp_path: Path, axis: str, either_side: int, start_um: float, loaded: bool
 ) -> None:
-    # core/current moves the electrode onto the cell from 0 to the pitch, 50 um:
-    # a potential from -25 to 25 um would be read as 0 on half the cell, one
-    # from 25 to 75 um as 0 on the other half
+    # core/current moves the electrode and the pitches on either side of it onto
+    # 0 to (2 either_side + 1) 50 um: a potential of one pitch from -25 to 25 um
+    # would be read as 0 on half of it, one from 25 to 75 um on the other half
     _solved(tmp_path, ["z", axis])
     for name in FILES:
         _along_x(tmp_path, name, 1)
-    across = [(start_um + 12.5 * step) * 1e-4 for step in range(5)]
+    span_um = (2 * either_side + 1) * 50.0
+    across = [(start_um + 12.5 * step) * 1e-4 for step in range(round(span_um / 12.5) + 1)]
     stored = {
         "points": [[depth, place] for depth in (0.0, 0.0025, 0.005) for place in across],
         "values": [0.5 for _ in range(3) for _ in across],
@@ -322,7 +329,7 @@ def test_a_weighting_potential_that_does_not_start_at_0_is_not_loaded(
         return DevsimField(
             "device",
             57,
-            [{"name": "top", "x_span": 0, "y_span": 0}],
+            [{"name": "top", "x_span": 0, "y_span": 0, f"{axis}_span": either_side}],
             bounds={axis: [0.0, 100.0], "z": [0.0, 50.0]},
             field_directory=tmp_path,
             pitch={axis: 50.0},
@@ -332,7 +339,9 @@ def test_a_weighting_potential_that_does_not_start_at_0_is_not_loaded(
     if loaded:
         assert load().get_w_p(40.0, 0.0, 25.0, 0) == pytest.approx(0.5)
     else:
-        message = rf"of device at 57 V starts at {start_um:g} um along {axis}, spans 50 um and the pitch is 50 um:"
+        message = (
+            rf"of device at 57 V starts at {start_um:g} um along {axis}, spans {span_um:g} um and the pitch is 50 um:"
+        )
         with pytest.raises(ValueError, match=message):
             load()
 
