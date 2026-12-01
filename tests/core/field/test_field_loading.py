@@ -297,18 +297,22 @@ def test_the_weighting_potentials_of_several_electrodes_span_the_device(
     assert field.get_potential(30.0, 0.0, 25.0) == pytest.approx(30.0)
 
 
-@pytest.mark.parametrize(("start_um", "loaded"), [(0.0, True), (-25.0, False)])
+@pytest.mark.parametrize(
+    ("axis", "start_um", "loaded"),
+    [("x", 0.0, True), ("x", -25.0, False), ("x", 25.0, False), ("y", -25.0, False)],
+)
 def test_a_weighting_potential_that_does_not_start_at_0_is_not_loaded(
-    tmp_path: Path, start_um: float, loaded: bool
+    tmp_path: Path, axis: str, start_um: float, loaded: bool
 ) -> None:
     # core/current moves the electrode onto the cell from 0 to the pitch, 50 um:
-    # a potential from -25 to 25 um would be read as 0 on half the cell
-    _solved(tmp_path, ["z", "x"])
+    # a potential from -25 to 25 um would be read as 0 on half the cell, one
+    # from 25 to 75 um as 0 on the other half
+    _solved(tmp_path, ["z", axis])
     for name in FILES:
         _along_x(tmp_path, name, 1)
     across = [(start_um + 12.5 * step) * 1e-4 for step in range(5)]
     stored = {
-        "points": [[depth, x] for depth in (0.0, 0.0025, 0.005) for x in across],
+        "points": [[depth, place] for depth in (0.0, 0.0025, 0.005) for place in across],
         "values": [0.5 for _ in range(3) for _ in across],
         "metadata": {"dimension": 2},
     }
@@ -319,16 +323,17 @@ def test_a_weighting_potential_that_does_not_start_at_0_is_not_loaded(
             "device",
             57,
             [{"name": "top", "x_span": 0, "y_span": 0}],
-            bounds={"x": [0.0, 100.0], "z": [0.0, 50.0]},
+            bounds={axis: [0.0, 100.0], "z": [0.0, 50.0]},
             field_directory=tmp_path,
-            pitch={"x": 50.0},
-            electrode_counts={"x": 2},
+            pitch={axis: 50.0},
+            electrode_counts={axis: 2},
         )
 
     if loaded:
         assert load().get_w_p(40.0, 0.0, 25.0, 0) == pytest.approx(0.5)
     else:
-        with pytest.raises(ValueError, match=r"starts at -25 um along x"):
+        message = rf"of device at 57 V starts at {start_um:g} um along {axis}, spans 50 um and the pitch is 50 um:"
+        with pytest.raises(ValueError, match=message):
             load()
 
 
