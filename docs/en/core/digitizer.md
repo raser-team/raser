@@ -132,7 +132,7 @@ $\varphi$, $\delta_k$, and noise-only samples are drawn using `digitizer`'s own 
 
 ### Settings
 
-This module uses the keys of the component other than the trigger conditions: `channels`, `bits`, `max_sampling_rate_GSps`, `response`, `bandwidth_GHz`, and `aperture_jitter_ps`; see [digitizer component](../components/digitizer.md#key-meanings) for their units and meanings. The sampling rate, full scale, and range center `sampling_rate_GSps`, `full_scale_V`, and `offset_V` come from the `digitizer` section of the experiment.
+This module uses the keys of the component: `channels`, `bits`, `max_sampling_rate_GSps`, `response`, `bandwidth_GHz`, and `aperture_jitter_ps`; see [digitizer component](../components/digitizer.md#key-meanings) for their units and meanings. The sampling rate, full scale, and range center `sampling_rate_GSps`, `full_scale_V`, and `offset_V` come from the `digitizer` section of the experiment.
 
 ### Input
 

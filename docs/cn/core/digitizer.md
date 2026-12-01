@@ -132,7 +132,7 @@ $\varphi$、$\delta_k$ 和纯噪声由 `digitizer` 自己的种子抽取。这�
 
 ### 设置
 
-本模块用到组件里触发条件以外的键：`channels`、`bits`、`max_sampling_rate_GSps`、`response`、`bandwidth_GHz`、`aperture_jitter_ps`，单位与含义见[数字化器组件](../components/digitizer.md#键的含义)；采样率、量程和量程中心 `sampling_rate_GSps`、`full_scale_V`、`offset_V` 取自实验的 `digitizer` 段。
+本模块用到组件里的键：`channels`、`bits`、`max_sampling_rate_GSps`、`response`、`bandwidth_GHz`、`aperture_jitter_ps`，单位与含义见[数字化器组件](../components/digitizer.md#键的含义)；采样率、量程和量程中心 `sampling_rate_GSps`、`full_scale_V`、`offset_V` 取自实验的 `digitizer` 段。
 
 ### 输入
 

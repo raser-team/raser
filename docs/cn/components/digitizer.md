@@ -1,6 +1,6 @@
 # 数字化器组件（`components/digitizer`）
 
-`components/digitizer/` 放示波器或数字化板的设置，一个文件描述一台真实设备怎样把 [`readout`](../stages/readout.md) 输出的模拟电压波形变成数字波形：模拟带宽、采样和量化。[`digitizer`](../stages/digitizer.md) 环节按 `digitizer` 段的 `device` 读这里的组件，得到数字波形，交给 [`trigger`](../stages/trigger.md)。一台设备同时管采样和触发时（例如示波器），它的设置只在这里放一份，`digitizer` 和 `trigger` 两个环节都读这一份（见 [架构总纲](../architecture.md#组件)）。
+`components/digitizer/` 放示波器或数字化板的设置，一个文件描述一台真实设备怎样把 [`readout`](../stages/readout.md) 输出的模拟电压波形变成数字波形：模拟带宽、采样和量化。[`digitizer`](../stages/digitizer.md) 环节按 `digitizer` 段的 `device` 读这里的组件，得到数字波形，交给 [`trigger`](../stages/trigger.md)。示波器面板上的触发条件不在组件里，写在实验 `config.json` 的 `trigger` 段（见[触发环节的设置](../stages/trigger.md#设置)）。
 
 查找组件时，project 文件夹里自己的组件优先，找不到再到组件库按名字找。
 
@@ -15,17 +15,11 @@
     "max_sampling_rate_GSps": 16,
     "response": "brickwall",
     "bandwidth_GHz": 6,
-    "aperture_jitter_ps": 0.15,
-    "trigger": {
-        "mode": "edge",
-        "source": "CH1",
-        "level_V": -0.002,
-        "slope": "falling"
-    }
+    "aperture_jitter_ps": 0.15
 }
 ```
 
-`toy.json` 是 toy 设备：不限带宽、没有孔径抖动，其余各键取好算的值，`trigger` 与 `MXR608A` 相同：
+`toy.json` 是 toy 设备：不限带宽、没有孔径抖动，其余各键取好算的值：
 
 ```json
 {
@@ -33,17 +27,11 @@
     "bits": 14,
     "max_sampling_rate_GSps": 20,
     "response": "none",
-    "aperture_jitter_ps": 0,
-    "trigger": {
-        "mode": "edge",
-        "source": "CH1",
-        "level_V": -0.002,
-        "slope": "falling"
-    }
+    "aperture_jitter_ps": 0
 }
 ```
 
-`MXR608A` 的前六个键是设备本身定死的，取数据手册 [1] 的值；`trigger` 是示波器兼管的触发条件，也在面板上调，取组里实测时的设置（`CH1` 下降沿、电平 $-2\ \text{mV}$）。孔径抖动 `aperture_jitter_ps` 取 `0.15`：数据手册给 8 通道机型的通道内固有抖动为 $150$–$181\ \text{fs}$ rms [1]。示波器兼管触发，它的触发条件写在同一个文件的 `trigger` 里，由 `trigger` 环节读（见[触发条件](#触发条件)）。采样率和量程这类面板上的设置写在实验 `config.json` 的 `digitizer` 段；`HPK-Si-PiN` 示例写的是 $16\ \text{GSa/s}$、量程 $-30$ 至 $+10\ \text{mV}$（见[数字化环节的设置](../stages/digitizer.md#设置)）。
+`MXR608A` 的各键是设备本身定死的，取数据手册 [1] 的值。孔径抖动 `aperture_jitter_ps` 取 `0.15`：数据手册给 8 通道机型的通道内固有抖动为 $150$–$181\ \text{fs}$ rms [1]。采样率和量程这类面板上的设置写在实验 `config.json` 的 `digitizer` 段，触发条件写在 `trigger` 段；`HPK-Si-PiN` 示例写的是 $16\ \text{GSa/s}$、量程 $-30$ 至 $+10\ \text{mV}$（见[数字化环节的设置](../stages/digitizer.md#设置)）。
 
 ## 键的含义
 
@@ -55,42 +43,23 @@
 | 设备定死 | `response` | 无 | 带宽的响应，`"brickwall"`（理想砖墙）或 `"none"`（不限带宽） | `"brickwall"` |
 | 设备定死 | `bandwidth_GHz` | $\text{GHz}$ | 模拟带宽；只在 `response` 为 `"brickwall"` 时写 | `6` |
 | 设备定死 | `aperture_jitter_ps` | $\text{ps}$ | 孔径抖动的均方根 | `0.15` |
-| 触发 | `trigger` | 无 | 触发条件，见[触发条件](#触发条件) | `CH1` 下降沿，$-2\ \text{mV}$ |
 
 满量程覆盖 [`offset_V` $-$ `full_scale_V`$/2$, `offset_V` $+$ `full_scale_V`$/2$]，分成 $2^N$ 档，每档 $\text{LSB} = $`full_scale_V`$/2^N$。
 
-`digitizer.device` 是槽位，组件里的量在 `config.json` 中按“段.槽位.键”寻址：把 `digitizer.device` 写成带 `name` 的对象并在其中覆盖键，例如 `{"name": "MXR608A", "bits": 12}`，等于换了一台假想的设备，库里的组件保持数据手册的值。采样率、满量程和量程中心直接写在 `config.json` 的 `digitizer` 段。组件文件里仍有 `sampling_rate_GSps`、`full_scale_V` 或 `offset_V` 时，数字化环节报错并指出该键在 `config.json` 里的地址 `digitizer.<键>`。兼管触发的设备，它的触发条件也在 `digitizer.device` 里，例如 `digitizer.device.trigger.level_V`。`digitizer` 段是分析参数，其中的列表是参数自身值，不是扫描。换设备时把 `digitizer.device` 写成新的组件名字符串（或带新 `name` 的对象），原来对象里的覆盖键需一并去掉。环节本身的设置见[数字化环节](../stages/digitizer.md#设置)。
+`digitizer.device` 是槽位，组件里的量在 `config.json` 中按“段.槽位.键”寻址：把 `digitizer.device` 写成带 `name` 的对象并在其中覆盖键，例如 `{"name": "MXR608A", "bits": 12}`，等于换了一台假想的设备，库里的组件保持数据手册的值。采样率、满量程和量程中心直接写在 `config.json` 的 `digitizer` 段。组件文件里仍有 `sampling_rate_GSps`、`full_scale_V` 或 `offset_V` 时，数字化环节报错并指出该键在 `config.json` 里的地址 `digitizer.<键>`。组件文件里仍有 `trigger` 时也会报错，提示将触发条件写在 `config.json` 的 `trigger` 段。`digitizer` 段是分析参数，其中的列表是参数自身值，不是扫描。换设备时把 `digitizer.device` 写成新的组件名字符串（或带新 `name` 的对象），原来对象里的覆盖键需一并去掉。环节本身的设置见[数字化环节](../stages/digitizer.md#设置)。
 
-## 触发条件
-
-`trigger` 的 `mode` 选触发方式，对应示波器面板上的两种：
-
-- **`"edge"`**（边沿触发）：一个信源通道 `source` 按 `slope`（`"falling"` 或 `"rising"`）越过电平 `level_V`（$\text{V}$）时触发。
-- **`"pattern"`**（码型触发）：`channels` 里列几个通道，每个给电平 `level_V`（$\text{V}$）和状态 `state`（`"low"`：低于电平，`"high"`：高于电平）；所有通道同时处在各自状态的那一刻触发。例如：
-
-  ```json
-  "trigger": {
-      "mode": "pattern",
-      "channels": {
-          "CH1": {"level_V": -0.002, "state": "low"},
-          "CH2": {"level_V": -0.003, "state": "low"}
-      }
-  }
-  ```
-
-通道写成 `CH1`、`CH2`……，第 $n$ 通道是 `readout.h5` 属性 `electrodes` 里下标为 $n-1$ 的电极；电极多于一台设备的 `channels` 时，编号接着排到下一台。判断的式子见[触发（`core/trigger`）](../core/trigger.md)。几块器件之间的符合由独立触发设备管，见[触发组件](trigger.md)。
 
 ## 读进程序以后怎么用
 
-1. **`digitizer` 环节**：按 `digitizer.device` 找到组件，各键的用处如下（式子见[数字化器（`core/digitizer`）](../core/digitizer.md#物理)）：
-   - `response`、`bandwidth_GHz`：带宽的响应和带宽 $B$。
-   - `bits`：量化的位数 $N$。
-   - `aperture_jitter_ps`：每个采样时刻高斯孔径抖动的均方根 $\sigma_a$。
-   - `channels`：`readout` 文件里的读出通道数多于它时，按 `electrodes` 的顺序每 `channels` 个一组，每组一台同型号设备，各台时钟相位各自抽取。
-   - 采样率、量程和量程中心：取 `digitizer` 段的 `sampling_rate_GSps`、`full_scale_V`、`offset_V`，不在组件里（见[数字化环节的设置](../stages/digitizer.md#设置)）。
+`digitizer` 环节按 `digitizer.device` 找到组件，各键的用处如下（式子见[数字化器（`core/digitizer`）](../core/digitizer.md#物理)）：
 
-   组件里 `trigger` 以外的键进 `digitizer` 节点的指纹，改了其中任何一个得到新的 `digitizer` 节点。数字波形写进 `nodes/digitizer/<节点号>/`。
-2. **`trigger` 环节**：设备兼管触发时，读同一个组件文件里的 `trigger`。只有 `trigger` 进 `trigger` 节点的指纹，改了它只得到新的 `trigger` 节点，`digitizer` 节点照常复用。
+- `response`、`bandwidth_GHz`：带宽的响应和带宽 $B$。
+- `bits`：量化的位数 $N$。
+- `aperture_jitter_ps`：每个采样时刻高斯孔径抖动的均方根 $\sigma_a$。
+- `channels`：`readout` 文件里的读出通道数多于它时，按 `electrodes` 的顺序每 `channels` 个一组，每组一台同型号设备，各台时钟相位各自抽取。
+- 采样率、量程和量程中心：取 `digitizer` 段的 `sampling_rate_GSps`、`full_scale_V`、`offset_V`，不在组件里（见[数字化环节的设置](../stages/digitizer.md#设置)）。
+
+组件的键都进 `digitizer` 节点的指纹，改了其中任何一个得到新的 `digitizer` 节点。数字波形写进 `nodes/digitizer/<节点号>/`。触发条件不进这个指纹，改了它只得到新的 `trigger` 节点。
 
 节点、指纹与复用见[片与重跑](../lifecycle/slices.md)。
 
@@ -98,7 +67,7 @@
 
 | 组件名称 | 设备 | 出处 | 适用 |
 | --- | --- | --- | --- |
-| `MXR608A` | Keysight MXR608A 示波器（$6\ \text{GHz}$、8 通道、$16\ \text{GSa/s}$、10 位 ADC），兼管采样和触发 | 设备定死的键：数据手册 [1]；触发条件：组里用这台示波器实测时面板上的设置（`CH1` 下降沿触发、电平 $-2\ \text{mV}$）；采样率与量程写在各实验的 `config.json`（`HPK-Si-PiN` 示例为 $16\ \text{GSa/s}$、$-30$ 至 $+10\ \text{mV}$） | `HPK-Si-PiN` 一类示例里选用的设备 |
+| `MXR608A` | Keysight MXR608A 示波器（$6\ \text{GHz}$、8 通道、$16\ \text{GSa/s}$、10 位 ADC） | 设备定死的键：数据手册 [1]；采样率与量程写在各实验的 `config.json`（`HPK-Si-PiN` 示例为 $16\ \text{GSa/s}$、$-30$ 至 $+10\ \text{mV}$） | `HPK-Si-PiN` 一类示例里选用的设备 |
 | `toy` | toy 设备，不限带宽、没有孔径抖动 | 无 | 不关心示波器细节时用 |
 
 局限：`MXR608A` 用砖墙滤波，数据手册给 10–90% 上升时间 $71.7\ \text{ps}$（$0.43/B$）[1]；本模块的理想砖墙给 $0.446/B = 74\ \text{ps}$，过渡带的形状待按数据手册核定。

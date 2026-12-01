@@ -67,7 +67,11 @@ class DigitizerSettings:
     def from_component(
         cls, name: str, values: dict, sampling_rate_GSps, full_scale_V, offset_V
     ):
-        values = {key: value for key, value in values.items() if key != "trigger"}
+        if "trigger" in values:
+            raise ValueError(
+                f"digitizer component {name} has key 'trigger': the trigger condition is a "
+                "setting of the experiment now, config.json trigger.mode, .source, .slope, .level_V, .channels"
+            )
         for key in _PANEL_KEYS:
             if key in values:
                 raise ValueError(

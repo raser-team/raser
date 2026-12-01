@@ -31,7 +31,7 @@ def settings(response="brickwall"):
     return DigitizerSettings.from_component("test", values, 10, 1.0, 0.0)
 
 
-def test_settings_require_response_dependent_bandwidth_and_ignore_trigger():
+def test_settings_require_response_dependent_bandwidth():
     values = {
         "channels": 2,
         "bits": 10,
@@ -39,7 +39,6 @@ def test_settings_require_response_dependent_bandwidth_and_ignore_trigger():
         "response": "brickwall",
         "aperture_jitter_ps": 0,
         "bandwidth_GHz": 1,
-        "trigger": {"mode": "edge"},
     }
     with pytest.raises(ValueError, match="offset_V"):
         DigitizerSettings.from_component("x", {**values, "offset_V": 0}, 10, 1, 0)
@@ -68,6 +67,20 @@ def test_settings_require_response_dependent_bandwidth_and_ignore_trigger():
         DigitizerSettings.from_component("x", none_values, 10, 1, 0).bandwidth_hz
         is None
     )
+
+
+# T6. Deliberate change: the trigger block of the component filtered out silently.
+def test_a_component_holding_a_trigger_points_to_the_trigger_section():
+    values = {
+        "channels": 2,
+        "bits": 10,
+        "max_sampling_rate_GSps": 20,
+        "response": "none",
+        "aperture_jitter_ps": 0,
+        "trigger": {"mode": "edge", "source": "CH1", "level_V": -0.002, "slope": "falling"},
+    }
+    with pytest.raises(ValueError, match="config.json trigger.mode"):
+        DigitizerSettings.from_component("x", values, 10, 1, 0)
 
 
 def test_sampling_has_one_phase_per_device_and_repeats_for_the_same_generators():

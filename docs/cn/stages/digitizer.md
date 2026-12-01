@@ -60,7 +60,7 @@ $$Q_1', Q_3' = \operatorname{percentile}(m, [25, 75]),\qquad \text{lower} = \min
 
 ### 节点指纹
 
-本环节节点的指纹由 `digitizer` 段里的设置值（`sampling_rate_GSps`、`full_scale_V`、`offset_V` 也在其中，`null` 也算一个取值）、所选数字化器组件里触发条件以外的键、`digitizer` 自己的种子、上游 `readout` 节点的节点号，以及纯噪声道所用噪声谱资产的指纹组成。
+本环节节点的指纹由 `digitizer` 段里的设置值（`sampling_rate_GSps`、`full_scale_V`、`offset_V` 也在其中，`null` 也算一个取值）、所选数字化器组件的键、`digitizer` 自己的种子、上游 `readout` 节点的节点号，以及纯噪声道所用噪声谱资产的指纹组成。
 
 ## 软件实现
 
@@ -81,7 +81,7 @@ $$Q_1', Q_3' = \operatorname{percentile}(m, [25, 75]),\qquad \text{lower} = \min
 | `digitizer.offset_V` | `-0.01` | $\text{V}$ | 量程中心，可为 `null` |
 | `digitizer.plots` | `100`（`timeres`、`bmos`、`cflm` 示例为 `0`） | 事例（个） | 每个作业画 `samples_<事例号>` 的事例数上限 |
 
-设备的固定参数来自组件文件。在 `config.json` 中，可以把 `digitizer.device` 写成带 `name` 的对象来覆盖固定参数，例如 `{"name": "MXR608A", "bits": 12}`，等于换了一台假想的设备。采样率、满量程和量程中心直接写在 `digitizer` 段。换设备时把 `digitizer.device` 写成新的组件名字符串（或带新 `name` 的对象），原来对象里的覆盖键需一并去掉。各键的名字、单位和含义见[数字化器组件](../components/digitizer.md#键的含义)。一台设备同时管采样和触发时（例如示波器），它的触发条件写在同一个组件文件里，由 `trigger` 读，触发的键也在 `digitizer.device` 里，例如 `digitizer.device.trigger.level_V`。公共运行参数见[命令行接口（`raser`）](../cli.md)，配置分段与扫描见[实验、扫描点与种子](../lifecycle/experiments.md)。
+设备的固定参数来自组件文件。在 `config.json` 中，可以把 `digitizer.device` 写成带 `name` 的对象来覆盖固定参数，例如 `{"name": "MXR608A", "bits": 12}`，等于换了一台假想的设备。采样率、满量程和量程中心直接写在 `digitizer` 段。换设备时把 `digitizer.device` 写成新的组件名字符串（或带新 `name` 的对象），原来对象里的覆盖键需一并去掉。各键的名字、单位和含义见[数字化器组件](../components/digitizer.md#键的含义)。示波器的触发条件写在 `trigger` 段（见[触发环节的设置](trigger.md#设置)）。公共运行参数见[命令行接口（`raser`）](../cli.md)，配置分段与扫描见[实验、扫描点与种子](../lifecycle/experiments.md)。
 
 ### 读写的文件
 

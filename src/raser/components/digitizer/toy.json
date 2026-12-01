@@ -3,11 +3,5 @@
     "bits": 14,
     "max_sampling_rate_GSps": 20,
     "response": "none",
-    "aperture_jitter_ps": 0,
-    "trigger": {
-        "mode": "edge",
-        "source": "CH1",
-        "level_V": -0.002,
-        "slope": "falling"
-    }
+    "aperture_jitter_ps": 0
 }

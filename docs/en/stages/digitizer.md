@@ -60,7 +60,7 @@ Random quantities in sampling (clock phase $\varphi$ and aperture jitter) and th
 
 ### Node Fingerprint
 
-The fingerprint of this stage's node is composed of the setting values in the `digitizer` section (including `sampling_rate_GSps`, `full_scale_V`, and `offset_V`, where `null` counts as a value), the keys of the selected digitizer component other than trigger conditions, `digitizer`'s own seed, the node ID of the upstream `readout` node, and the fingerprints of the noise spectrum assets used for noise-only channels.
+The fingerprint of this stage's node is composed of the setting values in the `digitizer` section (including `sampling_rate_GSps`, `full_scale_V`, and `offset_V`, where `null` counts as a value), the keys of the selected digitizer component, `digitizer`'s own seed, the node ID of the upstream `readout` node, and the fingerprints of the noise spectrum assets used for noise-only channels.
 
 ## Software Implementation
 
@@ -81,7 +81,7 @@ The `digitizer` section of `config.json` has five keys: the slot `device`, `samp
 | `digitizer.offset_V` | `-0.01` | $\text{V}$ | Range center, may be `null` |
 | `digitizer.plots` | `100` (`0` in the `timeres`, `bmos`, and `cflm` examples) | Events | Upper limit on the number of events per job for which `samples_<event>` is drawn |
 
-Fixed instrument parameters come from the component file. To override them in `config.json`, write `digitizer.device` as an object with `name`, for example `{"name": "MXR608A", "bits": 12}`, to represent a hypothetical instrument. Write the sampling rate, full scale, and range center directly in the `digitizer` section. Replacing the slot with another component string (`"device": "<component_name>"`) switches the entire slot to that component file and drops any previously overridden keys; to override keys on the new instrument, write the object form `{"name": "<component_name>", ...}`. See [Digitizer Components](../components/digitizer.md#key-meanings) for the name, unit, and meaning of each key. When a single instrument handles both sampling and triggering (such as an oscilloscope), its trigger conditions live in the same component file and are read by `trigger`, and its trigger keys also live under `digitizer.device`, for example `digitizer.device.trigger.level_V`. Common run parameters are documented in [Command-Line Interface (`raser`)](../cli.md), and configuration sections and scanning in [Experiments, Scan Points, and Seeds](../lifecycle/experiments.md).
+Fixed instrument parameters come from the component file. To override them in `config.json`, write `digitizer.device` as an object with `name`, for example `{"name": "MXR608A", "bits": 12}`, to represent a hypothetical instrument. Write the sampling rate, full scale, and range center directly in the `digitizer` section. Replacing the slot with another component string (`"device": "<component_name>"`) switches the entire slot to that component file and drops any previously overridden keys; to override keys on the new instrument, write the object form `{"name": "<component_name>", ...}`. See [Digitizer Components](../components/digitizer.md#key-meanings) for the name, unit, and meaning of each key. Write the oscilloscope's trigger conditions in the `trigger` section (see [the settings of the trigger stage](trigger.md#settings)). Common run parameters are documented in [Command-Line Interface (`raser`)](../cli.md), and configuration sections and scanning in [Experiments, Scan Points, and Seeds](../lifecycle/experiments.md).
 
 ### Files Read and Written
 
