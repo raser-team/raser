@@ -273,6 +273,7 @@ class DevsimField:
         self.set_w_p(WeightingPotentialFiles) #self.weighting_potential[]
         self.set_conductive(ConductiveFile) # self.conductive_nodes, self.conductive_values
         self._check_mesh_against_pitch()
+        self._check_mesh_against_device()
         
         logger.info(f"DevsimField initialization complete, resolution: {self.resolution} um")
 
@@ -516,6 +517,38 @@ class DevsimField:
                     "the weighting potential of {} at {} V starts at {:g} um along {}, spans {:g} um and the pitch "
                     "is {:g} um: core/current moves each electrode onto a row of cells that starts at 0".format(
                         self.name, self.voltage, w_low * 1e4, axis, (w_high - w_low) * 1e4, pitch * 1e4
+                    )
+                )
+
+    def _check_mesh_against_device(self):
+        """The mesh of the electric field against the device, when the field
+        is loaded.
+
+        A position in the device is a position in the field: both are
+        counted from a corner of the device. Along every axis of the mesh
+        whose bounds are given, the mesh starts where the device does; where
+        the field is not taken back by the pitch it reaches the far end of
+        the device, and may go on beyond it, as into a substrate. Otherwise a
+        ValueError names the device, the axis, the end of the mesh and that
+        of the device.
+        """
+        folded = {axis for axis, *_ in self._folded_axes()}
+        for axis, (low, high) in zip(self.axes, self.potential_ranges):
+            if axis not in self.bounds:
+                continue
+            start, end = (float(edge) for edge in self.bounds[axis])
+            tolerance = 1e-6 * (end - start) * 1e-4
+            if abs(low - start * 1e-4) > tolerance:
+                raise ValueError(
+                    "the field of {} at {} V starts at {:g} um along {}, the device at {:g} um: a position in the "
+                    "device is a position in the field, both from a corner of the device".format(
+                        self.name, self.voltage, low * 1e4, axis, start
+                    )
+                )
+            if axis not in folded and high < end * 1e-4 - tolerance:
+                raise ValueError(
+                    "the field of {} at {} V ends at {:g} um along {}, short of the device, which ends at {:g} um".format(
+                        self.name, self.voltage, high * 1e4, axis, end
                     )
                 )
 
