@@ -264,6 +264,8 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 
 #### 多维沿路径局部积分（`local_path`）
 
+倍增之前先调用 `my_f.check_breakdown(my_d)`：逐列求击穿积分（见 [field.md](field.md) 中 `DevsimField` 的第 10 步），任一列 $\ge 1$ 时抛出 `ValueError`，不出信号。沿路径的倍增没有异类载流子的反馈，击穿后增益也有限，所以由这一步判击穿。
+
 1. 读取配置参数：`min_pairs = max(gain_pair_threshold, 0.0)`（默认 `0.05`）、`max_carriers = gain_max_carriers`（默认 `50000`）、`emit_slices = max(1, local_gain_emit_slices)`（默认 `1`）、`samples = max(1, local_gain_integration_steps)`（默认 `3`）。
 2. 遍历原生电子和空穴系统的每条点数 $\ge 2$ 的路径。初始化未计俘获的累积有效载流子数 $N_{\text{act}} = |N_0|$、待发射对数 $N_{\text{pend}} = 0$ 与待发射段列表 `pending = []`。对每一步 $k$，未俘获比例为 $u_k = 1$（无俘获）或 $u_k = N_{k + 1/2} / N_0$（有俘获）。
 3. 对路径的每一步 $(\mathbf{r}_k, t_k) \to (\mathbf{r}_{k+1}, t_{k+1})$（跳过零空间位移步）：

@@ -428,6 +428,7 @@ HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界�
 7. **导电标志**：`get_conductive` 在 1D 找位置所在区间，两端点都导电才为真；多维在 Delaunay 剖分中找所在单纯形，所有顶点都导电才为真；位置在网格外时取最近节点的值。
 8. **缓存**：`*_cached` 方法把位置（$\mu\text{m}$）按 `resolution` 分箱，箱号 $\lfloor u/r_u\rfloor$ 截到 $[\lfloor u_{\min}/r_u\rfloor,\ \lfloor (u_{\max} - 10^{-12})/r_u\rfloor]$（`bounds` 给出时）；同一箱内复用第一次查询的值。坐标绝对值超过 `max_size` 或非有限时不缓存，直接计算。`resolution` 中非正或非数值的项换回缺省。查询抛错时：电场重新直接计算并让错误抛出；掺杂与俘获率记警告并返回 `0.0`；权重势抛出 `RuntimeError`。
 9. **平面增益**（`_integrate_planar_gain`，首次调用后缓存）：`axes` 不含 `"z"` 时抛出 `ValueError`；沿 $(0.5l_x, 0.5l_y)$ 取电势网格的所有深度节点，区间内取常数场 $E_m = -\Delta\psi_m/\Delta z_m$，按式 (9) 精确积分分段常数场，$I_{\text{bd}} \ge 1$ 时抛出 `ValueError`；场最强区间的中点为增益层深度，场方向与增益层位于前后哪一半决定被倍增的载流子极性。各步的详细取法见 [current.md](current.md)。
+10. **多维场的击穿积分**（`check_breakdown`，首次调用后缓存）：`axes` 多于一维时，[`core/current`](current.md) 在沿路径倍增前调用。`axes` 不含 `"z"` 时抛出 `ValueError`。电势网格节点的每个横向坐标取一列（二维为每个 `x`，三维为每对 `x`、`y`），列上取网格的全部深度节点，坐标就是网格坐标，不按周期折回；每列按第 9 步求击穿积分 $I_{\text{bd}}$。各列的最大值 $\ge 1$ 时抛出与一维相同的 `ValueError`，并写明这一列的横向坐标。网格是规则网格（各轴坐标数之积等于节点数）时，每列直接取求解存下的节点电势；否则在插值后的电势里查，某个横轴的坐标多于 200 个时从中等间距取 200 个（含两端），查不到（`NaN`）时抛出 `ValueError`。
 
 ### TCAD 场的导入
 

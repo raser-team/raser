@@ -477,6 +477,7 @@ class CalCurrentGain(CalCurrent):
         gain_starts: list[tuple[float, float, float, float]] = []
         gain_pairs: list[float] = []
         if gain_algorithm(my_f) == "local_path":
+            my_f.check_breakdown(my_d)
             self._build_local_gain_carriers(my_d, my_f, my_current, gain_starts, gain_pairs)
         else:
             self._build_planar_gain_carriers(my_d, my_f, my_current, gain_starts, gain_pairs)

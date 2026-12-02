@@ -30,6 +30,9 @@ class _Field:
     def get_w_p(self, x, y, z, electrode):
         return 1.0 - z / 50.0
 
+    def check_breakdown(self, my_d):
+        return 0.0
+
 
 def _device(**changes):
     device = dict(

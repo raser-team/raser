@@ -7,6 +7,7 @@
 @Version :   3.0
 '''
 
+import itertools
 import json
 import pickle
 import os
@@ -33,10 +34,41 @@ logger = logging.getLogger(__name__)
 
 # 缓存配置常量
 max_size = 50000  # 50 mm
+# the most columns along one lateral axis that the breakdown integral takes
+breakdown_columns_per_axis = 200
 resolution_default_1d = {'z': 0.05, 'x': 10000.0, 'y': 10000.0} 
 resolution_default_2d = {'z': 0.1, 'x': 0.5, 'y': 10000.0}
 resolution_default_plugin_2d = {'x': 0.1, 'y': 0.1, 'z': 10000.0}
 resolution_default_3d = {'z': 0.5, 'x': 1, 'y': 1}
+
+
+def _breakdown_along(depths, potential, cal_coefficient, temperature):
+    """The breakdown integral along one line of depth nodes [cm] with the
+    potential [V] at them: the field in every interval [V/cm], log K at the
+    nodes, counted from the face the electrons leave by, and the integral.
+
+    The potential is linear between two nodes, so the field is constant in
+    each interval, and both integrals are exact for it.
+    """
+    width = np.diff(depths)
+    field = -np.diff(potential) / width  # V/cm
+    alpha_n = np.array([cal_coefficient(abs(E), -1, temperature) for E in field])
+    alpha_p = np.array([cal_coefficient(abs(E), +1, temperature) for E in field])
+    # Electrons drift against the strongest field, holes along it.
+    electrons_to_front = field[int(np.argmax(np.abs(field)))] > 0
+    rate = alpha_n - alpha_p
+    steps = rate * width
+    if electrons_to_front:
+        log_growth = np.concatenate([[0.0], np.cumsum(steps)])
+        nearer = log_growth[:-1]
+    else:
+        log_growth = np.concatenate([np.cumsum(steps[::-1])[::-1], [0.0]])
+        nearer = log_growth[1:]
+    even = rate == 0
+    within = np.where(even, width, np.expm1(steps) / np.where(even, 1.0, rate))
+    det = float(np.sum(alpha_p * np.exp(nearer) * within))  # determinant of breakdown
+    return field, log_growth, det
+
 
 class DevsimField:
     def __init__(self, device_name, voltage, read_out_contact, irradiation_flux=0,
@@ -196,6 +228,7 @@ class DevsimField:
         )
         self.potential_ranges = list(zip(points.min(axis=0).tolist(), points.max(axis=0).tolist()))
         self.potential_points = points
+        self.potential_values = np.asarray(PotentialNotUniform['values'], dtype=float)
 
     def set_w_p(self, WeightingPotentialFiles):
         self.WeightingPotential = []
@@ -510,10 +543,7 @@ class DevsimField:
         potential = np.array(
             [self.get_potential(0.5 * my_d.l_x, 0.5 * my_d.l_y, depth * 1e4) for depth in z], dtype=float
         )
-        width = np.diff(z)
-        field = -np.diff(potential) / width  # V/cm
-        alpha_n = np.array([cal_coefficient(abs(E), -1, my_d.temperature) for E in field])
-        alpha_p = np.array([cal_coefficient(abs(E), +1, my_d.temperature) for E in field])
+        field, log_growth, det = _breakdown_along(z, potential, cal_coefficient, my_d.temperature)
 
         # The gain layer is where the field is strongest, and the multiplied
         # carriers start from the middle of that interval.
@@ -525,20 +555,6 @@ class DevsimField:
         # towards the face the layer lies at.
         layer_at_front = z[strongest] + z[strongest + 1] <= z[0] + z[-1]
         self._planar_gain_carrier = -1 if electrons_to_front == layer_at_front else +1
-
-        # K at the nodes, counted from the face the electrons leave by. Both
-        # integrals are exact for a field that is constant in each interval.
-        rate = alpha_n - alpha_p
-        steps = rate * width
-        if electrons_to_front:
-            log_growth = np.concatenate([[0.0], np.cumsum(steps)])
-            nearer = log_growth[:-1]
-        else:
-            log_growth = np.concatenate([np.cumsum(steps[::-1])[::-1], [0.0]])
-            nearer = log_growth[1:]
-        even = rate == 0
-        within = np.where(even, width, np.expm1(steps) / np.where(even, 1.0, rate))
-        det = float(np.sum(alpha_p * np.exp(nearer) * within))  # determinant of breakdown
         if det >= 1:
             raise ValueError(
                 "{} breaks down at {} V: the breakdown integral is {:.4g}, not below 1".format(
@@ -562,6 +578,83 @@ class DevsimField:
         -1 for electrons, +1 for holes. They drift from the bulk into the gain layer."""
         self.planar_gain(my_d)
         return self._planar_gain_carrier
+
+    _largest_breakdown = None
+
+    def check_breakdown(self, my_d):
+        """The largest breakdown integral of a field of more dimensions over
+        its columns: one line of depth nodes at each lateral coordinate of
+        the nodes of the potential mesh. A ValueError names the column where
+        it is not below 1."""
+        if self._largest_breakdown is not None:
+            return self._largest_breakdown
+        if "z" not in self.axes:
+            raise ValueError(
+                "the field of {} is stored along {}, without the depth z: it has no breakdown integral".format(
+                    self.name, self.axes
+                )
+            )
+        cal_coefficient = Material(my_d.material, avalanche_model=my_d.avalanche_model).cal_coefficient
+        depth = self.axes.index("z")
+        depths = np.unique(self.potential_points[:, depth])  # cm
+        lateral = [axis for axis in range(len(self.axes)) if axis != depth]
+        coordinates = [np.unique(self.potential_points[:, axis]) for axis in range(len(self.axes))]
+        if len(self.potential_points) == math.prod(len(values) for values in coordinates) and len(
+            np.unique(self.potential_points, axis=0)
+        ) == len(self.potential_points):
+            # A regular mesh: every column is a line of nodes, with the
+            # potential the solve stored at them.
+            grid = np.empty(tuple(len(values) for values in coordinates))
+            grid[tuple(np.searchsorted(coordinates[axis], self.potential_points[:, axis]) for axis in range(len(self.axes)))] = self.potential_values
+            grid = np.moveaxis(grid, depth, -1)
+            columns = (
+                ([coordinates[axis][i] for axis, i in zip(lateral, index)], grid[index])
+                for index in itertools.product(*(range(len(coordinates[axis])) for axis in lateral))
+            )
+        else:
+            # Otherwise the columns are looked up in the interpolated potential.
+            for axis in lateral:
+                values = coordinates[axis]
+                if len(values) > breakdown_columns_per_axis:
+                    coordinates[axis] = values[np.round(np.linspace(0, len(values) - 1, breakdown_columns_per_axis)).astype(int)]
+
+            def looked_up(column):
+                place = [0.0] * len(self.axes)
+                for axis, value in zip(lateral, column):
+                    place[axis] = value
+                potential = []
+                for z in depths:
+                    place[depth] = z
+                    potential.append(self.Potential(*place))
+                return np.array(potential, dtype=float)
+
+            columns = (
+                (list(column), looked_up(column)) for column in itertools.product(*(coordinates[axis] for axis in lateral))
+            )
+
+        largest, where = -np.inf, None
+        for column, potential in columns:
+            name = ", ".join(
+                "{} = {:g} um".format(self.axes[axis], value * 1e4) for axis, value in zip(lateral, column)
+            )
+            if not np.all(np.isfinite(potential)):
+                raise ValueError(
+                    "the potential of {} at {} V is not defined along the column at {}".format(
+                        self.name, self.voltage, name
+                    )
+                )
+            det = _breakdown_along(depths, potential, cal_coefficient, my_d.temperature)[2]
+            if det > largest:
+                largest, where = det, name
+        logger.info("%s at %s V: the largest breakdown integral is %.4g, at %s", self.name, self.voltage, largest, where)
+        if largest >= 1:
+            raise ValueError(
+                "{} breaks down at {} V: the breakdown integral is {:.4g} at {}, not below 1".format(
+                    self.name, self.voltage, largest, where
+                )
+            )
+        self._largest_breakdown = largest
+        return largest
 
     def get_e_field_cached(self, x, y, z):
         try:
