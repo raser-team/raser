@@ -19,7 +19,7 @@
     },
 
     "avalanche_model" : "Hatakeyama",
-    "enable_gain" : false,
+    "enable_gain" : true,
     "weighting_series_terms" : 20,
     
 
