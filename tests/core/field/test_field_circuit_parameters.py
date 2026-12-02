@@ -6,10 +6,12 @@ import pytest
 from raser.core.device.build_device import Detector
 from raser.core.device.build_device import device_file
 from raser.core.field.assets import field_pickle_path
+from raser.core.field.circuit_parameters import TCAD_CONVERTED_DEVSIM
 from raser.core.field.circuit_parameters import device_circuit
 from raser.core.field.circuit_parameters import field_circuit
 from raser.core.field.circuit_parameters import junction_capacitance
 from raser.core.field.circuit_parameters import part_of_row
+from raser.core.field.circuit_parameters import weighting_capacitance
 from raser.core.readout.spice import solve
 
 
@@ -66,7 +68,10 @@ def test_sensor_of_a_device_has_its_junction_capacitance_on_every_electrode():
 
     assert values == {
         "junction_capacitance": {
-            "farad": pytest.approx(20e-12, abs=0),
+            "farad": {
+                "left": pytest.approx(20e-12, abs=0),
+                "right": pytest.approx(20e-12, abs=0),
+            },
             "from": "device file",
         },
         "between_electrodes": None,
@@ -256,7 +261,7 @@ def test_charge_on_one_strip_of_a_row_is_shared_by_the_capacitances_between_them
     )
 
     assert values["junction_capacitance"] == {
-        "farad": pytest.approx(0.5e-12, abs=0),
+        "farad": {name: pytest.approx(0.5e-12, abs=0) for name in electrodes},
         "from": "field",
     }
     assert values["between_electrodes"] == {
@@ -494,7 +499,7 @@ def test_field_gives_a_device_the_capacitance_of_its_weighting_field(tmp_path):
     _, values = device_circuit(device, ["top"], solved_f)
 
     assert values["junction_capacitance"] == {
-        "farad": pytest.approx(2.04399e-12, rel=1e-6, abs=0),
+        "farad": {"top": pytest.approx(2.04399e-12, rel=1e-6, abs=0)},
         "from": "field",
     }
 
@@ -554,7 +559,132 @@ def test_field_gives_the_same_device_without_a_resistive_layer_its_weighting_cap
 
     _, solved_f, _ = field_circuit(tmp_path, device)
 
-    assert solved_f == pytest.approx(1.0e-12 * 0.0169, rel=1e-12, abs=0)
+    assert solved_f == {"top": pytest.approx(1.0e-12 * 0.0169, rel=1e-12, abs=0)}
+
+
+def test_field_gives_each_device_electrode_its_weighting_capacitance(tmp_path):
+    # top1 and top2 have 1 and 3 pF per cm on the 0.0169 cm^2 area factor.
+    device = _device(
+        bias={"electrode": "top1", "voltage": 200.0},
+        read_out_contact=[
+            {"x_span": 0, "y_span": 0, "name": "top1"},
+            {"x_span": 0, "y_span": 0, "name": "top2"},
+        ],
+    )
+    (tmp_path / "node.json").write_text(
+        json.dumps(
+            {
+                "files": {"device": {"det_name": device.det_name, "area_factor": 0.0169}},
+                "solved": {"undepleted": [200.0], "weighting": [200.0]},
+            }
+        )
+    )
+    for electrode, total in (("top1", 1.0e-12), ("top2", 3.0e-12)):
+        stored = field_pickle_path(
+            tmp_path / "weightingfield" / electrode, "Capacitance", 200.0
+        ).with_suffix(".json")
+        stored.parent.mkdir(parents=True, exist_ok=True)
+        stored.write_text(
+            json.dumps(
+                {"unit": "F/cm^2", "of": electrode, "total": total, "to": {}}
+            )
+        )
+
+    (tmp_path / "200.0V.undepleted.json").write_text(
+        json.dumps({"undepleted_width_um": 0.0})
+    )
+
+    _, solved_f, _ = field_circuit(tmp_path, device)
+    circuit, values = device_circuit(device, ["top1", "top2"], solved_f)
+
+    assert values["junction_capacitance"] == {
+        "farad": {
+            "top1": pytest.approx(1.0e-12 * 0.0169, abs=0),
+            "top2": pytest.approx(3.0e-12 * 0.0169, abs=0),
+        },
+        "from": "field",
+    }
+    assert circuit.alike == (("top1",), ("top2",))
+
+
+def test_missing_weighting_capacitance_after_solving_is_an_error(tmp_path):
+    # Deliberate error: a solved non-TCAD field has no top2 capacitance file.
+    device = _device(
+        bias={"electrode": "top1", "voltage": 200.0},
+        read_out_contact=[
+            {"x_span": 0, "y_span": 0, "name": "top1"},
+            {"x_span": 0, "y_span": 0, "name": "top2"},
+        ],
+    )
+    (tmp_path / "node.json").write_text(
+        json.dumps({"solved": {"undepleted": [200.0], "weighting": [200.0]}})
+    )
+    (tmp_path / "200.0V.undepleted.json").write_text(
+        json.dumps({"undepleted_width_um": 0.0})
+    )
+
+    with pytest.raises(ValueError, match=r"200\.0 V.*Capacitance_200V\.json"):
+        field_circuit(tmp_path, device)
+
+
+def test_device_file_capacitance_ignores_missing_weighting_capacitance(tmp_path):
+    device = _device(
+        capacitance_pF=4.2,
+        bias={"electrode": "top", "voltage": 200.0},
+    )
+    (tmp_path / "node.json").write_text(
+        json.dumps({"solved": {"undepleted": [200.0], "weighting": [200.0]}})
+    )
+    (tmp_path / "200.0V.undepleted.json").write_text(
+        json.dumps({"undepleted_width_um": 0.0})
+    )
+
+    _, solved_f, _ = field_circuit(tmp_path, device)
+    _, values = device_circuit(device, ["top"], solved_f)
+
+    assert values["junction_capacitance"] == {
+        "farad": {"top": pytest.approx(4.2e-12, abs=0)},
+        "from": "device file",
+    }
+
+
+def test_missing_imported_weighting_capacitance_uses_parallel_plate(tmp_path):
+    # Deliberate error: treating this solved weighting node as non-TCAD would raise.
+    device = _device(bias={"electrode": "top", "voltage": 200.0})
+    (tmp_path / "node.json").write_text(
+        json.dumps({"solved": {"weighting": [200.0]}})
+    )
+    (tmp_path / TCAD_CONVERTED_DEVSIM).touch()
+
+    solved_f = weighting_capacitance(tmp_path, device)
+    _, values = device_circuit(device, ["top"], solved_f)
+
+    assert values["junction_capacitance"]["from"] == "parallel plate"
+    assert values["junction_capacitance"]["farad"] == {
+        "top": pytest.approx(device.capacitance * 1e-12, abs=0),
+    }
+
+
+def test_pixel_with_one_contact_reuses_its_weighting_capacitance(tmp_path):
+    # Deliberate error: indexing the weighting dict by top1 would raise KeyError.
+    content = json.loads(device_file("general_pixel").read_text(encoding="utf-8"))
+    content.update({"x_ele_num": 2, "y_ele_num": 2, "area_factor": 0.25})
+    device = Detector("general_pixel", content)
+    stored = field_pickle_path(
+        tmp_path / "weightingfield" / "top", "Capacitance", device.voltage
+    ).with_suffix(".json")
+    stored.parent.mkdir(parents=True)
+    stored.write_text(json.dumps({"unit": "F", "of": "top", "total": 2.0e-12}))
+
+    solved_f = weighting_capacitance(tmp_path, device)
+    _, values = device_circuit(
+        device, [f"top{number}" for number in range(1, 5)], solved_f
+    )
+
+    assert values["junction_capacitance"]["farad"] == {
+        f"top{number}": pytest.approx(2.0e-12 * 0.25, abs=0)
+        for number in range(1, 5)
+    }
 
 
 def test_weighting_capacitance_in_the_unit_of_another_mesh_is_an_error(tmp_path):
