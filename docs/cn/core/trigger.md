@@ -66,7 +66,7 @@ $$t_{\text{trig}} = \min\Bigl\{\, t \in \{t_s\} \;:\; E\bigl(\{\, s : t - W \le 
 - `level.py`：式 (4)。
 - `coincidence.py`：逻辑式的解析和求值、式 (3)。
 - `crossing.py`：式 (1) 与按电平分段。
-- `job.py`：`write_triggered`（示波器的触发：先定好留空的触发沿和电平，再判边沿或式 (2)，返回用的触发沿、电平和它们的来源）和 `write_coincidence`（独立触发设备：式 (3)，一次读所有槽位的文件），一个作业从数字波形文件到 `trigger.h5`。
+- `job.py`：`write_triggered`（示波器的触发：先定好留空的触发沿和电平，再判边沿或式 (2)，返回用的触发沿、电平、它们的来源和信源电极的 `pulse_edge`）和 `write_coincidence`（独立触发设备：式 (3)，一次读所有槽位的文件），一个作业从数字波形文件到 `trigger.h5`。
 - `draw.py`：本环节的图。
 
 ## 接口

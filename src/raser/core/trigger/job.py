@@ -209,11 +209,12 @@ def _edge_set(digitizer_path, digitized, condition):
     a slope left None takes the pulse_edge of the source electrode, a level
     left None is set from all samples of the source channel (Eq. (4)), NaN
     when the channel has no sample."""
+    pulse_edge = digitized.pulse_edge[condition.place]
     if condition.slope is not None:
         slope, slope_from = condition.slope, "config"
     else:
-        slope, slope_from = digitized.pulse_edge[condition.place], "pulse_edge"
-    used = {"slope": slope, "slope_from": slope_from}
+        slope, slope_from = pulse_edge, "pulse_edge"
+    used = {"slope": slope, "slope_from": slope_from, "pulse_edge": pulse_edge}
     if condition.level_V is not None:
         level, level_from = condition.level_V, "config"
     else:
@@ -249,8 +250,9 @@ def write_triggered(
     An edge whose slope or level is None has it set first (see _edge_set);
     the slope and level used and where they come from are attributes of the
     file. Returns them for an edge, as a dict with the keys slope, level_V
-    [V], slope_from, level_from, and baseline_V and noise_V [V] when the
-    level is set from the waveforms; None for a pattern."""
+    [V], slope_from, level_from, pulse_edge (the way the pulses of the
+    source electrode go), and baseline_V and noise_V [V] when the level is
+    set from the waveforms; None for a pattern."""
     digitized = read_digitized(digitizer_path)
     for condition in conditions:
         if condition.place >= len(digitized.electrodes):

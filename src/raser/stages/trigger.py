@@ -31,7 +31,9 @@ def triggered(kwargs, position=None):
     {"events": the number of events recorded}.
 
     An edge whose slope or level_V is null has it set from the file it
-    triggers on, and one line printed says what it is.
+    triggers on, and one line printed says what it is. A slope written
+    against the pulse_edge of the source electrode is used as written, and
+    one line printed says so.
 
     With a position, the slice trigger.<position> on the file of
     digitizer.<position>; a position that left no digitized waveforms leaves
@@ -45,6 +47,12 @@ def triggered(kwargs, position=None):
     condition = conditions.conditions[0]
     if used is not None and (condition.slope is None or condition.level_V is None):
         print(f"{output(kwargs, name)}: {_said(condition.channel, used)}", flush=True)
+    if used is not None and used["slope"] != used["pulse_edge"]:
+        print(
+            f"{output(kwargs, name)}: trigger.slope {used['slope']} is against the pulses of "
+            f"{condition.channel}, which go {used['pulse_edge']} (pulse_edge)",
+            flush=True,
+        )
     return {"events": int(read_triggered(output(kwargs, name)).event.size)}
 
 

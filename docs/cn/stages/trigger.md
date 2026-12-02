@@ -27,7 +27,11 @@ raser trig [路径]
 
 ### 由波形定电平
 
-`slope` 写 `null` 时，取信源电极的脉冲方向：`digitizer.h5` 的属性 `pulse_edge`，由 [`readout`](readout.md) 按收集电荷的符号和电子学链是否反相定。
+`slope` 写 `null` 时，取信源电极的脉冲方向：`digitizer.h5` 的属性 `pulse_edge`，由 [`readout`](readout.md) 按收集电荷的符号和电子学链是否反相定。写明的 `slope` 与信源电极的 `pulse_edge` 相反时照样触发，并打印一行提示：
+
+```text
+<trigger 文件>: trigger.slope rising is against the pulses of CH1, which go falling (pulse_edge)
+```
 
 `level_V` 写 `null` 时，电平由这个节点自己的波形定（式子见[触发（`core/trigger`）](../core/trigger.md#由波形定电平)）：基线取信源通道全部采样点的中位数，噪声取 $1.4826$ 倍的绝对中位差，电平取基线减（下降沿）或加（上升沿）5 倍噪声。电平每个作业的每个位置各定一次，不是整个扫描点合起来定。`hbf` 示例这样定电平。
 

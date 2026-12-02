@@ -66,7 +66,7 @@ where $E(\cdot)$ is the value of the logic expression when the given slots are t
 - `level.py`: Eq. (4).
 - `coincidence.py`: parsing and evaluation of logic expressions, and Eq. (3).
 - `crossing.py`: Eq. (1) and partitioning by level.
-- `job.py`: `write_triggered` (the scope's trigger: first sets an empty slope and level, then evaluates the edge or Eq. (2), and returns the slope and level used and where they come from) and `write_coincidence` (standalone trigger device: Eq. (3), reading the files of all slots at once), a single job from digital waveform files to `trigger.h5`.
+- `job.py`: `write_triggered` (the scope's trigger: first sets an empty slope and level, then evaluates the edge or Eq. (2), and returns the slope and level used, where they come from and the `pulse_edge` of the source electrode) and `write_coincidence` (standalone trigger device: Eq. (3), reading the files of all slots at once), a single job from digital waveform files to `trigger.h5`.
 - `draw.py`: plots for this stage.
 
 ## Interface

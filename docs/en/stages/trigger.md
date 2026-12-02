@@ -27,7 +27,11 @@ Events whose digital waveform on `CH1` crosses downward past the level are recor
 
 ### Level from the Waveforms
 
-When `slope` is `null`, the way the pulse of the source electrode goes is taken: the attribute `pulse_edge` of `digitizer.h5`, which [`readout`](readout.md) sets from the sign of the collected charge and whether the electronics chain inverts.
+When `slope` is `null`, the way the pulse of the source electrode goes is taken: the attribute `pulse_edge` of `digitizer.h5`, which [`readout`](readout.md) sets from the sign of the collected charge and whether the electronics chain inverts. A `slope` written against the `pulse_edge` of the source electrode is used as written, and one line is printed:
+
+```text
+<trigger file>: trigger.slope rising is against the pulses of CH1, which go falling (pulse_edge)
+```
 
 When `level_V` is `null`, the level is set from the waveforms of this node itself (equations in [Trigger (`core/trigger`)](../core/trigger.md#level-from-the-waveforms)): the baseline is the median of all samples on the source channel, the noise is $1.4826$ times the median absolute deviation, and the level is the baseline minus (falling edge) or plus (rising edge) 5 times the noise. The level is set once for each position of each job, not for the whole scan point together. The `hbf` example sets its level this way.
 
