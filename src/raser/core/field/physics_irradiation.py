@@ -9,7 +9,7 @@ Description:  physics_irradiation.py
 '''
 
 import devsim
-from .model_create import *
+from .model_create import CreateNodeModel, CreateNodeModelDerivative
 
 from raser.core.model.constants import ELEMENTARY_CHARGE_C
 
@@ -83,10 +83,7 @@ def CreateIrradiation(device, region, label="XingChen", flux=1e15, custom_defect
     U_r = "0"
 
     for defect in defects:
-        name, E_t_ev, g_int, sigma_n_irr, sigma_p_irr = ( defect['name'], defect['E_t_ev'], defect['g_int'], defect['sigma_n_irr'], defect['sigma_p_irr'],
-        )
-        e = ELEMENTARY_CHARGE_C
-        E_t = E_t_ev * e
+        name = defect["name"]
 
         r_n = "(vel_mean * sigma_n_irr_{name})".format(name=name)#c_n
         n_1 = "(N_c * exp(-(E_g/2 - E_t_{name})/k_T))".format(name=name)#e_n
@@ -99,10 +96,13 @@ def CreateIrradiation(device, region, label="XingChen", flux=1e15, custom_defect
         trap_p = "+(vel_mean * sigma_p_irr_{name})*(N_t_irr_{name}*(Electrons*{r_n}+{p_1}*{r_p})/({r_n}*(Electrons+{n_1})+{r_p}*(Holes+{p_1})))".format(name=name,r_n=r_n,n_1=n_1,r_p=r_p,p_1=p_1)
         U_r_i="+(N_t_irr_{name}*{r_n}*{r_p}*(Electrons*Holes-n_i^2)/({r_n}*(Electrons+{n_1})+{r_p}*(Holes+{p_1})))".format(name=name,r_n=r_n,n_1=n_1,r_p=r_p,p_1=p_1)
         if diamond:
-            n_t_irr_n, n_t_irr_p, trap_n, trap_p, U_r_i = (
+            n_t_irr_n, n_t_irr_p, trap_n, trap_p = (
                 floored(expression)
-                for expression in (n_t_irr_n, n_t_irr_p, trap_n, trap_p, U_r_i)
+                for expression in (n_t_irr_n, n_t_irr_p, trap_n, trap_p)
             )
+            # The numerator keeps the true n p - n_i^2, so that U_r vanishes in equilibrium.
+            denominator = floored("({r_n}*(Electrons+{n_1})+{r_p}*(Holes+{p_1}))".format(r_n=r_n,n_1=n_1,r_p=r_p,p_1=p_1))
+            U_r_i = "+(N_t_irr_{name}*{r_n}*{r_p}*(Electrons*Holes-n_i^2)/{denominator})".format(name=name,r_n=r_n,r_p=r_p,denominator=denominator)
 
         # The charge a defect carries: an acceptor is negative while it holds
         # an electron, a donor positive while it holds none.
