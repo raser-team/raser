@@ -47,7 +47,12 @@ def test_each_event_of_the_currents_file_gets_its_waveform(tmp_path):
     append_currents(currents_path, ["top"], DT_S, second)
     circuit = planar_circuit("top", 10e-12)
 
-    values = {"junction_capacitance": {"farad": 10e-12, "from": "device file"}}
+    values = {
+        "junction_capacitance": {
+            "farad": {"top": 10e-12},
+            "from": "device file",
+        }
+    }
 
     write_waveforms(
         currents_path, waveforms_path, CHAIN, circuit, None, None, pulse_edge=["rising"],

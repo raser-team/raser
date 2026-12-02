@@ -288,7 +288,10 @@ def test_a_row_of_strips_is_read_out_through_the_capacitances_its_field_stored(
         "from": "field",
     }
     assert values["junction_capacitance"] == {
-        "farad": pytest.approx(0.5e-12, rel=1e-12, abs=0),
+        "farad": {
+            f"top{k}": pytest.approx(0.5e-12, rel=1e-12, abs=0)
+            for k in range(1, 5)
+        },
         "from": "field",
     }
     # the neighbours see it through the capacitances between the strips

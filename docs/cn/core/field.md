@@ -393,7 +393,11 @@ HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界�
 1. **场节点**：偏压、辐照注量、场模式、所选网格及其文件的哈希与 `read` 记下的器件部分（求解期间读到的器件属性、器件文件的键及其值，如 `doping`、`bias`、`irradiation`）都是场节点的输入，节点号由它们的指纹给出（见 [../stages/field.md](../stages/field.md)）；改了其中任何一项就得到新节点。本包从给定的场节点目录 `field/nodes/<节点号>/` 读取。
 2. **资产检查**：`solved.potential` 或 `solved.weighting` 中没有该偏压时抛出 `FileNotFoundError`。
 3. **电容与未耗尽层**：`solved_capacitance` 返回 `specific_capacitance_pF × area_factor × 1e-12`（F）；`solved_undepleted` 返回 $(r/A,\ c\cdot A\cdot10^{-12})$（$\Omega$、F），$A$ 见式 (20)，未耗尽宽度为 `0` 时返回 `None`；对应偏压未求解时抛出 `FileNotFoundError`。
-4. **电路取值**（`field_circuit`）：条形器件只列一个读出电极且 `read_ele_num > 1` 时读 `Capacitance_<V>V.json`，文件不存在时抛出 `FileNotFoundError`；有 `resistive_layer` 的器件在 `solved.capacitance` 有该偏压时取场电容；其余器件读第一个读出电极的 `Capacitance_<V>V.json`，文件不存在时不取场电容，单位与网格维数不符时抛出 `ValueError`；所有器件取未耗尽层。
+4. **电路取值**（`field_circuit`）：
+   - 条形行（只列一个读出电极、`read_ele_num > 1`、无 `resistive_layer`）读这个电极的 `Capacitance_<V>V.json`，文件不存在时抛出 `FileNotFoundError`。
+   - 有 `resistive_layer` 的器件在 `solved.capacitance` 有该偏压时取单点电容。
+   - 其余器件读列出的每个读出电极的 `Capacitance_<V>V.json`；只列一个时，重复排布的各电极都取它。文件缺失时，节点有 `converted.devsim`（TCAD 导入）则不取场电容；`solved.weighting` 有该偏压则抛出 `ValueError`。单位与网格维数不符时抛出 `ValueError`。器件文件写了 `capacitance_pF` 的器件不读这些文件，缺文件也不报错。
+   - 所有器件取未耗尽层。
 
 ### 插值与缓存
 

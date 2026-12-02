@@ -137,30 +137,50 @@ def undepleted_layer_of(my_d, solved=None):
 # stores, which the area factor of the device makes farad. A copy of
 # solver_section.CAPACITANCE_UNIT, which this module cannot import.
 WEIGHTING_CAPACITANCE_UNIT = {1: "F/cm^2", 2: "F/cm", 3: "F"}
+TCAD_CONVERTED_DEVSIM = "converted.devsim"  # tcad.py writes it.
 
 
 def weighting_capacitance(folder, my_d):
-    """The capacitance [F] of the first read-out electrode of `my_d` to all
-    other electrodes at the bias of the run, as the weighting field in
-    `folder` stored it, weightingfield/<electrode>/Capacitance_<bias>V.json:
-    its "total" times the area factor of the device. The conductive parts of
-    the device are in the electrodes there, so it is the capacitance of the
-    depleted part. None where that file is missing, as in a field imported
-    from TCAD, and the device keeps its estimate."""
-    electrode = my_d.read_out_contact[0]["name"]
-    path = field_pickle_path(
-        Path(folder) / "weightingfield" / electrode, "Capacitance", my_d.voltage
-    ).with_suffix(".json")
-    if not path.is_file():
+    """The weighting-field capacitance [F] of every read-out electrode.
+
+    Devices with ``capacitance_pF`` return ``None`` without reading a file.
+    """
+    if "capacitance_pF" in my_d.device_dict:
         return None
-    stored = json.loads(path.read_text(encoding="utf-8"))
+    paths = {
+        electrode["name"]: field_pickle_path(
+            Path(folder) / "weightingfield" / electrode["name"],
+            "Capacitance",
+            my_d.voltage,
+        ).with_suffix(".json")
+        for electrode in my_d.read_out_contact
+    }
+    missing = next((path for path in paths.values() if not path.is_file()), None)
+    if missing is not None:
+        solved = record_of(folder).get("solved", {}).get("weighting", [])
+        if (
+            float(my_d.voltage) in solved
+            and not (Path(folder) / TCAD_CONVERTED_DEVSIM).is_file()
+        ):
+            raise ValueError(
+                f"the field node {folder} solved the weighting field at "
+                f"{my_d.voltage} V, but {missing.name} is missing from {missing}; "
+                f"solve it again with `raser field {my_d.det_name} -wf` at that bias"
+            )
+        return None
     unit = WEIGHTING_CAPACITANCE_UNIT[int(my_d.dimension)]
-    if stored["unit"] != unit:
-        raise ValueError(
-            f"{path} gives the capacitance in {stored['unit']}; a mesh of "
-            f"{my_d.det_name} of {my_d.dimension} dimensions has it in {unit}"
+    capacitance = {}
+    for electrode, path in paths.items():
+        stored = json.loads(path.read_text(encoding="utf-8"))
+        if stored["unit"] != unit:
+            raise ValueError(
+                f"{path} gives the capacitance in {stored['unit']}; a mesh of "
+                f"{my_d.det_name} of {my_d.dimension} dimensions has it in {unit}"
+            )
+        capacitance[electrode] = float(stored["total"]) * float(
+            my_d.device_dict.get("area_factor", 1.0)
         )
-    return float(stored["total"]) * float(my_d.device_dict.get("area_factor", 1.0))
+    return capacitance
 
 
 def field_circuit(folder, my_d):
@@ -172,7 +192,7 @@ def field_circuit(folder, my_d):
         weightingfield/<electrode>/Capacitance_<bias>V.json; None for other
         devices, whose field stores none, and for one with a resistive layer.
     solved_f : for a device that is not such a row, the capacitance [F] of
-        its read-out electrode, as weighting_capacitance gives it; for one with
+        its read-out electrodes, as weighting_capacitance gives them; for one with
         a resistive layer, the capacitance the field solved at the bias, as
         solved.solved_capacitance gives it. None where the field has none
         there, and the device keeps its estimate.
@@ -296,12 +316,27 @@ def device_circuit(
     undepleted, undepleted_from = undepleted_layer_of(my_d, solved_undepleted)
     back = "0" if undepleted is None else "undepleted"
     if row is None:
-        farad, source = junction_capacitance(my_d, solved_f)
+        if isinstance(solved_f, dict) and "capacitance_pF" not in my_d.device_dict:
+            solved_value = (
+                solved_f[my_d.read_out_contact[0]["name"]]
+                if len(my_d.read_out_contact) == 1
+                else None
+            )
+            farad_by_electrode = {
+                electrode: junction_capacitance(
+                    my_d, solved_f[electrode] if solved_value is None else solved_value
+                )[0]
+                for electrode in electrodes
+            }
+            source = "field"
+        else:
+            farad, source = junction_capacitance(my_d, solved_f)
+            farad_by_electrode = {electrode: farad for electrode in electrodes}
         circuit = side_by_side(
             [
                 planar_circuit(
                     electrode,
-                    farad,
+                    farad_by_electrode[electrode],
                     back=back,
                     bias_resistance_ohm=bias_ohm,
                     coupling_capacitance_f=coupling_f,
@@ -321,6 +356,7 @@ def device_circuit(
         # l_y is the length of the strips [um]
         length_cm = float(my_d.l_y) * 1e-4
         farad, source = junction_capacitance(my_d, float(row["total"]) * length_cm)
+        farad_by_electrode = {electrode: farad for electrode in electrodes}
         between_f = [
             0.5 * float(row["to"][f"neighbour{apart}"]) * length_cm
             for apart in range(1, int(row["neighbours_coupled"]) + 1)
@@ -353,7 +389,14 @@ def device_circuit(
         circuit = dataclasses.replace(circuit, lines=circuit.lines + tuple(to_left_out))
         between = {"farad": between_f, "from": "field"}
     if row is None:
-        alike = (tuple(electrodes),)
+        alike = tuple(
+            tuple(
+                electrode
+                for electrode in electrodes
+                if farad_by_electrode[electrode] == farad
+            )
+            for farad in dict.fromkeys(farad_by_electrode.values())
+        )
     else:
         # how far a strip is from the nearer end, up to the reach of the
         # capacitances between strips
@@ -380,7 +423,7 @@ def device_circuit(
         if not rest:  # once for the device, not for every part of its row
             _warn_undepleted(my_d, undepleted)
     values = {
-        "junction_capacitance": {"farad": farad, "from": source},
+        "junction_capacitance": {"farad": farad_by_electrode, "from": source},
         "between_electrodes": between,
         "bias_resistance": None if bias_ohm is None else {"ohm": bias_ohm},
         "coupling_capacitance": None if coupling_f is None else {"farad": coupling_f},

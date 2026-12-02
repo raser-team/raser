@@ -20,7 +20,7 @@ raser signal HPK-Si-PiN --scan field.voltage=100,200 -s 2 --set deposit.events_p
 - `pre_window = 1.5e-08`（单位 `s`）
 - `electrodes = ['top']`
 - `pulse_edge = ['falling']`
-- `device_circuit = '{"junction_capacitance": {"farad": 3.44162280284e-12, "from": "device file"}, "between_electrodes": null, "bias_resistance": null, "coupling_capacitance": null, "undepleted_layer": null}'`
+- `device_circuit = '{"junction_capacitance": {"farad": {"top": 3.44162280284e-12}, "from": "device file"}, "between_electrodes": null, "bias_resistance": null, "coupling_capacitance": null, "undepleted_layer": null}'`
 
 数据集（`datasets`）如下：
 
@@ -151,7 +151,7 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
           ```
 
           两项都给时取器件文件值（来源记 `"device file"`），否则取场里的 `undepleted`（`"field"`）。
-        - 结电容 `junction_capacitance` 依次按器件文件 `capacitance_pF * 1e-12`（`"device file"`）→ 场电容（`row is None` 时为 `solved_f`，否则为 `float(row["total"]) * float(my_d.l_y) * 1e-4`，记 `"field"`）→ 器件平板估算 `my_d.capacitance * 1e-12`（`"parallel plate"`）选取。三者都没有时抛出
+        - 结电容 `junction_capacitance` 依次按器件文件 `capacitance_pF * 1e-12`（`"device file"`）→ 场电容（`row is None` 时为 `solved_f` 里各读出电极自己的值，只列一个读出电极时重复排布的各电极都取它；否则为 `float(row["total"]) * float(my_d.l_y) * 1e-4`，记 `"field"`）→ 器件平板估算 `my_d.capacitance * 1e-12`（`"parallel plate"`）选取。三者都没有时抛出
 
           ```text
           ValueError: <det_name> has no capacitance: its device file gives none, its field was not asked for one, and the device has no estimate
@@ -199,7 +199,7 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
      ValueError: readout.max_post_window_ns must be a positive finite number in ns, not <value>
      ```
 
-   - 每个作业对本作业的放大器链算一次 $T_{\text{settle}}$：在电容取第 3 步得到的结电容 `values["junction_capacitance"]["farad"]`（阻性层器件取 `values["rc_node_capacitance"]["farad"]`）的平板探针电路 `planar_circuit` 上，$1\ \text{fC}$ 电荷在第一个时间箱注入，以 `dt` 为步长求解；求解窗从 $20\ \text{ns}$ 起，未回落就加倍，直到回落或窗长达到 $T_{\max}$。输出偏离静止电平最后一次超过最大偏离 $10^{-3}$ 倍的时刻即 $T_{\text{settle}}$，后段长度取它与 $T_{\max}$ 中较小的一个，定义见[电子学读出（`core/readout`）](../core/readout.md)式 (19)–(21)。链对 $1\ \text{fC}$ 没有响应时，沿用 `chain_sign` 现有的 `ValueError`（见[电子学读出（`core/readout`）](../core/readout.md)的“脉冲极性判定与波形文件写出”）。
+   - 每个作业对本作业的放大器链算一次 $T_{\text{settle}}$：在电容取第 3 步得到的各电极结电容 `values["junction_capacitance"]["farad"]` 中最大的一个（阻性层器件取 `values["rc_node_capacitance"]["farad"]`）的平板探针电路 `planar_circuit` 上，$1\ \text{fC}$ 电荷在第一个时间箱注入，以 `dt` 为步长求解；求解窗从 $20\ \text{ns}$ 起，未回落就加倍，直到回落或窗长达到 $T_{\max}$。输出偏离静止电平最后一次超过最大偏离 $10^{-3}$ 倍的时刻即 $T_{\text{settle}}$，后段长度取它与 $T_{\max}$ 中较小的一个，定义见[电子学读出（`core/readout`）](../core/readout.md)式 (19)–(21)。链对 $1\ \text{fC}$ 没有响应时，沿用 `chain_sign` 现有的 `ValueError`（见[电子学读出（`core/readout`）](../core/readout.md)的“脉冲极性判定与波形文件写出”）。
    - $T_{\text{settle}} > T_{\max}$、后段被截断时打印一行 INFO，写明 $T_{\text{settle}}$ 至少多长、取用的后段长度，不静默截断：
 
      ```text
@@ -234,7 +234,7 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
 
 | 键名 | 适用器件与结构 | 单位 | 含义 |
 | --- | --- | --- | --- |
-| `"junction_capacitance"` | 常规器件：`{"farad": float, "from": str}` | $\text{F}$ | 单电极耗尽层结电容及来源（`"device file"`、`"field"` 或 `"parallel plate"`） |
+| `"junction_capacitance"` | 常规器件：`{"farad": {电极名: float}, "from": str}` | $\text{F}$ | 各读出电极的耗尽层结电容及来源（`"device file"`、`"field"` 或 `"parallel plate"`） |
 | `"between_electrodes"` | 常规器件：`{"farad": list[float], "from": "field"} \| None` | $\text{F}$ | 条形行与第 $1, \dots, N$ 近邻单侧条间的耦合电容（非条形行为 `null`） |
 | `"bias_resistance"` | 常规器件：`{"ohm": float} \| None` | $\Omega$ | 单电极偏置电阻（未配置为 `null`） |
 | `"coupling_capacitance"` | 常规器件：`{"farad": float} \| None` | $\text{F}$ | 单电极交流耦合电容（未配置为 `null`） |

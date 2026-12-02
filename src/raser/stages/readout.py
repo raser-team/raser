@@ -167,8 +167,16 @@ def waveforms(kwargs, position=None):
 
     chain = named_chain(str(kwargs["amplifier"]))
     dt = read_currents(output(kwargs, current)).dt
-    capacitance = values["rc_node_capacitance" if "resistive_layer" in my_d.device_dict else "junction_capacitance"]
-    post_s = post_window(chain, capacitance["farad"], dt, max_post_ns * 1e-9)
+    if "resistive_layer" in my_d.device_dict:
+        farad = float(values["rc_node_capacitance"]["farad"])
+    else:
+        farad = max(values["junction_capacitance"]["farad"].values())
+    post_s = post_window(
+        chain,
+        farad,
+        dt,
+        max_post_ns * 1e-9,
+    )
     write_waveforms(
         output(kwargs, current),
         output(kwargs, "readout" if position is None else f"readout.{position}"),

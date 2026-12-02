@@ -20,7 +20,7 @@ When `HPK-Si-PiN` is not present under `work/`, the command runs in place under 
 - `pre_window = 1.5e-08` (in `s`)
 - `electrodes = ['top']`
 - `pulse_edge = ['falling']`
-- `device_circuit = '{"junction_capacitance": {"farad": 3.44162280284e-12, "from": "device file"}, "between_electrodes": null, "bias_resistance": null, "coupling_capacitance": null, "undepleted_layer": null}'`
+- `device_circuit = '{"junction_capacitance": {"farad": {"top": 3.44162280284e-12}, "from": "device file"}, "between_electrodes": null, "bias_resistance": null, "coupling_capacitance": null, "undepleted_layer": null}'`
 
 The datasets (`datasets`) are:
 
@@ -151,7 +151,7 @@ Follow the message to run `raser field <det_name>` first, then rerun.
           ```
 
           Uses the device file values (source `"device file"`) when both are given, otherwise uses `undepleted` from the field (`"field"`).
-        - Junction capacitance `junction_capacitance` is selected in order from device file `capacitance_pF * 1e-12` (`"device file"`) → field capacitance (`solved_f` when `row is None`, else `float(row["total"]) * float(my_d.l_y) * 1e-4`, source `"field"`) → parallel-plate estimate `my_d.capacitance * 1e-12` (`"parallel plate"`). If none of the three is available, raises:
+        - Junction capacitance `junction_capacitance` is selected in order from device file `capacitance_pF * 1e-12` (`"device file"`) → field capacitance (when `row is None`, the value of each readout electrode in `solved_f`, which all repeated electrodes take when a single one is listed; else `float(row["total"]) * float(my_d.l_y) * 1e-4`, source `"field"`) → parallel-plate estimate `my_d.capacitance * 1e-12` (`"parallel plate"`). If none of the three is available, raises:
 
           ```text
           ValueError: <det_name> has no capacitance: its device file gives none, its field was not asked for one, and the device has no estimate
@@ -199,7 +199,7 @@ Follow the message to run `raser field <det_name>` first, then rerun.
      ValueError: readout.max_post_window_ns must be a positive finite number in ns, not <value>
      ```
 
-   - $T_{\text{settle}}$ is computed once per job for the amplifier chain of that job: on the planar probe circuit `planar_circuit` whose capacitance is the junction capacitance `values["junction_capacitance"]["farad"]` from step 3 (`values["rc_node_capacitance"]["farad"]` for resistive-layer devices), $1\ \text{fC}$ of charge is injected in the first time bin and the solve steps by `dt`; the solve window starts at $20\ \text{ns}$ and doubles while the output has not settled, until it settles or the window length reaches $T_{\max}$. The last time at which the output deviates from its rest level by more than $10^{-3}$ of the largest deviation is $T_{\text{settle}}$, and the post-window length is the smaller of it and $T_{\max}$; the definition is in Eqs. (19)–(21) of [Electronics Readout (`core/readout`)](../core/readout.md). When the chain gives no response to $1\ \text{fC}$, the existing `ValueError` of `chain_sign` applies (see "Pulse Polarity Determination and Waveform File Writing" in [Electronics Readout (`core/readout`)](../core/readout.md)).
+   - $T_{\text{settle}}$ is computed once per job for the amplifier chain of that job: on the planar probe circuit `planar_circuit` whose capacitance is the largest of the junction capacitances `values["junction_capacitance"]["farad"]` of the electrodes from step 3 (`values["rc_node_capacitance"]["farad"]` for resistive-layer devices), $1\ \text{fC}$ of charge is injected in the first time bin and the solve steps by `dt`; the solve window starts at $20\ \text{ns}$ and doubles while the output has not settled, until it settles or the window length reaches $T_{\max}$. The last time at which the output deviates from its rest level by more than $10^{-3}$ of the largest deviation is $T_{\text{settle}}$, and the post-window length is the smaller of it and $T_{\max}$; the definition is in Eqs. (19)–(21) of [Electronics Readout (`core/readout`)](../core/readout.md). When the chain gives no response to $1\ \text{fC}$, the existing `ValueError` of `chain_sign` applies (see "Pulse Polarity Determination and Waveform File Writing" in [Electronics Readout (`core/readout`)](../core/readout.md)).
    - When $T_{\text{settle}} > T_{\max}$ and the post-window is cut, one INFO line is printed that states how long $T_{\text{settle}}$ is at least and which post-window length is used, so the cut is never silent:
 
      ```text
@@ -234,7 +234,7 @@ Follow the message to run `raser field <det_name>` first, then rerun.
 
 | Key | Applicable device and structure | Unit | Meaning |
 | --- | --- | --- | --- |
-| `"junction_capacitance"` | Standard devices: `{"farad": float, "from": str}` | $\text{F}$ | Single-electrode depleted junction capacitance and source (`"device file"`, `"field"`, or `"parallel plate"`) |
+| `"junction_capacitance"` | Standard devices: `{"farad": {electrode name: float}, "from": str}` | $\text{F}$ | Depleted junction capacitance of each readout electrode and source (`"device file"`, `"field"`, or `"parallel plate"`) |
 | `"between_electrodes"` | Standard devices: `{"farad": list[float], "from": "field"} \| None` | $\text{F}$ | One-sided coupling capacitances to the $1, \dots, N$-th nearest neighboring strips in a strip row (`null` for non-strip-row devices) |
 | `"bias_resistance"` | Standard devices: `{"ohm": float} \| None` | $\Omega$ | Per-electrode bias resistance (`null` if unconfigured) |
 | `"coupling_capacitance"` | Standard devices: `{"farad": float} \| None` | $\text{F}$ | Per-electrode AC coupling capacitance (`null` if unconfigured) |

@@ -55,7 +55,14 @@ def test_a_position_with_a_deposit_drifts_its_own_and_its_readout_reads_its_curr
     monkeypatch.setattr(readout, "electrode_names", lambda contacts, count: [])
     monkeypatch.setattr(readout, "folder_of", lambda kwargs: None)
     monkeypatch.setattr(readout, "field_circuit", lambda folder, my_d: (None, None, None))
-    monkeypatch.setattr(readout, "device_circuit", lambda my_d, names, *a, **k: (type("Circuit", (), {"outputs": []})(), {"junction_capacitance": {"farad": 1e-12}}))
+    monkeypatch.setattr(
+        readout,
+        "device_circuit",
+        lambda my_d, names, *a, **k: (
+            type("Circuit", (), {"outputs": []})(),
+            {"junction_capacitance": {"farad": {"top": 1e-12}}},
+        ),
+    )
     monkeypatch.setattr(readout, "pulse_edges", lambda my_d, chain, outputs: [])
     monkeypatch.setattr(readout, "named_chain", lambda name: None)
     monkeypatch.setattr(readout, "read_currents", lambda path: type("Currents", (), {"dt": 1e-11})())

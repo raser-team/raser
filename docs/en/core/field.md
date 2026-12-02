@@ -393,7 +393,11 @@ When solving for the electric field, `solver_section.main` executes in the follo
 1. **Field node**: bias voltage, irradiation fluence, field mode, the selected mesh and its file hashes, and the device parts recorded in `read` (device attributes, device file keys and values such as `doping`, `bias`, and `irradiation` read during the solve) are all inputs of the field node, whose node ID is given by their fingerprint (see [../stages/field.md](../stages/field.md)); changing any of them produces a new node. This package reads from the given field node directory `field/nodes/<node_id>/`.
 2. **Asset checks**: raises `FileNotFoundError` if the requested bias is absent from `solved.potential` or `solved.weighting`.
 3. **Capacitance and undepleted layer**: `solved_capacitance` returns `specific_capacitance_pF × area_factor × 1e-12` (F); `solved_undepleted` returns $(r/A,\ c\cdot A\cdot10^{-12})$ ($\Omega$, F), where $A$ is as in Eq. (20), returning `None` when the undepleted width is `0`; raises `FileNotFoundError` if the corresponding bias has not been solved.
-4. **Circuit lookup** (`field_circuit`): for a strip device listing a single readout electrode with `read_ele_num > 1`, reads `Capacitance_<V>V.json`, raising `FileNotFoundError` if missing; for a device with a `resistive_layer`, takes the field capacitance if that bias is in `solved.capacitance`; for other devices, reads `Capacitance_<V>V.json` of the first readout electrode, taking no field capacitance when it is missing and raising `ValueError` when its unit does not match the dimension of the mesh; for all devices, reads the undepleted layer.
+4. **Circuit lookup** (`field_circuit`):
+   - A strip row (a single readout electrode listed, `read_ele_num > 1`, no `resistive_layer`) reads `Capacitance_<V>V.json` of that electrode, raising `FileNotFoundError` if it is missing.
+   - A device with a `resistive_layer` takes the single-point capacitance if that bias is in `solved.capacitance`.
+   - Other devices read `Capacitance_<V>V.json` of every listed readout electrode; when a single one is listed, all repeated electrodes take it. When a file is missing, a node with `converted.devsim` (imported from TCAD) takes no field capacitance, and a node with that bias in `solved.weighting` raises `ValueError`. A unit that does not match the dimension of the mesh raises `ValueError`. A device whose device file gives `capacitance_pF` reads none of these files and does not fail on a missing one.
+   - All devices read the undepleted layer.
 
 ### Interpolation and Caching
 
