@@ -338,7 +338,7 @@ A HEMT device still has its regions and its heterointerface handled by `run_hemt
 
 When solving for the electric field, `solver_section.main` executes in the following order:
 
-1. **Wrap the device**: `Reading(Detector(...))` records the attributes, keys, and mesh file hashes read during the solve. If the device file defines `frequency`, it overrides the small-signal frequency; `area_factor` defaults to `1.0`. HEMT devices are dispatched to `run_hemt_transport`. Before that, the keys the HEMT solve reads (those of `hemt_physics` it uses, `mesh.2D_mesh`, `doping`, the temperature and the dimension) are read, so that they are in the node number.
+1. **Wrap the device**: `Reading(Detector(...))` records the attributes, keys, and mesh file hashes read during the solve. If the device file defines `frequency`, it overrides the small-signal frequency; `area_factor` defaults to `1.0`. HEMT devices are dispatched to `run_hemt_transport`, which does not read `frequency`. Before that, the keys the HEMT solve reads (`transport_v1`, `al_mole_fraction`, `ga_face`, `pseudomorphic_barrier`, `polarization_parameter_set`, `band_parameter_set` and `polarization_spread_nm` of `hemt_physics`; `mesh.2D_mesh`, `mesh.plugin` and `mesh.gmsh_mesh`; `doping` with its `by_region`, `Donors`, `Acceptors`, `Donors_ir` and `Acceptors_ir`; the presence of `area_factor`, `U_const` and `parameter`; the temperature and the dimension) are read, so that they are in the node number. `transport_v1`, `mesh.2D_mesh` and `doping.by_region` enter as a hash of the whole object, not key by key.
 2. **Build mesh and constants**: as described above; `create_parameter` writes temperature and material constants, optional `parameter`, and node model `U_const`.
 3. **Irradiation and avalanche**: irradiation terms are enabled when an `irradiation` block is present and a weighting field is not being solved; the fluence is taken from `field.irradiation_flux`, falling back to `irradiation.irradiation_flux` when `null`. The avalanche model is taken from `avalanche_model` (`None` when `has_avalanche` is false).
 4. **Circuit**: attaches voltage source `V1` to `bias.electrode` (DC `0`, AC amplitude `ac.real`, `ac.imaginary`).
@@ -357,7 +357,7 @@ When solving for the electric field, `solver_section.main` executes in the follo
 
 1. **Building the device** (`solver_section.build(kwargs)`): does steps 1–4 of "Bias Sweep and Convergence", without the initial solve of step 5, and returns the built device (the `Detector` wrapped in `Reading`, the solver parameters, the name of the device in DEVSIM). This part reads every attribute, key and mesh file the solve takes from the device, including those used only later: `bias.voltage`, the defect model and the avalanche model; for a weighting field also `read_out_contact`, `resistive_layer`, `p_x`, `l_z` and `read_ele_num`.
 2. **Only what is read** (`solver_section.read_of(kwargs)`): takes the same `kwargs` as `main`, builds the device once for the electric field and once for the weighting field (a HEMT device, solved by its own transport solver without a weighting field, is built for the electric field only; for every other device an error in building the weighting field is raised), and returns `{"read": ..., "axes": [...]}`: `read` is the union of what these builds read, in the format of `read` in `node.json`; `axes` is that of `mesh_axes`. The value holds only numbers, strings, `null`, lists and dictionaries and can be written as json as it is. It writes no file, makes no directory and solves nothing. For a TCAD field to be imported (`input` of `kwargs` gives the TCAD file) it builds no device and returns what `tcad.read_of` reads.
-3. **Solving** (`solver_section.main(kwargs)`): calls `build`, then does the steps from 5 on. A HEMT device is solved by `run_hemt_transport` after `build`. When the solve ends, for either kind of device, what `Reading` has noted is compared with what it had noted when this `build` ended; any additional item raises `RuntimeError` with the device name and the attribute or key read in addition: the node number is computed from what `read_of` read, `read_of` runs `build` only, and what is read after `build` is not in the node number.
+3. **Solving** (`solver_section.main(kwargs)`): calls `build`, then does the steps from 5 on. A HEMT device is solved by `run_hemt_transport` after `build`. When the solve ends, for either kind of device, what `Reading` has noted is compared with what it had noted when this `build` ended; any additional item raises `RuntimeError` with the device name and the attribute or key read in addition: the node number is computed from what `read_of` read, `read_of` runs `build` only, and what is read after `build` is not in the node number. After solving, a HEMT device writes `axes` and `read` into `node.json` but not `solved` yet, so running `raser field` again with the same parameters solves again.
 4. **A subtask added later leaves `read` as it is**: `read_of` covers the full solve, so an IV sweep, a capacitance at one bias or a weighting field added on the same node all have the same `read`.
 
 ### Small-Signal Capacitance and Noise
@@ -463,7 +463,7 @@ On constructing `DevsimField(device_name, voltage, read_out_contact, bounds, res
 ### Core Data Structures
 
 - Field pickle: dict `{"points", "values", "metadata"}`. `points` holds node coordinates (cm): a length-$N$ array in 1D, or $N$ `[u, v]` / `[u, v, w]` lists in 2D/3D ordered as in `axes`; `values` is a length-$N$ `float64` array with quantity-dependent units; `metadata` holds `voltage` (V) and `dimension`, and weighting potentials may additionally include `cells_either_side` (2D stitched row) or `contact_name` (3D).
-- `node.json`: this package writes `axes` (list), `read` (`{"attributes", "keys", "files"}`, with values as numbers, strings, `null`, or `"sha256:<hex>"`, and absent entries recorded as `["absent"]`), and `solved` (`potential`, `weighting`, `capacitance`, `undepleted`, each a list of solved bias voltages in V). Remaining node inputs, code version, runtime environment, and run status are written by the command in [../stages/field.md](../stages/field.md).
+- `node.json`: this package writes `axes` (list), `read` (`{"attributes", "keys", "files"}`, with values as numbers, strings, `null`, or `"sha256:<hex>"`, and absent entries recorded as `["absent"]`), and `solved` (`potential`, `weighting`, `capacitance`, `undepleted`, each a list of solved bias voltages in V). A HEMT device also writes `axes` and `read` after solving, but not `solved` yet, so running `raser field` again with the same parameters solves again. Remaining node inputs, code version, runtime environment, and run status are written by the command in [../stages/field.md](../stages/field.md).
 - `DevsimField`: `axes`; `resolution` ($\mu\text{m}$); `potential_ranges`, `weighting_ranges` (axis endpoints in cm); `cells_either_side`; five cache dicts; `WeightingPotential` (list of interpolators for the readout electrodes).
 - `DeviceCircuit`: `lines` (SPICE element lines with ground as node `0`, capacitance in F, resistance in $\Omega$), `sources` (mapping electrode name to induced current source node pair `(from, to)`), `outputs` (mapping readout name to first-stage amplifier input node), and `alike` (groups of outputs sharing identical noise spectra). `device_circuit` and related functions also return a record dict stating each value and its source (`"device file"`, `"field"`, `"parallel plate"`, `"chosen"`, `"implanted layer"`).
 
@@ -485,6 +485,7 @@ Users can configure the device file keys in the table below and the solver setti
 | `read_out_contact` | None (required) | None | List of readout electrodes, each with `name` and optional `x_span`, `y_span` (cell span) |
 | `doping.Acceptors`, `doping.Donors` | None (required) | $\text{cm}^{-3}$ | DEVSIM expressions |
 | `doping.Acceptors_ir`, `doping.Donors_ir` | None | $\text{cm}^{-3}$ | Additional doping expressions added on top |
+| `doping.by_region.<region>` | None | $\text{cm}^{-3}$ | HEMT region doping, `<region>` being `AlGaN_barrier` or `GaN_buffer`; may hold `Acceptors`, `Donors`, `Acceptors_ir`, `Donors_ir`, overriding the top-level value of the same name |
 | `irradiation.irradiation_model` | `None` if block absent | None | `"XingChen"`, `"Perugia"`, `"Schwandt"`, `"CommonDefect"`; other names yield an empty defect table |
 | `irradiation.irradiation_flux` | `0` if block absent | $\text{cm}^{-2}$ | Fluence when `field.irradiation_flux` is `null` |
 | `avalanche_model`, `enable_gain` | `None`, `False` | None | Enables Eq. (7) when both are active |
@@ -493,6 +494,13 @@ Users can configure the device file keys in the table below and the solver setti
 | `frequency` | `ac.frequency` | Hz | Small-signal and noise frequency |
 | `field.solver` | `SOLVER` | see table below | Deeply merged overrides for solver settings |
 | `hemt_physics.transport_model` | None | None | Dispatches to HEMT solve when `"drift_diffusion_v1"` |
+| `hemt_physics.al_mole_fraction` | None (required for a HEMT) | None | Al fraction $x$, in $[0, 1]$ |
+| `hemt_physics.pseudomorphic_barrier` | None (required for a HEMT) | None | Whether the barrier is pseudomorphic, boolean; `drift_diffusion_v1` supports only `true` |
+| `hemt_physics.ga_face` | None (required for a HEMT) | None | Whether the face is Ga, boolean; `drift_diffusion_v1` supports only `true` |
+| `hemt_physics.polarization_parameter_set` | None (required for a HEMT) | None | `"ambacher_1999"` or `"lee_2002"` |
+| `hemt_physics.band_parameter_set` | None (required for a HEMT) | None | `"ambacher_1999"`, `"lee_2002"` or `"ibbetson_2000_x034"` (only $x = 0.34$) |
+| `hemt_physics.polarization_spread_nm` | `5.0` | nm | Gaussian spread of the interface polarization charge on the GaN side |
+| `hemt_physics.transport_v1` | see Meaning | $\text{cm}^2/(\text{V}\,\text{s})$ for mobility, V, count | Transfer-sweep settings: `mu_n_gan_cm2_Vs` (`1000`), `mu_n_algan_cm2_Vs` (`300`), `drain_bias_V` (`0.05`), `drain_ramp_steps` (`5`), `gate_start_V` (`-3.0`), `gate_stop_V` (`1.0`), `gate_step_V` (`0.25`), `gate_ramp_steps` (`20`), `polarization_ramp_steps` (`20`), `absolute_error` (`1e-12`), `relative_error` (`1e-7`), `maximum_iterations` (`100`) |
 | `field_interpolation_bins` | `None` (`30` per axis) | count | Regularization bin counts for unstructured 3D point clouds, dict keyed by axis name, e.g. `{"x": 60, "y": 60, "z": 60}`; omitted axes default to `30` (passed in by [../stages/current.md](../stages/current.md)) |
 | `capacitance_pF` | None | pF | Single-electrode junction capacitance; takes precedence over the field |
 | `depletion_depth` | `l_z` | $\mu\text{m}$ | Depletion depth for parallel-plate estimate |
@@ -535,7 +543,7 @@ Files are written to the field node directory `work/<device>/field/nodes/<node_i
 
 | File | Content, Shape, Type | Unit |
 | --- | --- | --- |
-| `node.json` | `axes`, `read`, `solved`, see Core Data Structures | bias in V |
+| `node.json` | `axes`, `read`, `solved`, see Core Data Structures; a HEMT device does not write `solved` yet | bias in V |
 | `Potential_<V>V.pkl` | Nodal potential, `values` is `(N,)` `float64` | `points` cm; V |
 | `Electrons_<V>V.pkl`, `Holes_<V>V.pkl` | Electron and hole concentrations | cm; $\text{cm}^{-3}$ |
 | `TrappingRate_n_<V>V.pkl`, `TrappingRate_p_<V>V.pkl` | Electron and hole trapping rates | cm; $\text{s}^{-1}$ |

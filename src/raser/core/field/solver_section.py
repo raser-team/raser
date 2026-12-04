@@ -30,6 +30,7 @@ from .reading import Reading
 from .create_parameter import create_parameter
 from . import save_milestone
 from . import loop_section
+from . import hemt_solver_2d_transport_v1
 from . import physics_drift_diffusion
 from .assets import field_pickle_path
 from .weighting import take_conductors_into_electrodes
@@ -211,8 +212,6 @@ def build(kwargs, write=True):
     # Everything the solve takes from the device goes through this, and is noted.
     MyDetector = Reading(Detector(simname, kwargs.get("_files", {}).get("device")))
     # What the device file says about the solve is read here, so that it is noted.
-    if "frequency" in MyDetector.device_dict:
-        paras["frequency"] = float(MyDetector.device_dict["frequency"])
     paras["area_factor"] = float(MyDetector.device_dict.get("area_factor", 1.0))
     # HEMT_TRANSPORT_V1_DISPATCH
     if MyDetector.device_dict.get("hemt_physics", {}).get("transport_model") == "drift_diffusion_v1":
@@ -235,6 +234,8 @@ def build(kwargs, write=True):
         MyDetector.p_x, MyDetector.det_name
         mesh_axes(MyDetector)
         return SimpleNamespace(MyDetector=MyDetector, paras=paras, hemt=True)
+    if "frequency" in MyDetector.device_dict:
+        paras["frequency"] = float(MyDetector.device_dict["frequency"])
     device = MyDetector.device
     region = MyDetector.region
     field_directory = kwargs.get("_field_directory")
@@ -374,9 +375,13 @@ def main(kwargs):
     MyDetector, paras = built.MyDetector, built.paras
     read_when_built = json.loads(json.dumps(MyDetector.read))
     if built.hemt:
-        from .hemt_solver_2d_transport_v1 import run_hemt_transport
-        result = run_hemt_transport(MyDetector, kwargs, paras)
+        result = hemt_solver_2d_transport_v1.run_hemt_transport(MyDetector, kwargs, paras)
         _check_read_all(MyDetector, read_when_built)
+        folder = kwargs.get("_field_directory")
+        if folder:
+            save_milestone.save_record(
+                str(folder), axes=mesh_axes(MyDetector), read=MyDetector.read
+            )
         return result
     is_cv, is_wf, is_noise = built.is_cv, built.is_wf, built.is_noise
     v_goal, irradiation_flux = built.v_goal, built.irradiation_flux
