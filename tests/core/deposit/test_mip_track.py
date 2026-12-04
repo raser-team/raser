@@ -384,6 +384,36 @@ def test_single_slot_clipping_pins_entry_face_and_handles_extreme_external_start
     assert extreme.events[0].x_start[0] == 0.0
     assert sum(extreme.events[0].e) == pytest.approx(80.0 * 3.6e-6 * 0.9, rel=1e-12)
 
+    outside_subnormal = _mip(
+        device,
+        {
+            "landau_sampling": False,
+            "start": [-2.0e-200, 2.0, 5.0],
+            "end": [-1.0e-200, 8.0, 5.0],
+        },
+        None,
+        2.0,
+        generated=1,
+    )
+    assert outside_subnormal.events == []
+
+    symmetric_crossing = _mip(
+        device,
+        {
+            "landau_sampling": False,
+            "start": [-1.0e20, 5.0, 5.0],
+            "end": [1.0e20, 5.0, 5.0],
+        },
+        None,
+        2.0,
+        generated=1,
+    )
+    assert len(symmetric_crossing.events) == 1
+    assert symmetric_crossing.events[0].x_start[0] == 0.0
+    assert sum(symmetric_crossing.events[0].e) == pytest.approx(
+        80.0 * 3.6e-6 * 10.0, rel=1e-12
+    )
+
 
 def test_single_slot_tiny_positive_segment_does_not_divide_by_zero() -> None:
     device = SimpleNamespace(l_x=10.0, l_y=10.0, l_z=10.0, material="Si")

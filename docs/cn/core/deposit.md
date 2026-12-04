@@ -498,7 +498,7 @@ GDML 文件中含字符串 `RASER_GDML_WRAPPER_WORLD` 时，GDML 的世界体直
 | `gdml.file` | 无（必填） | 无 | GDML 文件路径；依次按绝对路径、各组件根下的该路径、各组件根下 `deposit/<file>`、`src/raser/<file>` 查找；为空抛 `ValueError`，找不到抛 `FileNotFoundError` |
 | `gdml.top_volume` | `None` | 无 | 要放置的逻辑体名；文件中没有该名字或未给时放置 GDML 的世界体 |
 | `gdml.validate` | `False` | 无 | 读取时是否校验 GDML schema |
-| `gdml.auto_center` | `True` | 无 | 是否减去 GDML 中全部 `<position>` 坐标包围盒的中心；各坐标按其 `unit`（Geant4 长度单位，缩写与全名均可，如 `nm`/`nanometer`、`um`/`micrometer`、`mm`/`millimeter`、`cm`/`centimeter`、`m`/`meter`、`km`/`kilometer`）换算为 $\mu\text{m}$，坐标可写常量或简单算术表达式（如 `2*p`，常量取自 `<define>`）；未知单位或无法解析的表达式抛 `ValueError`，不静默略过 |
+| `gdml.auto_center` | `True` | 无 | 是否自动减去导入几何体的几何包围盒中心；在 Geant4 构造阶段直接由已解析逻辑体及其放置子体积调用 `G4VSolid::BoundingLimits` 按 `CLHEP::um` 计算中心，纯 XML 辅助估算与 Geant4 11.3.2 对齐长度单位表（含 `Ang`/`angstrom`、`pc`/`parsec` 等）、`CLHEP` 数学函数（含 `min`/`max` 等）、`<quantity>` 内部基准单位（`mm`）语义及实体/布尔体（`<box>`、`<tube>`、`<union>`、`<subtraction>`、`<intersection>`，含 `<position>`/`<firstposition>`/`<rotation>`）包围盒（无界体素时退回 `<position>`/`<firstposition>` 坐标范围），并以防溢出中点 `lo/2 + hi/2` 计算中心，未知单位、无法解析或非有限值抛 `ValueError` |
 | `gdml.position_um` | `[0.0, 0.0, 0.0]` | $\mu\text{m}$ | 导入几何体的平移；长度不为 `3` 时按零处理 |
 | `gdml.rotation_xyz` | `[0.0, 0.0, 0.0]` | 度 | 依次绕 $x$、$y$、$z$ 轴的转角 |
 | `gdml.placement_name` | `"ImportedGDML"` | 无 | 导入几何体的物理体名 |

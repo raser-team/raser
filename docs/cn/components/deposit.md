@@ -190,7 +190,7 @@ G4SETUP = {
 | `gdml.file` | 无（必填） | 无 | 要导入的 GDML 文件路径 |
 | `gdml.top_volume` | `None` | 无 | 要导入的顶层逻辑体积名，未指定或未匹配时取 GDML 的世界体积 |
 | `gdml.validate` | `False` | 无 | 读取时是否校验 GDML schema |
-| `gdml.auto_center` | `True` | 无 | 是否按 GDML 几何节点（含 `<position>` 与布尔体 `<firstposition>`）坐标范围中心自动平移居中；支持 `<constant>`/`<variable>`/长度 `<quantity>`、Geant4 长度单位与 CLHEP 数学表达式，结果须为有限实数，换算为 $\mu\text{m}$ |
+| `gdml.auto_center` | `True` | 无 | 是否自动减去导入几何体的包围盒中心；Geant4 导入时通过 `G4VSolid::BoundingLimits`（含放置子体积变换）按 `CLHEP::um` 计算有限中心，纯 XML 估算同样支持实体与布尔体包围盒、`<position>`/`<firstposition>`、`<constant>`/`<variable>`/内部 `mm` 基准 `<quantity>`、Geant4 11.3.2 长度单位（含 `Ang`/`pc`）及 CLHEP 数学函数（含 `min`/`max`），要求结果为有限实数 |
 | `gdml.position_um` | `[0.0, 0.0, 0.0]` | `um` | 导入几何体的平移向量 `[x, y, z]` |
 | `gdml.rotation_xyz` | `[0.0, 0.0, 0.0]` | `degree` | 导入几何体绕 $X$、$Y$、$Z$ 轴的旋转角 |
 | `gdml.placement_name` | `"ImportedGDML"` | 无 | 导入几何体的物理体积名称 |

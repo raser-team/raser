@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from fractions import Fraction
 import math
 
 from raser.core.seeding import stream
@@ -171,84 +172,85 @@ def _energies_for_lengths(material, source, generator, lengths):
     energies = []
     for seg_len in lengths:
         weight = seg_len / total_length
-        location = energy_per_um * seg_len + width_per_um * seg_len * math.log(weight)
+        shift = width_per_um * seg_len * math.log(weight) if weight > 0.0 else 0.0
+        location = energy_per_um * seg_len + shift
         scale = width_per_um * seg_len
         energies.append(max(0.0, generator.Landau(location, scale)))
     return energies
-
-
-def _earlier_param(t1, s1, t2, s2):
-    """Return whether parameter ``(t1, s1)`` precedes ``(t2, s2)`` on ``[0, 1]``."""
-    if t1 <= 0.5 and t2 <= 0.5:
-        return t1 < t2
-    if s1 <= 0.5 and s2 <= 0.5:
-        return s1 > s2
-    return t1 < t2
 
 
 def _clip_to_volume(start, end, sizes):
     """The part of the segment from `start` to `end` inside the active volume
     [0, l_x] x [0, l_y] x [0, l_z], or None when it does not enter it.
 
-    A zero-length segment inside the volume is no hit. Endpoints that enter or
-    leave through a boundary face are pinned to that exact face coordinate,
-    while endpoints already inside the volume are kept untouched.
+    Uses exact rational Liang-Barsky clipping (``fractions.Fraction``) so
+    extreme external coordinates or underflowing slopes cannot snap outside
+    segments onto a face or lose true crossings. Endpoints that enter or leave
+    through a boundary face are pinned to that exact face coordinate, while
+    endpoints already inside the volume are kept untouched.
     """
     if hasattr(sizes, "l_x"):
         sizes = (sizes.l_x, sizes.l_y, sizes.l_z)
-    if all(start[axis] == end[axis] for axis in range(3)):
+    bounds = [float(size) for size in sizes]
+    s_frac = [Fraction(float(v)) for v in start]
+    e_frac = [Fraction(float(v)) for v in end]
+    d_frac = [e_frac[axis] - s_frac[axis] for axis in range(3)]
+    if not any(d_frac):
         return None
-    t_enter, s_enter, enter_axis, enter_face = 0.0, 1.0, None, 0.0
-    t_leave, s_leave, leave_axis, leave_face = 1.0, 0.0, None, 0.0
-    for axis, size in enumerate(sizes):
-        begin = float(start[axis])
-        finish = float(end[axis])
-        step = finish - begin
-        if step == 0.0:
-            if not 0.0 <= begin <= size:
+
+    t_enter = Fraction(0)
+    t_exit = Fraction(1)
+    enter_faces: dict[int, float] = {}
+    exit_faces: dict[int, float] = {}
+    for axis in range(3):
+        begin = s_frac[axis]
+        delta = d_frac[axis]
+        limit = Fraction(bounds[axis])
+        if delta == 0:
+            if begin < 0 or begin > limit:
                 return None
             continue
-        in_face = 0.0 if step > 0.0 else float(size)
-        out_face = float(size) if step > 0.0 else 0.0
-        if (begin - in_face) * step < 0.0:
-            if (finish - in_face) * step <= 0.0:
-                return None
-            t_low = (in_face - begin) / step
-            s_high = (finish - in_face) / step
-            if _earlier_param(t_enter, s_enter, t_low, s_high):
-                t_enter, s_enter = t_low, s_high
-                enter_axis, enter_face = axis, in_face
-        if (out_face - finish) * step < 0.0:
-            if (begin - out_face) * step >= 0.0:
-                return None
-            t_high = (out_face - begin) / step
-            s_low = (finish - out_face) / step
-            if _earlier_param(t_high, s_low, t_leave, s_leave):
-                t_leave, s_leave = t_high, s_low
-                leave_axis, leave_face = axis, out_face
-        if not _earlier_param(t_enter, s_enter, t_leave, s_leave):
+        if delta > 0:
+            t_low = -begin / delta
+            t_high = (limit - begin) / delta
+            in_face = 0.0
+            out_face = bounds[axis]
+        else:
+            t_low = (limit - begin) / delta
+            t_high = -begin / delta
+            in_face = bounds[axis]
+            out_face = 0.0
+        if t_low > t_enter:
+            t_enter = t_low
+            enter_faces = {axis: in_face}
+        elif t_low == t_enter and t_enter > 0:
+            enter_faces[axis] = in_face
+        if t_high < t_exit:
+            t_exit = t_high
+            exit_faces = {axis: out_face}
+        elif t_high == t_exit and t_exit < 1:
+            exit_faces[axis] = out_face
+        if t_enter >= t_exit:
             return None
-    if not _earlier_param(t_enter, s_enter, t_leave, s_leave):
-        return None
-    if enter_axis is None:
+
+    if t_enter == 0:
         first = [float(v) for v in start]
-    elif t_enter <= 0.5:
-        first = [float(start[i]) + t_enter * (float(end[i]) - float(start[i])) for i in range(3)]
-        first[enter_axis] = enter_face
     else:
-        first = [float(end[i]) + s_enter * (float(start[i]) - float(end[i])) for i in range(3)]
-        first[enter_axis] = enter_face
-    if leave_axis is None:
+        first = [
+            enter_faces[axis]
+            if axis in enter_faces
+            else min(max(float(s_frac[axis] + t_enter * d_frac[axis]), 0.0), bounds[axis])
+            for axis in range(3)
+        ]
+    if t_exit == 1:
         second = [float(v) for v in end]
-    elif s_leave <= 0.5:
-        second = [float(end[i]) + s_leave * (float(start[i]) - float(end[i])) for i in range(3)]
-        second[leave_axis] = leave_face
     else:
-        second = [float(start[i]) + t_leave * (float(end[i]) - float(start[i])) for i in range(3)]
-        second[leave_axis] = leave_face
-    for point in (first, second):
-        for axis, size in enumerate(sizes):
-            point[axis] = min(max(point[axis], 0.0), float(size))
+        second = [
+            exit_faces[axis]
+            if axis in exit_faces
+            else min(max(float(s_frac[axis] + t_exit * d_frac[axis]), 0.0), bounds[axis])
+            for axis in range(3)
+        ]
     if first == second:
         return None
     return first, second

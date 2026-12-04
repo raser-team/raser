@@ -190,7 +190,7 @@ Each entry in `materials` maps a material name to a dictionary of density and el
 | `gdml.file` | None (required) | None | Path to the GDML file to import |
 | `gdml.top_volume` | `None` | None | Top-level logical volume name to import; uses the GDML world volume if unspecified or unmatched |
 | `gdml.validate` | `False` | None | Whether to validate the GDML schema when reading |
-| `gdml.auto_center` | `True` | None | Whether to automatically translate and center using the coordinate bounds center of the GDML geometry nodes (including both `<position>` and boolean `<firstposition>`); supports `<constant>`/`<variable>`/length `<quantity>`, Geant4 length units, and CLHEP math expressions, requiring finite real values converted to $\mu\text{m}$ |
+| `gdml.auto_center` | `True` | None | Whether to automatically translate and center by the axis-aligned bounding-box center of the imported geometry; Geant4 construction computes finite centers directly via `G4VSolid::BoundingLimits` (with daughter transforms) in `CLHEP::um`, while the standalone XML estimator also supports solid/boolean bounding boxes, `<position>`/`<firstposition>`, `<constant>`/`<variable>`/internal-`mm`-based `<quantity>`, Geant4 11.3.2 length units (including `Ang`/`pc`), and CLHEP math functions (including `min`/`max`), requiring finite real values |
 | `gdml.position_um` | `[0.0, 0.0, 0.0]` | `um` | Translation vector `[x, y, z]` of the imported geometry |
 | `gdml.rotation_xyz` | `[0.0, 0.0, 0.0]` | `degree` | Rotation angles of the imported geometry about the $X$, $Y$, and $Z$ axes |
 | `gdml.placement_name` | `"ImportedGDML"` | None | Physical volume name of the imported geometry |

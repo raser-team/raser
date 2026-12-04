@@ -1,6 +1,13 @@
+import math
+from types import SimpleNamespace
+
 import pytest
 
-from raser.core.deposit.geant4.g4_gdml_import import _estimate_geometry_center_um
+from raser.core.deposit.geant4.g4_gdml_import import (
+    GDMLDetectorConstruction,
+    _estimate_geometry_center_um,
+)
+from raser.core.deposit.geant4.g4ppyy_runtime import g4b
 
 pytestmark = pytest.mark.geant4
 
@@ -70,9 +77,11 @@ def test_an_unknown_gdml_length_unit_is_an_error(tmp_path) -> None:
     ("unit", "value", "expected_um"),
     [
         ("fm", 1.0e9, 1.0),
+        ("Ang", 1.0e4, 1.0),
+        ("angstrom", 1.0e4, 1.0),
         ("AU", 1.0e-17, 1.495978707),
         ("ly", 1.0e-21, 9.4607304725808),
-        ("pc", 1.0e-22, 3.0856775814913673),
+        ("pc", 1.0e-22, 3.0856775807),
     ],
 )
 def test_extended_geodesic_and_subatomic_length_units_are_supported(
@@ -92,12 +101,12 @@ def test_gdml_supports_clhep_math_and_define_quantities(tmp_path) -> None:
         """<gdml><define>
   <quantity name="p" value="1.5" unit="mm"/>
 </define><positions>
-  <position name="a" x="2*p + sqrt(4)" y="sin(pi / 2)" z="log(e)" unit="um"/>
+  <position name="a" x="2*p + sqrt(4)" y="sin(pi / 2)" z="max(2, 3)" unit="um"/>
 </positions></gdml>""",
         encoding="utf-8",
     )
 
-    assert _estimate_geometry_center_um(str(path)) == pytest.approx([3002.0, 1.0, 1.0])
+    assert _estimate_geometry_center_um(str(path)) == pytest.approx([5.0, 1.0, 3.0])
 
 
 @pytest.mark.parametrize("expr", ["1e309", "(-1)**0.5", "sqrt(-1)", "10**1000", "open('x')"])
@@ -109,12 +118,31 @@ def test_non_finite_complex_or_unsafe_gdml_expressions_are_refused(tmp_path, exp
         _estimate_geometry_center_um(str(path))
 
 
+def test_extreme_finite_center_does_not_overflow_to_inf(tmp_path) -> None:
+    path = tmp_path / "geometry.gdml"
+    path.write_text(
+        """<gdml><positions>
+  <position name="a" x="1e308" y="0" z="0" unit="um"/>
+  <position name="b" x="1e308" y="0" z="0" unit="um"/>
+</positions></gdml>""",
+        encoding="utf-8",
+    )
+    center = _estimate_geometry_center_um(str(path))
+    assert math.isfinite(center[0])
+    assert center == pytest.approx([1.0e308, 0.0, 0.0])
+
+    overflow_path = tmp_path / "overflow.gdml"
+    overflow_path.write_text(TEMPLATE.format("1e308", "mm"), encoding="utf-8")
+    with pytest.raises(ValueError):
+        _estimate_geometry_center_um(str(overflow_path))
+
+
 def test_boolean_firstposition_is_included_in_center_estimate(tmp_path) -> None:
     path = tmp_path / "geometry.gdml"
     path.write_text(
         """<gdml><solids>
-  <box name="b1" x="1" y="1" z="1"/>
-  <box name="b2" x="1" y="1" z="1"/>
+  <box name="b1" x="8" y="8" z="8" lunit="um"/>
+  <box name="b2" x="40" y="40" z="40" lunit="um"/>
   <union name="u">
     <first ref="b1"/>
     <second ref="b2"/>
@@ -125,4 +153,85 @@ def test_boolean_firstposition_is_included_in_center_estimate(tmp_path) -> None:
         encoding="utf-8",
     )
 
-    assert _estimate_geometry_center_um(str(path)) == pytest.approx([10.5, 0.0, 0.0])
+    assert _estimate_geometry_center_um(str(path)) == pytest.approx([2.5, 0.0, 0.0])
+
+
+def test_gdml_detector_construction_uses_geant4_bounding_limits(tmp_path) -> None:
+    path = tmp_path / "union_full.gdml"
+    path.write_text(
+        """<?xml version="1.0" encoding="UTF-8"?>
+<gdml>
+  <define>
+    <quantity name="p" value="1.5" unit="mm"/>
+    <position name="pos_q" x="2*p" y="max(2, 3)" z="0" unit="um"/>
+    <position name="pos_pc" x="1e-22" y="0" z="0" unit="pc"/>
+    <position name="pos_ang" x="1e4" y="0" z="0" unit="Ang"/>
+    <position name="p_first" x="20" y="0" z="0" unit="um"/>
+    <position name="p_second" x="1" y="0" z="0" unit="um"/>
+  </define>
+  <materials>
+    <material name="Air" Z="7"><D value="0.0012"/><atom value="14.0"/></material>
+  </materials>
+  <solids>
+    <box name="world_box" lunit="mm" x="100" y="100" z="100"/>
+    <box name="b1" lunit="um" x="8" y="8" z="8"/>
+    <box name="b2" lunit="um" x="40" y="40" z="40"/>
+    <union name="u">
+      <first ref="b1"/>
+      <second ref="b2"/>
+      <positionref ref="p_second"/>
+      <firstpositionref ref="p_first"/>
+    </union>
+  </solids>
+  <structure>
+    <volume name="u_log"><materialref ref="Air"/><solidref ref="u"/></volume>
+    <volume name="gdml_world">
+      <materialref ref="Air"/>
+      <solidref ref="world_box"/>
+      <physvol><volumeref ref="u_log"/><positionref ref="pos_q"/></physvol>
+    </volume>
+  </structure>
+  <setup name="Default" version="1.0"><world ref="gdml_world"/></setup>
+</gdml>""",
+        encoding="utf-8",
+    )
+    assert _estimate_geometry_center_um(str(path)) == pytest.approx([5.5, 3.0, 0.0])
+
+    my_d = SimpleNamespace(l_x=100.0, l_y=100.0, l_z=50.0)
+    g4_dic = {
+        "world": "G4_Galactic",
+        "geant4_model": "gdml_import",
+        "gdml": {
+            "file": str(path),
+            "top_volume": "u_log",
+            "validate": False,
+            "auto_center": True,
+            "position_um": [0.0, 0.0, 0.0],
+        },
+    }
+    construction = GDMLDetectorConstruction(my_d, g4_dic, "Si", maxStep=2.0)
+    trans = construction.physical["ImportedGDML"].GetObjectTranslation()
+    assert (trans.x() / g4b.um, trans.y() / g4b.um, trans.z() / g4b.um) == pytest.approx(
+        (-2.5, 0.0, 0.0)
+    )
+
+    placed_world = GDMLDetectorConstruction(
+        my_d,
+        {
+            **g4_dic,
+            "gdml": {
+                "file": str(path),
+                "validate": False,
+                "auto_center": True,
+                "position_um": [0.0, 0.0, 0.0],
+            },
+        },
+        "Si",
+        maxStep=2.0,
+    )
+    world_trans = placed_world.physical["ImportedGDML"].GetObjectTranslation()
+    assert (
+        world_trans.x() / g4b.um,
+        world_trans.y() / g4b.um,
+        world_trans.z() / g4b.um,
+    ) == pytest.approx((-5.5, -3.0, 0.0))
