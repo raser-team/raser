@@ -44,11 +44,8 @@ class Slice:
     # hold the same events, the one with the largest counts is taken.
     counts: tuple = ()
     kinds: tuple = ()  # the kinds of json file that change what it writes
-    # A scanned option of it makes each point a measurement of its own, with
-    # its own events: the point runs the slices before this one itself. False
-    # for a slice that only works on what was measured, such as electronics:
-    # its points all read the same earlier slices. A run with same_seeds
-    # shares the earlier slices in either case.
+    # Kept on slice metadata; node sharing on the parameter tree follows which
+    # scanned settings each slice and its upstream slices read.
     new_events: bool = True
     # Given: the slice reads something shared with other experiments; the
     # command makes it first where it is not ready, and its jobs wait for it.

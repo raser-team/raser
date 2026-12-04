@@ -8,10 +8,10 @@
 
 `raser analysis [路径]` 在当前文件夹或给定路径的实验上跑到 `analysis`，缺的上游自动补上。`raser signal` 等测试命令跑完整条链，`analysis` 是最后一步。
 
-下面的例子先在 `HPK-Si-PiN` 上扫两个偏压，每点 `2` 个作业、每作业 `200` 个事例（作业事例数写在 `config.json` 的 `deposit` 段）；再单独重跑一次统计分析：
+下面的例子先在 `HPK-Si-PiN` 上把 `config.json` 的 `field.voltage` 设为 `[100, 200]`（要保留示例原样时先用 `raser new --from` 复制再改副本的 `config.json`），每点跑 `2` 个作业、每作业 `200` 个事例（作业事例数写在 `config.json` 的 `deposit` 段）；再单独重跑一次统计分析：
 
 ```bash
-raser signal HPK-Si-PiN --scan field.voltage=100,200 -s 2 --seed 1
+raser signal HPK-Si-PiN -s 2 --seed 1
 raser analysis examples/HPK-Si-PiN/signal
 ```
 
@@ -241,9 +241,7 @@ raser analysis examples/HPK-Si-PiN/signal
 | `-b` | 关闭 | 把作业提交到集群队列（集群机制见[作业、日志、锁、断点续跑与集群提交](../lifecycle/jobs.md)） |
 | `-t` | 关闭 | 与 `-b` 联用，只检查并预览提交信息 |
 | `-mem` | `1` | 集群提交的内存档位 |
-| `-s`、`--seed`、`--same-seeds` | 见[命令行接口](../cli.md) | 作用于要补跑的上游测量环节 |
-| `--set` | 无 | 用“段.键”作地址修改设置，例如 `--set field.voltage=100` |
-| `--scan` | 无 | 用“段.键”作地址扫描设置，例如 `--scan field.voltage=100,200` |
+| `-s`、`--seed` | 见[命令行接口](../cli.md) | 作用于要补跑的上游测量环节 |
 | `--dry-run` | 关闭 | 只打印将要运行的扫描点、环节和作业状态 |
 
 收集效率最少事例数 `2`、截断高斯拟合最少事例数 `20` 与最大轮数 `6`、直方图箱数与拟合曲线点数、`3 × 4` 子图上限以及 PNG 分辨率都写死在代码里。定时阈值、团簇种子的幅度阈值、恒比比例与脉冲沿方向是 `reconstruction` 段的设置，`analysis` 直接读取 `reconstruction` 节点里 `reconstruction.h5` 记录的值；改了它们，`reconstruction` 节点号变，`analysis` 跟着重算。

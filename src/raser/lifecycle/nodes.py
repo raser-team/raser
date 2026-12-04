@@ -23,8 +23,9 @@ import os
 import shutil
 from pathlib import Path
 
+import numpy as np
+
 DIGITS = 12  # hex digits of the fingerprint that name a node
-MEASURING = ("field", "deposit", "current")  # a scan of these measures anew
 STATES = ("running", "done", "ended")
 
 
@@ -34,7 +35,7 @@ class Running(SystemExit):
 
 def canonical(value) -> object:
     """`value` with one spelling for one value: a float that is a whole number
-    is that int (the text of a config or of --set gives 1 or 1.0 for the same
+    is that int (the text of a config gives 1 or 1.0 for the same
     number), any other float is kept to the last bit. A bool is not a number.
     Numbers that are not finite, keys that are not text and values that are
     not json are refused."""
@@ -82,35 +83,52 @@ def file_digest(path) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def _seed(words: str) -> int:
-    digest = hashlib.sha256(words.encode()).digest()
-    return 1 + int.from_bytes(digest[:8], "big") % (2**31 - 1)
+def _derive_seed(*parts: int | str) -> int:
+    """Transparent deterministic positive 31-bit integer seed via numpy SeedSequence.
+
+    Each part carries an explicit type tag and length/word count (ints as
+    type=0, sign, uint32 word count, little-endian uint32 words; strings as
+    type=1, UTF-8 byte length, bytes) so distinct tuples never collide, and
+    mapped to [1, 2**31 - 1] (ROOT TRandom3 treats 0 as random).
+    """
+    entropy: list[int] = []
+    for part in parts:
+        if isinstance(part, bool) or not isinstance(part, (int, str)):
+            raise TypeError(f"{part!r}: seed derivation takes int or str, not {type(part).__name__}")
+        if isinstance(part, int):
+            sign = 0 if part >= 0 else 1
+            mag = abs(part)
+            words: list[int] = []
+            while True:
+                words.append(mag & 0xFFFFFFFF)
+                mag >>= 32
+                if mag == 0:
+                    break
+            entropy.extend((0, sign, len(words), *words))
+        else:
+            raw = part.encode("utf-8")
+            entropy.extend((1, len(raw), *raw))
+    raw_seed = int(np.random.SeedSequence(entropy).generate_state(1, dtype=np.uint32)[0])
+    return 1 + (raw_seed % (2**31 - 1))
 
 
-def measured(axes) -> dict:
-    """Of the scanned settings of a point, "section.key" -> value, those of
-    the sections that measure: a point at another bias, source or drift
-    setting is measured anew, one that differs in a later section is not."""
-    return {
-        address: value
-        for address, value in axes.items()
-        if address.split(".")[0] in MEASURING
-    }
-
-
-def job_seed(seed, index, axes, same_seeds=False) -> int:
-    """The seed of job `index` of a point of the run seeded `seed`, where the
-    scanned settings that measure are `axes`. The name of the point is not in
-    it, nor is a setting that does not measure. With `same_seeds` no setting
-    is: the jobs of one index share their seed over the points."""
-    axes = {} if same_seeds else axes
-    words = ";".join(f"{address}={text(axes[address])}" for address in sorted(axes))
-    return _seed(f"{int(seed)}/{int(index)}/{words}")
+def job_seed(seed, index, axes=None) -> int:
+    """The deterministic positive 31-bit integer seed of job `index` under
+    master `seed` at the parameter-tree branch `axes` (canonical address -> value).
+    The display name of the point is not in it."""
+    return _derive_seed(int(seed), int(index), text(axes or {}))
 
 
 def stage_seed(seed, stage) -> int:
-    """The seed of `stage` in the job seeded `seed`, as core.seeding names a stream."""
-    return _seed(f"{int(seed)}/{stage}")
+    """The deterministic positive 31-bit integer seed of `stage` derived from `seed`."""
+    return _derive_seed(int(seed), str(stage))
+
+
+def slice_seed(seed, index, stage, axes=None) -> int:
+    """The deterministic positive 31-bit integer seed of slice `stage` of job
+    `index` under master `seed`, branched solely on the scanned parameters `axes`
+    read up to that slice."""
+    return _derive_seed(int(seed), int(index), text(axes or {}), str(stage))
 
 
 def node_dir(root, stage, node) -> Path:

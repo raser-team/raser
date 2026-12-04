@@ -37,10 +37,10 @@ RuntimeError: <环节> was made in this process and is still not ready for a poi
 
 加上 `--dry-run` 时，只打印将要运行的扫描点、环节和作业状态，打印完即返回。对 `raser field <实验文件夹>`，打印各扫描点的器件场是 `ready` 还是 `to be made`。
 
-以双偏压扫描为例，下面这条命令在两个偏压点各并行启动作业 `0` 和 `1`：
+以双偏压扫描为例（`config.json` 的 `field.voltage` 写成 `[100, 200]`），下面这条命令在两个偏压点各并行启动作业 `0` 和 `1`：
 
 ```bash
-raser signal HPK-Si-PiN --scan field.voltage=100,200 -s 2 --seed 1
+raser signal HPK-Si-PiN -s 2 --seed 1
 ```
 
 ### 作业日志与失败摘要
@@ -238,7 +238,7 @@ not starting raser ...: 8 starts deep
    - 若不是 `-b`、也不是 `--dry-run`，求解结束后器件场仍不可用，抛出 `RuntimeError(f"{名字} was made in this process and is still not ready for a point of {root}: waiting would not help")`。
 5. **执行各扫描点并汇总**：逐个扫描点启动作业。若有扫描点失败，全部结束后抛出 `SystemExit("\n".join([f"{len(failed)} of {len(todo)} points failed:", *failed]))`。
 
-单独运行 `raser field <实验文件夹>` 时，入口调用 `workflow.make_shared`：以只读方式读取 `config.json`，按当前配置与命令行的 `--set`/`--scan` 展开扫描点；`dry_run` 为真时逐点打印 `<root>: <名字> ready|to be made for <options>`，否则直接调用 `_make_shared`。
+单独运行 `raser field <实验文件夹>` 时，入口调用 `workflow.make_shared`：以只读方式读取 `config.json`，按其中的设置与扫描取值展开扫描点；`dry_run` 为真时逐点打印 `<root>: <名字> ready|to be made for <options>`，否则直接调用 `_make_shared`。
 
 ### 扫描点调度与作业启动
 

@@ -15,10 +15,10 @@ raser reco [路径]
 
 多位置实验（如 `cflm` 的 `24` 个位置）按位置分别重建，各位置用同一组重建设置。
 
-例如在 `HPK-Si-PiN` 示例上扫两档偏压：
+例如在 `HPK-Si-PiN` 上把 `config.json` 的 `field.voltage` 设为 `[100, 200]`、`deposit.events_per_job` 设为 `200`（要保留示例原样时先用 `raser new --from` 复制再改副本的 `config.json`），运行：
 
 ```bash
-raser signal HPK-Si-PiN --scan field.voltage=100,200 -s 2 --set deposit.events_per_job=200 --seed 1
+raser signal HPK-Si-PiN -s 2 --seed 1
 ```
 
 `work/` 下没有 `HPK-Si-PiN` 时，命令在 `examples/HPK-Si-PiN/` 下就地运行，实验文件夹是 `examples/HPK-Si-PiN/signal`。在 `reconstruction` 之前，`digitizer` 按 `MXR608A` 的采样率、带宽和量程把每个作业的波形采样、量化，写出 `digitizer.h5`；`trigger` 按幅度阈值把越过阈值的事例号写进 `trigger.h5`。`voltage_100`、`voltage_200` 两个点都按示例里的参数 `threshold = 10.0` $\text{mV}$、`amplitude_threshold = 10.0` $\text{mV}$、9 个恒比比例 `[0.1, ..., 0.9]` 重建，沿用 `readout` 给出的 `pulse_edge = ['falling']`。`points/voltage_200/reconstruction/0` 指向的节点里，`reconstruction.h5` 的属性为 `threshold = 0.01`（单位 $\text{V}$）、`amplitude_threshold = 0.01`（单位 $\text{V}$）、`edge = ['falling']`、`electrodes = ['top']`、`fractions = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]`，14 个数据集如下（每行是一个被 `trigger` 记录的事例，`recorded` 是这个作业 `trigger.h5` 里 `event` 的长度）：
@@ -42,13 +42,13 @@ raser signal HPK-Si-PiN --scan field.voltage=100,200 -s 2 --set deposit.events_p
 
 ### 改重建设置，上游节点全部复用
 
-重建设置只有 `reconstruction` 读。只改这一段时，`deposit`、`current`、`readout`、`digitizer`、`trigger` 的指纹都和原来相同，节点全部复用，只算新的 `reconstruction` 节点：
+重建设置只有 `reconstruction` 读。只改这一段时，`deposit`、`current`、`readout`、`digitizer`、`trigger` 的指纹都和原来相同，节点全部复用，只算新的 `reconstruction` 节点。在 `config.json`（或经 `raser new --from` 复制出的实验副本）的 `reconstruction` 段里把 `threshold` 改为 `15`、`amplitude_threshold` 改为 `20` 后运行：
 
 ```bash
-raser reco examples/HPK-Si-PiN/signal --set reconstruction.threshold=15 --set reconstruction.amplitude_threshold=20
+raser reco work/my-PiN/signal
 ```
 
-`--set` 把新阈值 `15` $\text{mV}$ 与 `20` $\text{mV}$ 写进 `config.json` 的 `reconstruction` 段，之后的 `raser analysis` 按新阈值统计。节点只增不减：把阈值改回 `10`，视图指回原来的节点。代码版本和节点记录的不一致时只给一条提示，结果照常复用。每个节点单独加锁，写到一半的节点带 `.part` 后缀。正式运行前可加 `--dry-run`，只打印将要运行的扫描点、环节和作业状态。节点与复用规则见[片与重跑](../lifecycle/slices.md)。
+之后的 `raser analysis` 按新阈值统计。节点只增不减：把阈值改回 `10`，视图指回原来的节点。代码版本和节点记录的不一致时只给一条提示，结果照常复用。每个节点单独加锁，写到一半的节点带 `.part` 后缀。正式运行前可加 `--dry-run`，只打印将要运行的扫描点、环节和作业状态。节点与复用规则见[片与重跑](../lifecycle/slices.md)。
 
 ### 上游零事例与多位置空输入
 
@@ -138,7 +138,7 @@ raser reco examples/HPK-Si-PiN/signal --set reconstruction.threshold=15 --set re
 
 ### 选项与配置键
 
-本环节能设的只有下表这些；毫伏到伏的换算因子 `1.0e-3` $\text{V/mV}$、方向极性乘子都写死在代码里。设置写在 `config.json` 的 `reconstruction` 段，`--set`、`--scan` 用“段.键”作地址，如 `--set reconstruction.threshold=15`。“示例里的值”是 `examples/HPK-Si-PiN/signal/config.json` 写的值；`config.json` 缺了要用的键时报错，指出缺的“段.键”。
+本环节能设的只有下表这些；毫伏到伏的换算因子 `1.0e-3` $\text{V/mV}$、方向极性乘子都写死在代码里。设置写在 `config.json` 的 `reconstruction` 段，普通命令只读不写回。“示例里的值”是 `examples/HPK-Si-PiN/signal/config.json` 写的值；`config.json` 缺了要用的键时报错，指出缺的“段.键”。
 
 | 段.键 | 示例里的值 | 单位 | 含义 |
 | --- | --- | --- | --- |
@@ -149,15 +149,9 @@ raser reco examples/HPK-Si-PiN/signal --set reconstruction.threshold=15 --set re
 | `reconstruction.fractions` | `[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]` | 无 | 恒比定时（`CFD`）的幅度比例，每个元素严格位于 $(0, 1)$；写在 `config.json` 的 `reconstruction` 段里 |
 | `reconstruction.hits` | 这份示例没有这个键（只有声明了它的实验有，`telescope` 示例写 `"signal"`） | 无 | 击中从哪里来：`"signal"` 读 `trigger` 记录的数字波形，`"deposit"` 直接读 `deposit` 节点，沉积了电子-空穴对的像素记为过阈；声明了它的实验缺了报错 |
 
-`fractions` 的列表值带方括号和逗号，用命令行 `--set` 或 `--scan` 传入时报错：
+`reconstruction` 段属于分析参数：在 `config.json` 的 `reconstruction` 段里把 `fractions` 写成列表就是该参数自身的取值，不会展开为扫描点。
 
-```text
-ValueError: reconstruction.fractions = <值>: the folder of this value would be named <名>, which holds more than letters, digits and ._+-; scan or set a number or a short name, and give an expression such as a doping profile a parameter with a name in its file
-```
-
-把 `fractions` 改写进 `config.json` 的 `reconstruction` 段即可。
-
-上游各环节的设置写在各自的段里，见[能量沉积环节（`stages/deposit`）](deposit.md)、[载流子输运与感应电流环节（`stages/current`）](current.md)、[电子学读出环节（`stages/readout`）](readout.md)、[数字化环节（`stages/digitizer`）](digitizer.md)和[触发环节（`stages/trigger`）](trigger.md)。共用运行参数（`-s`、`--seed`、`--same-seeds`、`--set`、`--scan`、`-b`、`-t`、`-mem`、`--dry-run`）见[命令行接口（`raser`）](../cli.md)和[实验、扫描点与种子](../lifecycle/experiments.md)。
+上游各环节的设置写在各自的段里，见[能量沉积环节（`stages/deposit`）](deposit.md)、[载流子输运与感应电流环节（`stages/current`）](current.md)、[电子学读出环节（`stages/readout`）](readout.md)、[数字化环节（`stages/digitizer`）](digitizer.md)和[触发环节（`stages/trigger`）](trigger.md)。共用运行参数（`-s`、`--seed`、`-b`、`-t`、`-mem`、`--dry-run`）见[命令行接口（`raser`）](../cli.md)和[实验、扫描点与种子](../lifecycle/experiments.md)。
 
 ### 读写的文件
 

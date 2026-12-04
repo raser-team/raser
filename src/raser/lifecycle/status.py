@@ -202,7 +202,7 @@ def run(kwargs):
         workflow = WORKFLOWS[config["workflow"]]
         project = root.parents[len(words) - 1]
         with project_root_context(project, kwargs["_components_of"].get(words[0], ())):
-            for line in _lines(workflow, root, {"det_name": config.get("device"), "scan": []}):
+            for line in _lines(workflow, root, {"det_name": config.get("device")}):
                 print(line)
     return 0
 

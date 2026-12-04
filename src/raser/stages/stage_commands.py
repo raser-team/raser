@@ -14,7 +14,6 @@ from pathlib import Path
 from raser.core.device.build_device import device_json
 from raser.lifecycle.workflow import WORKFLOWS
 from raser.lifecycle.workflow import execute
-from raser.lifecycle.workflow import given_by_set
 from raser.lifecycle.workflow import of_run
 from raser.lifecycle.workflow import read_config
 from raser.lifecycle.workflow import run_arguments
@@ -22,7 +21,7 @@ from raser.stages import chain
 from raser.supports.paths import project_root_context
 from raser.supports.paths import project_of
 
-# stage -> its short command and what it does; its settings are in config.json, given with --set and --scan
+# stage -> its short command and what it does; its settings are in config.json
 STAGES = {
     "deposit": ("dep", "the energy deposited by the source"),
     "current": ("cur", "the induced currents, after the deposits and the field"),
@@ -54,9 +53,9 @@ def _experiment(target):
 def run(stage, kwargs):
     folder, words, device = _experiment(kwargs["target"])
     workflow = WORKFLOWS[" ".join(words)]
-    # The stages this command runs: those its config.json and its --set choose.
+    # The stages this command runs: those its config.json chooses.
     config = read_config(workflow, folder)
-    workflow = of_run(workflow, {**config.get("set", {}), **given_by_set(config, kwargs)})
+    workflow = of_run(workflow, config.get("set", {}))
     names = [piece.name for piece in workflow.slices]
     stages = {name.split(".")[0] for name in names} | ({"analysis"} if workflow.analysis else set())
     if stage not in stages:

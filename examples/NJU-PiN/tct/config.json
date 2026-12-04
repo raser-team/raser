@@ -15,6 +15,5 @@
     "max_post_window_ns": 1000.0,
     "cable": null
   },
-  "names": {},
-  "same_seeds": false
+  "names": {}
 }

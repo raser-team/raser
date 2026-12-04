@@ -30,7 +30,7 @@
 - 这个环节用到的设置值；
 - 组件文件里它用到的那一部分；
 - 上游各节点的节点号；
-- 测量环节（`deposit`、`current`）的种子，以及 `readout`（NGspice 噪声）、`digitizer`（时钟相位、孔径抖动）自己的种子，都由作业的种子派生；作业的种子由主种子、作业号和测量相关的扫描轴取值派生，见[实验、扫描点与种子](experiments.md#种子)。
+- 测量环节（`deposit`、`current`）的种子，以及 `readout`（NGspice 噪声）、`digitizer`（时钟相位、孔径抖动）自己的种子，构成确定性参数树：只由主种子、作业号、环节名以及走到本环节为止实际读过的扫描参数经 `numpy.random.SeedSequence` 派生，且实际整数种子明文记入 `run.json`（`job_seeds`）与 `node.json`（`inputs.seed`、`job.seed`），见[实验、扫描点与种子](experiments.md#种子)。
 
 指纹由这些输入算出，指纹就是节点号。节点文件夹里有这个环节写出的文件和一份 `node.json`。`node.json` 原样记下输入，另记代码版本、运行环境和运行状态。器件的场同样是节点，存在 `work/<器件>/field/` 下。
 
@@ -44,16 +44,15 @@
 
 ### 扫描点之间共用节点
 
-扫描只影响下游的设置时，上游节点在各点之间共用。换偏压是重新测，两档偏压各测各的。
+在确定性参数树上，上游不读下游扫描参数时，天然在树上共享同一节点（只算一次）；分叉后各分支各自独立派生子种子。若希望连上游也统计独立，换另一个 `--seed` 运行即可。
 
-在 signal 上同时扫两件事：`field.voltage=100,200`，和 `readout` 里一个电阻的两档取值。
+在 `signal` 上同时在 `config.json` 中扫描两件事：`field.voltage` 写成 `[100, 200]`，和 `readout` 里一个电阻写成两档取值列表。
 
 | 环节 | 节点数 | 原因 |
 | --- | --- | --- |
-| `deposit`、`current` | 2 | 换偏压是重新测，两档偏压各测各的；电阻只有 `readout` 读，两档电阻共用这两个节点 |
-| `readout` 及以后 | 4 | 两档偏压乘两档电阻 |
-
-加 `--same-seeds` 时，各扫描点的同编号作业共用随机种子，未受扫描影响的上游结果在各点之间复用。
+| `deposit` | 1 | `deposit` 不读偏压也不读电阻，两档偏压、两档电阻在参数树上共用同 `1` 个节点与同 `1` 份种子 |
+| `current` | 2 | `current` 读 `field` 的偏压但不读 `readout` 电阻，两档偏压各分叉出 `1` 个节点并各自派生子种子；两档电阻共用这两个节点 |
+| `readout` 及以后 | 4 | 两档偏压乘两档电阻，各自派生独立的噪声与采样种子 |
 
 每次运行时，程序从 `config.json` 算出参数表 `points.json`：一行一个扫描点，写着各扫描轴的取值，以及每个环节用的节点号。
 
@@ -125,7 +124,7 @@ raser status work/my-PiN
 ### 模块与文件分工
 
 - `src/raser/lifecycle/slices.py`：环节之间的依赖查询（谁读谁、上游的传递闭包），以及一个作业里按依赖顺序逐个运行各环节。
-- `src/raser/lifecycle/nodes.py`：节点本身：输入的规范写法与指纹（`fingerprint`、`node_of`）、作业种子与环节种子（`job_seed`、`stage_seed`）、节点的加锁与写入（`lock`、`start`、`finish`、`found`）、视图链接（`link_view`）和参数表（`write_points`）。
+- `src/raser/lifecycle/nodes.py`：节点本身：输入的规范写法与指纹（`fingerprint`、`node_of`）、基于 `numpy.random.SeedSequence` 的确定性参数树种子派生（`_derive_seed`、`job_seed`、`stage_seed`、`slice_seed`）、节点的加锁与写入（`lock`、`start`、`finish`、`found`）、视图链接（`link_view`）和参数表（`write_points`）。
 - `src/raser/lifecycle/workflow.py`：判断哪些结果复用、哪些新算，安排扫描点之间的共用和各扫描点的运行顺序。
 - `src/raser/lifecycle/status.py`：`raser status` 子命令。
 - `src/raser/stages/chain.py`：把各环节组装成标准链。
@@ -137,11 +136,10 @@ raser status work/my-PiN
 | 选项 | 默认值 | 单位 | 含义 |
 | --- | --- | --- | --- |
 | `raser status [路径]` | 无 | 无 | 打印 project 的参数表：各实验、各扫描点、各环节的状态和节点号 |
-| `--seed` | 无 | 无 | 整数随机种子，让仿真结果可重复 |
-| `--same-seeds` | 关 | 无 | 各扫描点的同编号作业共用随机种子，未受扫描影响的上游结果在各点之间复用 |
+| `--seed` | 无 | 无 | 整数随机种子，按参数树确定性派生各作业与各环节的子种子并使结果可重复 |
 | `--dry-run` | 关 | 无 | 只打印将要运行的扫描点、环节和作业状态，打印完即返回 |
 
-`--set`、`--scan` 用“段.键”作地址，例如 `--set field.voltage=100`、`--scan field.voltage=100,200`；扫描语法见 [实验、扫描点与种子](experiments.md)。
+扫描取值写在 `config.json` 的可扫描环节段里：键写列表就是扫描，例如 `"field": {"voltage": [100, 200]}`；普通命令只读 `config.json`、不写回它；扫描语法见 [实验、扫描点与种子](experiments.md)。
 
 ### 读写的文件
 
@@ -172,8 +170,8 @@ raser status work/my-PiN
 | `inputs.settings` | 对象 | 是 | `config.json` 本段里这个环节读的键和取值 |
 | `inputs.components` | 对象 | 是 | 槽位 → 组件文件里用到的部分 |
 | `inputs.upstream` | 对象 | 是 | 直接读的上游环节 → 节点号；场按槽位写；`analysis` 写这个点各作业的节点号列表 |
-| `inputs.seed` | 整数 | 是 | 这个环节的种子，只有 `deposit`、`current`、`readout`、`digitizer` 有 |
-| `job` | 对象 | 否 | 作业号 `index` 与主种子 `master_seed` |
+| `inputs.seed` | 整数 | 是 | 这个环节实际使用的正 31 位整数种子，只有 `deposit`、`current`、`readout`、`digitizer` 有 |
+| `job` | 对象 | 否 | 作业号 `index`、主种子 `master_seed`、本环节实际整数种子 `seed`（有种子时）及运行标签 `run` |
 | `code` | 字符串 | 否 | 代码版本，工作树有未提交改动时带 `+dirty` |
 | `environment` | 对象 | 否 | 运行环境 |
 | `state` | 字符串 | 否 | `running`（在 `.part` 里写）、`done`、`ended`（这个环节没给下游留下可算的东西，例如 `deposit` 一个事例也没记录；这个作业的下游环节没有节点） |
