@@ -429,12 +429,17 @@ def test_field_gives_a_row_of_strips_the_capacitances_it_stored(tmp_path):
 def test_field_gives_a_row_on_a_resistive_layer_no_capacitances_between_strips(
     tmp_path,
 ):
-    # the strips of a resistive layer are joined by the layer: the weighting
-    # field stored no Capacitance_<bias>V.json for them, and none is asked for
+    # the strips of a resistive layer are joined by the layer, not a stitched
+    # strip row: field_circuit returns row=None and does not ask for inter-strip
+    # capacitances
     device = _strips(
         read_ele_num=20,
         read_out_contact=[{"x_span": 0, "y_span": 0, "name": "node"}],
-        resistive_layer={"sheet_resistance": 1000.0, "strips": {"left": [2, 4]}},
+        resistive_layer={
+            "sheet_resistance": 1000.0,
+            "contact": "top",
+            "strips": {"left": [2, 4]},
+        },
     )
     bias_v = float(device.voltage)
     (tmp_path / "node.json").write_text(
@@ -449,9 +454,10 @@ def test_field_gives_a_row_on_a_resistive_layer_no_capacitances_between_strips(
         json.dumps({"undepleted_width_um": 0.0})
     )
 
-    row, _, _ = field_circuit(tmp_path, device)
+    row, solved_f, _ = field_circuit(tmp_path, device)
 
     assert row is None
+    assert solved_f is None
 
 
 def test_field_gives_a_device_the_capacitance_of_its_weighting_field(tmp_path):
@@ -536,18 +542,64 @@ def _hpk_at_200_v(folder, **keys):
     return device
 
 
-def test_field_gives_a_device_on_a_resistive_layer_the_capacitance_it_solved_at_its_bias(
+def test_field_gives_a_device_on_a_resistive_layer_its_weighting_capacitance(
     tmp_path,
 ):
-    # the weighting field of a resistive layer is that of one plane electrode;
-    # the device takes the 200 pF per cm^2 it solved on its 0.0169 cm^2
+    # the weighting field of a resistive layer is solved on resistive_layer.contact
+    # ("top"), even when read_out_contact lists the RC node name ("node"); the
+    # device takes the 1 pF per cm^2 of the weighting field on its 0.0169 cm^2,
+    # not the 200 pF per cm^2 of 200.0V.cv.json
     device = _hpk_at_200_v(
-        tmp_path, resistive_layer={"sheet_resistance": 630.0, "contact": "top"}
+        tmp_path,
+        read_out_contact=[{"x_span": 0, "y_span": 0, "name": "node"}],
+        resistive_layer={"sheet_resistance": 630.0, "contact": "top"},
     )
 
     _, solved_f, _ = field_circuit(tmp_path, device)
 
-    assert solved_f == pytest.approx(200.0e-12 * 0.0169, rel=1e-12, abs=0)
+    assert isinstance(solved_f, float)
+    assert solved_f == pytest.approx(1.0e-12 * 0.0169, rel=1e-12, abs=0)
+
+
+def test_resistive_layer_missing_weighting_capacitance_or_contact_is_an_error(tmp_path):
+    # Once the weighting field is solved at 200 V, a missing Capacitance_200V.json
+    # for resistive_layer.contact raises ValueError naming both -wf and -ext.
+    device = _device(
+        bias={"electrode": "top", "voltage": 200.0},
+        read_out_contact=[{"x_span": 0, "y_span": 0, "name": "node"}],
+        resistive_layer={"sheet_resistance": 630.0, "contact": "top"},
+    )
+    (tmp_path / "node.json").write_text(
+        json.dumps({"solved": {"undepleted": [200.0], "weighting": [200.0]}})
+    )
+    (tmp_path / "200.0V.undepleted.json").write_text(
+        json.dumps({"undepleted_width_um": 0.0})
+    )
+
+    with pytest.raises(
+        ValueError,
+        match=r"200\.0 V.*Capacitance_200V\.json.*raser field HPK-Si-PiN -wf.*-ext",
+    ):
+        field_circuit(tmp_path, device)
+
+    # A device file with capacitance_pF skips reading Capacitance_<V>V.json.
+    measured = _device(
+        capacitance_pF=4.2,
+        bias={"electrode": "top", "voltage": 200.0},
+        read_out_contact=[{"x_span": 0, "y_span": 0, "name": "node"}],
+        resistive_layer={"sheet_resistance": 630.0, "contact": "top"},
+    )
+    _, solved_measured, _ = field_circuit(tmp_path, measured)
+    assert solved_measured is None
+
+    # Without capacitance_pF, a resistive layer missing resistive_layer.contact is refused.
+    no_contact = _device(
+        bias={"electrode": "top", "voltage": 200.0},
+        read_out_contact=[{"x_span": 0, "y_span": 0, "name": "node"}],
+        resistive_layer={"sheet_resistance": 630.0},
+    )
+    with pytest.raises(ValueError, match=r"resistive_layer\.contact"):
+        weighting_capacitance(tmp_path, no_contact)
 
 
 def test_field_gives_the_same_device_without_a_resistive_layer_its_weighting_capacitance(

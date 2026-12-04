@@ -695,3 +695,90 @@ def test_tcad_weighting_capacitances_with_floating_conductor_conserve_flux_and_r
     assert float_mid["left"] == pytest.approx(float_left["mid"], rel=1e-5, abs=0)
     assert float_mid["left"] > base_mid["left"]
     assert sum(float_mid.values()) > sum(base_mid.values())
+
+
+@pytest.mark.devsim
+def test_import_field_for_resistive_layer_writes_layer_contact_and_matches_analytic_field_circuit(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A resistive-layer TCAD import solves and writes Capacitance_<V>V.json on
+    resistive_layer.contact (not read_out_contact), matching field_circuit end-to-end
+    with the closed-form parallel-plate capacitance."""
+    import json
+
+    import devsim
+
+    from raser.core.device.build_device import Detector
+    from raser.core.device.build_device import device_file
+    from raser.core.field import tcad
+    from raser.core.field.assets import field_pickle_path
+    from raser.core.field.circuit_parameters import VACUUM_PERMITTIVITY_F_CM
+    from raser.core.field.circuit_parameters import field_circuit
+
+    content = json.loads(device_file("HPK-Si-PiN").read_text(encoding="utf-8"))
+    content.pop("capacitance_pF", None)
+    content["bias"] = {"electrode": "top", "voltage": 200.0}
+    content["read_out_contact"] = [{"x_span": 0, "y_span": 0, "name": "node"}]
+    content["resistive_layer"] = {"sheet_resistance": 630.0, "contact": "top"}
+    my_d = Detector("HPK-Si-PiN", content)
+    tdr = _tdr(tmp_path / "resistive.tdr", {"top": 200.0, "bottom": 0.0})
+
+    def _fake_import_tdr(_input_path, output_path):
+        devsim.create_1d_mesh(mesh="res1d")
+        devsim.add_1d_mesh_line(mesh="res1d", pos=0.0, ps=1.0, tag="top")
+        devsim.add_1d_mesh_line(mesh="res1d", pos=10.0, ps=1.0, tag="bottom")
+        devsim.add_1d_contact(mesh="res1d", name="top", tag="top", material="metal")
+        devsim.add_1d_contact(mesh="res1d", name="bottom", tag="bottom", material="metal")
+        devsim.add_1d_region(
+            mesh="res1d", material="Silicon", region="bulk", tag1="top", tag2="bottom"
+        )
+        devsim.finalize_mesh(mesh="res1d")
+        devsim.create_device(mesh="res1d", device="res1d")
+        x = np.array(devsim.get_node_model_values(device="res1d", region="bulk", name="x"))
+        cond_back = x >= 6.0
+        for name, values in (
+            ("eDensity", np.full(len(x), 1e2)),
+            ("hDensity", np.where(cond_back, 1e19, 1e2)),
+            ("DopingConcentration", np.where(cond_back, -1e19, -1e12)),
+            ("eMobility", np.full(len(x), 1450.0)),
+            ("hMobility", np.full(len(x), 500.0)),
+        ):
+            devsim.node_solution(device="res1d", region="bulk", name=name)
+            devsim.set_node_values(
+                device="res1d", region="bulk", name=name, values=[float(v) for v in values]
+            )
+        Path(output_path).write_text("placeholder", encoding="utf-8")
+        return "res1d"
+
+    monkeypatch.setattr(tcad, "import_tdr", _fake_import_tdr)
+    monkeypatch.setattr(tcad, "save_milestone", lambda *args, **kwargs: None)
+    folder = tmp_path / "field"
+    folder.mkdir()
+
+    bias = tcad.import_field(tdr, my_d, folder)
+
+    assert bias == 200.0
+    assert not (folder / "weightingfield" / "node").exists()
+    cap_path = field_pickle_path(
+        folder / "weightingfield" / "top", "Capacitance", 200.0
+    ).with_suffix(".json")
+    stored = json.loads(cap_path.read_text(encoding="utf-8"))
+    expected_per_area = VACUUM_PERMITTIVITY_F_CM * tcad.PERMITTIVITY["Silicon"] / (6.0 * 1e-4)
+    assert stored["unit"] == "F/cm^2"
+    assert stored["of"] == "top"
+    assert stored["total"] == pytest.approx(expected_per_area, rel=1e-6, abs=0)
+
+    # read_of records only resistive_layer.contact, not sheet_resistance.
+    assert tcad.read_of(my_d)["read"]["keys"]["resistive_layer"] == {"contact": "top"}
+
+    # field_circuit consumes the imported Capacitance_200V.json as a whole-device scalar.
+    from raser.core.field.save_milestone import save_solved
+
+    (folder / "200.0V.undepleted.json").write_text(
+        json.dumps({"undepleted_width_um": 0.0}), encoding="utf-8"
+    )
+    save_solved(str(folder), "undepleted", 200.0)
+    row, solved_f, _ = field_circuit(folder, my_d)
+    assert row is None
+    assert isinstance(solved_f, float)
+    assert solved_f == pytest.approx(expected_per_area * 0.0169, rel=1e-6, abs=0)
