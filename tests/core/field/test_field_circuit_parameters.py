@@ -6,7 +6,6 @@ import pytest
 from raser.core.device.build_device import Detector
 from raser.core.device.build_device import device_file
 from raser.core.field.assets import field_pickle_path
-from raser.core.field.circuit_parameters import TCAD_CONVERTED_DEVSIM
 from raser.core.field.circuit_parameters import device_circuit
 from raser.core.field.circuit_parameters import field_circuit
 from raser.core.field.circuit_parameters import junction_capacitance
@@ -623,7 +622,10 @@ def test_missing_weighting_capacitance_after_solving_is_an_error(tmp_path):
         json.dumps({"undepleted_width_um": 0.0})
     )
 
-    with pytest.raises(ValueError, match=r"200\.0 V.*Capacitance_200V\.json"):
+    with pytest.raises(
+        ValueError,
+        match=r"200\.0 V.*Capacitance_200V\.json.*raser field HPK-Si-PiN -wf.*raser field HPK-Si-PiN -ext",
+    ):
         field_circuit(tmp_path, device)
 
 
@@ -648,21 +650,81 @@ def test_device_file_capacitance_ignores_missing_weighting_capacitance(tmp_path)
     }
 
 
-def test_missing_imported_weighting_capacitance_uses_parallel_plate(tmp_path):
-    # Deliberate error: treating this solved weighting node as non-TCAD would raise.
+def test_missing_imported_weighting_capacitance_after_solving_is_an_error(tmp_path):
+    # Deliberate error: converted.devsim no longer exempts a solved weighting node
+    # from missing Capacitance_<V>V.json; both -wf and -ext commands are named.
     device = _device(bias={"electrode": "top", "voltage": 200.0})
     (tmp_path / "node.json").write_text(
         json.dumps({"solved": {"weighting": [200.0]}})
     )
-    (tmp_path / TCAD_CONVERTED_DEVSIM).touch()
+    (tmp_path / "converted.devsim").touch()
+
+    with pytest.raises(
+        ValueError,
+        match=r"200\.0 V.*Capacitance_200V\.json.*raser field HPK-Si-PiN -wf.*raser field HPK-Si-PiN -ext",
+    ):
+        weighting_capacitance(tmp_path, device)
+
+
+def test_imported_field_node_with_capacitance_json_supplies_field_capacitance(tmp_path):
+    # A 2D TCAD-imported multi-strip node (like X1, with converted.devsim) whose
+    # import wrote Capacitance_<V>V.json supplies each electrode's field
+    # capacitance (~1.05 pF/cm * 2.41 cm) instead of the parallel-plate estimate.
+    device = _strips(
+        bias={"electrode": "bot", "voltage": -200.0},
+        l_z=150.0,
+        l_y=24100.0,
+        area_factor=2.41,
+        read_ele_num=2,
+        read_out_contact=[
+            {"x_span": 0, "y_span": 0, "name": "top1"},
+            {"x_span": 0, "y_span": 0, "name": "top2"},
+        ],
+    )
+    (tmp_path / "node.json").write_text(
+        json.dumps({"solved": {"weighting": [-200.0]}})
+    )
+    (tmp_path / "converted.devsim").touch()
+    for electrode, total in (("top1", 1.05e-12), ("top2", 1.08e-12)):
+        stored = field_pickle_path(
+            tmp_path / "weightingfield" / electrode, "Capacitance", -200.0
+        ).with_suffix(".json")
+        stored.parent.mkdir(parents=True, exist_ok=True)
+        stored.write_text(
+            json.dumps(
+                {
+                    "unit": "F/cm",
+                    "of": electrode,
+                    "total": total,
+                    "to": {"bot": 0.50e-12, "other": total - 0.50e-12},
+                }
+            )
+        )
 
     solved_f = weighting_capacitance(tmp_path, device)
-    _, values = device_circuit(device, ["top"], solved_f)
+    _, values = device_circuit(device, ["top1", "top2"], solved_f)
 
-    assert values["junction_capacitance"]["from"] == "parallel plate"
-    assert values["junction_capacitance"]["farad"] == {
-        "top": pytest.approx(device.capacitance * 1e-12, abs=0),
+    assert values["junction_capacitance"] == {
+        "farad": {
+            "top1": pytest.approx(1.05e-12 * 2.41, rel=1e-12, abs=0),
+            "top2": pytest.approx(1.08e-12 * 2.41, rel=1e-12, abs=0),
+        },
+        "from": "field",
     }
+
+    # A repeated single-contact strip row whose Capacitance_<V>V.json lacks
+    # neighbours_coupled (as from a TCAD import) raises ValueError, not KeyError.
+    row_folder = tmp_path / "row_tcad"
+    row_device = _strips()
+    stored_row = field_pickle_path(
+        row_folder / "weightingfield" / "top", "Capacitance", row_device.voltage
+    ).with_suffix(".json")
+    stored_row.parent.mkdir(parents=True)
+    stored_row.write_text(
+        json.dumps({"unit": "F/cm", "of": "top", "total": 1.0e-12, "to": {"bot": 1.0e-12}})
+    )
+    with pytest.raises(ValueError, match=r"neighbours_coupled.*-wf"):
+        field_circuit(row_folder, row_device)
 
 
 def test_pixel_with_one_contact_reuses_its_weighting_capacitance(tmp_path):

@@ -313,3 +313,385 @@ def test_a_flipped_3d_tcad_field_lies_on_the_points_of_its_conductive_part(
     assert potential["values"] == pytest.approx(
         points @ [100.0, 10.0, 1.0] / MICROMETRE, rel=1e-12, abs=1e-12
     )
+
+
+def _gmsh_rect_2d(
+    name: str,
+    xs: list[float],
+    ys: list[float],
+    regions: list[tuple[str, str, int, int]],
+    contacts: list[tuple[str, str, list[tuple[int, int]]]],
+    interfaces: list[tuple[str, str, str, list[tuple[int, int]]]] | None = None,
+) -> None:
+    """Build a 2D rectangular mesh via create_gmsh_mesh (same path as tdr_import):
+    `regions` lists (region_name, material, ix_start, ix_end); `contacts` lists
+    (contact_name, region_name, [(n0, n1), ...]); `interfaces` lists
+    (iface_name, region0, region1, [(n0, n1), ...])."""
+    import devsim
+
+    if interfaces is None:
+        interfaces = []
+    ny = len(ys)
+
+    def node(ix: int, iy: int) -> int:
+        return ix * ny + iy
+
+    coordinates: list[float] = []
+    for x_val in xs:
+        for y_val in ys:
+            coordinates.extend([float(x_val), float(y_val), 0.0])
+
+    physical_names = (
+        [region_name for region_name, _, _, _ in regions]
+        + [contact_name for contact_name, _, _ in contacts]
+        + [iface_name for iface_name, _, _, _ in interfaces]
+    )
+    physical_index = {pname: idx for idx, pname in enumerate(physical_names)}
+
+    elements: list[int] = []
+    for region_name, _, ix_start, ix_end in regions:
+        pidx = physical_index[region_name]
+        for ix in range(ix_start, ix_end):
+            for iy in range(ny - 1):
+                a = node(ix, iy)
+                b = node(ix + 1, iy)
+                c = node(ix + 1, iy + 1)
+                d = node(ix, iy + 1)
+                elements.extend([2, pidx, a, b, c, 2, pidx, a, c, d])
+    for contact_name, _, edges in contacts:
+        pidx = physical_index[contact_name]
+        for n0, n1 in edges:
+            elements.extend([1, pidx, n0, n1])
+    for iface_name, _, _, edges in interfaces:
+        pidx = physical_index[iface_name]
+        for n0, n1 in edges:
+            elements.extend([1, pidx, n0, n1])
+
+    devsim.create_gmsh_mesh(
+        mesh=name,
+        coordinates=coordinates,
+        physical_names=physical_names,
+        elements=elements,
+    )
+    for region_name, material, _, _ in regions:
+        devsim.add_gmsh_region(
+            mesh=name, gmsh_name=region_name, region=region_name, material=material
+        )
+    for contact_name, region_name, _ in contacts:
+        devsim.add_gmsh_contact(
+            mesh=name,
+            gmsh_name=contact_name,
+            name=contact_name,
+            region=region_name,
+            material="metal",
+        )
+    for iface_name, region0, region1, _ in interfaces:
+        devsim.add_gmsh_interface(
+            mesh=name,
+            gmsh_name=iface_name,
+            name=iface_name,
+            region0=region0,
+            region1=region1,
+        )
+    devsim.finalize_mesh(mesh=name)
+    devsim.create_device(mesh=name, device=name)
+
+
+@pytest.mark.devsim
+def test_tcad_weighting_capacitances_match_analytic_parallel_plate_and_series_dielectrics() -> (
+    None
+):
+    """1D silicon slab with a conductive tail and 2D Oxide+Silicon series stack
+    match closed-form parallel-plate / series-capacitor formulas in F/cm^2 and F/cm."""
+    import devsim
+
+    from raser.core.field.circuit_parameters import VACUUM_PERMITTIVITY_F_CM
+    from raser.core.field.tcad import PERMITTIVITY
+    from raser.core.field.tcad import capacitances
+    from raser.core.field.tcad import set_up_weighting
+    from raser.core.field.tcad import solve_weighting
+
+    # 1D: 10 um Silicon bar, x >= 6 um conductive -> 6 um dielectric slab.
+    devsim.create_1d_mesh(mesh="bar1d")
+    devsim.add_1d_mesh_line(mesh="bar1d", pos=0.0, ps=1.0, tag="top")
+    devsim.add_1d_mesh_line(mesh="bar1d", pos=10.0, ps=1.0, tag="bottom")
+    devsim.add_1d_contact(mesh="bar1d", name="top", tag="top", material="metal")
+    devsim.add_1d_contact(mesh="bar1d", name="bottom", tag="bottom", material="metal")
+    devsim.add_1d_region(mesh="bar1d", material="Silicon", region="bulk", tag1="top", tag2="bottom")
+    devsim.finalize_mesh(mesh="bar1d")
+    devsim.create_device(mesh="bar1d", device="bar1d")
+    try:
+        x = np.array(devsim.get_node_model_values(device="bar1d", region="bulk", name="x"))
+        held_by = set_up_weighting("bar1d", 1, {"bulk": (x >= 6.0).astype(float)})
+        solve_weighting("bar1d", held_by, "top")
+        cap_top = capacitances("bar1d", 1, held_by, "top")
+        solve_weighting("bar1d", held_by, "bottom")
+        cap_bottom = capacitances("bar1d", 1, held_by, "bottom")
+        # An electrode with no held mesh nodes is refused instead of returning 0.
+        empty_top = {"bulk": [None if c == "top" else c for c in held_by["bulk"]]}
+        with pytest.raises(ValueError, match=r"contact top.*has no nodes"):
+            capacitances("bar1d", 1, empty_top, "top")
+    finally:
+        devsim.reset_devsim()
+
+    expected_1d = VACUUM_PERMITTIVITY_F_CM * PERMITTIVITY["Silicon"] / (6.0 * 1e-4)
+    assert cap_top["bottom"] == pytest.approx(expected_1d, rel=1e-6, abs=0)
+    assert cap_bottom["top"] == pytest.approx(expected_1d, rel=1e-6, abs=0)
+
+    # 2D: 20 um wide, 2 um Oxide (eps=3.9) + 8 um Silicon (eps=11.9, x >= 8 um conductive -> 6 um depleted).
+    xs = [float(ix) for ix in range(11)]
+    ys = [float(2 * iy) for iy in range(11)]
+    ny = len(ys)
+    _gmsh_rect_2d(
+        "stack2d",
+        xs,
+        ys,
+        regions=[("oxide", "Oxide", 0, 2), ("bulk", "Silicon", 2, 10)],
+        contacts=[
+            ("top", "oxide", [(0 * ny + iy, 0 * ny + iy + 1) for iy in range(ny - 1)]),
+            ("bottom", "bulk", [(10 * ny + iy, 10 * ny + iy + 1) for iy in range(ny - 1)]),
+        ],
+        interfaces=[
+            (
+                "ox_si",
+                "oxide",
+                "bulk",
+                [(2 * ny + iy, 2 * ny + iy + 1) for iy in range(ny - 1)],
+            )
+        ],
+    )
+    try:
+        x_ox = np.array(devsim.get_node_model_values(device="stack2d", region="oxide", name="x"))
+        x_si = np.array(devsim.get_node_model_values(device="stack2d", region="bulk", name="x"))
+        held_by = set_up_weighting(
+            "stack2d",
+            2,
+            {"oxide": np.zeros(len(x_ox)), "bulk": (x_si >= 8.0).astype(float)},
+        )
+        solve_weighting("stack2d", held_by, "top")
+        cap_2d = capacitances("stack2d", 2, held_by, "top")
+    finally:
+        devsim.reset_devsim()
+
+    expected_2d = (
+        VACUUM_PERMITTIVITY_F_CM
+        * 20.0
+        / (2.0 / PERMITTIVITY["Oxide"] + 6.0 / PERMITTIVITY["Silicon"])
+    )
+    assert cap_2d["bottom"] == pytest.approx(expected_2d, rel=1e-5, abs=0)
+
+
+def _three_strip_2d(name: str) -> None:
+    """A 2D silicon slab 10 um deep and 30 um wide with three symmetric top strips
+    (left, mid, right) and one back contact (bottom), built via create_gmsh_mesh."""
+    xs = [float(ix) for ix in range(11)]
+    ys = [float(iy) for iy in range(31)]
+    ny = len(ys)
+    _gmsh_rect_2d(
+        name,
+        xs,
+        ys,
+        regions=[("bulk", "Silicon", 0, 10)],
+        contacts=[
+            ("left", "bulk", [(iy, iy + 1) for iy in range(2, 6)]),
+            ("mid", "bulk", [(iy, iy + 1) for iy in range(13, 17)]),
+            ("right", "bulk", [(iy, iy + 1) for iy in range(24, 28)]),
+            ("bottom", "bulk", [(10 * ny + iy, 10 * ny + iy + 1) for iy in range(ny - 1)]),
+        ],
+    )
+
+
+@pytest.mark.devsim
+def test_tcad_weighting_capacitances_satisfy_reciprocity_and_refuse_shorted_electrodes() -> (
+    None
+):
+    """In a three-strip 2D sensor, C(mid, left) == C(left, mid), left/right are
+    symmetric, inter-strip coupling adds to the back capacitance, and a conductive
+    path joining two electrodes raises ValueError."""
+    import devsim
+
+    from raser.core.field.tcad import capacitances
+    from raser.core.field.tcad import set_up_weighting
+    from raser.core.field.tcad import solve_weighting
+
+    _three_strip_2d("strips3")
+    try:
+        x = np.array(devsim.get_node_model_values(device="strips3", region="bulk", name="x"))
+        held_by = set_up_weighting("strips3", 2, {"bulk": (x >= 8.0).astype(float)})
+        solve_weighting("strips3", held_by, "mid")
+        to_mid = capacitances("strips3", 2, held_by, "mid")
+        solve_weighting("strips3", held_by, "left")
+        to_left = capacitances("strips3", 2, held_by, "left")
+    finally:
+        devsim.reset_devsim()
+
+    assert to_mid["left"] == pytest.approx(to_mid["right"], rel=1e-5, abs=0)
+    assert to_mid["left"] == pytest.approx(to_left["mid"], rel=1e-5, abs=0)
+    assert to_mid["left"] > 0.0
+    assert sum(to_mid.values()) > to_mid["bottom"]
+
+    # Conductive bulk spanning all nodes shorts the electrodes -> ValueError.
+    _three_strip_2d("shorted")
+    try:
+        x = np.array(devsim.get_node_model_values(device="shorted", region="bulk", name="x"))
+        held_by = set_up_weighting("shorted", 2, {"bulk": np.ones(len(x))})
+        solve_weighting("shorted", held_by, "mid")
+        with pytest.raises(ValueError, match="conductive piece.*joins the electrodes"):
+            capacitances("shorted", 2, held_by, "mid")
+    finally:
+        devsim.reset_devsim()
+
+
+@pytest.mark.devsim
+def test_import_field_writes_capacitance_json_for_each_readout_electrode(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """tcad.import_field writes weightingfield/<contact>/Capacitance_<V>V.json
+    with unit, of, total and to for every listed readout electrode."""
+    import json
+
+    import devsim
+
+    from raser.core.device.build_device import Detector
+    from raser.core.device.build_device import device_file
+    from raser.core.field import tcad
+    from raser.core.field.assets import field_pickle_path
+
+    content = json.loads(device_file("CMOS_strip_tcad").read_text(encoding="utf-8"))
+    content["bias"] = {"electrode": "bottom", "voltage": -200.0}
+    content["read_out_contact"] = [
+        {"x_span": 0, "y_span": 0, "name": "left"},
+        {"x_span": 0, "y_span": 0, "name": "right"},
+    ]
+    my_d = Detector("CMOS_strip_tcad", content)
+    tdr = _tdr(tmp_path / "solved.tdr", {"bottom": -200.0, "left": 0.0, "right": 0.0})
+
+    def _fake_import_tdr(_input_path, output_path):
+        _three_strip_2d("imported")
+        x = np.array(devsim.get_node_model_values(device="imported", region="bulk", name="x"))
+        conductive_back = x >= 8.0
+        for name, values in (
+            ("eDensity", np.full(len(x), 1e2)),
+            ("hDensity", np.where(conductive_back, 1e19, 1e2)),
+            ("DopingConcentration", np.where(conductive_back, -1e19, -1e12)),
+            ("eMobility", np.full(len(x), 1450.0)),
+            ("hMobility", np.full(len(x), 500.0)),
+        ):
+            devsim.node_solution(device="imported", region="bulk", name=name)
+            devsim.set_node_values(
+                device="imported", region="bulk", name=name, values=[float(v) for v in values]
+            )
+        Path(output_path).write_text("placeholder", encoding="utf-8")
+        return "imported"
+
+    monkeypatch.setattr(tcad, "import_tdr", _fake_import_tdr)
+    monkeypatch.setattr(tcad, "save_milestone", lambda *args, **kwargs: None)
+    folder = tmp_path / "field"
+    folder.mkdir()
+
+    bias = tcad.import_field(tdr, my_d, folder)
+
+    assert bias == -200.0
+    left_json = json.loads(
+        field_pickle_path(folder / "weightingfield" / "left", "Capacitance", -200.0)
+        .with_suffix(".json")
+        .read_text(encoding="utf-8")
+    )
+    right_json = json.loads(
+        field_pickle_path(folder / "weightingfield" / "right", "Capacitance", -200.0)
+        .with_suffix(".json")
+        .read_text(encoding="utf-8")
+    )
+    assert left_json["unit"] == "F/cm"
+    assert left_json["of"] == "left"
+    assert right_json["of"] == "right"
+    # Strip width 3 um over 8 um depleted silicon: fringing raises C(left, bottom)
+    # above the 1D parallel-plate slab estimate for a 3 um strip.
+    from raser.core.field.circuit_parameters import VACUUM_PERMITTIVITY_F_CM
+    from raser.core.field.tcad import PERMITTIVITY
+
+    plate_bound = VACUUM_PERMITTIVITY_F_CM * PERMITTIVITY["Silicon"] * 3.0 / 8.0
+    assert left_json["to"]["bottom"] > plate_bound
+    assert left_json["total"] > left_json["to"]["bottom"]
+    assert left_json["total"] == pytest.approx(sum(left_json["to"].values()), rel=1e-12, abs=0)
+    assert left_json["total"] == pytest.approx(right_json["total"], rel=1e-5, abs=0)
+    assert left_json["to"]["right"] == pytest.approx(right_json["to"]["left"], rel=1e-5, abs=0)
+    recorded = json.loads((folder / "node.json").read_text(encoding="utf-8"))
+    assert -200.0 in recorded["solved"]["weighting"]
+
+
+@pytest.mark.devsim
+def test_tcad_weighting_capacitances_with_floating_conductor_conserve_flux_and_reciprocity() -> (
+    None
+):
+    """An isolated floating conductive island floats to a uniform intermediate
+    potential with zero net charge, preserves reciprocity and Gauss conservation
+    on the active electrode, and increases inter-strip coupling."""
+    import devsim
+
+    from raser.core.field.circuit_parameters import VACUUM_PERMITTIVITY_F_CM
+    from raser.core.field.tcad import capacitances
+    from raser.core.field.tcad import set_up_weighting
+    from raser.core.field.tcad import solve_weighting
+
+    _three_strip_2d("no_float")
+    try:
+        x = np.array(devsim.get_node_model_values(device="no_float", region="bulk", name="x"))
+        held_by = set_up_weighting("no_float", 2, {"bulk": (x >= 8.0).astype(float)})
+        solve_weighting("no_float", held_by, "mid")
+        base_mid = capacitances("no_float", 2, held_by, "mid")
+    finally:
+        devsim.reset_devsim()
+
+    _three_strip_2d("with_float")
+    try:
+        x = np.array(devsim.get_node_model_values(device="with_float", region="bulk", name="x"))
+        y = np.array(devsim.get_node_model_values(device="with_float", region="bulk", name="y"))
+        island = (x >= 2.0) & (x <= 4.0) & (y >= 8.0) & (y <= 22.0)
+        cond = ((x >= 8.0) | island).astype(float)
+        held_by = set_up_weighting("with_float", 2, {"bulk": cond})
+
+        solve_weighting("with_float", held_by, "mid")
+        pot = np.array(
+            devsim.get_node_model_values(device="with_float", region="bulk", name="Potential")
+        )
+        island_pot = pot[island]
+        assert island_pot.max() - island_pot.min() < 1e-6
+        assert 0.05 < float(island_pot.mean()) < 0.95
+
+        # Active electrode outward flux equals sum of capacitances to all other contacts
+        # (proving the floating island carries zero net charge).
+        n0 = np.asarray(
+            devsim.get_edge_model_values(device="with_float", region="bulk", name="node_index@n0"),
+            dtype=int,
+        )
+        n1 = np.asarray(
+            devsim.get_edge_model_values(device="with_float", region="bulk", name="node_index@n1"),
+            dtype=int,
+        )
+        eflux = np.asarray(
+            devsim.get_edge_model_values(device="with_float", region="bulk", name="EdgeCouple"),
+            dtype=float,
+        ) * np.asarray(
+            devsim.get_edge_model_values(device="with_float", region="bulk", name="WeightingFlux"),
+            dtype=float,
+        )
+        mid_nodes = np.array([c == "mid" for c in held_by["bulk"]], dtype=bool)
+        active_flux = float(
+            eflux[mid_nodes[n0] & ~mid_nodes[n1]].sum()
+            - eflux[mid_nodes[n1] & ~mid_nodes[n0]].sum()
+        )
+        float_mid = capacitances("with_float", 2, held_by, "mid")
+
+        solve_weighting("with_float", held_by, "left")
+        float_left = capacitances("with_float", 2, held_by, "left")
+    finally:
+        devsim.reset_devsim()
+
+    assert active_flux * VACUUM_PERMITTIVITY_F_CM == pytest.approx(
+        sum(float_mid.values()), rel=1e-5, abs=0
+    )
+    assert float_mid["left"] == pytest.approx(float_mid["right"], rel=1e-5, abs=0)
+    assert float_mid["left"] == pytest.approx(float_left["mid"], rel=1e-5, abs=0)
+    assert float_mid["left"] > base_mid["left"]
+    assert sum(float_mid.values()) > sum(base_mid.values())
