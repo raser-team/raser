@@ -148,7 +148,14 @@ def _energies(material, source, generator, count, length):
 
 def _clip_to_volume(start, end, my_d):
     """The part of the segment from `start` to `end` inside the active volume
-    [0, l_x] x [0, l_y] x [0, l_z], or None when it does not enter it."""
+    [0, l_x] x [0, l_y] x [0, l_z], or None when it does not enter it.
+
+    A zero-length segment inside the volume is no hit. The endpoints of a
+    clipped piece are pinned to the face they meet, so rounding cannot put a
+    coordinate a hair outside the volume.
+    """
+    if all(start[axis] == end[axis] for axis in range(3)):
+        return None
     enter, leave = 0.0, 1.0
     for axis, size in enumerate((my_d.l_x, my_d.l_y, my_d.l_z)):
         begin = start[axis]
@@ -167,11 +174,15 @@ def _clip_to_volume(start, end, my_d):
     if leave <= enter:
         return None
     if enter == 0.0 and leave == 1.0:
-        return list(start), list(end)
-    return (
-        [start[axis] + enter * (end[axis] - start[axis]) for axis in range(3)],
-        [start[axis] + leave * (end[axis] - start[axis]) for axis in range(3)],
-    )
+        first, second = list(start), list(end)
+    else:
+        first = [start[axis] + enter * (end[axis] - start[axis]) for axis in range(3)]
+        second = [start[axis] + leave * (end[axis] - start[axis]) for axis in range(3)]
+    sizes = (my_d.l_x, my_d.l_y, my_d.l_z)
+    for point in (first, second):
+        for axis, size in enumerate(sizes):
+            point[axis] = min(max(point[axis], 0.0), size)
+    return first, second
 
 
 def _count(source, length, max_step):
@@ -224,9 +235,11 @@ def _multi_slot_event(
         z_front, z_back = placed.active_z
         length = (z_back - z_front) * along
         count = _count(source, length, max_step)
-        slot_energies = _energies(my_d.material, source, generator, count, length)
+        # The pieces inside the device across x and y are chosen before any
+        # energy is drawn: the length and count that stay set the Landau
+        # parameters of the slot, so a discarded piece does not lower them.
         kept = []
-        for k, energy in enumerate(slot_energies):
+        for k in range(count):
             middle = placed.to_device(
                 *_point_on_track(slopes, z_front + (k + 0.5) / count * (z_back - z_front))
             )
@@ -235,10 +248,17 @@ def _multi_slot_event(
             begin = placed.to_device(
                 *_point_on_track(slopes, z_front + k / count * (z_back - z_front))
             )
-            kept.append((middle, begin, energy))
-        energies[slot] = sum(energy for _, _, energy in kept)
+            kept.append((middle, begin))
+        retained = len(kept)
+        retained_length = length * retained / count if retained else 0.0
+        slot_energies = (
+            _energies(my_d.material, source, generator, retained, retained_length)
+            if retained
+            else []
+        )
+        energies[slot] = sum(slot_energies)
         first_times[slot] = 0.0
-        for middle, begin, energy in kept:
+        for (middle, begin), energy in zip(kept, slot_energies):
             detector.append(slot)
             for axis, name in enumerate(("x", "y", "z")):
                 columns[name].append(middle[axis])

@@ -67,20 +67,20 @@ $$p(Y) = \frac{1}{\pi \sigma}\int_0^\infty e^{-t \ln t - \lambda t}\sin(\pi t)\,
 - $\mu,\sigma$：式 (6) 的位置参数与尺度参数，对第 $k$ 段取式 (5) 括号里的两个值，$\text{MeV}$；
 - $E_k$：第 $k$ 段沉积能量，$\text{MeV}$。
 
-ROOT 的 Landau 是稳定分布，$n$ 段独立抽样之和的位置参数为各段位置参数之和再加 $\xi_L \ln n$。式 (5) 的每段位置参数减去 $\xi_L\ln n/n$，所以总能损分布不随段数变：$n = 1$ 时就是位置 $m_L$、尺度 $\xi_L$ 的一条朗道分布。
+ROOT 的 Landau 是稳定分布，$n$ 段独立抽样之和的位置参数为各段位置参数之和再加 $\xi_L \ln n$。式 (5) 的每段位置参数减去 $\xi_L\ln n/n$，所以在逐段把能量截到零之前，总能损分布不随段数变：$n = 1$ 时就是位置 $m_L$、尺度 $\xi_L$ 的一条朗道分布。逐段 $\max(0, Y)$ 之后严格稳定性不再成立。
 
 由 `mip_deposits` 实现。随后每段的对数仍按式 (1)、(2) 由 `ionized_pairs` 给出，所以 `landau_sampling` 为 `false`、`fano` 为 `false` 时每 $\mu\text{m}$ 恰好 $n_{\text{MIP}}$ 对。只支持两种材料：
 
 | 材料 | `PAIRS_PER_UM`（$\mu\text{m}^{-1}$） | $dE/dx$（$\text{MeV}/\mu\text{m}$） | `LANDAU_WIDTH_MEV_PER_UM`（$\text{MeV}/\mu\text{m}$） |
 | --- | --- | --- | --- |
-| `"Si"` | `80.0` | `2.88e-4` | `1.78e-5` |
-| `"SiC"` | `55.0` | `4.31e-4` | `2.46e-5` |
+| `"Si"` | `80.0` | `2.88e-4` | `2.0e-5` |
+| `"SiC"` | `55.0` | `4.31e-4` | `3.2e-5` |
 
 Si 每 $\mu\text{m}$ 约 $80$ 对：$300\ \mu\text{m}$ 硅的最可几电荷约 $23\,000\ e$，即约 $77\ e/\mu\text{m}$ [8, 14]。SiC 约 $55$ 对$/\mu\text{m}$，按 $7.83\ \text{eV}$ 与 MIP 能损换算。Landau 宽度按 PDG 第 34 章 [8] 的
 
 $$w = \frac{K}{2}\left\langle\frac{Z}{A}\right\rangle\frac{\rho}{\beta^2} \times 10^{-4} \tag{4a}$$
 
-取 $\beta = 1$，其中 $K/2 = 0.1535\ \text{MeV cm}^2/\text{g}$，$\rho$ 为密度（$\text{g/cm}^3$），$10^{-4}$ 把每 $\text{cm}$ 换成每 $\mu\text{m}$：Si（$\langle Z/A\rangle = 0.4985$，$\rho = 2.329$）为 $1.78\times10^{-5}\ \text{MeV}/\mu\text{m}$，4H-SiC（$\langle Z/A\rangle = 0.4988$，$\rho = 3.211$）为 $2.46\times10^{-5}\ \text{MeV}/\mu\text{m}$。
+取 $\beta = 1$，其中 $K/2 = 0.1535\ \text{MeV cm}^2/\text{g}$，$\rho$ 为密度（$\text{g/cm}^3$），$10^{-4}$ 把每 $\text{cm}$ 换成每 $\mu\text{m}$：Si（$\langle Z/A\rangle = 0.4985$，$\rho = 2.329$）为 $1.78\times10^{-5}\ \text{MeV}/\mu\text{m}$，4H-SiC（$\langle Z/A\rangle = 0.4988$，$\rho = 3.211$）为 $2.46\times10^{-5}\ \text{MeV}/\mu\text{m}$。代码取略宽的 $2.0\times10^{-5}$ 与 $3.2\times10^{-5}\ \text{MeV}/\mu\text{m}$ 作 Landau 宽度，与表中一致。
 
 ### 激光的单光子与双光子吸收
 
@@ -305,7 +305,7 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 
 1. 源含 `_SOURCE_KEYS`（`name`、`kind`、`description`、`start`、`end`、`position_range_um`、`direction_sigma_mrad`、`packets`、`landau_sampling`）以外的键时抛 `ValueError`；缺 `landau_sampling` 时抛 `ValueError`；材料不在 `PAIRS_PER_UM` 中时抛 `ValueError`。
 2. 由 `generation(events, generated, generated_limit, recorded)` 给出事例号 $0, 1, \dots$：按生成数运行时共 `generated` 个；按记录数运行时生成到记录数等于 `events` 为止，生成数达到 `generated_limit` 仍不够时抛 `RuntimeError`。全部抽样用同一条流 `stream("toy_mip")`。
-3. 每个事例的径迹端点（`_track_ends`）：起点缺省 $(l_x/2, l_y/2, 0)$，终点缺省 $(l_x/2, l_y/2, l_z)$。有 `position_range_um` 时依次抽 $x_s \sim U(x_{\text{lo}}, x_{\text{hi}})$、$y_s \sim U(y_{\text{lo}}, y_{\text{hi}})$（`"x"`、`"y"` 两项都要给）。有 `direction_sigma_mrad` 时，对 `"x"`、`"y"` 中 $\sigma > 0$ 的分量抽斜率 $k_u \sim \mathcal{N}(0, (10^{-3}\sigma_u)^2)$。抽过起点或斜率时，终点横坐标改为 $u_e = u_s + k_u (z_e - z_s)$。单槽位时再求径迹与有源体 $[0, l_x] \times [0, l_y] \times [0, l_z]$ 的交段，交长为 $0$（包括只在一个点上相切）时该事例不记录，其后只用交段的两个端点作起点与终点；整条径迹都在有源体内时端点不变。
+3. 每个事例的径迹端点（`_track_ends`）：起点缺省 $(l_x/2, l_y/2, 0)$，终点缺省 $(l_x/2, l_y/2, l_z)$。有 `position_range_um` 时依次抽 $x_s \sim U(x_{\text{lo}}, x_{\text{hi}})$、$y_s \sim U(y_{\text{lo}}, y_{\text{hi}})$（`"x"`、`"y"` 两项都要给）。有 `direction_sigma_mrad` 时，对 `"x"`、`"y"` 中 $\sigma > 0$ 的分量抽斜率 $k_u \sim \mathcal{N}(0, (10^{-3}\sigma_u)^2)$。抽过起点或斜率时，终点横坐标改为 $u_e = u_s + k_u (z_e - z_s)$。单槽位时再求径迹与有源体 $[0, l_x] \times [0, l_y] \times [0, l_z]$ 的交段，交长为 $0$（包括只在一个点上相切，以及起终点重合）时该事例不记录，其后只用交段的两个端点作起点与终点；求得的端点坐标钳到所在面的边界值，不让舍入把交点放到体外 $10^{-16}\ \mu\text{m}$ 量级以外；整条径迹都在有源体内时端点不变。
 4. 段数 $n$：给了 `packets` 时取 `int(packets)`，否则 $n = \lceil L / \texttt{maxstep} \rceil$，$L$ 为有源体内那一段的长度（$\mu\text{m}$）。每段长度 $\Delta l = L/n$，按式 (5) 依次抽各段能量。
 5. 事例总能量 $\sum_k E_k$ 不大于 `0` 或不在 `windows["Device"]` 内时不记录。toy MIP 保留能量为 $0$ 的段。
 6. 第 $k$ 段（$k = 0, \dots, n-1$）的位置取段中点，起点取段的前端，二者都在起点到终点的连线上按 $\frac{k + 0.5}{n}$ 与 $\frac{k}{n}$ 插值，时刻 $0.0\ \text{s}$，探测器名 `"Device"`。
@@ -315,7 +315,7 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 
 - 源含 `start`、`end`、`position_range_um` 时抛 `ValueError`（多槽位时径迹从装置的源出发）。
 - 起点 $\mathbf{r}_s$ 取源所在的世界原点 $(0, 0, 0)$，方向沿 $+z$（`[0, 0, 1]`）；有 `direction_sigma_mrad` 时按第 3 步抽斜率，作为方向的 $dx/dz$、$dy/dz$（方向向量为 $(k_x, k_y, 1)$）。
-- 对 `devices` 的每个槽位，取径迹在槽位有源层 $z$ 区间（`"upstream"` 时为 $[P_z,\ P_z + l_z]$，`"downstream"` 时为 $[P_z - l_z,\ P_z]$）内的一段，长度 $L$ 按第 4 步分段，每段中点和起点按式 (18) 的逆变换换到该槽位的器件坐标，横向落在 $[0, l_x] \times [0, l_y]$ 以外的段舍去，探测器名为槽位名，时刻 $0.0\ \text{s}$。
+- 对 `devices` 的每个槽位，取径迹在槽位有源层 $z$ 区间（`"upstream"` 时为 $[P_z,\ P_z + l_z]$，`"downstream"` 时为 $[P_z - l_z,\ P_z]$）内的一段，长度 $L$ 按第 4 步分段，每段中点和起点按式 (18) 的逆变换换到该槽位的器件坐标，横向落在 $[0, l_x] \times [0, l_y]$ 以外的段舍去；先数出留下的段数与对应的长度 $L_s$、段数 $n_s$，按 $L_s$、$n_s$ 计算式 (5) 的 Landau 参数并抽留下的段能量（`landau_sampling` 为 `false` 时按 $L_s$ 均分），再进入第 5 步的能窗判选；探测器名为槽位名，时刻 $0.0\ \text{s}$。被舍去的段不摊薄留下段的 Landau 位置。
 - 第 5 步按式 (19)–(20) 对各槽位能量窗 `windows`、`require` 与 `coincidence_window_ns` 判选记录（所有命中槽位时刻均为 $0.0\ \text{s}$）；保留所有槽位的段并按 `devices` 的顺序首尾相接。
 
 ### 激光载流子群
@@ -498,7 +498,7 @@ GDML 文件中含字符串 `RASER_GDML_WRAPPER_WORLD` 时，GDML 的世界体直
 | `gdml.file` | 无（必填） | 无 | GDML 文件路径；依次按绝对路径、各组件根下的该路径、各组件根下 `deposit/<file>`、`src/raser/<file>` 查找；为空抛 `ValueError`，找不到抛 `FileNotFoundError` |
 | `gdml.top_volume` | `None` | 无 | 要放置的逻辑体名；文件中没有该名字或未给时放置 GDML 的世界体 |
 | `gdml.validate` | `False` | 无 | 读取时是否校验 GDML schema |
-| `gdml.auto_center` | `True` | 无 | 是否减去 GDML 中全部 `<position>` 坐标包围盒的中心；各坐标按其 `unit`（GDML 长度单位，如 `nm`、`um`、`mm`、`cm`、`m`）换算为 $\mu\text{m}$ |
+| `gdml.auto_center` | `True` | 无 | 是否减去 GDML 中全部 `<position>` 坐标包围盒的中心；各坐标按其 `unit`（Geant4 长度单位，缩写与全名均可，如 `nm`/`nanometer`、`um`/`micrometer`、`mm`/`millimeter`、`cm`/`centimeter`、`m`/`meter`、`km`/`kilometer`）换算为 $\mu\text{m}$，坐标可写常量或简单算术表达式（如 `2*p`，常量取自 `<define>`）；未知单位或无法解析的表达式抛 `ValueError`，不静默略过 |
 | `gdml.position_um` | `[0.0, 0.0, 0.0]` | $\mu\text{m}$ | 导入几何体的平移；长度不为 `3` 时按零处理 |
 | `gdml.rotation_xyz` | `[0.0, 0.0, 0.0]` | 度 | 依次绕 $x$、$y$、$z$ 轴的转角 |
 | `gdml.placement_name` | `"ImportedGDML"` | 无 | 导入几何体的物理体名 |

@@ -6,6 +6,7 @@ Description:  wavefrom_stats.py
 '''
 
 
+import math
 import os
 from array import array
 from pathlib import Path
@@ -53,6 +54,16 @@ def calibration_histogram():
         CALIBRATION_LOW,
         CALIBRATION_HIGH,
     )
+
+
+def calibration_offset(value):
+    """Offset of a position from the nearest electrode centre in [-0.5, 0.5).
+
+    The upper end is excluded so that a point exactly half a pitch above a
+    centre lands in the first visible bin of the calibration histogram
+    instead of the overflow bin.
+    """
+    return value - math.floor(value + 0.5)
 
 
 def landau_mpv(location, scale):
@@ -438,7 +449,7 @@ class WaveformStatistics:
 
         histo=calibration_histogram()
         for i in range(0,len(new_data)):
-            histo.Fill(new_original_x[i]/pitch_x - round(new_original_x[i]/pitch_x), new_data[i]- round(new_data[i]),)
+            histo.Fill(calibration_offset(new_original_x[i] / pitch_x), calibration_offset(new_data[i]))
 
         histo.GetXaxis().SetTitle("Original x")
         histo.GetYaxis().SetTitle("Reconstructed x")

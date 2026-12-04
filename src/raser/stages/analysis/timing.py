@@ -72,6 +72,32 @@ def event_times(tables):
     columns = {name: [] for name in names}
     named_fractions = {}
     for place, experiment, nodes, table in tables:
+        # The keys of a table must be unique before any event is read: two
+        # equal fractions would fill one column twice and leave the other
+        # columns, truth included, with a single event per pair.
+        fractions = []
+        seen = {}
+        for part in table.fractions:
+            part = float(part)
+            percent = round(100 * part)
+            if percent in seen:
+                if seen[percent] == part:
+                    raise ValueError(
+                        f"{experiment}: CFD fraction {part!r} appears twice; "
+                        "the CFD keys of a table must be unique"
+                    )
+                raise ValueError(
+                    f"{experiment}: CFD fractions {seen[percent]!r} and {part!r} "
+                    f"both round to the key CFD{percent}"
+                )
+            seen[percent] = part
+            named = named_fractions.setdefault(percent, part)
+            if named != part:
+                raise ValueError(
+                    f"{experiment}: CFD fractions {named!r} and {part!r} "
+                    f"both round to the key CFD{percent}"
+                )
+            fractions.append(percent)
         deposits = slice_file(experiment, nodes, "deposit")
         earliest = {event.event: min(event.t) for event in read_deposits(str(deposits)).events}
         rows = table.columns
@@ -84,15 +110,7 @@ def event_times(tables):
         for name in ("ToA", "ToT", "amplitude", "baseline", "noise", "CoG"):
             columns[name].append(rows[name][chosen, 0])
         columns["truth"].append(np.array([earliest[number] for number in rows["event"][chosen]], dtype="float64"))
-        for k, part in enumerate(table.fractions):
-            part = float(part)
-            percent = round(100 * part)
-            named = named_fractions.setdefault(percent, part)
-            if named != part:
-                raise ValueError(
-                    f"{experiment}: CFD fractions {named!r} and {part!r} "
-                    f"both round to the key CFD{percent}"
-                )
+        for k, percent in enumerate(fractions):
             columns.setdefault(f"CFD{percent}", []).append(rows["CFD"][chosen, 0, k])
     count = sum(len(table) for *_, table in tables)
     return count, EDGE_SIGN[tables[0][3].edges[0]], {name: np.concatenate(values) for name, values in columns.items()}

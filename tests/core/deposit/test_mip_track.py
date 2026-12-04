@@ -1,9 +1,11 @@
 from types import SimpleNamespace
+from unittest import mock
 
 import numpy as np
 import pytest
 
 from raser.core import seeding
+from raser.core.deposit import mip_track
 from raser.core.deposit.generation import GENERATED_LIMIT
 from raser.core.deposit.mip_track import mip_deposits
 
@@ -104,6 +106,35 @@ def test_a_single_slot_track_outside_the_volume_is_no_hit() -> None:
 
     assert deposits.generated_events == 1
     assert deposits.events == []
+
+
+def test_a_zero_length_segment_inside_the_volume_is_no_hit() -> None:
+    device = SimpleNamespace(l_x=10.0, l_y=10.0, l_z=10.0, material="Si")
+    source = {
+        "landau_sampling": False,
+        "start": [5.0, 5.0, 5.0],
+        "end": [5.0, 5.0, 5.0],
+    }
+
+    deposits = _mip(device, source, None, 2.0, generated=1)
+
+    assert deposits.events == []
+
+
+def test_a_face_intersection_is_pinned_to_the_face() -> None:
+    # the x range is [0, 10] and the track enters it from x = -1.3 at a
+    # fraction whose rounded product is -2.22e-16, a hair outside the volume
+    device = SimpleNamespace(l_x=10.0, l_y=10.0, l_z=10.0, material="Si")
+    source = {
+        "landau_sampling": False,
+        "start": [-1.3, 5.0, 0.0],
+        "end": [0.9, 5.0, 10.0],
+    }
+
+    event = _mip(device, source, 1, 2.0).events[0]
+
+    assert event.x_start[0] == 0.0
+    assert min(event.x_start) >= 0.0 and max(event.x_start) <= device.l_x
 
 
 def test_a_single_slot_track_keeps_only_its_part_inside_the_volume() -> None:
@@ -239,6 +270,43 @@ def test_a_piece_of_the_track_outside_the_device_is_left_out_and_a_miss_is_no_hi
     assert both.events == []
     assert {name for event in anyone.events for name in event.detector} == {"ref"}
     assert len(anyone.events[0].e) == 25
+
+
+def test_a_half_piece_outside_a_slot_keeps_the_landau_of_what_stays() -> None:
+    # a track with slope 1 crosses the 100 x 100 x 50 um dut, placed 225 um
+    # off the axis, and leaves half of each slot behind: one piece of two or
+    # five pieces of ten, both 25 um * sqrt(2) long. The total must follow the
+    # Landau parameters of that retained length, not of the whole slot.
+    seeding.seed_generators(7)
+    devices, layout = _column(ref={}, dut={"offset": [225, 0]})
+    expected = (80 * 3.6e-6 + 1.3558 * 2.0e-5) * 25.0 * np.sqrt(2.0)
+    medians = {}
+    with mock.patch.object(mip_track, "_slopes", return_value=[1.0, 0.0]):
+        for packets in (2, 10):
+            deposits = _mip_slots(
+                devices,
+                layout,
+                "any",
+                source={"landau_sampling": True, "packets": packets},
+                generated=2000,
+            )
+            totals = [
+                sum(
+                    energy
+                    for energy, name in zip(event.e, event.detector)
+                    if name == "dut"
+                )
+                for event in deposits.events
+            ]
+            kept = {
+                sum(1 for name in event.detector if name == "dut")
+                for event in deposits.events
+            }
+            assert kept == {packets // 2}
+            medians[packets] = float(np.median(totals))
+
+    for median in medians.values():
+        assert median == pytest.approx(expected, rel=0.015)
 
 
 def test_the_energy_window_of_each_slot_counts_only_the_pieces_inside_it() -> None:

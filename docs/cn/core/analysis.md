@@ -83,7 +83,7 @@ $$f_{\text{gaus}}(x) = C \exp\!\left(-\frac{(x - \mu)^2}{2\sigma^2}\right) \tag{
 
 $$\sigma_{\text{ps}} = 10^{12}\,\sigma, \qquad \sigma_{\sigma,\text{ps}} = 10^{12}\,\sigma_{\sigma} \tag{9}$$
 
-$$f_{\text{landau}}(x) = C\,\phi_{\text{Landau}}\!\left(\frac{x - \text{MPV}}{\xi}\right) \tag{10}$$
+$$f_{\text{landau}}(x) = C\,\phi_{\text{Landau}}\!\left(\frac{x - m}{\xi}\right) \tag{10}$$
 
 $$\delta x_{\text{orig},i} = \frac{x_{\text{orig},i}}{p_x} - \operatorname{round}\!\left(\frac{x_{\text{orig},i}}{p_x}\right), \qquad \delta g_i = g_i - \operatorname{round}(g_i) \tag{11}$$
 
@@ -93,11 +93,11 @@ $$\delta x_{\text{orig},i} = \frac{x_{\text{orig},i}}{p_x} - \operatorname{round
 - $C$：直方图拟合幅度常数（ROOT 参数 `0`，无量纲）；
 - $\mu, \sigma$：分箱高斯拟合均值（ROOT 参数 `1`）与标准差（ROOT 参数 `2`），单位与被拟合量一致（`ToA` 与 `CFD50` 为 $\text{s}$；重心残差 `gravity_center_*_error` 为电极间距倍数，无量纲）；
 - $\sigma_{\text{ps}}, \sigma_{\sigma,\text{ps}}$：`time_resolution_fit` 中将定时标准差 $\sigma$ 及其拟合误差 $\sigma_\sigma$ 由 $\text{s}$ 乘以 $10^{12}$ 换算至图注显示的数值，$\text{ps}$；
-- $\text{MPV}, \xi$：朗道分布的最可几值与尺度宽度。ROOT `'landau'` 拟合函数的位置参数（ROOT 参数 `1`，代码中记为 `location`）与尺度参数（ROOT 参数 `2`，记为 `scale`）为 $m$ 与 $\xi$；密度峰值在 $m - 0.222783\,\xi$，所以代码按 $\text{MPV} = m - 0.222783\,\xi$ 报告峰位，并把 $\xi$ 单独列出（不把 $\xi$ 当作峰位误差）。图注统一标为 `a.u.`（其中 `ToT` 输入单位为 $\text{s}$，`amplitude` 与 `charge` 随 `InputWaveform` 输入电压单位）；$\phi_{\text{Landau}}$ 为标准朗道核函数；
+- $m, \xi$：式 (10) 的位置参数（ROOT `'landau'` 拟合函数的参数 `1`，代码中记为 `location`）与尺度参数（ROOT 参数 `2`，记为 `scale`）。密度峰值在 $m - 0.222783\,\xi$，所以代码按 $\text{MPV} = m - 0.222783\,\xi$ 报告最可几值，并把 $\xi$ 单独列出（不把 $\xi$ 当作峰位误差）。图注统一标为 `a.u.`（其中 `ToT` 输入单位为 $\text{s}$，`amplitude` 与 `charge` 随 `InputWaveform` 输入电压单位）；$\phi_{\text{Landau}}$ 为标准朗道核函数；
 - $x_{\text{orig},i}$：第 $i$ 个事例的真实径迹横坐标 `original_x`，$\mu\text{m}$；
 - $p_x$：器件 $x$ 方向读出电极有效间距 `pitch_x`，$\mu\text{m}$；
 - $g_i$：第 $i$ 个事例由 `ToT`、`amplitude` 或 `charge` 加权求得的一维团簇重心 `gravity_center_*`（从 `0` 起的连续电极下标，无量纲，由 [reconstruction.md](reconstruction.md) 的 `get_gravity_center_and_cluster_size` 给出）；
-- $\delta x_{\text{orig},i}, \delta g_i$：真实位置与重建重心各自相对最近整数电极中心的单元内归一化偏移量（无量纲，范围 $[-0.5, 0.5]$）。
+- $\delta x_{\text{orig},i}, \delta g_i$：真实位置与重建重心各自相对最近整数电极中心的单元内归一化偏移量（无量纲，范围 $[-0.5, 0.5)$，取 $\delta = u - \lfloor u + 0.5 \rfloor$；恰好 $+0.5$ 归到 $-0.5$，不会落进直方图的溢出箱）。
 
 式 (8) 与式 (10) 分别由 `waveform_stats.py` 中的 `fit_data_normal` 与 `fit_data_landau` 调用 `ROOT.TF1` 内置模型 `'gaus'` 与 `'landau'`（配合 `TH1.Fit` 的 `"ROQ+"` 选项）拟合；式 (9) 与式 (11) 分别由 `WaveformStatistics.time_resolution_fit` 与 `WaveformStatistics.ita_calibration` 实现。薄层电离能损的朗道分布见文献 [6]，半导体条形探测器电荷共享重心与 $\eta$ 位置校准方法见文献 [7]，ROOT 数据分析与拟合框架见文献 [8]。
 
@@ -234,7 +234,7 @@ $$R_{\text{core}} = R(\mathcal{C}) \tag{17}$$
    - `gravity_center_fill` 依次对 `"gravity_center_ToT"`、`"gravity_center_amplitude"`、`"gravity_center_charge"` 滤除 `None` 后取 `[min(data), max(data)]`；若为空触发 `IndexError` 或 `ValueError`，打印 `"No valid data for <model>"` 并直接返回。非空时分 `400` 箱填充 `ROOT.TH1F` 并写出 `<tag>_<model>.pdf` 与 `.C`。箱数 `n2_bin = 10*40` 按条形探测器取值，写死在代码里。
    - `cluster_size_fill` 依次对 `self.data["cluster_size_ToT"]`、`self.data["cluster_size_amplitude"]` 与 `self.data["cluster_charge"]`（输出文件名标签为 `"cluster_size_charge"`）滤除 `None`，填入固定区间 `[0, 11)` 共 `11` 箱的 `ROOT.TH1I`，写出 `<tag>_<model>.pdf` 与 `.C`。
 7. **重心位置残差分箱高斯拟合（`gravity_center_error_fit`）**：依次对 `"gravity_center_ToT_error"`、`"gravity_center_amplitude_error"`、`"gravity_center_charge_error"` 滤除 `None`，取排序中位值 `mid = sorted(data)[int(len(data) / 2)]`；若为空触发 `IndexError`，打印 `"No valid data for <model>"` 并直接返回。非空时在 `[mid - 1, mid + 1]` 内分 `100` 箱填充 `ROOT.TH1F`，调用 `fit_data_normal` 拟合 `'gaus'`，写出 `<tag>_<model>.pdf` 与 `.C`。
-8. **$\eta$ 位置校准二维直方图（`ita_calibration`）**：依次将 `"gravity_center_ToT"`、`"gravity_center_amplitude"`、`"gravity_center_charge"` 与 `self.data["original_x"]` 配对，滤除重心为 `None` 的事例后，按式 (11) 填入 `calibration_histogram()` 给出的 `20 × 20` 箱 `ROOT.TH2F`（横轴 `Original x` 与纵轴 `Reconstructed x` 都是 $[-0.5, 0.5]$），以 `"COLZ"` 绘制并写出 `<tag>_<model>.pdf` 与 `.C`。
+8. **$\eta$ 位置校准二维直方图（`ita_calibration`）**：依次将 `"gravity_center_ToT"`、`"gravity_center_amplitude"`、`"gravity_center_charge"` 与 `self.data["original_x"]` 配对，滤除重心为 `None` 的事例后，按式 (11) 的两轴偏移统一折回 $[-0.5, 0.5)$ 再填入 `calibration_histogram()` 给出的 `20 × 20` 箱 `ROOT.TH2F`（横轴 `Original x` 与纵轴 `Reconstructed x` 都是 $[-0.5, 0.5]$，恰好 $+0.5$ 的点落在第一个可见箱），以 `"COLZ"` 绘制并写出 `<tag>_<model>.pdf` 与 `.C`。
 
 ## 软件实现
 

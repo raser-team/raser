@@ -128,6 +128,15 @@ def test_two_fractions_that_round_to_the_same_percent_are_refused(tmp_path) -> N
         )
 
 
+def test_the_same_fraction_twice_is_refused_before_any_event_is_read(tmp_path) -> None:
+    _job(tmp_path, 0, [(0.0, 1.0)])
+
+    with pytest.raises(ValueError, match="twice"):
+        event_times(
+            point_tables(_reconstructed([_of(tmp_path, 0)], fractions=(0.5, 0.5)))
+        )
+
+
 def test_several_electrodes_are_refused(tmp_path) -> None:
     _job(tmp_path, 0, [(0.0, 1.0)], electrodes=("left", "right"))
 

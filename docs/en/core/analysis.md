@@ -83,7 +83,7 @@ $$f_{\text{gaus}}(x) = C \exp\!\left(-\frac{(x - \mu)^2}{2\sigma^2}\right) \tag{
 
 $$\sigma_{\text{ps}} = 10^{12}\,\sigma, \qquad \sigma_{\sigma,\text{ps}} = 10^{12}\,\sigma_{\sigma} \tag{9}$$
 
-$$f_{\text{landau}}(x) = C\,\phi_{\text{Landau}}\!\left(\frac{x - \text{MPV}}{\xi}\right) \tag{10}$$
+$$f_{\text{landau}}(x) = C\,\phi_{\text{Landau}}\!\left(\frac{x - m}{\xi}\right) \tag{10}$$
 
 $$\delta x_{\text{orig},i} = \frac{x_{\text{orig},i}}{p_x} - \operatorname{round}\!\left(\frac{x_{\text{orig},i}}{p_x}\right), \qquad \delta g_i = g_i - \operatorname{round}(g_i) \tag{11}$$
 
@@ -93,11 +93,11 @@ where:
 - $C$: histogram fit amplitude constant (ROOT parameter `0`, dimensionless);
 - $\mu, \sigma$: binned Gaussian fit mean (ROOT parameter `1`) and standard deviation (ROOT parameter `2`), in the same units as the fitted quantity ($\text{s}$ for `ToA` and `CFD50`; multiples of electrode pitch, dimensionless, for centroid residuals `gravity_center_*_error`);
 - $\sigma_{\text{ps}}, \sigma_{\sigma,\text{ps}}$: timing standard deviation $\sigma$ and its fit uncertainty $\sigma_\sigma$ converted from $\text{s}$ by multiplying by $10^{12}$ for display in the legend of `time_resolution_fit`, $\text{ps}$;
-- $\text{MPV}, \xi$: most probable value and scale width of the Landau distribution. ROOT's `'landau'` fit function has location parameter $m$ (ROOT parameter `1`, `location` in code) and scale parameter $\xi$ (ROOT parameter `2`, `scale` in code); its density peaks at $m - 0.222783\,\xi$, so the code reports $\text{MPV} = m - 0.222783\,\xi$ and lists $\xi$ separately (it is not the error of the peak). Both are labeled `a.u.` in plot legends (`ToT` is supplied in $\text{s}$, while `amplitude` and `charge` follow the input voltage units of `InputWaveform`); $\phi_{\text{Landau}}$ is the standard Landau kernel;
+- $m, \xi$: location parameter of Eq. (10) (ROOT parameter `1` of the `'landau'` fit function, `location` in code) and its scale parameter (ROOT parameter `2`, `scale` in code). The density peaks at $m - 0.222783\,\xi$, so the code reports the most probable value as $\text{MPV} = m - 0.222783\,\xi$ and lists $\xi$ separately (it is not the error of the peak). Both are labeled `a.u.` in plot legends (`ToT` is supplied in $\text{s}$, while `amplitude` and `charge` follow the input voltage units of `InputWaveform`); $\phi_{\text{Landau}}$ is the standard Landau kernel;
 - $x_{\text{orig},i}$: true track horizontal coordinate `original_x` of event $i$, $\mu\text{m}$;
 - $p_x$: effective readout electrode pitch `pitch_x` along $x$, $\mu\text{m}$;
 - $g_i$: 1D cluster center of gravity `gravity_center_*` of event $i$ weighted by `ToT`, `amplitude`, or `charge` (continuous 0-based electrode index, dimensionless, provided by `get_gravity_center_and_cluster_size` in [reconstruction.md](reconstruction.md));
-- $\delta x_{\text{orig},i}, \delta g_i$: normalized intra-cell offsets of the true position and reconstructed centroid relative to the nearest integer electrode center (dimensionless, in $[-0.5, 0.5]$).
+- $\delta x_{\text{orig},i}, \delta g_i$: normalized intra-cell offsets of the true position and reconstructed centroid relative to the nearest integer electrode center (dimensionless, in $[-0.5, 0.5)$, with $\delta = u - \lfloor u + 0.5 \rfloor$; exactly $+0.5$ folds to $-0.5$ and does not fall into the histogram overflow bin).
 
 Eqs. (8) and (10) are fitted by `fit_data_normal` and `fit_data_landau` in `waveform_stats.py` using `ROOT.TF1` built-in models `'gaus'` and `'landau'` (with `TH1.Fit` option `"ROQ+"`); Eqs. (9) and (11) are implemented by `WaveformStatistics.time_resolution_fit` and `WaveformStatistics.ita_calibration`, respectively. For the Landau distribution of ionization energy loss in thin layers, see Ref. [6]; for charge-sharing centroids and $\eta$ position calibration in semiconductor strip detectors, see Ref. [7]; for the ROOT data analysis and fitting framework, see Ref. [8].
 
@@ -234,7 +234,7 @@ The table below lists all built-in physical constants and hard-coded algorithmic
    - `gravity_center_fill` filters `None` on `"gravity_center_ToT"`, `"gravity_center_amplitude"`, and `"gravity_center_charge"` in turn over `[min(data), max(data)]`; if empty (`IndexError` or `ValueError`), print `"No valid data for <model>"` and return immediately. When non-empty, fill a `400`-bin `ROOT.TH1F` and write `<tag>_<model>.pdf` and `.C`. The bin count `n2_bin = 10*40` is chosen for strip detectors and hard-coded.
    - `cluster_size_fill` filters `None` on `self.data["cluster_size_ToT"]`, `self.data["cluster_size_amplitude"]`, and `self.data["cluster_charge"]` (written with filename label `"cluster_size_charge"`), fills a `ROOT.TH1I` with `11` bins over `[0, 11)`, and writes `<tag>_<model>.pdf` and `.C`.
 7. **Binned Gaussian fit of centroid position residuals (`gravity_center_error_fit`)**: Filter `None` on `"gravity_center_ToT_error"`, `"gravity_center_amplitude_error"`, and `"gravity_center_charge_error"` in turn and take the sorted median `mid = sorted(data)[int(len(data) / 2)]`; if empty (`IndexError`), print `"No valid data for <model>"` and return immediately. When non-empty, fill a `100`-bin `ROOT.TH1F` on `[mid - 1, mid + 1]`, fit `'gaus'` via `fit_data_normal`, and write `<tag>_<model>.pdf` and `.C`.
-8. **2D $\eta$ position-calibration histogram (`ita_calibration`)**: Pair `"gravity_center_ToT"`, `"gravity_center_amplitude"`, and `"gravity_center_charge"` with `self.data["original_x"]` in turn, discard events whose centroid is `None`, fill the `20 × 20`-bin `ROOT.TH2F` given by `calibration_histogram()` according to Eq. (11) (both `Original x` and `Reconstructed x` span $[-0.5, 0.5]$), draw with `"COLZ"`, and write `<tag>_<model>.pdf` and `.C`.
+8. **2D $\eta$ position-calibration histogram (`ita_calibration`)**: Pair `"gravity_center_ToT"`, `"gravity_center_amplitude"`, and `"gravity_center_charge"` with `self.data["original_x"]` in turn, discard events whose centroid is `None`, fold the offsets on both axes into $[-0.5, 0.5)$ and fill the `20 × 20`-bin `ROOT.TH2F` given by `calibration_histogram()` according to Eq. (11) (both `Original x` and `Reconstructed x` span $[-0.5, 0.5]$, and a point at exactly $+0.5$ lands in the first visible bin), draw with `"COLZ"`, and write `<tag>_<model>.pdf` and `.C`.
 
 ## Software Implementation
 

@@ -5,6 +5,8 @@ implementation. It can separately style the imported PCB geometry and the RASER
 Device volume so both can be inspected together in Geant4.
 """
 
+import ast
+import operator
 import os
 import xml.etree.ElementTree as ET
 
@@ -18,21 +20,105 @@ WRAPPER_WORLD_NAME = 'RASER_GDML_WRAPPER_WORLD'
 WRAPPER_BOX_NAME = 'RASER_GDML_WRAPPER_BOX'
 WRAPPER_IMPORTED_PV_NAME = 'RASER_GDML_IMPORTED_ASSEMBLY_PV'
 
-# GDML length units in um (Geant4's units table).
+# GDML length units in um (Geant4's units table, symbols and full names).
 GDML_LENGTH_UM = {
     'pm': 1.0e-6,
+    'picometer': 1.0e-6,
     'nm': 1.0e-3,
+    'nanometer': 1.0e-3,
     'um': 1.0,
+    'micrometer': 1.0,
     'mm': 1.0e3,
+    'millimeter': 1.0e3,
     'cm': 1.0e4,
+    'centimeter': 1.0e4,
     'm': 1.0e6,
+    'meter': 1.0e6,
     'km': 1.0e9,
+    'kilometer': 1.0e9,
     'angstrom': 1.0e-4,
     'fermi': 1.0e-9,
     'au': 1.495978707e17,
     'lightyear': 9.4607304725808e21,
     'parsec': 3.0856775814913673e22,
 }
+
+_BINARY = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.Pow: operator.pow,
+}
+_UNARY = {ast.UAdd: operator.pos, ast.USub: operator.neg}
+
+
+def _gdml_length_um(unit):
+    """The factor of a GDML length unit name, or an error for an unknown one."""
+    name = unit.strip().lower()
+    try:
+        return GDML_LENGTH_UM[name]
+    except KeyError:
+        raise ValueError(
+            f"GDML length unit {name!r} is not known; "
+            f"known: {sorted(GDML_LENGTH_UM)}"
+        ) from None
+
+
+def _gdml_number(text, names):
+    """A number or a constant arithmetic expression of GDML, in `names` units."""
+    try:
+        tree = ast.parse(text.strip(), mode='eval')
+    except SyntaxError:
+        raise ValueError(
+            f"GDML value {text!r} is not a number or an arithmetic expression"
+        ) from None
+
+    def walk(node):
+        if isinstance(node, ast.Expression):
+            return walk(node.body)
+        if isinstance(node, ast.Constant):
+            value = node.value
+            if isinstance(value, bool) or not isinstance(value, int | float):
+                raise ValueError(f"GDML value {text!r} has a non-numeric item")
+            return float(value)
+        if isinstance(node, ast.Name):
+            try:
+                return names[node.id]
+            except KeyError:
+                raise ValueError(
+                    f"GDML value {text!r} uses the undefined name {node.id!r}"
+                ) from None
+        if isinstance(node, ast.BinOp) and type(node.op) in _BINARY:
+            return _BINARY[type(node.op)](walk(node.left), walk(node.right))
+        if isinstance(node, ast.UnaryOp) and type(node.op) in _UNARY:
+            return _UNARY[type(node.op)](walk(node.operand))
+        raise ValueError(f"GDML value {text!r} is not a supported expression")
+
+    try:
+        return walk(tree)
+    except ZeroDivisionError:
+        raise ValueError(f"GDML value {text!r} divides by zero") from None
+
+
+def _gdml_defines_um(root):
+    """Constants and variables of a GDML file, in um, and whether they have a unit."""
+    values = {}
+    for item in root.findall('.//define/*'):
+        if item.tag not in ('constant', 'variable'):
+            continue
+        name = item.get('name')
+        text = item.get('value')
+        if not name or text is None:
+            continue
+        unit = (item.get('unit') or '').strip()
+        scale = _gdml_length_um(unit) if unit else 1.0
+        names = {
+            key: (value / scale if has_unit else value)
+            for key, (value, has_unit) in values.items()
+        }
+        values[name] = (_gdml_number(text, names) * scale, bool(unit))
+    return values
 
 
 def gdml_world_half_side(my_d, configuration):
@@ -140,24 +226,22 @@ def _estimate_geometry_center_um(gdml_path: str):
     except Exception:
         return [0.0, 0.0, 0.0]
 
+    defines = _gdml_defines_um(root)
     coords = {'x': [], 'y': [], 'z': []}
     for position in root.findall('.//position'):
-        unit = (position.get('unit') or 'mm').strip().lower()
-        try:
-            scale = GDML_LENGTH_UM[unit]
-        except KeyError:
-            raise ValueError(
-                f"GDML position unit {unit!r} is not a length unit; "
-                f"known: {sorted(GDML_LENGTH_UM)}"
-            ) from None
+        unit = (position.get('unit') or 'mm').strip()
+        scale = _gdml_length_um(unit)
+        names = {
+            key: (value / scale if has_unit else value)
+            for key, (value, has_unit) in defines.items()
+        }
         for axis in ('x', 'y', 'z'):
             value = position.get(axis)
             if value is None:
                 continue
-            try:
-                coords[axis].append(float(value) * scale)
-            except ValueError:
-                pass
+            # An expression that cannot be read is an error, not a silently
+            # skipped coordinate that would move the estimated centre.
+            coords[axis].append(_gdml_number(value, names) * scale)
 
     center = []
     for axis in ('x', 'y', 'z'):
