@@ -48,6 +48,33 @@ VAN_OVERSTRAETEN = {
 }
 
 
+# Okuto and Crowell, Solid-State Electronics 18 (1975) 161: the pre-factor and
+# the critical field linear in T - T0, the field powers gamma = 1 and
+# delta = 2, as in the silicon defaults of the Okuto-Crowell model of
+# Sentaurus Device. At a field not above 1e5 V/cm the coefficient is taken to
+# be zero.
+_OKUTO = "ifelse(E > 1e5, a*(1+c*(T-T0))*pow(E,gamma)*exp(-pow(b*(1+d*(T-T0))/E,delta)), 0)"
+
+OKUTO = {
+    "electron": Formula(_OKUTO, ["E", "T"], T0=300.0, gamma=1.0, delta=2.0, a=0.426, b=4.81e5, c=3.05e-4, d=6.86e-4),
+    "hole": Formula(_OKUTO, ["E", "T"], T0=300.0, gamma=1.0, delta=2.0, a=0.243, b=6.53e5, c=5.35e-4, d=5.67e-4),
+}
+
+
+# Thornber, J. Appl. Phys. 52 (1981) 279, with the 4H-SiC parameters of
+# Konstantinov, Wahab, Nordell and Lindefelt, Appl. Phys. Lett. 71 (1997) 90,
+# as tabulated by Burin et al., arXiv:2410.06798 (Kons97): ionization energies
+# eps_i of 10 eV for electrons and 7 eV for holes, mean free paths 29.9 and
+# 32.5 Angstrom, E_R = 3 x 120 meV, E_kT = 0; electrons take only the high-field
+# asymptote. Energies are in eV and lengths in cm, so that E * mfp is the energy
+# in eV a carrier gains over mfp in the field E in V/cm.
+# At E = 0 both are 0, the limit of the expressions.
+THORNBER = {
+    "electron": Formula("ifelse(E > 0, E / eps_i * exp(-eps_i * E_R / pow(E * mfp, 2)), 0)", ["E", "T"], eps_i=10.0, mfp=2.99e-7, E_R=0.36),
+    "hole": Formula("ifelse(E > 0, E / eps_i * exp(-eps_i * E_R / (E * mfp * (E_R + E * mfp))), 0)", ["E", "T"], eps_i=7.0, mfp=3.25e-7, E_R=0.36),
+}
+
+
 # Hatakeyama et al., Appl. Phys. Lett. 85 (2004) 1380: the coefficients of
 # 4H-SiC along <0001> and <11-20>; Hatakeyama, Nishio, Ota and Shinohe,
 # SISPAD 2005, "Physical modeling and scaling properties of 4H-SiC power

@@ -17,7 +17,6 @@ _FUNCTIONS = {
     "exp": math.exp,
     "log": math.log,
     "pow": math.pow,
-    "sqrt": math.sqrt,
     "tanh": math.tanh,
 }
 

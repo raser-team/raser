@@ -134,12 +134,15 @@ class Detector:
             self.y_ele_num = 1
             self.read_ele_num = 1
 
-        self.avalanche_model = self.device_dict.get('avalanche_model')
+        self.mobility_model = self.device_dict.get('mobility_model')
         # The gain layer is on only when the json says so.
-        enable_gain = bool(self.device_dict.get('enable_gain', False))
-        if enable_gain and self.avalanche_model is None:
-            raise ValueError("gain is enabled but `avalanche_model` is missing in detector settings")
-        self.has_avalanche = self.avalanche_model is not None and enable_gain
+        self.has_avalanche = bool(self.device_dict.get('enable_gain', False))
+        if self.has_avalanche:
+            self.avalanche_model = Material(self.material, avalanche_model=self.device_dict.get('avalanche_model')).avalanche_model
+            if self.avalanche_model is None:
+                raise ValueError("gain is enabled but {} has no avalanche model".format(self.material))
+        else:
+            self.avalanche_model = self.device_dict.get('avalanche_model')
 
         if self.electrodes == 'pad':
             self.p_x = self.device_dict['l_x']
