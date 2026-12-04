@@ -16,7 +16,6 @@ from .resistive_layer import resistive_row
 from .device_circuit import planar_circuit
 from .device_circuit import row_of_electrodes
 from .device_circuit import side_by_side
-from .solved import solved_capacitance
 from .solved import solved_undepleted
 from .solved import record_of
 
@@ -139,20 +138,39 @@ def undepleted_layer_of(my_d, solved=None):
 WEIGHTING_CAPACITANCE_UNIT = {1: "F/cm^2", 2: "F/cm", 3: "F"}
 
 
+def weighting_contacts(device_dict):
+    """The mesh contacts whose weighting field stores Capacitance_<V>V.json.
+
+    Matches solver_section.weighting_contacts: a device with a resistive layer
+    has one, resistive_layer.contact; any other device has its read_out_contact
+    entries.
+    """
+    layer = device_dict.get("resistive_layer")
+    if layer is None:
+        return [contact["name"] for contact in device_dict["read_out_contact"]]
+    contact = layer.get("contact")
+    if contact is None:
+        raise ValueError(
+            f"The device {device_dict.get('det_name')} has a resistive layer but not the key "
+            "resistive_layer.contact, the name of the mesh contact the layer lies on"
+        )
+    return [contact]
+
+
 def weighting_capacitance(folder, my_d):
-    """The weighting-field capacitance [F] of every read-out electrode.
+    """The weighting-field capacitance [F] of every weighting contact.
 
     Devices with ``capacitance_pF`` return ``None`` without reading a file.
     """
     if "capacitance_pF" in my_d.device_dict:
         return None
     paths = {
-        electrode["name"]: field_pickle_path(
-            Path(folder) / "weightingfield" / electrode["name"],
+        contact: field_pickle_path(
+            Path(folder) / "weightingfield" / contact,
             "Capacitance",
             my_d.voltage,
         ).with_suffix(".json")
-        for electrode in my_d.read_out_contact
+        for contact in weighting_contacts(my_d.device_dict)
     }
     missing = next((path for path in paths.values() if not path.is_file()), None)
     if missing is not None:
@@ -167,14 +185,14 @@ def weighting_capacitance(folder, my_d):
         return None
     unit = WEIGHTING_CAPACITANCE_UNIT[int(my_d.dimension)]
     capacitance = {}
-    for electrode, path in paths.items():
+    for contact, path in paths.items():
         stored = json.loads(path.read_text(encoding="utf-8"))
         if stored["unit"] != unit:
             raise ValueError(
                 f"{path} gives the capacitance in {stored['unit']}; a mesh of "
                 f"{my_d.det_name} of {my_d.dimension} dimensions has it in {unit}"
             )
-        capacitance[electrode] = float(stored["total"]) * float(
+        capacitance[contact] = float(stored["total"]) * float(
             my_d.device_dict.get("area_factor", 1.0)
         )
     return capacitance
@@ -189,10 +207,10 @@ def field_circuit(folder, my_d):
         weightingfield/<electrode>/Capacitance_<bias>V.json; None for other
         devices, whose field stores none, and for one with a resistive layer.
     solved_f : for a device that is not such a row, the capacitance [F] of
-        its read-out electrodes, as weighting_capacitance gives them; for one with
-        a resistive layer, the capacitance the field solved at the bias, as
-        solved.solved_capacitance gives it. None where the field has none
-        there, and the device keeps its estimate.
+        its read-out electrodes, as weighting_capacitance gives them; for one
+        with a resistive layer, the single capacitance [F] of
+        resistive_layer.contact from weighting_capacitance. None where the
+        field has none there, and the device keeps its estimate.
     solved_undepleted : for a device whose mesh runs along its depth z, the
         resistance and capacitance of the bulk the bias leaves undepleted
         over the area undepleted_area_cm2 gives, as solved.solved_undepleted
@@ -230,12 +248,12 @@ def field_circuit(folder, my_d):
             )
         row = stored
     capacitance = None
-    if row is None and "resistive_layer" in my_d.device_dict:
-        solved = record_of(folder).get("solved", {}).get("capacitance", [])
-        if float(my_d.voltage) in solved:
-            capacitance = solved_capacitance(Path(folder), my_d.voltage)
-    elif row is None:
-        capacitance = weighting_capacitance(folder, my_d)
+    if row is None:
+        by_contact = weighting_capacitance(folder, my_d)
+        if by_contact is not None and "resistive_layer" in my_d.device_dict:
+            (capacitance,) = by_contact.values()
+        else:
+            capacitance = by_contact
     undepleted = None
     if "z" in _mesh_axes(my_d):
         undepleted = solved_undepleted(

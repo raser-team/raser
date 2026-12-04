@@ -19,6 +19,7 @@ from scipy.sparse.csgraph import connected_components
 from .assets import field_pickle_path
 from .circuit_parameters import VACUUM_PERMITTIVITY_F_CM
 from .circuit_parameters import WEIGHTING_CAPACITANCE_UNIT
+from .circuit_parameters import weighting_contacts
 from .conductive import conductive
 from .create_mesh import mesh_axes
 from .reading import Reading
@@ -362,12 +363,12 @@ def _store(path, values, points, bias, dimension):
 
 def _reads(my_d):
     """What an import takes from the device, read through `my_d`, a Reading:
-    the electrode of the bias, the dimension, the read-out electrodes and the
+    the electrode of the bias, the dimension, the weighting contacts and the
     axes. Returns them."""
     electrode = my_d.device_dict["bias"]["electrode"]
     dimension = my_d.dimension
-    read_out = [contact["name"] for contact in my_d.device_dict["read_out_contact"]]
-    return electrode, dimension, read_out, mesh_axes(my_d)
+    contacts = weighting_contacts(my_d.device_dict)
+    return electrode, dimension, contacts, mesh_axes(my_d)
 
 
 def read_of(my_d):
