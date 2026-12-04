@@ -128,14 +128,14 @@ $$G(z) = M(z) - 1 = \frac{K(z)}{1 - \int_{0}^{W} \alpha_p(z')\,K(z')\,dz'} - 1 \
 
 - $K(z)$：无量纲深度因子；
 - $\alpha_n(z'), \alpha_p(z')$：深度 $z'$ 处的电子与空穴碰撞电离系数，$\text{cm}^{-1}$；
-- $\int_{0}^{W} \alpha_p(z')\,K(z')\,dz'$：击穿积分（无量纲），当该值 $\ge 1$ 时器件雪崩击穿；
+- $\int_{0}^{W} \alpha_p(z')\,K(z')\,dz'$：击穿积分（无量纲，记为 $I_{\text{bd}}$），当该值 $\ge 1$ 时器件雪崩击穿；
 - $M(z)$：总倍增因子（无量纲），$G(z)$ 为每对原生电子-空穴额外产生的次级对数（`planar_gain_at` 返回值）。
 
-式 (9) 给出体区主倍增载流子穿过增益层时的净增益。另一种载流子从增益层所在的面出发穿过增益层时，靠近电子出射面 $b$ 处的净增益为
+式 (9) 中的 $G(z)$ 给出在任意深度 $z \in [0, W]$ 处产生电子-空穴对时的净增益。在器件两端面处，$G(z)$ 分别取：靠近电子出射面 $b$ 处的
 
-$$G(b) = \frac{1}{1 - I_{\text{bd}}} - 1 = \frac{I_{\text{bd}}}{1 - I_{\text{bd}}},$$
+$$G(b) = \frac{1}{1 - I_{\text{bd}}} - 1 = \frac{I_{\text{bd}}}{1 - I_{\text{bd}}}$$
 
-当另一种载流子的电离系数非零时该值非零；从相反的面（远端面）出发时穿过整个深度，净增益为 $G(\text{opposite}) = K(W)/(1 - I_{\text{bd}}) - 1$。体区主倍增载流子从远离增益层的面出发、向增益层漂移并穿过它，`planar_gain` 返回它在那个面的 $G$；另一种载流子则从增益层所在的面出发穿过增益层，得到另一个面的 $G$。两者恰好分别对应 $G(b)$ 与 $G(\text{opposite})$。
+（对应空穴从 $b$ 出发穿过整个器件，当 $\alpha_p > 0$ 时非零）与对侧表面处的 $G(\text{opposite}) = K(W)/(1 - I_{\text{bd}}) - 1$（对应电子从对侧表面出发穿过整个器件，当 $\alpha_n > 0$ 时非零）。体区主倍增载流子从远离增益层的面出发、向增益层漂移并穿过它，`planar_gain` 返回它在该面处的 $G$；另一种载流子则从增益层所在的面出发穿过增益层，得到另一侧端面的 $G$。两者分别对应 $G(b)$ 与 $G(\text{opposite})$ 之一，具体见下表。
 
 $E_z > 0$ 时电子向小 $z$ 漂移、$b = z_0$；$E_z < 0$ 时电子向大 $z$ 漂移、$b = z_M$。增益层在前半侧（$z_{m^*} + z_{m^*+1} \le z_0 + z_M$）或后半侧时，四种组合如下表（$z_{\text{gain}}$ 为增益层中心深度，$z < z_{\text{gain}}$ 为靠近 $z_0$ 的一侧）：
 
@@ -279,7 +279,7 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 
 #### 多维沿路径局部积分（`local_path`）
 
-倍增之前先调用 `my_f.check_breakdown(my_d)`：逐列求击穿积分（见 [field.md](field.md) 中 `DevsimField` 的第 10 步），任一列 $\ge 1$ 时抛出 `ValueError`，不出信号。这一步在 `CalCurrent._run_current_calculation` 开头、任何载流子漂移之前执行，击穿时直接终止而不先漂移；`CalCurrentGain` 内保留一次调用，作为直接构造它时的防线，结果按材料和模型缓存，重复调用命中缓存。沿路径的倍增没有异类载流子的反馈，击穿后增益也有限，所以由这一步判击穿。
+倍增之前先调用 `my_f.check_breakdown(my_d)`：逐列求击穿积分（见 [field.md](field.md) 中 `DevsimField` 的第 10 步），任一列 $\ge 1$ 时抛出 `ValueError`，不出信号。这一步在 `CalCurrent._run_current_calculation` 开头、任何载流子漂移之前执行，击穿时直接终止而不先漂移；`CalCurrentGain` 内保留一次调用，作为直接构造它时的防线，结果按材料、雪崩模型与温度缓存，重复调用命中缓存。沿路径的倍增没有异类载流子的反馈，击穿后增益也有限，所以由这一步判击穿。
 
 1. 读取配置参数：`min_pairs = max(gain_pair_threshold, 0.0)`（默认 `0.05`）、`max_carriers = gain_max_carriers`（默认 `50000`）、`emit_slices = max(1, local_gain_emit_slices)`（默认 `1`）、`samples = max(1, local_gain_integration_steps)`（默认 `3`）。
 2. 遍历原生电子和空穴系统的每条点数 $\ge 2$ 的路径。初始化未计俘获的累积有效载流子数 $N_{\text{act}} = |N_0|$、待发射对数 $N_{\text{pend}} = 0$ 与待发射段列表 `pending = []`。对每一步 $k$，未俘获比例为 $u_k = 1$（无俘获）或 $u_k = N_{k + 1/2} / N_0$（有俘获）。

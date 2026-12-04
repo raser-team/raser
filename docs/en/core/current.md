@@ -128,14 +128,14 @@ where:
 
 - $K(z)$: dimensionless depth factor;
 - $\alpha_n(z'), \alpha_p(z')$: electron and hole impact ionization coefficients at depth $z'$, $\text{cm}^{-1}$;
-- $\int_{0}^{W} \alpha_p(z')\,K(z')\,dz'$: breakdown integral (dimensionless); when $\ge 1$, the device undergoes avalanche breakdown;
+- $\int_{0}^{W} \alpha_p(z')\,K(z')\,dz'$: breakdown integral (dimensionless, denoted $I_{\text{bd}}$); when $\ge 1$, the device undergoes avalanche breakdown;
 - $M(z)$: total multiplication factor (dimensionless), and $G(z)$ is the number of extra secondary pairs per primary electron-hole pair (value returned by `planar_gain_at`).
 
-Eq. (9) gives the net gain of the bulk's main multiplying carrier crossing the gain layer. The other carrier, starting at the face the gain layer lies at and crossing the layer, has net gain near the electron-exiting face $b$:
+In Eq. (9), $G(z)$ gives the net gain for an electron-hole pair created at any depth $z \in [0, W]$. At the two faces of the device, $G(z)$ evaluates to
 
-$$G(b) = \frac{1}{1 - I_{\text{bd}}} - 1 = \frac{I_{\text{bd}}}{1 - I_{\text{bd}}},$$
+$$G(b) = \frac{1}{1 - I_{\text{bd}}} - 1 = \frac{I_{\text{bd}}}{1 - I_{\text{bd}}}$$
 
-which is non-zero when the other carrier's ionization coefficient is non-zero; starting at the opposite (far) face, it crosses the whole depth with net gain $G(\text{opposite}) = K(W)/(1 - I_{\text{bd}}) - 1$. The bulk's main multiplying carrier starts at the face away from the gain layer, drifts into the layer and crosses it, and `planar_gain` returns its $G$ at that face; the other carrier starts at the face the layer lies at and crosses the layer, giving the $G$ of the other face. The two are exactly $G(b)$ and $G(\text{opposite})$.
+at the electron-exiting face $b$ (corresponding to a hole crossing the device from $b$, non-zero when $\alpha_p > 0$), and $G(\text{opposite}) = K(W)/(1 - I_{\text{bd}}) - 1$ at the opposite face (corresponding to an electron crossing the device from the opposite face, non-zero when $\alpha_n > 0$). The bulk's main multiplying carrier starts at the face away from the gain layer, drifts into the layer and crosses it, and `planar_gain` returns its $G$ at that face; the other carrier starts at the face the layer lies at and crosses the layer, giving the $G$ at the other face. Each corresponds to one of $G(b)$ and $G(\text{opposite})$, as listed in the table below.
 
 For $E_z > 0$ electrons drift towards smaller $z$ and $b = z_0$; for $E_z < 0$ they drift towards larger $z$ and $b = z_M$. With the gain layer in the front half ($z_{m^*} + z_{m^*+1} \le z_0 + z_M$) or the back half, the four combinations are ($z_{\text{gain}}$ is the gain-layer center depth, $z < z_{\text{gain}}$ is the side towards $z_0$):
 
@@ -279,7 +279,7 @@ Limitation: `"local_path"` computes gain only once along primary carrier paths; 
 
 #### Multi-Dimensional Local Path Integral (`local_path`)
 
-Before multiplying, `my_f.check_breakdown(my_d)` is called: the breakdown integral column by column (step 10 of `DevsimField` in [field.md](field.md)); if any column reaches $\ge 1$, `ValueError` is raised and no signal is made. This runs at the start of `CalCurrent._run_current_calculation`, before any carrier drifts, so a broken-down device stops without drifting first; `CalCurrentGain` keeps the call as a guard when it is constructed directly, and the result is cached by material and model, so a repeated call hits the cache. The multiplication along the paths has no feedback from the other carrier and stays finite past breakdown, so breakdown is decided by this step.
+Before multiplying, `my_f.check_breakdown(my_d)` is called: the breakdown integral column by column (step 10 of `DevsimField` in [field.md](field.md)); if any column reaches $\ge 1$, `ValueError` is raised and no signal is made. This runs at the start of `CalCurrent._run_current_calculation`, before any carrier drifts, so a broken-down device stops without drifting first; `CalCurrentGain` keeps the call as a guard when it is constructed directly, and the result is cached by material, avalanche model and temperature, so a repeated call hits the cache. The multiplication along the paths has no feedback from the other carrier and stays finite past breakdown, so breakdown is decided by this step.
 
 1. Read configuration parameters: `min_pairs = max(gain_pair_threshold, 0.0)` (default `0.05`), `max_carriers = gain_max_carriers` (default `50000`), `emit_slices = max(1, local_gain_emit_slices)` (default `1`), and `samples = max(1, local_gain_integration_steps)` (default `3`).
 2. Iterate over every path with $\ge 2$ points in both primary electron and hole systems. Initialize untrapped cumulative active carrier count $N_{\text{act}} = |N_0|$, pending pair count $N_{\text{pend}} = 0$, and pending segment list `pending = []`. On step $k$, the untrapped fraction is $u_k = 1$ (no trapping) or $u_k = N_{k + 1/2} / N_0$ (with trapping).
