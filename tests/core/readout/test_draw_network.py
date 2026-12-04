@@ -1,0 +1,289 @@
+import json
+
+import matplotlib.pyplot as plt
+import pytest
+
+from raser.core.current.cal_current import electrode_names
+from raser.core.device.build_device import Detector
+from raser.core.device.build_device import device_file
+from raser.core.field.circuit_parameters import device_grid
+from raser.core.field.circuit_parameters import device_row
+from raser.core.field.device_circuit import DeviceCircuit
+from raser.core.field.resistive_layer import shares
+from raser.core.readout.draw_network import layout
+from raser.core.readout.draw_network import layout_geometry
+from raser.core.readout.draw_network import schematic
+
+PNG = b"\x89PNG\r\n\x1a\n"
+
+
+def _device(name):
+    return json.loads(device_file(name).read_text(encoding="utf-8"))
+
+
+def _strip_device(count=20, pitch=10.0, length_x=None, length_y=1000.0, **layer):
+    """A strip device with `count` RC cells of `pitch` um on `length_x` um,
+    its strips on the first and the last three cells."""
+    content = _device("SiC_LGAD_strip")
+    content.update(
+        {
+            "read_ele_num": count,
+            "read_out_contact": [{"x_span": 0, "y_span": 0, "name": "node"}],
+            "p_x": pitch,
+            "l_x": count * pitch if length_x is None else length_x,
+            "l_y": length_y,
+            "capacitance_pF": 0.0123,
+            "resistive_layer": {
+                "sheet_resistance": 1000.0,
+                "strips": {"left": [1, 3], "right": [count - 4, count - 2]},
+                **layer,
+            },
+        }
+    )
+    return Detector("SiC_LGAD_strip", content)
+
+
+def _grid_device(count, pitch=20.0, capacitance_pF=0.01):
+    """A pixel device with a `count` by `count` resistive grid, its pads on
+    the two inner diagonal cells and a grounded ring on the outer cells."""
+    content = _device("LBNL-SiC-AC-LGAD")
+    content.update(
+        {
+            "x_ele_num": count,
+            "y_ele_num": count,
+            "p_x": pitch,
+            "p_y": pitch,
+            "l_x": count * pitch,
+            "l_y": count * pitch,
+            "capacitance_pF": capacitance_pF,
+            "resistive_layer": {
+                "sheet_resistance": 630.0,
+                "pads": {
+                    "pad1": [1, 1, 1, 1],
+                    "pad2": [count - 2, count - 2, count - 2, count - 2],
+                },
+                "grounded": {
+                    "ring": [
+                        [0, count - 1, 0, 0],
+                        [0, count - 1, count - 1, count - 1],
+                        [0, 0, 1, count - 2],
+                        [count - 1, count - 1, 1, count - 2],
+                    ]
+                },
+                "coupling": {"thickness": 0.3, "permittivity": 3.9},
+            },
+        }
+    )
+    return Detector("LBNL-SiC-AC-LGAD", content)
+
+
+def _circuit(my_d):
+    electrodes = electrode_names(my_d.read_out_contact, my_d.read_ele_num)
+    build = device_grid if my_d.is_pixel else device_row
+    circuit, _ = build(my_d, electrodes)
+    return circuit
+
+
+def _assert_figure(png, pdf):
+    assert png.is_file() and png.stat().st_size > 0
+    assert pdf.is_file() and pdf.stat().st_size > 0
+    assert png.read_bytes()[:8] == PNG
+    assert pdf.read_bytes()[:5] == b"%PDF-"
+
+
+def _assert_png(png):
+    assert png.is_file() and png.stat().st_size > 0
+    assert png.read_bytes()[:8] == PNG
+
+
+def test_pad_grid_layout_coordinates_match_resistive_layer_shares():
+    my_d = Detector("LBNL-SiC-AC-LGAD", _device("LBNL-SiC-AC-LGAD"))
+
+    geom = layout_geometry(my_d)
+
+    assert geom["is_grid"] is True
+    assert geom["x_bounds"] == pytest.approx((0.0, 1000.0))
+    assert geom["y_bounds"] == pytest.approx((0.0, 1000.0))
+    # pad1..pad4 sit on [4..5, 4..5], [14..15, 4..5], [14..15, 14..15], [4..5, 14..15]
+    assert geom["readouts"]["pad1"] == pytest.approx((200.0, 300.0, 200.0, 300.0))
+    assert geom["readouts"]["pad2"] == pytest.approx((700.0, 800.0, 200.0, 300.0))
+    assert geom["readouts"]["pad3"] == pytest.approx((700.0, 800.0, 700.0, 800.0))
+    assert geom["readouts"]["pad4"] == pytest.approx((200.0, 300.0, 700.0, 800.0))
+    # Grounded ring covers the four outer 50 um strips of the 1000 x 1000 um frame.
+    assert geom["grounded"]["ring"] == [
+        pytest.approx((0.0, 1000.0, 0.0, 50.0)),
+        pytest.approx((0.0, 1000.0, 950.0, 1000.0)),
+        pytest.approx((0.0, 50.0, 50.0, 950.0)),
+        pytest.approx((950.0, 1000.0, 50.0, 950.0)),
+    ]
+    # A point at the centre of every pad rectangle lands purely on the RC cells
+    # declared under that pad in resistive_layer.shares().
+    pads = my_d.device_dict["resistive_layer"]["pads"]
+    ny = int(my_d.y_ele_num)
+    for name, (x0, x1, y0, y1) in geom["readouts"].items():
+        x_first, x_last, y_first, y_last = pads[name]
+        received = shares(my_d, ((x0 + x1) / 2.0, (y0 + y1) / 2.0))
+        assert received
+        for node_idx in received:
+            ix, iy = divmod(node_idx, ny)
+            assert x_first <= ix <= x_last
+            assert y_first <= iy <= y_last
+
+
+def test_strip_row_layout_centres_rc_cells_when_device_is_wider_than_array():
+    # 20 cells of 10 um = 200 um centred inside l_x = 250 um -> [25, 225] um.
+    my_d = _strip_device(
+        count=20,
+        pitch=10.0,
+        length_x=250.0,
+        length_y=1000.0,
+        grounded={"guard": [0, 0]},
+    )
+
+    geom = layout_geometry(my_d)
+
+    assert geom["is_grid"] is False
+    assert geom["x_bounds"] == pytest.approx((25.0, 225.0))
+    # left strip is cells 1..3 -> [35, 65] um; right strip is cells 16..18 -> [185, 215] um
+    assert geom["readouts"]["left"] == pytest.approx((35.0, 65.0, 0.0, 1000.0))
+    assert geom["readouts"]["right"] == pytest.approx((185.0, 215.0, 0.0, 1000.0))
+    assert geom["grounded"]["guard"] == [pytest.approx((25.0, 35.0, 0.0, 1000.0))]
+
+    strips = my_d.device_dict["resistive_layer"]["strips"]
+    for name, (x0, x1, y0, y1) in geom["readouts"].items():
+        first, last = strips[name]
+        received = shares(my_d, [(x0 + x1) / 2.0, (y0 + y1) / 2.0])
+        assert received
+        for node_idx in received:
+            assert first <= node_idx <= last
+
+
+def test_layout_of_a_pad_grid_draws_without_figure_suptitle(tmp_path, monkeypatch):
+    my_d = Detector("LBNL-SiC-AC-LGAD", _device("LBNL-SiC-AC-LGAD"))
+    captured = {}
+
+    def spy_save(figure, folder, name, *suffixes):
+        captured["suptitle"] = figure._suptitle
+        captured["texts"] = [text.get_text() for text in figure.axes[0].texts]
+        return real_save(figure, folder, name, *suffixes)
+
+    from raser.supports import figures
+
+    real_save = figures.save
+    monkeypatch.setattr(figures, "save", spy_save)
+
+    png = layout(
+        my_d,
+        tmp_path,
+        point_um=(250.0, 750.0),
+        sheet_ohm=500.0,
+        scan_y_um=500.0,
+    )
+
+    assert png == tmp_path / "network_layout.png"
+    _assert_figure(png, tmp_path / "network_layout.pdf")
+    # Per docs/cn/supports/figures.md, figures carry no overall suptitle.
+    assert captured["suptitle"] is None
+    joined = "\n".join(captured["texts"])
+    assert "R_s = 500" in joined
+    assert "pF/mm²" in joined
+    assert "Grounded: ring" in joined
+
+
+def test_layout_of_a_strip_row_without_grounded_contact_notes_open_boundary(
+    tmp_path, monkeypatch
+):
+    my_d = _strip_device(count=20, pitch=10.0)
+    captured = {}
+
+    from raser.supports import figures
+
+    real_save = figures.save
+
+    def spy_save(figure, folder, name, *suffixes):
+        captured["texts"] = [text.get_text() for text in figure.axes[0].texts]
+        return real_save(figure, folder, name, *suffixes)
+
+    monkeypatch.setattr(figures, "save", spy_save)
+
+    before = set(plt.get_fignums())
+    png = layout(my_d, tmp_path, scan_y_um=500.0)
+
+    assert png == tmp_path / "network_layout.png"
+    _assert_figure(png, tmp_path / "network_layout.pdf")
+    assert "No grounded contact" in "\n".join(captured["texts"])
+    assert set(plt.get_fignums()) == before
+
+
+def test_layout_of_a_device_without_a_resistive_layer_is_refused(tmp_path):
+    my_d = Detector("HPK-Si-PiN", _device("HPK-Si-PiN"))
+
+    with pytest.raises(ValueError, match="resistive_layer"):
+        layout(my_d, tmp_path)
+
+
+def test_layout_refuses_malformed_grounded_contact_format():
+    bad_strip = _strip_device(
+        count=10, pitch=20.0, grounded={"guard": [[0, 0], [9, 9]]}
+    )
+    with pytest.raises(ValueError, match="1D resistive layer"):
+        layout_geometry(bad_strip)
+
+    content = _device("LBNL-SiC-AC-LGAD")
+    content["resistive_layer"]["grounded"] = {"ring": [0, 19, 0, 0]}
+    bad_grid = Detector("LBNL-SiC-AC-LGAD", content)
+    with pytest.raises(ValueError, match="2D resistive layer"):
+        layout_geometry(bad_grid)
+
+
+def test_schematic_of_a_small_row_coupled_row_and_small_grid_is_drawn(tmp_path):
+    row = _circuit(_strip_device(count=10, pitch=20.0))
+    # A 1D strip row with dielectric coupling uses resistive_grid(n, 1) and
+    # emits Rxlayer_ without Rylayer_: it must use the 1D limit (40), not 2D (16).
+    coupled_row = _circuit(
+        _strip_device(
+            count=20,
+            pitch=10.0,
+            grounded={"guard": [19, 19]},
+            coupling={"thickness": 0.5, "permittivity": 3.9},
+        )
+    )
+    grid = _circuit(_grid_device(4))
+
+    row_path = schematic(row, tmp_path / "row")
+    coupled_path = schematic(coupled_row, tmp_path / "coupled_row")
+    grid_path = schematic(grid, tmp_path / "grid")
+
+    assert row_path == tmp_path / "row" / "network_schematic.png"
+    assert coupled_path == tmp_path / "coupled_row" / "network_schematic.png"
+    assert grid_path == tmp_path / "grid" / "network_schematic.png"
+    _assert_png(row_path)
+    _assert_png(coupled_path)
+    _assert_png(grid_path)
+
+
+@pytest.mark.parametrize("count", [6, 20])
+def test_schematic_of_a_large_grid_is_skipped_with_an_info_line(
+    count, tmp_path, capsys
+):
+    if count == 20:
+        my_d = Detector("LBNL-SiC-AC-LGAD", _device("LBNL-SiC-AC-LGAD"))
+    else:
+        my_d = _grid_device(count)
+    circuit = _circuit(my_d)
+
+    path = schematic(circuit, tmp_path)
+
+    assert path is None
+    out = capsys.readouterr().out
+    assert "INFO: readout: skipping network_schematic.png" in out
+    assert f"{len(circuit.sources)} RC nodes" in out
+    assert "network_layout.png" in out
+    assert not (tmp_path / "network_schematic.png").exists()
+
+
+def test_schematic_of_a_circuit_without_readouts_is_refused(tmp_path):
+    circuit = DeviceCircuit(lines=(), sources={}, outputs={})
+
+    with pytest.raises(ValueError, match="no read-out"):
+        schematic(circuit, tmp_path)
