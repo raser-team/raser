@@ -1,5 +1,6 @@
 import math
 
+import numpy as np
 import pytest
 
 from raser.core.model.impact_ionization import OKUTO, THORNBER, VAN_OVERSTRAETEN
@@ -55,7 +56,8 @@ def test_thornber_coefficients_of_4h_sic_take_the_konstantinov_parameters(field:
     assert THORNBER["hole"].value(E=field, T=300.0) == pytest.approx(hole, rel=1e-12)
 
 
-def test_thornber_coefficients_are_zero_at_zero_field() -> None:
-    # the limit of both expressions as the field goes to zero
-    assert THORNBER["electron"].value(E=0.0, T=300.0) == 0.0
-    assert THORNBER["hole"].value(E=0.0, T=300.0) == 0.0
+@pytest.mark.parametrize("field", [0.0, 1e-160, 1e-320, np.float64(1e-160), np.float64(1e-320)])
+def test_thornber_coefficients_are_zero_at_zero_field(field: float) -> None:
+    # the limit of both expressions as the field goes to zero, without underflow division by zero
+    assert THORNBER["electron"].value(E=field, T=300.0) == 0.0
+    assert THORNBER["hole"].value(E=field, T=300.0) == 0.0
