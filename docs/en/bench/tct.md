@@ -1,6 +1,6 @@
 # Transient Current Technique Test (`bench/tct`)
 
-`tct` (Transient Current Technique, in the `raser_bench` package) is centered on the device under test specified on the command line and uses the focal position of a fixed laser relative to the device as the scan axis. It reads device, laser, and electronics configurations from [detector components (`components/device`)](../components/device.md), the laser definitions in [energy deposition components (`components/deposit`)](../components/deposit.md), [front-end readout circuit components (`components/readout`)](../components/readout.md), [digitizer components (`components/digitizer`)](../components/digitizer.md), and [trigger components (`components/trigger`)](../components/trigger.md), moves the laser position relative to the device point by point, executes the same eight stages as [`signal`](signal.md) at each position, and outputs the initial carrier distribution, induced-current waveforms, readout voltage waveforms, digital waveforms, reconstructed features, and curves of collected charge and signal versus position at each focal position.
+`tct` (Transient Current Technique, in the `raser_bench` package) is centered on the device under test specified on the command line and scans the focal position of a fixed laser relative to the device. It reads device, laser, and electronics configurations from [detector components (`components/device`)](../components/device.md), the laser definitions in [energy deposition components (`components/deposit`)](../components/deposit.md), [front-end readout circuit components (`components/readout`)](../components/readout.md), [digitizer components (`components/digitizer`)](../components/digitizer.md), and [trigger components (`components/trigger`)](../components/trigger.md), moves the laser position relative to the device point by point, executes the same eight stages as [`signal`](signal.md) at each position, and outputs the initial carrier distribution, induced-current waveforms, readout voltage waveforms, digital waveforms, reconstructed features, and curves of collected charge and signal versus position at each focal position.
 
 ## Setup and Standard Practice
 
@@ -104,11 +104,11 @@ The built-in constants in `tct` are listed below:
 
 `tct` and [`signal`](signal.md) are separated by scan axis: when scanning the laser position relative to the device (`fx_rel`, `fy_rel`, `fz_rel`), use `tct`; when scanning properties of the laser itself (pulse energy `pulse_energy`, wavelength `wavelength`) or device settings (bias `voltage`, irradiation fluence `irradiation_flux`), use [`signal`](signal.md).
 
-Run `tct` on the device under test with the position scan axis written in the `deposit` section of `config.json` or given on the command line via `--scan` (for example, scanning the focal depth fraction `fz_rel` relative to device thickness):
+Run `tct` on the device under test with the laser component and position scan list written in the `deposit` section of `config.json` (for example, `"laser": {"name": "PIL037_top_SiC", "fz_rel": [0.1, 0.3, 0.5, 0.7, 0.9]}` to scan the focal depth fraction `fz_rel` relative to device thickness):
 
 ```bash
 raser tct <device>
-raser tct NJU-PiN --set deposit.laser=PIL037_top_SiC --scan deposit.laser.fz_rel=0.1,0.3,0.5,0.7,0.9
+raser tct NJU-PiN
 ```
 
 Following the sectioned format in [Architecture Overview](../architecture.md#project), the configuration structure of the experiment directory `<project>/tct/config.json` is shown below. Only the sections relevant to this page are excerpted below; `examples/NJU-PiN/tct/config.json` writes out all eight sections in full.

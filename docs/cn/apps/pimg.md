@@ -37,7 +37,7 @@ $$\Delta E = E_{\text{in}} - E_{\text{out}}, \qquad \text{WEPL}(x, y) = \int_{\t
 
 ## 跑法与配置
 
-直接运行 `pimg` 应用，或用 `--set`、`--scan` 扫描跟踪层器件参数（器件写在 `config.json` 中，可作扫描轴；命令行用法见[命令行接口](../cli.md#命令)）：
+直接运行 `pimg` 应用，或在 `config.json` 中扫描跟踪层器件参数（器件写在 `config.json` 中，可作扫描轴；命令行用法见[命令行接口](../cli.md#命令)）：
 
 ```bash
 raser pimg

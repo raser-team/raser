@@ -133,15 +133,13 @@ r_{x,j} &= \hat{x}\!\left(z_j + \frac{l_{z,j}}{2}\right) - \bar{x}_{c,j}, & r_{y
 
 ## 跑法与配置
 
-命令行传入放在望远镜中间的被测器件名称即可运行空间分辨测试（见[命令行接口](../cli.md#命令)），也可以用 `--set`、`--scan` 修改或扫描偏压（$\text{V}$）、阈值（$\text{mV}$）等配置项：
+命令行传入放在望远镜中间的被测器件名称即可运行空间分辨测试（见[命令行接口](../cli.md#命令)）；可以在 `config.json` 中修改阈值（$\text{mV}$）、击中来源等配置，或在可扫描段里把偏压（$\text{V}$）等参数写成列表展开扫描（如在 `field` 段写 `"voltage": [-100, -200]`，或在 `deposit.g4setup` 写 `"source": "toy/MIP_telescope"`、`reconstruction` 段写 `"hits": "deposit"`）：
 
 ```bash
 raser telescope <器件>
-raser telescope <器件> --scan field.voltage=-100,-200
-raser telescope <器件> --set deposit.g4setup.source=toy/MIP_telescope --set reconstruction.hits=deposit
 ```
 
-第三行是快速跑法。改层间距、朝向或增减层，在 `config.json` 的 `deposit` 段把装置写成带 `name` 的对象、给出整列 `along_beam`，例如把第二块被测器件转 $90^\circ$：
+上述 `toy/MIP_telescope` 与 `"hits": "deposit"` 的组合是快速跑法。改层间距、朝向或增减层，在 `config.json` 的 `deposit` 段把装置写成带 `name` 的对象、给出整列 `along_beam`，例如把第二块被测器件转 $90^\circ$：
 
 ```json
 "g4setup": {"name": "telescope", "along_beam": ["source", {"gap": 260000}, {"slot": "ref1"}, {"gap": 40000}, {"slot": "ref2"}, {"gap": 40000}, {"slot": "ref3"}, {"gap": 40000}, {"slot": "dut1"}, {"gap": 40000}, {"slot": "dut2", "rotation_z": 90}, {"gap": 40000}, {"slot": "ref4"}, {"gap": 40000}, {"slot": "ref5"}, {"gap": 40000}, {"slot": "ref6"}]}

@@ -272,7 +272,7 @@ When the device's `electrodes` is `"pixel"`, the event table carries five more c
 
 ## Interface
 
-Users can configure only the 4 settings listed in the table below, written in the `reconstruction` section of `config.json` and modified via `--set` or `--scan`; all other parameters (edge polarity factors `EDGE_SIGN`, and internal `InputWaveform` thresholds) are hard-coded. For commands and usage, see [../stages/reconstruction.md](../stages/reconstruction.md).
+Users can configure only the 4 settings listed in the table below, written in the `reconstruction` section of `config.json` (a non-scannable analysis section, so a list such as `reconstruction.fractions` is a single setting value, not a scan); all other parameters (edge polarity factors `EDGE_SIGN`, and internal `InputWaveform` thresholds) are hard-coded. For commands and usage, see [../stages/reconstruction.md](../stages/reconstruction.md).
 
 ### Reconstruction Configuration Keys and Function Arguments
 

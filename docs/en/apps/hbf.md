@@ -42,11 +42,10 @@ Avalanche multiplication in the SiC AC-LGAD device is calculated by `CalCurrentG
 
 ## Usage and Configuration
 
-Run the `hbf` application directly, or use `--set` and `--scan` to scan device bias voltage and resistive-layer sheet resistance (the device is specified in `config.json` and can serve as a scan axis; see [Command-Line Interface](../cli.md#commands) for CLI usage):
+Run the `hbf` application directly, or write lists in scannable stage sections of `config.json` to scan device bias voltage (e.g., `"voltage": [400, 500]` in `field`) and resistive-layer sheet resistance (the device is specified in `config.json` and can serve as a scan axis; see [Command-Line Interface](../cli.md#commands) for CLI usage):
 
 ```bash
 raser hbf
-raser hbf --scan field.voltage=400,500
 ```
 
 Experiment configuration is written in `work/hbf/config.json`, sectioned by stage. This scenario requires three types of components: a SiC AC-LGAD pixel device (detector component), a fusion α-particle source `fusion/pB11_alpha`, and a target-chamber-to-device flight-distance setup `target_chamber` (both energy deposition components); the setup `target_chamber` is selected in the `deposit` section, and its `source` block is `{"name": "fusion/pB11_alpha", "angle": 0}`. Only the sections relevant to this page are excerpted below; `examples/hbf/config.json` specifies all eight sections in full.

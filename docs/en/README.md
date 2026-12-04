@@ -11,7 +11,7 @@ RASER is full-chain simulation software for semiconductor radiation detectors, c
 
 ## lifecycle
 
-- [lifecycle/experiments.md](lifecycle/experiments.md): Projects and experiment folders, `config.json`, nodes and `points.json`, `--set` and `--scan` parameter scans, and random seeds.
+- [lifecycle/experiments.md](lifecycle/experiments.md): Projects and experiment folders, `config.json`, nodes and `points.json`, parameter scans in `config.json`, and deterministic parameter-tree seeds.
 - [lifecycle/slices.md](lifecycle/slices.md): Nodes and fingerprints, reuse, code version notices, and `raser status` status inspection.
 - [lifecycle/jobs.md](lifecycle/jobs.md): Parallel job splitting, logs, file locks, resuming, and cluster submission.
 

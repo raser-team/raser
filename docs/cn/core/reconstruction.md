@@ -272,7 +272,7 @@ $$(x_p, y_p) = \bigl((i_x + 0.5)\,p_x,\ (i_y + 0.5)\,p_y\bigr), \qquad (\bar{x}_
 
 ## 接口
 
-使用者能设的只有下表列出的 4 个设置，写在 `config.json` 的 `reconstruction` 段，用 `--set`、`--scan` 改；其余参数（边沿极性系数 `EDGE_SIGN` 及 `InputWaveform` 内部阈值）都写死在代码里。命令与用法见 [../stages/reconstruction.md](../stages/reconstruction.md)。
+使用者能设的只有下表列出的 4 个设置，写在 `config.json` 的 `reconstruction` 段（单值是固定取值，列表是该参数自己的值，不展开扫描）；其余参数（边沿极性系数 `EDGE_SIGN` 及 `InputWaveform` 内部阈值）都写死在代码里。命令与用法见 [../stages/reconstruction.md](../stages/reconstruction.md)。
 
 ### 重建配置键与函数参数
 

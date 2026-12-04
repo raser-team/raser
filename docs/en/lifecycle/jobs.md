@@ -37,10 +37,10 @@ This means the newly solved field is missing results needed by the current scan 
 
 Passing `--dry-run` prints only the scan points, stages, and job statuses to be run and returns immediately. For `raser field <experiment_folder>`, it prints whether each scan point's device field is `ready` or `to be made`.
 
-As an example of a two-bias scan, the following command runs jobs `0` and `1` in parallel at each of the two bias points:
+As an example running jobs `0` and `1` in parallel at each scan point (with `--seed 1` fixed):
 
 ```bash
-raser signal HPK-Si-PiN --scan field.voltage=100,200 -s 2 --seed 1
+raser signal HPK-Si-PiN -s 2 --seed 1
 ```
 
 ### Job Logs and Failure Summaries
@@ -238,7 +238,7 @@ The table below lists the built-in constants in `jobs.py`, `scheduler.py`, and t
    - when neither `-b` nor `--dry-run` is active, if the device field is still unavailable after solving finishes, raises `RuntimeError(f"{name} was made in this process and is still not ready for a point of {root}: waiting would not help")`.
 5. **Executing scan points and summarizing**: Launches jobs for each scan point in turn. If any scan point fails, raises `SystemExit("\n".join([f"{len(failed)} of {len(todo)} points failed:", *failed]))` once all points have been processed.
 
-When running `raser field <experiment_folder>` standalone, the entry point calls `workflow.make_shared`: it reads `config.json` read-only and expands scan points using the current config plus command-line `--set`/`--scan`; when `dry_run` is true, it prints `<root>: <name> ready|to be made for <options>` for each point, and otherwise invokes `_make_shared` directly.
+When running `raser field <experiment_folder>` standalone, the entry point calls `workflow.make_shared`: it reads `config.json` read-only and expands scan points from it; when `dry_run` is true, it prints `<root>: <name> ready|to be made for <options>` for each point, and otherwise invokes `_make_shared` directly.
 
 ### Scan-Point Scheduling and Job Launch
 

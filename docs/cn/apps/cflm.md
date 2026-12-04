@@ -90,11 +90,10 @@ $$x = \frac{l_x}{2} - Y + (i + 0.5)\,l_x, \qquad y = \frac{l_y}{2} + Z - \bigl(1
 
 ## 跑法与配置
 
-运行 `cflm` 应用，或用 `--set`、`--scan` 扫描偏压、器件、前端放大器与阈值参数（器件写在 `config.json` 中，不作为命令行位置参数，可作扫描轴；命令行用法见[命令行接口](../cli.md#命令)）：
+运行 `cflm` 应用，或在 `config.json` 中扫描偏压、器件、前端放大器与改写阈值参数（器件写在 `config.json` 中，不作为命令行位置参数，可作扫描轴；命令行用法见[命令行接口](../cli.md#命令)）：
 
 ```bash
 raser cflm
-raser cflm --scan field.voltage=-300,-500
 ```
 
 按 [架构总纲](../architecture.md#project) 的分段格式，实验文件夹 `work/cflm/config.json` 的配置结构如下。下面只摘和本页有关的段；`examples/cflm/config.json` 里八段都写全。

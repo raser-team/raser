@@ -59,11 +59,10 @@ $$N_{\text{bunch}} = \sum_{m=1}^{M}\sum_{k \in \mathcal{S}_m} N_{\text{pairs}, k
 
 ## 跑法与配置
 
-运行 `bmos` 应用，或用 `--set`、`--scan` 修改和扫描偏压、器件与束流参数（器件写在 `config.json` 中，可作扫描轴；命令行用法见[架构总纲](../architecture.md#实验是-python-类)与[命令行接口](../cli.md#命令)）：
+运行 `bmos` 应用，或在 `config.json` 中修改和扫描偏压、器件与束流参数（器件写在 `config.json` 中，可作扫描轴；命令行用法见[架构总纲](../architecture.md#实验是-python-类)与[命令行接口](../cli.md#命令)）：
 
 ```bash
 raser bmos
-raser bmos --scan field.voltage=-300,-500
 ```
 
 按 [架构总纲](../architecture.md#project) 的分段格式，实验文件夹 `work/bmos/config.json` 的配置结构如下。下面只摘和本页有关的段；`examples/bmos/config.json` 里八段都写全。

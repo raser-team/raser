@@ -90,11 +90,10 @@ The built-in constants in `cflm` are listed below:
 
 ## Usage and Configuration
 
-Run the `cflm` application, or use `--set` and `--scan` to scan bias voltage, device, front-end amplifier, and threshold parameters (the device is specified in `config.json`, not as a positional CLI argument, and can serve as a scan axis; see [Command-Line Interface](../cli.md#commands) for CLI usage):
+Run the `cflm` application, or edit `config.json` to modify thresholds and write lists in scannable stage sections to scan bias voltage (e.g., `"voltage": [-300, -500]` in `field`), device, and front-end amplifier parameters (the device is specified in `config.json`, not as a positional CLI argument, and can serve as a scan axis; see [Command-Line Interface](../cli.md#commands) for CLI usage):
 
 ```bash
 raser cflm
-raser cflm --scan field.voltage=-300,-500
 ```
 
 Following the sectioned format in [Architecture Overview](../architecture.md#project), the configuration structure of the experiment directory `work/cflm/config.json` is shown below. Only the sections relevant to this page are excerpted here; `examples/cflm/config.json` specifies all eight sections in full.

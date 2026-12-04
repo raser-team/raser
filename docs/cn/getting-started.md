@@ -111,16 +111,16 @@ raser signal my-PiN
 
 ## 6. 改点东西再跑
 
-改单个偏压设置再跑，新节点写入 `work/my-PiN/signal/nodes/` 并更新 `work/my-PiN/signal/points.json` 和 `work/my-PiN/signal/points/<点名>/` 视图：
+把 `work/my-PiN/signal/config.json` 里 `field` 段的 `voltage` 改为 `100` 再跑，新节点写入 `work/my-PiN/signal/nodes/` 并更新 `work/my-PiN/signal/points.json` 和 `work/my-PiN/signal/points/<点名>/` 视图：
 
 ```bash
-raser signal my-PiN --set field.voltage=100
+raser signal my-PiN
 ```
 
-扫描多个偏压，在 `work/my-PiN/signal/points/voltage_100/` 和 `work/my-PiN/signal/points/voltage_200/` 下按点看各环节结果，并在 `work/my-PiN/signal/analysis/` 下看趋势图：
+把 `field` 段的 `voltage` 改成列表 `[100, 200]` 即展开偏压扫描；再次运行后可在 `work/my-PiN/signal/points/voltage_100/` 和 `work/my-PiN/signal/points/voltage_200/` 下按点看各环节结果，并在 `work/my-PiN/signal/analysis/` 下看趋势图：
 
 ```bash
-raser signal my-PiN --scan field.voltage=100,200
+raser signal my-PiN
 ```
 
 ![HPK-Si-PiN 电荷收集效率与时间分辨随偏压变化](../images/analysis/trend-HPK-Si-PiN.png)

@@ -109,17 +109,13 @@ Run `signal` directly on the device under test (quick-start example; see [Gettin
 raser signal HPK-Si-PiN
 ```
 
-Use `--set deposit.g4setup.source=<source name>` on the command line to switch the signal source (for example, to the $\alpha$ source `decay/Am241`); the setup's `angle` is kept:
+To switch the signal source (for example, to the $\alpha$ source `decay/Am241` while keeping the setup's `angle`), edit the `deposit` section of `config.json` (copy the example first with `raser new --from HPK-Si-PiN work/my-PiN` to keep the example untouched):
 
-```bash
-raser signal HPK-Si-PiN --set deposit.g4setup.source=decay/Am241
+```json
+"g4setup": {"name": "device_alone", "source": "decay/Am241"}
 ```
 
-Scanning bias voltage, source energy, or laser pulse energy and wavelength with `--scan` is all performed in `signal`; when the scan axis is the laser position relative to the device, use [`tct`](tct.md) instead:
-
-```bash
-raser signal HPK-Si-PiN --scan field.voltage=100,200
-```
+Scanning bias voltage (e.g. `"voltage": [100, 200]` in the `field` section of `config.json`), source energy, or laser pulse energy and wavelength is all performed in `signal`; when the scan axis is the laser position relative to the device, use [`tct`](tct.md) instead.
 
 Following the sectioned format in [Architecture Overview](../architecture.md#project), the experiment directory `examples/HPK-Si-PiN/signal/config.json` records settings sectioned by stage. Only the sections relevant to this page are excerpted below; `examples/HPK-Si-PiN/signal/config.json` writes out all eight sections in full.
 

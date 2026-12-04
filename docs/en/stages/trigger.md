@@ -17,13 +17,20 @@ Omitting the path uses the current folder; providing a path accepts either a rel
 
 ### Amplitude-Threshold Triggering
 
-Following the group's bench measurement settings, the `HPK-Si-PiN` example uses edge triggering on `CH1` of `MXR608A`: falling edge, level $-2\ \text{mV}$. Events whose digital waveform on `CH1` crosses downward past the level are recorded in `trigger.h5`, and those that do not are discarded. To change the level:
+Following the group's bench measurement settings, the `HPK-Si-PiN` example uses edge triggering on `CH1` of `MXR608A`: falling edge, level $-2\ \text{mV}$. Events whose digital waveform on `CH1` crosses downward past the level are recorded in `trigger.h5`, and those that do not are discarded. To change the level, edit `digitizer.device` in `config.json` and run `raser trig`:
 
-```bash
-raser trig --set digitizer.device.trigger.level_V=-0.005
+```json
+"digitizer": {
+  "device": {"name": "MXR608A", "trigger": {"level_V": -0.005}},
+  "plots": 100
+}
 ```
 
-Because this modifies the trigger condition, only a new `trigger` node is produced, while `digitizer` and earlier nodes are reused as normal.
+```bash
+raser trig
+```
+
+Because this modifies only the trigger condition, only a new `trigger` node is produced, while `digitizer` and earlier nodes are reused as normal.
 
 ### Coincidence Between Multiple Devices
 
@@ -48,7 +55,7 @@ The fingerprint of this stage's node is composed of the setting values used from
 
 ### Settings
 
-The `trigger` section of `config.json` has only one key, the slot `device`: `null` means using the trigger condition of the oscilloscope in `digitizer.device`; otherwise it is the component name of a standalone trigger device or an object with `name`. An error is raised if this key is missing. Settings of this stage itself live in the `trigger` section of `config.json`; use `--set trigger.<key>=<value>` to modify a setting. The `trigger` section holds analysis parameters and is not scanned: `--scan` on it raises an error; to use another value, change it with `--set` and run again, which reuses the events already measured and redoes only `trigger` and the stages after it. Components for standalone trigger devices are stored under `components/trigger/` and selected via the slot `trigger.device`, with their internal quantities addressed as "section.slot.key" (`--set trigger.device.<key>=<value>`); `name` cannot be modified with `--set`—to switch devices, write `--set trigger.device=<component_name>`, which replaces the entire slot with that component file and drops any previously overridden keys. When a single instrument handles both sampling and triggering (such as the `MXR608A` oscilloscope), its settings are stored once under [`components/digitizer/`](../components/digitizer.md) and read by both `digitizer` and `trigger`, with its trigger conditions in the slot `digitizer.device` addressed as `digitizer.device.trigger.<key>` (for example, `digitizer.device.trigger.level_V`); see [Trigger Components (`components/trigger`)](../components/trigger.md). Common run parameters are documented in [Command-Line Interface (`raser`)](../cli.md), and configuration sections and scanning in [Experiments, Scan Points, and Seeds](../lifecycle/experiments.md).
+The `trigger` section of `config.json` has only one key, the slot `device`: `null` means using the trigger condition of the oscilloscope in `digitizer.device`; otherwise it is the component name of a standalone trigger device or an object with `name`. An error is raised if this key is missing. Settings of this stage live in the `trigger` section of `config.json`. The `trigger` section holds non-scannable analysis parameters; to use another value, edit `config.json` and run again, which reuses the events already measured and redoes only `trigger` and the stages after it. Components for standalone trigger devices are stored under `components/trigger/` and selected via the slot `trigger.device`, with their internal quantities addressed as `"section.slot.key"` (`trigger.device.<key>`, written inside the `device` slot object beside `name`); replacing `trigger.device` with another component string (`"device": "<component_name>"`) switches the entire slot to that component file and drops any previously overridden keys. When a single instrument handles both sampling and triggering (such as the `MXR608A` oscilloscope), its settings are stored once under [`components/digitizer/`](../components/digitizer.md) and read by both `digitizer` and `trigger`, with its trigger conditions in the slot `digitizer.device` addressed as `digitizer.device.trigger.<key>` (for example, `digitizer.device.trigger.level_V`); see [Trigger Components (`components/trigger`)](../components/trigger.md). Common run parameters are documented in [Command-Line Interface (`raser`)](../cli.md), and configuration sections and scanning in [Experiments, Scan Points, and Seeds](../lifecycle/experiments.md).
 
 ### Files Read and Written
 

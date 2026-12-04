@@ -83,7 +83,7 @@ R1 in 0 50
 
 ## 键的含义
 
-前端电路组件是 `.cir` 文本文件，使用者能定义和修改的是子电路端口、主子电路内的 SPICE 元件行、主子电路外的辅助模型（`.subckt` 与 `.MODEL`）以及行尾 `;` 后的原理图布局提示；`readout.amplifier` 是槽位，由几级串成，组件里的量按“段.槽位.级名.元件名”寻址：在实验 `config.json` 或命令行 `--set`、`--scan` 中用 `readout.amplifier.<放大级名>.<元件名>`（如 `readout.amplifier.SantaCruz.R1`）覆盖或扫描主子电路内元件的数值。换放大器链写 `--set readout.amplifier=<组件名>`，扫放大器链写 `--scan readout.amplifier=<组件名1>,<组件名2>`，这时槽位整个换成那套组件，原来覆盖的元件数值一并去掉。需要中继放大器时，直接在 `readout.amplifier` 里多串一级放大器组件（例如 `SantaCruz+Gali52+Gali52+Termination50`）。
+前端电路组件是 `.cir` 文本文件，使用者能定义和修改的是子电路端口、主子电路内的 SPICE 元件行、主子电路外的辅助模型（`.subckt` 与 `.MODEL`）以及行尾 `;` 后的原理图布局提示；`readout.amplifier` 是槽位，由几级串成，组件里的量按“段.槽位.级名.元件名”寻址：在实验 `config.json` 中用 `readout.amplifier.<放大级名>.<元件名>`（如 `"amplifier": {"name": "ChargeSensitiveCremat", "ChargeSensitiveCremat": {"Cf": 2e-12}}` 或在其中把 `Cf` 写成列表）覆盖或扫描主子电路内元件的数值。换放大器链时把 `readout.amplifier` 写成新组件名字符串，扫放大器链时写成组件名列表（如 `["SantaCruz+Gali52+Termination50", "BroadBandCividec+Termination50"]`），这时槽位整个换成那套组件（扫描槽位组件名列表时不能同时在对象里写内部元件覆盖）。需要中继放大器时，直接在 `readout.amplifier` 里多串一级放大器组件（例如 `SantaCruz+Gali52+Gali52+Termination50`）。
 
 ### 子电路端口与元件行语法
 

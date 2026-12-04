@@ -8,14 +8,14 @@
 
 `raser analysis [path]` runs up through `analysis` on the experiment in the current folder or at the given path, computing any missing upstream stages automatically. Benchmark commands such as `raser signal` run the entire chain, with `analysis` as the final step.
 
-The example below first scans two bias voltages on `HPK-Si-PiN`, with `2` jobs per point and `200` events per job (the event count per job is stored in the `deposit` section of `config.json`), and then reruns statistical analysis standalone:
+The example below runs a two-bias scan (`"voltage": [100, 200]` in the `field` section of `config.json`, e.g., on a project copied with `raser new --from HPK-Si-PiN work/my-PiN`), with `2` jobs per point and `200` events per job (stored in the `deposit` section of `config.json`), and then reruns statistical analysis standalone:
 
 ```bash
-raser signal HPK-Si-PiN --scan field.voltage=100,200 -s 2 --seed 1
-raser analysis examples/HPK-Si-PiN/signal
+raser signal my-PiN -s 2 --seed 1
+raser analysis work/my-PiN/signal
 ```
 
-When `HPK-Si-PiN` is not present under `work/`, the first command runs in place under `examples/HPK-Si-PiN/`, with the experiment folder `examples/HPK-Si-PiN/signal`. Along the chain, `digitizer` samples and quantizes each job's waveforms and writes `digitizer.h5`; `trigger` writes the IDs of events exceeding the amplitude threshold into `trigger.h5`, and only those events enter `reconstruction`. In the second command, all upstream node fingerprints match the previous run and are reused; the `analysis` node is likewise reused when its fingerprint matches. After each point finishes writing, its `result.json` path is printed; when the sample size is insufficient, the missing result and its reason are printed first.
+Examples under `examples/` can also be run in place without modifying their `config.json`. Along the chain, `digitizer` samples and quantizes each job's waveforms and writes `digitizer.h5`; `trigger` writes the IDs of events exceeding the amplitude threshold into `trigger.h5`, and only those events enter `reconstruction`. In the second command, all upstream node fingerprints match the previous run and are reused; the `analysis` node is likewise reused when its fingerprint matches. After each point finishes writing, its `result.json` path is printed; when the sample size is insufficient, the missing result and its reason are printed first.
 
 ### Per-Point Statistics and Distribution Plots
 
@@ -241,9 +241,7 @@ After all scan points are processed, if more than `1` point has results, `collec
 | `-b` | Off | Submit jobs to the cluster queue (see [Jobs, Logs, Locks, Resuming, and Cluster Submission](../lifecycle/jobs.md) for cluster mechanics) |
 | `-t` | Off | Used with `-b` to check and preview submission info only |
 | `-mem` | `1` | Memory tier for cluster submission |
-| `-s`, `--seed`, `--same-seeds` | See [Command-Line Interface](../cli.md) | Applied to any upstream measurement stages that need to be computed |
-| `--set` | None | Modify a setting addressed as `"section.key"`, for example `--set field.voltage=100` |
-| `--scan` | None | Scan a setting addressed as `"section.key"`, for example `--scan field.voltage=100,200` |
+| `-s`, `--seed` | See [Command-Line Interface](../cli.md) | Applied to any upstream stages that need to be computed |
 | `--dry-run` | Off | Print only the scan points, stages, and job states to be run |
 
 The minimum event count `2` for collection efficiency, the minimum event count `20` and maximum `6` rounds for truncated Gaussian fitting, histogram bin counts and fit-curve point counts, the `3 × 4` subplot cap, and PNG resolutions are all hardcoded. The timing threshold, cluster seed amplitude threshold, constant fractions, and pulse edge direction belong to the `reconstruction` section; `analysis` reads the values recorded in `reconstruction.h5` inside the `reconstruction` node directly, and changing them updates the `reconstruction` node ID so `analysis` recomputes automatically.

@@ -6,10 +6,10 @@
 
 ### 工作区、项目与组件路径解析（`paths`）
 
-无论 RASER 从源码树运行还是作为已安装包运行，命令行启动、实验初始化与各环节读取组件时，都通过 `raser.supports.paths` 解析工作区根目录、当前项目根目录、测试类与应用类的包内文件，并按四级优先级查找组件文件。运行下面这条扫描命令时：
+无论 RASER 从源码树运行还是作为已安装包运行，命令行启动、实验初始化与各环节读取组件时，都通过 `raser.supports.paths` 解析工作区根目录、当前项目根目录、测试类与应用类的包内文件，并按四级优先级查找组件文件。当实验配置里的 `field.voltage` 设为 `[100, 200]` 并运行下面这条命令时：
 
 ```bash
-raser signal HPK-Si-PiN --scan field.voltage=100,200 -s 2 --seed 1
+raser signal HPK-Si-PiN -s 2 --seed 1
 ```
 
 命令行入口在进入子命令前调用 `infer_project_root("HPK-Si-PiN")`（`work/` 下没有 `HPK-Si-PiN` 时解析到 `examples/HPK-Si-PiN/`）并通过 `project_root_context()` 设定路径上下文，使各层解析到如下路径：

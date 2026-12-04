@@ -8,13 +8,13 @@
 
 This stage feeds the induced currents of each electrode into the device equivalent circuit and the front-end amplifier chain specified by `amplifier`, computes the voltage waveforms of each output channel for every event along with the device circuit parameter record and pulse edge directions (`"rising"` or `"falling"`), and writes them into the waveform file. `readout` has its own seed, derived from the job's seed (see [Experiments, Scan Points, and Seeds](../lifecycle/experiments.md#seeds)), controlling NGspice noise sampling, which enters this stage's node fingerprint just like the seeds of `deposit` and `current`; only seeded runs draw and superpose independent time-domain thermal noise for each stored channel. For each event, only output channels whose maximum absolute voltage swing is at least `1e-3` times the event's largest channel swing are stored; events with no nonzero induced current store `0` channels.
 
-For example, scanning two bias voltages on the `HPK-Si-PiN` example:
+For example, running a two-bias scan on `HPK-Si-PiN` (`"voltage": [100, 200]` in `field` of `config.json`, e.g., on a project copied with `raser new --from HPK-Si-PiN work/my-PiN`):
 
 ```bash
-raser signal HPK-Si-PiN --scan field.voltage=100,200 -s 2 --set deposit.events_per_job=200 --seed 1
+raser signal my-PiN -s 2 --seed 1
 ```
 
-When `HPK-Si-PiN` is not present under `work/`, the command runs in place under `examples/HPK-Si-PiN/`, and the experiment folder is `examples/HPK-Si-PiN/signal`. `HPK-Si-PiN` is a standard single-electrode planar device whose device file directly specifies `capacitance_pF = 3.44162280284` (`3.44162280284e-12 F`), with a bias of `200 V` in the device file. At the `voltage_200` point using the example amplifier chain `SantaCruz+Gali52+Termination50`, inside the node pointed to by `points/voltage_200/readout/0`, job `0`'s `readout.h5` attributes (`attrs`) are:
+When run on `examples/HPK-Si-PiN/` directly (without modifying `config.json`), the experiment folder is `examples/HPK-Si-PiN/signal`. `HPK-Si-PiN` is a standard single-electrode planar device whose device file directly specifies `capacitance_pF = 3.44162280284` (`3.44162280284e-12 F`), with a bias of `200 V` in the device file. At the `voltage_200` point using the example amplifier chain `SantaCruz+Gali52+Termination50`, inside the node pointed to by `points/voltage_200/readout/0`, job `0`'s `readout.h5` attributes (`attrs`) are:
 
 - `dt = 5e-12` (in `s`)
 - `pre_window = 1.5e-08` (in `s`)
@@ -44,13 +44,13 @@ raser readout [path]
 raser rdo [path]
 ```
 
-The amplifier chain is read only by `readout`. Adding a scan over two amplifier chains on the experiment above:
+The amplifier chain is read only by `readout`. Adding a scan over two amplifier chains in `work/my-PiN/signal/config.json` (`"amplifier": ["SantaCruz+Gali52+Termination50", "BroadBandCividec+Termination50"]` alongside `"voltage": [100, 200]` in `field`):
 
 ```bash
-raser rdo examples/HPK-Si-PiN/signal --scan field.voltage=100,200 --scan readout.amplifier=SantaCruz+Gali52+Termination50,BroadBandCividec+Termination50 -s 2 --seed 1
+raser rdo work/my-PiN/signal -s 2 --seed 1
 ```
 
-When a scan affects only downstream settings, upstream nodes are shared across points. `deposit` and `current` still have $2$ jobs per bias ($4$ nodes in total) with unchanged fingerprints and are reused directly; `readout` has two biases times two chains with $2$ jobs per point ($8$ nodes in total), of which the $4$ for `SantaCruz+Gali52+Termination50` are already computed, so only the $4$ for `BroadBandCividec+Termination50` are newly computed. Downstream `digitizer`, `trigger`, and `reconstruction` read `readout`'s node ID and therefore also have $8$ nodes each; `analysis` has one node per scan point, for $4$ in total. Nodes are append-only, so reverting the chain points the view back to the original node. When the code version differs from the one recorded in the node, only a notice is printed and the result is still reused. Each node is locked individually, and a partially written node carries the `.part` suffix. See [Slices and Reruns](../lifecycle/slices.md) for node and reuse rules.
+Because `deposit` reads neither `field.voltage` nor `readout.amplifier`, all four points share `2` `deposit` nodes (one per job index, computed once); `current` reads `field` and therefore has `2` jobs per bias (`4` nodes in total), with unchanged fingerprints reused directly across both amplifier chains; `readout` has two biases times two chains with $2$ jobs per point ($8$ nodes in total), of which the $4$ for `SantaCruz+Gali52+Termination50` are already computed, so only the $4$ for `BroadBandCividec+Termination50` are newly computed. Downstream `digitizer`, `trigger`, and `reconstruction` read `readout`'s node ID and therefore also have $8$ nodes each; `analysis` has one node per scan point, for $4$ in total. Nodes are append-only, so reverting the chain in `config.json` points the view back to the original node. When the code version differs from the one recorded in the node, only a notice is printed and the result is still reused. Each node is locked individually, and a partially written node carries the `.part` suffix. See [Slices and Reruns](../lifecycle/slices.md) for node and reuse rules.
 
 ### Upstream Zero-Event Jobs and Empty Multi-Position Currents
 
@@ -114,13 +114,13 @@ Follow the message to run `raser field <det_name>` first, then rerun.
      2. **Locate field (`solved_field(my_d, my_d.voltage, flux, mode)`)**: Filter the device's solved fields to those with irradiation fluence equal to `float(flux)` and solve mode equal to `field.mode`, compare device parameters with `changed`, and check that both potential and weighting field are solved at that bias. If missing, raises respectively:
 
         ```text
-        FileNotFoundError: no <mode> field of <det_name> at the irradiation flux <flux> in <root> (flux and mode of those solved: <have>); solve it with `raser field <det_name> --set field.voltage=<voltage> --set field.mode=<mode> --set field.irradiation_flux=<flux>`
-        ValueError: the field in <folder> was solved for another device (<differing>); solve it again with `raser field <det_name> --set field.voltage=<voltage> --set field.mode=<mode>`
-        FileNotFoundError: the field in <folder> is not solved at <voltage> V (solved at: <solved>); solve it with `raser field <det_name> --set field.voltage=<voltage> --set field.mode=<mode>`
-        FileNotFoundError: the field in <folder> has no weighting field at <voltage> V (solved at: <solved>); solve it with `raser field <det_name> --set field.voltage=<voltage> --set field.mode=<mode>` with the weighting field switched on in the field settings
+        FileNotFoundError: no <mode> field of <det_name> at the irradiation flux <flux> in <root> (flux and mode of those solved: <have>); solve it with `raser field <det_name> -bias <voltage> --mode <mode> -irr <flux>`
+        ValueError: the field in <folder> was solved for another device (<differing>); solve it again with `raser field <det_name> -bias <voltage> --mode <mode>`
+        FileNotFoundError: the field in <folder> is not solved at <voltage> V (solved at: <solved>); solve it with `raser field <det_name> -bias <voltage> --mode <mode>`
+        FileNotFoundError: the field in <folder> has no weighting field at <voltage> V (solved at: <solved>); solve it with `raser field <det_name> -bias <voltage> --mode <mode> -wf`
         ```
 
-        The four errors indicate, respectively: missing field for that fluence and mode; field solved for previous device parameters; missing electric potential at that bias; missing weighting field at that bias. Run the command shown at the end of the error message; if the weighting field is missing, enable weighting-field solving in the `field` section (modify field settings with `--set field.<key>=<value>`).
+        The four errors indicate, respectively: missing field for that fluence and mode; field solved for previous device parameters; missing electric potential at that bias; missing weighting field at that bias. Run the command shown at the end of the error message (with `-wf` when the weighting field is missing).
      3. **Read circuit parameters from the field (`row, solved_f, undepleted = field_circuit(folder, my_d)`)**:
         - When `my_d.is_strip and len(my_d.read_out_contact) == 1 and my_d.read_ele_num > 1 and "resistive_layer" not in my_d.device_dict` (a periodic row of strips with a single repeated readout contact): read `weightingfield/<electrode>/Capacitance_<bias>V.json` as `row` and set `solved_f = None`. If missing, raises:
 
@@ -128,12 +128,12 @@ Follow the message to run `raser field <det_name>` first, then rerun.
           FileNotFoundError: the field in <folder> has no capacitances between the strips of <det_name> at <voltage> V: <path> is missing, and the readout of a row of strips needs it. A field solved by raser stores it with its weighting field: `raser field <det_name> -wf`. A field imported from TCAD (-ext) does not store inter-strip row couplings, so a repeated strip row from an imported field cannot be read out
           ```
 
-          This file is written alongside DEVSIM weighting fields; enable weighting-field solving in the `field` section (modify field settings with `--set field.<key>=<value>`) to solve the weighting field with DEVSIM. A file without `neighbours_coupled` (a field imported from TCAD stitches no row and stores no inter-strip capacitances) raises `ValueError`.
+          This file is written alongside DEVSIM weighting fields; run `raser field <det_name> -bias <voltage> --mode <mode> -wf` to solve the weighting field with DEVSIM. A file without `neighbours_coupled` (a field imported from TCAD stitches no row and stores no inter-strip capacitances) raises `ValueError`.
         - When `row is None`: `solved_f = weighting_capacitance(folder, my_d)`, for every readout electrode `total * area_factor` ($\text{F}$) of `weightingfield/<electrode>/Capacitance_<bias>V.json`, a file that fields solved by DEVSIM and fields imported from TCAD both have; a device with a `resistive_layer` takes the one value of `resistive_layer.contact`. `solved_f = None` when the device file gives `capacitance_pF`; a missing file raises `ValueError` when the node lists that bias in `solved.weighting`, and gives `solved_f = None` when it does not; a `unit` in the file that does not match the dimension of the mesh raises `ValueError`.
         - `solved_undepleted(Path(folder), my_d.voltage, undepleted_area_cm2(my_d))` reads `<float(voltage)>V.undepleted.json`. If the undepleted bulk is not stored for that bias, raises:
 
           ```text
-          FileNotFoundError: the field in <folder> has no undepleted bulk at <voltage> V (solved at: <solved>): solve it with `raser field <det_name> --set field.voltage=<voltage>`
+          FileNotFoundError: the field in <folder> has no undepleted bulk at <voltage> V (solved at: <solved>): solve it with `raser field <det_name> -bias <voltage>`
           ```
 
      4. **Assemble circuit (`circuit, values = device_circuit(my_d, electrodes, solved_f, row=row, solved_undepleted=undepleted)`)**:
@@ -157,7 +157,7 @@ Follow the message to run `raser field <det_name>` first, then rerun.
           ValueError: <det_name> has no capacitance: its device file gives none, its field was not asked for one, and the device has no estimate
           ```
 
-          Add `capacitance_pF` to the device file, or enable CV solving in the `field` section (modify field settings with `--set field.<key>=<value>`) to solve capacitance.
+          Add `capacitance_pF` to the device file, or pass `-cv` to `raser field` to solve capacitance.
         - When `row` is not `None`, requires `row["unit"] == "F/cm"`, otherwise raises `ValueError: The capacitances of the row are in <unit>`. Once verified, scales nearest-neighbor inter-strip capacitances by strip length `l_y * 1e-4` ($\text{cm}$), assembles `row_of_electrodes`, and defines `part_of(hit, margin) = part_of_row(my_d, electrodes, hit, margin, solved_f, row)`.
 4. **Amplifier chain and pulse edge directions**:
    - `chain = named_chain(str(kwargs["amplifier"]))` splits `amplifier` on `"+"` and loads each `readout/<part>.cir` sequentially from component directories (see [Front-End Readout Circuit Components (`components/readout`)](../components/readout.md) for subcircuit syntax and built-in components). If missing, raises `FileNotFoundError: Cannot find RASER component readout/<part>.cir:`; check the spelling of the subcircuit name or confirm the file is placed under `readout/`.
@@ -247,7 +247,7 @@ Follow the message to run `raser field <det_name>` first, then rerun.
 
 ### Options and Configuration Keys
 
-Only the keys listed below are configurable in this stage; the relative swing threshold `PART_EDGE = 1e-3` for saving channels, and the frequency band and temperature of frequency-domain noise analysis are hardcoded. `--set` and `--scan` use `"section.key"` addresses, such as `--set readout.amplifier=BroadBandCividec+Termination50`. Shared run parameters (`-s`, `--seed`, `--same-seeds`, `--set`, `--scan`, `-b`, `-t`, `-mem`, `--dry-run`) are documented in [Command-Line Interface (`raser`)](../cli.md) and [Experiments, Scan Points, and Seeds](../lifecycle/experiments.md); settings for upstream stages live in their own sections—see [Energy Deposition Stage (`stages/deposit`)](deposit.md) and [Carrier Transport and Induced Current Stage (`stages/current`)](current.md). The "Value in example" column for configuration keys shows what `examples/HPK-Si-PiN/signal/config.json` sets; if `config.json` is missing a required key, an error is raised naming the missing `"section.key"`. Rows for device file keys show how they are written in the device file.
+Only the keys listed below are configurable in this stage; the relative swing threshold `PART_EDGE = 1e-3` for saving channels, and the frequency band and temperature of frequency-domain noise analysis are hardcoded. Settings are configured in the `readout` section of `config.json` (with lists scanned across points, such as `"amplifier": ["SantaCruz+Gali52+Termination50", "BroadBandCividec+Termination50"]`). Shared run parameters (`-s`, `--seed`, `-b`, `-t`, `-mem`, `--dry-run`) are documented in [Command-Line Interface (`raser`)](../cli.md) and [Experiments, Scan Points, and Seeds](../lifecycle/experiments.md); settings for upstream stages live in their own sections—see [Energy Deposition Stage (`stages/deposit`)](deposit.md) and [Carrier Transport and Induced Current Stage (`stages/current`)](current.md). The "Value in example" column for configuration keys shows what `examples/HPK-Si-PiN/signal/config.json` sets; if `config.json` is missing a required key, an error is raised naming the missing `"section.key"`. Rows for device file keys show how they are written in the device file.
 
 | Section.key | Value in example | Unit | Meaning |
 | --- | --- | --- | --- |
