@@ -677,63 +677,183 @@ class DevsimField:
         dz0 = np.abs(points[nbrs, depth] - points[:, depth, None])
         needs_z = np.max(dz0, axis=1) <= 1e-9 * span
         if np.any(needs_z):
-            k_out = min(n, 8)
-            idx_out = np.full((n, k_out), -1, dtype=int)
-            coplanar = np.flatnonzero(needs_z)
-            z_vals, inv = np.unique(points[coplanar, depth], return_inverse=True)
-            if len(z_vals) <= 256:
-                for g, z_val in enumerate(z_vals):
-                    group = coplanar[inv == g]
-                    others = np.flatnonzero(np.abs(points[:, depth] - z_val) > 1e-9 * span)
-                    if len(others) > 0:
-                        k_q = min(len(others), k_out)
-                        _, q = cKDTree(points[others]).query(points[group], k=k_q)
-                        q = np.asarray(q, dtype=int).reshape(len(group), k_q)
-                        idx_out[group, :k_q] = others[q]
-            else:
-                for i in coplanar:
-                    others = np.flatnonzero(np.abs(points[:, depth] - points[i, depth]) > 1e-9 * span)
-                    if len(others) > 0:
-                        d2 = np.sum(np.square(points[others] - points[i]), axis=1)
-                        k_q = min(len(others), k_out)
-                        pick = np.argpartition(d2, k_q - 1)[:k_q]
-                        idx_out[i, :k_q] = others[pick]
-            nbrs = np.concatenate([nbrs, idx_out], axis=1)
+            def supplement_out_of_plane():
+                k_out = min(n, 8)
+                idx_out = np.full((n, k_out), -1, dtype=int)
+                z = points[:, depth]
+                order = np.argsort(z, kind="mergesort")
+                z_sorted = z[order]
+                z_tol = 1e-12 * span
+                plane_tol = 1e-9 * span
+
+                breaks = np.flatnonzero(np.diff(z_sorted) > z_tol) + 1
+                starts = np.concatenate(([0], breaks))
+                ends = np.concatenate((breaks, [n]))
+                if np.any(z_sorted[ends - 1] - z_sorted[starts] > z_tol):
+                    refined_starts, refined_ends = [], []
+                    for s, e in zip(starts, ends):
+                        cur, end_i = int(s), int(e)
+                        while cur < end_i:
+                            if z_sorted[end_i - 1] - z_sorted[cur] <= z_tol:
+                                refined_starts.append(cur)
+                                refined_ends.append(end_i)
+                                break
+                            nxt = cur + int(
+                                np.searchsorted(
+                                    z_sorted[cur:end_i],
+                                    z_sorted[cur] + z_tol,
+                                    side="right",
+                                )
+                            )
+                            refined_starts.append(cur)
+                            refined_ends.append(nxt)
+                            cur = nxt
+                    starts = np.asarray(refined_starts, dtype=int)
+                    ends = np.asarray(refined_ends, dtype=int)
+
+                num_layers = len(starts)
+                layer_z_min = z_sorted[starts]
+                layer_z_max = z_sorted[ends - 1]
+                layer_nodes = [order[s:e] for s, e in zip(starts, ends)]
+                layer_trees: dict[int, cKDTree] = {}
+
+                node_layer = np.empty(n, dtype=int)
+                node_layer[order] = np.repeat(np.arange(num_layers), ends - starts)
+
+                coplanar = np.flatnonzero(needs_z)
+                coplanar_order = np.argsort(node_layer[coplanar], kind="mergesort")
+                coplanar_sorted = coplanar[coplanar_order]
+                coplanar_layers = node_layer[coplanar_sorted]
+                group_breaks = np.flatnonzero(np.diff(coplanar_layers)) + 1
+                group_starts = np.concatenate(([0], group_breaks))
+                group_ends = np.concatenate((group_breaks, [len(coplanar_sorted)]))
+
+                for gs, ge in zip(group_starts, group_ends):
+                    g = int(coplanar_layers[gs])
+                    group = coplanar_sorted[gs:ge]
+
+                    candidates = []
+                    lo = (
+                        int(
+                            np.searchsorted(
+                                layer_z_max[:g],
+                                layer_z_min[g] - plane_tol,
+                                side="left",
+                            )
+                        )
+                        - 1
+                    )
+                    down_count = 0
+                    while lo >= 0 and down_count < k_out:
+                        if layer_z_min[g] - layer_z_max[lo] > plane_tol:
+                            candidates.append(lo)
+                            down_count += int(ends[lo] - starts[lo])
+                        lo -= 1
+
+                    hi = (
+                        g
+                        + 1
+                        + int(
+                            np.searchsorted(
+                                layer_z_min[g + 1 :],
+                                layer_z_max[g] + plane_tol,
+                                side="right",
+                            )
+                        )
+                    )
+                    up_count = 0
+                    while hi < num_layers and up_count < k_out:
+                        if layer_z_min[hi] - layer_z_max[g] > plane_tol:
+                            candidates.append(hi)
+                            up_count += int(ends[hi] - starts[hi])
+                        hi += 1
+
+                    if not candidates:
+                        continue
+
+                    query_pts = points[group]
+                    d_parts, idx_parts = [], []
+                    for nb in candidates:
+                        nb_nodes = layer_nodes[nb]
+                        if len(nb_nodes) <= k_out:
+                            d = np.linalg.norm(
+                                query_pts[:, None, :] - points[nb_nodes][None, :, :],
+                                axis=-1,
+                            )
+                            cand_idx = np.broadcast_to(
+                                nb_nodes[None, :], (len(group), len(nb_nodes))
+                            )
+                        else:
+                            nb_tree = layer_trees.get(nb)
+                            if nb_tree is None:
+                                nb_tree = cKDTree(points[nb_nodes])
+                                layer_trees[nb] = nb_tree
+                            d, q = nb_tree.query(query_pts, k=k_out)
+                            d = np.asarray(d, dtype=float).reshape(len(group), k_out)
+                            q = np.asarray(q, dtype=int).reshape(len(group), k_out)
+                            cand_idx = nb_nodes[q]
+                        d_parts.append(d)
+                        idx_parts.append(cand_idx)
+
+                    d_all = np.concatenate(d_parts, axis=1)
+                    idx_all = np.concatenate(idx_parts, axis=1)
+                    if d_all.shape[1] <= k_out:
+                        idx_out[group, : d_all.shape[1]] = idx_all
+                    else:
+                        pick = np.argpartition(d_all, k_out - 1, axis=1)[:, :k_out]
+                        idx_out[group, :k_out] = np.take_along_axis(
+                            idx_all, pick, axis=1
+                        )
+
+                return idx_out
+
+            nbrs = np.concatenate([nbrs, supplement_out_of_plane()], axis=1)
 
         def fit_gradients(node_ids, node_nbrs):
-            valid = (node_nbrs >= 0) & (node_nbrs != node_ids[:, None])
-            safe_nbrs = np.where(valid, node_nbrs, node_ids[:, None])
-            dr = points[safe_nbrs] - points[node_ids, None, :]
-            dist = np.linalg.norm(dr, axis=-1)
-            valid &= dist > 1e-15 * span
-            safe_dist = np.where(valid, dist, 1.0)
-            unit_dr = dr / safe_dist[:, :, None]
-            rhs = np.where(valid, (values[safe_nbrs] - values[node_ids, None]) / safe_dist, 0.0)
+            def fit_batch(batch_ids, batch_nbrs):
+                valid = (batch_nbrs >= 0) & (batch_nbrs != batch_ids[:, None])
+                safe_nbrs = np.where(valid, batch_nbrs, batch_ids[:, None])
+                dr = points[safe_nbrs] - points[batch_ids, None, :]
+                dist = np.sqrt(np.einsum("nmk,nmk->nm", dr, dr))
+                valid &= dist > 1e-15 * span
+                safe_dist = np.where(valid, dist, 1.0)
+                unit_dr = dr / safe_dist[:, :, None]
+                rhs = np.where(
+                    valid, (values[safe_nbrs] - values[batch_ids, None]) / safe_dist, 0.0
+                )
 
-            in_plane = valid & (np.abs(dr[:, :, depth]) <= 1e-9 * span)
-            out_plane = valid & ~in_plane
-            d_in_min = np.min(np.where(in_plane, safe_dist, np.inf), axis=1)
-            d_in_min = np.where(np.isfinite(d_in_min), d_in_min, 0.0)
-            d_out_min = np.min(np.where(out_plane, safe_dist, np.inf), axis=1)
-            d_out_min = np.where(np.isfinite(d_out_min), d_out_min, 0.0)
-            weights = np.where(
-                valid,
-                np.where(
-                    in_plane,
-                    np.square(d_in_min[:, None] / safe_dist),
-                    np.square(d_out_min[:, None] / safe_dist),
-                ),
-                0.0,
-            )
+                in_plane = valid & (np.abs(dr[:, :, depth]) <= 1e-9 * span)
+                out_plane = valid & ~in_plane
+                d_in_min = np.min(np.where(in_plane, safe_dist, np.inf), axis=1)
+                d_in_min = np.where(np.isfinite(d_in_min), d_in_min, 0.0)
+                d_out_min = np.min(np.where(out_plane, safe_dist, np.inf), axis=1)
+                d_out_min = np.where(np.isfinite(d_out_min), d_out_min, 0.0)
+                d_ref = np.where(in_plane, d_in_min[:, None], d_out_min[:, None])
+                weights = np.where(valid, np.square(d_ref / safe_dist), 0.0)
 
-            matrix = unit_dr * weights[:, :, None]
-            weighted_rhs = rhs * weights
-            u, sv, vt = np.linalg.svd(matrix, full_matrices=False)
-            good = (sv.shape[1] == dim) & (sv[:, -1] > 1e-6 * sv[:, 0])
-            gradients = np.zeros((len(node_ids), dim), dtype=float)
-            if np.any(good):
-                ut_b = np.einsum("nmk,nm->nk", u[good], weighted_rhs[good])
-                gradients[good] = np.einsum("nkj,nk->nj", vt[good], ut_b / sv[good])
+                matrix = unit_dr * weights[:, :, None]
+                weighted_rhs = rhs * weights
+                u, sv, vt = np.linalg.svd(matrix, full_matrices=False)
+                batch_good = (sv.shape[1] == dim) & (sv[:, -1] > 1e-6 * sv[:, 0])
+                batch_grad = np.zeros((len(batch_ids), dim), dtype=float)
+                if np.any(batch_good):
+                    ut_b = np.einsum("nmk,nm->nk", u[batch_good], weighted_rhs[batch_good])
+                    batch_grad[batch_good] = np.einsum(
+                        "nkj,nk->nj", vt[batch_good], ut_b / sv[batch_good]
+                    )
+                return batch_good, batch_grad
+
+            batch_size = 8192
+            total = len(node_ids)
+            if total <= batch_size:
+                return fit_batch(node_ids, node_nbrs)
+            good = np.zeros(total, dtype=bool)
+            gradients = np.zeros((total, dim), dtype=float)
+            for start in range(0, total, batch_size):
+                stop = min(start + batch_size, total)
+                good[start:stop], gradients[start:stop] = fit_batch(
+                    node_ids[start:stop], node_nbrs[start:stop]
+                )
             return good, gradients
 
         all_nodes = np.arange(n)

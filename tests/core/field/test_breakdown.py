@@ -274,6 +274,44 @@ def test_a_thin_gain_layer_with_finer_lateral_mesh_is_still_reported(caplog):
     assert len(flattened) == 1
 
 
+def test_a_thin_gain_layer_with_over_256_layers_reports_warning(caplog):
+    # 270 z-layers x 20 points/layer = 5400 points, exceeding 256 unique z
+    # values, with 0.05 um lateral spacing (< 0.5 um minimum z step) so all
+    # 16 nearest Euclidean neighbours of every node lie in the same z plane.
+    depth_um = np.concatenate(
+        [np.linspace(0.0, 200.0, 201), [200.5], np.linspace(201.5, 268.5, 68)]
+    )
+    xs = np.linspace(0.0, 0.15, 4)
+    ys = np.linspace(0.0, 0.20, 5)
+    gx, gy = np.meshgrid(xs, ys, indexing="ij")
+    base_x = gx.ravel()
+    base_y = gy.ravel()
+    layers = np.arange(len(depth_um), dtype=float)[:, None]
+    px = (base_x[None, :] + 0.002 * layers).ravel()
+    py = (base_y[None, :] + 0.003 * layers).ravel()
+    pz = np.repeat(depth_um, len(base_x))
+    points = np.column_stack([px, py, pz]) * 1e-4
+    values = -1.0e4 * points[:, 2]
+    values[points[:, 2] >= 200.5e-4] -= 100.0
+
+    field = object.__new__(DevsimField)
+    field.name, field.voltage, field.axes = "device", 100.0, ("x", "y", "z")
+    field.interpolation_bins = None
+    field.potential_points = points
+    field.potential_values = values
+    field.Potential = interpolate_3d({"points": points, "values": values})
+
+    assert field._raw_peak_field() > 1.5e6
+    with caplog.at_level(logging.WARNING, logger="raser.core.field.devsim_field"):
+        field.check_breakdown(_device())
+
+    flattened = [
+        record for record in caplog.records
+        if record.levelno == logging.WARNING and "underestimated" in record.getMessage()
+    ]
+    assert len(flattened) == 1
+
+
 def test_breakdown_cache_is_isolated_between_field_instances(monkeypatch):
     first = _regular_field([2.2e5])
     second = _regular_field([2.2e5])
