@@ -27,13 +27,13 @@ raser digi
 
 ### 量程留空
 
-`digitizer.full_scale_V` 和 `digitizer.offset_V` 都写 `null` 时，量程由本节点（一个作业、一个位置）全部事例的采样值定一次；一个扫描点的每个作业各定自己的量程，同一个点的各作业可以有不同 `lsb_V` 和 `offset_V`。先按主循环同样的参数和种子把每个带电极的事例采样一遍，取每个事例各电极上的最大值 $M_i$ 和最小值 $m_i$。用 Tukey 远栅栏挡掉离群的几个事例，$M$、$m$ 为各事例的 $M_i$、$m_i$ 的集合，分位数取 `np.percentile(..., [25, 75])`：
+`digitizer.full_scale_V` 和 `digitizer.offset_V` 都写 `null` 时，量程由整个扫描点全部作业的全部事例的采样值定一次；同一个点的每个作业都写同一组 `lsb_V` 和 `offset_V`。先按主循环同样的参数和种子把每个带电极的事例采样一遍，取每个事例各电极上的最大值 $M_i$ 和最小值 $m_i$。用 Tukey 远栅栏挡掉离群的几个事例，$M$、$m$ 为各事例的 $M_i$、$m_i$ 的集合，分位数取 `np.percentile(..., [25, 75])`：
 
 $$Q_1, Q_3 = \operatorname{percentile}(M, [25, 75]),\qquad \text{upper} = \max\{M_i : M_i \le Q_3 + 3(Q_3 - Q_1)\}$$
 
 $$Q_1', Q_3' = \operatorname{percentile}(m, [25, 75]),\qquad \text{lower} = \min\{m_i : m_i \ge Q_1' - 3(Q_3' - Q_1')\}$$
 
-量程和中心取 $V_{\text{FS}} = (\text{upper} - \text{lower})\,2^N/(2^N - 1)$、$V_{\text{off}} = (\text{upper} + \text{lower})/2$：`upper` 落在最高码内、`lower` 落在码 0 内，多留的一档让两者都不算被截。定好后打印一行 `<digitizer 文件>: range from the waveforms: <lower> V to <upper> V; <n> of <N> events go beyond it`，$n$ 是 $M_i > \text{upper}$ 或 $m_i < \text{lower}$ 的事例数，$N$ 是定了量程的事例数。该行打印的 $n$ 写入文件属性 `range_beyond`。实际超出 ADC 端码的采样点会被截断，逐电极的截断点数写入 `clipped`。数字波形文件的属性 `range_from` 记量程的来源：`"waveforms"` 表示由波形定，`"config"` 表示在 `config.json` 里给出，`"none"` 表示没有波形、量程未定。下游按各自文件的 `lsb_V`、`offset_V` 把码换成电压（trigger 和 reconstruction 都用所读文件的属性换算），不同作业的码不直接比较。只写 `null` 一个、另一个给数，是错误。波形全平（`upper` 等于 `lower`），或两者近到浮点下放不进最高码和码 0 时报错，要求把量程写进 `digitizer.full_scale_V` 和 `digitizer.offset_V`。采样值含非有限值或事例的采样点少于 2 个时，量程计算报错。没有任何带电极的事例时照常写出文件，每个事例都没有道，`lsb_V`、`offset_V` 写 NaN，`range_from` 写 `"none"`，并打印 `<digitizer 文件>: no waveform, the range stays unset`。
+量程和中心取 $V_{\text{FS}} = (\text{upper} - \text{lower})\,2^N/(2^N - 1)$、$V_{\text{off}} = (\text{upper} + \text{lower})/2$：`upper` 落在最高码内、`lower` 落在码 0 内，多留的一档让两者都不算被截。定好后为整个点打印一行 `the scan point: range from the waveforms: <lower> V to <upper> V; <n> of <N> events go beyond it`，$n$ 是 $M_i > \text{upper}$ 或 $m_i < \text{lower}$ 的事例数，$N$ 是定了量程的事例数。该行打印的 $n$ 写入文件属性 `range_beyond`。实际超出 ADC 端码的采样点会被截断，逐电极的截断点数写入 `clipped`。数字波形文件的属性 `range_from` 记量程的来源：`"waveforms"` 表示由波形定，`"config"` 表示在 `config.json` 里给出，`"none"` 表示没有波形、量程未定。下游按各自文件的 `lsb_V`、`offset_V` 把码换成电压（trigger 和 reconstruction 都用所读文件的属性换算），不同作业的码不直接比较。只写 `null` 一个、另一个给数，是错误。波形全平（`upper` 等于 `lower`）、跨度窄到浮点数无法把 `upper`、`lower` 分别放进最高码和码 0、`maxima` 或 `minima` 含非有限值、某个最小值大于其最大值、事例的采样点少于 2 个都报错；窄跨度的报错要求把量程写进 `digitizer.full_scale_V` 和 `digitizer.offset_V`。整个点都没有带电极的事例时照常写出文件，每个事例都没有道，`lsb_V`、`offset_V` 写 NaN，`range_from` 写 `"none"`，并打印 `the scan point has no waveform, the range stays unset`。
 
 ### 理想示波器
 

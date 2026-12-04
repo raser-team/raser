@@ -37,7 +37,7 @@ When `slope` is `null`, the way the pulse of the source electrode goes is taken:
 <trigger file>: trigger.slope rising is against the pulses of CH1, which go falling (pulse_edge)
 ```
 
-When `level_V` is `null`, the level is set once for each position of each job from the waveforms of that node (equations in [Trigger (`core/trigger`)](../core/trigger.md#level-from-the-waveforms)): the baseline is the mean of the pre-pulse samples on the source channel pooled over all events in that node, the noise is their sample standard deviation, and the level is the baseline minus (falling edge) or plus (rising edge) 5 times the noise. Only the pre-window is used, less the 1 ns pre-ringing of the digitizer's zero-phase brickwall bandwidth filter.
+When `level_V` is `null`, the level is set from the waveforms of the whole scan point (equations in [Trigger (`core/trigger`)](../core/trigger.md#level-from-the-waveforms)): the baseline is the mean of the pre-pulse samples on the source channel pooled over every event of every job of the point, the noise is their sample standard deviation, and the level is the baseline minus (falling edge) or plus (rising edge) 5 times the noise. Only the pre-window is used, less the 1 ns pre-ringing of the digitizer's zero-phase brickwall bandwidth filter; every job of the point then triggers at exactly this level. The `hbf` example sets its level this way.
 
 When a key is left empty, one line is printed, for example:
 

@@ -5,6 +5,7 @@ import os
 
 from raser.core.trigger.coincidence import CoincidenceSettings
 from raser.core.trigger.conditions import TriggerConditions
+from raser.core.trigger.job import edge_from_digitized_files
 from raser.core.trigger.job import read_triggered
 from raser.core.trigger.job import write_coincidence
 from raser.core.trigger.job import write_triggered
@@ -43,7 +44,13 @@ def triggered(kwargs, position=None):
     conditions = TriggerConditions.from_settings({key: kwargs[key] for key in SETTINGS})
     if position is not None and not os.path.exists(output(kwargs, upstream)):
         return {"events": 0}
-    used = write_triggered(output(kwargs, upstream), output(kwargs, name), conditions, plots(kwargs, name))
+    used = write_triggered(
+        output(kwargs, upstream),
+        output(kwargs, name),
+        conditions,
+        plots(kwargs, name),
+        resolved_edge=kwargs.get("_resolved_edge"),
+    )
     if used is not None:
         condition = conditions.conditions[0]
         if condition.slope is None or condition.level_V is None:
@@ -69,6 +76,54 @@ def _said(channel, used):
         f"trigger on {channel} {used['slope']} at {used['level_V']:.3g} V "
         f"(slope from {'pulse_edge' if used['slope_from'] == 'pulse_edge' else 'config.json'}, {level})"
     )
+
+
+def resolve_point_edge(digitizer_paths, kwargs):
+    """The one edge of a scan point, set from all its digitizer files.
+
+    ``kwargs`` gives the trigger condition shared by the jobs of the point.
+    Returns ``(edge, used)`` for an edge and None for a pattern or the all
+    trigger."""
+    conditions = TriggerConditions.from_settings(
+        {key: kwargs[key] for key in SETTINGS}
+    )
+    if conditions.mode != "edge":
+        return None
+    return edge_from_digitized_files(list(digitizer_paths), conditions.conditions[0])
+
+
+def triggered_point(job_kwargs_list, position=None):
+    """Trigger every job of one scan point with the same edge.
+
+    The slope and level are set once from all the jobs' digitizer files, then
+    every job writes its trigger.h5 with that level. A job without a
+    digitized file at the position writes nothing. Returns the resolved edge
+    for an edge trigger, None otherwise."""
+    jobs = list(job_kwargs_list)
+    if not jobs:
+        raise ValueError("there is no job to trigger")
+    conditions = TriggerConditions.from_settings(
+        {key: jobs[0][key] for key in SETTINGS}
+    )
+    for job in jobs:
+        if TriggerConditions.from_settings({key: job[key] for key in SETTINGS}) != conditions:
+            raise ValueError(
+                "the jobs of a scan point must use the same trigger condition"
+            )
+    upstream = "digitizer" if position is None else f"digitizer.{position}"
+    selected = [job for job in jobs if os.path.exists(output(job, upstream))]
+    if not selected:
+        return None
+    resolved = (
+        resolve_point_edge(
+            [output(job, upstream) for job in selected], jobs[0]
+        )
+        if conditions.mode == "edge"
+        else None
+    )
+    for job in selected:
+        triggered({**job, "_resolved_edge": resolved}, position)
+    return resolved
 
 
 def coincident(kwargs, positions):

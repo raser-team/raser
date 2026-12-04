@@ -1,6 +1,6 @@
 """Run bandwidth filtering, sampling, and quantisation for a readout file."""
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -42,41 +42,82 @@ def _check_count(event, dt, settings: DigitizerSettings):
     return count
 
 
-def _range_from_waveforms(readout, settings, seed):
-    """Sample every event as the job does and return the range they need.
+@dataclass(frozen=True)
+class DigitizerRange:
+    """The one range a scan point writes into every job's digitizer file."""
+
+    full_scale_V: float
+    offset_V: float
+    lower_V: float
+    upper_V: float
+    beyond: int
+    events_seen: int
+    range_from: str  # "waveforms" or "none"
+
+
+def _sample_event(event, readout, settings, seed):
+    """Sample one event as the main loop does; the same seeds give its samples."""
+    places = [readout.electrodes.index(name) for name in event.electrodes]
+
+    def rng_device(device, e=event.event):
+        return np.random.default_rng([seed, e, 0, device])
+
+    def rng_electrode(place, e=event.event):
+        return np.random.default_rng([seed, e, 1, place])
+
+    _, sampled = sample(
+        event.voltage, readout.dt, places, settings, rng_device, rng_electrode
+    )
+    return places, sampled
+
+
+def range_from_readout_files(readout_paths, settings: DigitizerSettings, seeds):
+    """Set one range from every event of every job of a scan point.
 
     The generators are seeded as in the main loop, so the samples taken here
-    are the ones written afterwards. Return None when no event has a waveform.
-    """
+    are the ones written afterwards. A point with no event with an electrode
+    returns ``range_from="none"`` and NaN bounds."""
+    readout_paths = list(readout_paths)
+    seeds = list(seeds)
+    if settings.ideal:
+        raise ValueError("an ideal digitizer has no finite range")
+    if not readout_paths:
+        raise ValueError("there is no readout file to set the range from")
+    if len(readout_paths) != len(seeds):
+        raise ValueError("each readout file needs one seed")
+    for seed in seeds:
+        if isinstance(seed, bool) or not isinstance(seed, int):
+            raise ValueError("seed must be an integer")
     maxima = []
     minima = []
-    for event in readout.events:
-        _check_count(event, readout.dt, settings)
-        places = [readout.electrodes.index(name) for name in event.electrodes]
-        if not places:
-            continue
-
-        def rng_device(device, e=event.event):
-            return np.random.default_rng([seed, e, 0, device])
-
-        def rng_electrode(place, e=event.event):
-            return np.random.default_rng([seed, e, 1, place])
-
-        _, sampled = sample(
-            event.voltage, readout.dt, places, settings, rng_device, rng_electrode
-        )
-        if not np.all(np.isfinite(sampled)):
-            raise ValueError(f"event {event.event} has a sample that is not finite")
-        maxima.append(float(sampled.max()))
-        minima.append(float(sampled.min()))
+    for readout_path, seed in zip(readout_paths, seeds, strict=True):
+        readout = read_waveforms(readout_path)
+        for event in readout.events:
+            try:
+                _check_count(event, readout.dt, settings)
+            except ValueError as error:
+                raise ValueError(f"{readout_path}: {error}") from error
+            if not event.electrodes:
+                continue
+            _, sampled = _sample_event(event, readout, settings, seed)
+            if not np.all(np.isfinite(sampled)):
+                raise ValueError(
+                    f"{readout_path}: event {event.event} has a sample that is not finite"
+                )
+            maxima.append(float(sampled.max()))
+            minima.append(float(sampled.min()))
     if not maxima:
-        return None
+        return DigitizerRange(
+            float("nan"), float("nan"), float("nan"), float("nan"), 0, 0, "none"
+        )
     full_scale_V, offset_V, lower, upper, beyond = range_from_waveforms(
         np.asarray(maxima, dtype=np.float64),
         np.asarray(minima, dtype=np.float64),
         settings.bits,
     )
-    return full_scale_V, offset_V, lower, upper, beyond, len(maxima)
+    return DigitizerRange(
+        full_scale_V, offset_V, lower, upper, beyond, len(maxima), "waveforms"
+    )
 
 
 def _noise_places(event, readout, stored_places, noise_only):
@@ -228,6 +269,7 @@ def write_digitized(
     plots,
     plot_path,
     noise_only,
+    resolved_range=None,
 ):
     """Write all readout events to a new sparse digitizer file.
 
@@ -235,11 +277,15 @@ def write_digitized(
     event, a list of ``(place, frequencies_hz, density)`` of the noise-only
     electrodes; it returns an empty list when there are none. ``plots`` is the
     number of ``samples`` figures; ``plots > 0`` also draws ``codes``.
+    ``resolved_range`` is the one range of the scan point, from
+    ``range_from_readout_files``; without it the range is set from this file.
     """
     if isinstance(seed, bool) or not isinstance(seed, int):
         raise ValueError("seed must be an integer")
     readout = read_waveforms(readout_path)
     if settings.ideal:
+        if resolved_range is not None:
+            raise ValueError("an ideal digitizer has no finite range")
         _write_ideal(
             digitizer_path,
             readout,
@@ -253,22 +299,31 @@ def write_digitized(
         return
     range_from = "config"
     range_beyond = 0
-    if settings.full_scale_V is None:
-        try:
-            found = _range_from_waveforms(readout, settings, seed)
-        except ValueError as error:
-            raise ValueError(f"{readout_path}: {error}") from error
-        if found is None:
-            range_from = "none"
+    if resolved_range is not None:
+        if settings.full_scale_V is not None:
+            raise ValueError(
+                "a resolved range needs digitizer.full_scale_V null"
+            )
+        settings = replace(
+            settings,
+            full_scale_V=resolved_range.full_scale_V,
+            offset_V=resolved_range.offset_V,
+        )
+        range_from = resolved_range.range_from
+        range_beyond = resolved_range.beyond
+    elif settings.full_scale_V is None:
+        found = range_from_readout_files([readout_path], settings, [seed])
+        settings = replace(
+            settings, full_scale_V=found.full_scale_V, offset_V=found.offset_V
+        )
+        range_from = found.range_from
+        range_beyond = found.beyond
+        if found.range_from == "none":
             print(f"{digitizer_path}: no waveform, the range stays unset")
         else:
-            full_scale_V, offset_V, lower, upper, beyond, seen = found
-            settings = replace(settings, full_scale_V=full_scale_V, offset_V=offset_V)
-            range_from = "waveforms"
-            range_beyond = beyond
             print(
-                f"{digitizer_path}: range from the waveforms: {lower:.4g} V to "
-                f"{upper:.4g} V; {beyond} of {seen} events go beyond it"
+                f"{digitizer_path}: range from the waveforms: {found.lower_V:.4g} V to "
+                f"{found.upper_V:.4g} V; {found.beyond} of {found.events_seen} events go beyond it"
             )
     attributes = DigitizerFileSettings.from_settings(
         settings, device_name, readout.pre_window, range_from, range_beyond
@@ -406,3 +461,57 @@ def write_digitized(
             np.concatenate([c.ravel() for c in all_codes] or [np.empty(0)]),
             settings.bits,
         )
+
+
+def write_digitized_point(
+    readout_paths,
+    digitizer_paths,
+    settings: DigitizerSettings,
+    device_name,
+    seeds,
+    plots,
+    plot_paths,
+    noise_only,
+):
+    """Write every job of one scan point with the same range.
+
+    The range is set once from all readout files of the point and printed in
+    one line, then every job writes the same ``lsb_V`` and ``offset_V``.
+    Returns the resolved :class:`DigitizerRange`."""
+    readout_paths = list(readout_paths)
+    digitizer_paths = list(digitizer_paths)
+    seeds = list(seeds)
+    plot_paths = list(plot_paths)
+    if not readout_paths:
+        raise ValueError("there is no readout file to set the range from")
+    if not (
+        len(readout_paths) == len(digitizer_paths) == len(seeds) == len(plot_paths)
+    ):
+        raise ValueError(
+            "readout_paths, digitizer_paths, seeds, and plot_paths must have "
+            "the same length"
+        )
+    resolved = range_from_readout_files(readout_paths, settings, seeds)
+    if resolved.range_from == "none":
+        print("the scan point has no waveform, the range stays unset")
+    else:
+        print(
+            f"the scan point: range from the waveforms: {resolved.lower_V:.4g} V to "
+            f"{resolved.upper_V:.4g} V; {resolved.beyond} of {resolved.events_seen} "
+            "events go beyond it"
+        )
+    for readout_path, digitizer_path, seed, plot_path in zip(
+        readout_paths, digitizer_paths, seeds, plot_paths, strict=True
+    ):
+        write_digitized(
+            readout_path,
+            digitizer_path,
+            settings,
+            device_name,
+            seed,
+            plots,
+            plot_path,
+            noise_only,
+            resolved_range=resolved,
+        )
+    return resolved

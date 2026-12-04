@@ -190,12 +190,38 @@ def write_coincidence(
         draw_trigger_amplitude(plot_path, panels)
 
 
-def _edge_set(digitizer_path, digitized, condition):
-    """The edge `condition` with its slope and level set, and what sets them:
-    a slope left None takes the pulse_edge of the source electrode, a level
-    left None is set from the job's pre-pulse samples of the source channel
-    (Eq. (4)), NaN when the channel has no waveform."""
-    pulse_edge = digitized.pulse_edge[condition.place]
+def edge_from_digitized_files(digitizer_paths, condition: TriggerCondition):
+    """The edge `condition` with its slope and level set, and what sets them.
+
+    All files belong to one scan point: their pulse_edge and their being
+    ideal or real must agree. A slope left None takes the pulse_edge of the
+    source electrode. A level left None is set from the pre-pulse samples of
+    the source channel over every event of every file (Eq. (4)); a channel
+    with no waveform at all gives NaN and level_from "none" before the
+    pre-window is even looked at. A level left None on an ideal digitizer is
+    refused."""
+    paths = list(digitizer_paths)
+    if not paths:
+        raise ValueError("there is no digitizer file to set the trigger level from")
+    digitized = [read_digitized(path) for path in paths]
+    for path, record in zip(paths, digitized, strict=True):
+        if condition.place >= len(record.electrodes):
+            raise ValueError(
+                f"trigger channel {condition.channel} is outside the "
+                f"{len(record.electrodes)} electrodes of {path}"
+            )
+    edges = {record.pulse_edge[condition.place] for record in digitized}
+    ideals = {bool(record.ideal) for record in digitized}
+    if len(edges) != 1:
+        raise ValueError(
+            "the pulse_edge of the source channel differs between the jobs of "
+            "the scan point"
+        )
+    if len(ideals) != 1:
+        raise ValueError(
+            "the jobs of the scan point mix ideal and real digitizer files"
+        )
+    pulse_edge = edges.pop()
     if condition.slope is not None:
         slope, slope_from = condition.slope, "config"
     else:
@@ -204,30 +230,44 @@ def _edge_set(digitizer_path, digitized, condition):
     if condition.level_V is not None:
         level, level_from = condition.level_V, "config"
     else:
-        name = digitized.electrodes[condition.place]
-        events = [event for event in digitized.events if name in event.electrodes]
-        if not events:
+        if any(record.ideal for record in digitized):
+            raise ValueError(
+                "5-sigma auto-trigger (trigger.level_V=null) is only for a real "
+                "digitizer with verified noise: on an ideal digitizer use "
+                "trigger.mode='all' or write trigger.level_V"
+            )
+        name = digitized[0].electrodes[condition.place]
+        with_wave = [
+            (path, record)
+            for path, record in zip(paths, digitized, strict=True)
+            if any(name in event.electrodes for event in record.events)
+        ]
+        if not with_wave:
             level, level_from = float("nan"), "none"
         else:
-            try:
+            pooled = []
+            for path, record in with_wave:
                 before = samples_before_pulse(
-                    digitized.pre_window, digitized.sampling_period
+                    record.pre_window, record.sampling_period
                 )
-                pre_pulse = []
-                for event in events:
+                for event in record.events:
+                    if name not in event.electrodes:
+                        continue
                     trace = trace_volts(
-                        digitized, event, list(event.electrodes).index(name)
+                        record, event, list(event.electrodes).index(name)
                     )
                     if trace.size < before:
                         raise ValueError(
-                            f"event {event.event} on {name} has {trace.size} samples, "
-                            f"fewer than the {before} before the pulse"
+                            f"{path} {condition.channel}: event {event.event} on {name} "
+                            f"has {trace.size} "
+                            f"samples, fewer than the {before} before the pulse"
                         )
-                    pre_pulse.append(trace[:before])
-                volts = np.concatenate(pre_pulse)
+                    pooled.append(trace[:before])
+            volts = np.concatenate(pooled)
+            try:
                 level, baseline, noise = level_from_waveforms(volts, slope)
             except ValueError as error:
-                raise ValueError(f"{digitizer_path} {condition.channel}: {error}") from error
+                raise ValueError(f"{paths[0]} {condition.channel}: {error}") from error
             level_from = "waveforms"
             used.update(
                 baseline_V=baseline, noise_V=noise, samples_used=int(volts.size)
@@ -237,16 +277,23 @@ def _edge_set(digitizer_path, digitized, condition):
 
 
 def write_triggered(
-    digitizer_path, trigger_path, conditions: TriggerConditions, plot_path
+    digitizer_path,
+    trigger_path,
+    conditions: TriggerConditions,
+    plot_path,
+    resolved_edge=None,
 ):
     """Write event numbers and trigger times to ``trigger.h5``.
 
-    An edge whose slope or level is None has it set first (see _edge_set);
-    the slope and level used and where they come from are attributes of the
-    file. Returns them for an edge, as a dict with the keys slope, level_V
-    [V], slope_from, level_from, pulse_edge (the way the pulses of the
-    source electrode go), and baseline_V, noise_V [V], and samples_used when
-    the level is set from the waveforms; None for pattern or all."""
+    An edge whose slope or level is None has it set first (see
+    edge_from_digitized_files) unless ``resolved_edge`` is given: the edge
+    and its used dict set once for the whole scan point by
+    write_triggered_point. The slope and level used and where they come from
+    are attributes of the file. Returns them for an edge, as a dict with the
+    keys slope, level_V [V], slope_from, level_from, pulse_edge (the way the
+    pulses of the source electrode go), and baseline_V, noise_V [V], and
+    samples_used when the level is set from the waveforms; None for a
+    pattern or the all trigger."""
     digitized = read_digitized(digitizer_path)
     for condition in conditions:
         if condition.place >= len(digitized.electrodes):
@@ -277,7 +324,19 @@ def write_triggered(
                 "digitizer with verified noise: on an ideal digitizer use "
                 "trigger.mode='all' or write trigger.level_V"
             )
-        edge, used = _edge_set(digitizer_path, digitized, condition)
+        if resolved_edge is None:
+            edge, used = edge_from_digitized_files([digitizer_path], condition)
+        else:
+            edge, used = resolved_edge
+            if edge.channel != condition.channel:
+                raise ValueError(
+                    f"the resolved edge is for {edge.channel}, not {condition.channel}"
+                )
+            if used["pulse_edge"] != digitized.pulse_edge[condition.place]:
+                raise ValueError(
+                    f"the resolved edge has the pulse_edge {used['pulse_edge']!r} "
+                    f"of another file, not {digitized.pulse_edge[condition.place]!r}"
+                )
         conditions = TriggerConditions("edge", (edge,))
     recorded = []
     for event in digitized.events:
@@ -311,6 +370,28 @@ def write_triggered(
     if any(kept or dropped for _, kept, dropped, _ in panels):
         draw_trigger_amplitude(plot_path, panels)
     return used
+
+
+def write_triggered_point(digitizer_paths, trigger_paths, conditions, plot_path):
+    """Trigger every job of one scan point with the same edge.
+
+    An edge's slope and level are set once from all the jobs' digitizer
+    files, so every job uses exactly the same level. Returns ``(edge, used)``
+    for an edge, as write_triggered does, and None otherwise."""
+    paths = list(digitizer_paths)
+    outputs = list(trigger_paths)
+    if not paths:
+        raise ValueError("there is no digitizer file to trigger")
+    if len(paths) != len(outputs):
+        raise ValueError("digitizer_paths and trigger_paths must have the same length")
+    resolved = None
+    if conditions.mode == "edge":
+        resolved = edge_from_digitized_files(paths, conditions.conditions[0])
+    for path, output in zip(paths, outputs, strict=True):
+        write_triggered(
+            path, output, conditions, plot_path, resolved_edge=resolved
+        )
+    return resolved
 
 
 def read_triggered(path):

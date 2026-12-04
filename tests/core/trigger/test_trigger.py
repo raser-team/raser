@@ -9,7 +9,7 @@ from raser.core.digitizer.digital_waveforms import (
     EventDigitized,
     append_digitized,
 )
-from raser.core.digitizer.digital_waveforms import read_digitized
+from raser.core.digitizer.digital_waveforms import read_digitized, trace_volts
 from raser.core.digitizer.job import write_digitized
 from raser.core.digitizer.quantize import quantize, to_volts
 from raser.core.digitizer.settings import DigitizerSettings
@@ -19,7 +19,11 @@ from raser.core.trigger.crossing import crossing_time, first_crossing, state_int
 from raser.core.trigger.level import level_from_waveforms, samples_before_pulse
 from raser.core.trigger import job
 from raser.core.trigger.draw import amplitude
-from raser.core.trigger.job import read_triggered, write_triggered
+from raser.core.trigger.job import (
+    read_triggered,
+    write_triggered,
+    write_triggered_point,
+)
 
 
 def _settings(channels=3):
@@ -822,6 +826,8 @@ def test_the_level_needs_two_finite_samples():
         level_from_waveforms([0.1], "falling")
     with pytest.raises(ValueError, match="finite"):
         level_from_waveforms([0.1, float("nan")], "falling")
+    with pytest.raises(ValueError, match="sigma = 0"):
+        level_from_waveforms([0.1, 0.1], "falling")
 
 
 # A rounded mean can give identical nonzero samples a nonzero deviation.
@@ -975,3 +981,72 @@ def test_a_level_set_per_job_stays_within_the_error_of_its_samples(tmp_path):
         _store(part, part_waves, "falling", first=1 + index * len(part_waves))
         own = write_triggered(part, tmp_path / f"job{index}_trigger.h5", condition, plot_path=tmp_path / "plots")["level_V"]
         assert own == pytest.approx(level, rel=0, abs=5 * _delta(200 * SAMPLES / jobs))
+
+
+def _pooled_before(paths):
+    pooled = []
+    for path in paths:
+        record = read_digitized(path)
+        before = samples_before_pulse(record.pre_window, record.sampling_period)
+        for event in record.events:
+            pooled.append(trace_volts(record, event, 0)[:before])
+    return np.concatenate(pooled)
+
+
+# Deliberate change: the level estimated for each job of the point on its own,
+# so that the jobs of one scan point disagree.
+def test_a_scan_point_triggers_every_job_with_one_level(tmp_path):
+    waves = [_waves(60, -0.020, seed=11), _waves(60, -0.018, seed=12)]
+    paths = []
+    for index, part in enumerate(waves):
+        path = tmp_path / f"job{index}.h5"
+        _store(path, part, "falling", first=1 + index * len(part))
+        paths.append(path)
+    outputs = [tmp_path / f"trigger{index}.h5" for index in range(len(paths))]
+    plots = tmp_path / "plots"
+
+    resolved, used = write_triggered_point(
+        paths, outputs, _from({"mode": "edge", "source": "CH1"}), plots
+    )
+
+    expected, _, _ = level_from_waveforms(_pooled_before(paths), "falling")
+    assert resolved.channel == "CH1"
+    assert used["level_V"] == pytest.approx(expected, rel=0, abs=1e-12)
+    assert used["samples_used"] == _pooled_before(paths).size
+    for path in outputs:
+        assert _attributes(path)["level_V"] == used["level_V"]
+        assert _attributes(path)["level_from"] == "waveforms"
+
+
+def test_a_point_refuses_files_of_different_pulse_edges_and_kinds(tmp_path):
+    first = tmp_path / "first.h5"
+    second = tmp_path / "second.h5"
+    _write(first, [[1.0, -1.0]])
+    _store(second, _waves(2, -0.020, seed=13), "rising")
+    with pytest.raises(ValueError, match="pulse_edge"):
+        write_triggered_point(
+            [first, second],
+            [tmp_path / "a.h5", tmp_path / "b.h5"],
+            _from({"mode": "edge", "source": "CH1"}),
+            tmp_path / "plots",
+        )
+
+
+def test_write_triggered_rejects_a_resolved_edge_of_another_channel(tmp_path):
+    path = tmp_path / "digitizer.h5"
+    _write(path, [[1.0, -1.0], [1.0, -1.0]])
+    condition = _from({"mode": "edge", "source": "CH2"})
+    resolved = (
+        TriggerConditions.from_settings(
+            {"mode": "edge", "source": "CH1", "slope": "falling", "level_V": 0.0, "channels": None}
+        ).conditions[0],
+        {"pulse_edge": "falling"},
+    )
+    with pytest.raises(ValueError, match="resolved edge is for CH1"):
+        write_triggered(
+            path,
+            tmp_path / "trigger.h5",
+            condition,
+            plot_path=tmp_path / "plots",
+            resolved_edge=resolved,
+        )

@@ -62,13 +62,13 @@ $$\hat V = \left(c - 2^{N-1} + 0.5\right)\text{LSB} + V_{\text{off}} \tag{5}$$
 
 ### 量程由波形定
 
-`digitizer.full_scale_V` 和 `digitizer.offset_V` 都为 `null` 时，`job.py` 的 `write_digitized` 先把一个节点（一个作业、一个位置）的每个带电极的事例按式 (2) 采样一遍（$K < 2$ 的事例在这一遍就报错），取每个事例各电极上的最大值 $M_i$ 和最小值 $m_i$。量程每个作业各定一次，同一个扫描点的各作业可以不同。$M$、$m$ 为各事例 $M_i$、$m_i$ 的集合，$Q_1$、$Q_3$ 为用 `np.percentile(..., [25, 75])` 取的四分位数，$\mathrm{IQR} = Q_3 - Q_1$，远栅栏取
+`digitizer.full_scale_V` 和 `digitizer.offset_V` 都为 `null` 时，量程每个扫描点定一次：`job.py` 的 `range_from_readout_files` 先把点内每个作业的每个带电极事例按式 (2) 采样一遍（种子与主循环一致），取每个事例各电极上的最大值 $M_i$ 和最小值 $m_i$。整个点唯一的 `(full_scale_V, offset_V)` 由 `write_digitized_point` 原样写进每个作业，所以同一扫描点的各作业共用一组 `lsb_V`、`offset_V`。$M$、$m$ 为各事例 $M_i$、$m_i$ 的集合，$Q_1$、$Q_3$ 为用 `np.percentile(..., [25, 75])` 取的四分位数，$\mathrm{IQR} = Q_3 - Q_1$，远栅栏取
 
 $$\text{upper} = \max\{M_i : M_i \le Q_3(M) + 3\,\mathrm{IQR}(M)\},\qquad \text{lower} = \min\{m_i : m_i \ge Q_1(m) - 3\,\mathrm{IQR}(m)\}$$
 
 $$V_{\text{FS}} = (\text{upper} - \text{lower})\,\frac{2^N}{2^N - 1},\qquad V_{\text{off}} = \frac{\text{upper} + \text{lower}}{2}$$
 
-乘 $2^N/(2^N - 1)$ 让 `upper` 落在最高码内、`lower` 落在码 0 内，多留的一档使两者都不算被截。$M_i > \text{upper}$ 或 $m_i < \text{lower}$ 的事例记为超出量程。波形全平（`upper` 等于 `lower`），两端窄到无法用浮点数分别放进最高码和码 0，或采样值含非有限值时，量程计算报错；没有带电极的事例时量程留空，`lsb_V` 和 `offset_V` 写 NaN、`range_from` 写 `"none"`，文件照常写出。
+乘 $2^N/(2^N - 1)$ 让 `upper` 落在最高码内、`lower` 落在码 0 内，多留的一档使两者都不算被截。$M_i > \text{upper}$ 或 $m_i < \text{lower}$ 的事例记为超出量程。波形全平（`upper` 等于 `lower`）、跨度窄到浮点数无法把 `upper`、`lower` 分别放进最高码和码 0、`maxima` 或 `minima` 含非有限值、某个最小值大于其最大值、位数不合法、以及事例的采样点少于 2 个，都报错。整个点都没有带电极的事例时量程留空，`lsb_V` 和 `offset_V` 写 NaN、`range_from` 写 `"none"`，文件照常写出。
 
 ### 纯噪声道
 

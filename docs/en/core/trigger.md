@@ -31,7 +31,7 @@ If the pattern already holds at the start of the record, it must first cease to 
 
 ### Level from the Waveforms
 
-When the level of an edge trigger is left empty, it is set once for each position of each job from the pre-pulse samples $\hat V_j$ of the source channel over all events in that node. Only samples before the pulse are used: `sampling_period` apart, `pre_window` long, less the 1 ns pre-ringing of the digitizer's zero-phase brickwall bandwidth filter (and its band-limited resampling):
+When the level of an edge trigger is left empty, it is set once per scan point from the pre-pulse samples $\hat V_j$ of the source channel over all events of all jobs of the point. Only samples before the pulse are used: `sampling_period` apart, `pre_window` long, less the 1 ns pre-ringing of the digitizer's zero-phase brickwall bandwidth filter (and its band-limited resampling):
 
 $$b = \frac{1}{n}\sum_j \hat V_j,\qquad s = \sqrt{\frac{1}{n-1}\sum_j (\hat V_j - b)^2},\qquad L = b \mp k s \tag{4}$$
 
@@ -39,10 +39,10 @@ where:
 
 - $b$: the baseline ($\text{V}$);
 - $s$: the sample standard deviation of the pre-pulse samples ($\text{V}$);
-- $n$: the number of pre-pulse samples in the node, $n \ge 2$;
+- $n$: the number of pre-pulse samples pooled over the whole point, $n \ge 2$;
 - $k = 5$; the minus sign for a falling edge, the plus sign for a rising edge.
 
-A node with no waveform on the source channel keeps the level unset (`NaN`, `level_from = "none"`) before the pre-window is examined. On a real digitizer with a waveform, fewer than two pre-pulse samples, a waveform shorter than the pre-window, a non-finite pre-pulse sample, identical pre-pulse samples, an $s$ below the smallest normal double (about $2.2\times10^{-308}$ V, taken as $s = 0$), and an $L$ beyond the double range are errors; Eq. (4) is summed over the samples divided by their largest magnitude, so very large or very small samples neither overflow nor underflow. If the noise is zero, write `trigger.level_V` or use `digitizer.device = "ideal"` with `trigger.mode = "all"`. An empty slope takes the `pulse_edge` of the source electrode.
+A scan point with no waveform on the source channel keeps the level unset (`NaN`, `level_from = "none"`) before the pre-window is examined. On a real digitizer with a waveform, fewer than two pre-pulse samples, a waveform shorter than the pre-window, a non-finite pre-pulse sample, identical pre-pulse samples, an $s$ below the smallest normal double (about $2.2\times10^{-308}$ V, taken as $s = 0$), and an $L$ beyond the double range are errors; Eq. (4) is summed over the samples divided by their largest magnitude, so very large or very small samples neither overflow nor underflow. If the noise is zero, write `trigger.level_V` or use `digitizer.device = "ideal"` with `trigger.mode = "all"`. An empty slope takes the `pulse_edge` of the source electrode. The source electrode pulse direction must agree across jobs at a scan point.
 
 ### Pass-Through (All) Trigger
 

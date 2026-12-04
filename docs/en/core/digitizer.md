@@ -62,13 +62,13 @@ A component that writes `"ideal": true` replaces Eqs. (1)–(5) by a pass-throug
 
 ### Range from the Waveforms
 
-When both `digitizer.full_scale_V` and `digitizer.offset_V` are `null`, `write_digitized` in `job.py` first samples every event with an electrode of one node (one job, one position) by Eq. (2) (an event with $K < 2$ is refused in this pass already), taking the maximum $M_i$ and minimum $m_i$ over its electrodes. The range is set once per job, so the jobs of one scan point can differ. With $M$, $m$ the sets of the $M_i$, $m_i$, $Q_1$, $Q_3$ the quartiles from `np.percentile(..., [25, 75])`, and $\mathrm{IQR} = Q_3 - Q_1$, the far fences are
+When both `digitizer.full_scale_V` and `digitizer.offset_V` are `null`, the range is set once per scan point: `range_from_readout_files` in `job.py` first samples every event with an electrode of every job of the point by Eq. (2), with the same seeds as the main loop, taking the maximum $M_i$ and minimum $m_i$ over each event's electrodes. The point's one `(full_scale_V, offset_V)` is then written identically into every job by `write_digitized_point`, so all jobs of a point share `lsb_V` and `offset_V`. With $M$, $m$ the sets of the $M_i$, $m_i$, $Q_1$, $Q_3$ the quartiles from `np.percentile(..., [25, 75])`, and $\mathrm{IQR} = Q_3 - Q_1$, the far fences are
 
 $$\text{upper} = \max\{M_i : M_i \le Q_3(M) + 3\,\mathrm{IQR}(M)\},\qquad \text{lower} = \min\{m_i : m_i \ge Q_1(m) - 3\,\mathrm{IQR}(m)\}$$
 
 $$V_{\text{FS}} = (\text{upper} - \text{lower})\,\frac{2^N}{2^N - 1},\qquad V_{\text{off}} = \frac{\text{upper} + \text{lower}}{2}$$
 
-The factor $2^N/(2^N - 1)$ puts `upper` inside the top code and `lower` inside code 0, the extra code of margin keeping neither clipped. Events with $M_i > \text{upper}$ or $m_i < \text{lower}$ are counted as beyond the range. Flat waveforms (`upper` equals `lower`), a span so narrow that floating point cannot put them in the top code and code 0, and non-finite samples are errors; with no event with an electrode the range stays unset, `lsb_V` and `offset_V` are written as NaN and `range_from` as `"none"`, and the file is written as usual.
+The factor $2^N/(2^N - 1)$ puts `upper` inside the top code and `lower` inside code 0, the extra code of margin keeping neither clipped. Events with $M_i > \text{upper}$ or $m_i < \text{lower}$ are counted as beyond the range. Flat waveforms (`upper` equals `lower`), a span too narrow for the floating point to put `upper` and `lower` in the top code and code 0, non-finite maxima or minima, a minimum above its maximum, an invalid bit count, and an event with fewer than 2 sampling points are errors. With no event with an electrode in the whole point the range stays unset, `lsb_V` and `offset_V` are written as NaN and `range_from` as `"none"`, and every file is written as usual.
 
 ### Noise-Only Channels
 

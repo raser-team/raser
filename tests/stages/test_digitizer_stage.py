@@ -9,7 +9,7 @@ from raser.core.digitizer.digital_waveforms import read_digitized
 from raser.core.digitizer.quantize import to_volts
 from raser.core.readout.waveforms import EventWaveforms
 from raser.core.readout.waveforms import append_waveforms
-from raser.stages.digitizer import digitized
+from raser.stages.digitizer import digitized, digitized_point
 
 DT_S = 50e-12
 BINS = 200
@@ -139,6 +139,43 @@ def test_the_ideal_component_passes_the_readout_through_without_codes(
         path.name for path in (tmp_path / "digitizer" / "plots").glob("*.png")
     )
     assert pictures == ["samples_3.png"]
+
+
+# Deliberate change: the range of each job set on its own, so the jobs of one
+# scan point disagree on lsb_V and offset_V.
+def test_a_scan_point_digitizes_every_job_with_one_range(tmp_path: Path) -> None:
+    jobs = []
+    for index, amplitude in enumerate((PULSE_V, 3 * PULSE_V)):
+        root = tmp_path / f"job{index}"
+        root.mkdir()
+        kwargs = make_kwargs(root)
+        kwargs["full_scale_V"] = None
+        kwargs["offset_V"] = None
+        write_readout(
+            root / "readout" / "readout.h5", {1: amplitude, 2: FLAT_V}
+        )
+        jobs.append(kwargs)
+
+    resolved = digitized_point(jobs)
+
+    records = [
+        read_digitized(tmp_path / f"job{index}" / "digitizer" / "digitizer.h5")
+        for index in range(2)
+    ]
+    assert resolved.range_from == "waveforms"
+    for record in records:
+        assert record.range_from == "waveforms"
+        assert record.lsb_V == records[0].lsb_V
+        assert record.offset_V == records[0].offset_V
+    assert records[0].lsb_V == pytest.approx(
+        resolved.full_scale_V / (1 << _digitizer_bits()), rel=1e-12
+    )
+
+
+def _digitizer_bits() -> int:
+    return json.loads(
+        Path("src/raser/components/digitizer/toy.json").read_text(encoding="utf-8")
+    )["bits"]
 
 
 # Deliberate change: the check of the position dropped, so that the missing

@@ -2,10 +2,38 @@
 
 import os
 
+from raser.core.digitizer.job import range_from_readout_files
 from raser.core.digitizer.job import write_digitized
+from raser.core.digitizer.job import write_digitized_point
 from raser.core.digitizer.settings import DigitizerSettings
 from raser.stages.files import output
 from raser.stages.files import plots
+
+
+def _settings(kwargs):
+    """The component name, its values, and the settings of one job."""
+    for key in ("device", "plots", "seed"):
+        if key not in kwargs:
+            raise ValueError(
+                f"the digitizer slice needs the key {key!r} in its arguments"
+            )
+    for key in ("sampling_rate_GSps", "full_scale_V", "offset_V"):
+        if key not in kwargs:
+            raise ValueError(
+                f"the digitizer slice needs the key 'digitizer.{key}' in its arguments"
+            )
+    if "digitizer" not in kwargs.get("_files", {}):
+        raise ValueError("the digitizer slice needs the component digitizer.device")
+    component = str(kwargs["device"])
+    values = kwargs["_files"]["digitizer"]
+    settings = DigitizerSettings.from_component(
+        component,
+        values,
+        kwargs["sampling_rate_GSps"],
+        kwargs["full_scale_V"],
+        kwargs["offset_V"],
+    )
+    return component, values, settings
 
 
 def digitized(kwargs, position=None):
@@ -21,30 +49,17 @@ def digitized(kwargs, position=None):
     readout.<position>; a position that left no readout leaves no file and
     {"events": 0} with its mark.
 
-    Lifecycle supplies the sampling rate, full scale and offset from
-    config.json. If both range settings are null, the node's samples set
-    the range. A node without a waveform leaves it unset.
-    A run without the component digitizer.device is a ValueError naming it."""
-    for key in ("sampling_rate_GSps", "full_scale_V", "offset_V"):
-        if key not in kwargs:
-            raise ValueError(
-                f"the digitizer slice needs the key 'digitizer.{key}' in its arguments"
-            )
-    if "digitizer" not in kwargs.get("_files", {}):
-        raise ValueError("the digitizer slice needs the component digitizer.device")
+    A missing kwargs["device"], ["plots"], ["seed"],
+    ["sampling_rate_GSps"], ["full_scale_V"] or ["offset_V"], or a missing
+    content of the component, is a ValueError naming it. The range may be
+    null in both ["full_scale_V"] and ["offset_V"]: then the samples of the
+    node set it, and a node without a waveform leaves it unset. The optional
+    kwargs["_resolved_range"] is the one range of the scan point."""
+    component, _, settings = _settings(kwargs)
     upstream = "readout" if position is None else f"readout.{position}"
     name = "digitizer" if position is None else f"digitizer.{position}"
     if position is not None and not os.path.exists(output(kwargs, upstream)):
         return {"events": 0}
-    component = str(kwargs["device"])
-    values = kwargs["_files"]["digitizer"]
-    settings = DigitizerSettings.from_component(
-        component,
-        values,
-        kwargs["sampling_rate_GSps"],
-        kwargs["full_scale_V"],
-        kwargs["offset_V"],
-    )
     write_digitized(
         output(kwargs, upstream),
         output(kwargs, name),
@@ -54,5 +69,54 @@ def digitized(kwargs, position=None):
         int(kwargs["plots"]),
         plots(kwargs, name),
         lambda event: [],
+        resolved_range=kwargs.get("_resolved_range"),
     )
     return None
+
+
+def resolve_point_range(readout_paths, kwargs):
+    """The one range of a scan point, set from all its readout files.
+
+    ``kwargs`` gives the settings shared by the jobs of the point. The seeds
+    are kwargs["_seeds"] when lifecycle supplies one per file, otherwise
+    kwargs["seed"] for every file."""
+    _, _, settings = _settings(kwargs)
+    paths = list(readout_paths)
+    seeds = kwargs.get("_seeds")
+    if seeds is None:
+        seeds = [int(kwargs["seed"])] * len(paths)
+    return range_from_readout_files(paths, settings, seeds)
+
+
+def digitized_point(job_kwargs_list, position=None):
+    """Write every job of one scan point with the same range.
+
+    The range is set once from all the jobs' readout files, one line is
+    printed, and every job writes the same lsb_V and offset_V. A job without
+    a readout file at the position is skipped. Returns the resolved
+    DigitizerRange, or None when no job has a readout file."""
+    jobs = list(job_kwargs_list)
+    if not jobs:
+        raise ValueError("there is no job to digitize")
+    component, _, settings = _settings(jobs[0])
+    for job in jobs:
+        other_component, _, other = _settings(job)
+        if other_component != component or other != settings:
+            raise ValueError(
+                "the jobs of a scan point must use the same digitizer settings"
+            )
+    upstream = "readout" if position is None else f"readout.{position}"
+    name = "digitizer" if position is None else f"digitizer.{position}"
+    selected = [job for job in jobs if os.path.exists(output(job, upstream))]
+    if not selected:
+        return None
+    return write_digitized_point(
+        [output(job, upstream) for job in selected],
+        [output(job, name) for job in selected],
+        settings,
+        component,
+        [int(job["seed"]) for job in selected],
+        max(int(job["plots"]) for job in selected),
+        [plots(job, name) for job in selected],
+        lambda event: [],
+    )

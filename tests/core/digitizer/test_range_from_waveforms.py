@@ -7,7 +7,11 @@ import numpy as np
 import pytest
 
 from raser.core.digitizer.digital_waveforms import read_digitized
-from raser.core.digitizer.job import write_digitized
+from raser.core.digitizer.job import (
+    range_from_readout_files,
+    write_digitized,
+    write_digitized_point,
+)
 from raser.core.digitizer.quantize import quantize
 from raser.core.digitizer.range_from_waveforms import range_from_waveforms
 from raser.core.digitizer.sampling import sample
@@ -209,6 +213,86 @@ def test_range_from_waveforms_refuses_bad_bounds(maxima, minima, bits, message):
 
 # Deliberate change: the range taken from an empty set of waveforms, or the
 # unset range written as numbers rather than NaN.
+# Deliberate change: the finite, order, bit count, and narrow-span checks of
+# the range dropped.
+@pytest.mark.parametrize(
+    "maxima, minima, bits, message",
+    [
+        ([np.nan], [0.0], 8, "finite"),
+        ([1.0], [np.inf], 8, "finite"),
+        ([0.0], [1.0], 8, "minimum is above"),
+        ([1.0], [0.0], 0, "bits"),
+        ([1.0], [0.0], 16, "bits"),
+        ([1.0], [0.0], 8.0, "bits"),
+        ([1.0], [0.0], True, "bits"),
+        ([np.nextafter(1.0, np.inf)], [1.0], 8, "too narrow"),
+    ],
+)
+def test_range_from_waveforms_refuses_bad_bounds(maxima, minima, bits, message):
+    with pytest.raises(ValueError, match=message):
+        range_from_waveforms(maxima, minima, bits)
+
+
+def test_a_scan_point_writes_one_range_into_every_job(tmp_path, capsys):
+    settings = _settings()
+    first = _readout(tmp_path / "first.h5", PEAKS[:6])
+    second = _readout(tmp_path / "second.h5", PEAKS[6:])
+    resolved = range_from_readout_files([first, second], settings, [SEED, SEED + 1])
+    outputs = [tmp_path / "first_digitized.h5", tmp_path / "second_digitized.h5"]
+
+    write_digitized_point(
+        [first, second],
+        outputs,
+        settings,
+        "test",
+        [SEED, SEED + 1],
+        0,
+        [None, None],
+        lambda event: [],
+    )
+
+    records = [read_digitized(path) for path in outputs]
+    codes = 1 << settings.bits
+    for record in records:
+        assert record.range_from == "waveforms"
+        assert record.lsb_V == pytest.approx(resolved.full_scale_V / codes, rel=1e-12)
+        assert record.offset_V == pytest.approx(resolved.offset_V, rel=1e-12)
+        assert record.range_beyond == resolved.beyond
+    assert records[0].lsb_V == records[1].lsb_V
+    assert records[0].offset_V == records[1].offset_V
+    assert "the scan point: range from the waveforms" in capsys.readouterr().out
+
+
+def test_a_scan_point_refuses_bad_inputs(tmp_path):
+    settings = _settings()
+    path = _readout(tmp_path / "readout.h5")
+    with pytest.raises(ValueError, match="no readout file"):
+        range_from_readout_files([], settings, [])
+    with pytest.raises(ValueError, match="one seed"):
+        range_from_readout_files([path], settings, [0, 1])
+    with pytest.raises(ValueError, match="integer"):
+        range_from_readout_files([path], settings, [True])
+    ideal = DigitizerSettings.from_component("ideal", {"ideal": True}, None, None, None)
+    with pytest.raises(ValueError, match="ideal digitizer"):
+        range_from_readout_files([path], ideal, [0])
+
+
+def test_a_waveform_of_one_sampling_point_is_refused_when_setting_the_range(
+    tmp_path,
+):
+    readout_path = tmp_path / "readout.h5"
+    append_waveforms(
+        readout_path,
+        ["a"],
+        DT,
+        10 * DT,
+        EventWaveforms(1, 0.0, np.array([[0.1]])),
+        pulse_edge=["falling"],
+    )
+    with pytest.raises(ValueError, match="needs at least 2"):
+        _digitize(readout_path, tmp_path / "digitizer.h5", _settings())
+
+
 def test_a_node_with_no_waveform_leaves_the_range_unset(tmp_path):
     readout_path = tmp_path / "readout.h5"
     for number in range(1, 4):

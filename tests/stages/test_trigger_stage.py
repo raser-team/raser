@@ -8,7 +8,7 @@ import pytest
 from raser.core.trigger.job import read_triggered
 from raser.stages.digitizer import digitized
 from raser.stages.trigger import coincident
-from raser.stages.trigger import triggered
+from raser.stages.trigger import triggered, triggered_point
 from raser.core.readout.waveforms import EventWaveforms
 from raser.core.readout.waveforms import append_waveforms
 
@@ -91,6 +91,22 @@ def test_the_events_whose_pulse_crosses_the_level_are_recorded(tmp_path: Path) -
     assert not (tmp_path / "digitizer" / "trigger.h5").exists()
 
 
+def write_noisy_readout(path: Path, events: list[int], pre_window: float) -> None:
+    """A readout file of the electrode "a": white noise then a falling pulse."""
+    rng = np.random.default_rng(5)
+    for number in events:
+        volts = rng.normal(0.0, 0.5e-3, (1, BINS))
+        volts[0, 100:] = PULSE_V
+        append_waveforms(
+            path,
+            ["a"],
+            DT_S,
+            pre_window,
+            EventWaveforms(number, 0.0, volts),
+            pulse_edge=["falling"],
+        )
+
+
 def write_readout_rising(path: Path, events: list[int]) -> None:
     """A readout file of the electrode "a" whose pulse goes rising: the baseline
     is -10 mV and steps to 0 V at bin 50, though pulse_edge says falling."""
@@ -169,6 +185,36 @@ def test_the_all_mode_records_every_event_of_an_ideal_digitizer(tmp_path: Path) 
     with h5py.File(tmp_path / "trigger" / "trigger.h5", "r") as file:
         assert file.attrs["mode"] == "all"
     assert not (tmp_path / "trigger" / "plots").exists()
+
+
+# Deliberate change: the level of each job set on its own, so the jobs of one
+# scan point trigger at different levels.
+def test_a_scan_point_triggers_every_job_with_one_level(tmp_path: Path) -> None:
+    jobs = []
+    for index in range(2):
+        root = tmp_path / f"job{index}"
+        root.mkdir()
+        kwargs = make_kwargs(root)
+        kwargs["slope"] = "falling"
+        kwargs["level_V"] = None
+        write_noisy_readout(
+            root / "readout" / "readout.h5",
+            list(range(1 + index * 10, 11 + index * 10)),
+            5.0e-9,
+        )
+        digitized(kwargs)
+        jobs.append(kwargs)
+
+    resolved = triggered_point(jobs)
+
+    levels = []
+    for index in range(2):
+        path = tmp_path / f"job{index}" / "trigger" / "trigger.h5"
+        with h5py.File(path, "r") as file:
+            levels.append(float(file.attrs["level_V"]))
+        assert read_triggered(path).event.size == 10
+    assert resolved[1]["level_V"] == levels[0] == levels[1]
+    assert resolved[1]["level_from"] == "waveforms"
 
 
 # Deliberate change: a missing trigger.mode answered with a default condition.
