@@ -55,7 +55,12 @@ def first_crossing(volts, level, slope, t_first, period):
 
 
 def state_intervals(volts, level, state, t_first, period):
-    """Return finite intervals in which a sampled channel has ``state``."""
+    """Return the intervals in which a sampled channel has ``state``.
+
+    A sample on the level and a segment that stays on it belong to neither
+    state: the boundaries include every sample equal to the level, so a
+    plateau does not extend an interval before or after it.
+    """
     values = np.asarray(volts, dtype=np.float64)
     if values.ndim != 1:
         raise ValueError("volts must be one-dimensional")
@@ -76,35 +81,45 @@ def state_intervals(volts, level, state, t_first, period):
         raise ValueError(
             "volts, level, and t_first must be finite and period must be positive"
         )
-    boundaries = [t_first]
+    boundaries = [t_first, t_first + (values.size - 1) * period]
     for index in range(1, values.size):
         previous, current = values[index - 1], values[index]
-        if (previous < level and current >= level) or (
-            previous > level and current <= level
+        previous_time = t_first + (index - 1) * period
+        current_time = t_first + index * period
+        if previous == level:
+            boundaries.append(previous_time)
+        if current == level:
+            boundaries.append(current_time)
+        if (previous < level and current > level) or (
+            previous > level and current < level
         ):
             boundaries.append(
                 crossing_time(
                     previous,
                     current,
                     level,
-                    t_first + (index - 1) * period,
-                    t_first + index * period,
+                    previous_time,
+                    current_time,
                 )
             )
-    boundaries.append(t_first + (values.size - 1) * period)
+    boundaries.sort()
+
+    def value_at(time):
+        index = min(
+            int(np.floor((time - t_first) / period)), values.size - 2
+        )
+        fraction = (time - (t_first + index * period)) / period
+        return values[index] + fraction * (values[index + 1] - values[index])
+
+    def in_state(value):
+        return value < level if state == "low" else value > level
+
     intervals = []
     for start, stop in zip(boundaries, boundaries[1:]):
-        if stop <= start:
+        if stop <= start or not in_state(value_at((start + stop) / 2)):
             continue
-        midpoint = (start + stop) / 2
-        sample_index = min(
-            int(np.floor((midpoint - t_first) / period)), values.size - 2
-        )
-        fraction = (midpoint - (t_first + sample_index * period)) / period
-        midpoint_value = values[sample_index] + fraction * (
-            values[sample_index + 1] - values[sample_index]
-        )
-        is_state = midpoint_value < level if state == "low" else midpoint_value > level
-        if is_state:
+        if intervals and intervals[-1][1] == start and in_state(value_at(start)):
+            intervals[-1] = (intervals[-1][0], stop)
+        else:
             intervals.append((float(start), float(stop)))
     return intervals

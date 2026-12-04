@@ -18,7 +18,7 @@ Triggers the first time the source channel crosses the level in the specified di
 
 ### Pattern Trigger
 
-In a pattern, each channel has its own level and state (below or above the level). The intervals during which all channels are simultaneously in their respective states form the intersection of the corresponding intervals of each channel; the start of the first interval in the intersection is the trigger time: "Below" and "above" are strict inequalities: an instant at which the voltage equals the level is a boundary between two intervals.
+In a pattern, each channel has its own level and state (below or above the level). The intervals during which all channels are simultaneously in their respective states form the intersection of the corresponding intervals of each channel; the start of the first interval in the intersection is the trigger time: "Below" and "above" are strict inequalities: an instant at which the voltage equals the level is a boundary between two intervals. A run of samples that all sit exactly on the level belongs to neither state: the plateau neither extends the interval before it nor starts the one after it.
 
 $$t_{\text{trig}} = \min\Bigl\{\, t \;:\; t \in \bigcap_{s} I_s \Bigr\},\qquad t > t_{\text{first}} \tag{2}$$
 
@@ -35,7 +35,7 @@ A standalone trigger device computes the hit time $t_s$ for each slot: the earli
 
 $$t_{\text{trig}} = \min\Bigl\{\, t \in \{t_s\} \;:\; E\bigl(\{\, s : t - W \le t_s \le t \,\}\bigr)\ \text{is true} \Bigr\} \tag{3}$$
 
-where $E(\cdot)$ is the value of the logic expression when the given slots are treated as hits and the rest as misses; when no time window is applied, $W = \infty$. Events for which Eq. (3) has no solution are not recorded. See [trigger components](../components/trigger.md#coincidence-conditions) for how the logic expression is written.
+where $E(\cdot)$ is the value of the logic expression when the given slots are treated as hits and the rest as misses; when no time window is applied, $W = \infty$. Events for which Eq. (3) has no solution are not recorded. The lower bound of Eq. (3) is a difference of two times; the comparison leaves a tolerance of a few floating-point spacings of the larger time ($8$ ulps), so a hit exactly one window before the trigger time does not fall outside through the rounding of the subtraction. See [trigger components](../components/trigger.md#coincidence-conditions) for how the logic expression is written.
 
 ## Algorithm
 

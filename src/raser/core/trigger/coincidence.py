@@ -222,11 +222,18 @@ def coincidence_time(expression, hit_times, window_s):
         if not math.isfinite(time):
             raise ValueError(f"hit time of slot {name!r} must be finite")
     for time in sorted(set(hit_times.values())):
-        inside = {
-            name
-            for name, hit in hit_times.items()
-            if hit <= time and (window_s is None or hit >= time - window_s)
-        }
+        if window_s is None:
+            inside = {name for name, hit in hit_times.items() if hit <= time}
+        else:
+            # The lower bound is a float subtraction of two times; its rounding
+            # error is a few ulps of the larger of the two, so a hit exactly one
+            # window before the trigger time must not fall out by that error.
+            tolerance = 8.0 * math.ulp(max(abs(time), window_s))
+            inside = {
+                name
+                for name, hit in hit_times.items()
+                if hit <= time and hit >= time - window_s - tolerance
+            }
         if evaluate(expression, inside):
             return float(time)
     return None

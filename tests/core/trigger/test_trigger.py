@@ -14,6 +14,7 @@ from raser.core.digitizer.settings import DigitizerSettings
 from raser.core.readout.waveforms import EventWaveforms, append_waveforms
 from raser.core.trigger.conditions import TriggerConditions
 from raser.core.trigger.crossing import first_crossing
+from raser.core.trigger.crossing import state_intervals
 from raser.core.trigger import job
 from raser.core.trigger.draw import amplitude
 from raser.core.trigger.job import read_triggered, write_triggered
@@ -248,6 +249,46 @@ def test_amplitude_is_the_extreme_towards_the_trigger_direction():
     assert amplitude(volts, "low") == -0.5
     assert amplitude(volts, "rising") == 0.7
     assert amplitude(volts, "high") == 0.7
+
+
+def test_state_intervals_exclude_a_plateau_on_the_level():
+    # the two zero samples are neither low nor high: high starts at the last
+    # sample, not at the first one above zero
+    assert state_intervals([-1.0, 0.0, 0.0, 1.0], 0.0, "high", 0.0, 1.0) == [
+        (2.0, 3.0)
+    ]
+    assert state_intervals([-1.0, 0.0, 0.0, 1.0, 1.0], 0.0, "high", 0.0, 1.0) == [
+        (2.0, 4.0)
+    ]
+    assert state_intervals([1.0, 0.0, 0.0, -1.0], 0.0, "low", 0.0, 1.0) == [
+        (2.0, 3.0)
+    ]
+
+
+def test_state_intervals_keeps_the_sides_of_a_level_crossing_apart():
+    # one interval ends exactly on the level and the next begins there; they
+    # meet at a sample that is not in the state, so they stay separate
+    assert state_intervals([1.0, 0.0, 1.0], 0.0, "high", 0.0, 1.0) == [
+        (0.0, 1.0),
+        (1.0, 2.0),
+    ]
+
+
+def test_pattern_high_starts_after_a_plateau_on_the_level(tmp_path):
+    level = _midpoint_level()
+    path = tmp_path / "digitizer.h5"
+    output = tmp_path / "trigger.h5"
+    _write(path, [[-1.0, level, level, 1.0]])
+    conditions = TriggerConditions.from_component(
+        {
+            "mode": "pattern",
+            "channels": {"CH1": {"level_V": level, "state": "high"}},
+        }
+    )
+    write_triggered(path, output, conditions, plot_path=tmp_path / "plots")
+    np.testing.assert_allclose(
+        read_triggered(output).trigger_time, [2e-9], atol=2e-12
+    )
 
 
 def _write_events(path, traces):

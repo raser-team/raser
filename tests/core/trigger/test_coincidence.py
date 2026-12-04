@@ -389,6 +389,14 @@ def test_two_hits_exactly_one_window_apart_are_in_one_window():
     assert coincidence_time(expression, hit_times, 0.25) is None
 
 
+def test_a_window_boundary_tolerates_float_rounding():
+    expression = parse_require("a AND b", ["a", "b"])
+    # 0.4 - 0.3 rounds above 0.1; the hit exactly one window earlier stays in
+    assert coincidence_time(expression, {"a": 0.1, "b": 0.4}, 0.3) == 0.4
+    # a hit clearly outside the window is still outside
+    assert coincidence_time(expression, {"a": 0.1, "b": 0.4}, 0.3 - 1.0e-12) is None
+
+
 def test_equal_hit_times_coincide_in_any_window():
     expression = parse_require("a AND b", ["a", "b"])
     for window in (0.0, 1e-9, None):
