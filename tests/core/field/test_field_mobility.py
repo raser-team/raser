@@ -74,7 +74,9 @@ def test_the_solver_takes_the_mobility_of_the_drift(device, material, mobility_m
     for name, charge in (("Electron", -1), ("Hole", 1)):
         # the mobility depends on the magnitude of the field
         expected = drift.cal_mobility(300.0, doping, charge, abs(field))
-        assert _edges(name + "Mobility") == pytest.approx([expected] * 10, rel=1e-9, abs=0)
+        assert _edges(name + "Mobility") == pytest.approx(
+            [expected] * 10, rel=1e-9, abs=0
+        )
         low_field = drift.cal_mobility(300.0, doping, charge, 0.0)
         assert _nodes(name + "LowFieldMobility") == pytest.approx([low_field] * 11, rel=1e-9, abs=0)
 
@@ -103,19 +105,21 @@ def test_an_edge_across_a_junction_takes_the_mean_of_the_mobilities_of_its_ends(
 
 
 @pytest.mark.parametrize(
-    ("mobility_model", "doping"),
+    ("material", "mobility_model", "doping"),
     [
-        ("Selberherr", "ifelse(x < 4.5e-5, 1e17, -1e17)"),
+        ("Si", "Selberherr", "ifelse(x < 4.5e-5, 1e17, -1e17)"),
         # donors only: the acceptor terms of Reggiani are at N_A = 0
-        ("Reggiani", "1e15"),
+        ("Si", "Reggiani", "1e15"),
+        ("SiC", "Das", "ifelse(x < 4.5e-5, 1e17, -1e17)"),
+        ("Diamond", "Pernegger", "0"),
     ],
 )
 @pytest.mark.parametrize("field", [5e4, 1.3e5, -1.3e5])
 def test_the_derivative_of_an_edge_mobility_in_the_potential_is_its_slope_in_the_field(
-    device, mobility_model, doping, field
+    device, material, mobility_model, doping, field
 ) -> None:
-    device("Si", doping, field, mobility_model=mobility_model)
-    drift = Material("Si", mobility_model=mobility_model)
+    device(material, doping, field, mobility_model=mobility_model)
+    drift = Material(material, mobility_model=mobility_model)
     net = _nodes("NetDoping")
 
     for name, charge in (("Electron", -1), ("Hole", 1)):
@@ -153,3 +157,55 @@ def test_the_solver_takes_the_impact_ionization_the_device_names(device, materia
 def test_an_avalanche_model_the_material_does_not_have_is_an_error(device) -> None:
     with pytest.raises(ValueError, match="Avalanche model Okuto is not defined for SiC"):
         device("SiC", "1e14", 1e5, impact_model="Okuto")
+
+
+@pytest.mark.parametrize(
+    ("material", "avalanche_model"),
+    [("Si", "Okuto"), ("Si", "vanOverstraeten"), ("SiC", "Hatakeyama"), ("SiC", "Thornber")],
+)
+def test_at_zero_field_the_avalanche_coefficients_and_their_slopes_vanish(
+    device, material, avalanche_model
+) -> None:
+    # Below every threshold the coefficient is 0, and so is its slope; Thornber
+    # reaches the same 0 by the underflow of its exponential.
+    device(material, "1e14", 0.0, impact_model=avalanche_model)
+
+    for name in ("Ion_coeff_n", "Ion_coeff_p"):
+        assert _edges(name) == [0.0] * 10
+        derivatives = (_edges(name + ":Potential@n0"), _edges(name + ":Potential@n1"))
+        for derivative in derivatives:
+            assert derivative == [0.0] * 10
+            assert all(math.isfinite(value) for value in derivative)
+
+
+@pytest.mark.parametrize("field", [0.0, 1e5, -1e5])
+def test_the_solver_takes_the_reggiani_mobility_of_undoped_silicon(
+    device, field
+) -> None:
+    # At net doping 0 both sides of the Reggiani low-field mobility meet at mu_L,
+    # 1441 cm^2/(V s) for electrons and 470.5 for holes at 300 K.
+    device("Si", "0", field, mobility_model="Reggiani")
+    drift = Material("Si", mobility_model="Reggiani")
+    low_field = {"Electron": 1441.0, "Hole": 470.5}
+
+    for name, charge in (("Electron", -1), ("Hole", 1)):
+        assert _nodes(name + "LowFieldMobility") == pytest.approx(
+            [low_field[name]] * 11, rel=1e-12, abs=0
+        )
+        magnitude = abs(field)
+        expected = drift.cal_mobility(300.0, 0.0, charge, magnitude)
+        assert _edges(name + "Mobility") == pytest.approx(
+            [expected] * 10, rel=1e-9, abs=0
+        )
+        derivative = _edges(name + "Mobility:Potential@n0")
+        assert all(math.isfinite(value) for value in derivative)
+        if magnitude:
+            h = 1e-6 * magnitude
+            slope = (
+                drift.cal_mobility(300.0, 0.0, charge, magnitude + h)
+                - drift.cal_mobility(300.0, 0.0, charge, magnitude - h)
+            ) / (2 * h)
+            for k in (0, 4, 9):
+                assert derivative[k] == pytest.approx(
+                    math.copysign(1.0, field) * slope / STEP, rel=1e-3, abs=0
+                )

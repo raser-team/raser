@@ -83,6 +83,8 @@ class Material:
 
     def cal_mobility(self, temperature, input_doping, charge, electric_field):
         """ Define Mobility Model """
+        if electric_field < 0:
+            raise ValueError("electric_field must be non-negative, got {}".format(electric_field))
         carrier = "hole" if charge > 0 else "electron"
         return self.mobility[carrier].value(T=temperature, N=input_doping, E=electric_field)
     
@@ -124,6 +126,9 @@ class Material:
 
         if self.impact_ionization is None:
             raise ValueError("Material {} has no avalanche model".format(self.mat_name))
+
+        if electric_field < 0:
+            raise ValueError("electric_field must be non-negative, got {}".format(electric_field))
 
         if charges < 0:
             return self.impact_ionization["electron"].value(E=electric_field, T=temperature)
