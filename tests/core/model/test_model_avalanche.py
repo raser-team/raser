@@ -30,3 +30,19 @@ def test_the_retired_name_of_the_thornber_model_is_refused() -> None:
     old_name = "Fine_exponential_" + "models"
     with pytest.raises(ValueError, match=old_name + " is not defined for SiC"):
         Material("SiC", avalanche_model=old_name)
+
+
+@pytest.mark.parametrize(
+    ("material", "model"),
+    [
+        ("Si", "vanOverstraeten"),
+        ("Si", "Okuto"),
+        ("SiC", "Hatakeyama"),
+        ("SiC", "Thornber"),
+    ],
+)
+def test_a_negative_field_is_refused_by_the_avalanche_models(material: str, model: str) -> None:
+    coefficient = Material(material, avalanche_model=model).cal_coefficient
+
+    with pytest.raises(ValueError, match="electric_field must be non-negative, got -300000.0"):
+        coefficient(-3e5, -1, 300.0)

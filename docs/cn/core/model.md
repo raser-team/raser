@@ -313,10 +313,11 @@ SRH 复合率公式见文献 [1]（第 1.5.4 节）与原始文献 [14]，Hurkx 
 
 1. **构造 `Material` 实例（`Material.__init__` 与 `mat_database`）**：记录 `self.mat_name = mat_name`，调用 `self.mat_database()` 按 `"Si"`、`"SiC"`、`"Diamond"` 三个 `if` 分支写入 `permittivity`、`hole_mass`、`electron_mass`、默认 `avalanche_model` 与默认 `mobility_model`。若构造参数 `mobility_model != None`，覆盖 `self.mobility_model`；若 `avalanche_model != None`，覆盖 `self.avalanche_model`。随后在 `MOBILITY` 中取键 `(mat_name, mobility_model)` 存为 `self.mobility`，没有这个键时抛出 `ValueError: Mobility model <self.mobility_model> is not defined for <self.mat_name>`；`avalanche_model` 不为 `None` 时在 `AVALANCHE_MODELS[mat_name]` 中取它存为 `self.impact_ionization`，没有时抛出 `ValueError: Avalanche model <self.avalanche_model> is not defined for <self.mat_name>`，为 `None` 时 `self.impact_ionization` 为 `None`。`mat_name` 取 `"Si"`、`"SiC"`、`"Diamond"` 之一。
 2. **求取载流子迁移率（`Material.cal_mobility(temperature, input_doping, charge, electric_field)`）**：
-   - 取构造时存下的 `self.mobility`。
+   - 取构造时存下的 `self.mobility`。若 `electric_field < 0`，抛出 `ValueError`（`electric_field must be non-negative, got <electric_field>`）；全部模型的电场模长非负。
    - `charge > 0` 取 `"hole"`，否则取 `"electron"`，以 `value(T=temperature, N=input_doping, E=electric_field)` 求出这个载流子的 `Formula` 并返回。式子里 $t = T / 300$；`"Selberherr"`、`"Das"` 用 $|N|$ 代入式 (3)–(7)，`"Pernegger"` 不含 $N$；`"Reggiani"` 在 $N \ge 0$ 时取 $N_D = N, N_A = 0$，否则取 $N_A = -N, N_D = 0$，代入式 (8)–(10)。
 3. **求取碰撞电离系数（`Material.cal_coefficient(electric_field, charges, temperature)` 与 `hatakeyama`）**：
    - `self.impact_ionization` 为 `None`（`"Diamond"` 缺省）时抛出 `ValueError: Material <self.mat_name> has no avalanche model`；别的材料的模型名（如为 `"SiC"` 选 `"vanOverstraeten"`）在构造时已报错。
+   - `electric_field < 0` 时抛出 `ValueError`（`electric_field must be non-negative, got <electric_field>`），检查在求值之前。
    - `charges` 为 `-1`（电子）或 `+1`（空穴）：返回 `self.impact_ionization["electron"]` 或 `["hole"]` 的 `.value(E=electric_field, T=temperature)`；`charges` 为 `0` 时返回 `0.0`。
    - `"vanOverstraeten"`：式 (11)–(12)。`"Okuto"`：式 (13)，$E \le 1.0\times 10^5\ \text{V/cm}$ 时为 $0$。`"Thornber"`：`THORNBER`，式 (17)，$E = 0$ 处为 $0$。
    - `"Hatakeyama"`：`hatakeyama("electron")` 与 `hatakeyama("hole")` 的 `Formula`，在导入 `material.py` 时以缺省 `angle_deg = OFF_AXIS_DEG` 构造一次。`hatakeyama` 把 `angle_deg`（默认 `4.0` 度）转为弧度，求 `along_0001 = cos(angle)` 与 `along_1120 = sin(angle)`，按式 (14)–(15) 预算常数 `B`、`a`、`A` 与子表达式字符串 `b`；`.value(E=E, T=T)` 求式 (16)。

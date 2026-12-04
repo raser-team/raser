@@ -94,3 +94,13 @@ def test_reggiani_ultra_high_doping_follows_the_minus_two_exponent(
         low_field, rel=1e-12
     )
     assert low_field < 0.9 * mu_0
+
+
+@pytest.mark.parametrize(
+    ("material", "mobility_model"),
+    [("Si", "Selberherr"), ("Si", "Reggiani"), ("SiC", "Das"), ("Diamond", "Pernegger")],
+)
+def test_a_negative_field_is_refused(material: str, mobility_model: str) -> None:
+    # The models take the field magnitude, so a negative field is a caller error.
+    with pytest.raises(ValueError, match="electric_field must be non-negative, got -10000.0"):
+        Material(material, mobility_model=mobility_model).cal_mobility(300.0, 0.0, -1, -1e4)
