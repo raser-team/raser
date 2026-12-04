@@ -24,6 +24,7 @@ import devsim
 
 from . import model_create
 from .create_mesh import DevsimMesh
+from .create_mesh import validate_hemt_doping
 from .create_parameter import create_parameter
 
 Q = 1.602176634e-19
@@ -320,6 +321,9 @@ def run_hemt_transport(detector, kwargs, paras):
         raise ValueError("HEMT_TRANSPORT_V1 requires a 2D device")
     if any(bool(kwargs.get(k)) for k in ("cv", "wf", "noise")):
         raise NotImplementedError("HEMT_TRANSPORT_V1 supports DC transfer sweeps only")
+    if "doping" not in raw:
+        raise KeyError("doping")
+    validate_hemt_doping(raw["doping"])
     if not hp.get("ga_face", True) or not hp.get("pseudomorphic_barrier", True):
         raise NotImplementedError("HEMT_TRANSPORT_V1 currently assumes a Ga-face pseudomorphic barrier")
     if abs(float(detector.temperature) - 300.0) > 1e-8:

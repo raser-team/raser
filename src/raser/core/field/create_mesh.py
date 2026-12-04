@@ -4,6 +4,7 @@
 @version    : 2.0
 """
 
+import math
 import os
 from pathlib import Path
 
@@ -26,6 +27,71 @@ def mesh_axes(my_d):
         plugin = my_d.device_dict.get("mesh", {}).get("plugin", False)
         return ("x", "y") if plugin else ("z", "x")
     return ("x", "y", "z") if my_d.mesher == "sde" else ("z", "x", "y")
+
+
+_HEMT_DOPING_KEYS = ("Acceptors", "Donors", "Acceptors_ir", "Donors_ir")
+_HEMT_DOPING_REGIONS = ("AlGaN_barrier", "GaN_buffer")
+
+
+def _require_doping_value(value, name):
+    """A HEMT doping value is an expression; null and a boolean are not."""
+    if value is None or isinstance(value, bool):
+        raise TypeError(f"{name} must be a doping expression, not {value!r}")
+
+
+def _require_zero_ir(value, name):
+    """drift_diffusion_v1 has no bound charge from irradiation doping."""
+    if value is None or isinstance(value, bool):
+        raise TypeError(f"{name} must be a doping expression, not {value!r}")
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        number = None
+    if number is None or not math.isfinite(number) or number != 0.0:
+        raise NotImplementedError(
+            "HEMT drift_diffusion_v1 does not support non-zero irradiation doping (*_ir)"
+        )
+
+
+def validate_hemt_doping(doping):
+    """Check the doping a HEMT drift_diffusion_v1 solve accepts.
+
+    Pure Python, so that the transport entry point and the mesh share it
+    without building anything in DEVSIM.  A null or boolean doping value is a
+    `TypeError`, an unknown key or region a `ValueError`, and non-zero
+    irradiation doping (*_ir) is unsupported by this model.
+    """
+    if not isinstance(doping, dict):
+        raise TypeError("doping must be a mapping")
+    unknown_top = set(doping) - set(_HEMT_DOPING_KEYS) - {"by_region"}
+    if unknown_top:
+        raise ValueError(f"Unknown keys in HEMT doping: {sorted(unknown_top)}")
+    for name in _HEMT_DOPING_KEYS:
+        if name in doping:
+            _require_doping_value(doping[name], name)
+    by_region = doping.get("by_region", {})
+    if not isinstance(by_region, dict):
+        raise TypeError("doping.by_region must be a mapping")
+    unknown_regions = set(by_region) - set(_HEMT_DOPING_REGIONS)
+    if unknown_regions:
+        raise ValueError(f"Unknown HEMT doping regions: {sorted(unknown_regions)}")
+    for region, local in by_region.items():
+        if not isinstance(local, dict):
+            raise TypeError(f"doping.by_region[{region}] must be a mapping")
+        stray = set(local) - set(_HEMT_DOPING_KEYS)
+        if stray:
+            raise ValueError(
+                f"Unknown keys in doping.by_region[{region}]: {sorted(stray)}"
+            )
+        for name in _HEMT_DOPING_KEYS:
+            if name in local:
+                _require_doping_value(local[name], f"doping.by_region[{region}].{name}")
+    for name in ("Acceptors_ir", "Donors_ir"):
+        if name in doping:
+            _require_zero_ir(doping[name], name)
+        for region, local in by_region.items():
+            if name in local:
+                _require_zero_ir(local[name], f"doping.by_region[{region}].{name}")
 
 
 class DevsimMesh:
@@ -239,25 +305,13 @@ class DevsimMesh:
             and not self.solve_paras.get("ac-weightfield", False)
         ):
             doping = self.device_dict["doping"]
+            validate_hemt_doping(doping)
             by_region = doping.get("by_region", {})
-            if not isinstance(by_region, dict):
-                raise TypeError("doping.by_region must be a mapping")
-            active = ("AlGaN_barrier", "GaN_buffer")
             present = set(devsim.get_region_list(device=self.device))
-            if not set(active).issubset(present):
+            if not set(_HEMT_DOPING_REGIONS).issubset(present):
                 raise ValueError(f"HEMT semiconductor regions missing: {present}")
-            unknown = set(by_region) - set(active)
-            if unknown:
-                raise ValueError(f"Unknown HEMT doping regions: {sorted(unknown)}")
-            for region in active:
+            for region in _HEMT_DOPING_REGIONS:
                 local = by_region.get(region, {})
-                if not isinstance(local, dict):
-                    raise TypeError(f"doping.by_region[{region}] must be a mapping")
-                stray = set(local) - {"Acceptors", "Donors", "Acceptors_ir", "Donors_ir"}
-                if stray:
-                    raise ValueError(
-                        f"Unknown keys in doping.by_region[{region}]: {sorted(stray)}"
-                    )
                 for name in ("Acceptors", "Donors"):
                     expr = str(local.get(name, doping.get(name, "0")))
                     # Preserve optional radiation-induced additions if defined.

@@ -224,9 +224,11 @@ def build(kwargs, write=True):
             hp.get(key)
         mesh = MyDetector.device_dict["mesh"]
         mesh["2D_mesh"], mesh.get("plugin"), mesh.get("gmsh_mesh")
+        "doping" in MyDetector.device_dict
         doping = MyDetector.device_dict.get("doping", {})
-        for key in ("by_region", "Donors", "Acceptors", "Donors_ir", "Acceptors_ir"):
-            doping.get(key)
+        if isinstance(doping, dict):
+            for key in ("by_region", "Donors", "Acceptors", "Donors_ir", "Acceptors_ir"):
+                doping.get(key)
         MyDetector.device_dict.get("temperature"), MyDetector.device_dict.get("U_const")
         MyDetector.dimension, MyDetector.temperature, MyDetector.device, MyDetector.region
         MyDetector.p_x, MyDetector.det_name
