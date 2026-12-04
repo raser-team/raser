@@ -65,6 +65,17 @@ def test_a_key_the_solve_does_not_read_leaves_the_node(tmp_path, monkeypatch) ->
     assert _node_number(after) == _node_number(before)
 
 
+def test_a_frequency_the_hemt_does_not_read_leaves_the_node(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    before = copy.deepcopy(device_json(DEVICE))
+    after = copy.deepcopy(device_json(DEVICE))
+
+    # The HEMT branch is a DC transfer sweep and never reads the small-signal frequency.
+    after["frequency"] = 2000.0
+
+    assert _node_number(after) == _node_number(before)
+
+
 def test_a_hemt_solve_that_reads_more_than_its_build_is_an_error(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
 
@@ -83,3 +94,50 @@ def test_a_hemt_solve_that_reads_more_than_its_build_is_an_error(tmp_path, monke
                 _field_directory=str(tmp_path),
             )
         )
+
+
+def test_the_hemt_solve_records_its_node_and_keeps_its_read_set(tmp_path, monkeypatch) -> None:
+    import devsim
+    import json
+
+    monkeypatch.chdir(tmp_path)
+    device = copy.deepcopy(device_json(DEVICE))
+    transport = device["hemt_physics"]["transport_v1"]
+    # A short sweep: the solves themselves are stubbed out, the mesh, the material
+    # parameters, the region models and the CSV/summary writers are real.
+    transport.update(
+        {
+            "drain_ramp_steps": 1,
+            "gate_ramp_steps": 1,
+            "polarization_ramp_steps": 1,
+            "gate_start_V": -0.5,
+            "gate_stop_V": 0.5,
+            "gate_step_V": 0.5,
+        }
+    )
+    monkeypatch.setattr(hemt_solver_2d_transport_v1, "_solve", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        hemt_solver_2d_transport_v1, "_contact_current", lambda device, contact: 1e-3
+    )
+    monkeypatch.setattr(hemt_solver_2d_transport_v1, "_plot_transfer", lambda *args, **kwargs: None)
+
+    kwargs = _kwargs(
+        DEVICE, _files={"device": device}, _field_directory=str(tmp_path)
+    )
+    try:
+        summary = solver_section.main(kwargs)
+    finally:
+        if DEVICE in devsim.get_device_list():
+            devsim.delete_device(device=DEVICE)
+        if DEVICE in devsim.get_mesh_list():
+            devsim.delete_mesh(mesh=DEVICE)
+
+    assert summary["status"] == "COMPLETED_EXPLORATORY_TRANSPORT_SWEEP"
+    record = json.loads((tmp_path / "node.json").read_text(encoding="utf-8"))
+    assert list(record["axes"]) == ["z", "x"]
+    assert "solved" not in record
+    assert "frequency" not in record["read"]["keys"]
+    assert record["read"]["keys"]["parameter"] == ["absent"]
+    assert (tmp_path / "HEMT_TRANSPORT_IdVg.csv").is_file()
+    assert (tmp_path / "HEMT_TRANSPORT_summary.json").is_file()
+
