@@ -54,7 +54,7 @@ def junction_capacitance(my_d, solved_f=None):
 
     "device file" : capacitance_pF of the device file, a measured value;
     "field" : solved_f, the capacitance [F] the field gives at the bias of the
-        run, taken when the device file has none;
+        run, as field_circuit takes it, when the device file has none;
     "parallel plate" : the estimate of the device from its read-out area and
         its thickness, taken when there is neither.
     """
@@ -131,6 +131,36 @@ def undepleted_layer_of(my_d, solved=None):
     return None, None
 
 
+# The unit of the capacitances the weighting field of a mesh of each dimension
+# stores, which the area factor of the device makes farad. A copy of
+# solver_section.CAPACITANCE_UNIT, which this module cannot import.
+WEIGHTING_CAPACITANCE_UNIT = {1: "F/cm^2", 2: "F/cm", 3: "F"}
+
+
+def weighting_capacitance(folder, my_d):
+    """The capacitance [F] of the first read-out electrode of `my_d` to all
+    other electrodes at the bias of the run, as the weighting field in
+    `folder` stored it, weightingfield/<electrode>/Capacitance_<bias>V.json:
+    its "total" times the area factor of the device. The conductive parts of
+    the device are in the electrodes there, so it is the capacitance of the
+    depleted part. None where that file is missing, as in a field imported
+    from TCAD, and the device keeps its estimate."""
+    electrode = my_d.read_out_contact[0]["name"]
+    path = field_pickle_path(
+        Path(folder) / "weightingfield" / electrode, "Capacitance", my_d.voltage
+    ).with_suffix(".json")
+    if not path.is_file():
+        return None
+    stored = json.loads(path.read_text(encoding="utf-8"))
+    unit = WEIGHTING_CAPACITANCE_UNIT[int(my_d.dimension)]
+    if stored["unit"] != unit:
+        raise ValueError(
+            f"{path} gives the capacitance in {stored['unit']}; a mesh of "
+            f"{my_d.det_name} of {my_d.dimension} dimensions has it in {unit}"
+        )
+    return float(stored["total"]) * float(my_d.device_dict.get("area_factor", 1.0))
+
+
 def field_circuit(folder, my_d):
     """What the solved field in `folder` gives the circuit of a device at its
     bias, as device_circuit takes it: (row, solved_f, solved_undepleted).
@@ -139,9 +169,11 @@ def field_circuit(folder, my_d):
         capacitances of one strip the weighting field stored,
         weightingfield/<electrode>/Capacitance_<bias>V.json; None for other
         devices, whose field stores none, and for one with a resistive layer.
-    solved_f : for a device that is not such a row, the capacitance [F] the
-        field solved at the bias, as solved.solved_capacitance gives it; None
-        where it solved none there, and the device keeps its estimate.
+    solved_f : for a device that is not such a row, the capacitance [F] of
+        its read-out electrode, as weighting_capacitance gives it; for one with
+        a resistive layer, the capacitance the field solved at the bias, as
+        solved.solved_capacitance gives it. None where the field has none
+        there, and the device keeps its estimate.
     solved_undepleted : for a device whose mesh runs along its depth z, the
         resistance and capacitance of the bulk the bias leaves undepleted
         over the area undepleted_area_cm2 gives, as solved.solved_undepleted
@@ -170,10 +202,12 @@ def field_circuit(folder, my_d):
             )
         row = json.loads(path.read_text(encoding="utf-8"))
     capacitance = None
-    if row is None:
+    if row is None and "resistive_layer" in my_d.device_dict:
         solved = record_of(folder).get("solved", {}).get("capacitance", [])
         if float(my_d.voltage) in solved:
             capacitance = solved_capacitance(Path(folder), my_d.voltage)
+    elif row is None:
+        capacitance = weighting_capacitance(folder, my_d)
     undepleted = None
     if "z" in _mesh_axes(my_d):
         undepleted = solved_undepleted(
