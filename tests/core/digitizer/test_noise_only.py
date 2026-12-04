@@ -1,3 +1,5 @@
+import math
+
 import numpy as np
 import pytest
 from scipy.integrate import trapezoid
@@ -146,3 +148,21 @@ def test_a_band_between_half_and_full_sampling_rate_folds_and_conserves_power(
         assert sampled[np.argmax(result)] == pytest.approx(
             sampling_rate - (low + width / 2), abs=2e6
         )
+
+
+def test_overlapping_aliases_sum_branch_powers_exactly():
+    sampled, result = sampled_density([0.0, 4.0, 8.0], [0.0, 1.0, 1.0], "none", None, 8.0)
+    total = band_power(sampled, result)(4.0)
+    assert total == pytest.approx(16.0 / 3.0, rel=1e-15, abs=0.0)
+
+
+def test_jump_spectrum_of_one_ulp_keeps_full_power():
+    upper = math.nextafter(1.0, math.inf)
+    sampled, result = sampled_density([1.0, upper], [1.0, 1.0], "none", None, 8.0)
+    total = band_power(sampled, result)(4.0)
+    assert total == pytest.approx(upper - 1.0, rel=1e-15, abs=0.0)
+
+
+def test_subnormal_sampling_rate_without_positive_nyquist_is_refused():
+    with pytest.raises(ValueError, match="Nyquist"):
+        sampled_density([0.0, 1.0], [1.0, 1.0], "none", None, 5e-324)

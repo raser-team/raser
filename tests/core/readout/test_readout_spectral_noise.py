@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from raser.core.readout.spectral_noise import noise_from_spectrum
+from raser.core.readout.spectral_noise import band_power, noise_from_spectrum
 
 DT_S = 1e-11
 BINS = 200  # a 2 ns waveform
@@ -58,3 +58,33 @@ def test_noise_around_one_frequency_swings_at_it():
     half_period = round(0.5 / 5e9 / DT_S)
     opposite = np.mean(events[:, half_period:] * events[:, :-half_period])
     assert opposite / events.var() == pytest.approx(-0.98, abs=0.05)
+
+
+def test_band_power_integrates_analytically_between_nodes():
+    power = band_power([0.0, 1.0, 4.0], [0.0, 1.0, 2.0])
+    assert power(0.5) == pytest.approx(1.0 / 24.0, rel=1e-15, abs=0.0)
+    np.testing.assert_allclose(
+        power(np.array([-1.0, 0.0, 0.5, 1.0, 2.0, 4.0, 5.0])),
+        np.array([0.0, 0.0, 1.0 / 24.0, 1.0 / 3.0, 46.0 / 27.0, 1.0 / 3.0 + 7.0, 1.0 / 3.0 + 7.0]),
+        rtol=1e-14,
+        atol=0.0,
+    )
+
+
+def test_band_power_accepts_step_discontinuity_and_rejects_invalid_inputs():
+    step = band_power([0.0, 1.0, 1.0, 2.0], [0.0, 0.0, 1.0, 1.0])
+    assert step(1.0) == 0.0
+    assert step(2.0) == pytest.approx(1.0, rel=1e-15)
+
+    for freqs, amps in (
+        ([0.0, 1.0], [-1.0, 1.0]),
+        ([0.0, float("nan")], [1.0, 1.0]),
+        ([0.0, float("inf")], [1.0, 1.0]),
+        ([0.0, 1.0], [1.0, float("nan")]),
+        ([1.0, 0.0], [1.0, 1.0]),
+        ([-1.0, 1.0], [1.0, 1.0]),
+        ([1.0, 1.0], [1.0, 1.0]),
+        ([0.0], [1.0]),
+    ):
+        with pytest.raises(ValueError):
+            band_power(freqs, amps)

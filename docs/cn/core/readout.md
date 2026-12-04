@@ -90,9 +90,9 @@ $$Y_{ij}(f) = \left.\frac{I_i}{V_j}\right|_{V_{k \ne j} = 0} \tag{8}$$
 
 ### 给定谱的频域热噪声与时域合成
 
-器件电路与前端放大器链中的有噪电阻及有源器件模型在工作温度下产生平稳高斯电子学噪声。代码先由 `ngspice` 小信号频域噪声分析求得输出节点在离散频率点上的单边电压噪声幅度谱密度 $S_V(f)$，再在长度为波形箱数 $M_{\text{rec}}$ 倍的扩展记录频域网格上由梯形法则积分各频带功率、独立抽取复高斯傅里叶系数，经实序列逆离散傅里叶变换（`np.fft.irfft`）截取前 $n_{\text{bin}}$ 个点合成时域噪声：
+器件电路与前端放大器链中的有噪电阻及有源器件模型在工作温度下产生平稳高斯电子学噪声。代码先由 `ngspice` 小信号频域噪声分析求得输出节点在离散频率点上的单边电压噪声幅度谱密度 $S_V(f)$，再在长度为波形箱数 $M_{\text{rec}}$ 倍的扩展记录频域网格上对分段线性幅度谱的平方做精确解析积分（包括采样节点之间的任意查询频点，不对累积功率作线性插值）、独立抽取复高斯傅里叶系数，经实序列逆离散傅里叶变换（`np.fft.irfft`）截取前 $n_{\text{bin}}$ 个点合成时域噪声：
 
-$$P(f_l) = \sum_{j=0}^{l-1} \frac{S_V^2(f_{j+1}) + S_V^2(f_j)}{2}\,(f_{j+1} - f_j) \quad (l = 0, 1, \dots, L - 1) \tag{9}$$
+$$P(f) = \sum_{j=0}^{i-1} \frac{f_{j+1} - f_j}{3}\bigl(S_V^2(f_j) + S_V(f_j)S_V(f_{j+1}) + S_V^2(f_{j+1})\bigr) + \frac{f - f_i}{3}\bigl(S_V^2(f_i) + S_V(f_i)S_V(f) + S_V^2(f)\bigr) \quad (f \in [f_i, f_{i+1}]) \tag{9}$$
 
 $$\Delta P_k = P\!\left(f_k + \frac{1}{2}\Delta f\right) - P\!\left(\max\!\left(f_k - \frac{1}{2}\Delta f,\, 0\right)\right) \quad \left(k = 0, 1, \dots, \left\lfloor \frac{N_{\text{rec}}}{2} \right\rfloor\right) \tag{10}$$
 
@@ -104,9 +104,9 @@ $$v_{\text{noise}}[m] = \frac{1}{N_{\text{rec}}} \sum_{n=0}^{N_{\text{rec}}-1} \
 
 其中：
 
-- $f_0 < f_1 < \dots < f_{L-1}$：单边噪声谱的递增采样频率序列（代码变量 `frequencies_hz`），$\text{Hz}$；
-- $S_V(f_l)$：频率 $f_l$ 处的单边输出电压噪声幅度谱密度（代码变量 `density`），$\text{V}/\sqrt{\text{Hz}}$；$[f_0, f_{L-1}]$ 范围外谱密度置零；
-- $P(f)$：从 $0\ \text{Hz}$ 到频率 $f$ 的累积噪声功率（方差），$\text{V}^2$，在采样频率点间由 `np.interp` 线性插值，并在两端保持常数 $P(f \le f_0) = 0$、$P(f \ge f_{L-1}) = P(f_{L-1})$；$P$ 在相邻频点上的增量取分段线性幅度谱平方的精确积分 $\Delta P = \frac{f_{l+1}-f_l}{3}(S_l^2 + S_lS_{l+1} + S_{l+1}^2)$，不用对平方值做梯形法；
+- $0 \le f_0 \le f_1 \le \dots \le f_{L-1}$（且 $f_{L-1} > f_0$）：单边噪声谱的非降、非负有限采样频率序列（代码变量 `frequencies_hz`，允许相邻重复频点表示阶跃跳变），$\text{Hz}$；
+- $S_V(f_l) \ge 0$：频率 $f_l$ 处的非负有限单边输出电压噪声幅度谱密度（代码变量 `density`），$\text{V}/\sqrt{\text{Hz}}$；$[f_0, f_{L-1}]$ 范围外谱密度置零，相邻频点间线性插值 $S_V(f) = S_V(f_i) + \frac{f - f_i}{f_{i+1} - f_i}\bigl(S_V(f_{i+1}) - S_V(f_i)\bigr)$；
+- $P(f)$：从 $0\ \text{Hz}$ 到频率 $f$ 的累积噪声功率（方差），$\text{V}^2$，在两端保持常数 $P(f \le f_0) = 0$、$P(f \ge f_{L-1}) = P(f_{L-1})$；无论是完整频段还是频段内任意查询频点 $f \in [f_i, f_{i+1}]$，均按式 (9) 对分段线性幅度谱的平方作精确解析积分，不对相邻节点的累积功率作线性插值，也不用对平方值作梯形法；
 - $N_{\text{rec}} = M_{\text{rec}}\,n_{\text{bin}}$：扩展时域记录点数（代码变量 `record`），其中扩展倍数 $M_{\text{rec}} = 256$（代码常量 `RECORD`，无量纲）；
 - $\Delta f = 1 / (N_{\text{rec}}\,\Delta t)$：扩展记录的傅里叶频率步长（代码变量 `step_hz`），$\text{Hz}$；$f_k = k\,\Delta f$ 为实傅里叶变换频率网格中心（代码变量 `centres`），$\text{Hz}$；
 - $\Delta P_k$：频率点 $f_k$ 上下各半步频带内的噪声功率（代码变量 `in_band`），$\text{V}^2$；其中 $k = 0$ 的直流分量承接低于 $\Delta f / 2$ 的全部功率，使慢于波形时长的低频噪声表现为逐事例变化的基线偏移；

@@ -1,7 +1,9 @@
 """Rejected values of DigitizerSettings."""
 
+import numpy as np
 import pytest
 
+from raser.core.digitizer.quantize import quantize
 from raser.core.digitizer.settings import DigitizerSettings
 
 VALUES = {
@@ -60,3 +62,19 @@ def test_channels_must_be_a_positive_integer(channels):
 def test_numeric_keys_reject_strings_bools_and_non_finite_values(key, wrong):
     with pytest.raises(ValueError, match=key):
         DigitizerSettings.from_component("x", {**VALUES, key: wrong})
+
+
+@pytest.mark.parametrize(
+    ("full_scale_V", "offset_V"),
+    [(1e-20, 1.0), (5e-324, 0.0)],
+)
+def test_degenerate_adc_ranges_are_refused(full_scale_V, offset_V):
+    with pytest.raises(ValueError):
+        DigitizerSettings.from_component(
+            "x", {**VALUES, "full_scale_V": full_scale_V, "offset_V": offset_V}
+        )
+    direct = DigitizerSettings(
+        1, 8, 1.0, "none", None, 0.0, 1.0, full_scale_V, offset_V
+    )
+    with pytest.raises(ValueError):
+        quantize(np.array([[offset_V]]), direct)

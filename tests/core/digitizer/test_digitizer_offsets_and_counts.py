@@ -1,5 +1,7 @@
 """Offsets, sample counts and independence of stored electrodes."""
 
+import math
+
 import numpy as np
 import pytest
 
@@ -76,6 +78,14 @@ def test_the_top_rail_is_counted_with_an_offset_that_is_not_zero():
 
     assert clipped.tolist() == [1]
     assert codes.tolist() == [[0, 2**settings.bits - 1]]
+
+
+def test_voltage_just_below_a_bin_boundary_stays_in_the_lower_code():
+    settings = _settings(offset_V=-0.25, full_scale_V=2.0)
+    below = math.nextafter(0.25, -math.inf)
+    codes, clipped = quantize(np.array([[below, 0.25]]), settings)
+    assert clipped.tolist() == [0]
+    assert codes.tolist() == [[191, 192]]
 
 
 class _PhaseZero:

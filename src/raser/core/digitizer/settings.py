@@ -25,6 +25,24 @@ def number(value, key):
     return float(value)
 
 
+def validate_adc_range(bits: int, full_scale_V: float, offset_V: float) -> float:
+    """Validate that the ADC LSB and full-scale rails are finite and distinct."""
+    lsb = float(full_scale_V) / (1 << int(bits))
+    if not math.isfinite(lsb) or lsb <= 0.0:
+        raise ValueError(
+            "key 'full_scale_V' is too small for the ADC bit depth: lsb_V must be positive and finite"
+        )
+    half_levels = 1 << (int(bits) - 1)
+    low_V = float(offset_V) - half_levels * lsb
+    high_V = float(offset_V) + half_levels * lsb
+    if not (math.isfinite(low_V) and math.isfinite(high_V) and low_V < high_V):
+        raise ValueError(
+            "ADC range [offset_V - full_scale_V/2, offset_V + full_scale_V/2] "
+            "must be finite and have distinct bounds"
+        )
+    return lsb
+
+
 @dataclass(frozen=True)
 class DigitizerSettings:
     channels: int
@@ -107,6 +125,7 @@ class DigitizerSettings:
             )
         if numbers["aperture_jitter_ps"] < 0:
             raise ValueError("key 'aperture_jitter_ps' must be finite and not negative")
+        validate_adc_range(bits, numbers["full_scale_V"], numbers["offset_V"])
 
         return cls(
             channels,
