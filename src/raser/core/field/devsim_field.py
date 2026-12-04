@@ -539,13 +539,15 @@ class DevsimField:
             ends = self.bounds.get(axis)
             if ends is None or len(ends) == 0:
                 continue
-            start, end = ends
+            raw_start, raw_end = ends
+            start = float(raw_start) if raw_start is not None else None
+            end = float(raw_end) if raw_end is not None else None
             if start is not None and end is not None:
-                tolerance = 1e-6 * (float(end) - float(start)) * 1e-4
+                tolerance = 1e-6 * (end - start) * 1e-4
             else:
                 # one end only: the check keeps to the span of the mesh
                 tolerance = 1e-6 * (high - low)
-            if start is not None and abs(low - float(start) * 1e-4) > tolerance:
+            if start is not None and abs(low - start * 1e-4) > tolerance:
                 raise ValueError(
                     "the field of {} at {} V starts at {:g} um along {}, the device at {:g} um: a position in the "
                     "device is a position in the field, both from a corner of the device".format(
@@ -555,7 +557,7 @@ class DevsimField:
             if (
                 end is not None
                 and axis not in folded
-                and high < float(end) * 1e-4 - tolerance
+                and high < end * 1e-4 - tolerance
             ):
                 raise ValueError(
                     "the field of {} at {} V ends at {:g} um along {}, short of the device, which ends at {:g} um".format(

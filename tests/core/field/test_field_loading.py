@@ -1027,3 +1027,51 @@ def test_bounds_without_a_far_end_leave_the_row_unfolded(tmp_path: Path) -> None
 
     assert load(100.0).get_potential(80.0, 0.0, 25.0) == pytest.approx(30.0)
     assert np.isnan(load(None).get_potential(80.0, 0.0, 25.0))
+
+
+def test_get_e_field_cached_stores_finite_field_and_skips_nan_field(
+    tmp_path: Path,
+) -> None:
+    # 2D mesh in [z, x] with a clipped corner at (z=0.005, x=0.010):
+    # inside the convex hull the field is finite (-2e4 V/cm along z);
+    # outside the convex hull (within the mesh bounding box) it is NaN
+    points = [
+        [0.0, 0.0],
+        [0.005, 0.0],
+        [0.0, 0.010],
+        [0.005, 0.004],
+        [0.002, 0.010],
+    ]
+    values = [2.0e4 * z for z, _ in points]
+    for name in FILES:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        stored = {
+            "points": points,
+            "values": values,
+            "metadata": {"dimension": 2},
+        }
+        (tmp_path / name).write_bytes(pickle.dumps(stored))
+    (tmp_path / "node.json").write_text(json.dumps({"axes": ["z", "x"]}))
+
+    field = DevsimField(
+        "device",
+        57,
+        [{"name": "top"}],
+        bounds={"z": (0.0, 50.0), "x": (0.0, 100.0)},
+        field_directory=tmp_path,
+    )
+
+    finite_key = field._get_index_coords(20.0, 0.0, 10.0)
+    e_finite = field.get_e_field_cached(20.0, 0.0, 10.0)
+    assert e_finite == pytest.approx((0.0, 0.0, -2.0e4))
+    assert finite_key in field.e_field_cache
+    assert field.get_e_field_cached(20.0, 0.0, 10.0) == pytest.approx((0.0, 0.0, -2.0e4))
+    assert field._cache_stats["hits"] == 1
+
+    nan_key = field._get_index_coords(90.0, 0.0, 45.0)
+    e_nan = field.get_e_field_cached(90.0, 0.0, 45.0)
+    assert not all(np.isfinite(e_nan))
+    assert nan_key not in field.e_field_cache
+    assert not all(np.isfinite(field.get_e_field_cached(90.0, 0.0, 45.0)))
+    assert nan_key not in field.e_field_cache
+    assert field._cache_stats["hits"] == 1

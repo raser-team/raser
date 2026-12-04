@@ -5,6 +5,7 @@ import pytest
 from scipy.interpolate import LinearNDInterpolator
 from scipy.interpolate import interp1d
 
+from raser.core.field.gradient import MIN_STEP
 from raser.core.field.gradient import STEP
 from raser.core.field.gradient import OutOfMeshError
 from raser.core.field.gradient import gradient
@@ -136,5 +137,34 @@ def test_a_one_sided_step_shorter_than_a_thousandth_of_STEP_is_not_taken() -> No
 
 
 def test_a_one_sided_step_of_a_thousandth_of_STEP_is_still_taken() -> None:
-    # 1e-6 cm below the far end the step to the place is still above the floor
-    assert _at_the_far_end(1.0e-6) == pytest.approx(-3.0e4)
+    # 1e-8 cm (MIN_STEP = 1e-3 * STEP) below the far end still takes the step
+    assert _at_the_far_end(MIN_STEP) == pytest.approx(-3.0e4)
+
+
+def _at_the_near_end(distance: float) -> float:
+    """The field `distance` above the near end of a mesh of one coordinate,
+    whose potential falls by 3e4 V/cm and which reads NaN anywhere above a
+    hair above the place."""
+    hair = 1.0e-13
+    place = distance
+
+    def potential(z: float) -> float:
+        if z > place + hair:
+            return float("nan")
+        return 3.0e4 * (1.0 - z)
+
+    (field,) = gradient(potential, [place], [(0.0, 1.0)])
+    return field
+
+
+def test_a_one_sided_step_shorter_than_MIN_STEP_at_the_near_end_is_not_taken() -> None:
+    # when above_value is NaN and point - below < MIN_STEP, keep NaN
+    assert np.isnan(_at_the_near_end(1.0e-12))
+
+
+def test_a_point_whose_both_sides_are_nan_keeps_nan() -> None:
+    def potential(z: float) -> float:
+        return 0.0 if z == 0.5 else float("nan")
+
+    (field,) = gradient(potential, [0.5], [(0.0, 1.0)])
+    assert np.isnan(field)
