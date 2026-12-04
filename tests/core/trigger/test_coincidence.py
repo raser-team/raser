@@ -1,3 +1,4 @@
+import math
 from itertools import product
 
 import h5py
@@ -395,6 +396,27 @@ def test_a_window_boundary_tolerates_float_rounding():
     assert coincidence_time(expression, {"a": 0.1, "b": 0.4}, 0.3) == 0.4
     # a hit clearly outside the window is still outside
     assert coincidence_time(expression, {"a": 0.1, "b": 0.4}, 0.3 - 1.0e-12) is None
+
+
+def test_a_hit_119_ns_outside_a_1_ns_window_is_not_tolerated_at_1e9_s():
+    expression = parse_require("a AND b", ["a", "b"])
+    time = 1.0e9
+
+    assert (
+        coincidence_time(expression, {"a": time, "b": time + 119.2e-9}, 1.0e-9) is None
+    )
+
+
+def test_a_subnormal_window_does_not_accept_twice_its_width():
+    expression = parse_require("a AND b", ["a", "b"])
+    time = 1.0e-320
+    window = math.ulp(time)
+    hit = time - 2.0 * window
+
+    # the exact difference is two windows; the rounding tolerance must not
+    # grow to eight ulps of the time and swallow it
+    assert time - hit == 2.0 * window
+    assert coincidence_time(expression, {"a": hit, "b": time}, window) is None
 
 
 def test_equal_hit_times_coincide_in_any_window():

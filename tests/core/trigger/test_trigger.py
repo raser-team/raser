@@ -274,6 +274,16 @@ def test_state_intervals_keeps_the_sides_of_a_level_crossing_apart():
     ]
 
 
+def test_state_intervals_keeps_a_level_sample_apart_at_nanosecond_times():
+    # [1, 0, 1] at 10 ns and 2 ns per sample: the sample on the level sits at
+    # 12 ns, and rounding the absolute time must not weld the two sides into
+    # one interval that would hide the second crossing from a pattern trigger
+    assert state_intervals([1.0, 0.0, 1.0], 0.0, "high", 10e-9, 2e-9) == [
+        (10e-9, 12e-9),
+        (12e-9, 14e-9),
+    ]
+
+
 def test_pattern_high_starts_after_a_plateau_on_the_level(tmp_path):
     level = _midpoint_level()
     path = tmp_path / "digitizer.h5"

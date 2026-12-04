@@ -105,9 +105,7 @@ def state_intervals(volts, level, state, t_first, period):
     boundaries.sort()
 
     def value_at(time):
-        index = min(
-            int(np.floor((time - t_first) / period)), values.size - 2
-        )
+        index = min(int(np.floor((time - t_first) / period)), values.size - 2)
         fraction = (time - (t_first + index * period)) / period
         return values[index] + fraction * (values[index + 1] - values[index])
 
@@ -118,8 +116,11 @@ def state_intervals(volts, level, state, t_first, period):
     for start, stop in zip(boundaries, boundaries[1:]):
         if stop <= start or not in_state(value_at((start + stop) / 2)):
             continue
-        if intervals and intervals[-1][1] == start and in_state(value_at(start)):
-            intervals[-1] = (intervals[-1][0], stop)
-        else:
-            intervals.append((float(start), float(stop)))
+        # Every boundary comes from a raw sample that lies on the level or
+        # from a strict crossing, so each cell is already decided by the
+        # samples. Merging a cell with its neighbour would need the voltage
+        # at the absolute time of the shared boundary; that recomputation
+        # rounds a sample exactly on the level into the state and welds the
+        # two sides (seen at 10 ns with a 2 ns period).
+        intervals.append((float(start), float(stop)))
     return intervals
