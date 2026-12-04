@@ -728,82 +728,168 @@ class DevsimField:
                 group_starts = np.concatenate(([0], group_breaks))
                 group_ends = np.concatenate((group_breaks, [len(coplanar_sorted)]))
 
+                def query_layer(nb, query_pts):
+                    nb_nodes = layer_nodes[nb]
+                    m = len(query_pts)
+                    if len(nb_nodes) <= k_out:
+                        cand_d = np.linalg.norm(
+                            query_pts[:, None, :] - points[nb_nodes][None, :, :],
+                            axis=-1,
+                        )
+                        cand_idx = np.broadcast_to(
+                            nb_nodes[None, :], (m, len(nb_nodes))
+                        )
+                        return cand_d, cand_idx
+                    nb_tree = layer_trees.get(nb)
+                    if nb_tree is None:
+                        nb_tree = cKDTree(points[nb_nodes])
+                        layer_trees[nb] = nb_tree
+                    cand_d, q = nb_tree.query(query_pts, k=k_out)
+                    cand_d = np.asarray(cand_d, dtype=float).reshape(m, k_out)
+                    q = np.asarray(q, dtype=int).reshape(m, k_out)
+                    return cand_d, nb_nodes[q]
+
+                def query_critical_layer(nb, g, query_pts, query_z):
+                    nb_nodes = layer_nodes[nb]
+                    m = len(query_pts)
+                    if len(nb_nodes) <= k_out or m * len(nb_nodes) <= 65536:
+                        dz = np.abs(z[nb_nodes][None, :] - query_z[:, None])
+                        valid_mask = dz > plane_tol
+                        cand_d = np.linalg.norm(
+                            query_pts[:, None, :] - points[nb_nodes][None, :, :],
+                            axis=-1,
+                        )
+                        cand_d = np.where(valid_mask, cand_d, np.inf)
+                        cand_idx = np.where(valid_mask, nb_nodes[None, :], -1)
+                        return cand_d, cand_idx
+
+                    cand_d = np.full((m, k_out), np.inf, dtype=float)
+                    cand_idx = np.full((m, k_out), -1, dtype=int)
+                    above = nb > g
+                    if above:
+                        all_valid = (layer_z_min[nb] - query_z) > plane_tol
+                        none_valid = (layer_z_max[nb] - query_z) <= plane_tol
+                    else:
+                        all_valid = (query_z - layer_z_max[nb]) > plane_tol
+                        none_valid = (query_z - layer_z_min[nb]) <= plane_tol
+
+                    if np.any(all_valid):
+                        d_all, idx_all = query_layer(nb, query_pts[all_valid])
+                        cand_d[all_valid] = d_all
+                        cand_idx[all_valid] = idx_all
+
+                    some_rows = np.flatnonzero(~all_valid & ~none_valid)
+                    if len(some_rows) == 0:
+                        return cand_d, cand_idx
+
+                    nb_z = z[nb_nodes]
+                    nb_len = len(nb_nodes)
+                    cuts: dict[int, list[int]] = {}
+                    for row in some_rows:
+                        q_z = float(query_z[row])
+                        if above:
+                            cut = int(np.searchsorted(nb_z, q_z + plane_tol, side="left"))
+                            while cut > 0 and nb_z[cut - 1] - q_z > plane_tol:
+                                cut -= 1
+                            while cut < nb_len and nb_z[cut] - q_z <= plane_tol:
+                                cut += 1
+                        else:
+                            cut = int(np.searchsorted(nb_z, q_z - plane_tol, side="right"))
+                            while cut < nb_len and q_z - nb_z[cut] > plane_tol:
+                                cut += 1
+                            while cut > 0 and q_z - nb_z[cut - 1] <= plane_tol:
+                                cut -= 1
+                        cuts.setdefault(cut, []).append(int(row))
+
+                    for cut, rows_list in cuts.items():
+                        valid_nodes = nb_nodes[cut:] if above else nb_nodes[:cut]
+                        if len(valid_nodes) == 0:
+                            continue
+                        rows_arr = np.asarray(rows_list, dtype=int)
+                        sub_pts = query_pts[rows_arr]
+                        if len(valid_nodes) <= k_out:
+                            d_c = np.linalg.norm(
+                                sub_pts[:, None, :] - points[valid_nodes][None, :, :],
+                                axis=-1,
+                            )
+                            cand_d[rows_arr, : len(valid_nodes)] = d_c
+                            cand_idx[rows_arr, : len(valid_nodes)] = valid_nodes
+                        elif len(rows_arr) * len(valid_nodes) <= 65536:
+                            d_c = np.linalg.norm(
+                                sub_pts[:, None, :] - points[valid_nodes][None, :, :],
+                                axis=-1,
+                            )
+                            pick = np.argpartition(d_c, k_out - 1, axis=1)[:, :k_out]
+                            cand_d[rows_arr] = np.take_along_axis(d_c, pick, axis=1)
+                            cand_idx[rows_arr] = valid_nodes[pick]
+                        else:
+                            sub_tree = cKDTree(points[valid_nodes])
+                            d_c, q_c = sub_tree.query(sub_pts, k=k_out)
+                            cand_d[rows_arr] = np.asarray(d_c, dtype=float).reshape(
+                                len(rows_arr), k_out
+                            )
+                            q_c = np.asarray(q_c, dtype=int).reshape(len(rows_arr), k_out)
+                            cand_idx[rows_arr] = valid_nodes[q_c]
+                    return cand_d, cand_idx
+
                 for gs, ge in zip(group_starts, group_ends):
                     g = int(coplanar_layers[gs])
                     group = coplanar_sorted[gs:ge]
-
-                    candidates = []
-                    lo = (
-                        int(
-                            np.searchsorted(
-                                layer_z_max[:g],
-                                layer_z_min[g] - plane_tol,
-                                side="left",
-                            )
-                        )
-                        - 1
-                    )
-                    down_count = 0
-                    while lo >= 0 and down_count < k_out:
-                        if layer_z_min[g] - layer_z_max[lo] > plane_tol:
-                            candidates.append(lo)
-                            down_count += int(ends[lo] - starts[lo])
-                        lo -= 1
-
-                    hi = (
-                        g
-                        + 1
-                        + int(
-                            np.searchsorted(
-                                layer_z_min[g + 1 :],
-                                layer_z_max[g] + plane_tol,
-                                side="right",
-                            )
-                        )
-                    )
-                    up_count = 0
-                    while hi < num_layers and up_count < k_out:
-                        if layer_z_min[hi] - layer_z_max[g] > plane_tol:
-                            candidates.append(hi)
-                            up_count += int(ends[hi] - starts[hi])
-                        hi += 1
-
-                    if not candidates:
-                        continue
-
+                    m = len(group)
                     query_pts = points[group]
-                    d_parts, idx_parts = [], []
-                    for nb in candidates:
-                        nb_nodes = layer_nodes[nb]
-                        if len(nb_nodes) <= k_out:
-                            d = np.linalg.norm(
-                                query_pts[:, None, :] - points[nb_nodes][None, :, :],
-                                axis=-1,
-                            )
-                            cand_idx = np.broadcast_to(
-                                nb_nodes[None, :], (len(group), len(nb_nodes))
-                            )
-                        else:
-                            nb_tree = layer_trees.get(nb)
-                            if nb_tree is None:
-                                nb_tree = cKDTree(points[nb_nodes])
-                                layer_trees[nb] = nb_tree
-                            d, q = nb_tree.query(query_pts, k=k_out)
-                            d = np.asarray(d, dtype=float).reshape(len(group), k_out)
-                            q = np.asarray(q, dtype=int).reshape(len(group), k_out)
-                            cand_idx = nb_nodes[q]
-                        d_parts.append(d)
-                        idx_parts.append(cand_idx)
+                    query_z = z[group]
+                    best_d = np.full((m, k_out), np.inf, dtype=float)
+                    best_idx = np.full((m, k_out), -1, dtype=int)
 
-                    d_all = np.concatenate(d_parts, axis=1)
-                    idx_all = np.concatenate(idx_parts, axis=1)
-                    if d_all.shape[1] <= k_out:
-                        idx_out[group, : d_all.shape[1]] = idx_all
-                    else:
-                        pick = np.argpartition(d_all, k_out - 1, axis=1)[:, :k_out]
-                        idx_out[group, :k_out] = np.take_along_axis(
-                            idx_all, pick, axis=1
-                        )
+                    lo = g - 1
+                    hi = g + 1
+                    while True:
+                        while lo >= 0 and layer_z_max[g] - layer_z_min[lo] <= plane_tol:
+                            lo -= 1
+                        while (
+                            hi < num_layers
+                            and layer_z_max[hi] - layer_z_min[g] <= plane_tol
+                        ):
+                            hi += 1
+
+                        bound = float(np.max(best_d[:, -1]))
+                        lo_min_gap = 0.0
+                        if lo >= 0:
+                            lo_min_gap = max(0.0, float(layer_z_min[g] - layer_z_max[lo]))
+                            if lo_min_gap >= bound:
+                                lo = -1
+                        hi_min_gap = 0.0
+                        if hi < num_layers:
+                            hi_min_gap = max(0.0, float(layer_z_min[hi] - layer_z_max[g]))
+                            if hi_min_gap >= bound:
+                                hi = num_layers
+
+                        if lo < 0 and hi >= num_layers:
+                            break
+
+                        if lo >= 0 and (hi >= num_layers or lo_min_gap <= hi_min_gap):
+                            nb = lo
+                            min_gap = lo_min_gap
+                            lo -= 1
+                        else:
+                            nb = hi
+                            min_gap = hi_min_gap
+                            hi += 1
+
+                        if min_gap > plane_tol:
+                            cand_d, cand_idx = query_layer(nb, query_pts)
+                        else:
+                            cand_d, cand_idx = query_critical_layer(
+                                nb, g, query_pts, query_z
+                            )
+
+                        merged_d = np.concatenate((best_d, cand_d), axis=1)
+                        merged_idx = np.concatenate((best_idx, cand_idx), axis=1)
+                        pick = np.argpartition(merged_d, k_out - 1, axis=1)[:, :k_out]
+                        best_d = np.take_along_axis(merged_d, pick, axis=1)
+                        best_idx = np.take_along_axis(merged_idx, pick, axis=1)
+
+                    idx_out[group] = np.where(np.isfinite(best_d), best_idx, -1)
 
                 return idx_out
 

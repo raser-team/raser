@@ -286,9 +286,9 @@ def test_a_thin_gain_layer_with_over_256_layers_reports_warning(caplog):
     gx, gy = np.meshgrid(xs, ys, indexing="ij")
     base_x = gx.ravel()
     base_y = gy.ravel()
-    layers = np.arange(len(depth_um), dtype=float)[:, None]
-    px = (base_x[None, :] + 0.002 * layers).ravel()
-    py = (base_y[None, :] + 0.003 * layers).ravel()
+    parity = (np.arange(len(depth_um)) % 2)[:, None]
+    px = (base_x[None, :] + 0.002 * parity).ravel()
+    py = (base_y[None, :] + 0.003 * parity).ravel()
     pz = np.repeat(depth_um, len(base_x))
     points = np.column_stack([px, py, pz]) * 1e-4
     values = -1.0e4 * points[:, 2]
@@ -310,6 +310,87 @@ def test_a_thin_gain_layer_with_over_256_layers_reports_warning(caplog):
         if record.levelno == logging.WARNING and "underestimated" in record.getMessage()
     ]
     assert len(flattened) == 1
+
+
+def test_raw_peak_field_selects_closer_distant_z_layer_over_far_adjacent_layer():
+    # Four layers of 20 nodes each: z=1 is shifted by +5 laterally (distance
+    # ~5.10 from z=0), whereas z=2 sits directly below z=0 at distance 2.0.
+    xs = np.linspace(0.0, 0.3, 4)
+    ys = np.linspace(0.0, 0.4, 5)
+    gx, gy = np.meshgrid(xs, ys, indexing="ij")
+    base_x = gx.ravel()
+    base_y = gy.ravel()
+
+    layer_specs = [
+        (0.0, 0.0, 0.0),
+        (5.0, 1.0, -100.0),
+        (0.0, 2.0, -100.0),
+        (5.0, 3.0, -100.0),
+    ]
+    pts_parts, val_parts = [], []
+    for x_shift, z_val, pot in layer_specs:
+        pts_parts.append(
+            np.column_stack([base_x + x_shift, base_y, np.full_like(base_x, z_val)])
+        )
+        val_parts.append(np.full_like(base_x, pot))
+
+    field = object.__new__(DevsimField)
+    field.name, field.voltage, field.axes = "device", 100.0, ("x", "y", "z")
+    field.potential_points = np.vstack(pts_parts)
+    field.potential_values = np.concatenate(val_parts)
+
+    assert field._raw_peak_field() == pytest.approx(50.0, rel=1e-10)
+
+
+def test_raw_peak_field_filters_critical_tolerance_band_per_node():
+    # span = 1.0 (plane_tol = 1e-9). Query layer mixes z=0 and z=0.8e-12;
+    # critical layer at z=1.0004e-9 and z=1.0011e-9 has min_gap <= 1e-9 < max_gap.
+    xs = np.linspace(0.0, 1.0e-10, 2)
+    ys = np.linspace(0.0, 4.0e-10, 5)
+    gx, gy = np.meshgrid(xs, ys, indexing="ij")
+    bx10, by10 = gx.ravel(), gy.ravel()
+
+    # Case A: z=0 must not skip the critical layer and fall back to z=1.0.
+    pts_a = np.vstack(
+        [
+            np.column_stack([bx10, by10, np.full(10, 0.0)]),
+            np.column_stack([bx10, by10, np.full(10, 0.8e-12)]),
+            np.column_stack([bx10, by10, np.full(10, 1.0004e-9)]),
+            np.column_stack([bx10, by10, np.full(10, 1.0011e-9)]),
+            np.column_stack([bx10, by10, np.full(10, 1.0)]),
+        ]
+    )
+    vals_a = np.concatenate(
+        [
+            np.zeros(20),
+            np.full(20, -1.0e-6),
+            np.zeros(10),
+        ]
+    )
+    field_a = object.__new__(DevsimField)
+    field_a.name, field_a.voltage, field_a.axes = "device", 100.0, ("x", "y", "z")
+    field_a.potential_points = pts_a
+    field_a.potential_values = vals_a
+    assert field_a._raw_peak_field() > 500.0
+
+    # Case B: z=0.8e-12 must still exclude z=1.0004e-9 (|dz| = 0.9996e-9 <= 1e-9).
+    xs4 = np.linspace(0.0, 3.0e-10, 4)
+    gx4, gy4 = np.meshgrid(xs4, ys, indexing="ij")
+    bx20, by20 = gx4.ravel(), gy4.ravel()
+    pts_b = np.vstack(
+        [
+            np.column_stack([bx20, by20, np.full(20, 0.8e-12)]),
+            np.column_stack([bx20, by20, np.full(20, 1.0004e-9)]),
+            np.column_stack([bx20 + 10.0, by20, np.full(20, 1.0011e-9)]),
+            np.column_stack([bx20, by20, np.full(20, 1.0)]),
+        ]
+    )
+    vals_b = np.concatenate([np.full(20, -1.0), np.zeros(60)])
+    field_b = object.__new__(DevsimField)
+    field_b.name, field_b.voltage, field_b.axes = "device", 100.0, ("x", "y", "z")
+    field_b.potential_points = pts_b
+    field_b.potential_values = vals_b
+    assert field_b._raw_peak_field() == pytest.approx(1.0, rel=1e-6)
 
 
 def test_breakdown_cache_is_isolated_between_field_instances(monkeypatch):
