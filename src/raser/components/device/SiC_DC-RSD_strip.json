@@ -4,18 +4,18 @@
     "electrodes" : "strip",
     "material" : "SiC",
 
-    "comment" : "DC-coupled resistive readout (DC-RSD): L. Menzio et al., Nucl. Instrum. Methods Phys. Res. A 1041 (2022) 167374. The three strips lie on the P++ layer, which carries the charge between them and has no other contact to ground. The P++ layer is aluminium implanted to 3e19 cm^-3 over 0.3 um and annealed at 1500 C, as the maintainer gave it on 2026-11-15; the gain layer, 2e17 cm^-3 from 0.3 to 0.8 um, is the one the maintainer set for now on 2026-11-17; its sheet resistance is that of the implanted-aluminium model of core/field (Spera et al., arXiv:2001.08021).",
+    "comment" : "DC-coupled resistive readout (DC-RSD): L. Menzio et al., Nucl. Instrum. Methods Phys. Res. A 1041 (2022) 167374. The three strips lie on the P++ layer (3e19 cm^-3, 0.3 um), which carries the charge between them with chosen default sheet resistance 1000.0 Ohm/sq (not measured; overridable via readout.sheet_resistance) and has no other contact to ground. The 50 um epitaxy comprises the 0.3 um P++ layer, a 0.5 um gain layer (0.3-0.8 um, 3.6e17 cm^-3 active donors, assuming 90% activation of nominal 4e17 cm^-3 as in LBNL-SiC-AC-LGAD), and a 49.2 um drift layer (1.8e14 cm^-3) over a 5 um buffer (1e19 cm^-3) and 10 um substrate (1e19 cm^-3). With Hatakeyama at 300 K, DEVSIM reaches full depletion by 500 V; at 600 V the peak field is 3.524 MV/cm, breakdown integral I_bd = 0.860 < 1, and bulk multiplication M = 7.14 (planar_gain = M - 1 = 6.14).",
 
     "l_x" : 420,
     "l_y" : 420,
-    "l_z" : 85.0,
+    "l_z" : 65.0,
 
     "p_x" : 20,
     "read_ele_num" : 21,
 
     "doping":{
         "Acceptors" : "3.0e19*step(0.3e-4-x)",
-        "Donors" :"2e17*step(0.8e-4-x)*step(x-0.3e-4)+ifelse(x>0.8e-4,5e12*step((70e-4)-x)*step(x-0.8e-4),0)+ifelse(x>70e-4,1.0e19*step(75e-4-x)*step(x-70e-4),0)+ifelse(x>75e-4,1.0e19*step(85e-4-x)*step(x-75e-4),0)"
+        "Donors" :"3.6e17*step(0.8e-4-x)*step(x-0.3e-4)+ifelse(x>0.8e-4,1.8e14*step((50e-4)-x)*step(x-0.8e-4),0)+ifelse(x>50e-4,1.0e19*step(55e-4-x)*step(x-50e-4),0)+ifelse(x>55e-4,1.0e19*step(65e-4-x)*step(x-55e-4),0)"
     },
 
     "avalanche_model" : "Hatakeyama",
@@ -25,7 +25,7 @@
 
     "bias" : {
         "electrode" : "bot",
-        "voltage" : 740.0
+        "voltage" : 600.0
     },
 
     "temperature" : 300.0,
@@ -36,9 +36,7 @@
     "read_out_contact" : [{"x_span":0, "y_span":0, "name":"node"}],
 
     "resistive_layer" : {
-        "implanted" : 9e14,
-        "thickness" : 0.3,
-        "anneal" : 1500.0,
+        "sheet_resistance" : 1000.0,
         "contact" : "top",
         "strips" : {
             "top1" : [3, 5],
@@ -46,22 +44,21 @@
             "top3" : [15, 17]
         }
     },
-    "field_shift_x" : 0,
 
     "mesh" : {
         "2D_mesh" : {
             "mesh_line" : [
                 {"dir" : "x", "pos" : -1e-4,   "ps" : 1e-4},
-                {"dir" : "x", "pos" : 0,       "ps" : 5e-6},
-                {"dir" : "x", "pos" : 0.3e-4,  "ps" : 5e-6},
-                {"dir" : "x", "pos" : 0.8e-4,  "ps" : 5e-6},
-                {"dir" : "x", "pos" : 70e-4, "ps" : 5e-5},
-                {"dir" : "x", "pos" : 75e-4, "ps" : 1e-4},
-                {"dir" : "x", "pos" : 85e-4, "ps" : 1e-4},
-                {"dir" : "x", "pos" : 86e-4, "ps" : 1e-4},
+                {"dir" : "x", "pos" : 0,       "ps" : 1e-6},
+                {"dir" : "x", "pos" : 0.3e-4,  "ps" : 1e-6},
+                {"dir" : "x", "pos" : 0.8e-4,  "ps" : 1e-6},
+                {"dir" : "x", "pos" : 50e-4,   "ps" : 5e-5},
+                {"dir" : "x", "pos" : 55e-4,   "ps" : 1e-4},
+                {"dir" : "x", "pos" : 65e-4,   "ps" : 1e-4},
+                {"dir" : "x", "pos" : 66e-4,   "ps" : 1e-4},
 
-                {"dir" : "y", "pos" : 0,           "ps" : 5e-4},
-                {"dir" : "y", "pos" : 4.2e-2,      "ps" : 5e-4}
+                {"dir" : "y", "pos" : 0,           "ps" : 2e-3},
+                {"dir" : "y", "pos" : 4.2e-2,      "ps" : 2e-3}
             ],
             "region" : [
                 {
@@ -77,15 +74,15 @@
                 {
                     "material" : "air",
                     "region" : "air2",
-                    "xl" : 85e-4,
-                    "xh" : 86e-4
+                    "xl" : 65e-4,
+                    "xh" : 66e-4
                 }
             ],
             "contact" : [
                 {"name" : "top",  "material" : "metal", "region" : "SiC_DC-RSD_strip",
                  "xl" : 0,     "xh" : 0,     "bloat" : 1e-10},
                 {"name" : "bot",  "material" : "metal", "region" : "SiC_DC-RSD_strip",
-                 "xl" : 85e-4, "xh" : 85e-4, "bloat" : 1e-10}
+                 "xl" : 65e-4, "xh" : 65e-4, "bloat" : 1e-10}
             ]
         }
     }
