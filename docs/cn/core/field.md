@@ -59,7 +59,7 @@ $$G_{\text{ii}} = \frac{\alpha_n(E)\,|J_n| + \alpha_p(E)\,|J_p|}{q} \tag{7}$$
 仅当 `has_avalanche` 为真（器件文件 `enable_gain` 为真）时，`physics_avalanche.CreateImpactGeneration` 把器件 `Material` 的 `impact_ionization` 写成边模型 `Ion_coeff_n`、`Ion_coeff_p`，与 [current.md](current.md) 的倍增是同一个式子；模型由器件文件的 `avalanche_model` 选，不写时取材料缺省模型：
 
 - `Silicon`：`"vanOverstraeten"`（缺省），van Overstraeten–de Man 系数 [4]；`"Okuto"`，Okuto–Crowell 系数（[model.md](model.md) 式 (13)）；
-- `SiliconCarbide`：`"Hatakeyama"`（缺省），Hatakeyama 系数 [5]；`"Fine_exponential_models"`，Thornber 系数 [13, 14]（[model.md](model.md) 式 (17)）；
+- `SiliconCarbide`：`"Hatakeyama"`（缺省），Hatakeyama 系数 [5]；`"Thornber"`，Thornber 系数 [13, 14]（[model.md](model.md) 式 (17)）；
 - `Diamond`：没有雪崩模型。
 
 名字不在该材料能选的模型里时，构造 `Material` 就抛出 `ValueError`，场求解与 current 都在这一步报错。

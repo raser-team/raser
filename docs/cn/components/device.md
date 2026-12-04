@@ -85,7 +85,7 @@ flowchart LR
 | `electron_lifetime`, `hole_lifetime` | 无（`enable_lifetime_decay` 为真时必填） | `s` | 电子、空穴的寿命，大于 `0` |
 | `trapping_model` | 缺省时确定性模式、不释放、俘获率倍率 `1`、无空间涨落 | 见 [current.md](../core/current.md#器件文件读取的键) | 俘获模型块，含 `mode`（`"deterministic"`、`"stochastic"`）、`electron_release_time`、`hole_release_time`（`s`）、`trapping_rate_scale`（`electron`、`hole`）与 `spatial_variation`；各键含义、缺省与待拟合的数值见 [current.md](../core/current.md#俘获) |
 | `mobility_model` | 材料缺省模型（`"Si"`: `"Selberherr"`；`"SiC"`: `"Das"`；`"Diamond"`: `"Pernegger"`） | 无 | 迁移率模型名称，`"Si"` 另可取 `"Reggiani"`；场求解与 current 用同一个模型，名字不认识时抛出 `ValueError` |
-| `avalanche_model` | 材料缺省模型（`"Si"`: `"vanOverstraeten"`；`"SiC"`: `"Hatakeyama"`；`"Diamond"`: 无） | 无 | 碰撞电离倍增模型名称，`"Si"` 取 `"vanOverstraeten"`、`"Okuto"`，`"SiC"` 取 `"Hatakeyama"`、`"Fine_exponential_models"`；场求解与 current 用同一个模型，名字不认识时抛出 `ValueError` |
+| `avalanche_model` | 材料缺省模型（`"Si"`: `"vanOverstraeten"`；`"SiC"`: `"Hatakeyama"`；`"Diamond"`: 无） | 无 | 碰撞电离倍增模型名称，`"Si"` 取 `"vanOverstraeten"`、`"Okuto"`，`"SiC"` 取 `"Hatakeyama"`、`"Thornber"`；场求解与 current 用同一个模型，名字不认识时抛出 `ValueError` |
 | `enable_gain` | `False` | 无 | 是否启用载流子雪崩倍增；为 `true` 而材料没有雪崩模型（`"Diamond"`）时抛出 `ValueError` |
 | `gain_pair_threshold` | `0.05` | 对 | 多维场 `"local_path"` 倍增模式下触发发射新增益团簇的最小累积对数（负值截断为 `0.0`） |
 | `gain_max_carriers` | `50000` | 团簇 | 多维场 `"local_path"` 倍增模式下单事例允许生成的最大增益团簇数；$\le 0$ 时不设上限 |

@@ -136,7 +136,7 @@ The 1D steady-state two-carrier multiplication integral is from Ref. [7]. Impact
 - `"vanOverstraeten"` (default for Si): van Overstraeten–de Man piecewise Chynoweth law, set to zero below $1.75\times 10^5\ \text{V/cm}$ [8]; the physical origin of the temperature factor introduced via the optical phonon energy $\hbar\omega = 0.063\ \text{eV}$ is given in [12], and this formulation is taken from [13].
 - `"Okuto"` (Si): Okuto–Crowell model, set to zero for fields not exceeding $1.0\times 10^5\ \text{V/cm}$ [9].
 - `"Hatakeyama"` (default for 4H-SiC): Hatakeyama anisotropic model evaluated at a $4^\circ$ off-axis angle from $\langle 0001\rangle$ toward $\langle 11\bar{2}0\rangle$, set to zero for fields not exceeding $10^4\ \text{V/cm}$ [10, 11]; the physical origin of the temperature factor introduced via the optical phonon energy $\hbar\omega = 0.19\ \text{eV}$ is given in [12], and the value is from [14] (given only for electrons in the original paper, while the code uses the same value for holes).
-- `"Fine_exponential_models"` (4H-SiC): the Thornber form with Konstantinov's 4H-SiC parameters, see Eq. (17) of [model.md](model.md).
+- `"Thornber"` (4H-SiC): the Thornber form with Konstantinov's 4H-SiC parameters, see Eq. (17) of [model.md](model.md).
 
 ## Algorithms
 
@@ -351,7 +351,7 @@ Users can configure only the keys listed in the table below; the mobility model 
 | `trapping_model.spatial_variation.interface.depth_um`, `.profile_um`, `.factor.electron`, `.factor.hole` | None (required when `interface.enabled` is true) | $\mu\text{m}$, $\mu\text{m}$, None, None | Range $d_0$, decay length $\lambda$, multiple $F$ at the contact; values have no source, to be fitted |
 | `trapping_model.enabled`, `trapping_model.lifetime_enabled` | Unrestricted when absent | None | Written `false`, switches trapping or lifetime decay off; can switch off only, never on |
 | `mobility_model` | The material's default | None | Mobility model of the drift and the diffusion, see [model.md](model.md) |
-| `enable_gain`, `avalanche_model` | `False`, the material's default | None | `enable_gain` true makes `has_avalanche` true and enables `CalCurrentGain`; supports `"vanOverstraeten"`, `"Okuto"`, `"Hatakeyama"`, `"Fine_exponential_models"` |
+| `enable_gain`, `avalanche_model` | `False`, the material's default | None | `enable_gain` true makes `has_avalanche` true and enables `CalCurrentGain`; supports `"vanOverstraeten"`, `"Okuto"`, `"Hatakeyama"`, `"Thornber"` |
 | `gain_pair_threshold` | `0.05` | pairs | Minimum accumulated pairs to trigger emission of a new gain cluster in `"local_path"` mode (negative values clamped to `0.0`) |
 | `gain_max_carriers` | `50000` | clusters | Maximum gain clusters allowed per event in `"local_path"` mode; unlimited when $\le 0$ |
 | `local_gain_emit_slices` | `1` | clusters | Number of sub-clusters evenly split along the step per emission in `"local_path"` mode (at least `1`) |

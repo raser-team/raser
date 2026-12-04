@@ -3,7 +3,7 @@ import math
 import numpy as np
 import pytest
 
-from raser.core.model.impact_ionization import OKUTO, THORNBER, VAN_OVERSTRAETEN
+from raser.core.model.impact_ionization import OKUTO, THORNBER, VAN_OVERSTRAETEN, thornber
 
 
 def test_van_overstraeten_holes_take_the_low_field_set_below_e0() -> None:
@@ -61,3 +61,17 @@ def test_thornber_coefficients_are_zero_at_zero_field(field: float) -> None:
     # the limit of both expressions as the field goes to zero, without underflow division by zero
     assert THORNBER["electron"].value(E=field, T=300.0) == 0.0
     assert THORNBER["hole"].value(E=field, T=300.0) == 0.0
+
+
+def test_the_konstantinov_parameter_set_builds_thornber() -> None:
+    built = thornber("Konstantinov")
+
+    for carrier in ("electron", "hole"):
+        for field in (3e6, 5e6):
+            assert built[carrier].value(E=field, T=300.0) == THORNBER[carrier].value(E=field, T=300.0)
+
+
+def test_an_unknown_thornber_parameter_set_name_is_refused() -> None:
+    with pytest.raises(ValueError, match="Thornber parameter set 'Burin' is not defined"):
+        thornber("Burin")
+
