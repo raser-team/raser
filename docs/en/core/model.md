@@ -52,9 +52,9 @@ For silicon (`"Si"`) under the alternative `"Reggiani"` model, the code distingu
 
 $$\mu_0 = \frac{\mu_{0,d} N_D + \mu_{0,a} N_A}{N_D + N_A}, \qquad \mu_1 = \frac{\mu_{1,d} N_D + \mu_{1,a} N_A}{N_D + N_A} \tag{8}$$
 
-Because at most one of $N_D$ and $N_A$ is nonzero, equation (8) gives $\mu_0 = \mu_{0,d}$ and $\mu_1 = \mu_{1,d}$ for $N_{\text{eff}} > 0$, and the acceptor values for $N_{\text{eff}} < 0$; at $N_{\text{eff}} = 0$, equation (8) is $0/0$, the model is discontinuous there, and the code takes the donor side.
+Because at most one of $N_D$ and $N_A$ is nonzero, equation (8) gives $\mu_0 = \mu_{0,d}$ and $\mu_1 = \mu_{1,d}$ for $N_{\text{eff}} > 0$, and the acceptor values for $N_{\text{eff}} < 0$. As $N_{\text{eff}} \to 0^\pm$, the second term of equation (9) tends to $\mu_L - \mu_0$ and the third to $0$, so $\mu_{LI}$ is continuous at $N_{\text{eff}} = 0$ and equals $\mu_L$. The exponent of the third term is $-2$; the code writes its $u = N_D / C_{s,d} + N_A / C_{s,a}$ equivalently as $-\mu_1 u^2 / (1 + u^2)$, avoiding the $0^{-2}$ singularity at $N_{\text{eff}} = 0$.
 
-$$\mu_{LI} = \mu_0 + \frac{\mu_L - \mu_0}{1 + (N_D / C_{r,d})^{\alpha_d} + (N_A / C_{r,a})^{\alpha_a}} - \frac{\mu_1}{1 + (N_D / C_{s,d} + N_A / C_{s,a})^2} \tag{9}$$
+$$\mu_{LI} = \mu_0 + \frac{\mu_L - \mu_0}{1 + (N_D / C_{r,d})^{\alpha_d} + (N_A / C_{r,a})^{\alpha_a}} - \frac{\mu_1}{1 + (N_D / C_{s,d} + N_A / C_{s,a})^{-2}} \tag{9}$$
 
 $$\mu_p(T, N_{\text{eff}}, E) = \frac{\mu_{LI,p}}{\Bigl[1 + \bigl(\mu_{LI,p} E / v_{\text{sat},p}\bigr)^{\beta_{p,1} + \beta_{p,2}}\Bigr]^{1/\beta_{p,1}}}, \qquad \mu_n(T, N_{\text{eff}}, E) = \frac{\mu_{LI,n}}{\Bigl[1 + \bigl(\mu_{LI,n} E / v_{\text{sat},n}\bigr)^{\beta_n}\Bigr]^{1/\beta_n}} \tag{10}$$
 

@@ -24,14 +24,18 @@ _SELBERHERR_ELECTRON = {
     "C_ref_n": "1.12e17 * pow(t, 3.2)",
 }
 
-# Reggiani 1999. The model is discontinuous at N = 0, with limits
-# mu_LI(0+) = mu_L - mu_1_d and mu_LI(0-) = mu_L - mu_1_a; N = 0 takes the donor side.
+# Reggiani, Valdinoci, Colalongo and Rudan, VLSI Design 10 (2000) 467 and IEDM
+# 1999: the second-stage drop at ultra-high doping has the exponent -2 in
+# u = N_D / C_s_d + N_A / C_s_a, so both terms tend to mu_L as u goes to 0 and
+# mu_LI is continuous at N = 0. Written as the equivalent - mu_1 * u^2 /
+# (1 + u^2) it avoids the 0^-2 singularity of u = 0.
 _REGGIANI_HOLE = {
     "mu_LIF_p": "mu_LI_p / pow(1.0 + pow(mu_LI_p * E / v_sat_p, beta_p_1 + beta_p_2), 1.0 / beta_p_1)",
     "mu_LI_p": (
         "mu_0_p + (mu_L_p - mu_0_p) / (1.0 + pow(N_D / C_r_p_d, alpha_p_d) + pow(N_A / C_r_p_a, alpha_p_a))"
-        " - mu_1_p / (1.0 + pow(N_D / C_s_p_d + N_A / C_s_p_a, 2))"
+        " - mu_1_p * pow(u_s_p, 2) / (1.0 + pow(u_s_p, 2))"
     ),
+    "u_s_p": "N_D / C_s_p_d + N_A / C_s_p_a",
     "v_sat_p": "9.1e6 * pow(t, -0.4)",
     "beta_p_1": (
         "2 * pow(t, -0.2) + 0.6 * pow(N_A, 2) / (pow(N_A, 2) + pow(8e17, 2))"
@@ -61,8 +65,9 @@ _REGGIANI_ELECTRON = {
     "mu_LIF_n": "mu_LI_n / pow(1.0 + pow(mu_LI_n * E / v_sat_n, beta_n), 1.0 / beta_n)",
     "mu_LI_n": (
         "mu_0_n + (mu_L_n - mu_0_n) / (1.0 + pow(N_D / C_r_n_d, alpha_n_d) + pow(N_A / C_r_n_a, alpha_n_a))"
-        " - mu_1_n / (1.0 + pow(N_D / C_s_n_d + N_A / C_s_n_a, 2))"
+        " - mu_1_n * pow(u_s_n, 2) / (1.0 + pow(u_s_n, 2))"
     ),
+    "u_s_n": "N_D / C_s_n_d + N_A / C_s_n_a",
     "v_sat_n": "2.4e7 / (1 + 0.8 * exp(t / 2))",
     "beta_n": (
         "2.1 * pow(t, -0.2) + 2 * pow(N_A, 2) / (pow(N_A, 2) + pow(1e19, 2))"
