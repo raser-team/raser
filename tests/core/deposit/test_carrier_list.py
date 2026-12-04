@@ -17,7 +17,7 @@ def _interaction(energy_mev: float) -> SimpleNamespace:
         localpositions=[[[0.0, 0.0, 0.0]]],
         ltz=[0.0],
         energy_steps=[[energy_mev]],
-        devicenames=[["Layer_0_3_0_4"]],
+        devicenames=[["Layer_0_3_0_0"]],
     )
 
 
@@ -37,3 +37,28 @@ def test_an_unknown_material_is_refused() -> None:
         ValueError, match="no pair energy for the material 'Unmeasured'"
     ):
         PixelCarrierListFromG4P(_device("Unmeasured"), _interaction(0.01))
+
+
+def _layered_interaction(names, energies):
+    return SimpleNamespace(
+        ltz=[0.0] * 11,
+        localpositions=[[[0.0, 0.0, 0.0] for _ in names]],
+        devicenames=[names],
+        energy_steps=[energies],
+    )
+
+
+def test_a_volume_is_counted_in_the_layer_its_number_names() -> None:
+    device = SimpleNamespace(p_x=10.0, p_y=10.0, l_z=100.0, material="Si")
+    # "Layer_10" also contains the string "Layer_1"
+    interaction = _layered_interaction(
+        ["Pixel_1_1_Layer_1", "Pixel_1_1_Layer_10"], [1.0, 2.0]
+    )
+
+    carrier = PixelCarrierListFromG4P(device, interaction)
+
+    rows = carrier.ionized_pairs[0]
+    assert [len(row) for row in rows] == [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+    # 1 MeV and 2 MeV at 3.6 eV: no deposition is counted twice
+    assert rows[1][0] == pytest.approx(1.0e6 / 3.6)
+    assert rows[10][0] == pytest.approx(2.0e6 / 3.6)

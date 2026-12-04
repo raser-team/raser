@@ -366,7 +366,7 @@ For a multi-slot setup, the track traverses all slots in Geant4 world coordinate
 - `geant4/detector_construction.py`, `geant4/g4_gdml_import.py`: geometry and materials; the latter imports external GDML.
 - `geant4/action_initialization.py`, `primary_generator_action.py`, `nuclide_source.py`, `event_action.py`, `stepping_action.py`, `run_action.py`: Geant4 user actions handling respectively action assembly, beam emission, nuclides and decay products, event recording, step recording, and run setup.
 - `geant4/drivers.py`: registers visualization drivers for g4ppyy. `geant4/g4ppyy_runtime.py`: imports h5py, then g4ppyy (the Geant4 on CVMFS brings the LCG HDF5 into the process, and an h5py imported after it resolves HDF5 calls into that library: `ValueError: Not a datatype`), `claim_run()` claims the one Geant4 run of this process and raises `RuntimeError` when called again or after the managers were released, and `process.close()` releases the visualization manager (which deletes the graphics systems g4ppyy registered on it) before the run manager; `hand_to_geant4(value)` gives the Geant4 objects Python owns in `value` to Geant4 to delete, giving each of them through dicts, lists, tuples and sets nested to any depth.
-- `toy_mip.py`: `ToyMIPLineSource` and `ToyMIPInteraction`, straight-line toy MIP carrier packets for algorithm testing. `energy_loss.py`: Fano sampling `sample_fano_pairs` and Landau sampling `sample_landau_energy_loss`. `carrier_list.py`: `PixelCarrierListFromG4P`, converting Geant4 steps into the carrier list of a pixel device.
+- `toy_mip.py`: `ToyMIPLineSource` and `ToyMIPInteraction`, straight-line toy MIP carrier packets for algorithm testing. `energy_loss.py`: Fano sampling `sample_fano_pairs` and Landau sampling `sample_landau_energy_loss`. `carrier_list.py`: `PixelCarrierListFromG4P`, converting Geant4 steps into the carrier list of a pixel device and grouping them by the integer layer number in the volume name.
 
 ### Core Data Structures
 
@@ -498,7 +498,7 @@ When the GDML file contains the string `RASER_GDML_WRAPPER_WORLD`, the GDML worl
 | `gdml.file` | none (required) | none | Path to the GDML file; searched in order as an absolute path, relative to each component root, under `deposit/<file>` of each component root, and under `src/raser/<file>`; raises `ValueError` if empty and `FileNotFoundError` if not found |
 | `gdml.top_volume` | `None` | none | Name of the logical volume to place; if absent from the file or omitted, the GDML world volume is placed |
 | `gdml.validate` | `False` | none | Whether to validate the GDML schema while reading |
-| `gdml.auto_center` | `True` | none | Whether to subtract the center of the bounding box of all `<position>` coordinates in the GDML file |
+| `gdml.auto_center` | `True` | none | Whether to subtract the center of the bounding box of all `<position>` coordinates in the GDML file; each coordinate is converted to $\mu\text{m}$ by its `unit` (a GDML length unit such as `nm`, `um`, `mm`, `cm`, or `m`) |
 | `gdml.position_um` | `[0.0, 0.0, 0.0]` | $\mu\text{m}$ | Translation of the imported geometry; treated as zero if its length is not `3` |
 | `gdml.rotation_xyz` | `[0.0, 0.0, 0.0]` | degrees | Successive rotation angles around the $x$, $y$, and $z$ axes |
 | `gdml.placement_name` | `"ImportedGDML"` | none | Physical volume name of the imported geometry |

@@ -190,7 +190,7 @@ Each entry in `materials` maps a material name to a dictionary of density and el
 | `gdml.file` | None (required) | None | Path to the GDML file to import |
 | `gdml.top_volume` | `None` | None | Top-level logical volume name to import; uses the GDML world volume if unspecified or unmatched |
 | `gdml.validate` | `False` | None | Whether to validate the GDML schema when reading |
-| `gdml.auto_center` | `True` | None | Whether to automatically translate and center using the coordinate bounds center of the GDML geometry nodes |
+| `gdml.auto_center` | `True` | None | Whether to automatically translate and center using the coordinate bounds center of the GDML geometry nodes; each coordinate is converted to $\mu\text{m}$ by its `unit` |
 | `gdml.position_um` | `[0.0, 0.0, 0.0]` | `um` | Translation vector `[x, y, z]` of the imported geometry |
 | `gdml.rotation_xyz` | `[0.0, 0.0, 0.0]` | `degree` | Rotation angles of the imported geometry about the $X$, $Y$, and $Z$ axes |
 | `gdml.placement_name` | `"ImportedGDML"` | None | Physical volume name of the imported geometry |

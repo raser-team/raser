@@ -58,21 +58,22 @@ class PixelCarrierListFromG4P:
         for i in range(self.layer):
             position = []
             energy = []
-            name = "Layer_" + str(i)
-            # print(name)
             for k in range(len(my_g4.devicenames[j])):
                 px, py, pz = self.split_name(my_g4.devicenames[j][k])
-                if name in my_g4.devicenames[j][k]:
-                    tp = [0 for i in range(3)]
-                    tp[0] = (
-                        my_g4.localpositions[j][k][0] + (px - 0.5) * self.pixelsize_x
-                    )
-                    tp[1] = (
-                        my_g4.localpositions[j][k][1] + (py - 0.5) * self.pixelsize_y
-                    )
-                    tp[2] = my_g4.localpositions[j][k][2] + self.pixelsize_z / 2
-                    position.append(tp)
-                    energy.append(my_g4.energy_steps[j][k])
+                # the volume name holds the layer number, so compare numbers:
+                # "Layer_10" also contains the string "Layer_1"
+                if pz != i:
+                    continue
+                tp = [0 for i in range(3)]
+                tp[0] = (
+                    my_g4.localpositions[j][k][0] + (px - 0.5) * self.pixelsize_x
+                )
+                tp[1] = (
+                    my_g4.localpositions[j][k][1] + (py - 0.5) * self.pixelsize_y
+                )
+                tp[2] = my_g4.localpositions[j][k][2] + self.pixelsize_z / 2
+                position.append(tp)
+                energy.append(my_g4.energy_steps[j][k])
             s_track_position.append(position)
             pairs = [self._pairs_from_energy(step) for step in energy]
             s_energy.append(pairs)

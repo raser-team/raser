@@ -18,6 +18,22 @@ WRAPPER_WORLD_NAME = 'RASER_GDML_WRAPPER_WORLD'
 WRAPPER_BOX_NAME = 'RASER_GDML_WRAPPER_BOX'
 WRAPPER_IMPORTED_PV_NAME = 'RASER_GDML_IMPORTED_ASSEMBLY_PV'
 
+# GDML length units in um (Geant4's units table).
+GDML_LENGTH_UM = {
+    'pm': 1.0e-6,
+    'nm': 1.0e-3,
+    'um': 1.0,
+    'mm': 1.0e3,
+    'cm': 1.0e4,
+    'm': 1.0e6,
+    'km': 1.0e9,
+    'angstrom': 1.0e-4,
+    'fermi': 1.0e-9,
+    'au': 1.495978707e17,
+    'lightyear': 9.4607304725808e21,
+    'parsec': 3.0856775814913673e22,
+}
+
 
 def gdml_world_half_side(my_d, configuration):
     """Half the side [um] of the cube of the Geant4 world, centred where
@@ -127,16 +143,13 @@ def _estimate_geometry_center_um(gdml_path: str):
     coords = {'x': [], 'y': [], 'z': []}
     for position in root.findall('.//position'):
         unit = (position.get('unit') or 'mm').strip().lower()
-        if unit == 'mm':
-            scale = 1000.0
-        elif unit == 'cm':
-            scale = 10000.0
-        elif unit == 'um':
-            scale = 1.0
-        elif unit == 'nm':
-            scale = 1e-3
-        else:
-            scale = 1000.0
+        try:
+            scale = GDML_LENGTH_UM[unit]
+        except KeyError:
+            raise ValueError(
+                f"GDML position unit {unit!r} is not a length unit; "
+                f"known: {sorted(GDML_LENGTH_UM)}"
+            ) from None
         for axis in ('x', 'y', 'z'):
             value = position.get(axis)
             if value is None:
