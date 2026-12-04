@@ -8,7 +8,6 @@
   "doping": {
     "Acceptors": "0",
     "Donors": "1.0e15",
-    "donors_ir": "0",
     "by_region": {
       "AlGaN_barrier": {
         "Donors": "0.0",
