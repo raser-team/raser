@@ -8,21 +8,37 @@ Description:
 @version    : 3.0
 '''
 
+import logging
 import math
 import os
-import logging
+
 import numpy as np
 import ROOT
 
-from ..model.material import Material
-from .drift import Cluster, Drifted, advance, induced_charges, max_drift_time_of, surviving_and_ends, surviving_at
-from .trapping import Trapping
-from . import draw
-from .draw_drift_path import draw_drift_path
-from .currents import EventCurrents, append_currents
-from ..field.resistive_layer import shares
+from raser.core.seeding import (
+    as_positive_seed,
+    current_seed,
+    event_seed,
+    generator_for_seed,
+    subprocess_seed,
+)
 
 from ..deposit.deposits import EventDeposits, read_deposits
+from ..field.resistive_layer import shares
+from ..model.material import Material
+from . import draw
+from .currents import EventCurrents, append_currents
+from .draw_drift_path import draw_drift_path
+from .drift import (
+    Cluster,
+    Drifted,
+    advance,
+    induced_charges,
+    max_drift_time_of,
+    surviving_and_ends,
+    surviving_at,
+)
+from .trapping import Trapping
 
 ROOT.gROOT.SetBatch(True)
 
@@ -169,7 +185,15 @@ class CalCurrent:
     Modify:
         2024/11/09
     """
-    def __init__(self, my_d, my_f, ionized_pairs, track_position, keep_drift_paths=True, diffusion=True):
+    def __init__(self, my_d, my_f, ionized_pairs, track_position, keep_drift_paths=True, diffusion=True, *, seed=None, spatial_seed=None):
+        self.seed: int | None = None if seed is None else as_positive_seed(seed)
+        self.spatial_seed: int | None
+        if spatial_seed is not None:
+            self.spatial_seed = as_positive_seed(spatial_seed)
+        elif self.seed is not None:
+            self.spatial_seed = current_seed() if current_seed() is not None else self.seed
+        else:
+            self.spatial_seed = None
         self.keep_drift_paths = bool(keep_drift_paths)
         self.diffusion = bool(diffusion)
         self.pairs = float(sum(ionized_pairs))  # electron-hole pairs given, before gain
@@ -216,8 +240,8 @@ class CalCurrent:
         )
 
         logger.info(f"carriers inside the detector: {len(starts)} electrons, {len(starts)} holes")
-        self.electron_system = self.drift_all(my_d, my_f, starts, [-n_pairs for n_pairs in pairs])
-        self.hole_system = self.drift_all(my_d, my_f, starts, pairs)
+        self.electron_system = self.drift_all(my_d, my_f, starts, [-n_pairs for n_pairs in pairs], carrier_tag="electron")
+        self.hole_system = self.drift_all(my_d, my_f, starts, pairs, carrier_tag="hole")
 
         # for each reason, how many clusters stopped for it and their carriers;
         # those of the gain are added with the gain current
@@ -321,26 +345,39 @@ class CalCurrent:
             numbers.append(count - 1 if here == first_edge + count * pitch else number)
         return numbers
 
-    def drift_all(self, my_d, my_f, starts, carriers):
+    def drift_all(self, my_d, my_f, starts, carriers, *, drift_tag="drift", trap_tag="trap", carrier_tag=None):
         """Drift a cluster from each of `starts` (x, y, z [um], t [s]); None without any."""
         trapping = Trapping.from_device(my_d)
         if not starts:
             return None
         mobility = Material(my_d.material, mobility_model=my_d.mobility_model).cal_mobility
         clusters = [Cluster.starting(x, y, z, t, number) for (x, y, z, t), number in zip(starts, carriers)]
-        # one cluster after another, each to its end: the order of the random draws
+        if carrier_tag is None:
+            carrier_tag = "electron" if carriers[0] < 0 else "hole"
+        drift_rng = None if self.seed is None or not self.diffusion else generator_for_seed(subprocess_seed(self.seed, drift_tag, carrier_tag))
+        # one cluster after another, each to its end
         for cluster in clusters:
             while cluster.reason is None:
-                advance(cluster, my_d, my_f, mobility, self.delta_t, self.max_drift_time, self.diffusion)
+                advance(cluster, my_d, my_f, mobility, self.delta_t, self.max_drift_time, self.diffusion, rng=drift_rng)
             # an array as soon as it stops: the list of points takes about
             # six times the memory, too much to keep for every cluster at once
             cluster.path = np.array(cluster.path)
         # Reuse the step means for current and gain, and retain the last count for stop tallies.
+        trap_rng = None
+        if self.seed is not None and trapping.active and trapping.mode == "stochastic":
+            trap_rng = generator_for_seed(subprocess_seed(self.seed, trap_tag, carrier_tag))
         remaining: list[np.ndarray | None] = [None] * len(clusters)
         end_remaining: list[float] | None = [] if trapping.active else None
         if end_remaining is not None:
             for i, cluster in enumerate(clusters):
-                remaining[i], step_end = surviving_and_ends(cluster.path, cluster.carriers, my_f, trapping)
+                remaining[i], step_end = surviving_and_ends(
+                    cluster.path,
+                    cluster.carriers,
+                    my_f,
+                    trapping,
+                    rng=trap_rng,
+                    spatial_seed=self.spatial_seed,
+                )
                 end_remaining.append(float(step_end[-1]) if len(step_end) else cluster.carriers)
         return Drifted(
             list(carriers),
@@ -469,6 +506,8 @@ class CalCurrentGain(CalCurrent):
     def __init__(self, my_d, my_f, my_current):
         self.keep_drift_paths = getattr(my_current, "keep_drift_paths", True)
         self.diffusion = my_current.diffusion
+        self.seed = my_current.seed
+        self.spatial_seed = my_current.spatial_seed
         self.t_bin = my_current.t_bin
         self.delta_t = my_current.delta_t
         self.max_drift_time = my_current.max_drift_time
@@ -487,8 +526,14 @@ class CalCurrentGain(CalCurrent):
 
         logger.info("gain carriers generated: %d", len(gain_starts))
 
-        self.electron_system = self.drift_all(my_d, my_f, gain_starts, [-pairs for pairs in gain_pairs])
-        self.hole_system = self.drift_all(my_d, my_f, gain_starts, gain_pairs)
+        self.electron_system = self.drift_all(
+            my_d, my_f, gain_starts, [-pairs for pairs in gain_pairs],
+            drift_tag="gain_drift", trap_tag="gain_trap", carrier_tag="electron",
+        )
+        self.hole_system = self.drift_all(
+            my_d, my_f, gain_starts, gain_pairs,
+            drift_tag="gain_drift", trap_tag="gain_trap", carrier_tag="hole",
+        )
 
     def fill(self, my_d, my_f, my_current):
         """Bin the gain currents in the window of `my_current`, which is set
@@ -541,7 +586,10 @@ class CalCurrentGain(CalCurrent):
                     # reuse the step average from the drift's stochastic realisation
                     arriving = remaining[step]
                 else:
-                    arriving = surviving_at(path, carriers, my_f, step, fraction, trapping)
+                    arriving = surviving_at(
+                        path, carriers, my_f, step, fraction, trapping,
+                        spatial_seed=self.spatial_seed,
+                    )
             elif abs(depths[-1]) < abs(depths[0]):
                 continue
             else:
@@ -742,7 +790,7 @@ class CalCurrentLaser(CalCurrent):
         before and after the window."""
         return pulse_reach(self.my_l.timePulse, self.my_l.temporal_FWHM, self.t_bin) * self.t_bin
 
-    def __init__(self, my_d, my_f, my_l, keep_drift_paths=True, diffusion=True):
+    def __init__(self, my_d, my_f, my_l, keep_drift_paths=True, diffusion=True, *, seed=None, spatial_seed=None):
         self.my_l = my_l
         super().__init__(
             my_d,
@@ -751,6 +799,8 @@ class CalCurrentLaser(CalCurrent):
             my_l.track_position,
             keep_drift_paths=keep_drift_paths,
             diffusion=diffusion,
+            seed=seed,
+            spatial_seed=spatial_seed,
         )
         
         # convolute the currents with the laser pulse shape in time
@@ -783,6 +833,7 @@ def deposits_in(record, detector):
         record.event,
         names, x, y, z, t, e,
         pairs=None if record.pairs is None else [record.pairs[k] for k in kept],
+        event_seed=record.event_seed,
     )
 
 
@@ -808,17 +859,23 @@ def log_ends(ends, without_field):
         )
 
 
-def write_induced_currents(deposits_path, currents_path, my_d, my_f, plots=0, plot_path=None, detector=None):
+def write_induced_currents(deposits_path, currents_path, my_d, my_f, plots=0, plot_path=None, detector=None, *, seed=None):
     """Drift the pairs of every event of the deposits file in the field and
     write the currents they induce to the currents file, event by event.
 
     With `detector`, only the deposits that lie in the detector of that name
     are drifted, and an event without any of them writes no row.
 
+    `seed` is the seed of the job: every event draws from
+    event_seed(seed, event), and the file keeps the job seed and the event
+    seeds as plain integers, so an event can be reproduced on its own.
+    Without it the job seed that `current_seed` reports is used.
+
     A currents file an earlier start left there is replaced. The first `plots`
     events are also drawn into plot_path, named by the event: the drift paths
     with the deposits, and the currents.
     """
+    slice_seed = as_positive_seed(seed) if seed is not None else current_seed()
     deposits = read_deposits(deposits_path)
     if not deposits.events:
         raise ValueError(f"{deposits_path} holds no event: there is no current to write")
@@ -840,8 +897,12 @@ def write_induced_currents(deposits_path, currents_path, my_d, my_f, plots=0, pl
     without_field = None
     for count, record in enumerate(events):
         drawn = count < plots
+        ev_seed = None if slice_seed is None else event_seed(slice_seed, record.event)
         positions = [list(point) for point in zip(record.x, record.y, record.z, record.t)]
-        my_current = CalCurrent(my_d, my_f, record.pairs, positions, keep_drift_paths=drawn)
+        my_current = CalCurrent(
+            my_d, my_f, record.pairs, positions, keep_drift_paths=drawn,
+            seed=ev_seed, spatial_seed=slice_seed,
+        )
         for reason, (clusters, carriers) in my_current.ends.items():
             total = ends.setdefault(reason, [0, 0.0])
             total[0] += clusters
@@ -860,7 +921,9 @@ def write_induced_currents(deposits_path, currents_path, my_d, my_f, plots=0, pl
                 my_current.pairs,
                 my_current.sensitive_pairs,
                 my_current.carriers_without_field,
+                event_seed=ev_seed,
             ),
+            seed=slice_seed,
         )
         if drawn:
             os.makedirs(plot_path, exist_ok=True)
@@ -873,16 +936,24 @@ def write_induced_currents(deposits_path, currents_path, my_d, my_f, plots=0, pl
     log_ends(ends, without_field)
 
 
-def write_laser_currents(currents_path, my_d, my_f, my_l, plot_path=None):
+def write_laser_currents(currents_path, my_d, my_f, my_l, plot_path=None, *, seed=None):
     """Drift the pairs of one laser pulse in the field, without diffusion, and
     write the currents they induce to the currents file as its event 0.
+
+    `seed` is the seed of the job: the pulse draws from event_seed(seed, 0),
+    and the file keeps the job seed and that event seed as plain integers.
+    Without it the job seed that `current_seed` reports is used.
 
     A currents file an earlier start left there is replaced. With plot_path
     the currents are also drawn there.
     """
+    slice_seed = as_positive_seed(seed) if seed is not None else current_seed()
+    ev_seed = None if slice_seed is None else event_seed(slice_seed, 0)
     if os.path.exists(currents_path):
         os.remove(currents_path)
-    my_current = CalCurrentLaser(my_d, my_f, my_l, diffusion=False)
+    my_current = CalCurrentLaser(
+        my_d, my_f, my_l, diffusion=False, seed=ev_seed, spatial_seed=slice_seed
+    )
     log_ends(my_current.ends, None if my_current.without_field is None else (0, my_current.without_field))
     append_currents(
         currents_path,
@@ -891,7 +962,9 @@ def write_laser_currents(currents_path, my_d, my_f, my_l, plot_path=None):
         EventCurrents(
             0, my_current.t_start, my_current.current, my_current.charge, my_current.pairs,
             my_current.sensitive_pairs, my_current.carriers_without_field,
+            event_seed=ev_seed,
         ),
+        seed=slice_seed,
     )
     if plot_path is not None:
         os.makedirs(plot_path, exist_ok=True)

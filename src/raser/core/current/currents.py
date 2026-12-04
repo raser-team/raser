@@ -8,8 +8,11 @@ in ``current``, one stored electrode after another.
 Attributes of the file:
     electrodes  names of the electrodes, in the order of the columns
     dt          width of a time bin [s]
+    seed        the seed of the job the event seeds are derived from; only in
+                files written from a seeded job
 Datasets, one row per event:
     event       Geant4 event number
+    event_seed  seed of the event, event_seed(seed, event); only with seed
     t0          left edge of the first time bin of the event [s]
     count       number of time bins of the event
     pairs       electron-hole pairs the event gave to the current, before gain
@@ -36,6 +39,8 @@ from dataclasses import dataclass
 import h5py
 import numpy as np
 
+from raser.core.seeding import MAX_INT64, as_positive_seed
+
 
 @dataclass
 class EventCurrents:
@@ -50,6 +55,9 @@ class EventCurrents:
     # carriers of the clusters that stopped where the field has no value,
     # as they were when they stopped; None as sensitive_pairs
     carriers_without_field: float | None = None
+    # the seed the currents of this event were drawn from; None when the job
+    # was not seeded
+    event_seed: int | None = None
 
 
 # the numbers of an event that only a drift in a solved field gives
@@ -61,10 +69,20 @@ class Currents:
     electrodes: list[str]
     dt: float
     events: list[EventCurrents]
+    # the seed of the job, which the event seeds are derived from; None when
+    # the file was not written from a seeded job
+    seed: int | None = None
 
 
-def append_currents(path, electrodes: list[str], dt: float, record: EventCurrents) -> None:
-    """Add one event to the file, which is created with the first event."""
+def append_currents(
+    path, electrodes: list[str], dt: float, record: EventCurrents, *, seed: int | None = None
+) -> None:
+    """Add one event to the file, which is created with the first event.
+
+    `seed` is the seed of the job, written once as the file attribute `seed`;
+    every event adds its own `record.event_seed` to the dataset `event_seed`.
+    A file holds them for every event or for none: mixing the two is an error.
+    """
     current = np.asarray(record.current, dtype="float64")
     charge = np.asarray(record.charge, dtype="float64")
     if current.ndim != 2 or current.shape[0] != len(electrodes):
@@ -75,6 +93,10 @@ def append_currents(path, electrodes: list[str], dt: float, record: EventCurrent
         raise ValueError(f"charge has shape {charge.shape}, expected ({len(electrodes)},)")
 
     new = not os.path.exists(path)
+    seed = None if seed is None else as_positive_seed(seed, max_value=MAX_INT64)
+    event_seed = None if record.event_seed is None else as_positive_seed(record.event_seed, max_value=MAX_INT64)
+    if (seed is None) != (event_seed is None):
+        raise ValueError("seed and record.event_seed must be given together or both omitted")
     with h5py.File(str(path), "a") as file:
         for name in _OF_A_DRIFT:
             value = getattr(record, name)
@@ -85,6 +107,24 @@ def append_currents(path, electrodes: list[str], dt: float, record: EventCurrent
                     f"{path} {'holds' if name in file else 'does not hold'} {name}, "
                     f"the event {record.event} {'has none' if value is None else 'has it'}"
                 )
+        if new and seed is not None:
+            file.attrs["seed"] = np.int64(seed)
+        if ("seed" in file.attrs) != (seed is not None):
+            raise ValueError(
+                f"{path} {'holds' if 'seed' in file.attrs else 'does not hold'} seed, "
+                f"the event {record.event} {'has none' if seed is None else 'has it'}"
+            )
+        if seed is not None and int(file.attrs["seed"]) != seed:
+            raise ValueError(
+                f"{path} holds currents with seed {int(file.attrs['seed'])}, not {seed}"
+            )
+        if new and event_seed is not None:
+            file.create_dataset("event_seed", shape=(0,), maxshape=(None,), dtype="int64")
+        if ("event_seed" in file) != (event_seed is not None):
+            raise ValueError(
+                f"{path} {'holds' if 'event_seed' in file else 'does not hold'} event_seed, "
+                f"the event {record.event} {'has none' if event_seed is None else 'has it'}"
+            )
         if new:
             file.attrs.create("electrodes", list(electrodes), dtype=h5py.string_dtype())
             file.attrs["dt"] = float(dt)
@@ -115,7 +155,7 @@ def append_currents(path, electrodes: list[str], dt: float, record: EventCurrent
                     f"{float(file.attrs['dt'])} s, not of {list(electrodes)} with dt {dt} s"
                 )
         stored = np.flatnonzero(current.any(axis=1))
-        rows = {
+        rows: dict[str, list[int] | list[float] | np.ndarray] = {
             "event": [int(record.event)],
             "t0": [float(record.t0)],
             "count": [current.shape[1]],
@@ -128,6 +168,8 @@ def append_currents(path, electrodes: list[str], dt: float, record: EventCurrent
         for name in _OF_A_DRIFT:
             if getattr(record, name) is not None:
                 rows[name] = [float(getattr(record, name))]
+        if event_seed is not None:
+            rows["event_seed"] = [event_seed]
         for name, values in rows.items():
             dataset = file[name]
             first = dataset.shape[0]
@@ -150,11 +192,16 @@ def read_currents(path) -> Currents:
         sensitive, without_field = (
             file[name][()] if name in file else [None] * len(numbers) for name in _OF_A_DRIFT
         )
+        seed = int(file.attrs["seed"]) if "seed" in file.attrs else None
+        event_seeds = (
+            file["event_seed"][()] if "event_seed" in file else [None] * len(numbers)
+        )
     events = []
     first_electrode = 0
     first_value = 0
-    for number, start, count, charge, n_pairs, n_stored, n_sensitive, n_without_field in zip(
-        numbers, starts, counts, charges, pairs, stored, sensitive, without_field, strict=True
+    for number, start, count, charge, n_pairs, n_stored, n_sensitive, n_without_field, one_seed in zip(
+        numbers, starts, counts, charges, pairs, stored, sensitive, without_field, event_seeds,
+        strict=True,
     ):
         last_electrode = first_electrode + int(n_stored)
         last_value = first_value + int(n_stored) * int(count)
@@ -167,7 +214,8 @@ def read_currents(path) -> Currents:
                 int(number), float(start), current, charge, float(n_pairs),
                 None if n_sensitive is None else float(n_sensitive),
                 None if n_without_field is None else float(n_without_field),
+                None if one_seed is None else int(one_seed),
             )
         )
         first_electrode, first_value = last_electrode, last_value
-    return Currents(electrodes, dt, events)
+    return Currents(electrodes, dt, events, seed)
