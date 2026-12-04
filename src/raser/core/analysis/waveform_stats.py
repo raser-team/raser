@@ -44,15 +44,21 @@ CALIBRATION_HIGH = 0.5
 def calibration_histogram():
     """The eta calibration histogram: offsets of the true and reconstructed
     positions from the nearest electrode centre, both in [-0.5, 0.5]."""
+    edges = array(
+        "d",
+        [
+            CALIBRATION_LOW
+            + i * (CALIBRATION_HIGH - CALIBRATION_LOW) / CALIBRATION_BINS
+            for i in range(CALIBRATION_BINS + 1)
+        ],
+    )
     return ROOT.TH2F(
         "",
         "",
         CALIBRATION_BINS,
-        CALIBRATION_LOW,
-        CALIBRATION_HIGH,
+        edges,
         CALIBRATION_BINS,
-        CALIBRATION_LOW,
-        CALIBRATION_HIGH,
+        edges,
     )
 
 

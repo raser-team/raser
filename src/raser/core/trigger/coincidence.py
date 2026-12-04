@@ -1,6 +1,7 @@
 """Logic expressions over slots and the coincidence time of equation (3)."""
 
 from dataclasses import dataclass
+from fractions import Fraction
 import math
 import re
 import sys
@@ -211,27 +212,29 @@ def evaluate(expression, hit_slots):
     return bool(expression.value(hits))
 
 
+_EPS_FRAC = Fraction(sys.float_info.epsilon)
+
+
 def _within_window(hit: float, time: float, window_s: float) -> bool:
-    """Return whether ``0 <= time - hit <= window_s + 8 * eps * window_s`` without
-    overflow near ``DBL_MAX`` or subnormal tolerance inflation near underflow.
+    """Return whether ``0 <= time - hit <= window_s + 8 * eps * window_s``
+    across IEEE-754 without overflow, subnormal inflation, or rounding bypass.
     """
     if hit > time:
         return False
-    eps8 = 8.0 * math.ulp(1.0)
-    limit = sys.float_info.max * 0.25
-    if window_s > limit or abs(hit) > limit or abs(time) > limit:
-        scaled_hit = math.ldexp(hit, -2)
-        scaled_time = math.ldexp(time, -2)
-        scaled_window = math.ldexp(window_s, -2)
-        return (scaled_time - scaled_hit) - scaled_window <= eps8 * scaled_window
-    if window_s < sys.float_info.min / eps8:
-        if abs(hit) <= 1.0e-250 and abs(time) <= 1.0e-250:
-            scaled_hit = math.ldexp(hit, 120)
-            scaled_time = math.ldexp(time, 120)
-            scaled_window = math.ldexp(window_s, 120)
-            return (scaled_time - scaled_hit) - scaled_window <= eps8 * scaled_window
-        return (time - hit) <= window_s
-    return (time - hit) - window_s <= eps8 * window_s
+    eps = sys.float_info.epsilon
+    if (
+        abs(hit) < 1.0e100
+        and abs(time) < 1.0e100
+        and 1.0e-100 < window_s < 1.0e100
+    ):
+        diff = time - hit
+        if diff <= window_s * (1.0 + 4.0 * eps):
+            return True
+        if diff >= window_s * (1.0 + 12.0 * eps):
+            return False
+    return Fraction(time) - Fraction(hit) <= Fraction(window_s) * (
+        1 + 8 * _EPS_FRAC
+    )
 
 
 def coincidence_time(expression, hit_times, window_s):

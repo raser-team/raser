@@ -541,3 +541,6 @@ def test_dbl_max_window_compares_without_overflow():
     hi = sys.float_info.max
     assert coincidence_time(expression, {"a": -1.0e293, "b": hi}, hi) == hi
     assert coincidence_time(expression, {"a": -1.0e300, "b": hi}, hi) is None
+
+    window = float(2**1023)
+    assert coincidence_time(expression, {"a": -1.65e293, "b": window}, window) is None

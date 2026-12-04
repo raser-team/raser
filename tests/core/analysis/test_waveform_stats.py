@@ -54,6 +54,13 @@ def test_calibration_offset_preserves_near_half_and_large_integers() -> None:
     assert calibration_offset(-big) == 0.0
 
     histo = calibration_histogram()
+    histo.Fill(calibration_offset(near_half), 0.0)
+    assert histo.GetEntries() == 1
+    assert histo.Integral() == 1
+    assert histo.GetXaxis().FindBin(near_half) == 20
+    assert histo.GetBinContent(20, 11) == 1
+
+    histo = calibration_histogram()
     histo.Fill(calibration_offset(big), calibration_offset(-big))
     histo.Fill(calibration_offset(0.4999), 0.0)
     assert histo.GetEntries() == 2

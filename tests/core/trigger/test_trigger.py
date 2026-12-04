@@ -672,3 +672,15 @@ def test_state_intervals_keeps_one_ulp_interval_at_1e9_s():
     assert state_intervals([0.0, 1.0], 0.0, "high", t_first, period) == [
         (t_first, t_first + period)
     ]
+
+
+def test_state_intervals_keeps_one_ulp_step_above_or_below_level():
+    import math
+
+    assert state_intervals(
+        [1.0, math.nextafter(1.0, math.inf)], 1.0, "high", 0.0, 1.0
+    ) == [(0.0, 1.0)]
+    assert state_intervals(
+        [1.0, math.nextafter(1.0, -math.inf)], 1.0, "low", 0.0, 1.0
+    ) == [(0.0, 1.0)]
+    assert state_intervals([1.0, 2.0, 1.0], 1.0, "high", 0.0, 1.0) == [(0.0, 2.0)]

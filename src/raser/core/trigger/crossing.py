@@ -95,25 +95,35 @@ def state_intervals(volts, level, state, t_first, period):
             boundaries.append(float((index - 1) + fraction))
     boundaries.sort()
 
-    def value_at(position):
-        index = min(int(math.floor(position)), values.size - 2)
-        fraction = position - index
-        return float(values[index] + fraction * (values[index + 1] - values[index]))
-
-    def in_state(value):
+    def in_state(value: float) -> bool:
         return value < level if state == "low" else value > level
+
+    def segment_active(y0: float, y1: float) -> bool:
+        if state == "high":
+            return (y0 >= level and y1 >= level) and (y0 > level or y1 > level)
+        return (y0 <= level and y1 <= level) and (y0 < level or y1 < level)
 
     intervals = []
     for u_start, u_stop in zip(boundaries, boundaries[1:]):
         if u_stop <= u_start:
             continue
-        u_mid = 0.5 * (u_start + u_stop)
-        if u_start < u_mid < u_stop:
-            active = in_state(value_at(u_mid))
+        k_interior = math.floor(u_start) + 1
+        if k_interior < u_stop:
+            active = in_state(float(values[k_interior]))
         else:
             index = min(int(math.floor(u_start)), values.size - 2)
-            sample = values[index] if (u_start == index and values[index] != level) else values[index + 1]
-            active = in_state(float(sample))
+            y0 = float(values[index])
+            y1 = float(values[index + 1])
+            if u_start == index and u_stop == index + 1:
+                if (y0 < level < y1) or (y0 > level > y1):
+                    fraction = (level - y0) / (y1 - y0)
+                    active = in_state(y1 if fraction < 0.5 else y0)
+                else:
+                    active = segment_active(y0, y1)
+            elif u_start == index:
+                active = in_state(y0)
+            else:
+                active = in_state(y1)
         if not active:
             continue
         start_time = float(t_first + u_start * period)
