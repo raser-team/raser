@@ -161,6 +161,25 @@ def test_point_with_fewer_than_two_events_is_a_result_not_a_failure(tmp_path, mo
     assert f"no efficiency: {count} events in the point" in printed and f"no time resolution: {why}" in printed
 
 
+@pytest.mark.parametrize(
+    ("others", "after"),
+    [([], ""), ([(1, {})], "; 1 job measured something else and is not counted: other files or another field")],
+)
+def test_point_whose_jobs_are_done_but_none_measures_it_is_an_error(tmp_path, monkeypatch, others, after) -> None:
+    root = tmp_path / "work" / "device" / "timeres"
+    monkeypatch.setattr(ana, "batches", lambda jobs: "")
+    # a point without jobs of its own: the jobs set apart have no settings of the point to differ from
+    monkeypatch.setattr(ana, "jobs_of_points", lambda folder: [("default", {}, [], others)])
+    monkeypatch.setattr(ana, "complete_points", lambda folder: ["default"])
+
+    with pytest.raises(ValueError) as raised:
+        ana.collect(root)
+
+    assert str(raised.value) == f"{root}: default: its jobs are done, but no finished job in nodes/ measures it{after}"
+    assert not (root / "nodes" / "analysis").exists()
+    assert not (root / "points" / "default" / "analysis").exists()
+
+
 def _positioned_nodes(folder):
     """The node of each slice of a job with the positions `a` and `b`: twelve
     hex digits, a different one for each file."""

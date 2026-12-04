@@ -33,6 +33,11 @@ def collect(root):
         if name not in whole:
             print(f"{root}: {name}: no analysis yet, its jobs are not all done")
             continue
+        if not jobs:
+            # Its jobs are done, and a job that recorded no event is still a job:
+            # a point that none of them measures is a fault, not a result of no events.
+            why = f"{root}: {name}: its jobs are done, but no finished job in nodes/ measures it"
+            raise ValueError("; ".join([why, *set_apart(others)]))
         for line in set_apart(others):
             print(f"{root}: {name}: {line}")
         inputs = {"slice": "analysis", "jobs": sorted(sorted(chain.items()) for _, chain in jobs)}

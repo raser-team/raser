@@ -128,6 +128,8 @@ The table below lists all built-in constants and hardcoded parameters used in `s
 
   Cause: the job should have produced a downstream file that is missing (for example, deleted by mistake); restore the missing file.
 
+A zero-event job is still a job of its point. When `points.json` has every job of a point done but the nodes hold no finished job that measures the point, `collect` writes no analysis node for it and raises `ValueError: <experiment_folder>: <point>: its jobs are done, but no finished job in nodes/ measures it`, followed by how many finished jobs are not counted, if any; the nodes and `points.json` disagree, for example the positions of a multi-position chain were not joined into one job.
+
 A multi-position experiment gets one set of statistics per position, written under `positions.<position>` of `result.json`, each with the same keys as a single-position result; all positions share the `deposit.h5` of the job, from which `truth` and `deposited_energy` are taken, so `deposited_energy` is the same for every position. The statistics of position `<position>` read `reconstruction.<position>.h5` and `current.<position>.h5` of each job, the event table is written as `points/<point>/analysis/events.<position>.h5` and the single-point plots under `points/<point>/analysis/plots/<position>/`; the cross-point results are split by position as well, under `<experiment_folder>/analysis/<position>/`.
 
 ### Per-Point Statistics and Plotting
