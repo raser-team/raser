@@ -9,9 +9,19 @@ from __future__ import annotations
 
 import math
 
-import devsim
+
+def _require_number(value, name: str) -> float:
+    """A finite number; a boolean and a numeric string are not numbers here."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(f"{name} must be a number, not {value!r}")
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError(f"{name} must be finite")
+    return number
+
 
 def _hemt_ambacher_values(x, pseudomorphic, ga_face):
+    x = _require_number(x, "hemt_physics.al_mole_fraction")
     if not 0.0 <= x <= 1.0:
         raise ValueError("hemt_physics.al_mole_fraction must be between 0 and 1")
     a_gan = 3.189
@@ -102,6 +112,8 @@ def _hemt_nc(T):
     return 2.0 * (2.0 * math.pi * (0.22 * me) * kb * T / h**2)**1.5 / 1e6
 
 def _hemt_material_constants(T, device, region, material, values):
+    import devsim
+
     x = values["x"]
     q = 1.602176634e-19
     eps0 = 8.8541878128e-14
@@ -129,9 +141,51 @@ def _hemt_material_constants(T, device, region, material, values):
     }
     for name, value in params.items():
         devsim.set_parameter(device=device, region=region, name=name, value=value)
+    # The 2018 SI exact constants, so that the identities of this region hold:
+    # Permittivity = eps * eps_0, k_T = k * T and Volt_thermal = k_T / q.
+    for name, value in (("ElectronCharge", q), ("k", kb), ("eps_0", eps0)):
+        devsim.set_parameter(device=device, region=region, name=name, value=value)
     devsim.set_parameter(device=device, region=region, name="T", value=T)
     devsim.set_parameter(device=device, region=region, name="k_T", value=kb * T)
     devsim.set_parameter(device=device, region=region, name="Volt_thermal", value=kb * T / q)
+
+def resolve_hemt_material_values(device_dict):
+    """The temperature and the material values of a HEMT drift_diffusion_v1 device.
+
+    Pure Python, so that the solver can check its settings and compute its
+    values before anything is built in DEVSIM.
+    """
+    hp = device_dict["hemt_physics"]
+    if not isinstance(hp, dict):
+        raise TypeError("hemt_physics must be a mapping")
+    if hp.get("transport_model") != "drift_diffusion_v1":
+        raise ValueError("HEMT material initialization requires drift_diffusion_v1")
+    if "temperature" not in device_dict:
+        raise KeyError("temperature")
+    temperature = _require_number(device_dict["temperature"], "temperature")
+    if abs(temperature - 300.0) > 1e-8:
+        raise ValueError("Initial HEMT parameterization is restricted to 300 K")
+
+    for key in ("pseudomorphic_barrier", "ga_face"):
+        if key not in hp:
+            raise KeyError(key)
+        if not isinstance(hp[key], bool):
+            raise TypeError(f"hemt_physics.{key} must be true or false")
+    if "al_mole_fraction" not in hp:
+        raise KeyError("al_mole_fraction")
+    values = _hemt_ambacher_values(
+        hp["al_mole_fraction"],
+        pseudomorphic=hp["pseudomorphic_barrier"],
+        ga_face=hp["ga_face"],
+    )
+    values = _hemt_literature_values(values, hp)
+    if "parameter" in device_dict:
+        raise NotImplementedError(
+            "HEMT drift_diffusion_v1 does not support device-level 'parameter' overrides"
+        )
+    if not math.isfinite(values["SigmaPol_C_cm2"]):
+        raise ValueError("Non-finite HEMT polarization charge")
+    return temperature, values
 
 def initialize_hemt_materials(detector, device, create_global_constant, create_node_model):
     """Initialize all HEMT semiconductor regions, not the detector-name pseudo-region.
@@ -139,22 +193,9 @@ def initialize_hemt_materials(detector, device, create_global_constant, create_n
     Legacy create_parameter() receives ``detector.region``, which is the
     device name, while actual DEVSIM HEMT regions have different names.
     """
-    hp = detector.device_dict["hemt_physics"]
-    if hp.get("transport_model") != "drift_diffusion_v1":
-        raise ValueError("HEMT material initialization requires drift_diffusion_v1")
-    temperature = float(detector.device_dict["temperature"])
-    if abs(temperature - 300.0) > 1e-8:
-        raise ValueError("Initial HEMT parameterization is restricted to 300 K")
+    temperature, values = resolve_hemt_material_values(detector.device_dict)
+    import devsim
 
-    for key in ("pseudomorphic_barrier", "ga_face"):
-        if not isinstance(hp[key], bool):
-            raise TypeError(f"hemt_physics.{key} must be true or false")
-    values = _hemt_ambacher_values(
-        float(hp["al_mole_fraction"]),
-        pseudomorphic=hp["pseudomorphic_barrier"],
-        ga_face=hp["ga_face"],
-    )
-    values = _hemt_literature_values(values, hp)
     regions = devsim.get_region_list(device=device)
     materials = {r: devsim.get_material(device=device, region=r) for r in regions}
     expected = {"AlGaN_barrier": "AlGaN", "GaN_buffer": "GaN"}
@@ -173,7 +214,4 @@ def initialize_hemt_materials(detector, device, create_global_constant, create_n
             device, region, "U_const", detector.device_dict.get("U_const", 0)
         )
 
-    sigma = values["SigmaPol_C_cm2"]
-    if not math.isfinite(sigma):
-        raise ValueError("Non-finite HEMT polarization charge")
     return values

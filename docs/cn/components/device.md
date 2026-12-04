@@ -114,7 +114,7 @@ flowchart LR
 | `frequency` | `field.solver.ac.frequency`（`1000.0`） | `Hz` | 覆盖场求解中小信号交流电容与噪声分析的频率 |
 | `field.solver` | `SOLVER`（见 [`../core/field.md`](../core/field.md)） | 电压 `V`、频率 `Hz`、次数为次 | 深度合并覆盖 DEVSIM 默认求解器参数 `SOLVER` |
 | `field_interpolation_bins` | `None`（3D 插值默认 `{"x": 30, "y": 30, "z": 30}`） | 个 | `DevsimField` 将三维非结构化点云插值到规则网格时的各轴箱数 |
-| `hemt_physics` | 无（可选） | 迁移率 `cm^2/(V s)`、电压 `V`、长度 `nm` | `hemt_physics.transport_model == "drift_diffusion_v1"` 时启用二维 AlGaN/GaN HEMT 直流转移特性求解器；这时必须写 `al_mole_fraction`、`pseudomorphic_barrier`、`ga_face`、`polarization_parameter_set`、`band_parameter_set`，含义见 [`core/field`](../core/field.md#分区域求解) |
+| `hemt_physics` | 无（可选） | 迁移率 `cm^2/(V s)`、电压 `V`、长度 `nm` | `hemt_physics.transport_model == "drift_diffusion_v1"` 时启用二维 AlGaN/GaN HEMT 直流转移特性求解器；这时必须写 `al_mole_fraction`、`pseudomorphic_barrier`、`ga_face`、`polarization_parameter_set`、`band_parameter_set`，含义见 [`core/field`](../core/field.md#分区域求解)。`drift_diffusion_v1` 目前只支持 Ga 面赝晶势垒（`ga_face: true`、`pseudomorphic_barrier: true`），取 `false` 抛出 `NotImplementedError` |
 
 物理模型按名字注册，器件文件按名字选用；每种材料有缺省选用的模型（见 [`core/model`](../core/model.md)）。其余与器件物理和等效电路相关的参数（真空介电常数、各材料缺省选用的迁移率模型、导电区判定阈值、权重场导电边介电常数放大倍数、铝注入碳化硅阻性层拟合参数）均写死在代码里，器件文件中没有对应的键：
 

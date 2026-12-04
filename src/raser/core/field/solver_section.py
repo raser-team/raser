@@ -230,6 +230,7 @@ def build(kwargs, write=True):
             for key in ("by_region", "Donors", "Acceptors", "Donors_ir", "Acceptors_ir"):
                 doping.get(key)
         MyDetector.device_dict.get("temperature"), MyDetector.device_dict.get("U_const")
+        "parameter" in MyDetector.device_dict
         MyDetector.dimension, MyDetector.temperature, MyDetector.device, MyDetector.region
         MyDetector.p_x, MyDetector.det_name
         mesh_axes(MyDetector)
