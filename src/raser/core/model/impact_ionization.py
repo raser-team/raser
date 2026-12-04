@@ -67,10 +67,12 @@ OKUTO = {
 # 32.5 Angstrom, E_R = 3 x 120 meV, E_kT = 0; electrons take only the high-field
 # asymptote. Energies are in eV and lengths in cm, so that E * mfp is the energy
 # in eV a carrier gains over mfp in the field E in V/cm.
-# At E = 0 both are 0, the limit of the expressions.
+# At E = 0 both are 0, the limit of the expressions; the 1e-100 V/cm floor
+# prevents float64 underflow in (E * mfp)^2 without altering any representable
+# non-zero value.
 THORNBER = {
-    "electron": Formula("ifelse(E > 0, E / eps_i * exp(-eps_i * E_R / pow(E * mfp, 2)), 0)", ["E", "T"], eps_i=10.0, mfp=2.99e-7, E_R=0.36),
-    "hole": Formula("ifelse(E > 0, E / eps_i * exp(-eps_i * E_R / (E * mfp * (E_R + E * mfp))), 0)", ["E", "T"], eps_i=7.0, mfp=3.25e-7, E_R=0.36),
+    "electron": Formula("ifelse(E > 1e-100, E / eps_i * exp(-eps_i * E_R / pow(E * mfp, 2)), 0)", ["E", "T"], eps_i=10.0, mfp=2.99e-7, E_R=0.36),
+    "hole": Formula("ifelse(E > 1e-100, E / eps_i * exp(-eps_i * E_R / (E * mfp * (E_R + E * mfp))), 0)", ["E", "T"], eps_i=7.0, mfp=3.25e-7, E_R=0.36),
 }
 
 
