@@ -189,19 +189,29 @@ def band_power(frequencies_hz, density):
     return _cumulative_at
 
 
+def _fft_bin_edges(record: int, dt: float) -> np.ndarray:
+    """Return a single shared monotonic array of ``rfft`` bin boundaries."""
+    centres = np.fft.rfftfreq(record, d=dt)
+    edges = np.empty(centres.size + 1, dtype=np.float64)
+    edges[0] = 0.0
+    edges[1:-1] = 0.5 * (centres[:-1] + centres[1:])
+    edges[-1] = float(centres[-1])
+    return edges
+
+
 def noise_from_branches(branches, bins, dt, generator):
     """One realisation of Gaussian noise summed across independent spectral branches.
 
     Each branch ``(frequencies_hz, density)`` is clipped and analytically
-    integrated over every FFT bin ``[max(f_k - df/2, 0), f_k + df/2]`` without
-    prefix-sum subtraction or merging overlapping branches into one density.
+    integrated over every FFT bin ``[edges[k], edges[k + 1]]`` using a single
+    shared monotonic boundary array ``edges`` without prefix-sum subtraction or
+    merging overlapping branches into one density.
     """
     record = RECORD * bins
-    step_hz = 1.0 / (record * dt)
-    centres = np.fft.rfftfreq(record, d=dt)
-    lo = np.maximum(centres - 0.5 * step_hz, 0.0)
-    hi = centres + 0.5 * step_hz
-    in_band = np.zeros(centres.shape, dtype=np.float64)
+    edges = _fft_bin_edges(record, dt)
+    lo = edges[:-1]
+    hi = edges[1:]
+    in_band = np.zeros(lo.shape, dtype=np.float64)
     for frequencies_hz, density in branches:
         frequencies, amplitude = _validate_spectrum(frequencies_hz, density)
         f0, f1, a0, a1, span = _positive_segments(frequencies, amplitude)

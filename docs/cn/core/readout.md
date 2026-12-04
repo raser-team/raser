@@ -94,7 +94,7 @@ $$Y_{ij}(f) = \left.\frac{I_i}{V_j}\right|_{V_{k \ne j} = 0} \tag{8}$$
 
 $$P(f) = \sum_{j=0}^{i-1} \frac{f_{j+1} - f_j}{3}\bigl(S_V^2(f_j) + S_V(f_j)S_V(f_{j+1}) + S_V^2(f_{j+1})\bigr) + \frac{f - f_i}{3}\bigl(S_V^2(f_i) + S_V(f_i)S_V(f) + S_V^2(f)\bigr) \quad (f \in [f_i, f_{i+1}]) \tag{9}$$
 
-$$\Delta P_k = \int_{\max(f_k - \frac{1}{2}\Delta f,\, 0)}^{f_k + \frac{1}{2}\Delta f} S_V^2(f)\,df = \sum_{[a, b] \subset \text{频带}} \frac{b - a}{3}\bigl(S_V^2(a) + S_V(a)S_V(b) + S_V^2(b)\bigr) \quad \left(k = 0, 1, \dots, \left\lfloor \frac{N_{\text{rec}}}{2} \right\rfloor\right) \tag{10}$$
+$$\Delta P_k = \int_{e_k}^{e_{k+1}} S_V^2(f)\,df = \sum_{[a, b] \subset \text{频带}} \frac{b - a}{3}\bigl(S_V^2(a) + S_V(a)S_V(b) + S_V^2(b)\bigr) \quad \left(k = 0, 1, \dots, \left\lfloor \frac{N_{\text{rec}}}{2} \right\rfloor\right) \tag{10}$$
 
 $$\sigma_k = \frac{1}{2}\,N_{\text{rec}}\sqrt{\Delta P_k} \tag{11}$$
 
@@ -108,8 +108,8 @@ $$v_{\text{noise}}[m] = \frac{1}{N_{\text{rec}}} \sum_{n=0}^{N_{\text{rec}}-1} \
 - $S_V(f_l) \ge 0$：频率 $f_l$ 处的非负有限单边输出电压噪声幅度谱密度（代码变量 `density`），$\text{V}/\sqrt{\text{Hz}}$；$[f_0, f_{L-1}]$ 范围外谱密度置零，相邻频点间线性插值 $S_V(f) = S_V(f_i) + \frac{f - f_i}{f_{i+1} - f_i}\bigl(S_V(f_{i+1}) - S_V(f_i)\bigr)$；
 - $P(f)$：从 $0\ \text{Hz}$ 到频率 $f$ 的累积噪声功率（方差），$\text{V}^2$，在两端保持常数 $P(f \le f_0) = 0$、$P(f \ge f_{L-1}) = P(f_{L-1})$；无论是完整频段还是频段内任意查询频点 $f \in [f_i, f_{i+1}]$，均按式 (9) 对分段线性幅度谱的平方作精确解析积分，不对相邻节点的累积功率作线性插值，也不用对平方值作梯形法；
 - $N_{\text{rec}} = M_{\text{rec}}\,n_{\text{bin}}$：扩展时域记录点数（代码变量 `record`），其中扩展倍数 $M_{\text{rec}} = 256$（代码常量 `RECORD`，无量纲）；
-- $\Delta f = 1 / (N_{\text{rec}}\,\Delta t)$：扩展记录的傅里叶频率步长（代码变量 `step_hz`），$\text{Hz}$；$f_k = k\,\Delta f$ 为实傅里叶变换频率网格中心（代码变量 `centres`），$\text{Hz}$；
-- $\Delta P_k$：频率点 $f_k$ 上下各半步频带内的噪声功率（代码变量 `in_band`），$\text{V}^2$；其中 $k = 0$ 的直流分量承接低于 $\Delta f / 2$ 的全部功率，使慢于波形时长的低频噪声表现为逐事例变化的基线偏移；
+- $\Delta f = 1 / (N_{\text{rec}}\,\Delta t)$：扩展记录的傅里叶频率步长，$\text{Hz}$；$f_k = k\,\Delta f$ 为实傅里叶变换频率网格中心，$\text{Hz}$；各箱共用同一条单调边界数组 $e_0 = 0$、$e_k = \tfrac{1}{2}(f_{k-1} + f_k)$（$0 < k \le \lfloor N_{\text{rec}}/2 \rfloor$）、$e_{\lfloor N_{\text{rec}}/2 \rfloor + 1} = f_{\lfloor N_{\text{rec}}/2 \rfloor}$（代码变量 `edges`），消除相邻箱间 $1\text{-ULP}$ 重叠或间隙；
+- $\Delta P_k$：第 $k$ 个傅里叶箱 $[e_k, e_{k+1}]$ 内的噪声功率（代码变量 `in_band`），$\text{V}^2$；其中 $k = 0$ 的直流分量承接 $[0, e_1]$ 的全部低频功率，使慢于波形时长的低频噪声表现为逐事例变化的基线偏移；
 - $\sigma_k$：内部频率点复谱实部与虚部各自独立抽取零均值高斯分布的标准差（代码变量 `sigma`），$\text{V}$；在 `np.fft.irfft` 的 $1/N_{\text{rec}}$ 归一化约定下，内部频率点对时域方差的贡献为 $4\langle(\operatorname{Re} X_k)^2\rangle / N_{\text{rec}}^2 = \Delta P_k$，直流与奈奎斯特实分量的贡献为 $\langle X_k^2\rangle / N_{\text{rec}}^2 = \Delta P_k$；
 - $X_k$：单边复傅里叶谱系数（代码变量 `spectrum`），$\text{V}$；$\widetilde{X}_n$ 为按共轭对称展开的双边频谱；
 - $v_{\text{noise}}[m]$：第 $m$ 个时间箱中心合成的时域高斯噪声电压，$\text{V}$。

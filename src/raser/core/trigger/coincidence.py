@@ -219,6 +219,9 @@ def _within_window(hit: float, time: float, window_s: float) -> bool:
     """Return whether ``0 <= time - hit <= window_s + 8 * eps * window_s``
     across IEEE-754 without overflow, subnormal inflation, or rounding bypass.
     """
+    hit = float(hit)
+    time = float(time)
+    window_s = float(window_s)
     if hit > time:
         return False
     eps = sys.float_info.epsilon
@@ -243,25 +246,27 @@ def coincidence_time(expression, hit_times, window_s):
     ``hit_times`` maps each hit slot to its hit time in s; ``window_s`` is the
     coincidence window in s, or ``None`` for no time condition.
     """
-    if window_s is not None and (not math.isfinite(window_s) or window_s < 0):
+    window = None if window_s is None else float(window_s)
+    if window is not None and (not math.isfinite(window) or window < 0):
         raise ValueError("window_s must be None or a finite non-negative number")
-    for name, time in hit_times.items():
+    times = {name: float(time) for name, time in hit_times.items()}
+    for name, time in times.items():
         if not math.isfinite(time):
             raise ValueError(f"hit time of slot {name!r} must be finite")
-    for time in sorted(set(hit_times.values())):
-        if window_s is None:
-            inside = {name for name, hit in hit_times.items() if hit <= time}
-        elif window_s == 0.0:
+    for time in sorted(set(times.values())):
+        if window is None:
+            inside = {name for name, hit in times.items() if hit <= time}
+        elif window == 0.0:
             # A zero-width window means the same instant, not a rounded one.
-            inside = {name for name, hit in hit_times.items() if hit == time}
+            inside = {name for name, hit in times.items() if hit == time}
         else:
             inside = {
                 name
-                for name, hit in hit_times.items()
-                if _within_window(hit, time, window_s)
+                for name, hit in times.items()
+                if _within_window(hit, time, window)
             }
         if evaluate(expression, inside):
-            return float(time)
+            return time
     return None
 
 

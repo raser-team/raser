@@ -2,6 +2,11 @@ import numpy as np
 import pytest
 
 from raser.core.readout.spectral_noise import (
+    RECORD,
+    _fft_bin_edges,
+    _integrate_band_grid,
+    _positive_segments,
+    _validate_spectrum,
     band_power,
     integrate_band_power,
     noise_from_spectrum,
@@ -115,3 +120,41 @@ def test_integrate_band_power_avoids_prefix_sum_cancellation():
     assert np.all(np.isfinite(samples))
     # Verify the bin-1 variance directly through integrate_band_power on [0.5, 1.5]
     assert integrate_band_power(frequencies, amplitudes, 0.5, 1.5) == 1.0
+
+
+def test_fft_bin_edges_share_boundaries_without_overlap_or_gap():
+    fs_hz = 2.4
+    dt_s = 1.0 / fs_hz
+    edges = _fft_bin_edges(RECORD, dt_s)
+    lo = edges[:-1]
+    hi = edges[1:]
+    assert edges[0] == 0.0
+    assert edges[-1] == pytest.approx(0.5 * fs_hz, rel=0.0, abs=0.0)
+    assert np.all(np.diff(edges) > 0.0)
+    assert np.shares_memory(lo, edges)
+    assert np.shares_memory(hi, edges)
+    np.testing.assert_array_equal(hi[:-1], lo[1:])
+
+    overlap_band = [0.023437499999999997, 0.0234375]
+    gap_band = [0.032812499999999994, 0.0328125]
+    powers = []
+    for band in (overlap_band, gap_band):
+        freqs, amps = _validate_spectrum(band, [1.0, 1.0])
+        f0, f1, a0, a1, span = _positive_segments(freqs, amps)
+        bin_powers = _integrate_band_grid(f0, f1, a0, a1, span, lo, hi)
+        expected = integrate_band_power(band, [1.0, 1.0], 0.0, float(edges[-1]))
+        assert float(np.sum(bin_powers)) == pytest.approx(expected, rel=1e-15, abs=0.0)
+        powers.append(float(np.sum(bin_powers)))
+
+    expected_total = (overlap_band[1] - overlap_band[0]) + (gap_band[1] - gap_band[0])
+    assert sum(powers) == pytest.approx(expected_total, rel=1e-15, abs=0.0)
+
+    # Confirm noise_from_spectrum runs at fs = 2.4 Hz and carries non-zero variance for gap_band.
+    gap_samples = np.array(
+        [
+            noise_from_spectrum(gap_band, [1.0, 1.0], 1, dt_s, np.random.default_rng(seed))[0]
+            for seed in range(500)
+        ]
+    )
+    expected_gap = gap_band[1] - gap_band[0]
+    assert np.var(gap_samples) == pytest.approx(expected_gap, rel=0.25)

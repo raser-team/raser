@@ -5,7 +5,9 @@ import pytest
 
 from raser.core.deposit.geant4.g4_gdml_import import (
     GDMLDetectorConstruction,
+    _ensure_gdml_parser,
     _estimate_geometry_center_um,
+    _geant4_logical_center_um,
 )
 from raser.core.deposit.geant4.g4ppyy_runtime import g4b
 
@@ -235,3 +237,73 @@ def test_gdml_detector_construction_uses_geant4_bounding_limits(tmp_path) -> Non
         world_trans.y() / g4b.um,
         world_trans.z() / g4b.um,
     ) == pytest.approx((-5.5, -3.0, 0.0))
+
+
+@pytest.mark.parametrize(
+    ("case_id", "rmin", "rmax", "z", "startphi", "deltaphi", "aunit", "expected_center"),
+    [
+        ("quarter", 0.0, 10.0, 4.0, "0", "90", "deg", [5.0, 5.0, 0.0]),
+        ("offset", 4.0, 10.0, 6.0, "30", "120", "deg", [0.0, 6.0, 0.0]),
+        (
+            "asymmetric",
+            4.0,
+            10.0,
+            6.0,
+            "15",
+            "105",
+            "deg",
+            [
+                0.5 * (-5.0 + 10.0 * math.cos(math.radians(15.0))),
+                0.5 * (4.0 * math.sin(math.radians(15.0)) + 10.0),
+                0.0,
+            ],
+        ),
+        (
+            "mrad",
+            4.0,
+            10.0,
+            6.0,
+            "-500",
+            "2000",
+            "mrad",
+            [
+                0.5 * (4.0 * math.cos(1.5) + 10.0),
+                0.5 * (10.0 * math.sin(-0.5) + 10.0 * math.sin(1.5)),
+                0.0,
+            ],
+        ),
+        ("full", 2.0, 10.0, 6.0, "0", "360", "deg", [0.0, 0.0, 0.0]),
+    ],
+)
+def test_tube_sector_center_matches_geant4_bounding_limits(
+    tmp_path, case_id, rmin, rmax, z, startphi, deltaphi, aunit, expected_center
+) -> None:
+    path = tmp_path / f"tube_sector_{case_id}.gdml"
+    solid_name = f"sector_{case_id}"
+    vol_name = f"sector_log_{case_id}"
+    mat_name = f"Air_{case_id}"
+    path.write_text(
+        f"""<?xml version="1.0" encoding="UTF-8"?>
+<gdml>
+  <materials>
+    <material name="{mat_name}" Z="7"><D value="0.0012"/><atom value="14.0"/></material>
+  </materials>
+  <solids>
+    <tube name="{solid_name}" rmin="{rmin}" rmax="{rmax}" z="{z}" startphi="{startphi}" deltaphi="{deltaphi}" lunit="um" aunit="{aunit}"/>
+  </solids>
+  <structure>
+    <volume name="{vol_name}"><materialref ref="{mat_name}"/><solidref ref="{solid_name}"/></volume>
+  </structure>
+  <setup name="Default" version="1.0"><world ref="{vol_name}"/></setup>
+</gdml>""",
+        encoding="utf-8",
+    )
+
+    xml_center = _estimate_geometry_center_um(str(path))
+    parser = _ensure_gdml_parser()()
+    parser.SetOverlapCheck(False)
+    parser.Read(str(path), False)
+    g4_center = _geant4_logical_center_um(parser.GetVolume(vol_name))
+
+    assert xml_center == pytest.approx(expected_center, rel=1e-12, abs=1e-12)
+    assert xml_center == pytest.approx(g4_center, rel=1e-12, abs=1e-12)

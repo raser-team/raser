@@ -302,6 +302,56 @@ def _transform_bounds(bounds, translation_um, rotation_rad=(0.0, 0.0, 0.0)):
     return ([min(xs), min(ys), min(zs)], [max(xs), max(ys), max(zs)])
 
 
+_AXIAL_UNIT_CIRCLE = (
+    (1.0, 0.0),
+    (0.0, 1.0),
+    (-1.0, 0.0),
+    (0.0, -1.0),
+)
+
+
+def _tube_bounds_um(elem, scalars):
+    """Axis-aligned bounds [um] of a GDML ``<tube>`` matching Geant4 ``G4Tubs::BoundingLimits``."""
+    scale = _gdml_length_um((elem.get('lunit') or 'mm').strip())
+    angle_scale = _gdml_angle_rad((elem.get('aunit') or 'rad').strip())
+    rmin = _finite_real(_gdml_number(elem.get('rmin') or '0', scalars) * scale, 'tube rmin')
+    rmax = _finite_real(_gdml_number(elem.get('rmax') or '0', scalars) * scale, 'tube rmax')
+    hz = _finite_real(_gdml_number(elem.get('z') or '0', scalars) * scale * 0.5, 'tube z')
+    startphi_text = elem.get('startphi')
+    startphi = (
+        0.0
+        if startphi_text is None
+        else _finite_real(_gdml_number(startphi_text, scalars) * angle_scale, 'tube startphi')
+    )
+    deltaphi_text = elem.get('deltaphi')
+    deltaphi = (
+        2.0 * math.pi
+        if deltaphi_text is None
+        else _finite_real(_gdml_number(deltaphi_text, scalars) * angle_scale, 'tube deltaphi')
+    )
+    if rmin < 0.0 or rmax < rmin or hz < 0.0 or deltaphi < 0.0:
+        raise ValueError(
+            f"GDML tube {elem.get('name') or ''!r} has invalid dimensions"
+        )
+    if deltaphi >= 2.0 * math.pi:
+        return ([-rmax, -rmax, -hz], [rmax, rmax, hz])
+
+    phi1 = startphi
+    phi2 = _finite_real(startphi + deltaphi, 'tube phi2')
+    c1, s1 = math.cos(phi1), math.sin(phi1)
+    c2, s2 = math.cos(phi2), math.sin(phi2)
+    xs = [rmin * c1, rmax * c1, rmin * c2, rmax * c2]
+    ys = [rmin * s1, rmax * s1, rmin * s2, rmax * s2]
+    half_pi = 0.5 * math.pi
+    k_start = math.floor(phi1 / half_pi) + 1
+    k_end = math.ceil(phi2 / half_pi) - 1
+    for k in range(k_start, k_end + 1):
+        cx, sy = _AXIAL_UNIT_CIRCLE[k % 4]
+        xs.append(rmax * cx)
+        ys.append(rmax * sy)
+    return ([min(xs), min(ys), -hz], [max(xs), max(ys), hz])
+
+
 def _merge_bounds(a, b):
     return (
         [min(a[0][i], b[0][i]) for i in range(3)],
@@ -465,10 +515,7 @@ def _estimate_geometry_center_um(gdml_path: str):
             hz = _finite_real(_gdml_number(elem.get('z') or '0', scalars) * scale * 0.5, 'box z')
             result = ([-hx, -hy, -hz], [hx, hy, hz])
         elif tag == 'tube':
-            scale = _gdml_length_um((elem.get('lunit') or 'mm').strip())
-            rmax = _finite_real(_gdml_number(elem.get('rmax') or '0', scalars) * scale, 'tube rmax')
-            hz = _finite_real(_gdml_number(elem.get('z') or '0', scalars) * scale * 0.5, 'tube z')
-            result = ([-rmax, -rmax, -hz], [rmax, rmax, hz])
+            result = _tube_bounds_um(elem, scalars)
         elif tag in ('union', 'subtraction', 'intersection'):
             first_elem = elem.find('first')
             second_elem = elem.find('second')

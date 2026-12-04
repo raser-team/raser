@@ -1,6 +1,7 @@
 import math
 from itertools import product
 import sys
+import warnings
 
 import h5py
 import numpy as np
@@ -544,3 +545,20 @@ def test_dbl_max_window_compares_without_overflow():
 
     window = float(2**1023)
     assert coincidence_time(expression, {"a": -1.65e293, "b": window}, window) is None
+
+
+def test_float32_window_promotes_to_float64_before_fast_path_and_fraction():
+    expression = parse_require("a AND b", ["a", "b"])
+    window = np.float32(1e-9)
+    inside = float(np.nextafter(np.float64(window), np.inf))
+    outside = float(window) * (1.0 + 16.0 * sys.float_info.epsilon)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert coincidence_time(expression, {"a": 0.0, "b": inside}, window) == inside
+        assert coincidence_time(expression, {"a": 0.0, "b": outside}, window) is None
+        assert (
+            coincidence_time(
+                expression, {"a": np.float32(0.0), "b": np.float32(1e-9)}, window
+            )
+            == float(window)
+        )
