@@ -435,9 +435,10 @@ class DevsimField:
             return []
         folded = []
         for axis, (low, high) in zip(self.axes, self.potential_ranges):
-            if axis == "z" or axis not in self.bounds:
+            bounds = self.bounds.get(axis)
+            if axis == "z" or bounds is None or len(bounds) == 0 or None in bounds:
                 continue
-            start, end = (edge * 1e-4 for edge in self.bounds[axis])
+            start, end = (edge * 1e-4 for edge in bounds)
             if end - start > (high - low) * (1 + 1e-6):
                 if axis not in self.pitch:
                     raise ValueError(
@@ -528,24 +529,34 @@ class DevsimField:
         counted from a corner of the device. Along every axis of the mesh
         whose bounds are given, the mesh starts where the device does; where
         the field is not taken back by the pitch it reaches the far end of
-        the device, and may go on beyond it, as into a substrate. Otherwise a
-        ValueError names the device, the axis, the end of the mesh and that
-        of the device.
+        the device, and may go on beyond it, as into a substrate. An end that
+        the bounds do not give is left unchecked. Otherwise a ValueError
+        names the device, the axis, the end of the mesh and that of the
+        device.
         """
         folded = {axis for axis, *_ in self._folded_axes()}
         for axis, (low, high) in zip(self.axes, self.potential_ranges):
-            if axis not in self.bounds:
+            ends = self.bounds.get(axis)
+            if ends is None or len(ends) == 0:
                 continue
-            start, end = (float(edge) for edge in self.bounds[axis])
-            tolerance = 1e-6 * (end - start) * 1e-4
-            if abs(low - start * 1e-4) > tolerance:
+            start, end = ends
+            if start is not None and end is not None:
+                tolerance = 1e-6 * (float(end) - float(start)) * 1e-4
+            else:
+                # one end only: the check keeps to the span of the mesh
+                tolerance = 1e-6 * (high - low)
+            if start is not None and abs(low - float(start) * 1e-4) > tolerance:
                 raise ValueError(
                     "the field of {} at {} V starts at {:g} um along {}, the device at {:g} um: a position in the "
                     "device is a position in the field, both from a corner of the device".format(
                         self.name, self.voltage, low * 1e4, axis, start
                     )
                 )
-            if axis not in folded and high < end * 1e-4 - tolerance:
+            if (
+                end is not None
+                and axis not in folded
+                and high < float(end) * 1e-4 - tolerance
+            ):
                 raise ValueError(
                     "the field of {} at {} V ends at {:g} um along {}, short of the device, which ends at {:g} um".format(
                         self.name, self.voltage, high * 1e4, axis, end
@@ -1243,7 +1254,9 @@ class DevsimField:
             else:
                 self._cache_stats['misses'] += 1
                 e_field = self.get_e_field(x, y, z)
-                if e_field is not None:
+                if e_field is not None and all(
+                    math.isfinite(component) for component in e_field
+                ):
                     self.e_field_cache[key] = e_field
                 return e_field
                 

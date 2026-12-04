@@ -105,3 +105,36 @@ def test_ranges_given_as_a_single_use_iterator_are_checked_and_differentiated() 
 
     with pytest.raises(ValueError, match="coordinates"):
         gradient(lambda z: 2 * z, [0.5, 0.5], iter([(0.0, 1.0)]))
+
+
+@pytest.mark.parametrize(("low", "high"), [(1.0, 1.0), (2.0, 1.0)])
+def test_a_mesh_without_span_has_no_field(low: float, high: float) -> None:
+    with pytest.raises(ValueError, match="has no span along axis 0"):
+        gradient(lambda z: 0.0, [(low + high) / 2], [(low, high)])
+
+
+def _at_the_far_end(distance: float) -> float:
+    """The field `distance` below the far end of a mesh of one coordinate,
+    whose potential falls by 3e4 V/cm and which reads NaN anywhere under a
+    hair below the place, as the edge of a solved mesh does."""
+    hair = 1.0e-13
+    place = 1.0 - distance
+
+    def potential(z: float) -> float:
+        if z < place - hair:
+            return float("nan")
+        return 3.0e4 * (1.0 - z)
+
+    (field,) = gradient(potential, [place], [(0.0, 1.0)])
+    return field
+
+
+def test_a_one_sided_step_shorter_than_a_thousandth_of_STEP_is_not_taken() -> None:
+    # the place is 1e-12 cm below the far end, and below it the mesh has no
+    # value: the difference would be taken over that 1e-12 cm, dividing rounding
+    assert np.isnan(_at_the_far_end(1.0e-12))
+
+
+def test_a_one_sided_step_of_a_thousandth_of_STEP_is_still_taken() -> None:
+    # 1e-6 cm below the far end the step to the place is still above the floor
+    assert _at_the_far_end(1.0e-6) == pytest.approx(-3.0e4)

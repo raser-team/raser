@@ -967,3 +967,63 @@ def test_a_field_taken_back_by_the_pitch_is_loaded(tmp_path: Path) -> None:
     )
 
     assert field.get_potential(80.0, 0.0, 25.0) == pytest.approx(30.0)
+
+
+@pytest.mark.parametrize("ends_um", [(0.0, None), (None, 50.0), (None, None)])
+def test_bounds_with_an_end_that_is_not_given_are_loaded(
+    tmp_path: Path, ends_um: tuple[float | None, float | None]
+) -> None:
+    _on_mesh(tmp_path, ["z"], {"z": (0.0, 50.0)})
+
+    field = DevsimField(
+        "device",
+        57,
+        [{"name": "top"}],
+        bounds={"z": ends_um},
+        field_directory=tmp_path,
+    )
+
+    assert field.get_potential(0.0, 0.0, 30.0) == pytest.approx(30.0)
+
+
+@pytest.mark.parametrize(
+    ("ends_um", "mesh_um", "said"),
+    [
+        ((0.0, None), (-25.0, 25.0), "starts at -25 um along z, the device at 0 um"),
+        (
+            (None, 50.0),
+            (0.0, 40.0),
+            "ends at 40 um along z, short of the device, which ends at 50 um",
+        ),
+    ],
+)
+def test_the_end_that_bounds_gives_is_still_checked(
+    tmp_path: Path, ends_um: tuple, mesh_um: tuple, said: str
+) -> None:
+    _on_mesh(tmp_path, ["z"], {"z": mesh_um})
+
+    with pytest.raises(ValueError, match=f"the field of device at 57 V {said}"):
+        DevsimField(
+            "device",
+            57,
+            [{"name": "top"}],
+            bounds={"z": ends_um},
+            field_directory=tmp_path,
+        )
+
+
+def test_bounds_without_a_far_end_leave_the_row_unfolded(tmp_path: Path) -> None:
+    # the device is two pitches wide and the mesh one: with both ends given a
+    # place in the second pitch is read in the first; without a far end there
+    # is no width to take it back into, and it stays outside the mesh
+    _on_mesh(tmp_path, ["z", "x"], {"z": (0.0, 50.0), "x": (0.0, 50.0)})
+
+    def load(x_end: float | None) -> DevsimField:
+        return DevsimField(
+            "device", 57, [{"name": "top", "x_span": 0, "y_span": 0}],
+            bounds={"x": (0.0, x_end), "z": (0.0, 50.0)},
+            field_directory=tmp_path, pitch={"x": 50.0}, electrode_counts={"x": 2},
+        )  # fmt: skip
+
+    assert load(100.0).get_potential(80.0, 0.0, 25.0) == pytest.approx(30.0)
+    assert np.isnan(load(None).get_potential(80.0, 0.0, 25.0))
