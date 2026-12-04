@@ -212,6 +212,7 @@ def edge_from_digitized_files(digitizer_paths, condition: TriggerCondition):
             )
     edges = {record.pulse_edge[condition.place] for record in digitized}
     ideals = {bool(record.ideal) for record in digitized}
+    electrode_names = {record.electrodes[condition.place] for record in digitized}
     if len(edges) != 1:
         raise ValueError(
             "the pulse_edge of the source channel differs between the jobs of "
@@ -220,6 +221,10 @@ def edge_from_digitized_files(digitizer_paths, condition: TriggerCondition):
     if len(ideals) != 1:
         raise ValueError(
             "the jobs of the scan point mix ideal and real digitizer files"
+        )
+    if len(electrode_names) != 1:
+        raise ValueError(
+            "the source electrode name differs between the jobs of the scan point"
         )
     pulse_edge = edges.pop()
     if condition.slope is not None:
@@ -236,7 +241,7 @@ def edge_from_digitized_files(digitizer_paths, condition: TriggerCondition):
                 "digitizer with verified noise: on an ideal digitizer use "
                 "trigger.mode='all' or write trigger.level_V"
             )
-        name = digitized[0].electrodes[condition.place]
+        name = electrode_names.pop()
         with_wave = [
             (path, record)
             for path, record in zip(paths, digitized, strict=True)
@@ -247,9 +252,12 @@ def edge_from_digitized_files(digitizer_paths, condition: TriggerCondition):
         else:
             pooled = []
             for path, record in with_wave:
-                before = samples_before_pulse(
-                    record.pre_window, record.sampling_period
-                )
+                try:
+                    before = samples_before_pulse(
+                        record.pre_window, record.sampling_period
+                    )
+                except ValueError as error:
+                    raise ValueError(f"{path} {condition.channel}: {error}") from error
                 for event in record.events:
                     if name not in event.electrodes:
                         continue
@@ -301,6 +309,10 @@ def write_triggered(
                 f"trigger channel {condition.channel} is outside the "
                 f"{len(digitized.electrodes)} electrodes of {digitizer_path}"
             )
+    if conditions.mode != "edge" and resolved_edge is not None:
+        raise ValueError(
+            f"resolved_edge is only valid for mode='edge', not {conditions.mode!r}"
+        )
     if conditions.mode == "all":
         recorded = [
             event
@@ -372,22 +384,26 @@ def write_triggered(
     return used
 
 
-def write_triggered_point(digitizer_paths, trigger_paths, conditions, plot_path):
+def write_triggered_point(digitizer_paths, trigger_paths, conditions, plot_paths):
     """Trigger every job of one scan point with the same edge.
 
     An edge's slope and level are set once from all the jobs' digitizer
-    files, so every job uses exactly the same level. Returns ``(edge, used)``
-    for an edge, as write_triggered does, and None otherwise."""
+    files, so every job uses exactly the same level and writes its own plot
+    into its ``plot_paths`` entry. Returns ``(edge, used)`` for an edge and
+    None otherwise."""
     paths = list(digitizer_paths)
     outputs = list(trigger_paths)
+    folders = list(plot_paths)
     if not paths:
         raise ValueError("there is no digitizer file to trigger")
-    if len(paths) != len(outputs):
-        raise ValueError("digitizer_paths and trigger_paths must have the same length")
+    if not (len(paths) == len(outputs) == len(folders)):
+        raise ValueError(
+            "digitizer_paths, trigger_paths, and plot_paths must have the same length"
+        )
     resolved = None
     if conditions.mode == "edge":
         resolved = edge_from_digitized_files(paths, conditions.conditions[0])
-    for path, output in zip(paths, outputs, strict=True):
+    for path, output, plot_path in zip(paths, outputs, folders, strict=True):
         write_triggered(
             path, output, conditions, plot_path, resolved_edge=resolved
         )

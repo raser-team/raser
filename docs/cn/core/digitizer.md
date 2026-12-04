@@ -58,7 +58,7 @@ $$\hat V = \left(c - 2^{N-1} + 0.5\right)\text{LSB} + V_{\text{off}} \tag{5}$$
 
 ### 理想示波器
 
-组件写 `"ideal": true` 时，式 (1)–(5) 换成一步透传：不限带宽、无抖动、无时钟相位、不裁剪、不量化。`digitizer.sampling_rate_GSps` 为 `null` 时，`readout` 的时间箱原样复制成 `float64` 电压，全动态范围都不经过量程和码；给正数采样率时，在 $t_k = t_0 + (k + \tfrac12)T_s$ 处做带限插值，不限带宽、无抖动、无随机相位；$T_s$ 等于 `readout` 步长时这些时刻正是时间箱中心，插值不引入振铃。每个电极的第一个采样点在 $t_0 + \tfrac12 T_s$，下游减去半个周期就精确还原 `t0`。理想文件没有有限量程、位数和通道数：`lsb_V`、`offset_V` 写 NaN，`bits`、`channels` 写 0，`range_from` 写 `"ideal"`，文件存 `voltage`（`float64`）而不建 `code`。理想数字化器要求 `digitizer.full_scale_V` 和 `digitizer.offset_V` 都留空。使用 `trigger.mode = "all"`，或为边沿触发明确设置 `trigger.level_V`。
+组件写 `"ideal": true` 时，式 (1)–(5) 换成一步透传：不限带宽、无抖动、无时钟相位、不裁剪、不量化。`digitizer.sampling_rate_GSps` 为 `null` 时，`readout` 的时间箱原样复制成 `float64` 电压，全动态范围都不经过量程和码；给正数采样率时，在 $t_k = t_0 + (k + \tfrac12)T_s$ 处做带限插值，不限带宽、无抖动、无随机相位；$T_s$ 等于 `readout` 步长时这些时刻正是时间箱中心，插值不引入振铃。每个电极的第一个采样点在 $t_0 + \tfrac12 T_s$，下游减去半个周期就精确还原 `t0`。理想文件没有有限量程、位数和通道数：`lsb_V`、`offset_V` 写 NaN，`bits`、`channels` 写 0，`range_from` 写 `"ideal"`，文件存 `voltage`（`float64`）而不建 `code`。理想数字化器要求 `digitizer.full_scale_V` 和 `digitizer.offset_V` 都留空。调用自动量程接口或使用 5σ 自动触发时报错。可以使用 `trigger.mode = "all"`，或为边沿触发明确设置 `trigger.level_V`。
 
 ### 量程由波形定
 

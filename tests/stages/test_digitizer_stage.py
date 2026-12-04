@@ -172,6 +172,34 @@ def test_a_scan_point_digitizes_every_job_with_one_range(tmp_path: Path) -> None
     )
 
 
+def test_digitized_point_preserves_per_job_plots_and_supports_ideal(
+    tmp_path: Path,
+) -> None:
+    jobs = []
+    for index, plot_count in enumerate((0, 1)):
+        root = tmp_path / f"ideal_job{index}"
+        root.mkdir()
+        kwargs = make_kwargs(root)
+        kwargs["_files"]["digitizer"] = {"ideal": True}
+        kwargs["device"] = "ideal"
+        kwargs["sampling_rate_GSps"] = None
+        kwargs["full_scale_V"] = None
+        kwargs["offset_V"] = None
+        kwargs["plots"] = plot_count
+        write_readout(root / "readout" / "readout.h5", {1: PULSE_V})
+        jobs.append(kwargs)
+
+    assert digitized_point(jobs) is None
+    assert not (tmp_path / "ideal_job0" / "digitizer" / "plots").exists()
+    assert (
+        tmp_path / "ideal_job1" / "digitizer" / "plots" / "samples_1.png"
+    ).exists()
+    for index in range(2):
+        assert read_digitized(
+            tmp_path / f"ideal_job{index}" / "digitizer" / "digitizer.h5"
+        ).ideal is True
+
+
 def _digitizer_bits() -> int:
     return json.loads(
         Path("src/raser/components/digitizer/toy.json").read_text(encoding="utf-8")

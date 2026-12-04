@@ -1003,19 +1003,20 @@ def test_a_scan_point_triggers_every_job_with_one_level(tmp_path):
         _store(path, part, "falling", first=1 + index * len(part))
         paths.append(path)
     outputs = [tmp_path / f"trigger{index}.h5" for index in range(len(paths))]
-    plots = tmp_path / "plots"
+    plot_paths = [tmp_path / f"plots{index}" for index in range(len(paths))]
 
     resolved, used = write_triggered_point(
-        paths, outputs, _from({"mode": "edge", "source": "CH1"}), plots
+        paths, outputs, _from({"mode": "edge", "source": "CH1"}), plot_paths
     )
 
     expected, _, _ = level_from_waveforms(_pooled_before(paths), "falling")
     assert resolved.channel == "CH1"
     assert used["level_V"] == pytest.approx(expected, rel=0, abs=1e-12)
     assert used["samples_used"] == _pooled_before(paths).size
-    for path in outputs:
+    for path, plot_dir in zip(outputs, plot_paths, strict=True):
         assert _attributes(path)["level_V"] == used["level_V"]
         assert _attributes(path)["level_from"] == "waveforms"
+        assert (plot_dir / "trigger_amplitude.png").exists()
 
 
 def test_a_point_refuses_files_of_different_pulse_edges_and_kinds(tmp_path):
@@ -1028,7 +1029,42 @@ def test_a_point_refuses_files_of_different_pulse_edges_and_kinds(tmp_path):
             [first, second],
             [tmp_path / "a.h5", tmp_path / "b.h5"],
             _from({"mode": "edge", "source": "CH1"}),
-            tmp_path / "plots",
+            [tmp_path / "plots_a", tmp_path / "plots_b"],
+        )
+
+
+def test_write_triggered_rejects_resolved_edge_for_non_edge_modes(tmp_path):
+    path = tmp_path / "digitizer.h5"
+    _write(path, [[1.0, -1.0]])
+    resolved = (
+        _from({"mode": "edge", "source": "CH1", "slope": "falling", "level_V": 0.0}).conditions[0],
+        {"pulse_edge": "falling"},
+    )
+    for condition in (
+        _from({"mode": "all"}),
+        _pattern({"CH1": "low"}),
+    ):
+        with pytest.raises(ValueError, match="resolved_edge is only valid for mode='edge'"):
+            write_triggered(
+                path,
+                tmp_path / "trigger.h5",
+                condition,
+                plot_path=tmp_path / "plots",
+                resolved_edge=resolved,
+            )
+
+
+def test_edge_from_digitized_files_rejects_mismatched_source_electrode_names(tmp_path):
+    first = tmp_path / "first.h5"
+    second = tmp_path / "second.h5"
+    _write(first, [[1.0, -1.0]], electrodes=["a"], file_electrodes=["a"])
+    _write(second, [[1.0, -1.0]], electrodes=["b"], file_electrodes=["b"])
+    with pytest.raises(ValueError, match="source electrode name differs"):
+        write_triggered_point(
+            [first, second],
+            [tmp_path / "t0.h5", tmp_path / "t1.h5"],
+            _from({"mode": "edge", "source": "CH1"}),
+            [tmp_path / "p0", tmp_path / "p1"],
         )
 
 

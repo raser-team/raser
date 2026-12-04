@@ -4,7 +4,6 @@ import os
 
 from raser.core.digitizer.job import range_from_readout_files
 from raser.core.digitizer.job import write_digitized
-from raser.core.digitizer.job import write_digitized_point
 from raser.core.digitizer.settings import DigitizerSettings
 from raser.stages.files import output
 from raser.stages.files import plots
@@ -77,10 +76,13 @@ def digitized(kwargs, position=None):
 def resolve_point_range(readout_paths, kwargs):
     """The one range of a scan point, set from all its readout files.
 
-    ``kwargs`` gives the settings shared by the jobs of the point. The seeds
-    are kwargs["_seeds"] when lifecycle supplies one per file, otherwise
-    kwargs["seed"] for every file."""
+    ``kwargs`` gives the settings shared by the jobs of the point. Returns
+    None for an ideal digitizer or when ``full_scale_V`` is given in config.
+    The seeds are kwargs["_seeds"] when lifecycle supplies one per file,
+    otherwise kwargs["seed"] for every file."""
     _, _, settings = _settings(kwargs)
+    if settings.ideal or settings.full_scale_V is not None:
+        return None
     paths = list(readout_paths)
     seeds = kwargs.get("_seeds")
     if seeds is None:
@@ -91,10 +93,12 @@ def resolve_point_range(readout_paths, kwargs):
 def digitized_point(job_kwargs_list, position=None):
     """Write every job of one scan point with the same range.
 
-    The range is set once from all the jobs' readout files, one line is
-    printed, and every job writes the same lsb_V and offset_V. A job without
-    a readout file at the position is skipped. Returns the resolved
-    DigitizerRange, or None when no job has a readout file."""
+    When the range is null on a real digitizer, it is set once from all the
+    jobs' readout files, one line is printed, and every job writes the same
+    lsb_V and offset_V while keeping its own plots count. A job without a
+    readout file at the position is skipped. Returns the resolved
+    DigitizerRange, or None when no range had to be resolved or no job has a
+    readout file."""
     jobs = list(job_kwargs_list)
     if not jobs:
         raise ValueError("there is no job to digitize")
@@ -106,17 +110,22 @@ def digitized_point(job_kwargs_list, position=None):
                 "the jobs of a scan point must use the same digitizer settings"
             )
     upstream = "readout" if position is None else f"readout.{position}"
-    name = "digitizer" if position is None else f"digitizer.{position}"
     selected = [job for job in jobs if os.path.exists(output(job, upstream))]
     if not selected:
         return None
-    return write_digitized_point(
+    resolved = resolve_point_range(
         [output(job, upstream) for job in selected],
-        [output(job, name) for job in selected],
-        settings,
-        component,
-        [int(job["seed"]) for job in selected],
-        max(int(job["plots"]) for job in selected),
-        [plots(job, name) for job in selected],
-        lambda event: [],
+        {**jobs[0], "_seeds": [int(job["seed"]) for job in selected]},
     )
+    if resolved is not None:
+        if resolved.range_from == "none":
+            print("the scan point has no waveform, the range stays unset")
+        else:
+            print(
+                f"the scan point: range from the waveforms: {resolved.lower_V:.4g} V to "
+                f"{resolved.upper_V:.4g} V; {resolved.beyond} of {resolved.events_seen} "
+                "events go beyond it"
+            )
+    for job in selected:
+        digitized({**job, "_resolved_range": resolved}, position)
+    return resolved

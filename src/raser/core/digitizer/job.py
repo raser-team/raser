@@ -491,15 +491,17 @@ def write_digitized_point(
             "readout_paths, digitizer_paths, seeds, and plot_paths must have "
             "the same length"
         )
-    resolved = range_from_readout_files(readout_paths, settings, seeds)
-    if resolved.range_from == "none":
-        print("the scan point has no waveform, the range stays unset")
-    else:
-        print(
-            f"the scan point: range from the waveforms: {resolved.lower_V:.4g} V to "
-            f"{resolved.upper_V:.4g} V; {resolved.beyond} of {resolved.events_seen} "
-            "events go beyond it"
-        )
+    resolved = None
+    if not settings.ideal and settings.full_scale_V is None:
+        resolved = range_from_readout_files(readout_paths, settings, seeds)
+        if resolved.range_from == "none":
+            print("the scan point has no waveform, the range stays unset")
+        else:
+            print(
+                f"the scan point: range from the waveforms: {resolved.lower_V:.4g} V to "
+                f"{resolved.upper_V:.4g} V; {resolved.beyond} of {resolved.events_seen} "
+                "events go beyond it"
+            )
     for readout_path, digitizer_path, seed, plot_path in zip(
         readout_paths, digitizer_paths, seeds, plot_paths, strict=True
     ):

@@ -275,6 +275,33 @@ def test_a_scan_point_refuses_bad_inputs(tmp_path):
     ideal = DigitizerSettings.from_component("ideal", {"ideal": True}, None, None, None)
     with pytest.raises(ValueError, match="ideal digitizer"):
         range_from_readout_files([path], ideal, [0])
+    resolved = range_from_readout_files([path], settings, [0])
+    with pytest.raises(ValueError, match="ideal digitizer has no finite range"):
+        write_digitized(
+            path,
+            tmp_path / "ideal.h5",
+            ideal,
+            "ideal",
+            0,
+            0,
+            None,
+            lambda event: [],
+            resolved_range=resolved,
+        )
+    assert (
+        write_digitized_point(
+            [path],
+            [tmp_path / "ideal_pt.h5"],
+            ideal,
+            "ideal",
+            [0],
+            0,
+            [None],
+            lambda event: [],
+        )
+        is None
+    )
+    assert read_digitized(tmp_path / "ideal_pt.h5").ideal is True
 
 
 def test_a_waveform_of_one_sampling_point_is_refused_when_setting_the_range(
