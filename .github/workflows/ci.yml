@@ -1,0 +1,136 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  environment:
+    runs-on: ubuntu-22.04
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+    steps:
+      - uses: actions/checkout@v4
+      # the conda specification pins no builds: a new key every week installs
+      # what conda-forge serves now
+      - id: key
+        run: echo "key=conda-linux-64-$(date -u +%G-%V)-${{ hashFiles('env/conda-linux-x86.yml', 'env/uv.txt', 'env/uv-dev.txt', 'env/install_conda.sh') }}" >> "$GITHUB_OUTPUT"
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            .conda/envs/raser
+            .venv
+          key: ${{ steps.key.outputs.key }}
+          lookup-only: true
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: conda-incubator/setup-miniconda@v3
+        with:
+          miniforge-version: latest
+          auto-activate-base: false
+      - if: steps.cache.outputs.cache-hit != 'true'
+        shell: bash -el {0}
+        run: env/install_conda.sh
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .conda/envs/raser
+            .venv
+          key: ${{ steps.key.outputs.key }}
+
+  lint:
+    needs: environment
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: conda-incubator/setup-miniconda@v3
+        with:
+          miniforge-version: latest
+          auto-activate-base: false
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            .conda/envs/raser
+            .venv
+          key: ${{ needs.environment.outputs.key }}
+          fail-on-cache-miss: true
+      - shell: bash -el {0}
+        run: |
+          source env/setup_cvmfs.sh conda
+          make lint
+
+  typecheck:
+    needs: environment
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: conda-incubator/setup-miniconda@v3
+        with:
+          miniforge-version: latest
+          auto-activate-base: false
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            .conda/envs/raser
+            .venv
+          key: ${{ needs.environment.outputs.key }}
+          fail-on-cache-miss: true
+      - shell: bash -el {0}
+        run: |
+          source env/setup_cvmfs.sh conda
+          make typecheck
+
+  tests:
+    needs: environment
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: conda-incubator/setup-miniconda@v3
+        with:
+          miniforge-version: latest
+          auto-activate-base: false
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            .conda/envs/raser
+            .venv
+          key: ${{ needs.environment.outputs.key }}
+          fail-on-cache-miss: true
+      - shell: bash -el {0}
+        run: |
+          source env/setup_cvmfs.sh conda
+          make tests
+      - name: examples/ is left as checked out
+        run: test -z "$(git status --short examples/)"
+
+  marked-tests:
+    needs: environment
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: conda-incubator/setup-miniconda@v3
+        with:
+          miniforge-version: latest
+          auto-activate-base: false
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            .conda/envs/raser
+            .venv
+          key: ${{ needs.environment.outputs.key }}
+          fail-on-cache-miss: true
+      - shell: bash -el {0}
+        run: |
+          source env/setup_cvmfs.sh conda
+          python -m pytest -m "(root or devsim or geant4 or ngspice or slow) and not hardware"
+      - name: examples/ is left as checked out
+        run: test -z "$(git status --short examples/)"
