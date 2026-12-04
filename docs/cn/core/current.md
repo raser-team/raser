@@ -136,7 +136,7 @@ $$G(z) = M(z) - 1 = \frac{K(z)}{1 - \int_{0}^{W} \alpha_p(z')\,K(z')\,dz'} - 1 \
 - `"vanOverstraeten"`（Si 缺省）：van Overstraeten–de Man 分段 Chynoweth 定律，场强低于 $1.75\times 10^5\ \text{V/cm}$ 时置零 [8]；经光学声子能量 $\hbar\omega = 0.063\ \text{eV}$ 引入的温度因子，物理来源见 [12]，这种写法取自 [13]。
 - `"Okuto"`（Si）：Okuto–Crowell 模型，场强不高于 $1.0\times 10^5\ \text{V/cm}$ 时置零 [9]。
 - `"Hatakeyama"`（4H-SiC 缺省）：Hatakeyama 各向异性模型，按相对 $\langle 0001\rangle$ 偏向 $\langle 11\bar{2}0\rangle$ 的 $4^\circ$ 偏轴角计算，场强不高于 $10^4\ \text{V/cm}$ 时置零 [10, 11]；经光学声子能量 $\hbar\omega = 0.19\ \text{eV}$ 引入的温度因子，物理来源见 [12]，取值见 [14]（原文只对电子给出，代码对空穴也取这个值）。
-- `"Fine_exponential_models"`（4H-SiC）：Thornber 形式，取 Konstantinov 的 4H-SiC 参数，式子见 [model.md](model.md) 式 (17)。
+- `"Thornber"`（4H-SiC）：Thornber 形式，取 Konstantinov 的 4H-SiC 参数，式子见 [model.md](model.md) 式 (17)。
 
 ## 算法
 
@@ -350,7 +350,7 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 | `trapping_model.spatial_variation.interface.depth_um`, `.profile_um`, `.factor.electron`, `.factor.hole` | 无（`interface.enabled` 为真时必选） | $\mu\text{m}$, $\mu\text{m}$, 无, 无 | 增强范围 $d_0$、衰减长度 $\lambda$、接触面上的倍数 $F$；数值无出处、待拟合 |
 | `trapping_model.enabled`, `trapping_model.lifetime_enabled` | 未写为不限制 | 无 | 写成 `false` 时关掉俘获、寿命衰减，只能关不能开 |
 | `mobility_model` | 材料缺省模型 | 无 | 漂移与扩散的迁移率模型，见 [model.md](model.md) |
-| `enable_gain`, `avalanche_model` | `False`, 材料缺省模型 | 无 | `enable_gain` 为真时 `has_avalanche` 为真并启用 `CalCurrentGain`；支持 `"vanOverstraeten"`、`"Okuto"`、`"Hatakeyama"`、`"Fine_exponential_models"` |
+| `enable_gain`, `avalanche_model` | `False`, 材料缺省模型 | 无 | `enable_gain` 为真时 `has_avalanche` 为真并启用 `CalCurrentGain`；支持 `"vanOverstraeten"`、`"Okuto"`、`"Hatakeyama"`、`"Thornber"` |
 | `gain_pair_threshold` | `0.05` | 对 | `"local_path"` 模式下触发发射新增益团簇的最小累积对数（负值截断为 `0.0`） |
 | `gain_max_carriers` | `50000` | 团簇 | `"local_path"` 模式下单事例允许生成的最大增益团簇数；$\le 0$ 时不设上限 |
 | `local_gain_emit_slices` | `1` | 团簇 | `"local_path"` 模式下每次发射沿步段等分生成的子团簇数（至少 `1`） |

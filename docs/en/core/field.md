@@ -59,7 +59,7 @@ where $\alpha_n$, $\alpha_p$ are the electron and hole impact ionization coeffic
 Only when `has_avalanche` is true (`enable_gain` true in the device file) does `physics_avalanche.CreateImpactGeneration` write the `impact_ionization` of the device's `Material` as the edge models `Ion_coeff_n`, `Ion_coeff_p`, the same formula as the multiplication of [current.md](current.md); the model is chosen by the device file's `avalanche_model`, the material's default when absent:
 
 - `Silicon`: `"vanOverstraeten"` (default), van Overstraeten–de Man coefficients [4]; `"Okuto"`, Okuto–Crowell coefficients (Eq. (13) of [model.md](model.md));
-- `SiliconCarbide`: `"Hatakeyama"` (default), Hatakeyama coefficients [5]; `"Fine_exponential_models"`, Thornber coefficients [13, 14] (Eq. (17) of [model.md](model.md));
+- `SiliconCarbide`: `"Hatakeyama"` (default), Hatakeyama coefficients [5]; `"Thornber"`, Thornber coefficients [13, 14] (Eq. (17) of [model.md](model.md));
 - `Diamond`: no avalanche model.
 
 A name the material cannot select raises `ValueError` when `Material` is constructed, so the field solve and current both fail at this step.

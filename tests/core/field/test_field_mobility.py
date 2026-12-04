@@ -137,7 +137,7 @@ def test_the_derivative_of_an_edge_mobility_in_the_potential_is_its_slope_in_the
 
 @pytest.mark.parametrize(
     ("material", "avalanche_model"),
-    [("Si", "Okuto"), ("Si", "vanOverstraeten"), ("SiC", "Hatakeyama"), ("SiC", "Fine_exponential_models")],
+    [("Si", "Okuto"), ("Si", "vanOverstraeten"), ("SiC", "Hatakeyama"), ("SiC", "Thornber")],
 )
 def test_the_solver_takes_the_impact_ionization_the_device_names(device, material, avalanche_model) -> None:
     field = 3e5 if material == "Si" else 2e6 if avalanche_model == "Hatakeyama" else 3e6

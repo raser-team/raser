@@ -34,7 +34,7 @@ AVALANCHE_MODELS = {
     "Si": {"vanOverstraeten": VAN_OVERSTRAETEN, "Okuto": OKUTO},
     "SiC": {
         "Hatakeyama": {"electron": hatakeyama("electron"), "hole": hatakeyama("hole")},
-        "Fine_exponential_models": THORNBER,
+        "Thornber": THORNBER,
     },
     "Diamond": {},
 }

@@ -73,7 +73,7 @@ def test_a_material_without_an_avalanche_model_cannot_amplify() -> None:
 
 
 def test_an_avalanche_model_the_material_lacks_is_refused() -> None:
-    # 4H-SiC has Hatakeyama and Fine_exponential_models, not Okuto
+    # 4H-SiC has Hatakeyama and Thornber, not Okuto
     content = json.loads(device_file("SICAR-1").read_text(encoding="utf-8"))
     with pytest.raises(ValueError, match="Okuto"):
         Detector("SICAR-1", {**content, "enable_gain": True, "avalanche_model": "Okuto"})
