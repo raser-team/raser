@@ -142,7 +142,7 @@ Physical models are registered by name and selected by name in device files; eac
 2. **Validating layout and deriving attributes (`Detector.__init__`)**:
    - Deep-copies the JSON dictionary into `device_dict`, assigns all top-level keys to identically named attributes of `Detector`, and extracts `voltage = float(device_dict["bias"]["voltage"])` (in `V`) and `dimension = device_dict.get("field_dimension", device_dict["default_dimension"])`.
    - Validates that `electrodes` is one of `("pad", "strip", "pixel")`, and that `device_dict` contains all keys in `LAYOUT_KEYS[electrodes]` and no keys exclusive to another layout; otherwise raises `ValueError`.
-   - Reads the optional key `mobility_model` (`None` when absent, the material's default); the avalanche flag `has_avalanche = bool(enable_gain)`; when `has_avalanche` is true, `avalanche_model` is the model of `Material(material, avalanche_model=...)` (the material's default when absent), and a material without an avalanche model raises `ValueError`.
+   - Reads the optional key `mobility_model`; for `"Si"`, `"SiC"` and `"Diamond"` it validates through `Material` and normalizes to a concrete name at construction (the material's default when absent, `ValueError` for an unknown name), other materials keep the value; the avalanche flag `has_avalanche = bool(enable_gain)`; when `has_avalanche` is true, `avalanche_model` is the model of `Material(material, avalanche_model=...)` (the material's default when absent), and a material without an avalanche model raises `ValueError`.
 
 ### `field` Stage (`stages/field`, `core/field`)
 

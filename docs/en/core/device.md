@@ -71,7 +71,7 @@ The table below lists all module-level constants, layout constraint tables, and 
    - Else if `self.is_pixel` (`self.electrodes == 'pixel'`) is true, set `self.read_ele_num = self.x_ele_num * self.y_ele_num`.
    - Else (`self.electrodes == 'pad'`), set `self.x_ele_num = 1`, `self.y_ele_num = 1`, and `self.read_ele_num = 1`.
 7. **Validate and compute the avalanche multiplication switch**:
-   - Read `self.mobility_model = self.device_dict.get('mobility_model')` (default `None`, the material's default model) and `self.has_avalanche = bool(self.device_dict.get('enable_gain', False))`.
+   - Read the raw value `raw_mobility_model = self.device_dict.get('mobility_model')`. When `device_dict.get('material')` is in `RELATIVE_PERMITTIVITY` (`"Si"`, `"SiC"`, `"Diamond"`), build `Material(self.material, mobility_model=raw_mobility_model)` and take its `mobility_model` as `self.mobility_model`, validating and normalizing to a concrete model name at construction (absent or `None` normalizes to the material's default, an unknown name or one of another material raises `ValueError`); other materials (such as `"GaN"`) keep the JSON value. Then read `self.has_avalanche = bool(self.device_dict.get('enable_gain', False))`.
    - If `self.has_avalanche` is true, set `self.avalanche_model = Material(self.material, avalanche_model=self.device_dict.get('avalanche_model')).avalanche_model` (the material's default when absent; `Material` raises `ValueError` for an unknown name); raise `ValueError` (``gain is enabled but <material> has no avalanche model``) when it is `None` (`"Diamond"`).
    - If `self.has_avalanche` is false, set `self.avalanche_model = self.device_dict.get('avalanche_model')`, unused.
 8. **Derive single-electrode pitch**:
@@ -117,7 +117,7 @@ A `Detector` instance provides the following on-demand properties and methods at
 | `is_strip`, `is_pixel` | `bool` | None | Whether `electrodes` is `"strip"` or `"pixel"` |
 | `x_ele_num`, `y_ele_num`, `read_ele_num` | `int` | count | Readout electrode counts along $x$, $y$, and total |
 | `p_x`, `p_y` | `float \| int` | $\mu\text{m}$ | Pitch or dimension of a single readout electrode along $x$ and $y$ |
-| `mobility_model` | `str \| None` | None | Mobility model name, `None` for the material's default |
+| `mobility_model` | `str \| None` | None | Mobility model name; `"Si"`, `"SiC"` and `"Diamond"` are normalized to a concrete name at construction, other materials keep the JSON value (`None` for the material's default) |
 | `avalanche_model` | `str \| None` | None | Impact ionization multiplication model name; the material's default already put in when `has_avalanche` is true |
 | `has_avalanche` | `bool` | None | `bool(enable_gain)` |
 | `capacitance` | `float \| None` | $\text{pF}$ | Single-electrode junction capacitance (explicit value, parallel-plate estimate, or `None` for 3D models) |
@@ -153,7 +153,7 @@ Users can configure the device JSON keys listed in the tables below; vacuum perm
 | `temperature` | None (required downstream) | $\text{K}$ | Detector operating temperature (mapped verbatim as an attribute) |
 | `doping` | None (required for field solving or diffusion-only collection) | $\text{cm}^{-3}$ | Doping object containing `"Acceptors"` and `"Donors"` expressions along depth (in $\text{cm}$) and optional irradiation doping terms `"Acceptors_ir"`, `"Donors_ir"` (mapped verbatim as an attribute) |
 | `irradiation` | When absent, `irradiation_model = None`, `irradiation_flux = 0` | `"irradiation_flux"` in $\text{cm}^{-2}$ (`neq/cm^2`) | Irradiation object; when present, must contain both `"irradiation_model"` (`"XingChen"`, `"Perugia"`, `"Schwandt"`, `"CommonDefect"`) and `"irradiation_flux"`, extracted as `irradiation_model` and `irradiation_flux` |
-| `mobility_model` | The material's default | None | Mobility model name, see [model.md](model.md) |
+| `mobility_model` | The material's default | None | Mobility model name, see [model.md](model.md); `"Si"`, `"SiC"` and `"Diamond"` are validated and normalized to a concrete name when the `Detector` is built, an unknown name raising `ValueError` |
 | `avalanche_model` | The material's default | None | Impact ionization multiplication model name, one of the names in `AVALANCHE_MODELS` of the material (see [model.md](model.md)) |
 | `enable_gain` | `False` | None | Whether carrier multiplication is enabled, as a boolean `has_avalanche` |
 
