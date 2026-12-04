@@ -58,7 +58,7 @@ def seeded(monkeypatch: pytest.MonkeyPatch) -> list[int]:
 def _kwargs(**given: Any) -> dict[str, Any]:
     kwargs: dict[str, Any]
     kwargs = {"jobs": None, "batch": False, "mem": 1, "seed": 42, "dry_run": False}
-    kwargs.update(scan=[], same_seeds=False, _entry_command_prefix=("toy",))
+    kwargs.update(_entry_command_prefix=("toy",))
     return {**kwargs, **given}
 
 
@@ -77,12 +77,14 @@ def _experiment_config(
 
 def _gain_config(folder: Path, **values: Any) -> Path:
     """config.json of the toy experiment of GAIN, its settings as they were."""
-    return _experiment_config(folder, gain=5, width=1.0, **values)
+    return _experiment_config(folder, **{**{"gain": 5, "width": 1.0}, **values})
 
 
 def _chain_config(folder: Path, **values: Any) -> Path:
     """config.json of the toy chain of _chain, its settings as they were."""
-    return _experiment_config(folder, device="dev", source="beta", voltage=None, amplifier="standard", **values)
+    return _experiment_config(
+        folder, **{**{"device": "dev", "source": "beta", "voltage": None, "amplifier": "standard"}, **values}
+    )
 
 
 TOY = Workflow(name="toy", job=lambda options: None, device=False)
@@ -377,10 +379,9 @@ def _folders(started: list[Any], experiment: Path) -> list[str]:
 def test_a_scan_runs_every_value_and_every_value_gets_a_folder_named_by_the_scanned_key(
     started: list[Any], disk: dict[str, Any], tmp_path: Path
 ) -> None:
-    scan = ["voltage=200,300"]
-    _experiment_config(tmp_path / "toy", device="dev", voltage=None)
+    _experiment_config(tmp_path / "toy", device="dev", scan={"voltage": [200, 300]}, voltage=None)
 
-    execute(BIASED, _kwargs(det_name="dev", voltage=None, scan=scan, jobs=2))
+    execute(BIASED, _kwargs(det_name="dev", voltage=None, jobs=2))
 
     experiment = tmp_path / "toy"
     assert _folders(started, experiment) == ["voltage_200/seed_42", "voltage_300/seed_42"]
@@ -391,10 +392,9 @@ def test_a_scan_runs_every_value_and_every_value_gets_a_folder_named_by_the_scan
 def test_a_scanned_address_is_written_into_the_file_of_each_point(
     started: list[Any], disk: dict[str, Any], tmp_path: Path
 ) -> None:
-    scan = ["device.bias.voltage=200,300"]
-    _experiment_config(tmp_path / "toy", device="dev")
+    _experiment_config(tmp_path / "toy", device="dev", scan={"device.bias.voltage": [200, 300]})
 
-    execute(TOY_DEVICE, _kwargs(det_name="dev", scan=scan, jobs=2))
+    execute(TOY_DEVICE, _kwargs(det_name="dev", jobs=2))
 
     experiment = tmp_path / "toy"
     assert _folders(started, experiment) == ["bias.voltage_200/seed_42", "bias.voltage_300/seed_42"]
@@ -405,20 +405,20 @@ def test_a_scanned_address_is_written_into_the_file_of_each_point(
     assert scanned["options"]["device.bias.voltage"] == 300
 
 
-@pytest.mark.parametrize("where", ["command line", "config"])
 def test_a_name_the_config_gives_an_address_names_the_folders_and_may_be_scanned(
-    started: list[Any], disk: dict[str, Any], tmp_path: Path, where: str
+    started: list[Any], disk: dict[str, Any], tmp_path: Path
 ) -> None:
     experiment = tmp_path / "toy"
     experiment.mkdir()
-    config: dict[str, Any]
-    config = {"workflow": "toy", "device": "dev", "names": {"device.bias.voltage": "bias"}}
-    if where == "config":
-        config["scan"] = {"bias": [200, 300]}
+    config = {
+        "workflow": "toy",
+        "device": "dev",
+        "names": {"device.bias.voltage": "bias"},
+        "scan": {"bias": [200, 300]},
+    }
     (experiment / "config.json").write_text(json.dumps(config))
-    scan = ["bias=200,300"] if where == "command line" else []
 
-    execute(TOY_DEVICE, _kwargs(det_name="dev", scan=scan, jobs=2))
+    execute(TOY_DEVICE, _kwargs(det_name="dev", jobs=2))
 
     assert _folders(started, experiment) == ["bias_200/seed_42", "bias_300/seed_42"]
     scanned = _record(experiment / "bias_300" / "seed_42")
@@ -430,18 +430,17 @@ def test_two_scanned_addresses_that_end_alike_stop_the_command_until_one_is_name
     started: list[Any], disk: dict[str, Any], tmp_path: Path
 ) -> None:
     disk["spare"] = {"bias": {"voltage": 1.0}}
-    scan = ["device.bias.voltage=200,300", "device.spare.bias.voltage=1,2"]
-    _experiment_config(tmp_path / "toy", device="dev")
+    scan = {"device.bias.voltage": [200, 300], "device.spare.bias.voltage": [1, 2]}
+    _experiment_config(tmp_path / "toy", device="dev", scan=scan)
 
     with pytest.raises(ValueError, match="would both be 'bias.voltage'"):
-        execute(TOY_DEVICE, _kwargs(det_name="dev", scan=scan, jobs=2))
+        execute(TOY_DEVICE, _kwargs(det_name="dev", jobs=2))
     assert started == []
 
     experiment = tmp_path / "toy"
-    experiment.mkdir(exist_ok=True)
-    config = {"workflow": "toy", "device": "dev", "names": {"device.spare.bias.voltage": "spare"}}
+    config = {"workflow": "toy", "device": "dev", "names": {"device.spare.bias.voltage": "spare"}, "scan": scan}
     (experiment / "config.json").write_text(json.dumps(config))
-    execute(TOY_DEVICE, _kwargs(det_name="dev", scan=scan, jobs=2))
+    execute(TOY_DEVICE, _kwargs(det_name="dev", jobs=2))
 
     assert _folders(started, experiment) == [
         "bias.voltage_200_spare_1/seed_42",
@@ -464,9 +463,9 @@ def test_two_scanned_addresses_that_end_alike_stop_the_command_until_one_is_name
 def test_an_address_that_leads_nowhere_stops_the_command_and_says_where(
     started: list[Any], disk: dict[str, Any], tmp_path: Path, address: str, broken: str
 ) -> None:
-    _experiment_config(tmp_path / "toy", device="dev")
+    _experiment_config(tmp_path / "toy", device="dev", scan={address: [1, 2]})
     with pytest.raises(ValueError, match=broken):
-        execute(TOY_DEVICE, _kwargs(det_name="dev", scan=[f"{address}=1,2"], jobs=2))
+        execute(TOY_DEVICE, _kwargs(det_name="dev", jobs=2))
 
     assert started == []
     assert sorted(path.name for path in (tmp_path / "toy").iterdir()) == ["config.json"]
@@ -475,10 +474,9 @@ def test_an_address_that_leads_nowhere_stops_the_command_and_says_where(
 def test_two_scanned_options_give_every_combination_named_by_both_keys(
     started: list[Any], tmp_path: Path
 ) -> None:
-    scan = ["gain=5,7", "width=1.0,2.0"]
-    _gain_config(tmp_path / "toy")
+    _gain_config(tmp_path / "toy", scan={"gain": [5, 7], "width": [1.0, 2.0]})
 
-    execute(GAIN, _kwargs(gain=None, width=None, scan=scan, jobs=2))
+    execute(GAIN, _kwargs(gain=None, width=None, jobs=2))
 
     assert _folders(started, tmp_path / "toy") == [
         "gain_5_width_1/seed_42",
@@ -491,11 +489,10 @@ def test_two_scanned_options_give_every_combination_named_by_both_keys(
 def test_two_combinations_that_would_name_one_folder_stop_the_command_before_any_job(
     started: list[Any], tmp_path: Path
 ) -> None:
-    scan = ["gain=5_width_1,5", "width=2,1_width_2"]
-    _gain_config(tmp_path / "toy")
+    _gain_config(tmp_path / "toy", scan={"gain": ["5_width_1", 5], "width": [2, "1_width_2"]})
 
     with pytest.raises(ValueError, match="gain_5_width_1_width_2"):
-        execute(GAIN, _kwargs(gain=None, width=None, scan=scan, jobs=2))
+        execute(GAIN, _kwargs(gain=None, width=None, jobs=2))
 
     assert started == []
     assert sorted(path.name for path in (tmp_path / "toy").iterdir()) == ["config.json"]
@@ -515,51 +512,38 @@ def test_a_value_given_for_an_option_the_config_scans_runs_only_that_value(
     assert _options(experiment / "seed_42")["gain"] == 9
 
 
-def test_the_first_run_writes_its_scan_to_the_config_and_later_runs_repeat_it(
+def test_runs_read_the_scan_from_config_json_and_ignore_stray_scan_or_set_kwargs(
     started: list[Any], tmp_path: Path
 ) -> None:
-    _gain_config(tmp_path / "toy")
-    execute(GAIN, _kwargs(gain=None, width=None, scan=["gain=5,7"], seed=1, jobs=2))
+    _gain_config(tmp_path / "toy", scan={"gain": [5, 7]})
+    config_path = tmp_path / "toy" / "config.json"
+    before = config_path.read_bytes()
+
+    execute(GAIN, _kwargs(gain=None, width=None, scan=["gain=9"], set=["width=2.5"], seed=1, jobs=2))
     execute(GAIN, _kwargs(gain=None, width=None, seed=2, jobs=2))
 
+    assert config_path.read_bytes() == before
     assert _folders(started, tmp_path / "toy") == [
         "gain_5/seed_1",
         "gain_7/seed_1",
         "gain_5/seed_2",
         "gain_7/seed_2",
     ]
+    assert _options(tmp_path / "toy" / "gain_5" / "seed_1")["width"] == 1.0
 
 
-def test_a_scan_given_once_the_experiment_exists_joins_its_config(
+def test_a_scan_by_short_name_in_config_names_the_folders_without_rewriting_config(
     started: list[Any], tmp_path: Path
 ) -> None:
     experiment = tmp_path / "toy"
     experiment.mkdir()
-    config = {"workflow": "toy", "set": {"gain": 5}, "scan": {"width": [1.0, 2.0]}}
+    config = {"workflow": "toy", "set": {"width": 1.0}, "scan": {"g": [6, 7]}, "names": {"gain": "g"}}
     (experiment / "config.json").write_text(json.dumps(config))
+    before = (experiment / "config.json").read_bytes()
 
-    execute(GAIN, _kwargs(gain=None, width=None, scan=["gain=5,7"], seed=1, jobs=2))
-    execute(GAIN, _kwargs(gain=None, width=None, seed=2, jobs=2))
-
-    written = json.loads((experiment / "config.json").read_text())
-    assert written["scan"] == {"width": [1.0, 2.0], "gain": [5, 7]}
-    assert "width_2_gain_7/seed_2" in _folders(started, experiment)
-
-
-def test_a_later_scan_by_short_name_or_address_leaves_one_entry_and_the_last_values(
-    started: list[Any], tmp_path: Path
-) -> None:
-    experiment = tmp_path / "toy"
-    experiment.mkdir()
-    config = {"workflow": "toy", "set": {"width": 1.0}, "scan": {"g": [5, 7]}, "names": {"gain": "g"}}
-    (experiment / "config.json").write_text(json.dumps(config))
-
-    execute(GAIN, _kwargs(gain=None, width=None, scan=["gain=8,9"], seed=1, jobs=2))
-    execute(GAIN, _kwargs(gain=None, width=None, scan=["g=6,7"], seed=2, jobs=2))
-    started.clear()
     execute(GAIN, _kwargs(gain=None, width=None, seed=3, jobs=2))
 
-    assert json.loads((experiment / "config.json").read_text())["scan"] == {"gain": [6, 7]}
+    assert (experiment / "config.json").read_bytes() == before
     assert _folders(started, experiment) == ["g_6/seed_3", "g_7/seed_3"]
 
 
@@ -567,9 +551,9 @@ def test_an_option_without_a_default_can_be_scanned_and_every_value_gets_a_folde
     started: list[Any], tmp_path: Path
 ) -> None:
     workflow = GAIN
-    _experiment_config(tmp_path / "toy", width=1.0)
+    _experiment_config(tmp_path / "toy", scan={"gain": [5, 7]}, width=1.0)
 
-    execute(workflow, _kwargs(gain=None, width=None, scan=["gain=5,7"], jobs=2))
+    execute(workflow, _kwargs(gain=None, width=None, jobs=2))
 
     assert _folders(started, tmp_path / "toy") == ["gain_5/seed_42", "gain_7/seed_42"]
 
@@ -632,9 +616,9 @@ def test_the_finished_jobs_of_a_folder_come_from_the_workflow_and_device_its_con
     monkeypatch.setattr(workflow_module, "WORKFLOWS", {})
     for workflow in (BIASED, other):
         workflow.attach(argparse.ArgumentParser())
-    _experiment_config(tmp_path / "toy", device="dev", voltage=None)
+    _experiment_config(tmp_path / "toy", device="dev", scan={"voltage": [200, 300]}, voltage=None)
     _experiment_config(tmp_path / "other", name="other", device="dev", gain=5)
-    execute(BIASED, _kwargs(det_name="dev", voltage=None, scan=["voltage=200,300"], jobs=2))
+    execute(BIASED, _kwargs(det_name="dev", voltage=None, jobs=2))
     execute(other, _kwargs(det_name="dev", gain=None, jobs=1))
 
     points = workflow_module.finished_in(tmp_path / "toy")
@@ -673,10 +657,9 @@ def _finished(experiment: Path) -> list[tuple[str, int, list[str]]]:
 def test_finished_lists_every_point_with_the_jobs_of_all_its_seed_folders(
     started: list[Any], tmp_path: Path
 ) -> None:
-    scan = ["gain=5,7"]
-    _gain_config(tmp_path / "toy")
-    execute(GAIN, _kwargs(gain=None, width=None, scan=scan, seed=1, jobs=2))
-    execute(GAIN, _kwargs(gain=None, width=None, scan=scan, seed=2, jobs=1))
+    _gain_config(tmp_path / "toy", scan={"gain": [5, 7]})
+    execute(GAIN, _kwargs(gain=None, width=None, seed=1, jobs=2))
+    execute(GAIN, _kwargs(gain=None, width=None, seed=2, jobs=1))
 
     assert _finished(tmp_path / "toy") == [
         ("gain_5", 5, ["seed_1:0", "seed_1:1", "seed_2:0"]),
@@ -709,7 +692,7 @@ def test_finished_leaves_out_a_folder_kept_aside_and_takes_any_commit(
 
 def _point_seeds(seeded: list[int], experiment: Path, **given: Any) -> list[list[int]]:
     """Job seeds of the two points of a gain scan, for job indices 0 and 1."""
-    execute(GAIN, _kwargs(gain=None, width=None, scan=["gain=5,7"], jobs=2, **given))
+    execute(GAIN, _kwargs(gain=None, width=None, jobs=2, **given))
     seeds = []
     for point in ("gain_5", "gain_7"):
         seeded.clear()
@@ -722,35 +705,53 @@ def _point_seeds(seeded: list[int], experiment: Path, **given: Any) -> list[list
     return seeds
 
 
-def test_points_draw_different_job_seeds_unless_same_seeds_is_given(
+def test_points_draw_independent_deterministic_job_seeds_and_record_job_seeds(
     started: list[Any], seeded: list[int], tmp_path: Path
 ) -> None:
-    _gain_config(tmp_path / "toy")
-    root, seven = _point_seeds(seeded, tmp_path / "toy")
-    assert not set(root) & set(seven)
+    _gain_config(tmp_path / "toy", scan={"gain": [5, 7]})
+    five, seven = _point_seeds(seeded, tmp_path / "toy")
+    assert not set(five) & set(seven)
+    assert five[0] != five[1]
+    assert five == [nodes.job_seed(42, 0, {"gain": 5}), nodes.job_seed(42, 1, {"gain": 5})]
+    assert seven == [nodes.job_seed(42, 0, {"gain": 7}), nodes.job_seed(42, 1, {"gain": 7})]
+    record = _record(tmp_path / "toy" / "gain_5" / "seed_42")
+    assert "same_seeds" not in record and "measured" not in record
+    assert record["axes"] == {"gain": 5}
+    assert record["job_seeds"] == {"0": five[0], "1": five[1]}
 
-    root, seven = _point_seeds(seeded, tmp_path / "toy", same_seeds=True)
-    assert root == seven
-    assert root[0] != root[1]
 
-
-def test_same_seeds_in_the_config_holds_without_the_option(
-    started: list[Any], seeded: list[int], tmp_path: Path
-) -> None:
-    experiment = tmp_path / "toy"
-    experiment.mkdir()
-    (experiment / "config.json").write_text(
+def test_same_seeds_in_config_json_is_refused(tmp_path: Path) -> None:
+    flat = tmp_path / "flat"
+    flat.mkdir()
+    (flat / "config.json").write_text(
         json.dumps({"workflow": "toy", "set": {"gain": 5, "width": 1.0}, "scan": {}, "same_seeds": True})
     )
+    with pytest.raises(ValueError, match="same_seeds is no longer a config.json key"):
+        workflow_module.read_config(GAIN, flat)
 
-    root, seven = _point_seeds(seeded, experiment)
-
-    assert root == seven
+    sectioned = tmp_path / "sectioned"
+    sectioned.mkdir()
+    (sectioned / "config.json").write_text(
+        json.dumps(
+            {
+                "workflow": "toy",
+                "device": "dev",
+                "deposit": {"beam": "beta", "plots": 7, "limit": None},
+                "current": {"plots": 3},
+                "readout": {"amplifier": "standard"},
+                "analysis": {"cuts": [1, 2]},
+                "names": {},
+                "same_seeds": False,
+            }
+        )
+    )
+    with pytest.raises(ValueError, match="no same_seeds in a config.json"):
+        workflow_module.read_config(_in_sections([]), sectioned)
 
 
 def _plain(**given: Any) -> dict[str, Any]:
     """The options of a command of a workflow without seeds."""
-    kwargs: dict[str, Any] = {"batch": False, "mem": 1, "dry_run": False, "scan": []}
+    kwargs: dict[str, Any] = {"batch": False, "mem": 1, "dry_run": False}
     return {**kwargs, "_entry_command_prefix": ("toy",), **given}
 
 
@@ -762,10 +763,10 @@ def test_without_seeds_the_job_of_every_point_runs_in_the_point_folder_at_every_
         name="toy", job=received.append, keys=("x",),
         device=False, seeds=False,
     )
-    _experiment_config(tmp_path / "toy", x=1)
+    _experiment_config(tmp_path / "toy", scan={"x": [1, 2]}, x=1)
 
-    execute(workflow, _plain(scan=["x=1,2"]))
-    execute(workflow, _plain(scan=["x=1,2"]))
+    execute(workflow, _plain())
+    execute(workflow, _plain())
 
     experiment = tmp_path / "toy"
     assert [options["_run_path"] for options in received] == [
@@ -776,7 +777,6 @@ def test_without_seeds_the_job_of_every_point_runs_in_the_point_folder_at_every_
     assert _record(experiment / "x_2") == {
         "point": "x_2", "commit": "abc", "options": {"x": 2}, "files": {}, "jobs": 1,
     }
-    assert "same_seeds" not in json.loads((experiment / "config.json").read_text())
     assert [(name, len(done)) for name, _, done in
             workflow_module.finished(workflow, _plain(), experiment)] == [("x_1", 1), ("x_2", 1)]
 
@@ -881,9 +881,9 @@ def test_without_seeds_a_point_whose_folder_begins_with_seed_counts_as_finished(
         name="toy", job=lambda options: None, keys=("seed_layer",),
         device=False, seeds=False,
     )
-    _experiment_config(tmp_path / "toy", seed_layer=1)
+    _experiment_config(tmp_path / "toy", scan={"seed_layer": [1, 2]}, seed_layer=1)
 
-    execute(workflow, _plain(scan=["seed_layer=1,2"]))
+    execute(workflow, _plain())
 
     points = workflow_module.finished(workflow, _plain(), tmp_path / "toy")
     assert [(name, len(done)) for name, _, done in points] == [("seed_layer_1", 1), ("seed_layer_2", 1)]
@@ -903,7 +903,7 @@ def test_each_of_several_points_runs_in_a_process_of_its_own_and_one_failing_lea
     workflow = Workflow(
         name="toy", job=job, keys=("x",), device=False, seeds=False
     )
-    _experiment_config(tmp_path / "toy", x=1)
+    _experiment_config(tmp_path / "toy", scan={"x": [1, 2, 3]}, x=1)
 
     def own_process(workflow, kwargs, words: list[str]) -> None:
         """What the command `words` does in its process, and how it ends there."""
@@ -917,7 +917,7 @@ def test_each_of_several_points_runs_in_a_process_of_its_own_and_one_failing_lea
     experiment = tmp_path / "toy"
 
     with pytest.raises(SystemExit) as stopped:
-        execute(workflow, _plain(scan=["x=1,2,3"]))
+        execute(workflow, _plain())
 
     assert ran == [1, 2, 3]
     assert commands == [
@@ -1175,29 +1175,56 @@ def _marks(folder: Path) -> list[str]:
     return sorted(path.name for path in (folder / "batch").glob("*.done"))
 
 
-def test_a_scanned_option_of_a_slice_with_new_events_runs_every_slice_in_each_point(
+def test_scanning_voltage_shares_upstream_deposits_and_branches_downstream_slices(
     started: list[Any], seeded: list[int], disk: dict[str, Any], ran: list[tuple[str, Any]], tmp_path: Path
 ) -> None:
-    _chain_config(tmp_path / "toy")
-    execute(_chain(ran), _chain_kwargs(scan=["voltage=200,300"]))
+    _chain_config(tmp_path / "toy", scan={"voltage": [200, 300]})
+    execute(_chain(ran), _chain_kwargs())
 
     assert ran == [
         ("deposits", "beta"),
         ("currents", 200),
         ("waveforms", "standard"),
-        ("deposits", "beta"),
         ("currents", 300),
         ("waveforms", "standard"),
     ]
-    assert "deposits_0.done" in _marks(tmp_path / "toy" / "voltage_300" / "seed_42")
-    assert seeded[0] != seeded[3]  # the two points have deposits of their own
+    experiment = tmp_path / "toy"
+    assert "deposits_0.done" in _marks(experiment / "seed_42")
+    assert "currents_0.done" in _marks(experiment / "voltage_300" / "seed_42")
+    assert len(seeded) == 5
+    # Upstream deposits ran once; branched currents & waveforms draw independent seeds per point.
+    assert seeded[0] == nodes.slice_seed(42, 0, "deposits", {})
+    assert seeded[1] != seeded[3]
+    assert seeded[2] != seeded[4]
+    assert seeded[1] == nodes.slice_seed(42, 0, "currents", {"voltage": 200})
+    assert seeded[3] == nodes.slice_seed(42, 0, "currents", {"voltage": 300})
+
+    record_200 = _record(experiment / "voltage_200" / "seed_42")
+    assert record_200["job_seeds"]["0"] == {
+        "deposits": seeded[0],
+        "currents": seeded[1],
+        "waveforms": seeded[2],
+    }
+    dep_node = json.loads((experiment / "points.json").read_text())["voltage_200"]["nodes"]["deposits"][0]
+    dep_record = nodes.read(experiment / "nodes" / "deposits" / dep_node)
+    assert dep_record["inputs"]["seed"] == dep_record["job"]["seed"] == seeded[0]
+    cur_node = json.loads((experiment / "points.json").read_text())["voltage_200"]["nodes"]["currents"][0]
+    cur_record = nodes.read(experiment / "nodes" / "currents" / cur_node)
+    assert cur_record["inputs"]["seed"] == cur_record["job"]["seed"] == seeded[1]
+
+    # Different master --seed gives upstream deposits an independent seed and node as well.
+    seeded.clear()
+    execute(_chain(ran), _chain_kwargs(seed=43))
+    assert seeded[0] == nodes.slice_seed(43, 0, "deposits", {})
+    dep_node_43 = json.loads((experiment / "points.json").read_text())["voltage_200"]["nodes"]["deposits"][0]
+    assert dep_node_43 != dep_node
 
 
 def test_another_name_of_a_point_leaves_the_seeds_of_its_jobs_as_they_are(
     started: list[Any], seeded: list[int], disk: dict[str, Any], ran: list[tuple[str, Any]], tmp_path: Path
 ) -> None:
-    _chain_config(tmp_path / "toy")
-    execute(_chain(ran), _chain_kwargs(scan=["voltage=200,300"]))
+    _chain_config(tmp_path / "toy", scan={"voltage": [200, 300]})
+    execute(_chain(ran), _chain_kwargs())
     named_by_voltage = list(seeded)
     shutil.rmtree(tmp_path / "toy")
     (tmp_path / "toy").mkdir()
@@ -1207,35 +1234,40 @@ def test_another_name_of_a_point_leaves_the_seeds_of_its_jobs_as_they_are(
                 "workflow": "toy",
                 "device": "dev",
                 "set": {"source": "beta", "voltage": None, "amplifier": "standard"},
-                "scan": {},
+                "scan": {"bias": [200, 300]},
                 "names": {"voltage": "bias"},
             }
         )
     )
     del seeded[:]
 
-    execute(_chain(ran), _chain_kwargs(scan=["bias=200,300"]))
+    execute(_chain(ran), _chain_kwargs())
 
     assert (tmp_path / "toy" / "bias_300" / "seed_42").is_dir()
     assert seeded == named_by_voltage
 
 
-def test_points_that_differ_in_the_electronics_alone_draw_the_same_numbers_there(
+def test_points_that_branch_at_the_electronics_share_upstream_and_draw_independent_child_seeds(
     started: list[Any], seeded: list[int], disk: dict[str, Any], ran: list[tuple[str, Any]], tmp_path: Path
 ) -> None:
-    _chain_config(tmp_path / "toy")
-    execute(_chain(ran), _chain_kwargs(scan=["amplifier=standard,fast"]))
+    _chain_config(tmp_path / "toy", scan={"amplifier": ["standard", "fast"]})
+    execute(_chain(ran), _chain_kwargs())
 
     assert [name for name, _ in ran] == ["deposits", "currents", "waveforms", "waveforms"]
-    assert seeded[2] == seeded[3]  # nothing was measured anew: the noise is the same
-    assert len(set(seeded[:3])) == 3  # each slice of a job draws from a seed of its own
+    assert len(set(seeded)) == 4
+    assert seeded == [
+        nodes.slice_seed(42, 0, "deposits", {}),
+        nodes.slice_seed(42, 0, "currents", {}),
+        nodes.slice_seed(42, 0, "waveforms", {"amplifier": "standard"}),
+        nodes.slice_seed(42, 0, "waveforms", {"amplifier": "fast"}),
+    ]
 
 
 def test_the_points_are_views_of_the_nodes_and_points_json_is_their_table(
     started: list[Any], seeded: list[int], disk: dict[str, Any], ran: list[tuple[str, Any]], tmp_path: Path
 ) -> None:
-    _chain_config(tmp_path / "toy")
-    execute(_chain(ran), _chain_kwargs(scan=["amplifier=standard,fast"]))
+    _chain_config(tmp_path / "toy", scan={"amplifier": ["standard", "fast"]})
+    execute(_chain(ran), _chain_kwargs())
     experiment = tmp_path / "toy"
 
     table = json.loads((experiment / "points.json").read_text())
@@ -1256,8 +1288,8 @@ def test_the_points_are_views_of_the_nodes_and_points_json_is_their_table(
 def test_a_command_that_runs_points_of_its_own_leaves_the_table_of_the_experiment(
     started: list[Any], seeded: list[int], disk: dict[str, Any], ran: list[tuple[str, Any]], tmp_path: Path
 ) -> None:
-    _chain_config(tmp_path / "toy")
-    execute(_chain(ran), _chain_kwargs(scan=["amplifier=standard,fast"]))
+    _chain_config(tmp_path / "toy", scan={"amplifier": ["standard", "fast"]})
+    execute(_chain(ran), _chain_kwargs())
     table = (tmp_path / "toy" / "points.json").read_text()
 
     execute(_chain(ran), _chain_kwargs(source="alpha", amplifier="standard"), register=False)
@@ -1273,12 +1305,14 @@ def test_an_experiment_that_begins_to_scan_has_no_default_point_any_more(
     execute(_chain(ran), _chain_kwargs())
     assert (points / "default").is_dir() and not (points / "default").is_symlink()
 
-    execute(_chain(ran), _chain_kwargs(scan=["amplifier=standard,fast"]))
+    _chain_config(tmp_path / "toy", scan={"amplifier": ["standard", "fast"]})
+    execute(_chain(ran), _chain_kwargs())
     assert sorted(path.name for path in points.iterdir()) == ["amplifier_fast", "amplifier_standard"]
 
     # The usual amplifier is no point of this scan: it has no view, though its
     # point still holds the deposits and the currents the two points read.
-    execute(_chain(ran), _chain_kwargs(scan=["amplifier=fast,faster"]))
+    _chain_config(tmp_path / "toy", scan={"amplifier": ["fast", "faster"]})
+    execute(_chain(ran), _chain_kwargs())
     assert sorted(path.name for path in points.iterdir()) == ["amplifier_fast", "amplifier_faster"]
     assert (points / "amplifier_faster" / "deposits" / "0" / "node.json").is_file()
 
@@ -1286,8 +1320,8 @@ def test_an_experiment_that_begins_to_scan_has_no_default_point_any_more(
 def test_a_point_that_only_holds_slices_of_the_points_asked_has_no_view(
     started: list[Any], seeded: list[int], disk: dict[str, Any], ran: list[tuple[str, Any]], tmp_path: Path
 ) -> None:
-    _chain_config(tmp_path / "toy")
-    execute(_chain(ran), _chain_kwargs(scan=["amplifier=fast,faster"]))
+    _chain_config(tmp_path / "toy", scan={"amplifier": ["fast", "faster"]})
+    execute(_chain(ran), _chain_kwargs())
 
     assert ("deposits", "beta") in ran  # run once, by the point of the usual amplifier
     points = tmp_path / "toy" / "points"
@@ -1386,8 +1420,17 @@ def test_points_that_read_the_same_deposits_through_other_electronics_each_have_
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     workflow = _counting(ran, monkeypatch)
-    _counting_config(tmp_path)
-    execute(workflow, _counted(scan=["amplifier=standard,fast"]))
+    _experiment_config(
+        tmp_path / "toy",
+        device="dev",
+        scan={"amplifier": ["standard", "fast"]},
+        source="beta",
+        voltage=None,
+        amplifier="standard",
+        events=1,
+        draw=0,
+    )
+    execute(workflow, _counted())
 
     points = workflow_module.jobs_of_points(tmp_path / "toy")
 
@@ -1821,11 +1864,11 @@ def test_a_slice_that_ends_the_job_leaves_a_node_that_says_so_and_none_after_it(
     assert (tmp_path / "toy" / "seed_42" / "batch" / "job_0.done").exists()
 
 
-def test_with_same_seeds_the_slices_before_the_scanned_one_stay_in_the_unscanned_point(
+def test_the_slices_before_the_scanned_one_stay_in_the_unscanned_point(
     started: list[Any], seeded: list[int], disk: dict[str, Any], ran: list[tuple[str, Any]], tmp_path: Path
 ) -> None:
-    _chain_config(tmp_path / "toy")
-    execute(_chain(ran), _chain_kwargs(scan=["voltage=200,300"], same_seeds=True))
+    _chain_config(tmp_path / "toy", scan={"voltage": [200, 300]})
+    execute(_chain(ran), _chain_kwargs())
 
     assert ran == [
         ("deposits", "beta"),
@@ -1851,8 +1894,8 @@ def test_with_same_seeds_the_slices_before_the_scanned_one_stay_in_the_unscanned
 def test_the_unscanned_point_runs_only_the_slices_other_points_have_in_it(
     started: list[Any], seeded: list[int], disk: dict[str, Any], ran: list[tuple[str, Any]], tmp_path: Path
 ) -> None:
-    _chain_config(tmp_path / "toy")
-    execute(_chain(ran), _chain_kwargs(scan=["amplifier=fast,slow"]))
+    _chain_config(tmp_path / "toy", scan={"amplifier": ["fast", "slow"]})
+    execute(_chain(ran), _chain_kwargs())
 
     assert ran == [
         ("deposits", "beta"),
@@ -1884,10 +1927,11 @@ def test_a_slice_is_told_the_node_of_every_slice_and_writes_into_its_own(
         keys=("source", "voltage"),
         in_file={"voltage": "device.bias.voltage"},
     )
-    _experiment_config(tmp_path / "toy", device="dev", source="beta", voltage=None)
-    execute(workflow, _chain_kwargs(scan=["voltage=300,400"], same_seeds=True))
+    _experiment_config(tmp_path / "toy", device="dev", scan={"voltage": [300, 400]}, source="beta", voltage=None)
+    execute(workflow, _chain_kwargs())
     alone = len(told)
-    execute(workflow, _chain_kwargs(scan=["voltage=300"], same_seeds=True))
+    _experiment_config(tmp_path / "toy", device="dev", scan={"voltage": [300]}, source="beta", voltage=None)
+    execute(workflow, _chain_kwargs())
 
     experiment = tmp_path / "toy"
     assert [(name, value) for name, value, _, _ in told[:alone]] == [
@@ -1909,14 +1953,14 @@ def test_a_slice_is_told_the_node_of_every_slice_and_writes_into_its_own(
 def test_a_point_whose_earlier_slice_failed_elsewhere_is_not_started_and_is_reported(
     started: list[Any], seeded: list[int], disk: dict[str, Any], ran: list[tuple[str, Any]], tmp_path: Path
 ) -> None:
-    _chain_config(tmp_path / "toy")
+    _chain_config(tmp_path / "toy", scan={"voltage": [300, 400]})
     with pytest.raises(SystemExit, match="wait for deposits"):
-        execute(_chain(ran, fail="deposits"), _chain_kwargs(scan=["voltage=300,400"], same_seeds=True))
+        execute(_chain(ran, fail="deposits"), _chain_kwargs())
 
     assert ran == []
 
 
-def _seeds_of_slices(name: str, scan: list[str], same_seeds: bool) -> dict[tuple[str, Any], int]:
+def _seeds_of_slices(name: str, scan: dict[str, Any]) -> dict[tuple[str, Any], int]:
     """(slice, the value of its own option) -> its seed, for one command of the workflow `name`."""
     told: dict[tuple[str, Any], int] = {}
 
@@ -1929,23 +1973,22 @@ def _seeds_of_slices(name: str, scan: list[str], same_seeds: bool) -> dict[tuple
         keys=("source", "voltage"),
         in_file={"voltage": "device.bias.voltage"},
     )
-    _experiment_config(Path.cwd() / name, device="dev", source="beta", voltage=None)
-    execute(workflow, _chain_kwargs(scan=scan, same_seeds=same_seeds))
+    _experiment_config(Path.cwd() / name, device="dev", scan=scan, source="beta", voltage=None)
+    execute(workflow, _chain_kwargs())
     return told
 
 
-def test_each_slice_draws_numbers_of_its_own_and_same_seeds_gives_the_points_the_same(
+def test_each_slice_draws_independent_seeds_on_its_branch_and_shares_upstream_seed(
     started: list[Any], seeded: list[int], disk: dict[str, Any]
 ) -> None:
-    unscanned = _seeds_of_slices("one", [], same_seeds=False)
-    scanned = _seeds_of_slices("other", ["voltage=300,400"], same_seeds=False)
-    shared = _seeds_of_slices("third", ["voltage=300,400"], same_seeds=True)
-    alone = _seeds_of_slices("fourth", [], same_seeds=True)
+    unscanned = _seeds_of_slices("one", {})
+    scanned = _seeds_of_slices("other", {"voltage": [300, 400]})
 
     assert unscanned["deposits", "beta"] != unscanned["currents", 200.0]
+    assert scanned["deposits", "beta"] == unscanned["deposits", "beta"]
     assert scanned["currents", 300] != scanned["currents", 400]
-    assert shared["currents", 300] == shared["currents", 400]
-    assert shared["deposits", "beta"] == alone["deposits", "beta"]
+    assert scanned["currents", 300] == nodes.slice_seed(42, 0, "currents", {"voltage": 300})
+    assert scanned["currents", 400] == nodes.slice_seed(42, 0, "currents", {"voltage": 400})
 
 
 def test_a_second_command_starts_no_job_in_a_point_that_only_holds_slices_of_others(
@@ -1956,11 +1999,11 @@ def test_a_second_command_starts_no_job_in_a_point_that_only_holds_slices_of_oth
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
 ) -> None:
-    _chain_config(tmp_path / "toy")
-    execute(_chain(ran), _chain_kwargs(scan=["amplifier=fast,slow"]))
+    _chain_config(tmp_path / "toy", scan={"amplifier": ["fast", "slow"]})
+    execute(_chain(ran), _chain_kwargs())
     capsys.readouterr()
 
-    execute(_chain(ran), _chain_kwargs(scan=["amplifier=fast,slow"]))
+    execute(_chain(ran), _chain_kwargs())
 
     lines = capsys.readouterr().out.splitlines()
     assert lines[0].endswith("toy/seed_42: jobs []")
@@ -2135,27 +2178,35 @@ def test_a_command_that_finds_a_folder_held_leaves_the_config_as_it_was(
     other = workflow_module._lock(workflow_module._folder_lock(tmp_path / "toy" / "seed_42"), "seed_42")
 
     with pytest.raises(workflow_module.Running):
-        execute(GAIN, _kwargs(gain=None, width=None, jobs=2, set=["gain=7"]))
+        execute(GAIN, _kwargs(gain=7, width=None, jobs=2))
     other.close()
 
     assert (tmp_path / "toy" / "config.json").read_text() == config
 
 
-def test_while_one_command_holds_the_config_another_waits_for_it_and_neither_loses_its_scan(
+def test_while_one_command_holds_the_config_another_waits_for_it_and_config_stays_unchanged(
     started: list[Any], tmp_path: Path
 ) -> None:
-    _gain_config(tmp_path / "toy")
+    _gain_config(tmp_path / "toy", scan={"gain": [7, 8]})
+    config_path = tmp_path / "toy" / "config.json"
+    before = config_path.read_bytes()
     execute(GAIN, _kwargs(gain=None, width=None, jobs=2))
     other = workflow_module._lock(tmp_path / ".toy.config.lock", "toy")  # another command reads the config
 
     with pytest.raises(workflow_module.Running, match="toy"):
-        execute(GAIN, _kwargs(gain=None, width=None, jobs=2, seed=43, scan=["gain=7,8"]))
+        execute(GAIN, _kwargs(gain=None, width=None, jobs=2, seed=43))
     other.close()
-    assert "gain" not in json.loads((tmp_path / "toy" / "config.json").read_text())["scan"]
+    assert config_path.read_bytes() == before
 
-    execute(GAIN, _kwargs(gain=None, width=None, jobs=2, seed=43, scan=["gain=7,8"]))
-    execute(GAIN, _kwargs(gain=None, width=None, jobs=2, seed=44, scan=["width=2.0"]))
-    assert json.loads((tmp_path / "toy" / "config.json").read_text())["scan"] == {"gain": [7, 8], "width": [2.0]}
+    execute(GAIN, _kwargs(gain=None, width=None, jobs=2, seed=43))
+    execute(GAIN, _kwargs(gain=None, width=None, jobs=2, seed=44))
+    assert config_path.read_bytes() == before
+    assert _folders(started, tmp_path / "toy")[-4:] == [
+        "gain_7/seed_43",
+        "gain_8/seed_43",
+        "gain_7/seed_44",
+        "gain_8/seed_44",
+    ]
 
 
 def test_a_file_system_that_cannot_lock_warns_and_lets_the_run_go_on(
@@ -2175,46 +2226,109 @@ def test_more_jobs_asked_of_a_seed_folder_add_to_it_and_do_not_make_it_out_of_da
 ) -> None:
     _experiment_config(tmp_path / "toy")
     execute(TOY, _kwargs(jobs=3))
-    execute(TOY, _kwargs(jobs=5))
+    first_record = json.loads((tmp_path / "toy" / "seed_42" / "run.json").read_text())
+    first_seeds = first_record["job_seeds"]
+    assert list(first_seeds) == ["0", "1", "2"]
 
+    execute(TOY, _kwargs(jobs=5))
+    second_record = json.loads((tmp_path / "toy" / "seed_42" / "run.json").read_text())
     assert [jobs for _, _, jobs, _ in started] == [[0, 1, 2], [3, 4]]
-    assert json.loads((tmp_path / "toy" / "seed_42" / "run.json").read_text())["jobs"] == 5
+    assert second_record["jobs"] == 5
+    assert list(second_record["job_seeds"]) == ["0", "1", "2", "3", "4"]
+    assert {k: second_record["job_seeds"][k] for k in ("0", "1", "2")} == first_seeds
+    # _what_a_job_reads excludes job_seeds and jobs so in-flight jobs still publish cleanly.
+    assert workflow_module._what_a_job_reads(first_record) == workflow_module._what_a_job_reads(second_record)
+
     (tmp_path / "toy" / "seed_42" / "batch" / "job_1.done").unlink()  # a job to redo with fewer asked
     execute(TOY, _kwargs(jobs=3))
     assert json.loads((tmp_path / "toy" / "seed_42" / "run.json").read_text())["jobs"] == 5
 
 
-def test_a_set_value_is_one_value_at_an_address_and_a_new_experiment_keeps_it(
+def test_switching_from_unscanned_to_scanned_with_same_seed_reuses_upstream_without_marking_stale(
+    started: list[Any], seeded: list[int], disk: dict[str, Any], ran: list[tuple[str, Any]], tmp_path: Path
+) -> None:
+    experiment = tmp_path / "toy"
+    _chain_config(experiment, voltage=200)
+    execute(_chain(ran), _chain_kwargs())
+    assert ran == [("deposits", "beta"), ("currents", 200), ("waveforms", "standard")]
+    first_dep_nodes = sorted((experiment / "nodes" / "deposits").glob("*/node.json"))
+    assert len(first_dep_nodes) == 1
+
+    ran.clear()
+    _chain_config(experiment, scan={"voltage": [200, 300]})
+    execute(_chain(ran), _chain_kwargs())
+
+    # Upstream deposits was reused in place (never re-run, root seed_42 not renamed aside).
+    assert ran == [
+        ("currents", 200),
+        ("waveforms", "standard"),
+        ("currents", 300),
+        ("waveforms", "standard"),
+    ]
+    assert sorted(p.name for p in experiment.glob("seed_42*")) == ["seed_42"]
+    assert sorted((experiment / "nodes" / "deposits").glob("*/node.json")) == first_dep_nodes
+
+
+def test_batch_scan_with_shared_upstream_submits_root_and_exits_cleanly_while_branches_wait(
+    started: list[Any],
+    seeded: list[int],
+    disk: dict[str, Any],
+    ran: list[tuple[str, Any]],
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.delenv("RASER_SUBMIT_QUEUE", raising=False)
+    submitted: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        workflow_module.jobs,
+        "run_indexed_jobs",
+        lambda prefix, tail, count, **kw: submitted.append(
+            (tail[tail.index("--job-slices") + 1], Path(tail[-1]).parent.name)
+        ),
+    )
+    _chain_config(tmp_path / "toy", scan={"voltage": [200, 300]})
+
+    execute(_chain(ran), _chain_kwargs(batch=True, jobs=1, _argv=["-b", "toy", "-s", "1", "--seed", "42"]))
+
+    out = capsys.readouterr().out
+    assert submitted == [("deposits", "toy")]
+    assert "they start again by themselves when it is done" in out
+
+
+def test_a_set_value_in_config_runs_one_point_and_leaves_config_unchanged(
     started: list[Any], tmp_path: Path
 ) -> None:
-    _gain_config(tmp_path / "toy")
-    execute(GAIN, _kwargs(gain=None, width=None, set=["width=2.5"], jobs=2))
+    _gain_config(tmp_path / "toy", width=2.5)
+    before = (tmp_path / "toy" / "config.json").read_bytes()
+    execute(GAIN, _kwargs(gain=None, width=None, jobs=2))
 
-    config = json.loads((tmp_path / "toy" / "config.json").read_text())
-    assert config["set"] == {"gain": 5, "width": 2.5}
-    assert _options(tmp_path / "toy" / "seed_42")["width"] == 2.5
+    assert (tmp_path / "toy" / "config.json").read_bytes() == before
+    assert _options(tmp_path / "toy" / "seed_42") == {"gain": 5, "width": 2.5}
 
 
-def test_a_set_value_by_short_name_replaces_the_one_the_config_had_and_runs_again(
+def test_editing_config_runs_again_and_keeps_the_previous_run_aside(
     started: list[Any], tmp_path: Path
 ) -> None:
     experiment = tmp_path / "toy"
-    experiment.mkdir()
-    config = {"workflow": "toy", "set": {"gain": 5, "width": 1.0}, "scan": {}, "names": {"gain": "g"}}
-    (experiment / "config.json").write_text(json.dumps(config))
+    _gain_config(experiment)
     execute(GAIN, _kwargs(gain=None, width=None, jobs=2))
 
-    execute(GAIN, _kwargs(gain=None, width=None, set=["g=7"], jobs=2))
+    _gain_config(experiment, gain=7)
+    execute(GAIN, _kwargs(gain=None, width=None, jobs=2))
 
-    assert json.loads((experiment / "config.json").read_text())["set"] == {"gain": 7, "width": 1.0}
     assert _options(experiment / "seed_42")["gain"] == 7
     assert len(_kept(experiment)) == 1  # the run with gain 5 is kept aside
 
 
-def test_one_address_given_to_set_and_to_scan_at_once_is_refused(started: list[Any], tmp_path: Path) -> None:
+def test_one_address_given_to_overlay_set_and_scan_at_once_is_refused(started: list[Any], tmp_path: Path) -> None:
     _gain_config(tmp_path / "toy")
-    with pytest.raises(ValueError, match="gain: given to --set and to --scan at once"):
-        execute(GAIN, _kwargs(gain=None, width=None, set=["gain=7"], scan=["gain=5,9"], jobs=2))
+    with pytest.raises(ValueError, match=r"gain: given in both overlay\['set'\] and overlay\['scan'\]; give it in one of them"):
+        execute(
+            GAIN,
+            _kwargs(gain=None, width=None, overlay={"set": {"gain": 7}, "scan": {"gain": [5, 9]}}, jobs=2),
+            register=False,
+        )
 
 
 def test_a_point_run_unregistered_leaves_the_config_and_runs_none_of_its_scans(
@@ -2225,7 +2339,7 @@ def test_a_point_run_unregistered_leaves_the_config_and_runs_none_of_its_scans(
     config = {"workflow": "toy", "set": {"gain": 5, "width": 1.0}, "scan": {"width": [1.0, 2.0]}}
     (experiment / "config.json").write_text(json.dumps(config))
 
-    execute(GAIN, _kwargs(gain=None, width=None, scan=["gain=7"], jobs=2), register=False)
+    execute(GAIN, _kwargs(gain=None, width=None, overlay={"scan": {"gain": [7]}}, jobs=2), register=False)
 
     assert json.loads((experiment / "config.json").read_text()) == config
     assert _folders(started, experiment) == ["gain_7/seed_42"]
@@ -2234,10 +2348,14 @@ def test_a_point_run_unregistered_leaves_the_config_and_runs_none_of_its_scans(
 def test_a_new_experiment_made_for_an_unregistered_point_keeps_no_scan(
     started: list[Any], tmp_path: Path
 ) -> None:
-    _gain_config(tmp_path / "toy")
-    execute(GAIN, _kwargs(gain=None, width=None, scan=["gain=7"], jobs=2), register=False)
+    execute(
+        GAIN,
+        _kwargs(gain=None, width=None, overlay={"set": {"width": 1.0}, "scan": {"gain": [7]}}, jobs=2),
+        register=False,
+    )
 
-    assert json.loads((tmp_path / "toy" / "config.json").read_text())["scan"] == {}
+    written = json.loads((tmp_path / "toy" / "config.json").read_text())
+    assert written == {"workflow": "toy", "set": {}, "scan": {}}
 
 
 def test_a_job_run_in_this_process_leaves_a_log_with_what_it_printed_and_why_it_failed(
@@ -2266,26 +2384,25 @@ def test_a_job_of_slices_run_in_this_process_ends_its_log_with_the_slices_it_ran
     assert f"{workflow_module.JOB_ENDED}: deposits" in log
 
 
-@pytest.mark.parametrize(
-    "given",
-    [
-        {"scan": ["gain=5*(step(x)-1)"]},
-        {"set": ["gain=5*(step(x)-1)"]},
-    ],
-)
+@pytest.mark.parametrize("register", [True, False])
 def test_a_value_that_cannot_name_a_folder_is_refused(
-    started: list[Any], given: dict[str, Any], tmp_path: Path
+    started: list[Any], register: bool, tmp_path: Path
 ) -> None:
-    _gain_config(tmp_path / "toy")
+    if register:
+        _gain_config(tmp_path / "toy", scan={"gain": ["5*(step(x)-1)"]})
+        extra: dict[str, Any] = {}
+    else:
+        _gain_config(tmp_path / "toy")
+        extra = {"overlay": {"set": {"gain": "5*(step(x)-1)"}}}
     with pytest.raises(ValueError, match="holds more than letters, digits and"):
-        execute(GAIN, _kwargs(gain=None, width=None, jobs=2, **given))
+        execute(GAIN, _kwargs(gain=None, width=None, jobs=2, **extra), register=register)
     assert started == []
 
 
 def test_two_values_that_would_name_one_folder_are_refused(started: list[Any], tmp_path: Path) -> None:
-    _gain_config(tmp_path / "toy")
+    _gain_config(tmp_path / "toy", scan={"gain": ["beam/muon", "other/muon"]})
     with pytest.raises(ValueError, match="'beam/muon' and 'other/muon' would both be the folder 'muon'"):
-        execute(GAIN, _kwargs(gain=None, width=None, scan=["gain=beam/muon,other/muon"], jobs=2))
+        execute(GAIN, _kwargs(gain=None, width=None, jobs=2))
 
 
 def _branches(ran: list[tuple[str, Any]]) -> Workflow:
@@ -2334,7 +2451,7 @@ def test_an_option_of_a_slice_nothing_reads_runs_that_slice_alone_again(
     assert [name for name, _ in ran] == ["d"]
 
 
-def test_with_same_seeds_a_point_whose_two_roots_are_held_by_two_others_runs_each_root_once(
+def test_a_point_whose_two_roots_are_held_by_two_others_runs_each_root_once(
     started: list[Any], seeded: list[int], tmp_path: Path
 ) -> None:
     ran: list[tuple[str, Any]] = []
@@ -2345,9 +2462,9 @@ def test_with_same_seeds_a_point_whose_two_roots_are_held_by_two_others_runs_eac
     workflow = Workflow(
         name="toy", slices=(piece("a", "x"), piece("b", "y")), keys=("x", "y"), device=False
     )
-    _experiment_config(tmp_path / "toy", x=1, y=1)
+    _experiment_config(tmp_path / "toy", scan={"x": [2], "y": [2]}, x=1, y=1)
 
-    execute(workflow, _kwargs(scan=["x=2", "y=2"], same_seeds=True))
+    execute(workflow, _kwargs())
 
     assert sorted(ran) == [("a", 2), ("b", 2)]
     assert (tmp_path / "toy" / "x_2" / "seed_42" / "run.json").exists()
@@ -2405,43 +2522,50 @@ def test_the_command_line_decides_a_group_over_the_set_of_the_config(started: li
     assert options["a"] == 2 and "b" not in options
 
 
-def test_a_key_of_a_group_scanned_leaves_out_the_other_of_the_config_in_every_point(
+def test_a_key_of_a_group_scanned_leaves_out_a_null_or_overridden_other_and_refuses_conflict(
     started: list[Any], tmp_path: Path
 ) -> None:
+    # Overlay scan overrides config set a=1 and leaves a out.
     _experiment_config(tmp_path / "toy", a=1)
-
-    execute(EITHER, _kwargs(scan=["b=2,3"]))
-
+    execute(EITHER, _kwargs(overlay={"scan": {"b": [2, 3]}}), register=False)
     points = [_options(tmp_path / "toy" / name / "seed_42") for name in ("b_2", "b_3")]
     assert [(options["b"], "a" in options) for options in points] == [(2, False), (3, False)]
 
-
-def test_a_key_of_a_group_set_replaces_the_other_in_the_config_and_the_next_command_runs(
-    started: list[Any], tmp_path: Path
-) -> None:
-    experiment = tmp_path / "toy"
-    experiment.mkdir()
-    (experiment / "config.json").write_text(json.dumps({"workflow": "toy", "set": {"a": 1}, "scan": {}}))
-
-    execute(EITHER, _kwargs(set=["b=2"]))
+    # config.json with scalar null (None) + other key scanned is allowed.
+    _experiment_config(tmp_path / "toy", a=None, scan={"b": [2, 3]})
     execute(EITHER, _kwargs(seed=43))
+    points = [_options(tmp_path / "toy" / name / "seed_43") for name in ("b_2", "b_3")]
+    assert [(options["b"], "a" in options) for options in points] == [(2, False), (3, False)]
 
-    assert json.loads((experiment / "config.json").read_text())["set"] == {"b": 2}
-    options = _options(experiment / "seed_43")
-    assert options["b"] == 2 and "a" not in options
+    # config.json with non-null scalar + other key scanned in same layer is refused.
+    _experiment_config(tmp_path / "toy", a=1, scan={"b": [2, 3]})
+    with pytest.raises(ValueError, match="b is scanned and a is set in config.json; give one of them"):
+        execute(EITHER, _kwargs(seed=44))
 
 
-def test_a_value_set_for_a_scanned_option_ends_its_scan_for_the_next_commands(
+def test_exclusive_groups_in_config_and_overlay_layers_are_enforced(
+    started: list[Any], tmp_path: Path
+) -> None:
+    _experiment_config(tmp_path / "toy", a=1, b=2)
+    with pytest.raises(ValueError, match='a and b are given at once in the "set" of config.json'):
+        execute(EITHER, _kwargs())
+
+    _experiment_config(tmp_path / "toy", a=1)
+    with pytest.raises(ValueError, match="a and b are given at once in the overlay"):
+        execute(EITHER, _kwargs(overlay={"set": {"a": 2, "b": 5}}), register=False)
+    with pytest.raises(ValueError, match="b is scanned and another key of its group is given"):
+        execute(EITHER, _kwargs(overlay={"set": {"a": 2}, "scan": {"b": [2, 3]}}), register=False)
+
+
+def test_changing_config_back_to_scalar_ends_its_scan_for_the_next_commands(
     started: list[Any], tmp_path: Path
 ) -> None:
     experiment = tmp_path / "toy"
-    experiment.mkdir()
-    (experiment / "config.json").write_text(
-        json.dumps({"workflow": "toy", "set": {"width": 1.0}, "scan": {"gain": [5, 7]}})
-    )
-
-    execute(GAIN, _kwargs(gain=None, width=None, set=["gain=6"], jobs=2))
+    _gain_config(experiment, scan={"gain": [5, 7]})
+    execute(GAIN, _kwargs(gain=None, width=None, jobs=2))
     started.clear()
+
+    _gain_config(experiment, gain=6)
     execute(GAIN, _kwargs(gain=None, width=None, jobs=2, seed=43))
 
     assert _folders(started, experiment) == ["seed_43"]
@@ -2526,7 +2650,6 @@ def _sections_config(tmp_path: Path) -> None:
                 "readout": {"amplifier": "standard"},
                 "analysis": {"cuts": [1, 2]},  # a list that is one value: the analysis is not scanned
                 "names": {},
-                "same_seeds": False,
             }
         )
     )
@@ -2552,7 +2675,6 @@ def test_a_config_in_sections_is_written_whole_and_each_stage_reads_its_own_sect
         "readout": {"amplifier": "standard"},
         "analysis": {"cuts": [1, 2]},
         "names": {},
-        "same_seeds": False,
     }
     # plots is 7 to the deposits and 3 to the currents; the readout, which has none, sees one of them
     assert seen[:2] == [("deposit", 7, "standard"), ("current", 3, "standard")]
@@ -2583,7 +2705,7 @@ def test_a_write_that_fails_leaves_the_file_as_it_was_and_nothing_beside_it(
     assert json.loads(path.read_text()) == {"seed": 1} and os.listdir(tmp_path) == ["run.json"]
 
 
-def test_set_and_scan_write_their_sections_and_stay_for_the_commands_after(
+def test_sections_config_drives_the_scan_and_returns_to_default_when_changed_back_to_scalar(
     started: list[Any], seeded: list[int], disk: dict[str, Any], tmp_path: Path
 ) -> None:
     seen: list[tuple[str, Any, Any]] = []
@@ -2591,20 +2713,22 @@ def test_set_and_scan_write_their_sections_and_stay_for_the_commands_after(
     _sections_config(tmp_path)
     execute(workflow, _chain_kwargs())
 
-    execute(workflow, _chain_kwargs(set=["current.plots=0"], scan=["readout.amplifier=standard,fast"]))
-    del seen[:]
-    execute(workflow, _chain_kwargs(seed=7))  # no option: what the config holds
-
     config = _config(tmp_path)
-    assert config["current"] == {"plots": 0} and config["deposit"]["plots"] == 7
-    assert config["readout"] == {"amplifier": ["standard", "fast"]}  # a list where what is measured is set: a scan
-    assert "scan" not in config
+    config["current"] = {"plots": 0}
+    config["readout"] = {"amplifier": ["standard", "fast"]}
+    (tmp_path / "toy" / "config.json").write_text(json.dumps(config))
+    before = (tmp_path / "toy" / "config.json").read_bytes()
+    del seen[:]
+    execute(workflow, _chain_kwargs(seed=7))
+
+    assert (tmp_path / "toy" / "config.json").read_bytes() == before
     # the point that holds the deposits and the currents of the scan has no amplifier: they do not read it
     assert sorted(seen, key=str) == [("current", 0, None), ("deposit", 7, None), ("readout", 0, "fast"), ("readout", 0, "standard")]
     assert (tmp_path / "toy" / "points" / "amplifier_fast").is_dir()  # named by the key without its section
 
-    execute(workflow, _chain_kwargs(set=["readout.amplifier=fast"]))  # a set of the key ends its scan
-    assert _config(tmp_path)["readout"] == {"amplifier": "fast"}
+    config["readout"] = {"amplifier": "fast"}
+    (tmp_path / "toy" / "config.json").write_text(json.dumps(config))
+    execute(workflow, _chain_kwargs(seed=8))
     assert sorted(path.name for path in (tmp_path / "toy" / "points").iterdir()) == ["default"]
 
 
@@ -2616,12 +2740,16 @@ def test_a_setting_of_the_analysis_is_not_scanned_and_its_list_is_one_value(
     _sections_config(tmp_path)
 
     with pytest.raises(ValueError, match="analysis.cuts is not scanned.*Scanned are the settings of deposit, current, readout"):
-        execute(workflow, _chain_kwargs(scan=["analysis.cuts=1,2"]))
+        execute(workflow, _chain_kwargs(overlay={"scan": {"analysis.cuts": [1, 2]}}), register=False)
     assert seen == []
 
-    with pytest.raises(ValueError, match="current.plots: a list of values is a scan; give it to --scan as current.plots=0,5"):
-        execute(workflow, _chain_kwargs(set=["current.plots=[0, 5]"]))
-    execute(workflow, _chain_kwargs(set=["analysis.cuts=[3, 4, 5]"]))
+    with pytest.raises(ValueError, match=r"current\.plots: a list of values is a scan; pass it in overlay\['scan'\], not overlay\['set'\]"):
+        execute(workflow, _chain_kwargs(overlay={"set": {"current.plots": [0, 5]}}), register=False)
+
+    config = _config(tmp_path)
+    config["analysis"] = {"cuts": [3, 4, 5]}
+    (tmp_path / "toy" / "config.json").write_text(json.dumps(config))
+    execute(workflow, _chain_kwargs())
 
     assert _config(tmp_path)["analysis"] == {"cuts": [3, 4, 5]}
     assert sorted(path.name for path in (tmp_path / "toy" / "points").iterdir()) == ["default"]  # one run
@@ -2633,33 +2761,49 @@ def test_a_key_set_inside_a_component_stays_in_the_object_of_its_slot_until_the_
     seen: list[tuple[str, Any, Any]] = []
     workflow = _in_sections(seen)
     _sections_config(tmp_path)
-    execute(workflow, _chain_kwargs(set=["readout.amplifier.marker=second"]))
-    assert _config(tmp_path)["readout"] == {"amplifier": {"name": "standard", "marker": "second"}}
+    config = _config(tmp_path)
+    config["readout"] = {"amplifier": {"name": "standard", "marker": "second"}}
+    (tmp_path / "toy" / "config.json").write_text(json.dumps(config))
 
-    execute(workflow, _chain_kwargs(seed=7))  # no option: the key is in the config
+    execute(workflow, _chain_kwargs(seed=7))
     record = json.loads((tmp_path / "toy" / "seed_7" / "run.json").read_text())
     assert record["files"]["afe"]["marker"] == "second" and record["options"]["readout.amplifier"] == "standard"
 
-    execute(workflow, _chain_kwargs(scan=["readout.amplifier.marker=second,third"], seed=8))
-    assert _config(tmp_path)["readout"] == {"amplifier": {"name": "standard", "marker": ["second", "third"]}}
+    config["readout"] = {"amplifier": {"name": "standard", "marker": ["second", "third"]}}
+    (tmp_path / "toy" / "config.json").write_text(json.dumps(config))
+    execute(workflow, _chain_kwargs(seed=8))
+    assert (tmp_path / "toy" / "points" / "amplifier.marker_third").is_dir()
 
-    execute(workflow, _chain_kwargs(set=["readout.amplifier=fast"], seed=9))  # another file: its keys are its own
-    assert _config(tmp_path)["readout"] == {"amplifier": "fast"}
+    config["readout"] = {"amplifier": "fast"}
+    (tmp_path / "toy" / "config.json").write_text(json.dumps(config))
+    execute(workflow, _chain_kwargs(seed=9))
+    record = json.loads((tmp_path / "toy" / "seed_9" / "run.json").read_text())
+    assert record["files"]["afe"] == {"kind": "afe", "selector": "fast", "marker": "first"}
 
 
-def test_the_run_that_puts_another_component_in_a_slot_reads_no_key_set_inside_the_one_before(
+def test_replacing_a_slot_drops_old_config_inside_keys_but_keeps_new_overlay_scan_keys(
     started: list[Any], seeded: list[int], disk: dict[str, Any], tmp_path: Path
 ) -> None:
     seen: list[tuple[str, Any, Any]] = []
     workflow = _in_sections(seen)
     _sections_config(tmp_path)
-    execute(workflow, _chain_kwargs(set=["readout.amplifier.marker=second"]))
+    config = _config(tmp_path)
+    config["readout"] = {"amplifier": {"name": "standard", "marker": "second"}}
+    (tmp_path / "toy" / "config.json").write_text(json.dumps(config))
 
-    execute(workflow, _chain_kwargs(set=["readout.amplifier=fast"], seed=7))
+    # Switching the slot in overlay['set'] drops config's old marker, yet keeps overlay['scan'] on the new slot.
+    execute(
+        workflow,
+        _chain_kwargs(
+            seed=7,
+            overlay={"set": {"readout.amplifier": "fast"}, "scan": {"readout.amplifier.marker": ["third"]}},
+        ),
+        register=False,
+    )
 
-    record = json.loads((tmp_path / "toy" / "seed_7" / "run.json").read_text())
-    assert record["files"]["afe"] == {"kind": "afe", "selector": "fast", "marker": "first"}
-    assert _config(tmp_path)["readout"] == {"amplifier": "fast"}
+    record = json.loads((tmp_path / "toy" / "amplifier.marker_third" / "seed_7" / "run.json").read_text())
+    assert record["files"]["afe"] == {"kind": "afe", "selector": "fast", "marker": "third"}
+    assert _config(tmp_path)["readout"] == {"amplifier": {"name": "standard", "marker": "second"}}
 
 
 @pytest.mark.parametrize(
@@ -2713,17 +2857,20 @@ def test_a_key_inside_a_component_is_given_through_its_slot_and_no_other_address
     seen: list[tuple[str, Any, Any]] = []
     workflow = _in_sections(seen)
     _sections_config(tmp_path)
+    config = _config(tmp_path)
+    config["readout"] = {"amplifier": {"name": "standard", "marker": "second"}}
+    (tmp_path / "toy" / "config.json").write_text(json.dumps(config))
 
-    execute(workflow, _chain_kwargs(set=["readout.amplifier.marker=second"]))
+    execute(workflow, _chain_kwargs())
 
     record = json.loads((tmp_path / "toy" / "seed_42" / "run.json").read_text())
     assert record["files"]["afe"]["marker"] == "second"
     with pytest.raises(ValueError, match="deposit.event: no such setting"):
-        execute(workflow, _chain_kwargs(set=["deposit.event=5"], seed=7))
+        execute(workflow, _chain_kwargs(overlay={"set": {"deposit.event": 5}}, seed=7), register=False)
     with pytest.raises(ValueError, match="afe.marker: no such setting"):
-        execute(workflow, _chain_kwargs(set=["afe.marker=third"], seed=8))
+        execute(workflow, _chain_kwargs(overlay={"set": {"afe.marker": "third"}}, seed=8), register=False)
     with pytest.raises(ValueError, match="plots: no such setting"):  # a key without its section
-        execute(workflow, _chain_kwargs(scan=["plots=0,5"], seed=9))
+        execute(workflow, _chain_kwargs(overlay={"scan": {"plots": [0, 5]}}, seed=9), register=False)
 
 
 
@@ -2746,8 +2893,17 @@ def test_a_job_of_before_is_set_apart_under_the_point_of_its_own_scanned_values(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     workflow = _counting(ran, monkeypatch)
-    _counting_config(tmp_path)
-    execute(workflow, _counted(scan=["amplifier=standard,fast"]))
+    _experiment_config(
+        tmp_path / "toy",
+        device="dev",
+        scan={"amplifier": ["standard", "fast"]},
+        source="beta",
+        voltage=None,
+        amplifier="standard",
+        events=1,
+        draw=0,
+    )
+    execute(workflow, _counted())
 
     execute(workflow, _counted(source="alpha", seed=8))  # both points are of this source now
     points = workflow_module.jobs_of_points(tmp_path / "toy")
@@ -2756,50 +2912,6 @@ def test_a_job_of_before_is_set_apart_under_the_point_of_its_own_scanned_values(
         ("amplifier_fast", 1, [(1, {"source": "beta"})]),
         ("amplifier_standard", 1, [(1, {"source": "beta"})]),
     ]
-
-
-INSIDE = Workflow(
-    name="toy", job=lambda options: None, keys=("x",), device=False, seeds=False,
-    folder=lambda kwargs: Path(kwargs["inside"]) / "toy",
-)
-
-
-def _project_with_a_toy(project: Path) -> Path:
-    """A project whose toy experiment sets x to 1."""
-    (project / "toy").mkdir(parents=True)
-    (project / "toy" / "config.json").write_text(json.dumps({"workflow": "toy", "set": {"x": 1}, "scan": {}}))
-    return project / "toy" / "config.json"
-
-
-# Deliberate mistake that turns these red: no check of the folder, so --set
-# and --scan join config.json of the example.
-@pytest.mark.parametrize("given", [{"set": ["x=2"]}, {"scan": ["x=2,3"]}])
-def test_a_set_or_a_scan_given_to_an_example_is_refused_and_leaves_its_config_as_it_is(
-    started: list[Any], given: dict[str, Any]
-) -> None:
-    examples = workflow_module.examples_root()
-    config = _project_with_a_toy(examples / "toys")
-    before = config.read_bytes()
-
-    with pytest.raises(ValueError, match=r"is an example: .*raser new --from toys <path>"):
-        execute(INSIDE, _plain(inside=str(examples / "toys"), **given))
-
-    assert config.read_bytes() == before
-
-
-# Deliberate mistake that turns this red: a check that refuses any project
-# copied from an example, not the example itself.
-def test_a_set_given_to_a_copy_of_an_example_joins_the_config_of_the_copy(
-    started: list[Any], tmp_path: Path
-) -> None:
-    from raser.cli.raser import main
-
-    _project_with_a_toy(workflow_module.examples_root() / "toys")
-    assert main(["new", "--from", "toys", str(tmp_path / "work" / "toys")]) == 0
-
-    execute(INSIDE, _plain(inside=str(tmp_path / "work" / "toys"), set=["x=2"]))
-
-    assert json.loads((tmp_path / "work" / "toys" / "toy" / "config.json").read_text())["set"] == {"x": 2}
 
 
 # Deliberate mistake that turns this red: a component named by a string is stepped into as it is.

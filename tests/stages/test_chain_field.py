@@ -64,7 +64,7 @@ def experiment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, signal_config) -
 
 def _kwargs(**given: Any) -> dict[str, Any]:
     kwargs: dict[str, Any] = {"det_name": "dev", "jobs": None, "batch": False, "mem": 1, "seed": 1}
-    kwargs.update(dry_run=False, set=[], scan=[], same_seeds=False, _entry_command_prefix=("signal",))
+    kwargs.update(dry_run=False, _entry_command_prefix=("signal",))
     return {**kwargs, **given}
 
 
@@ -108,25 +108,36 @@ def test_a_field_made_by_the_command_is_recorded_as_made_and_the_next_command_ru
     assert experiment["ran"] == []
 
 
-def test_a_threshold_is_not_scanned_and_another_one_reconstructs_the_same_waveforms(experiment: dict[str, Any]) -> None:
+def test_a_threshold_is_not_scanned_and_another_one_reconstructs_the_same_waveforms(
+    experiment: dict[str, Any], signal_config
+) -> None:
     with pytest.raises(ValueError, match="reconstruction.threshold is not scanned"):
-        execute(experiment["workflow"], _kwargs(scan=["reconstruction.threshold=30,60"]))
+        execute(
+            experiment["workflow"],
+            _kwargs(overlay={"scan": {"reconstruction.threshold": [30, 60]}}),
+            register=False,
+        )
     assert experiment["ran"] == []
 
-    execute(experiment["workflow"], _kwargs(set=["reconstruction.threshold=30"]))
+    signal_config(experiment["root"], "dev", **{"reconstruction.threshold": 30})
+    execute(experiment["workflow"], _kwargs())
     experiment["ran"].clear()
-    execute(experiment["workflow"], _kwargs(set=["reconstruction.threshold=60"]))
+    signal_config(experiment["root"], "dev", **{"reconstruction.threshold": 60})
+    execute(experiment["workflow"], _kwargs())
 
     assert experiment["ran"] == ["reconstruction"]  # the events are those that were measured
 
 
 # Deliberate changes: the digitizer slice reading no file of its device, so that
 # another one runs nothing; the readout slice listed among those that read it.
-def test_another_digitizer_runs_the_digitizer_and_what_follows_it_alone(experiment: dict[str, Any]) -> None:
+def test_another_digitizer_runs_the_digitizer_and_what_follows_it_alone(
+    experiment: dict[str, Any], signal_config
+) -> None:
     execute(experiment["workflow"], _kwargs())
     experiment["ran"].clear()
 
-    execute(experiment["workflow"], _kwargs(set=["digitizer.device=toy"]))
+    signal_config(experiment["root"], "dev", **{"digitizer.device": "toy"})
+    execute(experiment["workflow"], _kwargs())
 
     assert experiment["ran"] == ["digitizer", "trigger", "reconstruction"]
     files = json.loads((experiment["root"] / "seed_1" / "run.json").read_text())["files"]
@@ -140,63 +151,78 @@ def test_a_trigger_device_of_its_own_is_told_not_to_run_yet() -> None:
         chain._triggered({"device": "coincidence", "_files": {}})
 
 
-def test_another_sheet_resistance_runs_the_readout_and_what_follows_it_alone(experiment: dict[str, Any]) -> None:
+def test_another_sheet_resistance_runs_the_readout_and_what_follows_it_alone(
+    experiment: dict[str, Any], signal_config
+) -> None:
     execute(experiment["workflow"], _kwargs())
     experiment["ran"].clear()
 
-    execute(experiment["workflow"], _kwargs(set=["readout.sheet_resistance=1.0e5"]))
+    signal_config(experiment["root"], "dev", **{"readout.sheet_resistance": 1.0e5})
+    execute(experiment["workflow"], _kwargs())
 
     assert experiment["ran"] == ["readout", "digitizer", "trigger", "reconstruction"]
 
 
-def test_a_scanned_bias_gives_every_point_its_own_deposits(experiment: dict[str, Any]) -> None:
-    execute(experiment["workflow"], _kwargs(scan=["field.voltage=100,300"]))
-
-    for point in ("voltage_100", "voltage_300"):
-        assert _held_in(experiment["root"], point) == dict.fromkeys(("deposit", "field", "current", "readout", "digitizer", "trigger", "reconstruction"), point)
-    assert experiment["ran"].count("deposit") == 2
-    # the points draw other numbers in the same job
-    drawn = {point: seed for name, point, seed in experiment["seeds"] if name == "deposit"}
-    assert drawn["voltage_100"] != drawn["voltage_300"]
-
-
-def test_with_same_seeds_the_points_of_a_bias_scan_share_one_run_of_the_deposits(
-    experiment: dict[str, Any],
+def test_a_scanned_bias_shares_upstream_deposits_and_branches_downstream_slices_with_independent_seeds(
+    experiment: dict[str, Any], signal_config
 ) -> None:
-    execute(experiment["workflow"], _kwargs(scan=["field.voltage=100,300"], same_seeds=True))
+    signal_config(experiment["root"], "dev", scan={"field.voltage": [100, 300]})
+    execute(experiment["workflow"], _kwargs())
 
     for point in ("voltage_100", "voltage_300"):
         held_in = _held_in(experiment["root"], point)
         assert held_in["deposit"] == ""
-        assert [held_in[name] for name in ("field", "current", "readout")] == [point] * 3
+        assert [held_in[name] for name in ("field", "current", "readout", "digitizer", "trigger", "reconstruction")] == [point] * 6
     assert [experiment["ran"].count(name) for name in ("deposit", "field", "current")] == [1, 2, 2]
-    # and the same numbers in the same job
-    drawn = {point: seed for name, point, seed in experiment["seeds"] if name == "current"}
-    assert drawn["voltage_100"] == drawn["voltage_300"]
+    # downstream points branch and derive independent seeds; upstream deposit runs once
+    drawn_deposit = [seed for name, _, seed in experiment["seeds"] if name == "deposit"]
+    drawn_current = {point: seed for name, point, seed in experiment["seeds"] if name == "current"}
+    assert len(drawn_deposit) == 1
+    assert drawn_current["voltage_100"] != drawn_current["voltage_300"]
+    record_100 = json.loads((experiment["root"] / "voltage_100" / "seed_1" / "run.json").read_text())
+    assert "same_seeds" not in record_100 and "measured" not in record_100
+    assert record_100["job_seeds"]["0"]["deposit"] == drawn_deposit[0] == nodes.slice_seed(1, 0, "deposit", {})
+    assert record_100["job_seeds"]["0"]["current"] == drawn_current["voltage_100"] == nodes.slice_seed(
+        1, 0, "current", {"field.voltage": 100}
+    )
+
+    execute(experiment["workflow"], _kwargs(seed=2))
+    assert experiment["ran"].count("deposit") == 2
+    assert len({seed for name, _, seed in experiment["seeds"] if name == "deposit"}) == 2
 
 
 def test_another_bias_runs_the_field_and_what_follows_it_but_not_the_deposits(
-    experiment: dict[str, Any],
+    experiment: dict[str, Any], signal_config
 ) -> None:
     execute(experiment["workflow"], _kwargs())
     experiment["ran"].clear()
 
-    execute(experiment["workflow"], _kwargs(set=["field.voltage=100.0"]))
+    signal_config(experiment["root"], "dev", **{"field.voltage": 100.0})
+    execute(experiment["workflow"], _kwargs())
 
     assert experiment["ran"] == ["field", "current", "readout", "digitizer", "trigger", "reconstruction"]
 
 
 def test_a_field_not_ready_is_started_once_for_the_points_that_share_it_and_their_jobs_wait(
-    experiment: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+    experiment: dict[str, Any], monkeypatch: pytest.MonkeyPatch, signal_config
 ) -> None:
-    monkeypatch.setattr(jobs, "run_indexed_jobs", lambda *args, **kwargs: pytest.fail("submitted"))
+    submitted: list[list[str]] = []
+    monkeypatch.setattr(
+        jobs,
+        "run_indexed_jobs",
+        lambda prefix, tail, count, **kwargs: submitted.append(list(tail)),
+    )
     experiment["state"]["ready"] = False
-    scan = ["field.voltage=100,300", "readout.amplifier=a,b"]
+    signal_config(experiment["root"], "dev", scan={"field.voltage": [100, 300], "readout.amplifier": ["a", "b"]})
 
     with pytest.raises(SystemExit, match="wait for field, shared with other experiments"):
-        execute(experiment["workflow"], _kwargs(batch=True, jobs=1, scan=scan))
+        execute(experiment["workflow"], _kwargs(batch=True, jobs=1))
 
     assert sorted(experiment["started"]) == [100.0, 300.0]
+    # Upstream deposit does not read field, so only the root deposit slice is submitted;
+    # every downstream point waits for field and is never submitted.
+    assert len(submitted) == 1 and "--job-slices" in submitted[0]
+    assert submitted[0][submitted[0].index("--job-slices") + 1] == "deposit"
     assert experiment["ran"] == []
 
 
@@ -312,11 +338,13 @@ def test_a_node_that_has_the_field_at_a_bias_but_not_its_weighting_field_is_not_
     assert field.ready({"voltage": 200.0, "irradiation_flux": None, "mode": "full"}, {"device": device}) is None
 
 
-def test_the_field_is_solved_for_the_device_as_the_point_changed_it(monkeypatch: pytest.MonkeyPatch) -> None:
-    asked: list[tuple[float, list[str], bool, int]] = []
+def test_the_field_is_solved_for_the_device_as_the_point_changed_it(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    asked: list[dict[str, Any]] = []
 
     def execute(flow, kwargs, register) -> None:
-        asked.append((kwargs["bias"], kwargs["scan"], register, kwargs["jobs"]))
+        asked.append({"kwargs": kwargs, "register": register})
 
     monkeypatch.setattr(field, "execute", execute)
     device = device_json("HPK-Si-PiN")
@@ -331,9 +359,96 @@ def test_the_field_is_solved_for_the_device_as_the_point_changed_it(monkeypatch:
     }
 
     field.start({"batch": False, "mem": 1}, options, {"device": device})
+    out = capsys.readouterr().out
 
-    # not one of the field's own scans, and solved in a process of its own
-    assert asked == [(300.0, ["device.temperature=280.0"], False, 1)]
+    assert len(asked) == 1
+    call = asked[0]
+    assert call["register"] is False
+    assert call["kwargs"]["bias"] == 300.0
+    assert call["kwargs"]["jobs"] == 1
+    assert call["kwargs"]["_argv"] is None
+    assert call["kwargs"]["overlay"] == {
+        "scan": {"device.temperature": [280.0]},
+        "set": {"irradiation_flux": None},
+    }
+    assert "(device.temperature=280.0)" in out
+
+    # Different irradiation flux and nested list device.* override pass through overlay without comma errors.
+    asked.clear()
+    nested = [[0.0, 1.0], [2.0, 3.0]]
+    field.start(
+        {"batch": True, "mem": 2},
+        {
+            "voltage": 300.0,
+            "irradiation_flux": 1e13,
+            "mode": "full",
+            "device.temperature": 280.0,
+            "device.read_out_contact": nested,
+        },
+        {"device": {**device, "irradiation": {"irradiation_model": "Perugia", "irradiation_flux": 0.0}}},
+    )
+    out = capsys.readouterr().out
+    call = asked[0]
+    assert call["kwargs"]["batch"] is True and call["kwargs"]["mem"] == 2
+    assert call["kwargs"]["_argv"] is None
+    assert call["kwargs"]["overlay"] == {
+        "scan": {
+            "irradiation_flux": [1e13],
+            "device.read_out_contact": [nested],
+            "device.temperature": [280.0],
+        },
+        "set": {},
+    }
+    assert f"irradiation_flux={1e13!r}" in out and "device.temperature=280.0" in out
+
+    # Same flux and no device.* overrides keep _argv and omit parenthesized overlay suffix in log.
+    asked.clear()
+    field.start(
+        {"batch": False, "mem": 1},
+        {"voltage": 300.0, "irradiation_flux": None, "mode": "full"},
+        {"device": device},
+    )
+    out = capsys.readouterr().out
+    call = asked[0]
+    assert call["kwargs"]["overlay"] == {"scan": {}, "set": {"irradiation_flux": None}}
+    assert call["kwargs"]["_argv"] == ["field", device["det_name"], "-bias", "300.0", "--mode", "full"]
+    assert "(" not in out
+
+
+def test_field_batch_run_without_slices_writes_no_command_or_cwd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import argparse
+
+    monkeypatch.setattr(workflow, "project_of", lambda name: tmp_path)
+    monkeypatch.delenv("RASER_SUBMIT_QUEUE", raising=False)
+    monkeypatch.setattr(workflow, "_commit", lambda: "abc")
+    monkeypatch.setattr(jobs, "run_indexed_jobs", lambda *a, **k: None)
+    device = device_json("HPK-Si-PiN")
+    monkeypatch.setattr(workflow, "device_json", lambda name: device)
+    monkeypatch.setattr(field, "_read_of", lambda kwargs: {"read": {}})
+    monkeypatch.setattr(field, "_parts", lambda kwargs: None)
+    (tmp_path / "field").mkdir()
+    (tmp_path / "field" / "config.json").write_text(
+        json.dumps({"workflow": "field", "device": "HPK-Si-PiN", "set": {"irradiation_flux": None, "mode": "full"}, "scan": {}})
+    )
+    monkeypatch.chdir(tmp_path / "field")
+    parser = argparse.ArgumentParser(prog="raser")
+    field.register(parser.add_subparsers(dest="_command"))
+    field_kwargs = vars(parser.parse_args(["field", "HPK-Si-PiN", "-bias", "200.0", "--mode", "full"]))
+    field_kwargs.update(
+        batch=True,
+        mem=1,
+        jobs=1,
+        _argv=None,
+        _entry_command_prefix=("field",),
+        overlay={"scan": {"device.temperature": [280.0]}, "set": {"irradiation_flux": None}},
+    )
+
+    execute(field.WORKFLOW, field_kwargs, register=False)
+
+    record = json.loads((tmp_path / "field" / "device.temperature_280" / "run.json").read_text())
+    assert "command" not in record and "cwd" not in record
 
 
 def test_a_shared_slice_made_here_that_is_still_not_ready_stops_the_command(

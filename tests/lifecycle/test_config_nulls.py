@@ -76,7 +76,7 @@ def telescope(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[workflow
 
 def _kwargs(**given: Any) -> dict[str, Any]:
     kwargs: dict[str, Any] = {"det_name": "dev", "jobs": None, "batch": False, "mem": 1, "seed": 1}
-    kwargs.update(dry_run=False, set=[], scan=[], same_seeds=False, _entry_command_prefix=("signal",))
+    kwargs.update(dry_run=False, _entry_command_prefix=("signal",))
     return {**kwargs, **given}
 
 

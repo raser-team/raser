@@ -71,7 +71,7 @@ def two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
 def _kwargs(**given: Any) -> dict[str, Any]:
     kwargs: dict[str, Any] = {"det_name": "devA", "jobs": None, "batch": False, "mem": 1, "seed": 1}
-    kwargs.update(dry_run=False, set=[], scan=[], same_seeds=False, _entry_command_prefix=("toy",))
+    kwargs.update(dry_run=False, _entry_command_prefix=("toy",))
     return {**kwargs, **given}
 
 
@@ -90,7 +90,10 @@ def test_another_bias_of_one_device_runs_its_field_and_positions_alone_again(two
     execute(two["workflow"], _kwargs())
     two["ran"].clear()
 
-    execute(two["workflow"], _kwargs(set=["field.A.voltage=200.0"]))
+    config = json.loads((two["root"] / "config.json").read_text())
+    config["set"]["field.A.voltage"] = 200.0
+    (two["root"] / "config.json").write_text(json.dumps(config))
+    execute(two["workflow"], _kwargs())
 
     assert two["ran"] == [
         "field.A", "current.a1", "readout.a1", "digitizer.a1", "trigger.a1", "reconstruction.a1", "current.a2", "readout.a2", "digitizer.a2", "trigger.a2", "reconstruction.a2"
@@ -100,12 +103,24 @@ def test_another_bias_of_one_device_runs_its_field_and_positions_alone_again(two
     assert record["files"]["B"]["device"]["bias"]["voltage"] == 100.0
 
 
-def test_a_scanned_bias_of_one_device_still_gives_every_point_its_own_deposits(two: dict[str, Any]) -> None:
-    execute(two["workflow"], _kwargs(scan=["field.A.voltage=200,300"]))
+def test_a_scanned_bias_of_one_device_shares_deposits_and_branches_its_own_slices(two: dict[str, Any]) -> None:
+    config = json.loads((two["root"] / "config.json").read_text())
+    config["scan"] = {"field.A.voltage": [200, 300]}
+    (two["root"] / "config.json").write_text(json.dumps(config))
 
+    execute(two["workflow"], _kwargs())
+
+    assert two["ran"].count("deposit") == 1
+    assert two["ran"].count("field.B") == 1
+    assert two["ran"].count("field.A") == 2
+    seeds_a1 = []
     for point in ("A.voltage_200", "A.voltage_300"):
-        held_in = json.loads((two["root"] / point / "seed_1" / "run.json").read_text())["held_in"]
-        assert held_in["deposit"] == point
+        record = json.loads((two["root"] / point / "seed_1" / "run.json").read_text())
+        held_in = record["held_in"]
+        assert held_in["deposit"] == "" and held_in["field.B"] == ""
+        assert held_in["field.A"] == point and held_in["current.a1"] == point
+        seeds_a1.append(record["job_seeds"]["0"]["current.a1"])
+    assert len(set(seeds_a1)) == 2
 
 
 def test_raser_status_lists_the_slices_of_every_position(two: dict[str, Any]) -> None:
@@ -137,16 +152,21 @@ def test_the_energy_bound_of_a_slot_is_a_setting_of_the_deposits_of_several_devi
 
 
 def test_a_slot_the_experiment_does_not_have_is_told_with_its_key(two: dict[str, Any]) -> None:
+    config = json.loads((two["root"] / "config.json").read_text())
+    config["set"]["deposit.C.edep_min"] = 0.03
+    (two["root"] / "config.json").write_text(json.dumps(config))
     with pytest.raises(ValueError, match=r"deposit\.C\.edep_min"):
-        execute(two["workflow"], _kwargs(set=["deposit.C.edep_min=0.03"]))
+        execute(two["workflow"], _kwargs())
 
 
-def _deposit_node(two: dict[str, Any], *given: str) -> str:
+def _deposit_node(two: dict[str, Any], **given: Any) -> str:
     """The node of the deposits of a fresh run with the settings `given`."""
     shutil.rmtree(two["root"], ignore_errors=True)
     two["root"].mkdir(parents=True)
-    (two["root"] / "config.json").write_text(json.dumps(two["config"]))
-    execute(two["workflow"], _kwargs(set=list(given)))
+    config = json.loads(json.dumps(two["config"]))
+    config["set"].update(given)
+    (two["root"] / "config.json").write_text(json.dumps(config))
+    execute(two["workflow"], _kwargs())
     record = json.loads((two["root"] / "seed_1" / "run.json").read_text())
     return str(workflow.job_nodes(two["workflow"], record, 0)["deposit"][1])
 
@@ -154,9 +174,9 @@ def _deposit_node(two: dict[str, Any], *given: str) -> str:
 def test_the_logic_and_the_bound_of_a_slot_make_new_deposits(two: dict[str, Any]) -> None:
     nodes = [
         _deposit_node(two),
-        _deposit_node(two, "deposit.require=A"),
-        _deposit_node(two, "deposit.coincidence_window_ns=2.5"),
-        _deposit_node(two, "deposit.B.edep_min=0.03"),
+        _deposit_node(two, **{"deposit.require": "A"}),
+        _deposit_node(two, **{"deposit.coincidence_window_ns": 2.5}),
+        _deposit_node(two, **{"deposit.B.edep_min": 0.03}),
     ]
     assert len(set(nodes)) == 4
 
@@ -293,8 +313,12 @@ def test_hits_from_the_deposits_run_only_the_deposit_and_the_reconstruction(
         tmp_path / "pixeltrack",
         _track_config(workflow_, "Pixel", **{"reconstruction.hits": "signal"}),
     )
-    with pytest.raises(ValueError, match="reconstruction.hits"):
-        execute(workflow_, _kwargs(det_name="Pixel", scan=["reconstruction.hits=signal,deposit"]))
+    with pytest.raises(ValueError, match="reconstruction.hits is not scanned"):
+        execute(
+            workflow_,
+            _kwargs(det_name="Pixel", overlay={"scan": {"reconstruction.hits": ["signal", "deposit"]}}),
+            register=False,
+        )
     assert not (tmp_path / "pixeltrack" / "nodes").exists()
     assert not (tmp_path / "pixeltrack" / "seed_1").exists()
 
@@ -506,12 +530,12 @@ def test_a_misspelled_setting_is_still_refused(
 
     write_config(tmp_path / workflow_.name, _track_config(workflow_, "Pixel", **TRACK_SETTINGS))
     with pytest.raises(ValueError, match="no such setting"):
-        execute(workflow_, _kwargs(det_name="Pixel", set=["analysis.plot=1"]))
+        execute(workflow_, _kwargs(det_name="Pixel", overlay={"set": {"analysis.plot": 1}}), register=False)
 
 
 # Deliberate mistake that turns this red: a key of the analysis section no slice names read by the root slices.
 def test_an_analysis_setting_changed_reuses_the_deposits_already_made(
-    straight_track: dict[str, Any],
+    straight_track: dict[str, Any], write_config
 ) -> None:
     """This workflow has an analysis and no analysis slice: a setting of the
     analysis is in no node, so every slice keeps its node."""
@@ -521,7 +545,8 @@ def test_an_analysis_setting_changed_reuses_the_deposits_already_made(
     ((before,)) = json.loads((root / "points.json").read_text()).values()
     made = sorted(path.name for path in deposits_folder.iterdir())
 
-    execute(workflow_, _kwargs(det_name="Pixel", set=["analysis.plots=1"]))
+    write_config(root, _track_config(workflow_, "Pixel", **{**TRACK_SETTINGS, "analysis.plots": 1}))
+    execute(workflow_, _kwargs(det_name="Pixel"))
 
     ((after,)) = json.loads((root / "points.json").read_text()).values()
     assert set(after["nodes"]) == {"deposit", "reconstruction.dut", "reconstruction.ref"}
@@ -542,7 +567,7 @@ def test_switching_the_hits_keeps_the_same_deposit_node(straight_track: dict[str
     # the node from them. Nothing runs, no field is solved and no waveform is
     # digitized.
     reads = {
-        piece.name: workflow._read_by(signal_run, _kwargs(det_name="Pixel"), options, index, set())
+        piece.name: {**workflow._read_by(signal_run, _kwargs(det_name="Pixel"), options, index, set()), "axes": {}}
         for index, piece in enumerate(signal_run.slices)
     }
     signal_node = workflow.job_nodes(signal_run, {**record, "slices": reads}, 0)["deposit"][1]
@@ -580,7 +605,7 @@ def test_status_reads_a_run_with_the_slices_its_hits_chose(
     straight_track: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write_config
 ) -> None:
     workflow_, root = straight_track["workflow"], straight_track["root"]
-    lines = status._lines(workflow_, root, {"det_name": "Pixel", "scan": []})
+    lines = status._lines(workflow_, root, {"det_name": "Pixel"})
     assert not any("out of date" in line for line in lines)
     assert [line.split()[0] for line in lines[1:]] == ["deposit", "reconstruction.dut", "reconstruction.ref"]
     assert all(line.endswith("1/1 done") for line in lines[1:])
@@ -599,7 +624,7 @@ def test_status_reads_a_run_with_the_slices_its_hits_chose(
     execute(signal, _kwargs())
 
     root = tmp_path / signal.name
-    lines = status._lines(signal, root, {"det_name": None, "scan": []})
+    lines = status._lines(signal, root, {"det_name": None})
     assert not any("out of date" in line for line in lines)
     assert [line.split()[0] for line in lines[1:]] == ["deposit", "current", "reconstruction"]
     assert all(line.endswith("1/1 done") for line in lines[1:])
@@ -660,7 +685,7 @@ def deposit_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write_config) -
     )
     monkeypatch.setitem(workflow.WORKFLOWS, workflow_.name, workflow_)
     write_config(tmp_path / workflow_.name, _track_config(workflow_, "Pixel", **TRACK_SETTINGS))
-    execute(workflow_, _kwargs(det_name="Pixel", seed=1, set=["reconstruction.hits=deposit"]))
+    execute(workflow_, _kwargs(det_name="Pixel", seed=1))
     return {"workflow": workflow_, "root": tmp_path / workflow_.name, "ran": ran}
 
 
@@ -672,8 +697,9 @@ def _run_of(root: Path, chain_: dict) -> str:
     return record["job"]["run"]
 
 
-# Deliberate mistake that turns this red: every folder read with the options of the first run.json found.
-def test_two_runs_with_other_hits_are_read_each_with_its_slices(deposit_run: dict[str, Any]) -> None:
+def test_two_runs_with_other_hits_are_read_each_with_its_slices(
+    deposit_run: dict[str, Any], write_config
+) -> None:
     workflow_, root = deposit_run["workflow"], deposit_run["root"]
     deposit = ["deposit", "reconstruction.dut", "reconstruction.ref"]
 
@@ -682,7 +708,8 @@ def test_two_runs_with_other_hits_are_read_each_with_its_slices(deposit_run: dic
     assert {_run_of(root, mine): sorted(mine) for _, mine in jobs} == {"seed_1": deposit}
     first = [mine for _, mine in jobs]
 
-    execute(workflow_, _kwargs(det_name="Pixel", seed=2, set=["reconstruction.hits=signal"]))
+    write_config(root, _track_config(workflow_, "Pixel", **{**TRACK_SETTINGS, "reconstruction.hits": "signal"}))
+    execute(workflow_, _kwargs(det_name="Pixel", seed=2))
     signal = sorted(
         piece.name for piece in workflow_.reslice({"reconstruction.hits": "signal"}) if not piece.shared
     )
@@ -691,7 +718,7 @@ def test_two_runs_with_other_hits_are_read_each_with_its_slices(deposit_run: dic
     assert (point, values, others) == ("default", {}, [(1, {"reconstruction.hits": "deposit"})])
     assert {_run_of(root, mine): sorted(mine) for _, mine in jobs} == {"seed_2": signal}
 
-    lines = status._lines(workflow_, root, {"det_name": "Pixel", "scan": []})
+    lines = status._lines(workflow_, root, {"det_name": "Pixel"})
     blocks: dict[str, list[str]] = {}
     folder = None
     for line in lines:
@@ -710,42 +737,45 @@ def test_two_runs_with_other_hits_are_read_each_with_its_slices(deposit_run: dic
 
     # Seed 1 asked for again with the hits from the deposits: its nodes are
     # reused, and config.json and points.json are those of this command.
-    execute(workflow_, _kwargs(det_name="Pixel", seed=1, set=["reconstruction.hits=deposit"]))
+    write_config(root, _track_config(workflow_, "Pixel", **{**TRACK_SETTINGS, "reconstruction.hits": "deposit"}))
+    execute(workflow_, _kwargs(det_name="Pixel", seed=1))
 
     ((point, values, jobs, others),) = workflow.jobs_of_points(root)
     assert (point, values, others) == ("default", {}, [(1, {"reconstruction.hits": "signal"})])
     assert [mine for _, mine in jobs] == first
 
 
-# Deliberate mistake that turns this red: the slices chosen from the options of the last run instead of config.json merged with this --set.
-def test_a_stage_command_takes_the_hits_of_its_own_set(
-    deposit_run: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+def test_a_stage_command_takes_the_hits_only_from_config_json(
+    deposit_run: dict[str, Any], monkeypatch: pytest.MonkeyPatch, write_config
 ) -> None:
-    root = deposit_run["root"]
+    workflow_, root = deposit_run["workflow"], deposit_run["root"]
     seen: list[tuple[Any, dict]] = []
     monkeypatch.setattr(stage_commands, "execute", lambda flow, options: seen.append((flow, options)))
 
-    stage_commands.run(
-        "digitizer",
-        {
-            "target": str(root),
-            "set": ["reconstruction.hits=signal"],
-            "scan": [],
-            "batch": False,
-            "mem": 1,
-            "seed": 1,
-            "jobs": None,
-            "same_seeds": False,
-            "dry_run": False,
-            "_components_of": {"pixeltrack": ()},
-            "_entry_command_prefix": ("pixeltrack",),
-        },
-    )
+    base_kwargs = {
+        "target": str(root),
+        "set": ["reconstruction.hits=signal"],  # stray kwarg must be ignored
+        "batch": False,
+        "mem": 1,
+        "seed": 1,
+        "jobs": None,
+        "dry_run": False,
+        "_components_of": {"pixeltrack": ()},
+        "_entry_command_prefix": ("pixeltrack",),
+    }
+    with pytest.raises(SystemExit, match="has no digitizer slice"):
+        stage_commands.run("digitizer", base_kwargs)
+    assert seen == []
+
+    write_config(root, _track_config(workflow_, "Pixel", **{**TRACK_SETTINGS, "reconstruction.hits": "signal"}))
+    before = (root / "config.json").read_bytes()
+    stage_commands.run("digitizer", {**base_kwargs, "set": ["reconstruction.hits=deposit"]})
 
     ((flow, options),) = seen
     assert options["until"] == "digitizer"
     assert "digitizer.dut" in [piece.name for piece in flow.slices]
     assert "field.dut" in [piece.name for piece in flow.slices]
+    assert (root / "config.json").read_bytes() == before
 
 
 # Deliberate mistake that turns this red: put back `workflow.device and` in the condition.
@@ -882,6 +912,67 @@ def test_reference_slots_with_a_field_see_each_its_own_device(
 
     assert set(ready_calls) == {("devA", "devA"), ("devB", "devB")}
     assert all(first == second and first is not None for first, second in ready_calls)
+
+
+def test_make_shared_selects_points_only_from_config_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    devices = {"A": ("devA", ["a1"]), "B": ("devB", ["b1"])}
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(workflow, "_commit", lambda: "abc")
+    monkeypatch.setattr(
+        workflow, "device_json", lambda name: {"det_name": name, "bias": {"voltage": 100.0}}
+    )
+    started: list[tuple[str, float]] = []
+    monkeypatch.setattr(chain.field, "ready", lambda options, files: None)
+    monkeypatch.setattr(
+        chain.field,
+        "start",
+        lambda kwargs, options, files: started.append(
+            (files["device"]["det_name"], float(files["device"]["bias"]["voltage"]))
+        ),
+    )
+    monkeypatch.setattr(chain.field, "stamp", lambda options, files: None)
+
+    toy = Workflow(
+        name="toy",
+        device=False,
+        keys=chain.keys_of(devices),
+        nullable=chain.keys_of(devices),
+        in_file=chain.in_file_of(devices),
+        slices=tuple(replace(piece, run=lambda options: None) for piece in chain.expand(devices)),
+        devices=devices,
+    )
+    config_path = tmp_path / "config.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "workflow": toy.name,
+                "set": dict.fromkeys(toy.keys),
+                "scan": {"field.A.voltage": [200, 300]},
+            }
+        )
+    )
+    before = config_path.read_bytes()
+
+    workflow.make_shared(
+        toy,
+        _kwargs(dry_run=True, scan=["field.A.voltage=400"], set=["field.B.voltage=500"]),
+        tmp_path,
+    )
+    dry_out = capsys.readouterr().out
+    assert "200" in dry_out and "300" in dry_out
+    assert "400" not in dry_out and "500" not in dry_out
+    assert started == []
+
+    workflow.make_shared(
+        toy,
+        _kwargs(batch=True, dry_run=False, scan=["field.A.voltage=400"], set=["field.B.voltage=500"]),
+        tmp_path,
+    )
+
+    assert sorted(started) == [("devA", 200.0), ("devA", 300.0), ("devB", 100.0)]
+    assert config_path.read_bytes() == before
 
 
 # Deliberate mistake that turns this red: _field_project taken again from project_of(device_file["det_name"]).

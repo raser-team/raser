@@ -49,8 +49,8 @@ def cluster(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
 
 def _kwargs(**given: Any) -> dict[str, Any]:
-    kwargs: dict[str, Any] = {"jobs": 2, "batch": True, "mem": 1, "seed": 1, "dry_run": False, "scan": []}
-    kwargs.update(same_seeds=False, _entry_command_prefix=("toy",), _argv=["-b", "toy", "-s", "2", "--seed", "1"])
+    kwargs: dict[str, Any] = {"jobs": 2, "batch": True, "mem": 1, "seed": 1, "dry_run": False}
+    kwargs.update(_entry_command_prefix=("toy",), _argv=["-b", "toy", "-s", "2", "--seed", "1"])
     return {**kwargs, **given}
 
 

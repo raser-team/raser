@@ -172,9 +172,8 @@ def test_a_batch_stage_command_given_a_relative_folder_records_where_it_is(
     assert Path(record["cwd"], target).resolve() == experiment.resolve()
 
 
-@pytest.mark.parametrize("option", ["--scan", "--set"])
-def test_raser_field_on_an_experiment_solves_the_field_of_a_point_given_on_its_command_line(
-    work_root: Path, monkeypatch: pytest.MonkeyPatch, option: str
+def test_raser_field_on_an_experiment_solves_only_the_points_from_config_json(
+    work_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from raser.stages import field
 
@@ -183,21 +182,25 @@ def test_raser_field_on_an_experiment_solves_the_field_of_a_point_given_on_its_c
     monkeypatch.setattr(field.SHARED, "start", lambda kwargs, options, files: started.append(options["field.voltage"]))
     experiment = work_root / "HPK-Si-PiN" / "signal"
     experiment.mkdir(parents=True)
-    config = _config(WORKFLOW, {"field.voltage": [100, 300]})
+    config = _config(WORKFLOW, {"field.voltage": [200]})
     (experiment / "config.json").write_text(json.dumps(config))
+    before = (experiment / "config.json").read_bytes()
 
-    assert main(["-b", "fld", str(experiment), option, "field.voltage=200"]) == 0
+    assert main(["-b", "fld", str(experiment)]) == 0
 
     assert started == [200]
-    assert json.loads((experiment / "config.json").read_text()) == config
+    assert (experiment / "config.json").read_bytes() == before
+    with pytest.raises(SystemExit) as stopped:
+        main(["-b", "fld", str(experiment), "--scan", "field.voltage=200"])
+    assert stopped.value.code == 2
 
 
 def test_reco_runs_the_chain_up_to_the_reconstruction_of_the_waveforms(
     work_root: Path, capsys: pytest.CaptureFixture[str], signal_config
 ) -> None:
-    signal_config(work_root / "HPK-Si-PiN" / "signal", "HPK-Si-PiN")
+    signal_config(work_root / "HPK-Si-PiN" / "signal", "HPK-Si-PiN", **{"reconstruction.edge": "rising"})
 
-    assert main(["reco", "HPK-Si-PiN", "--seed", "1", "--set", "reconstruction.edge=rising", "--dry-run"]) == 0
+    assert main(["reco", "HPK-Si-PiN", "--seed", "1", "--dry-run"]) == 0
 
     assert _slices(capsys.readouterr().out) == ["deposit", "field", "current", "readout", "digitizer", "trigger", "reconstruction"]
 
@@ -236,13 +239,13 @@ def test_gen_takes_the_place_of_the_events_a_job_records_and_both_at_once_are_re
     work_root: Path, monkeypatch: pytest.MonkeyPatch, signal_config
 ) -> None:
     monkeypatch.setattr(jobs, "run_indexed_jobs", lambda *a, **k: None)
-    signal_config(work_root / "HPK-Si-PiN" / "signal", "HPK-Si-PiN")
+    experiment = work_root / "HPK-Si-PiN" / "signal"
+    signal_config(experiment, "HPK-Si-PiN", **{"deposit.generated_per_job": 30, "deposit.events_per_job": None})
 
-    assert main(["dep", "HPK-Si-PiN", "--set", "deposit.generated_per_job=30", "--seed", "1", "-s", "2"]) == 0
+    assert main(["dep", "HPK-Si-PiN", "--seed", "1", "-s", "2"]) == 0
 
-    options = json.loads((work_root / "HPK-Si-PiN" / "signal" / "seed_1" / "run.json").read_text())["options"]
+    options = json.loads((experiment / "seed_1" / "run.json").read_text())["options"]
     assert options["deposit.generated_per_job"] == 30 and "deposit.events_per_job" not in options
+    signal_config(experiment, "HPK-Si-PiN", **{"deposit.generated_per_job": 30, "deposit.events_per_job": 5})
     with pytest.raises(ValueError, match="deposit.events_per_job and deposit.generated_per_job are given at once"):
-        main(
-            ["dep", "HPK-Si-PiN", "--set", "deposit.generated_per_job=30", "--set", "deposit.events_per_job=5", "--seed", "2", "-s", "2"]
-        )
+        main(["dep", "HPK-Si-PiN", "--seed", "2", "-s", "2"])

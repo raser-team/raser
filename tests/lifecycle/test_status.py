@@ -69,7 +69,7 @@ def test_a_seed_folder_run_with_other_options_is_out_of_date_not_done(tmp_path: 
     (folder / "run.json").write_text(json.dumps({"seed": 1, "point": "", "options": {"x": 1}, "files": {}, "jobs": 1}))
     mark(folder, 0).touch()
 
-    lines = status._lines(plain, tmp_path / "toy", {"scan": []})
+    lines = status._lines(plain, tmp_path / "toy", {})
 
     assert lines[0].startswith(f"{folder}: out of date")
     assert lines[1].split() == ["job", "1/1", "done,", "out", "of", "date"]
@@ -83,7 +83,7 @@ def test_an_experiment_inside_is_no_seed_folder_and_a_point_without_runs_is_not_
     (root / "config.json").write_text(json.dumps({"workflow": "toy", "scan": {"x": [1, 2]}}))
     (root / "analysis" / "run.json").write_text(json.dumps({"point": "", "options": {}}))  # no seed
 
-    lines = status._lines(plain, root, {"scan": []})
+    lines = status._lines(plain, root, {})
 
     assert lines == [f"{root / 'x_1'}: not started", f"{root / 'x_2'}: not started"]
 
@@ -100,7 +100,7 @@ def test_a_point_on_disk_that_the_config_does_not_ask_for_is_listed_as_another_e
     (root / "x_2" / "run.json").write_text(json.dumps({"point": "x_2", "options": {"x": 2}, "files": {}}))
     mark(root / "x_2", 0).touch()
 
-    lines = status._lines(field, root, {"scan": []})
+    lines = status._lines(field, root, {})
 
     assert f"{root / 'x_2'}: asked for by another experiment, not in this config" in lines
     assert lines[lines.index(f"{root / 'x_2'}: asked for by another experiment, not in this config") + 1].split()[:2] == ["job", "1/1"]

@@ -200,26 +200,35 @@ def test_inside_an_experiment_folder_the_command_and_device_come_from_its_config
     work_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, signal_config
 ) -> None:
     submitted: list[tuple[list[str], bool, int]] = []
-    monkeypatch.setattr(
-        jobs,
-        "run_indexed_jobs",
-        lambda prefix, tail, count, *, use_cluster, mem, **kwargs: submitted.append(
-            ([*prefix, *tail[:-2]], use_cluster, mem)
-        ),
-    )
-    first = ["signal", "HPK-Si-PiN", "--scan", "field.voltage=200,300", "-s", "1", "--seed", "1"]
+
+    def fake_run_indexed_jobs(prefix, tail, count, *, use_cluster, mem, **kwargs):
+        submitted.append(([*prefix, *tail[:-2]], use_cluster, mem))
+        job_dir = Path(tail[-1])
+        slices_arg = tail[tail.index("--job-slices") + 1] if "--job-slices" in tail else ""
+        if slices_arg == "deposit":
+            for idx in range(count):
+                mark = job_dir / "batch" / f"deposit_{idx}.done"
+                mark.parent.mkdir(parents=True, exist_ok=True)
+                mark.write_text("{}")
+
+    monkeypatch.setattr(jobs, "run_indexed_jobs", fake_run_indexed_jobs)
+    first = ["signal", "HPK-Si-PiN", "-s", "1", "--seed", "1"]
     experiment = work_root / "HPK-Si-PiN" / "signal"
-    signal_config(experiment, "HPK-Si-PiN")
+    signal_config(experiment, "HPK-Si-PiN", scan={"field.voltage": [200, 300]})
+    before = (experiment / "config.json").read_bytes()
     assert main(first) == 0
+    assert (experiment / "config.json").read_bytes() == before
     monkeypatch.chdir(experiment)
     capsys.readouterr()
 
     assert main(["-s", "2", "--seed", "2", "--dry-run"]) == 0
     slices = [
         f"  {name:<15}jobs [0, 1]"
-        for name in ("deposit", "field", "current", "readout", "digitizer", "trigger", "reconstruction")
+        for name in ("field", "current", "readout", "digitizer", "trigger", "reconstruction")
     ]
     assert capsys.readouterr().out.splitlines() == [
+        f"{experiment / 'seed_2'}: jobs [0, 1]",
+        f"  {'deposit':<12}jobs [0, 1]",
         f"{experiment / 'voltage_200' / 'seed_2'}: jobs [0, 1]",
         *slices,
         f"{experiment / 'voltage_300' / 'seed_2'}: jobs [0, 1]",
@@ -227,11 +236,16 @@ def test_inside_an_experiment_folder_the_command_and_device_come_from_its_config
     ]
     submitted.clear()
     assert main(["-bb", "-s", "2", "--seed", "3"]) == 0
-    every = [
+    downstream = [
         "--job-slices",
-        "deposit,field,current,readout,digitizer,trigger,reconstruction",
-    ]  # each voltage is measured anew
-    assert submitted == [(["signal", "HPK-Si-PiN", *every], True, 2)] * 2
+        "field,current,readout,digitizer,trigger,reconstruction",
+    ]
+    assert submitted == [
+        (["signal", "HPK-Si-PiN", "--job-slices", "deposit"], True, 2),
+        (["signal", "HPK-Si-PiN", *downstream], True, 2),
+        (["signal", "HPK-Si-PiN", *downstream], True, 2),
+    ]
+    assert (experiment / "config.json").read_bytes() == before
 
 
 # Deliberate mistake that turns this red: the shortcut adds the device word for an application too.
@@ -303,7 +317,6 @@ def test_a_stage_command_given_inside_an_experiment_folder_is_not_taken_for_its_
                 },
                 "analysis": {},
                 "names": {},
-                "same_seeds": False,
             }
         )
     )
@@ -443,3 +456,25 @@ def test_an_experiment_takes_a_name_no_other_command_has(
 
     with pytest.raises(SystemExit, match=message):
         experiments(None)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--set", "field.voltage=200"],
+        ["--scan", "field.voltage=200,300"],
+        ["--same-seeds"],
+    ],
+)
+def test_removed_cli_flags_exit_with_argparse_error_and_leave_config_unchanged(
+    work_root: Path, signal_config, args: list[str]
+) -> None:
+    experiment = work_root / "HPK-Si-PiN" / "signal"
+    signal_config(experiment, "HPK-Si-PiN", scan={"field.voltage": [200, 300]})
+    before = (experiment / "config.json").read_bytes()
+
+    with pytest.raises(SystemExit) as stopped:
+        main(["signal", "HPK-Si-PiN", *args, "--dry-run"])
+
+    assert stopped.value.code == 2
+    assert (experiment / "config.json").read_bytes() == before

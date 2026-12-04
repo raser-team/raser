@@ -21,26 +21,30 @@ def test_a_whole_float_is_its_int_and_any_other_float_is_kept_to_the_last_bit() 
         nodes.node_of({"x": float("nan")})
 
 
-def test_the_axes_after_the_measurement_leave_the_job_seed_as_it_is() -> None:
+def test_the_parameter_tree_seed_is_transparent_deterministic_and_branches_only_on_read_axes() -> None:
+    root_job = nodes.job_seed(1, 0)
     at_100 = nodes.job_seed(1, 0, {"field.voltage": 100})
-    axes = {
-        "field.voltage": 100.0,
-        "readout.amplifier.R1": 499,
-        "digitizer.device.full_scale_V": 2,
-    }
+    at_100_float = nodes.job_seed(1, 0, {"field.voltage": 100.0})
 
-    assert nodes.measured(axes) == {"field.voltage": 100.0}
-    assert nodes.job_seed(1, 0, nodes.measured(axes)) == at_100
-    assert nodes.measured(
-        {"deposit.g4setup.source": "bunch", "current.plots": 0, "trigger.device": None}
-    ) == {
-        "deposit.g4setup.source": "bunch",
-        "current.plots": 0,
-    }
+    assert root_job == 1858617835
+    assert root_job == nodes.job_seed(1, 0, {})
+    assert at_100 == at_100_float
+    # Upstream slice with empty axes shares its exact slice_seed regardless of downstream scans.
+    assert nodes.slice_seed(1, 0, "deposit", {}) == 925903616
+    assert nodes.slice_seed(1, 0, "deposit", {}) == nodes.slice_seed(1, 0, "deposit")
+    # Branched downstream slices derive independent seeds.
+    assert nodes.slice_seed(1, 0, "current", {"field.voltage": 100}) != nodes.slice_seed(
+        1, 0, "current", {"field.voltage": 200}
+    )
+    # Explicit type tag + word length avoids collisions for large/negative ints and rejects bool.
+    assert nodes._derive_seed(2**32 + 5, 3, "x") != nodes._derive_seed(5, -(3 * 2**32), "x")
+    with pytest.raises(TypeError, match="int or str"):
+        nodes._derive_seed(True)
 
 
-def test_another_bias_source_job_or_run_seed_is_another_measurement() -> None:
+def test_another_axis_job_or_run_seed_draws_an_independent_31bit_seed() -> None:
     seeds = {
+        nodes.job_seed(1, 0, {}),
         nodes.job_seed(1, 0, {"field.voltage": 100}),
         nodes.job_seed(1, 0, {"field.voltage": 200}),
         nodes.job_seed(1, 0, {"field.voltage": 100, "deposit.g4setup.source": "bunch"}),
@@ -49,24 +53,22 @@ def test_another_bias_source_job_or_run_seed_is_another_measurement() -> None:
         nodes.job_seed(2, 0, {"field.voltage": 100}),
     }
 
-    assert len(seeds) == 6
+    assert len(seeds) == 7
     assert all(1 <= seed <= 2**31 - 1 for seed in seeds)
 
 
-def test_with_same_seeds_the_jobs_of_one_index_share_their_seed_over_the_points() -> (
-    None
-):
-    assert nodes.job_seed(
-        1, 0, {"field.voltage": 100}, same_seeds=True
-    ) == nodes.job_seed(1, 0, {"field.voltage": 200}, same_seeds=True)
-    assert nodes.job_seed(1, 0, {}, same_seeds=True) != nodes.job_seed(
-        1, 1, {}, same_seeds=True
-    )
-
-
 def test_the_stages_of_a_job_draw_from_seeds_of_their_own() -> None:
-    assert nodes.stage_seed(7, "readout") != nodes.stage_seed(7, "digitizer")
-    assert nodes.stage_seed(7, "readout") != nodes.stage_seed(8, "readout")
+    seeds = {
+        nodes.stage_seed(7, "readout"),
+        nodes.stage_seed(7, "digitizer"),
+        nodes.stage_seed(8, "readout"),
+        nodes.slice_seed(7, 0, "readout", {"field.voltage": 100}),
+        nodes.slice_seed(7, 0, "digitizer", {"field.voltage": 100}),
+        nodes.slice_seed(7, 1, "readout", {"field.voltage": 100}),
+        nodes.slice_seed(7, 0, "readout", {"field.voltage": 200}),
+    }
+    assert len(seeds) == 7
+    assert all(1 <= seed <= 2**31 - 1 for seed in seeds)
 
 
 def test_a_node_takes_its_name_when_it_is_whole_and_keeps_what_the_stage_noted(

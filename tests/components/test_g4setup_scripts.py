@@ -89,7 +89,7 @@ def test_a_change_of_the_script_alone_makes_a_run_out_of_date(
     (tmp_path / "toy" / "config.json").write_text(
         json.dumps({"workflow": "toy", "set": {"g4setup": "world"}, "scan": {}})
     )
-    kwargs = {"batch": False, "mem": 1, "dry_run": False, "scan": [], "_entry_command_prefix": ("toy",)}
+    kwargs = {"batch": False, "mem": 1, "dry_run": False, "_entry_command_prefix": ("toy",)}
     execute(toy, kwargs)
 
     (project / "world.py").write_text(SCRIPT.replace("return {}", "return {'box': 1}"))  # build alone
