@@ -277,7 +277,7 @@ $$h_s(t_0) = h_s \cdot \mathbb{I}\bigl(t_0 \le t_s \le t_0 + W\bigr), \qquad \ex
 
 `write_simulated_deposits` 与 `simulate_deposits` 接收同样的 `devices`、`source`、`g4setup`、`events`、`g4_seed`、`windows`、`require`、`coincidence_window_ns`、`observers`、`primaries` 等参数，调用 `simulate_deposits` 后用 `write_deposits` 写文件，返回记录事例数。
 
-GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原子数各半，$3.211\ \text{g/cm}^3$）建器件逻辑体 `"Device"`。
+GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原子数各半，$3.211\ \text{g/cm}^3$）建器件逻辑体 `"Device"`。当 `gdml.auto_center` 为真时，居中计算同时读取 GDML 中的 `<position>` 与 `<firstposition>`（含布尔体 `<union>`/`<subtraction>`/`<intersection>` 的首操作数偏移），解析 `<define>` 中的 `<constant>`、`<variable>` 及长度 `<quantity>`（支持 Geant4 `G4UnitsTable.cc` 长度单位 `fm`/`fermi`、`angstrom`、`pm`/`picometer`、`nm`/`nanometer`、`um`/`micrometer`、`mm`/`millimeter`、`cm`/`centimeter`、`dm`/`decimeter`、`m`/`meter`、`km`/`kilometer`、`au`/`astronomicalunit`、`ly`/`lightyear`、`pc`/`parsec`）与 CLHEP 常用数学函数/常量（`sqrt`、`sin`、`cos`、`tan`、`asin`、`acos`、`atan`、`atan2`、`sinh`、`cosh`、`tanh`、`exp`、`log`、`log10`、`pow`、`abs`、`fabs`、`floor`、`ceil`、`pi`、`e`），并严格校验所有求值与换算结果为有限实数（拒绝复数、布尔值、`NaN` 与 $\pm\infty$）。
 
 ### 出射分布的生成
 
@@ -305,8 +305,8 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 
 1. 源含 `_SOURCE_KEYS`（`name`、`kind`、`description`、`start`、`end`、`position_range_um`、`direction_sigma_mrad`、`packets`、`landau_sampling`）以外的键时抛 `ValueError`；缺 `landau_sampling` 时抛 `ValueError`；材料不在 `PAIRS_PER_UM` 中时抛 `ValueError`。
 2. 由 `generation(events, generated, generated_limit, recorded)` 给出事例号 $0, 1, \dots$：按生成数运行时共 `generated` 个；按记录数运行时生成到记录数等于 `events` 为止，生成数达到 `generated_limit` 仍不够时抛 `RuntimeError`。全部抽样用同一条流 `stream("toy_mip")`。
-3. 每个事例的径迹端点（`_track_ends`）：起点缺省 $(l_x/2, l_y/2, 0)$，终点缺省 $(l_x/2, l_y/2, l_z)$。有 `position_range_um` 时依次抽 $x_s \sim U(x_{\text{lo}}, x_{\text{hi}})$、$y_s \sim U(y_{\text{lo}}, y_{\text{hi}})$（`"x"`、`"y"` 两项都要给）。有 `direction_sigma_mrad` 时，对 `"x"`、`"y"` 中 $\sigma > 0$ 的分量抽斜率 $k_u \sim \mathcal{N}(0, (10^{-3}\sigma_u)^2)$。抽过起点或斜率时，终点横坐标改为 $u_e = u_s + k_u (z_e - z_s)$。单槽位时再求径迹与有源体 $[0, l_x] \times [0, l_y] \times [0, l_z]$ 的交段，交长为 $0$（包括只在一个点上相切，以及起终点重合）时该事例不记录，其后只用交段的两个端点作起点与终点；求得的端点坐标钳到所在面的边界值，不让舍入把交点放到体外 $10^{-16}\ \mu\text{m}$ 量级以外；整条径迹都在有源体内时端点不变。
-4. 段数 $n$：给了 `packets` 时取 `int(packets)`，否则 $n = \lceil L / \texttt{maxstep} \rceil$，$L$ 为有源体内那一段的长度（$\mu\text{m}$）。每段长度 $\Delta l = L/n$，按式 (5) 依次抽各段能量。
+3. 每个事例的径迹端点（`_track_ends`）：起点缺省 $(l_x/2, l_y/2, 0)$，终点缺省 $(l_x/2, l_y/2, l_z)$。有 `position_range_um` 时依次抽 $x_s \sim U(x_{\text{lo}}, x_{\text{hi}})$、$y_s \sim U(y_{\text{lo}}, y_{\text{hi}})$（`"x"`、`"y"` 两项都要给）。有 `direction_sigma_mrad` 时，对 `"x"`、`"y"` 中 $\sigma > 0$ 的分量抽斜率 $k_u \sim \mathcal{N}(0, (10^{-3}\sigma_u)^2)$。抽过起点或斜率时，终点横坐标改为 $u_e = u_s + k_u (z_e - z_s)$。单槽位时再求径迹与有源体 $[0, l_x] \times [0, l_y] \times [0, l_z]$ 的交段，交长为 $0$（包括只在一个点上相切，以及起终点重合）时该事例不记录，其后只用交段的两个端点作起点与终点；对真正穿过边界面的交点直接钉死到该面的精确坐标 $0$ 或 $l_{\text{axis}}$，原本已在体内的端点保持原始坐标不重算（同时从起点与终点两端各自用无大数吞尾的相对参数比对交点，避免如起点 $-10^{20}\ \mu\text{m}$ 吞掉体内小端点的误差）；整条径迹都在有源体内时两端点都不变。
+4. 段数 $n$：给了 `packets` 时取 `int(packets)`，否则 $n = \max(1, \lceil L / \texttt{maxstep} \rceil)$，$L$ 为有源体内那一段的长度（$\mu\text{m}$），保证任意正长度至少保留 $1$ 段而不在极短段下溢为 $0$。每段长度 $\Delta l = L/n$，按式 (5) 依次抽各段能量。
 5. 事例总能量 $\sum_k E_k$ 不大于 `0` 或不在 `windows["Device"]` 内时不记录。toy MIP 保留能量为 $0$ 的段。
 6. 第 $k$ 段（$k = 0, \dots, n-1$）的位置取段中点，起点取段的前端，二者都在起点到终点的连线上按 $\frac{k + 0.5}{n}$ 与 $\frac{k}{n}$ 插值，时刻 $0.0\ \text{s}$，探测器名 `"Device"`。
 7. 返回 `Deposits(generated_events = 最后一个事例号 + 1, ...)`。
@@ -315,7 +315,7 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 
 - 源含 `start`、`end`、`position_range_um` 时抛 `ValueError`（多槽位时径迹从装置的源出发）。
 - 起点 $\mathbf{r}_s$ 取源所在的世界原点 $(0, 0, 0)$，方向沿 $+z$（`[0, 0, 1]`）；有 `direction_sigma_mrad` 时按第 3 步抽斜率，作为方向的 $dx/dz$、$dy/dz$（方向向量为 $(k_x, k_y, 1)$）。
-- 对 `devices` 的每个槽位，取径迹在槽位有源层 $z$ 区间（`"upstream"` 时为 $[P_z,\ P_z + l_z]$，`"downstream"` 时为 $[P_z - l_z,\ P_z]$）内的一段，长度 $L$ 按第 4 步分段，每段中点和起点按式 (18) 的逆变换换到该槽位的器件坐标，横向落在 $[0, l_x] \times [0, l_y]$ 以外的段舍去；先数出留下的段数与对应的长度 $L_s$、段数 $n_s$，按 $L_s$、$n_s$ 计算式 (5) 的 Landau 参数并抽留下的段能量（`landau_sampling` 为 `false` 时按 $L_s$ 均分），再进入第 5 步的能窗判选；探测器名为槽位名，时刻 $0.0\ \text{s}$。被舍去的段不摊薄留下段的 Landau 位置。
+- 对 `devices` 的每个槽位，取径迹在槽位有源层 $z$ 区间（`"upstream"` 时为 $[P_z,\ P_z + l_z]$，`"downstream"` 时为 $[P_z - l_z,\ P_z]$）内的一段，长度 $L$ 按第 4 步分成 $n$ 个候选段；对每个候选段，将其起止端点按式 (18) 的逆变换换到该槽位的器件坐标并精确裁剪到三维有源体 $[0, l_x] \times [0, l_y] \times [0, l_z]$ 内（交点同样钉死在所穿入/穿出的边界坐标上，绝不写出体外起点；交长为 $0$ 的候选段舍去）。留下各段的中点与裁剪后起点构成该槽位的有效步，按各段保留长度 $l_k$ 与总保留长度 $L_s = \sum l_k$ 计算式 (5) 对应的位置参数与尺度参数并抽每段能量（`landau_sampling` 为 `false` 时按各段精确保留长度 $l_k$ 给能损），再进入第 5 步的能窗判选；探测器名为槽位名，时刻 $0.0\ \text{s}$。被舍去或裁短的段不摊薄留下段的 Landau 位置。
 - 第 5 步按式 (19)–(20) 对各槽位能量窗 `windows`、`require` 与 `coincidence_window_ns` 判选记录（所有命中槽位时刻均为 $0.0\ \text{s}$）；保留所有槽位的段并按 `devices` 的顺序首尾相接。
 
 ### 激光载流子群

@@ -1,3 +1,4 @@
+import math
 from types import SimpleNamespace
 from unittest import mock
 
@@ -360,3 +361,88 @@ def test_the_slope_of_a_track_lengthens_its_piece_and_moves_it_across_the_device
             50 + slope * (100 + 25.0 / len(ref)), abs=1e-6
         )
     assert np.std([e.x[0] for e in events]) > 1.0
+
+
+def test_single_slot_clipping_pins_entry_face_and_handles_extreme_external_start() -> None:
+    device = SimpleNamespace(l_x=10.0, l_y=10.0, l_z=10.0, material="Si")
+    exact_entry = _mip(
+        device,
+        {"landau_sampling": False, "start": [-0.1, 5.0, 0.0], "end": [0.7, 5.0, 10.0]},
+        1,
+        2.0,
+    ).events[0]
+    assert exact_entry.x_start[0] == 0.0
+
+    extreme = _mip(
+        device,
+        {"landau_sampling": False, "start": [-1.0e20, 5.0, 0.0], "end": [0.9, 5.0, 10.0]},
+        None,
+        2.0,
+        generated=1,
+    )
+    assert len(extreme.events) == 1
+    assert extreme.events[0].x_start[0] == 0.0
+    assert sum(extreme.events[0].e) == pytest.approx(80.0 * 3.6e-6 * 0.9, rel=1e-12)
+
+
+def test_single_slot_tiny_positive_segment_does_not_divide_by_zero() -> None:
+    device = SimpleNamespace(l_x=10.0, l_y=10.0, l_z=10.0, material="Si")
+    underflow_e = _mip(
+        device,
+        {"landau_sampling": False, "start": [0.0, 5.0, 5.0], "end": [5.0e-324, 5.0, 5.0]},
+        None,
+        2.0,
+        generated=1,
+    )
+    assert underflow_e.events == []
+
+    tiny_positive = _mip(
+        device,
+        {"landau_sampling": False, "start": [0.0, 5.0, 5.0], "end": [1.0e-300, 5.0, 5.0]},
+        None,
+        1.0e300,
+        generated=1,
+    )
+    assert len(tiny_positive.events) == 1
+    assert len(tiny_positive.events[0].e) == 1
+    assert tiny_positive.events[0].e[0] == pytest.approx(80.0 * 3.6e-6 * 1.0e-300, rel=1e-12)
+
+
+def test_multi_slot_lateral_entry_clips_pieces_to_the_active_volume() -> None:
+    from raser.core.deposit.along_beam import parse_along_beam
+
+    devices = {
+        name: SimpleNamespace(l_x=100.0, l_y=100.0, l_z=50.0, material="Si")
+        for name in ("ref", "dut")
+    }
+    layout = parse_along_beam(
+        {
+            "objects": {},
+            "along_beam": [
+                "source",
+                {"gap": 250},
+                {"slot": "ref", "offset": [330, 0]},
+                {"gap": 10},
+                {"slot": "dut", "offset": [330, 0]},
+            ],
+        },
+        devices,
+    )
+    with mock.patch.object(mip_track, "_slopes", return_value=[1.0, 0.0]):
+        event = _mip_slots(
+            devices,
+            layout,
+            "any",
+            source={"landau_sampling": False, "packets": 2},
+            generated=1,
+        ).events[0]
+
+    ref_idx = [i for i, name in enumerate(event.detector) if name == "ref"]
+    assert len(ref_idx) == 1
+    assert event.x_start[ref_idx[0]] == 0.0
+    assert event.z_start[ref_idx[0]] == pytest.approx(30.0)
+    assert event.x[ref_idx[0]] == pytest.approx(10.0)
+    assert event.z[ref_idx[0]] == pytest.approx(40.0)
+    assert sum(event.e[i] for i in ref_idx) == pytest.approx(
+        80.0 * 3.6e-6 * 20.0 * math.sqrt(2.0), rel=1e-12
+    )

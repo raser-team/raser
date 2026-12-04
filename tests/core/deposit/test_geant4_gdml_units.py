@@ -64,3 +64,65 @@ def test_an_unknown_gdml_length_unit_is_an_error(tmp_path) -> None:
 
     with pytest.raises(ValueError, match="inch"):
         _estimate_geometry_center_um(str(path))
+
+
+@pytest.mark.parametrize(
+    ("unit", "value", "expected_um"),
+    [
+        ("fm", 1.0e9, 1.0),
+        ("AU", 1.0e-17, 1.495978707),
+        ("ly", 1.0e-21, 9.4607304725808),
+        ("pc", 1.0e-22, 3.0856775814913673),
+    ],
+)
+def test_extended_geodesic_and_subatomic_length_units_are_supported(
+    tmp_path, unit, value, expected_um
+) -> None:
+    path = tmp_path / "geometry.gdml"
+    path.write_text(TEMPLATE.format(value, unit), encoding="utf-8")
+
+    assert _estimate_geometry_center_um(str(path)) == pytest.approx(
+        [expected_um, 0.0, 0.0], rel=1e-12
+    )
+
+
+def test_gdml_supports_clhep_math_and_define_quantities(tmp_path) -> None:
+    path = tmp_path / "geometry.gdml"
+    path.write_text(
+        """<gdml><define>
+  <quantity name="p" value="1.5" unit="mm"/>
+</define><positions>
+  <position name="a" x="2*p + sqrt(4)" y="sin(pi / 2)" z="log(e)" unit="um"/>
+</positions></gdml>""",
+        encoding="utf-8",
+    )
+
+    assert _estimate_geometry_center_um(str(path)) == pytest.approx([3002.0, 1.0, 1.0])
+
+
+@pytest.mark.parametrize("expr", ["1e309", "(-1)**0.5", "sqrt(-1)", "10**1000", "open('x')"])
+def test_non_finite_complex_or_unsafe_gdml_expressions_are_refused(tmp_path, expr) -> None:
+    path = tmp_path / "geometry.gdml"
+    path.write_text(TEMPLATE.format(expr, "um"), encoding="utf-8")
+
+    with pytest.raises(ValueError):
+        _estimate_geometry_center_um(str(path))
+
+
+def test_boolean_firstposition_is_included_in_center_estimate(tmp_path) -> None:
+    path = tmp_path / "geometry.gdml"
+    path.write_text(
+        """<gdml><solids>
+  <box name="b1" x="1" y="1" z="1"/>
+  <box name="b2" x="1" y="1" z="1"/>
+  <union name="u">
+    <first ref="b1"/>
+    <second ref="b2"/>
+    <position name="p" x="1" y="0" z="0" unit="um"/>
+    <firstposition name="fp" x="20" y="0" z="0" unit="um"/>
+  </union>
+</solids></gdml>""",
+        encoding="utf-8",
+    )
+
+    assert _estimate_geometry_center_um(str(path)) == pytest.approx([10.5, 0.0, 0.0])

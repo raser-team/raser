@@ -146,49 +146,118 @@ def _energies(material, source, generator, count, length):
     return energies
 
 
-def _clip_to_volume(start, end, my_d):
+def _energies_for_lengths(material, source, generator, lengths):
+    """The energies [MeV] of pieces with individual lengths ``lengths`` [um].
+
+    When all pieces have equal length, this matches ``_energies`` exactly;
+    when lateral clipping shortens boundary pieces, each piece takes location
+    and scale proportional to its retained length so the total Landau
+    parameters match ``sum(lengths)``.
+    """
+    energy_per_um = PAIRS_PER_UM[material] * PAIR_ENERGY_EV[material] * 1.0e-6
+    width_per_um = LANDAU_WIDTH_MEV_PER_UM[material]
+    total_length = sum(lengths)
+    if not source["landau_sampling"]:
+        return [energy_per_um * seg_len for seg_len in lengths]
+    if len(lengths) == 1:
+        return [
+            max(
+                0.0,
+                generator.Landau(
+                    energy_per_um * total_length, width_per_um * total_length
+                ),
+            )
+        ]
+    energies = []
+    for seg_len in lengths:
+        weight = seg_len / total_length
+        location = energy_per_um * seg_len + width_per_um * seg_len * math.log(weight)
+        scale = width_per_um * seg_len
+        energies.append(max(0.0, generator.Landau(location, scale)))
+    return energies
+
+
+def _earlier_param(t1, s1, t2, s2):
+    """Return whether parameter ``(t1, s1)`` precedes ``(t2, s2)`` on ``[0, 1]``."""
+    if t1 <= 0.5 and t2 <= 0.5:
+        return t1 < t2
+    if s1 <= 0.5 and s2 <= 0.5:
+        return s1 > s2
+    return t1 < t2
+
+
+def _clip_to_volume(start, end, sizes):
     """The part of the segment from `start` to `end` inside the active volume
     [0, l_x] x [0, l_y] x [0, l_z], or None when it does not enter it.
 
-    A zero-length segment inside the volume is no hit. The endpoints of a
-    clipped piece are pinned to the face they meet, so rounding cannot put a
-    coordinate a hair outside the volume.
+    A zero-length segment inside the volume is no hit. Endpoints that enter or
+    leave through a boundary face are pinned to that exact face coordinate,
+    while endpoints already inside the volume are kept untouched.
     """
+    if hasattr(sizes, "l_x"):
+        sizes = (sizes.l_x, sizes.l_y, sizes.l_z)
     if all(start[axis] == end[axis] for axis in range(3)):
         return None
-    enter, leave = 0.0, 1.0
-    for axis, size in enumerate((my_d.l_x, my_d.l_y, my_d.l_z)):
-        begin = start[axis]
-        step = end[axis] - begin
+    t_enter, s_enter, enter_axis, enter_face = 0.0, 1.0, None, 0.0
+    t_leave, s_leave, leave_axis, leave_face = 1.0, 0.0, None, 0.0
+    for axis, size in enumerate(sizes):
+        begin = float(start[axis])
+        finish = float(end[axis])
+        step = finish - begin
         if step == 0.0:
             if not 0.0 <= begin <= size:
                 return None
             continue
-        first = (0.0 - begin) / step
-        second = (size - begin) / step
-        low, high = (first, second) if first <= second else (second, first)
-        enter = max(enter, low)
-        leave = min(leave, high)
-        if leave <= enter:
+        in_face = 0.0 if step > 0.0 else float(size)
+        out_face = float(size) if step > 0.0 else 0.0
+        if (begin - in_face) * step < 0.0:
+            if (finish - in_face) * step <= 0.0:
+                return None
+            t_low = (in_face - begin) / step
+            s_high = (finish - in_face) / step
+            if _earlier_param(t_enter, s_enter, t_low, s_high):
+                t_enter, s_enter = t_low, s_high
+                enter_axis, enter_face = axis, in_face
+        if (out_face - finish) * step < 0.0:
+            if (begin - out_face) * step >= 0.0:
+                return None
+            t_high = (out_face - begin) / step
+            s_low = (finish - out_face) / step
+            if _earlier_param(t_high, s_low, t_leave, s_leave):
+                t_leave, s_leave = t_high, s_low
+                leave_axis, leave_face = axis, out_face
+        if not _earlier_param(t_enter, s_enter, t_leave, s_leave):
             return None
-    if leave <= enter:
+    if not _earlier_param(t_enter, s_enter, t_leave, s_leave):
         return None
-    if enter == 0.0 and leave == 1.0:
-        first, second = list(start), list(end)
+    if enter_axis is None:
+        first = [float(v) for v in start]
+    elif t_enter <= 0.5:
+        first = [float(start[i]) + t_enter * (float(end[i]) - float(start[i])) for i in range(3)]
+        first[enter_axis] = enter_face
     else:
-        first = [start[axis] + enter * (end[axis] - start[axis]) for axis in range(3)]
-        second = [start[axis] + leave * (end[axis] - start[axis]) for axis in range(3)]
-    sizes = (my_d.l_x, my_d.l_y, my_d.l_z)
+        first = [float(end[i]) + s_enter * (float(start[i]) - float(end[i])) for i in range(3)]
+        first[enter_axis] = enter_face
+    if leave_axis is None:
+        second = [float(v) for v in end]
+    elif s_leave <= 0.5:
+        second = [float(end[i]) + s_leave * (float(start[i]) - float(end[i])) for i in range(3)]
+        second[leave_axis] = leave_face
+    else:
+        second = [float(start[i]) + t_leave * (float(end[i]) - float(start[i])) for i in range(3)]
+        second[leave_axis] = leave_face
     for point in (first, second):
         for axis, size in enumerate(sizes):
-            point[axis] = min(max(point[axis], 0.0), size)
+            point[axis] = min(max(point[axis], 0.0), float(size))
+    if first == second:
+        return None
     return first, second
 
 
 def _count(source, length, max_step):
     if "packets" in source:
         return int(source["packets"])
-    return math.ceil(length / max_step)
+    return max(1, math.ceil(length / max_step))
 
 
 def _single_slot_event(
@@ -235,30 +304,35 @@ def _multi_slot_event(
         z_front, z_back = placed.active_z
         length = (z_back - z_front) * along
         count = _count(source, length, max_step)
-        # The pieces inside the device across x and y are chosen before any
-        # energy is drawn: the length and count that stay set the Landau
-        # parameters of the slot, so a discarded piece does not lower them.
+        sizes = (placed.l_x, placed.l_y, placed.l_z)
+        # Clip each candidate segment to the slot's 3D active volume before
+        # drawing energies so clipped/discarded boundary segments keep exact
+        # in-volume start coordinates and Landau parameters.
         kept = []
         for k in range(count):
-            middle = placed.to_device(
-                *_point_on_track(slopes, z_front + (k + 0.5) / count * (z_back - z_front))
-            )
-            if not (0 <= middle[0] <= placed.l_x and 0 <= middle[1] <= placed.l_y):
+            z0 = z_front + k / count * (z_back - z_front)
+            z1 = z_front + (k + 1) / count * (z_back - z_front)
+            seg_start = placed.to_device(*_point_on_track(slopes, z0))
+            seg_end = placed.to_device(*_point_on_track(slopes, z1))
+            clipped = _clip_to_volume(seg_start, seg_end, sizes)
+            if clipped is None:
                 continue
-            begin = placed.to_device(
-                *_point_on_track(slopes, z_front + k / count * (z_back - z_front))
-            )
-            kept.append((middle, begin))
-        retained = len(kept)
-        retained_length = length * retained / count if retained else 0.0
+            c_start, c_end = clipped
+            seg_len = math.dist(c_start, c_end)
+            if seg_len <= 0.0:
+                continue
+            middle = [0.5 * (c_start[axis] + c_end[axis]) for axis in range(3)]
+            kept.append((middle, c_start, seg_len))
         slot_energies = (
-            _energies(my_d.material, source, generator, retained, retained_length)
-            if retained
+            _energies_for_lengths(
+                my_d.material, source, generator, [item[2] for item in kept]
+            )
+            if kept
             else []
         )
         energies[slot] = sum(slot_energies)
         first_times[slot] = 0.0
-        for (middle, begin), energy in zip(kept, slot_energies):
+        for (middle, begin, _), energy in zip(kept, slot_energies):
             detector.append(slot)
             for axis, name in enumerate(("x", "y", "z")):
                 columns[name].append(middle[axis])

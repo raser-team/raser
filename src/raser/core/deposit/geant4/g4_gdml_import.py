@@ -6,6 +6,7 @@ Device volume so both can be inspected together in Geant4.
 """
 
 import ast
+import math
 import operator
 import os
 import xml.etree.ElementTree as ET
@@ -20,8 +21,12 @@ WRAPPER_WORLD_NAME = 'RASER_GDML_WRAPPER_WORLD'
 WRAPPER_BOX_NAME = 'RASER_GDML_WRAPPER_BOX'
 WRAPPER_IMPORTED_PV_NAME = 'RASER_GDML_IMPORTED_ASSEMBLY_PV'
 
-# GDML length units in um (Geant4's units table, symbols and full names).
+# GDML length units in um (Geant4's G4UnitsTable.cc, symbols and full names).
 GDML_LENGTH_UM = {
+    'fm': 1.0e-9,
+    'femtometer': 1.0e-9,
+    'fermi': 1.0e-9,
+    'angstrom': 1.0e-4,
     'pm': 1.0e-6,
     'picometer': 1.0e-6,
     'nm': 1.0e-3,
@@ -32,14 +37,17 @@ GDML_LENGTH_UM = {
     'millimeter': 1.0e3,
     'cm': 1.0e4,
     'centimeter': 1.0e4,
+    'dm': 1.0e5,
+    'decimeter': 1.0e5,
     'm': 1.0e6,
     'meter': 1.0e6,
     'km': 1.0e9,
     'kilometer': 1.0e9,
-    'angstrom': 1.0e-4,
-    'fermi': 1.0e-9,
     'au': 1.495978707e17,
+    'astronomicalunit': 1.495978707e17,
+    'ly': 9.4607304725808e21,
     'lightyear': 9.4607304725808e21,
+    'pc': 3.0856775814913673e22,
     'parsec': 3.0856775814913673e22,
 }
 
@@ -51,6 +59,46 @@ _BINARY = {
     ast.Pow: operator.pow,
 }
 _UNARY = {ast.UAdd: operator.pos, ast.USub: operator.neg}
+_MATH_CONSTANTS = {
+    'pi': math.pi,
+    'e': math.e,
+    'twopi': 2.0 * math.pi,
+    'halfpi': 0.5 * math.pi,
+}
+_MATH_FUNCTIONS = {
+    'sqrt': math.sqrt,
+    'sin': math.sin,
+    'cos': math.cos,
+    'tan': math.tan,
+    'asin': math.asin,
+    'acos': math.acos,
+    'atan': math.atan,
+    'atan2': math.atan2,
+    'sinh': math.sinh,
+    'cosh': math.cosh,
+    'tanh': math.tanh,
+    'exp': math.exp,
+    'log': math.log,
+    'log10': math.log10,
+    'pow': math.pow,
+    'abs': abs,
+    'fabs': math.fabs,
+    'floor': math.floor,
+    'ceil': math.ceil,
+}
+
+
+def _finite_real(value, text):
+    """Ensure ``value`` is a finite real number (refusing bool, complex, NaN, inf)."""
+    if isinstance(value, bool | complex) or not isinstance(value, int | float):
+        raise ValueError(f"GDML value {text!r} is not a finite real number")
+    try:
+        result = float(value)
+    except OverflowError:
+        raise ValueError(f"GDML value {text!r} is not finite") from None
+    if not math.isfinite(result):
+        raise ValueError(f"GDML value {text!r} is not finite")
+    return result
 
 
 def _gdml_length_um(unit):
@@ -66,7 +114,7 @@ def _gdml_length_um(unit):
 
 
 def _gdml_number(text, names):
-    """A number or a constant arithmetic expression of GDML, in `names` units."""
+    """A finite real number or constant CLHEP-math expression of GDML."""
     try:
         tree = ast.parse(text.strip(), mode='eval')
     except SyntaxError:
@@ -78,35 +126,56 @@ def _gdml_number(text, names):
         if isinstance(node, ast.Expression):
             return walk(node.body)
         if isinstance(node, ast.Constant):
-            value = node.value
-            if isinstance(value, bool) or not isinstance(value, int | float):
-                raise ValueError(f"GDML value {text!r} has a non-numeric item")
-            return float(value)
+            return _finite_real(node.value, text)
         if isinstance(node, ast.Name):
-            try:
-                return names[node.id]
-            except KeyError:
-                raise ValueError(
-                    f"GDML value {text!r} uses the undefined name {node.id!r}"
-                ) from None
+            if node.id in names:
+                return _finite_real(names[node.id], text)
+            if node.id in _MATH_CONSTANTS:
+                return _MATH_CONSTANTS[node.id]
+            raise ValueError(
+                f"GDML value {text!r} uses the undefined name {node.id!r}"
+            )
         if isinstance(node, ast.BinOp) and type(node.op) in _BINARY:
-            return _BINARY[type(node.op)](walk(node.left), walk(node.right))
+            return _finite_real(
+                _BINARY[type(node.op)](walk(node.left), walk(node.right)), text
+            )
         if isinstance(node, ast.UnaryOp) and type(node.op) in _UNARY:
-            return _UNARY[type(node.op)](walk(node.operand))
+            return _finite_real(_UNARY[type(node.op)](walk(node.operand)), text)
+        if isinstance(node, ast.Call):
+            if (
+                not isinstance(node.func, ast.Name)
+                or node.func.id not in _MATH_FUNCTIONS
+                or node.keywords
+                or any(isinstance(arg, ast.Starred) for arg in node.args)
+            ):
+                raise ValueError(f"GDML value {text!r} is not a supported expression")
+            args = [walk(arg) for arg in node.args]
+            try:
+                return _finite_real(_MATH_FUNCTIONS[node.func.id](*args), text)
+            except (TypeError, ValueError, OverflowError) as error:
+                raise ValueError(
+                    f"GDML value {text!r} failed to evaluate: {error}"
+                ) from None
         raise ValueError(f"GDML value {text!r} is not a supported expression")
 
     try:
-        return walk(tree)
+        return _finite_real(walk(tree), text)
     except ZeroDivisionError:
         raise ValueError(f"GDML value {text!r} divides by zero") from None
+    except OverflowError:
+        raise ValueError(f"GDML value {text!r} is not finite") from None
 
 
 def _gdml_defines_um(root):
-    """Constants and variables of a GDML file, in um, and whether they have a unit."""
+    """Constants, variables, and length quantities of a GDML file, in um."""
     values = {}
     for item in root.findall('.//define/*'):
-        if item.tag not in ('constant', 'variable'):
+        if item.tag not in ('constant', 'variable', 'quantity'):
             continue
+        if item.tag == 'quantity':
+            qtype = (item.get('type') or '').strip().lower()
+            if qtype and qtype != 'length':
+                continue
         name = item.get('name')
         text = item.get('value')
         if not name or text is None:
@@ -117,7 +186,8 @@ def _gdml_defines_um(root):
             key: (value / scale if has_unit else value)
             for key, (value, has_unit) in values.items()
         }
-        values[name] = (_gdml_number(text, names) * scale, bool(unit))
+        evaluated = _finite_real(_gdml_number(text, names) * scale, text)
+        values[name] = (evaluated, bool(unit))
     return values
 
 
@@ -228,7 +298,9 @@ def _estimate_geometry_center_um(gdml_path: str):
 
     defines = _gdml_defines_um(root)
     coords = {'x': [], 'y': [], 'z': []}
-    for position in root.findall('.//position'):
+    for position in root.iter():
+        if position.tag not in ('position', 'firstposition'):
+            continue
         unit = (position.get('unit') or 'mm').strip()
         scale = _gdml_length_um(unit)
         names = {
@@ -238,10 +310,13 @@ def _estimate_geometry_center_um(gdml_path: str):
         for axis in ('x', 'y', 'z'):
             value = position.get(axis)
             if value is None:
+                coords[axis].append(0.0)
                 continue
             # An expression that cannot be read is an error, not a silently
             # skipped coordinate that would move the estimated centre.
-            coords[axis].append(_gdml_number(value, names) * scale)
+            coords[axis].append(
+                _finite_real(_gdml_number(value, names) * scale, value)
+            )
 
     center = []
     for axis in ('x', 'y', 'z'):
