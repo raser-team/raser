@@ -52,7 +52,7 @@ A toy MIP is a straight track passing through the device with fixed mean energy 
 
 $$\frac{dE}{dx} = n_{\text{MIP}}\,\varepsilon \times 10^{-6} \tag{4}$$
 
-$$E_k = \begin{cases} \max\bigl(0,\ Y\bigr),\quad Y \sim \text{Landau}\Bigl(\dfrac{dE}{dx}\,\Delta l,\ w\,\Delta l\Bigr), & \texttt{landau\_sampling} = \texttt{true} \\[2ex] \dfrac{dE}{dx}\,\Delta l, & \texttt{landau\_sampling} = \texttt{false} \end{cases} \tag{5}$$
+$$E_k = \begin{cases} \max\bigl(0,\ Y\bigr),\quad Y \sim \text{Landau}\Bigl(\dfrac{m_L - \xi_L \ln n}{n},\ \dfrac{\xi_L}{n}\Bigr), & \texttt{landau\_sampling} = \texttt{true} \\[2ex] \dfrac{m_L}{n}, & \texttt{landau\_sampling} = \texttt{false} \end{cases} \tag{5}$$
 
 $$p(Y) = \frac{1}{\pi \sigma}\int_0^\infty e^{-t \ln t - \lambda t}\sin(\pi t)\,dt, \qquad \lambda = \frac{Y - \mu}{\sigma} \tag{6}$$
 
@@ -61,10 +61,13 @@ where:
 - $n_{\text{MIP}}$: mean number of pairs per $\mu\text{m}$ of track, $\mu\text{m}^{-1}$ (`PAIRS_PER_UM`);
 - $\varepsilon$: mean ionization energy from Eq. (1), $\text{eV}$;
 - $dE/dx$: mean energy loss per unit length, $\text{MeV}/\mu\text{m}$;
-- $\Delta l = L / n$: length of each segment, $\mu\text{m}$, where $L$ is the track length and $n$ is the number of segments;
+- $\Delta l = L/n$: length of each segment, $\mu\text{m}$, where $L$ is the length of the track inside the active volume and $n$ is the number of segments;
 - $w$: Landau width, $\text{MeV}/\mu\text{m}$ (`LANDAU_WIDTH_MEV_PER_UM`);
-- $\mu = (dE/dx)\,\Delta l$, $\sigma = w\,\Delta l$: location and scale parameters passed to ROOT's `TRandom::Landau`, $\text{MeV}$;
+- $m_L = (dE/dx)\,L$, $\xi_L = w\,L$: location and scale parameters of the whole track, $\text{MeV}$;
+- $\mu,\sigma$: location and scale parameters of Eq. (6); for segment $k$ they are the two values in the parentheses of Eq. (5), $\text{MeV}$;
 - $E_k$: deposited energy of segment $k$, $\text{MeV}$.
+
+ROOT's Landau distribution is stable: the location of a sum of $n$ independent samples is the sum of their locations plus $\xi_L \ln n$. Eq. (5) subtracts $\xi_L \ln n / n$ from each segment's location, so the total energy loss does not depend on the number of segments: at $n = 1$ it is one Landau distribution with location $m_L$ and scale $\xi_L$.
 
 This is implemented by `mip_deposits`. The number of pairs in each segment is then obtained via `ionized_pairs` according to Eqs. (1) and (2), so when `landau_sampling` is `false` and `fano` is `false`, there are exactly $n_{\text{MIP}}$ pairs per $\mu\text{m}$. Only two materials are supported:
 
@@ -302,10 +305,10 @@ When a downstream experiment's `deposit` run uses a radioactive source with `col
 
 1. Raise `ValueError` if the source contains keys outside `_SOURCE_KEYS` (`name`, `kind`, `description`, `start`, `end`, `position_range_um`, `direction_sigma_mrad`, `packets`, `landau_sampling`), if `landau_sampling` is missing, or if the material is not in `PAIRS_PER_UM`.
 2. `generation(events, generated, generated_limit, recorded)` yields event IDs $0, 1, \dots$: `generated` events when running by generated count; or generating until the recorded count equals `events` when running by recorded count, raising `RuntimeError` if `generated_limit` is reached without enough recorded events. All draws use the single stream `stream("toy_mip")`.
-3. Track endpoints for each event (`_track_ends`): default start $(l_x/2, l_y/2, 0)$ and default end $(l_x/2, l_y/2, l_z)$. When `position_range_um` is given, draw $x_s \sim U(x_{\text{lo}}, x_{\text{hi}})$ and $y_s \sim U(y_{\text{lo}}, y_{\text{hi}})$ in order (both `"x"` and `"y"` must be provided). When `direction_sigma_mrad` is given, draw slope $k_u \sim \mathcal{N}(0, (10^{-3}\sigma_u)^2)$ for each of `"x"` and `"y"` with $\sigma > 0$. Whenever the start point or slope is drawn, the end transverse coordinates become $u_e = u_s + k_u (z_e - z_s)$.
-4. Number of segments $n$: `int(packets)` if `packets` is provided, otherwise $n = \lceil L / \texttt{maxstep} \rceil$, where $L$ is the distance from start to end ($\mu\text{m}$). Each segment has length $\Delta l = L/n$, and segment energies are drawn sequentially according to Eq. (5).
+3. Track endpoints for each event (`_track_ends`): default start $(l_x/2, l_y/2, 0)$ and default end $(l_x/2, l_y/2, l_z)$. When `position_range_um` is given, draw $x_s \sim U(x_{\text{lo}}, x_{\text{hi}})$ and $y_s \sim U(y_{\text{lo}}, y_{\text{hi}})$ in order (both `"x"` and `"y"` must be provided). When `direction_sigma_mrad` is given, draw slope $k_u \sim \mathcal{N}(0, (10^{-3}\sigma_u)^2)$ for each of `"x"` and `"y"` with $\sigma > 0$. Whenever the start point or slope is drawn, the end transverse coordinates become $u_e = u_s + k_u (z_e - z_s)$. For a single slot, take the intersection of the track with the active volume $[0, l_x] \times [0, l_y] \times [0, l_z]$; a track whose intersection has zero length (including a single tangent point) is not recorded, and the two ends of the intersection become the start and end; a track entirely inside keeps its endpoints.
+4. Number of segments $n$: `int(packets)` if `packets` is provided, otherwise $n = \lceil L / \texttt{maxstep} \rceil$, where $L$ is the length of the part inside the active volume ($\mu\text{m}$). Each segment has length $\Delta l = L/n$, and segment energies are drawn sequentially according to Eq. (5).
 5. Events whose total energy $\sum_k E_k$ is not greater than `0` or falls outside `windows["Device"]` are not recorded. Toy MIP retains segments with energy $0$.
-6. Segment $k$ ($k = 0, \dots, n-1$) has position at the segment midpoint $\mathbf{r}_s + \frac{k + 0.5}{n}(\mathbf{r}_e - \mathbf{r}_s)$, start point $\mathbf{r}_s + \frac{k}{n}(\mathbf{r}_e - \mathbf{r}_s)$, time $0.0\ \text{s}$, and detector name `"Device"`.
+6. Segment $k$ ($k = 0, \dots, n-1$) has its position at the segment midpoint and its start point at the segment front, both interpolated between the start and the end at $\frac{k + 0.5}{n}$ and $\frac{k}{n}$, time $0.0\ \text{s}$, and detector name `"Device"`.
 7. Return `Deposits(generated_events = last_event_id + 1, ...)`.
 
 For a multi-slot setup, the track traverses all slots in Geant4 world coordinates; steps 3, 4, and 6 are replaced by the following, with the rest unchanged:

@@ -72,19 +72,56 @@ def test_energy_window_drops_the_track_and_keeps_the_generated_number() -> None:
     assert len(inside.events) == 3
 
 
-def test_landau_width_scales_with_the_length_of_the_piece() -> None:
+def test_landau_total_energy_does_not_depend_on_the_number_of_pieces() -> None:
     seeding.seed_generators(5)
-    source = {"landau_sampling": True, "packets": 20000}
+    medians, halves = {}, {}
+    for packets in (1, 2, 10):
+        source = {"landau_sampling": True, "packets": packets}
+        events = _mip(_device("Si"), source, 6000, 50.0).events
+        total = np.array([sum(event.e) for event in events])
+        medians[packets] = float(np.median(total))
+        low, high = np.percentile(total, [15.87, 84.13])
+        halves[packets] = float((high - low) / 2)
 
-    track = _mip(_device("Si"), source, 1, 50.0).events[0]
+    # 300 um: the median of a Landau lies 1.3558 widths above its location
+    location = 80.0 * 3.6e-6 * 300.0
+    width = 2.0e-5 * 300.0
+    assert medians[1] == pytest.approx(location + 1.3558 * width, rel=0.02)
+    for packets in (2, 10):
+        assert medians[packets] == pytest.approx(medians[1], abs=2.0e-3)
+        assert halves[packets] == pytest.approx(halves[1], rel=0.05)
 
-    # pieces of 0.015 um; the median of a Landau lies 1.3558 widths above
-    # its location, known here to 0.03 widths
-    location = 80.0 * 3.6e-6 * 0.015
-    width = 2.0e-5 * 0.015
-    assert np.median(track.e) == pytest.approx(
-        location + 1.3558 * width, abs=0.15 * width
-    )
+
+def test_a_single_slot_track_outside_the_volume_is_no_hit() -> None:
+    device = SimpleNamespace(l_x=10.0, l_y=10.0, l_z=10.0, material="Si")
+    source = {
+        "landau_sampling": False,
+        "start": [11.0, 5.0, 0.0],
+        "end": [11.0, 5.0, 10.0],
+    }
+
+    deposits = _mip(device, source, None, 2.0, generated=1)
+
+    assert deposits.generated_events == 1
+    assert deposits.events == []
+
+
+def test_a_single_slot_track_keeps_only_its_part_inside_the_volume() -> None:
+    device = SimpleNamespace(l_x=10.0, l_y=10.0, l_z=10.0, material="Si")
+    source = {
+        "landau_sampling": False,
+        "start": [5.0, 5.0, -5.0],
+        "end": [5.0, 5.0, 15.0],
+    }
+
+    event = _mip(device, source, 1, 2.5).events[0]
+
+    # 10 um inside the volume, in four pieces of 2.5 um
+    assert event.e == pytest.approx([80 * 3.6e-6 * 2.5] * 4)
+    assert event.z == pytest.approx([1.25, 3.75, 6.25, 8.75])
+    assert event.z_start == pytest.approx([0.0, 2.5, 5.0, 7.5])
+    assert event.x == pytest.approx([5.0] * 4)
+    assert event.y == pytest.approx([5.0] * 4)
 
 
 def test_drawn_track_starts_in_the_range_and_is_straight() -> None:

@@ -52,7 +52,7 @@ toy MIP 是一条穿过器件的直线径迹，单位长度的能损固定，分
 
 $$\frac{dE}{dx} = n_{\text{MIP}}\,\varepsilon \times 10^{-6} \tag{4}$$
 
-$$E_k = \begin{cases} \max\bigl(0,\ Y\bigr),\quad Y \sim \text{Landau}\Bigl(\dfrac{dE}{dx}\,\Delta l,\ w\,\Delta l\Bigr), & \texttt{landau\_sampling} = \texttt{true} \\[2ex] \dfrac{dE}{dx}\,\Delta l, & \texttt{landau\_sampling} = \texttt{false} \end{cases} \tag{5}$$
+$$E_k = \begin{cases} \max\bigl(0,\ Y\bigr),\quad Y \sim \text{Landau}\Bigl(\dfrac{m_L - \xi_L \ln n}{n},\ \dfrac{\xi_L}{n}\Bigr), & \texttt{landau\_sampling} = \texttt{true} \\[2ex] \dfrac{m_L}{n}, & \texttt{landau\_sampling} = \texttt{false} \end{cases} \tag{5}$$
 
 $$p(Y) = \frac{1}{\pi \sigma}\int_0^\infty e^{-t \ln t - \lambda t}\sin(\pi t)\,dt, \qquad \lambda = \frac{Y - \mu}{\sigma} \tag{6}$$
 
@@ -61,10 +61,13 @@ $$p(Y) = \frac{1}{\pi \sigma}\int_0^\infty e^{-t \ln t - \lambda t}\sin(\pi t)\,
 - $n_{\text{MIP}}$：每 $\mu\text{m}$ 径迹的平均对数，$\mu\text{m}^{-1}$（`PAIRS_PER_UM`）；
 - $\varepsilon$：式 (1) 的平均电离能，$\text{eV}$；
 - $dE/dx$：单位长度平均能损，$\text{MeV}/\mu\text{m}$；
-- $\Delta l = L / n$：每段长度，$\mu\text{m}$，$L$ 为径迹长度，$n$ 为段数；
+- $\Delta l = L/n$：每段长度，$\mu\text{m}$，$L$ 为径迹在器件有源体内的长度，$n$ 为段数；
 - $w$：Landau 宽度，$\text{MeV}/\mu\text{m}$（`LANDAU_WIDTH_MEV_PER_UM`）；
-- $\mu = (dE/dx)\,\Delta l$、$\sigma = w\,\Delta l$：ROOT `TRandom::Landau` 的位置参数与尺度参数，$\text{MeV}$；
+- $m_L = (dE/dx)\,L$、$\xi_L = w\,L$：整条径迹的 Landau 位置参数与尺度参数，$\text{MeV}$；
+- $\mu,\sigma$：式 (6) 的位置参数与尺度参数，对第 $k$ 段取式 (5) 括号里的两个值，$\text{MeV}$；
 - $E_k$：第 $k$ 段沉积能量，$\text{MeV}$。
+
+ROOT 的 Landau 是稳定分布，$n$ 段独立抽样之和的位置参数为各段位置参数之和再加 $\xi_L \ln n$。式 (5) 的每段位置参数减去 $\xi_L\ln n/n$，所以总能损分布不随段数变：$n = 1$ 时就是位置 $m_L$、尺度 $\xi_L$ 的一条朗道分布。
 
 由 `mip_deposits` 实现。随后每段的对数仍按式 (1)、(2) 由 `ionized_pairs` 给出，所以 `landau_sampling` 为 `false`、`fano` 为 `false` 时每 $\mu\text{m}$ 恰好 $n_{\text{MIP}}$ 对。只支持两种材料：
 
@@ -302,10 +305,10 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 
 1. 源含 `_SOURCE_KEYS`（`name`、`kind`、`description`、`start`、`end`、`position_range_um`、`direction_sigma_mrad`、`packets`、`landau_sampling`）以外的键时抛 `ValueError`；缺 `landau_sampling` 时抛 `ValueError`；材料不在 `PAIRS_PER_UM` 中时抛 `ValueError`。
 2. 由 `generation(events, generated, generated_limit, recorded)` 给出事例号 $0, 1, \dots$：按生成数运行时共 `generated` 个；按记录数运行时生成到记录数等于 `events` 为止，生成数达到 `generated_limit` 仍不够时抛 `RuntimeError`。全部抽样用同一条流 `stream("toy_mip")`。
-3. 每个事例的径迹端点（`_track_ends`）：起点缺省 $(l_x/2, l_y/2, 0)$，终点缺省 $(l_x/2, l_y/2, l_z)$。有 `position_range_um` 时依次抽 $x_s \sim U(x_{\text{lo}}, x_{\text{hi}})$、$y_s \sim U(y_{\text{lo}}, y_{\text{hi}})$（`"x"`、`"y"` 两项都要给）。有 `direction_sigma_mrad` 时，对 `"x"`、`"y"` 中 $\sigma > 0$ 的分量抽斜率 $k_u \sim \mathcal{N}(0, (10^{-3}\sigma_u)^2)$。抽过起点或斜率时，终点横坐标改为 $u_e = u_s + k_u (z_e - z_s)$。
-4. 段数 $n$：给了 `packets` 时取 `int(packets)`，否则 $n = \lceil L / \texttt{maxstep} \rceil$，$L$ 为起点到终点的距离（$\mu\text{m}$）。每段长度 $\Delta l = L/n$，按式 (5) 依次抽各段能量。
+3. 每个事例的径迹端点（`_track_ends`）：起点缺省 $(l_x/2, l_y/2, 0)$，终点缺省 $(l_x/2, l_y/2, l_z)$。有 `position_range_um` 时依次抽 $x_s \sim U(x_{\text{lo}}, x_{\text{hi}})$、$y_s \sim U(y_{\text{lo}}, y_{\text{hi}})$（`"x"`、`"y"` 两项都要给）。有 `direction_sigma_mrad` 时，对 `"x"`、`"y"` 中 $\sigma > 0$ 的分量抽斜率 $k_u \sim \mathcal{N}(0, (10^{-3}\sigma_u)^2)$。抽过起点或斜率时，终点横坐标改为 $u_e = u_s + k_u (z_e - z_s)$。单槽位时再求径迹与有源体 $[0, l_x] \times [0, l_y] \times [0, l_z]$ 的交段，交长为 $0$（包括只在一个点上相切）时该事例不记录，其后只用交段的两个端点作起点与终点；整条径迹都在有源体内时端点不变。
+4. 段数 $n$：给了 `packets` 时取 `int(packets)`，否则 $n = \lceil L / \texttt{maxstep} \rceil$，$L$ 为有源体内那一段的长度（$\mu\text{m}$）。每段长度 $\Delta l = L/n$，按式 (5) 依次抽各段能量。
 5. 事例总能量 $\sum_k E_k$ 不大于 `0` 或不在 `windows["Device"]` 内时不记录。toy MIP 保留能量为 $0$ 的段。
-6. 第 $k$ 段（$k = 0, \dots, n-1$）的位置取段中点 $\mathbf{r}_s + \frac{k + 0.5}{n}(\mathbf{r}_e - \mathbf{r}_s)$，起点 $\mathbf{r}_s + \frac{k}{n}(\mathbf{r}_e - \mathbf{r}_s)$，时刻 $0.0\ \text{s}$，探测器名 `"Device"`。
+6. 第 $k$ 段（$k = 0, \dots, n-1$）的位置取段中点，起点取段的前端，二者都在起点到终点的连线上按 $\frac{k + 0.5}{n}$ 与 $\frac{k}{n}$ 插值，时刻 $0.0\ \text{s}$，探测器名 `"Device"`。
 7. 返回 `Deposits(generated_events = 最后一个事例号 + 1, ...)`。
 
 多槽位装置时，径迹在 Geant4 世界坐标中穿过全部槽位，第 3、4、6 步换成下面的做法，其余不变：

@@ -48,7 +48,9 @@ def mip_deposits(
     `generated` tracks; one of the two is None. More than generated_limit
     tracks for the `events` asked for is an error.
 
-    With one slot, the track runs in the coordinates of its device. Keys of
+    With one slot, the track runs in the coordinates of its device; only its
+    part inside the active volume [0, l_x] x [0, l_y] x [0, l_z] is deposited,
+    and a track that does not enter the volume is no hit. Keys of
     source:
         landau_sampling       whether the energy of each deposit fluctuates
         start, end            ends of the track [um]; without them the track
@@ -120,18 +122,56 @@ def mip_deposits(
     return Deposits(number + 1, dict(windows), require, coincidence_window_ns, recorded)
 
 
-def _energies(material, source, generator, count, piece):
-    """The energies [MeV] of `count` pieces of a track, each `piece` [um] long."""
+def _energies(material, source, generator, count, length):
+    """The energies [MeV] of `count` pieces of a track, `length` [um] long.
+
+    The pieces of one track share its total Landau parameters: n independent
+    samples of ROOT's Landau add their locations and scales but, because the
+    distribution is stable, the sum of n samples also shifts its location by
+    the scale times ln(n). Taking the location (m_L - xi_L ln n)/n and the
+    scale xi_L/n per piece leaves the total at m_L and xi_L for any n.
+    """
     energy_per_um = PAIRS_PER_UM[material] * PAIR_ENERGY_EV[material] * 1.0e-6
     width_per_um = LANDAU_WIDTH_MEV_PER_UM[material]
+    total_energy = energy_per_um * length
+    total_width = width_per_um * length
     energies = []
-    for _ in range(count):
-        if source["landau_sampling"]:
-            energy = generator.Landau(energy_per_um * piece, width_per_um * piece)
-            energies.append(max(0.0, energy))
-        else:
-            energies.append(energy_per_um * piece)
+    if source["landau_sampling"]:
+        location = (total_energy - total_width * math.log(count)) / count
+        scale = total_width / count
+        for _ in range(count):
+            energies.append(max(0.0, generator.Landau(location, scale)))
+    else:
+        energies.extend([total_energy / count] * count)
     return energies
+
+
+def _clip_to_volume(start, end, my_d):
+    """The part of the segment from `start` to `end` inside the active volume
+    [0, l_x] x [0, l_y] x [0, l_z], or None when it does not enter it."""
+    enter, leave = 0.0, 1.0
+    for axis, size in enumerate((my_d.l_x, my_d.l_y, my_d.l_z)):
+        begin = start[axis]
+        step = end[axis] - begin
+        if step == 0.0:
+            if not 0.0 <= begin <= size:
+                return None
+            continue
+        first = (0.0 - begin) / step
+        second = (size - begin) / step
+        low, high = (first, second) if first <= second else (second, first)
+        enter = max(enter, low)
+        leave = min(leave, high)
+        if leave <= enter:
+            return None
+    if leave <= enter:
+        return None
+    if enter == 0.0 and leave == 1.0:
+        return list(start), list(end)
+    return (
+        [start[axis] + enter * (end[axis] - start[axis]) for axis in range(3)],
+        [start[axis] + leave * (end[axis] - start[axis]) for axis in range(3)],
+    )
 
 
 def _count(source, length, max_step):
@@ -144,10 +184,13 @@ def _single_slot_event(
     number, slot, my_d, source, generator, max_step, windows, tree, coincidence_window_ns
 ):
     start, end = _track_ends(my_d, source, generator)
+    inside = _clip_to_volume(start, end, my_d)
+    if inside is None:
+        return None
+    start, end = inside
     length = math.dist(start, end)
     count = _count(source, length, max_step)
-    piece = length / count
-    energies = _energies(my_d.material, source, generator, count, piece)
+    energies = _energies(my_d.material, source, generator, count, length)
     if not event_recorded(
         tree, [slot], windows, {slot: sum(energies)}, {slot: 0.0}, coincidence_window_ns
     ):
@@ -181,8 +224,7 @@ def _multi_slot_event(
         z_front, z_back = placed.active_z
         length = (z_back - z_front) * along
         count = _count(source, length, max_step)
-        piece = length / count
-        slot_energies = _energies(my_d.material, source, generator, count, piece)
+        slot_energies = _energies(my_d.material, source, generator, count, length)
         kept = []
         for k, energy in enumerate(slot_energies):
             middle = placed.to_device(
