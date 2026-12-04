@@ -152,9 +152,9 @@ def test_pads_coupled_to_a_grounded_layer_carry_no_net_charge():
 def _rsd_strips(**layer):
     """A device of RC nodes 10 um wide and 1000 um long, with 12.3 fF each, and
     the two strips of the tests above on its resistive layer."""
-    content = json.loads(device_file("SiC_LGAD_strip").read_text(encoding="utf-8"))
+    content = json.loads(device_file("SiC_DC-RSD_strip").read_text(encoding="utf-8"))
     return Detector(
-        "SiC_LGAD_strip",
+        "SiC_DC-RSD_strip",
         {
             **content,
             "p_x": 10,
@@ -201,10 +201,10 @@ def test_sheet_resistance_of_the_implanted_layer_where_the_device_gives_none():
 
 
 def test_pads_of_a_device_are_coupled_through_the_dielectric_it_gives():
-    content = json.loads(device_file("SiC_LGAD_strip").read_text(encoding="utf-8"))
+    content = json.loads(device_file("SiC_DC-RSD_strip").read_text(encoding="utf-8"))
     content.pop("read_ele_num")
     device = Detector(
-        "SiC_LGAD_strip",
+        "SiC_DC-RSD_strip",
         {
             **content,
             "electrodes": "pixel",

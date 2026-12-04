@@ -1,5 +1,5 @@
 {
-    "det_name" : "SiC_LGAD_strip",
+    "det_name" : "SiC_DC-RSD_strip",
     "det_model" : "lgadstrip",
     "electrodes" : "strip",
     "material" : "SiC",
@@ -66,7 +66,7 @@
             "region" : [
                 {
                     "material" : "SiliconCarbide", 
-                    "region" : "SiC_LGAD_strip"
+                    "region" : "SiC_DC-RSD_strip"
                 },
                 {
                     "material" : "air",
@@ -82,9 +82,9 @@
                 }
             ],
             "contact" : [
-                {"name" : "top",  "material" : "metal", "region" : "SiC_LGAD_strip",
+                {"name" : "top",  "material" : "metal", "region" : "SiC_DC-RSD_strip",
                  "xl" : 0,     "xh" : 0,     "bloat" : 1e-10},
-                {"name" : "bot",  "material" : "metal", "region" : "SiC_LGAD_strip",
+                {"name" : "bot",  "material" : "metal", "region" : "SiC_DC-RSD_strip",
                  "xl" : 85e-4, "xh" : 85e-4, "bloat" : 1e-10}
             ]
         }
