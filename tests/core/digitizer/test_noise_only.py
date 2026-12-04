@@ -151,16 +151,26 @@ def test_a_band_between_half_and_full_sampling_rate_folds_and_conserves_power(
 
 
 def test_overlapping_aliases_sum_branch_powers_exactly():
-    sampled, result = sampled_density([0.0, 4.0, 8.0], [0.0, 1.0, 1.0], "none", None, 8.0)
-    total = band_power(sampled, result)(4.0)
-    assert total == pytest.approx(16.0 / 3.0, rel=1e-15, abs=0.0)
+    folded = sampled_density([0.0, 4.0, 8.0], [0.0, 1.0, 1.0], "none", None, 8.0)
+    assert folded.band_power(0.0, 4.0) == pytest.approx(16.0 / 3.0, rel=1e-15, abs=0.0)
+    # 1-point FFT DC bin [0, fs / (2 * 256)] = [0, 1/64] Hz for fs = 8 Hz:
+    # branch 0 contributes (1/64)^3 / 48 and branch 1 contributes 1/64.
+    dc_hi = 8.0 / (2.0 * 256.0)
+    expected_dc = (dc_hi**3) / 48.0 + dc_hi
+    assert expected_dc == pytest.approx(0.0156250794728597, rel=1e-15, abs=0.0)
+    assert folded.band_power(0.0, dc_hi) == pytest.approx(expected_dc, rel=1e-15, abs=0.0)
 
 
 def test_jump_spectrum_of_one_ulp_keeps_full_power():
     upper = math.nextafter(1.0, math.inf)
-    sampled, result = sampled_density([1.0, upper], [1.0, 1.0], "none", None, 8.0)
-    total = band_power(sampled, result)(4.0)
-    assert total == pytest.approx(upper - 1.0, rel=1e-15, abs=0.0)
+    folded = sampled_density([1.0, upper], [1.0, 1.0], "none", None, 8.0)
+    assert folded.band_power(0.0, 4.0) == pytest.approx(upper - 1.0, rel=1e-15, abs=0.0)
+
+    e = math.ulp(1.0)
+    freqs = [1.0, 1.0 + 3.0 * e, 1.0 + 3.0 * e, 2.0 - 3.0 * e, 2.0 - 3.0 * e, 2.0]
+    amps = [0.0, 1.0, 0.0, 0.0, 1.0, 1.0]
+    folded_narrow = sampled_density(freqs, amps, "none", None, 3.0)
+    assert folded_narrow.band_power(0.0, 1.5) == pytest.approx(4.0 * e, rel=1e-15, abs=0.0)
 
 
 def test_subnormal_sampling_rate_without_positive_nyquist_is_refused():

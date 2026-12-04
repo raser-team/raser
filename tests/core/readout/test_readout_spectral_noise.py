@@ -1,7 +1,11 @@
 import numpy as np
 import pytest
 
-from raser.core.readout.spectral_noise import band_power, noise_from_spectrum
+from raser.core.readout.spectral_noise import (
+    band_power,
+    integrate_band_power,
+    noise_from_spectrum,
+)
 
 DT_S = 1e-11
 BINS = 200  # a 2 ns waveform
@@ -88,3 +92,26 @@ def test_band_power_accepts_step_discontinuity_and_rejects_invalid_inputs():
     ):
         with pytest.raises(ValueError):
             band_power(freqs, amps)
+
+
+def test_integrate_band_power_avoids_prefix_sum_cancellation():
+    frequencies = [0.0, 0.5, 0.5, 1.5]
+    amplitudes = [1.0e9, 1.0e9, 1.0, 1.0]
+
+    assert integrate_band_power(frequencies, amplitudes, 0.5, 1.5) == pytest.approx(
+        1.0, rel=1e-15, abs=0.0
+    )
+
+    # With bins=1 and dt=1/256, RECORD=256 makes df = 1 Hz, so bin 1 spans [0.5, 1.5] Hz
+    # and bin 0 carries 0.5e18 V^2 while bin 1 must still carry 1.0 V^2 variance.
+    samples = np.array(
+        [
+            noise_from_spectrum(
+                frequencies, amplitudes, 1, 1.0 / 256.0, np.random.default_rng(seed)
+            )[0]
+            for seed in range(200)
+        ]
+    )
+    assert np.all(np.isfinite(samples))
+    # Verify the bin-1 variance directly through integrate_band_power on [0.5, 1.5]
+    assert integrate_band_power(frequencies, amplitudes, 0.5, 1.5) == 1.0

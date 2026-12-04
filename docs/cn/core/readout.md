@@ -94,7 +94,7 @@ $$Y_{ij}(f) = \left.\frac{I_i}{V_j}\right|_{V_{k \ne j} = 0} \tag{8}$$
 
 $$P(f) = \sum_{j=0}^{i-1} \frac{f_{j+1} - f_j}{3}\bigl(S_V^2(f_j) + S_V(f_j)S_V(f_{j+1}) + S_V^2(f_{j+1})\bigr) + \frac{f - f_i}{3}\bigl(S_V^2(f_i) + S_V(f_i)S_V(f) + S_V^2(f)\bigr) \quad (f \in [f_i, f_{i+1}]) \tag{9}$$
 
-$$\Delta P_k = P\!\left(f_k + \frac{1}{2}\Delta f\right) - P\!\left(\max\!\left(f_k - \frac{1}{2}\Delta f,\, 0\right)\right) \quad \left(k = 0, 1, \dots, \left\lfloor \frac{N_{\text{rec}}}{2} \right\rfloor\right) \tag{10}$$
+$$\Delta P_k = \int_{\max(f_k - \frac{1}{2}\Delta f,\, 0)}^{f_k + \frac{1}{2}\Delta f} S_V^2(f)\,df = \sum_{[a, b] \subset \text{频带}} \frac{b - a}{3}\bigl(S_V^2(a) + S_V(a)S_V(b) + S_V^2(b)\bigr) \quad \left(k = 0, 1, \dots, \left\lfloor \frac{N_{\text{rec}}}{2} \right\rfloor\right) \tag{10}$$
 
 $$\sigma_k = \frac{1}{2}\,N_{\text{rec}}\sqrt{\Delta P_k} \tag{11}$$
 
@@ -114,7 +114,7 @@ $$v_{\text{noise}}[m] = \frac{1}{N_{\text{rec}}} \sum_{n=0}^{N_{\text{rec}}-1} \
 - $X_k$：单边复傅里叶谱系数（代码变量 `spectrum`），$\text{V}$；$\widetilde{X}_n$ 为按共轭对称展开的双边频谱；
 - $v_{\text{noise}}[m]$：第 $m$ 个时间箱中心合成的时域高斯噪声电压，$\text{V}$。
 
-频域噪声谱由 `spice.py` 的 `output_noise_spectrum` 与 `job.py` 的 `noise_spectra` 调用 `ngspice` 在固定温度 $27\ ^\circ\text{C}$、频段 $10^3\ \text{Hz}$（`LOWEST_NOISE_HZ`）至 $0.5 / \Delta t$ 上求解；频带功率积分与时域随机合成由 `spectral_noise.py` 的 `band_power` 与 `noise_from_spectrum` 实现。`write_waveforms` 的 `noise_seed` 是必给参数，由环节传入 `readout` 自己的种子（NGspice 噪声），这个种子进 `readout` 节点的指纹；为整数时叠加噪声，为 `None` 时输出无噪声波形。导体热噪声与频域传输噪声分析见文献 [2, 4, 5]，由单边功率谱密度经复高斯频谱逆变换生成平稳高斯噪声时序的方法见文献 [6]。
+频域噪声谱由 `spice.py` 的 `output_noise_spectrum` 与 `job.py` 的 `noise_spectra` 调用 `ngspice` 在固定温度 $27\ ^\circ\text{C}$、频段 $10^3\ \text{Hz}$（`LOWEST_NOISE_HZ`）至 $0.5 / \Delta t$ 上求解；频带功率直接区间积分与时域随机合成由 `spectral_noise.py` 的 `integrate_band_power`、`band_power`、`noise_from_branches` 与 `noise_from_spectrum` 实现。`write_waveforms` 的 `noise_seed` 是必给参数，由环节传入 `readout` 自己的种子（NGspice 噪声），这个种子进 `readout` 节点的指纹；为整数时叠加噪声，为 `None` 时输出无噪声波形。导体热噪声与频域传输噪声分析见文献 [2, 4, 5]，由单边功率谱密度经复高斯频谱逆变换生成平稳高斯噪声时序的方法见文献 [6]。
 
 ### 读出线缆
 
@@ -300,9 +300,9 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
      - `wrdata <raw_k> onoise_spectrum`。
    - 调用 `ngspice -b` 执行噪声网表，读取各通道的频率列（$\text{Hz}$）与单边输出电压噪声幅度谱密度列（$\text{V}/\sqrt{\text{Hz}}$），按对称映射还原为形状 `(len(circuit.outputs), frequencies)` 的谱密度数组 `densities`。
    - `ngspice` 频域噪声分析在 $27\ ^\circ\text{C}$ 下执行，噪声谱覆盖 `LOWEST_NOISE_HZ = 1e3` $\text{Hz}$ 至 $0.5 / \Delta t$；每个输出通道给出其自身的总输出噪声谱。接有读出线缆时，每个通道的输出噪声幅度谱密度先乘以对应线缆传递因子的模 $|H_r(f)|$，再按补长后的总箱数 $n_{\text{tot}}$ 调用 `noise_from_spectrum` 合成时域噪声；各通道线长不同时各自使用自己的 $|H_r(f)|$ 加权谱。
-2. **频带功率积分与复高斯谱逆变换（`band_power`、`noise_from_spectrum`）**：
-   - `band_power(frequencies_hz, density)` 计算频率步长 `steps = np.diff(frequencies_hz)`：若 `frequencies_hz.size < 2` 或 `np.any(steps <= 0)`，抛出 `ValueError("A noise spectrum needs at least two increasing frequencies")`。按式 (9) 对分段线性幅度谱的平方逐段精确积分 $\Delta P = \frac{f_{l+1}-f_l}{3}(S_l^2 + S_lS_{l+1} + S_{l+1}^2)$ 得累积功率，并返回 `np.interp` 插值函数。
-   - `noise_from_spectrum(frequencies_hz, density, bins, dt, generator)` 在长度 $N_{\text{rec}} = 256\,n_{\text{bin}}$ 上生成频率网格 `centres = np.fft.rfftfreq(record, d=dt)`，按式 (10)、式 (11) 求各频带功率 `in_band` 与 `sigma`。
+2. **频带功率直接区间积分与复高斯谱逆变换（`integrate_band_power`、`band_power`、`noise_from_branches`、`noise_from_spectrum`）**：
+   - `integrate_band_power(frequencies_hz, density, f_lo, f_hi)` 校验 `frequencies_hz` 与 `density`（非负有限且 `frequencies_hz` 非降、跨度为正），将每个正宽谱段裁到 `[f_lo, f_hi]` 后按式 (10) 直接求和 $\frac{b-a}{3}(S_V^2(a) + S_V(a)S_V(b) + S_V^2(b))$，不经过全局累积前缀和相减；`band_power(frequencies_hz, density)` 对任意查询频点直接从 `frequencies_hz[0]` 积分至查询点。
+   - `noise_from_branches(branches, bins, dt, generator)`（以及单支路包装 `noise_from_spectrum`）在长度 $N_{\text{rec}} = 256\,n_{\text{bin}}$ 上生成频率网格 `centres = np.fft.rfftfreq(record, d=dt)`，对每个 FFT 频带 `[max(f_k - df/2, 0), f_k + df/2]` 按式 (10)、式 (11) 对各支路直接区间积分并相加得 `in_band` 与 `sigma`。
    - 按式 (12) 用传入的 `generator` 先对全部频率点抽取实部 `generator.normal(0.0, sigma)` 与虚部 `generator.normal(0.0, sigma)`，再用 `generator.normal(0.0, record * np.sqrt(in_band[0]))` 覆写直流项 `spectrum[0]`，且当 `record % 2 == 0` 时用 `generator.normal(0.0, record * np.sqrt(in_band[-1]))` 覆写奈奎斯特项 `spectrum[-1]`。
    - 按式 (13) 返回 `np.fft.irfft(spectrum, n=record)[:bins]`。
 3. **每事例每通道独立随机流（`write_waveforms`）**：
@@ -358,7 +358,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
 
 - `circuit.py`：负责前端放大器 SPICE 子电路文件的解析与重写。`spice_number` 解析带词头的 SPICE 数值；`read_subcircuit` 将单个 `.cir` 文件解析为端口、元件与外部模型字典；`read_chain` 与 `named_chain` 组装多级放大器与末级负载链；`subcircuit` 将子电路字典序列化回 SPICE `.subckt` 文本。
 - `spice.py`：负责拼接完整网表并驱动 `ngspice` 批处理求解。`_bin_centres`、`_current_sources`、`_chain`、`_transient`、`write_netlist`、`write_short_circuit_netlist` 与 `write_noise_netlist` 生成瞬态、短路电流与频域噪声网表；`_ngspice` 与 `_run` 调用 `ngspice -b` 并插值采样；`solve`、`short_circuit_currents` 与 `output_noise_spectrum` 为对外求解入口。
-- `spectral_noise.py`：负责由单边幅度谱密度合成时域高斯噪声。`band_power` 计算分段线性幅度谱平方的精确累积噪声功率插值函数，`noise_from_spectrum` 在扩展频域网格上抽取复高斯频谱并经 `irfft` 生成单条时域噪声波形。
+- `spectral_noise.py`：负责由单边幅度谱密度合成时域高斯噪声。`integrate_band_power`（与 `band_power`）按分段线性幅度谱的平方直接裁到目标区间作精确解析积分而不做前缀和相减，`noise_from_branches` 与 `noise_from_spectrum` 在扩展频域网格上逐带直接积分并抽取复高斯频谱、经 `irfft` 生成单条时域噪声波形。
 - `pulse_edge.py`：负责判定各读出通道的输出脉冲极性。`collected_charge_sign` 由器件偏压判定收集载流子符号，`chain_sign` 用 $1\ \text{pF}$ 平板探针电路测定放大器链同相或反相，`pulse_edges` 返回各通道的 `"rising"` 或 `"falling"` 列表。
 - `job.py`：负责单作业从感应电流文件到读出波形文件的批处理调度。`_solve` 与 `_solve_part` 执行单事例全电路或条形行局部自适应扩展求解，`noise_spectra` 按 `circuit.alike` 复用对称通道噪声谱，`write_waveforms` 完成逐事例求解、通道筛选、独立随机流噪声叠加与写出。
 - `waveforms.py`：定义 `EventWaveforms`、`Waveforms` 数据类及 `_check_layout`、`append_waveforms`、`read_waveforms`、`read_circuit_values`，负责 `readout.h5` 的稀疏追加写入与读取。
