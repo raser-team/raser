@@ -11,7 +11,7 @@ from raser.core.digitizer.settings import DigitizerSettings
 from raser.core.readout.waveforms import EventWaveforms, append_waveforms
 
 
-def _settings(offset_V=0.0, channels=2):
+def _settings(offset_V=0.0, channels=2, full_scale_V=0.04):
     return DigitizerSettings.from_component(
         "test",
         {
@@ -21,7 +21,7 @@ def _settings(offset_V=0.0, channels=2):
             "response": "none",
             "aperture_jitter_ps": 0,
             "sampling_rate_GSps": 16,
-            "full_scale_V": 0.04,
+            "full_scale_V": full_scale_V,
             "offset_V": offset_V,
         },
     )
@@ -57,6 +57,25 @@ def test_codes_beyond_the_rails_take_the_rail_code_not_the_other_rail():
     rail, rail_clipped = quantize(np.array([[half * settings.lsb_V]]), settings)
     assert rail.tolist() == [[highest]]
     assert rail_clipped.tolist() == [1]
+
+
+def test_nan_is_refused_before_it_reaches_an_integer_code():
+    settings = _settings()
+
+    with pytest.raises(ValueError, match="NaN"):
+        quantize(np.array([[np.nan]]), settings)
+
+
+def test_the_top_rail_is_counted_with_an_offset_that_is_not_zero():
+    # full scale 0.2 V about 0.7 V: the rails are 0.6 V and 0.8 V; dividing
+    # by the lsb first rounds 0.8 V just below 128 and would report no clip
+    settings = _settings(offset_V=0.7, full_scale_V=0.2)
+    low, high = 0.7 - 0.2 / 2, 0.7 + 0.2 / 2
+
+    codes, clipped = quantize(np.array([[low, high]]), settings)
+
+    assert clipped.tolist() == [1]
+    assert codes.tolist() == [[0, 2**settings.bits - 1]]
 
 
 class _PhaseZero:

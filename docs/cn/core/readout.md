@@ -106,7 +106,7 @@ $$v_{\text{noise}}[m] = \frac{1}{N_{\text{rec}}} \sum_{n=0}^{N_{\text{rec}}-1} \
 
 - $f_0 < f_1 < \dots < f_{L-1}$：单边噪声谱的递增采样频率序列（代码变量 `frequencies_hz`），$\text{Hz}$；
 - $S_V(f_l)$：频率 $f_l$ 处的单边输出电压噪声幅度谱密度（代码变量 `density`），$\text{V}/\sqrt{\text{Hz}}$；$[f_0, f_{L-1}]$ 范围外谱密度置零；
-- $P(f)$：从 $0\ \text{Hz}$ 到频率 $f$ 的累积噪声功率（方差），$\text{V}^2$，在采样频率点间由 `np.interp` 线性插值，并在两端保持常数 $P(f \le f_0) = 0$、$P(f \ge f_{L-1}) = P(f_{L-1})$；
+- $P(f)$：从 $0\ \text{Hz}$ 到频率 $f$ 的累积噪声功率（方差），$\text{V}^2$，在采样频率点间由 `np.interp` 线性插值，并在两端保持常数 $P(f \le f_0) = 0$、$P(f \ge f_{L-1}) = P(f_{L-1})$；$P$ 在相邻频点上的增量取分段线性幅度谱平方的精确积分 $\Delta P = \frac{f_{l+1}-f_l}{3}(S_l^2 + S_lS_{l+1} + S_{l+1}^2)$，不用对平方值做梯形法；
 - $N_{\text{rec}} = M_{\text{rec}}\,n_{\text{bin}}$：扩展时域记录点数（代码变量 `record`），其中扩展倍数 $M_{\text{rec}} = 256$（代码常量 `RECORD`，无量纲）；
 - $\Delta f = 1 / (N_{\text{rec}}\,\Delta t)$：扩展记录的傅里叶频率步长（代码变量 `step_hz`），$\text{Hz}$；$f_k = k\,\Delta f$ 为实傅里叶变换频率网格中心（代码变量 `centres`），$\text{Hz}$；
 - $\Delta P_k$：频率点 $f_k$ 上下各半步频带内的噪声功率（代码变量 `in_band`），$\text{V}^2$；其中 $k = 0$ 的直流分量承接低于 $\Delta f / 2$ 的全部功率，使慢于波形时长的低频噪声表现为逐事例变化的基线偏移；
@@ -301,7 +301,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
    - 调用 `ngspice -b` 执行噪声网表，读取各通道的频率列（$\text{Hz}$）与单边输出电压噪声幅度谱密度列（$\text{V}/\sqrt{\text{Hz}}$），按对称映射还原为形状 `(len(circuit.outputs), frequencies)` 的谱密度数组 `densities`。
    - `ngspice` 频域噪声分析在 $27\ ^\circ\text{C}$ 下执行，噪声谱覆盖 `LOWEST_NOISE_HZ = 1e3` $\text{Hz}$ 至 $0.5 / \Delta t$；每个输出通道给出其自身的总输出噪声谱。接有读出线缆时，每个通道的输出噪声幅度谱密度先乘以对应线缆传递因子的模 $|H_r(f)|$，再按补长后的总箱数 $n_{\text{tot}}$ 调用 `noise_from_spectrum` 合成时域噪声；各通道线长不同时各自使用自己的 $|H_r(f)|$ 加权谱。
 2. **频带功率积分与复高斯谱逆变换（`band_power`、`noise_from_spectrum`）**：
-   - `band_power(frequencies_hz, density)` 计算频率步长 `steps = np.diff(frequencies_hz)`：若 `frequencies_hz.size < 2` 或 `np.any(steps <= 0)`，抛出 `ValueError("A noise spectrum needs at least two increasing frequencies")`。按式 (9) 计算梯形累积功率并返回 `np.interp` 插值函数。
+   - `band_power(frequencies_hz, density)` 计算频率步长 `steps = np.diff(frequencies_hz)`：若 `frequencies_hz.size < 2` 或 `np.any(steps <= 0)`，抛出 `ValueError("A noise spectrum needs at least two increasing frequencies")`。按式 (9) 对分段线性幅度谱的平方逐段精确积分 $\Delta P = \frac{f_{l+1}-f_l}{3}(S_l^2 + S_lS_{l+1} + S_{l+1}^2)$ 得累积功率，并返回 `np.interp` 插值函数。
    - `noise_from_spectrum(frequencies_hz, density, bins, dt, generator)` 在长度 $N_{\text{rec}} = 256\,n_{\text{bin}}$ 上生成频率网格 `centres = np.fft.rfftfreq(record, d=dt)`，按式 (10)、式 (11) 求各频带功率 `in_band` 与 `sigma`。
    - 按式 (12) 用传入的 `generator` 先对全部频率点抽取实部 `generator.normal(0.0, sigma)` 与虚部 `generator.normal(0.0, sigma)`，再用 `generator.normal(0.0, record * np.sqrt(in_band[0]))` 覆写直流项 `spectrum[0]`，且当 `record % 2 == 0` 时用 `generator.normal(0.0, record * np.sqrt(in_band[-1]))` 覆写奈奎斯特项 `spectrum[-1]`。
    - 按式 (13) 返回 `np.fft.irfft(spectrum, n=record)[:bins]`。
@@ -358,7 +358,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
 
 - `circuit.py`：负责前端放大器 SPICE 子电路文件的解析与重写。`spice_number` 解析带词头的 SPICE 数值；`read_subcircuit` 将单个 `.cir` 文件解析为端口、元件与外部模型字典；`read_chain` 与 `named_chain` 组装多级放大器与末级负载链；`subcircuit` 将子电路字典序列化回 SPICE `.subckt` 文本。
 - `spice.py`：负责拼接完整网表并驱动 `ngspice` 批处理求解。`_bin_centres`、`_current_sources`、`_chain`、`_transient`、`write_netlist`、`write_short_circuit_netlist` 与 `write_noise_netlist` 生成瞬态、短路电流与频域噪声网表；`_ngspice` 与 `_run` 调用 `ngspice -b` 并插值采样；`solve`、`short_circuit_currents` 与 `output_noise_spectrum` 为对外求解入口。
-- `spectral_noise.py`：负责由单边幅度谱密度合成时域高斯噪声。`band_power` 计算梯形累积噪声功率插值函数，`noise_from_spectrum` 在扩展频域网格上抽取复高斯频谱并经 `irfft` 生成单条时域噪声波形。
+- `spectral_noise.py`：负责由单边幅度谱密度合成时域高斯噪声。`band_power` 计算分段线性幅度谱平方的精确累积噪声功率插值函数，`noise_from_spectrum` 在扩展频域网格上抽取复高斯频谱并经 `irfft` 生成单条时域噪声波形。
 - `pulse_edge.py`：负责判定各读出通道的输出脉冲极性。`collected_charge_sign` 由器件偏压判定收集载流子符号，`chain_sign` 用 $1\ \text{pF}$ 平板探针电路测定放大器链同相或反相，`pulse_edges` 返回各通道的 `"rising"` 或 `"falling"` 列表。
 - `job.py`：负责单作业从感应电流文件到读出波形文件的批处理调度。`_solve` 与 `_solve_part` 执行单事例全电路或条形行局部自适应扩展求解，`noise_spectra` 按 `circuit.alike` 复用对称通道噪声谱，`write_waveforms` 完成逐事例求解、通道筛选、独立随机流噪声叠加与写出。
 - `waveforms.py`：定义 `EventWaveforms`、`Waveforms` 数据类及 `_check_layout`、`append_waveforms`、`read_waveforms`、`read_circuit_values`，负责 `readout.h5` 的稀疏追加写入与读取。

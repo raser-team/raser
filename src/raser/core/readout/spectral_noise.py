@@ -13,14 +13,23 @@ def band_power(frequencies_hz, density):
     frequencies_hz : increasing frequencies [Hz].
     density : one-sided amplitude spectral density at them [unit / sqrt(Hz)];
         the spectrum is zero outside the frequencies given.
+
+    The density is taken piecewise linear between the frequencies. The power
+    of each piece is its exact integral
+
+        int a(f)^2 df = (f1 - f0) / 3 * (a0^2 + a0 a1 + a1^2),
+
+    so a narrow triangular amplitude spectrum does not gain the 50 % that the
+    trapezoid rule of the squared samples would add.
     """
     frequencies_hz = np.asarray(frequencies_hz, dtype=np.float64)
-    power_density = np.square(np.asarray(density, dtype=np.float64))
+    amplitude = np.asarray(density, dtype=np.float64)
     steps = np.diff(frequencies_hz)
     if frequencies_hz.size < 2 or np.any(steps <= 0):
         raise ValueError("A noise spectrum needs at least two increasing frequencies")
+    left, right = amplitude[:-1], amplitude[1:]
     cumulative = np.concatenate(
-        ([0.0], np.cumsum((power_density[1:] + power_density[:-1]) / 2 * steps))
+        ([0.0], np.cumsum(steps * (left * left + left * right + right * right) / 3.0))
     )
     return lambda frequency: np.interp(frequency, frequencies_hz, cumulative)
 

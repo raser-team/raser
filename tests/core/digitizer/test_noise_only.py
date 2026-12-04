@@ -9,6 +9,7 @@ from raser.core.digitizer.noise_only import (
 )
 from raser.core.digitizer.quantize import to_volts
 from raser.core.digitizer.settings import DigitizerSettings
+from raser.core.readout.spectral_noise import band_power
 
 
 def test_white_noise_power_after_brickwall_filter():
@@ -26,6 +27,31 @@ def test_sparse_spectrum_with_a_narrow_brickwall_keeps_its_power():
     sampled, result = sampled_density(frequencies, density, "brickwall", 2e3, 1e9)
 
     assert trapezoid(result**2, sampled) == pytest.approx(1e3, rel=2e-3)
+
+
+def test_a_band_that_only_touches_the_brickwall_has_no_power():
+    # the input band starts at the cutoff and the sampling rate equals it:
+    # the passband has zero width, so the folded power is exactly zero
+    frequencies = np.array([8.0, 9.0])
+    density = np.array([1.0, 1.0])
+
+    sampled, result = sampled_density(frequencies, density, "brickwall", 8.0, 8.0)
+
+    assert not np.any(result)
+    assert trapezoid(result**2, sampled) == 0.0
+
+
+def test_band_power_integrates_the_square_of_a_triangle_exactly():
+    # a triangular amplitude spectrum: the trapezoid rule of the squared
+    # samples gives 1, while the exact integral of the squared interpolant
+    # is 2/3, the 50 % overestimate of the review
+    frequencies = np.array([0.0, 1.0, 2.0])
+    density = np.array([0.0, 1.0, 0.0])
+
+    cumulative = band_power(frequencies, density)
+
+    assert trapezoid(density**2, frequencies) == pytest.approx(1.0)
+    assert cumulative(2.0) - cumulative(0.0) == pytest.approx(2.0 / 3.0)
 
 
 def test_none_response_keeps_high_frequency_line_in_sampling_band():

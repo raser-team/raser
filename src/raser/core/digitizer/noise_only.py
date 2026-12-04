@@ -49,55 +49,70 @@ def _validate_spectrum(frequencies_hz, density):
 
 
 def sampled_density(frequencies_hz, density, response, bandwidth_hz, sampling_rate_hz):
-    """Fold an analogue one-sided density through equation (6)."""
+    """Fold an analogue one-sided density through equation (6).
+
+    The part of the input band that passes the response is clipped first, so
+    a band that only touches the brickwall (a zero-width passband) carries no
+    power. Each clipped piece is then mapped to the sampling band alias by
+    alias; pieces of zero width in the result are left out instead of becoming
+    a lone grid point that the trapezoid rule would spread over its neighbour.
+    """
     frequencies, values = _validate_spectrum(frequencies_hz, density)
     sampling_rate = float(sampling_rate_hz)
     if not np.isfinite(sampling_rate) or sampling_rate <= 0:
         raise ValueError("sampling_rate_hz must be positive and finite")
     nyquist = 0.5 * sampling_rate
-    points = max(2, frequencies.size, 1024)
-    grid = np.linspace(0.0, nyquist, points, dtype=np.float64)
-    maximum = frequencies[-1]
+    response_values(np.zeros(1), response, bandwidth_hz)
+    low = float(frequencies[0])
+    high = float(frequencies[-1])
+    if response == "brickwall":
+        high = min(high, float(bandwidth_hz))
+    if high <= low:
+        return np.array([0.0, nyquist]), np.zeros(2)
+    maximum = max(high, nyquist)
     aliases = np.arange(
-        -int(np.ceil(maximum / sampling_rate)) - 1,
-        int(np.ceil(maximum / sampling_rate)) + 2,
+        -int(np.ceil(maximum / sampling_rate)) - 2,
+        int(np.ceil(maximum / sampling_rate)) + 3,
         dtype=np.int64,
     )
-    # The folded power changes slope at every sampled frequency and jumps at
-    # the edges of the input band and of the brickwall. Its images of either
-    # side of a jump are neighbours of the breakpoint, so that the trapezoid
-    # rule does not spread a jump over the next grid cell.
-    breakpoints = [0.0, nyquist]
-    for frequency in frequencies:
-        positions = np.abs(frequency - aliases * sampling_rate)
-        breakpoints.extend(positions[positions <= nyquist])
-    edges = [float(frequencies[0]), float(frequencies[-1])]
-    if bandwidth_hz is not None:
-        edges.append(float(bandwidth_hz))
-    for edge in edges:
-        for alias in aliases:
-            for sign in (-1.0, 1.0):
-                position = abs(float(alias) * sampling_rate + sign * edge)
-                if position > nyquist:
-                    continue
-                breakpoints.append(position)
-                for step in (-1.0, 1.0):
-                    neighbour = float(np.nextafter(position, step * np.inf))
-                    if 0.0 <= neighbour <= nyquist:
-                        breakpoints.append(neighbour)
+    intervals = []
     for alias in aliases:
-        position = abs(float(alias) * sampling_rate)
-        if position <= nyquist:
-            breakpoints.append(position)
-    grid = np.unique(
-        np.concatenate((grid, np.asarray(breakpoints, dtype=np.float64)))
-    )
+        offset = float(alias) * sampling_rate
+        for sign in (1.0, -1.0):
+            first = sign * low - offset
+            second = sign * high - offset
+            start = max(0.0, min(first, second))
+            stop = min(nyquist, max(first, second))
+            if stop > start:
+                intervals.append((start, stop, offset, sign))
+    if not intervals:
+        return np.array([0.0, nyquist]), np.zeros(2)
+    # The folded amplitude is piecewise linear between the edges of each
+    # mapped piece and the images of the input frequencies. A node just
+    # outside either side of an edge keeps the jump from leaking into the
+    # neighbouring cell through the linear interpolation of the caller.
+    points = {0.0, nyquist}
+    for start, stop, offset, sign in intervals:
+        for edge in (start, stop):
+            points.add(edge)
+            for step in (-1.0, 1.0):
+                neighbour = float(np.nextafter(edge, step * np.inf))
+                if 0.0 <= neighbour <= nyquist:
+                    points.add(neighbour)
+        for frequency in frequencies:
+            mapped = sign * float(frequency) - offset
+            if start < mapped < stop:
+                points.add(float(mapped))
+    base = np.asarray(sorted(points), dtype=np.float64)
+    grid = np.unique(np.concatenate((base, 0.5 * (base[:-1] + base[1:]))))
     total_power = np.zeros_like(grid)
-    for alias in aliases:
-        argument = np.abs(grid + alias * sampling_rate)
+    for start, stop, offset, sign in intervals:
+        inside = (grid >= start) & (grid < stop)
+        if not np.any(inside):
+            continue
+        argument = sign * (grid[inside] + offset)
         source = np.interp(argument, frequencies, values, left=0.0, right=0.0)
-        transfer = response_values(argument, response, bandwidth_hz)
-        total_power += source * source * transfer * transfer
+        total_power[inside] += source * source
     return grid, np.sqrt(total_power)
 
 

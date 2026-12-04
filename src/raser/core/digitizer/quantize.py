@@ -12,13 +12,19 @@ def quantize(samples, settings: DigitizerSettings):
         raise ValueError(
             f"samples has shape {values.shape}, expected (electrodes, bins)"
         )
+    if np.isnan(values).any():
+        raise ValueError("samples must not contain NaN")
     lowest = -(1 << (settings.bits - 1))
     highest = (1 << (settings.bits - 1)) - 1
     top = 1 << (settings.bits - 1)
+    # Compare the voltage with the rails themselves. Dividing first rounds a
+    # top-rail voltage just below the integer rail, which would hide the clip.
+    low_rail_V = settings.offset_V + lowest * settings.lsb_V
+    high_rail_V = settings.offset_V + top * settings.lsb_V
+    clipped = np.sum(
+        (values < low_rail_V) | (values >= high_rail_V), axis=1, dtype=np.int64
+    )
     scaled = (values - settings.offset_V) / settings.lsb_V
-    # Clip in voltage before the conversion: a finite value beyond the rails
-    # must become the rail code, not overflow int64 and land on the other rail.
-    clipped = np.sum((scaled < lowest) | (scaled >= top), axis=1, dtype=np.int64)
     codes = (
         np.floor(np.clip(scaled, lowest, highest)).astype(np.int64)
         + (1 << (settings.bits - 1))
