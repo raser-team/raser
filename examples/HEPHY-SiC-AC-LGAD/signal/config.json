@@ -1,6 +1,6 @@
 {
   "workflow": "signal",
-  "device": "SiC-AC-LGAD",
+  "device": "HEPHY-SiC-AC-LGAD",
   "field": {
     "voltage": null,
     "irradiation_flux": null,

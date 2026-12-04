@@ -1,5 +1,5 @@
 {
-    "det_name": "SiC-AC-LGAD",
+    "det_name": "HEPHY-SiC-AC-LGAD",
     "det_model": "lgadstrip",
     "electrodes": "strip",
     "material": "SiC",
@@ -32,7 +32,7 @@
     "default_dimension": 2,
     "read_out_contact": [{"x_span": 0, "y_span": 0, "name": "node"}],
 
-    "comment": "p++ 3e19 over 0-0.3 um (measured device: p++ serves as both contact window and lateral resistive sheet). Sheet resistance 7000 ohm/sq: Asada 2018, Jpn. J. Appl. Phys. 57, 088002, p-type 4H-SiC measured fit extrapolated to 3e19 (rho ~ 0.2112 ohm.cm) divided by the 0.295 um conducting thickness (5 nm depleted by charge balance) -> 7159; cross-checked with Burin 2025 (arXiv:2410.06798) TABLE XXX: 17 hole-mobility models + incomplete ionization, 8 of 10 models consistent at 2e18 predict 6.2-7.7 kohm/sq. No direct measurement exists: the p++ Van der Pauw structures in Gsponer 2025 (Sec. 6.3) failed because molten metal shorted the pads. The 0.3 um layer thickness is a literature assumption, pending SIMS/C-V.",
+    "comment": "AC-LGAD design extrapolated from the HEPHY Vienna / IMB-CNM 4H-SiC DC-LGAD layer stack of Onder et al. 2025 (arXiv:2510.14531): p++ 3e19 over 0-0.3 um serves as the lateral resistive sheet (design extrapolation without AC-LGAD fabrication measurement). Sheet resistance 7000 ohm/sq: Asada 2018, Jpn. J. Appl. Phys. 57, 088002, p-type 4H-SiC measured fit extrapolated to 3e19 (rho ~ 0.2112 ohm.cm) divided by the 0.295 um conducting thickness (5 nm depleted by charge balance) -> 7159; cross-checked with Burin 2025 (arXiv:2410.06798) TABLE XXX: 17 hole-mobility models + incomplete ionization, 8 of 10 models consistent at 2e18 predict 6.2-7.7 kohm/sq. No direct measurement exists: the p++ Van der Pauw structures in Gsponer 2025 (Sec. 6.3) failed because molten metal shorted the pads. The 0.3 um layer thickness is a literature assumption, pending SIMS/C-V.",
 
     "resistive_layer": {
         "sheet_resistance": 7000.0,
@@ -73,13 +73,13 @@
                 {"dir": "y", "pos": 3e-2, "ps": 5e-4}
             ],
             "region": [
-                {"material": "SiliconCarbide", "region": "SiC-AC-LGAD"},
+                {"material": "SiliconCarbide", "region": "HEPHY-SiC-AC-LGAD"},
                 {"material": "air", "region": "air1", "xl": -2e-4, "xh": 0},
                 {"material": "air", "region": "air2", "xl": 0.0045, "xh": 0.0047}
             ],
             "contact": [
-                {"name": "top", "material": "metal", "region": "SiC-AC-LGAD", "xl": 0, "xh": 0, "bloat": 1e-10},
-                {"name": "bot", "material": "metal", "region": "SiC-AC-LGAD", "xl": 0.0045, "xh": 0.0045, "bloat": 1e-10}
+                {"name": "top", "material": "metal", "region": "HEPHY-SiC-AC-LGAD", "xl": 0, "xh": 0, "bloat": 1e-10},
+                {"name": "bot", "material": "metal", "region": "HEPHY-SiC-AC-LGAD", "xl": 0.0045, "xh": 0.0045, "bloat": 1e-10}
             ]
         }
     }
