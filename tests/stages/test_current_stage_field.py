@@ -65,7 +65,7 @@ def _cross_section(folder: Path) -> None:
     depth the place is at."""
     depth = np.linspace(0.0, DEPTH_UM, 5)
     across = np.linspace(0.0, WIDTH_UM, 5)
-    points = [[z, x] for z in depth for x in across]
+    points = [[z * 1e-4, x * 1e-4] for z in depth for x in across]
     along_z = [z for z in depth for _ in across]
     for name, values in (
         ("Potential_57V.pkl", [2.0 * z for z in along_z]),
@@ -93,7 +93,7 @@ def test_the_2d_field_of_a_resistive_layer_is_loaded(
     _cross_section(tmp_path)
     monkeypatch.setattr("raser.stages.current.folder_of", lambda kwargs: tmp_path)
     device = SimpleNamespace(
-        device="d", voltage=VOLTAGE, read_out_contact=[{"name": "top", "x_span": 0, "y_span": 0}],
+        device="d", voltage=VOLTAGE, read_out_contact=[{"name": "node", "x_span": 0, "y_span": 0}],
         irradiation_flux=0.0, bound={"x": (0.0, WIDTH_UM), "y": (0.0, WIDTH_UM), "z": (0.0, DEPTH_UM)},
         device_dict={"resistive_layer": {"contact": "top"}},
         p_x=120.0, p_y=120.0, x_ele_num=3, y_ele_num=1,
