@@ -1,20 +1,29 @@
 from __future__ import annotations
 
+import json
+import pickle
+from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
+from raser.core.field.devsim_field import DevsimField
 from raser.stages import current
+
+VOLTAGE = 57.0
+DEPTH_UM = 50.0
+WIDTH_UM = 420.0
 
 
 def _taken(
     monkeypatch: pytest.MonkeyPatch, device_dict: dict, read_out_contact: list[dict]
-) -> list:
-    """The electrodes the stage hands to the field of a device."""
+) -> list[tuple[list[dict], dict | None]]:
+    """The electrodes and the pitch the stage hands to the field of a device."""
     given: list = []
 
     def field(name, voltage, electrodes, **kwargs):
-        given.append(electrodes)
+        given.append((electrodes, kwargs["pitch"]))
         return "field"
 
     monkeypatch.setattr("raser.stages.current.devfield.DevsimField", field)
@@ -37,7 +46,9 @@ def test_the_field_of_a_device_with_a_resistive_layer_is_the_one_of_the_contact_
         [{"name": "node", "x_span": 0}],
     )
 
-    assert given == [[{"name": "top"}]]
+    # the weighting potential of the layer covers the whole contact, so there
+    # is no pitch of a row of electrodes to check it against
+    assert given == [([{"name": "top"}], None)]
 
 
 def test_the_field_of_a_device_without_one_is_the_one_of_its_readout_contacts(
@@ -45,4 +56,68 @@ def test_the_field_of_a_device_without_one_is_the_one_of_its_readout_contacts(
 ) -> None:
     listed = [{"name": "a"}, {"name": "b"}]
 
-    assert _taken(monkeypatch, {}, listed) == [listed]
+    assert _taken(monkeypatch, {}, listed) == [(listed, {"x": 50.0, "y": 50.0})]
+
+
+def _cross_section(folder: Path) -> None:
+    """A 2D field of depth and x over the whole device [um]: the potential is
+    2 V/um along the depth and the weighting potential the fraction of the
+    depth the place is at."""
+    depth = np.linspace(0.0, DEPTH_UM, 5)
+    across = np.linspace(0.0, WIDTH_UM, 5)
+    points = [[z, x] for z in depth for x in across]
+    along_z = [z for z in depth for _ in across]
+    for name, values in (
+        ("Potential_57V.pkl", [2.0 * z for z in along_z]),
+        ("NetDoping_0V.pkl", [1.0e12 for _ in points]),
+        ("TrappingRate_p_57V.pkl", [0.0 for _ in points]),
+        ("TrappingRate_n_57V.pkl", [0.0 for _ in points]),
+        ("Conductive_57V.pkl", [0.0 for _ in points]),
+        ("weightingfield/top/Potential_57V.pkl", [z / DEPTH_UM for z in along_z]),
+    ):
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        stored = {
+            "points": points,
+            "values": values,
+            "metadata": {"dimension": 2},
+        }
+        (folder / name).write_bytes(pickle.dumps(stored))
+    (folder / "node.json").write_text(json.dumps({"axes": ["z", "x"]}))
+
+
+def test_the_2d_field_of_a_resistive_layer_is_loaded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # a resistive layer on a row of three electrodes 120 um apart, whose field
+    # is solved in the cross-section of the whole 420 um wide device
+    _cross_section(tmp_path)
+    monkeypatch.setattr("raser.stages.current.folder_of", lambda kwargs: tmp_path)
+    device = SimpleNamespace(
+        device="d", voltage=VOLTAGE, read_out_contact=[{"name": "top", "x_span": 0, "y_span": 0}],
+        irradiation_flux=0.0, bound={"x": (0.0, WIDTH_UM), "y": (0.0, WIDTH_UM), "z": (0.0, DEPTH_UM)},
+        device_dict={"resistive_layer": {"contact": "top"}},
+        p_x=120.0, p_y=120.0, x_ele_num=3, y_ele_num=1,
+    )  # fmt: skip
+
+    field = current.solved(device, {})
+
+    assert field.get_potential(0.0, 0.0, 30.0) == pytest.approx(60.0)
+    assert field.get_w_p(0.0, 0.0, 30.0, 0) == pytest.approx(0.6)
+
+
+def test_a_2d_field_of_a_resistive_layer_is_not_read_as_one_cell(
+    tmp_path: Path,
+) -> None:
+    # with the pitch of the row, the weighting potential of the whole contact
+    # spans 420 um where a single electrode has 120 um
+    _cross_section(tmp_path)
+
+    with pytest.raises(ValueError, match=r"spans 420 um along x.*should span 120 um"):
+        DevsimField(
+            "d",
+            VOLTAGE,
+            [{"name": "top"}],
+            bounds={"x": (0.0, WIDTH_UM), "y": (0.0, WIDTH_UM), "z": (0.0, DEPTH_UM)},
+            field_directory=tmp_path,
+            pitch={"x": 120.0, "y": 120.0},
+        )

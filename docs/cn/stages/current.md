@@ -127,7 +127,7 @@ ValueError: <deposits_path> holds no deposit in the detector <detector>: there i
    - 在器件已解过的场里筛选辐照注量等于 `flux`、求解模式等于 `mode` 的；一个都没有时抛出缺注量与模式的 `FileNotFoundError`。
    - 对筛出的场用 `changed` 比对当时读到的器件参数与当前 `my_d`，优先取无差异的；全部有差异时取第一个并抛出 `ValueError: the field in <folder> was solved for another device ...`。
    - `float(my_d.voltage)`（单位 $\text{V}$）不在已解电势的偏压里时，抛出缺电势的 `FileNotFoundError`；不在已解权重场的偏压里时，抛出缺权重场的 `FileNotFoundError`。都通过后返回该场的文件夹。
-3. **构造插值场**：返回 `devfield.DevsimField(my_d.device, my_d.voltage, my_d.read_out_contact, irradiation_flux=flux, bounds=my_d.bound, field_directory=folder, interpolation_bins=my_d.device_dict.get("field_interpolation_bins"), pitch={"x": my_d.p_x, "y": my_d.p_y}, electrode_counts={"x": my_d.x_ele_num, "y": my_d.y_ele_num})`。
+3. **构造插值场**：`my_d.device_dict` 不含 `"resistive_layer"` 时，读出电极取 `my_d.read_out_contact`，`pitch` 取 `{"x": my_d.p_x, "y": my_d.p_y}`；含 `"resistive_layer"` 时，读出电极取 `[{"name": my_d.device_dict["resistive_layer"]["contact"]}]`，`pitch` 传 `None`：它的权重势是整个接触面的，不是一排电极里的一个节距，加载时不做单电极的节距检查。返回 `devfield.DevsimField(my_d.device, my_d.voltage, <读出电极>, irradiation_flux=flux, bounds=my_d.bound, field_directory=folder, interpolation_bins=my_d.device_dict.get("field_interpolation_bins"), pitch=<pitch>, electrode_counts={"x": my_d.x_ele_num, "y": my_d.y_ele_num})`。
 
 ### 感应电流计算（`current.currents`）
 
