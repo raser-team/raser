@@ -90,6 +90,59 @@ def test_the_events_whose_pulse_crosses_the_level_are_recorded(tmp_path: Path) -
     assert not (tmp_path / "digitizer" / "trigger.h5").exists()
 
 
+def write_readout_rising(path: Path, events: list[int]) -> None:
+    """A readout file of the electrode "a" whose pulse goes rising: the baseline
+    is -10 mV and steps to 0 V at bin 50, though pulse_edge says falling."""
+    for number in events:
+        volts = np.full((1, BINS), -0.010)
+        volts[0, 50:] = 0.0
+        append_waveforms(
+            path,
+            ["a"],
+            DT_S,
+            10 * DT_S,
+            EventWaveforms(number, 0.0, volts),
+            pulse_edge=["falling"],
+        )
+
+
+# Deliberate change: removing the slope != pulse_edge check in
+# stages/trigger.py fails this test.
+def test_a_slope_against_the_pulse_edge_is_used_as_written_and_told(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    kwargs = make_kwargs(tmp_path)
+    kwargs["slope"] = "rising"
+    kwargs["level_V"] = -0.005
+    write_readout_rising(tmp_path / "readout" / "readout.h5", [2, 4])
+    digitized(kwargs)
+
+    assert triggered(kwargs) == {"events": 2}
+    assert read_triggered(tmp_path / "trigger" / "trigger.h5").event.tolist() == [2, 4]
+    trigger_path = tmp_path / "trigger" / "trigger.h5"
+    lines = capsys.readouterr().out.splitlines()
+    notice = (
+        f"{trigger_path}: trigger.slope rising is against the pulses of CH1, "
+        "which go falling (pulse_edge)"
+    )
+    assert lines.count(notice) == 1
+
+
+@pytest.mark.parametrize("slope", ["falling", None])
+def test_no_notice_when_the_slope_agrees_with_the_pulse_edge(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], slope: str | None
+) -> None:
+    kwargs = make_kwargs(tmp_path)
+    kwargs["slope"] = slope
+    kwargs["level_V"] = -0.002
+    # a falling pulse for a falling pulse_edge agrees with the pulses
+    _digitize(tmp_path, kwargs, {3: PULSE_V}, None)
+
+    triggered(kwargs)
+
+    assert "against the pulses" not in capsys.readouterr().out
+
+
 # Deliberate change: a missing trigger.mode answered with a default condition.
 def test_a_trigger_section_without_a_mode_is_refused(tmp_path: Path) -> None:
     kwargs = make_kwargs(tmp_path)
