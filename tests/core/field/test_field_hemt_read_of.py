@@ -1,0 +1,143 @@
+from __future__ import annotations
+
+import copy
+
+import pytest
+
+from raser.core.device.build_device import device_json
+from raser.core.field import solver_section
+from raser.core.field import hemt_solver_2d_transport_v1
+from raser.lifecycle.nodes import node_of
+
+pytestmark = pytest.mark.devsim
+
+DEVICE = "AlGaN_GaN_HEMT_TRANSPORT_V1"
+SETTINGS = {"voltage": 0.0, "irradiation_flux": 0.0, "mode": "full"}
+
+
+def _kwargs(device: str, **more) -> dict:
+    return {
+        "target": device,
+        "cv": None,
+        "wf": False,
+        "noise": False,
+        "irradiation_flux": None,
+        "bias": None,
+        **more,
+    }
+
+
+def _node_number(device_dict: dict) -> str:
+    kwargs = _kwargs(DEVICE, _files={"device": device_dict})
+    return node_of({"settings": SETTINGS, "read": solver_section.read_of(kwargs)["read"]})
+
+
+def test_a_different_gate_start_voltage_gives_a_different_node(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    before = copy.deepcopy(device_json(DEVICE))
+    after = copy.deepcopy(device_json(DEVICE))
+
+    # gate_start_V is where the transfer sweep starts, so the solved field is another one.
+    after["hemt_physics"]["transport_v1"]["gate_start_V"] = -6.0
+
+    assert _node_number(after) != _node_number(before)
+
+
+def test_a_different_al_mole_fraction_gives_a_different_node(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    before = copy.deepcopy(device_json(DEVICE))
+    after = copy.deepcopy(device_json(DEVICE))
+
+    # al_mole_fraction sets the polarization charge and the band offsets, hence the field.
+    after["hemt_physics"]["al_mole_fraction"] = 0.30
+
+    assert _node_number(after) != _node_number(before)
+
+
+def test_a_key_the_solve_does_not_read_leaves_the_node(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    before = copy.deepcopy(device_json(DEVICE))
+    after = copy.deepcopy(device_json(DEVICE))
+
+    # model_provenance is a note on the device; the solve does not read it, so the field is the same.
+    after["hemt_physics"]["model_provenance"] = "another note"
+
+    assert _node_number(after) == _node_number(before)
+
+
+def test_a_frequency_the_hemt_does_not_read_leaves_the_node(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    before = copy.deepcopy(device_json(DEVICE))
+    after = copy.deepcopy(device_json(DEVICE))
+
+    # The HEMT branch is a DC transfer sweep and never reads the small-signal frequency.
+    after["frequency"] = 2000.0
+
+    assert _node_number(after) == _node_number(before)
+
+
+def test_a_hemt_solve_that_reads_more_than_its_build_is_an_error(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    def stub(detector, kwargs, paras):
+        # a key the build did not read, read by the solve
+        detector.device_dict["hemt_physics"]["model_provenance"]
+        return None
+
+    monkeypatch.setattr(hemt_solver_2d_transport_v1, "run_hemt_transport", stub)
+
+    with pytest.raises(RuntimeError, match="the solve read"):
+        solver_section.main(
+            _kwargs(
+                DEVICE,
+                _files={"device": device_json(DEVICE)},
+                _field_directory=str(tmp_path),
+            )
+        )
+
+
+def test_the_hemt_solve_records_its_node_and_keeps_its_read_set(tmp_path, monkeypatch) -> None:
+    import devsim
+    import json
+
+    monkeypatch.chdir(tmp_path)
+    device = copy.deepcopy(device_json(DEVICE))
+    transport = device["hemt_physics"]["transport_v1"]
+    # A short sweep: the solves themselves are stubbed out, the mesh, the material
+    # parameters, the region models and the CSV/summary writers are real.
+    transport.update(
+        {
+            "drain_ramp_steps": 1,
+            "gate_ramp_steps": 1,
+            "polarization_ramp_steps": 1,
+            "gate_start_V": -0.5,
+            "gate_stop_V": 0.5,
+            "gate_step_V": 0.5,
+        }
+    )
+    monkeypatch.setattr(hemt_solver_2d_transport_v1, "_solve", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        hemt_solver_2d_transport_v1, "_contact_current", lambda device, contact: 1e-3
+    )
+    monkeypatch.setattr(hemt_solver_2d_transport_v1, "_plot_transfer", lambda *args, **kwargs: None)
+
+    kwargs = _kwargs(
+        DEVICE, _files={"device": device}, _field_directory=str(tmp_path)
+    )
+    try:
+        summary = solver_section.main(kwargs)
+    finally:
+        if DEVICE in devsim.get_device_list():
+            devsim.delete_device(device=DEVICE)
+        if DEVICE in devsim.get_mesh_list():
+            devsim.delete_mesh(mesh=DEVICE)
+
+    assert summary["status"] == "COMPLETED_EXPLORATORY_TRANSPORT_SWEEP"
+    record = json.loads((tmp_path / "node.json").read_text(encoding="utf-8"))
+    assert list(record["axes"]) == ["z", "x"]
+    assert "solved" not in record
+    assert "frequency" not in record["read"]["keys"]
+    assert record["read"]["keys"]["parameter"] == ["absent"]
+    assert (tmp_path / "HEMT_TRANSPORT_IdVg.csv").is_file()
+    assert (tmp_path / "HEMT_TRANSPORT_summary.json").is_file()
+

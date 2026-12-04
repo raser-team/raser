@@ -308,7 +308,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 1. **取坐标轴**：`mesh_axes` 给出存盘坐标对应的器件轴：1D 为 `("z",)`；2D 为 `("x", "y")`（所选网格在横向 $x$-$y$ 平面）或 `("z", "x")`；3D 为 `("x", "y", "z")`（所选网格由 `sde` 生成）或 `("z", "x", "y")`。DEVSIM 内部长度单位为 cm。
 2. **建网格**（`DevsimMesh.mesh_define`）：求单晶胞拼接的权重场时（$s > 0$）调用 `createRowOfCells`；否则 1D 用所选一维网格的 `mesh_line`、`region`、`contact`；2D 用所选的 Gmsh 网格文件或内置二维网格（`mesh_line`、`region`、`contact`）；3D 一律读 Gmsh 网格文件。`dimension` 不是 1、2、3 时抛出 `ValueError`。各区域的名字由网格自己起，与器件名无关；Gmsh 网格文件里物理组的名字写在 `gmsh_name`。代码里没有“主区域”：参数、掺杂、方程、存盘都按区域逐个建，见[分区域求解](#分区域求解)。
 3. **权重场的材料与掺杂**：求权重场时 `_regions` 把每个区域材料换成 `"gas"`（内置 2D 网格里的 `"air"` 区域保留；Gmsh 网格不保留），`setDoping` 把掺杂换成 `Acceptors = "0"`、`Donors = "1"`。
-4. **掺杂**：`Acceptors` 取 `doping.Acceptors`，有 `doping.Acceptors_ir` 时以 `+` 相接；`Donors` 同理；`NetDoping = Donors - Acceptors`。不求权重场的 1D 器件画 `plots/doping`。最后写出 `<det_name>.dat`（Tecplot）。
+4. **掺杂**：`Acceptors` 取 `doping.Acceptors`，有 `doping.Acceptors_ir` 时以 `+` 相接；`Donors` 同理；`NetDoping = Donors - Acceptors`。HEMT 器件（`hemt_physics.transport_model == "drift_diffusion_v1"`）不求权重场时，掺杂只建在 `AlGaN_barrier`、`GaN_buffer` 两个区域上，各取 `doping.by_region.<区域>` 的值，那里没写的取 `doping` 里的同名键，都没写取 `"0"`；有 `Acceptors_ir`、`Donors_ir` 时同样先取区域里的、再取 `doping` 里的，以 `+` 相接。HEMT 的顶层 `doping` 只允许 `Acceptors`、`Donors`、`Acceptors_ir`、`Donors_ir`、`by_region` 五个键，写了别的键（包括大小写拼错的键名）抛出 `ValueError`；网格缺这两个区域、`by_region` 写了别的区域，或某个区域里写了这四个以外的键，也抛出 `ValueError`；`doping`、`by_region` 或 `by_region.<区域>` 不是映射，或掺杂值是 `null`、布尔值，抛出 `TypeError`；`drift_diffusion_v1` 遇到非零的 `Acceptors_ir`、`Donors_ir`（顶层或区域级）抛出 `NotImplementedError`，只有数值零放行。不求权重场的 1D 器件画 `plots/doping`。最后写出 `<det_name>.dat`（Tecplot）。
 5. **HEMT 界面**：`hemt_physics.transport_model == "drift_diffusion_v1"` 时 2D 网格还加所选二维网格的 `interface`，没有界面时抛出 `ValueError`。
 6. **单晶胞拼接**（`createRowOfCells`）：
    - 只支持非 `plugin` 的 2D 网格，否则抛出 `ValueError`；
@@ -332,13 +332,13 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 
 只有一个半导体区域、没有别的区域的网格，结果与此前逐点相同。带 `"air"` 区域的二维网格（`ITk-Si-strip`、`DJLGAD_Ayyoub_strip`、`SiC_LGAD_strip`、`NJU-PiN` 的二维网格、`MIM-Diamond`）此前不解空气里的电势，空气区域只用来放电极；现在空气里也解，表面附近的电场会变，这些网格要补上 `interface`。
 
-HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界面。
+HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界面。它的 `create_parameter` 转交 `hemt_material_params.initialize_hemt_materials`：按 `hemt_physics` 的 Al 组分 `al_mole_fraction`、势垒是否赝晶 `pseudomorphic_barrier`、是否 Ga 面 `ga_face` 和所选文献参数（`polarization_parameter_set` 取 `"ambacher_1999"` 或 `"lee_2002"`，`band_parameter_set` 另可取 `"ibbetson_2000_x034"`，只用于 $x = 0.34$）给 `AlGaN_barrier`、`GaN_buffer` 写入导带有效态密度 $N_c$、禁带、介电常数、导带偏移 `EcOffset_eV`、极化面电荷 `SigmaPol_C_cm2` 与肖特基势垒 `SchottkyPhiBn_eV`。这五个键都要写，两个开关只取 `true`、`false`。$N_c$ 按电子有效质量 $0.22\,m_0$ 算，只有 `"lee_2002"` 能带参数让 AlGaN 的有效质量随 $x$ 变；价带有效态密度 $N_v$ 固定为 $4.6\times 10^{19}\ \text{cm}^{-3}$。`eps_GaN`、`eps_AlGaN` 随 `polarization_parameter_set` 切换（`"lee_2002"` 下为 $10$ 与 $10 - 1.5x$），`SchottkyPhiBn_eV` 在各参数集下都取 Ambacher 的 $0.84 + 1.3x$。`al_mole_fraction` 与 `temperature` 须为数值，布尔值和数字字符串都抛 `TypeError`；缺键抛出 `KeyError`，开关不是布尔值抛出 `TypeError`；温度不是 `300` K、$x$ 不在 $[0, 1]$、`"ibbetson_2000_x034"` 用于 $|x - 0.34| > 0.002$、参数集名字不认得、两个区域的材料不是 `AlGaN`、`GaN` 时抛出 `ValueError`。材料参数模块本身支持 `ga_face` 为 `false`，但 `drift_diffusion_v1`（`run_hemt_transport`）当前只支持 Ga 面赝晶势垒：`ga_face` 或 `pseudomorphic_barrier` 取 `false` 时抛出 `NotImplementedError`。HEMT 器件不支持器件级 `parameter` 覆写，器件文件写了 `parameter` 时抛出 `NotImplementedError`。
 
 ### 偏压扫描与收敛
 
 `solver_section.main` 求电场时按以下顺序执行：
 
-1. **包装器件**：`Reading(Detector(...))` 记下求解期间读取的属性、键与网格文件哈希。器件文件有 `frequency` 时覆盖小信号频率；`area_factor` 缺省 `1.0`。HEMT 器件转交 `run_hemt_transport`。
+1. **包装器件**：`Reading(Detector(...))` 记下求解期间读取的属性、键与网格文件哈希。器件文件有 `frequency` 时覆盖小信号频率；`area_factor` 缺省 `1.0`。HEMT 器件转交 `run_hemt_transport`，它不读 `frequency`。转交前先读 HEMT 求解要读的键（`hemt_physics` 的 `transport_v1`、`al_mole_fraction`、`ga_face`、`pseudomorphic_barrier`、`polarization_parameter_set`、`band_parameter_set`、`polarization_spread_nm`；`mesh.2D_mesh`、`mesh.plugin`、`mesh.gmsh_mesh`；`doping` 及其 `by_region`、`Donors`、`Acceptors`、`Donors_ir`、`Acceptors_ir`；`area_factor`、`U_const`、`parameter` 的存在性；温度与维数），使它们进入节点号。其中 `transport_v1`、`mesh.2D_mesh`、`doping.by_region` 按整块 JSON 哈希计入，不逐子键追踪。
 2. **建网格与常数**：见上节；`create_parameter` 写入温度与材料常数、可选 `parameter`、节点模型 `U_const`。
 3. **辐照与雪崩**：有 `irradiation` 块且不求权重场时启用辐照项；注量取 `field.irradiation_flux`，为 `null` 时取 `irradiation.irradiation_flux`。雪崩模型取 `avalanche_model`（`has_avalanche` 为假时为 `None`）。
 4. **电路**：在 `bias.electrode` 上接电压源 `V1`（直流 `0`，交流幅值 `ac.real`、`ac.imaginary`）。
@@ -357,7 +357,7 @@ HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界�
 
 1. **建器件**（`solver_section.build(kwargs)`）：做“偏压扫描与收敛”的第 1–4 步，不含第 5 步的初值求解，返回建好的器件（`Reading` 包着的 `Detector`、求解参数、DEVSIM 里的器件名）。这一段读完求解要从器件取的全部属性、键和网格文件，包括后面才用到的 `bias.voltage`、缺陷模型和雪崩模型；求权重场时还包括 `read_out_contact`、`resistive_layer`、`p_x`、`l_z`、`read_ele_num`。
 2. **只取读到的内容**（`solver_section.read_of(kwargs)`）：收和 `main` 相同的 `kwargs`，先按求电场、再按求权重场各建一次器件（HEMT 器件由它自己的输运求解器解、没有权重场，只建电场那一次；其余器件建权重场时出的错照常抛出），返回 `{"read": ..., "axes": [...]}`：`read` 是这几次建器件读到的内容之并，格式同 `node.json` 的 `read`；`axes` 同 `mesh_axes`。返回值只含数、字符串、`null`、列表和字典，可直接写成 json。它不写任何文件、不建目录、不求解。导入 TCAD 场时（`kwargs` 的 `input` 给出 TCAD 文件）不建器件，返回 `tcad.read_of` 读到的内容。
-3. **求解**（`solver_section.main(kwargs)`）：先 `build`，再做第 5 步起的各步。求解结束时把 `Reading` 记下的内容与本次 `build` 结束时的比一遍；多出任何一项就抛出 `RuntimeError`，写明器件名和多读的属性或键：节点号按 `read_of` 读到的内容算，而 `read_of` 只跑 `build`，`build` 之后才读的内容不在节点号里。
+3. **求解**（`solver_section.main(kwargs)`）：先 `build`，再做第 5 步起的各步。HEMT 器件在 `build` 之后由 `run_hemt_transport` 求解。两种器件求解结束时都把 `Reading` 记下的内容与本次 `build` 结束时的比一遍；多出任何一项就抛出 `RuntimeError`，写明器件名和多读的属性或键：节点号按 `read_of` 读到的内容算，而 `read_of` 只跑 `build`，`build` 之后才读的内容不在节点号里。HEMT 器件在求解后向 `node.json` 写入 `axes` 与 `read`，但暂不写 `solved`，因此同参数重跑 `raser field` 会重新求解。
 4. **补做子任务不改 `read`**：`read_of` 覆盖整套求解，所以在同一个节点上补做 IV 扫描、单点电容、权重场，`read` 都是同一份。
 
 ### 小信号电容与噪声
@@ -457,12 +457,13 @@ HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界�
 - `tdr_reader.py`、`tdr_import.py`：读 TDR 并建 DEVSIM 器件（改写自 DEVSIM LLC 的 tdr-convert 0.1.7，Apache-2.0）。
 - `devsim_draw.py`：IV/CV/噪声曲线（`draw_iv(V, I, path)`、`draw_cv(V, C, path)`、`draw_noise(V, noise, path)`，同时写 `simIV`、`simCV`、`simnoise` 的 `.root`）与 1D/2D/3D 场分布图；1D 的剖面由 `draw_profile(x, curves, ylabel, path, name, *suffixes, log=False, boundaries=())` 画进 `<path>/plots`，在 `boundaries` 的各深度画灰色细虚线；分界由 `doping_boundaries(depth, doping)` 取：相邻网格点净掺杂的绝对值相差 10 倍以上处取两点中点，相距不到 0.5 μm 的合并取平均。权重场求解时掺杂换成了常数，权重势、权重场两张图的分界取自场文件夹的 `NetDoping_0V.pkl`；`draw_electrons`、`draw_holes`、`draw_field` 画一维电子、空穴浓度与电场，`save_field` 把电场随深度写成表。
 - `hemt_solver_2d_transport_v1.py`：2D AlGaN/GaN HEMT 只含电子的直流转移特性求解分支，由 `solver_section.main` 转交，写 `HEMT_TRANSPORT_*` 文件。
+- `hemt_material_params.py`：HEMT 两个区域的材料与极化参数。
 - `plot_hemt_transport_csv.py`：独立脚本，读 `work/AlGaN_GaN_HEMT_TRANSPORT_V1/field`（或环境变量 `RASER_HEMT_FIELD_DIR`）下最新的 `HEMT_TRANSPORT_final_profile.csv` 作图。
 
 ### 核心数据结构
 
 - 场 pickle：字典 `{"points", "values", "metadata"}`。`points` 为节点坐标（cm），1D 为长 $N$ 的数组，2D、3D 为 $N$ 个 `[u, v]` 或 `[u, v, w]` 列表，顺序同 `axes`；`values` 为长 $N$ 的 `float64` 数组，单位随量；`metadata` 含 `voltage`（V）、`dimension`，权重势另可含 `cells_either_side`（2D 拼接行）或 `contact_name`（3D）。
-- `node.json`：本包写 `axes`（列表）、`read`（`{"attributes", "keys", "files"}`，值为数、字符串、`null` 或 `"sha256:<hex>"`，缺失项记 `["absent"]`）、`solved`（`potential`、`weighting`、`capacitance`、`undepleted` 各为已求偏压列表，V）。节点的其余输入、代码版本、运行环境与运行状态由 [../stages/field.md](../stages/field.md) 的命令写入。
+- `node.json`：本包写 `axes`（列表）、`read`（`{"attributes", "keys", "files"}`，值为数、字符串、`null` 或 `"sha256:<hex>"`，缺失项记 `["absent"]`）、`solved`（`potential`、`weighting`、`capacitance`、`undepleted` 各为已求偏压列表，V）。HEMT 器件求解后也写 `axes` 与 `read`，但暂不写 `solved`，所以同参数重跑 `raser field` 会重新求解。节点的其余输入、代码版本、运行环境与运行状态由 [../stages/field.md](../stages/field.md) 的命令写入。
 - `DevsimField`：`axes`；`resolution`（$\mu\text{m}$）；`potential_ranges`、`weighting_ranges`（各轴端点，cm）；`cells_either_side`；五个缓存字典；`WeightingPotential`（各读出电极的插值器列表）。
 - `DeviceCircuit`：`lines`（SPICE 元件行，地为节点 `0`，电容 F、电阻 $\Omega$）、`sources`（电极名到感应电流源节点对 `(from, to)`）、`outputs`（读出名到第一级放大器输入节点）、`alike`（噪声谱相同的输出分组）。`device_circuit` 等函数另返回记录字典，写明各值及其来源（`"device file"`、`"field"`、`"parallel plate"`、`"chosen"`、`"implanted layer"`）。
 
@@ -484,6 +485,7 @@ HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界�
 | `read_out_contact` | 无（必选） | 无 | 读出电极列表，每项含 `name`，可选 `x_span`、`y_span`（晶胞跨度） |
 | `doping.Acceptors`, `doping.Donors` | 无（必选） | $\text{cm}^{-3}$ | DEVSIM 表达式 |
 | `doping.Acceptors_ir`, `doping.Donors_ir` | 无 | $\text{cm}^{-3}$ | 叠加的附加掺杂表达式 |
+| `doping.by_region.<region>` | 无 | $\text{cm}^{-3}$ | HEMT 区域级掺杂，`<region>` 取 `AlGaN_barrier` 或 `GaN_buffer`；可写 `Acceptors`、`Donors`、`Acceptors_ir`、`Donors_ir`，覆盖顶层同名值 |
 | `irradiation.irradiation_model` | 无块时 `None` | 无 | `"XingChen"`、`"Perugia"`、`"Schwandt"`、`"CommonDefect"`；其他名字为空缺陷表 |
 | `irradiation.irradiation_flux` | 无块时 `0` | $\text{cm}^{-2}$ | `field.irradiation_flux` 为 `null` 时的注量 |
 | `avalanche_model`, `enable_gain` | `None`, `False` | 无 | 两者都有效时启用式 (7) |
@@ -492,6 +494,13 @@ HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界�
 | `frequency` | `ac.frequency` | Hz | 小信号与噪声频率 |
 | `field.solver` | `SOLVER` | 见下表 | 逐层覆盖求解器设置 |
 | `hemt_physics.transport_model` | 无 | 无 | `"drift_diffusion_v1"` 时转交 HEMT 求解 |
+| `hemt_physics.al_mole_fraction` | 无（HEMT 时必填） | 无 | Al 组分 $x$，取 $[0, 1]$ |
+| `hemt_physics.pseudomorphic_barrier` | 无（HEMT 时必填） | 无 | 势垒是否赝晶，取布尔；`drift_diffusion_v1` 只支持 `true` |
+| `hemt_physics.ga_face` | 无（HEMT 时必填） | 无 | 是否 Ga 面，取布尔；`drift_diffusion_v1` 只支持 `true` |
+| `hemt_physics.polarization_parameter_set` | 无（HEMT 时必填） | 无 | `"ambacher_1999"` 或 `"lee_2002"` |
+| `hemt_physics.band_parameter_set` | 无（HEMT 时必填） | 无 | `"ambacher_1999"`、`"lee_2002"` 或 `"ibbetson_2000_x034"`（仅 $x = 0.34$） |
+| `hemt_physics.polarization_spread_nm` | `5.0` | nm | 界面极化电荷在 GaN 侧的高斯展宽 |
+| `hemt_physics.transport_v1` | 见含义栏 | 迁移率 $\text{cm}^2/(\text{V}\,\text{s})$、电压 V、次 | 转移扫描设置：`mu_n_gan_cm2_Vs`（`1000`）、`mu_n_algan_cm2_Vs`（`300`）、`drain_bias_V`（`0.05`）、`drain_ramp_steps`（`5`）、`gate_start_V`（`-3.0`）、`gate_stop_V`（`1.0`）、`gate_step_V`（`0.25`）、`gate_ramp_steps`（`20`）、`polarization_ramp_steps`（`20`）、`absolute_error`（`1e-12`）、`relative_error`（`1e-7`）、`maximum_iterations`（`100`） |
 | `field_interpolation_bins` | `None`（各轴 `30`） | 个 | 3D 非规则点云的规则化箱数，按轴名给的字典，如 `{"x": 60, "y": 60, "z": 60}`；只给某些轴时其余轴取 `30`（由 [../stages/current.md](../stages/current.md) 传入） |
 | `capacitance_pF` | 无 | pF | 单电极结电容，优先于场 |
 | `depletion_depth` | `l_z` | $\mu\text{m}$ | 平行板估计的耗尽深度 |
@@ -534,7 +543,7 @@ HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界�
 
 | 文件 | 内容、形状、类型 | 单位 |
 | --- | --- | --- |
-| `node.json` | `axes`、`read`、`solved`，见核心数据结构 | 偏压 V |
+| `node.json` | `axes`、`read`、`solved`，见核心数据结构；HEMT 器件暂不写 `solved` | 偏压 V |
 | `Potential_<V>V.pkl` | 节点电势，`values` 为 `(N,)` `float64` | `points` cm；V |
 | `Electrons_<V>V.pkl`, `Holes_<V>V.pkl` | 电子、空穴浓度 | cm；$\text{cm}^{-3}$ |
 | `TrappingRate_n_<V>V.pkl`, `TrappingRate_p_<V>V.pkl` | 电子、空穴俘获率 | cm；$\text{s}^{-1}$ |

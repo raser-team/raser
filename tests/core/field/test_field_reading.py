@@ -95,7 +95,7 @@ def test_a_file_the_device_names_is_noted_by_its_content(tmp_path: Path) -> None
 
 SOLVE = ("solver_section", "create_mesh", "create_parameter", "initial", "loop_section",
          "model_create", "physics_drift_diffusion", "physics_irradiation",
-         "physics_avalanche", "hemt_solver_2d_transport_v1")
+         "physics_avalanche", "hemt_solver_2d_transport_v1", "hemt_material_params")
 
 
 @pytest.mark.parametrize("module", SOLVE)
