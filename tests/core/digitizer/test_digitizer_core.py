@@ -208,8 +208,14 @@ def test_baseline_sparse_digitizer_file_is_read_and_used_downstream(tmp_path):
     np.testing.assert_array_equal(result.events[0].t0, [2.0e-9])
 
     trigger_path = tmp_path / "trigger.h5"
-    conditions = TriggerConditions.from_component(
-        {"mode": "edge", "source": "CH1", "level_V": 0.1, "slope": "rising"}
+    conditions = TriggerConditions.from_settings(
+        {
+            "mode": "edge",
+            "source": "CH1",
+            "slope": "rising",
+            "level_V": 0.1,
+            "channels": None,
+        }
     )
     write_triggered(path, trigger_path, conditions, tmp_path / "plots")
     triggered = read_triggered(trigger_path)

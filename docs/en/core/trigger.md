@@ -43,6 +43,12 @@ where:
 
 $\sigma = 0$ is an error. An empty slope takes the `pulse_edge` of the source electrode.
 
+### Pass-Through (All) Trigger
+
+`trigger.mode = "all"` records every event with at least one stored electrode and at least one electrode that is not noise-only. It skips events that store no electrode and events whose every stored electrode is a noise-only channel. There is no threshold and no crossing, so the trigger time is `NaN` rather than a fabricated instant, the file carries the attribute `mode = "all"`, and no `trigger_amplitude` figure is drawn. `source`, `slope`, `level_V`, and `channels` must all be `null`: writing one is an error. This is the mode to use on an ideal oscilloscope, which has no verified noise from which to set a 5σ level.
+
+The 5σ level of Eq. (4) is only for a real digitizer with verified noise. An edge trigger on an ideal digitizer with `level_V` left `null` is a `ValueError`; write `trigger.level_V` or use `mode = "all"`.
+
 ### Coincidence Between Slots
 
 A standalone trigger device computes the hit time $t_s$ for each slot: the earliest among the times at which each electrode in that slot first crosses the level in the specified direction (using the edge-trigger rule); if no electrode crosses, that slot does not hit. With a coincidence window $W$, the trigger time is
@@ -54,7 +60,7 @@ where $E(\cdot)$ is the value of the logic expression when the given slots are t
 ## Algorithm
 
 1. **Read**: Digital waveform files and trigger conditions. An error is raised if a channel of the trigger conditions lies beyond `electrodes`. An empty slope of an edge trigger takes the `pulse_edge` of the source electrode, and an empty level is set by Eq. (4).
-2. **Event-by-event evaluation**: For an oscilloscope's trigger condition: if any channel used has no digital waveform in that event, the event is not recorded; otherwise convert the codes of those channels back to voltage and find the trigger time by edge or pattern, and if none is found, do not record the event. For a standalone trigger device: find the hit time of each slot from its digital waveforms and evaluate Eq. (3) for the trigger time; slots with no digital waveform in that event do not hit, and a slot with no digital waveform file at all (upstream left no waveforms at that position) hits in no event.
+2. **Event-by-event evaluation**: For an oscilloscope's trigger condition: if any channel used has no digital waveform in that event, the event is not recorded; otherwise convert the codes of those channels back to voltage and find the trigger time by edge or pattern, and if none is found, do not record the event. In the pass-through mode, record every event with a stored non-noise-only electrode and write its trigger time as `NaN`. For a standalone trigger device: find the hit time of each slot from its digital waveforms and evaluate Eq. (3) for the trigger time; slots with no digital waveform in that event do not hit, and a slot with no digital waveform file at all (upstream left no waveforms at that position) hits in no event.
 3. **Output**: Pass the event IDs and trigger times of recorded events to the trigger stage to write into `trigger.h5`.
 
 ## Software Implementation
@@ -90,6 +96,7 @@ One `trigger.<position>.h5` per position in multi-position experiments.
 | Attribute | `level_V` | float | $\text{V}$ | Level used by an edge trigger, NaN when unset; written only for an edge trigger |
 | Attribute | `slope_from` | string | None | `"config"` or `"pulse_edge"`; written only for an edge trigger |
 | Attribute | `level_from` | string | None | `"config"`, `"waveforms"`, or `"none"` when there is no waveform; written only for an edge trigger |
+| Attribute | `mode` | string | None | `"all"` when the pass-through trigger recorded every valid event; not written for edge or pattern |
 | Dataset | `event` | `(recorded,)`, `int64` | none | Event IDs of recorded events |
 | Dataset | `trigger_time` | `(recorded,)`, `float64` | $\text{s}$ | Trigger times of recorded events |
 

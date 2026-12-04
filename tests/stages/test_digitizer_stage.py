@@ -106,6 +106,41 @@ def test_the_codes_are_the_sampled_pulse_of_the_readout_at_the_sampling_period_o
     assert volts[100:] == pytest.approx(PULSE_V, abs=record.lsb_V)
 
 
+def test_the_ideal_component_passes_the_readout_through_without_codes(
+    tmp_path: Path,
+) -> None:
+    kwargs = make_kwargs(tmp_path)
+    kwargs["device"] = "ideal"
+    kwargs["_files"]["digitizer"] = json.loads(
+        Path("src/raser/components/digitizer/ideal.json").read_text(encoding="utf-8")
+    )
+    kwargs["sampling_rate_GSps"] = None
+    kwargs["full_scale_V"] = None
+    kwargs["offset_V"] = None
+    volts = np.zeros((1, BINS))
+    volts[0, 50:] = 1.0e3
+    append_waveforms(
+        tmp_path / "readout" / "readout.h5",
+        ["a"],
+        DT_S,
+        10 * DT_S,
+        EventWaveforms(3, 0.0, volts),
+        pulse_edge=["falling"],
+    )
+
+    assert digitized(kwargs) is None
+
+    record = read_digitized(tmp_path / "digitizer" / "digitizer.h5")
+    assert record.ideal is True
+    assert record.events[0].code is None
+    np.testing.assert_array_equal(record.events[0].voltage, volts)
+    assert record.range_from == "ideal"
+    pictures = sorted(
+        path.name for path in (tmp_path / "digitizer" / "plots").glob("*.png")
+    )
+    assert pictures == ["samples_3.png"]
+
+
 # Deliberate change: the check of the position dropped, so that the missing
 # file is opened or written.
 def test_a_position_without_a_readout_returns_no_events_and_writes_nothing(

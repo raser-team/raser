@@ -26,18 +26,19 @@ def number(value, key):
 
 @dataclass(frozen=True)
 class DigitizerSettings:
-    channels: int
-    bits: int
-    max_sampling_rate_GSps: float
+    channels: int | None
+    bits: int | None
+    max_sampling_rate_GSps: float | None
     response: str
     bandwidth_GHz: float | None
     aperture_jitter_ps: float
-    sampling_rate_GSps: float
+    sampling_rate_GSps: float | None
     full_scale_V: float | None
     offset_V: float | None
+    ideal: bool = False
 
     def __post_init__(self):
-        if (
+        if not self.ideal and (
             isinstance(self.bits, bool)
             or not isinstance(self.bits, Integral)
             or not 1 <= self.bits <= 15
@@ -78,12 +79,47 @@ class DigitizerSettings:
                     f"digitizer component {name} has key {key!r}: it is a setting of "
                     f"the experiment now, config.json digitizer.{key}"
                 )
+        if "ideal" in values and not isinstance(values["ideal"], bool):
+            raise ValueError("key 'ideal' must be a boolean")
+        if values.get("ideal", False) is True:
+            extra = sorted(values.keys() - {"ideal"})
+            if extra:
+                raise ValueError(
+                    f"ideal digitizer component {name} has unknown key {extra[0]!r}"
+                )
+            if full_scale_V is not None or offset_V is not None:
+                raise ValueError(
+                    "ideal digitizer has no finite range: leave digitizer.full_scale_V "
+                    "and digitizer.offset_V null"
+                )
+            if sampling_rate_GSps is None:
+                sampling_rate = None
+            else:
+                sampling_rate = number(
+                    sampling_rate_GSps, "digitizer.sampling_rate_GSps"
+                )
+                if sampling_rate <= 0:
+                    raise ValueError(
+                        "key 'digitizer.sampling_rate_GSps' must be positive"
+                    )
+            return cls(
+                None,
+                None,
+                None,
+                "none",
+                None,
+                0.0,
+                sampling_rate,
+                None,
+                None,
+                ideal=True,
+            )
         missing = sorted(_COMMON_KEYS - values.keys())
         if missing:
             raise ValueError(
                 f"digitizer component {name} is missing key {missing[0]!r}"
             )
-        extra = sorted(values.keys() - _COMMON_KEYS - {"bandwidth_GHz"})
+        extra = sorted(values.keys() - _COMMON_KEYS - {"bandwidth_GHz", "ideal"})
         if extra:
             raise ValueError(f"digitizer component {name} has unknown key {extra[0]!r}")
 
@@ -163,6 +199,10 @@ class DigitizerSettings:
 
     @property
     def period_s(self) -> float:
+        if self.sampling_rate_GSps is None:
+            raise ValueError(
+                "ideal digitizer without sampling_rate_GSps uses the readout dt"
+            )
         return 1e-9 / self.sampling_rate_GSps
 
     @property
@@ -176,8 +216,12 @@ class DigitizerSettings:
 
     @property
     def lsb_V(self) -> float:
+        if self.ideal:
+            raise ValueError("ideal digitizer has no quantization step (lsb_V)")
         if self.full_scale_V is None:
             raise ValueError("the range of the digitizer is not set yet")
+        if self.bits is None:
+            raise ValueError("the digitizer has no bit depth")
         return self.full_scale_V / (1 << self.bits)
 
     @property

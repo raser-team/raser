@@ -35,6 +35,10 @@ $$Q_1', Q_3' = \operatorname{percentile}(m, [25, 75]),\qquad \text{lower} = \min
 
 量程和中心取 $V_{\text{FS}} = (\text{upper} - \text{lower})\,2^N/(2^N - 1)$、$V_{\text{off}} = (\text{upper} + \text{lower})/2$：`upper` 落在最高码内、`lower` 落在码 0 内，多留的一档让两者都不算被截。定好后打印一行 `<digitizer 文件>: range from the waveforms: <lower> V to <upper> V; <n> of <N> events go beyond it`，$n$ 是 $M_i > \text{upper}$ 或 $m_i < \text{lower}$ 的事例数，$N$ 是定了量程的事例数。该行打印的 $n$ 写入文件属性 `range_beyond`。实际超出 ADC 端码的采样点会被截断，逐电极的截断点数写入 `clipped`。数字波形文件的属性 `range_from` 记量程的来源：`"waveforms"` 表示由波形定，`"config"` 表示在 `config.json` 里给出，`"none"` 表示没有波形、量程未定。下游按各自文件的 `lsb_V`、`offset_V` 把码换成电压（trigger 和 reconstruction 都用所读文件的属性换算），不同作业的码不直接比较。只写 `null` 一个、另一个给数，是错误。波形全平（`upper` 等于 `lower`），或两者近到浮点下放不进最高码和码 0 时报错，要求把量程写进 `digitizer.full_scale_V` 和 `digitizer.offset_V`；没有任何带电极的事例时照常写出文件，每个事例都没有道，`lsb_V`、`offset_V` 写 NaN，`range_from` 写 `"none"`，并打印 `<digitizer 文件>: no waveform, the range stays unset`。
 
+### 理想示波器
+
+选[数字化器组件](../components/digitizer.md) `ideal` 得到不带仪器痕迹的基线。`"device": "ideal"`，`full_scale_V` 和 `offset_V` 都留 `null`，`sampling_rate_GSps` 留 `null` 时 `readout` 的时间箱原样透传，写正数时按它重采样但不限带宽、无抖动、无时钟相位。全程不裁剪不量化，文件存 `voltage`（`float64`）而不存 `code`，`range_from` 写 `"ideal"`。触发环节两种布局都能读；理想数字化器上 5σ 自动电平会被拒绝，所以通常配 `trigger.mode = "all"`。量程留空时的那两行提示也不出现：理想数字化器没有有限量程可定。
+
 ### 一个事例整段数字化
 
 `digitizer` 对每个事例的整段波形采样、量化，`readout` 节点里的事例全部写进数字波形文件。记录窗就是上游波形的长度，示波器只定采样率。超出满量程的点截在最大或最小码，每个电极被截的点数记在文件里。
@@ -95,8 +99,9 @@ $$Q_1', Q_3' = \operatorname{percentile}(m, [25, 75]),\qquad \text{lower} = \min
   | 属性（`attrs`） | `sampling_period` | 标量，`float64` | $\text{s}$ | 采样间隔 $T_s$ |
   | 属性（`attrs`） | `lsb_V` | 标量，`float64` | $\text{V}$ | 每档电压 LSB |
   | 属性（`attrs`） | `offset_V` | 标量，`float64` | $\text{V}$ | 量程中心 |
-  | 属性（`attrs`） | `range_from` | 标量，字符串 | 无 | 量程的来源，`"config"`、`"waveforms"` 或 `"none"`（读回同时缺 `range_from` 与 `range_beyond` 且核心属性齐全有效的旧稀疏文件时视为 `"config"`） |
-  | 属性（`attrs`） | `range_beyond` | 标量，整数 | 个 | 由波形定量程时，采样极值超出 `lower` 或 `upper` 的事例数；`range_from` 为 `"config"` 或 `"none"` 时为 0（读回上述旧稀疏文件时视为 `0`） |
+  | 属性（`attrs`） | `range_from` | 标量，字符串 | 无 | 量程的来源，`"config"`、`"waveforms"`、`"ideal"` 或 `"none"`（读回同时缺 `range_from` 与 `range_beyond` 且核心属性齐全有效的旧稀疏文件时视为 `"config"`） |
+  | 属性（`attrs`） | `ideal` | 标量，布尔 | 无 | 是否由理想示波器写出、没有码 |
+  | 属性（`attrs`） | `range_beyond` | 标量，整数 | 个 | 由波形定量程时，采样极值超出 `lower` 或 `upper` 的事例数；`range_from` 为 `"config"`、`"ideal"` 或 `"none"` 时为 0（读回上述旧稀疏文件时视为 `0`） |
   | 属性（`attrs`） | `bits` | 标量，整数 | 位 | ADC 位数 $N$ |
   | 属性（`attrs`） | `channels` | 标量，整数 | 个 | 一台设备的通道数 |
   | 属性（`attrs`） | `pulse_edge` | `(outputs,)`，变长字符串数组 | 无 | 与 `electrodes` 一一对应的脉冲方向，照抄 `readout.h5` |
@@ -109,7 +114,8 @@ $$Q_1', Q_3' = \operatorname{percentile}(m, [25, 75]),\qquad \text{lower} = \min
   | 数据集（`datasets`） | `t0` | `(sum(stored),)`，`float64` | $\text{s}$ | 该电极第一个采样点的时刻（$t_0 + \varphi$），已含所属设备的时钟相位，按 `stored` 切分到各事例；同一台设备上的电极取值相同 |
   | 数据集（`datasets`） | `noise_only` | `(sum(stored),)`，`bool` | 无 | 该电极是纯噪声道 |
   | 数据集（`datasets`） | `clipped` | `(sum(stored),)`，`int64` | 点 | 该电极被截在最大或最小码的点数 |
-  | 数据集（`datasets`） | `code` | `(sum(stored * count),)`，`int16` | 无 | 按事例和存了的电极依次展开的码，每个电极占所属事例的 `count` 个点 |
+  | 数据集（`datasets`） | `code` | `(sum(stored * count),)`，`int16` | 无 | 按事例和存了的电极依次展开的码，每个电极占所属事例的 `count` 个点；只有真实数字化器 |
+  | 数据集（`datasets`） | `voltage` | `(sum(stored * count),)`，`float64` | $\text{V}$ | 按 `code` 的方式展开的电压；只有理想数字化器，属性 `ideal` 为真 |
 
   码换回电压：$V = (\texttt{code} - 2^{N-1} + 0.5)\cdot\texttt{lsb\_V} + \texttt{offset\_V}$（单位 $\text{V}$），其中 $N$ 为属性 `bits`；每个存了波形的电极第 $k$ 个点（从 `0` 起）的标称时刻为该电极对应的 `t0` $+ k\cdot$`sampling_period`（单位 $\text{s}$）。第 $i$ 个事例（从 `0` 起）的码从 `code` 里前 $i$ 个事例 `stored * count` 之和处起，依次是该事例 `index` 所列各电极的 `count` 个点。
 - **写：本环节的图**：`samples_<事例号>` 和 `codes`，放在本环节节点的 `plots/` 里，样式见[出图](../supports/figures.md)。

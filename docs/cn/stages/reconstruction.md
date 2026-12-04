@@ -94,7 +94,7 @@ raser reco work/my-PiN/signal
 
 1. **多位置预检**：给了位置且该位置本作业没有输入波形时，直接返回 `{"events": 0}`。
 2. **调用重建**：`reconstruct(数字波形, 被记录事例, 输出事件表, float(threshold), float(amplitude_threshold), tuple(float(part) for part in fractions), edge)`。
-3. **读入被记录事例的数字波形**：读 `trigger.h5` 的数据集 `event`，从 `digitizer.h5` 取出这些事例的码，按 $V = (\texttt{code} - 2^{N-1} + 0.5)\cdot\texttt{lsb\_V} + \texttt{offset\_V}$ 换回电压（单位 $\text{V}$，$N$ 为属性 `bits`）；每个电极第 $k$ 个点（从 `0` 起）的时刻为该电极的 `t0` $+ k\cdot$`sampling_period`（单位 $\text{s}$）。脉冲方向取 `digitizer.h5` 的属性 `pulse_edge`。数字波形的格式见[数字化环节（`stages/digitizer`）](digitizer.md)。
+3. **读入被记录事例的数字波形**：读 `trigger.h5` 的数据集 `event`，从 `digitizer.h5` 取出这些事例的码，按 $V = (\texttt{code} - 2^{N-1} + 0.5)\cdot\texttt{lsb\_V} + \texttt{offset\_V}$ 换回电压（单位 $\text{V}$，$N$ 为属性 `bits`）；理想示波器写出的文件没有 `code`，直接取它存下的 `voltage`（单位 $\text{V}$）；每个电极第 $k$ 个点（从 `0` 起）的时刻为该电极的 `t0` $+ k\cdot$`sampling_period`（单位 $\text{s}$）。脉冲方向取 `digitizer.h5` 的属性 `pulse_edge`。数字波形的格式见[数字化环节（`stages/digitizer`）](digitizer.md)。
 4. **选定脉冲方向（`chosen_edges(edge, waveforms.pulse_edge, waveforms.electrodes)`）**：
    - `edge is None` 时，返回 `list(waveforms.pulse_edge)` 和空提示列表。
    - `edge` 不在 `EDGE_SIGN` 里时抛出
@@ -155,7 +155,7 @@ raser reco work/my-PiN/signal
 
 ### 读写的文件
 
-- **读：`trigger` 节点的 `trigger.h5` 与 `digitizer` 节点的 `digitizer.h5`**（多位置实验里为同节点下的 `trigger.<位置>.h5`、`digitizer.<位置>.h5`）。`trigger.h5` 的数据集 `event`（`(recorded,)`，`int64`）给出被记录的事例号；`digitizer.h5` 给出这些事例的量化码 `code`（`int16`）及属性 `electrodes`、`sampling_period`（$\text{s}$）、`lsb_V`（$\text{V}$）、`offset_V`（$\text{V}$）、`bits`、`pulse_edge`、`pre_window`（$\text{s}$，前段长度，定基线采样点数），格式见[数字化环节（`stages/digitizer`）](digitizer.md)。
+- **读：`trigger` 节点的 `trigger.h5` 与 `digitizer` 节点的 `digitizer.h5`**（多位置实验里为同节点下的 `trigger.<位置>.h5`、`digitizer.<位置>.h5`）。`trigger.h5` 的数据集 `event`（`(recorded,)`，`int64`）给出被记录的事例号；`digitizer.h5` 给出这些事例的量化码 `code`（`int16`，理想示波器的文件改存 `voltage`，`float64`）及属性 `electrodes`、`sampling_period`（$\text{s}$）、`lsb_V`（$\text{V}$）、`offset_V`（$\text{V}$）、`bits`、`pulse_edge`、`pre_window`（$\text{s}$，前段长度，定基线采样点数），格式见[数字化环节（`stages/digitizer`）](digitizer.md)。
 - **写：`nodes/reconstruction/<节点号>/reconstruction.h5`**（多位置实验里同节点下每个位置一个文件 `reconstruction.<位置>.h5`）。上游有记录事例、且（多位置实验中）该位置有输入波形时写出。HDF5 文件有 5 个属性（`electrodes`［`string[]`，无单位］、`threshold`［`float64`，单位 $\text{V}$］、`amplitude_threshold`［`float64`，单位 $\text{V}$］、`fractions`［`float64[]`，形状 `(fractions,)`，无单位］、`edge`［`string[]`，`"rising"` 或 `"falling"`］）、4 个形状为 `(recorded,)` 的一维数据集（`event`［`int64`］、`selected`［`bool`］、`cluster_size`［`int64`，单位个］、`cluster_center`［`float64`，单位为从 `0` 起的电极下标］）、9 个形状为 `(recorded, electrodes)` 的二维数据集（`traced`［`bool`］、`baseline`［`float64`，单位 $\text{V}$］、`noise`［`float64`，单位 $\text{V}$］、`amplitude`［`float64`，单位 $\text{V}$］、`above`［`bool`］、`ToA`［`float64`，单位 $\text{s}$］、`ToT`［`float64`，单位 $\text{s}$］、`CoG`［`float64`，单位 $\text{s}$］、`area`［`float64`，单位 $\text{V}\cdot\text{s}$］），以及 1 个形状为 `(recorded, electrodes, fractions)` 的三维数据集 `CFD`（`float64`，单位 $\text{s}$）。各属性与数据集的定义见[事件重建（`core/reconstruction`）](../core/reconstruction.md)。
 - **写：`nodes/reconstruction/<节点号>/node.json`**。记下本节点的输入，以及代码版本、运行环境和运行状态。
 - **写：`points.json` 与 `points/<点名>/reconstruction/<作业号>`**。参数表记各点 `reconstruction` 用的节点号；视图软链接指向该节点。

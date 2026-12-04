@@ -22,8 +22,7 @@ import os
 
 from raser.core.deposit.deposits import read_deposits
 from raser.core.device import build_device as bdv
-from raser.core.digitizer.digital_waveforms import read_digitized
-from raser.core.digitizer.quantize import to_volts
+from raser.core.digitizer.digital_waveforms import read_digitized, trace_volts
 from raser.core.readout.waveforms import EventWaveforms
 from raser.core.readout.waveforms import Waveforms
 from raser.core.reconstruction.event_table import chosen_edges
@@ -39,7 +38,7 @@ MILLIVOLT = 1.0e-3  # V
 
 def recorded_waveforms(digitizer_path, trigger_path):
     """The digitized waveforms of the events the trigger recorded, their
-    codes as voltages [V]: V = (code - 2^(bits-1) + 0.5) lsb_V + offset_V.
+    voltages [V], decoded for a real digitizer or read directly for an ideal one.
     The k-th sample of an electrode, from 0, is at its t0 + k sampling_period [s]."""
     digitized = read_digitized(digitizer_path)
     recorded = set(read_triggered(trigger_path).event.tolist())
@@ -49,7 +48,7 @@ def recorded_waveforms(digitizer_path, trigger_path):
             record.event,
             # the times of a row are those of the middles of its bins
             record.t0 - 0.5 * period,
-            to_volts(record.code, digitized.bits, digitized.lsb_V, digitized.offset_V),
+            trace_volts(digitized, record),
             list(record.electrodes),
         )
         for record in digitized.events

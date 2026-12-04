@@ -56,6 +56,10 @@ where:
 
 The lower rail maps to code $0$ and the upper rail to $2^N-1$. The clipped count includes samples with $V<V_-$ or $V\ge V_+$. The ADC requires a finite range center, finite rails that strictly bracket the center, and a finite positive $\text{LSB}$. Input voltages must be finite. Codes are clipped to $[0, 2^N-1]$ before conversion to `int16`. On unclipped samples, the root-mean-square quantization error $V - \hat V$ is $\text{LSB}/\sqrt{12}$ (Ref. [3]).
 
+### Ideal Oscilloscope
+
+A component that writes `"ideal": true` replaces Eqs. (1)–(5) by a pass-through: no bandwidth limit, no jitter, no clock phase, no clipping, and no quantization. With `digitizer.sampling_rate_GSps` `null`, the `readout` bins are copied unchanged as `float64` voltages, so the whole dynamic range passes without a range or a code. With a positive sampling rate, the waveforms are band-limited interpolated at $t_k = t_0 + (k + \tfrac12)T_s$ with no bandwidth limit, no jitter, and no random phase; when $T_s$ equals the `readout` step these instants are the bin centres and the interpolation adds no ringing. The first sample of every electrode is at $t_0 + \tfrac12 T_s$, so a downstream stage that subtracts half a period recovers `t0` exactly. An ideal file has no finite range, bits, or channels: `lsb_V` and `offset_V` are NaN, `bits` and `channels` are 0, `range_from` is `"ideal"`, and the file stores `voltage` (`float64`) instead of `code`. The automatic range from the waveforms and the 5σ automatic trigger are errors on an ideal digitizer; use `trigger.mode = "all"` or write `trigger.level_V`.
+
 ### Range from the Waveforms
 
 When both `digitizer.full_scale_V` and `digitizer.offset_V` are `null`, `write_digitized` in `job.py` first samples every event with an electrode of one node (one job, one position) by Eq. (2) (an event with $K < 2$ is refused in this pass already), taking the maximum $M_i$ and minimum $m_i$ over its electrodes. The range is set once per job, so the jobs of one scan point can differ. With $M$, $m$ the sets of the $M_i$, $m_i$, $Q_1$, $Q_3$ the quartiles from `np.percentile(..., [25, 75])`, and $\mathrm{IQR} = Q_3 - Q_1$, the far fences are
@@ -177,9 +181,10 @@ When reading an older fixed-range sparse `digitizer.h5` that has complete, valid
 | `t0` | `(sum(stored),)`, `float64` | $\text{s}$ | Time of the first sample $t_0 + \varphi$ for that electrode; electrodes on the same instrument share the same value |
 | `noise_only` | `(sum(stored),)`, `bool` | none | Whether that electrode is a noise-only channel |
 | `clipped` | `(sum(stored),)`, `int64` | samples | Number of original voltages on that electrode outside $[V_-,V_+)$ |
-| `code` | `(sum(stored * count),)`, `int16` | none | Codes $c$, flattened in order of events and stored electrodes, with each electrode occupying `count` samples of its event |
+| `code` | `(sum(stored * count),)`, `int16` | none | Codes $c$, flattened in order of events and stored electrodes, with each electrode occupying `count` samples of its event; a real digitizer only |
+| `voltage` | `(sum(stored * count),)`, `float64` | $\text{V}$ | Stored voltages, flattened as `code`; an ideal digitizer only (`file.attrs["ideal"]` is true) |
 
-Codes are converted back to voltage via Eq. (5); the time of the $k$-th sample on an electrode is that electrode's `t0` $+ k\cdot$`sampling_period`.
+Codes are converted back to voltage via Eq. (5); the time of the $k$-th sample on an electrode is that electrode's `t0` $+ k\cdot$`sampling_period`. An ideal file stores the voltage directly and has no `code` dataset.
 
 ### Plot Output
 

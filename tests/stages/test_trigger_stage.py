@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 
+import h5py
 import numpy as np
 import pytest
 
@@ -141,6 +142,33 @@ def test_no_notice_when_the_slope_agrees_with_the_pulse_edge(
     triggered(kwargs)
 
     assert "against the pulses" not in capsys.readouterr().out
+
+
+# Deliberate change: the conditions list read for the printed lines although
+# the all trigger has no condition; the all mode evaluated as edge.
+def test_the_all_mode_records_every_event_of_an_ideal_digitizer(tmp_path: Path) -> None:
+    kwargs = make_kwargs(tmp_path)
+    kwargs["device"] = "ideal"
+    kwargs["_files"]["digitizer"] = json.loads(
+        Path("src/raser/components/digitizer/ideal.json").read_text(encoding="utf-8")
+    )
+    kwargs["sampling_rate_GSps"] = None
+    kwargs["full_scale_V"] = None
+    kwargs["offset_V"] = None
+    kwargs["mode"] = "all"
+    kwargs["source"] = None
+    kwargs["slope"] = None
+    kwargs["level_V"] = None
+    _digitize(tmp_path, kwargs, {3: PULSE_V, 5: FLAT_V}, None)
+
+    assert triggered(kwargs) == {"events": 2}
+
+    record = read_triggered(tmp_path / "trigger" / "trigger.h5")
+    assert record.event.tolist() == [3, 5]
+    assert np.isnan(record.trigger_time).all()
+    with h5py.File(tmp_path / "trigger" / "trigger.h5", "r") as file:
+        assert file.attrs["mode"] == "all"
+    assert not (tmp_path / "trigger" / "plots").exists()
 
 
 # Deliberate change: a missing trigger.mode answered with a default condition.

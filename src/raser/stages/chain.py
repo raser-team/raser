@@ -80,6 +80,7 @@ NULLABLE = (
     "deposit.coincidence_window_ns",
     "readout.sheet_resistance",
     "readout.cable",
+    "digitizer.sampling_rate_GSps",
     "digitizer.full_scale_V",
     "digitizer.offset_V",
     "trigger.device",

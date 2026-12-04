@@ -5,7 +5,11 @@ import pytest
 from raser.core.digitizer.digital_waveforms import DigitizerFileSettings
 from raser.core.digitizer.digital_waveforms import EventDigitized
 from raser.core.digitizer.digital_waveforms import append_digitized
+from raser.core.digitizer.job import write_digitized
+from raser.core.digitizer.settings import DigitizerSettings
 from raser.core.readout.waveforms import EventWaveforms
+from raser.core.trigger.conditions import TriggerConditions
+from raser.core.trigger.job import write_triggered
 from raser.core.readout.waveforms import append_waveforms
 from raser.core.readout.waveforms import read_waveforms
 from raser.core.reconstruction.event_table import read_event_table
@@ -111,6 +115,64 @@ def test_the_slice_tabulates_the_digitized_waveforms_of_the_events_the_trigger_r
     # the triangle is symmetric about its sample 6: at t0 + (BEFORE + 6) periods of each electrode
     peak = (BEFORE + 6) * PERIOD
     assert rows["CoG"] == pytest.approx(np.array([[1.0e-9, 1.2e-9], [2.0e-9, 2.2e-9]]) + peak, rel=1e-9, abs=0)
+
+
+def test_an_ideal_digitizer_and_the_all_trigger_reconstruct_exactly(tmp_path) -> None:
+    node = tmp_path / "node"
+    node.mkdir()
+    samples = np.concatenate([np.zeros(BEFORE), TRIANGLE])
+    start = 2.0e-9
+    append_waveforms(
+        node / "readout.h5",
+        ["top"],
+        DT,
+        BEFORE * DT,
+        EventWaveforms(0, start, np.array([samples])),
+        pulse_edge=["falling"],
+    )
+    settings = DigitizerSettings.from_component("ideal", {"ideal": True}, None, None, None)
+    write_digitized(
+        node / "readout.h5",
+        node / "digitizer.h5",
+        settings,
+        "ideal",
+        0,
+        0,
+        node / "plots",
+        lambda event: [],
+    )
+    write_triggered(
+        node / "digitizer.h5",
+        node / "trigger.h5",
+        TriggerConditions.from_settings(
+            {
+                "mode": "all",
+                "source": None,
+                "slope": None,
+                "level_V": None,
+                "channels": None,
+            }
+        ),
+        node / "plots",
+    )
+
+    kwargs = {
+        "_node_paths": {
+            name: str(node) for name in ("digitizer", "trigger", "reconstruction")
+        },
+        "threshold": 3,
+        "amplitude_threshold": 5,
+        "fractions": FRACTIONS,
+        "edge": None,
+    }
+    assert reconstruction.run(kwargs) is None
+
+    rows = read_event_table(node / "reconstruction.h5").columns
+    assert list(rows["event"]) == [0]
+    # the ideal file keeps 1e-9 V of the smallest sample and 10 mV of the peak
+    assert rows["amplitude"][0, 0] == pytest.approx(10.0e-3, rel=1e-12)
+    assert rows["ToA"][0, 0] == pytest.approx(start + (BEFORE + 3.0) * DT, rel=1e-12)
+    assert rows["CoG"][0, 0] == pytest.approx(start + (BEFORE + 6.5) * DT, rel=1e-12)
 
 
 def test_every_event_has_a_row_and_the_large_ones_are_selected(tmp_path) -> None:

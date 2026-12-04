@@ -41,9 +41,18 @@ class TriggerConditions:
             raise ValueError(f"the trigger condition takes the keys {sorted(_SETTINGS)}")
         mode = values["mode"]
         if mode is None:
-            raise ValueError("config.json has no trigger.mode: it is 'edge' or 'pattern'")
-        if mode not in {"edge", "pattern"}:
-            raise ValueError("trigger.mode must be 'edge' or 'pattern'")
+            raise ValueError(
+                "config.json has no trigger.mode: it is 'edge', 'pattern' or 'all'"
+            )
+        if mode not in {"edge", "pattern", "all"}:
+            raise ValueError("trigger.mode must be 'edge', 'pattern' or 'all'")
+        if mode == "all":
+            for key in ("source", "slope", "level_V", "channels"):
+                if values[key] is not None:
+                    raise ValueError(
+                        f"trigger.{key} is not used by the all trigger: leave it out"
+                    )
+            return cls("all", ())
         unused = ("channels",) if mode == "edge" else ("source", "slope", "level_V")
         for key in unused:
             if values[key] is not None:

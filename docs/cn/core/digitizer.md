@@ -56,6 +56,10 @@ $$\hat V = \left(c - 2^{N-1} + 0.5\right)\text{LSB} + V_{\text{off}} \tag{5}$$
 
 下轨限对应码 $0$，上轨限对应码 $2^N-1$。被截点数统计 $V<V_-$ 或 $V\ge V_+$ 的点。ADC 要求有限的量程中心、有限且分居中心两侧的轨限，以及正且有限的 $\text{LSB}$。输入电压必须为有限值。量化码在转换为 `int16` 前限制在 $[0, 2^N-1]$。未被截的点上，量化误差 $V - \hat V$ 的均方根为 $\text{LSB}/\sqrt{12}$（文献 [3]）。
 
+### 理想示波器
+
+组件写 `"ideal": true` 时，式 (1)–(5) 换成一歩透传：不限带宽、无抖动、无时钟相位、不裁剪、不量化。`digitizer.sampling_rate_GSps` 为 `null` 时，`readout` 的时间箱原样复制成 `float64` 电压，全动态范围都不经过量程和码；给正数采样率时，在 $t_k = t_0 + (k + \tfrac12)T_s$ 处做带限插值，不限带宽、无抖动、无随机相位；$T_s$ 等于 `readout` 步长时这些时刻正是时间箱中心，插值不引入振铃。每个电极的第一个采样点在 $t_0 + \tfrac12 T_s$，下游减去半个周期就精确还原 `t0`。理想文件没有有限量程、位数和通道数：`lsb_V`、`offset_V` 写 NaN，`bits`、`channels` 写 0，`range_from` 写 `"ideal"`，文件存 `voltage`（`float64`）而不建 `code`。按波形自动量程和 5σ 自动触发在理想数字化器上报错；改用 `trigger.mode = "all"` 或写出 `trigger.level_V`。
+
 ### 量程由波形定
 
 `digitizer.full_scale_V` 和 `digitizer.offset_V` 都为 `null` 时，`job.py` 的 `write_digitized` 先把一个节点（一个作业、一个位置）的每个带电极的事例按式 (2) 采样一遍（$K < 2$ 的事例在这一遍就报错），取每个事例各电极上的最大值 $M_i$ 和最小值 $m_i$。量程每个作业各定一次，同一个扫描点的各作业可以不同。$M$、$m$ 为各事例 $M_i$、$m_i$ 的集合，$Q_1$、$Q_3$ 为用 `np.percentile(..., [25, 75])` 取的四分位数，$\mathrm{IQR} = Q_3 - Q_1$，远栅栏取
@@ -177,9 +181,10 @@ $\varphi$、$\delta_k$ 和纯噪声由 `digitizer` 自己的种子抽取。这�
 | `t0` | `(sum(stored),)`, `float64` | $\text{s}$ | 该电极第一个采样点的时刻 $t_0 + \varphi$；同一台设备上的电极取值相同 |
 | `noise_only` | `(sum(stored),)`, `bool` | 无 | 该电极是纯噪声道 |
 | `clipped` | `(sum(stored),)`, `int64` | 点 | 该电极的采样电压超出 $[V_-,V_+)$ 的点数 |
-| `code` | `(sum(stored * count),)`, `int16` | 无 | 码 $c$，按事例与存了的电极依次展开，每个电极占所属事例的 `count` 个点 |
+| `code` | `(sum(stored * count),)`, `int16` | 无 | 码 $c$，按事例与存了的电极依次展开，每个电极占所属事例的 `count` 个点；只有真实数字化器 |
+| `voltage` | `(sum(stored * count),)`, `float64` | $\text{V}$ | 存下的电压，展开方式同 `code`；只有理想数字化器（`file.attrs["ideal"]` 为真） |
 
-码按式 (5) 换回电压；电极第 $k$ 点的时刻为该电极的 `t0` $+ k\cdot$`sampling_period`。
+码按式 (5) 换回电压；电极第 $k$ 点的时刻为该电极的 `t0` $+ k\cdot$`sampling_period`。理想文件直接存电压，不建 `code` 数据集。
 
 ### 绘图输出
 

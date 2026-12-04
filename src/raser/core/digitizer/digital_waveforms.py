@@ -8,6 +8,8 @@ from dataclasses import dataclass
 import h5py
 import numpy as np
 
+from .quantize import to_volts
+
 
 _DATASETS = (
     "event",
@@ -29,11 +31,12 @@ def _same_number(left, right):
 @dataclass
 class EventDigitized:
     event: int
-    code: np.ndarray
+    code: np.ndarray | None
     clipped: np.ndarray
     t0: np.ndarray
     electrodes: list[str]
     noise_only: np.ndarray
+    voltage: np.ndarray | None = None
 
 
 @dataclass(frozen=True)
@@ -47,11 +50,35 @@ class DigitizerFileSettings:
     channels: int
     device: str
     pre_window: float  # [s], as the readout file
-    range_from: str  # "config", "waveforms" or "none"
+    range_from: str  # "config", "waveforms", "ideal" or "none"
     range_beyond: int = 0  # events left out of the range set from the waveforms
+    ideal: bool = False
 
     @classmethod
-    def from_settings(cls, settings, device, pre_window, range_from, range_beyond):
+    def from_settings(
+        cls,
+        settings,
+        device,
+        pre_window,
+        range_from,
+        range_beyond,
+        sampling_period=None,
+    ):
+        if settings.ideal:
+            return cls(
+                float(sampling_period)
+                if sampling_period is not None
+                else float(settings.period_s),
+                float("nan"),
+                float("nan"),
+                0,
+                0,
+                str(device),
+                float(pre_window),
+                "ideal",
+                0,
+                ideal=True,
+            )
         return cls(
             float(settings.period_s),
             math.nan if range_from == "none" else float(settings.lsb_V),
@@ -62,6 +89,7 @@ class DigitizerFileSettings:
             float(pre_window),
             str(range_from),
             int(range_beyond),
+            ideal=False,
         )
 
     @classmethod
@@ -84,6 +112,7 @@ class DigitizerFileSettings:
             float(waveforms.pre_window),
             str(waveforms.range_from),
             int(waveforms.range_beyond),
+            bool(waveforms.ideal),
         )
 
 
@@ -99,8 +128,9 @@ class DigitizedWaveforms:
     channels: int
     events: list[EventDigitized]
     pre_window: float  # [s]
-    range_from: str  # "config", "waveforms" or "none"
+    range_from: str  # "config", "waveforms", "ideal" or "none"
     range_beyond: int  # events left out of the range set from the waveforms
+    ideal: bool = False
 
     @property
     def file_settings(self):
@@ -108,10 +138,18 @@ class DigitizedWaveforms:
 
 
 def _check_layout(file, path):
-    missing = [name for name in _DATASETS if name not in file]
-    if missing or file["code"].ndim != 1 or file["t0"].ndim != 1:
+    ideal = bool(file.attrs.get("ideal", False))
+    trace = "voltage" if ideal else "code"
+    names = tuple(name for name in _DATASETS if name != "code") + (trace,)
+    missing = [name for name in names if name not in file]
+    if missing or file[trace].ndim != 1 or file["t0"].ndim != 1:
         raise ValueError(
-            f"{path} is a digitizer file of an older layout or is missing {missing or ['one-dimensional code/t0']}"
+            f"{path} is a digitizer file of an older layout or is missing {missing or [f'one-dimensional {trace}/t0']}"
+        )
+    expected = np.dtype("float64") if ideal else np.dtype("int16")
+    if file[trace].dtype != expected:
+        raise ValueError(
+            f"{path} has {trace} of type {file[trace].dtype}, not {expected}"
         )
     if "channels" not in file.attrs:
         raise ValueError(f"{path} is missing digitizer attribute 'channels'")
@@ -216,6 +254,7 @@ def create_digitized(path, electrodes, attributes: DigitizerFileSettings, pulse_
         file.attrs["device"] = attributes.device
         file.attrs["channels"] = attributes.channels
         file.attrs["pre_window"] = attributes.pre_window
+        file.attrs["ideal"] = bool(attributes.ideal)
         for name, kind in (
             ("event", "int64"),
             ("count", "int64"),
@@ -227,7 +266,11 @@ def create_digitized(path, electrodes, attributes: DigitizerFileSettings, pulse_
         ):
             file.create_dataset(name, shape=(0,), maxshape=(None,), dtype=kind)
         file.create_dataset(
-            "code", shape=(0,), maxshape=(None,), dtype="int16", compression="gzip"
+            "voltage" if attributes.ideal else "code",
+            shape=(0,),
+            maxshape=(None,),
+            dtype="float64" if attributes.ideal else "int16",
+            compression="gzip",
         )
 
 
@@ -248,14 +291,31 @@ def append_digitized(
         raise ValueError(
             f"the event {record.event} has traces of {names}, not each once of the electrodes {electrodes}"
         )
-    codes = np.asarray(record.code, dtype=np.int16)
     clipped = np.asarray(record.clipped, dtype=np.int64)
     starts = np.asarray(record.t0, dtype=np.float64)
     noise_only = np.asarray(record.noise_only, dtype=bool)
-    if codes.ndim != 2 or codes.shape[0] != len(names):
-        raise ValueError(
-            f"code has shape {codes.shape}, expected ({len(names)}, count)"
-        )
+    if attributes.ideal:
+        if record.code is not None:
+            raise ValueError("an ideal digitizer event has no code")
+        if record.voltage is None:
+            raise ValueError("an ideal digitizer event needs voltage")
+        trace = np.asarray(record.voltage, dtype=np.float64)
+        if trace.ndim != 2 or trace.shape[0] != len(names):
+            raise ValueError(
+                f"voltage has shape {trace.shape}, expected ({len(names)}, count)"
+            )
+        if not np.all(np.isfinite(trace)):
+            raise ValueError("the voltage of an ideal digitizer event must be finite")
+        if np.any(clipped):
+            raise ValueError("an ideal digitizer event cannot clip")
+    else:
+        if record.voltage is not None:
+            raise ValueError("a quantized digitizer event carries no voltage")
+        trace = np.asarray(record.code, dtype=np.int16)
+        if trace.ndim != 2 or trace.shape[0] != len(names):
+            raise ValueError(
+                f"code has shape {trace.shape}, expected ({len(names)}, count)"
+            )
     if (
         clipped.shape != (len(names),)
         or starts.shape != (len(names),)
@@ -277,7 +337,8 @@ def append_digitized(
                 f"{path} holds waveforms of electrodes {file.attrs['electrodes'].tolist()}, not {electrodes}"
             )
         if (
-            float(file.attrs["sampling_period"]) != attributes.sampling_period
+            bool(file.attrs.get("ideal", False)) != attributes.ideal
+            or float(file.attrs["sampling_period"]) != attributes.sampling_period
             or not _same_number(float(file.attrs["lsb_V"]), attributes.lsb_V)
             or not _same_number(float(file.attrs["offset_V"]), attributes.offset_V)
             or "range_from" not in file.attrs
@@ -296,7 +357,7 @@ def append_digitized(
             )
         rows = {
             "event": np.array([int(record.event)], dtype="int64"),
-            "count": np.array([codes.shape[1]], dtype="int64"),
+            "count": np.array([trace.shape[1]], dtype="int64"),
             "stored": np.array([len(names)], dtype="int64"),
             "index": np.array(
                 [electrodes.index(name) for name in names], dtype="int64"
@@ -304,7 +365,7 @@ def append_digitized(
             "t0": starts,
             "clipped": clipped,
             "noise_only": noise_only,
-            "code": codes.reshape(-1),
+            "voltage" if attributes.ideal else "code": trace.reshape(-1),
         }
         for name, values in rows.items():
             dataset = file[name]
@@ -387,27 +448,31 @@ def read_digitized(path):
             device = _legacy_device_name(file.attrs["device"], path)
             range_from = "config"
             range_beyond = 0
+        ideal = bool(file.attrs.get("ideal", False))
         numbers, counts, stored = (
             file[name][()] for name in ("event", "count", "stored")
         )
-        index, starts, clipped, noise_only, code = (
-            file[name][()] for name in ("index", "t0", "clipped", "noise_only", "code")
+        index, starts, clipped, noise_only = (
+            file[name][()] for name in ("index", "t0", "clipped", "noise_only")
         )
+        values = file["voltage" if ideal else "code"][()]
     events: list[EventDigitized] = []
-    trace = sample = 0
+    first = sample = 0
     for number, count_value, many_value in zip(numbers, counts, stored, strict=True):
         many, count = int(many_value), int(count_value)
+        traces = values[sample : sample + many * count].reshape(many, count)
         events.append(
             EventDigitized(
                 int(number),
-                code[sample : sample + many * count].reshape(many, count),
-                clipped[trace : trace + many],
-                starts[trace : trace + many],
-                [electrodes[k] for k in index[trace : trace + many]],
-                noise_only[trace : trace + many],
+                None if ideal else traces,
+                clipped[first : first + many],
+                starts[first : first + many],
+                [electrodes[k] for k in index[first : first + many]],
+                noise_only[first : first + many],
+                traces if ideal else None,
             )
         )
-        trace += many
+        first += many
         sample += many * count
     return DigitizedWaveforms(
         electrodes,
@@ -422,4 +487,17 @@ def read_digitized(path):
         pre_window,
         str(range_from),
         range_beyond,
+        ideal,
     )
+
+
+def trace_volts(digitized, event, row=None):
+    """The voltages [V] of one stored electrode (``row``) or all of them of an
+    event: the ideal file's stored voltage, or the codes converted back."""
+    if digitized.ideal:
+        if event.voltage is None:
+            raise ValueError("an ideal digitizer event has no voltage")
+        trace = event.voltage if row is None else event.voltage[row]
+        return np.asarray(trace, dtype=np.float64)
+    code = event.code if row is None else event.code[row]
+    return to_volts(code, digitized.bits, digitized.lsb_V, digitized.offset_V)

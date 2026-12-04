@@ -31,6 +31,16 @@
 }
 ```
 
+`ideal.json` 是理想示波器，研究不该带上仪器痕迹时推荐的默认基线：
+
+```json
+{
+    "ideal": true
+}
+```
+
+理想示波器不裁剪、没有有限位宽和量化失真、不限带宽、没有抖动。`ideal` 必须是布尔值，旁边不能再写任何别的键：真实设备的硬件键一律拒绝，不静默忽略。`digitizer.full_scale_V` 和 `digitizer.offset_V` 都必须留 `null`；`digitizer.sampling_rate_GSps` 可以留 `null`，这时 `readout` 的箱原样透传，也可以是正数，这时按它重采样，但不限带宽、无抖动、无随机时钟相位。按波形自动量程和 5σ 自动触发只适用于带真实已验证噪声的真实示波器；理想示波器上用 `trigger.mode = "all"` 或写出 `trigger.level_V`（见[触发环节的设置](../stages/trigger.md#设置)）。
+
 `MXR608A` 的各键是设备本身定死的，取数据手册 [1] 的值。孔径抖动 `aperture_jitter_ps` 取 `0.15`：数据手册给 8 通道机型的通道内固有抖动为 $150$–$181\ \text{fs}$ rms [1]。采样率和量程这类面板上的设置写在实验 `config.json` 的 `digitizer` 段，触发条件写在 `trigger` 段；`HPK-Si-PiN` 示例写的是 $16\ \text{GSa/s}$、量程 $-30$ 至 $+10\ \text{mV}$（见[数字化环节的设置](../stages/digitizer.md#设置)）。
 
 ## 键的含义
@@ -43,6 +53,7 @@
 | 设备定死 | `response` | 无 | 带宽的响应，`"brickwall"`（理想砖墙）或 `"none"`（不限带宽） | `"brickwall"` |
 | 设备定死 | `bandwidth_GHz` | $\text{GHz}$ | 模拟带宽；只在 `response` 为 `"brickwall"` 时写 | `6` |
 | 设备定死 | `aperture_jitter_ps` | $\text{ps}$ | 孔径抖动的均方根 | `0.15` |
+| 设备定死 | `ideal` | 无 | 理想示波器写 `true`；旁边不能写别的键 | 不写 |
 
 满量程覆盖 [`offset_V` $-$ `full_scale_V`$/2$, `offset_V` $+$ `full_scale_V`$/2$]，分成 $2^N$ 档，每档 $\text{LSB} = $`full_scale_V`$/2^N$。
 
@@ -69,6 +80,7 @@
 | --- | --- | --- | --- |
 | `MXR608A` | Keysight MXR608A 示波器（$6\ \text{GHz}$、8 通道、$16\ \text{GSa/s}$、10 位 ADC） | 设备定死的键：数据手册 [1]；采样率与量程写在各实验的 `config.json`（`HPK-Si-PiN` 示例为 $16\ \text{GSa/s}$、$-30$ 至 $+10\ \text{mV}$） | `HPK-Si-PiN` 一类示例里选用的设备 |
 | `toy` | toy 设备，不限带宽、没有孔径抖动 | 无 | 不关心示波器细节时用 |
+| `ideal` | 理想示波器：不裁剪、无量化失真、不限带宽、无抖动 | 无 | 不该让仪器痕迹进入结果时的基线 |
 
 局限：`MXR608A` 用砖墙滤波，数据手册给 10–90% 上升时间 $71.7\ \text{ps}$（$0.43/B$）[1]；本模块的理想砖墙给 $0.446/B = 74\ \text{ps}$，过渡带的形状待按数据手册核定。
 

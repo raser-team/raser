@@ -44,15 +44,16 @@ def triggered(kwargs, position=None):
     if position is not None and not os.path.exists(output(kwargs, upstream)):
         return {"events": 0}
     used = write_triggered(output(kwargs, upstream), output(kwargs, name), conditions, plots(kwargs, name))
-    condition = conditions.conditions[0]
-    if used is not None and (condition.slope is None or condition.level_V is None):
-        print(f"{output(kwargs, name)}: {_said(condition.channel, used)}", flush=True)
-    if used is not None and used["slope"] != used["pulse_edge"]:
-        print(
-            f"{output(kwargs, name)}: trigger.slope {used['slope']} is against the pulses of "
-            f"{condition.channel}, which go {used['pulse_edge']} (pulse_edge)",
-            flush=True,
-        )
+    if used is not None:
+        condition = conditions.conditions[0]
+        if condition.slope is None or condition.level_V is None:
+            print(f"{output(kwargs, name)}: {_said(condition.channel, used)}", flush=True)
+        if used["slope"] != used["pulse_edge"]:
+            print(
+                f"{output(kwargs, name)}: trigger.slope {used['slope']} is against the pulses of "
+                f"{condition.channel}, which go {used['pulse_edge']} (pulse_edge)",
+                flush=True,
+            )
     return {"events": int(read_triggered(output(kwargs, name)).event.size)}
 
 

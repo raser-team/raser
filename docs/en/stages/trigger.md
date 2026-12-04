@@ -25,6 +25,10 @@ Following the front-panel settings of the group's bench measurements with `MXR60
 
 Events whose digital waveform on `CH1` crosses downward past the level are recorded in `trigger.h5`, and those that do not are discarded. To change the level, change `level_V`. Because this modifies the trigger condition, only a new `trigger` node is produced, while `digitizer` and earlier nodes are reused as normal.
 
+### Recording Every Valid Event
+
+`mode = "all"` records every event that stores at least one electrode and is not made up only of noise-only channels. No threshold is evaluated, so `trigger_time` is `NaN`, the attribute `mode = "all"` is written, and no `trigger_amplitude` figure is drawn. `source`, `slope`, `level_V`, and `channels` must be absent (`null`); this is the mode to use with the [ideal oscilloscope](digitizer.md#ideal-oscilloscope), where the 5σ level has no verified noise to come from.
+
 ### Level from the Waveforms
 
 When `slope` is `null`, the way the pulse of the source electrode goes is taken: the attribute `pulse_edge` of `digitizer.h5`, which [`readout`](readout.md) sets from the sign of the collected charge and whether the electronics chain inverts. A `slope` written against the `pulse_edge` of the source electrode is used as written, and one line is printed:
@@ -42,6 +46,8 @@ When a key is left empty, one line is printed, for example:
 ```
 
 A noise of 0 (waveforms without noise, whose level would equal the baseline) is an error that asks for `trigger.level_V` to be written. When the source channel has no waveform at all the level stays unset, a file without events is written as usual, and the printed line says `level unset, no waveform`.
+
+The automatic level is only for a real digitizer with verified noise. On an ideal digitizer an edge trigger with `level_V` `null` is an error asking for `trigger.level_V` or `mode = "all"`.
 
 ### Coincidence Between Multiple Devices
 
@@ -72,13 +78,14 @@ The `trigger` section of `config.json` has these keys (units and the values of t
 | Key | Unit | Meaning | Value in the `HPK-Si-PiN` example |
 | --- | --- | --- | --- |
 | `device` | None | Slot: `null` for the oscilloscope's own trigger, whose condition the keys below give; otherwise the component name of a standalone trigger device or an object with `name` | `null` |
-| `mode` | None | `"edge"` (edge trigger) or `"pattern"` (pattern trigger) | `"edge"` |
+| `mode` | None | `"edge"` (edge trigger), `"pattern"` (pattern trigger), or `"all"` (record every valid event) | `"edge"` |
 | `source` | None | Source channel of the edge trigger | `"CH1"` |
 | `slope` | None | Direction in which the edge trigger crosses the level, `"falling"` or `"rising"`; `null` takes the `pulse_edge` of the source electrode | `"falling"` |
 | `level_V` | $\text{V}$ | Level of the edge trigger; `null` sets it from the waveforms | `-0.002` |
 | `channels` | None | Conditions of the channels of the pattern trigger | not written |
 
 - **Edge trigger**: triggers when the source channel `source` crosses the level `level_V` along `slope`. `mode` and `source` must be written; `channels` is not.
+- **All trigger**: records every event with at least one stored electrode that is not noise-only, writes `trigger_time` as `NaN`, `mode = "all"`, and no figure; `source`, `slope`, `level_V`, and `channels` are not written.
 - **Pattern trigger**: lists channels under `channels`, each given a level `level_V` ($\text{V}$) and a `state` (`"low"`: below the level, `"high"`: above the level); triggers at the instant when all channels are simultaneously in their respective states. `mode` and `channels` must be written, and so must the level and state of each channel; `source`, `slope`, and `level_V` are not. For example:
 
   ```json

@@ -59,9 +59,14 @@ def prepare_sampled_power(frequencies_hz, density, response, bandwidth_hz):
     return sampled_power
 
 
+def noise_volts(sampled_power, count, period, generator):
+    """Draw one stationary noise-only waveform in volts."""
+    in_band = sampled_power(fft_bin_edges(count, period))
+    return noise_from_bin_power(in_band, count, generator)
+
+
 def noise_codes(sampled_power, count, period, settings: DigitizerSettings, generator):
     """Draw and quantise one stationary noise-only waveform."""
-    in_band = sampled_power(fft_bin_edges(count, period))
-    values = noise_from_bin_power(in_band, count, generator)
+    values = noise_volts(sampled_power, count, period, generator)
     codes, clipped = quantize(values[None, :], settings)
     return codes[0], int(clipped[0])

@@ -25,6 +25,10 @@ raser trig [路径]
 
 `CH1` 的数字波形向下越过电平的事例记入 `trigger.h5`，没越过的就丢掉。改电平就改 `level_V`。改的是触发条件，所以只得到新的 `trigger` 节点，`digitizer` 及更早的节点照常复用。
 
+### 记录全部有效事例
+
+`mode = "all"` 记录所有至少存了一个电极、且不是只有纯噪声道的事例。不判阈值，所以 `trigger_time` 写 `NaN`，文件写属性 `mode = "all"`，不画 `trigger_amplitude` 图。`source`、`slope`、`level_V`、`channels` 必须都不写（`null`）；配[理想示波器](digitizer.md#理想示波器)时用这个模式，它没有已验证噪声可定 5σ 电平。
+
 ### 由波形定电平
 
 `slope` 写 `null` 时，取信源电极的脉冲方向：`digitizer.h5` 的属性 `pulse_edge`，由 [`readout`](readout.md) 按收集电荷的符号和电子学链是否反相定。写明的 `slope` 与信源电极的 `pulse_edge` 相反时照样触发，并打印一行提示：
@@ -42,6 +46,8 @@ raser trig [路径]
 ```
 
 噪声为 0（波形没有噪声，电平就等于基线）时报错，要求写出 `trigger.level_V`。信源通道上没有任何波形时电平不定，照常写出没有事例的文件，打印的那一行写 `level unset, no waveform`。
+
+自动电平只用于带已验证噪声的真实数字化器。理想数字化器上边沿触发的 `level_V` 留 `null` 时报错，要求写出 `trigger.level_V` 或改用 `mode = "all"`。
 
 ### 几块器件之间的符合
 
@@ -72,13 +78,14 @@ raser trig [路径]
 | 键 | 单位 | 含义 | `HPK-Si-PiN` 示例的值 |
 | --- | --- | --- | --- |
 | `device` | 无 | 槽位：`null` 为示波器自己的触发，条件由下面几个键给；否则是独立触发设备的组件名或带 `name` 的对象 | `null` |
-| `mode` | 无 | `"edge"`（边沿触发）或 `"pattern"`（码型触发） | `"edge"` |
+| `mode` | 无 | `"edge"`（边沿触发）、`"pattern"`（码型触发）或 `"all"`（记录全部有效事例） | `"edge"` |
 | `source` | 无 | 边沿触发的信源通道 | `"CH1"` |
 | `slope` | 无 | 边沿触发越过电平的方向，`"falling"` 或 `"rising"`；`null` 取信源电极的 `pulse_edge` | `"falling"` |
 | `level_V` | $\text{V}$ | 边沿触发的电平；`null` 由波形定 | `-0.002` |
 | `channels` | 无 | 码型触发各通道的条件 | 不写 |
 
 - **边沿触发**：信源通道 `source` 按 `slope` 越过电平 `level_V` 时触发。`mode`、`source` 必写，`channels` 不写。
+- **全通触发**：记录所有至少存了一个电极、且不是纯噪声道的事例，`trigger_time` 写 `NaN`，文件写 `mode = "all"`，不画图；`source`、`slope`、`level_V`、`channels` 都不写。
 - **码型触发**：`channels` 里列几个通道，每个给电平 `level_V`（$\text{V}$）和状态 `state`（`"low"`：低于电平，`"high"`：高于电平）；所有通道同时处在各自状态的那一刻触发。`mode`、`channels` 必写，各通道的电平和状态必写，`source`、`slope`、`level_V` 不写。例如：
 
   ```json

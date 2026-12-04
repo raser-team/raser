@@ -5,8 +5,7 @@ from dataclasses import dataclass
 import h5py
 import numpy as np
 
-from raser.core.digitizer.digital_waveforms import read_digitized
-from raser.core.digitizer.quantize import to_volts
+from raser.core.digitizer.digital_waveforms import read_digitized, trace_volts
 
 from .coincidence import CoincidenceSettings, coincidence_time
 from .conditions import TriggerCondition
@@ -34,9 +33,7 @@ def _pattern_time(event, digitized, conditions):
     first_times = []
     for condition in conditions:
         row = by_place[condition.place]
-        volts = to_volts(
-            event.code[row], digitized.bits, digitized.lsb_V, digitized.offset_V
-        )
+        volts = trace_volts(digitized, event, row)
         first_time = float(event.t0[row])
         first_times.append(first_time)
         intervals = state_intervals(
@@ -77,9 +74,7 @@ def _trigger_time(event, digitized, conditions):
         if condition.place not in by_place:
             return None
         row = by_place[condition.place]
-        volts = to_volts(
-            event.code[row], digitized.bits, digitized.lsb_V, digitized.offset_V
-        )
+        volts = trace_volts(digitized, event, row)
         return first_crossing(
             volts,
             condition.level_V,
@@ -110,10 +105,8 @@ def _write_trigger_file(path, events_seen, events, trigger_times, attributes=Non
 def _slot_hit_time(digitized, event, level_V, slope):
     """Earliest crossing time (s) over the stored electrodes of one event, or None."""
     times = []
-    for row in range(event.code.shape[0]):
-        volts = to_volts(
-            event.code[row], digitized.bits, digitized.lsb_V, digitized.offset_V
-        )
+    for row in range(len(event.electrodes)):
+        volts = trace_volts(digitized, event, row)
         crossing = first_crossing(
             volts, level_V, slope, float(event.t0[row]), digitized.sampling_period
         )
@@ -180,22 +173,15 @@ def write_coincidence(
     recorded_numbers = {item[0] for item in recorded}
     panels = []
     for slot in slots:
-        kept, dropped = [], []
+        kept: list[float] = []
+        dropped: list[float] = []
         for event in waveforms[slot].events if slot in waveforms else []:
-            if event.code.shape[0] == 0:
+            if len(event.electrodes) == 0:
                 continue
             digitized = waveforms[slot]
             values = [
-                amplitude(
-                    to_volts(
-                        event.code[row],
-                        digitized.bits,
-                        digitized.lsb_V,
-                        digitized.offset_V,
-                    ),
-                    settings.slope,
-                )
-                for row in range(event.code.shape[0])
+                amplitude(trace_volts(digitized, event, row), settings.slope)
+                for row in range(len(event.electrodes))
             ]
             value = min(values) if settings.slope == "falling" else max(values)
             (kept if event.event in recorded_numbers else dropped).append(value)
@@ -220,12 +206,7 @@ def _edge_set(digitizer_path, digitized, condition):
     else:
         name = digitized.electrodes[condition.place]
         volts = [
-            to_volts(
-                event.code[list(event.electrodes).index(name)],
-                digitized.bits,
-                digitized.lsb_V,
-                digitized.offset_V,
-            )
+            trace_volts(digitized, event, list(event.electrodes).index(name))
             for event in digitized.events
             if name in event.electrodes
         ]
@@ -260,9 +241,30 @@ def write_triggered(
                 f"trigger channel {condition.channel} is outside the "
                 f"{len(digitized.electrodes)} electrodes of {digitizer_path}"
             )
+    if conditions.mode == "all":
+        recorded = [
+            event
+            for event in digitized.events
+            if len(event.electrodes) > 0 and not bool(np.all(event.noise_only))
+        ]
+        _write_trigger_file(
+            trigger_path,
+            len(digitized.events),
+            [event.event for event in recorded],
+            [float("nan")] * len(recorded),
+            {"mode": "all"},
+        )
+        return None
     used = None
     if conditions.mode == "edge":
-        edge, used = _edge_set(digitizer_path, digitized, conditions.conditions[0])
+        condition = conditions.conditions[0]
+        if digitized.ideal and condition.level_V is None:
+            raise ValueError(
+                "5-sigma auto-trigger (trigger.level_V=null) is only for a real "
+                "digitizer with verified noise: on an ideal digitizer use "
+                "trigger.mode='all' or write trigger.level_V"
+            )
+        edge, used = _edge_set(digitizer_path, digitized, condition)
         conditions = TriggerConditions("edge", (edge,))
     recorded = []
     for event in digitized.events:
@@ -282,18 +284,14 @@ def write_triggered(
     panels = []
     for condition in conditions:
         direction = condition.slope or condition.state
-        kept, dropped = [], []
+        kept: list[float] = []
+        dropped: list[float] = []
         for event in digitized.events:
             names = list(event.electrodes)
             name = digitized.electrodes[condition.place]
             if name not in names:
                 continue
-            volts = to_volts(
-                event.code[names.index(name)],
-                digitized.bits,
-                digitized.lsb_V,
-                digitized.offset_V,
-            )
+            volts = trace_volts(digitized, event, names.index(name))
             value = amplitude(volts, direction)
             (kept if event.event in recorded_numbers else dropped).append(value)
         panels.append((condition.channel, kept, dropped, condition.level_V))
