@@ -13,8 +13,12 @@ import pickle
 import devsim
 import h5py
 import numpy as np
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 
 from .assets import field_pickle_path
+from .circuit_parameters import VACUUM_PERMITTIVITY_F_CM
+from .circuit_parameters import WEIGHTING_CAPACITANCE_UNIT
 from .conductive import conductive
 from .create_mesh import mesh_axes
 from .reading import Reading
@@ -148,7 +152,7 @@ def set_up_weighting(device, dimension, is_conductive):
         ):
             devsim.node_solution(device=device, region=region, name=name)
             devsim.set_node_values(device=device, region=region, name=name, values=values)
-        for name in ("Conductive", "Potential"):
+        for name in ("Conductive", "Potential", "node_index"):
             devsim.edge_from_node_model(device=device, region=region, node_model=name)
         stiffness = (
             f"Permittivity * (1 + {CONDUCTOR_PERMITTIVITY} * Conductive@n0 * Conductive@n1)"
@@ -209,6 +213,141 @@ def solve_weighting(device, held_by, electrode):
     devsim.solve(type="dc", absolute_error=1e-6, relative_error=1e-6, maximum_iterations=20)
 
 
+def capacitances(device, dimension, held_by, electrode):
+    """Capacitance from `electrode` to every other contact in a solved TCAD
+    weighting field, in WEIGHTING_CAPACITANCE_UNIT[dimension].
+
+    Each electrode and the conductive nodes joined to it by edges whose two
+    ends are both conductive form one equipotential conductor; integrating the
+    outward displacement flux `EdgeCouple * WeightingFlux` across the boundary
+    of that conductor avoids cancellation in high-stiffness conductor edges
+    and in the `1e20` electrode spring. Coordinates in DEVSIM are in um, so
+    multiplying by `eps_0 * MICROMETRE**(dimension - 2)` converts the 1 V
+    flux to F/cm^2 (1D), F/cm (2D) or F (3D).
+    """
+    regions = list(devsim.get_region_list(device=device))
+    if not regions:
+        return {}
+    contact_list = list(devsim.get_contact_list(device=device))
+    contact_index = {name: idx for idx, name in enumerate(contact_list)}
+    if electrode not in contact_index:
+        raise ValueError(
+            f"the TCAD file has no electrode {electrode} to read out; "
+            f"its electrodes are {contact_list}"
+        )
+
+    point_id: dict[tuple[float, ...], int] = {}
+    region_point_ids: dict[str, np.ndarray] = {}
+    for region in regions:
+        coords = _nodes(device, region, dimension)
+        ids = np.empty(len(coords), dtype=int)
+        for local_idx, coord in enumerate(coords):
+            key = tuple(float(value) for value in coord)
+            vid = point_id.get(key)
+            if vid is None:
+                vid = len(point_id)
+                point_id[key] = vid
+            ids[local_idx] = vid
+        region_point_ids[region] = ids
+
+    conductive_edges_u: list[np.ndarray] = []
+    conductive_edges_v: list[np.ndarray] = []
+    region_edges: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+    electrode_seeds: dict[str, set[int]] = {name: set() for name in contact_list}
+    for region in regions:
+        if "node_index@n0" not in devsim.get_edge_model_list(device=device, region=region):
+            devsim.edge_from_node_model(device=device, region=region, node_model="node_index")
+        n0 = np.asarray(
+            devsim.get_edge_model_values(device=device, region=region, name="node_index@n0"),
+            dtype=int,
+        )
+        n1 = np.asarray(
+            devsim.get_edge_model_values(device=device, region=region, name="node_index@n1"),
+            dtype=int,
+        )
+        region_edges[region] = (n0, n1)
+        cond = (
+            np.asarray(
+                devsim.get_node_model_values(device=device, region=region, name="Conductive"),
+                dtype=float,
+            )
+            > 0.5
+        )
+        both_cond = cond[n0] & cond[n1]
+        ids = region_point_ids[region]
+        if both_cond.any():
+            conductive_edges_u.append(ids[n0[both_cond]])
+            conductive_edges_v.append(ids[n1[both_cond]])
+        for local_idx, contact in enumerate(held_by[region]):
+            if contact is not None:
+                electrode_seeds.setdefault(contact, set()).add(int(ids[local_idx]))
+
+    if not electrode_seeds[electrode]:
+        raise ValueError(
+            f"the contact {electrode} of the TCAD mesh has no nodes: "
+            "its weighting capacitance cannot be computed"
+        )
+
+    n_vertices = len(point_id)
+    if conductive_edges_u:
+        u = np.concatenate(conductive_edges_u)
+        v = np.concatenate(conductive_edges_v)
+        graph = coo_matrix((np.ones(len(u)), (u, v)), shape=(n_vertices, n_vertices))
+        _, labels = connected_components(graph, directed=False)
+    else:
+        labels = np.arange(n_vertices, dtype=int)
+
+    component_contacts: dict[int, set[str]] = {}
+    for contact, seeds in electrode_seeds.items():
+        for vid in seeds:
+            component_contacts.setdefault(int(labels[vid]), set()).add(contact)
+    for comp, contacts in sorted(component_contacts.items()):
+        if len(contacts) >= 2:
+            names = sorted(contacts)
+            joined = " and ".join(names) if len(names) == 2 else ", ".join(names)
+            raise ValueError(
+                f"a conductive piece of the TCAD field joins the electrodes {joined}: "
+                "it makes them one conductor and their capacitance about "
+                "CONDUCTOR_PERMITTIVITY times too large"
+            )
+
+    comp_owner = np.full(int(labels.max()) + 1 if n_vertices else 0, -1, dtype=int)
+    for comp, contacts in component_contacts.items():
+        (only_contact,) = contacts
+        comp_owner[comp] = contact_index[only_contact]
+    vertex_owner = comp_owner[labels]
+
+    flux_out = np.zeros(len(contact_list), dtype=float)
+    for region in regions:
+        n0, n1 = region_edges[region]
+        ids = region_point_ids[region]
+        o0 = vertex_owner[ids[n0]]
+        o1 = vertex_owner[ids[n1]]
+        crossing = o0 != o1
+        if not crossing.any():
+            continue
+        edge_flux = np.asarray(
+            devsim.get_edge_model_values(device=device, region=region, name="EdgeCouple"),
+            dtype=float,
+        ) * np.asarray(
+            devsim.get_edge_model_values(device=device, region=region, name="WeightingFlux"),
+            dtype=float,
+        )
+        out_mask = crossing & (o0 >= 0)
+        if out_mask.any():
+            np.add.at(flux_out, o0[out_mask], edge_flux[out_mask])
+        in_mask = crossing & (o1 >= 0)
+        if in_mask.any():
+            np.add.at(flux_out, o1[in_mask], -edge_flux[in_mask])
+
+    scale = VACUUM_PERMITTIVITY_F_CM * (MICROMETRE ** (dimension - 2))
+    return {
+        name: float(abs(flux_out[contact_index[name]]) * scale)
+        for name in contact_list
+        if name != electrode
+    }
+
+
 def _store(path, values, points, bias, dimension):
     with open(path, "wb") as file:
         pickle.dump(
@@ -243,9 +382,9 @@ def read_of(my_d):
 
 def import_field(tdr, my_d, folder, asked=None, flip=False):
     """Put the solution in `tdr` into `folder` as the field of `my_d` at the
-    bias of the file, with its conductive part and the weighting potential of
-    each read-out electrode, and list them in node.json as solved. Returns
-    that bias."""
+    bias of the file, with its conductive part and the weighting potential and
+    capacitances (Capacitance_<V>V.json) of each read-out electrode, and list
+    them in node.json as solved. Returns that bias."""
     my_d = Reading(my_d)
     electrode, dimension, read_out, axes = _reads(my_d)
     read_first = json.loads(json.dumps(my_d.read))
@@ -267,11 +406,12 @@ def import_field(tdr, my_d, folder, asked=None, flip=False):
             dimension,
         )
         held_by = set_up_weighting(device, dimension, is_conductive)
-        for electrode in read_out:
-            solve_weighting(device, held_by, electrode)
-            os.makedirs(os.path.join(folder, "weightingfield", electrode), exist_ok=True)
+        for contact in read_out:
+            solve_weighting(device, held_by, contact)
+            wf_dir = os.path.join(folder, "weightingfield", contact)
+            os.makedirs(wf_dir, exist_ok=True)
             _store(
-                field_pickle_path(os.path.join(folder, "weightingfield", electrode), "Potential", bias),
+                field_pickle_path(wf_dir, "Potential", bias),
                 [
                     np.array(devsim.get_node_model_values(device=device, region=region, name="Potential"))
                     for region in regions
@@ -280,6 +420,19 @@ def import_field(tdr, my_d, folder, asked=None, flip=False):
                 bias,
                 dimension,
             )
+            to_others = capacitances(device, dimension, held_by, contact)
+            stored = {
+                "unit": WEIGHTING_CAPACITANCE_UNIT[dimension],
+                "of": contact,
+                "total": sum(to_others.values()),
+                "to": to_others,
+            }
+            with open(
+                field_pickle_path(wf_dir, "Capacitance", bias).with_suffix(".json"),
+                "w",
+                encoding="utf-8",
+            ) as stream:
+                json.dump(stored, stream, indent=1)
     finally:
         devsim.reset_devsim()
     # the node is named by what read_of reads

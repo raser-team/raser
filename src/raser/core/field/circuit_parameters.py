@@ -137,7 +137,6 @@ def undepleted_layer_of(my_d, solved=None):
 # stores, which the area factor of the device makes farad. A copy of
 # solver_section.CAPACITANCE_UNIT, which this module cannot import.
 WEIGHTING_CAPACITANCE_UNIT = {1: "F/cm^2", 2: "F/cm", 3: "F"}
-TCAD_CONVERTED_DEVSIM = "converted.devsim"  # tcad.py writes it.
 
 
 def weighting_capacitance(folder, my_d):
@@ -158,14 +157,12 @@ def weighting_capacitance(folder, my_d):
     missing = next((path for path in paths.values() if not path.is_file()), None)
     if missing is not None:
         solved = record_of(folder).get("solved", {}).get("weighting", [])
-        if (
-            float(my_d.voltage) in solved
-            and not (Path(folder) / TCAD_CONVERTED_DEVSIM).is_file()
-        ):
+        if float(my_d.voltage) in solved:
             raise ValueError(
                 f"the field node {folder} solved the weighting field at "
                 f"{my_d.voltage} V, but {missing.name} is missing from {missing}; "
-                f"solve it again with `raser field {my_d.det_name} -wf` at that bias"
+                f"solve it again with `raser field {my_d.det_name} -wf` or "
+                f"re-import it with `raser field {my_d.det_name} -ext <TDR file>`"
             )
         return None
     unit = WEIGHTING_CAPACITANCE_UNIT[int(my_d.dimension)]
@@ -219,10 +216,19 @@ def field_circuit(folder, my_d):
                 f"{my_d.det_name} at {my_d.voltage} V: {path} is missing, and the "
                 "readout of a row of strips needs it. A field solved by raser "
                 f"stores it with its weighting field: `raser field {my_d.det_name} "
-                "-wf`. A field imported from TCAD (-ext) does not store it yet, so "
-                "the strips of an imported field cannot be read out"
+                "-wf`. A field imported from TCAD (-ext) does not store inter-strip "
+                "row couplings, so a repeated strip row from an imported field "
+                "cannot be read out"
             )
-        row = json.loads(path.read_text(encoding="utf-8"))
+        stored = json.loads(path.read_text(encoding="utf-8"))
+        if "neighbours_coupled" not in stored:
+            raise ValueError(
+                f"the field in {folder} has no inter-strip capacitances "
+                f"(neighbours_coupled) for the strip row of {my_d.det_name} at "
+                f"{my_d.voltage} V in {path}; solve the weighting field with "
+                f"`raser field {my_d.det_name} -wf` so the stitched row stores them"
+            )
+        row = stored
     capacitance = None
     if row is None and "resistive_layer" in my_d.device_dict:
         solved = record_of(folder).get("solved", {}).get("capacitance", [])
