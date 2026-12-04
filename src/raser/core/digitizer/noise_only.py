@@ -63,12 +63,35 @@ def sampled_density(frequencies_hz, density, response, bandwidth_hz, sampling_ra
         int(np.ceil(maximum / sampling_rate)) + 2,
         dtype=np.int64,
     )
-    folded = []
+    # The folded power changes slope at every sampled frequency and jumps at
+    # the edges of the input band and of the brickwall. Its images of either
+    # side of a jump are neighbours of the breakpoint, so that the trapezoid
+    # rule does not spread a jump over the next grid cell.
+    breakpoints = [0.0, nyquist]
     for frequency in frequencies:
         positions = np.abs(frequency - aliases * sampling_rate)
-        folded.extend(positions[positions <= nyquist])
-    if folded:
-        grid = np.unique(np.concatenate((grid, np.asarray(folded, dtype=np.float64))))
+        breakpoints.extend(positions[positions <= nyquist])
+    edges = [float(frequencies[0]), float(frequencies[-1])]
+    if bandwidth_hz is not None:
+        edges.append(float(bandwidth_hz))
+    for edge in edges:
+        for alias in aliases:
+            for sign in (-1.0, 1.0):
+                position = abs(float(alias) * sampling_rate + sign * edge)
+                if position > nyquist:
+                    continue
+                breakpoints.append(position)
+                for step in (-1.0, 1.0):
+                    neighbour = float(np.nextafter(position, step * np.inf))
+                    if 0.0 <= neighbour <= nyquist:
+                        breakpoints.append(neighbour)
+    for alias in aliases:
+        position = abs(float(alias) * sampling_rate)
+        if position <= nyquist:
+            breakpoints.append(position)
+    grid = np.unique(
+        np.concatenate((grid, np.asarray(breakpoints, dtype=np.float64)))
+    )
     total_power = np.zeros_like(grid)
     for alias in aliases:
         argument = np.abs(grid + alias * sampling_rate)

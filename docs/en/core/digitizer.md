@@ -54,7 +54,7 @@ where:
 - $c$: code, taking values $0, 1, \dots, 2^N - 1$;
 - $\hat V$: voltage reconstructed from the code, $\text{V}$, taken at the midpoint of the bin.
 
-On unclipped samples, the root-mean-square quantization error $V - \hat V$ is $\text{LSB}/\sqrt{12}$ (Ref. [3]).
+On unclipped samples, the root-mean-square quantization error $V - \hat V$ is $\text{LSB}/\sqrt{12}$ (Ref. [3]). Clipping is decided on the voltage: a finite voltage outside $[V_{\text{off}} - 2^{N-1}\text{LSB},\ V_{\text{off}} + 2^{N-1}\text{LSB})$ takes the corresponding rail code before rounding, without an integer overflow.
 
 ### Noise-Only Channels
 
@@ -67,6 +67,8 @@ where:
 - $f_s = 1/T_s$: sampling rate, $\text{Hz}$;
 - $S_V(f)$: noise spectrum asset of that channel (see "Interface"), $\text{V}/\sqrt{\text{Hz}}$, taken as zero outside the asset frequency band;
 - $S_d(f)$: single-sided amplitude spectral density of the sampled sequence, $\text{V}/\sqrt{\text{Hz}}$.
+
+The integral of Eq. (6) is split at the edges of the input spectrum's band, at the brickwall cutoff $B$, and at their folded images $|m f_s \pm B|$; each jump gets one neighbouring floating-point node on either side, and $S_V^2|H|^2$ is accumulated with the trapezoid rule. A narrow brickwall therefore does not spread its power over the neighbouring cells of a sparse grid.
 
 A noise-only channel uses the same synthesis method as `readout` (Eqs. (5)–(9) of [Electronics Readout](readout.md#frequency-domain-thermal-noise-from-a-given-spectrum-and-time-domain-synthesis)) to directly draw $K$ sampled voltages with spectrum $S_d$ and step $T_s$, and then quantizes them by Eq. (4); aperture jitter does not alter the statistics of stationary noise and is omitted here. Whether a channel takes the noise-only path is decided upstream before `current` for channels not in the trigger condition whose deposited energy is below the energy cut (see "Interface" for the decision function); in multi-position experiments, when a slot is not hit in an event, all electrodes of that slot are listed as noise-only channels (regardless of whether the slot is in the trigger condition), as determined by `stages/digitizer` from the `detector` and `e` columns of `deposit.h5` and the lower bound in energy.
 
@@ -96,8 +98,8 @@ Each event is processed in the following order:
    $$V(t) = l(t) + \frac{1}{n_{\text{bin}}}\operatorname{Re}\sum_{j} w_j\,X_j\,|H(f_j)|\,\mathrm{e}^{\mathrm{i}2\pi f_j (t - t_{c})} \tag{7}$$
 
    where $f_j = j/(n_{\text{bin}}\Delta t)$, $t_c = t_0 + \Delta t/2$, $w_0 = 1$, $w_j = 2$ for interior frequencies, and $w = 1$ at the Nyquist frequency when $n_{\text{bin}}$ is even. Eq. (7) is band-limited interpolation: the `readout` waveform contains only components below its Nyquist frequency, so band-limited interpolation is exact for it.
-4. **Quantization**: Convert to codes via Eqs. (3) and (4); count, per electrode, the number of samples whose pre-clipping code is $< 0$ or $> 2^N - 1$ as the clipped count.
-5. **Noise-only channels**: For each channel listed as noise-only in that event, obtain $S_d$ from its noise spectrum asset via Eq. (6), draw $K$ voltages, and quantize them; $K$ and $\varphi$ are the same as for the other channels in the event. $S_d$ is computed only once for the same spectrum.
+4. **Quantization**: Convert to codes via Eqs. (3) and (4); a finite voltage outside the scale is clipped to the rail in the voltage domain before rounding, and counted per electrode as clipped.
+5. **Noise-only channels**: For each channel listed as noise-only in that event, obtain $S_d$ from its noise spectrum asset via Eq. (6), draw $K$ voltages, and quantize them; $K$ and $\varphi$ are the same as for the other channels in the event. $S_d$ is computed only once for the same spectrum. The integration nodes of Eq. (6) include the input band edges, the brickwall cutoff, and their folded images.
 6. **Output**: Pass the codes, clipped counts, and each electrode's first sampling instant $t_0 + \varphi$ to the digitizer stage to write into the digital waveform file.
 
 $\varphi$, $\delta_k$, and noise-only samples are drawn using `digitizer`'s own seed. This seed is derived from the job's seed (see [experiments, scan points, and seeds](../lifecycle/experiments.md#seeds)), enters the `digitizer` node's fingerprint, and is independent of `readout`'s seed. Each instrument's $\varphi$ is determined by the seed, event ID, and instrument ID; each electrode's $\delta_k$ and noise-only samples are determined by the seed, event ID, and the electrode's index in `electrodes`. In multi-position experiments each position uses its own seed, derived from the job seed, the stage name, and the position name, so that $\varphi$, $\delta_k$, and the noise of noise-only channels differ between positions. An error is raised when the number of samples $K$ of an event is below 2.

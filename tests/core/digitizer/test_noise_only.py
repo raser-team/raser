@@ -19,6 +19,15 @@ def test_white_noise_power_after_brickwall_filter():
     assert trapezoid(result**2, sampled) == pytest.approx(expected, rel=2e-3)
 
 
+def test_sparse_spectrum_with_a_narrow_brickwall_keeps_its_power():
+    # S = 1 from 1 kHz to 500 MHz; only 1 kHz ... 2 kHz passes the filter
+    frequencies = np.array([1e3, 5e8])
+    density = np.array([1.0, 1.0])
+    sampled, result = sampled_density(frequencies, density, "brickwall", 2e3, 1e9)
+
+    assert trapezoid(result**2, sampled) == pytest.approx(1e3, rel=2e-3)
+
+
 def test_none_response_keeps_high_frequency_line_in_sampling_band():
     frequencies = np.array([1.9e9, 2.0e9, 2.1e9])
     density = np.array([0.0, 1.0, 0.0])

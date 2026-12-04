@@ -39,6 +39,26 @@ def test_codes_read_back_at_the_voltage_they_came_from_with_an_offset():
     assert middle.tolist() == [[2**settings.bits // 2 - 1, 2**settings.bits // 2]]
 
 
+def test_codes_beyond_the_rails_take_the_rail_code_not_the_other_rail():
+    settings = _settings()
+    highest = 2**settings.bits - 1
+
+    codes, clipped = quantize(np.array([[1e30, -1e30]]), settings)
+    assert codes.tolist() == [[highest, 0]]
+    assert clipped.tolist() == [2]
+
+    # the last code below the rail is not clipped, the rail itself is
+    half = 2 ** (settings.bits - 1)
+    inside, inside_clipped = quantize(
+        np.array([[(half - 0.5) * settings.lsb_V]]), settings
+    )
+    assert inside.tolist() == [[highest]]
+    assert inside_clipped.tolist() == [0]
+    rail, rail_clipped = quantize(np.array([[half * settings.lsb_V]]), settings)
+    assert rail.tolist() == [[highest]]
+    assert rail_clipped.tolist() == [1]
+
+
 class _PhaseZero:
     """Generator whose clock phase is the lower bound: sampling starts at the first bin edge."""
 

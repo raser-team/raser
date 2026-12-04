@@ -12,13 +12,17 @@ def quantize(samples, settings: DigitizerSettings):
         raise ValueError(
             f"samples has shape {values.shape}, expected (electrodes, bins)"
         )
-    raw = np.floor((values - settings.offset_V) / settings.lsb_V).astype(np.int64) + (
-        1 << (settings.bits - 1)
-    )
-    clipped = np.sum(
-        (raw < 0) | (raw > (1 << settings.bits) - 1), axis=1, dtype=np.int64
-    )
-    codes = np.clip(raw, 0, (1 << settings.bits) - 1).astype(np.int16)
+    lowest = -(1 << (settings.bits - 1))
+    highest = (1 << (settings.bits - 1)) - 1
+    top = 1 << (settings.bits - 1)
+    scaled = (values - settings.offset_V) / settings.lsb_V
+    # Clip in voltage before the conversion: a finite value beyond the rails
+    # must become the rail code, not overflow int64 and land on the other rail.
+    clipped = np.sum((scaled < lowest) | (scaled >= top), axis=1, dtype=np.int64)
+    codes = (
+        np.floor(np.clip(scaled, lowest, highest)).astype(np.int64)
+        + (1 << (settings.bits - 1))
+    ).astype(np.int16)
     return codes, clipped
 
 
