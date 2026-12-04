@@ -14,7 +14,7 @@ from functools import cached_property
 from pathlib import Path
 
 from ..model.constants import VACUUM_PERMITTIVITY_F_PER_M
-from ..model.material import Material
+from ..model.material import Material, RELATIVE_PERMITTIVITY
 from raser.supports.paths import component_file_path
 from raser.supports.paths import project_of
 
@@ -135,7 +135,13 @@ class Detector:
             self.y_ele_num = 1
             self.read_ele_num = 1
 
-        self.mobility_model = self.device_dict.get('mobility_model')
+        raw_mobility_model = self.device_dict.get('mobility_model')
+        if self.device_dict.get('material') in RELATIVE_PERMITTIVITY:
+            self.mobility_model = Material(
+                self.material, mobility_model=raw_mobility_model
+            ).mobility_model
+        else:
+            self.mobility_model = raw_mobility_model
         # The gain layer is on only when the json says so.
         self.has_avalanche = bool(self.device_dict.get('enable_gain', False))
         if self.has_avalanche:

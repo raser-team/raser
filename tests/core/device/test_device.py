@@ -91,3 +91,44 @@ def test_an_avalanche_model_the_material_lacks_is_refused() -> None:
     content = json.loads(device_file("SICAR-1").read_text(encoding="utf-8"))
     with pytest.raises(ValueError, match="Okuto"):
         Detector("SICAR-1", {**content, "enable_gain": True, "avalanche_model": "Okuto"})
+
+
+@pytest.mark.parametrize(
+    ("name", "default"),
+    [("HPK-Si-PiN", "Selberherr"), ("SICAR-1", "Das"), ("MIM-Diamond", "Pernegger")],
+)
+def test_a_mobility_model_absent_or_none_normalizes_to_the_material_default(
+    name: str, default: str
+) -> None:
+    path = device_file(name)
+    content = {
+        key: value
+        for key, value in json.loads(path.read_text(encoding="utf-8")).items()
+        if key != "mobility_model"
+    }
+    explicit = Detector(name, {**content, "mobility_model": default})
+
+    assert Detector(name, content).mobility_model == default
+    assert Detector(name, {**content, "mobility_model": None}).mobility_model == default
+    assert explicit.mobility_model == default
+
+
+def test_a_mobility_model_of_the_material_is_kept() -> None:
+    device = Detector("HPK-Si-PiN", {**_content(), "mobility_model": "Reggiani"})
+
+    assert device.mobility_model == "Reggiani"
+
+
+def test_a_mobility_model_the_material_lacks_is_refused_at_construction() -> None:
+    # Das is the 4H-SiC model: silicon cannot take it.
+    with pytest.raises(ValueError, match="Das is not defined for Si"):
+        Detector("HPK-Si-PiN", {**_content(), "mobility_model": "Das"})
+
+
+def test_a_material_outside_the_permittivity_table_keeps_its_model() -> None:
+    path = device_file("AlGaN_GaN_HEMT_TRANSPORT_V1")
+    content = json.loads(path.read_text(encoding="utf-8"))
+    device = Detector("AlGaN_GaN_HEMT_TRANSPORT_V1", content)
+
+    assert device.material == "GaN"
+    assert device.mobility_model is None
