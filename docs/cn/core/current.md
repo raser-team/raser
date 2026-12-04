@@ -131,6 +131,21 @@ $$G(z) = M(z) - 1 = \frac{K(z)}{1 - \int_{0}^{W} \alpha_p(z')\,K(z')\,dz'} - 1 \
 - $\int_{0}^{W} \alpha_p(z')\,K(z')\,dz'$：击穿积分（无量纲），当该值 $\ge 1$ 时器件雪崩击穿；
 - $M(z)$：总倍增因子（无量纲），$G(z)$ 为每对原生电子-空穴额外产生的次级对数（`planar_gain_at` 返回值）。
 
+式 (9) 给出体区主倍增载流子穿过增益层时的净增益。另一种载流子从增益层所在的面出发穿过增益层时，靠近电子出射面 $b$ 处的净增益为
+
+$$G(b) = \frac{1}{1 - I_{\text{bd}}} - 1 = \frac{I_{\text{bd}}}{1 - I_{\text{bd}}},$$
+
+当另一种载流子的电离系数非零时该值非零；从相反的面（远端面）出发时穿过整个深度，净增益为 $G(\text{opposite}) = K(W)/(1 - I_{\text{bd}}) - 1$。体区主倍增载流子从远离增益层的面出发、向增益层漂移并穿过它，`planar_gain` 返回它在那个面的 $G$；另一种载流子则从增益层所在的面出发穿过增益层，得到另一个面的 $G$。两者恰好分别对应 $G(b)$ 与 $G(\text{opposite})$。
+
+$E_z > 0$ 时电子向小 $z$ 漂移、$b = z_0$；$E_z < 0$ 时电子向大 $z$ 漂移、$b = z_M$。增益层在前半侧（$z_{m^*} + z_{m^*+1} \le z_0 + z_M$）或后半侧时，四种组合如下表（$z_{\text{gain}}$ 为增益层中心深度，$z < z_{\text{gain}}$ 为靠近 $z_0$ 的一侧）：
+
+| 峰值场方向 | 增益层位置 | 电子出射面 $b$ | 体区主倍增载流子 `planar_gain_carrier` 与穿过方向 | 另一种载流子从增益层所在面穿过的方向与净增益 |
+| --- | --- | --- | --- | --- |
+| $E_z > 0$ | 前半侧 | $z_0$ | 电子（$-1$），从 $z > z_{\text{gain}}$ 的体区向 $-z$ 穿过，$G(\text{opposite}) = K(W)/(1 - I_{\text{bd}}) - 1$ | 空穴从 $z_0$ 向 $+z$ 穿过，$G(b) = I_{\text{bd}}/(1 - I_{\text{bd}})$ |
+| $E_z > 0$ | 后半侧 | $z_0$ | 空穴（$+1$），从 $z < z_{\text{gain}}$ 的体区向 $+z$ 穿过，$G(b) = I_{\text{bd}}/(1 - I_{\text{bd}})$ | 电子从 $z_M$ 向 $-z$ 穿过，$G(\text{opposite}) = K(W)/(1 - I_{\text{bd}}) - 1$ |
+| $E_z < 0$ | 前半侧 | $z_M$ | 空穴（$+1$），从 $z > z_{\text{gain}}$ 的体区向 $-z$ 穿过，$G(b) = I_{\text{bd}}/(1 - I_{\text{bd}})$ | 电子从 $z_0$ 向 $+z$ 穿过，$G(\text{opposite}) = K(W)/(1 - I_{\text{bd}}) - 1$ |
+| $E_z < 0$ | 后半侧 | $z_M$ | 电子（$-1$），从 $z < z_{\text{gain}}$ 的体区向 $+z$ 穿过，$G(\text{opposite}) = K(W)/(1 - I_{\text{bd}}) - 1$ | 空穴从 $z_M$ 向 $-z$ 穿过，$G(b) = I_{\text{bd}}/(1 - I_{\text{bd}})$ |
+
 一维稳态双载流子倍增积分见文献 [7]。碰撞电离系数由 `Material(material, avalanche_model=avalanche_model).cal_coefficient` 提供，与场求解是同一个式子，具体公式与参数见 [model.md](model.md)，支持四种模型：
 
 - `"vanOverstraeten"`（Si 缺省）：van Overstraeten–de Man 分段 Chynoweth 定律，场强低于 $1.75\times 10^5\ \text{V/cm}$ 时置零 [8]；经光学声子能量 $\hbar\omega = 0.063\ \text{eV}$ 引入的温度因子，物理来源见 [12]，这种写法取自 [13]。

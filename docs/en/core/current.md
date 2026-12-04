@@ -131,6 +131,21 @@ where:
 - $\int_{0}^{W} \alpha_p(z')\,K(z')\,dz'$: breakdown integral (dimensionless); when $\ge 1$, the device undergoes avalanche breakdown;
 - $M(z)$: total multiplication factor (dimensionless), and $G(z)$ is the number of extra secondary pairs per primary electron-hole pair (value returned by `planar_gain_at`).
 
+Eq. (9) gives the net gain of the bulk's main multiplying carrier crossing the gain layer. The other carrier, starting at the face the gain layer lies at and crossing the layer, has net gain near the electron-exiting face $b$:
+
+$$G(b) = \frac{1}{1 - I_{\text{bd}}} - 1 = \frac{I_{\text{bd}}}{1 - I_{\text{bd}}},$$
+
+which is non-zero when the other carrier's ionization coefficient is non-zero; starting at the opposite (far) face, it crosses the whole depth with net gain $G(\text{opposite}) = K(W)/(1 - I_{\text{bd}}) - 1$. The bulk's main multiplying carrier starts at the face away from the gain layer, drifts into the layer and crosses it, and `planar_gain` returns its $G$ at that face; the other carrier starts at the face the layer lies at and crosses the layer, giving the $G$ of the other face. The two are exactly $G(b)$ and $G(\text{opposite})$.
+
+For $E_z > 0$ electrons drift towards smaller $z$ and $b = z_0$; for $E_z < 0$ they drift towards larger $z$ and $b = z_M$. With the gain layer in the front half ($z_{m^*} + z_{m^*+1} \le z_0 + z_M$) or the back half, the four combinations are ($z_{\text{gain}}$ is the gain-layer center depth, $z < z_{\text{gain}}$ is the side towards $z_0$):
+
+| Peak field direction | Gain layer | Electron-exiting face $b$ | Bulk main carrier `planar_gain_carrier` and crossing direction | Other carrier from the face the layer lies at: crossing direction and net gain |
+| --- | --- | --- | --- | --- |
+| $E_z > 0$ | front half | $z_0$ | electrons ($-1$), from the bulk at $z > z_{\text{gain}}$ towards $-z$, $G(\text{opposite}) = K(W)/(1 - I_{\text{bd}}) - 1$ | holes from $z_0$ towards $+z$, $G(b) = I_{\text{bd}}/(1 - I_{\text{bd}})$ |
+| $E_z > 0$ | back half | $z_0$ | holes ($+1$), from the bulk at $z < z_{\text{gain}}$ towards $+z$, $G(b) = I_{\text{bd}}/(1 - I_{\text{bd}})$ | electrons from $z_M$ towards $-z$, $G(\text{opposite}) = K(W)/(1 - I_{\text{bd}}) - 1$ |
+| $E_z < 0$ | front half | $z_M$ | holes ($+1$), from the bulk at $z > z_{\text{gain}}$ towards $-z$, $G(b) = I_{\text{bd}}/(1 - I_{\text{bd}})$ | electrons from $z_0$ towards $+z$, $G(\text{opposite}) = K(W)/(1 - I_{\text{bd}}) - 1$ |
+| $E_z < 0$ | back half | $z_M$ | electrons ($-1$), from the bulk at $z < z_{\text{gain}}$ towards $+z$, $G(\text{opposite}) = K(W)/(1 - I_{\text{bd}}) - 1$ | holes from $z_M$ towards $-z$, $G(b) = I_{\text{bd}}/(1 - I_{\text{bd}})$ |
+
 The 1D steady-state two-carrier multiplication integral is from Ref. [7]. Impact ionization coefficients are supplied by `Material(material, avalanche_model=avalanche_model).cal_coefficient`, the same formula as the field solve (see [model.md](model.md) for formulas and parameters), supporting four models:
 
 - `"vanOverstraeten"` (default for Si): van Overstraeten–de Man piecewise Chynoweth law, set to zero below $1.75\times 10^5\ \text{V/cm}$ [8]; the physical origin of the temperature factor introduced via the optical phonon energy $\hbar\omega = 0.063\ \text{eV}$ is given in [12], and this formulation is taken from [13].
