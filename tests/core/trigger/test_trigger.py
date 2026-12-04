@@ -662,3 +662,13 @@ def test_write_triggered_draws_nothing_when_no_event_has_a_waveform(tmp_path):
     write_triggered(path, output, _edge(0.0, "falling"), plots)
     assert read_triggered(output).events_seen == 1
     assert not plots.exists()
+
+
+def test_state_intervals_keeps_one_ulp_interval_at_1e9_s():
+    import math
+
+    t_first = 1.0e9
+    period = math.ulp(t_first)
+    assert state_intervals([0.0, 1.0], 0.0, "high", t_first, period) == [
+        (t_first, t_first + period)
+    ]

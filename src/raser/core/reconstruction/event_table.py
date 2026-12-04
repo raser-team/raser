@@ -240,13 +240,38 @@ def write_event_table(path, table):
             file[name] = values
 
 
-def read_event_table(path):
+def validate_cfd_fractions(fractions, context: str = "") -> list[int]:
+    """Validate that CFD fractions produce unique ``CFD<percent>`` keys."""
+    prefix = f"{context}: " if context else ""
+    percents: list[int] = []
+    seen: dict[int, float] = {}
+    for part in fractions:
+        part_value = float(part)
+        percent = round(100 * part_value)
+        if percent in seen:
+            if seen[percent] == part_value:
+                raise ValueError(
+                    f"{prefix}CFD fraction {part_value!r} appears twice; "
+                    "the CFD keys of a table must be unique"
+                )
+            raise ValueError(
+                f"{prefix}CFD fractions {seen[percent]!r} and {part_value!r} "
+                f"both round to the key CFD{percent}"
+            )
+        seen[percent] = part_value
+        percents.append(percent)
+    return percents
+
+
+def read_event_table(path, context: str = ""):
     with h5py.File(str(path), "r") as file:
+        fractions = tuple(float(part) for part in file.attrs["fractions"])
+        validate_cfd_fractions(fractions, context=context)
         return EventTable(
             file.attrs["electrodes"].tolist(),
             float(file.attrs["threshold"]),
             float(file.attrs["amplitude_threshold"]),
-            tuple(float(part) for part in file.attrs["fractions"]),
+            fractions,
             file.attrs["edge"].tolist(),
             {name: file[name][()] for name in file},
         )

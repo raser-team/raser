@@ -6,6 +6,7 @@ from raser.core.analysis.resolution import core_width
 from raser.core.deposit.deposits import read_deposits
 from raser.core.reconstruction.event_table import EDGE_SIGN
 from raser.core.reconstruction.event_table import read_event_table
+from raser.core.reconstruction.event_table import validate_cfd_fractions
 
 from .files import job_file
 from .files import slice_file
@@ -27,7 +28,7 @@ def point_tables(jobs, position=None):
     for place, (experiment, nodes) in enumerate(jobs):
         path = job_file(experiment, nodes, name)
         if path is not None:
-            tables.append((place, experiment, nodes, read_event_table(path)))
+            tables.append((place, experiment, nodes, read_event_table(path, context=str(experiment))))
     settings = {table_setting(table) for *_, table in tables}
     if len(settings) > 1:
         raise ValueError(f"the jobs of the point were reconstructed with different settings: {sorted(settings)}")
@@ -75,29 +76,15 @@ def event_times(tables):
         # The keys of a table must be unique before any event is read: two
         # equal fractions would fill one column twice and leave the other
         # columns, truth included, with a single event per pair.
-        fractions = []
-        seen = {}
-        for part in table.fractions:
+        fractions = validate_cfd_fractions(table.fractions, context=str(experiment))
+        for percent, part in zip(fractions, table.fractions):
             part = float(part)
-            percent = round(100 * part)
-            if percent in seen:
-                if seen[percent] == part:
-                    raise ValueError(
-                        f"{experiment}: CFD fraction {part!r} appears twice; "
-                        "the CFD keys of a table must be unique"
-                    )
-                raise ValueError(
-                    f"{experiment}: CFD fractions {seen[percent]!r} and {part!r} "
-                    f"both round to the key CFD{percent}"
-                )
-            seen[percent] = part
             named = named_fractions.setdefault(percent, part)
             if named != part:
                 raise ValueError(
                     f"{experiment}: CFD fractions {named!r} and {part!r} "
                     f"both round to the key CFD{percent}"
                 )
-            fractions.append(percent)
         deposits = slice_file(experiment, nodes, "deposit")
         earliest = {event.event: min(event.t) for event in read_deposits(str(deposits)).events}
         rows = table.columns

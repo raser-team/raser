@@ -59,11 +59,18 @@ def calibration_histogram():
 def calibration_offset(value):
     """Offset of a position from the nearest electrode centre in [-0.5, 0.5).
 
-    The upper end is excluded so that a point exactly half a pitch above a
-    centre lands in the first visible bin of the calibration histogram
-    instead of the overflow bin.
+    Uses ``math.fmod(float(value), 1.0)`` wrapped into ``[-0.5, 0.5)`` rather
+    than ``value - math.floor(value + 0.5)`` so adding ``0.5`` cannot round
+    ``nextafter(0.5, 0)`` up or discard the fractional part of large offsets.
     """
-    return value - math.floor(value + 0.5)
+    rem = math.fmod(float(value), 1.0)
+    if rem >= 0.5:
+        rem -= 1.0
+    elif rem < -0.5:
+        rem += 1.0
+    if rem == 0.0:
+        rem = 0.0
+    return rem
 
 
 def landau_mpv(location, scale):

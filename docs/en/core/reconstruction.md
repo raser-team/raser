@@ -316,7 +316,7 @@ Users can configure only the 4 settings listed in the table below, written in th
 
 ### Output `reconstruction.h5` File Format
 
-The file is written to `nodes/reconstruction/<node>/reconstruction.h5` (`reconstruction.<position>.h5` in the same node for multi-position experiments) in one shot by `write_event_table(path, table)` and read back as an `EventTable` object by `read_event_table(path)`.
+The file is written to `nodes/reconstruction/<node>/reconstruction.h5` (`reconstruction.<position>.h5` in the same node for multi-position experiments) in one shot by `write_event_table(path, table)` and read back as an `EventTable` object by `read_event_table(path)`. Before reading any event dataset (`/CFD`, `/event`, etc.), `read_event_table` inspects the `fractions` attribute and verifies that all `CFD<round(100 * f)>` keys are unique, raising `ValueError` without reading any event column on duplicates or rounding collisions.
 
 **File Attributes**
 

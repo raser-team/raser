@@ -316,7 +316,7 @@ $$(x_p, y_p) = \bigl((i_x + 0.5)\,p_x,\ (i_y + 0.5)\,p_y\bigr), \qquad (\bar{x}_
 
 ### 输出 `reconstruction.h5` 文件格式
 
-文件写在 `nodes/reconstruction/<节点号>/reconstruction.h5`（多位置实验为同节点下的 `reconstruction.<位置>.h5`），由 `write_event_table(path, table)` 一次性写出，由 `read_event_table(path)` 读回为 `EventTable` 对象。
+文件写在 `nodes/reconstruction/<节点号>/reconstruction.h5`（多位置实验为同节点下的 `reconstruction.<位置>.h5`），由 `write_event_table(path, table)` 一次性写出，由 `read_event_table(path)` 读回为 `EventTable` 对象。`read_event_table` 在读取任何事例数据集（`/CFD`、`/event` 等）之前先读取并校验 `fractions` 属性对应的 `CFD<round(100 * f)>` 键唯一性，存在重复或四舍五入撞键时直接抛 `ValueError`，不读出任何事例列。
 
 **文件属性（Attributes）**
 

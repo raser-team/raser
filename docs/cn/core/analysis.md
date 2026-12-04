@@ -97,7 +97,7 @@ $$\delta x_{\text{orig},i} = \frac{x_{\text{orig},i}}{p_x} - \operatorname{round
 - $x_{\text{orig},i}$：第 $i$ 个事例的真实径迹横坐标 `original_x`，$\mu\text{m}$；
 - $p_x$：器件 $x$ 方向读出电极有效间距 `pitch_x`，$\mu\text{m}$；
 - $g_i$：第 $i$ 个事例由 `ToT`、`amplitude` 或 `charge` 加权求得的一维团簇重心 `gravity_center_*`（从 `0` 起的连续电极下标，无量纲，由 [reconstruction.md](reconstruction.md) 的 `get_gravity_center_and_cluster_size` 给出）；
-- $\delta x_{\text{orig},i}, \delta g_i$：真实位置与重建重心各自相对最近整数电极中心的单元内归一化偏移量（无量纲，范围 $[-0.5, 0.5)$，取 $\delta = u - \lfloor u + 0.5 \rfloor$；恰好 $+0.5$ 归到 $-0.5$，不会落进直方图的溢出箱）。
+- $\delta x_{\text{orig},i}, \delta g_i$：真实位置与重建重心各自相对最近整数电极中心的单元内归一化偏移量（无量纲，范围 $[-0.5, 0.5)$，取 $r = \operatorname{fmod}(u, 1.0)$ 再按半间距折入 $[-0.5, 0.5)$：若 $r \ge 0.5$ 则减 $1$、若 $r < -0.5$ 则加 $1$ 并规范 $-0.0$ 为 $+0.0$；避免 $u + 0.5$ 的浮点舍入把 $\operatorname{nextafter}(0.5, 0)$ 错折到 $-0.5$ 或使大整数落进直方图的下溢箱，恰好 $+0.5$ 仍归到 $-0.5$）。
 
 式 (8) 与式 (10) 分别由 `waveform_stats.py` 中的 `fit_data_normal` 与 `fit_data_landau` 调用 `ROOT.TF1` 内置模型 `'gaus'` 与 `'landau'`（配合 `TH1.Fit` 的 `"ROQ+"` 选项）拟合；式 (9) 与式 (11) 分别由 `WaveformStatistics.time_resolution_fit` 与 `WaveformStatistics.ita_calibration` 实现。薄层电离能损的朗道分布见文献 [6]，半导体条形探测器电荷共享重心与 $\eta$ 位置校准方法见文献 [7]，ROOT 数据分析与拟合框架见文献 [8]。
 

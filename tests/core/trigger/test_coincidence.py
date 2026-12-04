@@ -1,5 +1,6 @@
 import math
 from itertools import product
+import sys
 
 import h5py
 import numpy as np
@@ -525,3 +526,18 @@ def test_a_slot_without_a_file_is_hit_in_no_event(tmp_path):
             result = read_triggered(output)
             assert result.event.tolist() == expected
             assert result.events_seen == 2
+
+
+def test_subnormal_window_does_not_inflate_tolerance_by_subnormal_rounding():
+    expression = parse_require("a AND b", ["a", "b"])
+    window = 2.0e-309
+    outside = math.nextafter(window, math.inf)
+    assert coincidence_time(expression, {"a": 0.0, "b": outside}, window) is None
+    assert coincidence_time(expression, {"a": 0.0, "b": window}, window) == window
+
+
+def test_dbl_max_window_compares_without_overflow():
+    expression = parse_require("a AND b", ["a", "b"])
+    hi = sys.float_info.max
+    assert coincidence_time(expression, {"a": -1.0e293, "b": hi}, hi) == hi
+    assert coincidence_time(expression, {"a": -1.0e300, "b": hi}, hi) is None

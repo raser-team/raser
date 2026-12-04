@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 import math
 import re
+import sys
 
 from raser.core.digitizer.settings import number
 
@@ -210,6 +211,29 @@ def evaluate(expression, hit_slots):
     return bool(expression.value(hits))
 
 
+def _within_window(hit: float, time: float, window_s: float) -> bool:
+    """Return whether ``0 <= time - hit <= window_s + 8 * eps * window_s`` without
+    overflow near ``DBL_MAX`` or subnormal tolerance inflation near underflow.
+    """
+    if hit > time:
+        return False
+    eps8 = 8.0 * math.ulp(1.0)
+    limit = sys.float_info.max * 0.25
+    if window_s > limit or abs(hit) > limit or abs(time) > limit:
+        scaled_hit = math.ldexp(hit, -2)
+        scaled_time = math.ldexp(time, -2)
+        scaled_window = math.ldexp(window_s, -2)
+        return (scaled_time - scaled_hit) - scaled_window <= eps8 * scaled_window
+    if window_s < sys.float_info.min / eps8:
+        if abs(hit) <= 1.0e-250 and abs(time) <= 1.0e-250:
+            scaled_hit = math.ldexp(hit, 120)
+            scaled_time = math.ldexp(time, 120)
+            scaled_window = math.ldexp(window_s, 120)
+            return (scaled_time - scaled_hit) - scaled_window <= eps8 * scaled_window
+        return (time - hit) <= window_s
+    return (time - hit) - window_s <= eps8 * window_s
+
+
 def coincidence_time(expression, hit_times, window_s):
     """Return the trigger time of equation (3), or ``None`` without a solution.
 
@@ -228,17 +252,10 @@ def coincidence_time(expression, hit_times, window_s):
             # A zero-width window means the same instant, not a rounded one.
             inside = {name for name, hit in hit_times.items() if hit == time}
         else:
-            # Compare the difference itself. The tolerance is a few machine
-            # epsilons of the window, so it stays inside the window's own
-            # scale instead of growing with the absolute time: at 1e9 s the
-            # ulp of the time is 119 ns and would let a hit far outside a
-            # 1 ns window through, while for a subnormal window it vanishes
-            # instead of covering several windows.
-            tolerance = 8.0 * math.ulp(1.0) * window_s
             inside = {
                 name
                 for name, hit in hit_times.items()
-                if hit <= time and (time - hit) - window_s <= tolerance
+                if _within_window(hit, time, window_s)
             }
         if evaluate(expression, inside):
             return float(time)

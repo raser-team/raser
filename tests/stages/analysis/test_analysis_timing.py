@@ -1,5 +1,6 @@
 import hashlib
 
+import h5py
 import numpy as np
 import pytest
 
@@ -128,13 +129,46 @@ def test_two_fractions_that_round_to_the_same_percent_are_refused(tmp_path) -> N
         )
 
 
-def test_the_same_fraction_twice_is_refused_before_any_event_is_read(tmp_path) -> None:
+def test_the_same_fraction_twice_is_refused_before_any_event_is_read(
+    tmp_path, monkeypatch
+) -> None:
     _job(tmp_path, 0, [(0.0, 1.0)])
+    jobs = _reconstructed([_of(tmp_path, 0)], fractions=(0.5, 0.5))
 
+    reads: list[str] = []
+    original_getitem = h5py.Dataset.__getitem__
+
+    def tracked_getitem(self, args):
+        reads.append(self.name)
+        return original_getitem(self, args)
+
+    monkeypatch.setattr(h5py.Dataset, "__getitem__", tracked_getitem)
     with pytest.raises(ValueError, match="twice"):
-        event_times(
-            point_tables(_reconstructed([_of(tmp_path, 0)], fractions=(0.5, 0.5)))
-        )
+        event_times(point_tables(jobs))
+    assert "/CFD" not in reads
+    assert "/event" not in reads
+    assert reads == []
+
+
+def test_colliding_fractions_are_refused_before_cfd_or_event_is_read(
+    tmp_path, monkeypatch
+) -> None:
+    _job(tmp_path, 0, [(0.0, 1.0)])
+    jobs = _reconstructed([_of(tmp_path, 0)], fractions=(0.501, 0.504))
+
+    reads: list[str] = []
+    original_getitem = h5py.Dataset.__getitem__
+
+    def tracked_getitem(self, args):
+        reads.append(self.name)
+        return original_getitem(self, args)
+
+    monkeypatch.setattr(h5py.Dataset, "__getitem__", tracked_getitem)
+    with pytest.raises(ValueError, match="CFD50"):
+        event_times(point_tables(jobs))
+    assert "/CFD" not in reads
+    assert "/event" not in reads
+    assert reads == []
 
 
 def test_several_electrodes_are_refused(tmp_path) -> None:

@@ -1,5 +1,7 @@
 """Linear threshold crossings and low/high waveform intervals."""
 
+import math
+
 import numpy as np
 
 
@@ -44,13 +46,8 @@ def first_crossing(volts, level, slope, t_first, period):
         else:
             crossed = previous < level <= current
         if crossed:
-            return crossing_time(
-                previous,
-                current,
-                level,
-                t_first + (index - 1) * period,
-                t_first + index * period,
-            )
+            fraction = (level - float(previous)) / (float(current) - float(previous))
+            return float(t_first + ((index - 1) + fraction) * period)
     return None
 
 
@@ -81,46 +78,46 @@ def state_intervals(volts, level, state, t_first, period):
         raise ValueError(
             "volts, level, and t_first must be finite and period must be positive"
         )
-    boundaries = [t_first, t_first + (values.size - 1) * period]
+    # Partition and test intervals in sample-index coordinates [0, N - 1]
+    # before shifting by t_first so large time offsets (e.g. 1e9 s) cannot
+    # collapse sub-ulp interval midpoints onto a threshold boundary.
+    boundaries = [0.0, float(values.size - 1)]
     for index in range(1, values.size):
-        previous, current = values[index - 1], values[index]
-        previous_time = t_first + (index - 1) * period
-        current_time = t_first + index * period
+        previous, current = float(values[index - 1]), float(values[index])
         if previous == level:
-            boundaries.append(previous_time)
+            boundaries.append(float(index - 1))
         if current == level:
-            boundaries.append(current_time)
+            boundaries.append(float(index))
         if (previous < level and current > level) or (
             previous > level and current < level
         ):
-            boundaries.append(
-                crossing_time(
-                    previous,
-                    current,
-                    level,
-                    previous_time,
-                    current_time,
-                )
-            )
+            fraction = (level - previous) / (current - previous)
+            boundaries.append(float((index - 1) + fraction))
     boundaries.sort()
 
-    def value_at(time):
-        index = min(int(np.floor((time - t_first) / period)), values.size - 2)
-        fraction = (time - (t_first + index * period)) / period
-        return values[index] + fraction * (values[index + 1] - values[index])
+    def value_at(position):
+        index = min(int(math.floor(position)), values.size - 2)
+        fraction = position - index
+        return float(values[index] + fraction * (values[index + 1] - values[index]))
 
     def in_state(value):
         return value < level if state == "low" else value > level
 
     intervals = []
-    for start, stop in zip(boundaries, boundaries[1:]):
-        if stop <= start or not in_state(value_at((start + stop) / 2)):
+    for u_start, u_stop in zip(boundaries, boundaries[1:]):
+        if u_stop <= u_start:
             continue
-        # Every boundary comes from a raw sample that lies on the level or
-        # from a strict crossing, so each cell is already decided by the
-        # samples. Merging a cell with its neighbour would need the voltage
-        # at the absolute time of the shared boundary; that recomputation
-        # rounds a sample exactly on the level into the state and welds the
-        # two sides (seen at 10 ns with a 2 ns period).
-        intervals.append((float(start), float(stop)))
+        u_mid = 0.5 * (u_start + u_stop)
+        if u_start < u_mid < u_stop:
+            active = in_state(value_at(u_mid))
+        else:
+            index = min(int(math.floor(u_start)), values.size - 2)
+            sample = values[index] if (u_start == index and values[index] != level) else values[index + 1]
+            active = in_state(float(sample))
+        if not active:
+            continue
+        start_time = float(t_first + u_start * period)
+        stop_time = float(t_first + u_stop * period)
+        if stop_time > start_time:
+            intervals.append((start_time, stop_time))
     return intervals
