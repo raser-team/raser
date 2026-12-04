@@ -515,7 +515,7 @@ class DevsimField:
             if abs(w_low) > 1e-6 * pitch:
                 raise ValueError(
                     "the weighting potential of {} at {} V starts at {:g} um along {}, spans {:g} um and the pitch "
-                    "is {:g} um: core/current moves each electrode onto a row of cells that starts at 0".format(
+                    "is {:g} um: core/current moves each electrode onto a row of electrodes laid out at the pitch from 0".format(
                         self.name, self.voltage, w_low * 1e4, axis, (w_high - w_low) * 1e4, pitch * 1e4
                     )
                 )
