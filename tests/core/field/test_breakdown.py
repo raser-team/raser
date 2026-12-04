@@ -1,0 +1,226 @@
+"""Breakdown integrals of fields of more dimensions: where they are taken,
+what is cached, and how a column whose field changes sign is split."""
+
+import logging
+import math
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from raser.core.current.cal_current import CalCurrent
+from raser.core.field import devsim_field
+from raser.core.field.devsim_field import DevsimField
+from raser.core.field.devsim_field import _breakdown_along
+from raser.core.field.interpolation import interpolate_3d
+from raser.core.model.material import Material
+
+COEFFICIENT = Material("Si", avalanche_model="vanOverstraeten").cal_coefficient
+
+
+def _device(**changes):
+    device = dict(material="Si", avalanche_model="vanOverstraeten", temperature=300.0)
+    device.update(changes)
+    return SimpleNamespace(**device)
+
+
+def _regular_field(fields_v_per_cm, depth_um=1.0):
+    """A field of more dimensions stored on a regular mesh along x and z,
+    with one field in each depth interval and no change along x."""
+    depths = np.linspace(0.0, depth_um * 1e-4, len(fields_v_per_cm) + 1)
+    potential = np.concatenate(
+        [[0.0], -np.cumsum(np.asarray(fields_v_per_cm, dtype=float) * np.diff(depths))]
+    )
+    lateral = np.array([0.0, 50.0 * 1e-4])
+    field = object.__new__(DevsimField)
+    field.name, field.voltage, field.axes = "device", 100.0, ("x", "z")
+    field.potential_points = np.array([[x, z] for x in lateral for z in depths])
+    field.potential_values = np.tile(potential, len(lateral))
+    field.Potential = lambda x, z: float(np.interp(z, depths, potential))
+    return field
+
+
+class _BrokenField:
+    """A field of more dimensions that breaks down before any carrier drifts."""
+
+    axes = ("x", "z")
+
+    def __init__(self):
+        self.checks = 0
+
+    def check_breakdown(self, my_d):
+        self.checks += 1
+        raise ValueError("device breaks down at 100.0 V")
+
+
+def test_breakdown_is_checked_before_any_carrier_drifts(monkeypatch):
+    drifts = []
+
+    def drift_all(self, *args, **kwargs):
+        drifts.append(1)
+        return None
+
+    monkeypatch.setattr(CalCurrent, "drift_all", drift_all)
+    field = _BrokenField()
+
+    with pytest.raises(ValueError, match="breaks down"):
+        CalCurrent(
+            _device(has_avalanche=True), field, [1.0], [[50.0, 50.0, 25.0, 0.0]],
+            diffusion=False,
+        )
+
+    assert field.checks == 1
+    assert drifts == []
+
+
+def _count_breakdown_along(monkeypatch):
+    calls = []
+    integrate = devsim_field._breakdown_along
+
+    def counted(*args):
+        calls.append(args)
+        return integrate(*args)
+
+    monkeypatch.setattr(devsim_field, "_breakdown_along", counted)
+    return calls
+
+
+def test_the_breakdown_integral_is_cached_for_the_same_device_model(monkeypatch):
+    field = _regular_field([2.2e5])
+    calls = _count_breakdown_along(monkeypatch)
+
+    first = field.check_breakdown(_device())
+    per_column = len(calls)
+    assert first < 1
+    assert per_column == 2  # one line per lateral coordinate of the mesh
+
+    assert field.check_breakdown(_device()) == first
+    assert len(calls) == per_column
+
+    # a change of temperature is another key: the coefficients change, so
+    # the integral is taken again rather than the cached one returned
+    warmer = field.check_breakdown(_device(temperature=400.0))
+    assert len(calls) > per_column
+    assert warmer != first
+
+
+def test_a_breakdown_failure_is_cached_for_the_same_device_model(monkeypatch):
+    field = _regular_field([5.0e5], depth_um=3.0)
+    calls = _count_breakdown_along(monkeypatch)
+
+    with pytest.raises(ValueError, match="breaks down at 100.0 V"):
+        field.check_breakdown(_device())
+    failed = len(calls)
+    assert failed == 2
+
+    with pytest.raises(ValueError, match="breaks down at 100.0 V"):
+        field.check_breakdown(_device())
+    assert len(calls) == failed
+
+    with pytest.raises(ValueError, match="breaks down at 100.0 V"):
+        field.check_breakdown(_device(avalanche_model="Okuto"))
+    assert len(calls) > failed
+
+
+def test_a_column_whose_field_changes_sign_is_integrated_run_by_run():
+    # 1.9 um at 3e5 V/cm forwards, then 1.9 um at 3e5 V/cm backwards: each
+    # run alone is below breakdown, while chaining both through one
+    # direction would multiply the second run's holes by the first's growth
+    depths = np.array([0.0, 1.9, 3.8]) * 1e-4
+    potential = np.array([0.0, -3.0e5 * 1.9e-4, 0.0])
+    field, log_growth, det = _breakdown_along(depths, potential, COEFFICIENT, 300.0)
+
+    forward = _breakdown_along(depths[:2], potential[:2], COEFFICIENT, 300.0)[2]
+    backward = _breakdown_along(depths[1:], potential[1:], COEFFICIENT, 300.0)[2]
+
+    assert field.tolist() == pytest.approx([3.0e5, -3.0e5])
+    assert len(log_growth) == len(depths)
+    assert 0.0 < forward < 1.0 and 0.0 < backward < 1.0
+    assert det == pytest.approx(max(forward, backward), rel=1e-12)
+
+    stored = _regular_field([3.0e5, -3.0e5], depth_um=3.8)
+    assert stored.check_breakdown(_device()) == pytest.approx(det, rel=1e-12)
+
+
+def test_a_zero_field_interval_separates_the_runs_it_lies_between():
+    depths = np.array([0.0, 1.9, 3.8, 5.7]) * 1e-4
+    potential = np.array([0.0, -3.0e5 * 1.9e-4, -3.0e5 * 1.9e-4, -6.0e5 * 1.9e-4])
+    field, log_growth, det = _breakdown_along(depths, potential, COEFFICIENT, 300.0)
+
+    first = _breakdown_along(depths[:2], potential[:2], COEFFICIENT, 300.0)[2]
+    second = _breakdown_along(depths[2:], potential[2:], COEFFICIENT, 300.0)[2]
+
+    assert field.tolist() == pytest.approx([3.0e5, 0.0, 3.0e5])
+    assert len(log_growth) == len(depths)
+    assert det == pytest.approx(max(first, second), rel=1e-12)
+
+    stored = _regular_field([3.0e5, 0.0, 3.0e5], depth_um=5.7)
+    assert stored.check_breakdown(_device()) == pytest.approx(det, rel=1e-12)
+
+
+def test_zero_hole_ionization_behind_a_large_growth_still_breaks_down():
+    # 6e5 V/cm over 200 um, then 1e5 V/cm over 200 um, where the hole
+    # ionization coefficient is zero: 0 * inf must not hide the breakdown
+    depths = np.array([0.0, 200.0, 400.0]) * 1e-4
+    potential = np.array(
+        [0.0, -6.0e5 * 200.0e-4, -6.0e5 * 200.0e-4 - 1.0e5 * 200.0e-4]
+    )
+    _, _, det = _breakdown_along(depths, potential, COEFFICIENT, 300.0)
+
+    assert det == math.inf
+    stored = _regular_field([6.0e5, 1.0e5], depth_um=400.0)
+    with pytest.raises(ValueError, match="breaks down at 100.0 V"):
+        stored.check_breakdown(_device())
+
+
+def _irregular_3d_field(thin_layer):
+    """A potential cloud whose lateral nodes are shifted from one depth layer
+    to the next, so it is not a regular tensor grid; `thin_layer` adds a
+    100 V drop across the 0.5 um between 200 and 200.5 um."""
+    depth_um = np.array([0.0, 100.0, 200.0, 200.5, 250.0, 300.0])
+    lateral = np.linspace(0.0, 300.0, 4)
+    cloud = []
+    for layer, depth in enumerate(depth_um):
+        for x in lateral:
+            for y in lateral:
+                cloud.append([x + 0.1 * layer, y + 0.2 * layer, depth])
+    points = np.array(cloud, dtype=float) * 1e-4
+    values = -1.0e4 * points[:, 2]
+    if thin_layer:
+        values[points[:, 2] >= 200.5e-4] -= 100.0
+
+    field = object.__new__(DevsimField)
+    field.name, field.voltage, field.axes = "device", 100.0, ("x", "y", "z")
+    field.interpolation_bins = None
+    field.potential_points = points
+    field.potential_values = values
+    field.Potential = interpolate_3d({"points": points, "values": values})
+    return field
+
+
+def test_a_thin_gain_layer_is_reported_when_3d_interpolation_flattens_it(caplog):
+    field = _irregular_3d_field(thin_layer=True)
+
+    with caplog.at_level(logging.WARNING, logger="raser.core.field.devsim_field"):
+        field.check_breakdown(_device())
+
+    flattened = [
+        record for record in caplog.records
+        if record.levelno == logging.WARNING and "underestimated" in record.getMessage()
+    ]
+    assert len(flattened) == 1
+    message = flattened[0].getMessage()
+    assert "device" in message and "100.0 V" in message
+    assert "V/cm" in message
+
+
+def test_a_uniform_field_on_an_irregular_3d_mesh_is_not_reported(caplog):
+    field = _irregular_3d_field(thin_layer=False)
+
+    with caplog.at_level(logging.WARNING, logger="raser.core.field.devsim_field"):
+        field.check_breakdown(_device())
+
+    assert not [
+        record for record in caplog.records
+        if record.levelno == logging.WARNING and "underestimated" in record.getMessage()
+    ]
