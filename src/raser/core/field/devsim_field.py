@@ -50,6 +50,10 @@ def _breakdown_along(depths, potential, cal_coefficient, temperature):
     The potential is linear between two nodes, so the field is constant in
     each interval, and both integrals are exact for it.
     """
+    if len(depths) < 2:
+        raise ValueError(
+            "at least two depth nodes are required for a breakdown integral"
+        )
     width = np.diff(depths)
     field = -np.diff(potential) / width  # V/cm
     alpha_n = np.array([cal_coefficient(abs(E), -1, temperature) for E in field])
@@ -64,10 +68,28 @@ def _breakdown_along(depths, potential, cal_coefficient, temperature):
     else:
         log_growth = np.concatenate([np.cumsum(steps[::-1])[::-1], [0.0]])
         nearer = log_growth[1:]
-    even = rate == 0
-    within = np.where(even, width, np.expm1(steps) / np.where(even, 1.0, rate))
-    det = float(np.sum(alpha_p * np.exp(nearer) * within))  # determinant of breakdown
-    return field, log_growth, det
+    # Evaluate each interval's contribution in log space when needed so an
+    # interval with alpha_p == 0 behind a large accumulated log_growth never
+    # produces 0 * inf = nan and lets breakdown pass undetected.
+    det = 0.0
+    for ap, r, w, s, n in zip(alpha_p, rate, width, steps, nearer):
+        if ap <= 0.0:
+            continue
+        if r == 0.0:
+            log_within = math.log(w)
+        elif s > 50.0:
+            log_within = s - math.log(r)
+        else:
+            within = math.expm1(s) / r
+            if within <= 0.0:
+                continue
+            log_within = math.log(within)
+        log_term = math.log(ap) + n + log_within
+        if log_term > 709.0:
+            det = math.inf
+            break
+        det += math.exp(log_term)
+    return field, log_growth, float(det)
 
 
 class DevsimField:
@@ -644,6 +666,12 @@ class DevsimField:
                     )
                 )
             det = _breakdown_along(depths, potential, cal_coefficient, my_d.temperature)[2]
+            if math.isnan(det):
+                raise ValueError(
+                    "the breakdown integral of {} at {} V is not a number at {}".format(
+                        self.name, self.voltage, name
+                    )
+                )
             if det > largest:
                 largest, where = det, name
         logger.info("%s at %s V: the largest breakdown integral is %.4g, at %s", self.name, self.voltage, largest, where)
