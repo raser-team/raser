@@ -191,11 +191,12 @@ def band_power(frequencies_hz, density):
 
 def _fft_bin_edges(record: int, dt: float) -> np.ndarray:
     """Return a single shared monotonic array of ``rfft`` bin boundaries."""
+    nyquist = 0.5 / float(dt)
     centres = np.fft.rfftfreq(record, d=dt)
     edges = np.empty(centres.size + 1, dtype=np.float64)
     edges[0] = 0.0
-    edges[1:-1] = 0.5 * (centres[:-1] + centres[1:])
-    edges[-1] = max(float(centres[-1]), 0.5 / float(dt))
+    edges[1:-1] = np.minimum(0.5 * (centres[:-1] + centres[1:]), nyquist)
+    edges[-1] = nyquist
     return edges
 
 

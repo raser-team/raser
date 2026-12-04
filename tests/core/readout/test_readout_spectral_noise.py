@@ -184,3 +184,18 @@ def test_fft_bin_edges_nyquist_upper_bound_captures_full_band():
     samples = noise_from_spectrum(nyquist_band, [1.0, 1.0], bins, dt_s, np.random.default_rng(0))
     assert np.all(np.isfinite(samples))
     assert np.any(samples != 0.0)
+
+    # When rfftfreq[-1] rounds above 0.5 / dt (e.g. fs = 0.7 Hz, bins = 7), the last bin
+    # must still stop at exact Nyquist 0.5 / dt and not admit power above Nyquist.
+    dt_over = 1.0 / 0.7
+    nyquist_over = 0.5 / dt_over
+    centres_over = np.fft.rfftfreq(RECORD * bins, d=dt_over)
+    assert float(centres_over[-1]) > nyquist_over
+    edges_over = _fft_bin_edges(RECORD * bins, dt_over)
+    assert edges_over[-1] == nyquist_over
+    assert np.all(np.diff(edges_over) > 0.0)
+    above_nyquist = [nyquist_over, float(centres_over[-1])]
+    samples_over = noise_from_spectrum(
+        above_nyquist, [1.0, 1.0], bins, dt_over, np.random.default_rng(0)
+    )
+    assert np.all(samples_over == 0.0)
