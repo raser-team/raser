@@ -70,9 +70,9 @@ where:
 - $A = v_{i_{\text{peak}}}$: peak pulse amplitude, $\text{V}$ (requiring $A > 0$);
 - $V_{\text{CFD}}$: constant-fraction trigger target voltage (`target`), $\text{V}$;
 - $i$: first sample index satisfying $v_{i-1} \le V_{\text{CFD}} \le v_i$ encountered when searching backward from $i_{\text{peak}}$ to $1$ (dimensionless);
-- $t_{\text{CFD}}(f)$: constant-fraction timing timestamp for fraction $f$ (`CFD` or `CFD50`), $\text{s}$.
+- $t_{\text{CFD}}(f)$: constant-fraction timing timestamp for fraction $f$ (dataset `CFD`; the key of `InputWaveform.data` is `CFD<round(100 f)>`, so the default $f = 0.5$ gives `CFD50`), $\text{s}$.
 
-Constant-fraction timing is computed by `get_CFD50(times, samples, CFD, peak)` in `event.py`. `InputWaveform` defaults to the module constant `CFD = 0.5` (corresponding to dictionary key `CFD_LABEL = "CFD50"`); `electrode_row` (called by `event_table` for every stored electrode) invokes `get_CFD50` for each fraction in `fractions`, which is set to `[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]` in the example `config.json` (see [../stages/reconstruction.md](../stages/reconstruction.md)). For constant-fraction discrimination principles, see Refs. [1, 3].
+Constant-fraction timing is computed by `get_CFD50(times, samples, CFD, peak)` in `event.py`. `InputWaveform` defaults to the module constant `CFD = 0.5`; its `data` key names the fraction actually passed, `cfd_label(f)` giving `CFD<round(100 f)>` (the default is `CFD_LABEL = "CFD50"`), so `CFD=0.2` is stored as `CFD20`. `electrode_row` (called by `event_table` for every stored electrode) invokes `get_CFD50` for each fraction in `fractions`, which is set to `[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]` in the example `config.json` (see [../stages/reconstruction.md](../stages/reconstruction.md)). For constant-fraction discrimination principles, see Refs. [1, 3].
 
 ### Center-of-Gravity Time (CoG) and Pulse Integrals (area and charge)
 
@@ -139,7 +139,7 @@ The table below lists all built-in constants and hard-coded values in `event.py`
 | --- | --- | --- | --- |
 | `EDGE_SIGN` | `"rising"`: `1.0`; `"falling"`: `-1.0` | dimensionless | `event_table.py`: polarity multiplier that flips the baseline-subtracted waveform `net` into a positive pulse |
 | `CFD` | `0.5` | dimensionless | `event.py`: default constant-fraction timing fraction in the `InputWaveform` constructor |
-| `CFD_LABEL` | `"CFD50"` | none | `event.py`: dictionary key name storing the constant-fraction timing result in `InputWaveform.data` |
+| `CFD_LABEL` | `"CFD50"` | none | `event.py`: key in `InputWaveform.data` for the default fraction |
 | `EVENT_COLUMNS` | `("event", "selected", "cluster_size", "cluster_center")` | none | `event_table.py`: tuple of per-event 1D dataset column names in `EventTable` |
 | `ELECTRODE_COLUMNS` | `("traced", "baseline", "noise", "amplitude", "above", "ToA", "ToT", "CoG", "area")` | none | `event_table.py`: tuple of per-event, per-electrode 2D dataset column names in `EventTable` |
 | `KINDS` | `"event"`, `"cluster_size"`: `"int64"`; `"selected"`, `"traced"`, `"above"`: `"bool"`; default for remaining columns: `"float64"` | none | `event_table.py`: NumPy dtype mapping used by `event_table` for each column |
@@ -225,7 +225,7 @@ After computing all electrode rows for an event, `event_table` extracts `amplitu
      - Call `get_total_amp(amp_list, amp_thres)` and `get_gravity_center_and_cluster_size(amp_list, amp_thres)` separately for `(self.ToT, 10e-9)`, `(self.amplitude, self.amplitude_threshold)`, and `(self.charge, 0.0)`: if $\max(\text{amp\_list}) == 0$ or no seed electrode strictly satisfies $\text{amp\_list}[i] > \text{amp\_thres}$, the total returns `None` and the center and cluster size return `(None, 0)`; otherwise merge all seeds $i$ with $\text{amp\_list}[i] > \text{amp\_thres}$ and their left/right neighbors satisfying $\text{amp\_list}[i \pm 1] > 0$ into `new_seeds`, and evaluate the sum, weighted index centroid, and member count via Eq. (13) (where `"cluster_charge"` stores the member electrode count `len(new_seeds)` of the `charge` cluster).
      - For the `ToT`, `amplitude`, and `charge` centroids, if not `None`, compute `gravity_center_* - original_x / pitch_x` per Eq. (14) and store it in `"gravity_center_*_error"`; otherwise store `None`.
 
-`InputWaveform` targets 1D spatial-resolution strip detectors (code comments: `only available for strip detector`, `assume strip, one dimensional spacial resolution`); multi-electrode `ToA` and `CFD50` take the timing of the maximum-amplitude channel via `get_conjoined_time`; the clustering seed thresholds for `ToT` and `charge` are hard-coded to `10e-9` $\text{s}$ and `0.0` $\text{V}$; `threshold`, `amplitude_threshold`, and `CFD` are supplied as constructor arguments.
+`InputWaveform` targets 1D spatial-resolution strip detectors (code comments: `only available for strip detector`, `assume strip, one dimensional spacial resolution`); multi-electrode `ToA` and the constant-fraction key (`CFD<round(100·CFD)>`) take the timing of the maximum-amplitude channel via `get_conjoined_time`; the clustering seed thresholds for `ToT` and `charge` are hard-coded to `10e-9` $\text{s}$ and `0.0` $\text{V}$; `threshold`, `amplitude_threshold`, and `CFD` are supplied as constructor arguments.
 
 ### Pixel Clustering (`pixel_clusters.py`)
 
@@ -268,7 +268,7 @@ When the device's `electrodes` is `"pixel"`, the event table carries five more c
   - `peak_time` (`list[int]`, dimensionless): list of peak sample indices per electrode;
   - `ToA`, `ToT`, `CFD50` (`list[float | None]`, $\text{s}$): per-electrode lists of arrival time, time over threshold, and 50% constant-fraction timing;
   - `amplitude`, `charge` (`list[float]`, $\text{V}$): per-electrode lists of peak amplitude and sum of absolute sample values;
-  - `data` (`dict[str, float | int | None]`): single-event summary dictionary containing `"ToA"` ($\text{s}$), `"ToT"` ($\text{s}$), `"amplitude"` ($\text{V}$), `"charge"` ($\text{V}$), `"CFD50"` ($\text{s}$), `"gravity_center_ToT"` / `"_amplitude"` / `"_charge"` (0-based electrode index), `"cluster_size_ToT"` / `"_amplitude"` / `"cluster_charge"` (count), `"gravity_center_ToT_error"` / `"_amplitude_error"` / `"_charge_error"` (relative position error in units of `pitch_x`), and `"original_x"` (same units as `pitch_x`).
+  - `data` (`dict[str, float | int | None]`): single-event summary dictionary containing `"ToA"` ($\text{s}$), `"ToT"` ($\text{s}$), `"amplitude"` ($\text{V}$), `"charge"` ($\text{V}$), `"CFD<round(100·CFD)>"` (`"CFD50"` at the default fraction, $\text{s}$), `"gravity_center_ToT"` / `"_amplitude"` / `"_charge"` (0-based electrode index), `"cluster_size_ToT"` / `"_amplitude"` / `"cluster_charge"` (count), `"gravity_center_ToT_error"` / `"_amplitude_error"` / `"_charge_error"` (relative position error in units of `pitch_x`), and `"original_x"` (same units as `pitch_x`).
 
 ## Interface
 

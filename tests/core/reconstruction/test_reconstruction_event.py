@@ -52,6 +52,20 @@ def test_one_electrode_event_takes_its_bins_from_t0_and_dt() -> None:
     assert event.data["CFD50"] == pytest.approx(7.0e-9)
 
 
+def test_the_constant_fraction_key_names_the_fraction_it_used() -> None:
+    times = T0 + (np.arange(len(TRIANGLE)) + 0.5) * DT
+
+    event = InputWaveform(
+        [TRIANGLE], T0, DT, 0.0, 3.0, 5.0, 1300.0, 1300.0, CFD=0.2
+    )
+
+    assert "CFD20" in event.data
+    assert "CFD50" not in event.data
+    assert event.data["CFD20"] == pytest.approx(
+        get_CFD50(times, TRIANGLE, 0.2, 6)
+    )
+
+
 def test_event_below_the_amplitude_threshold_has_no_time() -> None:
     event = InputWaveform([TRIANGLE], T0, DT, 0.0, 3.0, 11.0, 1300.0, 1300.0)
 

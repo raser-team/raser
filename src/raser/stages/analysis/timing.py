@@ -70,6 +70,7 @@ def event_times(tables):
             )
     names = ["job", "event", "ToA", "ToT", "amplitude", "baseline", "noise", "truth", "CoG"]
     columns = {name: [] for name in names}
+    named_fractions = {}
     for place, experiment, nodes, table in tables:
         deposits = slice_file(experiment, nodes, "deposit")
         earliest = {event.event: min(event.t) for event in read_deposits(str(deposits)).events}
@@ -84,7 +85,15 @@ def event_times(tables):
             columns[name].append(rows[name][chosen, 0])
         columns["truth"].append(np.array([earliest[number] for number in rows["event"][chosen]], dtype="float64"))
         for k, part in enumerate(table.fractions):
-            columns.setdefault(f"CFD{round(100 * part)}", []).append(rows["CFD"][chosen, 0, k])
+            part = float(part)
+            percent = round(100 * part)
+            named = named_fractions.setdefault(percent, part)
+            if named != part:
+                raise ValueError(
+                    f"{experiment}: CFD fractions {named!r} and {part!r} "
+                    f"both round to the key CFD{percent}"
+                )
+            columns.setdefault(f"CFD{percent}", []).append(rows["CFD"][chosen, 0, k])
     count = sum(len(table) for *_, table in tables)
     return count, EDGE_SIGN[tables[0][3].edges[0]], {name: np.concatenate(values) for name, values in columns.items()}
 

@@ -3,7 +3,15 @@
 import numpy as np
 
 CFD = 0.5 # partition
-CFD_LABEL = "CFD50"
+
+
+def cfd_label(fraction):
+    """The key of `InputWaveform.data` that holds the constant-fraction time at
+    `fraction`."""
+    return "CFD{}".format(round(100 * fraction))
+
+
+CFD_LABEL = cfd_label(CFD)
 #TODO: get threshold and CFD from electronics setting
 
 class InputWaveform:
@@ -12,7 +20,8 @@ class InputWaveform:
     ToT : time over threshold
     amplitude : peak amplitude for charge sensitive preamp
     charge : total charge for current sensitive preamp
-    CFD50 : time at 50% constant-fraction discriminator crossing
+    data["CFD<percent>"] : time at the CFD fraction of the constructor,
+        100 * CFD rounded, so the default 0.5 gives "CFD50"
 
     voltage : (electrodes, bins), the value of each electrode at the centre
         of each time bin, above its baseline and with the pulse positive;
@@ -30,6 +39,7 @@ class InputWaveform:
         self.pitch_x = pitch_x
         self.pitch_y = pitch_y
         self.CFD = CFD
+        self.cfd_key = cfd_label(CFD)
         self.peak_time = [0 for i in range(read_ele_num)]
         self.ToA = [0 for i in range(read_ele_num)]
         self.ToT = [0 for i in range(read_ele_num)]
@@ -66,7 +76,7 @@ class InputWaveform:
             self.data["ToT"] = None
             self.data["amplitude"] = None
             self.data["charge"] = None
-            self.data[CFD_LABEL] = None
+            self.data[self.cfd_key] = None
             self.data["gravity_center_ToT"] = None
             self.data["gravity_center_amplitude"] = None
             self.data["gravity_center_charge"] = None
@@ -81,7 +91,7 @@ class InputWaveform:
             self.data["ToT"] = self.ToT[0]
             self.data["amplitude"] = self.amplitude[0]
             self.data["charge"] = self.charge[0]
-            self.data[CFD_LABEL] = self.CFD50[0]
+            self.data[self.cfd_key] = self.CFD50[0]
             self.data["gravity_center_ToT"] = 0 # No spacial resolution
             self.data["gravity_center_amplitude"] = 0
             self.data["gravity_center_charge"] = 0
@@ -97,7 +107,7 @@ class InputWaveform:
             self.data["ToT"] = get_total_amp(self.ToT, 10e-9)
             self.data["amplitude"] = get_total_amp(self.amplitude, self.amplitude_threshold)
             self.data["charge"] = get_total_amp(self.charge, 0.0)
-            self.data[CFD_LABEL] = get_conjoined_time(self.CFD50, self.amplitude) # TODO: conjoint measurement
+            self.data[self.cfd_key] = get_conjoined_time(self.CFD50, self.amplitude) # TODO: conjoint measurement
             self.data["gravity_center_ToT"], self.data["cluster_size_ToT"] = ( get_gravity_center_and_cluster_size(self.ToT, 10e-9)
             )  # TODO: assign a proper value for all DAQ systems
             ( # TODO: assign a proper value for all DAQ systems

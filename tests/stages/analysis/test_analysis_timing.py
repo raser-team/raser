@@ -44,15 +44,16 @@ def _slice(folder, index, name):
     return path
 
 
-def _reconstructed(jobs):
+def _reconstructed(jobs, fractions=None):
     """The jobs, once each job with a readout has its reconstruction: 3 mV
-    and 5 mV on the falling edge, CFD at 10 % ... 90 %."""
+    and 5 mV on the falling edge, CFD at 10 % ... 90 % unless `fractions`."""
+    fractions = tuple(k / 10 for k in range(1, 10)) if fractions is None else fractions
     for folder, nodes in jobs:
         readout = folder / "nodes" / "readout" / nodes["readout"] / "readout.h5"
         if readout.exists():
             reconstruction = folder / "nodes" / "reconstruction" / nodes["reconstruction"] / "reconstruction.h5"
             reconstruction.parent.mkdir(parents=True, exist_ok=True)
-            tabulate(read_waveforms(readout), readout, reconstruction, 3, 5, tuple(k / 10 for k in range(1, 10)), "falling")
+            tabulate(read_waveforms(readout), readout, reconstruction, 3, 5, fractions, "falling")
     return jobs
 
 
@@ -114,6 +115,17 @@ def test_point_takes_the_quantities_of_the_events_above_the_amplitude_threshold(
     # the edge rises by a fifth of the amplitude per ns from 1.5 ns after t0
     for percent in (10, 20, 30, 40, 50, 60, 70, 80, 90):
         assert times[f"CFD{percent}"] == pytest.approx(starts + 1.5e-9 + percent * 5.0e-11)
+
+
+def test_two_fractions_that_round_to_the_same_percent_are_refused(tmp_path) -> None:
+    _job(tmp_path, 0, [(0.0, 1.0)])
+
+    with pytest.raises(ValueError, match="CFD50"):
+        event_times(
+            point_tables(
+                _reconstructed([_of(tmp_path, 0)], fractions=(0.501, 0.504))
+            )
+        )
 
 
 def test_several_electrodes_are_refused(tmp_path) -> None:

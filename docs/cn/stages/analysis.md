@@ -173,7 +173,7 @@ raser analysis examples/HPK-Si-PiN/signal
      ```
 
      原因是同一作业的沉积文件与重建表不匹配；清理并重跑该作业。
-   - 取布尔掩码 `chosen = table.columns["selected"]`，按选中事例抽取：`job`（填充 `float(place)`）、`event`、第 `0` 号电极的 `ToA`、`ToT`、`amplitude`、`baseline`、`noise`、`CoG`、`truth`（`earliest[number]`），以及每个恒比比例 `(k, part)` 对应的 `CFD<round(100 * part)>`（取 `rows["CFD"][chosen, 0, k]`；若两个比例四舍五入后百分数相同，数据依次拼接到同名数组）。全部作业按列拼接，统计总事例数 `count = sum(len(table) for *_, table in tables)` 与极性符号 `polarity = EDGE_SIGN[tables[0][3].edges[0]]`。
+   - 取布尔掩码 `chosen = table.columns["selected"]`，按选中事例抽取：`job`（填充 `float(place)`）、`event`、第 `0` 号电极的 `ToA`、`ToT`、`amplitude`、`baseline`、`noise`、`CoG`、`truth`（`earliest[number]`），以及每个恒比比例 `(k, part)` 对应的 `CFD<round(100 * part)>`（取 `rows["CFD"][chosen, 0, k]`；两个不相等的比例四舍五入到同一整数百分数时抛 `ValueError`，信息给出实验文件夹与两个比例，不把两组数据拼进同一个键）。全部作业按列拼接，统计总事例数 `count = sum(len(table) for *_, table in tables)` 与极性符号 `polarity = EDGE_SIGN[tables[0][3].edges[0]]`。
 6. **写出 `events.h5` 与幅度直方图**：创建 `events.h5`，将 `job` 与 `event` 转为 `int64`、其余列保持 `float64` 写入同名一维数据集。初始化 `result["timing"] = {"events": count, "selected": len(times["truth"]), "polarity": polarity}`，并调用 `plots.draw_amplitudes` 画出 `amplitude.png`、`amplitude.pdf`（幅度与 `tables[0][3].amplitude_threshold` 均除以 `figures.UNIT["mV"]` 换算为 `mV`，`60` 箱直方图，图例写 `<n> of <N> events`，阈值处画黑色虚线，图例写 `threshold <阈值> mV`）。
 7. **计算各通道时间分辨与绘制时间图（`time_widths`）**：按 `["ToA", "CoG"]` 及 `times` 中全部 `CFD*` 键顺序遍历通道 `name`：
    - 计算时间差 `difference = times[name] - times["truth"]`（`s`），令 `found = ~np.isnan(difference)`，调用 `core_width(difference[found])`（算法见 `core/analysis`）并附带 `"missing": int(np.sum(~found))`。
@@ -293,7 +293,7 @@ raser analysis examples/HPK-Si-PiN/signal
 | `noise` | `(selected,)`, `float64` | $\text{V}$ | 基线总体标准差 |
 | `truth` | `(selected,)`, `float64` | $\text{s}$ | 事例在 `deposit` 中最早能量沉积步的时刻 |
 | `CoG` | `(selected,)`, `float64` | $\text{s}$ | 过阈区间的时间重心 |
-| `CFD<percent>` | `(selected,)`, `float64`（同名比例拼接时按倍数拉长） | $\text{s}$ | 恒比定时时刻，`<percent>` 为 `round(100 * part)` |
+| `CFD<percent>` | `(selected,)`, `float64` | $\text{s}$ | 恒比定时时刻，`<percent>` 为 `round(100 * part)` |
 | `noise_only`（多位置为每个槽位一列） | `(selected,)`, `bool` | 无 | 多位置定时实验写入；该槽位在该事例是否为纯噪声道（`True` 为 B，`False` 为 S） |
 
 #### `<实验文件夹>/analysis/points.json`

@@ -34,23 +34,53 @@ def fit_data_normal(histo,x_min,x_max):
     fit_func_1.SetLineWidth(2)
     return fit_func_1,mean,mean_error,sigma,sigma_error
 
+LANDAU_MODE_OFFSET = 0.222783
+CALIBRATION_BINS = 20
+CALIBRATION_LOW = -0.5
+CALIBRATION_HIGH = 0.5
+
+
+def calibration_histogram():
+    """The eta calibration histogram: offsets of the true and reconstructed
+    positions from the nearest electrode centre, both in [-0.5, 0.5]."""
+    return ROOT.TH2F(
+        "",
+        "",
+        CALIBRATION_BINS,
+        CALIBRATION_LOW,
+        CALIBRATION_HIGH,
+        CALIBRATION_BINS,
+        CALIBRATION_LOW,
+        CALIBRATION_HIGH,
+    )
+
+
+def landau_mpv(location, scale):
+    """The most probable value of ROOT's Landau density, from the location and
+    scale parameters of its `'landau'` fit function: the density peaks at
+    `location - 0.222783 * scale`, not at `location`."""
+    return location - LANDAU_MODE_OFFSET * scale
+
+
 def fit_data_landau(histo,x_min,x_max):
     """ Fit data distribution """
     fit_func_1 = ROOT.TF1('fit_func_1','landau',x_min,x_max)
     histo.Fit("fit_func_1","ROQ+","",x_min,x_max)
 
+    location=fit_func_1.GetParameter(1)
+    location_error=fit_func_1.GetParError(1)
+    scale=fit_func_1.GetParameter(2)
+    scale_error=fit_func_1.GetParError(2)
+    mpv=landau_mpv(location,scale)
     print("constant:%s"%fit_func_1.GetParameter(0))
     print("constant_error:%s"%fit_func_1.GetParError(0))
-    print("mpv:%s"%fit_func_1.GetParameter(1))
-    print("mpv_error:%s"%fit_func_1.GetParError(1))
-    print("sigma:%s"%fit_func_1.GetParameter(2))
-    print("sigma_error:%s"%fit_func_1.GetParError(2))
-    mean=fit_func_1.GetParameter(1)
-    mean_error=fit_func_1.GetParError(1)
-    sigma=fit_func_1.GetParameter(2)
-    sigma_error=fit_func_1.GetParError(2)
+    print("location:%s"%location)
+    print("location_error:%s"%location_error)
+    print("scale:%s"%scale)
+    print("scale_error:%s"%scale_error)
+    print("mpv:%s"%mpv)
     fit_func_1.SetLineWidth(2)
-    return fit_func_1,mean,mean_error,sigma,sigma_error
+    return fit_func_1,mpv,scale,scale_error
 
 class WaveformStatistics:
     def __init__(
@@ -107,7 +137,13 @@ class WaveformStatistics:
                 canvas.SaveAs(os.path.join(self.output_path, "waveform_electrode_{}.png".format(j)))
 
         self.time_resolution_fit(self.data["ToA"], "ToA", tag)
-        self.time_resolution_fit(self.data[CFD_LABEL], CFD_LABEL, tag)
+        cfd_names = [
+            name
+            for name in self.data
+            if name.startswith("CFD") and name[3:].isdigit()
+        ] or [CFD_LABEL]
+        for name in sorted(cfd_names, key=lambda name: int(name[3:])):
+            self.time_resolution_fit(self.data.get(name, []), name, tag)
         self.amplitude_fit(self.data["charge"], "charge", tag)
         self.amplitude_fit(self.data["amplitude"], "amplitude", tag)
         self.amplitude_fit(self.data["ToT"], "ToT", tag)
@@ -142,7 +178,7 @@ class WaveformStatistics:
             x2_min = 0
             x2_max = 0
         n2_bin = 100
-        if model == CFD_LABEL and len(data) >= 20:
+        if model.startswith("CFD") and model[3:].isdigit() and len(data) >= 20:
             sorted_data = sorted(data)
             x2_min = sorted_data[int(0.02 * (len(sorted_data) - 1))]
             x2_max = sorted_data[int(0.98 * (len(sorted_data) - 1))]
@@ -207,7 +243,7 @@ class WaveformStatistics:
         histo=ROOT.TH1F("","",n2_bin,x2_min,x2_max)
         for i in range(0,len(data)):
             histo.Fill(data[i])
-        fit_func_1,mean,mean_error,sigma,sigma_error=fit_data_landau(histo,x2_min,x2_max)
+        fit_func_1,mpv,scale,_=fit_data_landau(histo,x2_min,x2_max)
 
         c1 = ROOT.TCanvas("c1","c1",200,10,800,600)
         ROOT.gStyle.SetOptStat(0)
@@ -244,7 +280,7 @@ class WaveformStatistics:
         tex.SetNDC(1)
         tex.SetTextFont(43)
         tex.SetTextSize(25)
-        tex.DrawLatexNDC(0.65, 0.6, "%.3g #pm %.3g a.u."%(mean,sigma))
+        tex.DrawLatexNDC(0.65, 0.6, "MPV = %.3g, #xi = %.3g a.u."%(mpv,scale))
         # Save
         c1.SaveAs(self.output_path+'/'+tag+"_"+model+".pdf")
         c1.SaveAs(self.output_path+'/'+tag+"_"+model+".C")
@@ -400,13 +436,7 @@ class WaveformStatistics:
 
         print(len(new_data),len(new_original_x))
 
-        x_min = -0.5
-        x_max = 0.5
-        y_min = 0.5
-        y_max = -0.5
-        n_x = 20
-        n_y = 20
-        histo=ROOT.TH2F("","",n_x,x_min,x_max,n_y,y_min,y_max)
+        histo=calibration_histogram()
         for i in range(0,len(new_data)):
             histo.Fill(new_original_x[i]/pitch_x - round(new_original_x[i]/pitch_x), new_data[i]- round(new_data[i]),)
 

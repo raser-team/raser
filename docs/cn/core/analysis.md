@@ -93,7 +93,7 @@ $$\delta x_{\text{orig},i} = \frac{x_{\text{orig},i}}{p_x} - \operatorname{round
 - $C$：直方图拟合幅度常数（ROOT 参数 `0`，无量纲）；
 - $\mu, \sigma$：分箱高斯拟合均值（ROOT 参数 `1`）与标准差（ROOT 参数 `2`），单位与被拟合量一致（`ToA` 与 `CFD50` 为 $\text{s}$；重心残差 `gravity_center_*_error` 为电极间距倍数，无量纲）；
 - $\sigma_{\text{ps}}, \sigma_{\sigma,\text{ps}}$：`time_resolution_fit` 中将定时标准差 $\sigma$ 及其拟合误差 $\sigma_\sigma$ 由 $\text{s}$ 乘以 $10^{12}$ 换算至图注显示的数值，$\text{ps}$；
-- $\text{MPV}, \xi$：朗道分布的位置参数（最可几值参数，ROOT 参数 `1`，代码打印为 `mpv` 并赋给变量 `mean`）与尺度宽度参数（ROOT 参数 `2`，代码中记为 `sigma`），图注统一标为 `a.u.`（其中 `ToT` 输入单位为 $\text{s}$，`amplitude` 与 `charge` 随 `InputWaveform` 输入电压单位）；$\phi_{\text{Landau}}$ 为标准朗道核函数；
+- $\text{MPV}, \xi$：朗道分布的最可几值与尺度宽度。ROOT `'landau'` 拟合函数的位置参数（ROOT 参数 `1`，代码中记为 `location`）与尺度参数（ROOT 参数 `2`，记为 `scale`）为 $m$ 与 $\xi$；密度峰值在 $m - 0.222783\,\xi$，所以代码按 $\text{MPV} = m - 0.222783\,\xi$ 报告峰位，并把 $\xi$ 单独列出（不把 $\xi$ 当作峰位误差）。图注统一标为 `a.u.`（其中 `ToT` 输入单位为 $\text{s}$，`amplitude` 与 `charge` 随 `InputWaveform` 输入电压单位）；$\phi_{\text{Landau}}$ 为标准朗道核函数；
 - $x_{\text{orig},i}$：第 $i$ 个事例的真实径迹横坐标 `original_x`，$\mu\text{m}$；
 - $p_x$：器件 $x$ 方向读出电极有效间距 `pitch_x`，$\mu\text{m}$；
 - $g_i$：第 $i$ 个事例由 `ToT`、`amplitude` 或 `charge` 加权求得的一维团簇重心 `gravity_center_*`（从 `0` 起的连续电极下标，无量纲，由 [reconstruction.md](reconstruction.md) 的 `get_gravity_center_and_cluster_size` 给出）；
@@ -138,13 +138,13 @@ $$R_{\text{core}} = R(\mathcal{C}) \tag{17}$$
 | `FWHM_OVER_SIGMA` | $2\sqrt{2\ln 2}$ | 无量纲 | `resolution.py`；高斯分布 FWHM 与标准差之比，式 (15) |
 | `MAD_TO_SIGMA` | `1.4826` | 无量纲 | `resolution.py`；中位绝对偏差换算为标准差的系数 $1/\Phi^{-1}(3/4)$，式 (16) |
 | `CORE_SIGMAS` | `5` | 无量纲 | `resolution.py`；核心判据 $\lvert x - m\rvert \le 5\,\sigma_{\text{MAD}}$ 的倍数，式 (16)；无出处 |
-| `CFD_LABEL` | `"CFD50"` | 无 | `waveform_stats.py` 自 `raser.core.reconstruction.event` 导入的恒比定时通道键名 |
+| `CFD_LABEL` | `"CFD50"` | 无 | `waveform_stats.py` 自 `raser.core.reconstruction.event` 导入的缺省恒比定时通道键名；`draw` 画出数据里所有 `CFD<整数>` 键，没有时退回这个键 |
 | 波形绘制上限 | `100`（`count > 100`） | 条 | `WaveformStatistics.draw(vis=True)` 为每个读出电极叠加绘制的最大波形条数（最多加入 `101` 条） |
-| `n2_bin`（常规 / `CFD50`） | `100` / `30` | 箱 | `time_resolution_fit`（常规 `100` 箱；`model == "CFD50"` 且样本数 $\ge 20$ 时在 `[2%, 98%]` 排序分位区间分 `30` 箱）、`amplitude_fit`（`100` 箱）与 `gravity_center_error_fit`（`100` 箱）的 `TH1F` 箱数 |
+| `n2_bin`（常规 / `CFD*`） | `100` / `30` | 箱 | `time_resolution_fit`（常规 `100` 箱；`model` 为 `CFD<整数>` 且样本数 $\ge 20$ 时在 `[2%, 98%]` 排序分位区间分 `30` 箱）、`amplitude_fit`（`100` 箱）与 `gravity_center_error_fit`（`100` 箱）的 `TH1F` 箱数 |
 | `n2_bin`（重心分布） | `400`（`10*40`） | 箱 | `gravity_center_fill` 中一维重心直方图 `TH1F` 的固定箱数 |
 | 团簇大小分箱 | `11`, `[0, 11)` | 箱, 个 | `cluster_size_fill` 中整型直方图 `TH1I` 的箱数与上下界 |
 | 重心残差半窗宽 | `1` | 电极间距倍数 | `gravity_center_error_fit` 围绕中位样本 `mid` 构建拟合区间 `[mid - 1, mid + 1]` 的半宽 |
-| `n_x`, `n_y`, `[x_min, x_max]`, `[y_min, y_max]` | `20`, `20`, `[-0.5, 0.5]`, `[0.5, -0.5]` | 箱, 电极间距倍数 | `ita_calibration` 中二维直方图 `TH2F` 的箱数与横纵轴范围 |
+| `n_x`, `n_y`, `[x_min, x_max]`, `[y_min, y_max]` | `20`, `20`, `[-0.5, 0.5]`, `[-0.5, 0.5]` | 箱, 电极间距倍数 | `ita_calibration` 中二维直方图 `TH2F` 的箱数与横纵轴范围（`calibration_histogram` 给出） |
 
 ### 电荷收集效率计算与少事例处理
 
@@ -225,16 +225,16 @@ $$R_{\text{core}} = R(\mathcal{C}) \tag{17}$$
    - 若 `tag is None`，抛出 `ValueError: Waveform statistics output tag must be explicit`。
    - 创建目录 `Path(output_path).mkdir(parents=True, exist_ok=True)`。
    - 若 `vis == True`，对每个电极 $j \in [0, \text{read\_ele\_num} - 1]$ 遍历 `self.waveforms[j]`，以计数器 `count` 控制当 `count > 100` 时跳出循环（每电极最多绘制前 `101` 条波形），构造 `ROOT.TMultiGraph` 并保存 `waveform_electrode_<j>.pdf` 与 `.png`。
-4. **定时分布分箱高斯拟合（`time_resolution_fit`）**：依次对 `self.data["ToA"]` 与 `self.data["CFD50"]` 调用 `remove_none` 滤除 `None`：
+4. **定时分布分箱高斯拟合（`time_resolution_fit`）**：依次对 `self.data["ToA"]` 与数据里每个 `CFD<整数>` 键（没有这样的键时用 `CFD_LABEL`）调用 `remove_none` 滤除 `None`：
    - 取 `x2_min = min(data)`、`x2_max = sorted(data)[len(data) - 1]`（若 `data` 为空触发 `ValueError`，打印 `"No valid data for <model>"` 并取 `x2_min = 0`、`x2_max = 0`），默认 `n2_bin = 100`。
-   - 若 `model == "CFD50"` 且 `len(data) >= 20`，在排序列表 `sorted_data` 中取下标 `int(0.02 * (len(sorted_data) - 1))` 与 `int(0.98 * (len(sorted_data) - 1))` 对应的值作为 `x2_min` 与 `x2_max`，并改取 `n2_bin = 30`。
+   - 若 `model` 是 `CFD<整数>` 且 `len(data) >= 20`，在排序列表 `sorted_data` 中取下标 `int(0.02 * (len(sorted_data) - 1))` 与 `int(0.98 * (len(sorted_data) - 1))` 对应的值作为 `x2_min` 与 `x2_max`，并改取 `n2_bin = 30`。
    - 填充 `ROOT.TH1F("", "", n2_bin, x2_min, x2_max)`，调用 `fit_data_normal` 在 `[x2_min, x2_max]` 上用 `'gaus'`（选项 `"ROQ+"`）拟合，按式 (9) 将 `sigma` 与 `sigma_error` 乘以 `1e12` 换算为 $\text{ps}$，写出 `<tag>_<model>.pdf` 与 `.C`。拟合的输入与返回值单位均为 $\text{s}$，乘以 `1e12` 后为 $\text{ps}$。
-5. **电荷、幅度与过阈时间分箱朗道拟合（`amplitude_fit`）**：依次对 `self.data["charge"]`、`self.data["amplitude"]`、`self.data["ToT"]` 滤除 `None`，取全范围 `[min(data), max(data)]`（空列表捕获 `ValueError` 时置 `[0, 0]`）分 `100` 箱填充 `ROOT.TH1F`，调用 `fit_data_landau` 在 `[x2_min, x2_max]` 上用 `'landau'`（选项 `"ROQ+"`）拟合，在图注打印 `%.3g #pm %.3g a.u.`（分别为朗道 `mpv` 与 `sigma`），写出 `<tag>_<model>.pdf` 与 `.C`。
+5. **电荷、幅度与过阈时间分箱朗道拟合（`amplitude_fit`）**：依次对 `self.data["charge"]`、`self.data["amplitude"]`、`self.data["ToT"]` 滤除 `None`，取全范围 `[min(data), max(data)]`（空列表捕获 `ValueError` 时置 `[0, 0]`）分 `100` 箱填充 `ROOT.TH1F`，调用 `fit_data_landau` 在 `[x2_min, x2_max]` 上用 `'landau'`（选项 `"ROQ+"`）拟合，按 $\text{MPV} = m - 0.222783\,\xi$ 由图注打印 `MPV = %.3g, #xi = %.3g a.u.`（$m$、$\xi$ 为 ROOT 参数 `1`、`2`，峰位与谱宽分列），写出 `<tag>_<model>.pdf` 与 `.C`。
 6. **团簇重心与团簇大小直方图（`gravity_center_fill`、`cluster_size_fill`）**：
    - `gravity_center_fill` 依次对 `"gravity_center_ToT"`、`"gravity_center_amplitude"`、`"gravity_center_charge"` 滤除 `None` 后取 `[min(data), max(data)]`；若为空触发 `IndexError` 或 `ValueError`，打印 `"No valid data for <model>"` 并直接返回。非空时分 `400` 箱填充 `ROOT.TH1F` 并写出 `<tag>_<model>.pdf` 与 `.C`。箱数 `n2_bin = 10*40` 按条形探测器取值，写死在代码里。
    - `cluster_size_fill` 依次对 `self.data["cluster_size_ToT"]`、`self.data["cluster_size_amplitude"]` 与 `self.data["cluster_charge"]`（输出文件名标签为 `"cluster_size_charge"`）滤除 `None`，填入固定区间 `[0, 11)` 共 `11` 箱的 `ROOT.TH1I`，写出 `<tag>_<model>.pdf` 与 `.C`。
 7. **重心位置残差分箱高斯拟合（`gravity_center_error_fit`）**：依次对 `"gravity_center_ToT_error"`、`"gravity_center_amplitude_error"`、`"gravity_center_charge_error"` 滤除 `None`，取排序中位值 `mid = sorted(data)[int(len(data) / 2)]`；若为空触发 `IndexError`，打印 `"No valid data for <model>"` 并直接返回。非空时在 `[mid - 1, mid + 1]` 内分 `100` 箱填充 `ROOT.TH1F`，调用 `fit_data_normal` 拟合 `'gaus'`，写出 `<tag>_<model>.pdf` 与 `.C`。
-8. **$\eta$ 位置校准二维直方图（`ita_calibration`）**：依次将 `"gravity_center_ToT"`、`"gravity_center_amplitude"`、`"gravity_center_charge"` 与 `self.data["original_x"]` 配对，滤除重心为 `None` 的事例后，按式 (11) 填入 `20 × 20` 箱的 `ROOT.TH2F("", "", 20, -0.5, 0.5, 20, 0.5, -0.5)`，以 `"COLZ"` 绘制并写出 `<tag>_<model>.pdf` 与 `.C`。纵轴参数为 `y_min = 0.5`、`y_max = -0.5`。
+8. **$\eta$ 位置校准二维直方图（`ita_calibration`）**：依次将 `"gravity_center_ToT"`、`"gravity_center_amplitude"`、`"gravity_center_charge"` 与 `self.data["original_x"]` 配对，滤除重心为 `None` 的事例后，按式 (11) 填入 `calibration_histogram()` 给出的 `20 × 20` 箱 `ROOT.TH2F`（横轴 `Original x` 与纵轴 `Reconstructed x` 都是 $[-0.5, 0.5]$），以 `"COLZ"` 绘制并写出 `<tag>_<model>.pdf` 与 `.C`。
 
 ## 软件实现
 
@@ -251,7 +251,7 @@ $$R_{\text{core}} = R(\mathcal{C}) \tag{17}$$
 - `TooFewValues`（`resolution.py`）：继承自 `ValueError` 的异常类，表示样本总数或首轮窗口内样本数低于统计下限（`core_width` 中为 `< 20` 个，`stages/analysis` 的 `efficiency_spread` 中为 `< 2` 个），属于样本统计量的结果状态而非拟合算法崩溃。
 - `NoSpread`（`resolution.py`）：继承自 `ValueError` 的异常类，表示过半样本等于中位数、中位绝对偏差为 `0`、没有核心可取；与 `TooFewValues` 一样是样本的结果状态。
 - `mad_core_resolution` 返回字典（`resolution.py`）：`"events"`（个）、`"mean"`、`"sigma"`（与样本同单位）、`"resolution"`（无量纲）为全体样本的 `fwhm_over_mean`；`"median"`、`"mad_sigma"`（与样本同单位）；`"core_events"`（个）、`"core_mean"`、`"core_sigma"`（与样本同单位）、`"core_resolution"`（无量纲）为核心样本的 `fwhm_over_mean`。
-- `WaveformStatistics`（`waveform_stats.py`）：多事例波形特征累积与 ROOT 绘图实例，包含器件对象 `detector`（`Detector`）、读出电极有效间距 `pitch_x` 与 `pitch_y`（$\mu\text{m}$）、过阈阈值 `threshold` 与幅度阈值 `amplitude_threshold`（与 `InputWaveform` 输入电压同单位）、输出目录路径字符串 `output_path`（调用 `draw` 后生成）、按特征名汇集各事例数值的字典 `data`（含 `"ToA"`、`"CFD50"`、`"ToT"`［$\text{s}$］，`"amplitude"`、`"charge"`［随输入电压单位］，`"gravity_center_*"`、`"gravity_center_*_error"`［电极间距倍数，无量纲］，`"cluster_size_*"`、`"cluster_charge"`［个］，`"original_x"`［$\mu\text{m}$］），以及按读出电极存放 `(t, v)` 轨迹的列表 `waveforms`（时间为 $\text{s}$，电压随输入波形单位）。
+- `WaveformStatistics`（`waveform_stats.py`）：多事例波形特征累积与 ROOT 绘图实例，包含器件对象 `detector`（`Detector`）、读出电极有效间距 `pitch_x` 与 `pitch_y`（$\mu\text{m}$）、过阈阈值 `threshold` 与幅度阈值 `amplitude_threshold`（与 `InputWaveform` 输入电压同单位）、输出目录路径字符串 `output_path`（调用 `draw` 后生成）、按特征名汇集各事例数值的字典 `data`（含 `"ToA"`、`"CFD<整数>"`、`"ToT"`［$\text{s}$］，`"amplitude"`、`"charge"`［随输入电压单位］，`"gravity_center_*"`、`"gravity_center_*_error"`［电极间距倍数，无量纲］，`"cluster_size_*"`、`"cluster_charge"`［个］，`"original_x"`［$\mu\text{m}$］），以及按读出电极存放 `(t, v)` 轨迹的列表 `waveforms`（时间为 $\text{s}$，电压随输入波形单位）。
 
 ## 接口
 
@@ -335,12 +335,12 @@ $$R_{\text{core}} = R(\mathcal{C}) \tag{17}$$
 | 文件名 | 内容 | 坐标单位 |
 | --- | --- | --- |
 | `waveform_electrode_<j>.pdf`, `.png` | `WaveformStatistics.draw(vis=True)` 绘制第 $j$ 号电极最多前 `101` 条叠加波形（`TMultiGraph`） | 横轴 $\text{s}$，纵轴随输入波形电压单位 |
-| `<tag>_ToA.pdf`, `.C`；`<tag>_CFD50.pdf`, `.C` | `WaveformStatistics.time_resolution_fit` 绘制定时量一维直方图（`ToA` `100` 箱；`CFD50` 在样本数 $\ge 20$ 时取 `[2%, 98%]` 分位区间 `30` 箱）与 `'gaus'` 拟合曲线，图注标出 $\sigma \pm \sigma_\sigma$（$\text{ps}$） | 横轴 `<model> [s]`，纵轴 `Events`（个） |
-| `<tag>_charge.pdf`, `.C`；`<tag>_amplitude.pdf`, `.C`；`<tag>_ToT.pdf`, `.C` | `WaveformStatistics.amplitude_fit` 绘制 `100` 箱一维直方图与 `'landau'` 拟合曲线，图注标出 `mpv ± sigma a.u.` | 横轴 `<model> [a.u.]`（`ToT` 填入值单位为 $\text{s}$），纵轴 `Events`（个） |
+| `<tag>_ToA.pdf`, `.C`；`<tag>_CFD<整数>.pdf`, `.C` | `WaveformStatistics.time_resolution_fit` 绘制定时量一维直方图（`ToA` `100` 箱；每个 `CFD<整数>` 通道在样本数 $\ge 20$ 时取 `[2%, 98%]` 分位区间 `30` 箱，缺省比例为 `<tag>_CFD50.pdf`）与 `'gaus'` 拟合曲线，图注标出 $\sigma \pm \sigma_\sigma$（$\text{ps}$） | 横轴 `<model> [s]`，纵轴 `Events`（个） |
+| `<tag>_charge.pdf`, `.C`；`<tag>_amplitude.pdf`, `.C`；`<tag>_ToT.pdf`, `.C` | `WaveformStatistics.amplitude_fit` 绘制 `100` 箱一维直方图与 `'landau'` 拟合曲线，图注标出 `MPV` 与 `xi`（均为 `a.u.`） | 横轴 `<model> [a.u.]`（`ToT` 填入值单位为 $\text{s}$），纵轴 `Events`（个） |
 | `<tag>_gravity_center_ToT.pdf`, `.C`；`..._amplitude.pdf`, `.C`；`..._charge.pdf`, `.C` | `WaveformStatistics.gravity_center_fill` 在非空数据下绘制 `400` 箱一维团簇重心直方图 | 横轴 `<model>`（电极下标，无量纲），纵轴 `Events`（个） |
 | `<tag>_cluster_size_ToT.pdf`, `.C`；`..._amplitude.pdf`, `.C`；`..._charge.pdf`, `.C` | `WaveformStatistics.cluster_size_fill` 在 `[0, 11)` 区间绘制 `11` 箱团簇大小整型直方图 `TH1I` | 横轴 `<model>`（电极数，个），纵轴 `Events`（个） |
 | `<tag>_gravity_center_ToT_error.pdf`, `.C`；`..._amplitude_error.pdf`, `.C`；`..._charge_error.pdf`, `.C` | `WaveformStatistics.gravity_center_error_fit` 在非空数据下围绕中位点 `mid ± 1` 绘制 `100` 箱一维位置残差直方图与 `'gaus'` 拟合曲线 | 横轴 `<model>`（电极间距倍数，无量纲），纵轴 `Events`（个） |
-| `<tag>_ita_calibration_ToT.pdf`, `.C`；`..._amplitude.pdf`, `.C`；`..._charge.pdf`, `.C` | `WaveformStatistics.ita_calibration` 绘制 `20 × 20` 箱二维 $\eta$ 位置校准图 `TH2F`（`"COLZ"`） | 横轴 `Original x`（`[-0.5, 0.5]`，电极间距倍数），纵轴 `Reconstructed x`（`[0.5, -0.5]`，电极间距倍数） |
+| `<tag>_ita_calibration_ToT.pdf`, `.C`；`..._amplitude.pdf`, `.C`；`..._charge.pdf`, `.C` | `WaveformStatistics.ita_calibration` 绘制 `20 × 20` 箱二维 $\eta$ 位置校准图 `TH2F`（`"COLZ"`） | 横轴 `Original x`（`[-0.5, 0.5]`，电极间距倍数），纵轴 `Reconstructed x`（`[-0.5, 0.5]`，电极间距倍数） |
 | `track_<事例号>` | `tracking.py` 的 `draw_track` 对前 `analysis.plots` 个选中事例各画一张：左 $X$-$Z$、右 $Y$-$Z$，参考层实心点、被测器件空心点与式 (13) 的直线 | 横轴 `z [mm]`，纵轴 `x [μm]`、`y [μm]` |
 | `residual_<槽位>` | `tracking.py` 的 `draw_residual` 对每块被测器件画一张：左 `residual_x`、右 `residual_y`，`mean ± 8 * sigma` 内 `64` 箱的直方图、末轮窗口阴影与截断高斯曲线，图例标 $\sigma_{\text{Tol}}$ | 横轴 `Residual x [μm]`、`Residual y [μm]`，纵轴 `Events` |
 | `efficiency.png`、`.pdf` | `stages/analysis` 在记录事例数 $\ge 2$ 时绘制全部记录事例的电荷收集效率 `60` 箱直方图与均值黑色竖虚线；图例写 `<N> events` 与 `mean <均值>` | 横轴 `Charge collection efficiency`（无量纲），纵轴 `Events` |
