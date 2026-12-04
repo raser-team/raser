@@ -4,7 +4,14 @@ from __future__ import annotations
 
 import math
 
-from raser.core.seeding import stream
+from raser.core.seeding import (
+    as_positive_seed,
+    current_seed,
+    event_seed,
+    generator_for_seed,
+    stream,
+    subprocess_seed,
+)
 
 from .deposits import Deposits, EventDeposits
 from .along_beam import Layout, PlacedSlot
@@ -42,6 +49,8 @@ def mip_deposits(
     coincidence_window_ns: float | None,
     generated: int | None = None,
     generated_limit: int = GENERATED_LIMIT,
+    *,
+    seed: int | None = None,
 ) -> Deposits:
     """Deposits of straight tracks through the devices: `events` recorded
     ones, generated until there are that many, or those recorded of
@@ -76,6 +85,11 @@ def mip_deposits(
     slots hit (the energy [MeV] of the pieces of the slot above 0 and in its
     window) satisfy `require` (see raser.core.deposit.recording); every slot
     keeps its pieces.
+
+    `seed` is the seed of the job: the track of event `number` draws from
+    subprocess_seed(event_seed(seed, number), "toy_mip"), and keeps that
+    event seed. Without it the job seed that `current_seed` reports is used;
+    without either, one unseeded stream draws every track.
     """
     unknown = sorted(set(source) - _SOURCE_KEYS)
     if unknown:
@@ -109,11 +123,18 @@ def mip_deposits(
             "use Geant4, or set the slot tilt to zero and give start/end in device coordinates"
         )
     tree = parse_require(require, slots)
-    generator = stream("toy_mip")
+    slice_seed = None if seed is None else as_positive_seed(seed)
+    if slice_seed is None:
+        slice_seed = current_seed()
 
     recorded: list[EventDeposits] = []
     number = -1
     for number in generation(events, generated, generated_limit, lambda: len(recorded)):
+        ev_seed = None if slice_seed is None else event_seed(slice_seed, number)
+        if ev_seed is None:
+            generator = stream("toy_mip")
+        else:
+            generator = generator_for_seed(subprocess_seed(ev_seed, "toy_mip"))
         if multi:
             record = _multi_slot_event(
                 number, devices, layout, source, generator, max_step, windows, tree,
@@ -125,8 +146,11 @@ def mip_deposits(
                 tree, coincidence_window_ns,
             )
         if record is not None:
+            record.event_seed = ev_seed
             recorded.append(record)
-    return Deposits(number + 1, dict(windows), require, coincidence_window_ns, recorded)
+    return Deposits(
+        number + 1, dict(windows), require, coincidence_window_ns, recorded, seed=slice_seed
+    )
 
 
 def _energies(material, source, generator, count, piece):

@@ -5,6 +5,8 @@ another; ``count`` cuts them into events.
 
 Datasets, one value per recorded event:
     event     Geant4 event number
+    event_seed  seed of the event, event_seed(seed, event), where the job is
+              seeded
     count     number of deposits of the event
 Datasets, one value per deposit:
     detector  name of the detector the deposit lies in
@@ -20,7 +22,9 @@ Datasets, one value per deposit:
               energy of the material, not the energy of the absorbed light
     pairs     electron-hole pairs the deposit created
 
-Attributes of the file: generated_events, the events the source generated;
+Attributes of the file: seed, the seed of the job the event seeds are
+derived from, where the job is seeded; generated_events, the events the
+source generated;
 recorded_events, those of them the file holds; generated_fraction, the part
 of what the source emits that was generated, such as the directions within
 the cone of a radioactive source (1 for a beam or a toy MIP, which emit
@@ -39,6 +43,8 @@ from dataclasses import dataclass
 
 import h5py
 import numpy as np
+
+from raser.core.seeding import MAX_INT64, as_positive_seed
 
 _NUMBERS = ("x", "y", "z", "t", "e")
 _STARTS = ("x_start", "y_start", "z_start")
@@ -61,6 +67,9 @@ class EventDeposits:
     z_start: list[float] | None = None
     # FWHM [s] of the times around t at which the pairs are made; None: at t
     t_fwhm: list[float] | None = None
+    # the seed the deposits of this event were drawn from; None when the job
+    # was not seeded
+    event_seed: int | None = None
 
 
 @dataclass
@@ -75,6 +84,9 @@ class Deposits:
     events: list[EventDeposits]
     # the part of what the source emits that was generated
     generated_fraction: float = 1.0
+    # the seed of the job, which the event seeds are derived from; None when
+    # the job was not seeded
+    seed: int | None = None
 
 
 def deposits_of_steps(
@@ -102,14 +114,9 @@ def deposits_of_steps(
         kept = [k for k, energy in enumerate(event_energies) if energy > 0]
         if not kept:
             continue
-        begun = (
-            {}
-            if event_starts is None
-            else {
-                name: [float(event_starts[k][axis]) for k in kept]
-                for axis, name in enumerate(("x_start", "y_start", "z_start"))
-            }
-        )
+        x_start = None if event_starts is None else [float(event_starts[k][0]) for k in kept]
+        y_start = None if event_starts is None else [float(event_starts[k][1]) for k in kept]
+        z_start = None if event_starts is None else [float(event_starts[k][2]) for k in kept]
         events.append(
             EventDeposits(
                 int(number),
@@ -119,7 +126,9 @@ def deposits_of_steps(
                 [float(event_positions[k][2]) for k in kept],
                 [float(event_times[k]) for k in kept],
                 [float(event_energies[k]) for k in kept],
-                **begun,
+                x_start=x_start,
+                y_start=y_start,
+                z_start=z_start,
             )
         )
     return events
@@ -142,6 +151,11 @@ def joined(per_detector: list[list[EventDeposits]]) -> list[EventDeposits]:
             for name in _STARTS:
                 if getattr(into, name) is not None:
                     getattr(into, name).extend(getattr(event, name))
+            if into.event_seed != event.event_seed:
+                raise ValueError(
+                    f"event {event.event} has conflicting event_seed values: "
+                    f"{into.event_seed!r} and {event.event_seed!r}"
+                )
     return [by_number[number] for number in sorted(by_number)]
 
 
@@ -160,6 +174,17 @@ def write_deposits(path: str, deposits: Deposits) -> None:
         given = [getattr(record, name) is not None for record in events]
         if any(given) and not all(given):
             raise ValueError(f"some events have {name} and some do not")
+    seeds = [record.event_seed is not None for record in events]
+    if any(seeds) and not all(seeds):
+        raise ValueError("some events have event_seed and some do not")
+    file_seed = None if deposits.seed is None else as_positive_seed(deposits.seed, max_value=MAX_INT64)
+    event_seeds = (
+        [as_positive_seed(record.event_seed, max_value=MAX_INT64) for record in events]
+        if events and all(seeds)
+        else None
+    )
+    if events and (file_seed is None) != (event_seeds is None):
+        raise ValueError("deposits.seed and event_seed must be given together or both omitted")
     for record in events:
         if record.pairs is None:
             raise ValueError(
@@ -183,7 +208,11 @@ def write_deposits(path: str, deposits: Deposits) -> None:
             for name, bound in zip(("edep_min", "edep_max"), bounds):
                 if bound is not None:
                     file.attrs[f"{name}.{slot}"] = bound
+        if file_seed is not None:
+            file.attrs["seed"] = np.int64(file_seed)
         file["event"] = np.array([record.event for record in events], dtype="int64")
+        if event_seeds is not None:
+            file["event_seed"] = np.array(event_seeds, dtype="int64")
         file["count"] = np.array([len(record.e) for record in events], dtype="int64")
         file.create_dataset(
             "detector",
@@ -209,21 +238,32 @@ def read_deposits(path: str) -> Deposits:
             name, _, slot = key.partition(".")
             if name in ("edep_min", "edep_max"):
                 windows.setdefault(slot, [None, None])[name == "edep_max"] = float(file.attrs[key])
+        seed = int(file.attrs["seed"]) if "seed" in file.attrs else None
         numbers = file["event"][()]
         counts = file["count"][()]
+        event_seeds = file["event_seed"][()] if "event_seed" in file else [None] * len(numbers)
         detector = file["detector"].asstr()[()]
         columns = {name: file[name][()] for name in (*_NUMBERS, "pairs")}
         optional = {name: file[name][()] for name in (*_STARTS, "t_fwhm") if name in file}
     events = []
     first = 0
-    for number, count in zip(numbers, counts, strict=True):
+    for number, count, one_seed in zip(numbers, counts, event_seeds, strict=True):
         last = first + int(count)
         events.append(
             EventDeposits(
                 int(number),
                 detector[first:last].tolist(),
-                *(columns[name][first:last].tolist() for name in (*_NUMBERS, "pairs")),
-                **{name: column[first:last].tolist() for name, column in optional.items()},
+                columns["x"][first:last].tolist(),
+                columns["y"][first:last].tolist(),
+                columns["z"][first:last].tolist(),
+                columns["t"][first:last].tolist(),
+                columns["e"][first:last].tolist(),
+                columns["pairs"][first:last].tolist(),
+                x_start=optional["x_start"][first:last].tolist() if "x_start" in optional else None,
+                y_start=optional["y_start"][first:last].tolist() if "y_start" in optional else None,
+                z_start=optional["z_start"][first:last].tolist() if "z_start" in optional else None,
+                t_fwhm=optional["t_fwhm"][first:last].tolist() if "t_fwhm" in optional else None,
+                event_seed=None if one_seed is None else int(one_seed),
             )
         )
         first = last
@@ -234,4 +274,5 @@ def read_deposits(path: str) -> Deposits:
         coincidence_window_ns,
         events,
         generated_fraction,
+        seed,
     )

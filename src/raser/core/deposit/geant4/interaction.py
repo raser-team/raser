@@ -8,6 +8,7 @@ Description:  interaction.py
 from typing import Any
 
 from raser.core.deposit.geant4.g4ppyy_runtime import claim_run, g4b, hand_to_geant4
+from raser.core.seeding import as_positive_seed, current_seed
 from raser.supports.paths import component_path
 
 from ..deposits import Deposits, deposits_of_steps, joined
@@ -36,6 +37,7 @@ class GeneralG4Interaction:
         MyActionInitialization=GeneralActionInitialization,
         picture=None,
         drawn=0,
+        seed=None,
     ):
         """
         Description:
@@ -58,6 +60,15 @@ class GeneralG4Interaction:
         # run; None or drawn 0 draws nothing
         self.picture = picture if drawn else None
         self.drawn = int(drawn)
+        # seed: the seed of the job, which the primary generator derives the
+        # seed of each event from; None takes g4_seed (if positive) or the job seed
+        self.seed: int | None
+        if seed is not None:
+            self.seed = as_positive_seed(seed)
+        elif g4_seed:
+            self.seed = as_positive_seed(g4_seed)
+        else:
+            self.seed = current_seed()
         # g4_vis keeps its place among the arguments until the callers that
         # pass it by position are gone.
         if g4_vis:
@@ -74,7 +85,7 @@ class GeneralG4Interaction:
         self.physics_list = None
         self.step_limiter_physics = None
         self.decay_physics = None
-        self.action_initialization = None
+        self.action_initialization: Any = None
         self._closed = False
 
         claim_run()
@@ -106,7 +117,7 @@ class GeneralG4Interaction:
         self.g4RunManager = g4b.G4RunManager.GetRunManager() or g4b.G4RunManager()
         self.rand_engine = g4b.cppyy.gbl.CLHEP.RanecuEngine()
         g4b.cppyy.gbl.CLHEP.HepRandom.setTheEngine(self.rand_engine)
-        g4b.cppyy.gbl.CLHEP.HepRandom.setTheSeed(g4_seed)
+        g4b.cppyy.gbl.CLHEP.HepRandom.setTheSeed(0 if self.seed is None else self.seed)
         self.g4RunManager.SetUserInitialization(self.my_g4d)
 
         # set physics list
@@ -149,6 +160,7 @@ class GeneralG4Interaction:
             self.coincidence_window_ns,
             self.geant4_model,
             **({"particles": g4_dic["particles"]} if "particles" in g4_dic else {}),
+            **({"seed": self.seed} if self.seed is not None else {}),
             **(
                 {"recorded_events": self.recorded_events}
                 if self.recorded_events is not None

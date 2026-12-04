@@ -5,7 +5,13 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 
-from raser.core.seeding import stream
+from raser.core.seeding import (
+    current_seed,
+    event_seed,
+    generator_for_seed,
+    stream,
+    subprocess_seed,
+)
 
 from .deposits import EventDeposits
 
@@ -40,7 +46,12 @@ def pair_energy_ev(material: str) -> float:
 
 
 def ionized_pairs(
-    event: EventDeposits, material: str | Mapping[str, str | None] | None, fano: bool = True
+    event: EventDeposits,
+    material: str | Mapping[str, str | None] | None,
+    fano: bool = True,
+    *,
+    seed: int | None = None,
+    rng=None,
 ) -> tuple[list[float], list[list[float]]]:
     """Number of pairs of every deposit and where and when they appear.
 
@@ -50,10 +61,17 @@ def ionized_pairs(
     zero pairs and skips Fano sampling for that deposit.
 
     With fano, the number is drawn around the mean E / pair energy with the
-    variance Fano factor * mean, from the stream of this event number; without, it is the mean itself, and the
+    variance Fano factor * mean; without, it is the mean itself, and the
     material needs no Fano factor. The second list holds [x, y, z, t] of
     every deposit: position [um] in the coordinates of the detector and
     time [s].
+
+    The generator is `rng` where given, else the one of `seed`, the plain
+    integer seed of this event, which draws from
+    subprocess_seed(seed, "ionization"); else the one of the job seed,
+    subprocess_seed(event_seed(current_seed(), event.event), "ionization");
+    else the unseeded stream of the event. Without fano no generator is
+    touched.
     """
     positions = [list(point) for point in zip(event.x, event.y, event.z, event.t)]
     if material is None:
@@ -80,9 +98,19 @@ def ionized_pairs(
             raise ValueError(
                 f"no Fano factor for the material {name!r}; known: {sorted(FANO_FACTOR)}"
             )
-    # each event draws from its own stream: the pairs of an event do not
+    # each event draws from its own generator: the pairs of an event do not
     # depend on which other events were recorded before it
-    generator = stream(f"ionization/{event.event}")
+    slice_seed = current_seed()
+    if rng is not None:
+        generator = rng
+    elif seed is not None:
+        generator = generator_for_seed(subprocess_seed(seed, "ionization"))
+    elif slice_seed is not None:
+        generator = generator_for_seed(
+            subprocess_seed(event_seed(slice_seed, event.event), "ionization")
+        )
+    else:
+        generator = stream(f"ionization/{event.event}")
     pairs = []
     for energy, one in zip(event.e, materials):
         if one is None:

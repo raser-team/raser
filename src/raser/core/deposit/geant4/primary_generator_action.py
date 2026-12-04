@@ -5,7 +5,14 @@ Description:  primary_generator_action.py
 @version    : 2.0
 '''
 
-from raser.core.seeding import stream
+from raser.core.seeding import (
+    as_positive_seed,
+    current_seed,
+    event_seed,
+    generator_for_seed,
+    stream,
+    subprocess_seed,
+)
 
 from raser.core.deposit.geant4.g4ppyy_runtime import g4b
 
@@ -13,9 +20,12 @@ g4b.include("G4VUserPrimaryGeneratorAction.hh")
 
 class GeneralPrimaryGeneratorAction(g4b.G4VUserPrimaryGeneratorAction):
     "My Primary Generator Action"
-    def __init__(self,par_in,par_out,par_randx,par_randy,par_type,par_energy,geant4_model,particles=None):
+    def __init__(self,par_in,par_out,par_randx,par_randy,par_type,par_energy,geant4_model,particles=None,seed=None):
         super().__init__()
         self.geant4_model=geant4_model
+        # seed: the seed of the job; every event draws from
+        # event_seed(seed, event.GetEventID()); None takes the job seed
+        self.seed = None if seed is None else as_positive_seed(seed)
         # Every event fires all the particles; without `particles` there is the
         # one the other arguments describe. A particle has par_in and par_out
         # [um], par_randx and par_randy [um], par_type and par_energy [MeV].
@@ -55,7 +65,13 @@ class GeneralPrimaryGeneratorAction(g4b.G4VUserPrimaryGeneratorAction):
         }
 
     def GeneratePrimaries(self, event):
-        generator = stream("source")
+        slice_seed = self.seed if self.seed is not None else current_seed()
+        if slice_seed is not None and hasattr(event, "GetEventID"):
+            generator = generator_for_seed(
+                subprocess_seed(event_seed(slice_seed, event.GetEventID()), "source")
+            )
+        else:
+            generator = stream("source")
         for shot in self.shots:
             rdo_x = generator.Uniform(-shot["randx"],shot["randx"])
             rdo_y = generator.Uniform(-shot["randy"],shot["randy"])

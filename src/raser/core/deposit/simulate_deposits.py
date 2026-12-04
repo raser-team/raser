@@ -7,6 +7,10 @@ import math
 from collections.abc import Mapping
 from typing import Any
 
+import numpy as np
+
+from raser.core.seeding import current_seed, event_seed
+
 from .along_beam import SLOT_COLOUR, Layout, PlacedSlot, parse_along_beam
 from .deposits import Deposits
 from .deposits import write_deposits
@@ -264,14 +268,19 @@ def simulate_deposits(
     fano draws the number of pairs of each deposit with the Fano variance;
     without, it is energy / pair energy. Direct-deposit devices keep their
     energy deposits with zero pairs and skip Fano sampling.
-    A toy MIP takes only the step limit from the g4setup and does not use
-    g4_seed. The g4setup places the source, see `g4_configuration`.
+    g4_seed is the seed of the job, a non-negative integer: a positive one is
+    the seed itself, and 0 takes the job seed that `current_seed` reports. It
+    seeds Geant4's engine and the toy MIP, and every event derives its own
+    event_seed from it, so an event draws the same whatever else is recorded.
+    A toy MIP takes only the step limit from the g4setup. The g4setup places
+    the source, see `g4_configuration`.
     picture is the path, without its extension, of a png of the Geant4
     geometry and the first `drawn` recorded events, drawn during the run;
     a toy MIP draws none.
     """
+    slice_seed = _slice_seed(g4_seed)
     deposits = _energy_deposits(
-        devices, source, g4setup, events, g4_seed, windows, require,
+        devices, source, g4setup, events, g4_seed, slice_seed, windows, require,
         coincidence_window_ns, generated, generated_limit, picture, drawn,
     )
     deposits.generated_fraction = generated_fraction(source)
@@ -280,13 +289,31 @@ def simulate_deposits(
         for slot, my_d in devices.items()
     }
     for event in deposits.events:
-        event.pairs, _ = ionized_pairs(event, materials, fano)
+        if slice_seed is None:
+            event.event_seed = None
+            event.pairs, _ = ionized_pairs(event, materials, fano)
+        else:
+            event.event_seed = event_seed(slice_seed, event.event)
+            event.pairs, _ = ionized_pairs(event, materials, fano, seed=event.event_seed)
+    deposits.seed = slice_seed
     return deposits
 
 
+def _slice_seed(g4_seed) -> int | None:
+    """The seed of the job, from the non-negative `g4_seed`: 0 takes the seed
+    the job was seeded with."""
+    if (
+        isinstance(g4_seed, (bool, np.bool_))
+        or not isinstance(g4_seed, (int, np.integer))
+        or int(g4_seed) < 0
+    ):
+        raise ValueError(f"g4_seed must be a non-negative integer, not {g4_seed!r}")
+    return int(g4_seed) if g4_seed else current_seed()
+
+
 def _energy_deposits(
-    devices, source, g4setup, events, g4_seed, windows, require, coincidence_window_ns,
-    generated, generated_limit, picture=None, drawn=0,
+    devices, source, g4setup, events, g4_seed, slice_seed, windows, require,
+    coincidence_window_ns, generated, generated_limit, picture=None, drawn=0,
 ) -> Deposits:
     kind = source.get("kind")
     if kind != "toy_mip" and kind not in G4_KINDS:
@@ -303,7 +330,7 @@ def _energy_deposits(
         max_step = float(setup["maxstep"])
         return mip_deposits(
             devices, layout, source, events, max_step, windows, require,
-            coincidence_window_ns, generated, generated_limit,
+            coincidence_window_ns, generated, generated_limit, seed=slice_seed,
         )
     configuration = g4_configuration(
         source, g4setup, layout, events, windows, require, coincidence_window_ns,
@@ -314,7 +341,9 @@ def _energy_deposits(
     from .geant4.interaction import GeneralG4Interaction
 
     my_g4 = GeneralG4Interaction(
-        devices, layout, configuration, g4_seed, picture=picture, drawn=drawn
+        devices, layout, configuration,
+        0 if slice_seed is None else slice_seed,
+        picture=picture, drawn=drawn, seed=slice_seed,
     )
     try:
         return my_g4.deposits()

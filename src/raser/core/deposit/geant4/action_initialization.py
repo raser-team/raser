@@ -7,21 +7,22 @@ Description:  action_initialization.py
 
 from raser.core.deposit.geant4.g4ppyy_runtime import g4b
 
-g4b.include("G4VUserActionInitialization.hh")
-
-from .run_action import GeneralRunAction
 from .event_action import GeneralEventAction
-from .stepping_action import GeneralSteppingAction
+from .nuclide_source import DecayStackingAction, NuclideGeneratorAction, axis_and_plane
 from .primary_generator_action import GeneralPrimaryGeneratorAction
-from .nuclide_source import DecayStackingAction
-from .nuclide_source import NuclideGeneratorAction
-from .nuclide_source import axis_and_plane
+from .run_action import GeneralRunAction
+from .stepping_action import GeneralSteppingAction
+
+g4b.include("G4VUserActionInitialization.hh")
 
 class GeneralActionInitialization(g4b.G4VUserActionInitialization):
     def __init__(self, par_in, par_out, par_randx, par_randy, par_type, par_energy,
-                 records, windows, tree, coincidence_window_ns, geant4_model, particles=None, nuclides=None, recorded_events=None,):
+                 records, windows, tree, coincidence_window_ns, geant4_model, particles=None, nuclides=None, recorded_events=None, seed=None):
         super().__init__()
         self.particles = particles
+        # seed: the seed of the job, which the primary generator derives the
+        # seed of each event from
+        self.seed = seed
         # nuclides: what NuclideGeneratorAction takes, for a source of nuclides
         self.nuclides = nuclides
         # recorded_events: the run stops when this many events are recorded
@@ -47,8 +48,13 @@ class GeneralActionInitialization(g4b.G4VUserActionInitialization):
     def Build(self):
         if self.nuclides is not None:
             primary_action = NuclideGeneratorAction(**self.nuclides)
+            axis, first, second = axis_and_plane(
+                self.nuclides["par_in"], self.nuclides["par_out"]
+            )
             stacking_action = DecayStackingAction(
-                *axis_and_plane(self.nuclides["par_in"], self.nuclides["par_out"]),
+                axis,
+                first,
+                second,
                 self.nuclides["cone"],
             )
             self.actions.append(stacking_action)
@@ -61,7 +67,8 @@ class GeneralActionInitialization(g4b.G4VUserActionInitialization):
                                                         self.par_type,
                                                         self.par_energy,
                                                         self.geant4_model,
-                                                        self.particles,)
+                                                        self.particles,
+                                                        seed=self.seed,)
         self.actions.append(primary_action)
         self.SetUserAction(primary_action)
         # global myRA_action
