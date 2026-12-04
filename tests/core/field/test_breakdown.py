@@ -224,3 +224,98 @@ def test_a_uniform_field_on_an_irregular_3d_mesh_is_not_reported(caplog):
         record for record in caplog.records
         if record.levelno == logging.WARNING and "underestimated" in record.getMessage()
     ]
+
+
+def test_a_tilted_uniform_field_on_an_irregular_3d_mesh_is_not_reported(caplog):
+    field = _irregular_3d_field(thin_layer=False)
+    values = -1.0e4 * np.sum(field.potential_points, axis=1)
+    field.potential_values = values
+    field.Potential = interpolate_3d({"points": field.potential_points, "values": values})
+
+    assert field._raw_peak_field() == pytest.approx(1.0e4, rel=1e-10)
+    with caplog.at_level(logging.WARNING, logger="raser.core.field.devsim_field"):
+        field.check_breakdown(_device())
+
+    assert not [
+        record for record in caplog.records
+        if record.levelno == logging.WARNING and "underestimated" in record.getMessage()
+    ]
+
+
+def test_a_thin_gain_layer_with_finer_lateral_mesh_is_still_reported(caplog):
+    # Lateral spacing (0.2 um) is finer than the 0.5 um gain layer, so the
+    # 8 nearest Euclidean neighbours of every node lie in the same z plane.
+    depth_um = np.array([0.0, 100.0, 200.0, 200.5, 250.0, 300.0])
+    lateral = np.linspace(0.0, 2.0, 11)
+    cloud = []
+    for layer, depth in enumerate(depth_um):
+        for x in lateral:
+            for y in lateral:
+                cloud.append([x + 0.02 * layer, y + 0.03 * layer, depth])
+    points = np.array(cloud, dtype=float) * 1e-4
+    values = -1.0e4 * points[:, 2]
+    values[points[:, 2] >= 200.5e-4] -= 100.0
+
+    field = object.__new__(DevsimField)
+    field.name, field.voltage, field.axes = "device", 100.0, ("x", "y", "z")
+    field.interpolation_bins = None
+    field.potential_points = points
+    field.potential_values = values
+    field.Potential = interpolate_3d({"points": points, "values": values})
+
+    assert field._raw_peak_field() > 1.5e6
+    with caplog.at_level(logging.WARNING, logger="raser.core.field.devsim_field"):
+        field.check_breakdown(_device())
+
+    flattened = [
+        record for record in caplog.records
+        if record.levelno == logging.WARNING and "underestimated" in record.getMessage()
+    ]
+    assert len(flattened) == 1
+
+
+def test_breakdown_cache_is_isolated_between_field_instances(monkeypatch):
+    first = _regular_field([2.2e5])
+    second = _regular_field([2.2e5])
+    calls = _count_breakdown_along(monkeypatch)
+
+    value_first = first.check_breakdown(_device())
+    assert len(calls) == 2
+
+    value_second = second.check_breakdown(_device())
+    assert value_second == value_first
+    assert len(calls) == 4
+
+
+def test_a_non_finite_column_potential_failure_is_cached(monkeypatch):
+    depths = np.array([0.0, 0.5, 1.0]) * 1e-4
+    lateral = np.array([0.0, 50.0 * 1e-4])
+    # Irregular 2D cloud (missing one node so columns look up via Potential)
+    points = np.array([[x, z] for x in lateral for z in depths][:-1])
+    values = -1.0e4 * points[:, 1]
+    lookups = []
+
+    def bad_potential(x, z):
+        lookups.append((x, z))
+        if x > 0.0 and z > 0.6e-4:
+            return math.nan
+        return -1.0e4 * z
+
+    field = object.__new__(DevsimField)
+    field.name, field.voltage, field.axes = "device", 100.0, ("x", "z")
+    field.potential_points = points
+    field.potential_values = values
+    field.Potential = bad_potential
+
+    with pytest.raises(ValueError, match="not defined along the column"):
+        field.check_breakdown(_device())
+    first_lookups = len(lookups)
+    assert first_lookups > 0
+
+    with pytest.raises(ValueError, match="not defined along the column"):
+        field.check_breakdown(_device())
+    assert len(lookups) == first_lookups
+
+    with pytest.raises(ValueError, match="not defined along the column"):
+        field.check_breakdown(_device(temperature=400.0))
+    assert len(lookups) > first_lookups

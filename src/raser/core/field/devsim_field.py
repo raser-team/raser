@@ -63,7 +63,7 @@ def _breakdown_of_segment(field, width, alpha_n, alpha_p):
     for ap, r, w, s, n in zip(alpha_p, rate, width, steps, nearer):
         if ap <= 0.0:
             continue
-        if r == 0.0:
+        if s == 0.0:
             log_within = math.log(w)
         elif s > 50.0:
             log_within = s - math.log(r)
@@ -653,11 +653,10 @@ class DevsimField:
         return self._planar_gain_carrier
 
     def _raw_peak_field(self):
-        """The largest axial field |dpsi|/|dz| [V/cm] between a node of the
-        stored potential cloud and its most nearly axial neighbour, before
-        the cloud is resampled onto a regular grid. For a potential linear
-        in the depth this is the axial field itself, so a regular cloud and
-        its interpolation agree on it."""
+        """The largest axial field |dpsi/dz| [V/cm] estimated from local
+        weighted linear least-squares gradient fits over neighbouring nodes
+        of the stored potential cloud, before resampling onto a regular grid.
+        For any uniform linear potential this recovers |dpsi/dz| exactly."""
         points = np.asarray(self.potential_points, dtype=float)
         values = np.asarray(self.potential_values, dtype=float)
         if len(points) < 2 or len(values) != len(points):
@@ -666,28 +665,103 @@ class DevsimField:
         span = float(points[:, depth].max() - points[:, depth].min())
         if span <= 0.0:
             return 0.0
-        neighbours = min(8, len(points))
-        _, indices = cKDTree(points).query(points, k=neighbours)
-        indices = np.asarray(indices).reshape(len(points), neighbours)
-        nodes = np.arange(len(points))
-        dz = np.abs(points[indices, depth] - points[:, depth, np.newaxis])
-        dpsi = np.abs(values[indices] - values[:, np.newaxis])
-        lateral = [axis for axis in range(points.shape[1]) if axis != depth]
-        if lateral:
-            apart = np.linalg.norm(
-                points[indices][..., lateral] - points[:, np.newaxis, lateral], axis=-1
+
+        n, dim = points.shape
+        k0 = min(n, 16)
+        tree = cKDTree(points)
+        _, idx0 = tree.query(points, k=k0)
+        nbrs = np.asarray(idx0, dtype=int).reshape(n, k0)
+
+        # When lateral spacing is finer than depth spacing, the nearest k0
+        # neighbours can all lie in one z-plane; supplement out-of-plane nodes.
+        dz0 = np.abs(points[nbrs, depth] - points[:, depth, None])
+        needs_z = np.max(dz0, axis=1) <= 1e-9 * span
+        if np.any(needs_z):
+            k_out = min(n, 8)
+            idx_out = np.full((n, k_out), -1, dtype=int)
+            coplanar = np.flatnonzero(needs_z)
+            z_vals, inv = np.unique(points[coplanar, depth], return_inverse=True)
+            if len(z_vals) <= 256:
+                for g, z_val in enumerate(z_vals):
+                    group = coplanar[inv == g]
+                    others = np.flatnonzero(np.abs(points[:, depth] - z_val) > 1e-9 * span)
+                    if len(others) > 0:
+                        k_q = min(len(others), k_out)
+                        _, q = cKDTree(points[others]).query(points[group], k=k_q)
+                        q = np.asarray(q, dtype=int).reshape(len(group), k_q)
+                        idx_out[group, :k_q] = others[q]
+            else:
+                for i in coplanar:
+                    others = np.flatnonzero(np.abs(points[:, depth] - points[i, depth]) > 1e-9 * span)
+                    if len(others) > 0:
+                        d2 = np.sum(np.square(points[others] - points[i]), axis=1)
+                        k_q = min(len(others), k_out)
+                        pick = np.argpartition(d2, k_q - 1)[:k_q]
+                        idx_out[i, :k_q] = others[pick]
+            nbrs = np.concatenate([nbrs, idx_out], axis=1)
+
+        def fit_gradients(node_ids, node_nbrs):
+            valid = (node_nbrs >= 0) & (node_nbrs != node_ids[:, None])
+            safe_nbrs = np.where(valid, node_nbrs, node_ids[:, None])
+            dr = points[safe_nbrs] - points[node_ids, None, :]
+            dist = np.linalg.norm(dr, axis=-1)
+            valid &= dist > 1e-15 * span
+            safe_dist = np.where(valid, dist, 1.0)
+            unit_dr = dr / safe_dist[:, :, None]
+            rhs = np.where(valid, (values[safe_nbrs] - values[node_ids, None]) / safe_dist, 0.0)
+
+            in_plane = valid & (np.abs(dr[:, :, depth]) <= 1e-9 * span)
+            out_plane = valid & ~in_plane
+            d_in_min = np.min(np.where(in_plane, safe_dist, np.inf), axis=1)
+            d_in_min = np.where(np.isfinite(d_in_min), d_in_min, 0.0)
+            d_out_min = np.min(np.where(out_plane, safe_dist, np.inf), axis=1)
+            d_out_min = np.where(np.isfinite(d_out_min), d_out_min, 0.0)
+            weights = np.where(
+                valid,
+                np.where(
+                    in_plane,
+                    np.square(d_in_min[:, None] / safe_dist),
+                    np.square(d_out_min[:, None] / safe_dist),
+                ),
+                0.0,
             )
-        else:
-            apart = np.zeros_like(dz)
-        # a neighbour at the same depth cannot give an axial field; taking
-        # the most nearly axial of the others keeps a lateral change of the
-        # potential from passing for an axial field
-        valid = (indices != nodes[:, np.newaxis]) & (dz > 1e-9 * span)
-        pick = np.argmin(np.where(valid, apart, np.inf), axis=1)
-        chosen = valid[nodes, pick]
-        if not np.any(chosen):
+
+            matrix = unit_dr * weights[:, :, None]
+            weighted_rhs = rhs * weights
+            u, sv, vt = np.linalg.svd(matrix, full_matrices=False)
+            good = (sv.shape[1] == dim) & (sv[:, -1] > 1e-6 * sv[:, 0])
+            gradients = np.zeros((len(node_ids), dim), dtype=float)
+            if np.any(good):
+                ut_b = np.einsum("nmk,nm->nk", u[good], weighted_rhs[good])
+                gradients[good] = np.einsum("nkj,nk->nj", vt[good], ut_b / sv[good])
+            return good, gradients
+
+        all_nodes = np.arange(n)
+        good, gradients = fit_gradients(all_nodes, nbrs)
+
+        # If a node's nearest neighbours all lie along a narrow vertical column
+        # (coarse lateral spacing with fine z layers), supplement lateral neighbours.
+        if np.any(~good):
+            poor = np.flatnonzero(~good)
+            lat_axes = [axis for axis in range(dim) if axis != depth]
+            lat_span = max(
+                (float(points[:, axis].max() - points[:, axis].min()) for axis in lat_axes),
+                default=0.0,
+            )
+            if lat_span > 0.0:
+                scaled = points.copy()
+                scaled[:, depth] *= 1e3 * max(1.0, lat_span / span)
+                k_lat = min(n, 8)
+                _, idx_lat = cKDTree(scaled).query(scaled[poor], k=k_lat)
+                idx_lat = np.asarray(idx_lat, dtype=int).reshape(len(poor), k_lat)
+                poor_nbrs = np.concatenate([nbrs[poor], idx_lat], axis=1)
+                poor_good, poor_grad = fit_gradients(poor, poor_nbrs)
+                good[poor] = poor_good
+                gradients[poor] = poor_grad
+
+        if not np.any(good):
             return 0.0
-        return float(np.max(dpsi[nodes, pick][chosen] / dz[nodes, pick][chosen]))
+        return float(np.max(np.abs(gradients[good, depth])))
 
     def check_breakdown(self, my_d):
         """The largest breakdown integral of a field of more dimensions over
@@ -802,7 +876,7 @@ class DevsimField:
             cache[key] = (message, None)
             raise ValueError(message)
         cache[key] = (None, float(largest))
-        return largest
+        return float(largest)
 
     def get_e_field_cached(self, x, y, z):
         try:
