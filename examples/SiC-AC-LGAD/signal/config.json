@@ -3,7 +3,8 @@
   "device": "SiC-AC-LGAD",
   "field": {
     "voltage": null,
-    "irradiation_flux": null
+    "irradiation_flux": null,
+    "mode": "full"
   },
   "deposit": {
     "g4setup": "device_alone",
