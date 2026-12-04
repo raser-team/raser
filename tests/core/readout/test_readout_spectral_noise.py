@@ -158,3 +158,29 @@ def test_fft_bin_edges_share_boundaries_without_overlap_or_gap():
     )
     expected_gap = gap_band[1] - gap_band[0]
     assert np.var(gap_samples) == pytest.approx(expected_gap, rel=0.25)
+
+
+def test_fft_bin_edges_nyquist_upper_bound_captures_full_band():
+    fs_hz = 2.4
+    dt_s = 1.0 / fs_hz
+    bins = 7
+    record = RECORD * bins
+    centres = np.fft.rfftfreq(record, d=dt_s)
+    assert float(centres[-1]) < 0.5 / dt_s
+
+    edges = _fft_bin_edges(record, dt_s)
+    assert edges[-1] == 0.5 / dt_s
+    assert np.all(np.diff(edges) > 0.0)
+
+    nyquist_band = [1.1999999999999997, 1.2]
+    freqs, amps = _validate_spectrum(nyquist_band, [1.0, 1.0])
+    f0, f1, a0, a1, span = _positive_segments(freqs, amps)
+    bin_powers = _integrate_band_grid(f0, f1, a0, a1, span, edges[:-1], edges[1:])
+    expected = integrate_band_power(nyquist_band, [1.0, 1.0], 0.0, 0.5 / dt_s)
+    assert expected == pytest.approx(2.220446049250313e-16, rel=1e-15, abs=0.0)
+    assert float(np.sum(bin_powers)) == pytest.approx(expected, rel=1e-15, abs=0.0)
+    assert float(bin_powers[-1]) == pytest.approx(expected, rel=1e-15, abs=0.0)
+
+    samples = noise_from_spectrum(nyquist_band, [1.0, 1.0], bins, dt_s, np.random.default_rng(0))
+    assert np.all(np.isfinite(samples))
+    assert np.any(samples != 0.0)

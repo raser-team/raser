@@ -336,8 +336,17 @@ def _tube_bounds_um(elem, scalars):
     if deltaphi >= 2.0 * math.pi:
         return ([-rmax, -rmax, -hz], [rmax, rmax, hz])
 
-    phi1 = startphi
-    phi2 = _finite_real(startphi + deltaphi, 'tube phi2')
+    # Match Geant4 G4Tubs::CheckSPhiAngle so large startphi keeps full precision before adding deltaphi.
+    twopi = 2.0 * math.pi
+    if startphi == 0.0:
+        phi1 = 0.0
+    elif startphi < 0.0:
+        phi1 = twopi - math.fmod(abs(startphi), twopi)
+    else:
+        phi1 = math.fmod(startphi, twopi)
+    if phi1 + deltaphi > twopi:
+        phi1 -= twopi
+    phi2 = _finite_real(phi1 + deltaphi, 'tube phi2')
     c1, s1 = math.cos(phi1), math.sin(phi1)
     c2, s2 = math.cos(phi2), math.sin(phi2)
     xs = [rmin * c1, rmax * c1, rmin * c2, rmax * c2]

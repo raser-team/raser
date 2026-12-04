@@ -195,7 +195,7 @@ def _fft_bin_edges(record: int, dt: float) -> np.ndarray:
     edges = np.empty(centres.size + 1, dtype=np.float64)
     edges[0] = 0.0
     edges[1:-1] = 0.5 * (centres[:-1] + centres[1:])
-    edges[-1] = float(centres[-1])
+    edges[-1] = max(float(centres[-1]), 0.5 / float(dt))
     return edges
 
 
