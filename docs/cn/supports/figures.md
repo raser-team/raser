@@ -108,6 +108,7 @@ RASER 画的每一张图，不论出自哪个环节、实验还是资产，也�
 | current | `collected_charge` | 本节点全部事例收集的总电荷分布 | 每个节点一张 |
 | readout | `waveform_<事例号>` | 上：输入的感应电流；下：放大器输出的电压波形（含噪声） | 单事例 |
 | readout | `schematic`、`impulse_response` | 前端放大器链各部件的原理图和对 $1\ \text{fC}$ 冲击的响应，由 `raser readout --draw` 画进 `work/afe/<链名>/plots/` | 每条放大器链一张 |
+| readout | `network_layout`、`network_waveforms`、`network_sharing`、`network_schematic` | `raser readout --draw network` 绘制阻性层俯视布局和响应波形，扫描时另绘电荷共享图，小型网络另绘电路图 | 每个网络节点一组 |
 | digitizer | `samples_<事例号>` | 模拟波形叠上数字化后的样点 | 单事例 |
 | trigger | `trigger_amplitude` | 记录与丢弃的事例的幅度分布，画出触发阈值 | 每个节点一张 |
 | reconstruction | `features_<事例号>` | 数字波形的上升沿一段，标出基线、幅度、阈值线上的 ToA，以及配置里 `reconstruction.fractions` 各比例的 CFD 时刻（画成沿上的点，旁边写比例） | 单事例 |

@@ -1,0 +1,327 @@
+import json
+
+import h5py
+import numpy as np
+import pytest
+
+from raser.cli.raser import main
+from raser.core.device.build_device import device_file
+from raser.stages import readout
+
+DT_S = readout.NETWORK_DT_S
+BINS = readout.NETWORK_BINS
+
+
+def _strip_device():
+    """A strip device with 20 RC cells of 10 um on 200 by 1000 um, two strips
+    of three cells each and 1 kOhm a square."""
+    content = json.loads(device_file("SiC_LGAD_strip").read_text(encoding="utf-8"))
+    content.update(
+        {
+            "read_ele_num": 20,
+            "read_out_contact": [{"x_span": 0, "y_span": 0, "name": "node"}],
+            "p_x": 10,
+            "l_x": 200,
+            "l_y": 1000,
+            "capacitance_pF": 0.0123,
+            "resistive_layer": {
+                "sheet_resistance": 1000.0,
+                "strips": {"left": [1, 3], "right": [16, 18]},
+            },
+        }
+    )
+    return content
+
+
+def _lbnl_device():
+    return json.loads(device_file("LBNL-SiC-AC-LGAD").read_text(encoding="utf-8"))
+
+
+def _fake_response(my_d, circuit, chain, points_um, dt=DT_S, bins=BINS, charge=1e-15):
+    """Unit output of every read-out in the first bin, for a fast node test."""
+    voltage = np.zeros((len(points_um), len(circuit.outputs), bins), dtype=np.float64)
+    voltage[:, :, 0] = 1e-3
+    return voltage
+
+
+def _network(kwargs, monkeypatch, project, field_dir):
+    (project / "device.json").write_text(json.dumps(_strip_device()))
+    monkeypatch.setattr(readout, "folder_of", lambda _: field_dir)
+    monkeypatch.setattr(readout, "field_circuit", lambda *_: (None, None, None))
+    monkeypatch.setattr(readout, "impulse_response", _fake_response)
+    kwargs["target"] = str(project)
+    kwargs.setdefault("set", ["readout.amplifier=Termination50"])
+    return readout.draw_network(kwargs)
+
+
+def test_the_short_readout_command_takes_draw_network_and_at(monkeypatch, tmp_path):
+    seen = []
+
+    def draw(kwargs):
+        seen.append(kwargs)
+        return tmp_path
+
+    monkeypatch.setattr(readout, "draw_network", draw)
+
+    assert (
+        main(["rdo", "--draw", "network", "LBNL-SiC-AC-LGAD", "--at", "250,500"]) == 0
+    )
+
+    assert len(seen) == 1
+    assert seen[0]["target"] == "LBNL-SiC-AC-LGAD"
+    assert seen[0]["draw"] == "network"
+    assert seen[0]["at"] == "250,500"
+
+
+def test_at_without_draw_network_is_refused():
+    with pytest.raises(SystemExit, match="--at can only be used with --draw network"):
+        main(["rdo", "--at", "250,500", "LBNL-SiC-AC-LGAD"])
+
+
+def test_an_object_readout_cannot_draw_is_refused():
+    with pytest.raises(SystemExit) as exc_info:
+        main(["rdo", "--draw", "schematic", "LBNL-SiC-AC-LGAD"])
+    assert exc_info.value.code == 2
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ["--scan", "readout.sheet_resistance=500,1000"],
+        ["-b"],
+        ["--dry-run"],
+        ["-s", "2"],
+        ["--seed", "1"],
+        ["--same-seeds"],
+        ["-mem", "2"],
+    ],
+)
+def test_chain_run_options_are_refused_by_draw_network(extra):
+    with pytest.raises(SystemExit, match="--draw network does not take"):
+        main(["rdo", "--draw", "network", "LBNL-SiC-AC-LGAD", *extra])
+
+
+def test_experiment_folder_uses_its_own_project_not_work_root(tmp_path, monkeypatch):
+    # Even if RASER_WORK_PATH holds a project for the same device, an explicit
+    # experiment folder must look for its field and write its network node
+    # under its own project (folder.parents[len(workflow) - 1]).
+    work = tmp_path / "work"
+    (work / "SiC_LGAD_strip").mkdir(parents=True)
+    monkeypatch.setenv("RASER_WORK_PATH", str(work))
+
+    custom_project = tmp_path / "custom_project"
+    experiment = custom_project / "signal"
+    experiment.mkdir(parents=True)
+    dev_dir = custom_project / "components" / "device"
+    dev_dir.mkdir(parents=True)
+    (dev_dir / "SiC_LGAD_strip.json").write_text(json.dumps(_strip_device()))
+    (experiment / "config.json").write_text(
+        json.dumps(
+            {
+                "workflow": "signal",
+                "device": "SiC_LGAD_strip",
+                "readout": {
+                    "amplifier": {
+                        "name": "Termination50",
+                        "Termination50": {"R1": 75.0},
+                    }
+                },
+            }
+        )
+    )
+    field_dir = custom_project / "field" / "nodes" / "f1"
+    field_dir.mkdir(parents=True)
+    seen_chains = []
+
+    def capture(my_d, circuit, chain, points_um, **kw):
+        seen_chains.append(chain)
+        return _fake_response(my_d, circuit, chain, points_um, **kw)
+
+    monkeypatch.setattr(readout, "folder_of", lambda _: field_dir)
+    monkeypatch.setattr(readout, "field_circuit", lambda *_: (None, None, None))
+    monkeypatch.setattr(readout, "impulse_response", capture)
+
+    assert main(["rdo", "--draw", "network", str(experiment), "--at", "75"]) == 0
+
+    assert not (work / "SiC_LGAD_strip" / "network").exists()
+    (node,) = [p for p in (custom_project / "network").iterdir() if p.is_dir()]
+    assert (node / "network.h5").is_file()
+    # Config element override on the final load (addressed by .cir stem) applied!
+    assert seen_chains[0]["load"]["elements"]["R1"]["ohm"] == pytest.approx(75.0)
+
+
+def test_field_device_override_in_config_is_refused(tmp_path):
+    project = tmp_path / "proj"
+    experiment = project / "signal"
+    experiment.mkdir(parents=True)
+    (project / "device.json").write_text(json.dumps(_strip_device()))
+    (experiment / "config.json").write_text(
+        json.dumps(
+            {
+                "workflow": "signal",
+                "device": "SiC_LGAD_strip",
+                "field": {"device": {"temperature": 250.0}},
+                "readout": {"amplifier": "Termination50"},
+            }
+        )
+    )
+
+    with pytest.raises(ValueError, match="field.device"):
+        main(["rdo", "--draw", "network", str(experiment)])
+
+
+def test_draw_network_of_a_device_without_a_resistive_layer_is_refused(tmp_path):
+    experiment = tmp_path / "signal"
+    experiment.mkdir()
+    (experiment / "config.json").write_text(
+        json.dumps(
+            {
+                "workflow": "signal",
+                "device": "HPK-Si-PiN",
+                "readout": {"amplifier": "Termination50"},
+            }
+        )
+    )
+
+    with pytest.raises(ValueError, match="no resistive_layer"):
+        main(["readout", "--draw", "network", str(experiment)])
+
+
+@pytest.mark.parametrize("spec", ["bad", "1,2,3", "1,,2", "nan,5", "inf,5"])
+def test_an_impulse_point_that_is_not_one_or_two_finite_numbers_is_refused(
+    spec, tmp_path
+):
+    device = tmp_path / "device.json"
+    device.write_text(json.dumps(_lbnl_device()))
+
+    with pytest.raises(ValueError, match="--at"):
+        main(
+            [
+                "rdo",
+                "--draw",
+                "network",
+                str(device),
+                "--at",
+                spec,
+                "--set",
+                "readout.amplifier=Termination50",
+            ]
+        )
+
+
+def test_an_impulse_point_off_the_rc_cells_is_refused(tmp_path):
+    device = tmp_path / "device.json"
+    device.write_text(json.dumps(_lbnl_device()))
+
+    with pytest.raises(ValueError, match="RC nodes of the layer"):
+        main(
+            [
+                "rdo",
+                "--draw",
+                "network",
+                str(device),
+                "--at",
+                "5000,500",
+                "--set",
+                "readout.amplifier=Termination50",
+            ]
+        )
+
+
+def test_scan_mode_writes_the_network_node_and_its_figures(
+    tmp_path, monkeypatch, capsys
+):
+    project = tmp_path / "project"
+    project.mkdir()
+    field = tmp_path / "field-node"
+
+    node = _network({}, monkeypatch, project, field)
+
+    assert node.parent == project / "network"
+    with h5py.File(str(node / "network.h5"), "r") as file:
+        assert file.attrs["dt"] == pytest.approx(DT_S)
+        assert file.attrs["charge"] == pytest.approx(1e-15)
+        assert list(file.attrs["electrodes"]) == ["left", "right"]
+        values = json.loads(file.attrs["device_circuit"])
+        assert values["sheet_resistance"]["ohm"] == pytest.approx(1000.0)
+        assert file["point"].shape == (20, 2)
+        assert file["voltage"].shape == (20, 2, BINS)
+        assert file["point"].dtype == np.float64
+        assert file["voltage"].dtype == np.float64
+    record = json.loads((node / "node.json").read_text())
+    assert record["state"] == "done"
+    assert record["stage"] == "network"
+    assert record["notes"] == {"mode": "scan", "points": 20}
+    assert record["inputs"]["mode"] == "scan"
+    assert record["inputs"]["dt"] == pytest.approx(DT_S)
+    assert record["inputs"]["bins"] == BINS
+    assert record["inputs"]["charge"] == pytest.approx(1e-15)
+    plots = node / "plots"
+    for name in (
+        "network_layout.png",
+        "network_sharing.png",
+        "network_waveforms.png",
+        "network_schematic.png",
+    ):
+        assert (plots / name).is_file()
+        assert (plots / name).stat().st_size > 0
+    assert (plots / "network_layout.pdf").is_file()
+    assert (plots / "network_sharing.pdf").is_file()
+    assert (plots / "network_waveforms.pdf").is_file()
+
+    again = _network({}, monkeypatch, project, field)
+    assert again == node
+    assert "reusing its node" in capsys.readouterr().out
+
+
+def test_point_mode_writes_no_sharing_figure(tmp_path, monkeypatch):
+    project = tmp_path / "project"
+    project.mkdir()
+
+    node = _network({"at": "75,500"}, monkeypatch, project, tmp_path / "field-node")
+
+    with h5py.File(str(node / "network.h5"), "r") as file:
+        assert file["point"].shape == (1, 2)
+        assert file["voltage"].shape == (1, 2, BINS)
+        np.testing.assert_allclose(file["point"][0], [75.0, 500.0])
+    record = json.loads((node / "node.json").read_text())
+    assert record["notes"] == {"mode": "point", "points": 1}
+    plots = node / "plots"
+    assert (plots / "network_layout.png").is_file()
+    assert (plots / "network_waveforms.png").is_file()
+    assert not (plots / "network_sharing.png").exists()
+
+
+@pytest.mark.ngspice
+def test_a_real_strip_device_draws_a_network_of_one_real_impulse(tmp_path, monkeypatch):
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "device.json").write_text(json.dumps(_strip_device()))
+    signal = project / "signal"
+    signal.mkdir()
+    (signal / "config.json").write_text(
+        json.dumps({"readout": {"amplifier": "Termination50"}})
+    )
+    # The field solved no capacitance and a fully depleted device at its bias.
+    field = project / "field" / "nodes" / "fixed"
+    field.mkdir(parents=True)
+    (field / "node.json").write_text(json.dumps({"solved": {"undepleted": [740.0]}}))
+    (field / "740.0V.undepleted.json").write_text(
+        json.dumps({"undepleted_width_um": 0.0})
+    )
+    monkeypatch.setattr(readout, "folder_of", lambda _: field)
+
+    assert main(["rdo", "--draw", "network", str(project), "--at", "75,500"]) == 0
+
+    (node,) = [path for path in (project / "network").iterdir() if path.is_dir()]
+    with h5py.File(str(node / "network.h5"), "r") as file:
+        point = np.asarray(file["point"], dtype=np.float64)
+        voltage = np.asarray(file["voltage"], dtype=np.float64)
+    np.testing.assert_allclose(point, [[75.0, 500.0]])
+    assert voltage.shape == (1, 2, BINS)
+    assert np.abs(voltage).max() > 0
+    charge_fc = np.abs(voltage.sum(axis=-1)).sum() * DT_S / 50.0 * 1e15
+    assert charge_fc == pytest.approx(1.0, rel=0.05)
+    plots = node / "plots"
+    assert (plots / "network_layout.png").is_file()
+    assert (plots / "network_waveforms.png").is_file()

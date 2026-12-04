@@ -18,6 +18,7 @@
 | `raser deposit [路径] [<source>]`（短命令 `dep`） | 在当前文件夹或给定路径的实验上跑到 `deposit`（用 Geant4 算粒子沉积的能量），缺的上游自动补上；`<source>` 可在命令行直接指定能量沉积源 | [stages/deposit.md](stages/deposit.md) |
 | `raser current [路径]`（短命令 `cur`） | 在当前文件夹或给定路径的实验上跑到 `current`（让载流子在场中漂移，算电极上的感应电流），缺的上游自动补上 | [stages/current.md](stages/current.md) |
 | `raser readout [路径]`（短命令 `rdo`） | 在当前文件夹或给定路径的实验上跑到 `readout`（把电流送进器件等效电路和前端放大器，得到波形），缺的上游自动补上 | [stages/readout.md](stages/readout.md) |
+| `raser readout --draw {schematic,impulse_response,network} [路径]` | 绘制前端放大器链的原理图或冲激响应，或绘制器件的阻性层网络 | [stages/readout.md](stages/readout.md) |
 | `raser digitizer [路径]`（短命令 `digi`） | 在当前文件夹或给定路径的实验上跑到 `digitizer`（按示波器或数字化板的采样和量化把波形变成数字波形），缺的上游自动补上 | [stages/digitizer.md](stages/digitizer.md) |
 | `raser trigger [路径]`（短命令 `trig`） | 在当前文件夹或给定路径的实验上跑到 `trigger`（按真实触发设备的条件决定记录哪些事例），缺的上游自动补上 | [stages/trigger.md](stages/trigger.md) |
 | `raser reconstruction [路径]`（短命令 `reco`） | 在当前文件夹或给定路径的实验上跑到 `reconstruction`（从波形里取击中时间和幅度，束流测试里做径迹拟合），缺的上游自动补上 | [stages/reconstruction.md](stages/reconstruction.md) |

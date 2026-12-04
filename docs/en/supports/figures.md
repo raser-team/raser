@@ -108,6 +108,7 @@ Each stage draws at least the figures listed below. "Per-event" figures are draw
 | current | `collected_charge` | Total collected charge distribution across all events in this node | One per node |
 | readout | `waveform_<event>` | Top: input induced current; bottom: amplifier output voltage waveform (including noise) | Per event |
 | readout | `schematic`, `impulse_response` | Schematics of the parts of the front-end amplifier chain and its response to a $1\ \text{fC}$ impulse, drawn by `raser readout --draw` into `work/afe/<chain>/plots/` | One per amplifier chain |
+| readout | `network_layout`, `network_waveforms`, `network_sharing`, `network_schematic` | `raser readout --draw network` draws the resistive-layer layout and waveforms, plus charge sharing for a scan and a schematic for a small network | One set per network node |
 | digitizer | `samples_<event>` | Analog waveform overlaid with digitized samples | Per event |
 | trigger | `trigger_amplitude` | Amplitude distributions of recorded and discarded events, with the trigger threshold drawn | One per node |
 | reconstruction | `features_<event>` | Rising-edge section of the digital waveform, annotated with baseline, amplitude, ToA on the threshold line, and the CFD time of each fraction in `reconstruction.fractions` (drawn as points on the edge, labelled with the fraction) | Per event |
