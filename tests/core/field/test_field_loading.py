@@ -541,3 +541,42 @@ def test_unstructured_3d_interpolation_rejects_invalid_bins(
     points, values = depth_cloud
     with pytest.raises(ValueError, match=message):
         interpolate_3d({"points": points, "values": values}, bins=bins)
+
+
+def test_a_field_marked_without_trapping_loads_and_refuses_trapping_queries(
+    tmp_path: Path,
+) -> None:
+    _solved(tmp_path, ["z"])
+    (tmp_path / "TrappingRate_p_57V.pkl").unlink()
+    (tmp_path / "TrappingRate_n_57V.pkl").unlink()
+    (tmp_path / "node.json").write_text(
+        json.dumps({"axes": ["z"], "trapping": {"available": False, "source": "none"}})
+    )
+
+    field = _field(tmp_path)
+    assert field.has_trapping is False
+    assert field.TrappingRate_n is None
+    assert field.TrappingRate_p is None
+    assert field.get_potential(0.0, 0.0, 25.0) == pytest.approx(28.5)
+    assert field.get_e_field(0.0, 0.0, 25.0)[2] == pytest.approx(-57.0 / 0.005)
+
+    for method in (
+        field.get_trap_e,
+        field.get_trap_h,
+        field.get_trap_e_cached,
+        field.get_trap_h_cached,
+    ):
+        with pytest.raises(ValueError, match="has no .* trapping rate"):
+            method(0.0, 0.0, 25.0)
+
+
+def test_cached_trapping_queries_do_not_swallow_out_of_bounds_errors(
+    tmp_path: Path,
+) -> None:
+    _solved(tmp_path, ["z"])
+    field = _field(tmp_path)
+
+    with pytest.raises(ValueError):
+        field.get_trap_e_cached(0.0, 0.0, 100.0)
+    with pytest.raises(ValueError):
+        field.get_trap_h_cached(0.0, 0.0, 100.0)

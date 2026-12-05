@@ -202,3 +202,77 @@ def test_emptying_devsim_keeps_the_linear_solver_it_had(
 def test_a_mode_that_is_not_there_yet_is_refused() -> None:
     with pytest.raises(NotImplementedError, match="semi_fast mode"):
         field.solve(_parsed("--mode", "semi_fast"))
+
+
+@pytest.mark.parametrize("mode", ["tdr", "lifetime"])
+def test_tcad_trapping_option_without_ext_is_refused(mode: str) -> None:
+    parsed = _parsed("--tcad-trapping", mode)
+    with pytest.raises(ValueError, match="--tcad-trapping is only valid with -ext"):
+        field.settings(parsed)
+    with pytest.raises(ValueError, match="--tcad-trapping is only valid with -ext"):
+        field.job_command(parsed)
+    with pytest.raises(ValueError, match="--tcad-trapping is only valid with -ext"):
+        field.solve(parsed)
+    with pytest.raises(ValueError, match="--tcad-trapping is only valid with -ext"):
+        field.run(parsed)
+
+
+def test_tcad_trapping_mode_changes_node_fingerprint_and_preserves_default_compatibility(
+    tmp_path: Path,
+) -> None:
+    tdr = tmp_path / "device.tdr"
+    tdr.write_bytes(b"synthetic-tdr-payload")
+    device = device_json("HPK-Si-PiN")
+
+    non_tcad = field.settings(_parsed("-bias", "100"))
+    assert non_tcad == {"umf": False, "imported": None}
+    assert "tcad_trapping" not in non_tcad
+
+    default_import = field.settings(_parsed("-ext", str(tdr)))
+    explicit_tdr = field.settings(_parsed("-ext", str(tdr), "--tcad-trapping", "tdr"))
+    lifetime_import = field.settings(_parsed("-ext", str(tdr), "--tcad-trapping", "lifetime"))
+
+    assert default_import == explicit_tdr
+    assert "tcad_trapping" not in default_import
+    assert lifetime_import["tcad_trapping"] == "lifetime"
+    assert lifetime_import["imported"] == default_import["imported"]
+
+    node_default = nodes.node_of(
+        {"settings": field._settings(_parsed("-ext", str(tdr)), device), "read": _read()}
+    )
+    node_lifetime = nodes.node_of(
+        {
+            "settings": field._settings(
+                _parsed("-ext", str(tdr), "--tcad-trapping", "lifetime"), device
+            ),
+            "read": _read(),
+        }
+    )
+    assert node_default != node_lifetime
+
+    cmd_default = field.job_command(_parsed("-ext", str(tdr)))
+    assert all(not word.startswith("--tcad-trapping") for word in cmd_default)
+    cmd_lifetime = field.job_command(_parsed("-ext", str(tdr), "--tcad-trapping", "lifetime"))
+    assert "--tcad-trapping=lifetime" in cmd_lifetime
+
+
+def test_import_forwards_tcad_trapping_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from raser.core.field import tcad
+
+    tdr = tmp_path / "device.tdr"
+    tdr.write_bytes(b"synthetic-tdr-payload")
+    seen: list[tuple[Any, ...]] = []
+
+    def fake_import(path, my_d, folder, asked, flip, trapping="tdr"):
+        seen.append((path, my_d.det_name, folder, asked, flip, trapping))
+        return -200.0
+
+    monkeypatch.setattr(tcad, "import_field", fake_import)
+    parsed = _parsed("-ext", str(tdr), "--tcad-trapping", "lifetime", "-bias", "-200")
+    parsed["_run_path"] = str(tmp_path / "node")
+
+    field._import(parsed)
+
+    assert seen == [(str(tdr), "HPK-Si-PiN", str(tmp_path / "node"), -200.0, False, "lifetime")]
