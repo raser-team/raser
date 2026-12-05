@@ -469,17 +469,21 @@ def job_command(kwargs):
 def settings(kwargs):
     """What of the command line of a field changes the field it solves: the
     linear solver -umf asks for, and the content of the TCAD file of -ext
-    (with its coordinate flip and any non-default trapping mode). Other ones make the folder of
-    the field out of date and solved anew."""
+    with the trapping mode and the direction of its coordinates. Other ones
+    make the folder of the field out of date and solved anew.
+
+    A TCAD import always records its trapping mode and whether its coordinates
+    are flipped, so that a node imported under one mode or direction is not
+    taken for one imported under another. A field solved by devsim records
+    neither."""
     trapping = _tcad_trapping(kwargs)
     imported = None
     if kwargs.get("input") is not None:
         imported = hashlib.sha256(Path(kwargs["input"]).read_bytes()).hexdigest()
     result = {"umf": bool(kwargs.get("umf")), "imported": imported}
     if imported is not None:
+        result["tcad_trapping"] = trapping
         result["flip"] = bool(kwargs.get("flip"))
-        if trapping != "tdr":
-            result["tcad_trapping"] = trapping
     return result
 
 
@@ -578,6 +582,15 @@ def start(kwargs, options, files):
         raise ValueError("config.json has no field.mode")
     # Every setting of the field is given: its config may hold none.
     words = ["field", device["det_name"], "-bias", str(my_d.voltage), "--mode", options["mode"]]
+    # A TCAD import of the command keeps its file, trapping mode and direction
+    # in the field job it starts: without them the job would solve a field of
+    # the device instead of importing the one the command was given.
+    if kwargs.get("input") is not None:
+        words += [f"-ext={os.path.abspath(kwargs['input'])}"]
+        if kwargs.get("tcad_trapping") is not None:
+            words += [f"--tcad-trapping={_tcad_trapping(kwargs)}"]
+    if kwargs.get("flip"):
+        words += ["-flip"]
     parser = argparse.ArgumentParser(prog="raser")
     register(parser.add_subparsers(dest="_command"))
     field_kwargs = vars(parser.parse_args(words))

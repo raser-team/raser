@@ -194,7 +194,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 
 求解场节点时，按以下顺序核对输入、加锁并启动作业进程：
 
-1. **提取求解开关的指纹项（`settings(kwargs)`）**：先校验 `--tcad-trapping`（未带 `-ext`/`--extract` 传入即抛出 `ValueError`）。令 `imported = None`；若打开了 TCAD 导入（`kwargs.get("input") is not None`），读取 `Path(kwargs["input"]).read_bytes()` 的完整 64 位小写十六进制 SHA-256 摘要赋给 `imported`。返回 `{"umf": bool(kwargs.get("umf")), "imported": imported}`；当 TCAD 导入时另加入 `"flip": bool(kwargs.get("flip"))`，且 `--tcad-trapping` 取非默认模式（如 `"lifetime"`）时另加入 `"tcad_trapping": <模式>`，防止切换模式后复用旧场节点；UMFPACK 与 TCAD 导入都未打开时为 `{"umf": False, "imported": None}`。
+1. **提取求解开关的指纹项（`settings(kwargs)`）**：先校验 `--tcad-trapping`（未带 `-ext`/`--extract` 传入即抛出 `ValueError`）。令 `imported = None`；若打开了 TCAD 导入（`kwargs.get("input") is not None`），读取 `Path(kwargs["input"]).read_bytes()` 的完整 64 位小写十六进制 SHA-256 摘要赋给 `imported`。返回 `{"umf": bool(kwargs.get("umf")), "imported": imported}`；只要是 TCAD 导入就**始终**再加入 `"tcad_trapping": <模式>`（默认也是 `"tdr"`）与 `"flip": bool(kwargs.get("flip"))`：旧节点没有 `tcad_trapping`，默认模式的旧节点——里面可能把复合率当俘获率——不会因指纹相同被复用，`-flip` 与不翻转也不会共用节点。UMFPACK 与 TCAD 导入都未打开时为 `{"umf": False, "imported": None}`，非 TCAD 的 DEVSIM 场节点不受影响。
 2. **核对节点指纹与复用**：将 `field` 环节用到的设置值（含 `settings`、所选网格及其文件的 SHA-256 哈希）与器件组件文件中 `field` 读取的部分（器件 `"field"` 段，以及 `Reading` 记录进 `"read"` 的器件属性、顶层与一级嵌套 JSON 键）汇总取指纹作为 `<节点号>`。设置值里的偏压在 TCAD 导入时取 `tcad.bias_of` 从 TDR 文件读到的偏压电极电压，辐照注量取 `_flux_of_run` 的返回值：
    - 若对应场节点在 `work/<器件>/field/nodes/<节点号>/` 下已存在且已完成求解，直接复用该节点；若当前代码版本与 `node.json` 记录不一致，打印一条提示，结果照常复用。
    - 若需要求解或补算子任务，对该节点单独加锁（写到一半的节点带 `.part` 后缀，写完才改为正式名字，`find` 跳过带 `.part` 后缀的目录），并在 `node.json` 中记录输入、代码版本、运行环境与运行状态。已有正式名字的节点：TCAD 导入在 `_weighting_written(folder, device, asked["voltage"])` 为假时调用 `_complete_import`，由 `tcad.complete_weighting(kwargs["input"], my_d, folder, kwargs["bias"], kwargs["flip"])` 从同一文件补写所缺的权重场文件，打印 `f"{folder}: the weighting field of {kwargs['input']} at {bias} V"`，为真时与 HEMT 器件一样打印 `f"{folder}: already solved"`；其余器件就地补算它缺的子任务。
@@ -275,8 +275,8 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 | --- | --- | --- | --- | --- |
 | `settings` 字典 | `umf` | `bool` | 无 | 是否打开 UMFPACK 线性求解器开关 |
 | `settings` 字典 | `imported` | `str \| None` | 无 | TCAD 导入的 TDR 文件的完整 64 位 SHA-256 哈希，未导入为 `None` |
-| `settings` 字典 | `flip` | `bool` | 无 | TCAD 导入时是否翻转坐标；未导入时没有这个键 |
-| `settings` 字典 | `tcad_trapping`（可选） | `str` | 无 | 仅在 TCAD 导入且 `--tcad-trapping` 取非默认值（`"lifetime"`）时出现，纳入场节点指纹 |
+| `settings` 字典 | `tcad_trapping`（仅 TCAD 导入） | `str` | 无 | TCAD 导入时为 `"tdr"`（默认）或 `"lifetime"`，纳入场节点指纹 |
+| `settings` 字典 | `flip`（仅 TCAD 导入） | `bool` | 无 | TCAD 导入时是否反转坐标列序（`-flip`），纳入场节点指纹 |
 | `point` 电容字典 | `voltage_V` | `float` | $\text{V}$ | 单点小信号电容求解偏置电压 |
 | `point` 电容字典 | `specific_capacitance_pF` | `float` | 1D $\text{pF/cm}^2$，2D $\text{pF/cm}$，3D $\text{pF}$ | 网格比电容（3D 为器件电容） |
 | `point` 电容字典 | `per` | `str` | 无 | 比电容归一化基准：`"cm^2"`、`"cm"` 或 `"device"` |
@@ -303,7 +303,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 - **子任务**：IV 扫描从 `0 V` 扫到目标偏压求解电势与电场并输出 IV 曲线；单点电容从已有 `<V>V.devsim` 重载该偏压做小信号电容求解，写出 `<V>V.cv.json`；权重场读取同偏压 `Conductive_<V>V.pkl` 求解各读出电极权重场并存下它到其余电极的电容（单节距重复排布的条形电极另算条间互容），读出取它作结电容。三个都不打开时做整套求解：含沿途 CV 的偏压扫描，在目标偏压求单点电容，再求权重场。
 - **噪声**：偏压扫描各曲线采样点额外求解并绘制器件噪声电流（HEMT `drift_diffusion_v1` 分支下丢弃）。
 - **UMFPACK**：求解前加载 `devsim.umfpack.umfshim`，切至 UMFPACK 线性求解器。
-- **TCAD 导入**：给出 Sentaurus TDR 文件（`-ext`/`--extract`），跳过 DEVSIM 偏压扫描，导入体区场并在其网格上求权重场；坐标翻转（`-flip`）只配合 TCAD 导入，反转节点坐标列序，2D 绘图同步交换 `x` 与 `y` 轴；俘获率导入模式由 `--tcad-trapping {tdr,lifetime}` 指定（仅可配合 `-ext` 使用，未带 `-ext` 传入即报 `ValueError`）：默认 `tdr` 严格读取单位为 `s^-1` 或 `1/s` 的自定义 `TrappingRate_n`/`TrappingRate_p`（缺失时记录 `trapping.available = false` 而不写俘获率文件，下游开启俘获时直接报 `ValueError`），显式传入 `--tcad-trapping lifetime` 时要求单位为 `s` 的正有限 `eLifetime`/`hLifetime` 并按 `1 / eLifetime`、`1 / hLifetime` 写出俘获率。
+- **TCAD 导入**：给出 Sentaurus TDR 文件（`-ext`/`--extract`），跳过 DEVSIM 偏压扫描，导入体区场并在其网格上求权重场；坐标翻转（`-flip`）只配合 TCAD 导入，反转节点坐标列序（2D 绘图交换 `x` 与 `y` 轴，3D 的 `points[:, ::-1]` 与导电区、权重势一致）；俘获率导入模式由 `--tcad-trapping {tdr,lifetime}` 指定（仅可配合 `-ext` 使用，未带 `-ext` 传入即报 `ValueError`）：默认 `tdr` 严格读取单位为 `s^-1` 或 `1/s` 的自定义 `TrappingRate_n`/`TrappingRate_p`（缺失时把该偏压记为 `trapping.by_bias.<V>.available = false` 而不写俘获率文件，重导时删除该偏压旧俘获文件和旧图，下游开启俘获时直接报 `ValueError`），显式传入 `--tcad-trapping lifetime` 时要求单位为 `s` 的正有限 `eLifetime`/`hLifetime` 并按 `1 / eLifetime`、`1 / hLifetime` 写出俘获率。实验目录入口（`raser field <实验目录>`）需要启动共享场作业时，把命令行的 `-ext` 绝对路径、`-flip` 与 `--tcad-trapping` 原样透传给该场作业，作业因此导入同一份 TDR，而不是改去解器件自己的场。
 
 单场节点单作业执行、固定子任务顺序 `iv → cv → wf`、整套求解时沿途算 CV、只实现 `field.mode` 为 `"full"`、DEVSIM 重置保留参数列表、集群唤醒重试次数与递归深度上限都写死在代码里。
 

@@ -217,7 +217,7 @@ def test_tcad_trapping_option_without_ext_is_refused(mode: str) -> None:
         field.run(parsed)
 
 
-def test_tcad_trapping_mode_changes_node_fingerprint_and_preserves_default_compatibility(
+def test_tcad_trapping_mode_and_flip_change_the_node_fingerprint(
     tmp_path: Path,
 ) -> None:
     tdr = tmp_path / "device.tdr"
@@ -227,33 +227,75 @@ def test_tcad_trapping_mode_changes_node_fingerprint_and_preserves_default_compa
     non_tcad = field.settings(_parsed("-bias", "100"))
     assert non_tcad == {"umf": False, "imported": None}
     assert "tcad_trapping" not in non_tcad
+    assert "flip" not in non_tcad
 
     default_import = field.settings(_parsed("-ext", str(tdr)))
     explicit_tdr = field.settings(_parsed("-ext", str(tdr), "--tcad-trapping", "tdr"))
     lifetime_import = field.settings(_parsed("-ext", str(tdr), "--tcad-trapping", "lifetime"))
+    flipped_import = field.settings(_parsed("-ext", str(tdr), "-flip"))
 
     assert default_import == explicit_tdr
-    assert "tcad_trapping" not in default_import
+    # a TCAD import always records its mode and direction, so that a field
+    # imported before them, or under the other mode, is not reused
+    assert default_import["tcad_trapping"] == "tdr"
+    assert default_import["flip"] is False
     assert lifetime_import["tcad_trapping"] == "lifetime"
     assert lifetime_import["imported"] == default_import["imported"]
+    assert flipped_import["flip"] is True
+    assert flipped_import != default_import
 
-    node_default = nodes.node_of(
-        {"settings": field._settings(_parsed("-ext", str(tdr)), device), "read": _read()}
-    )
-    node_lifetime = nodes.node_of(
-        {
-            "settings": field._settings(
-                _parsed("-ext", str(tdr), "--tcad-trapping", "lifetime"), device
-            ),
-            "read": _read(),
+    for arguments in (
+        ("-ext", str(tdr)),
+        ("-ext", str(tdr), "--tcad-trapping", "lifetime"),
+        ("-ext", str(tdr), "-flip"),
+    ):
+        node = nodes.node_of(
+            {"settings": field._settings(_parsed(*arguments), device), "read": _read()}
+        )
+        assert node not in {
+            nodes.node_of(
+                {"settings": field._settings(_parsed(*other), device), "read": _read()}
+            )
+            for other in (
+                ("-ext", str(tdr)),
+                ("-ext", str(tdr), "--tcad-trapping", "lifetime"),
+                ("-ext", str(tdr), "-flip"),
+            )
+            if other != arguments
         }
-    )
-    assert node_default != node_lifetime
 
     cmd_default = field.job_command(_parsed("-ext", str(tdr)))
     assert all(not word.startswith("--tcad-trapping") for word in cmd_default)
     cmd_lifetime = field.job_command(_parsed("-ext", str(tdr), "--tcad-trapping", "lifetime"))
     assert "--tcad-trapping=lifetime" in cmd_lifetime
+
+
+def test_an_experiment_folder_forwards_its_tcad_import_to_the_field_job(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tdr = tmp_path / "device.tdr"
+    tdr.write_bytes(b"synthetic-tdr-payload")
+    seen: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        field,
+        "execute",
+        lambda workflow, kwargs, **more: seen.append(kwargs),
+    )
+    parsed = _parsed("-ext", str(tdr), "--tcad-trapping", "lifetime", "-flip")
+
+    field.start(
+        parsed,
+        {"mode": "full", "irradiation_flux": None, "voltage": 200.0},
+        {"device": device_json("HPK-Si-PiN")},
+    )
+
+    (job,) = seen
+    assert job["input"] == str(tdr)
+    assert job["tcad_trapping"] == "lifetime"
+    assert job["flip"] is True
+    assert job["bias"] == pytest.approx(200.0)
+    assert field.settings(job)["tcad_trapping"] == "lifetime"
+    assert field.settings(job)["flip"] is True
 
 
 def test_import_forwards_tcad_trapping_mode(
