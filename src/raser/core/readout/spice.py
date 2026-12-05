@@ -85,7 +85,10 @@ def _ngspice():
 
 def _run(netlist_text, raw, dt, bins):
     """Run ngspice on the netlist and return the vectors it wrote to raw on
-    the bins of the induced currents, shape (vectors, bins)."""
+    the bins of the induced currents, shape (vectors, bins). What it wrote
+    has to be numbers along one time axis that goes on to the last bin, or
+    RuntimeError is raised: between its points the vectors are taken as
+    straight lines, which says nothing of a run that stopped early."""
     netlist = Path(raw).with_name("run.cir")
     netlist.write_text(netlist_text, encoding="utf-8")
     subprocess.run(
@@ -95,9 +98,19 @@ def _run(netlist_text, raw, dt, bins):
         text=True,
     )
     data = np.loadtxt(raw, dtype=np.float64, ndmin=2)
+    if not data.size or not np.isfinite(data).all():
+        raise RuntimeError(f"ngspice wrote no values, or values that are not finite, to {raw}")
     # wrdata writes a time column before each vector
     solved_times = data[:, 0]
     since_start = _bin_centres(dt, bins)
+    if (data[:, ::2] != solved_times[:, np.newaxis]).any() or (np.diff(solved_times) < 0).any():
+        raise RuntimeError(f"The time columns ngspice wrote to {raw} differ, or go back")
+    if not solved_times[0] <= since_start[0] <= since_start[-1] <= solved_times[-1]:
+        raise RuntimeError(
+            f"The transient ngspice wrote to {raw} is from {solved_times[0]:.9g} s "
+            f"to {solved_times[-1]:.9g} s: the bins are from {since_start[0]:.9g} s "
+            f"to {since_start[-1]:.9g} s"
+        )
     return np.array(
         [
             np.interp(since_start, solved_times, data[:, column])

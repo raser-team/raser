@@ -274,6 +274,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
 2. **批处理求解与时间箱中心插值（`_run`、`solve`、`short_circuit_currents`）**：
    - 在 `tempfile.TemporaryDirectory()` 创建的临时目录中，将网表写入 `run.cir`，调用 `subprocess.run([_ngspice(), "-b", str(netlist)], check=True, capture_output=True, text=True)` 执行批处理仿真（`ngspice` 返回非零退出码时抛出 `subprocess.CalledProcessError`）。
    - 用 `np.loadtxt(raw, dtype=np.float64, ndmin=2)` 读取 `wrdata` 输出文件 `out.raw`。`ngspice` 的 `wrdata` 在每个导出向量前都写一列时间，因此第 `0` 列 `solved_times = data[:, 0]` 为求解时刻序列，各输出通道的电压（或短路电流）位于奇数列 `column = 1, 3, 5, ...`。
+   - 读回的内容先检查，有下列情形之一时抛出 `RuntimeError`：没有数据，或含非有限值；某个向量前的时间列与第 `0` 列不同，或时间倒退（相邻时刻相等不算，`wrdata` 写出的位数有限）；`solved_times` 的首尾没有包住第一个到最后一个时间箱中心。跑完的瞬态止于 $(n_{\text{bin}} + 1)\,\Delta t$，比最后一个时间箱中心晚半个时间箱。
    - 对每个奇数列，调用 `np.interp(since_start, solved_times, data[:, column])` 按式 (4) 线性插值到时间箱中心 $t_m = (m + 1.5)\,\Delta t$（$m = 0, \dots, n_{\text{bin}} - 1$），返回形状为 `(outputs, bins)` 的二维 `float64` 数组。
 3. **条形行局部电路自适应扩展（`_solve_part`，`job.py`）**：
    - 当 `write_waveforms` 收到非 `None` 的回调函数 `part_of(hit, margin)`（用于单接触重复条形行探测器，见 [field.md](field.md) 的 `part_of_row`）且当事例存在非零电流电极列表 `hit` 时，围绕受击条动态扩展局部电路求解：
