@@ -1,6 +1,6 @@
 #!/usr/bin/env python3 
 import math
-from raser.core.deposit.geant4.g4ppyy_runtime import g4b
+from raser.core.deposit.geant4.g4ppyy_runtime import claim_run, g4b
 g4b.include("G4VUserDetectorConstruction.hh")
 g4b.include("G4UserLimits.hh")
 g4b.include("G4VUserActionInitialization.hh")
@@ -25,6 +25,7 @@ def simulate_bunches(g4_dic, seed, my_d):
     energies [MeV], and the energy left in the pad [MeV]. A bunch without a
     step in a pad holds [[0, 0, 0]] and [0] there.
     """
+    claim_run()
     global s_eventIDs,s_edep_devices,s_p_steps,s_energy_steps
     s_eventIDs,s_edep_devices,s_p_steps,s_energy_steps = {}, {}, {}, {}
 

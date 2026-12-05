@@ -7,7 +7,7 @@ Description:  interaction.py
 
 from typing import Any
 
-from raser.core.deposit.geant4.g4ppyy_runtime import g4b, hand_to_geant4
+from raser.core.deposit.geant4.g4ppyy_runtime import claim_run, g4b, hand_to_geant4
 from raser.supports.paths import component_path
 
 from ..deposits import Deposits, deposits_of_steps, joined
@@ -71,6 +71,16 @@ class GeneralG4Interaction:
         self.layout = layout
         self.geant4_model = g4_dic["geant4_model"]
 
+        claim_run()
+        self._set_up(g4_dic, g4_seed, MyDetectorConstruction, MyActionInitialization)
+        self.beam_on()
+
+        self._closed = False
+
+    def _set_up(self, g4_dic, g4_seed, MyDetectorConstruction, MyActionInitialization):
+        """Builds the run and gives it to the run manager."""
+        devices = self.devices
+        layout = self.layout
         if (
             self.geant4_model == "gdml_import"
             and MyDetectorConstruction is GeneralDetectorConstruction
@@ -151,10 +161,6 @@ class GeneralG4Interaction:
             ),
         )
         self.g4RunManager.SetUserInitialization(self.action_initialization)
-
-        self.beam_on()
-
-        self._closed = False
 
     def beam_on(self):
         UImanager = g4b.G4UImanager.GetUIpointer()

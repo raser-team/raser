@@ -61,6 +61,14 @@ def view_geometry(
             raise RuntimeError(f"Geant4 refused the command {text!r} (status {status})")
 
     class ViewedG4Interaction(GeneralG4Interaction):
+        def _set_up(self, *arguments):
+            # The session of a driver with a window must exist before the run
+            # manager, in the current working directory.
+            self.session = None
+            if driver.upper() not in _DRIVERS_WITHOUT_SESSION:
+                self.session = g4b.G4UIExecutive(1, [os.getcwd()])
+            super()._set_up(*arguments)
+
         def beam_on(self):
             vis_manager = g4b.cppyy.gbl.G4VVisManager.GetConcreteInstance()
             if not vis_manager:
@@ -95,11 +103,6 @@ def view_geometry(
             elif output:
                 command("/vis/ogl/export")
 
-    # The session of a driver with a window must exist before the run
-    # manager, in the current working directory.
-    session = None
-    if driver.upper() not in _DRIVERS_WITHOUT_SESSION:
-        session = g4b.G4UIExecutive(1, [os.getcwd()])
     layout = layout_of(devices, g4setup)
     windows = {slot: (None, None) for slot in devices}
     configuration = g4_configuration(
@@ -107,8 +110,8 @@ def view_geometry(
     )
     my_g4 = ViewedG4Interaction(devices, layout, tilted(configuration, layout), g4_seed)
     try:
-        if session is not None:
-            session.SessionStart()
+        if my_g4.session is not None:
+            my_g4.session.SessionStart()
     finally:
         hand_to_geant4(my_g4.visManager)
         my_g4.visManager = None

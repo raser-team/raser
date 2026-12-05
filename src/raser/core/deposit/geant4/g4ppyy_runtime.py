@@ -1,4 +1,7 @@
-"""The Geant4 runtime: g4ppyy and the release of its global managers."""
+"""The Geant4 runtime: g4ppyy, the one run of a process and the release of
+the global managers."""
+
+import threading
 
 # h5py first: a Geant4 built against another HDF5 (the LCG one on CVMFS)
 # brings that library into the process, and an h5py imported after it
@@ -18,6 +21,21 @@ except ModuleNotFoundError as error:
         "Install them with uv pip install -r env/uv.txt, and Geant4 with "
         "env/install_conda.sh or by setting RASER_GEANT4_INSTALL to a Geant4 installation",
     ) from error
+
+
+# Taken by the run of this process, and never given back.
+_the_run = threading.Lock()
+
+
+def claim_run():
+    """Takes the one Geant4 run of this process. Geant4 cannot bring its
+    kernel back to the state before a run, whether the run succeeded or
+    failed: a second claim is an error."""
+    if not _the_run.acquire(blocking=False):
+        raise RuntimeError(
+            "Geant4 has already run in this process and cannot run again; "
+            "give every Geant4 run a process of its own"
+        )
 
 
 def hand_to_geant4(value):
