@@ -6,12 +6,14 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from raser.core.model.constants import BOLTZMANN_EV_PER_K
+from raser.core.model.constants import ELEMENTARY_CHARGE_C
 from raser.core.seeding import stream
 
 from .trapping import Trapping, survivors, survivors_at
 
-kboltz = 8.617333262e-5  # eV/K
-e0 = 1.602176634e-19  # C
+kboltz = BOLTZMANN_EV_PER_K  # eV/K
+e0 = ELEMENTARY_CHARGE_C  # C
 min_intensity = 1  # V/cm, a carrier in a field not above this stops
 depth_step = 0.1  # um, the spacing of the points along the depth the estimate of max_drift_time sums over
 margin = 10  # the estimate of max_drift_time is this times the longer drift through the thickness

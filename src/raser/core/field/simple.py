@@ -8,9 +8,10 @@ import math
 
 import numpy as np
 
+from raser.core.model.constants import ELEMENTARY_CHARGE_C
+from raser.core.model.constants import VACUUM_PERMITTIVITY_F_PER_M
 
-ELEMENTARY_CHARGE_C = 1.602176634e-19
-EPSILON_0_F_PER_M = 8.8541878128e-12
+EPSILON_0_F_PER_M = VACUUM_PERMITTIVITY_F_PER_M
 DEFAULT_RELATIVE_PERMITTIVITY = 11.7
 
 

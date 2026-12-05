@@ -17,12 +17,14 @@ import math
 
 import numpy as np
 
+from raser.core.model.constants import BOLTZMANN_EV_PER_K
+from raser.core.model.constants import ELEMENTARY_CHARGE_C
 from raser.core.seeding import stream
 
 from ..model.material import Material
 
-ELEMENTARY_CHARGE = 1.602176634e-19  # C
-BOLTZMANN = 8.617333262e-5  # eV/K
+ELEMENTARY_CHARGE = ELEMENTARY_CHARGE_C  # C
+BOLTZMANN = BOLTZMANN_EV_PER_K  # eV/K
 
 
 def time_bin(t, t0, step):

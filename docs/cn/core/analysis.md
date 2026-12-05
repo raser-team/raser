@@ -16,7 +16,7 @@ $$\eta = \frac{\left|\sum_{j=1}^{N_{\text{ele}}} Q_j\right|}{N_{\text{pairs}}\,e
 - $Q_j$：第 $j$ 个读出电极在该事例中的带符号净感应电荷，$\text{C}$（由 [current.md](current.md) 写出）；
 - $N_{\text{ele}}$：读出电极总数（无量纲）；
 - $N_{\text{pairs}}$：该事例在雪崩倍增前产生的初始电子-空穴对总数，对（由 [deposit.md](deposit.md) 电离产生并经 [current.md](current.md) 记录）；
-- $e$：元电荷，代码中常数 `ELEMENTARY_CHARGE` 取 $1.602176634\times 10^{-19}\ \text{C}$。
+- $e$：元电荷，代码中常数 `ELEMENTARY_CHARGE` 取 $1.602176634\times 10^{-19}\ \text{C}$，由 `core/model/constants.py` 的 `ELEMENTARY_CHARGE_C` 导入。
 
 式 (1) 由 `collection.py` 中的 `collection_efficiency(charge, pairs)` 计算。半导体辐射探测器的电荷收集效率定义见文献 [1]，元电荷 SI 定值见文献 [2]。
 
@@ -126,7 +126,7 @@ $$R_{\text{core}} = R(\mathcal{C}) \tag{17}$$
 
 | 常数或写死数值 | 取值 | 单位 | 定义位置与含义 |
 | --- | --- | --- | --- |
-| `ELEMENTARY_CHARGE` | `1.602176634e-19` | $\text{C}$ | `collection.py` 中换算初始电离总电荷使用的元电荷 $e$ |
+| `ELEMENTARY_CHARGE` | `1.602176634e-19` | $\text{C}$ | `collection.py` 中换算初始电离总电荷使用的元电荷 $e$，取自 `core/model/constants.py` 的 `ELEMENTARY_CHARGE_C` |
 | `ROUNDS` | `6` | 轮 | `resolution.py` 中 `core_width` 缩窗拟合的最大迭代轮数 |
 | `MINIMUM_EVENTS` | `20` | 个 | `resolution.py` 中 `core_width` 要求的最小总样本数与单轮窗口内最小样本数 |
 | 初窗半宽倍数 | `8` | 无量纲 | `core_width` 在 `window=None` 时围绕中位数 `median` 展开 `deviation`（$\text{MAD}$）的倍数 |
@@ -240,7 +240,7 @@ $$R_{\text{core}} = R(\mathcal{C}) \tag{17}$$
 
 ### 模块与函数分工
 
-- `collection.py`：定义元电荷常数 `ELEMENTARY_CHARGE`，实现逐事例电荷收集效率计算函数 `collection_efficiency`。
+- `collection.py`：从 `core/model/constants.py` 导入元电荷 `ELEMENTARY_CHARGE_C` 作为 `ELEMENTARY_CHARGE`，实现逐事例电荷收集效率计算函数 `collection_efficiency`。
 - `resolution.py`：定义常数 `ROUNDS`、`MINIMUM_EVENTS` 与样本不足异常类 `TooFewValues`，实现单窗口无分箱截断高斯最大似然拟合函数 `truncated_gaussian` 与多轮缩窗迭代求核心宽度函数 `core_width`。`fwhm_over_mean` 与 `mad_core_resolution` 计算全体样本与核心样本的 FWHM/均值，`NoSpread` 表示中位绝对偏差为 `0`。
 - `tracking.py`：实现望远镜的实验级统计。`track_events` 把各槽位的团簇换到全局坐标、拟合直线径迹并求残差；`residual_widths` 求各被测器件残差的核心宽度；`draw_track`、`draw_residual` 画图。
 - `waveform_stats.py`：实现基于 PyROOT 的分箱高斯拟合函数 `fit_data_normal`、分箱朗道拟合函数 `fit_data_landau` 以及面向单事例重建字典的统计绘图类 `WaveformStatistics`。

@@ -7,14 +7,28 @@ import pytest
 from raser.core.model import constants
 from raser.core.model.band_structure import BAND_STRUCTURE
 from raser.core.model.impact_ionization import BOLTZMANN_EV_PER_K
+from raser.core.model.material import Material
 
 
 def test_the_constants_are_the_codata_2018_values() -> None:
     assert constants.ELEMENTARY_CHARGE_C == 1.602176634e-19
     assert constants.BOLTZMANN_J_PER_K == 1.380649e-23
     assert constants.BOLTZMANN_EV_PER_K == 8.617333262e-5
+    assert constants.PLANCK_J_S == 6.62607015e-34
+    assert constants.LIGHT_SPEED_M_S == 2.99792458e8
+    assert constants.ELECTRON_MASS_KG == 9.1093837015e-31
     assert constants.VACUUM_PERMITTIVITY_F_PER_M == 8.8541878128e-12
     assert constants.VACUUM_PERMITTIVITY_F_PER_CM == 8.8541878128e-14
+
+
+def test_the_effective_masses_use_the_codata_electron_mass() -> None:
+    si = Material("Si")
+    sic = Material("SiC")
+
+    assert si.electron_mass == 0.26 * constants.ELECTRON_MASS_KG
+    assert si.hole_mass == 0.386 * constants.ELECTRON_MASS_KG
+    assert sic.electron_mass == 0.29 * constants.ELECTRON_MASS_KG
+    assert sic.hole_mass == 1.0 * constants.ELECTRON_MASS_KG
 
 
 def test_the_ev_boltzmann_is_the_si_one_over_the_charge() -> None:
@@ -50,7 +64,7 @@ def test_the_intrinsic_density_at_300_k_is_the_codata_one(
 ) -> None:
     n_i = BAND_STRUCTURE[material]["n_i"].value(T=300.0)
 
-    assert n_i == pytest.approx(intrinsic_at_300_k, rel=1e-12)
+    assert n_i == pytest.approx(intrinsic_at_300_k, rel=1e-12, abs=0)
     assert n_i == pytest.approx(
         math.sqrt(
             BAND_STRUCTURE[material]["N_c"].value(T=300.0)
@@ -61,4 +75,5 @@ def test_the_intrinsic_density_at_300_k_is_the_codata_one(
             / (2 * constants.BOLTZMANN_J_PER_K * 300.0)
         ),
         rel=1e-12,
+        abs=0,
     )

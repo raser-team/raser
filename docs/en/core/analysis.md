@@ -16,7 +16,7 @@ where:
 - $Q_j$: signed net induced charge on the $j$-th readout electrode in that event, $\text{C}$ (written by [current.md](current.md));
 - $N_{\text{ele}}$: total number of readout electrodes (dimensionless);
 - $N_{\text{pairs}}$: total number of initial electron-hole pairs generated in that event before avalanche multiplication, pairs (ionized by [deposit.md](deposit.md) and recorded via [current.md](current.md));
-- $e$: elementary charge, taken in code as the constant `ELEMENTARY_CHARGE` equal to $1.602176634\times 10^{-19}\ \text{C}$.
+- $e$: elementary charge, taken in code as the constant `ELEMENTARY_CHARGE` equal to $1.602176634\times 10^{-19}\ \text{C}$, imported from `ELEMENTARY_CHARGE_C` in `core/model/constants.py`.
 
 Eq. (1) is computed by `collection_efficiency(charge, pairs)` in `collection.py`. For the definition of charge collection efficiency in semiconductor radiation detectors, see Ref. [1]; for the exact SI value of the elementary charge, see Ref. [2].
 
@@ -126,7 +126,7 @@ The table below lists all built-in physical constants and hard-coded algorithmic
 
 | Constant or Hard-Coded Value | Value | Unit | Definition Location and Meaning |
 | --- | --- | --- | --- |
-| `ELEMENTARY_CHARGE` | `1.602176634e-19` | $\text{C}$ | Elementary charge $e$ used in `collection.py` to convert total initial ionization charge |
+| `ELEMENTARY_CHARGE` | `1.602176634e-19` | $\text{C}$ | Elementary charge $e$ used in `collection.py` to convert total initial ionization charge, taken from `ELEMENTARY_CHARGE_C` in `core/model/constants.py` |
 | `ROUNDS` | `6` | rounds | Maximum number of window-shrinking iterations in `core_width` (`resolution.py`) |
 | `MINIMUM_EVENTS` | `20` | count | Minimum total sample count and minimum per-round in-window sample count required by `core_width` (`resolution.py`) |
 | Initial-window half-width multiplier | `8` | dimensionless | Multiple of `deviation` ($\text{MAD}$) around `median` used by `core_width` when `window=None` |
@@ -240,7 +240,7 @@ The table below lists all built-in physical constants and hard-coded algorithmic
 
 ### Module and Function Responsibilities
 
-- `collection.py`: defines the elementary charge constant `ELEMENTARY_CHARGE` and implements the per-event charge collection efficiency function `collection_efficiency`.
+- `collection.py`: imports the elementary charge `ELEMENTARY_CHARGE_C` from `core/model/constants.py` as `ELEMENTARY_CHARGE` and implements the per-event charge collection efficiency function `collection_efficiency`.
 - `resolution.py`: defines the constants `ROUNDS`, `MINIMUM_EVENTS`, and the insufficient-sample exception class `TooFewValues`, and implements single-window unbinned truncated-Gaussian maximum-likelihood fitting `truncated_gaussian` and multi-round window-shrinking core-width estimation `core_width`. `fwhm_over_mean` and `mad_core_resolution` compute FWHM/mean of the whole sample and of the core samples, and `NoSpread` means a median absolute deviation of `0`.
 - `tracking.py`: implements the experiment-level statistics of the telescope. `track_events` transforms the clusters of each slot into global coordinates, fits straight tracks, and computes residuals; `residual_widths` gives the core width of each DUT's residuals; `draw_track` and `draw_residual` draw the plots.
 - `waveform_stats.py`: implements the PyROOT binned Gaussian fit `fit_data_normal`, the binned Landau fit `fit_data_landau`, and the statistical plotting class `WaveformStatistics` for single-event reconstruction dictionaries.

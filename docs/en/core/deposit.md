@@ -116,12 +116,12 @@ where:
 - $\lambda$: wavelength, $\mu\text{m}$ (`wavelength` in the laser file is given in $\text{nm}$ and multiplied by $10^{-3}$);
 - $\lambda_i, \alpha_i$: wavelengths ($\text{nm}$) and absorption coefficients ($\text{cm}^{-1}$) in the absorption-coefficient table, with `interp` denoting linear interpolation between adjacent rows and $100$ converting $\text{cm}^{-1}$ to $\text{m}^{-1}$;
 - $\alpha$: absorption coefficient, $\text{m}^{-1}$;
-- $\hbar\omega$: photon energy, $\text{eV}$ ($e$ is the elementary charge); $T$: `temperature` from the device file, $\text{K}$; $k_B = 8.617\times10^{-5}\ \text{eV/K}$;
+- $\hbar\omega$: photon energy, $\text{eV}$ ($e$ is the elementary charge); $T$: `temperature` from the device file, $\text{K}$; $k_B = 8.617333262\times10^{-5}\ \text{eV/K}$ (CODATA 2018);
 - $\hbar\Omega_p$, $A_p$: energy ($\text{eV}$) and transition coefficient ($\text{eV}^{-1/2}\,\text{cm}^{-1}$) of the $p$-th phonon, taken from Ref. [16], Table I ($E \perp c$, where $E$ is the optical electric field): $\hbar\Omega_p$ = 32.4, 45.7, 50.8, 67.8, 76.3, 95.8, 106.2 meV, $A_p$ = 0.5, 4, 7, 3.5, 23, 23, 40.5;
 - $\pm$: upper sign for phonon emission, lower sign for phonon absorption; $n_p$: Bose occupation number of the phonon; $[x]_+ = \max(x, 0)$;
 - $B = 60\ \text{eV}^{-3/2}$: ratio of continuum to exciton ground-state transition coefficients; $E_{\text{ex}} = 20\ \text{meV}$: exciton binding energy;
 - $E_{GX}(T)$: exciton band gap, $\text{eV}$; $E_{GX}(0) = 3.267\ \text{eV}$, $\varepsilon = 3\times10^{-4}\ \text{eV/K}$, $\Theta = 450\ \text{K}$, $q = 2.9$ (Ref. [16], Eq. (5)), giving $E_{GX} = 3.233\ \text{eV}$ at $300\ \text{K}$;
-- $h = 6.626\times10^{-34}\ \text{J}\cdot\text{s}$, $c = 2.998\times10^{8}\ \text{m/s}$; $h\nu$: photon energy, $\text{J}$;
+- $h = 6.62607015\times10^{-34}\ \text{J}\cdot\text{s}$, $c = 2.99792458\times10^{8}\ \text{m/s}$ (exact in the 2019 SI); $h\nu$: photon energy, $\text{J}$;
 - $E_p$: pulse energy `pulse_energy`, $\text{J}$; $N_\gamma$: number of photons in the pulse;
 - $\text{FWHM}_s$: spatial full width at half maximum of the beam spot at the focus `spacial_FWHM`, $\mu\text{m}$; $w_0$: beam waist radius, $\mu\text{m}$;
 - $n$: refractive index `refractionIndex`; $z_R$: Rayleigh length, $\mu\text{m}$ (if `l_Rayleigh` is given in the laser file, the given value is used);
@@ -243,7 +243,7 @@ For a single slot, the condition reduces to total deposited energy in the device
 | Random engine | `CLHEP::RanecuEngine`, seeded by the `deposit` stage's seed (derived from the job's seed) | — | `geant4/interaction.py` | none |
 | Device density | Diamond `3.52`, SiC `3.211` (Si:C atomic ratio `50:50`) | $\text{g/cm}^3$ | `geant4/detector_construction.py` | none |
 | `RADIOACTIVE_DECAY` | `210` | — | `geant4/nuclide_source.py`, process subtype for radioactive decay | none |
-| $h$, $c$ | `6.626e-34`, `2.998e8` | $\text{J}\cdot\text{s}$, $\text{m/s}$ | `laser.py`, Eq. (8) | none |
+| $h$, $c$ | `6.62607015e-34`, `2.99792458e8` | $\text{J}\cdot\text{s}$, $\text{m/s}$ | `laser.py`, Eq. (8), the CODATA 2018 values of `core/model/constants.py` | none |
 | 4H-SiC absorption model parameters | see variable definitions of Eqs. (7a) and (7b) | — | `laser.py`, Ref. [16], Table I and Eq. (5) | none |
 | Number of rings, number of sectors | `4`, `8` | count | `laser.py`, division of the laser cross section | none |
 | Beam-path sampling density | `50` points per finest scale | — | `laser.py`, see "Laser Carrier Groups" | none |

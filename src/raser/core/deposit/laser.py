@@ -8,15 +8,20 @@ Description:  laser.py
 import math
 
 import ROOT
-ROOT.gROOT.SetBatch(True)
 import numpy as np
 
 from raser.core.device.build_device import Detector
 from raser.core.deposit.deposits import Deposits
 from raser.core.deposit.deposits import EventDeposits
 from raser.core.deposit.ionization import PAIR_ENERGY_EV
+from raser.core.model.constants import BOLTZMANN_EV_PER_K
+from raser.core.model.constants import ELEMENTARY_CHARGE_C
+from raser.core.model.constants import LIGHT_SPEED_M_S
+from raser.core.model.constants import PLANCK_J_S
 from raser.supports import figures
 from raser.supports.paths import optional_component_path
+
+ROOT.gROOT.SetBatch(True)
 
 
 # P. Grivickas et al., J. Appl. Phys. 101 (2007) 123521, Table I (E perp c) and Eq. (5); the 1/ħω of their Eq. (3) is left out, which matches their Fig. 4
@@ -29,12 +34,6 @@ SIC_GAP_SLOPE_EV_PER_K = 3e-4
 SIC_GAP_THETA_K = 450.0
 SIC_GAP_EXPONENT = 2.9
 SIC_HIGHEST_PHOTON_EV = 3.8
-
-PLANCK_J_S = 6.62607015e-34
-LIGHT_SPEED_M_S = 2.99792458e8
-ELEMENTARY_CHARGE_C = 1.602176634e-19
-BOLTZMANN_EV_PER_K = 8.617333262e-5
-
 
 def sic_absorption(wavelength: float, temperature: float) -> float:
     """Band-to-band absorption coefficient [1/m] of 4H-SiC for light of this
@@ -192,7 +191,7 @@ class LaserInjection:
         self.time_FWHM = []
         # (pairs_per_metre, radial_exponent) of every absorption that acts
         self._absorptions = []
-        photon_energy = 6.626e-34 * 2.998e8 / (self.wavelength * 1e-6) # J
+        photon_energy = PLANCK_J_S * LIGHT_SPEED_M_S / (self.wavelength * 1e-6)  # J
         photons = self.pulse_energy / photon_energy
         if self.alpha != 0:
             # one pair per absorbed photon: α * photons * exp(-α s) per metre
