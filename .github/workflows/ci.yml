@@ -171,3 +171,30 @@ jobs:
           python -m pytest -m "(root or devsim or geant4 or ngspice or slow) and not hardware"
       - name: examples/ is left as checked out
         run: test -z "$(git status --short examples/)"
+
+  cli-and-package:
+    needs: environment
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: conda-incubator/setup-miniconda@v3
+        with:
+          miniforge-version: latest
+          auto-activate-base: false
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            .conda/envs/raser
+            .venv
+          key: ${{ needs.environment.outputs.key }}
+          fail-on-cache-miss: true
+      - name: Verify wheel and sdist package data
+        shell: bash -el {0}
+        run: |
+          source env/setup_cvmfs.sh conda
+          python .github/scripts/check_package_data.py
+      - name: Run CLI end-to-end smoke check
+        shell: bash -el {0}
+        run: bash .github/scripts/check_cli_smoke.sh
+      - name: examples/ is left as checked out
+        run: test -z "$(git status --short examples/)"
