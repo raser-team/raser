@@ -211,7 +211,9 @@ def build(kwargs, write=True):
 
     # Everything the solve takes from the device goes through this, and is noted.
     MyDetector = Reading(Detector(simname, kwargs.get("_files", {}).get("device")))
-    # What the device file says about the solve is read here, so that it is noted.
+    # What the device file says about the solve is read here, so that it is noted:
+    # the settings of the solver, which kwargs["solver"] holds laid over SOLVER.
+    MyDetector.device_dict.get("field", {}).get("solver")
     paras["area_factor"] = float(MyDetector.device_dict.get("area_factor", 1.0))
     # HEMT_TRANSPORT_V1_DISPATCH
     if MyDetector.device_dict.get("hemt_physics", {}).get("transport_model") == "drift_diffusion_v1":

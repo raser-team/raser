@@ -338,7 +338,7 @@ HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界�
 
 `solver_section.main` 求电场时按以下顺序执行：
 
-1. **包装器件**：`Reading(Detector(...))` 记下求解期间读取的属性、键与网格文件哈希。器件文件有 `frequency` 时覆盖小信号频率；`area_factor` 缺省 `1.0`。HEMT 器件转交 `run_hemt_transport`，它不读 `frequency`。转交前先读 HEMT 求解要读的键（`hemt_physics` 的 `transport_v1`、`al_mole_fraction`、`ga_face`、`pseudomorphic_barrier`、`polarization_parameter_set`、`band_parameter_set`、`polarization_spread_nm`；`mesh.2D_mesh`、`mesh.plugin`、`mesh.gmsh_mesh`；`doping` 及其 `by_region`、`Donors`、`Acceptors`、`Donors_ir`、`Acceptors_ir`；`area_factor`、`U_const`、`parameter` 的存在性；温度与维数），使它们进入节点号。其中 `transport_v1`、`mesh.2D_mesh`、`doping.by_region` 按整块 JSON 哈希计入，不逐子键追踪。
+1. **包装器件**：`Reading(Detector(...))` 记下求解期间读取的属性、键与网格文件哈希。器件文件有 `frequency` 时覆盖小信号频率；`area_factor` 缺省 `1.0`；器件文件 `"field"` 段的 `solver`（求解器设置）也在这里读，使它进入节点号。HEMT 器件转交 `run_hemt_transport`，它不读 `frequency`。转交前先读 HEMT 求解要读的键（`hemt_physics` 的 `transport_v1`、`al_mole_fraction`、`ga_face`、`pseudomorphic_barrier`、`polarization_parameter_set`、`band_parameter_set`、`polarization_spread_nm`；`mesh.2D_mesh`、`mesh.plugin`、`mesh.gmsh_mesh`；`doping` 及其 `by_region`、`Donors`、`Acceptors`、`Donors_ir`、`Acceptors_ir`；`area_factor`、`U_const`、`parameter` 的存在性；温度与维数），使它们进入节点号。其中 `transport_v1`、`mesh.2D_mesh`、`doping.by_region` 按整块 JSON 哈希计入，不逐子键追踪。
 2. **建网格与常数**：见上节；`create_parameter` 写入温度与材料常数、可选 `parameter`、节点模型 `U_const`。
 3. **辐照与雪崩**：有 `irradiation` 块且不求权重场时启用辐照项；注量取 `field.irradiation_flux`，为 `null` 时取 `irradiation.irradiation_flux`。雪崩模型取 `avalanche_model`（`has_avalanche` 为假时为 `None`）。
 4. **电路**：在 `bias.electrode` 上接电压源 `V1`（直流 `0`，交流幅值 `ac.real`、`ac.imaginary`）。
@@ -440,7 +440,7 @@ HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界�
 - `model_create.py`：DEVSIM 节点、边、接触模型的封装（取自 DEVSIM）。
 - `weighting.py`：把导电节点并入电极。
 - `conductive.py`：导电判定与未耗尽体区。
-- `save_milestone.py`：存盘、画图与 `node.json` 记录（`save_record`、`save_solved`）。
+- `save_milestone.py`：存盘、画图与 `node.json` 记录（`save_record`、`save_solved`；`node.json` 每次整份替换）。
 - `saved_point.py`：从存盘点求单点小信号电容。
 - `reading.py`：`Reading` 包装器，记下求解期间读取的器件部分。
 - `solved.py`：读场节点的电容与未耗尽层；`HAS_DEVSIM`（是否装有 DEVSIM）。

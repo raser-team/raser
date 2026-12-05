@@ -675,11 +675,14 @@ def milestone_save_wf_3D(device, v, path, contact_name, is_tcad, axes=None):
 def save_record(path, **entries):
     """Write what a solve records about its field, the keys axes, read and
     solved, into node.json of the field node, beside what is recorded there
-    already: the lifecycle writes its own keys into the same file."""
+    already: the lifecycle writes its own keys into the same file. The file
+    is written beside node.json and put in its place whole."""
     record = record_of(path)
     record.update(entries)
-    with open(os.path.join(path, NODE_RECORD), "w") as file:
+    target = os.path.join(path, NODE_RECORD)
+    with open(target + ".part", "w") as file:
         json.dump(record, file, indent=2)
+    os.replace(target + ".part", target)
 
 
 def save_solved(path, asset, at):

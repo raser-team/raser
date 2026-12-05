@@ -32,11 +32,16 @@ def _device(acceptors: str | None = None) -> dict[str, Any]:
 
 
 def _read(device: dict[str, Any]) -> dict[str, Any]:
-    """What a solve of `device` reads from it: its dimension and its acceptors."""
+    """What a solve of `device` reads from it: its dimension, its acceptors and its solver settings."""
     reading = Reading(Detector(device["det_name"], device))
     reading.dimension
     reading.device_dict["doping"]["Acceptors"]
+    reading.device_dict.get("field", {}).get("solver")
     return reading.read
+
+
+def _with_solver(device: dict[str, Any], interval: float) -> dict[str, Any]:
+    return {**device, "field": {"solver": {"saved_voltage_interval": interval}}}
 
 
 def _parsed(device: dict[str, Any], *words: str) -> dict[str, Any]:
@@ -156,9 +161,70 @@ def test_the_first_solve_builds_the_device_once_to_name_the_node_the_second_find
     assert solved["parts"] == [str(folder) + ".part", str(folder)]
 
 
+# Deliberate change: find without the test of the name of the folder.
+def test_a_node_that_is_finished_and_not_yet_named_is_not_found(project: Path) -> None:
+    device = _device()
+    folder = _node(project, device, "-bias", "200")
+    os.replace(folder, folder.with_name(folder.name + ".part"))  # as nodes.finish leaves it before it names it
+
+    assert field.find(_settings(device, "-bias", "200"), device) is None
+
+
+# Deliberate change: find without the rule for the nodes that did not note
+# the solver settings (the `"field" not in read["keys"]` test left out); the
+# reading without the solver settings is test_field_read_of's.
+def test_a_node_is_the_field_of_the_solver_settings_it_was_solved_with(project: Path) -> None:
+    device = _device()
+    coarse, finer = _with_solver(device, 50.0), _with_solver(device, 25.0)
+    folder = _node(project, coarse, "-bias", "200")
+
+    assert field.find(_settings(coarse, "-bias", "200"), coarse) == folder
+    assert field.find(_settings(finer, "-bias", "200"), finer) is None
+    assert field.find(_settings(device, "-bias", "200"), device) is None
+
+    # a node solved before the solver settings were noted: of a device that gives none
+    before = _read(device)
+    del before["keys"]["field"]
+    old = _node(project, device, "-bias", "200", read=before)
+    assert field.find(_settings(device, "-bias", "200"), device) == old
+    assert field.find(_settings(finer, "-bias", "200"), finer) is None
+
+
+# Deliberate change: _flux_of_run giving the flux without asking for the model.
+def test_a_flux_is_refused_for_a_device_without_an_irradiation_model(project: Path) -> None:
+    device = _device()
+    irradiated = {**_parsed(device, "-bias", "200"), "irradiation_flux": 1e15}
+
+    with pytest.raises(ValueError, match="HPK-Si-PiN has no irradiation_model.*1e\\+15"):
+        field._settings(irradiated, device)
+    with pytest.raises(ValueError, match="no irradiation_model"):
+        field.ready({"mode": "full", "irradiation_flux": 1e15}, {"device": device})
+    assert not (project / "field").exists()
+    assert field._settings({**irradiated, "irradiation_flux": 0.0}, device)["irradiation_flux"] == 0
+
+
+# Deliberate change: solve importing into the node it found (the `already
+# solved` branch left out), or _settings taking the bias of the device.
+@pytest.mark.devsim
+def test_an_imported_field_is_named_by_the_bias_of_its_file_and_is_imported_once(
+    project: Path, solved: dict[str, list[Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tdr = project / "solved.tdr"
+    tdr.write_bytes(b"a solution at -210 V")
+    monkeypatch.setattr("raser.core.field.tcad.bias_of", lambda tdr, electrode, asked=None: -210.0)
+    device = _device()
+
+    field.solve(_parsed(device, "-ext", str(tdr)))
+    field.solve(_parsed(device, "-ext", str(tdr)))
+
+    node = (project / "field" / "points" / "voltage_-210").resolve()
+    assert nodes.read(node)["inputs"]["settings"]["voltage"] == -210
+    assert solved["parts"] == [str(node) + ".part"]
+
+
 # Deliberate change: point_name always writing the flux.
 def test_the_point_of_a_field_is_named_by_its_bias_and_by_a_flux_that_is_not_the_one_of_the_device() -> None:
-    device = _device()
+    device = {**_device(), "irradiation": {"irradiation_model": "Perugia", "irradiation_flux": 0.0}}
 
     assert field.point_name(_settings(device, "-bias", "200"), device) == "voltage_200"
     irradiated = field._settings({**_parsed(device, "-bias", "200"), "irradiation_flux": 1e15}, device)
