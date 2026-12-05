@@ -1,6 +1,9 @@
 import devsim
 
 from raser.core.model.band_structure import BAND_STRUCTURE
+from raser.core.model.constants import BOLTZMANN_J_PER_K
+from raser.core.model.constants import ELEMENTARY_CHARGE_C
+from raser.core.model.constants import VACUUM_PERMITTIVITY_F_PER_CM
 from raser.core.model.material import RELATIVE_PERMITTIVITY, Material
 from raser.core.model.recombination import SRH_LIFETIME, TAT_SATURATION_FIELD
 
@@ -16,9 +19,9 @@ Description:  This module creates various physical and material parameters.
 
 def CreateGlobalConstant(T, device, region):
     # define global constant
-    q = 1.60217646e-19 # coul
-    k = 1.3806503e-23  # J/K
-    eps_0 = 8.85e-14   # F/cm^2
+    q = ELEMENTARY_CHARGE_C  # C
+    k = BOLTZMANN_J_PER_K    # J/K
+    eps_0 = VACUUM_PERMITTIVITY_F_PER_CM  # F/cm
     T0 = 300.0         # K
 
     devsim.set_parameter(device=device, region=region, name="ElectronCharge", value=q)
@@ -35,7 +38,7 @@ def CreateGlobalConstant(T, device, region):
 
 def CreateGasConstant(T, device, region):
     # define gas parameters
-    eps_0 = 8.85e-14
+    eps_0 = VACUUM_PERMITTIVITY_F_PER_CM
     devsim.set_parameter(device=device, region=region, name="n_i", value="1e-9")
     devsim.set_parameter(device=device, region=region, name="Permittivity", value=eps_0)
 
@@ -49,7 +52,7 @@ def CreateSiliconCarbideConstant(T, device, region):
     devsim.set_parameter(device=device, region=region, name="E_g", value=E_g)
 
     devsim.set_parameter(device=device, region=region, name="eps", value=RELATIVE_PERMITTIVITY["SiC"])
-    eps_0 = 8.85e-14
+    eps_0 = VACUUM_PERMITTIVITY_F_PER_CM
     devsim.set_parameter(device=device, region=region, name="Permittivity", value=RELATIVE_PERMITTIVITY["SiC"] * eps_0)
     N_i = band["n_i"]
     devsim.set_parameter(device=device, region=region, name="n_i", value=N_i)
@@ -72,7 +75,7 @@ def CreateDiamondConstant(T, device, region):
     devsim.set_parameter(device=device, region=region, name="E_g", value=E_g)
 
     devsim.set_parameter(device=device, region=region, name="eps", value=RELATIVE_PERMITTIVITY["Diamond"])
-    eps_0 = 8.85e-14
+    eps_0 = VACUUM_PERMITTIVITY_F_PER_CM
     devsim.set_parameter(device=device, region=region, name="Permittivity", value=RELATIVE_PERMITTIVITY["Diamond"] * eps_0)
     N_i = band["n_i"]
     devsim.set_parameter(device=device, region=region, name="n_i", value=N_i)
@@ -97,7 +100,7 @@ def CreateSiliconConstant(T, device, region):
     devsim.set_parameter(device=device, region=region, name="E_g", value=E_g)
 
     devsim.set_parameter(device=device, region=region, name="eps", value=RELATIVE_PERMITTIVITY["Si"])
-    eps_0 = 8.85e-14
+    eps_0 = VACUUM_PERMITTIVITY_F_PER_CM
     devsim.set_parameter(device=device, region=region, name="Permittivity", value=RELATIVE_PERMITTIVITY["Si"] * eps_0)
     N_i = band["n_i"]
     devsim.set_parameter(device=device, region=region, name="n_i", value=N_i)
@@ -111,9 +114,9 @@ def CreateSiliconConstant(T, device, region):
     devsim.set_parameter(device=device, region=region, name="taup", value=SRH_LIFETIME["Si"]["tau_p"])
 
 def CreateFineExponentialModels(T, device, region):
-    epsilon_model_in = 10 * 1.6 * 1e-19  # J
-    epsilon_model_ip = 7 * 1.6 * 1e-19
-    epsilon_model_0 = 0.36 * 1.6 * 1e-19
+    epsilon_model_in = 10 * ELEMENTARY_CHARGE_C  # J
+    epsilon_model_ip = 7 * ELEMENTARY_CHARGE_C
+    epsilon_model_0 = 0.36 * ELEMENTARY_CHARGE_C
     lambda_model_n = 2.99 * 1e-7
     lambda_model_p = 3.25 * 1e-7
     devsim.set_parameter(device=device, region=region, name="epsilon_model_in", value=epsilon_model_in)

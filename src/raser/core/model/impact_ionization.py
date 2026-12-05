@@ -3,9 +3,8 @@
 import functools
 import math
 
+from .constants import BOLTZMANN_EV_PER_K
 from .formula import Formula
-
-BOLTZMANN_EV_PER_K = 8.617333262e-5  # CODATA 2018
 
 # van Overstraeten and de Man, Solid-State Electronics 13 (1970) 583: a
 # Chynoweth law with a low- and a high-field set of a [1/cm] and b [V/cm],

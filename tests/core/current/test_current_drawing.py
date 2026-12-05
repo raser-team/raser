@@ -9,8 +9,10 @@ import numpy as np
 import pytest
 
 from raser.core.current.cal_current import write_induced_currents
+from raser.core.current.draw import ELECTRON_CHARGE
 from raser.core.current.draw import draw_currents
 from raser.core.deposit.deposits import Deposits, EventDeposits, write_deposits
+from raser.core.model.constants import ELEMENTARY_CHARGE_C
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_current_gain_time_axis import _lgad, _NoFieldBelow10um, _UniformField  # noqa: E402
@@ -141,3 +143,7 @@ def test_the_legend_leaves_the_top_to_a_curve_that_runs_along_it() -> None:
     legend = _place_legend(canvas, [hist], 0.22, 0.2)
 
     assert legend.GetY2() < 0.5
+
+
+def test_the_electron_charge_is_the_codata_2018_value() -> None:
+    assert ELECTRON_CHARGE == ELEMENTARY_CHARGE_C

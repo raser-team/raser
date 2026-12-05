@@ -158,6 +158,7 @@ The table below lists all built-in physical constants and numerical step paramet
 | `edge_tolerance` | `1e-4` | `1e-4` | $\mu\text{m}$ | Default bisection tolerance in `split_at_conductor_edges` for locating conductive boundaries |
 | `BOLTZMANN` | `8.617333262e-5` | `8.617333262e-5` | $\text{eV/K}$ | CODATA 2018 Boltzmann constant for diffusion-only collection in `diffusion.py` |
 | `ELEMENTARY_CHARGE` | `1.602176634e-19` | `1.602176634e-19` | $\text{C}$ | CODATA 2018 elementary charge converting current and charge in `diffusion.py` |
+| `ELECTRON_CHARGE` | `1.602176634e-19` | `1.602176634e-19` | $\text{C}$ | CODATA 2018 elementary charge converting collected charge to electron counts in `draw.py` |
 
 ### Time Window, Time Bins, and Initial Cluster Filtering
 

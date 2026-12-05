@@ -275,11 +275,12 @@ SRH 复合率公式见文献 [1]（第 1.5.4 节）与原始文献 [14]，Hurkx 
 | `electron_mass` | `0.26 * m_e` | `0.29 * m_e` | 未设置 | — | $\text{kg}$ | `material.py`，电子有效质量 |
 | `hole_mass` | `0.386 * m_e` | `1.0 * m_e` | 未设置 | — | $\text{kg}$ | `material.py`，空穴有效质量 |
 | `x_step`, 采样点数 | — | — | — | `1000`, `1001` | $\text{V/cm}$, 点 | `material.py`（`Material.draw_velocity`），绘图的电场步长与采样点数（$0$ 至 $10^6\ \text{V/cm}$） |
-| `BOLTZMANN_EV_PER_K` | — | — | — | `8.617333262e-5` | $\text{eV/K}$ | `impact_ionization.py`（亦被 `incomplete_ionization.py` 导入），CODATA 2018 玻尔兹曼常数 |
+| `ELEMENTARY_CHARGE_C`, `BOLTZMANN_J_PER_K`, `BOLTZMANN_EV_PER_K`, `VACUUM_PERMITTIVITY_F_PER_M`, `VACUUM_PERMITTIVITY_F_PER_CM` | — | — | — | `1.602176634e-19`, `1.380649e-23`, `8.617333262e-5`, `8.8541878128e-12`, `8.8541878128e-14` | $\text{C}$, $\text{J/K}$, $\text{eV/K}$, $\text{F/m}$, $\text{F/cm}$ | `constants.py`，全包共用的 CODATA 2018 基本物理常数；[field.md](field.md) 的 `create_parameter.py`、`physics_irradiation.py`、`physics_drift_diffusion.py` 与 [current.md](current.md) 的 `draw.py` 以及 `band_structure.py`、`impact_ionization.py` 从这里导入 |
+| `BOLTZMANN_EV_PER_K` | — | — | — | `8.617333262e-5` | $\text{eV/K}$ | `constants.py`，由 `impact_ionization.py` 导入并重导出（亦被 `incomplete_ionization.py` 导入），CODATA 2018 玻尔兹曼常数 |
 | `_VAN_OVERSTRAETEN` 阈值与常数 | $E_{\text{th}} = 1.75\times 10^5$，$E_0 = 4.0\times 10^5$，$\hbar\omega = 0.063$，$T_0 = 293.0$ | — | — | — | $\text{V/cm}$, $\text{V/cm}$, $\text{eV}$, $\text{K}$ | `impact_ionization.py`，van Overstraeten–de Man 碰撞电离阈值、高低场分界、光学声子能量与参考温度 |
 | `"Okuto"` 阈值与常数 | $E_{\text{th}} = 1.0\times 10^5$，$T_0 = 300.0$，`_gamma = 1.0`，`_delta = 2.0` | — | — | — | $\text{V/cm}$, $\text{K}$, 无量纲, 无量纲 | `material.py`（`Material.cal_coefficient`），Okuto–Crowell 碰撞电离阈值、参考温度与指数 |
 | `_HATAKEYAMA` 阈值与常数 | — | $E_{\text{th}} = 10^4$，`OFF_AXIS_DEG = 4.0`，$\hbar\omega = 0.19$，$T_0 = 300.0$ | — | — | $\text{V/cm}$, 度, $\text{eV}$, $\text{K}$ | `impact_ionization.py`，Hatakeyama 碰撞电离阈值、偏轴角、光学声子能量与参考温度 |
-| `_K_J_PER_K`, 带隙换算因子 | — | — | — | `1.380649e-23`, `1.602176634e-19` | $\text{J/K}$, $\text{J/eV}$ | `band_structure.py`，计算 $n_i(T)$ 与 $E_g$ 所用的 CODATA 2018 玻尔兹曼常数和元电荷换算因子 |
+| `_K_J_PER_K`, 带隙换算因子 | — | — | — | `1.380649e-23`, `1.602176634e-19` | $\text{J/K}$, $\text{J/eV}$ | `constants.py` 定义、`band_structure.py` 以 `_K_J_PER_K` 引用，计算 $n_i(T)$ 与 $E_g$ 所用的 CODATA 2018 玻尔兹曼常数和元电荷换算因子 |
 | `SRH_LIFETIME`（`tau_n`, `tau_p`） | `7e-3`, `7e-3` | `2.5e-6`, `0.5e-6` | `5.6e-7`, `2.4e-7` | — | $\text{s}$ | `recombination.py`，电子与空穴默认 SRH 寿命 |
 | `TAT_SATURATION_FIELD` | — | `1e5` | — | — | $\text{V/cm}$ | `recombination.py`，4H-SiC 陷阱辅助隧穿场增强默认饱和场强（可通过器件文件 `parameter` 键覆盖 `"F_sat"`） |
 | `F_gamma`, `pi` | — | `3.9e4`, `3.14159` | — | — | $\text{V/cm}$, 无量纲 | `recombination.py`（`TAT_FIELD_ENHANCEMENT`），TAT 特征场强与圆周率常数 |
@@ -333,7 +334,8 @@ SRH 复合率公式见文献 [1]（第 1.5.4 节）与原始文献 [14]，Hurkx 
 
 - `formula.py`：提供将 DEVSIM 表达式文本同时编译为 Python 求值函数与 DEVSIM 符号表达式字符串的 `Formula` 类，以及词法替换函数 `_substitute`、括号配对扫描函数 `_closing`、Python 三元表达式转换函数 `_python` 与 `ifelse` 条件内局部替换函数 `_substitute_in_conditions`。
 - `material.py`：定义静态相对介电常数字典 `RELATIVE_PERMITTIVITY` 与 `Material` 类（含 `mat_database`、`cal_mobility`、`cal_coefficient`、`draw_velocity`），以及绘制 `"Si"`（$300\ \text{K}, 5\times 10^{12}\ \text{cm}^{-3}$）和 `"SiC"`（$300\ \text{K}, 5\times 10^{13}\ \text{cm}^{-3}$）漂移速度图的脚本入口 `main`。
-- `impact_ionization.py`：定义玻尔兹曼常数 `BOLTZMANN_EV_PER_K`、4H-SiC 缺省晶向偏角 `OFF_AXIS_DEG`、硅的 van Overstraeten–de Man 碰撞电离公式字典 `VAN_OVERSTRAETEN` 以及带缓存的 4H-SiC Hatakeyama 碰撞电离公式生成函数 `hatakeyama`。
+- `constants.py`：定义全包共用的 CODATA 2018 基本物理常数 `ELEMENTARY_CHARGE_C`、`BOLTZMANN_J_PER_K`、`BOLTZMANN_EV_PER_K`、`VACUUM_PERMITTIVITY_F_PER_M` 与 `VACUUM_PERMITTIVITY_F_PER_CM`。
+- `impact_ionization.py`：从 `constants.py` 导入玻尔兹曼常数 `BOLTZMANN_EV_PER_K`，并定义 4H-SiC 缺省晶向偏角 `OFF_AXIS_DEG`、硅的 van Overstraeten–de Man 碰撞电离公式字典 `VAN_OVERSTRAETEN` 以及带缓存的 4H-SiC Hatakeyama 碰撞电离公式生成函数 `hatakeyama`。
 - `band_structure.py`：通过内部函数 `_material` 构建硅、4H-SiC 与金刚石的导带状态密度 `"N_c"`、价带状态密度 `"N_v"`、禁带宽度 `"E_g"` 与本征载流子浓度 `"n_i"` 公式字典 `BAND_STRUCTURE`。
 - `dopants.py`：定义掺杂元素数据类 `Dopant`、构造辅助函数 `_donor` 与 `_acceptor` 以及三类材料的掺杂能级注册表 `DOPANTS`。
 - `incomplete_ionization.py`：提供能级浓度修正辅助函数 `_levels`、掺杂电离比例公式生成函数 `ionized_fraction` 与补偿 p 型层自由空穴浓度求解函数 `free_holes`。

@@ -5,12 +5,13 @@ import math
 import pytest
 
 from raser.core.field import physics_irradiation
+from raser.core.model.constants import ELEMENTARY_CHARGE_C
 
-K_T = 0.025852 * 1.6e-19  # J, 300 K
+K_T = 0.025852 * ELEMENTARY_CHARGE_C  # J, 300 K
 SILICON = {
     "N_c": 2.82e19,
     "N_v": 1.83e19,
-    "E_g": 1.12 * 1.6e-19,
+    "E_g": 1.12 * ELEMENTARY_CHARGE_C,
     "k_T": K_T,
     "vel_mean": 1e7,
 }
@@ -134,3 +135,28 @@ def test_a_defect_that_is_neither_donor_nor_acceptor_is_refused(
 ) -> None:
     with pytest.raises(ValueError, match="one must have .type."):
         _models(monkeypatch, 0.46, 0.0, 0.0, kind=None)
+
+
+def test_a_trap_level_is_the_level_in_ev_times_the_codata_2018_charge(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    parameters: dict[str, float] = {}
+    monkeypatch.setattr(
+        physics_irradiation.devsim,
+        "set_parameter",
+        lambda device, region, name, value: parameters.update({name: value}),
+    )
+    monkeypatch.setattr(
+        physics_irradiation.devsim, "get_material", lambda device, region: "Silicon"
+    )
+    defect = {
+        "name": "one",
+        "E_t_ev": 0.46,
+        "g_int": DENSITY,
+        "sigma_n_irr": SIGMA_N,
+        "sigma_p_irr": SIGMA_P,
+    }
+
+    physics_irradiation.set_defect_parameters("device", "region", [defect], flux=1.0)
+
+    assert parameters["E_t_one"] == 0.46 * ELEMENTARY_CHARGE_C

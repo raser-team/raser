@@ -258,9 +258,9 @@ The quantities in the table below are written into the code. The "Key" column st
 
 | Constant | Value | Unit | Location and Meaning | Key |
 | --- | --- | --- | --- | --- |
-| `q` (`ElectronCharge`) | `1.602176634e-19` | C | `CreateGlobalConstant`, DEVSIM equations | None |
-| `k` | `1.380649e-23` | J/K | Same as above | None |
-| `eps_0` | `8.8541878128e-14` | F/cm | Same as above, and `Permittivity` of each material | None |
+| `q` (`ElectronCharge`) | `1.602176634e-19` | C | `CreateGlobalConstant` (from `core/model/constants.py`), DEVSIM equations | None |
+| `k` | `1.380649e-23` | J/K | Same as above (from `core/model/constants.py`) | None |
+| `eps_0` | `8.8541878128e-14` | F/cm | Same as above (from `core/model/constants.py`), and `Permittivity` of each material | None |
 | `T0` | `300.0` | K | Same as above, region parameter | None |
 | `vel_mean` | `1e7` | cm/s | Thermal velocity $v_{\text{th}}$ for defect capture | None |
 | `mu_n`, `mu_p` | Si `1450`/`500`; SiC `1100`/`114`; Diamond `1714`/`2064` | $\text{cm}^2/(\text{V}\cdot\text{s})$ | Constant mobility | None (`parameter` can override any region parameter) |

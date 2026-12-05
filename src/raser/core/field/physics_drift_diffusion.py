@@ -11,6 +11,7 @@ Description:  physics_drift_diffusion.py
 
 from devsim import *
 
+from raser.core.model.constants import VACUUM_PERMITTIVITY_F_PER_CM
 from raser.core.model.recombination import SRH
 
 from .model_create import *
@@ -364,7 +365,7 @@ def CreateOxidePotentialOnly(device, region, update_type="default"):
 def CreateWeightingContact(device, contact):
     """The contact holds the potential at its bias, without the built-in
     potential of the doping under it: what a weighting potential asks for."""
-    set_parameter(name = "Permittivity", value=9.76*8.85e-14)
+    set_parameter(name = "Permittivity", value=9.76 * VACUUM_PERMITTIVITY_F_PER_CM)
     contact_bias_name  = GetContactBiasName(contact)
     contact_model_name = GetContactNodeModelName(contact)
     eq = "Potential - {0}".format(contact_bias_name)
