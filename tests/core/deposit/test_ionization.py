@@ -66,6 +66,24 @@ def test_without_fano_a_material_needs_no_fano_factor(
         ionized_pairs(_deposits([0.01]), "Unmeasured")
 
 
+@pytest.mark.parametrize(
+    ("material", "energy_ev"),
+    [("Si", 3.6), ("SiC", 7.83), ("Diamond", 13.1)],
+)
+def test_pair_energy_is_the_one_of_the_material(
+    material: str, energy_ev: float
+) -> None:
+    assert ionization.pair_energy_ev(material) == pytest.approx(energy_ev)
+    assert ionization.pair_energy_ev(material) == ionization.PAIR_ENERGY_EV[material]
+
+
+def test_an_unknown_material_has_no_pair_energy() -> None:
+    with pytest.raises(
+        ValueError, match="no pair energy for the material 'Unmeasured'"
+    ):
+        ionization.pair_energy_ev("Unmeasured")
+
+
 def test_a_deposit_takes_the_material_of_the_detector_it_lies_in() -> None:
     event = _deposits([0.036, 0.0783, 0.036, 0.0783])
     event.detector = ["ref", "dut", "dut", "ref"]

@@ -29,6 +29,16 @@ FANO_FACTOR = {
 }
 
 
+def pair_energy_ev(material: str) -> float:
+    """Mean energy to create one electron-hole pair in material [eV]."""
+    try:
+        return PAIR_ENERGY_EV[material]
+    except KeyError:
+        raise ValueError(
+            f"no pair energy for the material {material!r}; known: {sorted(PAIR_ENERGY_EV)}"
+        ) from None
+
+
 def ionized_pairs(
     event: EventDeposits, material: str | Mapping[str, str], fano: bool = True
 ) -> tuple[list[float], list[list[float]]]:
@@ -49,14 +59,10 @@ def ionized_pairs(
         if isinstance(material, str)
         else [material[name] for name in event.detector]
     )
-    for one in set(materials):
-        if one not in PAIR_ENERGY_EV:
-            raise ValueError(
-                f"no pair energy for the material {one!r}; known: {sorted(PAIR_ENERGY_EV)}"
-            )
+    pair_energy = {one: pair_energy_ev(one) for one in set(materials)}
     if not fano:
         pairs = [
-            energy / (PAIR_ENERGY_EV[one] * 1.0e-6)
+            energy / (pair_energy[one] * 1.0e-6)
             for energy, one in zip(event.e, materials)
         ]
         positions = [list(point) for point in zip(event.x, event.y, event.z, event.t)]
@@ -71,7 +77,7 @@ def ionized_pairs(
     generator = stream(f"ionization/{event.event}")
     pairs = []
     for energy, one in zip(event.e, materials):
-        mean = energy / (PAIR_ENERGY_EV[one] * 1.0e-6)
+        mean = energy / (pair_energy[one] * 1.0e-6)
         sigma = math.sqrt(FANO_FACTOR[one] * mean)
         pairs.append(max(0.0, generator.Gaus(mean, sigma)))
     positions = [list(point) for point in zip(event.x, event.y, event.z, event.t)]
