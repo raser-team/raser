@@ -215,6 +215,13 @@ def test_laser_pulse_is_one_event_of_deposits_with_the_spread_of_its_times(tmp_p
     assert event.pairs == pytest.approx(groups.ionized_pairs)
 
 
+@pytest.mark.parametrize("name", ["LA01R_top_Si", "LA01R_bottom_Si"])
+def test_the_red_laser_diverges_in_silicon_with_its_index_at_660_nm(name: str) -> None:
+    # n = 3.828 at 660 nm (Green 2008, Sol. Energy Mater. Sol. Cells 92, 1305):
+    # z_R = π w0² n / λ with w0 = 8 um / sqrt(2 ln2)
+    assert _laser(name).l_Rayleigh == pytest.approx(math.pi * 64 / (2 * math.log(2)) * 3.828 / 0.660, rel=1e-9)
+
+
 @pytest.mark.parametrize("name", ["TPA1550_top_Si", "TPA1550_edge_Si"])
 def test_two_photon_presets_make_a_signal_and_absorb_little(name: str) -> None:
     # a waist w0 and a Rayleigh length in silicon belong together:

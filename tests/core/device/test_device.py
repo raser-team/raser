@@ -6,6 +6,7 @@ import pytest
 
 from raser.core.device.build_device import Detector
 from raser.core.device.build_device import device_file
+from raser.supports.paths import component_path
 
 
 def _content() -> dict:
@@ -55,3 +56,16 @@ def test_a_layout_with_keys_missing_or_keys_of_another_layout_is_refused() -> No
         device(electrodes="strip", read_ele_num=3, p_x=10.0, x_ele_num=2, y_ele_num=2, p_y=20.0)
     with pytest.raises(ValueError, match=r"missing \['y_ele_num'\], keys of another layout \['read_ele_num'\]"):
         device(electrodes="pixel", read_ele_num=3, x_ele_num=2, p_x=10.0, p_y=20.0)
+
+
+def test_every_device_file_gives_mesh_boxes_from_low_to_high_and_doping_the_field_reads() -> None:
+    for path in sorted(component_path("device").glob("*.json")):
+        device = json.loads(path.read_text(encoding="utf-8"))
+        for mesh in device.get("mesh", {}).values():
+            if not isinstance(mesh, dict):
+                continue  # the name of a mesh file
+            for box in [*mesh.get("region", []), *mesh.get("contact", [])]:
+                for axis in "xyz":
+                    if axis + "l" in box:
+                        assert box[axis + "l"] <= box[axis + "h"], f"{path.name}: {box}"
+        assert set(device.get("doping", {})) <= {"Acceptors", "Donors", "Acceptors_ir", "Donors_ir", "by_region"}, path.name
