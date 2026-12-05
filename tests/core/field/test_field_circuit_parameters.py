@@ -279,24 +279,55 @@ def test_charge_on_one_strip_of_a_row_is_shared_by_the_capacitances_between_them
     assert voltage[:, -1] == pytest.approx(expected, rel=1e-3)
 
 
-def test_part_of_a_row_has_the_depleted_layers_of_the_strips_left_out_on_its_undepleted_layer():
-    # 3 strips around top5 of a row of 10, each 0.5 pF in all: the 7 left out
-    # are on virtual ground and each has, as a strip in the middle of the
-    # row, 0.5 pF less 2 x (0.125 + 0.03125) pF to its neighbours on the
-    # undepleted layer, 60 pF of its own
+def _capacitance_f(circuit, node, other=None):
+    """Capacitance [F] the lines of a circuit lay on `node`: to `other`, or to
+    all other nodes."""
+    return sum(
+        float(line.split()[3])
+        for line in circuit.lines
+        if line.startswith("C")
+        and node in line.split()[1:3]
+        and (other is None or other in line.split()[1:3])
+    )
+
+
+@pytest.mark.parametrize(("hit", "strips"), [("top5", 3), ("top0", 2)])
+def test_undepleted_layer_of_a_part_of_a_row_has_the_depleted_layers_of_the_whole_row(
+    hit, strips
+):
+    # a row of 10, each strip 0.5 pF in all, 0.125 pF to a strip one place
+    # away and 0.03125 pF to one two places away: 9 and 8 such pairs. The
+    # undepleted layer has 60 pF of its own; the strips, in the part or left
+    # out, are on virtual ground
+    electrodes = [f"top{number}" for number in range(10)]
+    circuit = part_of_row(
+        _strips(), electrodes, [hit], 1, row=ROW, solved_undepleted=(2e3, 60e-12)
+    )
+
+    depleted_f = 10 * 0.5e-12 - 2 * (9 * 0.125e-12 + 8 * 0.03125e-12)
+    assert len(circuit.sources) == strips
+    assert _capacitance_f(circuit, "undepleted") == pytest.approx(
+        60e-12 + depleted_f, rel=1e-9, abs=0
+    )
+
+
+def test_strip_of_a_part_of_a_row_has_its_capacitance_to_the_strips_left_out_on_ground():
+    # top4 to top6 of a row of 10: top4 lacks top3 and top2, top5 lacks top3
+    # and top7, both two places away; across its depleted layer each has what
+    # a strip in the middle of the row has
+    near, far = 0.125e-12, 0.03125e-12
     electrodes = [f"top{number}" for number in range(10)]
     circuit = part_of_row(
         _strips(), electrodes, ["top5"], 1, row=ROW, solved_undepleted=(2e3, 60e-12)
     )
 
-    middle_f = 0.5e-12 - 2 * (0.125e-12 + 0.03125e-12)
-    to_ground = sum(
-        float(line.split()[3])
-        for line in circuit.lines
-        if line.startswith("C") and sorted(line.split()[1:3]) == ["0", "undepleted"]
-    )
-    assert sorted(circuit.sources) == ["top4", "top5", "top6"]
-    assert to_ground == pytest.approx(60e-12 + 7 * middle_f, rel=1e-9, abs=0)
+    for strip, left_out_f in (("top4", near + far), ("top5", 2 * far), ("top6", near + far)):
+        pad = f"{strip}_pad"
+        assert _capacitance_f(circuit, pad, "0") == pytest.approx(left_out_f, rel=1e-9, abs=0)
+        assert _capacitance_f(circuit, pad, "undepleted") == pytest.approx(
+            0.5e-12 - 2 * (near + far), rel=1e-9, abs=0
+        )
+        assert _capacitance_f(circuit, pad) == pytest.approx(0.5e-12, rel=1e-9, abs=0)
 
 
 def test_capacitances_of_a_row_are_not_taken_for_a_device_without_strips():
@@ -308,6 +339,12 @@ def test_strip_with_less_capacitance_in_all_than_to_the_other_strips_is_an_error
     # 0.1 pF measured in all; the field gives 0.125 pF to the nearest strip
     with pytest.raises(ValueError, match="to the other strips"):
         device_circuit(_strips(capacitance_pF=0.1), ["top1", "top2"], row=ROW)
+    # 0.2 pF in all: more than the 0.125 pF between the two strips of the
+    # part, less than the 0.3125 pF of a strip in the middle of the row of 10
+    with pytest.raises(ValueError, match="to the other strips"):
+        part_of_row(
+            _strips(capacitance_pF=0.2), [f"top{n}" for n in range(10)], ["top0"], 1, row=ROW
+        )
 
 
 def test_strips_of_a_row_have_the_bias_resistance_and_coupling_of_the_device():

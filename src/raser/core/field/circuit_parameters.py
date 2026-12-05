@@ -191,11 +191,10 @@ def part_of_row(
     in their order along it, and `margin` strips more on each side, as far
     as the row goes.
 
-    The strips at the ends of the part lack their neighbours outside it,
-    whose capacitance is on ground. The undepleted layer is that of the whole
-    device: the strips of the row outside the part are on virtual ground,
-    and their depleted layers lie between the shared node and ground, as
-    device_circuit takes them with `rest`.
+    The strips of the row outside the part are on virtual ground: a strip
+    of the part has its capacitance to them on ground, and their depleted
+    layers lie between the shared node of the undepleted layer of the whole
+    device and ground, as device_circuit takes them with `rest` and `first`.
     """
     places = [list(electrodes).index(name) for name in hit]
     first = max(min(places) - margin, 0)
@@ -208,12 +207,13 @@ def part_of_row(
         row=row,
         solved_undepleted=solved_undepleted,
         rest=len(electrodes) - len(names),
+        first=first,
     )
     return circuit
 
 
 def device_circuit(
-    my_d, electrodes, solved_f=None, row=None, solved_undepleted=None, rest=0
+    my_d, electrodes, solved_f=None, row=None, solved_undepleted=None, rest=0, first=0
 ):
     """DeviceCircuit of the read-out electrodes of a device, and the values it
     is made of, for the record of the run.
@@ -231,18 +231,23 @@ def device_circuit(
     solved_undepleted : as undepleted_layer_of takes it.
     rest : with row, the number of strips of the row that are not in this
         circuit, all on virtual ground.
+    first : with rest, the place in the row of the first strip of this
+        circuit.
 
     Without row every electrode has the junction capacitance to the back of
     its depleted layer, and no capacitance to another. With row the strips up to
     neighbours_coupled places apart have theirs between them, and the rest of
-    the capacitance of a strip is on ground: the back, the strips further
-    away and those beyond the ends of the row, which are not read out.
+    the capacitance of a strip lies across its depleted layer: the back, the
+    strips further away and those beyond the ends of the row, which are not
+    read out.
     The back of the depleted layer is ground for a fully depleted device;
     otherwise it is the node "undepleted", which all electrodes share, with
     the resistance and the capacitance of the undepleted layer of the whole
-    device between it and ground. With row and rest, the strips not in the
-    circuit add rest times the capacitance of a strip in the middle of the
-    row to the back between that node and ground.
+    device between it and ground. With row and rest, every strip has the
+    capacitance across its depleted layer that it has at its place in the
+    whole row: a strip of this circuit has its capacitance to the strips
+    left out between itself and ground, and the strips left out have theirs
+    across their depleted layers between that node and ground.
     Every electrode has the bias resistance and the coupling capacitance of
     the device file, as bias_and_coupling gives them. Without row every
     electrode has the same circuit, alike for its noise. In a row the strips
@@ -284,29 +289,32 @@ def device_circuit(
             0.5 * float(row["to"][f"neighbour{apart}"]) * length_cm
             for apart in range(1, int(row["neighbours_coupled"]) + 1)
         ]
-        circuits = []
-        for place, electrode in enumerate(electrodes):
-            to_others = sum(
-                between_f[abs(place - other) - 1]
-                for other in range(len(electrodes))
-                if 0 < abs(place - other) <= len(between_f)
+        whole = len(electrodes) + rest
+        most_f = max(_to_others(between_f, place, whole) for place in range(whole))
+        if not farad > most_f:
+            raise ValueError(
+                f"A strip of {my_d.det_name} has {farad} F in all, from the "
+                f"{source}, and {most_f} F to the other strips, from the field"
             )
-            if not farad > to_others:
-                raise ValueError(
-                    f"{electrode} of {my_d.det_name} has {farad} F in all, from "
-                    f"the {source}, and {to_others} F to the other strips, "
-                    "from the field"
-                )
+        circuits, to_left_out = [], []
+        for place, electrode in enumerate(electrodes):
+            in_row_f = _to_others(between_f, first + place, whole)
             circuits.append(
                 planar_circuit(
                     electrode,
-                    farad - to_others,
+                    farad - in_row_f,
                     back=back,
                     bias_resistance_ohm=bias_ohm,
                     coupling_capacitance_f=coupling_f,
                 )
             )
+            # the strips left out are on virtual ground
+            left_out_f = in_row_f - _to_others(between_f, place, len(electrodes))
+            if left_out_f > 0:
+                pad = circuits[-1].sources[electrode][1]
+                to_left_out.append(f"C{electrode}_left_out {pad} 0 {left_out_f:.9g}")
         circuit = row_of_electrodes(circuits, between_f)
+        circuit = dataclasses.replace(circuit, lines=circuit.lines + tuple(to_left_out))
         between = {"farad": between_f, "from": "field"}
     if row is None:
         alike = (tuple(electrodes),)
@@ -326,9 +334,12 @@ def device_circuit(
     if undepleted is not None:
         lines = _undepleted_lines(undepleted)
         if row is not None and rest > 0:
-            # a strip at least neighbours_coupled places from both ends
-            middle_f = farad - 2 * sum(between_f)
-            lines.append(f"C_undepleted_rest undepleted 0 {rest * middle_f:.9g}")
+            rest_f = sum(
+                farad - _to_others(between_f, place, whole)
+                for place in range(whole)
+                if not first <= place < first + len(electrodes)
+            )
+            lines.append(f"C_undepleted_rest undepleted 0 {rest_f:.9g}")
         circuit = dataclasses.replace(circuit, lines=circuit.lines + tuple(lines))
         if not rest:  # once for the device, not for every part of its row
             _warn_undepleted(my_d, undepleted)
@@ -340,6 +351,13 @@ def device_circuit(
         "undepleted_layer": _undepleted_value(undepleted, undepleted_from),
     }
     return circuit, values
+
+
+def _to_others(between_f, place, strips):
+    """Capacitance [F] of the strip at `place` of a row of `strips` to the
+    others of that row, those in reach on either side: between_f as
+    device_circuit has it."""
+    return sum(between_f[:place]) + sum(between_f[: strips - 1 - place])
 
 
 def _undepleted_lines(undepleted):
