@@ -355,7 +355,7 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 - `simulate_deposits.py`：环节入口 `simulate_deposits`、`write_simulated_deposits`，缺省装置 `DEVICE_ALONE`，配置合成 `g4_configuration`，入射角 `tilted`，世界大小 `world_half_side`，出射概率 `emission_probability`（及出射分布资产的按块生成与读取），以及实验脚本入口的内置观察者 `WatchedEnergy`、`PrimaryStart`。
 - `generation.py`：事例数检查 `asked`、生成循环 `generation`、`GENERATED_LIMIT` 与生成不足时的错误 `too_few`。
 - `mip_track.py`：toy MIP 的径迹与分段 `mip_deposits`。
-- `ionization.py`：`PAIR_ENERGY_EV`、`FANO_FACTOR` 与 `ionized_pairs`。
+- `ionization.py`：`PAIR_ENERGY_EV`、`pair_energy_ev`、`FANO_FACTOR` 与 `ionized_pairs`。
 - `deposits.py`：数据结构 `EventDeposits`、`Deposits`，以及 `deposits_of_steps`、`write_deposits`、`read_deposits`。
 - `laser.py`：`absorption_coefficient`、`LaserInjection`（载流子群、`timePulse`、两张群分布图）与 `laser_deposits`。
 - `view_geometry.py`：`view_geometry`。

@@ -8,6 +8,7 @@ Description:  carrier_list.py
 import ROOT
 
 from .energy_loss import sample_fano_pairs
+from .ionization import pair_energy_ev
 
 ROOT.gROOT.SetBatch(True)
 
@@ -42,10 +43,7 @@ class PixelCarrierListFromG4P:
         self.pixelsize_y = my_d.p_y
         self.pixelsize_z = my_d.l_z
 
-        if material == "SiC":
-            self.energy_loss = 8.4  # ev
-        elif material == "Si":
-            self.energy_loss = 3.6  # ev
+        self.energy_loss = pair_energy_ev(material)  # eV
         self.fano_sampling = bool(fano_sampling)
         self.fano_factor = float(fano_factor or 0.0)
         self.rng = rng

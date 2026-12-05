@@ -12,7 +12,10 @@ from .deposits import EventDeposits
 # Mean energy to create one electron-hole pair [eV].
 PAIR_ENERGY_EV = {
     "Si": 3.6,
-    "SiC": 8.4,
+    # A. Gsponer et al., Nucl. Instrum. Methods Phys. Res. A 1064 (2024) 169412,
+    # doi:10.1016/j.nima.2024.169412: 4H-SiC p-n diode, alpha particles of
+    # 4.2-5.6 MeV against a silicon reference: (7.83 +- 0.02) eV.
+    "SiC": 7.83,
     # T. Shimaoka et al., Phys. Status Solidi A 213 (2016) 2629,
     # doi:10.1002/pssa.201600195: CVD diamond, 5.486 MeV alpha of Am-241.
     "Diamond": 13.1,
@@ -24,6 +27,16 @@ FANO_FACTOR = {
     # Shimaoka et al. (above), measured: 0.382 +- 0.007.
     "Diamond": 0.382,
 }
+
+
+def pair_energy_ev(material: str) -> float:
+    """Mean energy to create one electron-hole pair in material [eV]."""
+    try:
+        return PAIR_ENERGY_EV[material]
+    except KeyError:
+        raise ValueError(
+            f"no pair energy for the material {material!r}; known: {sorted(PAIR_ENERGY_EV)}"
+        ) from None
 
 
 def ionized_pairs(
@@ -41,24 +54,22 @@ def ionized_pairs(
     every deposit: position [um] in the coordinates of the detector and
     time [s].
     """
-    materials = (
-        [material] * len(event.e)
-        if isinstance(material, str)
-        else [material[name] for name in event.detector]
-    )
-    for one in set(materials):
-        if one not in PAIR_ENERGY_EV:
-            raise ValueError(
-                f"no pair energy for the material {one!r}; known: {sorted(PAIR_ENERGY_EV)}"
-            )
+    if isinstance(material, str):
+        materials = [material] * len(event.e)
+        # an event without deposits still names its material, so the material
+        # is checked before there is anything to convert
+        pair_energy = {material: pair_energy_ev(material)}
+    else:
+        materials = [material[name] for name in event.detector]
+        pair_energy = {one: pair_energy_ev(one) for one in set(materials)}
     if not fano:
         pairs = [
-            energy / (PAIR_ENERGY_EV[one] * 1.0e-6)
+            energy / (pair_energy[one] * 1.0e-6)
             for energy, one in zip(event.e, materials)
         ]
         positions = [list(point) for point in zip(event.x, event.y, event.z, event.t)]
         return pairs, positions
-    for one in set(materials):
+    for one in pair_energy:
         if one not in FANO_FACTOR:
             raise ValueError(
                 f"no Fano factor for the material {one!r}; known: {sorted(FANO_FACTOR)}"
@@ -68,7 +79,7 @@ def ionized_pairs(
     generator = stream(f"ionization/{event.event}")
     pairs = []
     for energy, one in zip(event.e, materials):
-        mean = energy / (PAIR_ENERGY_EV[one] * 1.0e-6)
+        mean = energy / (pair_energy[one] * 1.0e-6)
         sigma = math.sqrt(FANO_FACTOR[one] * mean)
         pairs.append(max(0.0, generator.Gaus(mean, sigma)))
     positions = [list(point) for point in zip(event.x, event.y, event.z, event.t)]

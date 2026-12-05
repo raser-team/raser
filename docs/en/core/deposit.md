@@ -355,7 +355,7 @@ For a multi-slot setup, the track traverses all slots in Geant4 world coordinate
 - `simulate_deposits.py`: stage entry points `simulate_deposits` and `write_simulated_deposits`, default setup `DEVICE_ALONE`, configuration builder `g4_configuration`, incidence-angle rotation `tilted`, world sizing `world_half_side`, emission probability `emission_probability` (plus block-by-block generation and reading of emission distribution assets), and the built-in observers `WatchedEnergy` and `PrimaryStart` for experiment scripts.
 - `generation.py`: event-count validation `asked`, generation loop `generation`, `GENERATED_LIMIT`, and insufficient-event error `too_few`.
 - `mip_track.py`: toy MIP tracks and segmentation `mip_deposits`.
-- `ionization.py`: `PAIR_ENERGY_EV`, `FANO_FACTOR`, and `ionized_pairs`.
+- `ionization.py`: `PAIR_ENERGY_EV`, `pair_energy_ev`, `FANO_FACTOR`, and `ionized_pairs`.
 - `deposits.py`: data structures `EventDeposits` and `Deposits`, along with `deposits_of_steps`, `write_deposits`, and `read_deposits`.
 - `laser.py`: `absorption_coefficient`, `LaserInjection` (carrier groups, `timePulse`, and two group-distribution plots), and `laser_deposits`.
 - `view_geometry.py`: `view_geometry`.
