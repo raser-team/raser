@@ -1,6 +1,6 @@
 # 材料与物理模型（`core/model`）
 
-`src/raser/core/model/` 接收 [器件定义](device.md) 从 [探测器组件](../components/device.md) 解析出的材料名 `material`、工作温度 `temperature`、掺杂浓度与碰撞电离模型名 `avalanche_model`，以及 [器件场](field.md) 和 [载流子输运](current.md) 传入的局部电场强度与载流子浓度。该包定义硅（`"Si"`）、4H 碳化硅（`"SiC"`）与金刚石（`"Diamond"`）的相对介电常数、有效质量、载流子迁移率、碰撞电离系数、能带结构、本征载流子浓度、杂质不完全电离与 Shockley-Read-Hall（SRH）复合模型，并通过 `Formula` 将同一套物理表达式同时编译为 Python 数值求值函数与 DEVSIM 符号方程。计算出的相对介电常数交给 [器件定义](device.md) 估算平行板结电容并交给 [器件场](field.md) 求解泊松方程与条间互容，能带、SRH 复合、不完全电离与碰撞电离的符号表达式和材料参数交给 [器件场](field.md) 执行 DEVSIM 漂移-扩散求解、一维平板雪崩增益积分与铝注入阻性层方阻计算，迁移率与碰撞电离系数的 Python 数值结果交给 [载流子输运](current.md) 计算载流子漂移、热扩散与多维路径雪崩倍增。
+`src/raser/core/model/` 接收 [器件定义](device.md) 从 [探测器组件](../components/device.md) 解析出的材料名 `material`、工作温度 `temperature`、掺杂浓度、迁移率模型名 `mobility_model` 与碰撞电离模型名 `avalanche_model`，以及 [器件场](field.md) 和 [载流子输运](current.md) 传入的局部电场强度与载流子浓度。该包定义硅（`"Si"`）、4H 碳化硅（`"SiC"`）与金刚石（`"Diamond"`）的相对介电常数、有效质量、载流子迁移率、碰撞电离系数、能带结构、本征载流子浓度、杂质不完全电离与 Shockley-Read-Hall（SRH）复合模型，并通过 `Formula` 将同一套物理表达式同时编译为 Python 数值求值函数与 DEVSIM 符号方程。计算出的相对介电常数交给 [器件定义](device.md) 估算平行板结电容并交给 [器件场](field.md) 求解泊松方程与条间互容，能带、SRH 复合、不完全电离与碰撞电离的符号表达式和材料参数交给 [器件场](field.md) 执行 DEVSIM 漂移-扩散求解、一维平板雪崩增益积分与铝注入阻性层方阻计算，迁移率与碰撞电离系数的 Python 数值结果交给 [载流子输运](current.md) 计算载流子漂移、热扩散与多维路径雪崩倍增。
 
 ## 物理
 
@@ -52,7 +52,9 @@ $$\mu(T, N_{\text{eff}}, E) = \frac{\mu_{LI}}{\Bigl[1 + \bigl(\mu_{LI} E / v_{\t
 
 $$\mu_0 = \frac{\mu_{0,d} N_D + \mu_{0,a} N_A}{N_D + N_A}, \qquad \mu_1 = \frac{\mu_{1,d} N_D + \mu_{1,a} N_A}{N_D + N_A} \tag{8}$$
 
-$$\mu_{LI} = \mu_0 + \frac{\mu_L - \mu_0}{1 + (N_D / C_{r,d})^{\alpha_d} + (N_A / C_{r,a})^{\alpha_a}} - \frac{\mu_1}{1 + (N_D / C_{s,d} + N_A / C_{s,a})^2} \tag{9}$$
+因 $N_D$、$N_A$ 至多一个非零，式 (8) 在 $N_{\text{eff}} > 0$ 时就是 $\mu_0 = \mu_{0,d}$、$\mu_1 = \mu_{1,d}$，在 $N_{\text{eff}} < 0$ 时就是受主值。当 $N_{\text{eff}} \to 0^\pm$ 时，式 (9) 第二项趋于 $\mu_L - \mu_0$、第三项趋于 $0$，因此 $\mu_{LI}$ 在 $N_{\text{eff}} = 0$ 处左右连续并等于 $\mu_L$。第三项的指数为 $-2$；代码将其中的 $u = N_D / C_{s,d} + N_A / C_{s,a}$ 等价写成 $-\mu_1 u^2 / (1 + u^2)$，避免 $N_{\text{eff}} = 0$ 处求 $0^{-2}$ 奇异。
+
+$$\mu_{LI} = \mu_0 + \frac{\mu_L - \mu_0}{1 + (N_D / C_{r,d})^{\alpha_d} + (N_A / C_{r,a})^{\alpha_a}} - \frac{\mu_1}{1 + (N_D / C_{s,d} + N_A / C_{s,a})^{-2}} \tag{9}$$
 
 $$\mu_p(T, N_{\text{eff}}, E) = \frac{\mu_{LI,p}}{\Bigl[1 + \bigl(\mu_{LI,p} E / v_{\text{sat},p}\bigr)^{\beta_{p,1} + \beta_{p,2}}\Bigr]^{1/\beta_{p,1}}}, \qquad \mu_n(T, N_{\text{eff}}, E) = \frac{\mu_{LI,n}}{\Bigl[1 + \bigl(\mu_{LI,n} E / v_{\text{sat},n}\bigr)^{\beta_n}\Bigr]^{1/\beta_n}} \tag{10}$$
 
@@ -94,19 +96,19 @@ $$\mu_p(T, N_{\text{eff}}, E) = \frac{\mu_{LI,p}}{\Bigl[1 + \bigl(\mu_{LI,p} E /
 | $\beta_{p,2}$ | $0.15\,t + \dfrac{0.8 N_A^2}{N_A^2 + (8\times 10^{17})^2} + \dfrac{0.8 N_D^2}{N_D^2 + (10^{19})^2}$ | 无 | 无量纲 |
 | $v_{\text{sat}}$ | $9.1\times 10^6\,t^{-0.4}$ | $\dfrac{2.4\times 10^7}{1 + 0.8\exp(t/2)}$ | $\text{cm/s}$ |
 
-迁移率计算由 `material.py` 中的 `Material.cal_mobility(temperature, input_doping, charge, electric_field)` 实现。迁移率模型按名字注册，器件文件按名字选用；每种材料有缺省选用的模型：`"Si"` 为 `"Selberherr"`，`"SiC"` 为 `"Das"`，`"Diamond"` 为 `"Pernegger"`。在调用关系上：
+迁移率计算由 `material.py` 中的 `Material.cal_mobility(temperature, input_doping, charge, electric_field)` 实现。迁移率模型按名字注册在 `mobility.py` 的 `MOBILITY` 中，器件文件用可选键 `mobility_model` 选用，不写时取材料缺省模型：`"Si"` 为 `"Selberherr"`（另可选 `"Reggiani"`），`"SiC"` 为 `"Das"`，`"Diamond"` 为 `"Pernegger"`。场求解与漂移从同一个 `Material` 取式子。在调用关系上：
 
-- [current.md](current.md) 的 `CalCurrent.drift_all`（`src/raser/core/current/cal_current.py`）将 `Material(my_d.material).cal_mobility` 传给 `advance`（`src/raser/core/current/drift.py`），在每个时间步用器件选用的迁移率模型求取局部迁移率，用于计算漂移位移与 Einstein 热扩散标准差；
-- [current.md](current.md) 的 `collect_by_diffusion`（`src/raser/core/current/diffusion.py`）调用 `Material(my_d.material).cal_mobility(my_d.temperature, neff, -1, 0)` 计算无场像素传感器中电子的零场迁移率；
+- [current.md](current.md) 的 `CalCurrent.drift_all`（`src/raser/core/current/cal_current.py`）将 `Material(my_d.material, mobility_model=my_d.mobility_model).cal_mobility` 传给 `advance`（`src/raser/core/current/drift.py`），在每个时间步用器件选用的迁移率模型求取局部迁移率，用于计算漂移位移与 Einstein 热扩散标准差；
+- [current.md](current.md) 的 `collect_by_diffusion`（`src/raser/core/current/diffusion.py`）调用 `Material(my_d.material, mobility_model=my_d.mobility_model).cal_mobility(my_d.temperature, neff, -1, 0)` 计算无场像素传感器中电子的零场迁移率；
 - [field.md](field.md) 的 `_fits` 与 `sheet_resistance`（`src/raser/core/field/implanted_aluminium.py`，供 `src/raser/core/field/circuit_parameters.py` 的 `sheet_resistance` 调用）调用 `Material("SiC").cal_mobility(..., 1, 0)`，以 `"Das"` 模型的零场空穴迁移率为基准标定实测霍尔迁移率折减比例 `MOBILITY_LEFT` 并计算铝注入 4H-SiC 阻性层方阻；
 - `Material.draw_velocity`（`material.py`）调用 `self.cal_mobility` 绘制电子与空穴漂移速度随电场的变化曲线；
-- 硅器件的器件文件选用 `"Reggiani"` 时，构造 `Material("Si", mobility_model="Reggiani")`。
+- [field.md](field.md) 的 `CreateMobility`（`src/raser/core/field/physics_drift_diffusion.py`）对器件 `Material` 的 `mobility["electron"]`、`["hole"]` 取 `.devsim(T="T", N="NetDoping@n0", E="abs(ElectricField)")` 与 `.devsim(T="T", N="NetDoping@n1", E="abs(ElectricField)")` 的平均，写成 DEVSIM 边模型 `ElectronMobility`、`HoleMobility`，以 `.devsim(T="T", N="NetDoping", E="0")` 写成节点模型 `ElectronLowFieldMobility`、`HoleLowFieldMobility`。
 
-硅的 `"Selberherr"` 模型见文献 [2]，硅的 `"Reggiani"` 模型见文献 [3]；4H-SiC 的 `"Das"` 模型见文献 [19]，其掺杂参数源于文献 [20]，电子的 $C_{\text{ref}}$ 取文献 [20] 的原值 $1.94\times 10^{17}\ \text{cm}^{-3}$（文献 [19] 中的 $1.94\times 10^{19}$ 是笔误），空穴取 $1.76\times 10^{19}\ \text{cm}^{-3}$。金刚石的 `"Pernegger"` 模型见文献 [22]：$470\ \mu\text{m}$ 厚单晶 CVD 金刚石在室温下对 Am-241 α 粒子的瞬态电流测量，场强 $0.2$–$1.5\ \text{V}/\mu\text{m}$，$\mu_L$ 与 $v_{\text{sat}}$ 是原文式 (7) 的拟合值。
+硅的 `"Selberherr"` 模型见文献 [2]，硅的 `"Reggiani"` 模型见文献 [3]；4H-SiC 的 `"Das"` 模型见文献 [19]，其掺杂参数源于文献 [20]，电子的 $C_{\text{ref}}$ 取文献 [20] 的原值 $1.94\times 10^{17}\ \text{cm}^{-3}$（数值核对自综述 [8] 收录的文献 [20] 参数表；文献 [19] 原文未核对，代码过去取 $1.94\times 10^{19}$），空穴取 $1.76\times 10^{19}\ \text{cm}^{-3}$。金刚石的 `"Pernegger"` 模型见文献 [22]：$470\ \mu\text{m}$ 厚单晶 CVD 金刚石在室温下对 Am-241 α 粒子的瞬态电流测量，场强 $0.2$–$1.5\ \text{V}/\mu\text{m}$，$\mu_L$ 与 $v_{\text{sat}}$ 是原文式 (7) 的拟合值。
 
 ### 碰撞电离系数
 
-在高电场下，漂移载流子在自由程内获得的动能超过带隙电离阈值，与晶格碰撞激发出次级电子-空穴对，单位漂移路程上产生次级对的平均次数即为碰撞电离系数 $\alpha(E, T)$。代码实现三种模型：
+在高电场下，漂移载流子在自由程内获得的动能超过带隙电离阈值，与晶格碰撞激发出次级电子-空穴对，单位漂移路程上产生次级对的平均次数即为碰撞电离系数 $\alpha(E, T)$。代码实现四种模型：
 
 1. **van Overstraeten–de Man 模型（`"vanOverstraeten"`，`"Si"` 缺省）**：在 $E_0 = 4.0\times 10^5\ \text{V/cm}$ 处分段衔接高低场 Chynoweth 定律，场强低于测量拟合下限 $1.75\times 10^5\ \text{V/cm}$ 时置零，并通过光学声子能量 $\hbar\omega$ 引入温度缩放因子 $\gamma(T)$：
 
@@ -126,6 +128,10 @@ $$a = a_{1120}^{(B\sin\theta / b_{1120})^2}\,a_{0001}^{(B\cos\theta / b_{0001})^
 
 $$\alpha(E, T) = \begin{cases} 0, & E \le 10^4\ \text{V/cm} \\ \gamma(T)\,a\exp\!\left(-\dfrac{\gamma(T)\,b(E)}{E}\right), & E > 10^4\ \text{V/cm} \end{cases} \tag{16}$$
 
+4. **Thornber 模型（`"Thornber"`，`"SiC"` 可选）**：取 Thornber 的形式 [23]，参数取 Konstantinov 等对 4H-SiC 的测量 [24]，按作者命名为 `THORNBER_PARAMETERS["Konstantinov"]`，由 `thornber("Konstantinov")` 构造 `THORNBER`，与温度无关，$E = 0$ 处取 $0$，即式子的极限。$\alpha_p$ 是 Thornber 式取 $E_{kT} = 0$；$\alpha_n$ 是它的高场极限 $qE\lambda_n \gg E_R$，按 [24] 对电子只用高场渐近：
+
+$$\alpha_n(E) = \frac{qE}{\epsilon_{in}}\exp\!\Bigl[-\frac{\epsilon_{in}E_R}{(qE\lambda_n)^2}\Bigr], \qquad \alpha_p(E) = \frac{qE}{\epsilon_{ip}}\exp\!\Bigl[-\frac{\epsilon_{ip}E_R}{qE\lambda_p\,(E_R + qE\lambda_p)}\Bigr] \tag{17}$$
+
 其中：
 
 - $\alpha(E, T)$：碰撞电离系数，$\text{cm}^{-1}$；
@@ -133,11 +139,12 @@ $$\alpha(E, T) = \begin{cases} 0, & E \le 10^4\ \text{V/cm} \\ \gamma(T)\,a\exp\
 - $k$：玻尔兹曼常数，`BOLTZMANN_EV_PER_K` $= 8.617333262\times 10^{-5}\ \text{eV/K}$（CODATA 2018）；
 - $\gamma(T)$：光学声子散射无量纲温度因子；$\hbar\omega$（代码中为 `hbarOmega`）为光学声子能量，$\text{eV}$；$T_0$ 为参考温度，$\text{K}$；
 - $E_0$：`"vanOverstraeten"` 模型的高低场分界场强，取 $4.0\times 10^5\ \text{V/cm}$；$a_{\text{low}}, a_{\text{high}}$ 为低场与高场指前因子，$\text{cm}^{-1}$；$b_{\text{low}}, b_{\text{high}}$ 为低场与高场临界电场，$\text{V/cm}$；
-- $\gamma_0, \delta$：`"Okuto"` 模型的电场幂指数（代码中分别为 `_gamma`、`_delta`，无量纲），分别取 $1.0$、$2.0$；$a$ 为指前系数，$\text{V}^{-1}$；$b$ 为临界电场，$\text{V/cm}$；$c, d$ 为温度系数，$\text{K}^{-1}$；
+- $\gamma_0, \delta$：`"Okuto"` 模型的电场幂指数（无量纲），分别取 $1.0$、$2.0$；代码中为 `OKUTO` 的参数 `gamma`、`delta`；$a$ 为指前系数，$\text{V}^{-1}$；$b$ 为临界电场，$\text{V/cm}$；$c, d$ 为温度系数，$\text{K}^{-1}$；
 - $\theta$：`"Hatakeyama"` 模型中电场相对 $\langle 0001\rangle$ 朝向 $\langle 11\bar{2}0\rangle$ 的偏轴角（`angle_deg`），度，缺省取 `OFF_AXIS_DEG = 4.0`（对应 $4^\circ$ 偏轴 4H-SiC 外延片中垂直于表面的平面器件电场）；
-- $a_{0001}, a_{1120}$：4H-SiC 沿 $\langle 0001\rangle$ 与 $\langle 11\bar{2}0\rangle$ 方向的指前因子，$\text{cm}^{-1}$；$b_{0001}, b_{1120}$ 为两方向的临界电场，$\text{V/cm}$；$A$（无量纲）、$B$（$\text{V/cm}$）、$a$（$\text{cm}^{-1}$）与 $b(E)$（$\text{V/cm}$）为合成参数。
+- $a_{0001}, a_{1120}$：4H-SiC 沿 $\langle 0001\rangle$ 与 $\langle 11\bar{2}0\rangle$ 方向的指前因子，$\text{cm}^{-1}$；$b_{0001}, b_{1120}$ 为两方向的临界电场，$\text{V/cm}$；$A$（无量纲）、$B$（$\text{V/cm}$）、$a$（$\text{cm}^{-1}$）与 $b(E)$（$\text{V/cm}$）为合成参数；
+- $\epsilon_{in}, \epsilon_{ip}$：`"Thornber"` 中电子、空穴的有效电离阈能（代码中为 `eps_i`），$\text{eV}$；$E_R = 3E_p$（`E_R`），$E_p = 0.12\ \text{eV}$ 为光学声子能量；$\lambda_n, \lambda_p$ 为平均自由程（`mfp`），$\text{cm}$；能量以 $\text{eV}$、长度以 $\text{cm}$ 代入，$q = 1\ \text{e}$，$qE\lambda$ 即以 $\text{eV}$ 计的 $E\lambda$，$qE/\epsilon$ 即以 $\text{cm}^{-1}$ 计的 $E/\epsilon$，与代码的 `E * mfp`、`E / eps_i` 逐项相同。
 
-三种碰撞电离模型的全部参数取值如下表：
+四种碰撞电离模型的全部参数取值如下表：
 
 | 模型 | 公共参数 | 载流子 | 载流子专属参数 |
 | --- | --- | --- | --- |
@@ -147,22 +154,24 @@ $$\alpha(E, T) = \begin{cases} 0, & E \le 10^4\ \text{V/cm} \\ \gamma(T)\,a\exp\
 | `"Okuto"` | 同上 | 空穴（`charges > 0`） | $a = 0.243\ \text{V}^{-1}$，$b = 6.53\times 10^5\ \text{V/cm}$，$c = 5.35\times 10^{-4}\ \text{K}^{-1}$，$d = 5.67\times 10^{-4}\ \text{K}^{-1}$ |
 | `"Hatakeyama"` | $E_{\text{th}} = 10^4\ \text{V/cm}$，$\theta = 4.0^\circ$（`OFF_AXIS_DEG`），$\hbar\omega = 0.19\ \text{eV}$，$T_0 = 300.0\ \text{K}$ | 电子（`charges < 0`） | $a_{0001} = 1.76\times 10^8\ \text{cm}^{-1}$，$a_{1120} = 2.10\times 10^7\ \text{cm}^{-1}$，$b_{0001} = 3.30\times 10^7\ \text{V/cm}$，$b_{1120} = 1.70\times 10^7\ \text{V/cm}$ |
 | `"Hatakeyama"` | 同上 | 空穴（`charges > 0`） | $a_{0001} = 3.41\times 10^8\ \text{cm}^{-1}$，$a_{1120} = 2.96\times 10^7\ \text{cm}^{-1}$，$b_{0001} = 2.50\times 10^7\ \text{V/cm}$，$b_{1120} = 1.60\times 10^7\ \text{V/cm}$ |
+| `"Thornber"` | $E_R = 0.36\ \text{eV}$ | 电子（`charges < 0`） | $\epsilon_{in} = 10\ \text{eV}$，$\lambda_n = 2.99\times 10^{-7}\ \text{cm}$ |
+| `"Thornber"` | 同上 | 空穴（`charges > 0`） | $\epsilon_{ip} = 7\ \text{eV}$，$\lambda_p = 3.25\times 10^{-7}\ \text{cm}$ |
 
-`VAN_OVERSTRAETEN` 字典与 `hatakeyama(carrier, angle_deg=OFF_AXIS_DEG)` 函数定义在 `impact_ionization.py` 中（返回自变量为 `["E", "T"]` 的 `Formula`），统一的 Python 求值入口为 `material.py` 中的 `Material.cal_coefficient(electric_field, charges, temperature)`。`Material` 的缺省 `avalanche_model` 在 `"Si"` 下为 `"vanOverstraeten"`，在 `"SiC"` 下为 `"Hatakeyama"`，在 `"Diamond"` 下为 `None`（代码注释指明非掺杂 MIM 金刚石器件无增益）。每种材料能选的模型列在 `material.py` 的 `AVALANCHE_MODELS` 中：`"Si"` 为 `"vanOverstraeten"`、`"Okuto"`，`"SiC"` 为 `"Hatakeyama"`，`"Diamond"` 没有。在调用关系上：
+`VAN_OVERSTRAETEN`、`OKUTO` 两个字典、参数集注册表 `THORNBER_PARAMETERS`、工厂函数 `thornber(parameter_set="Konstantinov")`（返回 `{"electron": Formula, "hole": Formula}`，未知参数集名抛出 `ValueError`）与由 `thornber("Konstantinov")` 构造的 `THORNBER`，以及 `hatakeyama(carrier, angle_deg=OFF_AXIS_DEG)` 函数定义在 `impact_ionization.py` 中（返回自变量为 `["E", "T"]` 的 `Formula`，`THORNBER` 与温度无关），统一的 Python 求值入口为 `material.py` 中的 `Material.cal_coefficient(electric_field, charges, temperature)`。`Material` 的缺省 `avalanche_model` 在 `"Si"` 下为 `"vanOverstraeten"`，在 `"SiC"` 下为 `"Hatakeyama"`，在 `"Diamond"` 下为 `None`（代码注释指明非掺杂 MIM 金刚石器件无增益）。器件文件用 `avalanche_model` 选用，不写时取缺省。每种材料能选的模型列在 `material.py` 的 `AVALANCHE_MODELS` 中，每个名字对应电子、空穴两个 `Formula`：`"Si"` 为 `"vanOverstraeten"`、`"Okuto"`，`"SiC"` 为 `"Hatakeyama"`、`"Thornber"`，`"Diamond"` 没有。在调用关系上：
 
-- [field.md](field.md) 的 `CreateImpactModel_vanOvenstraeten` 与 `CreateImpactModel_Hatakeyama`（`src/raser/core/field/physics_avalanche.py`）分别调用 `VAN_OVERSTRAETEN[...].devsim(EDGE_FIELD_IN_THRESHOLDS, E=EDGE_FIELD, T="T")` 与 `hatakeyama(...).devsim(EDGE_FIELD_IN_THRESHOLDS, E=EDGE_FIELD, T="T")`（取缺省 `OFF_AXIS_DEG = 4.0` 度），在 DEVSIM 连续性方程中生成硅和碳化硅的碰撞电离边模型 `Ion_coeff_n`、`Ion_coeff_p`；器件文件 `avalanche_model` 为 `"Okuto"` 时，`Silicon` 区域的边模型仍是 `VAN_OVERSTRAETEN`（该模块中的 `"Fine_exponential_models"`、`"Tunnel"`、`"sze"`、`"chynoweth"`、`"bologna"`、`"sic_custom"` 直接写在 `physics_avalanche.py` 内，见 [field.md](field.md)）；
+- [field.md](field.md) 的 `CreateImpactGeneration`（`src/raser/core/field/physics_avalanche.py`）对器件 `Material` 的 `impact_ionization["electron"]`、`["hole"]` 调用 `.devsim(EDGE_FIELD_IN_THRESHOLDS, E=EDGE_FIELD, T="T")`，在 DEVSIM 连续性方程中生成碰撞电离边模型 `Ion_coeff_n`、`Ion_coeff_p`；`"Hatakeyama"` 取缺省 `OFF_AXIS_DEG = 4.0` 度，`"Thornber"` 为式 (17)；
 - [field.md](field.md) 的 `DevsimField._integrate_planar_gain`（`src/raser/core/field/devsim_field.py`）调用 `Material(my_d.material, avalanche_model=my_d.avalanche_model).cal_coefficient(abs(E), ±1, my_d.temperature)`，沿一维中心深度剖面积分求取平板稳态倍增因子（供 [current.md](current.md) 的 `CalCurrentGain._build_planar_gain_carriers` 使用）；
 - [current.md](current.md) 的 `CalCurrentGain._build_local_gain_carriers`（`src/raser/core/current/cal_current.py`）调用 `Material(my_d.material, avalanche_model=my_d.avalanche_model).cal_coefficient(field, charge_sign, my_d.temperature)`，在多维场中沿原生载流子漂移路径分段积分碰撞电离系数。
 
-van Overstraeten–de Man 模型见文献 [4]，Okuto–Crowell 模型见文献 [5]，Hatakeyama 主轴参数与偏轴角合成公式见文献 [6, 7]。经光学声子能量 $\hbar\omega$ 引入的温度因子 $\gamma(T)$ 的物理来源见文献 [16]；`"vanOverstraeten"` 用 $\hbar\omega = 0.063\ \text{eV}$ 的写法取自文献 [17]；`"Hatakeyama"` 的 $\hbar\omega = 0.19\ \text{eV}$ 见文献 [18]，原文只对电子给出，代码对空穴也取这个值。
+van Overstraeten–de Man 模型见文献 [4]，Okuto–Crowell 模型见文献 [5]，Hatakeyama 主轴参数与偏轴角合成公式见文献 [6, 7]，Thornber 形式见文献 [23]，它的 4H-SiC 参数见文献 [24]（数值核对自综述 [8] 收录的文献 [24] 参数表，文献 [24] 原文未核对）。经光学声子能量 $\hbar\omega$ 引入的温度因子 $\gamma(T)$ 的物理来源见文献 [16]；`"vanOverstraeten"` 用 $\hbar\omega = 0.063\ \text{eV}$ 的写法取自文献 [17]；`"Hatakeyama"` 的 $\hbar\omega = 0.19\ \text{eV}$ 见文献 [18]，原文只对电子给出，代码对空穴也取这个值。
 
 ### 能带与本征载流子浓度
 
 非简并半导体在热平衡下的导带有效状态密度 $N_c(T)$ 与价带有效状态密度 $N_v(T)$ 按 $T^{1.5}$ 随温度增长，并与禁带宽度 $E_g$ 共同决定本征载流子浓度 $n_i(T)$：
 
-$$N_c(T) = N_{c0}\left(\frac{T}{T_{\text{ref}}}\right)^{1.5}, \qquad N_v(T) = N_{v0}\left(\frac{T}{T_{\text{ref}}}\right)^{1.5} \tag{17}$$
+$$N_c(T) = N_{c0}\left(\frac{T}{T_{\text{ref}}}\right)^{1.5}, \qquad N_v(T) = N_{v0}\left(\frac{T}{T_{\text{ref}}}\right)^{1.5} \tag{18}$$
 
-$$n_i(T) = \sqrt{N_c(T)\,N_v(T)}\,\exp\!\left(-\frac{E_g}{2 k T}\right) \tag{18}$$
+$$n_i(T) = \sqrt{N_c(T)\,N_v(T)}\,\exp\!\left(-\frac{E_g}{2 k T}\right) \tag{19}$$
 
 其中：
 
@@ -186,17 +195,17 @@ $$n_i(T) = \sqrt{N_c(T)\,N_v(T)}\,\exp\!\left(-\frac{E_g}{2 k T}\right) \tag{18}
 
 替位掺杂杂质可占据晶格中不同对称性的不等价格位（如 4H-SiC 的六方格位与立方格位，各占 $0.5$），重掺杂下杂质电离能随该杂质总浓度 $N$ 按 Pearson–Bardeen 关系线性降低；当电离能不可忽略时，各能级在玻尔兹曼统计下仅部分电离。第 $i$ 个格位能级的有效电离能 $\Delta E_i(N)$、特征载流子浓度 $n_{1,i}(T)$ 与总电离比例 $N_{\text{ion}}/N$ 为：
 
-$$\Delta E_i(N) = \Delta E_{0,i} - \alpha_{\text{fall}}\,N^{1/3} \tag{19}$$
+$$\Delta E_i(N) = \Delta E_{0,i} - \alpha_{\text{fall}}\,N^{1/3} \tag{20}$$
 
-$$n_{1,i}(T) = N_{\text{band}}\exp\!\left(-\frac{\Delta E_i(N)}{k T}\right) \tag{20}$$
+$$n_{1,i}(T) = N_{\text{band}}\exp\!\left(-\frac{\Delta E_i(N)}{k T}\right) \tag{21}$$
 
-$$\frac{N_{\text{ion}}}{N} = \sum_{i} \begin{cases} \dfrac{f_i\,n_{1,i}(T)}{n_{1,i}(T) + g\,c}, & c > 0 \\ f_i, & c \le 0 \end{cases} \tag{21}$$
+$$\frac{N_{\text{ion}}}{N} = \sum_{i} \begin{cases} \dfrac{f_i\,n_{1,i}(T)}{n_{1,i}(T) + g\,c}, & c > 0 \\ f_i, & c \le 0 \end{cases} \tag{22}$$
 
 对于含单能级受主浓度 $N_A$（部分电离）与完全电离补偿施主浓度 $N_D$ 的半导体层，忽略自由电子与本征载流子浓度 $n_i$，由电中性条件 $p + N_D = N_A^-$，即 $p(p + N_D) = (N_A - N_D - p)\,p_1 / g$（其中 $p_1 = N_v(T)\exp\!\left(-\Delta E(N_A)/(k T)\right)$）解出的自由空穴浓度 $p$ 为：
 
-$$p_{\text{freed}} = \frac{N_v(T)}{g}\exp\!\left(-\frac{\Delta E(N_A)}{k T}\right), \qquad p_{\text{taken}} = N_D + p_{\text{freed}} \tag{22}$$
+$$p_{\text{freed}} = \frac{N_v(T)}{g}\exp\!\left(-\frac{\Delta E(N_A)}{k T}\right), \qquad p_{\text{taken}} = N_D + p_{\text{freed}} \tag{23}$$
 
-$$p = \frac{\sqrt{p_{\text{taken}}^2 + 4\,p_{\text{freed}}(N_A - N_D)} - p_{\text{taken}}}{2} \tag{23}$$
+$$p = \frac{\sqrt{p_{\text{taken}}^2 + 4\,p_{\text{freed}}(N_A - N_D)} - p_{\text{taken}}}{2} \tag{24}$$
 
 其中：
 
@@ -211,7 +220,7 @@ $$p = \frac{\sqrt{p_{\text{taken}}^2 + 4\,p_{\text{freed}}(N_A - N_D)} - p_{\tex
 - $k$：玻尔兹曼常数，`BOLTZMANN_EV_PER_K` $= 8.617333262\times 10^{-5}\ \text{eV/K}$；
 - $T$：温度（`T` 或 `temperature_k`），$\text{K}$；
 - $N_A, N_D$：受主浓度（`acceptors_cm3`）与补偿施主浓度（`donors_cm3`），$\text{cm}^{-3}$；
-- $\Delta E(N_A)$：受主浓度 $N_A$ 下的有效电离能（按式 (19) 计算），$\text{eV}$；
+- $\Delta E(N_A)$：受主浓度 $N_A$ 下的有效电离能（按式 (20) 计算），$\text{eV}$；
 - $p_1$：单能级受主的特征空穴浓度 $N_v(T)\exp\!\left(-\Delta E(N_A)/(k T)\right)$，$\text{cm}^{-3}$；
 - $p_{\text{freed}}, p_{\text{taken}}, p$：折算特征空穴浓度（$p_1 / g$）、与补偿施主之和及求解出的自由空穴浓度（代码中分别为 `freed_cm3`、`taken_cm3` 与返回值），$\text{cm}^{-3}$。
 
@@ -237,9 +246,9 @@ $$p = \frac{\sqrt{p_{\text{taken}}^2 + 4\,p_{\text{freed}}(N_A - N_D)} - p_{\tex
 
 非平衡电子与空穴通过禁带中的局域深能级陷阱中心发生间接复合或热产生（Shockley-Read-Hall 过程）；在强电场下的 4H-SiC 中，局部电场还通过陷阱辅助隧穿（Trap-Assisted Tunneling, TAT）引入带场强饱和上限的 Hurkx 场增强因子。SRH 净复合率 $U_{\text{SRH}}$ 与 TAT 场增强因子 $\Gamma_{\text{TAT}}(E, F_{\text{sat}})$ 分别为：
 
-$$U_{\text{SRH}} = \frac{n p - n_i^2}{\tau_p (n + n_1) + \tau_n (p + p_1)} \tag{24}$$
+$$U_{\text{SRH}} = \frac{n p - n_i^2}{\tau_p (n + n_1) + \tau_n (p + p_1)} \tag{25}$$
 
-$$\Gamma_{\text{TAT}}(E, F_{\text{sat}}) = \begin{cases} 2\sqrt{3\pi}\,\dfrac{E}{F_\gamma}\exp\!\left[\left(\dfrac{E}{F_\gamma}\right)^2\right], & E < F_{\text{sat}} \\ 2\sqrt{3\pi}\,\dfrac{F_{\text{sat}}}{F_\gamma}\exp\!\left[\left(\dfrac{F_{\text{sat}}}{F_\gamma}\right)^2\right], & E \ge F_{\text{sat}} \end{cases} \tag{25}$$
+$$\Gamma_{\text{TAT}}(E, F_{\text{sat}}) = \begin{cases} 2\sqrt{3\pi}\,\dfrac{E}{F_\gamma}\exp\!\left[\left(\dfrac{E}{F_\gamma}\right)^2\right], & E < F_{\text{sat}} \\ 2\sqrt{3\pi}\,\dfrac{F_{\text{sat}}}{F_\gamma}\exp\!\left[\left(\dfrac{F_{\text{sat}}}{F_\gamma}\right)^2\right], & E \ge F_{\text{sat}} \end{cases} \tag{26}$$
 
 其中：
 
@@ -277,8 +286,9 @@ SRH 复合率公式见文献 [1]（第 1.5.4 节）与原始文献 [14]，Hurkx 
 | `x_step`, 采样点数 | — | — | — | `1000`, `1001` | $\text{V/cm}$, 点 | `material.py`（`Material.draw_velocity`），绘图的电场步长与采样点数（$0$ 至 $10^6\ \text{V/cm}$） |
 | `BOLTZMANN_EV_PER_K` | — | — | — | `8.617333262e-5` | $\text{eV/K}$ | `impact_ionization.py`（亦被 `incomplete_ionization.py` 导入），CODATA 2018 玻尔兹曼常数 |
 | `_VAN_OVERSTRAETEN` 阈值与常数 | $E_{\text{th}} = 1.75\times 10^5$，$E_0 = 4.0\times 10^5$，$\hbar\omega = 0.063$，$T_0 = 293.0$ | — | — | — | $\text{V/cm}$, $\text{V/cm}$, $\text{eV}$, $\text{K}$ | `impact_ionization.py`，van Overstraeten–de Man 碰撞电离阈值、高低场分界、光学声子能量与参考温度 |
-| `"Okuto"` 阈值与常数 | $E_{\text{th}} = 1.0\times 10^5$，$T_0 = 300.0$，`_gamma = 1.0`，`_delta = 2.0` | — | — | — | $\text{V/cm}$, $\text{K}$, 无量纲, 无量纲 | `material.py`（`Material.cal_coefficient`），Okuto–Crowell 碰撞电离阈值、参考温度与指数 |
+| `OKUTO` 阈值与常数 | $E_{\text{th}} = 1.0\times 10^5$，$T_0 = 300.0$，`gamma = 1.0`，`delta = 2.0` | — | — | — | $\text{V/cm}$, $\text{K}$, 无量纲, 无量纲 | `impact_ionization.py`，Okuto–Crowell 碰撞电离阈值、参考温度与指数 |
 | `_HATAKEYAMA` 阈值与常数 | — | $E_{\text{th}} = 10^4$，`OFF_AXIS_DEG = 4.0`，$\hbar\omega = 0.19$，$T_0 = 300.0$ | — | — | $\text{V/cm}$, 度, $\text{eV}$, $\text{K}$ | `impact_ionization.py`，Hatakeyama 碰撞电离阈值、偏轴角、光学声子能量与参考温度 |
+| `THORNBER_PARAMETERS["Konstantinov"]` 常数 | — | $E_R = 0.36$，$\epsilon_{in} = 10$，$\epsilon_{ip} = 7$，$\lambda_n = 2.99\times 10^{-7}$，$\lambda_p = 3.25\times 10^{-7}$ | — | — | $\text{eV}$, $\text{eV}$, $\text{eV}$, $\text{cm}$, $\text{cm}$ | `impact_ionization.py`，4H-SiC Thornber 碰撞电离模型参数 |
 | `_K_J_PER_K`, 带隙换算因子 | — | — | — | `1.380649e-23`, `1.602176634e-19` | $\text{J/K}$, $\text{J/eV}$ | `band_structure.py`，计算 $n_i(T)$ 与 $E_g$ 所用的 CODATA 2018 玻尔兹曼常数和元电荷换算因子 |
 | `SRH_LIFETIME`（`tau_n`, `tau_p`） | `7e-3`, `7e-3` | `2.5e-6`, `0.5e-6` | `5.6e-7`, `2.4e-7` | — | $\text{s}$ | `recombination.py`，电子与空穴默认 SRH 寿命 |
 | `TAT_SATURATION_FIELD` | — | `1e5` | — | — | $\text{V/cm}$ | `recombination.py`，4H-SiC 陷阱辅助隧穿场增强默认饱和场强（可通过器件文件 `parameter` 键覆盖 `"F_sat"`） |
@@ -286,14 +296,14 @@ SRH 复合率公式见文献 [1]（第 1.5.4 节）与原始文献 [14]，Hurkx 
 
 ### 单一公式双端编译与求值（`formula.py`）
 
-为了让载流子漂移（Python 数值计算）与 DEVSIM 场求解器（符号表达式及其自动求导 `diff`）共用同一物理定义，`Formula(text, variables, **parameters)` 用 DEVSIM 表达式子集（`abs`、`exp`、`log`、`pow`、`sqrt`、`tanh`、`ifelse(condition, a, b)` 与幂运算符 `^`）只写一次公式，并按以下步骤初始化与求值：
+为了让载流子漂移（Python 数值计算）与 DEVSIM 场求解器（符号表达式及其自动求导 `diff`）共用同一物理定义，`Formula(text, variables, **parameters)` 用 DEVSIM 表达式子集（`abs`、`exp`、`log`、`pow`、`tanh`、`ifelse(condition, a, b)` 与幂运算符 `^`）只写一次公式，并按以下步骤初始化与求值：
 
 1. **参数词法替换（`_substitute` 与 `Formula.__init__`）**：将 `variables` 转为元组 `self.variables = tuple(variables)`。按 `**parameters` 的传入顺序遍历每个 `(name, value)`，用正则表达式 `(?<![\w.@])<name>(?![\w@])` 匹配独立的完整标识符（不匹配带小数点或 DEVSIM 节点后缀 `@n0`/`@n1` 的部分词），替换为加圆括号的 `f"({value})"` 存入 `self.text`。因为按顺序依次替换，排在前面的字符串参数可以引用自变量及排在它后面的参数（如 `BAND_STRUCTURE` 中 `n_i` 的公式先展开为 `N_c`、`N_v`、`E_g` 的关于 `T` 的子表达式，或 `_VAN_OVERSTRAETEN` 先展开 `gamma` 表达式再将其中 `hbarOmega`、`k`、`T0` 替换为数值）。
 2. **递归改写 `ifelse` 并编译 Python 字节码（`_closing` 与 `_python`）**：在 `self.text` 中用正则 `(?<!\w)ifelse\(` 搜索 `ifelse(`：
    - 若未找到，直接将字符串中的 `^` 替换为 Python 幂运算符 `**` 并返回；
    - 若找到，记左括号下标 `opening = match.end() - 1`，调用 `_closing(text, opening)` 从 `opening` 起逐字符扫描括号深度 `depth`（遇 `(` 加 `1`，遇 `)` 减 `1`，在 `depth == 1` 时记录顶层逗号下标，当 `depth == 0` 时返回右括号下标 `closing` 与逗号下标列表 `commas`）。若扫描完整个字符串 `depth` 仍未归零，抛出 `ValueError: unbalanced parentheses in <text>`；若顶层逗号个数 `len(commas) != 2`，抛出 `ValueError: ifelse takes three arguments in <text>`。随后对 `condition`、`if_true`、`if_false` 三个参数及括号前后的子串递归调用 `_python`，拼接为 Python 条件表达式 `(({if_true}) if ({condition}) else ({if_false}))`。
    - 调用 `compile(_python(self.text), "<formula>", "eval")` 生成字节码对象 `self._code`。
-3. **Python 数值求值（`Formula.value(**variables)`）**：核对传入的关键字参数名集合 `set(variables) == set(self.variables)`；若不相等，抛出 `ValueError: the formula takes <self.variables>, not <tuple(variables)>`。在屏蔽内置函数的受限全局字典 `{"__builtins__": {}, **_FUNCTIONS}`（仅开放 `_FUNCTIONS` 中的 `abs`、`math.exp`、`math.log`、`math.pow`、`math.sqrt`、`math.tanh`）中执行 `eval(self._code, ..., variables)` 返回结果。由于 `ifelse` 已转为 Python 三元条件表达式，求值具有短路特性，只计算命中的分支（例如当 $E = 0$ 时直接返回 `0`，不会触发另一分支中 `b / E` 的除零错误）。
+3. **Python 数值求值（`Formula.value(**variables)`）**：核对传入的关键字参数名集合 `set(variables) == set(self.variables)`；若不相等，抛出 `ValueError: the formula takes <self.variables>, not <tuple(variables)>`。在屏蔽内置函数的受限全局字典 `{"__builtins__": {}, **_FUNCTIONS}`（仅开放 `_FUNCTIONS` 中的 `abs`、`math.exp`、`math.log`、`math.pow`、`math.tanh`）中执行 `eval(self._code, ..., variables)` 返回结果。由于 `ifelse` 已转为 Python 三元条件表达式，求值具有短路特性，只计算命中的分支（例如当 $E = 0$ 时直接返回 `0`，不会触发另一分支中 `b / E` 的除零错误）。
 4. **DEVSIM 符号表达式生成（`Formula.devsim(in_conditions=None, **variables)`）**：首先核对 `set(variables) == set(self.variables)`，不一致时抛出 `ValueError: the formula takes <self.variables>, not <tuple(variables)>`。
    - 若传入了 `in_conditions` 字典，先对 `self.text` 调用 `_substitute_in_conditions(self.text, in_conditions)`：递归定位每一层 `ifelse(condition, if_true, if_false)`（括号不匹配或参数非 3 个时同样抛出 `ValueError`），**仅在第一个参数 `condition` 内**用 `_substitute` 将变量名替换为 `in_conditions` 给定的表达式；
    - 随后对整个表达式调用 `_substitute(..., variables)`，将其余位置的自变量名替换为求解器变量名或表达式。
@@ -301,17 +311,17 @@ SRH 复合率公式见文献 [1]（第 1.5.4 节）与原始文献 [14]，Hurkx 
 
 ### 材料初始化、迁移率与碰撞电离系数计算（`material.py`, `impact_ionization.py`）
 
-1. **构造 `Material` 实例（`Material.__init__` 与 `mat_database`）**：记录 `self.mat_name = mat_name`，调用 `self.mat_database()` 按 `"Si"`、`"SiC"`、`"Diamond"` 三个 `if` 分支写入 `permittivity`、`hole_mass`、`electron_mass`、默认 `avalanche_model` 与默认 `mobility_model`。若构造参数 `mobility_model != None`，覆盖 `self.mobility_model`；若 `avalanche_model != None`，覆盖 `self.avalanche_model`。`mat_name` 取 `"Si"`、`"SiC"`、`"Diamond"` 之一。
+1. **构造 `Material` 实例（`Material.__init__` 与 `mat_database`）**：记录 `self.mat_name = mat_name`，调用 `self.mat_database()` 按 `"Si"`、`"SiC"`、`"Diamond"` 三个 `if` 分支写入 `permittivity`、`hole_mass`、`electron_mass`、默认 `avalanche_model` 与默认 `mobility_model`。若构造参数 `mobility_model != None`，覆盖 `self.mobility_model`；若 `avalanche_model != None`，覆盖 `self.avalanche_model`。随后在 `MOBILITY` 中取键 `(mat_name, mobility_model)` 存为 `self.mobility`，没有这个键时抛出 `ValueError: Mobility model <self.mobility_model> is not defined for <self.mat_name>`；`avalanche_model` 不为 `None` 时在 `AVALANCHE_MODELS[mat_name]` 中取它存为 `self.impact_ionization`，没有时抛出 `ValueError: Avalanche model <self.avalanche_model> is not defined for <self.mat_name>`，为 `None` 时 `self.impact_ionization` 为 `None`。`mat_name` 取 `"Si"`、`"SiC"`、`"Diamond"` 之一。
 2. **求取载流子迁移率（`Material.cal_mobility(temperature, input_doping, charge, electric_field)`）**：
-   - 设 $T = \text{temperature}$，$t = T / 300$，$E = \text{electric\_field}$，$N_{\text{eff}} = \text{input\_doping}$。
-   - 若 `mat_name == 'SiC'` 且 `mobility_model == "Das"`、或 `mat_name == 'Diamond'` 且 `mobility_model == "Pernegger"`、或 `mat_name == 'Si'` 且 `mobility_model == "Selberherr"`：先取 `Neff = abs(Neff)`，再按 `charge > 0`（空穴）与 `charge <= 0`（电子）代入式 (3)–(7) 及对应参数算出 `mu` 并返回。
-   - 若 `mat_name == 'Si'` 且 `mobility_model == "Reggiani"`：当 `Neff >= 0` 时设 `N_D = Neff, N_A = 0`，否则设 `N_A = -Neff, N_D = 0`；再按 `charge > 0` 与 `charge <= 0` 代入式 (8)–(10) 算出 `mu` 并返回。
+   - 取构造时存下的 `self.mobility`。若 `electric_field < 0`，抛出 `ValueError`（`electric_field must be non-negative, got <electric_field>`）；全部模型的电场模长非负。
+   - `charge > 0` 取 `"hole"`，否则取 `"electron"`，以 `value(T=temperature, N=input_doping, E=electric_field)` 求出这个载流子的 `Formula` 并返回。式子里 $t = T / 300$；`"Selberherr"`、`"Das"` 用 $|N|$ 代入式 (3)–(7)，`"Pernegger"` 不含 $N$；`"Reggiani"` 在 $N \ge 0$ 时取 $N_D = N, N_A = 0$，否则取 $N_A = -N, N_D = 0$，代入式 (8)–(10)。
 3. **求取碰撞电离系数（`Material.cal_coefficient(electric_field, charges, temperature)` 与 `hatakeyama`）**：
-   - 检查 `self.avalanche_model not in AVALANCHE_MODELS[self.mat_name]`；若条件为真（包括 `"Diamond"` 缺省的 `None`，以及为 `"Diamond"` 或 `"SiC"` 选了 `"vanOverstraeten"` 这类别的材料的模型），抛出 `ValueError: Avalanche model <self.avalanche_model> is not defined for <self.mat_name>`。
-   - 初始化 `coefficient = 0.0`，设 $E = \text{electric\_field}$，$T = \text{temperature}$。`charges` 取 `-1`（电子）或 `+1`（空穴）；`charges` 为 `0` 时 `coefficient` 为 `0.0`。
-   - 当 `avalanche_model == 'vanOverstraeten'` 时：按 `charges` 符号调用 `VAN_OVERSTRAETEN["electron"].value(E=E, T=T)` 或 `VAN_OVERSTRAETEN["hole"].value(E=E, T=T)`，由式 (11)–(12) 返回结果。
-   - 当 `avalanche_model == 'Okuto'` 时：按 `charges` 符号设置电子或空穴的 $a, b, c, d$ 参数；若 $E > 1.0\times 10^5\ \text{V/cm}$，按式 (13) 计算 `coefficient`，否则置 `coefficient = 0.0`。
-   - 当 `avalanche_model == 'Hatakeyama'` 时：按 `charges` 符号调用带 `@functools.cache` 缓存的 `hatakeyama("electron")` 或 `hatakeyama("hole")`（`angle_deg` 取缺省 `OFF_AXIS_DEG`）。`hatakeyama` 首次对给定 `(carrier, angle_deg)` 执行时，将 `angle_deg`（默认 `4.0` 度）转为弧度求 `along_0001 = cos(angle)`、`along_1120 = sin(angle)`，按式 (14)–(15) 预算出浮点常数 `B`、`a`、`A` 与子表达式字符串 `b`，构造并返回 `Formula` 对象；随后调用 `.value(E=E, T=T)` 按式 (16) 返回电离系数。式 (15) 的 $b(E)$ 在默认 $4^\circ$ 偏角下定义于 $E \lesssim 1.16\times 10^8\ \text{V/cm}$（电子）与 $E \lesssim 9.44\times 10^7\ \text{V/cm}$（空穴）。
+   - `self.impact_ionization` 为 `None`（`"Diamond"` 缺省）时抛出 `ValueError: Material <self.mat_name> has no avalanche model`；别的材料的模型名（如为 `"SiC"` 选 `"vanOverstraeten"`）在构造时已报错。
+   - `electric_field < 0` 时抛出 `ValueError`（`electric_field must be non-negative, got <electric_field>`），检查在求值之前。
+   - `charges` 为 `-1`（电子）或 `+1`（空穴）：返回 `self.impact_ionization["electron"]` 或 `["hole"]` 的 `.value(E=electric_field, T=temperature)`；`charges` 为 `0` 时返回 `0.0`。
+   - `"vanOverstraeten"`：式 (11)–(12)。`"Okuto"`：式 (13)，$E \le 1.0\times 10^5\ \text{V/cm}$ 时为 $0$。`"Thornber"`：`THORNBER`，式 (17)，$E = 0$ 处为 $0$。
+   - `"Hatakeyama"`：`hatakeyama("electron")` 与 `hatakeyama("hole")` 的 `Formula`，在导入 `material.py` 时以缺省 `angle_deg = OFF_AXIS_DEG` 构造一次。`hatakeyama` 把 `angle_deg`（默认 `4.0` 度）转为弧度，求 `along_0001 = cos(angle)` 与 `along_1120 = sin(angle)`，按式 (14)–(15) 预算常数 `B`、`a`、`A` 与子表达式字符串 `b`；`.value(E=E, T=T)` 求式 (16)。
+   - 在缺省 $4^\circ$ 偏角下，式 (15) 的 $b(E)$ 定义于 $E \lesssim 1.16\times 10^8\ \text{V/cm}$（电子）与 $E \lesssim 9.44\times 10^7\ \text{V/cm}$（空穴）。
 4. **绘制漂移速度曲线（`Material.draw_velocity(temperature, Neff)`）**：
    - 检查 `plt is None`（环境中未安装 `matplotlib`）；若为 `None`，抛出 `RuntimeError: matplotlib is required for draw_velocity`。
    - 对 `i in range(1001)`、步长 `x_step = 1000`（即 $x = 1000\,i\ \text{V/cm}$，覆盖 $0$ 至 $10^6\ \text{V/cm}$），依次计算电子漂移速度 `y_e = x * self.cal_mobility(temperature, Neff, -1, x)` 与空穴漂移速度 `y_h = x * self.cal_mobility(temperature, Neff, +1, x)`（$\text{cm/s}$）。
@@ -325,15 +335,16 @@ SRH 复合率公式见文献 [1]（第 1.5.4 节）与原始文献 [14]，Hurkx 
    - 读取 `dopant = DOPANTS[material][element]`（未知材料或元素抛出 `KeyError`）。
    - 校验 `dopant.kind != "acceptor" or len(dopant.levels) != 1`；若不满足单能级受主条件（如施主 `"N"`、`"P"`），抛出 `ValueError: <element> in <material> is not an acceptor of one level`。
    - 调用 `_levels(dopant, acceptors_cm3)` 取出唯一能级的电离能 `level_ev`（$\text{eV}$），调用 `BAND_STRUCTURE[material]["N_v"].value(T=temperature_k)` 计算价带有效状态密度 $N_v(T)$（$\text{cm}^{-3}$）。
-   - 按式 (22)–(23) 依次计算 `freed_cm3`、`taken_cm3` 与二次方程正根并返回自由空穴浓度（$\text{cm}^{-3}$）。近似：温度高于施主冻结区，补偿施主 $N_D$ 完全电离，自由电子与本征载流子浓度 $n_i$ 略去，适用于 $N_A \ge N_D$ 的 p 型区。
+   - 按式 (23)–(24) 依次计算 `freed_cm3`、`taken_cm3` 与二次方程正根并返回自由空穴浓度（$\text{cm}^{-3}$）。近似：温度高于施主冻结区，补偿施主 $N_D$ 完全电离，自由电子与本征载流子浓度 $n_i$ 略去，适用于 $N_A \ge N_D$ 的 p 型区。
 
 ## 软件实现
 
 ### 模块与函数分工
 
 - `formula.py`：提供将 DEVSIM 表达式文本同时编译为 Python 求值函数与 DEVSIM 符号表达式字符串的 `Formula` 类，以及词法替换函数 `_substitute`、括号配对扫描函数 `_closing`、Python 三元表达式转换函数 `_python` 与 `ifelse` 条件内局部替换函数 `_substitute_in_conditions`。
-- `material.py`：定义静态相对介电常数字典 `RELATIVE_PERMITTIVITY` 与 `Material` 类（含 `mat_database`、`cal_mobility`、`cal_coefficient`、`draw_velocity`），以及绘制 `"Si"`（$300\ \text{K}, 5\times 10^{12}\ \text{cm}^{-3}$）和 `"SiC"`（$300\ \text{K}, 5\times 10^{13}\ \text{cm}^{-3}$）漂移速度图的脚本入口 `main`。
-- `impact_ionization.py`：定义玻尔兹曼常数 `BOLTZMANN_EV_PER_K`、4H-SiC 缺省晶向偏角 `OFF_AXIS_DEG`、硅的 van Overstraeten–de Man 碰撞电离公式字典 `VAN_OVERSTRAETEN` 以及带缓存的 4H-SiC Hatakeyama 碰撞电离公式生成函数 `hatakeyama`。
+- `material.py`：定义静态相对介电常数字典 `RELATIVE_PERMITTIVITY`、碰撞电离模型注册表 `AVALANCHE_MODELS` 与 `Material` 类（含 `mat_database`、`cal_mobility`、`cal_coefficient`、`draw_velocity`），以及绘制 `"Si"`（$300\ \text{K}, 5\times 10^{12}\ \text{cm}^{-3}$）和 `"SiC"`（$300\ \text{K}, 5\times 10^{13}\ \text{cm}^{-3}$）漂移速度图的脚本入口 `main`。
+- `mobility.py`：定义迁移率公式字典 `MOBILITY`，键为 `(材料, 模型名)`，值为电子与空穴各一个自变量为 `["T", "N", "E"]` 的 `Formula`。
+- `impact_ionization.py`：定义玻尔兹曼常数 `BOLTZMANN_EV_PER_K`、4H-SiC 缺省晶向偏角 `OFF_AXIS_DEG`、硅的 van Overstraeten–de Man 与 Okuto–Crowell 碰撞电离公式字典 `VAN_OVERSTRAETEN`、`OKUTO`，4H-SiC 的 Thornber 参数集注册表 `THORNBER_PARAMETERS` 与其工厂函数 `thornber`（`THORNBER = thornber("Konstantinov")`），以及带缓存的 4H-SiC Hatakeyama 碰撞电离公式生成函数 `hatakeyama`。
 - `band_structure.py`：通过内部函数 `_material` 构建硅、4H-SiC 与金刚石的导带状态密度 `"N_c"`、价带状态密度 `"N_v"`、禁带宽度 `"E_g"` 与本征载流子浓度 `"n_i"` 公式字典 `BAND_STRUCTURE`。
 - `dopants.py`：定义掺杂元素数据类 `Dopant`、构造辅助函数 `_donor` 与 `_acceptor` 以及三类材料的掺杂能级注册表 `DOPANTS`。
 - `incomplete_ionization.py`：提供能级浓度修正辅助函数 `_levels`、掺杂电离比例公式生成函数 `ionized_fraction` 与补偿 p 型层自由空穴浓度求解函数 `free_holes`。
@@ -341,13 +352,13 @@ SRH 复合率公式见文献 [1]（第 1.5.4 节）与原始文献 [14]，Hurkx 
 
 ### 核心数据结构
 
-- `Formula`（`formula.py`）：跨求解器物理公式对象，包含自变量名元组 `variables`（`tuple[str, ...]`，自变量单位依具体物理量而定：`E` 与 `F_sat` 为 $\text{V/cm}$，`T` 为 $\text{K}$，`n`、`p`、`n_i`、`n1`、`p1`、`carriers`、`N_band` 为 $\text{cm}^{-3}$，`tau_n`、`tau_p` 为 $\text{s}$）、展开参数后的 DEVSIM 表达式文本 `text`（`str`）以及预编译 Python 字节码 `_code`（`code` 对象）。
-- `Material`（`material.py`）：材料物性与输运计算实例，包含材料名称 `mat_name`（`str`）、相对介电常数 `permittivity`（`float`，无量纲）、电子有效质量 `electron_mass` 与空穴有效质量 `hole_mass`（`float`，$\text{kg}$，`"Diamond"` 下未设置该属性）、迁移率模型名 `mobility_model`（`str`）以及碰撞电离模型名 `avalanche_model`（`str | None`）。
+- `Formula`（`formula.py`）：跨求解器物理公式对象，包含自变量名元组 `variables`（`tuple[str, ...]`，自变量单位依具体物理量而定：`E` 与 `F_sat` 为 $\text{V/cm}$，`T` 为 $\text{K}$，`N`、`n`、`p`、`n_i`、`n1`、`p1`、`carriers`、`N_band` 为 $\text{cm}^{-3}$，`tau_n`、`tau_p` 为 $\text{s}$）、展开参数后的 DEVSIM 表达式文本 `text`（`str`）以及预编译 Python 字节码 `_code`（`code` 对象）。
+- `Material`（`material.py`）：材料物性与输运计算实例，包含材料名称 `mat_name`（`str`）、相对介电常数 `permittivity`（`float`，无量纲）、电子有效质量 `electron_mass` 与空穴有效质量 `hole_mass`（`float`，$\text{kg}$，`"Diamond"` 下未设置该属性）、迁移率模型名 `mobility_model`（`str`）、碰撞电离模型名 `avalanche_model`（`str | None`），以及 `mobility_model` 对应的电子、空穴迁移率 `mobility`（`dict[str, Formula]`，键为 `"electron"`、`"hole"`）与 `avalanche_model` 对应的电子、空穴碰撞电离系数 `impact_ionization`（`dict[str, Formula] | None`，无碰撞电离模型时为 `None`）；场求解与漂移都取这两项。
 - `Dopant`（`dopants.py`）：冻结数据类（`@dataclass(frozen=True)`），包含杂质类型 `kind`（`str`，取 `"donor"` 或 `"acceptor"`）、能级与格位占比元组 `levels`（`tuple[tuple[float, float], ...]`，每项为 `(零掺杂电离能 [eV], 格位占比 [无量纲])`）、简并因子 `degeneracy`（`float`，无量纲）以及电离能随浓度下降系数 `fall_ev_cm`（`float`，默认 `0.0`，单位 $\text{eV}\cdot\text{cm}$）。
 
 ## 接口
 
-使用者在器件文件中能设并与本包模型相关的只有下表列出的键，其余全部模型参数（相对介电常数、有效质量、各材料缺省选用的迁移率模型及各模型系数、碰撞电离参数与 $4.0^\circ$ 偏轴角、能带参数、掺杂能级与简并度、SRH 寿命、TAT 特征场强 `F_gamma`）均写死在代码中；其中写入 DEVSIM 区域参数的副本可在场求解中被 `parameter` 键覆盖，一个器件文件只设一个（见上文内置常数）。命令行用 `raser model --draw <模型>` 绘制模型曲线（见 [命令行接口](../cli.md)）；场求解与载流子输运的命令行用法分别见 [../stages/field.md](../stages/field.md) 与 [../stages/current.md](../stages/current.md)。
+使用者在器件文件中能设并与本包模型相关的只有下表列出的键，其余全部模型参数（相对介电常数、有效质量、各迁移率模型系数、碰撞电离参数与 $4.0^\circ$ 偏轴角、能带参数、掺杂能级与简并度、SRH 寿命、TAT 特征场强 `F_gamma`）均写死在代码中；其中写入 DEVSIM 区域参数的副本可在场求解中被 `parameter` 键覆盖，一个器件文件只设一个（见上文内置常数）。命令行用 `raser model --draw <模型>` 绘制模型曲线（见 [命令行接口](../cli.md)）；场求解与载流子输运的命令行用法分别见 [../stages/field.md](../stages/field.md) 与 [../stages/current.md](../stages/current.md)。
 
 ### 器件文件读取的键
 
@@ -355,11 +366,12 @@ SRH 复合率公式见文献 [1]（第 1.5.4 节）与原始文献 [14]，Hurkx 
 
 | 键名 | 默认值 | 单位 | 含义 |
 | --- | --- | --- | --- |
-| `material` | 无（必选） | 无 | 半导体材料标识，取 `"Si"`、`"SiC"` 或 `"Diamond"`；网格区域里的 `"Silicon"`、`"SiliconCarbide"` 是 DEVSIM 区域材料名，与此键分开。其他取值下 `Material` 不设物性属性，估算电容时出 `AttributeError`，求迁移率时出 `UnboundLocalError`。此键决定 `Material`、`RELATIVE_PERMITTIVITY`、`BAND_STRUCTURE`、`DOPANTS`、`SRH_LIFETIME` 的材料分支及缺省 `mobility_model` |
+| `material` | 无（必选） | 无 | 半导体材料标识，取 `"Si"`、`"SiC"` 或 `"Diamond"`；网格区域里的 `"Silicon"`、`"SiliconCarbide"` 是 DEVSIM 区域材料名，与此键分开。其他取值下 `mat_database` 不设 `mobility_model`，构造 `Material` 时抛出 `AttributeError`。此键决定 `Material`、`RELATIVE_PERMITTIVITY`、`BAND_STRUCTURE`、`DOPANTS`、`SRH_LIFETIME` 的材料分支及缺省 `mobility_model` |
 | `temperature` | 无（必选） | $\text{K}$ | 器件温度 $T$，传入 `Material.cal_mobility`、`Material.cal_coefficient`、`BAND_STRUCTURE`、`free_holes` 及 DEVSIM 区域参数 `"T"` |
-| `avalanche_model`, `enable_gain` | `None`, `False` | 无 | `has_avalanche` 为真时启用倍增；在 [field.md](field.md) 的 `_integrate_planar_gain` 与 [current.md](current.md) 的 `_build_local_gain_carriers` 中传入 `Material(material, avalanche_model=...).cal_coefficient`（支持 `"vanOverstraeten"`、`"Okuto"`、`"Hatakeyama"`），并在 [field.md](field.md) 的 `physics_avalanche.py` 中控制 `VAN_OVERSTRAETEN`、`hatakeyama` 与 `TAT_FIELD_ENHANCEMENT` 的启用；DEVSIM 场求解按区域材料取系数，`Silicon` 区域用 `VAN_OVERSTRAETEN`，`SiliconCarbide` 区域用 `hatakeyama`，`"Okuto"` 只进入漂移侧的平板增益积分与路径增益 |
+| `mobility_model` | 材料缺省模型 | 无 | 迁移率模型名称（`"Si"`：`"Selberherr"`、`"Reggiani"`；`"SiC"`：`"Das"`；`"Diamond"`：`"Pernegger"`），不写时取材料缺省模型；同一模型进入 DEVSIM 场求解（[field.md](field.md) 的 `CreateMobility`）与 [current.md](current.md) 的漂移与扩散，名字不认识时抛出 `ValueError` |
+| `avalanche_model`, `enable_gain` | 材料缺省模型, `False` | 无 | `has_avalanche` 为真时启用倍增。模型取器件 `Material` 的 `impact_ionization`（`"Si"`：`"vanOverstraeten"`、`"Okuto"`；`"SiC"`：`"Hatakeyama"`、`"Thornber"`；`"Diamond"`：没有，启用增益时抛 `ValueError`）；同一模型进入 DEVSIM 场求解（[field.md](field.md) 的 `physics_avalanche.py` 的 `CreateImpactGeneration`）、[field.md](field.md) 的 `_integrate_planar_gain` 与 [current.md](current.md) 的 `_build_local_gain_carriers`；`enable_gain` 还控制 `TAT_FIELD_ENHANCEMENT` |
 | `doping.Donors`, `doping.Acceptors` | 无（场求解与纯扩散必选） | $\text{cm}^{-3}$ | 施主与受主浓度表达式；[field.md](field.md) 求得网格净掺杂 `NetDoping` 后由 [current.md](current.md) 传入 `Material.cal_mobility`，纯扩散收集 `collect_by_diffusion` 直接取两者数值差传入 `Material.cal_mobility` |
-| `parameter` | 无（可选） | 依参数而定 | `{"name": <str>, "value": <float>}`，由 [field.md](field.md) 的 `create_parameter` 写入 DEVSIM 区域参数；当 `"name"` 为 `"F_sat"` 时覆盖 `"SiliconCarbide"` 区域的默认饱和场强 `TAT_SATURATION_FIELD`（`1e5` $\text{V/cm}$） |
+| `parameter` | 无（可选） | 依参数而定 | `{"name": <str>, "value": <float>}`，由 [field.md](field.md) 的 `create_parameter` 写入 DEVSIM 区域参数；当 `"name"` 为 `"F_sat"` 时覆盖 `"SiliconCarbide"` 区域的默认饱和场强 `TAT_SATURATION_FIELD`（`1e5` $\text{V/cm}$）。名字须是该区域已有的参数，否则抛出 `ValueError: the device file sets parameter <name>, which region <region> does not have` |
 | `resistive_layer.implanted`, `resistive_layer.thickness`, `resistive_layer.anneal` | 无（阻性层未给 `sheet_resistance` 时必选） | $\text{cm}^{-2}$, $\mu\text{m}$, $^\circ\text{C}$ | 铝注入 4H-SiC 阻性层的注入剂量、厚度与退火温度，由 [field.md](field.md) 的 `implanted_aluminium.sheet_resistance` 换算为激活受主与补偿施主浓度后传入 `free_holes("SiC", "Al", ...)` 与 `Material("SiC").cal_mobility` |
 
 ### 输入与输出文件
@@ -398,3 +410,5 @@ SRH 复合率公式见文献 [1]（第 1.5.4 节）与原始文献 [14]，Hurkx 
 - [20] W. J. Schaffer, G. H. Negley, K. G. Irvine, J. W. Palmour, “Conductivity anisotropy in epitaxial 6H and 4H SiC”, MRS Proc. 339 (1994) 595, doi:10.1557/PROC-339-595
 - [21] Z. Li et al., “Mechanisms of proton irradiation-induced defects on the electrical performance of 4H-SiC PIN detectors”, JINST 21 (2026) P03010, doi:10.1088/1748-0221/21/03/P03010, arXiv:2503.09016
 - [22] H. Pernegger et al., “Charge-carrier properties in synthetic single-crystal diamond measured with the transient-current technique”, J. Appl. Phys. 97 (2005) 073704, doi:10.1063/1.1863417
+- [23] K. K. Thornber, “Applications of scaling to problems in high-field electronic transport”, J. Appl. Phys. 52 (1981) 279, doi:10.1063/1.328490
+- [24] A. O. Konstantinov, Q. Wahab, N. Nordell, U. Lindefelt, “Ionization rates and critical fields in 4H silicon carbide”, Appl. Phys. Lett. 71 (1997) 90, doi:10.1063/1.119478

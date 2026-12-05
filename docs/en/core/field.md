@@ -1,6 +1,6 @@
 # Device Field (`core/field`)
 
-`src/raser/core/field/` obtains geometry, doping, bias, and irradiation settings from [device definition](device.md), selects the mesh according to the `field` section settings, and obtains band structure, permittivity, recombination lifetimes, and impact ionization coefficients from [material models](model.md). It uses DEVSIM to solve for the electric potential, carrier concentrations, trapping rates, and conductive regions of a device at a given bias voltage and irradiation fluence, then computes the weighting potential of each readout electrode, mutual capacitance per unit strip length, IV/CV/noise curves, and undepleted bulk parameters of 1D devices; it can also import fields from Sentaurus TDR files. Results are written to the field node `field/nodes/<node_id>/`, one field node per bias voltage, with the node record stored in `node.json`; [carrier transport](current.md) reads interpolated electric field, doping, trapping rates, conductive flags, weighting potential, and planar avalanche gain through `DevsimField`, and [electronics readout](readout.md) obtains the device equivalent SPICE circuit through `field_circuit` and `device_circuit`. See [../stages/field.md](../stages/field.md) for the command-line entry point.
+`src/raser/core/field/` obtains geometry, doping, bias, and irradiation settings from [device definition](device.md), selects the mesh according to the `field` section settings, and obtains band structure, permittivity, mobility, recombination lifetimes, and impact ionization coefficients from [material models](model.md). It uses DEVSIM to solve for the electric potential, carrier concentrations, trapping rates, and conductive regions of a device at a given bias voltage and irradiation fluence, then computes the weighting potential of each readout electrode, mutual capacitance per unit strip length, IV/CV/noise curves, and undepleted bulk parameters of 1D devices; it can also import fields from Sentaurus TDR files. Results are written to the field node `field/nodes/<node_id>/`, one field node per bias voltage, with the node record stored in `node.json`; [carrier transport](current.md) reads interpolated electric field, doping, trapping rates, conductive flags, weighting potential, and planar avalanche gain through `DevsimField`, and [electronics readout](readout.md) obtains the device equivalent SPICE circuit through `field_circuit` and `device_circuit`. See [../stages/field.md](../stages/field.md) for the command-line entry point.
 
 ## Physics
 
@@ -21,9 +21,9 @@ where:
 - $q = 1.602176634\times10^{-19}\ \text{C}$: elementary charge (`ElectronCharge`);
 - $n$, $p$: electron and hole concentrations, $\text{cm}^{-3}$;
 - $N_{\text{net}} = N_D - N_A$: net doping (`NetDoping = Donors - Acceptors`), $\text{cm}^{-3}$;
-- $N_t^{+}$, $N_t^{-}$: concentrations of positively charged donor defects and negatively charged acceptor defects (`TrappedHoles`, `TrappedElectrons`), $\text{cm}^{-3}$, see Eq. (12); zero when no irradiation model is active;
+- $N_t^{+}$, $N_t^{-}$: concentrations of positively charged donor defects and negatively charged acceptor defects (`TrappedHoles`, `TrappedElectrons`), $\text{cm}^{-3}$, see Eq. (11); zero when no irradiation model is active;
 - $\mathbf{J}_n$, $\mathbf{J}_p$: electron and hole current densities, $\text{A/cm}^2$;
-- $U$: net recombination rate, $\text{cm}^{-3}\,\text{s}^{-1}$; $U_{\text{const}}$ is the additional recombination rate given by `U_const` in the device file (a number or a DEVSIM expression, default `0`); $U_r$ is the recombination rate from irradiation defects, see Eq. (13); $R_{\text{TAT}}$ is the trap-assisted tunneling term for SiC when the avalanche term is enabled, see Eq. (8);
+- $U$: net recombination rate, $\text{cm}^{-3}\,\text{s}^{-1}$; $U_{\text{const}}$ is the additional recombination rate given by `U_const` in the device file (a number or a DEVSIM expression, default `0`); $U_r$ is the recombination rate from irradiation defects, see Eq. (12); $R_{\text{TAT}}$ is the trap-assisted tunneling term for SiC when the avalanche term is enabled, see Eq. (8);
 - $G_{\text{ii}}$: impact ionization generation rate, $\text{cm}^{-3}\,\text{s}^{-1}$, see Eq. (7); zero when the avalanche term is not enabled.
 
 Currents are written on mesh edges using the Scharfetter-Gummel discretization [1]:
@@ -44,7 +44,7 @@ $$U_{\text{SRH}} = \frac{np - n_i^2}{\tau_p\,(n + n_1) + \tau_n\,(p + p_1)}, \qq
 
 where $n_i$ is the intrinsic carrier concentration ($\text{cm}^{-3}$, given by `BAND_STRUCTURE` in [model.md](model.md) at temperature $T$), and $\tau_n$, $\tau_p$ are the lifetimes ($\text{s}$).
 
-Code correspondence: `physics_drift_diffusion.CreateSiliconDriftDiffusion` sets up in order `CreatePE` (Eq. 1), `CreateBernoulli` and `CreateElectronCurrent`/`CreateHoleCurrent` (Eqs. 4, 5), `CreateSRH` (Eqs. 3, 6), and `CreateECE`/`CreateHCE` (Eq. 2). `create_parameter.create_parameter` writes constants for DEVSIM region materials `Silicon`, `SiliconCarbide`, `Diamond`, and `gas`. Mobility models are registered by name and selected by name in the device file, with each material having a default model (see [model.md](model.md)); in the DEVSIM solve, each material currently defaults to a constant mobility independent of electric field and doping, taken from region parameters `mu_n`, `mu_p` (Si `1450`/`500`, SiC `1100`/`114`, Diamond `1714`/`2064`, in $\text{cm}^2/(\text{V}\cdot\text{s})$). Lifetimes are taken from `SRH_LIFETIME` (Si `7e-3`/`7e-3` s, SiC `2.5e-6`/`0.5e-6` s, Diamond `5.6e-7`/`2.4e-7` s); the electron lifetime of SiC is taken from [20], and the hole lifetime `0.5e-6` s is confirmed by our group's time-resolved photoluminescence measurements [21].
+Code correspondence: `physics_drift_diffusion.CreateSiliconDriftDiffusion` sets up in order `CreatePE` (Eq. 1), `CreateMobility` (the mobility of Eq. 4), `CreateBernoulli` and `CreateElectronCurrent`/`CreateHoleCurrent` (Eqs. 4, 5), `CreateSRH` (Eqs. 3, 6), and `CreateECE`/`CreateHCE` (Eq. 2). `create_parameter.create_parameter` writes constants for DEVSIM region materials `Silicon`, `SiliconCarbide`, `Diamond`, and `gas`. The mobility of Eq. (4) is the same formula as the drift of [current.md](current.md): the `mobility` of the device's `Material` (its model chosen by the optional device-file key `mobility_model`, the material's default when absent, see [model.md](model.md)). `physics_drift_diffusion.CreateMobility` writes it as the edge models `ElectronMobility`, `HoleMobility`, with $T$ the region parameter `T`, and $E$ = `abs(ElectricField)`; the edge value is the mean of the mobilities of the two end nodes, each taken at its own net doping `NetDoping@n0`, `NetDoping@n1` (the mobility is averaged, not the doping, so dopings of opposite sign across a pn junction do not cancel); the same formula with $N$ = `NetDoping` and $E = 0$ is written as the node models `ElectronLowFieldMobility`, `HoleLowFieldMobility`, used by Eq. (18) and the resistance of the undepleted bulk. The derivative of the edge models with respect to the potential follows the chain rule $\partial\mu/\partial E \cdot \partial|E|/\partial\psi$, with $\partial\mu/\partial E$ the forward difference $[\mu(E+h)-\mu(E)]/h$, $h = 10^{-5}|E| + 0.01\ \text{V/cm}$; it enters only the Jacobian of Newton's method, not the solution. Lifetimes are taken from `SRH_LIFETIME` (Si `7e-3`/`7e-3` s, SiC `2.5e-6`/`0.5e-6` s, Diamond `5.6e-7`/`2.4e-7` s); the electron lifetime of SiC is taken from [20], and the hole lifetime `0.5e-6` s is confirmed by our group's time-resolved photoluminescence measurements [21].
 
 All electrodes are treated as ohmic contacts (`set_contact_type` is `None` at every call site): at electrode nodes, $n = n_0$, $p = n_i^2/n_0$ (for $N_{\text{net}} > 0$) or $p = p_0$, $n = n_i^2/p_0$ (for $N_{\text{net}} \le 0$), and the potential is $\psi = V_{\text{bias}} + V_T \ln(n_0/n_i)$ or $\psi = V_{\text{bias}} - V_T \ln(p_0/n_i)$, where $n_0 = 10^{-10} + \tfrac12\bigl|N_{\text{net}} + \sqrt{N_{\text{net}}^2 + 4n_i^2}\bigr|$, and $p_0$ has the same expression with $N_{\text{net}}$ negated. The equations and contact conditions are adapted from DEVSIM examples [3].
 
@@ -56,13 +56,13 @@ $$G_{\text{ii}} = \frac{\alpha_n(E)\,|J_n| + \alpha_p(E)\,|J_p|}{q} \tag{7}$$
 
 where $\alpha_n$, $\alpha_p$ are the electron and hole impact ionization coefficients ($\text{cm}^{-1}$), and $E$ is the electric field magnitude on the mesh edge ($\text{V/cm}$). The coefficient formulas are taken from [model.md](model.md): $|E|$ is used in threshold checks, while $|E| + 1\ \text{V/cm}$ is used elsewhere so that $b/E$ stays finite (`EDGE_FIELD`, `EDGE_FIELD_IN_THRESHOLDS`).
 
-Only when `has_avalanche` is true (`enable_gain` is true and `avalanche_model` is non-empty) does `physics_avalanche.CreateImpactGeneration` select the coefficients according to `avalanche_model` and the region material:
+Only when `has_avalanche` is true (`enable_gain` true in the device file) does `physics_avalanche.CreateImpactGeneration` write the `impact_ionization` of the device's `Material` as the edge models `Ion_coeff_n`, `Ion_coeff_p`, the same formula as the multiplication of [current.md](current.md); the model is chosen by the device file's `avalanche_model`, the material's default when absent:
 
-- `"NoAvalanche"`: $G_{\text{ii}} = 0$;
-- material `Silicon` and name other than `"CustomAvalanche"`: van Overstraeten–de Man coefficients `VAN_OVERSTRAETEN` [4];
-- material `SiliconCarbide` and name other than `"CustomAvalanche"` or `"Fine_exponential_models"`: Hatakeyama coefficients `hatakeyama` [5];
-- material `SiliconCarbide` and name `"Fine_exponential_models"`: Eq. (9);
-- all other combinations (including `"CustomAvalanche"`): coefficients taken from the function arguments `custom_ion_n`, `custom_ion_p`, default `'0'`.
+- `Silicon`: `"vanOverstraeten"` (default), van Overstraeten–de Man coefficients [4]; `"Okuto"`, Okuto–Crowell coefficients (Eq. (13) of [model.md](model.md));
+- `SiliconCarbide`: `"Hatakeyama"` (default), Hatakeyama coefficients [5]; `"Thornber"`, Thornber coefficients [13, 14] (Eq. (17) of [model.md](model.md));
+- `Diamond`: no avalanche model.
+
+A name the material cannot select raises `ValueError` when `Material` is constructed, so the field solve and current both fail at this step.
 
 In SiC regions, a trap-assisted tunneling term $R_{\text{TAT}}$ (`CreateFESRH`) is also subtracted from $G_{\text{ii}}$; its field enhancement factor uses the Hurkx form and is held constant above $F_{\text{sat}}$ [6]:
 
@@ -70,33 +70,25 @@ $$R_{\text{TAT}} = \Gamma(|E|)\,U_{\text{const}}, \qquad \Gamma(F) = 2\sqrt{3\pi
 
 where $F_\Gamma = 3.9\times10^4\ \text{V/cm}$, $F_{\text{sat}}$ defaults to `TAT_SATURATION_FIELD` $= 10^5\ \text{V/cm}$ (parameter name `F_sat`, overridable via `parameter` in the device file), $\pi$ is taken as `3.14159`, and $U_{\text{const}}$ is evaluated at the `n1` endpoint node of the edge.
 
-The coefficients of `"Fine_exponential_models"` take the Thornber form [13], with parameters from the measurements of Konstantinov et al. on 4H-SiC [14]:
-
-$$\alpha_n = \frac{qE'}{\epsilon_{in}}\exp\!\Bigl[-\frac{\epsilon_{in}E_R}{(qE'\lambda_n)^2}\Bigr], \qquad \alpha_p = \frac{qE'}{\epsilon_{ip}}\exp\!\Bigl[-\frac{\epsilon_{ip}E_R}{qE'\lambda_p\,(E_R + qE'\lambda_p)}\Bigr] \tag{9}$$
-
-where $E' = E + 1\ \text{V/cm}$; $\epsilon_{in} = 10\ \text{eV}$ and $\epsilon_{ip} = 7\ \text{eV}$ are the effective ionization threshold energies of electrons and holes; $E_R = 3E_p = 0.36\ \text{eV}$, with $E_p = 0.12\ \text{eV}$ the optical phonon energy; $\lambda_n = 2.99\times10^{-7}\ \text{cm}$ and $\lambda_p = 3.25\times10^{-7}\ \text{cm}$ are the mean free paths; energies are converted to J using $1.602176634\times10^{-19}\ \text{J/eV}$, and $\alpha$ is in $\text{cm}^{-1}$. $\alpha_p$ is the Thornber expression with $E_{kT} = 0$; $\alpha_n$ is its high-field limit $qE'\lambda_n \gg E_R$, using only the high-field asymptote for electrons following [14].
-
-When `avalanche_model` is `"Tunnel"`, an additional term $R_{\text{improved}} = 3.11\,|E|^{2.5}\exp(|E|/3\times10^4)$ (`CreateTunnelModel_Zaiyi`) is added to $G_{\text{ii}}$, and in SiC regions $R_{\text{TAT}}$ is redefined as the unsaturated $\Gamma(|E|)\,U_{\text{SRH}}$.
-
 `DevsimField` also provides the steady-state 1D planar multiplication integral used by the `"planar_integral"` algorithm in [current.md](current.md). Integrating along depth $z$ starting from the face $b$ where electrons exit [7]:
 
-$$K(z) = \exp\!\int_b^z (\alpha_n - \alpha_p)\,dz', \qquad I_{\text{bd}} = \int_0^W \alpha_p K\,dz \tag{10}$$
+$$K(z) = \exp\!\int_b^z (\alpha_n - \alpha_p)\,dz', \qquad I_{\text{bd}} = \int_0^W \alpha_p K\,dz \tag{9}$$
 
-$$G(z) = \frac{K(z)}{1 - I_{\text{bd}}} - 1 \tag{11}$$
+$$G(z) = \frac{K(z)}{1 - I_{\text{bd}}} - 1 \tag{10}$$
 
-where $W$ is the mesh depth ($\text{cm}$), $I_{\text{bd}}$ is the breakdown integral (dimensionless), and $G(z)$ is the number of additional pairs generated per electron-hole pair created at depth $z$. Here the coefficients are supplied by `Material(material, avalanche_model=avalanche_model).cal_coefficient`, which accepts only `"vanOverstraeten"`, `"Okuto"`, and `"Hatakeyama"` (see [model.md](model.md)).
+where $W$ is the mesh depth ($\text{cm}$), $I_{\text{bd}}$ is the breakdown integral (dimensionless), and $G(z)$ is the number of additional pairs generated per electron-hole pair created at depth $z$. Here the coefficients are supplied by `cal_coefficient` of the device's `Material`, the same formula as the edge models of Eq. (7) (see [model.md](model.md)).
 
 ### Irradiation Defects and Trapping Rates
 
 Irradiation introduces deep-level defects into the band gap, and the material carries defects left from its growth. Defects are occupied by electrons according to SRH statistics; charged defects enter the Poisson equation, empty defects trap electrons, filled defects trap holes, and all defects contribute to recombination. For each defect $i$:
 
-$$N_{t,i} = N_{0,i} + g_i\,\Phi, \qquad f_i = \frac{c_{n,i}\,n + c_{p,i}\,p_{1,i}}{c_{n,i}(n + n_{1,i}) + c_{p,i}(p + p_{1,i})} \tag{12}$$
+$$N_{t,i} = N_{0,i} + g_i\,\Phi, \qquad f_i = \frac{c_{n,i}\,n + c_{p,i}\,p_{1,i}}{c_{n,i}(n + n_{1,i}) + c_{p,i}(p + p_{1,i})} \tag{11}$$
 
-$$U_r = \sum_i \frac{N_{t,i}\,c_{n,i}\,c_{p,i}\,(np - n_i^2)}{c_{n,i}(n + n_{1,i}) + c_{p,i}(p + p_{1,i})} \tag{13}$$
+$$U_r = \sum_i \frac{N_{t,i}\,c_{n,i}\,c_{p,i}\,(np - n_i^2)}{c_{n,i}(n + n_{1,i}) + c_{p,i}(p + p_{1,i})} \tag{12}$$
 
-$$\Gamma_n = \sum_i c_{n,i} N_{t,i}\,(1 - f_i), \qquad \Gamma_p = \sum_i c_{p,i} N_{t,i}\,f_i \tag{14}$$
+$$\Gamma_n = \sum_i c_{n,i} N_{t,i}\,(1 - f_i), \qquad \Gamma_p = \sum_i c_{p,i} N_{t,i}\,f_i \tag{13}$$
 
-$$n_{1,i} = N_c \exp\!\Bigl(-\frac{E_g/2 - E_{t,i}}{kT}\Bigr), \qquad p_{1,i} = N_v \exp\!\Bigl(-\frac{E_{t,i} + E_g/2}{kT}\Bigr), \qquad c_{n,i} = v_{\text{th}}\sigma_{n,i},\ c_{p,i} = v_{\text{th}}\sigma_{p,i} \tag{15}$$
+$$n_{1,i} = N_c \exp\!\Bigl(-\frac{E_g/2 - E_{t,i}}{kT}\Bigr), \qquad p_{1,i} = N_v \exp\!\Bigl(-\frac{E_{t,i} + E_g/2}{kT}\Bigr), \qquad c_{n,i} = v_{\text{th}}\sigma_{n,i},\ c_{p,i} = v_{\text{th}}\sigma_{p,i} \tag{14}$$
 
 where:
 
@@ -131,43 +123,43 @@ where:
 
 Background concentrations `N_t0` of the diamond table: boron `2.0e14`, nitrogen `5.0e14`, vacancy `1.0e14` $\text{cm}^{-3}$. The levels are the boron acceptor at $E_v + 0.37\ \text{eV}$ [23] and the substitutional nitrogen donor at $E_c - 1.70\ \text{eV}$ [24]; the vacancy exists in the negative charge state $V^-$ [25] and is treated as an acceptor, with its level at $E_v + 2.00\ \text{eV}$. The background concentrations, the capture cross sections and the vacancy level are starting values to be fitted to IV, TCT and CCE data.
 
-A `Diamond` region follows peiyao, so that undoped diamond can be solved: $n$ and $p$ in Eqs. (12)–(14) are taken as $\max(n, n_f)$ and $\max(p, n_f)$, with $n_f$ = `CARRIER_FLOOR` $= 1\ \text{cm}^{-3}$; every defect adds $N_{t,i} f_i$ to the trapped electrons and $N_{t,i}(1 - f_i)$ to the trapped holes, whether donor or acceptor; the potential of an ohmic contact equals its bias, and an undoped node at a contact holds $n_f$ electrons and holes; the drift-diffusion start is $\max(N_{\text{net}}, n_f)$ and $\max(-N_{\text{net}}, n_f)$. $n_f$ and this way of counting the charge have no source; they are assumptions that let the equations be solved.
+A `Diamond` region follows peiyao, so that undoped diamond can be solved: $n$ and $p$ in Eqs. (11)–(13) are taken as $\max(n, n_f)$ and $\max(p, n_f)$, with $n_f$ = `CARRIER_FLOOR` $= 1\ \text{cm}^{-3}$; every defect adds $N_{t,i} f_i$ to the trapped electrons and $N_{t,i}(1 - f_i)$ to the trapped holes, whether donor or acceptor; the potential of an ohmic contact equals its bias, and an undoped node at a contact holds $n_f$ electrons and holes; the drift-diffusion start is $\max(N_{\text{net}}, n_f)$ and $\max(-N_{\text{net}}, n_f)$. $n_f$ and this way of counting the charge have no source; they are assumptions that let the equations be solved.
 
 ### Weighting Potential
 
 By the Shockley-Ramo theorem [8, 9], the weighting potential of a readout electrode is the electrostatic solution with that electrode set to $1$, all other electrodes set to $0$, and space charge removed. Conductive portions of a biased device act as conductors for signal induction: at each bias voltage, the code classifies nodes into conductive and dielectric classes; conductive nodes are equipotential with any electrode they touch, and the rest are dielectric. The equation solved is:
 
-$$\nabla\cdot\bigl(\varepsilon_0\,[1 + 10^{10}\,c_0 c_1]\,\nabla\phi_w\bigr) = 0, \qquad \phi_w\big|_{\text{readout electrode}} = 1, \quad \phi_w\big|_{\text{other electrodes}} = 0 \tag{16}$$
+$$\nabla\cdot\bigl(\varepsilon_0\,[1 + 10^{10}\,c_0 c_1]\,\nabla\phi_w\bigr) = 0, \qquad \phi_w\big|_{\text{readout electrode}} = 1, \quad \phi_w\big|_{\text{other electrodes}} = 0 \tag{15}$$
 
 where:
 
 - $\phi_w$: dimensionless weighting potential;
-- $c_0$, $c_1$: conductive flags (`Conductive`, `1.0` or `0.0`) at the two endpoint nodes of a mesh edge, read from `Conductive_<V>V.pkl` at that bias voltage, with the criterion in Eq. (19); edges whose endpoints are both conductive have their permittivity multiplied by `CONDUCTOR_PERMITTIVITY` $= 10^{10}$, leaving residual weighting potential variations inside conductors on the order of $10^{-10}$; conductive regions touching no electrode float, and one touching two electrodes is an error (see step 4 of "Weighting Field Solving");
+- $c_0$, $c_1$: conductive flags (`Conductive`, `1.0` or `0.0`) at the two endpoint nodes of a mesh edge, read from `Conductive_<V>V.pkl` at that bias voltage, with the criterion in Eq. (18); edges whose endpoints are both conductive have their permittivity multiplied by `CONDUCTOR_PERMITTIVITY` $= 10^{10}$, leaving residual weighting potential variations inside conductors on the order of $10^{-10}$; conductive regions touching no electrode float, and one touching two electrodes is an error (see step 4 of "Weighting Field Solving");
 - all dielectric regions use the vacuum permittivity $\varepsilon_0$: `DevsimMesh._regions` replaces every region's material with `"gas"` (`n_i = 1e-9`) and replaces doping with `Acceptors = "0"`, `Donors = "1"`, so the weighting potential does not depend on the material.
 
 Thus, "changing material by resistivity" is implemented in code as follows: low-resistivity or undepleted nodes are merged into the electrodes as conductors, and the rest (including depleted semiconductor) are treated as a dielectric with permittivity $\varepsilon_0$. This step is implemented by `weighting.take_conductors_into_electrodes`.
 
 When a single readout electrode is repeated in a row (`read_out_contact` lists only one entry and `read_ele_num > 1`), the mesh draws only one unit cell. The weighting potential is solved once on a row stitching $s$ unit cells on each side of that cell; the code takes the initial $s$ from the decay estimate of the weighting potential with distance in a fully depleted device:
 
-$$s_0 = \Bigl\lceil \frac{d}{\pi\,p}\,\ln\frac{2}{\delta} \Bigr\rceil \tag{17}$$
+$$s_0 = \Bigl\lceil \frac{d}{\pi\,p}\,\ln\frac{2}{\delta} \Bigr\rceil \tag{16}$$
 
 where $d$ is `l_z`, $p$ is `p_x` (both in $\mu\text{m}$), and $\delta$ is `weighting_tolerance`; far from the electrode the weighting potential decays as $\exp(-\pi x/d)$, and reflection at the end of the row doubles the value there (comment in `cells_to_fall_off`).
 
 The same solution gives the mutual capacitance per unit strip length from that strip to every other electrode:
 
-$$C_j = \frac{\varepsilon_r\,|Q_j|}{V_1} \tag{18}$$
+$$C_j = \frac{\varepsilon_r\,|Q_j|}{V_1} \tag{17}$$
 
 where $Q_j$ is the contact charge on electrode $j$ ($\text{C/cm}$), $V_1 = 1\ \text{V}$ is the voltage applied to the readout electrode, $\varepsilon_r$ is the relative permittivity of the device material (solved in $\varepsilon_0$ and then multiplied back), and $C_j$ is in $\text{F/cm}$. The left and right strips at distance $k$ from the readout strip are merged into a single electrode `neighbour<k>`.
 
-The resistive charge-sharing layer (a device file with `resistive_layer`) is one continuous conductor and, for the drifting carriers, one planar electrode: only one weighting potential is solved, the solution with the contact `resistive_layer.contact` on which the layer sits set to $1$ and the other electrodes set to $0$, obtained by Eq. (16) on the device's own mesh, which on a 1D mesh is the weighting potential of a slab. The RC nodes do not each get a weighting potential; which RC nodes the total induced current falls on is distributed by [current.md](current.md) according to the lateral position of the carrier.
+The resistive charge-sharing layer (a device file with `resistive_layer`) is one continuous conductor and, for the drifting carriers, one planar electrode: only one weighting potential is solved, the solution with the contact `resistive_layer.contact` on which the layer sits set to $1$ and the other electrodes set to $0$, obtained by Eq. (15) on the device's own mesh, which on a 1D mesh is the weighting potential of a slab. The RC nodes do not each get a weighting potential; which RC nodes the total induced current falls on is distributed by [current.md](current.md) according to the lateral position of the carrier.
 
 ### Conductive Region Classification
 
 After solving, the code determines whether each node is conductive at that bias voltage from its resistivity and depletion state:
 
-$$\text{conductive} \iff \rho < \rho_0 \ \ \text{or}\ \ \bigl(|N_{\text{net}}| > 0 \ \text{and}\ n_{\text{maj}} > 0.5\,|N_{\text{net}}|\bigr), \qquad \rho = \frac{1}{q(\mu_n n + \mu_p p)} \tag{19}$$
+$$\text{conductive} \iff \rho < \rho_0 \ \ \text{or}\ \ \bigl(|N_{\text{net}}| > 0 \ \text{and}\ n_{\text{maj}} > 0.5\,|N_{\text{net}}|\bigr), \qquad \rho = \frac{1}{q(\mu_n n + \mu_p p)} \tag{18}$$
 
-where $\rho$ is the resistivity ($\Omega\cdot\text{cm}$), $\rho_0$ = `RESISTIVITY` $= 10\ \Omega\cdot\text{cm}$, $n_{\text{maj}}$ is the majority-carrier concentration ($n$ at n-type nodes, $N_{\text{net}} > 0$; $p$ at p-type nodes, $N_{\text{net}} < 0$), `UNDEPLETED` $= 0.5$ is the majority-carrier-count threshold per net dopant ion: the second condition asks whether the majority carriers are still there, not depleted, and minority carriers that spill in from elsewhere do not count, entering only through the resistivity of the first condition, and $q$ is taken as `1.602176634e-19` C. Nodes with zero net doping are judged by resistivity alone. Fields solved by DEVSIM use the mobility selected for the region (defaulting to the constant mobility parameters `mu_n`, `mu_p`); fields imported from TCAD use each node's `eMobility`, `hMobility` from the file. This is implemented in `conductive.conductive`, and the classification is written to `Conductive_<V>V.pkl`, used both in Eq. (16) and for the "collected" criterion in [current.md](current.md) (`DevsimField.get_conductive`).
+where $\rho$ is the resistivity ($\Omega\cdot\text{cm}$), $\rho_0$ = `RESISTIVITY` $= 10\ \Omega\cdot\text{cm}$, $n_{\text{maj}}$ is the majority-carrier concentration ($n$ at n-type nodes, $N_{\text{net}} > 0$; $p$ at p-type nodes, $N_{\text{net}} < 0$), `UNDEPLETED` $= 0.5$ is the majority-carrier-count threshold per net dopant ion: the second condition asks whether the majority carriers are still there, not depleted, and minority carriers that spill in from elsewhere do not count, entering only through the resistivity of the first condition, and $q$ is taken as `1.602176634e-19` C. Nodes with zero net doping are judged by resistivity alone. Fields solved by DEVSIM use the low-field node mobilities `ElectronLowFieldMobility`, `HoleLowFieldMobility` (see the note below Eq. (4)); fields imported from TCAD use each node's `eMobility`, `hMobility` from the file. This is implemented in `conductive.conductive`, and the classification is written to `Conductive_<V>V.pkl`, used both in Eq. (15) and for the "collected" criterion in [current.md](current.md) (`DevsimField.get_conductive`).
 
 ### Device Circuit Parameters
 
@@ -177,13 +169,13 @@ The junction capacitance $C_{\text{dep}}$ is obtained by `junction_capacitance` 
 
 The undepleted bulk is modeled by Riegler's lumped $R \parallel C$ model [10], using the same set of equations for 1D, 2D, and 3D devices [22]. The field provides the specific resistance $r$ and specific capacitance $c$ (per unit area), which the circuit multiplies by the device area $A$:
 
-$$R_{\text{und}} = \frac{r}{A}, \qquad C_{\text{und}} = c\,A, \qquad c = \frac{\varepsilon}{W_{\text{und}}} \tag{20}$$
+$$R_{\text{und}} = \frac{r}{A}, \qquad C_{\text{und}} = c\,A, \qquad c = \frac{\varepsilon}{W_{\text{und}}} \tag{19}$$
 
-$$\text{1D:}\quad r = \sum_{k} w_k\,\bar\rho_k, \quad W_{\text{und}} = \sum_k w_k; \qquad \text{2D, 3D:}\quad r = \frac{1}{S}\sum_{i} \rho_i\,V_i, \quad W_{\text{und}} = \frac{1}{S}\sum_i V_i \tag{20a}$$
+$$\text{1D:}\quad r = \sum_{k} w_k\,\bar\rho_k, \quad W_{\text{und}} = \sum_k w_k; \qquad \text{2D, 3D:}\quad r = \frac{1}{S}\sum_{i} \rho_i\,V_i, \quad W_{\text{und}} = \frac{1}{S}\sum_i V_i \tag{19a}$$
 
 where:
 
-- a bulk node must have non-zero net doping, $n_{\text{maj}} > 0.5|N_{\text{net}}|$ (majority carriers as in Eq. (19)), and $\rho \ge 10\ \Omega\cdot\text{cm}$ (heavily doped layers beneath electrodes are excluded);
+- a bulk node must have non-zero net doping, $n_{\text{maj}} > 0.5|N_{\text{net}}|$ (majority carriers as in Eq. (18)), and $\rho \ge 10\ \Omega\cdot\text{cm}$ (heavily doped layers beneath electrodes are excluded);
 - 1D: the sum runs over mesh intervals $k$ whose two adjacent nodes both belong to the undepleted bulk; $w_k$ is the interval width (cm), and $\bar\rho_k$ is the average resistivity of the two endpoint nodes ($\Omega\cdot\text{cm}$);
 - 2D, 3D: the sum runs over undepleted bulk nodes $i$; $V_i$ is the node volume (DEVSIM's `NodeVolume`, in $\text{cm}^2$ for 2D and $\text{cm}^3$ for 3D), and $\rho_i$ is the node resistivity; $S$ is the mesh span in the electrode plane (lateral width in cm for 2D, lateral area in $\text{cm}^2$ for 3D); $W_{\text{und}}$ is the average thickness of the undepleted layer;
 - $r$: $\Omega\cdot\text{cm}^2$; $c$: $\text{F/cm}^2$; $\varepsilon$: region parameter `Permittivity`, $\text{F/cm}$;
@@ -197,15 +189,15 @@ In a row of strip electrodes (a device that repeats one read-out electrode and h
 
 A resistive charge-sharing layer (`resistive_layer`) divides the layer into RC nodes of width equal to the pitch; each RC node is a node connected via a depletion-layer capacitance to `undepleted`, and adjacent RC nodes are connected by layer resistances:
 
-$$C_{\text{node}} = c_A\,w\,l, \qquad R_{\text{row}} = \frac{R_\square}{l}\,w\,\Bigl(1 - \frac{m}{2}\Bigr), \qquad R_{\text{grid}} = R_\square\,\frac{w_\parallel}{w_\perp}\Bigl(1 - \frac{m}{2}\Bigr) \tag{21}$$
+$$C_{\text{node}} = c_A\,w\,l, \qquad R_{\text{row}} = \frac{R_\square}{l}\,w\,\Bigl(1 - \frac{m}{2}\Bigr), \qquad R_{\text{grid}} = R_\square\,\frac{w_\parallel}{w_\perp}\Bigl(1 - \frac{m}{2}\Bigr) \tag{20}$$
 
 where $c_A = C_{\text{dep}}/(w\,l)$ is the depletion-layer capacitance per unit area ($\text{F/m}^2$, with $C_{\text{dep}}$ the junction capacitance of one RC node); $w$, $l$ are the RC node width (`p_x`) and strip length (`l_y`), in $\text{m}$ (`p_x`, `p_y` in a grid); $R_\square$ is the sheet resistance, $\Omega$; $m \in \{0, 1\}$ is the number of RC nodes in the pair lying beneath an electrode (the electrode starts at the RC node edge, half an RC node from the neighboring RC node center); in a grid, $w_\parallel$ and $w_\perp$ are the RC node widths parallel and perpendicular to the resistor direction. RC nodes under an electrode are merged into a single node; when `coupling` is given, the electrode couples capacitively to the layer through a dielectric, the layer remains continuous beneath the electrode, and each RC node connects to the electrode via a capacitance $\varepsilon_0\varepsilon_r w l / t$ (where $t$ is `coupling.thickness`, given in $\mu\text{m}$ in the device file and converted to m in code).
 
 The sheet resistance $R_\square$ is taken from `resistive_layer.sheet_resistance` in the device file; when omitted, it is computed from the Al-implanted 4H-SiC layer model [11]:
 
-$$R_\square = \frac{1}{q\,p\,t\,\mu}, \qquad N = \frac{D}{t}, \quad N_A = N\,a(T_a), \quad N_D = N\,\frac{\langle N_D\rangle}{10^{20}}, \quad \mu = \frac{\langle\mu_H\rangle}{\mu_{\text{drift}}(300\,\text{K}, 10^{20})}\,\mu_{\text{drift}}(T, N) \tag{22}$$
+$$R_\square = \frac{1}{q\,p\,t\,\mu}, \qquad N = \frac{D}{t}, \quad N_A = N\,a(T_a), \quad N_D = N\,\frac{\langle N_D\rangle}{10^{20}}, \quad \mu = \frac{\langle\mu_H\rangle}{\mu_{\text{drift}}(300\,\text{K}, 10^{20})}\,\mu_{\text{drift}}(T, N) \tag{21}$$
 
-$$a(T_a) = \min\!\Bigl[1,\ \exp\Bigl(b + \frac{s}{k_B T_a}\Bigr)\Bigr] \tag{23}$$
+$$a(T_a) = \min\!\Bigl[1,\ \exp\Bigl(b + \frac{s}{k_B T_a}\Bigr)\Bigr] \tag{22}$$
 
 where:
 
@@ -214,7 +206,7 @@ where:
 - $\langle N_D\rangle$, $\langle\mu_H\rangle$: averages of the compensating donor concentration and Hall mobility across the three measurements; $\mu_{\text{drift}}$: zero-field hole mobility from `Material("SiC").cal_mobility`, $\text{cm}^2/(\text{V}\cdot\text{s})$;
 - $p$: free hole concentration obtained by incomplete ionization from `free_holes("SiC", "Al", N_A, N_D, T)` in [model.md](model.md), $\text{cm}^{-3}$; $T$: device temperature, K.
 
-Approximation: outside $1675$–$1825\ ^\circ\text{C}$, Eq. (23) is an extrapolation (a code comment cites $1500\ ^\circ\text{C}$ for sicar3).
+Approximation: outside $1675$–$1825\ ^\circ\text{C}$, Eq. (22) is an extrapolation (a code comment cites $1500\ ^\circ\text{C}$ for sicar3).
 
 ### Analytic Fields
 
@@ -222,29 +214,29 @@ Approximation: outside $1675$–$1825\ ^\circ\text{C}$, Eq. (23) is an extrapola
 
 Linear depletion field (`LinearDepletionField1D`, whose code comment notes it is modeled after Allpix² [12]):
 
-$$E_z(z) = \operatorname{sgn}(V)\,\max\!\Bigl[0,\ \frac{|V| - V'_d}{d_{\text{eff}}} + \frac{2V'_d}{d_{\text{eff}}}\Bigl(1 - \frac{s}{d_{\text{eff}}}\Bigr)\Bigr]\times10^4 \tag{24}$$
+$$E_z(z) = \operatorname{sgn}(V)\,\max\!\Bigl[0,\ \frac{|V| - V'_d}{d_{\text{eff}}} + \frac{2V'_d}{d_{\text{eff}}}\Bigl(1 - \frac{s}{d_{\text{eff}}}\Bigr)\Bigr]\times10^4 \tag{23}$$
 
-$$d_{\text{eff}} = \begin{cases} d\sqrt{|V|/|V_d|}, & |V| < |V_d| \\ d, & |V| \ge |V_d| \end{cases}, \qquad V'_d = \min(|V_d|, |V|) \tag{25}$$
+$$d_{\text{eff}} = \begin{cases} d\sqrt{|V|/|V_d|}, & |V| < |V_d| \\ d, & |V| \ge |V_d| \end{cases}, \qquad V'_d = \min(|V_d|, |V|) \tag{24}$$
 
 where $E_z$ is in $\text{V/cm}$ ($10^4$ converts from $\text{V}/\mu\text{m}$), $V$ is the bias voltage, $V_d$ is the full-depletion voltage (V), $d$ is the thickness ($\mu\text{m}$), $s = d - z$ (`deplete_from_implants=True`, default) or $s = z$, and $z$ is first clamped to $[0, d]$. For $V \ge 0$, $\operatorname{sgn}(V) = +1$. Below full depletion, the region $s > d_{\text{eff}}$ has zero field, representing the undepleted region. All three analytic fields take a constant doping `doping_cm3` (default $10^{12}\ \text{cm}^{-3}$) and trapping rate identically $0$.
 
-Planar (`AnalyticPlanarField`): $\phi_w = z/d$ (with $z$ clamped to $[0, d]$); `get_w_p_cached` raises `ValueError` for positions outside $[0, l_x]\times[0, l_y]$; the electric field is given by Eq. (24).
+Planar (`AnalyticPlanarField`): $\phi_w = z/d$ (with $z$ clamped to $[0, d]$); `get_w_p_cached` raises `ValueError` for positions outside $[0, l_x]\times[0, l_y]$; the electric field is given by Eq. (23).
 
 Strip and pixel (`AnalyticStripPixelField`): each electrode is a rectangle of width $a$ = `pitch_x_um` and length $b$ ($b$ = `pitch_y_um` for pixels; for strips taken in order from `sensor_y_um`, `pitch_y_um`, `pitch_x_um`); the weighting potential is the image series for a rectangular electrode between two grounded planes [18]:
 
-$$\phi_w = \frac{1}{2\pi}\Bigl\{F(x, y, u) - \sum_{n=1}^{N}\bigl[F(x, y, 2nd - u) - F(x, y, 2nd + u)\bigr]\Bigr\} \tag{26}$$
+$$\phi_w = \frac{1}{2\pi}\Bigl\{F(x, y, u) - \sum_{n=1}^{N}\bigl[F(x, y, 2nd - u) - F(x, y, 2nd + u)\bigr]\Bigr\} \tag{25}$$
 
-$$F(x, y, u) = \sum_{\pm,\pm} (\pm)(\pm)\arctan\frac{x_\pm\,y_\pm}{u\,\sqrt{x_\pm^2 + y_\pm^2 + u^2}}, \qquad x_\pm = x \pm \tfrac{a}{2},\ y_\pm = y \pm \tfrac{b}{2} \tag{27}$$
+$$F(x, y, u) = \sum_{\pm,\pm} (\pm)(\pm)\arctan\frac{x_\pm\,y_\pm}{u\,\sqrt{x_\pm^2 + y_\pm^2 + u^2}}, \qquad x_\pm = x \pm \tfrac{a}{2},\ y_\pm = y \pm \tfrac{b}{2} \tag{26}$$
 
 where $(x, y)$ is the position relative to the electrode center ($\mu\text{m}$), $u = d - z$ is the distance to the electrode plane, and $N$ = `weighting_series_terms` (default `100`); in $F$, the $(x_+, y_+)$ and $(x_-, y_-)$ terms carry a plus sign and the cross terms carry a minus sign; the result is clamped to $[0, 1]$. When only one readout electrode is listed (`central_electrode`), the electrode is centered in the device; otherwise electrodes are arranged by index into `round(l_x / p_x)` columns.
 
 3D column (`AnalyticColumn3DField`): solves a 2D sine series with zero boundary conditions in a rectangular cell of size $W\times H$ (default $2p_x \times 2p_y$), ignoring $z$. The weighting potential is the Green's function averaged over 49 source points on the readout column, normalized at a point on the column surface $(x_r + r_c, y_r)$; the electric potential is the superposition of the weighting potential and the uniform space-charge solution, both being eigenfunction expansions of the Dirichlet problem on a rectangle [19]:
 
-$$\mathcal{G}(x, y) = \sum_{m,n=1}^{M}\frac{4}{WH}\,\frac{\overline{\sin k_m x_s \sin k_n y_s}}{k_m^2 + k_n^2}\,\sin k_m x\,\sin k_n y, \qquad \phi_w = \frac{\mathcal{G}(x, y)}{\mathcal{G}(x_r + r_c, y_r)} \tag{28}$$
+$$\mathcal{G}(x, y) = \sum_{m,n=1}^{M}\frac{4}{WH}\,\frac{\overline{\sin k_m x_s \sin k_n y_s}}{k_m^2 + k_n^2}\,\sin k_m x\,\sin k_n y, \qquad \phi_w = \frac{\mathcal{G}(x, y)}{\mathcal{G}(x_r + r_c, y_r)} \tag{27}$$
 
-$$u_1 = \sum_{m,n\ \text{odd}}\frac{16}{\pi^2 mn\,(k_m^2 + k_n^2)}\sin k_m x\,\sin k_n y, \qquad P = u_1 - \frac{u_1(x_r + r_c, y_r)}{\mathcal{G}(x_r + r_c, y_r)}\,\mathcal{G} \tag{29}$$
+$$u_1 = \sum_{m,n\ \text{odd}}\frac{16}{\pi^2 mn\,(k_m^2 + k_n^2)}\sin k_m x\,\sin k_n y, \qquad P = u_1 - \frac{u_1(x_r + r_c, y_r)}{\mathcal{G}(x_r + r_c, y_r)}\,\mathcal{G} \tag{28}$$
 
-$$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} = \Bigl(V\nabla\phi_w - \frac{qN}{\varepsilon_0\varepsilon_r}\nabla P\Bigr)\times10^4 \tag{30}$$
+$$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} = \Bigl(V\nabla\phi_w - \frac{qN}{\varepsilon_0\varepsilon_r}\nabla P\Bigr)\times10^4 \tag{29}$$
 
 where $k_m = m\pi/W$, $k_n = n\pi/H$ ($\mu\text{m}^{-1}$), and $M$ = `series_terms`; the source points are the column center plus 8, 16, and 24 points on rings of radius $0.35r_c$, $0.65r_c$, and $0.9r_c$; $(x_r, y_r)$ is the readout column position (default cell center) and $r_c$ is the column radius ($\mu\text{m}$); $N$ is `doping_cm3` and $\varepsilon_r$ defaults to `11.9`; $\psi$ is in V and $\mathbf{E}$ is in $\text{V/cm}$ ($q N/(\varepsilon_0\varepsilon_r)$ is computed in SI units and multiplied by $10^{-12}$ to convert to $\text{V}/\mu\text{m}^2$). Positions are first clamped inside the cell; $\phi_w = 1$ inside the readout column, $\phi_w = 0$ inside ground columns (default at the four corners), and the rest is clamped to $[0, 1]$.
 
@@ -263,19 +255,16 @@ The quantities in the table below are written into the code. The "Key" column st
 | `eps_0` | `8.8541878128e-14` | F/cm | Same as above, and `Permittivity` of each material | None |
 | `T0` | `300.0` | K | Same as above, region parameter | None |
 | `vel_mean` | `1e7` | cm/s | Thermal velocity $v_{\text{th}}$ for defect capture | None |
-| `mu_n`, `mu_p` | Si `1450`/`500`; SiC `1100`/`114`; Diamond `1714`/`2064` | $\text{cm}^2/(\text{V}\cdot\text{s})$ | Constant mobility | None (`parameter` can override any region parameter) |
 | `taun`, `taup` | Si `7e-3`/`7e-3`; SiC `2.5e-6`/`0.5e-6`; Diamond `5.6e-7`/`2.4e-7` | s | `SRH_LIFETIME` | None |
 | `n1`, `p1` | $n_i$ | $\text{cm}^{-3}$ | SRH traps placed at the intrinsic level | None |
 | `n_i` (`gas`) | `1e-9` | $\text{cm}^{-3}$ | Dielectric for weighting field | None |
 | `F_sat` | `1e5` | V/cm | `TAT_SATURATION_FIELD` | `parameter: {"name": "F_sat", ...}` |
 | `F_gamma` | `3.9e4` | V/cm | Eq. (8) | None |
-| `epsilon_model_in`, `_ip`, `_0` | `10`, `7`, `0.36` times `1.602176634e-19` | J | Eq. (9) | None |
-| `lambda_model_n`, `_p` | `2.99e-7`, `3.25e-7` | cm | Eq. (9) | None |
 | `EDGE_FIELD` offset | `1` | V/cm | $|E| + 1$ in impact ionization coefficients | None |
 | Defect energy conversion `e` | `1.602176634e-19` | J/eV | `CreateIrradiation` | None |
-| `CONDUCTOR_PERMITTIVITY` | `1e10` | None | Eq. (16), DEVSIM and TCAD weighting fields | None |
-| `RESISTIVITY` | `10.0` | $\Omega\cdot\text{cm}$ | Eq. (19) | None |
-| `UNDEPLETED` | `0.5` | None | Eq. (19) | None |
+| `CONDUCTOR_PERMITTIVITY` | `1e10` | None | Eq. (15), DEVSIM and TCAD weighting fields | None |
+| `RESISTIVITY` | `10.0` | $\Omega\cdot\text{cm}$ | Eq. (18) | None |
+| `UNDEPLETED` | `0.5` | None | Eq. (18) | None |
 | `ELEMENTARY_CHARGE` | `1.602176634e-19` | C | `conductive.py`, `simple.py` | None |
 | Contact $n_0$ offset | `1e-10` | $\text{cm}^{-3}$ | Ohmic contact concentration | None |
 | Minimum bias step size | `1e-7` | V | Bias sweep abort condition | None |
@@ -340,7 +329,7 @@ When solving for the electric field, `solver_section.main` executes in the follo
 
 1. **Wrap the device**: `Reading(Detector(...))` records the attributes, keys, and mesh file hashes read during the solve. If the device file defines `frequency`, it overrides the small-signal frequency; `area_factor` defaults to `1.0`. HEMT devices are dispatched to `run_hemt_transport`, which does not read `frequency`. Before that, the keys the HEMT solve reads (`transport_v1`, `al_mole_fraction`, `ga_face`, `pseudomorphic_barrier`, `polarization_parameter_set`, `band_parameter_set` and `polarization_spread_nm` of `hemt_physics`; `mesh.2D_mesh`, `mesh.plugin` and `mesh.gmsh_mesh`; `doping` with its `by_region`, `Donors`, `Acceptors`, `Donors_ir` and `Acceptors_ir`; the presence of `area_factor`, `U_const` and `parameter`; the temperature and the dimension) are read, so that they are in the node number. `transport_v1`, `mesh.2D_mesh` and `doping.by_region` enter as a hash of the whole object, not key by key.
 2. **Build mesh and constants**: as described above; `create_parameter` writes temperature and material constants, optional `parameter`, and node model `U_const`.
-3. **Irradiation and avalanche**: irradiation terms are enabled when an `irradiation` block is present and a weighting field is not being solved; the fluence is taken from `field.irradiation_flux`, falling back to `irradiation.irradiation_flux` when `null`. The avalanche model is taken from `avalanche_model` (`None` when `has_avalanche` is false).
+3. **Irradiation and avalanche**: irradiation terms are enabled when an `irradiation` block is present and a weighting field is not being solved; the fluence is taken from `field.irradiation_flux`, falling back to `irradiation.irradiation_flux` when `null`. Avalanche terms are built when `has_avalanche` is true, with the model `Detector.avalanche_model` (the material's default when the device file has none).
 4. **Circuit**: attaches voltage source `V1` to `bias.electrode` (DC `0`, AC amplitude `ac.real`, `ac.imaginary`).
 5. **Initial solution** (`loop_section.initial_solver`): solves the Poisson equation alone first with intrinsic carrier distributions $n = n_i e^{\psi/V_T}$, $p = n_i^2/n$ using DC tolerances from `initial`; then sets up Eqs. (1)–(6) initialized from the intrinsic concentrations and solves; finally deletes the intrinsic carrier models. With the irradiation terms enabled, Eqs. (1)–(6) are first solved at a fluence of $0$, and the fluence is then raised in steps to its target $\Phi$: the concentration parameter `N_t_irr_<defect>` of each defect is set to $g_{\text{int}}\Phi_k$, and each step starts from the solution of the step before and is solved in DC with the tolerances of `initial`. The first step is $\Phi\times$ `flux_step.initial`; after a step that succeeds the step is multiplied by `flux_step.increase_factor`, and a step that would pass $\Phi$ is cut to $\Phi$; after a step that reports `"Convergence failure"` the solution of the step before is restored and the step is multiplied by `flux_step.decrease_factor` and tried again; a step below $10^{-7}\,\Phi$ raises `RuntimeError`, which names the device and the fluence reached. The two solves of the Poisson equation alone and of Eqs. (1)–(6) (at a fluence of $0$ with the irradiation terms enabled) are not retried, nor is an error other than `"Convergence failure"` in the fluence ramp: a DEVSIM error is raised again as `RuntimeError`, which names the device, the solve that failed and the words of DEVSIM, and points to the doping (its expressions and values) and to the mesh on either side of the heavily doped layers; these write no `last_solvable.dd`.
 6. **Zero bias**: solves and saves at $0\ \text{V}$, writing `0V.dd`, `0V.devsim` and `0V.parameters.json`, and records `0.0` in `solved.potential` in `node.json`. This step is not retried either: on a DEVSIM error it first writes the state at the error, `last_solvable.dd`, into the field node and raises `RuntimeError`, which names the device, "the solve at 0 V" and the words of DEVSIM.
@@ -355,7 +344,7 @@ When solving for the electric field, `solver_section.main` executes in the follo
 
 `solver_section.main` has two parts, building the device and solving; the number of a field node is computed from the result of `read_of` (see [`stages/field`](../stages/field.md)), which does the building only, and for a TCAD field to be imported builds no device either.
 
-1. **Building the device** (`solver_section.build(kwargs)`): does steps 1–4 of "Bias Sweep and Convergence", without the initial solve of step 5, and returns the built device (the `Detector` wrapped in `Reading`, the solver parameters, the name of the device in DEVSIM). This part reads every attribute, key and mesh file the solve takes from the device, including those used only later: `bias.voltage`, the defect model and the avalanche model; for a weighting field also `read_out_contact`, `resistive_layer`, `p_x`, `l_z` and `read_ele_num`.
+1. **Building the device** (`solver_section.build(kwargs)`): does steps 1–4 of "Bias Sweep and Convergence", without the initial solve of step 5, and returns the built device (the `Detector` wrapped in `Reading`, the solver parameters, the name of the device in DEVSIM). This part reads every attribute, key and mesh file the solve takes from the device, including those used only later: `bias.voltage`, the defect model, the mobility model and the avalanche model; for a weighting field also `read_out_contact`, `resistive_layer`, `p_x`, `l_z` and `read_ele_num`.
 2. **Only what is read** (`solver_section.read_of(kwargs)`): takes the same `kwargs` as `main`, builds the device once for the electric field and once for the weighting field (a HEMT device, solved by its own transport solver without a weighting field, is built for the electric field only; for every other device an error in building the weighting field is raised), and returns `{"read": ..., "axes": [...]}`: `read` is the union of what these builds read, in the format of `read` in `node.json`; `axes` is that of `mesh_axes`. The value holds only numbers, strings, `null`, lists and dictionaries and can be written as json as it is. It writes no file, makes no directory and solves nothing. For a TCAD field to be imported (`input` of `kwargs` gives the TCAD file) it builds no device and returns what `tcad.read_of` reads.
 3. **Solving** (`solver_section.main(kwargs)`): calls `build`, then does the steps from 5 on. A HEMT device is solved by `run_hemt_transport` after `build`. When the solve ends, for either kind of device, what `Reading` has noted is compared with what it had noted when this `build` ended; any additional item raises `RuntimeError` with the device name and the attribute or key read in addition: the node number is computed from what `read_of` read, `read_of` runs `build` only, and what is read after `build` is not in the node number. After solving, a HEMT device writes `axes` and `read` into `node.json` but not `solved` yet, so running `raser field` again with the same parameters solves again.
 4. **A subtask added later leaves `read` as it is**: `read_of` covers the full solve, so an IV sweep, a capacitance at one bias or a weighting field added on the same node all have the same `read`.
@@ -374,17 +363,17 @@ When solving for the electric field, `solver_section.main` executes in the follo
 
 1. **Prerequisite**: raises `FileNotFoundError` if `Conductive_<V_g>V.pkl` is missing, instructing to solve the field at that bias first.
 2. **Electrodes**: readout electrodes are taken from `name` in `read_out_contact` (or from `name` in `ac_contact` of the selected 2D mesh if non-empty); one voltage source is attached to each electrode.
-3. **Row cell count**: when `read_out_contact` has only one entry and `read_ele_num > 1`, $s$ is set by Eq. (17). When the device has a `resistive_layer`, $s = 0$ and only `resistive_layer.contact` is taken as the readout electrode.
-4. **Per electrode**: solves only the Poisson equation (material `"gas"`); `take_conductors_into_electrodes` reads `Conductive_<V_g>V.pkl` and matches every region node to its nearest point in the file (for a stitched row, lateral coordinates are first taken modulo the cell width), raising `ValueError` for any node farther than $10^{-9}$ times the mesh span; then joins the conductive nodes into pieces along the mesh edges whose two ends are both conductive, raising `ValueError` when a piece holds contact nodes of two electrodes, naming the two electrodes, the bias $V_g$, the number of nodes of the piece and its coordinate range: such a piece makes the two electrodes one conductor and inflates the capacitances of Eq. (18) by about `CONDUCTOR_PERMITTIVITY`; finally rewrites `PotentialEdgeFlux` and `contactcharge_edge` according to Eq. (16), sets the readout electrode to $1\ \text{V}$ and solves.
-5. **Row-end check** ($s > 0$): takes the maximum $r$ of $|\phi_w|$ within one unit cell at each end, computes mutual capacitances by Eq. (18), and counts `neighbours_coupled` as the number $c$ of consecutive neighbors starting from `neighbour1` satisfying $C_{\text{neighbour}k} \ge$ `crosstalk_tolerance` $\times\sum_j C_j$. If $r >$ `weighting_tolerance` or $c = s$: sets $s' = \lceil 1.5\,s\rceil$; raises `ValueError` if $s' > 2s_0$ (the weighting potential does not decay along the row, typically caused by a conductive region touching the readout electrode); otherwise clears DEVSIM (preserving `direct_solver` and `solver_callback`) and re-solves from scratch with $s'$.
+3. **Row cell count**: when `read_out_contact` has only one entry and `read_ele_num > 1`, $s$ is set by Eq. (16). When the device has a `resistive_layer`, $s = 0$ and only `resistive_layer.contact` is taken as the readout electrode.
+4. **Per electrode**: solves only the Poisson equation (material `"gas"`); `take_conductors_into_electrodes` reads `Conductive_<V_g>V.pkl` and matches every region node to its nearest point in the file (for a stitched row, lateral coordinates are first taken modulo the cell width), raising `ValueError` for any node farther than $10^{-9}$ times the mesh span; then joins the conductive nodes into pieces along the mesh edges whose two ends are both conductive, raising `ValueError` when a piece holds contact nodes of two electrodes, naming the two electrodes, the bias $V_g$, the number of nodes of the piece and its coordinate range: such a piece makes the two electrodes one conductor and inflates the capacitances of Eq. (17) by about `CONDUCTOR_PERMITTIVITY`; finally rewrites `PotentialEdgeFlux` and `contactcharge_edge` according to Eq. (15), sets the readout electrode to $1\ \text{V}$ and solves.
+5. **Row-end check** ($s > 0$): takes the maximum $r$ of $|\phi_w|$ within one unit cell at each end, computes mutual capacitances by Eq. (17), and counts `neighbours_coupled` as the number $c$ of consecutive neighbors starting from `neighbour1` satisfying $C_{\text{neighbour}k} \ge$ `crosstalk_tolerance` $\times\sum_j C_j$. If $r >$ `weighting_tolerance` or $c = s$: sets $s' = \lceil 1.5\,s\rceil$; raises `ValueError` if $s' > 2s_0$ (the weighting potential does not decay along the row, typically caused by a conductive region touching the readout electrode); otherwise clears DEVSIM (preserving `direct_solver` and `solver_callback`) and re-solves from scratch with $s'$.
 6. **Saving**: saves the weighting potential to `weightingfield/<contact>/Potential_<V_g>V.pkl`; when $s > 0$, also writes `Capacitance_<V_g>V.json`; records $V_g$ in `solved.weighting`; writes `weightingfield/weightingfield.dat`.
 
 ### Saving to Disk
 
 `save_milestone` dispatches by dimension and whether a weighting field is being saved, skipping regions whose material is `"Aluminum"` or `"air"`:
 
-1. **Nodal quantities**: collects coordinates per region together with `Potential`, `NetDoping`, `Electrons`, `Holes`, `TrappingRate_n`, and `TrappingRate_p`; for DEVSIM fields, also computes `Conductive` (Eq. 19).
-2. **Undepleted bulk** (DEVSIM fields, 1D, 2D, and 3D): computes $W_{\text{und}}$ and specific resistance $r$ using Eq. (20a), writes `<V>V.undepleted.json` with specific capacitance $10^{12}\varepsilon/W_{\text{und}}$ ($\text{pF/cm}^2$), or `null` at full depletion, and records the bias in `solved.undepleted`.
+1. **Nodal quantities**: collects coordinates per region together with `Potential`, `NetDoping`, `Electrons`, `Holes`, `TrappingRate_n`, and `TrappingRate_p`; for DEVSIM fields, also computes `Conductive` (Eq. 18).
+2. **Undepleted bulk** (DEVSIM fields, 1D, 2D, and 3D): computes $W_{\text{und}}$ and specific resistance $r$ using Eq. (19a), writes `<V>V.undepleted.json` with specific capacitance $10^{12}\varepsilon/W_{\text{und}}$ ($\text{pF/cm}^2$), or `null` at full depletion, and records the bias in `solved.undepleted`.
 3. **Plotting**: plots potential, electron and hole trapping rates (not drawn without irradiation), and electric field. In 1D the electric field is the edge electric field at mesh edge midpoints for DEVSIM fields and `ElectricField_0` for TCAD fields. In 2D and 3D the plot shows the field strength $|\mathbf{E}| = |\nabla\psi|$: the gradient of the linear interpolation of the nodal potential on each mesh element (triangle, tetrahedron), averaged onto the nodes weighted by element area (volume), the same for DEVSIM and TCAD fields; the weighting field is plotted likewise as $|\nabla\phi_w|$.
 4. **Writing pickles**: one file per quantity; `NetDoping` is written only at $V = 0$ or for TCAD fields. When `is_flip` is true, the two 2D coordinates are swapped.
 
@@ -392,7 +381,7 @@ When solving for the electric field, `solver_section.main` executes in the follo
 
 1. **Field node**: bias voltage, irradiation fluence, field mode, the selected mesh and its file hashes, and the device parts recorded in `read` (device attributes, device file keys and values such as `doping`, `bias`, and `irradiation` read during the solve) are all inputs of the field node, whose node ID is given by their fingerprint (see [../stages/field.md](../stages/field.md)); changing any of them produces a new node. This package reads from the given field node directory `field/nodes/<node_id>/`.
 2. **Asset checks**: raises `FileNotFoundError` if the requested bias is absent from `solved.potential` or `solved.weighting`.
-3. **Capacitance and undepleted layer**: `solved_capacitance` returns `specific_capacitance_pF × area_factor × 1e-12` (F); `solved_undepleted` returns $(r/A,\ c\cdot A\cdot10^{-12})$ ($\Omega$, F), where $A$ is as in Eq. (20), returning `None` when the undepleted width is `0`; raises `FileNotFoundError` if the corresponding bias has not been solved.
+3. **Capacitance and undepleted layer**: `solved_capacitance` returns `specific_capacitance_pF × area_factor × 1e-12` (F); `solved_undepleted` returns $(r/A,\ c\cdot A\cdot10^{-12})$ ($\Omega$, F), where $A$ is as in Eq. (19), returning `None` when the undepleted width is `0`; raises `FileNotFoundError` if the corresponding bias has not been solved.
 4. **Circuit lookup** (`field_circuit`): for a strip device listing a single readout electrode with `read_ele_num > 1`, reads `Capacitance_<V>V.json`, raising `FileNotFoundError` if missing; for other devices, takes the field capacitance if that bias is in `solved.capacitance`; for all devices, reads the undepleted layer.
 
 ### Interpolation and Caching
@@ -411,7 +400,7 @@ On constructing `DevsimField(device_name, voltage, read_out_contact, bounds, res
 6. **Weighting potential**: `get_w_p` returns $0$ when the interpolated value is $< 0$ or `NaN`, and $1$ when $> 1$.
 7. **Conductive flag**: `get_conductive` finds the enclosing interval in 1D and returns true only if both endpoints are conductive; in higher dimensions, locates the enclosing simplex in the Delaunay triangulation and returns true only if all vertices are conductive; outside the mesh, returns the value of the nearest node.
 8. **Caching**: `*_cached` methods bin positions ($\mu\text{m}$) by `resolution`, clamping bin index $\lfloor u/r_u\rfloor$ to $[\lfloor u_{\min}/r_u\rfloor,\ \lfloor (u_{\max} - 10^{-12})/r_u\rfloor]$ (when `bounds` is provided), and reuse the first queried value within each bin. Coordinates with magnitude exceeding `max_size` or non-finite values bypass the cache and are evaluated directly. Non-positive or non-numeric entries in `resolution` revert to defaults. On query errors: electric field recomputes directly and lets the error propagate; doping and trapping rates log a warning and return `0.0`; weighting potential raises `RuntimeError`.
-9. **Planar gain** (`_integrate_planar_gain`, cached after first call): raises `ValueError` if `"z"` is not in `axes`; extracts all depth nodes of the potential mesh along $(0.5l_x, 0.5l_y)$, takes piecewise-constant fields $E_m = -\Delta\psi_m/\Delta z_m$ across intervals, and integrates Eq. (10) analytically for the piecewise-constant field, raising `ValueError` if $I_{\text{bd}} \ge 1$; the midpoint of the strongest-field interval defines the gain-layer depth, and the field direction together with which half contains the gain layer determines the polarity of carriers being multiplied. Details of each step are given in [current.md](current.md).
+9. **Planar gain** (`_integrate_planar_gain`, cached after first call): raises `ValueError` if `"z"` is not in `axes`; extracts all depth nodes of the potential mesh along $(0.5l_x, 0.5l_y)$, takes piecewise-constant fields $E_m = -\Delta\psi_m/\Delta z_m$ across intervals, and integrates Eq. (9) analytically for the piecewise-constant field, raising `ValueError` if $I_{\text{bd}} \ge 1$; the midpoint of the strongest-field interval defines the gain-layer depth, and the field direction together with which half contains the gain layer determines the polarity of carriers being multiplied. Details of each step are given in [current.md](current.md).
 
 ### Importing TCAD Fields
 
@@ -421,8 +410,8 @@ On constructing `DevsimField(device_name, voltage, read_out_contact, bounds, res
 1. **Bias voltage**: reads the dataset named `ContactExternalVoltage` under `/collection/geometry_0/state_0` and extracts the voltage on `bias.electrode`. Raises `ValueError` if the file contains no electrode voltages and `field.voltage` is `null`, if that electrode is absent, or if the requested bias disagrees with the file.
 2. **Mesh conversion**: `tdr_reader.read_tdr` reads geometry and nodal datasets (bulk regions and node-located scalar or vector datasets only; raises `RuntimeError` for mixed element types, multi-part regions, etc.); `tdr_import.import_tdr` builds the DEVSIM mesh and nodal solutions (multi-row datasets named `<name>_<row>`) and writes `converted.devsim`. Coordinates are converted from $\mu\text{m}$ to cm by multiplying by `1e-4`.
 3. **Saving fields**: `save_milestone(..., is_tcad=True)` saves `ElectrostaticPotential`, `DopingConcentration`, `eDensity`, `hDensity`, `eGapStatesRecombination`, and `hGapStatesRecombination` as `Potential`, `NetDoping`, `Electrons`, `Holes`, `TrappingRate_n`, and `TrappingRate_p`.
-4. **Conductive region**: metal regions (`METALS`: `Aluminum`, `Tungsten`) are entirely conductive; regions lacking `eDensity` and `hDensity` are non-conductive; semiconductor regions missing any of `eDensity`, `hDensity`, `DopingConcentration`, `eMobility`, or `hMobility` raise `ValueError`; all others are classified by Eq. (19) using nodal mobilities and written to `Conductive_<V>V.pkl`.
-5. **Weighting field**: each region's permittivity comes from `PERMITTIVITY` (metals take `1.0` and are also conductive), raising `ValueError` for materials absent from the table; edge flux follows Eq. (16); all nodes coincident with an electrode node (including the opposite side of interfaces) are clamped to the electrode potential via $10^{20}(\phi - \phi_{\text{held}})$; potential is continuous across regions. Each readout electrode is set to $1$ and all others to $0$ in turn; raises `ValueError` if a readout electrode is missing from the file.
+4. **Conductive region**: metal regions (`METALS`: `Aluminum`, `Tungsten`) are entirely conductive; regions lacking `eDensity` and `hDensity` are non-conductive; semiconductor regions missing any of `eDensity`, `hDensity`, `DopingConcentration`, `eMobility`, or `hMobility` raise `ValueError`; all others are classified by Eq. (18) using nodal mobilities and written to `Conductive_<V>V.pkl`.
+5. **Weighting field**: each region's permittivity comes from `PERMITTIVITY` (metals take `1.0` and are also conductive), raising `ValueError` for materials absent from the table; edge flux follows Eq. (15); all nodes coincident with an electrode node (including the opposite side of interfaces) are clamped to the electrode potential via $10^{20}(\phi - \phi_{\text{held}})$; potential is continuous across regions. Each readout electrode is set to $1$ and all others to $0$ in turn; raises `ValueError` if a readout electrode is missing from the file.
 6. **Recording**: writes `axes` and `read` to `node.json` and records the bias in `solved.potential` and `solved.weighting`. If the import has read more than step 0 did, it raises `RuntimeError` naming the device and the keys read in addition: the node number is computed from what step 0 read.
 
 ## Software Implementation
@@ -476,11 +465,11 @@ Users can configure the device file keys in the table below and the solver setti
 | Key | Default | Unit | Meaning |
 | --- | --- | --- | --- |
 | `det_name`, `default_dimension`, `field_dimension` | see [device.md](device.md) | None | Device name and solve dimension (1, 2, 3) |
-| `l_x`, `l_y`, `l_z` | None (required) | $\mu\text{m}$ | Device dimensions; `l_z` used in Eq. (17), `l_y` is strip length |
+| `l_x`, `l_y`, `l_z` | None (required) | $\mu\text{m}$ | Device dimensions; `l_z` used in Eq. (16), `l_y` is strip length |
 | `electrodes`, `p_x`, `p_y`, `read_ele_num`, `x_ele_num`, `y_ele_num` | see [device.md](device.md) | $\mu\text{m}$ / count | Electrode layout; `p_x` is stitched unit-cell width |
 | `area_factor` | `1.0` | 1D $\text{cm}^2$, 2D cm, 3D None | Factor converting specific mesh current and capacitance to device values |
 | `temperature` | None (required) | K | Device temperature |
-| `material` | None (required) | None | Device material; determines $\varepsilon_r$ in Eq. (18) and planar gain coefficients |
+| `material` | None (required) | None | Device material; determines $\varepsilon_r$ in Eq. (17) and planar gain coefficients |
 | `bias.electrode`, `bias.voltage` | None (required) | None, V | Bias electrode and target bias when `field.voltage` is `null` |
 | `read_out_contact` | None (required) | None | List of readout electrodes, each with `name` and optional `x_span`, `y_span` (cell span) |
 | `doping.Acceptors`, `doping.Donors` | None (required) | $\text{cm}^{-3}$ | DEVSIM expressions |
@@ -488,8 +477,9 @@ Users can configure the device file keys in the table below and the solver setti
 | `doping.by_region.<region>` | None | $\text{cm}^{-3}$ | HEMT region doping, `<region>` being `AlGaN_barrier` or `GaN_buffer`; may hold `Acceptors`, `Donors`, `Acceptors_ir`, `Donors_ir`, overriding the top-level value of the same name |
 | `irradiation.irradiation_model` | `None` if block absent | None | `"XingChen"`, `"Perugia"`, `"Schwandt"`, `"CommonDefect"`; other names yield an empty defect table |
 | `irradiation.irradiation_flux` | `0` if block absent | $\text{cm}^{-2}$ | Fluence when `field.irradiation_flux` is `null` |
-| `avalanche_model`, `enable_gain` | `None`, `False` | None | Enables Eq. (7) when both are active |
-| `parameter` | None | parameter-dependent | A `{"name", "value"}` object written as a DEVSIM region parameter after material constants, e.g. `{"name": "mu_n", "value": 1350}`, `{"name": "F_sat", "value": 2e5}`; one parameter per device file |
+| `mobility_model` | The material's default | None | Mobility model of Eq. (4), see [model.md](model.md) |
+| `avalanche_model`, `enable_gain` | The material's default, `False` | None | `enable_gain` true enables Eq. (7), with the coefficients of `avalanche_model` |
+| `parameter` | None | parameter-dependent | A `{"name", "value"}` object written as a DEVSIM region parameter after material constants, e.g. `{"name": "F_sat", "value": 2e5}`; one parameter per device file. The name is one of the parameters the region already has, otherwise `ValueError: the device file sets parameter <name>, which region <region> does not have`. While the weighting field is built the region's material is the dielectric `gas`, and the parameter is not set |
 | `U_const` | `0` | $\text{cm}^{-3}\,\text{s}^{-1}$ | Additional recombination rate (number or expression) |
 | `frequency` | `ac.frequency` | Hz | Small-signal and noise frequency |
 | `field.solver` | `SOLVER` | see table below | Deeply merged overrides for solver settings |
@@ -508,7 +498,7 @@ Users can configure the device file keys in the table below and the solver setti
 | `coupling_capacitance_pF` | `None` | pF | Single-electrode coupling capacitance; requires `bias_resistance_ohm`, otherwise raises `ValueError` |
 | `undepleted_resistance_ohm`, `undepleted_capacitance_pF` | `None` | $\Omega$, pF | Undepleted layer; must be given as a pair |
 | `resistive_layer.sheet_resistance` | None | $\Omega$ | Sheet resistance |
-| `resistive_layer.implanted`, `.thickness`, `.anneal` | None | $\text{cm}^{-2}$, $\mu\text{m}$, $^\circ\text{C}$ | Computed via Eq. (22) when `sheet_resistance` is absent |
+| `resistive_layer.implanted`, `.thickness`, `.anneal` | None | $\text{cm}^{-2}$, $\mu\text{m}$, $^\circ\text{C}$ | Computed via Eq. (21) when `sheet_resistance` is absent |
 | `resistive_layer.strips` | None | RC node index | Row circuit: mapping strip name to first and last RC node indices `[first, last]` |
 | `resistive_layer.pads` | None | RC node index | Grid circuit: mapping electrode name to `[x_first, x_last, y_first, y_last]` |
 | `resistive_layer.grounded` | `{}` | RC node index | Grounded contacts; `[first, last]` for a row, list of rectangles for a grid |

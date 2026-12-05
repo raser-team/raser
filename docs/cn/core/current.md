@@ -19,7 +19,7 @@ $$\mathbf{v}(\mathbf{r}) = \pm \mu\bigl(T,\, N_{\text{eff}}(\mathbf{r}),\, E(\ma
 - $N_{\text{eff}}(\mathbf{r})$：位置 $\mathbf{r}$ 处的有效净掺杂浓度，$\text{cm}^{-3}$；
 - $\mu$：载流子迁移率，$\text{cm}^2/(\text{V}\cdot\text{s})$。
 
-迁移率由 `Material(material).cal_mobility` 计算，具体参数化见 [model.md](model.md)。迁移率模型按名字注册，器件文件按名字选用；每种材料有缺省选用的模型：Si 为 `"Selberherr"`，SiC（4H-SiC）为 `"Das"`，Diamond 为 `"Pernegger"`。`core/current` 用器件选用的模型求迁移率。半导体载流子漂移输运见文献 [1]。
+迁移率由 `Material(material, mobility_model=mobility_model).cal_mobility` 计算，具体参数化见 [model.md](model.md)，与场求解是同一个式子。迁移率模型按名字注册，器件文件用可选键 `mobility_model` 选用；每种材料有缺省选用的模型：Si 为 `"Selberherr"`，SiC（4H-SiC）为 `"Das"`，Diamond 为 `"Pernegger"`。`core/current` 用器件选用的模型求迁移率。半导体载流子漂移输运见文献 [1]。
 
 ### 扩散
 
@@ -131,11 +131,12 @@ $$G(z) = M(z) - 1 = \frac{K(z)}{1 - \int_{0}^{W} \alpha_p(z')\,K(z')\,dz'} - 1 \
 - $\int_{0}^{W} \alpha_p(z')\,K(z')\,dz'$：击穿积分（无量纲），当该值 $\ge 1$ 时器件雪崩击穿；
 - $M(z)$：总倍增因子（无量纲），$G(z)$ 为每对原生电子-空穴额外产生的次级对数（`planar_gain_at` 返回值）。
 
-一维稳态双载流子倍增积分见文献 [7]。碰撞电离系数由 `Material(material, avalanche_model=avalanche_model).cal_coefficient` 提供，具体公式与参数见 [model.md](model.md)，支持三种模型：
+一维稳态双载流子倍增积分见文献 [7]。碰撞电离系数由 `Material(material, avalanche_model=avalanche_model).cal_coefficient` 提供，与场求解是同一个式子，具体公式与参数见 [model.md](model.md)，支持四种模型：
 
 - `"vanOverstraeten"`（Si 缺省）：van Overstraeten–de Man 分段 Chynoweth 定律，场强低于 $1.75\times 10^5\ \text{V/cm}$ 时置零 [8]；经光学声子能量 $\hbar\omega = 0.063\ \text{eV}$ 引入的温度因子，物理来源见 [12]，这种写法取自 [13]。
 - `"Okuto"`（Si）：Okuto–Crowell 模型，场强不高于 $1.0\times 10^5\ \text{V/cm}$ 时置零 [9]。
 - `"Hatakeyama"`（4H-SiC 缺省）：Hatakeyama 各向异性模型，按相对 $\langle 0001\rangle$ 偏向 $\langle 11\bar{2}0\rangle$ 的 $4^\circ$ 偏轴角计算，场强不高于 $10^4\ \text{V/cm}$ 时置零 [10, 11]；经光学声子能量 $\hbar\omega = 0.19\ \text{eV}$ 引入的温度因子，物理来源见 [12]，取值见 [14]（原文只对电子给出，代码对空穴也取这个值）。
+- `"Thornber"`（4H-SiC）：Thornber 形式，取 Konstantinov 的 4H-SiC 参数，式子见 [model.md](model.md) 式 (17)。
 
 ## 算法
 
@@ -292,7 +293,7 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 `collect_by_diffusion(my_d, pairs, positions, window, step)`（`diffusion.py`）模拟低偏压无场像素传感器中电子的纯扩散收集：
 
 1. **校验与几何预计算**：要求 `my_d.is_pixel` 为真且器件定义了 `e_width_x`、`e_width_y`（$\mu\text{m}$）。计算像素内收集区边缘留白 `low_x = (p_x - e_width_x)/2`、`low_y = (p_y - e_width_y)/2`，以及居中像素阵列起点 `first_x = (l_x - x_ele_num * p_x)/2`、`first_y = (l_y - y_ele_num * p_y)/2`。
-2. **零场迁移率与步长标准差**：取有效掺杂 $N_{\text{eff}} = \text{Donors} - \text{Acceptors}$（$\text{cm}^{-3}$），调用 `Material(material).cal_mobility(T, N_eff, -1, 0)` 求零场电子迁移率 $\mu_n(0)$，按式 (3) 计算单步时间 `step`（$\text{s}$）的高斯位移标准差 $\sigma$（$\mu\text{m}$）。
+2. **零场迁移率与步长标准差**：取有效掺杂 $N_{\text{eff}} = \text{Donors} - \text{Acceptors}$（$\text{cm}^{-3}$），调用 `Material(material, mobility_model=mobility_model).cal_mobility(T, N_eff, -1, 0)` 求零场电子迁移率 $\mu_n(0)$，按式 (3) 计算单步时间 `step`（$\text{s}$）的高斯位移标准差 $\sigma$（$\mu\text{m}$）。
 3. **时间箱划分**：令步数上限 $K = \text{round}(\text{window} / \text{step})$，首箱左边界 $t_0 = \min_m t_m$，最晚产生时刻 $t_{\max} = \max_m t_m$（无沉积时取 $0.0$）。辅助函数 `time_bin(t, t0, step)` 计算 $q = (t - t_0)/\text{step}$ 的下取整 $k = \lfloor q \rfloor$，当 $q - k > 1 - 10^{-9}$ 时进位加 $1$ 以消除浮点整步边界误差。总箱数 $n_{\text{bin}} = \text{time\_bin}(t_{\max}, t_0, \text{step}) + K + 1$。
 4. **二维随机游走**：从独立随机流 `stream("diffusion")` 抽取随机数，遍历每个满足 $0 \le z \le l_z$ 的沉积团簇 $(x, y, z, t, n_{\text{pairs}})$，记初始箱号 $k_0 = \text{time\_bin}(t, t_0, \text{step})$，循环 $k = 0, 1, \dots, K$：
    - 若不满足 $0 < x < l_x$ 且 $0 < y < l_y$，判定从器件侧面逸出并终止；
@@ -348,7 +349,8 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 | `trapping_model.spatial_variation.interface.enabled` | `False` | 无 | 为真时加接触面附近的俘获增强 |
 | `trapping_model.spatial_variation.interface.depth_um`, `.profile_um`, `.factor.electron`, `.factor.hole` | 无（`interface.enabled` 为真时必选） | $\mu\text{m}$, $\mu\text{m}$, 无, 无 | 增强范围 $d_0$、衰减长度 $\lambda$、接触面上的倍数 $F$；数值无出处、待拟合 |
 | `trapping_model.enabled`, `trapping_model.lifetime_enabled` | 未写为不限制 | 无 | 写成 `false` 时关掉俘获、寿命衰减，只能关不能开 |
-| `enable_gain`, `avalanche_model` | `False`, `None` | 无 | 同时有效时 `has_avalanche` 为真并启用 `CalCurrentGain`；支持 `"vanOverstraeten"`、`"Okuto"`、`"Hatakeyama"` |
+| `mobility_model` | 材料缺省模型 | 无 | 漂移与扩散的迁移率模型，见 [model.md](model.md) |
+| `enable_gain`, `avalanche_model` | `False`, 材料缺省模型 | 无 | `enable_gain` 为真时 `has_avalanche` 为真并启用 `CalCurrentGain`；支持 `"vanOverstraeten"`、`"Okuto"`、`"Hatakeyama"`、`"Thornber"` |
 | `gain_pair_threshold` | `0.05` | 对 | `"local_path"` 模式下触发发射新增益团簇的最小累积对数（负值截断为 `0.0`） |
 | `gain_max_carriers` | `50000` | 团簇 | `"local_path"` 模式下单事例允许生成的最大增益团簇数；$\le 0$ 时不设上限 |
 | `local_gain_emit_slices` | `1` | 团簇 | `"local_path"` 模式下每次发射沿步段等分生成的子团簇数（至少 `1`） |
