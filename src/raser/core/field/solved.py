@@ -11,6 +11,7 @@ from pathlib import Path
 
 from raser.supports.paths import project_path
 
+from .assets import voltage_label
 from .reading import changed
 
 NODE_RECORD = "node.json"
@@ -22,6 +23,73 @@ def record_of(folder):
     there is none."""
     record = Path(folder) / NODE_RECORD
     return json.loads(record.read_text()) if record.is_file() else {}
+
+
+def trapping_records(record, path):
+    """The trapping record of each bias of a field node.json `record`, by bias
+    label, validated: {"-100": {"available": False, "source": "none"}, ...}.
+
+    A record without a "trapping" entry holds fields of an earlier version,
+    whose trapping rates are required as before, and gives {}. Any other
+    shape, a non-boolean "available" or a "source" that does not go with it is
+    a ValueError that names `path`: a damaged record is never read as if it
+    said something else.
+    """
+    given = record.get("trapping")
+    if given is None:
+        return {}
+    if (
+        not isinstance(given, dict)
+        or set(given) != {"by_bias"}
+        or not isinstance(given["by_bias"], dict)
+    ):
+        raise ValueError(
+            f"{path}: its 'trapping' entry must be a table {{'by_bias': {{bias: record}}}}, "
+            f"not {given!r}"
+        )
+    entries = {}
+    for label, entry in given["by_bias"].items():
+        try:
+            float(label)
+        except (TypeError, ValueError):
+            raise ValueError(
+                f"{path}: the trapping record {label!r} is not named by a bias in volts"
+            ) from None
+        if not isinstance(entry, dict):
+            raise ValueError(f"{path}: the trapping record at {label} V is not an object: {entry!r}")
+        available = entry.get("available")
+        if not isinstance(available, bool):
+            raise ValueError(
+                f"{path}: the trapping record at {label} V has available={available!r}: "
+                "expected true or false"
+            )
+        source = entry.get("source")
+        expected = ("tdr", "lifetime") if available else ("none",)
+        if source not in expected:
+            raise ValueError(
+                f"{path}: the trapping record at {label} V has available={available} and "
+                f"source={source!r}: expected one of {expected}"
+            )
+        entries[label] = {"available": available, "source": source}
+    return entries
+
+
+def trapping_record_at(record, voltage, path):
+    """The trapping record of `voltage` in a field node.json `record`, or None
+    when the record does not say: a field whose trapping rates are required."""
+    return trapping_records(record, path).get(voltage_label(voltage))
+
+
+def trapping_by_bias(entries):
+    """The "trapping" entry of node.json that holds `entries`, its records by
+    bias label in ascending bias order."""
+    return {
+        "by_bias": {
+            label: {"available": entries[label]["available"], "source": entries[label]["source"]}
+            for label in sorted(entries, key=float)
+        }
+    }
+
 
 # The full and the semi_fast mode of a field are solved with devsim.
 HAS_DEVSIM = importlib.util.find_spec("devsim") is not None

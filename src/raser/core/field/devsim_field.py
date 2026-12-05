@@ -28,11 +28,18 @@ from .interpolation import interpolate_1d
 from .interpolation import interpolate_2d
 from .interpolation import interpolate_3d
 from .interpolation import resampled_axes_3d
+from .solved import trapping_record_at
 from raser.supports.paths import project_path
 ROOT.gROOT.SetBatch(True)
 
 verbose = 0
 logger = logging.getLogger(__name__)
+
+
+class OutOfMeshError(ValueError):
+    """A position outside the mesh of a field, or one whose interpolation the
+    stored field cannot answer."""
+
 
 # 缓存配置常量
 max_size = 50000  # 50 mm
@@ -196,13 +203,23 @@ class DevsimField:
                 "{} is missing: solve the field again, or write the axes of its "
                 'files there, for example {{"axes": ["z"]}}'.format(record)
             )
-        with open(record) as file:
-            node_record = json.load(file)
+        try:
+            with open(record) as file:
+                node_record = json.load(file)
+        except (json.JSONDecodeError, UnicodeDecodeError) as error:
+            raise ValueError(f"{record} is not valid JSON: {error}") from error
+        if not isinstance(node_record, dict):
+            raise ValueError(
+                f"{record} holds a {type(node_record).__name__}, not a JSON object: "
+                "the record of a field node is an object"
+            )
         self.axes = tuple(node_record["axes"])
-        trapping_record = node_record.get("trapping")
-        self.trapping_info = trapping_record if isinstance(trapping_record, dict) else None
+        # The trapping record of this bias: whether the import found trapping
+        # rates, and where they came from. A record that says they are absent
+        # lets the field load without them; every other field needs them.
+        self.trapping_info = trapping_record_at(node_record, self.voltage, record)
         self.has_trapping = not (
-            isinstance(trapping_record, dict) and trapping_record.get("available") is False
+            self.trapping_info is not None and self.trapping_info["available"] is False
         )
 
         # 初始化缓存相关属性
@@ -244,6 +261,19 @@ class DevsimField:
         TrappingRate_pFile = field_pickle_path(path, "TrappingRate_p", self.voltage)
         TrappingRate_nFile = field_pickle_path(path, "TrappingRate_n", self.voltage)
         ConductiveFile = field_pickle_path(path, "Conductive", self.voltage)
+
+        if not self.has_trapping:
+            # The record says this bias holds no trapping rate: a file left by
+            # an earlier import contradicts it.
+            for carrier, carrier_file in (
+                ("hole", TrappingRate_pFile),
+                ("electron", TrappingRate_nFile),
+            ):
+                if os.path.exists(carrier_file):
+                    raise ValueError(
+                        f"{record} records no {carrier} trapping rate at {self.voltage} V, "
+                        f"but {carrier_file} exists: the record and the files of the field disagree"
+                    )
 
         self.set_doping(DopingFile) #self.Doping
         self.set_potential(PotentialFile) #self.Potential, self.x_efield, self.y_efield, self.z_efield
@@ -509,6 +539,19 @@ class DevsimField:
             position[axis] = low + middle * pitch + (position[axis] - start) % pitch
         return [position[axis] for axis in self.axes]
 
+    def _require_within_mesh(self, x, y, z):
+        """Refuse a position [um] outside the mesh of the potential before a
+        cached rate could answer it from a neighbouring bin. A position along
+        an axis the field repeats over is taken back into its cell first, as
+        every query takes it."""
+        place = self._in_the_cell(x/1e4, y/1e4, z/1e4)
+        for axis, value, (low, high) in zip(self.axes, place, self.potential_ranges):
+            if value < low or value > high:
+                raise OutOfMeshError(
+                    f"({x:g}, {y:g}, {z:g}) um is outside the mesh of the field of {self.name} "
+                    f"at {self.voltage} V: {axis} spans {low*1e4:g} to {high*1e4:g} um"
+                )
+
     def get_doping(self, x, y, z):
         """
         input: position in um
@@ -624,6 +667,20 @@ class DevsimField:
             "`--tcad-trapping lifetime`"
         )
 
+    def _trapping_rate(self, interpolator, carrier, x, y, z):
+        """The trapping rate [s^-1] of `carrier` at x, y, z [um]: an error when
+        the position is outside the mesh, and never a NaN, which a convex hull
+        outside the stored points would give the survivors of a run."""
+        self._require_within_mesh(x, y, z)
+        x, y, z = x/1e4, y/1e4, z/1e4 # um to cm
+        rate = float(interpolator(*self._in_the_cell(x, y, z)))
+        if not math.isfinite(rate):
+            raise OutOfMeshError(
+                f"the {carrier} trapping rate at ({x*1e4:g}, {y*1e4:g}, {z*1e4:g}) um is {rate!r}: "
+                f"the field of {self.name} at {self.voltage} V cannot be interpolated there"
+            )
+        return rate
+
     def get_trap_e(self, x, y, z):
         """
         input: position in um
@@ -631,8 +688,7 @@ class DevsimField:
         """
         if self.TrappingRate_n is None:
             self._require_trapping("electron")
-        x, y, z = x/1e4, y/1e4, z/1e4 # um to cm
-        return self.TrappingRate_n(*self._in_the_cell(x, y, z))
+        return self._trapping_rate(self.TrappingRate_n, "electron", x, y, z)
 
     def get_trap_h(self, x, y, z):
         """
@@ -641,8 +697,7 @@ class DevsimField:
         """
         if self.TrappingRate_p is None:
             self._require_trapping("hole")
-        x, y, z = x/1e4, y/1e4, z/1e4 # um to cm
-        return self.TrappingRate_p(*self._in_the_cell(x, y, z))
+        return self._trapping_rate(self.TrappingRate_p, "hole", x, y, z)
 
     # 缓存方法
     _planar_gain = None
@@ -1238,6 +1293,9 @@ class DevsimField:
         """获取空穴陷阱率 - 带缓存"""
         if self.TrappingRate_p is None:
             self._require_trapping("hole")
+        # The mesh is checked before the key: binning would otherwise answer a
+        # position just outside the mesh from the bin of its neighbour inside.
+        self._require_within_mesh(x, y, z)
         if not self._is_position_valid(x, y, z):
             return self.get_trap_h(x, y, z)
 
@@ -1258,6 +1316,9 @@ class DevsimField:
         """获取电子陷阱率 - 带缓存"""
         if self.TrappingRate_n is None:
             self._require_trapping("electron")
+        # The mesh is checked before the key: binning would otherwise answer a
+        # position just outside the mesh from the bin of its neighbour inside.
+        self._require_within_mesh(x, y, z)
         if not self._is_position_valid(x, y, z):
             return self.get_trap_e(x, y, z)
 

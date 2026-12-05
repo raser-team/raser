@@ -550,7 +550,12 @@ def test_a_field_marked_without_trapping_loads_and_refuses_trapping_queries(
     (tmp_path / "TrappingRate_p_57V.pkl").unlink()
     (tmp_path / "TrappingRate_n_57V.pkl").unlink()
     (tmp_path / "node.json").write_text(
-        json.dumps({"axes": ["z"], "trapping": {"available": False, "source": "none"}})
+        json.dumps(
+            {
+                "axes": ["z"],
+                "trapping": {"by_bias": {"57": {"available": False, "source": "none"}}},
+            }
+        )
     )
 
     field = _field(tmp_path)
@@ -580,3 +585,135 @@ def test_cached_trapping_queries_do_not_swallow_out_of_bounds_errors(
         field.get_trap_e_cached(0.0, 0.0, 100.0)
     with pytest.raises(ValueError):
         field.get_trap_h_cached(0.0, 0.0, 100.0)
+
+
+def test_a_cached_trapping_query_just_outside_the_mesh_does_not_reuse_the_bin_inside(
+    tmp_path: Path,
+) -> None:
+    _solved(tmp_path, ["z"])
+    field = _field(tmp_path)
+
+    # 49.99 um is inside the 50 um mesh; 50.01 um clips to the same bin
+    inside = field.get_trap_e_cached(0.0, 0.0, 49.99)
+    assert inside == pytest.approx(57.0 * 49.99 / 50.0)
+    with pytest.raises(ValueError, match="outside the mesh"):
+        field.get_trap_e_cached(0.0, 0.0, 50.01)
+    with pytest.raises(ValueError, match="outside the mesh"):
+        field.get_trap_h_cached(0.0, 0.0, 50.01)
+    with pytest.raises(ValueError, match="outside the mesh"):
+        field.get_trap_e(0.0, 0.0, 50.01)
+
+
+def _two_dimensional_field(tmp_path: Path) -> None:
+    """A field on the triangle (z, x) = (0, 0), (0, 40), (40, 0) um."""
+    points = [[0.0, 0.0], [0.0, 0.004], [0.004, 0.0]]
+    for name in FILES:
+        stored = {
+            "points": points,
+            "values": [1.0e8, 1.0e8, 1.0e8],
+            "metadata": {"dimension": 2},
+        }
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_bytes(pickle.dumps(stored))
+    (tmp_path / "node.json").write_text(json.dumps({"axes": ["z", "x"]}))
+
+
+def test_a_trapping_query_outside_the_convex_hull_raises_instead_of_returning_nan(
+    tmp_path: Path,
+) -> None:
+    _two_dimensional_field(tmp_path)
+    field = _field(tmp_path)
+
+    # inside the bounding box of the mesh, outside its triangle
+    with pytest.raises(ValueError, match="cannot be interpolated"):
+        field.get_trap_e(35.0, 0.0, 10.0)
+    with pytest.raises(ValueError, match="cannot be interpolated"):
+        field.get_trap_e_cached(35.0, 0.0, 10.0)
+    with pytest.raises(ValueError, match="cannot be interpolated"):
+        field.get_trap_h_cached(35.0, 0.0, 10.0)
+
+
+@pytest.mark.parametrize(
+    ("trapping", "said"),
+    [
+        ([], "must be a table"),
+        ({"available": False, "source": "none"}, "must be a table"),
+        ({"by_bias": {"57": {"available": "false", "source": "none"}}}, "available='false'"),
+        ({"by_bias": {"57": {"available": 0, "source": "none"}}}, "available=0"),
+        ({"by_bias": {"57": {"available": False, "source": "tdr"}}}, "available=False and source='tdr'"),
+        ({"by_bias": {"57": {"available": True, "source": "none"}}}, "available=True and source='none'"),
+        ({"by_bias": {"not-a-bias": {"available": False, "source": "none"}}}, "not named by a bias"),
+    ],
+)
+def test_a_damaged_trapping_record_is_refused(tmp_path: Path, trapping, said: str) -> None:
+    _solved(tmp_path, ["z"])
+    (tmp_path / "node.json").write_text(json.dumps({"axes": ["z"], "trapping": trapping}))
+
+    with pytest.raises(ValueError, match=said):
+        _field(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("written", "said"),
+    [("{not json", "is not valid JSON"), ("[]", "not a JSON object")],
+)
+def test_a_damaged_node_record_is_refused_with_its_path(
+    tmp_path: Path, written: str, said: str
+) -> None:
+    _solved(tmp_path, ["z"])
+    (tmp_path / "node.json").write_text(written)
+
+    with pytest.raises(ValueError, match=said) as raised:
+        _field(tmp_path)
+    assert str(tmp_path / "node.json") in str(raised.value)
+
+
+def test_a_record_without_trapping_at_a_bias_does_not_hide_the_file_it_contradicts(
+    tmp_path: Path,
+) -> None:
+    _solved(tmp_path, ["z"])
+    (tmp_path / "node.json").write_text(
+        json.dumps(
+            {
+                "axes": ["z"],
+                "trapping": {"by_bias": {"57": {"available": False, "source": "none"}}},
+            }
+        )
+    )
+
+    with pytest.raises(ValueError, match=r"records no (electron|hole) trapping rate at 57 V"):
+        _field(tmp_path)
+
+
+def test_each_bias_of_a_field_keeps_its_own_trapping_record(tmp_path: Path) -> None:
+    _solved(tmp_path, ["z"])
+    for name in list(FILES):
+        content = (tmp_path / name).read_bytes()
+        for bias in ("-100", "-200"):
+            target = tmp_path / name.replace("57V", f"{bias}V")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
+    (tmp_path / "node.json").write_text(
+        json.dumps(
+            {
+                "axes": ["z"],
+                "trapping": {
+                    "by_bias": {
+                        "-100": {"available": False, "source": "none"},
+                        "-200": {"available": True, "source": "tdr"},
+                    }
+                },
+            }
+        )
+    )
+    (tmp_path / "TrappingRate_n_-100V.pkl").unlink()
+    (tmp_path / "TrappingRate_p_-100V.pkl").unlink()
+
+    without = DevsimField("device", -100, [{"name": "top"}], field_directory=tmp_path)
+    assert without.has_trapping is False
+    with pytest.raises(ValueError, match="has no electron trapping rate"):
+        without.get_trap_e_cached(0.0, 0.0, 25.0)
+
+    with_trapping = DevsimField("device", -200, [{"name": "top"}], field_directory=tmp_path)
+    assert with_trapping.has_trapping is True
+    assert with_trapping.get_trap_e_cached(0.0, 0.0, 25.0) == pytest.approx(28.5)

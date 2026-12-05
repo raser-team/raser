@@ -10,7 +10,10 @@ import json
 import math
 import os
 import pickle
+import shutil
 import tempfile
+import uuid
+from pathlib import Path
 
 import devsim
 import h5py
@@ -19,6 +22,7 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
 from .assets import field_pickle_path
+from .assets import voltage_label
 from .assets import weighting_contacts
 from .assets import written_whole
 from .circuit_parameters import VACUUM_PERMITTIVITY_F_CM
@@ -30,9 +34,13 @@ from .save_milestone import save_milestone
 from .save_milestone import save_record
 from .save_milestone import save_solved
 from .save_milestone import tcad_semiconductor_regions
+from .solved import record_of
+from .solved import trapping_by_bias
+from .solved import trapping_records
 from .tdr_import import import_tdr
 from .tdr_reader import read_dataset_metadata
 from .weighting import CONDUCTOR_PERMITTIVITY
+from raser.supports import figures
 
 MICROMETRE = 1e-4  # cm: a TDR file is in micrometres, a field folder in cm
 # What the conductive part is judged from, as a TDR file names them.
@@ -55,6 +63,8 @@ PERMITTIVITY = {
     "Nitride": 7.5,
     "Oxynitride": 5.7,
     "SRO": 5.0,
+    "Air": 1.0,
+    "air": 1.0,
 }
 
 
@@ -360,11 +370,15 @@ def capacitances(device, dimension, held_by, electrode):
 
 
 def _store(path, values, points, bias, dimension):
+    stored_points = np.concatenate(points)
+    if dimension == 1:
+        # a line has one coordinate per node, as save_milestone writes it
+        stored_points = stored_points.reshape(-1)
     with written_whole(path, "wb") as file:
         pickle.dump(
             {
                 "values": np.concatenate(values),
-                "points": np.concatenate(points).tolist(),
+                "points": stored_points.tolist(),
                 "metadata": {"voltage": bias, "dimension": dimension},
             },
             file,
@@ -463,12 +477,32 @@ def _validated_dataset(device, region, name, meta, allowed_units, *, strictly_po
             f"dataset {name} in region {region} has unit {unit!r}: expected {expected}"
         )
     factor = meta["conversion_factor"]
+    if isinstance(factor, (bool, np.bool_)):
+        raise ValueError(
+            f"dataset {name} in region {region} has conversion factor {factor!r}: "
+            "expected a number, not a boolean"
+        )
     if not math.isfinite(factor) or factor <= 0.0:
         raise ValueError(
             f"dataset {name} in region {region} has invalid conversion factor {factor!r}: "
             "expected a finite positive number"
         )
     raw = np.asarray(devsim.get_node_model_values(device=device, region=region, name=name), dtype=float)
+    if not np.all(np.isfinite(raw)):
+        raise ValueError(f"dataset {name} in region {region} contains non-finite values")
+    # The sign is judged on the raw values first: a tiny negative value times a
+    # tiny positive factor can underflow to -0.0 and slip through >= 0.
+    if strictly_positive:
+        if not np.all(raw > 0.0):
+            raise ValueError(
+                f"dataset {name} in region {region} must be strictly positive "
+                f"(min={float(np.min(raw)):.6g})"
+            )
+    elif not np.all(raw >= 0.0):
+        raise ValueError(
+            f"dataset {name} in region {region} must be non-negative "
+            f"(min={float(np.min(raw)):.6g})"
+        )
     values = raw * factor
     if not np.all(np.isfinite(values)):
         raise ValueError(f"dataset {name} in region {region} contains non-finite values")
@@ -477,6 +511,12 @@ def _validated_dataset(device, region, name, meta, allowed_units, *, strictly_po
             raise ValueError(
                 f"dataset {name} in region {region} must be strictly positive "
                 f"(min={float(np.min(values)):.6g})"
+            )
+        reciprocal = 1.0 / values
+        if not np.all(np.isfinite(reciprocal)):
+            raise ValueError(
+                f"dataset {name} in region {region} has a reciprocal that is not finite: "
+                "the lifetime is too small for its trapping rate"
             )
     elif not np.all(values >= 0.0):
         raise ValueError(
@@ -500,7 +540,9 @@ def _resolve_tcad_trapping(tdr, device, trapping):
     if trapping == "tdr":
         if not semiconductor_regions:
             return None, {"available": False, "source": "none"}
-        metadata = read_dataset_metadata(tdr)
+        metadata = read_dataset_metadata(
+            tdr, names=TRAPPING_RATE_FIELDS, regions=semiconductor_regions
+        )
         present = [
             (region, name)
             for region in semiconductor_regions
@@ -546,7 +588,9 @@ def _resolve_tcad_trapping(tdr, device, trapping):
         raise ValueError(
             f"{tdr} has no semiconductor region with DopingConcentration for lifetime trapping approximation"
         )
-    metadata = read_dataset_metadata(tdr)
+    metadata = read_dataset_metadata(
+        tdr, names=LIFETIME_FIELDS, regions=semiconductor_regions
+    )
     missing = [
         (region, name)
         for region in semiconductor_regions
@@ -587,11 +631,40 @@ def _resolve_tcad_trapping(tdr, device, trapping):
     return rates, {"available": True, "source": "lifetime"}
 
 
+def _move_staged(staging, folder):
+    """Move every file the import wrote in `staging` into `folder`, replacing
+    the file of this bias that was there. Only whole files are moved."""
+    for root, _, names in os.walk(staging):
+        for name in names:
+            source = Path(root) / name
+            target = Path(folder) / source.relative_to(staging)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(source, target)
+
+
+def _remove_trapping_files(folder, bias):
+    """Drop the trapping rates and the trapping-rate plot an earlier import of
+    the same bias left: this import found none, and they would be read as if
+    they were of it."""
+    for prefix in TRAPPING_RATE_FIELDS:
+        field_pickle_path(folder, prefix, bias).unlink(missing_ok=True)
+    stem = figures.file_name("trapping_rate", (bias, "V"))
+    for suffix in ("png", "pdf"):
+        (Path(folder) / "plots" / f"{stem}.{suffix}").unlink(missing_ok=True)
+
+
 def import_field(tdr, my_d, folder, asked=None, flip=False, trapping="tdr"):
     """Put the solution in `tdr` into `folder` as the field of `my_d` at the
     bias of the file, with its conductive part and the weighting potential and
     capacitances (Capacitance_<V>V.json) of each read-out electrode, and list
-    them in node.json as solved. Returns that bias."""
+    them in node.json as solved. Returns that bias.
+
+    Everything is written into a staging folder of the node first and moved
+    in only when the whole import has succeeded: a solve that fails while the
+    weighting field is made leaves the node as it was, without the trapping
+    rates of the bias. Each bias keeps its own trapping record in node.json,
+    so importing one bias with trapping rates and another without leaves both
+    readable."""
     if trapping not in TRAPPING_MODES:
         raise ValueError(
             f"unsupported TCAD trapping mode {trapping!r}: choose one of {TRAPPING_MODES}"
@@ -600,49 +673,62 @@ def import_field(tdr, my_d, folder, asked=None, flip=False, trapping="tdr"):
     electrode, dimension, read_out, axes = _reads(my_d)
     read_first = json.loads(json.dumps(my_d.read))
     bias = bias_of(tdr, electrode, asked)
+    folder = Path(folder)
+    # The trapping record of the biases already imported, validated before
+    # anything is written: a damaged record stops the import it would extend.
+    entries = trapping_records(record_of(folder), folder / "node.json")
+    staging = folder / f".import-{uuid.uuid4().hex}"
     try:
-        device = import_tdr(tdr, os.path.join(folder, "converted.devsim"))
-        trapping_rates, trapping_record = _resolve_tcad_trapping(tdr, device, trapping)
-        save_milestone(
-            device,
-            bias,
-            str(folder),
-            dimension,
-            None,
-            False,
-            is_tcad=True,
-            is_flip=flip,
-            axes=axes,
-            trapping_rates=trapping_rates,
-        )
-        regions = devsim.get_region_list(device=device)
-        is_conductive = {region: conductive_nodes(device, region) for region in regions}
-        points = _points(device, dimension, flip)
-        _store(
-            field_pickle_path(folder, "Conductive", bias),
-            [is_conductive[region] for region in regions],
-            points,
-            bias,
-            dimension,
-        )
-        _write_weighting(device, dimension, is_conductive, points, read_out, folder, bias)
+        staging.mkdir(parents=True)
+        try:
+            device = import_tdr(tdr, str(staging / "converted.devsim"))
+            trapping_rates, trapping_entry = _resolve_tcad_trapping(tdr, device, trapping)
+            save_milestone(
+                device,
+                bias,
+                str(staging),
+                dimension,
+                None,
+                False,
+                is_tcad=True,
+                is_flip=flip,
+                axes=axes,
+                trapping_rates=trapping_rates,
+            )
+            regions = devsim.get_region_list(device=device)
+            is_conductive = {region: conductive_nodes(device, region) for region in regions}
+            points = _points(device, dimension, flip)
+            _store(
+                field_pickle_path(staging, "Conductive", bias),
+                [is_conductive[region] for region in regions],
+                points,
+                bias,
+                dimension,
+            )
+            _write_weighting(device, dimension, is_conductive, points, read_out, staging, bias)
+        finally:
+            devsim.reset_devsim()
+        # the node is named by what read_of reads
+        more = [
+            f"{kind}.{name}"
+            for kind in ("attributes", "keys", "files")
+            for name, value in json.loads(json.dumps(my_d.read))[kind].items()
+            if read_first[kind].get(name) != value
+        ]
+        if more:
+            raise RuntimeError(
+                f"{my_d.det_name}: the import read {more} from the device besides what tcad.read_of reads"
+            )
+        _move_staged(staging, folder)
+        if not trapping_entry["available"]:
+            _remove_trapping_files(folder, bias)
+        entries[voltage_label(bias)] = trapping_entry
+        save_record(str(folder), axes=list(axes), read=my_d.read, trapping=trapping_by_bias(entries))
+        save_solved(str(folder), "potential", bias)
+        save_solved(str(folder), "weighting", bias)
+        return bias
     finally:
-        devsim.reset_devsim()
-    # the node is named by what read_of reads
-    more = [
-        f"{kind}.{name}"
-        for kind in ("attributes", "keys", "files")
-        for name, value in json.loads(json.dumps(my_d.read))[kind].items()
-        if read_first[kind].get(name) != value
-    ]
-    if more:
-        raise RuntimeError(
-            f"{my_d.det_name}: the import read {more} from the device besides what tcad.read_of reads"
-        )
-    save_record(str(folder), axes=list(axes), read=my_d.read, trapping=trapping_record)
-    save_solved(str(folder), "potential", bias)
-    save_solved(str(folder), "weighting", bias)
-    return bias
+        shutil.rmtree(staging, ignore_errors=True)
 
 
 def complete_weighting(tdr, my_d, folder, asked=None, flip=False):

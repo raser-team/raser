@@ -153,6 +153,7 @@ def test_the_materials_of_a_cmos_strip_have_their_permittivities_or_conduct() ->
     # between the oxide and silicon
     assert PERMITTIVITY["Oxide"] < PERMITTIVITY["Oxynitride"] < PERMITTIVITY["Nitride"]
     assert PERMITTIVITY["Oxide"] < PERMITTIVITY["SRO"] < PERMITTIVITY["Silicon"]
+    assert PERMITTIVITY["Air"] == PERMITTIVITY["air"] == 1.0
 
 
 def _layer(name: str, material: str) -> None:
@@ -794,12 +795,13 @@ def _add_nodal_dataset(
     unit: str | None = None,
     conversion_factor: float | None = 1.0,
     nrows: int = 1,
+    location_type: int = 0,
 ) -> int:
     dataset = state.create_group(f"dataset_{index}")
     dataset.attrs["name"] = np.bytes_(name)
     dataset.attrs["region"] = region
     dataset.attrs["structure type"] = 0 if nrows == 1 else 1
-    dataset.attrs["location type"] = 0
+    dataset.attrs["location type"] = location_type
     dataset.attrs["number of values"] = len(values)
     dataset.attrs["number of rows"] = nrows
     if unit is not None:
@@ -816,6 +818,7 @@ def _write_2d_tcad_tdr(
     extra_datasets: list[dict] | None = None,
     with_second_bulk: bool = False,
     with_oxide: bool = True,
+    voltage: float = -100.0,
 ) -> Path:
     """Write a minimal valid 2D Sentaurus TDR file without SpaceCharge."""
     with h5py.File(path, "w") as target:
@@ -840,7 +843,7 @@ def _write_2d_tcad_tdr(
             ]
             contacts = [
                 ("top", 0, [1, 0, 3], 0.0),
-                ("bot", 1, [1, 2, 5], -100.0),
+                ("bot", 1, [1, 2, 5], voltage),
             ]
         elif with_oxide:
             vertices = np.array(
@@ -860,7 +863,7 @@ def _write_2d_tcad_tdr(
             ]
             contacts = [
                 ("top", 0, [1, 1, 4], 0.0),
-                ("bot", 0, [1, 2, 5], -100.0),
+                ("bot", 0, [1, 2, 5], voltage),
             ]
         else:
             vertices = np.array(
@@ -872,7 +875,7 @@ def _write_2d_tcad_tdr(
             ]
             contacts = [
                 ("top", 0, [1, 0, 2], 0.0),
-                ("bot", 0, [1, 1, 3], -100.0),
+                ("bot", 0, [1, 1, 3], voltage),
             ]
 
         geometry.create_dataset("vertex", data=vertices)
@@ -1119,7 +1122,7 @@ def test_tcad_import_reads_validated_custom_trapping_rates_in_2d(
 
     assert bias == -100.0
     record = json.loads((folder / "node.json").read_text())
-    assert record["trapping"] == {"available": True, "source": "tdr"}
+    assert record["trapping"]["by_bias"]["-100"] == {"available": True, "source": "tdr"}
     assert (folder / "plots" / "trapping_rate_-100V.png").is_file()
 
     stored_n = pickle.loads((folder / "TrappingRate_n_-100V.pkl").read_bytes())
@@ -1197,6 +1200,50 @@ def test_tcad_import_reads_validated_custom_trapping_rates_in_2d(
             True,
             "incomplete custom trapping rates.*bulk_right:TrappingRate_n",
         ),
+        (
+            [
+                {"name": "TrappingRate_n", "region": 0, "values": np.full(4, 1.0e8), "unit": "s^-1", "nrows": 1.5},
+                {"name": "TrappingRate_p", "region": 0, "values": np.full(4, 1.0e8), "unit": "s^-1"},
+            ],
+            False,
+            "integer number of rows",
+        ),
+        (
+            [
+                {"name": "TrappingRate_n", "region": 0, "values": np.full(4, 1.0e8), "unit": "s^-1", "conversion_factor": True},
+                {"name": "TrappingRate_p", "region": 0, "values": np.full(4, 1.0e8), "unit": "s^-1"},
+            ],
+            False,
+            "conversion factor",
+        ),
+        (
+            [
+                {
+                    "name": "TrappingRate_n",
+                    "region": 0,
+                    "values": np.array([1.0e8, -1.0e-300, 1.0e8, 1.0e8]),
+                    "unit": "s^-1",
+                    "conversion_factor": 1.0e-100,
+                },
+                {"name": "TrappingRate_p", "region": 0, "values": np.full(4, 1.0e8), "unit": "s^-1"},
+            ],
+            False,
+            "must be non-negative",
+        ),
+        (
+            [
+                {
+                    "name": "TrappingRate_n",
+                    "region": 0,
+                    "values": np.full(4, 1.0e8),
+                    "unit": "s^-1",
+                    "location_type": 4,
+                },
+                {"name": "TrappingRate_p", "region": 0, "values": np.full(4, 1.0e8), "unit": "s^-1"},
+            ],
+            False,
+            "is not scalar nodal data",
+        ),
     ],
 )
 def test_tcad_import_rejects_invalid_or_partial_custom_trapping_rates(
@@ -1267,7 +1314,7 @@ def test_tcad_import_without_custom_trapping_ignores_recombination_and_lifetime_
 
     assert bias == -100.0
     record = json.loads((folder / "node.json").read_text())
-    assert record["trapping"] == {"available": False, "source": "none"}
+    assert record["trapping"]["by_bias"]["-100"] == {"available": False, "source": "none"}
     assert not (folder / "TrappingRate_n_-100V.pkl").exists()
     assert not (folder / "TrappingRate_p_-100V.pkl").exists()
     assert not (folder / "plots" / "trapping_rate_-100V.png").exists()
@@ -1324,7 +1371,7 @@ def test_tcad_import_explicit_lifetime_mode_computes_inverse_lifetime_in_2d(
 
     assert bias == -100.0
     record = json.loads((folder / "node.json").read_text())
-    assert record["trapping"] == {"available": True, "source": "lifetime"}
+    assert record["trapping"]["by_bias"]["-100"] == {"available": True, "source": "lifetime"}
     assert (folder / "plots" / "trapping_rate_-100V.png").is_file()
 
     stored_n = pickle.loads((folder / "TrappingRate_n_-100V.pkl").read_bytes())
@@ -1430,7 +1477,7 @@ def test_tcad_import_3d_trapping_modes_end_to_end(tmp_path: Path, mode: str) -> 
         "tdr": {"available": True, "source": "tdr"},
         "lifetime": {"available": True, "source": "lifetime"},
     }[mode]
-    assert record["trapping"] == expected_record
+    assert record["trapping"]["by_bias"]["-100"] == expected_record
 
     field = DevsimField(my_d.det_name, -100.0, my_d.read_out_contact, field_directory=folder)
     if mode == "none":
@@ -1515,3 +1562,339 @@ def test_1d_tcad_milestone_skips_oxide_region_for_electric_field_and_handles_opt
         )
     finally:
         devsim.reset_devsim()
+
+
+@pytest.mark.devsim
+def test_two_biases_imported_into_one_folder_keep_their_own_trapping(tmp_path: Path) -> None:
+    import json
+
+    from raser.core.field.devsim_field import DevsimField
+    from raser.core.field.tcad import import_field
+
+    my_d = _synthetic_tcad_detector(tmp_path, 2)
+    folder = tmp_path / "field"
+    folder.mkdir()
+    plain = _write_2d_tcad_tdr(tmp_path / "plain.tdr", voltage=-100.0)
+    trapped = _write_2d_tcad_tdr(
+        tmp_path / "trapped.tdr",
+        voltage=-200.0,
+        extra_datasets=[
+            {"name": "TrappingRate_n", "region": 0, "values": np.full(4, 1.0e8), "unit": "s^-1"},
+            {"name": "TrappingRate_p", "region": 0, "values": np.full(4, 2.0e8), "unit": "s^-1"},
+        ],
+    )
+
+    import_field(plain, my_d, folder)
+    import_field(trapped, my_d, folder)
+
+    record = json.loads((folder / "node.json").read_text())
+    assert record["trapping"]["by_bias"] == {
+        "-100": {"available": False, "source": "none"},
+        "-200": {"available": True, "source": "tdr"},
+    }
+    assert not (folder / "TrappingRate_n_-100V.pkl").exists()
+    assert (folder / "TrappingRate_n_-200V.pkl").is_file()
+
+    without = DevsimField(my_d.det_name, -100.0, my_d.read_out_contact, field_directory=folder)
+    assert without.has_trapping is False
+    with pytest.raises(ValueError, match="has no electron trapping rate"):
+        without.get_trap_e_cached(5.0, 0.0, 10.0)
+
+    with_trapping = DevsimField(my_d.det_name, -200.0, my_d.read_out_contact, field_directory=folder)
+    assert with_trapping.get_trap_e_cached(5.0, 0.0, 10.0) == pytest.approx(1.0e8)
+    assert with_trapping.get_trap_h_cached(5.0, 0.0, 10.0) == pytest.approx(2.0e8)
+
+
+@pytest.mark.devsim
+def test_a_failed_import_leaves_no_half_written_trapping_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from raser.core.field import tcad
+
+    my_d = _synthetic_tcad_detector(tmp_path, 2)
+    folder = tmp_path / "field"
+    folder.mkdir()
+    tdr = _write_2d_tcad_tdr(
+        tmp_path / "trapped.tdr",
+        extra_datasets=[
+            {"name": "TrappingRate_n", "region": 0, "values": np.full(4, 1.0e8), "unit": "s^-1"},
+            {"name": "TrappingRate_p", "region": 0, "values": np.full(4, 2.0e8), "unit": "s^-1"},
+        ],
+    )
+
+    def unavailable(*arguments, **keywords):
+        raise RuntimeError("the weighting solver is unavailable")
+
+    monkeypatch.setattr(tcad, "solve_weighting", unavailable)
+    with pytest.raises(RuntimeError, match="weighting solver is unavailable"):
+        tcad.import_field(tdr, my_d, folder)
+
+    assert not (folder / "TrappingRate_n_-100V.pkl").exists()
+    assert not (folder / "TrappingRate_p_-100V.pkl").exists()
+    assert not (folder / "node.json").exists()
+    assert list(folder.iterdir()) == []
+
+
+@pytest.mark.devsim
+def test_reimporting_without_trapping_drops_the_old_files_and_plot(tmp_path: Path) -> None:
+    import json
+
+    from raser.core.field.tcad import import_field
+
+    my_d = _synthetic_tcad_detector(tmp_path, 2)
+    folder = tmp_path / "field"
+    folder.mkdir()
+    trapped = _write_2d_tcad_tdr(
+        tmp_path / "trapped.tdr",
+        extra_datasets=[
+            {"name": "TrappingRate_n", "region": 0, "values": np.full(4, 1.0e8), "unit": "s^-1"},
+            {"name": "TrappingRate_p", "region": 0, "values": np.full(4, 2.0e8), "unit": "s^-1"},
+        ],
+    )
+    plain = _write_2d_tcad_tdr(tmp_path / "plain.tdr")
+
+    import_field(trapped, my_d, folder)
+    assert (folder / "TrappingRate_n_-100V.pkl").is_file()
+    assert (folder / "plots" / "trapping_rate_-100V.png").is_file()
+    assert (folder / "plots" / "trapping_rate_-100V.pdf").is_file()
+
+    import_field(plain, my_d, folder)
+
+    assert not (folder / "TrappingRate_n_-100V.pkl").exists()
+    assert not (folder / "TrappingRate_p_-100V.pkl").exists()
+    assert not (folder / "plots" / "trapping_rate_-100V.png").exists()
+    assert not (folder / "plots" / "trapping_rate_-100V.pdf").exists()
+    record = json.loads((folder / "node.json").read_text())
+    assert record["trapping"]["by_bias"]["-100"] == {"available": False, "source": "none"}
+
+
+def test_a_repeated_dataset_name_in_one_region_is_refused(tmp_path: Path) -> None:
+    from raser.core.field.tdr_reader import read_dataset_metadata
+
+    tdr = _write_2d_tcad_tdr(
+        tmp_path / "repeated.tdr",
+        extra_datasets=[
+            {"name": "TrappingRate_n", "region": 0, "values": np.full(4, 1.0e8), "unit": "s^-1"},
+            {"name": "TrappingRate_n", "region": 0, "values": np.full(4, 1.0e8), "unit": "cm^-3"},
+        ],
+    )
+
+    with pytest.raises(ValueError, match="dataset TrappingRate_n.*is repeated"):
+        read_dataset_metadata(tdr)
+
+
+@pytest.mark.devsim
+def test_a_three_dimensional_import_with_flip_stores_one_coordinate_order(
+    tmp_path: Path,
+) -> None:
+    import pickle
+
+    from raser.core.field.tcad import import_field
+
+    extra = [
+        {"name": "TrappingRate_n", "region": 0, "values": np.arange(8, dtype=float), "unit": "s^-1"},
+        {"name": "TrappingRate_p", "region": 0, "values": np.arange(8, dtype=float) + 1.0, "unit": "s^-1"},
+    ]
+    tdr = _write_3d_tcad_tdr(tmp_path / "cube.tdr", extra_datasets=extra)
+    my_d = _synthetic_tcad_detector(tmp_path, 3)
+    plain = tmp_path / "plain"
+    flipped = tmp_path / "flipped"
+    plain.mkdir()
+    flipped.mkdir()
+
+    import_field(tdr, my_d, plain, flip=False)
+    import_field(tdr, my_d, flipped, flip=True)
+
+    def points(folder: Path, name: str):
+        stored = pickle.loads((folder / name).read_bytes())
+        return np.asarray(stored["points"], dtype=float)
+
+    trapped = points(flipped, "TrappingRate_n_-100V.pkl")
+    for name in (
+        "Conductive_-100V.pkl",
+        "Potential_-100V.pkl",
+        "weightingfield/top/Potential_-100V.pkl",
+    ):
+        assert np.allclose(trapped, points(flipped, name))
+    # the flipped coordinates are those of the plain import reversed
+    assert np.allclose(trapped, points(plain, "TrappingRate_n_-100V.pkl")[:, ::-1])
+
+
+def _write_1d_tcad_tdr(path: Path, *, voltage: float = -100.0) -> Path:
+    """A 1D TDR line 20 um long between the contacts top (0) and bot (voltage)."""
+    vertices = np.array([(0.0,), (10.0,), (20.0,)], dtype=[("x", "f8")])
+    with h5py.File(path, "w") as target:
+        geometry = target.create_group("collection").create_group("geometry_0")
+        geometry.attrs["dimension"] = 1
+        geometry.attrs["number of regions"] = 3
+        geometry.create_dataset("vertex", data=vertices)
+
+        bulk = geometry.create_group("region_0")
+        bulk.attrs["name"] = np.bytes_("silicon")
+        bulk.attrs["material"] = np.bytes_("Silicon")
+        bulk.attrs["type"] = 0
+        bulk.attrs["number of parts"] = 1
+        bulk.create_dataset("elements_0", data=np.array([1, 0, 1, 1, 1, 2]))
+
+        for index, (name, node, held) in enumerate(
+            (("top", 0, 0.0), ("bot", 2, voltage)), start=1
+        ):
+            contact = geometry.create_group(f"region_{index}")
+            contact.attrs["name"] = np.bytes_(name)
+            contact.attrs["type"] = 1
+            contact.attrs["bulk 0"] = 0
+            contact.attrs["number of parts"] = 1
+            contact.create_dataset("elements_0", data=np.array([0, node]))
+
+        state = geometry.create_group("state_0")
+        xs = np.array([0.0, 10.0, 20.0])
+        index = 0
+        for name, values, unit in (
+            ("ElectrostaticPotential", -5.0 * xs, "V"),
+            ("DopingConcentration", np.full(3, -4.2e12), "cm^-3"),
+            ("eDensity", np.full(3, 1.0e5), "cm^-3"),
+            ("hDensity", np.full(3, 1.0e5), "cm^-3"),
+            ("eMobility", np.full(3, 1400.0), "cm^2*V^-1*s^-1"),
+            ("hMobility", np.full(3, 450.0), "cm^2*V^-1*s^-1"),
+            ("ElectricField_0", np.full(3, 5.0e3), "V*cm^-1"),
+        ):
+            index = _add_nodal_dataset(
+                state, index, name=name, region=0, values=values, unit=unit
+            )
+        for region_index, held in ((1, 0.0), (2, voltage)):
+            dataset = state.create_group(f"dataset_{index}")
+            dataset.attrs["name"] = np.bytes_("ContactExternalVoltage")
+            dataset.attrs["region"] = region_index
+            dataset.attrs["structure type"] = 0
+            dataset.attrs["location type"] = 4
+            dataset.attrs["unit:name"] = np.bytes_("V")
+            dataset.create_dataset("values", data=np.array([held]))
+            index += 1
+    return path
+
+
+def _synthetic_1d_tcad_detector(tmp_path: Path):
+    import json
+
+    from raser.core.device.build_device import Detector
+
+    config = {
+        "det_name": "synthetic_tcad_1d",
+        "material": "Si",
+        "l_x": 10.0,
+        "l_y": 10.0,
+        "l_z": 20.0,
+        "bias": {"electrode": "bot", "voltage": -100.0},
+        "temperature": 300.0,
+        "default_dimension": 1,
+        "read_out_contact": [{"x_span": 0, "y_span": 0, "name": "top"}],
+        "mesh": {"tcad_mesh": {"file": "synthetic.tdr"}},
+    }
+    device_path = tmp_path / "synthetic_tcad_1d.json"
+    device_path.write_text(json.dumps(config))
+    return Detector(str(device_path), config)
+
+
+def test_a_one_dimensional_tdr_file_is_read(tmp_path: Path) -> None:
+    from raser.core.field.tdr_reader import read_tdr
+
+    tdr = _write_1d_tcad_tdr(tmp_path / "line.tdr")
+    data = read_tdr(tdr)
+
+    assert data["dimension"] == 1
+    assert data["physical_names"][0] == "silicon"
+    assert data["regions"][0]["elements"]["dim"] == 1
+    assert data["coordinates"] == pytest.approx([0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 20.0, 0.0, 0.0])
+
+
+@pytest.mark.devsim
+def test_a_one_dimensional_tcad_file_is_imported_and_loaded(tmp_path: Path) -> None:
+    from raser.core.field.devsim_field import DevsimField
+    from raser.core.field.tcad import import_field
+
+    tdr = _write_1d_tcad_tdr(tmp_path / "line.tdr")
+    my_d = _synthetic_1d_tcad_detector(tmp_path)
+    folder = tmp_path / "field"
+    folder.mkdir()
+
+    bias = import_field(tdr, my_d, folder)
+
+    assert bias == -100.0
+    field = DevsimField(my_d.det_name, -100.0, my_d.read_out_contact, field_directory=folder)
+    assert field.axes == ("z",)
+    assert field.get_potential(0.0, 0.0, 10.0) == pytest.approx(-50.0)
+
+
+@pytest.mark.devsim
+def test_a_one_dimensional_field_of_two_silicon_regions_is_saved_along_x(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import pickle
+
+    import devsim
+
+    from raser.core.field import save_milestone as module
+
+    devsim.create_1d_mesh(mesh="sandwich")
+    devsim.add_1d_mesh_line(mesh="sandwich", pos=0.0, ps=5.0, tag="left")
+    devsim.add_1d_mesh_line(mesh="sandwich", pos=10.0, ps=5.0, tag="mid1")
+    devsim.add_1d_mesh_line(mesh="sandwich", pos=15.0, ps=5.0, tag="mid2")
+    devsim.add_1d_mesh_line(mesh="sandwich", pos=20.0, ps=5.0, tag="right")
+    devsim.add_1d_contact(mesh="sandwich", name="left", tag="left", material="metal")
+    devsim.add_1d_contact(mesh="sandwich", name="right", tag="right", material="metal")
+    devsim.add_1d_interface(mesh="sandwich", name="mid1", tag="mid1")
+    devsim.add_1d_interface(mesh="sandwich", name="mid2", tag="mid2")
+    devsim.add_1d_region(mesh="sandwich", material="Silicon", region="silicon_left", tag1="left", tag2="mid1")
+    devsim.add_1d_region(mesh="sandwich", material="Oxide", region="oxide", tag1="mid1", tag2="mid2")
+    devsim.add_1d_region(mesh="sandwich", material="Silicon", region="silicon_right", tag1="mid2", tag2="right")
+    devsim.finalize_mesh(mesh="sandwich")
+    devsim.create_device(mesh="sandwich", device="sandwich")
+    try:
+        rates = {}
+        for region in ("silicon_left", "silicon_right"):
+            x = np.array(devsim.get_node_model_values(device="sandwich", region=region, name="x"))
+            for name, values in (
+                ("ElectrostaticPotential", -10.0 * x),
+                ("DopingConcentration", np.full_like(x, -4.2e12)),
+                ("eDensity", np.full_like(x, 1.0e5)),
+                ("hDensity", np.full_like(x, 1.0e5)),
+                ("ElectricField_0", np.full_like(x, 1.0e4)),
+            ):
+                devsim.node_solution(device="sandwich", region=region, name=name)
+                devsim.set_node_values(device="sandwich", region=region, name=name, values=values)
+            rates[region] = (x * 1.0e6, x * 2.0e6)
+
+        # the later region is read first, as the region list of a TCAD file may
+        # give them, and its profile would run back to x = 0 without sorting
+        monkeypatch.setattr(
+            module, "tcad_semiconductor_regions", lambda device: ["silicon_right", "silicon_left"]
+        )
+        folder = tmp_path / "field"
+        folder.mkdir()
+        module.save_milestone(
+            "sandwich", -100.0, str(folder), 1, None, False, is_tcad=True, trapping_rates=rates
+        )
+
+        stored = pickle.loads((folder / "Potential_-100V.pkl").read_bytes())
+        assert np.all(np.diff(stored["points"]) >= 0)
+        assert stored["points"][0] == pytest.approx(0.0)
+        assert stored["points"][-1] == pytest.approx(20.0e-4)  # cm
+        trap_n = pickle.loads((folder / "TrappingRate_n_-100V.pkl").read_bytes())
+        assert np.all(np.diff(trap_n["values"]) >= 0)
+    finally:
+        devsim.reset_devsim()
+
+
+@pytest.mark.devsim
+def test_a_field_without_a_semiconductor_region_is_refused_by_name(tmp_path: Path) -> None:
+    import devsim
+
+    from raser.core.field.save_milestone import save_milestone
+
+    _layer("air_layer", "air")
+    try:
+        with pytest.raises(ValueError, match="no semiconductor region"):
+            save_milestone("air_layer", 0.0, str(tmp_path), 1, None, False)
+    finally:
+        devsim.delete_device(device="air_layer")
+        devsim.delete_mesh(mesh="air_layer")

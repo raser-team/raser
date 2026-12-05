@@ -33,9 +33,29 @@ def _parse_conversion_factor(value: Any) -> float:
         if value.size != 1:
             raise ValueError(f"Expected scalar conversion factor, got shape {value.shape}")
         value = value.item()
-    if isinstance(value, bool):
+    if isinstance(value, (bool, np.bool_)):
         raise ValueError(f"Expected numeric conversion factor, got {value!r}")
     return float(value)
+
+
+def _parse_number_of_rows(value: Any) -> int:
+    """The number of rows of a dataset: an integer, or a float without a
+    fractional part. A boolean or a truncated float is refused, not rounded."""
+    if value is None:
+        return 1
+    if isinstance(value, (bool, np.bool_)):
+        raise ValueError(f"Expected an integer number of rows, got {value!r}")
+    if isinstance(value, (int, np.integer)):
+        rows = int(value)
+    elif isinstance(value, (float, np.floating)):
+        if not np.isfinite(value) or not float(value).is_integer():
+            raise ValueError(f"Expected an integer number of rows, got {value!r}")
+        rows = int(value)
+    else:
+        raise ValueError(f"Expected an integer number of rows, got {value!r}")
+    if rows < 1:
+        raise ValueError(f"Expected a positive number of rows, got {value!r}")
+    return rows
 
 
 def _shape_name(dimension: int) -> str:
@@ -48,7 +68,8 @@ def _shape_name(dimension: int) -> str:
 
 def _process_elements(values: np.ndarray) -> dict[str, Any]:
     element_type = int(values[0])
-    dimensions = {1: 1, 2: 2, 5: 3}
+    # TDR element types: point, line, triangle and tetrahedron
+    dimensions = {0: 0, 1: 1, 2: 2, 5: 3}
     try:
         dimension = dimensions[element_type]
     except KeyError as error:
@@ -203,6 +224,10 @@ def _extract_volume_surface(region: dict[str, Any]) -> None:
         volume = elements["tetrahedra"]
     elif dimension == 2:
         volume = elements["triangles"]
+    elif dimension == 1:
+        # the boundary of a line region is its end nodes; a node shared by two
+        # of its edges is inside it, and the duplicate count below drops it
+        volume = elements["edges"]
     else:
         raise RuntimeError(f"Unsupported volume dimension: {dimension}")
 
@@ -218,7 +243,7 @@ def _extract_volume_surface(region: dict[str, Any]) -> None:
                     (nodes[1], nodes[2], nodes[3]),
                 )
             )
-        else:
+        elif dimension == 2:
             candidate_surfaces.extend(
                 (
                     (nodes[0], nodes[1]),
@@ -226,6 +251,8 @@ def _extract_volume_surface(region: dict[str, Any]) -> None:
                     (nodes[1], nodes[2]),
                 )
             )
+        else:
+            candidate_surfaces.extend(((nodes[0],), (nodes[1],)))
 
     surfaces: set[tuple[int, ...]] = set()
     duplicates: set[tuple[int, ...]] = set()
@@ -323,15 +350,18 @@ def _write_devsim_metadata(regions: list[dict[str, Any]]) -> None:
 
 def _coordinates(vertex: h5py.Dataset, scale: float) -> np.ndarray:
     coordinate_count = len(vertex.dtype)
-    if coordinate_count not in (2, 3):
+    if coordinate_count not in (1, 2, 3):
         raise RuntimeError(f"Unsupported coordinate dimension: {coordinate_count}")
     fields = ("x", "y", "z")[:coordinate_count]
     selected = vertex[fields]
     coordinates: list[float] = []
     for point in selected:
-        coordinates.extend(float(value) * scale for value in point)
-        if coordinate_count == 2:
-            coordinates.append(0.0)
+        if coordinate_count == 1:
+            coordinates.append(float(point) * scale)
+        else:
+            coordinates.extend(float(value) * scale for value in point)
+        # a line or a plane keeps the three coordinates the mesh is built in
+        coordinates.extend(0.0 for _ in range(3 - coordinate_count))
     return np.array(coordinates)
 
 
@@ -378,6 +408,7 @@ def read_geometry(
 def read_datasets(geometry: h5py.Group, data: dict[str, Any]) -> list[dict[str, Any]]:
     """Materialize scalar and vector node datasets for bulk regions."""
     datasets = []
+    seen: set[tuple[int, str]] = set()
     for dataset_name, source in geometry["state_0"].items():
         if not dataset_name.startswith("dataset"):
             continue
@@ -388,10 +419,17 @@ def read_datasets(geometry: h5py.Group, data: dict[str, Any]) -> list[dict[str, 
         values = source["values"][()]
         structure_type = int(source.attrs["structure type"])
         location_type = int(source.attrs["location type"])
-        row_count = int(source.attrs.get("number of rows", 1))
         if location_type != 0 or structure_type not in (0, 1):
             continue
+        row_count = _parse_number_of_rows(source.attrs.get("number of rows", 1))
 
+        name = _decode_str(source.attrs["name"])
+        if (region_index, name) in seen:
+            raise ValueError(
+                f"{dataset_name} repeats dataset {name} in region "
+                f"{data['regions'][region_index]['name']}"
+            )
+        seen.add((region_index, name))
         node_count = len(data["regions"][region_index]["elements"]["coordinates"])
         if node_count != len(values) // row_count:
             raise RuntimeError(
@@ -400,7 +438,7 @@ def read_datasets(geometry: h5py.Group, data: dict[str, Any]) -> list[dict[str, 
             )
         datasets.append(
             {
-                "name": _decode_str(source.attrs["name"]),
+                "name": name,
                 "region": region_index,
                 "values": np.transpose(values.reshape(-1, row_count)),
                 "dataset": dataset_name,
@@ -416,9 +454,21 @@ def read_datasets(geometry: h5py.Group, data: dict[str, Any]) -> list[dict[str, 
 
 def read_dataset_metadata(
     filename: str | Path,
+    *,
+    names: tuple[str, ...] | list[str] = (),
+    regions: tuple[str, ...] | list[str] | None = None,
 ) -> dict[tuple[str, str], dict[str, Any]]:
-    """Read unit and scaling metadata of bulk nodal datasets keyed by (region, name)."""
+    """Read unit and scaling metadata of bulk nodal datasets keyed by (region, name).
+
+    `names` lists the datasets whose other shapes are refused: one of them
+    that is not scalar nodal data, such as an edge or cell quantity, raises a
+    ValueError instead of looking absent. `regions`, when given, limits the
+    reading to those bulk regions. A repeated name in one region is refused,
+    so that a later unit cannot hide the unit of an earlier dataset.
+    """
     metadata: dict[tuple[str, str], dict[str, Any]] = {}
+    wanted = set(names)
+    wanted_regions = None if regions is None else set(regions)
     with h5py.File(filename, "r") as source:
         geometry = source["collection"]["geometry_0"]
         region_names: dict[int, str] = {}
@@ -435,17 +485,29 @@ def read_dataset_metadata(
             region_name = region_names.get(region_index)
             if region_name is None:
                 continue
+            if wanted_regions is not None and region_name not in wanted_regions:
+                continue
             structure_type = int(dataset.attrs["structure type"])
             location_type = int(dataset.attrs["location type"])
+            name = _decode_str(dataset.attrs["name"])
+            if name in wanted and (location_type != 0 or structure_type not in (0, 1)):
+                raise ValueError(
+                    f"dataset {name} in region {region_name} of {filename} is not scalar nodal "
+                    f"data: its location type is {location_type} and its structure type {structure_type}"
+                )
             if location_type != 0 or structure_type not in (0, 1):
                 continue
-            name = _decode_str(dataset.attrs["name"])
+            if (region_name, name) in metadata:
+                raise ValueError(
+                    f"dataset {name} in region {region_name} of {filename} is repeated: "
+                    "each dataset name occurs once in a region"
+                )
             metadata[(region_name, name)] = {
                 "unit": _decode_unit(dataset.attrs.get("unit:name")),
                 "conversion_factor": _parse_conversion_factor(
                     dataset.attrs.get("conversion factor")
                 ),
-                "nrows": int(dataset.attrs.get("number of rows", 1)),
+                "nrows": _parse_number_of_rows(dataset.attrs.get("number of rows", 1)),
                 "dataset": dataset_name,
             }
     return metadata
