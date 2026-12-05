@@ -66,16 +66,25 @@ class GeneralG4Interaction:
                 "raser.core.deposit.view_geometry.view_geometry"
             )
 
-        self.my_g4d: Any
+        self.my_g4d: Any = None
         self.devices = devices
         self.layout = layout
         self.geant4_model = g4_dic["geant4_model"]
+        self.rand_engine = None
+        self.physics_list = None
+        self.step_limiter_physics = None
+        self.decay_physics = None
+        self.action_initialization = None
+        self._closed = False
 
         claim_run()
-        self._set_up(g4_dic, g4_seed, MyDetectorConstruction, MyActionInitialization)
-        self.beam_on()
-
-        self._closed = False
+        try:
+            self._set_up(g4_dic, g4_seed, MyDetectorConstruction, MyActionInitialization)
+            self.beam_on()
+        except BaseException:
+            # Geant4 already holds part of a run that failed
+            self.close()
+            raise
 
     def _set_up(self, g4_dic, g4_seed, MyDetectorConstruction, MyActionInitialization):
         """Builds the run and gives it to the run manager."""
@@ -106,7 +115,6 @@ class GeneralG4Interaction:
         self.physics_list.RegisterPhysics(self.step_limiter_physics)
         # A source of nuclides: Geant4 decays them, whatever their lifetime.
         self.nuclides = g4_dic.get("nuclides")
-        self.decay_physics = None
         if self.nuclides is not None:
             self.decay_physics = g4b.G4RadioactiveDecayPhysics()
             self.physics_list.RegisterPhysics(self.decay_physics)
@@ -233,16 +241,19 @@ class GeneralG4Interaction:
         )
 
     def close(self):
+        """Gives Geant4 everything this run built, whether or not the run
+        got as far as using it: Python deletes none of it."""
         if self._closed:
             return
 
         detector = self.my_g4d
-        hand_to_geant4(vars(detector))
-        hand_to_geant4(detector)
+        if detector is not None:
+            hand_to_geant4(vars(detector))
+            hand_to_geant4(detector)
         hand_to_geant4(self.step_limiter_physics)
         hand_to_geant4(self.decay_physics)
         hand_to_geant4(self.physics_list)
-        for action in self.action_initialization.actions:
+        for action in getattr(self.action_initialization, "actions", ()):
             hand_to_geant4(vars(action))
             hand_to_geant4(action)
         hand_to_geant4(self.action_initialization)
