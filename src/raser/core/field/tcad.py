@@ -7,6 +7,7 @@ one potential with the electrode it touches, the rest is dielectric.
 """
 
 import json
+import math
 import os
 import pickle
 import tempfile
@@ -28,13 +29,20 @@ from .reading import Reading
 from .save_milestone import save_milestone
 from .save_milestone import save_record
 from .save_milestone import save_solved
+from .save_milestone import tcad_semiconductor_regions
 from .tdr_import import import_tdr
+from .tdr_reader import read_dataset_metadata
 from .weighting import CONDUCTOR_PERMITTIVITY
 
 MICROMETRE = 1e-4  # cm: a TDR file is in micrometres, a field folder in cm
 # What the conductive part is judged from, as a TDR file names them.
 CARRIERS = ("eDensity", "hDensity", "DopingConcentration", "eMobility", "hMobility")
 METALS = ("Aluminum", "Tungsten")
+TRAPPING_MODES = ("tdr", "lifetime")
+TRAPPING_RATE_FIELDS = ("TrappingRate_n", "TrappingRate_p")
+TRAPPING_RATE_UNITS = ("s^-1", "1/s")
+LIFETIME_FIELDS = ("eLifetime", "hLifetime")
+LIFETIME_UNITS = ("s",)
 # Oxynitride, SiOxNy, lies between the oxide and the nitride, about linearly in
 # its nitrogen: the middle, 3.9 + 0.5 * (7.5 - 3.9). SRO, a silicon-rich oxide,
 # lies between the oxide and silicon: a linear mixture with about 14 % of
@@ -441,18 +449,172 @@ def _write_weighting(
                 json.dump(stored, stream, indent=1)
 
 
-def import_field(tdr, my_d, folder, asked=None, flip=False):
+def _validated_dataset(device, region, name, meta, allowed_units, *, strictly_positive):
+    """Validate unit, conversion factor, finiteness and sign of one nodal dataset."""
+    if meta["nrows"] != 1:
+        raise ValueError(
+            f"dataset {name} in region {region} has {meta['nrows']} rows: "
+            "expected a scalar nodal dataset (1 row)"
+        )
+    unit = meta["unit"]
+    if unit not in allowed_units:
+        expected = " or ".join(repr(item) for item in allowed_units)
+        raise ValueError(
+            f"dataset {name} in region {region} has unit {unit!r}: expected {expected}"
+        )
+    factor = meta["conversion_factor"]
+    if not math.isfinite(factor) or factor <= 0.0:
+        raise ValueError(
+            f"dataset {name} in region {region} has invalid conversion factor {factor!r}: "
+            "expected a finite positive number"
+        )
+    raw = np.asarray(devsim.get_node_model_values(device=device, region=region, name=name), dtype=float)
+    values = raw * factor
+    if not np.all(np.isfinite(values)):
+        raise ValueError(f"dataset {name} in region {region} contains non-finite values")
+    if strictly_positive:
+        if not np.all(values > 0.0):
+            raise ValueError(
+                f"dataset {name} in region {region} must be strictly positive "
+                f"(min={float(np.min(values)):.6g})"
+            )
+    elif not np.all(values >= 0.0):
+        raise ValueError(
+            f"dataset {name} in region {region} must be non-negative "
+            f"(min={float(np.min(values)):.6g})"
+        )
+    return values
+
+
+def _resolve_tcad_trapping(tdr, device, trapping):
+    """Extract and validate trapping rates for all semiconductor regions of an imported TDR.
+
+    Returns (trapping_rates_by_region_or_None, node_record_trapping_dict).
+    """
+    if trapping not in TRAPPING_MODES:
+        raise ValueError(
+            f"unsupported TCAD trapping mode {trapping!r}: choose one of {TRAPPING_MODES}"
+        )
+
+    semiconductor_regions = tcad_semiconductor_regions(device)
+    if trapping == "tdr":
+        if not semiconductor_regions:
+            return None, {"available": False, "source": "none"}
+        metadata = read_dataset_metadata(tdr)
+        present = [
+            (region, name)
+            for region in semiconductor_regions
+            for name in TRAPPING_RATE_FIELDS
+            if (region, name) in metadata
+        ]
+        missing = [
+            (region, name)
+            for region in semiconductor_regions
+            for name in TRAPPING_RATE_FIELDS
+            if (region, name) not in metadata
+        ]
+        if not present:
+            return None, {"available": False, "source": "none"}
+        if missing:
+            missing_desc = ", ".join(f"{region}:{name}" for region, name in missing)
+            raise ValueError(
+                f"{tdr} provides incomplete custom trapping rates (missing {missing_desc}): "
+                "all semiconductor regions must provide both TrappingRate_n and TrappingRate_p in s^-1"
+            )
+        rates = {}
+        for region in semiconductor_regions:
+            rate_n = _validated_dataset(
+                device,
+                region,
+                "TrappingRate_n",
+                metadata[(region, "TrappingRate_n")],
+                TRAPPING_RATE_UNITS,
+                strictly_positive=False,
+            )
+            rate_p = _validated_dataset(
+                device,
+                region,
+                "TrappingRate_p",
+                metadata[(region, "TrappingRate_p")],
+                TRAPPING_RATE_UNITS,
+                strictly_positive=False,
+            )
+            rates[region] = (rate_n, rate_p)
+        return rates, {"available": True, "source": "tdr"}
+
+    if not semiconductor_regions:
+        raise ValueError(
+            f"{tdr} has no semiconductor region with DopingConcentration for lifetime trapping approximation"
+        )
+    metadata = read_dataset_metadata(tdr)
+    missing = [
+        (region, name)
+        for region in semiconductor_regions
+        for name in LIFETIME_FIELDS
+        if (region, name) not in metadata
+    ]
+    if missing:
+        missing_desc = ", ".join(f"{region}:{name}" for region, name in missing)
+        raise ValueError(
+            f"{tdr} cannot use lifetime trapping approximation (missing {missing_desc}): "
+            "all semiconductor regions must provide both eLifetime and hLifetime in s"
+        )
+    rates = {}
+    for region in semiconductor_regions:
+        tau_e = _validated_dataset(
+            device,
+            region,
+            "eLifetime",
+            metadata[(region, "eLifetime")],
+            LIFETIME_UNITS,
+            strictly_positive=True,
+        )
+        tau_h = _validated_dataset(
+            device,
+            region,
+            "hLifetime",
+            metadata[(region, "hLifetime")],
+            LIFETIME_UNITS,
+            strictly_positive=True,
+        )
+        rate_n = 1.0 / tau_e
+        rate_p = 1.0 / tau_h
+        if not np.all(np.isfinite(rate_n)) or not np.all(np.isfinite(rate_p)):
+            raise ValueError(
+                f"inverse lifetime overflowed to non-finite trapping rate in region {region}"
+            )
+        rates[region] = (rate_n, rate_p)
+    return rates, {"available": True, "source": "lifetime"}
+
+
+def import_field(tdr, my_d, folder, asked=None, flip=False, trapping="tdr"):
     """Put the solution in `tdr` into `folder` as the field of `my_d` at the
     bias of the file, with its conductive part and the weighting potential and
     capacitances (Capacitance_<V>V.json) of each read-out electrode, and list
     them in node.json as solved. Returns that bias."""
+    if trapping not in TRAPPING_MODES:
+        raise ValueError(
+            f"unsupported TCAD trapping mode {trapping!r}: choose one of {TRAPPING_MODES}"
+        )
     my_d = Reading(my_d)
     electrode, dimension, read_out, axes = _reads(my_d)
     read_first = json.loads(json.dumps(my_d.read))
     bias = bias_of(tdr, electrode, asked)
     try:
         device = import_tdr(tdr, os.path.join(folder, "converted.devsim"))
-        save_milestone(device, bias, str(folder), dimension, None, False, is_tcad=True, is_flip=flip, axes=axes)
+        trapping_rates, trapping_record = _resolve_tcad_trapping(tdr, device, trapping)
+        save_milestone(
+            device,
+            bias,
+            str(folder),
+            dimension,
+            None,
+            False,
+            is_tcad=True,
+            is_flip=flip,
+            axes=axes,
+            trapping_rates=trapping_rates,
+        )
         regions = devsim.get_region_list(device=device)
         is_conductive = {region: conductive_nodes(device, region) for region in regions}
         points = _points(device, dimension, flip)
@@ -477,7 +639,7 @@ def import_field(tdr, my_d, folder, asked=None, flip=False):
         raise RuntimeError(
             f"{my_d.det_name}: the import read {more} from the device besides what tcad.read_of reads"
         )
-    save_record(str(folder), axes=list(axes), read=my_d.read)
+    save_record(str(folder), axes=list(axes), read=my_d.read, trapping=trapping_record)
     save_solved(str(folder), "potential", bias)
     save_solved(str(folder), "weighting", bias)
     return bias

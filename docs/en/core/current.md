@@ -232,7 +232,7 @@ Starting from $(\mathbf{r}_0, t_0)$, a single cluster repeatedly calls `advance`
 
 `Trapping.from_device(my_d)` reads the trapping and lifetime settings. After drifting, `drift_all` computes survival along each path. Both modes reject negative or non-finite loss rates and timestamps that decrease or are non-finite.
 
-The trapping rate $\Gamma_k$ is sampled at the start of the step, scaled for rate and spatial variation, and combined with any enabled lifetime loss to give $\Lambda_k$, held constant over the step. With $d_k = \Lambda_k(t_{k+1} - t_k)$, deterministic survival starts the step at $N_k = N_0\exp(-\sum_{j<k}d_j)$. The step-average weight and the end-of-step surviving count are
+If trapping is enabled on a field that holds no trapping rates (`has_trapping` is false, such as a TCAD import without trapping datasets), `ValueError` is raised immediately. Otherwise, the trapping rate $\Gamma_k$ is sampled at the start of the step, scaled for rate and spatial variation, and combined with any enabled lifetime loss to give $\Lambda_k$, held constant over the step. With $d_k = \Lambda_k(t_{k+1} - t_k)$, deterministic survival starts the step at $N_k = N_0\exp(-\sum_{j<k}d_j)$. The step-average weight and the end-of-step surviving count are
 
 $$\bar{N}_k = N_k\,\frac{-\operatorname{expm1}(-d_k)}{d_k}\quad(N_k\text{ when }d_k = 0), \qquad N_{k+1} = N_k\,e^{-d_k}$$
 

@@ -7,10 +7,35 @@ Licensed under the Apache License, Version 2.0. Modified for RASER in 2026.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import h5py
 import numpy as np
+
+
+def _decode_str(value: Any) -> str:
+    if isinstance(value, (bytes, np.bytes_)):
+        return value.decode("ascii")
+    return str(value)
+
+
+def _decode_unit(value: Any) -> str | None:
+    if value is None:
+        return None
+    return _decode_str(value)
+
+
+def _parse_conversion_factor(value: Any) -> float:
+    if value is None:
+        return 1.0
+    if isinstance(value, np.ndarray):
+        if value.size != 1:
+            raise ValueError(f"Expected scalar conversion factor, got shape {value.shape}")
+        value = value.item()
+    if isinstance(value, bool):
+        raise ValueError(f"Expected numeric conversion factor, got {value!r}")
+    return float(value)
 
 
 def _shape_name(dimension: int) -> str:
@@ -375,18 +400,59 @@ def read_datasets(geometry: h5py.Group, data: dict[str, Any]) -> list[dict[str, 
             )
         datasets.append(
             {
-                "name": source.attrs["name"].decode("ascii"),
+                "name": _decode_str(source.attrs["name"]),
                 "region": region_index,
                 "values": np.transpose(values.reshape(-1, row_count)),
                 "dataset": dataset_name,
                 "nrows": row_count,
+                "unit": _decode_unit(source.attrs.get("unit:name")),
+                "conversion_factor": _parse_conversion_factor(
+                    source.attrs.get("conversion factor")
+                ),
             }
         )
     return datasets
 
 
+def read_dataset_metadata(
+    filename: str | Path,
+) -> dict[tuple[str, str], dict[str, Any]]:
+    """Read unit and scaling metadata of bulk nodal datasets keyed by (region, name)."""
+    metadata: dict[tuple[str, str], dict[str, Any]] = {}
+    with h5py.File(filename, "r") as source:
+        geometry = source["collection"]["geometry_0"]
+        region_names: dict[int, str] = {}
+        region_count = int(geometry.attrs.get("number of regions", 0))
+        for index in range(region_count):
+            region_group = geometry[f"region_{index}"]
+            if int(region_group.attrs["type"]) == 0:
+                region_names[index] = _decode_str(region_group.attrs["name"])
+
+        for dataset_name, dataset in geometry["state_0"].items():
+            if not dataset_name.startswith("dataset"):
+                continue
+            region_index = int(dataset.attrs["region"])
+            region_name = region_names.get(region_index)
+            if region_name is None:
+                continue
+            structure_type = int(dataset.attrs["structure type"])
+            location_type = int(dataset.attrs["location type"])
+            if location_type != 0 or structure_type not in (0, 1):
+                continue
+            name = _decode_str(dataset.attrs["name"])
+            metadata[(region_name, name)] = {
+                "unit": _decode_unit(dataset.attrs.get("unit:name")),
+                "conversion_factor": _parse_conversion_factor(
+                    dataset.attrs.get("conversion factor")
+                ),
+                "nrows": int(dataset.attrs.get("number of rows", 1)),
+                "dataset": dataset_name,
+            }
+    return metadata
+
+
 def read_tdr(
-    filename: str,
+    filename: str | Path,
     *,
     scale: float = 1.0,
     load_datasets: bool = True,

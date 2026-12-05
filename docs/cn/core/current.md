@@ -232,7 +232,7 @@ $$\text{ev} = \texttt{event\_seed}(\text{slice\_seed},\ \text{event}), \qquad \t
 
 `Trapping.from_device(my_d)` 读取俘获与寿命设置。`drift_all` 在漂移后沿每条轨迹计算存活数。两种模式都拒绝负值或非有限的损失率，以及倒序或非有限的时间戳。
 
-在步首位置读取俘获率 $\Gamma_k$，经倍率和空间涨落修正，再加上启用的寿命损失率，得到整步使用的常数 $\Lambda_k$。令 $d_k = \Lambda_k(t_{k+1} - t_k)$。确定性模式下，步首存活数为 $N_k = N_0\exp(-\sum_{j<k}d_j)$，步内平均权重及步末存活数分别为
+若开启俘获但所用场不含俘获率（`has_trapping` 为假，例如不含俘获率数据集的 TCAD 导入场），立即抛出 `ValueError`；否则在步首位置读取俘获率 $\Gamma_k$，经倍率和空间涨落修正，再加上启用的寿命损失率，得到整步使用的常数 $\Lambda_k$。令 $d_k = \Lambda_k(t_{k+1} - t_k)$。确定性模式下，步首存活数为 $N_k = N_0\exp(-\sum_{j<k}d_j)$，步内平均权重及步末存活数分别为
 
 $$\bar{N}_k = N_k\,\frac{-\operatorname{expm1}(-d_k)}{d_k}\quad(d_k = 0\text{ 时取 }N_k), \qquad N_{k+1} = N_k\,e^{-d_k}$$
 

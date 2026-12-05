@@ -197,7 +197,13 @@ class DevsimField:
                 'files there, for example {{"axes": ["z"]}}'.format(record)
             )
         with open(record) as file:
-            self.axes = tuple(json.load(file)["axes"])
+            node_record = json.load(file)
+        self.axes = tuple(node_record["axes"])
+        trapping_record = node_record.get("trapping")
+        self.trapping_info = trapping_record if isinstance(trapping_record, dict) else None
+        self.has_trapping = not (
+            isinstance(trapping_record, dict) and trapping_record.get("available") is False
+        )
 
         # 初始化缓存相关属性
         if len(self.axes) == 1:
@@ -241,8 +247,12 @@ class DevsimField:
 
         self.set_doping(DopingFile) #self.Doping
         self.set_potential(PotentialFile) #self.Potential, self.x_efield, self.y_efield, self.z_efield
-        self.set_trap_p(TrappingRate_pFile) # self.TrappingRate_p
-        self.set_trap_n(TrappingRate_nFile) # self.TrappingRate_n
+        if self.has_trapping:
+            self.set_trap_p(TrappingRate_pFile) # self.TrappingRate_p
+            self.set_trap_n(TrappingRate_nFile) # self.TrappingRate_n
+        else:
+            self.TrappingRate_p = None
+            self.TrappingRate_n = None
         self.set_w_p(WeightingPotentialFiles) #self.weighting_potential[]
         self.set_conductive(ConductiveFile) # self.conductive_nodes, self.conductive_values
         self._check_mesh_against_pitch()
@@ -605,11 +615,22 @@ class DevsimField:
                 return bool(self.conductive_values[self.conductive_cells.simplices[cell]].all())
         return bool(self.conductive_values[self.conductive_nodes.query(place)[1]])
 
+    def _require_trapping(self, carrier):
+        source = self.trapping_info.get("source") if self.trapping_info else None
+        raise ValueError(
+            f"the field of {self.name} at {self.voltage} V has no {carrier} trapping rate "
+            f"(trapping source={source!r}): disable trapping for this run, or re-import the TCAD "
+            "field with custom TrappingRate_n/TrappingRate_p datasets in s^-1 or explicit "
+            "`--tcad-trapping lifetime`"
+        )
+
     def get_trap_e(self, x, y, z):
         """
         input: position in um
         output: electron trapping rate in s^-1
         """
+        if self.TrappingRate_n is None:
+            self._require_trapping("electron")
         x, y, z = x/1e4, y/1e4, z/1e4 # um to cm
         return self.TrappingRate_n(*self._in_the_cell(x, y, z))
 
@@ -618,6 +639,8 @@ class DevsimField:
         input: position in um
         output: hole trapping rate in s^-1
         """
+        if self.TrappingRate_p is None:
+            self._require_trapping("hole")
         x, y, z = x/1e4, y/1e4, z/1e4 # um to cm
         return self.TrappingRate_p(*self._in_the_cell(x, y, z))
 
@@ -1213,49 +1236,43 @@ class DevsimField:
     
     def get_trap_h_cached(self, x, y, z):
         """获取空穴陷阱率 - 带缓存"""
-        try:
-            if not self._is_position_valid(x, y, z):
-                return self.get_trap_h(x, y, z)
-                
-            key_x, key_y, key_z = self._get_index_coords(x, y, z)
-            key = (key_x, key_y, key_z)
-            
-            if key in self.trap_h_cache:
-                self._cache_stats['trap_h_hits'] += 1
-                return self.trap_h_cache[key]
-            else:
-                self._cache_stats['trap_h_misses'] += 1
-                trap_rate = self.get_trap_h(x, y, z)
-                if trap_rate is not None:
-                    self.trap_h_cache[key] = trap_rate
-                return trap_rate
-                
-        except Exception as e:
-            logger.warning(f"failed when getting hole trap rate cache ({x:.1f}, {y:.1f}, {z:.1f}): {e}")
-            return 0.0  # 默认陷阱率
-    
+        if self.TrappingRate_p is None:
+            self._require_trapping("hole")
+        if not self._is_position_valid(x, y, z):
+            return self.get_trap_h(x, y, z)
+
+        key_x, key_y, key_z = self._get_index_coords(x, y, z)
+        key = (key_x, key_y, key_z)
+
+        if key in self.trap_h_cache:
+            self._cache_stats['trap_h_hits'] += 1
+            return self.trap_h_cache[key]
+
+        self._cache_stats['trap_h_misses'] += 1
+        trap_rate = self.get_trap_h(x, y, z)
+        if trap_rate is not None:
+            self.trap_h_cache[key] = trap_rate
+        return trap_rate
+
     def get_trap_e_cached(self, x, y, z):
         """获取电子陷阱率 - 带缓存"""
-        try:
-            if not self._is_position_valid(x, y, z):
-                return self.get_trap_e(x, y, z)
-                
-            key_x, key_y, key_z = self._get_index_coords(x, y, z)
-            key = (key_x, key_y, key_z)
-            
-            if key in self.trap_e_cache:
-                self._cache_stats['trap_e_hits'] += 1
-                return self.trap_e_cache[key]
-            else:
-                self._cache_stats['trap_e_misses'] += 1
-                trap_rate = self.get_trap_e(x, y, z)
-                if trap_rate is not None:
-                    self.trap_e_cache[key] = trap_rate
-                return trap_rate
-                
-        except Exception as e:
-            logger.warning(f"failed when getting electron trap rate cache ({x:.1f}, {y:.1f}, {z:.1f}): {e}")
-            return 0.0  # 默认陷阱率
+        if self.TrappingRate_n is None:
+            self._require_trapping("electron")
+        if not self._is_position_valid(x, y, z):
+            return self.get_trap_e(x, y, z)
+
+        key_x, key_y, key_z = self._get_index_coords(x, y, z)
+        key = (key_x, key_y, key_z)
+
+        if key in self.trap_e_cache:
+            self._cache_stats['trap_e_hits'] += 1
+            return self.trap_e_cache[key]
+
+        self._cache_stats['trap_e_misses'] += 1
+        trap_rate = self.get_trap_e(x, y, z)
+        if trap_rate is not None:
+            self.trap_e_cache[key] = trap_rate
+        return trap_rate
 
     # 缓存辅助方法
     def _is_position_valid(self, x, y, z):
