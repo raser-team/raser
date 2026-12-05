@@ -158,6 +158,7 @@ $$G(z) = M(z) - 1 = \frac{K(z)}{1 - \int_{0}^{W} \alpha_p(z')\,K(z')\,dz'} - 1 \
 | `edge_tolerance` | `1e-4` | `1e-4` | $\mu\text{m}$ | `split_at_conductor_edges` 二分定位导电边界的默认容差 |
 | `BOLTZMANN` | `8.617333262e-5` | `8.617333262e-5` | $\text{eV/K}$ | `diffusion.py` 中纯扩散使用的 CODATA 2018 玻尔兹曼常数 |
 | `ELEMENTARY_CHARGE` | `1.602176634e-19` | `1.602176634e-19` | $\text{C}$ | `diffusion.py` 中换算电流与电荷使用的 CODATA 2018 元电荷 |
+| `ELECTRON_CHARGE` | `1.602176634e-19` | `1.602176634e-19` | $\text{C}$ | `draw.py` 中把收集电荷换算为电子数使用的 CODATA 2018 元电荷 |
 
 ### 时间窗、时间箱与初始团簇筛选
 

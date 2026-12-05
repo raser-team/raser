@@ -6,9 +6,11 @@ import numpy as np
 import pytest
 
 from raser.core.deposit.laser import LaserInjection, absorption_coefficient
+from raser.core.model.constants import LIGHT_SPEED_M_S
+from raser.core.model.constants import PLANCK_J_S
 from raser.supports.paths import component_path
 
-H_C = 6.626e-34 * 2.998e8  # J m
+H_C = PLANCK_J_S * LIGHT_SPEED_M_S  # J m
 
 
 def _laser(name: str, size: tuple[float, float, float] = (50.0, 50.0, 50.0), **changes):
@@ -29,6 +31,23 @@ TPA = {"pulse_energy": 50e-12, "temporal_FWHM": 60e-15, "spacial_FWHM": 1.0, "l_
 
 def _tpa(size: tuple[float, float, float] = (50.0, 50.0, 50.0), **changes):
     return _laser("TPA1550_edge_Si", size, **{**TPA, **changes})
+
+
+def test_the_photon_energy_at_1064_nm_is_the_exact_planck_product() -> None:
+    # h c / λ with the 2019 SI h and c: 1.8669603920572636e-19 J. The truncated
+    # 6.626e-34 * 2.998e8 the code used to take gave 14.57 ppm more energy,
+    # hence 14.57 ppm fewer photons of a 1064 nm pulse
+    photon = PLANCK_J_S * LIGHT_SPEED_M_S / 1064e-9
+    assert photon == pytest.approx(1.8669603920572636e-19, rel=1e-15, abs=0)
+
+    # a fully absorbed 1064 nm pulse: its photon number, in the pairs per um³
+    # at the axis of the face, with 1/α = 1 um
+    laser = _laser("LA01IR_top_Si", alpha=1e6)
+    photons = laser.pulse_energy / (PLANCK_J_S * LIGHT_SPEED_M_S / 1.064e-6)
+    on_axis = float(laser.pair_density(0.0, 0.0))
+    assert on_axis == pytest.approx(
+        1e6 * photons * 1e-6 * 2 / (math.pi * laser._w_squared(0.0)), rel=1e-12, abs=0
+    )
 
 
 def _tpa_pairs_without_end(energy: float, fwhm: float) -> float:

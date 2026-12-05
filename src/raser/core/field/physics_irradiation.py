@@ -11,6 +11,8 @@ Description:  physics_irradiation.py
 import devsim
 from .model_create import *
 
+from raser.core.model.constants import ELEMENTARY_CHARGE_C
+
 CARRIER_FLOOR = 1.0  # cm^-3
 
 
@@ -56,7 +58,7 @@ def set_defect_parameters(device, region, defects, flux):
         name = defect["name"]
         devsim.set_parameter(device=device, region=region, name="sigma_n_irr_"+name, value=defect["sigma_n_irr"])
         devsim.set_parameter(device=device, region=region, name="sigma_p_irr_"+name, value=defect["sigma_p_irr"])
-        devsim.set_parameter(device=device, region=region, name="E_t_"+name, value=defect["E_t_ev"] * 1.6*1e-19)
+        devsim.set_parameter(device=device, region=region, name="E_t_"+name, value=defect["E_t_ev"] * ELEMENTARY_CHARGE_C)
     set_fluence(device, region, defects, flux)
 
 
@@ -83,7 +85,7 @@ def CreateIrradiation(device, region, label="XingChen", flux=1e15, custom_defect
     for defect in defects:
         name, E_t_ev, g_int, sigma_n_irr, sigma_p_irr = ( defect['name'], defect['E_t_ev'], defect['g_int'], defect['sigma_n_irr'], defect['sigma_p_irr'],
         )
-        e = 1.6*1e-19
+        e = ELEMENTARY_CHARGE_C
         E_t = E_t_ev * e
 
         r_n = "(vel_mean * sigma_n_irr_{name})".format(name=name)#c_n

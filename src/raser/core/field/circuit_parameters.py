@@ -6,6 +6,8 @@ import logging
 import math
 from pathlib import Path
 
+from ..model.constants import VACUUM_PERMITTIVITY_F_PER_CM
+from ..model.constants import VACUUM_PERMITTIVITY_F_PER_M
 from ..model.material import Material
 from . import implanted_aluminium
 from .assets import field_pickle_path
@@ -18,8 +20,8 @@ from .solved import solved_capacitance
 from .solved import solved_undepleted
 from .solved import record_of
 
-VACUUM_PERMITTIVITY_F_M = 8.8541878128e-12
-VACUUM_PERMITTIVITY_F_CM = 8.8541878128e-14
+VACUUM_PERMITTIVITY_F_M = VACUUM_PERMITTIVITY_F_PER_M
+VACUUM_PERMITTIVITY_F_CM = VACUUM_PERMITTIVITY_F_PER_CM
 
 logger = logging.getLogger(__name__)
 

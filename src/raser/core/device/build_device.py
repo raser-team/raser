@@ -13,11 +13,12 @@ import json
 from functools import cached_property
 from pathlib import Path
 
+from ..model.constants import VACUUM_PERMITTIVITY_F_PER_M
 from ..model.material import Material
 from raser.supports.paths import component_file_path
 from raser.supports.paths import project_of
 
-EPSILON_0_F_PER_M = 8.8541878128e-12
+EPSILON_0_F_PER_M = VACUUM_PERMITTIVITY_F_PER_M
 
 # The keys of the json that describe each layout of the readout electrodes.
 LAYOUT_KEYS = {

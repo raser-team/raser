@@ -2,7 +2,9 @@
 
 import numpy as np
 
-ELEMENTARY_CHARGE = 1.602176634e-19  # C
+from raser.core.model.constants import ELEMENTARY_CHARGE_C
+
+ELEMENTARY_CHARGE = ELEMENTARY_CHARGE_C  # C
 
 
 def collection_efficiency(charge, pairs):

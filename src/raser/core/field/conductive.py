@@ -6,7 +6,9 @@ is taken into the electrodes, the rest is dielectric.
 
 import numpy as np
 
-ELEMENTARY_CHARGE = 1.602176634e-19  # C
+from raser.core.model.constants import ELEMENTARY_CHARGE_C
+
+ELEMENTARY_CHARGE = ELEMENTARY_CHARGE_C  # C
 RESISTIVITY = 10.0  # Ohm cm, below which a node is conductive
 UNDEPLETED = 0.5  # majority carriers per net dopant, above which a doped node is not depleted
 

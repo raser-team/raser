@@ -9,6 +9,12 @@ from __future__ import annotations
 
 import math
 
+from raser.core.model.constants import BOLTZMANN_J_PER_K
+from raser.core.model.constants import ELECTRON_MASS_KG
+from raser.core.model.constants import ELEMENTARY_CHARGE_C
+from raser.core.model.constants import PLANCK_J_S
+from raser.core.model.constants import VACUUM_PERMITTIVITY_F_PER_CM
+
 
 def _require_number(value, name: str) -> float:
     """A finite number; a boolean and a numeric string are not numbers here."""
@@ -106,18 +112,18 @@ def _hemt_literature_values(v, cfg):
     return v
 
 def _hemt_nc(T):
-    kb = 1.380649e-23
-    h = 6.62607015e-34
-    me = 9.1093837139e-31
+    kb = BOLTZMANN_J_PER_K
+    h = PLANCK_J_S
+    me = ELECTRON_MASS_KG
     return 2.0 * (2.0 * math.pi * (0.22 * me) * kb * T / h**2)**1.5 / 1e6
 
 def _hemt_material_constants(T, device, region, material, values):
     import devsim
 
     x = values["x"]
-    q = 1.602176634e-19
-    eps0 = 8.8541878128e-14
-    kb = 1.380649e-23
+    q = ELEMENTARY_CHARGE_C
+    eps0 = VACUUM_PERMITTIVITY_F_PER_CM
+    kb = BOLTZMANN_J_PER_K
     nc = _hemt_nc(T)
     if material == "AlGaN" and "ElectronMassAlGaN_m0" in values:
         nc *= (values["ElectronMassAlGaN_m0"]/0.22)**1.5

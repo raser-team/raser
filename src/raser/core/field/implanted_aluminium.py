@@ -9,11 +9,12 @@ import math
 
 import numpy as np
 
+from raser.core.model.constants import BOLTZMANN_EV_PER_K
+from raser.core.model.constants import ELEMENTARY_CHARGE_C
 from raser.core.model.incomplete_ionization import free_holes
 from raser.core.model.material import Material
 
-ELEMENTARY_CHARGE_C = 1.602176634e-19
-BOLTZMANN_EV_K = 8.617333262e-5
+BOLTZMANN_EV_K = BOLTZMANN_EV_PER_K
 
 # Spera et al., the layers they measured
 IMPLANTED_CM3 = 1e20

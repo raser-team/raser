@@ -22,14 +22,17 @@ from pathlib import Path
 
 import devsim
 
+from raser.core.model.constants import BOLTZMANN_J_PER_K
+from raser.core.model.constants import ELEMENTARY_CHARGE_C
+
 from . import model_create
 from .create_mesh import DevsimMesh
 from .create_mesh import validate_hemt_doping
 from .create_parameter import create_parameter
 from .hemt_material_params import resolve_hemt_material_values
 
-Q = 1.602176634e-19
-KB = 1.380649e-23
+Q = ELEMENTARY_CHARGE_C
+KB = BOLTZMANN_J_PER_K
 ALGAN = "AlGaN_barrier"
 GAN = "GaN_buffer"
 IFACE = "AlGaN_GaN_interface"

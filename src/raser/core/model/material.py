@@ -19,6 +19,7 @@ except ImportError:
 
 from raser.supports.output import output
 
+from .constants import ELECTRON_MASS_KG
 from .impact_ionization import VAN_OVERSTRAETEN
 from .impact_ionization import hatakeyama
 
@@ -40,7 +41,7 @@ class Material:
             self.avalanche_model = avalanche_model
 
     def mat_database(self):
-        m_e = 9.109e-31
+        m_e = ELECTRON_MASS_KG
         if self.mat_name == "Si":
             self.permittivity=RELATIVE_PERMITTIVITY["Si"]
             self.hole_mass = 0.386*m_e

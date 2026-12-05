@@ -258,9 +258,9 @@ The quantities in the table below are written into the code. The "Key" column st
 
 | Constant | Value | Unit | Location and Meaning | Key |
 | --- | --- | --- | --- | --- |
-| `q` (`ElectronCharge`) | `1.602176634e-19` | C | `CreateGlobalConstant`, DEVSIM equations | None |
-| `k` | `1.380649e-23` | J/K | Same as above | None |
-| `eps_0` | `8.8541878128e-14` | F/cm | Same as above, and `Permittivity` of each material | None |
+| `q` (`ElectronCharge`) | `1.602176634e-19` | C | `CreateGlobalConstant` (from `core/model/constants.py`), DEVSIM equations | None |
+| `k` | `1.380649e-23` | J/K | Same as above (from `core/model/constants.py`) | None |
+| `eps_0` | `8.8541878128e-14` | F/cm | Same as above (from `core/model/constants.py`), and `Permittivity` of each material | None |
 | `T0` | `300.0` | K | Same as above, region parameter | None |
 | `vel_mean` | `1e7` | cm/s | Thermal velocity $v_{\text{th}}$ for defect capture | None |
 | `mu_n`, `mu_p` | Si `1450`/`500`; SiC `1100`/`114`; Diamond `1714`/`2064` | $\text{cm}^2/(\text{V}\cdot\text{s})$ | Constant mobility | None (`parameter` can override any region parameter) |
@@ -276,7 +276,7 @@ The quantities in the table below are written into the code. The "Key" column st
 | `CONDUCTOR_PERMITTIVITY` | `1e10` | None | Eq. (16), DEVSIM and TCAD weighting fields | None |
 | `RESISTIVITY` | `10.0` | $\Omega\cdot\text{cm}$ | Eq. (19) | None |
 | `UNDEPLETED` | `0.5` | None | Eq. (19) | None |
-| `ELEMENTARY_CHARGE` | `1.602176634e-19` | C | `conductive.py`, `simple.py` | None |
+| `ELEMENTARY_CHARGE_C` | `1.602176634e-19` | C | `conductive.py` (local alias `ELEMENTARY_CHARGE`), `simple.py` | None |
 | Contact $n_0$ offset | `1e-10` | $\text{cm}^{-3}$ | Ohmic contact concentration | None |
 | Minimum bias step size | `1e-7` | V | Bias sweep abort condition | None |
 | Minimum fluence step | `1e-7` of the target fluence | $\text{cm}^{-2}$ | Abort condition of the fluence steps of the initial solution | None |

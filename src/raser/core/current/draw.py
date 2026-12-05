@@ -6,13 +6,14 @@ import logging
 import numpy as np
 import ROOT
 
+from raser.core.model.constants import ELEMENTARY_CHARGE_C
 from raser.supports import figures
 
 ROOT.gROOT.SetBatch(True)
 
 logger = logging.getLogger(__name__)
 
-ELECTRON_CHARGE = 1.6e-19  # C
+ELECTRON_CHARGE = ELEMENTARY_CHARGE_C  # C
 
 
 def _histogram(name, values, t0, dt):
