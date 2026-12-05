@@ -111,6 +111,21 @@ jobs:
           python -m mypy .github/scripts
           python .github/scripts/check_changed_src.py mypy --base "$BASE_SHA"
 
+  docs:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check docs links and cn/en parity
+        run: python3 .github/scripts/check_docs.py
+      - name: Check PR docs sync for src/raser changes
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: python3 .github/scripts/check_docs.py --pr-sync-only --base "$BASE_SHA"
+
   tests:
     needs: environment
     runs-on: ubuntu-22.04
