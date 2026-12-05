@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import sys
 import types
@@ -16,6 +17,7 @@ from raser.core.field import saved_point
 from raser.core.field.assets import field_pickle_path
 from raser.core.field.reading import Reading
 from raser.lifecycle import nodes
+from raser.lifecycle.workflow import Workflow
 
 
 def _parsed(*words: str) -> dict[str, Any]:
@@ -270,32 +272,63 @@ def test_tcad_trapping_mode_and_flip_change_the_node_fingerprint(
     assert "--tcad-trapping=lifetime" in cmd_lifetime
 
 
-def test_an_experiment_folder_forwards_its_tcad_import_to_the_field_job(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def _experiment_parsed(folder: Path, *words: str) -> dict[str, Any]:
+    """The options a job of the field command receives for an experiment folder."""
+    argv = ["field", str(folder), *words]
+    parsed = vars(build_parser().parse_args(argv))
+    parsed["mode"] = parsed["mode"] or "full"
+    return {
+        **parsed,
+        "_files": {"device": device_json("HPK-Si-PiN")},
+        "_components_of": {"chain": ()},
+    }
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        ("-ext", "device.tdr"),
+        ("--tcad-trapping", "lifetime"),
+        ("-flip",),
+        ("-ext", "device.tdr", "--tcad-trapping", "lifetime", "-flip"),
+    ],
+)
+@pytest.mark.parametrize("plain_field_there", [False, True])
+def test_an_experiment_folder_refuses_tcad_import_options_at_once(
+    project: Path,
+    options: tuple[str, ...],
+    plain_field_there: bool,
 ) -> None:
-    tdr = tmp_path / "device.tdr"
-    tdr.write_bytes(b"synthetic-tdr-payload")
-    seen: list[dict[str, Any]] = []
+    experiment = project / "experiment"
+    experiment.mkdir()
+    (experiment / "config.json").write_text(json.dumps({"workflow": "chain toy"}))
+    if plain_field_there:
+        # a plain field of the device is already there; the refusal does not
+        # depend on whether the shared field exists
+        _node(project, _parsed(), {"potential": [0.0], "weighting": [0.0]})
+
+    with pytest.raises(ValueError, match="experiment folder entry.*does not take"):
+        field.run(_experiment_parsed(experiment, *options))
+
+
+def test_an_experiment_folder_still_takes_a_plain_command(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    experiment = project / "experiment"
+    experiment.mkdir()
+    (experiment / "config.json").write_text(json.dumps({"workflow": "chain toy"}))
+    made: list[Path] = []
+    monkeypatch.setitem(field.WORKFLOWS, "chain toy", Workflow(name="chain toy"))
     monkeypatch.setattr(
-        field,
-        "execute",
-        lambda workflow, kwargs, **more: seen.append(kwargs),
+        field, "project_root_context", lambda *arguments: contextlib.nullcontext()
     )
-    parsed = _parsed("-ext", str(tdr), "--tcad-trapping", "lifetime", "-flip")
-
-    field.start(
-        parsed,
-        {"mode": "full", "irradiation_flux": None, "voltage": 200.0},
-        {"device": device_json("HPK-Si-PiN")},
+    monkeypatch.setattr(
+        field, "make_shared", lambda workflow, kwargs, folder: made.append(folder)
     )
 
-    (job,) = seen
-    assert job["input"] == str(tdr)
-    assert job["tcad_trapping"] == "lifetime"
-    assert job["flip"] is True
-    assert job["bias"] == pytest.approx(200.0)
-    assert field.settings(job)["tcad_trapping"] == "lifetime"
-    assert field.settings(job)["flip"] is True
+    field.run(_experiment_parsed(experiment))
+
+    assert made == [experiment.resolve()]
 
 
 def test_import_forwards_tcad_trapping_mode(

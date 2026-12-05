@@ -819,6 +819,8 @@ def _write_2d_tcad_tdr(
     with_second_bulk: bool = False,
     with_oxide: bool = True,
     voltage: float = -100.0,
+    bulk_material: str = "Silicon",
+    data_on_every_bulk: bool = False,
 ) -> Path:
     """Write a minimal valid 2D Sentaurus TDR file without SpaceCharge."""
     with h5py.File(path, "w") as target:
@@ -838,8 +840,8 @@ def _write_2d_tcad_tdr(
                 dtype=[("x", "f8"), ("y", "f8")],
             )
             bulk_specs = [
-                ("bulk_left", "Silicon", [2, 0, 1, 3, 2, 1, 4, 3], 4),
-                ("bulk_right", "Silicon", [2, 1, 2, 4, 2, 2, 5, 4], 4),
+                ("bulk_left", bulk_material, [2, 0, 1, 3, 2, 1, 4, 3], 4),
+                ("bulk_right", bulk_material, [2, 1, 2, 4, 2, 2, 5, 4], 4),
             ]
             contacts = [
                 ("top", 0, [1, 0, 3], 0.0),
@@ -858,7 +860,7 @@ def _write_2d_tcad_tdr(
                 dtype=[("x", "f8"), ("y", "f8")],
             )
             bulk_specs = [
-                ("silicon", "Silicon", [2, 1, 2, 4, 2, 2, 5, 4], 4),
+                ("silicon", bulk_material, [2, 1, 2, 4, 2, 2, 5, 4], 4),
                 ("oxide", "Oxide", [2, 0, 1, 3, 2, 1, 4, 3], 4),
             ]
             contacts = [
@@ -871,7 +873,7 @@ def _write_2d_tcad_tdr(
                 dtype=[("x", "f8"), ("y", "f8")],
             )
             bulk_specs = [
-                ("silicon", "Silicon", [2, 0, 1, 2, 2, 1, 3, 2], 4),
+                ("silicon", bulk_material, [2, 0, 1, 2, 2, 1, 3, 2], 4),
             ]
             contacts = [
                 ("top", 0, [1, 0, 2], 0.0),
@@ -911,7 +913,7 @@ def _write_2d_tcad_tdr(
                 values=potential,
                 unit="V",
             )
-            if material == "Silicon":
+            if material == "Silicon" or data_on_every_bulk:
                 ds_index = _add_nodal_dataset(
                     state,
                     ds_index,
@@ -1636,6 +1638,64 @@ def test_a_failed_import_leaves_no_half_written_trapping_files(
 
 
 @pytest.mark.devsim
+def test_a_failed_publish_restores_the_readable_node(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import errno
+    import json
+    import math
+    import os
+
+    from raser.core.field import tcad
+    from raser.core.field.devsim_field import DevsimField
+
+    my_d = _synthetic_tcad_detector(tmp_path, 2)
+    folder = tmp_path / "field"
+    folder.mkdir()
+    plain = _write_2d_tcad_tdr(tmp_path / "plain.tdr")
+    trapped = _write_2d_tcad_tdr(
+        tmp_path / "trapped.tdr",
+        extra_datasets=[
+            {"name": "TrappingRate_n", "region": 0, "values": np.full(4, 1.0e8), "unit": "s^-1"},
+            {"name": "TrappingRate_p", "region": 0, "values": np.full(4, 2.0e8), "unit": "s^-1"},
+        ],
+    )
+    tcad.import_field(plain, my_d, folder)
+    before = {path.relative_to(folder): path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+
+    real_replace = os.replace
+    calls = {"staged": 0}
+
+    def fails_on_the_second_staged_file(source, target):
+        source = Path(source)
+        if any(part.startswith(".import-") for part in source.parts):
+            calls["staged"] += 1
+            if calls["staged"] == 2:
+                raise OSError(errno.ENOSPC, "No space left on device")
+        return real_replace(source, target)
+
+    monkeypatch.setattr(tcad.os, "replace", fails_on_the_second_staged_file)
+    with pytest.raises(OSError, match="No space left"):
+        tcad.import_field(trapped, my_d, folder)
+
+    after = {path.relative_to(folder): path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+    assert after == before
+    assert not list(folder.glob(".backup-*"))
+    assert not list(folder.glob(".import-*"))
+    assert not list(folder.glob(".node-*.json"))
+    assert json.loads((folder / "node.json").read_text())["trapping"]["by_bias"]["-100"] == {
+        "available": False,
+        "source": "none",
+    }
+
+    field = DevsimField(my_d.det_name, -100.0, my_d.read_out_contact, field_directory=folder)
+    assert field.has_trapping is False
+    assert math.isfinite(field.get_potential(5.0, 0.0, 10.0))
+    with pytest.raises(ValueError, match="has no electron trapping rate"):
+        field.get_trap_e_cached(5.0, 0.0, 10.0)
+
+
+@pytest.mark.devsim
 def test_reimporting_without_trapping_drops_the_old_files_and_plot(tmp_path: Path) -> None:
     import json
 
@@ -1666,6 +1726,66 @@ def test_reimporting_without_trapping_drops_the_old_files_and_plot(tmp_path: Pat
     assert not (folder / "plots" / "trapping_rate_-100V.pdf").exists()
     record = json.loads((folder / "node.json").read_text())
     assert record["trapping"]["by_bias"]["-100"] == {"available": False, "source": "none"}
+
+
+@pytest.mark.devsim
+def test_consecutive_imports_in_one_process_restore_the_global_solver(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    import devsim
+
+    from raser.core.field import tcad
+    from raser.core.field.tcad import import_field
+
+    # the reset an environment without a remembered solver leaves: without a
+    # fix the second import of the process solves with "unknown"
+    real_reset = devsim.reset_devsim
+
+    def reset_without_a_solver():
+        real_reset()
+        devsim.set_parameter(name="direct_solver", value="unknown")
+
+    monkeypatch.setattr(tcad.devsim, "reset_devsim", reset_without_a_solver)
+    my_d = _synthetic_tcad_detector(tmp_path, 2)
+
+    # several biases in one node
+    folder = tmp_path / "multi"
+    folder.mkdir()
+    import_field(_write_2d_tcad_tdr(tmp_path / "first.tdr", voltage=-100.0), my_d, folder)
+    import_field(_write_2d_tcad_tdr(tmp_path / "second.tdr", voltage=-200.0), my_d, folder)
+    assert devsim.get_parameter(name="direct_solver") != "unknown"
+    record = json.loads((folder / "node.json").read_text())
+    assert record["trapping"]["by_bias"] == {
+        "-100": {"available": False, "source": "none"},
+        "-200": {"available": False, "source": "none"},
+    }
+
+    # a re-import without trapping rates drops the files of the bias
+    folder = tmp_path / "reimport"
+    folder.mkdir()
+    trapped = _write_2d_tcad_tdr(
+        tmp_path / "trapped.tdr",
+        extra_datasets=[
+            {"name": "TrappingRate_n", "region": 0, "values": np.full(4, 1.0e8), "unit": "s^-1"},
+            {"name": "TrappingRate_p", "region": 0, "values": np.full(4, 2.0e8), "unit": "s^-1"},
+        ],
+    )
+    import_field(trapped, my_d, folder)
+    import_field(_write_2d_tcad_tdr(tmp_path / "plain.tdr"), my_d, folder)
+    assert devsim.get_parameter(name="direct_solver") != "unknown"
+    assert not (folder / "TrappingRate_n_-100V.pkl").exists()
+
+    # a 3D import in both coordinate directions
+    my_d3 = _synthetic_tcad_detector(tmp_path, 3)
+    cube = _write_3d_tcad_tdr(tmp_path / "cube.tdr")
+    for flip in (False, True):
+        folder = tmp_path / f"three-{flip}"
+        folder.mkdir()
+        import_field(cube, my_d3, folder, flip=flip)
+        assert devsim.get_parameter(name="direct_solver") != "unknown"
+        assert list(folder.glob("weightingfield/*/Potential_-100V.pkl"))
 
 
 def test_a_repeated_dataset_name_in_one_region_is_refused(tmp_path: Path) -> None:
@@ -1898,3 +2018,45 @@ def test_a_field_without_a_semiconductor_region_is_refused_by_name(tmp_path: Pat
     finally:
         devsim.delete_device(device="air_layer")
         devsim.delete_mesh(mesh="air_layer")
+
+
+@pytest.mark.devsim
+@pytest.mark.parametrize("material", ["Air", "air"])
+def test_an_air_region_is_skipped_whatever_its_case(material: str) -> None:
+    import devsim
+
+    from raser.core.field.save_milestone import tcad_semiconductor_regions
+
+    _layer("air_case", material)
+    try:
+        x = np.array(devsim.get_node_model_values(device="air_case", region="layer", name="x"))
+        devsim.node_solution(device="air_case", region="layer", name="DopingConcentration")
+        devsim.set_node_values(
+            device="air_case", region="layer", name="DopingConcentration", values=np.zeros_like(x)
+        )
+        assert tcad_semiconductor_regions("air_case") == []
+    finally:
+        devsim.delete_device(device="air_case")
+        devsim.delete_mesh(mesh="air_case")
+
+
+@pytest.mark.devsim
+@pytest.mark.parametrize("material", ["Air", "air"])
+def test_an_air_region_with_semiconductor_data_is_refused_by_an_import(
+    tmp_path: Path, material: str
+) -> None:
+    from raser.core.field.tcad import import_field
+
+    my_d = _synthetic_tcad_detector(tmp_path, 2)
+    tdr = _write_2d_tcad_tdr(
+        tmp_path / "air.tdr",
+        with_oxide=False,
+        bulk_material=material,
+        data_on_every_bulk=True,
+    )
+    folder = tmp_path / "field"
+    folder.mkdir()
+
+    with pytest.raises(ValueError, match="no semiconductor region"):
+        import_field(tdr, my_d, folder)
+    assert list(folder.iterdir()) == []

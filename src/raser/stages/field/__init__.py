@@ -498,12 +498,34 @@ WORKFLOW = Workflow(
 )
 
 
+def _refuse_experiment_import(kwargs, folder):
+    """An experiment folder entry solves the shared fields its config.json
+    asks for; a TCAD import belongs to the field of a device, not to it."""
+    given = [
+        word
+        for word, asked in (
+            ("-ext", kwargs.get("input") is not None),
+            ("--tcad-trapping", kwargs.get("tcad_trapping") is not None),
+            ("-flip", bool(kwargs.get("flip"))),
+        )
+        if asked
+    ]
+    if given:
+        raise ValueError(
+            f"{folder}: an experiment folder entry solves the shared fields its config.json "
+            f"asks for and does not take {' '.join(given)}; import a TCAD field directly with "
+            "`raser field <device> -ext=<file>`"
+        )
+
+
 def run(kwargs):
     """raser field <device>: its field; raser field <experiment folder>: the
     fields the points of that experiment need, as its own command would
     solve them before its jobs start."""
-    _tcad_trapping(kwargs)
     folder = Path(kwargs["det_name"]).expanduser()
+    if (folder / "config.json").is_file():
+        _refuse_experiment_import(kwargs, folder)
+    _tcad_trapping(kwargs)
     if not (folder / "config.json").is_file():
         if not kwargs.get("job_dir"):
             device = device_json(kwargs["det_name"])
@@ -582,15 +604,6 @@ def start(kwargs, options, files):
         raise ValueError("config.json has no field.mode")
     # Every setting of the field is given: its config may hold none.
     words = ["field", device["det_name"], "-bias", str(my_d.voltage), "--mode", options["mode"]]
-    # A TCAD import of the command keeps its file, trapping mode and direction
-    # in the field job it starts: without them the job would solve a field of
-    # the device instead of importing the one the command was given.
-    if kwargs.get("input") is not None:
-        words += [f"-ext={os.path.abspath(kwargs['input'])}"]
-        if kwargs.get("tcad_trapping") is not None:
-            words += [f"--tcad-trapping={_tcad_trapping(kwargs)}"]
-    if kwargs.get("flip"):
-        words += ["-flip"]
     parser = argparse.ArgumentParser(prog="raser")
     register(parser.add_subparsers(dest="_command"))
     field_kwargs = vars(parser.parse_args(words))

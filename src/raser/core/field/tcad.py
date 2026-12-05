@@ -31,8 +31,6 @@ from .conductive import conductive
 from .create_mesh import mesh_axes
 from .reading import Reading
 from .save_milestone import save_milestone
-from .save_milestone import save_record
-from .save_milestone import save_solved
 from .save_milestone import tcad_semiconductor_regions
 from .solved import record_of
 from .solved import trapping_by_bias
@@ -66,6 +64,33 @@ PERMITTIVITY = {
     "Air": 1.0,
     "air": 1.0,
 }
+
+# The global linear solver devsim chose when it was loaded. reset_devsim()
+# forgets it, and a second TCAD import in the same process would otherwise
+# solve its weighting field with an unusable "unknown".
+SOLVER_PARAMETERS = ("direct_solver", "solver_callback")
+DEFAULT_DIRECT_SOLVER = "mkl_pardiso"
+
+
+def _solver_parameters():
+    """The global linear-solver parameters devsim holds now."""
+    return {
+        name: devsim.get_parameter(name=name)
+        for name in SOLVER_PARAMETERS
+        if name in devsim.get_parameter_list()
+    }
+
+
+def _restore_solver(parameters):
+    """Put back the global linear solver after reset_devsim(), or the default
+    of a fresh devsim when nothing usable was kept: a parameter left as
+    "unknown" makes the next weighting-field solve fail."""
+    direct = parameters.get("direct_solver")
+    if direct is None or direct == "unknown":
+        direct = DEFAULT_DIRECT_SOLVER
+    if direct == "custom" and "solver_callback" in parameters:
+        devsim.set_parameter(name="solver_callback", value=parameters["solver_callback"])
+    devsim.set_parameter(name="direct_solver", value=direct)
 
 
 def electrode_voltages(tdr):
@@ -631,26 +656,66 @@ def _resolve_tcad_trapping(tdr, device, trapping):
     return rates, {"available": True, "source": "lifetime"}
 
 
-def _move_staged(staging, folder):
-    """Move every file the import wrote in `staging` into `folder`, replacing
-    the file of this bias that was there. Only whole files are moved."""
+def _staged_files(staging):
+    """Every file the import wrote in `staging`, with the place it goes."""
     for root, _, names in os.walk(staging):
         for name in names:
             source = Path(root) / name
-            target = Path(folder) / source.relative_to(staging)
+            yield source, source.relative_to(staging)
+
+
+def _trapping_files(folder, bias):
+    """The trapping rates and the trapping-rate plot of `bias`: the files an
+    earlier import may have left, which one without trapping rates drops."""
+    files = [field_pickle_path(folder, prefix, bias) for prefix in TRAPPING_RATE_FIELDS]
+    stem = figures.file_name("trapping_rate", (bias, "V"))
+    files.extend(Path(folder) / "plots" / f"{stem}.{suffix}" for suffix in ("png", "pdf"))
+    return files
+
+
+def _publish(staging, folder, removals, record):
+    """Move the files of `staging` into `folder`, drop `removals`, and write
+    `record` as node.json, as one step.
+
+    Every file that a replacement or a removal touches first moves into
+    .backup-<random> of the folder, and a failure at any point deletes the
+    files published so far, puts all backups back and removes itself: a node
+    that was readable before the import stays readable after a failed one."""
+    stamp = uuid.uuid4().hex
+    backup = Path(folder) / f".backup-{stamp}"
+    backup.mkdir()
+    published = []
+    saved = []
+    written = None
+    try:
+        pairs = [(source, Path(folder) / relative) for source, relative in _staged_files(staging)]
+        for target in [target for _, target in pairs] + list(removals) + [Path(folder) / "node.json"]:
+            if target.exists():
+                kept = backup / target.relative_to(folder)
+                kept.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(target, kept)
+                saved.append((kept, target))
+        for source, target in pairs:
             target.parent.mkdir(parents=True, exist_ok=True)
             os.replace(source, target)
-
-
-def _remove_trapping_files(folder, bias):
-    """Drop the trapping rates and the trapping-rate plot an earlier import of
-    the same bias left: this import found none, and they would be read as if
-    they were of it."""
-    for prefix in TRAPPING_RATE_FIELDS:
-        field_pickle_path(folder, prefix, bias).unlink(missing_ok=True)
-    stem = figures.file_name("trapping_rate", (bias, "V"))
-    for suffix in ("png", "pdf"):
-        (Path(folder) / "plots" / f"{stem}.{suffix}").unlink(missing_ok=True)
+            published.append(target)
+        for target in removals:
+            target.unlink(missing_ok=True)
+        written = Path(folder) / f".node-{stamp}.json"
+        written.write_text(json.dumps(record, indent=2))
+        os.replace(written, Path(folder) / "node.json")
+        published.append(Path(folder) / "node.json")
+    except BaseException:
+        for target in published:
+            target.unlink(missing_ok=True)
+        if written is not None:
+            written.unlink(missing_ok=True)
+        for kept, target in saved:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(kept, target)
+        raise
+    finally:
+        shutil.rmtree(backup, ignore_errors=True)
 
 
 def import_field(tdr, my_d, folder, asked=None, flip=False, trapping="tdr"):
@@ -662,9 +727,11 @@ def import_field(tdr, my_d, folder, asked=None, flip=False, trapping="tdr"):
     Everything is written into a staging folder of the node first and moved
     in only when the whole import has succeeded: a solve that fails while the
     weighting field is made leaves the node as it was, without the trapping
-    rates of the bias. Each bias keeps its own trapping record in node.json,
-    so importing one bias with trapping rates and another without leaves both
-    readable."""
+    rates of the bias. The files already in the node are backed up while they
+    are replaced, so an import that fails half way through the move leaves
+    the node as it was instead of with a new .pkl and an old node.json. Each
+    bias keeps its own trapping record in node.json, so importing one bias
+    with trapping rates and another without leaves both readable."""
     if trapping not in TRAPPING_MODES:
         raise ValueError(
             f"unsupported TCAD trapping mode {trapping!r}: choose one of {TRAPPING_MODES}"
@@ -676,7 +743,11 @@ def import_field(tdr, my_d, folder, asked=None, flip=False, trapping="tdr"):
     folder = Path(folder)
     # The trapping record of the biases already imported, validated before
     # anything is written: a damaged record stops the import it would extend.
-    entries = trapping_records(record_of(folder), folder / "node.json")
+    record = record_of(folder)
+    entries = trapping_records(record, folder / "node.json")
+    kept_solver = _solver_parameters()
+    # A process whose earlier reset left the solver unknown gets a usable one.
+    _restore_solver(kept_solver)
     staging = folder / f".import-{uuid.uuid4().hex}"
     try:
         staging.mkdir(parents=True)
@@ -708,6 +779,7 @@ def import_field(tdr, my_d, folder, asked=None, flip=False, trapping="tdr"):
             _write_weighting(device, dimension, is_conductive, points, read_out, staging, bias)
         finally:
             devsim.reset_devsim()
+            _restore_solver(kept_solver)
         # the node is named by what read_of reads
         more = [
             f"{kind}.{name}"
@@ -719,13 +791,20 @@ def import_field(tdr, my_d, folder, asked=None, flip=False, trapping="tdr"):
             raise RuntimeError(
                 f"{my_d.det_name}: the import read {more} from the device besides what tcad.read_of reads"
             )
-        _move_staged(staging, folder)
-        if not trapping_entry["available"]:
-            _remove_trapping_files(folder, bias)
+        # A record written under another spelling of the same bias, "57.0"
+        # for an import at 57, is replaced instead of being kept beside it.
+        for label in [label for label in entries if float(label) == float(bias)]:
+            del entries[label]
         entries[voltage_label(bias)] = trapping_entry
-        save_record(str(folder), axes=list(axes), read=my_d.read, trapping=trapping_by_bias(entries))
-        save_solved(str(folder), "potential", bias)
-        save_solved(str(folder), "weighting", bias)
+        record["axes"] = list(axes)
+        record["read"] = my_d.read
+        record["trapping"] = trapping_by_bias(entries)
+        solved = record.setdefault("solved", {})
+        for asset in ("potential", "weighting"):
+            if bias not in solved.setdefault(asset, []):
+                solved[asset].append(bias)
+        removals = [] if trapping_entry["available"] else _trapping_files(folder, bias)
+        _publish(staging, folder, removals, record)
         return bias
     finally:
         shutil.rmtree(staging, ignore_errors=True)

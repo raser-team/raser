@@ -95,6 +95,29 @@ def test_tdr_reader_materializes_scaled_geometry_and_dataset(tmp_path: Path) -> 
     assert metadata[("bulk", "CustomField")]["conversion_factor"] == pytest.approx(1.0)
 
 
+@pytest.mark.parametrize(
+    ("attribute", "value", "said"),
+    [
+        ("location type", 0.5, "integer location type"),
+        ("structure type", 0.5, "integer structure type"),
+        ("region", 0.5, "integer region"),
+        ("location type", True, "integer location type"),
+    ],
+)
+def test_a_fractional_or_boolean_dataset_placement_is_refused(
+    tmp_path: Path, attribute: str, value: object, said: str
+) -> None:
+    source = tmp_path / "sensor.tdr"
+    _write_tdr(source)
+    with h5py.File(source, "a") as target:
+        target["collection"]["geometry_0"]["state_0"]["dataset_0"].attrs[attribute] = value
+
+    with pytest.raises(ValueError, match=said):
+        read_dataset_metadata(source)
+    with pytest.raises(ValueError, match=said):
+        read_tdr(str(source))
+
+
 def test_tdr_import_creates_devsim_device_and_writes_conversion(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

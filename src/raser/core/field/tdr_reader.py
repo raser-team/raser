@@ -38,21 +38,26 @@ def _parse_conversion_factor(value: Any) -> float:
     return float(value)
 
 
+def _parse_integer(value: Any, what: str) -> int:
+    """An integer attribute of a dataset: an integer, or a float without a
+    fractional part. A boolean or a truncated float is refused, not rounded."""
+    if isinstance(value, (bool, np.bool_)):
+        raise ValueError(f"Expected an integer {what}, got {value!r}")
+    if isinstance(value, (int, np.integer)):
+        return int(value)
+    if isinstance(value, (float, np.floating)):
+        if not np.isfinite(value) or not float(value).is_integer():
+            raise ValueError(f"Expected an integer {what}, got {value!r}")
+        return int(value)
+    raise ValueError(f"Expected an integer {what}, got {value!r}")
+
+
 def _parse_number_of_rows(value: Any) -> int:
     """The number of rows of a dataset: an integer, or a float without a
     fractional part. A boolean or a truncated float is refused, not rounded."""
     if value is None:
         return 1
-    if isinstance(value, (bool, np.bool_)):
-        raise ValueError(f"Expected an integer number of rows, got {value!r}")
-    if isinstance(value, (int, np.integer)):
-        rows = int(value)
-    elif isinstance(value, (float, np.floating)):
-        if not np.isfinite(value) or not float(value).is_integer():
-            raise ValueError(f"Expected an integer number of rows, got {value!r}")
-        rows = int(value)
-    else:
-        raise ValueError(f"Expected an integer number of rows, got {value!r}")
+    rows = _parse_integer(value, "number of rows")
     if rows < 1:
         raise ValueError(f"Expected a positive number of rows, got {value!r}")
     return rows
@@ -412,13 +417,13 @@ def read_datasets(geometry: h5py.Group, data: dict[str, Any]) -> list[dict[str, 
     for dataset_name, source in geometry["state_0"].items():
         if not dataset_name.startswith("dataset"):
             continue
-        region_index = int(source.attrs["region"])
+        region_index = _parse_integer(source.attrs["region"], "region")
         if data["regions"][region_index]["type"] != 0:
             continue
 
         values = source["values"][()]
-        structure_type = int(source.attrs["structure type"])
-        location_type = int(source.attrs["location type"])
+        structure_type = _parse_integer(source.attrs["structure type"], "structure type")
+        location_type = _parse_integer(source.attrs["location type"], "location type")
         if location_type != 0 or structure_type not in (0, 1):
             continue
         row_count = _parse_number_of_rows(source.attrs.get("number of rows", 1))
@@ -481,14 +486,14 @@ def read_dataset_metadata(
         for dataset_name, dataset in geometry["state_0"].items():
             if not dataset_name.startswith("dataset"):
                 continue
-            region_index = int(dataset.attrs["region"])
+            region_index = _parse_integer(dataset.attrs["region"], "region")
             region_name = region_names.get(region_index)
             if region_name is None:
                 continue
             if wanted_regions is not None and region_name not in wanted_regions:
                 continue
-            structure_type = int(dataset.attrs["structure type"])
-            location_type = int(dataset.attrs["location type"])
+            structure_type = _parse_integer(dataset.attrs["structure type"], "structure type")
+            location_type = _parse_integer(dataset.attrs["location type"], "location type")
             name = _decode_str(dataset.attrs["name"])
             if name in wanted and (location_type != 0 or structure_type not in (0, 1)):
                 raise ValueError(

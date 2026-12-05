@@ -633,6 +633,49 @@ def test_a_trapping_query_outside_the_convex_hull_raises_instead_of_returning_na
         field.get_trap_h_cached(35.0, 0.0, 10.0)
 
 
+def test_a_cached_trapping_query_outside_the_hull_does_not_reuse_the_bin_inside(
+    tmp_path: Path,
+) -> None:
+    _two_dimensional_field(tmp_path)
+    field = _field(tmp_path)
+
+    # both positions fall in the same cache bin, but only the first is inside
+    # the triangle z + x <= 40 um
+    assert field.get_trap_e_cached(20.01, 0.0, 19.98) == pytest.approx(1.0e8)
+    assert field.get_trap_h_cached(20.01, 0.0, 19.98) == pytest.approx(1.0e8)
+    with pytest.raises(ValueError, match="outside the convex hull"):
+        field.get_trap_e_cached(20.01, 0.0, 19.999)
+    with pytest.raises(ValueError, match="outside the convex hull"):
+        field.get_trap_h_cached(20.01, 0.0, 19.999)
+
+
+def test_a_bias_key_is_matched_by_its_value_not_its_spelling(tmp_path: Path) -> None:
+    _solved(tmp_path, ["z"])
+    (tmp_path / "TrappingRate_p_57V.pkl").unlink()
+    (tmp_path / "TrappingRate_n_57V.pkl").unlink()
+    (tmp_path / "node.json").write_text(
+        json.dumps(
+            {
+                "axes": ["z"],
+                "trapping": {
+                    "by_bias": {
+                        "57.0": {"available": False, "source": "none"},
+                        "114": {"available": True, "source": "tdr"},
+                    }
+                },
+            }
+        )
+    )
+
+    # the record of 57 V is the one spelled "57.0": its available=false is
+    # honoured, and the residual files are not read as a field with trapping
+    field = _field(tmp_path)
+    assert field.has_trapping is False
+    assert field.TrappingRate_n is None
+    with pytest.raises(ValueError, match="has no electron trapping rate"):
+        field.get_trap_e_cached(0.0, 0.0, 25.0)
+
+
 @pytest.mark.parametrize(
     ("trapping", "said"),
     [
@@ -643,6 +686,19 @@ def test_a_trapping_query_outside_the_convex_hull_raises_instead_of_returning_na
         ({"by_bias": {"57": {"available": False, "source": "tdr"}}}, "available=False and source='tdr'"),
         ({"by_bias": {"57": {"available": True, "source": "none"}}}, "available=True and source='none'"),
         ({"by_bias": {"not-a-bias": {"available": False, "source": "none"}}}, "not named by a bias"),
+        (None, "must be a table"),
+        ({"by_bias": {"nan": {"available": False, "source": "none"}}}, "finite bias"),
+        ({"by_bias": {"inf": {"available": False, "source": "none"}}}, "finite bias"),
+        ({"by_bias": {"-inf": {"available": False, "source": "none"}}}, "finite bias"),
+        (
+            {
+                "by_bias": {
+                    "57": {"available": False, "source": "none"},
+                    "57.0": {"available": True, "source": "tdr"},
+                }
+            },
+            "name the same bias",
+        ),
     ],
 )
 def test_a_damaged_trapping_record_is_refused(tmp_path: Path, trapping, said: str) -> None:

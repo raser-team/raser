@@ -182,7 +182,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 1. **建立工程上下文**：`register` 在解析器中挂接运行入口。`cli/raser.py` 推算目标所属的工程根目录并进入 `project_root_context`（路径解析见[公共基础设施（`supports`）](../supports/README.md)；不给路径时取当前文件夹）。若带有 `--draw <对象>`，直接绘制网格与网格节点上的掺杂后返回。
 2. **检测目标类型（`run(kwargs)`）**：检查目标路径下是否存在实验的 `config.json`：
    - **为假（器件名或器件路径）**：新运行先读取器件定义，若出现 `direct_edep` 键则交给 `signal_device` 校验。然后定位 `work/<器件>/field/`（或当前所在的 `field` 目录），按 `field` 段设置进入场节点求解。
-   - **为真（已有实验文件夹）**：读取实验的 `config.json`。
+   - **为真（已有实验文件夹）**：命令带有 `-ext`、`--tcad-trapping` 或 `-flip` 时，先抛出 `ValueError`（实验目录入口只按 `config.json` 求解共享场，TCAD 导入直接对器件使用 `raser field <器件> -ext=<文件>`）；否则读取实验的 `config.json`。
 3. **拦截场文件夹自身**：若目标本身就是场文件夹，抛出 `SystemExit(f"{folder}: this is the field itself; give its device, raser field {config['device']}")`。
 4. **为实验准备共享场**：根据 `config.json` 加载对应的实验类定义，进入该实验所属的工程根目录与组件上下文，调用 `make_shared`：
    - 按实验 `config.json` 的分段设置展开目标扫描点，实验的 `config.json` **保持原样**。
@@ -303,7 +303,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 - **子任务**：IV 扫描从 `0 V` 扫到目标偏压求解电势与电场并输出 IV 曲线；单点电容从已有 `<V>V.devsim` 重载该偏压做小信号电容求解，写出 `<V>V.cv.json`；权重场读取同偏压 `Conductive_<V>V.pkl` 求解各读出电极权重场并存下它到其余电极的电容（单节距重复排布的条形电极另算条间互容），读出取它作结电容。三个都不打开时做整套求解：含沿途 CV 的偏压扫描，在目标偏压求单点电容，再求权重场。
 - **噪声**：偏压扫描各曲线采样点额外求解并绘制器件噪声电流（HEMT `drift_diffusion_v1` 分支下丢弃）。
 - **UMFPACK**：求解前加载 `devsim.umfpack.umfshim`，切至 UMFPACK 线性求解器。
-- **TCAD 导入**：给出 Sentaurus TDR 文件（`-ext`/`--extract`），跳过 DEVSIM 偏压扫描，导入体区场并在其网格上求权重场；坐标翻转（`-flip`）只配合 TCAD 导入，反转节点坐标列序（2D 绘图交换 `x` 与 `y` 轴，3D 的 `points[:, ::-1]` 与导电区、权重势一致）；俘获率导入模式由 `--tcad-trapping {tdr,lifetime}` 指定（仅可配合 `-ext` 使用，未带 `-ext` 传入即报 `ValueError`）：默认 `tdr` 严格读取单位为 `s^-1` 或 `1/s` 的自定义 `TrappingRate_n`/`TrappingRate_p`（缺失时把该偏压记为 `trapping.by_bias.<V>.available = false` 而不写俘获率文件，重导时删除该偏压旧俘获文件和旧图，下游开启俘获时直接报 `ValueError`），显式传入 `--tcad-trapping lifetime` 时要求单位为 `s` 的正有限 `eLifetime`/`hLifetime` 并按 `1 / eLifetime`、`1 / hLifetime` 写出俘获率。实验目录入口（`raser field <实验目录>`）需要启动共享场作业时，把命令行的 `-ext` 绝对路径、`-flip` 与 `--tcad-trapping` 原样透传给该场作业，作业因此导入同一份 TDR，而不是改去解器件自己的场。
+- **TCAD 导入**：给出 Sentaurus TDR 文件（`-ext`/`--extract`），跳过 DEVSIM 偏压扫描，导入体区场并在其网格上求权重场；坐标翻转（`-flip`）只配合 TCAD 导入，反转节点坐标列序（2D 绘图交换 `x` 与 `y` 轴，3D 的 `points[:, ::-1]` 与导电区、权重势一致）；俘获率导入模式由 `--tcad-trapping {tdr,lifetime}` 指定（仅可配合 `-ext` 使用，未带 `-ext` 传入即报 `ValueError`）：默认 `tdr` 严格读取单位为 `s^-1` 或 `1/s` 的自定义 `TrappingRate_n`/`TrappingRate_p`（缺失时把该偏压记为 `trapping.by_bias.<V>.available = false` 而不写俘获率文件，重导时删除该偏压旧俘获文件和旧图，下游开启俘获时直接报 `ValueError`），显式传入 `--tcad-trapping lifetime` 时要求单位为 `s` 的正有限 `eLifetime`/`hLifetime` 并按 `1 / eLifetime`、`1 / hLifetime` 写出俘获率。实验目录入口（`raser field <实验目录>`）只按该实验的 `config.json` 求解共享场，不接受 `-ext`、`--tcad-trapping` 或 `-flip`：只要带其中任一项，就在读取 `config.json` 之前立即抛出 `ValueError`，提示 TCAD 导入直接对器件使用 `raser field <器件> -ext=<文件>`；这样不会在已有普通场时静默跳过导入，也不会在无普通场时跑完作业后才报共享场仍未就绪。
 
 单场节点单作业执行、固定子任务顺序 `iv → cv → wf`、整套求解时沿途算 CV、只实现 `field.mode` 为 `"full"`、DEVSIM 重置保留参数列表、集群唤醒重试次数与递归深度上限都写死在代码里。
 

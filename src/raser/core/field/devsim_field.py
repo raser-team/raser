@@ -667,11 +667,27 @@ class DevsimField:
             "`--tcad-trapping lifetime`"
         )
 
+    def _require_within_hull(self, interpolator, carrier, x, y, z):
+        """Refuse a position [um] outside the convex hull of an unstructured
+        mesh: the bounding box alone would accept a point outside its
+        triangles, and a cache bin could answer it from a neighbour inside."""
+        triangulation = getattr(interpolator, "triangulation", None)
+        if triangulation is None:
+            return
+        place = np.asarray(self._in_the_cell(x/1e4, y/1e4, z/1e4))
+        if triangulation.find_simplex(place) < 0:
+            raise OutOfMeshError(
+                f"({x:g}, {y:g}, {z:g}) um is outside the convex hull of the mesh of the field of "
+                f"{self.name} at {self.voltage} V: the {carrier} trapping rate cannot be "
+                "interpolated there"
+            )
+
     def _trapping_rate(self, interpolator, carrier, x, y, z):
         """The trapping rate [s^-1] of `carrier` at x, y, z [um]: an error when
         the position is outside the mesh, and never a NaN, which a convex hull
         outside the stored points would give the survivors of a run."""
         self._require_within_mesh(x, y, z)
+        self._require_within_hull(interpolator, carrier, x, y, z)
         x, y, z = x/1e4, y/1e4, z/1e4 # um to cm
         rate = float(interpolator(*self._in_the_cell(x, y, z)))
         if not math.isfinite(rate):
@@ -1296,6 +1312,7 @@ class DevsimField:
         # The mesh is checked before the key: binning would otherwise answer a
         # position just outside the mesh from the bin of its neighbour inside.
         self._require_within_mesh(x, y, z)
+        self._require_within_hull(self.TrappingRate_p, "hole", x, y, z)
         if not self._is_position_valid(x, y, z):
             return self.get_trap_h(x, y, z)
 
@@ -1319,6 +1336,7 @@ class DevsimField:
         # The mesh is checked before the key: binning would otherwise answer a
         # position just outside the mesh from the bin of its neighbour inside.
         self._require_within_mesh(x, y, z)
+        self._require_within_hull(self.TrappingRate_n, "electron", x, y, z)
         if not self._is_position_valid(x, y, z):
             return self.get_trap_e(x, y, z)
 

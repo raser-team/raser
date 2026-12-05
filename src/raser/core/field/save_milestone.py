@@ -96,15 +96,29 @@ def conductive_of_region(device, region):
     ).astype(float)
 
 
-_TCAD_SKIP_MATERIALS = ("Aluminum", "Tungsten", "air")
+# The conductors and air hold no semiconductor field, whatever case the file
+# spells their material in.
+_TCAD_SKIP_MATERIALS = ("aluminum", "tungsten", "air")
+_SKIP_MATERIALS = ("aluminum", "air")
+
+
+def _is_skipped_material(material, materials):
+    return material.lower() in materials
+
+
+def _semiconductor_regions(device, materials):
+    """The regions of `device` whose material is not in `materials`."""
+    return [
+        region
+        for region in devsim.get_region_list(device=device)
+        if not _is_skipped_material(devsim.get_material(device=device, region=region), materials)
+    ]
 
 
 def tcad_semiconductor_regions(device):
     """Bulk regions of an imported TCAD device that hold semiconductor fields."""
     regions = []
-    for region in devsim.get_region_list(device=device):
-        if devsim.get_material(device=device, region=region) in _TCAD_SKIP_MATERIALS:
-            continue
+    for region in _semiconductor_regions(device, _TCAD_SKIP_MATERIALS):
         if "DopingConcentration" not in devsim.get_node_model_list(device=device, region=region):
             continue  # a region of an imported field without carriers, such as an oxide
         regions.append(region)
@@ -158,7 +172,9 @@ def milestone_save_1D(device, v, path, is_tcad, trapping_rates=None):
         regions = [
             region
             for region in devsim.get_region_list(device=device)
-            if devsim.get_material(device=device, region=region) not in ("Aluminum", "air")
+            if not _is_skipped_material(
+                devsim.get_material(device=device, region=region), _SKIP_MATERIALS
+            )
         ]
 
     _require_regions(regions, 1)
@@ -315,11 +331,7 @@ def milestone_save_wf_1D(device, v, path, contact_name, is_tcad):
     ElectricField: Any = []
     x_mid: Any = []
 
-    regions = [
-        region
-        for region in devsim.get_region_list(device=device)
-        if devsim.get_material(device=device, region=region) not in ("Aluminum", "air")
-    ]
+    regions = _semiconductor_regions(device, _SKIP_MATERIALS)
     _require_regions(regions, 1, weighting=True)
     for region in regions:
         x.extend(devsim.get_node_model_values(device=device, region=region, name="x"))
@@ -381,7 +393,9 @@ def milestone_save_2D(device, v, path, is_tcad, is_flip=False, axes=None, trappi
         regions = [
             region
             for region in devsim.get_region_list(device=device)
-            if devsim.get_material(device=device, region=region) not in ("Aluminum", "air")
+            if not _is_skipped_material(
+                devsim.get_material(device=device, region=region), _SKIP_MATERIALS
+            )
         ]
 
     _axes_required(axes)
@@ -514,11 +528,7 @@ def milestone_save_wf_2D(device, v, path, contact_name, is_tcad, is_flip=False, 
     elements = []
     Potential: Any = [] # get the potential dat
 
-    regions = [
-        region
-        for region in devsim.get_region_list(device=device)
-        if devsim.get_material(device=device, region=region) not in ("Aluminum", "air")
-    ]
+    regions = _semiconductor_regions(device, _SKIP_MATERIALS)
     _require_regions(regions, 2, weighting=True)
     for region in regions:
         print(devsim.get_material(device=device, region=region))
@@ -586,7 +596,9 @@ def milestone_save_3D(device, v, path, is_tcad, is_flip=False, axes=None, trappi
         regions = [
             region
             for region in devsim.get_region_list(device=device)
-            if devsim.get_material(device=device, region=region) not in ("Aluminum", "air")
+            if not _is_skipped_material(
+                devsim.get_material(device=device, region=region), _SKIP_MATERIALS
+            )
         ]
 
     _axes_required(axes)
@@ -726,11 +738,7 @@ def milestone_save_wf_3D(device, v, path, contact_name, is_tcad, is_flip=False, 
     elements = []
     Potential: Any = []
 
-    regions = [
-        region
-        for region in devsim.get_region_list(device=device)
-        if devsim.get_material(device=device, region=region) not in ("Aluminum", "air")
-    ]
+    regions = _semiconductor_regions(device, _SKIP_MATERIALS)
     _require_regions(regions, 3, weighting=True)
     for region in regions:
         elements.append(_region_elements(device, region, len(x), 3))

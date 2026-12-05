@@ -16,14 +16,26 @@ def interpolate_1d(data: Mapping[str, Any]):
     return interp1d(data["points"], data["values"])
 
 
+class _Linear2D:
+    """A linear 2D interpolation that keeps the triangulation it was built on:
+    the triangulation tells whether a position is in the mesh at all, the
+    interpolation being NaN outside its convex hull."""
+
+    def __init__(self, points: np.ndarray | Delaunay, values: np.ndarray):
+        self._interpolator = LinearNDInterpolator(points, values)
+        self.triangulation = self._interpolator.tri
+
+    def __call__(self, x: float, y: float) -> float:
+        return float(self._interpolator(x, y))
+
+
 def interpolate_2d(data: Mapping[str, Any], *, triangles: Delaunay | None = None):
     points = (
         np.asarray(data["points"], dtype=np.float64) if triangles is None else triangles
     )
     values = np.asarray(data["values"], dtype=np.float64)
     # 只做一次 Delaunay 三角剖分；griddata 每次调用都会重建
-    interpolator = LinearNDInterpolator(points, values)
-    return lambda x, y: float(interpolator(x, y))
+    return _Linear2D(points, values)
 
 
 class SimplexField:

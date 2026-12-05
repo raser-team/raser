@@ -7,11 +7,11 @@ records the flux, what the solve read from the device, and what is solved.
 
 import importlib.util
 import json
+import math
 from pathlib import Path
 
 from raser.supports.paths import project_path
 
-from .assets import voltage_label
 from .reading import changed
 
 NODE_RECORD = "node.json"
@@ -30,14 +30,15 @@ def trapping_records(record, path):
     label, validated: {"-100": {"available": False, "source": "none"}, ...}.
 
     A record without a "trapping" entry holds fields of an earlier version,
-    whose trapping rates are required as before, and gives {}. Any other
-    shape, a non-boolean "available" or a "source" that does not go with it is
-    a ValueError that names `path`: a damaged record is never read as if it
-    said something else.
+    whose trapping rates are required as before, and gives {}. A "trapping"
+    entry that is null is not a missing entry: it says nothing about the
+    files, and is refused. Any other shape, a non-boolean "available" or a
+    "source" that does not go with it is a ValueError that names `path`: a
+    damaged record is never read as if it said something else.
     """
-    given = record.get("trapping")
-    if given is None:
+    if "trapping" not in record:
         return {}
+    given = record["trapping"]
     if (
         not isinstance(given, dict)
         or set(given) != {"by_bias"}
@@ -48,13 +49,23 @@ def trapping_records(record, path):
             f"not {given!r}"
         )
     entries = {}
+    named: dict[float, str] = {}
     for label, entry in given["by_bias"].items():
         try:
-            float(label)
+            bias = float(label)
         except (TypeError, ValueError):
             raise ValueError(
                 f"{path}: the trapping record {label!r} is not named by a bias in volts"
             ) from None
+        if not math.isfinite(bias):
+            raise ValueError(
+                f"{path}: the trapping record {label!r} is not named by a finite bias in volts"
+            )
+        if bias in named:
+            raise ValueError(
+                f"{path}: the trapping records {named[bias]!r} and {label!r} name the same bias"
+            )
+        named[bias] = label
         if not isinstance(entry, dict):
             raise ValueError(f"{path}: the trapping record at {label} V is not an object: {entry!r}")
         available = entry.get("available")
@@ -76,8 +87,15 @@ def trapping_records(record, path):
 
 def trapping_record_at(record, voltage, path):
     """The trapping record of `voltage` in a field node.json `record`, or None
-    when the record does not say: a field whose trapping rates are required."""
-    return trapping_records(record, path).get(voltage_label(voltage))
+    when the record does not say: a field whose trapping rates are required.
+
+    The bias is matched by its value, not by the spelling of the key, so that
+    "57", "57.0" and 57 all find the same record."""
+    wanted = float(voltage)
+    for label, entry in trapping_records(record, path).items():
+        if float(label) == wanted:
+            return entry
+    return None
 
 
 def trapping_by_bias(entries):
