@@ -63,7 +63,7 @@
 
 ### `analysis` 统计哪些作业
 
-`analysis` 把一个扫描点上测的是同一件事的已完成作业都统计进来，不论是哪次运行、哪个种子算出来的。换一个 `--seed` 再跑一次，是给这个点加统计量。设置分三类：
+`analysis` 把一个扫描点上测的是同一件事的已完成作业都统计进来，不论是哪次运行、哪个种子算出来的；带 `.part` 后缀的节点还没写完，不算节点。换一个 `--seed` 再跑一次，是给这个点加统计量。设置分三类：
 
 | 类别 | 例子 | 不同时 |
 | --- | --- | --- |
@@ -71,7 +71,7 @@
 | 统计量 | 种子、每个点的作业数、每个作业的事例数 | 合并统计 |
 | 只管画图 | `plots` | 合并统计 |
 
-点测的是什么，以最近一次运行为准。读同一份沉积的两条链（例如一条画了图、一条没画）是同一批事例，只算一次。多位置时，上表的 `current` 到 `reconstruction` 每个位置各有一份，名字带上位置，如 `current.a`、`reconstruction.a`；它们都读同一个 `deposit` 节点，这个节点和各位置的节点合起来是一个作业，`raser ana` 按一个作业计。只改 `reconstruction` 的阈值再跑时，新阈值的各位置 `reconstruction` 节点和它们读的上游节点是一个新作业；旧阈值的那个作业不算进来，屏幕上记在 `measured something else and is not counted` 那一行里。一个点的结果写在它的 `analysis` 节点里；节点号由它统计的那些作业决定，换一组设置得到另一个节点，原来的结果留着，设置改回去时 `points/<点名>/analysis` 指回原来的节点。`raser ana` 在屏幕上写出每个点统计的事例数和各次运行的作业数，例如 `default: 200 events of seed 1: 2 jobs, seed 2: 4 jobs`；没给 `--seed` 的运行按启动时间列出；因设置不同没算进来的作业另起一行，写明个数和不同的设置，例如 `default: 2 jobs measured something else and are not counted: source=decay/Am241`；属于这次扫描另一个点的作业算在那个点里，不在这一行里。
+点测的是什么，以最近一次运行为准。同一批事例只算一次，事例以作业最上游的环节 `deposit` 为准：读同一份沉积的两条链（例如一条画了图、一条没画）是一个作业；种子相同、测的是同一件事、事例数由同一个键给出（都是 `events_per_job`，或都是 `generated_per_job`）的几个作业，事例数少的是事例数多的开头一段，只统计事例数最多的那个，事例数相同时取 `plots` 多的。同一个种子下一个用 `events_per_job`、一个用 `generated_per_job` 的两个作业各算一个。实验自己的环节里不读别的环节的不止一个时，作业没有唯一的最上游环节，`raser ana` 报 `NotImplementedError`。多位置时，上表的 `current` 到 `reconstruction` 每个位置各有一份，名字带上位置，如 `current.a`、`reconstruction.a`；它们都读同一个 `deposit` 节点，这个节点和各位置的节点合起来是一个作业，`raser ana` 按一个作业计。只改 `reconstruction` 的阈值再跑时，新阈值的各位置 `reconstruction` 节点和它们读的上游节点是一个新作业；旧阈值的那个作业不算进来，屏幕上记在 `measured something else and is not counted` 那一行里。一个点的结果写在它的 `analysis` 节点里；节点号由它统计的那些作业决定，换一组设置得到另一个节点，原来的结果留着，设置改回去时 `points/<点名>/analysis` 指回原来的节点。`raser ana` 在屏幕上写出每个点统计的事例数和各次运行的作业数，例如 `default: 200 events of seed 1: 2 jobs, seed 2: 4 jobs`；没给 `--seed` 的运行按启动时间列出；因设置不同没算进来的作业另起一行，写明个数和不同的设置，例如 `default: 2 jobs measured something else and are not counted: source=decay/Am241`；属于这次扫描另一个点的作业算在那个点里，不在这一行里。
 
 ### 代码版本
 
@@ -83,7 +83,7 @@
 
 ### 提前结束
 
-一个环节没给下游留下可算的东西时，这个作业到此结束。例如 `deposit` 一个事例也没记录：下游环节直接记为完成。
+一个环节没给下游留下可算的东西时，这个作业到此结束。例如 `deposit` 一个事例也没记录：下游环节直接记为完成。记为完成的只是读它的环节（直接读，或经别的环节读）；不读它的环节，例如另一个位置的，仍要有自己的节点，作业才算完成。
 
 ### 查看进度
 
