@@ -106,6 +106,27 @@ class SimplexField:
                 pending.append((low, first, None))
 
 
+class _Linear3D:
+    """A 3D interpolation that keeps the tetrahedra of its point cloud: the
+    tetrahedralization tells whether a position is inside a mesh that does not
+    fill its bounding box. It is built only when a caller asks for it, since a
+    regular grid already fills its box and a constant field has no mesh."""
+
+    def __init__(self, interpolator, points: np.ndarray | None = None):
+        self._interpolator = interpolator
+        self._points = points
+        self._triangulation = None
+
+    @property
+    def triangulation(self):
+        if self._triangulation is None and self._points is not None:
+            self._triangulation = Delaunay(self._points)
+        return self._triangulation
+
+    def __call__(self, x: float, y: float, z: float) -> float:
+        return float(self._interpolator((x, y, z)))
+
+
 def _interpolation_bins_3d(
     bins: Mapping[str, int] | None,
     axes: Sequence[str],
@@ -198,10 +219,13 @@ def interpolate_3d(
         raise ValueError("3D interpolation requires finite points and values")
     if np.all(values == values[0]):
         constant = float(values[0])
-        return lambda x, y, z: constant
+        return _Linear3D(lambda point: constant)
     grid_axes = tuple(np.unique(points[:, axis]) for axis in range(3))
     expected = np.prod([len(axis) for axis in grid_axes])
-    if len(points) == expected and len(np.unique(points, axis=0)) == len(points):
+    scattered = not (
+        len(points) == expected and len(np.unique(points, axis=0)) == len(points)
+    )
+    if not scattered:
         indices = tuple(
             np.searchsorted(grid_axes[axis], points[:, axis]) for axis in range(3)
         )
@@ -216,7 +240,9 @@ def interpolate_3d(
         method="linear",
         bounds_error=True,
     )
-    return lambda x, y, z: float(interpolator((x, y, z)))
+    # The grid fills the box of its axes; only the scattered cloud needs the
+    # tetrahedra of its own points to tell inside from outside.
+    return _Linear3D(interpolator, points if scattered else None)
 
 
 def calculate_gradient(

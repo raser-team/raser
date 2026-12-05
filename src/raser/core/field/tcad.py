@@ -67,9 +67,10 @@ PERMITTIVITY = {
 
 # The global linear solver devsim chose when it was loaded. reset_devsim()
 # forgets it, and a second TCAD import in the same process would otherwise
-# solve its weighting field with an unusable "unknown".
+# solve its weighting field with an unusable "unknown". The solver of another
+# platform is not in this build: a hard-coded one aborts the process instead
+# of raising, so only a solver seen in this process is put back.
 SOLVER_PARAMETERS = ("direct_solver", "solver_callback")
-DEFAULT_DIRECT_SOLVER = "mkl_pardiso"
 
 
 def _solver_parameters():
@@ -81,16 +82,36 @@ def _solver_parameters():
     }
 
 
-def _restore_solver(parameters):
-    """Put back the global linear solver after reset_devsim(), or the default
-    of a fresh devsim when nothing usable was kept: a parameter left as
-    "unknown" makes the next weighting-field solve fail."""
+def _usable_solver(parameters):
+    """`parameters` when they name a solver that can solve, else None. A
+    "custom" solver without its callback cannot be put back either."""
     direct = parameters.get("direct_solver")
     if direct is None or direct == "unknown":
-        direct = DEFAULT_DIRECT_SOLVER
-    if direct == "custom" and "solver_callback" in parameters:
+        return None
+    if direct == "custom" and "solver_callback" not in parameters:
+        return None
+    return parameters
+
+
+def _solver_snapshot():
+    """The solver to put back after reset_devsim(): the one devsim holds now
+    when it is usable, else the one it loaded with."""
+    return _usable_solver(_solver_parameters()) or _usable_solver(
+        _INITIAL_SOLVER_PARAMETERS
+    )
+
+
+def _restore_solver(parameters):
+    """Put `parameters` back as the global linear solver after reset_devsim(),
+    in the order a fresh devsim sets them."""
+    if parameters.get("direct_solver") == "custom":
         devsim.set_parameter(name="solver_callback", value=parameters["solver_callback"])
-    devsim.set_parameter(name="direct_solver", value=direct)
+    devsim.set_parameter(name="direct_solver", value=parameters["direct_solver"])
+
+
+# What devsim loaded on this platform, whichever solver that is: "mkl_pardiso"
+# where it is built in, "custom" with its callback where it is not.
+_INITIAL_SOLVER_PARAMETERS = _solver_parameters()
 
 
 def electrode_voltages(tdr):
@@ -677,23 +698,27 @@ def _publish(staging, folder, removals, record):
     """Move the files of `staging` into `folder`, drop `removals`, and write
     `record` as node.json, as one step.
 
-    Every file that a replacement or a removal touches first moves into
-    .backup-<random> of the folder, and a failure at any point deletes the
-    files published so far, puts all backups back and removes itself: a node
-    that was readable before the import stays readable after a failed one."""
+    Every file that a replacement or a removal touches is first copied into
+    .backup-<random> of the folder, so node.json stays readable until its own
+    atomic replacement and nothing is moved out of the node before the last
+    step. A failure at any point deletes the files published so far and puts
+    all backups back. Only a complete rollback removes the backup; when the
+    rollback itself fails the backup is kept and the error names it, since it
+    may hold the only copy of the node."""
     stamp = uuid.uuid4().hex
     backup = Path(folder) / f".backup-{stamp}"
     backup.mkdir()
     published = []
     saved = []
     written = None
+    keep_backup = False
     try:
         pairs = [(source, Path(folder) / relative) for source, relative in _staged_files(staging)]
         for target in [target for _, target in pairs] + list(removals) + [Path(folder) / "node.json"]:
             if target.exists():
                 kept = backup / target.relative_to(folder)
                 kept.parent.mkdir(parents=True, exist_ok=True)
-                os.replace(target, kept)
+                shutil.copy2(target, kept)
                 saved.append((kept, target))
         for source, target in pairs:
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -705,17 +730,26 @@ def _publish(staging, folder, removals, record):
         written.write_text(json.dumps(record, indent=2))
         os.replace(written, Path(folder) / "node.json")
         published.append(Path(folder) / "node.json")
-    except BaseException:
-        for target in published:
-            target.unlink(missing_ok=True)
-        if written is not None:
-            written.unlink(missing_ok=True)
-        for kept, target in saved:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            os.replace(kept, target)
+    except BaseException as error:
+        try:
+            for target in published:
+                target.unlink(missing_ok=True)
+            if written is not None:
+                written.unlink(missing_ok=True)
+            for kept, target in saved:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(kept, target)
+        except BaseException as rollback_error:
+            keep_backup = True
+            raise RuntimeError(
+                f"publishing the import in {folder} failed ({error!r}) and putting its "
+                f"files back failed too ({rollback_error!r}): what they held before the "
+                f"import is kept in {backup}"
+            ) from error
         raise
     finally:
-        shutil.rmtree(backup, ignore_errors=True)
+        if not keep_backup:
+            shutil.rmtree(backup, ignore_errors=True)
 
 
 def import_field(tdr, my_d, folder, asked=None, flip=False, trapping="tdr"):
@@ -745,8 +779,13 @@ def import_field(tdr, my_d, folder, asked=None, flip=False, trapping="tdr"):
     # anything is written: a damaged record stops the import it would extend.
     record = record_of(folder)
     entries = trapping_records(record, folder / "node.json")
-    kept_solver = _solver_parameters()
-    # A process whose earlier reset left the solver unknown gets a usable one.
+    kept_solver = _solver_snapshot()
+    if kept_solver is None:
+        raise RuntimeError(
+            f"{my_d.det_name}: DEVSIM holds no usable linear solver to put back after "
+            "reset_devsim(), and did not load one either; solve the weighting field on a "
+            "build of DEVSIM that provides a direct solver"
+        )
     _restore_solver(kept_solver)
     staging = folder / f".import-{uuid.uuid4().hex}"
     try:
@@ -793,7 +832,7 @@ def import_field(tdr, my_d, folder, asked=None, flip=False, trapping="tdr"):
             )
         # A record written under another spelling of the same bias, "57.0"
         # for an import at 57, is replaced instead of being kept beside it.
-        for label in [label for label in entries if float(label) == float(bias)]:
+        for label in [label for label in entries if voltage_label(float(label)) == voltage_label(bias)]:
             del entries[label]
         entries[voltage_label(bias)] = trapping_entry
         record["axes"] = list(axes)

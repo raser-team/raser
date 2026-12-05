@@ -649,6 +649,97 @@ def test_a_cached_trapping_query_outside_the_hull_does_not_reuse_the_bin_inside(
         field.get_trap_h_cached(20.01, 0.0, 19.999)
 
 
+def _tetrahedral_three_dimensional_field(tmp_path: Path) -> None:
+    """A field on the tetrahedron x + y + z <= 40 um, not on a box."""
+    points = np.asarray(
+        [
+            (0.0, 0.0, 0.0),
+            (0.004, 0.0, 0.0),
+            (0.0, 0.004, 0.0),
+            (0.0, 0.0, 0.004),
+        ]
+    )
+    rate = 1.0e8 * (1.0 + points.sum(axis=1) / 0.004)
+    for name in FILES:
+        values = rate if "Trapping" in name else np.zeros(len(points))
+        _write_field_pickle(tmp_path / name, points, values, voltage=57)
+    (tmp_path / "node.json").write_text(json.dumps({"axes": ["x", "y", "z"]}))
+
+
+def test_a_scattered_3d_interpolation_exposes_its_tetrahedra() -> None:
+    points = np.asarray(
+        [
+            (0.0, 0.0, 0.0),
+            (1.0, 0.0, 0.0),
+            (0.0, 1.0, 0.0),
+            (0.0, 0.0, 1.0),
+        ]
+    )
+    interpolation = interpolate_3d(
+        {"points": points, "values": np.sum(points, axis=1)}
+    )
+
+    assert interpolation.triangulation.find_simplex((0.1, 0.1, 0.1)) >= 0
+    assert interpolation.triangulation.find_simplex((0.5, 0.5, 0.5)) < 0
+
+
+def test_a_cached_three_dimensional_trapping_query_outside_the_hull_does_not_reuse_the_bin(
+    tmp_path: Path,
+) -> None:
+    _tetrahedral_three_dimensional_field(tmp_path)
+    field = _field(tmp_path)
+
+    # both positions fall in the same cache bin, but only the first is inside
+    # the tetrahedron x + y + z <= 40 um
+    inside = field.get_trap_e_cached(20.01, 5.01, 14.97)
+    assert np.isfinite(inside) and inside > 0.0
+    assert field.get_trap_h_cached(20.01, 5.01, 14.97) == pytest.approx(inside)
+    with pytest.raises(ValueError, match="outside the convex hull"):
+        field.get_trap_e_cached(20.01, 5.01, 14.99)
+    with pytest.raises(ValueError, match="outside the convex hull"):
+        field.get_trap_h_cached(20.01, 5.01, 14.99)
+
+
+def test_a_high_precision_bias_finds_the_record_of_the_label_its_files_keep(
+    tmp_path: Path,
+) -> None:
+    _solved(tmp_path, ["z"])
+    bias = -100.12345678901234
+    label = "-100.123456789"
+    for name in FILES:
+        if "57V" not in name:
+            continue
+        target = tmp_path / name.replace("57V", f"{label}V")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((tmp_path / name).read_bytes())
+        (tmp_path / name).unlink()
+    for carrier in ("TrappingRate_p", "TrappingRate_n"):
+        (tmp_path / f"{carrier}_{label}V.pkl").unlink()
+    (tmp_path / "node.json").write_text(
+        json.dumps(
+            {
+                "axes": ["z"],
+                "trapping": {"by_bias": {label: {"available": False, "source": "none"}}},
+            }
+        )
+    )
+
+    field = DevsimField("device", bias, [{"name": "top"}], field_directory=tmp_path)
+    assert field.has_trapping is False
+    with pytest.raises(ValueError, match="has no electron trapping rate"):
+        field.get_trap_e_cached(0.0, 0.0, 25.0)
+
+
+def test_a_node_record_with_a_repeated_json_key_is_refused(tmp_path: Path) -> None:
+    _solved(tmp_path, ["z"])
+    (tmp_path / "node.json").write_text(
+        '{"axes": ["z"], "trapping": {"by_bias": {}, "by_bias": {}}}'
+    )
+
+    with pytest.raises(ValueError, match="JSON key 'by_bias' is written more than once"):
+        _field(tmp_path)
+
+
 def test_a_bias_key_is_matched_by_its_value_not_its_spelling(tmp_path: Path) -> None:
     _solved(tmp_path, ["z"])
     (tmp_path / "TrappingRate_p_57V.pkl").unlink()
@@ -695,6 +786,15 @@ def test_a_bias_key_is_matched_by_its_value_not_its_spelling(tmp_path: Path) -> 
                 "by_bias": {
                     "57": {"available": False, "source": "none"},
                     "57.0": {"available": True, "source": "tdr"},
+                }
+            },
+            "name the same bias",
+        ),
+        (
+            {
+                "by_bias": {
+                    "-100.12345678901234": {"available": False, "source": "none"},
+                    "-100.123456789": {"available": True, "source": "tdr"},
                 }
             },
             "name the same bias",

@@ -1671,6 +1671,8 @@ def test_a_failed_publish_restores_the_readable_node(
         if any(part.startswith(".import-") for part in source.parts):
             calls["staged"] += 1
             if calls["staged"] == 2:
+                # the old record stays readable until its own atomic replace
+                assert (folder / "node.json").read_bytes() == before[Path("node.json")]
                 raise OSError(errno.ENOSPC, "No space left on device")
         return real_replace(source, target)
 
@@ -1693,6 +1695,107 @@ def test_a_failed_publish_restores_the_readable_node(
     assert math.isfinite(field.get_potential(5.0, 0.0, 10.0))
     with pytest.raises(ValueError, match="has no electron trapping rate"):
         field.get_trap_e_cached(5.0, 0.0, 10.0)
+
+
+@pytest.mark.devsim
+def test_a_failed_rollback_keeps_the_backup_and_names_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import errno
+    import os
+
+    from raser.core.field import tcad
+
+    my_d = _synthetic_tcad_detector(tmp_path, 2)
+    folder = tmp_path / "field"
+    folder.mkdir()
+    plain = _write_2d_tcad_tdr(tmp_path / "plain.tdr")
+    trapped = _write_2d_tcad_tdr(
+        tmp_path / "trapped.tdr",
+        extra_datasets=[
+            {"name": "TrappingRate_n", "region": 0, "values": np.full(4, 1.0e8), "unit": "s^-1"},
+            {"name": "TrappingRate_p", "region": 0, "values": np.full(4, 2.0e8), "unit": "s^-1"},
+        ],
+    )
+    tcad.import_field(plain, my_d, folder)
+    before = (folder / "node.json").read_bytes()
+
+    real_replace = os.replace
+
+    def fails_when_it_reaches_node_json(source, target):
+        if Path(target) == folder / "node.json":
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real_replace(source, target)
+
+    monkeypatch.setattr(tcad.os, "replace", fails_when_it_reaches_node_json)
+    with pytest.raises(RuntimeError) as raised:
+        tcad.import_field(trapped, my_d, folder)
+
+    backups = list(folder.glob(".backup-*"))
+    assert len(backups) == 1
+    assert str(backups[0]) in str(raised.value)
+    # the backup is the only copy that survived the failed rollback
+    assert (backups[0] / "node.json").read_bytes() == before
+    assert (folder / "node.json").read_bytes() == before
+    assert not list(folder.glob(".import-*"))
+    assert not list(folder.glob(".node-*.json"))
+
+
+def test_an_unknown_solver_falls_back_to_the_snapshot_devsim_loaded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from raser.core.field import tcad
+
+    monkeypatch.setattr(tcad, "_solver_parameters", lambda: {"direct_solver": "unknown"})
+    monkeypatch.setattr(tcad, "_INITIAL_SOLVER_PARAMETERS", {"direct_solver": "superlu"})
+    calls = []
+    monkeypatch.setattr(tcad.devsim, "set_parameter", lambda **keywords: calls.append(keywords))
+
+    tcad._restore_solver(tcad._solver_snapshot())
+
+    assert calls == [{"name": "direct_solver", "value": "superlu"}]
+
+
+@pytest.mark.devsim
+def test_an_import_without_a_usable_solver_raises_before_writing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from raser.core.field import tcad
+
+    my_d = _synthetic_tcad_detector(tmp_path, 2)
+    folder = tmp_path / "field"
+    folder.mkdir()
+    tdr = _write_2d_tcad_tdr(tmp_path / "plain.tdr")
+    monkeypatch.setattr(tcad, "_solver_parameters", lambda: {"direct_solver": "unknown"})
+    monkeypatch.setattr(tcad, "_INITIAL_SOLVER_PARAMETERS", {"direct_solver": "unknown"})
+
+    with pytest.raises(RuntimeError, match="no usable linear solver"):
+        tcad.import_field(tdr, my_d, folder)
+
+    assert list(folder.iterdir()) == []
+
+
+@pytest.mark.devsim
+def test_two_imports_after_a_reset_use_the_solver_devsim_loaded(
+    tmp_path: Path,
+) -> None:
+    import devsim
+
+    from raser.core.field import tcad
+
+    my_d = _synthetic_tcad_detector(tmp_path, 2)
+    folder = tmp_path / "field"
+    folder.mkdir()
+    loaded = tcad._INITIAL_SOLVER_PARAMETERS["direct_solver"]
+    assert loaded not in (None, "unknown")
+
+    devsim.reset_devsim()
+    tcad.import_field(_write_2d_tcad_tdr(tmp_path / "first.tdr", voltage=-100.0), my_d, folder)
+    devsim.reset_devsim()
+    tcad.import_field(_write_2d_tcad_tdr(tmp_path / "second.tdr", voltage=-200.0), my_d, folder)
+
+    assert devsim.get_parameter(name="direct_solver") == loaded
+    assert len(list(folder.glob("weightingfield/top/Potential_*.pkl"))) == 2
 
 
 @pytest.mark.devsim

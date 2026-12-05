@@ -8,7 +8,6 @@
 '''
 
 import itertools
-import json
 import pickle
 import os
 import logging
@@ -28,6 +27,7 @@ from .interpolation import interpolate_1d
 from .interpolation import interpolate_2d
 from .interpolation import interpolate_3d
 from .interpolation import resampled_axes_3d
+from .solved import load_json_record
 from .solved import trapping_record_at
 from raser.supports.paths import project_path
 ROOT.gROOT.SetBatch(True)
@@ -203,16 +203,7 @@ class DevsimField:
                 "{} is missing: solve the field again, or write the axes of its "
                 'files there, for example {{"axes": ["z"]}}'.format(record)
             )
-        try:
-            with open(record) as file:
-                node_record = json.load(file)
-        except (json.JSONDecodeError, UnicodeDecodeError) as error:
-            raise ValueError(f"{record} is not valid JSON: {error}") from error
-        if not isinstance(node_record, dict):
-            raise ValueError(
-                f"{record} holds a {type(node_record).__name__}, not a JSON object: "
-                "the record of a field node is an object"
-            )
+        node_record = load_json_record(record)
         self.axes = tuple(node_record["axes"])
         # The trapping record of this bias: whether the import found trapping
         # rates, and where they came from. A record that says they are absent

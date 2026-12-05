@@ -12,9 +12,41 @@ from pathlib import Path
 
 from raser.supports.paths import project_path
 
+from .assets import voltage_label
 from .reading import changed
 
 NODE_RECORD = "node.json"
+
+
+def _object_without_repeated_keys(pairs, path):
+    """A JSON object from `pairs`, refusing a key that its object writes more
+    than once: the later value would otherwise win silently."""
+    seen = {}
+    for key, value in pairs:
+        if key in seen:
+            raise ValueError(f"{path}: the JSON key {key!r} is written more than once")
+        seen[key] = value
+    return seen
+
+
+def load_json_record(path):
+    """The JSON object in `path`, every object of it refusing a repeated key.
+    A file that is not valid JSON or not an object raises a ValueError that
+    names it."""
+    path = Path(path)
+    try:
+        loaded = json.loads(
+            path.read_text(),
+            object_pairs_hook=lambda pairs: _object_without_repeated_keys(pairs, path),
+        )
+    except (json.JSONDecodeError, UnicodeDecodeError) as error:
+        raise ValueError(f"{path} is not valid JSON: {error}") from error
+    if not isinstance(loaded, dict):
+        raise ValueError(
+            f"{path} holds a {type(loaded).__name__}, not a JSON object: "
+            "the record of a field node is an object"
+        )
+    return loaded
 
 
 def record_of(folder):
@@ -22,7 +54,7 @@ def record_of(folder):
     files, what its solve read from the device and what it solved; {} when
     there is none."""
     record = Path(folder) / NODE_RECORD
-    return json.loads(record.read_text()) if record.is_file() else {}
+    return load_json_record(record) if record.is_file() else {}
 
 
 def trapping_records(record, path):
@@ -49,7 +81,7 @@ def trapping_records(record, path):
             f"not {given!r}"
         )
     entries = {}
-    named: dict[float, str] = {}
+    named: dict[str, str] = {}
     for label, entry in given["by_bias"].items():
         try:
             bias = float(label)
@@ -61,11 +93,16 @@ def trapping_records(record, path):
             raise ValueError(
                 f"{path}: the trapping record {label!r} is not named by a finite bias in volts"
             )
-        if bias in named:
+        # The label is the one of the files of the bias, so two keys that
+        # write the same bias as one label name the same record: "57" and
+        # "57.0", or a bias and the 12 significant digits its file keeps.
+        normalized = voltage_label(bias)
+        if normalized in named:
             raise ValueError(
-                f"{path}: the trapping records {named[bias]!r} and {label!r} name the same bias"
+                f"{path}: the trapping records {named[normalized]!r} and {label!r} "
+                f"name the same bias, {normalized} V"
             )
-        named[bias] = label
+        named[normalized] = label
         if not isinstance(entry, dict):
             raise ValueError(f"{path}: the trapping record at {label} V is not an object: {entry!r}")
         available = entry.get("available")
@@ -89,11 +126,12 @@ def trapping_record_at(record, voltage, path):
     """The trapping record of `voltage` in a field node.json `record`, or None
     when the record does not say: a field whose trapping rates are required.
 
-    The bias is matched by its value, not by the spelling of the key, so that
-    "57", "57.0" and 57 all find the same record."""
-    wanted = float(voltage)
+    The bias is matched by its label, the one the files of the bias are named
+    with, so that "57", "57.0" and 57 all find the same record and a bias of
+    more digits than its file name keeps finds the file's own record."""
+    wanted = voltage_label(voltage)
     for label, entry in trapping_records(record, path).items():
-        if float(label) == wanted:
+        if voltage_label(float(label)) == wanted:
             return entry
     return None
 
