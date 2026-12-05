@@ -276,7 +276,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 | `CONDUCTOR_PERMITTIVITY` | `1e10` | 无 | 式 (16)，DEVSIM 与 TCAD 权重场 | 无 |
 | `RESISTIVITY` | `10.0` | $\Omega\cdot\text{cm}$ | 式 (19) | 无 |
 | `UNDEPLETED` | `0.5` | 无 | 式 (19) | 无 |
-| `ELEMENTARY_CHARGE` | `1.602176634e-19` | C | `conductive.py`、`simple.py` | 无 |
+| `ELEMENTARY_CHARGE_C` | `1.602176634e-19` | C | `conductive.py`（本地别名 `ELEMENTARY_CHARGE`）、`simple.py` | 无 |
 | 接触 $n_0$ 偏移 | `1e-10` | $\text{cm}^{-3}$ | 欧姆接触浓度 | 无 |
 | 最小偏压步长 | `1e-7` | V | 偏压扫描放弃条件 | 无 |
 | 最小注量步长 | `1e-7` 倍目标注量 | $\text{cm}^{-2}$ | 初值里升注量的放弃条件 | 无 |

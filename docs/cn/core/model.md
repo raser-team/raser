@@ -280,7 +280,7 @@ SRH 复合率公式见文献 [1]（第 1.5.4 节）与原始文献 [14]，Hurkx 
 | `_VAN_OVERSTRAETEN` 阈值与常数 | $E_{\text{th}} = 1.75\times 10^5$，$E_0 = 4.0\times 10^5$，$\hbar\omega = 0.063$，$T_0 = 293.0$ | — | — | — | $\text{V/cm}$, $\text{V/cm}$, $\text{eV}$, $\text{K}$ | `impact_ionization.py`，van Overstraeten–de Man 碰撞电离阈值、高低场分界、光学声子能量与参考温度 |
 | `"Okuto"` 阈值与常数 | $E_{\text{th}} = 1.0\times 10^5$，$T_0 = 300.0$，`_gamma = 1.0`，`_delta = 2.0` | — | — | — | $\text{V/cm}$, $\text{K}$, 无量纲, 无量纲 | `material.py`（`Material.cal_coefficient`），Okuto–Crowell 碰撞电离阈值、参考温度与指数 |
 | `_HATAKEYAMA` 阈值与常数 | — | $E_{\text{th}} = 10^4$，`OFF_AXIS_DEG = 4.0`，$\hbar\omega = 0.19$，$T_0 = 300.0$ | — | — | $\text{V/cm}$, 度, $\text{eV}$, $\text{K}$ | `impact_ionization.py`，Hatakeyama 碰撞电离阈值、偏轴角、光学声子能量与参考温度 |
-| `_K_J_PER_K`, 带隙换算因子 | — | — | — | `1.380649e-23`, `1.602176634e-19` | $\text{J/K}$, $\text{J/eV}$ | `constants.py` 定义、`band_structure.py` 以 `_K_J_PER_K` 引用，计算 $n_i(T)$ 与 $E_g$ 所用的 CODATA 2018 玻尔兹曼常数和元电荷换算因子 |
+| `_K_J_PER_K` | — | — | — | `1.380649e-23` | $\text{J/K}$ | `constants.py` 定义（`BOLTZMANN_J_PER_K`）、`band_structure.py` 以 `_K_J_PER_K` 引用，计算 $n_i(T)$ 的 CODATA 2018 玻尔兹曼常数；$E_g$ 的 eV→J 换算直接使用上表的 `ELEMENTARY_CHARGE_C` |
 | `SRH_LIFETIME`（`tau_n`, `tau_p`） | `7e-3`, `7e-3` | `2.5e-6`, `0.5e-6` | `5.6e-7`, `2.4e-7` | — | $\text{s}$ | `recombination.py`，电子与空穴默认 SRH 寿命 |
 | `TAT_SATURATION_FIELD` | — | `1e5` | — | — | $\text{V/cm}$ | `recombination.py`，4H-SiC 陷阱辅助隧穿场增强默认饱和场强（可通过器件文件 `parameter` 键覆盖 `"F_sat"`） |
 | `F_gamma`, `pi` | — | `3.9e4`, `3.14159` | — | — | $\text{V/cm}$, 无量纲 | `recombination.py`（`TAT_FIELD_ENHANCEMENT`），TAT 特征场强与圆周率常数 |

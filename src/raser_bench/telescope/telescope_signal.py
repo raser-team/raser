@@ -27,6 +27,7 @@ from raser.core.deposit.deposits import Deposits, EventDeposits
 from raser.core.deposit.deposits import read_deposits, write_deposits
 from raser.core.deposit.ionization import PAIR_ENERGY_EV, ionized_pairs
 from raser.core.deposit.mip_track import PAIRS_PER_UM
+from raser.core.model.constants import LIGHT_SPEED_M_S
 from raser.supports.output import output
 from raser.supports.paths import app_file_path
 
@@ -477,7 +478,7 @@ def _file(kwargs, name):
     return os.path.join(kwargs["_node_paths"][name.split(".")[0]], "%s.h5" % name)
 
 
-SPEED_OF_LIGHT = 2.99792458e14  # um/s
+SPEED_OF_LIGHT = LIGHT_SPEED_M_S * 1e6  # um/s
 
 
 def straight_tracks(my_d, setup, events):

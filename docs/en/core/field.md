@@ -276,7 +276,7 @@ The quantities in the table below are written into the code. The "Key" column st
 | `CONDUCTOR_PERMITTIVITY` | `1e10` | None | Eq. (16), DEVSIM and TCAD weighting fields | None |
 | `RESISTIVITY` | `10.0` | $\Omega\cdot\text{cm}$ | Eq. (19) | None |
 | `UNDEPLETED` | `0.5` | None | Eq. (19) | None |
-| `ELEMENTARY_CHARGE` | `1.602176634e-19` | C | `conductive.py`, `simple.py` | None |
+| `ELEMENTARY_CHARGE_C` | `1.602176634e-19` | C | `conductive.py` (local alias `ELEMENTARY_CHARGE`), `simple.py` | None |
 | Contact $n_0$ offset | `1e-10` | $\text{cm}^{-3}$ | Ohmic contact concentration | None |
 | Minimum bias step size | `1e-7` | V | Bias sweep abort condition | None |
 | Minimum fluence step | `1e-7` of the target fluence | $\text{cm}^{-2}$ | Abort condition of the fluence steps of the initial solution | None |

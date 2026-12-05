@@ -7,10 +7,11 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from raser.core.model.constants import LIGHT_SPEED_M_S
 from raser.supports.paths import component_path
 
 # speed of light in vacuum [m/s]
-SPEED_OF_LIGHT = 299792458.0
+SPEED_OF_LIGHT = LIGHT_SPEED_M_S
 # decibel per neper, 20 / ln 10
 DB_PER_NEPER = 20.0 / math.log(10.0)
 KEYS = ("impedance_ohm", "velocity_factor", "attenuation_db_per_m", "source")
