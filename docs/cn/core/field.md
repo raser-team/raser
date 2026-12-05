@@ -386,7 +386,7 @@ HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界�
 1. **节点量**：逐区域收集坐标与 `Potential`、`NetDoping`、`Electrons`、`Holes`、`TrappingRate_n`、`TrappingRate_p`；DEVSIM 场另算 `Conductive`（式 19）。
 2. **未耗尽体区**（DEVSIM 场，1D、2D、3D）：按式 (20a) 求 $W_{\text{und}}$ 与比电阻 $r$，写 `<V>V.undepleted.json`，比电容为 $10^{12}\varepsilon/W_{\text{und}}$（$\text{pF/cm}^2$），全耗尽时为 `null`；记入 `solved.undepleted`。
 3. **画图**：电势、电子与空穴俘获率（无辐照时不画）、电场。1D 的电场：DEVSIM 场取网格边中点的边电场，TCAD 场取 `ElectricField_0`。2D、3D 的电场画场强 $|\mathbf{E}| = |\nabla\psi|$：在每个网格单元（三角形、四面体）上按节点电势的线性插值求梯度，再按单元面积（体积）加权平均到节点，DEVSIM 场与 TCAD 场相同；权重场同样画 $|\nabla\phi_w|$。
-4. **写 pickle**：每个量一个文件；`NetDoping` 只在 $V = 0$ 或 TCAD 场时写。`is_flip` 为真时 2D 的两坐标互换。
+4. **写 pickle**：每个量一个文件；`NetDoping` 只在 $V = 0$ 或 TCAD 场时写。`is_flip` 为真时（TCAD 导入的 `flip`）各点的坐标倒序：2D 的两坐标互换，3D 的 $x$ 与 $z$ 互换，与导入时 `Conductive` 和权重势所存的点一致。
 
 ### 读取：场节点里的资产
 
@@ -420,7 +420,7 @@ HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界�
 0. **读器件**：`tcad.read_of(my_d)` 只读导入要用的 `bias.electrode`、`dimension`、`read_out_contact` 与坐标轴，返回 `{"read": ..., "axes": [...]}`。`import_field` 先做这一步。TCAD 文件的内容不进 `read`，它的 SHA-256 记在场节点的设置里，也参与节点号。
 1. **偏压**：读 `/collection/geometry_0/state_0` 中名为 `ContactExternalVoltage` 的数据集，取 `bias.electrode` 的电压。文件没有电极电压且 `field.voltage` 为 `null` 时、没有该电极时、或给出的偏压与文件不符时抛出 `ValueError`。
 2. **转换网格**：`tdr_reader.read_tdr` 读几何与节点数据集（只读体区域、位于节点上的标量或矢量数据集；元素类型混杂、区域多于一部分等情况抛出 `RuntimeError`），`tdr_import.import_tdr` 建 DEVSIM 网格与节点解（多行数据集命名为 `<name>_<row>`），写 `converted.devsim`。坐标由 $\mu\text{m}$ 乘 `1e-4` 换成 cm。
-3. **存场**：`save_milestone(..., is_tcad=True)` 把 `ElectrostaticPotential`、`DopingConcentration`、`eDensity`、`hDensity`、`eGapStatesRecombination`、`hGapStatesRecombination` 存为 `Potential`、`NetDoping`、`Electrons`、`Holes`、`TrappingRate_n`、`TrappingRate_p`。
+3. **存场**：`save_milestone(..., is_tcad=True)` 把 `ElectrostaticPotential`、`DopingConcentration`、`eDensity`、`hDensity`、`eGapStatesRecombination`、`hGapStatesRecombination` 存为 `Potential`、`NetDoping`、`Electrons`、`Holes`、`TrappingRate_n`、`TrappingRate_p`。没有 `DopingConcentration` 的区域（如氧化层）不存，1D 的电场图也只画存下的区域。
 4. **导电区**：金属（`METALS`：`Aluminum`、`Tungsten`）区域全部导电；没有 `eDensity`、`hDensity` 的区域不导电；半导体区域缺 `eDensity`、`hDensity`、`DopingConcentration`、`eMobility`、`hMobility` 之一时抛出 `ValueError`；其余按式 (19) 用节点迁移率判定，写 `Conductive_<V>V.pkl`。
 5. **权重场**：每个区域的介电常数取 `PERMITTIVITY`（金属取 `1.0`，又是导体），不在表中的材料抛出 `ValueError`；边通量为式 (16)；与电极节点同位置的所有节点（含界面另一侧）以 $10^{20}(\phi - \phi_{\text{held}})$ 钳在电极电势；区域之间电势连续。每个读出电极置 $1$、其余置 $0$ 求解，电极不在文件中时抛出 `ValueError`。
 6. **记录**：写 `node.json` 的 `axes`、`read`，在 `solved.potential` 与 `solved.weighting` 记该偏压。导入途中读到的内容多于第 0 步时抛出 `RuntimeError`，写明器件名和多读的键：节点号是按第 0 步读到的内容算的。

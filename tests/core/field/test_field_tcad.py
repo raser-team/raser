@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import pickle
 from pathlib import Path
 
 import h5py
@@ -194,3 +195,121 @@ def test_a_region_of_a_material_not_known_is_refused_by_name() -> None:
     finally:
         devsim.delete_device(device="odd")
         devsim.delete_mesh(mesh="odd")
+
+
+def _stored(device: str, region: str, values: dict[str, list[float]]) -> None:
+    """Node values of a region, by the names a TCAD file has for them."""
+    import devsim
+
+    for name, of_nodes in values.items():
+        devsim.node_solution(device=device, region=region, name=name)
+        devsim.set_node_values(device=device, region=region, name=name, values=of_nodes)
+
+
+@pytest.mark.devsim
+def test_a_1d_tcad_field_is_that_of_its_semiconductor_alone(tmp_path: Path, monkeypatch) -> None:
+    """2 um of silicon on 1 um of oxide, which holds the potential and the
+    field but no doping and no carriers; no region holds a space charge."""
+    import devsim
+
+    from raser.core.field import save_milestone as storing
+    from raser.core.field.assets import field_pickle_path
+
+    devsim.create_1d_mesh(mesh="imported")
+    for position, tag in ((0.0, "top"), (2.0, "mid"), (3.0, "bottom")):
+        devsim.add_1d_mesh_line(mesh="imported", pos=position, ps=1.0, tag=tag)
+    devsim.add_1d_contact(mesh="imported", name="top", tag="top", material="metal")
+    devsim.add_1d_contact(mesh="imported", name="bottom", tag="bottom", material="metal")
+    devsim.add_1d_region(mesh="imported", material="Silicon", region="bulk", tag1="top", tag2="mid")
+    devsim.add_1d_region(mesh="imported", material="Oxide", region="oxide", tag1="mid", tag2="bottom")
+    devsim.add_1d_interface(mesh="imported", name="mid", tag="mid")
+    devsim.finalize_mesh(mesh="imported")
+    devsim.create_device(mesh="imported", device="imported")
+    drawn = {}
+    monkeypatch.setattr(
+        storing.devsim_draw,
+        "draw_profile",
+        lambda x, curves, label, path, name, *rest, **more: drawn.update({name: (x, curves)}),
+    )
+    try:
+        _stored(
+            "imported",
+            "bulk",
+            {
+                "ElectrostaticPotential": [0.0, -1.0, -2.0],
+                "ElectricField_0": [1e4, 2e4, 3e4],
+                "DopingConcentration": [1e12] * 3,
+                "eDensity": [1.0] * 3,
+                "hDensity": [1.0] * 3,
+                "eGapStatesRecombination": [0.0] * 3,
+                "hGapStatesRecombination": [0.0] * 3,
+            },
+        )
+        _stored("imported", "oxide", {"ElectrostaticPotential": [-2.0, -5.0], "ElectricField_0": [9e4, 9e4]})
+
+        storing.save_milestone("imported", -5.0, str(tmp_path), 1, None, False, is_tcad=True)
+    finally:
+        devsim.reset_devsim()
+
+    potential = pickle.loads(field_pickle_path(tmp_path, "Potential", -5.0).read_bytes())
+    assert potential["points"] == pytest.approx([0.0, 1e-4, 2e-4], rel=1e-12, abs=0)
+    assert potential["values"] == pytest.approx([0.0, -1.0, -2.0], rel=1e-12, abs=0)
+    depth_um, ((field_kv_per_cm, *_),) = drawn["electric_field"]
+    assert depth_um == pytest.approx([0.0, 1.0, 2.0], rel=1e-12, abs=0)
+    assert field_kv_per_cm == pytest.approx([10.0, 20.0, 30.0], rel=1e-12, abs=0)
+
+
+@pytest.mark.devsim
+def test_a_flipped_3d_tcad_field_lies_on_the_points_of_its_conductive_part(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """One tetrahedron with a potential of x + 10 y + 100 z in um: flipped,
+    its points are stored as (z, y, x) in cm, as import_field stores those
+    of the conductive part, each with its own potential."""
+    import devsim
+
+    from raser.core.field import save_milestone as storing
+    from raser.core.field.assets import field_pickle_path
+    from raser.core.field.tcad import MICROMETRE
+    from raser.core.field.tcad import _nodes
+
+    corners = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 2.0, 0.0), (0.0, 0.0, 3.0)]
+    devsim.create_gmsh_mesh(
+        mesh="solid",
+        coordinates=[value for corner in corners for value in corner],
+        elements=[3, 0, 0, 1, 2, 3],
+        physical_names=["bulk"],
+    )
+    devsim.add_gmsh_region(mesh="solid", gmsh_name="bulk", region="bulk", material="Silicon")
+    devsim.finalize_mesh(mesh="solid")
+    devsim.create_device(mesh="solid", device="solid")
+    monkeypatch.setattr(storing.devsim_draw, "draw_field_map", lambda *drawn, **more: None)
+    monkeypatch.setattr(storing, "_depth_boundaries", lambda *asked, **more: [])
+    try:
+        nodes_um = _nodes("solid", "bulk", 3)
+        _stored(
+            "solid",
+            "bulk",
+            {
+                "ElectrostaticPotential": list(nodes_um @ [1.0, 10.0, 100.0]),
+                "DopingConcentration": [1e12] * 4,
+                "eDensity": [1.0] * 4,
+                "hDensity": [1.0] * 4,
+                "eGapStatesRecombination": [0.0] * 4,
+                "hGapStatesRecombination": [0.0] * 4,
+            },
+        )
+
+        storing.save_milestone(
+            "solid", -5.0, str(tmp_path), 3, None, False, is_tcad=True, is_flip=True, axes=["x", "y", "z"]
+        )
+    finally:
+        devsim.reset_devsim()
+
+    potential = pickle.loads(field_pickle_path(tmp_path, "Potential", -5.0).read_bytes())
+    points = np.array(potential["points"])
+    assert points == pytest.approx(MICROMETRE * nodes_um[:, ::-1], rel=1e-12, abs=0)
+    assert sorted(map(tuple, points / MICROMETRE)) == sorted(corner[::-1] for corner in corners)
+    assert potential["values"] == pytest.approx(
+        points @ [100.0, 10.0, 1.0] / MICROMETRE, rel=1e-12, abs=1e-12
+    )
