@@ -6,6 +6,7 @@ from pathlib import Path
 import devsim
 import numpy as np
 
+from . import small_signal
 from .physics_drift_diffusion import GetContactBiasName
 
 
@@ -90,7 +91,11 @@ def capacitance(my_d, folder, voltage, solver):
         have = sorted(point.name for point in Path(folder).glob("*V.devsim"))
         raise FileNotFoundError(f"no field saved at {voltage} V in {folder}: {have}")
     bias = my_d.device_dict["bias"]["electrode"]
-    frequency = float(my_d.device_dict.get("frequency", solver["ac"]["frequency"]))
+    frequency, excitation = small_signal.settings(
+        my_d.device_dict.get("frequency", solver["ac"]["frequency"]),
+        solver["ac"]["real"],
+        solver["ac"]["imaginary"],
+    )
     step = solver["voltage_step"]
     # The saved contact equations name the circuit node, so the source comes first.
     devsim.circuit_element(
@@ -98,8 +103,8 @@ def capacitance(my_d, folder, voltage, solver):
         n1=GetContactBiasName(bias),
         n2=0,
         value=0.0,
-        acreal=float(solver["ac"]["real"]),
-        acimag=float(solver["ac"]["imaginary"]),
+        acreal=excitation.real,
+        acimag=excitation.imag,
     )
     load_point(my_d.device, saved)
     for contact in devsim.get_contact_list(device=my_d.device):
@@ -116,5 +121,8 @@ def capacitance(my_d, folder, voltage, solver):
     )
     devsim.circuit_alter(name="V1", value=float(voltage))
     devsim.solve(type="ac", frequency=frequency)
-    current = devsim.get_circuit_node_value(node="V1.I", solution="ssac_imag")
-    return 1e12 * current / (-2 * np.pi * frequency), frequency
+    current = complex(
+        devsim.get_circuit_node_value(node="V1.I", solution="ssac_real"),
+        devsim.get_circuit_node_value(node="V1.I", solution="ssac_imag"),
+    )
+    return 1e12 * small_signal.capacitance(current, excitation, frequency), frequency

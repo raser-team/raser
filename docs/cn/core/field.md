@@ -363,11 +363,11 @@ HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界�
 ### 小信号电容与噪声
 
 1. **扫描中的 CV**：CV 模式（`field` 段未单独打开 IV 扫描、单点电容或权重场子任务时的整套求解）在每个曲线点先 `circuit_alter` 到该偏压，再做频率 $f$ 的交流小信号求解：
-   $$C = \frac{10^{12}\,\operatorname{Im} I_{V1}}{-2\pi f\,V_{\text{ac}}}\times\texttt{area\_factor}\quad[\text{pF}]$$
+   $$C = \frac{10^{12}}{2\pi f}\,\operatorname{Im}\frac{-I_{V1}}{V_{\text{ac}}}\times\texttt{area\_factor}\quad[\text{pF}]$$
 
-   其中 $I_{V1}$ 为偏压电路节点 `V1` 上的交流小信号电流（1D 为 $\text{A/cm}^2$，2D 为 $\text{A/cm}$，3D 为 A），$V_{\text{ac}} = 1\ \text{V}$ 为交流激励的幅值，$f$ 为频率（Hz）。
+   其中 $I_{V1}$ 为偏压电路节点 `V1` 上的交流小信号电流，复数（1D 为 $\text{A/cm}^2$，2D 为 $\text{A/cm}$，3D 为 A）；$V_{\text{ac}} =$ `ac.real` $+\,j\,$`ac.imaginary` 为复数交流激励（V）；$f$ 为频率（Hz）。$f$ 不是有限正数、或 $V_{\text{ac}}$ 不是有限的非零值时，在初值求解之前抛出 `ValueError`（`small_signal.settings`）；只有 CV 模式检查这两项。
    结果画进 CV 图；`cv.json` 由下一步的单点电容写出。
-2. **单点电容**（`saved_point.capacitance`，单点电容子任务）：读 `<V>V.devsim`（文件名用浮点格式，如 `200.0V.devsim`；不存在时抛出 `FileNotFoundError`，列出已有文件）。`.devsim` 只存网格、模型和解，不存参数，所以存盘时把 DEVSIM 里当时的全部参数另写进 `<V>V.parameters.json`：全局参数、器件参数、各区域参数三组，值是数、字符串或布尔的都写，别的类型（回调之类）不写。读回时先设全局参数，载入器件，再设器件参数和各区域参数，然后把各区域的电子、空穴浓度截到不低于最小正浮点数（约 $2.2\times10^{-308}\ \text{cm}^{-3}$），与升压时每一步初值的做法相同（第 9 步）：存点里低到下溢的浓度读回为 $0$，DEVSIM 不接受从 $0$ 开始的求解；截断只改动低于这个值的浓度，比器件里起作用的载流子浓度小数百个数量级；`<V>V.parameters.json` 不存在时抛出 `FileNotFoundError`，写明这个存点要重解。然后偏压电极置 $V$、其余置 $0$，用 `voltage_step` 的容差直流求解，再做交流求解得比电容 $10^{12}\operatorname{Im} I_{V1}/(-2\pi f)$：1D 为 $\text{pF/cm}^2$，2D 为 $\text{pF/cm}$，3D 为 pF。只有存盘点（$0\ \text{V}$、`saved_voltage_interval` 的倍数与目标偏压）有 `.devsim` 文件。
+2. **单点电容**（`saved_point.capacitance`，单点电容子任务）：读 `<V>V.devsim`（文件名用浮点格式，如 `200.0V.devsim`；不存在时抛出 `FileNotFoundError`，列出已有文件）；频率与激励照上一步检查，在读回存点之前。`.devsim` 只存网格、模型和解，不存参数，所以存盘时把 DEVSIM 里当时的全部参数另写进 `<V>V.parameters.json`：全局参数、器件参数、各区域参数三组，值是数、字符串或布尔的都写，别的类型（回调之类）不写。读回时先设全局参数，载入器件，再设器件参数和各区域参数，然后把各区域的电子、空穴浓度截到不低于最小正浮点数（约 $2.2\times10^{-308}\ \text{cm}^{-3}$），与升压时每一步初值的做法相同（第 9 步）：存点里低到下溢的浓度读回为 $0$，DEVSIM 不接受从 $0$ 开始的求解；截断只改动低于这个值的浓度，比器件里起作用的载流子浓度小数百个数量级；`<V>V.parameters.json` 不存在时抛出 `FileNotFoundError`，写明这个存点要重解。然后偏压电极置 $V$、其余置 $0$，用 `voltage_step` 的容差直流求解，再做交流求解，按上式（不乘 `area_factor`）得比电容：1D 为 $\text{pF/cm}^2$，2D 为 $\text{pF/cm}$，3D 为 pF。只有存盘点（$0\ \text{V}$、`saved_voltage_interval` 的倍数与目标偏压）有 `.devsim` 文件。
 3. **噪声**：打开噪声开关时在每个曲线点做 DEVSIM 噪声求解（输出节点 `V1.I`），记录电路节点 `V1.I` 的网格值。
 
 ### 权重场求解
@@ -442,6 +442,7 @@ HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界�
 - `conductive.py`：导电判定与未耗尽体区。
 - `save_milestone.py`：存盘、画图与 `node.json` 记录（`save_record`、`save_solved`）。
 - `saved_point.py`：从存盘点求单点小信号电容。
+- `small_signal.py`：小信号频率与激励的检查（`settings`），由电流求电容（`capacitance`）。
 - `reading.py`：`Reading` 包装器，记下求解期间读取的器件部分。
 - `solved.py`：读场节点的电容与未耗尽层；`HAS_DEVSIM`（是否装有 DEVSIM）。
 - `assets.py`：场文件名（`voltage_label`、`field_pickle_path`、`resolve_field_pickle`）。

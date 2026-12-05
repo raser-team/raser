@@ -72,3 +72,31 @@ def test_a_saved_point_whose_electrons_underflowed_gives_its_capacitance(tmp_pat
 
     assert specific > 0
     solver_section._forget_devices()
+
+
+def test_a_saved_point_has_one_capacitance_under_any_excitation(tmp_path) -> None:
+    from raser.core.device.build_device import Detector
+    from raser.core.field import saved_point, solver_section
+
+    solver_section._forget_devices()  # a saved point holds one device
+    folder = tmp_path / "field"
+    kwargs = {"target": "HPK-Si-PiN", "cv": None, "wf": False, "noise": False}
+    solver_section.main({**kwargs, "irradiation_flux": None, "bias": 10.0, "_field_directory": str(folder)})
+    solver_section._forget_devices()
+
+    # at 100 kHz, where the admittance is 1e4 times what the solve of devsim
+    # is off by, about 1e-8 S/cm^2
+    specific = []
+    for real_v, imaginary_v in ((1.0, 0.0), (0.0, 2.0), (0.3, -0.4)):
+        ac = {"real": real_v, "imaginary": imaginary_v, "frequency": 1e5}
+        solved, _ = saved_point.capacitance(
+            Detector("HPK-Si-PiN"), folder, 10.0, {**solver_section.SOLVER, "ac": ac}
+        )
+        specific.append(solved)
+        solver_section._forget_devices()
+
+    # 50 um of silicon, depleted: 11.9 x 8.854e-14 F/cm / 50 um = 211 pF/cm^2
+    assert specific[0] == pytest.approx(211.0, rel=0.1, abs=0)
+    # an excitation turned by a right angle and doubled is the same solve
+    assert specific[1] == pytest.approx(specific[0], rel=1e-9, abs=0)
+    assert specific[2] == pytest.approx(specific[0], rel=1e-3, abs=0)
