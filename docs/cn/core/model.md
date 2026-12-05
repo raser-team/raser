@@ -194,9 +194,11 @@ $$\frac{N_{\text{ion}}}{N} = \sum_{i} \begin{cases} \dfrac{f_i\,n_{1,i}(T)}{n_{1
 
 对于含单能级受主浓度 $N_A$（部分电离）与完全电离补偿施主浓度 $N_D$ 的半导体层，忽略自由电子与本征载流子浓度 $n_i$，由电中性条件 $p + N_D = N_A^-$，即 $p(p + N_D) = (N_A - N_D - p)\,p_1 / g$（其中 $p_1 = N_v(T)\exp\!\left(-\Delta E(N_A)/(k T)\right)$）解出的自由空穴浓度 $p$ 为：
 
-$$p_{\text{freed}} = \frac{N_v(T)}{g}\exp\!\left(-\frac{\Delta E(N_A)}{k T}\right), \qquad p_{\text{taken}} = N_D + p_{\text{freed}} \tag{22}$$
+$$a = \frac{N_v(T)}{g}\exp\!\left(-\frac{\Delta E(N_A)}{k T}\right), \qquad s = \sqrt{a\,(N_A - N_D)}, \qquad t = \frac{N_D + a}{s} \tag{22}$$
 
-$$p = \frac{\sqrt{p_{\text{taken}}^2 + 4\,p_{\text{freed}}(N_A - N_D)} - p_{\text{taken}}}{2} \tag{23}$$
+$$p = \frac{2 s}{t + \sqrt{t^2 + 4}} \tag{23}$$
+
+式 (23) 是 $p^2 + (N_D + a)\,p - a\,(N_A - N_D) = 0$ 的正根，式中没有相减：冻结区里 $p$ 比 $N_D$ 低几十个数量级时仍保有全部有效数字。$s$ 由 $\sqrt{(N_v/g)(N_A - N_D)}$ 乘两次 $\exp\!\left(-\Delta E/(4 k T)\right)$ 算出，$a$ 低于最小正浮点数时 $s$ 仍是一个数。$s = 0$（$N_A = N_D$，或 $s$ 也低于最小正浮点数）时 $p = 0$；$N_A < N_D$ 时抛出 `ValueError`。
 
 其中：
 
@@ -213,7 +215,8 @@ $$p = \frac{\sqrt{p_{\text{taken}}^2 + 4\,p_{\text{freed}}(N_A - N_D)} - p_{\tex
 - $N_A, N_D$：受主浓度（`acceptors_cm3`）与补偿施主浓度（`donors_cm3`），$\text{cm}^{-3}$；
 - $\Delta E(N_A)$：受主浓度 $N_A$ 下的有效电离能（按式 (19) 计算），$\text{eV}$；
 - $p_1$：单能级受主的特征空穴浓度 $N_v(T)\exp\!\left(-\Delta E(N_A)/(k T)\right)$，$\text{cm}^{-3}$；
-- $p_{\text{freed}}, p_{\text{taken}}, p$：折算特征空穴浓度（$p_1 / g$）、与补偿施主之和及求解出的自由空穴浓度（代码中分别为 `freed_cm3`、`taken_cm3` 与返回值），$\text{cm}^{-3}$。
+- $a, s, p$：折算特征空穴浓度（$p_1 / g$）、浓度标度（代码中为 `scale_cm3`）及求解出的自由空穴浓度（返回值），$\text{cm}^{-3}$；
+- $t$：以 $s$ 为单位的 $N_D + a$（代码中为 `taken`），无量纲。
 
 `DOPANTS`（`dopants.py`）注册的全部材料与掺杂元素参数如下表：
 
@@ -324,8 +327,9 @@ SRH 复合率公式见文献 [1]（第 1.5.4 节）与原始文献 [14]，Hurkx 
 3. **求解补偿受主层自由空穴浓度（`free_holes(material, element, acceptors_cm3, donors_cm3, temperature_k)`）**：
    - 读取 `dopant = DOPANTS[material][element]`（未知材料或元素抛出 `KeyError`）。
    - 校验 `dopant.kind != "acceptor" or len(dopant.levels) != 1`；若不满足单能级受主条件（如施主 `"N"`、`"P"`），抛出 `ValueError: <element> in <material> is not an acceptor of one level`。
+   - `acceptors_cm3 < donors_cm3` 时抛出 `ValueError`，写明两个浓度。
    - 调用 `_levels(dopant, acceptors_cm3)` 取出唯一能级的电离能 `level_ev`（$\text{eV}$），调用 `BAND_STRUCTURE[material]["N_v"].value(T=temperature_k)` 计算价带有效状态密度 $N_v(T)$（$\text{cm}^{-3}$）。
-   - 按式 (22)–(23) 依次计算 `freed_cm3`、`taken_cm3` 与二次方程正根并返回自由空穴浓度（$\text{cm}^{-3}$）。近似：温度高于施主冻结区，补偿施主 $N_D$ 完全电离，自由电子与本征载流子浓度 $n_i$ 略去，适用于 $N_A \ge N_D$ 的 p 型区。
+   - 按式 (22) 计算 `scale_cm3` 与 `taken`；`scale_cm3` 为 $0$ 时返回 $0$，否则返回式 (23) 的自由空穴浓度（$\text{cm}^{-3}$）。近似：温度高于施主冻结区，补偿施主 $N_D$ 完全电离，自由电子与本征载流子浓度 $n_i$ 略去，适用于 $N_A \ge N_D$ 的 p 型区。
 
 ## 软件实现
 

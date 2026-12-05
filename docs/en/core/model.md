@@ -194,9 +194,11 @@ $$\frac{N_{\text{ion}}}{N} = \sum_{i} \begin{cases} \dfrac{f_i\,n_{1,i}(T)}{n_{1
 
 For a semiconductor layer containing a single-level acceptor concentration $N_A$ (partially ionized) and a fully ionized compensating donor concentration $N_D$, neglecting free electrons and intrinsic carrier concentration $n_i$, the free hole concentration $p$ solved from the charge-neutrality condition $p + N_D = N_A^-$, i.e., $p(p + N_D) = (N_A - N_D - p)\,p_1 / g$ (where $p_1 = N_v(T)\exp\!\left(-\Delta E(N_A)/(k T)\right)$), is:
 
-$$p_{\text{freed}} = \frac{N_v(T)}{g}\exp\!\left(-\frac{\Delta E(N_A)}{k T}\right), \qquad p_{\text{taken}} = N_D + p_{\text{freed}} \tag{22}$$
+$$a = \frac{N_v(T)}{g}\exp\!\left(-\frac{\Delta E(N_A)}{k T}\right), \qquad s = \sqrt{a\,(N_A - N_D)}, \qquad t = \frac{N_D + a}{s} \tag{22}$$
 
-$$p = \frac{\sqrt{p_{\text{taken}}^2 + 4\,p_{\text{freed}}(N_A - N_D)} - p_{\text{taken}}}{2} \tag{23}$$
+$$p = \frac{2 s}{t + \sqrt{t^2 + 4}} \tag{23}$$
+
+Eq. (23) is the positive root of $p^2 + (N_D + a)\,p - a\,(N_A - N_D) = 0$ written without a subtraction: in freeze-out, where $p$ is tens of orders of magnitude below $N_D$, it keeps all its significant digits. $s$ is computed as $\sqrt{(N_v/g)(N_A - N_D)}$ times $\exp\!\left(-\Delta E/(4 k T)\right)$ twice, so that $s$ is still a number where $a$ is below the smallest positive float. For $s = 0$ ($N_A = N_D$, or $s$ itself below the smallest positive float) $p = 0$; $N_A < N_D$ raises `ValueError`.
 
 where:
 
@@ -213,7 +215,8 @@ where:
 - $N_A, N_D$: acceptor concentration (`acceptors_cm3`) and compensating donor concentration (`donors_cm3`), $\text{cm}^{-3}$;
 - $\Delta E(N_A)$: effective ionization energy at acceptor concentration $N_A$ (computed by Eq. (19)), $\text{eV}$;
 - $p_1$: characteristic hole concentration of the single-level acceptor $N_v(T)\exp\!\left(-\Delta E(N_A)/(k T)\right)$, $\text{cm}^{-3}$;
-- $p_{\text{freed}}, p_{\text{taken}}, p$: reduced characteristic hole concentration ($p_1 / g$), its sum with compensating donors, and the resulting free hole concentration (`freed_cm3`, `taken_cm3`, and return value in code), $\text{cm}^{-3}$.
+- $a, s, p$: reduced characteristic hole concentration ($p_1 / g$), concentration scale (`scale_cm3` in code), and the resulting free hole concentration (return value), $\text{cm}^{-3}$;
+- $t$: $N_D + a$ in units of $s$ (`taken` in code), dimensionless.
 
 All material and dopant parameters registered in `DOPANTS` (`dopants.py`) are listed below:
 
@@ -324,8 +327,9 @@ So that carrier drift (Python numerical evaluation) and the DEVSIM field solver 
 3. **Free hole concentration in a compensated acceptor layer (`free_holes(material, element, acceptors_cm3, donors_cm3, temperature_k)`)**:
    - Looks up `dopant = DOPANTS[material][element]` (raising `KeyError` for unknown material or element).
    - Checks `dopant.kind != "acceptor" or len(dopant.levels) != 1`; if the dopant is not a single-level acceptor (e.g. donors `"N"`, `"P"`), raises `ValueError: <element> in <material> is not an acceptor of one level`.
+   - Raises `ValueError` naming both concentrations if `acceptors_cm3 < donors_cm3`.
    - Calls `_levels(dopant, acceptors_cm3)` to obtain the sole ionization energy `level_ev` ($\text{eV}$), and calls `BAND_STRUCTURE[material]["N_v"].value(T=temperature_k)` to compute the valence-band effective density of states $N_v(T)$ ($\text{cm}^{-3}$).
-   - Evaluates `freed_cm3`, `taken_cm3`, and the positive root of the quadratic in Eqs. (22)–(23) and returns the free hole concentration ($\text{cm}^{-3}$). Approximation: valid above donor freeze-out where compensating donors $N_D$ are fully ionized, with free electrons and intrinsic carrier concentration $n_i$ neglected, for p-type regions with $N_A \ge N_D$.
+   - Evaluates `scale_cm3` and `taken` by Eq. (22); returns $0$ if `scale_cm3` is $0$, otherwise the free hole concentration of Eq. (23) ($\text{cm}^{-3}$). Approximation: valid above donor freeze-out where compensating donors $N_D$ are fully ionized, with free electrons and intrinsic carrier concentration $n_i$ neglected, for p-type regions with $N_A \ge N_D$.
 
 ## Software Implementation
 
