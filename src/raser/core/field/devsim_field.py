@@ -321,8 +321,13 @@ class DevsimField:
 
         Along x and y the mesh spans at least one pitch. Where the device is
         wider than the mesh, which then is of some cells of a row, the mesh
-        spans a whole number of pitches. Otherwise a ValueError names the
-        device, the axis, the span of the mesh and the pitch.
+        spans a whole number of pitches. Where one read-out electrode stands
+        for a row of equal ones, core/current moves each electrode of the
+        row onto the weighting potential of that one, which is solved on
+        the cell of the electrode and s cells on either side of it: along x
+        and y its mesh spans 2 s + 1 pitches, whether or not the device is
+        wider than the mesh. Otherwise a ValueError names the device, the
+        axis, the span of the mesh and the pitch.
         """
         for axis, (low, high) in zip(self.axes, self.potential_ranges):
             if axis == "z" or axis not in self.pitch:
@@ -344,8 +349,12 @@ class DevsimField:
                         self.name, self.voltage, (high - low) * 1e4, axis, cells, pitch * 1e4
                     )
                 )
-            # the weighting potential is solved on the cell of the electrode
-            # and s cells on either side of it
+        if len(self.read_out_contact) != 1:
+            return
+        for axis in self.axes:
+            if axis == "z" or axis not in self.pitch:
+                continue
+            pitch = float(self.pitch[axis]) * 1e-4
             either_side = int(
                 (self.cells_either_side if axis == "x" else self.read_out_contact[0].get("y_span", 0)) or 0
             )
