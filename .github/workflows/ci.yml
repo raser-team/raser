@@ -52,6 +52,8 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: conda-incubator/setup-miniconda@v3
         with:
           miniforge-version: latest
@@ -63,16 +65,27 @@ jobs:
             .venv
           key: ${{ needs.environment.outputs.key }}
           fail-on-cache-miss: true
-      - shell: bash -el {0}
+      - name: Lint tests and import contracts
+        shell: bash -el {0}
         run: |
           source env/setup_cvmfs.sh conda
           make lint
+      - name: Incremental ruff on changed src/ files
+        shell: bash -el {0}
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          source env/setup_cvmfs.sh conda
+          python -m ruff check .github/scripts
+          python .github/scripts/check_changed_src.py ruff --base "$BASE_SHA"
 
   typecheck:
     needs: environment
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: conda-incubator/setup-miniconda@v3
         with:
           miniforge-version: latest
@@ -84,10 +97,19 @@ jobs:
             .venv
           key: ${{ needs.environment.outputs.key }}
           fail-on-cache-miss: true
-      - shell: bash -el {0}
+      - name: Typecheck tests
+        shell: bash -el {0}
         run: |
           source env/setup_cvmfs.sh conda
           make typecheck
+      - name: Incremental mypy on changed src/ files
+        shell: bash -el {0}
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          source env/setup_cvmfs.sh conda
+          python -m mypy .github/scripts
+          python .github/scripts/check_changed_src.py mypy --base "$BASE_SHA"
 
   tests:
     needs: environment
