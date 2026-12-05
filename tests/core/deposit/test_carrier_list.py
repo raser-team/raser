@@ -28,7 +28,7 @@ def test_the_carrier_list_takes_the_pair_energy_of_ionization(material: str) -> 
     )
 
     assert carriers.energy_loss == pytest.approx(pair_energy_ev(material))
-    # one keV makes 1000 pairs in every material
+    # 1000 pair energies deposited makes 1000 pairs in every material
     assert carriers.ionized_pairs[0][0] == pytest.approx([1000.0])
 
 

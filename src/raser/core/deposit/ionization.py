@@ -54,12 +54,14 @@ def ionized_pairs(
     every deposit: position [um] in the coordinates of the detector and
     time [s].
     """
-    materials = (
-        [material] * len(event.e)
-        if isinstance(material, str)
-        else [material[name] for name in event.detector]
-    )
-    pair_energy = {one: pair_energy_ev(one) for one in set(materials)}
+    if isinstance(material, str):
+        materials = [material] * len(event.e)
+        # an event without deposits still names its material, so the material
+        # is checked before there is anything to convert
+        pair_energy = {material: pair_energy_ev(material)}
+    else:
+        materials = [material[name] for name in event.detector]
+        pair_energy = {one: pair_energy_ev(one) for one in set(materials)}
     if not fano:
         pairs = [
             energy / (pair_energy[one] * 1.0e-6)
@@ -67,7 +69,7 @@ def ionized_pairs(
         ]
         positions = [list(point) for point in zip(event.x, event.y, event.z, event.t)]
         return pairs, positions
-    for one in set(materials):
+    for one in pair_energy:
         if one not in FANO_FACTOR:
             raise ValueError(
                 f"no Fano factor for the material {one!r}; known: {sorted(FANO_FACTOR)}"

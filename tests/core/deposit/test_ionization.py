@@ -84,6 +84,24 @@ def test_an_unknown_material_has_no_pair_energy() -> None:
         ionization.pair_energy_ev("Unmeasured")
 
 
+@pytest.mark.parametrize("fano", [False, True])
+def test_an_event_without_deposits_still_needs_a_known_material(fano: bool) -> None:
+    with pytest.raises(
+        ValueError, match="no pair energy for the material 'Unmeasured'"
+    ):
+        ionized_pairs(_deposits([]), "Unmeasured", fano=fano)
+
+
+def test_an_event_without_deposits_still_needs_a_fano_factor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(ionization.PAIR_ENERGY_EV, "Unmeasured", 10.0)
+
+    with pytest.raises(ValueError, match="no Fano factor"):
+        ionized_pairs(_deposits([]), "Unmeasured")
+    assert ionized_pairs(_deposits([]), "Unmeasured", fano=False) == ([], [])
+
+
 def test_a_deposit_takes_the_material_of_the_detector_it_lies_in() -> None:
     event = _deposits([0.036, 0.0783, 0.036, 0.0783])
     event.detector = ["ref", "dut", "dut", "ref"]
@@ -91,7 +109,9 @@ def test_a_deposit_takes_the_material_of_the_detector_it_lies_in() -> None:
     pairs, _ = ionized_pairs(event, {"ref": "Si", "dut": "SiC"}, fano=False)
 
     # Si: 3.6 eV a pair, SiC: 7.83 eV a pair, whatever the order of the deposits
-    assert pairs == pytest.approx([10000.0, 10000.0, 0.036e6 / 7.83, 0.0783e6 / 3.6], rel=1e-12, abs=0)
+    assert pairs == pytest.approx(
+        [10000.0, 10000.0, 0.036e6 / 7.83, 0.0783e6 / 3.6], rel=1e-12, abs=0
+    )
     # with Fano, each deposit draws around the mean of its own material
     event = _deposits([0.036] * 4000 + [0.0783] * 4000)
     event.detector = ["ref"] * 4000 + ["dut"] * 4000
