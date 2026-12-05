@@ -146,6 +146,7 @@ from raser.core.device.build_device import Detector
 from raser.core.deposit.simulate_deposits import simulate_deposits
 from raser.core.seeding import seed_generators
 from raser.stages.chain import source_of
+from raser.supports import process
 
 seed_generators(7)
 g4setup = read_g4setup("mim_diamond_gold")
@@ -155,6 +156,7 @@ deposits = simulate_deposits(
     {"Device": (None, None)}, "any", None, generated=2000,
 )
 print("RESULT " + json.dumps([[[t * 1e9 for t in event.t], [e * 1e3 for e in event.e]] for event in deposits.events]))
+process.close()
 """
 
 
@@ -165,8 +167,8 @@ def am241_on_mim_diamond() -> list[tuple[list[float], list[float]]]:
     done = subprocess.run(
         [sys.executable, "-c", RUN], capture_output=True, text=True, check=False
     )
+    assert done.returncode == 0, done.stdout[-2000:] + done.stderr[-2000:]
     lines = [line for line in done.stdout.splitlines() if line.startswith("RESULT ")]
-    assert lines, done.stdout[-2000:] + done.stderr[-2000:]
     return [
         (times, energies) for times, energies in json.loads(lines[-1][len("RESULT ") :])
     ]
