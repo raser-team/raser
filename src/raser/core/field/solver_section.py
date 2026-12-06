@@ -13,6 +13,7 @@ import math
 import os
 import time
 from types import SimpleNamespace
+from typing import cast
 
 import devsim 
 import numpy as np
@@ -36,7 +37,9 @@ from .assets import field_pickle_path
 from .assets import weighting_contacts
 from .weighting import take_conductors_into_electrodes
 from raser.supports.output import create_path
-from .devsim_draw import *
+from .devsim_draw import draw_cv
+from .devsim_draw import draw_iv
+from .devsim_draw import draw_noise
 
 os.environ["OMP_NUM_THREADS"] = "1"
 
@@ -250,7 +253,7 @@ def build(kwargs, write=True):
             MyDetector.l_z, MyDetector.p_x, weighting_tolerance
         )
     MyDevsimMesh = DevsimMesh(
-        MyDetector,
+        cast(Detector, MyDetector),
         devsim_solve_paras=paras,
         output_directory=field_directory,
         cells_either_side=cells_either_side,
@@ -267,14 +270,14 @@ def build(kwargs, write=True):
 
     if "irradiation" in MyDetector.device_dict:
         irradiation_model=MyDetector.device_dict['irradiation']['irradiation_model']
-        if irradiation_flux == None:
+        if irradiation_flux is None:
             irradiation_flux=MyDetector.device_dict['irradiation']['irradiation_flux']
     else:
         irradiation_model=None
         irradiation_flux=0
     impact_model = _resolve_impact_model(MyDetector)
         
-    if is_wf == True:
+    if is_wf is True:
         readout_contacts=[]
         if MyDetector.device_dict.get("mesh", {}).get("2D_mesh", {}).get("ac_contact"):
             print("=========RASER info===================\nACLGAD is simulating\n=============info====================")
@@ -380,7 +383,7 @@ def main(kwargs):
         return result
     is_cv, is_wf, is_noise = built.is_cv, built.is_wf, built.is_noise
     v_goal, irradiation_flux = built.v_goal, built.irradiation_flux
-    configuration, device, region = built.configuration, built.device, built.region
+    device, region = built.device, built.region
     field_directory, cells_either_side = built.field_directory, built.cells_either_side
     weighting_tolerance, crosstalk_tolerance = built.weighting_tolerance, built.crosstalk_tolerance
     default_dimension, irradiation = built.default_dimension, built.irradiation
@@ -396,9 +399,9 @@ def main(kwargs):
     devsim.set_parameter(name = "extended_model", value=True)
     devsim.set_parameter(name = "extended_equation", value=True)
     
-    if is_wf == True: # top priority
+    if is_wf is True: # top priority
         solve_model = "wf"
-    elif is_cv == True:
+    elif is_cv is True:
         solve_model = "cv"
     else:
         solve_model = None
@@ -410,14 +413,14 @@ def main(kwargs):
 
     loop=loop_section.loop_section(paras=paras,device=device,region=region,solve_model=solve_model,irradiation=irradiation,path=path,with_noise=is_noise,)
    
-    if is_wf == True:
+    if is_wf is True:
         v_trial=1
         print("=======RASER info========\nBegin simulation WeightingField\n======================")
         conductive_file = field_pickle_path(path, "Conductive", v_goal)
         if not conductive_file.exists():
             raise FileNotFoundError(
                 f"the weighting field at {v_goal} V needs the field solved at that bias: "
-                f"{conductive_file} is missing; solve it with `raser field {simname} -bias {v_goal}`"
+                f"{conductive_file} is missing; solve it with `raser field {built.simname} -bias {v_goal}`"
             )
         for contact in readout_contacts:
             print(path)
@@ -443,7 +446,7 @@ def main(kwargs):
                     more = math.ceil(1.5 * cells_either_side)
                     if more > 2 * cells_to_fall_off(MyDetector.l_z, MyDetector.p_x, weighting_tolerance):
                         raise ValueError(
-                            f"the weighting potential of {contact} of {simname} at {v_goal} V does not fall off "
+                            f"the weighting potential of {contact} of {built.simname} at {v_goal} V does not fall off "
                             f"along the row: {left:.3g} is left {cells_either_side} cells away, where "
                             f"{to_others['neighbour{}'.format(cells_either_side)] / sum(to_others.values()):.3g} "
                             "of its capacitance is. "
@@ -470,7 +473,7 @@ def main(kwargs):
                 json.dump(stored, stream, indent=1)
             devsim.write_devices(file=os.path.join(folder_path,"weightingfield.dat"), type="tecplot")
             
-    elif is_wf == False:
+    elif is_wf is False:
         loop.initial_solver(contact=bias_contact, set_contact_type=None, impact_model=impact_model, irradiation_model=irradiation_model, irradiation_flux=irradiation_flux,)
         v_current = 0
         try:
@@ -555,16 +558,16 @@ def main(kwargs):
 
     # The number of the field node is computed from what the build read.
     _check_read_all(MyDetector, read_when_built)
-    if is_wf == True:
+    if is_wf is True:
         # listed when the potential of every electrode is written
         save_milestone.save_solved(path, "weighting", float(v_goal))
     else:
         save_milestone.save_record(path, read=MyDetector.read)
 
         draw_iv(V=loop.get_voltage_values(), I=loop.get_current_values(),path=path)
-        if is_cv == True:
+        if is_cv is True:
             draw_cv(V=loop.get_voltage_values(), C=loop.get_cap_values(),path=path)
-        if is_noise == True:
+        if is_noise is True:
             draw_noise(V=loop.get_voltage_values(), noise=loop.get_noise_values(),path=path,)
     T2 =time.time()
     print("=========RASER info===========\nSimulation finish ,total used time: {}s !^w^!\n================".format(T2-T1))

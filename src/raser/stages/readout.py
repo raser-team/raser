@@ -2,6 +2,8 @@
 
 import math
 import os
+from typing import Any
+from typing import cast
 
 from raser.core.current.cal_current import electrode_names
 from raser.core.current.currents import read_currents
@@ -131,7 +133,7 @@ def waveforms(kwargs, position=None):
         return {"events": 0}
     pre_ns, max_post_ns = window_lengths(kwargs)
     my_d = bdv.Detector(kwargs["det_name"], kwargs["_files"]["device"])
-    electrodes = electrode_names(my_d.read_out_contact, my_d.read_ele_num)
+    electrodes = electrode_names(cast(Any, my_d).read_out_contact, my_d.read_ele_num)
     part_of = None
     sheet_ohm = kwargs.get("sheet_resistance")
     has_layer = "resistive_layer" in my_d.device_dict
