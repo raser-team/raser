@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check documentation links, cn/en page parity, and PR docs-sync rules."""
+"""Check documentation file links, cn/en parity, and PR docs-sync rules."""
 
 from __future__ import annotations
 
@@ -11,18 +11,44 @@ import sys
 from pathlib import Path
 from urllib.parse import unquote
 
-FENCED_CODE_RE = re.compile(r"(?ms)^[ \t]*(`{3,}|~{3,}).*?^[ \t]*\1[ \t]*$")
+FENCE_OPEN_RE = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})(.*)$")
 INLINE_CODE_RE = re.compile(r"(`+)(?:(?!\1).)*?\1")
 INLINE_LINK_RE = re.compile(r"(!?)\[[^\]]*\]\(([^)\r\n]+)\)")
-REF_DEF_RE = re.compile(r"(?m)^[ \t]{0,3}\[[^\]]+\]:[ \t]*(\S+)")
-DOCS_NONE_RE = re.compile(r"(?im)^\s*Docs:\s*none\s*\([^()\r\n]+\)")
+REF_IMAGE_RE = re.compile(r"!\[([^\]]*)\](?:\[([^\]]*)\])?")
+REF_DEF_RE = re.compile(r"(?m)^[ ]{0,3}\[([^\]]+)\]:[ \t]*(\S+)")
+DOCS_NONE_RE = re.compile(r"(?im)^[ \t]*Docs:[ \t]*none[ \t]*\(([^()\r\n]*\S[^()\r\n]*)\)[ \t]*$")
 
-SKIP_PREFIXES = ("http://", "https://", "mailto:", "ftp://", "#")
+SKIP_PREFIXES = ("http://", "https://", "mailto:", "ftp://", "#", "//")
+
+
+def _strip_fenced_code(markdown: str) -> str:
+    """Remove CommonMark fenced code blocks (matching fence char and length >= opening)."""
+    out: list[str] = []
+    fence_char = ""
+    fence_len = 0
+    for line in markdown.splitlines(keepends=True):
+        stripped = line.rstrip("\r\n")
+        if not fence_char:
+            match = FENCE_OPEN_RE.match(stripped)
+            if match:
+                marker, info = match.group(1), match.group(2)
+                if marker[0] == "`" and "`" in info:
+                    out.append(line)
+                else:
+                    fence_char = marker[0]
+                    fence_len = len(marker)
+            else:
+                out.append(line)
+        else:
+            close_re = re.compile(rf"^[ ]{{0,3}}{re.escape(fence_char)}{{{fence_len},}}[ \t]*$")
+            if close_re.match(stripped):
+                fence_char = ""
+                fence_len = 0
+    return "".join(out)
 
 
 def _strip_code(markdown: str) -> str:
-    without_fences = FENCED_CODE_RE.sub("", markdown)
-    return INLINE_CODE_RE.sub("", without_fences)
+    return INLINE_CODE_RE.sub("", _strip_fenced_code(markdown))
 
 
 def _extract_target(raw: str) -> str:
@@ -63,6 +89,20 @@ def check_cn_en_parity(root: Path) -> list[str]:
     return errors
 
 
+def _reference_image_labels(cleaned: str) -> set[str]:
+    labels: set[str] = set()
+    for match in REF_IMAGE_RE.finditer(cleaned):
+        # Skip inline images ![alt](url) whose syntax overlaps the shortcut form.
+        end = match.end()
+        if match.group(2) is None and end < len(cleaned) and cleaned[end] == "(":
+            continue
+        label = match.group(2) if match.group(2) else match.group(1)
+        normalized = " ".join(label.strip().lower().split())
+        if normalized:
+            labels.add(normalized)
+    return labels
+
+
 def check_links(root: Path) -> tuple[list[str], int]:
     root_resolved = root.resolve()
     images_dir = root_resolved / "docs" / "images"
@@ -75,19 +115,25 @@ def check_links(root: Path) -> tuple[list[str], int]:
     for md in _collect_markdown_files(root_resolved):
         rel_md = md.relative_to(root_resolved).as_posix()
         cleaned = _strip_code(md.read_text(encoding="utf-8"))
+        image_ref_labels = _reference_image_labels(cleaned)
 
         matches: list[tuple[bool, str]] = [
             (bool(match.group(1)), match.group(2))
             for match in INLINE_LINK_RE.finditer(cleaned)
         ]
-        matches.extend((False, match.group(1)) for match in REF_DEF_RE.finditer(cleaned))
+        for ref_match in REF_DEF_RE.finditer(cleaned):
+            label = " ".join(ref_match.group(1).strip().lower().split())
+            matches.append((label in image_ref_labels, ref_match.group(2)))
 
         for is_image, raw in matches:
             target = _extract_target(raw)
             if not target:
                 continue
             checked += 1
-            resolved = (md.parent / target).resolve()
+            if target.startswith("/"):
+                resolved = (root_resolved / target.lstrip("/")).resolve()
+            else:
+                resolved = (md.parent / target).resolve()
             if not resolved.is_relative_to(root_resolved):
                 errors.append(f"broken link in {rel_md}: {target} escapes repository root")
                 continue
@@ -136,31 +182,84 @@ def _changed_files(base: str, head: str) -> list[str]:
     )
     diff_base = merge_base.stdout.strip() if merge_base.returncode == 0 else base
     diff = subprocess.run(
-        ["git", "diff", "--name-only", diff_base, head],
+        ["git", "diff", "-z", "--name-status", diff_base, head],
         capture_output=True,
         text=True,
         check=False,
     )
     if diff.returncode != 0:
         raise SystemExit(f"git diff failed: {diff.stderr.strip()}")
-    return [line.strip() for line in diff.stdout.splitlines() if line.strip()]
+    tokens = [token for token in diff.stdout.split("\0") if token]
+    changed: list[str] = []
+    idx = 0
+    while idx < len(tokens):
+        status = tokens[idx]
+        idx += 1
+        if status.startswith(("R", "C")):
+            if idx + 1 < len(tokens):
+                changed.append(tokens[idx])
+                changed.append(tokens[idx + 1])
+                idx += 2
+        elif idx < len(tokens):
+            changed.append(tokens[idx])
+            idx += 1
+    return changed
 
 
-def check_pr_docs_sync(base: str, head: str, pr_body: str) -> list[str]:
+def _matches_expected_doc(src_path: str, docs_cn_changed: set[str], root: Path) -> tuple[bool, str]:
+    """Check whether docs_cn_changed covers the AGENTS.md mirrored page for src_path."""
+    parts = Path(src_path).parts[2:]  # strip src/raser
+    if not parts:
+        return bool(docs_cn_changed - {"docs/cn/README.md"}), "docs/cn/<page>.md"
+    top = parts[0]
+    if top == "cli":
+        return "docs/cn/cli.md" in docs_cn_changed, "docs/cn/cli.md"
+    if top in ("core", "stages", "components", "lifecycle", "supports"):
+        if len(parts) >= 2:
+            stem = Path(parts[1]).stem
+            exact = f"docs/cn/{top}/{stem}.md"
+            if (root / exact).is_file():
+                return exact in docs_cn_changed, exact
+            if top == "lifecycle" and stem in ("new", "status"):
+                allowed = any(p.startswith("docs/cn/lifecycle/") for p in docs_cn_changed) or (
+                    "docs/cn/cli.md" in docs_cn_changed
+                )
+                return allowed, "docs/cn/lifecycle/*.md or docs/cn/cli.md"
+        allowed = any(p.startswith(f"docs/cn/{top}/") for p in docs_cn_changed)
+        return allowed, f"docs/cn/{top}/*.md"
+    allowed = bool(docs_cn_changed & {"docs/cn/architecture.md", "docs/cn/cli.md"})
+    return allowed, "docs/cn/architecture.md or docs/cn/cli.md"
+
+
+def _has_valid_docs_none(pr_body: str) -> bool:
+    plain_body = _strip_fenced_code(pr_body)
+    return DOCS_NONE_RE.search(plain_body) is not None
+
+
+def check_pr_docs_sync(base: str, head: str, pr_body: str, root: Path) -> list[str]:
     changed = _changed_files(base, head)
-    src_raser_changed = [path for path in changed if path.startswith("src/raser/")]
+    src_raser_changed = sorted({path for path in changed if path.startswith("src/raser/")})
     if not src_raser_changed:
         return []
-    docs_cn_changed = [path for path in changed if path.startswith("docs/cn/")]
-    if docs_cn_changed or DOCS_NONE_RE.search(pr_body):
+    if _has_valid_docs_none(pr_body):
         return []
-    listed = ", ".join(src_raser_changed[:10])
-    if len(src_raser_changed) > 10:
-        listed += f", ... (+{len(src_raser_changed) - 10} more)"
+
+    docs_cn_changed = {path for path in changed if path.startswith("docs/cn/")}
+    uncovered: list[str] = []
+    for src_path in src_raser_changed:
+        covered, expected = _matches_expected_doc(src_path, docs_cn_changed, root)
+        if not covered:
+            uncovered.append(f"{src_path} (expected {expected})")
+
+    if not uncovered:
+        return []
+    listed = ", ".join(uncovered[:10])
+    if len(uncovered) > 10:
+        listed += f", ... (+{len(uncovered) - 10} more)"
     return [
-        "PR changes src/raser/ without updating docs/cn/ or stating "
-        "`Docs: none (<reason>)` in the PR description. "
-        f"Changed src/raser/ files: {listed}"
+        "PR changes src/raser/ without updating the matching docs/cn/ page or "
+        "stating a standalone `Docs: none (<non-empty reason>)` line in the PR description. "
+        f"Uncovered changes: {listed}"
     ]
 
 
@@ -178,7 +277,7 @@ def main(argv: list[str] | None = None) -> int:
         if not args.base:
             raise SystemExit("--pr-sync-only requires --base <sha>")
         body = os.environ.get("PR_BODY", "") if args.pr_body is None else args.pr_body
-        errors.extend(check_pr_docs_sync(args.base, args.head, body))
+        errors.extend(check_pr_docs_sync(args.base, args.head, body, args.root.resolve()))
         if errors:
             for error in errors:
                 print(f"ERROR: {error}", file=sys.stderr)
@@ -196,7 +295,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Docs check failed with {len(errors)} error(s).", file=sys.stderr)
         return 1
 
-    print(f"Docs check passed (cn/en parity OK, {checked} relative links verified).")
+    print(
+        f"Docs check passed (cn/en parity OK, {checked} relative file paths verified; "
+        "fragment anchors not checked)."
+    )
     return 0
 
 

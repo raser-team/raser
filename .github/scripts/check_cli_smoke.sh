@@ -8,7 +8,10 @@ cd "$repo_root"
 tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/raser-cli-smoke.XXXXXX")
 trap 'rm -rf "$tmp_dir"' EXIT
 
+# Conda activation scripts (including Geant4 dataset hooks) read unset variables.
+set +u
 source env/setup_cvmfs.sh conda
+set -u
 export RASER_WORK_PATH="$tmp_dir/work"
 
 raser --version

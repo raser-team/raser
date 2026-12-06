@@ -2,6 +2,7 @@ name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
 
@@ -9,8 +10,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: >-
+    ci-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' }}
 
 jobs:
   environment:
@@ -74,10 +76,11 @@ jobs:
         shell: bash -el {0}
         env:
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           source env/setup_cvmfs.sh conda
           python -m ruff check .github/scripts
-          python .github/scripts/check_changed_src.py ruff --base "$BASE_SHA"
+          python .github/scripts/check_changed_src.py ruff --event "$EVENT_NAME" --base "$BASE_SHA"
 
   typecheck:
     needs: environment
@@ -106,10 +109,11 @@ jobs:
         shell: bash -el {0}
         env:
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           source env/setup_cvmfs.sh conda
           python -m mypy .github/scripts
-          python .github/scripts/check_changed_src.py mypy --base "$BASE_SHA"
+          python .github/scripts/check_changed_src.py mypy --event "$EVENT_NAME" --base "$BASE_SHA"
 
   docs:
     runs-on: ubuntu-22.04
@@ -197,4 +201,4 @@ jobs:
         shell: bash -el {0}
         run: bash .github/scripts/check_cli_smoke.sh
       - name: examples/ is left as checked out
-        run: test -z "$(git status --short examples/)"
+        run: test -z "$(git status --short --ignored=matching examples/)"

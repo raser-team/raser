@@ -46,7 +46,16 @@ def _build_distributions(root: Path, out_dir: Path, cache_dir: Path) -> tuple[Pa
     egg_info = root / "src" / "raser.egg-info"
     existed_before = egg_info.exists()
 
-    cmd = ["uv", "build", "--wheel", "--sdist", "--out-dir", str(out_dir)]
+    cmd = [
+        "uv",
+        "build",
+        "--python",
+        sys.executable,
+        "--wheel",
+        "--sdist",
+        "--out-dir",
+        str(out_dir),
+    ]
     has_build_deps = (
         importlib.util.find_spec("setuptools") is not None
         and importlib.util.find_spec("wheel") is not None
@@ -92,19 +101,22 @@ def _check_wheel(wheel_path: Path, expected: set[str], pyproject: dict) -> list[
         parser.read_string(zf.read(ep_files[0]).decode("utf-8"))
 
         project = pyproject["project"]
-        for name, target in project.get("scripts", {}).items():
-            actual = parser.get("console_scripts", name, fallback=None)
-            if actual != target:
-                errors.append(
-                    f"wheel console_scripts[{name!r}]={actual!r}, expected {target!r}"
-                )
+        expected_groups: dict[str, dict[str, str]] = {}
+        if project.get("scripts"):
+            expected_groups["console_scripts"] = dict(project["scripts"])
         for group, entries in project.get("entry-points", {}).items():
-            for name, target in entries.items():
-                actual = parser.get(group, name, fallback=None)
-                if actual != target:
-                    errors.append(
-                        f"wheel {group}[{name!r}]={actual!r}, expected {target!r}"
-                    )
+            expected_groups[group] = dict(entries)
+
+        actual_groups = {
+            section: dict(parser.items(section)) for section in parser.sections()
+        }
+        for group in sorted(set(expected_groups) | set(actual_groups)):
+            exp_map = expected_groups.get(group)
+            act_map = actual_groups.get(group)
+            if exp_map != act_map:
+                errors.append(
+                    f"wheel entry_points[{group!r}] mismatch: actual={act_map!r}, expected={exp_map!r}"
+                )
     return errors
 
 

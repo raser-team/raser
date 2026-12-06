@@ -27,24 +27,39 @@ def _commit_exists(ref: str) -> bool:
     return _git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}").returncode == 0
 
 
-def _resolve_base(base: str | None) -> str | None:
-    if base and _commit_exists(base):
-        return base
-    if _commit_exists("HEAD~1"):
-        return "HEAD~1"
-    return None
+def _split_nul(text: str) -> list[str]:
+    return [item for item in text.split("\0") if item]
 
 
-def _changed_src_python_files(base: str, head: str) -> list[str]:
-    merge_base = _git("merge-base", base, head)
-    diff_base = merge_base.stdout.strip() if merge_base.returncode == 0 else base
-    diff = _git("diff", "--name-only", "--diff-filter=ACMR", diff_base, head, "--", "src/")
+def _all_src_python_files() -> list[str]:
+    listed = _git("ls-files", "-z", "--", "src/")
+    if listed.returncode != 0:
+        raise SystemExit(f"git ls-files failed: {listed.stderr.strip()}")
+    return sorted(
+        path for path in _split_nul(listed.stdout) if path.endswith(".py") and Path(path).is_file()
+    )
+
+
+def _changed_src_python_files(base: str, head: str, event: str) -> list[str]:
+    if event == "pull_request":
+        merge_base = _git("merge-base", base, head)
+        diff_base = merge_base.stdout.strip() if merge_base.returncode == 0 else base
+    else:
+        diff_base = base
+    diff = _git(
+        "diff",
+        "-z",
+        "--name-only",
+        "--diff-filter=ACMR",
+        diff_base,
+        head,
+        "--",
+        "src/",
+    )
     if diff.returncode != 0:
         raise SystemExit(f"git diff failed: {diff.stderr.strip()}")
     return sorted(
-        line.strip()
-        for line in diff.stdout.splitlines()
-        if line.strip().endswith(".py") and Path(line.strip()).is_file()
+        path for path in _split_nul(diff.stdout) if path.endswith(".py") and Path(path).is_file()
     )
 
 
@@ -53,19 +68,30 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("tool", choices=("ruff", "mypy"))
     parser.add_argument("--base", default="")
     parser.add_argument("--head", default="HEAD")
+    parser.add_argument("--event", choices=("pull_request", "push"), default="pull_request")
     args = parser.parse_args(argv)
 
-    base = _resolve_base(args.base.strip())
-    if base is None:
-        print("No base commit available; skipping incremental src/ check.")
-        return 0
+    raw_base = args.base.strip()
+    if raw_base == ZERO_SHA:
+        files = _all_src_python_files()
+        range_label = f"all src/ at {args.head} (zero base SHA)"
+    elif raw_base:
+        if not _commit_exists(raw_base):
+            raise SystemExit(f"base commit {raw_base!r} cannot be resolved")
+        files = _changed_src_python_files(raw_base, args.head, args.event)
+        range_label = f"{raw_base[:12]}..{args.head}"
+    elif _commit_exists("HEAD~1"):
+        files = _changed_src_python_files("HEAD~1", args.head, args.event)
+        range_label = f"HEAD~1..{args.head}"
+    else:
+        files = _all_src_python_files()
+        range_label = f"all src/ at {args.head} (no parent commit)"
 
-    files = _changed_src_python_files(base, args.head)
     if not files:
-        print(f"No changed Python files under src/ ({base[:12]}..{args.head}).")
+        print(f"No changed Python files under src/ ({range_label}).")
         return 0
 
-    print(f"Running {args.tool} on {len(files)} changed src/ file(s):")
+    print(f"Running {args.tool} on {len(files)} changed src/ file(s) ({range_label}):")
     for path in files:
         print(f"  {path}")
 
