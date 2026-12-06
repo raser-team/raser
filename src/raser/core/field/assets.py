@@ -23,19 +23,24 @@ def field_pickle_path(directory, prefix, voltage):
 
 
 def weighting_contacts(device_dict):
-    """The mesh contacts the weighting potential is solved for.
+    """The mesh contacts the weighting potential is solved for, each of which
+    stores Capacitance_<V>V.json beside it.
 
     A device with a resistive layer has one: the contact of the layer, a plane
-    electrode to the carriers. Any other device has its readout contacts.
+    electrode to the carriers. Any other device has its readout contacts. Of
+    the layer only the key contact is read: its sheet resistance is not what
+    a field is solved from.
     """
-    if "resistive_layer" not in device_dict:
+    layer = device_dict.get("resistive_layer")
+    if layer is None:
         return [contact["name"] for contact in device_dict["read_out_contact"]]
-    if "contact" not in device_dict["resistive_layer"]:
+    contact = layer.get("contact")
+    if not contact:
         raise ValueError(
             f"The device {device_dict.get('det_name')} has a resistive layer but not the key "
             "resistive_layer.contact, the name of the mesh contact the layer lies on"
         )
-    return [device_dict["resistive_layer"]["contact"]]
+    return [contact]
 
 
 def resolve_field_pickle(directory, prefix, voltage):

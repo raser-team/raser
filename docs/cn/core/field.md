@@ -161,7 +161,7 @@ $$C_j = \frac{\varepsilon_r\,|Q_j|}{V_1} \tag{18}$$
 
 式 (16)、(18) 在 $\varepsilon_0$ 中求解、再乘回一个 $\varepsilon_r$，只在电极之间的电力线全在同一种介质里时严格成立，平板器件即是。条间的电力线有一部分经表面的氧化层与空气，这部分没有按它们自己的介电常数计，条间电容有偏。各区域用自己介电常数的做法见“分区域求解”第 8 条；TCAD 导入的场已经这样求（“TCAD 场的导入”第 5 步），没有这项偏差。
 
-阻性电荷共享层（器件文件有 `resistive_layer`）是连续的一片导体，对漂移的载流子是一个平面电极：权重势只求一个，是层所在的接触 `resistive_layer.contact` 置 $1$、其余电极置 $0$ 的解，在器件自己的网格上按式 (16) 求得，一维网格上即平板的权重势。RC 格点不各求权重势；总的感应电流落到哪几个 RC 格点由 [current.md](current.md) 按载流子的横向位置分配。
+阻性电荷共享层（器件文件有 `resistive_layer`）是连续的一片导体，对漂移的载流子是一个平面电极：权重势只求一个，是层所在的接触 `resistive_layer.contact` 置 $1$、其余电极置 $0$ 的解，在器件自己的网格上按式 (16) 求得，一维网格上即平板的权重势。RC 格点不各求权重势；总的感应电流落到哪几个 RC 格点由 [current.md](current.md) 按载流子的横向位置分配。器件文件有 `resistive_layer` 而 `resistive_layer.contact` 缺失、为 `null` 或空串时，`assets.weighting_contacts` 抛出 `ValueError`，写明器件名和这个键。
 
 ### 导电区的划分
 

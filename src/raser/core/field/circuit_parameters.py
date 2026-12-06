@@ -11,6 +11,7 @@ from ..model.constants import VACUUM_PERMITTIVITY_F_PER_M
 from ..model.material import Material
 from . import implanted_aluminium
 from .assets import field_pickle_path
+from .assets import weighting_contacts
 from .resistive_layer import resistive_grid
 from .resistive_layer import resistive_row
 from .device_circuit import planar_circuit
@@ -136,25 +137,6 @@ def undepleted_layer_of(my_d, solved=None):
 # stores, which the area factor of the device makes farad. A copy of
 # solver_section.CAPACITANCE_UNIT, which this module cannot import.
 WEIGHTING_CAPACITANCE_UNIT = {1: "F/cm^2", 2: "F/cm", 3: "F"}
-
-
-def weighting_contacts(device_dict):
-    """The mesh contacts whose weighting field stores Capacitance_<V>V.json.
-
-    Matches solver_section.weighting_contacts: a device with a resistive layer
-    has one, resistive_layer.contact; any other device has its read_out_contact
-    entries.
-    """
-    layer = device_dict.get("resistive_layer")
-    if layer is None:
-        return [contact["name"] for contact in device_dict["read_out_contact"]]
-    contact = layer.get("contact")
-    if contact is None:
-        raise ValueError(
-            f"The device {device_dict.get('det_name')} has a resistive layer but not the key "
-            "resistive_layer.contact, the name of the mesh contact the layer lies on"
-        )
-    return [contact]
 
 
 def weighting_capacitance(folder, my_d):

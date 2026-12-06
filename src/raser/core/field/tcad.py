@@ -18,8 +18,8 @@ from scipy.sparse.csgraph import connected_components
 
 from .assets import field_pickle_path
 from .circuit_parameters import VACUUM_PERMITTIVITY_F_CM
+from .assets import weighting_contacts
 from .circuit_parameters import WEIGHTING_CAPACITANCE_UNIT
-from .circuit_parameters import weighting_contacts
 from .conductive import conductive
 from .create_mesh import mesh_axes
 from .reading import Reading
