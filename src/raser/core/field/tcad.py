@@ -19,6 +19,7 @@ from scipy.sparse.csgraph import connected_components
 
 from .assets import field_pickle_path
 from .assets import weighting_contacts
+from .assets import written_whole
 from .circuit_parameters import VACUUM_PERMITTIVITY_F_CM
 from .circuit_parameters import WEIGHTING_CAPACITANCE_UNIT
 from .conductive import conductive
@@ -351,7 +352,7 @@ def capacitances(device, dimension, held_by, electrode):
 
 
 def _store(path, values, points, bias, dimension):
-    with open(path, "wb") as file:
+    with written_whole(path, "wb") as file:
         pickle.dump(
             {
                 "values": np.concatenate(values),
@@ -436,7 +437,7 @@ def _write_weighting(
                 "total": sum(to_others.values()),
                 "to": to_others,
             }
-            with open(capacitance, "w", encoding="utf-8") as stream:
+            with written_whole(capacitance) as stream:
                 json.dump(stored, stream, indent=1)
 
 

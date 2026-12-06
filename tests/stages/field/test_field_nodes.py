@@ -293,6 +293,48 @@ def test_an_imported_field_without_the_capacitances_of_its_electrode_gets_them_f
     assert "already solved" in capsys.readouterr().out
 
 
+# Deliberate change: _write_weighting opening Capacitance_200V.json itself
+# (`written_whole` left out): what the write that fails leaves under that name
+# makes the node ready, and the next import finds no file to write.
+@pytest.mark.devsim
+def test_an_import_that_fails_while_it_writes_the_capacitances_leaves_no_file_and_the_next_one_writes_them(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from raser.core.field import tcad
+    from raser.core.field.circuit_parameters import VACUUM_PERMITTIVITY_F_CM
+
+    tdr = project / "solved.tdr"
+    tdr.write_bytes(b"a solution at 200 V")
+    monkeypatch.setattr(tcad, "bias_of", lambda tdr, electrode, asked=None: 200.0)
+    monkeypatch.setattr(tcad, "import_tdr", _slab_from_tdr)
+    device = _device()
+    parsed = _parsed(device, "-ext", str(tdr))
+    # as an import left it before the capacitances of an electrode were written
+    folder = _node(project, device, "-ext", str(tdr), solved={"potential": [200.0], "weighting": [200.0]})
+    of_top = folder / "weightingfield" / "top"
+    of_top.mkdir(parents=True)
+    (of_top / "Potential_200V.pkl").write_bytes(b"the potential of the earlier import")
+
+    def no_space_left(stored: dict[str, Any], stream: Any, **_: Any) -> None:
+        stream.write('{"unit": "F/cm^2", "of": "top", "tot')
+        raise OSError("No space left on device")
+
+    with monkeypatch.context() as failing:
+        failing.setattr(tcad, "json", SimpleNamespace(dump=no_space_left, dumps=json.dumps, loads=json.loads))
+        with pytest.raises(OSError, match="No space left on device"):
+            field.solve(parsed)
+
+    assert [path.name for path in of_top.iterdir()] == ["Potential_200V.pkl"]
+    assert field.ready(parsed, {"device": device}) is None
+
+    field.solve(parsed)
+
+    stored = json.loads((of_top / "Capacitance_200V.json").read_text())
+    # of the 6 um of silicon that do not conduct
+    assert stored["total"] == pytest.approx(VACUUM_PERMITTIVITY_F_CM * 11.9 / 6e-4, rel=1e-6, abs=0)
+    assert field.ready(parsed, {"device": device}) == folder
+
+
 # Deliberate change: point_name always writing the flux.
 def test_the_point_of_a_field_is_named_by_its_bias_and_by_a_flux_that_is_not_the_one_of_the_device() -> None:
     device = {**_device(), "irradiation": {"irradiation_model": "Perugia", "irradiation_flux": 0.0}}
