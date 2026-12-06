@@ -7,7 +7,7 @@ Description:  interaction.py
 
 from typing import Any
 
-from raser.core.deposit.geant4.g4ppyy_runtime import g4b, hand_to_geant4
+from raser.core.deposit.geant4.g4ppyy_runtime import claim_run, g4b, hand_to_geant4
 from raser.supports.paths import component_path
 
 from ..deposits import Deposits, deposits_of_steps, joined
@@ -66,11 +66,30 @@ class GeneralG4Interaction:
                 "raser.core.deposit.view_geometry.view_geometry"
             )
 
-        self.my_g4d: Any
+        self.my_g4d: Any = None
         self.devices = devices
         self.layout = layout
         self.geant4_model = g4_dic["geant4_model"]
+        self.rand_engine = None
+        self.physics_list = None
+        self.step_limiter_physics = None
+        self.decay_physics = None
+        self.action_initialization = None
+        self._closed = False
 
+        claim_run()
+        try:
+            self._set_up(g4_dic, g4_seed, MyDetectorConstruction, MyActionInitialization)
+            self.beam_on()
+        except BaseException:
+            # Geant4 already holds part of a run that failed
+            self.close()
+            raise
+
+    def _set_up(self, g4_dic, g4_seed, MyDetectorConstruction, MyActionInitialization):
+        """Builds the run and gives it to the run manager."""
+        devices = self.devices
+        layout = self.layout
         if (
             self.geant4_model == "gdml_import"
             and MyDetectorConstruction is GeneralDetectorConstruction
@@ -96,7 +115,6 @@ class GeneralG4Interaction:
         self.physics_list.RegisterPhysics(self.step_limiter_physics)
         # A source of nuclides: Geant4 decays them, whatever their lifetime.
         self.nuclides = g4_dic.get("nuclides")
-        self.decay_physics = None
         if self.nuclides is not None:
             self.decay_physics = g4b.G4RadioactiveDecayPhysics()
             self.physics_list.RegisterPhysics(self.decay_physics)
@@ -151,10 +169,6 @@ class GeneralG4Interaction:
             ),
         )
         self.g4RunManager.SetUserInitialization(self.action_initialization)
-
-        self.beam_on()
-
-        self._closed = False
 
     def beam_on(self):
         UImanager = g4b.G4UImanager.GetUIpointer()
@@ -227,16 +241,22 @@ class GeneralG4Interaction:
         )
 
     def close(self):
+        """Gives Geant4 everything this run built, whether or not the run
+        got as far as using it: Python deletes none of it, but the parser of
+        a GDML file, which nothing in Geant4 deletes."""
         if self._closed:
             return
 
         detector = self.my_g4d
-        hand_to_geant4(vars(detector))
-        hand_to_geant4(detector)
+        if detector is not None:
+            hand_to_geant4(
+                {k: v for k, v in vars(detector).items() if k != "imported_parser"}
+            )
+            hand_to_geant4(detector)
         hand_to_geant4(self.step_limiter_physics)
         hand_to_geant4(self.decay_physics)
         hand_to_geant4(self.physics_list)
-        for action in self.action_initialization.actions:
+        for action in getattr(self.action_initialization, "actions", ()):
             hand_to_geant4(vars(action))
             hand_to_geant4(action)
         hand_to_geant4(self.action_initialization)

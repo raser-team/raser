@@ -1,6 +1,6 @@
 #!/usr/bin/env python3 
 import math
-from raser.core.deposit.geant4.g4ppyy_runtime import g4b
+from raser.core.deposit.geant4.g4ppyy_runtime import claim_run, g4b, hand_to_geant4, volumes_to_geant4_on_error
 g4b.include("G4VUserDetectorConstruction.hh")
 g4b.include("G4UserLimits.hh")
 g4b.include("G4VUserActionInitialization.hh")
@@ -25,6 +25,7 @@ def simulate_bunches(g4_dic, seed, my_d):
     energies [MeV], and the energy left in the pad [MeV]. A bunch without a
     step in a pad holds [[0, 0, 0]] and [0] there.
     """
+    claim_run()
     global s_eventIDs,s_edep_devices,s_p_steps,s_energy_steps
     s_eventIDs,s_edep_devices,s_p_steps,s_energy_steps = {}, {}, {}, {}
 
@@ -40,14 +41,27 @@ def simulate_bunches(g4_dic, seed, my_d):
                 s_edep_devices[f'detector_{k}'][f'{m}_{n}'] = []
                 s_p_steps[f'detector_{k}'][f'{m}_{n}'] = []
                 s_energy_steps[f'detector_{k}'][f'{m}_{n}'] = []
-        
+
+    # Geant4 deletes what the run built, whether or not the run got as far
+    # as using it: Python deletes none of it.
+    built = []
+    try:
+        _shoot(g4_dic, seed, my_d, built)
+    finally:
+        hand_to_geant4(built)
+    return s_p_steps, s_energy_steps, s_edep_devices
+
+
+def _shoot(g4_dic, seed, my_d, built):
     runManager = g4b.G4RunManager.GetRunManager() or g4b.G4RunManager()
     rand_engine= g4b.cppyy.gbl.CLHEP.RanecuEngine()
+    built.append(rand_engine)
     g4b.cppyy.gbl.CLHEP.HepRandom.setTheEngine(rand_engine)
     g4b.cppyy.gbl.CLHEP.HepRandom.setTheSeed(seed)
     UImanager = g4b.G4UImanager.GetUIpointer()
 
     physicsList = g4b.FTFP_BERT()
+    built.append(physicsList)
     physicsList.SetVerboseLevel(0)
     # the physics list deletes what is registered in it: python must not
     stepLimiterPhysics = g4b.G4StepLimiterPhysics()
@@ -56,6 +70,7 @@ def simulate_bunches(g4_dic, seed, my_d):
     runManager.SetUserInitialization(physicsList)
 
     detConstruction = cflmDetectorConstruction(g4_dic, my_d)
+    built += [detConstruction, vars(detConstruction)]
     runManager.SetUserInitialization(detConstruction)
 
     actionInitialization = cflmaActionInitialization(detConstruction,
@@ -65,6 +80,8 @@ def simulate_bunches(g4_dic, seed, my_d):
                                                     g4_dic['par_energy'],
                                                     g4_dic['NumofGun']
                                                     )
+    # with the actions that Build() makes
+    built += [actionInitialization, vars(actionInitialization)]
     runManager.SetUserInitialization(actionInitialization)
             
     UImanager = g4b.G4UImanager.GetUIpointer()
@@ -78,11 +95,10 @@ def simulate_bunches(g4_dic, seed, my_d):
     actionInitialization.fDetConstruction = None
     actionInitialization.actions[3].fDetConstruction = None
 
-    return s_p_steps, s_energy_steps, s_edep_devices
-
 
 class cflmDetectorConstruction(g4b.G4VUserDetectorConstruction):
 
+    @volumes_to_geant4_on_error
     def __init__(self, g4_dic, my_d):
         super().__init__()
         self.solid = {}

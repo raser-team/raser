@@ -16,6 +16,7 @@ import json, sys
 from raser.core.device.build_device import Detector
 from raser.core.deposit.simulate_deposits import simulate_deposits
 from raser.core.seeding import seed_generators
+from raser.supports import process
 
 case = json.loads(sys.argv[1])
 seed_generators(case["seed"])
@@ -33,6 +34,7 @@ deposits = simulate_deposits(
 )
 fields = ("event", "detector", "x", "y", "z", "t", "e")
 print("RESULT " + json.dumps([{f: getattr(e, f) for f in fields} for e in deposits.events]))
+process.close()
 """
 
 
@@ -43,8 +45,8 @@ def _simulate(case):
         text=True,
         check=False,
     )
+    assert done.returncode == 0, done.stdout[-2000:] + done.stderr[-2000:]
     lines = [line for line in done.stdout.splitlines() if line.startswith("RESULT ")]
-    assert lines, done.stdout[-2000:] + done.stderr[-2000:]
     return json.loads(lines[-1][len("RESULT ") :])
 
 

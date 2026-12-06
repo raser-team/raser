@@ -13,6 +13,12 @@ def at_process_end(callback: Callable[[], None]) -> None:
 
 
 def close() -> None:
-    """Run the registered callbacks once, latest registration first."""
-    while _callbacks:
-        _callbacks.pop()()
+    """Run the registered callbacks, latest registration first. A callback
+    is taken off the list before it runs, so each runs once however many
+    calls of close(), nested or from other threads, are under way."""
+    while True:
+        try:
+            callback = _callbacks.pop()
+        except IndexError:
+            return
+        callback()
