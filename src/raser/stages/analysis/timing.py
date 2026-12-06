@@ -1,5 +1,7 @@
 """Times of the events of one point of an experiment."""
 
+from typing import Any
+
 import numpy as np
 
 from raser.core.analysis.resolution import core_width
@@ -70,8 +72,8 @@ def event_times(tables):
                 "the time of an event with several electrodes is not settled"
             )
     names = ["job", "event", "ToA", "ToT", "amplitude", "baseline", "noise", "truth", "CoG"]
-    columns = {name: [] for name in names}
-    named_fractions = {}
+    columns: dict[str, list[Any]] = {name: [] for name in names}
+    named_fractions: dict[int, float] = {}
     for place, experiment, nodes, table in tables:
         # The keys of a table must be unique before any event is read: two
         # equal fractions would fill one column twice and leave the other
