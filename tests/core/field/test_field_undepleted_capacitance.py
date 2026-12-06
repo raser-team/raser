@@ -154,9 +154,14 @@ def solve(
             specific_pf, _ = saved_point.capacitance(
                 Detector(NAME), folder, voltage, at
             )
-            conductance = -devsim.get_circuit_node_value(
-                node="V1.I", solution="ssac_real"
+            # G_p = Re(-I / V_ac), of the complex current of the source and
+            # the complex excitation it holds, as the capacitance is Im of it
+            current = complex(
+                devsim.get_circuit_node_value(node="V1.I", solution="ssac_real"),
+                devsim.get_circuit_node_value(node="V1.I", solution="ssac_imag"),
             )
+            excitation = complex(at["ac"]["real"], at["ac"]["imaginary"])
+            conductance = (-current / excitation).real
             point.admittance.append(
                 complex(conductance, 2 * np.pi * frequency * 1e-12 * specific_pf)
             )
@@ -315,7 +320,6 @@ def test_charge_on_the_contact_and_flux_out_of_the_conductor_give_one_capacitanc
 
     on_contact = diode[voltage].weighting["to"]
     assert set(out_of_conductor) == set(on_contact) == {"bot"}
-    # eps_0 is 8.85e-14 F/cm in the solve of devsim, 0.05% below the value here
     assert out_of_conductor["bot"] == pytest.approx(on_contact["bot"], rel=1e-3, abs=0)
     assert out_of_conductor["bot"] > 1.3 * PERMITTIVITY_F_CM / THICKNESS_CM
 
