@@ -268,7 +268,7 @@ $$h_s(t_0) = h_s \cdot \mathbb{I}\bigl(t_0 \le t_s \le t_0 + W\bigr), \qquad \ex
    6. 执行 `/run/initialize`；给了 `picture` 且 `drawn > 0` 时打开离屏绘图（见“图”）；`BeamOn(total_events)`。
    7. 事例记录：事例结束时，按式 (19) 对每个槽位 $s$ 计算有源层内总沉积 $E_s$：若 $E_s > 0$ 且满足 `windows[s]`（`None` 一侧不检查），记该槽位命中（$h_s = 1$）并取该槽位最早一个沉积步的全局时间为 $t_s$；否则未命中（$h_s = 0$）。不卡时间窗（`coincidence_window_ns` 为 `None`）时直接用 $\{h_s\}$ 对 `require` 求值；否则依次以各命中槽位的 $t_s$ 作左端点 $t_0$，按式 (20) 将命中时刻落在 $[t_0, t_0 + W]$ 内的槽位算作命中并对 `require` 求值，存在令 `require` 为真的 $t_0$ 时判定满足记录条件。随后若 `observers` 中有实现 `event(event, energies, first_times)` 的观察者则调用之；若返回 `False`，则否决该事例（不记录并使 `vetoed_events` 加 `1`）。被记录的事例保留所有槽位的沉积步。按记录数运行时，记录数达到 `recorded_events` 即 `AbortRun`；生成事例数 `generated_events` 取已结束的全部生成事例数（对带准直孔的源，即从出射分布发出的衰变数）。按生成数运行时 `generated_events = total_events`。
    8. `deposits()`：按记录数运行而记录数仍少于 `recorded_events` 时抛 `RuntimeError`（`... events asked for were recorded when the limit of ... generated events was reached ...`）。否则把各步位置由 Geant4 世界坐标按所在槽位式 (18) 的逆变换换到该槽位器件的器件坐标；对每块器件用 `deposits_of_steps(<槽位名>, ...)` 去掉 $E_k \le 0$ 的步，一个事例的各器件沉积步按 `devices` 的顺序首尾相接，去掉没有剩余步的事例。事例号是 Geant4 的 `eventID`。
-   9. 运行正常结束、出错，或在第 4 至 6 步中途失败（含 `KeyboardInterrupt`），最后都调用 `close()`，用 `hand_to_geant4` 把这次运行建出的对象交给 Geant4：几何（探测器构造及其属性里的体）；物理表；各用户动作及其属性；动作初始化；随机引擎。交出的对象 Python 不再删：交给运行管理器的由它在进程结束时删除，没来得及交给运行管理器的留到进程结束。其中若有对象仍由 Python 持有，它会被 Python 与运行管理器各删一次，进程退出时段错误。构造函数自己出错的探测器不在其中：它没有交给过 Geant4，连同已建的体由 Python 删除。
+   9. 运行正常结束、出错，或在第 4 至 6 步中途失败（含 `KeyboardInterrupt`），最后都调用 `close()`，用 `hand_to_geant4` 把这次运行建出的对象交给 Geant4：几何（探测器构造及其属性里的体；GDML 的 parser 除外，Geant4 里没有对象删它，仍归 Python）；物理表；各用户动作及其属性；动作初始化；随机引擎。交出的对象 Python 不再删：交给运行管理器的由它在进程结束时删除，其余的留到进程结束（CLHEP 只借用随机引擎的指针）。其中若有对象仍由 Python 持有，它会被 Python 与运行管理器各删一次，进程退出时段错误。探测器的构造函数自己出错时，已建出的物理体、逻辑体和实体当场交给 Geant4：它们一建出就登记在 Geant4 的体表里，放置的子体还指着母体；探测器对象没有交给过 Geant4，仍由 Python 删除。运行管理器和可视化管理器由 `process.close()` 释放：`raser` 命令结束时调用它，脚本直接调用 `simulate_deposits` 或 `view_geometry` 时由脚本在最后调用 `process.close()`。
 5. **写入出射概率与观察者记账**：源含 `nuclides` 且带 `collimator` 时取所用出射分布的出射概率 $\varepsilon$（单块为式 (24)；一个作业用到多块时取所用各块的 `sum(emitted) / sum(decays)`）写入 `emission_probability`，否则为 `1.0`；将 `dropped_primaries` 与 `vetoed_events` 写入 `Deposits`（无观察者时均为 `0`）。
 6. **电离**：对每个事例调用 `ionized_pairs(event, material, fano)`，每一步的 `material` 取它所在槽位器件的 `material`。材料不在 `PAIR_ENERGY_EV` 中时抛 `ValueError`；`fano=True` 而材料不在 `FANO_FACTOR` 中时抛 `ValueError`。每个事例从自己的流 `stream(f"ionization/{event.event}")` 抽样，所以一个事例的对数与其前记录了哪些事例无关。
 
@@ -346,7 +346,7 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 2. 以 `generated = events`、无能量窗合成配置并转动。
 3. 占用本进程唯一的一次 Geant4 运行（见“Geant4 分支”第 4 步；已被占用时抛 `RuntimeError`，不建会话）。驱动不在 `DAWNFILE`、`HEPREPFILE`、`K3DJUPYTER`、`MPLJUPYTER`、`TSG`、`TSG_FILE`、`TSG_OFFSCREEN`、`VRML2FILE` 中时，先建 `G4UIExecutive` 会话；再构建与“Geant4 分支”相同的几何和动作。
 4. 打开驱动（`register_driver` 为 g4ppyy 补注册 `TSG_OFFSCREEN`、`TSG_QT_GLES`、`OGL`、`VRML2FILE`、`ATREE`）。TSG 且给了 `output` 时设 PNG 输出 `<output>.png`。`gdml_import` 执行组件 `deposit/vis_pcb.mac`，否则执行 `deposit/init_vis.mac` 与 `deposit/vis.mac`；宏不在组件路径中时抛 `FileNotFoundError`。OGL 且给了 `output` 时设白底、矢量打印、`2000 × 2000`、文件名 `output`。
-5. `BeamOn(events)`，然后刷新视图并导出图片。有会话时进入交互，关窗后返回。任一 Geant4 命令返回非零状态时抛 `RuntimeError`（`Geant4 refused the command ...`）。无论是否出错，建出的对象都按“Geant4 分支”第 9 步交给 Geant4。
+5. `BeamOn(events)`，然后刷新视图并导出图片。有会话时进入交互，关窗后返回。任一 Geant4 命令返回非零状态时抛 `RuntimeError`（`Geant4 refused the command ...`）。无论是否出错，建出的对象都按“Geant4 分支”第 9 步交给 Geant4；可视化管理器是进程共用的那一个，`view_geometry` 不交出它，它留给 `process.close()` 释放。
 
 ## 软件实现
 
@@ -362,7 +362,7 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 - `geant4/interaction.py`：`GeneralG4Interaction`，一次 Geant4 运行的建立、运行、记录与释放。
 - `geant4/detector_construction.py`、`geant4/g4_gdml_import.py`：几何与材料；后者导入外部 GDML。
 - `geant4/action_initialization.py`、`primary_generator_action.py`、`nuclide_source.py`、`event_action.py`、`stepping_action.py`、`run_action.py`：Geant4 用户动作，分别负责组装、束流发射、核素与衰变产物、事例记录、步记录和运行设置。
-- `geant4/drivers.py`：为 g4ppyy 注册可视化驱动。`geant4/g4ppyy_runtime.py`：先导入 h5py 再导入 g4ppyy（CVMFS 上的 Geant4 会把 LCG 的 HDF5 带进进程，之后才导入的 h5py 把 HDF5 调用接到它上面，报 `ValueError: Not a datatype`），`claim_run()` 占用本进程唯一的一次 Geant4 运行，再次调用抛 `RuntimeError`；进程结束时先释放可视化管理器再释放运行管理器；`hand_to_geant4(value)` 把 `value` 里 Python 持有的 Geant4 对象交给 Geant4 删除，字典、列表、元组、集合任意嵌套都逐个交出。
+- `geant4/drivers.py`：为 g4ppyy 注册可视化驱动。`geant4/g4ppyy_runtime.py`：先导入 h5py 再导入 g4ppyy（CVMFS 上的 Geant4 会把 LCG 的 HDF5 带进进程，之后才导入的 h5py 把 HDF5 调用接到它上面，报 `ValueError: Not a datatype`），`claim_run()` 占用本进程唯一的一次 Geant4 运行，再次调用或在管理器释放之后调用抛 `RuntimeError`；`process.close()` 时先释放可视化管理器（g4ppyy 登记在它上面的图形系统由它删除）再释放运行管理器；`hand_to_geant4(value)` 把 `value` 里 Python 持有的 Geant4 对象交给 Geant4 删除，字典、列表、元组、集合任意嵌套都逐个交出。
 - `toy_mip.py`：`ToyMIPLineSource`、`ToyMIPInteraction`，供算法测试用的直线 toy MIP 载流子团。`energy_loss.py`：Fano 抽样 `sample_fano_pairs` 与 Landau 抽样 `sample_landau_energy_loss`。`carrier_list.py`：`PixelCarrierListFromG4P`，把 Geant4 的步换成像素器件的载流子列表。
 
 ### 核心数据结构

@@ -181,7 +181,7 @@ Memory increase: RSS = 1.50 MB, VMS = 0.00 MB
    - 需要 ROOT 的模块自行 `import ROOT` 或 `import cppyy`。命令执行期间若抛出 `ModuleNotFoundError as error` 且 `error.name in ROOT_MODULES`（即属于 `{"ROOT", "cppyy"}`），命令行入口捕获它并改用 `ROOT_MISSING` 向 `sys.stderr` 打印提示后以退出码 `1` 退出；其余 `ModuleNotFoundError` 原样重新抛出。
 2. **去重注册与逆序执行清理回调（`at_process_end(callback)`、`close()`）**：
    - `at_process_end(callback)` 检查 `if callback not in _callbacks`；仅当 `callback` 尚未存在于模块列表 `_callbacks` 中时将其追加到末尾，同一个回调多次注册只保留首次加入的那一条；
-   - `close()` 在命令行入口 `main()` 的 `finally` 块中调用，命令成功或出错退出时都会触发。函数循环用 `_callbacks.pop()` 弹出最后注册的回调再执行它，列表弹空（`IndexError`）时返回，按后进先出（LIFO）顺序每个回调只运行一次：弹出先于执行，所以回调里再调 `close()`、或几个线程同时调 `close()`，都不会让一个回调运行两次；若某个回调抛出异常，清理立即停止并把异常向外抛出，该回调不再运行，尚未弹出的回调留在 `_callbacks` 列表里。
+   - `close()` 在命令行入口 `main()` 的 `finally` 块中调用，命令成功或出错退出时都会触发。函数循环用 `_callbacks.pop()` 弹出最后注册的回调再执行它，列表弹空（`IndexError`）时返回，回调按后进先出（LIFO）顺序弹出，每个至多运行一次：弹出先于执行，所以回调里再调 `close()`、或几个线程同时调 `close()`，都不会让一个回调运行两次，其中一次 `close()` 可以在另一次弹出的回调还在运行时就返回；若某个回调抛出异常，清理立即停止并把异常向外抛出，该回调不再运行，尚未弹出的回调留在 `_callbacks` 列表里。
 3. **函数调用前后的进程内存采样（`memory_decorator(func)`）**：
    - 通过 `functools.wraps(func)` 包装 `func`。每次调用 `wrapper(*args, **kwargs)` 时，先取 `process = psutil.Process()` 并读取 `mem_info_before = process.memory_info()`；
    - 将调用前的常驻集大小与虚拟内存大小由字节（$\text{B}$）换算为兆字节（$\text{MB}$）：

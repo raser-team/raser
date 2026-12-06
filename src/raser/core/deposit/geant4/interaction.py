@@ -242,13 +242,16 @@ class GeneralG4Interaction:
 
     def close(self):
         """Gives Geant4 everything this run built, whether or not the run
-        got as far as using it: Python deletes none of it."""
+        got as far as using it: Python deletes none of it, but the parser of
+        a GDML file, which nothing in Geant4 deletes."""
         if self._closed:
             return
 
         detector = self.my_g4d
         if detector is not None:
-            hand_to_geant4(vars(detector))
+            hand_to_geant4(
+                {k: v for k, v in vars(detector).items() if k != "imported_parser"}
+            )
             hand_to_geant4(detector)
         hand_to_geant4(self.step_limiter_physics)
         hand_to_geant4(self.decay_physics)

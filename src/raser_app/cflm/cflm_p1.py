@@ -1,6 +1,6 @@
 #!/usr/bin/env python3 
 import math
-from raser.core.deposit.geant4.g4ppyy_runtime import claim_run, g4b, hand_to_geant4
+from raser.core.deposit.geant4.g4ppyy_runtime import claim_run, g4b, hand_to_geant4, volumes_to_geant4_on_error
 g4b.include("G4VUserDetectorConstruction.hh")
 g4b.include("G4UserLimits.hh")
 g4b.include("G4VUserActionInitialization.hh")
@@ -98,6 +98,7 @@ def _shoot(g4_dic, seed, my_d, built):
 
 class cflmDetectorConstruction(g4b.G4VUserDetectorConstruction):
 
+    @volumes_to_geant4_on_error
     def __init__(self, g4_dic, my_d):
         super().__init__()
         self.solid = {}

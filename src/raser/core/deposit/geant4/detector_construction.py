@@ -5,7 +5,7 @@ Description:  detector_construction.py
 @version    : 2.0
 """
 
-from raser.core.deposit.geant4.g4ppyy_runtime import g4b
+from raser.core.deposit.geant4.g4ppyy_runtime import g4b, volumes_to_geant4_on_error
 
 from ..along_beam import check_materials, check_objects, objects_of
 from ..simulate_deposits import world_half_side
@@ -23,6 +23,7 @@ SIC = {"density": 3.211, "elements": {"Si": 50, "C": 50}}
 class GeneralDetectorConstruction(g4b.G4VUserDetectorConstruction):
     "My Detector Construction"
 
+    @volumes_to_geant4_on_error
     def __init__(self, devices, layout, g4_dic, maxStep=0.5):
         """The world, the objects and one logical volume for each slot, laid
         out as `layout` says (raser.core.deposit.along_beam): the slot is

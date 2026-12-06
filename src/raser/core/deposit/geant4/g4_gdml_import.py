@@ -8,7 +8,7 @@ Device volume so both can be inspected together in Geant4.
 import os
 import xml.etree.ElementTree as ET
 
-from raser.core.deposit.geant4.g4ppyy_runtime import g4b
+from raser.core.deposit.geant4.g4ppyy_runtime import g4b, volumes_to_geant4_on_error
 
 from ..simulate_deposits import WORLD_HALF_SIDE
 from .detector_construction import GeneralDetectorConstruction
@@ -172,6 +172,7 @@ class GDMLDetectorConstruction(GeneralDetectorConstruction):
          not for final physics production.
     """
 
+    @volumes_to_geant4_on_error
     def __init__(self, my_d, g4_dic, detector_material, maxStep=0.5):
         g4b.G4VUserDetectorConstruction.__init__(self)
         self.solid = {}
@@ -382,7 +383,8 @@ class GDMLDetectorConstruction(GeneralDetectorConstruction):
         translation = g4b.G4ThreeVector(position_um[0] * g4b.um,
                                         position_um[1] * g4b.um,
                                         position_um[2] * g4b.um)
-        rotation = self._build_rotation()
+        # the placement keeps a pointer to its rotation
+        self.rotation = rotation = self._build_rotation()
         placement_name = self.gdml_cfg.get('placement_name', 'ImportedGDML')
 
         self.logical[placement_name] = imported_logical

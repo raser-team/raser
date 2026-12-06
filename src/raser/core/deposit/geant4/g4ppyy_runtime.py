@@ -1,6 +1,7 @@
 """The Geant4 runtime: g4ppyy, the one run of a process and the release of
 the global managers."""
 
+import functools
 import threading
 
 # h5py first: a Geant4 built against another HDF5 (the LCG one on CVMFS)
@@ -55,14 +56,41 @@ def hand_to_geant4(value):
         value.__python_owns__ = False
 
 
+def volumes_to_geant4_on_error(construct):
+    """For the constructor of a detector that keeps its volumes in the dicts
+    physical, logical and solid. Geant4 has every volume in its stores from
+    the moment it is made, and a placed volume refers to its mother: when
+    the constructor raises, the volumes made so far are Geant4's to delete.
+    The detector itself was given to nobody and stays Python's."""
+
+    @functools.wraps(construct)
+    def constructed(self, *arguments, **keywords):
+        try:
+            construct(self, *arguments, **keywords)
+        except BaseException:
+            hand_to_geant4([vars(self).get(n) for n in ("physical", "logical", "solid")])
+            raise
+
+    return constructed
+
+
 def _release():
-    # g4ppyy creates both managers on import. Geant4 visualization keeps
-    # pointers into the run manager; release it first.
-    for name in ("VisExecutive", "RunManager"):
-        manager = getattr(g4b._managers, name, None)
-        if hasattr(manager, "__destruct__"):
-            manager.__destruct__()
-            setattr(g4b._managers, name, None)
+    # no run starts once the managers are gone
+    _the_run.acquire(blocking=False)
+    # g4ppyy creates both managers on import
+    managers = g4b._managers
+    vis, managers.VisExecutive = managers.VisExecutive, None
+    run, managers.RunManager = managers.RunManager, None
+    try:
+        # Geant4 visualization keeps pointers into the run manager: it goes
+        # first. It deletes the graphics systems registered on it, which
+        # g4ppyy keeps as its attributes; Disable() takes it out of
+        # G4VVisManager::GetConcreteInstance().
+        hand_to_geant4(vars(vis))
+        vis.Disable()
+        vis.__destruct__()
+    finally:
+        run.__destruct__()
 
 
 process.at_process_end(_release)
