@@ -106,6 +106,17 @@ def test_only_a_capacitance_curve_refuses_an_excitation_of_zero_before_any_solve
     assert solved == []
 
 
+@pytest.mark.parametrize("frequency_hz", [0.0, math.nan, math.inf])
+def test_a_noise_curve_refuses_a_frequency_it_cannot_be_solved_at_before_any_solve(
+    solved: list[str], frequency_hz: float
+) -> None:
+    paras = {"frequency": frequency_hz, "acreal": 1.0, "acimag": 0.0}
+
+    with pytest.raises(ValueError, match="frequency"):
+        loop_section.loop_section(paras, "d", "r", None, False, "folder", with_noise=True)
+    assert solved == []
+
+
 def _ramp_on_a_line(monkeypatch: pytest.MonkeyPatch, fails_at: float | None = None):
     """A ramp over a fake devsim whose solution at a bias is bias * (0, 0.5, 1)
     for the potential and bias + 1 for both carriers. Returns the ramp and the

@@ -198,7 +198,7 @@ $$a = \frac{N_v(T)}{g}\exp\!\left(-\frac{\Delta E(N_A)}{k T}\right), \qquad s = 
 
 $$p = \frac{2 s}{t + \sqrt{t^2 + 4}} \tag{23}$$
 
-Eq. (23) is the positive root of $p^2 + (N_D + a)\,p - a\,(N_A - N_D) = 0$ written without a subtraction: in freeze-out, where $p$ is tens of orders of magnitude below $N_D$, it keeps all its significant digits. $s$ is computed as $\sqrt{(N_v/g)(N_A - N_D)}$ times $\exp\!\left(-\Delta E/(4 k T)\right)$ twice, so that $s$ is still a number where $a$ is below the smallest positive float. For $s = 0$ ($N_A = N_D$, or $s$ itself below the smallest positive float) $p = 0$; $N_A < N_D$ raises `ValueError`.
+Eq. (23) is the positive root of $p^2 + (N_D + a)\,p - a\,(N_A - N_D) = 0$ written without a subtraction, which avoids cancellation: in freeze-out, where $p$ is tens of orders of magnitude below $N_D$, its error is only the rounding of double precision. Below the smallest positive normal float (about $2.2\times10^{-308}\ \text{cm}^{-3}$) $p$ loses its significant digits one by one, and further down it rounds to $0$. $s$ is computed as $\sqrt{(N_v/g)(N_A - N_D)}$ times $\exp\!\left(-\Delta E/(4 k T)\right)$ twice, so that $s$ is still a number where $a$ is below the smallest positive float. For $s = 0$ ($N_A = N_D$, or $s$ itself below the smallest positive float) $p = 0$; $N_A < N_D$ raises `ValueError`.
 
 where:
 

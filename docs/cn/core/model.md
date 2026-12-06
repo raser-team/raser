@@ -198,7 +198,7 @@ $$a = \frac{N_v(T)}{g}\exp\!\left(-\frac{\Delta E(N_A)}{k T}\right), \qquad s = 
 
 $$p = \frac{2 s}{t + \sqrt{t^2 + 4}} \tag{23}$$
 
-式 (23) 是 $p^2 + (N_D + a)\,p - a\,(N_A - N_D) = 0$ 的正根，式中没有相减：冻结区里 $p$ 比 $N_D$ 低几十个数量级时仍保有全部有效数字。$s$ 由 $\sqrt{(N_v/g)(N_A - N_D)}$ 乘两次 $\exp\!\left(-\Delta E/(4 k T)\right)$ 算出，$a$ 低于最小正浮点数时 $s$ 仍是一个数。$s = 0$（$N_A = N_D$，或 $s$ 也低于最小正浮点数）时 $p = 0$；$N_A < N_D$ 时抛出 `ValueError`。
+式 (23) 是 $p^2 + (N_D + a)\,p - a\,(N_A - N_D) = 0$ 的正根，式中没有相减，避免了相消：冻结区里 $p$ 比 $N_D$ 低几十个数量级时，误差只是双精度的舍入。$p$ 低于最小正规浮点数（约 $2.2\times10^{-308}\ \text{cm}^{-3}$）时有效数字逐位减少，再低舍入为 $0$。$s$ 由 $\sqrt{(N_v/g)(N_A - N_D)}$ 乘两次 $\exp\!\left(-\Delta E/(4 k T)\right)$ 算出，$a$ 低于最小正浮点数时 $s$ 仍是一个数。$s = 0$（$N_A = N_D$，或 $s$ 也低于最小正浮点数）时 $p = 0$；$N_A < N_D$ 时抛出 `ValueError`。
 
 其中：
 

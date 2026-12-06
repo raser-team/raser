@@ -71,6 +71,8 @@ class loop_section:
             self.frequency_hz, self.excitation_v = small_signal.settings(
                 paras["frequency"], paras["acreal"], paras["acimag"]
             )
+        elif with_noise and solve_model != "wf":  # "wf" runs no noise solve
+            self.frequency_hz = small_signal.frequency(paras["frequency"])
         self.device = device
         self.region = region
         self.irradiation = irradiation
@@ -208,7 +210,7 @@ class loop_section:
                 cap = 1e12 * small_signal.capacitance(current, self.excitation_v, self.frequency_hz) # pF/cm^dim
                 self.capacitance.append(cap*area_factor)
             if self.with_noise:
-                devsim.solve(type="noise", frequency=self.paras["frequency"],output_node="V1.I")
+                devsim.solve(type="noise", frequency=self.frequency_hz, output_node="V1.I")
                 noise=devsim.get_circuit_node_value(node="V1.I")
                 self.noise.append(noise)
 

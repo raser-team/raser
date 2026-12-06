@@ -261,10 +261,11 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
      - 实例化末级负载 `Xload<k> <nodes[-1]> load`（接入传输线时为 `Xload<k> <cable_out> load`），并将该输入节点记录为该通道待测输出节点。
    - **器件等效电路与 PWL 电流源**：`_chain` 末尾追加 `circuit.lines`，其后接 `_current_sources(electrodes, dt, currents, circuit)` 生成的电流源行（该函数在 `_chain` 之前已被调用）：
      - 若 `not dt > 0`，抛出 `ValueError("The bin width must be positive, not <dt> s")`；
+     - 若 `currents.shape[1] == 0`，抛出 `ValueError("The currents have no time bin")`；
      - 若 `len(electrodes) != len(currents)`，抛出 `ValueError("<len(currents)> currents for <len(electrodes)> electrodes")`；
      - 若 `sorted(electrodes) != sorted(circuit.sources)`，抛出 `ValueError("The currents are of the electrodes <electrodes>; the device has current sources for <sources>")`；
      - 按式 (1)、式 (2) 为第 $k$ 个电极（从 `1` 起）写出 `I<k> <source_from> <source_to> PWL(<dt/2:.9g> 0 <t_0:.9g> <i_0:.9g> ...)`。
-   - **控制块（`_transient`）**：追加 `.save v(<node_1>) ...`（仅保存待导出的输出节点向量，避免多通道网表耗尽内存）、`.control`、`tran <dt:.9g> <dt * (bins + 1):.9g> 0 <dt / 4:.9g>`（依次为输出步长、终止时间、起始时间、最大步长）、`wrdata <raw> v(<node_1>) ...`、`.endc`、`.end`。
+   - **控制块（`_transient`）**：追加 `.save v(<node_1>) ...`（仅保存待导出的输出节点向量，避免多通道网表耗尽内存）、`.control`、`tran <dt:.9g> <dt * (bins + 1):.9g> 0 <dt / 4:.9g>`（依次为输出步长、终止时间、起始时间、最大步长）、`unset wr_singlescale wr_vecnames`、`wrdata <raw> v(<node_1>) ...`、`.endc`、`.end`。`wr_singlescale`（只写一列时间）与 `wr_vecnames`（加一行向量名）是 `ngspice` 里改变 `wrdata` 表格的两个变量，使用者的 `.spiceinit` 可能设了它们，这里取消。
 
 短路电流网表 `write_short_circuit_netlist` 只含器件电路与短路支路，首行写 `device > short`，在电流源后对每个器件输出节点接入零电压源 `Vshort<k> <output> 0 0`，并在 `_transient` 中保存和导出支路电流向量 `i(Vshort<k>)`。
 
@@ -273,8 +274,8 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
 1. **定位可执行程序（`_ngspice`）**：调用 `shutil.which("ngspice")`。若返回 `None`，抛出 `MissingDependency("ngspice is not installed", "Install it with conda install -c conda-forge ngspice on x86 Linux, or with env/install-ngspice.sh on macOS arm64 and Linux aarch64")`。
 2. **批处理求解与时间箱中心插值（`_run`、`solve`、`short_circuit_currents`）**：
    - 在 `tempfile.TemporaryDirectory()` 创建的临时目录中，将网表写入 `run.cir`，调用 `subprocess.run([_ngspice(), "-b", str(netlist)], check=True, capture_output=True, text=True)` 执行批处理仿真（`ngspice` 返回非零退出码时抛出 `subprocess.CalledProcessError`）。
-   - 用 `np.loadtxt(raw, dtype=np.float64, ndmin=2)` 读取 `wrdata` 输出文件 `out.raw`。`ngspice` 的 `wrdata` 在每个导出向量前都写一列时间，因此第 `0` 列 `solved_times = data[:, 0]` 为求解时刻序列，各输出通道的电压（或短路电流）位于奇数列 `column = 1, 3, 5, ...`。
-   - 读回的内容先检查，有下列情形之一时抛出 `RuntimeError`：没有数据，或含非有限值；某个向量前的时间列与第 `0` 列不同，或时间倒退（相邻时刻相等不算，`wrdata` 写出的位数有限）；`solved_times` 的首尾没有包住第一个到最后一个时间箱中心。跑完的瞬态止于 $(n_{\text{bin}} + 1)\,\Delta t$，比最后一个时间箱中心晚半个时间箱。
+   - 用 `np.loadtxt(raw, dtype=np.float64, ndmin=2)` 读取 `wrdata` 输出文件 `out.raw`。`ngspice` 的 `wrdata` 在每个导出向量前都写一列时间，共 `2 * len(circuit.outputs)` 列，因此第 `0` 列 `solved_times = data[:, 0]` 为求解时刻序列，各输出通道的电压（或短路电流）位于奇数列 `column = 1, 3, 5, ...`。
+   - 读回的内容先检查，有下列情形之一时抛出 `RuntimeError`：没有数据，或含非有限值；列数不是 `2 * len(circuit.outputs)`；某个向量前的时间列与第 `0` 列不同，或时间倒退（相邻时刻相等不算，`wrdata` 写出的位数有限）；`solved_times` 的首尾没有包住第一个到最后一个时间箱中心。跑完的瞬态止于 $(n_{\text{bin}} + 1)\,\Delta t$，比最后一个时间箱中心晚半个时间箱。
    - 对每个奇数列，调用 `np.interp(since_start, solved_times, data[:, column])` 按式 (4) 线性插值到时间箱中心 $t_m = (m + 1.5)\,\Delta t$（$m = 0, \dots, n_{\text{bin}} - 1$），返回形状为 `(outputs, bins)` 的二维 `float64` 数组。
 3. **条形行局部电路自适应扩展（`_solve_part`，`job.py`）**：
    - 当 `write_waveforms` 收到非 `None` 的回调函数 `part_of(hit, margin)`（用于单接触重复条形行探测器，见 [field.md](field.md) 的 `part_of_row`）且当事例存在非零电流电极列表 `hit` 时，围绕受击条动态扩展局部电路求解：

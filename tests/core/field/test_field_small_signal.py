@@ -31,6 +31,12 @@ def test_a_conductance_beside_the_capacitor_adds_no_capacitance() -> None:
     assert solved == pytest.approx(farad, rel=1e-9, abs=0)
 
 
+@pytest.mark.parametrize("current_a", [complex(math.nan, -1e-6), complex(0, math.inf)])
+def test_a_current_that_is_not_finite_gives_no_capacitance(current_a: complex) -> None:
+    with pytest.raises(RuntimeError, match="no finite capacitance"):
+        small_signal.capacitance(current_a, 1 + 0j, 1e3)
+
+
 def test_settings_are_the_frequency_and_the_complex_excitation() -> None:
     assert small_signal.settings("1000", "0", "2") == (1000.0, 2j)
 

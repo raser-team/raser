@@ -79,6 +79,10 @@ def _vectors_at_other_times(written):
     return written
 
 
+def _one_time_for_both_vectors(written):
+    return written[:, [0, 1, 3]]  # the table of wr_singlescale
+
+
 @pytest.mark.parametrize(
     ("spoil", "said"),
     [
@@ -86,6 +90,7 @@ def _vectors_at_other_times(written):
         (_not_a_number, "not finite"),
         (_time_going_back, "go back"),
         (_vectors_at_other_times, "differ"),
+        (_one_time_for_both_vectors, "3 columns"),
     ],
 )
 def test_a_transient_that_cannot_be_read_on_the_bins_is_refused(
@@ -93,3 +98,20 @@ def test_a_transient_that_cannot_be_read_on_the_bins_is_refused(
 ):
     with pytest.raises(RuntimeError, match=said):
         _solve(monkeypatch, spoil(_complete()))
+
+
+def test_currents_without_a_time_bin_are_refused_before_ngspice_is_run(monkeypatch):
+    def run(command, **_):
+        raise AssertionError("ngspice was run")
+
+    monkeypatch.setattr(spice.subprocess, "run", run)
+    circuit = planar_circuit("top", 1e-12)
+
+    for solved in (
+        lambda: spice.solve(
+            {"stages": {}, "load": LOAD}, ["top"], DT_S, np.zeros((1, 0)), circuit
+        ),
+        lambda: spice.short_circuit_currents(["top"], DT_S, np.zeros((1, 0)), circuit),
+    ):
+        with pytest.raises(ValueError, match="no time bin"):
+            solved()

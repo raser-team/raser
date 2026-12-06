@@ -61,10 +61,11 @@ def test_aluminium_in_sic_frees_holes_as_the_neutrality_gives() -> None:
 
 def _holes_of_the_neutrality(acceptors: float, donors: float, kelvin: float) -> float:
     """Free holes [cm^-3] of SiC:Al from p^2 + (N_D + a) p - a (N_A - N_D) = 0,
-    a = N_v exp(-dE/kT)/4, by the usual root in 80 digits."""
+    a = N_v exp(-dE/kT)/4, by the usual root in 700 digits: at 3.3 K the
+    two terms it subtracts agree in their first 318."""
     level = 0.216 - 3e-8 * acceptors ** (1 / 3)
     with localcontext() as context:
-        context.prec = 80
+        context.prec = 700
         a = Decimal(4.8e15 * kelvin**1.5 / 4) * (-Decimal(level) / (Decimal(K_EV) * Decimal(kelvin))).exp()
         taken = Decimal(donors) + a
         root = (taken * taken + 4 * a * (Decimal(acceptors) - Decimal(donors))).sqrt()
@@ -77,6 +78,7 @@ def _holes_of_the_neutrality(acceptors: float, donors: float, kelvin: float) -> 
         (1e17, 5e16, 300.0, 4e15),
         (1e16, 1e15, 30.0, 1e-17),  # 32 orders below the donors
         (1e16, 0.0, 3.0, 8e-161),  # a itself is below the smallest double
+        (1e16, 1e15, 3.3, 6e-304),  # N_D / s is 1e159: its square is no double
     ],
 )
 def test_frozen_out_aluminium_in_sic_keeps_the_holes_of_the_neutrality(
