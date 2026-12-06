@@ -10,6 +10,7 @@ from raser.core.field.circuit_parameters import device_circuit
 from raser.core.field.circuit_parameters import field_circuit
 from raser.core.field.circuit_parameters import junction_capacitance
 from raser.core.field.circuit_parameters import part_of_row
+from raser.core.field.circuit_parameters import weighting_capacitance
 from raser.core.readout.spice import solve
 
 
@@ -66,7 +67,10 @@ def test_sensor_of_a_device_has_its_junction_capacitance_on_every_electrode():
 
     assert values == {
         "junction_capacitance": {
-            "farad": pytest.approx(20e-12, abs=0),
+            "farad": {
+                "left": pytest.approx(20e-12, abs=0),
+                "right": pytest.approx(20e-12, abs=0),
+            },
             "from": "device file",
         },
         "between_electrodes": None,
@@ -256,7 +260,7 @@ def test_charge_on_one_strip_of_a_row_is_shared_by_the_capacitances_between_them
     )
 
     assert values["junction_capacitance"] == {
-        "farad": pytest.approx(0.5e-12, abs=0),
+        "farad": {name: pytest.approx(0.5e-12, abs=0) for name in electrodes},
         "from": "field",
     }
     assert values["between_electrodes"] == {
@@ -425,12 +429,17 @@ def test_field_gives_a_row_of_strips_the_capacitances_it_stored(tmp_path):
 def test_field_gives_a_row_on_a_resistive_layer_no_capacitances_between_strips(
     tmp_path,
 ):
-    # the strips of a resistive layer are joined by the layer: the weighting
-    # field stored no Capacitance_<bias>V.json for them, and none is asked for
+    # the strips of a resistive layer are joined by the layer, not a stitched
+    # strip row: field_circuit returns row=None and does not ask for inter-strip
+    # capacitances
     device = _strips(
         read_ele_num=20,
         read_out_contact=[{"x_span": 0, "y_span": 0, "name": "node"}],
-        resistive_layer={"sheet_resistance": 1000.0, "strips": {"left": [2, 4]}},
+        resistive_layer={
+            "sheet_resistance": 1000.0,
+            "contact": "top",
+            "strips": {"left": [2, 4]},
+        },
     )
     bias_v = float(device.voltage)
     (tmp_path / "node.json").write_text(
@@ -445,34 +454,375 @@ def test_field_gives_a_row_on_a_resistive_layer_no_capacitances_between_strips(
         json.dumps({"undepleted_width_um": 0.0})
     )
 
-    row, _, _ = field_circuit(tmp_path, device)
+    row, solved_f, _ = field_circuit(tmp_path, device)
 
     assert row is None
+    assert solved_f is None
 
 
-def test_field_gives_a_device_the_capacitance_it_solved_at_its_bias(tmp_path):
-    # 200 pF per cm^2 of the mesh on the 0.0169 cm^2 of HPK-Si-PiN at 200 V;
-    # its file here has no measured capacitance
-    device = _device()
+def test_field_gives_a_device_the_capacitance_of_its_weighting_field(tmp_path):
+    # MIM-Diamond at 300 V: 4.5422 pF per cm of the 0.5 mm of diamond between
+    # its plates, eps0 x 5.7 x 0.45 cm / 0.05 cm over 1 cm, on the 0.45 cm of
+    # the device: 2.0440 pF. The small-signal capacitance of 92.93 pF per cm
+    # beside it does not hold the charge of the defects and is not taken
+    content = json.loads(device_file("MIM-Diamond").read_text(encoding="utf-8"))
+    device = Detector("MIM-Diamond", content)
     (tmp_path / "node.json").write_text(
         json.dumps(
             {
-                "files": {"device": {"det_name": "HPK-Si-PiN", "area_factor": 0.0169}},
-                "solved": {"undepleted": [200.0], "capacitance": [200.0]},
+                "files": {"device": {"det_name": "MIM-Diamond", "area_factor": 0.45}},
+                "solved": {
+                    "undepleted": [300.0],
+                    "capacitance": [300.0],
+                    "weighting": [300.0],
+                },
             }
         )
     )
-    (tmp_path / "200.0V.undepleted.json").write_text(
+    (tmp_path / "300.0V.undepleted.json").write_text(
         json.dumps({"undepleted_width_um": 0.0})
     )
-    (tmp_path / "200.0V.cv.json").write_text(
-        json.dumps({"specific_capacitance_pF": 200.0, "area_factor": 0.0169})
+    (tmp_path / "300.0V.cv.json").write_text(
+        json.dumps({"specific_capacitance_pF": 92.93, "area_factor": 0.45})
+    )
+    stored = field_pickle_path(
+        tmp_path / "weightingfield" / "top", "Capacitance", 300.0
+    ).with_suffix(".json")
+    stored.parent.mkdir(parents=True)
+    stored.write_text(
+        json.dumps(
+            {
+                "unit": "F/cm",
+                "of": "top",
+                "total": 4.5422e-12,
+                "to": {"bot": 4.5422e-12},
+            }
+        )
     )
 
     _, solved_f, _ = field_circuit(tmp_path, device)
     _, values = device_circuit(device, ["top"], solved_f)
 
     assert values["junction_capacitance"] == {
-        "farad": pytest.approx(200.0e-12 * 0.0169, rel=1e-12, abs=0),
+        "farad": {"top": pytest.approx(2.04399e-12, rel=1e-6, abs=0)},
         "from": "field",
     }
+
+
+def _hpk_at_200_v(folder, **keys):
+    """HPK-Si-PiN at 200 V, fully depleted, in a field that solved 200 pF per
+    cm^2 of its mesh at that bias and stored 1 pF per cm^2 with its weighting
+    field."""
+    device = _device(bias={"electrode": "top", "voltage": 200.0}, **keys)
+    (folder / "node.json").write_text(
+        json.dumps(
+            {
+                "files": {"device": {"det_name": "HPK-Si-PiN", "area_factor": 0.0169}},
+                "solved": {
+                    "undepleted": [200.0],
+                    "capacitance": [200.0],
+                    "weighting": [200.0],
+                },
+            }
+        )
+    )
+    (folder / "200.0V.undepleted.json").write_text(
+        json.dumps({"undepleted_width_um": 0.0})
+    )
+    (folder / "200.0V.cv.json").write_text(
+        json.dumps({"specific_capacitance_pF": 200.0, "area_factor": 0.0169})
+    )
+    stored = field_pickle_path(
+        folder / "weightingfield" / "top", "Capacitance", 200.0
+    ).with_suffix(".json")
+    stored.parent.mkdir(parents=True)
+    stored.write_text(
+        json.dumps({"unit": "F/cm^2", "of": "top", "total": 1.0e-12, "to": {}})
+    )
+    return device
+
+
+def test_field_gives_a_device_on_a_resistive_layer_its_weighting_capacitance(
+    tmp_path,
+):
+    # the weighting field of a resistive layer is solved on resistive_layer.contact
+    # ("top"), even when read_out_contact lists the RC node name ("node"); the
+    # device takes the 1 pF per cm^2 of the weighting field on its 0.0169 cm^2,
+    # not the 200 pF per cm^2 of 200.0V.cv.json
+    device = _hpk_at_200_v(
+        tmp_path,
+        read_out_contact=[{"x_span": 0, "y_span": 0, "name": "node"}],
+        resistive_layer={"sheet_resistance": 630.0, "contact": "top"},
+    )
+
+    _, solved_f, _ = field_circuit(tmp_path, device)
+
+    assert isinstance(solved_f, float)
+    assert solved_f == pytest.approx(1.0e-12 * 0.0169, rel=1e-12, abs=0)
+
+
+def test_resistive_layer_missing_weighting_capacitance_or_contact_is_an_error(tmp_path):
+    # Once the weighting field is solved at 200 V, a missing Capacitance_200V.json
+    # for resistive_layer.contact raises ValueError naming both -wf and -ext.
+    device = _device(
+        bias={"electrode": "top", "voltage": 200.0},
+        read_out_contact=[{"x_span": 0, "y_span": 0, "name": "node"}],
+        resistive_layer={"sheet_resistance": 630.0, "contact": "top"},
+    )
+    (tmp_path / "node.json").write_text(
+        json.dumps({"solved": {"undepleted": [200.0], "weighting": [200.0]}})
+    )
+    (tmp_path / "200.0V.undepleted.json").write_text(
+        json.dumps({"undepleted_width_um": 0.0})
+    )
+
+    with pytest.raises(
+        ValueError,
+        match=r"200\.0 V.*Capacitance_200V\.json.*raser field HPK-Si-PiN -wf.*-ext",
+    ):
+        field_circuit(tmp_path, device)
+
+    # A device file with capacitance_pF skips reading Capacitance_<V>V.json.
+    measured = _device(
+        capacitance_pF=4.2,
+        bias={"electrode": "top", "voltage": 200.0},
+        read_out_contact=[{"x_span": 0, "y_span": 0, "name": "node"}],
+        resistive_layer={"sheet_resistance": 630.0, "contact": "top"},
+    )
+    _, solved_measured, _ = field_circuit(tmp_path, measured)
+    assert solved_measured is None
+
+    # Without capacitance_pF, a resistive layer missing resistive_layer.contact is refused.
+    no_contact = _device(
+        bias={"electrode": "top", "voltage": 200.0},
+        read_out_contact=[{"x_span": 0, "y_span": 0, "name": "node"}],
+        resistive_layer={"sheet_resistance": 630.0},
+    )
+    with pytest.raises(ValueError, match=r"resistive_layer\.contact"):
+        weighting_capacitance(tmp_path, no_contact)
+
+
+def test_field_gives_the_same_device_without_a_resistive_layer_its_weighting_capacitance(
+    tmp_path,
+):
+    # 1 pF per cm^2 of the weighting field on the 0.0169 cm^2 of HPK-Si-PiN
+    device = _hpk_at_200_v(tmp_path)
+
+    _, solved_f, _ = field_circuit(tmp_path, device)
+
+    assert solved_f == {"top": pytest.approx(1.0e-12 * 0.0169, rel=1e-12, abs=0)}
+
+
+def test_field_gives_each_device_electrode_its_weighting_capacitance(tmp_path):
+    # top1 and top2 have 1 and 3 pF per cm on the 0.0169 cm^2 area factor.
+    device = _device(
+        bias={"electrode": "top1", "voltage": 200.0},
+        read_out_contact=[
+            {"x_span": 0, "y_span": 0, "name": "top1"},
+            {"x_span": 0, "y_span": 0, "name": "top2"},
+        ],
+    )
+    (tmp_path / "node.json").write_text(
+        json.dumps(
+            {
+                "files": {"device": {"det_name": device.det_name, "area_factor": 0.0169}},
+                "solved": {"undepleted": [200.0], "weighting": [200.0]},
+            }
+        )
+    )
+    for electrode, total in (("top1", 1.0e-12), ("top2", 3.0e-12)):
+        stored = field_pickle_path(
+            tmp_path / "weightingfield" / electrode, "Capacitance", 200.0
+        ).with_suffix(".json")
+        stored.parent.mkdir(parents=True, exist_ok=True)
+        stored.write_text(
+            json.dumps(
+                {"unit": "F/cm^2", "of": electrode, "total": total, "to": {}}
+            )
+        )
+
+    (tmp_path / "200.0V.undepleted.json").write_text(
+        json.dumps({"undepleted_width_um": 0.0})
+    )
+
+    _, solved_f, _ = field_circuit(tmp_path, device)
+    circuit, values = device_circuit(device, ["top1", "top2"], solved_f)
+
+    assert values["junction_capacitance"] == {
+        "farad": {
+            "top1": pytest.approx(1.0e-12 * 0.0169, abs=0),
+            "top2": pytest.approx(3.0e-12 * 0.0169, abs=0),
+        },
+        "from": "field",
+    }
+    assert circuit.alike == (("top1",), ("top2",))
+
+
+def test_missing_weighting_capacitance_after_solving_is_an_error(tmp_path):
+    # Deliberate error: a solved non-TCAD field has no top2 capacitance file.
+    device = _device(
+        bias={"electrode": "top1", "voltage": 200.0},
+        read_out_contact=[
+            {"x_span": 0, "y_span": 0, "name": "top1"},
+            {"x_span": 0, "y_span": 0, "name": "top2"},
+        ],
+    )
+    (tmp_path / "node.json").write_text(
+        json.dumps({"solved": {"undepleted": [200.0], "weighting": [200.0]}})
+    )
+    (tmp_path / "200.0V.undepleted.json").write_text(
+        json.dumps({"undepleted_width_um": 0.0})
+    )
+
+    with pytest.raises(
+        ValueError,
+        match=r"200\.0 V.*Capacitance_200V\.json.*raser field HPK-Si-PiN -wf.*raser field HPK-Si-PiN -ext",
+    ):
+        field_circuit(tmp_path, device)
+
+
+def test_device_file_capacitance_ignores_missing_weighting_capacitance(tmp_path):
+    device = _device(
+        capacitance_pF=4.2,
+        bias={"electrode": "top", "voltage": 200.0},
+    )
+    (tmp_path / "node.json").write_text(
+        json.dumps({"solved": {"undepleted": [200.0], "weighting": [200.0]}})
+    )
+    (tmp_path / "200.0V.undepleted.json").write_text(
+        json.dumps({"undepleted_width_um": 0.0})
+    )
+
+    _, solved_f, _ = field_circuit(tmp_path, device)
+    _, values = device_circuit(device, ["top"], solved_f)
+
+    assert values["junction_capacitance"] == {
+        "farad": {"top": pytest.approx(4.2e-12, abs=0)},
+        "from": "device file",
+    }
+
+
+def test_missing_imported_weighting_capacitance_after_solving_is_an_error(tmp_path):
+    # Deliberate error: converted.devsim no longer exempts a solved weighting node
+    # from missing Capacitance_<V>V.json; both -wf and -ext commands are named.
+    device = _device(bias={"electrode": "top", "voltage": 200.0})
+    (tmp_path / "node.json").write_text(
+        json.dumps({"solved": {"weighting": [200.0]}})
+    )
+    (tmp_path / "converted.devsim").touch()
+
+    with pytest.raises(
+        ValueError,
+        match=r"200\.0 V.*Capacitance_200V\.json.*raser field HPK-Si-PiN -wf.*raser field HPK-Si-PiN -ext",
+    ):
+        weighting_capacitance(tmp_path, device)
+
+
+def test_imported_field_node_with_capacitance_json_supplies_field_capacitance(tmp_path):
+    # A 2D TCAD-imported multi-strip node (like X1, with converted.devsim) whose
+    # import wrote Capacitance_<V>V.json supplies each electrode's field
+    # capacitance (~1.05 pF/cm * 2.41 cm) instead of the parallel-plate estimate.
+    device = _strips(
+        bias={"electrode": "bot", "voltage": -200.0},
+        l_z=150.0,
+        l_y=24100.0,
+        area_factor=2.41,
+        read_ele_num=2,
+        read_out_contact=[
+            {"x_span": 0, "y_span": 0, "name": "top1"},
+            {"x_span": 0, "y_span": 0, "name": "top2"},
+        ],
+    )
+    (tmp_path / "node.json").write_text(
+        json.dumps({"solved": {"weighting": [-200.0]}})
+    )
+    (tmp_path / "converted.devsim").touch()
+    for electrode, total in (("top1", 1.05e-12), ("top2", 1.08e-12)):
+        stored = field_pickle_path(
+            tmp_path / "weightingfield" / electrode, "Capacitance", -200.0
+        ).with_suffix(".json")
+        stored.parent.mkdir(parents=True, exist_ok=True)
+        stored.write_text(
+            json.dumps(
+                {
+                    "unit": "F/cm",
+                    "of": electrode,
+                    "total": total,
+                    "to": {"bot": 0.50e-12, "other": total - 0.50e-12},
+                }
+            )
+        )
+
+    solved_f = weighting_capacitance(tmp_path, device)
+    _, values = device_circuit(device, ["top1", "top2"], solved_f)
+
+    assert values["junction_capacitance"] == {
+        "farad": {
+            "top1": pytest.approx(1.05e-12 * 2.41, rel=1e-12, abs=0),
+            "top2": pytest.approx(1.08e-12 * 2.41, rel=1e-12, abs=0),
+        },
+        "from": "field",
+    }
+
+    # A repeated single-contact strip row whose Capacitance_<V>V.json lacks
+    # neighbours_coupled (as from a TCAD import) raises ValueError, not KeyError.
+    row_folder = tmp_path / "row_tcad"
+    row_device = _strips()
+    stored_row = field_pickle_path(
+        row_folder / "weightingfield" / "top", "Capacitance", row_device.voltage
+    ).with_suffix(".json")
+    stored_row.parent.mkdir(parents=True)
+    stored_row.write_text(
+        json.dumps({"unit": "F/cm", "of": "top", "total": 1.0e-12, "to": {"bot": 1.0e-12}})
+    )
+    with pytest.raises(ValueError, match=r"neighbours_coupled.*-wf"):
+        field_circuit(row_folder, row_device)
+
+
+def test_pixel_with_one_contact_reuses_its_weighting_capacitance(tmp_path):
+    # Deliberate error: indexing the weighting dict by top1 would raise KeyError.
+    content = json.loads(device_file("general_pixel").read_text(encoding="utf-8"))
+    content.update({"x_ele_num": 2, "y_ele_num": 2, "area_factor": 0.25})
+    device = Detector("general_pixel", content)
+    stored = field_pickle_path(
+        tmp_path / "weightingfield" / "top", "Capacitance", device.voltage
+    ).with_suffix(".json")
+    stored.parent.mkdir(parents=True)
+    stored.write_text(json.dumps({"unit": "F", "of": "top", "total": 2.0e-12}))
+
+    solved_f = weighting_capacitance(tmp_path, device)
+    _, values = device_circuit(
+        device, [f"top{number}" for number in range(1, 5)], solved_f
+    )
+
+    assert values["junction_capacitance"]["farad"] == {
+        f"top{number}": pytest.approx(2.0e-12 * 0.25, abs=0)
+        for number in range(1, 5)
+    }
+
+
+def test_weighting_capacitance_in_the_unit_of_another_mesh_is_an_error(tmp_path):
+    # a two-dimensional mesh of MIM-Diamond has its capacitance per cm
+    content = json.loads(device_file("MIM-Diamond").read_text(encoding="utf-8"))
+    device = Detector("MIM-Diamond", content)
+    (tmp_path / "node.json").write_text(
+        json.dumps(
+            {
+                "files": {"device": {"det_name": "MIM-Diamond", "area_factor": 0.45}},
+                "solved": {"undepleted": [300.0], "weighting": [300.0]},
+            }
+        )
+    )
+    (tmp_path / "300.0V.undepleted.json").write_text(
+        json.dumps({"undepleted_width_um": 0.0})
+    )
+    stored = field_pickle_path(
+        tmp_path / "weightingfield" / "top", "Capacitance", 300.0
+    ).with_suffix(".json")
+    stored.parent.mkdir(parents=True)
+    stored.write_text(
+        json.dumps({"unit": "F/cm^2", "of": "top", "total": 4.5422e-12, "to": {}})
+    )
+
+    with pytest.raises(ValueError, match=r"in F/cm\^2; .* has it in F/cm$"):
+        field_circuit(tmp_path, device)

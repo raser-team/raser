@@ -20,7 +20,7 @@ When `HPK-Si-PiN` is not present under `work/`, the command runs in place under 
 - `pre_window = 1.5e-08` (in `s`)
 - `electrodes = ['top']`
 - `pulse_edge = ['falling']`
-- `device_circuit = '{"junction_capacitance": {"farad": 3.44162280284e-12, "from": "device file"}, "between_electrodes": null, "bias_resistance": null, "coupling_capacitance": null, "undepleted_layer": null}'`
+- `device_circuit = '{"junction_capacitance": {"farad": {"top": 3.44162280284e-12}, "from": "device file"}, "between_electrodes": null, "bias_resistance": null, "coupling_capacitance": null, "undepleted_layer": null}'`
 
 The datasets (`datasets`) are:
 
@@ -122,14 +122,14 @@ Follow the message to run `raser field <det_name>` first, then rerun.
 
         The four errors indicate, respectively: missing field for that fluence and mode; field solved for previous device parameters; missing electric potential at that bias; missing weighting field at that bias. Run the command shown at the end of the error message; if the weighting field is missing, enable weighting-field solving in the `field` section (modify field settings with `--set field.<key>=<value>`).
      3. **Read circuit parameters from the field (`row, solved_f, undepleted = field_circuit(folder, my_d)`)**:
-        - When `my_d.is_strip and len(my_d.read_out_contact) == 1 and my_d.read_ele_num > 1` (a periodic row of strips with a single repeated readout contact): read `weightingfield/<electrode>/Capacitance_<bias>V.json` as `row` and set `solved_f = None`. If missing, raises:
+        - When `my_d.is_strip and len(my_d.read_out_contact) == 1 and my_d.read_ele_num > 1 and "resistive_layer" not in my_d.device_dict` (a periodic row of strips with a single repeated readout contact): read `weightingfield/<electrode>/Capacitance_<bias>V.json` as `row` and set `solved_f = None`. If missing, raises:
 
           ```text
-          FileNotFoundError: the field in <folder> has no capacitances between the strips of <det_name> at <voltage> V: <path> is missing, and the readout of a row of strips needs it. A field solved by raser stores it with its weighting field: switch the weighting field on in the field settings. A field imported from TCAD does not store it yet, so the strips of an imported field cannot be read out
+          FileNotFoundError: the field in <folder> has no capacitances between the strips of <det_name> at <voltage> V: <path> is missing, and the readout of a row of strips needs it. A field solved by raser stores it with its weighting field: `raser field <det_name> -wf`. A field imported from TCAD (-ext) does not store inter-strip row couplings, so a repeated strip row from an imported field cannot be read out
           ```
 
-          This file is written alongside DEVSIM weighting fields; enable weighting-field solving in the `field` section (modify field settings with `--set field.<key>=<value>`) to solve the weighting field with DEVSIM.
-        - When `row is None`: if capacitance has been solved at that bias, read `specific_capacitance_pF * area_factor * 1e-12` ($\text{F}$) from `<float(voltage)>V.cv.json` as `solved_f`; otherwise `solved_f = None`.
+          This file is written alongside DEVSIM weighting fields; enable weighting-field solving in the `field` section (modify field settings with `--set field.<key>=<value>`) to solve the weighting field with DEVSIM. A file without `neighbours_coupled` (a field imported from TCAD stitches no row and stores no inter-strip capacitances) raises `ValueError`.
+        - When `row is None`: `solved_f = weighting_capacitance(folder, my_d)`, for every readout electrode `total * area_factor` ($\text{F}$) of `weightingfield/<electrode>/Capacitance_<bias>V.json`, a file that fields solved by DEVSIM and fields imported from TCAD both have; a device with a `resistive_layer` takes the one value of `resistive_layer.contact`. `solved_f = None` when the device file gives `capacitance_pF`; a missing file raises `ValueError` when the node lists that bias in `solved.weighting`, and gives `solved_f = None` when it does not; a `unit` in the file that does not match the dimension of the mesh raises `ValueError`.
         - `solved_undepleted(Path(folder), my_d.voltage, undepleted_area_cm2(my_d))` reads `<float(voltage)>V.undepleted.json`. If the undepleted bulk is not stored for that bias, raises:
 
           ```text
@@ -151,7 +151,7 @@ Follow the message to run `raser field <det_name>` first, then rerun.
           ```
 
           Uses the device file values (source `"device file"`) when both are given, otherwise uses `undepleted` from the field (`"field"`).
-        - Junction capacitance `junction_capacitance` is selected in order from device file `capacitance_pF * 1e-12` (`"device file"`) → field capacitance (`solved_f` when `row is None`, else `float(row["total"]) * float(my_d.l_y) * 1e-4`, source `"field"`) → parallel-plate estimate `my_d.capacitance * 1e-12` (`"parallel plate"`). If none of the three is available, raises:
+        - Junction capacitance `junction_capacitance` is selected in order from device file `capacitance_pF * 1e-12` (`"device file"`) → field capacitance (when `row is None`, the value of each readout electrode in `solved_f`, which all repeated electrodes take when a single one is listed; else `float(row["total"]) * float(my_d.l_y) * 1e-4`, source `"field"`) → parallel-plate estimate `my_d.capacitance * 1e-12` (`"parallel plate"`). If none of the three is available, raises:
 
           ```text
           ValueError: <det_name> has no capacitance: its device file gives none, its field was not asked for one, and the device has no estimate
@@ -199,7 +199,7 @@ Follow the message to run `raser field <det_name>` first, then rerun.
      ValueError: readout.max_post_window_ns must be a positive finite number in ns, not <value>
      ```
 
-   - $T_{\text{settle}}$ is computed once per job for the amplifier chain of that job: on the planar probe circuit `planar_circuit` whose capacitance is the junction capacitance `values["junction_capacitance"]["farad"]` from step 3 (`values["rc_node_capacitance"]["farad"]` for resistive-layer devices), $1\ \text{fC}$ of charge is injected in the first time bin and the solve steps by `dt`; the solve window starts at $20\ \text{ns}$ and doubles while the output has not settled, until it settles or the window length reaches $T_{\max}$. The last time at which the output deviates from its rest level by more than $10^{-3}$ of the largest deviation is $T_{\text{settle}}$, and the post-window length is the smaller of it and $T_{\max}$; the definition is in Eqs. (19)–(21) of [Electronics Readout (`core/readout`)](../core/readout.md). When the chain gives no response to $1\ \text{fC}$, the existing `ValueError` of `chain_sign` applies (see "Pulse Polarity Determination and Waveform File Writing" in [Electronics Readout (`core/readout`)](../core/readout.md)).
+   - $T_{\text{settle}}$ is computed once per job for the amplifier chain of that job: on the planar probe circuit `planar_circuit` whose capacitance is the largest of the junction capacitances `values["junction_capacitance"]["farad"]` of the electrodes from step 3 (`values["rc_node_capacitance"]["farad"]` for resistive-layer devices), $1\ \text{fC}$ of charge is injected in the first time bin and the solve steps by `dt`; the solve window starts at $20\ \text{ns}$ and doubles while the output has not settled, until it settles or the window length reaches $T_{\max}$. The last time at which the output deviates from its rest level by more than $10^{-3}$ of the largest deviation is $T_{\text{settle}}$, and the post-window length is the smaller of it and $T_{\max}$; the definition is in Eqs. (19)–(21) of [Electronics Readout (`core/readout`)](../core/readout.md). When the chain gives no response to $1\ \text{fC}$, the existing `ValueError` of `chain_sign` applies (see "Pulse Polarity Determination and Waveform File Writing" in [Electronics Readout (`core/readout`)](../core/readout.md)).
    - When $T_{\text{settle}} > T_{\max}$ and the post-window is cut, one INFO line is printed that states how long $T_{\text{settle}}$ is at least and which post-window length is used, so the cut is never silent:
 
      ```text
@@ -234,7 +234,7 @@ Follow the message to run `raser field <det_name>` first, then rerun.
 
 | Key | Applicable device and structure | Unit | Meaning |
 | --- | --- | --- | --- |
-| `"junction_capacitance"` | Standard devices: `{"farad": float, "from": str}` | $\text{F}$ | Single-electrode depleted junction capacitance and source (`"device file"`, `"field"`, or `"parallel plate"`) |
+| `"junction_capacitance"` | Standard devices: `{"farad": {electrode name: float}, "from": str}` | $\text{F}$ | Depleted junction capacitance of each readout electrode and source (`"device file"`, `"field"`, or `"parallel plate"`) |
 | `"between_electrodes"` | Standard devices: `{"farad": list[float], "from": "field"} \| None` | $\text{F}$ | One-sided coupling capacitances to the $1, \dots, N$-th nearest neighboring strips in a strip row (`null` for non-strip-row devices) |
 | `"bias_resistance"` | Standard devices: `{"ohm": float} \| None` | $\Omega$ | Per-electrode bias resistance (`null` if unconfigured) |
 | `"coupling_capacitance"` | Standard devices: `{"farad": float} \| None` | $\text{F}$ | Per-electrode AC coupling capacitance (`null` if unconfigured) |
@@ -269,7 +269,7 @@ Only the keys listed below are configurable in this stage; the relative swing th
 
 ### Files Read and Written
 
-- **Read: circuit files in the `<device_project>/field/nodes/<node_id>/` field node** (`<V>V.cv.json`, `<V>V.undepleted.json`, `weightingfield/<electrode>/Capacitance_<bias>V.json`). Standard devices read junction capacitance, undepleted-layer RC parameters, and strip-row inter-strip capacitances from these files; see [Field Solving and Loading (`core/field`)](../core/field.md) for formats.
+- **Read: circuit files in the `<device_project>/field/nodes/<node_id>/` field node** (`<V>V.undepleted.json`, `weightingfield/<electrode>/Capacitance_<bias>V.json`). Standard devices read junction capacitance, undepleted-layer RC parameters, and strip-row inter-strip capacitances from these files; see [Field Solving and Loading (`core/field`)](../core/field.md) for formats.
 - **Read: `current.h5` in the `current` node** (one `current.<position>.h5` per position in multi-position experiments). Reads `electrodes`, `dt` ($\text{s}$), and per-event induced currents; see [Carrier Drift and Induced Current (`core/current`)](../core/current.md) for the format.
 - **Write: `nodes/readout/<node_id>/readout.h5`** (one file `readout.<position>.h5` per position in the same node in multi-position experiments). Written when upstream stages have recorded events and (in multi-position experiments) that position has a current file; any old file is removed first and events are appended one by one. See [Electronics Readout (`core/readout`)](../core/readout.md) for underlying I/O functions; HDF5 attributes and datasets are:
 

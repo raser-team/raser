@@ -20,7 +20,7 @@ raser signal HPK-Si-PiN --scan field.voltage=100,200 -s 2 --set deposit.events_p
 - `pre_window = 1.5e-08`（单位 `s`）
 - `electrodes = ['top']`
 - `pulse_edge = ['falling']`
-- `device_circuit = '{"junction_capacitance": {"farad": 3.44162280284e-12, "from": "device file"}, "between_electrodes": null, "bias_resistance": null, "coupling_capacitance": null, "undepleted_layer": null}'`
+- `device_circuit = '{"junction_capacitance": {"farad": {"top": 3.44162280284e-12}, "from": "device file"}, "between_electrodes": null, "bias_resistance": null, "coupling_capacitance": null, "undepleted_layer": null}'`
 
 数据集（`datasets`）如下：
 
@@ -122,14 +122,14 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
 
         四条依次表示：缺这个注量与模式的场；场是按改动前的器件参数解的；缺该偏压的电势；缺该偏压的权重场。按报错末尾的命令补算；缺权重场时，在 `field` 段打开权重场求解（用 `--set field.<键>=<值>` 改场的设置）。
      3. **读场里的电路参数（`row, solved_f, undepleted = field_circuit(folder, my_d)`）**：
-        - `my_d.is_strip and len(my_d.read_out_contact) == 1 and my_d.read_ele_num > 1`（单读出接触重复排布的条形行）：读 `weightingfield/<electrode>/Capacitance_<bias>V.json` 为 `row`，`solved_f = None`。文件不存在时抛出
+        - `my_d.is_strip and len(my_d.read_out_contact) == 1 and my_d.read_ele_num > 1 and "resistive_layer" not in my_d.device_dict`（单读出接触重复排布的条形行）：读 `weightingfield/<electrode>/Capacitance_<bias>V.json` 为 `row`，`solved_f = None`。文件不存在时抛出
 
           ```text
-          FileNotFoundError: the field in <folder> has no capacitances between the strips of <det_name> at <voltage> V: <path> is missing, and the readout of a row of strips needs it. A field solved by raser stores it with its weighting field: switch the weighting field on in the field settings. A field imported from TCAD does not store it yet, so the strips of an imported field cannot be read out
+          FileNotFoundError: the field in <folder> has no capacitances between the strips of <det_name> at <voltage> V: <path> is missing, and the readout of a row of strips needs it. A field solved by raser stores it with its weighting field: `raser field <det_name> -wf`. A field imported from TCAD (-ext) does not store inter-strip row couplings, so a repeated strip row from an imported field cannot be read out
           ```
 
-          这个文件随 DEVSIM 解的权重场写出；在 `field` 段打开权重场求解（用 `--set field.<键>=<值>` 改场的设置），由 DEVSIM 解权重场。
-        - `row is None` 时：该偏压解过电容，就从 `<float(voltage)>V.cv.json` 取 `specific_capacitance_pF * area_factor * 1e-12`（$\text{F}$）作 `solved_f`；否则 `solved_f = None`。
+          这个文件随 DEVSIM 解的权重场写出；在 `field` 段打开权重场求解（用 `--set field.<键>=<值>` 改场的设置），由 DEVSIM 解权重场。文件里没有 `neighbours_coupled`（TCAD 导入的场不拼行，不存条间互容）时抛出 `ValueError`。
+        - `row is None` 时：`solved_f = weighting_capacitance(folder, my_d)`，每个读出电极取 `weightingfield/<electrode>/Capacitance_<bias>V.json` 的 `total * area_factor`（$\text{F}$），DEVSIM 求解的场与 TCAD 导入的场都有这个文件；有 `resistive_layer` 的器件只取 `resistive_layer.contact` 的那一个值。器件文件写了 `capacitance_pF` 时 `solved_f = None`；缺文件时，该偏压记在节点的 `solved.weighting` 里则抛出 `ValueError`，不在则 `solved_f = None`；文件的 `unit` 与网格维数不符时抛出 `ValueError`。
         - `solved_undepleted(Path(folder), my_d.voltage, undepleted_area_cm2(my_d))` 读 `<float(voltage)>V.undepleted.json`。该偏压没存未耗尽层时抛出
 
           ```text
@@ -151,7 +151,7 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
           ```
 
           两项都给时取器件文件值（来源记 `"device file"`），否则取场里的 `undepleted`（`"field"`）。
-        - 结电容 `junction_capacitance` 依次按器件文件 `capacitance_pF * 1e-12`（`"device file"`）→ 场电容（`row is None` 时为 `solved_f`，否则为 `float(row["total"]) * float(my_d.l_y) * 1e-4`，记 `"field"`）→ 器件平板估算 `my_d.capacitance * 1e-12`（`"parallel plate"`）选取。三者都没有时抛出
+        - 结电容 `junction_capacitance` 依次按器件文件 `capacitance_pF * 1e-12`（`"device file"`）→ 场电容（`row is None` 时为 `solved_f` 里各读出电极自己的值，只列一个读出电极时重复排布的各电极都取它；否则为 `float(row["total"]) * float(my_d.l_y) * 1e-4`，记 `"field"`）→ 器件平板估算 `my_d.capacitance * 1e-12`（`"parallel plate"`）选取。三者都没有时抛出
 
           ```text
           ValueError: <det_name> has no capacitance: its device file gives none, its field was not asked for one, and the device has no estimate
@@ -199,7 +199,7 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
      ValueError: readout.max_post_window_ns must be a positive finite number in ns, not <value>
      ```
 
-   - 每个作业对本作业的放大器链算一次 $T_{\text{settle}}$：在电容取第 3 步得到的结电容 `values["junction_capacitance"]["farad"]`（阻性层器件取 `values["rc_node_capacitance"]["farad"]`）的平板探针电路 `planar_circuit` 上，$1\ \text{fC}$ 电荷在第一个时间箱注入，以 `dt` 为步长求解；求解窗从 $20\ \text{ns}$ 起，未回落就加倍，直到回落或窗长达到 $T_{\max}$。输出偏离静止电平最后一次超过最大偏离 $10^{-3}$ 倍的时刻即 $T_{\text{settle}}$，后段长度取它与 $T_{\max}$ 中较小的一个，定义见[电子学读出（`core/readout`）](../core/readout.md)式 (19)–(21)。链对 $1\ \text{fC}$ 没有响应时，沿用 `chain_sign` 现有的 `ValueError`（见[电子学读出（`core/readout`）](../core/readout.md)的“脉冲极性判定与波形文件写出”）。
+   - 每个作业对本作业的放大器链算一次 $T_{\text{settle}}$：在电容取第 3 步得到的各电极结电容 `values["junction_capacitance"]["farad"]` 中最大的一个（阻性层器件取 `values["rc_node_capacitance"]["farad"]`）的平板探针电路 `planar_circuit` 上，$1\ \text{fC}$ 电荷在第一个时间箱注入，以 `dt` 为步长求解；求解窗从 $20\ \text{ns}$ 起，未回落就加倍，直到回落或窗长达到 $T_{\max}$。输出偏离静止电平最后一次超过最大偏离 $10^{-3}$ 倍的时刻即 $T_{\text{settle}}$，后段长度取它与 $T_{\max}$ 中较小的一个，定义见[电子学读出（`core/readout`）](../core/readout.md)式 (19)–(21)。链对 $1\ \text{fC}$ 没有响应时，沿用 `chain_sign` 现有的 `ValueError`（见[电子学读出（`core/readout`）](../core/readout.md)的“脉冲极性判定与波形文件写出”）。
    - $T_{\text{settle}} > T_{\max}$、后段被截断时打印一行 INFO，写明 $T_{\text{settle}}$ 至少多长、取用的后段长度，不静默截断：
 
      ```text
@@ -234,7 +234,7 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
 
 | 键名 | 适用器件与结构 | 单位 | 含义 |
 | --- | --- | --- | --- |
-| `"junction_capacitance"` | 常规器件：`{"farad": float, "from": str}` | $\text{F}$ | 单电极耗尽层结电容及来源（`"device file"`、`"field"` 或 `"parallel plate"`） |
+| `"junction_capacitance"` | 常规器件：`{"farad": {电极名: float}, "from": str}` | $\text{F}$ | 各读出电极的耗尽层结电容及来源（`"device file"`、`"field"` 或 `"parallel plate"`） |
 | `"between_electrodes"` | 常规器件：`{"farad": list[float], "from": "field"} \| None` | $\text{F}$ | 条形行与第 $1, \dots, N$ 近邻单侧条间的耦合电容（非条形行为 `null`） |
 | `"bias_resistance"` | 常规器件：`{"ohm": float} \| None` | $\Omega$ | 单电极偏置电阻（未配置为 `null`） |
 | `"coupling_capacitance"` | 常规器件：`{"farad": float} \| None` | $\text{F}$ | 单电极交流耦合电容（未配置为 `null`） |
@@ -269,7 +269,7 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
 
 ### 读写的文件
 
-- **读：`<器件 project>/field/nodes/<节点号>/` 场节点里的电路文件**（`<V>V.cv.json`、`<V>V.undepleted.json`、`weightingfield/<electrode>/Capacitance_<bias>V.json`）。常规器件从中取结电容、未耗尽层的 RC 参数和条形行的条间互容；格式见[场求解与加载（`core/field`）](../core/field.md)。
+- **读：`<器件 project>/field/nodes/<节点号>/` 场节点里的电路文件**（`<V>V.undepleted.json`、`weightingfield/<electrode>/Capacitance_<bias>V.json`）。常规器件从中取结电容、未耗尽层的 RC 参数和条形行的条间互容；格式见[场求解与加载（`core/field`）](../core/field.md)。
 - **读：`current` 节点里的 `current.h5`**（多位置实验里每个位置一个 `current.<位置>.h5`）。取 `electrodes`、`dt`（$\text{s}$）和逐事例感应电流；格式见[载流子漂移与感应电流（`core/current`）](../core/current.md)。
 - **写：`nodes/readout/<节点号>/readout.h5`**（多位置实验里同节点下每个位置一个文件 `readout.<位置>.h5`）。上游有记录事例、且（多位置下）该位置有电流文件时写出，先删旧文件再逐事例追加。底层读写函数见[电子学读出（`core/readout`）](../core/readout.md)，HDF5 属性与数据集如下：
 

@@ -288,7 +288,10 @@ def test_a_row_of_strips_is_read_out_through_the_capacitances_its_field_stored(
         "from": "field",
     }
     assert values["junction_capacitance"] == {
-        "farad": pytest.approx(0.5e-12, rel=1e-12, abs=0),
+        "farad": {
+            f"top{k}": pytest.approx(0.5e-12, rel=1e-12, abs=0)
+            for k in range(1, 5)
+        },
         "from": "field",
     }
     # the neighbours see it through the capacitances between the strips
@@ -300,8 +303,8 @@ def test_a_row_of_strips_is_read_out_through_the_capacitances_its_field_stored(
 def test_a_device_without_a_measured_capacitance_takes_the_one_its_field_solved(
     tmp_path, monkeypatch
 ):
-    # HPK-Si-PiN without its measured 3.44 pF, its field solved at 200 V with
-    # 1000 pF per cm^2 on 0.0169 cm^2: 16.9 pF. 1 fC in 50 ps on 50 Ohm, far
+    # HPK-Si-PiN without its measured 3.44 pF, its weighting field solved at
+    # 200 V with 1000 pF per cm^2 on 0.0169 cm^2: 16.9 pF. 1 fC in 50 ps on 50 Ohm, far
     # quicker than the 0.85 ns of 50 Ohm on 16.9 pF: the peak is Q / C
     field = tmp_path / "field"
     field.mkdir()
@@ -309,15 +312,23 @@ def test_a_device_without_a_measured_capacitance_takes_the_one_its_field_solved(
         json.dumps(
             {
                 "files": {"device": {"det_name": "HPK-Si-PiN", "area_factor": 0.0169}},
-                "solved": {"undepleted": [200.0], "capacitance": [200.0]},
+                "solved": {"undepleted": [200.0], "weighting": [200.0]},
             }
         )
     )
     (field / "200.0V.undepleted.json").write_text(
         json.dumps({"undepleted_width_um": 0.0})
     )
-    (field / "200.0V.cv.json").write_text(
-        json.dumps({"specific_capacitance_pF": 1000.0, "area_factor": 0.0169})
+    (field / "weightingfield" / "top").mkdir(parents=True)
+    (field / "weightingfield" / "top" / "Capacitance_200V.json").write_text(
+        json.dumps(
+            {
+                "unit": "F/cm^2",
+                "of": "top",
+                "total": 1000.0e-12,
+                "to": {"bot": 1000.0e-12},
+            }
+        )
     )
     monkeypatch.setattr(readout, "folder_of", lambda kwargs: field)
     device = json.loads(device_file("HPK-Si-PiN").read_text(encoding="utf-8"))

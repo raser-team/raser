@@ -55,6 +55,7 @@ def _node(project: Path, parsed: dict[str, Any], solved: dict[str, list[float]])
     for bias in solved.get("weighting", []):  # of its one read-out electrode
         (part / "weightingfield" / "top").mkdir(parents=True, exist_ok=True)
         field_pickle_path(part / "weightingfield" / "top", "Potential", bias).touch()
+        field_pickle_path(part / "weightingfield" / "top", "Capacitance", bias).with_suffix(".json").touch()
     return nodes.finish(part)
 
 
@@ -152,13 +153,16 @@ def test_a_part_that_node_json_lists_as_solved_is_left_as_it_is(
 
 
 # Deliberate change: _parts taking the weighting field for solved from
-# node.json alone (`and _weighting_written(...)` left out).
-def test_a_weighting_field_listed_without_the_file_of_an_electrode_is_solved_again(
-    solves: list[str], project: Path
+# node.json alone (`and _weighting_written(...)` left out), or
+# _weighting_written asking for the potentials alone: a node solved before the
+# capacitances were written has no Capacitance_200V.json.
+@pytest.mark.parametrize("lacking", ["Potential_200V.pkl", "Capacitance_200V.json"])
+def test_a_weighting_field_listed_without_a_file_of_an_electrode_is_solved_again(
+    solves: list[str], project: Path, lacking: str
 ) -> None:
     parsed = _parsed("-wf")
     folder = _node(project, parsed, {"potential": [0.0, 200.0], "weighting": [200.0]})
-    (folder / "weightingfield" / "top" / "Potential_200V.pkl").unlink()
+    (folder / "weightingfield" / "top" / lacking).unlink()
 
     field.solve(parsed)
 

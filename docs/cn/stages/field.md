@@ -44,7 +44,7 @@ NotImplementedError: the <mode> mode of a field is not there yet: only field.mod
 
 三条求解路径的行为如下：
 
-- **外部 TCAD 导入**：跳过 DEVSIM 偏压扫描，导入 Sentaurus TDR（HDF5）文件中的体区场与导电区，并在该网格上求解各读出电极权重电势；写盘并更新 `axes`、`read` 与 `solved` 记录后，打印 `<场目录>: the field of <TCAD_FILE> at <bias> V` 结束作业。场节点的偏压取 TDR 文件里偏压电极上的电压。同一文件、同一器件再导入一次时，节点已有正式名字，作业打印 `<场目录>: already solved` 后结束。
+- **外部 TCAD 导入**：跳过 DEVSIM 偏压扫描，导入 Sentaurus TDR（HDF5）文件中的体区场与导电区，并在该网格上求解各读出电极权重电势；写盘并更新 `axes`、`read` 与 `solved` 记录后，打印 `<场目录>: the field of <TCAD_FILE> at <bias> V` 结束作业。场节点的偏压取 TDR 文件里偏压电极上的电压。同一文件、同一器件再导入一次时，节点已有正式名字：有读出电极缺 `Potential_<V>V.pkl` 或 `Capacitance_<V>V.json` 时（存电极电容之前导入的节点没有后者），作业从同一文件补写所缺的文件，打印 `<场目录>: the weighting field of <TCAD_FILE> at <bias> V`；都在时打印 `<场目录>: already solved`。
 - **HEMT 直流输运分支**：当器件 JSON 设置 `hemt_physics.transport_model == "drift_diffusion_v1"` 时，转入独立的二维 HEMT 直流转移特性求解器，终端打印 `<det_name> is solved by its own transport solver: only its DC sweep is run, without CV, weighting field or noise`（若同时打开了单点电容、权重场或噪声开关，末尾追加 `; <开关> dropped` 并丢弃这些开关），写出 `HEMT_TRANSPORT_*` 结果后结束作业。节点已有正式名字时，作业打印 `<场目录>: already solved` 后结束。
 - **常规 DEVSIM 求解**：按固定顺序 `iv` → `cv` → `wf` 决定本次执行的子任务。启动 DEVSIM 前，作业逐项核对节点记录中的 `"solved"`（DEVSIM 从 0 V 升压到目标偏压途中的存盘点与已做的子任务）；一个场节点对应一个目标偏压，节点里存的中间偏压文件是升压途中的存盘点。目标偏压已在对应列表中的子任务直接跳过。若本次请求的全部子任务均已完成，作业打印 `<场目录>: already solved` 后结束；连续执行多个子任务时，两项之间会清空 DEVSIM 器件状态，同时保留已选定的线性求解器参数。
 
@@ -105,7 +105,7 @@ RuntimeError: field was made in this process and is still not ready for a point 
 FileNotFoundError: no field of <det_name> ready for this run: solve it with `raser field <det_name>`
 ```
 
-原因：共享场尚未求解、缺少该偏压的电势或权重场，或期间器件文件已变动。按提示运行 `raser field <det_name>`（必要时附带 `--set field.voltage=<值>` 或 `--set field.irradiation_flux=<值>`）或重跑原链命令补算。
+原因：共享场尚未求解、缺少该偏压的电势、权重场或电极电容，或期间器件文件已变动。按提示运行 `raser field <det_name>`（必要时附带 `--set field.voltage=<值>` 或 `--set field.irradiation_flux=<值>`）或重跑原链命令补算。
 
 最小示例：在[快速入门](../getting-started.md)的示例里，当 `HPK-Si-PiN` 的场节点尚未求解时，运行：
 
@@ -145,7 +145,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full --set ir
 场节点的身份由它的输入指纹决定（详见[片与重跑](../lifecycle/slices.md)与[架构总纲](../architecture.md#节点)）：
 
 - **输入指纹与只增不减**：`field` 节点的输入包括本环节用到的设置值（偏压、辐照注量、场模式、所选网格及其文件的 SHA-256、UMFPACK 线性求解器开关、TCAD 导入文件的 SHA-256 及其坐标是否翻转等）和器件组件文件里 `field` 用到的那一部分（含器件 `"field"` 段的求解器设置及求解期间经 `Reading` 读取的器件属性与 JSON 键）；`field` 的指纹只由这两部分输入算出。`read` 里没有记 `"field"` 段的 DEVSIM 场节点不复用，器件的场另算一个节点。偏压在指纹里，每个偏压是一个场节点：补算一个新偏压就多一个节点，已有偏压的节点和读它们的实验照常复用。对这些输入取指纹，指纹就是节点号。指纹相同就复用已有场节点，不论它是在哪个点、哪次运行里算出来的。节点只增不减：修改设置后算出新节点，旧节点保留；把设置改回去，`points.json` 和 `points/<点名>/field` 视图重新指回旧节点。
-- **单节点加锁与 `.part` 后缀**：每个节点单独加锁。写到一半的场节点带 `.part` 后缀，写完才改成正式节点名，正式节点名下总是完整的结果；带 `.part` 后缀的节点不参与复用。正式节点名下的文件不重写：TCAD 导入的场和 HEMT 的扫描在得名时已经完整；其余子任务各写各的文件，写完才记进 `node.json` 的 `solved`：权重场在每个读出电极的 `weightingfield/<电极>/Potential_<V>V.pkl` 都写完之后才记，求解权重场用的网格文件 `<器件名>.dat` 写在 `weightingfield/` 下；`node.json` 每次整份替换。
+- **单节点加锁与 `.part` 后缀**：每个节点单独加锁。写到一半的场节点带 `.part` 后缀，写完才改成正式节点名，正式节点名下总是完整的结果；带 `.part` 后缀的节点不参与复用。正式节点名下的文件不重写：HEMT 的扫描在得名时已经完整，TCAD 导入的场只补它缺的权重场文件；其余子任务各写各的文件，写完才记进 `node.json` 的 `solved`：权重场在每个读出电极的 `weightingfield/<电极>/Potential_<V>V.pkl` 与 `Capacitance_<V>V.json` 都写完之后才记，记了而缺文件的节点重求权重场，求解权重场用的网格文件 `<器件名>.dat` 写在 `weightingfield/` 下；`node.json` 每次整份替换。
 - **视图与点名**：节点放在 `field/nodes/<节点号>/` 下，人看的是 `field/points/<点名>`，指向这个点现在的节点；`field/points.json` 记下每个点的偏压、辐照注量、场模式和节点号。点名由这三项起，按 `irradiation_flux`、`mode`、`voltage` 的顺序写成 `<键>_<取值>`，用 `_` 连起来，取值的写法和实验的点名相同：偏压总是写；辐照注量只在不取器件文件自带的值时写；场模式只在不是 `"full"` 时写。例如 `voltage_200`、`irradiation_flux_1e+15_voltage_200`。器件文件里场读到的内容变了，同一个点名解出新节点，视图改指新节点，旧节点留在 `nodes/` 下；改回去，视图又指回旧节点。`raser field` 和实验补算场时更新视图。
 - **代码版本不一致只提示**：代码版本、运行环境和运行状态另记在 `node.json` 里，指纹只取输入。当前代码版本和 `node.json` 记录的不一致时，只给一条提示，已有场节点照常复用。
 - **下游环节联动**：下游环节把上游各节点的节点号纳入自己的输入指纹。当 `field` 节点因输入改变而切换为新节点号时，依赖它的 `current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis` 指纹随之改变并算出新节点；`deposit` 节点只取自己的输入，照常复用。
@@ -189,7 +189,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full --set ir
 1. **提取求解开关的指纹项（`settings(kwargs)`）**：令 `imported = None`；若打开了 TCAD 导入（`kwargs.get("input") is not None`），读取 `Path(kwargs["input"]).read_bytes()` 的完整 64 位小写十六进制 SHA-256 摘要赋给 `imported`。返回 `{"umf": bool(kwargs.get("umf")), "imported": imported, "flip": bool(kwargs.get("flip"))}`；未打开 TCAD 导入时没有 `"flip"` 键，UMFPACK 也未打开时为 `{"umf": False, "imported": None}`。
 2. **核对节点指纹与复用**：将 `field` 环节用到的设置值（含 `settings`、所选网格及其文件的 SHA-256 哈希）与器件组件文件中 `field` 读取的部分（器件 `"field"` 段，以及 `Reading` 记录进 `"read"` 的器件属性、顶层与一级嵌套 JSON 键）汇总取指纹作为 `<节点号>`。设置值里的偏压在 TCAD 导入时取 `tcad.bias_of` 从 TDR 文件读到的偏压电极电压，辐照注量取 `_flux_of_run` 的返回值：
    - 若对应场节点在 `work/<器件>/field/nodes/<节点号>/` 下已存在且已完成求解，直接复用该节点；若当前代码版本与 `node.json` 记录不一致，打印一条提示，结果照常复用。
-   - 若需要求解或补算子任务，对该节点单独加锁（写到一半的节点带 `.part` 后缀，写完才改为正式名字，`find` 跳过带 `.part` 后缀的目录），并在 `node.json` 中记录输入、代码版本、运行环境与运行状态。已有正式名字的节点，TCAD 导入和 HEMT 器件打印 `f"{folder}: already solved"`，其余器件就地补算它缺的子任务。
+   - 若需要求解或补算子任务，对该节点单独加锁（写到一半的节点带 `.part` 后缀，写完才改为正式名字，`find` 跳过带 `.part` 后缀的目录），并在 `node.json` 中记录输入、代码版本、运行环境与运行状态。已有正式名字的节点：TCAD 导入在 `_weighting_written(folder, device, asked["voltage"])` 为假时调用 `_complete_import`，由 `tcad.complete_weighting(kwargs["input"], my_d, folder, kwargs["bias"], kwargs["flip"])` 从同一文件补写所缺的权重场文件，打印 `f"{folder}: the weighting field of {kwargs['input']} at {bias} V"`，为真时与 HEMT 器件一样打印 `f"{folder}: already solved"`；其余器件就地补算它缺的子任务。
 3. **启动作业与构造子命令（`job_command(kwargs)`）**：
    - 单个目标、未传 `jobs` 且非 `-b` 时，在当前进程通过 `_logged` 直接调用 `_run_job`；多目标或 `jobs=1`（仿真链 `start` 传入，确保 DEVSIM 只在独立子进程或集群作业里加载）且非 `-b` 时启动独立子进程；`-b` 时提交到集群。
    - 启动独立子进程或集群作业时，由 `job_command(kwargs)` 构造子命令 `raser field <路径>`，并把本节点的 `field` 段设置（偏压、求解开关、TCAD 导入文件的绝对路径等）以 `--set field.<键>=<值>` 传给子命令。
@@ -219,7 +219,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full --set ir
    - 调用 `_solved(kwargs, asset, at)` 读取当前场节点记录中的 `"solved"`，判断：
      - `have["iv"] = _bias(kwargs) in solved.get("potential", [])`；
      - `have["cv"] = cv_at in solved.get("capacitance", [])`；
-     - `have["wf"] = _bias(kwargs) in solved.get("weighting", [])`。
+     - `have["wf"] = _bias(kwargs) in solved.get("weighting", [])`，且 `_weighting_written` 为真：每个读出电极的 `Potential_<V>V.pkl` 与 `Capacitance_<V>V.json` 都在。
    - 令 `left = [part for part in (named or ["iv", "cv", "wf"]) if not have[part]]`。若 `left` 为空，打印 `f"{kwargs['_run_path']}: already solved"` 并返回。
 6. **逐项求解并清空 DEVSIM 状态**：遍历 `done, part in enumerate(left)`：
    - 若 `done > 0`，调用 `_empty_devsim()`：从 `devsim.get_parameter_list()` 读取存在的 `"direct_solver"` 与 `"solver_callback"`，调用 `devsim.reset_devsim()`，再把这两个参数写回 DEVSIM。
@@ -240,7 +240,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full --set ir
 2. **确定运行辐照注量（`_flux_of_run(my_d, options)`）**：若 `field` 段配置给出了辐照注量，返回 `float(...)`（$\text{cm}^{-2}$）；否则返回 `float(my_d.irradiation_flux)`（无辐照段时为 `0.0` $\text{cm}^{-2}$）。注量不为 `0` 而 `my_d.irradiation_model is None` 时抛出 `ValueError(f"{my_d.det_name} has no irradiation_model: its field cannot be solved at the irradiation flux {flux:g}")`。
 3. **检查共享场节点就绪（`ready(options, files)`）**：
    - 取 `device = files["device"]`，调用 `asked = _settings(options, device)` 得到该点的设置值：偏压、`_flux_of_run` 给出的辐照注量、`field.mode`、线性求解器开关与 TCAD 导入文件。
-   - 调用 `find(asked, device)` 在 `work/<器件>/field/nodes/` 下找设置值相同、已写完、`read` 与器件一致（`changed(read, my_d)` 逐项比对 `"attributes"`、`"keys"` 与外部网格文件 `"files"` 的 SHA-256 哈希）的节点，再核对 `solved.potential`、`solved.weighting` 均含该偏压，且每个读出电极的 `weightingfield/<电极>/Potential_<V>V.pkl` 都在；找不到节点或有一项不满足时返回 `None`，就绪时返回场节点目录 `folder`。
+   - 调用 `find(asked, device)` 在 `work/<器件>/field/nodes/` 下找设置值相同、已写完、`read` 与器件一致（`changed(read, my_d)` 逐项比对 `"attributes"`、`"keys"` 与外部网格文件 `"files"` 的 SHA-256 哈希）的节点，再核对 `solved.potential`、`solved.weighting` 均含该偏压，且每个读出电极的 `weightingfield/<电极>/Potential_<V>V.pkl` 与 `Capacitance_<V>V.json` 都在；找不到节点或有一项不满足时返回 `None`，就绪时返回场节点目录 `folder`。
 4. **去重补算与等待（`_make_shared` 与 `start`）**：
    - 主命令遍历每个待运行扫描点所需的共享场，按器件与 `field` 段设置去重；当某组需求未在本次命令中启动且 `ready(options, files) is None` 时，调用 `start(kwargs, options, files)`：
      1. 组装 `raser field <device> -bias <偏压> --mode <场模式>` 命令参数（若辐照注量不同于器件文件里的值，或扫描点改了器件文件里偏压以外的值，用 `--scan` 一并传入）。
@@ -291,7 +291,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full --set ir
 `field` 段还有这几类设置，各自做的事如下：
 
 - **网格**：同一个器件可以有几套网格，用哪一套由 `field` 段的设置指定。
-- **子任务**：IV 扫描从 `0 V` 扫到目标偏压求解电势与电场并输出 IV 曲线；单点电容从已有 `<V>V.devsim` 重载该偏压做小信号电容求解，写出 `<V>V.cv.json`；权重场读取同偏压 `Conductive_<V>V.pkl` 求解各读出电极权重场（单晶胞周期性条形电极另算条间互容）。三个都不打开时做整套求解：含沿途 CV 的偏压扫描，在目标偏压求单点电容，再求权重场。
+- **子任务**：IV 扫描从 `0 V` 扫到目标偏压求解电势与电场并输出 IV 曲线；单点电容从已有 `<V>V.devsim` 重载该偏压做小信号电容求解，写出 `<V>V.cv.json`；权重场读取同偏压 `Conductive_<V>V.pkl` 求解各读出电极权重场并存下它到其余电极的电容（单节距重复排布的条形电极另算条间互容），读出取它作结电容。三个都不打开时做整套求解：含沿途 CV 的偏压扫描，在目标偏压求单点电容，再求权重场。
 - **噪声**：偏压扫描各曲线采样点额外求解并绘制器件噪声电流（HEMT `drift_diffusion_v1` 分支下丢弃）。
 - **UMFPACK**：求解前加载 `devsim.umfpack.umfshim`，切至 UMFPACK 线性求解器。
 - **TCAD 导入**：给出 Sentaurus TDR 文件，跳过 DEVSIM 偏压扫描，导入体区场并在其网格上求权重场；坐标翻转只配合 TCAD 导入，反转节点坐标列序，2D 绘图同步交换 `x` 与 `y` 轴。
@@ -325,4 +325,4 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full --set ir
 
 #### `core/field` 写出的场数据、归档与图
 
-在 `<场节点目录>` 内，`.pkl` 与 `Capacitance_<V>V.json` 对整数偏压省略小数点（如 `Potential_200V.pkl`），非零偏压的 `.devsim`、`.dd` 与全部 `.undepleted.json`、`.cv.json` 保留浮点格式（如 `200.0V.undepleted.json`），零偏归档写作 `0V.devsim` 与 `0V.dd`。DEVSIM 偏压扫描（在 `0 V`、每个 `saved_voltage_interval` 存盘点与目标偏压）或 TCAD 导入写出的体区场 `.pkl`（`Potential`、`Electrons`、`Holes`、`TrappingRate_n`、`TrappingRate_p`、`Conductive`、`NetDoping_0V.pkl` 或 TCAD 下的 `NetDoping_<V>V.pkl`）、未耗尽层文件 `<V>V.undepleted.json`、DEVSIM 与 Tecplot 归档（`0V`/`<V>V.devsim`、`0V`/`<V>V.dd`、`last_solvable.dd`、`<det_name>.dat`、`converted.devsim`），权重场子任务（含整套求解）或 TCAD 导入写出的权重场 `weightingfield/<电极>/Potential_<V>V.pkl`、`weightingfield/weightingfield.dat` 与单晶胞条形互容 `weightingfield/<电极>/Capacitance_<V>V.json`，IV/CV/噪声曲线数据（`simIV*`、`simCV*`、`simnoise*`）与各维度场分布图（一维的存进 `plots/`：`iv`、`cv`、`noise`、`doping`、`potential_<V>V`、`electric_field_<V>V`、`trapping_rate_<V>V`、`weighting_potential_<电极>_<V>V`、`weighting_field_<电极>_<V>V`，各有 `.png` 与 `.pdf`），以及 HEMT `drift_diffusion_v1` 分支写出的 `HEMT_TRANSPORT_*`（`IdVg.csv`、`final_profile.csv`、`final.devsim`、`IdVg.png`/`.pdf`、`summary.json`），其内部格式、键、形状、类型与单位以及物理求解与插值细节见[场求解与加载（`core/field`）](../core/field.md)。
+在 `<场节点目录>` 内，`.pkl` 与 `Capacitance_<V>V.json` 对整数偏压省略小数点（如 `Potential_200V.pkl`），非零偏压的 `.devsim`、`.dd` 与全部 `.undepleted.json`、`.cv.json` 保留浮点格式（如 `200.0V.undepleted.json`），零偏归档写作 `0V.devsim` 与 `0V.dd`。DEVSIM 偏压扫描（在 `0 V`、每个 `saved_voltage_interval` 存盘点与目标偏压）或 TCAD 导入写出的体区场 `.pkl`（`Potential`、`Electrons`、`Holes`、`TrappingRate_n`、`TrappingRate_p`、`Conductive`、`NetDoping_0V.pkl` 或 TCAD 下的 `NetDoping_<V>V.pkl`）、未耗尽层文件 `<V>V.undepleted.json`、DEVSIM 与 Tecplot 归档（`0V`/`<V>V.devsim`、`0V`/`<V>V.dd`、`last_solvable.dd`、`<det_name>.dat`、`converted.devsim`），权重场子任务（含整套求解）或 TCAD 导入写出的权重场 `weightingfield/<电极>/Potential_<V>V.pkl` 与 `weightingfield/weightingfield.dat`，权重场子任务（含整套求解）或 TCAD 导入写出的电极电容 `weightingfield/<电极>/Capacitance_<V>V.json`，IV/CV/噪声曲线数据（`simIV*`、`simCV*`、`simnoise*`）与各维度场分布图（一维的存进 `plots/`：`iv`、`cv`、`noise`、`doping`、`potential_<V>V`、`electric_field_<V>V`、`trapping_rate_<V>V`、`weighting_potential_<电极>_<V>V`、`weighting_field_<电极>_<V>V`，各有 `.png` 与 `.pdf`），以及 HEMT `drift_diffusion_v1` 分支写出的 `HEMT_TRANSPORT_*`（`IdVg.csv`、`final_profile.csv`、`final.devsim`、`IdVg.png`/`.pdf`、`summary.json`），其内部格式、键、形状、类型与单位以及物理求解与插值细节见[场求解与加载（`core/field`）](../core/field.md)。
