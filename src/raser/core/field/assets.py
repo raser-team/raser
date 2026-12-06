@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import math
+import os
 import re
+from contextlib import contextmanager
 from pathlib import Path
 
 
@@ -20,6 +22,22 @@ def field_pickle_name(prefix, voltage):
 
 def field_pickle_path(directory, prefix, voltage):
     return Path(directory) / field_pickle_name(prefix, voltage)
+
+
+@contextmanager
+def written_whole(path, mode="w"):
+    """Open `path` to be written, as <name>.part beside it: the file takes
+    its name when the block ends. A block that raises leaves no <name>.part,
+    and what `path` held before, a file or none, stays as it was."""
+    path = Path(path)
+    part = path.with_name(path.name + ".part")
+    try:
+        with open(part, mode, encoding=None if "b" in mode else "utf-8") as stream:
+            yield stream
+        os.replace(part, path)
+    except BaseException:
+        part.unlink(missing_ok=True)
+        raise
 
 
 def weighting_contacts(device_dict):

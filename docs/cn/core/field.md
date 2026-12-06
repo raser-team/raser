@@ -399,7 +399,7 @@ HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界�
 3. **行晶胞数**：`read_out_contact` 只有一项且 `read_ele_num > 1` 时，$s$ 取式 (17)。 器件有 `resistive_layer` 时 $s = 0$，读出电极只取 `resistive_layer.contact` 一个。
 4. **逐个电极**：只解泊松方程（材料 `"gas"`）；`take_conductors_into_electrodes` 读 `Conductive_<V_g>V.pkl`，每个区域节点按最近邻匹配到文件中的点（拼接行先把横向坐标对晶胞宽度取模），距离超过 $10^{-9}$ 倍网格跨度的节点视为不在网格上，抛出 `ValueError`；然后沿两端都导电的网格边把导电节点连成片，一片里有两个电极的接触节点时抛出 `ValueError`，写明这两个电极、偏压 $V_g$、该片的节点数与坐标范围：这片导电区把两个电极连成一块导体，式 (18) 的互容会被放大约 `CONDUCTOR_PERMITTIVITY` 倍；最后按式 (16) 改写 `PotentialEdgeFlux` 与 `contactcharge_edge`，读出电极置 $1\ \text{V}$ 求解。
 5. **行端检查**（$s > 0$）：取两端各一个晶胞内 $|\phi_w|$ 的最大值 $r$，按式 (18) 求互容，`neighbours_coupled` 从 `neighbour1` 起数满足 $C_{\text{neighbour}k} \ge$ `crosstalk_tolerance` $\times\sum_j C_j$ 的连续个数 $c$。若 $r >$ `weighting_tolerance` 或 $c = s$：令 $s' = \lceil 1.5\,s\rceil$；$s' > 2s_0$ 时抛出 `ValueError`（行上权重势不衰减，通常是接触读出电极的导电区所致）；否则清空 DEVSIM（保留 `direct_solver`、`solver_callback`）后以 $s'$ 从头重解。
-6. **存盘**：权重势存为 `weightingfield/<contact>/Potential_<V_g>V.pkl`；按式 (18) 写 `Capacitance_<V_g>V.json`；写 `weightingfield/weightingfield.dat`；全部读出电极写完后在 `solved.weighting` 记 $V_g$。求解权重场的网格写在 `weightingfield/<det_name>.dat`。
+6. **存盘**：权重势存为 `weightingfield/<contact>/Potential_<V_g>V.pkl`，并写 `weightingfield/weightingfield.dat`；按式 (18) 写 `Capacitance_<V_g>V.json`，先写成 `Capacitance_<V_g>V.json.part`、写完才改名；全部读出电极写完后在 `solved.weighting` 记 $V_g$。节点里已有的文件不改：`Potential_<V_g>V.pkl` 与 `Capacitance_<V_g>V.json` 都在的电极不做第 4、5 步，只缺一个的电极求解后只写所缺的那个，只缺 `Capacitance_<V_g>V.json` 时也不写 `weightingfield.dat`；读不出来的 `Potential_<V_g>V.pkl`（写到一半断掉的）算缺。求解权重场的网格写在 `weightingfield/<det_name>.dat`。
 
 ### 存盘
 

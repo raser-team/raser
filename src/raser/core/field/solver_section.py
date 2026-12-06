@@ -11,6 +11,7 @@
 import json
 import math
 import os
+import pickle
 import time
 from types import SimpleNamespace
 from typing import cast
@@ -35,6 +36,7 @@ from . import hemt_solver_2d_transport_v1
 from . import physics_drift_diffusion
 from .assets import field_pickle_path
 from .assets import weighting_contacts
+from .assets import written_whole
 from .weighting import take_conductors_into_electrodes
 from raser.supports.output import create_path
 from .devsim_draw import draw_cv
@@ -172,6 +174,17 @@ def neighbours_coupled(to_others, tolerance):
     while to_others.get("neighbour{}".format(coupled + 1), 0.0) >= tolerance * total:
         coupled += 1
     return coupled
+
+
+def _whole(path):
+    """Whether the pickle `path` is there and can be read: one whose writing
+    was cut off cannot, and is written again."""
+    try:
+        with open(path, "rb") as stream:
+            pickle.load(stream)
+    except (FileNotFoundError, EOFError, pickle.UnpicklingError):
+        return False
+    return True
 
 
 def _empty_devsim():
@@ -428,7 +441,18 @@ def main(kwargs):
             print(folder_path)
             if not os.path.exists(folder_path):
                 os.makedirs(folder_path)
-            
+            # A file of the electrode that the node holds is not written
+            # again: an electrode with both is not solved, one that lacks
+            # one of them gets that file alone.
+            potential_file = field_pickle_path(os.path.join(folder_path, contact), "Potential", float(v_goal))
+            capacitance_file = field_pickle_path(
+                os.path.join(folder_path, contact), "Capacitance", float(v_goal)
+            ).with_suffix(".json")
+            has_potential = _whole(potential_file)
+            has_capacitance = capacitance_file.is_file()
+            if has_potential and has_capacitance:
+                continue
+
             loop.initial_solver(contact=contact,set_contact_type=None,impact_model=impact_model,irradiation_model=irradiation_model,irradiation_flux=irradiation_flux,)
             take_conductors_into_electrodes(
                 device, region, conductive_file, bias=v_goal,
@@ -456,7 +480,11 @@ def main(kwargs):
                     return main({**kwargs, "_cells_either_side": more})
 
             # Stored as the weighting field of the bias, as Potential_<bias>V.pkl.
-            save_milestone.save_milestone(device=device, v=float(v_goal), path=folder_path,dimension=default_dimension,contact_name=contact,is_wf=is_wf,cells_either_side=cells_either_side or None,axes=mesh_axes(MyDetector),)
+            if not has_potential:
+                save_milestone.save_milestone(device=device, v=float(v_goal), path=folder_path,dimension=default_dimension,contact_name=contact,is_wf=is_wf,cells_either_side=cells_either_side or None,axes=mesh_axes(MyDetector),)
+                devsim.write_devices(file=os.path.join(folder_path,"weightingfield.dat"), type="tecplot")
+            if has_capacitance:
+                continue
             if not cells_either_side:
                 to_others = capacitances(device, contact, Material(MyDetector.material).permittivity)
             stored = {
@@ -467,11 +495,8 @@ def main(kwargs):
             }
             if cells_either_side:
                 stored["neighbours_coupled"] = neighbours_coupled(to_others, crosstalk_tolerance)
-            with open(
-                field_pickle_path(os.path.join(folder_path, contact), "Capacitance", float(v_goal)).with_suffix(".json"), "w"
-            ) as stream:
+            with written_whole(capacitance_file) as stream:
                 json.dump(stored, stream, indent=1)
-            devsim.write_devices(file=os.path.join(folder_path,"weightingfield.dat"), type="tecplot")
             
     elif is_wf is False:
         loop.initial_solver(contact=bias_contact, set_contact_type=None, impact_model=impact_model, irradiation_model=irradiation_model, irradiation_flux=irradiation_flux,)
