@@ -1505,16 +1505,24 @@ def test_jobs_of_one_seed_hold_the_same_events_and_the_one_of_the_most_is_counte
     experiment = tmp_path / "toy"
     _counting_config(tmp_path)
     monkeypatch.setattr(workflow_module.time, "strftime", lambda form: "aside")
-    for seed, runs in ((42, ((1, 0), (40, 0))), (7, ((40, 0), (1, 0))), (8, ((3, 0), (2, 5)))):
+    numbers = (  # a config gives a number as text as well: "10" is more than "2", and than 2
+        (42, ((1, 0), (40, 0))),
+        (7, ((40, 0), (1, 0))),
+        (8, ((3, 0), (2, 5))),
+        (9, (("2", 0), ("10", 0))),
+        (10, ((10, 0), ("2", 0))),
+    )
+    for seed, runs in numbers:
         for events, draw in runs:  # the smaller number of events is the first of the larger one
             execute(workflow, _counted(events=events, draw=draw, seed=seed))
 
     ((_, _, jobs, others),) = workflow_module.jobs_of_points(experiment)
 
-    assert _events_of(experiment, jobs) == {42: 40, 7: 40, 8: 3} and len(jobs) == 3 and others == []
+    assert _events_of(experiment, jobs) == {42: 40, 7: 40, 8: 3, 9: "10", 10: 10}
+    assert len(jobs) == 5 and others == []
 
 
-def test_jobs_of_one_seed_that_count_their_events_in_two_ways_are_two_jobs(
+def test_jobs_of_one_seed_that_count_their_events_in_two_ways_are_refused(
     started: list[Any],
     seeded: list[int],
     disk: dict[str, Any],
@@ -1523,7 +1531,7 @@ def test_jobs_of_one_seed_that_count_their_events_in_two_ways_are_two_jobs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Events recorded and events generated are not the same number of
-    events: neither job is known to hold the events of the other."""
+    events: the two jobs share events, and how many is not known."""
     counting = _counting(ran, monkeypatch)
     deposits = replace(counting.slices[0], keys=("source", "events", "generated"), counts=("events", "generated"))
     workflow = replace(
@@ -1538,9 +1546,8 @@ def test_jobs_of_one_seed_that_count_their_events_in_two_ways_are_two_jobs(
     execute(workflow, _counted(generated=None))
     execute(workflow, _counted(generated=40))  # leaves out the events of the config
 
-    ((_, _, jobs, others),) = workflow_module.jobs_of_points(tmp_path / "toy")
-
-    assert len(jobs) == 2 and others == []
+    with pytest.raises(ValueError, match="point default.*counted by (events and by generated|generated and by events).*nodes/deposits/"):
+        workflow_module.jobs_of_points(tmp_path / "toy")
 
 
 def test_a_position_that_ended_does_not_finish_the_job_for_the_other_position(

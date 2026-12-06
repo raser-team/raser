@@ -171,8 +171,9 @@ def test_a_node_that_is_finished_and_not_yet_named_is_not_found(project: Path) -
 
 
 # Deliberate change: find without the rule for the nodes that did not note
-# the solver settings (the `"field" not in read["keys"]` test left out); the
-# reading without the solver settings is test_field_read_of's.
+# the solver settings (the `"field" not in read["keys"]` test left out), or
+# with it only for a device that gives solver settings; the reading without
+# the solver settings is test_field_read_of's.
 def test_a_node_is_the_field_of_the_solver_settings_it_was_solved_with(project: Path) -> None:
     device = _device()
     coarse, finer = _with_solver(device, 50.0), _with_solver(device, 25.0)
@@ -182,12 +183,13 @@ def test_a_node_is_the_field_of_the_solver_settings_it_was_solved_with(project: 
     assert field.find(_settings(finer, "-bias", "200"), finer) is None
     assert field.find(_settings(device, "-bias", "200"), device) is None
 
-    # a node solved before the solver settings were noted: of a device that gives none
+    # a node solved before the solver settings were noted does not say which it was solved with
     before = _read(device)
     del before["keys"]["field"]
-    old = _node(project, device, "-bias", "200", read=before)
-    assert field.find(_settings(device, "-bias", "200"), device) == old
-    assert field.find(_settings(finer, "-bias", "200"), finer) is None
+    _node(project, device, "-bias", "200", read=before)
+    assert field.find(_settings(device, "-bias", "200"), device) is None
+    plain = _node(project, device, "-bias", "200")
+    assert field.find(_settings(device, "-bias", "200"), device) == plain
 
 
 # Deliberate change: _flux_of_run giving the flux without asking for the model.
@@ -261,8 +263,9 @@ def test_the_point_is_a_relative_link_to_its_node_and_follows_the_node_of_a_chan
 
 
 # Deliberate change: ready asking only for the potential at the bias
-# (the weighting field left out of the test).
-def test_a_node_is_ready_when_it_has_both_the_field_and_the_weighting_field_at_the_bias(
+# (the weighting field left out of the test), or taking the weighting field
+# from node.json alone (`_weighting_written` left out).
+def test_a_node_is_ready_when_it_has_the_field_and_the_weighting_field_of_its_electrode_at_the_bias(
     project: Path,
 ) -> None:
     device = _device()
@@ -271,8 +274,13 @@ def test_a_node_is_ready_when_it_has_both_the_field_and_the_weighting_field_at_t
     assert field.ready({"mode": "full"}, {"device": device}) is None
 
     record = nodes.read(folder)
-    record["solved"]["weighting"].append(200.0)  # the weighting field solved into the node
+    record["solved"]["weighting"].append(200.0)  # listed by a solve that stopped before its file
     (folder / "node.json").write_text(json.dumps(record))
+
+    assert field.ready({"mode": "full"}, {"device": device}) is None
+
+    (folder / "weightingfield" / "top").mkdir(parents=True)
+    (folder / "weightingfield" / "top" / "Potential_200V.pkl").touch()
 
     assert field.ready({"mode": "full"}, {"device": device}) == folder
 

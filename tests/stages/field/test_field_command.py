@@ -13,6 +13,7 @@ from raser.cli.raser import build_parser
 from raser.core.device.build_device import Detector
 from raser.core.device.build_device import device_json
 from raser.core.field import saved_point
+from raser.core.field.assets import field_pickle_path
 from raser.core.field.reading import Reading
 from raser.lifecycle import nodes
 
@@ -51,6 +52,9 @@ def _node(project: Path, parsed: dict[str, Any], solved: dict[str, list[float]])
     part = nodes.start(folder, "field", inputs, {"code": "abc"})
     record = nodes.read(part)
     (part / "node.json").write_text(json.dumps({**record, "solved": solved}))
+    for bias in solved.get("weighting", []):  # of its one read-out electrode
+        (part / "weightingfield" / "top").mkdir(parents=True, exist_ok=True)
+        field_pickle_path(part / "weightingfield" / "top", "Potential", bias).touch()
     return nodes.finish(part)
 
 
@@ -145,6 +149,20 @@ def test_a_part_that_node_json_lists_as_solved_is_left_as_it_is(
     field.solve(parsed)
 
     assert solves == solved
+
+
+# Deliberate change: _parts taking the weighting field for solved from
+# node.json alone (`and _weighting_written(...)` left out).
+def test_a_weighting_field_listed_without_the_file_of_an_electrode_is_solved_again(
+    solves: list[str], project: Path
+) -> None:
+    parsed = _parsed("-wf")
+    folder = _node(project, parsed, {"potential": [0.0, 200.0], "weighting": [200.0]})
+    (folder / "weightingfield" / "top" / "Potential_200V.pkl").unlink()
+
+    field.solve(parsed)
+
+    assert solves == ["wf"]
 
 
 @pytest.mark.parametrize(

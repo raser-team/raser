@@ -19,6 +19,8 @@ import os
 from pathlib import Path
 
 from raser.core.device.build_device import Detector
+from raser.core.field.assets import field_pickle_path
+from raser.core.field.assets import weighting_contacts
 from raser.core.field.reading import changed
 from raser.core.field.solved import HAS_DEVSIM
 from raser.lifecycle import nodes
@@ -58,6 +60,15 @@ def _solved(kwargs, asset, at):
     record = Path(kwargs["_run_path"]) / "node.json"
     listed = json.loads(record.read_text()).get("solved", {}) if record.is_file() else {}
     return float(at) in listed.get(asset, [])
+
+
+def _weighting_written(folder, device, bias):
+    """Whether the weighting potential of every electrode it is solved for is
+    in the node `folder` at `bias`."""
+    return all(
+        field_pickle_path(Path(folder) / "weightingfield" / electrode, "Potential", bias).is_file()
+        for electrode in weighting_contacts(device)
+    )
 
 
 def _settings(options, device):
@@ -102,9 +113,8 @@ def find(settings, device):
             continue
         read = record["inputs"]["read"]
         # A node solved before a solve noted the solver settings of the device,
-        # "field" in its file, does not say which it was solved with: it is
-        # the field of a device that gives none.
-        if settings["imported"] is None and "field" not in read["keys"] and "field" in device:
+        # "field" in its file, does not say which it was solved with.
+        if settings["imported"] is None and "field" not in read["keys"]:
             continue
         if not changed(read, my_d):
             return path.parent
@@ -342,7 +352,8 @@ def _parts(kwargs):
     have = {
         "iv": _solved(kwargs, "potential", _bias(kwargs)),
         "cv": _solved(kwargs, "capacitance", cv_at),
-        "wf": _solved(kwargs, "weighting", _bias(kwargs)),
+        "wf": _solved(kwargs, "weighting", _bias(kwargs))
+        and _weighting_written(kwargs["_run_path"], kwargs["_files"]["device"], _bias(kwargs)),
     }
     left = [part for part in named or ["iv", "cv", "wf"] if not have[part]]
     for done, part in enumerate(left):
@@ -440,8 +451,8 @@ def _flux_of_run(my_d, options):
 def ready(options, files):
     """The node of the field a point of the chain takes, or None when
     `raser field` has to solve it: there is none under its settings for the
-    device as it is, or the one there is has no field or no weighting field
-    at the bias of the point."""
+    device as it is, or the one there is has no field at the bias of the
+    point, or not the weighting field of every electrode."""
     device = files["device"]
     asked = _settings(options, device)
     folder = find(asked, device)
@@ -451,7 +462,7 @@ def ready(options, files):
     bias = float(asked["voltage"])
     if bias not in solved.get("potential", []) or bias not in solved.get("weighting", []):
         return None
-    return folder
+    return folder if _weighting_written(folder, device, bias) else None
 
 
 def folder_of(kwargs):

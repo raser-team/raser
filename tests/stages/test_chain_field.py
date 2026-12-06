@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from raser.core.device.build_device import device_json
+from raser.core.field.assets import field_pickle_path
 from raser.lifecycle import jobs
 from raser.lifecycle import nodes
 from raser.lifecycle import workflow
@@ -213,6 +214,9 @@ def _solved_field(project: Path, device: dict[str, Any], solved: dict[str, list[
     record = nodes.read(part)
     listed = solved if solved is not None else {"potential": [0.0, 200.0], "weighting": [200.0]}
     (part / "node.json").write_text(json.dumps({**record, "solved": listed}))
+    for bias in listed.get("weighting", []):  # of its one read-out electrode
+        (part / "weightingfield" / "top").mkdir(parents=True, exist_ok=True)
+        field_pickle_path(part / "weightingfield" / "top", "Potential", bias).touch()
     return nodes.finish(part)
 
 

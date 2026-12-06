@@ -33,6 +33,7 @@ from . import loop_section
 from . import hemt_solver_2d_transport_v1
 from . import physics_drift_diffusion
 from .assets import field_pickle_path
+from .assets import weighting_contacts
 from .weighting import take_conductors_into_electrodes
 from raser.supports.output import create_path
 from .devsim_draw import *
@@ -175,22 +176,6 @@ def _empty_devsim():
     devsim.reset_devsim()
     for name, value in kept.items():
         devsim.set_parameter(name=name, value=value)
-
-
-def weighting_contacts(device_dict):
-    """The mesh contacts the weighting potential is solved for.
-
-    A device with a resistive layer has one: the contact of the layer, a plane
-    electrode to the carriers. Any other device has its readout contacts.
-    """
-    if "resistive_layer" not in device_dict:
-        return [contact["name"] for contact in device_dict["read_out_contact"]]
-    if "contact" not in device_dict["resistive_layer"]:
-        raise ValueError(
-            f"The device {device_dict.get('det_name')} has a resistive layer but not the key "
-            "resistive_layer.contact, the name of the mesh contact the layer lies on"
-        )
-    return [device_dict["resistive_layer"]["contact"]]
 
 
 def build(kwargs, write=True):
@@ -473,7 +458,6 @@ def main(kwargs):
                     field_pickle_path(os.path.join(folder_path, contact), "Capacitance", float(v_goal)).with_suffix(".json"), "w"
                 ) as stream:
                     json.dump(stored, stream, indent=1)
-            save_milestone.save_solved(path, "weighting", float(v_goal))
             devsim.write_devices(file=os.path.join(folder_path,"weightingfield.dat"), type="tecplot")
             
     elif is_wf == False:
@@ -561,7 +545,10 @@ def main(kwargs):
 
     # The number of the field node is computed from what the build read.
     _check_read_all(MyDetector, read_when_built)
-    if is_wf != True:
+    if is_wf == True:
+        # listed when the potential of every electrode is written
+        save_milestone.save_solved(path, "weighting", float(v_goal))
+    else:
         save_milestone.save_record(path, read=MyDetector.read)
 
         draw_iv(V=loop.get_voltage_values(), I=loop.get_current_values(),path=path)

@@ -803,9 +803,11 @@ def jobs_of_points(root) -> list[tuple[str, dict, list[tuple[Path, dict]], list[
     events when their first slices measured the same thing with the same
     seed (the same job index, without seeds) and count their events by the
     same key of Workflow.exclusive, as events_per_job: of these the job
-    whose first slice has the largest counts (Slice.counts, in their order)
-    is taken, which holds the events of the others, and of equal ones the
-    first by the names of its nodes."""
+    whose first slice has the largest counts (Slice.counts, in their order,
+    as whole numbers) is taken, which holds the events of the others, and of
+    equal ones the first by the names of its nodes. Jobs of the same seed
+    that count their events by different keys share events no one knows the
+    number of: a point that has them is an error."""
     root = Path(root)
     table = _read(root / "points.json")
     if not table:
@@ -843,7 +845,7 @@ def jobs_of_points(root) -> list[tuple[str, dict, list[tuple[Path, dict]], list[
     def amount(chain) -> tuple:
         """How much the first slice of the job measured and drew."""
         given = written[first.name][chain[first.name]]["inputs"]["settings"]
-        return tuple(given.get(key) or 0 for key in first.counts)
+        return tuple(int(given.get(key) or 0) for key in first.counts)
 
     def ends(chain) -> list[str]:
         """The slices of the chain that no other slice of the chain reads."""
@@ -881,9 +883,20 @@ def jobs_of_points(root) -> list[tuple[str, dict, list[tuple[Path, dict]], list[
     result = []
     for point, row in table.items():
         mine: dict = {}  # the events of a job -> the job that holds the most of them
+        ways: dict = {}  # what was measured with which seed -> the key its events are counted by, and such a job
         for chain in everything:
+            if not measures(chain, row):
+                continue
             held = events(chain)
-            if measures(chain, row) and (held not in mine or amount(chain) > amount(mine[held])):
+            way, other = ways.setdefault(held[:3], (held[3:], chain))
+            if way != held[3:]:
+                folder = root / "nodes" / stage_of(first.name)
+                raise ValueError(
+                    f"{root}: the point {point} has jobs of one seed whose events are counted by {', '.join(way)} "
+                    f"and by {', '.join(held[3:])}: they share events, and the point is not counted with both. "
+                    f"Take one of {folder / other[first.name]} and {folder / chain[first.name]} away"
+                )
+            if held not in mine or amount(chain) > amount(mine[held]):
                 mine[held] = chain
         elsewhere = of_no_point
         here = settings(next(iter(mine.values()))) if mine else {}
@@ -1834,7 +1847,11 @@ def _read(path) -> dict:
 
 
 def _write(path, content) -> None:
-    path.write_text(json.dumps(content, indent=2) + "\n")
+    """The file whole: written beside itself and put in its place, so that
+    no command reads half of it."""
+    part = path.with_name(f"{path.name}.{secrets.token_hex(4)}.part")
+    part.write_text(json.dumps(content, indent=2) + "\n")
+    os.replace(part, path)
 
 
 def _commit() -> str:

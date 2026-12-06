@@ -135,7 +135,8 @@ class DevsimMesh:
             path = str(create_path(Path(self.output_directory)))
         if ( self.solve_paras["weightfield"] == True or self.solve_paras["ac-weightfield"] == True
         ):
-            pass
+            # its regions are dielectric: not written over the mesh of the field
+            path = str(create_path(Path(path) / "weightingfield"))
         else:
             self.drawDoping(path)
 
