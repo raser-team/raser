@@ -399,7 +399,7 @@ HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界�
 3. **行晶胞数**：`read_out_contact` 只有一项且 `read_ele_num > 1` 时，$s$ 取式 (17)。 器件有 `resistive_layer` 时 $s = 0$，读出电极只取 `resistive_layer.contact` 一个。
 4. **逐个电极**：只解泊松方程（材料 `"gas"`）；`take_conductors_into_electrodes` 读 `Conductive_<V_g>V.pkl`，每个区域节点按最近邻匹配到文件中的点（拼接行先把横向坐标对晶胞宽度取模），距离超过 $10^{-9}$ 倍网格跨度的节点视为不在网格上，抛出 `ValueError`；然后沿两端都导电的网格边把导电节点连成片，一片里有两个电极的接触节点时抛出 `ValueError`，写明这两个电极、偏压 $V_g$、该片的节点数与坐标范围：这片导电区把两个电极连成一块导体，式 (18) 的互容会被放大约 `CONDUCTOR_PERMITTIVITY` 倍；最后按式 (16) 改写 `PotentialEdgeFlux` 与 `contactcharge_edge`，读出电极置 $1\ \text{V}$ 求解。
 5. **行端检查**（$s > 0$）：取两端各一个晶胞内 $|\phi_w|$ 的最大值 $r$，按式 (18) 求互容，`neighbours_coupled` 从 `neighbour1` 起数满足 $C_{\text{neighbour}k} \ge$ `crosstalk_tolerance` $\times\sum_j C_j$ 的连续个数 $c$。若 $r >$ `weighting_tolerance` 或 $c = s$：令 $s' = \lceil 1.5\,s\rceil$；$s' > 2s_0$ 时抛出 `ValueError`（行上权重势不衰减，通常是接触读出电极的导电区所致）；否则清空 DEVSIM（保留 `direct_solver`、`solver_callback`）后以 $s'$ 从头重解。
-6. **存盘**：权重势存为 `weightingfield/<contact>/Potential_<V_g>V.pkl`，并写 `weightingfield/weightingfield.dat`；按式 (18) 写 `Capacitance_<V_g>V.json`，先写成 `Capacitance_<V_g>V.json.part`、写完才改名；全部读出电极写完后在 `solved.weighting` 记 $V_g$。节点里已有的文件不改：`Potential_<V_g>V.pkl` 与 `Capacitance_<V_g>V.json` 都在的电极不做第 4、5 步，只缺一个的电极求解后只写所缺的那个，只缺 `Capacitance_<V_g>V.json` 时也不写 `weightingfield.dat`；读不出来的 `Potential_<V_g>V.pkl`（写到一半断掉的）算缺。求解权重场的网格写在 `weightingfield/<det_name>.dat`。
+6. **存盘**：权重势存为 `weightingfield/<contact>/Potential_<V_g>V.pkl`，并写 `weightingfield/weightingfield.dat`；按式 (18) 写 `Capacitance_<V_g>V.json`，先写成 `Capacitance_<V_g>V.json.part`、写完才改名；全部读出电极写完后在 `solved.weighting` 记 $V_g$。节点里已有的文件不改：`Potential_<V_g>V.pkl` 与 `Capacitance_<V_g>V.json` 都在的电极不做第 4、5 步，只缺一个的电极求解后只写所缺的那个，只缺 `Capacitance_<V_g>V.json` 时也不写 `weightingfield.dat`；第 5 步以 $s'$ 重解时各电极的这两个文件都重写。求解权重场的网格写在 `weightingfield/<det_name>.dat`，每次建网格都重写，只补所缺文件时也是。
 
 ### 存盘
 
@@ -451,7 +451,7 @@ HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界�
 5. **权重场**：每个区域的介电常数取 `PERMITTIVITY`（金属取 `1.0`，又是导体），不在表中的材料抛出 `ValueError`；边通量为式 (16)；与电极节点同位置的所有节点（含界面另一侧）以 $10^{20}(\phi - \phi_{\text{held}})$ 钳在电极电势；区域之间电势连续。每个读出电极置 $1$、其余置 $0$ 求解，电极不在文件中时抛出 `ValueError`。每个解按该电极连同并进它的导电节点这一整块导体外边界上的电位移通量，求它到其余各电极的电容（`tcad.capacitances`），与式 (18) 的接触电荷是同一个量，写 `Capacitance_<V>V.json`（`unit`、`of`、`total`、`to`）。
 6. **记录**：写 `node.json` 的 `axes`、`read`，在 `solved.potential` 与 `solved.weighting` 记该偏压。导入途中读到的内容多于第 0 步时抛出 `RuntimeError`，写明器件名和多读的键：节点号是按第 0 步读到的内容算的。
 
-`tcad.complete_weighting(tdr, my_d, folder, asked, flip)` 给已导入的场节点补权重场文件：按第 1、2 步重读同一个 TDR 文件（`converted.devsim` 写在临时目录），按第 4 步判定导电区，按第 5 步对每个读出电极只写 `folder` 里没有的 `Potential_<V>V.pkl` 与 `Capacitance_<V>V.json`，两个都在的电极不求解，已有的文件不改，然后在 `solved.weighting` 记该偏压。第 5 步写 `Capacitance_<V>V.json` 之前导入的节点由它补上这个文件。`Conductive_<V>V.pkl`、`Potential_<V>V.pkl` 与 `Capacitance_<V>V.json` 都先写成 `<文件名>.part`、写完才改名：写到一半出错时删掉 `.part`，正式文件名下不会留下写了一半的文件，再导入一次照缺文件补写。
+`tcad.complete_weighting(tdr, my_d, folder, asked, flip)` 给已导入的场节点补权重场文件：按第 1、2 步重读同一个 TDR 文件（`converted.devsim` 写在临时目录），按第 4 步判定导电区，按第 5 步对每个读出电极只写 `folder` 里没有的 `Potential_<V>V.pkl` 与 `Capacitance_<V>V.json`，两个都在的电极不求解，已有的文件不改，然后在 `solved.weighting` 记该偏压。第 5 步写 `Capacitance_<V>V.json` 之前导入的节点由它补上这个文件。`Conductive_<V>V.pkl`、`weightingfield/<contact>/Potential_<V>V.pkl` 与 `Capacitance_<V>V.json` 都先写成 `<文件名>.part`、写完才改名：写到一半出错时删掉 `.part`，正式文件名下不会留下写了一半的文件，再导入一次照缺文件补写。
 
 ## 软件实现
 

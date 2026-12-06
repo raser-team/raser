@@ -11,7 +11,6 @@
 import json
 import math
 import os
-import pickle
 import time
 from types import SimpleNamespace
 from typing import cast
@@ -174,17 +173,6 @@ def neighbours_coupled(to_others, tolerance):
     while to_others.get("neighbour{}".format(coupled + 1), 0.0) >= tolerance * total:
         coupled += 1
     return coupled
-
-
-def _whole(path):
-    """Whether the pickle `path` is there and can be read: one whose writing
-    was cut off cannot, and is written again."""
-    try:
-        with open(path, "rb") as stream:
-            pickle.load(stream)
-    except (FileNotFoundError, EOFError, pickle.UnpicklingError):
-        return False
-    return True
 
 
 def _empty_devsim():
@@ -443,13 +431,15 @@ def main(kwargs):
                 os.makedirs(folder_path)
             # A file of the electrode that the node holds is not written
             # again: an electrode with both is not solved, one that lacks
-            # one of them gets that file alone.
+            # one of them gets that file alone. A row solved again with more
+            # cells keeps none of them: they are of the narrower row.
+            again = bool(kwargs.get("_cells_either_side"))
             potential_file = field_pickle_path(os.path.join(folder_path, contact), "Potential", float(v_goal))
             capacitance_file = field_pickle_path(
                 os.path.join(folder_path, contact), "Capacitance", float(v_goal)
             ).with_suffix(".json")
-            has_potential = _whole(potential_file)
-            has_capacitance = capacitance_file.is_file()
+            has_potential = potential_file.is_file() and not again
+            has_capacitance = capacitance_file.is_file() and not again
             if has_potential and has_capacitance:
                 continue
 
