@@ -457,24 +457,41 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
 
 
 def complete_points(root) -> list[str]:
-    """The points of points.json whose jobs are all done: every node the
-    table lists for them is there, or the job was ended before it."""
+    """The points of points.json whose jobs are all finished (_finished), by
+    the nodes the table lists for them."""
     root = Path(root)
+    table = _read(root / "points.json")
+    if not table:
+        return []  # no command ran yet
+    pieces = WORKFLOWS[_read(root / "config.json")["workflow"]].slices
     done = []
-    for name, row in _read(root / "points.json").items():
+    for name, row in table.items():
         # a list over the jobs for the slices run job by job; one node, as of a field, is no job
         by_job = {piece: listed for piece, listed in row["nodes"].items() if isinstance(listed, list)}
-        count = max(map(len, by_job.values()))
         whole = True
-        for index in range(count):
-            states = [
-                nodes.read(place)["state"] if ((place := nodes.node_dir(root, stage_of(piece), listed[index])) / "node.json").is_file() else None
-                for piece, listed in by_job.items()
-            ]
-            whole = whole and (None not in states or "ended" in states)
+        for index in range(max(map(len, by_job.values()))):
+            places = {piece: nodes.node_dir(root, stage_of(piece), listed[index]) for piece, listed in by_job.items()}
+            states = {
+                piece: nodes.read(place)["state"] for piece, place in places.items() if (place / "node.json").is_file()
+            }
+            whole = whole and _finished(pieces, states)
         if whole:
             done.append(name)
     return done
+
+
+def _finished(pieces, states) -> bool:
+    """Whether a job is finished, `states` giving the state of the node of
+    each of its slices that has one: every slice the experiment holds itself
+    has its node, or one of the slices it reads ended the job. A slice that
+    ended does not stand for the slices that do not read it, as those of
+    another position."""
+    return all(
+        piece.shared
+        or piece.name in states
+        or any(states.get(pieces[j].name) == "ended" for j in slices.upstream(pieces, k))
+        for k, piece in enumerate(pieces)
+    )
 
 
 def _write_points(workflow, kwargs, root, scan, asked, todo) -> None:
@@ -776,11 +793,21 @@ def jobs_of_points(root) -> list[tuple[str, dict, list[tuple[Path, dict]], list[
     The jobs of a point are all those in the nodes of the experiment that
     measured what the point measures (points.json: "measures"), whichever
     run, seed or number of events they are of: running a point again with
-    another seed adds to it. A job is finished when every slice of it has
-    its node, or one of them ended it, as a job that recorded no event. The
-    events of the root of a job, its deposits, are counted once: of two
-    chains that read the same deposits, as one drawn and one not, the first
-    by the names of its nodes is taken."""
+    another seed adds to it. A job is finished (_finished) when every slice
+    of it has its node, or a slice it reads ended it, as a job that recorded
+    no event; a node that is still <node>.part is none.
+
+    The events of a job are those of its first slice, the one slice of the
+    experiment that reads no other, as the deposits: the experiment is
+    refused when it has several. They are counted once. Jobs hold the same
+    events when their first slices measured the same thing with the same
+    seed (the same job index, without seeds) and count their events by the
+    same key of Workflow.exclusive, as events_per_job: of these the job
+    whose first slice has the largest counts (Slice.counts, in their order,
+    as whole numbers) is taken, which holds the events of the others, and of
+    equal ones the first by the names of its nodes. Jobs of the same seed
+    that count their events by different keys share events no one knows the
+    number of: a point that has them is an error."""
     root = Path(root)
     table = _read(root / "points.json")
     if not table:
@@ -790,19 +817,35 @@ def jobs_of_points(root) -> list[tuple[str, dict, list[tuple[Path, dict]], list[
     own = [piece for piece in workflow.slices if not piece.shared]
     names = [piece.name for piece in own]
     counts = {key for piece in workflow.slices for key in piece.counts}
+    firsts = [piece for piece in own if not _needs(workflow.slices, piece)]
+    if len(firsts) != 1:
+        raise NotImplementedError(
+            f"{root}: the slices {', '.join(piece.name for piece in firsts)} each read no other slice of the "
+            "experiment: its jobs are counted by the events of one first slice"
+        )
+    first = firsts[0]
     written: dict = {name: {} for name in names}  # slice -> node -> its node.json
     for name in names:
         for path in sorted((root / "nodes" / stage_of(name)).glob("*/node.json")):
+            if path.parent.name.endswith(".part"):
+                continue  # being written, or left by a slice that failed
             record = nodes.read(path.parent)
             if record["inputs"].get("slice") == name:
                 written[name][record["node"]] = record
 
     def finished(chain) -> bool:
-        ended = any(written[name][node]["state"] == "ended" for name, node in chain.items())
-        return len(chain) == len(names) or ended
+        return _finished(workflow.slices, {name: written[name][node]["state"] for name, node in chain.items()})
 
-    def roots(chain) -> tuple:
-        return tuple(chain[piece.name] for piece in own if not _needs(own, piece) and piece.name in chain)
+    def events(chain) -> tuple:
+        """Which events the job holds: two jobs of the same hold the same events."""
+        inputs = written[first.name][chain[first.name]]["inputs"]
+        counted = [key for group in workflow.exclusive for key in group if inputs["settings"].get(key) is not None]
+        return measured_thing(workflow, inputs), inputs.get("seed"), inputs.get("job"), *counted
+
+    def amount(chain) -> tuple:
+        """How much the first slice of the job measured and drew."""
+        given = written[first.name][chain[first.name]]["inputs"]["settings"]
+        return tuple(int(given.get(key) or 0) for key in first.counts)
 
     def ends(chain) -> list[str]:
         """The slices of the chain that no other slice of the chain reads."""
@@ -811,7 +854,7 @@ def jobs_of_points(root) -> list[tuple[str, dict, list[tuple[Path, dict]], list[
             for piece in own
             if piece.name in chain
             and not any(
-                piece.name in _needs(own, other)
+                piece.name in _needs(workflow.slices, other)
                 for other in own
                 if other.name in chain and other.name != piece.name
             )
@@ -824,7 +867,9 @@ def jobs_of_points(root) -> list[tuple[str, dict, list[tuple[Path, dict]], list[
         given = written[last][chain[last]]["inputs"]["settings"]
         return {key: value for key, value in given.items() if key not in counts}
 
-    everything = [chain for chain in _joined(_chains(own, written)) if roots(chain) and finished(chain)]
+    everything = [
+        chain for chain in _joined(_chains(workflow.slices, written)) if first.name in chain and finished(chain)
+    ]
 
     def measures(chain, row) -> bool:
         return all(
@@ -837,13 +882,25 @@ def jobs_of_points(root) -> list[tuple[str, dict, list[tuple[Path, dict]], list[
     of_no_point = [chain for chain in everything if not any(measures(chain, row) for row in table.values())]
     result = []
     for point, row in table.items():
-        mine: dict = {}  # the deposits of a job -> the job: two chains on the same deposits are one
+        mine: dict = {}  # the events of a job -> the job that holds the most of them
+        ways: dict = {}  # what was measured with which seed -> the key its events are counted by, and such a job
         for chain in everything:
-            if measures(chain, row):
-                mine.setdefault(roots(chain), chain)
+            if not measures(chain, row):
+                continue
+            held = events(chain)
+            way, other = ways.setdefault(held[:3], (held[3:], chain))
+            if way != held[3:]:
+                folder = root / "nodes" / stage_of(first.name)
+                raise ValueError(
+                    f"{root}: the point {point} has jobs of one seed whose events are counted by {', '.join(way)} "
+                    f"and by {', '.join(held[3:])}: they share events, and the point is not counted with both. "
+                    f"Take one of {folder / other[first.name]} and {folder / chain[first.name]} away"
+                )
+            if held not in mine or amount(chain) > amount(mine[held]):
+                mine[held] = chain
         elsewhere = of_no_point
         here = settings(next(iter(mine.values()))) if mine else {}
-        apart: dict = {}  # what they are set to otherwise -> their deposits
+        apart: dict = {}  # what they are set to otherwise -> their events
         for chain in elsewhere:
             differ: dict = {}
             for name in ends(chain):
@@ -853,31 +910,34 @@ def jobs_of_points(root) -> list[tuple[str, dict, list[tuple[Path, dict]], list[
                         differ[key] = theirs.get(key)
             if mine and any(key in row["values"] for key in differ):
                 continue  # measured at other values of the scan: set apart under the point of those values, if any
-            apart.setdefault(json.dumps(differ if mine else {}, sort_keys=True, default=str), set()).add(roots(chain))
-        jobs = [(root, chain) for _, chain in sorted(mine.items())]
+            apart.setdefault(json.dumps(differ if mine else {}, sort_keys=True, default=str), set()).add(events(chain))
+        jobs = [(root, chain) for chain in sorted(mine.values(), key=lambda chain: chain[first.name])]
         result.append((point, row["values"], jobs, [(len(found), json.loads(text)) for text, found in apart.items()]))
     return result
 
 
-def _needs(own, piece) -> list[str]:
-    """The slices of `own` that `piece` reads itself."""
-    names = [other.name for other in own]
+def _needs(pieces, piece) -> list[str]:
+    """Of the slices the experiment holds itself, those that `piece` reads
+    itself: Slice.needs or, where it gives none, the slice before it in
+    `pieces`, all the slices of the workflow."""
+    names = [other.name for other in pieces]
     k = names.index(piece.name)
     needs = piece.needs if piece.needs is not None else names[max(k - 1, 0) : k]
-    return [name for name in needs if name in names]
+    return [name for name in needs if not pieces[names.index(name)].shared]
 
 
-def _chains(own, same) -> list[dict]:
+def _chains(pieces, same) -> list[dict]:
     """The jobs in the nodes `same` (slice -> node -> node.json): each a
     slice -> node, from a node of a slice that no other slice reads up to
     the nodes it reads. A slice whose node is not there is left out."""
-    read = {name for piece in own for name in _needs(own, piece)}
+    own = [piece for piece in pieces if not piece.shared]
+    read = {name for piece in own for name in _needs(pieces, piece)}
     last = [piece for piece in own if piece.name not in read]
     chains = []
 
     def follow(piece, node, chain) -> None:
         chain[piece.name] = node
-        for name in _needs(own, piece):
+        for name in _needs(pieces, piece):
             above = same[piece.name][node]["inputs"]["upstream"].get(name)
             if above in same[name]:
                 follow(next(other for other in own if other.name == name), above, chain)
@@ -1787,7 +1847,16 @@ def _read(path) -> dict:
 
 
 def _write(path, content) -> None:
-    path.write_text(json.dumps(content, indent=2) + "\n")
+    """The file whole: written beside itself and put in its place, so that
+    no command reads half of it. A write that fails leaves the file as it
+    was, and nothing beside it."""
+    part = path.with_name(f"{path.name}.{secrets.token_hex(4)}.part")
+    try:
+        part.write_text(json.dumps(content, indent=2) + "\n")
+        os.replace(part, path)
+    except BaseException:
+        part.unlink(missing_ok=True)
+        raise
 
 
 def _commit() -> str:

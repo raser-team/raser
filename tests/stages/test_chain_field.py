@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from raser.core.device.build_device import device_json
+from raser.core.field.assets import field_pickle_path
 from raser.lifecycle import jobs
 from raser.lifecycle import nodes
 from raser.lifecycle import workflow
@@ -213,6 +214,9 @@ def _solved_field(project: Path, device: dict[str, Any], solved: dict[str, list[
     record = nodes.read(part)
     listed = solved if solved is not None else {"potential": [0.0, 200.0], "weighting": [200.0]}
     (part / "node.json").write_text(json.dumps({**record, "solved": listed}))
+    for bias in listed.get("weighting", []):  # of its one read-out electrode
+        (part / "weightingfield" / "top").mkdir(parents=True, exist_ok=True)
+        field_pickle_path(part / "weightingfield" / "top", "Potential", bias).touch()
     return nodes.finish(part)
 
 
@@ -235,7 +239,9 @@ def test_the_field_is_ready_only_as_raser_field_would_leave_it(
     lower = json.loads(json.dumps(device))
     lower["bias"]["voltage"] = 100.0
     assert field.ready(options, {"device": lower}) is None  # not solved at this bias
-    assert field.ready({**options, "irradiation_flux": 1e14}, {"device": device}) is None  # another flux
+    irradiated = {**device, "irradiation": {"irradiation_model": "Perugia", "irradiation_flux": 0.0}}
+    assert field.ready(options, {"device": irradiated}) == folder
+    assert field.ready({**options, "irradiation_flux": 1e14}, {"device": irradiated}) is None  # another flux
 
 
 def test_of_the_fields_at_a_flux_the_one_of_this_device_is_taken(
@@ -276,7 +282,8 @@ def test_the_stamp_of_a_field_is_its_node_which_one_more_bias_leaves_and_another
     other = _solved_field(tmp_path, doped)
     assert field.stamp(options, {"device": doped}) not in (first, None)
     assert field.stamp(options, {"device": doped}) == other.name
-    assert field.stamp({**options, "irradiation_flux": 1e14}, {"device": device}) is None
+    irradiated = {**device, "irradiation": {"irradiation_model": "Perugia", "irradiation_flux": 0.0}}
+    assert field.stamp({**options, "irradiation_flux": 1e14}, {"device": irradiated}) is None
 
 
 def test_a_change_of_the_device_that_the_field_does_not_read_takes_the_field_there_is(
@@ -368,16 +375,20 @@ def test_a_field_started_for_an_experiment_hands_its_job_the_command_that_waits(
     assert handed == [waiting]
 
 
-def test_the_settings_of_a_field_command_are_its_linear_solver_and_the_content_of_its_tcad_file(tmp_path: Path) -> None:
+def test_the_settings_of_a_field_command_are_its_linear_solver_its_tcad_file_and_whether_that_is_flipped(
+    tmp_path: Path,
+) -> None:
     tdr = tmp_path / "device.tdr"
     tdr.write_bytes(b"one solution")
-    plain = field.WORKFLOW.settings({"umf": False, "input": None})
+    plain = field.WORKFLOW.settings({"umf": False, "input": None, "flip": True})
     umf = field.WORKFLOW.settings({"umf": True, "input": None})
     first = field.WORKFLOW.settings({"umf": False, "input": str(tdr)})
+    flipped = field.WORKFLOW.settings({"umf": False, "input": str(tdr), "flip": True})
     tdr.write_bytes(b"another one!")  # the same name and size
     second = field.WORKFLOW.settings({"umf": False, "input": str(tdr)})
 
-    assert len({json.dumps(settings) for settings in (plain, umf, first, second)}) == 4
+    assert len({json.dumps(settings) for settings in (plain, umf, first, flipped, second)}) == 5
+    assert plain == {"umf": False, "imported": None}  # -flip turns over a TCAD file only
 
 
 def test_jobs_drifted_in_another_solve_of_the_field_are_not_among_the_jobs_of_the_point(

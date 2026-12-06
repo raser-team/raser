@@ -3,7 +3,7 @@
     "tech" : "SPA",
     "direction" : "top",
     
-    "refractionIndex" : 3.51,
+    "refractionIndex" : 3.828,
 
     "wavelength" : 660,
     "temporal_FWHM" : 350e-12,

@@ -39,7 +39,9 @@ class Slice:
     keys: tuple = ()  # the options that change what it writes
     # Those of its keys that say how much is measured or drawn, not what:
     # jobs that differ in them alone measured the same thing, and an
-    # analysis takes them together.
+    # analysis takes them together. The key that says the most comes first,
+    # the number of events before that of the pictures: of the jobs that
+    # hold the same events, the one with the largest counts is taken.
     counts: tuple = ()
     kinds: tuple = ()  # the kinds of json file that change what it writes
     # A scanned option of it makes each point a measurement of its own, with

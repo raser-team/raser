@@ -2,9 +2,11 @@
 
 A field is a node, field/nodes/<node>/, named by the fingerprint of its
 inputs: the settings of the field (the bias, the irradiation flux, the mode,
-the linear solver and the TCAD file it imports) and what the solve reads
-from the device. A node with the same settings whose recorded reading the
-device still gives is the field of a run; a run that has none solves one.
+the linear solver, the TCAD file it imports and whether that is flipped) and
+what the solve reads from the device, its solver settings among it. A node
+with the same settings whose recorded reading the device still gives is the
+field of a run; a run that has none solves one. A node that has its name is
+not written over: the parts it lacks are added to it.
 field/points/<point> links each point, named by the settings, to its node
 now, and field/points.json is the table of them.
 """
@@ -17,6 +19,8 @@ import os
 from pathlib import Path
 
 from raser.core.device.build_device import Detector
+from raser.core.field.assets import field_pickle_path
+from raser.core.field.assets import weighting_contacts
 from raser.core.field.reading import changed
 from raser.core.field.solved import HAS_DEVSIM
 from raser.lifecycle import nodes
@@ -58,17 +62,34 @@ def _solved(kwargs, asset, at):
     return float(at) in listed.get(asset, [])
 
 
+def _weighting_written(folder, device, bias):
+    """Whether the weighting potential of every electrode it is solved for is
+    in the node `folder` at `bias`."""
+    return all(
+        field_pickle_path(Path(folder) / "weightingfield" / electrode, "Potential", bias).is_file()
+        for electrode in weighting_contacts(device)
+    )
+
+
 def _settings(options, device):
     """The settings of the field a command or a run of the chain asks for,
-    that with what the solve reads name its node: the bias, the irradiation
-    flux (the device's when none is given), the mode, the linear solver and
-    the content of the TCAD file."""
+    that with what the solve reads name its node: the bias (that of the TCAD
+    file for an imported field, else the one given, else the device's), the
+    irradiation flux (the device's when none is given), the mode, the linear
+    solver, the content of the TCAD file and whether it is flipped."""
     my_d = Detector(device["det_name"], device)
-    bias, flux = options.get("bias"), options.get("irradiation_flux")
+    bias = options.get("bias")
+    if options.get("input") is not None:
+        # devsim stays out of the command line until a solve needs it.
+        from raser.core.field import tcad
+
+        voltage = tcad.bias_of(options["input"], my_d.device_dict["bias"]["electrode"], bias)
+    else:
+        voltage = bias if bias is not None else my_d.voltage
     return nodes.canonical(
         {
-            "voltage": float(bias) if bias is not None else float(my_d.voltage),
-            "irradiation_flux": float(flux) if flux is not None else float(my_d.irradiation_flux),
+            "voltage": float(voltage),
+            "irradiation_flux": _flux_of_run(my_d, options),
             "mode": options["mode"],
             **settings(options),
         }
@@ -80,15 +101,22 @@ def _nodes():
 
 
 def find(settings, device):
-    """The node of the field of `device` under these settings: a whole node
-    asked with them whose recorded reading the device still gives, as
-    `changed` compares it. None when there is none."""
+    """The node of the field of `device` under these settings: a node that
+    has its name, asked with them, whose recorded reading the device still
+    gives, as `changed` compares it. None when there is none."""
     my_d = Detector(device["det_name"], device)
     for path in sorted(_nodes().glob("*/node.json")):
+        if path.parent.name.endswith(".part"):
+            continue  # still written, whatever its state says
         record = nodes.read(path.parent)
         if record.get("state") != "done" or record["inputs"]["settings"] != settings:
             continue
-        if not changed(record["inputs"]["read"], my_d):
+        read = record["inputs"]["read"]
+        # A node solved before a solve noted the solver settings of the device,
+        # "field" in its file, does not say which it was solved with.
+        if settings["imported"] is None and "field" not in read["keys"]:
+            continue
+        if not changed(read, my_d):
             return path.parent
     return None
 
@@ -211,6 +239,12 @@ def _import(kwargs):
     print(f"{kwargs['_run_path']}: the field of {kwargs['input']} at {bias} V")
 
 
+def _own_solver(kwargs):
+    """Whether the device is solved by its own transport solver, a HEMT."""
+    physics = kwargs["_files"]["device"].get("hemt_physics", {})
+    return physics.get("transport_model") == "drift_diffusion_v1"
+
+
 def _empty_devsim():
     """devsim holds one device: emptied for the next part, with the linear
     solver it chose when it was loaded, which emptying forgets. With MKL that
@@ -232,6 +266,9 @@ def solve(kwargs):
     one was solved under these settings for the device as it is, the parts
     it lacks solved into it; else a new node, named by these settings and
     what the solve reads, written as <node>.part and named when it is whole.
+    A node that has its name is not written over: an imported field and the
+    sweep of a HEMT are whole when they are named, and the other parts are
+    files of their own, listed in node.json when they are written.
     Then field/points links the point to it.
 
     --mode says how the field is found: "full" solves the electric field
@@ -253,14 +290,16 @@ def solve(kwargs):
         folder = _nodes() / nodes.node_of(inputs)
     held = nodes.lock(folder)
     try:
-        if (folder / "node.json").is_file():
-            _parts({**kwargs, "_run_path": str(folder)})
-        else:
+        if not (folder / "node.json").is_file():
             from raser.lifecycle.workflow import _commit
 
             part = nodes.start(folder, "field", inputs, {"code": _commit()})
             _parts({**kwargs, "_run_path": str(part)})
             nodes.finish(part)
+        elif kwargs["input"] is not None or _own_solver(kwargs):
+            print(f"{folder}: already solved")
+        else:
+            _parts({**kwargs, "_run_path": str(folder)})
     finally:
         if held is not None:
             held.close()
@@ -280,8 +319,7 @@ def _parts(kwargs):
         return _import(kwargs)
     # Temporary: the HEMT solver is outside this command for now and is only
     # passed through here; this goes when it is taken into the field solve.
-    physics = kwargs["_files"]["device"].get("hemt_physics", {})
-    if physics.get("transport_model") == "drift_diffusion_v1":
+    if _own_solver(kwargs):
         dropped = [
             option
             for option, asked in (
@@ -314,7 +352,8 @@ def _parts(kwargs):
     have = {
         "iv": _solved(kwargs, "potential", _bias(kwargs)),
         "cv": _solved(kwargs, "capacitance", cv_at),
-        "wf": _solved(kwargs, "weighting", _bias(kwargs)),
+        "wf": _solved(kwargs, "weighting", _bias(kwargs))
+        and _weighting_written(kwargs["_run_path"], kwargs["_files"]["device"], _bias(kwargs)),
     }
     left = [part for part in named or ["iv", "cv", "wf"] if not have[part]]
     for done, part in enumerate(left):
@@ -358,12 +397,13 @@ def job_command(kwargs):
 
 def settings(kwargs):
     """What of the command line of a field changes the field it solves: the
-    linear solver -umf asks for, and the content of the TCAD file of -ext.
+    linear solver -umf asks for, the content of the TCAD file of -ext and,
+    for that file, whether -flip turns it over.
     Other ones make the folder of the field out of date and solved anew."""
-    imported = None
-    if kwargs.get("input") is not None:
-        imported = hashlib.sha256(Path(kwargs["input"]).read_bytes()).hexdigest()
-    return {"umf": bool(kwargs.get("umf")), "imported": imported}
+    if kwargs.get("input") is None:
+        return {"umf": bool(kwargs.get("umf")), "imported": None}
+    imported = hashlib.sha256(Path(kwargs["input"]).read_bytes()).hexdigest()
+    return {"umf": bool(kwargs.get("umf")), "imported": imported, "flip": bool(kwargs.get("flip"))}
 
 
 WORKFLOW = Workflow(
@@ -396,17 +436,23 @@ def run(kwargs):
 
 
 def _flux_of_run(my_d, options):
-    """The flux of the field a run of the chain takes: its option, else that of the device."""
-    if options.get("irradiation_flux") is not None:
-        return float(options["irradiation_flux"])
-    return float(my_d.irradiation_flux)
+    """The flux of the field a command or a run of the chain takes: its
+    option, else that of the device. A flux needs the irradiation model of
+    the device: without one the field would be solved as not irradiated."""
+    asked = options.get("irradiation_flux")
+    flux = float(asked if asked is not None else my_d.irradiation_flux)
+    if flux != 0 and my_d.irradiation_model is None:
+        raise ValueError(
+            f"{my_d.det_name} has no irradiation_model: its field cannot be solved at the irradiation flux {flux:g}"
+        )
+    return flux
 
 
 def ready(options, files):
     """The node of the field a point of the chain takes, or None when
     `raser field` has to solve it: there is none under its settings for the
-    device as it is, or the one there is has no field or no weighting field
-    at the bias of the point."""
+    device as it is, or the one there is has no field at the bias of the
+    point, or not the weighting field of every electrode."""
     device = files["device"]
     asked = _settings(options, device)
     folder = find(asked, device)
@@ -416,7 +462,7 @@ def ready(options, files):
     bias = float(asked["voltage"])
     if bias not in solved.get("potential", []) or bias not in solved.get("weighting", []):
         return None
-    return folder
+    return folder if _weighting_written(folder, device, bias) else None
 
 
 def folder_of(kwargs):

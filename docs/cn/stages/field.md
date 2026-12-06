@@ -44,8 +44,8 @@ NotImplementedError: the <mode> mode of a field is not there yet: only field.mod
 
 三条求解路径的行为如下：
 
-- **外部 TCAD 导入**：跳过 DEVSIM 偏压扫描，导入 Sentaurus TDR（HDF5）文件中的体区场与导电区，并在该网格上求解各读出电极权重电势；写盘并更新 `axes`、`read` 与 `solved` 记录后，打印 `<场目录>: the field of <TCAD_FILE> at <bias> V` 结束作业。
-- **HEMT 直流输运分支**：当器件 JSON 设置 `hemt_physics.transport_model == "drift_diffusion_v1"` 时，转入独立的二维 HEMT 直流转移特性求解器，终端打印 `<det_name> is solved by its own transport solver: only its DC sweep is run, without CV, weighting field or noise`（若同时打开了单点电容、权重场或噪声开关，末尾追加 `; <开关> dropped` 并丢弃这些开关），写出 `HEMT_TRANSPORT_*` 结果后结束作业。
+- **外部 TCAD 导入**：跳过 DEVSIM 偏压扫描，导入 Sentaurus TDR（HDF5）文件中的体区场与导电区，并在该网格上求解各读出电极权重电势；写盘并更新 `axes`、`read` 与 `solved` 记录后，打印 `<场目录>: the field of <TCAD_FILE> at <bias> V` 结束作业。场节点的偏压取 TDR 文件里偏压电极上的电压。同一文件、同一器件再导入一次时，节点已有正式名字，作业打印 `<场目录>: already solved` 后结束。
+- **HEMT 直流输运分支**：当器件 JSON 设置 `hemt_physics.transport_model == "drift_diffusion_v1"` 时，转入独立的二维 HEMT 直流转移特性求解器，终端打印 `<det_name> is solved by its own transport solver: only its DC sweep is run, without CV, weighting field or noise`（若同时打开了单点电容、权重场或噪声开关，末尾追加 `; <开关> dropped` 并丢弃这些开关），写出 `HEMT_TRANSPORT_*` 结果后结束作业。节点已有正式名字时，作业打印 `<场目录>: already solved` 后结束。
 - **常规 DEVSIM 求解**：按固定顺序 `iv` → `cv` → `wf` 决定本次执行的子任务。启动 DEVSIM 前，作业逐项核对节点记录中的 `"solved"`（DEVSIM 从 0 V 升压到目标偏压途中的存盘点与已做的子任务）；一个场节点对应一个目标偏压，节点里存的中间偏压文件是升压途中的存盘点。目标偏压已在对应列表中的子任务直接跳过。若本次请求的全部子任务均已完成，作业打印 `<场目录>: already solved` 后结束；连续执行多个子任务时，两项之间会清空 DEVSIM 器件状态，同时保留已选定的线性求解器参数。
 
 | `field` 段打开的子任务 | 做什么 | 核对并记录的 `solved` 键 |
@@ -70,6 +70,14 @@ FileNotFoundError: the weighting field at <v_goal> V needs the field solved at t
 ```
 
 原因：权重场求解需要同偏压的 `Conductive_<V>V.pkl` 来合并导电区。先按提示求解该偏压的电势场，再求权重场。
+
+辐照注量不为 `0` 而器件文件没有辐照模型时，`raser field` 和读这个场的实验命令都在查找场节点之前报错中止：
+
+```text
+ValueError: <det_name> has no irradiation_model: its field cannot be solved at the irradiation flux <flux>
+```
+
+原因：辐照注量经器件文件 `irradiation` 段的 `irradiation_model` 才进入求解。在器件文件里写上辐照模型，或把注量设回 `0`。
 
 ### 仿真链中的共享场补算、等待与交付
 
@@ -108,8 +116,8 @@ raser signal HPK-Si-PiN --scan field.voltage=100,200 -s 2 --set deposit.events_p
 主命令在启动信号作业前依次打印：
 
 ```text
-solving the field first: raser field HPK-Si-PiN --set field.voltage=100.0
-solving the field first: raser field HPK-Si-PiN --set field.voltage=200.0
+solving the field first: raser field HPK-Si-PiN -bias 100.0 --mode full --set irradiation_flux=null
+solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full --set irradiation_flux=null
 ```
 
 程序先后启动两个单作业进程求解 `100 V` 与 `200 V` 的场，结果存放在 `HPK-Si-PiN` project 的 `field/` 下，两个目标偏压各是一个场节点：
@@ -136,8 +144,8 @@ solving the field first: raser field HPK-Si-PiN --set field.voltage=200.0
 
 场节点的身份由它的输入指纹决定（详见[片与重跑](../lifecycle/slices.md)与[架构总纲](../architecture.md#节点)）：
 
-- **输入指纹与只增不减**：`field` 节点的输入包括本环节用到的设置值（偏压、辐照注量、场模式、所选网格及其文件的 SHA-256、UMFPACK 线性求解器开关、TCAD 导入文件的 SHA-256 等）和器件组件文件里 `field` 用到的那一部分（含器件 `"field"` 段及求解期间经 `Reading` 读取的器件属性与 JSON 键）；`field` 的指纹只由这两部分输入算出。偏压在指纹里，每个偏压是一个场节点：补算一个新偏压就多一个节点，已有偏压的节点和读它们的实验照常复用。对这些输入取指纹，指纹就是节点号。指纹相同就复用已有场节点，不论它是在哪个点、哪次运行里算出来的。节点只增不减：修改设置后算出新节点，旧节点保留；把设置改回去，`points.json` 和 `points/<点名>/field` 视图重新指回旧节点。
-- **单节点加锁与 `.part` 后缀**：每个节点单独加锁。写到一半的场节点带 `.part` 后缀，写完才改成正式节点名，正式节点名下总是完整的结果。
+- **输入指纹与只增不减**：`field` 节点的输入包括本环节用到的设置值（偏压、辐照注量、场模式、所选网格及其文件的 SHA-256、UMFPACK 线性求解器开关、TCAD 导入文件的 SHA-256 及其坐标是否翻转等）和器件组件文件里 `field` 用到的那一部分（含器件 `"field"` 段的求解器设置及求解期间经 `Reading` 读取的器件属性与 JSON 键）；`field` 的指纹只由这两部分输入算出。`read` 里没有记 `"field"` 段的 DEVSIM 场节点不复用，器件的场另算一个节点。偏压在指纹里，每个偏压是一个场节点：补算一个新偏压就多一个节点，已有偏压的节点和读它们的实验照常复用。对这些输入取指纹，指纹就是节点号。指纹相同就复用已有场节点，不论它是在哪个点、哪次运行里算出来的。节点只增不减：修改设置后算出新节点，旧节点保留；把设置改回去，`points.json` 和 `points/<点名>/field` 视图重新指回旧节点。
+- **单节点加锁与 `.part` 后缀**：每个节点单独加锁。写到一半的场节点带 `.part` 后缀，写完才改成正式节点名，正式节点名下总是完整的结果；带 `.part` 后缀的节点不参与复用。正式节点名下的文件不重写：TCAD 导入的场和 HEMT 的扫描在得名时已经完整；其余子任务各写各的文件，写完才记进 `node.json` 的 `solved`：权重场在每个读出电极的 `weightingfield/<电极>/Potential_<V>V.pkl` 都写完之后才记，求解权重场用的网格文件 `<器件名>.dat` 写在 `weightingfield/` 下；`node.json` 每次整份替换。
 - **视图与点名**：节点放在 `field/nodes/<节点号>/` 下，人看的是 `field/points/<点名>`，指向这个点现在的节点；`field/points.json` 记下每个点的偏压、辐照注量、场模式和节点号。点名由这三项起，按 `irradiation_flux`、`mode`、`voltage` 的顺序写成 `<键>_<取值>`，用 `_` 连起来，取值的写法和实验的点名相同：偏压总是写；辐照注量只在不取器件文件自带的值时写；场模式只在不是 `"full"` 时写。例如 `voltage_200`、`irradiation_flux_1e+15_voltage_200`。器件文件里场读到的内容变了，同一个点名解出新节点，视图改指新节点，旧节点留在 `nodes/` 下；改回去，视图又指回旧节点。`raser field` 和实验补算场时更新视图。
 - **代码版本不一致只提示**：代码版本、运行环境和运行状态另记在 `node.json` 里，指纹只取输入。当前代码版本和 `node.json` 记录的不一致时，只给一条提示，已有场节点照常复用。
 - **下游环节联动**：下游环节把上游各节点的节点号纳入自己的输入指纹。当 `field` 节点因输入改变而切换为新节点号时，依赖它的 `current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis` 指纹随之改变并算出新节点；`deposit` 节点只取自己的输入，照常复用。
@@ -178,10 +186,10 @@ solving the field first: raser field HPK-Si-PiN --set field.voltage=200.0
 
 求解场节点时，按以下顺序核对输入、加锁并启动作业进程：
 
-1. **提取求解开关的指纹项（`settings(kwargs)`）**：令 `imported = None`；若打开了 TCAD 导入（`kwargs.get("input") is not None`），读取 `Path(kwargs["input"]).read_bytes()` 的完整 64 位小写十六进制 SHA-256 摘要赋给 `imported`。返回 `{"umf": bool(kwargs.get("umf")), "imported": imported}`；UMFPACK 与 TCAD 导入都未打开时为 `{"umf": False, "imported": None}`。
-2. **核对节点指纹与复用**：将 `field` 环节用到的设置值（含 `settings`、所选网格及其文件的 SHA-256 哈希）与器件组件文件中 `field` 读取的部分（器件 `"field"` 段，以及 `Reading` 记录进 `"read"` 的器件属性、顶层与一级嵌套 JSON 键）汇总取指纹作为 `<节点号>`：
+1. **提取求解开关的指纹项（`settings(kwargs)`）**：令 `imported = None`；若打开了 TCAD 导入（`kwargs.get("input") is not None`），读取 `Path(kwargs["input"]).read_bytes()` 的完整 64 位小写十六进制 SHA-256 摘要赋给 `imported`。返回 `{"umf": bool(kwargs.get("umf")), "imported": imported, "flip": bool(kwargs.get("flip"))}`；未打开 TCAD 导入时没有 `"flip"` 键，UMFPACK 也未打开时为 `{"umf": False, "imported": None}`。
+2. **核对节点指纹与复用**：将 `field` 环节用到的设置值（含 `settings`、所选网格及其文件的 SHA-256 哈希）与器件组件文件中 `field` 读取的部分（器件 `"field"` 段，以及 `Reading` 记录进 `"read"` 的器件属性、顶层与一级嵌套 JSON 键）汇总取指纹作为 `<节点号>`。设置值里的偏压在 TCAD 导入时取 `tcad.bias_of` 从 TDR 文件读到的偏压电极电压，辐照注量取 `_flux_of_run` 的返回值：
    - 若对应场节点在 `work/<器件>/field/nodes/<节点号>/` 下已存在且已完成求解，直接复用该节点；若当前代码版本与 `node.json` 记录不一致，打印一条提示，结果照常复用。
-   - 若需要求解或补算子任务，对该节点单独加锁（写到一半的节点带 `.part` 后缀，写完才改为正式名字），并在 `node.json` 中记录输入、代码版本、运行环境与运行状态。
+   - 若需要求解或补算子任务，对该节点单独加锁（写到一半的节点带 `.part` 后缀，写完才改为正式名字，`find` 跳过带 `.part` 后缀的目录），并在 `node.json` 中记录输入、代码版本、运行环境与运行状态。已有正式名字的节点，TCAD 导入和 HEMT 器件打印 `f"{folder}: already solved"`，其余器件就地补算它缺的子任务。
 3. **启动作业与构造子命令（`job_command(kwargs)`）**：
    - 单个目标、未传 `jobs` 且非 `-b` 时，在当前进程通过 `_logged` 直接调用 `_run_job`；多目标或 `jobs=1`（仿真链 `start` 传入，确保 DEVSIM 只在独立子进程或集群作业里加载）且非 `-b` 时启动独立子进程；`-b` 时提交到集群。
    - 启动独立子进程或集群作业时，由 `job_command(kwargs)` 构造子命令 `raser field <路径>`，并把本节点的 `field` 段设置（偏压、求解开关、TCAD 导入文件的绝对路径等）以 `--set field.<键>=<值>` 传给子命令。
@@ -229,13 +237,13 @@ solving the field first: raser field HPK-Si-PiN --set field.voltage=200.0
 
 1. **实验类组装与器件视图切换（`_of`）**：
    - 实验类声明其包含的环节、器件、各器件角色（如被测器件、参考器件），不写设置的取值。链上 `current` 读取 `deposit` 和 `field` 节点，`readout` 读取 `current` 和 `field` 节点，其后依次衔接 `digitizer`、`trigger`、`reconstruction`、`analysis`。多器件实验通过 `_of(kwargs, device)` 将配置与组件视图切换到对应器件。
-2. **确定运行辐照注量（`_flux_of_run(my_d, options)`）**：若 `field` 段配置给出了辐照注量，返回 `float(...)`（$\text{cm}^{-2}$）；否则返回 `float(my_d.irradiation_flux)`（无辐照段时为 `0.0` $\text{cm}^{-2}$）。
+2. **确定运行辐照注量（`_flux_of_run(my_d, options)`）**：若 `field` 段配置给出了辐照注量，返回 `float(...)`（$\text{cm}^{-2}$）；否则返回 `float(my_d.irradiation_flux)`（无辐照段时为 `0.0` $\text{cm}^{-2}$）。注量不为 `0` 而 `my_d.irradiation_model is None` 时抛出 `ValueError(f"{my_d.det_name} has no irradiation_model: its field cannot be solved at the irradiation flux {flux:g}")`。
 3. **检查共享场节点就绪（`ready(options, files)`）**：
-   - 取 `device = files["device"]` 构造 `my_d = Detector(device["det_name"], device)`。
-   - 调用 `solved_field(my_d, my_d.voltage, _flux_of_run(my_d, options))`（模式取 `field.mode`）在 `work/<器件>/field/` 下匹配注量、模式、`read` 一致性（调用 `changed(old["read"], Detector(device["det_name"], device))` 逐项比对 `"attributes"`、`"keys"` 与外部网格文件 `"files"` 的 SHA-256 哈希）以及 `solved.potential`、`solved.weighting` 是否均含 `float(my_d.voltage)`；不匹配或未完成时返回 `None`，就绪时返回命中场节点目录 `folder`。
+   - 取 `device = files["device"]`，调用 `asked = _settings(options, device)` 得到该点的设置值：偏压、`_flux_of_run` 给出的辐照注量、`field.mode`、线性求解器开关与 TCAD 导入文件。
+   - 调用 `find(asked, device)` 在 `work/<器件>/field/nodes/` 下找设置值相同、已写完、`read` 与器件一致（`changed(read, my_d)` 逐项比对 `"attributes"`、`"keys"` 与外部网格文件 `"files"` 的 SHA-256 哈希）的节点，再核对 `solved.potential`、`solved.weighting` 均含该偏压，且每个读出电极的 `weightingfield/<电极>/Potential_<V>V.pkl` 都在；找不到节点或有一项不满足时返回 `None`，就绪时返回场节点目录 `folder`。
 4. **去重补算与等待（`_make_shared` 与 `start`）**：
    - 主命令遍历每个待运行扫描点所需的共享场，按器件与 `field` 段设置去重；当某组需求未在本次命令中启动且 `ready(options, files) is None` 时，调用 `start(kwargs, options, files)`：
-     1. 组装 `raser field <device> --set field.voltage=<偏压>` 命令参数（若辐照注量不同于器件文件里的值，或扫描点改了器件文件里偏压以外的值，一并传入）。
+     1. 组装 `raser field <device> -bias <偏压> --mode <场模式>` 命令参数（若辐照注量不同于器件文件里的值，或扫描点改了器件文件里偏压以外的值，用 `--scan` 一并传入）。
      2. 写入 `batch=kwargs["batch"]`、`mem=kwargs["mem"]`、`jobs=1`（确保在独立子进程或集群作业中执行，DEVSIM 只在那里加载）、`_argv=words`、`_entry_command_prefix=("field",)`、`_waiting=kwargs.get("_waiting")`（仅 `-b` 时非空）。
      3. 打印 `"solving the field first: " + " ".join(["raser", *words])`，启动场求解。
    - 若 `start` 因另一进程持有节点锁而抛出 `Running`，`_make_shared` 打印 `f"{piece.name}: {running}"` 并跳过；随后主命令检测到 `ready` 为 `None`，将对应下游作业移入等待并打印等待提示。
@@ -259,6 +267,7 @@ solving the field first: raser field HPK-Si-PiN --set field.voltage=200.0
 | --- | --- | --- | --- | --- |
 | `settings` 字典 | `umf` | `bool` | 无 | 是否打开 UMFPACK 线性求解器开关 |
 | `settings` 字典 | `imported` | `str \| None` | 无 | TCAD 导入的 TDR 文件的完整 64 位 SHA-256 哈希，未导入为 `None` |
+| `settings` 字典 | `flip` | `bool` | 无 | TCAD 导入时是否翻转坐标；未导入时没有这个键 |
 | `point` 电容字典 | `voltage_V` | `float` | $\text{V}$ | 单点小信号电容求解偏置电压 |
 | `point` 电容字典 | `specific_capacitance_pF` | `float` | 1D $\text{pF/cm}^2$，2D $\text{pF/cm}$，3D $\text{pF}$ | 网格比电容（3D 为器件电容） |
 | `point` 电容字典 | `per` | `str` | 无 | 比电容归一化基准：`"cm^2"`、`"cm"` 或 `"device"` |
@@ -276,7 +285,7 @@ solving the field first: raser field HPK-Si-PiN --set field.voltage=200.0
 | 段.键 | 示例里的值 | 单位 | 含义 |
 | --- | --- | --- | --- |
 | `field.voltage` | `200.0`（写 `null` 时取器件文件里的偏压 `bias.voltage`） | $\text{V}$ | 目标偏置电压（`float`）；缺场时链命令以 `--set field.voltage=<值>` 调用 `raser field`；TCAD 导入时核对 TDR 电极电压，或在 TDR 无电极电压时指定偏压 |
-| `field.irradiation_flux` | `null`（取器件文件里的辐照注量，器件文件没有辐照块时为 `0`） | $\text{cm}^{-2}$ | 辐照注量（`float`，$1\ \text{MeV}$ 中子等效注量） |
+| `field.irradiation_flux` | `null`（取器件文件里的辐照注量，器件文件没有辐照块时为 `0`） | $\text{cm}^{-2}$ | 辐照注量（`float`，$1\ \text{MeV}$ 中子等效注量）；不为 `0` 时器件文件要有辐照模型 |
 | `field.mode` | `"full"` | 无 | 场获取模式，可选 `"full"`、`"semi_fast"`、`"fast"`；当前只实现 `"full"` |
 
 `field` 段还有这几类设置，各自做的事如下：

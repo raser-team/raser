@@ -16,6 +16,7 @@ import pytest
 from raser.lifecycle import jobs
 from raser.lifecycle import nodes
 from raser.lifecycle import workflow as workflow_module
+from raser.lifecycle.slices import Shared
 from raser.lifecycle.slices import Slice
 from raser.lifecycle.workflow import Workflow
 from raser.lifecycle.workflow import execute
@@ -1463,6 +1464,152 @@ def test_a_job_counts_when_its_slices_have_their_nodes_or_one_of_them_ended_it(
     assert [sorted(mine) for _, mine in jobs] == [["deposits"]]  # it recorded no event
 
 
+def test_a_node_still_being_written_is_no_node_of_a_job(
+    started: list[Any],
+    seeded: list[int],
+    disk: dict[str, Any],
+    ran: list[tuple[str, Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workflow = _counting(ran, monkeypatch)
+    experiment = tmp_path / "toy"
+    _counting_config(tmp_path)
+    failing = replace(workflow, slices=(*workflow.slices[:2], _chain(ran, fail="waveforms").slices[2]))
+    with pytest.raises(RuntimeError, match="waveforms"):
+        execute(failing, _counted())
+
+    assert len(list((experiment / "nodes" / "waveforms").glob("*.part/node.json"))) == 1  # what the last slice left
+    assert [len(jobs) for _, _, jobs, _ in workflow_module.jobs_of_points(experiment)] == [0]
+
+
+def _events_of(experiment: Path, jobs: list[tuple[Path, dict[str, str]]]) -> dict[int, Any]:
+    """The seed of the run of each job -> the number of events its deposits were asked for."""
+    records = [nodes.read(experiment / "nodes" / "deposits" / chain["deposits"]) for _, chain in jobs]
+    return {record["job"]["master_seed"]: record["inputs"]["settings"]["events"] for record in records}
+
+
+def test_jobs_of_one_seed_hold_the_same_events_and_the_one_of_the_most_is_counted(
+    started: list[Any],
+    seeded: list[int],
+    disk: dict[str, Any],
+    ran: list[tuple[str, Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    counting = _counting(ran, monkeypatch)
+    # the deposits are drawn too: the number of their events comes before that of their pictures
+    deposits = replace(counting.slices[0], keys=("source", "events", "draw"), counts=("events", "draw"))
+    workflow = replace(counting, slices=(deposits, *counting.slices[1:]))
+    monkeypatch.setitem(workflow_module.WORKFLOWS, "toy", workflow)
+    experiment = tmp_path / "toy"
+    _counting_config(tmp_path)
+    monkeypatch.setattr(workflow_module.time, "strftime", lambda form: "aside")
+    numbers = (  # a config gives a number as text as well: "10" is more than "2", and than 2
+        (42, ((1, 0), (40, 0))),
+        (7, ((40, 0), (1, 0))),
+        (8, ((3, 0), (2, 5))),
+        (9, (("2", 0), ("10", 0))),
+        (10, ((10, 0), ("2", 0))),
+    )
+    for seed, runs in numbers:
+        for events, draw in runs:  # the smaller number of events is the first of the larger one
+            execute(workflow, _counted(events=events, draw=draw, seed=seed))
+
+    ((_, _, jobs, others),) = workflow_module.jobs_of_points(experiment)
+
+    assert _events_of(experiment, jobs) == {42: 40, 7: 40, 8: 3, 9: "10", 10: 10}
+    assert len(jobs) == 5 and others == []
+
+
+def test_jobs_of_one_seed_that_count_their_events_in_two_ways_are_refused(
+    started: list[Any],
+    seeded: list[int],
+    disk: dict[str, Any],
+    ran: list[tuple[str, Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Events recorded and events generated are not the same number of
+    events: the two jobs share events, and how many is not known."""
+    counting = _counting(ran, monkeypatch)
+    deposits = replace(counting.slices[0], keys=("source", "events", "generated"), counts=("events", "generated"))
+    workflow = replace(
+        counting,
+        slices=(deposits, *counting.slices[1:]),
+        keys=(*counting.keys, "generated"),
+        exclusive=(("events", "generated"),),
+    )
+    monkeypatch.setitem(workflow_module.WORKFLOWS, "toy", workflow)
+    _counting_config(tmp_path)
+    monkeypatch.setattr(workflow_module.time, "strftime", lambda form: "aside")
+    execute(workflow, _counted(generated=None))
+    execute(workflow, _counted(generated=40))  # leaves out the events of the config
+
+    with pytest.raises(ValueError, match="point default.*counted by (events and by generated|generated and by events).*nodes/deposits/"):
+        workflow_module.jobs_of_points(tmp_path / "toy")
+
+
+def test_a_position_that_ended_does_not_finish_the_job_for_the_other_position(
+    started: list[Any],
+    seeded: list[int],
+    disk: dict[str, Any],
+    ran: list[tuple[str, Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from raser.lifecycle import slices
+
+    def nothing(options: dict[str, Any]) -> None:
+        raise slices.Ended
+
+    def broken(options: dict[str, Any]) -> None:
+        raise RuntimeError("currents.b")
+
+    def with_runs(workflow: Workflow, **runs: Any) -> Workflow:
+        pieces = tuple(replace(piece, run=runs.get(piece.name, piece.run)) for piece in workflow.slices)
+        return replace(workflow, slices=pieces)
+
+    workflow = _positions(ran)
+    monkeypatch.setitem(workflow_module.WORKFLOWS, "toy", workflow)
+    experiment = tmp_path / "toy"
+    _positions_config(tmp_path)
+    ending = with_runs(workflow, **{"currents.a": nothing})
+    with pytest.raises(RuntimeError, match="currents.b"):
+        execute(with_runs(ending, **{"currents.b": broken}), _chain_kwargs())
+
+    assert workflow_module.complete_points(experiment) == []  # a ended, b has no currents
+    assert [len(jobs) for _, _, jobs, _ in workflow_module.jobs_of_points(experiment)] == [0]
+
+    execute(ending, _chain_kwargs())
+
+    assert workflow_module.complete_points(experiment) == ["default"]
+    ((_, _, ((_, chain),), _),) = workflow_module.jobs_of_points(experiment)
+    assert sorted(chain) == ["currents.a", "currents.b", "deposits", "reconstruction.b", "trigger.b"]
+
+
+def test_an_experiment_whose_jobs_begin_at_several_slices_is_not_counted(
+    started: list[Any],
+    seeded: list[int],
+    disk: dict[str, Any],
+    ran: list[tuple[str, Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A slice that names no slice it reads reads the one before it, here the
+    shared field: the currents read no deposits, and a job begins twice."""
+    chain = _chain(ran)
+    shared = Shared(ready=lambda options, files: tmp_path, start=lambda kwargs, options, files: None)
+    field = Slice("field", lambda options: None, shared=shared, needs=())
+    workflow = replace(chain, slices=(chain.slices[0], field, *chain.slices[1:]))
+    monkeypatch.setitem(workflow_module.WORKFLOWS, "toy", workflow)
+    _chain_config(tmp_path / "toy")
+    execute(workflow, _chain_kwargs())
+
+    with pytest.raises(NotImplementedError, match="deposits, currents each read no other slice"):
+        workflow_module.jobs_of_points(tmp_path / "toy")
+
+
 def _positions(ran: list[tuple[str, Any]]) -> Workflow:
     """Two positions over one deposit: a current, a trigger and a
     reconstruction of each, the positions meeting only at the deposit."""
@@ -2410,6 +2557,27 @@ def test_a_config_in_sections_is_written_whole_and_each_stage_reads_its_own_sect
     del seen[:]
     execute(_in_sections(seen), _chain_kwargs())  # the same command reads the config it wrote: nothing runs again
     assert seen == []
+
+
+# Deliberate change: _write leaving what it wrote beside the file when it
+# fails (the unlink left out), or writing into the file itself.
+@pytest.mark.parametrize("step", [(Path, "write_text"), (os, "replace")])
+def test_a_write_that_fails_leaves_the_file_as_it_was_and_nothing_beside_it(
+    step: tuple[Any, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "run.json"
+    workflow_module._write(path, {"seed": 1})
+
+    def full(written: Any, *rest: Any) -> None:
+        Path(written).write_bytes(b"{")  # what a full disk leaves of the file being written
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(*step, full)
+        with pytest.raises(OSError):
+            workflow_module._write(path, {"seed": 2})
+
+    assert json.loads(path.read_text()) == {"seed": 1} and os.listdir(tmp_path) == ["run.json"]
 
 
 def test_set_and_scan_write_their_sections_and_stay_for_the_commands_after(

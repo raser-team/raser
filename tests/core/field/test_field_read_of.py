@@ -5,7 +5,10 @@ import os
 
 import pytest
 
+from raser.core.device.build_device import Detector
+from raser.core.device.build_device import device_json
 from raser.core.field import solver_section
+from raser.core.field.reading import changed
 
 pytestmark = pytest.mark.devsim
 
@@ -35,6 +38,21 @@ def test_what_a_solve_reads_is_known_before_it_solves_and_nothing_is_written(
     assert found["read"]["keys"]["bias"]["voltage"] == 200.0
     assert json.loads(json.dumps(found)) == found
     assert os.listdir(tmp_path) == []
+
+
+def test_the_solver_settings_of_the_device_file_are_among_what_a_solve_reads(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    plain = device_json("HPK-Si-PiN")
+    coarse = {**plain, "field": {"solver": {"saved_voltage_interval": 50.0}}}
+    finer = {**plain, "field": {"solver": {"saved_voltage_interval": 25.0}}}
+
+    without = solver_section.read_of(_kwargs("HPK-Si-PiN", _files={"device": plain}))["read"]
+    with_coarse = solver_section.read_of(_kwargs("HPK-Si-PiN", _files={"device": coarse}))["read"]
+
+    assert changed(without, Detector("HPK-Si-PiN", plain)) == []
+    assert changed(without, Detector("HPK-Si-PiN", coarse)) == ["field"]
+    assert changed(with_coarse, Detector("HPK-Si-PiN", coarse)) == []
+    assert changed(with_coarse, Detector("HPK-Si-PiN", finer)) == ["field.solver"]
 
 
 def test_the_read_of_a_device_covers_its_weighting_field_too(tmp_path, monkeypatch) -> None:
