@@ -172,7 +172,7 @@ Three-region depth doping profile of `HPK-Si-PiN`: `0–1 um` at the surface is 
 
 1. **Single-electrode junction capacitance priority (`circuit_parameters.junction_capacitance`, `build_device.Detector.capacitance`)**:
    - If the device file specifies `capacitance_pF`, takes `float(capacitance_pF) * 1e-12` directly (in `F`, source recorded as `"device file"`; this value is fixed and does not vary with bias; omit this key if bias-dependent junction capacitance is desired);
-   - Otherwise, if `field` solved capacitance at the current bias (`<voltage>V.cv.json` or the strip-row mutual capacitance sum), takes the field-solved capacitance (in `F`, source recorded as `"field"`);
+   - Otherwise, if `field` stored the capacitance of the weighting field at the current bias (`total` of `Capacitance_<voltage>V.json`, for a strip row the sum of its mutual capacitances), takes this field capacitance (in `F`, source recorded as `"field"`);
    - Otherwise, when lowercased `det_model` does not contain `"3d"`, `Detector.capacitance` estimates single-electrode junction capacitance from the parallel-plate formula (3D devices return `None` and raise `ValueError`):
      $$C_{\text{est}} = \varepsilon_0\,\varepsilon_r\,\frac{A \times 10^{-12}}{d \times 10^{-6}} \times 10^{12} \tag{2}$$
      where:

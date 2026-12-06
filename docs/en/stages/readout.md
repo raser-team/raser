@@ -122,14 +122,14 @@ Follow the message to run `raser field <det_name>` first, then rerun.
 
         The four errors indicate, respectively: missing field for that fluence and mode; field solved for previous device parameters; missing electric potential at that bias; missing weighting field at that bias. Run the command shown at the end of the error message; if the weighting field is missing, enable weighting-field solving in the `field` section (modify field settings with `--set field.<key>=<value>`).
      3. **Read circuit parameters from the field (`row, solved_f, undepleted = field_circuit(folder, my_d)`)**:
-        - When `my_d.is_strip and len(my_d.read_out_contact) == 1 and my_d.read_ele_num > 1` (a periodic row of strips with a single repeated readout contact): read `weightingfield/<electrode>/Capacitance_<bias>V.json` as `row` and set `solved_f = None`. If missing, raises:
+        - When `my_d.is_strip and len(my_d.read_out_contact) == 1 and my_d.read_ele_num > 1 and "resistive_layer" not in my_d.device_dict` (a periodic row of strips with a single repeated readout contact): read `weightingfield/<electrode>/Capacitance_<bias>V.json` as `row` and set `solved_f = None`. If missing, raises:
 
           ```text
-          FileNotFoundError: the field in <folder> has no capacitances between the strips of <det_name> at <voltage> V: <path> is missing, and the readout of a row of strips needs it. A field solved by raser stores it with its weighting field: switch the weighting field on in the field settings. A field imported from TCAD does not store it yet, so the strips of an imported field cannot be read out
+          FileNotFoundError: the field in <folder> has no capacitances between the strips of <det_name> at <voltage> V: <path> is missing, and the readout of a row of strips needs it. A field solved by raser stores it with its weighting field: `raser field <det_name> -wf`. A field imported from TCAD (-ext) does not store inter-strip row couplings, so a repeated strip row from an imported field cannot be read out
           ```
 
-          This file is written alongside DEVSIM weighting fields; enable weighting-field solving in the `field` section (modify field settings with `--set field.<key>=<value>`) to solve the weighting field with DEVSIM.
-        - When `row is None`: if capacitance has been solved at that bias, read `specific_capacitance_pF * area_factor * 1e-12` ($\text{F}$) from `<float(voltage)>V.cv.json` as `solved_f`; otherwise `solved_f = None`.
+          This file is written alongside DEVSIM weighting fields; enable weighting-field solving in the `field` section (modify field settings with `--set field.<key>=<value>`) to solve the weighting field with DEVSIM. A file without `neighbours_coupled` (a field imported from TCAD stitches no row and stores no inter-strip capacitances) raises `ValueError`.
+        - When `row is None`: `solved_f = weighting_capacitance(folder, my_d)`, for every readout electrode `total * area_factor` ($\text{F}$) of `weightingfield/<electrode>/Capacitance_<bias>V.json`, a file that fields solved by DEVSIM and fields imported from TCAD both have; a device with a `resistive_layer` takes the one value of `resistive_layer.contact`. `solved_f = None` when the device file gives `capacitance_pF`; a missing file, or a `unit` in the file that does not match the dimension of the mesh, raises `ValueError`.
         - `solved_undepleted(Path(folder), my_d.voltage, undepleted_area_cm2(my_d))` reads `<float(voltage)>V.undepleted.json`. If the undepleted bulk is not stored for that bias, raises:
 
           ```text
@@ -269,7 +269,7 @@ Only the keys listed below are configurable in this stage; the relative swing th
 
 ### Files Read and Written
 
-- **Read: circuit files in the `<device_project>/field/nodes/<node_id>/` field node** (`<V>V.cv.json`, `<V>V.undepleted.json`, `weightingfield/<electrode>/Capacitance_<bias>V.json`). Standard devices read junction capacitance, undepleted-layer RC parameters, and strip-row inter-strip capacitances from these files; see [Field Solving and Loading (`core/field`)](../core/field.md) for formats.
+- **Read: circuit files in the `<device_project>/field/nodes/<node_id>/` field node** (`<V>V.undepleted.json`, `weightingfield/<electrode>/Capacitance_<bias>V.json`). Standard devices read junction capacitance, undepleted-layer RC parameters, and strip-row inter-strip capacitances from these files; see [Field Solving and Loading (`core/field`)](../core/field.md) for formats.
 - **Read: `current.h5` in the `current` node** (one `current.<position>.h5` per position in multi-position experiments). Reads `electrodes`, `dt` ($\text{s}$), and per-event induced currents; see [Carrier Drift and Induced Current (`core/current`)](../core/current.md) for the format.
 - **Write: `nodes/readout/<node_id>/readout.h5`** (one file `readout.<position>.h5` per position in the same node in multi-position experiments). Written when upstream stages have recorded events and (in multi-position experiments) that position has a current file; any old file is removed first and events are appended one by one. See [Electronics Readout (`core/readout`)](../core/readout.md) for underlying I/O functions; HDF5 attributes and datasets are:
 

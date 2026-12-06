@@ -172,7 +172,7 @@ flowchart LR
 
 1. **单电极结电容优先级（`circuit_parameters.junction_capacitance`、`build_device.Detector.capacitance`）**：
    - 若器件文件给定 `capacitance_pF`，直接取 `float(capacitance_pF) * 1e-12`（单位 `F`，来源记为 `"device file"`，该值固定不随偏压变化；若需结电容随偏压变化，应省略该键）；
-   - 否则若 `field` 在当前偏压下求解了电容（`<voltage>V.cv.json` 或条形行互容总和），取场求解电容（单位 `F`，来源记为 `"field"`）；
+   - 否则若 `field` 在当前偏压下存了权重场的电容（`Capacitance_<voltage>V.json` 的 `total`，条形行为互容总和），取这个场电容（单位 `F`，来源记为 `"field"`）；
    - 否则当 `det_model`（小写）不含 `"3d"` 时，由 `Detector.capacitance` 按平行板公式估算单电极结电容（3D 器件返回 `None` 并抛出 `ValueError`）：
      $$C_{\text{est}} = \varepsilon_0\,\varepsilon_r\,\frac{A \times 10^{-12}}{d \times 10^{-6}} \times 10^{12} \tag{2}$$
      其中：
