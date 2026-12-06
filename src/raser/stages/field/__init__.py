@@ -17,6 +17,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from typing import IO
+from typing import cast
 
 from raser.core.device.build_device import Detector
 from raser.core.field.assets import field_pickle_path
@@ -145,7 +147,7 @@ def _view(settings, device, folder):
     """field/points/<point> -> the node `folder`, and its row in field/points.json."""
     root = project_path("field")
     name = point_name(settings, device)
-    held = nodes.lock(root / "points")
+    held = cast("IO[str] | None", nodes.lock(root / "points"))
     try:
         nodes.link(root / "points" / name, folder)
         table = json.loads((root / "points.json").read_text()) if (root / "points.json").is_file() else {}
@@ -308,7 +310,7 @@ def solve(kwargs):
     if folder is None:
         inputs = {"settings": asked, "read": _read_of(_solve_kwargs(kwargs, cv=False, wf=False))["read"]}
         folder = _nodes() / nodes.node_of(inputs)
-    held = nodes.lock(folder)
+    held = cast("IO[str] | None", nodes.lock(folder))
     try:
         if not (folder / "node.json").is_file():
             from raser.lifecycle.workflow import _commit
