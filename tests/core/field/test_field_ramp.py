@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from types import SimpleNamespace
 from typing import Any
 
@@ -49,6 +50,8 @@ def test_every_bias_step_gives_one_value_of_each_curve_that_was_asked_for(
         "relative_error_VoltageSteps": 1.0,
         "maximum_iterations_VoltageSteps": 1,
         "frequency": 1.0,
+        "acreal": 1.0,
+        "acimag": 0.0,
     }
     ramp = loop_section.loop_section(paras, "d", "r", solve_model, False, "folder", with_noise)
 
@@ -60,6 +63,58 @@ def test_every_bias_step_gives_one_value_of_each_curve_that_was_asked_for(
     assert len(ramp.get_current_values()) == (0 if solve_model == "wf" else 2)
     assert len(ramp.get_cap_values()) == 2 * each_step.count("ac")
     assert len(ramp.get_noise_values()) == 2 * each_step.count("noise")
+
+
+def test_the_capacitance_of_a_step_is_the_current_of_the_source_over_its_excitation(
+    solved: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 3 pF at 1 kHz under 2j V: the source carries -j 2 pi f C times 2j V, a real current
+    frequency_hz, farad = 1e3, 3e-12
+    current_a = -2j * math.pi * frequency_hz * farad * 2j
+    monkeypatch.setattr(
+        loop_section.devsim,
+        "get_circuit_node_value",
+        lambda **asked: {"ssac_real": current_a.real, "ssac_imag": current_a.imag}[asked["solution"]],
+    )
+    paras = {
+        "absolute_error_VoltageSteps": 1.0,
+        "relative_error_VoltageSteps": 1.0,
+        "maximum_iterations_VoltageSteps": 1,
+        "frequency": frequency_hz,
+        "acreal": 0.0,
+        "acimag": 2.0,
+    }
+    ramp = loop_section.loop_section(paras, "d", "r", "cv", False, "folder")
+
+    ramp.loop_solver(circuit_contact="top", v_trial=1.0, area_factor=0.5)
+
+    # in pF, times the area factor
+    assert ramp.get_cap_values() == pytest.approx([1.5], rel=1e-12, abs=0)
+
+
+@pytest.mark.parametrize("solve_model", ["cv", None, "wf"])
+def test_only_a_capacitance_curve_refuses_an_excitation_of_zero_before_any_solve(
+    solved: list[str], solve_model: Any
+) -> None:
+    paras = {"frequency": 1e3, "acreal": 0.0, "acimag": 0.0}
+
+    if solve_model == "cv":
+        with pytest.raises(ValueError, match="excitation"):
+            loop_section.loop_section(paras, "d", "r", solve_model, False, "folder")
+    else:
+        loop_section.loop_section(paras, "d", "r", solve_model, False, "folder")
+    assert solved == []
+
+
+@pytest.mark.parametrize("frequency_hz", [0.0, math.nan, math.inf])
+def test_a_noise_curve_refuses_a_frequency_it_cannot_be_solved_at_before_any_solve(
+    solved: list[str], frequency_hz: float
+) -> None:
+    paras = {"frequency": frequency_hz, "acreal": 1.0, "acimag": 0.0}
+
+    with pytest.raises(ValueError, match="frequency"):
+        loop_section.loop_section(paras, "d", "r", None, False, "folder", with_noise=True)
+    assert solved == []
 
 
 def _ramp_on_a_line(monkeypatch: pytest.MonkeyPatch, fails_at: float | None = None):

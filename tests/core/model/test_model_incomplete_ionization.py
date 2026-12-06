@@ -1,4 +1,5 @@
 import math
+from decimal import Decimal, localcontext
 
 import pytest
 
@@ -56,6 +57,43 @@ def test_aluminium_in_sic_frees_holes_as_the_neutrality_gives() -> None:
         holes = free_holes("SiC", "Al", acceptors, donors, 300.0)
         assert holes + donors == pytest.approx(acceptors * p1_g / (p1_g + holes), rel=1e-9)
     assert free_holes("SiC", "Al", acceptors, 5e16, 300.0) < 0.5 * free_holes("SiC", "Al", acceptors, 0.0, 300.0)
+
+
+def _holes_of_the_neutrality(acceptors: float, donors: float, kelvin: float) -> float:
+    """Free holes [cm^-3] of SiC:Al from p^2 + (N_D + a) p - a (N_A - N_D) = 0,
+    a = N_v exp(-dE/kT)/4, by the usual root in 700 digits: at 3.3 K the
+    two terms it subtracts agree in their first 318."""
+    level = 0.216 - 3e-8 * acceptors ** (1 / 3)
+    with localcontext() as context:
+        context.prec = 700
+        a = Decimal(4.8e15 * kelvin**1.5 / 4) * (-Decimal(level) / (Decimal(K_EV) * Decimal(kelvin))).exp()
+        taken = Decimal(donors) + a
+        root = (taken * taken + 4 * a * (Decimal(acceptors) - Decimal(donors))).sqrt()
+        return float((root - taken) / 2)
+
+
+@pytest.mark.parametrize(
+    ("acceptors", "donors", "kelvin", "about"),
+    [
+        (1e17, 5e16, 300.0, 4e15),
+        (1e16, 1e15, 30.0, 1e-17),  # 32 orders below the donors
+        (1e16, 0.0, 3.0, 8e-161),  # a itself is below the smallest double
+        (1e16, 1e15, 3.3, 6e-304),  # N_D / s is 1e159: its square is no double
+    ],
+)
+def test_frozen_out_aluminium_in_sic_keeps_the_holes_of_the_neutrality(
+    acceptors: float, donors: float, kelvin: float, about: float
+) -> None:
+    exact = _holes_of_the_neutrality(acceptors, donors, kelvin)
+
+    assert exact == pytest.approx(about, rel=0.5, abs=0)
+    assert free_holes("SiC", "Al", acceptors, donors, kelvin) == pytest.approx(exact, rel=1e-12, abs=0)
+
+
+def test_acceptors_all_compensated_free_no_hole_and_fewer_than_the_donors_are_refused() -> None:
+    assert free_holes("SiC", "Al", 1e16, 1e16, 300.0) == 0.0
+    with pytest.raises(ValueError, match="compensate all"):
+        free_holes("SiC", "Al", 1e16, 2e16, 300.0)
 
 
 def test_a_dense_dopant_ionizes_more_as_its_level_falls() -> None:

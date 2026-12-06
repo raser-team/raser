@@ -70,6 +70,28 @@ def test_each_electrode_answers_its_own_current():
     assert voltage[0] == pytest.approx(_rc_step_response(times, 1e-6), abs=5e-8)
 
 
+def test_a_spiceinit_that_asks_wrdata_for_another_table_changes_nothing(
+    tmp_path, monkeypatch
+):
+    circuit = DeviceCircuit(
+        lines=("C1 a 0 10p", "C2 b 0 20p"),
+        sources={"left": ("a", "0"), "right": ("b", "0")},
+        outputs={"left": "a", "right": "b"},
+    )
+    step = np.where(_times() > 0, 1e-6, 0.0)
+    plain = solve(ON_THE_LOAD, ["left", "right"], DT_S, [step, -2 * step], circuit)
+
+    # ngspice reads the .spiceinit of the folder it is run in: one time
+    # column for all vectors, under a line of their names
+    (tmp_path / ".spiceinit").write_text("set wr_singlescale\nset wr_vecnames\n")
+    monkeypatch.chdir(tmp_path)
+    set_by_the_user = solve(
+        ON_THE_LOAD, ["left", "right"], DT_S, [step, -2 * step], circuit
+    )
+
+    assert np.array_equal(set_by_the_user, plain)
+
+
 def test_currents_on_rc_nodes_are_read_out_on_a_strip_they_lie_beside():
     # two RC nodes of a resistive layer, each with 1 pF to the back: the near one
     # is under the strip, the far one 10 kOhm away from it. Each brings 1 fC;

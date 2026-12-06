@@ -26,6 +26,8 @@ def _current_sources(electrodes, dt, currents, circuit):
     """
     if not dt > 0:
         raise ValueError(f"The bin width must be positive, not {dt} s")
+    if currents.shape[1] == 0:
+        raise ValueError("The currents have no time bin")
     since_start = _bin_centres(dt, currents.shape[1])
     if len(electrodes) != len(currents):
         raise ValueError(f"{len(currents)} currents for {len(electrodes)} electrodes")
@@ -59,12 +61,16 @@ def _transient(dt, bins, raw, vectors):
     the current sources, where ngspice starts again at a low order, and the
     error of the solve falls on those corners; with steps of a whole bin, its
     own default, a pole of 10 ns on bins of 100 ps is 4e-4 of its peak off
-    the exact solution, with a quarter 5e-5."""
+    the exact solution, with a quarter 5e-5.
+
+    wrdata writes the time before each vector, and no names: the two
+    variables that change its table, which a .spiceinit may set, are unset."""
     return [
         ".options method=gear",
         f".save {' '.join(vectors)}",
         ".control",
         f"tran {dt:.9g} {dt * (bins + 1):.9g} 0 {dt / 4:.9g}",
+        "unset wr_singlescale wr_vecnames",
         f"wrdata {raw} {' '.join(vectors)}",
         ".endc",
         ".end",
@@ -83,9 +89,13 @@ def _ngspice():
     return program
 
 
-def _run(netlist_text, raw, dt, bins):
-    """Run ngspice on the netlist and return the vectors it wrote to raw on
-    the bins of the induced currents, shape (vectors, bins)."""
+def _run(netlist_text, raw, dt, bins, vectors):
+    """Run ngspice on the netlist and return the `vectors` vectors it wrote
+    to raw on the bins of the induced currents, shape (vectors, bins). What
+    it wrote has to be numbers, a time and a value for each vector, along one
+    time axis that goes on to the last bin, or RuntimeError is raised:
+    between its points the vectors are taken as straight lines, which says
+    nothing of a run that stopped early."""
     netlist = Path(raw).with_name("run.cir")
     netlist.write_text(netlist_text, encoding="utf-8")
     subprocess.run(
@@ -95,9 +105,24 @@ def _run(netlist_text, raw, dt, bins):
         text=True,
     )
     data = np.loadtxt(raw, dtype=np.float64, ndmin=2)
+    if not data.size or not np.isfinite(data).all():
+        raise RuntimeError(f"ngspice wrote no values, or values that are not finite, to {raw}")
     # wrdata writes a time column before each vector
+    if data.shape[1] != 2 * vectors:
+        raise RuntimeError(
+            f"ngspice wrote {data.shape[1]} columns to {raw}: {vectors} vectors, "
+            f"each after its time, are {2 * vectors}"
+        )
     solved_times = data[:, 0]
     since_start = _bin_centres(dt, bins)
+    if (data[:, ::2] != solved_times[:, np.newaxis]).any() or (np.diff(solved_times) < 0).any():
+        raise RuntimeError(f"The time columns ngspice wrote to {raw} differ, or go back")
+    if not solved_times[0] <= since_start[0] <= since_start[-1] <= solved_times[-1]:
+        raise RuntimeError(
+            f"The transient ngspice wrote to {raw} is from {solved_times[0]:.9g} s "
+            f"to {solved_times[-1]:.9g} s: the bins are from {since_start[0]:.9g} s "
+            f"to {since_start[-1]:.9g} s"
+        )
     return np.array(
         [
             np.interp(since_start, solved_times, data[:, column])
@@ -197,7 +222,7 @@ def solve(chain, electrodes, dt, currents, circuit, cable=None):
     with tempfile.TemporaryDirectory() as folder:
         raw = Path(folder) / "out.raw"
         netlist = write_netlist(chain, electrodes, dt, currents, circuit, raw, cable)
-        return _run(netlist, raw, dt, currents.shape[1])
+        return _run(netlist, raw, dt, currents.shape[1], len(circuit.outputs))
 
 
 def write_short_circuit_netlist(electrodes, dt, currents, circuit, raw):
@@ -226,7 +251,7 @@ def short_circuit_currents(electrodes, dt, currents, circuit):
     with tempfile.TemporaryDirectory() as folder:
         raw = Path(folder) / "out.raw"
         netlist = write_short_circuit_netlist(electrodes, dt, currents, circuit, raw)
-        return _run(netlist, raw, dt, currents.shape[1])
+        return _run(netlist, raw, dt, currents.shape[1], len(circuit.outputs))
 
 
 # frequencies per decade the output noise is calculated at

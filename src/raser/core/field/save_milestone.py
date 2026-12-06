@@ -104,7 +104,6 @@ def milestone_save_1D(device, v, path, is_tcad):
         # TODO: replace E with (ElectricField_0**2 + ElectricField_1**2)**0.5
         E = "ElectricField_0"
         Doping = "DopingConcentration"
-        PNC = "SpaceCharge"
         e = "eDensity"
         h = "hDensity"
         # TODO: add irradiation defect assisted recombination
@@ -115,7 +114,6 @@ def milestone_save_1D(device, v, path, is_tcad):
         U = "Potential"
         E = "ElectricField"
         Doping = "NetDoping"
-        PNC = "PotentialNodeCharge"
         e = "Electrons"
         h = "Holes"
         trap_n = "TrappingRate_n"
@@ -125,7 +123,6 @@ def milestone_save_1D(device, v, path, is_tcad):
     x = []
     Potential = [] # get the potential dat
     NetDoping= []
-    PotentialNodeCharge = []
     Electrons = []
     Holes = []
     TrappingRate_n = []
@@ -141,7 +138,6 @@ def milestone_save_1D(device, v, path, is_tcad):
         x.extend(devsim.get_node_model_values(device=device, region=region, name="x"))
         Potential.extend(devsim.get_node_model_values(device=device, region=region, name=U)) # get the potential dat
         NetDoping.extend(devsim.get_node_model_values(device=device, region=region, name=Doping))
-        PotentialNodeCharge.extend(devsim.get_node_model_values(device=device, region=region, name=PNC))
         Electrons.extend(devsim.get_node_model_values(device=device, region=region, name=e))
         Holes.extend(devsim.get_node_model_values(device=device, region=region, name=h))
         TrappingRate_n.extend(devsim.get_node_model_values(device=device, region=region, name=trap_n))
@@ -171,7 +167,6 @@ def milestone_save_1D(device, v, path, is_tcad):
     x = geometry_scale*np.array(x) # get x-node values
     Potential = np.array(Potential) # get the potential data
     NetDoping= np.array(NetDoping)
-    PotentialNodeCharge = np.array(PotentialNodeCharge)
     Electrons = np.array(Electrons)
     Holes = np.array(Holes)
     TrappingRate_n = np.array(TrappingRate_n)
@@ -195,6 +190,8 @@ def milestone_save_1D(device, v, path, is_tcad):
             if ( devsim.get_material(device=device, region=region) == "Aluminum" or devsim.get_material(device=device, region=region) == "air"
             ):
                 continue
+            if Doping not in devsim.get_node_model_list(device=device, region=region):
+                continue  # as the nodes above: a region without carriers is not stored
             ElectricField.extend(devsim.get_node_model_values(device=device, region=region, name=E))
         ElectricField = np.array(ElectricField)
         devsim_draw.draw_profile(
@@ -293,7 +290,6 @@ def milestone_save_2D(device, v, path, is_tcad, is_flip=False, axes=None):
     if is_tcad:
         U = "ElectrostaticPotential"
         Doping = "DopingConcentration"
-        PNC = "SpaceCharge"
         e = "eDensity"
         h = "hDensity"
         # TODO: add irradiation defect assisted recombination
@@ -303,7 +299,6 @@ def milestone_save_2D(device, v, path, is_tcad, is_flip=False, axes=None):
     else:
         U = "Potential"
         Doping = "NetDoping"
-        PNC = "PotentialNodeCharge"
         e = "Electrons"
         h = "Holes"
         trap_n = "TrappingRate_n"
@@ -316,7 +311,6 @@ def milestone_save_2D(device, v, path, is_tcad, is_flip=False, axes=None):
     elements = []
     Potential = [] # get the potential dat
     NetDoping= []
-    PotentialNodeCharge = []
     Electrons = []
     Holes = []
     TrappingRate_n = []
@@ -335,7 +329,6 @@ def milestone_save_2D(device, v, path, is_tcad, is_flip=False, axes=None):
         y.extend(devsim.get_node_model_values(device=device, region=region, name="y"))
         Potential.extend(devsim.get_node_model_values(device=device, region=region, name=U)) # get the potential dat
         NetDoping.extend(devsim.get_node_model_values(device=device, region=region, name=Doping))
-        PotentialNodeCharge.extend(devsim.get_node_model_values(device=device, region=region, name=PNC))
         Electrons.extend(devsim.get_node_model_values(device=device, region=region, name=e))
         Holes.extend(devsim.get_node_model_values(device=device, region=region, name=h))
         TrappingRate_n.extend(devsim.get_node_model_values(device=device, region=region, name=trap_n))
@@ -373,7 +366,6 @@ def milestone_save_2D(device, v, path, is_tcad, is_flip=False, axes=None):
     y = geometry_scale*np.array(y) # get y-node values
     Potential = np.array(Potential) # get the potential data
     NetDoping= np.array(NetDoping)
-    PotentialNodeCharge = np.array(PotentialNodeCharge)
     Electrons = np.array(Electrons)
     Holes = np.array(Holes)
     TrappingRate_n = np.array(TrappingRate_n)
@@ -482,11 +474,10 @@ def milestone_save_wf_2D(device, v, path, contact_name, is_tcad, is_flip=False, 
             data['metadata'] = metadata
             pickle.dump(data, file)
 
-def milestone_save_3D(device, v, path, is_tcad, axes=None):
+def milestone_save_3D(device, v, path, is_tcad, is_flip=False, axes=None):
     if is_tcad:
         U = "ElectrostaticPotential"       
         Doping = "DopingConcentration"   
-        PNC = "SpaceCharge"               
         e = "eDensity"                     
         h = "hDensity"                    
         trap_n = "eGapStatesRecombination"
@@ -495,7 +486,6 @@ def milestone_save_3D(device, v, path, is_tcad, axes=None):
     else:
         U = "Potential"                    
         Doping = "NetDoping"              
-        PNC = "PotentialNodeCharge"        
         e = "Electrons"                   
         h = "Holes"                       
         trap_n = "TrappingRate_n"         
@@ -509,7 +499,6 @@ def milestone_save_3D(device, v, path, is_tcad, axes=None):
     elements = []
     Potential = []          
     NetDoping = []          
-    PotentialNodeCharge = []
     Electrons = []
     Holes = []              
     TrappingRate_n = []     
@@ -530,7 +519,6 @@ def milestone_save_3D(device, v, path, is_tcad, axes=None):
         z.extend(devsim.get_node_model_values(device=device, region=region, name="z"))
         Potential.extend(devsim.get_node_model_values(device=device, region=region, name=U))
         NetDoping.extend(devsim.get_node_model_values(device=device, region=region, name=Doping))
-        PotentialNodeCharge.extend(devsim.get_node_model_values(device=device, region=region, name=PNC))
         Electrons.extend(devsim.get_node_model_values(device=device, region=region, name=e))
         Holes.extend(devsim.get_node_model_values(device=device, region=region, name=h))
         TrappingRate_n.extend(devsim.get_node_model_values(device=device, region=region, name=trap_n))
@@ -570,11 +558,13 @@ def milestone_save_3D(device, v, path, is_tcad, axes=None):
     z = geometry_scale * np.array(z)
     Potential = np.array(Potential)
     NetDoping = np.array(NetDoping)
-    PotentialNodeCharge = np.array(PotentialNodeCharge)
     Electrons = np.array(Electrons)
     Holes = np.array(Holes)
     TrappingRate_n = np.array(TrappingRate_n)
     TrappingRate_p = np.array(TrappingRate_p)
+
+    if is_flip:
+        x, z = z, x
 
     elements = np.concatenate(elements)
     points = np.column_stack([x, y, z])
@@ -711,6 +701,6 @@ def save_milestone(device, v, path, dimension, contact_name, is_wf, is_tcad = Fa
         if is_wf == True:
             milestone_save_wf_3D(device, v, path, contact_name, is_tcad, axes=axes)
         elif is_wf == False:
-            milestone_save_3D(device, v, path, is_tcad, axes=axes)
+            milestone_save_3D(device, v, path, is_tcad, is_flip, axes=axes)
         else:
             print("==========RASER info ==========\nis_wf only has 2 values, True or False\n==========Error=========")

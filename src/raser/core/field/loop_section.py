@@ -16,6 +16,7 @@ import numpy as np
 
 from . import initial
 from . import physics_drift_diffusion
+from . import small_signal
 from .create_parameter import delete_init
 from .physics_irradiation import irradiation_defects, set_fluence
 from raser.supports.memory_decorator import memory_decorator
@@ -66,6 +67,12 @@ class loop_section:
         self.with_noise = with_noise
         self.step_model  = False
         self.solve_model = solve_model
+        if solve_model == "cv":  # checked before the first solve
+            self.frequency_hz, self.excitation_v = small_signal.settings(
+                paras["frequency"], paras["acreal"], paras["acimag"]
+            )
+        elif with_noise and solve_model != "wf":  # "wf" runs no noise solve
+            self.frequency_hz = small_signal.frequency(paras["frequency"])
         self.device = device
         self.region = region
         self.irradiation = irradiation
@@ -195,11 +202,15 @@ class loop_section:
             self.current.append(total_current*area_factor)
             if self.solve_model == "cv":
                 devsim.circuit_alter(name="V1", value=v_trial)
-                devsim.solve(type="ac", frequency=self.paras["frequency"])
-                cap= (1e12*devsim.get_circuit_node_value(node="V1.I", solution="ssac_imag")/ (-2*np.pi*self.paras["frequency"])) # pF/cm^dim
+                devsim.solve(type="ac", frequency=self.frequency_hz)
+                current = complex(
+                    devsim.get_circuit_node_value(node="V1.I", solution="ssac_real"),
+                    devsim.get_circuit_node_value(node="V1.I", solution="ssac_imag"),
+                )
+                cap = 1e12 * small_signal.capacitance(current, self.excitation_v, self.frequency_hz) # pF/cm^dim
                 self.capacitance.append(cap*area_factor)
             if self.with_noise:
-                devsim.solve(type="noise", frequency=self.paras["frequency"],output_node="V1.I")
+                devsim.solve(type="noise", frequency=self.frequency_hz, output_node="V1.I")
                 noise=devsim.get_circuit_node_value(node="V1.I")
                 self.noise.append(noise)
 
