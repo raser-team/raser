@@ -9,6 +9,7 @@ one potential with the electrode it touches, the rest is dielectric.
 import json
 import os
 import pickle
+import tempfile
 
 import devsim
 import h5py
@@ -17,8 +18,8 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
 from .assets import field_pickle_path
-from .circuit_parameters import VACUUM_PERMITTIVITY_F_CM
 from .assets import weighting_contacts
+from .circuit_parameters import VACUUM_PERMITTIVITY_F_CM
 from .circuit_parameters import WEIGHTING_CAPACITANCE_UNIT
 from .conductive import conductive
 from .create_mesh import mesh_axes
@@ -381,6 +382,64 @@ def read_of(my_d):
     return json.loads(json.dumps({"read": my_d.read, "axes": list(axes)}))
 
 
+def _points(device, dimension, flip):
+    """The nodes of every region of `device` in cm, as the files of a field
+    hold them: with their coordinates in reversed order when `flip`."""
+    return [
+        MICROMETRE * _nodes(device, region, dimension)[:, ::-1 if flip else 1]
+        for region in devsim.get_region_list(device=device)
+    ]
+
+
+def _weighting_files(folder, contact, bias):
+    """Potential_<V>V.pkl and Capacitance_<V>V.json of `contact` at `bias` in
+    the field folder."""
+    wf_dir = os.path.join(folder, "weightingfield", contact)
+    return (
+        field_pickle_path(wf_dir, "Potential", bias),
+        field_pickle_path(wf_dir, "Capacitance", bias).with_suffix(".json"),
+    )
+
+
+def _write_weighting(
+    device, dimension, is_conductive, points, contacts, folder, bias, lacking=False
+):
+    """The weighting potential of each of `contacts`, solved on `device`, and
+    its capacitances to the other electrodes, into `folder`. With `lacking`
+    only the files that are not there are written, and an electrode that has
+    both is not solved."""
+    regions = devsim.get_region_list(device=device)
+    held_by = set_up_weighting(device, dimension, is_conductive)
+    for contact in contacts:
+        potential, capacitance = _weighting_files(folder, contact, bias)
+        written = [path for path in (potential, capacitance) if lacking and path.is_file()]
+        if len(written) == 2:
+            continue
+        solve_weighting(device, held_by, contact)
+        os.makedirs(potential.parent, exist_ok=True)
+        if potential not in written:
+            _store(
+                potential,
+                [
+                    np.array(devsim.get_node_model_values(device=device, region=region, name="Potential"))
+                    for region in regions
+                ],
+                points,
+                bias,
+                dimension,
+            )
+        if capacitance not in written:
+            to_others = capacitances(device, dimension, held_by, contact)
+            stored = {
+                "unit": WEIGHTING_CAPACITANCE_UNIT[dimension],
+                "of": contact,
+                "total": sum(to_others.values()),
+                "to": to_others,
+            }
+            with open(capacitance, "w", encoding="utf-8") as stream:
+                json.dump(stored, stream, indent=1)
+
+
 def import_field(tdr, my_d, folder, asked=None, flip=False):
     """Put the solution in `tdr` into `folder` as the field of `my_d` at the
     bias of the file, with its conductive part and the weighting potential and
@@ -395,10 +454,7 @@ def import_field(tdr, my_d, folder, asked=None, flip=False):
         save_milestone(device, bias, str(folder), dimension, None, False, is_tcad=True, is_flip=flip, axes=axes)
         regions = devsim.get_region_list(device=device)
         is_conductive = {region: conductive_nodes(device, region) for region in regions}
-        points = [
-            MICROMETRE * _nodes(device, region, dimension)[:, ::-1 if flip else 1]
-            for region in regions
-        ]
+        points = _points(device, dimension, flip)
         _store(
             field_pickle_path(folder, "Conductive", bias),
             [is_conductive[region] for region in regions],
@@ -406,34 +462,7 @@ def import_field(tdr, my_d, folder, asked=None, flip=False):
             bias,
             dimension,
         )
-        held_by = set_up_weighting(device, dimension, is_conductive)
-        for contact in read_out:
-            solve_weighting(device, held_by, contact)
-            wf_dir = os.path.join(folder, "weightingfield", contact)
-            os.makedirs(wf_dir, exist_ok=True)
-            _store(
-                field_pickle_path(wf_dir, "Potential", bias),
-                [
-                    np.array(devsim.get_node_model_values(device=device, region=region, name="Potential"))
-                    for region in regions
-                ],
-                points,
-                bias,
-                dimension,
-            )
-            to_others = capacitances(device, dimension, held_by, contact)
-            stored = {
-                "unit": WEIGHTING_CAPACITANCE_UNIT[dimension],
-                "of": contact,
-                "total": sum(to_others.values()),
-                "to": to_others,
-            }
-            with open(
-                field_pickle_path(wf_dir, "Capacitance", bias).with_suffix(".json"),
-                "w",
-                encoding="utf-8",
-            ) as stream:
-                json.dump(stored, stream, indent=1)
+        _write_weighting(device, dimension, is_conductive, points, read_out, folder, bias)
     finally:
         devsim.reset_devsim()
     # the node is named by what read_of reads
@@ -449,5 +478,36 @@ def import_field(tdr, my_d, folder, asked=None, flip=False):
         )
     save_record(str(folder), axes=list(axes), read=my_d.read)
     save_solved(str(folder), "potential", bias)
+    save_solved(str(folder), "weighting", bias)
+    return bias
+
+
+def complete_weighting(tdr, my_d, folder, asked=None, flip=False):
+    """Add to `folder`, the field of `my_d` imported from `tdr`, the weighting
+    potentials and capacitances (Capacitance_<V>V.json) of its read-out
+    electrodes that it lacks, and list the weighting field in node.json as
+    solved. A field imported before the capacitances were written has none.
+    The files the folder holds are left as they are. Returns the bias."""
+    electrode, dimension, read_out, _ = _reads(my_d)
+    bias = bias_of(tdr, electrode, asked)
+    try:
+        with tempfile.TemporaryDirectory() as scratch:
+            device = import_tdr(tdr, os.path.join(scratch, "converted.devsim"))
+        is_conductive = {
+            region: conductive_nodes(device, region)
+            for region in devsim.get_region_list(device=device)
+        }
+        _write_weighting(
+            device,
+            dimension,
+            is_conductive,
+            _points(device, dimension, flip),
+            read_out,
+            folder,
+            bias,
+            lacking=True,
+        )
+    finally:
+        devsim.reset_devsim()
     save_solved(str(folder), "weighting", bias)
     return bias

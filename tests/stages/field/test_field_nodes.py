@@ -217,11 +217,80 @@ def test_an_imported_field_is_named_by_the_bias_of_its_file_and_is_imported_once
     device = _device()
 
     field.solve(_parsed(device, "-ext", str(tdr)))
+    node = (project / "field" / "points" / "voltage_-210").resolve()
+    (node / "weightingfield" / "top").mkdir(parents=True)
+    for name in ("Potential_-210V.pkl", "Capacitance_-210V.json"):  # of its electrode, as an import writes them
+        (node / "weightingfield" / "top" / name).touch()
     field.solve(_parsed(device, "-ext", str(tdr)))
 
-    node = (project / "field" / "points" / "voltage_-210").resolve()
     assert nodes.read(node)["inputs"]["settings"]["voltage"] == -210
     assert solved["parts"] == [str(node) + ".part"]
+
+
+def _slab_from_tdr(_tdr: str, converted: str) -> str:
+    """In place of tdr_import.import_tdr: 10 um of silicon between the
+    electrodes top and bottom, whose 4 um at the back conduct."""
+    import devsim
+    import numpy as np
+
+    devsim.create_1d_mesh(mesh="slab")
+    devsim.add_1d_mesh_line(mesh="slab", pos=0.0, ps=1.0, tag="top")
+    devsim.add_1d_mesh_line(mesh="slab", pos=10.0, ps=1.0, tag="bottom")
+    devsim.add_1d_contact(mesh="slab", name="top", tag="top", material="metal")
+    devsim.add_1d_contact(mesh="slab", name="bottom", tag="bottom", material="metal")
+    devsim.add_1d_region(mesh="slab", material="Silicon", region="bulk", tag1="top", tag2="bottom")
+    devsim.finalize_mesh(mesh="slab")
+    devsim.create_device(mesh="slab", device="slab")
+    x = np.array(devsim.get_node_model_values(device="slab", region="bulk", name="x"))
+    at_the_back = x >= 6.0
+    for name, values in (
+        ("eDensity", np.full(len(x), 1e2)),
+        ("hDensity", np.where(at_the_back, 1e19, 1e2)),
+        ("DopingConcentration", np.where(at_the_back, -1e19, -1e12)),
+        ("eMobility", np.full(len(x), 1450.0)),
+        ("hMobility", np.full(len(x), 500.0)),
+    ):
+        devsim.node_solution(device="slab", region="bulk", name=name)
+        devsim.set_node_values(device="slab", region="bulk", name=name, values=[float(value) for value in values])
+    Path(converted).write_text("the converted mesh")
+    return "slab"
+
+
+# Deliberate change: solve taking an imported node for whole by its name
+# alone (the `_weighting_written` branch left out): `already solved`, and the
+# readout then finds no Capacitance_200V.json.
+@pytest.mark.devsim
+def test_an_imported_field_without_the_capacitances_of_its_electrode_gets_them_from_the_same_file(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from raser.core.field import tcad
+    from raser.core.field.circuit_parameters import VACUUM_PERMITTIVITY_F_CM
+
+    tdr = project / "solved.tdr"
+    tdr.write_bytes(b"a solution at 200 V")
+    monkeypatch.setattr(tcad, "bias_of", lambda tdr, electrode, asked=None: 200.0)
+    monkeypatch.setattr(tcad, "import_tdr", _slab_from_tdr)
+    device = _device()
+    # as an import left it before the capacitances of an electrode were written
+    folder = _node(project, device, "-ext", str(tdr), solved={"potential": [200.0], "weighting": [200.0]})
+    potential = folder / "weightingfield" / "top" / "Potential_200V.pkl"
+    potential.parent.mkdir(parents=True)
+    potential.write_bytes(b"the potential of the earlier import")
+    (folder / "converted.devsim").write_text("the mesh of the earlier import")
+
+    field.solve(_parsed(device, "-ext", str(tdr)))
+
+    stored = json.loads(potential.with_name("Capacitance_200V.json").read_text())
+    assert (stored["of"], stored["unit"]) == ("top", "F/cm^2")
+    # of the 6 um of silicon that do not conduct
+    assert stored["total"] == pytest.approx(VACUUM_PERMITTIVITY_F_CM * 11.9 / 6e-4, rel=1e-6, abs=0)
+    assert potential.read_bytes() == b"the potential of the earlier import"
+    assert (folder / "converted.devsim").read_text() == "the mesh of the earlier import"
+    assert "already solved" not in capsys.readouterr().out
+
+    field.solve(_parsed(device, "-ext", str(tdr)))
+
+    assert "already solved" in capsys.readouterr().out
 
 
 # Deliberate change: point_name always writing the flux.
@@ -264,7 +333,8 @@ def test_the_point_is_a_relative_link_to_its_node_and_follows_the_node_of_a_chan
 
 # Deliberate change: ready asking only for the potential at the bias
 # (the weighting field left out of the test), or taking the weighting field
-# from node.json alone (`_weighting_written` left out).
+# from node.json alone (`_weighting_written` left out), or _weighting_written
+# asking for the potential of the electrode alone.
 def test_a_node_is_ready_when_it_has_the_field_and_the_weighting_field_of_its_electrode_at_the_bias(
     project: Path,
 ) -> None:
@@ -281,6 +351,11 @@ def test_a_node_is_ready_when_it_has_the_field_and_the_weighting_field_of_its_el
 
     (folder / "weightingfield" / "top").mkdir(parents=True)
     (folder / "weightingfield" / "top" / "Potential_200V.pkl").touch()
+
+    # as a solve left it before the capacitances of an electrode were written
+    assert field.ready({"mode": "full"}, {"device": device}) is None
+
+    (folder / "weightingfield" / "top" / "Capacitance_200V.json").touch()
 
     assert field.ready({"mode": "full"}, {"device": device}) == folder
 
