@@ -1848,10 +1848,15 @@ def _read(path) -> dict:
 
 def _write(path, content) -> None:
     """The file whole: written beside itself and put in its place, so that
-    no command reads half of it."""
+    no command reads half of it. A write that fails leaves the file as it
+    was, and nothing beside it."""
     part = path.with_name(f"{path.name}.{secrets.token_hex(4)}.part")
-    part.write_text(json.dumps(content, indent=2) + "\n")
-    os.replace(part, path)
+    try:
+        part.write_text(json.dumps(content, indent=2) + "\n")
+        os.replace(part, path)
+    except BaseException:
+        part.unlink(missing_ok=True)
+        raise
 
 
 def _commit() -> str:

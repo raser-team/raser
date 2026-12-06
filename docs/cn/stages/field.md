@@ -116,8 +116,8 @@ raser signal HPK-Si-PiN --scan field.voltage=100,200 -s 2 --set deposit.events_p
 主命令在启动信号作业前依次打印：
 
 ```text
-solving the field first: raser field HPK-Si-PiN --set field.voltage=100.0
-solving the field first: raser field HPK-Si-PiN --set field.voltage=200.0
+solving the field first: raser field HPK-Si-PiN -bias 100.0 --mode full --set irradiation_flux=null
+solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full --set irradiation_flux=null
 ```
 
 程序先后启动两个单作业进程求解 `100 V` 与 `200 V` 的场，结果存放在 `HPK-Si-PiN` project 的 `field/` 下，两个目标偏压各是一个场节点：

@@ -2559,6 +2559,27 @@ def test_a_config_in_sections_is_written_whole_and_each_stage_reads_its_own_sect
     assert seen == []
 
 
+# Deliberate change: _write leaving what it wrote beside the file when it
+# fails (the unlink left out), or writing into the file itself.
+@pytest.mark.parametrize("step", [(Path, "write_text"), (os, "replace")])
+def test_a_write_that_fails_leaves_the_file_as_it_was_and_nothing_beside_it(
+    step: tuple[Any, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "run.json"
+    workflow_module._write(path, {"seed": 1})
+
+    def full(written: Any, *rest: Any) -> None:
+        Path(written).write_bytes(b"{")  # what a full disk leaves of the file being written
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(*step, full)
+        with pytest.raises(OSError):
+            workflow_module._write(path, {"seed": 2})
+
+    assert json.loads(path.read_text()) == {"seed": 1} and os.listdir(tmp_path) == ["run.json"]
+
+
 def test_set_and_scan_write_their_sections_and_stay_for_the_commands_after(
     started: list[Any], seeded: list[int], disk: dict[str, Any], tmp_path: Path
 ) -> None:

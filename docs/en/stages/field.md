@@ -116,8 +116,8 @@ raser signal HPK-Si-PiN --scan field.voltage=100,200 -s 2 --set deposit.events_p
 causes the main command to print before launching signal jobs:
 
 ```text
-solving the field first: raser field HPK-Si-PiN --set field.voltage=100.0
-solving the field first: raser field HPK-Si-PiN --set field.voltage=200.0
+solving the field first: raser field HPK-Si-PiN -bias 100.0 --mode full --set irradiation_flux=null
+solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full --set irradiation_flux=null
 ```
 
 The program launches two single-job processes sequentially to solve the `100 V` and `200 V` fields, storing the results under `field/` of the `HPK-Si-PiN` project, with each target bias as its own field node:
