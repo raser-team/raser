@@ -282,16 +282,16 @@ def test_every_rc_node_has_its_depleted_layer_to_an_undepleted_back(back, layers
     assert all(line[2] == back for line in clayer)
 
 
-def _sic_ac_lgad():
-    """The SiC AC-LGAD of the library, read from its own file."""
+def _hephy_sic_ac_lgad():
+    """The HEPHY SiC AC-LGAD of the library, read from its own file."""
     return Detector(
-        "SiC-AC-LGAD",
-        json.loads(device_file("SiC-AC-LGAD").read_text(encoding="utf-8")),
+        "HEPHY-SiC-AC-LGAD",
+        json.loads(device_file("HEPHY-SiC-AC-LGAD").read_text(encoding="utf-8")),
     )
 
 
-def test_the_sic_ac_lgad_gives_the_row_of_its_resistive_layer():
-    device = _sic_ac_lgad()
+def test_the_hephy_sic_ac_lgad_gives_the_row_of_its_resistive_layer():
+    device = _hephy_sic_ac_lgad()
 
     assert "field_shift_x" not in device.device_dict
     assert device.enable_gain is True
@@ -329,8 +329,8 @@ def test_the_sic_ac_lgad_gives_the_row_of_its_resistive_layer():
     assert frozenset({"0", "layer_node14"}) in ends
 
 
-def test_the_charge_under_a_pad_of_the_sic_ac_lgad_leaves_through_its_grounded_ends():
-    device = _sic_ac_lgad()
+def test_the_charge_under_a_pad_of_the_hephy_sic_ac_lgad_leaves_through_its_grounded_ends():
+    device = _hephy_sic_ac_lgad()
     rc_nodes = [f"node{k}" for k in range(1, 16)]
     circuit, _ = device_row(device, rc_nodes)
 
