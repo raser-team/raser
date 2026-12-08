@@ -10,6 +10,7 @@ from .analysis import analyse
 class Hbf(chain.Chain):
     name = "hbf"
     help = "Alphas of p + 11B fusion on a SiC AC-LGAD: hit times and flux"
+    application = True
 
     @classmethod
     def build(cls):
