@@ -93,6 +93,47 @@ def test_conda_route_with_bundled_geant4_skips_cvmfs_geant4(tmp_path: Path) -> N
     assert "G4PPYY_INCLUDE_DIRS" not in exported
 
 
+def _setup_fake_repo(tmp_path: Path, route: str | None = None) -> Path:
+    repo = tmp_path / "raser"
+    (repo / "env").mkdir(parents=True)
+    root = Path(__file__).parents[2]
+    shutil.copy2(root / "env" / "setup_cvmfs.sh", repo / "env" / "setup_cvmfs.sh")
+    (repo / "env" / "setup.sh").write_text(":\n")
+    if route in ("el9", "ubuntu"):
+        (repo / "bootstrap" / route).mkdir(parents=True)
+        shutil.copy2(
+            root / "bootstrap" / route / "setup_sif.sh",
+            repo / "bootstrap" / route / "setup_sif.sh",
+        )
+    return repo
+
+
+def _run_setup_cvmfs(
+    repo: Path, route: str, extra_env: dict[str, str] | None = None
+) -> dict[str, str]:
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(("CONDA", "G4", "GEANT4", "RASER_", "APPTAINER"))
+    }
+    if extra_env:
+        env.update(extra_env)
+    result = subprocess.run(
+        [
+            "/bin/bash",
+            "--noprofile",
+            "--norc",
+            "-c",
+            f"set -e; source {shlex.quote(str(repo / 'env' / 'setup_cvmfs.sh'))} {shlex.quote(route)}; env -0",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    return dict(item.split("=", 1) for item in result.stdout.split("\0") if item)
+
+
 def test_conda_route_without_geant4_selects_cvmfs_geant4(tmp_path: Path) -> None:
     if SITE_CONDA.is_file():
         pytest.skip("site conda route is available")
@@ -100,42 +141,58 @@ def test_conda_route_without_geant4_selects_cvmfs_geant4(tmp_path: Path) -> None
     exported, _ = _activate_conda_route(tmp_path, None, bundled_geant4=False)
 
     assert exported["RASER_GEANT4_INSTALL"].startswith("/cvmfs/geant4.cern.ch/")
-    assert exported["G4PPYY_INCLUDE_DIRS"].endswith("/include")
+    assert exported["G4PPYY_INCLUDE_DIRS"].split(":") == [
+        f"{exported['RASER_CLHEP_PREFIX']}/include",
+        f"{exported['RASER_GEANT4_DEP_PREFIX']}/include",
+    ]
+
+
+def test_conda_route_g4ppyy_include_dirs_and_override(tmp_path: Path) -> None:
+    repo = _setup_fake_repo(tmp_path)
+
+    exported = _run_setup_cvmfs(repo, "conda", {"PATH": "/usr/bin:/bin"})
+    assert exported["G4PPYY_INCLUDE_DIRS"].split(":") == [
+        f"{exported['RASER_CLHEP_PREFIX']}/include",
+        f"{exported['RASER_GEANT4_DEP_PREFIX']}/include",
+    ]
+
+    deduped = _run_setup_cvmfs(
+        repo,
+        "conda",
+        {
+            "PATH": "/usr/bin:/bin",
+            "RASER_CLHEP_PREFIX": "/opt/shared",
+            "RASER_GEANT4_DEP_PREFIX": "/opt/shared",
+        },
+    )
+    assert deduped["G4PPYY_INCLUDE_DIRS"] == "/opt/shared/include"
+
+    overridden = _run_setup_cvmfs(
+        repo,
+        "conda",
+        {"PATH": "/usr/bin:/bin", "G4PPYY_INCLUDE_DIRS": "/custom/include"},
+    )
+    assert overridden["G4PPYY_INCLUDE_DIRS"] == "/custom/include"
 
 
 def test_el9_route_takes_root_from_lcg_view(tmp_path: Path) -> None:
-    repo = tmp_path / "raser"
-    (repo / "env").mkdir(parents=True)
-    (repo / "bootstrap" / "el9").mkdir(parents=True)
-    root = Path(__file__).parents[2]
-    shutil.copy2(root / "env" / "setup_cvmfs.sh", repo / "env" / "setup_cvmfs.sh")
-    shutil.copy2(
-        root / "bootstrap" / "el9" / "setup_sif.sh",
-        repo / "bootstrap" / "el9" / "setup_sif.sh",
-    )
-    (repo / "env" / "setup.sh").write_text(":\n")
-    env = {
-        key: value
-        for key, value in os.environ.items()
-        if not key.startswith(("G4", "GEANT4", "RASER_", "APPTAINER"))
-    }
-
-    result = subprocess.run(
-        [
-            "/bin/bash",
-            "--noprofile",
-            "--norc",
-            "-c",
-            f"source {shlex.quote(str(repo / 'env' / 'setup_cvmfs.sh'))} el9; env -0",
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-        env=env,
-    )
-    exported = dict(item.split("=", 1) for item in result.stdout.split("\0") if item)
+    repo = _setup_fake_repo(tmp_path, route="el9")
+    exported = _run_setup_cvmfs(repo, "el9")
     binds = exported["APPTAINER_BINDPATH"].split(",")
 
     assert exported["APPTAINERENV_RASER_LCG_VIEW"].endswith("/x86_64-el9-gcc11-opt")
     assert binds.count(exported["RASER_LCG_VIEW"]) == 1
     assert "/cvmfs/sft.cern.ch/lcg/contrib" in binds
+    assert exported["G4PPYY_INCLUDE_DIRS"].split(":") == [
+        f"{exported['RASER_CLHEP_PREFIX']}/include",
+        f"{exported['RASER_GEANT4_DEP_PREFIX']}/include",
+    ]
+    assert (
+        exported["APPTAINERENV_G4PPYY_INCLUDE_DIRS"] == exported["G4PPYY_INCLUDE_DIRS"]
+    )
+
+    overridden = _run_setup_cvmfs(
+        repo, "el9", {"G4PPYY_INCLUDE_DIRS": "/custom/el9/include"}
+    )
+    assert overridden["G4PPYY_INCLUDE_DIRS"] == "/custom/el9/include"
+    assert overridden["APPTAINERENV_G4PPYY_INCLUDE_DIRS"] == "/custom/el9/include"
