@@ -299,12 +299,13 @@ def test_slot_names_that_differ_between_the_three_dictionaries_are_refused() -> 
         track_events(hits, placements, roles)
 
 
-def test_rotation_that_is_not_a_quarter_turn_is_refused() -> None:
+@pytest.mark.parametrize("rotation", [45, False, True, np.bool_(False)])
+def test_rotation_that_is_not_a_numeric_quarter_turn_is_refused(rotation) -> None:
     hits, placements, roles = telescope()
     placements["dut"] = Placement(
-        [0.0, 0.0, 30000.0], "upstream", 45, L, L, 100.0, 10.0, 10.0
+        [0.0, 0.0, 30000.0], "upstream", rotation, L, L, 100.0, 10.0, 10.0
     )
-    with pytest.raises(ValueError, match="rotation_z 45"):
+    with pytest.raises(ValueError, match=f"rotation_z {rotation}"):
         track_events(hits, placements, roles)
 
 

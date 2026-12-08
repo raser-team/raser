@@ -137,7 +137,7 @@ G4SETUP = {
 | `materials` | `{}`（可选） | `density` 为 `g/cm^3` | 自定义材料字典：材料名映射到 `{"density": <g/cm3>, "elements": {<元素符号>: <原子数份额>, ...}}`（元素个数不限）；与以 `"G4_"` 开头的 Geant4 NIST 材料名一样只用于 `objects` 的 `material`（器件的 `material` 只取 `"Si"`、`"SiC"`、`"Diamond"`） |
 | `objects` | `{}`（Geant4 源必填） | `um` | 周边物体字典，无周边物体时为 `{}`；各物体只定义形状（`"box"` 或 `"tube"`）、尺寸、材料与可选 `colour`，不写位置，在 `along_beam` 中放置 |
 | `along_beam` | `["source", {"gap": 17000}, {"slot": "Device"}]`（必填，`"gdml_import"` 除外） | 无 | 从 `"source"` 开始沿 $+z$ 指向下游的一列，按顺序排布源、间隔、物体与器件槽位（支持并排列表）；每个槽位放哪块器件由实验给出，放置公式见 [能量沉积与电离](../core/deposit.md#沿束流的一列) |
-| `slots` | `{}`（可选） | 同槽位的键 | 按槽位名替换 `along_beam` 里该槽位的键，如 `{"dut1": {"rotation_y": 20}}`；键只能是槽位的键（不含 `slot`），名字必须是 `along_beam` 里的槽位；装置写进这一块的键才能用 `--set`、`--scan` 改 |
+| `slots` | `{}`（可选） | 同槽位的键 | 省略或设为 `None` 时无覆盖项。给出其他值时，须使用以槽位名为键的映射，例如 `{"dut1": {"rotation_y": 20}}`；键只能是槽位的键（不含 `slot`），名字必须是 `along_beam` 里的槽位；装置写进这一块的键才能用 `--set`、`--scan` 改 |
 
 #### `along_beam` 各项键
 
@@ -162,7 +162,7 @@ G4SETUP = {
 | `{"slot": "<槽位名>", ...}` | `slot`、`facing`、`offset`、`rotation_x`、`rotation_y`、`rotation_z`、`colour` | `facing` 默认 `"upstream"`，`offset` 默认 `[0, 0]`，`rotation_x`、`rotation_y`、`rotation_z` 默认 `0`，`colour` 默认 `[1, 0.1, 0.8]` | `offset` 为 `um`，三个转角为 `degree` | 一块器件（只有一块器件的装置槽位名写 `"Device"`），沿 $z$ 占其几何全部层的盒子转动后的长度（不倾斜时为总厚 $l_z + t$）；`facing` 取 `"upstream"`（前表面朝源）或 `"downstream"`（绕 $y$ 轴翻转 $180^\circ$，前表面朝下游）；`rotation_x`、`rotation_y` 是绕 $x$、$y$ 轴的倾角，绝对值小于 `90`，转轴过槽位盒子中心，先 $x$ 后 $y$；`rotation_z` 绕 $z$ 轴转角只取 `0`、`90`、`180`、`270`，最后转；`colour` 为可视化 RGB 颜色列表 `[r, g, b]`（`0` 至 `1`） |
 | `[项, 项, ...]` | 列表中各项 | 无 | 无 | 并排放置的几项，前端面对齐在同一个 $z$，沿 $z$ 占其中最厚一项的厚度，靠各自的 `offset` 横向错开 |
 
-`along_beam` 第一项不是 `"source"`、`gap` 为负、物体名不在 `objects` 里、同一物体或槽位出现两次、`facing` 不是 `"upstream"` 或 `"downstream"`、`rotation_z` 取值不合法、`rotation_x` 或 `rotation_y` 的绝对值不小于 `90`、`slots` 覆盖块不合法、并排的几项横向重叠，以及槽位名与实验器件表对不上时，均抛 `ValueError`。
+`along_beam` 第一项不是 `"source"`、`gap` 为负、物体名不在 `objects` 里、同一物体或槽位出现两次、`facing` 不是 `"upstream"` 或 `"downstream"`、`rotation_z` 是布尔值或超出允许的集合、`rotation_x` 或 `rotation_y` 的绝对值不小于 `90`、`slots` 覆盖块不合法、并排的几项横向重叠，以及槽位名与实验器件表对不上时，均抛 `ValueError`。
 
 #### `materials` 与 `objects` 键
 

@@ -1,6 +1,7 @@
 """Where a slot of the along_beam column sits when it is tilted."""
 
 import math
+from collections import UserDict
 from types import SimpleNamespace
 
 import numpy as np
@@ -147,10 +148,26 @@ def test_the_slots_block_is_merged_into_its_slot() -> None:
         ({"t": {"rotation_y": 10.0}}, "not in along_beam"),
         ({"s": {"rotation_y": 90.0}}, "degrees below 90"),
         ({"s": {"slot": "s"}}, "keys of a slot"),
+        ([], "must be a mapping"),
+        ([("s", {"rotation_y": 10})], "must be a mapping"),
+        (False, "must be a mapping"),
     ],
 )
-def test_a_slots_block_that_cannot_reach_its_slot_is_refused(slots, message) -> None:
-    """An unknown slot, a tilt of 90 degrees and a slot key inside the block raise."""
+def test_an_invalid_slots_block_is_refused(slots, message) -> None:
     setup = {"objects": {}, "along_beam": ["source", {"slot": "s"}], "slots": slots}
     with pytest.raises(ValueError, match=message):
         parse_along_beam(setup, {"s": _device()})
+
+
+@pytest.mark.parametrize(
+    ("overrides", "rotation"), [(None, 0), (UserDict({"s": {"rotation_z": 90}}), 90)]
+)
+def test_slots_accepts_none_or_a_mapping(overrides, rotation) -> None:
+    setup = {"along_beam": ["source", {"slot": "s"}], "slots": overrides}
+    assert parse_along_beam(setup, {"s": _device()}).slot("s").rotation_z == rotation
+
+
+@pytest.mark.parametrize("rotation", [False, True])
+def test_rotation_z_rejects_booleans(rotation) -> None:
+    with pytest.raises(ValueError, match=rf"rotation_z {rotation!r}"):
+        _slot(rotation_z=rotation)

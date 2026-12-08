@@ -101,9 +101,10 @@ def track_events(
             raise ValueError(
                 f"facing {placements[slot].facing!r} of slot {slot}: one of {tuple(FACINGS)}"
             )
-        if placements[slot].rotation_z not in ROTATIONS:
+        rotation = placements[slot].rotation_z
+        if isinstance(rotation, (bool, np.bool_)) or rotation not in ROTATIONS:
             raise ValueError(
-                f"rotation_z {placements[slot].rotation_z} of slot {slot}: one of 0, 90, 180, 270"
+                f"rotation_z {rotation} of slot {slot}: one of 0, 90, 180, 270"
             )
         for axis in ("rotation_x", "rotation_y"):
             tilt = getattr(placements[slot], axis)

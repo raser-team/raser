@@ -400,11 +400,11 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 | `geant4_model` | `"device"` | 无 | Geant4 源必填；取 `"gdml_import"` 时导入外部 GDML，其他取值只作标识 |
 | `world` | `"G4_Galactic"` | 无 | Geant4 源必填；世界体的 NIST 材料名 |
 | `maxstep` | `2` | $\mu\text{m}$ | 必填；器件内 Geant4 的最大步长，也是 toy MIP 未给 `packets` 时的分段长度上限 |
-| `source` | `{"name": "decay/Sr90", "angle": 0}` | 无；度 | 装置用的源：`name` 是源组件名（见 [能量沉积组件](../components/deposit.md)）；`angle` 是入射角（缺省 `0`），只用于单槽位装置：绕器件前表面中心按“`simulate_deposits` 的分支”第 4.3 步转动源（带准直孔时源连同准直孔整体转动，出射粒子的位置和方向随之转动）；束流源发射方向为 $+z$；`name`、`angle` 以外的键覆盖源组件的同名键 |
+| `source` | `{"name": "decay/Sr90", "angle": 0}` | 无；度 | 装置用的源：`name` 是源组件名（见 [能量沉积组件](../components/deposit.md)）；`angle` 是入射角（缺省 `0`），非零值只用于无倾角的单槽位装置。源绕器件前表面中心按“`simulate_deposits` 的分支”第 4.3 步转动源（带准直孔时源连同准直孔整体转动，出射粒子的位置和方向随之转动）；束流源发射方向为 $+z$；`name`、`angle` 以外的键覆盖源组件的同名键 |
 | `materials` | `{}` | 密度为 $\text{g/cm}^3$ | 可选；自定义材料字典，材料名映射为 `{"density": <g/cm3>, "elements": {<元素符号>: <原子数份额>, ...}}`；与以 `"G4_"` 开头的 Geant4 NIST 材料名一样只用于 `objects` 的 `material` |
 | `objects` | `{}` | $\mu\text{m}$ | Geant4 源必填；周边物体字典，按物体名给出形状（`"box"` 或 `"tube"`）、尺寸、材料与可选 `colour`，不写位置，在 `along_beam` 中放置 |
 | `along_beam` | `["source", {"gap": 17000}, {"slot": "Device"}]` | 无 | 必填（`gdml_import` 除外）；从 `"source"` 开始沿 $+z$ 指向下游的一列，按式 (17)–(18) 放置器件槽位与周边物体，见下表 |
-| `slots` | `{}` | 同槽位的键 | 可选；按槽位名替换 `along_beam` 里该槽位的键，见下表后的说明 |
+| `slots` | `{}` | 同槽位的键 | 可省略或设为 `None`。给出其他值时，须使用以槽位名为键的映射来覆盖 `along_beam` 中的槽位参数 |
 
 Geant4 世界坐标原点 $(0, 0, 0)$ 在源上（带准直孔时在准直孔出口面的中心，准直孔本体在 $z < 0$ 一侧，装置里各 `gap` 从准直孔出口面算起），$+z$ 沿束流指向下游；各槽位前表面中心 $\mathbf{P}$ 与有源层、灵敏层以外各层（见 [探测器组件](../components/device.md)）所占的 $z$ 区间由它在 `along_beam` 中的位置与 `facing` 按式 (17)–(18) 定出。
 
@@ -431,7 +431,7 @@ Geant4 世界坐标原点 $(0, 0, 0)$ 在源上（带准直孔时在准直孔出
 | `{"slot": "<槽位名>", ...}` | `slot`、`facing`、`offset`、`rotation_x`、`rotation_y`、`rotation_z`、`colour` | `facing` 缺省 `"upstream"`，`offset` 缺省 `[0, 0]`，`rotation_x`、`rotation_y`、`rotation_z` 缺省 `0`，`colour` 缺省 `[1, 0.1, 0.8]` | `offset` 为 $\mu\text{m}$，三个转角为度 | 一块器件，沿 $z$ 占其几何全部层的盒子转动后的长度 $h$；`facing` 取 `"upstream"`（前表面朝源）或 `"downstream"`（绕 $y$ 轴翻转 $180^\circ$，前表面朝下游），`rotation_x`、`rotation_y` 为绝对值小于 `90` 的倾角，`rotation_z` 只取 `0`、`90`、`180`、`270`，按式 (17)–(18) 放置；`colour` 为可视化 RGB 颜色（`0` 至 `1`） |
 | `[项, 项, ...]` | 列表中各项 | 无 | 无 | 并排放置的几项（只能是物体或槽位），前端面对齐在同一个 $z$，沿 $z$ 占其中最厚一项的厚度，靠各自的 `offset` 横向错开 |
 
-`along_beam` 第一项不是 `"source"`、`gap` 为负、物体名不在 `objects` 里、同一物体或槽位出现两次、`facing` 不是 `"upstream"`/`"downstream"`、`rotation_z` 取值不在 `{0, 90, 180, 270}`、`rotation_x` 或 `rotation_y` 的绝对值不小于 `90`、`slots` 覆盖块不合法、并排的几项横向重叠，以及槽位名与器件表对不上时，均抛 `ValueError`。
+`along_beam` 第一项不是 `"source"`、`gap` 为负、物体名不在 `objects` 里、同一物体或槽位出现两次、`facing` 不是 `"upstream"`/`"downstream"`、`rotation_z` 是布尔值或取值不在 `{0, 90, 180, 270}`、`rotation_x` 或 `rotation_y` 的绝对值不小于 `90`、`slots` 覆盖块不合法、并排的几项横向重叠，以及槽位名与器件表对不上时，均抛 `ValueError`。
 
 g4setup 里可以另给一个按槽位名的覆盖块 `"slots": {"<槽位名>": {<槽位的键>: <值>, ...}}`：读 `along_beam` 时，名为 `<槽位名>` 的槽位先用这里的键替换它在列里写的同名键。装置先把要改的槽位与键写进这一块，`--set`、`--scan` 就能按地址改到列表里的槽位。覆盖块里的键只能是上表槽位一行的键（不含 `slot`），名字必须是 `along_beam` 里的槽位。
 

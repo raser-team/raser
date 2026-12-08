@@ -417,7 +417,11 @@ def _structure(g4setup: Mapping):
     table = objects_of(g4setup)
     # "slots": {name: {key: value}} replaces keys of the slot of that name in
     # the column, so that a setting reaches a slot inside the list
-    overrides = dict(g4setup.get("slots") or {})
+    overrides = g4setup.get("slots")
+    if overrides is None:
+        overrides = {}
+    if not isinstance(overrides, Mapping):
+        raise ValueError("slots of the g4setup must be a mapping by slot name")
     for name, keys in overrides.items():
         if not isinstance(keys, dict) or "slot" in keys:
             raise ValueError(f"slots.{name} of the g4setup is not an object of the keys of a slot")
@@ -455,7 +459,7 @@ def _structure(g4setup: Mapping):
                     f"slot {name!r} has facing {facing!r}: expected 'upstream' or 'downstream'"
                 )
             rotation = item.get("rotation_z", 0)
-            if rotation not in ROTATIONS:
+            if isinstance(rotation, bool) or rotation not in ROTATIONS:
                 raise ValueError(
                     f"slot {name!r} has rotation_z {rotation!r}: expected 0, 90, 180 or 270"
                 )
