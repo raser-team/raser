@@ -341,7 +341,7 @@ Limitation: this model omits junction electric fields and drift, $z$-direction m
 - `trapping.py`: `Trapping` reads the trapping and lifetime-decay settings of the device; `survivors_and_ends` returns `(step_average, step_end)`, `survivors` returns only the step-average surviving count, `survivors_at` evaluates deterministic survival at a point within a step, `stochastic_survivors` returns only the step-average surviving count from random sampling, and `spatial_factor` gives the spatial-variation factor.
 - `cal_current.py`: implements event-level transport orchestration, binning, avalanche multiplication, laser convolution, and batch output. `CalCurrent` handles time-window setup, spatial filtering, carrier drift, and binning; `CalCurrentGain` subclasses `CalCurrent` to execute `"planar_integral"` or `"local_path"` multiplication selected by `gain_algorithm`; `CalCurrentLaser` performs laser pulse convolution using `pulse_in_bins`; `spread_over_bins`, `fill_histogram`, `electrode_names`, `split_at_conductor_edges`, `deposits_in`, and `log_ends` are helper functions; `write_induced_currents` and `write_laser_currents` write event results to HDF5 files and trigger plotting.
 - `diffusion.py`: provides `time_bin` and `collect_by_diffusion` for 2D diffusion-only collection in field-free pixel sensors.
-- `currents.py`: defines `EventCurrents`, `Currents`, `append_currents`, and `read_currents` for sparse per-event appending to `current.h5` and full-electrode restoration on read.
+- `currents.py` handles per-event appends to `current.h5` and provides full-electrode, sparse, and time-bin width readers.
 - `draw.py` and `draw_drift_path.py`: use PyROOT, with the style and saving of [Figures (`supports/figures`)](../supports/figures.md), to plot induced-current waveforms (`draw_currents`), strip/pixel collected charge (`charge_collection_strip`, `charge_collection_pixel`), and 3D/$x$-$z$ drift paths (`draw_drift_path`).
 
 ### Core Data Structures
@@ -420,6 +420,13 @@ The reader checks the electrode count, per-event column lengths, and shapes of `
 | `stored` | `(events,)`, `int64` | count | Number of electrodes listed in `index` for the event |
 | `index` | `(sum(stored),)`, `int64` | None | `0`-based index in `electrodes` of each stored electrode, partitioned per event by `stored` |
 | `current` | `(sum(stored * count),)`, `float64` (gzip) | $\text{A}$ | Mean induced current across `count` time bins for each stored electrode, concatenated sequentially by event and stored electrode |
+
+### Sparse Readers
+
+- `read_sparse_currents(path)` returns `SparseCurrents(electrodes, n_electrodes, dt, events, seed)`, `seed` being the job seed. Each `SparseEventCurrents` has an event ID, `t0`, the bin `count`, strictly increasing zero-based electrode indices in `index`, a waveform of shape `(len(index), count)` in A, net charges in C aligned with the indices, `pairs`, optional drift fields, and the plain event seed `event_seed` (`None` when the file holds no seeds). For 2D charge, the reader includes electrodes with nonzero net charge and no stored waveform, filling those waveform rows with zero. For 1D charge, it uses the stored electrode indices.
+- `read_sparse_charges(path, *, include_electrodes=True)` returns `SparseCharges(electrodes, n_electrodes, dt, events)`. `iter_sparse_charges(path)` yields the same `SparseEventCharges` one event at a time. Each record has an event ID, `index`, `charge`, `pairs`, and optional drift fields. The 2D layout is read one event at a time and retains nonzero charges. The 1D layout retains every charge aligned with `index`. The iterator and `include_electrodes=False` both skip decoding the electrode-name dataset. The latter returns an empty `electrodes` list.
+- Both sparse readers validate the file layout and electrode indices for each event. An empty event yields a record with empty index and charge arrays and a waveform of shape `(0, count)`. The charge-only interfaces validate the waveform dataset shape and skip reading its values.
+- `read_currents_dt(path)` opens the file in read-only mode and reads only the `dt` attribute in seconds. `dt` must be a positive finite real scalar; a missing value, a non-scalar (including single- and multi-element arrays), a boolean, a string, a complex or `timedelta64` value, a non-positive value, `NaN`, or `±Inf` raises `ValueError` naming the file path and the `'dt'` field.
 
 ### Plot Outputs
 

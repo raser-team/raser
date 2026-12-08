@@ -341,7 +341,7 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 - `trapping.py`：`Trapping` 读器件的俘获与寿命衰减设置；`survivors_and_ends` 返回 `(步内平均, 步末存活数)`，`survivors` 只返回步内平均存活数，`survivors_at` 算确定性模式下步内任意时刻存活数，`stochastic_survivors` 只返回随机抽样的步内平均存活数，`spatial_factor` 给空间涨落因子。
 - `cal_current.py`：实现事例级输运调度、分箱、雪崩倍增、激光卷积与批处理写出。`CalCurrent` 完成时间窗设定、空间筛选、载流子漂移与分箱；`CalCurrentGain` 继承 `CalCurrent`，按 `gain_algorithm` 执行 `"planar_integral"` 或 `"local_path"` 倍增；`CalCurrentLaser` 结合 `pulse_in_bins` 执行激光脉冲卷积；`spread_over_bins`、`fill_histogram`、`electrode_names`、`split_at_conductor_edges`、`deposits_in` 与 `log_ends` 为支撑函数；`write_induced_currents` 与 `write_laser_currents` 负责将事例结果写出到 HDF5 文件并触发绘图。
 - `diffusion.py`：提供 `time_bin` 与 `collect_by_diffusion`，实现无场像素传感器的二维纯扩散收集。
-- `currents.py`：定义 `EventCurrents`、`Currents` 以及 `append_currents`、`read_currents`，负责 `current.h5` 的稀疏追加写入与全电极还原读取。
+- `currents.py` 负责 `current.h5` 的逐事例追加写入，以及全电极、稀疏和时间箱宽度的读取接口。
 - `draw.py` 与 `draw_drift_path.py`：使用 PyROOT 并经[出图（`supports/figures`）](../supports/figures.md)取样式、存图，绘制感应电流波形（`draw_currents`）、条形/像素收集电荷（`charge_collection_strip`、`charge_collection_pixel`）与三维/$x$-$z$ 漂移路径（`draw_drift_path`）。
 
 ### 核心数据结构
@@ -420,6 +420,13 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 | `stored` | `(events,)`, `int64` | 个 | 该事例在 `index` 中记录的电极数 |
 | `index` | `(sum(stored),)`, `int64` | 无 | 每个被存储电极在 `electrodes` 中的下标（从 `0` 起），按 `stored` 切分到各事例 |
 | `current` | `(sum(stored * count),)`, `float64`（gzip） | $\text{A}$ | 各被存储电极在 `count` 个时间箱内的平均感应电流，按事例与存储电极顺序首尾拼接 |
+
+### 稀疏读取接口
+
+- `read_sparse_currents(path)` 返回 `SparseCurrents(electrodes, n_electrodes, dt, events, seed)`，`seed` 为作业种子。每个 `SparseEventCurrents` 含事例号、`t0`、时间箱数 `count`、严格递增的零起始电极下标 `index`、形状为 `(len(index), count)` 的波形（A）、与下标一一对应的净电荷（C）、`pairs`、可选漂移字段和明文事例种子 `event_seed`（文件未带种子时为 `None`）。二维电荷布局还保留净电荷非零但没有存储波形的电极，该行波形填零；一维布局沿用文件中的电极下标。
+- `read_sparse_charges(path, *, include_electrodes=True)` 返回 `SparseCharges(electrodes, n_electrodes, dt, events)`。`iter_sparse_charges(path)` 逐事例返回相同的 `SparseEventCharges`，记录包含事例号、`index`、`charge`、`pairs` 和可选漂移字段。二维布局逐事例读取电荷，只保留非零值；一维布局保留与 `index` 对应的所有电荷。迭代器和 `include_electrodes=False` 都跳过电极名称数据集的解码，后者将 `electrodes` 返回为空列表。
+- 两类稀疏读取器都检查文件布局及每个事例的电极下标。空事例仍返回一条记录，下标和电荷为空，波形形状为 `(0, count)`。仅电荷的接口检查波形数据集的形状，跳过波形值的读取。
+- `read_currents_dt(path)` 以只读模式打开文件，只读取 `dt` 属性（s）。`dt` 须为正有限实数标量；缺失、非标量（含单元素与多元素数组）、布尔、字符串、复数、`timedelta64`、非正、`NaN` 或 `±Inf` 时统一抛出含文件路径与 `'dt'` 字段名的 `ValueError`。
 
 ### 绘图输出
 
