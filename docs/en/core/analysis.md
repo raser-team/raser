@@ -118,6 +118,20 @@ $$R_{\text{core}} = R(\mathcal{C}) \tag{17}$$
 
 Equation (15) is computed by `fwhm_over_mean(values)` in `resolution.py`, equations (16)–(17) by `mad_core_resolution(values)`. Equation (15) uses $s$ rather than $\sigma$ because it does not depend on a fit; it is a different width from the truncated-Gaussian $\sigma$ of `core_width` (equations (3)–(6)) and the two are not interchangeable.
 
+### Water-Equivalent Path Length
+
+The water-equivalent path length (WEPL) is the distance a proton travels in liquid water while losing the same energy as it does between its entrance kinetic energy $E_{\text{in}}$ and exit kinetic energy $E_{\text{out}}$. The electronic mass stopping power of water uses the Bethe formula with shell and density corrections omitted [10, 11].
+
+$$\frac{S(E)}{\rho_{\text{w}}} = \frac{K(Z/A)}{\beta^2}\left[\frac{1}{2}\ln\frac{2m_ec^2\beta^2\gamma^2 T_{\max}}{I^2} - \beta^2\right],\qquad T_{\max} = \frac{2m_ec^2\beta^2\gamma^2}{1 + 2\gamma m_e/M + (m_e/M)^2} \tag{18}$$
+
+$$\frac{\mathrm{WEPL}}{\mathrm{mm}} = \frac{10}{\rho_{\text{w}}/(\mathrm{g/cm^3})} \int_{E_{\text{out}}/\mathrm{MeV}}^{E_{\text{in}}/\mathrm{MeV}} \frac{\mathrm{d}(E/\mathrm{MeV})}{(S(E)/\rho_{\text{w}})/(\mathrm{MeV\,cm^2/g})} \tag{19}$$
+
+- $E$ is proton kinetic energy in MeV. Here $\gamma = 1 + E/(Mc^2)$ and $\beta^2 = 1-1/\gamma^2$. The proton and electron rest energies are $Mc^2 = 938.272\ \mathrm{MeV}$ and $m_ec^2 = 0.510999\ \mathrm{MeV}$.
+- $S/\rho_{\text{w}}$ is electronic mass stopping power in $\mathrm{MeV\,cm^2/g}$. Here $K = 0.307075\ \mathrm{MeV\,cm^2/mol}$, $Z/A = 0.55509\ \mathrm{mol/g}$ for water, and the mean excitation energy is $I = 78\ \mathrm{eV}$. $T_{\max}$ is the maximum energy transferred to an electron in a single collision, in MeV.
+- The water density is $\rho_{\text{w}} = 1\ \mathrm{g/cm^3}$. Integrating the reciprocal stopping power over energy gives an areal density ($\mathrm{g/cm^2}$). Dividing by water density gives cm, which are multiplied by 10 to give mm.
+
+The model uses the closed interval from 10 to 250 MeV. The lower bound avoids the low-energy region where shell corrections are significant, and the upper bound is the upper end of the typical proton imaging entrance energies. Differences of continuous slowing down approximation (CSDA) ranges from the NIST PSTAR liquid-water table [12] give 258.37 mm for 200→10 MeV and 182.42 mm for 200→100 MeV as benchmarks for the model.
+
 ## Algorithm
 
 ### Built-in Constants
@@ -212,6 +226,14 @@ The table below lists all built-in physical constants and hard-coded algorithmic
 
 `residual_widths(tracks)` reads the `TrackEvents` of all jobs at a scan point. If `slots` or `roles` differ across jobs, it raises `ValueError`. For each slot with role `"dut"`, it concatenates `residual_x` and `residual_y` of the selected events of all jobs into separate columns, calls `core_width` on each, and returns `{slot: {"x": result, "y": result}}`, where each result is the dictionary returned by `core_width`, in $\mu\text{m}$, and `"sigma"` is $\sigma_{\text{Tol}}$ along that direction. If `core_width` raises `TooFewValues`, the result for that direction becomes `{"events": number of values, "error": error text}`.
 
+### Water Stopping Power and Path Length Integration (`wepl.py`)
+
+`water_stopping_power(energy)` evaluates Eq. (18) elementwise and returns a `float64` array shaped like the input. `wepl(e_in, e_out)` broadcasts its two inputs under NumPy rules and evaluates Eq. (19) for each pair using `scipy.integrate.quad`, with an absolute tolerance of `1e-12 g/cm²` and a relative tolerance of `1e-10` on the areal-density integral. It returns a `float64` array of the broadcast shape in mm. Scalar calls return zero-dimensional arrays.
+
+Energy inputs accept real numeric scalars or array-like values and are checked in `float64`. Booleans, complex numbers, strings, masked values, non-finite values, and out-of-range energies raise `ValueError`. Energy bounds are checked before broadcasting, and range errors identify the argument and its input indices. Shapes that cannot broadcast also raise `ValueError`.
+
+When both endpoints are valid, `e_out == e_in` returns 0. If `e_in < e_out <= e_in + 1e-9` MeV, the function treats the exit energy as equal to the entrance energy and returns 0. Larger reversals raise `ValueError` with the broadcast indices. Any invalid element causes the entire call to raise.
+
 ### Waveform Statistics Accumulation and ROOT Histogram Fitting
 
 `WaveformStatistics` (`waveform_stats.py`) processes single-event `InputWaveform.data` dictionaries and produces ROOT statistical plots in the following steps:
@@ -245,6 +267,7 @@ The table below lists all built-in physical constants and hard-coded algorithmic
 - `collection.py`: imports the elementary charge `ELEMENTARY_CHARGE_C` from `core/model/constants.py` as `ELEMENTARY_CHARGE` and implements the per-event charge collection efficiency function `collection_efficiency`.
 - `resolution.py`: defines the constants `ROUNDS`, `MINIMUM_EVENTS`, and the insufficient-sample exception class `TooFewValues`, and implements single-window unbinned truncated-Gaussian maximum-likelihood fitting `truncated_gaussian` and multi-round window-shrinking core-width estimation `core_width`. `fwhm_over_mean` and `mad_core_resolution` compute FWHM/mean of the whole sample and of the core samples, and `NoSpread` means a median absolute deviation of `0`.
 - `tracking.py`: implements the experiment-level statistics of the telescope. `track_events` transforms the clusters of each slot into global coordinates, fits straight tracks, and computes residuals; `residual_widths` gives the core width of each DUT's residuals; `draw_track` and `draw_residual` draw the plots.
+- `wepl.py` provides `water_stopping_power` and `wepl` for electronic mass stopping power in water and the water-equivalent path length of protons.
 - `waveform_stats.py`: implements the PyROOT binned Gaussian fit `fit_data_normal`, the binned Landau fit `fit_data_landau`, the histogram bin edges `bin_edges`, the offset within a cell `cell_offset`, and the statistical plotting class `WaveformStatistics` for single-event reconstruction dictionaries.
 
 ### Core Data Structures
@@ -363,3 +386,6 @@ The table below lists the ROOT statistical plots generated directly by `Waveform
 - [7] E. Belau, R. Klanner, G. Lutz, E. Neugebauer, H. J. Seebrunner, A. Wylie, T. Böhringer, L. Hubbeling, P. Weilhammer, J. Kemmer, U. Kötz, M. Riebesell, “Charge collection in silicon strip detectors”, Nucl. Instrum. Methods Phys. Res. 214 (1983) 253, doi:10.1016/0167-5087(83)90591-4
 - [8] R. Brun, F. Rademakers, “ROOT — An object oriented data analysis framework”, Nucl. Instrum. Methods Phys. Res. A 389 (1997) 81, doi:10.1016/S0168-9002(97)00048-X
 - [9] H. Jansen et al., “Performance of the EUDET-type beam telescopes”, EPJ Tech. Instrum. 3 (2016) 7, doi:10.1140/epjti/s40485-016-0033-2
+- [10] ICRU Report 90, *Key Data for Ionizing-Radiation Dosimetry: Measurement Standards and Applications*, J. ICRU 14 (1), doi:10.1093/jicru_ndw043
+- [11] S. Navas et al. (Particle Data Group), *Review of Particle Physics*, Phys. Rev. D 110 (2024) 030001, “Passage of particles through matter”, doi:10.1103/PhysRevD.110.030001
+- [12] NIST, [PSTAR: Stopping Power and Range Tables for Protons](https://physics.nist.gov/PhysRefData/Star/Text/PSTAR-t.html), liquid water (material 276).

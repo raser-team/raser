@@ -118,6 +118,20 @@ $$R_{\text{core}} = R(\mathcal{C}) \tag{17}$$
 
 式 (15) 由 `resolution.py` 中的 `fwhm_over_mean(values)` 计算，式 (16)–(17) 由 `mad_core_resolution(values)` 计算。式 (15) 用 $s$ 而不用 $\sigma$ 是因为它不依赖拟合；它与 `core_width` 的截断高斯 $\sigma$（式 (3)–(6)）是两种不同的宽度，不可互换。
 
+### 水等效路径长度
+
+质子从入射动能 $E_{\text{in}}$ 降到出射动能 $E_{\text{out}}$，在液态水中产生同样能量损失所需的路程就是水等效路径长度（WEPL）。水的电子质量阻止本领采用 Bethe 公式，省略壳修正和密度修正 [10, 11]。
+
+$$\frac{S(E)}{\rho_{\text{w}}} = \frac{K(Z/A)}{\beta^2}\left[\frac{1}{2}\ln\frac{2m_ec^2\beta^2\gamma^2 T_{\max}}{I^2} - \beta^2\right],\qquad T_{\max} = \frac{2m_ec^2\beta^2\gamma^2}{1 + 2\gamma m_e/M + (m_e/M)^2} \tag{18}$$
+
+$$\frac{\mathrm{WEPL}}{\mathrm{mm}} = \frac{10}{\rho_{\text{w}}/(\mathrm{g/cm^3})} \int_{E_{\text{out}}/\mathrm{MeV}}^{E_{\text{in}}/\mathrm{MeV}} \frac{\mathrm{d}(E/\mathrm{MeV})}{(S(E)/\rho_{\text{w}})/(\mathrm{MeV\,cm^2/g})} \tag{19}$$
+
+- $E$ 是质子动能，单位为 MeV。$\gamma = 1 + E/(Mc^2)$，$\beta^2 = 1-1/\gamma^2$，质子和电子的静止能量分别为 $Mc^2 = 938.272\ \mathrm{MeV}$ 和 $m_ec^2 = 0.510999\ \mathrm{MeV}$。
+- $S/\rho_{\text{w}}$ 是电子质量阻止本领，单位为 $\mathrm{MeV\,cm^2/g}$。$K = 0.307075\ \mathrm{MeV\,cm^2/mol}$，水的 $Z/A = 0.55509\ \mathrm{mol/g}$，平均激发能 $I = 78\ \mathrm{eV}$，$T_{\max}$ 是单次碰撞可传给电子的最大能量，单位为 MeV。
+- 水密度取 $\rho_{\text{w}} = 1\ \mathrm{g/cm^3}$。阻止本领倒数对能量的积分给出质量厚度（$\mathrm{g/cm^2}$），除以密度得到 cm，再乘以 10 得到 mm。
+
+模型使用 10–250 MeV 的闭区间。下限用于避开低能区显著的壳修正，上限取质子成像的典型入射能量上界。用 NIST PSTAR 液态水表 [12] 的连续慢化近似（CSDA）射程相减，200→10 MeV 和 200→100 MeV 分别得到 258.37 mm 和 182.42 mm，作为模型的量级对照。
+
 ## 算法
 
 ### 内置常数
@@ -212,6 +226,14 @@ $$R_{\text{core}} = R(\mathcal{C}) \tag{17}$$
 
 `residual_widths(tracks)` 读一个扫描点各作业的 `TrackEvents`。各作业的 `slots`、`roles` 不相同时抛 `ValueError`。对每个角色为 `"dut"` 的槽位，把各作业选中事例的 `residual_x`、`residual_y` 分别接成一列，各调用一次 `core_width`，返回 `{槽位: {"x": 结果, "y": 结果}}`，结果是 `core_width` 的返回字典，单位 $\mu\text{m}$，其中 `"sigma"` 就是该方向的 $\sigma_{\text{Tol}}$。`core_width` 抛 `TooFewValues` 时，该方向的结果换成 `{"events": 样本数, "error": 报错文字}`。
 
+### 水的阻止本领与路径长度积分（`wepl.py`）
+
+`water_stopping_power(energy)` 逐元素计算式 (18)，返回与输入形状相同的 `float64` 数组。`wepl(e_in, e_out)` 按 NumPy 规则广播两组能量，逐对用 `scipy.integrate.quad` 计算式 (19)，对质量厚度积分采用绝对容差 `1e-12 g/cm²` 和相对容差 `1e-10`。结果是广播形状的 `float64` 数组，单位为 mm。标量调用返回零维数组。
+
+能量输入接受实数标量或数组形式的数据，按 `float64` 检查。布尔值、复数、字符串、被遮蔽的值、非有限值和区间外的能量都会触发 `ValueError`。能量区间检查在广播前进行，范围错误指出对应参数及其输入下标。形状无法广播时同样抛出 `ValueError`。
+
+在两个端点均有效时，`e_out == e_in` 返回 0。若 `e_in < e_out <= e_in + 1e-9` MeV，函数将出射能量视为等于入射能量，返回 0。更大的反向能差会触发 `ValueError`，错误消息列出广播后的下标。任一元素无效时，整次调用报错。
+
 ### 波形统计累积与 ROOT 直方图拟合
 
 `WaveformStatistics`（`waveform_stats.py`）按以下步骤处理 `InputWaveform.data` 单事例字典并生成 ROOT 统计图：
@@ -245,6 +267,7 @@ $$R_{\text{core}} = R(\mathcal{C}) \tag{17}$$
 - `collection.py`：从 `core/model/constants.py` 导入元电荷 `ELEMENTARY_CHARGE_C` 作为 `ELEMENTARY_CHARGE`，实现逐事例电荷收集效率计算函数 `collection_efficiency`。
 - `resolution.py`：定义常数 `ROUNDS`、`MINIMUM_EVENTS` 与样本不足异常类 `TooFewValues`，实现单窗口无分箱截断高斯最大似然拟合函数 `truncated_gaussian` 与多轮缩窗迭代求核心宽度函数 `core_width`。`fwhm_over_mean` 与 `mad_core_resolution` 计算全体样本与核心样本的 FWHM/均值，`NoSpread` 表示中位绝对偏差为 `0`。
 - `tracking.py`：实现望远镜的实验级统计。`track_events` 把各槽位的团簇换到全局坐标、拟合直线径迹并求残差；`residual_widths` 求各被测器件残差的核心宽度；`draw_track`、`draw_residual` 画图。
+- `wepl.py` 提供 `water_stopping_power` 和 `wepl`，分别计算水的电子质量阻止本领和质子的水等效路径长度。
 - `waveform_stats.py`：实现基于 PyROOT 的分箱高斯拟合函数 `fit_data_normal`、分箱朗道拟合函数 `fit_data_landau`、直方图箱边界 `bin_edges`、单元内偏移 `cell_offset` 以及面向单事例重建字典的统计绘图类 `WaveformStatistics`。
 
 ### 核心数据结构
@@ -363,3 +386,6 @@ $$R_{\text{core}} = R(\mathcal{C}) \tag{17}$$
 - [7] E. Belau, R. Klanner, G. Lutz, E. Neugebauer, H. J. Seebrunner, A. Wylie, T. Böhringer, L. Hubbeling, P. Weilhammer, J. Kemmer, U. Kötz, M. Riebesell, “Charge collection in silicon strip detectors”, Nucl. Instrum. Methods Phys. Res. 214 (1983) 253, doi:10.1016/0167-5087(83)90591-4
 - [8] R. Brun, F. Rademakers, “ROOT — An object oriented data analysis framework”, Nucl. Instrum. Methods Phys. Res. A 389 (1997) 81, doi:10.1016/S0168-9002(97)00048-X
 - [9] H. Jansen et al., “Performance of the EUDET-type beam telescopes”, EPJ Tech. Instrum. 3 (2016) 7, doi:10.1140/epjti/s40485-016-0033-2
+- [10] ICRU Report 90, *Key Data for Ionizing-Radiation Dosimetry: Measurement Standards and Applications*, J. ICRU 14 (1), doi:10.1093/jicru_ndw043
+- [11] S. Navas et al. (Particle Data Group), *Review of Particle Physics*, Phys. Rev. D 110 (2024) 030001, “Passage of particles through matter”, doi:10.1103/PhysRevD.110.030001
+- [12] NIST, [PSTAR: Stopping Power and Range Tables for Protons](https://physics.nist.gov/PhysRefData/Star/Text/PSTAR-t.html)，液态水（材料 276）。
