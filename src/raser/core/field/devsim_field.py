@@ -44,8 +44,9 @@ resolution_default_3d = {'z': 0.5, 'x': 1, 'y': 1}
 
 def _breakdown_of_segment(field, width, alpha_n, alpha_p):
     """The breakdown integral of one run of intervals whose field has one
-    sign [V/cm], with the coefficients at those intervals: the integral
-    counted from the face the electrons leave by within this run."""
+    sign [V/cm], with the coefficients at those intervals: log K at the
+    nodes of the run and the integral, both counted from the face the
+    electrons leave by within this run."""
     rate = alpha_n - alpha_p
     steps = rate * width
     if field[0] > 0:
@@ -77,7 +78,7 @@ def _breakdown_of_segment(field, width, alpha_n, alpha_p):
             det = math.inf
             break
         det += math.exp(log_term)
-    return float(det)
+    return log_growth, float(det)
 
 
 def _same_sign_segments(field):
@@ -106,8 +107,8 @@ def _same_sign_segments(field):
 
 def _breakdown_along(depths, potential, cal_coefficient, temperature):
     """The breakdown integral along one line of depth nodes [cm] with the
-    potential [V] at them: the field in every interval [V/cm], log K at the
-    nodes, counted from the face the electrons leave by, and the integral.
+    potential [V] at them: the field in every interval [V/cm], log(1 + G)
+    at the two ends of every interval, and the integral.
 
     The potential is linear between two nodes, so the field is constant in
     each interval, and both integrals are exact for it. Where the field
@@ -115,6 +116,10 @@ def _breakdown_along(depths, potential, cal_coefficient, temperature):
     one sign, each is integrated with the direction of its own field, and
     the largest run integral is returned: a run's carriers drift within it
     and cannot multiply in the run on the other side of the zero field.
+    The gain G of a pair made in a run is K / (1 - I) - 1 with K counted
+    from the face its electrons leave by and I the integral of that run;
+    a pair made where the field is zero does not drift and has no gain.
+    An integral that is not a number makes the returned integral NaN.
     """
     if len(depths) < 2:
         raise ValueError(
@@ -124,23 +129,18 @@ def _breakdown_along(depths, potential, cal_coefficient, temperature):
     field = -np.diff(potential) / width  # V/cm
     alpha_n = np.array([cal_coefficient(abs(E), -1, temperature) for E in field])
     alpha_p = np.array([cal_coefficient(abs(E), +1, temperature) for E in field])
-    # Electrons drift against the strongest field, holes along it.
-    electrons_to_front = field[int(np.argmax(np.abs(field)))] > 0
-    rate = alpha_n - alpha_p
-    steps = rate * width
-    if electrons_to_front:
-        log_growth = np.concatenate([[0.0], np.cumsum(steps)])
-    else:
-        log_growth = np.concatenate([np.cumsum(steps[::-1])[::-1], [0.0]])
-    det = 0.0
+    log_gain = np.zeros((len(field), 2))
+    dets = [0.0]
     for start, end in _same_sign_segments(field):
-        det = max(
-            det,
-            _breakdown_of_segment(
-                field[start:end], width[start:end], alpha_n[start:end], alpha_p[start:end]
-            ),
+        log_growth, det = _breakdown_of_segment(
+            field[start:end], width[start:end], alpha_n[start:end], alpha_p[start:end]
         )
-    return field, log_growth, float(det)
+        dets.append(det)
+        below = math.log1p(-det) if det < 1 else math.nan
+        log_gain[start:end, 0] = log_growth[:-1] - below
+        log_gain[start:end, 1] = log_growth[1:] - below
+    det = math.nan if any(math.isnan(det) for det in dets) else max(dets)
+    return field, log_gain, float(det)
 
 
 class DevsimField:
@@ -590,8 +590,12 @@ class DevsimField:
         many more pairs it becomes. The pairs made in front of the gain layer
         send the other carrier through it, and have another gain."""
         self._integrate_planar_gain(my_d)
-        nodes, log_growth, det = self._planar_gain_profile
-        return float(np.exp(np.interp(z * 1e-4, nodes, log_growth)) / (1 - det) - 1)
+        nodes, log_gain = self._planar_gain_profile
+        # the interval the depth lies in, with log(1 + G) linear across it
+        depth = min(max(z * 1e-4, nodes[0]), nodes[-1])
+        m = min(int(np.searchsorted(nodes, depth, side="right")) - 1, len(nodes) - 2)
+        share = (depth - nodes[m]) / (nodes[m + 1] - nodes[m])
+        return float(math.expm1(log_gain[m, 0] + share * (log_gain[m, 1] - log_gain[m, 0])))
 
     def _integrate_planar_gain(self, my_d):
         """One integration through the whole depth, along the line through the
@@ -616,7 +620,7 @@ class DevsimField:
         potential = np.array(
             [self.get_potential(0.5 * my_d.l_x, 0.5 * my_d.l_y, depth * 1e4) for depth in z], dtype=float
         )
-        field, log_growth, det = _breakdown_along(z, potential, cal_coefficient, my_d.temperature)
+        field, log_gain, det = _breakdown_along(z, potential, cal_coefficient, my_d.temperature)
 
         # The gain layer is where the field is strongest, and the multiplied
         # carriers start from the middle of that interval.
@@ -628,6 +632,10 @@ class DevsimField:
         # towards the face the layer lies at.
         layer_at_front = z[strongest] + z[strongest + 1] <= z[0] + z[-1]
         self._planar_gain_carrier = -1 if electrons_to_front == layer_at_front else +1
+        if math.isnan(det):
+            raise ValueError(
+                "the breakdown integral of {} at {} V is not a number".format(self.name, self.voltage)
+            )
         if det >= 1:
             raise ValueError(
                 "{} breaks down at {} V: the breakdown integral is {:.4g}, not below 1".format(
@@ -635,10 +643,10 @@ class DevsimField:
                 )
             )
 
-        # K at every node comes with the one integration
-        self._planar_gain_profile = (z, log_growth, det)
-        bulk = log_growth[-1] if layer_at_front else log_growth[0]
-        self._planar_gain = float(np.exp(bulk) / (1 - det) - 1)
+        # the gain at every depth comes with the one integration
+        self._planar_gain_profile = (z, log_gain)
+        bulk = log_gain[-1, 1] if layer_at_front else log_gain[0, 0]
+        self._planar_gain = float(math.expm1(bulk))
 
     def planar_gain_depth(self, my_d):
         """The depth in um that the carriers of the planar gain start from:

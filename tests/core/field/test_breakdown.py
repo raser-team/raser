@@ -128,13 +128,13 @@ def test_a_column_whose_field_changes_sign_is_integrated_run_by_run():
     # direction would multiply the second run's holes by the first's growth
     depths = np.array([0.0, 1.9, 3.8]) * 1e-4
     potential = np.array([0.0, -3.0e5 * 1.9e-4, 0.0])
-    field, log_growth, det = _breakdown_along(depths, potential, COEFFICIENT, 300.0)
+    field, log_gain, det = _breakdown_along(depths, potential, COEFFICIENT, 300.0)
 
     forward = _breakdown_along(depths[:2], potential[:2], COEFFICIENT, 300.0)[2]
     backward = _breakdown_along(depths[1:], potential[1:], COEFFICIENT, 300.0)[2]
 
     assert field.tolist() == pytest.approx([3.0e5, -3.0e5])
-    assert len(log_growth) == len(depths)
+    assert log_gain.shape == (len(depths) - 1, 2)
     assert 0.0 < forward < 1.0 and 0.0 < backward < 1.0
     assert det == pytest.approx(max(forward, backward), rel=1e-12)
 
@@ -145,13 +145,14 @@ def test_a_column_whose_field_changes_sign_is_integrated_run_by_run():
 def test_a_zero_field_interval_separates_the_runs_it_lies_between():
     depths = np.array([0.0, 1.9, 3.8, 5.7]) * 1e-4
     potential = np.array([0.0, -3.0e5 * 1.9e-4, -3.0e5 * 1.9e-4, -6.0e5 * 1.9e-4])
-    field, log_growth, det = _breakdown_along(depths, potential, COEFFICIENT, 300.0)
+    field, log_gain, det = _breakdown_along(depths, potential, COEFFICIENT, 300.0)
 
     first = _breakdown_along(depths[:2], potential[:2], COEFFICIENT, 300.0)[2]
     second = _breakdown_along(depths[2:], potential[2:], COEFFICIENT, 300.0)[2]
 
     assert field.tolist() == pytest.approx([3.0e5, 0.0, 3.0e5])
-    assert len(log_growth) == len(depths)
+    # a pair made where the field is zero does not drift and has no gain
+    assert log_gain[1].tolist() == [0.0, 0.0]
     assert det == pytest.approx(max(first, second), rel=1e-12)
 
     stored = _regular_field([3.0e5, 0.0, 3.0e5], depth_um=5.7)
@@ -438,3 +439,43 @@ def test_a_non_finite_column_potential_failure_is_cached(monkeypatch):
     with pytest.raises(ValueError, match="not defined along the column"):
         field.check_breakdown(_device(temperature=400.0))
     assert len(lookups) > first_lookups
+
+
+def _planar(nodes_um, fields_v_per_cm):
+    """A one-dimensional field with one field in each interval between the nodes."""
+    nodes = np.array(nodes_um) * 1e-4
+    potential = np.concatenate([[0.0], -np.cumsum(np.array(fields_v_per_cm) * np.diff(nodes))])
+    field = object.__new__(DevsimField)
+    field.name, field.voltage, field.axes = "device", 100.0, ("z",)
+    field.potential_points = nodes.reshape(-1, 1)
+    field.get_potential = lambda x, y, z: float(np.interp(z * 1e-4, nodes, potential))
+    return field
+
+
+def test_both_faces_of_a_mirrored_column_have_the_gain_of_one_run():
+    # 1.9 um at 3e5 V/cm, then its mirror: the electrons of each run leave by
+    # the outer face, so a hole made at either outer face crosses one run only
+    field = _planar([0.0, 1.9, 3.8], [3.0e5, -3.0e5])
+    device = SimpleNamespace(**vars(_device()), l_x=100.0, l_y=100.0)
+    electrons, holes = COEFFICIENT(3.0e5, -1, 300.0), COEFFICIENT(3.0e5, +1, 300.0)
+    run = holes * math.expm1((electrons - holes) * 1.9e-4) / (electrons - holes)
+    one_run = run / (1 - run)
+
+    assert one_run == pytest.approx(9.978, rel=1e-3)
+    assert field.planar_gain_at(device, 0.0) == pytest.approx(one_run, rel=1e-9)
+    assert field.planar_gain_at(device, 3.8) == pytest.approx(one_run, rel=1e-9)
+    assert field.planar_gain(device) == pytest.approx(one_run, rel=1e-9)
+    # a pair made at the middle sends its electron across a whole run
+    middle = math.exp((electrons - holes) * 1.9e-4) / (1 - run) - 1
+    assert field.planar_gain_at(device, 1.9) == pytest.approx(middle, rel=1e-9)
+
+
+def test_a_breakdown_integral_that_is_not_a_number_is_a_failure():
+    field = _regular_field([3.0e5], depth_um=3.0)
+    device = _device(temperature=math.nan)
+
+    _, _, det = _breakdown_along(np.array([0.0, 3.0e-4]), np.array([0.0, -90.0]), COEFFICIENT, math.nan)
+    assert math.isnan(det)
+    with pytest.raises(ValueError, match="not a number at x = 0 um"):
+        field.check_breakdown(device)
+    assert list(field._breakdown_cache.values())[0][1] is None
