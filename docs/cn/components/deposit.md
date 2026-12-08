@@ -190,7 +190,7 @@ G4SETUP = {
 | `gdml.file` | 无（必填） | 无 | 要导入的 GDML 文件路径 |
 | `gdml.top_volume` | `None` | 无 | 要导入的顶层逻辑体积名，未指定或未匹配时取 GDML 的世界体积 |
 | `gdml.validate` | `False` | 无 | 读取时是否校验 GDML schema |
-| `gdml.auto_center` | `True` | 无 | 是否按 GDML 几何节点坐标范围中心自动平移居中 |
+| `gdml.auto_center` | `True` | 无 | 是否把导入内容（各子体，没有时为导入体自己）由 Geant4 给出的包围盒中心放到 `gdml.position_um`，见 [能量沉积与电离](../core/deposit.md) |
 | `gdml.position_um` | `[0.0, 0.0, 0.0]` | `um` | 导入几何体的平移向量 `[x, y, z]` |
 | `gdml.rotation_xyz` | `[0.0, 0.0, 0.0]` | `degree` | 导入几何体绕 $X$、$Y$、$Z$ 轴的旋转角 |
 | `gdml.placement_name` | `"ImportedGDML"` | 无 | 导入几何体的物理体积名称 |

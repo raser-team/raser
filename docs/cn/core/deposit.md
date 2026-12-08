@@ -495,7 +495,7 @@ GDML 文件中含字符串 `RASER_GDML_WRAPPER_WORLD` 时，GDML 的世界体直
 | `gdml.file` | 无（必填） | 无 | GDML 文件路径；依次按绝对路径、各组件根下的该路径、各组件根下 `deposit/<file>`、`src/raser/<file>` 查找；为空抛 `ValueError`，找不到抛 `FileNotFoundError` |
 | `gdml.top_volume` | `None` | 无 | 要放置的逻辑体名；文件中没有该名字或未给时放置 GDML 的世界体 |
 | `gdml.validate` | `False` | 无 | 读取时是否校验 GDML schema |
-| `gdml.auto_center` | `True` | 无 | 是否减去 GDML 中全部 `<position>` 坐标包围盒的中心 |
+| `gdml.auto_center` | `True` | 无 | 是否把导入体内容的包围盒中心（按放置旋转后）放到 `position_um`：包围盒由 Geant4 的 `BoundingLimits` 给出，围住导入逻辑体的各子体（按放置转动、平移），没有子体时围住它自己的实体；长度单位由 Geant4 按 GDML 读入 |
 | `gdml.position_um` | `[0.0, 0.0, 0.0]` | $\mu\text{m}$ | 导入几何体的平移；长度不为 `3` 时按零处理 |
 | `gdml.rotation_xyz` | `[0.0, 0.0, 0.0]` | 度 | 依次绕 $x$、$y$、$z$ 轴的转角 |
 | `gdml.placement_name` | `"ImportedGDML"` | 无 | 导入几何体的物理体名 |

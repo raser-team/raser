@@ -495,7 +495,7 @@ When the GDML file contains the string `RASER_GDML_WRAPPER_WORLD`, the GDML worl
 | `gdml.file` | none (required) | none | Path to the GDML file; searched in order as an absolute path, relative to each component root, under `deposit/<file>` of each component root, and under `src/raser/<file>`; raises `ValueError` if empty and `FileNotFoundError` if not found |
 | `gdml.top_volume` | `None` | none | Name of the logical volume to place; if absent from the file or omitted, the GDML world volume is placed |
 | `gdml.validate` | `False` | none | Whether to validate the GDML schema while reading |
-| `gdml.auto_center` | `True` | none | Whether to subtract the center of the bounding box of all `<position>` coordinates in the GDML file |
+| `gdml.auto_center` | `True` | none | Whether to put the center of the bounding box of the imported content (turned as placed) at `position_um`: the box comes from Geant4's `BoundingLimits` and encloses the daughters of the imported logical volume (turned and moved as placed), or its own solid when it has none; Geant4 reads the length units of the GDML |
 | `gdml.position_um` | `[0.0, 0.0, 0.0]` | $\mu\text{m}$ | Translation of the imported geometry; treated as zero if its length is not `3` |
 | `gdml.rotation_xyz` | `[0.0, 0.0, 0.0]` | degrees | Successive rotation angles around the $x$, $y$, and $z$ axes |
 | `gdml.placement_name` | `"ImportedGDML"` | none | Physical volume name of the imported geometry |
