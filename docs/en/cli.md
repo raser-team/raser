@@ -30,7 +30,7 @@
 
 ## Global Options
 
-- `-b`: Submits jobs to the cluster queue; incompatible with drawing commands (`model --draw`, `device --draw`), exiting with an error when combined.
+- `-b`: Submits jobs to the cluster queue; incompatible with drawing commands (`model --draw`, `device --draw`, `field --draw`), exiting with an error when combined.
 - `-t`: Combined with `-b`, checks and previews submission details without actually submitting jobs; exits with an error when combined with the drawing commands above.
 - `-mem <tier>`: Combined with `-b`, requests `8000 × <tier>` MB of memory per job (default `1`); when `-bb`, `-bbb`, etc. are stacked, the tier is the larger of the count of `b` and `-mem`.
 - `--help`: Prints help for the top-level command or a subcommand and exits.
@@ -40,6 +40,6 @@
 
 - `-s`: Sets the number of parallel jobs per scan point.
 - `--seed`: Sets an integer random seed to make simulation results reproducible; when omitted, the run directory is named after the launch timestamp and the master seed is chosen via `secrets.randbits(31)`.
-- `--dry-run`: Prints only the scan points, stages, and job statuses to be run without starting computation.
+- `--dry-run`: Prints only the scan points, stages, and job statuses to be run without starting computation; exits with an error when combined with `field --draw`.
 
 Details of configuration file sectioning rules, scan-point expansion, and cluster job scheduling are in [lifecycle/experiments.md](lifecycle/experiments.md) and [lifecycle/jobs.md](lifecycle/jobs.md).

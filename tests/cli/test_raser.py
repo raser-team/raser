@@ -493,6 +493,18 @@ def test_removed_cli_flags_exit_with_argparse_error_and_leave_config_unchanged(
             ["-b", "-t", "device", "--draw", "HPK-Si-PiN"],
             "raser device: does not support -b/--batch, -t/--test",
         ),
+        (
+            ["-b", "field", "--draw", "HPK-Si-PiN"],
+            "raser field --draw: does not support -b/--batch",
+        ),
+        (
+            ["field", "--draw", "HPK-Si-PiN", "--dry-run"],
+            "raser field --draw: does not support --dry-run",
+        ),
+        (
+            ["-b", "-t", "field", "--draw", "HPK-Si-PiN"],
+            "raser field --draw: does not support -b/--batch, -t/--test, --dry-run",
+        ),
     ],
 )
 def test_draw_commands_reject_batch_and_dry_run_options(

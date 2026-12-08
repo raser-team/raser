@@ -15,7 +15,7 @@ Figures drawn with ROOT save an extra `.root` copy containing the canvas itself,
 
 - A single panel is 6 × 4 inches, and its `.png` is 1200 × 800 pixels; a ROOT canvas is likewise 1200 × 800 pixels. When multiple panels are arranged side by side, each panel remains 6 × 4 inches and the full figure is scaled by rows and columns.
 - Sans-serif fonts: matplotlib uses the default DejaVu Sans, and ROOT uses Helvetica (font code 43, size in pixels). Axis titles are 12 pt; tick labels and legends are 10 pt.
-- Regular figures carry no overall title; what a figure shows is described by its filename and the caption in the documentation; single-object `--draw` figures (such as device and material plots) carry a title starting with the object name. When multiple panels are arranged side by side, each panel may have a one-line subtitle naming only the quantity distinguishing the panels, such as `CFD 30%`.
+- Regular figures carry no overall title; what a figure shows is described by its filename and the caption in the documentation; single-object `--draw` figures (such as device, mesh, and material plots) carry a title starting with the object name. When multiple panels are arranged side by side, each panel may have a one-line subtitle naming only the quantity distinguishing the panels, such as `CFD 30%`.
 - Ticks point inward on all four sides; legends have no frame; ROOT does not draw statistics boxes.
 - Two-dimensional distributions use the viridis colormap (`kViridis` in ROOT).
 

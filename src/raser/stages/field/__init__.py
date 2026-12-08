@@ -469,7 +469,33 @@ WORKFLOW = Workflow(
 def run(kwargs):
     """raser field <device>: its field; raser field <experiment folder>: the
     fields the points of that experiment need, as its own command would
-    solve them before its jobs start."""
+    solve them before its jobs start; raser field --draw <device>: the mesh
+    of that device and the net doping on its nodes, without solving."""
+    drawn = kwargs.get("draw")
+    if drawn is not None:
+        flags = [
+            f
+            for f, on in (("-b/--batch", kwargs.get("batch")), ("-t/--test", kwargs.get("test")), ("--dry-run", kwargs.get("dry_run")))
+            if on
+        ]
+        if flags:
+            raise SystemExit(f"raser field --draw: does not support {', '.join(flags)}")
+        if kwargs["det_name"] is not None:
+            raise SystemExit(
+                "raser field: give a device or an experiment folder, or --draw DEVICE, not both"
+            )
+        # devsim is imported only when a mesh is drawn.
+        from raser.stages.field import draw as draw_module
+
+        for path in draw_module.draw(drawn):
+            print(f"raser: wrote {path}")
+        return None
+    if kwargs["det_name"] is None:
+        if not (Path.cwd() / "config.json").is_file():
+            raise SystemExit(
+                "raser field: give a device or an experiment folder, or --draw DEVICE"
+            )
+        kwargs = {**kwargs, "det_name": "."}
     folder = Path(kwargs["det_name"]).expanduser()
     if not (folder / "config.json").is_file():
         if not kwargs.get("job_dir"):
@@ -590,7 +616,17 @@ def register(subparsers):
     parser = subparsers.add_parser(
         "field", aliases=["fld"], help="stage: the fields of a device, its weighting fields and IV/CV"
     )
-    parser.add_argument("det_name", help="a device, or an experiment folder whose points' fields to solve")
+    parser.add_argument(
+        "det_name",
+        nargs="?",
+        help="a device, or an experiment folder whose points' fields to solve",
+    )
+    parser.add_argument(
+        "--draw",
+        metavar="DEVICE",
+        help="draw the mesh of DEVICE and the net doping on its nodes into "
+        "work/<device>/plots/ (mesh.png, mesh_doping.png), and solve nothing",
+    )
     parser.add_argument(
         "-v", "--verbose", help="VERBOSE level", action="count", default=0
     )
