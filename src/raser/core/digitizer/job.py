@@ -46,11 +46,12 @@ def _range_from_waveforms(readout, settings, seed):
     """Sample every event as the job does and return the range they need.
 
     The generators are seeded as in the main loop, so the samples taken here
-    are the ones written afterwards.
+    are the ones written afterwards. Return None when no event has a waveform.
     """
     maxima = []
     minima = []
     for event in readout.events:
+        _check_count(event, readout.dt, settings)
         places = [readout.electrodes.index(name) for name in event.electrodes]
         if not places:
             continue
@@ -61,12 +62,15 @@ def _range_from_waveforms(readout, settings, seed):
         def rng_electrode(place, e=event.event):
             return np.random.default_rng([seed, e, 1, place])
 
-        _check_count(event, readout.dt, settings)
         _, sampled = sample(
             event.voltage, readout.dt, places, settings, rng_device, rng_electrode
         )
+        if not np.all(np.isfinite(sampled)):
+            raise ValueError(f"event {event.event} has a sample that is not finite")
         maxima.append(float(sampled.max()))
         minima.append(float(sampled.min()))
+    if not maxima:
+        return None
     full_scale_V, offset_V, lower, upper, beyond = range_from_waveforms(
         np.asarray(maxima, dtype=np.float64),
         np.asarray(minima, dtype=np.float64),
@@ -250,14 +254,14 @@ def write_digitized(
     range_from = "config"
     range_beyond = 0
     if settings.full_scale_V is None:
-        if all(not event.electrodes for event in readout.events):
+        try:
+            found = _range_from_waveforms(readout, settings, seed)
+        except ValueError as error:
+            raise ValueError(f"{readout_path}: {error}") from error
+        if found is None:
             range_from = "none"
             print(f"{digitizer_path}: no waveform, the range stays unset")
         else:
-            try:
-                found = _range_from_waveforms(readout, settings, seed)
-            except ValueError as error:
-                raise ValueError(f"{readout_path}: {error}") from error
             full_scale_V, offset_V, lower, upper, beyond, seen = found
             settings = replace(settings, full_scale_V=full_scale_V, offset_V=offset_V)
             range_from = "waveforms"

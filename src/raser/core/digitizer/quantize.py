@@ -7,6 +7,8 @@ from .settings import DigitizerSettings
 
 def quantize(samples, settings: DigitizerSettings):
     """Return clipped ``int16`` codes and one ``int64`` count per electrode."""
+    if settings.ideal:
+        raise ValueError("an ideal digitizer does not quantize waveforms")
     values = np.asarray(samples, dtype=np.float64)
     if values.ndim != 2:
         raise ValueError(
@@ -20,8 +22,8 @@ def quantize(samples, settings: DigitizerSettings):
             np.zeros(values.shape[0], dtype=np.int64),
         )
     offset = settings.offset_V
-    if offset is None:
-        raise ValueError("the range of the digitizer is not set yet")
+    if settings.bits is None or offset is None:
+        raise ValueError("the range and bit depth of the digitizer are not set yet")
     lower, upper = settings.rails_V
     maximum = (1 << settings.bits) - 1
     clipped = np.sum((values < lower) | (values >= upper), axis=1, dtype=np.int64)

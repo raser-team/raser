@@ -6,6 +6,7 @@ import pytest
 
 from raser.core.digitizer.digital_waveforms import read_digitized
 from raser.core.digitizer.job import write_digitized
+from raser.core.digitizer.quantize import quantize
 from raser.core.digitizer.settings import DigitizerSettings
 from raser.core.readout.waveforms import EventWaveforms, append_waveforms
 
@@ -149,3 +150,9 @@ def test_a_real_file_keeps_its_code_dataset(tmp_path):
             "noise_only",
             "code",
         }
+
+
+def test_quantize_refuses_ideal_settings():
+    settings = DigitizerSettings.from_component("ideal", {"ideal": True}, None, None, None)
+    with pytest.raises(ValueError, match="ideal digitizer does not quantize"):
+        quantize(np.zeros((1, 4)), settings)
