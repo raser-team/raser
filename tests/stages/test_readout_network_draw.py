@@ -5,6 +5,7 @@ import h5py
 import numpy as np
 import pytest
 
+from raser.cli.raser import build_parser
 from raser.cli.raser import main
 from raser.core.device.build_device import device_file
 from raser.stages import readout
@@ -329,6 +330,7 @@ def test_a_real_strip_device_draws_a_network_of_one_real_impulse(tmp_path, monke
 
 
 def test_a_project_folder_without_device_json_reads_as_its_signal_experiment(tmp_path):
+    build_parser()  # registers the workflows, as the raser command does
     # the layout of `raser new --from HEPHY-SiC-AC-LGAD <project>`
     project = tmp_path / "project"
     (project / "signal").mkdir(parents=True)
@@ -344,6 +346,79 @@ def test_a_project_folder_without_device_json_reads_as_its_signal_experiment(tmp
 
     assert from_project == from_signal
     assert from_project == ("HEPHY-SiC-AC-LGAD", project.resolve(), "signal", config)
+
+
+@pytest.mark.parametrize(
+    ("workflow", "inside", "refusal"),
+    [
+        ("not-a-workflow dummy", "", "is not a workflow"),
+        ("not-a-workflow dummy", "signal", "is not a workflow"),
+        # a registered workflow two folders deep would put the project above
+        ("telescope taichu_v1", "", "is not the signal experiment of"),
+    ],
+)
+def test_a_signal_config_of_no_workflow_or_another_project_is_refused(
+    tmp_path, workflow, inside, refusal
+):
+    # `raser new --from HEPHY-SiC-AC-LGAD`, with the workflow of its signal changed
+    project = tmp_path / "parent" / "project"
+    (project / "signal").mkdir(parents=True)
+    config = {
+        "workflow": workflow,
+        "device": "HEPHY-SiC-AC-LGAD",
+        "readout": {"amplifier": "SantaCruz+Gali52+Termination50"},
+    }
+    (project / "signal" / "config.json").write_text(json.dumps(config))
+
+    with pytest.raises(SystemExit, match=refusal):
+        main(["rdo", "--draw", "network", str(project / inside), "--at", "100"])
+
+    # no node is written, neither in the project nor above it
+    assert not [path for path in tmp_path.rglob("network") if path.is_dir()]
+
+
+def _interrupted(tmp_path, monkeypatch, plots_gone):
+    """A finished scan node, then the state a swap of its figures leaves when
+    it is stopped after the new figures are in (or before they are) and the
+    old ones are still in plots.old: the next run recovers and reuses it."""
+    project = tmp_path / "project"
+    project.mkdir()
+    field = tmp_path / "field-node"
+    node = _network({}, monkeypatch, project, field)
+    plots = node / "plots"
+    figures = {path.name: path.read_bytes() for path in plots.iterdir()}
+    retired = node / "plots.old"
+    if plots_gone:
+        plots.rename(retired)
+    else:
+        retired.mkdir()
+        (retired / "network_layout.png").write_text("stale")
+    (node / "plots.part").mkdir()
+    (node / "plots.part" / "network_layout.png").write_text("half drawn")
+
+    def no_drawing(*_):
+        raise AssertionError("a complete node is drawn again")
+
+    monkeypatch.setattr(readout, "_draw_network_figures", no_drawing)
+    again = _network({}, monkeypatch, project, field)
+    assert again == node
+    assert {path.name: path.read_bytes() for path in plots.iterdir()} == figures
+    assert not retired.exists()
+    assert not (node / "plots.part").exists()
+
+
+def test_a_complete_node_left_with_plots_old_is_cleaned_and_reused(
+    tmp_path, monkeypatch, capsys
+):
+    _interrupted(tmp_path, monkeypatch, plots_gone=False)
+    assert "reusing its node" in capsys.readouterr().out
+
+
+def test_a_node_whose_plots_were_moved_aside_gets_them_back_and_is_reused(
+    tmp_path, monkeypatch, capsys
+):
+    _interrupted(tmp_path, monkeypatch, plots_gone=True)
+    assert "reusing its node" in capsys.readouterr().out
 
 
 def _circuit(rc_nodes):
