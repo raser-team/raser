@@ -135,7 +135,7 @@ raser analysis examples/HPK-Si-PiN/signal
 
 ### 单点统计与绘图
 
-对每个扫描点，`collect(root, write=write_point)` 调用 `write(jobs, <点的输出文件夹>)`。`write` 缺省是本节的 `write_point`；应用可以换成自己的单点写法，如 [`hbf`](../apps/hbf.md) 的 `write_hbf_point`。换上的写法收同样两个参数，返回这个点因事例太少而没有的结果（一个字符串，几项之间以 `; ` 隔开），都有时返回 `None`；遇到还没做的统计抛 `NotImplementedError`，`collect` 打印原因并跳过这个点。写法要读 `analysis` 段的设置时，应用把这些设置作为 `collect(root, write=..., settings=...)` 的 `settings` 一并交给 `collect`，它们记进 `analysis` 节点的输入，换了设置就是另一个节点，不会读到旧结果。它写出的 `result.json` 带 `collection.events`、`collection.mean`、`collection.mean_error`（事例太少时这两项换成 `collection.error`）、`timing.selected` 和 `energy_resolution`，`collect` 的打印和跨点汇总至少需要这几项，缺了哪项 `collect` 报错并指出缺的项名；节点、视图照旧。`write_point` 按以下步骤执行：
+对每个扫描点，`collect(root, write=write_point)` 调用 `write(jobs, <点的输出文件夹>)`。`write` 缺省是本节的 `write_point`；应用可以换成自己的单点写法，如 [`hbf`](../apps/hbf.md) 的 `write_hbf_point`。换上的写法收同样两个参数，返回这个点因事例太少而没有的结果（一个字符串，几项之间以 `; ` 隔开），都有时返回 `None`；遇到还没做的统计抛 `NotImplementedError`，`collect` 打印原因并跳过这个点。写法要读 `analysis` 段的设置时，应用把这些设置作为 `collect(root, write=..., settings=...)` 的 `settings` 一并交给 `collect`，它们记进 `analysis` 节点的输入，换了设置就是另一个节点，不会读到旧结果。它写出的 `result.json` 带 `collection.events`、`collection.mean`、`collection.mean_error`（事例太少时这两项换成 `collection.error`）、`timing.selected` 和 `energy_resolution`，`collect` 的打印和跨点汇总至少需要这几项；校验在临时目录里先于节点发布与视图链接完成，缺了哪项 `collect` 报错并指出缺的项名，且不发布已完成节点。`write_point` 按以下步骤执行：
 
 1. **读取并校验重建表（`point_tables`）**：以 `enumerate(jobs)` 迭代 `(place, (folder, index))`，调用 `job_file(folder, index, "reconstruction")`；返回 `None` 时跳过，否则调用 `read_event_table` 并将 `(place, folder, index, table)` 存入 `tables`（因此 `place` 保留了 0 事例作业在 `jobs` 中的占位下标）。随后对所有表计算 `table_setting(table)`：
    ```python

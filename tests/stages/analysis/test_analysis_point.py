@@ -402,6 +402,27 @@ def test_a_writer_whose_result_lacks_an_item_collect_reads_is_an_error(tmp_path,
     with pytest.raises(ValueError, match=r"no timing\.selected"):
         ana.collect(root, write=without_selected)
 
+    view = root / "points" / "default" / "analysis"
+    assert not view.exists()
+    assert not [
+        node
+        for node in (root / "nodes" / "analysis").iterdir()
+        if not node.name.endswith(".part") and not node.name.startswith(".")
+    ]
+
+    # After fixing the writer, the same inputs retry and publish a finished node
+    called = []
+
+    def fixed_writer(jobs, folder):
+        called.append(folder)
+        return write_point(jobs, folder)
+
+    ana.collect(root, write=fixed_writer)
+    assert len(called) == 1
+    published = view.resolve()
+    assert json.loads((published / "node.json").read_text())["state"] == "done"
+    assert json.loads((published / "result.json").read_text())["timing"]["selected"] == 100
+
 
 def test_analysis_holds_the_results_of_the_points_whose_jobs_are_done(tmp_path, monkeypatch, capsys) -> None:
     root = tmp_path / "work" / "device" / "timeres"

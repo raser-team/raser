@@ -94,15 +94,17 @@ def collect(root, write=write_point, settings=None):
                     # what the analysis does not do yet is told, and the point has no result
                     print(f"{root}: {name}: no analysis: {limit}")
                     continue
+                result = json.loads((part / "result.json").read_text())
+                _check_result(result, part)
                 nodes.finish(part, notes={"error": error})
             finally:
                 if held is not None:
                     held.close()
         else:
             error = written["notes"].get("error")
+            result = json.loads((place / "result.json").read_text())
+            _check_result(result, place)
         nodes.link_view(root, name, "analysis", place)
-        result = json.loads((place / "result.json").read_text())
-        _check_result(result, place)
         if "positions" in result:
             for position, part in result["positions"].items():
                 print(f"{root}: {name}.{position}: {part['collection']['events']} events of {batches(jobs)}")
