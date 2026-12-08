@@ -32,6 +32,7 @@ from raser.core.readout.network import impulse_response
 from raser.core.readout.pulse_edge import pulse_edges
 from raser.core.readout.window import post_window
 from raser.lifecycle import nodes
+from raser.lifecycle.workflow import WORKFLOWS
 from raser.lifecycle.workflow import _commit
 from raser.stages.field import folder_of
 from raser.stages.field import signal_device
@@ -343,23 +344,33 @@ def _network_config(target):
     `raser new --from` copies from examples/, is read as its signal
     experiment folder."""
     folder = Path(target).expanduser()
-    if (
+    redirected = (
         folder.is_dir()
         and not (folder / "config.json").is_file()
         and not (folder / "device.json").is_file()
         and (folder / "signal" / "config.json").is_file()
-    ):
+    )
+    if redirected:
         folder = folder / "signal"
     if (folder / "config.json").is_file():
         config = json.loads((folder / "config.json").read_text(encoding="utf-8"))
         device = config.get("device")
         if device is None:
             raise SystemExit(f"{folder / 'config.json'} names no device")
-        words = str(config.get("workflow", "signal")).split()
-        if not words:
-            words = ["signal"]
+        workflow = " ".join(str(config.get("workflow", "signal")).split()) or "signal"
+        if workflow not in WORKFLOWS:
+            raise SystemExit(
+                f"{folder / 'config.json'}: {workflow!r} is not a workflow; "
+                f"known: {sorted(WORKFLOWS)}"
+            )
+        words = workflow.split()
         # Match stage_commands.run: the project is the parent above the workflow path.
         project = folder.resolve().parents[len(words) - 1]
+        if redirected and project != Path(target).expanduser().resolve():
+            raise SystemExit(
+                f"{folder / 'config.json'}: the workflow {workflow!r} is not the "
+                f"signal experiment of {target}"
+            )
         return device, project, words[0], config
     if folder.is_dir() and (folder / "device.json").is_file():
         project = folder.resolve()
