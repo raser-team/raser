@@ -187,7 +187,7 @@ flowchart LR
 
 ## 库里有哪些组件
 
-`components/device/` 包含以下 24 个探测器组件：
+`components/device/` 包含以下 25 个探测器组件：
 
 | 组件名 | 说明 | 出处 | 适用的器件或实验 |
 | --- | --- | --- | --- |
@@ -201,6 +201,7 @@ flowchart LR
 | `DJLGAD_Ayyoub_Table1_1D` | Si `lgad` 器件，一维 Ayyoub Table 1 文献复现版 DJ-LGAD 近似模型 | `comment`：Ayyoub Table 1 文献复现版一维 DJ-LGAD 近似模型 | |
 | `general_pixel` | Si `pixel` 器件（$900 \times 900 \times 300\ \mu\text{m}$，$3 \times 3$ 像素，间距 $300\ \mu\text{m}$） | 未注明 | |
 | `general_strip` | Si `strip` 器件（$1000 \times 1000 \times 180\ \mu\text{m}$，$40$ 条，间距 $25\ \mu\text{m}$） | 未注明 | |
+| `HEPHY-SiC-AC-LGAD` | SiC `lgadstrip` 器件（$300 \times 300 \times 45\ \mu\text{m}$，2D 场；阻性层切成 $15$ 个 $20\ \mu\text{m}$ 的 RC 格点，3 个宽 $60\ \mu\text{m}$ 的电极经 $0.2\ \mu\text{m}$ 氧化层交流耦合，间距 $100\ \mu\text{m}$，阻性层两端的 RC 格点 0 与 14 接地） | 基于 HEPHY Vienna / IMB-CNM 的 4H-SiC DC-LGAD 外延堆叠设计（S. Onder et al., `arXiv:2510.14531`）外推的 AC-LGAD 设计（无对应 AC-LGAD 流片实测；刘阔源提交，raser-team/raser PR 27）。阻性层的直流接地取 SiC AC-LGAD 的外圈 DC ring 直接接触 P++ 层的做法（T. Yang et al., `arXiv:2610.27535`，第 3 节）。估算值：阻性层方阻 $7000\ \Omega$ 由 p 型 4H-SiC 电阻率实测拟合（Asada et al., *Jpn. J. Appl. Phys.* 57 (2018) 088002）外推到 $3 \times 10^{19}\ \text{cm}^{-3}$ 得约 $0.2112\ \Omega\cdot\text{cm}$，除以 $0.3\ \mu\text{m}$ 的 P++ 层扣除电荷平衡耗尽约 $5\ \text{nm}$ 后的 $0.295\ \mu\text{m}$ 导电厚度，算得 $7159\ \Omega$，按千位取整为 $7000\ \Omega$，未有实测；P++ 层厚 $0.3\ \mu\text{m}$、氧化层相对介电常数 3.9 是假设 | [`signal`](../bench/signal.md)：`raser signal HEPHY-SiC-AC-LGAD`，读 `examples/HEPHY-SiC-AC-LGAD/signal/config.json`，电流按 RC 格点给出，读出在三个电极上；示例把数字化器量程设为 $-100 \ldots +700\ \text{mV}$，在 CH2 上以 $+10\ \text{mV}$ 上升沿触发 |
 | `HPK-Si-LGAD` | Si `lgad` 器件（$1300 \times 1300 \times 50\ \mu\text{m}$，1D） | HPK（Hamamatsu Photonics）硅 LGAD（组件型号 `HPK-Si-LGAD`） | |
 | `HPK-Si-PiN` | Si `planar` 器件（$1300 \times 1300 \times 50\ \mu\text{m}$，1D） | HPK（Hamamatsu Photonics）硅 PiN（组件型号 `HPK-Si-PiN`） | [快速入门](../getting-started.md) 与 `examples/HPK-Si-PiN/`（[`signal`](../bench/signal.md) 等示例默认器件） |
 | `iLGAD` | Si `ilgad_planar` 器件（$10000 \times 10000 \times 285\ \mu\text{m}$，1D） | 未注明 | |

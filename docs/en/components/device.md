@@ -187,7 +187,7 @@ Three-region depth doping profile of `HPK-Si-PiN`: `0–1 um` at the surface is 
 
 ## Built-in Components
 
-`components/device/` contains the following 24 detector components:
+`components/device/` contains the following 25 detector components:
 
 | Component Name | Description | Source | Applicable Devices or Experiments |
 | --- | --- | --- | --- |
@@ -201,6 +201,7 @@ Three-region depth doping profile of `HPK-Si-PiN`: `0–1 um` at the surface is 
 | `DJLGAD_Ayyoub_Table1_1D` | Si `lgad` device, 1D approximate DJ-LGAD model reproducing Ayyoub Table 1 | `comment`: 1D approximate DJ-LGAD model reproducing Ayyoub Table 1 from the literature | |
 | `general_pixel` | Si `pixel` device ($900 \times 900 \times 300\ \mu\text{m}$, $3 \times 3$ pixels, pitch $300\ \mu\text{m}$) | Unspecified | |
 | `general_strip` | Si `strip` device ($1000 \times 1000 \times 180\ \mu\text{m}$, $40$ strips, pitch $25\ \mu\text{m}$) | Unspecified | |
+| `HEPHY-SiC-AC-LGAD` | SiC `lgadstrip` device ($300 \times 300 \times 45\ \mu\text{m}$, 2D field; the resistive layer cut into $15$ RC nodes of $20\ \mu\text{m}$, 3 electrodes $60\ \mu\text{m}$ wide AC-coupled through $0.2\ \mu\text{m}$ of oxide at a pitch of $100\ \mu\text{m}$, the resistive layer grounded at its two end RC nodes 0 and 14) | AC-LGAD design extrapolated from the HEPHY Vienna / IMB-CNM 4H-SiC DC-LGAD layer stack (S. Onder et al., `arXiv:2510.14531`; no AC-LGAD fabrication measurement; submitted by Kuoyuan Liu, raser-team/raser PR 27). The resistive layer is grounded as the outer DC ring of a SiC AC-LGAD contacts the P++ layer directly (T. Yang et al., `arXiv:2610.27535`, Sec. 3). Estimated: the sheet resistance of $7000\ \Omega$ extrapolates a measured fit of the resistivity of p-type 4H-SiC (Asada et al., *Jpn. J. Appl. Phys.* 57 (2018) 088002) to $3 \times 10^{19}\ \text{cm}^{-3}$, which gives about $0.2112\ \Omega\cdot\text{cm}$, and divides it by the conducting thickness of $0.295\ \mu\text{m}$, the $0.3\ \mu\text{m}$ P++ layer less about $5\ \text{nm}$ depleted by charge balance, which gives $7159\ \Omega$, rounded to the nearest thousand, $7000\ \Omega$; it is not measured; the P++ layer of $0.3\ \mu\text{m}$ and the relative permittivity 3.9 of the oxide are assumptions | [`signal`](../bench/signal.md): `raser signal HEPHY-SiC-AC-LGAD` reads `examples/HEPHY-SiC-AC-LGAD/signal/config.json`; the current is given per RC node and read out on the three electrodes; the example sets the digitizer range to $-100 \ldots +700\ \text{mV}$ and triggers on CH2 at $+10\ \text{mV}$, rising |
 | `HPK-Si-LGAD` | Si `lgad` device ($1300 \times 1300 \times 50\ \mu\text{m}$, 1D) | HPK (Hamamatsu Photonics) silicon LGAD (component model `HPK-Si-LGAD`) | |
 | `HPK-Si-PiN` | Si `planar` device ($1300 \times 1300 \times 50\ \mu\text{m}$, 1D) | HPK (Hamamatsu Photonics) silicon PiN (component model `HPK-Si-PiN`) | [Getting Started](../getting-started.md) and `examples/HPK-Si-PiN/` (default device for [`signal`](../bench/signal.md) and other examples) |
 | `iLGAD` | Si `ilgad_planar` device ($10000 \times 10000 \times 285\ \mu\text{m}$, 1D) | Unspecified | |

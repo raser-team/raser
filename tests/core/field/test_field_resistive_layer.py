@@ -280,3 +280,76 @@ def test_every_rc_node_has_its_depleted_layer_to_an_undepleted_back(back, layers
     per_rc_node = PER_AREA_F_M2 * RC_NODE_M * LENGTH_M
     assert sum(float(line[3]) for line in clayer) == pytest.approx(layers * per_rc_node, rel=1e-9, abs=0)
     assert all(line[2] == back for line in clayer)
+
+
+def _hephy_sic_ac_lgad():
+    """The HEPHY SiC AC-LGAD of the library, read from its own file."""
+    return Detector(
+        "HEPHY-SiC-AC-LGAD",
+        json.loads(device_file("HEPHY-SiC-AC-LGAD").read_text(encoding="utf-8")),
+    )
+
+
+def test_the_hephy_sic_ac_lgad_gives_the_row_of_its_resistive_layer():
+    device = _hephy_sic_ac_lgad()
+
+    assert "field_shift_x" not in device.device_dict
+    assert device.enable_gain is True
+    assert device.avalanche_model == "Hatakeyama"
+    assert device.area_factor == 0.03
+    assert device.resistive_layer["sheet_resistance"] == 7000.0
+    assert device.resistive_layer["contact"] == "top"
+    assert device.resistive_layer["strips"] == {
+        "pad1": [1, 3],
+        "pad2": [6, 8],
+        "pad3": [11, 13],
+    }
+    assert device.resistive_layer["grounded"] == {"left": [0, 0], "right": [14, 14]}
+    assert device.resistive_layer["coupling"] == {"thickness": 0.2, "permittivity": 3.9}
+
+    rc_nodes = [f"node{k}" for k in range(1, 16)]
+    circuit, values = device_row(device, rc_nodes)
+
+    assert values["sheet_resistance"] == {"ohm": 7000.0, "from": "device file"}
+    # 3.9 x epsilon0 over 0.2 um
+    assert values["coupling_per_area_f_m2"] == pytest.approx(
+        3.9 * 8.854e-12 / 0.2e-6, rel=1e-3
+    )
+    # the pads sit on the oxide and the layer goes on under them
+    assert "Cpad_node2 layer_node2 pad1_pad" in "\n".join(circuit.lines)
+    # the two end RC nodes are held on ground: the layer has a DC path to it
+    assert circuit.sources["node1"] == ("0", "0")
+    assert circuit.sources["node15"] == ("0", "0")
+    ends = {
+        frozenset(line.split()[1:3])
+        for line in circuit.lines
+        if line.startswith("Rxlayer_")
+    }
+    assert frozenset({"0", "layer_node2"}) in ends
+    assert frozenset({"0", "layer_node14"}) in ends
+
+
+def test_the_charge_under_a_pad_of_the_hephy_sic_ac_lgad_leaves_through_its_grounded_ends():
+    device = _hephy_sic_ac_lgad()
+    rc_nodes = [f"node{k}" for k in range(1, 16)]
+    circuit, _ = device_row(device, rc_nodes)
+
+    # 1 fC into the RC node under the middle pad, over 20 ns (100 ps step < 50 Ohm * 3.1 pF)
+    dt, bins = 100e-12, 2000
+    currents = np.zeros((len(rc_nodes), bins))
+    currents[rc_nodes.index("node8"), :200] = 1e-15 / (200 * dt)
+    voltage = solve(ON_THE_LOAD, rc_nodes, dt, currents, circuit)
+
+    # the pads are AC-coupled: the charge leaves through the grounded ends and
+    # the pads see it pass, with no net charge of their own
+    charge = (
+        (voltage[:, 0] / 2 + voltage[:, 1:-1].sum(axis=1) + voltage[:, -1] / 2)
+        * dt
+        / 50.0
+        * 1e15
+    )
+    assert np.abs(charge).max() < 0.02
+    # the layer has not spread the charge to the far pad when the near one peaks
+    peaks = np.abs(voltage).max(axis=1)
+    assert peaks[1] > 2 * peaks[0]
+    assert peaks[1] > 2 * peaks[2]
