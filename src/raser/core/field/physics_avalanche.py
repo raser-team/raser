@@ -9,7 +9,7 @@ Description:  physics_avalanche.py
 '''
 
 import devsim
-from .model_create import *
+from .model_create import CreateEdgeModel, CreateEdgeModelDerivatives
 
 from raser.core.model.recombination import TAT_FIELD_ENHANCEMENT
 
