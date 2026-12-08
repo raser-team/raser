@@ -641,13 +641,10 @@ def _network_complete(folder, mode, circuit):
     )
 
 
-def _replace_plots(plots_dir, my_d, circuit, points_um, voltage, mode, sheet_ohm):
-    """Draw all figures into the staging folder `plots.part`, check that it
-    holds every figure of `_network_figures`, and only then swap it in for
-    `plots_dir`. The old `plots_dir` is moved aside to `plots.old` and put
-    back when the swap fails; a failed drawing or check leaves it as it was.
-    A `plots.old` left by an interrupted swap is put back first when
-    `plots_dir` is gone, and removed otherwise."""
+def _recover_plots(plots_dir):
+    """Undo what an interrupted `_replace_plots` left next to `plots_dir`:
+    a `plots.old` is put back when `plots_dir` is gone and removed
+    otherwise, and a `plots.part` is removed."""
     plots_dir = Path(plots_dir)
     staging = plots_dir.with_name(plots_dir.name + ".part")
     retired = plots_dir.with_name(plots_dir.name + ".old")
@@ -658,6 +655,18 @@ def _replace_plots(plots_dir, my_d, circuit, points_um, voltage, mode, sheet_ohm
             os.replace(retired, plots_dir)
     if staging.exists():
         shutil.rmtree(staging)
+
+
+def _replace_plots(plots_dir, my_d, circuit, points_um, voltage, mode, sheet_ohm):
+    """Draw all figures into the staging folder `plots.part`, check that it
+    holds every figure of `_network_figures`, and only then swap it in for
+    `plots_dir`. The old `plots_dir` is moved aside to `plots.old` and put
+    back when the swap fails; a failed drawing or check leaves it as it was.
+    What an interrupted swap left is recovered first (`_recover_plots`)."""
+    plots_dir = Path(plots_dir)
+    staging = plots_dir.with_name(plots_dir.name + ".part")
+    retired = plots_dir.with_name(plots_dir.name + ".old")
+    _recover_plots(plots_dir)
     written = _draw_network_figures(
         staging, my_d, circuit, points_um, voltage, mode, sheet_ohm
     )
@@ -748,6 +757,8 @@ def draw_network(kwargs):
     code = _commit()
     held = cast("IO[str] | None", nodes.lock(node_dir))
     try:
+        # an interrupted swap of the figures is undone before the node is judged
+        _recover_plots(node_dir / "plots")
         record = nodes.found(node_dir, inputs)
         if record is not None and _network_complete(node_dir, mode, circuit):
             note = nodes.code_differs(record, code)
