@@ -16,6 +16,7 @@ import numpy as np
 import ROOT
 
 from raser.core.seeding import (
+    MAX_INT64,
     as_positive_seed,
     current_seed,
     event_seed,
@@ -186,12 +187,14 @@ class CalCurrent:
         2024/11/09
     """
     def __init__(self, my_d, my_f, ionized_pairs, track_position, keep_drift_paths=True, diffusion=True, *, seed=None, spatial_seed=None):
-        self.seed: int | None = None if seed is None else as_positive_seed(seed)
+        self.seed: int | None = (
+            None if seed is None else as_positive_seed(seed, max_value=MAX_INT64)
+        )
         self.spatial_seed: int | None
         if spatial_seed is not None:
-            self.spatial_seed = as_positive_seed(spatial_seed)
+            self.spatial_seed = as_positive_seed(spatial_seed, max_value=MAX_INT64)
         elif self.seed is not None:
-            self.spatial_seed = current_seed() if current_seed() is not None else self.seed
+            self.spatial_seed = self.seed
         else:
             self.spatial_seed = None
         self.keep_drift_paths = bool(keep_drift_paths)
@@ -875,7 +878,13 @@ def write_induced_currents(deposits_path, currents_path, my_d, my_f, plots=0, pl
     events are also drawn into plot_path, named by the event: the drift paths
     with the deposits, and the currents.
     """
-    slice_seed = as_positive_seed(seed) if seed is not None else current_seed()
+    slice_seed = (
+        as_positive_seed(seed, max_value=MAX_INT64)
+        if seed is not None
+        else current_seed()
+    )
+    if slice_seed is not None:
+        slice_seed = as_positive_seed(slice_seed, max_value=MAX_INT64)
     deposits = read_deposits(deposits_path)
     if not deposits.events:
         raise ValueError(f"{deposits_path} holds no event: there is no current to write")
@@ -947,7 +956,13 @@ def write_laser_currents(currents_path, my_d, my_f, my_l, plot_path=None, *, see
     A currents file an earlier start left there is replaced. With plot_path
     the currents are also drawn there.
     """
-    slice_seed = as_positive_seed(seed) if seed is not None else current_seed()
+    slice_seed = (
+        as_positive_seed(seed, max_value=MAX_INT64)
+        if seed is not None
+        else current_seed()
+    )
+    if slice_seed is not None:
+        slice_seed = as_positive_seed(slice_seed, max_value=MAX_INT64)
     ev_seed = None if slice_seed is None else event_seed(slice_seed, 0)
     if os.path.exists(currents_path):
         os.remove(currents_path)

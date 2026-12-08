@@ -153,11 +153,11 @@ $E_z > 0$ 时电子向小 $z$ 漂移、$b = z_0$；$E_z < 0$ 时电子向大 $z$
 
 ### 随机种子树
 
-一次作业在 `seed_generators(seed)` 设定作业种子，`current_seed()` 返回它（未设时为 `None`）。种子由 `numpy.random.SeedSequence` 透明派生为 $[1, 2^{31}-1]$ 的正整数，不再使用哈希：整数按符号、字符串按字节长度无歧义编码后作熵。事例与子过程两层派生为
+一次作业在 `seed_generators(seed)` 设定作业种子，`current_seed()` 返回它（未设时为 `None`）。种子由 `numpy.random.SeedSequence` 透明派生为 $[1, 2^{63}-1]$ 的 63 位正整数，不再使用哈希：整数按符号、字符串按字节长度无歧义编码后作熵。事例与子过程两层派生为
 
 $$\text{ev} = \texttt{event\_seed}(\text{slice\_seed},\ \text{event}), \qquad \text{sub} = \texttt{subprocess\_seed}(\text{ev},\ \text{tag}_1, \dots)$$
 
-其中 `slice_seed` 为作业种子，`event` 为事例号。每个子过程用 `generator_for_seed(sub)` 构造独立的 `TRandom3`，所以同一事例的不同子过程互不影响，不同事例的同一子过程也互不影响；`diffusion=False` 时不构造漂移的子过程生成器。
+其中 `slice_seed` 为作业种子，`event` 为事例号。每个子过程用 `generator_for_seed(sub)` 构造基于 64 位 `numpy.random.Generator`（PCG64）的独立生成器（不依赖 PyROOT，也不受 32 位种子上限约束），所以同一事例的不同子过程互不影响，不同事例的同一子过程也互不影响；`diffusion=False` 时不构造漂移的子过程生成器。
 
 | 子过程 | 标签 | 用于 |
 | --- | --- | --- |
@@ -168,7 +168,7 @@ $$\text{ev} = \texttt{event\_seed}(\text{slice\_seed},\ \text{event}), \qquad \t
 | 纯扩散 | `("diffusion",)` | `collect_by_diffusion` 的二维随机游走 |
 | 空间涨落单元 | `derive_seed(spatial_seed, "trap_cell", spatial_variation.seed, i, j, k)` | 单元 $g_c$ 的第一个高斯数 |
 
-`write_induced_currents` 与 `write_laser_currents` 在给定 `seed` 时以它为 `slice_seed`，否则取 `current_seed()`；`current.h5` 的文件属性 `seed` 与数据集 `event_seed` 以明文 `int64` 记下实际取用的整数。高级用户不调用 `seed_generators`，直接把文件里的 `event_seed` 传给 `CalCurrent(..., seed=ev_seed)` 即可逐位复现该事例。`spatial_seed` 缺省取 `current_seed()`，没有作业种子时取 `ev_seed`；带空间涨落的单事例复现须再传 `spatial_seed=文件属性 seed`。
+`write_induced_currents` 与 `write_laser_currents` 在给定 `seed` 时以它为 `slice_seed`，否则取 `current_seed()`，并在移除已有输出文件之前校验 `slice_seed` 为不超过 `2**63 - 1` 的正整数；`current.h5` 的文件属性 `seed` 与数据集 `event_seed` 以明文 `int64` 记下实际取用的整数。高级用户不调用 `seed_generators`，直接把文件里的 `event_seed` 传给 `CalCurrent(..., seed=ev_seed)` 即可逐位复现该事例。显式传入 `seed` 而省略 `spatial_seed` 时，`spatial_seed` 固定取该 `seed`，不再读取进程全局 `current_seed()`；带空间涨落的单事例复现须显式传 `spatial_seed=文件属性 seed`。
 
 ### 内置常数
 

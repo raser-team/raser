@@ -19,6 +19,7 @@ import numpy as np
 
 from raser.core.model.constants import BOLTZMANN_EV_PER_K, ELEMENTARY_CHARGE_C
 from raser.core.seeding import (
+    MAX_INT64,
     as_positive_seed,
     generator_for_seed,
     stream,
@@ -93,7 +94,9 @@ def collect_by_diffusion(my_d, pairs, positions, window, step, *, seed=None, rng
     if rng is not None:
         generator = rng
     elif seed is not None:
-        generator = generator_for_seed(subprocess_seed(as_positive_seed(seed), "diffusion"))
+        generator = generator_for_seed(
+            subprocess_seed(as_positive_seed(seed, max_value=MAX_INT64), "diffusion")
+        )
     else:
         generator = stream("diffusion")
     for n_pairs, (x, y, z, t) in zip(pairs, positions, strict=True):

@@ -153,11 +153,11 @@ The 1D steady-state two-carrier multiplication integral is from Ref. [7]. Impact
 
 ### Seed Tree
 
-A job sets its job seed with `seed_generators(seed)`, and `current_seed()` returns it (`None` before that). Seeds are positive integers in $[1, 2^{31}-1]$ derived transparently with `numpy.random.SeedSequence`, no longer by hashing: integers are encoded with their sign and strings with their byte length, without ambiguity, as the entropy. The two levels are
+A job sets its job seed with `seed_generators(seed)`, and `current_seed()` returns it (`None` before that). Seeds are 63-bit positive integers in $[1, 2^{63}-1]$ derived transparently with `numpy.random.SeedSequence`, no longer by hashing: integers are encoded with their sign and strings with their byte length, without ambiguity, as the entropy. The two levels are
 
 $$\text{ev} = \texttt{event\_seed}(\text{slice\_seed},\ \text{event}), \qquad \text{sub} = \texttt{subprocess\_seed}(\text{ev},\ \text{tag}_1, \dots)$$
 
-where `slice_seed` is the job seed and `event` the event number. Each subprocess builds its own `TRandom3` with `generator_for_seed(sub)`, so different subprocesses of one event do not affect each other, and the same subprocess of different events does not either; with `diffusion=False` no drift subprocess generator is built.
+where `slice_seed` is the job seed and `event` the event number. Each subprocess builds an independent generator backed by a 64-bit `numpy.random.Generator` (PCG64) via `generator_for_seed(sub)` (requiring no PyROOT and free of 32-bit seed limits), so different subprocesses of one event do not affect each other, and the same subprocess of different events does not either; with `diffusion=False` no drift subprocess generator is built.
 
 | Subprocess | Tags | Used by |
 | --- | --- | --- |
@@ -168,7 +168,7 @@ where `slice_seed` is the job seed and `event` the event number. Each subprocess
 | Diffusion alone | `("diffusion",)` | the 2D random walk of `collect_by_diffusion` |
 | Spatial cell | `derive_seed(spatial_seed, "trap_cell", spatial_variation.seed, i, j, k)` | the first Gaussian number of a cell $g_c$ |
 
-`write_induced_currents` and `write_laser_currents` take `seed` as `slice_seed` where given, and `current_seed()` otherwise; the file attribute `seed` and the dataset `event_seed` of `current.h5` record the integers actually used as plain `int64`. An advanced user who does not call `seed_generators` passes the `event_seed` of the file to `CalCurrent(..., seed=ev_seed)` to repeat that event bit for bit. `spatial_seed` defaults to `current_seed()`, and to `ev_seed` without a job seed; repeating an event with spatial variation needs `spatial_seed=the file attribute seed` too.
+`write_induced_currents` and `write_laser_currents` take `seed` as `slice_seed` where given, and `current_seed()` otherwise, validating that `slice_seed` is a positive integer at most `2**63 - 1` before removing any existing output file; the file attribute `seed` and the dataset `event_seed` of `current.h5` record the integers actually used as plain `int64`. An advanced user who does not call `seed_generators` passes the `event_seed` of the file to `CalCurrent(..., seed=ev_seed)` to repeat that event bit for bit. When `seed` is passed explicitly and `spatial_seed` is omitted, `spatial_seed` is fixed to that `seed` and never reads the process-global `current_seed()`; repeating an event with spatial variation needs `spatial_seed=the file attribute seed` explicitly.
 
 ### Built-in Constants
 

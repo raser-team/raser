@@ -439,6 +439,45 @@ def test_spatial_variation_falls_back_to_event_seed_and_does_not_leak_across_job
     np.testing.assert_array_equal(a.current, b.current)
     assert not np.array_equal(a.current, other_job.current)
 
+    # explicit seed must stay immune to a residual process-global job seed
+    seeding.seed_generators(31)
+    after_31 = CalCurrent(device, _Field(), PAIRS, POSITIONS, seed=ev_seed)
+    seeding.seed_generators(91)
+    after_91 = CalCurrent(device, _Field(), PAIRS, POSITIONS, seed=ev_seed)
+
+    assert after_31.spatial_seed == ev_seed
+    assert after_91.spatial_seed == ev_seed
+    np.testing.assert_array_equal(after_31.current, a.current)
+    np.testing.assert_array_equal(after_91.current, a.current)
+    np.testing.assert_array_equal(after_31.charge, after_91.charge)
+
+
+def test_out_of_range_seed_does_not_clobber_existing_current_file(tmp_path) -> None:
+    deposits_path = tmp_path / "deposit.h5"
+    currents_path = tmp_path / "current.h5"
+    write_deposits(deposits_path, Deposits(1, {}, "all", None, [_event(3)]))
+    write_induced_currents(deposits_path, currents_path, _device(has_avalanche=False), _Field(), seed=17)
+    before = currents_path.read_bytes()
+
+    with pytest.raises(ValueError, match="at most"):
+        write_induced_currents(
+            deposits_path, currents_path, _device(has_avalanche=False), _Field(), seed=2**63
+        )
+    assert currents_path.exists()
+    assert currents_path.read_bytes() == before
+
+    laser = SimpleNamespace(
+        ionized_pairs=[120.0],
+        track_position=[[50.0, 50.0, 25.0, 0.0]],
+        temporal_FWHM=50.0e-12,
+        timePulse=lambda t: np.exp(-0.5 * (t / (50.0e-12 / 2.35482)) ** 2)
+        / ((50.0e-12 / 2.35482) * np.sqrt(2 * np.pi)),
+    )
+    with pytest.raises(ValueError, match="at most"):
+        write_laser_currents(currents_path, _device(has_avalanche=False), _Field(), laser, seed=2**63)
+    assert currents_path.exists()
+    assert currents_path.read_bytes() == before
+
 
 def test_current_stage_forwards_seed_to_write_induced_currents(
     tmp_path, monkeypatch: pytest.MonkeyPatch

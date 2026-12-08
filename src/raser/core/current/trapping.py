@@ -5,7 +5,7 @@ from dataclasses import KW_ONLY, dataclass
 
 import numpy as np
 
-from raser.core.seeding import as_positive_seed, current_seed, derive_seed, generator_for_seed, reset_count, stream
+from raser.core.seeding import MAX_INT64, as_positive_seed, current_seed, derive_seed, generator_for_seed, reset_count, stream
 
 MODES = ("deterministic", "stochastic")
 MODEL_KEYS = {
@@ -186,7 +186,7 @@ def _cell_number(seed, cell, spatial_seed=None):
     if current_reset != _seen_reset:
         _cells.clear()
         _seen_reset = current_reset
-    base_seed = current_seed() if spatial_seed is None else as_positive_seed(spatial_seed)
+    base_seed = current_seed() if spatial_seed is None else as_positive_seed(spatial_seed, max_value=MAX_INT64)
     key: tuple[object, ...] = (base_seed, seed, *cell)
     if key not in _cells:
         if base_seed is None:
