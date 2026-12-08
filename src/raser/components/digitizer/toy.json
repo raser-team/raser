@@ -4,9 +4,6 @@
     "max_sampling_rate_GSps": 20,
     "response": "none",
     "aperture_jitter_ps": 0,
-    "sampling_rate_GSps": 20,
-    "full_scale_V": 1.0,
-    "offset_V": 0.0,
     "trigger": {
         "mode": "edge",
         "source": "CH1",

@@ -47,14 +47,24 @@ $$\hat V = \left(c - 2^{N-1} + 0.5\right)\text{LSB} + V_{\text{off}} \tag{5}$$
 
 其中：
 
-- $V_{\text{FS}}$：满量程，$\text{V}$，取组件的 `full_scale_V`；
+- $V_{\text{FS}}$：满量程，$\text{V}$，取 `digitizer.full_scale_V`，为 `null` 时由波形定（见[量程由波形定](#量程由波形定)）；
 - $N$：ADC 位数，取组件的 `bits`，范围为 1 至 15 位；
 - $V$：采样时刻的电压，$\text{V}$；
-- $V_{\text{off}}$：量程中心，$\text{V}$，取组件的 `offset_V`；
+- $V_{\text{off}}$：量程中心，$\text{V}$，取 `digitizer.offset_V`，同样可为 `null`；
 - $c$：码，取值 $0, 1, \dots, 2^N - 1$；
 - $\hat V$：由码换回的电压，$\text{V}$，取该档的中点。
 
 下轨限对应码 $0$，上轨限对应码 $2^N-1$。被截点数统计 $V<V_-$ 或 $V\ge V_+$ 的点。ADC 要求有限的量程中心、有限且分居中心两侧的轨限，以及正且有限的 $\text{LSB}$。输入电压中的 `NaN` 会报错。未被截的点上，量化误差 $V - \hat V$ 的均方根为 $\text{LSB}/\sqrt{12}$（文献 [3]）。
+
+### 量程由波形定
+
+`digitizer.full_scale_V` 和 `digitizer.offset_V` 都为 `null` 时，`job.py` 的 `write_digitized` 先把一个节点（一个作业、一个位置）的每个带电极的事例按式 (2) 采样一遍，取每个事例各电极上的最大值 $M_i$ 和最小值 $m_i$。量程每个作业各定一次，同一个扫描点的各作业可以不同。$M$、$m$ 为各事例 $M_i$、$m_i$ 的集合，$Q_1$、$Q_3$ 为用 `np.percentile(..., [25, 75])` 取的四分位数，$\mathrm{IQR} = Q_3 - Q_1$，远栅栏取
+
+$$\text{upper} = \max\{M_i : M_i \le Q_3(M) + 3\,\mathrm{IQR}(M)\},\qquad \text{lower} = \min\{m_i : m_i \ge Q_1(m) - 3\,\mathrm{IQR}(m)\}$$
+
+$$V_{\text{FS}} = (\text{upper} - \text{lower})\,\frac{2^N}{2^N - 1},\qquad V_{\text{off}} = \frac{\text{upper} + \text{lower}}{2}$$
+
+乘 $2^N/(2^N - 1)$ 让 `upper` 落在最高码内、`lower` 落在码 0 内，多留的一档使两者都不算被截。$M_i > \text{upper}$ 或 $m_i < \text{lower}$ 的事例记为超出量程。波形全平（`upper` 等于 `lower`）时报错；没有带电极的事例时量程留空，`lsb_V` 和 `offset_V` 写 NaN、`range_from` 写 `"none"`，文件照常写出。
 
 ### 纯噪声道
 
@@ -89,7 +99,7 @@ $$S_d^2(f) = \sum_{m=-\infty}^{\infty} Q\!\left(|f + m f_s|\right)\,\bigl|H(|f +
 
 单个事例按以下顺序处理：
 
-1. **读入**：该事例各存了波形的电极的电压序列（`readout` 文件的 `voltage`，时间步 `dt`）、`t0`，以及组件的各键。
+1. **读入**：该事例各存了波形的电极的电压序列（`readout` 文件的 `voltage`，时间步 `dt`）、`t0`，组件的各键，以及 `digitizer` 段的采样率与量程。
 2. **分组与相位**：`readout` 文件属性 `electrodes` 里的通道数多于 `channels` 时，按 `electrodes` 的顺序每 `channels` 个分为一组，每组一台同型号设备。每台设备从 $U[0, T_s)$ 抽一个 $\varphi$，每个电极的每个采样点从 $\mathcal{N}(0, \sigma_a^2)$ 抽一个 $\delta_k$。
 3. **带宽与采样**：每个电极的电压序列减去连接首末两点的直线 $l(t)$，余下部分做离散傅里叶变换得 $X_j$，在式 (2) 的各采样时刻求
 
@@ -107,7 +117,8 @@ $\varphi$、$\delta_k$ 和纯噪声由 `digitizer` 自己的种子抽取。这�
 ### 模块与函数分工
 
 - `__init__.py`：包文档字符串。
-- `settings.py`：`DigitizerSettings`，由组件字典建成，缺键、多键或取值越界时报错。
+- `settings.py`：`DigitizerSettings`，由组件字典和 `digitizer` 段的采样率与量程建成，缺键、多键或取值越界时报错。
+- `range_from_waveforms.py`：量程留空时由各事例的采样最大值、最小值定出量程和中心。
 - `bandwidth.py`：式 (1) 的响应与式 (7) 的带限插值。
 - `sampling.py`：分组、相位与式 (2)。
 - `quantize.py`：式 (3)–(5)。
@@ -121,7 +132,7 @@ $\varphi$、$\delta_k$ 和纯噪声由 `digitizer` 自己的种子抽取。这�
 
 ### 设置
 
-本模块用到组件里触发条件以外的键：`channels`、`bits`、`max_sampling_rate_GSps`、`response`、`bandwidth_GHz`、`aperture_jitter_ps`、`sampling_rate_GSps`、`full_scale_V`、`offset_V`，单位与含义见[数字化器组件](../components/digitizer.md#键的含义)。
+本模块用到组件里触发条件以外的键：`channels`、`bits`、`max_sampling_rate_GSps`、`response`、`bandwidth_GHz`、`aperture_jitter_ps`，单位与含义见[数字化器组件](../components/digitizer.md#键的含义)；采样率、量程和量程中心 `sampling_rate_GSps`、`full_scale_V`、`offset_V` 取自实验的 `digitizer` 段。
 
 ### 输入
 

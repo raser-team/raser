@@ -20,13 +20,10 @@ def settings(response="brickwall"):
         "max_sampling_rate_GSps": 20,
         "response": response,
         "aperture_jitter_ps": 0,
-        "sampling_rate_GSps": 10,
-        "full_scale_V": 1.0,
-        "offset_V": 0.0,
     }
     if response == "brickwall":
         values["bandwidth_GHz"] = 1
-    return DigitizerSettings.from_component("test", values)
+    return DigitizerSettings.from_component("test", values, 10, 1.0, 0.0)
 
 
 def test_settings_require_response_dependent_bandwidth_and_ignore_trigger():
@@ -37,30 +34,35 @@ def test_settings_require_response_dependent_bandwidth_and_ignore_trigger():
         "response": "brickwall",
         "aperture_jitter_ps": 0,
         "bandwidth_GHz": 1,
-        "sampling_rate_GSps": 10,
-        "full_scale_V": 1,
-        "offset_V": 0,
         "trigger": {"mode": "edge"},
     }
     with pytest.raises(ValueError, match="offset_V"):
-        DigitizerSettings.from_component(
-            "x", {key: value for key, value in values.items() if key != "offset_V"}
-        )
+        DigitizerSettings.from_component("x", {**values, "offset_V": 0}, 10, 1, 0)
     with pytest.raises(ValueError, match="unknown"):
-        DigitizerSettings.from_component("x", {**values, "extra": 1})
+        DigitizerSettings.from_component("x", {**values, "extra": 1}, 10, 1, 0)
     with pytest.raises(ValueError, match="response"):
-        DigitizerSettings.from_component("x", {**values, "response": "gaussian"})
+        DigitizerSettings.from_component(
+            "x", {**values, "response": "gaussian"}, 10, 1, 0
+        )
     with pytest.raises(ValueError, match="bandwidth_GHz"):
         DigitizerSettings.from_component(
-            "x", {key: value for key, value in values.items() if key != "bandwidth_GHz"}
+            "x", {key: value for key, value in values.items() if key != "bandwidth_GHz"},
+            10,
+            1,
+            0,
         )
     none_values = {
         key: value for key, value in values.items() if key != "bandwidth_GHz"
     }
     none_values["response"] = "none"
     with pytest.raises(ValueError, match="bandwidth_GHz"):
-        DigitizerSettings.from_component("x", {**none_values, "bandwidth_GHz": 1})
-    assert DigitizerSettings.from_component("x", none_values).bandwidth_hz is None
+        DigitizerSettings.from_component(
+            "x", {**none_values, "bandwidth_GHz": 1}, 10, 1, 0
+        )
+    assert (
+        DigitizerSettings.from_component("x", none_values, 10, 1, 0).bandwidth_hz
+        is None
+    )
 
 
 def test_sampling_has_one_phase_per_device_and_repeats_for_the_same_generators():
@@ -84,7 +86,7 @@ def test_digitizer_file_round_trip_stores_per_electrode_t0_and_noise_flags(tmp_p
     append_digitized(
         path,
         ["a", "b"],
-        DigitizerFileSettings.from_settings(config, "test", 1.0e-9),
+        DigitizerFileSettings.from_settings(config, "test", 1.0e-9, "config", 0),
         EventDigitized(
             7,
             codes,
@@ -120,7 +122,7 @@ def _digitized_file(path, pre_window):
     append_digitized(
         path,
         ["a"],
-        DigitizerFileSettings.from_settings(config, "test", pre_window),
+        DigitizerFileSettings.from_settings(config, "test", pre_window, "config", 0),
         EventDigitized(1, codes, clipped, np.array([0.0]), ["a"], np.array([False])),
         ["falling"],
     )

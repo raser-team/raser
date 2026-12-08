@@ -22,10 +22,10 @@ def _settings(offset_V=0.0, channels=2):
             "max_sampling_rate_GSps": 16,
             "response": "none",
             "aperture_jitter_ps": 0,
-            "sampling_rate_GSps": 16,
-            "full_scale_V": 0.04,
-            "offset_V": offset_V,
         },
+        16,
+        0.04,
+        offset_V,
     )
 
 

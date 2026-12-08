@@ -31,14 +31,15 @@
   "digitizer": {
     "device": {
       "name": "MXR608A",
-      "full_scale_V": 0.8,
-      "offset_V": 0.3,
       "trigger": {
         "source": "CH2",
         "level_V": 0.01,
         "slope": "rising"
       }
     },
+    "sampling_rate_GSps": 16,
+    "full_scale_V": 0.8,
+    "offset_V": 0.3,
     "plots": 100
   },
   "trigger": {

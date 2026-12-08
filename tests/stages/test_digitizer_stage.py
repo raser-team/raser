@@ -54,6 +54,9 @@ def make_kwargs(tmp_path: Path, *names: str) -> dict:
             )
         },
         "device": "toy",
+        "sampling_rate_GSps": 20,
+        "full_scale_V": 1.0,
+        "offset_V": 0.0,
         "plots": 2,
         "seed": 7,
         "job_index": 0,

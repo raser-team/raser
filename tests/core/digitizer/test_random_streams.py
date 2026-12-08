@@ -25,10 +25,10 @@ def _settings():
             "max_sampling_rate_GSps": 16,
             "response": "none",
             "aperture_jitter_ps": 20,
-            "sampling_rate_GSps": 16,
-            "full_scale_V": 0.04,
-            "offset_V": 0.0,
         },
+        16,
+        0.04,
+        0.0,
     )
 
 

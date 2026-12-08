@@ -30,6 +30,9 @@
   },
   "digitizer": {
     "device": "MXR608A",
+    "sampling_rate_GSps": 16,
+    "full_scale_V": 0.04,
+    "offset_V": -0.01,
     "plots": 100
   },
   "trigger": {

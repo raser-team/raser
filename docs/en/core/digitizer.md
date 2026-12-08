@@ -47,14 +47,24 @@ $$\hat V = \left(c - 2^{N-1} + 0.5\right)\text{LSB} + V_{\text{off}} \tag{5}$$
 
 where:
 
-- $V_{\text{FS}}$: full-scale range, $\text{V}$, taken from the component's `full_scale_V`;
-- $N$ is the ADC bit depth, from 1 through 15, taken from the component's `bits`.
+- $V_{\text{FS}}$: full-scale range, $\text{V}$, taken from `digitizer.full_scale_V`, or from the waveforms when it is `null` (see [Range from the Waveforms](#range-from-the-waveforms));
+- $N$: ADC bit depth, from 1 through 15, taken from the component's `bits`;
 - $V$: voltage at the sampling instant, $\text{V}$;
-- $V_{\text{off}}$: center of the range, $\text{V}$, taken from the component's `offset_V`;
+- $V_{\text{off}}$: center of the range, $\text{V}$, taken from `digitizer.offset_V`, which may likewise be `null`;
 - $c$: code, taking values $0, 1, \dots, 2^N - 1$;
 - $\hat V$: voltage reconstructed from the code, $\text{V}$, taken at the midpoint of the bin.
 
 The lower rail maps to code $0$ and the upper rail to $2^N-1$. The clipped count includes samples with $V<V_-$ or $V\ge V_+$. The ADC requires a finite range center, finite rails that strictly bracket the center, and a finite positive $\text{LSB}$. A `NaN` input voltage raises an error. On unclipped samples, the root-mean-square quantization error $V - \hat V$ is $\text{LSB}/\sqrt{12}$ (Ref. [3]).
+
+### Range from the Waveforms
+
+When both `digitizer.full_scale_V` and `digitizer.offset_V` are `null`, `write_digitized` in `job.py` first samples every event with an electrode of one node (one job, one position) by Eq. (2), taking the maximum $M_i$ and minimum $m_i$ over its electrodes. The range is set once per job, so the jobs of one scan point can differ. With $M$, $m$ the sets of the $M_i$, $m_i$, $Q_1$, $Q_3$ the quartiles from `np.percentile(..., [25, 75])`, and $\mathrm{IQR} = Q_3 - Q_1$, the far fences are
+
+$$\text{upper} = \max\{M_i : M_i \le Q_3(M) + 3\,\mathrm{IQR}(M)\},\qquad \text{lower} = \min\{m_i : m_i \ge Q_1(m) - 3\,\mathrm{IQR}(m)\}$$
+
+$$V_{\text{FS}} = (\text{upper} - \text{lower})\,\frac{2^N}{2^N - 1},\qquad V_{\text{off}} = \frac{\text{upper} + \text{lower}}{2}$$
+
+The factor $2^N/(2^N - 1)$ puts `upper` inside the top code and `lower` inside code 0, the extra code of margin keeping neither clipped. Events with $M_i > \text{upper}$ or $m_i < \text{lower}$ are counted as beyond the range. Flat waveforms (`upper` equals `lower`) are an error; with no event with an electrode the range stays unset, `lsb_V` and `offset_V` are written as NaN and `range_from` as `"none"`, and the file is written as usual.
 
 ### Noise-Only Channels
 
@@ -89,7 +99,7 @@ Limitation: the brick wall of the complete path acts on a record of finite lengt
 
 Each event is processed in the following order:
 
-1. **Read**: Take the voltage sequences (`voltage` in the `readout` file, with time step `dt`) of all electrodes stored for that event, `t0`, and the component keys.
+1. **Read**: Take the voltage sequences (`voltage` in the `readout` file, with time step `dt`) of all electrodes stored for that event, `t0`, the component keys, and the sampling rate and range of the `digitizer` section.
 2. **Grouping and phase**: When the number of channels in the `readout` file's `electrodes` attribute exceeds `channels`, group them into blocks of `channels` in the order of `electrodes`, assigning one identical instrument per group. Draw one $\varphi$ from $U[0, T_s)$ per instrument, and draw one $\delta_k$ from $\mathcal{N}(0, \sigma_a^2)$ for each sample of each electrode.
 3. **Bandwidth and sampling**: Subtract the straight line $l(t)$ connecting the first and last points from each electrode's voltage sequence, take the discrete Fourier transform of the remainder to obtain $X_j$, and evaluate at each sampling instant of Eq. (2):
 
@@ -107,7 +117,8 @@ $\varphi$, $\delta_k$, and noise-only samples are drawn using `digitizer`'s own 
 ### Module and Function Responsibilities
 
 - `__init__.py`: package docstring.
-- `settings.py`: `DigitizerSettings`, constructed from the component dictionary; raises an error on missing keys, extra keys, or out-of-range values.
+- `settings.py`: `DigitizerSettings`, constructed from the component dictionary and the sampling rate and range of the `digitizer` section; raises an error on missing keys, extra keys, or out-of-range values.
+- `range_from_waveforms.py`: the range and center from the maximum and minimum sampled value of each event when the range is left unset.
 - `bandwidth.py`: response of Eq. (1) and band-limited interpolation of Eq. (7).
 - `sampling.py`: grouping, clock phase, and Eq. (2).
 - `quantize.py`: Eqs. (3)–(5).
@@ -121,7 +132,7 @@ $\varphi$, $\delta_k$, and noise-only samples are drawn using `digitizer`'s own 
 
 ### Settings
 
-This module uses the keys of the component other than the trigger conditions: `channels`, `bits`, `max_sampling_rate_GSps`, `response`, `bandwidth_GHz`, `aperture_jitter_ps`, `sampling_rate_GSps`, `full_scale_V`, and `offset_V`; see [digitizer component](../components/digitizer.md#key-meanings) for their units and meanings.
+This module uses the keys of the component other than the trigger conditions: `channels`, `bits`, `max_sampling_rate_GSps`, `response`, `bandwidth_GHz`, and `aperture_jitter_ps`; see [digitizer component](../components/digitizer.md#key-meanings) for their units and meanings. The sampling rate, full scale, and range center `sampling_rate_GSps`, `full_scale_V`, and `offset_V` come from the `digitizer` section of the experiment.
 
 ### Input
 

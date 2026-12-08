@@ -173,10 +173,10 @@ def _digitizer_config():
             "max_sampling_rate_GSps": 20,
             "response": "none",
             "aperture_jitter_ps": 0,
-            "sampling_rate_GSps": 1,
-            "full_scale_V": 2,
-            "offset_V": 0,
         },
+        1,
+        2,
+        0,
     )
 
 
@@ -192,7 +192,7 @@ def _write_events(path, electrodes, events):
         append_digitized(
             path,
             electrodes,
-            DigitizerFileSettings.from_settings(config, "test", 1.0e-9),
+            DigitizerFileSettings.from_settings(config, "test", 1.0e-9, "config", 0),
             EventDigitized(
                 number,
                 codes,

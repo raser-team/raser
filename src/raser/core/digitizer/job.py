@@ -1,5 +1,7 @@
 """Run bandwidth filtering, sampling, and quantisation for a readout file."""
 
+from dataclasses import replace
+
 import numpy as np
 
 from raser.core.readout.waveforms import read_waveforms
@@ -14,8 +16,43 @@ from .digital_waveforms import (
 from .draw import draw_codes, draw_samples
 from .noise_only import noise_codes, prepare_sampled_power
 from .quantize import quantize, to_volts
+from .range_from_waveforms import range_from_waveforms
 from .sampling import device_of, sample, sample_count
 from .settings import DigitizerSettings
+
+
+def _range_from_waveforms(readout, settings, seed):
+    """Sample every event as the job does and return the range they need.
+
+    The generators are seeded as in the main loop, so the samples taken here
+    are the ones written afterwards.
+    """
+    maxima = []
+    minima = []
+    for event in readout.events:
+        places = [readout.electrodes.index(name) for name in event.electrodes]
+        if not places:
+            continue
+
+        def rng_device(device, e=event.event):
+            return np.random.default_rng([seed, e, 0, device])
+
+        def rng_electrode(place, e=event.event):
+            return np.random.default_rng([seed, e, 1, place])
+
+        _, sampled = sample(
+            event.voltage, readout.dt, places, settings, rng_device, rng_electrode
+        )
+        if sampled.size == 0:  # the main loop refuses this event with its count
+            continue
+        maxima.append(float(sampled.max()))
+        minima.append(float(sampled.min()))
+    full_scale_V, offset_V, lower, upper, beyond = range_from_waveforms(
+        np.asarray(maxima, dtype=np.float64),
+        np.asarray(minima, dtype=np.float64),
+        settings.bits,
+    )
+    return full_scale_V, offset_V, lower, upper, beyond, len(maxima)
 
 
 def write_digitized(
@@ -38,8 +75,27 @@ def write_digitized(
     if isinstance(seed, bool) or not isinstance(seed, int):
         raise ValueError("seed must be an integer")
     readout = read_waveforms(readout_path)
+    range_from = "config"
+    range_beyond = 0
+    if settings.full_scale_V is None:
+        if all(not event.electrodes for event in readout.events):
+            range_from = "none"
+            print(f"{digitizer_path}: no waveform, the range stays unset")
+        else:
+            try:
+                found = _range_from_waveforms(readout, settings, seed)
+            except ValueError as error:
+                raise ValueError(f"{readout_path}: {error}") from error
+            full_scale_V, offset_V, lower, upper, beyond, seen = found
+            settings = replace(settings, full_scale_V=full_scale_V, offset_V=offset_V)
+            range_from = "waveforms"
+            range_beyond = beyond
+            print(
+                f"{digitizer_path}: range from the waveforms: {lower:.4g} V to "
+                f"{upper:.4g} V; {beyond} of {seen} events go beyond it"
+            )
     attributes = DigitizerFileSettings.from_settings(
-        settings, device_name, readout.pre_window
+        settings, device_name, readout.pre_window, range_from, range_beyond
     )
     create_digitized(digitizer_path, readout.electrodes, attributes, readout.pulse_edge)
     made_plots = 0
@@ -71,6 +127,11 @@ def write_digitized(
         stored_t0 = [event.t0 + float(value) for value in phase]
         stored_noise = [False] * len(stored_places)
         requested = list(noise_only(event))
+        if requested and range_from == "none":
+            raise ValueError(
+                "noise-only electrodes need a range; give digitizer.full_scale_V "
+                "and digitizer.offset_V"
+            )
         seen_noise = set()
         phase_by_device = {
             device_of(place, settings.channels): phase[row]

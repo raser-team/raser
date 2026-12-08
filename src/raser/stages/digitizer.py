@@ -21,7 +21,15 @@ def digitized(kwargs, position=None):
     readout.<position>; a position that left no readout leaves no file and
     {"events": 0} with its mark.
 
+    Lifecycle supplies the sampling rate, full scale and offset from
+    config.json. If both range settings are null, the node's samples set
+    the range. A node without a waveform leaves it unset.
     A run without the component digitizer.device is a ValueError naming it."""
+    for key in ("sampling_rate_GSps", "full_scale_V", "offset_V"):
+        if key not in kwargs:
+            raise ValueError(
+                f"the digitizer slice needs the key 'digitizer.{key}' in its arguments"
+            )
     if "digitizer" not in kwargs.get("_files", {}):
         raise ValueError("the digitizer slice needs the component digitizer.device")
     upstream = "readout" if position is None else f"readout.{position}"
@@ -30,7 +38,13 @@ def digitized(kwargs, position=None):
         return {"events": 0}
     component = str(kwargs["device"])
     values = kwargs["_files"]["digitizer"]
-    settings = DigitizerSettings.from_component(component, values)
+    settings = DigitizerSettings.from_component(
+        component,
+        values,
+        kwargs["sampling_rate_GSps"],
+        kwargs["full_scale_V"],
+        kwargs["offset_V"],
+    )
     write_digitized(
         output(kwargs, upstream),
         output(kwargs, name),

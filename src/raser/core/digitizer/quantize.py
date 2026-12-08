@@ -14,6 +14,11 @@ def quantize(samples, settings: DigitizerSettings):
         )
     if np.isnan(values).any():
         raise ValueError("samples cannot contain NaN")
+    if values.size == 0:
+        return (
+            np.empty(values.shape, dtype=np.int16),
+            np.zeros(values.shape[0], dtype=np.int64),
+        )
     lower, upper = settings.rails_V
     maximum = (1 << settings.bits) - 1
     clipped = np.sum((values < lower) | (values >= upper), axis=1, dtype=np.int64)

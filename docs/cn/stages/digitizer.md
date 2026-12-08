@@ -17,13 +17,23 @@ raser digi [路径]
 
 ### 换设备与改面板设置
 
-`digitizer` 段的 `device` 选用一台设备，设备的各项设置在它的组件文件里。改面板上调的量，例如把 `config.json` 里的 `digitizer.device` 写成 `{"name": "MXR608A", "full_scale_V": 0.08}`，把满量程从 `0.04 V` 放大到 `0.08 V` 后再运行：
+`digitizer` 段的 `device` 选用一台设备，设备的固定参数来自组件文件。要把满量程从 `0.04 V` 放大到 `0.08 V`，在 `config.json` 的 `digitizer` 段把 `full_scale_V` 改成 `0.08` 后再运行：
 
 ```bash
 raser digi
 ```
 
 改的是 `digitizer` 用到的设置，所以得到新的 `digitizer` 节点；`readout` 及更早的节点指纹不变，照常复用。`digitizer` 段是分析参数，不展开扫描（其中的列表仍是参数自身值，不是扫描）；在 `config.json` 中改写一个值并带上同一个 `--seed` 重跑，已经测到的事例复用，只重做 `digitizer` 及之后的环节（见[实验、扫描点与种子](../lifecycle/experiments.md)）。
+
+### 量程留空
+
+`digitizer.full_scale_V` 和 `digitizer.offset_V` 都写 `null` 时，量程由本节点（一个作业、一个位置）全部事例的采样值定一次；一个扫描点的每个作业各定自己的量程，同一个点的各作业可以有不同 `lsb_V` 和 `offset_V`。先按主循环同样的参数和种子把每个带电极的事例采样一遍，取每个事例各电极上的最大值 $M_i$ 和最小值 $m_i$。用 Tukey 远栅栏挡掉离群的几个事例，$M$、$m$ 为各事例的 $M_i$、$m_i$ 的集合，分位数取 `np.percentile(..., [25, 75])`：
+
+$$Q_1, Q_3 = \operatorname{percentile}(M, [25, 75]),\qquad \text{upper} = \max\{M_i : M_i \le Q_3 + 3(Q_3 - Q_1)\}$$
+
+$$Q_1', Q_3' = \operatorname{percentile}(m, [25, 75]),\qquad \text{lower} = \min\{m_i : m_i \ge Q_1' - 3(Q_3' - Q_1')\}$$
+
+量程和中心取 $V_{\text{FS}} = (\text{upper} - \text{lower})\,2^N/(2^N - 1)$、$V_{\text{off}} = (\text{upper} + \text{lower})/2$：`upper` 落在最高码内、`lower` 落在码 0 内，多留的一档让两者都不算被截。定好后打印一行 `<digitizer 文件>: range from the waveforms: <lower> V to <upper> V; <n> of <N> events go beyond it`，$n$ 是 $M_i > \text{upper}$ 或 $m_i < \text{lower}$ 的事例数，$N$ 是定了量程的事例数。超出栅栏的事例故意截在最大或最小码，其个数随该行打印，并写成文件属性 `range_beyond`。数字波形文件的属性 `range_from` 记量程的来源：`"waveforms"` 表示由波形定，`"config"` 表示在 `config.json` 里给出，`"none"` 表示没有波形、量程未定。下游按各自文件的 `lsb_V`、`offset_V` 把码换成电压（trigger 和 reconstruction 都用所读文件的属性换算），不同作业的码不直接比较。只写 `null` 一个、另一个给数，是错误。波形全平（`upper` 等于 `lower`）时报错，要求把量程写进 `digitizer.full_scale_V` 和 `digitizer.offset_V`；没有任何带电极的事例时照常写出文件，每个事例都没有道，`lsb_V`、`offset_V` 写 NaN，`range_from` 写 `"none"`，并打印 `<digitizer 文件>: no waveform, the range stays unset`。
 
 ### 一个事例整段数字化
 
@@ -37,38 +47,41 @@ raser digi
 
 ### 执行流程
 
-1. **读入**：读 `readout` 节点的波形文件、`digitizer` 段，以及 `digitizer.device` 指定的数字化器组件。组件按名字查找：project 文件夹里自己的组件优先，找不到再到组件库找。
+1. **读入**：读 `readout` 节点的波形文件、`digitizer` 段的设置（采样率、量程和量程中心也在这里），以及 `digitizer.device` 指定的数字化器组件。组件按名字查找：project 文件夹里自己的组件优先，找不到再到组件库找。
 2. **分组与相位**：一台设备的所有通道共用一个采样时钟。`readout.h5` 属性 `electrodes` 里的通道数多于组件的 `channels` 时，按 `electrodes` 的顺序每 `channels` 个分为一组，每组一台同型号设备，各台的时钟相位各自抽取。
-3. **带宽与采样**：按组件的 `response`（`"brickwall"` 或 `"none"`）限带宽，在采样时刻 $t_k = t_0 + \varphi + k\,T_s + \delta_k$ 按带限插值取电压（$\text{V}$）：$t_0$ 为 `readout.h5` 里该事例的 `t0`（$\text{s}$），$T_s = 10^{-9}/$`sampling_rate_GSps`（$\text{s}$），$\varphi$ 在 $[0, T_s)$ 上均匀分布，$\delta_k$ 是均方根为 `aperture_jitter_ps`（$\text{ps}$）的高斯孔径抖动。每个电极取 $\lfloor n_{\text{bin}}\,\Delta t / T_s \rfloor$ 个点（$n_{\text{bin}}$、$\Delta t$ 为该事例 `readout` 波形的箱数和箱宽）。式子见[数字化器（`core/digitizer`）](../core/digitizer.md)。
-4. **量化**：$\text{LSB} = $`full_scale_V`$/2^N$（$\text{V}$），$N$ 为组件的 `bits`；码 $= \lfloor(V - $`offset_V`$)/\text{LSB}\rfloor + 2^{N-1}$，截到 $[0,\ 2^N - 1]$。每个电极被截的点数逐个记下。
+3. **带宽与采样**：按组件的 `response`（`"brickwall"` 或 `"none"`）限带宽，在采样时刻 $t_k = t_0 + \varphi + k\,T_s + \delta_k$ 按带限插值取电压（$\text{V}$）：$t_0$ 为 `readout.h5` 里该事例的 `t0`（$\text{s}$），$T_s = 10^{-9}/$`digitizer.sampling_rate_GSps`（$\text{s}$），$\varphi$ 在 $[0, T_s)$ 上均匀分布，$\delta_k$ 是均方根为 `aperture_jitter_ps`（$\text{ps}$）的高斯孔径抖动。每个电极取 $\lfloor n_{\text{bin}}\,\Delta t / T_s \rfloor$ 个点（$n_{\text{bin}}$、$\Delta t$ 为该事例 `readout` 波形的箱数和箱宽）。式子见[数字化器（`core/digitizer`）](../core/digitizer.md)。
+4. **量化**：$\text{LSB} = $`digitizer.full_scale_V`$/2^N$（$\text{V}$），$N$ 为组件的 `bits`；码 $= \lfloor(V - $`digitizer.offset_V`$)/\text{LSB}\rfloor + 2^{N-1}$，截到 $[0,\ 2^N - 1]$。每个电极被截的点数逐个记下。
 5. **纯噪声道**：该事例列为纯噪声的道按其噪声谱资产抽出采样点上的噪声，再量化；点数和时钟相位与同一事例的其他道相同。多位置实验里，某槽位在 `deposit` 记录的某个事例未命中时，该槽位的全部电极均列为纯噪声道，点数、时钟相位与同一事例其他槽位相同。
 6. **写出**：把数字波形文件 `digitizer.h5` 和本环节的图写进 `digitizer` 节点（多位置实验里每个位置的 `digitizer.<位置>.h5` 含 `deposit` 记录的全部事例，未命中的事例其电极标 `noise_only`）。图有两种：前 `digitizer.plots` 个存了波形的事例各一张 `samples_<事例号>`（带宽滤波后的模拟波形叠上数字化后的样点），以及每个节点一张 `codes`（码的直方图）；`digitizer.plots` 为 `0` 时都不画。
 
 ### 种子
 
-采样的随机量（时钟相位 $\varphi$、孔径抖动）和纯噪声道的噪声由 `digitizer` 自己的种子抽取，由作业的种子派生（见[实验、扫描点与种子](../lifecycle/experiments.md#种子)）。这个种子进本环节节点的指纹，和 `readout` 管 NGspice 噪声的种子各自独立取。
+采样的随机量（时钟相位 $\varphi$、孔径抖动）和纯噪声道的噪声由 `digitizer` 自己的种子抽取。这个正 31 位整数由主种子、作业号、本环节及上游实际读取的扫描参数和片名派生（见[实验、扫描点与种子](../lifecycle/experiments.md#种子)）。这个种子进入本环节节点的指纹，与 `readout` 的 NGspice 噪声种子独立派生。
 
 ### 节点指纹
 
-本环节节点的指纹由 `digitizer` 段里的设置值、所选数字化器组件里触发条件以外的键、`digitizer` 自己的种子、上游 `readout` 节点的节点号，以及纯噪声道所用噪声谱资产的指纹组成。
+本环节节点的指纹由 `digitizer` 段里的设置值（`sampling_rate_GSps`、`full_scale_V`、`offset_V` 也在其中，`null` 也算一个取值）、所选数字化器组件里触发条件以外的键、`digitizer` 自己的种子、上游 `readout` 节点的节点号，以及纯噪声道所用噪声谱资产的指纹组成。
 
 ## 软件实现
 
-- `src/raser/stages/digitizer.py`：本环节的模块，读入 `readout` 节点的波形、`digitizer` 段和组件，按上面的流程调用 `core/digitizer` 的采样与量化，写出数字波形文件和图。函数 `digitized(kwargs, position=None)`：设备名取 `device`，画图的事例数取 `plots`，种子取 `seed`，组件内容由 lifecycle 交来（已并入 `config.json` 中 `digitizer.device.<键>` 的覆盖）。`digitizer.plots` 写 `null` 时，主命令在任何作业开始前报 `config.json has no digitizer.plots`；`digitizer.device` 没给或写 `null` 时，主命令同样先报 `config.json has no digitizer.device: it names the digitizer of the experiment`。多位置实验里一个位置一片；上游在这个位置没留下 `readout.<位置>.h5` 时，本片不写文件，记 0 个事例。纯噪声道的列表暂不接：现在每个事例都没有纯噪声道。
+- `src/raser/stages/digitizer.py`：本环节的模块，读入 `readout` 节点的波形、`digitizer` 段和组件，按上面的流程调用 `core/digitizer` 的采样与量化，写出数字波形文件和图。函数 `digitized(kwargs, position=None)`：设备名取 `device`，采样率、满量程和量程中心分别取 `sampling_rate_GSps`、`full_scale_V` 和 `offset_V`，画图的事例数取 `plots`，种子取 `seed`，组件内容由 lifecycle 交来（已并入 `config.json` 中 `digitizer.device.<键>` 的覆盖）。`digitizer.sampling_rate_GSps` 或 `digitizer.plots` 缺失或写 `null` 时，主命令在作业开始前报出完整地址；`digitizer.device` 没给或写 `null` 时，主命令同样先报 `config.json has no digitizer.device: it names the digitizer of the experiment`。多位置实验里一个位置一片；上游在这个位置没留下 `readout.<位置>.h5` 时，本片不写文件，记 0 个事例。纯噪声道的列表暂不接：现在每个事例都没有纯噪声道。
 - `src/raser/core/digitizer/`：带宽、采样与量化的计算，见[数字化器（`core/digitizer`）](../core/digitizer.md)。
 
 ## 接口
 
 ### 设置
 
-`config.json` 的 `digitizer` 段有两个键：槽位 `device` 和 `plots`。“示例里的值”是 `examples/HPK-Si-PiN/signal/config.json` 写的值；`config.json` 缺了其中一个键时报错，指出缺的“段.键”。
+`config.json` 的 `digitizer` 段有五个键：槽位 `device`、`sampling_rate_GSps`、`full_scale_V`、`offset_V` 和 `plots`。“示例里的值”是 `examples/HPK-Si-PiN/signal/config.json` 写的值；未填写的量程键按 `null` 处理。其他键缺失时，错误会指出缺失的“段.键”。
 
 | 段.键 | 示例里的值 | 单位 | 含义 |
 | --- | --- | --- | --- |
 | `digitizer.device` | `"MXR608A"` | 无 | 选用的数字化器组件名，对应 `components/digitizer/<组件名>.json`；也可写成带 `name` 的对象，其余键覆盖组件文件里的同名键 |
+| `digitizer.sampling_rate_GSps` | `16` | $\text{GS/s}$ | 采样率，不超过组件的 `max_sampling_rate_GSps` |
+| `digitizer.full_scale_V` | `0.04` | $\text{V}$ | 满量程，可为 `null` |
+| `digitizer.offset_V` | `-0.01` | $\text{V}$ | 量程中心，可为 `null` |
 | `digitizer.plots` | `100`（`timeres`、`bmos`、`cflm` 示例为 `0`） | 事例（个） | 每个作业画 `samples_<事例号>` 的事例数上限 |
 
-设备的设置都写在组件文件里，在 `config.json` 中按“段.槽位.键”寻址：把 `digitizer.device` 写成带 `name` 的对象并在其中覆盖键，例如 `{"name": "MXR608A", "sampling_rate_GSps": 8}`。设备本身定死的键（如 `bits`、`response`）也能这样改，等于换了一台假想的设备。换设备时把 `digitizer.device` 写成新的组件名字符串（或带新 `name` 的对象），原来对象里的覆盖键需一并去掉。各键的名字、单位和含义见[数字化器组件](../components/digitizer.md#键的含义)。一台设备同时管采样和触发时（例如示波器），它的触发条件写在同一个组件文件里，由 `trigger` 读，触发的键也在 `digitizer.device` 里，例如 `digitizer.device.trigger.level_V`。公共运行参数见[命令行接口（`raser`）](../cli.md)，配置分段与扫描见[实验、扫描点与种子](../lifecycle/experiments.md)。
+设备的固定参数来自组件文件。在 `config.json` 中，可以把 `digitizer.device` 写成带 `name` 的对象来覆盖固定参数，例如 `{"name": "MXR608A", "bits": 12}`，等于换了一台假想的设备。采样率、满量程和量程中心直接写在 `digitizer` 段。换设备时把 `digitizer.device` 写成新的组件名字符串（或带新 `name` 的对象），原来对象里的覆盖键需一并去掉。各键的名字、单位和含义见[数字化器组件](../components/digitizer.md#键的含义)。一台设备同时管采样和触发时（例如示波器），它的触发条件写在同一个组件文件里，由 `trigger` 读，触发的键也在 `digitizer.device` 里，例如 `digitizer.device.trigger.level_V`。公共运行参数见[命令行接口（`raser`）](../cli.md)，配置分段与扫描见[实验、扫描点与种子](../lifecycle/experiments.md)。
 
 ### 读写的文件
 
@@ -82,6 +95,8 @@ raser digi
   | 属性（`attrs`） | `sampling_period` | 标量，`float64` | $\text{s}$ | 采样间隔 $T_s$ |
   | 属性（`attrs`） | `lsb_V` | 标量，`float64` | $\text{V}$ | 每档电压 LSB |
   | 属性（`attrs`） | `offset_V` | 标量，`float64` | $\text{V}$ | 量程中心 |
+  | 属性（`attrs`） | `range_from` | 标量，字符串 | 无 | 量程的来源，`"config"`、`"waveforms"` 或 `"none"` |
+  | 属性（`attrs`） | `range_beyond` | 标量，整数 | 个 | 由波形定量程时超出栅栏、被截的事例数；`range_from` 为 `"config"` 或 `"none"` 时为 0 |
   | 属性（`attrs`） | `bits` | 标量，整数 | 位 | ADC 位数 $N$ |
   | 属性（`attrs`） | `channels` | 标量，整数 | 个 | 一台设备的通道数 |
   | 属性（`attrs`） | `pulse_edge` | `(outputs,)`，变长字符串数组 | 无 | 与 `electrodes` 一一对应的脉冲方向，照抄 `readout.h5` |

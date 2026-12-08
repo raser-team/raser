@@ -46,6 +46,9 @@ KEYS = (
     "readout.max_post_window_ns",
     "readout.cable",
     "digitizer.device",
+    "digitizer.sampling_rate_GSps",
+    "digitizer.full_scale_V",
+    "digitizer.offset_V",
     "digitizer.plots",
     "trigger.device",
     "reconstruction.threshold",
@@ -72,6 +75,8 @@ NULLABLE = (
     "deposit.coincidence_window_ns",
     "readout.sheet_resistance",
     "readout.cable",
+    "digitizer.full_scale_V",
+    "digitizer.offset_V",
     "trigger.device",
     "reconstruction.edge",
 )
@@ -484,7 +489,13 @@ def expand(devices=None, deposit=None, hits=None, application=False) -> tuple:
                 Slice(
                     digitizer,
                     partial(_digitized, **of) if at or several else _digitized,
-                    keys=("digitizer.device", "digitizer.plots"),
+                    keys=(
+                        "digitizer.device",
+                        "digitizer.sampling_rate_GSps",
+                        "digitizer.full_scale_V",
+                        "digitizer.offset_V",
+                        "digitizer.plots",
+                    ),
                     counts=("digitizer.plots",),
                     kinds=("digitizer.device",),
                     new_events=False,

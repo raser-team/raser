@@ -28,10 +28,10 @@ def _settings(channels=3):
             "max_sampling_rate_GSps": 20,
             "response": "none",
             "aperture_jitter_ps": 0,
-            "sampling_rate_GSps": 1,
-            "full_scale_V": 2,
-            "offset_V": 0,
         },
+        1,
+        2,
+        0,
     )
 
 
@@ -45,7 +45,7 @@ def _write(path, values, t0=None, electrodes=None, file_electrodes=None):
     append_digitized(
         path,
         all_names,
-        DigitizerFileSettings.from_settings(config, "test", 1.0e-9),
+        DigitizerFileSettings.from_settings(config, "test", 1.0e-9, "config", 0),
         EventDigitized(
             1, codes, clipped, starts, names, np.zeros(len(names), dtype=bool)
         ),
@@ -257,7 +257,7 @@ def _write_events(path, traces):
         append_digitized(
             path,
             ["a"],
-            DigitizerFileSettings.from_settings(config, "test", 1.0e-9),
+            DigitizerFileSettings.from_settings(config, "test", 1.0e-9, "config", 0),
             EventDigitized(
                 number, codes, clipped, np.zeros(1), ["a"], np.zeros(1, dtype=bool)
             ),
@@ -446,10 +446,10 @@ def test_channel_nine_of_eight_channel_devices_is_on_the_second_device_and_trigg
             "max_sampling_rate_GSps": 20,
             "response": "none",
             "aperture_jitter_ps": 0,
-            "sampling_rate_GSps": 16,
-            "full_scale_V": 2,
-            "offset_V": 0,
         },
+        16,
+        2,
+        0,
     )
     dt, bins = 50e-12, 80
     electrodes = [f"e{number}" for number in range(1, 10)]

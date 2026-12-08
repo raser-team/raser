@@ -63,7 +63,9 @@ def _digitized(path, events):
     """A digitizer file of the electrodes left and right: for each event
     number the start [s] and the scale of the triangle of each electrode it
     stored, sampled every PERIOD and quantized as the digitizer does."""
-    settings = DigitizerFileSettings(PERIOD, LSB, 0.0, BITS, 4, "toy", BEFORE * PERIOD)
+    settings = DigitizerFileSettings(
+        PERIOD, LSB, 0.0, BITS, 4, "toy", BEFORE * PERIOD, "config"
+    )
     volts = np.concatenate([np.zeros(BEFORE), TRIANGLE])
     for number, traces in events.items():
         codes = [np.floor(scale * volts / LSB).astype(int) + 2 ** (BITS - 1) for _, scale in traces.values()]

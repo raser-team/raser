@@ -1,5 +1,6 @@
 """Sparse, append-only HDF5 files of digitised waveforms."""
 
+import math
 import os
 from dataclasses import dataclass
 
@@ -17,6 +18,11 @@ _DATASETS = (
     "noise_only",
     "code",
 )
+
+
+def _same_number(left, right):
+    """Equal numbers, with two unset (NaN) values equal to each other."""
+    return (math.isnan(left) and math.isnan(right)) or left == right
 
 
 @dataclass
@@ -40,22 +46,30 @@ class DigitizerFileSettings:
     channels: int
     device: str
     pre_window: float  # [s], as the readout file
+    range_from: str  # "config", "waveforms" or "none"
+    range_beyond: int = 0  # events left out of the range set from the waveforms
 
     @classmethod
-    def from_settings(cls, settings, device, pre_window):
+    def from_settings(cls, settings, device, pre_window, range_from, range_beyond):
         return cls(
             float(settings.period_s),
-            float(settings.lsb_V),
-            float(settings.offset_V),
+            math.nan if range_from == "none" else float(settings.lsb_V),
+            math.nan if range_from == "none" else float(settings.offset_V),
             int(settings.bits),
             int(settings.channels),
             str(device),
             float(pre_window),
+            str(range_from),
+            int(range_beyond),
         )
 
     @classmethod
-    def from_digitizer_settings(cls, settings, device, pre_window):
-        return cls.from_settings(settings, device, pre_window)
+    def from_digitizer_settings(
+        cls, settings, device, pre_window, range_from, range_beyond=0
+    ):
+        return cls.from_settings(
+            settings, device, pre_window, range_from, range_beyond
+        )
 
     @classmethod
     def from_waveforms(cls, waveforms):
@@ -67,6 +81,8 @@ class DigitizerFileSettings:
             int(waveforms.channels),
             str(waveforms.device),
             float(waveforms.pre_window),
+            str(waveforms.range_from),
+            int(waveforms.range_beyond),
         )
 
 
@@ -82,6 +98,8 @@ class DigitizedWaveforms:
     channels: int
     events: list[EventDigitized]
     pre_window: float  # [s]
+    range_from: str  # "config", "waveforms" or "none"
+    range_beyond: int  # events left out of the range set from the waveforms
 
     @property
     def file_settings(self):
@@ -120,6 +138,8 @@ def create_digitized(path, electrodes, attributes: DigitizerFileSettings, pulse_
         file.attrs["sampling_period"] = attributes.sampling_period
         file.attrs["lsb_V"] = attributes.lsb_V
         file.attrs["offset_V"] = attributes.offset_V
+        file.attrs["range_from"] = attributes.range_from
+        file.attrs["range_beyond"] = attributes.range_beyond
         file.attrs["bits"] = attributes.bits
         file.attrs.create("pulse_edge", pulse_edge, dtype=h5py.string_dtype())
         file.attrs["device"] = attributes.device
@@ -185,8 +205,10 @@ def append_digitized(
             )
         if (
             float(file.attrs["sampling_period"]) != attributes.sampling_period
-            or float(file.attrs["lsb_V"]) != attributes.lsb_V
-            or float(file.attrs["offset_V"]) != attributes.offset_V
+            or not _same_number(float(file.attrs["lsb_V"]), attributes.lsb_V)
+            or not _same_number(float(file.attrs["offset_V"]), attributes.offset_V)
+            or str(file.attrs.get("range_from")) != attributes.range_from
+            or int(file.attrs["range_beyond"]) != attributes.range_beyond
             or int(file.attrs["bits"]) != attributes.bits
             or int(file.attrs["channels"]) != attributes.channels
             or str(file.attrs["device"]) != attributes.device
@@ -228,6 +250,8 @@ def read_digitized(path):
             "sampling_period",
             "lsb_V",
             "offset_V",
+            "range_from",
+            "range_beyond",
             "bits",
             "device",
             "channels",
@@ -244,6 +268,10 @@ def read_digitized(path):
         period = float(file.attrs["sampling_period"])
         lsb = float(file.attrs["lsb_V"])
         offset = float(file.attrs["offset_V"])
+        range_from = file.attrs["range_from"]
+        if isinstance(range_from, bytes):
+            range_from = range_from.decode()
+        range_beyond = int(file.attrs["range_beyond"])
         bits = int(file.attrs["bits"])
         device = file.attrs["device"]
         if isinstance(device, bytes):
@@ -282,4 +310,6 @@ def read_digitized(path):
         channels,
         events,
         pre_window,
+        str(range_from),
+        range_beyond,
     )
