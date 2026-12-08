@@ -324,12 +324,41 @@ def test_charge_on_the_contact_and_flux_out_of_the_conductor_give_one_capacitanc
     assert out_of_conductor["bot"] > 1.3 * PERMITTIVITY_F_CM / THICKNESS_CM
 
 
-STRIPS = "SiC_LGAD_strip"
+STRIPS = "SiC_DC-RSD_strip"
 STRIPS_V = 100.0
 
 
+def _strip_contact(name: str, low_um: float, high_um: float) -> dict:
+    return {
+        "name": name, "material": "metal", "region": STRIPS,
+        "xl": 0, "xh": 0, "yl": low_um * 1e-4, "yh": high_um * 1e-4, "bloat": 1e-10,
+    }  # fmt: skip
+
+
 def _strips(folder: Path) -> dict:
+    """SiC_DC-RSD_strip with its resistive layer replaced by three metal strips
+    60 um wide at a pitch of 120 um, each a contact of its own."""
     content = json.loads(device_file(STRIPS).read_text(encoding="utf-8"))
+    del content["resistive_layer"]
+    names = ("top1", "top2", "top3")
+    content.update(
+        {
+            "p_x": 120,
+            "read_ele_num": 3,
+            "read_out_contact": [
+                {"x_span": 0, "y_span": 0, "name": name} for name in names
+            ],
+        }
+    )
+    mesh = content["mesh"]["2D_mesh"]
+    (bot,) = (contact for contact in mesh["contact"] if contact["name"] == "bot")
+    mesh["contact"] = [
+        *(
+            _strip_contact(name, 60 + 120 * k, 120 + 120 * k)
+            for k, name in enumerate(names)
+        ),
+        bot,
+    ]
     return {
         "target": STRIPS, "cv": False, "wf": True, "noise": False, "irradiation_flux": None,
         "bias": STRIPS_V, "_files": {"device": content}, "_field_directory": folder,
@@ -339,7 +368,7 @@ def _strips(folder: Path) -> dict:
 def test_strips_over_an_undepleted_layer_have_the_same_capacitances_by_charge_and_by_flux(
     tmp_path: Path,
 ) -> None:
-    # 66.3 um of silicon carbide whose lower part, from about 40 um down to the
+    # 65 um of silicon carbide whose lower part, from about 40 um down to the
     # back plane, is conductive: the strips see the back plane 40 um away.
     import devsim
 
