@@ -2,8 +2,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pytest
+from matplotlib import colors
 
 from raser.supports import figures
 
@@ -161,3 +163,21 @@ def test_integers_gives_a_matplotlib_axis_integer_ticks() -> None:
     axis.set_xlim(0.5, 2.5)
     figures.integers(axis)
     assert all(float(t).is_integer() for t in axis.get_xticks())
+
+
+@pytest.mark.parametrize("three_dimensional", [False, True])
+def test_in_frame_note_sits_on_a_translucent_white_background(three_dimensional) -> None:
+    if three_dimensional:
+        figure = plt.figure()
+        axis = figure.add_subplot(projection="3d")
+    else:
+        figure, axis = figures.new()
+
+    figures.in_frame_note(axis, "12 nodes", three_dimensional=three_dimensional)
+
+    patch = axis.texts[-1].get_bbox_patch()
+    assert patch is not None
+    assert patch.get_facecolor() == pytest.approx(colors.to_rgba("white", alpha=0.8))
+    assert patch.get_alpha() == pytest.approx(0.8)
+    assert patch.get_edgecolor() == colors.to_rgba("none")
+    plt.close(figure)
