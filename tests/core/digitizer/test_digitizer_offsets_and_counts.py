@@ -1,5 +1,7 @@
 """Offsets, sample counts and independence of stored electrodes."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -37,6 +39,50 @@ def test_codes_read_back_at_the_voltage_they_came_from_with_an_offset():
     assert np.abs(error).max() <= settings.lsb_V / 2 * (1 + 1e-9)
     middle, _ = quantize(np.array([[-0.01 - 1e-9, -0.01 + 1e-9]]), settings)
     assert middle.tolist() == [[2**settings.bits // 2 - 1, 2**settings.bits // 2]]
+
+
+@pytest.mark.parametrize("bits", [1, 8, 15])
+def test_adc_clamps_extreme_samples_and_counts_rail_boundaries(bits):
+    settings = replace(_settings(offset_V=-0.01), bits=bits)
+    lower, upper = -0.03, 0.01
+    samples = [
+        [
+            -1e300,
+            1e300,
+            np.nextafter(lower, -np.inf),
+            lower,
+            np.nextafter(lower, np.inf),
+            np.nextafter(upper, -np.inf),
+            upper,
+            np.nextafter(upper, np.inf),
+        ]
+    ]
+    with np.errstate(over="raise", invalid="raise"):
+        codes, clipped = quantize(samples, settings)
+    maximum = (1 << bits) - 1
+    np.testing.assert_array_equal(
+        codes, [[0, maximum, 0, 0, 0, maximum, maximum, maximum]]
+    )
+    np.testing.assert_array_equal(clipped, [5])
+
+
+@pytest.mark.parametrize(
+    "changes, match",
+    [
+        ({"bits": 0}, "bits"),
+        ({"bits": 16}, "bits"),
+        ({"bits": True}, "bits"),
+        ({"bits": 8.5}, "bits"),
+        ({"full_scale_V": 0.0}, "full_scale_V"),
+        ({"full_scale_V": np.nextafter(0.0, 1.0)}, "full_scale_V"),
+        ({"offset_V": np.inf}, "offset_V"),
+        ({"offset_V": 1e300}, "ADC rails"),
+        ({"full_scale_V": 1e308, "offset_V": 1.5e308}, "ADC rails"),
+    ],
+)
+def test_adc_rejects_invalid_bit_depth_or_rails(changes, match):
+    with pytest.raises(ValueError, match=match):
+        replace(_settings(), **changes)
 
 
 class _PhaseZero:

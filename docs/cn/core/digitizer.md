@@ -37,38 +37,38 @@ $$t_k = t_0 + \varphi + k\,T_s + \delta_k,\qquad \varphi \sim U[0, T_s),\qquad \
 
 ### 量化
 
-$N$ 位 ADC 把满量程分成 $2^N$ 档，超出满量程的点截在最大或最小码：
+$N$ 位 ADC 把满量程分成 $2^N$ 档。量化前先把电压钳位到轨限 $V_{\pm}=V_{\text{off}}\pm V_{\text{FS}}/2$。
 
 $$\text{LSB} = \frac{V_{\text{FS}}}{2^N} \tag{3}$$
 
-$$c = \min\!\left(\max\!\left(\left\lfloor \frac{V - V_{\text{off}}}{\text{LSB}} \right\rfloor + 2^{N-1},\ 0\right),\ 2^N - 1\right) \tag{4}$$
+$$V_{\text{clamp}} = \min(\max(V,V_-),V_+), \qquad c = \min\!\left(\max\!\left(\left\lfloor \frac{V_{\text{clamp}} - V_{\text{off}}}{\text{LSB}} \right\rfloor + 2^{N-1},\ 0\right),\ 2^N - 1\right) \tag{4}$$
 
 $$\hat V = \left(c - 2^{N-1} + 0.5\right)\text{LSB} + V_{\text{off}} \tag{5}$$
 
 其中：
 
 - $V_{\text{FS}}$：满量程，$\text{V}$，取组件的 `full_scale_V`；
-- $N$：ADC 位数，取组件的 `bits`；
+- $N$：ADC 位数，取组件的 `bits`，范围为 1 至 15 位；
 - $V$：采样时刻的电压，$\text{V}$；
 - $V_{\text{off}}$：量程中心，$\text{V}$，取组件的 `offset_V`；
 - $c$：码，取值 $0, 1, \dots, 2^N - 1$；
 - $\hat V$：由码换回的电压，$\text{V}$，取该档的中点。
 
-未被截的点上，量化误差 $V - \hat V$ 的均方根为 $\text{LSB}/\sqrt{12}$（文献 [3]）。
+下轨限对应码 $0$，上轨限对应码 $2^N-1$。被截点数统计 $V<V_-$ 或 $V\ge V_+$ 的点。ADC 要求有限的量程中心、有限且分居中心两侧的轨限，以及正且有限的 $\text{LSB}$。输入电压中的 `NaN` 会报错。未被截的点上，量化误差 $V - \hat V$ 的均方根为 $\text{LSB}/\sqrt{12}$（文献 [3]）。
 
 ### 纯噪声道
 
 `readout` 的噪声是平稳高斯噪声，按单边幅度谱密度 $S_V(f)$ 抽取，和信号线性相加，各输出之间互不相关（见[电子学读出](readout.md#给定谱的频域热噪声与时域合成)）。只有噪声的道经带宽和采样后仍是平稳高斯序列，它的谱是：
 
-$$S_d^2(f) = \sum_{m=-\infty}^{\infty} S_V^2\!\left(|f + m f_s|\right)\,\bigl|H(f + m f_s)\bigr|^2,\qquad 0 \le f \le \frac{f_s}{2} \tag{6}$$
+$$S_d^2(f) = \sum_{m=-\infty}^{\infty} Q\!\left(|f + m f_s|\right)\,\bigl|H(|f + m f_s|)\bigr|^2,\qquad 0 < f < \frac{f_s}{2} \tag{6}$$
 
 其中：
 
 - $f_s = 1/T_s$：采样率，$\text{Hz}$；
-- $S_V(f)$：该道的噪声谱资产（见“接口”），$\text{V}/\sqrt{\text{Hz}}$，资产频段之外取零；
+- $Q(f)$：将噪声谱资产的幅度谱密度平方后分段线性插值所得的功率谱密度，$\text{V}^2/\text{Hz}$，资产频段之外取零；
 - $S_d(f)$：采样后序列的单边幅度谱密度，$\text{V}/\sqrt{\text{Hz}}$。
 
-纯噪声道用 `readout` 同一个合成方法（[电子学读出](readout.md#给定谱的频域热噪声与时域合成)的式 (5)–(9)），以 $S_d$ 为谱、$T_s$ 为步长直接抽出 $K$ 个采样电压，再按式 (4) 量化；孔径抖动不改变平稳噪声的统计，这里不加。一条道走不走纯噪声道，对不在触发条件里且沉积能量低于能量 cut 的道由上游在 `current` 之前决定，判断函数见“接口”；多位置实验里某槽位在某事例未命中时，该槽位的全部电极列为纯噪声道（无论该槽位在不在触发条件里），由 `stages/digitizer` 按 `deposit.h5` 的 `detector`、`e` 两列和能量下限判断。
+纯噪声道只积分正频率通带。每个基带 FFT 频格映射到各混叠分支，与噪声谱资产的频段和滤波器通带求交后分别积分。映射到同一格的分支直接相加功率。所得格功率用于 [电子学读出](readout.md#给定谱的频域热噪声与时域合成)的式 (11)–(13)，以 $T_s$ 为步长抽出 $K$ 个采样电压，再按式 (4) 量化。孔径抖动不改变平稳噪声的统计，这里不加。一条道走不走纯噪声道，对不在触发条件里且沉积能量低于能量 cut 的道由上游在 `current` 之前决定，判断函数见“接口”；多位置实验里某槽位在某事例未命中时，该槽位的全部电极列为纯噪声道（无论该槽位在不在触发条件里），由 `stages/digitizer` 按 `deposit.h5` 的 `detector`、`e` 两列和能量下限判断。
 
 ### 纯噪声道与完整路径的对照
 
@@ -96,8 +96,8 @@ $$S_d^2(f) = \sum_{m=-\infty}^{\infty} S_V^2\!\left(|f + m f_s|\right)\,\bigl|H(
    $$V(t) = l(t) + \frac{1}{n_{\text{bin}}}\operatorname{Re}\sum_{j} w_j\,X_j\,|H(f_j)|\,\mathrm{e}^{\mathrm{i}2\pi f_j (t - t_{c})} \tag{7}$$
 
    其中 $f_j = j/(n_{\text{bin}}\Delta t)$，$t_c = t_0 + \Delta t/2$，$w_0 = 1$、内部频点 $w_j = 2$、$n_{\text{bin}}$ 为偶数时奈奎斯特频点 $w = 1$。式 (7) 是带限插值：`readout` 的波形只含其奈奎斯特频率以下的成分，带限插值对它是精确的。
-4. **量化**：按式 (3)、(4) 得码；截断前码 $< 0$ 或 $> 2^N - 1$ 的点数逐电极记为被截点数。
-5. **纯噪声道**：该事例列为纯噪声的各道，按式 (6) 由它的噪声谱资产得 $S_d$，抽 $K$ 个电压再量化；$K$、$\varphi$ 与同一事例的其他道相同。同一条谱的 $S_d$ 只算一次。
+4. **量化**：按式 (3)、(4) 得码，逐电极记录原始电压超出 $[V_-,V_+)$ 的点数。
+5. **纯噪声道**：按式 (6) 在各分支上求频格功率，再抽取并量化 $K$ 个电压。$K$、$\varphi$ 与同一事例的其他道相同。
 6. **写出**：码、被截点数和各电极第一个采样点的时刻 $t_0 + \varphi$ 交给数字化环节写进数字波形文件。
 
 $\varphi$、$\delta_k$ 和纯噪声由 `digitizer` 自己的种子抽取。这个种子由作业的种子派生（见[实验、扫描点与种子](../lifecycle/experiments.md#种子)），进 `digitizer` 节点的指纹，和 `readout` 的种子各自独立。每台设备的 $\varphi$ 由种子、事例号和设备号决定；每个电极的 $\delta_k$ 和纯噪声由种子、事例号和该电极在 `electrodes` 里的下标决定。多位置实验里每个位置各用一个种子，由作业的种子、环节名和位置名派生，各位置的 $\varphi$、$\delta_k$ 和纯噪声互不相同。一个事例的采样点数 $K < 2$ 时报错。
@@ -161,7 +161,7 @@ $\varphi$、$\delta_k$ 和纯噪声由 `digitizer` 自己的种子抽取。这�
 | `index` | `(sum(stored),)`, `int64` | 无 | 存了的电极在 `electrodes` 中从 `0` 起的下标，按 `stored` 切分到各事例 |
 | `t0` | `(sum(stored),)`, `float64` | $\text{s}$ | 该电极第一个采样点的时刻 $t_0 + \varphi$；同一台设备上的电极取值相同 |
 | `noise_only` | `(sum(stored),)`, `bool` | 无 | 该电极是纯噪声道 |
-| `clipped` | `(sum(stored),)`, `int64` | 点 | 该电极被截在最大或最小码的点数 |
+| `clipped` | `(sum(stored),)`, `int64` | 点 | 该电极的采样电压超出 $[V_-,V_+)$ 的点数 |
 | `code` | `(sum(stored * count),)`, `int16` | 无 | 码 $c$，按事例与存了的电极依次展开，每个电极占所属事例的 `count` 个点 |
 
 码按式 (5) 换回电压；电极第 $k$ 点的时刻为该电极的 `t0` $+ k\cdot$`sampling_period`。

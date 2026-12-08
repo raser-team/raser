@@ -1,7 +1,12 @@
 import numpy as np
 import pytest
 
-from raser.core.readout.spectral_noise import noise_from_spectrum
+from raser.core.readout.spectral_noise import (
+    band_power,
+    fft_bin_edges,
+    noise_from_spectrum,
+    power_spectrum,
+)
 
 DT_S = 1e-11
 BINS = 200  # a 2 ns waveform
@@ -26,6 +31,30 @@ def test_white_spectrum_gives_its_rms():
     # white noise: neighbouring bins have nothing to do with one another
     neighbours = np.mean(events[:, 1:] * events[:, :-1]) / events.var()
     assert abs(neighbours) < 0.02
+
+
+def test_spectrum_strictly_above_nyquist_gives_no_noise():
+    nyquist = 1.0 / (2 * DT_S)
+    edges = fft_bin_edges(BINS, DT_S)
+    assert edges[-1] == nyquist
+    # The entire band would have fallen into the old, unclamped Nyquist bin.
+    width = edges[-1] - edges[-2]
+    events = _events([np.nextafter(nyquist, np.inf), nyquist + width], [1e-5] * 2, 4)
+    assert np.var(events) == 0
+    assert not np.any(events)
+
+
+def test_narrow_band_power_survives_a_large_lower_frequency_contribution():
+    frequencies, power = power_spectrum([0, 1, 1.000001, 2], [1e8, 1e8, 1, 1])
+    result = band_power(frequencies, power, np.array([0, 1.000001, 2]))
+    assert result[0] >= 1e16
+    assert result[1] == pytest.approx(0.999999, rel=0, abs=1e-15)
+
+
+def test_bin_integrates_the_local_slope_of_the_power_density():
+    frequencies, power = power_spectrum([1, 3], [0, 2])
+    result = band_power(frequencies, power, np.array([0, 2, 3, 4]))
+    np.testing.assert_array_equal(result, [1, 3, 0])
 
 
 def test_noise_slower_than_the_waveform_is_an_offset_of_each_event():

@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 import math
+from numbers import Integral
 
 
 _COMMON_KEYS = {
@@ -36,6 +37,24 @@ class DigitizerSettings:
     sampling_rate_GSps: float
     full_scale_V: float
     offset_V: float
+
+    def __post_init__(self):
+        if (
+            isinstance(self.bits, bool)
+            or not isinstance(self.bits, Integral)
+            or not 1 <= self.bits <= 15
+        ):
+            raise ValueError("key 'bits' must be an integer from 1 through 15")
+        if number(self.full_scale_V, "full_scale_V") <= 0 or self.lsb_V <= 0:
+            raise ValueError("key 'full_scale_V' must give a positive ADC bin width")
+        offset = number(self.offset_V, "offset_V")
+        lower, upper = self.rails_V
+        if not (
+            math.isfinite(lower) and math.isfinite(upper) and lower < offset < upper
+        ):
+            raise ValueError(
+                "keys 'full_scale_V' and 'offset_V' must give finite ADC rails bracketing the offset"
+            )
 
     @classmethod
     def from_component(cls, name: str, values: dict):
@@ -75,11 +94,7 @@ class DigitizerSettings:
             raise ValueError(
                 "key 'bits' must be an integer from 1 through 15"
             ) from error
-        if (
-            isinstance(values["bits"], bool)
-            or bits != values["bits"]
-            or not 1 <= bits <= 15
-        ):
+        if isinstance(values["bits"], bool) or bits != values["bits"]:
             raise ValueError("key 'bits' must be an integer from 1 through 15")
 
         numbers = {
@@ -96,7 +111,7 @@ class DigitizerSettings:
             number(values["bandwidth_GHz"], "bandwidth_GHz") if has_bandwidth else None
         )
 
-        for key in ("max_sampling_rate_GSps", "sampling_rate_GSps", "full_scale_V"):
+        for key in ("max_sampling_rate_GSps", "sampling_rate_GSps"):
             if numbers[key] <= 0:
                 raise ValueError(f"key '{key}' must be positive")
         if bandwidth is not None and bandwidth <= 0:
@@ -136,3 +151,9 @@ class DigitizerSettings:
     @property
     def lsb_V(self) -> float:
         return self.full_scale_V / (1 << self.bits)
+
+    @property
+    def rails_V(self) -> tuple[float, float]:
+        half_range = float(self.full_scale_V) / 2
+        offset = float(self.offset_V)
+        return offset - half_range, offset + half_range

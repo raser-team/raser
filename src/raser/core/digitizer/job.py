@@ -12,7 +12,7 @@ from .digital_waveforms import (
     create_digitized,
 )
 from .draw import draw_codes, draw_samples
-from .noise_only import noise_codes, sampled_density
+from .noise_only import noise_codes, prepare_sampled_power
 from .quantize import quantize, to_volts
 from .sampling import device_of, sample, sample_count
 from .settings import DigitizerSettings
@@ -105,12 +105,11 @@ def write_digitized(
                 spectrum_density.tobytes(),
             )
             if key not in sampled_cache:
-                sampled_cache[key] = sampled_density(
+                sampled_cache[key] = prepare_sampled_power(
                     frequencies,
                     spectrum_density,
                     settings.response,
                     settings.bandwidth_hz,
-                    1.0 / settings.period_s,
                 )
             generator = np.random.default_rng([seed, event.event, 2, place])
             noise_code, noise_clipped = noise_codes(
