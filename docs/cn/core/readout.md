@@ -366,6 +366,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
 - `draw.py`：提供 `draw_waveform`，使用 `raser.supports.figures` 绘制单事例的输入感应电流与放大器输出电压波形图并保存为 `.png` 与 `.pdf`。
 - `network.py`：计算阻性层网络对点冲击的响应。`impulse_response(my_d, circuit, chain, points_um, dt=10e-12, bins=2000, charge=1e-15)` 逐点将各 RC 格点份额作为首箱矩形脉冲电流调用 `spice.solve`，按 `circuit.outputs` 顺序返回形状 `(points, outputs, bins)` 的输出电压（$\text{V}$）；`admittance(circuit, frequencies_hz)` 对每个读出端口加 $1\ \text{V}$ 交流小信号、其余端口交流接地、感应电流源开路，按式 (8) 返回形状 `(frequencies, outputs, outputs)` 的复数导纳矩阵（$\text{S}$）。
 - `draw_network.py`：绘制阻性层网络冲击响应图与器件网络电路图。`sharing` 绘制各读出电极波形最大绝对值及积分随冲击点 $x$ 的变化，经 `raser.supports.figures.save` 在 `folder` 下存为 `network_sharing.png` 与 `.pdf`；`waveforms` 绘制单个冲击点上各读出电极的输出波形，经 `raser.supports.figures.save` 存为 `network_waveforms.png` 与 `.pdf`；`schematic` 以 `circuit.outputs` 前两个读出节点为端口生成临时 `.cir` 子电路，按元件名前缀添加布局提示（`Rxlayer_`、`Rlayer_` 标 `; right`，`Rylayer_`、`Cpad_` 标 `; up`，`Clayer_` 标 `; down`），调用 `schematic.draw` 绘成 `network_schematic.png`。
+- `draw_chain.py`：`raser readout --draw` 的两种图。`impulse_response` 用 `planar_circuit` 在链的输入端接一个电容，在第一个时间箱置入非零电流并经 `spice.solve` 的箱中心 PWL 电流源注入（峰值 $Q/\Delta t$、底宽 $2\Delta t$、面积为 $Q$ 的对称三角电流脉冲），求负载上的输出电压；`schematic` 把链上各部件的 `schematic.draw` 并排画成 `schematic.png`；`impulse_responses` 画 `impulse_response.png` 和 `impulse_response_<器件>.png`。
 
 ### 核心数据结构
 
