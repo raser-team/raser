@@ -5,6 +5,8 @@ Description:  detector_construction.py
 @version    : 2.0
 """
 
+from typing import Any
+
 from raser.core.deposit.geant4.g4ppyy_runtime import g4b, volumes_to_geant4_on_error
 
 from ..along_beam import check_materials, check_objects, objects_of
@@ -53,7 +55,7 @@ class GeneralDetectorConstruction(g4b.G4VUserDetectorConstruction):
         whose step is limited to maxStep [um]."""
         super().__init__()
         self.solid = {}
-        self.logical = {}
+        self.logical: dict[str, Any] = {}
         self.physical = {}
         # the G4Material of every material built here, by name
         self.materials = {}

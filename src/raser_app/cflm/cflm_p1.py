@@ -1,5 +1,7 @@
 #!/usr/bin/env python3 
 import math
+from typing import Any
+
 from raser.core.deposit.geant4.g4ppyy_runtime import claim_run, g4b, hand_to_geant4, volumes_to_geant4_on_error
 from raser.core.deposit.geant4.detector_construction import SIC, material_of
 g4b.include("G4VUserDetectorConstruction.hh")
@@ -16,6 +18,15 @@ for i in range(2):
 pixelAreaYIndex = []
 for y in range(-3, 3):
     pixelAreaYIndex.append(y) 
+
+# The steps of the run simulate_bunches made, by detector and pad: the event of
+# each step, the energy left in the pad [MeV], the step positions [um, in the
+# frame of the beam pipe] and their energies [MeV].
+s_eventIDs: dict[str, dict[str, list[int]]]
+s_edep_devices: dict[str, dict[str, list[float]]]
+s_p_steps: dict[str, dict[str, list[list[list[float]]]]]
+s_energy_steps: dict[str, dict[str, list[list[float]]]]
+
 
 def simulate_bunches(g4_dic, seed, my_d):
     """Shoot the bunches of g4_dic and give the steps in every pad, each pad
@@ -45,7 +56,7 @@ def simulate_bunches(g4_dic, seed, my_d):
 
     # Geant4 deletes what the run built, whether or not the run got as far
     # as using it: Python deletes none of it.
-    built = []
+    built: list[object] = []
     try:
         _shoot(g4_dic, seed, my_d, built)
     finally:
@@ -102,9 +113,9 @@ class cflmDetectorConstruction(g4b.G4VUserDetectorConstruction):
     @volumes_to_geant4_on_error
     def __init__(self, g4_dic, my_d):
         super().__init__()
-        self.solid = {}
-        self.logical = {}
-        self.physical = {}
+        self.solid: dict[str, Any] = {}
+        self.logical: dict[str, Any] = {}
+        self.physical: dict[str, Any] = {}
         self.checkOverlaps = True
         self.create_world(g4_dic['world'])
         self.detector_list = []
@@ -190,7 +201,7 @@ class cflmDetectorConstruction(g4b.G4VUserDetectorConstruction):
         material_type = self.nist.FindOrBuildMaterial("G4_Galactic")
 
         translation = g4b.G4ThreeVector(object['position_x']*g4b.mm, object['position_y']*g4b.mm, object['position_z']*g4b.mm)
-        visual = g4b.G4VisAttributes(g4b.G4Color(object['colour'][0],object['colour'][1],object['colour'][2]))
+        _visual = g4b.G4VisAttributes(g4b.G4Color(object['colour'][0],object['colour'][1],object['colour'][2]))
         mother = self.physical['world']
 
         VACmin =  object['VACmin']*g4b.mm
@@ -237,10 +248,6 @@ class cflmDetectorConstruction(g4b.G4VUserDetectorConstruction):
             self.compound = material_of(self.nist, "SiC", SIC["density"], SIC["elements"])
         else:
             raise ValueError(f"the Geant4 of cflm builds pads of Si or SiC, not of {material}")
-
-    def Construct(self): 
-        self.fStepLimit.SetMaxAllowedStep(self.maxStep)
-        return self.physical['world']   
 
 class cflmPrimaryGeneratorAction(g4b.G4VUserPrimaryGeneratorAction):
 
@@ -291,9 +298,9 @@ class cflmaSteppingAction(g4b.G4UserSteppingAction):
 class cflmaEventAction(g4b.G4UserEventAction):
 
     def BeginOfEventAction(self, event):
-        self.edepPixelArea = {}
-        self.p_stepPixelArea = {}
-        self.edepStepPixelArea = {}
+        self.edepPixelArea: dict[str, dict[str, float]] = {}
+        self.p_stepPixelArea: dict[str, dict[str, list[list[float]]]] = {}
+        self.edepStepPixelArea: dict[str, dict[str, list[float]]] = {}
         for k in ('I', 'II'):
             self.edepPixelArea[f'detector_{k}'] = {}
             self.p_stepPixelArea[f'detector_{k}'] = {}
@@ -303,7 +310,7 @@ class cflmaEventAction(g4b.G4UserEventAction):
                     self.edepPixelArea[f'detector_{k}'][f'{m}_{n}'] = 0
                     self.p_stepPixelArea[f'detector_{k}'][f'{m}_{n}'] = []
                     self.edepStepPixelArea[f'detector_{k}'][f'{m}_{n}'] = []
-        self.totalDetectEdep = 0
+        self.totalDetectEdep: float = 0
         self.fEnergyPipe = 0       
         self.dividedAreaIndex = []
 
@@ -376,7 +383,7 @@ class cflmaActionInitialization(g4b.G4VUserActionInitialization):
         self.SetUserAction(cflmRunAction())
     def Build(self):
         # Geant4 holds bare pointers to the actions: they are kept here
-        self.actions = [
+        self.actions: list[Any] = [
             cflmPrimaryGeneratorAction(self.par_in,
                                        self.par_direct,
                                        self.par_type,
