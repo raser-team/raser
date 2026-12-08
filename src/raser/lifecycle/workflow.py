@@ -459,8 +459,9 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
             print(f"  {piece.name:<{width}}" + (f"jobs {to_run[piece.name]}" if to_run[piece.name] else "reused"))
         again = again if old and not stale else set()  # nothing to run again in place
         # What the jobs wrote into run.json themselves stays while the run is not out of date.
+        # `waiting` is managed exclusively under `_waiting_lock` in `_write_record` / `_start_again`.
         if not stale:
-            record = {**{key: old[key] for key in old if key not in record}, **record}
+            record = {**{key: old[key] for key in old if key not in record and key != "waiting"}, **record}
         # The slices that those run here read and that do not run here, each
         # with the seed folder that holds it.
         here = {workflow.slices.index(piece) for piece in wanted}
@@ -2208,17 +2209,19 @@ def _write_record(folder, record, entry) -> None:
     """run.json of `folder` holding `record`; `entry`, a command that waits
     for the jobs of the folder, joins the commands listed there now. The list
     is read again under its lock, so that a job taking a command off it and
-    this command adding one do not write over each other. A record with no
-    list of its own keeps the one there."""
+    this command adding one do not write over each other. Any stale `waiting`
+    field in `record` is ignored so the on-disk list under the lock is always
+    authoritative."""
     held = _lock(_waiting_lock(folder), f"the waiting list of {folder}", wait=True)
     try:
         listed = _read(folder / "run.json").get("waiting", [])
+        payload = {key: value for key, value in record.items() if key != "waiting"}
         if entry is not None:
-            record["waiting"] = listed + [entry] * (entry not in listed)
-        elif listed and "waiting" not in record:
+            payload["waiting"] = listed + [entry] * (entry not in listed)
+        elif listed:
             # A run that no command waits for keeps those that wait for the folder.
-            record["waiting"] = listed
-        _write(folder / "run.json", record)
+            payload["waiting"] = listed
+        _write(folder / "run.json", payload)
     finally:
         _close([held])
 

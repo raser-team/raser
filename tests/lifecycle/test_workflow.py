@@ -3189,3 +3189,34 @@ def test_a_waiting_command_joins_those_listed_once(tmp_path: Path) -> None:
     workflow_module._write_record(folder, {"seed": 1}, second)
 
     assert json.loads((folder / "run.json").read_text())["waiting"] == [first, second]
+
+
+# Deliberate mistake that turns this red: honoring `record["waiting"]` in `_write_record`
+# instead of trusting the on-disk waiting list read under `_waiting_lock`.
+def test_stale_rerun_record_does_not_revive_drained_waiter_or_drop_new_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "field"
+    folder.mkdir()
+    entry_a = {"command": ["wait-a"], "cwd": str(tmp_path), "seed_folder": None, "project": None}
+    entry_b = {"command": ["wait-b"], "cwd": str(tmp_path), "seed_folder": None, "project": None}
+    workflow_module._write_record(folder, {"jobs": 1}, entry_a)
+    old_snapshot = workflow_module._read(folder / "run.json")
+
+    monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
+    monkeypatch.setattr(workflow_module, "_run_again", lambda *args: True)
+    workflow_module._start_again(Workflow(name="toy", device=False), old_snapshot, folder, progress=True)
+    assert workflow_module._read(folder / "run.json")["waiting"] == []
+
+    workflow_module._write_record(folder, {"jobs": 1}, entry_b)
+    assert workflow_module._read(folder / "run.json")["waiting"] == [entry_b]
+
+    # Writing a rerun record carrying the pre-drain snapshot must keep wait-b and never revive wait-a.
+    workflow_module._write_record(folder, {**old_snapshot, "jobs": 2}, None)
+    assert workflow_module._read(folder / "run.json")["waiting"] == [entry_b]
+
+    # When the on-disk waiting list is already empty, a stale snapshot must also leave it empty.
+    workflow_module._start_again(Workflow(name="toy", device=False), old_snapshot, folder, progress=True)
+    assert workflow_module._read(folder / "run.json")["waiting"] == []
+    workflow_module._write_record(folder, {**old_snapshot, "jobs": 3}, None)
+    assert workflow_module._read(folder / "run.json").get("waiting", []) == []
