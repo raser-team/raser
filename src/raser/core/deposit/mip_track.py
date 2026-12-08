@@ -7,7 +7,7 @@ import math
 from raser.core.seeding import stream
 
 from .deposits import Deposits, EventDeposits
-from .along_beam import Layout
+from .along_beam import Layout, PlacedSlot
 from .generation import GENERATED_LIMIT
 from .generation import generation
 from .ionization import PAIR_ENERGY_EV
@@ -33,7 +33,7 @@ _SOURCE_KEYS = {
 
 def mip_deposits(
     devices,
-    layout: Layout,
+    layout: Layout | None,
     source: dict,
     events: int | None,
     max_step: float,
@@ -48,8 +48,8 @@ def mip_deposits(
     `generated` tracks; one of the two is None. More than generated_limit
     tracks for the `events` asked for is an error.
 
-    With one slot, the track runs in the coordinates of its device. Keys of
-    source:
+    With one untilted slot, the track runs in the coordinates of its device.
+    A tilted single slot raises ValueError. Keys of source:
         landau_sampling       whether the energy of each deposit fluctuates
         start, end            ends of the track [um]; without them the track
                               goes through the centre from z = 0 to z = l_z
@@ -69,8 +69,8 @@ def mip_deposits(
     With more than one slot, the track starts at the source, the origin of
     the Geant4 world of `layout`, and runs along +z with the slopes drawn
     around 0 (direction_sigma_mrad); start, end and position_range_um are
-    errors. In each slot it is the part of the track inside the active box
-    of the device, cut as above.
+    errors. The ray is clipped to each slot's active box in device coordinates
+    before splitting it into pieces. A slot the ray misses has no deposits.
 
     All deposits of a track are at time 0. An event is recorded when the
     slots hit (the energy [MeV] of the pieces of the slot above 0 and in its
@@ -95,12 +95,19 @@ def mip_deposits(
             )
     multi = len(slots) > 1
     if multi:
+        if layout is None:
+            raise ValueError("multi-slot toy MIP requires a g4setup layout")
         given = sorted({"start", "end", "position_range_um"} & set(source))
         if given:
             raise ValueError(
                 f"keys {given} of the toy MIP source are not read with more than one slot: "
                 "the track starts at the source of the g4setup"
             )
+    elif layout is not None and slots and layout.slot(slots[0]).tilted:
+        raise ValueError(
+            f"single-slot toy MIP does not tilt slot {slots[0]!r}: "
+            "use Geant4, or set the slot tilt to zero and give start/end in device coordinates"
+        )
     tree = parse_require(require, slots)
     generator = stream("toy_mip")
 
@@ -146,31 +153,39 @@ def _clip(start, end, sizes):
     """The part of the segment from start to end inside the box
     [0, l_x] x [0, l_y] x [0, l_z] of `sizes` (the slab method), or None when
     no length of it is inside."""
-    lo, hi = 0.0, 1.0
-    for a, b, size in zip(start, end, sizes):
-        if a == b:
-            if not 0.0 <= a <= size:
+    direction = [b - a for a, b in zip(start, end)]
+    interval = _clip_interval(start, direction, sizes, 1.0, 0.0)
+    if interval is None:
+        return None
+    lo, hi = interval
+    first, last = _along(start, end, lo), _along(start, end, hi)
+    return first, last, math.dist(first, last)
+
+
+def _clip_interval(origin, direction, sizes, hi, tolerance):
+    """Intersect the track's parameter interval [0, hi] with the box slabs."""
+    lo = 0.0
+    for start, velocity, size in zip(origin, direction, sizes):
+        if abs(velocity) <= tolerance:
+            if not 0.0 <= start <= size:
                 return None
             continue
-        near, far = sorted((-a / (b - a), (size - a) / (b - a)))
+        near, far = sorted((-start / velocity, (size - start) / velocity))
         lo, hi = max(lo, near), min(hi, far)
-    if hi <= lo:
+    if hi - lo <= tolerance:
         return None
-    return _along(start, end, lo), _along(start, end, hi)
+    return lo, hi
 
 
 def _along(start, end, fraction):
     return [a + fraction * (b - a) for a, b in zip(start, end)]
 
 
-def _pieces(slot, my_d, start, end, source, generator, max_step):
-    """The pieces (slot, middle, begin, energy) of the part of the track from
-    start to end, in the coordinates of the device, inside its active box."""
-    clipped = _clip(start, end, (my_d.l_x, my_d.l_y, my_d.l_z))
-    if clipped is None:
+def _pieces(slot, my_d, segment, source, generator, max_step):
+    """Split the clipped track into (slot, middle, begin, energy) pieces."""
+    if segment is None:
         return []
-    first, last = clipped
-    length = math.dist(first, last)
+    first, last, length = segment
     if length <= 0:
         return []
     count = _count(source, length, max_step)
@@ -197,7 +212,8 @@ def _single_slot_event(
     number, slot, my_d, source, generator, max_step, windows, tree, coincidence_window_ns
 ):
     start, end = _track_ends(my_d, source, generator)
-    pieces = _pieces(slot, my_d, start, end, source, generator, max_step)
+    segment = _clip(start, end, (my_d.l_x, my_d.l_y, my_d.l_z))
+    pieces = _pieces(slot, my_d, segment, source, generator, max_step)
     energy = sum(piece[3] for piece in pieces)
     if not event_recorded(
         tree, [slot], windows, {slot: energy}, {slot: 0.0}, coincidence_window_ns
@@ -209,26 +225,49 @@ def _single_slot_event(
 def _multi_slot_event(
     number, devices, layout, source, generator, max_step, windows, tree, coincidence_window_ns
 ):
-    slopes = _slopes(source, generator)
+    slope_x, slope_y = _slopes(source, generator)
+    norm = math.hypot(slope_x, slope_y, 1.0)
+    direction = (slope_x / norm, slope_y / norm, 1.0 / norm)
     pieces, energies = [], {}
     for slot, my_d in devices.items():
-        placed = layout.slot(slot)
-        # The world-z bounds bracket the entire tilted slot, including side crossings.
-        z_range = (placed.z, placed.z + placed.thickness) if placed.tilted else placed.active_z
-        front, back = (placed.to_device(*_point_on_track(slopes, z)) for z in z_range)
-        slot_pieces = _pieces(slot, my_d, front, back, source, generator, max_step)
+        segment = _box_segment(layout.slot(slot), direction)
+        slot_pieces = _pieces(slot, my_d, segment, source, generator, max_step)
         energies[slot] = sum(piece[3] for piece in slot_pieces)
         pieces += slot_pieces
     if not event_recorded(
-        tree, list(devices), windows, energies, dict.fromkeys(devices, 0.0),
-        coincidence_window_ns,
+        tree, list(devices), windows, energies, dict.fromkeys(devices, 0.0), coincidence_window_ns
     ):
         return None
     return _event(number, pieces)
 
 
-def _point_on_track(slopes, z):
-    return (slopes[0] * z, slopes[1] * z, z)
+def _box_segment(
+    slot: PlacedSlot, direction: tuple[float, float, float]
+) -> tuple[tuple[float, ...], tuple[float, ...], float] | None:
+    """Clip the ray from the world origin along a unit direction to the active box.
+
+    Return the endpoints in device coordinates and the chord length, all in um.
+    """
+    origin = slot.to_device(0.0, 0.0, 0.0)
+    matrix = slot.matrix
+    local_direction = tuple(
+        sum(row[axis] * component for row, component in zip(matrix, direction))
+        for axis in range(3)
+    )
+    sizes = (slot.l_x, slot.l_y, slot.l_z)
+    interval = _clip_interval(origin, local_direction, sizes, math.inf, 1e-12)
+    if interval is None:
+        return None
+    enter, leave = interval
+    # Clamp endpoints to remove roundoff at the box faces.
+    endpoints = [
+        tuple(
+            min(max(start + distance * velocity, 0.0), size)
+            for start, velocity, size in zip(origin, local_direction, sizes)
+        )
+        for distance in (enter, leave)
+    ]
+    return endpoints[0], endpoints[1], leave - enter
 
 
 def _slopes(source: dict, generator) -> list[float]:
