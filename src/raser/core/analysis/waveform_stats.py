@@ -80,7 +80,7 @@ class WaveformStatistics:
         self.threshold = threshold
         self.amplitude_threshold = amplitude_threshold
         self.data = {}
-        self.waveforms = [[] for i in range(my_d.read_ele_num)]
+        self.waveforms: list[list] = [[] for i in range(my_d.read_ele_num)]
 
     def draw(self, output_path, tag, vis=False):
         if tag is None:
@@ -89,7 +89,7 @@ class WaveformStatistics:
         output_path.mkdir(parents=True, exist_ok=True)
         self.output_path = str(output_path)
 
-        if vis == True:
+        if vis:
             for j in range(self.detector.read_ele_num):
                 canvas = ROOT.TCanvas("canvas", "Canvas", 800, 600)
                 multigraph = ROOT.TMultiGraph("mg","")
@@ -393,7 +393,7 @@ class WaveformStatistics:
         new_data = []
         new_original_x = []
         for i in range(len(data)):
-            if data[i] == None:
+            if data[i] is None:
                 continue
             new_data.append(data[i])
             new_original_x.append(original_x[i])

@@ -69,7 +69,7 @@ def event_times(tables):
                 "the time of an event with several electrodes is not settled"
             )
     names = ["job", "event", "ToA", "ToT", "amplitude", "baseline", "noise", "truth", "CoG"]
-    columns = {name: [] for name in names}
+    columns: dict[str, list] = {name: [] for name in names}
     for place, experiment, nodes, table in tables:
         deposits = slice_file(experiment, nodes, "deposit")
         earliest = {event.event: min(event.t) for event in read_deposits(str(deposits)).events}

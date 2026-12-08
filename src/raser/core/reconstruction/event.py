@@ -31,11 +31,11 @@ class InputWaveform:
         self.pitch_y = pitch_y
         self.CFD = CFD
         self.peak_time = [0 for i in range(read_ele_num)]
-        self.ToA = [0 for i in range(read_ele_num)]
+        self.ToA: list = [0 for i in range(read_ele_num)]
         self.ToT = [0 for i in range(read_ele_num)]
         self.amplitude = [0 for i in range(read_ele_num)] # for charge sensitive pre amp
         self.charge = [0 for i in range(read_ele_num)] # for current sensitive pre amp
-        self.CFD50 = [0 for i in range(read_ele_num)]
+        self.CFD50: list = [0 for i in range(read_ele_num)]
         self.threshold = threshold
         self.amplitude_threshold = amplitude_threshold
 
@@ -60,7 +60,7 @@ class InputWaveform:
         self.get_total_data()
 
     def get_total_data(self):
-        self.data = {}
+        self.data: dict = {}
         if max(self.amplitude) < self.amplitude_threshold:
             self.data["ToA"] = None
             self.data["ToT"] = None
@@ -105,17 +105,17 @@ class InputWaveform:
             ) = get_gravity_center_and_cluster_size(self.amplitude, self.amplitude_threshold)
             self.data["gravity_center_charge"], self.data["cluster_charge"] = ( get_gravity_center_and_cluster_size(self.charge, 0.0)) # TODO: assign a proper value for all DAQ systems
 
-            if self.data["gravity_center_ToT"] != None:
+            if self.data["gravity_center_ToT"] is not None:
                 self.data["gravity_center_ToT_error"] = ( self.data["gravity_center_ToT"] - self.original_x/self.pitch_x
                 )
             else:
                 self.data["gravity_center_ToT_error"] = None
-            if self.data["gravity_center_amplitude"] != None:
+            if self.data["gravity_center_amplitude"] is not None:
                 self.data["gravity_center_amplitude_error"] = ( self.data["gravity_center_amplitude"] - self.original_x/self.pitch_x
                 )
             else:
                 self.data["gravity_center_amplitude_error"] = None
-            if self.data["gravity_center_charge"] != None:
+            if self.data["gravity_center_charge"] is not None:
                 self.data["gravity_center_charge_error"] = ( self.data["gravity_center_charge"] - self.original_x/self.pitch_x
                 )
             else:
@@ -222,7 +222,6 @@ def get_conjoined_time(time_list, amplitude_list=None):
 
 def get_total_amp(amp_list, amp_thres):
     max_amp = max(amp_list)
-    i_max = amp_list.index(max_amp)
     if max_amp == 0:
         return None
     seeds = set()
@@ -242,7 +241,6 @@ def get_total_amp(amp_list, amp_thres):
 
 def get_gravity_center_and_cluster_size(amp_list, amp_thres):
     max_amp = max(amp_list)
-    i_max = amp_list.index(max_amp)
     if max_amp == 0:
         return None, 0
     seeds = set()
@@ -263,7 +261,7 @@ def get_gravity_center_and_cluster_size(amp_list, amp_thres):
 def remove_none(list):
     new_list = []
     for i in list:
-        if i == None:
+        if i is None:
             continue
         new_list.append(i)
     return new_list
