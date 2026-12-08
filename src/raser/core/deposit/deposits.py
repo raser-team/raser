@@ -5,8 +5,8 @@ another; ``count`` cuts them into events.
 
 Datasets, one value per recorded event:
     event     Geant4 event number
-    event_seed  seed of the event, event_seed(seed, event), where the job is
-              seeded
+    event_seed  seed of the event (event_seed(seed, event), or a plain replay
+              seed), where seeded
     count     number of deposits of the event
 Datasets, one value per deposit:
     detector  name of the detector the deposit lies in
@@ -67,8 +67,7 @@ class EventDeposits:
     z_start: list[float] | None = None
     # FWHM [s] of the times around t at which the pairs are made; None: at t
     t_fwhm: list[float] | None = None
-    # the seed the deposits of this event were drawn from; None when the job
-    # was not seeded
+    # the seed the deposits of this event were drawn from; None when unseeded
     event_seed: int | None = None
 
 
@@ -85,7 +84,7 @@ class Deposits:
     # the part of what the source emits that was generated
     generated_fraction: float = 1.0
     # the seed of the job, which the event seeds are derived from; None when
-    # the job was not seeded
+    # unseeded or replayed from a plain event_seed
     seed: int | None = None
 
 
@@ -183,8 +182,8 @@ def write_deposits(path: str, deposits: Deposits) -> None:
         if events and all(seeds)
         else None
     )
-    if events and (file_seed is None) != (event_seeds is None):
-        raise ValueError("deposits.seed and event_seed must be given together or both omitted")
+    if events and file_seed is not None and event_seeds is None:
+        raise ValueError("deposits.seed is set, so every event must carry an event_seed")
     for record in events:
         if record.pairs is None:
             raise ValueError(

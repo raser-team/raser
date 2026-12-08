@@ -167,15 +167,25 @@ def test_write_deposits_refuses_bad_or_unpaired_seeds_without_clobbering(tmp_pat
         1, ["Device"], [10.0], [50.0], [100.0], [0.0], [0.036], pairs=[10000.0],
         event_seed=event_seed(SEED, 1),
     )
+    ev_overflow = EventDeposits(
+        1, ["Device"], [10.0], [50.0], [100.0], [0.0], [0.036], pairs=[10000.0],
+        event_seed=2**63,
+    )
+    ev_zero = EventDeposits(
+        1, ["Device"], [10.0], [50.0], [100.0], [0.0], [0.036], pairs=[10000.0],
+        event_seed=0,
+    )
     path = tmp_path / "existing.h5"
     write_deposits(path, Deposits(1, {}, "any", None, [ev0]))
     before = path.read_bytes()
 
     for bad in (
         Deposits(2, {}, "any", None, [ev0, ev1], seed=SEED),
+        Deposits(2, {}, "any", None, [ev0, ev1], seed=None),
         Deposits(1, {}, "any", None, [ev0], seed=SEED),
-        Deposits(1, {}, "any", None, [ev1], seed=None),
         Deposits(1, {}, "any", None, [ev1], seed=2**63),
+        Deposits(1, {}, "any", None, [ev_overflow], seed=None),
+        Deposits(1, {}, "any", None, [ev_zero], seed=None),
     ):
         with pytest.raises(ValueError):
             write_deposits(path, bad)
@@ -198,9 +208,12 @@ def test_joined_keeps_matching_event_seed_and_refuses_conflicting_ones() -> None
 
 
 def test_toy_mip_single_event_replays_by_start_event_and_plain_event_seed(tmp_path) -> None:
-    full = simulate_deposits(
-        DEVICE, SOURCE, None, None, SEED, WINDOWS, "all", None, True, generated=12
+    batch_path = tmp_path / "batch.h5"
+    written = write_simulated_deposits(
+        batch_path, DEVICE, SOURCE, None, None, SEED, WINDOWS, "all", None, True, generated=12
     )
+    assert written == 12
+    full = read_deposits(batch_path)
     target = full.events[7]
     assert target.event == 7 and target.event_seed == event_seed(SEED, 7)
 
@@ -212,7 +225,8 @@ def test_toy_mip_single_event_replays_by_start_event_and_plain_event_seed(tmp_pa
     assert by_offset.seed == SEED
     assert by_offset.events == [target]
 
-    # plain event_seed replays bit-for-bit even with a different residual job seed
+    # plain event_seed replays bit-for-bit even with a different residual job seed,
+    # both in memory and through write_simulated_deposits -> HDF5 -> read_deposits
     seeding.seed_generators(999)
     by_plain_seed = simulate_deposits(
         DEVICE, SOURCE, None, None, 0, WINDOWS, "all", None, True,
@@ -221,6 +235,24 @@ def test_toy_mip_single_event_replays_by_start_event_and_plain_event_seed(tmp_pa
     assert by_plain_seed.generated_events == 1
     assert by_plain_seed.seed is None
     assert by_plain_seed.events == [target]
+
+    replay_path = tmp_path / "plain-replay.h5"
+    seeding.seed_generators(999)
+    assert (
+        write_simulated_deposits(
+            replay_path, DEVICE, SOURCE, None, None, 0, WINDOWS, "all", None, True,
+            generated=1, start_event=target.event, event_seed=target.event_seed,
+        )
+        == 1
+    )
+    with h5py.File(replay_path, "r") as file:
+        assert "seed" not in file.attrs
+        assert file["event_seed"].dtype == np.dtype("int64")
+        assert file["event_seed"][()].tolist() == [target.event_seed]
+    replayed = read_deposits(replay_path)
+    assert replayed.generated_events == 1
+    assert replayed.seed is None
+    assert replayed.events == [target]
 
     with pytest.raises(ValueError, match="at most"):
         simulate_deposits(DEVICE, SOURCE, None, None, 2**63, WINDOWS, "all", None, True, generated=1)
