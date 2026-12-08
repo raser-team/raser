@@ -172,7 +172,7 @@ class DevsimField:
             DopingUniform = interpolate_2d(DopingNotUniform)
         elif DopingNotUniform['metadata']['dimension'] == 3:
             DopingUniform = interpolate_3d(
-                DopingNotUniform, bins=self.interpolation_bins
+                DopingNotUniform, bins=self.interpolation_bins, axes=self.axes
             )
 
         self.Doping = DopingUniform
@@ -186,7 +186,7 @@ class DevsimField:
             PotentialUniform = interpolate_2d(PotentialNotUniform)
         elif PotentialNotUniform['metadata']['dimension'] == 3:
             PotentialUniform = interpolate_3d(
-                PotentialNotUniform, bins=self.interpolation_bins
+                PotentialNotUniform, bins=self.interpolation_bins, axes=self.axes
             )
 
         self.Potential = PotentialUniform
@@ -214,7 +214,9 @@ class DevsimField:
                 WeightingPotentialUniform = interpolate_2d(WeightingPotentialNotUniform)
             elif WeightingPotentialNotUniform['metadata']['dimension'] == 3:
                 WeightingPotentialUniform = interpolate_3d(
-                    WeightingPotentialNotUniform, bins=self.interpolation_bins
+                    WeightingPotentialNotUniform,
+                    bins=self.interpolation_bins,
+                    axes=self.axes,
                 )
 
             self.WeightingPotential.append(WeightingPotentialUniform)
@@ -239,7 +241,7 @@ class DevsimField:
             TrappingRate_pUniform = interpolate_2d(TrappingRate_pNotUniform)
         elif TrappingRate_pNotUniform['metadata']['dimension'] == 3:
             TrappingRate_pUniform = interpolate_3d(
-                TrappingRate_pNotUniform, bins=self.interpolation_bins
+                TrappingRate_pNotUniform, bins=self.interpolation_bins, axes=self.axes
             )
 
         self.TrappingRate_p = TrappingRate_pUniform
@@ -253,7 +255,7 @@ class DevsimField:
             TrappingRate_nUniform = interpolate_2d(TrappingRate_nNotUniform)
         elif TrappingRate_nNotUniform['metadata']['dimension'] == 3:
             TrappingRate_nUniform = interpolate_3d(
-                TrappingRate_nNotUniform, bins=self.interpolation_bins
+                TrappingRate_nNotUniform, bins=self.interpolation_bins, axes=self.axes
             )
 
         self.TrappingRate_n = TrappingRate_nUniform
