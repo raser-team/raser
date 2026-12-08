@@ -226,7 +226,7 @@ The table below lists all built-in physical constants and hard-coded algorithmic
 3. **Validate output tag and optionally plot overlaid waveforms (`draw(output_path, tag, vis=False)`)**:
    - If `tag is None`, raise `ValueError: Waveform statistics output tag must be explicit`.
    - Create directory `Path(output_path).mkdir(parents=True, exist_ok=True)`.
-   - If `vis == True`, for each electrode $j \in [0, \text{read\_ele\_num} - 1]$, iterate through `self.waveforms[j]` breaking when `count > 100` (at most the first `101` waveforms per electrode), build a `ROOT.TMultiGraph`, and save `waveform_electrode_<j>.pdf` and `.png`.
+   - If `vis is True`, for each electrode $j \in [0, \text{read\_ele\_num} - 1]$, iterate through `self.waveforms[j]` breaking when `count > 100` (at most the first `101` waveforms per electrode), build a `ROOT.TMultiGraph`, and save `waveform_electrode_<j>.pdf` and `.png`.
 4. **Binned Gaussian fit of timing distributions (`time_resolution_fit`)**: Filter `None` via `remove_none` on `self.data["ToA"]` and on every key of `self.data` that starts with `"CFD"` in turn:
    - Take `x2_min = min(data)` and `x2_max = sorted(data)[len(data) - 1]` (if `data` is empty, catch `ValueError`, print `"No valid data for <model>"`, and set `x2_min = 0`, `x2_max = 0`), with default `n2_bin = 100`.
    - If `model.startswith("CFD")` and `len(data) >= 20`, set `x2_min` and `x2_max` to the elements of `sorted_data` at indices `int(0.02 * (len(sorted_data) - 1))` and `int(0.98 * (len(sorted_data) - 1))`, and set `n2_bin = 30`.

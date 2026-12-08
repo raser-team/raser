@@ -416,6 +416,8 @@ def test_float32_hit_times_and_window_are_compared_in_double_precision():
     exact = np.float32(float(late) - float(early))
     assert float(exact) == float(late) - float(early)
     assert coincidence_time(expression, {"a": early, "b": late}, exact) == float(late)
+    # a float32 window and float64 times: 5e-9 of the window behind it is outside
+    assert coincidence_time(expression, {"a": 0.0, "b": 1.000000005}, np.float32(1.0)) is None
 
 
 def test_equal_hit_times_coincide_in_any_window():

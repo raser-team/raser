@@ -266,7 +266,7 @@ When the device's `electrodes` is `"pixel"`, the event table carries five more c
   - `threshold`, `amplitude_threshold` (`float`, $\text{V}$): per-electrode crossing threshold and cluster seed amplitude threshold;
   - `original_x` (`float`, same units as `pitch_x`): true $x$ coordinate of the incident track;
   - `peak_time` (`list[int]`, dimensionless): list of peak sample indices per electrode;
-  - `ToA`, `ToT`, `CFD50` (`list[float | None]`, $\text{s}$): per-electrode lists of arrival time, time over threshold, and 50% constant-fraction timing;
+  - `ToA`, `ToT`, `CFD50` (`list[float | None]`, $\text{s}$): per-electrode lists of arrival time, time over threshold, and constant-fraction timing at the fraction `CFD` (the attribute is named `CFD50` for every fraction);
   - `amplitude`, `charge` (`list[float]`, $\text{V}$): per-electrode lists of peak amplitude and sum of absolute sample values;
   - `data` (`dict[str, float | int | None]`): single-event summary dictionary containing `"ToA"` ($\text{s}$), `"ToT"` ($\text{s}$), `"amplitude"` ($\text{V}$), `"charge"` ($\text{V}$), `cfd_label(CFD)` (`"CFD50"` by default, $\text{s}$), `"gravity_center_ToT"` / `"_amplitude"` / `"_charge"` (0-based electrode index), `"cluster_size_ToT"` / `"_amplitude"` / `"cluster_charge"` (count), `"gravity_center_ToT_error"` / `"_amplitude_error"` / `"_charge_error"` (relative position error in units of `pitch_x`), and `"original_x"` (same units as `pitch_x`).
 

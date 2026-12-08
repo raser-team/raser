@@ -119,7 +119,7 @@ class WaveformStatistics:
         output_path.mkdir(parents=True, exist_ok=True)
         self.output_path = str(output_path)
 
-        if vis:
+        if vis is True:
             for j in range(self.detector.read_ele_num):
                 canvas = ROOT.TCanvas("canvas", "Canvas", 800, 600)
                 multigraph = ROOT.TMultiGraph("mg","")

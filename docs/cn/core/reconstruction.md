@@ -266,7 +266,7 @@ $$(x_p, y_p) = \bigl((i_x + 0.5)\,p_x,\ (i_y + 0.5)\,p_y\bigr), \qquad (\bar{x}_
   - `threshold`, `amplitude_threshold`（`float`，$\text{V}$）：单电极过阈阈值与团簇种子幅度阈值；
   - `original_x`（`float`，与 `pitch_x` 同单位）：入射径迹真实 $x$ 坐标；
   - `peak_time`（`list[int]`，无量纲）：各电极峰值所在的采样点下标列表；
-  - `ToA`, `ToT`, `CFD50`（`list[float | None]`，$\text{s}$）：各电极过阈到达时间、过阈持续时间与 50% 恒比定时列表；
+  - `ToA`, `ToT`, `CFD50`（`list[float | None]`，$\text{s}$）：各电极过阈到达时间、过阈持续时间与比例 `CFD` 处的恒比定时列表（属性名对任何比例都是 `CFD50`）；
   - `amplitude`, `charge`（`list[float]`，$\text{V}$）：各电极峰值幅度与采样点绝对值总和列表；
   - `data`（`dict[str, float | int | None]`）：单事例汇总字典，含 `"ToA"`（$\text{s}$）、`"ToT"`（$\text{s}$）、`"amplitude"`（$\text{V}$）、`"charge"`（$\text{V}$）、`cfd_label(CFD)`（缺省为 `"CFD50"`，$\text{s}$）、`"gravity_center_ToT"` / `"_amplitude"` / `"_charge"`（从 `0` 起的电极下标）、`"cluster_size_ToT"` / `"_amplitude"` / `"cluster_charge"`（个）、`"gravity_center_ToT_error"` / `"_amplitude_error"` / `"_charge_error"`（以 `pitch_x` 为单位的相对位置误差）及 `"original_x"`（与 `pitch_x` 同单位）。
 

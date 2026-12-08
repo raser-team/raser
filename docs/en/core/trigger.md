@@ -35,7 +35,7 @@ A standalone trigger device computes the hit time $t_s$ for each slot: the earli
 
 $$t_{\text{trig}} = \min\Bigl\{\, t \in \{t_s\} \;:\; E\bigl(\{\, s : t - W \le t_s \le t \,\}\bigr)\ \text{is true} \Bigr\} \tag{3}$$
 
-where $E(\cdot)$ is the value of the logic expression when the given slots are treated as hits and the rest as misses; when no time window is applied, $W = \infty$. Times and the window are compared in double precision, and a hit whose $t - t_s$ exceeds $W$ by less than $10^{-9}\,W$ counts as inside the window, so a hit exactly one window behind stays inside. Events for which Eq. (3) has no solution are not recorded. See [trigger components](../components/trigger.md#coincidence-conditions) for how the logic expression is written.
+where $E(\cdot)$ is the value of the logic expression when the given slots are treated as hits and the rest as misses; when no time window is applied, $W = \infty$. Times and the window are compared in double precision, and a hit whose $t - t_s$ exceeds $W$ by not more than $10^{-9}\,W$ counts as inside the window, so a hit exactly one window behind stays inside. Events for which Eq. (3) has no solution are not recorded. See [trigger components](../components/trigger.md#coincidence-conditions) for how the logic expression is written.
 
 ## Algorithm
 

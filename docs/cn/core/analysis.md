@@ -226,7 +226,7 @@ $$R_{\text{core}} = R(\mathcal{C}) \tag{17}$$
 3. **校验输出标签并可选绘制叠加波形（`draw(output_path, tag, vis=False)`）**：
    - 若 `tag is None`，抛出 `ValueError: Waveform statistics output tag must be explicit`。
    - 创建目录 `Path(output_path).mkdir(parents=True, exist_ok=True)`。
-   - 若 `vis == True`，对每个电极 $j \in [0, \text{read\_ele\_num} - 1]$ 遍历 `self.waveforms[j]`，以计数器 `count` 控制当 `count > 100` 时跳出循环（每电极最多绘制前 `101` 条波形），构造 `ROOT.TMultiGraph` 并保存 `waveform_electrode_<j>.pdf` 与 `.png`。
+   - 若 `vis is True`，对每个电极 $j \in [0, \text{read\_ele\_num} - 1]$ 遍历 `self.waveforms[j]`，以计数器 `count` 控制当 `count > 100` 时跳出循环（每电极最多绘制前 `101` 条波形），构造 `ROOT.TMultiGraph` 并保存 `waveform_electrode_<j>.pdf` 与 `.png`。
 4. **定时分布分箱高斯拟合（`time_resolution_fit`）**：依次对 `self.data["ToA"]` 与 `self.data` 里每个以 `"CFD"` 开头的键调用 `remove_none` 滤除 `None`：
    - 取 `x2_min = min(data)`、`x2_max = sorted(data)[len(data) - 1]`（若 `data` 为空触发 `ValueError`，打印 `"No valid data for <model>"` 并取 `x2_min = 0`、`x2_max = 0`），默认 `n2_bin = 100`。
    - 若 `model.startswith("CFD")` 且 `len(data) >= 20`，在排序列表 `sorted_data` 中取下标 `int(0.02 * (len(sorted_data) - 1))` 与 `int(0.98 * (len(sorted_data) - 1))` 对应的值作为 `x2_min` 与 `x2_max`，并改取 `n2_bin = 30`。
