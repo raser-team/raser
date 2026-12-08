@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import warnings
 
 import numpy as np
 import pytest
@@ -87,25 +88,92 @@ def test_a_pad_index_that_is_not_an_integer_is_refused() -> None:
 
 @pytest.mark.parametrize(
     "bad",
-    [True, False, 0, 0.0, -1.0, -1.0e-9, float("nan"), float("inf"), float("-inf"), "1.0", None],
+    [
+        True,
+        False,
+        np.bool_(True),
+        0,
+        0.0,
+        -1.0,
+        -1.0e-9,
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+        "1.0",
+        None,
+        2**1024,
+        np.complex128(1 + 2j),
+        np.timedelta64(1, "ns"),
+    ],
 )
-def test_invalid_time_bin_is_refused_before_writing_any_files(tmp_path, bad) -> None:
-    with pytest.raises(ValueError, match=r"analysis\.time_bin_ns"):
-        flux(np.array([70.1e-9]), np.array([0]), ["pad1"], {"pad1": 1.0e-4}, bad)
+def test_invalid_time_bin_is_refused_before_writing_any_files(
+    tmp_path, monkeypatch, bad
+) -> None:
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with pytest.raises(ValueError, match=r"analysis\.time_bin_ns"):
+            flux(np.array([70.1e-9]), np.array([0]), ["pad1"], {"pad1": 1.0e-4}, bad)
+    assert not caught
 
     out = tmp_path / "point-out"
-    with pytest.raises(ValueError, match=r"analysis\.time_bin_ns"):
-        write_hbf_point([], out, bad)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with pytest.raises(ValueError, match=r"analysis\.time_bin_ns"):
+            write_hbf_point([], out, bad)
+    assert not caught
     assert not out.exists()
     assert not (out / "result.json").exists()
     assert not (out / "hits.h5").exists()
 
-    if not (isinstance(bad, float) and not np.isfinite(bad)):
-        root = tmp_path / "exp"
-        root.mkdir(exist_ok=True)
-        (root / "config.json").write_text(json.dumps({"analysis": {"time_bin_ns": bad}}))
+    root = tmp_path / "exp"
+    root.mkdir(exist_ok=True)
+    config_file = root / "config.json"
+    if isinstance(bad, (np.bool_, np.complex128, np.timedelta64)) or (
+        isinstance(bad, float) and not np.isfinite(bad)
+    ):
+        config_file.write_text("{}\n")
+        monkeypatch.setattr(
+            json, "loads", lambda _text: {"analysis": {"time_bin_ns": bad}}
+        )
+    else:
+        config_file.write_text(json.dumps({"analysis": {"time_bin_ns": bad}}))
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
         with pytest.raises(ValueError, match=r"analysis\.time_bin_ns"):
             analyse(root)
+    assert not caught
+    assert list(root.iterdir()) == [config_file]
+
+
+def test_subnormal_ns_time_bin_underflowing_seconds_is_refused_cleanly(tmp_path) -> None:
+    tiny_ns = float(np.nextafter(0.0, np.inf))
+    tiny_s = tiny_ns * 1.0e-9
+    assert tiny_ns > 0.0 and tiny_s == 0.0
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with pytest.raises(ValueError, match=r"analysis\.time_bin_ns"):
+            flux(np.array([70.1e-9]), np.array([0]), ["pad1"], {"pad1": 1.0e-4}, tiny_s)
+    assert not caught
+
+    out = tmp_path / "point-tiny"
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with pytest.raises(ValueError, match=r"analysis\.time_bin_ns"):
+            write_hbf_point([], out, tiny_s)
+    assert not caught
+    assert not out.exists()
+
+    root = tmp_path / "exp-tiny"
+    root.mkdir()
+    config_file = root / "config.json"
+    config_file.write_text(json.dumps({"analysis": {"time_bin_ns": tiny_ns}}))
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with pytest.raises(ValueError, match=r"analysis\.time_bin_ns"):
+            analyse(root)
+    assert not caught
+    assert list(root.iterdir()) == [config_file]
 
 
 def test_flux_uses_strict_half_open_bins_on_last_and_internal_edges() -> None:

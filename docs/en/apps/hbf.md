@@ -106,7 +106,7 @@ The user-configurable keys are listed below. "Value in Example" lists the values
 | `digitizer.full_scale_V`, `digitizer.offset_V` | `null`, `null` | $\text{V}$ | Each job sets the range once from its own waveforms (see the [digitizer stage](../stages/digitizer.md)); the $\alpha$ pulses reach volts and their size is not known beforehand |
 | `digitizer.sampling_rate_GSps` | `16` | $\text{GS/s}$ | Sampling rate |
 | `reconstruction.threshold`, `reconstruction.amplitude_threshold` | `10.0`, `10.0` | $\text{mV}$ | Threshold-crossing timing threshold and cluster-seed channel amplitude threshold for pixel waveforms (events recorded by `trigger` in which a seed is found are marked as `selected`) |
-| `analysis.time_bin_ns` | `1.0` | $\text{ns}$ | The time bin $\Delta t$ of the flux of Eq. (1); must be a finite positive non-boolean number or an error is raised before writing outputs |
+| `analysis.time_bin_ns` | `1.0` | $\text{ns}$ | The time bin $\Delta t$ of the flux of Eq. (1); must be a finite positive real number (non-boolean and still positive when converted to seconds), or an error is raised before writing outputs |
 
 All other underlying physical and numerical parameters (4H-SiC electron-hole pair creation energy `7.83 eV` (A. Gsponer et al., NIM A 1064 (2024) 169412, doi:10.1016/j.nima.2024.169412) and Fano factor `0.128` (S. K. Chaudhuri, K. J. Zavalla, K. C. Mandal, Appl. Phys. Lett. 102 (2013) 031109, doi:10.1063/1.4776703), drift time-window and time-step profiles, `ngspice` noise-analysis lower frequency bound `1e3 Hz` and temperature `27 °C`) are hardcoded in the `core` modules. Mobility models are registered by name and selected by name in the device file; 4H-SiC uses `"Das"` by default.
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import math
+import numbers
 from functools import partial
 from pathlib import Path
 
@@ -103,12 +104,28 @@ def pad_areas(experiment, nodes):
     }
 
 
-def _check_time_bin(value, name: str = "analysis.time_bin_ns") -> float:
-    """Validate that a time-bin width is a finite positive number (not a bool)."""
-    if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, float, np.number)):
+def _check_time_bin(
+    value, name: str = "analysis.time_bin_ns", *, scale: float = 1.0
+) -> float:
+    """Validate that a time-bin width is a finite positive real number (not a bool)."""
+    if isinstance(value, (bool, np.bool_, np.timedelta64)) or not isinstance(
+        value, numbers.Real
+    ):
         raise ValueError(f"{name} = {value!r} must be a finite positive number")
-    width = float(value)
-    if not math.isfinite(width) or width <= 0.0:
+    try:
+        width = float(value)
+    except (TypeError, ValueError, OverflowError) as error:
+        raise ValueError(
+            f"{name} = {value!r} must be a finite positive number"
+        ) from error
+    with np.errstate(over="ignore", under="ignore"):
+        scaled = width * scale
+    if not (
+        math.isfinite(width)
+        and width > 0.0
+        and math.isfinite(scaled)
+        and scaled > 0.0
+    ):
         raise ValueError(f"{name} = {value!r} must be a finite positive number")
     return width
 
@@ -304,7 +321,7 @@ def analyse(root):
     config = json.loads((Path(root) / "config.json").read_text())
     if "analysis" not in config or "time_bin_ns" not in config["analysis"]:
         raise KeyError("analysis.time_bin_ns: the time bin of the flux [ns]")
-    time_bin_ns = _check_time_bin(config["analysis"]["time_bin_ns"])
+    time_bin_ns = _check_time_bin(config["analysis"]["time_bin_ns"], scale=1.0e-9)
     return collect(
         root,
         write=partial(write_hbf_point, time_bin=time_bin_ns * 1.0e-9),
