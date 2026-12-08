@@ -437,6 +437,24 @@ def _hint(line):
     return line
 
 
+def _schematic_size(circuit):
+    """The RC nodes and the elements of `circuit`, and the RC-node limit of
+    its schematic: MAX_SCHEMATIC_2D_NODES for a grid (one with `Rylayer_`
+    resistors along y), MAX_SCHEMATIC_1D_NODES for a row."""
+    # Only a 2D grid has resistors along y; a 1D coupled strip row uses
+    # resistive_grid(n, 1) which emits Rxlayer_ without Rylayer_.
+    is_grid = any(line.startswith("Rylayer_") for line in circuit.lines)
+    node_limit = MAX_SCHEMATIC_2D_NODES if is_grid else MAX_SCHEMATIC_1D_NODES
+    return len(circuit.sources), len(circuit.lines), node_limit
+
+
+def schematic_drawn(circuit):
+    """Whether `schematic` draws `circuit`: False when it has more RC nodes
+    or elements than the schematic limits."""
+    nodes, elements, node_limit = _schematic_size(circuit)
+    return nodes <= node_limit and elements <= MAX_SCHEMATIC_ELEMENTS
+
+
 def schematic(circuit, folder):
     """Draw the circuit of a device into folder/network_schematic.png, and
     return that path; None when the network is too large to draw.
@@ -457,13 +475,8 @@ def schematic(circuit, folder):
         raise ValueError(
             "The circuit of the network has no read-out: its schematic cannot be drawn"
         )
-    # Only a 2D grid has resistors along y; a 1D coupled strip row uses
-    # resistive_grid(n, 1) which emits Rxlayer_ without Rylayer_.
-    is_grid = any(line.startswith("Rylayer_") for line in circuit.lines)
-    nodes = len(circuit.sources)
-    elements = len(circuit.lines)
-    node_limit = MAX_SCHEMATIC_2D_NODES if is_grid else MAX_SCHEMATIC_1D_NODES
-    if nodes > node_limit or elements > MAX_SCHEMATIC_ELEMENTS:
+    if not schematic_drawn(circuit):
+        nodes, elements, node_limit = _schematic_size(circuit)
         print(
             f"INFO: readout: skipping network_schematic.png ({nodes} RC nodes, "
             f"{elements} elements exceed schematic limit of {node_limit} nodes / "

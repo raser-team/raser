@@ -599,30 +599,73 @@ def _draw_network_figures(folder, my_d, circuit, points_um, voltage, mode, sheet
     return written
 
 
-def _network_complete(folder, mode):
+def _network_figures(mode, circuit):
+    """The files under plots/ of a node of `mode` for `circuit`: the .png and
+    .pdf of the layout, the waveforms and, in a scan, the sharing; and the
+    schematic when the circuit is small enough to draw."""
+    stems = ["network_layout", "network_waveforms"]
+    if mode == "scan":
+        stems.append("network_sharing")
+    names = [f"{stem}{suffix}" for stem in stems for suffix in (".png", ".pdf")]
+    if network_plots.schematic_drawn(circuit):
+        names.append("network_schematic.png")
+    return names
+
+
+def _missing_figures(plots, mode, circuit):
+    """The figures of `_network_figures` that the folder `plots` lacks."""
+    plots = Path(plots)
+    return [
+        name
+        for name in _network_figures(mode, circuit)
+        if not (plots / name).is_file()
+    ]
+
+
+def _network_complete(folder, mode, circuit):
     """Whether the node holds its file and every figure its mode draws."""
     folder = Path(folder)
-    plots = folder / "plots"
-    names = ["network_layout.png", "network_waveforms.png"]
-    if mode == "scan":
-        names.append("network_sharing.png")
-    return (folder / "network.h5").is_file() and all(
-        (plots / name).is_file() for name in names
+    return (folder / "network.h5").is_file() and not _missing_figures(
+        folder / "plots", mode, circuit
     )
 
 
 def _replace_plots(plots_dir, my_d, circuit, points_um, voltage, mode, sheet_ohm):
-    """Draw all figures into a staging sibling folder and atomically replace `plots_dir`."""
+    """Draw all figures into the staging folder `plots.part`, check that it
+    holds every figure of `_network_figures`, and only then swap it in for
+    `plots_dir`. The old `plots_dir` is moved aside to `plots.old` and put
+    back when the swap fails; a failed drawing or check leaves it as it was.
+    A `plots.old` left by an interrupted swap is put back first when
+    `plots_dir` is gone, and removed otherwise."""
     plots_dir = Path(plots_dir)
     staging = plots_dir.with_name(plots_dir.name + ".part")
+    retired = plots_dir.with_name(plots_dir.name + ".old")
+    if retired.exists():
+        if plots_dir.exists():
+            shutil.rmtree(retired)
+        else:
+            os.replace(retired, plots_dir)
     if staging.exists():
         shutil.rmtree(staging)
     written = _draw_network_figures(
         staging, my_d, circuit, points_um, voltage, mode, sheet_ohm
     )
-    if plots_dir.exists():
-        shutil.rmtree(plots_dir)
-    os.replace(staging, plots_dir)
+    missing = _missing_figures(staging, mode, circuit)
+    if missing:
+        raise RuntimeError(
+            f"{staging}: {', '.join(missing)} not written; {plots_dir} is kept"
+        )
+    moved = plots_dir.exists()
+    if moved:
+        os.replace(plots_dir, retired)
+    try:
+        os.replace(staging, plots_dir)
+    except BaseException:
+        if moved:
+            os.replace(retired, plots_dir)
+        raise
+    if moved:
+        shutil.rmtree(retired)
     return [plots_dir / path.name for path in written]
 
 
@@ -695,7 +738,7 @@ def draw_network(kwargs):
     held = cast("IO[str] | None", nodes.lock(node_dir))
     try:
         record = nodes.found(node_dir, inputs)
-        if record is not None and _network_complete(node_dir, mode):
+        if record is not None and _network_complete(node_dir, mode, circuit):
             note = nodes.code_differs(record, code)
             if note is not None:
                 print(note)
