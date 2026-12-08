@@ -164,7 +164,7 @@ $\varphi$、$\delta_k$ 和纯噪声由 `digitizer` 自己的种子抽取。这�
 | `pulse_edge` | 变长字符串数组 | 无 | 与 `electrodes` 一一对应的脉冲方向，照抄 `readout` 文件 |
 | `device` | 字符串 | 无 | 所用的数字化器组件名 |
 
-读取仅固定量程的旧版稀疏 `digitizer.h5` 时，若核心属性（含 `pre_window` 及有限且 `lsb_V > 0` 的量程属性）齐全而同时缺少 `range_from` 与 `range_beyond`，按旧固定量程布局视为 `range_from = "config"`、`range_beyond = 0`；仅缺其一或任一核心属性缺失仍报错。
+读取仅固定量程的旧版稀疏 `digitizer.h5` 时，若全部核心属性齐全且有效（非负有限 `pre_window`、正有限 `sampling_period` 与 `lsb_V`、有限 `offset_V`、正整数 `bits`（$1$–$15$）与 `channels`、非空 `device`、合法 `electrodes` 及逐通道匹配的 `pulse_edge`）而同时缺少 `range_from` 与 `range_beyond`，按旧固定量程布局视为 `range_from = "config"`、`range_beyond = 0`；仅缺其一或任一核心属性缺失或非法仍报错。
 
 **数据集（Datasets）**
 

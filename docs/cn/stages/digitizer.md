@@ -95,7 +95,7 @@ $$Q_1', Q_3' = \operatorname{percentile}(m, [25, 75]),\qquad \text{lower} = \min
   | 属性（`attrs`） | `sampling_period` | 标量，`float64` | $\text{s}$ | 采样间隔 $T_s$ |
   | 属性（`attrs`） | `lsb_V` | 标量，`float64` | $\text{V}$ | 每档电压 LSB |
   | 属性（`attrs`） | `offset_V` | 标量，`float64` | $\text{V}$ | 量程中心 |
-  | 属性（`attrs`） | `range_from` | 标量，字符串 | 无 | 量程的来源，`"config"`、`"waveforms"` 或 `"none"`（读回同时缺 `range_from` 与 `range_beyond` 且含有效固定量程属性的旧稀疏文件时视为 `"config"`） |
+  | 属性（`attrs`） | `range_from` | 标量，字符串 | 无 | 量程的来源，`"config"`、`"waveforms"` 或 `"none"`（读回同时缺 `range_from` 与 `range_beyond` 且核心属性齐全有效的旧稀疏文件时视为 `"config"`） |
   | 属性（`attrs`） | `range_beyond` | 标量，整数 | 个 | 由波形定量程时，采样极值超出 `lower` 或 `upper` 的事例数；`range_from` 为 `"config"` 或 `"none"` 时为 0（读回上述旧稀疏文件时视为 `0`） |
   | 属性（`attrs`） | `bits` | 标量，整数 | 位 | ADC 位数 $N$ |
   | 属性（`attrs`） | `channels` | 标量，整数 | 个 | 一台设备的通道数 |

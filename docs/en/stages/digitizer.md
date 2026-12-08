@@ -95,7 +95,7 @@ Fixed instrument parameters come from the component file. To override them in `c
   | Attribute (`attrs`) | `sampling_period` | scalar, `float64` | $\text{s}$ | Sampling period $T_s$ |
   | Attribute (`attrs`) | `lsb_V` | scalar, `float64` | $\text{V}$ | Voltage per step (LSB) |
   | Attribute (`attrs`) | `offset_V` | scalar, `float64` | $\text{V}$ | Range center |
-  | Attribute (`attrs`) | `range_from` | scalar, string | None | Where the range came from, `"config"`, `"waveforms"` or `"none"` (older sparse files lacking both `range_from` and `range_beyond` with valid fixed-range attributes are read as `"config"`) |
+  | Attribute (`attrs`) | `range_from` | scalar, string | None | Where the range came from, `"config"`, `"waveforms"` or `"none"` (older sparse files lacking both `range_from` and `range_beyond` with complete, valid core attributes are read as `"config"`) |
   | Attribute (`attrs`) | `range_beyond` | scalar, integer | events | Events with sampled extrema outside `lower` or `upper` when the waveforms set the range; 0 when `range_from` is `"config"` or `"none"` (read as `0` for those older sparse files) |
   | Attribute (`attrs`) | `bits` | scalar, integer | bits | ADC resolution $N$ |
   | Attribute (`attrs`) | `channels` | scalar, integer | count | Number of channels per unit |

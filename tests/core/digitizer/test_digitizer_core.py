@@ -233,6 +233,63 @@ def test_legacy_digitizer_file_with_non_finite_lsb_is_refused(tmp_path):
         read_digitized(path)
 
 
+@pytest.mark.parametrize(
+    ("attr", "bad_value"),
+    [
+        ("pre_window", float("nan")),
+        ("pre_window", -1.0e-9),
+        ("pre_window", float("inf")),
+        ("pre_window", True),
+        ("sampling_period", 0.0),
+        ("sampling_period", -1.0e-10),
+        ("sampling_period", float("nan")),
+        ("sampling_period", float("inf")),
+        ("lsb_V", 0.0),
+        ("lsb_V", -1.0),
+        ("lsb_V", float("inf")),
+        ("offset_V", float("nan")),
+        ("offset_V", float("inf")),
+        ("bits", 0),
+        ("bits", -1),
+        ("bits", 16),
+        ("bits", 8.5),
+        ("bits", True),
+        ("channels", 0),
+        ("channels", -2),
+        ("channels", 2.5),
+        ("channels", True),
+        ("device", ""),
+        ("device", "   "),
+        ("pulse_edge", ["sideways"]),
+        ("pulse_edge", ["rising", "falling"]),
+    ],
+)
+def test_legacy_digitizer_file_with_invalid_core_attribute_is_refused(
+    tmp_path, attr, bad_value
+):
+    path = tmp_path / f"legacy-bad-{attr}.h5"
+    _baseline_sparse_file(path)
+    with h5py.File(path, "a") as file:
+        if attr == "pulse_edge":
+            del file.attrs[attr]
+            file.attrs.create(attr, bad_value, dtype=h5py.string_dtype())
+        else:
+            file.attrs[attr] = bad_value
+
+    with pytest.raises(ValueError):
+        read_digitized(path)
+
+
+def test_digitizer_file_missing_electrodes_attribute_raises_value_error(tmp_path):
+    path = tmp_path / "no-electrodes.h5"
+    _baseline_sparse_file(path)
+    with h5py.File(path, "a") as file:
+        del file.attrs["electrodes"]
+
+    with pytest.raises(ValueError, match="missing digitizer attribute 'electrodes'"):
+        read_digitized(path)
+
+
 @pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf])
 def test_quantize_refuses_non_finite_samples(bad):
     with pytest.raises(ValueError, match="finite voltages"):

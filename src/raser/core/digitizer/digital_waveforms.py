@@ -1,6 +1,7 @@
 """Sparse, append-only HDF5 files of digitised waveforms."""
 
 import math
+import numbers
 import os
 from dataclasses import dataclass
 
@@ -126,6 +127,76 @@ def _check_pulse_edge(pulse_edge, electrodes):
         )
 
 
+def _legacy_attr_error(path, attr_name: str) -> ValueError:
+    return ValueError(
+        f"{path} is missing digitizer attribute 'range_from' and has invalid {attr_name}"
+    )
+
+
+def _unwrap_scalar(raw, attr_name: str, path):
+    if isinstance(raw, np.ndarray):
+        if raw.ndim != 0:
+            raise _legacy_attr_error(path, attr_name)
+        return raw.item()
+    return raw
+
+
+def _decode_legacy_text_sequence(raw, attr_name: str, path) -> list[str]:
+    arr = np.asarray(raw)
+    if arr.ndim != 1:
+        raise _legacy_attr_error(path, attr_name)
+    items: list[str] = []
+    for item in arr.tolist():
+        if isinstance(item, bytes):
+            try:
+                item = item.decode()
+            except UnicodeDecodeError as error:
+                raise _legacy_attr_error(path, attr_name) from error
+        if not isinstance(item, str):
+            raise _legacy_attr_error(path, attr_name)
+        items.append(item)
+    return items
+
+
+def _legacy_finite_float(raw, attr_name: str, path) -> float:
+    raw = _unwrap_scalar(raw, attr_name, path)
+    if isinstance(raw, (bool, np.bool_, np.timedelta64)) or not isinstance(
+        raw, numbers.Real
+    ):
+        raise _legacy_attr_error(path, attr_name)
+    try:
+        value = float(raw)
+    except (TypeError, ValueError, OverflowError) as error:
+        raise _legacy_attr_error(path, attr_name) from error
+    if not math.isfinite(value):
+        raise _legacy_attr_error(path, attr_name)
+    return value
+
+
+def _legacy_positive_int(raw, attr_name: str, path) -> int:
+    raw = _unwrap_scalar(raw, attr_name, path)
+    if isinstance(raw, (bool, np.bool_, np.timedelta64)) or not isinstance(
+        raw, numbers.Integral
+    ):
+        raise _legacy_attr_error(path, attr_name)
+    value = int(raw)
+    if value <= 0:
+        raise _legacy_attr_error(path, attr_name)
+    return value
+
+
+def _legacy_device_name(raw, path) -> str:
+    raw = _unwrap_scalar(raw, "device", path)
+    if isinstance(raw, (bytes, np.bytes_)):
+        try:
+            raw = bytes(raw).decode()
+        except UnicodeDecodeError as error:
+            raise _legacy_attr_error(path, "device") from error
+    if not isinstance(raw, (str, np.str_)) or not str(raw).strip():
+        raise _legacy_attr_error(path, "device")
+    return str(raw)
+
+
 def create_digitized(path, electrodes, attributes: DigitizerFileSettings, pulse_edge):
     """Create a digitizer file with all attributes and empty datasets."""
     if not isinstance(attributes, DigitizerFileSettings):
@@ -199,6 +270,8 @@ def append_digitized(
         create_digitized(path, electrodes, attributes, pulse_edge)
     with h5py.File(str(path), "a") as file:
         _check_layout(file, path)
+        if "electrodes" not in file.attrs:
+            raise ValueError(f"{path} is missing digitizer attribute 'electrodes'")
         if file.attrs["electrodes"].tolist() != electrodes:
             raise ValueError(
                 f"{path} holds waveforms of electrodes {file.attrs['electrodes'].tolist()}, not {electrodes}"
@@ -244,10 +317,10 @@ def read_digitized(path):
     """Read a complete digitizer file and reconstruct every sparse event."""
     with h5py.File(str(path), "r") as file:
         _check_layout(file, path)
-        electrodes = file.attrs["electrodes"].tolist()
+        if "electrodes" not in file.attrs:
+            raise ValueError(f"{path} is missing digitizer attribute 'electrodes'")
         if "pulse_edge" not in file.attrs:
             raise ValueError(f"{path} is missing digitizer attribute 'pulse_edge'")
-        pulse_edge = file.attrs["pulse_edge"].tolist()
         required_attrs = (
             "sampling_period",
             "lsb_V",
@@ -264,30 +337,56 @@ def read_digitized(path):
                 f"{path} has no pre_window: the digitizer of this version did "
                 "not write it; run the digitizer again"
             )
-        pre_window = float(file.attrs["pre_window"])
-        period = float(file.attrs["sampling_period"])
-        lsb = float(file.attrs["lsb_V"])
-        offset = float(file.attrs["offset_V"])
         has_range_from = "range_from" in file.attrs
         has_range_beyond = "range_beyond" in file.attrs
         if has_range_from != has_range_beyond:
             missing_attr = "range_beyond" if has_range_from else "range_from"
             raise ValueError(f"{path} is missing digitizer attribute {missing_attr!r}")
         if has_range_from:
+            electrodes = file.attrs["electrodes"].tolist()
+            pulse_edge = file.attrs["pulse_edge"].tolist()
+            pre_window = float(file.attrs["pre_window"])
+            period = float(file.attrs["sampling_period"])
+            lsb = float(file.attrs["lsb_V"])
+            offset = float(file.attrs["offset_V"])
             range_from = file.attrs["range_from"]
             if isinstance(range_from, bytes):
                 range_from = range_from.decode()
             range_beyond = int(file.attrs["range_beyond"])
+            bits = int(file.attrs["bits"])
+            device = file.attrs["device"]
+            if isinstance(device, bytes):
+                device = device.decode()
+            channels = int(file.attrs["channels"])
         else:
-            if not (math.isfinite(lsb) and lsb > 0 and math.isfinite(offset)):
-                raise ValueError(f"{path} is missing digitizer attribute 'range_from'")
+            electrodes = _decode_legacy_text_sequence(
+                file.attrs["electrodes"], "electrodes", path
+            )
+            pulse_edge = _decode_legacy_text_sequence(
+                file.attrs["pulse_edge"], "pulse_edge", path
+            )
+            _check_pulse_edge(pulse_edge, electrodes)
+            pre_window = _legacy_finite_float(
+                file.attrs["pre_window"], "pre_window", path
+            )
+            if pre_window < 0.0:
+                raise _legacy_attr_error(path, "pre_window")
+            period = _legacy_finite_float(
+                file.attrs["sampling_period"], "sampling_period", path
+            )
+            if period <= 0.0:
+                raise _legacy_attr_error(path, "sampling_period")
+            lsb = _legacy_finite_float(file.attrs["lsb_V"], "lsb_V", path)
+            if lsb <= 0.0:
+                raise _legacy_attr_error(path, "lsb_V")
+            offset = _legacy_finite_float(file.attrs["offset_V"], "offset_V", path)
+            bits = _legacy_positive_int(file.attrs["bits"], "bits", path)
+            if bits > 15:
+                raise _legacy_attr_error(path, "bits")
+            channels = _legacy_positive_int(file.attrs["channels"], "channels", path)
+            device = _legacy_device_name(file.attrs["device"], path)
             range_from = "config"
             range_beyond = 0
-        bits = int(file.attrs["bits"])
-        device = file.attrs["device"]
-        if isinstance(device, bytes):
-            device = device.decode()
-        channels = int(file.attrs["channels"])
         numbers, counts, stored = (
             file[name][()] for name in ("event", "count", "stored")
         )

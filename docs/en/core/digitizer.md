@@ -164,7 +164,7 @@ The digitizer stage writes this module's output to `nodes/digitizer/<node_id>/di
 | `pulse_edge` | variable-length string array | none | Pulse direction corresponding one-to-one with `electrodes`, copied verbatim from the `readout` file |
 | `device` | string | none | Name of the digitizer component used |
 
-When reading an older fixed-range sparse `digitizer.h5` that has all core attributes (including `pre_window` and finite `lsb_V > 0`, `offset_V`) but lacks both `range_from` and `range_beyond`, `read_digitized` treats it as the fixed-range layout with `range_from = "config"` and `range_beyond = 0`; missing only one of the two or any core attribute still raises an error.
+When reading an older fixed-range sparse `digitizer.h5` that has complete, valid core attributes (finite `pre_window >= 0`, finite `sampling_period > 0` and `lsb_V > 0`, finite `offset_V`, positive integer `bits` in 1–15 and `channels`, non-empty `device`, valid `electrodes`, and matching `pulse_edge`) but lacks both `range_from` and `range_beyond`, `read_digitized` treats it as the fixed-range layout with `range_from = "config"` and `range_beyond = 0`; missing only one of the two or any missing or invalid core attribute still raises an error.
 
 **Datasets**
 
