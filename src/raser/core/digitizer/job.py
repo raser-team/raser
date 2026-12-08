@@ -21,6 +21,18 @@ from .sampling import device_of, sample, sample_count
 from .settings import DigitizerSettings
 
 
+def _check_count(event, dt, settings: DigitizerSettings):
+    """Return the sampling points of an event; refuse fewer than 2."""
+    count = sample_count(event.voltage.shape[1], dt, settings.period_s)
+    if count < 2:
+        raise ValueError(
+            f"event {event.event} has {count} sampling points; its waveform of "
+            f"{event.voltage.shape[1] * dt} s with sampling period "
+            f"{settings.period_s} s needs at least 2"
+        )
+    return count
+
+
 def _range_from_waveforms(readout, settings, seed):
     """Sample every event as the job does and return the range they need.
 
@@ -40,11 +52,10 @@ def _range_from_waveforms(readout, settings, seed):
         def rng_electrode(place, e=event.event):
             return np.random.default_rng([seed, e, 1, place])
 
+        _check_count(event, readout.dt, settings)
         _, sampled = sample(
             event.voltage, readout.dt, places, settings, rng_device, rng_electrode
         )
-        if sampled.size == 0:  # the main loop refuses this event with its count
-            continue
         maxima.append(float(sampled.max()))
         minima.append(float(sampled.min()))
     full_scale_V, offset_V, lower, upper, beyond = range_from_waveforms(
@@ -110,13 +121,7 @@ def write_digitized(
         def rng_electrode(place, e=event.event):
             return np.random.default_rng([seed, e, 1, place])
 
-        count = sample_count(event.voltage.shape[1], readout.dt, settings.period_s)
-        if count < 2:
-            raise ValueError(
-                f"event {event.event} has {count} sampling points; its waveform of "
-                f"{event.voltage.shape[1] * readout.dt} s with sampling period "
-                f"{settings.period_s} s needs at least 2"
-            )
+        count = _check_count(event, readout.dt, settings)
         phase, sampled = sample(
             event.voltage, readout.dt, places, settings, rng_device, rng_electrode
         )

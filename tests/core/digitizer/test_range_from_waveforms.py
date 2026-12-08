@@ -213,3 +213,13 @@ def test_a_span_too_narrow_for_the_end_codes_is_refused():
     upper = float(np.nextafter(lower, np.inf))
     with pytest.raises(ValueError, match=re.escape("digitizer.full_scale_V")):
         range_from_waveforms([upper], [lower], 8)
+
+
+# Deliberate change: the count check dropped from the first pass, so the event
+# of one sampling point reaches the range as a flat waveform.
+def test_an_event_of_one_sampling_point_is_refused_for_its_count(tmp_path):
+    readout_path = tmp_path / "readout.h5"
+    # two bins of 50 ps hold one sampling period of 62.5 ps
+    _append(readout_path, 1, np.array([[0.01, 0.02]]))
+    with pytest.raises(ValueError, match="needs at least 2"):
+        _digitize(readout_path, tmp_path / "digitizer.h5", _settings())

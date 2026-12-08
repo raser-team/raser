@@ -58,7 +58,7 @@ $$\hat V = \left(c - 2^{N-1} + 0.5\right)\text{LSB} + V_{\text{off}} \tag{5}$$
 
 ### 量程由波形定
 
-`digitizer.full_scale_V` 和 `digitizer.offset_V` 都为 `null` 时，`job.py` 的 `write_digitized` 先把一个节点（一个作业、一个位置）的每个带电极的事例按式 (2) 采样一遍，取每个事例各电极上的最大值 $M_i$ 和最小值 $m_i$。量程每个作业各定一次，同一个扫描点的各作业可以不同。$M$、$m$ 为各事例 $M_i$、$m_i$ 的集合，$Q_1$、$Q_3$ 为用 `np.percentile(..., [25, 75])` 取的四分位数，$\mathrm{IQR} = Q_3 - Q_1$，远栅栏取
+`digitizer.full_scale_V` 和 `digitizer.offset_V` 都为 `null` 时，`job.py` 的 `write_digitized` 先把一个节点（一个作业、一个位置）的每个带电极的事例按式 (2) 采样一遍（$K < 2$ 的事例在这一遍就报错），取每个事例各电极上的最大值 $M_i$ 和最小值 $m_i$。量程每个作业各定一次，同一个扫描点的各作业可以不同。$M$、$m$ 为各事例 $M_i$、$m_i$ 的集合，$Q_1$、$Q_3$ 为用 `np.percentile(..., [25, 75])` 取的四分位数，$\mathrm{IQR} = Q_3 - Q_1$，远栅栏取
 
 $$\text{upper} = \max\{M_i : M_i \le Q_3(M) + 3\,\mathrm{IQR}(M)\},\qquad \text{lower} = \min\{m_i : m_i \ge Q_1(m) - 3\,\mathrm{IQR}(m)\}$$
 

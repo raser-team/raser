@@ -58,7 +58,7 @@ The lower rail maps to code $0$ and the upper rail to $2^N-1$. The clipped count
 
 ### Range from the Waveforms
 
-When both `digitizer.full_scale_V` and `digitizer.offset_V` are `null`, `write_digitized` in `job.py` first samples every event with an electrode of one node (one job, one position) by Eq. (2), taking the maximum $M_i$ and minimum $m_i$ over its electrodes. The range is set once per job, so the jobs of one scan point can differ. With $M$, $m$ the sets of the $M_i$, $m_i$, $Q_1$, $Q_3$ the quartiles from `np.percentile(..., [25, 75])`, and $\mathrm{IQR} = Q_3 - Q_1$, the far fences are
+When both `digitizer.full_scale_V` and `digitizer.offset_V` are `null`, `write_digitized` in `job.py` first samples every event with an electrode of one node (one job, one position) by Eq. (2) (an event with $K < 2$ is refused in this pass already), taking the maximum $M_i$ and minimum $m_i$ over its electrodes. The range is set once per job, so the jobs of one scan point can differ. With $M$, $m$ the sets of the $M_i$, $m_i$, $Q_1$, $Q_3$ the quartiles from `np.percentile(..., [25, 75])`, and $\mathrm{IQR} = Q_3 - Q_1$, the far fences are
 
 $$\text{upper} = \max\{M_i : M_i \le Q_3(M) + 3\,\mathrm{IQR}(M)\},\qquad \text{lower} = \min\{m_i : m_i \ge Q_1(m) - 3\,\mathrm{IQR}(m)\}$$
 
