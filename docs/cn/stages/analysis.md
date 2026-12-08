@@ -19,7 +19,7 @@ raser analysis examples/HPK-Si-PiN/signal
 
 ### 单点统计与分布图
 
-每个扫描点汇总测的是同一件事的全部已完成作业，不论种子、每个作业的事例数和 `plots`，规则见[片与重跑](../lifecycle/slices.md)。程序先算全部事例的电荷收集效率（事例数不少于 `2` 时画出 `efficiency.png`、`efficiency.pdf`）。再对单电极重建结果取出选中事例的各定时量与最早沉积时刻 `truth`，写入 `events.h5`，画出 `amplitude.png`、`amplitude.pdf`。最后对 `ToA`、`CoG` 与各 `CFD*` 通道计算 `time - truth` 的核心宽度，画出 `time_difference` 与 `resolution_of_fraction`，各有 `.png`、`.pdf`。
+每个扫描点汇总测的是同一件事的全部已完成作业，不论种子、每个作业的事例数和 `plots`，规则见[片与重跑](../lifecycle/slices.md)。程序先算全部事例的电荷收集效率（事例数不少于 `2` 时画出 `efficiency.png`、`efficiency.pdf`）。再从各选中事例的团簇种子电极读取定时量与最早沉积时刻 `truth`，写入 `events.h5`，画出 `amplitude.png`、`amplitude.pdf`。最后对 `ToA`、`CoG` 与各 `CFD*` 通道计算 `time - truth` 的核心宽度，画出 `time_difference` 与 `resolution_of_fraction`，各有 `.png`、`.pdf`。
 
 样本不足时作业照常完成：效率不足 `2` 个事例、全点 `0` 事例，或任一时间通道有效样本不足 `20` 个，原因写进 `result.json` 对应的 `error` 字段，相应的图跳过。某个作业在 `deposit` 里录得 `0` 个事例时，它的下游环节随之跳过，统计时也跳过它。
 
@@ -109,7 +109,7 @@ raser analysis examples/HPK-Si-PiN/signal
 | `PICOSECOND` | `1.0e-12` | $\text{s}$ | `plots.py`、`across_points.py`；将时间差、拟合窗口与时间分辨由 $\text{s}$ 换算为 $\text{ps}$ |
 | `MILLIVOLT` | `1.0e-3` | $\text{V}$ | `plots.py`；将脉冲幅度与幅度阈值由 $\text{V}$ 换算为 $\text{mV}$（`timing.py` 的 `table_setting` 同按 `1.0e-3` 换算为 $\text{mV}$ 并 `round(..., 9)`） |
 | `KEV_PER_MEV` | `1.0e3` | $\text{keV}/\text{MeV}$ | `across_points.py`；将沉积能量由 $\text{MeV}$ 换算为 $\text{keV}$ |
-| `EDGE_SIGN` | `{"rising": 1.0, "falling": -1.0}` | 无 | 导入自 `raser.core.reconstruction.event_table`，在 `timing.py` 的 `event_times` 中将首电极脉冲边沿映射为极性符号 `polarity` |
+| `EDGE_SIGN` | `{"rising": 1.0, "falling": -1.0}` | 无 | 导入自 `raser.core.reconstruction.event_table`，在 `timing.py` 的 `event_times` 中将用于取时的种子电极脉冲边沿映射为极性符号 `polarity` |
 | 效率最少事例数（字面量） | `2` | 个 | `collection.py` 的 `efficiency_spread`；计算收集效率均值、均值标准误与样本标准差（`ddof=1`）所需的最少事例数 |
 | 能量分辨率最少样本数（字面量） | `2` | 个 | `core/analysis/resolution.py` 的 `fwhm_over_mean`；收集电荷与读出幅度的 FWHM/均值所需的最少样本数 |
 | `MINIMUM_EVENTS` | `20` | 个 | 定义于 `raser.core.analysis.resolution`，在 `timing.py` 的 `time_widths` 调用 `core_width` 时生效；单通道非 `NaN` 样本数及首轮窗口内样本数下限 |
@@ -141,7 +141,7 @@ raser analysis examples/HPK-Si-PiN/signal
    ```python
    (round(table.threshold / 1.0e-3, 9), round(table.amplitude_threshold / 1.0e-3, 9), table.fractions, tuple(table.edges))
    ```
-   若不同作业得到的设置集合大小大于 `1`，抛出：
+   两个阈值、`fractions` 的值及顺序、各电极边沿须在作业间一致。零行表可省略边沿，其余设置仍参与比较。设置不一致时抛出：
    ```text
    ValueError: the jobs of the point were reconstructed with different settings: <settings>
    ```
@@ -159,14 +159,9 @@ raser analysis examples/HPK-Si-PiN/signal
    - 若 `count < 2`，`efficiency_spread` 抛出 `TooFewValues`，消息为 `<count> events in the point, a mean and a spread need at least 2`。`write_point` 捕获后写入 `result["collection"] = {"events": count, "error": str(too_few)}`，向 `missing` 追加 `no efficiency: <too_few>`，并跳过 `efficiency.png`。
    - 若 `count >= 2`，计算样本标准差 `spread = float(np.std(efficiencies, ddof=1))`、均值 `mean = float(np.mean(efficiencies))` 与均值标准误 `mean_error = spread / np.sqrt(count)`，写入 `result["collection"]`，并调用 `plots.draw_efficiencies` 画出 `efficiency.png`（`60` 箱直方图，均值处画虚线，`150 dpi`）。
 4. **全点 0 事例提前结束**：若 `len(efficiencies) == 0`，写入 `result["timing"] = {"events": 0, "selected": 0, "error": "the jobs recorded no event"}`，向 `missing` 追加 `"no time resolution: the jobs recorded no event"`，写出 `result.json` 并返回 `"; ".join(missing)`。
-5. **提取单电极选中事例时间与真值（`event_times`）**：
-   - 局限：`analysis` 现在只统计单电极的结果，多电极的统计还没做。先检查 `tables` 中每个表；若任一表满足 `len(table.electrodes) > 1`，抛出：
-
-     ```text
-     NotImplementedError: <len> electrodes; the time of an event with several electrodes is not settled
-     ```
-
-     原因是 `analysis` 现在只为单电极器件定义了事例时间。
+5. **提取种子电极时间与真值（`event_times`）**。
+   - 定时使用 `hits="signal"` 的波形表。通常按 `selected` 取事例。含 `clusters` 的像素表只取恰有一个团簇的事例，发现多团簇时抛出 `ValueError`。
+   - 从 `cluster_seed` 读取该事例的种子电极下标。只有旧表缺少这列时，才从该事例的电极中选幅度最大的电极，忽略 `NaN`，并列时取最小下标。旧表中待取时事例幅度全为 `NaN` 时抛出 `ValueError`。种子下标越界，或者待取时事例的种子为 `-1`，也抛出 `ValueError`。
    - 对每条 `(place, folder, index, table)`，经 `slice_file(folder, index, "deposit")` 找到该作业的沉积文件 `deposits`，构造映射 `earliest = {event.event: min(event.t) for event in read_deposits(str(deposits)).events}`（单位 `s`）。逐条检查 `table.columns["event"]` 中的全部事例号 `number`（含未选中事例）；若 `number not in earliest`，抛出：
 
      ```text
@@ -174,7 +169,8 @@ raser analysis examples/HPK-Si-PiN/signal
      ```
 
      原因是同一作业的沉积文件与重建表不匹配；清理并重跑该作业。
-   - 取布尔掩码 `chosen = table.columns["selected"]`，按选中事例抽取：`job`（填充 `float(place)`）、`event`、第 `0` 号电极的 `ToA`、`ToT`、`amplitude`、`baseline`、`noise`、`CoG`、`truth`（`earliest[number]`），以及每个恒比比例 `(k, part)` 对应的 `CFD<percent>`（键名取自 `cfd_labels(table.fractions)`，取 `rows["CFD"][chosen, 0, k]`；两个比例的键名相同时 `cfd_labels` 抛出 `ValueError`）。全部作业按列拼接，统计总事例数 `count = sum(len(table) for *_, table in tables)` 与极性符号 `polarity = EDGE_SIGN[tables[0][3].edges[0]]`。
+   - 从同一个种子电极读取 `ToA`、`ToT`、`amplitude`、`baseline`、`noise`、`CoG` 和每项 `CFD`，并记录作业下标、事例号与最早沉积时刻 `truth`。`CFD` 的形状必须与事例数、电极数及比例数一致，比例须通过 `constant_fractions` 校验，并由 `cfd_labels` 按百分数的六位有效数字生成互异的 `CFD<percent>` 键名。
+   - 按作业拼接结果，`count` 包含重建表里的所有事例。种子边沿须一致，否则抛出 `ValueError`。统一边沿决定 `polarity` 为 `+1.0` 或 `-1.0`。没有可用于定时的事例时，沿用元数据里统一的边沿，缺少统一边沿时返回 `None`。零行表参与设置校验，并贡献空数组，跳过读取该作业的沉积文件。
 6. **写出 `events.h5` 与幅度直方图**：创建 `events.h5`，将 `job` 与 `event` 转为 `int64`、其余列保持 `float64` 写入同名一维数据集。初始化 `result["timing"] = {"events": count, "selected": len(times["truth"]), "polarity": polarity}`，并调用 `plots.draw_amplitudes` 画出 `amplitude.png`、`amplitude.pdf`（幅度与 `tables[0][3].amplitude_threshold` 均除以 `figures.UNIT["mV"]` 换算为 `mV`，`60` 箱直方图，图例写 `<n> of <N> events`，阈值处画黑色虚线，图例写 `threshold <阈值> mV`）。
 7. **计算各通道时间分辨与绘制时间图（`time_widths`）**：按 `["ToA", "CoG"]` 及 `times` 中全部 `CFD*` 键顺序遍历通道 `name`：
    - 计算时间差 `difference = times[name] - times["truth"]`（`s`），令 `found = ~np.isnan(difference)`，调用 `core_width(difference[found])`（算法见 `core/analysis`）并附带 `"missing": int(np.sum(~found))`。
@@ -213,7 +209,7 @@ raser analysis examples/HPK-Si-PiN/signal
 - `src/raser/stages/analysis/files.py`：提供 `slice_file` 与 `job_file`，找到一个作业的上游文件，并在文件缺失时核查该作业 `deposit` 节点里的 `deposit.h5`，区分正常 0 事例作业与缺失报错。
 - `src/raser/stages/analysis/collection.py`：提供 `event_efficiencies` 与 `efficiency_spread`，核对电流与重建事例号一致，调用 `collection_efficiency` 计算逐事例收集效率并汇总均值、均值标准误与样本标准差。 另提供 `event_charges`（逐事例收集电荷，与 `event_efficiencies` 共用事例号核对）与 `energy_resolution`（对一组样本调用 `mad_core_resolution`，把样本不足与无核心转成 `error`）。
 - `src/raser/stages/analysis/signals.py`：提供 `event_energies`（逐事例灵敏层沉积能量）、`energy_spread`（均值与样本标准差）与 `mean_current`（一个点全部记录事例的平均感应电流，按重叠比例并到公共时间轴）。
-- `src/raser/stages/analysis/timing.py`：提供 `table_setting`、`point_tables`、`event_times`、`time_widths` 与独立汇总接口 `point_resolution`，负责同点重建参数校验、单电极检查、最早沉积时刻 `truth` 提取以及各时间通道核心宽度拟合。
+- `src/raser/stages/analysis/timing.py`：提供 `table_setting`、`point_tables`、`event_times`、`time_widths` 与独立汇总接口 `point_resolution`，负责同点重建参数校验、种子电极取时、最早沉积时刻 `truth` 提取以及各时间通道核心宽度拟合。
 - `src/raser/stages/analysis/point.py`：提供 `write_point`，串联单个扫描点的表加载、效率计算、时间提取、`events.h5` 与 `result.json` 落盘以及四张单点图绘制，并捕获 `TooFewValues` 转为结果中的 `error` 字段。
 - `src/raser/stages/analysis/plots.py`：封装四张单点分布图的 `matplotlib` 绘制函数：`draw_efficiencies`、`draw_amplitudes`、`draw_differences` 与 `draw_fractions`。
 - `src/raser/stages/analysis/across_points.py`：提供 `scanned_options` 与 `write_points`，提取各点间变化的选项，写出 `points.json` 并在单一数值扫描变量下绘制 `trend`。 并在同一条件下写出收集电荷与读出幅度的 `energy_resolution` 图。另提供 `write_signals`，写出各点平均感应电流叠图 `currents` 与沉积能量叠图 `deposited_energy`。
@@ -252,7 +248,7 @@ raser analysis examples/HPK-Si-PiN/signal
 - **`<实验文件夹>/points.json`**：参数表，给出每个扫描点各环节的节点号。
 - **`deposit` 节点里的 `deposit.h5`**：文件格式见[能量沉积与电离（`core/deposit`）](../core/deposit.md)。本环节只读取事例数 `len(events)` 、每个事例最早沉积步时刻 `min(event.t)`（$\text{s}$）与各沉积步能量 `e`（$\text{MeV}$）之和。
 - **`current` 节点里的 `current.h5`**：文件格式见[载流子漂移与感应电流（`core/current`）](../core/current.md)。本环节读取每个事例的 `event`、`charge`（$\text{C}$）与 `pairs`（对）；跨点的电流叠图另读 `dt`、每个事例的 `t0`（$\text{s}$）与各电极电流 `current`（$\text{A}$）。
-- **`reconstruction` 节点里的 `reconstruction.h5`**：文件格式见[事件重建（`core/reconstruction`）](../core/reconstruction.md)。本环节读取属性 `electrodes`、`threshold`（$\text{V}$）、`amplitude_threshold`（$\text{V}$）、`fractions`、`edge` 及数据集 `event`、`selected`、`ToA`、`ToT`、`amplitude`、`baseline`、`noise`、`CoG`、`CFD`。
+- **`reconstruction` 节点里的 `reconstruction.h5`**：文件格式见[事件重建（`core/reconstruction`）](../core/reconstruction.md)。本环节读取属性 `electrodes`、`threshold`（$\text{V}$）、`amplitude_threshold`（$\text{V}$）、`fractions`、`edge`、`hits` 及数据集 `event`、`selected`、`cluster_seed`（旧表可缺）、`clusters`（像素表）、`ToA`、`ToT`、`amplitude`、`baseline`、`noise`、`CoG`、`CFD`。
 
 ### 写出的文件
 

@@ -14,6 +14,9 @@ from raser.core.readout.waveforms import append_waveforms
 from raser.core.deposit.deposits import Deposits
 from raser.core.deposit.deposits import EventDeposits
 from raser.core.deposit.deposits import write_deposits
+from raser.core.reconstruction.event_table import empty_signal_event_table
+from raser.core.reconstruction.event_table import read_event_table
+from raser.core.reconstruction.event_table import write_event_table
 
 # a negative triangle [V]: 2 mV per bin up to 10 mV in bin 6, then down again
 TRIANGLE = 1.0e-3 * np.array([0.0, 0, -2, -4, -6, -8, -10, -8, -6, -4, -2, 0, 0])
@@ -131,11 +134,163 @@ def test_fractions_within_one_percent_keep_their_own_columns(tmp_path) -> None:
     assert times["CFD20.4"] == pytest.approx(starts + 1.5e-9 + 20.4 * 5.0e-11, rel=1e-9, abs=0)
 
 
-def test_several_electrodes_are_refused(tmp_path) -> None:
+def _two_electrode_table(tmp_path):
     _job(tmp_path, 0, [(0.0, 1.0)], electrodes=("left", "right"))
+    _reconstructed([_of(tmp_path, 0)])
+    path = _slice(tmp_path, 0, "reconstruction")
+    table = read_event_table(path)
+    table.edges = ["falling", "rising"]
+    table.fractions = (0.5,)
+    table.columns.update(
+        {
+            "cluster_seed": np.array([1], dtype="int64"),
+            "amplitude": np.array([[12.0e-3, 8.0e-3]]),
+            "ToA": np.array([[2.0e-9, 5.0e-9]]),
+            "ToT": np.array([[3.0e-9, 6.0e-9]]),
+            "CoG": np.array([[4.0e-9, 7.0e-9]]),
+            "baseline": np.array([[1.0e-3, 2.0e-3]]),
+            "noise": np.array([[0.1e-3, 0.2e-3]]),
+            "CFD": np.array([[[4.5e-9], [7.5e-9]]]),
+        }
+    )
+    return path, table
 
-    with pytest.raises(NotImplementedError, match="2 electrodes"):
-        event_times(point_tables(_reconstructed([_of(tmp_path, 0)])))
+
+@pytest.mark.parametrize("pixel", [False, True], ids=["strip", "pixel"])
+def test_waveform_quantities_and_polarity_all_come_from_the_seed(
+    tmp_path, pixel
+) -> None:
+    path, table = _two_electrode_table(tmp_path)
+    if pixel:
+        table.columns["clusters"] = np.array([1], dtype="int64")
+    write_event_table(path, table)
+
+    count, polarity, times = event_times(point_tables([_of(tmp_path, 0)]))
+
+    assert (count, polarity) == (1, 1.0)
+    assert times["amplitude"].tolist() == [8.0e-3]
+    assert times["ToA"].tolist() == [5.0e-9]
+    assert times["ToT"].tolist() == [6.0e-9]
+    assert times["CoG"].tolist() == [7.0e-9]
+    assert times["CFD50"].tolist() == [7.5e-9]
+    assert times["baseline"].tolist() == [2.0e-3]
+    assert times["noise"].tolist() == [0.2e-3]
+    assert times["truth"].tolist() == [-1.0e-12]
+
+
+def test_legacy_table_falls_back_to_maximum_amplitude(tmp_path) -> None:
+    path, table = _two_electrode_table(tmp_path)
+    del table.columns["cluster_seed"]
+    write_event_table(path, table)
+
+    count, polarity, times = event_times(point_tables([_of(tmp_path, 0)]))
+
+    assert (count, polarity) == (1, -1.0)
+    assert times["amplitude"].tolist() == [12.0e-3]
+    assert times["ToA"].tolist() == [2.0e-9]
+    assert times["CFD50"].tolist() == [4.5e-9]
+
+
+@pytest.mark.parametrize("seed", [-2, -1, 2])
+def test_invalid_seed_in_new_table_raises_instead_of_falling_back(
+    tmp_path, seed
+) -> None:
+    path, table = _two_electrode_table(tmp_path)
+    table.columns["cluster_seed"][0] = seed
+    write_event_table(path, table)
+
+    with pytest.raises(ValueError, match=r"events \[0\] have invalid cluster_seed"):
+        event_times(point_tables([_of(tmp_path, 0)]))
+
+
+@pytest.mark.parametrize("clusters", [0, 2])
+def test_pixel_timing_requires_exactly_one_cluster(tmp_path, clusters) -> None:
+    path, table = _two_electrode_table(tmp_path)
+    table.columns["clusters"] = np.array([clusters], dtype="int64")
+    table.columns["cluster_seed"][0] = -1
+    write_event_table(path, table)
+    tables = point_tables([_of(tmp_path, 0)])
+
+    if clusters:
+        with pytest.raises(
+            ValueError, match=r"events \[0\] have more than one cluster"
+        ):
+            event_times(tables)
+    else:
+        count, _, times = event_times(tables)
+        assert count == 1
+        assert all(values.size == 0 for values in times.values())
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("threshold", 4.0e-3),
+        ("amplitude_threshold", 6.0e-3),
+        ("fractions", (0.6,)),
+        ("edges", ["falling", "falling"]),
+    ],
+)
+def test_point_rejects_different_timing_settings_between_jobs(
+    tmp_path, field, value
+) -> None:
+    first, second = tmp_path / "first", tmp_path / "second"
+    path, table = _two_electrode_table(first)
+    write_event_table(path, table)
+    setattr(table, field, value)
+    write_event_table(_slice(second, 0, "reconstruction"), table)
+
+    with pytest.raises(ValueError, match="reconstructed with different settings"):
+        point_tables([_of(first, 0), _of(second, 0)])
+
+
+def test_point_rejects_a_cfd_axis_that_disagrees_with_fractions(tmp_path) -> None:
+    first, second = tmp_path / "first", tmp_path / "second"
+    path, table = _two_electrode_table(first)
+    write_event_table(path, table)
+    table.columns["CFD"] = np.zeros((1, 2, 2))
+    write_event_table(_slice(second, 0, "reconstruction"), table)
+
+    with pytest.raises(
+        ValueError, match=r"job 1 .*CFD has shape \(1, 2, 2\), expected \(1, 2, 1\)"
+    ):
+        event_times(point_tables([_of(first, 0), _of(second, 0)]))
+
+
+def test_point_rejects_mixed_pulse_edges_between_timed_events(tmp_path) -> None:
+    first, second = tmp_path / "first", tmp_path / "second"
+    jobs = [_of(first, 0), _of(second, 0)]
+    for folder, seed in ((first, 0), (second, 1)):
+        path, table = _two_electrode_table(folder)
+        table.columns["cluster_seed"][0] = seed
+        write_event_table(path, table)
+
+    with pytest.raises(
+        ValueError, match="selected cluster seeds have mixed pulse edges"
+    ):
+        event_times(point_tables(jobs))
+
+
+def test_empty_signal_table_keeps_timing_channels_without_a_deposit_file(
+    tmp_path,
+) -> None:
+    first, second = tmp_path / "first", tmp_path / "second"
+    empty = empty_signal_event_table(
+        threshold=3.0e-3, amplitude_threshold=5.0e-3, fractions=(0.5,)
+    )
+    write_event_table(_slice(first, 0, "reconstruction"), empty)
+    path, table = _two_electrode_table(second)
+    write_event_table(path, table)
+
+    count, polarity, times = event_times(point_tables([_of(first, 0)]))
+    assert (count, polarity) == (0, None)
+    assert "CFD50" in times
+    assert all(values.size == 0 for values in times.values())
+
+    count, polarity, times = event_times(point_tables([_of(first, 0), _of(second, 0)]))
+    assert (count, polarity) == (1, 1.0)
+    assert times["job"].tolist() == [1.0]
+    assert times["CFD50"].tolist() == [7.5e-9]
 
 
 def test_event_that_is_not_among_the_deposits_is_an_error(tmp_path) -> None:
