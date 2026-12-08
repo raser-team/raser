@@ -3,6 +3,8 @@ experiment, from what its jobs left in their nodes."""
 
 import json
 from pathlib import Path
+from typing import IO
+from typing import cast
 
 from raser.lifecycle import nodes
 from raser.lifecycle import workflow
@@ -44,7 +46,7 @@ def collect(root):
         place = nodes.node_dir(root, "analysis", nodes.node_of(inputs))
         written = nodes.found(place, inputs)
         if written is None:
-            held = nodes.lock(place)
+            held = cast("IO[str] | None", nodes.lock(place))
             try:
                 part = nodes.start(place, "analysis", inputs, {"code": workflow._commit()})
                 # too few events for a width or an efficiency is a result of the point;
