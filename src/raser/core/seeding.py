@@ -3,16 +3,59 @@
 from __future__ import annotations
 
 import random
+from typing import Any
 
 import numpy as np
-import ROOT
 
-SEED_MODULUS = 2**31 - 1
-MAX_ROOT_SEED = 2**32 - 1
 MAX_INT64 = 2**63 - 1
+SEED_MODULUS = MAX_INT64
+MAX_ROOT_SEED = 2**32 - 1
 _job_seed: int | None = None
 _reset_count = 0
-_streams: dict[str, ROOT.TRandom3] = {}
+_streams: dict[str, Any] = {}
+
+
+class SeededGenerator:
+    """Per-subprocess random generator backed by a 64-bit NumPy Generator.
+
+    Exposes the draw methods used across RASER without importing PyROOT on
+    construction; only `Landau` imports `ROOT.Math.landau_quantile` lazily.
+    """
+
+    def __init__(self, seed: int | None = None) -> None:
+        self.seed = seed
+        self._rng = np.random.default_rng(seed)
+
+    @property
+    def rng(self) -> np.random.Generator:
+        return self._rng
+
+    def Rndm(self) -> float:
+        return float(self._rng.random())
+
+    def Uniform(self, a: float = 1.0, b: float | None = None) -> float:
+        if b is None:
+            return float(self._rng.uniform(0.0, a))
+        return float(self._rng.uniform(a, b))
+
+    def Gaus(self, mean: float = 0.0, sigma: float = 1.0) -> float:
+        return float(self._rng.normal(mean, sigma))
+
+    def Binomial(self, ntot: int, prob: float) -> int:
+        return int(self._rng.binomial(int(ntot), float(prob)))
+
+    def Integer(self, imax: int) -> int:
+        return int(self._rng.integers(0, int(imax)))
+
+    def Landau(self, mpv: float = 0.0, sigma: float = 1.0) -> float:
+        if sigma <= 0:
+            return 0.0
+        import ROOT
+
+        u = float(self._rng.random())
+        while u == 0.0:
+            u = float(self._rng.random())
+        return float(mpv) + float(ROOT.Math.landau_quantile(u, float(sigma)))
 
 
 def as_positive_seed(value: object, *, max_value: int | None = None) -> int:
@@ -60,7 +103,7 @@ def _parts(parts: tuple[object, ...]) -> list[int]:
 def derive_seed(*parts: int | np.integer | str) -> int:
     if not parts:
         raise ValueError("at least one seed part is required")
-    raw = int(np.random.SeedSequence(_parts(parts)).generate_state(1, dtype=np.uint32)[0])
+    raw = int(np.random.SeedSequence(_parts(parts)).generate_state(1, dtype=np.uint64)[0])
     return 1 + raw % SEED_MODULUS
 
 
@@ -82,14 +125,16 @@ def subprocess_seed(ev_seed: int | np.integer, *tags: int | np.integer | str) ->
     return derive_seed(base, *tags)
 
 
-def generator_for_seed(seed: int | np.integer | None) -> ROOT.TRandom3:
+def generator_for_seed(seed: int | np.integer | None) -> SeededGenerator:
     if seed is None:
-        return ROOT.TRandom3(0)
-    return ROOT.TRandom3(as_positive_seed(seed, max_value=MAX_ROOT_SEED))
+        return SeededGenerator(None)
+    return SeededGenerator(as_positive_seed(seed, max_value=MAX_INT64))
 
 
 def seed_generators(seed: int) -> None:
     """Seed Python's and ROOT's generators and start every stream anew."""
+    import ROOT
+
     global _job_seed, _reset_count
     _job_seed = as_positive_seed(seed, max_value=MAX_ROOT_SEED)
     _reset_count += 1
@@ -98,11 +143,18 @@ def seed_generators(seed: int) -> None:
     _streams.clear()
 
 
-def stream(name: str) -> ROOT.TRandom3:
+def stream(name: str) -> Any:
     """The generator of `name`, derived transparently from the job seed."""
     if name not in _streams:
+        import ROOT
+
         seed = 0
         if _job_seed is not None:
-            seed = derive_seed(_job_seed, name)
+            raw = int(
+                np.random.SeedSequence(_parts((_job_seed, name))).generate_state(
+                    1, dtype=np.uint32
+                )[0]
+            )
+            seed = 1 + raw % (2**31 - 1)
         _streams[name] = ROOT.TRandom3(seed)
     return _streams[name]

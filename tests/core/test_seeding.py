@@ -91,9 +91,19 @@ def test_derived_seeds_do_not_depend_on_the_generators() -> None:
 def test_an_event_and_a_subprocess_seed_are_positive_and_apart() -> None:
     ev = seeding.event_seed(9, 3)
     assert 1 <= ev <= seeding.SEED_MODULUS
+    assert seeding.SEED_MODULUS == seeding.MAX_INT64
     assert seeding.event_seed(np.int64(9), np.int32(3)) == ev
     assert len({seeding.event_seed(9, k) for k in range(20)}) == 20
     assert seeding.event_seed(9, 3) != seeding.event_seed(10, 3)
+
+    # regression for the 31-bit birthday collisions reported on seed 17
+    assert seeding.event_seed(17, 16346) != seeding.event_seed(17, 99276)
+    assert seeding.subprocess_seed(
+        seeding.event_seed(17, 16346), "drift", "electron"
+    ) != seeding.subprocess_seed(seeding.event_seed(17, 99276), "drift", "electron")
+    assert seeding.subprocess_seed(
+        seeding.event_seed(17, 694), "gain_drift", "electron"
+    ) != seeding.subprocess_seed(seeding.event_seed(17, 1546), "trap", "electron")
 
     tags = ("drift", "electron")
     assert 1 <= seeding.subprocess_seed(ev, *tags) <= seeding.SEED_MODULUS
@@ -133,8 +143,18 @@ def test_a_generator_is_seeded_by_a_positive_integer() -> None:
     assert seeding.current_seed() is None
     seeding.seed_generators(17)
     assert seeding.current_seed() == 17
-    assert isinstance(seeding.generator_for_seed(None), ROOT.TRandom3)
+    assert isinstance(seeding.generator_for_seed(None), seeding.SeededGenerator)
     assert seeding.generator_for_seed(5).Rndm() == seeding.generator_for_seed(5).Rndm()
+    # 63-bit seeds above the 32-bit TRandom3 ceiling are distinct and reproducible
+    high = (1 << 40) + 5
+    assert seeding.generator_for_seed(high).Rndm() == seeding.generator_for_seed(high).Rndm()
+    assert seeding.generator_for_seed(high).Rndm() != seeding.generator_for_seed(5).Rndm()
+    assert seeding.generator_for_seed(high).Gaus(0.0, 1.0) == seeding.generator_for_seed(high).Gaus(
+        0.0, 1.0
+    )
+    assert seeding.generator_for_seed(high).Binomial(100, 0.3) == seeding.generator_for_seed(
+        high
+    ).Binomial(100, 0.3)
     bad_seeds: tuple[object, ...] = (0, -1, True, np.bool_(True))
     for bad_seed in bad_seeds:
         with pytest.raises(ValueError, match="positive integer"):
@@ -142,8 +162,69 @@ def test_a_generator_is_seeded_by_a_positive_integer() -> None:
         with pytest.raises(ValueError, match="positive integer"):
             seeding.seed_generators(bad_seed)  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="at most"):
-        seeding.generator_for_seed(2**32)
+        seeding.generator_for_seed(2**63)
     with pytest.raises(ValueError, match="at most"):
         seeding.seed_generators(2**32)
     with pytest.raises(ValueError, match="at most"):
         seeding.as_positive_seed(2**63, max_value=seeding.MAX_INT64)
+
+
+def test_pure_hdf5_and_seeding_imports_do_not_require_root(tmp_path) -> None:
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    source_root = Path(__file__).resolve().parents[2] / "src"
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join(
+        [str(source_root), *filter(None, [env.get("PYTHONPATH")])]
+    )
+    script = """
+import sys
+from pathlib import Path
+import numpy as np
+
+sys.modules["ROOT"] = None
+import raser.core.seeding as seeding
+from raser.core.deposit.deposits import Deposits, EventDeposits, read_deposits, write_deposits
+from raser.core.deposit import ionization, mip_track, simulate_deposits
+from raser.core.current.currents import EventCurrents, append_currents, read_currents
+from raser.core.current import diffusion, drift, trapping
+import raser.core.readout.job
+import raser.stages.analysis.files
+
+root = Path(sys.argv[1])
+ev_seed = seeding.event_seed(17, 7)
+g = seeding.generator_for_seed(seeding.subprocess_seed(ev_seed, "drift", "electron"))
+_ = (g.Rndm(), g.Uniform(-1.0, 1.0), g.Gaus(0.0, 1.0), g.Binomial(10, 0.5), g.Integer(5))
+
+dep_path = root / "deposit.h5"
+dep = Deposits(
+    1, {}, "all", None,
+    [EventDeposits(7, ["Device"], [1.0], [2.0], [3.0], [0.0], [0.01], pairs=[100.0], event_seed=ev_seed)],
+    seed=17,
+)
+write_deposits(str(dep_path), dep)
+dep_back = read_deposits(str(dep_path))
+assert dep_back.seed == 17 and dep_back.events[0].event_seed == ev_seed
+
+cur_path = root / "current.h5"
+append_currents(
+    str(cur_path), ["top"], 5.0e-12,
+    EventCurrents(7, 0.0, np.ones((1, 4)), np.array([1.0e-15]), 100.0, event_seed=ev_seed),
+    seed=17,
+)
+cur_back = read_currents(str(cur_path))
+assert cur_back.seed == 17 and cur_back.events[0].event_seed == ev_seed
+print("OK", ev_seed)
+"""
+    done = subprocess.run(
+        [sys.executable, "-c", script, str(tmp_path)],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert done.stdout.strip().startswith("OK ")
