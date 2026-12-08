@@ -13,7 +13,6 @@ import math
 import os
 
 import numpy as np
-import ROOT
 
 from raser.core.seeding import (
     MAX_INT64,
@@ -27,9 +26,7 @@ from raser.core.seeding import (
 from ..deposit.deposits import EventDeposits, read_deposits
 from ..field.resistive_layer import shares
 from ..model.material import Material
-from . import draw
 from .currents import EventCurrents, append_currents
-from .draw_drift_path import draw_drift_path
 from .drift import (
     Cluster,
     Drifted,
@@ -41,7 +38,13 @@ from .drift import (
 )
 from .trapping import Trapping
 
-ROOT.gROOT.SetBatch(True)
+
+def _root():
+    """Load PyROOT only when ROOT histograms are constructed."""
+    import ROOT
+
+    ROOT.gROOT.SetBatch(True)
+    return ROOT
 
 # smaller steps no longer change the waveforms: the CFD time moves by less
 # than 1 ps and the rise time by less than 2 % behind a 2 GHz front end
@@ -478,16 +481,19 @@ class CalCurrent:
         self.positive_cu = []
         self.negative_cu = []
         self.sum_cu = []
+        root = _root()
 
         for i in range(read_ele_num):
-            self.positive_cu.append(ROOT.TH1F("charge+"+str(i+1), " No."+str(i+1)+"Positive Current",
+            self.positive_cu.append(root.TH1F("charge+"+str(i+1), " No."+str(i+1)+"Positive Current",
                                         self.n_bin, self.t_start, self.t_end))
-            self.negative_cu.append(ROOT.TH1F("charge-"+str(i+1), " No."+str(i+1)+"Negative Current",
+            self.negative_cu.append(root.TH1F("charge-"+str(i+1), " No."+str(i+1)+"Negative Current",
                                         self.n_bin, self.t_start, self.t_end))
-            self.sum_cu.append(ROOT.TH1F("charge"+str(i+1),"Total Current"+" No."+str(i+1)+"electrode",
+            self.sum_cu.append(root.TH1F("charge"+str(i+1),"Total Current"+" No."+str(i+1)+"electrode",
                                     self.n_bin, self.t_start, self.t_end))
             
     def draw_currents(self, path, event):
+        from . import draw
+
         gain = getattr(self, "gain_current", None)
         draw.draw_currents(
             path, event, self.t_start, (self.t_end - self.t_start) / self.n_bin,
@@ -497,9 +503,13 @@ class CalCurrent:
         )
 
     def charge_collection_strip(self, path, event):
+        from . import draw
+
         draw.charge_collection_strip(path, event, self.charge, self.l_x, self.x_ele_num, self.p_x)
 
     def charge_collection_pixel(self, path, event):
+        from . import draw
+
         draw.charge_collection_pixel(
             path, event, self.charge, self.l_x, self.l_y, self.x_ele_num, self.y_ele_num, self.p_x, self.p_y
         )
@@ -741,11 +751,12 @@ class CalCurrentGain(CalCurrent):
         """
         self.positive_cu=[]
         self.negative_cu=[]
+        root = _root()
 
         for i in range(read_ele_num):
-            self.positive_cu.append(ROOT.TH1F("gain_charge_tmp+"+str(i+1)," No."+str(i+1)+"Gain Positive Current",
+            self.positive_cu.append(root.TH1F("gain_charge_tmp+"+str(i+1)," No."+str(i+1)+"Gain Positive Current",
                                         self.n_bin, self.t_start, self.t_end))
-            self.negative_cu.append(ROOT.TH1F("gain_charge_tmp-"+str(i+1)," No."+str(i+1)+"Gain Negative Current",
+            self.negative_cu.append(root.TH1F("gain_charge_tmp-"+str(i+1)," No."+str(i+1)+"Gain Negative Current",
                                         self.n_bin, self.t_start, self.t_end))
 
 # the window takes in all but this share of a laser pulse
@@ -936,6 +947,8 @@ def write_induced_currents(deposits_path, currents_path, my_d, my_f, plots=0, pl
         )
         if drawn:
             os.makedirs(plot_path, exist_ok=True)
+            from .draw_drift_path import draw_drift_path
+
             draw_drift_path(my_d, list(zip(record.x, record.y, record.z)), my_f, my_current, plot_path, record.event)
             my_current.draw_currents(plot_path, record.event)
             if my_d.is_strip:
