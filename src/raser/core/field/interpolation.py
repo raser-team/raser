@@ -16,26 +16,14 @@ def interpolate_1d(data: Mapping[str, Any]):
     return interp1d(data["points"], data["values"])
 
 
-class _Linear2D:
-    """A linear 2D interpolation that keeps the triangulation it was built on:
-    the triangulation tells whether a position is in the mesh at all, the
-    interpolation being NaN outside its convex hull."""
-
-    def __init__(self, points: np.ndarray | Delaunay, values: np.ndarray):
-        self._interpolator = LinearNDInterpolator(points, values)
-        self.triangulation = self._interpolator.tri
-
-    def __call__(self, x: float, y: float) -> float:
-        return float(self._interpolator(x, y))
-
-
 def interpolate_2d(data: Mapping[str, Any], *, triangles: Delaunay | None = None):
     points = (
         np.asarray(data["points"], dtype=np.float64) if triangles is None else triangles
     )
     values = np.asarray(data["values"], dtype=np.float64)
     # 只做一次 Delaunay 三角剖分；griddata 每次调用都会重建
-    return _Linear2D(points, values)
+    interpolator = LinearNDInterpolator(points, values)
+    return lambda x, y: float(interpolator(x, y))
 
 
 class SimplexField:
@@ -104,27 +92,6 @@ class SimplexField:
                 pending.append((first, last, cell))
             if first - low > 1e-12:
                 pending.append((low, first, None))
-
-
-class _Linear3D:
-    """A 3D interpolation that keeps the tetrahedra of its point cloud: the
-    tetrahedralization tells whether a position is inside a mesh that does not
-    fill its bounding box. It is built only when a caller asks for it, since a
-    regular grid already fills its box and a constant field has no mesh."""
-
-    def __init__(self, interpolator, points: np.ndarray | None = None):
-        self._interpolator = interpolator
-        self._points = points
-        self._triangulation = None
-
-    @property
-    def triangulation(self):
-        if self._triangulation is None and self._points is not None:
-            self._triangulation = Delaunay(self._points)
-        return self._triangulation
-
-    def __call__(self, x: float, y: float, z: float) -> float:
-        return float(self._interpolator((x, y, z)))
 
 
 def _interpolation_bins_3d(
@@ -219,13 +186,10 @@ def interpolate_3d(
         raise ValueError("3D interpolation requires finite points and values")
     if np.all(values == values[0]):
         constant = float(values[0])
-        return _Linear3D(lambda point: constant)
+        return lambda x, y, z: constant
     grid_axes = tuple(np.unique(points[:, axis]) for axis in range(3))
     expected = np.prod([len(axis) for axis in grid_axes])
-    scattered = not (
-        len(points) == expected and len(np.unique(points, axis=0)) == len(points)
-    )
-    if not scattered:
+    if len(points) == expected and len(np.unique(points, axis=0)) == len(points):
         indices = tuple(
             np.searchsorted(grid_axes[axis], points[:, axis]) for axis in range(3)
         )
@@ -240,9 +204,7 @@ def interpolate_3d(
         method="linear",
         bounds_error=True,
     )
-    # The grid fills the box of its axes; only the scattered cloud needs the
-    # tetrahedra of its own points to tell inside from outside.
-    return _Linear3D(interpolator, points if scattered else None)
+    return lambda x, y, z: float(interpolator((x, y, z)))
 
 
 def calculate_gradient(

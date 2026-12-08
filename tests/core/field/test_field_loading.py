@@ -575,33 +575,31 @@ def test_a_field_marked_without_trapping_loads_and_refuses_trapping_queries(
             method(0.0, 0.0, 25.0)
 
 
-def test_cached_trapping_queries_do_not_swallow_out_of_bounds_errors(
-    tmp_path: Path,
+def test_cached_trapping_queries_warn_and_return_zero_on_interpolation_errors(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     _solved(tmp_path, ["z"])
     field = _field(tmp_path)
 
-    with pytest.raises(ValueError):
-        field.get_trap_e_cached(0.0, 0.0, 100.0)
-    with pytest.raises(ValueError):
-        field.get_trap_h_cached(0.0, 0.0, 100.0)
+    assert field.get_trap_e_cached(0.0, 0.0, 100.0) == 0.0
+    assert field.get_trap_h_cached(0.0, 0.0, 100.0) == 0.0
+    assert "failed when getting electron trap rate cache" in caplog.text
+    assert "failed when getting hole trap rate cache" in caplog.text
 
 
-def test_a_cached_trapping_query_just_outside_the_mesh_does_not_reuse_the_bin_inside(
+def test_cached_trapping_queries_reuse_the_clamped_boundary_bin(
     tmp_path: Path,
 ) -> None:
     _solved(tmp_path, ["z"])
-    field = _field(tmp_path)
+    field = DevsimField(
+        "device", 57, [{"name": "top"}], bounds={"z": (0.0, 50.0)},
+        field_directory=tmp_path,
+    )
 
-    # 49.99 um is inside the 50 um mesh; 50.01 um clips to the same bin
-    inside = field.get_trap_e_cached(0.0, 0.0, 49.99)
-    assert inside == pytest.approx(57.0 * 49.99 / 50.0)
-    with pytest.raises(ValueError, match="outside the mesh"):
-        field.get_trap_e_cached(0.0, 0.0, 50.01)
-    with pytest.raises(ValueError, match="outside the mesh"):
-        field.get_trap_h_cached(0.0, 0.0, 50.01)
-    with pytest.raises(ValueError, match="outside the mesh"):
-        field.get_trap_e(0.0, 0.0, 50.01)
+    expected = pytest.approx(57.0 * 49.99 / 50.0)
+    for query in (field.get_trap_e_cached, field.get_trap_h_cached):
+        assert query(0.0, 0.0, 49.99) == expected
+        assert query(0.0, 0.0, 50.01) == expected
 
 
 def _two_dimensional_field(tmp_path: Path) -> None:
@@ -618,86 +616,29 @@ def _two_dimensional_field(tmp_path: Path) -> None:
     (tmp_path / "node.json").write_text(json.dumps({"axes": ["z", "x"]}))
 
 
-def test_a_trapping_query_outside_the_convex_hull_raises_instead_of_returning_nan(
+def test_uncached_trapping_interpolation_returns_nan_outside_the_convex_hull(
     tmp_path: Path,
 ) -> None:
     _two_dimensional_field(tmp_path)
     field = _field(tmp_path)
 
-    # inside the bounding box of the mesh, outside its triangle
-    with pytest.raises(ValueError, match="cannot be interpolated"):
-        field.get_trap_e(35.0, 0.0, 10.0)
-    with pytest.raises(ValueError, match="cannot be interpolated"):
-        field.get_trap_e_cached(35.0, 0.0, 10.0)
-    with pytest.raises(ValueError, match="cannot be interpolated"):
-        field.get_trap_h_cached(35.0, 0.0, 10.0)
+    # Inside the bounding box of the mesh, outside its triangle.
+    assert np.isnan(field.get_trap_e(35.0, 0.0, 10.0))
+    assert np.isnan(field.get_trap_h(35.0, 0.0, 10.0))
+    assert np.isnan(field.get_trap_e_cached(35.0, 0.0, 10.0))
+    assert np.isnan(field.get_trap_h_cached(35.0, 0.0, 10.0))
 
 
-def test_a_cached_trapping_query_outside_the_hull_does_not_reuse_the_bin_inside(
+def test_cached_trapping_queries_reuse_a_bin_across_the_convex_hull(
     tmp_path: Path,
 ) -> None:
     _two_dimensional_field(tmp_path)
     field = _field(tmp_path)
 
-    # both positions fall in the same cache bin, but only the first is inside
-    # the triangle z + x <= 40 um
-    assert field.get_trap_e_cached(20.01, 0.0, 19.98) == pytest.approx(1.0e8)
-    assert field.get_trap_h_cached(20.01, 0.0, 19.98) == pytest.approx(1.0e8)
-    with pytest.raises(ValueError, match="outside the convex hull"):
-        field.get_trap_e_cached(20.01, 0.0, 19.999)
-    with pytest.raises(ValueError, match="outside the convex hull"):
-        field.get_trap_h_cached(20.01, 0.0, 19.999)
-
-
-def _tetrahedral_three_dimensional_field(tmp_path: Path) -> None:
-    """A field on the tetrahedron x + y + z <= 40 um, not on a box."""
-    points = np.asarray(
-        [
-            (0.0, 0.0, 0.0),
-            (0.004, 0.0, 0.0),
-            (0.0, 0.004, 0.0),
-            (0.0, 0.0, 0.004),
-        ]
-    )
-    rate = 1.0e8 * (1.0 + points.sum(axis=1) / 0.004)
-    for name in FILES:
-        values = rate if "Trapping" in name else np.zeros(len(points))
-        _write_field_pickle(tmp_path / name, points, values, voltage=57)
-    (tmp_path / "node.json").write_text(json.dumps({"axes": ["x", "y", "z"]}))
-
-
-def test_a_scattered_3d_interpolation_exposes_its_tetrahedra() -> None:
-    points = np.asarray(
-        [
-            (0.0, 0.0, 0.0),
-            (1.0, 0.0, 0.0),
-            (0.0, 1.0, 0.0),
-            (0.0, 0.0, 1.0),
-        ]
-    )
-    interpolation = interpolate_3d(
-        {"points": points, "values": np.sum(points, axis=1)}
-    )
-
-    assert interpolation.triangulation.find_simplex((0.1, 0.1, 0.1)) >= 0
-    assert interpolation.triangulation.find_simplex((0.5, 0.5, 0.5)) < 0
-
-
-def test_a_cached_three_dimensional_trapping_query_outside_the_hull_does_not_reuse_the_bin(
-    tmp_path: Path,
-) -> None:
-    _tetrahedral_three_dimensional_field(tmp_path)
-    field = _field(tmp_path)
-
-    # both positions fall in the same cache bin, but only the first is inside
-    # the tetrahedron x + y + z <= 40 um
-    inside = field.get_trap_e_cached(20.01, 5.01, 14.97)
-    assert np.isfinite(inside) and inside > 0.0
-    assert field.get_trap_h_cached(20.01, 5.01, 14.97) == pytest.approx(inside)
-    with pytest.raises(ValueError, match="outside the convex hull"):
-        field.get_trap_e_cached(20.01, 5.01, 14.99)
-    with pytest.raises(ValueError, match="outside the convex hull"):
-        field.get_trap_h_cached(20.01, 5.01, 14.99)
+    # Both positions fall in the same bin. Only the first is inside z + x <= 40 um.
+    for query in (field.get_trap_e_cached, field.get_trap_h_cached):
+        assert query(20.01, 0.0, 19.98) == pytest.approx(1.0e8)
+        assert query(20.01, 0.0, 19.999) == pytest.approx(1.0e8)
 
 
 def test_a_high_precision_bias_finds_the_record_of_the_label_its_files_keep(

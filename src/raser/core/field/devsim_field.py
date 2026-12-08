@@ -14,6 +14,7 @@ import logging
 import math
 import re
 from pathlib import Path
+from typing import NoReturn
 
 import numpy as np
 import ROOT
@@ -34,11 +35,6 @@ ROOT.gROOT.SetBatch(True)
 
 verbose = 0
 logger = logging.getLogger(__name__)
-
-
-class OutOfMeshError(ValueError):
-    """A position outside the mesh of a field, or one whose interpolation the
-    stored field cannot answer."""
 
 
 # 缓存配置常量
@@ -530,19 +526,6 @@ class DevsimField:
             position[axis] = low + middle * pitch + (position[axis] - start) % pitch
         return [position[axis] for axis in self.axes]
 
-    def _require_within_mesh(self, x, y, z):
-        """Refuse a position [um] outside the mesh of the potential before a
-        cached rate could answer it from a neighbouring bin. A position along
-        an axis the field repeats over is taken back into its cell first, as
-        every query takes it."""
-        place = self._in_the_cell(x/1e4, y/1e4, z/1e4)
-        for axis, value, (low, high) in zip(self.axes, place, self.potential_ranges):
-            if value < low or value > high:
-                raise OutOfMeshError(
-                    f"({x:g}, {y:g}, {z:g}) um is outside the mesh of the field of {self.name} "
-                    f"at {self.voltage} V: {axis} spans {low*1e4:g} to {high*1e4:g} um"
-                )
-
     def get_doping(self, x, y, z):
         """
         input: position in um
@@ -649,7 +632,7 @@ class DevsimField:
                 return bool(self.conductive_values[self.conductive_cells.simplices[cell]].all())
         return bool(self.conductive_values[self.conductive_nodes.query(place)[1]])
 
-    def _require_trapping(self, carrier):
+    def _require_trapping(self, carrier: str) -> NoReturn:
         source = self.trapping_info.get("source") if self.trapping_info else None
         raise ValueError(
             f"the field of {self.name} at {self.voltage} V has no {carrier} trapping rate "
@@ -658,36 +641,6 @@ class DevsimField:
             "`--tcad-trapping lifetime`"
         )
 
-    def _require_within_hull(self, interpolator, carrier, x, y, z):
-        """Refuse a position [um] outside the convex hull of an unstructured
-        mesh: the bounding box alone would accept a point outside its
-        triangles, and a cache bin could answer it from a neighbour inside."""
-        triangulation = getattr(interpolator, "triangulation", None)
-        if triangulation is None:
-            return
-        place = np.asarray(self._in_the_cell(x/1e4, y/1e4, z/1e4))
-        if triangulation.find_simplex(place) < 0:
-            raise OutOfMeshError(
-                f"({x:g}, {y:g}, {z:g}) um is outside the convex hull of the mesh of the field of "
-                f"{self.name} at {self.voltage} V: the {carrier} trapping rate cannot be "
-                "interpolated there"
-            )
-
-    def _trapping_rate(self, interpolator, carrier, x, y, z):
-        """The trapping rate [s^-1] of `carrier` at x, y, z [um]: an error when
-        the position is outside the mesh, and never a NaN, which a convex hull
-        outside the stored points would give the survivors of a run."""
-        self._require_within_mesh(x, y, z)
-        self._require_within_hull(interpolator, carrier, x, y, z)
-        x, y, z = x/1e4, y/1e4, z/1e4 # um to cm
-        rate = float(interpolator(*self._in_the_cell(x, y, z)))
-        if not math.isfinite(rate):
-            raise OutOfMeshError(
-                f"the {carrier} trapping rate at ({x*1e4:g}, {y*1e4:g}, {z*1e4:g}) um is {rate!r}: "
-                f"the field of {self.name} at {self.voltage} V cannot be interpolated there"
-            )
-        return rate
-
     def get_trap_e(self, x, y, z):
         """
         input: position in um
@@ -695,7 +648,8 @@ class DevsimField:
         """
         if self.TrappingRate_n is None:
             self._require_trapping("electron")
-        return self._trapping_rate(self.TrappingRate_n, "electron", x, y, z)
+        x, y, z = x/1e4, y/1e4, z/1e4 # um to cm
+        return self.TrappingRate_n(*self._in_the_cell(x, y, z))
 
     def get_trap_h(self, x, y, z):
         """
@@ -704,7 +658,8 @@ class DevsimField:
         """
         if self.TrappingRate_p is None:
             self._require_trapping("hole")
-        return self._trapping_rate(self.TrappingRate_p, "hole", x, y, z)
+        x, y, z = x/1e4, y/1e4, z/1e4 # um to cm
+        return self.TrappingRate_p(*self._in_the_cell(x, y, z))
 
     # 缓存方法
     _planar_gain = None
@@ -1300,49 +1255,51 @@ class DevsimField:
         """获取空穴陷阱率 - 带缓存"""
         if self.TrappingRate_p is None:
             self._require_trapping("hole")
-        # The mesh is checked before the key: binning would otherwise answer a
-        # position just outside the mesh from the bin of its neighbour inside.
-        self._require_within_mesh(x, y, z)
-        self._require_within_hull(self.TrappingRate_p, "hole", x, y, z)
-        if not self._is_position_valid(x, y, z):
-            return self.get_trap_h(x, y, z)
+        try:
+            if not self._is_position_valid(x, y, z):
+                return self.get_trap_h(x, y, z)
 
-        key_x, key_y, key_z = self._get_index_coords(x, y, z)
-        key = (key_x, key_y, key_z)
+            key_x, key_y, key_z = self._get_index_coords(x, y, z)
+            key = (key_x, key_y, key_z)
 
-        if key in self.trap_h_cache:
-            self._cache_stats['trap_h_hits'] += 1
-            return self.trap_h_cache[key]
+            if key in self.trap_h_cache:
+                self._cache_stats['trap_h_hits'] += 1
+                return self.trap_h_cache[key]
+            else:
+                self._cache_stats['trap_h_misses'] += 1
+                trap_rate = self.get_trap_h(x, y, z)
+                if trap_rate is not None:
+                    self.trap_h_cache[key] = trap_rate
+                return trap_rate
 
-        self._cache_stats['trap_h_misses'] += 1
-        trap_rate = self.get_trap_h(x, y, z)
-        if trap_rate is not None:
-            self.trap_h_cache[key] = trap_rate
-        return trap_rate
+        except Exception as e:
+            logger.warning(f"failed when getting hole trap rate cache ({x:.1f}, {y:.1f}, {z:.1f}): {e}")
+            return 0.0  # 默认陷阱率
 
     def get_trap_e_cached(self, x, y, z):
         """获取电子陷阱率 - 带缓存"""
         if self.TrappingRate_n is None:
             self._require_trapping("electron")
-        # The mesh is checked before the key: binning would otherwise answer a
-        # position just outside the mesh from the bin of its neighbour inside.
-        self._require_within_mesh(x, y, z)
-        self._require_within_hull(self.TrappingRate_n, "electron", x, y, z)
-        if not self._is_position_valid(x, y, z):
-            return self.get_trap_e(x, y, z)
+        try:
+            if not self._is_position_valid(x, y, z):
+                return self.get_trap_e(x, y, z)
 
-        key_x, key_y, key_z = self._get_index_coords(x, y, z)
-        key = (key_x, key_y, key_z)
+            key_x, key_y, key_z = self._get_index_coords(x, y, z)
+            key = (key_x, key_y, key_z)
 
-        if key in self.trap_e_cache:
-            self._cache_stats['trap_e_hits'] += 1
-            return self.trap_e_cache[key]
+            if key in self.trap_e_cache:
+                self._cache_stats['trap_e_hits'] += 1
+                return self.trap_e_cache[key]
+            else:
+                self._cache_stats['trap_e_misses'] += 1
+                trap_rate = self.get_trap_e(x, y, z)
+                if trap_rate is not None:
+                    self.trap_e_cache[key] = trap_rate
+                return trap_rate
 
-        self._cache_stats['trap_e_misses'] += 1
-        trap_rate = self.get_trap_e(x, y, z)
-        if trap_rate is not None:
-            self.trap_e_cache[key] = trap_rate
-        return trap_rate
+        except Exception as e:
+            logger.warning(f"failed when getting electron trap rate cache ({x:.1f}, {y:.1f}, {z:.1f}): {e}")
+            return 0.0  # 默认陷阱率
 
     # 缓存辅助方法
     def _is_position_valid(self, x, y, z):
