@@ -1024,8 +1024,10 @@ class DevsimField:
         else:
             # Otherwise the columns are looked up in the interpolated
             # potential. In three dimensions it is linear between the nodes
-            # of the grid it is resampled onto, so the columns and depths
-            # are the nodes of that grid.
+            # of the grid it is resampled onto, so the depths are the nodes
+            # of that grid; the columns are its lateral nodes and the
+            # lateral places of the stored nodes, between which the grid
+            # columns can mix into a stronger run.
             if len(self.axes) == 3:
                 coordinates = list(
                     resampled_axes_3d(
@@ -1033,6 +1035,12 @@ class DevsimField:
                     )
                 )
                 depths = coordinates[depth]
+            places = dict.fromkeys(
+                itertools.chain(
+                    itertools.product(*(coordinates[axis] for axis in lateral)),
+                    map(tuple, np.unique(self.potential_points[:, lateral], axis=0)),
+                )
+            )
 
             def looked_up(column):
                 place = [0.0] * len(self.axes)
@@ -1044,9 +1052,7 @@ class DevsimField:
                     potential.append(self.Potential(*place))
                 return np.array(potential, dtype=float)
 
-            columns = (
-                (list(column), looked_up(column)) for column in itertools.product(*(coordinates[axis] for axis in lateral))
-            )
+            columns = ((list(column), looked_up(column)) for column in places)
 
         # A non-regular field of three dimensions is resampled onto an
         # equally spaced grid: the peak of a thin gain layer may be flattened,

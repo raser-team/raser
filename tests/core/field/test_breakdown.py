@@ -494,6 +494,60 @@ def test_an_irregular_3d_field_breaks_down_in_the_grid_the_current_reads():
         field.check_breakdown(_device())
 
 
+def _thirty_depths():
+    # the 4 x 4 cloud with one corner missing above: its stored nodes give
+    # I = 0, the 30 depths of the resampled grid at x = y = 0 give I = 81.75
+    lateral = np.arange(4) * 5.0e-6
+    points = np.array(list(itertools.product(lateral, lateral, [0.0, 1.0e-3])))[:-1]
+    return points, -1.0e5 * points[:, 2], None
+
+
+def _stored_column_between_grid_columns():
+    # 2 x 2 grid columns at x = 0, 100 um; the stored column at x = 10 um,
+    # y = 0 mixes 0.9 of x = 0 (+3e5, -1e4, +3e5 V/cm, I = 0.909 per run)
+    # with 0.1 of x = 100 um (1e5 V/cm): +2.8e5, +1e3, +2.8e5, one run, I = 2.148
+    depths, xs, ys = (
+        np.linspace(0.0, 5.7e-4, 4),
+        np.array([0.0, 1.0e-3, 1.0e-2]),
+        [0.0, 2.0e-3],
+    )
+    left = -np.concatenate([[0.0], np.cumsum(np.diff(depths) * [3.0e5, -1.0e4, 3.0e5])])
+    nodes = np.array(
+        [
+            (x, y, z, (1 - x / xs[-1]) * left[k] - x / xs[-1] * 1.0e5 * z)
+            for x in xs
+            for y in ys
+            for k, z in enumerate(depths)
+            if (x, y) != (xs[1], ys[1])
+        ]
+    )
+    return nodes[:, :3], nodes[:, 3], {"x": 2, "y": 2, "z": 4}
+
+
+@pytest.mark.parametrize(
+    "cloud, message",
+    [
+        (_thirty_depths, "integral is 81.75 at x = 0 um, y = 0 um"),
+        (
+            _stored_column_between_grid_columns,
+            "integral is 2.148 at x = 10 um, y = 0 um",
+        ),
+    ],
+)
+def test_an_irregular_3d_field_is_integrated_on_the_grid_and_the_stored_columns(
+    cloud, message
+):
+    points, values, bins = cloud()
+    field = object.__new__(DevsimField)
+    field.name, field.voltage, field.axes = "device", 100.0, ("x", "y", "z")
+    field.interpolation_bins = bins
+    field.potential_points, field.potential_values = points, values
+    field.Potential = interpolate_3d({"points": points, "values": values}, bins=bins)
+
+    with pytest.raises(ValueError, match=message):
+        field.check_breakdown(_device())
+
+
 def test_every_column_of_an_irregular_2d_field_is_integrated():
     # 201 columns at 1e5 V/cm over 10 um, one node missing from column 10;
     # only column 100 has a 150 V drop across its first 3 um
