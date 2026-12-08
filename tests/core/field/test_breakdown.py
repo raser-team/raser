@@ -1,6 +1,7 @@
 """Breakdown integrals of fields of more dimensions: where they are taken,
 what is cached, and how a column whose field changes sign is split."""
 
+import itertools
 import logging
 import math
 from types import SimpleNamespace
@@ -12,6 +13,7 @@ from raser.core.current.cal_current import CalCurrent
 from raser.core.field import devsim_field
 from raser.core.field.devsim_field import DevsimField
 from raser.core.field.devsim_field import _breakdown_along
+from raser.core.field.interpolation import interpolate_2d
 from raser.core.field.interpolation import interpolate_3d
 from raser.core.model.material import Material
 
@@ -468,6 +470,45 @@ def test_both_faces_of_a_mirrored_column_have_the_gain_of_one_run():
     # a pair made at the middle sends its electron across a whole run
     middle = math.exp((electrons - holes) * 1.9e-4) / (1 - run) - 1
     assert field.planar_gain_at(device, 1.9) == pytest.approx(middle, rel=1e-9)
+
+
+def test_an_irregular_3d_field_breaks_down_in_the_grid_the_current_reads():
+    # a uniform 1e5 V/cm over 10 um, below breakdown, on a 4 x 4 cloud with
+    # one corner missing: the resampled grid between its two depths is not
+    # uniform, and it is that grid the carriers drift in
+    lateral, depth = np.arange(4) * 5.0e-6, 1.0e-3
+    points = np.array(list(itertools.product(lateral, lateral, [0.0, depth])))[:-1]
+    values = -1.0e5 * points[:, 2]
+    field = object.__new__(DevsimField)
+    field.name, field.voltage, field.axes = "device", 100.0, ("x", "y", "z")
+    field.interpolation_bins = None
+    field.potential_points, field.potential_values = points, values
+    field.Potential = interpolate_3d({"points": points, "values": values})
+    grid = np.linspace(0.0, depth, 30)
+    column = [field.Potential(lateral[1], lateral[1], z) for z in grid]
+
+    assert _breakdown_along(points[:2, 2], values[:2], COEFFICIENT, 300.0)[2] == 0.0
+    assert _breakdown_along(grid, np.array(column), COEFFICIENT, 300.0)[2] > 1
+    with pytest.raises(ValueError, match="breaks down at 100.0 V"):
+        field.check_breakdown(_device())
+
+
+def test_every_column_of_an_irregular_2d_field_is_integrated():
+    # 201 columns at 1e5 V/cm over 10 um, one node missing from column 10;
+    # only column 100 has a 150 V drop across its first 3 um
+    lateral, depths = np.arange(201) * 1.0e-4, np.array([0.0, 3.0, 10.0]) * 1.0e-4
+    points = np.array([
+        (x, z) for i, x in enumerate(lateral) for k, z in enumerate(depths) if (i, k) != (10, 1)
+    ])
+    values = -1.0e5 * points[:, 1]
+    values[(points[:, 0] == lateral[100]) & (points[:, 1] == depths[1])] = -150.0
+    field = object.__new__(DevsimField)
+    field.name, field.voltage, field.axes = "device", 100.0, ("x", "z")
+    field.potential_points, field.potential_values = points, values
+    field.Potential = interpolate_2d({"points": points, "values": values})
+
+    with pytest.raises(ValueError, match="breaks down at 100.0 V.* at x = 100 um"):
+        field.check_breakdown(_device())
 
 
 def test_a_breakdown_integral_that_is_not_a_number_is_a_failure():

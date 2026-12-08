@@ -26,6 +26,7 @@ from .gradient import gradient
 from .interpolation import interpolate_1d
 from .interpolation import interpolate_2d
 from .interpolation import interpolate_3d
+from .interpolation import resampled_axes_3d
 from raser.supports.paths import project_path
 ROOT.gROOT.SetBatch(True)
 
@@ -34,8 +35,6 @@ logger = logging.getLogger(__name__)
 
 # 缓存配置常量
 max_size = 50000  # 50 mm
-# the most columns along one lateral axis that the breakdown integral takes
-breakdown_columns_per_axis = 200
 resolution_default_1d = {'z': 0.05, 'x': 10000.0, 'y': 10000.0} 
 resolution_default_2d = {'z': 0.1, 'x': 0.5, 'y': 10000.0}
 resolution_default_plugin_2d = {'x': 0.1, 'y': 0.1, 'z': 10000.0}
@@ -1019,11 +1018,17 @@ class DevsimField:
                 for index in itertools.product(*(range(len(coordinates[axis])) for axis in lateral))
             )
         else:
-            # Otherwise the columns are looked up in the interpolated potential.
-            for axis in lateral:
-                values = coordinates[axis]
-                if len(values) > breakdown_columns_per_axis:
-                    coordinates[axis] = values[np.round(np.linspace(0, len(values) - 1, breakdown_columns_per_axis)).astype(int)]
+            # Otherwise the columns are looked up in the interpolated
+            # potential. In three dimensions it is linear between the nodes
+            # of the grid it is resampled onto, so the columns and depths
+            # are the nodes of that grid.
+            if len(self.axes) == 3:
+                coordinates = list(
+                    resampled_axes_3d(
+                        self.potential_points, self.interpolation_bins, axes=self.axes
+                    )
+                )
+                depths = coordinates[depth]
 
             def looked_up(column):
                 place = [0.0] * len(self.axes)
