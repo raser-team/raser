@@ -201,7 +201,7 @@ The device file has no `mesh` section: geometry (layer thicknesses, materials, a
 | `LBNL-SiC-AC-LGAD` | SiC `lgad_pixel` device; LBNL / NCSU / BNL collaboration (T. Yang et al., `arXiv:2610.27535`; IEEE Electron Device Lett. 46 (2025) 845) |
 | `MIM-Diamond` | Diamond `planar` device; draft of a real in-group sample (peiyao), sample and part number still to be filled in |
 | `NJU-PiN` | SiC `planar` device |
-| `SCIPP-DJ-LGAD-3x3-pixel` | Si `lgadpixel` device, 3×3 array of SCIPP DJ-LGAD pixels (pitch `20 × 20 um`, extrapolated from the 1D design to a 3D pixel) |
+| `SCIPP-DJ-LGAD-3x3-pixel` | Si `lgadpixel` device, 3×3 array of SCIPP DJ-LGAD pixels (pitch `20 × 20 um`, extrapolated from the 1D design to a 3D pixel); the 3D mesh depends on the external `.msh` file `SCIPP-DJ-LGAD-3x3-pixel.msh` (not shipped with the library) |
 | `SICAR-1` | SiC `lgad` device |
 | `SICAR-1-PiN` | SiC `planar` device |
 | `SiC_DC-RSD_strip` | SiC `lgadstrip` device |

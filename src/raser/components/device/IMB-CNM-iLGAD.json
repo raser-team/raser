@@ -41,7 +41,7 @@
             "region" : [
                 {
                     "material" : "Silicon", 
-                    "region" : "IMB-CNM-iLGAD", 
+                    "region" : "IMB-CNM-iLGAD",
                     "tag1" : "top", 
                     "tag2" : "bot"
                 }

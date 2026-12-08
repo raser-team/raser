@@ -59,13 +59,31 @@ def test_a_layout_with_keys_missing_or_keys_of_another_layout_is_refused() -> No
     def device(**keys: object) -> Detector:
         return Detector("HPK-Si-PiN", {**_content(), **keys})
 
-    with pytest.raises(ValueError, match=r"missing \[\], keys of another layout \['read_ele_num', 'p_x'\]"):
+    with pytest.raises(
+        ValueError,
+        match=r"missing \[\], keys of another layout \['read_ele_num', 'p_x'\]",
+    ):
         device(det_model="strip", read_ele_num=3, p_x=10.0)
-    with pytest.raises(ValueError, match=r"missing \['p_x'\], keys of another layout \[\]"):
+    with pytest.raises(
+        ValueError, match=r"missing \['p_x'\], keys of another layout \[\]"
+    ):
         device(electrodes="strip", read_ele_num=3)
-    with pytest.raises(ValueError, match=r"missing \[\], keys of another layout \['x_ele_num', 'y_ele_num', 'p_y'\]"):
-        device(electrodes="strip", read_ele_num=3, p_x=10.0, x_ele_num=2, y_ele_num=2, p_y=20.0)
-    with pytest.raises(ValueError, match=r"missing \['y_ele_num'\], keys of another layout \['read_ele_num'\]"):
+    with pytest.raises(
+        ValueError,
+        match=r"missing \[\], keys of another layout \['x_ele_num', 'y_ele_num', 'p_y'\]",
+    ):
+        device(
+            electrodes="strip",
+            read_ele_num=3,
+            p_x=10.0,
+            x_ele_num=2,
+            y_ele_num=2,
+            p_y=20.0,
+        )
+    with pytest.raises(
+        ValueError,
+        match=r"missing \['y_ele_num'\], keys of another layout \['read_ele_num'\]",
+    ):
         device(electrodes="pixel", read_ele_num=3, x_ele_num=2, p_x=10.0, p_y=20.0)
 
 
@@ -191,11 +209,26 @@ def _component_names_in_page(page: Path, marker: str) -> list[str]:
     lines = page.read_text(encoding="utf-8").splitlines()
     start = next(index for index, line in enumerate(lines) if marker in line)
     names = []
-    for line in lines[start + 1:]:
+    for line in lines[start + 1 :]:
         if line.startswith("|"):
             match = re.match(r"\|\s*`([^`]+)`\s*\|", line)
             if match:
                 names.append(match.group(1))
+        elif names:
+            break
+    return names
+
+
+def _model_names_in_the_source_column(page: Path, marker: str) -> list[str]:
+    """The backticked model names in the source column of the same table."""
+    lines = page.read_text(encoding="utf-8").splitlines()
+    start = next(index for index, line in enumerate(lines) if marker in line)
+    names = []
+    for line in lines[start + 1 :]:
+        if line.startswith("|"):
+            cells = line.split("|")
+            if len(cells) > 3:
+                names.extend(re.findall(r"`([^`]+)`", cells[3]))
         elif names:
             break
     return names
@@ -208,3 +241,14 @@ def test_every_component_named_in_the_component_pages_builds_by_its_name() -> No
         assert sorted(names) == stems, page
         for name in names:
             Detector(name)
+
+
+def test_every_model_name_in_the_component_pages_is_spelled_as_its_file() -> None:
+    spelled = {
+        path.stem.casefold(): path.stem for path in DEVICE_LIBRARY.glob("*.json")
+    }
+    for page, marker in COMPONENT_PAGES:
+        for name in _model_names_in_the_source_column(page, marker):
+            expected = spelled.get(name.casefold())
+            if expected is not None:
+                assert name == expected, (page, name, expected)
