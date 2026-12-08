@@ -97,7 +97,7 @@ raser analysis examples/HPK-Si-PiN/signal
 
 ### 节点
 
-`analysis` 节点的输入只有 `config.json` 中 `analysis` 段用到的设置值，以及这个点上 `deposit`、`current`、`reconstruction` 的节点号。指纹相同就复用。上游任一节点变了，节点号跟着变，`analysis` 重算成新节点。节点单独加锁，写到一半带 `.part` 后缀。代码版本和 `node.json` 记录的不一致时只给一条提示，结果照常复用。
+`analysis` 节点的输入只有 `config.json` 中 `analysis` 段用到的设置值，这个点上 `deposit`、`current`、`reconstruction` 的节点号，以及 `result.json` 的格式号 `RESULT_FORM`。指纹相同就复用。上游任一节点变了，或格式号变了，节点号跟着变，`analysis` 重算成新节点，原来的节点留在原处。节点单独加锁，写到一半带 `.part` 后缀。代码版本和 `node.json` 记录的不一致时只给一条提示，结果照常复用。
 
 ### 内置常数
 
@@ -105,6 +105,7 @@ raser analysis examples/HPK-Si-PiN/signal
 
 | 常数名 | 值 | 单位 | 定义位置与含义 |
 | --- | --- | --- | --- |
+| `RESULT_FORM` | `2` | 无 | `__init__.py`；`result.json` 的格式号，`analysis` 节点的输入之一。`2`：恒比定时的键名由 `cfd_label` 给出（`0.201` 为 `"CFD20.1"`）；此前的节点输入里没有格式号，键名是四舍五入的整数百分数（`0.201` 为 `"CFD20"`） |
 | `PICOSECOND` | `1.0e-12` | $\text{s}$ | `plots.py`、`across_points.py`；将时间差、拟合窗口与时间分辨由 $\text{s}$ 换算为 $\text{ps}$ |
 | `MILLIVOLT` | `1.0e-3` | $\text{V}$ | `plots.py`；将脉冲幅度与幅度阈值由 $\text{V}$ 换算为 $\text{mV}$（`timing.py` 的 `table_setting` 同按 `1.0e-3` 换算为 $\text{mV}$ 并 `round(..., 9)`） |
 | `KEV_PER_MEV` | `1.0e3` | $\text{keV}/\text{MeV}$ | `across_points.py`；将沉积能量由 $\text{MeV}$ 换算为 $\text{keV}$ |

@@ -97,7 +97,7 @@ When more than `1` scan point has a result, two more figures are written with on
 
 ### Nodes
 
-The inputs of an `analysis` node are only the setting values used from the `analysis` section of `config.json` and the node IDs of `deposit`, `current`, and `reconstruction` at that scan point. Matching fingerprints are reused. Whenever any upstream node changes, the node ID changes accordingly and `analysis` recomputes a new node. Each node is locked individually and carries the `.part` suffix while partially written. When the code version differs from the one recorded in `node.json`, only a notice is printed and the result is still reused.
+The inputs of an `analysis` node are only the setting values used from the `analysis` section of `config.json`, the node IDs of `deposit`, `current`, and `reconstruction` at that scan point, and the form number `RESULT_FORM` of `result.json`. Matching fingerprints are reused. Whenever any upstream node or the form number changes, the node ID changes accordingly and `analysis` recomputes a new node; the earlier node stays where it is. Each node is locked individually and carries the `.part` suffix while partially written. When the code version differs from the one recorded in `node.json`, only a notice is printed and the result is still reused.
 
 ### Built-in Constants
 
@@ -105,6 +105,7 @@ The table below lists all built-in constants and hardcoded parameters used in `s
 
 | Constant name | Value | Unit | Definition location and meaning |
 | --- | --- | --- | --- |
+| `RESULT_FORM` | `2` | none | `__init__.py`; the form number of `result.json`, one of the inputs of the `analysis` node. `2`: the key of a constant-fraction time comes from `cfd_label` (`"CFD20.1"` for `0.201`); earlier nodes have no form number among their inputs, and their keys are percentages rounded to integers (`"CFD20"` for `0.201`) |
 | `PICOSECOND` | `1.0e-12` | $\text{s}$ | `plots.py`, `across_points.py`; converts time differences, fit windows, and time resolutions from $\text{s}$ to $\text{ps}$ |
 | `MILLIVOLT` | `1.0e-3` | $\text{V}$ | `plots.py`; converts pulse amplitudes and amplitude thresholds from $\text{V}$ to $\text{mV}$ (`table_setting` in `timing.py` similarly divides by `1.0e-3` to convert to $\text{mV}$ and applies `round(..., 9)`) |
 | `KEV_PER_MEV` | `1.0e3` | $\text{keV}/\text{MeV}$ | `across_points.py`; converts the deposited energy from $\text{MeV}$ to $\text{keV}$ |

@@ -17,6 +17,11 @@ from .point import write_point
 from .across_points import write_points
 from .across_points import write_signals
 
+# The form of result.json, an input of the analysis node: a node of another
+# form is not the node of the point, and the point is analysed anew.
+# 2: a constant-fraction time is under the key of its fraction (event.cfd_label).
+RESULT_FORM = 2
+
 
 def collect(root):
     """The last stage of the chain: the result of every point of the
@@ -42,7 +47,7 @@ def collect(root):
             raise ValueError("; ".join([why, *set_apart(others)]))
         for line in set_apart(others):
             print(f"{root}: {name}: {line}")
-        inputs = {"slice": "analysis", "jobs": sorted(sorted(chain.items()) for _, chain in jobs)}
+        inputs = {"slice": "analysis", "form": RESULT_FORM, "jobs": sorted(sorted(chain.items()) for _, chain in jobs)}
         place = nodes.node_dir(root, "analysis", nodes.node_of(inputs))
         written = nodes.found(place, inputs)
         if written is None:
