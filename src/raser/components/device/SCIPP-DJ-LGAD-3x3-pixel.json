@@ -28,7 +28,7 @@
     "y_ele_num": 3,
     "electrode_width_um": 18,
     "field_shift_y": 0,
-    "comment": "3x3 SCIPP DJ-LGAD pixel, extrapolated to a pixel layout from the 1D design of Y. Zhao, S. Ayyoub et al., J. Phys. Conf. Ser. 2374 (2022) 012171, arXiv:2101.00511. Pitch 20x20 um, local n++/metal windows 18x18 um, 2 um gaps. The two lateral p-stop bands in each direction form a union grid, 1 um wide/deep, acceptors 1e13 cm^-3; intersections are not double-doped. Buried coefficient Gaussian profiles, bulk and backside doping retain the strip formulas exactly. DEVSIM coordinates (x,y,z) are (depth,pixel_x,pixel_y) in cm. No oxide/interface charge, external guard ring, measured mutual capacitance, or mesh-convergence claim. Per-pixel frontend capacitance is the pitch-area parallel-plate estimate.",
+    "comment": "3x3 SCIPP DJ-LGAD pixel, extrapolated to a pixel layout from the 1D design of Y. Zhao, S. Ayyoub et al., J. Phys. Conf. Ser. 2374 (2022) 012171, arXiv:2101.00511. Pitch 20x20 um, local n++/metal windows 18x18 um, 2 um gaps. The two lateral p-stop bands in each direction form a union grid, 1 um wide/deep, acceptors 1e13 cm^-3; intersections are not double-doped. Buried coefficient Gaussian profiles, bulk and backside doping retain the strip formulas exactly. DEVSIM coordinates (x,y,z) are (depth,pixel_x,pixel_y) in cm. No oxide/interface charge, external guard ring, measured mutual capacitance, or mesh-convergence claim. Per-pixel frontend capacitance is the pitch-area parallel-plate estimate. The 3D mesh is the external Gmsh file SCIPP-DJ-LGAD-3x3-pixel.msh, which is not shipped with the library; its mesh physical group is named SCIPP-DJ-LGAD-3x3-pixel, the same as the component.",
     "read_out_contact": [
         {
             "x_span": 0,

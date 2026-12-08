@@ -190,7 +190,7 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 | `CMOS_strip` | Si `strip` 器件 |
 | `CMOS_strip_tcad` | Si `strip` 器件 |
 | `SCIPP-DJ-LGAD-1D-coefficient` | Si `lgad` 器件，一维 SCIPP DJ-LGAD 系数版本（增益层高斯指数含 `1/2`，峰值 `3.0e16 cm^-3`，标准差 `0.17 um`） |
-| `SCIPP-DJ-LGAD-Table1-1D` | Si `lgad` 器件，一维 SCIPP DJ-LGAD 复现文献 Table 1 的近似模型 |
+| `SCIPP-DJ-LGAD-Table1-1D` | Si `lgad` 器件，一维 SCIPP DJ-LGAD 复现文献 Table 1 的近似模型；两层增益高斯峰值保留基线值 `4.0e16 cm^-3`，原文 `arXiv:2101.00511` Table 1 为 `3.0e16 cm^-3` |
 | `general_strip` | Si `strip` 器件 |
 | `HEPHY-SiC-AC-LGAD` | SiC `lgadstrip` 器件；基于 HEPHY Vienna / IMB-CNM 4H-SiC DC-LGAD 外延堆叠（S. Onder et al., `arXiv:2510.14531`）外推的 AC-LGAD 设计 |
 | `HPK-Si-LGAD` | Si `lgad` 器件 |

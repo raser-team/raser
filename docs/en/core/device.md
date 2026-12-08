@@ -190,7 +190,7 @@ The device file has no `mesh` section: geometry (layer thicknesses, materials, a
 | `CMOS_strip` | Si `strip` device |
 | `CMOS_strip_tcad` | Si `strip` device |
 | `SCIPP-DJ-LGAD-1D-coefficient` | Si `lgad` device, 1D SCIPP DJ-LGAD coefficient version (gain-layer Gaussian exponent includes `1/2`, peak `3.0e16 cm^-3`, standard deviation `0.17 um`) |
-| `SCIPP-DJ-LGAD-Table1-1D` | Si `lgad` device, 1D approximate SCIPP DJ-LGAD model reproducing Table 1 of the paper |
+| `SCIPP-DJ-LGAD-Table1-1D` | Si `lgad` device, 1D approximate SCIPP DJ-LGAD model reproducing Table 1 of the paper; the two gain-layer Gaussian peaks keep the baseline value `4.0e16 cm^-3`, where Table 1 of `arXiv:2101.00511` lists `3.0e16 cm^-3` |
 | `general_strip` | Si `strip` device |
 | `HEPHY-SiC-AC-LGAD` | SiC `lgadstrip` device; AC-LGAD design extrapolated from the HEPHY Vienna / IMB-CNM 4H-SiC DC-LGAD layer stack (S. Onder et al., `arXiv:2510.14531`) |
 | `HPK-Si-LGAD` | Si `lgad` device |

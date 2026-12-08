@@ -2,7 +2,7 @@
     "det_name" : "SCIPP-DJ-LGAD-Table1-1D",
     "det_model" : "lgad",
     "material" : "Si",
-    "comment" : "1D SCIPP DJ-LGAD approximation reproducing Table 1 of Y. Zhao, S. Ayyoub et al., J. Phys. Conf. Ser. 2374 (2022) 012171, arXiv:2101.00511. x=0 is top/readout surface; p-stop omitted because it is lateral/2D; n++ and p++ contacts are finite-width RASER-compatible contact approximations.",
+    "comment" : "1D SCIPP DJ-LGAD approximation reproducing Table 1 of Y. Zhao, S. Ayyoub et al., J. Phys. Conf. Ser. 2374 (2022) 012171, arXiv:2101.00511. x=0 is top/readout surface; p-stop omitted because it is lateral/2D; n++ and p++ contacts are finite-width RASER-compatible contact approximations. Both gain-layer Gaussian peaks keep the baseline value of 4.0e16 cm^-3, while Table 1 of the paper lists 3.0e16 cm^-3.",
 
     "l_x" : 1300,
     "l_y" : 1300,

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import re
+from pathlib import Path
 
 import pytest
 
@@ -11,6 +13,11 @@ from raser.supports.paths import component_path
 
 
 DEVICE_LIBRARY = DEFAULT_COMPONENT_ROOT / "device"
+_DOCS = Path(__file__).resolve().parents[3] / "docs"
+COMPONENT_PAGES = (
+    (_DOCS / "cn" / "components" / "device.md", "23 个探测器组件"),
+    (_DOCS / "en" / "components" / "device.md", "23 detector components"),
+)
 
 
 def _content() -> dict:
@@ -152,3 +159,52 @@ def test_every_device_file_in_the_library_parses_names_itself_and_builds() -> No
         assert "foo.msh" not in json.dumps(content), path
         assert device_file(path.stem).resolve() == path.resolve(), path
         Detector(path.stem)
+
+
+def test_every_built_in_mesh_names_its_device_and_reaches_only_listed_regions() -> None:
+    """A mesh region is the name the solver installs the doping on, and every
+    contact sits in a region of the mesh. HEMT regions carry the materials."""
+    checked = 0
+    for path in sorted(DEVICE_LIBRARY.glob("*.json")):
+        content = json.loads(path.read_text(encoding="utf-8"))
+        if content.get("hemt_physics", {}).get("transport_model"):
+            continue
+        for block_name in ("1D_mesh", "2D_mesh", "3D_mesh", "gmsh_mesh"):
+            block = content.get("mesh", {}).get(block_name)
+            if block is None:
+                continue
+            regions = [region["region"] for region in block["region"]]
+            assert content["det_name"] in regions, (path.name, block_name, regions)
+            for contact in block.get("contact", []):
+                if "region" in contact:
+                    assert contact["region"] in regions, (
+                        path.name,
+                        block_name,
+                        contact,
+                    )
+            checked += 1
+    assert checked, "no built-in mesh was checked"
+
+
+def _component_names_in_page(page: Path, marker: str) -> list[str]:
+    """The first column of the device table that follows `marker`."""
+    lines = page.read_text(encoding="utf-8").splitlines()
+    start = next(index for index, line in enumerate(lines) if marker in line)
+    names = []
+    for line in lines[start + 1:]:
+        if line.startswith("|"):
+            match = re.match(r"\|\s*`([^`]+)`\s*\|", line)
+            if match:
+                names.append(match.group(1))
+        elif names:
+            break
+    return names
+
+
+def test_every_component_named_in_the_component_pages_builds_by_its_name() -> None:
+    stems = sorted(path.stem for path in DEVICE_LIBRARY.glob("*.json"))
+    for page, marker in COMPONENT_PAGES:
+        names = _component_names_in_page(page, marker)
+        assert sorted(names) == stems, page
+        for name in names:
+            Detector(name)
