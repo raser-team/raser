@@ -2,6 +2,8 @@
 
 import math
 import os
+from typing import Any
+from typing import cast
 
 from raser.core.current.cal_current import electrode_names
 from raser.core.current.currents import read_currents
@@ -131,7 +133,7 @@ def waveforms(kwargs, position=None):
         return {"events": 0}
     pre_ns, max_post_ns = window_lengths(kwargs)
     my_d = bdv.Detector(kwargs["det_name"], kwargs["_files"]["device"])
-    electrodes = electrode_names(my_d.read_out_contact, my_d.read_ele_num)
+    electrodes = electrode_names(cast(Any, my_d).read_out_contact, my_d.read_ele_num)
     part_of = None
     sheet_ohm = kwargs.get("sheet_resistance")
     has_layer = "resistive_layer" in my_d.device_dict
@@ -167,8 +169,16 @@ def waveforms(kwargs, position=None):
 
     chain = named_chain(str(kwargs["amplifier"]))
     dt = read_currents(output(kwargs, current)).dt
-    capacitance = values["rc_node_capacitance" if "resistive_layer" in my_d.device_dict else "junction_capacitance"]
-    post_s = post_window(chain, capacitance["farad"], dt, max_post_ns * 1e-9)
+    if "resistive_layer" in my_d.device_dict:
+        farad = float(values["rc_node_capacitance"]["farad"])
+    else:
+        farad = max(values["junction_capacitance"]["farad"].values())
+    post_s = post_window(
+        chain,
+        farad,
+        dt,
+        max_post_ns * 1e-9,
+    )
     write_waveforms(
         output(kwargs, current),
         output(kwargs, "readout" if position is None else f"readout.{position}"),

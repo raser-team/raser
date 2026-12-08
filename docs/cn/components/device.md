@@ -172,7 +172,7 @@ flowchart LR
 
 1. **单电极结电容优先级（`circuit_parameters.junction_capacitance`、`build_device.Detector.capacitance`）**：
    - 若器件文件给定 `capacitance_pF`，直接取 `float(capacitance_pF) * 1e-12`（单位 `F`，来源记为 `"device file"`，该值固定不随偏压变化；若需结电容随偏压变化，应省略该键）；
-   - 否则若 `field` 在当前偏压下求解了电容（`<voltage>V.cv.json` 或条形行互容总和），取场求解电容（单位 `F`，来源记为 `"field"`）；
+   - 否则若 `field` 在当前偏压下存了权重场的电容（`Capacitance_<voltage>V.json` 的 `total`，条形行为互容总和），取这个场电容（单位 `F`，来源记为 `"field"`）；
    - 否则当 `det_model`（小写）不含 `"3d"` 时，由 `Detector.capacitance` 按平行板公式估算单电极结电容（3D 器件返回 `None` 并抛出 `ValueError`）：
      $$C_{\text{est}} = \varepsilon_0\,\varepsilon_r\,\frac{A \times 10^{-12}}{d \times 10^{-6}} \times 10^{12} \tag{2}$$
      其中：
@@ -208,12 +208,12 @@ flowchart LR
 | `ITk-Si-strip` | Si `strip` 器件（$96791 \times 48000 \times 305\ \mu\text{m}$，$1282$ 条，间距 $75.5\ \mu\text{m}$，配 `"XingChen"` 辐照模型） | ATLAS ITk 硅微条探测器（组件型号 `ITk-Si-strip`） | |
 | `LBNL-SiC-AC-LGAD` | SiC `lgad_pixel` 器件（$1000 \times 1000 \times 75.8\ \mu\text{m}$，1D 场；阻性层切成 $20 \times 20$ 个 $50\ \mu\text{m}$ 的 RC 格点，4 个 $100\ \mu\text{m}$ 电极经 $0.3\ \mu\text{m}$ 氧化层交流耦合，间距 $500\ \mu\text{m}$，外圈接地） | T. Yang et al., `arXiv:2610.27535`；层结构见 IEEE Electron Device Lett. 46 (2025) 845, doi:10.1109/LED.2025.3548509；文献值：P++ 层 $0.3\ \mu\text{m}$、$10^{20}\ \text{cm}^{-3}$，增益层 $0.5\ \mu\text{m}$、标称 $4 \times 10^{17}\ \text{cm}^{-3}$，漂移层 $75\ \mu\text{m}$、约 $2 \times 10^{14}\ \text{cm}^{-3}$；文献实测值：$500\ \text{V}$ 下增益 7 到 8。库里取的值：增益层的施主取 $3.6 \times 10^{17}\ \text{cm}^{-3}$，是标称值的 90%；这个比例是假设，文献没有给出激活浓度的实测值。取它的理由是算出来的：用 Hatakeyama 系数，标称值在约 $330\ \text{V}$ 就击穿，而 $3.6 \times 10^{17}\ \text{cm}^{-3}$ 在 $500\ \text{V}$ 给体区产生的电子空穴对 6.7 倍的增益。估算值：阻性层方阻 $630\ \Omega$ 按掺杂估算，未有实测；缓冲层 $10^{18}\ \text{cm}^{-3}$、衬底 $10^{19}\ \text{cm}^{-3}$、氧化层相对介电常数 3.9 是假设 | [`signal`](../bench/signal.md)：`raser signal LBNL-SiC-AC-LGAD`，电流按 RC 格点给出，读出在四个电极上 |
 | `NJU-PiN` | SiC `planar` 器件（$5000 \times 5000 \times 100\ \mu\text{m}$，1D/2D） | 南京大学（NJU）4H-SiC PiN（组件型号 `NJU-PiN`） | [`signal`](../bench/signal.md)、[`tct`](../bench/tct.md) 碳化硅示例器件；[`bmos`](../apps/bmos.md) |
-| `MIM-Diamond` | Diamond `planar` 器件（$4500 \times 4500 \times 500\ \mu\text{m}$，2D，金属–本征金刚石–金属，顶电极 $+300\ \text{V}$，配 `"CommonDefect"` 本底缺陷） | peiyao 的 MIM 金刚石探测器（他的 `MIM-Diamond.json`） | [`signal`](../bench/signal.md)，装置 `mim_diamond_gold` |
+| `MIM-Diamond` | Diamond `planar` 器件（$4500 \times 4500 \times 500\ \mu\text{m}$，2D，`area_factor` 为垂直于求解平面的长度 $l_y = 0.45\ \text{cm}$，金属–本征金刚石–金属，顶电极 $+300\ \text{V}$，配 `"CommonDefect"` 本底缺陷） | peiyao 的 MIM 金刚石探测器（他的 `MIM-Diamond.json`） | [`signal`](../bench/signal.md)，装置 `mim_diamond_gold` |
 | `DJLGAD_Ayyoub_pixel` | Si `lgadpixel` 器件，3×3 阵列 Ayyoub 风格 DJ-LGAD 像素（间距 $20 \times 20\ \mu\text{m}$） | `comment`：Ayyoub 风格 3×3 DJ-LGAD 像素模型 | |
 | `SICAR-1` | SiC `lgad` 器件（$1000 \times 1000 \times 32.5\ \mu\text{m}$，1D） | SICAR-1 4H-SiC LGAD（组件型号 `SICAR-1`） | |
 | `SICAR-1-PiN` | SiC `planar` 器件（$1000 \times 1000 \times 50\ \mu\text{m}$，1D） | SICAR-1 4H-SiC PiN（组件型号 `SICAR-1-PiN`） | |
-| `SiC_LGAD_strip` | SiC `lgadstrip` 器件（$420 \times 420 \times 67.3\ \mu\text{m}$，$3$ 条，间距 $120\ \mu\text{m}$） | 未注明 | |
-| `DJLGAD_Ayyoub_strip` | Si `lgadstrip` 器件，三通道 Ayyoub 风格 DJ-LGAD 条形探测器（间距 $20\ \mu\text{m}$） | `comment`：Ayyoub 风格三通道 DJ-LGAD 条形模型 | |
+| `SiC_LGAD_strip` | SiC `lgadstrip` 器件（$420 \times 420 \times 67.3\ \mu\text{m}$，$3$ 条，间距 $120\ \mu\text{m}$，二维，`area_factor` 取垂直于求解平面的长度 $0.042\ \text{cm}$） | 未注明 | |
+| `DJLGAD_Ayyoub_strip` | Si `lgadstrip` 器件，Ayyoub 风格 DJ-LGAD 条形探测器（$60 \times 5000 \times 50\ \mu\text{m}$，二维，一条 `top` 重复 $3$ 条，间距 $20\ \mu\text{m}$，网格只建一个节距；结电容和条间电容取自权重场） | `comment`：Ayyoub 风格三通道 DJ-LGAD 条形模型 | |
 | `TAICHU3` | Si `pixel` 器件（$1500 \times 1500 \times 20\ \mu\text{m}$，$60 \times 60$ 像素，间距 $25 \times 25\ \mu\text{m}$） | TAICHU3（太初 3 号）CMOS 像素传感器（组件型号 `TAICHU3` / `Taichu3`） | [`telescope`](../bench/telescope.md)（`taichu_v1` 默认传感器） |
 
 `CMOS_strip` 是 p 型体上的 n+ 条，条收集电子。正面每两条之间有一块 p-well（宽 $6\ \mu\text{m}$、深 $1.2\ \mu\text{m}$，受主 $10^{16}\ \text{cm}^{-3}$），不接任何电极；尺寸和掺杂取自器件文件，实物条间的 p 注入（文献里叫 p-stop）同样浮空（[arXiv:2409.17749](https://arxiv.org/abs/2409.17749)）。它不耗尽、是导电区，权重场里按一块浮空导体算，各条（权重势解在 $7$ 格上）的权重势在它上面加起来是 $0.778$。空穴进了导电区就不再漂移，所以电子由 n+ 条收集（权重势之和 $1$）、空穴停在 p-well 里的电子空穴对，各条合计只感应 $1 - 0.778 \approx 0.22$ 个电子电荷。模型让这些空穴在整个信号时间内留在 p-well 上，这假定它们泄放远慢于 ns 级的信号。模型的局限在 p-well 的静态电位：TCAD 仿真里浮空 p-stop 的电位随偏压、氧化层电荷（随电离辐照增加）和 p-stop 宽度而变（[Piemonte，RD50 2005](https://indico.cern.ch/event/427257/contributions/1899711/attachments/913369/1290341/Piemonte_Isol.pdf)），器件文件里没有氧化层和界面电荷，漂移场里 p-well 的电位和它的导电范围都不含这一项，所以落进 p-well 的空穴有多少、$0.778$ 这个值，在辐照后的器件上都可能变。

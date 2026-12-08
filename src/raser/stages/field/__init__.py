@@ -17,6 +17,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from typing import IO
+from typing import cast
 
 from raser.core.device.build_device import Detector
 from raser.core.field.assets import field_pickle_path
@@ -63,11 +65,17 @@ def _solved(kwargs, asset, at):
 
 
 def _weighting_written(folder, device, bias):
-    """Whether the weighting potential of every electrode it is solved for is
-    in the node `folder` at `bias`."""
+    """Whether the weighting potential of every electrode it is solved for,
+    and the capacitances of that electrode, Capacitance_<bias>V.json, are in
+    the node `folder` at `bias`. A node solved before the capacitances were
+    written has the potentials alone."""
     return all(
-        field_pickle_path(Path(folder) / "weightingfield" / electrode, "Potential", bias).is_file()
+        path.is_file()
         for electrode in weighting_contacts(device)
+        for path in (
+            field_pickle_path(Path(folder) / "weightingfield" / electrode, "Potential", bias),
+            field_pickle_path(Path(folder) / "weightingfield" / electrode, "Capacitance", bias).with_suffix(".json"),
+        )
     )
 
 
@@ -139,7 +147,7 @@ def _view(settings, device, folder):
     """field/points/<point> -> the node `folder`, and its row in field/points.json."""
     root = project_path("field")
     name = point_name(settings, device)
-    held = nodes.lock(root / "points")
+    held = cast("IO[str] | None", nodes.lock(root / "points"))
     try:
         nodes.link(root / "points" / name, folder)
         table = json.loads((root / "points.json").read_text()) if (root / "points.json").is_file() else {}
@@ -239,6 +247,19 @@ def _import(kwargs):
     print(f"{kwargs['_run_path']}: the field of {kwargs['input']} at {bias} V")
 
 
+def _complete_import(kwargs):
+    """The weighting potentials and capacitances that the field imported from
+    the file of -ext lacks, into its node: an import made before the
+    capacitances were written has none."""
+    from raser.core.field import tcad
+
+    my_d = Detector(kwargs["det_name"], kwargs["_files"]["device"])
+    bias = tcad.complete_weighting(
+        kwargs["input"], my_d, kwargs["_run_path"], kwargs["bias"], kwargs["flip"]
+    )
+    print(f"{kwargs['_run_path']}: the weighting field of {kwargs['input']} at {bias} V")
+
+
 def _own_solver(kwargs):
     """Whether the device is solved by its own transport solver, a HEMT."""
     physics = kwargs["_files"]["device"].get("hemt_physics", {})
@@ -266,9 +287,10 @@ def solve(kwargs):
     one was solved under these settings for the device as it is, the parts
     it lacks solved into it; else a new node, named by these settings and
     what the solve reads, written as <node>.part and named when it is whole.
-    A node that has its name is not written over: an imported field and the
-    sweep of a HEMT are whole when they are named, and the other parts are
-    files of their own, listed in node.json when they are written.
+    A node that has its name is not written over: the sweep of a HEMT is
+    whole when it is named, an imported field but for the weighting files an
+    earlier import did not write, and the other parts are files of their own,
+    listed in node.json when they are written.
     Then field/points links the point to it.
 
     --mode says how the field is found: "full" solves the electric field
@@ -288,7 +310,7 @@ def solve(kwargs):
     if folder is None:
         inputs = {"settings": asked, "read": _read_of(_solve_kwargs(kwargs, cv=False, wf=False))["read"]}
         folder = _nodes() / nodes.node_of(inputs)
-    held = nodes.lock(folder)
+    held = cast("IO[str] | None", nodes.lock(folder))
     try:
         if not (folder / "node.json").is_file():
             from raser.lifecycle.workflow import _commit
@@ -296,6 +318,8 @@ def solve(kwargs):
             part = nodes.start(folder, "field", inputs, {"code": _commit()})
             _parts({**kwargs, "_run_path": str(part)})
             nodes.finish(part)
+        elif kwargs["input"] is not None and not _weighting_written(folder, device, asked["voltage"]):
+            _complete_import({**kwargs, "_run_path": str(folder)})
         elif kwargs["input"] is not None or _own_solver(kwargs):
             print(f"{folder}: already solved")
         else:
@@ -452,7 +476,7 @@ def ready(options, files):
     """The node of the field a point of the chain takes, or None when
     `raser field` has to solve it: there is none under its settings for the
     device as it is, or the one there is has no field at the bias of the
-    point, or not the weighting field of every electrode."""
+    point, or not the weighting field and the capacitances of every electrode."""
     device = files["device"]
     asked = _settings(options, device)
     folder = find(asked, device)

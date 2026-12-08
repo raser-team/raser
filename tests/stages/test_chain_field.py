@@ -217,6 +217,9 @@ def _solved_field(project: Path, device: dict[str, Any], solved: dict[str, list[
     for bias in listed.get("weighting", []):  # of its one read-out electrode
         (part / "weightingfield" / "top").mkdir(parents=True, exist_ok=True)
         field_pickle_path(part / "weightingfield" / "top", "Potential", bias).touch()
+        field_pickle_path(
+            part / "weightingfield" / "top", "Capacitance", bias
+        ).with_suffix(".json").touch()
     return nodes.finish(part)
 
 

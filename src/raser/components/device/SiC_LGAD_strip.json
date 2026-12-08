@@ -29,7 +29,7 @@
     "temperature" : 300.0,
 
 
-    "area_factor" : 127.32,
+    "area_factor" : 0.042,
     "default_dimension" : 2,
     "read_out_contact" : [{"x_span":0, "y_span":0, "name":"top1"}, {"x_span":0, "y_span":0, "name":"top2"}, {"x_span":0, "y_span":0, "name":"top3"}],
     "field_shift_x" : 0,
