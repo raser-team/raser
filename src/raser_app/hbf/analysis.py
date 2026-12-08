@@ -140,12 +140,23 @@ def flux(times, pads, names, areas, time_bin):
         raise ValueError(f"pad index {int(outside[0])} is not one of the {len(names)} pads")
     if times.size == 0:
         raise ValueError("no hit: the flux needs at least one")
-    start = np.floor(times.min() / time_bin) * time_bin
-    n = int(np.floor((times.max() - start) / time_bin)) + 1
-    edges = start + time_bin * np.arange(n + 1)
+    if not np.all(np.isfinite(times)):
+        raise ValueError("times must contain only finite values")
+    with np.errstate(over="ignore"):
+        scaled = np.floor(times / time_bin)
+    if not np.all(np.isfinite(scaled)) or float(np.max(np.abs(scaled))) >= float(1 << 53):
+        raise ValueError("times / analysis.time_bin_ns exceeds exact integer bin range")
+    indices = scaled.astype("int64")
+    indices = np.where(times < indices * time_bin, indices - 1, indices)
+    indices = np.where(times >= (indices + 1) * time_bin, indices + 1, indices)
+    first = int(indices.min())
+    last = int(indices.max())
+    n = last - first + 1
+    edges = np.arange(first, last + 2, dtype="int64") * time_bin
+    bin_ids = indices - first
     result = {}
     for index, name in enumerate(names):
-        counts = np.histogram(times[pads == index], bins=edges)[0].astype("int64")
+        counts = np.bincount(bin_ids[pads == index], minlength=n).astype("int64")
         result[name] = (counts, counts / (areas[name] * time_bin))
     return edges, result
 
@@ -249,13 +260,13 @@ def write_hbf_point(jobs, folder, time_bin):
         figure, axes = figures.new(rows=len(names))
         axes = np.atleast_1d(axes)
         for index, name in enumerate(names):
-            chosen = (hits["pad"] == index) & finite
-            if np.any(chosen):
-                axes[index].hist(
-                    hits["ToA"][chosen] / nanosecond, bins=edges / nanosecond,
-                    histtype="stepfilled", color=figures.HISTOGRAM,
+            counts, _ = per_pad[name]
+            if np.any(counts):
+                axes[index].stairs(
+                    counts, edges / nanosecond, fill=True, color=figures.HISTOGRAM,
                 )
-            axes[index].set_title(f"{name} ({int(np.sum(chosen))} hits)")
+            axes[index].set_ylim(bottom=0)
+            axes[index].set_title(f"{name} ({int(counts.sum())} hits)")
             axes[index].set_ylabel("Events")
             axes[index].set_xlim(edges[0] / nanosecond, edges[-1] / nanosecond)
             figures.integers(axes[index], "y")

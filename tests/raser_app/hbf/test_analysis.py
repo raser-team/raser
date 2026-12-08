@@ -106,3 +106,31 @@ def test_invalid_time_bin_is_refused_before_writing_any_files(tmp_path, bad) -> 
         (root / "config.json").write_text(json.dumps({"analysis": {"time_bin_ns": bad}}))
         with pytest.raises(ValueError, match=r"analysis\.time_bin_ns"):
             analyse(root)
+
+
+def test_flux_uses_strict_half_open_bins_on_last_and_internal_edges() -> None:
+    dt = 1.0e-9
+    areas = {"pad1": 1.0e-4}
+
+    # Latest hit exactly on an integer bin edge extends the upper edge by one bin.
+    latest_on_edge = np.array([60.2 * dt, 61 * dt])
+    edges, per_pad = flux(latest_on_edge, [0, 0], ["pad1"], areas, dt)
+    counts, rate = per_pad["pad1"]
+    assert edges.tolist() == pytest.approx([60.0 * dt, 61.0 * dt, 62.0 * dt], rel=0, abs=1e-24)
+    assert edges[-1] > latest_on_edge[-1]
+    assert counts.tolist() == [1, 1]
+    assert rate.tolist() == pytest.approx([1.0e13, 1.0e13], rel=1e-12)
+
+    # Internal grid boundary 17*dt and adjacent floats land on opposite sides of edge 17.
+    boundary = 17 * dt
+    below = float(np.nextafter(boundary, -np.inf))
+    above = float(np.nextafter(boundary, np.inf))
+    times = np.array([15.2 * dt, below, boundary, above, 19.2 * dt])
+    edges, per_pad = flux(times, [0] * len(times), ["pad1"], areas, dt)
+    counts, _ = per_pad["pad1"]
+    # Bins: [15,16), [16,17), [17,18), [18,19), [19,20)
+    assert edges.tolist() == pytest.approx(
+        [k * dt for k in range(15, 21)], rel=0, abs=1e-24
+    )
+    assert counts.tolist() == [1, 1, 2, 0, 1]
+    assert edges[0] <= times.min() and times.max() < edges[-1]
