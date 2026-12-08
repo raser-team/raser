@@ -58,11 +58,10 @@ class PixelCarrierListFromG4P:
         for i in range(self.layer):
             position = []
             energy = []
-            name = "Layer_" + str(i)
-            # print(name)
             for k in range(len(my_g4.devicenames[j])):
+                # the pixel "<type>_<row>_<column>_Layer_<layer>" is in the layer i
                 px, py, pz = self.split_name(my_g4.devicenames[j][k])
-                if name in my_g4.devicenames[j][k]:
+                if pz == i:
                     tp = [0 for i in range(3)]
                     tp[0] = (
                         my_g4.localpositions[j][k][0] + (px - 0.5) * self.pixelsize_x
