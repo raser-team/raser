@@ -24,7 +24,10 @@ from raser.lifecycle.workflow import Workflow
 def _parsed(*words: str) -> dict[str, Any]:
     """The options a job of the field command receives."""
     argv = ["field", "HPK-Si-PiN", *words]
-    run = {"_run_path": "/no such folder", "_files": {"device": device_json("HPK-Si-PiN")}}
+    run = {
+        "_run_path": "/no such folder",
+        "_files": {"device": device_json("HPK-Si-PiN")},
+    }
     parsed = vars(build_parser().parse_args(argv))
     parsed["mode"] = parsed["mode"] or "full"
     return {**parsed, "_argv": argv, **run}
@@ -42,15 +45,18 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """The project the field is solved in, and what the solve reads from the device."""
     monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
     monkeypatch.setattr("raser.lifecycle.workflow._commit", lambda: "abc")
-    monkeypatch.setattr(
-        field, "_read_of", lambda kwargs: {"read": _read()}
-    )
+    monkeypatch.setattr(field, "_read_of", lambda kwargs: {"read": _read()})
     return tmp_path
 
 
-def _node(project: Path, parsed: dict[str, Any], solved: dict[str, list[float]]) -> Path:
+def _node(
+    project: Path, parsed: dict[str, Any], solved: dict[str, list[float]]
+) -> Path:
     """The whole node of the field under the settings of `parsed`, with `solved` in its node.json."""
-    inputs = {"settings": field._settings(parsed, parsed["_files"]["device"]), "read": _read()}
+    inputs = {
+        "settings": field._settings(parsed, parsed["_files"]["device"]),
+        "read": _read(),
+    }
     folder = project / "field" / "nodes" / nodes.node_of(inputs)
     part = nodes.start(folder, "field", inputs, {"code": "abc"})
     record = nodes.read(part)
@@ -58,7 +64,9 @@ def _node(project: Path, parsed: dict[str, Any], solved: dict[str, list[float]])
     for bias in solved.get("weighting", []):  # of its one read-out electrode
         (part / "weightingfield" / "top").mkdir(parents=True, exist_ok=True)
         field_pickle_path(part / "weightingfield" / "top", "Potential", bias).touch()
-        field_pickle_path(part / "weightingfield" / "top", "Capacitance", bias).with_suffix(".json").touch()
+        field_pickle_path(
+            part / "weightingfield" / "top", "Capacitance", bias
+        ).with_suffix(".json").touch()
     return nodes.finish(part)
 
 
@@ -113,23 +121,37 @@ def _record(change=lambda device: None, flux=None) -> dict[str, Any]:
     return {"options": {"irradiation_flux": flux}, "files": {"device": device}}
 
 
-def test_a_field_is_out_of_date_for_what_its_solve_read_its_flux_and_its_settings() -> None:
+def test_a_field_is_out_of_date_for_what_its_solve_read_its_flux_and_its_settings() -> (
+    None
+):
     solved = Reading(Detector("HPK-Si-PiN"))
     solved.dimension
     solved.device_dict["doping"]["Donors"]
     old = {**_record(), "read": solved.read}
 
     assert field.outdated(old, _record()) is None
-    assert field.outdated(old, _record(lambda device: device.update(capacitance_pF=9.9))) is None
-    assert field.outdated(old, _record(lambda device: device["bias"].update(voltage=1.0))) is None
+    assert (
+        field.outdated(old, _record(lambda device: device.update(capacitance_pF=9.9)))
+        is None
+    )
+    assert (
+        field.outdated(old, _record(lambda device: device["bias"].update(voltage=1.0)))
+        is None
+    )
     assert "doping.Donors" in field.outdated(
         old, _record(lambda device: device["doping"].update(Donors="1e18"))
     )
     assert "flux" in field.outdated(old, _record(flux=1e15))
     assert '"field"' in field.outdated(
-        old, _record(lambda device: device.update(field={"solver": {"ac": {"frequency": 1.0}}}))
+        old,
+        _record(
+            lambda device: device.update(field={"solver": {"ac": {"frequency": 1.0}}})
+        ),
     )
-    assert field.outdated(_record(), _record(lambda device: device["doping"].clear())) is None
+    assert (
+        field.outdated(_record(), _record(lambda device: device["doping"].clear()))
+        is None
+    )
 
 
 @pytest.mark.parametrize(
@@ -146,7 +168,11 @@ def test_a_field_is_out_of_date_for_what_its_solve_read_its_flux_and_its_setting
 def test_a_part_that_node_json_lists_as_solved_is_left_as_it_is(
     solves: list[str], project: Path, options: tuple[str, ...], solved: list[str]
 ) -> None:
-    listed = {"potential": [0.0, 100.0, 200.0], "capacitance": [100.0], "weighting": [100.0, 200.0]}
+    listed = {
+        "potential": [0.0, 100.0, 200.0],
+        "capacitance": [100.0],
+        "weighting": [100.0, 200.0],
+    }
     parsed = _parsed(*options)
     _node(project, parsed, listed)
 
@@ -236,7 +262,9 @@ def test_tcad_trapping_mode_and_flip_change_the_node_fingerprint(
 
     default_import = field.settings(_parsed(*import_args))
     explicit_tdr = field.settings(_parsed(*import_args, "--tcad-trapping", "tdr"))
-    lifetime_import = field.settings(_parsed(*import_args, "--tcad-trapping", "lifetime"))
+    lifetime_import = field.settings(
+        _parsed(*import_args, "--tcad-trapping", "lifetime")
+    )
     flipped_import = field.settings(_parsed(*import_args, "-flip"))
 
     assert default_import == explicit_tdr
@@ -271,7 +299,9 @@ def test_tcad_trapping_mode_and_flip_change_the_node_fingerprint(
 
     cmd_default = field.job_command(_parsed(*import_args))
     assert all(not word.startswith("--tcad-trapping") for word in cmd_default)
-    cmd_lifetime = field.job_command(_parsed(*import_args, "--tcad-trapping", "lifetime"))
+    cmd_lifetime = field.job_command(
+        _parsed(*import_args, "--tcad-trapping", "lifetime")
+    )
     assert "--tcad-trapping=lifetime" in cmd_lifetime
 
 
@@ -353,4 +383,6 @@ def test_import_forwards_tcad_trapping_mode(
 
     field._import(parsed)
 
-    assert seen == [(str(tdr), "HPK-Si-PiN", str(tmp_path / "node"), -200.0, False, "lifetime")]
+    assert seen == [
+        (str(tdr), "HPK-Si-PiN", str(tmp_path / "node"), -200.0, False, "lifetime")
+    ]

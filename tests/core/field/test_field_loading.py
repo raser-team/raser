@@ -118,7 +118,10 @@ def test_the_electric_field_of_a_row_is_read_in_one_cell(
     ("pitch_um", "said"),
     [
         (120.0, "less than the pitch"),  # the mesh of 100 um does not hold one cell
-        (80.0, "whole number of pitches"),  # 1.25 cells: no cell to take a place back into
+        (
+            80.0,
+            "whole number of pitches",
+        ),  # 1.25 cells: no cell to take a place back into
     ],
 )
 def test_a_field_whose_mesh_does_not_fit_the_pitch_is_not_loaded(
@@ -140,7 +143,9 @@ def test_a_field_whose_mesh_does_not_fit_the_pitch_is_not_loaded(
         )
 
 
-def test_a_place_is_taken_back_from_the_edge_of_the_first_electrode(tmp_path: Path) -> None:
+def test_a_place_is_taken_back_from_the_edge_of_the_first_electrode(
+    tmp_path: Path,
+) -> None:
     _solved(tmp_path, ["z", "x"])
     # one cell of 75.5 um, the potential the place along x in um
     across = [0.755e-2 * step / 4 for step in range(5)]
@@ -190,7 +195,10 @@ def test_a_weighting_potential_that_does_not_span_its_row_is_not_loaded(
         load()
     else:
         # one cell on either side: the row is 300 um, the mesh 500 um
-        with pytest.raises(ValueError, match=r"device at 57 V spans 500 um along x.*100 um.*should span 300 um"):
+        with pytest.raises(
+            ValueError,
+            match=r"device at 57 V spans 500 um along x.*100 um.*should span 300 um",
+        ):
             load()
 
 
@@ -228,7 +236,12 @@ def test_a_cell_whose_pitch_is_not_its_width_is_not_loaded(
 
 @pytest.mark.parametrize(
     ("cells", "y_span", "pitch_um", "loaded"),
-    [(3, 1, 100.0, True), (1, 0, 100.0, True), (1, 0, 50.0, False), (3, 0, 100.0, False)],
+    [
+        (3, 1, 100.0, True),
+        (1, 0, 100.0, True),
+        (1, 0, 50.0, False),
+        (3, 0, 100.0, False),
+    ],
 )
 def test_along_y_the_weighting_potential_spans_the_cells_of_its_y_span(
     tmp_path: Path, cells: int, y_span: int, pitch_um: float, loaded: bool
@@ -592,7 +605,10 @@ def test_cached_trapping_queries_reuse_the_clamped_boundary_bin(
 ) -> None:
     _solved(tmp_path, ["z"])
     field = DevsimField(
-        "device", 57, [{"name": "top"}], bounds={"z": (0.0, 50.0)},
+        "device",
+        57,
+        [{"name": "top"}],
+        bounds={"z": (0.0, 50.0)},
         field_directory=tmp_path,
     )
 
@@ -660,7 +676,9 @@ def test_a_high_precision_bias_finds_the_record_of_the_label_its_files_keep(
         json.dumps(
             {
                 "axes": ["z"],
-                "trapping": {"by_bias": {label: {"available": False, "source": "none"}}},
+                "trapping": {
+                    "by_bias": {label: {"available": False, "source": "none"}}
+                },
             }
         )
     )
@@ -677,7 +695,9 @@ def test_a_node_record_with_a_repeated_json_key_is_refused(tmp_path: Path) -> No
         '{"axes": ["z"], "trapping": {"by_bias": {}, "by_bias": {}}}'
     )
 
-    with pytest.raises(ValueError, match="JSON key 'by_bias' is written more than once"):
+    with pytest.raises(
+        ValueError, match="JSON key 'by_bias' is written more than once"
+    ):
         _field(tmp_path)
 
 
@@ -713,11 +733,23 @@ def test_a_bias_key_is_matched_by_its_value_not_its_spelling(tmp_path: Path) -> 
     [
         ([], "must be a table"),
         ({"available": False, "source": "none"}, "must be a table"),
-        ({"by_bias": {"57": {"available": "false", "source": "none"}}}, "available='false'"),
+        (
+            {"by_bias": {"57": {"available": "false", "source": "none"}}},
+            "available='false'",
+        ),
         ({"by_bias": {"57": {"available": 0, "source": "none"}}}, "available=0"),
-        ({"by_bias": {"57": {"available": False, "source": "tdr"}}}, "available=False and source='tdr'"),
-        ({"by_bias": {"57": {"available": True, "source": "none"}}}, "available=True and source='none'"),
-        ({"by_bias": {"not-a-bias": {"available": False, "source": "none"}}}, "not named by a bias"),
+        (
+            {"by_bias": {"57": {"available": False, "source": "tdr"}}},
+            "available=False and source='tdr'",
+        ),
+        (
+            {"by_bias": {"57": {"available": True, "source": "none"}}},
+            "available=True and source='none'",
+        ),
+        (
+            {"by_bias": {"not-a-bias": {"available": False, "source": "none"}}},
+            "not named by a bias",
+        ),
         (None, "must be a table"),
         ({"by_bias": {"nan": {"available": False, "source": "none"}}}, "finite bias"),
         ({"by_bias": {"inf": {"available": False, "source": "none"}}}, "finite bias"),
@@ -742,9 +774,13 @@ def test_a_bias_key_is_matched_by_its_value_not_its_spelling(tmp_path: Path) -> 
         ),
     ],
 )
-def test_a_damaged_trapping_record_is_refused(tmp_path: Path, trapping, said: str) -> None:
+def test_a_damaged_trapping_record_is_refused(
+    tmp_path: Path, trapping, said: str
+) -> None:
     _solved(tmp_path, ["z"])
-    (tmp_path / "node.json").write_text(json.dumps({"axes": ["z"], "trapping": trapping}))
+    (tmp_path / "node.json").write_text(
+        json.dumps({"axes": ["z"], "trapping": trapping})
+    )
 
     with pytest.raises(ValueError, match=said):
         _field(tmp_path)
@@ -778,7 +814,9 @@ def test_a_record_without_trapping_at_a_bias_does_not_hide_the_file_it_contradic
         )
     )
 
-    with pytest.raises(ValueError, match=r"records no (electron|hole) trapping rate at 57 V"):
+    with pytest.raises(
+        ValueError, match=r"records no (electron|hole) trapping rate at 57 V"
+    ):
         _field(tmp_path)
 
 
@@ -811,6 +849,8 @@ def test_each_bias_of_a_field_keeps_its_own_trapping_record(tmp_path: Path) -> N
     with pytest.raises(ValueError, match="has no electron trapping rate"):
         without.get_trap_e_cached(0.0, 0.0, 25.0)
 
-    with_trapping = DevsimField("device", -200, [{"name": "top"}], field_directory=tmp_path)
+    with_trapping = DevsimField(
+        "device", -200, [{"name": "top"}], field_directory=tmp_path
+    )
     assert with_trapping.has_trapping is True
     assert with_trapping.get_trap_e_cached(0.0, 0.0, 25.0) == pytest.approx(28.5)

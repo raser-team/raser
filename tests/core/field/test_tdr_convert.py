@@ -79,7 +79,9 @@ def test_tdr_reader_materializes_scaled_geometry_and_dataset(tmp_path: Path) -> 
     assert data["elements"] == [2, 0, 0, 1, 2]
     assert data["regions"][0]["material"] == "Silicon"
     by_name = {ds["name"]: ds for ds in data["datasets"]}
-    assert by_name["ElectrostaticPotential"]["values"][0] == pytest.approx([1.0, 2.0, 3.0])
+    assert by_name["ElectrostaticPotential"]["values"][0] == pytest.approx(
+        [1.0, 2.0, 3.0]
+    )
     assert by_name["ElectrostaticPotential"]["unit"] == "V"
     assert by_name["ElectrostaticPotential"]["conversion_factor"] == pytest.approx(1.0)
     assert by_name["TrappingRate_n"]["unit"] == "s^-1"
@@ -90,7 +92,9 @@ def test_tdr_reader_materializes_scaled_geometry_and_dataset(tmp_path: Path) -> 
     metadata = read_dataset_metadata(source)
     assert metadata[("bulk", "ElectrostaticPotential")]["unit"] == "V"
     assert metadata[("bulk", "TrappingRate_n")]["unit"] == "s^-1"
-    assert metadata[("bulk", "TrappingRate_n")]["conversion_factor"] == pytest.approx(2.5)
+    assert metadata[("bulk", "TrappingRate_n")]["conversion_factor"] == pytest.approx(
+        2.5
+    )
     assert metadata[("bulk", "CustomField")]["unit"] is None
     assert metadata[("bulk", "CustomField")]["conversion_factor"] == pytest.approx(1.0)
 
@@ -110,7 +114,9 @@ def test_a_fractional_or_boolean_dataset_placement_is_refused(
     source = tmp_path / "sensor.tdr"
     _write_tdr(source)
     with h5py.File(source, "a") as target:
-        target["collection"]["geometry_0"]["state_0"]["dataset_0"].attrs[attribute] = value
+        target["collection"]["geometry_0"]["state_0"]["dataset_0"].attrs[attribute] = (
+            value
+        )
 
     with pytest.raises(ValueError, match=said):
         read_dataset_metadata(source)
@@ -154,6 +160,12 @@ def test_tdr_import_creates_devsim_device_and_writes_conversion(
     ]
     assert calls[0][1]["physical_names"] == ["bulk"]
     assert calls[3][1] == {"mesh": "mesh", "device": "device"}
-    created_solutions = {kwargs["name"] for name, kwargs in calls if name == "node_solution"}
-    assert created_solutions == {"ElectrostaticPotential", "TrappingRate_n", "CustomField"}
+    created_solutions = {
+        kwargs["name"] for name, kwargs in calls if name == "node_solution"
+    }
+    assert created_solutions == {
+        "ElectrostaticPotential",
+        "TrappingRate_n",
+        "CustomField",
+    }
     assert calls[-1] == ("write_devices", {"file": str(output)})
