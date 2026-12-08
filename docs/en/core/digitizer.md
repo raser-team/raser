@@ -64,7 +64,7 @@ $$\text{upper} = \max\{M_i : M_i \le Q_3(M) + 3\,\mathrm{IQR}(M)\},\qquad \text{
 
 $$V_{\text{FS}} = (\text{upper} - \text{lower})\,\frac{2^N}{2^N - 1},\qquad V_{\text{off}} = \frac{\text{upper} + \text{lower}}{2}$$
 
-The factor $2^N/(2^N - 1)$ puts `upper` inside the top code and `lower` inside code 0, the extra code of margin keeping neither clipped. Events with $M_i > \text{upper}$ or $m_i < \text{lower}$ are counted as beyond the range. Flat waveforms (`upper` equals `lower`) are an error; with no event with an electrode the range stays unset, `lsb_V` and `offset_V` are written as NaN and `range_from` as `"none"`, and the file is written as usual.
+The factor $2^N/(2^N - 1)$ puts `upper` inside the top code and `lower` inside code 0, the extra code of margin keeping neither clipped. Events with $M_i > \text{upper}$ or $m_i < \text{lower}$ are counted as beyond the range. Flat waveforms (`upper` equals `lower`), or a span so narrow that the floating point cannot put them in the top code and code 0, are an error; with no event with an electrode the range stays unset, `lsb_V` and `offset_V` are written as NaN and `range_from` as `"none"`, and the file is written as usual.
 
 ### Noise-Only Channels
 

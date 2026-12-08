@@ -11,13 +11,14 @@ def range_from_waveforms(maxima, minima, bits):
     events far outside the bulk from stretching the range: ``upper`` is the
     largest maximum not above ``Q3(maxima) + 3 IQR(maxima)`` and ``lower`` the
     smallest minimum not below ``Q1(minima) - 3 IQR(minima)``. The full scale
-    leaves one code of margin above ``upper`` and below ``lower``, so that
-    neither falls outside the codes of the quantizer.
+    puts ``upper`` in the middle of the top code and ``lower`` in the middle of
+    code 0, half a code from either end, so that neither is clipped.
 
     Returns ``(full_scale_V, offset_V, lower, upper, beyond)``, where
     ``beyond`` counts the events whose maximum is above ``upper`` or whose
-    minimum is below ``lower``. Flat waveforms and an empty node raise
-    ValueError.
+    minimum is below ``lower``. Flat waveforms, a span too narrow for the
+    floating point to put ``upper`` and ``lower`` in the top code and code 0,
+    and an empty node raise ValueError.
     """
     maxima = np.asarray(maxima, dtype=np.float64)
     minima = np.asarray(minima, dtype=np.float64)
@@ -45,5 +46,13 @@ def range_from_waveforms(maxima, minima, bits):
     codes = 1 << int(bits)
     full_scale_V = (upper - lower) * codes / (codes - 1)
     offset_V = (upper + lower) / 2
+    lsb_V = full_scale_V / codes
+    ends = np.floor((np.array([lower, upper]) - offset_V) / lsb_V) + codes // 2
+    if ends[0] != 0 or ends[1] != codes - 1:
+        raise ValueError(
+            f"the waveforms span {lower!r} V to {upper!r} V, too narrow to "
+            "quantize: the range has to be given in digitizer.full_scale_V "
+            "and digitizer.offset_V"
+        )
     beyond = int(np.count_nonzero((maxima > upper) | (minima < lower)))
     return full_scale_V, offset_V, lower, upper, beyond

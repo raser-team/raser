@@ -8,6 +8,7 @@ import pytest
 from raser.core.digitizer.digital_waveforms import read_digitized
 from raser.core.digitizer.job import write_digitized
 from raser.core.digitizer.quantize import quantize
+from raser.core.digitizer.range_from_waveforms import range_from_waveforms
 from raser.core.digitizer.sampling import sample
 from raser.core.digitizer.settings import DigitizerSettings
 from raser.core.readout.waveforms import (
@@ -203,3 +204,12 @@ def test_a_node_with_no_waveform_leaves_the_range_unset(tmp_path):
     for event in result.events:
         assert event.electrodes == []
         assert event.code.shape[0] == 0
+
+
+# Deliberate change: the check that lower and upper land in code 0 and the top
+# code removed, so a span of one ulp quantises upper beyond the top code.
+def test_a_span_too_narrow_for_the_end_codes_is_refused():
+    lower = 1000.0
+    upper = float(np.nextafter(lower, np.inf))
+    with pytest.raises(ValueError, match=re.escape("digitizer.full_scale_V")):
+        range_from_waveforms([upper], [lower], 8)
