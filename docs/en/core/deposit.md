@@ -487,17 +487,19 @@ where:
 
 #### Additional Keys for `"gdml_import"`
 
-When the GDML file contains the string `RASER_GDML_WRAPPER_WORLD`, the GDML world volume is used directly as the Geant4 world volume, and the world size, material, and placement of the imported geometry are all supplied by the GDML file; the keys in the table below that take effect are `gdml.file`, `gdml.validate`, and `visualization`.
+RASER reads `<world ref="…"/>` under `<setup>` and the names of the `<volume>` elements under `<structure>`. It recognizes elements in unnamespaced XML and XML with default or prefixed namespaces. For prefixed GDML elements, Geant4 reads a temporary copy that uses the default namespace. RASER uses the only setup when there is one, or the setup named `Default` when there are several. A missing setup, world reference, or world logical volume raises `ValueError`. Comments and material references have no effect on this selection.
+
+When the selected world volume is named `RASER_GDML_WRAPPER_WORLD`, it becomes the Geant4 world with the size, material, and geometry placement supplied by GDML. The configuration uses `gdml.file`, `gdml.validate`, and `visualization`. For other files, RASER builds the world and places the imported logical volume using the settings below.
 
 | Key | Default | Unit | Meaning |
 | --- | --- | --- | --- |
-| `world_half_size_um` | computed by `world_half_side` | $\mu\text{m}$ | Overrides the half-side length of the world cube |
+| `world_half_size_um` | computed by `gdml_world_half_side` | $\mu\text{m}$ | Overrides the half-side length of the world cube with a positive finite value |
 | `gdml.file` | none (required) | none | Path to the GDML file; searched in order as an absolute path, relative to each component root, under `deposit/<file>` of each component root, and under `src/raser/<file>`; raises `ValueError` if empty and `FileNotFoundError` if not found |
-| `gdml.top_volume` | `None` | none | Name of the logical volume to place; if absent from the file or omitted, the GDML world volume is placed |
+| `gdml.top_volume` | `None` | none | Name of the logical volume to place. If omitted, RASER places the GDML world. A name missing from the file raises `ValueError` |
 | `gdml.validate` | `False` | none | Whether to validate the GDML schema while reading |
-| `gdml.auto_center` | `True` | none | Whether to put the center of the bounding box of the imported content (turned as placed) at `position_um`: the box comes from Geant4's `BoundingLimits` and encloses the daughters of the imported logical volume (turned and moved as placed), or its own solid when it has none; Geant4 reads the length units of the GDML |
-| `gdml.position_um` | `[0.0, 0.0, 0.0]` | $\mu\text{m}$ | Translation of the imported geometry; treated as zero if its length is not `3` |
-| `gdml.rotation_xyz` | `[0.0, 0.0, 0.0]` | degrees | Successive rotation angles around the $x$, $y$, and $z$ axes |
+| `gdml.auto_center` | `True` | none | When enabled, the center of the imported content's bounding box lands at `gdml.position_um` after the placement rotation. Geant4 uses `BoundingLimits` to enclose the direct daughters of the imported logical volume with their placement rotations and translations, or its own solid when it has no daughters. Before import, RASER checks each `<position>` length unit against the Geant4 units table (e.g., `cm`, `um`, `micrometer`, default `mm`) and checks that the converted coordinates are finite. For coordinates given as expressions, disable this setting and supply `gdml.position_um` |
+| `gdml.position_um` | `[0.0, 0.0, 0.0]` | $\mu\text{m}$ | Three finite numbers specifying the center's position when `gdml.auto_center` is enabled or the geometry's translation when it is disabled |
+| `gdml.rotation_xyz` | `[0.0, 0.0, 0.0]` | degrees | Three finite rotation angles applied around the $x$, $y$, and $z$ axes in that order. The detector construction keeps the rotation matrix alive |
 | `gdml.placement_name` | `"ImportedGDML"` | none | Physical volume name of the imported geometry |
 | `visualization` | `{}` | none | Visualization style: `imported_visible` (`True`), `imported_force_wireframe` (`True`), `imported_force_solid` (opposite of wireframe), `imported_colour_rgba` (`[0.20, 0.85, 0.85, 1.00]`), `device_visible` (`True`), `hide_device` (`False`), `device_force_wireframe` (`False`), `device_force_solid` (opposite of wireframe), `device_colour_rgba` (`[1.00, 0.10, 0.10, 0.35]`) |
 

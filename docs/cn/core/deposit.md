@@ -487,17 +487,19 @@ $$m_i = \frac{n_i A_i}{\sum_j n_j A_j} \tag{25}$$
 
 #### `"gdml_import"` 附加键
 
-GDML 文件中含字符串 `RASER_GDML_WRAPPER_WORLD` 时，GDML 的世界体直接作 Geant4 世界体，世界的大小、材料与导入几何体的放置都由 GDML 文件给出；下表中起作用的是 `gdml.file`、`gdml.validate` 与 `visualization`。
+RASER 按 XML 元素读取 `<setup>` 下的 `<world ref="…"/>` 和 `<structure>` 下的 `<volume>` 名称，识别无命名空间、默认命名空间或前缀命名空间中的元素。带前缀的 GDML 元素通过改用默认命名空间的临时副本交给 Geant4。文件只有一个 `<setup>` 时采用该项，多项时采用名为 `Default` 的一项。缺少所选 setup、世界引用或世界逻辑体时抛 `ValueError`。注释和材料引用不参与选择。
+
+当所选世界体名为 `RASER_GDML_WRAPPER_WORLD` 时，该体直接作为 Geant4 世界，大小、材料与几何体放置由 GDML 提供，配置使用 `gdml.file`、`gdml.validate` 与 `visualization`。其他文件在 RASER 建立的世界中按下表放置导入的逻辑体。
 
 | 键 | 默认值 | 单位 | 含义 |
 | --- | --- | --- | --- |
-| `world_half_size_um` | 由 `world_half_side` 计算 | $\mu\text{m}$ | 覆盖世界立方体的半边长 |
+| `world_half_size_um` | 由 `gdml_world_half_side` 计算 | $\mu\text{m}$ | 覆盖世界立方体的半边长，须为正的有限数值 |
 | `gdml.file` | 无（必填） | 无 | GDML 文件路径；依次按绝对路径、各组件根下的该路径、各组件根下 `deposit/<file>`、`src/raser/<file>` 查找；为空抛 `ValueError`，找不到抛 `FileNotFoundError` |
-| `gdml.top_volume` | `None` | 无 | 要放置的逻辑体名；文件中没有该名字或未给时放置 GDML 的世界体 |
+| `gdml.top_volume` | `None` | 无 | 要放置的逻辑体名，省略时放置 GDML 的世界体。给出文件中不存在的逻辑体名时抛 `ValueError` |
 | `gdml.validate` | `False` | 无 | 读取时是否校验 GDML schema |
-| `gdml.auto_center` | `True` | 无 | 是否把导入体内容的包围盒中心（按放置旋转后）放到 `position_um`：包围盒由 Geant4 的 `BoundingLimits` 给出，围住导入逻辑体的各子体（按放置转动、平移），没有子体时围住它自己的实体；长度单位由 Geant4 按 GDML 读入 |
-| `gdml.position_um` | `[0.0, 0.0, 0.0]` | $\mu\text{m}$ | 导入几何体的平移；长度不为 `3` 时按零处理 |
-| `gdml.rotation_xyz` | `[0.0, 0.0, 0.0]` | 度 | 依次绕 $x$、$y$、$z$ 轴的转角 |
+| `gdml.auto_center` | `True` | 无 | 开启时，导入体内容的包围盒中心经放置旋转后落在 `gdml.position_um`。Geant4 用 `BoundingLimits` 计算导入逻辑体按放置旋转和平移后的各直接子体的包围盒；无子体时使用该逻辑体自身的实体。RASER 在导入前用 Geant4 的单位表检查 `<position>` 的长度单位（例如 `cm`、`um`、`micrometer`，缺省为 `mm`），并检查换算后的坐标是否有限。坐标使用表达式时，可关闭此项并指定 `gdml.position_um` |
+| `gdml.position_um` | `[0.0, 0.0, 0.0]` | $\mu\text{m}$ | 三个有限数值。开启 `gdml.auto_center` 时指定中心的位置，关闭时指定几何体的平移 |
+| `gdml.rotation_xyz` | `[0.0, 0.0, 0.0]` | 度 | 依次绕 $x$、$y$、$z$ 轴的转角，须为三个有限数值。构造对象持有旋转矩阵 |
 | `gdml.placement_name` | `"ImportedGDML"` | 无 | 导入几何体的物理体名 |
 | `visualization` | `{}` | 无 | 可视化样式：`imported_visible`（`True`）、`imported_force_wireframe`（`True`）、`imported_force_solid`（与线框相反）、`imported_colour_rgba`（`[0.20, 0.85, 0.85, 1.00]`）、`device_visible`（`True`）、`hide_device`（`False`）、`device_force_wireframe`（`False`）、`device_force_solid`（与线框相反）、`device_colour_rgba`（`[1.00, 0.10, 0.10, 0.35]`） |
 
