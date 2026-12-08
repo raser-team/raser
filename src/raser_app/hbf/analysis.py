@@ -1,0 +1,288 @@
+"""The result of one point of hbf: the pad each alpha hits, its time of
+arrival, the energy of its time of flight and the flux on each pad."""
+
+from __future__ import annotations
+
+import json
+from functools import partial
+from pathlib import Path
+
+import h5py
+import numpy as np
+
+from raser.core.analysis.resolution import TooFewValues
+from raser.core.deposit.deposits import read_deposits
+from raser.lifecycle.nodes import node_dir
+from raser.stages.analysis import collect
+from raser.stages.analysis.collection import efficiency_spread
+from raser.stages.analysis.collection import energy_resolution
+from raser.stages.analysis.collection import event_charges
+from raser.stages.analysis.collection import event_efficiencies
+from raser.stages.analysis.files import slice_file
+from raser.stages.analysis.signals import energy_spread
+from raser.stages.analysis.signals import event_energies
+from raser.stages.analysis.timing import point_tables
+from raser.supports import figures
+
+from .tof import tof_energy
+
+
+def hit_rows(table):
+    """One row per selected event of a reconstruction table: the pad with the
+    largest amplitude, and its quantities.
+
+    Amplitudes of untraced electrodes are NaN and do not take part in the
+    choice. table.columns["selected"] picks the events. Returns a dict of
+    arrays, one value per selected event, each at the hit pad:
+        event      Geant4 event number
+        pad        index into table.electrodes
+        ToA        time of arrival [s]
+        CFD50      time of the constant fraction 0.5 [s]
+        amplitude  [V]
+    """
+    try:
+        k = table.fractions.index(0.5)
+    except ValueError:
+        raise ValueError("reconstruction.fractions holds no 0.5: the hits need CFD50") from None
+    selected = table.columns["selected"]
+    amplitudes = table.columns["amplitude"][selected]
+    pads = np.nanargmax(amplitudes, axis=1)
+    rows = np.arange(len(pads))
+    return {
+        "event": table.columns["event"][selected].astype("int64"),
+        "pad": pads.astype("int64"),
+        "ToA": table.columns["ToA"][selected][rows, pads],
+        "CFD50": table.columns["CFD"][selected][:, :, k][rows, pads],
+        "amplitude": amplitudes[rows, pads],
+    }
+
+
+def flight_distance(experiment, nodes):
+    """The distance [m] from the source to the device of a job.
+
+    experiment, nodes : a job as lifecycle hands it out, the experiment folder
+        and the node of each of its slices.
+
+    The gaps between the source and the first slot of the g4setup the deposit
+    slice ran with are summed [um] and converted to m.
+    """
+    path = node_dir(experiment, "deposit", nodes["deposit"]) / "node.json"
+    along_beam = json.loads(path.read_text())["inputs"]["components"]["g4setup"]["along_beam"]
+    if "source" not in along_beam:
+        raise ValueError(f"{path}: the along_beam of the g4setup holds no source followed by a slot: {along_beam}")
+    distance = 0.0
+    slot = False
+    for item in along_beam[along_beam.index("source") + 1:]:
+        if isinstance(item, dict) and "slot" in item:
+            slot = True
+            break
+        if isinstance(item, dict) and "gap" in item:
+            distance += item["gap"]
+    if not slot:
+        raise ValueError(f"{path}: the along_beam of the g4setup holds no source followed by a slot: {along_beam}")
+    return distance * 1.0e-6
+
+
+def pad_areas(experiment, nodes):
+    """The area [cm^2] of each pad of the device of a job.
+
+    experiment, nodes : a job as lifecycle hands it out, the experiment folder
+        and the node of each of its slices.
+
+    A pad of resistive_layer["pads"] holds its RC nodes from i0 to i1 along x
+    and j0 to j1 along y, both ends included, each p_x by p_y um. Returns a
+    dict, pad name -> area.
+    """
+    path = node_dir(experiment, "deposit", nodes["deposit"]) / "node.json"
+    device = json.loads(path.read_text())["inputs"]["components"]["device"]
+    p_x, p_y = device["p_x"], device["p_y"]
+    return {
+        name: (i1 - i0 + 1) * p_x * (j1 - j0 + 1) * p_y * 1.0e-8
+        for name, (i0, i1, j0, j1) in device["resistive_layer"]["pads"].items()
+    }
+
+
+def flux(times, pads, names, areas, time_bin):
+    """Counts and flux of the hits on each pad in time bins.
+
+    times     : time of arrival [s] of every hit
+    pads      : index into `names` of the pad of every hit
+    names     : pad names
+    areas     : pad name -> area [cm^2]
+    time_bin  : width of a bin [s]
+
+    Bins start at the bin edge at or below the earliest hit and end at the
+    first edge above the latest one. Returns the edges [s] and a dict,
+    pad name -> (counts, flux), where counts is the histogram of the hits of
+    that pad [int64] and flux = counts / (area * time_bin) [cm^-2 s^-1].
+    """
+    times = np.asarray(times, dtype="float64")
+    pads = np.asarray(pads)
+    if pads.size and not np.issubdtype(pads.dtype, np.integer):
+        raise ValueError(f"pads has dtype {pads.dtype}: pad indices are integers")
+    pads = pads.astype("int64")
+    if times.shape != pads.shape:
+        raise ValueError(f"times and pads have different shapes: {times.shape} and {pads.shape}")
+    outside = pads[(pads < 0) | (pads >= len(names))]
+    if outside.size:
+        raise ValueError(f"pad index {int(outside[0])} is not one of the {len(names)} pads")
+    if times.size == 0:
+        raise ValueError("no hit: the flux needs at least one")
+    start = np.floor(times.min() / time_bin) * time_bin
+    n = int(np.floor((times.max() - start) / time_bin)) + 1
+    edges = start + time_bin * np.arange(n + 1)
+    result = {}
+    for index, name in enumerate(names):
+        counts = np.histogram(times[pads == index], bins=edges)[0].astype("int64")
+        result[name] = (counts, counts / (areas[name] * time_bin))
+    return edges, result
+
+
+def write_hbf_point(jobs, folder, time_bin):
+    """Write the result of one point of hbf into `folder`.
+
+    jobs     : (experiment folder, slice -> node) pairs, as lifecycle hands them out
+    folder   : where result.json, hits.h5 and the plots go; the plots in plots/
+    time_bin : width of a bin of the flux [s]
+
+    result.json holds `collection`, `energy_resolution`, `deposited_energy`,
+    `timing`, `pads` and `tof`; hits.h5 holds one row per hit, with the pad
+    names in its `pads` attribute. Returns what the point has no result of
+    for too few events or no hits, items separated by "; ", or None.
+    """
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    tables = point_tables(jobs)
+    if not tables:
+        raise ValueError("the jobs recorded no event")
+    names = tables[0][3].electrodes
+
+    collected: dict[str, list] = {name: [] for name in ("job", "event", "pad", "ToA", "CFD50", "truth", "amplitude", "energy_tof")}
+    distance = None
+    areas = None
+    for place, experiment, nodes, table in tables:
+        rows = hit_rows(table)
+        earliest = {
+            event.event: min(event.t)
+            for event in read_deposits(str(slice_file(experiment, nodes, "deposit"))).events
+        }
+        here = flight_distance(experiment, nodes)
+        if distance is None:
+            distance = here
+        elif here != distance:
+            raise ValueError(f"the jobs of the point fly {distance} m and {here} m: the time of flight needs one distance")
+        these = pad_areas(experiment, nodes)
+        if areas is None:
+            areas = these
+        elif these != areas:
+            raise ValueError(f"the jobs of the point have pad areas {areas} and {these}: the flux needs one set")
+        collected["job"].append(np.full(len(rows["event"]), place, dtype="int64"))
+        collected["event"].append(rows["event"])
+        collected["pad"].append(rows["pad"])
+        collected["ToA"].append(rows["ToA"])
+        collected["CFD50"].append(rows["CFD50"])
+        collected["truth"].append(np.array([earliest[number] for number in rows["event"]], dtype="float64"))
+        collected["amplitude"].append(rows["amplitude"])
+        collected["energy_tof"].append(np.array([
+            tof_energy(here, time) if np.isfinite(time) else np.nan
+            for time in rows["ToA"]
+        ], dtype="float64"))
+    hits = {name: np.concatenate(values) for name, values in collected.items()}
+
+    missing = []
+    result = {}
+    efficiencies = event_efficiencies(tables)
+    try:
+        result["collection"] = efficiency_spread(efficiencies)
+    except TooFewValues as too_few:
+        result["collection"] = {"events": len(efficiencies), "error": str(too_few)}
+        missing.append(f"no efficiency: {too_few}")
+    result["energy_resolution"] = {
+        "charge": energy_resolution(event_charges(tables)),
+        "amplitude": energy_resolution(hits["amplitude"]),
+    }
+    result["deposited_energy"] = energy_spread(event_energies(jobs))
+    result["timing"] = {"events": sum(len(table) for *_, table in tables), "selected": len(hits["amplitude"])}
+    pads = {}
+    for index, name in enumerate(names):
+        count = int(np.sum(hits["pad"] == index))
+        if not count:
+            continue
+        times = hits["ToA"][hits["pad"] == index]
+        times = times[np.isfinite(times)]
+        pads[name] = {
+            "hits": count,
+            "timed": int(times.size),
+            "toa_mean_s": float(np.mean(times)) if times.size else None,
+            "toa_std_s": float(np.std(times, ddof=1)) if times.size >= 2 else None,
+        }
+    result["pads"] = pads
+    result["tof"] = {"distance_m": distance, "time_bin_s": time_bin}
+    (folder / "result.json").write_text(json.dumps(result, indent=2) + "\n")
+
+    with h5py.File(folder / "hits.h5", "w") as file:
+        for name in ("job", "event", "pad"):
+            file[name] = hits[name].astype("int64")
+        for name in ("ToA", "CFD50", "truth", "amplitude", "energy_tof"):
+            file[name] = hits[name]
+        file.attrs.create("pads", names, dtype=h5py.string_dtype())
+
+    finite = np.isfinite(hits["ToA"])
+    pictures = folder / "plots"
+    nanosecond = 1.0e-9
+    if np.any(finite):
+        edges, per_pad = flux(hits["ToA"][finite], hits["pad"][finite], names, areas, time_bin)
+
+        figure, axes = figures.new(rows=len(names))
+        axes = np.atleast_1d(axes)
+        for index, name in enumerate(names):
+            chosen = (hits["pad"] == index) & finite
+            if np.any(chosen):
+                axes[index].hist(
+                    hits["ToA"][chosen] / nanosecond, bins=edges / nanosecond,
+                    histtype="stepfilled", color=figures.HISTOGRAM,
+                )
+            axes[index].set_title(f"{name} ({int(np.sum(chosen))} hits)")
+            axes[index].set_ylabel("Events")
+            axes[index].set_xlim(edges[0] / nanosecond, edges[-1] / nanosecond)
+            figures.integers(axes[index], "y")
+        axes[-1].set_xlabel("Time of arrival [ns]")
+        figures.save(figure, pictures, "hit_time")
+
+        figure, axes = figures.new(rows=len(names))
+        axes = np.atleast_1d(axes)
+        for index, name in enumerate(names):
+            _, rate = per_pad[name]
+            axes[index].stairs(rate, edges / nanosecond, fill=True, color=figures.HISTOGRAM)
+            axes[index].set_ylim(bottom=0)
+            axes[index].set_title(f"{name}, time bin {time_bin / nanosecond:g} ns")
+            axes[index].set_ylabel("Flux [cm$^{-2}$ s$^{-1}$]")
+            axes[index].set_xlim(edges[0] / nanosecond, edges[-1] / nanosecond)
+        axes[-1].set_xlabel("Time [ns]")
+        figures.save(figure, pictures, "flux")
+
+    if np.any(np.isfinite(hits["energy_tof"])):
+        figure, axis = figures.new()
+        axis.hist(hits["energy_tof"][np.isfinite(hits["energy_tof"])], bins=60,
+                  histtype="stepfilled", color=figures.HISTOGRAM)
+        axis.set_xlabel("Energy from time of flight [MeV]")
+        axis.set_ylabel("Events")
+        figures.save(figure, pictures, "energy_tof")
+
+    if not len(hits["ToA"]):
+        missing.append("no hit: no flux")
+    return "; ".join(missing) or None
+
+
+def analyse(root):
+    """The last stage of hbf: the result of every point of the experiment in
+    `root`, with the time bin of the flux from analysis.time_bin_ns [ns]."""
+    config = json.loads((Path(root) / "config.json").read_text())
+    if "analysis" not in config or "time_bin_ns" not in config["analysis"]:
+        raise KeyError("analysis.time_bin_ns: the time bin of the flux [ns]")
+    time_bin_ns = config["analysis"]["time_bin_ns"]
+    return collect(
+        root,
+        write=partial(write_hbf_point, time_bin=time_bin_ns * 1.0e-9),
+        settings={"time_bin_ns": time_bin_ns},
+    )
