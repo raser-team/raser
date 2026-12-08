@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import h5py
 import numpy as np
 import pytest
@@ -820,8 +822,43 @@ def test_the_level_needs_two_finite_samples():
         level_from_waveforms([0.1], "falling")
     with pytest.raises(ValueError, match="finite"):
         level_from_waveforms([0.1, float("nan")], "falling")
+
+
+# A rounded mean can give identical nonzero samples a nonzero deviation.
+@pytest.mark.parametrize("count", [2, 3, 6, 7, 12, 128])
+def test_the_level_refuses_identical_samples(count):
     with pytest.raises(ValueError, match="sigma = 0"):
-        level_from_waveforms([0.1, 0.1], "falling")
+        level_from_waveforms(np.full(count, 9.765625e-05), "falling")
+
+
+def test_the_level_refuses_noise_that_underflows_to_zero():
+    with pytest.raises(ValueError, match="sigma = 0"):
+        level_from_waveforms([0.0, np.finfo(np.float64).tiny], "falling")
+
+
+def test_two_zero_readout_events_cannot_set_a_trigger_level(tmp_path):
+    readout = tmp_path / "readout.h5"
+    digitizer = tmp_path / "digitizer.h5"
+    output = tmp_path / "trigger.h5"
+    dt = 1e-9
+    pre_window = 65 * dt
+    for number in (1, 2):
+        append_waveforms(
+            readout,
+            ["a"],
+            dt,
+            pre_window,
+            EventWaveforms(number, 0.0, np.zeros((1, 128))),
+            pulse_edge=["falling"],
+        )
+    settings = replace(_settings(), bits=10, full_scale_V=0.2)
+    plots = tmp_path / "plots"
+    write_digitized(readout, digitizer, settings, "test", 0, 0, plots, lambda event: [])
+    with pytest.raises(ValueError, match=r"digitizer\.h5 CH1: .*sigma = 0"):
+        write_triggered(
+            digitizer, output, _from({"mode": "edge", "source": "CH1"}), plots
+        )
+    assert not output.exists()
 
 
 def test_the_level_is_five_sample_deviations_from_the_mean():

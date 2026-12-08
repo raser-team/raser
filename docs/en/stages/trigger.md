@@ -45,7 +45,7 @@ When a key is left empty, one line is printed, for example:
 <trigger file>: trigger on CH1 falling at -0.0021 V (slope from pulse_edge, level from the waveforms: baseline 0 V, noise 0.00042 V)
 ```
 
-A noise of 0 (pre-pulse samples without noise, whose level would equal the baseline) is an error that asks for `trigger.level_V` to be written or the ideal oscilloscope to be used. When the source channel has no waveform at all the level stays unset, a file without events is written as usual, and the printed line says `level unset, no waveform`; this check comes before the pre-window, so a pre-window of 1 ns or less does not turn it into an error. A waveform shorter than the pre-window, fewer than two pre-pulse samples, and a non-finite pre-pulse sample are errors.
+Identical pre-pulse samples or a sample standard deviation of zero raise an error. Write `trigger.level_V` or use the ideal oscilloscope with `trigger.mode = "all"`. When the source channel has no waveform at all the level stays unset, a file without events is written as usual, and the printed line says `level unset, no waveform`; this check comes before the pre-window, so a pre-window of 1 ns or less does not turn it into an error. A waveform shorter than the pre-window, fewer than two pre-pulse samples, and a non-finite pre-pulse sample are errors.
 
 The automatic level is only for a real digitizer with verified noise. On an ideal digitizer an edge trigger with `level_V` `null` is an error asking for `trigger.level_V` or `mode = "all"`.
 

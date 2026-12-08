@@ -42,7 +42,7 @@ where:
 - $n$: the number of pre-pulse samples in the node, $n \ge 2$;
 - $k = 5$; the minus sign for a falling edge, the plus sign for a rising edge.
 
-A node with no waveform on the source channel keeps the level unset (`NaN`, `level_from = "none"`) before the pre-window is examined. On a real digitizer with a waveform, fewer than two pre-pulse samples, a waveform shorter than the pre-window, a non-finite sample, and $s = 0$ are errors; a noise of 0 means the pre-pulse samples carry no verified noise and write `trigger.level_V` or use `digitizer.device = "ideal"` with `trigger.mode = "all"`. An empty slope takes the `pulse_edge` of the source electrode.
+A node with no waveform on the source channel keeps the level unset (`NaN`, `level_from = "none"`) before the pre-window is examined. On a real digitizer with a waveform, fewer than two pre-pulse samples, a waveform shorter than the pre-window, a non-finite pre-pulse sample, identical pre-pulse samples, and $s = 0$ are errors. If the noise is zero, write `trigger.level_V` or use `digitizer.device = "ideal"` with `trigger.mode = "all"`. An empty slope takes the `pulse_edge` of the source electrode.
 
 ### Pass-Through (All) Trigger
 

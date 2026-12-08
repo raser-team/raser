@@ -45,7 +45,7 @@ raser trig [路径]
 <trigger 文件>: trigger on CH1 falling at -0.0021 V (slope from pulse_edge, level from the waveforms: baseline 0 V, noise 0.00042 V)
 ```
 
-噪声为 0（脉冲前样点没有噪声，电平就等于基线）时报错，要求写出 `trigger.level_V` 或改用理想示波器。信源通道上没有任何波形时电平不定，照常写出没有事例的文件，打印的那一行写 `level unset, no waveform`；这一步在查脉冲前窗口之前，所以 `pre_window <= 1 ns` 也不会把它变成错误。波形短于脉冲前窗口、脉冲前样点少于 2 个或含非有限值时，触发时报错。
+脉冲前样点全部相同或样本标准差为 0 时，触发时报错。可写出 `trigger.level_V`，或将理想示波器与 `trigger.mode = "all"` 一起使用。信源通道上没有任何波形时电平不定，照常写出没有事例的文件，打印的那一行写 `level unset, no waveform`；这一步在查脉冲前窗口之前，所以 `pre_window <= 1 ns` 也不会把它变成错误。波形短于脉冲前窗口、脉冲前样点少于 2 个或含非有限值时，触发时报错。
 
 自动电平只用于带已验证噪声的真实数字化器。理想数字化器上边沿触发的 `level_V` 留 `null` 时报错，要求写出 `trigger.level_V` 或改用 `mode = "all"`。
 

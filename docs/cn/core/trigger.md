@@ -42,7 +42,7 @@ $$b = \frac{1}{n}\sum_j \hat V_j,\qquad s = \sqrt{\frac{1}{n-1}\sum_j (\hat V_j 
 - $n$：该节点的脉冲前样点总数，$n \ge 2$；
 - $k = 5$；下降沿取减号，上升沿取加号。
 
-节点的信源通道没有波形时，电平留空（`NaN`、`level_from = "none"`），连脉冲前窗口都不看。真实数字化器有波形时，脉冲前样点少于 2 个、波形短于脉冲前窗口、样点非有限、$s = 0$ 都报错；噪声为 0 表示脉冲前样点没有已验证噪声，可写出 `trigger.level_V`，或将 `digitizer.device = "ideal"` 与 `trigger.mode = "all"` 一起使用。留空的触发沿取信源电极的 `pulse_edge`。
+节点的信源通道没有波形时，电平留空（`NaN`、`level_from = "none"`），随后直接写出结果。真实数字化器有波形时，脉冲前样点少于 2 个、波形短于脉冲前窗口、样点含非有限值、样点全部相同或 $s = 0$ 都报错。噪声为 0 时，可写出 `trigger.level_V`，或将 `digitizer.device = "ideal"` 与 `trigger.mode = "all"` 一起使用。留空的触发沿取信源电极的 `pulse_edge`。
 
 ### 全通触发
 
