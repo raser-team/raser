@@ -495,7 +495,7 @@ def main(kwargs):
         v_current = 0
         try:
             loop.loop_solver(circuit_contact=bias_contact, v_trial=0, area_factor=paras["area_factor"])
-        except devsim.error as error:
+        except (devsim.error, loop_section.Unbalanced) as error:
             raise RuntimeError(
                 f"{MyDetector.det_name}: the solve at 0 V failed and is not retried: {error}; the state at "
                 f"the error is in {os.path.join(path, 'last_solvable.dd')}"
@@ -517,6 +517,7 @@ def main(kwargs):
             voltage_step = -abs(paras['voltage_step'])
 
         step_too_small = False
+        unbalanced = None
         milestone_flag = False
         goal_flag = False
         voltage_milestones = _voltage_milestones(v_goal, milestone_step)
@@ -549,11 +550,12 @@ def main(kwargs):
                         voltage_milestones.pop(0)
                         milestone_flag = False
 
-            except devsim.error as msg:
+            except (devsim.error, loop_section.Unbalanced) as msg:
                 milestone_flag = False
                 goal_flag = False
-                if "Convergence failure" not in str(msg) and "negative or zero value before update" not in str(msg):
+                if isinstance(msg, devsim.error) and "Convergence failure" not in str(msg) and "negative or zero value before update" not in str(msg):
                     raise
+                unbalanced = msg if isinstance(msg, loop_section.Unbalanced) else None
                 # of the step that was tried, which a stop may have cut short
                 voltage_step = (v_trial - v_current) * paras['decrease_factor']
 
@@ -568,6 +570,11 @@ def main(kwargs):
 
         else:
             print("Loop completed successfully.")
+        if step_too_small and unbalanced is not None:
+            raise RuntimeError(
+                f"{MyDetector.det_name}: the solve converges but its currents do not balance, however small "
+                f"the bias step, down to 1e-7 V: {unbalanced}; the state is in {os.path.join(path, 'last_solvable.dd')}"
+            ) from unbalanced
         if step_too_small:
             raise RuntimeError("Step size too small (less than 1e-7). Exiting loop.")
         else:
