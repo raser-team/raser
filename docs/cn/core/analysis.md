@@ -68,7 +68,7 @@ $$r_{x,s} = k_x Z_s + b_x - X_s, \qquad r_{y,s} = k_y Z_s + b_y - Y_s, \qquad \c
 - $(\bar{x}_c, \bar{y}_c)$：团簇在槽位器件坐标中的位置，$\mu\text{m}$；
 - $\mathbf{P}$：槽位器件前表面中心的世界坐标，$M$：槽位的转动，均见 [能量沉积与电离](deposit.md#沿束流的一列) 的式 (17)–(18)；$M_{zz}$：$M$ 第三行第三列的元素；不倾斜的槽位 $M$ 只含 `rotation_z` 的转角 $\phi$ 与 `facing` 的翻转，$Z' = Z$，式 (12) 即 $X = P_x + \cos\phi\, s(\bar{x}_c - l_x/2) - \sin\phi\,(\bar{y}_c - l_y/2)$、$Y = P_y + \sin\phi\, s(\bar{x}_c - l_x/2) + \cos\phi\,(\bar{y}_c - l_y/2)$、$Z = P_z + s\, l_z/2$，$s$ 在 `facing` 为 `"upstream"` 时取 $+1$、为 `"downstream"` 时取 $-1$；
 - $Z'$：团簇所在中面点的世界 $z$，倾斜的槽位上随团簇位置变；$Z$：槽位中面中心的世界 $z$；$l_x, l_y, l_z$：该槽位器件的尺寸，$\mu\text{m}$；
-- $(X, Y, Z)$：团簇的全局坐标，$\mu\text{m}$；$\bar{X}, \bar{Z}$：参考层上 $X_j$、$Z_j$ 的算术平均；$k_y$、$b_y$ 把式 (13) 的 $X$ 换成 $Y$；
+- $(X, Y, Z')$：团簇的全局坐标，$\mu\text{m}$；$\bar{X}, \bar{Z}$：参考层上 $X_j$、$Z_j$ 的算术平均；$k_y$、$b_y$ 把式 (13) 的 $X$ 换成 $Y$；
 - $k_x, k_y$：径迹斜率，无量纲；$b_x, b_y$：径迹截距，$\mu\text{m}$；
 - $r_{x,s}, r_{y,s}$：槽位 $s$（参考层或被测器件）上径迹位置减团簇位置的残差，$\mu\text{m}$；
 - $q_{x,j}, q_{y,j}$：参考层 $j$ 的像素间距在全局 $x$、$y$ 方向的取值，$\mu\text{m}$：$\phi$ 为 $0$ 或 $180$ 时是 $(p_x, p_y)$，为 $90$ 或 $270$ 时是 $(p_y, p_x)$；
@@ -214,10 +214,10 @@ $$R_{\text{core}} = R(\mathcal{C}) \tag{17}$$
 1. **输入检查**：三个字典的槽位名不相同时抛 `ValueError`（`the slots of hits, placements and roles differ`）；参考层少于 `2` 个，或参考层的 $Z$ 全相同时抛 `ValueError`（`a track needs reference layers at two or more z`）；`rotation_z` 不是 `0`、`90`、`180`、`270`，或 `facing` 不是 `"upstream"`、`"downstream"` 时抛 `ValueError`；`rotation_x` 或 `rotation_y` 不是绝对值小于 `90` 的数（`NaN`、布尔值都不算）时抛 `ValueError`（`slot '<槽位>' has rotation_x <值>: expected degrees below 90 in magnitude`，与 [能量沉积与电离](deposit.md) 解析槽位时同一判据）；参考层倾斜时抛 `ValueError`（`reference slot <槽位> is tilted: the track is fitted to untilted layers`）。
 2. **事例对齐**：全部槽位事例号的并集升序排列，作为结果的行；某槽位没有记录的事例，该槽位团簇数记 `0`。
 3. **选中**：每个槽位都恰有 `1` 个团簇的事例记 `selected = True`。
-4. **坐标变换与拟合**：团簇数为 `1` 的槽位按式 (12) 求 $(X, Y)$，否则为 `NaN`。选中的事例按式 (13) 求 $k_x, b_x, k_y, b_y$，按式 (14) 求全部槽位的残差与 $\chi^2$，倾斜的被测器件的残差改按式 (14a)；未选中的事例这些量为 `NaN`。径迹与倾斜被测器件中面的夹角小于 $10^{-12}$ rad 时，式 (14a) 的分母近乎为 0，径迹与中面不相交，抛 `ValueError`（`the track of event <事例> runs along the plane of slot <槽位>: <夹角> rad between them, below 1e-12 rad`）。
-5. 返回 `TrackEvents`：`slots`、`roles`、`z`（各槽位的 $Z$）与各列 `event`、`selected`、`x`、`y`（`(events, slots)`）、`kx`、`bx`、`ky`、`by`、`chi2`（`(events,)`）、`residual_x`、`residual_y`（`(events, slots)`）。
+4. **坐标变换与拟合**：团簇数为 `1` 的槽位按式 (12) 求 $(X, Y, Z')$，否则为 `NaN`。选中的事例按式 (13) 求 $k_x, b_x, k_y, b_y$，按式 (14) 求全部槽位的残差与 $\chi^2$，倾斜的被测器件的残差改按式 (14a)；未选中的事例这些量为 `NaN`。当 $|(k_x,k_y,1)\cdot\mathbf{n}| \le 10^{-12}\|(k_x,k_y,1)\|$ 时，径迹按平行于中面处理，该槽位在这个事例中的两个残差记为 `NaN`，参考层拟合和其他事例照常计算。
+5. 返回 `TrackEvents`：`slots`、`roles`、`z`（各槽位中面中心的 $Z$）与各列 `event`、`selected`、`x`、`y`、`z`（`(events, slots)`，其中 `columns["z"]` 为团簇的世界 $Z'$）、`kx`、`bx`、`ky`、`by`、`chi2`（`(events,)`）、`residual_x`、`residual_y`（`(events, slots)`）。
 
-`residual_widths(tracks)` 读一个扫描点各作业的 `TrackEvents`。各作业的 `slots`、`roles` 不相同时抛 `ValueError`。对每个角色为 `"dut"` 的槽位，把各作业选中事例的 `residual_x`、`residual_y` 分别接成一列，各调用一次 `core_width`，返回 `{槽位: {"x": 结果, "y": 结果}}`，结果是 `core_width` 的返回字典，单位 $\mu\text{m}$，其中 `"sigma"` 就是该方向的 $\sigma_{\text{Tol}}$。`core_width` 抛 `TooFewValues` 时，该方向的结果换成 `{"events": 样本数, "error": 报错文字}`。
+`residual_widths(tracks)` 读一个扫描点各作业的 `TrackEvents`。各作业的 `slots`、`roles` 不相同时抛 `ValueError`。对每个角色为 `"dut"` 的槽位，把各作业选中事例的 `residual_x`、`residual_y` 分别合成一列，去掉非有限值后各调用一次 `core_width`，返回 `{槽位: {"x": 结果, "y": 结果}}`，结果是 `core_width` 的返回字典，单位 $\mu\text{m}$，其中 `"sigma"` 就是该方向的 $\sigma_{\text{Tol}}$。`core_width` 抛 `TooFewValues` 时，该方向的结果换成 `{"events": 样本数, "error": 报错文字}`。
 
 ### 波形统计累积与 ROOT 直方图拟合
 
@@ -350,8 +350,8 @@ $$R_{\text{core}} = R(\mathcal{C}) \tag{17}$$
 | `<tag>_cluster_size_ToT.pdf`, `.C`；`..._amplitude.pdf`, `.C`；`..._charge.pdf`, `.C` | `WaveformStatistics.cluster_size_fill` 在 `[0, 11)` 区间绘制 `11` 箱团簇大小整型直方图 `TH1I` | 横轴 `<model>`（电极数，个），纵轴 `Events`（个） |
 | `<tag>_gravity_center_ToT_error.pdf`, `.C`；`..._amplitude_error.pdf`, `.C`；`..._charge_error.pdf`, `.C` | `WaveformStatistics.gravity_center_error_fit` 在非空数据下围绕中位点 `mid ± 1` 绘制 `100` 箱一维位置残差直方图与 `'gaus'` 拟合曲线 | 横轴 `<model>`（电极间距倍数，无量纲），纵轴 `Events`（个） |
 | `<tag>_ita_calibration_ToT.pdf`, `.C`；`..._amplitude.pdf`, `.C`；`..._charge.pdf`, `.C` | `WaveformStatistics.ita_calibration` 绘制 `20 × 20` 箱二维 $\eta$ 位置校准图 `TH2F`（`"COLZ"`） | 横轴 `Original x`（`[-0.5, 0.5]`，电极间距倍数），纵轴 `Reconstructed x`（`[-0.5, 0.5]`，电极间距倍数） |
-| `track_<事例号>` | `tracking.py` 的 `draw_track` 对前 `analysis.plots` 个选中事例各画一张：左 $X$-$Z$、右 $Y$-$Z$，参考层实心点、被测器件空心点与式 (13) 的直线 | 横轴 `z [mm]`，纵轴 `x [μm]`、`y [μm]` |
-| `residual_<槽位>` | `tracking.py` 的 `draw_residual` 对每块被测器件画一张：左 `residual_x`、右 `residual_y`，`mean ± 8 * sigma` 内 `64` 箱的直方图、末轮窗口阴影与截断高斯曲线，图例标 $\sigma_{\text{Tol}}$ | 横轴 `Residual x [μm]`、`Residual y [μm]`，纵轴 `Events` |
+| `track_<事例号>` | `tracking.py` 的 `draw_track` 对前 `analysis.plots` 个选中事例各画一张：左 $X$-$Z$、右 $Y$-$Z$，参考层实心点、被测器件空心点与式 (13) 的直线。每个点使用该事例团簇的世界 $Z'$ | 横轴 `z [mm]`，纵轴 `x [μm]`、`y [μm]` |
+| `residual_<槽位>` | `tracking.py` 的 `draw_residual` 对每块被测器件画一张：左 `residual_x`、右 `residual_y`，有限残差在 `mean ± 8 * sigma` 内的 `64` 箱直方图、末轮窗口阴影与截断高斯曲线，图例标 $\sigma_{\text{Tol}}$ | 横轴 `Residual x [μm]`、`Residual y [μm]`，纵轴 `Events` |
 | `efficiency.png`、`.pdf` | `stages/analysis` 在记录事例数 $\ge 2$ 时绘制全部记录事例的电荷收集效率 `60` 箱直方图与均值黑色竖虚线；图例写 `<N> events` 与 `mean <均值>` | 横轴 `Charge collection efficiency`（无量纲），纵轴 `Events` |
 | `amplitude.png`、`.pdf` | `stages/analysis` 在记录事例数 $\ge 1$ 时绘制选中事例脉冲幅度 `60` 箱直方图与 `amplitude_threshold` 黑色竖虚线；图例写 `<n> of <N> events` 与 `threshold <阈值> mV` | 横轴 `Amplitude [mV]`，纵轴 `Events` |
 | `time_difference.png`、`.pdf` | `stages/analysis` 在时间通道拟合成功时以 `3 × 4` 子图绘制 `ToA`、`CoG` 及前 `10` 个 `CFD*` 通道在 `mean ± 8 * sigma` 内的 `64` 箱时间差直方图、末轮窗口阴影与黑色截断高斯曲线；每幅小标题写通道名，左上角写 `sigma68`、`sigma` 与窗内事例数 | 横轴 `<channel> - truth [ps]`，纵轴 `Events` |

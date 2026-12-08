@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 
+from raser.core.analysis import tracking
 from raser.core.analysis.tracking import (
     Placement,
     SlotHits,
@@ -439,8 +440,8 @@ def test_a_local_offset_of_a_tilted_dut_reads_on_the_untilted_axes() -> None:
     assert columns["residual_y"][0, :3] == pytest.approx(0.0, abs=1e-9)
 
 
-def test_a_track_along_the_plane_of_a_tilted_dut_is_refused() -> None:
-    """A track of slope -cot30 in x never meets a DUT tilted 30 degrees about y."""
+def test_a_parallel_track_leaves_only_its_tilted_dut_residuals_as_nan() -> None:
+    """A track of slope -cot30 is parallel to the DUT tilted 30 degrees about y."""
     slope = -1.0 / np.tan(np.radians(30.0))
     placements = {
         "r0": place(0.0),
@@ -451,14 +452,58 @@ def test_a_track_along_the_plane_of_a_tilted_dut_is_refused() -> None:
         ),
     }
     hits = {
-        slot: hits_at(slope * z, 0.0, events=(7,))
+        slot: hits_at([slope * z, 0.0, 0.0], 0.0, events=(7, 8, 9))
         for slot, z in (("r0", 50.0), ("r1", 10050.0), ("r2", 20050.0))
     }
-    hits["dut"] = hits_at(0.0, 0.0, events=(7,))
+    hits["dut"] = hits_at(20.0, 0.0, events=(7, 8, 9))
+    hits["dut"].clusters[-1] = 2
     roles = {"r0": "reference", "r1": "reference", "r2": "reference", "dut": "dut"}
 
-    with pytest.raises(ValueError, match="event 7 runs along the plane of slot dut"):
-        track_events(hits, placements, roles)
+    tracks = track_events(hits, placements, roles)
+    columns = tracks.columns
+    assert columns["selected"].tolist() == [True, True, False]
+    assert columns["kx"][0] == pytest.approx(slope)
+    for axis in ("x", "y"):
+        residuals = columns[f"residual_{axis}"]
+        assert residuals[0, :3] == pytest.approx(0.0, abs=1e-9)
+        assert np.isnan(residuals[0, 3])
+        assert np.isfinite(residuals[1, 3])
+    expected_z = 30000.0 - 20.0 * np.sin(np.radians(30)) + 50.0 * np.cos(np.radians(30))
+    assert columns["z"][:2, 3] == pytest.approx([expected_z, expected_z])
+    assert np.isnan(columns["z"][2, 3])
+    assert columns["z"][2, :3] == pytest.approx([50.0, 10050.0, 20050.0])
+    widths = residual_widths([tracks])
+    assert widths["dut"]["x"]["events"] == widths["dut"]["y"]["events"] == 1
+
+
+@pytest.mark.root
+def test_track_plot_marks_the_cluster_at_its_world_z(monkeypatch, tmp_path) -> None:
+    hits, placements, roles = telescope(shift_x=-340.0)
+    placements["dut"].rotation_y = 30.0
+    tracks = track_events(hits, placements, roles)
+    expected_z = 30000.0 - (KX * 30050 + BX - 340) * 0.5 + 50 * np.cos(np.pi / 6)
+    figures = []
+    save = tracking.figures.save
+
+    def capture(figure, *args):
+        figures.append(figure)
+        return save(figure, *args)
+
+    monkeypatch.setattr(tracking.figures, "save", capture)
+    assert draw_track(tracks, 1, tmp_path).stat().st_size > 0
+    for axis in figures[0].axes:
+        dut_z = axis.collections[1].get_offsets()[0, 0]
+        assert dut_z == pytest.approx(expected_z / 1000)
+
+
+@pytest.mark.root
+def test_residual_histogram_uses_only_finite_residuals(tmp_path) -> None:
+    tracks = gaussian_tracks(1, count=5)
+    for axis in ("x", "y"):
+        tracks.columns[f"residual_{axis}"][:2, 2] = [np.nan, np.inf]
+    widths = residual_widths([tracks])["dut"]
+    assert widths["x"]["events"] == widths["y"]["events"] == 3
+    assert draw_residual([tracks], "dut", widths, tmp_path).stat().st_size > 0
 
 
 @pytest.mark.parametrize("tilt", [float("nan"), 90.0, True, "30"])
