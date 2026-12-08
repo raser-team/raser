@@ -339,8 +339,17 @@ def _signal_config(project):
 def _network_config(target):
     """The device selector, its project folder, workflow command name, and
     config.json from an experiment folder, a project folder, a device file,
-    or a device name."""
+    or a device name. A project folder without a device.json, such as one
+    `raser new --from` copies from examples/, is read as its signal
+    experiment folder."""
     folder = Path(target).expanduser()
+    if (
+        folder.is_dir()
+        and not (folder / "config.json").is_file()
+        and not (folder / "device.json").is_file()
+        and (folder / "signal" / "config.json").is_file()
+    ):
+        folder = folder / "signal"
     if (folder / "config.json").is_file():
         config = json.loads((folder / "config.json").read_text(encoding="utf-8"))
         device = config.get("device")

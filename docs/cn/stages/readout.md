@@ -62,7 +62,7 @@ raser rdo work/my-PiN/signal -s 2 --seed 1
 
 阻性层器件（器件文件有 `resistive_layer`）另有一个对象 `network`：`raser readout --draw network [路径]` 只解器件电路与 `readout.amplifier` 的放大器链，不读 `deposit` 和 `current` 的结果。冲击的位置是器件上的一个点，用几何坐标 $(x, y)$ 给出，单位 $\mu\text{m}$，坐标系与 `current` 相同（$0 \le x \le l_x$，$0 \le y \le l_y$）；条形器件只用 $x$。$1\ \text{fC}$ 的电荷在第一个时间箱里以矩形电流脉冲注入这一点，按它到相邻 RC 格点中心的距离线性分给这些 RC 格点的节点；时间箱宽 $10\ \text{ps}$、共 $2000$ 箱；方阻取 `readout.sheet_resistance`，没有时取器件文件。给出 `--at <x>,<y>` 时冲击这一点，`network_waveforms.png` 画每个读出电极（条或焊盘）的输出波形；不给时沿 $x$ 以 RC 格点宽度为步长扫过器件中线（$y = l_y/2$），`network_waveforms.png` 画扫描中点那一个冲击点的波形，另画 `network_sharing.png`：各读出电极的波形幅度和波形积分随冲击点 $x$ 的曲线。两种情形都画 `network_layout.png`：按真实物理坐标（$\mu\text{m}$）画器件外框、RC 格点网格、读出条或焊盘、接地接触，并在图右侧图例下方以 10 pt 注记方阻、耦合介质与网格规格（图上不写总标题，符合 [出图](../supports/figures.md)）；单点模式在图上标出冲击点，扫描模式画出中线扫描路径。两种情形也都画 `network_schematic.png`：器件网络的电路图，标上各元件的数值；RC 格点数或元件数超过阈值时打印一行 `INFO` 并跳过这张图，只保留 `network_layout.png`。
 
-`--draw` 接受 `schematic`、`impulse_response`、`network`；`--at` 只与 `--draw network` 连用；仿真链专用运行参数（`--scan`、`-b/--batch`、`--dry-run`、`-t/--test`、`-s/--jobs`、`--seed`、`--same-seeds`、`-mem`、`-g4_vis`）传入 `--draw network` 时直接拒绝而不静默忽略。冲击点解析为 1 个或 2 个有限浮点数，多于 2 个、空值、`NaN` 或 `Inf` 都报错；点落在 RC 格点范围之外时按 `shares` 的报错写明越界坐标与阵列范围。实验文件夹的 `config.json` 给出器件与 `readout.amplifier` 等设置（支持 `readout.amplifier` 字典内的元件值覆盖，但不接受 `field.device` 覆盖），命令行用 `--set field.voltage=...`、`--set field.irradiation_flux=...`、`--set field.mode=...`、`--set readout.amplifier=...`、`--set readout.amplifier.<级>.<元件>=...`、`--set readout.sheet_resistance=...` 覆盖；以器件名、器件项目目录或器件 JSON 文件为目标时读取 `<器件 project>/signal/config.json`，没有它时用 `--set readout.amplifier=<链名>` 给出放大器链。实验文件夹的 project 与主链一致（取实验目录的父级），产物写在 `<project>/network/<节点号>/`，同参数的再次运行复用该节点，缺图时原子重建 `plots/`。
+`--draw` 接受 `schematic`、`impulse_response`、`network`；`--at` 只与 `--draw network` 连用；仿真链专用运行参数（`--scan`、`-b/--batch`、`--dry-run`、`-t/--test`、`-s/--jobs`、`--seed`、`--same-seeds`、`-mem`、`-g4_vis`）传入 `--draw network` 时直接拒绝而不静默忽略。冲击点解析为 1 个或 2 个有限浮点数，多于 2 个、空值、`NaN` 或 `Inf` 都报错；点落在 RC 格点范围之外时按 `shares` 的报错写明越界坐标与阵列范围。实验文件夹的 `config.json` 给出器件与 `readout.amplifier` 等设置（支持 `readout.amplifier` 字典内的元件值覆盖，但不接受 `field.device` 覆盖），命令行用 `--set field.voltage=...`、`--set field.irradiation_flux=...`、`--set field.mode=...`、`--set readout.amplifier=...`、`--set readout.amplifier.<级>.<元件>=...`、`--set readout.sheet_resistance=...` 覆盖；以器件名、含 `device.json` 的器件项目目录或器件 JSON 文件为目标时读取 `<器件 project>/signal/config.json`，没有它时用 `--set readout.amplifier=<链名>` 给出放大器链；项目目录没有 `device.json` 而有 `signal/config.json` 时（如 `raser new --from HEPHY-SiC-AC-LGAD` 复制出的项目），按其 `signal` 实验文件夹解析，与直接给 `signal` 子目录得到同一器件、放大器链与 project。实验文件夹的 project 与主链一致（取实验目录的父级），产物写在 `<project>/network/<节点号>/`，同参数的再次运行复用该节点，缺图时原子重建 `plots/`。
 
 ## 规则
 
@@ -254,7 +254,7 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
 
 | 段.键 | 示例里的值 | 单位 | 含义 |
 | --- | --- | --- | --- |
-| `[路径]` | 当前文件夹 | 无 | 实验文件夹，或一个器件名或器件文件。省略路径时，`--draw network` 使用当前目录，其余模式要求当前目录有 `config.json` |
+| `[路径]` | 当前文件夹 | 无 | 实验文件夹、器件项目目录，或一个器件名或器件文件。省略路径时，`--draw network` 使用当前目录，其余模式要求当前目录有 `config.json` |
 | `--draw network` | 无（不画） | 无 | 绘制阻性层器件的冲激响应、俯视布局和小型网络的电路图 |
 | `--at <x,y>` | 无（沿中线扫描） | $\mu\text{m}$ | `--draw network` 的冲击点，2 个有限浮点数为 $(x, y)$，1 个为 $x$ 且 $y = l_y/2$；非数字、空值、多于 2 个或 `NaN`/`Inf` 报错，落在 RC 格点范围外报错；只与 `--draw network` 连用 |
 | `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | 无 | 以 `"+"` 连接的 `readout/<名称>.cir` 子电路链，前几项是双端口放大级，末项是单端口负载 |
