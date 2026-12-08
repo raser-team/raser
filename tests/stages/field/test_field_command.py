@@ -7,6 +7,7 @@ import types
 from pathlib import Path
 from typing import Any
 
+import h5py
 import pytest
 
 from raser.stages import field
@@ -223,7 +224,9 @@ def test_tcad_trapping_mode_and_flip_change_the_node_fingerprint(
     tmp_path: Path,
 ) -> None:
     tdr = tmp_path / "device.tdr"
-    tdr.write_bytes(b"synthetic-tdr-payload")
+    with h5py.File(tdr, "w") as source:
+        source.create_group("collection/geometry_0/state_0")
+    import_args = ("-ext", str(tdr), "-bias", "100")
     device = device_json("HPK-Si-PiN")
 
     non_tcad = field.settings(_parsed("-bias", "100"))
@@ -231,10 +234,10 @@ def test_tcad_trapping_mode_and_flip_change_the_node_fingerprint(
     assert "tcad_trapping" not in non_tcad
     assert "flip" not in non_tcad
 
-    default_import = field.settings(_parsed("-ext", str(tdr)))
-    explicit_tdr = field.settings(_parsed("-ext", str(tdr), "--tcad-trapping", "tdr"))
-    lifetime_import = field.settings(_parsed("-ext", str(tdr), "--tcad-trapping", "lifetime"))
-    flipped_import = field.settings(_parsed("-ext", str(tdr), "-flip"))
+    default_import = field.settings(_parsed(*import_args))
+    explicit_tdr = field.settings(_parsed(*import_args, "--tcad-trapping", "tdr"))
+    lifetime_import = field.settings(_parsed(*import_args, "--tcad-trapping", "lifetime"))
+    flipped_import = field.settings(_parsed(*import_args, "-flip"))
 
     assert default_import == explicit_tdr
     # a TCAD import always records its mode and direction, so that a field
@@ -247,9 +250,9 @@ def test_tcad_trapping_mode_and_flip_change_the_node_fingerprint(
     assert flipped_import != default_import
 
     for arguments in (
-        ("-ext", str(tdr)),
-        ("-ext", str(tdr), "--tcad-trapping", "lifetime"),
-        ("-ext", str(tdr), "-flip"),
+        import_args,
+        (*import_args, "--tcad-trapping", "lifetime"),
+        (*import_args, "-flip"),
     ):
         node = nodes.node_of(
             {"settings": field._settings(_parsed(*arguments), device), "read": _read()}
@@ -259,16 +262,16 @@ def test_tcad_trapping_mode_and_flip_change_the_node_fingerprint(
                 {"settings": field._settings(_parsed(*other), device), "read": _read()}
             )
             for other in (
-                ("-ext", str(tdr)),
-                ("-ext", str(tdr), "--tcad-trapping", "lifetime"),
-                ("-ext", str(tdr), "-flip"),
+                import_args,
+                (*import_args, "--tcad-trapping", "lifetime"),
+                (*import_args, "-flip"),
             )
             if other != arguments
         }
 
-    cmd_default = field.job_command(_parsed("-ext", str(tdr)))
+    cmd_default = field.job_command(_parsed(*import_args))
     assert all(not word.startswith("--tcad-trapping") for word in cmd_default)
-    cmd_lifetime = field.job_command(_parsed("-ext", str(tdr), "--tcad-trapping", "lifetime"))
+    cmd_lifetime = field.job_command(_parsed(*import_args, "--tcad-trapping", "lifetime"))
     assert "--tcad-trapping=lifetime" in cmd_lifetime
 
 

@@ -31,6 +31,7 @@ from .conductive import conductive
 from .create_mesh import mesh_axes
 from .reading import Reading
 from .save_milestone import save_milestone
+from .save_milestone import save_solved
 from .save_milestone import tcad_semiconductor_regions
 from .solved import record_of
 from .solved import trapping_by_bias
