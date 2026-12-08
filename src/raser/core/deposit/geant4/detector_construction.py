@@ -20,6 +20,8 @@ from ..simulate_deposits import world_half_side
 
 g4b.include("G4VUserDetectorConstruction.hh")
 g4b.include("G4UserLimits.hh")
+g4b.include("G4Ellipsoid.hh")
+g4b.include("G4GeometryTolerance.hh")
 
 # Colour of an object that gives none.
 OBJECT_COLOUR = (0.7, 0.7, 0.7)
@@ -151,8 +153,25 @@ class GeneralDetectorConstruction(g4b.G4VUserDetectorConstruction):
         }
         table = objects_of(g4_dic)
         for name, body in table.items():
-            if body["material"] not in definitions:
-                self.object_material(body["material"], name)
+            ellipsoids = body["shape"] == "ellipsoids"
+            if ellipsoids:
+                tolerance = g4b.G4GeometryTolerance.GetInstance().GetSurfaceTolerance()
+            for index, volume in enumerate(body["shells"] if ellipsoids else (body,)):
+                label = (
+                    f"shell {index} of object {name!r}"
+                    if ellipsoids
+                    else f"object {name!r}"
+                )
+                if (
+                    ellipsoids
+                    and min(map(float, volume["semi_axes"])) * g4b.um < 2 * tolerance
+                ):
+                    raise ValueError(
+                        f"semi_axes of {label} must be at least {2 * tolerance / g4b.um:g} um "
+                        "for Geant4"
+                    )
+                if volume["material"] not in definitions:
+                    self.object_material(volume["material"], label)
 
         self.create_world(g4_dic["world"], world_half_side(layout, g4_dic))
         self.geant4_model = g4_dic["geant4_model"]
@@ -261,8 +280,11 @@ class GeneralDetectorConstruction(g4b.G4VUserDetectorConstruction):
     def create_object(self, name, body, position):
         """The object `name` of the g4setup, described by `body` (shape,
         sizes [um], material, colour), its centre at `position` [um]."""
-        material = self.object_material(body["material"], name)
         colour = body.get("colour", OBJECT_COLOUR)
+        if body["shape"] == "ellipsoids":
+            self.create_ellipsoids(name, body["shells"], position, colour)
+            return
+        material = self.object_material(body["material"], f"object {name!r}")
         if body["shape"] == "box":
             size = body["size"]
             self.create_box(
@@ -279,14 +301,28 @@ class GeneralDetectorConstruction(g4b.G4VUserDetectorConstruction):
             )
             self.place(name, solid, material, position, colour)
 
-    def object_material(self, name, object_name):
+    def create_ellipsoids(self, name, shells, position, colour):
+        """Place concentric ellipsoids, each inside the preceding shell."""
+        mother = self.physical["world"]
+        for index, shell in enumerate(shells):
+            volume = name if index == 0 else f"{name}.shell{index}"
+            material = self.object_material(
+                shell["material"], f"shell {index} of object {name!r}"
+            )
+            axes = [float(axis) * g4b.um for axis in shell["semi_axes"]]
+            solid = g4b.G4Ellipsoid(volume, *axes)
+            self.place(volume, solid, material, position, colour, mother=mother)
+            mother = self.physical[volume]
+            position = (0, 0, 0)
+
+    def object_material(self, name, label):
         if name in self.materials:
             return self.materials[name]
         if name in set(map(str, self.nist.GetNistMaterialNames())):
             material = self.nist.FindOrBuildMaterial(name, False)
             if material:
                 return material
-        raise ValueError(f"no Geant4 material {name!r} for object {object_name!r}")
+        raise ValueError(f"no Geant4 material {name!r} for {label}")
 
     def create_box(
         self, name, material, size, position, colour, rotation=None, hole=None
@@ -307,9 +343,11 @@ class GeneralDetectorConstruction(g4b.G4VUserDetectorConstruction):
             )
         self.place(name, solid, material, position, colour, rotation)
 
-    def place(self, name, solid, material, position, colour, rotation=None):
-        """The logical volume `name` of `solid` and `material` in the world,
-        its centre at `position` [um], turned by `rotation` if given."""
+    def place(
+        self, name, solid, material, position, colour, rotation=None, *, mother=None
+    ):
+        """Place a solid with its centre at `position` [um] in the mother
+        volume, which defaults to the world."""
         self.solid[name] = solid
         self.logical[name] = g4b.G4LogicalVolume(solid, material, name)
         self.physical[name] = g4b.G4PVPlacement(
@@ -317,7 +355,7 @@ class GeneralDetectorConstruction(g4b.G4VUserDetectorConstruction):
             g4b.G4ThreeVector(*(c * g4b.um for c in position)),
             name,
             self.logical[name],
-            self.physical["world"],
+            self.physical["world"] if mother is None else mother,
             False,
             0,
             self.checkOverlaps,

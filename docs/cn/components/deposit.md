@@ -158,7 +158,7 @@ G4SETUP = {
 | --- | --- | --- | --- | --- |
 | `"source"` | 无（字符串） | 无（首项必填） | 无 | 源，必须位于 `along_beam` 第一项，厚度为 `0`，世界坐标原点在其上（带准直孔时在准直孔出口面中心，装置里各 `gap` 从准直孔出口面算起） |
 | `{"gap": d}` | `gap` | 无 | `um` | 间隔，沿 $z$ 占长度 $d \ge 0$ |
-| `"<物体名>"` 或 `{"object": "<物体名>", ...}` | `object`、`offset` | `offset` 默认 `[0, 0]` | `offset` 为 `um` | `objects` 中的一个物体，沿 $z$ 占其厚度（`"box"` 取 `size[2]`，`"tube"` 取 `length`），横向中心位于 `offset`；简写为 `"<物体名>"` 时等同于 `offset = [0, 0]` |
+| `"<物体名>"` 或 `{"object": "<物体名>", ...}` | `object`、`offset` | `offset` 默认 `[0, 0]` | `offset` 为 `um` | `objects` 中的一个物体，沿 $z$ 占其厚度（`"box"` 取 `size[2]`，`"tube"` 取 `length`，`"ellipsoids"` 取最外层的 $2c$），横向中心位于 `offset`；简写为 `"<物体名>"` 时等同于 `offset = [0, 0]` |
 | `{"slot": "<槽位名>", ...}` | `slot`、`facing`、`offset`、`rotation_x`、`rotation_y`、`rotation_z`、`colour` | `facing` 默认 `"upstream"`，`offset` 默认 `[0, 0]`，`rotation_x`、`rotation_y`、`rotation_z` 默认 `0`，`colour` 默认 `[1, 0.1, 0.8]` | `offset` 为 `um`，三个转角为 `degree` | 一块器件（只有一块器件的装置槽位名写 `"Device"`），沿 $z$ 占其几何全部层的盒子转动后的长度（不倾斜时为总厚 $l_z + t$）；`facing` 取 `"upstream"`（前表面朝源）或 `"downstream"`（绕 $y$ 轴翻转 $180^\circ$，前表面朝下游）；`rotation_x`、`rotation_y` 是绕 $x$、$y$ 轴的倾角，绝对值小于 `90`，转轴过槽位盒子中心，先 $x$ 后 $y$；`rotation_z` 绕 $z$ 轴转角只取 `0`、`90`、`180`、`270`，最后转；`colour` 为可视化 RGB 颜色列表 `[r, g, b]`（`0` 至 `1`） |
 | `[项, 项, ...]` | 列表中各项 | 无 | 无 | 并排放置的几项，起始世界 $z$（物体前端面或旋转后槽位包围盒的最小世界 $z$）对齐在同一个 $z$，沿 $z$ 占其中最厚一项的厚度，靠各自的 `offset` 横向错开 |
 
@@ -175,16 +175,19 @@ G4SETUP = {
 | `mass_fractions` | `materials.<材料名>` | 无（三选一） | 无 | 元素符号到正有限质量分数的字典，每项不超过 1，总和与 1 的绝对误差不超过 `1e-12` |
 | `nist` | `materials.<材料名>` | 无（三选一） | 无 | 要克隆的 Geant4 NIST 材料名，新材料使用指定密度并保留原组成 |
 | `I_eV` | `materials.<材料名>` | Geant4 默认值 | `eV` | 正有限平均激发能 |
-| `shape` | `objects.<物体名>` | 无（必填） | 无 | 物体形状，取 `"box"`（长方体）或 `"tube"`（轴沿 $z$ 的圆柱或圆管） |
-| `material` | `objects.<物体名>` | 无（必填） | 无 | 材料名称，取 `materials` 中定义的名字或以 `"G4_"` 开头的 Geant4 NIST 材料名 |
+| `shape` | `objects.<物体名>` | 无（必填） | 无 | 物体形状，取 `"box"`（长方体）、`"tube"`（轴沿 $z$ 的圆柱或圆管），或 `"ellipsoids"`（同心椭球壳层） |
+| `material` | `objects.<物体名>`（`box`、`tube`） | 无（必填） | 无 | 材料名称，取 `materials` 中定义的名字或以 `"G4_"` 开头的 Geant4 NIST 材料名 |
 | `size` | `objects.<物体名>`（`"box"`） | 无（`"box"` 必填） | `um` | 长方体沿 $x$、$y$、$z$ 方向的全尺寸列表 `[x, y, z]`（沿 $z$ 厚度为 `size[2]`） |
 | `hole` | `objects.<物体名>`（`"box"`） | 无（可选） | `um` | 沿 $z$ 贯穿长方体整个厚度、位于中心的圆孔半径（须大于 `0` 且小于盒子横向半尺寸 $\min(\texttt{size[0]}, \texttt{size[1]})/2$） |
 | `outer_radius` | `objects.<物体名>`（`"tube"`） | 无（`"tube"` 必填） | `um` | 圆柱外半径（须为正数） |
 | `length` | `objects.<物体名>`（`"tube"`） | 无（`"tube"` 必填） | `um` | 圆柱沿 $z$ 的总长度（沿 $z$ 厚度为 `length`，须为正数） |
 | `inner_radius` | `objects.<物体名>`（`"tube"`） | `0`（可选） | `um` | 圆柱内半径（缺省 `0` 为实心圆柱；大于 `0` 时为管子或圆环，须满足 $0 \le \texttt{inner\_radius} < \texttt{outer\_radius}$） |
+| `shells` | `objects.<物体名>` (`ellipsoids`) | 无（必填） | 无 | 至少一层，按从外到内的顺序填写 |
+| `semi_axes` | `shells` | 无（必填） | `um` | 沿 $x$、$y$、$z$ 的正有限半轴 `[a, b, c]`，对应直径须为有限值，半轴至少为 Geant4 表面容差的两倍，内层的每个半轴都须严格小于上一层 |
+| `material` | `shells` | 无（必填） | 无 | 本层的自定义材料名或 Geant4 NIST 材料名 |
 | `colour` | `objects.<物体名>` | 无（可选） | 无 | 可视化 RGB 颜色列表 `[r, g, b]`（无量纲，`0` 至 `1`） |
 
-`shape` 不是 `"box"` 或 `"tube"`、缺尺寸键、尺寸不是正数、`hole` 不小于盒子横向半尺寸、`inner_radius` 不小于 `outer_radius`，或 `material` 既不在 `materials` 里也不是有效的 NIST 名时，均抛 `ValueError`。
+`shape` 不在支持的三种形状中、椭球壳层半轴或包含关系不符合要求、缺尺寸键、尺寸不是正数、`hole` 不小于盒子横向半尺寸、`inner_radius` 不小于 `outer_radius`，或 `material` 既不在 `materials` 里也不是有效的 NIST 名时，均抛 `ValueError`。
 
 #### `"gdml_import"` 附加键
 
@@ -283,7 +286,7 @@ G4SETUP = {
 2. **计算世界尺寸并搭建几何（`world_half_side`、`GeneralDetectorConstruction`、`GDMLDetectorConstruction`）**：
    - `world_half_side` 以 `along_beam` 一列的中点 $(0, 0, L_{\text{col}}/2)$ 为世界立方体中心，求一列总长的一半 $L_{\text{col}}/2$、所有项的横向半尺寸加 `offset` 以及源圆盘半径 `par_radius` 的最大延伸距离 `reach`（`um`）：若 $\text{reach} \le 25000\ \mu\text{m}$，世界立方体半边长取 $25000\ \mu\text{m}$，否则取 $2 \times \text{reach}$。
    - Geant4 世界坐标系原点 $(0, 0, 0)$ 设在源上（带准直孔时在准直孔出口面中心，装置里各 `gap` 从准直孔出口面算起），$z$ 轴沿束流指向下游，单位 `um`。从 `"source"`（$z = 0$）起沿 `along_beam` 依次按厚度与 `gap` 累加得到每一项的起始世界 $z$ 坐标 $z_i$（物体为前端面，槽位为旋转后包围盒的最小世界 $z$）：每个槽位建一个以槽位名命名的有源层逻辑体（单器件槽位名为 `"Device"`）和灵敏层以外各层的逻辑体（见 [探测器组件](../components/device.md)，只记录有源层里的沉积），按 `facing`（`"upstream"` 朝源或 `"downstream"` 绕 $y$ 轴翻转 $180^\circ$ 朝下游）、`offset`、`rotation_x`、`rotation_y` 与 `rotation_z` 放置；多槽位装置中源不能倾斜（`angle` 须为 `0`），`toy_mip` 源的径迹从世界原点 `(0, 0, 0)` 沿 $+z$ 出发，按各槽位有源盒内的径迹长度计算沉积，不能给 `start`、`end`、`position_range_um`。
-   - `GeneralDetectorConstruction` 按 `materials` 建出自定义材料（元素个数不限，按原子数份额与原子量换算为质量分数；`materials` 中定义的名字和以 `"G4_"` 开头的 NIST 材料名只用于 `objects` 的 `material`，器件的 `material` 只取 `"Si"`、`"SiC"`、`"Diamond"`），并按 `along_beam` 依次在世界体中放置各槽位器件与引用的 `objects` 物体；每个物体在 $z$ 上占据 $[z_i, z_i + d_i]$（`"box"` 取 `size[2]`，`"tube"` 取 `length`），横向中心位于 `offset`。当 `"box"` 物体给出 `hole` 时，用 `G4SubtractionSolid` 从长方体中心沿 $z$ 轴减去半径为 `hole`（`um`）的贯穿圆柱孔；`"tube"` 物体用 `G4Tubs` 按 `inner_radius`（缺省 `0`）、`outer_radius` 与 `length`（`um`）构建。若 `geant4_model == "gdml_import"`，则改由 `GDMLDetectorConstruction` 导入 `gdml.file` 指定的外部 GDML 几何（不用 `along_beam`）。
+   - `GeneralDetectorConstruction` 按 `materials` 建出自定义材料（可用原子数份额、质量分数或 NIST 克隆定义组成；`materials` 中定义的名字和以 `"G4_"` 开头的 NIST 材料名只用于 `objects` 的 `material`，器件的 `material` 只取 `"Si"`、`"SiC"`、`"Diamond"`），并按 `along_beam` 依次在世界体中放置各槽位器件与引用的 `objects` 物体；每个物体在 $z$ 上占据 $[z_i, z_i + d_i]$（`"box"` 取 `size[2]`，`"tube"` 取 `length`，`"ellipsoids"` 取最外层的 $2c$），横向中心位于 `offset`。当 `"box"` 物体给出 `hole` 时，用 `G4SubtractionSolid` 从长方体中心沿 $z$ 轴减去半径为 `hole`（`um`）的贯穿圆柱孔；`"tube"` 物体用 `G4Tubs` 按 `inner_radius`（缺省 `0`）、`outer_radius` 与 `length`（`um`）构建。`"ellipsoids"` 物体使用同心嵌套的 `G4Ellipsoid` 体积。若 `geant4_model == "gdml_import"`，则改由 `GDMLDetectorConstruction` 导入 `gdml.file` 指定的外部 GDML 几何（不用 `along_beam`）。
 3. **入射倾角旋转（`tilted`）**：当 `source.angle`（记为 $\theta$，单位 `degree`）非零时，装置必须只有一个槽位，且该槽位的 `rotation_x` 和 `rotation_y` 都为零，否则会引发 `ValueError`。符合条件时，`tilted` 以单槽位器件前表面中心 $(x_{\text{pivot}}, P_y, z_{\text{face}}) = (P_x, P_y, P_z)$ 为转动中心，求转角 $\theta$ 后的源起点与瞄准点（带准直孔的源连同准直孔整体转动，出射粒子的位置和方向随之按式 (2) 转动）：
    $$x_{\text{pivot}} = P_x, \qquad z_{\text{face}} = P_z \tag{1}$$
    将源的起点 `par_in` 和瞄准点 `par_out`（含 `particles` 中各粒子的起点和瞄准点）绕穿过 $(x_{\text{pivot}}, P_y, z_{\text{face}})$ 且平行于 $y$ 轴的轴旋转角 $\theta$：

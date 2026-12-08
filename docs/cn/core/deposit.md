@@ -436,7 +436,7 @@ Geant4 世界坐标原点 $(0, 0, 0)$ 在源上（带准直孔时在准直孔出
 | --- | --- | --- | --- | --- |
 | `"source"` | 无（字符串） | 无（首项必填） | 无 | 源，必须位于 `along_beam` 第一项，厚度为 `0`，世界坐标原点在其上（带准直孔时在准直孔出口面中心，装置里各 `gap` 从准直孔出口面算起） |
 | `{"gap": d}` | `gap` | 无 | $\mu\text{m}$ | 间隔，沿 $z$ 占长度 $d \ge 0$；相邻两项之间省略 `gap` 时，两项的包围盒沿世界 $z$ 相接（零倾角的居中器件与相邻板可以表面贴合） |
-| `"<物体名>"` 或 `{"object": "<物体名>", ...}` | `object`、`offset` | `offset` 缺省 `[0, 0]` | `offset` 为 $\mu\text{m}$ | `objects` 中的一个物体，沿 $z$ 占其厚度（`"box"` 取 `size[2]`，`"tube"` 取 `length`），横向中心位于 `offset`；简写为 `"<物体名>"` 时等同于 `offset = [0, 0]` |
+| `"<物体名>"` 或 `{"object": "<物体名>", ...}` | `object`、`offset` | `offset` 缺省 `[0, 0]` | `offset` 为 $\mu\text{m}$ | `objects` 中的一个物体，沿 $z$ 占其厚度（`"box"` 取 `size[2]`，`"tube"` 取 `length`，`"ellipsoids"` 取最外层的 $2c$），横向中心位于 `offset`；简写为 `"<物体名>"` 时等同于 `offset = [0, 0]` |
 | `{"slot": "<槽位名>", ...}` | `slot`、`facing`、`offset`、`rotation_x`、`rotation_y`、`rotation_z`、`colour` | `facing` 缺省 `"upstream"`，`offset` 缺省 `[0, 0]`，`rotation_x`、`rotation_y`、`rotation_z` 缺省 `0`，`colour` 缺省 `[1, 0.1, 0.8]` | `offset` 为 $\mu\text{m}$，三个转角为度 | 一块器件，沿 $z$ 占其几何全部层的盒子转动后的长度 $h$；`facing` 取 `"upstream"`（前表面朝源）或 `"downstream"`（绕 $y$ 轴翻转 $180^\circ$，前表面朝下游），`rotation_x`、`rotation_y` 为绝对值小于 `90` 的倾角，`rotation_z` 只取 `0`、`90`、`180`、`270`，按式 (17)–(18) 放置；`colour` 为可视化 RGB 颜色（`0` 至 `1`） |
 | `[项, 项, ...]` | 列表中各项 | 无 | 无 | 并排放置的几项（只能是物体或槽位），起始世界 $z$（物体前端面或旋转后槽位包围盒的最小世界 $z$）对齐在同一个 $z$，沿 $z$ 占其中最厚一项的厚度，靠各自的 `offset` 横向错开 |
 
@@ -480,6 +480,8 @@ $$m_i = \frac{n_i A_i}{\sum_j n_j A_j} \tag{25}$$
 
 `objects` 里的 `material` 可以写 `materials` 中定义的名字，也可以直接写 Geant4 NIST 材料名（以 `"G4_"` 开头）；这两类名字只用于 `objects`，器件的 `material` 只取 `"Si"`、`"SiC"`、`"Diamond"`。`objects` 将物体名映射到形状、尺寸、材料与可选 `colour`；物体不写位置，位置由 `along_beam` 给出。`"box"` 沿 $z$ 占的厚度为 `size[2]`，`"tube"` 沿 $z$ 占的厚度为 `length`。
 
+`"ellipsoids"` 的最外层沿 $x$、$y$、$z$ 的全宽依次为 $2a$、$2b$、$2c$。Geant4 将内层同心放置在上一层的逻辑体积中，各层材料填充到下一层的表面。程序对每层启用 `checkOverlaps`。内层体积使用 `<物体名>.shell1`、`<物体名>.shell2` 等名称，这些名称不能与装置中放置的物体或槽位重名。`ellipsoid_path_lengths` 返回从外到内的各层材料弦长，输入 $(x, y)$ 相对于椭球中心，输入和返回值都用 $\mu\text{m}$。
+
 | 键 | 所属字典 / 适用形状 | 缺省 | 单位 | 含义 |
 | --- | --- | --- | --- | --- |
 | `density` | `materials.<材料名>` | 无（必填） | $\text{g/cm}^3$ | 材料密度，须为正有限实数 |
@@ -487,20 +489,23 @@ $$m_i = \frac{n_i A_i}{\sum_j n_j A_j} \tag{25}$$
 | `mass_fractions` | `materials.<材料名>` | 无（三选一） | 无 | 元素符号到正有限质量分数的字典，每项不超过 1，总和与 1 的绝对误差不超过 `1e-12` |
 | `nist` | `materials.<材料名>` | 无（三选一） | 无 | 要克隆的 Geant4 NIST 材料名，新材料使用指定密度并保留原组成 |
 | `I_eV` | `materials.<材料名>` | Geant4 默认值 | `eV` | 正有限平均激发能 |
-| `shape` | `objects.<物体名>` | 无（必填） | 无 | `"box"`（长方体）或 `"tube"`（轴沿 $z$ 的圆柱） |
-| `material` | `objects.<物体名>` | 无（必填） | 无 | 材料名，取 `materials` 中定义的名字或以 `"G4_"` 开头的 Geant4 NIST 材料名 |
+| `shape` | `objects.<物体名>` | 无（必填） | 无 | `"box"`（长方体）、`"tube"`（轴沿 $z$ 的圆柱），或 `"ellipsoids"`（同心椭球壳层） |
+| `material` | `objects.<物体名>`（`box`、`tube`） | 无（必填） | 无 | 材料名，取 `materials` 中定义的名字或以 `"G4_"` 开头的 Geant4 NIST 材料名 |
 | `size` | `objects.<物体名>`（`"box"`） | 无（`"box"` 必填） | $\mu\text{m}$ | 长方体沿 $x$、$y$、$z$ 的全尺寸 `[x, y, z]`（沿 $z$ 厚度为 `size[2]`） |
 | `hole` | `objects.<物体名>`（`"box"`） | 无（可选） | $\mu\text{m}$ | 沿 $z$ 贯穿整个厚度、在中心的圆孔半径（须大于 `0` 且小于盒子横向半尺寸 $\min(\texttt{size[0]}, \texttt{size[1]})/2$） |
 | `outer_radius` | `objects.<物体名>`（`"tube"`） | 无（`"tube"` 必填） | $\mu\text{m}$ | 圆柱外半径（须为正数） |
 | `length` | `objects.<物体名>`（`"tube"`） | 无（`"tube"` 必填） | $\mu\text{m}$ | 圆柱沿 $z$ 的长度（沿 $z$ 厚度为 `length`，须为正数） |
 | `inner_radius` | `objects.<物体名>`（`"tube"`） | `0`（可选） | $\mu\text{m}$ | 圆柱内半径（缺省 `0` 为实心圆柱；大于 `0` 时为管子或圆环，须满足 $0 \le \texttt{inner\_radius} < \texttt{outer\_radius}$） |
+| `shells` | `objects.<物体名>` (`ellipsoids`) | 无（必填） | 无 | 至少一层，按从外到内的顺序填写 |
+| `semi_axes` | `shells` | 无（必填） | $\mu\text{m}$ | 沿 $x$、$y$、$z$ 的正有限半轴 `[a, b, c]`，对应直径须为有限值，半轴至少为 Geant4 表面容差的两倍，内层的每个半轴都须严格小于上一层 |
+| `material` | `shells` | 无（必填） | 无 | 本层的自定义材料名或 Geant4 NIST 材料名 |
 | `colour` | `objects.<物体名>` | 无（可选） | 无 | 可视化 RGB 颜色 `[r, g, b]` |
 
 材料与物体校验不合法时均抛 `ValueError`：
 
 - 元素符号 Geant4 不认识（`unknown Geant4 element '<符号>' in material '<名称>'`）；
 - 密度、原子数份额、质量分数或 `I_eV` 非法，质量分数总和超出容差，或 `nist` 不在 Geant4 NIST 材料表中；
-- `shape` 不是 `"box"` 或 `"tube"`（`object '<名称>' has unknown shape '<形状>': expected 'box' or 'tube'`）；
+- `shape` 不在 `"box"`、`"tube"` 和 `"ellipsoids"` 中，或椭球壳层参数不满足半轴或包含关系要求；
 - 缺少尺寸键或尺寸不是正数（`object '<名称>' is missing required key '<键>'`、`dimensions of object '<名称>' must be positive`）；
 - `hole` 不小于盒子横向半尺寸（`hole radius (<hole> um) of object '<名称>' must be less than half of x and y sizes`）；
 - `inner_radius` 不小于 `outer_radius`（`inner_radius (<r_in> um) of object '<名称>' must be less than outer_radius (<r_out> um)`）；

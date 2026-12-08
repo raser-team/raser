@@ -1,9 +1,11 @@
 import importlib.util
+import math
 from types import SimpleNamespace
 
 import pytest
 
 from raser.core.deposit import along_beam
+from raser.core.deposit.along_beam import ellipsoid_path_lengths
 from raser.core.deposit.along_beam import parse_along_beam
 from raser.core.deposit.along_beam import slot_names
 from raser.supports.paths import app_file_path
@@ -329,3 +331,98 @@ def test_mass_fraction_tolerance_is_absolute(total) -> None:
         "along_beam": ["source", {"slot": "s"}],
     }
     assert parse_along_beam(setup, {"s": _device()}).slot("s").z == 0
+
+
+_SHELLS = [
+    {"semi_axes": [100, 120, 300], "material": "G4_Al"},
+    {"semi_axes": [80, 100, 200], "material": "G4_WATER"},
+    {"semi_axes": [50, 60, 100], "material": "G4_AIR"},
+]
+
+
+def test_ellipsoid_layout_and_chords_use_the_outer_dimensions() -> None:
+    head = {"shape": "ellipsoids", "shells": _SHELLS}
+    setup = {
+        "objects": {"head": head},
+        "along_beam": [
+            "source",
+            {"gap": 10},
+            {"object": "head", "offset": [30, -40]},
+            {"slot": "s"},
+        ],
+    }
+    layout = parse_along_beam(setup, {"s": _device()})
+    assert layout.objects[0] == along_beam.PlacedObject(
+        "head", 10, (30, -40), 600, (200, 240)
+    )
+    assert layout.reach == 160
+    assert layout.slot("s").z == 610
+
+    assert ellipsoid_path_lengths(head, 0, 0) == pytest.approx([200, 200, 200])
+    outer = 600 * math.sqrt(1 - (60 / 100) ** 2)
+    middle = 400 * math.sqrt(1 - (60 / 80) ** 2)
+    assert ellipsoid_path_lengths(head, 60, 0) == pytest.approx(
+        [outer - middle, middle, 0]
+    )
+    assert ellipsoid_path_lengths(head, 100, 0) == pytest.approx([0, 0, 0])
+    assert ellipsoid_path_lengths(head, 1e308, 0) == pytest.approx([0, 0, 0])
+
+
+@pytest.mark.parametrize(
+    ("shells", "message"),
+    [
+        (None, "at least one shell"),
+        ([], "at least one shell"),
+        ([None], "must be a mapping"),
+        ([{"material": "G4_Al"}], "missing required key 'semi_axes'"),
+        ([{"semi_axes": [100, 120, 300]}], "missing required key 'material'"),
+        ([{**_SHELLS[0], "semi_axes": None}], "three positive finite lengths"),
+        ([{**_SHELLS[0], "semi_axes": "123"}], "three positive finite lengths"),
+        ([{**_SHELLS[0], "semi_axes": [100, 120]}], "three positive finite lengths"),
+        ([{**_SHELLS[0], "semi_axes": [100, 120, 0]}], "three positive finite lengths"),
+        (
+            [{**_SHELLS[0], "semi_axes": [100, -120, 300]}],
+            "three positive finite lengths",
+        ),
+        (
+            [{**_SHELLS[0], "semi_axes": [100, 120, True]}],
+            "three positive finite lengths",
+        ),
+        (
+            [{**_SHELLS[0], "semi_axes": [float("nan"), 120, 300]}],
+            "three positive finite lengths",
+        ),
+        (
+            [{**_SHELLS[0], "semi_axes": [100, 120, float("inf")]}],
+            "three positive finite lengths",
+        ),
+        ([{**_SHELLS[0], "semi_axes": [100, 120, 1e308]}], "finite diameters"),
+        (
+            [_SHELLS[0], {**_SHELLS[1], "semi_axes": [100, 100, 200]}],
+            "not strictly inside shell 0",
+        ),
+        ([_SHELLS[0], _SHELLS[2], _SHELLS[1]], "not strictly inside shell 1"),
+        (
+            [_SHELLS[0], {**_SHELLS[1], "material": "missing"}],
+            "unknown material 'missing' for shell 1",
+        ),
+    ],
+)
+def test_invalid_ellipsoids_are_rejected(shells, message) -> None:
+    setup = {
+        "objects": {"head": {"shape": "ellipsoids", "shells": shells}},
+        "along_beam": ["source", "head", {"slot": "s"}],
+    }
+    with pytest.raises(ValueError, match=message):
+        parse_along_beam(setup, {"s": _device()})
+
+
+def test_layout_rejects_a_slot_using_an_inner_shell_name() -> None:
+    setup = {
+        "objects": {"head": {"shape": "ellipsoids", "shells": _SHELLS}},
+        "along_beam": ["source", "head", {"slot": "head.shell1"}],
+    }
+    with pytest.raises(
+        ValueError, match=r"conflict with ellipsoid shell volumes.*head\.shell1"
+    ):
+        parse_along_beam(setup, {"head.shell1": _device()})

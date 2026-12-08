@@ -16,6 +16,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from numbers import Real
 
+import numpy as np
+
 # (cos, sin) of the rotations about z that a slot may have [degree].
 ROTATIONS = {0: (1, 0), 90: (0, 1), 180: (-1, 0), 270: (0, -1)}
 FACINGS = ("upstream", "downstream")
@@ -231,16 +233,33 @@ def objects_of(g4setup: Mapping) -> dict[str, dict]:
 
 def object_thickness(body: Mapping) -> float:
     """The length [um] an object takes along z: size[2] of a "box", the
-    length of a "tube"."""
+    length of a "tube", or twice the outermost z semi-axis of "ellipsoids"."""
+    if body["shape"] == "ellipsoids":
+        return 2.0 * float(body["shells"][0]["semi_axes"][2])
     return float(body["size"][2] if body["shape"] == "box" else body["length"])
 
 
 def object_side(body: Mapping) -> tuple[float, float]:
     """The full width [um] of an object along x and y: size[0] and size[1] of
-    a "box", twice the outer_radius of a "tube"."""
+    a "box", twice the outer_radius of a "tube", or twice the outermost x and
+    y semi-axes of "ellipsoids"."""
     if body["shape"] == "box":
         return (float(body["size"][0]), float(body["size"][1]))
+    if body["shape"] == "ellipsoids":
+        a, b, _ = body["shells"][0]["semi_axes"]
+        return (2.0 * float(a), 2.0 * float(b))
     return (2.0 * float(body["outer_radius"]), 2.0 * float(body["outer_radius"]))
+
+
+def ellipsoid_path_lengths(body: Mapping, x: float, y: float) -> np.ndarray:
+    """Material lengths [um] from outside in along z through (x, y) [um]
+    relative to the center of a validated ellipsoids object."""
+    chords = []
+    for shell in body["shells"]:
+        a, b, c = map(float, shell["semi_axes"])
+        radius = min(1.0, math.hypot(x / a, y / b))
+        chords.append(2.0 * c * math.sqrt((1.0 - radius) * (1.0 + radius)))
+    return np.array(chords) - np.array([*chords[1:], 0.0])
 
 
 def _is_positive_finite(value: object) -> bool:
@@ -328,18 +347,51 @@ def _check_object_material(material: object, materials: Mapping, label: str) -> 
         raise ValueError(f"unknown material {material!r} for {label}")
 
 
+def _check_shells(name: str, shells: object, materials: Mapping) -> None:
+    if not isinstance(shells, (list, tuple)) or not shells:
+        raise ValueError(f"object {name!r} needs at least one shell")
+    outer = None
+    for index, shell in enumerate(shells):
+        label = f"shell {index} of object {name!r}"
+        if not isinstance(shell, Mapping):
+            raise ValueError(f"{label} must be a mapping")
+        for key in ("semi_axes", "material"):
+            if key not in shell:
+                raise ValueError(f"{label} is missing required key {key!r}")
+        axes = shell["semi_axes"]
+        if (
+            not isinstance(axes, (list, tuple))
+            or len(axes) != 3
+            or not all(
+                _is_positive_finite(axis) and math.isfinite(2.0 * float(axis))
+                for axis in axes
+            )
+        ):
+            raise ValueError(
+                f"semi_axes of {label} must be three positive finite lengths with finite diameters"
+            )
+        if outer is not None and not all(a < b for a, b in zip(axes, outer)):
+            raise ValueError(f"{label} is not strictly inside shell {index - 1}")
+        _check_object_material(shell["material"], materials, label)
+        outer = axes
+
+
 def check_objects(g4setup: Mapping) -> None:
-    """Check the objects of the g4setup, which need no Geant4: a shape that
-    is "box" or "tube", the keys of the shape, sizes that are positive, a
-    hole smaller than the half width of the box, an inner_radius smaller than
-    the outer_radius, and a material of the g4setup or of NIST ("G4_..."). A
-    ValueError otherwise."""
+    """Validate object dimensions, shell containment and material references."""
     materials = g4setup.get("materials") or {}
-    for name, body in (g4setup.get("objects") or {}).items():
+    objects = g4setup.get("objects")
+    if objects is not None and not isinstance(objects, Mapping):
+        raise ValueError("objects of g4setup must be a mapping")
+    for name, body in (objects or {}).items():
+        if not isinstance(body, Mapping):
+            raise ValueError(f"object {name!r} must be a mapping")
         shape = body.get("shape")
+        if shape == "ellipsoids":
+            _check_shells(name, body.get("shells"), materials)
+            continue
         if shape not in ("box", "tube"):
             raise ValueError(
-                f"object {name!r} has unknown shape {shape!r}: expected 'box' or 'tube'"
+                f"object {name!r} has unknown shape {shape!r}: expected 'box', 'tube' or 'ellipsoids'"
             )
         required = ("size",) if shape == "box" else ("outer_radius", "length")
         for key in (*required, "material"):
@@ -353,8 +405,10 @@ def check_objects(g4setup: Mapping) -> None:
             dimensions = [body["outer_radius"], body["length"]]
         if "hole" in body:
             dimensions.append(body["hole"])
-        if not all(value > 0 for value in dimensions):
-            raise ValueError(f"dimensions of object {name!r} must be positive")
+        if not all(_is_positive_finite(value) for value in dimensions):
+            raise ValueError(
+                f"dimensions of object {name!r} must be positive and finite"
+            )
         if shape == "box" and "hole" in body:
             if body["hole"] >= min(body["size"][0], body["size"][1]) / 2:
                 raise ValueError(
@@ -363,8 +417,15 @@ def check_objects(g4setup: Mapping) -> None:
                 )
         if shape == "tube":
             inner = body.get("inner_radius", 0)
-            if inner < 0:
-                raise ValueError(f"dimensions of object {name!r} must be positive")
+            if not (
+                isinstance(inner, Real)
+                and not isinstance(inner, bool)
+                and inner == 0
+                or _is_positive_finite(inner)
+            ):
+                raise ValueError(
+                    f"inner_radius of object {name!r} must be non-negative and finite"
+                )
             if inner >= body["outer_radius"]:
                 raise ValueError(
                     f"inner_radius ({inner} um) of object {name!r} "
@@ -495,6 +556,7 @@ def _structure(g4setup: Mapping):
         if not isinstance(keys, dict) or "slot" in keys:
             raise ValueError(f"slots.{name} of the g4setup is not an object of the keys of a slot")
     seen: set[str] = set()
+    shell_volumes: set[str] = set()
     steps: list = []
     slots: list = []
 
@@ -521,6 +583,10 @@ def _structure(g4setup: Mapping):
         if name in seen:
             raise ValueError(f"duplicate {name!r} in along_beam")
         seen.add(name)
+        if "object" in item and table[name]["shape"] == "ellipsoids":
+            shell_volumes.update(
+                f"{name}.shell{k}" for k in range(1, len(table[name]["shells"]))
+            )
         if "slot" in item:
             facing = item.get("facing", "upstream")
             if facing not in FACINGS:
@@ -554,6 +620,10 @@ def _structure(g4setup: Mapping):
             steps.append([member(one) for one in item])
         else:
             steps.append([member(item)])
+    if seen & shell_volumes:
+        raise ValueError(
+            f"along_beam names conflict with ellipsoid shell volumes: {sorted(seen & shell_volumes)}"
+        )
     unknown = set(overrides) - {slot["slot"] for _, slot in slots}
     if unknown:
         raise ValueError(f"slots {sorted(unknown)} of the g4setup are not in along_beam")

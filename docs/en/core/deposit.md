@@ -436,7 +436,7 @@ In Geant4 world coordinates, the origin $(0, 0, 0)$ sits on the source (at the c
 | --- | --- | --- | --- | --- |
 | `"source"` | none (string) | none (required first item) | none | Source; must be the first item of `along_beam`, has thickness `0`, and carries the world coordinate origin (at the center of the collimator exit plane when carrying a collimator, from which all `gap`s in the setup are measured) |
 | `{"gap": d}` | `gap` | none | $\mu\text{m}$ | Gap of length $d \ge 0$ along $z$; with no `gap` between adjacent items, their bounding boxes meet along world $z$ (a centered device at zero tilt can be flush with the adjacent plate) |
-| `"<object name>"` or `{"object": "<object name>", ...}` | `object`, `offset` | `offset` defaults to `[0, 0]` | $\mu\text{m}$ for `offset` | An object from `objects`, occupying its thickness along $z$ (`size[2]` for `"box"`, `length` for `"tube"`) and laterally centered at `offset`; shorthand `"<object name>"` equals `offset = [0, 0]` |
+| `"<object name>"` or `{"object": "<object name>", ...}` | `object`, `offset` | `offset` defaults to `[0, 0]` | $\mu\text{m}$ for `offset` | An object from `objects`, occupying its thickness along $z$ (`size[2]` for `"box"`, `length` for `"tube"`, and the outermost $2c$ for `"ellipsoids"`) and laterally centered at `offset`; shorthand `"<object name>"` equals `offset = [0, 0]` |
 | `{"slot": "<slot name>", ...}` | `slot`, `facing`, `offset`, `rotation_x`, `rotation_y`, `rotation_z`, `colour` | `facing` defaults to `"upstream"`, `offset` to `[0, 0]`, `rotation_x`, `rotation_y`, `rotation_z` to `0`, `colour` to `[1, 0.1, 0.8]` | $\mu\text{m}$ for `offset`, degrees for the three angles | A device occupying along $z$ the turned length $h$ of the box of all layers in its geometry; `facing` is `"upstream"` (front surface facing the source) or `"downstream"` (flipped $180^\circ$ about the $y$ axis, front surface facing downstream), `rotation_x` and `rotation_y` are tilts below `90` in magnitude, and `rotation_z` is restricted to `0`, `90`, `180`, `270`, placed per Eqs. (17)–(18); `colour` is the visualization RGB color (`0` to `1`) |
 | `[item, item, ...]` | items in list | none | none | Side-by-side items (objects or slots only) whose starting world $z$ positions (the object front face or the minimum world $z$ of the turned slot bounding box) align at the same $z$, occupying the thickness of the thickest item along $z$ and staggered laterally via each item's `offset` |
 
@@ -480,6 +480,8 @@ RASER passes `mass_fractions` directly to Geant4. If `I_eV` is omitted, Geant4 c
 
 `material` in `objects` can use a name defined in `materials` or directly a Geant4 NIST material name (starting with `"G4_"`); these two kinds of names are used only for `objects`, while device `material` takes only `"Si"`, `"SiC"`, or `"Diamond"`. `objects` maps object names to shape, dimensions, material, and optional `colour`; objects do not specify position, which is given by `along_beam`. Along $z$, `"box"` occupies thickness `size[2]` and `"tube"` occupies thickness `length`.
 
+The outermost shell of `"ellipsoids"` has full widths $2a$, $2b$, and $2c$ along $x$, $y$, and $z$. Geant4 places each inner ellipsoid concentrically in the preceding logical volume, so each material fills the region down to the next surface. Placement enables `checkOverlaps` for every shell. Inner volumes use names such as `<object name>.shell1` and `<object name>.shell2`, which must be distinct from placed object and slot names. `ellipsoid_path_lengths` returns the chord length in each material, from outside in, for a line parallel to $z$ through $(x, y)$ measured from the ellipsoid center. Inputs and outputs use $\mu\text{m}$.
+
 | Key | Parent Dictionary / Applicable Shape | Default | Unit | Meaning |
 | --- | --- | --- | --- | --- |
 | `density` | `materials.<material name>` | none (required) | $\text{g/cm}^3$ | Positive finite material density |
@@ -487,20 +489,23 @@ RASER passes `mass_fractions` directly to Geant4. If `I_eV` is omitted, Geant4 c
 | `mass_fractions` | `materials.<material name>` | none (choose one of three) | none | Element symbols mapped to positive finite mass fractions at most 1, whose sum differs from 1 by at most `1e-12` |
 | `nist` | `materials.<material name>` | none (choose one of three) | none | Geant4 NIST material to clone at the specified density, keeping its composition |
 | `I_eV` | `materials.<material name>` | Geant4 default | `eV` | Positive finite mean excitation energy |
-| `shape` | `objects.<object name>` | none (required) | none | `"box"` (rectangular box) or `"tube"` (cylinder along the $z$ axis) |
-| `material` | `objects.<object name>` | none (required) | none | Material name, taken from `materials` or a Geant4 NIST material name starting with `"G4_"` |
+| `shape` | `objects.<object name>` | none (required) | none | `"box"` (rectangular box), `"tube"` (cylinder along the $z$ axis), or `"ellipsoids"` (concentric ellipsoidal shells) |
+| `material` | `objects.<object name>` (`box`, `tube`) | none (required) | none | Material name, taken from `materials` or a Geant4 NIST material name starting with `"G4_"` |
 | `size` | `objects.<object name>` (`"box"`) | none (required for `"box"`) | $\mu\text{m}$ | Full box dimensions `[x, y, z]` along $x$, $y$, and $z$ (thickness along $z$ is `size[2]`) |
 | `hole` | `objects.<object name>` (`"box"`) | none (optional) | $\mu\text{m}$ | Radius of a centered circular through-hole along $z$ (must be $> 0$ and less than the box transverse half-sizes $\min(\texttt{size[0]}, \texttt{size[1]})/2$) |
 | `outer_radius` | `objects.<object name>` (`"tube"`) | none (required for `"tube"`) | $\mu\text{m}$ | Outer radius of the cylinder (must be positive) |
 | `length` | `objects.<object name>` (`"tube"`) | none (required for `"tube"`) | $\mu\text{m}$ | Length of the cylinder along $z$ (thickness along $z$ is `length`; must be positive) |
 | `inner_radius` | `objects.<object name>` (`"tube"`) | `0` (optional) | $\mu\text{m}$ | Inner radius of the cylinder (default `0` for a solid cylinder; $> 0$ for a tube or ring; must satisfy $0 \le \texttt{inner\_radius} < \texttt{outer\_radius}$) |
+| `shells` | `objects.<object name>` (`ellipsoids`) | none (required) | none | One or more shells, ordered outside in |
+| `semi_axes` | `shells` | none (required) | $\mu\text{m}$ | Positive finite semi-axes `[a, b, c]` along $x, y, z$, with finite diameters. Each must be at least twice the Geant4 surface tolerance and strictly smaller than the corresponding semi-axis of the previous shell |
+| `material` | `shells` | none (required) | none | Custom or Geant4 NIST material name for this shell |
 | `colour` | `objects.<object name>` | none (optional) | none | Visualization RGB color `[r, g, b]` |
 
 `ValueError` is raised on invalid material or object definitions:
 
 - an element symbol is not recognized by Geant4 (`unknown Geant4 element '<symbol>' in material '<name>'`);
 - density, atomic shares, mass fractions, or `I_eV` are invalid, the mass fractions do not sum to 1 within tolerance, or the `nist` name is absent from the Geant4 NIST catalog;
-- `shape` is neither `"box"` nor `"tube"` (`object '<name>' has unknown shape '<shape>': expected 'box' or 'tube'`);
+- `shape` is outside `"box"`, `"tube"`, and `"ellipsoids"`, or the ellipsoid shells violate the semi-axis or containment requirements;
 - a required dimension key is missing or a dimension is not positive (`object '<name>' is missing required key '<key>'`, `dimensions of object '<name>' must be positive`);
 - `hole` is not less than the box transverse half-sizes (`hole radius (<hole> um) of object '<name>' must be less than half of x and y sizes`);
 - `inner_radius` is not less than `outer_radius` (`inner_radius (<r_in> um) of object '<name>' must be less than outer_radius (<r_out> um)`);
