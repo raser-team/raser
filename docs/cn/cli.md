@@ -40,6 +40,6 @@
 
 - `-s`：指定每个扫描点并行运行的作业数。
 - `--seed`：指定整数随机种子，让仿真结果可重复；不给时以启动时间命名运行目录，并由 `secrets.randbits(31)` 随机选定主种子。
-- `--dry-run`：只打印将要运行的扫描点、环节和作业状态，不启动实际计算；与 `field --draw` 联用时报错退出。
+- `--dry-run`：只打印将要运行的扫描点、环节和作业状态，不启动实际计算；与 `field --draw` 或 `readout --draw` 联用时报错退出。
 
 `config.json` 是实验设置的唯一来源，普通命令只读 `config.json`、不写回它；环节段里键写单个值是固定取值，写列表是扫描取值（按笛卡尔积展开成扫描点）。配置文件分段规则、扫描点展开与集群作业调度的细节见 [lifecycle/experiments.md](lifecycle/experiments.md) 和 [lifecycle/jobs.md](lifecycle/jobs.md)。

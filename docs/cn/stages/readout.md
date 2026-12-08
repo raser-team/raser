@@ -58,7 +58,7 @@ raser rdo work/my-PiN/signal -s 2 --seed 1
 
 ### 画原理图和冲击响应
 
-`raser readout --draw <对象>` 画本环节的对象：前端电路的原理图和冲击响应。前端电路图和冲击响应只取决于电路和它的参数，是资产，放在 `work/<电路名>/` 下，被各实验的 `readout` 引用。
+`raser readout --draw schematic [<实验文件夹>]` 画放大器链上各部件的原理图，`raser readout --draw impulse_response [<实验文件夹>]` 画放大器链对 $1\ \text{fC}$ 冲击的输出电压：在第一个时间箱置入非零电流，经 `spice.solve` 的箱中心 PWL 电流源在链输入端注入底宽 $20\ \text{ps}$、峰值 $100\ \mu\text{A}$、面积为 $1\ \text{fC}$ 的对称三角电流脉冲，时间箱宽 $10\ \text{ps}$、共 $2000$ 箱，不加噪声。放大器链取实验文件夹 `config.json` 里的 `readout.amplifier`，没写时报错退出；省略实验文件夹时的规则同其他环节命令（见 [命令行接口](../cli.md)）。图存进 `work/afe/<链名>/plots/`：只取决于放大器链的 `schematic.png` 和输入端只接 $0.001\ \text{pF}$（不接器件）的 `impulse_response.png`，以及 `impulse_response_<器件>.png`，在不接器件的那条旁边再画输入端接上该器件结电容（`Detector.capacitance`，优先取器件文件的 `capacitance_pF`，否则按平行板估算，见 [core/device.md](../core/device.md)）的一条；当 `det_model` 含 `3d`（不区分大小写）且器件文件未给出 `capacitance_pF` 时，`Detector.capacitance` 为 `None`，只画不接器件的那条。
 
 阻性层器件（器件文件有 `resistive_layer`）另有一个对象 `network`：`raser readout --draw network [路径]` 只解器件电路与 `readout.amplifier` 的放大器链，不读 `deposit` 和 `current` 的结果。冲击的位置是器件上的一个点，用几何坐标 $(x, y)$ 给出，单位 $\mu\text{m}$，坐标系与 `current` 相同（$0 \le x \le l_x$，$0 \le y \le l_y$）；条形器件只用 $x$。$1\ \text{fC}$ 的电荷在第一个时间箱里以矩形电流脉冲注入这一点，按它到相邻 RC 格点中心的距离线性分给这些 RC 格点的节点；时间箱宽 $10\ \text{ps}$、共 $2000$ 箱；方阻取 `readout.sheet_resistance`，没有时取器件文件。给出 `--at <x>,<y>` 时冲击这一点，`network_waveforms.png` 画每个读出电极（条或焊盘）的输出波形；不给时沿 $x$ 以 RC 格点宽度为步长扫过器件中线（$y = l_y/2$），`network_waveforms.png` 画扫描中点那一个冲击点的波形，另画 `network_sharing.png`：各读出电极的波形幅度和波形积分随冲击点 $x$ 的曲线。两种情形都画 `network_schematic.png`：器件网络的电路图，标上各元件的数值。
 

@@ -1,10 +1,13 @@
 """The waveforms slice of a signal job."""
 
+import json
 import math
 import os
 
 from raser.core.current.cal_current import electrode_names
 from raser.core.current.currents import read_currents
+from raser.core.device import build_device as bdv
+from raser.core.readout import draw_chain
 from raser.core.readout.cable import Cable
 from raser.core.readout.cable import read_cable
 from raser.core.readout.circuit import named_chain
@@ -20,6 +23,7 @@ from raser.stages.field import folder_of
 from raser.stages.field import signal_device
 from raser.stages.files import field_project
 from raser.stages.files import output
+from raser.supports.paths import work_root
 
 
 def cable_of(kwargs, det_name, outputs):
@@ -194,3 +198,39 @@ def waveforms(kwargs, position=None):
         post_window_s=post_s,
     )
     return None
+
+
+def draw(folder, device, kwargs):
+    """Draw the schematics of the parts of the amplifier chain of an
+    experiment, or its response to a 1 fC impulse, into
+    work/afe/<chain>/plots, and run nothing.
+
+    folder : experiment folder, whose config.json names the chain in
+        readout.amplifier.
+    device : the device of the experiment, whose capacitance [pF] the response
+        on it is that of.
+    kwargs : the command line's options; kwargs["draw"] is "schematic" or
+        "impulse_response".
+    """
+    config_file = folder / "config.json"
+    config = (
+        json.loads(config_file.read_text(encoding="utf-8"))
+        if config_file.is_file()
+        else {}
+    )
+    readout_section = config.get("readout")
+    chain_name = (
+        readout_section.get("amplifier") if isinstance(readout_section, dict) else None
+    )
+    if not chain_name:
+        raise SystemExit(
+            f"{folder}: its config.json has no readout.amplifier, the chain --draw draws"
+        )
+    out = work_root() / "afe" / chain_name / "plots"
+    if kwargs["draw"] == "schematic":
+        paths = [draw_chain.schematic(chain_name, out)]
+    else:
+        capacitance_pf = None if device is None else bdv.Detector(device).capacitance
+        paths = draw_chain.impulse_responses(chain_name, out, device, capacitance_pf)
+    for path in paths:
+        print(f"raser: wrote {path}")

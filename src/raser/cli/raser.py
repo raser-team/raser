@@ -30,6 +30,8 @@ LIBRARY = {  # command of the library -> the module that registers it
     "deposit": "raser.stages.stage_commands",
     "current": "raser.stages.stage_commands",
     "readout": "raser.stages.stage_commands",
+    "digitizer": "raser.stages.stage_commands",
+    "trigger": "raser.stages.stage_commands",
     "reconstruction": "raser.stages.stage_commands",
     "status": "raser.lifecycle.status",
     "new": "raser.lifecycle.new",
@@ -71,6 +73,8 @@ SHORT = {
     "dep": "deposit",
     "cur": "current",
     "rdo": "readout",
+    "digi": "digitizer",
+    "trig": "trigger",
     "reco": "reconstruction",
     "ana": "analysis",
 }

@@ -152,6 +152,34 @@ def test_raser_field_in_an_experiment_folder_takes_that_folder_without_a_target(
     assert sorted(path.name for path in experiment.iterdir()) == ["config.json"]
 
 
+def test_a_stage_command_in_an_experiment_folder_takes_that_folder_without_a_target(
+    work_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], signal_config
+) -> None:
+    monkeypatch.setattr(jobs, "run_indexed_jobs", lambda *a, **k: None)
+    experiment = work_root / "HPK-Si-PiN" / "signal"
+    signal_config(experiment, "HPK-Si-PiN")
+    monkeypatch.chdir(experiment)
+
+    assert main(["rdo", "--dry-run"]) == 0
+
+    assert _slices(capsys.readouterr().out) == ["deposit", "field", "current", "readout"]
+
+    assert main(["digi", "--dry-run"]) == 0
+
+    assert _slices(capsys.readouterr().out) == [
+        "deposit",
+        "field",
+        "current",
+        "readout",
+        "digitizer",
+    ]
+
+
+def test_a_stage_command_without_a_target_outside_an_experiment_names_both_ways(work_root: Path) -> None:
+    with pytest.raises(SystemExit, match="give an experiment folder or a device"):
+        main(["rdo", "--dry-run"])
+
+
 def test_raser_field_on_the_field_itself_names_its_device(work_root: Path) -> None:
     folder = work_root / "HPK-Si-PiN" / "field"
     folder.mkdir(parents=True)
