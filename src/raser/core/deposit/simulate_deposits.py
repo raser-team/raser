@@ -186,7 +186,8 @@ def tilted(source: dict, layout: Layout) -> dict:
     keep hitting that point. A source along +z comes, at a positive angle,
     with a component along +x, from the -x side. The spread par_randx and
     par_randy stays along x and y; the slots and objects do not move. A
-    g4setup with more than one slot tilts no source (ValueError).
+    nonzero par_angle requires a single slot with zero rotation_x and
+    rotation_y (ValueError otherwise).
     """
     angle = source.get("par_angle")
     if not angle:
@@ -194,6 +195,11 @@ def tilted(source: dict, layout: Layout) -> dict:
     if len(layout.slots) != 1:
         raise ValueError("a multi-slot g4setup tilts no source")
     slot = layout.slots[0]
+    if slot.tilted:
+        raise ValueError(
+            f"slot {slot.name!r} is tilted: source.angle cannot be combined with "
+            "slot rotation_x/rotation_y"
+        )
     if "par_in" not in source or "par_out" not in source:
         raise ValueError(
             f"a source of kind {source.get('kind')!r} has no par_in and par_out "
@@ -285,16 +291,16 @@ def _energy_deposits(
             devices, layout, source, events, max_step, windows, require,
             coincidence_window_ns, generated, generated_limit,
         )
-    # g4ppyy creates the Geant4 managers when imported; sources that do
-    # not need Geant4 must not pay for it.
-    from .geant4.interaction import GeneralG4Interaction
-
     configuration = g4_configuration(
         source, g4setup, layout, events, windows, require, coincidence_window_ns,
         generated, generated_limit,
     )
+    configuration = tilted(configuration, layout)
+    # Import only after validating the setup: g4ppyy creates the Geant4 managers.
+    from .geant4.interaction import GeneralG4Interaction
+
     my_g4 = GeneralG4Interaction(
-        devices, layout, tilted(configuration, layout), g4_seed, picture=picture, drawn=drawn
+        devices, layout, configuration, g4_seed, picture=picture, drawn=drawn
     )
     try:
         return my_g4.deposits()
