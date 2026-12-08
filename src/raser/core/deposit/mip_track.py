@@ -171,6 +171,8 @@ def _pieces(slot, my_d, start, end, source, generator, max_step):
         return []
     first, last = clipped
     length = math.dist(first, last)
+    if length <= 0:
+        return []
     count = _count(source, length, max_step)
     energies = _energies(my_d.material, source, generator, count, length / count)
     return [
