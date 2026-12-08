@@ -128,8 +128,6 @@ def draw_electrons(device, positions, electrons, bias_voltages,path):
     matplotlib.pyplot.ticklabel_format(axis="y", style="sci", scilimits=(0,0))
     matplotlib.pyplot.yscale('log')
     ax1.legend(loc='upper right')
-    if device == "SICAR-1.1.8":
-        ax1.set_xlim(0,5e-4)
     fig1.show()
      
     fig1.savefig(os.path.join(path, "{}_electrons.png".format(device)))
@@ -146,8 +144,6 @@ def draw_holes(device, positions, holes, bias_voltages,path):
     matplotlib.pyplot.yscale('log')
 
     ax1.legend(loc='upper right')
-    if device == "SICAR-1.1.8":
-        ax1.set_xlim(0,5e-4)
     fig1.show()
      
     fig1.savefig(os.path.join(path, "{}_holes.png".format(device)))
@@ -162,8 +158,6 @@ def draw_field(device, positions,intensities, bias_voltages,path):
     matplotlib.pyplot.ylabel('E (V/cm)')
     matplotlib.pyplot.ticklabel_format(axis="y", style="sci", scilimits=(0,0))
     ax1.legend(loc='upper right')
-    if device == "SICAR-1.1.8":
-        ax1.set_xlim(0,5e-4)
     fig1.show()
      
     fig1.savefig(os.path.join(path, "{}_electricfield.png".format(device)))

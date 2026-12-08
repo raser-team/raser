@@ -184,26 +184,29 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 
 | 组件名 | 说明 |
 | --- | --- |
-| `3D-LGAD` | Si `lgad_pixel` 器件 |
+| `3D-LGAD` | Si `lgad_pixel` 器件；刘曼文团队（IMECAS）8 英寸 CMOS 兼容工艺在 $30\ \mu\text{m}$ 外延硅上的 3D 探测器（M. Liu et al., `arXiv:2412.13016`；H. Ji, M. Liu et al., `arXiv:2510.10031`），场由外部 Sentaurus TCAD 导入 |
 | `3d_column_series` | Si `3D_column_series` 器件 |
-| `AlGaN_GaN_HEMT_TRANSPORT_V1` | GaN `planar` 器件 |
+| `AlGaN_GaN_HEMT_TRANSPORT_V1` | GaN `planar` 器件；输运模型验证夹具（非实测辐射探测器） |
 | `CMOS_strip` | Si `strip` 器件 |
 | `CMOS_strip_tcad` | Si `strip` 器件 |
 | `SCIPP-DJ-LGAD-1D-coefficient` | Si `lgad` 器件，一维 SCIPP DJ-LGAD 系数版本（增益层高斯指数含 `1/2`，峰值 `3.0e16 cm^-3`，标准差 `0.17 um`） |
 | `SCIPP-DJ-LGAD-Table1-1D` | Si `lgad` 器件，一维 SCIPP DJ-LGAD 复现文献 Table 1 的近似模型 |
 | `general_strip` | Si `strip` 器件 |
+| `HEPHY-SiC-AC-LGAD` | SiC `lgadstrip` 器件；基于 HEPHY Vienna / IMB-CNM 4H-SiC DC-LGAD 外延堆叠（S. Onder et al., `arXiv:2510.14531`）外推的 AC-LGAD 设计 |
 | `HPK-Si-LGAD` | Si `lgad` 器件 |
 | `HPK-Si-PiN` | Si `planar` 器件 |
 | `IMB-CNM-iLGAD` | Si `ilgad_planar` 器件 |
 | `ITk-md8` | Si `planar` 器件 |
 | `ITk-Si-strip` | Si `strip` 器件 |
+| `LBNL-SiC-AC-LGAD` | SiC `lgad_pixel` 器件；LBNL / NCSU / BNL 合作（T. Yang et al., `arXiv:2610.27535`；IEEE Electron Device Lett. 46 (2025) 845） |
+| `MIM-Diamond` | Diamond `planar` 器件；组内真实样品草稿（peiyao），具体样品与型号待补 |
 | `NJU-PiN` | SiC `planar` 器件 |
 | `SCIPP-DJ-LGAD-3x3-pixel` | Si `lgadpixel` 器件，3×3 阵列 SCIPP DJ-LGAD 像素（间距 `20 × 20 um`，由一维设计外推为三维像素） |
 | `SICAR-1` | SiC `lgad` 器件 |
 | `SICAR-1-PiN` | SiC `planar` 器件 |
 | `SiC_DC-RSD_strip` | SiC `lgadstrip` 器件 |
 | `SCIPP-DJ-LGAD-3-strip` | Si `lgadstrip` 器件，三通道 SCIPP DJ-LGAD 条形探测器（间距 `20 um`，由一维设计外推为二维条带） |
-| `TAICHU3` | Si `pixel` 器件 |
+| `TAICHU3` | Si `pixel` 器件；网格暂缺，仅支持纯扩散与解析场流程 |
 
 ### 输入输出文件与绘图输出
 

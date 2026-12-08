@@ -36,23 +36,5 @@
     "default_dimension" : 3,
     "read_out_contact" : [{"x_span":1, "y_span":1, "name":"top"}],
     "field_shift_x" : 25,
-    "field_shift_y" : 25,
-
-    "mesh" : {
-        "gmsh_mesh":{
-            "file" : "foo.msh",
-            "region" : [
-                {
-                    "material" : "Silicon", 
-                    "region" : "TAICHU3", 
-                    "tag1" : "top", 
-                    "tag2" : "bot"
-                }
-            ],
-            "contact" : [
-                {"name" : "top", "tag" : "top", "material" : "metal"},
-                {"name" : "bot", "tag" : "bot", "material" : "metal"}
-            ]
-        }
-    }
+    "field_shift_y" : 25
 }

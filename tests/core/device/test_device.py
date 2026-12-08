@@ -6,7 +6,11 @@ import pytest
 
 from raser.core.device.build_device import Detector
 from raser.core.device.build_device import device_file
+from raser.supports.paths import DEFAULT_COMPONENT_ROOT
 from raser.supports.paths import component_path
+
+
+DEVICE_LIBRARY = DEFAULT_COMPONENT_ROOT / "device"
 
 
 def _content() -> dict:
@@ -132,3 +136,19 @@ def test_a_material_outside_the_permittivity_table_keeps_its_model() -> None:
 
     assert device.material == "GaN"
     assert device.mobility_model is None
+
+
+def test_every_device_file_in_the_library_parses_names_itself_and_builds() -> None:
+    """Every component is a real detector: the file parses, `det_name` is the
+    file stem so the name on the command line is the one in the file, no
+    placeholder mesh is named, and `Detector(name)` reads that same file."""
+    paths = sorted(DEVICE_LIBRARY.glob("*.json"))
+
+    assert paths, f"no device files under {DEVICE_LIBRARY}"
+    for path in paths:
+        content = json.loads(path.read_text(encoding="utf-8"))
+
+        assert content.get("det_name") == path.stem, path
+        assert "foo.msh" not in json.dumps(content), path
+        assert device_file(path.stem).resolve() == path.resolve(), path
+        Detector(path.stem)
