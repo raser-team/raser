@@ -144,6 +144,7 @@ $$R_{\text{core}} = R(\mathcal{C}) \tag{17}$$
 | `n2_bin`（重心分布） | `400`（`10*40`） | 箱 | `gravity_center_fill` 中一维重心直方图 `TH1F` 的固定箱数 |
 | 团簇大小分箱 | `11`, `[0, 11)` | 箱, 个 | `cluster_size_fill` 中整型直方图 `TH1I` 的箱数与上下界 |
 | 重心残差半窗宽 | `1` | 电极间距倍数 | `gravity_center_error_fit` 围绕中位样本 `mid` 构建拟合区间 `[mid - 1, mid + 1]` 的半宽 |
+| 箱宽下限（字面量） | `4` | `float64` 间距 | `bin_edges` 中每箱宽度的下限，间距取范围两端绝对值较大者处的 `np.spacing` 与最小的正规 `float64`（`np.finfo(float).tiny`）中较大的一个；更窄的箱边界不能全部互异 |
 | `n_bin`, `edges` | `20`, `np.linspace(-0.5, 0.5, 21)` | 箱, 电极间距倍数 | `ita_calibration` 中二维直方图 `TH2F` 每轴的箱数与两轴共用的 `float64` 箱边界 |
 | `LANDAU_PEAK` | `-0.22278298` | 无 | `waveform_stats.py`：ROOT 的朗道密度在位置参数 `0`、宽度 `1` 时最大处的位置（`TMath::Landau`） |
 
@@ -229,7 +230,7 @@ $$R_{\text{core}} = R(\mathcal{C}) \tag{17}$$
 4. **定时分布分箱高斯拟合（`time_resolution_fit`）**：依次对 `self.data["ToA"]` 与 `self.data` 里每个以 `"CFD"` 开头的键调用 `remove_none` 滤除 `None`：
    - 取 `x2_min = min(data)`、`x2_max = sorted(data)[len(data) - 1]`（若 `data` 为空触发 `ValueError`，打印 `"No valid data for <model>"` 并取 `x2_min = 0`、`x2_max = 0`），默认 `n2_bin = 100`。
    - 若 `model.startswith("CFD")` 且 `len(data) >= 20`，在排序列表 `sorted_data` 中取下标 `int(0.02 * (len(sorted_data) - 1))` 与 `int(0.98 * (len(sorted_data) - 1))` 对应的值作为 `x2_min` 与 `x2_max`，并改取 `n2_bin = 30`。
-   - 填充 `ROOT.TH1F("", "", n2_bin, bin_edges(x2_min, x2_max, n2_bin))`（`bin_edges` 给出 `n2_bin + 1` 个 `float64` 箱边界：从 `x2_min` 等距排到紧邻 `x2_max` 之上的 `float64`，等于 `x2_max` 的值落在最后一箱；`x2_min` 与 `x2_max` 相等时范围取以该值为中心、宽 `1`），调用 `fit_data_normal` 在 `[x2_min, x2_max]` 上用 `'gaus'`（选项 `"ROQ+"`）拟合，按式 (9) 将 `sigma` 与 `sigma_error` 乘以 `1e12` 换算为 $\text{ps}$，写出 `<tag>_<model>.pdf` 与 `.C`。拟合的输入与返回值单位均为 $\text{s}$，乘以 `1e12` 后为 $\text{ps}$。
+   - 填充 `ROOT.TH1F("", "", n2_bin, bin_edges(x2_min, x2_max, n2_bin))`（`bin_edges` 给出 `n2_bin + 1` 个严格递增的 `float64` 箱边界：从 `x2_min` 等距排到紧邻 `x2_max` 之上的 `float64`，等于 `x2_max` 的值落在最后一箱；`x2_min` 与 `x2_max` 相等时范围取以该值为中心、宽 `1`；范围窄于每箱 `4` 个 `float64` 间距（间距不小于最小的正规 `float64`）时，下端向下放宽到这个宽度；范围非有限或 `x2_max < x2_min` 时抛出 `ValueError: histogram range <x2_min> to <x2_max>: a finite range, the lower bound first`），调用 `fit_data_normal` 在 `[x2_min, x2_max]` 上用 `'gaus'`（选项 `"ROQ+"`）拟合，按式 (9) 将 `sigma` 与 `sigma_error` 乘以 `1e12` 换算为 $\text{ps}$，写出 `<tag>_<model>.pdf` 与 `.C`。拟合的输入与返回值单位均为 $\text{s}$，乘以 `1e12` 后为 $\text{ps}$。
 5. **电荷、幅度与过阈时间分箱朗道拟合（`amplitude_fit`）**：依次对 `self.data["charge"]`、`self.data["amplitude"]`、`self.data["ToT"]` 滤除 `None`，取全范围 `[min(data), max(data)]`（空列表捕获 `ValueError` 时置 `[0, 0]`）按 `bin_edges` 的箱边界分 `100` 箱填充 `ROOT.TH1F`，调用 `fit_data_landau` 在 `[x2_min, x2_max]` 上用 `'landau'`（选项 `"ROQ+"`）拟合，在图注打印 `%.3g #pm %.3g a.u.`（分别为朗道 `mpv` 与 `sigma`），写出 `<tag>_<model>.pdf` 与 `.C`。
 6. **团簇重心与团簇大小直方图（`gravity_center_fill`、`cluster_size_fill`）**：
    - `gravity_center_fill` 依次对 `"gravity_center_ToT"`、`"gravity_center_amplitude"`、`"gravity_center_charge"` 滤除 `None` 后取 `[min(data), max(data)]`；若为空触发 `IndexError` 或 `ValueError`，打印 `"No valid data for <model>"` 并直接返回。非空时按 `bin_edges` 的箱边界分 `400` 箱填充 `ROOT.TH1F` 并写出 `<tag>_<model>.pdf` 与 `.C`。箱数 `n2_bin = 10*40` 按条形探测器取值，写死在代码里。

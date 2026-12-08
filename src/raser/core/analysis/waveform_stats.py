@@ -20,13 +20,21 @@ LANDAU_PEAK = -0.22278298
 
 
 def bin_edges(low, high, bins):
-    """Float64 edges of `bins` equal bins from `low` to the float64 next
-    above `high`, so that a value equal to `high` lies in the last bin.
-    Values that are all the same, or no values, get a range one unit wide."""
+    """Float64 edges of `bins` equal bins that rise strictly, from `low` to
+    the float64 next above `high`, so that a value equal to `high` lies in
+    the last bin. Values that are all the same, or no values, get a range one
+    unit wide. A range narrower than four float64 steps of its larger bound
+    a bin, a step being the smallest normal float64 at least, is widened
+    downwards to that: narrower bins do not all differ. A range that is not
+    finite, or whose `high` is below `low`, is refused."""
     low, high = float(low), float(high)
-    if not low < high:
+    if low == high:
         low, high = low - 0.5, low + 0.5
-    return np.linspace(low, np.nextafter(high, np.inf), bins + 1)
+    top = float(np.nextafter(high, np.inf))
+    if not (low <= high and np.isfinite(top - low)):
+        raise ValueError(f"histogram range {low} to {high}: a finite range, the lower bound first")
+    least = 4 * bins * max(np.spacing(max(abs(low), abs(top))), np.finfo(float).tiny)
+    return np.linspace(min(low, top - least), top, bins + 1)
 
 
 def cell_offset(position):

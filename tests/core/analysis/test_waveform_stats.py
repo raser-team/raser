@@ -42,6 +42,41 @@ def test_bin_edges_of_one_value_are_one_unit_wide_about_it(value) -> None:
     assert np.all(np.diff(edges) > 0)
 
 
+# Deliberate change: `min(low, top - least)` in bin_edges back to `low` (100
+# bins between two neighbouring float64 values have three different edges),
+# or `np.finfo(float).tiny` dropped from `least` (the last range fails: a
+# hundredth of it, 6.53 float64 steps, is no float64).
+@pytest.mark.parametrize(
+    "low, high",
+    [
+        (1.0e-9, np.nextafter(1.0e-9, np.inf)),
+        (1.0e20, 1.0e20),  # half a unit is less than a float64 step there
+        (-1.0, np.nextafter(-1.0, 0.0)),  # the float64 step doubles below -1
+        (0.0, 5.0e-324),
+        (-3.6106751964916e-310, -3.61067519645936e-310),  # 653 float64 steps wide
+    ],
+)
+def test_bin_edges_of_a_range_of_a_few_float64_steps_rise_strictly(low, high) -> None:
+    edges = bin_edges(low, high, 100)
+
+    assert edges.dtype == np.float64 and len(edges) == 101
+    assert np.all(np.diff(edges) > 0)
+    assert edges[0] <= low
+    assert edges[-2] <= high < edges[-1]  # the largest value is in the last bin
+
+
+# Deliberate change: the check of the range in bin_edges dropped (edges are
+# returned for all of these), `low <= high` dropped from it (edges for 1 to
+# 0), or `np.isfinite(top - low)` dropped from it (edges for the last three).
+@pytest.mark.parametrize(
+    "low, high",
+    [(1.0, 0.0), (1.0, np.nan), (np.nan, 1.0), (0.0, np.inf), (-np.inf, 0.0), (np.inf, np.inf)],
+)
+def test_bin_edges_of_a_range_that_is_reversed_or_not_finite_are_refused(low, high) -> None:
+    with pytest.raises(ValueError, match="histogram range"):
+        bin_edges(low, high, 100)
+
+
 # Deliberate change: the fold of 0.5 in cell_offset dropped (x - round(x) is
 # +0.5 at 0.5 and 2.5 but -0.5 at 1.5), or `round(position)` changed to
 # `math.floor(position + 0.5)` (0.49999999999999994 gives -0.5000000000000001).
@@ -142,6 +177,28 @@ def test_histogram_over_the_extent_of_the_values_holds_all_of_them(
     assert (axis.GetXmin(), axis.GetXmax()) == (low, np.nextafter(high, np.inf))
     assert histo.Integral() == len(values)
     assert histo.GetBinContent(histo.FindBin(max(values))) >= 1
+    assert (histo.GetBinContent(0), histo.GetBinContent(401)) == (0, 0)
+
+
+# Deliberate change: `min(low, top - least)` in bin_edges back to `low` (ROOT
+# reports that bin edges must be in increasing order, and the larger value is
+# in bin 101 of 400), or `4 * bins` there changed to `bins` (a bin is one
+# float64 step and the two values are in the last two bins).
+@pytest.mark.root
+def test_histogram_of_two_neighbouring_float64_values_holds_both_in_its_last_bin(
+    tmp_path, monkeypatch
+) -> None:
+    statistics, made = _statistics(tmp_path, monkeypatch, "TH1F")
+    values = [1.0e-9, float(np.nextafter(1.0e-9, np.inf))]
+
+    statistics.gravity_center_fill(values, "gravity_center", "tag")
+
+    (histo,) = made
+    axis = histo.GetXaxis()
+    edges = np.array([axis.GetBinLowEdge(k) for k in range(1, 402)])
+    assert axis.GetXbins().GetSize() == 401 and np.all(np.diff(edges) > 0)
+    assert histo.GetBinContent(400) == len(values)
+    assert histo.Integral() == len(values)
     assert (histo.GetBinContent(0), histo.GetBinContent(401)) == (0, 0)
 
 
