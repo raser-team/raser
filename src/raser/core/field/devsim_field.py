@@ -301,6 +301,10 @@ class DevsimField:
         self.potential_ranges = list(zip(points.min(axis=0).tolist(), points.max(axis=0).tolist()))
         self.potential_points = points
         self.potential_values = np.asarray(PotentialNotUniform['values'], dtype=float)
+        # what was derived from the potential before belongs to the old one
+        self.e_field_cache = {}
+        self._breakdown_cache = {}
+        self._planar_gain = None
 
     def set_w_p(self, WeightingPotentialFiles):
         self.WeightingPotential = []
@@ -1272,6 +1276,7 @@ class DevsimField:
     def clear_cache(self):
         """清空所有缓存"""
         self.e_field_cache.clear()
+        self._breakdown_cache = {}
         self.doping_cache.clear()
         self.w_p_cache.clear()
         self.trap_h_cache.clear()

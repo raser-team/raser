@@ -4,6 +4,7 @@ what is cached, and how a column whose field changes sign is split."""
 import itertools
 import logging
 import math
+import pickle
 from types import SimpleNamespace
 
 import numpy as np
@@ -509,6 +510,27 @@ def test_every_column_of_an_irregular_2d_field_is_integrated():
 
     with pytest.raises(ValueError, match="breaks down at 100.0 V.* at x = 100 um"):
         field.check_breakdown(_device())
+
+
+@pytest.mark.parametrize("first, second", [(1.0e5, 5.0e5), (5.0e5, 1.0e5)])
+def test_a_reloaded_potential_is_checked_again(tmp_path, first, second):
+    # 3 um at a field below breakdown and at one beyond it
+    points = np.array(list(itertools.product([0.0, 1.0e-3], [0.0, 3.0e-4])))
+    files = {}
+    for strength in (first, second):
+        files[strength] = tmp_path / "{:g}.pkl".format(strength)
+        files[strength].write_bytes(pickle.dumps(
+            {"points": points, "values": -strength * points[:, 1], "metadata": {"dimension": 2}}
+        ))
+    field = _regular_field([0.0])
+
+    for strength in (first, second):
+        field.set_potential(files[strength])
+        if strength > 2.0e5:
+            with pytest.raises(ValueError, match="breaks down at 100.0 V"):
+                field.check_breakdown(_device())
+        else:
+            assert field.check_breakdown(_device()) == 0.0
 
 
 def test_a_breakdown_integral_that_is_not_a_number_is_a_failure():
