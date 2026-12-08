@@ -1,11 +1,18 @@
 import json
 import math
+import warnings
+from fractions import Fraction
+from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
+import h5py
 import numpy as np
 import pytest
 
-from raser.core.deposit.laser import LaserInjection, absorption_coefficient
+from raser.core.deposit.deposits import read_deposits, write_deposits
+from raser.core.deposit.ionization import PAIR_ENERGY_EV
+from raser.core.deposit.laser import LaserInjection, absorption_coefficient, laser_deposits
 from raser.core.model.constants import LIGHT_SPEED_M_S
 from raser.core.model.constants import PLANCK_J_S
 from raser.supports.paths import component_path
@@ -210,28 +217,115 @@ def test_two_photon_pairs_are_made_over_a_shorter_time_than_the_pulse() -> None:
     assert pairs[np.isclose(widths, 60e-15, rtol=1e-6, atol=0)].sum() == pytest.approx(one, rel=1e-6)
 
 
-def test_laser_pulse_is_one_event_of_deposits_with_the_spread_of_its_times(tmp_path) -> None:
-    from raser.core.deposit.deposits import read_deposits, write_deposits
-    from raser.core.deposit.laser import laser_deposits
-
-    with open(component_path("laser", "TPA1550_edge_Si.json")) as file:
-        laser = {**json.load(file), **TPA, "alpha": 100.0}
+@pytest.mark.parametrize(
+    ("name", "absorption", "widths"),
+    [
+        ("LA01IR_top_Si", {"alpha": 100.0}, [400e-12]),
+        ("TPA1550_edge_Si", {"alpha": 0.0}, [400e-12 / math.sqrt(2)]),
+        ("TPA1550_edge_Si", {"alpha": 100.0}, [400e-12 / math.sqrt(2), 400e-12]),
+        ("TPA1550_edge_Si", {"alpha": 100.0, "beta_2": 0.0}, [400e-12]),
+    ],
+)
+def test_laser_pulse_is_one_event_of_deposits_with_the_spread_of_its_times(
+    tmp_path: Path, name: str, absorption: dict, widths: list[float]
+) -> None:
+    with open(component_path("laser", name + ".json")) as file:
+        laser = {
+            **json.load(file),
+            "temporal_FWHM": 400e-12,
+            "pulse_energy": 1e-12,
+            "groups": 32,
+            **absorption,
+        }
     detector = SimpleNamespace(l_x=50.0, l_y=50.0, l_z=50.0, material="Si")
-    deposits = laser_deposits(detector, laser, "TPA1550_edge_Si")
-    path = tmp_path / "deposit_0.h5"
-    write_deposits(path, deposits)
-    event = read_deposits(path).events[0]
+    path = str(tmp_path / "deposit.h5")
+    write_deposits(path, laser_deposits(detector, laser, name))
+    deposits = read_deposits(path)
+    assert deposits.generated_events == 1
+    assert len(deposits.events) == 1
 
-    groups = LaserInjection(detector, laser, "TPA1550_edge_Si")
-    assert deposits.generated_events == 1 and len(read_deposits(path).events) == 1
-    assert sum(event.pairs) == pytest.approx(sum(groups.ionized_pairs))
-    # 3.6 eV a pair in silicon
-    assert sum(event.e) == pytest.approx(sum(groups.ionized_pairs) * 3.6e-6)
-    assert sorted(set(np.round(np.array(event.t_fwhm) / 60e-15, 6))) == [round(1 / math.sqrt(2), 6), 1.0]
-    assert event.z_start == event.z
-    # group by group, in the order of LaserInjection: one photon or two
+    groups = LaserInjection(detector, laser, name)
+    event = deposits.events[0]
+    assert event.event == 0
+    assert event.pairs and min(event.pairs) > 0
+    assert event.t_fwhm is not None
+    assert sorted(set(event.t_fwhm)) == widths
+    assert event.t == [laser["central_time"]] * len(event.pairs)
+    assert event.e == [n * PAIR_ENERGY_EV["Si"] * 1e-6 for n in event.pairs]
+    assert (event.x_start, event.y_start, event.z_start) == (event.x, event.y, event.z)
+    np.testing.assert_array_equal(np.column_stack((event.x, event.y, event.z, event.t)), groups.track_position)
     assert event.t_fwhm == [float(w) for w in groups.time_FWHM]
-    assert event.pairs == pytest.approx(groups.ionized_pairs)
+    assert event.pairs == groups.ionized_pairs
+
+
+@pytest.mark.parametrize(
+    ("name", "changes"),
+    [
+        ("LA01IR_top_Si", {"pulse_energy": 0.0}),
+        ("TPA1550_edge_Si", {"pulse_energy": 0.0}),
+        ("TPA1550_edge_Si", {"pulse_energy": 0.0, "alpha": 0.0, "beta_2": 0.0}),
+        ("TPA1550_edge_Si", {"fy_rel": -10.0}),
+    ],
+)
+def test_laser_without_deposits_writes_no_event(tmp_path: Path, name: str, changes: dict) -> None:
+    with open(component_path("laser", name + ".json")) as file:
+        laser = {**json.load(file), **changes}
+    detector = SimpleNamespace(l_x=50.0, l_y=50.0, l_z=50.0, material="Si")
+    path = str(tmp_path / "deposit.h5")
+    write_deposits(path, laser_deposits(detector, laser, name))
+    with h5py.File(path) as file:
+        assert file.attrs["generated_events"] == 1
+        assert file.attrs["recorded_events"] == 0
+        assert all(file[key].shape == (0,) for key in ("event", "count", "x", "y", "z", "t", "pairs", "e"))
+        assert "t_fwhm" not in file
+    assert read_deposits(path).events == []
+
+
+@pytest.mark.parametrize("key", ["pulse_energy", "temporal_FWHM", "alpha", "beta_2"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        -1e-12,
+        -Fraction(1, 10**400),
+        Fraction(1, 10**400),
+        True,
+        np.bool_(False),
+        float("nan"),
+        float("inf"),
+        -float("inf"),
+        10**400,
+    ],
+)
+def test_laser_rejects_invalid_numbers_before_calculating_groups(key: str, value: Any) -> None:
+    with warnings.catch_warnings(record=True) as caught, pytest.raises(ValueError, match=key):
+        warnings.simplefilter("always")
+        _tpa(**{key: value})
+    assert not caught
+
+
+def test_tpa_rejects_zero_width_without_dividing_by_zero() -> None:
+    with warnings.catch_warnings(record=True) as caught, pytest.raises(ValueError, match="temporal_FWHM"):
+        warnings.simplefilter("always")
+        _tpa(temporal_FWHM=0)
+    assert not caught
+
+
+def test_positive_energy_tpa_in_a_transparent_device_is_refused() -> None:
+    with pytest.raises(ValueError, match=r"TPA1550_edge_Si.*1550 nm.*Si.*alpha = beta_2 = 0"):
+        _tpa(alpha=0.0, beta_2=0.0)
+
+
+def test_laser_accepts_representable_real_numbers() -> None:
+    laser = _tpa(pulse_energy=Fraction(1, 10**12), alpha=np.int64(0), beta_2=np.float64(1.5e-11))
+    assert sum(laser.ionized_pairs) == sum(_tpa(pulse_energy=1e-12, alpha=0.0).ionized_pairs)
+
+
+@pytest.mark.parametrize("count", [-1.0, float("nan"), float("inf"), -float("inf")])
+def test_deposits_reject_invalid_pair_counts(count: float) -> None:
+    laser = _tpa()
+    laser.ionized_pairs[0] = count
+    with pytest.raises(ValueError, match="pairs"):
+        laser.deposits()
 
 
 @pytest.mark.parametrize("name", ["LA01R_top_Si", "LA01R_bottom_Si"])
