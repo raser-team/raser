@@ -118,7 +118,9 @@ $$\Delta x_{\text{clu}} = x_{\text{clu}} - \frac{x_{\text{true}}}{p_x} \tag{14}$
 
 像素器件的团簇在二维像素阵列上找：过阈像素按八邻域连通成簇，含有种子像素（幅度达到种子阈值 $V_{\text{amp}}$）的才算团簇；团簇位置取成员像素几何中心的算术平均，这一层的击中时刻取团簇里幅度最大的像素（种子）的定时量：
 
-$$(x_p, y_p) = \bigl((i_x + 0.5)\,p_x,\ (i_y + 0.5)\,p_y\bigr), \qquad (\bar{x}_c, \bar{y}_c) = \frac{1}{n_c}\sum_{m=1}^{n_c}(x_{p,m}, y_{p,m}) \tag{15}$$
+$$(x_p, y_p) = \bigl(x_0+(i_x+0.5)\,p_x,\ y_0+(i_y+0.5)\,p_y\bigr), \qquad (\bar{x}_c, \bar{y}_c) = \frac{1}{n_c}\sum_{m=1}^{n_c}(x_{p,m}, y_{p,m}) \tag{15}$$
+
+沉积档在器件平面上居中放置像素阵列，原点为 $x_0=(L_x-n_xp_x)/2$、$y_0=(L_y-n_yp_y)/2$，其中 $L_x,L_y$ 是器件长度，$n_x,n_y$ 是像素数。直接用波形数组成簇时，原点默认为 $(0,0)$。
 
 其中：
 
@@ -233,11 +235,11 @@ $$(x_p, y_p) = \bigl((i_x + 0.5)\,p_x,\ (i_y + 0.5)\,p_y\bigr), \qquad (\bar{x}_
 
 1. **取过阈像素与找种子的量**，有两种来源：
    - `fired_from_table(table, n_x, n_y)`：`fired` 取事件表的 `above`，`weight` 取 `amplitude`（$\text{V}$），按 $k = i_x\,n_y + i_y$ 重排成 `(events, n_x, n_y)`，`seed_threshold` 取 `amplitude_threshold`；电极数不等于 $n_x n_y$ 时抛 `ValueError`。
-   - `fired_from_deposits(deposits, slot, device)`：对沉积文件里探测器名等于 `slot` 的沉积步，`pairs > 0` 且位置在器件内的步所在的像素 $(\lfloor x/p_x \rfloor, \lfloor y/p_y \rfloor)$ 记为过阈，`weight` 取该像素内的电子-空穴对数之和，`seed_threshold` 取 `0`；每个记录事例一行，该槽位没有沉积的事例整行为假。
+   - `fired_from_deposits(deposits, slot, device)`：选取指定槽位中位于器件与居中像素阵列内且 `pairs > 0` 的步，按 $(\lfloor(x-x_0)/p_x\rfloor,\lfloor(y-y_0)/p_y\rfloor)$ 归入像素。护边区域的步不计入，阵列最远边界上的步归入最后一格。每个像素的 `weight` 取这些步的电子-空穴对数之和，用于选种子；`seed_threshold` 取 `0`。数组保留每个记录事例的一行。
 2. **成簇与找种子**（`pixel_clusters(fired_event, weight_event, seed_threshold, p_x, p_y)`）：对一个事例的 `(n_x, n_y)` 布尔数组按八邻域找连通分量，只留下含有 `weight >= seed_threshold` 的像素的分量；每个分量按式 (15) 给出 $(\bar{x}_c, \bar{y}_c, n_c)$，种子取分量里 `weight` 最大的像素（并列时取电极下标小的），按种子的电极下标 $k$ 升序排列。
 3. **写列**：`clusters` 为团簇数；恰有 `1` 个团簇时 `cluster_x`、`cluster_y`、`cluster_pixels`、`cluster_seed` 取这个团簇的 $\bar{x}_c$、$\bar{y}_c$、$n_c$ 与种子的电极下标 $k$，否则为 `NaN`、`NaN`、`0`、`-1`。这一层的击中时刻是种子那一列的定时量：`ToA[:, cluster_seed]`、`CFD[:, cluster_seed, :]` 等。
 
-`table_from_deposits(deposits, slot, device)` 用 `fired_from_deposits` 给出只含 `event`、`selected`（`clusters > 0`）与这五列的事件表，没有波形量和定时量。
+`table_from_deposits(deposits, slot, device)` 逐事例在有正对数的像素上成簇，输出含 `event`、`selected`（`clusters > 0`）与这五列的 `hits="deposit"` 事件表。团簇坐标按式 (15) 取成员像素中心的算术平均。槽位在整个作业中没有沉积步时，输出保留全部七列的零行表。槽位有沉积步时，表保留每个记录事例，零对数事例的团簇数为零。这两个沉积入口只接受独立像素器件，条、垫及带 `resistive_layer` 的网格均抛出 `ValueError`。
 
 ## 软件实现
 
@@ -256,7 +258,8 @@ $$(x_p, y_p) = \bigl((i_x + 0.5)\,p_x,\ (i_y + 0.5)\,p_y\bigr), \qquad (\bar{x}_
   - `amplitude_threshold`（`float`，$\text{V}$）：团簇种子电极的基线以上幅度阈值；被 `trigger` 记录的事例里找到种子的记为 `selected`；
   - `fractions`（`tuple[float, ...]`，无量纲）：恒比定时的比例元组；
   - `edges`（`list[str]`，无单位）：各电极使用的触发边沿方向列表，元素为 `"rising"` 或 `"falling"`；
-  - `columns`（`dict[str, np.ndarray]`）：将 `EVENT_COLUMNS`、`ELECTRODE_COLUMNS` 与 `"CFD"` 共 14 个列名映射到对应 NumPy 数组的字典，各数组形状、类型与单位见下节 `reconstruction.h5` 数据集表。
+  - `columns`（`dict[str, np.ndarray]`）：将列名映射到对应 NumPy 数组的字典，各数组形状、类型与单位见下节 `reconstruction.h5` 数据集表；
+  - `hits`（`str`，默认 `"signal"`）：击中来源，`"deposit"` 表示沉积，`"signal"` 表示波形。
 - `InputWaveform`（`event.py`）：单事例独立重建对象，包含以下属性字段：
   - `times`（`np.ndarray`，形状 `(bins,)`，$\text{s}$）：各采样点时刻；
   - `waveforms`（`list[np.ndarray]`，长度为 `read_ele_num`，$\text{V}$）：各电极基线以上正向电压波形；
@@ -327,19 +330,22 @@ $$(x_p, y_p) = \bigl((i_x + 0.5)\,p_x,\ (i_y + 0.5)\,p_y\bigr), \qquad (\bar{x}_
 | `amplitude_threshold` | `float64` | $\text{V}$ | 团簇种子电极的幅度阈值（基线以上） |
 | `fractions` | `float64` 一维数组，形状 `(fractions,)` | 无量纲 | 恒比定时比例数组，与 `CFD` 数据集第 3 维顺序一致 |
 | `edge` | 字符串数组 | 无 | 各电极实际使用的触发边沿方向，元素为 `"rising"` 或 `"falling"`（对应 `EventTable.edges`） |
+| `hits` | 字符串 | 无 | 击中来源，`"deposit"` 或 `"signal"`。读取缺少该属性的旧表时，含 `clusters` 且没有 `traced` 和 `amplitude` 的文件识别为沉积表，其余识别为波形表 |
+
+沉积表的 `electrodes`、`edge` 和 `fractions` 为空数组，两个电压阈值均为 `0.0`。零行沉积表也写入这些属性和七个形状为 `(0,)` 的数据集。
 
 **数据集（Datasets）**
 
 | 数据集名 | 形状与类型 | 单位 | 含义 |
 | --- | --- | --- | --- |
 | `event` | `(events,)`, `int64` | 无 | Geant4 事例编号 |
-| `selected` | `(events,)`, `bool` | 无 | 被 `trigger` 记录的事例里是否找到团簇种子（即 `cluster_size > 0`，至少一个电极 `amplitude >= amplitude_threshold`） |
+| `selected` | `(events,)`, `bool` | 无 | 沉积表为 `clusters > 0`。波形表为 `cluster_size > 0` |
 | `cluster_size` | `(events,)`, `int64` | 个 | 团簇包含的电极数（无团簇时为 `0`） |
 | `cluster_center` | `(events,)`, `float64` | 电极下标（从 `0` 起） | 团簇的幅度加权电极下标中心（无团簇时为 `NaN`） |
 | `clusters` | `(events,)`, `int64` | 个 | 像素器件才有：二维团簇数（式 (15)） |
 | `cluster_x`, `cluster_y` | `(events,)`, `float64` | $\mu\text{m}$ | 像素器件才有：团簇在器件坐标中的位置；团簇数不是 `1` 时为 `NaN` |
 | `cluster_pixels` | `(events,)`, `int64` | 个 | 像素器件才有：团簇的像素数；团簇数不是 `1` 时为 `0` |
-| `cluster_seed` | `(events,)`, `int64` | 无 | 像素器件才有：团簇里幅度最大的像素的电极下标，这一层的击中时刻取该电极的 `ToA`、`CFD` 等列；团簇数不是 `1` 时为 `-1` |
+| `cluster_seed` | `(events,)`, `int64` | 无 | 单团簇的种子像素下标，波形表以幅度选种子，沉积表以正对数之和选种子。团簇数不是 `1` 时为 `-1` |
 | `traced` | `(events, len(electrodes))`, `bool` | 无 | 输入 `digitizer.h5` 在该事例中是否存有该电极波形；为 `False` 时该电极所有数值列为 `NaN`、`above` 为 `False` |
 | `baseline` | `(events, len(electrodes))`, `float64` | $\text{V}$ | 原始波形开头 $N_{\text{base}}$ 个采样点的算术平均值 |
 | `noise` | `(events, len(electrodes))`, `float64` | $\text{V}$ | 原始波形开头 $N_{\text{base}}$ 个采样点的总体标准差 |
@@ -368,7 +374,7 @@ $$(x_p, y_p) = \bigl((i_x + 0.5)\,p_x,\ (i_y + 0.5)\,p_y\bigr), \qquad (\bar{x}_
 | --- | --- | --- |
 | `features_<事例号>.png`, `.pdf`（或带 `_electrode_<编号>`） | 数字波形的上升沿一段（原极性），标出基线、幅度、阈值线上的 `ToA` 方块和 `reconstruction.fractions` 各比例的 `CFD` 点（`NaN` 不画）；多个存波形电极时每个电极一张，`<编号>` 从 `1` 起 | `Time [ns]`, `Amplitude [mV]` |
 
-`pixel_clusters.py` 的 `draw_hitmap(table, device, path)` 画 `hitmap`（多槽位实验为 `hitmap_<槽位>`）：团簇数为 `1` 的全部事例的 $(\bar{x}_c, \bar{y}_c)$ 二维分布，每个像素一格。
+`pixel_clusters.py` 的 `draw_hitmap(table, device, path)` 画 `hitmap`（多槽位实验为 `hitmap_<槽位>`）：团簇数为 `1` 的全部事例的 $(\bar{x}_c, \bar{y}_c)$ 二维分布，按各方向的像素数在器件全长上等分。
 
 `InputWaveform.data` 汇总后由 [统计分析](analysis.md) 的 `WaveformStatistics.draw` 画图：时间分辨高斯拟合图、幅度与电荷朗道拟合图、团簇大小分布图、空间重心误差图及 $\eta$ 校准图。
 

@@ -1,4 +1,4 @@
-"""Every event of a job as one row: what its waveforms give, and its file.
+"""Event rows from waveforms or deposits and their HDF5 file.
 
 The file is HDF5, one per job, and is written at once.
 
@@ -11,10 +11,11 @@ Attributes of the file:
                          the thresholds are set on, as on a scope; a falling
                          pulse is turned positive before its quantities are
                          taken
-Datasets, one row per event of the readout file:
+    hits                 hit source, "signal" or "deposit"
+Datasets, one row per event:
     event           Geant4 event number
-    selected        the amplitude of one of its electrodes at least is not
-                    below amplitude_threshold: it has a cluster
+    selected        the event has a cluster (cluster_size > 0 for waveforms;
+                    clusters > 0 for deposits)
     cluster_size    electrodes of its cluster, 0 when it has none
     cluster_center  amplitude-weighted place of the cluster, in electrodes
                     from the first one; NaN when it has none
@@ -25,7 +26,7 @@ Datasets, one row per event of the readout file:
     cluster_pixels  pixel devices only: pixels of the cluster; 0 unless the
                     event has one cluster
     cluster_seed    pixel devices only: electrode index of the pixel of the
-                    cluster with the largest amplitude; -1 unless the event
+                    cluster with the largest weight; -1 unless the event
                     has one cluster
 Datasets, one row per event and one column per electrode:
     traced          the readout holds a waveform of the electrode in the
@@ -87,8 +88,9 @@ class EventTable:
     amplitude_threshold: float  # [V]
     fractions: tuple[float, ...]
     edges: list[str]  # of each electrode
-    # each name of EVENT_COLUMNS, ELECTRODE_COLUMNS and "CFD" to its array
+    # Dataset names to arrays, with one row per event.
     columns: dict[str, np.ndarray]
+    hits: str = "signal"
 
     def __len__(self) -> int:
         return len(self.columns["event"])
@@ -238,12 +240,16 @@ def write_event_table(path, table):
         file.attrs["amplitude_threshold"] = table.amplitude_threshold
         file.attrs["fractions"] = np.array(table.fractions, dtype="float64")
         file.attrs.create("edge", table.edges, dtype=h5py.string_dtype())
+        file.attrs["hits"] = table.hits
         for name, values in table.columns.items():
             file[name] = values
 
 
 def read_event_table(path):
     with h5py.File(str(path), "r") as file:
+        legacy_deposit = "clusters" in file and "traced" not in file and "amplitude" not in file
+        raw_hits = file.attrs.get("hits", "deposit" if legacy_deposit else "signal")
+        hits = raw_hits.decode("utf-8") if isinstance(raw_hits, bytes) else str(raw_hits)
         return EventTable(
             file.attrs["electrodes"].tolist(),
             float(file.attrs["threshold"]),
@@ -251,4 +257,5 @@ def read_event_table(path):
             tuple(float(part) for part in file.attrs["fractions"]),
             file.attrs["edge"].tolist(),
             {name: file[name][()] for name in file},
+            hits=hits,
         )

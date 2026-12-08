@@ -118,7 +118,9 @@ Clustering in the job-level event table is computed by `cluster(amplitudes, thre
 
 On a pixel device, clusters are found on the 2D pixel array: pixels above threshold are grouped by eight-neighbor connectivity, and only a group holding a seed pixel (amplitude reaching the seed threshold $V_{\text{amp}}$) counts as a cluster; the cluster position is the arithmetic mean of the geometric centers of its pixels, and the hit time of this layer is the timing of the pixel with the largest amplitude in the cluster (the seed):
 
-$$(x_p, y_p) = \bigl((i_x + 0.5)\,p_x,\ (i_y + 0.5)\,p_y\bigr), \qquad (\bar{x}_c, \bar{y}_c) = \frac{1}{n_c}\sum_{m=1}^{n_c}(x_{p,m}, y_{p,m}) \tag{15}$$
+$$(x_p, y_p) = \bigl(x_0+(i_x+0.5)\,p_x,\ y_0+(i_y+0.5)\,p_y\bigr), \qquad (\bar{x}_c, \bar{y}_c) = \frac{1}{n_c}\sum_{m=1}^{n_c}(x_{p,m}, y_{p,m}) \tag{15}$$
+
+Deposit reconstruction centers the pixel array on the device plane, with origin $x_0=(L_x-n_xp_x)/2$, $y_0=(L_y-n_yp_y)/2$. Here $L_x,L_y$ are the device lengths and $n_x,n_y$ are the pixel counts. Clustering directly from waveform arrays uses $(0,0)$ by default.
 
 where:
 
@@ -233,11 +235,11 @@ When the device's `electrodes` is `"pixel"`, the event table carries five more c
 
 1. **Obtain pixels above threshold and the seed quantity**, from either of two sources:
    - `fired_from_table(table, n_x, n_y)`: `fired` takes `above` from the event table and `weight` takes `amplitude` ($\text{V}$), reshaped to `(events, n_x, n_y)` according to $k = i_x\,n_y + i_y$, and `seed_threshold` takes `amplitude_threshold`; raises `ValueError` if the number of electrodes does not equal $n_x n_y$.
-   - `fired_from_deposits(deposits, slot, device)`: for deposit steps in the deposit file whose detector name equals `slot`, marks the pixel $(\lfloor x/p_x \rfloor, \lfloor y/p_y \rfloor)$ of each step with `pairs > 0` inside the device as above threshold, `weight` takes the sum of electron-hole pairs inside that pixel, and `seed_threshold` takes `0`; one row per recorded event, with the entire row `False` for events with no deposits in that slot.
+   - `fired_from_deposits(deposits, slot, device)`: selects steps in the given slot with `pairs > 0` inside both the device and the centered array, assigning them to pixels by $(\lfloor(x-x_0)/p_x\rfloor,\lfloor(y-y_0)/p_y\rfloor)$. Steps in the guard region are excluded, and a step on the far edge of the array belongs to the last pixel. The sum of these electron-hole pairs in each hit pixel is its seed `weight`, and `seed_threshold` is `0`. The arrays have one row per recorded event.
 2. **Clustering and seeding** (`pixel_clusters(fired_event, weight_event, seed_threshold, p_x, p_y)`): finds eight-neighbor connected components in an event's `(n_x, n_y)` boolean array and keeps only components holding a pixel with `weight >= seed_threshold`; computes $(\bar{x}_c, \bar{y}_c, n_c)$ for each component via Eq. (15), takes as seed the pixel with the largest `weight` in the component (the smaller electrode index on a tie), and sorts components in ascending order of the seed's electrode index $k$.
 3. **Write the columns**: `clusters` is the number of clusters; with exactly `1` cluster, `cluster_x`, `cluster_y`, `cluster_pixels`, and `cluster_seed` take that cluster's $\bar{x}_c$, $\bar{y}_c$, $n_c$, and the seed's electrode index $k$, otherwise they are `NaN`, `NaN`, `0`, and `-1`. The hit time of this layer is the timing in the seed's column: `ToA[:, cluster_seed]`, `CFD[:, cluster_seed, :]`, and so on.
 
-`table_from_deposits(deposits, slot, device)` uses `fired_from_deposits` to give an event table that holds only `event`, `selected` (`clusters > 0`), and these five columns, without waveform and timing quantities.
+`table_from_deposits(deposits, slot, device)` clusters pixels with positive pair counts event by event. It returns an event table with `hits="deposit"`, containing `event`, `selected` (`clusters > 0`), and the five cluster columns. The centroid is the arithmetic mean of member pixel centers in Eq. (15). If the slot has no deposit step in the job, the table has zero rows and all seven columns. When the slot has deposit steps, the table keeps every recorded event, and events with zero pairs have zero clusters. Both deposit entry points require independent pixels and raise `ValueError` for strips, pads, and grids with a `resistive_layer`.
 
 ## Software Implementation
 
@@ -256,7 +258,8 @@ When the device's `electrodes` is `"pixel"`, the event table carries five more c
   - `amplitude_threshold` (`float`, $\text{V}$): amplitude threshold above baseline for cluster seed electrodes; events recorded by `trigger` in which a seed is found are marked `selected`;
   - `fractions` (`tuple[float, ...]`, dimensionless): tuple of constant-fraction timing fractions;
   - `edges` (`list[str]`, unitless): list of trigger-edge directions used for each electrode, with entries `"rising"` or `"falling"`;
-  - `columns` (`dict[str, np.ndarray]`): dictionary mapping the 14 column names from `EVENT_COLUMNS`, `ELECTRODE_COLUMNS`, and `"CFD"` to their NumPy arrays, whose shapes, types, and units are listed in the `reconstruction.h5` dataset table below.
+  - `columns` (`dict[str, np.ndarray]`): dictionary mapping column names to their NumPy arrays, whose shapes, types, and units are listed in the `reconstruction.h5` dataset table below.
+  - `hits` (`str`, default `"signal"`): hit source, either `"deposit"` for deposits or `"signal"` for waveforms.
 - `InputWaveform` (`event.py`): standalone single-event reconstruction object with attributes:
   - `times` (`np.ndarray`, shape `(bins,)`, $\text{s}$): sample timestamps;
   - `waveforms` (`list[np.ndarray]`, length `read_ele_num`, $\text{V}$): positive-polarity voltage waveforms above baseline for each electrode;
@@ -327,19 +330,22 @@ The file is written to `nodes/reconstruction/<node>/reconstruction.h5` (`reconst
 | `amplitude_threshold` | `float64` | $\text{V}$ | Amplitude threshold (above baseline) for cluster seed electrodes |
 | `fractions` | 1D `float64` array, shape `(fractions,)` | dimensionless | Array of constant-fraction timing fractions, matching the 3rd dimension order of the `CFD` dataset |
 | `edge` | string array | none | Trigger-edge direction actually used for each electrode, with entries `"rising"` or `"falling"` (corresponding to `EventTable.edges`) |
+| `hits` | string | none | Hit source, either `"deposit"` or `"signal"`. When the attribute is absent, a legacy file with `clusters` and neither `traced` nor `amplitude` is read as a deposit table. Other legacy files are read as waveform tables |
+
+Deposit tables have empty `electrodes`, `edge`, and `fractions` arrays and both voltage thresholds set to `0.0`. A zero-row deposit table stores these attributes and all seven datasets with shape `(0,)`.
 
 **Datasets**
 
 | Dataset | Shape and Type | Unit | Meaning |
 | --- | --- | --- | --- |
 | `event` | `(events,)`, `int64` | none | Geant4 event ID |
-| `selected` | `(events,)`, `bool` | none | Whether a cluster seed is found in the event recorded by `trigger` (i.e., `cluster_size > 0`, at least one electrode with `amplitude >= amplitude_threshold`) |
+| `selected` | `(events,)`, `bool` | none | `clusters > 0` for deposit tables and `cluster_size > 0` for waveform tables |
 | `cluster_size` | `(events,)`, `int64` | count | Number of electrodes in the cluster (`0` when no cluster exists) |
 | `cluster_center` | `(events,)`, `float64` | electrode index (0-based) | Amplitude-weighted electrode-index center of the cluster (`NaN` when no cluster exists) |
 | `clusters` | `(events,)`, `int64` | count | Pixel devices only: number of 2D clusters (Eq. (15)) |
 | `cluster_x`, `cluster_y` | `(events,)`, `float64` | $\mu\text{m}$ | Pixel devices only: cluster position in device coordinates; `NaN` when the number of clusters is not `1` |
 | `cluster_pixels` | `(events,)`, `int64` | count | Pixel devices only: number of pixels in the cluster; `0` when the number of clusters is not `1` |
-| `cluster_seed` | `(events,)`, `int64` | none | Pixel devices only: electrode index of the pixel with the largest amplitude in the cluster; the hit time of this layer is taken from that electrode's `ToA`, `CFD`, and other columns; `-1` when the number of clusters is not `1` |
+| `cluster_seed` | `(events,)`, `int64` | none | Seed pixel index of a single cluster, ranked by amplitude for waveform tables and by summed positive pair counts for deposit tables. `-1` when the number of clusters is not `1` |
 | `traced` | `(events, len(electrodes))`, `bool` | none | Whether the input `digitizer.h5` stores a waveform for that electrode in the event; when `False`, all numeric columns of that electrode are `NaN` and `above` is `False` |
 | `baseline` | `(events, len(electrodes))`, `float64` | $\text{V}$ | Arithmetic mean of the leading $N_{\text{base}}$ samples of the raw waveform |
 | `noise` | `(events, len(electrodes))`, `float64` | $\text{V}$ | Population standard deviation of the leading $N_{\text{base}}$ samples of the raw waveform |
@@ -368,7 +374,7 @@ Each plot uses the sample time `Time [ns]` as the horizontal axis (computed from
 | --- | --- | --- |
 | `features_<event>.png`, `.pdf` (or with `_electrode_<number>`) | Rising-edge segment of the digital waveform (original polarity), marking baseline, amplitude, `ToA` square on the threshold line, and `CFD` points for each fraction in `reconstruction.fractions` (`NaN` omitted); one plot per stored-waveform electrode when multiple are stored, with `<number>` starting from `1` | `Time [ns]`, `Amplitude [mV]` |
 
-`draw_hitmap(table, device, path)` in `pixel_clusters.py` draws `hitmap` (`hitmap_<slot>` in a multi-slot experiment): the 2D distribution of $(\bar{x}_c, \bar{y}_c)$ over all events with `1` cluster, one cell per pixel.
+`draw_hitmap(table, device, path)` in `pixel_clusters.py` draws `hitmap` (`hitmap_<slot>` in a multi-slot experiment): the 2D distribution of $(\bar{x}_c, \bar{y}_c)$ over all events with `1` cluster. Each axis spans the full device length and has one bin per pixel along that axis.
 
 After aggregation, `InputWaveform.data` is plotted by `WaveformStatistics.draw` in [statistical analysis](analysis.md): Gaussian-fitted timing resolution plots, Landau-fitted amplitude and charge plots, cluster-size distributions, spatial center-of-gravity error plots, and $\eta$ calibration plots.
 
