@@ -135,7 +135,7 @@ raser analysis examples/HPK-Si-PiN/signal
 
 ### 单点统计与绘图
 
-对每个扫描点，`collect` 调用 `write_point(jobs, <点的输出文件夹>)`，按以下步骤执行：
+对每个扫描点，`collect(root, write=write_point)` 调用 `write(jobs, <点的输出文件夹>)`。`write` 缺省是本节的 `write_point`；应用可以换成自己的单点写法，如 [`hbf`](../apps/hbf.md) 的 `write_hbf_point`。换上的写法收同样两个参数，返回这个点因事例太少而没有的结果（一个字符串，几项之间以 `; ` 隔开），都有时返回 `None`；遇到还没做的统计抛 `NotImplementedError`，`collect` 打印原因并跳过这个点。写法要读 `analysis` 段的设置时，应用把这些设置作为 `collect(root, write=..., settings=...)` 的 `settings` 一并交给 `collect`，它们记进 `analysis` 节点的输入，换了设置就是另一个节点，不会读到旧结果。它写出的 `result.json` 带 `collection.events`、`collection.mean`、`collection.mean_error`（事例太少时这两项换成 `collection.error`）、`timing.selected` 和 `energy_resolution`，`collect` 的打印和跨点汇总至少需要这几项，缺了哪项 `collect` 报错并指出缺的项名；节点、视图照旧。`write_point` 按以下步骤执行：
 
 1. **读取并校验重建表（`point_tables`）**：以 `enumerate(jobs)` 迭代 `(place, (folder, index))`，调用 `job_file(folder, index, "reconstruction")`；返回 `None` 时跳过，否则调用 `read_event_table` 并将 `(place, folder, index, table)` 存入 `tables`（因此 `place` 保留了 0 事例作业在 `jobs` 中的占位下标）。随后对所有表计算 `table_setting(table)`：
    ```python
@@ -209,7 +209,7 @@ raser analysis examples/HPK-Si-PiN/signal
 
 ### 模块与文件分工
 
-- `src/raser/stages/analysis/__init__.py`：注册子命令 `analysis`（短别名 `ana`），实现作业函数 `collect`（编排单点分析与跨点汇总）。
+- `src/raser/stages/analysis/__init__.py`：注册子命令 `analysis`（短别名 `ana`），实现作业函数 `collect`（编排单点分析与跨点汇总；单点写法由参数 `write` 给出，缺省 `write_point`）。
 - `src/raser/stages/analysis/files.py`：提供 `slice_file` 与 `job_file`，找到一个作业的上游文件，并在文件缺失时核查该作业 `deposit` 节点里的 `deposit.h5`，区分正常 0 事例作业与缺失报错。
 - `src/raser/stages/analysis/collection.py`：提供 `event_efficiencies` 与 `efficiency_spread`，核对电流与重建事例号一致，调用 `collection_efficiency` 计算逐事例收集效率并汇总均值、均值标准误与样本标准差。 另提供 `event_charges`（逐事例收集电荷，与 `event_efficiencies` 共用事例号核对）与 `energy_resolution`（对一组样本调用 `mad_core_resolution`，把样本不足与无核心转成 `error`）。
 - `src/raser/stages/analysis/signals.py`：提供 `event_energies`（逐事例灵敏层沉积能量）、`energy_spread`（均值与样本标准差）与 `mean_current`（一个点全部记录事例的平均感应电流，按重叠比例并到公共时间轴）。
