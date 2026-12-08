@@ -37,7 +37,7 @@ When `slope` is `null`, the way the pulse of the source electrode goes is taken:
 <trigger file>: trigger.slope rising is against the pulses of CH1, which go falling (pulse_edge)
 ```
 
-When `level_V` is `null`, the level is set from the waveforms of this node itself (equations in [Trigger (`core/trigger`)](../core/trigger.md#level-from-the-waveforms)): the baseline is the median of all samples on the source channel, the noise is $1.4826$ times the median absolute deviation, and the level is the baseline minus (falling edge) or plus (rising edge) 5 times the noise. The level is set once for each position of each job, not for the whole scan point together. The `hbf` example sets its level this way.
+When `level_V` is `null`, the level is set once for each position of each job from the waveforms of that node (equations in [Trigger (`core/trigger`)](../core/trigger.md#level-from-the-waveforms)): the baseline is the mean of the pre-pulse samples on the source channel pooled over all events in that node, the noise is their sample standard deviation, and the level is the baseline minus (falling edge) or plus (rising edge) 5 times the noise. Only the pre-window is used, less the 1 ns pre-ringing of the digitizer's zero-phase brickwall bandwidth filter.
 
 When a key is left empty, one line is printed, for example:
 
@@ -45,7 +45,7 @@ When a key is left empty, one line is printed, for example:
 <trigger file>: trigger on CH1 falling at -0.0021 V (slope from pulse_edge, level from the waveforms: baseline 0 V, noise 0.00042 V)
 ```
 
-A noise of 0 (waveforms without noise, whose level would equal the baseline) is an error that asks for `trigger.level_V` to be written. When the source channel has no waveform at all the level stays unset, a file without events is written as usual, and the printed line says `level unset, no waveform`.
+A noise of 0 (pre-pulse samples without noise, whose level would equal the baseline) is an error that asks for `trigger.level_V` to be written or the ideal oscilloscope to be used. When the source channel has no waveform at all the level stays unset, a file without events is written as usual, and the printed line says `level unset, no waveform`; this check comes before the pre-window, so a pre-window of 1 ns or less does not turn it into an error. A waveform shorter than the pre-window, fewer than two pre-pulse samples, and a non-finite pre-pulse sample are errors.
 
 The automatic level is only for a real digitizer with verified noise. On an ideal digitizer an edge trigger with `level_V` `null` is an error asking for `trigger.level_V` or `mode = "all"`.
 

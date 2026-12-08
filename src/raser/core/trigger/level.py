@@ -1,25 +1,72 @@
 """The level of an edge trigger set from the waveforms, Eq. (4) of core/trigger."""
 
+import math
+
 import numpy as np
 
 K_NOISE = 5  # the level lies this many noise widths from the baseline
-MAD_TO_SIGMA = 1.4826  # 1 / Phi^-1(3/4): the MAD of Gaussian noise times it is its rms
+RINGING_S = 1.0e-9  # pre-ringing of the digitizer's zero-phase brickwall filter [s]
+
+
+def samples_before_pulse(pre_window, sampling_period):
+    """The number of samples in the pre-window, after the digitizer's
+    zero-phase brickwall bandwidth filter (and its band-limited resampling)
+    leaves its non-causal pre-ringing of RINGING_S before the pulse."""
+    for name, value in (
+        ("pre_window", pre_window),
+        ("sampling_period", sampling_period),
+    ):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int | float)
+            or not math.isfinite(value)
+        ):
+            raise ValueError(f"{name} must be a finite number")
+    pre_window = float(pre_window)
+    sampling_period = float(sampling_period)
+    if sampling_period <= 0:
+        raise ValueError("sampling_period must be positive")
+    if pre_window < 0:
+        raise ValueError("pre_window must not be negative")
+    if pre_window <= RINGING_S:
+        raise ValueError(
+            f"pre_window {pre_window!r} s leaves no sample before the {RINGING_S!r} s "
+            "pre-ringing of the digitizer"
+        )
+    ratio = (pre_window - RINGING_S) / sampling_period
+    nearest = round(ratio)
+    if abs(ratio - nearest) <= 1e-12 * max(1.0, abs(ratio)):
+        ratio = float(nearest)
+    count = int(math.floor(ratio))
+    if count <= 0:
+        raise ValueError("the pre-window holds no sample before the pulse")
+    return count
 
 
 def level_from_waveforms(volts, slope):
     """(level, baseline, noise) [V] of an edge trigger with the slope
-    "falling" or "rising" on the samples `volts` [V] of its source channel:
-    the baseline is their median, the noise 1.4826 times their median absolute
+    "falling" or "rising" on the pre-pulse samples `volts` [V] of its source
+    channel: the baseline is their mean, the noise their sample standard
     deviation, the level the baseline minus (falling) or plus (rising) K_NOISE
-    noise widths. Samples without noise (a noise of 0) are a ValueError."""
+    noise widths. Fewer than two samples, samples that are not finite, and
+    samples without noise (a noise of 0) are a ValueError."""
     if slope not in {"falling", "rising"}:
         raise ValueError(f"slope {slope!r} is not 'falling' or 'rising'")
     volts = np.asarray(volts, dtype=np.float64)
-    if volts.size == 0:
-        raise ValueError("no samples to set the trigger level from")
-    baseline = float(np.median(volts))
-    noise = MAD_TO_SIGMA * float(np.median(np.abs(volts - baseline)))
-    if noise == 0:
-        raise ValueError("the waveforms have no noise to set the trigger level from: write trigger.level_V")
+    if volts.size < 2:
+        raise ValueError(
+            "at least 2 samples are needed to set the trigger level from their noise"
+        )
+    if not np.all(np.isfinite(volts)):
+        raise ValueError("the samples to set the trigger level from must be finite")
+    baseline = float(np.mean(volts))
+    noise = float(np.std(volts, ddof=1))
+    if noise == 0.0:
+        raise ValueError(
+            "the samples before the pulse have no noise (sigma = 0): the 5-sigma "
+            "auto-trigger is only for a real digitizer with verified noise; use an "
+            "ideal digitizer (digitizer.device='ideal' with trigger.mode='all') or "
+            "write trigger.level_V"
+        )
     sign = -1.0 if slope == "falling" else 1.0
     return baseline + sign * K_NOISE * noise, baseline, noise

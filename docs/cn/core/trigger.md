@@ -31,17 +31,18 @@ $$t_{\text{trig}} = \min\Bigl\{\, t \;:\; t \in \bigcap_{s} I_s \Bigr\},\qquad t
 
 ### 由波形定电平
 
-边沿触发的电平留空时，取信源通道在这个节点里全部事例的全部采样点电压 $\hat V_j$，按下式定：
+边沿触发的电平留空时，每个作业的每个位置各定一次，取该节点全部事例中信源通道的脉冲前样点 $\hat V_j$。只用脉冲前的样点：按 `sampling_period` 取样，长度为 `pre_window`，再减去数字化器零相位砖墙带宽滤波（及带限重采样）在脉冲前的 1 ns 预振铃：
 
-$$b = \operatorname{median}_j \hat V_j,\qquad \sigma = 1.4826\,\operatorname{median}_j \lvert \hat V_j - b\rvert,\qquad L = b \mp k\sigma \tag{4}$$
+$$b = \frac{1}{n}\sum_j \hat V_j,\qquad s = \sqrt{\frac{1}{n-1}\sum_j (\hat V_j - b)^2},\qquad L = b \mp k s \tag{4}$$
 
 其中：
 
 - $b$：基线（$\text{V}$）；
-- $\sigma$：噪声（$\text{V}$），系数 $1.4826$ 使它对高斯噪声等于均方根；中位数和绝对中位差几乎不受只占少数采样点的脉冲影响；
+- $s$：脉冲前样点的样本标准差（$\text{V}$）；
+- $n$：该节点的脉冲前样点总数，$n \ge 2$；
 - $k = 5$；下降沿取减号，上升沿取加号。
 
-$\sigma = 0$ 时报错。留空的触发沿取信源电极的 `pulse_edge`。
+节点的信源通道没有波形时，电平留空（`NaN`、`level_from = "none"`），连脉冲前窗口都不看。真实数字化器有波形时，脉冲前样点少于 2 个、波形短于脉冲前窗口、样点非有限、$s = 0$ 都报错；噪声为 0 表示脉冲前样点没有已验证噪声，可写出 `trigger.level_V`，或将 `digitizer.device = "ideal"` 与 `trigger.mode = "all"` 一起使用。留空的触发沿取信源电极的 `pulse_edge`。
 
 ### 全通触发
 

@@ -12,7 +12,7 @@ from .conditions import TriggerCondition
 from .conditions import TriggerConditions
 from .crossing import first_crossing, state_intervals
 from .draw import amplitude, draw_trigger_amplitude
-from .level import level_from_waveforms
+from .level import level_from_waveforms, samples_before_pulse
 
 
 @dataclass(frozen=True)
@@ -193,8 +193,8 @@ def write_coincidence(
 def _edge_set(digitizer_path, digitized, condition):
     """The edge `condition` with its slope and level set, and what sets them:
     a slope left None takes the pulse_edge of the source electrode, a level
-    left None is set from all samples of the source channel (Eq. (4)), NaN
-    when the channel has no sample."""
+    left None is set from the job's pre-pulse samples of the source channel
+    (Eq. (4)), NaN when the channel has no waveform."""
     pulse_edge = digitized.pulse_edge[condition.place]
     if condition.slope is not None:
         slope, slope_from = condition.slope, "config"
@@ -205,20 +205,33 @@ def _edge_set(digitizer_path, digitized, condition):
         level, level_from = condition.level_V, "config"
     else:
         name = digitized.electrodes[condition.place]
-        volts = [
-            trace_volts(digitized, event, list(event.electrodes).index(name))
-            for event in digitized.events
-            if name in event.electrodes
-        ]
-        if not volts:
+        events = [event for event in digitized.events if name in event.electrodes]
+        if not events:
             level, level_from = float("nan"), "none"
         else:
             try:
-                level, baseline, noise = level_from_waveforms(np.concatenate(volts), slope)
+                before = samples_before_pulse(
+                    digitized.pre_window, digitized.sampling_period
+                )
+                pre_pulse = []
+                for event in events:
+                    trace = trace_volts(
+                        digitized, event, list(event.electrodes).index(name)
+                    )
+                    if trace.size < before:
+                        raise ValueError(
+                            f"event {event.event} on {name} has {trace.size} samples, "
+                            f"fewer than the {before} before the pulse"
+                        )
+                    pre_pulse.append(trace[:before])
+                volts = np.concatenate(pre_pulse)
+                level, baseline, noise = level_from_waveforms(volts, slope)
             except ValueError as error:
                 raise ValueError(f"{digitizer_path} {condition.channel}: {error}") from error
             level_from = "waveforms"
-            used.update(baseline_V=baseline, noise_V=noise)
+            used.update(
+                baseline_V=baseline, noise_V=noise, samples_used=int(volts.size)
+            )
     used.update(level_V=float(level), level_from=level_from)
     return TriggerCondition(condition.channel, float(level), slope=slope), used
 
@@ -232,8 +245,8 @@ def write_triggered(
     the slope and level used and where they come from are attributes of the
     file. Returns them for an edge, as a dict with the keys slope, level_V
     [V], slope_from, level_from, pulse_edge (the way the pulses of the
-    source electrode go), and baseline_V and noise_V [V] when the level is
-    set from the waveforms; None for a pattern."""
+    source electrode go), and baseline_V, noise_V [V], and samples_used when
+    the level is set from the waveforms; None for pattern or all."""
     digitized = read_digitized(digitizer_path)
     for condition in conditions:
         if condition.place >= len(digitized.electrodes):

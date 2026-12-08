@@ -14,6 +14,7 @@ from raser.core.digitizer.settings import DigitizerSettings
 from raser.core.readout.waveforms import EventWaveforms, append_waveforms
 from raser.core.trigger.conditions import TriggerConditions
 from raser.core.trigger.crossing import crossing_time, first_crossing, state_intervals
+from raser.core.trigger.level import level_from_waveforms, samples_before_pulse
 from raser.core.trigger import job
 from raser.core.trigger.draw import amplitude
 from raser.core.trigger.job import read_triggered, write_triggered
@@ -42,7 +43,9 @@ def _from(values):
     )
 
 
-def _write(path, values, t0=None, electrodes=None, file_electrodes=None):
+def _write(
+    path, values, t0=None, electrodes=None, file_electrodes=None, pre_window=1.0e-9
+):
     """Write one event; ``file_electrodes`` are all electrodes of the file, if more than stored."""
     config = _settings(max(3, len(values)))
     codes, clipped = quantize(np.asarray(values, dtype=float), config)
@@ -52,7 +55,7 @@ def _write(path, values, t0=None, electrodes=None, file_electrodes=None):
     append_digitized(
         path,
         all_names,
-        DigitizerFileSettings.from_settings(config, "test", 1.0e-9, "config", 0),
+        DigitizerFileSettings.from_settings(config, "test", pre_window, "config", 0),
         EventDigitized(
             1, codes, clipped, starts, names, np.zeros(len(names), dtype=bool)
         ),
@@ -709,12 +712,13 @@ def _waves(events, pulse_V, seed):
 def _store(path, waves, pulse_edge, first=1):
     """The rows of `waves` as the events `first`, ... of the electrode "a"."""
     config = _fine_settings()
+    pre_window = (SAMPLES // 2) * config.period_s
     for number, row in enumerate(waves, start=first):
         codes, clipped = quantize(row[np.newaxis, :], config)
         append_digitized(
             path,
             ["a"],
-            DigitizerFileSettings.from_settings(config, "fine", 1.0e-9, "config", 0),
+            DigitizerFileSettings.from_settings(config, "fine", pre_window, "config", 0),
             EventDigitized(number, codes, clipped, np.zeros(1), ["a"], np.zeros(1, dtype=bool)),
             [pulse_edge],
         )
@@ -731,7 +735,7 @@ def _attributes(path):
 
 
 # T1. Deliberate changes: the sign of the level reversed; the noise taken as the
-# standard deviation, which the pulses pull wider.
+# standard deviation, over the full trace, which the pulses pull wider.
 def test_a_level_left_null_lies_five_noise_widths_below_the_baseline(tmp_path):
     path = tmp_path / "digitizer.h5"
     _store(path, _waves(200, -0.020, seed=1), "falling")
@@ -743,6 +747,7 @@ def test_a_level_left_null_lies_five_noise_widths_below_the_baseline(tmp_path):
     attributes = _attributes(output)
     assert attributes["slope"] == "falling" and attributes["slope_from"] == "pulse_edge"
     assert attributes["level_from"] == "waveforms"
+    assert used["samples_used"] == 200 * (SAMPLES // 2 - 1)
     assert attributes["level_V"] == used["level_V"]
     assert read_triggered(output).event.size == 200  # every pulse of -20 mV crosses it
 
@@ -775,9 +780,106 @@ def test_a_written_level_is_used_as_written(tmp_path):
 # T7. Deliberate change: the check of a noise of 0 dropped, so that the level is the baseline.
 def test_waveforms_without_noise_ask_for_a_written_level(tmp_path):
     path = tmp_path / "digitizer.h5"
-    _write(path, [[0.0] * 9 + [-1.0]])
+    _write(path, [[0.0] * 9 + [-1.0]], pre_window=5.0e-9)
     with pytest.raises(ValueError, match=r"CH1.*write trigger.level_V"):
         write_triggered(path, tmp_path / "trigger.h5", _from({"mode": "edge", "source": "CH1"}), plot_path=tmp_path / "plots")
+
+
+# The pre-ringing of the digitizer's zero-phase brickwall filter is 1 ns; the
+# floating point ratio gets the same integer tolerance as sampling.py.
+@pytest.mark.parametrize(
+    "pre_window, sampling_period, expected",
+    [(15e-9, 1.0 / 16e9, 224), (15e-9, 1.0 / 10e9, 140)],
+)
+def test_samples_before_the_pulse_tolerates_a_float_ratio(
+    pre_window, sampling_period, expected
+):
+    assert samples_before_pulse(pre_window, sampling_period) == expected
+
+
+@pytest.mark.parametrize(
+    "pre_window, sampling_period, message",
+    [
+        (1.0e-9, 1.0e-9, "pre_window"),
+        (0.5e-9, 1.0e-9, "pre_window"),
+        (float("nan"), 1.0e-9, "finite"),
+        (15e-9, 0.0, "sampling_period"),
+        (15e-9, float("inf"), "finite"),
+        (15e-9, -1e-9, "sampling_period"),
+    ],
+)
+def test_samples_before_the_pulse_refuses_bad_arguments(
+    pre_window, sampling_period, message
+):
+    with pytest.raises(ValueError, match=message):
+        samples_before_pulse(pre_window, sampling_period)
+
+
+def test_the_level_needs_two_finite_samples():
+    with pytest.raises(ValueError, match="at least 2"):
+        level_from_waveforms([0.1], "falling")
+    with pytest.raises(ValueError, match="finite"):
+        level_from_waveforms([0.1, float("nan")], "falling")
+    with pytest.raises(ValueError, match="sigma = 0"):
+        level_from_waveforms([0.1, 0.1], "falling")
+
+
+def test_the_level_is_five_sample_deviations_from_the_mean():
+    volts = np.random.default_rng(1).normal(0.1, 0.2, 2000)
+    level, baseline, noise = level_from_waveforms(volts, "falling")
+    assert baseline == pytest.approx(volts.mean())
+    assert noise == pytest.approx(volts.std(ddof=1))
+    assert level == pytest.approx(volts.mean() - 5 * volts.std(ddof=1))
+
+
+# A toy digitizer file with a short waveform: the pre-window asks more samples
+# than the trace holds.
+def test_a_waveform_shorter_than_the_pre_window_is_refused(tmp_path):
+    path = tmp_path / "digitizer.h5"
+    _write(path, [[0.1, 0.1, 0.1]], pre_window=15.0e-9)
+    with pytest.raises(ValueError, match=r"digitizer\.h5 CH1: event 1 on a .* fewer than the .* before the pulse"):
+        write_triggered(
+            path,
+            tmp_path / "trigger.h5",
+            _from({"mode": "edge", "source": "CH1"}),
+            plot_path=tmp_path / "plots",
+        )
+
+
+# The pre-window holds fewer than two samples: the level step itself is refused.
+def test_a_pre_window_with_one_sample_is_refused(tmp_path):
+    path = tmp_path / "digitizer.h5"
+    _write(path, [[0.1] * 20], pre_window=2.5e-9)
+    with pytest.raises(ValueError, match="at least 2"):
+        write_triggered(
+            path,
+            tmp_path / "trigger.h5",
+            _from({"mode": "edge", "source": "CH1"}),
+            plot_path=tmp_path / "plots",
+        )
+
+
+# A channel with no waveform at all returns an unset level before the short
+# pre-window is looked at: the no-waveform check comes first.
+def test_a_channel_without_a_waveform_has_no_level_even_with_a_short_pre_window(
+    tmp_path,
+):
+    path = tmp_path / "digitizer.h5"
+    _write(
+        path,
+        [[1.0, -1.0]],
+        electrodes=["b"],
+        file_electrodes=["a", "b"],
+        pre_window=1.0e-9,
+    )
+    used = write_triggered(
+        path,
+        tmp_path / "trigger.h5",
+        _from({"mode": "edge", "source": "CH1"}),
+        plot_path=tmp_path / "plots",
+    )
+    assert used["level_from"] == "none" and np.isnan(used["level_V"])
+    assert read_triggered(tmp_path / "trigger.h5").event.size == 0
 
 
 # T8. Deliberate change: the noise estimated from the first event alone.

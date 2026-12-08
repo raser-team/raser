@@ -31,17 +31,18 @@ If the pattern already holds at the start of the record, it must first cease to 
 
 ### Level from the Waveforms
 
-When the level of an edge trigger is left empty, it is set from the voltages $\hat V_j$ of all samples of all events on the source channel in this node:
+When the level of an edge trigger is left empty, it is set once for each position of each job from the pre-pulse samples $\hat V_j$ of the source channel over all events in that node. Only samples before the pulse are used: `sampling_period` apart, `pre_window` long, less the 1 ns pre-ringing of the digitizer's zero-phase brickwall bandwidth filter (and its band-limited resampling):
 
-$$b = \operatorname{median}_j \hat V_j,\qquad \sigma = 1.4826\,\operatorname{median}_j \lvert \hat V_j - b\rvert,\qquad L = b \mp k\sigma \tag{4}$$
+$$b = \frac{1}{n}\sum_j \hat V_j,\qquad s = \sqrt{\frac{1}{n-1}\sum_j (\hat V_j - b)^2},\qquad L = b \mp k s \tag{4}$$
 
 where:
 
 - $b$: the baseline ($\text{V}$);
-- $\sigma$: the noise ($\text{V}$); the factor $1.4826$ makes it the rms of Gaussian noise; the median and the median absolute deviation are hardly moved by pulses that take only a small share of the samples;
+- $s$: the sample standard deviation of the pre-pulse samples ($\text{V}$);
+- $n$: the number of pre-pulse samples in the node, $n \ge 2$;
 - $k = 5$; the minus sign for a falling edge, the plus sign for a rising edge.
 
-$\sigma = 0$ is an error. An empty slope takes the `pulse_edge` of the source electrode.
+A node with no waveform on the source channel keeps the level unset (`NaN`, `level_from = "none"`) before the pre-window is examined. On a real digitizer with a waveform, fewer than two pre-pulse samples, a waveform shorter than the pre-window, a non-finite sample, and $s = 0$ are errors; a noise of 0 means the pre-pulse samples carry no verified noise and write `trigger.level_V` or use `digitizer.device = "ideal"` with `trigger.mode = "all"`. An empty slope takes the `pulse_edge` of the source electrode.
 
 ### Pass-Through (All) Trigger
 
