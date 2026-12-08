@@ -1,3 +1,5 @@
+import warnings
+
 import numpy as np
 import pytest
 
@@ -11,7 +13,13 @@ from raser.core.reconstruction.event import get_ToA
 from raser.core.reconstruction.event import get_ToT
 from raser.core.reconstruction.event import net_pulse
 from raser.core.reconstruction import event_table as event_table_module
+from raser.core.reconstruction.event_table import ELECTRODE_COLUMNS
+from raser.core.reconstruction.event_table import EVENT_COLUMNS
+from raser.core.reconstruction.event_table import constant_fractions
+from raser.core.reconstruction.event_table import empty_signal_event_table
 from raser.core.reconstruction.event_table import event_table
+from raser.core.reconstruction.event_table import read_event_table
+from raser.core.reconstruction.event_table import write_event_table
 from raser.core.readout.waveforms import EventWaveforms, Waveforms
 
 # a triangle: 2 per bin up to 10 in bin 6, then down again
@@ -199,3 +207,106 @@ def test_part_before_the_pulse_of_one_bin_is_an_error() -> None:
         "the baseline before the pulse holds 1 samples of 1e-09 s in "
         "pre_window 1.5e-09 s: lengthen readout.pre_window_ns"
     )
+
+
+def test_equal_cluster_amplitudes_take_the_lowest_electrode_index(tmp_path) -> None:
+    electrodes = ["left", "middle", "right"]
+    edges = ["rising"] * 3
+    # The traces are saved in the reverse of the electrode ordering.
+    record = EventWaveforms(
+        12, T0, np.array([TRIANGLE, TRIANGLE, 0.3 * TRIANGLE]), electrodes[::-1]
+    )
+    table = event_table(
+        Waveforms(electrodes, DT, [record], edges, 2 * DT), 3, 10, (0.5,), edges
+    )
+    path = tmp_path / "reconstruction.h5"
+    write_event_table(path, table)
+    rows = read_event_table(path).columns
+
+    assert rows["selected"].tolist() == [True]
+    assert rows["cluster_size"].tolist() == [3]
+    assert rows["cluster_center"][0] == pytest.approx(30 / 23)
+    assert rows["cluster_seed"].dtype == np.int64
+    assert rows["cluster_seed"].tolist() == [1]
+
+
+def test_zero_waveform_at_zero_threshold_has_no_time_or_cluster() -> None:
+    electrodes = ["flat", "pulse"]
+    edges = ["rising", "rising"]
+    zero = np.zeros_like(TRIANGLE)
+    waveforms = Waveforms(
+        electrodes,
+        DT,
+        [
+            EventWaveforms(2, T0, np.array([zero, zero]), electrodes),
+            EventWaveforms(3, T0, np.array([zero, TRIANGLE]), electrodes),
+        ],
+        edges,
+        2 * DT,
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        table = event_table(waveforms, 0.0, 0.0, (0.5,), edges)
+    rows = table.columns
+
+    assert rows["traced"].all()
+    assert rows["amplitude"][0].tolist() == [0.0, 0.0]
+    assert rows["above"].tolist() == [[False, False], [False, True]]
+    assert rows["selected"].tolist() == [False, True]
+    assert rows["cluster_size"].tolist() == [0, 1]
+    assert rows["cluster_seed"].tolist() == [-1, 1]
+    assert np.isnan(rows["CoG"][0]).all()
+    assert np.isnan(rows["CoG"][1, 0])
+    assert rows["CoG"][1, 1] == pytest.approx(T0 + 6.5 * DT)
+
+
+def test_empty_signal_table_round_trips_with_waveform_metadata(tmp_path) -> None:
+    table = empty_signal_event_table(
+        threshold=0.003,
+        amplitude_threshold=0.005,
+        fractions=(np.float32(0.5), np.float64(0.75)),
+        electrodes=["left", "right"],
+        edges=["rising", "falling"],
+    )
+    path = tmp_path / "empty.h5"
+    write_event_table(path, table)
+    result = read_event_table(path)
+
+    assert len(result) == 0
+    assert result.hits == "signal"
+    assert (result.threshold, result.amplitude_threshold) == (0.003, 0.005)
+    assert result.fractions == (0.5, 0.75)
+    assert result.electrodes == ["left", "right"]
+    assert result.edges == ["rising", "falling"]
+    assert set(result.columns) == {*EVENT_COLUMNS, *ELECTRODE_COLUMNS, "CFD"}
+    assert all(result.columns[name].shape == (0,) for name in EVENT_COLUMNS)
+    assert all(result.columns[name].shape == (0, 2) for name in ELECTRODE_COLUMNS)
+    assert result.columns["cluster_seed"].dtype == np.int64
+    assert result.columns["CFD"].shape == (0, 2, 2)
+
+
+def test_numpy_real_fractions_keep_their_order_and_column_names() -> None:
+    values, names = constant_fractions((np.float32(0.5), np.float64(0.25)))
+
+    assert values == (0.5, 0.25)
+    assert names == ("CFD50", "CFD25")
+    assert all(type(value) is float for value in values)
+
+
+@pytest.mark.parametrize(
+    "fractions",
+    [
+        (True,),
+        (np.bool_(True),),
+        (0.0,),
+        (1.0,),
+        (float("nan"),),
+        (float("inf"),),
+        ("0.5",),
+        (0.5, 0.5),
+        (0.5, 0.5000001),
+    ],
+)
+def test_invalid_or_colliding_fractions_are_rejected(fractions) -> None:
+    with pytest.raises(ValueError, match="fraction"):
+        constant_fractions(fractions)

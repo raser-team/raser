@@ -90,6 +90,20 @@ def test_pixels_a_pixel_apart_are_two_clusters_in_ascending_seed_electrode() -> 
     assert found[0][:2] == pytest.approx((12.5, 125.0), abs=1e-9)
 
 
+def test_non_positive_weights_cannot_seed_join_or_bridge_clusters() -> None:
+    fired = np.ones((1, 1, 5), dtype=bool)
+    zero = np.zeros_like(fired, dtype="float64")
+    zero_columns = pixel_cluster_columns(fired, zero, 0.0, 10.0, 10.0)
+    assert zero_columns["clusters"].tolist() == [0]
+    assert zero_columns["cluster_seed"].tolist() == [-1]
+
+    split = np.array([[2.0, 0.0, -1.0, 2.0, 2.0]])
+    assert pixel_clusters(fired[0], split, 0.0, 10.0, 10.0) == [
+        (5.0, 5.0, 1, 0),
+        (5.0, 40.0, 2, 3),
+    ]
+
+
 def test_fired_pixels_without_a_pixel_at_the_seed_threshold_are_no_cluster() -> None:
     fired = np.zeros((4, 4), dtype=bool)
     weight = np.zeros((4, 4))

@@ -70,7 +70,7 @@ def _connected_clusters(
     first_y: float = 0.0,
 ) -> list[tuple[float, float, int, int]]:
     """Eight-neighbour components using storage proportional to hit pixels."""
-    remaining = set(weights)
+    remaining = {pixel for pixel, weight in weights.items() if weight > 0}
     found = []
     while remaining:
         stack = [remaining.pop()]
@@ -112,8 +112,9 @@ def pixel_clusters(
 ) -> list[tuple[float, float, int, int]]:
     """Clusters (x_c, y_c, n_c, seed_k) of one event, ascending in seed_k.
 
-    fired_event, weight_event : (n_x, n_y); a connected set of fired pixels is
-        a cluster when one of its pixels has weight >= seed_threshold. The
+    fired_event, weight_event : (n_x, n_y); only fired pixels of positive
+        weight can join a cluster. A connected set needs at least one pixel
+        with weight >= seed_threshold. The
         position [um] is the mean of the centres of its n_c pixels, the seed
         its pixel of the largest weight, the lower k among equal ones.
     """

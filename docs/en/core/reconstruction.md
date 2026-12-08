@@ -54,7 +54,7 @@ where:
 - $t_{\text{ToA}}$: leading-edge threshold-crossing arrival time (`ToA`), $\text{s}$;
 - $t_{\text{ToT}}$: duration of the pulse above threshold (`ToT`), $\text{s}$.
 
-Peak amplitude is computed by `get_amplitude` in `event.py`, and threshold-crossing interpolation, arrival time, and time over threshold are computed by `crossing`, `get_ToA`, and `get_ToT`, respectively. Timing calculations run only when $A \ge V_{\text{th}}$ (`above = True`); in the example `config.json`, `reconstruction.threshold` is set to `10.0` $\text{mV}$ ($0.01\ \text{V}$ after conversion; see [../stages/reconstruction.md](../stages/reconstruction.md)). For leading-edge discrimination and `ToT` measurement principles, see Refs. [1, 2].
+Peak amplitude is computed by `get_amplitude` in `event.py`, and threshold-crossing interpolation, arrival time, and time over threshold are computed by `crossing`, `get_ToA`, and `get_ToT`, respectively. Timing calculations run only when $A > 0$ and $A \ge V_{\text{th}}$ (`above = True`); in the example `config.json`, `reconstruction.threshold` is set to `10.0` $\text{mV}$ ($0.01\ \text{V}$ after conversion; see [../stages/reconstruction.md](../stages/reconstruction.md)). For leading-edge discrimination and `ToT` measurement principles, see Refs. [1, 2].
 
 ### Constant-Fraction Discrimination (CFD)
 
@@ -92,11 +92,11 @@ where:
 - $S_{\text{area}}$: rectangular numerical integral area of the positive main lobe (`area`), $\text{V}\cdot\text{s}$;
 - $Q_{\text{sum}}$: discrete sum of absolute sample values across the entire waveform (`InputWaveform.charge`), $\text{V}$.
 
-Center-of-gravity time is computed by `get_CoG` in `event.py` and main-lobe integral area by `lobe_area` in `event_table.py`; both are called by `electrode_row` when $A \ge V_{\text{th}}$. The discrete absolute sum Eq. (12) is computed by `get_charge` in `event.py` and is used only by `InputWaveform`. For pulse integration and centroid timing measurements, see Ref. [1].
+Center-of-gravity time is computed by `get_CoG` in `event.py` and main-lobe integral area by `lobe_area` in `event_table.py`; both are called by `electrode_row` when $A > 0$ and $A \ge V_{\text{th}}$. The discrete absolute sum Eq. (12) is computed by `get_charge` in `event.py` and is used only by `InputWaveform`. For pulse integration and centroid timing measurements, see Ref. [1].
 
 ### Multi-Electrode Clustering and Spatial Center of Gravity (cluster)
 
-When charge sharing or capacitive coupling occurs between adjacent readout electrodes, a single incident particle induces above-threshold signals on multiple neighboring electrodes. Multi-electrode clustering takes electrodes whose amplitude reaches the seed threshold $V_{\text{amp}}$ as seeds and merges each seed together with its immediate left and right neighbors (differing by $1$ in the electrode list index) that exceed the neighbor threshold into the cluster member set $\mathcal{M}$, from which the cluster electrode count, summed feature, 1D electrode-index center of gravity, and spatial error relative to the true hit position are calculated:
+When charge sharing or capacitive coupling occurs between adjacent readout electrodes, a single incident particle induces above-threshold signals on multiple neighboring electrodes. Multi-electrode clustering takes electrodes whose positive amplitude reaches the seed threshold $V_{\text{amp}}$ as seeds and merges each seed together with its immediate left and right neighbors (differing by $1$ in the electrode list index) that exceed the neighbor threshold into the cluster member set $\mathcal{M}$, from which the cluster electrode count, summed feature, 1D electrode-index center of gravity, and spatial error relative to the true hit position are calculated:
 
 $$N_{\text{clu}} = |\mathcal{M}|, \qquad W_{\text{clu}} = \sum_{j \in \mathcal{M}} w_j, \qquad x_{\text{clu}} = \frac{\sum_{j \in \mathcal{M}} j\,w_j}{\sum_{j \in \mathcal{M}} w_j} \tag{13}$$
 
@@ -142,9 +142,9 @@ The table below lists all built-in constants and hard-coded values in `event.py`
 | `EDGE_SIGN` | `"rising"`: `1.0`; `"falling"`: `-1.0` | dimensionless | `event_table.py`: polarity multiplier that flips the baseline-subtracted waveform `net` into a positive pulse |
 | `CFD` | `0.5` | dimensionless | `event.py`: default constant-fraction timing fraction in the `InputWaveform` constructor |
 | `cfd_label(fraction)` | `f"CFD{100 * float(fraction):g}"` | none | `event.py`: key name of a constant-fraction timing result; the fraction is first made a Python `float` (an `np.float32` fraction has the key of the `float64` value the table stores for it), then the percentage is taken to six significant digits (`"CFD50"` for `0.5`, `"CFD12.5"` for `0.125`); `InputWaveform.data` uses `cfd_label(CFD)` |
-| `EVENT_COLUMNS` | `("event", "selected", "cluster_size", "cluster_center")` | none | `event_table.py`: tuple of per-event 1D dataset column names in `EventTable` |
+| `EVENT_COLUMNS` | `("event", "selected", "cluster_size", "cluster_center", "cluster_seed")` | none | `event_table.py`: tuple of per-event 1D dataset column names in `EventTable` |
 | `ELECTRODE_COLUMNS` | `("traced", "baseline", "noise", "amplitude", "above", "ToA", "ToT", "CoG", "area")` | none | `event_table.py`: tuple of per-event, per-electrode 2D dataset column names in `EventTable` |
-| `KINDS` | `"event"`, `"cluster_size"`: `"int64"`; `"selected"`, `"traced"`, `"above"`: `"bool"`; default for remaining columns: `"float64"` | none | `event_table.py`: NumPy dtype mapping used by `event_table` for each column |
+| `KINDS` | `"event"`, `"cluster_size"`, `"cluster_seed"`: `"int64"`; `"selected"`, `"traced"`, `"above"`: `"bool"`; default for remaining columns: `"float64"` | none | `event_table.py`: NumPy dtype mapping used by `event_table` for each column |
 | `InputWaveform` multi-electrode seed thresholds | `ToT` clustering: `10e-9`; `amplitude` clustering: `amplitude_threshold`; `charge` clustering: `0.0` | $\text{s}$ / $\text{V}$ / $\text{V}$ | `event.py`: hard-coded thresholds passed by `InputWaveform.get_total_data` to `get_total_amp` and `get_gravity_center_and_cluster_size` |
 
 ### Per-Electrode Edge Determination and Input Validation
@@ -156,7 +156,7 @@ Before building the event table, the program determines each electrode's pulse e
    - If `given` is not `None` and `given not in EDGE_SIGN` (i.e., neither `"rising"` nor `"falling"`), raise `ValueError("edge <given!r>: the thresholds are set on a rising (positive pulses) or a falling (negative pulses) edge")`.
    - If `given` is `"rising"` or `"falling"`, set every electrode's edge to `[given] * len(electrodes)`; iterate over `zip(electrodes, derived)` and, for every electrode where `edge != given`, append the notice `"edge <given> given for <name>, whose pulse is <edge>: its pulses are not seen as the readout makes them"` to `notes` and return it (the stage function `reconstruct` prints each notice without aborting the run).
 2. **Validate the electrode edge list (`event_table`)**: Check that `edges` satisfies `len(edges) == len(waveforms.electrodes)` and that every entry belongs to `EDGE_SIGN`. Otherwise raise `ValueError("edges <edges>: one of rising or falling for each of <waveforms.electrodes>")`. After validation, build the per-electrode polarity sign list `polarity = [EDGE_SIGN[edge] for edge in edges]` and electrode-name index map `place = {name: k for k, name in enumerate(waveforms.electrodes)}`.
-3. **Validate constant-fraction range (`event_table`)**: Collect `wrong = [part for part in fractions if not 0 < part < 1]`. If `wrong` is non-empty (values $\le 0$, $\ge 1$, or `NaN`), raise `ValueError("fractions <wrong>: a constant fraction lies between 0 and 1")`. Then call `cfd_labels(fractions)` for the key name of each fraction; when two fractions have the same key name (a repeated fraction included), raise `ValueError("fractions <fractions>: two of them have the same key among <labels>")`.
+3. **Validate fractions (`constant_fractions`).** Accept finite `numbers.Real` values, including `np.float32` and `np.float64`, whose `float` values lie strictly inside `(0, 1)`. Reject `bool` and `np.bool_`. Invalid values raise `ValueError("fractions <wrong>: a constant fraction lies between 0 and 1")`. `cfd_labels` names each `CFD<percent>` key using six significant digits of the percentage. Repeated keys raise `ValueError("fractions <fractions>: two of them have the same key among <labels>")`.
 4. **Validate non-empty event list (`event_table`)**: If `not waveforms.events` (the input `Waveforms` object holds no events), raise `ValueError("the readout holds no event")`.
 5. **Compute the number of baseline samples (`event_table`)**: $N_{\text{base}} = \lfloor T_{\text{pre}}/\Delta t\,(1+10^{-12}) \rfloor$, where $T_{\text{pre}}$ is `waveforms.pre_window` and $\Delta t$ is `waveforms.dt`; the factor $(1+10^{-12})$ prevents quotients that are exactly integers, such as `15e-9/62.5e-12`, from landing at `239.999…` in floating point. If $N_{\text{base}} < 2$, raise `ValueError("the baseline before the pulse holds <N_base> samples of <Ts> s in pre_window <T> s: lengthen readout.pre_window_ns")`, where `<Ts>` is the sampling period and `<T>` is `pre_window`, both in Python's `:g` format.
 
@@ -171,8 +171,8 @@ Before building the event table, the program determines each electrode's pulse e
    - Compute the mean `baseline = samples[:baseline_points].mean()` and population standard deviation `noise = samples[:baseline_points].std()` (`ddof=0`) over the first $N_{\text{base}}$ points, obtaining `net = samples - baseline`.
 3. **Invert pulse polarity and locate the peak (`get_amplitude`)**: Multiply the net waveform by the electrode's edge sign, $\text{net}^{+} = \text{polarity}[k] \cdot \text{net}$, and pass it to `electrode_row`. Call `get_amplitude` to find `peak = int(np.argmax(net+))` and `amplitude = net+[peak]`.
 4. **Threshold check and below-threshold rejection (`electrode_row`)**:
-   - If `amplitude < threshold`, reject timing and area extraction for this electrode: return `above = False`, the measured `amplitude`, and `NaN` for `ToA`, `ToT`, `CoG`, `area`, and all `len(fractions)` `CFD` entries (the caller merges `traced = True`, `baseline`, and `noise`).
-   - Otherwise (i.e., `amplitude >= threshold`; edge case: if `amplitude` is `NaN`, `NaN < threshold` is false so execution also enters this branch), set `above = True` and run steps 5 through 9 in sequence.
+   - Set `above = True` and execute steps 5 through 9 when `amplitude > 0` and `amplitude >= threshold`.
+   - Otherwise set `above = False`, retain the measured amplitude and set `ToA`, `ToT`, `CoG`, `area`, and all `CFD` values to `NaN`. A flat zero waveform follows this path at `threshold = 0` and skips the time-centroid calculation.
 5. **Leading-edge threshold search and linear interpolation (`get_ToA` and `crossing`)**:
    - Step backward from $i = \text{peak} - 1$ down to $0$ by $-1$;
    - At the first index $i$ with $\text{net}^{+}[i] < \text{threshold}$, immediately call `crossing(times, net+, threshold, below=i, above=i + 1)`: because $i$ is the first sample below threshold looking backward from the peak, $\text{net}^{+}[i+1] \ge \text{threshold}$ and the denominator $\text{net}^{+}[i+1] - \text{net}^{+}[i] > 0$ are guaranteed, returning the linearly interpolated crossing time via Eqs. (5) and (6);
@@ -203,14 +203,12 @@ Before building the event table, the program determines each electrode's pulse e
 
 After computing all electrode rows for an event, `event_table` extracts `amplitudes = [row["amplitude"] for row in rows]` and calls `cluster(amplitudes, threshold, amplitude_threshold)`:
 
-1. **Find seed electrodes**: Collect all electrode indices $k \in \{0, \dots, W - 1\}$ satisfying $\text{amplitudes}[k] \ge \text{amplitude\_threshold}$ into `seeds` (untraced electrodes have `amplitude` equal to `NaN`, for which the comparison is false).
-2. **Merge immediate left and right above-threshold neighbors**: For each seed $k \in \text{seeds}$, inspect $j \in \{k - 1, k, k + 1\}$. If $j = k$, or if $0 \le j < W$ and $\text{amplitudes}[j] \ge \text{threshold}$, add $j$ to the set and sort in ascending order into `members`.
-3. **No-seed rejection and feature output**:
-   - If `members` is empty (`seeds` is empty), return `(0, NaN)`; the event gets `selected = False`, `cluster_size = 0`, and `cluster_center = NaN`;
-   - If `members` is non-empty, compute the amplitude-weighted index center of gravity using `amplitudes[j]` per Eq. (13) and return `(len(members), center)`; the event gets `selected = True`.
+1. **Find candidate seed electrodes.** A candidate has positive amplitude that reaches `amplitude_threshold`.
+2. **Merge immediate left and right neighbors.** Merge every candidate with its immediate neighbors whose positive amplitude reaches `threshold`. Sort their indices in ascending order as `members`.
+3. **Compute cluster quantities.** For nonempty `members`, use Eq. (13) for the amplitude-weighted center. Store the member electrode index with the largest amplitude in `cluster_seed`, breaking ties by the smallest index. Without members, return `(0, NaN, -1)` and set `selected = False`. A flat zero waveform cannot seed or join a cluster even when both thresholds are zero.
 4. **Assemble arrays**: After all events are processed, convert each column to a NumPy array with dtype `KINDS.get(name, "float64")`, reshape `CFD` to the 3D shape `(len(waveforms.events), W, len(fractions))`, and return the wrapped `EventTable`.
 
-`cluster` takes $k - 1$ and $k + 1$ in the 1D electrode list as immediate neighbors, and merges all seeds reaching `amplitude_threshold` together with their immediate neighbors within the same event into a single cluster.
+`cluster` takes $k - 1$ and $k + 1$ in the 1D electrode list as immediate neighbors, and merges all candidate seeds together with their immediate above-threshold neighbors within the same event into a single cluster.
 
 ### Single-Event Standalone Reconstruction Class `InputWaveform`
 
@@ -231,13 +229,13 @@ After computing all electrode rows for an event, `event_table` extracts `amplitu
 
 ### Pixel Clustering (`pixel_clusters.py`)
 
-When the device's `electrodes` is `"pixel"`, the event table carries five more columns of pixel-cluster quantities, given by `pixel_cluster_columns(fired, weight, seed_threshold, p_x, p_y)`: `fired` is the boolean array of pixels above threshold per event and `weight` is the quantity used to find the seed, both of shape `(events, n_x, n_y)`; `seed_threshold` is the seed threshold:
+When the device's `electrodes` is `"pixel"`, the event table uses `cluster_seed` for the 2D cluster seed and adds `clusters`, `cluster_x`, `cluster_y`, and `cluster_pixels`. These quantities are given by `pixel_cluster_columns(fired, weight, seed_threshold, p_x, p_y)`: `fired` is the boolean array of pixels above threshold per event and `weight` is the quantity used to find the seed, both of shape `(events, n_x, n_y)`; `seed_threshold` is the seed threshold:
 
 1. **Obtain pixels above threshold and the seed quantity**, from either of two sources:
    - `fired_from_table(table, n_x, n_y)`: `fired` takes `above` from the event table and `weight` takes `amplitude` ($\text{V}$), reshaped to `(events, n_x, n_y)` according to $k = i_x\,n_y + i_y$, and `seed_threshold` takes `amplitude_threshold`; raises `ValueError` if the number of electrodes does not equal $n_x n_y$.
    - `fired_from_deposits(deposits, slot, device)`: selects steps in the given slot with `pairs > 0` inside both the device and the centered array, assigning them to pixels by $(\lfloor(x-x_0)/p_x\rfloor,\lfloor(y-y_0)/p_y\rfloor)$. Steps in the guard region are excluded, and a step on the far edge of the array belongs to the last pixel. The sum of these electron-hole pairs in each hit pixel is its seed `weight`, and `seed_threshold` is `0`. The arrays have one row per recorded event.
-2. **Clustering and seeding** (`pixel_clusters(fired_event, weight_event, seed_threshold, p_x, p_y)`): finds eight-neighbor connected components in an event's `(n_x, n_y)` boolean array and keeps only components holding a pixel with `weight >= seed_threshold`; computes $(\bar{x}_c, \bar{y}_c, n_c)$ for each component via Eq. (15), takes as seed the pixel with the largest `weight` in the component (the smaller electrode index on a tie), and sorts components in ascending order of the seed's electrode index $k$.
-3. **Write the columns**: `clusters` is the number of clusters; with exactly `1` cluster, `cluster_x`, `cluster_y`, `cluster_pixels`, and `cluster_seed` take that cluster's $\bar{x}_c$, $\bar{y}_c$, $n_c$, and the seed's electrode index $k$, otherwise they are `NaN`, `NaN`, `0`, and `-1`. The hit time of this layer is the timing in the seed's column: `ToA[:, cluster_seed]`, `CFD[:, cluster_seed, :]`, and so on.
+2. **Clustering and seeding** (`pixel_clusters(fired_event, weight_event, seed_threshold, p_x, p_y)`): finds eight-neighbor connected components among pixels with true `fired_event` and `weight > 0`, then keeps components with a pixel that reaches `seed_threshold`; computes $(\bar{x}_c, \bar{y}_c, n_c)$ for each component via Eq. (15), takes as seed the pixel with the largest `weight` in the component (the smaller electrode index on a tie), and sorts components in ascending order of the seed's electrode index $k$.
+3. **Write the columns**: `clusters` is the number of clusters; with exactly `1` cluster, `cluster_x`, `cluster_y`, `cluster_pixels`, and `cluster_seed` take that cluster's $\bar{x}_c$, $\bar{y}_c$, $n_c$, and the seed's electrode index $k$, otherwise they are `NaN`, `NaN`, `0`, and `-1`. For a single-cluster event, take the time from its seed electrode by row, for example `ToA[row, cluster_seed[row]]`.
 
 `table_from_deposits(deposits, slot, device)` clusters pixels with positive pair counts event by event. It returns an event table with `hits="deposit"`, containing `event`, `selected` (`clusters > 0`), and the five cluster columns. The centroid is the arithmetic mean of member pixel centers in Eq. (15). If the slot has no deposit step in the job, the table has zero rows and all seven columns. When the slot has deposit steps, the table keeps every recorded event, and events with zero pairs have zero clusters. Both deposit entry points require independent pixels and raise `ValueError` for strips, pads, and grids with a `resistive_layer`.
 
@@ -334,6 +332,8 @@ The file is written to `nodes/reconstruction/<node>/reconstruction.h5` (`reconst
 
 Deposit tables have empty `electrodes`, `edge`, and `fractions` arrays and both voltage thresholds set to `0.0`. A zero-row deposit table stores these attributes and all seven datasets with shape `(0,)`.
 
+`empty_signal_event_table(threshold=0.0, amplitude_threshold=0.0, fractions=(), electrodes=(), edges=())` constructs a zero-row table with `hits="signal"`. It preserves the supplied thresholds in V, fractions, electrode order, and edges. When edges are supplied, each electrode needs one valid edge. Event columns have shape `(0,)`, electrode columns have shape `(0, len(electrodes))`, and `CFD` has shape `(0, len(electrodes), len(fractions))`.
+
 **Datasets**
 
 | Dataset | Shape and Type | Unit | Meaning |
@@ -345,12 +345,12 @@ Deposit tables have empty `electrodes`, `edge`, and `fractions` arrays and both 
 | `clusters` | `(events,)`, `int64` | count | Pixel devices only: number of 2D clusters (Eq. (15)) |
 | `cluster_x`, `cluster_y` | `(events,)`, `float64` | $\mu\text{m}$ | Pixel devices only: cluster position in device coordinates; `NaN` when the number of clusters is not `1` |
 | `cluster_pixels` | `(events,)`, `int64` | count | Pixel devices only: number of pixels in the cluster; `0` when the number of clusters is not `1` |
-| `cluster_seed` | `(events,)`, `int64` | none | Seed pixel index of a single cluster, ranked by amplitude for waveform tables and by summed positive pair counts for deposit tables. `-1` when the number of clusters is not `1` |
+| `cluster_seed` | `(events,)`, `int64` | none | Zero-based seed electrode index of the unique cluster. Waveform tables use amplitude and deposit tables use the positive pair sum, breaking ties by the smallest index. The index is `-1` when the cluster is not unique |
 | `traced` | `(events, len(electrodes))`, `bool` | none | Whether the input `digitizer.h5` stores a waveform for that electrode in the event; when `False`, all numeric columns of that electrode are `NaN` and `above` is `False` |
 | `baseline` | `(events, len(electrodes))`, `float64` | $\text{V}$ | Arithmetic mean of the leading $N_{\text{base}}$ samples of the raw waveform |
 | `noise` | `(events, len(electrodes))`, `float64` | $\text{V}$ | Population standard deviation of the leading $N_{\text{base}}$ samples of the raw waveform |
 | `amplitude` | `(events, len(electrodes))`, `float64` | $\text{V}$ | Maximum sample value after baseline subtraction and polarity inversion according to `edge` |
-| `above` | `(events, len(electrodes))`, `bool` | none | Whether the pulse reaches `threshold` (`False` when no waveform is stored or `amplitude < threshold`; when `False`, `ToA`, `ToT`, `CoG`, `area`, and `CFD` are all `NaN`) |
+| `above` | `(events, len(electrodes))`, `bool` | none | True when the waveform amplitude is positive and reaches `threshold`. When false, `ToA`, `ToT`, `CoG`, `area`, and `CFD` are `NaN` |
 | `ToA` | `(events, len(electrodes))`, `float64` | $\text{s}$ | Linearly interpolated leading-edge crossing time at `threshold` (`NaN` if no crossing is found or `above` is false) |
 | `ToT` | `(events, len(electrodes))`, `float64` | $\text{s}$ | Duration from `ToA` to the trailing-edge crossing of `threshold` (`0.0` if the waveform does not fall below threshold before the end of the record or if `ToA` is absent; `NaN` if `above` is false) |
 | `CoG` | `(events, len(electrodes))`, `float64` | $\text{s}$ | Sample-weighted center-of-gravity time over the contiguous interval containing the peak with net voltage $\ge \text{threshold}$ |
