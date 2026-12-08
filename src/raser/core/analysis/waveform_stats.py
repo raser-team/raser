@@ -12,7 +12,6 @@ from pathlib import Path
 
 import ROOT
 
-from raser.core.reconstruction.event import CFD_LABEL
 from raser.core.reconstruction.event import remove_none
 
 
@@ -107,7 +106,9 @@ class WaveformStatistics:
                 canvas.SaveAs(os.path.join(self.output_path, "waveform_electrode_{}.png".format(j)))
 
         self.time_resolution_fit(self.data["ToA"], "ToA", tag)
-        self.time_resolution_fit(self.data[CFD_LABEL], CFD_LABEL, tag)
+        for name in self.data:
+            if name.startswith("CFD"):
+                self.time_resolution_fit(self.data[name], name, tag)
         self.amplitude_fit(self.data["charge"], "charge", tag)
         self.amplitude_fit(self.data["amplitude"], "amplitude", tag)
         self.amplitude_fit(self.data["ToT"], "ToT", tag)
@@ -142,7 +143,7 @@ class WaveformStatistics:
             x2_min = 0
             x2_max = 0
         n2_bin = 100
-        if model == CFD_LABEL and len(data) >= 20:
+        if model.startswith("CFD") and len(data) >= 20:
             sorted_data = sorted(data)
             x2_min = sorted_data[int(0.02 * (len(sorted_data) - 1))]
             x2_max = sorted_data[int(0.98 * (len(sorted_data) - 1))]

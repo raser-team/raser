@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 
 from raser.core.reconstruction.event import InputWaveform
+from raser.core.reconstruction.event import cfd_labels
 from raser.core.reconstruction.event import get_amplitude
 from raser.core.reconstruction.event import get_CFD50
 from raser.core.reconstruction.event import get_charge
@@ -50,6 +51,35 @@ def test_one_electrode_event_takes_its_bins_from_t0_and_dt() -> None:
     assert event.data["amplitude"] == 10.0
     assert event.data["ToA"] == pytest.approx(6.0e-9)
     assert event.data["CFD50"] == pytest.approx(7.0e-9)
+
+
+# Deliberate change: `cfd_label(self.CFD)` in InputWaveform.get_total_data
+# back to the fixed key "CFD50".
+def test_constant_fraction_time_is_stored_under_the_key_of_its_fraction() -> None:
+    event = InputWaveform([TRIANGLE], T0, DT, 0.0, 3.0, 5.0, 1300.0, 1300.0, CFD=0.3)
+
+    # 30 % of the peak, 3, lies midway between bin 2 (2) and bin 3 (4)
+    assert event.data["CFD30"] == pytest.approx(6.0e-9, rel=1e-12, abs=0)
+    assert "CFD50" not in event.data
+
+
+# Deliberate change: `:g` in cfd_label back to `round(...)` (0.125 becomes
+# CFD12 and 0.201, 0.204 both CFD20).
+def test_constant_fraction_keys_name_the_percentage() -> None:
+    assert cfd_labels([0.1, 0.125, 0.29, 0.5, 0.7]) == ["CFD10", "CFD12.5", "CFD29", "CFD50", "CFD70"]
+    assert cfd_labels([0.201, 0.204]) == ["CFD20.1", "CFD20.4"]
+
+
+# Deliberate change: the `cfd_labels(fractions)` line in event_table dropped,
+# or the comparison of the number of keys in cfd_labels dropped.
+@pytest.mark.parametrize("fractions", [(0.2, 0.5, 0.2), (0.2, 0.2000001)])
+def test_fractions_of_one_key_are_refused(fractions) -> None:
+    waveforms = Waveforms(
+        ["a"], 1.0e-9, [EventWaveforms(0, 0.0, np.array([np.concatenate([np.zeros(50), TRIANGLE])]), ["a"])], ["rising"], 50.0e-9
+    )
+
+    with pytest.raises(ValueError, match="two of them have the same key among .*'CFD20'"):
+        event_table(waveforms, 0.5, 0.5, fractions, ["rising"])
 
 
 def test_event_below_the_amplitude_threshold_has_no_time() -> None:

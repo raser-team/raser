@@ -173,7 +173,7 @@ raser analysis examples/HPK-Si-PiN/signal
      ```
 
      原因是同一作业的沉积文件与重建表不匹配；清理并重跑该作业。
-   - 取布尔掩码 `chosen = table.columns["selected"]`，按选中事例抽取：`job`（填充 `float(place)`）、`event`、第 `0` 号电极的 `ToA`、`ToT`、`amplitude`、`baseline`、`noise`、`CoG`、`truth`（`earliest[number]`），以及每个恒比比例 `(k, part)` 对应的 `CFD<round(100 * part)>`（取 `rows["CFD"][chosen, 0, k]`；若两个比例四舍五入后百分数相同，数据依次拼接到同名数组）。全部作业按列拼接，统计总事例数 `count = sum(len(table) for *_, table in tables)` 与极性符号 `polarity = EDGE_SIGN[tables[0][3].edges[0]]`。
+   - 取布尔掩码 `chosen = table.columns["selected"]`，按选中事例抽取：`job`（填充 `float(place)`）、`event`、第 `0` 号电极的 `ToA`、`ToT`、`amplitude`、`baseline`、`noise`、`CoG`、`truth`（`earliest[number]`），以及每个恒比比例 `(k, part)` 对应的 `CFD<percent>`（键名取自 `cfd_labels(table.fractions)`，取 `rows["CFD"][chosen, 0, k]`；两个比例的键名相同时 `cfd_labels` 抛出 `ValueError`）。全部作业按列拼接，统计总事例数 `count = sum(len(table) for *_, table in tables)` 与极性符号 `polarity = EDGE_SIGN[tables[0][3].edges[0]]`。
 6. **写出 `events.h5` 与幅度直方图**：创建 `events.h5`，将 `job` 与 `event` 转为 `int64`、其余列保持 `float64` 写入同名一维数据集。初始化 `result["timing"] = {"events": count, "selected": len(times["truth"]), "polarity": polarity}`，并调用 `plots.draw_amplitudes` 画出 `amplitude.png`、`amplitude.pdf`（幅度与 `tables[0][3].amplitude_threshold` 均除以 `figures.UNIT["mV"]` 换算为 `mV`，`60` 箱直方图，图例写 `<n> of <N> events`，阈值处画黑色虚线，图例写 `threshold <阈值> mV`）。
 7. **计算各通道时间分辨与绘制时间图（`time_widths`）**：按 `["ToA", "CoG"]` 及 `times` 中全部 `CFD*` 键顺序遍历通道 `name`：
    - 计算时间差 `difference = times[name] - times["truth"]`（`s`），令 `found = ~np.isnan(difference)`，调用 `core_width(difference[found])`（算法见 `core/analysis`）并附带 `"missing": int(np.sum(~found))`。
@@ -183,7 +183,7 @@ raser analysis examples/HPK-Si-PiN/signal
      - `plots.draw_differences` 写出 `time_difference.png`、`time_difference.pdf`：用 `figures.new(3, 4)` 在 `3 × 4` 网格上绘制前 `12` 个通道（`ToA`、`CoG` 与前 `10` 个 `CFD*`，其余空子图隐藏）。每个通道将非 `NaN` 的 `difference` 除以 `figures.UNIT["ps"]` 换算为 `ps`，在 `[mean - 8 * sigma, mean + 8 * sigma]` 内均分为 `64` 箱（`65` 个边界，填充 `figures.HISTOGRAM`），用浅灰阴影标出末轮窗口 `[low, high]`，在 `[low, high]` 上取 `200` 个等距点绘出黑色实线的归一化截断高斯曲线：横轴 `<通道名> - truth [ps]`，纵轴 `Events`，小标题只写通道名，每幅左上角（`fontsize` 为 `9`）写 `sigma68`、`sigma ± sigma_error` 与窗内事例数 `<window_events> of <events> events in the window`：
        $$y(x) = N_{\text{win}}\,\Delta x_{\text{bin}}\,\frac{\exp\!\left(-\frac{(x - \mu)^2}{2\sigma^2}\right)}{\sqrt{2\pi}\,\sigma \cdot \frac{1}{2}\left[\operatorname{erf}\!\left(\frac{\text{high} - \mu}{\sqrt{2}\,\sigma}\right) - \operatorname{erf}\!\left(\frac{\text{low} - \mu}{\sqrt{2}\,\sigma}\right)\right]}$$
        其中 $x$ 为时间差（$\text{ps}$），$\mu$、$\sigma$ 为该通道末轮拟合的 `mean`、`sigma`（$\text{ps}$），$N_{\text{win}}$ 为末轮窗口内的事例数 `window_events`（个），$\Delta x_{\text{bin}}$ 为直方图箱宽（$\text{ps}$），$y(x)$ 为每箱的期望事例数（个）。
-     - `plots.draw_fractions` 写出 `resolution_of_fraction.png`、`resolution_of_fraction.pdf`：筛选所有 `CFD*` 通道，按 `int(name[3:]) / 100` 还原恒比比例，以黑色实心圆和误差棒绘出 `sigma ± sigma_error`（`ps`，图例 `sigma of the Gaussian`）、黑色空心方点绘出 `sigma68`（`ps`，图例 `sigma68`），横轴 `CFD fraction`，纵轴 `Time resolution [ps]`，纵轴下限设为 `0`。
+     - `plots.draw_fractions` 写出 `resolution_of_fraction.png`、`resolution_of_fraction.pdf`：筛选所有 `CFD*` 通道，按 `float(name[3:]) / 100` 还原恒比比例，以黑色实心圆和误差棒绘出 `sigma ± sigma_error`（`ps`，图例 `sigma of the Gaussian`）、黑色空心方点绘出 `sigma68`（`ps`，图例 `sigma68`），横轴 `CFD fraction`，纵轴 `Time resolution [ps]`，纵轴下限设为 `0`。
 8. **落盘单点结果并打印摘要**：以 2 空格缩进写出 `result.json` 并返回 `"; ".join(missing) or None`。回到 `collect`，若返回值非 `None`，先打印 `<点的输出文件夹>: <error>`，随后打印 `result.json` 的路径，再把这个点的选项与解析后的 `result.json` 留给跨点汇总。
 
 ### 能量分辨率估计量
@@ -293,7 +293,7 @@ raser analysis examples/HPK-Si-PiN/signal
 | `noise` | `(selected,)`, `float64` | $\text{V}$ | 基线总体标准差 |
 | `truth` | `(selected,)`, `float64` | $\text{s}$ | 事例在 `deposit` 中最早能量沉积步的时刻 |
 | `CoG` | `(selected,)`, `float64` | $\text{s}$ | 过阈区间的时间重心 |
-| `CFD<percent>` | `(selected,)`, `float64`（同名比例拼接时按倍数拉长） | $\text{s}$ | 恒比定时时刻，`<percent>` 为 `round(100 * part)` |
+| `CFD<percent>` | `(selected,)`, `float64` | $\text{s}$ | 恒比定时时刻，`<percent>` 为 `100 * part` 取六位有效数字 |
 | `noise_only`（多位置为每个槽位一列） | `(selected,)`, `bool` | 无 | 多位置定时实验写入；该槽位在该事例是否为纯噪声道（`True` 为 B，`False` 为 S） |
 
 #### `<实验文件夹>/analysis/points.json`
