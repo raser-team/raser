@@ -9,7 +9,6 @@ import json
 import os
 import pickle
 import re
-from typing import Any
 
 import devsim
 import numpy as np
@@ -179,47 +178,47 @@ def milestone_save_1D(device, v, path, is_tcad, trapping_rates=None):
 
     _require_regions(regions, 1)
     save_trapping = (not is_tcad) or (trapping_rates is not None)
-    x: Any = []
-    Potential: Any = [] # get the potential dat
-    NetDoping: Any = []
-    Electrons: Any = []
-    Holes: Any = []
-    TrappingRate_n: Any = []
-    TrappingRate_p: Any = []
-    Conductive = []
-    Mobility_n = []
-    Mobility_p = []
+    x_nodes: list[float] = []
+    potential_values: list[float] = []
+    doping_values: list[float] = []
+    electron_values: list[float] = []
+    hole_values: list[float] = []
+    electron_rates: list[float] = []
+    hole_rates: list[float] = []
+    conductive_values: list[float] = []
+    mobility_n: list[float] = []
+    mobility_p: list[float] = []
 
     for region in regions:
         region_x = devsim.get_node_model_values(device=device, region=region, name="x")
-        x.extend(region_x)
-        Potential.extend(devsim.get_node_model_values(device=device, region=region, name=U))
-        NetDoping.extend(devsim.get_node_model_values(device=device, region=region, name=Doping))
-        Electrons.extend(devsim.get_node_model_values(device=device, region=region, name=e))
-        Holes.extend(devsim.get_node_model_values(device=device, region=region, name=h))
+        x_nodes.extend(region_x)
+        potential_values.extend(devsim.get_node_model_values(device=device, region=region, name=U))
+        doping_values.extend(devsim.get_node_model_values(device=device, region=region, name=Doping))
+        electron_values.extend(devsim.get_node_model_values(device=device, region=region, name=e))
+        hole_values.extend(devsim.get_node_model_values(device=device, region=region, name=h))
         if is_tcad:
             if trapping_rates is not None:
                 rate_n, rate_p = _region_trapping_rates(region, len(region_x), trapping_rates)
-                TrappingRate_n.extend(rate_n)
-                TrappingRate_p.extend(rate_p)
+                electron_rates.extend(rate_n)
+                hole_rates.extend(rate_p)
         else:
-            TrappingRate_n.extend(devsim.get_node_model_values(device=device, region=region, name=trap_n))
-            TrappingRate_p.extend(devsim.get_node_model_values(device=device, region=region, name=trap_p))
-            Conductive.extend(conductive_of_region(device, region))
-            Mobility_n.extend(devsim.get_node_model_values(device=device, region=region, name="ElectronLowFieldMobility"))
-            Mobility_p.extend(devsim.get_node_model_values(device=device, region=region, name="HoleLowFieldMobility"))
+            electron_rates.extend(devsim.get_node_model_values(device=device, region=region, name=trap_n))
+            hole_rates.extend(devsim.get_node_model_values(device=device, region=region, name=trap_p))
+            conductive_values.extend(conductive_of_region(device, region))
+            mobility_n.extend(devsim.get_node_model_values(device=device, region=region, name="ElectronLowFieldMobility"))
+            mobility_p.extend(devsim.get_node_model_values(device=device, region=region, name="HoleLowFieldMobility"))
             permittivity = float(devsim.get_parameter(device=device, region=region, name="Permittivity"))
 
-    x = geometry_scale * np.array(x)  # get x-node values
-    Potential = np.array(Potential)  # get the potential data
-    NetDoping = np.array(NetDoping)
-    Electrons = np.array(Electrons)
-    Holes = np.array(Holes)
+    x = geometry_scale * np.array(x_nodes)  # get x-node values
+    Potential = np.array(potential_values)  # get the potential data
+    NetDoping = np.array(doping_values)
+    Electrons = np.array(electron_values)
+    Holes = np.array(hole_values)
     if save_trapping:
-        TrappingRate_n = np.array(TrappingRate_n, dtype=float)
-        TrappingRate_p = np.array(TrappingRate_p, dtype=float)
+        TrappingRate_n = np.array(electron_rates, dtype=float)
+        TrappingRate_p = np.array(hole_rates, dtype=float)
     if not is_tcad:
-        Conductive = np.array(Conductive, dtype=float)
+        Conductive = np.array(conductive_values, dtype=float)
 
     # The regions are saved one after the other, and a device of several of
     # them would otherwise run along x back to its first region and draw a
@@ -239,7 +238,10 @@ def milestone_save_1D(device, v, path, is_tcad, trapping_rates=None):
     if not is_tcad:
         # The undepleted bulk at this bias, per area: its resistance and its
         # capacitance, which a run takes with the area factor of the device.
-        width, resistance = undepleted_bulk(x, Electrons, Holes, NetDoping, Mobility_n, Mobility_p)
+        width, resistance = undepleted_bulk(
+            x, Electrons, Holes, NetDoping,
+            np.asarray(mobility_n)[order], np.asarray(mobility_p)[order],
+        )
         layer = {
             "voltage_V": float(v),
             "undepleted_width_um": width * 1e4,
@@ -263,32 +265,31 @@ def milestone_save_1D(device, v, path, is_tcad, trapping_rates=None):
             figures.label("Trapping rate", "s-1"), path, "trapping_rate", (v, "V"), log=True,
             boundaries=boundaries)
 
+    field_values: list[float] = []
     if is_tcad:
-        ElectricField: Any = []
         for region in regions:
             node_models = devsim.get_node_model_list(device=device, region=region)
             if E in node_models:
-                ElectricField.extend(devsim.get_node_model_values(device=device, region=region, name=E))
+                field_values.extend(devsim.get_node_model_values(device=device, region=region, name=E))
             elif "ElectricField" in node_models:
-                ElectricField.extend(devsim.get_node_model_values(device=device, region=region, name="ElectricField"))
+                field_values.extend(devsim.get_node_model_values(device=device, region=region, name="ElectricField"))
             else:
                 raise ValueError(
                     f"the region {region} of the TCAD file holds no {E} or ElectricField"
                 )
-        ElectricField = np.array(ElectricField)[order]
+        ElectricField = np.array(field_values)[order]
         devsim_draw.draw_profile(
             _depth_um(x), [(_electric_field_kv_per_cm(ElectricField), figures.TOTAL, None)],
             figures.label("Electric field", "kV/cm"), path, "electric_field", (v, "V"),
             boundaries=boundaries)
     else:
-        x_mid: Any = []
-        ElectricField = []
+        edge_midpoints: list[float] = []
         for region in regions:
             devsim.edge_average_model(device=device, region=region, node_model="x", edge_model="xmid")
-            x_mid.extend(devsim.get_edge_model_values(device=device, region=region, name="xmid"))
-            ElectricField.extend(devsim.get_edge_model_values(device=device, region=region, name=E))
-        x_mid = np.array(x_mid)  # get x-node values
-        ElectricField = np.array(ElectricField)  # get y-node values
+            edge_midpoints.extend(devsim.get_edge_model_values(device=device, region=region, name="xmid"))
+            field_values.extend(devsim.get_edge_model_values(device=device, region=region, name=E))
+        x_mid = np.array(edge_midpoints)  # get x-node values
+        ElectricField = np.array(field_values)  # get y-node values
         mid_order = np.argsort(x_mid, kind="stable")
         x_mid = x_mid[mid_order]
         ElectricField = ElectricField[mid_order]
@@ -316,7 +317,7 @@ def milestone_save_1D(device, v, path, is_tcad, trapping_rates=None):
 
     for name, values in fields.items():  # scalar field on mesh point (instead of on edge)
         with open(field_pickle_path(path, name, v), 'wb') as file:
-            data = {}
+            data: dict[str, object] = {}
             data['values'] = values
             data['points'] = x
             data['metadata'] = metadata
@@ -326,24 +327,24 @@ def milestone_save_wf_1D(device, v, path, contact_name, is_tcad):
     save_wf_path = os.path.join(path, contact_name)
     create_path(save_wf_path)
 
-    x: Any = []
-    Potential: Any = [] # get the potential dat
-    ElectricField: Any = []
-    x_mid: Any = []
+    x_nodes: list[float] = []
+    potential_values: list[float] = []
+    field_values: list[float] = []
+    edge_midpoints: list[float] = []
 
     regions = _semiconductor_regions(device, _SKIP_MATERIALS)
     _require_regions(regions, 1, weighting=True)
     for region in regions:
-        x.extend(devsim.get_node_model_values(device=device, region=region, name="x"))
-        Potential.extend(devsim.get_node_model_values(device=device, region=region, name="Potential")) # get the potential data
+        x_nodes.extend(devsim.get_node_model_values(device=device, region=region, name="x"))
+        potential_values.extend(devsim.get_node_model_values(device=device, region=region, name="Potential")) # get the potential data
         devsim.edge_average_model(device=device, region=region, node_model="x", edge_model="xmid")
-        ElectricField.extend(devsim.get_edge_model_values(device=device, region=region, name="ElectricField"))
-        x_mid.extend(devsim.get_edge_model_values(device=device, region=region, name="xmid")) 
+        field_values.extend(devsim.get_edge_model_values(device=device, region=region, name="ElectricField"))
+        edge_midpoints.extend(devsim.get_edge_model_values(device=device, region=region, name="xmid"))
     
-    x = np.array(x) # get x-node values
-    Potential = np.array(Potential) # get the potential data
-    x_mid = np.array(x_mid) # get x-node values
-    ElectricField = np.array(ElectricField) # get y-node values
+    x = np.array(x_nodes) # get x-node values
+    Potential = np.array(potential_values) # get the potential data
+    x_mid = np.array(edge_midpoints) # get x-node values
+    ElectricField = np.array(field_values) # get y-node values
 
     # `path` is the weightingfield folder of the field folder, which holds the plots
     field_path = os.path.dirname(os.path.normpath(path))
@@ -368,7 +369,7 @@ def milestone_save_wf_1D(device, v, path, contact_name, is_tcad):
     
     for name in ['Potential']: # scalar field on mesh point (instead of on edge)
         with open(field_pickle_path(save_wf_path, name, v),'wb') as file:
-            data = {}
+            data: dict[str, object] = {}
             data['values'] = eval(name) # refer to the object with given name
             data['points'] = x
             data['metadata'] = metadata
@@ -401,53 +402,53 @@ def milestone_save_2D(device, v, path, is_tcad, is_flip=False, axes=None, trappi
     _axes_required(axes)
     _require_regions(regions, 2)
     save_trapping = (not is_tcad) or (trapping_rates is not None)
-    x: Any = []
-    y: Any = []
+    x_nodes: list[float] = []
+    y_nodes: list[float] = []
     elements = []
-    Potential: Any = [] # get the potential dat
-    NetDoping: Any = []
-    Electrons: Any = []
-    Holes: Any = []
-    TrappingRate_n: Any = []
-    TrappingRate_p: Any = []
-    Conductive = []
-    Mobility_n = []
-    Mobility_p = []
+    potential_values: list[float] = []
+    doping_values: list[float] = []
+    electron_values: list[float] = []
+    hole_values: list[float] = []
+    electron_rates: list[float] = []
+    hole_rates: list[float] = []
+    Conductive: list[float] = []
+    mobility_n: list[float] = []
+    mobility_p: list[float] = []
     volumes = []
 
     for region in regions:
-        elements.append(_region_elements(device, region, len(x), 2))
+        elements.append(_region_elements(device, region, len(x_nodes), 2))
         region_x = devsim.get_node_model_values(device=device, region=region, name="x")
-        x.extend(region_x)
-        y.extend(devsim.get_node_model_values(device=device, region=region, name="y"))
-        Potential.extend(devsim.get_node_model_values(device=device, region=region, name=U))
-        NetDoping.extend(devsim.get_node_model_values(device=device, region=region, name=Doping))
-        Electrons.extend(devsim.get_node_model_values(device=device, region=region, name=e))
-        Holes.extend(devsim.get_node_model_values(device=device, region=region, name=h))
+        x_nodes.extend(region_x)
+        y_nodes.extend(devsim.get_node_model_values(device=device, region=region, name="y"))
+        potential_values.extend(devsim.get_node_model_values(device=device, region=region, name=U))
+        doping_values.extend(devsim.get_node_model_values(device=device, region=region, name=Doping))
+        electron_values.extend(devsim.get_node_model_values(device=device, region=region, name=e))
+        hole_values.extend(devsim.get_node_model_values(device=device, region=region, name=h))
         if is_tcad:
             if trapping_rates is not None:
                 rate_n, rate_p = _region_trapping_rates(region, len(region_x), trapping_rates)
-                TrappingRate_n.extend(rate_n)
-                TrappingRate_p.extend(rate_p)
+                electron_rates.extend(rate_n)
+                hole_rates.extend(rate_p)
         else:
-            TrappingRate_n.extend(devsim.get_node_model_values(device=device, region=region, name=trap_n))
-            TrappingRate_p.extend(devsim.get_node_model_values(device=device, region=region, name=trap_p))
+            electron_rates.extend(devsim.get_node_model_values(device=device, region=region, name=trap_n))
+            hole_rates.extend(devsim.get_node_model_values(device=device, region=region, name=trap_p))
             Conductive.extend(conductive_of_region(device, region))
             volumes.extend(devsim.get_node_model_values(device=device, region=region, name="NodeVolume"))
-            Mobility_n.extend(devsim.get_node_model_values(device=device, region=region, name="ElectronLowFieldMobility"))
-            Mobility_p.extend(devsim.get_node_model_values(device=device, region=region, name="HoleLowFieldMobility"))
+            mobility_n.extend(devsim.get_node_model_values(device=device, region=region, name="ElectronLowFieldMobility"))
+            mobility_p.extend(devsim.get_node_model_values(device=device, region=region, name="HoleLowFieldMobility"))
             permittivity = float(devsim.get_parameter(device=device, region=region, name="Permittivity"))
 
     if not is_tcad and axes is not None and "z" in axes:
         # The undepleted bulk at this bias, per area: its mean width over the
         # span of the mesh across the depth, and its resistance times its
         # area, which a run takes with the area of the device.
-        coordinates = dict(zip(axes, (x, y)))
+        coordinates = dict(zip(axes, (x_nodes, y_nodes)))
         span = 1.0
         for axis in axes:
             if axis != "z":
                 span *= float(np.max(coordinates[axis]) - np.min(coordinates[axis]))
-        width, resistance = undepleted_layer_of_mesh(volumes, span, Electrons, Holes, NetDoping, Mobility_n, Mobility_p)
+        width, resistance = undepleted_layer_of_mesh(volumes, span, electron_values, hole_values, doping_values, mobility_n, mobility_p)
         layer = {
             "voltage_V": float(v),
             "undepleted_width_um": width * 1e4,
@@ -459,15 +460,15 @@ def milestone_save_2D(device, v, path, is_tcad, is_flip=False, axes=None, trappi
             json.dump(layer, file, indent=2)
         save_solved(path, "undepleted", float(v))
 
-    x = geometry_scale * np.array(x)  # get x-node values
-    y = geometry_scale * np.array(y)  # get y-node values
-    Potential = np.array(Potential)  # get the potential data
-    NetDoping = np.array(NetDoping)
-    Electrons = np.array(Electrons)
-    Holes = np.array(Holes)
+    x = geometry_scale * np.array(x_nodes)  # get x-node values
+    y = geometry_scale * np.array(y_nodes)  # get y-node values
+    Potential = np.array(potential_values)  # get the potential data
+    NetDoping = np.array(doping_values)
+    Electrons = np.array(electron_values)
+    Holes = np.array(hole_values)
     if save_trapping:
-        TrappingRate_n = np.array(TrappingRate_n, dtype=float)
-        TrappingRate_p = np.array(TrappingRate_p, dtype=float)
+        TrappingRate_n = np.array(electron_rates, dtype=float)
+        TrappingRate_p = np.array(hole_rates, dtype=float)
 
     if is_flip:
         x, y = y, x
@@ -495,7 +496,7 @@ def milestone_save_2D(device, v, path, is_tcad, is_flip=False, axes=None, trappi
     metadata['voltage'] = v
     metadata['dimension'] = 2
 
-    fields = {
+    fields: dict[str, np.ndarray | list[float]] = {
         "Potential": Potential,
         "Electrons": Electrons,
         "Holes": Holes,
@@ -511,7 +512,7 @@ def milestone_save_2D(device, v, path, is_tcad, is_flip=False, axes=None, trappi
     transposed_list = list(map(list, zip(x, y)))
     for name, values in fields.items():  # scalar field on mesh point (instead of on edge)
         with open(field_pickle_path(path, name, v), 'wb') as file:
-            data = {}
+            data: dict[str, object] = {}
             data['values'] = values
             data['points'] = transposed_list
             data['metadata'] = metadata
@@ -523,23 +524,23 @@ def milestone_save_wf_2D(device, v, path, contact_name, is_tcad, is_flip=False, 
     save_wf_path = os.path.join(path,contact_name)
     create_path(save_wf_path)
 
-    x: Any = []
-    y: Any = []
+    x_nodes: list[float] = []
+    y_nodes: list[float] = []
     elements = []
-    Potential: Any = [] # get the potential dat
+    potential_values: list[float] = []
 
     regions = _semiconductor_regions(device, _SKIP_MATERIALS)
     _require_regions(regions, 2, weighting=True)
     for region in regions:
         print(devsim.get_material(device=device, region=region))
-        elements.append(_region_elements(device, region, len(x), 2))
-        x.extend(devsim.get_node_model_values(device=device, region=region, name="x"))
-        y.extend(devsim.get_node_model_values(device=device, region=region, name="y"))
-        Potential.extend(devsim.get_node_model_values(device=device, region=region, name="Potential")) # get the potential data
+        elements.append(_region_elements(device, region, len(x_nodes), 2))
+        x_nodes.extend(devsim.get_node_model_values(device=device, region=region, name="x"))
+        y_nodes.extend(devsim.get_node_model_values(device=device, region=region, name="y"))
+        potential_values.extend(devsim.get_node_model_values(device=device, region=region, name="Potential")) # get the potential data
     
-    x = np.array(x) # get x-node values
-    y = np.array(y) # get y-node values
-    Potential = np.array(Potential) # get the potential data
+    x = np.array(x_nodes) # get x-node values
+    y = np.array(y_nodes) # get y-node values
+    Potential = np.array(potential_values) # get the potential data
 
     if is_flip:
         x, y = y, x
@@ -569,7 +570,7 @@ def milestone_save_wf_2D(device, v, path, contact_name, is_tcad, is_flip=False, 
 
     for name in ['Potential']: # scalar field on mesh point (instead of on edge)
         with open(field_pickle_path(save_wf_path, name, v),'wb') as file:
-            data = {}
+            data: dict[str, object] = {}
             data['values'] = eval(name) # refer to the object with given name
             merged_list = [x, y]
             transposed_list = list(map(list, zip(*merged_list)))
@@ -604,55 +605,55 @@ def milestone_save_3D(device, v, path, is_tcad, is_flip=False, axes=None, trappi
     _axes_required(axes)
     _require_regions(regions, 3)
     save_trapping = (not is_tcad) or (trapping_rates is not None)
-    x: Any = []
-    y: Any = []
-    z: Any = []
+    x_nodes: list[float] = []
+    y_nodes: list[float] = []
+    z_nodes: list[float] = []
     elements = []
-    Potential: Any = []
-    NetDoping: Any = []
-    Electrons: Any = []
-    Holes: Any = []
-    TrappingRate_n: Any = []
-    TrappingRate_p: Any = []
-    Conductive = []
-    Mobility_n = []
-    Mobility_p = []
+    potential_values: list[float] = []
+    doping_values: list[float] = []
+    electron_values: list[float] = []
+    hole_values: list[float] = []
+    electron_rates: list[float] = []
+    hole_rates: list[float] = []
+    Conductive: list[float] = []
+    mobility_n: list[float] = []
+    mobility_p: list[float] = []
     volumes = []
 
     for region in regions:
-        elements.append(_region_elements(device, region, len(x), 3))
+        elements.append(_region_elements(device, region, len(x_nodes), 3))
         region_x = devsim.get_node_model_values(device=device, region=region, name="x")
-        x.extend(region_x)
-        y.extend(devsim.get_node_model_values(device=device, region=region, name="y"))
-        z.extend(devsim.get_node_model_values(device=device, region=region, name="z"))
-        Potential.extend(devsim.get_node_model_values(device=device, region=region, name=U))
-        NetDoping.extend(devsim.get_node_model_values(device=device, region=region, name=Doping))
-        Electrons.extend(devsim.get_node_model_values(device=device, region=region, name=e))
-        Holes.extend(devsim.get_node_model_values(device=device, region=region, name=h))
+        x_nodes.extend(region_x)
+        y_nodes.extend(devsim.get_node_model_values(device=device, region=region, name="y"))
+        z_nodes.extend(devsim.get_node_model_values(device=device, region=region, name="z"))
+        potential_values.extend(devsim.get_node_model_values(device=device, region=region, name=U))
+        doping_values.extend(devsim.get_node_model_values(device=device, region=region, name=Doping))
+        electron_values.extend(devsim.get_node_model_values(device=device, region=region, name=e))
+        hole_values.extend(devsim.get_node_model_values(device=device, region=region, name=h))
         if is_tcad:
             if trapping_rates is not None:
                 rate_n, rate_p = _region_trapping_rates(region, len(region_x), trapping_rates)
-                TrappingRate_n.extend(rate_n)
-                TrappingRate_p.extend(rate_p)
+                electron_rates.extend(rate_n)
+                hole_rates.extend(rate_p)
         else:
-            TrappingRate_n.extend(devsim.get_node_model_values(device=device, region=region, name=trap_n))
-            TrappingRate_p.extend(devsim.get_node_model_values(device=device, region=region, name=trap_p))
+            electron_rates.extend(devsim.get_node_model_values(device=device, region=region, name=trap_n))
+            hole_rates.extend(devsim.get_node_model_values(device=device, region=region, name=trap_p))
             Conductive.extend(conductive_of_region(device, region))
             volumes.extend(devsim.get_node_model_values(device=device, region=region, name="NodeVolume"))
-            Mobility_n.extend(devsim.get_node_model_values(device=device, region=region, name="ElectronLowFieldMobility"))
-            Mobility_p.extend(devsim.get_node_model_values(device=device, region=region, name="HoleLowFieldMobility"))
+            mobility_n.extend(devsim.get_node_model_values(device=device, region=region, name="ElectronLowFieldMobility"))
+            mobility_p.extend(devsim.get_node_model_values(device=device, region=region, name="HoleLowFieldMobility"))
             permittivity = float(devsim.get_parameter(device=device, region=region, name="Permittivity"))
 
     if not is_tcad and axes is not None and "z" in axes:
         # The undepleted bulk at this bias, per area: its mean width over the
         # span of the mesh across the depth, and its resistance times its
         # area, which a run takes with the area of the device.
-        coordinates = dict(zip(axes, (x, y, z)))
+        coordinates = dict(zip(axes, (x_nodes, y_nodes, z_nodes)))
         span = 1.0
         for axis in axes:
             if axis != "z":
                 span *= float(np.max(coordinates[axis]) - np.min(coordinates[axis]))
-        width, resistance = undepleted_layer_of_mesh(volumes, span, Electrons, Holes, NetDoping, Mobility_n, Mobility_p)
+        width, resistance = undepleted_layer_of_mesh(volumes, span, electron_values, hole_values, doping_values, mobility_n, mobility_p)
         layer = {
             "voltage_V": float(v),
             "undepleted_width_um": width * 1e4,
@@ -664,16 +665,16 @@ def milestone_save_3D(device, v, path, is_tcad, is_flip=False, axes=None, trappi
             json.dump(layer, file, indent=2)
         save_solved(path, "undepleted", float(v))
 
-    x = geometry_scale * np.array(x)
-    y = geometry_scale * np.array(y)
-    z = geometry_scale * np.array(z)
-    Potential = np.array(Potential)
-    NetDoping = np.array(NetDoping)
-    Electrons = np.array(Electrons)
-    Holes = np.array(Holes)
+    x = geometry_scale * np.array(x_nodes)
+    y = geometry_scale * np.array(y_nodes)
+    z = geometry_scale * np.array(z_nodes)
+    Potential = np.array(potential_values)
+    NetDoping = np.array(doping_values)
+    Electrons = np.array(electron_values)
+    Holes = np.array(hole_values)
     if save_trapping:
-        TrappingRate_n = np.array(TrappingRate_n, dtype=float)
-        TrappingRate_p = np.array(TrappingRate_p, dtype=float)
+        TrappingRate_n = np.array(electron_rates, dtype=float)
+        TrappingRate_p = np.array(hole_rates, dtype=float)
 
     elements = np.concatenate(elements)
     points = np.column_stack([x, y, z])
@@ -703,7 +704,7 @@ def milestone_save_3D(device, v, path, is_tcad, is_flip=False, axes=None, trappi
         "dimension": 3,
     }
 
-    fields = {
+    fields: dict[str, np.ndarray | list[float]] = {
         "Potential": Potential,
         "Electrons": Electrons,
         "Holes": Holes,
@@ -732,25 +733,25 @@ def milestone_save_wf_3D(device, v, path, contact_name, is_tcad, is_flip=False, 
     save_wf_path = os.path.join(path, contact_name)
     create_path(save_wf_path)
 
-    x: Any = []
-    y: Any = []
-    z: Any = []
+    x_nodes: list[float] = []
+    y_nodes: list[float] = []
+    z_nodes: list[float] = []
     elements = []
-    Potential: Any = []
+    potential_values: list[float] = []
 
     regions = _semiconductor_regions(device, _SKIP_MATERIALS)
     _require_regions(regions, 3, weighting=True)
     for region in regions:
-        elements.append(_region_elements(device, region, len(x), 3))
-        x.extend(devsim.get_node_model_values(device=device, region=region, name="x"))
-        y.extend(devsim.get_node_model_values(device=device, region=region, name="y"))
-        z.extend(devsim.get_node_model_values(device=device, region=region, name="z"))
-        Potential.extend(devsim.get_node_model_values(device=device, region=region, name="Potential"))
+        elements.append(_region_elements(device, region, len(x_nodes), 3))
+        x_nodes.extend(devsim.get_node_model_values(device=device, region=region, name="x"))
+        y_nodes.extend(devsim.get_node_model_values(device=device, region=region, name="y"))
+        z_nodes.extend(devsim.get_node_model_values(device=device, region=region, name="z"))
+        potential_values.extend(devsim.get_node_model_values(device=device, region=region, name="Potential"))
 
-    x = np.array(x)
-    y = np.array(y)
-    z = np.array(z)
-    Potential = np.array(Potential)
+    x = np.array(x_nodes)
+    y = np.array(y_nodes)
+    z = np.array(z_nodes)
+    Potential = np.array(potential_values)
 
     elements = np.concatenate(elements)
     points = np.column_stack([x, y, z])
@@ -776,7 +777,7 @@ def milestone_save_wf_3D(device, v, path, contact_name, is_tcad, is_flip=False, 
     metadata['contact_name'] = contact_name
 
     with open(field_pickle_path(save_wf_path, "Potential", v), 'wb') as file:
-        data: dict[str, Any] = {}
+        data: dict[str, object] = {}
         data['values'] = Potential
         data['points'] = points.tolist()
         data['metadata'] = metadata
@@ -818,26 +819,25 @@ def save_milestone(
     axes=None,
     trapping_rates=None,
 ):
+    if dimension not in (1, 2, 3):
+        return
+    if is_wf not in (True, False):
+        print("==========RASER info ==========\nis_wf only has 2 values, True or False\n==========Error=========")
+        return
     if dimension == 1:
-        if is_wf == True:  # noqa: E712 - np.bool_ and 1 count as True
+        if is_wf:
             milestone_save_wf_1D(device, v, path, contact_name, is_tcad)
-        elif is_wf == False:  # noqa: E712 - np.bool_ and 0 count as False
+        else:
             milestone_save_1D(device, v, path, is_tcad, trapping_rates=trapping_rates)
-        else:
-            print("==========RASER info ==========\nis_wf only has 2 values, True or False\n==========Error=========")
     if dimension == 2:
-        if is_wf == True:  # noqa: E712 - np.bool_ and 1 count as True
+        if is_wf:
             milestone_save_wf_2D(device, v, path, contact_name, is_tcad, is_flip, cells_either_side, axes=axes)
-        elif is_wf == False:  # noqa: E712 - np.bool_ and 0 count as False
-            milestone_save_2D(device, v, path, is_tcad, is_flip, axes=axes, trapping_rates=trapping_rates)
         else:
-            print("==========RASER info ==========\nis_wf only has 2 values, True or False\n==========Error=========")
+            milestone_save_2D(device, v, path, is_tcad, is_flip, axes=axes, trapping_rates=trapping_rates)
     if dimension == 3:
-        if is_wf == True:  # noqa: E712 - np.bool_ and 1 count as True
+        if is_wf:
             milestone_save_wf_3D(device, v, path, contact_name, is_tcad, is_flip=is_flip, axes=axes)
-        elif is_wf == False:  # noqa: E712 - np.bool_ and 0 count as False
+        else:
             milestone_save_3D(
                 device, v, path, is_tcad, is_flip=is_flip, axes=axes, trapping_rates=trapping_rates
             )
-        else:
-            print("==========RASER info ==========\nis_wf only has 2 values, True or False\n==========Error=========")
