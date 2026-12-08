@@ -193,9 +193,7 @@ def test_a_tilted_offset_slot_has_the_predicted_entry_and_exit_points(facing) ->
         assert event["z_start"][first] == pytest.approx(entry_face, abs=1e-6)
         ends = [
             2 * midpoint - start
-            for midpoint, start in zip(
-                event["z"], event["z_start"], strict=True
-            )
+            for midpoint, start in zip(event["z"], event["z_start"], strict=True)
         ]
         exited += any(abs(end - exit_face) <= 1e-6 for end in ends)
     assert exited >= 0.8 * len(events)
