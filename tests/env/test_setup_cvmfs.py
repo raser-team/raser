@@ -196,3 +196,23 @@ def test_el9_route_takes_root_from_lcg_view(tmp_path: Path) -> None:
     )
     assert overridden["G4PPYY_INCLUDE_DIRS"] == "/custom/el9/include"
     assert overridden["APPTAINERENV_G4PPYY_INCLUDE_DIRS"] == "/custom/el9/include"
+
+
+@pytest.mark.parametrize("route", ["conda", "ubuntu", "el9"])
+def test_unexported_g4ppyy_include_dirs_override_is_exported(
+    tmp_path: Path, route: str
+) -> None:
+    repo = _setup_fake_repo(tmp_path, route=route)
+    script = shlex.quote(str(repo / "env" / "setup_cvmfs.sh"))
+    cmd = (
+        "set -e; G4PPYY_INCLUDE_DIRS=/custom/include; "
+        f". {script} {shlex.quote(route)} >/dev/null; printenv G4PPYY_INCLUDE_DIRS"
+    )
+    result = subprocess.run(
+        ["/bin/bash", "--noprofile", "--norc", "-c", cmd],
+        capture_output=True,
+        text=True,
+        env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)},
+    )
+    assert result.returncode == 0
+    assert result.stdout.strip() == "/custom/include"

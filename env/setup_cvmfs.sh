@@ -73,6 +73,8 @@ if [ -z "${G4PPYY_INCLUDE_DIRS:-}" ]; then
     done
     [ -n "$raser_g4ppyy_include_dirs" ] && export G4PPYY_INCLUDE_DIRS=$raser_g4ppyy_include_dirs
     unset raser_g4ppyy_include_dirs raser_inc_prefix
+else
+    export G4PPYY_INCLUDE_DIRS
 fi
 if [ -n "${RASER_CLHEP_PREFIX:-}" ]; then
     export G4PPYY_LIBRARY_DIRS=${G4PPYY_LIBRARY_DIRS:-$RASER_CLHEP_PREFIX/lib}
