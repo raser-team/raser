@@ -483,6 +483,8 @@ def test_removed_cli_flags_exit_with_argparse_error_and_leave_config_unchanged(
 @pytest.mark.parametrize(
     ("argv", "expected"),
     [
+        (["-b", "model", "--draw", "Si"], "raser model: does not support -b/--batch"),
+        (["-t", "model", "--draw", "Si"], "raser model: does not support -t/--test"),
         (
             ["-b", "device", "--draw", "HPK-Si-PiN"],
             "raser device: does not support -b/--batch",

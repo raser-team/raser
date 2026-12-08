@@ -81,6 +81,7 @@ RASER 画的每一张图，不论出自哪个环节、实验还是资产，也�
 | 单个扫描点的统计图 | 这个点的 `analysis` 节点里的 `plots/` |
 | 跨扫描点的趋势图 | `<实验>/analysis/` |
 | 前端电路的原理图和冲击响应 | 电路资产 `work/<电路名>/plots/` |
+| 材料模型的曲线 | `work/model/<材料>/plots/` |
 | `raser <环节> --draw <对象>` 只画对象本身的图 | 该对象的文件夹里的 `plots/`，例如 `work/<器件>/plots/` |
 
 按扫描点看图时，从视图 `<实验>/points/<点名>/<环节>/<作业号>/plots/` 进去，它指向的就是上表的节点；field 和 analysis 每个点只有一个节点，视图是 `<实验>/points/<点名>/field/plots/` 和 `<实验>/points/<点名>/analysis/plots/`。

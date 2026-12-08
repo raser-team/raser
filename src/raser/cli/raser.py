@@ -25,6 +25,7 @@ from raser.supports.paths import work_root
 LIBRARY = {  # command of the library -> the module that registers it
     "analysis": "raser.stages.stage_commands",
     "device": "raser.core.device.draw",
+    "model": "raser.core.model.draw",
     "field": "raser.stages.field",
     "deposit": "raser.stages.stage_commands",
     "current": "raser.stages.stage_commands",

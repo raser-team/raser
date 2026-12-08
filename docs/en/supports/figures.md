@@ -81,6 +81,7 @@ When plotting several curves of the same kind in one figure: ordered curves (suc
 | Per-point statistical plots | `plots/` inside that point's `analysis` node |
 | Cross-point trend plots | `<experiment>/analysis/` |
 | Front-end circuit schematic and impulse response | Circuit asset `work/<circuit>/plots/` |
+| Curves of the material models | `work/model/<material>/plots/` |
 | Object-only figures from `raser <stage> --draw <object>` | `plots/` inside that object's folder, such as `work/<device>/plots/` |
 
 When inspecting figures by scan point, enter through the view `<experiment>/points/<point>/<stage>/<job>/plots/`, which points to the corresponding node in the table above; `field` and `analysis` have only one node per point, with views `<experiment>/points/<point>/field/plots/` and `<experiment>/points/<point>/analysis/plots/`.

@@ -24,13 +24,13 @@
 | `raser analysis [路径]`（短命令 `ana`） | 在当前文件夹或给定路径的实验上跑到 `analysis`（统计效率、时间分辨，并在 `<实验>/analysis/` 下出趋势图），缺的上游自动补上 | [stages/analysis.md](stages/analysis.md) |
 | `raser status [路径]` | 打印 project 的参数表：各实验、各扫描点、各环节的状态和节点号 | [lifecycle/slices.md](lifecycle/slices.md) |
 | `raser new --from <示例> <路径>` | 把 `examples/<示例>` 的 `config.json` 和 `device.json` 原位复制成新 project，不带运行写出的结果，之后和示例互不影响 | [lifecycle/experiments.md](lifecycle/experiments.md) |
-| `raser model --draw <模型>` | 画迁移率、碰撞电离系数等随电场、温度、掺杂的曲线 | [core/model.md](core/model.md) |
+| `raser model --draw <材料>` | 画材料（`Si`、`SiC` 或 `Diamond`）的漂移速度随电场、温度的曲线和碰撞电离系数随电场的曲线，存进 `work/model/<材料>/plots/` | [core/model.md](core/model.md) |
 | `raser device --draw <器件>` | 画几何、电极、掺杂，存进 `work/<器件>/plots/` | [core/device.md](core/device.md) |
 | `raser <环节> --draw <对象>` | 画本环节的对象，例如 `readout` 画原理图和冲击响应，`field` 画网格和网格节点上的掺杂 | [stages/README.md](stages/README.md) |
 
 ## 全局选项
 
-- `-b`：把运行作业提交到集群队列；与绘图命令（`device --draw`）不兼容，联用时报错退出。
+- `-b`：把运行作业提交到集群队列；与绘图命令（`model --draw`、`device --draw`）不兼容，联用时报错退出。
 - `-t`：与 `-b` 联用，只检查并预览提交信息，不真正提交作业；与上述绘图命令联用时报错退出。
 - `-mem <档位>`：与 `-b` 联用，每个作业申请 `8000 × <档位>` MB 内存，默认 `1`；`-bb`、`-bbb` 连写时档位取 `b` 的个数和 `-mem` 中较大的一个。
 - `--help`：打印顶层或子命令的帮助信息并退出。
