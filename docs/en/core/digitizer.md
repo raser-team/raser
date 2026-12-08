@@ -54,7 +54,7 @@ where:
 - $c$: code, taking values $0, 1, \dots, 2^N - 1$;
 - $\hat V$: voltage reconstructed from the code, $\text{V}$, taken at the midpoint of the bin.
 
-The lower rail maps to code $0$ and the upper rail to $2^N-1$. The clipped count includes samples with $V<V_-$ or $V\ge V_+$. The ADC requires a finite range center, finite rails that strictly bracket the center, and a finite positive $\text{LSB}$. A `NaN` input voltage raises an error. On unclipped samples, the root-mean-square quantization error $V - \hat V$ is $\text{LSB}/\sqrt{12}$ (Ref. [3]).
+The lower rail maps to code $0$ and the upper rail to $2^N-1$. The clipped count includes samples with $V<V_-$ or $V\ge V_+$. The ADC requires a finite range center, finite rails that strictly bracket the center, and a finite positive $\text{LSB}$. Input voltages must be finite. Codes are clipped to $[0, 2^N-1]$ before conversion to `int16`. On unclipped samples, the root-mean-square quantization error $V - \hat V$ is $\text{LSB}/\sqrt{12}$ (Ref. [3]).
 
 ### Range from the Waveforms
 

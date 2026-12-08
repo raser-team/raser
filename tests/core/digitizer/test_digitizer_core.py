@@ -1,3 +1,5 @@
+import warnings
+
 import h5py
 import numpy as np
 import pytest
@@ -229,3 +231,32 @@ def test_legacy_digitizer_file_with_non_finite_lsb_is_refused(tmp_path):
 
     with pytest.raises(ValueError, match="missing digitizer attribute 'range_from'"):
         read_digitized(path)
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf])
+def test_quantize_refuses_non_finite_samples(bad):
+    with pytest.raises(ValueError, match="finite voltages"):
+        quantize(np.array([[0.0, bad]]), settings("none"))
+
+
+def test_quantize_clips_extreme_outliers_to_correct_rails_without_overflow():
+    narrow = DigitizerSettings.from_component(
+        "test",
+        {
+            "channels": 2,
+            "bits": 8,
+            "max_sampling_rate_GSps": 20,
+            "response": "none",
+            "aperture_jitter_ps": 0,
+        },
+        20,
+        2.0e-24 * 256 / 255,
+        0.0,
+    )
+    volts = np.array([[-1.0e-24, 1.0e-24, 0.02, -0.02], [-0.02, 0.02, 0.02, -1.0e-24]])
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        codes, clipped = quantize(volts, narrow)
+    assert not caught
+    assert codes.tolist() == [[0, 255, 255, 0], [0, 255, 255, 0]]
+    assert clipped.tolist() == [2, 3]

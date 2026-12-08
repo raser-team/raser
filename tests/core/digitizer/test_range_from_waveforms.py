@@ -1,6 +1,7 @@
 """The range of a digitizer: from the waveforms, from config.json, or unset."""
 
 import re
+import warnings
 
 import numpy as np
 import pytest
@@ -223,3 +224,43 @@ def test_an_event_of_one_sampling_point_is_refused_for_its_count(tmp_path):
     _append(readout_path, 1, np.array([[0.01, 0.02]]))
     with pytest.raises(ValueError, match="needs at least 2"):
         _digitize(readout_path, tmp_path / "digitizer.h5", _settings())
+
+
+# Deliberate change: casting float codes to int64 before clipping, which wraps
+# positive outliers on a very narrow auto-range down to code 0.
+def test_narrow_auto_range_clips_large_positive_and_negative_outliers_to_rails(
+    tmp_path,
+):
+    limit = 1.0e-24
+    readout_path = tmp_path / "narrow-readout.h5"
+    for number in range(10):
+        append_waveforms(
+            readout_path,
+            ["a", "b"],
+            DT,
+            0.0,
+            EventWaveforms(
+                number, 0.0, np.array([[-limit] * 4, [limit] * 4], dtype=float)
+            ),
+            pulse_edge=["falling", "rising"],
+        )
+    append_waveforms(
+        readout_path,
+        ["a", "b"],
+        DT,
+        0.0,
+        EventWaveforms(10, 0.0, np.array([[-0.02] * 4, [0.02] * 4], dtype=float)),
+        pulse_edge=["falling", "rising"],
+    )
+    output = tmp_path / "narrow-digitizer.h5"
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        _digitize(readout_path, output, _settings())
+
+    assert not [w for w in caught if issubclass(w.category, RuntimeWarning)]
+    result = read_digitized(output)
+    assert result.range_from == "waveforms"
+    assert result.range_beyond == 1
+    assert result.events[0].code.tolist() == [[0] * 3, [255] * 3]
+    assert result.events[-1].code.tolist() == [[0] * 3, [255] * 3]
+    assert result.events[-1].clipped.tolist() == [3, 3]
