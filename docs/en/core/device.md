@@ -206,7 +206,7 @@ The device file has no `mesh` section: geometry (layer thicknesses, materials, a
 | `SICAR-1-PiN` | SiC `planar` device |
 | `SiC_DC-RSD_strip` | SiC `lgadstrip` device |
 | `SCIPP-DJ-LGAD-3-strip` | Si `lgadstrip` device, 3-channel SCIPP DJ-LGAD strip detector (pitch `20 um`, extrapolated from the 1D design to a 2D strip layout) |
-| `TAICHU3` | Si `pixel` device; no mesh is shipped, so only pure-diffusion and analytic-field workflows apply |
+| `TAICHU3` | Si `pixel` device; no built-in solver mesh is configured |
 
 ### Input/Output Files and Plot Outputs
 

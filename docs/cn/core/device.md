@@ -206,7 +206,7 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 | `SICAR-1-PiN` | SiC `planar` 器件 |
 | `SiC_DC-RSD_strip` | SiC `lgadstrip` 器件 |
 | `SCIPP-DJ-LGAD-3-strip` | Si `lgadstrip` 器件，三通道 SCIPP DJ-LGAD 条形探测器（间距 `20 um`，由一维设计外推为二维条带） |
-| `TAICHU3` | Si `pixel` 器件；网格暂缺，仅支持纯扩散与解析场流程 |
+| `TAICHU3` | Si `pixel` 器件；未配置内置求解网格 |
 
 ### 输入输出文件与绘图输出
 
