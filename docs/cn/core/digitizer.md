@@ -156,11 +156,15 @@ $\varphi$、$\delta_k$ 和纯噪声由 `digitizer` 自己的种子抽取。这�
 | `sampling_period` | `float64` | $\text{s}$ | 采样间隔 $T_s$ |
 | `lsb_V` | `float64` | $\text{V}$ | 每档电压 $\text{LSB}$ |
 | `offset_V` | `float64` | $\text{V}$ | 量程中心 $V_{\text{off}}$ |
+| `range_from` | 字符串 | 无 | 量程来源：`"config"`、`"waveforms"` 或 `"none"` |
+| `range_beyond` | 整数 | 个 | 由波形定量程时，采样极值超出 `lower` 或 `upper` 的事例数；`range_from` 为 `"config"` 或 `"none"` 时为 0 |
 | `bits` | 整数 | 位 | ADC 位数 $N$ |
 | `channels` | 整数 | 个 | 一台设备的通道数 |
 | `pre_window` | `float64` | $\text{s}$ | 前段长度，照抄 `readout` 文件 |
 | `pulse_edge` | 变长字符串数组 | 无 | 与 `electrodes` 一一对应的脉冲方向，照抄 `readout` 文件 |
 | `device` | 字符串 | 无 | 所用的数字化器组件名 |
+
+读取仅固定量程的旧版稀疏 `digitizer.h5` 时，若核心属性（含 `pre_window` 及有限且 `lsb_V > 0` 的量程属性）齐全而同时缺少 `range_from` 与 `range_beyond`，按旧固定量程布局视为 `range_from = "config"`、`range_beyond = 0`；仅缺其一或任一核心属性缺失仍报错。
 
 **数据集（Datasets）**
 

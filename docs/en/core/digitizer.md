@@ -156,11 +156,15 @@ The digitizer stage writes this module's output to `nodes/digitizer/<node_id>/di
 | `sampling_period` | `float64` | $\text{s}$ | Sampling period $T_s$ |
 | `lsb_V` | `float64` | $\text{V}$ | Voltage per code step $\text{LSB}$ |
 | `offset_V` | `float64` | $\text{V}$ | Center of the range $V_{\text{off}}$ |
+| `range_from` | string | none | Where the range came from: `"config"`, `"waveforms"`, or `"none"` |
+| `range_beyond` | integer | events | Events with sampled extrema outside `lower` or `upper` when the waveforms set the range; 0 when `range_from` is `"config"` or `"none"` |
 | `bits` | integer | bits | ADC bit depth $N$ |
 | `channels` | integer | count | Number of channels per unit |
 | `pre_window` | `float64` | $\text{s}$ | Pre-window length, copied verbatim from the `readout` file |
 | `pulse_edge` | variable-length string array | none | Pulse direction corresponding one-to-one with `electrodes`, copied verbatim from the `readout` file |
 | `device` | string | none | Name of the digitizer component used |
+
+When reading an older fixed-range sparse `digitizer.h5` that has all core attributes (including `pre_window` and finite `lsb_V > 0`, `offset_V`) but lacks both `range_from` and `range_beyond`, `read_digitized` treats it as the fixed-range layout with `range_from = "config"` and `range_beyond = 0`; missing only one of the two or any core attribute still raises an error.
 
 **Datasets**
 

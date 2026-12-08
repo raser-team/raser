@@ -207,7 +207,9 @@ def append_digitized(
             float(file.attrs["sampling_period"]) != attributes.sampling_period
             or not _same_number(float(file.attrs["lsb_V"]), attributes.lsb_V)
             or not _same_number(float(file.attrs["offset_V"]), attributes.offset_V)
-            or str(file.attrs.get("range_from")) != attributes.range_from
+            or "range_from" not in file.attrs
+            or str(file.attrs["range_from"]) != attributes.range_from
+            or "range_beyond" not in file.attrs
             or int(file.attrs["range_beyond"]) != attributes.range_beyond
             or int(file.attrs["bits"]) != attributes.bits
             or int(file.attrs["channels"]) != attributes.channels
@@ -250,8 +252,6 @@ def read_digitized(path):
             "sampling_period",
             "lsb_V",
             "offset_V",
-            "range_from",
-            "range_beyond",
             "bits",
             "device",
             "channels",
@@ -268,10 +268,21 @@ def read_digitized(path):
         period = float(file.attrs["sampling_period"])
         lsb = float(file.attrs["lsb_V"])
         offset = float(file.attrs["offset_V"])
-        range_from = file.attrs["range_from"]
-        if isinstance(range_from, bytes):
-            range_from = range_from.decode()
-        range_beyond = int(file.attrs["range_beyond"])
+        has_range_from = "range_from" in file.attrs
+        has_range_beyond = "range_beyond" in file.attrs
+        if has_range_from != has_range_beyond:
+            missing_attr = "range_beyond" if has_range_from else "range_from"
+            raise ValueError(f"{path} is missing digitizer attribute {missing_attr!r}")
+        if has_range_from:
+            range_from = file.attrs["range_from"]
+            if isinstance(range_from, bytes):
+                range_from = range_from.decode()
+            range_beyond = int(file.attrs["range_beyond"])
+        else:
+            if not (math.isfinite(lsb) and lsb > 0 and math.isfinite(offset)):
+                raise ValueError(f"{path} is missing digitizer attribute 'range_from'")
+            range_from = "config"
+            range_beyond = 0
         bits = int(file.attrs["bits"])
         device = file.attrs["device"]
         if isinstance(device, bytes):

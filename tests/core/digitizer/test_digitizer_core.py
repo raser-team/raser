@@ -11,6 +11,9 @@ from raser.core.digitizer.digital_waveforms import (
 from raser.core.digitizer.quantize import quantize, to_volts
 from raser.core.digitizer.sampling import sample
 from raser.core.digitizer.settings import DigitizerSettings
+from raser.core.trigger.conditions import TriggerConditions
+from raser.core.trigger.job import read_triggered, write_triggered
+from raser.stages.reconstruction import recorded_waveforms
 
 
 def settings(response="brickwall"):
@@ -155,3 +158,74 @@ def test_digitizer_file_without_pre_window_is_not_read(tmp_path):
         f"{path} has no pre_window: the digitizer of this version did not write "
         "it; run the digitizer again"
     )
+
+
+def _baseline_sparse_file(path):
+    """Write a sparse digitizer file matching the baseline fixed-range layout."""
+    config = settings("none")
+    codes, clipped = quantize(np.array([[-0.05, 0.25, 0.30]]), config)
+    append_digitized(
+        path,
+        ["a"],
+        DigitizerFileSettings.from_settings(config, "test", 15.0e-9, "config", 0),
+        EventDigitized(7, codes, clipped, np.array([2.0e-9]), ["a"], np.array([False])),
+        ["rising"],
+    )
+    with h5py.File(path, "a") as file:
+        del file.attrs["range_from"]
+        del file.attrs["range_beyond"]
+    return config, codes
+
+
+def test_baseline_sparse_digitizer_file_is_read_and_used_downstream(tmp_path):
+    path = tmp_path / "baseline-digitizer.h5"
+    config, codes = _baseline_sparse_file(path)
+
+    result = read_digitized(path)
+    assert result.range_from == "config"
+    assert result.range_beyond == 0
+    assert result.pre_window == 15.0e-9
+    assert result.lsb_V == pytest.approx(config.lsb_V)
+    assert result.offset_V == pytest.approx(config.offset_V)
+    assert len(result.events) == 1
+    assert result.events[0].event == 7
+    np.testing.assert_array_equal(result.events[0].code, codes)
+    np.testing.assert_array_equal(result.events[0].t0, [2.0e-9])
+
+    trigger_path = tmp_path / "trigger.h5"
+    conditions = TriggerConditions.from_component(
+        {"mode": "edge", "source": "CH1", "level_V": 0.1, "slope": "rising"}
+    )
+    write_triggered(path, trigger_path, conditions, tmp_path / "plots")
+    triggered = read_triggered(trigger_path)
+    assert triggered.event.tolist() == [7]
+
+    waveforms = recorded_waveforms(path, trigger_path)
+    assert len(waveforms.events) == 1
+    assert waveforms.events[0].event == 7
+    expected_volts = to_volts(codes, config.bits, config.lsb_V, config.offset_V)
+    np.testing.assert_allclose(waveforms.events[0].voltage, expected_volts)
+    np.testing.assert_allclose(
+        waveforms.events[0].t0, [2.0e-9 - 0.5 * config.period_s]
+    )
+
+
+@pytest.mark.parametrize("removed", ["range_from", "range_beyond"])
+def test_digitizer_file_missing_only_one_range_attribute_is_refused(tmp_path, removed):
+    path = tmp_path / "partial.h5"
+    _digitized_file(path, 15.0e-9)
+    with h5py.File(path, "a") as file:
+        del file.attrs[removed]
+
+    with pytest.raises(ValueError, match=f"missing digitizer attribute '{removed}'"):
+        read_digitized(path)
+
+
+def test_legacy_digitizer_file_with_non_finite_lsb_is_refused(tmp_path):
+    path = tmp_path / "legacy-nan.h5"
+    _baseline_sparse_file(path)
+    with h5py.File(path, "a") as file:
+        file.attrs["lsb_V"] = float("nan")
+
+    with pytest.raises(ValueError, match="missing digitizer attribute 'range_from'"):
+        read_digitized(path)
