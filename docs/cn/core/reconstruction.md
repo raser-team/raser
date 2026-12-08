@@ -139,7 +139,7 @@ $$(x_p, y_p) = \bigl((i_x + 0.5)\,p_x,\ (i_y + 0.5)\,p_y\bigr), \qquad (\bar{x}_
 | --- | --- | --- | --- |
 | `EDGE_SIGN` | `"rising"`: `1.0`；`"falling"`: `-1.0` | 无量纲 | `event_table.py`：将扣除基线后的净波形 `net` 翻转为正向脉冲的极性乘子 |
 | `CFD` | `0.5` | 无量纲 | `event.py`：`InputWaveform` 构造函数的默认恒比定时分数 |
-| `cfd_label(fraction)` | `f"CFD{100 * fraction:g}"` | 无 | `event.py`：恒比定时结果的键名，百分数取六位有效数字（`0.5` 为 `"CFD50"`，`0.125` 为 `"CFD12.5"`）；`InputWaveform.data` 用 `cfd_label(CFD)` |
+| `cfd_label(fraction)` | `f"CFD{100 * float(fraction):g}"` | 无 | `event.py`：恒比定时结果的键名，比例先转成 Python `float`（`np.float32` 的比例与它存进表里的 `float64` 值同键），百分数取六位有效数字（`0.5` 为 `"CFD50"`，`0.125` 为 `"CFD12.5"`）；`InputWaveform.data` 用 `cfd_label(CFD)` |
 | `EVENT_COLUMNS` | `("event", "selected", "cluster_size", "cluster_center")` | 无 | `event_table.py`：`EventTable` 中按事例的一维数据集列名元组 |
 | `ELECTRODE_COLUMNS` | `("traced", "baseline", "noise", "amplitude", "above", "ToA", "ToT", "CoG", "area")` | 无 | `event_table.py`：`EventTable` 中按事例与电极的二维数据集列名元组 |
 | `KINDS` | `"event"`, `"cluster_size"`: `"int64"`；`"selected"`, `"traced"`, `"above"`: `"bool"`；其余列缺省: `"float64"` | 无 | `event_table.py`：`event_table` 生成各列 NumPy 数组的数据类型映射 |

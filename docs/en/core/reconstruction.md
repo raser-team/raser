@@ -139,7 +139,7 @@ The table below lists all built-in constants and hard-coded values in `event.py`
 | --- | --- | --- | --- |
 | `EDGE_SIGN` | `"rising"`: `1.0`; `"falling"`: `-1.0` | dimensionless | `event_table.py`: polarity multiplier that flips the baseline-subtracted waveform `net` into a positive pulse |
 | `CFD` | `0.5` | dimensionless | `event.py`: default constant-fraction timing fraction in the `InputWaveform` constructor |
-| `cfd_label(fraction)` | `f"CFD{100 * fraction:g}"` | none | `event.py`: key name of a constant-fraction timing result, the percentage to six significant digits (`"CFD50"` for `0.5`, `"CFD12.5"` for `0.125`); `InputWaveform.data` uses `cfd_label(CFD)` |
+| `cfd_label(fraction)` | `f"CFD{100 * float(fraction):g}"` | none | `event.py`: key name of a constant-fraction timing result; the fraction is first made a Python `float` (an `np.float32` fraction has the key of the `float64` value the table stores for it), then the percentage is taken to six significant digits (`"CFD50"` for `0.5`, `"CFD12.5"` for `0.125`); `InputWaveform.data` uses `cfd_label(CFD)` |
 | `EVENT_COLUMNS` | `("event", "selected", "cluster_size", "cluster_center")` | none | `event_table.py`: tuple of per-event 1D dataset column names in `EventTable` |
 | `ELECTRODE_COLUMNS` | `("traced", "baseline", "noise", "amplitude", "above", "ToA", "ToT", "CoG", "area")` | none | `event_table.py`: tuple of per-event, per-electrode 2D dataset column names in `EventTable` |
 | `KINDS` | `"event"`, `"cluster_size"`: `"int64"`; `"selected"`, `"traced"`, `"above"`: `"bool"`; default for remaining columns: `"float64"` | none | `event_table.py`: NumPy dtype mapping used by `event_table` for each column |

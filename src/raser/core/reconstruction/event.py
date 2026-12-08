@@ -9,7 +9,7 @@ CFD = 0.5 # partition
 def cfd_label(fraction):
     """The key of the constant-fraction time at `fraction`: its percentage
     to six significant digits, CFD50 for 0.5 and CFD12.5 for 0.125."""
-    return f"CFD{100 * fraction:g}"
+    return f"CFD{100 * float(fraction):g}"
 
 
 def cfd_labels(fractions):

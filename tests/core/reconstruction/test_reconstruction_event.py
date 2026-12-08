@@ -71,14 +71,24 @@ def test_constant_fraction_keys_name_the_percentage() -> None:
 
 
 # Deliberate change: the `cfd_labels(fractions)` line in event_table dropped,
-# or the comparison of the number of keys in cfd_labels dropped.
-@pytest.mark.parametrize("fractions", [(0.2, 0.5, 0.2), (0.2, 0.2000001)])
-def test_fractions_of_one_key_are_refused(fractions) -> None:
+# or the comparison of the number of keys in cfd_labels dropped; for the
+# float32 fractions, `float(fraction)` in cfd_label dropped (their percentages
+# are 20.0002 and 20.0003 in float32, and the table is made; the table keeps
+# them as float64, both 20.0003, and its times cannot be read).
+@pytest.mark.parametrize(
+    "fractions, key",
+    [
+        ((0.2, 0.5, 0.2), "CFD20"),
+        ((0.2, 0.2000001), "CFD20"),
+        ((np.float32(0.2000025), np.float32(0.20000252)), "CFD20.0003"),
+    ],
+)
+def test_fractions_of_one_key_are_refused(fractions, key) -> None:
     waveforms = Waveforms(
         ["a"], 1.0e-9, [EventWaveforms(0, 0.0, np.array([np.concatenate([np.zeros(50), TRIANGLE])]), ["a"])], ["rising"], 50.0e-9
     )
 
-    with pytest.raises(ValueError, match="two of them have the same key among .*'CFD20'"):
+    with pytest.raises(ValueError, match=f"two of them have the same key among .*'{key}'"):
         event_table(waveforms, 0.5, 0.5, fractions, ["rising"])
 
 
