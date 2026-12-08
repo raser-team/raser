@@ -31,7 +31,7 @@ G4SETUP = {
     "source": {"angle": 0},
     "along_beam": ["source", {"gap": 1000}, {"slot": "Device"}],
 }
-SLAB = SimpleNamespace(l_x=100.0, l_y=100.0, l_z=50.0, material="Si")
+SLAB = SimpleNamespace(l_x=100.0, l_y=100.0, l_z=50.0, material="Si", direct_edep=False)
 DEVICES = {"Device": SLAB}
 WINDOWS = {"Device": (None, None)}
 
@@ -112,7 +112,7 @@ def test_conditions_that_do_not_fit_the_slots_are_refused_before_the_run() -> No
             simulate_deposits(DEVICES, source, None, 1, 0, windows, require, window)
 
 
-DEVICE = SimpleNamespace(l_x=100.0, l_y=100.0, l_z=300.0, material="Si")
+DEVICE = SimpleNamespace(l_x=100.0, l_y=100.0, l_z=300.0, material="Si", direct_edep=False)
 
 
 def test_toy_mip_takes_the_step_limit_of_the_g4setup() -> None:
@@ -174,7 +174,7 @@ def test_every_particle_takes_from_the_source_what_it_does_not_give() -> None:
 
 
 def _wide(side_x, side_y=100.0, l_z=50.0):
-    return SimpleNamespace(l_x=side_x, l_y=side_y, l_z=l_z, material="Si")
+    return SimpleNamespace(l_x=side_x, l_y=side_y, l_z=l_z, material="Si", direct_edep=False)
 
 
 def _box(side_x, offset_x=0.0, side_z=10.0):
@@ -232,7 +232,7 @@ def test_generated_fraction_is_the_solid_angle_of_the_cone() -> None:
 def test_an_event_draws_the_same_pairs_whatever_else_is_recorded() -> None:
     from raser.core import seeding
 
-    device = {"Device": SimpleNamespace(l_x=100.0, l_y=100.0, l_z=300.0, material="Si")}
+    device = {"Device": DEVICE}
     source = {"kind": "toy_mip", "landau_sampling": True}
     runs = []
     for edep_min in (None, 0.124):  # about half of the tracks lose more

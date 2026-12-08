@@ -55,15 +55,16 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 
 1. **解析路径与保存字典副本**：调用 `path = device_file(device_name)`（按名称查找失败时在此步抛出 `FileNotFoundError`）。若 `device_dict is None`，调用 `device_json(device_name)` 从磁盘读取字典。将 `copy.deepcopy(device_dict)` 赋给 `self.device_dict`，使器件对象持有的字典与外部传入字典隔离；将 `path.resolve()` 赋给 `self.definition_path`。
 2. **映射顶层键为同名属性**：执行 `self.__dict__.update(self.device_dict)`，将 JSON 顶层的所有键值直接写入实例属性字典。
-3. **提取偏压与辐照嵌套键**：
-   - 计算 `self.voltage = float(self.device_dict['bias']['voltage'])`（$\text{V}$）。若缺少 `'bias'` 或 `'voltage'`，抛出 `KeyError`；若电压值无法转换为 `float`，抛出 `TypeError` 或 `ValueError`。
+3. **校验直接沉积开关并提取偏压与辐照键**：
+   - 省略 `direct_edep` 时，`Detector.direct_edep` 为 `False`。写入该键时只接受 JSON 布尔值 `true`，其他值抛出 `ValueError`。
+   - 直接沉积器件可以省略 `bias`，`self.voltage` 为 `None`。常规器件计算 `self.voltage = float(self.device_dict['bias']['voltage'])`（$\text{V}$）。若缺少 `'bias'` 或 `'voltage'`，抛出 `KeyError`；若电压值无法转换为 `float`，抛出 `TypeError` 或 `ValueError`。
    - 检查 `"irradiation" in self.device_dict`：若为真，令 `self.irradiation_model = self.device_dict['irradiation']['irradiation_model']`、`self.irradiation_flux = self.device_dict['irradiation']['irradiation_flux']`（$\text{cm}^{-2}$；若 `'irradiation'` 字典内缺少 `'irradiation_model'` 或 `'irradiation_flux'`，抛出 `KeyError`）；若为假，令 `self.irradiation_model = None`、`self.irradiation_flux = 0`。
 4. **计算名称、求解维度与三维边界**：
    - 令 `self.det_name = self.device_dict.get('det_name', path.stem)`，并同时令 `self.device = self.det_name`。
-   - 令 `self.dimension = self.device_dict.get('field_dimension', self.device_dict['default_dimension'])`。`default_dimension` 必填，缺少时抛出 `KeyError`。
+   - 直接沉积器件可以省略 `field_dimension` 和 `default_dimension`，`self.dimension` 为 `None`。常规器件令 `self.dimension = self.device_dict.get('field_dimension', self.device_dict['default_dimension'])`。`default_dimension` 必填，缺少时抛出 `KeyError`。
    - 构造边界字典 `self.bound = {'x': (0, self.l_x), 'y': (0, self.l_y), 'z': (0, self.l_z)}`（$\mu\text{m}$）。若 JSON 顶层缺少 `l_x`、`l_y`、`l_z` 中任一键，此处访问同名属性时抛出 `AttributeError`。
 5. **校验读出电极布局与专属键**：
-   - 读取 `self.electrodes = self.device_dict.get('electrodes', 'pad')`。若 `self.electrodes not in ('pad', 'strip', 'pixel')`，抛出 `ValueError`（`` `electrodes` must be pad, strip or pixel, not <electrodes> ``）。
+   - 读取 `self.electrodes = self.device_dict.get('electrodes', 'pad')`。直接沉积器件仅接受 `"pad"`，其他布局抛出 `ValueError`。若 `self.electrodes not in ('pad', 'strip', 'pixel')`，抛出 `ValueError`（`` `electrodes` must be pad, strip or pixel, not <electrodes> ``）。
    - 取 `own = LAYOUT_KEYS[self.electrodes]`，构造缺失必选键列表 `missing = [key for key in own if key not in self.device_dict]`，以及混入的其他布局专属键列表 `foreign = [key for key in ('read_ele_num', 'x_ele_num', 'y_ele_num', 'p_x', 'p_y') if key in self.device_dict and key not in own]`。
    - 若 `missing` 或 `foreign` 非空，抛出 `ValueError`（``<path>: `electrodes` is <electrodes>, which takes the keys <list(own)>; missing <missing>, keys of another layout <foreign>``）。
 6. **派生读出电极数量**：
@@ -108,8 +109,9 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 | `device_dict` | `dict` | 无 | 器件 JSON 字典的深拷贝 |
 | `definition_path` | `Path` | 无 | `device_file(device_name)` 解析并 `resolve()` 后的器件 JSON 绝对路径 |
 | `det_name`, `device` | `str` | 无 | 探测器名称（两者同值，缺省取 `device_file(device_name)` 返回路径的 `stem`，即 `resolve()` 之前的文件名词干） |
-| `dimension` | `int` | 无 | 器件场求解维度（优先取 `field_dimension`，缺省取 `default_dimension`） |
-| `voltage` | `float` | $\text{V}$ | 偏置电压 `float(device_dict["bias"]["voltage"])` |
+| `direct_edep` | `bool` | 无 | 器件是否直接记录能量沉积 |
+| `dimension` | `int \| None` | 无 | 常规器件的场求解维度（优先取 `field_dimension`，缺省取 `default_dimension`）。直接沉积器件为 `None` |
+| `voltage` | `float \| None` | $\text{V}$ | 常规器件的偏置电压 `float(device_dict["bias"]["voltage"])`。直接沉积器件为 `None` |
 | `irradiation_model` | `str \| None` | 无 | 辐照缺陷模型名称（无 `irradiation` 块时为 `None`） |
 | `irradiation_flux` | `float \| int` | $\text{cm}^{-2}$ | 辐照注量（无 `irradiation` 块时为 `0`） |
 | `bound` | `dict[str, tuple]` | $\mu\text{m}$ | 器件三维坐标边界 `{'x': (0, l_x), 'y': (0, l_y), 'z': (0, l_z)}` |
@@ -137,6 +139,7 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 | `det_model` | 无（未给 `capacitance_pF` 时访问 `capacitance` 必选；下游必填） | 无 | 探测器模型标识，取 `"planar"`、`"lgad"`、`"ilgad_planar"`、`"strip"`、`"lgadstrip"`、`"pixel"`、`"lgad_pixel"`、`"lgadpixel"`、`"3D_pixel"`、`"3D_column_series"` 之一；转小写后含 `"3d"` 时平行板电容分支返回 `None` |
 | `material` | 无（`capacitance` 平行板分支及下游必填） | 无 | 半导体材料，取 `"Si"`、`"SiC"`、`"Diamond"` 或 `"GaN"`；平行板电容分支传入 [model.md](model.md) 的 `Material(material)`，相对介电常数只有 `"Si"`、`"SiC"`、`"Diamond"` 三种，`"GaN"` 器件须给出 `capacitance_pF` |
 | `l_x`, `l_y`, `l_z` | 无（必填） | $\mu\text{m}$ | 探测器沿 $x$、$y$、$z$ 方向的全尺寸（$z$ 为厚度方向），用于构造 `bound`、缺省电极尺寸与缺省耗尽层深度 |
+| `direct_edep` | 省略时使用常规器件 | 无 | 写为 `true` 时直接记录能量沉积，电极布局须为 `"pad"` |
 | `electrodes` | `"pad"` | 无 | 读出电极排布方式，取 `"pad"`、`"strip"` 或 `"pixel"` |
 | `read_ele_num` | `"pad"` 下为 `1`；`"pixel"` 下为 `x_ele_num * y_ele_num` | 个 | 读出电极总数，`"strip"` 布局必填（`"pad"` 与 `"pixel"` 布局禁止在 JSON 中出现） |
 | `x_ele_num`, `y_ele_num` | `"pad"` 下为 `1, 1`；`"strip"` 下为 `read_ele_num, 1` | 个 | $x$、$y$ 方向的读出电极数，`"pixel"` 布局必填（`"pad"` 与 `"strip"` 布局禁止在 JSON 中出现） |
@@ -149,7 +152,7 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 
 | 键名 | 默认值 | 单位 | 含义 |
 | --- | --- | --- | --- |
-| `bias` | 无（必填，含必填子键 `"voltage"`） | `"voltage"` 为 $\text{V}$ | 偏置对象，含加偏压电极名 `"electrode"` 和偏置电压 `"voltage"`；构造时将 `float(bias["voltage"])` 提取为 `voltage` 属性 |
+| `bias` | 无（常规器件必填，含必填子键 `"voltage"`） | `"voltage"` 为 $\text{V}$ | 偏置对象，含加偏压电极名 `"electrode"` 和偏置电压 `"voltage"`；构造时将 `float(bias["voltage"])` 提取为 `voltage` 属性 |
 | `temperature` | 无（下游必填） | $\text{K}$ | 探测器工作温度（原样映射为同名属性） |
 | `doping` | 无（场求解或纯扩散收集必填） | $\text{cm}^{-3}$ | 掺杂对象，含沿深度（单位 $\text{cm}$）的 `"Acceptors"`、`"Donors"` 表达式及可选辐照掺杂项 `"Acceptors_ir"`、`"Donors_ir"`（原样映射为同名属性） |
 | `irradiation` | 缺省时 `irradiation_model = None`、`irradiation_flux = 0` | `"irradiation_flux"` 为 $\text{cm}^{-2}$（`neq/cm^2`） | 辐照对象，给出时须同时含 `"irradiation_model"`（`"XingChen"`、`"Perugia"`、`"Schwandt"`、`"CommonDefect"`）和 `"irradiation_flux"`，提取为 `irradiation_model` 与 `irradiation_flux` 属性 |
@@ -174,7 +177,7 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 
 | 键名 | 默认值 | 单位 | 含义 |
 | --- | --- | --- | --- |
-| `default_dimension` | 无（必填） | 无 | 默认场求解维度，取 `1`、`2` 或 `3` |
+| `default_dimension` | 无（常规器件必填） | 无 | 默认场求解维度，取 `1`、`2` 或 `3` |
 | `field_dimension` | `default_dimension` | 无 | 覆盖 `default_dimension` 的场求解维度，构造时赋给 `Detector.dimension` |
 | `area_factor` | 无（下游 `field` 缺省取 `1.0`） | 1D 为 $\text{cm}^2$，2D 为 $\text{cm}$，3D 无量纲 | 将一维或二维求解的 IV、CV 与比阻抗换算为整块器件总值的面积或长度因子（给出时原样映射为同名属性） |
 

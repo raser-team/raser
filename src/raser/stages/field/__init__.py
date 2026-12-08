@@ -21,6 +21,7 @@ from typing import IO
 from typing import cast
 
 from raser.core.device.build_device import Detector
+from raser.core.device.build_device import device_json
 from raser.core.field.assets import field_pickle_path
 from raser.core.field.assets import weighting_contacts
 from raser.core.field.reading import changed
@@ -35,6 +36,17 @@ from raser.lifecycle.workflow import of_run
 from raser.lifecycle.workflow import read_config
 from raser.supports.paths import project_path
 from raser.supports.paths import project_root_context
+
+
+def signal_device(device: dict, device_name: str | Path | None = None) -> Detector:
+    """Build a device for field solving, induced current, or readout."""
+    my_d = Detector(device["det_name"] if device_name is None else device_name, device)
+    if my_d.direct_edep:
+        raise ValueError(
+            f"device {my_d.det_name!r} uses direct_edep: its measurement is deposited energy; "
+            "field, current and readout require a signal device"
+        )
+    return my_d
 
 
 def _solver(kwargs):
@@ -56,7 +68,7 @@ def _bias(kwargs):
     """The bias the command asks for: its option, else the bias of the device."""
     if kwargs["bias"] is not None:
         return float(kwargs["bias"])
-    return Detector(kwargs["det_name"], kwargs["_files"]["device"]).voltage
+    return signal_device(kwargs["_files"]["device"], kwargs["det_name"]).voltage
 
 
 def _solved(kwargs, asset, at):
@@ -87,9 +99,9 @@ def _settings(options, device):
     file for an imported field, else the one given, else the device's), the
     irradiation flux (the device's when none is given), the mode, the linear
     solver, the content of the TCAD file and whether it is flipped."""
+    my_d = signal_device(device)
     if options.get("mode") is None:
         raise ValueError("config.json has no field.mode")
-    my_d = Detector(device["det_name"], device)
     bias = options.get("bias")
     if options.get("input") is not None:
         # devsim stays out of the command line until a solve needs it.
@@ -116,7 +128,7 @@ def find(settings, device):
     """The node of the field of `device` under these settings: a node that
     has its name, asked with them, whose recorded reading the device still
     gives, as `changed` compares it. None when there is none."""
-    my_d = Detector(device["det_name"], device)
+    my_d = signal_device(device)
     for path in sorted(_nodes().glob("*/node.json")):
         if path.parent.name.endswith(".part"):
             continue  # still written, whatever its state says
@@ -146,7 +158,7 @@ def point_name(settings, device):
     """The name of the point of the field under these settings: the bias
     always, the flux when it is not the device's, the mode when it is not
     full, in the order irradiation_flux, mode, voltage."""
-    my_d = Detector(device["det_name"], device)
+    my_d = signal_device(device)
     named = []
     if settings["irradiation_flux"] != nodes.canonical(float(my_d.irradiation_flux)):
         named.append(("irradiation_flux", settings["irradiation_flux"]))
@@ -232,14 +244,14 @@ def _capacitance(kwargs):
 
     from raser.core.field.save_milestone import save_solved
 
-    my_d = Detector(kwargs["det_name"], kwargs["_files"]["device"])
+    my_d = signal_device(kwargs["_files"]["device"], kwargs["det_name"])
     voltage = _bias(kwargs) if kwargs["cv"] is None or kwargs["cv"] is True else float(kwargs["cv"])
     folder = Path(kwargs["_run_path"])
     value, frequency = saved_point.capacitance(my_d, folder, voltage, _solver(kwargs))
     point = {
         "voltage_V": voltage,
         "specific_capacitance_pF": value,
-        "per": {1: "cm^2", 2: "cm", 3: "device"}[my_d.dimension],
+        "per": {1: "cm^2", 2: "cm", 3: "device"}[cast("int", my_d.dimension)],
         "area_factor": float(my_d.device_dict.get("area_factor", 1.0)),
         "frequency_Hz": frequency,
     }
@@ -253,7 +265,7 @@ def _import(kwargs):
     the field at the bias of that file."""
     from raser.core.field import tcad
 
-    my_d = Detector(kwargs["det_name"], kwargs["_files"]["device"])
+    my_d = signal_device(kwargs["_files"]["device"], kwargs["det_name"])
     bias = tcad.import_field(
         kwargs["input"], my_d, kwargs["_run_path"], kwargs["bias"], kwargs["flip"]
     )
@@ -266,7 +278,7 @@ def _complete_import(kwargs):
     capacitances were written has none."""
     from raser.core.field import tcad
 
-    my_d = Detector(kwargs["det_name"], kwargs["_files"]["device"])
+    my_d = signal_device(kwargs["_files"]["device"], kwargs["det_name"])
     bias = tcad.complete_weighting(
         kwargs["input"], my_d, kwargs["_run_path"], kwargs["bias"], kwargs["flip"]
     )
@@ -416,7 +428,7 @@ def outdated(old, record):
         return 'other settings under "field" in the device file'
     if "read" not in old:
         return None  # nothing was solved yet
-    differing = changed(old["read"], Detector(device["det_name"], device))
+    differing = changed(old["read"], signal_device(device))
     return "the device has another " + ", ".join(differing) if differing else None
 
 
@@ -460,6 +472,10 @@ def run(kwargs):
     solve them before its jobs start."""
     folder = Path(kwargs["det_name"]).expanduser()
     if not (folder / "config.json").is_file():
+        if not kwargs.get("job_dir"):
+            device = device_json(kwargs["det_name"])
+            if "direct_edep" in device:
+                signal_device(device, kwargs["det_name"])
         return execute(WORKFLOW, kwargs)
     config = json.loads((folder / "config.json").read_text())
     words = config["workflow"].split()
@@ -528,9 +544,9 @@ def start(kwargs, options, files):
     not ready, at the flux of the point in a folder of its own when that is
     not the device's; as jobs on the cluster when the command has -b."""
     device = files["device"]
+    my_d = signal_device(device)
     if options.get("mode") is None:
         raise ValueError("config.json has no field.mode")
-    my_d = Detector(device["det_name"], device)
     # Every setting of the field is given: its config may hold none.
     words = ["field", device["det_name"], "-bias", str(my_d.voltage), "--mode", options["mode"]]
     parser = argparse.ArgumentParser(prog="raser")

@@ -4,6 +4,8 @@ This stage is driven by `raser field [path]` (short alias `raser fld`; see [Comm
 
 ## Behavior
 
+For devices with `direct_edep: true`, `signal_device` raises `ValueError` with the device name and `direct_edep` at the field solve and shared-field entry points. This check precedes reading TCAD input or looking up or writing field nodes.
+
 ### Standalone Solving, Import, Plotting, and Per-Experiment Completion
 
 When running `raser field [path]` (or `raser fld [path]`) standalone, omitting the path uses the current folder, while providing a path accepts either a relative or an absolute path. Passing `--draw <object>` draws only the mesh and the doping on mesh nodes; for normal solving, the command distinguishes two target types depending on whether the target path belongs to an experiment (contains an experiment `config.json`):
@@ -179,7 +181,7 @@ When executing `raser field [path] [options...]`, routing proceeds in the follow
 
 1. **Establish project context**: `register` attaches the execution entry point to the parser. `cli/raser.py` infers the target's project root and enters `project_root_context` (see [Common Infrastructure (`supports`)](../supports/README.md) for path resolution; omitting the path uses the current folder). If `--draw <object>` is present, draw the mesh and doping on mesh nodes directly and return.
 2. **Detect target type (`run(kwargs)`)**: Check whether an experiment `config.json` exists under the target path:
-   - **False (device name or device path)**: Locate `work/<device>/field/` (or the current `field` directory) and enter field-node solving using the `field` section settings.
+   - **False (device name or device path)**: A new run first reads the device definition and calls `signal_device` for validation if the `direct_edep` key is present. Then locate `work/<device>/field/` (or the current `field` directory) and enter field-node solving using the `field` section settings.
    - **True (existing experiment folder)**: Read the experiment's `config.json`.
 3. **Reject the field folder itself**: If the target is itself a field folder, raise `SystemExit(f"{folder}: this is the field itself; give its device, raser field {config['device']}")`.
 4. **Prepare shared fields for an experiment**: Load the corresponding experiment class definition from `config.json`, enter that experiment's project root and component context, and invoke `make_shared`:
@@ -208,7 +210,7 @@ Holding the node lock, a field-solving job enters `solve(kwargs)` and executes i
    - If `kwargs["mode"] == "fast"` and `not HAS_DEVSIM`, print `f"devsim is not installed: the field of {kwargs['det_name']} is found in the fast mode, not the full one"`.
    - If `kwargs["mode"] != "full"`, raise `NotImplementedError(f"the {kwargs['mode']} mode of a field is not there yet: only field.mode 'full' is")`.
 2. **External TCAD import branch**: If `kwargs["input"] is not None`, call `_import(kwargs)`:
-   - Construct `my_d = Detector(kwargs["det_name"], kwargs["_files"]["device"])`;
+   - Construct `my_d = signal_device(kwargs["_files"]["device"], kwargs["det_name"])`;
    - Call `bias = tcad.import_field(kwargs["input"], my_d, kwargs["_run_path"], kwargs["bias"], kwargs["flip"])` to import bulk fields, generate conductive regions, solve weighting fields for each readout electrode, and update `axes`, `read`, and `solved` in the node record;
    - Print `f"{kwargs['_run_path']}: the field of {kwargs['input']} at {bias} V"` and return immediately (skipping `_solved` checks and UMFPACK loading).
 3. **HEMT DC transport branch**: Read `physics = kwargs["_files"]["device"].get("hemt_physics", {})`. If `physics.get("transport_model") == "drift_diffusion_v1"`:
@@ -217,7 +219,7 @@ Holding the node lock, a field-solving job enters `solve(kwargs)` and executes i
    - Call `_ramp_or_weighting({**kwargs, "noise": False}, cv=False, wf=False)` and return immediately.
 4. **Select linear solver and resolve bias and solver config**:
    - If `kwargs["umf"]` is true, import `devsim.umfpack.umfshim` to set this process's DEVSIM linear solver to UMFPACK.
-   - `_bias(kwargs)`: returns `float(kwargs["bias"])` ($\text{V}$) if `kwargs["bias"] is not None`, otherwise `Detector(kwargs["det_name"], kwargs["_files"]["device"]).voltage` ($\text{V}$).
+   - `_bias(kwargs)`: returns `float(kwargs["bias"])` ($\text{V}$) if `kwargs["bias"] is not None`, otherwise `signal_device(kwargs["_files"]["device"], kwargs["det_name"]).voltage` ($\text{V}$).
    - `_solver(kwargs)`: deep-copies `core/field/solver_section.SOLVER` and recursively deep-merges `kwargs["_files"]["device"].get("field", {}).get("solver", {})` on top of it (recursively merging when both sides of a key are `dict`, otherwise replacing directly).
 5. **Plan subtasks and skip completed ones**:
    - Build `named` in order: add `"iv"` if `kwargs["iv"]`, `"cv"` if `kwargs["cv"] is not None`, and `"wf"` if `kwargs["wf"]`.
@@ -230,7 +232,7 @@ Holding the node lock, a field-solving job enters `solve(kwargs)` and executes i
 6. **Solve remaining subtasks sequentially and reset DEVSIM state**: Iterate `done, part in enumerate(left)`:
    - When `done > 0`, call `_empty_devsim()`: read `"direct_solver"` and `"solver_callback"` if present in `devsim.get_parameter_list()`, call `devsim.reset_devsim()`, and restore those two parameters in DEVSIM.
    - When `part == "cv"`, call `_capacitance(kwargs)`:
-     1. Set `my_d = Detector(kwargs["det_name"], kwargs["_files"]["device"])`, `voltage = _bias(kwargs)` (when `kwargs["cv"] is True`) or `float(kwargs["cv"])` ($\text{V}$), and `folder = Path(kwargs["_run_path"])`;
+     1. Set `my_d = signal_device(kwargs["_files"]["device"], kwargs["det_name"])`, `voltage = _bias(kwargs)` (when `kwargs["cv"] is True`) or `float(kwargs["cv"])` ($\text{V}$), and `folder = Path(kwargs["_run_path"])`;
      2. Call `value, frequency = saved_point.capacitance(my_d, folder, voltage, _solver(kwargs))` to load `folder / f"{float(voltage)}V.devsim"` (raising `FileNotFoundError` if missing);
      3. Build `point = {"voltage_V": voltage, "specific_capacitance_pF": value, "per": {1: "cm^2", 2: "cm", 3: "device"}[my_d.dimension], "area_factor": float(my_d.device_dict.get("area_factor", 1.0)), "frequency_Hz": frequency}`;
      4. Write `point` to `folder / f"{voltage}V.cv.json"`, call `save_solved(str(folder), "capacitance", voltage)` to update the node record, and print `point`.

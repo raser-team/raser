@@ -1,12 +1,10 @@
 """The currents slice of a signal job, and the solved field it drifts in."""
 
-import os
-
 from raser.core.current.cal_current import write_induced_currents
 from raser.core.deposit.deposits import read_deposits
-from raser.core.device import build_device as bdv
 from raser.core.field import devsim_field as devfield
 from raser.stages.field import folder_of
+from raser.stages.field import signal_device
 from raser.stages.files import field_project
 from raser.stages.files import output
 from raser.stages.files import plots
@@ -44,9 +42,12 @@ def currents(kwargs, position=None):
     current.<position>, its file and pictures named so; a position with no
     deposit in the job leaves no file and {"events": 0} with its mark."""
     name = "current" if position is None else f"current.{position}"
+    device = kwargs.get("_files", {}).get("device")
+    my_d = signal_device(device, kwargs.get("det_name")) if device is not None else None
     if position is not None and not any(position in record.detector for record in read_deposits(output(kwargs, "deposit")).events):
         return {"events": 0}
-    my_d = bdv.Detector(kwargs["det_name"], kwargs["_files"]["device"])
+    if my_d is None:
+        my_d = signal_device(kwargs["_files"]["device"], kwargs["det_name"])
     write_induced_currents(
         output(kwargs, "deposit"),
         output(kwargs, name),

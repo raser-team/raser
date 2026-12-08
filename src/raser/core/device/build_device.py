@@ -12,6 +12,7 @@ import copy
 import json
 from functools import cached_property
 from pathlib import Path
+from typing import Any
 
 from ..model.constants import VACUUM_PERMITTIVITY_F_PER_M
 from ..model.material import Material, RELATIVE_PERMITTIVITY
@@ -79,7 +80,12 @@ class Detector:
     l_z: float
     material: str
     det_model: str
+    read_out_contact: list[dict[str, Any]]
     read_ele_num: int
+    x_ele_num: int
+    y_ele_num: int
+    p_x: float
+    p_y: float
 
     def __init__(self, device_name, device_dict=None):
         path = device_file(device_name)
@@ -93,8 +99,16 @@ class Detector:
         # Every key of the json is an attribute of the same name.
         self.__dict__.update(self.device_dict)
 
+        self.direct_edep = "direct_edep" in self.device_dict
+        if self.direct_edep and self.device_dict["direct_edep"] is not True:
+            raise ValueError(
+                f"{path}: direct_edep is {self.device_dict['direct_edep']!r}; "
+                "when present, direct_edep must be written as true"
+            )
         # Values that sit deeper in the json and are in common use.
-        self.voltage = float(self.device_dict['bias']['voltage'])
+        self.voltage: float | None = (
+            None if self.direct_edep else float(self.device_dict['bias']['voltage'])
+        )
         if "irradiation" in self.device_dict:
             self.irradiation_model = self.device_dict['irradiation']['irradiation_model']
             self.irradiation_flux = self.device_dict['irradiation']['irradiation_flux']
@@ -107,13 +121,19 @@ class Detector:
         self.det_name = self.device_dict.get('det_name', path.stem)
         self.device = self.det_name
         self.region = self.det_name
-        self.dimension = self.device_dict.get(
-            'field_dimension', self.device_dict['default_dimension']
+        self.dimension: int | None = (
+            None if self.direct_edep else self.device_dict.get(
+                'field_dimension', self.device_dict['default_dimension']
+            )
         )
         self.bound = {'x':(0, self.l_x), 'y':(0, self.l_y), 'z':(0, self.l_z)}
 
         # How the readout electrodes are laid out: one pad unless the json says.
         self.electrodes = self.device_dict.get('electrodes', 'pad')
+        if self.direct_edep and self.electrodes != 'pad':
+            raise ValueError(
+                f"{path}: direct_edep requires electrodes='pad', got {self.electrodes!r}"
+            )
         if self.electrodes not in ('pad', 'strip', 'pixel'):
             raise ValueError(
                 "`electrodes` must be pad, strip or pixel, not {!r}".format(self.electrodes)

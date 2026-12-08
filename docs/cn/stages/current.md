@@ -131,8 +131,8 @@ ValueError: <deposits_path> holds no deposit in the detector <detector>: there i
 
 ### 感应电流计算（`current.currents`）
 
-1. **多位置预检**：给了位置时，读入本作业的沉积；没有任何沉积步的 `detector` 含该位置，直接返回 `{"events": 0}`。
-2. **构造器件**：`my_d = bdv.Detector(kwargs["det_name"], kwargs["_files"]["device"])`。
+1. **校验器件**。提供器件定义时先调用 `signal_device`。器件设有 `direct_edep: true` 时抛出含器件名及 `direct_edep` 的 `ValueError`。
+2. **多位置预检**。给了位置时，读入本作业的沉积。没有任何沉积步的 `detector` 含该位置时，返回 `{"events": 0}`。
 3. **写出感应电流（`write_induced_currents`）**：
    - 读入沉积；没有事例时抛出 `ValueError(f"{deposits_path} holds no event: there is no current to write")`。
    - 给了 `detector=position` 时，用 `deposits_in(record, detector)` 只留 `record.detector` 等于该位置的沉积步，并滤掉没有沉积步的事例；过滤后为空时抛出 `ValueError(f"{deposits_path} holds no deposit in the detector {detector}: there is no current to write")`。

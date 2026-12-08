@@ -2,12 +2,9 @@
 
 import math
 import os
-from typing import Any
-from typing import cast
 
 from raser.core.current.cal_current import electrode_names
 from raser.core.current.currents import read_currents
-from raser.core.device import build_device as bdv
 from raser.core.readout.cable import Cable
 from raser.core.readout.cable import read_cable
 from raser.core.readout.circuit import named_chain
@@ -20,6 +17,7 @@ from raser.core.readout.job import write_waveforms
 from raser.core.readout.pulse_edge import pulse_edges
 from raser.core.readout.window import post_window
 from raser.stages.field import folder_of
+from raser.stages.field import signal_device
 from raser.stages.files import field_project
 from raser.stages.files import output
 
@@ -129,11 +127,14 @@ def waveforms(kwargs, position=None):
     current.<position>; a position that left no currents leaves no file and
     {"events": 0} with its mark."""
     current = "current" if position is None else f"current.{position}"
+    device = kwargs.get("_files", {}).get("device")
+    my_d = signal_device(device, kwargs.get("det_name")) if device is not None else None
     if position is not None and not os.path.exists(output(kwargs, current)):
         return {"events": 0}
     pre_ns, max_post_ns = window_lengths(kwargs)
-    my_d = bdv.Detector(kwargs["det_name"], kwargs["_files"]["device"])
-    electrodes = electrode_names(cast(Any, my_d).read_out_contact, my_d.read_ele_num)
+    if my_d is None:
+        my_d = signal_device(kwargs["_files"]["device"], kwargs["det_name"])
+    electrodes = electrode_names(my_d.read_out_contact, my_d.read_ele_num)
     part_of = None
     sheet_ohm = kwargs.get("sheet_resistance")
     has_layer = "resistive_layer" in my_d.device_dict
