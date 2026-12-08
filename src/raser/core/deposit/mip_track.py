@@ -61,14 +61,16 @@ def mip_deposits(
                               track is cut into pieces no longer than
                               max_step [um]
     With a position range or a drawn slope the end follows from the start
-    and the slope.
+    and the slope. Only the part of the track inside the active box
+    [0, l_x] x [0, l_y] x [0, l_z] of the device deposits: it is cut into the
+    pieces and its length sets their energy; a track that misses the box
+    deposits nothing.
 
     With more than one slot, the track starts at the source, the origin of
     the Geant4 world of `layout`, and runs along +z with the slopes drawn
     around 0 (direction_sigma_mrad); start, end and position_range_um are
-    errors. In each slot it is the part of the track in the active layer,
-    cut as above, and the pieces whose middle lies outside the device across
-    x and y (outside [0, l_x] x [0, l_y]) are left out.
+    errors. In each slot it is the part of the track inside the active box
+    of the device, cut as above.
 
     All deposits of a track are at time 0. An event is recorded when the
     slots hit (the energy [MeV] of the pieces of the slot above 0 and in its
@@ -140,77 +142,85 @@ def _count(source, length, max_step):
     return math.ceil(length / max_step)
 
 
+def _clip(start, end, sizes):
+    """The part of the segment from start to end inside the box
+    [0, l_x] x [0, l_y] x [0, l_z] of `sizes` (the slab method), or None when
+    no length of it is inside."""
+    lo, hi = 0.0, 1.0
+    for a, b, size in zip(start, end, sizes):
+        if a == b:
+            if not 0.0 <= a <= size:
+                return None
+            continue
+        near, far = sorted((-a / (b - a), (size - a) / (b - a)))
+        lo, hi = max(lo, near), min(hi, far)
+    if hi <= lo:
+        return None
+    return _along(start, end, lo), _along(start, end, hi)
+
+
+def _along(start, end, fraction):
+    return [a + fraction * (b - a) for a, b in zip(start, end)]
+
+
+def _pieces(slot, my_d, start, end, source, generator, max_step):
+    """The pieces (slot, middle, begin, energy) of the part of the track from
+    start to end, in the coordinates of the device, inside its active box."""
+    clipped = _clip(start, end, (my_d.l_x, my_d.l_y, my_d.l_z))
+    if clipped is None:
+        return []
+    first, last = clipped
+    length = math.dist(first, last)
+    count = _count(source, length, max_step)
+    energies = _energies(my_d.material, source, generator, count, length / count)
+    return [
+        (slot, _along(first, last, (k + 0.5) / count), _along(first, last, k / count), energy)
+        for k, energy in enumerate(energies)
+    ]
+
+
+def _event(number, pieces):
+    """The deposits of an event of pieces (slot, middle, begin, energy); each
+    piece starts where the one before it ends, all at time 0."""
+    x, y, z = ([middle[axis] for _, middle, _, _ in pieces] for axis in range(3))
+    x_start, y_start, z_start = ([begin[axis] for _, _, begin, _ in pieces] for axis in range(3))
+    return EventDeposits(
+        number, [slot for slot, *_ in pieces], x, y, z,
+        [0.0] * len(pieces), [energy for *_, energy in pieces],
+        x_start=x_start, y_start=y_start, z_start=z_start,
+    )
+
+
 def _single_slot_event(
     number, slot, my_d, source, generator, max_step, windows, tree, coincidence_window_ns
 ):
     start, end = _track_ends(my_d, source, generator)
-    length = math.dist(start, end)
-    count = _count(source, length, max_step)
-    piece = length / count
-    energies = _energies(my_d.material, source, generator, count, piece)
+    pieces = _pieces(slot, my_d, start, end, source, generator, max_step)
+    energy = sum(piece[3] for piece in pieces)
     if not event_recorded(
-        tree, [slot], windows, {slot: sum(energies)}, {slot: 0.0}, coincidence_window_ns
+        tree, [slot], windows, {slot: energy}, {slot: 0.0}, coincidence_window_ns
     ):
         return None
-    fractions = [(k + 0.5) / count for k in range(count)]
-    x, y, z = (
-        [start[axis] + f * (end[axis] - start[axis]) for f in fractions] for axis in range(3)
-    )
-    # each piece starts where the one before it ends
-    x_start, y_start, z_start = (
-        [start[axis] + k / count * (end[axis] - start[axis]) for k in range(count)]
-        for axis in range(3)
-    )
-    return EventDeposits(
-        number, [slot] * count, x, y, z, [0.0] * count, energies,
-        x_start=x_start, y_start=y_start, z_start=z_start,
-    )
+    return _event(number, pieces)
 
 
 def _multi_slot_event(
     number, devices, layout, source, generator, max_step, windows, tree, coincidence_window_ns
 ):
     slopes = _slopes(source, generator)
-    along = math.sqrt(1.0 + slopes[0] ** 2 + slopes[1] ** 2)
-    detector: list[str] = []
-    columns: dict[str, list[float]] = {name: [] for name in ("x", "y", "z", "t", "e")}
-    starts: dict[str, list[float]] = {name: [] for name in ("x", "y", "z")}
-    energies, first_times = {}, {}
+    pieces, energies = [], {}
     for slot, my_d in devices.items():
         placed = layout.slot(slot)
-        z_front, z_back = placed.active_z
-        length = (z_back - z_front) * along
-        count = _count(source, length, max_step)
-        piece = length / count
-        slot_energies = _energies(my_d.material, source, generator, count, piece)
-        kept = []
-        for k, energy in enumerate(slot_energies):
-            middle = placed.to_device(
-                *_point_on_track(slopes, z_front + (k + 0.5) / count * (z_back - z_front))
-            )
-            if not (0 <= middle[0] <= placed.l_x and 0 <= middle[1] <= placed.l_y):
-                continue
-            begin = placed.to_device(
-                *_point_on_track(slopes, z_front + k / count * (z_back - z_front))
-            )
-            kept.append((middle, begin, energy))
-        energies[slot] = sum(energy for _, _, energy in kept)
-        first_times[slot] = 0.0
-        for middle, begin, energy in kept:
-            detector.append(slot)
-            for axis, name in enumerate(("x", "y", "z")):
-                columns[name].append(middle[axis])
-                starts[name].append(begin[axis])
-            columns["t"].append(0.0)
-            columns["e"].append(energy)
+        front, back = (placed.to_device(*_point_on_track(slopes, z)) for z in placed.active_z)
+        slot_pieces = _pieces(slot, my_d, front, back, source, generator, max_step)
+        energies[slot] = sum(piece[3] for piece in slot_pieces)
+        pieces += slot_pieces
     if not event_recorded(
-        tree, list(devices), windows, energies, first_times, coincidence_window_ns
+        tree, list(devices), windows, energies, dict.fromkeys(devices, 0.0),
+        coincidence_window_ns,
     ):
         return None
-    return EventDeposits(
-        number, detector, columns["x"], columns["y"], columns["z"], columns["t"], columns["e"],
-        x_start=starts["x"], y_start=starts["y"], z_start=starts["z"],
-    )
+    return _event(number, pieces)
 
 
 def _point_on_track(slopes, z):

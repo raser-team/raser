@@ -59,6 +59,24 @@ def test_track_without_fluctuation_loses_the_energy_of_the_material(
     assert track.x_start == pytest.approx([500.0] * 6)
 
 
+def test_only_the_part_of_the_track_inside_the_device_deposits() -> None:
+    thin = SimpleNamespace(l_x=100.0, l_y=100.0, l_z=10.0, material="Si")
+    across = {"landau_sampling": False, "start": [50, 50, -5], "end": [50, 50, 15]}
+
+    track = _mip(thin, across, 1, 2.0).events[0]
+
+    # 10 of the 20 um lie in the silicon: 5 pieces of 2 um, 80 pairs/um at 3.6 eV
+    assert track.z == pytest.approx([1.0, 3.0, 5.0, 7.0, 9.0])
+    assert track.z_start == pytest.approx([0.0, 2.0, 4.0, 6.0, 8.0])
+    assert track.e == pytest.approx([80 * 3.6e-6 * 2] * 5, rel=1e-12, abs=0)
+
+    beside = {"landau_sampling": False, "start": [150, 50, 0], "end": [150, 50, 10]}
+    missed = _mip(thin, beside, None, 2.0, generated=3)
+    assert (missed.generated_events, missed.events) == (3, [])
+    with pytest.raises(RuntimeError, match="0 of the 1 events"):
+        _mip(thin, beside, 1, 2.0, generated_limit=5)
+
+
 def test_energy_window_drops_the_track_and_keeps_the_generated_number() -> None:
     # the track loses 6 * 0.0144 = 0.0864 MeV
     source = {"landau_sampling": False}
