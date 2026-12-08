@@ -389,7 +389,13 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 
 ### `current.h5` 文件格式
 
-`append_currents` 逐事例追加写入，使用 `electrodes` 文件属性和二维 `charge`，只为电流非全零的电极写入波形。`read_currents` 也支持使用 `electrodes` 数据集和一维 `charge` 的稀疏布局。稀疏布局可为只有净电荷的电极保存零波形。读取时，未存储的波形和一维电荷按电极补零，二维电荷保留每个电极的原值。
+`append_currents(path, electrodes, dt, record)` 追加一个 `EventCurrents`，`append_sparse_currents(path, electrodes, dt, record)` 追加一个 `SparseEventCurrents`（字段见下节）。批量写入时，用 `with CurrentsWriter(path, electrodes, dt) as writer`，逐事例调用 `writer.append(record)`（稠密输入）或 `writer.append_sparse(record)`（稀疏输入）。同一个写入器只在首次追加时检查或创建文件头，并在后续事例中复用打开的文件。写入器关闭后再次写入或重入上下文会抛出带文件路径的 `ValueError`。
+
+新文件在首次追加时创建，电极名称按顺序写入 UTF-8 的 `electrodes` 数据集。每个事例只存储至少一个时间箱的电流非零或净电荷非零的电极。一维 `charge` 和各电极的 `current` 波形均按 `index` 的顺序写入。全零事例仍写入事例记录，`stored` 为零，对应的下标、波形和电荷为空。
+
+兼容追加使用旧 `electrodes` 属性和二维 `charge` 的文件，也支持使用新版稀疏布局的既有文件。追加保留原布局，电极名称、数量、顺序和 `dt` 必须与文件一致。`dt` 与 `read_currents_dt` 采用相同的正有限实数标量规则。稀疏输入的下标须为严格递增且在范围内的一维 NumPy 整数数组。写入的电流与净电荷须为有限值。读取时，`read_currents` 将未存储的波形和一维电荷按电极补零，二维电荷保留每个电极的原值。
+
+追加时，`sensitive_pairs` 和 `carriers_without_field` 各自沿用文件已有的列设置。`carriers_low_field` 和 `carriers_born` 可按事例省略。首次提供某一可选列时，写入器为此前的事例回填 `NaN`。后续事例缺少已有的可选列值时也写入 `NaN`，读回为 `None`。
 
 读取时检查电极数、各事例列的长度以及 `index`、`current` 和 `charge` 的形状。`count`、`stored`、`index` 和可选的 `n_electrodes` 必须使用整数类型。计数须非负，每个事例的电极下标须在 `[0, n_electrodes)` 内严格递增。浮点、布尔、负值、越界或重复下标会触发带文件路径和字段名的 `ValueError`。可选漂移列缺失时，读取器在内存中以 `NaN` 填充。缺失值和文件中已有的 `NaN` 均返回为 `None`。
 
@@ -414,8 +420,8 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 | `pairs` | `(events,)`, `float64` | 对 | 该事例输入的电子-空穴对总数（雪崩倍增前） |
 | `sensitive_pairs` | `(events,)`, `float64`（可选） | 对 | 器件内且电极阵列上方、产生于非导电区的电子-空穴对数（求解场漂移写出时存在） |
 | `carriers_without_field` | `(events,)`, `float64`（可选） | 个 | 因 `"no_field"` 停止的团簇（含增益团簇）在停止时尚未被俘获的载流子总数（求解场漂移写出时存在） |
-| `carriers_low_field` | `(events,)`, `float64`（可选，兼容读取） | 个 | 因 `"low_field"` 停止的团簇在停止时尚未被俘获的载流子总数 |
-| `carriers_born` | `(events,)`, `float64`（可选，兼容读取） | 个 | 非导电区出生的总漂移载流子数，包含初级和雪崩增益载流子 |
+| `carriers_low_field` | `(events,)`, `float64`（可选） | 个 | 因 `"low_field"` 停止的团簇在停止时尚未被俘获的载流子总数 |
+| `carriers_born` | `(events,)`, `float64`（可选） | 个 | 非导电区出生的总漂移载流子数，包含初级和雪崩增益载流子 |
 | `charge` | `(events, n_electrodes)` 或 `(sum(stored),)`, `float64` | $\text{C}$ | 带符号净感应电荷。二维布局按全部电极排列，一维布局与 `index` 逐项对应 |
 | `stored` | `(events,)`, `int64` | 个 | 该事例在 `index` 中记录的电极数 |
 | `index` | `(sum(stored),)`, `int64` | 无 | 每个被存储电极在 `electrodes` 中的下标（从 `0` 起），按 `stored` 切分到各事例 |

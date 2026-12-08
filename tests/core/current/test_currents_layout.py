@@ -8,6 +8,45 @@ ELECTRODES = ["left", "右", "quiet"]
 DT = 5e-12
 
 
+def write_legacy_currents(path, electrodes, dt, records: list[EventCurrents]) -> None:
+    """Construct a resizable legacy file independently of the current writer."""
+    indices = [np.flatnonzero(record.current.any(axis=1)) for record in records]
+    columns: dict[str, list[int] | list[float] | np.ndarray] = {
+        "event": [record.event for record in records],
+        "t0": [record.t0 for record in records],
+        "count": [record.current.shape[1] for record in records],
+        "pairs": [record.pairs for record in records],
+        "stored": [len(index) for index in indices],
+        "index": np.concatenate(indices),
+        "current": np.concatenate(
+            [
+                record.current[index].ravel()
+                for record, index in zip(records, indices, strict=True)
+            ]
+        ),
+    }
+    for name in (
+        "sensitive_pairs",
+        "carriers_without_field",
+        "carriers_low_field",
+        "carriers_born",
+    ):
+        values = [getattr(record, name) for record in records]
+        if any(value is not None for value in values):
+            columns[name] = np.asarray(values, dtype=np.float64)
+    with h5py.File(path, "w") as file:
+        file.attrs.create("electrodes", electrodes, dtype=h5py.string_dtype())
+        file.attrs["dt"] = dt
+        for name, column in columns.items():
+            file.create_dataset(name, data=column, maxshape=(None,))
+        file.create_dataset(
+            "charge",
+            data=np.stack([record.charge for record in records]),
+            maxshape=(None, len(electrodes)),
+            compression="gzip",
+        )
+
+
 @pytest.fixture
 def sparse_path(tmp_path):
     path = tmp_path / "sparse.h5"
@@ -30,9 +69,7 @@ def sparse_path(tmp_path):
     return path
 
 
-def test_legacy_writer_and_sparse_reader_restore_the_same_electrodes(
-    tmp_path, sparse_path
-):
+def test_legacy_and_sparse_layouts_restore_the_same_electrodes(tmp_path, sparse_path):
     legacy = tmp_path / "legacy.h5"
     records = [
         EventCurrents(
@@ -57,14 +94,15 @@ def test_legacy_writer_and_sparse_reader_restore_the_same_electrodes(
         ),
         EventCurrents(24, 2e-9, np.zeros((3, 0)), np.zeros(3), 0.0, 0.0, 0.0),
     ]
-    for record in records:
+    write_legacy_currents(legacy, ELECTRODES, DT, records[:1])
+    for record in records[1:]:
         append_currents(legacy, ELECTRODES, DT, record)
     with h5py.File(legacy, "r") as file:
         assert file.attrs["electrodes"].tolist() == ELECTRODES
         assert "electrodes" not in file
         assert file["charge"].shape == (3, 3)
         assert file["index"][()].tolist() == [1, 0]
-        assert "carriers_low_field" not in file and "carriers_born" not in file
+        assert "carriers_low_field" in file and "carriers_born" in file
 
     for path in (legacy, sparse_path):
         read = read_currents(path)
@@ -83,7 +121,7 @@ def test_legacy_writer_and_sparse_reader_restore_the_same_electrodes(
         (r.carriers_low_field, r.carriers_born) for r in read_currents(legacy).events
     ] == [
         (None, None),
-        (None, None),
+        (2.0, 18.0),
         (None, None),
     ]
     assert [

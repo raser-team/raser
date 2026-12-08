@@ -6,13 +6,14 @@ from raser.core.current.currents import (
     EventCurrents,
     SparseCharges,
     SparseCurrents,
-    append_currents,
     iter_sparse_charges,
     read_currents,
     read_currents_dt,
     read_sparse_charges,
     read_sparse_currents,
 )
+
+from test_currents_layout import write_legacy_currents
 
 DT = 5e-12
 DRIFT_FIELDS = (
@@ -37,8 +38,7 @@ def _write_currents(path, layout, n_electrodes=4, bins=3):
         ),
         EventCurrents(42, 2e-9, -current[:, :2], -charge, 15.0, 13.0, 0.0),
     ]
-    for record in records:
-        append_currents(path, electrodes, DT, record)
+    write_legacy_currents(path, electrodes, DT, records)
     with h5py.File(path, "r+") as file:
         file["carriers_born"] = [45.0, 0.0, np.nan]
         if layout == "sparse":

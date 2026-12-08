@@ -389,7 +389,13 @@ Users can configure only the keys listed in the table below; the mobility model 
 
 ### `current.h5` File Format
 
-`append_currents` writes events with an `electrodes` file attribute and a 2D `charge` dataset. It stores waveforms only for electrodes with nonzero current. `read_currents` also accepts the sparse layout with an `electrodes` dataset and 1D `charge`. That layout can store a zero waveform for an electrode with net charge. On read, unstored waveforms and entries of 1D charge are filled with zero. The 2D charge layout preserves the value for every electrode.
+`append_currents(path, electrodes, dt, record)` appends one `EventCurrents` record, and `append_sparse_currents(path, electrodes, dt, record)` appends one `SparseEventCurrents` record (see the fields below). For a batch, use `with CurrentsWriter(path, electrodes, dt) as writer` and call `writer.append(record)` for dense input or `writer.append_sparse(record)` for sparse input. One writer checks or creates the file header on the first append and reuses the open file for later events. Writing again or re-entering the context after the writer is closed raises `ValueError` with the file path.
+
+The first append creates a new file and writes the ordered electrode names to a UTF-8 `electrodes` dataset. Each event stores only electrodes with nonzero current in at least one time bin or a nonzero net charge. The 1D `charge` and each `current` waveform follow the order of `index`. An all-zero event still writes an event record with `stored` equal to zero and empty indices, waveforms, and charges.
+
+Appends support legacy files with an `electrodes` attribute and 2D `charge` as well as existing files in the sparse layout. An append preserves the file layout and requires the electrode names, count, order, and `dt` to match. The positive finite real scalar rule for `dt` is the same as for `read_currents_dt`. Sparse input indices must be a strictly ascending 1D NumPy integer array of in-range values. Current and net charge values must be finite on write. On read, `read_currents` fills unstored waveforms and entries of 1D charge with zero. The 2D charge layout preserves the value for every electrode.
+
+On append, `sensitive_pairs` and `carriers_without_field` each follow the file's existing column settings. An event may omit `carriers_low_field` and `carriers_born`. The first value for an optional column backfills earlier events with `NaN`. Later values missing from a present optional column are also written as `NaN`, and read back as `None`.
 
 The reader checks the electrode count, per-event column lengths, and shapes of `index`, `current`, and `charge`. The `count`, `stored`, `index`, and optional `n_electrodes` fields must have integer types. Counts must be nonnegative, and indices within each event must be strictly increasing in `[0, n_electrodes)`. Floating-point, boolean, negative, out-of-range, and duplicate indices raise `ValueError` with the file path and field name. The reader fills absent optional drift columns with `NaN` in memory. Missing values and stored `NaN` entries both read back as `None`.
 
@@ -414,8 +420,8 @@ The reader checks the electrode count, per-event column lengths, and shapes of `
 | `pairs` | `(events,)`, `float64` | pairs | Total input electron-hole pairs for the event (before avalanche multiplication) |
 | `sensitive_pairs` | `(events,)`, `float64` (optional) | pairs | Electron-hole pairs born inside the device, above the electrode array, and in a non-conductive region (present when written by drifting in a solved field) |
 | `carriers_without_field` | `(events,)`, `float64` (optional) | count | Total untrapped carriers remaining at stop time in clusters (including gain clusters) that stopped with `"no_field"` (present when written by drifting in a solved field) |
-| `carriers_low_field` | `(events,)`, `float64` (optional, read support) | count | Total untrapped carriers remaining at stop time in clusters that stopped with `"low_field"` |
-| `carriers_born` | `(events,)`, `float64` (optional, read support) | count | Total drifting carriers born in nonconductive regions, including primary and avalanche-gain carriers |
+| `carriers_low_field` | `(events,)`, `float64` (optional) | count | Total untrapped carriers remaining at stop time in clusters that stopped with `"low_field"` |
+| `carriers_born` | `(events,)`, `float64` (optional) | count | Total drifting carriers born in nonconductive regions, including primary and avalanche-gain carriers |
 | `charge` | `(events, n_electrodes)` or `(sum(stored),)`, `float64` | $\text{C}$ | Signed net induced charge. The 2D layout lists all electrodes. The 1D layout follows `index` entry for entry |
 | `stored` | `(events,)`, `int64` | count | Number of electrodes listed in `index` for the event |
 | `index` | `(sum(stored),)`, `int64` | None | `0`-based index in `electrodes` of each stored electrode, partitioned per event by `stored` |
