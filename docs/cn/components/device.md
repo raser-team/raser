@@ -60,7 +60,7 @@ flowchart LR
 | 键名 | 默认值 | 单位 | 含义 |
 | --- | --- | --- | --- |
 | `det_name` | JSON 文件名词干（`path.stem`） | 无 | 探测器名称，同时赋给 `Detector` 的 `det_name`、`device` 属性；网格里的区域不以它命名，见 [`core/field`](../core/field.md) 的建网格一步 |
-| `det_model` | 无（必填） | 无 | 探测器结构模型标识，库中取 `"planar"`、`"lgad"`、`"ilgad_planar"`、`"strip"`、`"lgadstrip"`、`"pixel"`、`"lgad_pixel"`、`"lgadpixel"`、`"3D_pixel"`、`"3D_column_series"` 之一；转小写后含 `"3d"` 时不做平行板结电容估算 |
+| `det_model` | 无（必填） | 无 | 探测器结构模型标识，库中取 `"planar"`、`"lgad"`、`"ilgad_planar"`、`"strip"`、`"lgadstrip"`、`"pixel"`、`"lgad_pixel"`、`"lgadpixel"`、`"3D_column_series"` 之一；转小写后含 `"3d"` 时不做平行板结电容估算 |
 | `material` | 无（必填） | 无 | 半导体材料名，取 `"Si"`、`"SiC"`、`"Diamond"`（传入 [`core/model`](../core/model.md) 的 `Material` 及 [`core/deposit`](../core/deposit.md)）或 `"GaN"`（HEMT 输运分支） |
 | `l_x`, `l_y`, `l_z` | 无（必填） | `um` | 探测器沿 $x$、$y$、$z$ 方向的全尺寸，$z$ 为厚度方向 |
 | `electrodes` | `"pad"` | 无 | 读出电极排布方式，取 `"pad"`、`"strip"` 或 `"pixel"`，由 `LAYOUT_KEYS` 校验专属键 |
@@ -187,19 +187,17 @@ flowchart LR
 
 ## 库里有哪些组件
 
-`components/device/` 包含以下 25 个探测器组件：
+`components/device/` 包含以下 23 个探测器组件：
 
 | 组件名 | 说明 | 出处 | 适用的器件或实验 |
 | --- | --- | --- | --- |
 | `3D-LGAD` | Si `lgad_pixel` 器件（$35 \times 35 \times 30\ \mu\text{m}$，3D） | 未注明 | |
 | `3d_column_series` | Si `3D_column_series` 器件（$50 \times 50 \times 100\ \mu\text{m}$ 的一个柱单元，柱半径 $3\ \mu\text{m}$；节距 `p_x`、`p_y` 等于单元宽 $50\ \mu\text{m}$；二维横截面，Gmsh 网格） | 未注明 | |
-| `3d_pixel` | Si `3D_pixel` 器件（一个 $25 \times 25\ \mu\text{m}$ 的单元，厚 $150\ \mu\text{m}$；四角的 $n^+$ 柱是读出 `anode_N1`–`anode_N4`，各代表一个角上像素在单元里的那一份，中心的 $p^+$ 柱是偏压电极 `cathode`；场由 TCAD 文件导入，文件不在库里） | 未注明 | `raser field 3d_pixel -ext=<TDR 文件>` |
 | `AlGaN_GaN_HEMT_TRANSPORT_V1` | GaN `planar` 器件（二维 AlGaN/GaN HEMT 直流转移特性模型） | `hemt_physics.model_provenance`：`Exploratory electron-only 2D drift-diffusion branch; no paper calibration` | `raser field`（HEMT `drift_diffusion_v1` 直流扫描） |
 | `CMOS_strip` | Si `strip` 器件（$3200 \times 2800 \times 150\ \mu\text{m}$，$40$ 条，间距 $75.5\ \mu\text{m}$，Gmsh 网格） | 未注明 | |
 | `CMOS_strip_tcad` | Si `strip` 器件（$3200 \times 2800 \times 180\ \mu\text{m}$，$40$ 条，间距 $75.5\ \mu\text{m}$，TCAD 网格） | 未注明 | |
 | `DJLGAD_Ayyoub_1D_with_coefficient` | Si `lgad` 器件，一维 Ayyoub DJ-LGAD 系数版本（增益层高斯指数含 `1/2`，峰值 $3.0\times 10^{16}\ \text{cm}^{-3}$，标准差 $0.17\ \mu\text{m}$） | `comment`：一维 Ayyoub DJ-LGAD 系数变体（源自 `DJLGAD_Ayyoub_1D`） | |
 | `DJLGAD_Ayyoub_Table1_1D` | Si `lgad` 器件，一维 Ayyoub Table 1 文献复现版 DJ-LGAD 近似模型 | `comment`：Ayyoub Table 1 文献复现版一维 DJ-LGAD 近似模型 | |
-| `general_pixel` | Si `pixel` 器件（$900 \times 900 \times 300\ \mu\text{m}$，$3 \times 3$ 像素，间距 $300\ \mu\text{m}$） | 未注明 | |
 | `general_strip` | Si `strip` 器件（$1000 \times 1000 \times 180\ \mu\text{m}$，$40$ 条，间距 $25\ \mu\text{m}$） | 未注明 | |
 | `HEPHY-SiC-AC-LGAD` | SiC `lgadstrip` 器件（$300 \times 300 \times 45\ \mu\text{m}$，2D 场；阻性层切成 $15$ 个 $20\ \mu\text{m}$ 的 RC 格点，3 个宽 $60\ \mu\text{m}$ 的电极经 $0.2\ \mu\text{m}$ 氧化层交流耦合，间距 $100\ \mu\text{m}$，阻性层两端的 RC 格点 0 与 14 接地） | 基于 HEPHY Vienna / IMB-CNM 的 4H-SiC DC-LGAD 外延堆叠设计（S. Onder et al., `arXiv:2510.14531`）外推的 AC-LGAD 设计（无对应 AC-LGAD 流片实测；刘阔源提交，raser-team/raser PR 27）。阻性层的直流接地取 SiC AC-LGAD 的外圈 DC ring 直接接触 P++ 层的做法（T. Yang et al., `arXiv:2610.27535`，第 3 节）。估算值：阻性层方阻 $7000\ \Omega$ 由 p 型 4H-SiC 电阻率实测拟合（Asada et al., *Jpn. J. Appl. Phys.* 57 (2018) 088002）外推到 $3 \times 10^{19}\ \text{cm}^{-3}$ 得约 $0.2112\ \Omega\cdot\text{cm}$，除以 $0.3\ \mu\text{m}$ 的 P++ 层扣除电荷平衡耗尽约 $5\ \text{nm}$ 后的 $0.295\ \mu\text{m}$ 导电厚度，算得 $7159\ \Omega$，按千位取整为 $7000\ \Omega$，未有实测；P++ 层厚 $0.3\ \mu\text{m}$、氧化层相对介电常数 3.9 是假设 | [`signal`](../bench/signal.md)：`raser signal HEPHY-SiC-AC-LGAD`，读 `examples/HEPHY-SiC-AC-LGAD/signal/config.json`，电流按 RC 格点给出，读出在三个电极上；示例把数字化器量程设为 $-100 \ldots +700\ \text{mV}$，在 CH2 上以 $+10\ \text{mV}$ 上升沿触发 |
 | `HPK-Si-LGAD` | Si `lgad` 器件（$1300 \times 1300 \times 50\ \mu\text{m}$，1D） | HPK（Hamamatsu Photonics）硅 LGAD（组件型号 `HPK-Si-LGAD`） | |

@@ -60,7 +60,7 @@ The only keys users can set in a device JSON file are listed in the tables below
 | Key | Default | Unit | Meaning |
 | --- | --- | --- | --- |
 | `det_name` | JSON filename stem (`path.stem`) | None | Detector name, also assigned to the `det_name` and `device` attributes of `Detector`; the regions of a mesh are not named after it, see the mesh construction step of [`core/field`](../core/field.md) |
-| `det_model` | None (required) | None | Detector structural model identifier; takes one of `"planar"`, `"lgad"`, `"ilgad_planar"`, `"strip"`, `"lgadstrip"`, `"pixel"`, `"lgad_pixel"`, `"lgadpixel"`, `"3D_pixel"`, `"3D_column_series"` in the library; parallel-plate junction capacitance estimation is skipped when the lowercased string contains `"3d"` |
+| `det_model` | None (required) | None | Detector structural model identifier; takes one of `"planar"`, `"lgad"`, `"ilgad_planar"`, `"strip"`, `"lgadstrip"`, `"pixel"`, `"lgad_pixel"`, `"lgadpixel"`, `"3D_column_series"` in the library; parallel-plate junction capacitance estimation is skipped when the lowercased string contains `"3d"` |
 | `material` | None (required) | None | Semiconductor material name: `"Si"`, `"SiC"`, `"Diamond"` (passed to `Material` in [`core/model`](../core/model.md) and [`core/deposit`](../core/deposit.md)), or `"GaN"` (HEMT transport branch) |
 | `l_x`, `l_y`, `l_z` | None (required) | `um` | Full detector dimensions along $x$, $y$, and $z$, with $z$ as the thickness direction |
 | `electrodes` | `"pad"` | None | Readout electrode layout: `"pad"`, `"strip"`, or `"pixel"`, with exclusive keys validated by `LAYOUT_KEYS` |
@@ -187,19 +187,17 @@ Three-region depth doping profile of `HPK-Si-PiN`: `0–1 um` at the surface is 
 
 ## Built-in Components
 
-`components/device/` contains the following 25 detector components:
+`components/device/` contains the following 23 detector components:
 
 | Component Name | Description | Source | Applicable Devices or Experiments |
 | --- | --- | --- | --- |
 | `3D-LGAD` | Si `lgad_pixel` device ($35 \times 35 \times 30\ \mu\text{m}$, 3D) | Unspecified | |
 | `3d_column_series` | Si `3D_column_series` device (one $50 \times 50 \times 100\ \mu\text{m}$ column cell, column radius $3\ \mu\text{m}$; the pitches `p_x`, `p_y` equal the cell width, $50\ \mu\text{m}$; two-dimensional cross-section, Gmsh mesh) | Unspecified | |
-| `3d_pixel` | Si `3D_pixel` device (one $25 \times 25\ \mu\text{m}$ cell, $150\ \mu\text{m}$ thick; the $n^+$ columns at the four corners are the readouts `anode_N1`–`anode_N4`, each the share of one corner pixel in the cell, and the $p^+$ column at the centre is the bias electrode `cathode`; the field is imported from a TCAD file, which is not in the library) | Unspecified | `raser field 3d_pixel -ext=<TDR file>` |
 | `AlGaN_GaN_HEMT_TRANSPORT_V1` | GaN `planar` device (2D AlGaN/GaN HEMT DC transfer-characteristic model) | `hemt_physics.model_provenance`: `Exploratory electron-only 2D drift-diffusion branch; no paper calibration` | `raser field` (HEMT `drift_diffusion_v1` DC sweep) |
 | `CMOS_strip` | Si `strip` device ($3200 \times 2800 \times 150\ \mu\text{m}$, $40$ strips, pitch $75.5\ \mu\text{m}$, Gmsh mesh) | Unspecified | |
 | `CMOS_strip_tcad` | Si `strip` device ($3200 \times 2800 \times 180\ \mu\text{m}$, $40$ strips, pitch $75.5\ \mu\text{m}$, TCAD mesh) | Unspecified | |
 | `DJLGAD_Ayyoub_1D_with_coefficient` | Si `lgad` device, 1D Ayyoub DJ-LGAD coefficient variant (gain-layer Gaussian exponent includes `1/2`, peak $3.0\times 10^{16}\ \text{cm}^{-3}$, standard deviation $0.17\ \mu\text{m}$) | `comment`: 1D Ayyoub DJ-LGAD coefficient variant (derived from `DJLGAD_Ayyoub_1D`) | |
 | `DJLGAD_Ayyoub_Table1_1D` | Si `lgad` device, 1D approximate DJ-LGAD model reproducing Ayyoub Table 1 | `comment`: 1D approximate DJ-LGAD model reproducing Ayyoub Table 1 from the literature | |
-| `general_pixel` | Si `pixel` device ($900 \times 900 \times 300\ \mu\text{m}$, $3 \times 3$ pixels, pitch $300\ \mu\text{m}$) | Unspecified | |
 | `general_strip` | Si `strip` device ($1000 \times 1000 \times 180\ \mu\text{m}$, $40$ strips, pitch $25\ \mu\text{m}$) | Unspecified | |
 | `HEPHY-SiC-AC-LGAD` | SiC `lgadstrip` device ($300 \times 300 \times 45\ \mu\text{m}$, 2D field; the resistive layer cut into $15$ RC nodes of $20\ \mu\text{m}$, 3 electrodes $60\ \mu\text{m}$ wide AC-coupled through $0.2\ \mu\text{m}$ of oxide at a pitch of $100\ \mu\text{m}$, the resistive layer grounded at its two end RC nodes 0 and 14) | AC-LGAD design extrapolated from the HEPHY Vienna / IMB-CNM 4H-SiC DC-LGAD layer stack (S. Onder et al., `arXiv:2510.14531`; no AC-LGAD fabrication measurement; submitted by Kuoyuan Liu, raser-team/raser PR 27). The resistive layer is grounded as the outer DC ring of a SiC AC-LGAD contacts the P++ layer directly (T. Yang et al., `arXiv:2610.27535`, Sec. 3). Estimated: the sheet resistance of $7000\ \Omega$ extrapolates a measured fit of the resistivity of p-type 4H-SiC (Asada et al., *Jpn. J. Appl. Phys.* 57 (2018) 088002) to $3 \times 10^{19}\ \text{cm}^{-3}$, which gives about $0.2112\ \Omega\cdot\text{cm}$, and divides it by the conducting thickness of $0.295\ \mu\text{m}$, the $0.3\ \mu\text{m}$ P++ layer less about $5\ \text{nm}$ depleted by charge balance, which gives $7159\ \Omega$, rounded to the nearest thousand, $7000\ \Omega$; it is not measured; the P++ layer of $0.3\ \mu\text{m}$ and the relative permittivity 3.9 of the oxide are assumptions | [`signal`](../bench/signal.md): `raser signal HEPHY-SiC-AC-LGAD` reads `examples/HEPHY-SiC-AC-LGAD/signal/config.json`; the current is given per RC node and read out on the three electrodes; the example sets the digitizer range to $-100 \ldots +700\ \text{mV}$ and triggers on CH2 at $+10\ \text{mV}$, rising |
 | `HPK-Si-LGAD` | Si `lgad` device ($1300 \times 1300 \times 50\ \mu\text{m}$, 1D) | HPK (Hamamatsu Photonics) silicon LGAD (component model `HPK-Si-LGAD`) | |

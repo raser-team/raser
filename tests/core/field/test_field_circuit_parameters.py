@@ -781,9 +781,9 @@ def test_imported_field_node_with_capacitance_json_supplies_field_capacitance(tm
 
 def test_pixel_with_one_contact_reuses_its_weighting_capacitance(tmp_path):
     # Deliberate error: indexing the weighting dict by top1 would raise KeyError.
-    content = json.loads(device_file("general_pixel").read_text(encoding="utf-8"))
+    content = json.loads(device_file("TAICHU3").read_text(encoding="utf-8"))
     content.update({"x_ele_num": 2, "y_ele_num": 2, "area_factor": 0.25})
-    device = Detector("general_pixel", content)
+    device = Detector("TAICHU3", content)
     stored = field_pickle_path(
         tmp_path / "weightingfield" / "top", "Capacitance", device.voltage
     ).with_suffix(".json")

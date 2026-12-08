@@ -134,7 +134,7 @@ Users can configure the device JSON keys listed in the tables below; vacuum perm
 | Key | Default | Unit | Meaning |
 | --- | --- | --- | --- |
 | `det_name` | JSON filename stem (`path.stem`) | None | Detector name, assigned to `det_name` and `device` on construction |
-| `det_model` | None (required when accessing `capacitance` without `capacitance_pF`; required downstream) | None | Detector model identifier, one of `"planar"`, `"lgad"`, `"ilgad_planar"`, `"strip"`, `"lgadstrip"`, `"pixel"`, `"lgad_pixel"`, `"lgadpixel"`, `"3D_pixel"`, `"3D_column_series"`; when lowercased string contains `"3d"`, parallel-plate capacitance returns `None` |
+| `det_model` | None (required when accessing `capacitance` without `capacitance_pF`; required downstream) | None | Detector model identifier, one of `"planar"`, `"lgad"`, `"ilgad_planar"`, `"strip"`, `"lgadstrip"`, `"pixel"`, `"lgad_pixel"`, `"lgadpixel"`, `"3D_column_series"`; when lowercased string contains `"3d"`, parallel-plate capacitance returns `None` |
 | `material` | None (required for parallel-plate `capacitance` branch and downstream) | None | Semiconductor material: `"Si"`, `"SiC"`, `"Diamond"`, or `"GaN"`; the parallel-plate branch passes it to `Material(material)` in [model.md](model.md), where relative permittivity is defined only for `"Si"`, `"SiC"`, and `"Diamond"`, so `"GaN"` devices must provide `capacitance_pF` |
 | `l_x`, `l_y`, `l_z` | None (required) | $\mu\text{m}$ | Full detector dimensions along $x$, $y$, and $z$ ($z$ is thickness), used to construct `bound`, default electrode sizes, and default depletion depth |
 | `electrodes` | `"pad"` | None | Readout electrode layout: `"pad"`, `"strip"`, or `"pixel"` |
@@ -186,13 +186,11 @@ The device file has no `mesh` section: geometry (layer thicknesses, materials, a
 | --- | --- |
 | `3D-LGAD` | Si `lgad_pixel` device |
 | `3d_column_series` | Si `3D_column_series` device |
-| `3d_pixel` | Si `3D_pixel` device |
 | `AlGaN_GaN_HEMT_TRANSPORT_V1` | GaN `planar` device |
 | `CMOS_strip` | Si `strip` device |
 | `CMOS_strip_tcad` | Si `strip` device |
 | `DJLGAD_Ayyoub_1D_with_coefficient` | Si `lgad` device, 1D Ayyoub DJ-LGAD coefficient version (gain-layer Gaussian exponent includes `1/2`, peak `3.0e16 cm^-3`, standard deviation `0.17 um`) |
 | `DJLGAD_Ayyoub_Table1_1D` | Si `lgad` device, 1D Ayyoub Table 1 literature reproduction DJ-LGAD approximate model |
-| `general_pixel` | Si `pixel` device |
 | `general_strip` | Si `strip` device |
 | `HPK-Si-LGAD` | Si `lgad` device |
 | `HPK-Si-PiN` | Si `planar` device |
