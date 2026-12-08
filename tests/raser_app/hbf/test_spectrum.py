@@ -71,12 +71,14 @@ def test_tof_energy_refuses_light_speed_threshold_and_handles_adjacent_floats(
     with pytest.raises(ValueError, match="light time"):
         tof_energy(distance_m, below)
 
-    if distance_m / (SPEED_OF_LIGHT * above) >= 1.0:
-        with pytest.raises(ValueError, match="beta"):
-            tof_energy(distance_m, above)
-        next_valid = float(np.nextafter(above, np.inf))
-        assert math.isfinite(tof_energy(distance_m, next_valid))
-        assert tof_energy(distance_m, next_valid) > 0.0
-    else:
-        energy = tof_energy(distance_m, above)
-        assert math.isfinite(energy) and energy > 0.0
+    energy = tof_energy(distance_m, above)
+    assert math.isfinite(energy) and energy > 0.0
+
+
+def test_tof_energy_handles_huge_finite_inputs_without_overflow() -> None:
+    energy = tof_energy(1.0e308, 1.0e300)
+    beta = (1.0e308 / 1.0e300) / SPEED_OF_LIGHT
+    expected = NUCLEAR_MASS_MEV["alpha"] * (1.0 / math.sqrt(1.0 - beta**2) - 1.0)
+    assert math.isfinite(energy)
+    assert energy == pytest.approx(expected, rel=1e-12)
+    assert energy == pytest.approx(226.445755365, rel=1e-6)

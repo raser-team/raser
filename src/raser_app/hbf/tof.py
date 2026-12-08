@@ -24,16 +24,27 @@ def tof_energy(distance_m: float, time_s: float) -> float:
     if not math.isfinite(time_s) or time_s <= 0.0:
         raise ValueError(f"time_s = {time_s} s is not a finite positive time")
     light_time = distance_m / SPEED_OF_LIGHT
-    if time_s <= light_time:
+    if not math.isfinite(light_time) or time_s <= light_time:
         raise ValueError(
             f"an alpha covers distance_m = {distance_m} m in time_s = {time_s} s: "
             f"time_s must exceed light time {light_time} s"
         )
-    beta = distance_m / (SPEED_OF_LIGHT * time_s)
-    if not math.isfinite(beta) or beta >= 1.0:
+    if light_time == 0.0:
+        beta = (distance_m / time_s) / SPEED_OF_LIGHT
+        if not math.isfinite(beta) or beta >= 1.0:
+            raise ValueError(
+                f"an alpha covers distance_m = {distance_m} m in time_s = {time_s} s: "
+                f"time_s must exceed light time {light_time} s"
+            )
+        one_minus_beta2 = (1.0 - beta) * (1.0 + beta)
+    else:
+        beta = light_time / time_s
+        x = (time_s - light_time) / time_s
+        one_minus_beta2 = x * (2.0 - x)
+    if not math.isfinite(one_minus_beta2) or one_minus_beta2 <= 0.0:
         raise ValueError(
             f"an alpha covers distance_m = {distance_m} m in time_s = {time_s} s: "
             f"beta = {beta} is not below 1"
         )
-    gamma = 1.0 / math.sqrt(1.0 - beta**2)
-    return NUCLEAR_MASS_MEV["alpha"] * (gamma - 1.0)
+    root = math.sqrt(one_minus_beta2)
+    return NUCLEAR_MASS_MEV["alpha"] * (beta * beta) / (root * (1.0 + root))
