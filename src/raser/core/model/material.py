@@ -7,8 +7,6 @@ Description:  Define physical models for different materials
 @version    : 1.0
 '''
 
-""" Define Material """
-
 import os
 
 try:
@@ -45,9 +43,9 @@ class Material:
     def __init__(self,mat_name,mobility_model=None,avalanche_model=None):
         self.mat_name = mat_name
         self.mat_database()
-        if mobility_model != None:
+        if mobility_model is not None:
             self.mobility_model = mobility_model
-        if avalanche_model != None:
+        if avalanche_model is not None:
             self.avalanche_model = avalanche_model
         self.mobility = MOBILITY.get((self.mat_name, self.mobility_model))
         if self.mobility is None:

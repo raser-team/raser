@@ -9,7 +9,6 @@
 '''
 
 import os
-import pickle
 
 import devsim
 import numpy as np
@@ -187,7 +186,7 @@ class loop_section:
             devsim.solve(type="dc", absolute_error=self.paras['absolute_error_VoltageSteps'], relative_error=self.paras['relative_error_VoltageSteps'], maximum_iterations=self.paras['maximum_iterations_VoltageSteps'],)
             if on_curve:
                 self.voltage.append(v_trial)
-        except devsim.error as msg:
+        except devsim.error:
             devsim.write_devices(file=os.path.join(self.path, "last_solvable.dd"), type="tecplot")
             raise
         

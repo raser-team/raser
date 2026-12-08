@@ -209,7 +209,6 @@ def PrintCurrents(device, contact):
     print out contact currents
     """
     # TODO add charge
-    contact_bias_name = GetContactBiasName(contact)
     electron_current= get_contact_current(device=device, contact=contact, equation=ece_name)
     hole_current    = get_contact_current(device=device, contact=contact, equation=hce_name)
     total_current   = electron_current + hole_current                                        
@@ -222,7 +221,7 @@ def CreateSRH(device, region, irradiation_model):
     Gn = "-ElectronCharge * (USRH+U_const)"
     Gp = "+ElectronCharge * (USRH+U_const)"
 
-    if irradiation_model != None:
+    if irradiation_model is not None:
         Gn = Gn + "-ElectronCharge * U_r"
         Gp = Gp + "+ElectronCharge * U_r"
 
@@ -277,7 +276,7 @@ def CreateHCE(device, region, mu_p, impact_ionization):
 
 def CreatePE(device, region, irradiation_model):
     pne = "-ElectronCharge*kahan3(Holes, -Electrons, NetDoping)"
-    if irradiation_model != None:
+    if irradiation_model is not None:
         pne = "-ElectronCharge*kahan3(Holes, -Electrons, kahan3(NetDoping, TrappedHoles, -TrappedElectrons))"
 
     CreateNodeModel(device, region, "PotentialNodeCharge", pne)
@@ -295,7 +294,7 @@ def CreateSiliconDriftDiffusion(device, region, mobility_model=None, irradiation
         mobility_model=mobility_model,
         avalanche_model=impact_model,
     )
-    if irradiation_model != None:
+    if irradiation_model is not None:
         CreateIrradiation(device, region, label=irradiation_model, flux=irradiation_flux)
     else:
         CreateNodeModel(device, region, "TrappingRate_n", "0")
@@ -405,8 +404,6 @@ def CreateWeightingContact(device, contact):
 
 def CreateOxideContact(device, region, contact):
     CreateWeightingContact(device, contact)
-    conteq="Permittivity *ElectricField"
-    contact_bias_name  = GetContactBiasName(contact)
     contact_model_name = GetContactNodeModelName(contact)
 
     #TODO: make everyone use dfield

@@ -15,7 +15,6 @@ import numpy as np
 
 from .assets import field_pickle_path
 from . import devsim_draw
-from .create_parameter import create_parameter, delete_init
 from .conductive import conductive
 from .conductive import undepleted_bulk
 from .conductive import undepleted_layer_of_mesh
@@ -688,23 +687,23 @@ def save_solved(path, asset, at):
 
 def save_milestone(device, v, path, dimension, contact_name, is_wf, is_tcad = False, is_flip=False, cells_either_side=None, axes=None):
     if dimension == 1:
-        if is_wf == True:
+        if is_wf is True:
             milestone_save_wf_1D(device, v, path, contact_name, is_tcad)
-        elif is_wf == False:
+        elif is_wf is False:
             milestone_save_1D(device, v, path, is_tcad)
         else:
             print("==========RASER info ==========\nis_wf only has 2 values, True or False\n==========Error=========")
     if dimension == 2:
-        if is_wf == True:
+        if is_wf is True:
             milestone_save_wf_2D(device, v, path, contact_name, is_tcad, is_flip, cells_either_side, axes=axes)
-        elif is_wf == False:
+        elif is_wf is False:
             milestone_save_2D(device, v, path, is_tcad, is_flip, axes=axes)
         else:
             print("==========RASER info ==========\nis_wf only has 2 values, True or False\n==========Error=========")
     if dimension == 3:
-        if is_wf == True:
+        if is_wf is True:
             milestone_save_wf_3D(device, v, path, contact_name, is_tcad, axes=axes)
-        elif is_wf == False:
+        elif is_wf is False:
             milestone_save_3D(device, v, path, is_tcad, is_flip, axes=axes)
         else:
             print("==========RASER info ==========\nis_wf only has 2 values, True or False\n==========Error=========")

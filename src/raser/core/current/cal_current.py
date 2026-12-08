@@ -10,11 +10,9 @@ Description:
 
 import math
 import os
-import csv
 import logging
 import numpy as np
 import ROOT
-ROOT.gROOT.SetBatch(True)
 
 from ..model.material import Material
 from .drift import Cluster, Drifted, advance, induced_charges, max_drift_time_of, surviving, surviving_at
@@ -25,7 +23,8 @@ from .currents import EventCurrents, append_currents
 from ..field.resistive_layer import shares
 
 from ..deposit.deposits import EventDeposits, read_deposits
-from raser.supports.output import output
+
+ROOT.gROOT.SetBatch(True)
 
 # smaller steps no longer change the waveforms: the CFD time moves by less
 # than 1 ps and the rise time by less than 2 % behind a 2 GHz front end
