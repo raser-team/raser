@@ -159,22 +159,60 @@ def flux(times, pads, names, areas, time_bin):
         raise ValueError("no hit: the flux needs at least one")
     if not np.all(np.isfinite(times)):
         raise ValueError("times must contain only finite values")
-    with np.errstate(over="ignore"):
+    with np.errstate(over="ignore", invalid="ignore"):
         scaled = np.floor(times / time_bin)
     if not np.all(np.isfinite(scaled)) or float(np.max(np.abs(scaled))) >= float(1 << 53):
         raise ValueError("times / analysis.time_bin_ns exceeds exact integer bin range")
     indices = scaled.astype("int64")
-    indices = np.where(times < indices * time_bin, indices - 1, indices)
-    indices = np.where(times >= (indices + 1) * time_bin, indices + 1, indices)
+    with np.errstate(over="ignore", under="ignore"):
+        lower_edges = indices * time_bin
+        upper_edges = (indices + 1) * time_bin
+    if not (np.all(np.isfinite(lower_edges)) and np.all(np.isfinite(upper_edges))):
+        raise ValueError("time bin edges overflow float64")
+    indices = np.where(times < lower_edges, indices - 1, indices)
+    indices = np.where(times >= upper_edges, indices + 1, indices)
     first = int(indices.min())
     last = int(indices.max())
     n = last - first + 1
-    edges = np.arange(first, last + 2, dtype="int64") * time_bin
+    with np.errstate(over="ignore", under="ignore"):
+        edges = np.arange(first, last + 2, dtype="int64") * time_bin
+    # np.spacing of the largest finite float64 is inf; its predecessor has the
+    # same exponent and the exact finite ULP, so use that instead.
+    max_float = np.finfo(np.float64).max
+    safe_edges = np.where(np.abs(edges) == max_float, np.nextafter(edges, 0.0), edges)
+    if (
+        not np.all(np.isfinite(edges))
+        or not np.all(np.diff(edges) > 0.0)
+        or bool(np.any(np.spacing(safe_edges) > time_bin))
+    ):
+        raise ValueError(
+            "time bin edges are not strictly increasing finite float64 values"
+        )
     bin_ids = indices - first
+    if not np.all((edges[bin_ids] <= times) & (times < edges[bin_ids + 1])):
+        raise ValueError(
+            "hit times cannot be placed in strictly half-open float64 time bins"
+        )
     result = {}
     for index, name in enumerate(names):
+        area = float(areas[name])
+        with np.errstate(over="ignore", under="ignore"):
+            denom = area * time_bin
+        if not (
+            math.isfinite(area)
+            and area > 0.0
+            and math.isfinite(denom)
+            and denom > 0.0
+        ):
+            raise ValueError(
+                f"flux normalization area * time_bin for {name!r} must be finite and positive"
+            )
         counts = np.bincount(bin_ids[pads == index], minlength=n).astype("int64")
-        result[name] = (counts, counts / (areas[name] * time_bin))
+        with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
+            rate = counts / denom
+        if not np.all(np.isfinite(rate)):
+            raise ValueError(f"flux values for {name!r} overflow float64")
+        result[name] = (counts, rate)
     return edges, result
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 import warnings
 
 import numpy as np
@@ -202,3 +203,41 @@ def test_flux_uses_strict_half_open_bins_on_last_and_internal_edges() -> None:
     )
     assert counts.tolist() == [1, 1, 2, 0, 1]
     assert edges[0] <= times.min() and times.max() < edges[-1]
+
+
+@pytest.mark.parametrize(
+    ("times", "dt", "area"),
+    [
+        # Adjacent float64 edges collapse to zero width despite |floor(t/dt)| < 2**53.
+        (np.array([9.007199254740845e-08, 9.007199254740846e-08]), 1.0e-23, 1.0e-4),
+        (np.array([9.007199254740845e6, 9.007199254740846e6]), 1.0e-9, 1.0e-4),
+        (np.array([9007199254740893 * 1.0e-9, 9007199254740894 * 1.0e-9]), 1.0e-9, 1.0e-4),
+        # Upper edge overflows float64 to inf.
+        (np.array([1.0e308]), 1.0e308, 1.0e-4),
+        # Normalization denominator area * dt underflows to 0.0.
+        (np.array([0.0]), float(np.nextafter(0.0, np.inf)), 1.0e-4),
+        # Normalization denominator is subnormal > 0 but counts / denom overflows to inf.
+        (np.array([0.0]), float(np.nextafter(0.0, np.inf)), 1.0),
+    ],
+)
+def test_flux_refuses_non_representable_edges_and_normalization_without_warnings(
+    times: np.ndarray, dt: float, area: float
+) -> None:
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with pytest.raises(ValueError):
+            flux(times, np.zeros(len(times), dtype="int64"), ["pad1"], {"pad1": area}, dt)
+    assert not caught
+
+
+def test_the_largest_finite_edge_is_a_valid_time_bin_without_warnings() -> None:
+    dt = sys.float_info.max
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        edges, per_pad = flux(np.array([0.0]), np.array([0]), ["pad1"], {"pad1": 1.0e-4}, dt)
+    assert not caught
+
+    counts, rate = per_pad["pad1"]
+    assert edges.tolist() == [0.0, dt]
+    assert counts.tolist() == [1]
+    assert rate.tolist() == [1.0 / (1.0e-4 * dt)]
