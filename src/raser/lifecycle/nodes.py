@@ -22,6 +22,7 @@ import math
 import os
 import shutil
 from pathlib import Path
+from typing import IO
 
 import numpy as np
 
@@ -135,7 +136,7 @@ def node_dir(root, stage, node) -> Path:
     return Path(root) / "nodes" / stage / node
 
 
-def lock(folder) -> object | None:
+def lock(folder) -> IO[str] | None:
     """Hold the lock of the node `folder` until the handle is closed or the
     process ends; Running when another process holds it. A file system that
     cannot lock gets a warning, and the run goes on."""

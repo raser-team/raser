@@ -155,12 +155,9 @@ def _lines(workflow, root: Path, kwargs) -> list[str]:
                 continue  # kept aside by a rerun
             any_code = {**record, "commit": ""}
             why = _outdated(workflow, any_code, {**any_code, **now})
-            ready = (
-                lambda piece, options=options, files=files: piece.shared.ready(
-                    flat(workflow, options, stage_of(piece.name)), files
-                )
-                is not None
-            )
+            def ready(piece, options=options, files=files):
+                return piece.shared.ready(flat(workflow, options, stage_of(piece.name)), files) is not None
+
             lines += _folder_lines(workflow, folder, record, why, ready)
     # Points on disk that the config does not ask for: made for another
     # experiment, as a field one of its points needs.

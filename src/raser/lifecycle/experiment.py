@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import ClassVar
 
 from raser.lifecycle.workflow import Workflow
 
@@ -41,6 +42,7 @@ class Experiment:
     # slot -> Slot, in the order of the experiment
     devices: Mapping = {ONE: Slot()}
     components: tuple = ()  # the roots of the components of its own
+    _workflow: ClassVar[Workflow]
     # A test writes into the project of its device, work/<device>/<name>/;
     # an application into work/<name>/.
     application: bool = False

@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from dataclasses import field
 from dataclasses import replace
 from pathlib import Path
-from typing import Callable, Mapping
+from typing import Callable, IO, Mapping
 
 import raser
 from raser.components import load_component
@@ -42,7 +42,7 @@ class Running(SystemExit):
     The command stops with the message alone."""
 
 
-def _lock(path, what, wait=False) -> object | None:
+def _lock(path, what, wait=False) -> IO[str] | None:
     """Hold the lock on `path` until the handle it returns is closed or the
     process ends; Running when another process holds it. A file system that
     cannot lock, as some network ones, gets a warning, and the run goes on.
@@ -1151,7 +1151,7 @@ def _chains(pieces, same) -> list[dict]:
             if above in same[name]:
                 follow(next(other for other in own if other.name == name), above, chain)
 
-    seen = set()
+    seen: set[tuple[str, str]] = set()
     for piece in last:
         for node in same[piece.name]:
             chain: dict = {}
@@ -1259,7 +1259,7 @@ def _outdated(workflow, old, record) -> str | None:
     return "other " + ", ".join(changed) if changed else None
 
 
-def _points(workflow, kwargs, config, given, overlay_scan=None) -> tuple[dict, dict]:
+def _points(workflow, kwargs, config, given, overlay_scan=None) -> tuple[dict, dict, list[str]]:
     """The scanned options and the points of an experiment.
 
     One point for every combination of the scanned values. A point's folder is
