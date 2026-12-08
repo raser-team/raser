@@ -25,12 +25,13 @@
 | `raser status [path]` | Prints the project's parameter table: status and node ID of each experiment, scan point, and stage | [lifecycle/slices.md](lifecycle/slices.md) |
 | `raser new --from <example> <path>` | Copies the `config.json` and `device.json` files of `examples/<example>`, at their places, into a new project, without what runs wrote there; independent of the example thereafter | [lifecycle/experiments.md](lifecycle/experiments.md) |
 | `raser model --draw <model>` | Plots curves such as mobility and impact ionization coefficient versus electric field, temperature, and doping | [core/model.md](core/model.md) |
+| `raser device --draw <device>` | Plots device geometry, electrodes, and doping, into `work/<device>/plots/` | [core/device.md](core/device.md) |
 | `raser <stage> --draw <object>` | Plots objects of that stage, for example `readout` plots schematics and impulse responses, and `field` plots meshes and doping at mesh nodes | [stages/README.md](stages/README.md) |
 
 ## Global Options
 
-- `-b`: Submits jobs to the cluster queue.
-- `-t`: Combined with `-b`, checks and previews submission details without actually submitting jobs.
+- `-b`: Submits jobs to the cluster queue; incompatible with drawing commands (`device --draw`), exiting with an error when combined.
+- `-t`: Combined with `-b`, checks and previews submission details without actually submitting jobs; exits with an error when combined with the drawing commands above.
 - `-mem <tier>`: Combined with `-b`, requests `8000 × <tier>` MB of memory per job (default `1`); when `-bb`, `-bbb`, etc. are stacked, the tier is the larger of the count of `b` and `-mem`.
 - `--help`: Prints help for the top-level command or a subcommand and exits.
 - `--version`: Prints the current `raser` version number and exits.

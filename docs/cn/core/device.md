@@ -99,6 +99,7 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 
 - `__init__.py`：包说明文件。
 - `build_device.py`：实现器件 JSON 路径定位函数 `device_file`、JSON 读取函数 `device_json` 以及探测器数据结构 `Detector`（含构造校验、电极布局判断属性 `is_strip` 与 `is_pixel`、单电极面积计算 `_readout_area_um2`、缓存结电容属性 `capacitance`与外部文件解析方法 `file`）。
+- `draw.py`：`raser device --draw` 的入口与两张图。`doping_at` 在 numpy 数组上求器件文件里的 DEVSIM 掺杂表达式，认得数字、四则与乘方、比较、`&&`、`||`、`!` 和函数 `step`、`ifelse`、`exp`、`log`、`sqrt`、`abs`、`erf`、`erfc`、`min`、`max`、`pow`，遇到别的名字报错并指名；`strip_bands_um` 取读出电极的横向范围，`doping_profile`、`doping_section` 取一维剖面和一个周期的截面，`geometry`、`doping` 画图。
 
 ### 核心数据结构
 
@@ -127,7 +128,7 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 
 ## 接口
 
-使用者能设的是下表列出的器件 JSON 键；真空介电常数 `EPSILON_0_F_PER_M`、布局专属键约束 `LAYOUT_KEYS` 及单位换算系数均写死在代码里。`core/device` 没有独立的命令行环节入口，它在各仿真环节启动时被调用，命令行用法分别见 [../stages/field.md](../stages/field.md)、[../stages/deposit.md](../stages/deposit.md)、[../stages/current.md](../stages/current.md) 与 [../stages/readout.md](../stages/readout.md)。
+使用者能设的是下表列出的器件 JSON 键；真空介电常数 `EPSILON_0_F_PER_M`、布局专属键约束 `LAYOUT_KEYS` 及单位换算系数均写死在代码里。`core/device` 没有独立的命令行环节入口，它在各仿真环节启动时被调用；`raser device --draw <器件>` 只画器件本身（见下文绘图输出）。命令行用法分别见 [../stages/field.md](../stages/field.md)、[../stages/deposit.md](../stages/deposit.md)、[../stages/current.md](../stages/current.md) 与 [../stages/readout.md](../stages/readout.md)。
 
 ### 器件文件读取的键
 
@@ -215,7 +216,9 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 
 - **输入文件**：UTF-8 编码的器件 JSON 文件（`<project>/device.json`、`components/device/<device_name>.json` 或显式路径）以及通过 `Detector.file(name)` 解析的附属文件。
 - **输出文件与数据集**：无。`core/device` 仅在内存中构造 `Detector` 实例，不写出磁盘数据文件、属性或数据集。
-- **绘图输出**：无。
+- **绘图输出**：`raser device --draw <器件>` 不求解场，按器件文件直接画两张图，存进 `work/<器件>/plots/`：
+  - `geometry.png`：俯视图，$x$-$y$ 平面上的器件外形和读出电极。条形器件的条画成沿 $y$ 贯通的带，位置取器件文件里读出电极的横向范围：有 `resistive_layer` 的 `strips` 时取各条所占的格，否则取 `2D_mesh` 里 `read_out_contact` 所列接触的 `yl` 到 `yh`；只有一个读出电极时按间距平铺；像素器件每个像素画成一格；两者都只画前 $6$ 个周期，左上角小字写出电极总数和间距。`pad` 器件整个面是一个电极，尺寸写在同一处。器件文件里没有读出电极的横向范围时（网格来自 TDR 文件或 gmsh 脚本），定不出条的位置，`geometry.png` 报错退出。
+  - `doping.png`：掺杂。一维器件画施主 `Donors` 和受主 `Acceptors` 沿深度的两条曲线，纵轴对数；常规二维、三维器件画一个电极周期内横向坐标 $x$ 与深度的截面（横轴 $x$，纵轴深度，0 在上向下增大）上的净掺杂 $\operatorname{sign}(N_D-N_A)\log_{10}|N_D-N_A|$（正为 n 型、负为 p 型），深度轴线性；三维器件的截面取另一横向坐标的周期中点；二维横向器件（`mesh.plugin` 为真，如柱电极单元）画一个周期内的 $x$-$y$ 横向截面（横轴 $x$、纵轴 $y$，0 在下向上增大）。掺杂取器件文件里的表达式在这些点上的值，不经网格；求值出现非有限值（NaN 或 Inf）时报错退出，指出变量与器件名。
 
 ## 参考文献
 

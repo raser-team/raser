@@ -131,4 +131,10 @@ raser signal my-PiN
 raser status work/my-PiN
 ```
 
+不跑仿真，只画器件本身的几何、电极和掺杂：俯视图 `geometry.png` 和掺杂图 `doping.png` 存进 `work/HPK-Si-PiN/plots/`，图上画什么见 [core/device.md](core/device.md)：
+
+```bash
+raser device --draw HPK-Si-PiN
+```
+
 加 `--seed <整数>` 结果可重复（更多参数与扫描用法见 [cli.md](cli.md) 和 [lifecycle/experiments.md](lifecycle/experiments.md)）。
