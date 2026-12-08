@@ -1,15 +1,15 @@
 """Induced currents of a batch of events, and their file.
 
-The file is HDF5 and grows event by event. Of an event only the electrodes
-whose current is not zero throughout are stored: ``stored`` cuts ``index``
-into events, and every stored electrode has the ``count`` bins of its event
-in ``current``, one stored electrode after another.
+The HDF5 file grows event by event. The writer stores waveforms only for
+electrodes with nonzero current. In either layout, ``stored`` cuts ``index``
+into events, and ``current`` holds ``count`` bins for each stored electrode.
 
 Attributes of the file:
-    electrodes  names of the electrodes, in the order of the columns
+    electrodes  names of the electrodes (a dataset in the sparse layout)
     dt          width of a time bin [s]
     seed        the seed of the job the event seeds are derived from; only in
                 files written from a seeded job
+    n_electrodes  number of electrode names, optional when reading
 Datasets, one row per event:
     event       Geant4 event number
     event_seed  seed of the event, event_seed(seed, event); only with seed
@@ -23,16 +23,22 @@ Datasets, one row per event:
                 of the clusters that stopped where the field has no value:
                 the current they would have induced further on is missing;
                 0 for a whole event; only in files written from a drift
-    charge      signed net charge of each electrode [C]
+    carriers_low_field  carriers remaining when their cluster stopped in
+                low field, optional when reading
+    carriers_born  primary and avalanche carriers born in non-conductive
+                regions, optional when reading
+    charge      signed net charge of each electrode [C] in the 2D layout
     stored      number of electrodes of the event that are stored
 Dataset, one value per stored electrode:
-    index       its place among the electrodes, from 0
+    index       its place among the electrodes, from 0, ascending within an event
+    charge      signed net charge [C] in the 1D layout, aligned with index
 Dataset, one value per time bin of a stored electrode:
     current     mean current of the electrode in the bin [A]
 """
 
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass
 
@@ -55,6 +61,8 @@ class EventCurrents:
     # carriers of the clusters that stopped where the field has no value,
     # as they were when they stopped; None as sensitive_pairs
     carriers_without_field: float | None = None
+    carriers_low_field: float | None = None
+    carriers_born: float | None = None
     # the seed the currents of this event were drawn from; None when the job
     # was not seeded
     event_seed: int | None = None
@@ -62,6 +70,7 @@ class EventCurrents:
 
 # the numbers of an event that only a drift in a solved field gives
 _OF_A_DRIFT = ("sensitive_pairs", "carriers_without_field")
+_OPTIONAL_DRIFT = ("carriers_low_field", "carriers_born")
 
 
 @dataclass
@@ -177,45 +186,188 @@ def append_currents(
             dataset[first:] = values
 
 
-def read_currents(path) -> Currents:
-    with h5py.File(str(path), "r") as file:
-        electrodes = file.attrs["electrodes"].tolist()
-        dt = float(file.attrs["dt"])
-        numbers = file["event"][()]
-        starts = file["t0"][()]
-        counts = file["count"][()]
-        pairs = file["pairs"][()]
-        charges = file["charge"][()]
-        stored = file["stored"][()]
-        index = file["index"][()]
-        values = file["current"][()]
-        sensitive, without_field = (
-            file[name][()] if name in file else [None] * len(numbers) for name in _OF_A_DRIFT
+def _dataset(file: h5py.File, name: str) -> h5py.Dataset:
+    dataset = file.get(name)
+    if not isinstance(dataset, h5py.Dataset):
+        raise ValueError(f"{file.filename}: {name!r} must be a dataset")
+    return dataset
+
+
+def _column(
+    file: h5py.File, name: str, length: int | None = None, *, integer: bool = False
+) -> h5py.Dataset:
+    dataset = _dataset(file, name)
+    if dataset.ndim != 1 or (length is not None and dataset.shape != (length,)):
+        expected = "1D" if length is None else f"({length},)"
+        raise ValueError(
+            f"{file.filename}: {name!r} has shape {dataset.shape}, expected {expected}"
         )
-        seed = int(file.attrs["seed"]) if "seed" in file.attrs else None
-        event_seeds = (
-            file["event_seed"][()] if "event_seed" in file else [None] * len(numbers)
+    if integer and dataset.dtype.kind not in "iu":
+        raise ValueError(
+            f"{file.filename}: {name!r} must have integer dtype, got {dataset.dtype}"
         )
-    events = []
-    first_electrode = 0
-    first_value = 0
-    for number, start, count, charge, n_pairs, n_stored, n_sensitive, n_without_field, one_seed in zip(
-        numbers, starts, counts, charges, pairs, stored, sensitive, without_field, event_seeds,
-        strict=True,
-    ):
-        last_electrode = first_electrode + int(n_stored)
-        last_value = first_value + int(n_stored) * int(count)
-        current = np.zeros((len(electrodes), int(count)))
-        current[index[first_electrode:last_electrode]] = values[first_value:last_value].reshape(
-            int(n_stored), int(count)
-        )
-        events.append(
-            EventCurrents(
-                int(number), float(start), current, charge, float(n_pairs),
-                None if n_sensitive is None else float(n_sensitive),
-                None if n_without_field is None else float(n_without_field),
-                None if one_seed is None else int(one_seed),
+    return dataset
+
+
+def _read_electrodes(file: h5py.File) -> list[str]:
+    legacy = None
+    if "electrodes" in file.attrs:
+        legacy = np.asarray(file.attrs["electrodes"])
+        if legacy.ndim != 1:
+            raise ValueError(f"{file.filename}: 'electrodes' attribute must be 1D")
+    try:
+        if "electrodes" in file:
+            dataset = _column(
+                file, "electrodes", None if legacy is None else len(legacy)
             )
+            if h5py.check_string_dtype(dataset.dtype) is None:
+                raise ValueError(
+                    f"{file.filename}: 'electrodes' dataset must contain strings"
+                )
+            names = dataset.asstr(encoding="utf-8")[()].tolist()
+        elif legacy is not None:
+            if not all(isinstance(name, (str, bytes)) for name in legacy):
+                raise ValueError(
+                    f"{file.filename}: 'electrodes' attribute must contain strings"
+                )
+            names = [
+                name.decode("utf-8") if isinstance(name, bytes) else name
+                for name in legacy
+            ]
+        else:
+            raise ValueError(
+                f"{file.filename}: missing 'electrodes' dataset or attribute"
+            )
+    except UnicodeError as error:
+        raise ValueError(
+            f"{file.filename}: 'electrodes' must contain UTF-8 strings"
+        ) from error
+    if "n_electrodes" in file.attrs:
+        count = np.asarray(file.attrs["n_electrodes"])
+        if count.ndim != 0 or count.dtype.kind not in "iu":
+            raise ValueError(
+                f"{file.filename}: 'n_electrodes' must be a scalar integer"
+            )
+        if int(count) != len(names):
+            raise ValueError(
+                f"{file.filename}: 'n_electrodes' is {count}, expected {len(names)} electrode names"
+            )
+    return names
+
+
+def _validate_waveform_layout(file: h5py.File, n_electrodes: int):
+    numbers = _column(file, "event", integer=True)[()]
+    n_events = len(numbers)
+    starts = _column(file, "t0", n_events)[()]
+    counts = _column(file, "count", n_events, integer=True)[()]
+    pairs = _column(file, "pairs", n_events)[()]
+    stored = _column(file, "stored", n_events, integer=True)[()]
+    # A dense float64 waveform must fit within NumPy's addressable size.
+    max_bins = np.iinfo(np.intp).max // (
+        np.dtype("float64").itemsize * max(1, n_electrodes)
+    )
+    if np.any(counts < 0) or np.any(counts > max_bins):
+        raise ValueError(f"{file.filename}: 'count' must be in [0, {max_bins}]")
+    if np.any(stored < 0) or np.any(stored > n_electrodes):
+        raise ValueError(f"{file.filename}: 'stored' must be in [0, {n_electrodes}]")
+    # Use Python integers so corrupt lengths cannot wrap at 64 bits.
+    total_stored = sum(map(int, stored))
+    total_values = sum(
+        int(rows) * int(bins) for rows, bins in zip(stored, counts, strict=True)
+    )
+    index = _column(file, "index", total_stored, integer=True)
+    current = _column(file, "current", total_values)
+    charge = _dataset(file, "charge")
+    if charge.shape not in ((total_stored,), (n_events, n_electrodes)):
+        raise ValueError(
+            f"{file.filename}: 'charge' has shape {charge.shape}, "
+            f"expected ({total_stored},) or ({n_events}, {n_electrodes})"
         )
-        first_electrode, first_value = last_electrode, last_value
+    return numbers, starts, counts, pairs, stored, index, current, charge
+
+
+def _validate_event_index(
+    file: h5py.File, event: int, index: np.ndarray, n_electrodes: int
+) -> None:
+    if (
+        np.any(index < 0)
+        or np.any(index >= n_electrodes)
+        or np.any(index[1:] <= index[:-1])
+    ):
+        raise ValueError(
+            f"{file.filename}: event {event}: 'index' must be strictly ascending "
+            f"in [0, {n_electrodes})"
+        )
+
+
+def _optional_float(value) -> float | None:
+    value = float(value)
+    return None if math.isnan(value) else value
+
+
+def _read_seeds(file: h5py.File, n_events: int) -> tuple[int | None, list[int | None]]:
+    """The job seed and the seed of every event; None where the job was not seeded."""
+    if ("seed" in file.attrs) != ("event_seed" in file):
+        raise ValueError(
+            f"{file.filename}: the 'seed' attribute and the 'event_seed' dataset "
+            "must be present together"
+        )
+    if "seed" not in file.attrs:
+        return None, [None] * n_events
+    seeds = _column(file, "event_seed", n_events, integer=True)[()]
+    return int(file.attrs["seed"]), [int(one) for one in seeds]
+
+
+def read_currents(path) -> Currents:
+    """Read either layout and restore full-electrode waveforms and charges."""
+    with h5py.File(str(path), "r") as file:
+        electrodes = _read_electrodes(file)
+        n_electrodes = len(electrodes)
+        if "dt" not in file.attrs:
+            raise ValueError(f"{file.filename}: missing 'dt' attribute")
+        dt = float(file.attrs["dt"])
+        numbers, starts, counts, pairs, stored, index_ds, current_ds, charge_ds = (
+            _validate_waveform_layout(file, n_electrodes)
+        )
+        missing_drift = np.full(len(numbers), np.nan)
+        drift_columns = [
+            _column(file, name, len(numbers))[()] if name in file else missing_drift
+            for name in (*_OF_A_DRIFT, *_OPTIONAL_DRIFT)
+        ]
+        seed, event_seeds = _read_seeds(file, len(numbers))
+        index = index_ds[()]
+        values = current_ds[()]
+        sparse_charge = charge_ds[()] if charge_ds.ndim == 1 else None
+        events = []
+        first_electrode = 0
+        first_value = 0
+        for row, (number, start, count, n_pairs, n_stored) in enumerate(
+            zip(numbers, starts, counts, pairs, stored, strict=True)
+        ):
+            event = int(number)
+            bins = int(count)
+            rows = int(n_stored)
+            last_electrode = first_electrode + rows
+            last_value = first_value + rows * bins
+            event_index = index[first_electrode:last_electrode]
+            _validate_event_index(file, event, event_index, n_electrodes)
+            current = np.zeros((n_electrodes, bins))
+            current[event_index] = values[first_value:last_value].reshape(rows, bins)
+            if sparse_charge is None:
+                charge = charge_ds[row]
+            else:
+                charge = np.zeros(n_electrodes)
+                charge[event_index] = sparse_charge[first_electrode:last_electrode]
+            events.append(
+                EventCurrents(
+                    event,
+                    float(start),
+                    current,
+                    charge,
+                    float(n_pairs),
+                    *(_optional_float(column[row]) for column in drift_columns),
+                    event_seed=event_seeds[row],
+                )
+            )
+            first_electrode, first_value = last_electrode, last_value
     return Currents(electrodes, dt, events, seed)

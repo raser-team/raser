@@ -348,7 +348,7 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 
 - `Cluster`（`drift.py`）：表示漂移中的单个载流子团簇，包含带符号载流子数 `carriers`、当前坐标 `position`（$\mu\text{m}$）、当前时刻 `t`（$\text{s}$）、出发时刻 `start`（$\text{s}$）、轨迹点列表 `path` 与停止原因 `reason`（漂移中为 `None`），由 `Cluster.starting(x, y, z, t, carriers)` 构造。
 - `Drifted`（`drift.py`）：按团簇保存初始带符号载流子数 `carriers`、轨迹 `paths`、停止原因 `reasons` 和各步的带符号平均存活权重 `remaining`。开启俘获或寿命衰减时，`end_remaining` 另存各团簇停止时的带符号载流子数。`keep_drift_paths=False` 会释放轨迹和步内权重，停止统计仍可读取。
-- `EventCurrents`（`currents.py`）：单事例电流输出记录，包含事例号 `event`、首箱左边界 `t0`（$\text{s}$）、时域电流矩阵 `current`（形状 `(electrodes, bins)`，$\text{A}$）、各电极净电荷 `charge`（形状 `(electrodes,)`，$\text{C}$）、初始对数 `pairs`，求解场漂移时附带的可选字段 `sensitive_pairs` 与 `carriers_without_field`，以及该事例的明文整数种子 `event_seed`。`read_currents` 返回封装整文件的 `Currents(electrodes, dt, events, seed)`，`seed` 为作业种子。
+- `EventCurrents`（`currents.py`）：单事例电流输出记录，包含事例号 `event`、首箱左边界 `t0`（$\text{s}$）、时域电流矩阵 `current`（形状 `(electrodes, bins)`，$\text{A}$）、各电极净电荷 `charge`（形状 `(electrodes,)`，$\text{C}$）、初始对数 `pairs`，可选漂移字段 `sensitive_pairs`、`carriers_without_field`、`carriers_low_field`、`carriers_born`，以及该事例的明文整数种子 `event_seed`。`read_currents` 返回封装整文件的 `Currents(electrodes, dt, events, seed)`，`seed` 为作业种子。
 
 ## 接口
 
@@ -389,13 +389,16 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 
 ### `current.h5` 文件格式
 
-文件由 `append_currents` 逐事例追加写入，仅存储电流非全零的电极；`read_currents` 读出时将未存储电极还原为全零数组。
+`append_currents` 逐事例追加写入，使用 `electrodes` 文件属性和二维 `charge`，只为电流非全零的电极写入波形。`read_currents` 也支持使用 `electrodes` 数据集和一维 `charge` 的稀疏布局。稀疏布局可为只有净电荷的电极保存零波形。读取时，未存储的波形和一维电荷按电极补零，二维电荷保留每个电极的原值。
+
+读取时检查电极数、各事例列的长度以及 `index`、`current` 和 `charge` 的形状。`count`、`stored`、`index` 和可选的 `n_electrodes` 必须使用整数类型。计数须非负，每个事例的电极下标须在 `[0, n_electrodes)` 内严格递增。浮点、布尔、负值、越界或重复下标会触发带文件路径和字段名的 `ValueError`。可选漂移列缺失时，读取器在内存中以 `NaN` 填充。缺失值和文件中已有的 `NaN` 均返回为 `None`。
 
 **文件属性（Attributes）**
 
 | 属性名 | 类型 | 单位 | 含义 |
 | --- | --- | --- | --- |
-| `electrodes` | 字符串数组 | 无 | 读出电极名称列表，顺序与 `charge` 列顺序一致 |
+| `electrodes` | 字符串数组 | 无 | 读出电极名称列表，顺序与二维 `charge` 的列顺序一致。稀疏布局使用同名数据集 |
+| `n_electrodes` | 整数（可选） | 个 | 读出电极总数，存在时须等于电极名称数 |
 | `dt` | `float64` | $\text{s}$ | 时间箱宽度（等于 `t_bin`） |
 | `seed` | `int64`（可选） | 无 | 作业种子；给定 `seed` 或作业已播种时写，事例种子由它派生 |
 
@@ -403,6 +406,7 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 
 | 数据集名 | 形状与类型 | 单位 | 含义 |
 | --- | --- | --- | --- |
+| `electrodes` | `(n_electrodes,)`, UTF-8 字符串 | 无 | 稀疏布局使用的读出电极名称列表，按电极下标排列 |
 | `event` | `(events,)`, `int64` | 无 | 事例编号（`write_laser_currents` 写入时为 `0`） |
 | `event_seed` | `(events,)`, `int64`（可选） | 无 | 该事例的明文整数种子 `event_seed(seed, event)`；写 `seed` 属性时存在 |
 | `t0` | `(events,)`, `float64` | $\text{s}$ | 该事例首个时间箱左边界时刻（等于 `t_start`） |
@@ -410,8 +414,10 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 | `pairs` | `(events,)`, `float64` | 对 | 该事例输入的电子-空穴对总数（雪崩倍增前） |
 | `sensitive_pairs` | `(events,)`, `float64`（可选） | 对 | 器件内且电极阵列上方、产生于非导电区的电子-空穴对数（求解场漂移写出时存在） |
 | `carriers_without_field` | `(events,)`, `float64`（可选） | 个 | 因 `"no_field"` 停止的团簇（含增益团簇）在停止时尚未被俘获的载流子总数（求解场漂移写出时存在） |
-| `charge` | `(events, len(electrodes))`, `float64`（gzip） | $\text{C}$ | 各读出电极的带符号净感应电荷（时间窗覆盖全部团簇的停止时刻） |
-| `stored` | `(events,)`, `int64` | 个 | 该事例中电流非全零而被存入 `current` 的电极数 |
+| `carriers_low_field` | `(events,)`, `float64`（可选，兼容读取） | 个 | 因 `"low_field"` 停止的团簇在停止时尚未被俘获的载流子总数 |
+| `carriers_born` | `(events,)`, `float64`（可选，兼容读取） | 个 | 非导电区出生的总漂移载流子数，包含初级和雪崩增益载流子 |
+| `charge` | `(events, n_electrodes)` 或 `(sum(stored),)`, `float64` | $\text{C}$ | 带符号净感应电荷。二维布局按全部电极排列，一维布局与 `index` 逐项对应 |
+| `stored` | `(events,)`, `int64` | 个 | 该事例在 `index` 中记录的电极数 |
 | `index` | `(sum(stored),)`, `int64` | 无 | 每个被存储电极在 `electrodes` 中的下标（从 `0` 起），按 `stored` 切分到各事例 |
 | `current` | `(sum(stored * count),)`, `float64`（gzip） | $\text{A}$ | 各被存储电极在 `count` 个时间箱内的平均感应电流，按事例与存储电极顺序首尾拼接 |
 

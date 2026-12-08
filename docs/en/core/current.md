@@ -348,7 +348,7 @@ Limitation: this model omits junction electric fields and drift, $z$-direction m
 
 - `Cluster` (`drift.py`): represents a single drifting carrier cluster, holding signed carrier count `carriers`, current coordinates `position` ($\mu\text{m}$), current time `t` ($\text{s}$), start time `start` ($\text{s}$), trajectory point list `path`, and stop reason `reason` (`None` while drifting), constructed via `Cluster.starting(x, y, z, t, carriers)`.
 - `Drifted` (`drift.py`): stores initial signed counts (`carriers`), trajectories (`paths`), stop reasons (`reasons`), and per-step signed average survival weights (`remaining`). When trapping or lifetime decay is active, `end_remaining` stores each cluster's signed count at its stop. Setting `keep_drift_paths=False` releases the paths and step weights while retaining the stop tallies.
-- `EventCurrents` (`currents.py`): single-event current output record containing event ID `event`, left edge of first bin `t0` ($\text{s}$), time-domain current matrix `current` (shape `(electrodes, bins)`, $\text{A}$), net electrode charges `charge` (shape `(electrodes,)`, $\text{C}$), initial pair count `pairs`, optional fields `sensitive_pairs` and `carriers_without_field` written when drifting in a solved field, and the plain integer seed of the event `event_seed`. `read_currents` returns `Currents(electrodes, dt, events, seed)` wrapping the entire file, `seed` being the job seed.
+- `EventCurrents` (`currents.py`) holds an event ID `event`, first bin's left edge `t0` ($\text{s}$), time-domain current matrix `current` (shape `(electrodes, bins)`, $\text{A}$), net electrode charges `charge` (shape `(electrodes,)`, $\text{C}$), initial pair count `pairs`, and optional drift fields `sensitive_pairs`, `carriers_without_field`, `carriers_low_field`, `carriers_born`, and the plain integer seed of the event `event_seed`. `read_currents` returns `Currents(electrodes, dt, events, seed)` for the entire file, `seed` being the job seed.
 
 ## Interface
 
@@ -389,13 +389,16 @@ Users can configure only the keys listed in the table below; the mobility model 
 
 ### `current.h5` File Format
 
-Written event by event via `append_currents`, storing only electrodes whose current array is not identically zero; `read_currents` restores unstored electrodes as all-zero arrays.
+`append_currents` writes events with an `electrodes` file attribute and a 2D `charge` dataset. It stores waveforms only for electrodes with nonzero current. `read_currents` also accepts the sparse layout with an `electrodes` dataset and 1D `charge`. That layout can store a zero waveform for an electrode with net charge. On read, unstored waveforms and entries of 1D charge are filled with zero. The 2D charge layout preserves the value for every electrode.
+
+The reader checks the electrode count, per-event column lengths, and shapes of `index`, `current`, and `charge`. The `count`, `stored`, `index`, and optional `n_electrodes` fields must have integer types. Counts must be nonnegative, and indices within each event must be strictly increasing in `[0, n_electrodes)`. Floating-point, boolean, negative, out-of-range, and duplicate indices raise `ValueError` with the file path and field name. The reader fills absent optional drift columns with `NaN` in memory. Missing values and stored `NaN` entries both read back as `None`.
 
 **File Attributes**
 
 | Attribute | Type | Unit | Meaning |
 | --- | --- | --- | --- |
-| `electrodes` | string array | None | List of readout electrode names, ordered identically to columns of `charge` |
+| `electrodes` | string array | None | Readout electrode names in the order of the 2D `charge` columns. The sparse layout uses a dataset of the same name |
+| `n_electrodes` | integer (optional) | count | Total number of readout electrodes. When present, it must match the number of names |
 | `dt` | `float64` | $\text{s}$ | Time-bin width (equal to `t_bin`) |
 | `seed` | `int64` (optional) | None | Job seed; written with a given `seed` or a seeded job, and the event seeds are derived from it |
 
@@ -403,6 +406,7 @@ Written event by event via `append_currents`, storing only electrodes whose curr
 
 | Dataset | Shape and Type | Unit | Meaning |
 | --- | --- | --- | --- |
+| `electrodes` | `(n_electrodes,)`, UTF-8 strings | None | Readout electrode names in index order for the sparse layout |
 | `event` | `(events,)`, `int64` | None | Event ID (`0` when written by `write_laser_currents`) |
 | `event_seed` | `(events,)`, `int64` (optional) | None | Plain integer seed of the event, `event_seed(seed, event)`; present with the `seed` attribute |
 | `t0` | `(events,)`, `float64` | $\text{s}$ | Left edge of the event's first time bin (equal to `t_start`) |
@@ -410,8 +414,10 @@ Written event by event via `append_currents`, storing only electrodes whose curr
 | `pairs` | `(events,)`, `float64` | pairs | Total input electron-hole pairs for the event (before avalanche multiplication) |
 | `sensitive_pairs` | `(events,)`, `float64` (optional) | pairs | Electron-hole pairs born inside the device, above the electrode array, and in a non-conductive region (present when written by drifting in a solved field) |
 | `carriers_without_field` | `(events,)`, `float64` (optional) | count | Total untrapped carriers remaining at stop time in clusters (including gain clusters) that stopped with `"no_field"` (present when written by drifting in a solved field) |
-| `charge` | `(events, len(electrodes))`, `float64` (gzip) | $\text{C}$ | Signed net induced charge on each readout electrode (the time window covers the stopping times of all clusters) |
-| `stored` | `(events,)`, `int64` | count | Number of electrodes in the event with non-all-zero current arrays stored in `current` |
+| `carriers_low_field` | `(events,)`, `float64` (optional, read support) | count | Total untrapped carriers remaining at stop time in clusters that stopped with `"low_field"` |
+| `carriers_born` | `(events,)`, `float64` (optional, read support) | count | Total drifting carriers born in nonconductive regions, including primary and avalanche-gain carriers |
+| `charge` | `(events, n_electrodes)` or `(sum(stored),)`, `float64` | $\text{C}$ | Signed net induced charge. The 2D layout lists all electrodes. The 1D layout follows `index` entry for entry |
+| `stored` | `(events,)`, `int64` | count | Number of electrodes listed in `index` for the event |
 | `index` | `(sum(stored),)`, `int64` | None | `0`-based index in `electrodes` of each stored electrode, partitioned per event by `stored` |
 | `current` | `(sum(stored * count),)`, `float64` (gzip) | $\text{A}$ | Mean induced current across `count` time bins for each stored electrode, concatenated sequentially by event and stored electrode |
 
