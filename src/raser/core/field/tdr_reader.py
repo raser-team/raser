@@ -325,7 +325,7 @@ def _encoded_elements(region: dict[str, Any]) -> list[int]:
             encoded.extend((1, physical_index, *(int(node) for node in element)))
     elif "points" in elements:
         for element in elements["points"]:
-            encoded.extend((0, physical_index, int(element)))
+            encoded.extend((0, physical_index, int(element.item())))
     return encoded
 
 
