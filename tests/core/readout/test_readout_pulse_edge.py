@@ -41,12 +41,12 @@ def _device(name):
         # as the reconstruction line measured them in full runs, 2026-11-18
         ("HPK-Si-PiN", "falling"),
         ("HPK-Si-LGAD", "falling"),
-        ("DJLGAD_Ayyoub_Table1_1D", "falling"),
+        ("SCIPP-DJ-LGAD-Table1-1D", "falling"),
         ("ITk-md8", "falling"),
         ("NJU-PiN", "rising"),
         ("SICAR-1-PiN", "rising"),
         ("SICAR-1", "rising"),
-        ("iLGAD", "rising"),
+        ("IMB-CNM-iLGAD", "rising"),
     ],
 )
 def test_pulse_of_a_device_goes_the_way_its_bias_and_the_default_chain_make_it(

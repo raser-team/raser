@@ -1,8 +1,8 @@
 {
-    "det_name" : "DJLGAD_Ayyoub_1D_with_coefficient",
+    "det_name" : "SCIPP-DJ-LGAD-1D-coefficient",
     "det_model" : "lgad",
     "material" : "Si",
-    "comment" : "1D Ayyoub DJ-LGAD coefficient variant of DJLGAD_Ayyoub_1D; both gain-layer Gaussian exponents include 1/2, with peak concentration 3.0e16 cm^-3 and standard deviation 0.17 um; p-stop and lateral structure omitted.",
+    "comment" : "1D SCIPP DJ-LGAD coefficient variant of SCIPP-DJ-LGAD-Table1-1D; both gain-layer Gaussian exponents include 1/2, with peak concentration 3.0e16 cm^-3 and standard deviation 0.17 um; p-stop and lateral structure omitted. Design from Y. Zhao, S. Ayyoub et al., J. Phys. Conf. Ser. 2374 (2022) 012171, arXiv:2101.00511.",
 
     "l_x" : 1300,
     "l_y" : 1300,
@@ -49,7 +49,7 @@
             "region" : [
                 {
                     "material" : "Silicon",
-                    "region" : "DJLGAD_Ayyoub_1D_with_coefficient",
+                    "region" : "SCIPP-DJ-LGAD-1D-coefficient",
                     "tag1" : "top",
                     "tag2" : "bot"
                 }

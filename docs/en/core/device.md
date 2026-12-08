@@ -189,20 +189,20 @@ The device file has no `mesh` section: geometry (layer thicknesses, materials, a
 | `AlGaN_GaN_HEMT_TRANSPORT_V1` | GaN `planar` device |
 | `CMOS_strip` | Si `strip` device |
 | `CMOS_strip_tcad` | Si `strip` device |
-| `DJLGAD_Ayyoub_1D_with_coefficient` | Si `lgad` device, 1D Ayyoub DJ-LGAD coefficient version (gain-layer Gaussian exponent includes `1/2`, peak `3.0e16 cm^-3`, standard deviation `0.17 um`) |
-| `DJLGAD_Ayyoub_Table1_1D` | Si `lgad` device, 1D Ayyoub Table 1 literature reproduction DJ-LGAD approximate model |
+| `SCIPP-DJ-LGAD-1D-coefficient` | Si `lgad` device, 1D SCIPP DJ-LGAD coefficient version (gain-layer Gaussian exponent includes `1/2`, peak `3.0e16 cm^-3`, standard deviation `0.17 um`) |
+| `SCIPP-DJ-LGAD-Table1-1D` | Si `lgad` device, 1D approximate SCIPP DJ-LGAD model reproducing Table 1 of the paper |
 | `general_strip` | Si `strip` device |
 | `HPK-Si-LGAD` | Si `lgad` device |
 | `HPK-Si-PiN` | Si `planar` device |
-| `iLGAD` | Si `ilgad_planar` device |
+| `IMB-CNM-iLGAD` | Si `ilgad_planar` device |
 | `ITk-md8` | Si `planar` device |
 | `ITk-Si-strip` | Si `strip` device |
 | `NJU-PiN` | SiC `planar` device |
-| `DJLGAD_Ayyoub_pixel` | Si `lgadpixel` device, 3×3 array of Ayyoub-style DJ-LGAD pixels (pitch `20 × 20 um`) |
+| `SCIPP-DJ-LGAD-3x3-pixel` | Si `lgadpixel` device, 3×3 array of SCIPP DJ-LGAD pixels (pitch `20 × 20 um`, extrapolated from the 1D design to a 3D pixel) |
 | `SICAR-1` | SiC `lgad` device |
 | `SICAR-1-PiN` | SiC `planar` device |
 | `SiC_DC-RSD_strip` | SiC `lgadstrip` device |
-| `DJLGAD_Ayyoub_strip` | Si `lgadstrip` device, 3-channel Ayyoub-style DJ-LGAD strip detector (pitch `20 um`) |
+| `SCIPP-DJ-LGAD-3-strip` | Si `lgadstrip` device, 3-channel SCIPP DJ-LGAD strip detector (pitch `20 um`, extrapolated from the 1D design to a 2D strip layout) |
 | `TAICHU3` | Si `pixel` device |
 
 ### Input/Output Files and Plot Outputs

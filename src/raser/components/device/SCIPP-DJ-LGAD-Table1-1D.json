@@ -1,8 +1,8 @@
 {
-    "det_name" : "DJLGAD_Ayyoub_Table1_1D",
+    "det_name" : "SCIPP-DJ-LGAD-Table1-1D",
     "det_model" : "lgad",
     "material" : "Si",
-    "comment" : "Ayyoub Table 1 literature-reproduction version. 1D DJ-LGAD approximation: x=0 is top/readout surface; p-stop omitted because it is lateral/2D; n++ and p++ contacts are finite-width RASER-compatible contact approximations.",
+    "comment" : "1D SCIPP DJ-LGAD approximation reproducing Table 1 of Y. Zhao, S. Ayyoub et al., J. Phys. Conf. Ser. 2374 (2022) 012171, arXiv:2101.00511. x=0 is top/readout surface; p-stop omitted because it is lateral/2D; n++ and p++ contacts are finite-width RASER-compatible contact approximations.",
 
     "l_x" : 1300,
     "l_y" : 1300,
@@ -49,7 +49,7 @@
             "region" : [
                 {
                     "material" : "Silicon",
-                    "region" : "DJLGAD_Ayyoub_Table1_1D",
+                    "region" : "SCIPP-DJ-LGAD-Table1-1D",
                     "tag1" : "top",
                     "tag2" : "bot"
                 }

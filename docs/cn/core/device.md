@@ -189,20 +189,20 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 | `AlGaN_GaN_HEMT_TRANSPORT_V1` | GaN `planar` 器件 |
 | `CMOS_strip` | Si `strip` 器件 |
 | `CMOS_strip_tcad` | Si `strip` 器件 |
-| `DJLGAD_Ayyoub_1D_with_coefficient` | Si `lgad` 器件，一维 Ayyoub DJ-LGAD 系数版本（增益层高斯指数含 `1/2`，峰值 `3.0e16 cm^-3`，标准差 `0.17 um`） |
-| `DJLGAD_Ayyoub_Table1_1D` | Si `lgad` 器件，一维 Ayyoub Table 1 文献复现版 DJ-LGAD 近似模型 |
+| `SCIPP-DJ-LGAD-1D-coefficient` | Si `lgad` 器件，一维 SCIPP DJ-LGAD 系数版本（增益层高斯指数含 `1/2`，峰值 `3.0e16 cm^-3`，标准差 `0.17 um`） |
+| `SCIPP-DJ-LGAD-Table1-1D` | Si `lgad` 器件，一维 SCIPP DJ-LGAD 复现文献 Table 1 的近似模型 |
 | `general_strip` | Si `strip` 器件 |
 | `HPK-Si-LGAD` | Si `lgad` 器件 |
 | `HPK-Si-PiN` | Si `planar` 器件 |
-| `iLGAD` | Si `ilgad_planar` 器件 |
+| `IMB-CNM-iLGAD` | Si `ilgad_planar` 器件 |
 | `ITk-md8` | Si `planar` 器件 |
 | `ITk-Si-strip` | Si `strip` 器件 |
 | `NJU-PiN` | SiC `planar` 器件 |
-| `DJLGAD_Ayyoub_pixel` | Si `lgadpixel` 器件，3×3 阵列 Ayyoub 风格 DJ-LGAD 像素（间距 `20 × 20 um`） |
+| `SCIPP-DJ-LGAD-3x3-pixel` | Si `lgadpixel` 器件，3×3 阵列 SCIPP DJ-LGAD 像素（间距 `20 × 20 um`，由一维设计外推为三维像素） |
 | `SICAR-1` | SiC `lgad` 器件 |
 | `SICAR-1-PiN` | SiC `planar` 器件 |
 | `SiC_DC-RSD_strip` | SiC `lgadstrip` 器件 |
-| `DJLGAD_Ayyoub_strip` | Si `lgadstrip` 器件，三通道 Ayyoub 风格 DJ-LGAD 条形探测器（间距 `20 um`） |
+| `SCIPP-DJ-LGAD-3-strip` | Si `lgadstrip` 器件，三通道 SCIPP DJ-LGAD 条形探测器（间距 `20 um`，由一维设计外推为二维条带） |
 | `TAICHU3` | Si `pixel` 器件 |
 
 ### 输入输出文件与绘图输出
