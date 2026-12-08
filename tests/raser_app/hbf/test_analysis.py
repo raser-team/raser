@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import json
+
 import numpy as np
 import pytest
 
 from raser.core.reconstruction.event_table import EventTable
+from raser_app.hbf.analysis import analyse
 from raser_app.hbf.analysis import flux
 from raser_app.hbf.analysis import hit_rows
+from raser_app.hbf.analysis import write_hbf_point
 
 
 def test_the_flux_is_the_hits_over_the_pad_area_and_the_time_bin() -> None:
@@ -79,3 +83,26 @@ def test_the_hit_pad_is_the_one_with_the_largest_amplitude() -> None:
 def test_a_pad_index_that_is_not_an_integer_is_refused() -> None:
     with pytest.raises(ValueError, match="pad indices are integers"):
         flux(np.array([1e-9]), np.array([0.9]), ["pad1", "pad2"], {"pad1": 1e-4, "pad2": 1e-4}, 1e-9)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [True, False, 0, 0.0, -1.0, -1.0e-9, float("nan"), float("inf"), float("-inf"), "1.0", None],
+)
+def test_invalid_time_bin_is_refused_before_writing_any_files(tmp_path, bad) -> None:
+    with pytest.raises(ValueError, match=r"analysis\.time_bin_ns"):
+        flux(np.array([70.1e-9]), np.array([0]), ["pad1"], {"pad1": 1.0e-4}, bad)
+
+    out = tmp_path / "point-out"
+    with pytest.raises(ValueError, match=r"analysis\.time_bin_ns"):
+        write_hbf_point([], out, bad)
+    assert not out.exists()
+    assert not (out / "result.json").exists()
+    assert not (out / "hits.h5").exists()
+
+    if not (isinstance(bad, float) and not np.isfinite(bad)):
+        root = tmp_path / "exp"
+        root.mkdir(exist_ok=True)
+        (root / "config.json").write_text(json.dumps({"analysis": {"time_bin_ns": bad}}))
+        with pytest.raises(ValueError, match=r"analysis\.time_bin_ns"):
+            analyse(root)

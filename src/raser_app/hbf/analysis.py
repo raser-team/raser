@@ -4,6 +4,7 @@ arrival, the energy of its time of flight and the flux on each pad."""
 from __future__ import annotations
 
 import json
+import math
 from functools import partial
 from pathlib import Path
 
@@ -102,6 +103,16 @@ def pad_areas(experiment, nodes):
     }
 
 
+def _check_time_bin(value, name: str = "analysis.time_bin_ns") -> float:
+    """Validate that a time-bin width is a finite positive number (not a bool)."""
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, float, np.number)):
+        raise ValueError(f"{name} = {value!r} must be a finite positive number")
+    width = float(value)
+    if not math.isfinite(width) or width <= 0.0:
+        raise ValueError(f"{name} = {value!r} must be a finite positive number")
+    return width
+
+
 def flux(times, pads, names, areas, time_bin):
     """Counts and flux of the hits on each pad in time bins.
 
@@ -116,6 +127,7 @@ def flux(times, pads, names, areas, time_bin):
     pad name -> (counts, flux), where counts is the histogram of the hits of
     that pad [int64] and flux = counts / (area * time_bin) [cm^-2 s^-1].
     """
+    time_bin = _check_time_bin(time_bin)
     times = np.asarray(times, dtype="float64")
     pads = np.asarray(pads)
     if pads.size and not np.issubdtype(pads.dtype, np.integer):
@@ -150,6 +162,7 @@ def write_hbf_point(jobs, folder, time_bin):
     names in its `pads` attribute. Returns what the point has no result of
     for too few events or no hits, items separated by "; ", or None.
     """
+    time_bin = _check_time_bin(time_bin)
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     tables = point_tables(jobs)
@@ -280,7 +293,7 @@ def analyse(root):
     config = json.loads((Path(root) / "config.json").read_text())
     if "analysis" not in config or "time_bin_ns" not in config["analysis"]:
         raise KeyError("analysis.time_bin_ns: the time bin of the flux [ns]")
-    time_bin_ns = config["analysis"]["time_bin_ns"]
+    time_bin_ns = _check_time_bin(config["analysis"]["time_bin_ns"])
     return collect(
         root,
         write=partial(write_hbf_point, time_bin=time_bin_ns * 1.0e-9),
