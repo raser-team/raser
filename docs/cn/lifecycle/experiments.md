@@ -79,14 +79,18 @@ warning: <锁文件路径> cannot be locked here (Operation not supported): noth
 
 ### 种子
 
-一次运行有一个主种子：`--seed <整数>` 给出，不给时取启动时的时间戳。带 `--seed` 的运行构成确定性参数树：每个作业的每个环节，它的种子由四项决定：
+一次运行有一个主种子：`--seed <整数>` 给出；不给时以启动时间命名运行目录，并由 `secrets.randbits(31)` 随机选定主种子。带 `--seed` 的运行构成确定性参数树：每个作业的每个环节，它的种子由四项决定：
 
 1. 主种子；
 2. 作业号（`0` 至 `-s` 给的作业数减 `1`）；
 3. 走到本环节为止实际读过的扫描轴取值（包含本环节及所有直接或间接上游环节读到的扫描参数，按“段.键”的字母序排列，值按规范 JSON 写法；未读到的下游扫描轴不计入）；
 4. 环节名。
 
-点显示名与 `names` 短名不参与派生：改了点名短名，或在下游加了一条本环节及上游都不读的扫描轴，本环节的分支键与种子不变。种子派生使用透明非加密的 `numpy.random.SeedSequence` 生成 $[1, 2^{31}-1]$ 范围内的正 31 位整数（`nodes._derive_seed` 将整数和 UTF-8 字符串按长度无歧义编码为 `entropy` 后，取 `SeedSequence(entropy).generate_state(1, dtype=np.uint32)[0]` 对 $2^{31}-1$ 取模加 `1`）：先由 `(主种子, 作业号, 分支参数串)` 经 `job_seed` 算出该分支的作业整数种子，再由 `(分支作业种子, 环节名)` 经 `stage_seed`（合称 `slice_seed`）算出该环节的整数种子；环节内部若按名调用 `seeding.stream(name)`，则由该环节种子经 SHA-256 派生出各命名随机流。
+点显示名与 `names` 短名不参与派生：改了点名短名，或在下游加了一条本环节及上游都不读的扫描轴，本环节的分支键与种子不变。种子派生使用透明非加密的 `numpy.random.SeedSequence` 生成 $[1, 2^{31}-1]$ 范围内的正 31 位整数（因为 ROOT 的 `TRandom3` 把 `0` 当作随机种子）：`nodes.slice_seed` 将四项 `(主种子, 作业号, 分支参数串, 环节名)` 一次交给 `nodes._derive_seed`（将整数和 UTF-8 字符串按长度无歧义编码为 `entropy` 后，取 `SeedSequence(entropy).generate_state(1, dtype=np.uint32)[0]` 对 $2^{31}-1$ 取模加 `1`）：
+
+$$\text{seed}_{\text{slice}} = 1 + \left(\operatorname{SeedSequence}\!\left(\text{master\_seed},\, \text{job},\, \text{branch},\, \text{slice}\right) \bmod (2^{31} - 1)\right) \tag{1}$$
+
+例如，主种子 `123`、作业 `0`、扫描分支 `{"field.voltage": 100}`、环节 `"current"` 经 `nodes.slice_seed(123, 0, "current", {"field.voltage": 100})` 一次派生得到 `2086414499`。无分片工作流则调用 `nodes.job_seed(主种子, 作业号, 分支参数串)` 单步派生作业种子。环节内部若按名调用 `seeding.stream(name)`，再由该环节种子经 SHA-256 派生出各命名随机流（式 (2)）。
 
 每个作业、每个环节实际使用的整数种子都明文记录在 `runs/<点名>/<种子标签>/run.json` 的 `job_seeds` 字段，以及对应节点 `node.json` 的 `inputs.seed` 与 `job.seed` 字段中。高级用户可以直接取用该整数作为复现种子，或在独立脚本里按相同整数重建对应的随机序列。
 
@@ -157,7 +161,7 @@ warning: <锁文件路径> cannot be locked here (Operation not supported): noth
    - 当 `_job_seed is None`（调用 `seed_generators` 之前）时，取流种子 $\text{seed}_{\text{stream}} = 0$（由 ROOT 随机初始化）；
    - 当 `_job_seed is not None` 时（`_job_seed` 是上面“种子”一节通过 `numpy.random.SeedSequence` 派生出的环节或作业整数种子），对拼接字符串 `f"{_job_seed}/{name}"` 计算 UTF-8 字节串的 SHA-256 摘要，取前 `8` $\text{B}$ 按大端无符号整数映射到 $[1, 2^{31}-1]$：
 
-     $$\text{seed}_{\text{stream}}(name) = 1 + \left(\operatorname{int\_from\_bytes}\!\left(\operatorname{SHA256}\!\left(\text{"\{\_job\_seed\}/\{name\}"}\right)[0:8],\, \text{"big"}\right) \bmod (2^{31} - 1)\right) \tag{1}$$
+     $$\text{seed}_{\text{stream}}(name) = 1 + \left(\operatorname{int\_from\_bytes}\!\left(\operatorname{SHA256}\!\left(\text{"\{\_job\_seed\}/\{name\}"}\right)[0:8],\, \text{"big"}\right) \bmod (2^{31} - 1)\right) \tag{2}$$
 
      其中 $\text{seed}_{\text{stream}}(name)$ 为传入 `ROOT.TRandom3` 的正整数种子（无量纲，取值范围 $[1, 2^{31}-1]$），`_job_seed` 为当前整数种子（无量纲），`name` 为随机流名称字符串。构造 `_streams[name] = ROOT.TRandom3(seed)` 存入缓存并返回。
 3. **集群作业完成后自动重新拉起命令（`_start_again`、`_run_again`）**：当环境变量 `RASER_CLUSTER_JOB` 非空且本次作业完成了新的计算进展时，读取当前递归深度 `depth = int(os.environ.get("RASER_RESUBMIT_DEPTH", "0"))`：
@@ -200,7 +204,7 @@ warning: <锁文件路径> cannot be locked here (Operation not supported): noth
 | `-t`, `--test`（顶层位置） | `False` | 无 | 只在与顶层 `-b` 联用时生效：将 `dry_run` 设为 `True`，只检查并预览提交信息 |
 | `raser new --from <示例> <路径>` | 无（必选参数） | 无 | 将 `examples/<示例>` 整个复制为 `<路径>` 下的新 project，带完整 `config.json`，之后与示例各自独立 |
 | `-s`, `--jobs <整数>` | `None`（按 `1` 处理） | 个 | 指定每个扫描点并行运行的作业数，作业号为 `0` 至 `<整数>-1` |
-| `--seed <整数>` | `None`（取启动时的时间戳） | 无 | 指定整数随机种子，按参数树确定性派生各作业与各环节的子种子并使结果可重复 |
+| `--seed <整数>` | `None`（启动时间命名目录，`secrets.randbits(31)` 选主种子） | 无 | 指定整数随机种子，按参数树确定性派生各作业与各环节的子种子并使结果可重复 |
 | `--dry-run` | `False` | 无 | 只打印将要运行的扫描点、环节和作业状态，打印完即返回 |
 | `-b`, `--batch`（子命令位置） | `False` | 无 | 将待运行作业提交到集群队列运行 |
 | `-mem <档位>` | `1` | `8000 MB` | 集群模式下每个作业申请的内存档位（实际申请 `8000 * <档位>` $\text{MB}$），须为正整数；传入非正整数提交作业时报错 `ValueError: Indexed job memory level must be positive` |

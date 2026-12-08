@@ -38,7 +38,7 @@
 ## Shared Run Arguments
 
 - `-s`: Sets the number of parallel jobs per scan point.
-- `--seed`: Sets an integer random seed to make simulation results reproducible; defaults to the current timestamp if omitted.
+- `--seed`: Sets an integer random seed to make simulation results reproducible; when omitted, the run directory is named after the launch timestamp and the master seed is chosen via `secrets.randbits(31)`.
 - `--dry-run`: Prints only the scan points, stages, and job statuses to be run without starting computation.
 
 Details of configuration file sectioning rules, scan-point expansion, and cluster job scheduling are in [lifecycle/experiments.md](lifecycle/experiments.md) and [lifecycle/jobs.md](lifecycle/jobs.md).

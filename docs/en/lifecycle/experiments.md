@@ -76,7 +76,7 @@ When this warning appears, avoid launching concurrent write commands against the
 
 ### Seeds
 
-A run has one master seed, given by `--seed <integer>` or taken from the launch timestamp if omitted. A seeded run forms a deterministic parameter tree: each stage slice's seed depends only on:
+A run has one master seed, given by `--seed <integer>`; when omitted, the run directory is named after the launch timestamp and the master seed is chosen randomly via `secrets.randbits(31)`. A seeded run forms a deterministic parameter tree: each stage slice's seed depends only on:
 
 1. the master seed;
 2. the job index (`0` through the job count given to `-s` minus `1`);
@@ -86,6 +86,8 @@ A run has one master seed, given by `--seed <integer>` or taken from the launch 
 Display short names in `names` and point names do not enter the derivation: renaming a point in `names` or adding a scan axis not read by a slice leaves that slice's seed unchanged. Seeds are derived transparently via `numpy.random.SeedSequence` (encoding the master seed, job index, canonical scanned-branch string, and slice name as unambiguous integer and UTF-8 byte sequences) into positive 31-bit integers in $[1, 2^{31}-1]$ (because ROOT's `TRandom3` treats `0` as random):
 
 $$\text{seed}_{\text{slice}} = 1 + \left(\operatorname{SeedSequence}\!\left(\text{master\_seed},\, \text{job},\, \text{branch},\, \text{slice}\right) \bmod (2^{31} - 1)\right) \tag{1}$$
+
+For example, master seed `123`, job `0`, scanned branch `{"field.voltage": 100}`, and slice `"current"` yield `nodes.slice_seed(123, 0, "current", {"field.voltage": 100}) == 2086414499` in a single `_derive_seed` call (unsliced workflows call `nodes.job_seed(master_seed, job, branch)` in one step).
 
 Within a slice, named `ROOT.TRandom3` streams are then derived by name from the slice seed via `core.seeding.stream(name)` (Eq. (2)), with `readout`'s NGspice noise seed being one of them. The actual integer seeds used by each job and slice are recorded in plaintext in `run.json` (`job_seeds`) and each node's `node.json` (`inputs.seed` and `job.seed`) so advanced users can inspect or reproduce them directly.
 
@@ -200,7 +202,7 @@ The table below lists the shared run options and configuration sections users ca
 | `-t`, `--test` (top-level position) | `False` | None | Takes effect only when combined with top-level `-b`: sets `dry_run` to `True` to only check and preview submission details |
 | `raser new --from <example> <path>` | None (required) | None | Copies all of `examples/<example>` into a new project at `<path>` with a complete `config.json`, independent of the example thereafter |
 | `-s`, `--jobs <integer>` | `None` (treated as `1`) | jobs | Sets the number of parallel jobs per scan point, with job indices `0` through `<integer>-1` |
-| `--seed <integer>` | `None` (launch timestamp) | None | Sets an integer random seed to make the measurement stages (`deposit`, `current`) and `readout` noise reproducible |
+| `--seed <integer>` | `None` (timestamped run directory, `secrets.randbits(31)` master seed) | None | Sets an integer random seed to make the measurement stages (`deposit`, `current`) and `readout` noise reproducible |
 | `--dry-run` | `False` | None | Prints only the scan points, stages, and job statuses to be run and returns immediately |
 | `-b`, `--batch` (subcommand position) | `False` | None | Submits pending jobs to the cluster queue |
 | `-mem <tier>` | `1` | `8000 MB` | Memory tier requested per job in cluster mode (actually requests `8000 * <tier>` $\text{MB}$); must be a positive integer; passing a non-positive integer raises `ValueError: Indexed job memory level must be positive` on submission |
