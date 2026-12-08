@@ -33,7 +33,8 @@ def test_fronts_of_the_time_resolution_setup_add_up_along_the_beam() -> None:
 
     layout = parse_along_beam(module.G4SETUP, devices)
 
-    fronts = {item.name: item.z for item in (*layout.objects, *layout.slots)}
+    items: list[along_beam.PlacedObject | along_beam.PlacedSlot] = [*layout.objects, *layout.slots]
+    fronts = {item.name: item.z for item in items}
     assert fronts == {
         "Al": 1990,
         "ref": 2000,
@@ -54,7 +55,8 @@ def test_a_list_side_by_side_takes_the_thickest_item() -> None:
         "C",
     ]
     layout = parse_along_beam(_setup(column), devices)
-    assert {item.name: item.z for item in (*layout.objects, *layout.slots)} == {
+    items: list[along_beam.PlacedObject | along_beam.PlacedSlot] = [*layout.objects, *layout.slots]
+    assert {item.name: item.z for item in items} == {
         "A": 10,
         "s": 15,
         "B": 15,
@@ -255,3 +257,75 @@ def test_objects_and_materials_that_cannot_be_built_are_refused(objects, materia
         return
     with pytest.raises(ValueError, match=message):
         parse_along_beam(setup, {"s": _device()})
+
+
+@pytest.mark.parametrize(
+    ("material", "message"),
+    [
+        ({"density": 0, "elements": {"O": 1}}, "density"),
+        ({"density": True, "elements": {"O": 1}}, "density"),
+        ({"density": float("inf"), "elements": {"O": 1}}, "density"),
+        ({"density": 1, "elements": {"O": True}}, "element share"),
+        ({"density": 1, "elements": {"": 1}}, "element symbol"),
+        ({"density": 1}, "exactly one"),
+        ({"density": 1, "elements": {"H": 2}, "nist": "G4_WATER"}, "exactly one"),
+        (
+            {"density": 1, "elements": {"O": 1}, "mass_fractions": {"O": 1}},
+            "exactly one",
+        ),
+        ({"density": 1, "mass_fractions": {"O": 1}, "nist": "G4_WATER"}, "exactly one"),
+        ({"density": 1, "nist": ""}, "non-empty"),
+        ({"density": 1, "nist": "G4_WATER", "densty": 2}, "unknown keys"),
+        ({"density": 1, "mass_fractions": {}}, "no mass_fractions"),
+        ({"density": 1, "mass_fractions": {"H": 0, "O": 1}}, "mass fraction of 'H'"),
+        (
+            {"density": 1, "mass_fractions": {"H": -0.1, "O": 1.1}},
+            "mass fraction of 'H'",
+        ),
+        ({"density": 1, "mass_fractions": {"H": True}}, "mass fraction of 'H'"),
+        ({"density": 1, "mass_fractions": {"H": float("nan")}}, "mass fraction of 'H'"),
+        ({"density": 1, "mass_fractions": {"H": float("inf")}}, "mass fraction of 'H'"),
+        ({"density": 1, "mass_fractions": {"H": 0.2, "O": 0.7}}, "must equal 1"),
+        (
+            {"density": 1, "mass_fractions": {"H": 0.5, "O": 0.5 + 2e-12}},
+            "must equal 1",
+        ),
+        ({"density": 1, "mass_fractions": {"H": 1e308, "O": 1e308}}, "must equal 1"),
+        ({"density": 1, "mass_fractions": {"O": 1 + 5e-13}}, "must be at most 1"),
+    ],
+)
+def test_invalid_material_definition_is_rejected(material, message) -> None:
+    setup = {"materials": {"mix": material}, "along_beam": ["source", {"slot": "s"}]}
+    with pytest.raises(ValueError, match=message):
+        parse_along_beam(setup, {"s": _device()})
+
+
+@pytest.mark.parametrize(
+    "excitation", [None, False, True, 0, -75, "75", float("nan"), float("inf")]
+)
+def test_excitation_energy_must_be_positive_and_finite(excitation) -> None:
+    setup = {
+        "materials": {
+            "mix": {"density": 1, "mass_fractions": {"O": 1}, "I_eV": excitation}
+        },
+        "along_beam": ["source", {"slot": "s"}],
+    }
+    with pytest.raises(
+        ValueError, match="I_eV of material 'mix' must be positive and finite"
+    ):
+        parse_along_beam(setup, {"s": _device()})
+
+
+@pytest.mark.parametrize("total", [1.0 - 5e-13, 1.0, 1.0 + 5e-13])
+def test_mass_fraction_tolerance_is_absolute(total) -> None:
+    setup = {
+        "materials": {
+            "mix": {
+                "density": 1,
+                "mass_fractions": {"H": 0.25, "O": total - 0.25},
+                "I_eV": 75,
+            }
+        },
+        "along_beam": ["source", {"slot": "s"}],
+    }
+    assert parse_along_beam(setup, {"s": _device()}).slot("s").z == 0

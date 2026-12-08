@@ -166,12 +166,15 @@ G4SETUP = {
 
 #### `materials` 与 `objects` 键
 
-`materials` 中每个材料名映射到一个包含密度与元素原子数份额的字典（元素个数不限，代码中按原子量换算为质量分数，见 [`core/deposit`](../core/deposit.md#装置) 式 (25)）；同名材料与 Geant4 NIST 材料名冲突、元素符号 Geant4 不认识、密度或份额不是正数时均抛 `ValueError`：
+`materials` 中的每种材料都指定 `density`，并从 `elements`、`mass_fractions` 和 `nist` 中选择一项。 程序按原子量转换 `elements`，直接传入 `mass_fractions`，或以指定密度克隆 `nist`。省略 `I_eV` 时，Geant4 根据元素组成计算平均激发能，或沿用 NIST 原材料的值。Geant4 的进程级材料表持有新材料，拒绝名称冲突。公式见 [`core/deposit`](../core/deposit.md#装置) 式 (25)。
 
 | 键名 | 所属字典 / 适用形状 | 默认值 | 单位 | 含义 |
 | --- | --- | --- | --- | --- |
-| `density` | `materials.<材料名>` | 无（必填） | `g/cm^3` | 材料密度（须为正数） |
-| `elements` | `materials.<材料名>` | 无（必填） | 无 | 元素符号到原子数份额的字典 `{<符号>: <份额>, ...}`（元素个数不限，份额须为正数） |
+| `density` | `materials.<材料名>` | 无（必填） | `g/cm^3` | 材料密度，须为正有限实数 |
+| `elements` | `materials.<材料名>` | 无（三选一） | 无 | 元素符号到正有限原子数份额的字典 |
+| `mass_fractions` | `materials.<材料名>` | 无（三选一） | 无 | 元素符号到正有限质量分数的字典，每项不超过 1，总和与 1 的绝对误差不超过 `1e-12` |
+| `nist` | `materials.<材料名>` | 无（三选一） | 无 | 要克隆的 Geant4 NIST 材料名，新材料使用指定密度并保留原组成 |
+| `I_eV` | `materials.<材料名>` | Geant4 默认值 | `eV` | 正有限平均激发能 |
 | `shape` | `objects.<物体名>` | 无（必填） | 无 | 物体形状，取 `"box"`（长方体）或 `"tube"`（轴沿 $z$ 的圆柱或圆管） |
 | `material` | `objects.<物体名>` | 无（必填） | 无 | 材料名称，取 `materials` 中定义的名字或以 `"G4_"` 开头的 Geant4 NIST 材料名 |
 | `size` | `objects.<物体名>`（`"box"`） | 无（`"box"` 必填） | `um` | 长方体沿 $x$、$y$、$z$ 方向的全尺寸列表 `[x, y, z]`（沿 $z$ 厚度为 `size[2]`） |

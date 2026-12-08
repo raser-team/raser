@@ -454,6 +454,8 @@ G4SETUP = {
     "maxstep": 2,
     "materials": {
         "SiO2": {"density": 2.2, "elements": {"Si": 1, "O": 2}},
+        "HO_mix": {"density": 1.0, "mass_fractions": {"H": 0.25, "O": 0.75}, "I_eV": 75.0},
+        "DenseWater": {"density": 1.8, "nist": "G4_WATER"},
     },
     "objects": {
         "Al":   {"shape": "box", "size": [5000, 5000, 10], "material": "G4_Al"},
@@ -464,7 +466,7 @@ G4SETUP = {
 }
 ```
 
-`materials` maps material names to `{"density": <g/cm3>, "elements": {<element symbol>: <atomic share>, ...}}` (unlimited number of elements), converting atomic-count shares to mass fractions using atomic weights:
+Each entry in `materials` specifies `density` and exactly one of `elements`, `mass_fractions`, or `nist`. For `elements`, RASER first divides the atomic-count shares by the largest share and then uses the atomic weights to convert them to mass fractions:
 
 $$m_i = \frac{n_i A_i}{\sum_j n_j A_j} \tag{25}$$
 
@@ -474,12 +476,17 @@ where:
 - $A_i$: atomic weight of element $i$ (supplied by Geant4 from the element symbol);
 - $m_i$: mass fraction of element $i$ (dimensionless).
 
+RASER passes `mass_fractions` directly to Geant4. If `I_eV` is omitted, Geant4 computes the mean excitation energy from the elemental composition or keeps the base NIST value when cloning. An explicit `I_eV` applies only to the new material. The process-wide Geant4 material table owns new materials, so they survive deletion of their Python proxies. A custom name that conflicts with NIST, a built-in device material, or a name in the process-wide table raises `ValueError`. The built-in device materials `SiC` and `Diamond` can be reused across constructions.
+
 `material` in `objects` can use a name defined in `materials` or directly a Geant4 NIST material name (starting with `"G4_"`); these two kinds of names are used only for `objects`, while device `material` takes only `"Si"`, `"SiC"`, or `"Diamond"`. `objects` maps object names to shape, dimensions, material, and optional `colour`; objects do not specify position, which is given by `along_beam`. Along $z$, `"box"` occupies thickness `size[2]` and `"tube"` occupies thickness `length`.
 
 | Key | Parent Dictionary / Applicable Shape | Default | Unit | Meaning |
 | --- | --- | --- | --- | --- |
-| `density` | `materials.<material name>` | none (required) | $\text{g/cm}^3$ | Material density (must be positive) |
-| `elements` | `materials.<material name>` | none (required) | none | Dictionary mapping element symbols to atomic-count shares `{<symbol>: <share>, ...}` (unlimited elements; shares must be positive) |
+| `density` | `materials.<material name>` | none (required) | $\text{g/cm}^3$ | Positive finite material density |
+| `elements` | `materials.<material name>` | none (choose one of three) | none | Element symbols mapped to positive finite atomic-count shares |
+| `mass_fractions` | `materials.<material name>` | none (choose one of three) | none | Element symbols mapped to positive finite mass fractions at most 1, whose sum differs from 1 by at most `1e-12` |
+| `nist` | `materials.<material name>` | none (choose one of three) | none | Geant4 NIST material to clone at the specified density, keeping its composition |
+| `I_eV` | `materials.<material name>` | Geant4 default | `eV` | Positive finite mean excitation energy |
 | `shape` | `objects.<object name>` | none (required) | none | `"box"` (rectangular box) or `"tube"` (cylinder along the $z$ axis) |
 | `material` | `objects.<object name>` | none (required) | none | Material name, taken from `materials` or a Geant4 NIST material name starting with `"G4_"` |
 | `size` | `objects.<object name>` (`"box"`) | none (required for `"box"`) | $\mu\text{m}$ | Full box dimensions `[x, y, z]` along $x$, $y$, and $z$ (thickness along $z$ is `size[2]`) |
@@ -491,9 +498,8 @@ where:
 
 `ValueError` is raised on invalid material or object definitions:
 
-- a name in `materials` conflicts with a NIST material name (`material '<name>' conflicts with a NIST material name`);
 - an element symbol is not recognized by Geant4 (`unknown Geant4 element '<symbol>' in material '<name>'`);
-- density or an element share is not positive (`density of material '<name>' must be positive`, `element share of '<symbol>' in material '<name>' must be positive`);
+- density, atomic shares, mass fractions, or `I_eV` are invalid, the mass fractions do not sum to 1 within tolerance, or the `nist` name is absent from the Geant4 NIST catalog;
 - `shape` is neither `"box"` nor `"tube"` (`object '<name>' has unknown shape '<shape>': expected 'box' or 'tube'`);
 - a required dimension key is missing or a dimension is not positive (`object '<name>' is missing required key '<key>'`, `dimensions of object '<name>' must be positive`);
 - `hole` is not less than the box transverse half-sizes (`hole radius (<hole> um) of object '<name>' must be less than half of x and y sizes`);

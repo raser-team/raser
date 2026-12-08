@@ -166,12 +166,15 @@ If the first item of `along_beam` is not `"source"`, if a `gap` is negative, if 
 
 #### Keys for `materials` and `objects`
 
-Each entry in `materials` maps a material name to a dictionary of density and elemental atomic-count shares (unlimited number of elements, converted in code to mass fractions using atomic weights; see [`core/deposit`](../core/deposit.md#setup), Eq. (25)); `ValueError` is raised if a material name conflicts with a Geant4 NIST material name, an element symbol is unrecognized by Geant4, or density or an atomic share is not positive:
+Each entry in `materials` specifies `density` and exactly one of `elements`, `mass_fractions`, or `nist`. RASER converts `elements` using atomic weights, passes `mass_fractions` directly, or clones `nist` at the specified density. If `I_eV` is omitted, Geant4 computes the mean excitation energy from the elemental composition or keeps the base NIST value. The process-wide Geant4 material table owns the new materials and rejects name collisions. See [`core/deposit`](../core/deposit.md#setup), Eq. (25).
 
 | Key | Parent Dictionary / Applicable Shape | Default | Unit | Meaning |
 | --- | --- | --- | --- | --- |
-| `density` | `materials.<material name>` | None (required) | `g/cm^3` | Material density (must be positive) |
-| `elements` | `materials.<material name>` | None (required) | None | Dictionary mapping element symbols to atomic-count shares `{<symbol>: <share>, ...}` (unlimited elements; shares must be positive) |
+| `density` | `materials.<material name>` | none (required) | `g/cm^3` | Positive finite material density |
+| `elements` | `materials.<material name>` | none (choose one of three) | none | Element symbols mapped to positive finite atomic-count shares |
+| `mass_fractions` | `materials.<material name>` | none (choose one of three) | none | Element symbols mapped to positive finite mass fractions at most 1, whose sum differs from 1 by at most `1e-12` |
+| `nist` | `materials.<material name>` | none (choose one of three) | none | Geant4 NIST material to clone at the specified density, keeping its composition |
+| `I_eV` | `materials.<material name>` | Geant4 default | `eV` | Positive finite mean excitation energy |
 | `shape` | `objects.<object name>` | None (required) | None | Object shape: `"box"` (rectangular box) or `"tube"` (cylinder or tube with axis along $z$) |
 | `material` | `objects.<object name>` | None (required) | None | Material name defined in `materials` or a Geant4 NIST material name starting with `"G4_"` |
 | `size` | `objects.<object name>` (`"box"`) | None (required for `"box"`) | `um` | Full box dimensions `[x, y, z]` along $x$, $y$, and $z$ (thickness along $z$ is `size[2]`) |

@@ -454,6 +454,8 @@ G4SETUP = {
     "maxstep": 2,
     "materials": {
         "SiO2": {"density": 2.2, "elements": {"Si": 1, "O": 2}},
+        "HO_mix": {"density": 1.0, "mass_fractions": {"H": 0.25, "O": 0.75}, "I_eV": 75.0},
+        "DenseWater": {"density": 1.8, "nist": "G4_WATER"},
     },
     "objects": {
         "Al":   {"shape": "box", "size": [5000, 5000, 10], "material": "G4_Al"},
@@ -464,7 +466,7 @@ G4SETUP = {
 }
 ```
 
-`materials` 将材料名映射到 `{"density": <g/cm3>, "elements": {<元素符号>: <原子数份额>, ...}}`（元素个数不限），按原子数份额与各元素原子量换算为质量份额：
+`materials` 中的每种材料都指定 `density`，并从 `elements`、`mass_fractions` 和 `nist` 中选择一项。 使用 `elements` 时，程序先将原子数份额除以最大份额，再按元素原子量换算为质量分数：
 
 $$m_i = \frac{n_i A_i}{\sum_j n_j A_j} \tag{25}$$
 
@@ -474,12 +476,17 @@ $$m_i = \frac{n_i A_i}{\sum_j n_j A_j} \tag{25}$$
 - $A_i$：第 $i$ 种元素的原子量（由 Geant4 按元素符号给出）；
 - $m_i$：第 $i$ 种元素的质量份额（无量纲）。
 
+程序将 `mass_fractions` 的数值直接传给 Geant4。省略 `I_eV` 时，Geant4 根据元素组成计算平均激发能，或在克隆时沿用 NIST 原材料的值。设置 `I_eV` 只修改新材料的平均激发能。 Geant4 的进程级材料表持有新材料，删除 Python 代理后材料仍然有效。自定义名称与 NIST、内置器件材料或进程级材料表中的名称冲突时，程序抛出 `ValueError`。器件内置的 `SiC` 和 `Diamond` 可在多次构造间复用。
+
 `objects` 里的 `material` 可以写 `materials` 中定义的名字，也可以直接写 Geant4 NIST 材料名（以 `"G4_"` 开头）；这两类名字只用于 `objects`，器件的 `material` 只取 `"Si"`、`"SiC"`、`"Diamond"`。`objects` 将物体名映射到形状、尺寸、材料与可选 `colour`；物体不写位置，位置由 `along_beam` 给出。`"box"` 沿 $z$ 占的厚度为 `size[2]`，`"tube"` 沿 $z$ 占的厚度为 `length`。
 
 | 键 | 所属字典 / 适用形状 | 缺省 | 单位 | 含义 |
 | --- | --- | --- | --- | --- |
-| `density` | `materials.<材料名>` | 无（必填） | $\text{g/cm}^3$ | 材料密度（须为正数） |
-| `elements` | `materials.<材料名>` | 无（必填） | 无 | 元素符号到原子数份额的字典 `{<元素符号>: <份额>, ...}`（元素个数不限，份额须为正数） |
+| `density` | `materials.<材料名>` | 无（必填） | $\text{g/cm}^3$ | 材料密度，须为正有限实数 |
+| `elements` | `materials.<材料名>` | 无（三选一） | 无 | 元素符号到正有限原子数份额的字典 |
+| `mass_fractions` | `materials.<材料名>` | 无（三选一） | 无 | 元素符号到正有限质量分数的字典，每项不超过 1，总和与 1 的绝对误差不超过 `1e-12` |
+| `nist` | `materials.<材料名>` | 无（三选一） | 无 | 要克隆的 Geant4 NIST 材料名，新材料使用指定密度并保留原组成 |
+| `I_eV` | `materials.<材料名>` | Geant4 默认值 | `eV` | 正有限平均激发能 |
 | `shape` | `objects.<物体名>` | 无（必填） | 无 | `"box"`（长方体）或 `"tube"`（轴沿 $z$ 的圆柱） |
 | `material` | `objects.<物体名>` | 无（必填） | 无 | 材料名，取 `materials` 中定义的名字或以 `"G4_"` 开头的 Geant4 NIST 材料名 |
 | `size` | `objects.<物体名>`（`"box"`） | 无（`"box"` 必填） | $\mu\text{m}$ | 长方体沿 $x$、$y$、$z$ 的全尺寸 `[x, y, z]`（沿 $z$ 厚度为 `size[2]`） |
@@ -491,9 +498,8 @@ $$m_i = \frac{n_i A_i}{\sum_j n_j A_j} \tag{25}$$
 
 材料与物体校验不合法时均抛 `ValueError`：
 
-- `materials` 同名材料与 NIST 材料名冲突（`material '<名称>' conflicts with a NIST material name`）；
 - 元素符号 Geant4 不认识（`unknown Geant4 element '<符号>' in material '<名称>'`）；
-- 密度或元素份额不是正数（`density of material '<名称>' must be positive`、`element share of '<符号>' in material '<名称>' must be positive`）；
+- 密度、原子数份额、质量分数或 `I_eV` 非法，质量分数总和超出容差，或 `nist` 不在 Geant4 NIST 材料表中；
 - `shape` 不是 `"box"` 或 `"tube"`（`object '<名称>' has unknown shape '<形状>': expected 'box' or 'tube'`）；
 - 缺少尺寸键或尺寸不是正数（`object '<名称>' is missing required key '<键>'`、`dimensions of object '<名称>' must be positive`）；
 - `hole` 不小于盒子横向半尺寸（`hole radius (<hole> um) of object '<名称>' must be less than half of x and y sizes`）；

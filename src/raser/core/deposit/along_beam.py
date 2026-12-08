@@ -14,6 +14,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
+from numbers import Real
 
 # (cos, sin) of the rotations about z that a slot may have [degree].
 ROTATIONS = {0: (1, 0), 90: (0, 1), 180: (-1, 0), 270: (0, -1)}
@@ -63,6 +64,10 @@ def _extent(matrix, sizes) -> tuple[float, float, float]:
     turned by `matrix`."""
     return tuple(sum(abs(matrix[i][j]) * sizes[j] for j in range(3)) for i in range(3))
 _OBJECT_KEYS = {"object", "offset"}
+_COMPOSITION_KEYS = ("elements", "mass_fractions", "nist")
+_MATERIAL_KEYS = {"density", "I_eV", *_COMPOSITION_KEYS}
+_MASS_FRACTION_SUM_TOL = 1e-12
+BUILTIN_DEVICE_MATERIALS = frozenset(("Diamond", "SiC"))
 
 
 def inactive_thickness(device) -> float:
@@ -238,23 +243,89 @@ def object_side(body: Mapping) -> tuple[float, float]:
     return (2.0 * float(body["outer_radius"]), 2.0 * float(body["outer_radius"]))
 
 
+def _is_positive_finite(value: object) -> bool:
+    if isinstance(value, bool) or not isinstance(value, Real):
+        return False
+    try:
+        return 0.0 < float(value) < math.inf
+    except OverflowError:
+        return False
+
+
 def check_materials(g4setup: Mapping) -> None:
-    """Check the materials of the g4setup that need no Geant4: a density and
-    an atom share of every element that is a positive number. ValueError
-    otherwise."""
-    for name, material in (g4setup.get("materials") or {}).items():
-        for key in ("density", "elements"):
-            if key not in material:
-                raise ValueError(f"material {name!r} is missing required key {key!r}")
-        if not material["density"] > 0:
-            raise ValueError(f"density of material {name!r} must be positive")
-        if not material["elements"]:
-            raise ValueError(f"material {name!r} has no elements")
-        for symbol, share in material["elements"].items():
-            if not share > 0:
+    """Validate composition, density, and optional excitation energy without Geant4."""
+    materials = g4setup.get("materials")
+    if materials is not None and not isinstance(materials, Mapping):
+        raise ValueError("materials of g4setup must be a mapping")
+    for name, material in (materials or {}).items():
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(
+                f"invalid material name {name!r}: expected a non-empty string"
+            )
+        if name in BUILTIN_DEVICE_MATERIALS:
+            raise ValueError(
+                f"material {name!r} conflicts with a built-in device material name"
+            )
+        if not isinstance(material, Mapping):
+            raise ValueError(f"material {name!r} must be a mapping")
+        unknown = set(material) - _MATERIAL_KEYS
+        if unknown:
+            raise ValueError(
+                f"material {name!r} has unknown keys {sorted(unknown, key=repr)}"
+            )
+        if "density" not in material:
+            raise ValueError(f"material {name!r} is missing required key 'density'")
+        if not _is_positive_finite(material["density"]):
+            raise ValueError(
+                f"density of material {name!r} must be positive and finite"
+            )
+        if "I_eV" in material and not _is_positive_finite(material["I_eV"]):
+            raise ValueError(f"I_eV of material {name!r} must be positive and finite")
+        choices = [key for key in _COMPOSITION_KEYS if key in material]
+        if len(choices) != 1:
+            raise ValueError(
+                f"material {name!r} requires exactly one of 'elements', 'mass_fractions' and 'nist'"
+            )
+        key = choices[0]
+        composition = material[key]
+        if key == "nist":
+            if not isinstance(composition, str) or not composition.strip():
                 raise ValueError(
-                    f"element share of {symbol!r} in material {name!r} must be positive"
+                    f"material {name!r}: 'nist' must be a non-empty Geant4 NIST material name"
                 )
+            continue
+        if not isinstance(composition, Mapping) or not composition:
+            raise ValueError(f"material {name!r} has no {key}")
+        for symbol, share in composition.items():
+            if not isinstance(symbol, str) or not symbol.strip():
+                raise ValueError(
+                    f"element symbol {symbol!r} in material {name!r} must be a non-empty string"
+                )
+            if not _is_positive_finite(share):
+                kind = "mass fraction" if key == "mass_fractions" else "element share"
+                raise ValueError(
+                    f"{kind} of {symbol!r} in material {name!r} must be positive and finite"
+                )
+        if key == "mass_fractions":
+            try:
+                total = math.fsum(composition.values())
+            except OverflowError:
+                total = math.inf
+            if abs(total - 1.0) > _MASS_FRACTION_SUM_TOL:
+                raise ValueError(
+                    f"mass_fractions of material {name!r} sum to {total:.15g}, must equal 1"
+                )
+            if any(fraction > 1.0 for fraction in composition.values()):
+                raise ValueError(
+                    f"each mass fraction of material {name!r} must be at most 1"
+                )
+
+
+def _check_object_material(material: object, materials: Mapping, label: str) -> None:
+    if not isinstance(material, str) or (
+        material not in materials and not material.startswith("G4_")
+    ):
+        raise ValueError(f"unknown material {material!r} for {label}")
 
 
 def check_objects(g4setup: Mapping) -> None:
@@ -299,9 +370,7 @@ def check_objects(g4setup: Mapping) -> None:
                     f"inner_radius ({inner} um) of object {name!r} "
                     f"must be less than outer_radius ({body['outer_radius']} um)"
                 )
-        material = body["material"]
-        if material not in materials and not str(material).startswith("G4_"):
-            raise ValueError(f"unknown material {material!r} for object {name!r}")
+        _check_object_material(body["material"], materials, f"object {name!r}")
 
 
 def slot_names(g4setup: Mapping) -> list[str]:
