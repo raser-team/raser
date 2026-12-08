@@ -74,4 +74,3 @@ def test_the_konstantinov_parameter_set_builds_thornber() -> None:
 def test_an_unknown_thornber_parameter_set_name_is_refused() -> None:
     with pytest.raises(ValueError, match="Thornber parameter set 'Burin' is not defined"):
         thornber("Burin")
-

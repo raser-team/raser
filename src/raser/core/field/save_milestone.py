@@ -493,12 +493,12 @@ def milestone_save_3D(device, v, path, is_tcad, is_flip=False, axes=None):
         geometry_scale = 1               
 
     _axes_required(axes)
-    x: Any = []  
-    y: Any = []  
-    z: Any = []  
+    x: Any = []
+    y: Any = []
+    z: Any = []
     elements = []
-    Potential: Any = []          
-    NetDoping: Any = []          
+    Potential: Any = []
+    NetDoping: Any = []
     Electrons: Any = []
     Holes: Any = []
     TrappingRate_n: Any = []
@@ -688,23 +688,23 @@ def save_solved(path, asset, at):
 
 def save_milestone(device, v, path, dimension, contact_name, is_wf, is_tcad = False, is_flip=False, cells_either_side=None, axes=None):
     if dimension == 1:
-        if is_wf is True:
+        if is_wf == True:  # noqa: E712 - np.bool_ and 1 count as True
             milestone_save_wf_1D(device, v, path, contact_name, is_tcad)
-        elif is_wf is False:
+        elif is_wf == False:  # noqa: E712 - np.bool_ and 0 count as False
             milestone_save_1D(device, v, path, is_tcad)
         else:
             print("==========RASER info ==========\nis_wf only has 2 values, True or False\n==========Error=========")
     if dimension == 2:
-        if is_wf is True:
+        if is_wf == True:  # noqa: E712 - np.bool_ and 1 count as True
             milestone_save_wf_2D(device, v, path, contact_name, is_tcad, is_flip, cells_either_side, axes=axes)
-        elif is_wf is False:
+        elif is_wf == False:  # noqa: E712 - np.bool_ and 0 count as False
             milestone_save_2D(device, v, path, is_tcad, is_flip, axes=axes)
         else:
             print("==========RASER info ==========\nis_wf only has 2 values, True or False\n==========Error=========")
     if dimension == 3:
-        if is_wf is True:
+        if is_wf == True:  # noqa: E712 - np.bool_ and 1 count as True
             milestone_save_wf_3D(device, v, path, contact_name, is_tcad, axes=axes)
-        elif is_wf is False:
+        elif is_wf == False:  # noqa: E712 - np.bool_ and 0 count as False
             milestone_save_3D(device, v, path, is_tcad, is_flip, axes=axes)
         else:
             print("==========RASER info ==========\nis_wf only has 2 values, True or False\n==========Error=========")
