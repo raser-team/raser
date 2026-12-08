@@ -21,7 +21,7 @@
     "avalanche_model" : "Hatakeyama",
     "enable_gain" : true,
     "weighting_series_terms" : 20,
-    
+
 
     "bias" : {
         "electrode" : "bot",
@@ -62,7 +62,7 @@
             ],
             "region" : [
                 {
-                    "material" : "SiliconCarbide", 
+                    "material" : "SiliconCarbide",
                     "region" : "SiC_DC-RSD_strip"
                 },
                 {
