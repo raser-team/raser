@@ -124,6 +124,15 @@ def find(settings, device):
         # "field" in its file, does not say which it was solved with.
         if settings["imported"] is None and "field" not in read["keys"]:
             continue
+        # A DEVSIM node solved before the solve took its mobility from the
+        # Material of the device does not say which mobility model it used;
+        # the HEMT solve has its own transport and reads none.
+        if (
+            settings["imported"] is None
+            and my_d.device_dict.get("hemt_physics", {}).get("transport_model") != "drift_diffusion_v1"
+            and "mobility_model" not in read["attributes"]
+        ):
+            continue
         if not changed(read, my_d):
             return path.parent
     return None
