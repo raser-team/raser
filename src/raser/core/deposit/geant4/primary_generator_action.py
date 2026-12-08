@@ -6,26 +6,34 @@ Description:  primary_generator_action.py
 '''
 
 from raser.core.seeding import (
+    MAX_INT64,
     as_positive_seed,
     current_seed,
-    event_seed,
+    event_seed as derive_event_seed,
     generator_for_seed,
     stream,
     subprocess_seed,
 )
 
-from raser.core.deposit.geant4.g4ppyy_runtime import g4b
+from raser.core.deposit.geant4.g4ppyy_runtime import g4b, reseed_clhep
 
 g4b.include("G4VUserPrimaryGeneratorAction.hh")
 
 class GeneralPrimaryGeneratorAction(g4b.G4VUserPrimaryGeneratorAction):
     "My Primary Generator Action"
-    def __init__(self,par_in,par_out,par_randx,par_randy,par_type,par_energy,geant4_model,particles=None,seed=None):
+    def __init__(self,par_in,par_out,par_randx,par_randy,par_type,par_energy,geant4_model,particles=None,seed=None,start_event=0,event_seed=None):
         super().__init__()
         self.geant4_model=geant4_model
         # seed: the seed of the job; every event draws from
-        # event_seed(seed, event.GetEventID()); None takes the job seed
-        self.seed = None if seed is None else as_positive_seed(seed)
+        # event_seed(seed, event.GetEventID()); event_seed replays one event
+        # from that plain integer seed directly
+        self.seed = None if seed is None else as_positive_seed(seed, max_value=MAX_INT64)
+        self.start_event = int(start_event)
+        self.event_seed = (
+            None
+            if event_seed is None
+            else as_positive_seed(event_seed, max_value=MAX_INT64)
+        )
         # Every event fires all the particles; without `particles` there is the
         # one the other arguments describe. A particle has par_in and par_out
         # [um], par_randx and par_randy [um], par_type and par_energy [MeV].
@@ -65,11 +73,16 @@ class GeneralPrimaryGeneratorAction(g4b.G4VUserPrimaryGeneratorAction):
         }
 
     def GeneratePrimaries(self, event):
-        slice_seed = self.seed if self.seed is not None else current_seed()
-        if slice_seed is not None and hasattr(event, "GetEventID"):
-            generator = generator_for_seed(
-                subprocess_seed(event_seed(slice_seed, event.GetEventID()), "source")
-            )
+        if self.start_event and hasattr(event, "SetEventID"):
+            event.SetEventID(event.GetEventID() + self.start_event)
+        ev_seed = self.event_seed
+        if ev_seed is None:
+            slice_seed = self.seed if self.seed is not None else current_seed()
+            if slice_seed is not None and hasattr(event, "GetEventID"):
+                ev_seed = derive_event_seed(slice_seed, event.GetEventID())
+        if ev_seed is not None:
+            reseed_clhep(subprocess_seed(ev_seed, "geant4_primary"))
+            generator = generator_for_seed(subprocess_seed(ev_seed, "source"))
         else:
             generator = stream("source")
         for shot in self.shots:

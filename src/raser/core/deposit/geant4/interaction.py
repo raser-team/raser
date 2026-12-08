@@ -7,8 +7,15 @@ Description:  interaction.py
 
 from typing import Any
 
-from raser.core.deposit.geant4.g4ppyy_runtime import claim_run, g4b, hand_to_geant4
-from raser.core.seeding import as_positive_seed, current_seed
+import numpy as np
+
+from raser.core.deposit.geant4.g4ppyy_runtime import (
+    claim_run,
+    g4b,
+    hand_to_geant4,
+    reseed_clhep,
+)
+from raser.core.seeding import MAX_INT64, as_positive_seed, current_seed
 from raser.supports.paths import component_path
 
 from ..deposits import Deposits, deposits_of_steps, joined
@@ -38,6 +45,8 @@ class GeneralG4Interaction:
         picture=None,
         drawn=0,
         seed=None,
+        start_event=0,
+        event_seed=None,
     ):
         """
         Description:
@@ -60,15 +69,43 @@ class GeneralG4Interaction:
         # run; None or drawn 0 draws nothing
         self.picture = picture if drawn else None
         self.drawn = int(drawn)
-        # seed: the seed of the job, which the primary generator derives the
-        # seed of each event from; None takes g4_seed (if positive) or the job seed
+        if (
+            isinstance(start_event, (bool, np.bool_))
+            or not isinstance(start_event, (int, np.integer))
+            or int(start_event) < 0
+        ):
+            raise ValueError(
+                f"start_event must be a non-negative integer, not {start_event!r}"
+            )
+        self.start_event = int(start_event)
+        self.event_seed: int | None = (
+            None
+            if event_seed is None
+            else as_positive_seed(event_seed, max_value=MAX_INT64)
+        )
+        if self.event_seed is not None and (
+            g4_dic.get("recorded_events") is not None or int(g4_dic["total_events"]) != 1
+        ):
+            raise ValueError(
+                "event_seed replays a single generated event: set generated=1 and events=None"
+            )
+        # seed: the seed of the job, which each event derives its own event_seed
+        # from; None takes g4_seed (if positive) or the job seed unless a plain
+        # single-event event_seed was given explicitly
         self.seed: int | None
         if seed is not None:
-            self.seed = as_positive_seed(seed)
+            self.seed = as_positive_seed(seed, max_value=MAX_INT64)
         elif g4_seed:
-            self.seed = as_positive_seed(g4_seed)
+            self.seed = as_positive_seed(g4_seed, max_value=MAX_INT64)
+        elif self.event_seed is not None:
+            self.seed = None
         else:
-            self.seed = current_seed()
+            job_seed = current_seed()
+            self.seed = (
+                None
+                if job_seed is None
+                else as_positive_seed(job_seed, max_value=MAX_INT64)
+            )
         # g4_vis keeps its place among the arguments until the callers that
         # pass it by position are gone.
         if g4_vis:
@@ -115,9 +152,13 @@ class GeneralG4Interaction:
             self.my_g4d = MyDetectorConstruction(devices, layout, g4_dic, g4_dic["maxstep"])
 
         self.g4RunManager = g4b.G4RunManager.GetRunManager() or g4b.G4RunManager()
-        self.rand_engine = g4b.cppyy.gbl.CLHEP.RanecuEngine()
+        self.rand_engine = g4b.cppyy.gbl.CLHEP.MixMaxRng()
         g4b.cppyy.gbl.CLHEP.HepRandom.setTheEngine(self.rand_engine)
-        g4b.cppyy.gbl.CLHEP.HepRandom.setTheSeed(0 if self.seed is None else self.seed)
+        initial_seed = self.event_seed if self.event_seed is not None else self.seed
+        if initial_seed is not None:
+            reseed_clhep(initial_seed)
+        else:
+            g4b.cppyy.gbl.CLHEP.HepRandom.setTheSeed(0)
         self.g4RunManager.SetUserInitialization(self.my_g4d)
 
         # set physics list
@@ -161,6 +202,8 @@ class GeneralG4Interaction:
             self.geant4_model,
             **({"particles": g4_dic["particles"]} if "particles" in g4_dic else {}),
             **({"seed": self.seed} if self.seed is not None else {}),
+            **({"start_event": self.start_event} if self.start_event else {}),
+            **({"event_seed": self.event_seed} if self.event_seed is not None else {}),
             **(
                 {"recorded_events": self.recorded_events}
                 if self.recorded_events is not None

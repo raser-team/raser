@@ -5,7 +5,14 @@ Description:  event_action.py
 @version    : 2.0
 '''
 
-from raser.core.deposit.geant4.g4ppyy_runtime import g4b
+from raser.core.deposit.geant4.g4ppyy_runtime import g4b, reseed_clhep
+from raser.core.seeding import (
+    MAX_INT64,
+    as_positive_seed,
+    current_seed,
+    event_seed as derive_event_seed,
+    subprocess_seed,
+)
 
 from ..recording import event_recorded
 
@@ -14,10 +21,17 @@ g4b.include("G4RunManager.hh")
 
 class GeneralEventAction(g4b.G4UserEventAction):
     "My Event Action"
-    def __init__(self, runAction, records, windows, tree, coincidence_window_ns, recorded_events=None):
+    def __init__(self, runAction, records, windows, tree, coincidence_window_ns, recorded_events=None, seed=None, event_seed=None, stacking_action=None):
         super().__init__()
         # the run stops when this many events are recorded; None: it does not
         self.recorded_events = recorded_events
+        self.seed = None if seed is None else as_positive_seed(seed, max_value=MAX_INT64)
+        self.event_seed = (
+            None
+            if event_seed is None
+            else as_positive_seed(event_seed, max_value=MAX_INT64)
+        )
+        self.stacking_action = stacking_action
         self.recorded = 0
         self.ended = 0
         # the first this many recorded events are kept for the picture of the run
@@ -37,6 +51,15 @@ class GeneralEventAction(g4b.G4UserEventAction):
         self.start_step: dict[str, list] = {slot: [] for slot in self.slots}
         self.energy_step: dict[str, list] = {slot: [] for slot in self.slots}
         self.time_step: dict[str, list] = {slot: [] for slot in self.slots}
+        ev_seed = self.event_seed
+        if ev_seed is None:
+            slice_seed = self.seed if self.seed is not None else current_seed()
+            if slice_seed is not None and hasattr(event, "GetEventID"):
+                ev_seed = derive_event_seed(slice_seed, event.GetEventID())
+        if ev_seed is not None:
+            reseed_clhep(subprocess_seed(ev_seed, "geant4_transport"))
+        if self.stacking_action is not None:
+            self.stacking_action.set_event_seed(ev_seed)
 
     def EndOfEventAction(self, event):
         eventID = event.GetEventID()

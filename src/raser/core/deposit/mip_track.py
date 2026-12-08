@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
+
 from raser.core.seeding import (
+    MAX_INT64,
     as_positive_seed,
     current_seed,
-    event_seed,
+    event_seed as derive_event_seed,
     generator_for_seed,
     stream,
     subprocess_seed,
@@ -51,6 +54,8 @@ def mip_deposits(
     generated_limit: int = GENERATED_LIMIT,
     *,
     seed: int | None = None,
+    start_event: int = 0,
+    event_seed: int | None = None,
 ) -> Deposits:
     """Deposits of straight tracks through the devices: `events` recorded
     ones, generated until there are that many, or those recorded of
@@ -123,14 +128,47 @@ def mip_deposits(
             "use Geant4, or set the slot tilt to zero and give start/end in device coordinates"
         )
     tree = parse_require(require, slots)
-    slice_seed = None if seed is None else as_positive_seed(seed)
-    if slice_seed is None:
-        slice_seed = current_seed()
+    if (
+        isinstance(start_event, (bool, np.bool_))
+        or not isinstance(start_event, (int, np.integer))
+        or int(start_event) < 0
+    ):
+        raise ValueError(
+            f"start_event must be a non-negative integer, not {start_event!r}"
+        )
+    first_event = int(start_event)
+    replay_seed = (
+        None
+        if event_seed is None
+        else as_positive_seed(event_seed, max_value=MAX_INT64)
+    )
+    if replay_seed is not None and (events is not None or generated != 1):
+        raise ValueError(
+            "event_seed replays a single generated event: set generated=1 and events=None"
+        )
+    slice_seed = (
+        None if seed is None else as_positive_seed(seed, max_value=MAX_INT64)
+    )
+    if slice_seed is None and replay_seed is None:
+        job_seed = current_seed()
+        slice_seed = (
+            None
+            if job_seed is None
+            else as_positive_seed(job_seed, max_value=MAX_INT64)
+        )
 
     recorded: list[EventDeposits] = []
-    number = -1
-    for number in generation(events, generated, generated_limit, lambda: len(recorded)):
-        ev_seed = None if slice_seed is None else event_seed(slice_seed, number)
+    generated_count = 0
+    for offset in generation(events, generated, generated_limit, lambda: len(recorded)):
+        number = first_event + offset
+        generated_count = offset + 1
+        ev_seed = (
+            replay_seed
+            if replay_seed is not None
+            else (
+                None if slice_seed is None else derive_event_seed(slice_seed, number)
+            )
+        )
         if ev_seed is None:
             generator = stream("toy_mip")
         else:
@@ -149,7 +187,7 @@ def mip_deposits(
             record.event_seed = ev_seed
             recorded.append(record)
     return Deposits(
-        number + 1, dict(windows), require, coincidence_window_ns, recorded, seed=slice_seed
+        generated_count, dict(windows), require, coincidence_window_ns, recorded, seed=slice_seed
     )
 
 

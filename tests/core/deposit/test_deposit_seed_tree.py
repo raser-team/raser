@@ -195,3 +195,47 @@ def test_joined_keeps_matching_event_seed_and_refuses_conflicting_ones() -> None
         joined([[EventDeposits(3, ["ref"], [1.0], [2.0], [3.0], [0.0], [0.01], event_seed=111)], [b_diff]])
     with pytest.raises(ValueError, match="conflicting event_seed"):
         joined([[EventDeposits(3, ["ref"], [1.0], [2.0], [3.0], [0.0], [0.01], event_seed=111)], [b_none]])
+
+
+def test_toy_mip_single_event_replays_by_start_event_and_plain_event_seed(tmp_path) -> None:
+    full = simulate_deposits(
+        DEVICE, SOURCE, None, None, SEED, WINDOWS, "all", None, True, generated=12
+    )
+    target = full.events[7]
+    assert target.event == 7 and target.event_seed == event_seed(SEED, 7)
+
+    by_offset = simulate_deposits(
+        DEVICE, SOURCE, None, None, SEED, WINDOWS, "all", None, True,
+        generated=1, start_event=7,
+    )
+    assert by_offset.generated_events == 1
+    assert by_offset.seed == SEED
+    assert by_offset.events == [target]
+
+    # plain event_seed replays bit-for-bit even with a different residual job seed
+    seeding.seed_generators(999)
+    by_plain_seed = simulate_deposits(
+        DEVICE, SOURCE, None, None, 0, WINDOWS, "all", None, True,
+        generated=1, start_event=7, event_seed=target.event_seed,
+    )
+    assert by_plain_seed.generated_events == 1
+    assert by_plain_seed.seed is None
+    assert by_plain_seed.events == [target]
+
+    with pytest.raises(ValueError, match="at most"):
+        simulate_deposits(DEVICE, SOURCE, None, None, 2**63, WINDOWS, "all", None, True, generated=1)
+    with pytest.raises(ValueError, match="single generated event"):
+        simulate_deposits(
+            DEVICE, SOURCE, None, None, 0, WINDOWS, "all", None, True,
+            generated=2, event_seed=target.event_seed,
+        )
+    with pytest.raises(ValueError, match="does not match"):
+        simulate_deposits(
+            DEVICE, SOURCE, None, None, SEED, WINDOWS, "all", None, True,
+            generated=1, start_event=6, event_seed=target.event_seed,
+        )
+    with pytest.raises(ValueError, match="start_event"):
+        simulate_deposits(
+            DEVICE, SOURCE, None, None, SEED, WINDOWS, "all", None, True,
+            generated=1, start_event=-1,
+        )

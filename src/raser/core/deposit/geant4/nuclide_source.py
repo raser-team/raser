@@ -2,8 +2,16 @@
 
 import math
 
-from raser.core.deposit.geant4.g4ppyy_runtime import g4b
-from raser.core.seeding import stream
+from raser.core.deposit.geant4.g4ppyy_runtime import g4b, reseed_clhep
+from raser.core.seeding import (
+    MAX_INT64,
+    as_positive_seed,
+    current_seed,
+    event_seed as derive_event_seed,
+    generator_for_seed,
+    stream,
+    subprocess_seed,
+)
 
 g4b.include("G4VUserPrimaryGeneratorAction.hh")
 g4b.include("G4UserStackingAction.hh")
@@ -37,11 +45,18 @@ class NuclideGeneratorAction(g4b.G4VUserPrimaryGeneratorAction):
     [um] across the axis from par_in to par_out. `cone` is of the
     DecayStackingAction."""
 
-    def __init__(self, nuclides, par_in, par_out, radius, cone=None):
+    def __init__(self, nuclides, par_in, par_out, radius, cone=None, seed=None, start_event=0, event_seed=None):
         super().__init__()
         self.nuclides = nuclides
         self.par_in = par_in
         self.radius = radius
+        self.seed = None if seed is None else as_positive_seed(seed, max_value=MAX_INT64)
+        self.start_event = int(start_event)
+        self.event_seed = (
+            None
+            if event_seed is None
+            else as_positive_seed(event_seed, max_value=MAX_INT64)
+        )
         _, self.first, self.second = axis_and_plane(par_in, par_out)
         self.source = g4b.G4GeneralParticleSource()
         self.ready = False
@@ -70,8 +85,17 @@ class NuclideGeneratorAction(g4b.G4VUserPrimaryGeneratorAction):
         self.ready = True
 
     def GeneratePrimaries(self, event):
+        if self.start_event and hasattr(event, "SetEventID"):
+            event.SetEventID(event.GetEventID() + self.start_event)
         if not self.ready:
             self._prepare()
+        ev_seed = self.event_seed
+        if ev_seed is None:
+            slice_seed = self.seed if self.seed is not None else current_seed()
+            if slice_seed is not None and hasattr(event, "GetEventID"):
+                ev_seed = derive_event_seed(slice_seed, event.GetEventID())
+        if ev_seed is not None:
+            reseed_clhep(subprocess_seed(ev_seed, "geant4_primary"))
         self.source.GeneratePrimaryVertex(event)
 
 
@@ -99,6 +123,15 @@ class DecayStackingAction(g4b.G4UserStackingAction):
         super().__init__()
         self.axis, self.first, self.second = axis, first, second
         self.cos_cone = None if cone is None else math.cos(math.radians(cone))
+        self._cone_generator = None
+
+    def set_event_seed(self, ev_seed):
+        if ev_seed is None:
+            self._cone_generator = None
+        else:
+            self._cone_generator = generator_for_seed(
+                subprocess_seed(as_positive_seed(ev_seed, max_value=MAX_INT64), "decay_cone")
+            )
 
     def ClassifyNewTrack(self, track):
         process = track.GetCreatorProcess()
@@ -116,7 +149,8 @@ class DecayStackingAction(g4b.G4UserStackingAction):
             track.SetKineticEnergy(0.0)
             return g4b.fUrgent
         if self.cos_cone is not None:
-            generator = stream("source")
+            cone_generator = getattr(self, "_cone_generator", None)
+            generator = stream("source") if cone_generator is None else cone_generator
             cos_theta = 1 - generator.Uniform(0, 1) * (1 - self.cos_cone)
             sin_theta = math.sqrt(max(0.0, 1 - cos_theta * cos_theta))
             turn = 2 * math.pi * generator.Uniform(0, 1)

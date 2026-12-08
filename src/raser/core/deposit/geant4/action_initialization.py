@@ -17,12 +17,14 @@ g4b.include("G4VUserActionInitialization.hh")
 
 class GeneralActionInitialization(g4b.G4VUserActionInitialization):
     def __init__(self, par_in, par_out, par_randx, par_randy, par_type, par_energy,
-                 records, windows, tree, coincidence_window_ns, geant4_model, particles=None, nuclides=None, recorded_events=None, seed=None):
+                 records, windows, tree, coincidence_window_ns, geant4_model, particles=None, nuclides=None, recorded_events=None, seed=None, start_event=0, event_seed=None):
         super().__init__()
         self.particles = particles
-        # seed: the seed of the job, which the primary generator derives the
-        # seed of each event from
+        # seed: the seed of the job, which each event derives its own event_seed
+        # from; event_seed replays one event from that plain integer seed
         self.seed = seed
+        self.start_event = int(start_event)
+        self.event_seed = event_seed
         # nuclides: what NuclideGeneratorAction takes, for a source of nuclides
         self.nuclides = nuclides
         # recorded_events: the run stops when this many events are recorded
@@ -46,8 +48,14 @@ class GeneralActionInitialization(g4b.G4VUserActionInitialization):
         self.actions = []
 
     def Build(self):
+        stacking_action = None
         if self.nuclides is not None:
-            primary_action = NuclideGeneratorAction(**self.nuclides)
+            primary_action = NuclideGeneratorAction(
+                **self.nuclides,
+                seed=self.seed,
+                start_event=self.start_event,
+                event_seed=self.event_seed,
+            )
             axis, first, second = axis_and_plane(
                 self.nuclides["par_in"], self.nuclides["par_out"]
             )
@@ -68,7 +76,9 @@ class GeneralActionInitialization(g4b.G4VUserActionInitialization):
                                                         self.par_energy,
                                                         self.geant4_model,
                                                         self.particles,
-                                                        seed=self.seed,)
+                                                        seed=self.seed,
+                                                        start_event=self.start_event,
+                                                        event_seed=self.event_seed,)
         self.actions.append(primary_action)
         self.SetUserAction(primary_action)
         # global myRA_action
@@ -76,7 +86,9 @@ class GeneralActionInitialization(g4b.G4VUserActionInitialization):
         self.actions.append(myRA_action)
         self.SetUserAction(myRA_action)
         myEA = GeneralEventAction(myRA_action, self.records, self.windows, self.tree,
-                                  self.coincidence_window_ns, self.recorded_events,)
+                                  self.coincidence_window_ns, self.recorded_events,
+                                  seed=self.seed, event_seed=self.event_seed,
+                                  stacking_action=stacking_action,)
         self.actions.append(myEA)
         self.event_action = myEA
         self.SetUserAction(myEA)

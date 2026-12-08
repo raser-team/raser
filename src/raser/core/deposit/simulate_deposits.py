@@ -9,7 +9,12 @@ from typing import Any
 
 import numpy as np
 
-from raser.core.seeding import current_seed, event_seed
+from raser.core.seeding import (
+    MAX_INT64,
+    as_positive_seed,
+    current_seed,
+    event_seed as derive_event_seed,
+)
 
 from .along_beam import SLOT_COLOUR, Layout, PlacedSlot, parse_along_beam
 from .deposits import Deposits
@@ -250,6 +255,9 @@ def simulate_deposits(
     generated_limit: int = GENERATED_LIMIT,
     picture: str | None = None,
     drawn: int = 0,
+    *,
+    start_event: int = 0,
+    event_seed: int | None = None,
 ) -> Deposits:
     """Deposits of `source` in the devices, each with the electron-hole pairs
     it created in the material of its device: `events` recorded events,
@@ -278,10 +286,28 @@ def simulate_deposits(
     geometry and the first `drawn` recorded events, drawn during the run;
     a toy MIP draws none.
     """
-    slice_seed = _slice_seed(g4_seed)
+    first_event = _start_event(start_event)
+    replay_seed = (
+        None
+        if event_seed is None
+        else as_positive_seed(event_seed, max_value=MAX_INT64)
+    )
+    if replay_seed is not None:
+        if events is not None or generated != 1:
+            raise ValueError(
+                "event_seed replays a single generated event: set generated=1 and events=None"
+            )
+        slice_seed = _explicit_slice_seed(g4_seed)
+        if slice_seed is not None and derive_event_seed(slice_seed, first_event) != replay_seed:
+            raise ValueError(
+                f"event_seed {replay_seed} does not match event_seed({slice_seed}, {first_event})"
+            )
+    else:
+        slice_seed = _slice_seed(g4_seed)
     deposits = _energy_deposits(
         devices, source, g4setup, events, g4_seed, slice_seed, windows, require,
         coincidence_window_ns, generated, generated_limit, picture, drawn,
+        start_event=first_event, event_seed=replay_seed,
     )
     deposits.generated_fraction = generated_fraction(source)
     materials = {
@@ -289,31 +315,58 @@ def simulate_deposits(
         for slot, my_d in devices.items()
     }
     for event in deposits.events:
-        if slice_seed is None:
-            event.event_seed = None
+        ev_seed = (
+            replay_seed
+            if replay_seed is not None
+            else (
+                None if slice_seed is None else derive_event_seed(slice_seed, event.event)
+            )
+        )
+        event.event_seed = ev_seed
+        if ev_seed is None:
             event.pairs, _ = ionized_pairs(event, materials, fano)
         else:
-            event.event_seed = event_seed(slice_seed, event.event)
-            event.pairs, _ = ionized_pairs(event, materials, fano, seed=event.event_seed)
+            event.pairs, _ = ionized_pairs(event, materials, fano, seed=ev_seed)
     deposits.seed = slice_seed
     return deposits
 
 
-def _slice_seed(g4_seed) -> int | None:
-    """The seed of the job, from the non-negative `g4_seed`: 0 takes the seed
-    the job was seeded with."""
+def _start_event(start_event) -> int:
+    if (
+        isinstance(start_event, (bool, np.bool_))
+        or not isinstance(start_event, (int, np.integer))
+        or int(start_event) < 0
+    ):
+        raise ValueError(
+            f"start_event must be a non-negative integer, not {start_event!r}"
+        )
+    return int(start_event)
+
+
+def _explicit_slice_seed(g4_seed) -> int | None:
     if (
         isinstance(g4_seed, (bool, np.bool_))
         or not isinstance(g4_seed, (int, np.integer))
         or int(g4_seed) < 0
     ):
         raise ValueError(f"g4_seed must be a non-negative integer, not {g4_seed!r}")
-    return int(g4_seed) if g4_seed else current_seed()
+    return as_positive_seed(g4_seed, max_value=MAX_INT64) if g4_seed else None
+
+
+def _slice_seed(g4_seed) -> int | None:
+    """The seed of the job, from the non-negative `g4_seed`: 0 takes the seed
+    the job was seeded with."""
+    explicit = _explicit_slice_seed(g4_seed)
+    if explicit is not None:
+        return explicit
+    job_seed = current_seed()
+    return None if job_seed is None else as_positive_seed(job_seed, max_value=MAX_INT64)
 
 
 def _energy_deposits(
     devices, source, g4setup, events, g4_seed, slice_seed, windows, require,
     coincidence_window_ns, generated, generated_limit, picture=None, drawn=0,
+    *, start_event: int = 0, event_seed: int | None = None,
 ) -> Deposits:
     kind = source.get("kind")
     if kind != "toy_mip" and kind not in G4_KINDS:
@@ -330,7 +383,8 @@ def _energy_deposits(
         max_step = float(setup["maxstep"])
         return mip_deposits(
             devices, layout, source, events, max_step, windows, require,
-            coincidence_window_ns, generated, generated_limit, seed=slice_seed,
+            coincidence_window_ns, generated, generated_limit,
+            seed=slice_seed, start_event=start_event, event_seed=event_seed,
         )
     configuration = g4_configuration(
         source, g4setup, layout, events, windows, require, coincidence_window_ns,
@@ -344,6 +398,7 @@ def _energy_deposits(
         devices, layout, configuration,
         0 if slice_seed is None else slice_seed,
         picture=picture, drawn=drawn, seed=slice_seed,
+        start_event=start_event, event_seed=event_seed,
     )
     try:
         return my_g4.deposits()
@@ -366,12 +421,16 @@ def write_simulated_deposits(
     generated_limit: int = GENERATED_LIMIT,
     picture: str | None = None,
     drawn: int = 0,
+    *,
+    start_event: int = 0,
+    event_seed: int | None = None,
 ) -> int:
     """simulate_deposits, written to the deposits file; a file an earlier
     start left there is replaced. Returns the number of recorded events."""
     deposits = simulate_deposits(
         devices, source, g4setup, events, g4_seed, windows, require, coincidence_window_ns,
         fano, generated, generated_limit, picture, drawn,
+        start_event=start_event, event_seed=event_seed,
     )
     write_deposits(deposits_path, deposits)
     return len(deposits.events)

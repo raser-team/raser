@@ -6,6 +6,8 @@ import math
 from collections.abc import Mapping
 
 from raser.core.seeding import (
+    MAX_INT64,
+    as_positive_seed,
     current_seed,
     event_seed,
     generator_for_seed,
@@ -100,12 +102,13 @@ def ionized_pairs(
             )
     # each event draws from its own generator: the pairs of an event do not
     # depend on which other events were recorded before it
-    slice_seed = current_seed()
     if rng is not None:
         generator = rng
     elif seed is not None:
-        generator = generator_for_seed(subprocess_seed(seed, "ionization"))
-    elif slice_seed is not None:
+        generator = generator_for_seed(
+            subprocess_seed(as_positive_seed(seed, max_value=MAX_INT64), "ionization")
+        )
+    elif (slice_seed := current_seed()) is not None:
         generator = generator_for_seed(
             subprocess_seed(event_seed(slice_seed, event.event), "ionization")
         )
