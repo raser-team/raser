@@ -73,6 +73,14 @@ class Detector:
     ---------
         2026/11/13
     """
+    # keys of the json read below, set by the update of __dict__
+    l_x: float
+    l_y: float
+    l_z: float
+    material: str
+    det_model: str
+    read_ele_num: int
+
     def __init__(self, device_name, device_dict=None):
         path = device_file(device_name)
         # A run hands in the content it recorded; otherwise the file is read.

@@ -9,6 +9,7 @@ import json
 import os
 import pickle
 import re
+from typing import Any
 
 import devsim
 import numpy as np
@@ -117,13 +118,13 @@ def milestone_save_1D(device, v, path, is_tcad):
         trap_p = "TrappingRate_p"  
         geometry_scale = 1 # Devsim uses cm
 
-    x = []
-    Potential = [] # get the potential dat
-    NetDoping= []
-    Electrons = []
-    Holes = []
-    TrappingRate_n = []
-    TrappingRate_p = []
+    x: Any = []
+    Potential: Any = [] # get the potential dat
+    NetDoping: Any = []
+    Electrons: Any = []
+    Holes: Any = []
+    TrappingRate_n: Any = []
+    TrappingRate_p: Any = []
     Conductive = []
     Mobility_n = []
     Mobility_p = []
@@ -183,7 +184,7 @@ def milestone_save_1D(device, v, path, is_tcad):
             boundaries=boundaries)
 
     if is_tcad:
-        ElectricField = []
+        ElectricField: Any = []
         for region in devsim.get_region_list(device=device):
             if ( devsim.get_material(device=device, region=region) == "Aluminum" or devsim.get_material(device=device, region=region) == "air"
             ):
@@ -197,7 +198,7 @@ def milestone_save_1D(device, v, path, is_tcad):
             figures.label("Electric field", "kV/cm"), path, "electric_field", (v, "V"),
             boundaries=boundaries)
     else:
-        x_mid = []
+        x_mid: Any = []
         ElectricField = []
         for region in devsim.get_region_list(device=device): 
             if ( devsim.get_material(device=device, region=region) == "Aluminum" or devsim.get_material(device=device, region=region) == "air"
@@ -235,10 +236,10 @@ def milestone_save_wf_1D(device, v, path, contact_name, is_tcad):
     save_wf_path = os.path.join(path, contact_name)
     create_path(save_wf_path)
 
-    x = []
-    Potential = [] # get the potential dat
-    ElectricField = []
-    x_mid = []
+    x: Any = []
+    Potential: Any = [] # get the potential dat
+    ElectricField: Any = []
+    x_mid: Any = []
 
     for region in devsim.get_region_list(device=device):
         if ( devsim.get_material(device=device, region=region) == "Aluminum" or devsim.get_material(device=device, region=region) == "air"
@@ -304,15 +305,15 @@ def milestone_save_2D(device, v, path, is_tcad, is_flip=False, axes=None):
         geometry_scale = 1 # Devsim uses cm
 
     _axes_required(axes)
-    x = []
-    y = []
+    x: Any = []
+    y: Any = []
     elements = []
-    Potential = [] # get the potential dat
-    NetDoping= []
-    Electrons = []
-    Holes = []
-    TrappingRate_n = []
-    TrappingRate_p = []
+    Potential: Any = [] # get the potential dat
+    NetDoping: Any = []
+    Electrons: Any = []
+    Holes: Any = []
+    TrappingRate_n: Any = []
+    TrappingRate_p: Any = []
     Conductive = []
     Mobility_n = []
     Mobility_p = []
@@ -418,10 +419,10 @@ def milestone_save_wf_2D(device, v, path, contact_name, is_tcad, is_flip=False, 
     save_wf_path = os.path.join(path,contact_name)
     create_path(save_wf_path)
 
-    x = []
-    y = []
+    x: Any = []
+    y: Any = []
     elements = []
-    Potential = [] # get the potential dat
+    Potential: Any = [] # get the potential dat
 
     for region in devsim.get_region_list(device=device):
         print(devsim.get_material(device=device, region=region))
@@ -492,16 +493,16 @@ def milestone_save_3D(device, v, path, is_tcad, is_flip=False, axes=None):
         geometry_scale = 1               
 
     _axes_required(axes)
-    x = []  
-    y = []  
-    z = []  
+    x: Any = []  
+    y: Any = []  
+    z: Any = []  
     elements = []
-    Potential = []          
-    NetDoping = []          
-    Electrons = []
-    Holes = []
-    TrappingRate_n = []
-    TrappingRate_p = []
+    Potential: Any = []          
+    NetDoping: Any = []          
+    Electrons: Any = []
+    Holes: Any = []
+    TrappingRate_n: Any = []
+    TrappingRate_p: Any = []
     Conductive = []
     Mobility_n = []
     Mobility_p = []
@@ -611,11 +612,11 @@ def milestone_save_wf_3D(device, v, path, contact_name, is_tcad, axes=None):
     save_wf_path = os.path.join(path, contact_name)
     create_path(save_wf_path)
 
-    x = []
-    y = []
-    z = []
+    x: Any = []
+    y: Any = []
+    z: Any = []
     elements = []
-    Potential = []
+    Potential: Any = []
 
     for region in devsim.get_region_list(device=device):
         if ( devsim.get_material(device=device, region=region) == "Aluminum" or devsim.get_material(device=device, region=region) == "air"
@@ -654,7 +655,7 @@ def milestone_save_wf_3D(device, v, path, contact_name, is_tcad, axes=None):
     metadata['contact_name'] = contact_name
 
     with open(field_pickle_path(save_wf_path, "Potential", v), 'wb') as file:
-        data = {}
+        data: dict[str, Any] = {}
         data['values'] = Potential
         merged_list = [x, y, z]
         transposed_list = list(map(list, zip(*merged_list)))

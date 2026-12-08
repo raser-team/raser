@@ -12,7 +12,7 @@ import os
 try:
     import matplotlib.pyplot as plt
 except ImportError:
-    plt = None
+    plt = None  # type: ignore[assignment]
 
 from raser.supports.output import output
 
@@ -47,9 +47,10 @@ class Material:
             self.mobility_model = mobility_model
         if avalanche_model is not None:
             self.avalanche_model = avalanche_model
-        self.mobility = MOBILITY.get((self.mat_name, self.mobility_model))
-        if self.mobility is None:
+        mobility = MOBILITY.get((self.mat_name, self.mobility_model))
+        if mobility is None:
             raise ValueError("Mobility model {} is not defined for {}".format(self.mobility_model, self.mat_name))
+        self.mobility = mobility
         if self.avalanche_model is None:
             self.impact_ionization = None
         elif self.avalanche_model not in AVALANCHE_MODELS[self.mat_name]:

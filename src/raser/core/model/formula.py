@@ -30,7 +30,8 @@ def _substitute(text, values):
 
 def _closing(text, start):
     """Index of the parenthesis closing the one at `start`, and of the commas at its level."""
-    depth, commas = 0, []
+    depth = 0
+    commas: list[int] = []
     for i in range(start, len(text)):
         if text[i] == "(":
             depth += 1
