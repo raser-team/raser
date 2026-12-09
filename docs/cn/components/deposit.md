@@ -343,8 +343,11 @@ G4SETUP = {
 | `device_alone` | 器件单独放在真空（`"G4_Galactic"`）中，源（`decay/Sr90`，`angle = 0`）在器件前表面上游 `17 mm`，`maxstep = 2 um` | `description`：`The device alone in vacuum` | [`deposit`](../stages/deposit.md)、[`signal`](../bench/signal.md)、[`bmos`](../apps/bmos.md) 默认装置 |
 | `pcb_readout_gdml` | 导入外部 `pcb_readout.gdml` 的 PCB 读出板装置（`"geant4_model": "gdml_import"`），源 `decay/Sr90`，`angle = 0` | 文件文档字符串：`The readout board of the PCB, imported from pcb_readout.gdml` | [`signal`](../bench/signal.md) |
 | `mim_diamond_gold` | 真空中 Am-241 α 正入射到 MIM 金刚石，器件前后两面各 `0.2 um` 金（`"G4_Au"`），`maxstep = 2 um`；入射角由 `source.angle` 给 | peiyao 的 V8 草稿（金电极 200 nm） | `MIM-Diamond` 的 [`signal`](../bench/signal.md) |
+| `head_phantom` | `G4_Galactic` 真空中的双层椭球头模，前后各三层追踪器，末端为量能器槽位。源为 `beam/proton_field`，`angle = 0`，`maxstep = 200 um` | 简化的 FORBILD 头模 | 六层 `pCT_tracker` 的头模几何 |
 | `telescope` | 真空（`"G4_Galactic"`）中沿束流排布 8 个槽位 `ref1`、`ref2`、`ref3`、`dut1`、`dut2`、`ref4`、`ref5`、`ref6`，源后隔 `260 mm` 是第一层，此后每层与前一层背面相隔 `40 mm`，`rotation_z` 都为 `0`，`maxstep = 2 um` | 文件文档字符串 | [`telescope`](../bench/telescope.md) 默认装置 |
 | `time_resolution` | `along_beam` 沿束流依次放置 `Al`（`10 um`）、参考硅器件（槽位 `ref`）、上层开孔板 `pcb1`（`1500 um`）、被测器件（槽位 `dut`）与下层开孔板 `pcb2`（`1500 um`），间隔依次为 `1990`、`0`、`500 um`（见 [`timeres`](../bench/timeres.md)），源 `decay/Sr90`，`angle = 0` | 文件文档字符串：`The setup of the time-resolution experiment: a reference silicon device and boards` | [`timeres`](../bench/timeres.md) 默认装置 |
+
+为 `head_phantom` 提供 `front1`、`front2`、`front3`、`rear1`、`rear2`、`rear3` 和 `calorimeter` 七个槽位的器件。源到 `front1` 前表面为 `5000 mm`。每组三层追踪器的层间净距为 `49.6 mm`，`front3` 到头模、头模到 `rear1`、`rear3` 到 `calorimeter` 的净距均为 `20 mm`。头模外层 `skull_water` 的半轴为 `[120000, 125000, 96000] um`，密度为 `1.80 g/cm³`。内层 `brain_water` 的半轴为 `[114000, 119000, 90000] um`，密度为 `1.05 g/cm³`。两层均克隆 `G4_WATER`，沿中心轴的颅骨及脑组织总弦长分别为 `12 mm` 和 `180 mm`。
 
 ### 库中放射源和束流
 
@@ -355,6 +358,7 @@ G4SETUP = {
 | 粒子束流（`beam`） | `beam/pion` | `1000.0 MeV` $\pi^-$ 束（`"pi-"`，`par_randx = par_randy = 0`） | 未注明 | |
 | 粒子束流（`beam`） | `beam/proton` | `1000.0 MeV` 质子束（`"proton"`，`par_randx = par_randy = 0`） | 未注明 | [`signal`](../bench/signal.md) 质子束流测试 |
 | 粒子束流（`beam`） | `beam/proton_3GeV_spread` | `3000 MeV` 质子束，横向瞄准展宽半宽 `par_randx = par_randy = 728.6 um` | `description`：`3 GeV protons whose directions spread uniformly by up to 300/7000 = 0.0429 along x and along y...` | 配合 `device_alone` 的 `3 GeV` 展宽质子束测试 |
+| 粒子束流（`beam`） | `beam/proton_field` | `200 MeV` 质子束，横向瞄准展宽半宽为 `par_randx = 40498 um`、`par_randy = 161049 um` | 按 `head_phantom` 中六层 `pCT_tracker` 的有效面选取，在直线传播下，束流的横向包络到 `rear3` 背面仍位于有效面内 | `head_phantom` 默认源 |
 | 放射源（`decay`） | `decay/Am241` | $^{241}\text{Am}$（`[95, 241]`）静止衰变 $\alpha$ 源，`par_radius = 0`，衰变直接发出的粒子在轴向 `par_cone = 1` 度锥内各向同性发出，Np-237 退激发出的粒子不受此锥限制、在全空间各向同性 | `description`：`Am-241 alpha source: every event is one decay of Am-241 at rest, at a point; what the decay emits goes isotropically within 1 degree of the axis` | [`signal`](../bench/signal.md) $\alpha$ 源测试 |
 | 放射源（`decay`） | `decay/Sr90` | $^{90}\text{Sr}$（`[38, 90]`）与 $^{90}\text{Y}$（`[39, 90]`）等概率静止衰变 $\beta$ 源，`par_radius = 0`，带铜（`"G4_Cu"`）准直孔（`length = 3000 um`、`radius = 500 um`、`outer_side = 8000 um`，常用铜准直孔尺寸，实际使用的源以实物为准） | `description`：`Sr-90 beta source: every event is one decay, of Sr-90 or of its daughter Y-90 with the same chance, at the entrance of a 3 mm copper collimator with a 1 mm bore` | [`deposit`](../stages/deposit.md)、[`signal`](../bench/signal.md)、[`timeres`](../bench/timeres.md) 装置写明的源 |
 | 直线 MIP（`toy`） | `toy/MIP` | 穿过器件中心的直线最小电离径迹，`landau_sampling = true` | `description`：`Straight toy MIP through the active sensor volume with Landau and Fano fluctuations.` | 任意硅或碳化硅器件快速直线 MIP 测试 |

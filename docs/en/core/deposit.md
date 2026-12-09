@@ -534,6 +534,7 @@ When the selected world volume is named `RASER_GDML_WRAPPER_WORLD`, it becomes t
 | Component | Location | Description |
 | --- | --- | --- |
 | `device_alone` | `raser/components/deposit/` | Device placed alone in vacuum, `17 mm` from the source to the device front surface |
+| `head_phantom` | `src/raser/components/g4setup/` | Two concentric ellipsoids, six tracker slots, and a calorimeter slot in `G4_Galactic` vacuum (see [energy deposition components](../components/deposit.md)) |
 | `pcb_readout_gdml` | `src/raser_bench/signal/components/deposit/` | PCB readout board imported from `pcb_readout.gdml` (see [signal](../bench/signal.md)) |
 | `time_resolution` | `src/raser_bench/timeres/components/deposit/` | Aluminum foil, reference silicon device, and two apertured PCB boards arranged along the beam (see [time resolution](../bench/timeres.md)) |
 | `telescope` | `src/raser_bench/telescope/components/deposit/` | 8 slots arranged along the beam in vacuum, defaulting to 3 + 2 + 3 (see [beam telescope](../bench/telescope.md)) |
@@ -584,6 +585,8 @@ A `toy_mip` source may contain only the keys in the table below and the common k
 | --- | --- | --- |
 | `beam/electron`, `beam/muon`, `beam/pion`, `beam/proton` | `beam` | `e-`, `mu-`, `pi-`, `proton`, $1000\ \text{MeV}$ |
 | `beam/proton_3GeV_spread` | `beam` | $3000\ \text{MeV}$ protons, `par_randx = par_randy = 728.6` $\mu\text{m}$ |
+| `beam/proton_field` | `beam` | `200 MeV` protons, transverse aim half-widths `40498 × 161049 um` (`head_phantom`) |
+| `beam/electron_5GeV_spread` | `beam` | `5000 MeV` electrons, transverse aim half-widths `390 × 390 um` ([`telescope`](../bench/telescope.md)) |
 | `decay/Sr90` | `decay_source` | Nuclides Sr-90 and Y-90 with equal probability, `par_radius = 0` $\mu\text{m}$, copper collimator `collimator = {"material": "G4_Cu", "length": 3000, "radius": 500, "outer_side": 8000}` (typical copper collimator dimensions; the actual source used should match the physical object) |
 | `decay/Am241` | `decay_source` | Decays of $^{241}\text{Am}$ (`[95, 241]`) at rest at a point, what the decay emits directly going isotropically within $1^\circ$ of the axis, what Np-237 emits in de-exciting not held to the cone but isotropic over all directions; the $\alpha$ energies come from the Geant4 decay data (main lines $5.486$, $5.443$, $5.388\ \text{MeV}$) |
 | `toy/MIP` | `toy_mip` | Default track, `landau_sampling = true` |
