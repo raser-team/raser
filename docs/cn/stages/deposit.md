@@ -111,8 +111,8 @@ raser dep work/my-PiN/signal -g4_vis --g4-vis-driver TSG_OFFSCREEN
      原因是 Geant4 装置已改为 Python 脚本；需将其改写为导出 `G4SETUP` 字典的 `.py` 文件，并移除同目录的 `.json` 文件。
    - 校验通过后，读取 `.py` 文件字节流并计算 SHA-256 哈希，在独立模块命名空间执行后返回 `{**module.G4SETUP, "file": str(selector), "sha256": module.SHA256}`。
 3. **读出装置的源（`files["source"]`）**：
-   - 取 `files["g4setup"]["source"]`：`name` 指向 `deposit/<名称>.json` 的源组件（组件库查找规则同其他组件）；`name`、`angle` 以外的键覆盖源组件的同名键；`angle` 留在装置里，由 `simulate_deposits` 取用。结果记作 `files["source"]`，传给 `simulate_deposits` 的 `source` 参数。
-   - 在 `config.json` 中把 `deposit.g4setup` 写成 `{"name": "device_alone", "source": "<源组件名>"}` 只换 `name`，装置里的 `angle` 沿用；把 `"source"` 写成对象 `{"par_radius": ...}`（或同时写 `"name"`）可覆盖源组件里的键。
+   - 取 `files["g4setup"]["source"]`：`name` 指向 `deposit/<名称>.json` 的源组件（组件库查找规则同其他组件）；`name`、`at`、`towards` 以外的键覆盖源组件的同名键；`at` 与 `towards` 留在装置里，由 `simulate_deposits` 取用。结果记作 `files["source"]`，传给 `simulate_deposits` 的 `source` 参数。
+   - 在 `config.json` 中把 `deposit.g4setup` 写成 `{"name": "device_alone", "source": "<源组件名>"}` 只换 `name`，装置里的 `at` 与 `towards` 沿用；把 `"source"` 写成对象 `{"par_radius": ...}`（或同时写 `"name"`）可覆盖源组件里的键。
 4. **转发单作业可视化参数（`job_command(kwargs)`）**：
    - 若 `kwargs.get("g4_vis")` 为真，返回 `["-g4_vis", "--g4-vis-driver", kwargs["g4_vis_driver"]]` 追加到单作业命令；否则返回 `[]`。
 
@@ -182,9 +182,9 @@ raser dep work/my-PiN/signal -g4_vis --g4-vis-driver TSG_OFFSCREEN
 | 段.键或命令行选项 | 示例里的值 | 单位 | 含义 |
 | --- | --- | --- | --- |
 | `[路径]`（仅 `raser deposit` / `dep` 位置参数） | 当前文件夹 | 无 | 含 `config.json` 的实验文件夹路径（不给路径时为当前文件夹） |
-| `deposit.g4setup` | `"device_alone"`（`timeres` 示例为 `"time_resolution"`） | 无 | Geant4 装置脚本名称（在组件目录 `deposit/` 下查找 `<名称>.py`，见[能量沉积组件（`components/deposit`）](../components/deposit.md)）或 `.py` 文件路径，决定沿束流排布的源、槽位与周围物体（`along_beam`）、最大步长 `maxstep`（`μm`），以及装置的 `source` 块（源组件名 `name` 与入射倾角 `angle`） |
-| `deposit.g4setup.source` | `"decay/Sr90"`（装置 `source` 块的 `name`；`bmos` 示例为 `"bunch"`） | 无 | 整套换源：粒子源或束流组件名称（在组件目录 `deposit/` 下查找 `<名称>.json`，见[能量沉积组件（`components/deposit`）](../components/deposit.md)）或 JSON 文件路径，支持 `"beam"`、`"decay_source"` 和 `"toy_mip"`；装置里的 `angle` 沿用 |
-| `deposit.g4setup.source.<键>` | 无（不写则不覆盖） | 随键 | 覆盖源组件里的一个键，例如 `deposit.g4setup.source.activity`；`name`、`angle` 以外的键都可写 |
+| `deposit.g4setup` | `"device_alone"`（`timeres` 示例为 `"time_resolution"`） | 无 | Geant4 装置脚本名称（在组件目录 `deposit/` 下查找 `<名称>.py`，见[能量沉积组件（`components/deposit`）](../components/deposit.md)）或 `.py` 文件路径，决定沿束流排布的源、槽位与周围物体（`along_beam`）、最大步长 `maxstep`（`μm`），以及装置的 `source` 块（源组件名 `name` 及可选的世界坐标 `at` 与 `towards`） |
+| `deposit.g4setup.source` | `"decay/Sr90"`（装置 `source` 块的 `name`；`bmos` 示例为 `"bunch"`） | 无 | 整套换源：粒子源或束流组件名称（在组件目录 `deposit/` 下查找 `<名称>.json`，见[能量沉积组件（`components/deposit`）](../components/deposit.md)）或 JSON 文件路径，支持 `"beam"`、`"decay_source"` 和 `"toy_mip"`；装置里的 `at` 与 `towards` 沿用 |
+| `deposit.g4setup.source.<键>` | 无（不写则不覆盖） | 随键 | 覆盖源组件里的一个键，例如 `deposit.g4setup.source.activity`；`name`、`at`、`towards` 以外的键都可写 |
 | `deposit.events_per_job` | `200`（`timeres` 示例为 `10000`，`telescope` 示例为 `1000`） | 事例 | 每个作业需记录的有效沉积事例数（不小于 `1` 的整数）；粒子源持续生成事例直到器件内录满该数目（受 `deposit.generated_limit` 约束），与 `deposit.generated_per_job` 互斥，使用 `deposit.generated_per_job` 时写 `null` |
 | `deposit.generated_per_job` | `null`（不用） | 事例 | 每个作业由粒子源生成的总事例数（不小于 `1` 的整数），用于替代 `deposit.events_per_job`；粒子源固定生成该数目后停止，器件内实际记录的有效事例数可少于该值甚至为 `0` |
 | `deposit.generated_limit` | `10000000` | 事例 | 使用 `deposit.events_per_job` 时，为凑够目标记录事例数允许单个作业最多生成的源事例数上限（不小于 `1` 的整数） |

@@ -3,6 +3,7 @@
 import math
 
 from raser.core.deposit.geant4.g4ppyy_runtime import g4b, reseed_clhep
+from raser.core.deposit.source_pose import axis_and_plane
 from raser.core.seeding import (
     MAX_INT64,
     as_positive_seed,
@@ -20,23 +21,6 @@ g4b.include("G4IonTable.hh")
 
 RADIOACTIVE_DECAY = 210  # G4ProcessSubType of G4RadioactiveDecay
 PRIMARY = 1  # the track ID of the nuclide the source made: one per event
-
-
-def axis_and_plane(par_in, par_out):
-    """The unit vector from par_in to par_out, and two unit vectors that
-    span the plane across it."""
-    axis = [par_out[i] - par_in[i] for i in range(3)]
-    length = math.sqrt(sum(a * a for a in axis))
-    axis = [a / length for a in axis]
-    helper = [1.0, 0.0, 0.0] if abs(axis[0]) < 0.9 else [0.0, 1.0, 0.0]
-    first = _cross(axis, helper)
-    length = math.sqrt(sum(a * a for a in first))
-    first = [a / length for a in first]
-    return axis, first, _cross(axis, first)
-
-
-def _cross(a, b):
-    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 
 
 class NuclideGeneratorAction(g4b.G4VUserPrimaryGeneratorAction):

@@ -6,9 +6,10 @@ Description:  action_initialization.py
 '''
 
 from raser.core.deposit.geant4.g4ppyy_runtime import g4b
+from raser.core.deposit.source_pose import axis_and_plane
 
 from .event_action import GeneralEventAction
-from .nuclide_source import DecayStackingAction, NuclideGeneratorAction, axis_and_plane
+from .nuclide_source import DecayStackingAction, NuclideGeneratorAction
 from .primary_generator_action import GeneralPrimaryGeneratorAction
 from .run_action import GeneralRunAction
 from .stepping_action import GeneralSteppingAction

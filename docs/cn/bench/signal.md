@@ -30,11 +30,11 @@ $$\Delta t = t_{\text{reco}} - t_{\text{truth}}, \qquad t_{\text{truth}} = \min_
 
 ### Geant4 装置几何
 
-默认装置为 `device_alone`（`raser/components/deposit/device_alone.py`，见 [`../components/deposit.md`](../components/deposit.md)）：世界立方体材料为真空 `"G4_Galactic"`，以 `along_beam` 一列的中点为中心，半边长不小于 `WORLD_HALF_SIDE = 25000` $\mu\text{m}$。世界坐标原点 $(0, 0, 0)\ \mu\text{m}$ 在源上（带准直孔时在准直孔出口面中心，准直孔本体在 $z < 0$ 一侧，装置里各 `gap` 从准直孔出口面算起），$z$ 轴沿束流指向下游，入射倾角 `angle = 0` $\text{degree}$；装置通过 `"along_beam": ["source", {"gap": 17000}, {"slot": "Device"}]`（`"materials": {}`、`"objects": {}`）在源下游 $17\ \text{mm}$ 处放置被测器件逻辑体 `"Device"`，前表面中心位于 $(0, 0, 17000)\ \mu\text{m}$，有源层占据 $x \in [-l_x/2, l_x/2]$、$y \in [-l_y/2, l_y/2]$、$z \in [17000, 17000 + l_z]\ \mu\text{m}$（器件如含灵敏层以外的各层则紧接在其下游），器件内最大步长 `maxstep = 2` $\mu\text{m}$。
+默认装置为 `device_alone`（`raser/components/deposit/device_alone.py`，见 [`../components/deposit.md`](../components/deposit.md)）：世界立方体材料为真空 `"G4_Galactic"`，以 `along_beam` 一列的中点为中心，半边长不小于 `WORLD_HALF_SIDE = 25000` $\mu\text{m}$。世界坐标原点 $(0, 0, 0)\ \mu\text{m}$ 在源上（带准直孔时在准直孔出口面中心，准直孔本体在 $z < 0$ 一侧，装置里各 `gap` 从准直孔出口面算起），$z$ 轴沿束流指向下游；装置通过 `"along_beam": ["source", {"gap": 17000}, {"slot": "Device"}]`（`"materials": {}`、`"objects": {}`）在源下游 $17\ \text{mm}$ 处放置被测器件逻辑体 `"Device"`，前表面中心位于 $(0, 0, 17000)\ \mu\text{m}$，有源层占据 $x \in [-l_x/2, l_x/2]$、$y \in [-l_y/2, l_y/2]$、$z \in [17000, 17000 + l_z]\ \mu\text{m}$（器件如含灵敏层以外的各层则紧接在其下游），器件内最大步长 `maxstep = 2` $\mu\text{m}$。
 
 电荷收集效率就由这个装置给出，和时间分辨用同一批事例，测效率不另换装置。
 
-`device_alone` 的 `source` 块写 `{"name": "decay/Sr90", "angle": 0}`，准直源测量直接用带铜准直孔的 `decay/Sr90`。此外，`signal` 组件目录（`src/raser_bench/signal/components/deposit/`，见 [`../components/deposit.md`](../components/deposit.md)）还提供 `pcb_readout_gdml`（`"geant4_model": "gdml_import"`，导入外部 `pcb_readout.gdml`，世界半边长 `world_half_size_um = 2000000` $\mu\text{m}$，`source` 块同样写 `{"name": "decay/Sr90", "angle": 0}`）。
+`device_alone` 的 `source` 块写 `{"name": "decay/Sr90"}`，准直源测量直接用带铜准直孔的 `decay/Sr90`。此外，`signal` 组件目录（`src/raser_bench/signal/components/deposit/`，见 [`../components/deposit.md`](../components/deposit.md)）还提供 `pcb_readout_gdml`（`"geant4_model": "gdml_import"`，导入外部 `pcb_readout.gdml`，世界半边长 `world_half_size_um = 2000000` $\mu\text{m}$，`source` 块写 `{"name": "decay/Sr90", "at": [0, 0, -60000], "towards": [0, 0, 10000]}`）。
 
 ### 四类信号源
 
@@ -109,7 +109,7 @@ $$\Delta t = t_{\text{reco}} - t_{\text{truth}}, \qquad t_{\text{truth}} = \min_
 raser signal HPK-Si-PiN
 ```
 
-在 `config.json` 的 `deposit.g4setup` 对象里写 `"source": "<源名>"` 切换信号源（例如换为 $\alpha$ 源 `"decay/Am241"`），装置里的 `angle` 沿用；再运行：
+在 `config.json` 的 `deposit.g4setup` 对象里写 `"source": "<源名>"` 切换信号源（例如换为 $\alpha$ 源 `"decay/Am241"`），装置里的 `at` 与 `towards` 沿用；再运行：
 
 ```bash
 raser signal HPK-Si-PiN
@@ -160,7 +160,7 @@ raser signal HPK-Si-PiN
 | `field.voltage` | `200.0`（写 `null` 时取器件文件里的偏压） | $\text{V}$ | 被测器件反向偏置电压 |
 | `field.irradiation_flux` | `null`（取器件文件里的辐照注量，器件文件没有辐照块时为 `0`） | $\text{cm}^{-2}$ | 被测器件辐照注量（$1\ \text{MeV}$ 中子等效注量） |
 | `deposit.g4setup` | `"device_alone"` | 无 | Geant4 装置组件名称或路径；装置的 `source` 块写明它用的源 |
-| `deposit.g4setup.source` | 不写（取 `device_alone` 的 `"decay/Sr90"`） | 无 | 整套换源：放射源或束流组件名称或路径；装置里的 `angle` 沿用 |
+| `deposit.g4setup.source` | 不写（取 `device_alone` 的 `"decay/Sr90"`） | 无 | 整套换源：放射源或束流组件名称或路径；装置里的 `at` 与 `towards` 沿用 |
 | `deposit.events_per_job` | `200` | 事例 | 每作业需记录的有效沉积事例数（与 `deposit.generated_per_job` 互斥） |
 | `deposit.generated_per_job` | `null`（不用） | 事例 | 每作业由源生成的总事例数（与 `deposit.events_per_job` 互斥） |
 | `deposit.generated_limit` | `10000000` | 事例 | 为录满 `events_per_job` 允许生成的最大源事例数上限 |

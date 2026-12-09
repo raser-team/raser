@@ -150,8 +150,9 @@ from raser.supports import process
 
 seed_generators(7)
 g4setup = read_g4setup("device_alone")
-g4setup["along_beam"] = ["source", {"gap": 10000}, {"slot": "Device", "facing": "downstream"}]
-g4setup["source"]["name"] = "decay/Am241"
+g4setup["along_beam"] = ["source", {"gap": 10000}, {"slot": "Device"}]
+# The collimated source is 1 cm beyond the top Au face and points upstream.
+g4setup["source"] = {"name": "decay/Am241", "at": [0, 0, 20300.30], "towards": [0, 0, 10300.30]}
 deposits = simulate_deposits(
     {"Device": Detector("Su2020-Diamond")}, source_of(g4setup), g4setup, None, 7,
     {"Device": (None, None)}, "any", None, generated=2000,
@@ -193,7 +194,8 @@ def test_am241_on_the_su2020_diamond_pad(
     # the alpha line of 5443 keV, 13 % of the decays, 43 keV below that of
     # 5486 keV: a single line leaves only its tail there
     second = sum(peak - 55 < total <= peak - 30 for total in totals) / len(totals)
-    assert 0.04 <= second <= 0.12
+    # The subsidiary line can land outside the window through Au straggling.
+    assert 0.08 <= second <= 0.15
 
     # the conversion electrons of the 59.5 and 33.2 keV transitions of
     # Np-237, 38 to 54 keV, about 0.42 per decay and half of them toward the pad

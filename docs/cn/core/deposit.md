@@ -142,7 +142,7 @@ $$P(t) = \frac{2\sqrt{2\ln 2}}{\sqrt{2\pi}\,\tau}\exp\!\left(-\frac{4\ln 2\; t^2
 
 放射源连同它的封装和准直孔是一个组件，对外发出的就是从准直孔出口出来的粒子；这份出射分布只取决于核素、封装和准直孔，不取决于下游摆什么器件或采用什么符合条件，源组件里不设针对某个实验调节的发射角。每个事例是一个静止核素的一次衰变：核素在 `nuclides` 中等概率抽取，位置在垂直于发射轴（孔轴）的圆盘上均匀分布（半径为 `par_radius`；$R = 0$ 时为轴上点源）。衰变产物的起始时刻置零，衰变留下的子核在此截断，一个事例对应一次衰变。若给了 `activity`（单位 $\text{Bq}$），它给出每种核素每秒的衰变数；$^{90}\text{Sr}$ 与 $^{90}\text{Y}$ 处于长期平衡，两种核素各按 `activity` 衰变。
 
-没有 `collimator` 的放射源朝全空间 $4\pi$ 各向同性发射。带 `collimator`（含 `material`、`length`、`radius`、`outer_side`）时，核素圆盘位于准直孔入口面（$z = -L$）上，圆心在孔轴上；准直孔出口面中心在世界坐标原点 $(0, 0, 0)$，$z$ 轴沿孔轴指向下游，准直孔本体位于 $z \in [-L, 0]$（即 $z < 0$ 一侧）。装置中不把准直孔当作物体摆。
+没有 `collimator` 的放射源朝全空间 $4\pi$ 各向同性发射。带 `collimator`（含 `material`、`length`、`radius`、`outer_side`）时，核素圆盘位于准直孔入口面（$z = -L$）上，圆心在孔轴上；准直孔出口中心是源坐标的原点，对应装置的 `source.at`，$z$ 轴沿孔轴指向下游，准直孔本体位于 $z \in [-L, 0]$（即 $z < 0$ 一侧）。装置中不把准直孔当作物体摆。
 
 对圆盘上的发射点 $\mathbf{r}_0$ 和发射方向 $\hat{\mathbf{d}}$，记这条直线从发射点到出口面 $z = 0$ 之间在准直孔材料里走过的长度为 $\ell(\mathbf{r}_0, \hat{\mathbf{d}})$（直线全程在孔内时 $\ell = 0$；朝后半球的方向 $\hat{\mathbf{d}}\cdot\hat{\mathbf{z}} \le 0$ 不发）。程序只发满足 $\ell(\mathbf{r}_0, \hat{\mathbf{d}}) \le R_{\text{CSDA}}(E_{\max})$ 的方向，其中 $E_{\max}$ 取该源各核素 $\beta$ 谱端点能量中最大的一个，$R_{\text{CSDA}}(E_{\max})$ 是动能为 $E_{\max}$ 的电子在准直孔材料里的连续慢化近似射程，由 Geant4 的 `G4EmCalculator` 给出。被发射的方向占全空间的比例 $f$ 由程序对发射点和方向数值积分得到，写作 `generated_fraction`：
 
@@ -180,7 +180,7 @@ $$\varepsilon = \frac{\texttt{emitted}}{\texttt{decays}}, \qquad \dot{N}_{\text{
 
 ### 沿束流的一列
 
-装置用 `along_beam` 描述沿束流方向的一列几何：第一项必须是 `"source"`；不带准直孔时世界坐标原点 $(0, 0, 0)$ 在源上，带准直孔时世界坐标原点在准直孔出口面的中心、准直孔本体在 $z < 0$ 一侧（装置里不把准直孔当物体摆），装置里各 `gap` 从准直孔出口面算起，$z$ 轴沿束流（孔轴）指向下游。列中其余项依次为间隔 `{"gap": d}`（$d \ge 0$，$\mu\text{m}$）、`objects` 中的物体（`"<物体名>"` 或 `{"object": "<物体名>", "offset": [o_x, o_y]}`，沿 $z$ 占物体的厚度：`box` 取 `size[2]`，`tube` 取 `length`）、器件槽位 `{"slot": "<槽位名>", ...}`（沿 $z$ 占器件几何全部层的盒子 $l_x \times l_y \times (l_z + t)$ 转动后沿 $z$ 的长度 $h$，不倾斜时 $h = l_z + t$，见 [探测器组件](../components/device.md)，没有灵敏层以外各层时 $t_f=t_b=0$），或起始世界 $z$（物体前端面或旋转后槽位包围盒的最小世界 $z$）对齐在同一个 $z$、靠各自 `offset` 横向错开的并排列表 `[项, 项, ...]`（沿 $z$ 占其中最厚一项的厚度）。相邻两项之间不写 `gap` 即在沿 $z$ 包围盒上紧挨（零倾角时即表面贴合）；源的厚度为 $0$，第 $i$ 项的起始世界 $z$ 坐标 $z_i$（物体为前端面，槽位为旋转后包围盒的最小世界 $z$）等于它前面所有项的厚度与间隔之和，器件坐标 $(x, y, z)$（原点在器件前表面一角，有源层占据 $[0, l_x] \times [0, l_y] \times [0, l_z]$）到 Geant4 世界坐标 $\mathbf{r}_{\text{G4}}$ 的变换为：
+装置沿世界 +z 定义 `along_beam`，第一项为世界原点处的零厚度 `"source"` 标记。列中其余项依次为间隔 `{"gap": d}`（$d \ge 0$，$\mu\text{m}$）、`objects` 中的物体（`"<物体名>"` 或 `{"object": "<物体名>", "offset": [o_x, o_y]}`，沿 $z$ 占物体的厚度：`box` 取 `size[2]`，`tube` 取 `length`）、器件槽位 `{"slot": "<槽位名>", ...}`（沿 $z$ 占器件几何全部层的盒子 $l_x \times l_y \times (l_z + t)$ 转动后沿 $z$ 的长度 $h$，不倾斜时 $h = l_z + t$，见 [探测器组件](../components/device.md)，没有灵敏层以外各层时 $t_f=t_b=0$），或起始世界 $z$（物体前端面或旋转后槽位包围盒的最小世界 $z$）对齐在同一个 $z$、靠各自 `offset` 横向错开的并排列表 `[项, 项, ...]`（沿 $z$ 占其中最厚一项的厚度）。相邻两项之间不写 `gap` 即在沿 $z$ 包围盒上紧挨（零倾角时即表面贴合）；源的厚度为 $0$，第 $i$ 项的起始世界 $z$ 坐标 $z_i$（物体为前端面，槽位为旋转后包围盒的最小世界 $z$）等于它前面所有项的厚度与间隔之和，器件坐标 $(x, y, z)$（原点在器件前表面一角，有源层占据 $[0, l_x] \times [0, l_y] \times [0, l_z]$）到 Geant4 世界坐标 $\mathbf{r}_{\text{G4}}$ 的变换为：
 
 $$z_i = \sum_{j < i} d_j, \qquad \mathbf{C} = \bigl(o_x,\ o_y,\ z_i + h/2\bigr), \qquad h = \sum_{k} |M_{zk}|\, a_k, \qquad (a_x, a_y, a_z) = (l_x,\ l_y,\ l_z + t) \tag{17}$$
 
@@ -262,12 +262,10 @@ $$h_s(t_0) = h_s \cdot \mathbb{I}\bigl(t_0 \le t_s \le t_0 + W\bigr), \qquad \ex
 3. **toy MIP 分支**（`kind == "toy_mip"`）：取 `g4setup["maxstep"]`（`g4setup` 为 `None` 时取 `DEVICE_ALONE["maxstep"] = 2`），调用 `mip_deposits(devices, source, g4setup, ..., seed=slice_seed, start_event=start_event, event_seed=event_seed)`，见下节。其中 `slice_seed` 为正的 `g4_seed`（不超过 `2**63 - 1`），`g4_seed = 0` 且未给单事例 `event_seed` 时回退 `current_seed()`；每个事例 `number`（从 `start_event` 起）使用 `ev_seed = event_seed`（若给定单事例重放种子，须配 `generated=1` 且 `events=None`）或 `event_seed(slice_seed, number)`，经 `generator_for_seed(subprocess_seed(ev_seed, "toy_mip"))` 构造独立 64 位生成器抽样，否则回退 `stream("toy_mip")`。
 4. **Geant4 分支**（`kind` 为 `"beam"`、`"decay_source"` 或 `"primaries"`）：
    1. 导入 `geant4.interaction`。缺 `g4ppyy` 时抛 `MissingDependency`（`Geant4's Python bindings, g4ppyy, are not installed in this Python`）。
-   2. `g4_configuration` 合成运行配置：源或其 `particles` 中出现 `par_in`、`par_out`、`par_angle` 时抛 `ValueError`（源的位置属于装置）；取 `g4setup`（`None` 时取 `DEVICE_ALONE`）的深拷贝，取出 `"source"` 块里的 `angle`（缺省 `0`）；配置取传入的源的键，删去 `name`、`kind`、`description`；源在世界坐标原点且沿 $+z$ 指向下游，令 `par_in = [0, 0, 0]`、`par_out` 为第一个槽位包围盒的最小世界 $z$ 处、轴上的点 `[0, 0, z_i]`、`par_angle = source.get("angle", 0)`。有 `particles` 时，每项先取配置里的 `par_randx`、`par_randy`、`par_type`、`par_energy`，再用自己的键覆盖，发射点与瞄准点各加 `offset`（缺省 `[0, 0, 0]` $\mu\text{m}$）。最后写入 `recorded_events = events`、`total_events = generated`（按记录数运行时为 `generated_limit`）、`windows`、`require`、`coincidence_window_ns`。
-   3. `tilted` 按入射角转动源：`par_angle` 为 `0` 时不变。沉积入口在选择 Geant4 或 `toy_mip` 分支前检查非零 `source.angle`。任一槽位的 `rotation_x` 或 `rotation_y` 非零时，抛 `ValueError`（`slot '<槽位>' is tilted: source.angle cannot be combined with slot rotation_x/rotation_y`）。全部槽位倾角为零的多槽位装置则抛 `ValueError`（`a multi-slot g4setup tilts no source`）。对零倾角的单槽位，记 $\mathbf{r}_{\text{in}} = (x_0, y_0, z_0)$、$\mathbf{r}_{\text{out}} = (x_1, y_1, z_1)$；若 $z_f \le z_0 \le z_f + l_z + t$ 或 $z_1 = z_0$，抛 `ValueError`（源连线不从器件表面进入）。取转轴在单槽位器件前表面中心 $(x_p, P_y, z_f) = (P_x, P_y, P_z)$ 且平行于 $y$ 轴，对配置及各 `particles` 的 `par_in`、`par_out` 作
-      $$x' = (x - x_p)\cos\vartheta + (z - z_f)\sin\vartheta + x_p, \qquad z' = -(x - x_p)\sin\vartheta + (z - z_f)\cos\vartheta + z_f$$
-      其中 $\vartheta$ 为 `par_angle`（度）。$\vartheta > 0$ 时，上游的源转到 $-x$ 一侧，粒子带 $+x$ 分量射向器件前表面中心。$y$、`par_randx`、`par_randy` 不变，装置里的槽位与物体不动。带准直孔的源，`source.angle` 的含义不变：源连同准直孔绕第一个槽位（唯一槽位）前表面中心 $(x_p, P_y, z_f)$ 整体转动，出射粒子的位置（出口面 $(x, y, 0)$）和方向（$(dx, dy, dz)$）随之按同一旋转变换转动。
+   2. `g4_configuration` 合成粒子参数与源放置。`name` 指定源组件。`at` 和 `towards` 同时给出，表示世界坐标中两个不同的有限三维点，单位 µm。省略两点时，源从原点沿 `along_beam` 的 +z 轴发射。GDML 要求两点。`source.angle` 已移除。原零角删掉该键，斜入射用两点指定。其余键覆盖源组件。
+   3. 源的局部 +z 从 `at` 指向 `towards`。局部 +x 取世界 +x 在横截面上的投影，接近平行时取世界 +y 的投影，局部 +y 由右手规则确定。每粒子偏移、束流发散、核素源发射圆盘及准直锥采用这一坐标系。使用出口面坐标时，`at` 表示出口中心。单槽位 `toy_mip` 省略两点时使用器件局部径迹。显式放置时沿世界射线发射，不可同时设 `start`、`end` 或 `position_range_um`。
    4. 占用本进程唯一的一次 Geant4 运行（`claim_run()`）：Geant4 的内核回不到运行之前的状态，所以一个进程只运行一次 Geant4，`simulate_deposits`、`view_geometry` 与 `cflm` 共用这一次，成功或失败都算用掉；已被占用时抛 `RuntimeError`（`Geant4 has already run in this process and cannot run again; give every Geant4 run a process of its own`），此时什么都没有建。然后构建几何（`GeneralDetectorConstruction`；`geant4_model == "gdml_import"` 时用 `GDMLDetectorConstruction`，几何由 GDML 给出，不用 `along_beam`）。先校验 `along_beam`、`materials` 与 `objects`（不合法均抛 `ValueError`）：第一项不是 `"source"`（`the first item of along_beam must be 'source'`）；`gap` 为负（`gap must be non-negative`）；物体名不在 `objects` 里（`object '<物体>' is not in objects`）；同一物体或槽位出现两次（`duplicate '<名称>' in along_beam`）；`facing` 取值不是 `"upstream"` 或 `"downstream"`（`slot '<槽位>' has facing <值>: expected 'upstream' or 'downstream'`）；`rotation_z` 不是 `0`、`90`、`180`、`270`；`rotation_x` 或 `rotation_y` 不是绝对值小于 `90` 的数（`slot '<槽位>' has rotation_x <值>: expected degrees below 90 in magnitude`）；`slots` 覆盖块里某项不是对象或含 `slot` 键，或名字不在 `along_beam` 里（`slots [<名字>] of the g4setup are not in along_beam`）；并排的几项横向重叠（`side-by-side items overlap`）；槽位名与 `devices` 参数对不上（`the g4setup places <装置的槽位>, the devices are <给的槽位>`）；`materials` 与 NIST 材料名冲突、元素符号 Geant4 不认识或密度/份额不是正数；`objects` 中 `shape` 不是 `"box"`/`"tube"`、缺尺寸键、尺寸不是正数、`hole` 不小于盒子横向半尺寸、`inner_radius` 不小于 `outer_radius` 或 `material` 既不在 `materials` 里也不是 NIST 名。世界是 `world` 材料的立方体，中心在 `along_beam` 一列的中点 $(0, 0, L_{\text{col}}/2)$，半边长由 `world_half_side` 给出：令 $\rho = \max\bigl(L_{\text{col}}/2,\ \max_{\text{项}}(|o_x| + w_x/2,\ |o_y| + w_y/2),\ R\bigr)$，其中 $L_{\text{col}} = \sum_j d_j$ 为这一列的总长度，$w_x, w_y$ 为各项（物体或槽位转动后的盒子）横向全尺寸（`"box"` 取 `size[0]`, `size[1]`，`"tube"` 取 $2 \cdot \texttt{outer\_radius}$），$o_x, o_y$ 为 `offset`，$R$ 为 `par_radius`；$\rho \le 25000\ \mu\text{m}$ 时取 `25000`，否则取 $2\rho$。从 `"source"`（$z = 0$；源带 `collimator` 时为出口面中心，准直孔本体不在 `along_beam` 中当作物体摆放，各 `gap` 从出口面算起）起按式 (17) 算出各项起始世界 $z$ 坐标 $z_i$：每个槽位建一个以槽位名命名、材料按该槽位器件 `material`（只取 `"Si"`、`"SiC"`、`"Diamond"`）取的有源层长方体逻辑体（$l_x \times l_y \times l_z$），按式 (17)–(18) 放置；器件的各层厚度和材料是器件的固有性质，写在器件文件里，Geant4 用同一份几何（见 [架构总纲](../architecture.md#组件)），参考器件的衬底在射线路径上，它引起的多次散射决定有多少粒子能到达下游器件。器件几何按深度分层，灵敏层以外的各层（衬底等）见 [探测器组件](../components/device.md)；Geant4 按器件几何建出全部层，灵敏层以外的各层各建一个逻辑体，其中的沉积不记录，只记录灵敏层里的沉积。`materials` 中的每种自定义材料按式 (25) 将各元素原子数份额换成质量份额建出 `G4Material`；随后按 `along_beam` 放置引用的 `objects` 物体（中心横向在 `offset`，中心 $z$ 在 $z_i + d_i/2$，其中 $d_i$ 对 `"box"` 为 `size[2]`、对 `"tube"` 为 `length`）。
-   5. 设置随机引擎（`CLHEP::MixMaxRng`）、物理表与用户动作。给了 `observers` 时，先校验每个带 `step` 方法的观察者其 `watched` 中的名字均属于装置中的物体名或槽位名（否则抛 `ValueError`）。给了 `primaries`（`kind == "primaries"`）时，每个事例以随机数流 `stream(f"primaries/{event}")` 作 `generator` 调用 `primaries(event, generator)` 获取初级粒子列表，返回的粒子按原样发射，`source.angle` 不作用于它们（返回空列表以外的非法值时抛 `ValueError`）；否则按源类型发射：源含 `nuclides` 且带 `collimator` 时，按本页“从出射分布接着发”一节读取或按需生成源的出射分布，用户主粒子动作在每个事例从出口面 $z = 0$ 一次发出该次衰变的全部出射粒子；源含 `nuclides` 但不带 `collimator` 时，用 `NuclideGeneratorAction` 与 `DecayStackingAction` 模拟每次衰变；其余（`beam` 或不含 `nuclides` 的 `decay_source`）用 `GeneralPrimaryGeneratorAction`。若给了非零 `start_event`，初级产生动作先将 `eventID` 偏移为 `eventID + start_event`。当存在本事例种子 `ev_seed`（显式传入的单事例 `event_seed`，否则由 `slice_seed` 与偏移后的 `eventID` 派生的 63 位 `event_seed(slice_seed, eventID)`）时：初级产生阶段先用 `subprocess_seed(ev_seed, "geant4_primary")` 重置 `CLHEP::MixMaxRng` 并清空 `CLHEP::RandGauss` 缓存（覆盖核素源 GPS 选核素与圆盘采样）；`GeneralPrimaryGeneratorAction` 再用 `subprocess_seed(ev_seed, "source")` 构造独立 64 位生成器（未播种时回退 `stream("source")`），对每个粒子抽 $\delta_x \sim U(-\texttt{par\_randx}, \texttt{par\_randx})$、$\delta_y \sim U(-\texttt{par\_randy}, \texttt{par\_randy})$，方向取 $\mathbf{d} = \mathbf{r}_{\text{out}} - \mathbf{r}_{\text{in}} + (\delta_x, \delta_y, 0)$，从 $\mathbf{r}_{\text{in}}$ 发射，`par_type` 为列表时再抽一个等概率的下标（`par_type` 与 `par_energy` 列表长度不等时抛 `ValueError`）；进入输运前的 `BeginOfEventAction` 再以 `subprocess_seed(ev_seed, "geant4_transport")` 重置 `CLHEP::MixMaxRng` 并清空 `CLHEP::RandGauss` 缓存，同时为核素源 `DecayStackingAction` 以 `subprocess_seed(ev_seed, "decay_cone")` 构造独立 64 位生成器（未播种时回退 `stream("source")`）。在将初级粒子送入 Geant4 输运前，按 `observers` 里的顺序依次调用实现 `primary(event, particles)` 的观察者，后一个收到的是前一个留下的粒子列表（只能减、不能加也不能改，否则抛 `ValueError`），并把全部观察者一共减掉的粒子数累加入 `dropped_primaries`。在输运每一步中，前点落在某观察者 `watched` 所列物体或槽位内时调用该观察者的 `step(event, volume, e, x, y, z, t)`。
+   5. 设置随机引擎（`CLHEP::MixMaxRng`）、物理表与用户动作。给了 `observers` 时，先校验每个带 `step` 方法的观察者其 `watched` 中的名字均属于装置中的物体名或槽位名（否则抛 `ValueError`）。给了 `primaries`（`kind == "primaries"`）时，每个事例以随机数流 `stream(f"primaries/{event}")` 作 `generator` 调用 `primaries(event, generator)` 获取初级粒子列表，返回的粒子按原样发射（返回空列表以外的非法值时抛 `ValueError`）；否则按源类型发射：源含 `nuclides` 且带 `collimator` 时，按本页“从出射分布接着发”一节读取或按需生成源的出射分布，用户主粒子动作在每个事例从出口面 $z = 0$ 一次发出该次衰变的全部出射粒子；源含 `nuclides` 但不带 `collimator` 时，用 `NuclideGeneratorAction` 与 `DecayStackingAction` 模拟每次衰变；其余（`beam` 或不含 `nuclides` 的 `decay_source`）用 `GeneralPrimaryGeneratorAction`。若给了非零 `start_event`，初级产生动作先将 `eventID` 偏移为 `eventID + start_event`。当存在本事例种子 `ev_seed`（显式传入的单事例 `event_seed`，否则由 `slice_seed` 与偏移后的 `eventID` 派生的 63 位 `event_seed(slice_seed, eventID)`）时：初级产生阶段先用 `subprocess_seed(ev_seed, "geant4_primary")` 重置 `CLHEP::MixMaxRng` 并清空 `CLHEP::RandGauss` 缓存（覆盖核素源 GPS 选核素与圆盘采样）；`GeneralPrimaryGeneratorAction` 再用 `subprocess_seed(ev_seed, "source")` 构造独立 64 位生成器（未播种时回退 `stream("source")`），对每个粒子抽 $\delta_x \sim U(-\texttt{par\_randx}, \texttt{par\_randx})$、$\delta_y \sim U(-\texttt{par\_randy}, \texttt{par\_randy})$，方向取 $\mathbf{d} = \mathbf{r}_{\text{out}} - \mathbf{r}_{\text{in}} + (\delta_x, \delta_y, 0)$，从 $\mathbf{r}_{\text{in}}$ 发射，`par_type` 为列表时再抽一个等概率的下标（`par_type` 与 `par_energy` 列表长度不等时抛 `ValueError`）；进入输运前的 `BeginOfEventAction` 再以 `subprocess_seed(ev_seed, "geant4_transport")` 重置 `CLHEP::MixMaxRng` 并清空 `CLHEP::RandGauss` 缓存，同时为核素源 `DecayStackingAction` 以 `subprocess_seed(ev_seed, "decay_cone")` 构造独立 64 位生成器（未播种时回退 `stream("source")`）。在将初级粒子送入 Geant4 输运前，按 `observers` 里的顺序依次调用实现 `primary(event, particles)` 的观察者，后一个收到的是前一个留下的粒子列表（只能减、不能加也不能改，否则抛 `ValueError`），并把全部观察者一共减掉的粒子数累加入 `dropped_primaries`。在输运每一步中，前点落在某观察者 `watched` 所列物体或槽位内时调用该观察者的 `step(event, volume, e, x, y, z, t)`。
    6. 执行 `/run/initialize`；给了 `picture` 且 `drawn > 0` 时打开离屏绘图（见“图”）；`BeamOn(total_events)`。
    7. 事例记录：事例结束时，按式 (19) 对每个槽位 $s$ 计算有源层内总沉积 $E_s$：若 $E_s > 0$ 且满足 `windows[s]`（`None` 一侧不检查），记该槽位命中（$h_s = 1$）并取该槽位最早一个沉积步的全局时间为 $t_s$；否则未命中（$h_s = 0$）。不卡时间窗（`coincidence_window_ns` 为 `None`）时直接用 $\{h_s\}$ 对 `require` 求值；否则依次以各命中槽位的 $t_s$ 作左端点 $t_0$，按式 (20) 将命中时刻落在 $[t_0, t_0 + W]$ 内的槽位算作命中并对 `require` 求值，存在令 `require` 为真的 $t_0$ 时判定满足记录条件。随后若 `observers` 中有实现 `event(event, energies, first_times)` 的观察者则调用之；若返回 `False`，则否决该事例（不记录并使 `vetoed_events` 加 `1`）。被记录的事例保留所有槽位的沉积步。按记录数运行时，记录数达到 `recorded_events` 即 `AbortRun`；生成事例数 `generated_events` 取已结束的全部生成事例数（对带准直孔的源，即从出射分布发出的衰变数）。按生成数运行时 `generated_events = total_events`。
    8. `deposits()`：按记录数运行而记录数仍少于 `recorded_events` 时抛 `RuntimeError`（`... events asked for were recorded when the limit of ... generated events was reached ...`）。否则把各步位置由 Geant4 世界坐标按所在槽位式 (18) 的逆变换换到该槽位器件的器件坐标；对每块器件用 `deposits_of_steps(<槽位名>, ...)` 去掉 $E_k \le 0$ 的步，一个事例的各器件沉积步按 `devices` 的顺序首尾相接，去掉没有剩余步的事例。事例号是 Geant4 的 `eventID`。
@@ -409,13 +407,13 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 | `geant4_model` | `"device"` | 无 | Geant4 源必填；取 `"gdml_import"` 时导入外部 GDML，其他取值只作标识 |
 | `world` | `"G4_Galactic"` | 无 | Geant4 源必填；世界体的 NIST 材料名 |
 | `maxstep` | `2` | $\mu\text{m}$ | 必填；器件内 Geant4 的最大步长，也是 toy MIP 未给 `packets` 时的分段长度上限 |
-| `source` | `{"name": "decay/Sr90", "angle": 0}` | 无；度 | 装置用的源：`name` 是源组件名（见 [能量沉积组件](../components/deposit.md)）；`angle` 是入射角（缺省 `0`），非零值只用于无倾角的单槽位装置。源绕器件前表面中心按“`simulate_deposits` 的分支”第 4.3 步转动源（带准直孔时源连同准直孔整体转动，出射粒子的位置和方向随之转动）；束流源发射方向为 $+z$；`name`、`angle` 以外的键覆盖源组件的同名键 |
+| `source` | `{"name": "decay/Sr90"}` | µm | `name` 指定源组件。`at` 和 `towards` 同时给出，表示世界坐标中两个不同的有限三维点，单位 µm。省略两点时，源从原点沿 `along_beam` 的 +z 轴发射。GDML 要求两点。`source.angle` 已移除。原零角删掉该键，斜入射用两点指定。其余键覆盖源组件。 |
 | `materials` | `{}` | 密度为 $\text{g/cm}^3$ | 可选；自定义材料字典，材料名映射为 `{"density": <g/cm3>, "elements": {<元素符号>: <原子数份额>, ...}}`；与以 `"G4_"` 开头的 Geant4 NIST 材料名一样只用于 `objects` 的 `material` |
 | `objects` | `{}` | $\mu\text{m}$ | Geant4 源必填；周边物体字典，按物体名给出形状（`"box"` 或 `"tube"`）、尺寸、材料与可选 `colour`，不写位置，在 `along_beam` 中放置 |
 | `along_beam` | `["source", {"gap": 17000}, {"slot": "Device"}]` | 无 | 必填（`gdml_import` 除外）；从 `"source"` 开始沿 $+z$ 指向下游的一列，按式 (17)–(18) 放置器件槽位与周边物体，见下表 |
 | `slots` | `{}` | 同槽位的键 | 可省略或设为 `None`。给出其他值时，须使用以槽位名为键的映射来覆盖 `along_beam` 中的槽位参数 |
 
-Geant4 世界坐标原点 $(0, 0, 0)$ 在源上（带准直孔时在准直孔出口面的中心，准直孔本体在 $z < 0$ 一侧，装置里各 `gap` 从准直孔出口面算起），$+z$ 沿束流指向下游；各槽位前表面中心 $\mathbf{P}$ 由它在 `along_beam` 中的位置与姿态按式 (17)–(18) 定出。槽位倾角为零时，同两式给出有源层和灵敏层以外各层（见 [探测器组件](../components/device.md)）所占的世界 $z$ 区间。
+世界原点和 +z 轴固定 `along_beam` 的位置。源放置独立于该几何。式 (17)–(18) 给出敏感体和金属层在装置中的位置。
 
 #### `along_beam` 的各项
 
@@ -434,7 +432,7 @@ Geant4 世界坐标原点 $(0, 0, 0)$ 在源上（带准直孔时在准直孔出
 
 | 项的种类 | 键 | 缺省 | 单位 | 含义 |
 | --- | --- | --- | --- | --- |
-| `"source"` | 无（字符串） | 无（首项必填） | 无 | 源，必须位于 `along_beam` 第一项，厚度为 `0`，世界坐标原点在其上（带准直孔时在准直孔出口面中心，装置里各 `gap` 从准直孔出口面算起） |
+| `"source"` | 无（字符串） | 无（首项必填） | 无 | 世界坐标原点处的零厚度标记。几何沿世界 +z 累加。 |
 | `{"gap": d}` | `gap` | 无 | $\mu\text{m}$ | 间隔，沿 $z$ 占长度 $d \ge 0$；相邻两项之间省略 `gap` 时，两项的包围盒沿世界 $z$ 相接（零倾角的居中器件与相邻板可以表面贴合） |
 | `"<物体名>"` 或 `{"object": "<物体名>", ...}` | `object`、`offset` | `offset` 缺省 `[0, 0]` | `offset` 为 $\mu\text{m}$ | `objects` 中的一个物体，沿 $z$ 占其厚度（`"box"` 取 `size[2]`，`"tube"` 取 `length`，`"ellipsoids"` 取最外层的 $2c$），横向中心位于 `offset`；简写为 `"<物体名>"` 时等同于 `offset = [0, 0]` |
 | `{"slot": "<槽位名>", ...}` | `slot`、`facing`、`offset`、`rotation_x`、`rotation_y`、`rotation_z`、`colour` | `facing` 缺省 `"upstream"`，`offset` 缺省 `[0, 0]`，`rotation_x`、`rotation_y`、`rotation_z` 缺省 `0`，`colour` 缺省 `[1, 0.1, 0.8]` | `offset` 为 $\mu\text{m}$，三个转角为度 | 一块器件，沿 $z$ 占其几何全部层的盒子转动后的长度 $h$；`facing` 取 `"upstream"`（前表面朝源）或 `"downstream"`（绕 $y$ 轴翻转 $180^\circ$，前表面朝下游），`rotation_x`、`rotation_y` 为绝对值小于 `90` 的倾角，`rotation_z` 只取 `0`、`90`、`180`、`270`，按式 (17)–(18) 放置；`colour` 为可视化 RGB 颜色（`0` 至 `1`） |
@@ -549,7 +547,7 @@ RASER 按 XML 元素读取 `<setup>` 下的 `<world ref="…"/>` 和 `<structure
 | `kind` | 无（必填） | 无 | `"beam"`、`"decay_source"`、`"toy_mip"` 或 `"primaries"`（使用 `primaries` 回调取代源发射时只需 `{"kind": "primaries"}`） |
 | `description` | 无（可选） | 无 | 文字说明 |
 
-源里不能有 `par_in`、`par_out`、`par_angle`：源在世界原点沿 $+z$ 发射，入射角由装置的 `source.angle` 给出。
+源组件和各粒子只给发射参数。请在装置的 `source` 中给出世界坐标 `at` 与 `towards`。
 
 #### `beam` 与 `decay_source` 键
 
@@ -563,7 +561,7 @@ RASER 按 XML 元素读取 `<setup>` 下的 `<world ref="…"/>` 和 `<structure
 | `particles` | 无（可选） | 无 | 每事例同时发射的粒子列表；每项可覆盖 `par_type`、`par_energy`、`par_randx`、`par_randy`，并用 `offset`（缺省 `[0, 0, 0]`，$\mu\text{m}$）平移发射点与瞄准点 |
 | `nuclides` | 无（可选） | 无 | 静止核素 `[[Z, A], ...]`；给出时每事例等概率取一种衰变一次，发射的粒子由衰变给出 |
 | `par_radius` | `0` | $\mu\text{m}$ | 核素所在圆盘的半径，圆盘垂直于发射轴；带 `collimator` 时位于准直孔入口面上、圆心在孔轴上 |
-| `collimator` | 无（可选） | `length`、`radius`、`outer_side` 为 $\mu\text{m}$ | 准直孔字典 `{"material": <Geant4 NIST 材料名>, "length": <µm>, "radius": <孔半径 µm>, "outer_side": <外边长 µm>}`；出口面中心在世界原点 $z = 0$，准直孔本体在 $z < 0$ 一侧；未给时源朝全空间各向同性发射 |
+| `collimator` | 无（可选） | `length`、`radius`、`outer_side` 为 $\mu\text{m}$ | 准直孔字典 `{"material": <Geant4 NIST 材料名>, "length": <µm>, "radius": <孔半径 µm>, "outer_side": <外边长 µm>}`；出口中心在源坐标 $z = 0$，对应装置的 `source.at`，准直孔本体在 $z < 0$ 一侧；未给时源朝全空间各向同性发射 |
 | `activity` | 无（可选） | $\text{Bq}$ | 每种核素每秒的衰变数；$^{90}\text{Sr}$ 与 $^{90}\text{Y}$ 处于长期平衡，两种核素各按该活度衰变 |
 
 #### `toy_mip` 键
@@ -721,7 +719,7 @@ RASER 按 XML 元素读取 `<setup>` 下的 `<world ref="…"/>` 和 `<structure
 
 #### `primaries`（自定义初级粒子生成）
 
-`primaries` 是一个函数 `primaries(event, generator) -> 列表`（列表项格式与 `primary` 方法的 `particles` 相同），取代源组件的发射；`generator` 是随机数流 `stream(f"primaries/{event}")`。返回的粒子按原样发射，装置的 `source.angle` 不作用于它们；装置带非零 `angle` 而又给了 `primaries` 时抛 `ValueError`。给出 `primaries` 时，`source` 只需 `{"kind": "primaries"}`。常见用途包括：
+`primaries` 若由调用方提供，返回世界坐标粒子列表。
 
 - 从样本文件读入并发射一束丢失电子；
 - 按给定的能谱抽样并发射 $\alpha$ 粒子；
@@ -733,7 +731,6 @@ RASER 按 XML 元素读取 `<setup>` 下的 `<world ref="…"/>` 和 `<structure
 
 - 观察者 `primary` 返回的列表里有不是传入 `particles` 中的项（`observer returned a primary that it was not given`）；
 - `primaries` 返回空列表以外的非法值（`primaries must return a sequence of 9-tuples`）；
-- 装置带非零 `source.angle` 而又给了 `primaries`（`a setup with source.angle takes no primaries function`）；
 - 观察者 `watched` 里的名字不在装置的物体或槽位中（`watched volume '<名称>' is not in setup`）。
 
 ## 参考文献

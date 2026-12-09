@@ -9,7 +9,6 @@ from raser.supports.paths import component_path
 from .geant4.drivers import register_driver
 from .simulate_deposits import g4_configuration
 from .simulate_deposits import layout_of
-from .simulate_deposits import tilted
 
 # Drivers that write a file and open no window.
 _DRIVERS_WITHOUT_SESSION = {
@@ -51,6 +50,10 @@ def view_geometry(
             "use a TSG or an OGL driver, or no output"
         )
     layout = layout_of(devices, g4setup)
+    windows = {slot: (None, None) for slot in devices}
+    configuration = g4_configuration(
+        source, g4setup, layout, None, windows, "any", None, generated=events
+    )
     # g4ppyy creates the Geant4 managers when imported.
     from raser.core.deposit.geant4.g4ppyy_runtime import g4b
 
@@ -104,11 +107,7 @@ def view_geometry(
             elif output:
                 command("/vis/ogl/export")
 
-    windows = {slot: (None, None) for slot in devices}
-    configuration = g4_configuration(
-        source, g4setup, layout, None, windows, "any", None, generated=events
-    )
-    my_g4 = ViewedG4Interaction(devices, layout, tilted(configuration, layout), g4_seed)
+    my_g4 = ViewedG4Interaction(devices, layout, configuration, g4_seed)
     try:
         if my_g4.session is not None:
             my_g4.session.SessionStart()

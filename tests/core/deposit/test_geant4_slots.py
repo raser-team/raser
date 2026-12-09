@@ -57,7 +57,6 @@ def _setup(column):
         "world": "G4_Galactic",
         "maxstep": 2,
         "objects": {},
-        "source": {"angle": 0},
         "along_beam": column,
     }
 

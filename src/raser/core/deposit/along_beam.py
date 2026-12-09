@@ -2,7 +2,7 @@
 Geant4 world.
 
 The key "along_beam" of a g4setup is a column that starts at "source". The
-world origin is on the source and z runs along the beam, downstream. Every
+column starts at the world origin and extends along world +z. Every
 item takes its length along z: a gap its width, an object its thickness, a slot
 the thickness of its device, a list of items side by side the thickest of
 them; the front face of an item is at the sum of the lengths before it. Reading
@@ -93,7 +93,7 @@ class PlacedSlot:
     [um] and optional front and back metal layers.
 
     The slot is a box l_x x l_y x (l_z + t) of the device, its active layer
-    at the front face z = 0 of the device. It is turned about its centre by
+    between local z = 0 and l_z. It is turned about its centre by
     `pose`: rotation_x, rotation_y [degree], below 90 in magnitude, then
     rotation_z; facing "downstream" turns the device about y, so that its
     front face is the one downstream. z is where the turned box begins in

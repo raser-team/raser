@@ -35,7 +35,7 @@ $$\mathcal{L}(\tilde{\mu}, \ln\tilde{\sigma}) = \frac{1}{2}\sum_{i=1}^{n}\left(\
 
 ### `time_resolution` 装置几何
 
-`timeres` 默认加载 Geant4 装置 `time_resolution`（`src/raser_bench/timeres/components/deposit/time_resolution.py`，见 [能量沉积组件（`components/deposit`）](../components/deposit.md)）。世界体材料为真空 `"G4_Galactic"`，以 `along_beam` 一列的中点为中心，半边长不小于 `WORLD_HALF_SIDE = 25000` $\mu\text{m}$。装置的 `source` 块写 `{"name": "decay/Sr90", "angle": 0}`，这个 $\beta$ 源带铜准直孔（`par_radius = 0`，见 [`../components/deposit.md`](../components/deposit.md)），世界坐标原点 $(0, 0, 0)$ 在准直孔出口面中心，$z$ 轴沿孔轴指向下游，准直孔本体在 $z < 0$ 一侧，入射倾角 `angle = 0` $\text{degree}$。
+`timeres` 默认加载 Geant4 装置 `time_resolution`（`src/raser_bench/timeres/components/deposit/time_resolution.py`，见 [能量沉积组件（`components/deposit`）](../components/deposit.md)）。世界体材料为真空 `"G4_Galactic"`，以 `along_beam` 一列的中点为中心，半边长不小于 `WORLD_HALF_SIDE = 25000` $\mu\text{m}$。装置的 `source` 块写 `{"name": "decay/Sr90"}`，这个 $\beta$ 源带铜准直孔（`par_radius = 0`，见 [`../components/deposit.md`](../components/deposit.md)），世界坐标原点 $(0, 0, 0)$ 在准直孔出口面中心，$z$ 轴沿孔轴指向下游，准直孔本体在 $z < 0$ 一侧。
 
 装置用 `along_beam` 从源开始沿 $+z$ 依次排布铝片 `Al`、参考器件（槽位 `ref`）、中心开圆孔的上层 PCB 板 `pcb1`、被测器件（槽位 `dut`）和中心开圆孔的下层 PCB 板 `pcb2`：
 
@@ -145,7 +145,7 @@ raser timeres NJU-PiN
 | `field.voltage` | `200.0`（写 `null` 时取被测器件文件里的偏压） | $\text{V}$ | 被测器件偏置电压 |
 | `field.irradiation_flux` | `null`（取器件文件里的辐照注量，器件文件没有辐照块时为 `0`） | $\text{cm}^{-2}$ | 被测器件辐照注量（$1\ \text{MeV}$ 中子等效注量） |
 | `deposit.g4setup` | `"time_resolution"` | 无 | Geant4 装置组件名称或路径；装置的 `source` 块写明它用的源 |
-| `deposit.g4setup.source` | 不写（取 `time_resolution` 的 `"decay/Sr90"`） | 无 | 整套换源：放射源或束流组件名称或路径；装置里的 `angle` 沿用 |
+| `deposit.g4setup.source` | 不写（取 `time_resolution` 的 `"decay/Sr90"`） | 无 | 整套换源：放射源或束流组件名称或路径；装置里的 `at` 与 `towards` 沿用 |
 | `deposit.events_per_job` | `10000` | 事例 | 每作业需记录的有效沉积事例数（与 `deposit.generated_per_job` 互斥） |
 | `deposit.generated_per_job` | `null`（不用） | 事例 | 每作业由源生成的总事例数（与 `deposit.events_per_job` 互斥） |
 | `deposit.generated_limit` | `10000000` | 事例 | 为录满 `events_per_job` 允许生成的最大源事例数上限 |

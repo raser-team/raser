@@ -30,7 +30,7 @@ What surrounds the device in Geant4; reading it imports no Geant4."""
 G4SETUP = {
     "name": "device_alone",
     "description": "The device alone in vacuum",
-    "source": {"name": "decay/Sr90", "angle": 0},
+    "source": {"name": "decay/Sr90"},
     "geant4_model": "device",
     "materials": {},
     "objects": {},
@@ -133,7 +133,7 @@ G4SETUP = {
 | `geant4_model` | `"device"`（Geant4 源必填） | 无 | 几何模型标识；取 `"gdml_import"` 时导入外部 GDML，其余值按 `materials` 与 `objects` 构建周边几何体 |
 | `world` | `"G4_Galactic"`（Geant4 源必填） | 无 | 世界立方体的 Geant4 NIST 材料名 |
 | `maxstep` | `2`（必填） | `um` | 器件有源层逻辑体内的最大步长限制（`toy_mip` 未指定 `packets` 时也读取该值） |
-| `source` | `{"name": "decay/Sr90", "angle": 0}` | 无；`degree` | 装置用的源。`name` 是源组件名（源是单独的组件，可被多个装置、多个实验共用）；`angle` 是入射倾角（缺省 `0`），非零值只用于无倾角的单槽位装置。源绕器件前表面中心转动源（带准直孔时源连同准直孔整体转动，出射粒子的位置和方向随之转动）；束流源发射方向为 $+z$。`name`、`angle` 以外的键覆盖源组件的同名键 |
+| `source` | `{"name": "decay/Sr90"}` | µm | `name` 指定源组件。`at` 和 `towards` 同时给出，表示世界坐标中两个不同的有限三维点，单位 µm。省略两点时，源从原点沿 `along_beam` 的 +z 轴发射。GDML 要求两点。`source.angle` 已移除。原零角删掉该键，斜入射用两点指定。其余键覆盖源组件。 |
 | `materials` | `{}`（可选） | `density` 为 `g/cm^3` | 自定义材料字典：材料名映射到 `{"density": <g/cm3>, "elements": {<元素符号>: <原子数份额>, ...}}`（元素个数不限）；与以 `"G4_"` 开头的 Geant4 NIST 材料名一样只用于 `objects` 的 `material`（器件的 `material` 只取 `"Si"`、`"SiC"`、`"Diamond"`） |
 | `objects` | `{}`（Geant4 源必填） | `um` | 周边物体字典，无周边物体时为 `{}`；各物体只定义形状（`"box"` 或 `"tube"`）、尺寸、材料与可选 `colour`，不写位置，在 `along_beam` 中放置 |
 | `along_beam` | `["source", {"gap": 17000}, {"slot": "Device"}]`（必填，`"gdml_import"` 除外） | 无 | 从 `"source"` 开始沿 $+z$ 指向下游的一列，按顺序排布源、间隔、物体与器件槽位（支持并排列表）；每个槽位放哪块器件由实验给出，放置公式见 [能量沉积与电离](../core/deposit.md#沿束流的一列) |
@@ -156,7 +156,7 @@ G4SETUP = {
 
 | 项的种类 | 键名 | 默认值 | 单位 | 含义 |
 | --- | --- | --- | --- | --- |
-| `"source"` | 无（字符串） | 无（首项必填） | 无 | 源，必须位于 `along_beam` 第一项，厚度为 `0`，世界坐标原点在其上（带准直孔时在准直孔出口面中心，装置里各 `gap` 从准直孔出口面算起） |
+| `"source"` | 无（字符串） | 无（首项必填） | 无 | 世界坐标原点处的零厚度标记。几何沿世界 +z 累加。 |
 | `{"gap": d}` | `gap` | 无 | `um` | 间隔，沿 $z$ 占长度 $d \ge 0$ |
 | `"<物体名>"` 或 `{"object": "<物体名>", ...}` | `object`、`offset` | `offset` 默认 `[0, 0]` | `offset` 为 `um` | `objects` 中的一个物体，沿 $z$ 占其厚度（`"box"` 取 `size[2]`，`"tube"` 取 `length`，`"ellipsoids"` 取最外层的 $2c$），横向中心位于 `offset`；简写为 `"<物体名>"` 时等同于 `offset = [0, 0]` |
 | `{"slot": "<槽位名>", ...}` | `slot`、`facing`、`offset`、`rotation_x`、`rotation_y`、`rotation_z`、`colour` | `facing` 默认 `"upstream"`，`offset` 默认 `[0, 0]`，`rotation_x`、`rotation_y`、`rotation_z` 默认 `0`，`colour` 默认 `[1, 0.1, 0.8]` | `offset` 为 `um`，三个转角为 `degree` | 一块器件（只有一块器件的装置槽位名写 `"Device"`），沿 $z$ 占其几何全部层的盒子转动后的长度（不倾斜时为总厚 $l_z + t$）；`facing` 取 `"upstream"`（前表面朝源）或 `"downstream"`（绕 $y$ 轴翻转 $180^\circ$，前表面朝下游）；`rotation_x`、`rotation_y` 是绕 $x$、$y$ 轴的倾角，绝对值小于 `90`，转轴过槽位盒子中心，先 $x$ 后 $y$；`rotation_z` 绕 $z$ 轴转角只取 `0`、`90`、`180`、`270`，最后转；`colour` 为可视化 RGB 颜色列表 `[r, g, b]`（`0` 至 `1`） |
@@ -284,16 +284,12 @@ G4SETUP = {
 
 ### Geant4 装置构建与坐标变换（`simulate_deposits.py`、`geant4/`）
 
-1. **合并装置与源配置（`read_g4setup`、`g4_configuration`）**：`read_g4setup`（`loader.py`）执行 `<name>.py` 获取 `G4SETUP` 字典并记录脚本 `"sha256"`（若指向 `.json` 文件则抛出 `ValueError`）；未提供装置时取 `DEVICE_ALONE`。`g4_configuration` 校验源字典中不含位置键 `par_in`、`par_out`、`par_angle`，将 `par_in` 置为世界原点 `[0, 0, 0]`、`par_out` 置为沿 $+z$ 的瞄准点 `[0, 0, z_i]`，其中 $z_i$ 是第一个槽位包围盒的最小世界 $z$（单槽位在零倾角、居中且朝向上游时，该点为器件前表面中心），并从装置的 `source` 块取出 `angle`（缺省 `0`）写入 `par_angle`（`degree`）；传入的源是 `source` 块的 `name` 指的源组件连同覆盖的键，由环节读出（见 [`deposit`](../stages/deposit.md)）。几何可视化由 [`deposit`](../stages/deposit.md) 环节的 `-g4_vis` 选项控制。
+1. **合并装置与源配置**。`read_g4setup` 加载脚本与其 SHA-256，`g4_configuration` 使用装置的世界坐标及源组件粒子参数。
 2. **计算世界尺寸并搭建几何（`world_half_side`、`GeneralDetectorConstruction`、`GDMLDetectorConstruction`）**：
    - `world_half_side` 以 `along_beam` 一列的中点 $(0, 0, L_{\text{col}}/2)$ 为世界立方体中心，求一列总长的一半 $L_{\text{col}}/2$、所有项的横向半尺寸加 `offset` 以及源圆盘半径 `par_radius` 的最大延伸距离 `reach`（`um`）：若 $\text{reach} \le 25000\ \mu\text{m}$，世界立方体半边长取 $25000\ \mu\text{m}$，否则取 $2 \times \text{reach}$。
-   - Geant4 世界坐标系原点 $(0, 0, 0)$ 设在源上（带准直孔时在准直孔出口面中心，装置里各 `gap` 从准直孔出口面算起），$z$ 轴沿束流指向下游，单位 `um`。从 `"source"`（$z = 0$）起沿 `along_beam` 依次按厚度与 `gap` 累加得到每一项的起始世界 $z$ 坐标 $z_i$（物体为前端面，槽位为旋转后包围盒的最小世界 $z$）：每个槽位建一个以槽位名命名的有源层逻辑体（单器件槽位名为 `"Device"`）和灵敏层以外各层的逻辑体（见 [探测器组件](../components/device.md)，只记录有源层里的沉积），按 `facing`（`"upstream"` 朝源或 `"downstream"` 绕 $y$ 轴翻转 $180^\circ$ 朝下游）、`offset`、`rotation_x`、`rotation_y` 与 `rotation_z` 放置；多槽位装置中源不能倾斜（`angle` 须为 `0`），`toy_mip` 源的径迹从世界原点 `(0, 0, 0)` 沿 $+z$ 出发，按各槽位有源盒内的径迹长度计算沉积，不能给 `start`、`end`、`position_range_um`。
+   - 装置从世界原点沿 +z 累加 `along_beam`。敏感体与金属共用 [局部到世界变换](../core/deposit.md)。
    - `GeneralDetectorConstruction` 按 `materials` 建出自定义材料（可用原子数份额、质量分数或 NIST 克隆定义组成；`materials` 中定义的名字和以 `"G4_"` 开头的 NIST 材料名只用于 `objects` 的 `material`，器件的 `material` 只取 `"Si"`、`"SiC"`、`"Diamond"`），并按 `along_beam` 依次在世界体中放置各槽位器件与引用的 `objects` 物体；每个物体在 $z$ 上占据 $[z_i, z_i + d_i]$（`"box"` 取 `size[2]`，`"tube"` 取 `length`，`"ellipsoids"` 取最外层的 $2c$），横向中心位于 `offset`。当 `"box"` 物体给出 `hole` 时，用 `G4SubtractionSolid` 从长方体中心沿 $z$ 轴减去半径为 `hole`（`um`）的贯穿圆柱孔；`"tube"` 物体用 `G4Tubs` 按 `inner_radius`（缺省 `0`）、`outer_radius` 与 `length`（`um`）构建。`"ellipsoids"` 物体使用同心嵌套的 `G4Ellipsoid` 体积。若 `geant4_model == "gdml_import"`，则改由 `GDMLDetectorConstruction` 导入 `gdml.file` 指定的外部 GDML 几何（不用 `along_beam`）。
-3. **入射倾角旋转（`tilted`）**：当 `source.angle`（记为 $\theta$，单位 `degree`）非零时，装置必须只有一个槽位，且该槽位的 `rotation_x` 和 `rotation_y` 都为零，否则会引发 `ValueError`。符合条件时，`tilted` 以单槽位器件前表面中心 $(x_{\text{pivot}}, P_y, z_{\text{face}}) = (P_x, P_y, P_z)$ 为转动中心，求转角 $\theta$ 后的源起点与瞄准点（带准直孔的源连同准直孔整体转动，出射粒子的位置和方向随之按式 (2) 转动）：
-   $$x_{\text{pivot}} = P_x, \qquad z_{\text{face}} = P_z \tag{1}$$
-   将源的起点 `par_in` 和瞄准点 `par_out`（含 `particles` 中各粒子的起点和瞄准点）绕穿过 $(x_{\text{pivot}}, P_y, z_{\text{face}})$ 且平行于 $y$ 轴的轴旋转角 $\theta$：
-   $$\begin{pmatrix} x' \\ y' \\ z' \end{pmatrix} = \begin{pmatrix} (x - x_{\text{pivot}})\cos\theta + (z - z_{\text{face}})\sin\theta + x_{\text{pivot}} \\ y \\ -(x - x_{\text{pivot}})\sin\theta + (z - z_{\text{face}})\cos\theta + z_{\text{face}} \end{pmatrix} \tag{2}$$
-   其中 $(x, y, z)$ 与 $(x', y', z')$ 为旋转前后的坐标（`um`），装置里的槽位与周边几何体保持不动。
+3. 源的局部 +z 从 `at` 指向 `towards`。局部 +x 取世界 +x 在横截面上的投影，接近平行时取世界 +y 的投影，局部 +y 由右手规则确定。每粒子偏移、束流发散、核素源发射圆盘及准直锥采用这一坐标系。使用出口面坐标时，`at` 表示出口中心。单槽位 `toy_mip` 省略两点时使用器件局部径迹。显式放置时沿世界射线发射，不可同时设 `start`、`end` 或 `position_range_um`。
 4. **步长限制、能量窗口筛选与坐标平移（`GeneralSteppingAction`, `GeneralEventAction`, `GeneralG4Interaction`）**：粒子在槽位有源层逻辑体内的单步长度受 `maxstep`（`um`）限制，每一步记下中点位置 $\frac{1}{2}(\mathbf{r}_{\text{in}} + \mathbf{r}_{\text{out}})$、起点位置 $\mathbf{r}_{\text{in}}$（`um`）、全局时刻（`s`）和沉积能量（`MeV`）；写沉积文件时，`deposits.py` 只保留沉积能量大于 $0$ 的步。单个事例按各槽位能量窗 `windows`、逻辑式 `require` 与时间窗 `coincidence_window_ns` 判定是否记录（见 [能量沉积与电离](../core/deposit.md#多器件的记录条件)，被记录的事例保留所有槽位的沉积步）。Geant4 运行结束后，`GeneralG4Interaction` 将每一步的中点和起点从 Geant4 世界坐标按所在槽位的 `facing`、`offset` 与三个转角逆变换到该槽位器件自己的器件坐标（原点在器件前表面一角，有源层范围 $x \in [0, l_x]$、$y \in [0, l_y]$、$z \in [0, l_z]$ `um`），沉积文件的探测器名写槽位名（单器件为 `"Device"`）。
 
 ### 放射源、束流与电离对转化（`nuclide_source.py`、`primary_generator_action.py`、`mip_track.py`、`ionization.py`）
@@ -342,11 +338,11 @@ G4SETUP = {
 
 | 组件名称 | 说明 | 出处 | 适用的器件或实验 |
 | --- | --- | --- | --- |
-| `device_alone` | 器件单独放在真空（`"G4_Galactic"`）中，源（`decay/Sr90`，`angle = 0`）在器件前表面上游 `17 mm`，`maxstep = 2 um` | `description`：`The device alone in vacuum` | [`deposit`](../stages/deposit.md)、[`signal`](../bench/signal.md)、[`bmos`](../apps/bmos.md) 默认装置 |
-| `pcb_readout_gdml` | 导入外部 `pcb_readout.gdml` 的 PCB 读出板装置（`"geant4_model": "gdml_import"`），源 `decay/Sr90`，`angle = 0` | 文件文档字符串：`The readout board of the PCB, imported from pcb_readout.gdml` | [`signal`](../bench/signal.md) |
-| `head_phantom` | `G4_Galactic` 真空中的双层椭球头模，前后各三层追踪器，末端为量能器槽位。源为 `beam/proton_field`，`angle = 0`，`maxstep = 200 um` | 简化的 FORBILD 头模 | 六层 `pCT_tracker` 的头模几何 |
+| `device_alone` | 器件单独放在真空（`"G4_Galactic"`）中，源（`decay/Sr90`）在器件前表面上游 `17 mm`，`maxstep = 2 um` | `description`：`The device alone in vacuum` | [`deposit`](../stages/deposit.md)、[`signal`](../bench/signal.md)、[`bmos`](../apps/bmos.md) 默认装置 |
+| `pcb_readout_gdml` | 导入外部 `pcb_readout.gdml` 的 PCB 读出板装置（`"geant4_model": "gdml_import"`），源 `decay/Sr90` | 文件文档字符串：`The readout board of the PCB, imported from pcb_readout.gdml` | [`signal`](../bench/signal.md) |
+| `head_phantom` | `G4_Galactic` 真空中的双层椭球头模，前后各三层追踪器，末端为量能器槽位。源为 `beam/proton_field`，`maxstep = 200 um` | 简化的 FORBILD 头模 | 六层 `pCT_tracker` 的头模几何 |
 | `telescope` | 真空（`"G4_Galactic"`）中沿束流排布 8 个槽位 `ref1`、`ref2`、`ref3`、`dut1`、`dut2`、`ref4`、`ref5`、`ref6`，源后隔 `260 mm` 是第一层，此后每层与前一层背面相隔 `40 mm`，`rotation_z` 都为 `0`，`maxstep = 2 um` | 文件文档字符串 | [`telescope`](../bench/telescope.md) 默认装置 |
-| `time_resolution` | `along_beam` 沿束流依次放置 `Al`（`10 um`）、参考硅器件（槽位 `ref`）、上层开孔板 `pcb1`（`1500 um`）、被测器件（槽位 `dut`）与下层开孔板 `pcb2`（`1500 um`），间隔依次为 `1990`、`0`、`500 um`（见 [`timeres`](../bench/timeres.md)），源 `decay/Sr90`，`angle = 0` | 文件文档字符串：`The setup of the time-resolution experiment: a reference silicon device and boards` | [`timeres`](../bench/timeres.md) 默认装置 |
+| `time_resolution` | `along_beam` 沿束流依次放置 `Al`（`10 um`）、参考硅器件（槽位 `ref`）、上层开孔板 `pcb1`（`1500 um`）、被测器件（槽位 `dut`）与下层开孔板 `pcb2`（`1500 um`），间隔依次为 `1990`、`0`、`500 um`（见 [`timeres`](../bench/timeres.md)），源 `decay/Sr90` | 文件文档字符串：`The setup of the time-resolution experiment: a reference silicon device and boards` | [`timeres`](../bench/timeres.md) 默认装置 |
 
 为 `head_phantom` 提供 `front1`、`front2`、`front3`、`rear1`、`rear2`、`rear3` 和 `calorimeter` 七个槽位的器件。源到 `front1` 前表面为 `5000 mm`。每组三层追踪器的层间净距为 `49.6 mm`，`front3` 到头模、头模到 `rear1`、`rear3` 到 `calorimeter` 的净距均为 `20 mm`。头模外层 `skull_water` 的半轴为 `[120000, 125000, 96000] um`，密度为 `1.80 g/cm³`。内层 `brain_water` 的半轴为 `[114000, 119000, 90000] um`，密度为 `1.05 g/cm³`。两层均克隆 `G4_WATER`，沿中心轴的颅骨及脑组织总弦长分别为 `12 mm` 和 `180 mm`。
 

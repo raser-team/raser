@@ -5,6 +5,8 @@ Description:  primary_generator_action.py
 @version    : 2.0
 '''
 
+from raser.core.deposit.geant4.g4ppyy_runtime import g4b, reseed_clhep
+from raser.core.deposit.source_pose import axis_and_plane
 from raser.core.seeding import (
     MAX_INT64,
     as_positive_seed,
@@ -14,8 +16,6 @@ from raser.core.seeding import (
     stream,
     subprocess_seed,
 )
-
-from raser.core.deposit.geant4.g4ppyy_runtime import g4b, reseed_clhep
 
 g4b.include("G4VUserPrimaryGeneratorAction.hh")
 
@@ -68,6 +68,7 @@ class GeneralPrimaryGeneratorAction(g4b.G4VUserPrimaryGeneratorAction):
             "guns": guns,
             "position": par_in,
             "direction": [par_out[i] - par_in[i] for i in range(3)],
+            "plane": axis_and_plane(par_in, par_out)[1:],
             "randx": particle.get("par_randx", 0),
             "randy": particle.get("par_randy", 0),
         }
@@ -90,7 +91,10 @@ class GeneralPrimaryGeneratorAction(g4b.G4VUserPrimaryGeneratorAction):
             rdo_y = generator.Uniform(-shot["randy"],shot["randy"])
             generator.Uniform(-shot["randx"],shot["randx"])
             generator.Uniform(-shot["randy"],shot["randy"])
-            direction = g4b.G4ThreeVector(shot["direction"][0]+rdo_x,shot["direction"][1]+rdo_y,shot["direction"][2],)
+            first, second = shot["plane"]
+            direction = g4b.G4ThreeVector(
+                *(z + rdo_x * x + rdo_y * y for z, x, y in zip(shot["direction"], first, second))
+            )
             beam = shot["guns"][0]
             if len(shot["guns"]) > 1:
                 beam = shot["guns"][generator.Integer(len(shot["guns"]))]

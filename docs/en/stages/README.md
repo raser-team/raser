@@ -138,7 +138,7 @@ An experiment whose `own_keys` hold `reconstruction.hits` decides which stages i
 | `field.voltage` | `200.0` (uses bias voltage from the device file when `null`) | $\text{V}$ | Device bias voltage; determines which field is used |
 | `field.irradiation_flux` | `null` (uses irradiation fluence from the device file, or `0` if the device file has no irradiation block) | $\text{cm}^{-2}$ | Device irradiation fluence ($1\ \text{MeV}$ neutron-equivalent fluence); determines which field is used |
 | `deposit.g4setup` | `"device_alone"` (`"time_resolution"` in the `timeres` example) | None | Geant4 setup component name; the setup's `source` block names the source it uses |
-| `deposit.g4setup.source` | `"decay/Sr90"` (`"bunch"` in the `bmos` example) | None | Replaces the whole source: radioactive source, beam, or straight-line MIP component name; the setup's `angle` is kept |
+| `deposit.g4setup.source` | `"decay/Sr90"` (`"bunch"` in the `bmos` example) | None | Replaces the whole source: radioactive source, beam, or straight-line MIP component name; the setup's `at` and `towards` is kept |
 | `deposit.events_per_job` | `200` (`10000` in the `timeres` example, `1000` in the `telescope` example) | events/job | Number of valid deposit events to record per job |
 | `deposit.generated_per_job` | `null` (unused) | events/job | Fixed number of primary events generated per job, as an alternative to recording a target count |
 | `deposit.generated_limit` | `10000000` | events/job | Maximum number of primary events generated per job when running by recorded event count |

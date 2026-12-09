@@ -14,7 +14,7 @@ G4SETUP = {
     "par_energy": 3000,
     "maxstep": 2,
     "g4_vis": False,
-    "source": {"name": "decay/Sr90", "at": [0, 0, -60000], "towards": [0, 0, 10000], "angle": 0},
+    "source": {"name": "decay/Sr90", "at": [0, 0, -60000], "towards": [0, 0, 10000]},
     "par_randx": 300,
     "par_randy": 300,
     "gdml": {
