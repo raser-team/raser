@@ -29,8 +29,12 @@ class GeneralActionInitialization(g4b.G4VUserActionInitialization):
         # observers: the entry points of experiment scripts, called by the
         # primary generator, the stepping action and the event action
         self.observers = [] if observers is None else list(observers)
-        if nuclides is not None and any(hasattr(one, "primary") for one in self.observers):
-            raise ValueError("observers with a primary method need a source without nuclides")
+        if nuclides is not None and any(
+            hasattr(one, "primary") or hasattr(one, "launched") for one in self.observers
+        ):
+            raise ValueError(
+                "observers with a primary or launched method need a source without nuclides"
+            )
         # owners: the slot or object each Geant4 volume belongs to, by name
         self.owners = owners
         self.primary_action = None

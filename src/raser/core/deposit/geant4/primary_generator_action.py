@@ -126,7 +126,15 @@ class GeneralPrimaryGeneratorAction(g4b.G4VUserPrimaryGeneratorAction):
                     0.0,
                 ),
             })
-        for launch in self._observed(event.GetEventID(), launches):
+        launches = self._observed(event.GetEventID(), launches)
+        # the observers with a launched method see the particles that are
+        # sent to Geant4, after every primary method has dropped its own
+        for observer in self.observers:
+            if hasattr(observer, "launched"):
+                observer.launched(
+                    event.GetEventID(), [launch["primary"] for launch in launches]
+                )
+        for launch in launches:
             beam = launch["gun"]
             beam.SetParticleMomentumDirection(g4b.G4ThreeVector(*launch["direction"]))
             beam.SetParticlePosition(g4b.G4ThreeVector(launch["position"][0]*g4b.um,

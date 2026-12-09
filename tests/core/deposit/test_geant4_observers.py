@@ -342,7 +342,11 @@ def test_watched_energy_of_a_slot_is_the_energy_recorded_in_it():
         assert values["ref"] == pytest.approx(recorded[event], rel=1e-12, abs=0)
 
 
-def test_a_primary_observer_drops_particles_and_they_are_counted():
+@pytest.mark.parametrize(
+    "order",
+    [["keep_first", "primary_start"], ["primary_start", "keep_first"]],
+)
+def test_a_primary_observer_drops_particles_and_they_are_counted(order):
     setup = _setup(["source", {"gap": 500}, {"slot": "ref"}])
     source = _beam(
         "pi-",
@@ -359,7 +363,7 @@ def test_a_primary_observer_drops_particles_and_they_are_counted():
         setup,
         {"ref": [None, None]},
         10,
-        [["keep_first"], ["primary_start"]],
+        [[kind] for kind in order],
     )
     result = _simulate(case)
     # two of the three particles of each of the 10 generated events are dropped
@@ -367,9 +371,10 @@ def test_a_primary_observer_drops_particles_and_they_are_counted():
 
     starts = {
         event: [tuple(item) for item in items]
-        for event, items in result["observers"][1]["starts"]
+        for event, items in result["observers"][order.index("primary_start")]["starts"]
     }
-    # every recorded event starts the one particle left, at the first offset
+    # whatever the order of the observers, every recorded event starts the one
+    # particle sent to Geant4, at the first offset
     assert set(starts) == {event["event"] for event in result["events"]}
     for event in result["events"]:
         assert len(starts[event["event"]]) == 1

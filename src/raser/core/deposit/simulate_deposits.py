@@ -232,19 +232,19 @@ class PrimaryStart:
     """The primary particles launched in each recorded event.
 
     After the run, ``starts[event]`` is the list of
-    ``(particle, x, y, z, dx, dy, dz, ekin, t)`` tuples the observer was
-    given for that event, keyed by the Geant4 event number, for the recorded
-    events only. A primary cannot know whether its event will be recorded, so
-    the observer keeps data for every event and drops the events that were
-    not recorded when the run says so.
+    ``(particle, x, y, z, dx, dy, dz, ekin, t)`` tuples sent to Geant4 in
+    that event, after every observer with a primary method dropped its own,
+    keyed by the Geant4 event number, for the recorded events only. A
+    primary cannot know whether its event will be recorded, so the observer
+    keeps data for every event and drops the events that were not recorded
+    when the run says so.
     """
 
     def __init__(self):
         self.starts: dict[int, list] = {}
 
-    def primary(self, event, particles):
-        self.starts[event] = particles
-        return None
+    def launched(self, event, particles):
+        self.starts[event] = list(particles)
 
     def recorded(self, event: int, kept: bool) -> None:
         """Called by the run at the end of every event, after it decided
