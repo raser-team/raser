@@ -417,7 +417,20 @@ def _hits_error(hits, key="reconstruction.hits") -> ValueError:
     )
 
 
-def expand(devices=None, deposit=None, hits=None, application=False, direct_edep=()) -> tuple:
+def expand(
+    devices=None,
+    deposit=None,
+    hits=None,
+    application=False,
+    direct_edep=(),
+    *,
+    deposit_keys=None,
+    deposit_kinds=None,
+    deposit_counts=None,
+    currents=None,
+    current_keys=None,
+    current_counts=None,
+) -> tuple:
     """The slices of the chain for the devices of an experiment, the table of
     Workflow.devices: name -> (device, positions). None is one device in one
     place, the chain as it always was: deposit, field, current, readout,
@@ -447,7 +460,13 @@ def expand(devices=None, deposit=None, hits=None, application=False, direct_edep
     `application` says the one device is that of an application, whose field
     is solved and found in the project of its device, not of the application.
     A single slot that a reference device takes is named as its slot, as one
-    of several is."""
+    of several is.
+
+    An experiment that puts its own deposit or current in place of the
+    stage's, as tct puts its laser pulse, gives with it the keys, kinds of
+    file and counts its slice reads: `deposit_keys`, `deposit_kinds`,
+    `deposit_counts`, and `currents` with `current_keys`, `current_counts`.
+    Each that is None is the stage's own."""
     devices = devices or {None: (None, [None])}
     several = len(devices) > 1
     slotted = several or any(named is not None for named, _ in devices.values())
@@ -468,9 +487,17 @@ def expand(devices=None, deposit=None, hits=None, application=False, direct_edep
         Slice(
             "deposit",
             deposit,
-            keys=DEPOSIT_KEYS + (_slot_bounds(devices) if places else ()),
-            counts=("deposit.events_per_job", "deposit.generated_per_job", "deposit.plots"),
-            kinds=("deposit.g4setup",),
+            keys=(
+                DEPOSIT_KEYS + (_slot_bounds(devices) if places else ())
+                if deposit_keys is None
+                else tuple(deposit_keys)
+            ),
+            counts=(
+                ("deposit.events_per_job", "deposit.generated_per_job", "deposit.plots")
+                if deposit_counts is None
+                else tuple(deposit_counts)
+            ),
+            kinds=("deposit.g4setup",) if deposit_kinds is None else tuple(deposit_kinds),
             needs=(),
         )
     ]
@@ -513,9 +540,9 @@ def expand(devices=None, deposit=None, hits=None, application=False, direct_edep
                 pieces.append(
                     Slice(
                         current,
-                        at_of(_currents),
-                        keys=("current.plots",),
-                        counts=("current.plots",),
+                        at_of(currents or _currents),
+                        keys=("current.plots",) if current_keys is None else tuple(current_keys),
+                        counts=("current.plots",) if current_counts is None else tuple(current_counts),
                         needs=("deposit", name),
                     )
                 )

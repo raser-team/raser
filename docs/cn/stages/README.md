@@ -124,7 +124,7 @@ raser readout examples/HPK-Si-PiN/signal
 ### 源文件分工
 
 - `src/raser/stages/__init__.py`：`raser.stages` 包入口。
-- `src/raser/stages/chain.py`：把八个环节组装成链，组件种类映射，环节命令共用的实验解析与截断运行，以及 `-g4_vis` 的转发 `job_command`。
+- `src/raser/stages/chain.py`：把八个环节组装成链（实验换上自己的 `deposit` 或 `current` 切片时，经 `expand` 的 `deposit_keys`、`deposit_kinds`、`deposit_counts` 与 `currents`、`current_keys`、`current_counts` 给出该切片读的键、文件种类与计数；不给时用环节自己的），组件种类映射，环节命令共用的实验解析与截断运行，以及 `-g4_vis` 的转发 `job_command`。
 - 各环节的模块与子包：`field/`、`deposit.py`、`current.py`、`readout.py`、`digitizer.py`、`trigger.py`、`reconstruction.py`、`analysis/`。每个模块注册自己的命令和选项，并提供运行回调。
 
 ## 接口

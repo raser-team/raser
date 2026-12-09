@@ -124,7 +124,7 @@ An experiment whose `own_keys` hold `reconstruction.hits` decides which stages i
 ### Source File Responsibilities
 
 - `src/raser/stages/__init__.py`: Package entry point for `raser.stages`.
-- `src/raser/stages/chain.py`: Assembles the eight stages into the chain, defines component-kind mappings, shared experiment resolution and truncated execution for stage commands, and `job_command` for forwarding `-g4_vis`.
+- `src/raser/stages/chain.py`: Assembles the eight stages into the chain (an experiment that puts its own `deposit` or `current` slice in place gives the keys, kinds of file and counts that slice reads through `expand`'s `deposit_keys`, `deposit_kinds`, `deposit_counts` and `currents`, `current_keys`, `current_counts`; those not given are the stage's own), defines component-kind mappings, shared experiment resolution and truncated execution for stage commands, and `job_command` for forwarding `-g4_vis`.
 - Stage modules and subpackages: `field/`, `deposit.py`, `current.py`, `readout.py`, `digitizer.py`, `trigger.py`, `reconstruction.py`, `analysis/`. Each module registers its own command and options and provides an execution callback.
 
 ## Interface

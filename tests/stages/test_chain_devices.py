@@ -1227,3 +1227,41 @@ def test_a_position_in_two_slots_is_refused() -> None:
 
     with pytest.raises(ValueError, match="twice: the position same is in the slots A and B"):
         Twice.workflow()
+
+
+# Deliberate mistake that turns this red: expand keeps the stage's own current, or its keys, beside an experiment's.
+def test_an_experiment_gives_its_deposit_and_current_slices_their_keys() -> None:
+    def laser_deposits(kwargs):
+        return None
+
+    def laser_currents(kwargs, device=None, position=None, name=None):
+        return None
+
+    own = chain.expand()
+    laser = chain.expand(
+        deposit=laser_deposits,
+        deposit_keys=("deposit.laser",),
+        deposit_kinds=("deposit.laser",),
+        deposit_counts=(),
+        currents=laser_currents,
+        current_keys=(),
+        current_counts=(),
+    )
+
+    assert [piece.name for piece in laser] == [piece.name for piece in own]
+    (deposit, _, current, *rest), (own_deposit, _, own_current, *own_rest) = laser, own
+    assert (deposit.run, deposit.keys, deposit.kinds, deposit.counts) == (
+        laser_deposits, ("deposit.laser",), ("deposit.laser",), ()
+    )
+    assert (current.run, current.keys, current.counts, current.needs) == (laser_currents, (), (), ("deposit", "field"))
+    assert rest == own_rest
+    # the stage's own slices are those of the chain as it always was
+    assert (own_deposit.keys, own_deposit.kinds) == (chain.DEPOSIT_KEYS, ("deposit.g4setup",))
+    assert (own_current.keys, own_current.counts) == (("current.plots",), ("current.plots",))
+
+    # a current of each position runs the experiment's, told its position
+    places = chain.expand({None: (None, ["left", "right"])}, currents=laser_currents)
+    runs = {piece.name: piece.run for piece in places if piece.name.startswith("current.")}
+    assert sorted(runs) == ["current.left", "current.right"]
+    assert all(run.func is laser_currents for run in runs.values())
+    assert runs["current.left"].keywords["position"] == "left"
