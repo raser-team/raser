@@ -132,7 +132,7 @@ where:
 - $r$: distance from the optical axis, $\mu\text{m}$;
 - $P(t)$: normalized temporal distribution at offset $t$ ($\text{s}$) from the pulse center, $\text{s}^{-1}$ (`timePulse`).
 
-The second factor in Eq. (11) is the integral of the squared Gaussian temporal pulse distribution. Beam intensity along the path attenuates only according to $\alpha$. When $\alpha \ne 0$, SPA carrier groups are added according to Eq. (10); when `tech` is `"TPA"`, TPA carrier groups are additionally added according to Eq. (11); for a two-photon laser, $\alpha$ represents defect absorption of sub-bandgap photons (code comment). The generation time of each group is broadened around `central_time` with FWHM $\tau$ for SPA groups and $\tau/\sqrt{2}$ for TPA groups, because $P^2(t)$ is a Gaussian narrower by a factor of $\sqrt{2}$. This is implemented by `LaserInjection`. The absorption-coefficient table `Si.txt` is taken from Ref. [7].
+The second factor in Eq. (11) is the integral of the squared Gaussian temporal pulse distribution. Beam intensity along the path attenuates only according to $\alpha$. When $\alpha > 0$, SPA carrier groups are added according to Eq. (10); when `tech` is `"TPA"` and $\beta_2 > 0$, TPA carrier groups are additionally added according to Eq. (11); for a two-photon laser, $\alpha$ represents defect absorption of sub-bandgap photons (code comment). The generation time of each group is broadened around `central_time` with FWHM $\tau$ for SPA groups and $\tau/\sqrt{2}$ for TPA groups, because $P^2(t)$ is a Gaussian narrower by a factor of $\sqrt{2}$. This is implemented by `LaserInjection`. The absorption-coefficient table `Si.txt` is taken from Ref. [7].
 
 Eq. (7a) differs from Eq. (3) of Ref. [16] by one factor: the original paper divides by $\hbar\omega$ outside the sum, which with the original parameters yields an absorption lower than Fig. 4 ($75\ \text{K}$) of that paper by $\hbar\omega \approx 3.3$; removing this divisor agrees with Fig. 4, and compared with the $300\ \text{K}$ measurements in Ref. [17], agrees within $10\%$ across $353$–$364\ \text{nm}$ ($225$ vs. $210\ \text{cm}^{-1}$ at $355\ \text{nm}$), is $21\%$ higher at $336\ \text{nm}$, and $26\%$ lower at $369\ \text{nm}$; at longer wavelengths, Ref. [17] stops at its measurement floor of about $13\ \text{cm}^{-1}$, whereas Ref. [16] measures down to $0.02\ \text{cm}^{-1}$. The original parameters are fitted only up to $\hbar\omega = 3.8\ \text{eV}$, so for wavelengths shorter than $326\ \text{nm}$, `absorption_coefficient` raises an error and requires `alpha` to be given in the laser file. At $300\ \text{K}$ and $375\ \text{nm}$, $\alpha = 9.05\ \text{cm}^{-1}$; the lowest threshold is $E_{GX} - \hbar\Omega_7 = 3.126\ \text{eV}$ (about $397\ \text{nm}$), beyond which there is no interband absorption and $\alpha = 0$, so defect absorption must be specified via `alpha` in the laser file.
 
@@ -317,7 +317,11 @@ For a multi-slot setup, the track traverses all slots in Geant4 world coordinate
 
 ### Laser Carrier Groups
 
-`LaserInjection(my_d, laser_dic, name)` reads the laser keys (see "Interface"); `name` is the component name of the laser. If `alpha` is not given: when the device material is `"SiC"`, it computes $\alpha$ from Eqs. (7a) and (7b) using the device's `temperature`, raising `ValueError` if $\hbar\omega > 3.8\ \text{eV}$; for other materials, it looks up the table using Eq. (7), raising `ValueError` if `deposit/absorption/<material>.txt` does not exist in the components or if $10^3\lambda$ is shorter than the shortest wavelength in the table, and setting $\alpha = 0$ if it is longer than the longest wavelength. It then adds SPA groups with $k = 2$ and broadening $\tau$ when $\alpha \ne 0$, and subsequently adds TPA groups with $k = 4$ and broadening $\tau/\sqrt{2}$ when `tech == "TPA"`. If `tech` is neither `"SPA"` nor `"TPA"`, `NameError(tech)` is raised after adding any SPA groups. If no absorption acts (a single-photon laser with $\alpha = 0$, such as a silicon laser on a SiC device), it raises `ValueError` naming the laser, its wavelength and the device material. Each call to `_add_groups` proceeds as follows:
+`LaserInjection(my_d, laser_dic, name)` reads the laser keys (see "Interface"); `name` is the component name of the laser. If `alpha` is not given: when the device material is `"SiC"`, it computes $\alpha$ from Eqs. (7a) and (7b) using the device's `temperature`, raising `ValueError` if $\hbar\omega > 3.8\ \text{eV}$; for other materials, it looks up the table using Eq. (7), raising `ValueError` if `laser/absorption/<material>.txt` does not exist in the components or if $10^3\lambda$ is shorter than the shortest wavelength in the table, and setting $\alpha = 0$ if it is longer than the longest wavelength.
+
+`LaserInjection` raises a `ValueError` naming the key if `pulse_energy`, `alpha`, or `beta_2` is negative or if `temporal_FWHM` is zero or negative. These four settings accept finite real numbers and reject booleans, values that overflow on conversion to float, and nonzero values that convert to zero. A positive-energy pulse requires active absorption. SPA requires `alpha > 0`, and TPA requires either `alpha` or `beta_2` to be positive. A positive-energy pulse in a fully transparent device raises a `ValueError` naming the laser, wavelength, and material.
+
+`LaserInjection` adds SPA groups with $k = 2$ and broadening $\tau$ when `alpha > 0`, and TPA groups with $k = 4$ and broadening $\tau/\sqrt{2}$ when `tech == "TPA"` and `beta_2 > 0`. Any `tech` other than `"SPA"` or `"TPA"` raises `NameError(tech)`. Each call to `_add_groups` proceeds as follows.
 
 1. **Beam-path coordinates** (`_beam_frame`): `"top"` enters from $z = 0$ along $+z$, path length $l_z$, focus $s_f = f_z l_z$, transverse coordinates $(u, v) = (x, y)$, center $(f_x l_x, f_y l_y)$; `"bottom"` enters from $z = l_z$ along $-z$, path length $l_z$, $s_f = l_z - f_z l_z$, $z = l_z - s$; `"edge"` enters from $x = 0$ along $+x$, path length $l_x$, $s_f = f_x l_x$, $(u, v) = (y, z)$, center $(f_y l_y, f_z l_z)$. Here $f_x, f_y, f_z$ are `fx_rel`, `fy_rel`, `fz_rel`. Any other `direction` raises `NameError(direction)`.
 2. **Beam-path sampling**: Let the finest length scale be $d = \min\bigl(L_{\text{beam}},\ z_R,\ 10^{6}/\alpha\bigr)$ (taking the third term as $L_{\text{beam}}$ when $\alpha = 0$). Place $\lceil 50 L_{\text{beam}}/d \rceil + 1$ equidistant points on $[0, L_{\text{beam}}]$, compute $dN/ds$ via Eq. (10) or (11), and accumulate via the trapezoidal rule (multiplied by $10^{-6}$ to convert to per $\mu\text{m}$) to obtain $M(s)$, with total pairs $N_{\text{tot}} = M(L_{\text{beam}})$.
@@ -325,7 +329,9 @@ For a multi-slot setup, the track traverses all slots in Geant4 world coordinate
 4. **Discard groups outside the device**: Keep only groups with $0 \le u \le$ transverse extent and $0 \le v \le$ transverse extent. Approximation: light outside the device does not pass through the device (code comment), and the pairs carried by discarded groups are dropped with them.
 5. For each group, record its position and time `central_time` (stored in `track_position`), pair count (`ionized_pairs`), and temporal broadening (`time_FWHM`).
 
-`laser_deposits(my_d, laser_dic, name)` writes these groups as a single event with event ID `0`: detector name `"Device"`, pair counts equal to the above mean values, energies $N \cdot \varepsilon \times 10^{-6}$ ($\text{MeV}$, converted from pairs via the ionization energy), start points equal to positions, and `t_fwhm` taken from `time_FWHM`; `generated_events = 1`, and if there are no groups the event list is empty.
+`LaserInjection.deposits()` returns the `Deposits` for one pulse. `laser_deposits(my_d, laser_dic, name)` constructs the laser and calls this method. `write_deposits` writes the result to `deposit.h5` with `generated_events = 1`. When there are deposits, the file contains one event with ID `0` and detector name `"Device"`. Each group stores `x`, `y`, and `z` (µm, with start point equal to position), `t = central_time` (s), `t_fwhm` (s, $\tau$ for SPA and $\tau/\sqrt{2}$ for TPA), the expected pair count `pairs`, and `e = pairs * pair_energy_ev * 1e-6` (MeV, where `pair_energy_ev` is the material's pair creation energy in eV).
+
+A negative or nonfinite pair count raises `ValueError`. The file omits groups with zero pairs. A valid zero-energy pulse, including one in a transparent device, or a pulse with no groups inside the device gives `recorded_events = 0` and an empty event dataset.
 
 ### Writing and Reading Deposit Files
 
@@ -357,7 +363,7 @@ For a multi-slot setup, the track traverses all slots in Geant4 world coordinate
 - `mip_track.py`: toy MIP tracks and segmentation `mip_deposits`.
 - `ionization.py`: `PAIR_ENERGY_EV`, `pair_energy_ev`, `FANO_FACTOR`, and `ionized_pairs`.
 - `deposits.py`: data structures `EventDeposits` and `Deposits`, along with `deposits_of_steps`, `write_deposits`, and `read_deposits`.
-- `laser.py`: `absorption_coefficient`, `LaserInjection` (carrier groups, `timePulse`, and two group-distribution plots), and `laser_deposits`.
+- `laser.py`: `absorption_coefficient`, `LaserInjection` (carrier groups, `deposits()`, `timePulse`, and two group-distribution plots), and `laser_deposits`.
 - `view_geometry.py`: `view_geometry`.
 - `geant4/interaction.py`: `GeneralG4Interaction`, setting up, running, recording, and tearing down a Geant4 run.
 - `geant4/detector_construction.py`, `geant4/g4_gdml_import.py`: geometry and materials; the latter imports external GDML.
@@ -575,10 +581,10 @@ A `toy_mip` source may contain only the keys in the table below and the common k
 | `direction` | none (required) | none | `"top"` (from $z = 0$ along $+z$), `"bottom"` (from $z = l_z$ along $-z$), or `"edge"` (from $x = 0$ along $+x$) |
 | `refractionIndex` | none (required) | none | Refractive index $n$ of the device material at this wavelength |
 | `wavelength` | none (required) | $\text{nm}$ | Laser wavelength |
-| `alpha` | looked up via Eq. (7) for silicon, calculated via Eq. (7a) for silicon carbide | $\text{m}^{-1}$ | Absorption coefficient; setting `0` disables single-photon absorption, leaving only TPA groups for a `"TPA"` laser |
-| `beta_2` | none (required for `"TPA"`) | $\text{m/W}$ | Two-photon absorption coefficient |
-| `temporal_FWHM` | none (required) | $\text{s}$ | Temporal full width at half maximum $\tau$ of the pulse |
-| `pulse_energy` | none (required) | $\text{J}$ | Pulse energy $E_p$ |
+| `alpha` | looked up via Eq. (7) for silicon, calculated via Eq. (7a) for silicon carbide | $\text{m}^{-1}$ | Finite, nonnegative absorption coefficient. `0` disables single-photon absorption |
+| `beta_2` | none (required for `"TPA"`) | $\text{m/W}$ | Finite, nonnegative two-photon absorption coefficient. `0` disables two-photon absorption |
+| `temporal_FWHM` | none (required) | $\text{s}$ | Positive, finite temporal full width at half maximum $\tau$ of the pulse |
+| `pulse_energy` | none (required) | $\text{J}$ | Finite, nonnegative pulse energy $E_p$ |
 | `spacial_FWHM` | none (required) | $\mu\text{m}$ | Spatial full width at half maximum of the beam spot at the focus |
 | `l_Rayleigh` | computed by Eq. (9) | $\mu\text{m}$ | Rayleigh length inside the device |
 | `central_time` | none (required) | $\text{s}$ | Central time of the pulse |
@@ -586,7 +592,7 @@ A `toy_mip` source may contain only the keys in the table below and the common k
 | `groups` | none (required) | groups | Minimum number of groups created per absorption mechanism (before discarding groups outside the device) |
 | `fx_rel`, `fy_rel`, `fz_rel` | none (required) | none | Relative coordinates of the focus, giving absolute position $(f_x l_x,\ f_y l_y,\ f_z l_z)$ |
 
-#### Absorption Coefficient Table (`deposit/absorption/<material>.txt`)
+#### Absorption Coefficient Table (`laser/absorption/<material>.txt`)
 
 A whitespace-separated two-column text file with `#` comment lines: the first column is wavelength ($\text{nm}$) and the second column is the interband absorption coefficient at $300\ \text{K}$ ($\text{cm}^{-1}$), sorted in ascending order of wavelength. Only `Si.txt` is included in the library, covering $250$ to $1450\ \text{nm}$, taken from Ref. [7].
 

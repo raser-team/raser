@@ -6,11 +6,13 @@ Description:  laser.py
 '''
 
 import math
+from collections.abc import Callable
+from numbers import Real
+from typing import Protocol
 
 import ROOT
 import numpy as np
 
-from raser.core.device.build_device import Detector
 from raser.core.deposit.deposits import Deposits
 from raser.core.deposit.deposits import EventDeposits
 from raser.core.deposit.ionization import PAIR_ENERGY_EV
@@ -93,32 +95,33 @@ def absorption_coefficient(material: str, wavelength: float, temperature: float 
         return 0.0
     return 100.0 * float(np.exp(np.interp(wavelength * 1e3, nm, np.log(per_cm))))
 
+
+def _laser_number(name: str, key: str, value: object, *, positive: bool = False) -> float:
+    bound = "positive" if positive else "nonnegative"
+    message = f"laser {name}: {key} must be a finite {bound} real number representable as a float"
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, Real):
+        raise ValueError(message)
+    if value < 0 or (positive and value == 0):
+        raise ValueError(message)
+    try:
+        result = float(value)
+    except OverflowError as error:
+        raise ValueError(message) from error
+    if not math.isfinite(result) or (result == 0 and value != 0):
+        raise ValueError(message)
+    return result
+
+
 def laser_deposits(my_d, laser_dic: dict, name: str) -> Deposits:
-    """The pulse of the laser as the deposits of one event, 0, in the device:
-    a deposit for every group of pairs, at its place (x, y, z) [um], with its
-    pairs (the mean number, not drawn), its energy [MeV] (the pairs times the
-    pair energy of the material), made around central_time over the group's
-    time_FWHM. A group is a point: its step starts where it lies."""
-    laser = LaserInjection(my_d, laser_dic, name)
-    places = np.array(laser.track_position, dtype=float).reshape(-1, 4)
-    pairs = [float(n) for n in laser.ionized_pairs]
-    count = len(pairs)
-    x, y, z, t = (places[:, axis].tolist() for axis in range(4))
-    event = EventDeposits(
-        0,
-        ["Device"] * count,
-        x,
-        y,
-        z,
-        t,
-        [n * PAIR_ENERGY_EV[my_d.material] * 1e-6 for n in pairs],
-        pairs=pairs,
-        x_start=list(x),
-        y_start=list(y),
-        z_start=list(z),
-        t_fwhm=[float(w) for w in laser.time_FWHM],
-    )
-    return Deposits(1, {"Device": (None, None)}, "any", None, [event] if count else [])
+    """Return the carrier groups of one laser pulse as event 0."""
+    return LaserInjection(my_d, laser_dic, name).deposits()
+
+
+class _LaserDevice(Protocol):
+    material: str
+    l_x: float
+    l_y: float
+    l_z: float
 
 
 class LaserInjection:
@@ -141,24 +144,35 @@ class LaserInjection:
     ---------
         2021/09/13
     """
-    def __init__(self, my_d: Detector, laser_dic: dict, name: str):
+    def __init__(self, my_d: _LaserDevice, laser_dic: dict, name: str):
         #technique used
+        self.name = name
         self.tech = laser_dic["tech"]
+        if self.tech not in ("SPA", "TPA"):
+            raise NameError(self.tech)
         self.direction = laser_dic["direction"]
+        self.pulse_energy = _laser_number(name, "pulse_energy", laser_dic["pulse_energy"])
+        self.temporal_FWHM = _laser_number(name, "temporal_FWHM", laser_dic["temporal_FWHM"], positive=True)
         #material parameters to certain wavelength of the beam
         self.refractionIndex = laser_dic["refractionIndex"]
-        if self.tech == "TPA":
-            self.beta_2 = laser_dic["beta_2"]
+        beta_2 = laser_dic["beta_2"] if self.tech == "TPA" else laser_dic.get("beta_2", 0.0)
+        self.beta_2 = _laser_number(name, "beta_2", beta_2)
         #laser parameters
         self.wavelength = laser_dic["wavelength"]*1e-3 #um
         # m^-1; the laser file may give the one of its sample. A two-photon
         # laser has it too: below the gap it is what the defects absorb.
         if "alpha" in laser_dic:
-            self.alpha = laser_dic["alpha"]
+            alpha = laser_dic["alpha"]
         else:
-            self.alpha = absorption_coefficient(my_d.material, self.wavelength, getattr(my_d, "temperature", None))
-        self.temporal_FWHM = laser_dic["temporal_FWHM"]
-        self.pulse_energy = laser_dic["pulse_energy"]
+            alpha = absorption_coefficient(my_d.material, self.wavelength, getattr(my_d, "temperature", None))
+        self.alpha = _laser_number(name, "alpha", alpha)
+        two_photon = self.tech == "TPA" and self.beta_2 > 0
+        if self.pulse_energy > 0 and self.alpha == 0 and not two_photon:
+            coefficient = "alpha = 0" if self.tech == "SPA" else "alpha = beta_2 = 0"
+            raise ValueError(
+                f"laser {name}: {self.wavelength * 1e3:.0f} nm makes no pairs in {my_d.material} "
+                f"({coefficient}): give a positive absorption coefficient in the laser file"
+            )
         # TODO: Rename spacial_FWHM to spatial_FWHM.
         self.spacial_FWHM = laser_dic["spacial_FWHM"]#um
         self.central_time = laser_dic["central_time"]
@@ -167,7 +181,8 @@ class LaserInjection:
             self.l_Rayleigh = np.pi*w_0**2*self.refractionIndex/self.wavelength
         else:
             self.l_Rayleigh = laser_dic["l_Rayleigh"]#um
-        #the size of the detector
+        # The size and material of the detector.
+        self.material = my_d.material
         self.l_x = my_d.l_x#um
         self.l_y = my_d.l_y
         self.l_z = my_d.l_z
@@ -183,14 +198,14 @@ class LaserInjection:
         self.pairs_per_group = laser_dic["pairs_per_group"]
         self.groups = laser_dic["groups"]
 
-        self.track_position = []
-        self.ionized_pairs = []
+        self.track_position: list[np.ndarray] = []
+        self.ionized_pairs: list[float] = []
         # FWHM [s] of the times at which the pairs of each group are made,
         # around central_time: one photon follows the pulse I(t), two photons
         # follow I(t)², a Gaussian narrower by sqrt(2)
-        self.time_FWHM = []
+        self.time_FWHM: list[float] = []
         # (pairs_per_metre, radial_exponent) of every absorption that acts
-        self._absorptions = []
+        self._absorptions: list[tuple[Callable, int]] = []
         photon_energy = PLANCK_J_S * LIGHT_SPEED_M_S / (self.wavelength * 1e-6)  # J
         photons = self.pulse_energy / photon_energy
         if self.alpha != 0:
@@ -200,7 +215,7 @@ class LaserInjection:
                 2,
                 self.temporal_FWHM,
             )
-        if self.tech == "TPA":
+        if two_photon:
             # β_2 * ∫I(t)² dt / (2 hν) over the cross section of the beam is
             # β_2 * E² * exp(-2 α s) / (2 hν π w²) per metre for a Gaussian pulse,
             # whose square integrates to sqrt(2 ln2) / (sqrt(π) * temporal_FWHM)
@@ -211,13 +226,8 @@ class LaserInjection:
                 4,
                 self.temporal_FWHM / 2**0.5,
             )
-        elif self.tech != "SPA":
-            raise NameError(self.tech)
         if not self._absorptions:
-            raise ValueError(
-                f"laser {name}: {self.wavelength * 1e3:.0f} nm makes no pairs in {my_d.material} "
-                "(alpha = 0, one photon): give alpha [1/m] in the laser file, or take a laser of the material"
-            )
+            self._beam_frame()  # Validate direction for a zero-energy pulse in a transparent device.
 
         print(len(self.ionized_pairs),"pairs of carrier models to drift")
         print(sum(self.ionized_pairs),"total pairs of carriers")
@@ -256,7 +266,7 @@ class LaserInjection:
         cross section as k/(π w²) exp(-k r²/w²)."""
         s, r = np.asarray(s, dtype=float), np.asarray(r, dtype=float)
         w2 = self._w_squared(s)
-        density = 0.0
+        density = np.zeros(np.broadcast(s, r).shape)
         for pairs_per_metre, k in self._absorptions:
             density = density + pairs_per_metre(s, w2) * 1e-6 * k / (np.pi * w2) * np.exp(-k * r ** 2 / w2)
         return density
@@ -264,6 +274,8 @@ class LaserInjection:
     def _drawn_path(self):
         """Length [um] of the path the picture shows: where the pairs made so
         far, of all absorptions together, reach 99 % of their total."""
+        if not self._absorptions:
+            return self._beam_frame()[0]
         path = self._path_samples()
         w2 = self._w_squared(path)
         per_metre = sum(pairs_per_metre(path, w2) for pairs_per_metre, _ in self._absorptions)
@@ -296,6 +308,8 @@ class LaserInjection:
             (per_metre[1:] + per_metre[:-1]) / 2 * np.diff(path) * 1e-6
         )))
         total = made[-1]
+        if not math.isfinite(total) or total < 0:
+            raise ValueError(f"laser {self.name}: the total pair count must be finite and nonnegative")
 
         rings, sectors = 4, 8
         slabs = int(np.ceil(max(total / self.pairs_per_group, self.groups) / (rings * sectors)))
@@ -312,6 +326,37 @@ class LaserInjection:
             self.track_position.append(position)
             self.ionized_pairs.append(total / (slabs * rings * sectors))
             self.time_FWHM.append(time_FWHM)
+
+    def deposits(self) -> Deposits:
+        """Return the pulse's positive-pair groups as event 0."""
+        pairs = [float(n) for n in self.ionized_pairs]
+        for count in pairs:
+            if not math.isfinite(count) or count < 0:
+                raise ValueError(f"laser {self.name}: a group holds {count!r} pairs")
+        keep = [index for index, count in enumerate(pairs) if count > 0]
+        pulse = Deposits(1, {"Device": (None, None)}, "any", None, [])
+        if not keep:
+            return pulse
+
+        places = np.asarray(self.track_position, dtype=float)[keep]
+        x, y, z, t = places.T.tolist()
+        pairs = [pairs[index] for index in keep]
+        event = EventDeposits(
+            0,
+            ["Device"] * len(pairs),
+            x,
+            y,
+            z,
+            t,
+            [n * PAIR_ENERGY_EV[self.material] * 1e-6 for n in pairs],
+            pairs=pairs,
+            x_start=list(x),
+            y_start=list(y),
+            z_start=list(z),
+            t_fwhm=[float(self.time_FWHM[index]) for index in keep],
+        )
+        pulse.events.append(event)
+        return pulse
 
     def timePulse(self, t):
         # to reduce run time, convolute the time pulse function with the signal after the signal is calculated
