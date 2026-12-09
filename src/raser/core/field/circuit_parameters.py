@@ -91,10 +91,8 @@ def _refuse_top_level_bias_and_coupling(my_d):
     with a resistive layer: its own keys give them."""
     given = [
         key
-        for key, value in zip(
-            ("bias_resistance_ohm", "coupling_capacitance_pF"), bias_and_coupling(my_d)
-        )
-        if value is not None
+        for key in ("bias_resistance_ohm", "coupling_capacitance_pF")
+        if my_d.device_dict.get(key) is not None
     ]
     if given:
         raise ValueError(

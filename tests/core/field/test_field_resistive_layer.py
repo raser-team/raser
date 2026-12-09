@@ -285,6 +285,10 @@ def test_strips_on_a_dielectric_over_a_grounded_layer_carry_no_net_charge():
         {"bias_resistance_ohm": 1e6},
         {"coupling_capacitance_pF": 3.0},
         {"bias_resistance_ohm": 1e6, "coupling_capacitance_pF": 3.0},
+        {"bias_resistance_ohm": "1M"},
+        {"coupling_capacitance_pF": "3pF"},
+        {"bias_resistance_ohm": 0},
+        {"coupling_capacitance_pF": 0.0},
     ],
 )
 def test_top_level_bias_or_coupling_with_a_resistive_layer_is_refused(
@@ -293,11 +297,16 @@ def test_top_level_bias_or_coupling_with_a_resistive_layer_is_refused(
     device = device_factory()
     device.device_dict.update(extra)
 
-    with pytest.raises(ValueError, match="|".join(extra)) as error:
+    with pytest.raises(ValueError, match="with resistive_layer") as error:
         builder(device, rc_nodes)
 
+    # the mutual exclusion of the keys with the layer, before any value is
+    # converted to a number: a key that is not a number is refused for the
+    # same reason as one that is
+    message = str(error.value)
+    written = message.split("with resistive_layer")[0]
     for key in extra:
-        assert key in str(error.value)
+        assert key in written
 
 
 @pytest.mark.parametrize(
