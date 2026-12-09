@@ -68,7 +68,7 @@ $$Q_1', Q_3' = \operatorname{percentile}(m, [25, 75]),\qquad \text{lower} = \min
 
 ## 软件实现
 
-- `src/raser/stages/digitizer.py`：本环节的模块，读入 `readout` 节点的波形、`digitizer` 段和组件，按上面的流程调用 `core/digitizer` 的采样与量化，写出数字波形文件和图。函数 `digitized(kwargs, position=None)`：设备名取 `device`，采样率、满量程和量程中心分别取 `sampling_rate_GSps`、`full_scale_V` 和 `offset_V`，画图的事例数取 `plots`，种子取 `seed`，组件内容由 lifecycle 交来（已并入 `config.json` 中 `digitizer.device.<键>` 的覆盖）。`digitizer.sampling_rate_GSps` 或 `digitizer.plots` 缺失或写 `null` 时，主命令在作业开始前报出完整地址；`digitizer.device` 没给或写 `null` 时，主命令同样先报 `config.json has no digitizer.device: it names the digitizer of the experiment`。多位置实验里一个位置一片；上游在这个位置没留下 `readout.<位置>.h5` 时，本片不写文件，记 0 个事例。纯噪声道的列表暂不接：现在每个事例都没有纯噪声道。
+- `src/raser/stages/digitizer.py`：本环节的模块，读入 `readout` 节点的波形、`digitizer` 段和组件，按上面的流程调用 `core/digitizer` 的采样与量化，写出数字波形文件和图。函数 `digitized(kwargs, position=None)`：设备名取 `device`，采样率、满量程和量程中心分别取 `sampling_rate_GSps`、`full_scale_V` 和 `offset_V`，画图的事例数取 `plots`，种子取 `seed`，组件内容由 lifecycle 交来（已并入 `config.json` 中 `digitizer.device.<键>` 的覆盖）。`digitizer.plots` 缺失或写 `null` 时，主命令在作业开始前报出完整地址；`digitizer.sampling_rate_GSps` 属于可空设置，在选定真实数字化器组件并构建设置时要求为正数（理想示波器允许为 `null` 以原样透传读出时间箱）；`digitizer.device` 没给或写 `null` 时，主命令同样先报 `config.json has no digitizer.device: it names the digitizer of the experiment`。多位置实验里一个位置一片；上游在这个位置没留下 `readout.<位置>.h5` 时，本片不写文件，记 0 个事例。纯噪声道的列表暂不接：现在每个事例都没有纯噪声道。
 - `src/raser/core/digitizer/`：带宽、采样与量化的计算，见[数字化器（`core/digitizer`）](../core/digitizer.md)。
 
 ## 接口
