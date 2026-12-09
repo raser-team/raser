@@ -184,17 +184,14 @@ The device file has no `mesh` section: geometry (layer thicknesses, materials, a
 
 ### Library Components
 
-`src/raser/components/device/` contains the following 22 detector component files:
+`src/raser/components/device/` contains the following 21 detector component files:
 
 | Component Name | Description |
 | --- | --- |
 | `3D-LGAD` | Si `lgad_pixel` device; the Liu Manwen group (IMECAS) 3D detector in 8-inch CMOS-compatible processing on $30\ \mu\text{m}$ epitaxial silicon (M. Liu et al., `arXiv:2412.13016`; H. Ji, M. Liu et al., `arXiv:2510.10031`), field imported from Sentaurus TCAD |
 | `3d_column_series` | Si `3D_column_series` device |
 | `AlGaN_GaN_HEMT_TRANSPORT_V1` | GaN `planar` device; transport-model verification fixture (not a measured radiation detector) |
-| `CMOS_strip` | Si `strip` device |
-| `CMOS_strip_tcad` | Si `strip` device |
 | `SCIPP-DJ-LGAD-1D` | Si `lgad` device, 1D SCIPP DJ-LGAD with a default reverse bias of `+300 V` on the top electrode. See [device components](../components/device.md#built-in-components) for the gain-layer parameters and calculation results |
-| `general_strip` | Si `strip` device |
 | `HEPHY-SiC-AC-LGAD` | SiC `lgadstrip` device; AC-LGAD design extrapolated from the HEPHY Vienna / IMB-CNM 4H-SiC DC-LGAD layer stack (S. Onder et al., `arXiv:2510.14531`) |
 | `HPK-Si-LGAD` | Si `lgad` device |
 | `HPK-Si-PiN` | Si `planar` device |
@@ -203,6 +200,7 @@ The device file has no `mesh` section: geometry (layer thicknesses, materials, a
 | `ITk-Si-strip` | Si `strip` device |
 | `LBNL-SiC-AC-LGAD` | SiC `lgad_pixel` device; LBNL / NCSU / BNL collaboration (T. Yang et al., `arXiv:2610.27535`; IEEE Electron Device Lett. 46 (2025) 845) |
 | `NJU-PiN` | SiC `planar` device |
+| `pCT_tracker` | Si `pixel` device; head phantom tracker model (`386 × 1535` pixels, pitch `228 um`) |
 | `SCIPP-DJ-LGAD-3x3-pixel` | Si `lgadpixel` device, 3×3 array of SCIPP DJ-LGAD pixels (pitch `20 × 20 um`, extrapolated from the 1D design to a 3D pixel); the 3D mesh depends on the external `.msh` file `SCIPP-DJ-LGAD-3x3-pixel.msh` (not shipped with the library) |
 | `SICAR-1` | SiC `lgad` device |
 | `SICAR-1-PiN` | SiC `planar` device |
@@ -210,6 +208,7 @@ The device file has no `mesh` section: geometry (layer thicknesses, materials, a
 | `SCIPP-DJ-LGAD-3-strip` | Si `lgadstrip` device, 3-channel SCIPP DJ-LGAD strip detector (pitch `20 um`, extrapolated from the 1D design to a 2D strip layout) |
 | `Su2020-Diamond` | Diamond `planar` device; single-crystal diamond with double-sided gold contacts ($4600 \times 4600 \times 300\ \mu\text{m}$, $4000 \times 4000 \times 0.15\ \mu\text{m}$ Au on both faces, default bottom bias `+200 V`, K. Su et al., *Appl. Phys. Lett.* 116, 092104 (2020)) |
 | `TAICHU3` | Si `pixel` device; no built-in solver mesh is configured |
+| `X1` | Si `strip` device, 40 strips with 32 readout channels |
 
 ### Input/Output Files and Plot Outputs
 

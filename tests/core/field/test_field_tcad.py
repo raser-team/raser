@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import pickle
 from pathlib import Path
 
@@ -93,9 +94,37 @@ def test_the_weighting_potential_falls_across_the_dielectric_and_is_flat_in_a_co
     assert of_bottom == pytest.approx(np.clip(x / 6.0, 0, 1), abs=1e-6)
 
 
-def _import_kwargs(tdr: Path) -> dict:
+@pytest.fixture
+def tcad_strip(tmp_path: Path) -> Path:
+    """A 2D strip whose mesh comes from the imported field."""
+    device = tmp_path / "strip.json"
+    device.write_text(
+        json.dumps(
+            {
+                "det_name": "strip",
+                "det_model": "strip",
+                "electrodes": "strip",
+                "material": "Si",
+                "l_x": 30,
+                "l_y": 100,
+                "l_z": 10,
+                "p_x": 11,
+                "read_ele_num": 2,
+                "read_out_contact": [{"name": "left"}, {"name": "right"}],
+                "bias": {"electrode": "bottom", "voltage": -200},
+                "temperature": 300,
+                "default_dimension": 2,
+                "area_factor": 0.01,
+            }
+        ),
+        encoding="utf-8",
+    )
+    return device
+
+
+def _import_kwargs(tdr: Path, device: Path) -> dict:
     return {
-        "target": "CMOS_strip_tcad",
+        "target": device,
         "cv": None,
         "wf": False,
         "noise": False,
@@ -105,26 +134,29 @@ def _import_kwargs(tdr: Path) -> dict:
     }
 
 
-def test_what_an_import_reads_is_found_without_a_mesh_of_the_device(tmp_path: Path, monkeypatch) -> None:
+def test_what_an_import_reads_is_found_without_a_mesh_of_the_device(
+    tmp_path: Path, monkeypatch, tcad_strip: Path
+) -> None:
     from raser.core.field import solver_section
 
     monkeypatch.chdir(tmp_path)
-    # CMOS_strip_tcad has only a TCAD mesh: building it as a mesh of its own fails
-    found = solver_section.read_of(_import_kwargs(tmp_path / "not-read.tdr"))
+    found = solver_section.read_of(
+        _import_kwargs(tmp_path / "not-read.tdr", tcad_strip)
+    )
 
     assert found["axes"] == ["z", "x"]
     assert set(found["read"]["keys"]["bias"]) == {"electrode"}
     assert "read_out_contact" in found["read"]["keys"]
-    assert list(tmp_path.iterdir()) == []
+    assert list(tmp_path.iterdir()) == [tcad_strip]
 
 
-def test_an_import_records_what_read_of_reads(tmp_path: Path, monkeypatch) -> None:
-    import json
-
+def test_an_import_records_what_read_of_reads(
+    tmp_path: Path, monkeypatch, tcad_strip: Path
+) -> None:
     from raser.core.device.build_device import Detector
     from raser.core.field import tcad
 
-    my_d = Detector("CMOS_strip_tcad")
+    my_d = Detector(tcad_strip)
     electrode = my_d.device_dict["bias"]["electrode"]
     tdr = _tdr(tmp_path / "solved.tdr", {electrode: -210.0})
     # the mesh, the field and the weighting potential are left out: only the
@@ -141,11 +173,12 @@ def test_an_import_records_what_read_of_reads(tmp_path: Path, monkeypatch) -> No
     tcad.import_field(tdr, my_d, folder)
 
     recorded = json.loads((folder / "node.json").read_text())
-    assert recorded["read"] == tcad.read_of(Detector("CMOS_strip_tcad"))["read"]
-    assert recorded["axes"] == tcad.read_of(Detector("CMOS_strip_tcad"))["axes"]
+    expected = tcad.read_of(my_d)
+    assert recorded["read"] == expected["read"]
+    assert recorded["axes"] == expected["axes"]
 
 
-def test_the_materials_of_a_cmos_strip_have_their_permittivities_or_conduct() -> None:
+def test_tcad_materials_have_their_permittivities_or_conduct() -> None:
     from raser.core.field.tcad import METALS, PERMITTIVITY
 
     assert "Tungsten" in METALS
@@ -544,26 +577,17 @@ def test_tcad_weighting_capacitances_satisfy_reciprocity_and_refuse_shorted_elec
 
 @pytest.mark.devsim
 def test_import_field_writes_capacitance_json_for_each_readout_electrode(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch, tcad_strip: Path
 ) -> None:
     """tcad.import_field writes weightingfield/<contact>/Capacitance_<V>V.json
     with unit, of, total and to for every listed readout electrode."""
-    import json
-
     import devsim
 
     from raser.core.device.build_device import Detector
-    from raser.core.device.build_device import device_file
     from raser.core.field import tcad
     from raser.core.field.assets import field_pickle_path
 
-    content = json.loads(device_file("CMOS_strip_tcad").read_text(encoding="utf-8"))
-    content["bias"] = {"electrode": "bottom", "voltage": -200.0}
-    content["read_out_contact"] = [
-        {"x_span": 0, "y_span": 0, "name": "left"},
-        {"x_span": 0, "y_span": 0, "name": "right"},
-    ]
-    my_d = Detector("CMOS_strip_tcad", content)
+    my_d = Detector(tcad_strip)
     tdr = _tdr(tmp_path / "solved.tdr", {"bottom": -200.0, "left": 0.0, "right": 0.0})
 
     def _fake_import_tdr(_input_path, output_path):
