@@ -91,7 +91,7 @@ A `Detector` instance provides the following on-demand properties and methods at
    - Call `Material(self.material)` to obtain `material.permittivity` (`material` must be `"Si"`, `"SiC"`, or `"Diamond"`; omitting `material` or using another material such as `"GaN"` raises `AttributeError`), call `self._readout_area_um2()` to compute `area_um2` ($\mu\text{m}^2$) via Eq. (1), and return the junction capacitance ($\text{pF}$) via Eq. (2).
 2. **Auxiliary file resolution (`Detector.file(name)`)**:
    - Compute `path = Path(name).expanduser()`; if `not path.is_absolute()`, join it relative to the directory containing the device JSON: `path = Path(self.definition_path).parent / path`.
-   - Call `path = path.resolve()`. If `not path.is_file()`, raise `FileNotFoundError` (`Cannot find <path>, named by <definition_path>`); otherwise return the resolved `Path` object.
+   - Call `path = path.resolve()`. If `not path.is_file()`, raise `FileNotFoundError` (`Cannot find <path>, named by <definition_path>`); otherwise return the resolved `Path` object. When the missing file is a `.msh` file and a `.py` script of the same name sits beside it (such as `3d_column_series.py` beside `3d_column_series.msh`), the message ends with ``; it is made by <script>: run `python <script>` first`` (the script path quoted for the shell), telling the user to run that script to make the mesh; the code does not run it. Without such a script the message is unchanged.
 
 ## Software Implementation
 

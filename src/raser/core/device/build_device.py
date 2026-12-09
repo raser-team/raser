@@ -11,6 +11,7 @@ Description:  The detector as its json describes it
 import copy
 import json
 import math
+import shlex
 import sys
 from dataclasses import dataclass
 from functools import cached_property
@@ -171,7 +172,7 @@ class Detector:
         else:
             self.irradiation_model = None
             self.irradiation_flux = 0
-        self.mesher = self.device_dict.get('mesh', {}).get('mesher')
+        self.mesher = (self.device_dict.get('mesh') or {}).get('mesher')
 
         # What follows from several keys.
         self.det_name = self.device_dict.get('det_name', path.stem)
@@ -334,9 +335,14 @@ class Detector:
             path = Path(self.definition_path).parent / path
         path = path.resolve()
         if not path.is_file():
-            raise FileNotFoundError(f"Cannot find {path}, named by {self.definition_path}")
+            message = f"Cannot find {path}, named by {self.definition_path}"
+            # A Gmsh mesh is made by the script of the same name beside it, when there is one.
+            script = path.with_suffix(".py") if path.suffix == ".msh" else None
+            if script is not None and script.is_file():
+                message += f"; it is made by {script}: run `python {shlex.quote(str(script))}` first"
+            raise FileNotFoundError(message)
         return path
 
     def is_plugin(self):
         """Whether the mesh lies in the lateral x-y plane, as the json's mesh block says."""
-        return bool(self.device_dict.get('mesh', {}).get('plugin', False))
+        return bool((self.device_dict.get('mesh') or {}).get('plugin', False))

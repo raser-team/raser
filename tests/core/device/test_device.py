@@ -314,3 +314,39 @@ def test_the_pimg_calorimeter_records_deposits_in_polystyrene() -> None:
     assert calorimeter.electrodes == "pad"
     assert calorimeter.read_ele_num == 1
     assert (calorimeter.voltage, calorimeter.dimension) == (None, None)
+
+
+def test_a_missing_file_named_by_the_root_path_is_not_found_not_a_bad_suffix() -> None:
+    with pytest.raises(FileNotFoundError, match=r"^Cannot find /, named by "):
+        Detector("HPK-Si-LGAD").file("/")
+
+
+def _column_series_in(folder: Path) -> Detector:
+    """3d_column_series.json in `folder`, beside a script of its mesh that
+    leaves a mark when it runs."""
+    folder.mkdir(parents=True)
+    (folder / "3d_column_series.json").write_text((DEVICE_LIBRARY / "3d_column_series.json").read_text())
+    (folder / "3d_column_series.py").write_text("open(__file__ + '.ran', 'w').close()\n")
+    return Detector(str(folder / "3d_column_series.json"))
+
+
+def test_a_missing_gmsh_mesh_names_the_script_beside_it_quoted_and_does_not_run_it(tmp_path: Path) -> None:
+    folder = tmp_path / "a folder"
+    detector = _column_series_in(folder)
+    script = (folder / "3d_column_series.py").resolve()
+    with pytest.raises(FileNotFoundError) as error:
+        detector.file(detector.device_dict["mesh"]["gmsh_mesh"]["file"])
+    assert str(error.value).endswith(f"; it is made by {script}: run `python '{script}'` first")
+    assert not (folder / "3d_column_series.py.ran").exists()
+    assert not (folder / "3d_column_series.msh").exists()
+
+
+def test_a_missing_mesh_without_a_script_of_its_name_keeps_the_plain_message(tmp_path: Path) -> None:
+    detector = _column_series_in(tmp_path / "cell")
+    with pytest.raises(FileNotFoundError) as error:
+        detector.file("other.msh")  # 3d_column_series.py makes 3d_column_series.msh, not this one
+    assert str(error.value) == f"Cannot find {(tmp_path / 'cell' / 'other.msh').resolve()}, named by {detector.definition_path}"
+    pixel = Detector("SCIPP-DJ-LGAD-3x3-pixel")
+    with pytest.raises(FileNotFoundError) as error:
+        pixel.file(pixel.device_dict["mesh"]["gmsh_mesh"]["file"])
+    assert "it is made by" not in str(error.value)

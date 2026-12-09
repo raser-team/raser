@@ -91,7 +91,7 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
    - 调用 `Material(self.material)` 获取 `material.permittivity`（`material` 取 `"Si"`、`"SiC"` 或 `"Diamond"`；JSON 未提供 `material`，或材料不在这三种之中（如 `"GaN"`）时抛出 `AttributeError`），调用 `self._readout_area_um2()` 按式 (1) 计算 `area_um2`（$\mu\text{m}^2$），最终按式 (2) 返回结电容（$\text{pF}$）。
 2. **附属文件定位（`Detector.file(name)`）**：
    - 计算 `path = Path(name).expanduser()`；若 `not path.is_absolute()`，将其拼接到器件 JSON 所在目录：`path = Path(self.definition_path).parent / path`。
-   - 调用 `path = path.resolve()`。若 `not path.is_file()`，抛出 `FileNotFoundError`（`Cannot find <path>, named by <definition_path>`）；否则返回解析后的 `Path` 对象。
+   - 调用 `path = path.resolve()`。若 `not path.is_file()`，抛出 `FileNotFoundError`（`Cannot find <path>, named by <definition_path>`）；否则返回解析后的 `Path` 对象。缺的是 `.msh` 文件、且同目录下有同名的 `.py` 脚本（如 `3d_column_series.msh` 旁的 `3d_column_series.py`）时，报错末尾加上 ``; it is made by <脚本>: run `python <脚本>` first``（脚本路径按 shell 规则加引号），提示先运行该脚本生成网格；代码不自动运行脚本。没有同名脚本时报错不变。
 
 ## 软件实现
 
