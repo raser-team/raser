@@ -7,9 +7,12 @@ import pytest
 
 from raser.core.device.build_device import Detector
 from raser.core.device.build_device import device_json
-from raser.core.field.create_mesh import DevsimMesh
 from raser.core.field.reading import Reading
 from raser.supports.paths import DEFAULT_COMPONENT_ROOT
+
+# create_mesh imports devsim at the top: imported in each test, so that a
+# run without devsim collects this file.
+pytestmark = pytest.mark.devsim
 
 SOLVE = {"weightfield": False, "ac-weightfield": False}
 LIBRARY = sorted(path.stem for path in (DEFAULT_COMPONENT_ROOT / "device").glob("*.json"))
@@ -24,8 +27,14 @@ WITHOUT_MESH = {
 }
 
 
+def _mesh(detector, cells: int = 0):
+    from raser.core.field.create_mesh import DevsimMesh
+
+    return DevsimMesh(detector, SOLVE, cells_either_side=cells)
+
+
 def _defined(name: str, device: dict, cells: int = 0) -> None:
-    DevsimMesh(Detector(name, device), SOLVE, cells_either_side=cells).mesh_define(write=False)
+    _mesh(Detector(name, device), cells).mesh_define(write=False)
 
 
 @pytest.mark.parametrize("name", sorted(WITHOUT_MESH))
@@ -42,7 +51,7 @@ def test_every_other_device_of_the_library_passes_the_check_of_its_mesh() -> Non
     meshed = [name for name in LIBRARY if name not in WITHOUT_MESH]
     assert len(meshed) == 18
     for name in meshed:
-        DevsimMesh(Detector(name), SOLVE)._check_mesh()  # no error
+        _mesh(Detector(name))._check_mesh()  # no error
 
 
 @pytest.mark.parametrize("name", [name for name in LIBRARY if name not in WITHOUT_MESH])
@@ -52,7 +61,7 @@ def test_the_check_reads_no_key_of_the_mesh_that_its_build_does_not(name: str) -
     # check asks a 1D or 3D device for mesh.gmsh_mesh or mesh.2D_mesh.
     detector = Detector(name)
     reading = Reading(detector)
-    DevsimMesh(reading, SOLVE)._check_mesh()
+    _mesh(reading)._check_mesh()
     mesh = detector.device_dict["mesh"]
     built = {1: {"1D_mesh"}, 2: {"gmsh_mesh"} | (set() if mesh.get("gmsh_mesh") else {"2D_mesh"}), 3: {"gmsh_mesh"}}
     assert set(reading.read["keys"]["mesh"]) == built[detector.dimension]
@@ -101,4 +110,4 @@ def test_a_row_of_cells_is_checked_as_its_cell() -> None:
 def test_a_two_dimensional_device_with_a_gmsh_block_needs_that_block_only() -> None:
     device = json.loads(json.dumps(device_json("3d_column_series")))
     assert "2D_mesh" not in device["mesh"]
-    DevsimMesh(Detector("3d_column_series", device), SOLVE)._check_mesh()  # no error: gmsh_mesh is the mesh
+    _mesh(Detector("3d_column_series", device))._check_mesh()  # no error: gmsh_mesh is the mesh
