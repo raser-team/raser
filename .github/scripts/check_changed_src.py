@@ -40,12 +40,23 @@ def _all_src_python_files() -> list[str]:
     )
 
 
+def _resolve_diff_base(base: str, head: str, event: str) -> str:
+    if event != "pull_request":
+        return base
+    parents = _git("rev-list", "--parents", "-n", "1", head)
+    if parents.returncode == 0:
+        parts = parents.stdout.strip().split()
+        if (
+            len(parts) == 3
+            and _git("merge-base", "--is-ancestor", base, parts[1]).returncode == 0
+        ):
+            return parts[1]
+    merge_base = _git("merge-base", base, head)
+    return merge_base.stdout.strip() if merge_base.returncode == 0 else base
+
+
 def _changed_src_python_files(base: str, head: str, event: str) -> list[str]:
-    if event == "pull_request":
-        merge_base = _git("merge-base", base, head)
-        diff_base = merge_base.stdout.strip() if merge_base.returncode == 0 else base
-    else:
-        diff_base = base
+    diff_base = _resolve_diff_base(base, head, event)
     diff = _git(
         "diff",
         "-z",

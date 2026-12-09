@@ -193,20 +193,26 @@ def check_links(root: Path) -> tuple[list[str], int]:
     return errors, checked
 
 
+def _git(*args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["git", *args], capture_output=True, text=True, check=False)
+
+
+def _resolve_pr_diff_base(base: str, head: str) -> str:
+    parents = _git("rev-list", "--parents", "-n", "1", head)
+    if parents.returncode == 0:
+        parts = parents.stdout.strip().split()
+        if (
+            len(parts) == 3
+            and _git("merge-base", "--is-ancestor", base, parts[1]).returncode == 0
+        ):
+            return parts[1]
+    merge_base = _git("merge-base", base, head)
+    return merge_base.stdout.strip() if merge_base.returncode == 0 else base
+
+
 def _changed_files(base: str, head: str) -> list[str]:
-    merge_base = subprocess.run(
-        ["git", "merge-base", base, head],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    diff_base = merge_base.stdout.strip() if merge_base.returncode == 0 else base
-    diff = subprocess.run(
-        ["git", "diff", "-z", "--name-status", diff_base, head],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    diff_base = _resolve_pr_diff_base(base, head)
+    diff = _git("diff", "-z", "--name-status", diff_base, head)
     if diff.returncode != 0:
         raise SystemExit(f"git diff failed: {diff.stderr.strip()}")
     tokens = [token for token in diff.stdout.split("\0") if token]
