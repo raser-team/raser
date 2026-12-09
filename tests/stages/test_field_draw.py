@@ -515,18 +515,9 @@ def test_mesh_doping_rejects_a_layer_without_a_tetrahedron_face():
         field_draw.mesh_doping(data, ".", "one_tetrahedron")
 
 
-@pytest.mark.parametrize(
-    "device", ["3d_pixel", "CMOS_strip_tcad", "general_strip"]
-)
-def test_mesh_of_rejects_mesh_kinds_raser_does_not_build(device):
-    with pytest.raises(SystemExit) as caught:
-        field_draw.mesh_of(device)
-    assert device in str(caught.value)
-    assert "draws no mesh" in str(caught.value)
-
-
-def test_mesh_of_rejects_plugin_only_mesh(tmp_path: Path):
-    content = json.loads(
+@pytest.fixture
+def column_device():
+    return json.loads(
         (
             Path(__file__).resolve().parents[2]
             / "src"
@@ -536,10 +527,29 @@ def test_mesh_of_rejects_plugin_only_mesh(tmp_path: Path):
             / "3d_column_series.json"
         ).read_text(encoding="utf-8")
     )
-    content["det_name"] = "plugin_only_device"
-    content["mesh"] = {"plugin": True}
+
+
+@pytest.mark.parametrize("device", ["plugin_tcad_device", "CMOS_strip_tcad", "general_strip"])
+def test_mesh_of_rejects_mesh_kinds_raser_does_not_build(device, column_device, tmp_path: Path):
+    target = device
+    if device == "plugin_tcad_device":
+        column_device["det_name"] = device
+        column_device["mesh"] = {"plugin": True, "tcad_mesh": {"file": "mesh.tdr"}}
+        device_path = tmp_path / f"{device}.json"
+        device_path.write_text(json.dumps(column_device), encoding="utf-8")
+        target = str(device_path)
+
+    with pytest.raises(SystemExit) as caught:
+        field_draw.mesh_of(target)
+    assert device in str(caught.value)
+    assert "draws no mesh" in str(caught.value)
+
+
+def test_mesh_of_rejects_plugin_only_mesh(tmp_path: Path, column_device):
+    column_device["det_name"] = "plugin_only_device"
+    column_device["mesh"] = {"plugin": True}
     device_path = tmp_path / "plugin_only_device.json"
-    device_path.write_text(json.dumps(content), encoding="utf-8")
+    device_path.write_text(json.dumps(column_device), encoding="utf-8")
 
     with pytest.raises(SystemExit) as caught:
         field_draw.mesh_of(str(device_path))

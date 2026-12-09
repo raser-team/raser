@@ -100,7 +100,7 @@ def test_set_without_draw_network_is_refused():
 
 def test_an_object_readout_cannot_draw_is_refused():
     with pytest.raises(SystemExit) as exc_info:
-        main(["rdo", "--draw", "schematic", "LBNL-SiC-AC-LGAD"])
+        main(["rdo", "--draw", "unsupported", "LBNL-SiC-AC-LGAD"])
     assert exc_info.value.code == 2
 
 
