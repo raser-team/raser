@@ -22,10 +22,10 @@ class _UniformField:
 
     axes = ("z",)
 
-    def get_e_field_cached(self, x, y, z):
+    def get_e_field(self, x, y, z):
         return (0.0, 0.0, 1.0e4)
 
-    def get_doping_cached(self, x, y, z):
+    def get_doping(self, x, y, z):
         return 0.0
 
     def get_conductive(self, x, y, z):
@@ -33,9 +33,6 @@ class _UniformField:
 
     def get_w_p(self, x, y, z, electrode):
         return 1.0 - z / 50.0
-
-    def get_cache_stats(self):
-        return {"hits": 0, "misses": 0, "errors": 0, "fallbacks": 0, "hit_rate": 0.0}
 
     def planar_gain(self, my_d):
         return GAIN
@@ -164,10 +161,10 @@ def test_sensitive_pairs_leave_out_the_pairs_born_where_the_device_conducts():
 class _Trapping(_UniformField):
     """Electrons and holes trapped at 2e9 /s everywhere."""
 
-    def get_trap_e_cached(self, x, y, z):
+    def get_trap_e(self, x, y, z):
         return 2.0e9
 
-    def get_trap_h_cached(self, x, y, z):
+    def get_trap_h(self, x, y, z):
         return 2.0e9
 
 
@@ -213,7 +210,7 @@ def test_stochastic_planar_gain_uses_the_sampled_weight_of_the_crossing_step():
 class _HolesMultiplyAt49um(_Trapping):
     """Holes, trapped at 8e9 /s and not electrons' 2e9 /s, multiply at 49 um."""
 
-    def get_trap_h_cached(self, x, y, z):
+    def get_trap_h(self, x, y, z):
         return 8.0e9
 
     def planar_gain_depth(self, my_d):
@@ -238,7 +235,7 @@ def test_the_planar_gain_takes_the_trapping_of_the_carrier_that_multiplies():
 
 
 class _NoFieldAtAll(_UniformField):
-    def get_e_field_cached(self, x, y, z):
+    def get_e_field(self, x, y, z):
         raise ValueError("outside the mesh")
 
 
@@ -253,7 +250,7 @@ def test_a_cluster_that_never_moved_makes_no_gain():
 
 
 class _NoFieldBelow10um(_UniformField):
-    def get_e_field_cached(self, x, y, z):
+    def get_e_field(self, x, y, z):
         if z < 10.0:
             raise ValueError("outside the mesh")
         return (0.0, 0.0, 1.0e4)
@@ -313,7 +310,7 @@ def test_count_ends_answers_after_trapped_paths_are_released():
 
 
 class _TrappedNoFieldBelow10um(_Trapping):
-    def get_e_field_cached(self, x, y, z):
+    def get_e_field(self, x, y, z):
         if z < 10.0:
             raise ValueError("outside the mesh")
         return (0.0, 0.0, 1.0e4)
@@ -513,10 +510,10 @@ class _StrongTrapping(_UniformField):
         self.rate = rate
         self.gain = gain
 
-    def get_trap_e_cached(self, x, y, z):
+    def get_trap_e(self, x, y, z):
         return self.rate
 
-    def get_trap_h_cached(self, x, y, z):
+    def get_trap_h(self, x, y, z):
         return self.rate
 
     def planar_gain(self, my_d):

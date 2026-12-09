@@ -31,10 +31,10 @@ class _ConstantMobility:
 class _PixelField:
     cells_either_side = 1
 
-    def get_e_field_cached(self, x, y, z):
+    def get_e_field(self, x, y, z):
         return 0.0, 0.0, 1e4
 
-    def get_doping_cached(self, x, y, z):
+    def get_doping(self, x, y, z):
         return 0.0
 
     def get_conductive(self, x, y, z):
@@ -56,7 +56,7 @@ class _SlabField(_PixelField):
 
 
 class _LowField(_PixelField):
-    def get_e_field_cached(self, x, y, z):
+    def get_e_field(self, x, y, z):
         return 0.0, 0.0, 0.0
 
 
@@ -162,7 +162,7 @@ def test_partial_first_and_last_bin_charge() -> None:
 
 def test_crossing_pixel_boundary_keeps_the_start_neighborhood() -> None:
     class _ObliqueField(_SlabField):
-        def get_e_field_cached(self, x, y, z):
+        def get_e_field(self, x, y, z):
             return 1e4, 0.0, 1e4
 
     device = _device(4, 3, y_span=0)
@@ -284,7 +284,7 @@ class _GainPixelField(_PixelField):
 
     axes = ("z",)
 
-    def get_e_field_cached(self, x, y, z):
+    def get_e_field(self, x, y, z):
         return 0.7e4, -0.4e4, 1e4
 
     def planar_gain(self, my_d):
@@ -331,7 +331,7 @@ def test_electrodes_only_the_electrons_induce_on_keep_their_rows() -> None:
     # holes made on the top face leave at once; the electrons cross the
     # device, in steps that do not end on the bottom face
     class _SlowerField(_PixelField):
-        def get_e_field_cached(self, x, y, z):
+        def get_e_field(self, x, y, z):
             return 0.0, 0.0, 0.97e4
 
     device = _device(4, 3)

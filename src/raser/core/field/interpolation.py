@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from fractions import Fraction
 from numbers import Integral
 from typing import Any, Callable, Mapping, Sequence
 
@@ -24,6 +25,98 @@ def interpolate_2d(data: Mapping[str, Any], *, triangles: Delaunay | None = None
     # 只做一次 Delaunay 三角剖分；griddata 每次调用都会重建
     interpolator = LinearNDInterpolator(points, values)
     return lambda x, y: float(interpolator(x, y))
+
+
+def _exact_squared_distance(start, end, point) -> Fraction:
+    """Exact squared distance from `point` to the segment `start`-`end`."""
+    a, b, p = (
+        tuple(Fraction(float(value)) for value in node) for node in (start, end, point)
+    )
+    edge = tuple(finish - origin for origin, finish in zip(a, b))
+    offset = tuple(coordinate - origin for coordinate, origin in zip(p, a))
+    length = sum((component * component for component in edge), Fraction(0))
+    along = sum((o * e for o, e in zip(offset, edge)), Fraction(0)) / length
+    if along < 0:
+        along = Fraction(0)
+    elif along > 1:
+        along = Fraction(1)
+    return sum(((o - along * e) ** 2 for o, e in zip(offset, edge)), Fraction(0))
+
+
+def interpolate_2d_on_hull(data: Mapping[str, Any]):
+    """`interpolate_2d` that also reads a position rounded just off the hull.
+
+    A node given in um and divided by 1e4 can round just outside the convex
+    hull, where `LinearNDInterpolator` gives NaN. A finite position in no
+    triangle and within 1e-12 of the mesh scale of the hull takes the linear
+    value on the nearest hull edge, when every node of the triangle of each
+    nearest edge is finite; every other position keeps the value of
+    `interpolate_2d`, NaN included.
+    """
+    points = np.asarray(data["points"], dtype=np.float64)
+    values = np.asarray(data["values"], dtype=np.float64)
+    interpolator = LinearNDInterpolator(points, values)
+    tri = interpolator.tri
+    # each hull edge is the side of one triangle, opposite its missing neighbour
+    simplex, opposite = np.nonzero(tri.neighbors == -1)
+    corners = tri.simplices[simplex]
+    rows = np.arange(len(simplex))
+    a = corners[rows, (opposite + 1) % 3]
+    b = corners[rows, (opposite + 2) % 3]
+    finite = np.all(np.isfinite(values[corners]), axis=1)
+    ab = points[b] - points[a]
+    length2 = np.einsum("ij,ij->i", ab, ab)
+    tolerance = 1e-12 * max(np.ptp(points, axis=0).max(), np.abs(points).max(), 1e-12)
+
+    def at(x, y):
+        value = float(interpolator(x, y))
+        if not (np.isfinite(x) and np.isfinite(y)) or tri.find_simplex((x, y)) >= 0:
+            return value
+        # measure from the nearer end of each edge, so that an end is exact
+        # and swapping the ends of an edge changes nothing
+        from_a = np.array([x, y]) - points[a]
+        from_b = np.array([x, y]) - points[b]
+        s = np.clip(np.einsum("ij,ij->i", from_a, ab) / length2, 0.0, 1.0)
+        u = np.clip(-np.einsum("ij,ij->i", from_b, ab) / length2, 0.0, 1.0)
+        off_a = np.hypot(*(from_a - s[:, np.newaxis] * ab).T)
+        off_b = np.hypot(*(from_b + u[:, np.newaxis] * ab).T)
+        tied = np.minimum(off_a, off_b)
+        distance = np.where(s < u, off_a, np.where(u < s, off_b, tied))
+        valid = np.isfinite(distance)
+        if not np.any(valid):
+            return value
+        min_dist = float(distance[valid].min())
+        if min_dist > tolerance:
+            return value
+        nearest = [int(i) for i in np.flatnonzero(valid & (distance == min_dist))]
+        if len(nearest) > 1:
+            # the distances are equal only after float64 rounding: keep the
+            # edges of the exactly smallest distance, in rational arithmetic
+            squared = [
+                _exact_squared_distance(points[a[i]], points[b[i]], (x, y))
+                for i in nearest
+            ]
+            exact = min(squared)
+            nearest = [i for i, d2 in zip(nearest, squared) if d2 == exact]
+        if not finite[nearest].all():
+            return value
+        # equally near edges meet at a node; take the same one whatever their
+        # order and whatever the node numbering
+        edge = min(
+            nearest,
+            key=lambda i: tuple(sorted((tuple(points[a[i]]), tuple(points[b[i]])))),
+        )
+        va, vb, se, ue = values[a[edge]], values[b[edge]], s[edge], u[edge]
+        if se < ue:
+            mixed = (1.0 - se) * va + se * vb
+        elif ue < se:
+            mixed = ue * va + (1.0 - ue) * vb
+        else:
+            mixed = 0.5 * va + 0.5 * vb
+        # rounding must not carry the value past either node
+        return float(np.clip(mixed, min(va, vb), max(va, vb)))
+
+    return at
 
 
 class SimplexField:

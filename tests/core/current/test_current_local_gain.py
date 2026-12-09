@@ -1,7 +1,9 @@
 """Gain along the drift paths, in fields of more than one dimension."""
 
+import json
 import math
 import pickle
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -34,13 +36,13 @@ class _Field:
             yield (
                 first,
                 last,
-                self.get_e_field_cached(0.0, 0.0, start[2] + (first + last) / 2 * dz),
+                self.get_e_field(0.0, 0.0, start[2] + (first + last) / 2 * dz),
             )
 
-    def get_e_field_cached(self, x, y, z):
+    def get_e_field(self, x, y, z):
         return (0.0, 0.0, FIELD)
 
-    def get_doping_cached(self, x, y, z):
+    def get_doping(self, x, y, z):
         return 0.0
 
     def get_conductive(self, x, y, z):
@@ -108,7 +110,7 @@ class _ThinLayer(_Field):
 
     interfaces = (10.0, 11.0)
 
-    def get_e_field_cached(self, x, y, z):
+    def get_e_field(self, x, y, z):
         return (0.0, 0.0, 3e5 if 10.0 < z < 11.0 else 5e4)
 
 
@@ -146,7 +148,7 @@ class _TwoLayers(_Field):
 
     interfaces = (10.0, 12.0, 30.0, 32.0)
 
-    def get_e_field_cached(self, x, y, z):
+    def get_e_field(self, x, y, z):
         return (0.0, 0.0, FIELD if 10.0 < z < 12.0 or 30.0 < z < 32.0 else 5e4)
 
 
@@ -166,10 +168,10 @@ def test_gain_pairs_too_few_to_emit_start_in_the_layer_they_grew_in() -> None:
 class _Trapping(_Field):
     """Electrons and holes trapped at 2e9 /s everywhere."""
 
-    def get_trap_e_cached(self, x, y, z):
+    def get_trap_e(self, x, y, z):
         return 2.0e9
 
-    def get_trap_h_cached(self, x, y, z):
+    def get_trap_h(self, x, y, z):
         return 2.0e9
 
 
@@ -253,7 +255,7 @@ def test_gain_crosses_a_thin_cell_layer_with_any_step_size_and_diffusion(
 
 def test_device_mobility_model_applies_to_drift_and_timeout() -> None:
     class _DopedField(_Field):
-        def get_doping_cached(self, x, y, z):
+        def get_doping(self, x, y, z):
             return -1.0e17
 
     duration = 1.0e-12
@@ -315,3 +317,69 @@ def test_local_gain_raises_on_an_invalid_cell_field() -> None:
         CalCurrent(
             _device(), _InvalidCell(), [1.0], [[50.0, 50.0, 25.0, 0.0]], diffusion=False
         )
+
+def _z_axis_um() -> np.ndarray:
+    """0 to 50 um, 0.01 um apart from 3.5 to 6.5 um and 0.25 um elsewhere."""
+    coarse = np.arange(0.0, 50.0 + 1e-9, 0.25)
+    fine = np.arange(3.5, 6.5 + 1e-9, 0.01)
+    return np.unique(np.round(np.concatenate([coarse, fine]), 9))
+
+
+def _solved_field(folder: Path) -> DevsimField:
+    """A field along +z on a mesh of depth and x, with the gain layer at
+    5 um: electrons from z = 20 um drift to z = 0 and cross the layer."""
+    z_um = _z_axis_um()
+    z_cm = z_um * 1e-4
+    x_cm = np.array([0.0, 25.0, 50.0, 75.0, 100.0]) * 1e-4
+
+    fine_um = np.arange(0.0, 50.0 + 1e-9, 1e-3)
+    field = 2e4 + 3.5e5 * np.exp(-0.5 * ((fine_um - 5.0) / 0.3) ** 2)
+    potential = -np.concatenate(
+        [[0.0], np.cumsum(0.5 * (field[1:] + field[:-1]) * np.diff(fine_um) * 1e-4)]
+    )
+    potential_at = np.interp(z_um, fine_um, potential)
+
+    points = [[z, x] for z in z_cm for x in x_cm]
+    stored = {
+        "Potential_57V.pkl": np.repeat(potential_at, len(x_cm)),
+        "NetDoping_0V.pkl": np.full(len(points), 1e12),
+        "TrappingRate_p_57V.pkl": np.zeros(len(points)),
+        "TrappingRate_n_57V.pkl": np.zeros(len(points)),
+        "weightingfield/top/Potential_57V.pkl": np.repeat(1 - z_um / 50.0, len(x_cm)),
+        "Conductive_57V.pkl": np.zeros(len(points)),
+    }
+    for name, values in stored.items():
+        path = folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(
+            pickle.dumps({"points": points, "values": values, "metadata": {"dimension": 2}})
+        )
+    (folder / "node.json").write_text(json.dumps({"axes": ["z", "x"]}))
+    return DevsimField("device", 57, [{"name": "top"}], field_directory=folder)
+
+
+# The old field lookup reused, for a cell 0.1 um deep and 0.5 um wide, the value
+# first read there, so the second track took the first track's field.
+def test_a_track_gains_as_much_after_another_track_through_the_same_cells_as_alone(
+    tmp_path: Path,
+) -> None:
+    track = [[10.2, 50.0, 20.0, 0.0]]
+
+    alone = CalCurrent(
+        _device(l_x=100.0, l_y=100.0, l_z=50.0, p_x=100.0, p_y=100.0, gain_pair_threshold=1e30),
+        _solved_field(tmp_path), [100.0], track, diffusion=False,
+    )
+    gain = sum(alone.gain_current.hole_system.carriers)
+
+    after_field = _solved_field(tmp_path)
+    CalCurrent(
+        _device(l_x=100.0, l_y=100.0, l_z=50.0, p_x=100.0, p_y=100.0, gain_pair_threshold=1e30),
+        after_field, [100.0], [[10.4, 50.0, 20.05, 0.0]], diffusion=False,
+    )
+    after = CalCurrent(
+        _device(l_x=100.0, l_y=100.0, l_z=50.0, p_x=100.0, p_y=100.0, gain_pair_threshold=1e30),
+        after_field, [100.0], track, diffusion=False,
+    )
+
+    assert sum(after.gain_current.hole_system.carriers) == pytest.approx(gain, rel=1e-12, abs=0)
+    assert gain / 100.0 > 0.8

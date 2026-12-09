@@ -108,10 +108,10 @@ class _Field:
     def __init__(self, high, low=None, edge=0.0):
         self.high, self.low, self.edge = high, high if low is None else low, edge
 
-    def get_e_field_cached(self, x, y, z):
+    def get_e_field(self, x, y, z):
         return (0.0, 0.0, self.high if z >= self.edge else self.low)
 
-    def get_doping_cached(self, x, y, z):
+    def get_doping(self, x, y, z):
         return 0.0
 
 
@@ -150,10 +150,10 @@ def test_a_device_with_no_field_above_min_intensity_along_its_depth_needs_the_ke
 
 def test_the_estimate_skips_points_where_the_field_has_no_value() -> None:
     class _HalfMesh(_Field):
-        def get_e_field_cached(self, x, y, z):
+        def get_e_field(self, x, y, z):
             if z < 25.0:
                 raise ValueError("outside the mesh")
-            return super().get_e_field_cached(x, y, z)
+            return super().get_e_field(x, y, z)
 
     estimate = max_drift_time_of(_depth_device(), _HalfMesh(E_FIELD), _mobility)
 
@@ -168,7 +168,7 @@ def test_the_estimate_is_kept_apart_for_each_mobility_model_temperature_and_size
             super().__init__(intensity)
             self.calls = 0
 
-        def get_doping_cached(self, x, y, z):
+        def get_doping(self, x, y, z):
             self.calls += 1
             return -1.0e17
 

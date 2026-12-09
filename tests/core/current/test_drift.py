@@ -22,10 +22,10 @@ MAX_TIME = 100e-9  # s
 class _Field:
     """FIELD along z above z = 10 um, none below; no doping."""
 
-    def get_e_field_cached(self, x, y, z):
+    def get_e_field(self, x, y, z):
         return (0.0, 0.0, FIELD if z >= 10.0 else 0.0)
 
-    def get_doping_cached(self, x, y, z):
+    def get_doping(self, x, y, z):
         return 0.0
 
     def get_conductive(self, x, y, z):
@@ -210,7 +210,7 @@ class _Layer(_Field):
     def __init__(self, conducts):
         self.conducts = conducts
 
-    def get_e_field_cached(self, x, y, z):
+    def get_e_field(self, x, y, z):
         return (0.0, 0.0, FIELD if z >= 10.0 else 100.0)
 
     def get_conductive(self, x, y, z):
@@ -265,7 +265,7 @@ class _Hole(_Field):
     def __init__(self, axis, value):
         self.axis, self.value = axis, value
 
-    def get_e_field_cached(self, x, y, z):
+    def get_e_field(self, x, y, z):
         field = [0.0, 0.0, FIELD]
         if z < 20.0:
             field[self.axis] = self.value
@@ -311,10 +311,10 @@ def test_a_hole_under_the_next_strip_induces_on_that_strip_not_on_the_one_of_the
 class _Irradiated(_Field):
     """Holes are trapped at 2e9 /s, electrons at 5e9 /s."""
 
-    def get_trap_h_cached(self, x, y, z):
+    def get_trap_h(self, x, y, z):
         return 2.0e9
 
-    def get_trap_e_cached(self, x, y, z):
+    def get_trap_e(self, x, y, z):
         return 5.0e9
 
 
@@ -362,10 +362,10 @@ def test_face_clipping_keeps_endpoints_within_device_bounds(
     expected_z: float,
 ) -> None:
     class _UniformField:
-        def get_e_field_cached(self, x, y, z):
+        def get_e_field(self, x, y, z):
             return (0.0, 0.0, field_z)
 
-        def get_doping_cached(self, x, y, z):
+        def get_doping(self, x, y, z):
             return 0.0
 
         def get_conductive(self, x, y, z):

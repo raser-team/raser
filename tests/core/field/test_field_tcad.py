@@ -1240,8 +1240,8 @@ def test_tcad_import_reads_validated_custom_trapping_rates_in_2d(
         my_d.det_name, -100.0, my_d.read_out_contact, field_directory=folder
     )
     assert field.has_trapping is True
-    assert field.get_trap_e_cached(5.0, 0.0, 10.0) == pytest.approx(3.0e8)
-    assert field.get_trap_h_cached(5.0, 0.0, 10.0) == pytest.approx(5.0e8)
+    assert field.get_trap_e(5.0, 0.0, 10.0) == pytest.approx(3.0e8)
+    assert field.get_trap_h(5.0, 0.0, 10.0) == pytest.approx(5.0e8)
 
     path = np.array([[5.0, 0.0, 5.0, 0.0], [5.0, 0.0, 15.0, 1.0e-9]])
     decay = 3.0e8 * 1.0e-9
@@ -1541,9 +1541,9 @@ def test_tcad_import_without_custom_trapping_ignores_recombination_and_lifetime_
     )
 
     with pytest.raises(ValueError, match="has no electron trapping rate"):
-        field.get_trap_e_cached(5.0, 0.0, 10.0)
+        field.get_trap_e(5.0, 0.0, 10.0)
     with pytest.raises(ValueError, match="has no hole trapping rate"):
-        field.get_trap_h_cached(5.0, 0.0, 10.0)
+        field.get_trap_h(5.0, 0.0, 10.0)
     with pytest.raises(ValueError, match="has no electron trapping rate"):
         surviving(path, -100.0, field, Trapping(trap=True))
 
@@ -1599,8 +1599,8 @@ def test_tcad_import_explicit_lifetime_mode_computes_inverse_lifetime_in_2d(
     field = DevsimField(
         my_d.det_name, -100.0, my_d.read_out_contact, field_directory=folder
     )
-    assert field.get_trap_e_cached(5.0, 0.0, 10.0) == pytest.approx(5.0e8)
-    assert field.get_trap_h_cached(5.0, 0.0, 10.0) == pytest.approx(2.0e8)
+    assert field.get_trap_e(5.0, 0.0, 10.0) == pytest.approx(5.0e8)
+    assert field.get_trap_h(5.0, 0.0, 10.0) == pytest.approx(2.0e8)
 
 
 @pytest.mark.devsim
@@ -1783,13 +1783,13 @@ def test_tcad_import_3d_trapping_modes_end_to_end(tmp_path: Path, mode: str) -> 
     if mode == "none":
         assert not (folder / "TrappingRate_n_-100V.pkl").exists()
         with pytest.raises(ValueError, match="has no electron trapping rate"):
-            field.get_trap_e_cached(5.0, 5.0, 5.0)
+            field.get_trap_e(5.0, 5.0, 5.0)
     elif mode == "tdr":
-        assert field.get_trap_e_cached(5.0, 5.0, 5.0) == pytest.approx(4.0e8)
-        assert field.get_trap_h_cached(5.0, 5.0, 5.0) == pytest.approx(6.0e8)
+        assert field.get_trap_e(5.0, 5.0, 5.0) == pytest.approx(4.0e8)
+        assert field.get_trap_h(5.0, 5.0, 5.0) == pytest.approx(6.0e8)
     else:
-        assert field.get_trap_e_cached(5.0, 5.0, 5.0) == pytest.approx(4.0e8)
-        assert field.get_trap_h_cached(5.0, 5.0, 5.0) == pytest.approx(2.0e8)
+        assert field.get_trap_e(5.0, 5.0, 5.0) == pytest.approx(4.0e8)
+        assert field.get_trap_h(5.0, 5.0, 5.0) == pytest.approx(2.0e8)
 
 
 @pytest.mark.devsim
@@ -1940,13 +1940,13 @@ def test_two_biases_imported_into_one_folder_keep_their_own_trapping(
     )
     assert without.has_trapping is False
     with pytest.raises(ValueError, match="has no electron trapping rate"):
-        without.get_trap_e_cached(5.0, 0.0, 10.0)
+        without.get_trap_e(5.0, 0.0, 10.0)
 
     with_trapping = DevsimField(
         my_d.det_name, -200.0, my_d.read_out_contact, field_directory=folder
     )
-    assert with_trapping.get_trap_e_cached(5.0, 0.0, 10.0) == pytest.approx(1.0e8)
-    assert with_trapping.get_trap_h_cached(5.0, 0.0, 10.0) == pytest.approx(2.0e8)
+    assert with_trapping.get_trap_e(5.0, 0.0, 10.0) == pytest.approx(1.0e8)
+    assert with_trapping.get_trap_h(5.0, 0.0, 10.0) == pytest.approx(2.0e8)
 
 
 @pytest.mark.devsim
@@ -2068,7 +2068,7 @@ def test_a_failed_publish_restores_the_readable_node(
     assert field.has_trapping is False
     assert math.isfinite(field.get_potential(5.0, 0.0, 10.0))
     with pytest.raises(ValueError, match="has no electron trapping rate"):
-        field.get_trap_e_cached(5.0, 0.0, 10.0)
+        field.get_trap_e(5.0, 0.0, 10.0)
 
 
 @pytest.mark.devsim

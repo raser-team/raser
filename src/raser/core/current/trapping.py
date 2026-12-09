@@ -231,7 +231,7 @@ def trap_rates(path, carriers, my_f, trapping, spatial_seed=None):
             f"has no {carrier} trapping rate; disable trapping or re-import the TCAD field "
             "with TrappingRate_n/TrappingRate_p in s^-1 or explicit `--tcad-trapping lifetime`"
         )
-    rate = my_f.get_trap_h_cached if carriers > 0 else my_f.get_trap_e_cached
+    rate = my_f.get_trap_h if carriers > 0 else my_f.get_trap_e
     rates = np.array([_non_negative_rate(rate(x, y, z), "trapping rates") for x, y, z, _ in path[:-1]])
     if trapping.scale is not None:
         rates *= _non_negative_rate(trapping.scale[carrier], "trapping rate scale")

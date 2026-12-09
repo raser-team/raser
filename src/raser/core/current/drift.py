@@ -122,12 +122,12 @@ def max_drift_time_of(my_d, my_f, mobility):
     for k in range(count):
         z = (k + 0.5) * dz
         try:
-            field = math.hypot(*my_f.get_e_field_cached(x, y, z))
+            field = math.hypot(*my_f.get_e_field(x, y, z))
         except ValueError:
             continue
         if field > min_intensity:  # false for a field that is not a number
             fields.append(field)
-            dopings.append(float(my_f.get_doping_cached(x, y, z)))
+            dopings.append(float(my_f.get_doping(x, y, z)))
     if not fields:
         raise ValueError(
             "{} has no field above {} V/cm along its depth at the bias {} V: "
@@ -179,7 +179,7 @@ def advance(cluster, my_d, my_f, mobility, delta_t, max_drift_time, diffusion=Tr
         cluster.reason = "collected"
         return
     try:
-        field = my_f.get_e_field_cached(*position)
+        field = my_f.get_e_field(*position)
     except ValueError:
         cluster.reason = "no_field"
         return
@@ -193,7 +193,7 @@ def advance(cluster, my_d, my_f, mobility, delta_t, max_drift_time, diffusion=Tr
         cluster.reason = "low_field"
         return
     dt_eff = min(delta_t, remaining_time)
-    doping = float(my_f.get_doping_cached(*position))
+    doping = float(my_f.get_doping(*position))
     mu = mobility(my_d.temperature, doping, cluster.carriers, intensity)
     step = [sign * component * mu * dt_eff * 1e4 for component in field]  # um
     if diffusion:

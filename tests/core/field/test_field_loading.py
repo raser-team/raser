@@ -47,6 +47,48 @@ def test_a_field_with_a_part_missing_is_not_loaded(tmp_path: Path, name: str) ->
         _field(tmp_path)
 
 
+@pytest.mark.parametrize("name", FILES)
+@pytest.mark.parametrize("key", ["points", "values"])
+@pytest.mark.parametrize("invalid", [[], [0.0, np.nan], [0.0, np.inf], [-np.inf, 0.0]])
+def test_invalid_points_or_values_name_the_field_file(tmp_path, name, key, invalid):
+    _solved(tmp_path, ["z"])
+    path = tmp_path / name
+    stored = pickle.loads(path.read_bytes())
+    stored[key] = invalid
+    path.write_bytes(pickle.dumps(stored))
+
+    with pytest.raises(ValueError, match="nonempty, finite points and values") as error:
+        _field(tmp_path)
+    assert FILES[name] in str(error.value)
+    assert str(path) in str(error.value)
+
+
+@pytest.mark.parametrize("name", FILES)
+@pytest.mark.parametrize(
+    ("points", "bounds", "message"),
+    [
+        ([0.001, 0.005], (0.0, 50.0), "starts at 10 um"),
+        ([0.0, 0.004], (0.0, 50.0), "ends at 40 um"),
+        ([0.001, 0.005], (0.0, None), "starts at 10 um"),
+        ([0.0, 0.004], (None, 50.0), "ends at 40 um"),
+    ],
+)
+def test_wrong_mesh_extent_names_the_field_file(tmp_path, name, points, bounds, message):
+    _solved(tmp_path, ["z"])
+    path = tmp_path / name
+    stored = pickle.loads(path.read_bytes())
+    stored["points"] = points
+    path.write_bytes(pickle.dumps(stored))
+
+    with pytest.raises(ValueError, match=message) as error:
+        DevsimField(
+            "device", 57, [{"name": "top"}],
+            bounds={"z": bounds}, field_directory=tmp_path,
+        )
+    assert FILES[name] in str(error.value)
+    assert str(path) in str(error.value)
+
+
 def test_a_field_stored_in_fewer_dimensions_than_its_axes_is_not_loaded(
     tmp_path: Path,
 ) -> None:
@@ -627,44 +669,48 @@ def test_a_field_marked_without_trapping_loads_and_refuses_trapping_queries(
     assert field.get_potential(0.0, 0.0, 25.0) == pytest.approx(28.5)
     assert field.get_e_field(0.0, 0.0, 25.0)[2] == pytest.approx(-57.0 / 0.005)
 
-    for method in (
-        field.get_trap_e,
-        field.get_trap_h,
-        field.get_trap_e_cached,
-        field.get_trap_h_cached,
-    ):
+    for method in (field.get_trap_e, field.get_trap_h):
         with pytest.raises(ValueError, match="has no .* trapping rate"):
             method(0.0, 0.0, 25.0)
 
 
-def test_cached_trapping_queries_warn_and_return_zero_on_interpolation_errors(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+@pytest.mark.parametrize(("name", "query"), [
+    ("Doping", "get_doping"),
+    ("TrappingRate_n", "get_trap_e"),
+    ("TrappingRate_p", "get_trap_h"),
+])
+@pytest.mark.parametrize("result", [ValueError("interpolation failed"), np.nan, np.inf, -np.inf])
+def test_local_queries_warn_and_return_zero_when_interpolation_fails(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch, name, query, result
 ) -> None:
     _solved(tmp_path, ["z"])
     field = _field(tmp_path)
 
-    assert field.get_trap_e_cached(0.0, 0.0, 100.0) == 0.0
-    assert field.get_trap_h_cached(0.0, 0.0, 100.0) == 0.0
-    assert "failed when getting electron trap rate cache" in caplog.text
-    assert "failed when getting hole trap rate cache" in caplog.text
+    def broken(*position):
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(field, name, broken)
+    assert getattr(field, query)(0.0, 0.0, 25.0) == 0.0
+    assert "cannot be read at x, y, z = 0, 0, 25 um" in caplog.text
+    assert str(result) in caplog.text
 
 
-def test_cached_trapping_queries_reuse_the_clamped_boundary_bin(
-    tmp_path: Path,
+def test_trapping_queries_check_the_edge_after_an_in_range_lookup(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     _solved(tmp_path, ["z"])
     field = DevsimField(
-        "device",
-        57,
-        [{"name": "top"}],
-        bounds={"z": (0.0, 50.0)},
-        field_directory=tmp_path,
+        "device", 57, [{"name": "top"}],
+        bounds={"z": (0.0, 50.0)}, field_directory=tmp_path,
     )
 
     expected = pytest.approx(57.0 * 49.99 / 50.0)
-    for query in (field.get_trap_e_cached, field.get_trap_h_cached):
+    for query in (field.get_trap_e, field.get_trap_h):
         assert query(0.0, 0.0, 49.99) == expected
-        assert query(0.0, 0.0, 50.01) == expected
+        assert query(0.0, 0.0, 50.01) == 0.0
+    assert caplog.text.count("outside its mesh along z") == 2
 
 
 def _two_dimensional_field(tmp_path: Path) -> None:
@@ -681,29 +727,17 @@ def _two_dimensional_field(tmp_path: Path) -> None:
     (tmp_path / "node.json").write_text(json.dumps({"axes": ["z", "x"]}))
 
 
-def test_uncached_trapping_interpolation_returns_nan_outside_the_convex_hull(
-    tmp_path: Path,
+def test_trapping_queries_check_the_convex_hull_after_an_in_range_lookup(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     _two_dimensional_field(tmp_path)
     field = _field(tmp_path)
 
-    # Inside the bounding box of the mesh, outside its triangle.
-    assert np.isnan(field.get_trap_e(35.0, 0.0, 10.0))
-    assert np.isnan(field.get_trap_h(35.0, 0.0, 10.0))
-    assert np.isnan(field.get_trap_e_cached(35.0, 0.0, 10.0))
-    assert np.isnan(field.get_trap_h_cached(35.0, 0.0, 10.0))
-
-
-def test_cached_trapping_queries_reuse_a_bin_across_the_convex_hull(
-    tmp_path: Path,
-) -> None:
-    _two_dimensional_field(tmp_path)
-    field = _field(tmp_path)
-
-    # Both positions fall in the same bin. Only the first is inside z + x <= 40 um.
-    for query in (field.get_trap_e_cached, field.get_trap_h_cached):
+    # The second point is across the hull edge, inside the same old cache bin.
+    for query in (field.get_trap_e, field.get_trap_h):
         assert query(20.01, 0.0, 19.98) == pytest.approx(1.0e8)
-        assert query(20.01, 0.0, 19.999) == pytest.approx(1.0e8)
+        assert query(20.01, 0.0, 19.999) == 0.0
+    assert caplog.text.count("interpolation result is not a finite number") == 2
 
 
 def test_a_high_precision_bias_finds_the_record_of_the_label_its_files_keep(
@@ -735,7 +769,7 @@ def test_a_high_precision_bias_finds_the_record_of_the_label_its_files_keep(
     field = DevsimField("device", bias, [{"name": "top"}], field_directory=tmp_path)
     assert field.has_trapping is False
     with pytest.raises(ValueError, match="has no electron trapping rate"):
-        field.get_trap_e_cached(0.0, 0.0, 25.0)
+        field.get_trap_e(0.0, 0.0, 25.0)
 
 
 def test_a_node_record_with_a_repeated_json_key_is_refused(tmp_path: Path) -> None:
@@ -774,7 +808,7 @@ def test_a_bias_key_is_matched_by_its_value_not_its_spelling(tmp_path: Path) -> 
     assert field.has_trapping is False
     assert field.TrappingRate_n is None
     with pytest.raises(ValueError, match="has no electron trapping rate"):
-        field.get_trap_e_cached(0.0, 0.0, 25.0)
+        field.get_trap_e(0.0, 0.0, 25.0)
 
 
 @pytest.mark.parametrize(
@@ -896,13 +930,13 @@ def test_each_bias_of_a_field_keeps_its_own_trapping_record(tmp_path: Path) -> N
     without = DevsimField("device", -100, [{"name": "top"}], field_directory=tmp_path)
     assert without.has_trapping is False
     with pytest.raises(ValueError, match="has no electron trapping rate"):
-        without.get_trap_e_cached(0.0, 0.0, 25.0)
+        without.get_trap_e(0.0, 0.0, 25.0)
 
     with_trapping = DevsimField(
         "device", -200, [{"name": "top"}], field_directory=tmp_path
     )
     assert with_trapping.has_trapping is True
-    assert with_trapping.get_trap_e_cached(0.0, 0.0, 25.0) == pytest.approx(28.5)
+    assert with_trapping.get_trap_e(0.0, 0.0, 25.0) == pytest.approx(28.5)
 
 
 def _on_mesh(folder: Path, axes: list[str], ends_um: dict[str, tuple[float, float]]) -> None:
@@ -1029,7 +1063,7 @@ def test_bounds_without_a_far_end_leave_the_row_unfolded(tmp_path: Path) -> None
     assert np.isnan(load(None).get_potential(80.0, 0.0, 25.0))
 
 
-def test_get_e_field_cached_stores_finite_field_and_skips_nan_field(
+def test_electric_field_stays_undefined_outside_its_convex_hull(
     tmp_path: Path,
 ) -> None:
     # 2D mesh in [z, x] with a clipped corner at (z=0.005, x=0.010):
@@ -1061,20 +1095,9 @@ def test_get_e_field_cached_stores_finite_field_and_skips_nan_field(
         field_directory=tmp_path,
     )
 
-    finite_key = field._get_index_coords(20.0, 0.0, 10.0)
-    e_finite = field.get_e_field_cached(20.0, 0.0, 10.0)
-    assert e_finite == pytest.approx((0.0, 0.0, -2.0e4))
-    assert finite_key in field.e_field_cache
-    assert field.get_e_field_cached(20.0, 0.0, 10.0) == pytest.approx((0.0, 0.0, -2.0e4))
-    assert field._cache_stats["hits"] == 1
-
-    nan_key = field._get_index_coords(90.0, 0.0, 45.0)
-    e_nan = field.get_e_field_cached(90.0, 0.0, 45.0)
-    assert not all(np.isfinite(e_nan))
-    assert nan_key not in field.e_field_cache
-    assert not all(np.isfinite(field.get_e_field_cached(90.0, 0.0, 45.0)))
-    assert nan_key not in field.e_field_cache
-    assert field._cache_stats["hits"] == 1
+    assert field.get_e_field(20.0, 0.0, 10.0) == pytest.approx((0.0, 0.0, -2.0e4))
+    assert not all(np.isfinite(field.get_e_field(90.0, 0.0, 45.0)))
+    assert field.get_e_field(20.0, 0.0, 10.0) == pytest.approx((0.0, 0.0, -2.0e4))
 
 
 @pytest.mark.parametrize(
