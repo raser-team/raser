@@ -6,6 +6,7 @@ from decimal import Decimal
 from decimal import localcontext
 from fractions import Fraction
 import math
+import sys
 
 from .spectrum import NUCLEAR_MASS_MEV
 
@@ -35,7 +36,7 @@ def tof_energy(distance_m: float, time_s: float) -> float:
             f"an alpha covers distance_m = {distance_m} m in time_s = {time_s} s: "
             f"time_s must exceed light time {light_time} s"
         )
-    if light_time > 0.0 and math.isfinite(light_time):
+    if light_time >= sys.float_info.min and math.isfinite(light_time):
         beta = light_time / time_s
         if math.isfinite(beta) and beta < _HIGH_BETA_THRESHOLD:
             x = (time_s - light_time) / time_s
