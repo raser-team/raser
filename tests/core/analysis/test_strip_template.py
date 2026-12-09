@@ -469,13 +469,14 @@ def test_a_microampere_current_pulse_is_timed_and_integrated_in_fc() -> None:
 
 def test_both_extractors_refuse_a_waveform_short_of_its_windows() -> None:
     """A dense waveform over [-5, 4.85] ns misses the baseline start -10 ns and
-    the signal end 5 ns; the same pulses over [-12, 8] ns are accepted."""
+    the signal end 5 ns, one over [-5, 8] ns the baseline start only; the same
+    pulses over [-12, 8] ns are accepted."""
     from raser.core.analysis.strip_angle.features import (
         FeatureConfig,
         extract_features,
     )
 
-    for start, stop in [(-5.0, 4.85), (-12.0, 8.0)]:
+    for start, stop in [(-5.0, 4.85), (-5.0, 8.0), (-12.0, 8.0)]:
         times_ns = np.linspace(start, stop, 2001)
         two = _current_pulses(times_ns)
         three = two + [two[0]]
@@ -495,7 +496,7 @@ def test_both_extractors_refuse_a_waveform_short_of_its_windows() -> None:
             mode="joint",
             config=FeatureConfig(),
         )
-        if start == -5.0:
+        if start == -5.0:  # short of the signal end, then of the baseline start
             for run in (run_joint, run_single):
                 with pytest.raises(ValueError, match="does not cover the window"):
                     run()
@@ -507,7 +508,7 @@ def test_metrics_refuse_a_non_finite_truth_candidate_or_width() -> None:
     """A NaN candidate angle, a NaN truth or an infinite region width is an
     error naming the event and the field, not a sample of the statistics."""
     truth = {0: (0.2, 0.1), 1: (0.2, 0.1)}
-    records = {0: {}, 1: {}}
+    records: dict[int, dict] = {0: {}, 1: {}}
     features = [SimpleNamespace(values=np.zeros(3))] * 2
     bad = _metric_row(1)
     bad["candidate"]["angle_deg"] = float("nan")
@@ -530,3 +531,20 @@ def test_metrics_refuse_a_non_finite_truth_candidate_or_width() -> None:
         metrics.evaluate(
             {}, [_metric_row(0), slipped], features, records, truth, _ZeroLoss()
         )
+
+
+def test_the_signal_window_is_integrated_from_edge_to_edge() -> None:
+    """A -1 mV step from -0.9 ns, sampled every 0.1 ns off the window edges,
+    has the area 1 mV * (5 - (-0.5)) ns = 5.5 mV ns over the signal window."""
+    times_ns = np.arange(-12.03, 8.0, 0.1)
+    step = np.where(times_ns > -0.9, -1.0, 0.0)
+    f = joint_features(
+        [times_ns * 1e-9] * 2,
+        [step, step],
+        POSITIONS,
+        config=JointFeatureConfig(),
+        waveform_kind="frontend_mV",
+    )
+    assert f.diagnostics["negative_integrals"] == pytest.approx(
+        [5.5, 5.5], rel=1e-12, abs=0
+    )
