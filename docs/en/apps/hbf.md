@@ -12,7 +12,7 @@ $$\text{p} + {}^{11}\text{B} \longrightarrow 3\,{}^{4}\text{He} + 8.68\ \text{Me
 
 where:
 
-- $t_0$: fusion reaction time, $\text{s}$, $0$ in the simulation; $L_{\text{ToF}}$ is the flight distance from the target source to the entrance surface of the pixel device, $\text{m}$;
+- $t_0$: fusion reaction time, $\text{s}$, $0$ in the simulation; $L_{\text{ToF}}$ is the flight distance from the target source to the entrance surface of the pixel device, $\text{m}$ (only axial setups with pure `gap` items between `source` and the first slot and no custom `source.at`/`towards` are accepted, otherwise an error is raised);
 - $m_{\alpha} c^2$, $E_{\alpha}$: rest energy ($3727.379\ \text{MeV}$) and kinetic energy of the $\alpha$ particle, $\text{MeV}$; $c = 299792458\ \text{m/s}$. The non-relativistic $L_{\text{ToF}}\sqrt{m_{\alpha}/2E_{\alpha}}$ is $29$ to $70\ \text{ps}$ short over $1\ \text{m}$ at $1$ to $5.8\ \text{MeV}$;
 - $t_{\text{hit}}$: hit time of the $\alpha$ particle, the threshold-crossing time `ToA` of the hit pad (the pad of the largest amplitude), $\text{s}$; $E_{\text{ToF}}$ is the kinetic energy it gives over the flight distance, $\text{MeV}$;
 - $N_k(t, t + \Delta t)$: number of hits on pad $k$ in the time bin $[t, t + \Delta t)$, count, that is the hits with $t \le t_{\text{hit}} < t + \Delta t$; a hit exactly on an edge counts in the bin to its right and the latest hit lies in the last bin; each event is one $\alpha$ and gives one hit, pile-up is not handled; a hit without `ToA` counts in `hits` but not in $N_k$;
@@ -109,7 +109,7 @@ The user-configurable keys are listed below. "Value in Example" lists the values
 | `trigger.mode`, `trigger.source`, `trigger.slope` | `"edge"`, `"CH1"`, `"rising"` | None | Trigger on the rising edge of `CH1` |
 | `trigger.level_V` | `null` | $\text{V}$ | The level is set once from the waveforms of each job, the baseline plus 5 times the noise (see [the trigger stage](../stages/trigger.md#level-from-the-waveforms)); with a noise rms of $2.2$ to $2.7\ \text{mV}$ the level is about $11$ to $14\ \text{mV}$ |
 | `reconstruction.threshold`, `reconstruction.amplitude_threshold` | `10.0`, `10.0` | $\text{mV}$ | Threshold-crossing timing threshold and cluster-seed channel amplitude threshold for pixel waveforms (events recorded by `trigger` in which a seed is found are marked as `selected`) |
-| `analysis.time_bin_ns` | `1.0` | $\text{ns}$ | The time bin $\Delta t$ of the flux of Eq. (1); must be a finite positive real number (non-boolean and still positive when converted to seconds), or an error is raised before writing outputs |
+| `analysis.time_bin_ns` | `1.0` | $\text{ns}$ | The time bin $\Delta t$ of the flux of Eq. (1); must be a finite positive real number (non-boolean, still positive when converted to seconds, and producing at most $10^7$ time-bin × pad cells), or an error is raised before writing outputs |
 
 All other underlying physical and numerical parameters (4H-SiC electron-hole pair creation energy `7.83 eV` (A. Gsponer et al., NIM A 1064 (2024) 169412, doi:10.1016/j.nima.2024.169412) and Fano factor `0.128` (S. K. Chaudhuri, K. J. Zavalla, K. C. Mandal, Appl. Phys. Lett. 102 (2013) 031109, doi:10.1063/1.4776703), drift time-window and time-step profiles, `ngspice` noise-analysis lower frequency bound `1e3 Hz` and temperature `27 °C`) are hardcoded in the `core` modules. Mobility models are registered by name and selected by name in the device file; 4H-SiC uses `"Das"` by default.
 

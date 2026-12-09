@@ -12,7 +12,7 @@ $$\text{p} + {}^{11}\text{B} \longrightarrow 3\,{}^{4}\text{He} + 8.68\ \text{Me
 
 其中：
 
-- $t_0$：聚变反应发生时刻，$\text{s}$，模拟里取 $0$；$L_{\text{ToF}}$ 为靶源到像素器件入射面的飞行距离，$\text{m}$；
+- $t_0$：聚变反应发生时刻，$\text{s}$，模拟里取 $0$；$L_{\text{ToF}}$ 为靶源到像素器件入射面的飞行距离，$\text{m}$（仅支持 `along_beam` 中 `source` 到首个槽位间全为 `gap` 且无自定义 `source.at`/`towards` 的轴向装置，否则报错）；
 - $m_{\alpha} c^2$、$E_{\alpha}$：$\alpha$ 粒子静止能量（$3727.379\ \text{MeV}$）与动能，$\text{MeV}$；$c = 299792458\ \text{m/s}$。用非相对论的 $L_{\text{ToF}}\sqrt{m_{\alpha}/2E_{\alpha}}$ 在 $1$ 至 $5.8\ \text{MeV}$、$1\ \text{m}$ 上会短 $29$ 至 $70\ \text{ps}$；
 - $t_{\text{hit}}$：$\alpha$ 粒子的击中时刻，取被击中焊盘（幅度最大的焊盘）的过阈时刻 `ToA`，$\text{s}$；$E_{\text{ToF}}$ 是它按飞行距离反推的动能，$\text{MeV}$；
 - $N_k(t, t + \Delta t)$：焊盘 $k$ 在时间箱 $[t, t + \Delta t)$ 内的击中数，个，即 $t \le t_{\text{hit}} < t + \Delta t$ 的击中；恰好落在边界上的击中计入右侧的箱，最晚的击中落在最后一个箱内；每个事例一颗 $\alpha$，只记一个击中，不处理堆积；没有 `ToA` 的击中只计入 `hits`，不进 $N_k$；
@@ -109,7 +109,7 @@ raser hbf
 | `trigger.mode`, `trigger.source`, `trigger.slope` | `"edge"`, `"CH1"`, `"rising"` | 无 | 在 `CH1` 上升沿触发 |
 | `trigger.level_V` | `null` | $\text{V}$ | 电平由每个作业的波形各定一次，取基线加 5 倍噪声（见[触发环节](../stages/trigger.md#由波形定电平)）；噪声均方根 $2.2$ 至 $2.7\ \text{mV}$，电平约 $11$ 至 $14\ \text{mV}$ |
 | `reconstruction.threshold`, `reconstruction.amplitude_threshold` | `10.0`, `10.0` | $\text{mV}$ | 像素波形过阈定时阈值与团簇种子通道幅度阈值（在被 `trigger` 记录的事例里找到种子的记为 `selected`） |
-| `analysis.time_bin_ns` | `1.0` | $\text{ns}$ | 式 (1) 流强的时间箱宽 $\Delta t$，须为正有限实数（非布尔且换算为秒后大于零），否则在写结果前报错 |
+| `analysis.time_bin_ns` | `1.0` | $\text{ns}$ | 式 (1) 流强的时间箱宽 $\Delta t$，须为正有限实数（非布尔、换算为秒后大于零，且所涉时间箱数乘焊盘数不超过 $10^7$），否则在写结果前报错 |
 
 其余底层物理与数值参数（4H-SiC 电子-空穴对产生能 `7.83 eV`（A. Gsponer et al., NIM A 1064 (2024) 169412, doi:10.1016/j.nima.2024.169412）与 Fano 因子 `0.128`（S. K. Chaudhuri, K. J. Zavalla, K. C. Mandal, Appl. Phys. Lett. 102 (2013) 031109, doi:10.1063/1.4776703）、漂移时间窗与时间步长档位、`ngspice` 噪声分析频率下限 `1e3 Hz` 与温度 `27 °C`）写死在 `core` 各模块代码里。迁移率模型按名字注册，器件文件按名字选用；4H-SiC 缺省选用 `"Das"`。
 

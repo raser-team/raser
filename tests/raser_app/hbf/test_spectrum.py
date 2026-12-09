@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
+from decimal import localcontext
+from fractions import Fraction
 import math
 
 import numpy as np
@@ -82,3 +85,20 @@ def test_tof_energy_handles_huge_finite_inputs_without_overflow() -> None:
     assert math.isfinite(energy)
     assert energy == pytest.approx(expected, rel=1e-12)
     assert energy == pytest.approx(226.445755365, rel=1e-6)
+
+
+def test_tof_energy_matches_high_precision_reference_near_light_speed_and_subnormals() -> None:
+    cases = [
+        (1.0, float(np.nextafter(1.0 / SPEED_OF_LIGHT, np.inf))),
+        (1.1e-315, 1.0e-323),
+    ]
+    for distance_m, time_s in cases:
+        beta_exact = Fraction(distance_m) / (Fraction(299792458) * Fraction(time_s))
+        with localcontext() as ctx:
+            ctx.prec = 100
+            beta_d = Decimal(beta_exact.numerator) / Decimal(beta_exact.denominator)
+            expected = float(
+                Decimal.from_float(NUCLEAR_MASS_MEV["alpha"])
+                * (Decimal(1) / (Decimal(1) - beta_d * beta_d).sqrt() - Decimal(1))
+            )
+        assert tof_energy(distance_m, time_s) == pytest.approx(expected, rel=1e-12)

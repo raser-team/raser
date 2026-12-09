@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 import sys
 import warnings
 
@@ -11,6 +12,7 @@ import pytest
 
 from raser.core.reconstruction.event_table import EventTable
 from raser_app.hbf.analysis import analyse
+from raser_app.hbf.analysis import flight_distance
 from raser_app.hbf.analysis import flux
 from raser_app.hbf.analysis import hit_rows
 from raser_app.hbf.analysis import write_hbf_point
@@ -241,3 +243,56 @@ def test_the_largest_finite_edge_is_a_valid_time_bin_without_warnings() -> None:
     assert edges.tolist() == [0.0, dt]
     assert counts.tolist() == [1]
     assert rate.tolist() == [1.0 / (1.0e-4 * dt)]
+
+
+def test_flight_distance_refuses_custom_source_placement_and_intervening_objects(
+    tmp_path: Path,
+) -> None:
+    for label, g4setup in (
+        (
+            "custom_at",
+            {
+                "source": {"name": "fusion/pB11_alpha", "at": [0, 0, 500000]},
+                "along_beam": ["source", {"gap": 1000000}, {"slot": "Device"}],
+            },
+        ),
+        (
+            "custom_towards",
+            {
+                "source": {"name": "fusion/pB11_alpha", "towards": [0, 0, 1000000]},
+                "along_beam": ["source", {"gap": 1000000}, {"slot": "Device"}],
+            },
+        ),
+        (
+            "intervening_object",
+            {
+                "source": {"name": "fusion/pB11_alpha"},
+                "along_beam": [
+                    "source",
+                    {"gap": 500000},
+                    {"object": "foil"},
+                    {"gap": 500000},
+                    {"slot": "Device"},
+                ],
+            },
+        ),
+    ):
+        exp = tmp_path / label
+        node = exp / "nodes" / "deposit" / "d1"
+        node.mkdir(parents=True)
+        (node / "node.json").write_text(
+            json.dumps({"inputs": {"components": {"g4setup": g4setup}}})
+        )
+        with pytest.raises(ValueError, match="flight_distance"):
+            flight_distance(exp, {"deposit": "d1"})
+
+
+def test_flux_refuses_excessive_bin_allocation() -> None:
+    with pytest.raises(ValueError, match=r"analysis\.time_bin_ns"):
+        flux(
+            np.array([50.0e-9, 60.0e-9]),
+            np.array([0, 0]),
+            ["pad1"],
+            {"pad1": 1.0e-4},
+            1.0e-21,
+        )

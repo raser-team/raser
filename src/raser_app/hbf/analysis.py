@@ -65,11 +65,19 @@ def flight_distance(experiment, nodes):
     experiment, nodes : a job as lifecycle hands it out, the experiment folder
         and the node of each of its slices.
 
-    The gaps between the source and the first slot of the g4setup the deposit
-    slice ran with are summed [um] and converted to m.
+    Only axial setups whose source has no explicit ``at``/``towards`` placement
+    and whose ``along_beam`` holds only ``gap`` items between ``"source"`` and
+    the first ``slot`` are supported; those gaps are summed [um] and converted
+    to m.
     """
     path = node_dir(experiment, "deposit", nodes["deposit"]) / "node.json"
-    along_beam = json.loads(path.read_text())["inputs"]["components"]["g4setup"]["along_beam"]
+    g4setup = json.loads(path.read_text())["inputs"]["components"]["g4setup"]
+    source = g4setup.get("source")
+    if isinstance(source, dict) and ("at" in source or "towards" in source):
+        raise ValueError(
+            f"{path}: hbf flight_distance does not support custom source.at/towards placement"
+        )
+    along_beam = g4setup["along_beam"]
     if "source" not in along_beam:
         raise ValueError(f"{path}: the along_beam of the g4setup holds no source followed by a slot: {along_beam}")
     distance = 0.0
@@ -78,10 +86,16 @@ def flight_distance(experiment, nodes):
         if isinstance(item, dict) and "slot" in item:
             slot = True
             break
-        if isinstance(item, dict) and "gap" in item:
+        if isinstance(item, dict) and "gap" in item and len(item) == 1:
             distance += item["gap"]
+        else:
+            raise ValueError(
+                f"{path}: hbf flight_distance supports only gaps between source and the first slot, got {item!r}"
+            )
     if not slot:
         raise ValueError(f"{path}: the along_beam of the g4setup holds no source followed by a slot: {along_beam}")
+    if distance <= 0.0:
+        raise ValueError(f"{path}: hbf flight_distance must be positive, got {distance} um")
     return distance * 1.0e-6
 
 
@@ -174,6 +188,13 @@ def flux(times, pads, names, areas, time_bin):
     first = int(indices.min())
     last = int(indices.max())
     n = last - first + 1
+    max_flux_cells = 10_000_000
+    cells = n * max(len(names), 1)
+    if cells > max_flux_cells:
+        raise ValueError(
+            f"analysis.time_bin_ns requires {n} time bins across {len(names)} pads "
+            f"({cells} cells), exceeding limit {max_flux_cells}"
+        )
     with np.errstate(over="ignore", under="ignore"):
         edges = np.arange(first, last + 2, dtype="int64") * time_bin
     # np.spacing of the largest finite float64 is inf; its predecessor has the
@@ -297,6 +318,14 @@ def write_hbf_point(jobs, folder, time_bin):
         }
     result["pads"] = pads
     result["tof"] = {"distance_m": distance, "time_bin_s": time_bin}
+
+    finite = np.isfinite(hits["ToA"])
+    flux_data = (
+        flux(hits["ToA"][finite], hits["pad"][finite], names, areas, time_bin)
+        if np.any(finite)
+        else None
+    )
+
     (folder / "result.json").write_text(json.dumps(result, indent=2) + "\n")
 
     with h5py.File(folder / "hits.h5", "w") as file:
@@ -306,11 +335,10 @@ def write_hbf_point(jobs, folder, time_bin):
             file[name] = hits[name]
         file.attrs.create("pads", names, dtype=h5py.string_dtype())
 
-    finite = np.isfinite(hits["ToA"])
     pictures = folder / "plots"
     nanosecond = 1.0e-9
-    if np.any(finite):
-        edges, per_pad = flux(hits["ToA"][finite], hits["pad"][finite], names, areas, time_bin)
+    if flux_data is not None:
+        edges, per_pad = flux_data
 
         figure, axes = figures.new(rows=len(names))
         axes = np.atleast_1d(axes)
