@@ -102,7 +102,13 @@ raser reco work/my-PiN/signal
 
 1. **多位置预检**：给了位置且该位置本作业没有输入波形时，直接返回 `{"events": 0}`。
 2. **调用重建**：`reconstruct(数字波形, 被记录事例, 输出事件表, float(threshold), float(amplitude_threshold), tuple(float(part) for part in fractions), edge)`。
-3. **读入被记录事例的数字波形**：读 `trigger.h5` 的数据集 `event`，从 `digitizer.h5` 取出这些事例的码，按 $V = (\texttt{code} - 2^{N-1} + 0.5)\cdot\texttt{lsb\_V} + \texttt{offset\_V}$ 换回电压（单位 $\text{V}$，$N$ 为属性 `bits`）；理想示波器写出的文件没有 `code`，直接取它存下的 `voltage`（单位 $\text{V}$）；每个电极第 $k$ 个点（从 `0` 起）的时刻为该电极的 `t0` $+ k\cdot$`sampling_period`（单位 $\text{s}$）。脉冲方向取 `digitizer.h5` 的属性 `pulse_edge`。数字波形的格式见[数字化环节（`stages/digitizer`）](digitizer.md)。
+3. **读入被记录事例的数字波形**：读 `trigger.h5` 的数据集 `event`，从 `digitizer.h5` 取出这些事例的码，按 $V = (\texttt{code} - 2^{N-1} + 0.5)\cdot\texttt{lsb\_V} + \texttt{offset\_V}$ 换回电压（单位 $\text{V}$，$N$ 为属性 `bits`）；理想示波器写出的文件没有 `code`，直接取它存下的 `voltage`（单位 $\text{V}$）；每个电极第 $k$ 个点（从 `0` 起）的时刻为该电极的 `t0` $+ k\cdot$`sampling_period`（单位 $\text{s}$）。脉冲方向取 `digitizer.h5` 的属性 `pulse_edge`。`digitizer.h5` 里一个事例也没有时抛出
+
+   ```text
+   ValueError: <digitizer.h5 的路径> holds no event
+   ```
+
+   检查同一作业 `digitizer` 节点及其上游 `readout`、`current` 节点写出的事例数。数字波形的格式见[数字化环节（`stages/digitizer`）](digitizer.md)。
 4. **选定脉冲方向（`chosen_edges(edge, waveforms.pulse_edge, waveforms.electrodes)`）**：
    - `edge is None` 时，返回 `list(waveforms.pulse_edge)` 和空提示列表。
    - `edge` 不在 `EDGE_SIGN` 里时抛出
@@ -116,7 +122,7 @@ raser reco work/my-PiN/signal
 5. **换算阈值、提取特征（`event_table`）**：
    - 传入 `threshold * MILLIVOLT` 与 `amplitude_threshold * MILLIVOLT`（单位 $\text{V}$）。
    - `fractions` 里有不在 $(0, 1)$ 开区间内的元素时抛出 `ValueError: fractions <非法列表>: a constant fraction lies between 0 and 1`。
-   - 触发文件中的事例列表为空时，调用 `empty_signal_event_table`，沿用同一组阈值、电极、边沿和恒比比例。
+   - 触发文件中的事例列表为空时，打印 `<trigger.h5 的路径>: the trigger recorded 0 of <N> events: the event table is empty`（`<N>` 是 `trigger.h5` 的属性 `events_seen`，即 `digitizer.h5` 见过的事例数），照常写出零行表、退出码 0，本点的分析继续；触发条件由 `trigger` 环节在同一份作业日志里打出。调用 `empty_signal_event_table`，沿用同一组阈值、电极、边沿和恒比比例。
    - 对每个事例每个存了波形的电极调用 `net_pulse(samples, baseline_points)`，`baseline_points` 为 $N_{\text{base}}$。采样点数 `<= N_base` 时抛出 `ValueError: <点数> samples, not more than the <baseline_points> of the baseline`，检查模拟时间窗长度与采样间隔 `sampling_period` 是否太短。点数大于 $N_{\text{base}}$ 时扣除前 $N_{\text{base}}$ 点均值 `baseline`（$\text{V}$）、求前 $N_{\text{base}}$ 点总体标准差 `noise`（$\text{V}$），乘以 `EDGE_SIGN[edge]` 翻正后由 `electrode_row` 与 `cluster` 算出单电极特征和跨电极团簇，组成 `EventTable`。
 6. **写出（`write_event_table(path, table)`）**。有独立条或焊盘几何时，先加入位置列，再把 `EventTable` 写进 `reconstruction.h5`。
 

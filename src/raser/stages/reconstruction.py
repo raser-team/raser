@@ -42,7 +42,8 @@ MILLIVOLT = 1.0e-3  # V
 def recorded_waveforms(digitizer_path, trigger_path):
     """The digitized waveforms of the events the trigger recorded, their
     voltages [V], decoded for a real digitizer or read directly for an ideal one.
-    The k-th sample of an electrode, from 0, is at its t0 + k sampling_period [s]."""
+    The k-th sample of an electrode, from 0, is at its t0 + k sampling_period [s].
+    A digitizer file without events is a ValueError."""
     recorded = set(read_triggered(trigger_path).event.tolist())
     try:
         digitized = read_digitized(digitizer_path)
@@ -50,6 +51,8 @@ def recorded_waveforms(digitizer_path, trigger_path):
         if recorded:
             raise ValueError(f"{digitizer_path}: triggered events {sorted(recorded)} have no digitized waveforms") from error
         raise
+    if not digitized.events:
+        raise ValueError(f"{digitizer_path} holds no event")
     missing = recorded.difference(record.event for record in digitized.events)
     empty = set()
     for record in digitized.events:
@@ -109,8 +112,12 @@ def tabulate(waveforms, source, path, threshold, amplitude_threshold, fractions,
 
 def reconstruct(digitizer_path, trigger_path, path, threshold, amplitude_threshold, fractions, edge, *, device=None):
     """Write the table of the events of one job the trigger recorded into
-    `path`, as `tabulate` does of their digitized waveforms."""
+    `path`, as `tabulate` does of their digitized waveforms.
+    A trigger that recorded none of the events leaves an empty table and a note."""
     waveforms = recorded_waveforms(digitizer_path, trigger_path)
+    if not waveforms.events:
+        seen = read_triggered(trigger_path).events_seen
+        print(f"{trigger_path}: the trigger recorded 0 of {seen} events: the event table is empty")
     return tabulate(waveforms, digitizer_path, path, threshold, amplitude_threshold, fractions, edge, device=device)
 
 

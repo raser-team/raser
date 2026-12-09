@@ -5,6 +5,7 @@ import pytest
 from raser.core.digitizer.digital_waveforms import DigitizerFileSettings
 from raser.core.digitizer.digital_waveforms import EventDigitized
 from raser.core.digitizer.digital_waveforms import append_digitized
+from raser.core.digitizer.digital_waveforms import create_digitized
 from raser.core.digitizer.job import write_digitized
 from raser.core.digitizer.settings import DigitizerSettings
 from raser.core.readout.waveforms import EventWaveforms
@@ -461,3 +462,48 @@ def test_event_holds_only_the_strips_it_has_a_signal_on(tmp_path) -> None:
     assert rows["selected"].tolist() == [True, False]
     assert list(rows["cluster_size"]) == [2, 0]
     assert rows["cluster_center"][0] == pytest.approx((1 * 10 + 2 * 5) / 15)
+
+
+# Deliberate changes: the note removed, the electrode columns left
+# one-dimensional, the check of an empty digitizer file removed.
+def test_events_the_trigger_records_none_of_give_an_empty_table_and_a_note(tmp_path, capsys) -> None:
+    node = tmp_path / "node"
+    node.mkdir()
+    _digitized(node / "digitizer.h5", {
+        0: {"left": (0.0, 1.0), "right": (0.0, 0.5)},
+        1: {"left": (0.5e-9, 1.0), "right": (0.5e-9, 0.5)},
+        2: {"left": (1.0e-9, 1.0), "right": (1.0e-9, 0.5)},
+    })
+    _triggered(node / "trigger.h5", [], 3)
+
+    reconstruction.reconstruct(
+        node / "digitizer.h5", node / "trigger.h5", node / "reconstruction.h5",
+        3.0, 5.0, FRACTIONS, None,
+    )
+
+    rows = read_event_table(node / "reconstruction.h5").columns
+    assert rows["event"].shape == (0,)
+    assert rows["amplitude"].shape == (0, 2)
+    assert rows["CFD"].shape == (0, 2, len(FRACTIONS))
+    assert (
+        f"{node / 'trigger.h5'}: the trigger recorded 0 of 3 events: the event table is empty"
+        in capsys.readouterr().out
+    )
+
+
+def test_a_digitizer_file_without_events_is_an_error(tmp_path) -> None:
+    digitizer = tmp_path / "digitizer.h5"
+    create_digitized(
+        digitizer, ["left", "right"],
+        DigitizerFileSettings(PERIOD, LSB, 0.0, BITS, 4, "toy", BEFORE * PERIOD, "config"),
+        ["falling", "falling"],
+    )
+    _triggered(tmp_path / "trigger.h5", [], 0)
+
+    with pytest.raises(ValueError) as error:
+        reconstruction.reconstruct(
+            digitizer, tmp_path / "trigger.h5", tmp_path / "reconstruction.h5",
+            3.0, 5.0, FRACTIONS, None,
+        )
+
+    assert str(error.value) == f"{digitizer} holds no event"

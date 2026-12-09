@@ -102,7 +102,13 @@ When `reconstruction.hits` of the experiment is `"deposit"` (see [Experiment cla
 
 1. **Multi-position pre-check**: When a position is given and that position has no input waveform in the current job, return `{"events": 0}` immediately.
 2. **Invoke reconstruction**: `reconstruct(digital_waveforms, recorded_events, output_event_table, float(threshold), float(amplitude_threshold), tuple(float(part) for part in fractions), edge)`.
-3. **Read digital waveforms of recorded events**: Read the `event` dataset from `trigger.h5`, fetch the codes of those events from `digitizer.h5`, and convert them back to voltage (in $\text{V}$) via $V = (\texttt{code} - 2^{N-1} + 0.5)\cdot\texttt{lsb\_V} + \texttt{offset\_V}$ (where $N$ is the `bits` attribute); an ideal oscilloscope's file has no `code`, and its stored `voltage` (in $\text{V}$) is taken directly; the timestamp of the $k$-th sample (0-based) of each electrode is that electrode's `t0` $+ k\cdot$`sampling_period` (in $\text{s}$). Pulse edge directions are taken from the `pulse_edge` attribute of `digitizer.h5`. See [Digitization Stage (`stages/digitizer`)](digitizer.md) for the digital waveform format.
+3. **Read digital waveforms of recorded events**: Read the `event` dataset from `trigger.h5`, fetch the codes of those events from `digitizer.h5`, and convert them back to voltage (in $\text{V}$) via $V = (\texttt{code} - 2^{N-1} + 0.5)\cdot\texttt{lsb\_V} + \texttt{offset\_V}$ (where $N$ is the `bits` attribute); an ideal oscilloscope's file has no `code`, and its stored `voltage` (in $\text{V}$) is taken directly; the timestamp of the $k$-th sample (0-based) of each electrode is that electrode's `t0` $+ k\cdot$`sampling_period` (in $\text{s}$). Pulse edge directions are taken from the `pulse_edge` attribute of `digitizer.h5`. When `digitizer.h5` holds no event, raise
+
+   ```text
+   ValueError: <path of digitizer.h5> holds no event
+   ```
+
+   and check the numbers of events written by the job's `digitizer` node and its upstream `readout` and `current` nodes. See [Digitization Stage (`stages/digitizer`)](digitizer.md) for the digital waveform format.
 4. **Select pulse edge direction (`chosen_edges(edge, waveforms.pulse_edge, waveforms.electrodes)`)**:
    - When `edge is None`, return `list(waveforms.pulse_edge)` and an empty notice list.
    - When `edge` is not in `EDGE_SIGN`, raise:
@@ -116,7 +122,7 @@ When `reconstruction.hits` of the experiment is `"deposit"` (see [Experiment cla
 5. **Convert thresholds and extract features (`event_table`)**:
    - Pass `threshold * MILLIVOLT` and `amplitude_threshold * MILLIVOLT` (in $\text{V}$).
    - If any element of `fractions` lies outside the open interval $(0, 1)$, raise `ValueError: fractions <invalid_list>: a constant fraction lies between 0 and 1`.
-   - When the trigger file contains zero events, call `empty_signal_event_table` with the same thresholds, electrodes, edges, and fractions.
+   - When the trigger file contains zero events, print `<path of trigger.h5>: the trigger recorded 0 of <N> events: the event table is empty` (where `<N>` is the `events_seen` attribute of `trigger.h5`, the number of events `digitizer.h5` saw), write the zero-row table as usual with exit code 0, and let the analysis of the point go on; the trigger condition is printed by the `trigger` stage in the same job log. Call `empty_signal_event_table` with the same thresholds, electrodes, edges, and fractions.
    - Call `net_pulse(samples, baseline_points)` on every stored electrode waveform of every event, with `baseline_points` equal to $N_{\text{base}}$. If the number of samples is `<= N_base`, raise `ValueError: <count> samples, not more than the <baseline_points> of the baseline`; check whether the simulation time window or sampling interval `sampling_period` is too short. When the sample count exceeds $N_{\text{base}}$, subtract the mean of the first $N_{\text{base}}$ samples as `baseline` ($\text{V}$), compute the population standard deviation of the first $N_{\text{base}}$ samples as `noise` ($\text{V}$), multiply by `EDGE_SIGN[edge]` to flip positive, and compute single-electrode features and cross-electrode clusters via `electrode_row` and `cluster`, assembling an `EventTable`.
 6. **Write output (`write_event_table(path, table)`)**. Add the position columns for independent strip or pad geometry, then write the `EventTable` to `reconstruction.h5`.
 
