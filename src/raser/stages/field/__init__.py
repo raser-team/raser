@@ -93,13 +93,20 @@ def _weighting_written(folder, device, bias):
     )
 
 
+def _effective_device(options, device):
+    """Apply an optional bandgap_narrowing override from field/config.json to `device`."""
+    if "bandgap_narrowing" not in options:
+        return device
+    return {**device, "bandgap_narrowing": options["bandgap_narrowing"]}
+
+
 def _settings(options, device):
     """The settings of the field a command or a run of the chain asks for,
     that with what the solve reads name its node: the bias (that of the TCAD
     file for an imported field, else the one given, else the device's), the
     irradiation flux (the device's when none is given), the mode, the linear
     solver, the content of the TCAD file and whether it is flipped."""
-    my_d = signal_device(device)
+    my_d = signal_device(_effective_device(options, device))
     if options.get("mode") is None:
         raise ValueError("config.json has no field.mode")
     bias = options.get("bias")
@@ -140,13 +147,16 @@ def find(settings, device):
         # "field" in its file, does not say which it was solved with.
         if settings["imported"] is None and "field" not in read["keys"]:
             continue
-        # A DEVSIM node solved before the solve took its mobility from the
-        # Material of the device does not say which mobility model it used;
-        # the HEMT solve has its own transport and reads none.
+        # A DEVSIM node solved before the solve took its mobility or bandgap
+        # narrowing from the device does not say which models it used;
+        # the HEMT solve has its own transport and reads neither.
         if (
             settings["imported"] is None
             and my_d.device_dict.get("hemt_physics", {}).get("transport_model") != "drift_diffusion_v1"
-            and "mobility_model" not in read["attributes"]
+            and (
+                "mobility_model" not in read["attributes"]
+                or "bandgap_narrowing" not in read["attributes"]
+            )
         ):
             continue
         if not changed(read, my_d):
@@ -347,7 +357,8 @@ def solve(kwargs):
         raise NotImplementedError(
             f"the {kwargs['mode']} mode of a field is not there yet: only `--mode full` is"
         )
-    device = kwargs["_files"]["device"]
+    device = _effective_device(kwargs, kwargs["_files"]["device"])
+    kwargs = {**kwargs, "_files": {**kwargs["_files"], "device": device}}
     asked = _settings(kwargs, device)
     folder = find(asked, device)
     inputs = None
@@ -442,7 +453,8 @@ def outdated(old, record):
     read from the device."""
     if old["options"] != record["options"]:
         return "another irradiation flux or another mode"
-    device, before = record["files"]["device"], old["files"]["device"]
+    device = _effective_device(record["options"], record["files"]["device"])
+    before = _effective_device(old["options"], old["files"]["device"])
     if device.get("field") != before.get("field"):
         return 'other settings under "field" in the device file'
     if "read" not in old:
@@ -564,7 +576,7 @@ def ready(options, files):
     `raser field` has to solve it: there is none under its settings for the
     device as it is, or the one there is has no field at the bias of the
     point, or not the weighting field and the capacitances of every electrode."""
-    device = files["device"]
+    device = _effective_device(options, files["device"])
     asked = _settings(options, device)
     folder = find(asked, device)
     if folder is None:
