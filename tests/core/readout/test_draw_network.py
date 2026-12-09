@@ -1,6 +1,7 @@
 import json
 
 import matplotlib.pyplot as plt
+import numpy as np
 import pytest
 
 from raser.core.current.cal_current import electrode_names
@@ -13,6 +14,7 @@ from raser.core.field.resistive_layer import shares
 from raser.core.readout.draw_network import layout
 from raser.core.readout.draw_network import layout_geometry
 from raser.core.readout.draw_network import schematic
+from raser.core.readout.draw_network import waveforms
 
 PNG = b"\x89PNG\r\n\x1a\n"
 
@@ -234,6 +236,39 @@ def test_layout_refuses_malformed_grounded_contact_format():
     bad_grid = Detector("LBNL-SiC-AC-LGAD", content)
     with pytest.raises(ValueError, match="2D resistive layer"):
         layout_geometry(bad_grid)
+
+
+def test_waveforms_of_coincident_readouts_differ_in_linestyle(tmp_path, monkeypatch):
+    """Pads symmetric about the impulse carry identical waveforms; the three
+    lines must still differ in style, or the last one hides the first."""
+    from raser.supports import figures
+
+    captured = {}
+    real_save = figures.save
+
+    def spy_save(figure, folder, name, *suffixes):
+        lines = figure.axes[0].get_lines()
+        captured["linestyles"] = [line.get_linestyle() for line in lines]
+        captured["waveforms"] = [np.array(line.get_ydata()) for line in lines]
+        return real_save(figure, folder, name, *suffixes)
+
+    monkeypatch.setattr(figures, "save", spy_save)
+
+    bins = 40
+    voltage = np.zeros((3, bins))
+    # pad1 and pad3 are symmetric about the impulse and coincide; pad2 differs.
+    voltage[0, 5] = 3.0e-3
+    voltage[1, 5] = -1.0e-3
+    voltage[2, 5] = 3.0e-3
+
+    png = waveforms(voltage, ("pad1", "pad2", "pad3"), 5e-12, tmp_path)
+
+    assert png == tmp_path / "network_waveforms.png"
+    _assert_figure(png, tmp_path / "network_waveforms.pdf")
+    assert len(captured["linestyles"]) == 3
+    assert len(set(captured["linestyles"])) == 3
+    assert np.array_equal(captured["waveforms"][0], captured["waveforms"][2])
+    assert not np.array_equal(captured["waveforms"][0], captured["waveforms"][1])
 
 
 def test_schematic_of_a_small_row_coupled_row_and_small_grid_is_drawn(tmp_path):

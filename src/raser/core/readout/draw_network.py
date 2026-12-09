@@ -22,6 +22,11 @@ MAX_SCHEMATIC_1D_NODES = 40
 MAX_SCHEMATIC_2D_NODES = 16
 MAX_SCHEMATIC_ELEMENTS = 80
 
+# The line styles of the read-out waveforms, cycled over the read-outs. Pads
+# symmetric about the impulse carry identical waveforms, and a later line in
+# the same style as an earlier one would hide it completely.
+WAVEFORM_LINESTYLES = ("-", "--", "-.", ":")
+
 # where the elements of the network are drawn, by the start of their names
 HINTS = (
     (("Rxlayer_", "Rlayer_"), "right"),
@@ -72,6 +77,10 @@ def waveforms(voltage, electrodes, dt, folder):
     dt : width of a time bin [s].
     folder : where the figure is written.
 
+    Each read-out takes its colour from the Okabe-Ito palette and its line
+    style from WAVEFORM_LINESTYLES, so that read-outs with identical waveforms
+    stay apart.
+
     The time axis reaches 1.5 times the last moment at which a read-out is
     above 1 % of the largest absolute voltage, at most the whole window; a
     window of zeros is drawn whole.
@@ -86,6 +95,7 @@ def waveforms(voltage, electrodes, dt, folder):
             time_ns,
             voltage[number] / figures.UNIT["mV"],
             color=colors[number],
+            linestyle=WAVEFORM_LINESTYLES[number % len(WAVEFORM_LINESTYLES)],
             label=name,
         )
     peak = np.abs(voltage).max()
