@@ -70,7 +70,7 @@ Induced current on the readout electrode for the same event: electron component,
 
 ![SantaCruz amplifier schematic](../images/readout/schematic-SantaCruz.png)
 
-Amplifier noise is also computed in this step and superimposed on the output waveform. The amplifier schematic above is not produced by `raser signal`; draw it separately with `raser readout --draw schematic examples/HPK-Si-PiN/signal` (or the corresponding experiment folder), which writes to `work/afe/<chain>/plots/schematic.png` (here `<chain>` is `SantaCruz+Gali52+Termination50`).
+Amplifier noise is also computed in this step and superimposed on the output waveform. The single-stage SantaCruz schematic above is not produced by `raser signal`: set `readout.amplifier` to `"SantaCruz"` in the `config.json` of the copy (see Section 5), then run `raser readout --draw schematic work/my-PiN/signal`, which writes `work/afe/SantaCruz/plots/schematic.png`. Run directly on the example, `raser readout --draw schematic examples/HPK-Si-PiN/signal` draws the whole chain `SantaCruz+Gali52+Termination50` as three subcircuits side by side and writes `work/afe/SantaCruz+Gali52+Termination50/plots/schematic.png`.
 
 ### 4.4 digitizer
 
@@ -86,7 +86,7 @@ For each recorded event, `reconstruction` extracts these quantities from the wav
 
 ### 4.7 analysis
 
-`analysis` summarizes all events.
+`analysis` summarizes all events. The example runs `1` event per job by default, so the single-point run above only walks through the chain: the efficiency distribution needs at least `2` events and a timing fit at least `20` valid values, and a figure is skipped when its sample is short. The three figures below come from the two-point scan in [stages/analysis.md](stages/analysis.md#running): in the copy `work/my-PiN`, `field.voltage` set to `[100, 200]` and `deposit.events_per_job` to `50`, run with `raser signal my-PiN -s 2 --seed 1`, taken at the 200 V point.
 
 ![HPK-Si-PiN charge collection efficiency distribution](../images/analysis/efficiency-HPK-Si-PiN.png)
 
@@ -100,7 +100,7 @@ Pulse amplitude of recorded events; the dashed line is the amplitude threshold.
 
 Difference between the times given by various timing methods and the true deposition time. Because simulation knows each event's true deposition time, time resolution can be computed this way; in an experiment the true time is unavailable, so measuring time resolution requires a reference device—see `timeres`.
 
-The results of each step are organized by scan point under `examples/HPK-Si-PiN/signal/points/<point>/<stage>/`, and the statistics of each point and the three distributions above are in `points/<point>/analysis/` (the figures in `plots/` there; the point is named `default` when nothing is scanned); cross-point `examples/HPK-Si-PiN/signal/analysis/` for trend plots is created only when at least two scan points have an `analysis` node (with fewer than two such points, there is no such link); see [architecture.md](architecture.md#results) for how they are stored.
+The results of each step are organized by scan point under `examples/HPK-Si-PiN/signal/points/<point>/<stage>/`, and the statistics of each point and the three distributions above are in `points/<point>/analysis/` (the figures in `plots/` there; the point is named `default` when nothing is scanned); the cross-point result folder `examples/HPK-Si-PiN/signal/analysis/`, holding the trend plots, is created only once at least two scan points have finished `analysis`; see [architecture.md](architecture.md#results) for how they are stored.
 
 ## 5. Creating Your Own Project
 
@@ -111,17 +111,17 @@ raser new --from HPK-Si-PiN work/my-PiN
 raser signal my-PiN
 ```
 
-After this single-point run, results are stored in `work/my-PiN/signal/` (containing `points.json`, `nodes/`, and `points/<point>/`; the cross-point `analysis/` link is created only after expanding at least two scan points in Section 6), and the device field is stored in `work/my-PiN/field/`.
+After this single-point run, results are stored in `work/my-PiN/signal/` (containing `points.json`, `nodes/`, and `points/<point>/`; the cross-point result folder `work/my-PiN/signal/analysis/` is created only after the scan of Section 6, once at least two scan points have finished `analysis`), and the device field is stored in `work/my-PiN/field/`.
 
 ## 6. Changing Settings and Running Again
 
-Edit `work/my-PiN/signal/config.json` (for example, change `"voltage"` in the `"field"` section from `200.0` to `100.0`) and run `signal` again; new nodes are written into `work/my-PiN/signal/nodes/`, and `work/my-PiN/signal/points.json` and the `work/my-PiN/signal/points/<point>/` views are updated:
+Edit `work/my-PiN/signal/config.json` (for example, set `field.voltage` to `100`) and run `signal` again; new nodes are written into `work/my-PiN/signal/nodes/`, and `work/my-PiN/signal/points.json` and the `work/my-PiN/signal/points/<point>/` views are updated:
 
 ```bash
 raser signal my-PiN
 ```
 
-To scan multiple bias voltages, write a list (`"voltage": [100, 200]`) in the `"field"` section of `work/my-PiN/signal/config.json` and run again, then inspect each stage's results per point under `work/my-PiN/signal/points/voltage_100/` and `work/my-PiN/signal/points/voltage_200/`, and view trend plots under `work/my-PiN/signal/analysis/` (changing `"voltage"` back to a single number ends the scan):
+To scan multiple bias voltages, write a list (`"voltage": [100, 200]`) in the `"field"` section of `work/my-PiN/signal/config.json` and run again, then inspect each stage's results per point under `work/my-PiN/signal/points/voltage_100/` and `work/my-PiN/signal/points/voltage_200/`, and view trend plots under the cross-point result folder `work/my-PiN/signal/analysis/` (changing `"voltage"` back to a single number ends the scan). The trend plot below comes from the 50-event × 2-job two-point scan above (`raser signal my-PiN -s 2 --seed 1`); with the default 1 event no time resolution is drawn:
 
 ```bash
 raser signal my-PiN

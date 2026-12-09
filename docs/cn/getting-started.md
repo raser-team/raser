@@ -70,7 +70,7 @@ readout 把感应电流送进器件的等效电路，再经过前端放大器，
 
 ![SantaCruz 放大器原理图](../images/readout/schematic-SantaCruz.png)
 
-放大器的噪声也在这一步算出来，叠在输出波形上。上面这张放大器原理图不是由 `raser signal` 产出的，需要单独运行 `raser readout --draw schematic examples/HPK-Si-PiN/signal`（或对应实验文件夹）画出，输出在 `work/afe/<链名>/plots/schematic.png`（本例链名为 `SantaCruz+Gali52+Termination50`）。
+放大器的噪声也在这一步算出来，叠在输出波形上。上面这张单级 SantaCruz 原理图不是由 `raser signal` 产出的：在副本（见第 5 节）的 `config.json` 里把 `readout.amplifier` 设为 `"SantaCruz"`，再运行 `raser readout --draw schematic work/my-PiN/signal`，写入 `work/afe/SantaCruz/plots/schematic.png`。直接对示例运行 `raser readout --draw schematic examples/HPK-Si-PiN/signal`，画出的是整条链 `SantaCruz+Gali52+Termination50` 三个并排的子电路，写入 `work/afe/SantaCruz+Gali52+Termination50/plots/schematic.png`。
 
 ### 4.4 digitizer
 
@@ -86,7 +86,7 @@ reconstruction 在每个被记录的事例里，从波形上取出这些量：�
 
 ### 4.7 analysis
 
-analysis 汇总所有事例。
+analysis 汇总所有事例。示例默认每个作业 `1` 个事例，上面的单点运行只用来走通流程：效率分布至少要 `2` 个事例，定时拟合至少要 `20` 个有效值，样本不足时相应的图跳过。下面三张图出自 [stages/analysis.md](stages/analysis.md#运行) 的两点扫描：副本 `work/my-PiN` 的 `field.voltage` 设为 `[100, 200]`、`deposit.events_per_job` 设为 `50`，运行 `raser signal my-PiN -s 2 --seed 1`，取 200 V 点。
 
 ![HPK-Si-PiN 电荷收集效率分布](../images/analysis/efficiency-HPK-Si-PiN.png)
 
@@ -100,7 +100,7 @@ analysis 汇总所有事例。
 
 各种定时方法给出的时刻相对真实沉积时刻的差。仿真知道每个事例真实的沉积时刻，所以能这样算出时间分辨；实验里拿不到真实时刻，要测时间分辨得用参考器件，见 timeres。
 
-每一步的结果按扫描点放在 `examples/HPK-Si-PiN/signal/points/<点名>/<环节>/` 下，每个点的统计结果和上面三张分布图在 `points/<点名>/analysis/` 里（图在其中的 `plots/` 下，不扫描时点名是 `default`）；只有存在至少两个带 `analysis` 节点的扫描点时才建跨点的 `examples/HPK-Si-PiN/signal/analysis/` 放趋势图（有 `analysis` 节点的点不到两个时没有该链接），存放方式见 [architecture.md](architecture.md#结果)。
+每一步的结果按扫描点放在 `examples/HPK-Si-PiN/signal/points/<点名>/<环节>/` 下，每个点的统计结果和上面三张分布图在 `points/<点名>/analysis/` 里（图在其中的 `plots/` 下，不扫描时点名是 `default`）；至少两个扫描点完成 `analysis` 后才创建跨点结果目录 `examples/HPK-Si-PiN/signal/analysis/`，放趋势图，存放方式见 [architecture.md](architecture.md#结果)。
 
 ## 5. 建自己的 project
 
@@ -111,7 +111,7 @@ raser new --from HPK-Si-PiN work/my-PiN
 raser signal my-PiN
 ```
 
-单点运行后，结果存在 `work/my-PiN/signal/` 里（下有 `points.json`、`nodes/` 和 `points/<点名>/`；跨点的 `analysis/` 要在第 6 节展开至少两个扫描点后才建立），器件场存在 `work/my-PiN/field/` 里。
+单点运行后，结果存在 `work/my-PiN/signal/` 里（下有 `points.json`、`nodes/` 和 `points/<点名>/`；跨点结果目录 `work/my-PiN/signal/analysis/` 要在第 6 节展开扫描、至少两个扫描点完成 `analysis` 后才创建），器件场存在 `work/my-PiN/field/` 里。
 
 ## 6. 改点东西再跑
 
@@ -121,7 +121,7 @@ raser signal my-PiN
 raser signal my-PiN
 ```
 
-把 `field` 段的 `voltage` 改成列表 `[100, 200]` 即展开偏压扫描；再次运行后可在 `work/my-PiN/signal/points/voltage_100/` 和 `work/my-PiN/signal/points/voltage_200/` 下按点看各环节结果，并在 `work/my-PiN/signal/analysis/` 下看趋势图：
+把 `field` 段的 `voltage` 改成列表 `[100, 200]` 即展开偏压扫描；再次运行后可在 `work/my-PiN/signal/points/voltage_100/` 和 `work/my-PiN/signal/points/voltage_200/` 下按点看各环节结果，并在跨点结果目录 `work/my-PiN/signal/analysis/` 下看趋势图。下面的趋势图出自上述 50 事例 × 2 作业的两点扫描（`raser signal my-PiN -s 2 --seed 1`），默认 1 个事例画不出时间分辨：
 
 ```bash
 raser signal my-PiN

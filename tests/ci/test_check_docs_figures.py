@@ -43,7 +43,9 @@ def test_missing_figure_fails_beside_other_figures(tmp_path: Path) -> None:
     result = _run(tmp_path)
 
     assert result.returncode == 1
-    assert "docs/images/field/iv.png" in result.stderr
+    for lang in ("cn", "en"):
+        diagnostic = f"missing figure in docs/{lang}/stages/field.md: ../../images/field/iv.png -> docs/images/field/iv.png"
+        assert diagnostic in result.stderr
 
 
 def test_present_figure_passes(tmp_path: Path) -> None:

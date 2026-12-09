@@ -88,6 +88,8 @@ ValueError: <deposits_path> holds no deposit in the detector <detector>: there i
 
 `index` 长度为 `196`，表示 $200$ 个记录事例中有 $196$ 个的感应电流写进了 `current`，其余 $4$ 个在全部时间箱上都为零。下游读取时按 `stored` 与 `count` 切分 `index` 和 `current`，把未存储的电极还原为零。
 
+下面两张图不出自上表的 $200$ 事例样本，而是另一次每作业 $50$ 个事例的独立运行（副本 `work/my-PiN`，$200\ \text{V}$ 点作业 `0` 的事例 `1055`）。
+
 ![HPK-Si-PiN 单事例载流子漂移路径](../../images/current/drift-path-HPK-Si-PiN.png)
 
 `HPK-Si-PiN` 单个事例的载流子漂移路径图，上方为器件三维体区内的轨迹，下方为 $x$-$z$ 平面内的沉积点、电子与空穴轨迹（坐标单位 $\mu\text{m}$）。

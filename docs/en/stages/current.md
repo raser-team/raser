@@ -88,6 +88,8 @@ Taking job `0`'s `current.h5` at the $200\ \text{V}$ point in the example above:
 
 `index` has length `196`, meaning $196$ of the $200$ recorded events wrote induced current into `current`, while the remaining $4$ were zero across all time bins. Downstream readers slice `index` and `current` using `stored` and `count`, reconstructing unstored electrodes as zero.
 
+The two figures below do not come from the $200$-event sample of the table above but from a separate run with $50$ events per job (the copy `work/my-PiN`, event `1055` of job `0` at the $200\ \text{V}$ point).
+
 ![HPK-Si-PiN single-event carrier drift path](../../images/current/drift-path-HPK-Si-PiN.png)
 
 Single-event carrier drift path plot for `HPK-Si-PiN`: top shows 3D trajectories inside the device bulk; bottom shows deposit points, electron trajectories, and hole trajectories in the $x$-$z$ plane (coordinates in $\mu\text{m}$).
