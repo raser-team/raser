@@ -21,7 +21,7 @@ Y_GUARD_UM = 20.0
 class _ConstantMobility:
     """With the uniform 10 kV/cm field, both carriers drift at 100 um/ns."""
 
-    def __init__(self, material, *, mobility_model=None):
+    def __init__(self, material, *, mobility_model=None, avalanche_model=None):
         pass
 
     def cal_mobility(self, temperature, doping, carriers, field):

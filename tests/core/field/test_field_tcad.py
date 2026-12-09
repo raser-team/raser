@@ -1244,8 +1244,9 @@ def test_tcad_import_reads_validated_custom_trapping_rates_in_2d(
     assert field.get_trap_h_cached(5.0, 0.0, 10.0) == pytest.approx(5.0e8)
 
     path = np.array([[5.0, 0.0, 5.0, 0.0], [5.0, 0.0, 15.0, 1.0e-9]])
+    decay = 3.0e8 * 1.0e-9
     assert surviving(path, -100.0, field, Trapping(trap=True))[0] == pytest.approx(
-        -100.0 * np.exp(-3.0e8 * 0.5e-9)
+        -100.0 * (-np.expm1(-decay) / decay)
     )
 
 
