@@ -210,23 +210,27 @@ def evaluate(expression, hit_slots):
     return bool(expression.value(hits))
 
 
+WINDOW_TOLERANCE = 1e-9
+
+
 def coincidence_time(expression, hit_times, window_s):
     """Return the trigger time of equation (3), or ``None`` without a solution.
 
     ``hit_times`` maps each hit slot to its hit time in s; ``window_s`` is the
-    coincidence window in s, or ``None`` for no time condition.
+    coincidence window in s, or ``None`` for no time condition. A hit that
+    lies one window before the trigger time is inside the window; the
+    comparison is made in double precision and allows ``WINDOW_TOLERANCE``
+    times the window for the rounding of the subtraction.
     """
     if window_s is not None and (not math.isfinite(window_s) or window_s < 0):
         raise ValueError("window_s must be None or a finite non-negative number")
     for name, time in hit_times.items():
         if not math.isfinite(time):
             raise ValueError(f"hit time of slot {name!r} must be finite")
-    for time in sorted(set(hit_times.values())):
-        inside = {
-            name
-            for name, hit in hit_times.items()
-            if hit <= time and (window_s is None or hit >= time - window_s)
-        }
+    times = {name: float(time) for name, time in hit_times.items()}
+    limit = math.inf if window_s is None else float(window_s) * (1 + WINDOW_TOLERANCE)
+    for time in sorted(set(times.values())):
+        inside = {name for name, hit in times.items() if 0 <= time - hit <= limit}
         if evaluate(expression, inside):
             return float(time)
     return None

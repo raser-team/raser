@@ -91,7 +91,7 @@ def draw_differences(times, widths, folder):
 def draw_fractions(widths, folder):
     """Width of the core of CFD - truth against the fraction of the CFD."""
     names = [name for name in widths if name.startswith("CFD")]
-    fractions = np.array([int(name[3:]) / 100 for name in names])
+    fractions = np.array([float(name[3:]) / 100 for name in names])
     chosen = [widths[name] for name in names]
     picosecond = figures.UNIT["ps"]
     figure, axis = figures.new()

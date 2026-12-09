@@ -10,10 +10,38 @@ import os
 from array import array
 from pathlib import Path
 
+import numpy as np
 import ROOT
 
-from raser.core.reconstruction.event import CFD_LABEL
 from raser.core.reconstruction.event import remove_none
+
+# where the Landau density of ROOT peaks for location 0 and width 1 (TMath::Landau)
+LANDAU_PEAK = -0.22278298
+
+
+def bin_edges(low, high, bins):
+    """Float64 edges of `bins` equal bins that rise strictly, from `low` to
+    the float64 next above `high`, so that a value equal to `high` lies in
+    the last bin. Values that are all the same, or no values, get a range one
+    unit wide. A range narrower than four float64 steps of its larger bound
+    a bin, a step being the smallest normal float64 at least, is widened
+    downwards to that: narrower bins do not all differ. A range that is not
+    finite, or whose `high` is below `low`, is refused."""
+    low, high = float(low), float(high)
+    if low == high:
+        low, high = low - 0.5, low + 0.5
+    top = float(np.nextafter(high, np.inf))
+    if not (low <= high and np.isfinite(top - low)):
+        raise ValueError(f"histogram range {low} to {high}: a finite range, the lower bound first")
+    least = 4 * bins * max(np.spacing(max(abs(low), abs(top))), np.finfo(float).tiny)
+    return np.linspace(min(low, top - least), top, bins + 1)
+
+
+def cell_offset(position):
+    """`position` [pitch] from its nearest electrode, in [-0.5, 0.5): halfway
+    between two electrodes it is -0.5, from the upper one."""
+    offset = position - round(position)
+    return -0.5 if offset == 0.5 else offset
 
 
 def fit_data_normal(histo,x_min,x_max):
@@ -41,14 +69,16 @@ def fit_data_landau(histo,x_min,x_max):
 
     print("constant:%s"%fit_func_1.GetParameter(0))
     print("constant_error:%s"%fit_func_1.GetParError(0))
-    print("mpv:%s"%fit_func_1.GetParameter(1))
-    print("mpv_error:%s"%fit_func_1.GetParError(1))
+    print("location:%s"%fit_func_1.GetParameter(1))
+    print("location_error:%s"%fit_func_1.GetParError(1))
     print("sigma:%s"%fit_func_1.GetParameter(2))
     print("sigma_error:%s"%fit_func_1.GetParError(2))
-    mean=fit_func_1.GetParameter(1)
-    mean_error=fit_func_1.GetParError(1)
     sigma=fit_func_1.GetParameter(2)
     sigma_error=fit_func_1.GetParError(2)
+    # parameter 1 of 'landau' is a location: the density peaks LANDAU_PEAK widths from it
+    mean=fit_func_1.GetParameter(1)+LANDAU_PEAK*sigma
+    mean_error=fit_func_1.GetParError(1) # of the location
+    print("mpv:%s"%mean)
     fit_func_1.SetLineWidth(2)
     return fit_func_1,mean,mean_error,sigma,sigma_error
 
@@ -80,7 +110,7 @@ class WaveformStatistics:
         self.threshold = threshold
         self.amplitude_threshold = amplitude_threshold
         self.data = {}
-        self.waveforms = [[] for i in range(my_d.read_ele_num)]
+        self.waveforms: list[list] = [[] for i in range(my_d.read_ele_num)]
 
     def draw(self, output_path, tag, vis=False):
         if tag is None:
@@ -89,7 +119,7 @@ class WaveformStatistics:
         output_path.mkdir(parents=True, exist_ok=True)
         self.output_path = str(output_path)
 
-        if vis == True:
+        if vis is True:
             for j in range(self.detector.read_ele_num):
                 canvas = ROOT.TCanvas("canvas", "Canvas", 800, 600)
                 multigraph = ROOT.TMultiGraph("mg","")
@@ -107,7 +137,9 @@ class WaveformStatistics:
                 canvas.SaveAs(os.path.join(self.output_path, "waveform_electrode_{}.png".format(j)))
 
         self.time_resolution_fit(self.data["ToA"], "ToA", tag)
-        self.time_resolution_fit(self.data[CFD_LABEL], CFD_LABEL, tag)
+        for name in self.data:
+            if name.startswith("CFD"):
+                self.time_resolution_fit(self.data[name], name, tag)
         self.amplitude_fit(self.data["charge"], "charge", tag)
         self.amplitude_fit(self.data["amplitude"], "amplitude", tag)
         self.amplitude_fit(self.data["ToT"], "ToT", tag)
@@ -142,12 +174,12 @@ class WaveformStatistics:
             x2_min = 0
             x2_max = 0
         n2_bin = 100
-        if model == CFD_LABEL and len(data) >= 20:
+        if model.startswith("CFD") and len(data) >= 20:
             sorted_data = sorted(data)
             x2_min = sorted_data[int(0.02 * (len(sorted_data) - 1))]
             x2_max = sorted_data[int(0.98 * (len(sorted_data) - 1))]
             n2_bin = 30
-        histo=ROOT.TH1F("","",n2_bin,x2_min,x2_max)
+        histo=ROOT.TH1F("","",n2_bin,bin_edges(x2_min,x2_max,n2_bin))
         for i in range(0,len(data)):
             histo.Fill(data[i])
         fit_func_1,_,_,sigma,sigma_error=fit_data_normal(histo,x2_min,x2_max)# in nanosecond
@@ -204,7 +236,7 @@ class WaveformStatistics:
             x2_min = 0
             x2_max = 0
         n2_bin = 100
-        histo=ROOT.TH1F("","",n2_bin,x2_min,x2_max)
+        histo=ROOT.TH1F("","",n2_bin,bin_edges(x2_min,x2_max,n2_bin))
         for i in range(0,len(data)):
             histo.Fill(data[i])
         fit_func_1,mean,mean_error,sigma,sigma_error=fit_data_landau(histo,x2_min,x2_max)
@@ -259,7 +291,7 @@ class WaveformStatistics:
             return
         
         n2_bin = 10*40 # TODO: temp hard code for strip
-        histo=ROOT.TH1F("","",n2_bin,x2_min,x2_max)
+        histo=ROOT.TH1F("","",n2_bin,bin_edges(x2_min,x2_max,n2_bin))
         for i in range(0,len(data)):
             histo.Fill(data[i])
 
@@ -341,7 +373,7 @@ class WaveformStatistics:
         x2_min = mid-1
         x2_max = mid+1
         n2_bin = 100
-        histo=ROOT.TH1F("","",n2_bin,x2_min,x2_max)
+        histo=ROOT.TH1F("","",n2_bin,bin_edges(x2_min,x2_max,n2_bin))
         for i in range(0,len(data)):
             histo.Fill(data[i])
         fit_func_1,_,_,sigma,sigma_error=fit_data_normal(histo,x2_min,x2_max)
@@ -393,22 +425,18 @@ class WaveformStatistics:
         new_data = []
         new_original_x = []
         for i in range(len(data)):
-            if data[i] == None:
+            if data[i] is None:
                 continue
             new_data.append(data[i])
             new_original_x.append(original_x[i])
 
         print(len(new_data),len(new_original_x))
 
-        x_min = -0.5
-        x_max = 0.5
-        y_min = 0.5
-        y_max = -0.5
-        n_x = 20
-        n_y = 20
-        histo=ROOT.TH2F("","",n_x,x_min,x_max,n_y,y_min,y_max)
+        n_bin = 20
+        edges = np.linspace(-0.5, 0.5, n_bin + 1)
+        histo=ROOT.TH2F("","",n_bin,edges,n_bin,edges)
         for i in range(0,len(new_data)):
-            histo.Fill(new_original_x[i]/pitch_x - round(new_original_x[i]/pitch_x), new_data[i]- round(new_data[i]),)
+            histo.Fill(cell_offset(new_original_x[i]/pitch_x), cell_offset(new_data[i]))
 
         histo.GetXaxis().SetTitle("Original x")
         histo.GetYaxis().SetTitle("Reconstructed x")

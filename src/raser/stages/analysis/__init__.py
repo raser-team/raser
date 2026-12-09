@@ -3,6 +3,8 @@ experiment, from what its jobs left in their nodes."""
 
 import json
 from pathlib import Path
+from typing import IO
+from typing import cast
 
 from raser.lifecycle import nodes
 from raser.lifecycle import workflow
@@ -14,6 +16,11 @@ from raser.lifecycle.workflow import set_apart
 from .point import write_point
 from .across_points import write_points
 from .across_points import write_signals
+
+# The form of result.json, an input of the analysis node: a node of another
+# form is not the node of the point, and the point is analysed anew.
+# 2: a constant-fraction time is under the key of its fraction (event.cfd_label).
+RESULT_FORM = 2
 
 
 def collect(root):
@@ -40,11 +47,11 @@ def collect(root):
             raise ValueError("; ".join([why, *set_apart(others)]))
         for line in set_apart(others):
             print(f"{root}: {name}: {line}")
-        inputs = {"slice": "analysis", "jobs": sorted(sorted(chain.items()) for _, chain in jobs)}
+        inputs = {"slice": "analysis", "form": RESULT_FORM, "jobs": sorted(sorted(chain.items()) for _, chain in jobs)}
         place = nodes.node_dir(root, "analysis", nodes.node_of(inputs))
         written = nodes.found(place, inputs)
         if written is None:
-            held = nodes.lock(place)
+            held = cast("IO[str] | None", nodes.lock(place))
             try:
                 part = nodes.start(place, "analysis", inputs, {"code": workflow._commit()})
                 # too few events for a width or an efficiency is a result of the point;

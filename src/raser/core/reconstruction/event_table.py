@@ -57,6 +57,7 @@ from dataclasses import dataclass
 import h5py
 import numpy as np
 
+from .event import cfd_labels
 from .event import get_amplitude
 from .event import get_CFD50
 from .event import get_CoG
@@ -185,6 +186,7 @@ def event_table(waveforms, threshold, amplitude_threshold, fractions, edges):
     wrong = [part for part in fractions if not 0 < part < 1]
     if wrong:
         raise ValueError(f"fractions {wrong}: a constant fraction lies between 0 and 1")
+    cfd_labels(fractions)  # refuses two fractions of one key
     if not waveforms.events:
         raise ValueError("the readout holds no event")
     # the factor keeps a quotient that is an integer, such as 15e-9 / 62.5e-12,

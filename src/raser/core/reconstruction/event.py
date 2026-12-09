@@ -3,8 +3,22 @@
 import numpy as np
 
 CFD = 0.5 # partition
-CFD_LABEL = "CFD50"
 #TODO: get threshold and CFD from electronics setting
+
+
+def cfd_label(fraction):
+    """The key of the constant-fraction time at `fraction`: its percentage
+    to six significant digits, CFD50 for 0.5 and CFD12.5 for 0.125."""
+    return f"CFD{100 * float(fraction):g}"
+
+
+def cfd_labels(fractions):
+    """The key of each of `fractions`; two fractions of one key are refused."""
+    labels = [cfd_label(part) for part in fractions]
+    if len(set(labels)) < len(labels):
+        raise ValueError(f"fractions {list(fractions)}: two of them have the same key among {labels}")
+    return labels
+
 
 class InputWaveform:
     """
@@ -12,7 +26,7 @@ class InputWaveform:
     ToT : time over threshold
     amplitude : peak amplitude for charge sensitive preamp
     charge : total charge for current sensitive preamp
-    CFD50 : time at 50% constant-fraction discriminator crossing
+    CFD<percent> : time at the constant-fraction discriminator crossing, under the key `cfd_label(CFD)`
 
     voltage : (electrodes, bins), the value of each electrode at the centre
         of each time bin, above its baseline and with the pulse positive;
@@ -31,11 +45,11 @@ class InputWaveform:
         self.pitch_y = pitch_y
         self.CFD = CFD
         self.peak_time = [0 for i in range(read_ele_num)]
-        self.ToA = [0 for i in range(read_ele_num)]
+        self.ToA: list = [0 for i in range(read_ele_num)]
         self.ToT = [0 for i in range(read_ele_num)]
         self.amplitude = [0 for i in range(read_ele_num)] # for charge sensitive pre amp
         self.charge = [0 for i in range(read_ele_num)] # for current sensitive pre amp
-        self.CFD50 = [0 for i in range(read_ele_num)]
+        self.CFD50: list = [0 for i in range(read_ele_num)]
         self.threshold = threshold
         self.amplitude_threshold = amplitude_threshold
 
@@ -60,13 +74,14 @@ class InputWaveform:
         self.get_total_data()
 
     def get_total_data(self):
-        self.data = {}
+        self.data: dict = {}
+        label = cfd_label(self.CFD)
         if max(self.amplitude) < self.amplitude_threshold:
             self.data["ToA"] = None
             self.data["ToT"] = None
             self.data["amplitude"] = None
             self.data["charge"] = None
-            self.data[CFD_LABEL] = None
+            self.data[label] = None
             self.data["gravity_center_ToT"] = None
             self.data["gravity_center_amplitude"] = None
             self.data["gravity_center_charge"] = None
@@ -81,7 +96,7 @@ class InputWaveform:
             self.data["ToT"] = self.ToT[0]
             self.data["amplitude"] = self.amplitude[0]
             self.data["charge"] = self.charge[0]
-            self.data[CFD_LABEL] = self.CFD50[0]
+            self.data[label] = self.CFD50[0]
             self.data["gravity_center_ToT"] = 0 # No spacial resolution
             self.data["gravity_center_amplitude"] = 0
             self.data["gravity_center_charge"] = 0
@@ -97,7 +112,7 @@ class InputWaveform:
             self.data["ToT"] = get_total_amp(self.ToT, 10e-9)
             self.data["amplitude"] = get_total_amp(self.amplitude, self.amplitude_threshold)
             self.data["charge"] = get_total_amp(self.charge, 0.0)
-            self.data[CFD_LABEL] = get_conjoined_time(self.CFD50, self.amplitude) # TODO: conjoint measurement
+            self.data[label] = get_conjoined_time(self.CFD50, self.amplitude) # TODO: conjoint measurement
             self.data["gravity_center_ToT"], self.data["cluster_size_ToT"] = ( get_gravity_center_and_cluster_size(self.ToT, 10e-9)
             )  # TODO: assign a proper value for all DAQ systems
             ( # TODO: assign a proper value for all DAQ systems
@@ -105,17 +120,17 @@ class InputWaveform:
             ) = get_gravity_center_and_cluster_size(self.amplitude, self.amplitude_threshold)
             self.data["gravity_center_charge"], self.data["cluster_charge"] = ( get_gravity_center_and_cluster_size(self.charge, 0.0)) # TODO: assign a proper value for all DAQ systems
 
-            if self.data["gravity_center_ToT"] != None:
+            if self.data["gravity_center_ToT"] is not None:
                 self.data["gravity_center_ToT_error"] = ( self.data["gravity_center_ToT"] - self.original_x/self.pitch_x
                 )
             else:
                 self.data["gravity_center_ToT_error"] = None
-            if self.data["gravity_center_amplitude"] != None:
+            if self.data["gravity_center_amplitude"] is not None:
                 self.data["gravity_center_amplitude_error"] = ( self.data["gravity_center_amplitude"] - self.original_x/self.pitch_x
                 )
             else:
                 self.data["gravity_center_amplitude_error"] = None
-            if self.data["gravity_center_charge"] != None:
+            if self.data["gravity_center_charge"] is not None:
                 self.data["gravity_center_charge_error"] = ( self.data["gravity_center_charge"] - self.original_x/self.pitch_x
                 )
             else:
@@ -222,7 +237,6 @@ def get_conjoined_time(time_list, amplitude_list=None):
 
 def get_total_amp(amp_list, amp_thres):
     max_amp = max(amp_list)
-    i_max = amp_list.index(max_amp)
     if max_amp == 0:
         return None
     seeds = set()
@@ -242,7 +256,6 @@ def get_total_amp(amp_list, amp_thres):
 
 def get_gravity_center_and_cluster_size(amp_list, amp_thres):
     max_amp = max(amp_list)
-    i_max = amp_list.index(max_amp)
     if max_amp == 0:
         return None, 0
     seeds = set()
@@ -263,7 +276,7 @@ def get_gravity_center_and_cluster_size(amp_list, amp_thres):
 def remove_none(list):
     new_list = []
     for i in list:
-        if i == None:
+        if i is None:
             continue
         new_list.append(i)
     return new_list

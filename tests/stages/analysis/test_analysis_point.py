@@ -5,6 +5,7 @@ import h5py
 import numpy as np
 import pytest
 
+from raser.lifecycle import nodes
 from raser.stages import analysis as ana
 from raser.stages.analysis.point import write_point
 from raser.core.readout.waveforms import read_waveforms
@@ -48,12 +49,13 @@ def _slice(folder, index, name):
     return path
 
 
-def _job(folder, index, scale, count, seed, amplitude_threshold=5, jitter=3.0e-11, spread=1.0e-9):
+def _job(folder, index, scale, count, seed, amplitude_threshold=5, jitter=3.0e-11, spread=1.0e-9, fractions=(0.2, 0.5, 0.8)):
     """A job of `count` events in a seed folder that holds its slices. Each
     event has 1000 pairs, collects 90 % of them and gives the triangle times
     `scale`; the pulse starts within 30 ps of the deposit, and the deposits
     are spread over 1 ns. Its reconstruction has the thresholds 3 mV and
-    `amplitude_threshold` mV, on the falling edge."""
+    `amplitude_threshold` mV, on the falling edge, and the constant
+    fractions `fractions`."""
     folder.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(seed)
     truths = rng.normal(0.0, spread, count)
@@ -81,7 +83,7 @@ def _job(folder, index, scale, count, seed, amplitude_threshold=5, jitter=3.0e-1
     write_deposits(str(_slice(folder, index, "deposit")), Deposits(50, {}, "any", None, deposits))
     if count:
         tabulate(
-            read_waveforms(_slice(folder, index, "readout")), _slice(folder, index, "readout"), _slice(folder, index, "reconstruction"), 3, amplitude_threshold, (0.2, 0.5, 0.8), "falling"
+            read_waveforms(_slice(folder, index, "readout")), _slice(folder, index, "readout"), _slice(folder, index, "reconstruction"), 3, amplitude_threshold, fractions, "falling"
         )
 
 
@@ -342,6 +344,45 @@ def test_the_result_of_other_jobs_is_another_node_and_the_one_of_these_jobs_is_n
     printed = capsys.readouterr().out
     assert "default: 100 events of seed 1: 1 job" in printed
     assert "default: 1 job measured something else and is not counted: source=alpha" in printed
+
+
+# Deliberate change: `"form": RESULT_FORM` left out of the inputs of the node
+# in collect (the node of the earlier form is the node of voltage_300, whose
+# row has CFD20 where the row of voltage_100 has CFD20.1: KeyError in the trend).
+def test_a_result_of_an_earlier_form_stays_and_its_point_is_analysed_anew(tmp_path, monkeypatch) -> None:
+    root = tmp_path / "work" / "device" / "timeres"
+    _job(root / "seed_1", 0, 1.0, 100, seed=4, fractions=(0.201, 0.5))
+    _job(root / "voltage_100" / "seed_1", 0, 0.4, 100, seed=5, amplitude_threshold=2, fractions=(0.201, 0.5))
+    (root / "config.json").write_text(json.dumps({"workflow": "timeres", "device": "device"}))
+    points: list[tuple[str, dict, list, list]] = [
+        ("voltage_300", {"voltage": 300.0}, [_of(root / "seed_1", 0)], []),
+        ("voltage_100", {"voltage": 100.0}, [_of(root / "voltage_100" / "seed_1", 0)], []),
+    ]
+    # what an earlier analysis left for voltage_300: a node without the form
+    # among its inputs, the time at 20.1 % under the rounded key CFD20
+    jobs = points[0][2]
+    inputs = {"slice": "analysis", "jobs": sorted(sorted(chain.items()) for _, chain in jobs)}
+    earlier = nodes.node_dir(root, "analysis", nodes.node_of(inputs))
+    part = nodes.start(earlier, "analysis", inputs, {"code": "earlier"})
+    write_point(jobs, part)
+    result = json.loads((part / "result.json").read_text())
+    result["timing"]["times"]["CFD20"] = result["timing"]["times"].pop("CFD20.1")
+    (part / "result.json").write_text(json.dumps(result))
+    nodes.finish(part, notes={"error": None})
+    left = (earlier / "result.json").read_text()
+    monkeypatch.setattr(ana, "batches", lambda jobs: "seed 1: 1 jobs")
+    monkeypatch.setattr(ana, "jobs_of_points", lambda folder: points)
+    monkeypatch.setattr(ana, "complete_points", lambda folder: ["voltage_300", "voltage_100"])
+
+    ana.collect(root)
+
+    view = root / "points" / "voltage_300" / "analysis"
+    assert view.resolve() != earlier.resolve()
+    assert set(json.loads((view / "result.json").read_text())["timing"]["times"]) == {"ToA", "CoG", "CFD20.1", "CFD50"}
+    assert (earlier / "result.json").read_text() == left
+    rows = json.loads((root / "analysis" / "points.json").read_text())
+    assert [sorted(key for key in row if key.startswith("CFD")) for row in rows] == [["CFD20.1", "CFD50"]] * 2
+    assert (root / "analysis" / "trend.png").is_file()
 
 
 def test_analysis_holds_the_results_of_the_points_whose_jobs_are_done(tmp_path, monkeypatch, capsys) -> None:

@@ -389,6 +389,37 @@ def test_two_hits_exactly_one_window_apart_are_in_one_window():
     assert coincidence_time(expression, hit_times, 0.25) is None
 
 
+# Deliberate change: `1 + WINDOW_TOLERANCE` in coincidence_time changed to 1
+# (0.8 - 0.6 is 0.20000000000000007 in double precision), or the tolerance
+# made absolute, e.g. `float(window_s) + WINDOW_TOLERANCE`.
+def test_a_hit_one_decimal_window_behind_is_inside_the_window():
+    expression = parse_require("a AND b", ["a", "b"])
+    assert coincidence_time(expression, {"a": 0.6, "b": 0.8}, 0.2) == 0.8
+    assert coincidence_time(expression, {"a": 0.6 * NS, "b": 0.8 * NS}, 0.2 * NS) == (
+        0.8 * NS
+    )
+    # the tolerance follows the window: 1e-6 of a 0.2 ns window is outside
+    late = 0.6 * NS + 0.2 * NS * (1 + 1e-6)
+    assert coincidence_time(expression, {"a": 0.6 * NS, "b": late}, 0.2 * NS) is None
+
+
+# Deliberate change: `float(time)` or `float(window_s)` in coincidence_time
+# dropped (the difference is then rounded to float32).
+def test_float32_hit_times_and_window_are_compared_in_double_precision():
+    expression = parse_require("a AND b", ["a", "b"])
+    early, late, window = np.float32(1.0), np.float32(1.1), np.float32(0.1)
+    # the stored values differ by 2.2e-8 more than the stored window
+    assert float(late) - float(early) > float(window) * (1 + 1e-7)
+    assert coincidence_time(expression, {"a": early, "b": late}, window) is None
+    assert coincidence_time(expression, {"a": early, "b": late}, 0.1) is None
+    # their difference is itself a float32: a window of exactly that size
+    exact = np.float32(float(late) - float(early))
+    assert float(exact) == float(late) - float(early)
+    assert coincidence_time(expression, {"a": early, "b": late}, exact) == float(late)
+    # a float32 window and float64 times: 5e-9 of the window behind it is outside
+    assert coincidence_time(expression, {"a": 0.0, "b": 1.000000005}, np.float32(1.0)) is None
+
+
 def test_equal_hit_times_coincide_in_any_window():
     expression = parse_require("a AND b", ["a", "b"])
     for window in (0.0, 1e-9, None):

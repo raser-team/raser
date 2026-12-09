@@ -4,6 +4,7 @@ import numpy as np
 
 from raser.core.analysis.resolution import core_width
 from raser.core.deposit.deposits import read_deposits
+from raser.core.reconstruction.event import cfd_labels
 from raser.core.reconstruction.event_table import EDGE_SIGN
 from raser.core.reconstruction.event_table import read_event_table
 
@@ -58,7 +59,7 @@ def event_times(tables):
         noise       their standard deviation [V]
         truth       time of the earliest deposit of the event [s]
         CoG         centre of gravity in time of the part above the threshold [s]
-        CFD10 ... CFD90   constant-fraction time at 10 % ... 90 % of the amplitude [s]
+        CFD10 ... CFD90   constant-fraction time at 10 % ... 90 % of the amplitude [s], named by `cfd_labels`
     """
     if not tables:
         raise ValueError("the jobs recorded no event")
@@ -69,7 +70,7 @@ def event_times(tables):
                 "the time of an event with several electrodes is not settled"
             )
     names = ["job", "event", "ToA", "ToT", "amplitude", "baseline", "noise", "truth", "CoG"]
-    columns = {name: [] for name in names}
+    columns: dict[str, list] = {name: [] for name in names}
     for place, experiment, nodes, table in tables:
         deposits = slice_file(experiment, nodes, "deposit")
         earliest = {event.event: min(event.t) for event in read_deposits(str(deposits)).events}
@@ -83,8 +84,8 @@ def event_times(tables):
         for name in ("ToA", "ToT", "amplitude", "baseline", "noise", "CoG"):
             columns[name].append(rows[name][chosen, 0])
         columns["truth"].append(np.array([earliest[number] for number in rows["event"][chosen]], dtype="float64"))
-        for k, part in enumerate(table.fractions):
-            columns.setdefault(f"CFD{round(100 * part)}", []).append(rows["CFD"][chosen, 0, k])
+        for k, name in enumerate(cfd_labels(table.fractions)):
+            columns.setdefault(name, []).append(rows["CFD"][chosen, 0, k])
     count = sum(len(table) for *_, table in tables)
     return count, EDGE_SIGN[tables[0][3].edges[0]], {name: np.concatenate(values) for name, values in columns.items()}
 

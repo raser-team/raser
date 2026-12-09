@@ -72,7 +72,7 @@ $$t_{\text{CFD}}(f) = \begin{cases} t_{i-1}, & v_i = v_{i-1} \\ t_{i-1} + \dfrac
 - $i$：从 $i_{\text{peak}}$ 向 $1$ 反向搜索遇到的首个满足 $v_{i-1} \le V_{\text{CFD}} \le v_i$ 的采样点下标（无量纲）；
 - $t_{\text{CFD}}(f)$：比例 $f$ 对应的恒比定时时刻（`CFD` 或 `CFD50`），$\text{s}$。
 
-恒比定时由 `event.py` 中的 `get_CFD50(times, samples, CFD, peak)` 计算。`InputWaveform` 缺省取模块常数 `CFD = 0.5`（对应字典键 `CFD_LABEL = "CFD50"`）；`electrode_row`（由 `event_table` 对每个已存电极调用）对 `fractions` 中的每个比例分别调用 `get_CFD50`，示例 `config.json` 里 `reconstruction.fractions` 写 `[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]`（见 [../stages/reconstruction.md](../stages/reconstruction.md)）。恒比定时甄别原理见文献 [1, 3]。
+恒比定时由 `event.py` 中的 `get_CFD50(times, samples, CFD, peak)` 计算。`InputWaveform` 缺省取模块常数 `CFD = 0.5`（字典键为 `cfd_label(CFD)`，即 `"CFD50"`）；`electrode_row`（由 `event_table` 对每个已存电极调用）对 `fractions` 中的每个比例分别调用 `get_CFD50`，示例 `config.json` 里 `reconstruction.fractions` 写 `[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]`（见 [../stages/reconstruction.md](../stages/reconstruction.md)）。恒比定时甄别原理见文献 [1, 3]。
 
 ### 时间重心（CoG）与脉冲积分（area 与 charge）
 
@@ -139,7 +139,7 @@ $$(x_p, y_p) = \bigl((i_x + 0.5)\,p_x,\ (i_y + 0.5)\,p_y\bigr), \qquad (\bar{x}_
 | --- | --- | --- | --- |
 | `EDGE_SIGN` | `"rising"`: `1.0`；`"falling"`: `-1.0` | 无量纲 | `event_table.py`：将扣除基线后的净波形 `net` 翻转为正向脉冲的极性乘子 |
 | `CFD` | `0.5` | 无量纲 | `event.py`：`InputWaveform` 构造函数的默认恒比定时分数 |
-| `CFD_LABEL` | `"CFD50"` | 无 | `event.py`：`InputWaveform.data` 中存放恒比定时结果的字典键名 |
+| `cfd_label(fraction)` | `f"CFD{100 * float(fraction):g}"` | 无 | `event.py`：恒比定时结果的键名，比例先转成 Python `float`（`np.float32` 的比例与它存进表里的 `float64` 值同键），百分数取六位有效数字（`0.5` 为 `"CFD50"`，`0.125` 为 `"CFD12.5"`）；`InputWaveform.data` 用 `cfd_label(CFD)` |
 | `EVENT_COLUMNS` | `("event", "selected", "cluster_size", "cluster_center")` | 无 | `event_table.py`：`EventTable` 中按事例的一维数据集列名元组 |
 | `ELECTRODE_COLUMNS` | `("traced", "baseline", "noise", "amplitude", "above", "ToA", "ToT", "CoG", "area")` | 无 | `event_table.py`：`EventTable` 中按事例与电极的二维数据集列名元组 |
 | `KINDS` | `"event"`, `"cluster_size"`: `"int64"`；`"selected"`, `"traced"`, `"above"`: `"bool"`；其余列缺省: `"float64"` | 无 | `event_table.py`：`event_table` 生成各列 NumPy 数组的数据类型映射 |
@@ -154,7 +154,7 @@ $$(x_p, y_p) = \bigl((i_x + 0.5)\,p_x,\ (i_y + 0.5)\,p_y\bigr), \qquad (\bar{x}_
    - 若 `given` 不为 `None` 且 `given not in EDGE_SIGN`（即既不是 `"rising"` 也不是 `"falling"`），抛出 `ValueError("edge <given!r>: the thresholds are set on a rising (positive pulses) or a falling (negative pulses) edge")`。
    - 若 `given` 为 `"rising"` 或 `"falling"`，将全部电极的边沿统一设为 `[given] * len(electrodes)`；同时按 `zip(electrodes, derived)` 逐个检查，对所有满足 `edge != given` 的电极生成提示字符串 `"edge <given> given for <name>, whose pulse is <edge>: its pulses are not seen as the readout makes them"` 并收入 `notes` 返回（环节函数 `reconstruct` 会逐条打印该提示，不终止运行）。
 2. **校验电极边沿列表（`event_table`）**：检查传入的 `edges` 是否满足 `len(edges) == len(waveforms.electrodes)` 且每个元素均属于 `EDGE_SIGN`。若不满足，抛出 `ValueError("edges <edges>: one of rising or falling for each of <waveforms.electrodes>")`。校验通过后，生成各电极极性符号列表 `polarity = [EDGE_SIGN[edge] for edge in edges]` 与电极名索引字典 `place = {name: k for k, name in enumerate(waveforms.electrodes)}`。
-3. **校验恒比分数范围（`event_table`）**：筛选 `wrong = [part for part in fractions if not 0 < part < 1]`。若 `wrong` 非空（含 $\le 0$、$\ge 1$ 或 `NaN` 的值），抛出 `ValueError("fractions <wrong>: a constant fraction lies between 0 and 1")`。
+3. **校验恒比分数范围（`event_table`）**：筛选 `wrong = [part for part in fractions if not 0 < part < 1]`。若 `wrong` 非空（含 $\le 0$、$\ge 1$ 或 `NaN` 的值），抛出 `ValueError("fractions <wrong>: a constant fraction lies between 0 and 1")`。随后调用 `cfd_labels(fractions)` 求各比例的键名；两个比例的键名相同（含重复的比例）时抛出 `ValueError("fractions <fractions>: two of them have the same key among <labels>")`。
 4. **校验非空事例列表（`event_table`）**：若 `not waveforms.events`（输入的 `Waveforms` 对象中没有任何事例），抛出 `ValueError("the readout holds no event")`。
 5. **算基线采样点数（`event_table`）**：$N_{\text{base}} = \lfloor T_{\text{pre}}/\Delta t\,(1+10^{-12}) \rfloor$，$T_{\text{pre}}$ 为 `waveforms.pre_window`，$\Delta t$ 为 `waveforms.dt`；乘 $(1+10^{-12})$ 是为避免 `15e-9/62.5e-12` 这类恰为整数的商在浮点里落成 `239.999…`。$N_{\text{base}} < 2$ 时抛出 `ValueError("the baseline before the pulse holds <N_base> samples of <Ts> s in pre_window <T> s: lengthen readout.pre_window_ns")`，其中 `<Ts>` 是采样间隔、`<T>` 是 `pre_window`，数值都按 Python 的 `:g` 格式。
 
@@ -218,10 +218,10 @@ $$(x_p, y_p) = \bigl((i_x + 0.5)\,p_x,\ (i_y + 0.5)\,p_y\bigr), \qquad (\bar{x}_
    - 若 $\text{amplitude}[i] < \text{threshold}$，拒绝该电极，将 `amplitude[i]`、`ToT[i]`、`charge[i]` 置为 `0`，将 `ToA[i]`、`CFD50[i]` 置为 `None`；
    - 否则分别调用 `get_ToA`、`get_ToT`、`get_charge`（按式 (12) 计算 `np.sum(np.abs(voltage[i]))`）与 `get_CFD50`（比例为 `CFD`）。
 2. **多通道特征汇总（`get_total_data`）**：初始化 `self.data = {}`，在末尾固定写入 `self.data["original_x"] = original_x`，其余 14 个键按以下三档赋值：
-   - **未达种子阈值拒绝档（$\max(\text{self.amplitude}) < \text{self.amplitude\_threshold}$）**：`"cluster_size_ToT"`、`"cluster_size_amplitude"`、`"cluster_charge"` 置为 `0`，其余 11 个键（`"ToA"`、`"ToT"`、`"amplitude"`、`"charge"`、`CFD_LABEL`、3 个 `"gravity_center_*"`、3 个 `"gravity_center_*_error"`）全部置为 `None`。
-   - **单电极退化档（$\max(\text{self.amplitude}) \ge \text{self.amplitude\_threshold}$ 且 $\text{read\_ele\_num} == 1$）**：`"ToA"`、`"ToT"`、`"amplitude"`、`"charge"`、`CFD_LABEL` 取第 `0` 号电极值；3 个 `"gravity_center_*"` 与 3 个 `"gravity_center_*_error"` 均置为 `0`；`"cluster_size_ToT"`、`"cluster_size_amplitude"`、`"cluster_charge"` 均置为 `1`。
+   - **未达种子阈值拒绝档（$\max(\text{self.amplitude}) < \text{self.amplitude\_threshold}$）**：`"cluster_size_ToT"`、`"cluster_size_amplitude"`、`"cluster_charge"` 置为 `0`，其余 11 个键（`"ToA"`、`"ToT"`、`"amplitude"`、`"charge"`、`cfd_label(CFD)`、3 个 `"gravity_center_*"`、3 个 `"gravity_center_*_error"`）全部置为 `None`。
+   - **单电极退化档（$\max(\text{self.amplitude}) \ge \text{self.amplitude\_threshold}$ 且 $\text{read\_ele\_num} == 1$）**：`"ToA"`、`"ToT"`、`"amplitude"`、`"charge"`、`cfd_label(CFD)` 取第 `0` 号电极值；3 个 `"gravity_center_*"` 与 3 个 `"gravity_center_*_error"` 均置为 `0`；`"cluster_size_ToT"`、`"cluster_size_amplitude"`、`"cluster_charge"` 均置为 `1`。
    - **多电极条形档（$\text{read\_ele\_num} > 1$）**：
-     - `"ToA"` 与 `CFD_LABEL` 调用 `get_conjoined_time(time_list, self.amplitude)`：在所有满足 `time_list[idx] is not None` 且 `amplitude[idx] > 0` 的电极中，返回 `amplitude[idx]` 最大的电极对应的时间（无有效电极时返回 `None`；若调用 `get_conjoined_time` 时未传 `amplitude_list`，则在 `remove_none(time_list)` 非空时返回最小值 `min`）。
+     - `"ToA"` 与 `cfd_label(CFD)` 调用 `get_conjoined_time(time_list, self.amplitude)`：在所有满足 `time_list[idx] is not None` 且 `amplitude[idx] > 0` 的电极中，返回 `amplitude[idx]` 最大的电极对应的时间（无有效电极时返回 `None`；若调用 `get_conjoined_time` 时未传 `amplitude_list`，则在 `remove_none(time_list)` 非空时返回最小值 `min`）。
      - 分别对 `(self.ToT, 10e-9)`、`(self.amplitude, self.amplitude_threshold)`、`(self.charge, 0.0)` 调用 `get_total_amp(amp_list, amp_thres)` 与 `get_gravity_center_and_cluster_size(amp_list, amp_thres)`：若 $\max(\text{amp\_list}) == 0$ 或不存在严格满足 $\text{amp\_list}[i] > \text{amp\_thres}$ 的种子电极，总和返回 `None`，重心与团簇大小返回 `(None, 0)`；否则将所有满足 $\text{amp\_list}[i] > \text{amp\_thres}$ 的种子 $i$ 及其左右满足 $\text{amp\_list}[i \pm 1] > 0$ 的紧邻并入集合 `new_seeds`，按式 (13) 计算总和、加权下标重心与成员个数（其中 `"cluster_charge"` 存的是 `charge` 团簇的成员电极数 `len(new_seeds)`）。
      - 对 `ToT`、`amplitude`、`charge` 的重心，若不为 `None`，按式 (14) 计算 `gravity_center_* - original_x / pitch_x` 存入 `"gravity_center_*_error"`，否则存 `None`。
 
@@ -266,9 +266,9 @@ $$(x_p, y_p) = \bigl((i_x + 0.5)\,p_x,\ (i_y + 0.5)\,p_y\bigr), \qquad (\bar{x}_
   - `threshold`, `amplitude_threshold`（`float`，$\text{V}$）：单电极过阈阈值与团簇种子幅度阈值；
   - `original_x`（`float`，与 `pitch_x` 同单位）：入射径迹真实 $x$ 坐标；
   - `peak_time`（`list[int]`，无量纲）：各电极峰值所在的采样点下标列表；
-  - `ToA`, `ToT`, `CFD50`（`list[float | None]`，$\text{s}$）：各电极过阈到达时间、过阈持续时间与 50% 恒比定时列表；
+  - `ToA`, `ToT`, `CFD50`（`list[float | None]`，$\text{s}$）：各电极过阈到达时间、过阈持续时间与比例 `CFD` 处的恒比定时列表（属性名对任何比例都是 `CFD50`）；
   - `amplitude`, `charge`（`list[float]`，$\text{V}$）：各电极峰值幅度与采样点绝对值总和列表；
-  - `data`（`dict[str, float | int | None]`）：单事例汇总字典，含 `"ToA"`（$\text{s}$）、`"ToT"`（$\text{s}$）、`"amplitude"`（$\text{V}$）、`"charge"`（$\text{V}$）、`"CFD50"`（$\text{s}$）、`"gravity_center_ToT"` / `"_amplitude"` / `"_charge"`（从 `0` 起的电极下标）、`"cluster_size_ToT"` / `"_amplitude"` / `"cluster_charge"`（个）、`"gravity_center_ToT_error"` / `"_amplitude_error"` / `"_charge_error"`（以 `pitch_x` 为单位的相对位置误差）及 `"original_x"`（与 `pitch_x` 同单位）。
+  - `data`（`dict[str, float | int | None]`）：单事例汇总字典，含 `"ToA"`（$\text{s}$）、`"ToT"`（$\text{s}$）、`"amplitude"`（$\text{V}$）、`"charge"`（$\text{V}$）、`cfd_label(CFD)`（缺省为 `"CFD50"`，$\text{s}$）、`"gravity_center_ToT"` / `"_amplitude"` / `"_charge"`（从 `0` 起的电极下标）、`"cluster_size_ToT"` / `"_amplitude"` / `"cluster_charge"`（个）、`"gravity_center_ToT_error"` / `"_amplitude_error"` / `"_charge_error"`（以 `pitch_x` 为单位的相对位置误差）及 `"original_x"`（与 `pitch_x` 同单位）。
 
 ## 接口
 

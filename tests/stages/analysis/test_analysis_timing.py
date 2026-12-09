@@ -3,6 +3,7 @@ import hashlib
 import numpy as np
 import pytest
 
+from raser.stages.analysis import plots
 from raser.stages.analysis.timing import event_times
 from raser.stages.analysis.timing import point_resolution
 from raser.stages.analysis.timing import point_tables
@@ -44,15 +45,15 @@ def _slice(folder, index, name):
     return path
 
 
-def _reconstructed(jobs):
+def _reconstructed(jobs, fractions=(0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9)):
     """The jobs, once each job with a readout has its reconstruction: 3 mV
-    and 5 mV on the falling edge, CFD at 10 % ... 90 %."""
+    and 5 mV on the falling edge, CFD at 10 % ... 90 % or at `fractions`."""
     for folder, nodes in jobs:
         readout = folder / "nodes" / "readout" / nodes["readout"] / "readout.h5"
         if readout.exists():
             reconstruction = folder / "nodes" / "reconstruction" / nodes["reconstruction"] / "reconstruction.h5"
             reconstruction.parent.mkdir(parents=True, exist_ok=True)
-            tabulate(read_waveforms(readout), readout, reconstruction, 3, 5, tuple(k / 10 for k in range(1, 10)), "falling")
+            tabulate(read_waveforms(readout), readout, reconstruction, 3, 5, fractions, "falling")
     return jobs
 
 
@@ -116,6 +117,20 @@ def test_point_takes_the_quantities_of_the_events_above_the_amplitude_threshold(
         assert times[f"CFD{percent}"] == pytest.approx(starts + 1.5e-9 + percent * 5.0e-11)
 
 
+# Deliberate change: the names of the CFD columns in event_times back to
+# f"CFD{round(100 * part)}" (both fractions land in CFD20, twice as long).
+def test_fractions_within_one_percent_keep_their_own_columns(tmp_path) -> None:
+    _job(tmp_path, 0, [(0.0, 1.0), (1.0e-10, 1.0)])
+
+    _, _, times = event_times(point_tables(_reconstructed([_of(tmp_path, 0)], fractions=(0.201, 0.204))))
+
+    starts = np.array([0.0, 1.0e-10])
+    assert {name for name in times if name.startswith("CFD")} == {"CFD20.1", "CFD20.4"}
+    # the edge rises by a fifth of the amplitude per ns from 1.5 ns after t0
+    assert times["CFD20.1"] == pytest.approx(starts + 1.5e-9 + 20.1 * 5.0e-11, rel=1e-9, abs=0)
+    assert times["CFD20.4"] == pytest.approx(starts + 1.5e-9 + 20.4 * 5.0e-11, rel=1e-9, abs=0)
+
+
 def test_several_electrodes_are_refused(tmp_path) -> None:
     _job(tmp_path, 0, [(0.0, 1.0)], electrodes=("left", "right"))
 
@@ -175,3 +190,15 @@ def test_selected_event_without_a_time_is_counted_as_missing(tmp_path) -> None:
     half = result["times"]["CFD50"]
     assert (half["events"], half["missing"]) == (100, 1)
     assert half["sigma"] == pytest.approx(3.0e-11, abs=5 * half["sigma_error"])
+
+
+# Deliberate change: `float(name[3:])` in draw_fractions back to `int(name[3:])`.
+def test_resolution_of_fraction_is_drawn_at_the_fraction_of_each_key(tmp_path, monkeypatch) -> None:
+    drawn: dict = {}
+    monkeypatch.setattr(plots.figures, "save", lambda figure, folder, name: drawn.update(figure=figure))
+    width = {"sigma": 3.0e-11, "sigma_error": 1.0e-12, "sigma68": 3.2e-11}
+
+    plots.draw_fractions({"ToA": width, "CFD12.5": width, "CFD50": width}, tmp_path)
+
+    (squares,) = [line for line in drawn["figure"].axes[0].lines if line.get_marker() == "s"]
+    assert list(squares.get_xdata()) == [0.125, 0.5]

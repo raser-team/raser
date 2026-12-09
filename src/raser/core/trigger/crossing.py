@@ -9,7 +9,7 @@ def crossing_time(previous, current, level, previous_time, current_time):
     if denominator == 0:
         raise ValueError("crossing samples must have different voltages")
     return float(
-        previous_time
+        float(previous_time)
         + (float(level) - float(previous))
         / denominator
         * (float(current_time) - float(previous_time))
@@ -79,9 +79,7 @@ def state_intervals(volts, level, state, t_first, period):
     boundaries = [t_first]
     for index in range(1, values.size):
         previous, current = values[index - 1], values[index]
-        if (previous < level and current >= level) or (
-            previous > level and current <= level
-        ):
+        if previous < level < current or previous > level > current:
             boundaries.append(
                 crossing_time(
                     previous,
@@ -91,6 +89,8 @@ def state_intervals(volts, level, state, t_first, period):
                     t_first + index * period,
                 )
             )
+        elif current == level:
+            boundaries.append(t_first + index * period)
     boundaries.append(t_first + (values.size - 1) * period)
     intervals = []
     for start, stop in zip(boundaries, boundaries[1:]):

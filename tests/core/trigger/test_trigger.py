@@ -13,7 +13,7 @@ from raser.core.digitizer.quantize import quantize, to_volts
 from raser.core.digitizer.settings import DigitizerSettings
 from raser.core.readout.waveforms import EventWaveforms, append_waveforms
 from raser.core.trigger.conditions import TriggerConditions
-from raser.core.trigger.crossing import first_crossing
+from raser.core.trigger.crossing import crossing_time, first_crossing, state_intervals
 from raser.core.trigger import job
 from raser.core.trigger.draw import amplitude
 from raser.core.trigger.job import read_triggered, write_triggered
@@ -611,3 +611,56 @@ def test_write_triggered_draws_nothing_when_no_event_has_a_waveform(tmp_path):
     write_triggered(path, output, _edge(0.0, "falling"), plots)
     assert read_triggered(output).events_seen == 1
     assert not plots.exists()
+
+
+# Deliberate change: dropping the `elif current == level` boundary in
+# state_intervals (the step that leaves a plateau then adds no boundary and
+# the interval after the plateau is lost).
+@pytest.mark.parametrize(
+    "volts, state, expected",
+    [
+        # leaves the plateau on the other side
+        ([1.0, 0.0, 0.0, -1.0], "low", [(2.0, 3.0)]),
+        ([1.0, 0.0, 0.0, -1.0], "high", [(0.0, 1.0)]),
+        # leaves the plateau on the side it came from
+        ([1.0, 0.0, 0.0, 1.0], "high", [(0.0, 1.0), (2.0, 3.0)]),
+        ([1.0, 0.0, 0.0, 1.0], "low", []),
+        # the record starts on the plateau
+        ([0.0, 0.0, 1.0], "high", [(1.0, 2.0)]),
+        # a single sample on the level splits the two intervals around it
+        ([-1.0, 0.0, -1.0], "low", [(0.0, 1.0), (1.0, 2.0)]),
+    ],
+)
+def test_samples_on_the_level_bound_the_state_intervals(volts, state, expected):
+    assert state_intervals(volts, 0.0, state, 0.0, 1.0) == expected
+
+
+def test_pattern_triggers_when_a_channel_leaves_a_plateau_on_the_level(tmp_path):
+    path = tmp_path / "digitizer.h5"
+    output = tmp_path / "trigger.h5"
+    # the digitizer reads 0 V back as half a step, 2**-12 V: CH1 sits on that
+    # level from 1 ns to 2 ns and is low only after 2 ns
+    _write(path, [[1.0, 0.0, 0.0, -1.0], [-1.0, -1.0, -1.0, -1.0]])
+    conditions = TriggerConditions.from_component(
+        {
+            "mode": "pattern",
+            "channels": {
+                "CH1": {"level_V": 2.0**-12, "state": "low"},
+                "CH2": {"level_V": 0.0, "state": "low"},
+            },
+        }
+    )
+    write_triggered(path, output, conditions, plot_path=tmp_path / "plots")
+    np.testing.assert_allclose(
+        read_triggered(output).trigger_time, [2.0e-9], rtol=0, atol=1e-15
+    )
+
+
+# Deliberate change: `float(previous_time)` in crossing_time back to
+# `previous_time` (the sum is then rounded to float32).
+def test_crossing_time_of_float32_sample_times_is_computed_in_double_precision():
+    previous_time, current_time = np.float32(1.0e-9), np.float32(2.0e-9)
+    expected = float(previous_time) + 0.25 * (
+        float(current_time) - float(previous_time)
+    )
+    assert crossing_time(1.0, -3.0, 0.0, previous_time, current_time) == expected
