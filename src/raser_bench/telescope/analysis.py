@@ -71,11 +71,10 @@ _POINT_KEYS = ("events", "sigma", "sigma_error", "sigma68", "degenerate", "error
 
 
 def _fitted(fit: Mapping[str, Any]) -> bool:
-    """A residual axis the trend draws: a fit without error, with a finite
-    sigma and sigma_error."""
-    return (
-        "error" not in fit
-        and np.isfinite(fit.get("sigma", np.nan))
+    """A residual axis the trend draws: a fit with a finite sigma and
+    sigma_error (an axis with an error carries no sigma_error)."""
+    return bool(
+        np.isfinite(fit.get("sigma", np.nan))
         and np.isfinite(fit.get("sigma_error", np.nan))
     )
 

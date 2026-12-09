@@ -741,10 +741,11 @@ def test_n03_telescope_collects_track_plots_across_multiple_jobs(
 
 
 def _mark_slot_empty(
-    experiment: Path, chain: dict[str, str], slot: str, tag: str
+    experiment: Path, chain: dict[str, str], slot: str, tag: str, events: int = 0
 ) -> None:
     """Make `slot` a slot that saw nothing: its reconstruction node finished
-    with zero events and left no table, as the stage does."""
+    with zero events and left no table, as the stage does (or, with another
+    `events`, a node that claims events and lost its table)."""
     name = f"reconstruction.{slot}"
     inputs = {"slice": name, "seed_tag": tag}
     node_id = nodes.node_of(inputs)
@@ -754,7 +755,7 @@ def _mark_slot_empty(
         inputs,
         {"code": "test", "job": {"master_seed": 1, "index": 0}},
     )
-    nodes.finish(part, notes={"events": 0})
+    nodes.finish(part, notes={"events": events})
     chain[name] = node_id
 
 
@@ -814,6 +815,13 @@ def test_a_slot_that_saw_nothing_keeps_the_events_of_the_others_unselected(
             [(experiment, lost)], components, 0, tmp_path / "lost"
         )
 
+    claimed = dict(full)
+    _mark_slot_empty(experiment, claimed, "dut2", "claimed", events=40)
+    with pytest.raises(FileNotFoundError, match="recorded 40 events"):
+        telescope_analysis.write_point(
+            [(experiment, claimed)], components, 0, tmp_path / "claimed"
+        )
+
     silent = {"deposit": full["deposit"]}
     for slot in slots:
         _mark_slot_empty(experiment, silent, slot, "all")
@@ -871,4 +879,13 @@ def test_points_json_keeps_unfitted_axes_and_the_trend_draws_only_fits(
     )
     rows = json.loads((out / "points.json").read_text(encoding="utf-8"))
     assert rows[0]["residual"]["dut1"] == {"x": few, "y": none}
+    assert not (out / "trend.png").exists()
+
+    bare = {"events": 30, "sigma": 5.0, "sigma68": 5.0}
+    out = tmp_path / "no_error_bar"
+    telescope_analysis.write_points(
+        points,
+        [{**result(bare), "residual": {"dut1": {"x": bare, "y": bare}}}] * 2,
+        out,
+    )
     assert not (out / "trend.png").exists()
