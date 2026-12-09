@@ -101,6 +101,14 @@ Follow the message to run `raser field <det_name>` first, then rerun.
    - **Device file contains `resistive_layer` (resistive-layer device)**:
      1. Select `build = device_grid` (2D resistive mesh) if `my_d.is_pixel` is true, else `build = device_row` (1D resistive row).
      2. The field folder at the bias is taken as in steps 1 and 2 of a regular device below, `row, solved_f, undepleted = field_circuit(...)` (`row` is `None` for a device with a resistive layer); `circuit, values = build(my_d, electrodes, solved_f, sheet_ohm=sheet_ohm, solved_undepleted=undepleted)`: the sheet resistance is selected in order from `sheet_ohm` when not `None` (source `"chosen"`) → `resistive_layer["sheet_resistance"]` (`"device file"`) → estimation from aluminum-implanted layer parameters (`"implanted layer"`); the RC node capacitance is selected in order from `capacitance_pF` (`"device file"`) → the capacitance the field solved at the bias times the part of the device area one RC node takes, $p_x p_y / (l_x l_y)$ ($p_x / l_x$ for a resistive row; `"field"`) → the parallel-plate estimate of the device (`"parallel plate"`); where the device is not fully depleted at the bias, the capacitances and the current sources of the RC nodes go to one common undepleted node, from which the resistance and the capacitance of the undepleted layer of the whole device go to ground (see "Device circuit parameters" in [device field](../core/field.md)).
+
+        When the device file writes a top-level `bias_resistance_ohm` or `coupling_capacitance_pF` (not `null`) besides `resistive_layer`, `build` raises (`<keys>` are the keys written, separated by commas)
+
+        ```text
+        ValueError: <det_name> writes <keys> with resistive_layer; the coupling of a resistive layer is resistive_layer.coupling and its contacts to ground are resistive_layer.grounded
+        ```
+
+        Remove the top-level keys: write the coupling in `resistive_layer.coupling` and the grounding in `resistive_layer.grounded`.
    - **`sheet_ohm` supplied for a device without a resistive layer**: raises
 
      ```text

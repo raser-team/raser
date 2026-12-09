@@ -168,6 +168,37 @@ def _rsd_strips(**layer):
     )
 
 
+def _rsd_pads(**layer):
+    content = json.loads(device_file("SiC_DC-RSD_strip").read_text(encoding="utf-8"))
+    content.pop("read_ele_num")
+    return Detector(
+        "SiC_DC-RSD_strip",
+        {
+            **content,
+            "electrodes": "pixel",
+            "p_x": 100,
+            "p_y": 100,
+            "x_ele_num": 2,
+            "y_ele_num": 2,
+            "capacitance_pF": 0.1,
+            "resistive_layer": layer,
+        },
+    )
+
+
+def _rsd_strip_device():
+    return _rsd_strips(sheet_resistance=1000.0)
+
+
+def _rsd_pad_device():
+    return _rsd_pads(
+        sheet_resistance=1000.0,
+        pads={"pad": [0, 0, 0, 0]},
+        grounded={"ring": [[1, 1, 1, 1]]},
+        coupling={"thickness": 0.5, "permittivity": 3.9},
+    )
+
+
 def test_strips_of_a_device_share_the_charge_through_the_layer_it_gives():
     rc_nodes = [f"n{k}" for k in range(20)]
     circuit, values = device_row(_rsd_strips(sheet_resistance=1000.0), rc_nodes)
@@ -201,26 +232,7 @@ def test_sheet_resistance_of_the_implanted_layer_where_the_device_gives_none():
 
 
 def test_pads_of_a_device_are_coupled_through_the_dielectric_it_gives():
-    content = json.loads(device_file("SiC_DC-RSD_strip").read_text(encoding="utf-8"))
-    content.pop("read_ele_num")
-    device = Detector(
-        "SiC_DC-RSD_strip",
-        {
-            **content,
-            "electrodes": "pixel",
-            "p_x": 100,
-            "p_y": 100,
-            "x_ele_num": 2,
-            "y_ele_num": 2,
-            "capacitance_pF": 0.1,
-            "resistive_layer": {
-                "sheet_resistance": 1000.0,
-                "pads": {"pad": [0, 0, 0, 0]},
-                "grounded": {"ring": [[1, 1, 1, 1]]},
-                "coupling": {"thickness": 0.5, "permittivity": 3.9},
-            },
-        },
-    )
+    device = _rsd_pad_device()
 
     circuit, values = device_grid(device, ["a", "b", "c", "d"])
 
@@ -258,6 +270,51 @@ def test_strips_on_a_dielectric_over_a_grounded_layer_carry_no_net_charge():
         _rsd_strips(sheet_resistance=1000.0, grounded={"ring": [19, 19]}), rc_nodes
     )
     assert sum(_charges(in_contact, "n8")) > 0.5
+
+
+@pytest.mark.parametrize(
+    ("builder", "device_factory", "rc_nodes"),
+    [
+        (device_row, _rsd_strip_device, [f"n{k}" for k in range(20)]),
+        (device_grid, _rsd_pad_device, ["a", "b", "c", "d"]),
+    ],
+)
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"bias_resistance_ohm": 1e6},
+        {"coupling_capacitance_pF": 3.0},
+        {"bias_resistance_ohm": 1e6, "coupling_capacitance_pF": 3.0},
+    ],
+)
+def test_top_level_bias_or_coupling_with_a_resistive_layer_is_refused(
+    builder, device_factory, rc_nodes, extra
+):
+    device = device_factory()
+    device.device_dict.update(extra)
+
+    with pytest.raises(ValueError, match="|".join(extra)) as error:
+        builder(device, rc_nodes)
+
+    for key in extra:
+        assert key in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [{}, {"bias_resistance_ohm": None, "coupling_capacitance_pF": None}],
+)
+def test_a_resistive_layer_alone_still_builds(extra):
+    rc_nodes = [f"n{k}" for k in range(20)]
+    device = _rsd_strips(sheet_resistance=1000.0)
+    device.device_dict.update(extra)
+    circuit, _ = device_row(device, rc_nodes)
+
+    to_left, to_right = _charges(circuit, "n8")
+    left_ohm = _layer_ohm(85 - 50) + 50.0
+    right_ohm = _layer_ohm(150 - 85) + 50.0
+    assert to_left == pytest.approx(right_ohm / (left_ohm + right_ohm), rel=0.01)
+    assert to_right == pytest.approx(left_ohm / (left_ohm + right_ohm), rel=0.01)
 
 
 @pytest.mark.parametrize(("back", "layers"), [("undepleted", 5), ("0", 3)])
