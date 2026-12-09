@@ -236,7 +236,7 @@ The trapping rate $\Gamma_k$ is sampled at the start of the step, scaled for rat
 
 $$\bar{N}_k = N_k\,\frac{-\operatorname{expm1}(-d_k)}{d_k}\quad(N_k\text{ when }d_k = 0), \qquad N_{k+1} = N_k\,e^{-d_k}$$
 
-At a planar gain crossing at step fraction $\eta$, deterministic mode uses $N_k e^{-\eta d_k}$. Stochastic mode draws the total loss for each step from a binomial distribution, averages the starting and ending counts for the step weight, and reuses that weight on the crossing step for planar gain.
+At a planar gain crossing at step fraction $\eta$, deterministic mode uses $N_k e^{-\eta d_k}$. Stochastic mode draws the total loss for each step from a binomial distribution, averages the starting and ending counts for the step weight, and reuses that weight for planar gain at a crossing inside a step. A crossing at a trajectory node uses the count sampled at that node.
 
 Induced current and local gain along the path use the step weights. By stop reason, `count_ends` tallies the number of clusters and the unsigned surviving counts at the end of the last step. This includes runs with lifetime decay alone. If a path takes no steps or both losses are disabled, it tallies the initial count.
 
@@ -284,12 +284,16 @@ Limitation: `"local_path"` computes gain only once along primary carrier paths; 
      where $K_{\text{near},m}$ is the value of $K$ at the end of the interval closer to the electron-exiting face. Raises `ValueError` if $I_{\text{bd}} \ge 1$.
    - For any creation depth $z$ ($\mu\text{m}$), `planar_gain_at(my_d, z)` takes the interval that $z \times 10^{-4}$ lies in, computes $\ln(1+G)$ at its two ends from the $K$ and $I_{\text{bd}}$ of the run the interval belongs to, interpolates linearly inside the interval, and returns net gain $G(z) = K(z) / (1 - I_{\text{bd}}) - 1$; a zero-field interval returns $0$. `planar_gain(my_d)` returns the net gain at the far bulk face.
 2. **Generating gain clusters (`_build_planar_gain_carriers`)**:
-   - Takes the primary carrier system matching `planar_gain_carrier` as `source_system`.
-   - For each path in `source_system` with $\ge 2$ points, computes depth offsets relative to the gain layer $d_k = z_k - z_{\text{gain}}$:
-     - if $d_k d_{k+1} \le 0$ for some step (crossing the gain layer), takes the first crossing step $k$, interpolates $\eta = d_k / (d_k - d_{k+1})$ ($0$ if $d_k = d_{k+1}$), and takes $N_{\text{arr}}$ from `surviving_at` in deterministic mode, the crossing step's average weight in stochastic mode, or $N_0$ with both losses disabled;
-     - if the path never crosses and $|d_{\text{end}}| < |d_0|$ (moving toward the gain layer without reaching it), skips with no multiplication;
-     - if the path never crosses and $|d_{\text{end}}| \ge |d_0|$ (born on the near side of the gain layer and drifting away, so the opposite-polarity carrier immediately crosses the gain layer), takes the full initial count $N_{\text{arr}} = N_0$.
-   - Spawns a pair of gain electron and hole clusters at $(x_{\text{end}}, y_{\text{end}}, z_{\text{gain}}, t_{\text{end}})$—where $x_{\text{end}}, y_{\text{end}}, t_{\text{end}}$ are the lateral position and time when the primary cluster stops drifting (not when it crosses the gain layer)—with pair count $|N_{\text{arr}}| \cdot G(z_0)$, where $z_0$ is the primary cluster's starting depth.
+   - Takes the primary carrier system matching `planar_gain_carrier` as `source_system` and the opposite-polarity primary system as `other_system`.
+   - On a trajectory with $\ge 2$ points, computes depth offsets relative to the gain layer $d_k = z_k - z_{\text{gain}}$ and uses `_first_planar_crossing` to distinguish three cases:
+     - **born on the gain plane**: $d_0 = 0$ (on a path that moved at least one step), yielding $(k, \eta) = (0, 0)$;
+     - **touch-and-rebound or stopping on the plane**: when $d_0 \ne 0$, touching $d_j = 0$ and returning to the same side ($d_{j-1} d_{r+1} > 0$) or stopping on the plane without reaching the opposite side is not a crossing, and scanning continues along subsequent steps;
+     - **true side-to-side crossing**: a strict sign change within a step ($d_k d_{k+1} < 0$) gives $\eta = d_k / (d_k - d_{k+1})$; crossing through one or more zero nodes to the opposite side ($d_{j-1} d_{r+1} < 0$) yields the first plane-arrival node $(k, \eta) = (j - 1, 1)$.
+   - For each primary electron-hole pair, evaluates both `source_system` and `other_system` and picks the earliest valid crossing in time $t_{\text{cross}}$ (breaking exact ties in favor of `source_system`), so each primary pair triggers multiplication at most once; pairs with no valid crossing on either polarity are skipped.
+   - Linearly interpolates the crossing lateral position and time:
+     $$(x_{\text{cross}}, y_{\text{cross}}, t_{\text{cross}}) = (x_k, y_k, t_k) + \eta\,(x_{k+1} - x_k,\, y_{k+1} - y_k,\, t_{k+1} - t_k)$$
+     and evaluates the crossing carrier's surviving count $N_{\text{arr}}$ at that instant ($N_0$ when trapping and lifetime decay are inactive, `surviving_at` in deterministic mode, and in stochastic mode the sampled count at an exact node or the step's average weight for an interior crossing).
+   - Computes secondary pair count $|N_{\text{arr}}| \cdot G(z_0)$ (where $z_0$ is the primary cluster's starting depth); skips zero-gain clusters when this value is $\le 0$, and otherwise spawns a pair of gain electron and hole clusters at $(x_{\text{cross}}, y_{\text{cross}}, z_{\text{gain}}, t_{\text{cross}})$.
 
 #### Multi-Dimensional Local Path Integral (`local_path`)
 

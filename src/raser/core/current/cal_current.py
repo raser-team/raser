@@ -174,6 +174,26 @@ def _material_of(my_d, *, avalanche_model=None):
     )
 
 
+def _first_planar_crossing(path, depth):
+    # Consecutive nonzero offsets must have opposite signs. If the path
+    # passes through one or more zero offsets, it crosses at the first zero.
+    if len(path) < 2:
+        return None
+    offsets = path[:, 2] - depth
+    if offsets[0] == 0:
+        return 0, 0.0
+    before = 0
+    for after, offset in enumerate(offsets[1:], 1):
+        if offset == 0:
+            continue
+        previous = offsets[before]
+        if (previous > 0) != (offset > 0):
+            fraction = 1.0 if after > before + 1 else float(previous / (previous - offset))
+            return before, fraction
+        before = after
+    return None
+
+
 def gain_algorithm(my_f):
     """How the gain is calculated in a field.
 
@@ -305,8 +325,10 @@ class CalCurrent:
         )
 
         logger.info(f"carriers inside the detector: {len(starts)} electrons, {len(starts)} holes")
-        self.electron_system = self.drift_all(my_d, my_f, starts, [-n_pairs for n_pairs in pairs], carrier_tag="electron")
-        self.hole_system = self.drift_all(my_d, my_f, starts, pairs, carrier_tag="hole")
+        self.electron_system = self.drift_all(
+            my_d, my_f, starts, [-n_pairs for n_pairs in pairs], primary=True, carrier_tag="electron"
+        )
+        self.hole_system = self.drift_all(my_d, my_f, starts, pairs, primary=True, carrier_tag="hole")
 
         # for each reason, how many clusters stopped for it and their carriers;
         # those of the gain are added with the gain current
@@ -441,7 +463,10 @@ class CalCurrent:
             numbers.append(count - 1 if here == first_edge + count * pitch else number)
         return numbers
 
-    def drift_all(self, my_d, my_f, starts, carriers, *, drift_tag="drift", trap_tag="trap", carrier_tag=None):
+    def drift_all(
+        self, my_d, my_f, starts, carriers, *, primary=False,
+        drift_tag="drift", trap_tag="trap", carrier_tag=None,
+    ):
         """Drift a cluster from each of `starts` (x, y, z [um], t [s]); None without any."""
         trapping = Trapping.from_device(my_d)
         if not starts:
@@ -464,6 +489,12 @@ class CalCurrent:
             trap_rng = generator_for_seed(subprocess_seed(self.seed, trap_tag, carrier_tag))
         remaining: list[np.ndarray | None] = [None] * len(clusters)
         end_remaining: list[float] | None = [] if trapping.active else None
+        planar_depth = None
+        planar_end_counts: dict[int, float] | None = None
+        if primary and trapping.active and trapping.mode == "stochastic" and my_d.has_avalanche:
+            if gain_algorithm(my_f) == "planar_integral":
+                planar_depth = my_f.planar_gain_depth(my_d)
+                planar_end_counts = {}
         if end_remaining is not None:
             for i, cluster in enumerate(clusters):
                 remaining[i], step_end = surviving_and_ends(
@@ -475,12 +506,17 @@ class CalCurrent:
                     spatial_seed=self.spatial_seed,
                 )
                 end_remaining.append(float(step_end[-1]) if len(step_end) else cluster.carriers)
+                if planar_end_counts is not None:
+                    crossing = _first_planar_crossing(cluster.path, planar_depth)
+                    if crossing is not None and crossing[1] == 1:
+                        planar_end_counts[i] = float(step_end[crossing[0]])
         return Drifted(
             list(carriers),
             [cluster.path for cluster in clusters],
             [cluster.reason for cluster in clusters],
             remaining,
             end_remaining,
+            planar_end_counts,
         )
 
     def count_ends(self):
@@ -673,50 +709,51 @@ class CalCurrentGain(CalCurrent):
     def _build_planar_gain_carriers(self, my_d, my_f, my_current, gain_starts, gain_pairs):
         logger.info("gain_rate=%s", my_f.planar_gain(my_d))
 
-        # the carriers that drift from the bulk into the gain layer
+        preferred = (my_current.electron_system, my_current.hole_system)
         if my_f.planar_gain_carrier(my_d) > 0:
-            source_system = my_current.hole_system
-        else:
-            source_system = my_current.electron_system
-
-        if source_system is None:
+            preferred = preferred[::-1]
+        systems = [system for system in preferred if system is not None]
+        if not systems:
             logger.warning("No carrier system found for planar gain calculation.")
             return
 
-        # each cluster that reaches the gain layer multiplies there: its pairs
-        # start at the gain depth when it stops, as many as the depth it was
-        # made at gives for its carriers not yet trapped when it crossed
-        # that depth. A cluster that never moved, or moved towards the layer
-        # without reaching it, makes none. One that moves away from it was
-        # made in front of the layer and sends the other carrier through it:
-        # its pairs are taken whole, the other carrier being through at once
-        gain_depth = my_f.planar_gain_depth(my_d)
+        depth = my_f.planar_gain_depth(my_d)
         trapping = Trapping.from_device(my_d)
-        for carriers, path, remaining in zip(source_system.carriers, source_system.paths, source_system.remaining):
-            if len(path) < 2:
-                continue
-            depths = path[:, 2] - gain_depth
-            crossed = np.flatnonzero(depths[:-1] * depths[1:] <= 0)
-            if len(crossed):
-                step = int(crossed[0])
-                fraction = depths[step] / (depths[step] - depths[step + 1]) if depths[step] != depths[step + 1] else 0.0
-                if not trapping.active:
-                    arriving = carriers
-                elif trapping.mode == "stochastic":
-                    # reuse the step average from the drift's stochastic realisation
-                    arriving = remaining[step]
+        # Consider both carriers of each pair, giving the bulk carrier priority
+        # when they reach the plane at exactly the same time.
+        for index, paths in enumerate(zip(*(system.paths for system in systems), strict=True)):
+            first = None
+            for system, path in zip(systems, paths, strict=True):
+                crossing = _first_planar_crossing(path, depth)
+                if crossing is None:
+                    continue
+                step, fraction = crossing
+                if fraction == 1:
+                    point = path[step + 1]
                 else:
-                    arriving = surviving_at(
-                        path, carriers, my_f, step, fraction, trapping,
-                        spatial_seed=self.spatial_seed,
-                    )
-            elif abs(depths[-1]) < abs(depths[0]):
+                    point = path[step] + fraction * (path[step + 1] - path[step])
+                if first is None or point[3] < first[0][3]:
+                    first = (point, system, path, step, fraction)
+            if first is None:
                 continue
-            else:
+            point, system, path, step, fraction = first
+            carriers = system.carriers[index]
+            if not trapping.active or fraction == 0:
                 arriving = carriers
-            x, y, _, t = path[-1]
-            gain_starts.append((x, y, gain_depth, t))
-            gain_pairs.append(abs(arriving) * my_f.planar_gain_at(my_d, path[0][2]))
+            elif trapping.mode == "stochastic":
+                if fraction == 1:
+                    arriving = system.planar_end_counts[index]
+                else:
+                    arriving = system.remaining[index][step]
+            else:
+                arriving = surviving_at(
+                    path, carriers, my_f, step, fraction, trapping,
+                    spatial_seed=self.spatial_seed,
+                )
+            emitted_pairs = abs(arriving) * my_f.planar_gain_at(my_d, path[0, 2])
+            if emitted_pairs > 0:
+                gain_starts.append((float(point[0]), float(point[1]), depth, float(point[3])))
+                gain_pairs.append(emitted_pairs)
 
     def _build_local_gain_carriers(self, my_d, my_f, my_current, gain_starts, gain_pairs):
         cal_coefficient = Material(my_d.material, avalanche_model=my_d.avalanche_model).cal_coefficient

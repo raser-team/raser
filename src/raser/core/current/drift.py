@@ -33,6 +33,8 @@ class Drifted:
     remaining: list
     # Signed counts at stop time, or None if loss is inactive.
     end_remaining: list | None = None
+    # Sampled counts for planar gain crossings exactly at a step end.
+    planar_end_counts: dict[int, float] | None = None
 
 
 @dataclass

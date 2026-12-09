@@ -8,7 +8,9 @@ import numpy as np
 import pytest
 
 from raser.core import seeding
-from raser.core.current.cal_current import CalCurrent
+from raser.core.current.cal_current import CalCurrent, CalCurrentGain
+from raser.core.current.drift import Drifted
+from raser.core.model.material import Material
 
 GAIN = 3.0
 
@@ -332,3 +334,225 @@ def test_the_carriers_that_find_no_field_are_counted_as_they_are_when_they_stop(
     assert current.carriers_without_field == pytest.approx(100.0 * math.exp(-2.0e9 * stop), rel=1e-12)
     assert current.carriers_without_field == current.ends["no_field"][1]
     assert current.carriers_without_field < 95.0
+
+
+def test_planar_gain_does_not_emit_when_neither_carrier_reaches_the_gain_depth():
+    gain = object.__new__(CalCurrentGain)
+    device = _lgad()
+    field = _UniformField()
+
+    # electron drifts 3 -> 4 um away from z_g = 1 um and hole 3 -> 2 um: neither reaches 1 um
+    electron = Drifted(
+        [-100.0],
+        [np.array([[50.0, 50.0, 3.0, 0.0], [50.0, 50.0, 4.0, 5.0e-12]])],
+        ["time_out"],
+        [None],
+    )
+    hole = Drifted(
+        [100.0],
+        [np.array([[50.0, 50.0, 3.0, 0.0], [50.0, 50.0, 2.0, 5.0e-12]])],
+        ["time_out"],
+        [None],
+    )
+    for companion in (hole, None):
+        starts: list[tuple[float, float, float, float]] = []
+        pairs: list[float] = []
+        gain._build_planar_gain_carriers(
+            device, field, SimpleNamespace(electron_system=electron, hole_system=companion), starts, pairs
+        )
+        assert starts == []
+        assert pairs == []
+
+    # end-to-end: electron stops at 10 um before reaching z_g = 1 um, hole moves to 50 um
+    current = CalCurrent(device, _NoFieldBelow10um(), [100.0], [[50.0, 50.0, 25.0, 0.0]], diffusion=False)
+    assert current.gain_current.hole_system is None
+    assert current.gain_current.electron_system is None
+
+
+def test_planar_gain_emits_at_the_interpolated_crossing_position_and_time():
+    gain = object.__new__(CalCurrentGain)
+    device = _lgad()
+    field = _UniformField()
+
+    # exact node crossing: z = 2 -> 1 -> 0 um at t = 0, 5, 10 ps; must emit at t = 5 ps, not 10 ps
+    electron = Drifted(
+        [-100.0],
+        [np.array([[50.0, 50.0, 2.0, 0.0], [52.0, 51.0, 1.0, 5.0e-12], [54.0, 52.0, 0.0, 10.0e-12]])],
+        ["left_device"],
+        [None],
+    )
+    hole = Drifted(
+        [100.0],
+        [np.array([[50.0, 50.0, 2.0, 0.0], [50.0, 50.0, 3.0, 5.0e-12]])],
+        ["time_out"],
+        [None],
+    )
+    starts: list[tuple[float, float, float, float]] = []
+    pairs: list[float] = []
+    gain._build_planar_gain_carriers(
+        device, field, SimpleNamespace(electron_system=electron, hole_system=hole), starts, pairs
+    )
+    assert len(starts) == 1
+    assert starts[0] == pytest.approx((52.0, 51.0, 1.0, 5.0e-12), rel=1e-12, abs=0.0)
+    assert pairs == pytest.approx([GAIN * 100.0], rel=1e-12, abs=0.0)
+
+    # mid-step linear interpolation: z = 2 -> 0.5 um in 6 ps crosses z_g = 1 um at fraction 2/3 (t = 4 ps)
+    mid_electron = Drifted(
+        [-100.0],
+        [np.array([[50.0, 40.0, 2.0, 0.0], [53.0, 46.0, 0.5, 6.0e-12]])],
+        ["time_out"],
+        [None],
+    )
+    starts, pairs = [], []
+    gain._build_planar_gain_carriers(
+        device, field, SimpleNamespace(electron_system=mid_electron, hole_system=None), starts, pairs
+    )
+    assert len(starts) == 1
+    assert starts[0] == pytest.approx((52.0, 44.0, 1.0, 4.0e-12), rel=1e-12, abs=0.0)
+
+    # end-to-end: gain cluster starts at electron crossing time, strictly before electron exits z = 0
+    current = CalCurrent(device, field, [100.0], [[50.0, 50.0, 25.0, 0.0]], diffusion=False)
+    crossing = _crossing_time(current.electron_system.paths[0], 1.0)
+    electron_end = current.electron_system.paths[0][-1][3]
+    gain_birth = current.gain_current.hole_system.paths[0][0]
+    assert gain_birth[2] == pytest.approx(1.0, abs=0.0)
+    assert gain_birth[3] == pytest.approx(crossing, rel=1e-12, abs=0.0)
+    assert gain_birth[3] < electron_end
+
+
+def test_planar_gain_front_of_gain_layer_emits_once_when_companion_carrier_crosses():
+    # born at z = 0.5 um (in front of z_g = 1 um): electrons exit z = 0 without crossing,
+    # while companion holes cross z_g = 1 um and trigger gain at their crossing time
+    current = CalCurrent(
+        SimpleNamespace(**{**vars(_lgad()), "irradiation_model": "constant"}),
+        _Trapping(),
+        [100.0],
+        [[50.0, 50.0, 0.5, 0.0]],
+        diffusion=False,
+    )
+    hole_crossing = _crossing_time(current.hole_system.paths[0], 1.0)
+    gain_holes = current.gain_current.hole_system
+    assert len(gain_holes.carriers) == 1
+    assert gain_holes.paths[0][0][2] == pytest.approx(1.0, abs=0.0)
+    assert gain_holes.paths[0][0][3] == pytest.approx(hole_crossing, rel=1e-12, abs=0.0)
+    assert gain_holes.carriers[0] == pytest.approx(GAIN * 100.0 * math.exp(-2.0e9 * hole_crossing), rel=1e-6)
+
+    # born exactly on z = z_g = 1.0 um: both carriers touch z_g at t = 0, must emit once, not twice
+    on_layer = CalCurrent(_lgad(), _UniformField(), [100.0], [[50.0, 50.0, 1.0, 0.0]], diffusion=False)
+    assert len(on_layer.gain_current.hole_system.carriers) == 1
+    assert on_layer.gain_current.hole_system.paths[0][0][3] == pytest.approx(0.0, abs=0.0)
+    assert on_layer.gain_current.hole_system.carriers[0] == pytest.approx(GAIN * 100.0, rel=1e-12)
+
+
+def test_planar_gain_ignores_touch_rebound_and_selects_earliest_crossing_polarity():
+    gain = object.__new__(CalCurrentGain)
+    device = _lgad()
+    field = _UniformField()
+
+    # Touch-and-rebound (2 -> 1 -> 2 um and 2 -> 1 -> 1 -> 2 um) must not emit
+    for z_pts in ([2.0, 1.0, 2.0], [2.0, 1.0, 1.0, 2.0], [2.0, 1.0]):
+        path = np.array([[50.0, 50.0, z, idx * 2.0e-12] for idx, z in enumerate(z_pts)])
+        electron = Drifted([-100.0], [path], ["time_out"], [None])
+        starts: list[tuple[float, float, float, float]] = []
+        pairs: list[float] = []
+        gain._build_planar_gain_carriers(
+            device, field, SimpleNamespace(electron_system=electron, hole_system=None), starts, pairs
+        )
+        assert starts == []
+        assert pairs == []
+
+    # Rebound at t = 2 ps followed by true crossing on step 2 (2 -> 0 between 4 and 8 ps -> t = 6 ps)
+    rebound_then_cross = Drifted(
+        [-100.0],
+        [
+            np.array([
+                [50.0, 50.0, 2.0, 0.0],
+                [50.0, 50.0, 1.0, 2.0e-12],
+                [50.0, 50.0, 2.0, 4.0e-12],
+                [50.0, 50.0, 0.0, 8.0e-12],
+            ])
+        ],
+        ["left_device"],
+        [None],
+    )
+    starts, pairs = [], []
+    gain._build_planar_gain_carriers(
+        device, field, SimpleNamespace(electron_system=rebound_then_cross, hole_system=None), starts, pairs
+    )
+    assert len(starts) == 1
+    assert starts[0] == pytest.approx((50.0, 50.0, 1.0, 6.0e-12), rel=1e-12, abs=0.0)
+    assert pairs == pytest.approx([GAIN * 100.0], rel=1e-12, abs=0.0)
+
+    # Preferred polarity (electron) crosses at 6 ps while companion (hole) crosses earlier at 2 ps:
+    # earliest valid crossing must win and emit once at t = 2 ps.
+    late_electron = Drifted(
+        [-100.0],
+        [np.array([[50.0, 50.0, 2.0, 0.0], [50.0, 50.0, 0.0, 12.0e-12]])],
+        ["left_device"],
+        [None],
+    )
+    early_hole = Drifted(
+        [100.0],
+        [np.array([[48.0, 49.0, 0.0, 0.0], [52.0, 51.0, 2.0, 4.0e-12]])],
+        ["time_out"],
+        [None],
+    )
+    starts, pairs = [], []
+    gain._build_planar_gain_carriers(
+        device, field, SimpleNamespace(electron_system=late_electron, hole_system=early_hole), starts, pairs
+    )
+    assert len(starts) == 1
+    assert starts[0] == pytest.approx((50.0, 50.0, 1.0, 2.0e-12), rel=1e-12, abs=0.0)
+    assert pairs == pytest.approx([GAIN * 100.0], rel=1e-12, abs=0.0)
+
+
+class _StrongTrapping(_UniformField):
+    """Trap rate so high that a carrier is guaranteed trapped within a 2 ps step."""
+
+    def __init__(self, rate: float = 1.0e16, gain: float = GAIN):
+        self.rate = rate
+        self.gain = gain
+
+    def get_trap_e_cached(self, x, y, z):
+        return self.rate
+
+    def get_trap_h_cached(self, x, y, z):
+        return self.rate
+
+    def planar_gain(self, my_d):
+        return self.gain
+
+    def planar_gain_at(self, my_d, z):
+        return self.gain
+
+
+def test_stochastic_planar_gain_uses_realised_mobile_count_at_crossing_and_skips_zero():
+    dev = SimpleNamespace(
+        **{
+            **vars(_lgad()),
+            "enable_trapping": True,
+            "trapping_model": {"mode": "stochastic"},
+        }
+    )
+
+    # Single electron trapped in step 0, born on z_gain = 1 um: before[0] = 1 -> emits 3.0 pairs, not 1.5
+    seeding.seed_generators(7)
+    born_on_plane = CalCurrent(dev, _StrongTrapping(), [1.0], [[50.0, 50.0, 1.0, 0.0]], diffusion=False)
+    assert born_on_plane.gain_current.hole_system is not None
+    assert born_on_plane.gain_current.hole_system.carriers == pytest.approx([GAIN], rel=1e-12, abs=0.0)
+
+    # Single electron arriving at z_gain = 1 um at the exact end of step 0 and crossing into z < 1 in step 1:
+    # mobile at end of step 0 is 0 -> zero gain cluster skipped (hole_system is None), not 1.5 pairs.
+    mu_e = Material("Si").cal_mobility(300.0, 0.0, -1.0, 1.0e4)
+    step_dz = mu_e * 1.0e4 * 2.0e-12 * 1.0e4
+    seeding.seed_generators(7)
+    arrives_at_step_end = CalCurrent(
+        dev, _StrongTrapping(), [1.0], [[50.0, 50.0, 1.0 + step_dz, 0.0]], diffusion=False
+    )
+    assert arrives_at_step_end.gain_current.hole_system is None
+    assert arrives_at_step_end.gain_current.electron_system is None
+
+    # Zero gain factor also skips spawning zero-charge gain clusters
+    zero_gain = CalCurrent(_lgad(), _StrongTrapping(rate=0.0, gain=0.0), [100.0], [[50.0, 50.0, 25.0, 0.0]], diffusion=False)
+    assert zero_gain.gain_current.hole_system is None
+    assert zero_gain.gain_current.electron_system is None
