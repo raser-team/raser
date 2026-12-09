@@ -108,13 +108,18 @@ class InputWaveform:
             self.data["gravity_center_charge_error"] = 0
         else:
             # assume strip, one dimensional spacial resolution
+            no_ToT = any(tot is None for tot in self.ToT)
             self.data["ToA"] = get_conjoined_time(self.ToA, self.amplitude) # TODO: conjoint measurement
-            self.data["ToT"] = get_total_amp(self.ToT, 10e-9)
+            self.data["ToT"] = None if no_ToT else get_total_amp(self.ToT, 10e-9)
             self.data["amplitude"] = get_total_amp(self.amplitude, self.amplitude_threshold)
             self.data["charge"] = get_total_amp(self.charge, 0.0)
             self.data[label] = get_conjoined_time(self.CFD50, self.amplitude) # TODO: conjoint measurement
-            self.data["gravity_center_ToT"], self.data["cluster_size_ToT"] = ( get_gravity_center_and_cluster_size(self.ToT, 10e-9)
-            )  # TODO: assign a proper value for all DAQ systems
+            if no_ToT:
+                self.data["gravity_center_ToT"] = None
+                self.data["cluster_size_ToT"] = 0
+            else:
+                self.data["gravity_center_ToT"], self.data["cluster_size_ToT"] = ( get_gravity_center_and_cluster_size(self.ToT, 10e-9)
+                )  # TODO: assign a proper value for all DAQ systems
             ( # TODO: assign a proper value for all DAQ systems
             self.data["gravity_center_amplitude"], self.data["cluster_size_amplitude"],
             ) = get_gravity_center_and_cluster_size(self.amplitude, self.amplitude_threshold)
@@ -172,14 +177,15 @@ def get_ToA(times, samples, threshold, peak):
 def get_ToT(times, samples, threshold, peak):
     """From where the rising edge crosses the threshold to where the falling
     edge does: between the first bin below it after the bin `peak` and the
-    bin before that one."""
+    bin before that one. None when the rising edge has no crossing or the
+    pulse does not fall below the threshold before the record ends."""
     start = get_ToA(times, samples, threshold, peak)
     if start is None:
-        return 0.0
+        return None
     for i in range(peak + 1, len(samples)):
         if samples[i] < threshold:
             return crossing(times, samples, threshold, i, i - 1) - start
-    return 0.0
+    return None
 
 def get_amplitude(samples):
     """Largest value and the bin it is in."""

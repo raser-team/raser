@@ -24,6 +24,8 @@ from raser.core.readout.waveforms import EventWaveforms, Waveforms
 
 # a triangle: 2 per bin up to 10 in bin 6, then down again
 TRIANGLE = np.array([0.0, 0, 2, 4, 6, 8, 10, 8, 6, 4, 2, 0, 0])
+# rises as the triangle, then stays at 10 to the end
+STEP = np.array([0.0, 0, 2, 4, 6, 8, 10, 10, 10, 10, 10, 10, 10])
 T0, DT = 3.0e-9, 1.0e-9  # bin i is centred at (3.5 + i) ns
 
 
@@ -51,6 +53,21 @@ def test_threshold_near_the_peak_is_crossed_by_the_bins_next_to_it() -> None:
     # of the way from 10 down to 4 (bins 4 and 5)
     assert get_ToA(times, samples, 9.0, peak) == pytest.approx((4.5 - 1 / 3) * 1.0e-9)
     assert get_ToT(times, samples, 9.0, peak) == pytest.approx((1 / 3 + 1 / 6) * 1.0e-9)
+
+
+# deliberate change: either `return 0.0` restored.
+def test_a_pulse_without_a_falling_or_a_rising_crossing_has_no_ToT() -> None:
+    samples = np.array([0.0, 1, 2, 7, 10, 10, 10, 10])
+    times = (np.arange(len(samples)) + 0.5) * 1.0e-9
+    _, peak = get_amplitude(samples)
+
+    # it never falls below 3 again
+    assert get_ToT(times, samples, 3.0, peak) is None
+
+    # bin 0 is already above 3: no ToA
+    samples = np.array([5.0, 7, 10, 4, 1])
+    _, peak = get_amplitude(samples)
+    assert get_ToT(times, samples, 3.0, peak) is None
 
 
 def test_one_electrode_event_takes_its_bins_from_t0_and_dt() -> None:
@@ -116,6 +133,29 @@ def test_cluster_of_three_strips_weighs_the_strips_by_amplitude() -> None:
     assert event.data["gravity_center_amplitude"] == pytest.approx((1 * 10 + 2 * 5) / 15)
     # the track is at 80 / 80 = 1 strip
     assert event.data["gravity_center_amplitude_error"] == pytest.approx(1 / 3)
+
+
+# deliberate change: None written as 0 in InputWaveform.
+def test_one_strip_whose_pulse_does_not_fall_has_no_ToT() -> None:
+    event = InputWaveform([STEP], T0, DT, 0.0, 3.0, 5.0, 1300.0, 1300.0)
+
+    assert event.data["ToT"] is None
+    assert event.data["amplitude"] == 10.0
+
+
+# deliberate change: the check dropped, so that the ToT of the strips that
+# have one is summed.
+def test_a_cluster_with_a_strip_without_ToT_has_no_ToT_quantities() -> None:
+    voltage = [0.1 * TRIANGLE, TRIANGLE, STEP]
+    event = InputWaveform(voltage, T0, DT, 80.0, 3.0, 4.0, 80.0, 1300.0)
+
+    assert event.data["ToT"] is None
+    assert event.data["gravity_center_ToT"] is None
+    assert event.data["cluster_size_ToT"] == 0
+    assert event.data["gravity_center_ToT_error"] is None
+    # the amplitude cluster is unchanged: strips 1 and 2 carry 10 each
+    assert event.data["cluster_size_amplitude"] == 2
+    assert event.data["gravity_center_amplitude"] == pytest.approx((1 * 10 + 2 * 10) / 20)
 
 
 def test_centre_of_gravity_weighs_the_bins_above_the_threshold() -> None:

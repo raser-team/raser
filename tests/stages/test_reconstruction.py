@@ -507,3 +507,33 @@ def test_a_digitizer_file_without_events_is_an_error(tmp_path) -> None:
         )
 
     assert str(error.value) == f"{digitizer} holds no event"
+
+
+# deliberate changes: 0 written for a ToT not measured, the print removed,
+# the events counted that are not above threshold.
+def test_events_whose_pulse_does_not_fall_have_no_ToT_and_are_counted(tmp_path, capsys) -> None:
+    node = tmp_path / "node"
+    node.mkdir()
+    step = 1.0e-3 * np.array([0.0, 0, -2, -4, -6, -8, -10, -10, -10, -10, -10, -10, -10])
+    for number, pulse in enumerate([TRIANGLE, step, 0.1 * TRIANGLE]):
+        samples = np.concatenate([np.zeros(BEFORE), pulse])
+        append_waveforms(
+            node / "readout.h5",
+            ["strip_0"],
+            DT,
+            BEFORE * DT,
+            EventWaveforms(number, -BEFORE * DT, np.array([samples])),
+            pulse_edge=["falling"],
+        )
+
+    rows = _run(tmp_path, 3, 5).columns
+
+    assert rows["above"][:, 0].tolist() == [True, True, False]
+    # 3 mV is crossed midway from bin 2 to 3 and from 9 to 10
+    assert rows["ToT"][0, 0] == pytest.approx(7.0e-9, rel=1e-9, abs=0)
+    assert np.isnan(rows["ToT"][1, 0]) and np.isnan(rows["ToT"][2, 0])
+    assert (
+        f"{tmp_path / 'node' / 'readout.h5'}: electrode strip_0: 1 of 2 "
+        "events above threshold have no ToT: the pulse is above threshold at the "
+        "start or the end of the record"
+    ) in capsys.readouterr().out

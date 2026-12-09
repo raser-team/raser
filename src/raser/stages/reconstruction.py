@@ -84,6 +84,9 @@ def tabulate(waveforms, source, path, threshold, amplitude_threshold, fractions,
     threshold, amplitude_threshold : [mV]
     edge : "rising", "falling" or None, as `chosen_edges` takes it; each
         electrode whose pulse goes the other way than a given edge is told
+
+    A pulse that is above the threshold at the start or at the end of the
+    record has no ToT: the number of such events of each electrode is printed.
     """
     edges, notes = chosen_edges(edge, waveforms.pulse_edge, waveforms.electrodes)
     for note in notes:
@@ -107,6 +110,15 @@ def tabulate(waveforms, source, path, threshold, amplitude_threshold, fractions,
             table.columns["cluster_x"] = np.where(selected, device.l_x / 2, np.nan)
             table.columns["cluster_y"] = np.where(selected, device.l_y / 2, np.nan)
     write_event_table(path, table)
+    for k, name in enumerate(table.electrodes):
+        above = table.columns["above"][:, k]
+        missing = int(np.sum(above & np.isnan(table.columns["ToT"][:, k])))
+        if missing:
+            print(
+                f"{source}: electrode {name}: {missing} of {int(np.sum(above))} events "
+                "above threshold have no ToT: the pulse is above threshold at the "
+                "start or the end of the record"
+            )
     return table
 
 

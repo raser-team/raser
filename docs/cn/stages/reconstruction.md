@@ -124,7 +124,7 @@ raser reco work/my-PiN/signal
    - `fractions` 里有不在 $(0, 1)$ 开区间内的元素时抛出 `ValueError: fractions <非法列表>: a constant fraction lies between 0 and 1`。
    - 触发文件中的事例列表为空时，打印 `<trigger.h5 的路径>: the trigger recorded 0 of <N> events: the event table is empty`（`<N>` 是 `trigger.h5` 的属性 `events_seen`，即 `digitizer.h5` 见过的事例数），照常写出零行表、退出码 0，本点的分析继续；触发条件由 `trigger` 环节在同一份作业日志里打出。调用 `empty_signal_event_table`，沿用同一组阈值、电极、边沿和恒比比例。
    - 对每个事例每个存了波形的电极调用 `net_pulse(samples, baseline_points)`，`baseline_points` 为 $N_{\text{base}}$。采样点数 `<= N_base` 时抛出 `ValueError: <点数> samples, not more than the <baseline_points> of the baseline`，检查模拟时间窗长度与采样间隔 `sampling_period` 是否太短。点数大于 $N_{\text{base}}$ 时扣除前 $N_{\text{base}}$ 点均值 `baseline`（$\text{V}$）、求前 $N_{\text{base}}$ 点总体标准差 `noise`（$\text{V}$），乘以 `EDGE_SIGN[edge]` 翻正后由 `electrode_row` 与 `cluster` 算出单电极特征和跨电极团簇，组成 `EventTable`。
-6. **写出（`write_event_table(path, table)`）**。有独立条或焊盘几何时，先加入位置列，再把 `EventTable` 写进 `reconstruction.h5`。
+6. **写出（`write_event_table(path, table)`）**。有独立条或焊盘几何时，先加入位置列，再把 `EventTable` 写进 `reconstruction.h5`。写完后，某个电极有 $k > 0$ 个事例 `above` 为真而 `ToT` 为 `NaN` 时打印 `<digitizer.h5 的路径>: electrode <电极名>: <k> of <m> events above threshold have no ToT: the pulse is above threshold at the start or the end of the record`，`<m>` 是该电极 `above` 为真的事例数；这些事例照样在表里，`ToT` 为 `NaN` 不改变其他列的值。
 
 ## 软件实现
 

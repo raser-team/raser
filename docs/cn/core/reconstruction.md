@@ -180,10 +180,10 @@ $$(x_p, y_p) = \bigl(x_0+(i_x+0.5)\,p_x,\ y_0+(i_y+0.5)\,p_y\bigr), \qquad (\bar
    - 遇到首个满足 $\text{net}^{+}[i] < \text{threshold}$ 的下标 $i$ 时，立即调用 `crossing(times, net+, threshold, below=i, above=i + 1)`：因 $i$ 是从峰值向回看的首个低于阈值点，必有 $\text{net}^{+}[i+1] \ge \text{threshold}$ 且分母 $\text{net}^{+}[i+1] - \text{net}^{+}[i] > 0$，按式 (5) 与式 (6) 线性插值返回过阈时刻；
    - **拒绝情形**：若 $\text{peak} = 0$，或直至 $i = 0$ 仍有 $\text{net}^{+}[i] \ge \text{threshold}$（脉冲在首个采样箱中心已处于阈值之上，无上升沿过零点），`get_ToA` 返回 `None`，`electrode_row` 将 `ToA` 记为 `NaN`。
 6. **后沿过阈搜索与 `ToT` 计算（`get_ToT`）**：
-   - 内部先调用 `start = get_ToA(times, net+, threshold, peak)`；若 `start is None`（无前沿过阈点），直接返回 `0.0`；
+   - 内部先调用 `start = get_ToA(times, net+, threshold, peak)`；若 `start is None`（无前沿过阈点），直接返回 `None`；
    - 否则从下标 $i = \text{peak} + 1$ 起按步长 $+1$ 递增至 $N - 1$；
    - 遇到首个满足 $\text{net}^{+}[i] < \text{threshold}$ 的下标 $i$ 时，调用 `crossing(times, net+, threshold, below=i, above=i - 1)` 求下降沿过阈时刻并减去 `start` 返回（此时 `below = i`、`above = i - 1`，比例因子 `part` $\in (0, 1]$，与时间差 $\text{times}[i-1] - \text{times}[i] = -\Delta t$ 相乘为负偏移，交点落在 $\text{times}[i-1]$ 与 $\text{times}[i]$ 之间）；
-   - **未回落边界情形**：若 $\text{peak} = N - 1$，或直至波形末尾 $i = N - 1$ 仍未降至 `threshold` 以下，`get_ToT` 返回浮点数 `0.0`。
+   - **未回落情形**：若 $\text{peak} = N - 1$，或直至波形末尾 $i = N - 1$ 仍未降至 `threshold` 以下，`get_ToT` 返回 `None`。两种 `None` 都由 `electrode_row` 记为 `NaN`；`InputWaveform` 记为 `None`，多条事例里只要有一条过阈的条没有 `ToT`，`data` 里按 `ToT` 算的 `ToT`、`gravity_center_ToT`、`gravity_center_ToT_error` 都为 `None`，`cluster_size_ToT` 为 `0`。
 7. **过阈区间扩展与时间重心（`get_CoG`）**：
    - 令 `first = peak`、`last = peak`；
    - 当 $\text{first} > 0$ 且 $\text{net}^{+}[\text{first} - 1] \ge \text{threshold}$ 时循环递减 `first`；当 $\text{last} < N - 1$ 且 $\text{net}^{+}[\text{last} + 1] \ge \text{threshold}$ 时循环递增 `last`；
@@ -218,13 +218,13 @@ $$(x_p, y_p) = \bigl(x_0+(i_x+0.5)\,p_x,\ y_0+(i_y+0.5)\,p_y\bigr), \qquad (\bar
 
 1. **单电极扫描**：按式 (1) 计算 `times = t0 + np.arange(len(voltage[0])) * dt`（`dt` 为采样间隔）。对每个电极 $i \in \{0, \dots, \text{read\_ele\_num} - 1\}$ 调用 `get_amplitude(voltage[i])` 得 `(amplitude[i], peak_time[i])`（其中 `peak_time[i]` 存的是峰值箱整数下标 `peak`）：
    - 若 $\text{amplitude}[i] < \text{threshold}$，拒绝该电极，将 `amplitude[i]`、`ToT[i]`、`charge[i]` 置为 `0`，将 `ToA[i]`、`CFD50[i]` 置为 `None`；
-   - 否则分别调用 `get_ToA`、`get_ToT`、`get_charge`（按式 (12) 计算 `np.sum(np.abs(voltage[i]))`）与 `get_CFD50`（比例为 `CFD`）。
+   - 否则分别调用 `get_ToA`、`get_ToT`、`get_charge`（按式 (12) 计算 `np.sum(np.abs(voltage[i]))`）与 `get_CFD50`（比例为 `CFD`）；`get_ToT` 在前沿无过阈点、或记录结束前未降到 `threshold` 以下时返回 `None`，`ToT[i]` 随之为 `None`。
 2. **多通道特征汇总（`get_total_data`）**：初始化 `self.data = {}`，在末尾固定写入 `self.data["original_x"] = original_x`，其余 14 个键按以下三档赋值：
    - **未达种子阈值拒绝档（$\max(\text{self.amplitude}) < \text{self.amplitude\_threshold}$）**：`"cluster_size_ToT"`、`"cluster_size_amplitude"`、`"cluster_charge"` 置为 `0`，其余 11 个键（`"ToA"`、`"ToT"`、`"amplitude"`、`"charge"`、`cfd_label(CFD)`、3 个 `"gravity_center_*"`、3 个 `"gravity_center_*_error"`）全部置为 `None`。
    - **单电极退化档（$\max(\text{self.amplitude}) \ge \text{self.amplitude\_threshold}$ 且 $\text{read\_ele\_num} == 1$）**：`"ToA"`、`"ToT"`、`"amplitude"`、`"charge"`、`cfd_label(CFD)` 取第 `0` 号电极值；3 个 `"gravity_center_*"` 与 3 个 `"gravity_center_*_error"` 均置为 `0`；`"cluster_size_ToT"`、`"cluster_size_amplitude"`、`"cluster_charge"` 均置为 `1`。
    - **多电极条形档（$\text{read\_ele\_num} > 1$）**：
      - `"ToA"` 与 `cfd_label(CFD)` 调用 `get_conjoined_time(time_list, self.amplitude)`：在所有满足 `time_list[idx] is not None` 且 `amplitude[idx] > 0` 的电极中，返回 `amplitude[idx]` 最大的电极对应的时间（无有效电极时返回 `None`；若调用 `get_conjoined_time` 时未传 `amplitude_list`，则在 `remove_none(time_list)` 非空时返回最小值 `min`）。
-     - 分别对 `(self.ToT, 10e-9)`、`(self.amplitude, self.amplitude_threshold)`、`(self.charge, 0.0)` 调用 `get_total_amp(amp_list, amp_thres)` 与 `get_gravity_center_and_cluster_size(amp_list, amp_thres)`：若 $\max(\text{amp\_list}) == 0$ 或不存在严格满足 $\text{amp\_list}[i] > \text{amp\_thres}$ 的种子电极，总和返回 `None`，重心与团簇大小返回 `(None, 0)`；否则将所有满足 $\text{amp\_list}[i] > \text{amp\_thres}$ 的种子 $i$ 及其左右满足 $\text{amp\_list}[i \pm 1] > 0$ 的紧邻并入集合 `new_seeds`，按式 (13) 计算总和、加权下标重心与成员个数（其中 `"cluster_charge"` 存的是 `charge` 团簇的成员电极数 `len(new_seeds)`）。
+     - 若 `self.ToT` 里任一条过阈电极的 `ToT` 为 `None`，`"ToT"` 与 `"gravity_center_ToT"` 置为 `None`、`"cluster_size_ToT"` 置为 `0`，不再对 `self.ToT` 求和或求重心；否则分别对 `(self.ToT, 10e-9)`、`(self.amplitude, self.amplitude_threshold)`、`(self.charge, 0.0)` 调用 `get_total_amp(amp_list, amp_thres)` 与 `get_gravity_center_and_cluster_size(amp_list, amp_thres)`：若 $\max(\text{amp\_list}) == 0$ 或不存在严格满足 $\text{amp\_list}[i] > \text{amp\_thres}$ 的种子电极，总和返回 `None`，重心与团簇大小返回 `(None, 0)`；否则将所有满足 $\text{amp\_list}[i] > \text{amp\_thres}$ 的种子 $i$ 及其左右满足 $\text{amp\_list}[i \pm 1] > 0$ 的紧邻并入集合 `new_seeds`，按式 (13) 计算总和、加权下标重心与成员个数（其中 `"cluster_charge"` 存的是 `charge` 团簇的成员电极数 `len(new_seeds)`）。
      - 对 `ToT`、`amplitude`、`charge` 的重心，若不为 `None`，按式 (14) 计算 `gravity_center_* - original_x / pitch_x` 存入 `"gravity_center_*_error"`，否则存 `None`。
 
 `InputWaveform` 面向一维空间分辨的条形探测器（代码注释 `only available for strip detector`、`assume strip, one dimensional spacial resolution`）；多电极的 `ToA` 与 `CFD50` 由 `get_conjoined_time` 取最大幅度通道的定时；`ToT` 与 `charge` 成簇的种子阈值写死为 `10e-9` $\text{s}$ 与 `0.0` $\text{V}$；`threshold`、`amplitude_threshold` 与 `CFD` 由构造参数给出。
@@ -354,7 +354,7 @@ $$(x_p, y_p) = \bigl(x_0+(i_x+0.5)\,p_x,\ y_0+(i_y+0.5)\,p_y\bigr), \qquad (\bar
 | `amplitude` | `(events, len(electrodes))`, `float64` | $\text{V}$ | 扣除基线并按 `edge` 翻正后的最大采样值 |
 | `above` | `(events, len(electrodes))`, `bool` | 无 | 波形幅度为正且达到 `threshold` 时为 `True`。为 `False` 时，`ToA`、`ToT`、`CoG`、`area` 和 `CFD` 均为 `NaN` |
 | `ToA` | `(events, len(electrodes))`, `float64` | $\text{s}$ | 上升沿越过 `threshold` 的线性插值时刻（未找到过零点或 `above` 为假时为 `NaN`） |
-| `ToT` | `(events, len(electrodes))`, `float64` | $\text{s}$ | 从 `ToA` 到下降沿越过 `threshold` 的时间差（记录结束前未降到阈值以下或无 `ToA` 时为 `0.0`；`above` 为假时为 `NaN`） |
+| `ToT` | `(events, len(electrodes))`, `float64` | $\text{s}$ | 从 `ToA` 到下降沿越过 `threshold` 的时间差（无 `ToA`、记录结束前未降到阈值以下或 `above` 为假时为 `NaN`） |
 | `CoG` | `(events, len(electrodes))`, `float64` | $\text{s}$ | 包含峰值且连续满足净电压 $\ge \text{threshold}$ 的区间内按采样值加权的时间重心 |
 | `area` | `(events, len(electrodes))`, `float64` | $\text{V}\cdot\text{s}$ | 包含峰值且连续满足净电压 $> 0$ 的正向主瓣矩形积分面积 |
 | `CFD` | `(events, len(electrodes), len(fractions))`, `float64` | $\text{s}$ | 上升沿越过各 `fractions * amplitude` 的线性插值时刻（未找到过零点、峰值 $\le 0$ 或 `above` 为假时为 `NaN`） |

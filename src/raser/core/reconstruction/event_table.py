@@ -38,7 +38,8 @@ Datasets, one row per event and one column per electrode:
     above           amplitude is positive and at least threshold
     ToA             where the rising edge crosses threshold [s]
     ToT             from there to where the falling edge crosses it [s];
-                    0 when it does not fall below it before the record ends
+                    NaN when there is no ToA or it does not fall below it
+                    before the record ends
     CoG             centre of gravity in time of the part above threshold [s]
     area            integral of the lobe of the pulse that holds its peak:
                     the bins on either side of the peak down to where the
@@ -170,11 +171,12 @@ def electrode_row(times, dt, net, threshold, fractions):
         return {"amplitude": amplitude, "above": False, "ToA": nothing, "ToT": nothing,
                 "CoG": nothing, "area": nothing}, [nothing] * len(fractions)
     arrival = get_ToA(times, net, threshold, peak)
+    duration = get_ToT(times, net, threshold, peak)
     row = {
         "amplitude": amplitude,
         "above": True,
         "ToA": nothing if arrival is None else arrival,
-        "ToT": get_ToT(times, net, threshold, peak),
+        "ToT": nothing if duration is None else duration,
         "CoG": get_CoG(times, net, threshold, peak),
         "area": lobe_area(net, peak, dt),
     }
