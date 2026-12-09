@@ -75,12 +75,12 @@ $$Q_1', Q_3' = \operatorname{percentile}(m, [25, 75]),\qquad \text{lower} = \min
 
 ### 设置
 
-`config.json` 的 `digitizer` 段有五个键：槽位 `device`、`sampling_rate_GSps`、`full_scale_V`、`offset_V` 和 `plots`。“示例里的值”是 `examples/HPK-Si-PiN/signal/config.json` 写的值；未填写的量程键按 `null` 处理。其他键缺失时，错误会指出缺失的“段.键”。
+`config.json` 的 `digitizer` 段有五个键：槽位 `device`、`sampling_rate_GSps`、`full_scale_V`、`offset_V` 和 `plots`。“示例里的值”是 `examples/HPK-Si-PiN/signal/config.json` 写的值；未填写的量程键按 `null` 处理，理想示波器下 `sampling_rate_GSps` 也可省略（按 `null` 原样透传）。其他必填键缺失时，错误会指出缺失的“段.键”。
 
 | 段.键 | 示例里的值 | 单位 | 含义 |
 | --- | --- | --- | --- |
 | `digitizer.device` | `"MXR608A"` | 无 | 选用的数字化器组件名，对应 `components/digitizer/<组件名>.json`；也可写成带 `name` 的对象，其余键覆盖组件文件里的同名键 |
-| `digitizer.sampling_rate_GSps` | `16` | $\text{GS/s}$ | 采样率，不超过组件的 `max_sampling_rate_GSps` |
+| `digitizer.sampling_rate_GSps` | `16` | $\text{GS/s}$ | 采样率；真实组件必填且不超过组件的 `max_sampling_rate_GSps`，理想示波器可省略或写 `null`（原样透传） |
 | `digitizer.full_scale_V` | `0.04` | $\text{V}$ | 满量程，可为 `null` |
 | `digitizer.offset_V` | `-0.01` | $\text{V}$ | 量程中心，可为 `null` |
 | `digitizer.plots` | `100`（`timeres`、`bmos`、`cflm` 示例为 `0`） | 事例（个） | 每个作业画 `samples_<事例号>` 的事例数上限 |
