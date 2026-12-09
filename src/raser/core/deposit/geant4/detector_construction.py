@@ -260,6 +260,10 @@ class GeneralDetectorConstruction(g4b.G4VUserDetectorConstruction):
                 raise ValueError(
                     f"device material {material!r} for slot {slot_name!r} requires direct_edep"
                 )
+            if material not in set(map(str, self.nist.GetNistMaterialNames())):
+                raise ValueError(
+                    f"no Geant4 material {material!r} for the device of slot {slot_name!r}"
+                )
             found = self.nist.FindOrBuildMaterial(material, False)
             if not found:
                 raise ValueError(

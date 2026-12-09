@@ -48,8 +48,11 @@ def bridge(monkeypatch):
 
     def find_material(name, warn):
         assert warn is False
+        existing = Material.table.get(name)
+        if existing is not None:
+            return existing
         if name in {"G4_WATER", "G4_POLYSTYRENE"}:
-            return Material.table.get(name) or Material(name, 1, 0)
+            return Material(name, 1, 0)
         return None
 
     nist = SimpleNamespace(
@@ -124,8 +127,10 @@ def test_binding_rejects_global_conflicts_and_reuses_its_own_builtins(bridge) ->
 
 
 def test_direct_edep_device_resolves_nist_material_and_refuses_unknown_or_non_direct_edep(
-    bridge,
+    bridge, monkeypatch
 ) -> None:
+    from unittest.mock import Mock
+
     module, nist = bridge
     construction = module.GeneralDetectorConstruction.__new__(
         module.GeneralDetectorConstruction
@@ -141,3 +146,23 @@ def test_direct_edep_device_resolves_nist_material_and_refuses_unknown_or_non_di
         construction.device_material("G4_POLYSTYRENE", "calorimeter", direct_edep=False)
     with pytest.raises(ValueError, match="no Geant4 material 'G4_NO_SUCH'"):
         construction.device_material("G4_NO_SUCH", "calorimeter", direct_edep=True)
+
+    # Custom material registered in Geant4's global table with a G4_ prefix must not bypass NIST lookup.
+    construction.create_material("G4_CUSTOM_ONLY", 1, {"C": 1})
+    with pytest.raises(ValueError, match="no Geant4 material 'G4_CUSTOM_ONLY'"):
+        construction.device_material("G4_CUSTOM_ONLY", "calorimeter", direct_edep=True)
+
+    # GDML import forwards my_d.direct_edep to device_material.
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    from raser.core.deposit.geant4.g4_gdml_import import GDMLDetectorConstruction
+
+    gdml = GDMLDetectorConstruction.__new__(GDMLDetectorConstruction)
+    gdml.materials = {}
+    gdml.nist = nist
+    gdml.create_box = Mock()
+    direct_dev = SimpleNamespace(l_x=1, l_y=1, l_z=1, direct_edep=True)
+    gdml._build_raser_detector_and_objects(direct_dev, {}, "G4_POLYSTYRENE")
+    assert gdml.create_box.call_args[0][1] is polystyrene
+    ordinary_dev = SimpleNamespace(l_x=1, l_y=1, l_z=1, direct_edep=False)
+    with pytest.raises(ValueError, match="requires direct_edep"):
+        gdml._build_raser_detector_and_objects(ordinary_dev, {}, "G4_POLYSTYRENE")

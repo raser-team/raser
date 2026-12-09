@@ -252,7 +252,7 @@ class GDMLDetectorConstruction(GeneralDetectorConstruction):
         # the device is the box l_x x l_y x l_z with its face z = 0 at the origin
         self.create_box(
             'Device',
-            self.device_material(detector_material),
+            self.device_material(detector_material, direct_edep=my_d.direct_edep),
             (my_d.l_x, my_d.l_y, my_d.l_z),
             (0, 0, my_d.l_z / 2.0),
             [1, 0, 0],
