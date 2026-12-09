@@ -69,8 +69,8 @@
                 {"dir": "x", "pos": 0.0045, "ps": 1e-4},
                 {"dir": "x", "pos": 0.0047, "ps": 1e-4},
 
-                {"dir": "y", "pos": 0, "ps": 5e-4},
-                {"dir": "y", "pos": 3e-2, "ps": 5e-4}
+                {"dir": "y", "pos": 0, "ps": 2e-3},
+                {"dir": "y", "pos": 3e-2, "ps": 2e-3}
             ],
             "region": [
                 {"material": "SiliconCarbide", "region": "HEPHY-SiC-AC-LGAD"},

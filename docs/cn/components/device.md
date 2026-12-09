@@ -163,6 +163,8 @@ flowchart LR
 
 图由 `raser field HPK-Si-PiN` 画出，是场节点里的 `plots/doping.png`。
 
+`HEPHY-SiC-AC-LGAD` 的二维场使用 $20\ \mu\text{m}$ 的横向网格间距，与 RC 格点节距相同。掺杂沿深度变化，顶面和底面的直流接触覆盖器件全宽。独立求解用 `raser field HEPHY-SiC-AC-LGAD`，读取示例中的 `field/config.json`，偏压取器件文件中的默认值。
+
 ### `deposit` 环节（`stages/deposit`、`core/deposit`）
 
 `GeneralDetectorConstruction`（`detector_construction.py`）读取 `l_x`、`l_y`、`l_z`（单位 `um`）和 `material`（支持 `"Si"`、`"SiC"`、`"Diamond"`），在 Geant4 世界中心构建名为 `"Device"` 的长方体实体，占据 $x \in [-l_x/2, l_x/2]$、$y \in [-l_y/2, l_y/2]$、$z \in [0, l_z]$，原点位于顶面中心（细节见 [`deposit.md`](deposit.md)）。直线最小电离径迹（`mip_deposits`）、激光注入（`LaserInjection`）与电离对转化（`ionized_pairs`）同样读取这四个键，确定器件空间边界、材料平均电离能、Fano 因子与带间吸收系数表。
