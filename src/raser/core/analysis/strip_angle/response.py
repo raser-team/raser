@@ -63,18 +63,18 @@ def _face_in_sublevel(residual, limit) -> bool:
     """Whether a vertex or edge of a response simplex intersects the sublevel."""
     if len(residual) == 1:
         r_sq = float(residual[0] @ residual[0])
-        return r_sq <= limit + 1e-10 * abs(limit) + 1e-24 * r_sq
+        return r_sq <= limit + 1e-10 * abs(limit) + 1e-28 * r_sq
     if len(residual) == 2:
         delta = residual[1] - residual[0]
         a = float(delta @ delta)
         r_i_sq = float(residual[0] @ residual[0])
         r_j_sq = float(residual[1] @ residual[1])
-        if a <= 1e-20 * (r_i_sq + r_j_sq):
-            edge_tol = 1e-10 * abs(limit) + 1e-24 * max(r_i_sq, r_j_sq)
+        if a <= 1e-28 * (r_i_sq + r_j_sq):
+            edge_tol = 1e-10 * abs(limit) + 1e-28 * max(r_i_sq, r_j_sq)
             return min(r_i_sq, r_j_sq) <= limit + edge_tol
         t = min(1.0, max(0.0, -float(residual[0] @ delta) / a))
         r_min = residual[0] + t * delta
-        edge_tol = 1e-10 * abs(limit) + 1e-24 * (r_i_sq + (t * t) * a)
+        edge_tol = 1e-10 * abs(limit) + 1e-28 * (r_i_sq + (t * t) * a)
         return float(r_min @ r_min) <= limit + edge_tol
     raise ValueError(f"Expected 1 or 2 face vertices, got {len(residual)}")
 
@@ -89,7 +89,7 @@ def _sublevel_projection(parameters, residual, limit):
         r_j_sq = float(residual[j] @ residual[j])
         if not _face_in_sublevel(residual[[i, j]], limit):
             continue
-        if a <= 1e-20 * (r_i_sq + r_j_sq):
+        if a <= 1e-28 * (r_i_sq + r_j_sq):
             bounds.extend([parameters[i, 0], parameters[j, 0]])
             continue
         u_star = -float(residual[i] @ delta) / a
@@ -104,7 +104,7 @@ def _sublevel_projection(parameters, residual, limit):
     if len(parameters) == 3:
         basis = residual[1:] - residual[0]
         u, singular, vt = np.linalg.svd(basis.T, full_matrices=False)
-        if len(singular) == 2 and singular[1] > 1e-12 * singular[0]:
+        if len(singular) == 2 and singular[1] > 1e-14 * singular[0]:
             centre = vt.T @ ((-u.T @ residual[0]) / singular)
             r = residual[0] + centre @ basis
             remaining = limit - float(r @ r)
@@ -114,7 +114,7 @@ def _sublevel_projection(parameters, residual, limit):
             centre_scale = float(residual[0] @ residual[0]) + float(
                 np.sum((centre[:, None] * basis) ** 2)
             )
-            centre_tol = 1e-10 * abs(limit) + 1e-24 * centre_scale
+            centre_tol = 1e-10 * abs(limit) + 1e-28 * centre_scale
             if remaining >= -centre_tol:
                 candidates: tuple[np.ndarray, ...]
                 if variance > 0:

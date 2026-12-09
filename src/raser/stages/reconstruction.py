@@ -196,7 +196,7 @@ def run(kwargs, position=None, slot=ONE, hits=None, *, detector=None):
         return None
     if hits == "charge":
         currents = output(kwargs, f"current{suffix}")
-        if position is not None and not os.path.exists(currents):
+        if (position is not None or (detector is not None and detector != ONE)) and not os.path.exists(currents):
             return {"events": 0}
         write_event_table(
             output(kwargs, name),

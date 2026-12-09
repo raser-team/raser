@@ -152,11 +152,16 @@ def test_direct_edep_device_resolves_nist_material_and_refuses_unknown_or_non_di
     with pytest.raises(ValueError, match="no Geant4 material 'G4_CUSTOM_ONLY'"):
         construction.device_material("G4_CUSTOM_ONLY", "calorimeter", direct_edep=True)
 
-    # GDML import forwards my_d.direct_edep to device_material.
+    # GDML import forwards my_d.direct_edep to device_material (isolated without polluting sys.modules).
     monkeypatch.setitem(sys.modules, module.__name__, module)
-    from raser.core.deposit.geant4.g4_gdml_import import GDMLDetectorConstruction
+    gdml_spec = importlib.util.find_spec("raser.core.deposit.geant4.g4_gdml_import")
+    assert gdml_spec is not None and gdml_spec.loader is not None
+    gdml_module = importlib.util.module_from_spec(gdml_spec)
+    gdml_spec.loader.exec_module(gdml_module)
 
-    gdml = GDMLDetectorConstruction.__new__(GDMLDetectorConstruction)
+    gdml = gdml_module.GDMLDetectorConstruction.__new__(
+        gdml_module.GDMLDetectorConstruction
+    )
     gdml.materials = {}
     gdml.nist = nist
     gdml.create_box = Mock()

@@ -644,13 +644,15 @@ def test_exact_window_edge_under_seconds_to_ns_rounding_is_accepted() -> None:
 def test_thin_full_rank_triangle_and_disconnected_shared_edge_at_zero_cut() -> None:
     from raser.core.analysis.strip_angle.response import StripResponse
 
-    # Thin but full-rank residual triangle whose normal equations exceed 1e12 condition number.
-    p = np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]])
-    r = np.array([[-1.0, -(2.0**-22)], [1.0, -(2.0**-22)], [-1.0, 3.0 * (2.0**-22)]])
-    thin = StripResponse(p, r, np.array([[0, 1, 2]]), np.eye(2), {"estimator": "continuous"})
-    assert thin.confidence_set(np.zeros(2), 0.95, cut=0.0)["slope_intervals"] == [
-        [pytest.approx(0.5, rel=1e-12, abs=0), pytest.approx(0.5, rel=1e-12, abs=0)]
-    ]
+    # Thin but full-rank residual triangles down to 2^-42 retain exact zero-cut interior point.
+    p = np.array([[0.0, 0.0], [1.0, 0.0], [0.5, 1.0]])
+    for exp in (22, 38, 40, 42):
+        scale = 2.0**-exp
+        r = np.array([[-1.0, -scale], [1.0, -scale], [-1.0, 3.0 * scale]])
+        thin = StripResponse(p, r, np.array([[0, 1, 2]]), np.eye(2), {"estimator": "continuous"})
+        assert thin.confidence_set(np.zeros(2), 0.95, cut=0.0)["slope_intervals"] == [
+            [pytest.approx(0.625, rel=1e-12, abs=0), pytest.approx(0.625, rel=1e-12, abs=0)]
+        ]
 
     # Two triangles sharing an edge whose minimum loss (1e-12) exceeds limit (~0).
     p2 = np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [0.0, -1.0]])

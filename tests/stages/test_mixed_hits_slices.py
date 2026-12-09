@@ -537,3 +537,18 @@ def test_deposit_hits_of_aliased_single_position_and_empty_sibling_do_not_miss_o
 
     assert run_slice(SingleAlias.workflow(), "front", "reconstruction", tmp_path / "alias") == [1]
     assert run_slice(PairWithSlotName.workflow(), "ref", "reconstruction.rear", tmp_path / "pair") == []
+
+    # Single tested device with an aliased position name uses ONE ("Device") in deposit and downstream.
+    tested_slices = chain.expand({"Device": (None, ["front"])}, hits="deposit")
+    tested_dir = tmp_path / "tested_alias"
+    tested_dir.mkdir(parents=True, exist_ok=True)
+    comp = load_component("device", "pCT_tracker")[1]
+    tested_kw = {"_files": {"device": comp}, "det_name": "pCT_tracker", "_node_paths": dict.fromkeys(("deposit", "reconstruction"), str(tested_dir))}
+    placed_tested = deposit.detectors(tested_kw, **getattr(tested_slices[0].run, "keywords", {}))
+    assert list(placed_tested) == ["Device"]
+    write_deposits(
+        tested_dir / "deposit.h5",
+        Deposits(1, dict.fromkeys(placed_tested, (None, None)), "any", None, [EventDeposits(0, ["Device"], [137.3], [111.1], [10.0], [0.0], [0.05], [100.0])]),
+    )
+    next(piece for piece in tested_slices if piece.name == "reconstruction").run(tested_kw)
+    assert read_event_table(str(tested_dir / "reconstruction.h5")).columns["clusters"].tolist() == [1]

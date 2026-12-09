@@ -479,10 +479,11 @@ def expand(
     # Of an experiment that declares the hits, each position's reconstruction
     # reads them, and with several positions its own.
     own_hits = len(tiers) > 1
+    labelled = slotted or places
     if deposit is None:
         # With several devices, several positions, or one reference, each
         # placed g4setup position maps back to its device entry.
-        if slotted or places:
+        if labelled:
             slot_to_device = _slot_to_device(devices)
             deposit = partial(_deposits, slots=tuple(slot_to_device), slot_to_device=slot_to_device)
         else:
@@ -528,7 +529,7 @@ def expand(
             )
         for position in positions:
             at = position if places else None
-            deposit_label = position if position is not None else (device if slotted else ONE)
+            deposit_label = (position if position is not None else device) if labelled else ONE
             tier = tiers[position]
             of = {
                 "device": device if slotted else None,
@@ -545,7 +546,7 @@ def expand(
                 current_run = _currents if currents is None else currents
                 current_slice = (
                     partial(_currents, **of, detector=deposit_label)
-                    if currents is None and position is not None and at is None
+                    if currents is None and labelled and at is None
                     else at_of(current_run)
                 )
                 pieces.append(
