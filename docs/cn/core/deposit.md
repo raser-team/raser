@@ -241,6 +241,12 @@ $$h_s(t_0) = h_s \cdot \mathbb{I}\bigl(t_0 \le t_s \le t_0 + W\bigr), \qquad \ex
 | `EMISSION_BLOCK_DECAYS` | `1_000_000` | 衰变 | 源出射分布每块实际送进 Geant4 的衰变数（落在被发射方向内） | 无 |
 | `DEVICE_ALONE` | 见下文“装置” | — | `simulate_deposits.py`，未给装置时的装置 | 由 `deposit.g4setup` 整体替换 |
 | `WORLD_HALF_SIDE` | `25000` | $\mu\text{m}$ | `simulate_deposits.py`，世界立方体的缺省半边长 | `gdml_import` 下的 `world_half_size_um` |
+| `BACKGROUND_RGB` | `(1, 1, 1)` | 无 | `vis_focus.py`，离屏图的白底 | 无 |
+| `VIEWPOINT_THETA_PHI` | `(70, 25)` | 度 | `vis_focus.py`，离屏图的视角 | 无 |
+| `LINE_SEGMENTS_PER_CIRCLE` | `36` | 段 | `vis_focus.py`，离屏图里圆周的分段数 | 无 |
+| `TARGET_FILL` | `0.68` | 无 | `vis_focus.py`，装置包围球半径占可见场景包围球半径的比例 | 无 |
+| `MIN_ZOOM`, `MAX_ZOOM` | `1`, `20000` | 无 | `vis_focus.py`，缩放的上下限 | 无 |
+| `OBJECT_COLOUR` | `(0.15, 0.45, 0.75)` | 无 | `geant4/detector_construction.py`，未给颜色的 `objects` 的默认色 | 无 |
 | 物理表 | `FTFP_BERT` + `G4StepLimiterPhysics` | — | `geant4/interaction.py` | 无 |
 | 放射性衰变时间阈值 | `1.0e60` | 年 | `geant4/interaction.py` | 无 |
 | 随机引擎 | `CLHEP::RanecuEngine`，种子为 `deposit` 环节的种子（由作业的种子派生） | — | `geant4/interaction.py` | 无 |
@@ -354,7 +360,7 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 1. 记 `tsg` 为 `driver.upper()` 属于 `{"TSG", "TSG_FILE", "TSG_OFFSCREEN"}`。给了 `output` 而驱动既不是 TSG 也不以 `"OGL"` 开头时抛 `ValueError`。
 2. 以 `generated = events`、无能量窗合成配置并转动。
 3. 占用本进程唯一的一次 Geant4 运行（见“Geant4 分支”第 4 步；已被占用时抛 `RuntimeError`，不建会话）。驱动不在 `DAWNFILE`、`HEPREPFILE`、`K3DJUPYTER`、`MPLJUPYTER`、`TSG`、`TSG_FILE`、`TSG_OFFSCREEN`、`VRML2FILE` 中时，先建 `G4UIExecutive` 会话；再构建与“Geant4 分支”相同的几何和动作。
-4. 打开驱动（`register_driver` 为 g4ppyy 补注册 `TSG_OFFSCREEN`、`TSG_QT_GLES`、`OGL`、`VRML2FILE`、`ATREE`）。TSG 且给了 `output` 时设 PNG 输出 `<output>.png`。`gdml_import` 执行组件 `deposit/vis_pcb.mac`，否则执行 `deposit/init_vis.mac` 与 `deposit/vis.mac`；宏不在组件路径中时抛 `FileNotFoundError`。OGL 且给了 `output` 时设白底、矢量打印、`2000 × 2000`、文件名 `output`。
+4. 打开驱动（`register_driver` 为 g4ppyy 补注册 `TSG_OFFSCREEN`、`TSG_QT_GLES`、`OGL`、`VRML2FILE`、`ATREE`）。TSG 且给了 `output` 时设 PNG 输出 `<output>.png`。`gdml_import` 执行组件 `deposit/vis_pcb.mac`，否则执行 `deposit/init_vis.mac` 与 `deposit/vis.mac`；宏不在组件路径中时抛 `FileNotFoundError`。宏之后，TSG 驱动按 `offscreen_focus_commands` 设白底与圆周分段（`lineSegmentsPerCircle 36`）；非 `gdml_import` 装置另确保 `world` 不可见、把 `layout` 的每个物体的每个 Geant4 体积设为线框（`/vis/geometry/set/forceWireframe <物体名> 0 true`；`ellipsoids` 物体的各壳 `<物体名>.shell<i>` 也逐个设）、设视角 $(70^\circ, 25^\circ)$，并按 `camera_focus` 的包围盒中心下发 `targetPoint`、按缩放下发 `zoomTo`（没有槽位与物体时只设白底、圆周分段与视角）；`gdml_import` 保留 `vis_pcb.mac` 原有的视角与缩放。OGL 且给了 `output` 时设白底、矢量打印、`2000 × 2000`、文件名 `output`。
 5. `BeamOn(events)`，然后刷新视图并导出图片。有会话时进入交互，关窗后返回。任一 Geant4 命令返回非零状态时抛 `RuntimeError`（`Geant4 refused the command ...`）。无论是否出错，建出的对象都按“Geant4 分支”第 9 步交给 Geant4；可视化管理器是进程共用的那一个，`view_geometry` 不交出它，它留给 `process.close()` 释放。
 
 ## 软件实现
@@ -369,6 +375,7 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 - `deposits.py`：数据结构 `EventDeposits`、`Deposits`，以及 `deposits_of_steps`、`write_deposits`、`read_deposits`。
 - `laser.py`：`absorption_coefficient`、`LaserInjection`（载流子群、`deposits()`、`timePulse`、两张群分布图）与 `laser_deposits`。
 - `view_geometry.py`：`view_geometry`。
+- `vis_focus.py`：离屏视图的白底、视角、圆周分段、装置包围盒 `apparatus_bounds`、可见场景包围球半径 `scene_radius_um`、对焦与缩放 `camera_focus`、命令列表 `offscreen_focus_commands` 与世界半边长 `world_half_side_for_vis`。
 - `geant4/interaction.py`：`GeneralG4Interaction`，一次 Geant4 运行的建立、运行、记录与释放。
 - `geant4/detector_construction.py`、`geant4/g4_gdml_import.py`：几何与材料；后者导入外部 GDML。
 - `geant4/action_initialization.py`、`primary_generator_action.py`、`nuclide_source.py`、`event_action.py`、`stepping_action.py`、`run_action.py`：Geant4 用户动作，分别负责组装、束流发射、核素与衰变产物、事例记录、步记录和运行设置。
@@ -694,6 +701,8 @@ RASER 按 XML 元素读取 `<setup>` 下的 `<world ref="…"/>` 和 `<structure
 | `<output>` 矢量图 | `view_geometry`（OGL 驱动） | 同上，`2000 × 2000`，白底 | Geant4 坐标 |
 | `pair_density_3d.png`, `.pdf`, `.root` | `LaserInjection.draw_nocarrier3D` | 电子-空穴对的体密度（对每 $\mu\text{m}^3$）的 `TH3D`，$50^3$ 箱，每箱取箱中心处由式 (10)、(11) 的 $dN/ds$ 乘横向分布 $\frac{k}{\pi w^2}\exp(-k r^2/w^2)$ 算出的值，低于最大值 $10\%$ 的箱留空，只画出光束；沿光路和横向的范围同 `nocarrier2D`，两个横向各画到光轴两侧 $2 w_{\max}$；轴标题 `x [μm]`、`y [μm]`、`z [μm]`；画布与格式按[出图](../supports/figures.md) | $\mu\text{m}$ |
 | `pair_density.png`, `.pdf`, `.root` | `LaserInjection.draw_nocarrier2D` | $y = f_y l_y$ 的 $x$-$z$ 面上（三种入射方向下这个面都过光轴）电子-空穴对的体密度，`TH2D`（`COLZ`），由式 (10)、(11) 的 $dN/ds$ 乘横向分布 $\frac{k}{\pi w^2}\exp(-k r^2/w^2)$ 在 $200 \times 200$ 的网格上直接算出，颜色为对每 $\mu\text{m}^3$（`Pair density [μm⁻³]`），轴标题 `x [μm]`、`z [μm]`；画布与格式按[出图](../supports/figures.md)；沿光路从入射面画到累积对数 $M(s)$ 达到 $0.99\,N_{\text{tot}}$ 处，横向画到光轴两侧 $2 w_{\max}$（$w_{\max}$ 为这段光路上光斑半径的最大值，超出器件处截掉） | $\mu\text{m}$ |
+
+`<picture>.png` 与 TSG 驱动的 `<output>.png` 是白底的离屏图。执行绘图宏（`<picture>.png` 与普通装置的 `<output>.png` 为 `vis.mac`，`gdml_import` 的 `<output>.png` 为 `vis_pcb.mac`）后设圆周分段（`/vis/viewer/set/lineSegmentsPerCircle 36`）；辅助边不开，带孔的盒开了辅助边会从孔到四角画出成片的斜线。随后确保构造时已设为不可见的 `world` 框不被宏重新打开，设为视角 $(70^\circ, 25^\circ)$，再把镜头对到 `layout` 中全部槽位与物体的轴对齐包围盒中心：沿 $x$、$y$ 取 `offset` 加减半个 `side`（槽位倾角与 `rotation_z` 已计入 `PlacedSlot.side`），沿 $z$ 取 `z` 到 `z + thickness`（槽位取转动后包围盒的起点与长度）。包围盒只取槽位与物体，源到第一个槽位的空束流段留在画面之外。由于 `world` 不可见时 Geant4 的可见场景范围由装置包围盒与原点坐标轴共同决定，缩放取 `TARGET_FILL` 乘可见场景包围球半径（`scene_radius_um`，以世界包围球半径 $\sqrt{3}\,r_{\text{world}}$ 为上限）再除以装置包围球半径，钳在 `[MIN_ZOOM, MAX_ZOOM]`；没有槽位与物体时只设白底、圆周分段与视角，回退到全场景。`gdml_import` 下只设白底与圆周分段，视角、缩放与绘制样式沿用前面执行的宏：`<picture>.png` 沿用 `vis.mac`（视角 $(150^\circ, 140^\circ)$，不缩放，取全场景），`<output>.png` 沿用 `vis_pcb.mac`（线框样式，视角 $(60^\circ, 30^\circ)$，`/vis/viewer/zoom 38`）。非 `gdml_import` 装置的离屏图里，每个非探测器 `objects` 的每个 Geant4 体积由 `/vis/geometry/set/forceWireframe <物体名> 0 true` 画成线框（`ellipsoids` 物体的各壳 `<物体名>.shell<i>` 逐个设），不挡住其中的槽位和穿过它的径迹；未给颜色的物体用 `OBJECT_COLOUR` 的钢蓝色，探测器槽位仍用 `slot.colour` 绘制。线框只由离屏命令设，构造几何时不设，交互窗口仍按 `vis.mac` 的视角、坐标轴与绘制样式显示。
 
 ### 实验脚本的入口
 

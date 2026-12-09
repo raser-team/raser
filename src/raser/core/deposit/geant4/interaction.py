@@ -21,6 +21,7 @@ from raser.supports.paths import component_path
 from ..deposits import Deposits, deposits_of_steps, joined
 from ..generation import too_few
 from ..recording import RecordedSteps, parse_require
+from ..vis_focus import offscreen_focus_commands, world_half_side_for_vis
 from .detector_construction import GeneralDetectorConstruction
 from .action_initialization import GeneralActionInitialization
 from .drivers import register_driver
@@ -129,6 +130,7 @@ class GeneralG4Interaction:
         self.my_g4d: Any = None
         self.devices = devices
         self.layout = layout
+        self.g4_dic = g4_dic
         self.geant4_model = g4_dic["geant4_model"]
         self.rand_engine = None
         self.physics_list = None
@@ -271,6 +273,13 @@ class GeneralG4Interaction:
         command("/vis/tsg/offscreen/set/format zb_png")
         command(f"/vis/tsg/offscreen/set/file {self.picture}.png")
         command(f"/control/execute {component_path('g4macro', 'vis.mac')}")
+        for focus_command in offscreen_focus_commands(
+            self.layout,
+            world_half_side_for_vis(self.layout, self.g4_dic),
+            gdml=self.geant4_model == "gdml_import",
+            objects=self.g4_dic.get("objects"),
+        ):
+            command(focus_command)
         command("/vis/drawOnlyToBeKeptEvents")
         command(f"/vis/scene/endOfEventAction accumulate {self.drawn}")
 

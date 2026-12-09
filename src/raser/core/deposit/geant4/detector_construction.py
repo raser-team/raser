@@ -23,8 +23,9 @@ g4b.include("G4UserLimits.hh")
 g4b.include("G4Ellipsoid.hh")
 g4b.include("G4GeometryTolerance.hh")
 
-# Colour of an object that gives none.
-OBJECT_COLOUR = (0.7, 0.7, 0.7)
+# Colour of an object that gives none: a steel blue that reads against the
+# white background of the off-screen picture.
+OBJECT_COLOUR = (0.15, 0.45, 0.75)
 # The material of a SiC device: shares of atoms, density [g/cm3] of 4H-SiC at
 # 300 K (Ioffe NSM archive, after Gomes de Mesquita 1967).
 SIC = {"density": 3.211, "elements": {"Si": 50, "C": 50}}

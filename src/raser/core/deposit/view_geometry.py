@@ -9,6 +9,8 @@ from raser.supports.paths import component_path
 from .geant4.drivers import register_driver
 from .simulate_deposits import g4_configuration
 from .simulate_deposits import layout_of
+from .vis_focus import offscreen_focus_commands
+from .vis_focus import world_half_side_for_vis
 
 # Drivers that write a file and open no window.
 _DRIVERS_WITHOUT_SESSION = {
@@ -91,6 +93,14 @@ def view_geometry(
             else:
                 command(f"/control/execute {component_path('g4macro', 'init_vis.mac')}")
                 command(f"/control/execute {component_path('g4macro', 'vis.mac')}")
+            if tsg:
+                for focus_command in offscreen_focus_commands(
+                    self.layout,
+                    world_half_side_for_vis(self.layout, self.g4_dic),
+                    gdml=self.geant4_model == "gdml_import",
+                    objects=self.g4_dic.get("objects"),
+                ):
+                    command(focus_command)
             if output and not tsg:
                 command("/vis/viewer/set/background 1 1 1")
                 command("/vis/ogl/set/printMode vectored")
