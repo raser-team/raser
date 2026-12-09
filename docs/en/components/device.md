@@ -62,6 +62,7 @@ The only keys users can set in a device JSON file are listed in the tables below
 | `det_name` | JSON filename stem (`path.stem`) | None | Detector name, also assigned to the `det_name` and `device` attributes of `Detector`; the regions of a mesh are not named after it, see the mesh construction step of [`core/field`](../core/field.md) |
 | `det_model` | None (required) | None | Detector structural model identifier; takes one of `"planar"`, `"lgad"`, `"ilgad_planar"`, `"strip"`, `"lgadstrip"`, `"pixel"`, `"lgad_pixel"`, `"lgadpixel"`, `"3D_pixel"`, `"3D_column_series"` in the library; parallel-plate junction capacitance estimation is skipped when the lowercased string contains `"3d"` |
 | `material` | None (required) | None | Semiconductor material name: `"Si"`, `"SiC"`, `"Diamond"` (passed to `Material` in [`core/model`](../core/model.md) and [`core/deposit`](../core/deposit.md)), or `"GaN"` (HEMT transport branch) |
+| `direct_edep` | Omitted (ordinary device) | None | May only be written as `true` (any other value raises `ValueError`); when `true`, the device records Geant4 deposited energy directly (`0` ionization pairs), requires `electrodes == "pad"`, may omit `bias` and `default_dimension` (ignored even if present, with `voltage = None` and `dimension = None`), and is refused by `field`, `current`, and `readout` |
 | `l_x`, `l_y`, `l_z` | None (required) | `um` | Full detector dimensions along $x$, $y$, and $z$, with $z$ as the thickness direction |
 | `electrodes` | `"pad"` | None | Readout electrode layout: `"pad"`, `"strip"`, or `"pixel"`, with exclusive keys validated by `LAYOUT_KEYS` |
 | `read_ele_num` | `1` for `"pad"`, `x_ele_num * y_ele_num` for `"pixel"` | count | Total number of readout electrodes; required for `"strip"` layout |
@@ -76,7 +77,7 @@ The only keys users can set in a device JSON file are listed in the tables below
 
 | Key | Default | Unit | Meaning |
 | --- | --- | --- | --- |
-| `bias` | None (required) | `V` for `voltage` | Bias object containing the biased contact name `"electrode"` and bias voltage `"voltage"` |
+| `bias` | None (required for ordinary devices) | `V` for `voltage` | Bias object containing the biased contact name `"electrode"` and bias voltage `"voltage"`; may be omitted when `direct_edep: true` (ignored if present) |
 | `temperature` | None (required) | `K` | Detector operating temperature $T$ |
 | `doping` | None (required for field solving and pure-diffusion collection) | `cm^-3` | Doping object; field solving reads depth-dependent expressions (mesh coordinates in `cm`) `"Acceptors"` and `"Donors"` plus optional irradiation additions `"Acceptors_ir"` and `"Donors_ir"`; pure-diffusion collection reads numeric `"Donors"` and `"Acceptors"` |
 | `irradiation` | When omitted, `irradiation_model` is `None` and `irradiation_flux` is `0` | `neq/cm^2` for `irradiation_flux` | Irradiation object; when provided, must contain both defect model `"irradiation_model"` (`"XingChen"`, `"Perugia"`, `"Schwandt"`, `"CommonDefect"`) and fluence `"irradiation_flux"` |
@@ -109,7 +110,7 @@ The only keys users can set in a device JSON file are listed in the tables below
 
 | Key | Default | Unit | Meaning |
 | --- | --- | --- | --- |
-| `default_dimension` | None (required) | None | Default field-solving dimension: `1`, `2`, or `3` |
+| `default_dimension` | None (required for ordinary devices) | None | Default field-solving dimension: `1`, `2`, or `3`; may be omitted when `direct_edep: true` (ignored if present) |
 | `field_dimension` | `default_dimension` | None | Field-solving dimension overriding `default_dimension` |
 | `area_factor` | `1.0` | `cm^2` for 1D, `cm` for 2D, dimensionless for 3D | Area or length factor converting specific current, specific capacitance, and undepleted specific impedance from 1D or 2D solutions to full-device totals |
 | `frequency` | `field.solver.ac.frequency` (`1000.0`) | `Hz` | Overrides the small-signal AC capacitance and noise analysis frequency in field solving |
@@ -140,7 +141,7 @@ Physical models are registered by name and selected by name in device files; eac
    - If `<work_root>/<device_name>/device.json` exists, returns that project's custom device file;
    - Otherwise calls `component_file_path("device", str(device_name))` to return `device/<device_name>.json` from the component search paths.
 2. **Validating layout and deriving attributes (`Detector.__init__`)**:
-   - Deep-copies the JSON dictionary into `device_dict`, assigns all top-level keys to identically named attributes of `Detector`, and extracts `voltage = float(device_dict["bias"]["voltage"])` (in `V`) and `dimension = device_dict.get("field_dimension", device_dict["default_dimension"])`.
+   - Deep-copies the JSON dictionary into `device_dict` and assigns all top-level keys to identically named attributes of `Detector`. If `"direct_edep"` is present, it must be strictly `true` and `electrodes` must be `"pad"` (otherwise raises `ValueError`); `direct_edep: true` devices ignore `bias`, `field_dimension`, and `default_dimension` and set `voltage = None` and `dimension = None`; ordinary devices extract `voltage = float(device_dict["bias"]["voltage"])` (in `V`) and `dimension = device_dict.get("field_dimension", device_dict["default_dimension"])`.
    - Validates that `electrodes` is one of `("pad", "strip", "pixel")`, and that `device_dict` contains all keys in `LAYOUT_KEYS[electrodes]` and no keys exclusive to another layout; otherwise raises `ValueError`.
    - Reads the optional key `mobility_model`; for `"Si"`, `"SiC"` and `"Diamond"` it validates through `Material` and normalizes to a concrete name at construction (the material's default when absent, `ValueError` for an unknown name), other materials keep the value; the avalanche flag `has_avalanche = bool(enable_gain)`; when `has_avalanche` is true, `avalanche_model` is the model of `Material(material, avalanche_model=...)` (the material's default when absent), and a material without an avalanche model raises `ValueError`.
 

@@ -55,15 +55,16 @@ The table below lists all module-level constants, layout constraint tables, and 
 
 1. **Resolve path and copy dictionary**: call `path = device_file(device_name)` (raising `FileNotFoundError` here if lookup by name fails). If `device_dict is None`, read the dict from disk with `device_json(device_name)`. Assign `copy.deepcopy(device_dict)` to `self.device_dict` to isolate the detector's dict from the caller's dict, and assign `path.resolve()` to `self.definition_path`.
 2. **Map top-level keys to attributes**: execute `self.__dict__.update(self.device_dict)` to write every top-level JSON key-value pair directly into the instance attribute dict.
-3. **Extract nested bias and irradiation keys**:
-   - Compute `self.voltage = float(self.device_dict['bias']['voltage'])` ($\text{V}$). Raises `KeyError` if `'bias'` or `'voltage'` is missing, or `TypeError`/`ValueError` if the value cannot be converted to `float`.
+3. **Validate the direct-deposit flag and extract bias and irradiation keys**:
+   - Omitting `direct_edep` sets `Detector.direct_edep` to `False`. When present, this key accepts only the JSON boolean `true`. Other values raise `ValueError`.
+   - Direct-deposit devices may omit `bias` and have `self.voltage = None`. For ordinary devices, compute `self.voltage = float(self.device_dict['bias']['voltage'])` ($\text{V}$). Raises `KeyError` if `'bias'` or `'voltage'` is missing, or `TypeError`/`ValueError` if the value cannot be converted to `float`.
    - Check `"irradiation" in self.device_dict`: if true, set `self.irradiation_model = self.device_dict['irradiation']['irradiation_model']` and `self.irradiation_flux = self.device_dict['irradiation']['irradiation_flux']` ($\text{cm}^{-2}$; raises `KeyError` if `'irradiation_model'` or `'irradiation_flux'` is missing from `'irradiation'`); if false, set `self.irradiation_model = None` and `self.irradiation_flux = 0`.
 4. **Compute name, solve dimension, and 3D bounds**:
    - Set `self.det_name = self.device_dict.get('det_name', path.stem)`, and also set `self.device = self.det_name`.
-   - Set `self.dimension = self.device_dict.get('field_dimension', self.device_dict['default_dimension'])`. `default_dimension` is required and raises `KeyError` if absent.
+   - Direct-deposit devices may omit `field_dimension` and `default_dimension` and have `self.dimension = None`. For ordinary devices, set `self.dimension = self.device_dict.get('field_dimension', self.device_dict['default_dimension'])`. `default_dimension` is required and raises `KeyError` if absent.
    - Build bounds dict `self.bound = {'x': (0, self.l_x), 'y': (0, self.l_y), 'z': (0, self.l_z)}` ($\mu\text{m}$). If any of `l_x`, `l_y`, `l_z` is missing from the JSON top level, accessing the attribute raises `AttributeError`.
 5. **Validate readout electrode layout and exclusive keys**:
-   - Read `self.electrodes = self.device_dict.get('electrodes', 'pad')`. If `self.electrodes not in ('pad', 'strip', 'pixel')`, raise `ValueError` (`` `electrodes` must be pad, strip or pixel, not <electrodes> ``).
+   - Read `self.electrodes = self.device_dict.get('electrodes', 'pad')`. Direct-deposit devices accept only `"pad"` and raise `ValueError` for other layouts. If `self.electrodes not in ('pad', 'strip', 'pixel')`, raise `ValueError` (`` `electrodes` must be pad, strip or pixel, not <electrodes> ``).
    - Take `own = LAYOUT_KEYS[self.electrodes]` and build the list of missing required keys `missing = [key for key in own if key not in self.device_dict]` and the list of mixed-in keys belonging to other layouts `foreign = [key for key in ('read_ele_num', 'x_ele_num', 'y_ele_num', 'p_x', 'p_y') if key in self.device_dict and key not in own]`.
    - If either `missing` or `foreign` is non-empty, raise `ValueError` (``<path>: `electrodes` is <electrodes>, which takes the keys <list(own)>; missing <missing>, keys of another layout <foreign>``).
 6. **Derive readout electrode counts**:
@@ -108,8 +109,9 @@ A `Detector` instance provides the following on-demand properties and methods at
 | `device_dict` | `dict` | None | Deep copy of the device JSON dict |
 | `definition_path` | `Path` | None | Absolute path of the device JSON returned by `device_file(device_name)` after `resolve()` |
 | `det_name`, `device` | `str` | None | Detector name (both equal; defaults to `stem` of the path returned by `device_file(device_name)`, i.e. filename stem before `resolve()`) |
-| `dimension` | `int` | None | Device field solving dimension (`field_dimension` if present, otherwise `default_dimension`) |
-| `voltage` | `float` | $\text{V}$ | Bias voltage `float(device_dict["bias"]["voltage"])` |
+| `direct_edep` | `bool` | None | Whether the device records energy deposits directly |
+| `dimension` | `int \| None` | None | Field solving dimension for ordinary devices (`field_dimension` if present, otherwise `default_dimension`). `None` for direct-deposit devices |
+| `voltage` | `float \| None` | $\text{V}$ | Bias voltage `float(device_dict["bias"]["voltage"])` for ordinary devices. `None` for direct-deposit devices |
 | `irradiation_model` | `str \| None` | None | Irradiation defect model name (`None` if no `irradiation` block) |
 | `irradiation_flux` | `float \| int` | $\text{cm}^{-2}$ | Irradiation fluence (`0` if no `irradiation` block) |
 | `bound` | `dict[str, tuple]` | $\mu\text{m}$ | 3D coordinate bounds `{'x': (0, l_x), 'y': (0, l_y), 'z': (0, l_z)}` |
@@ -137,6 +139,7 @@ Users can configure the device JSON keys listed in the tables below; vacuum perm
 | `det_model` | None (required when accessing `capacitance` without `capacitance_pF`; required downstream) | None | Detector model identifier, one of `"planar"`, `"lgad"`, `"ilgad_planar"`, `"strip"`, `"lgadstrip"`, `"pixel"`, `"lgad_pixel"`, `"lgadpixel"`, `"3D_pixel"`, `"3D_column_series"`; when lowercased string contains `"3d"`, parallel-plate capacitance returns `None` |
 | `material` | None (required for parallel-plate `capacitance` branch and downstream) | None | Semiconductor material: `"Si"`, `"SiC"`, `"Diamond"`, or `"GaN"`; the parallel-plate branch passes it to `Material(material)` in [model.md](model.md), where relative permittivity is defined only for `"Si"`, `"SiC"`, and `"Diamond"`, so `"GaN"` devices must provide `capacitance_pF` |
 | `l_x`, `l_y`, `l_z` | None (required) | $\mu\text{m}$ | Full detector dimensions along $x$, $y$, and $z$ ($z$ is thickness), used to construct `bound`, default electrode sizes, and default depletion depth |
+| `direct_edep` | Ordinary device if omitted | None | Set to `true` to record energy deposits directly. Electrode layout must be `"pad"` |
 | `electrodes` | `"pad"` | None | Readout electrode layout: `"pad"`, `"strip"`, or `"pixel"` |
 | `read_ele_num` | `1` for `"pad"`; `x_ele_num * y_ele_num` for `"pixel"` | count | Total number of readout electrodes; required for `"strip"` layout (forbidden in JSON for `"pad"` and `"pixel"` layouts) |
 | `x_ele_num`, `y_ele_num` | `1, 1` for `"pad"`; `read_ele_num, 1` for `"strip"` | count | Number of readout electrodes along $x$ and $y$; required for `"pixel"` layout (forbidden in JSON for `"pad"` and `"strip"` layouts) |
@@ -149,7 +152,7 @@ Users can configure the device JSON keys listed in the tables below; vacuum perm
 
 | Key | Default | Unit | Meaning |
 | --- | --- | --- | --- |
-| `bias` | None (required, with required subkey `"voltage"`) | `"voltage"` in $\text{V}$ | Bias object containing biased electrode name `"electrode"` and bias voltage `"voltage"`; `float(bias["voltage"])` is extracted as attribute `voltage` on construction |
+| `bias` | None (required for ordinary devices, with required subkey `"voltage"`) | `"voltage"` in $\text{V}$ | Bias object containing biased electrode name `"electrode"` and bias voltage `"voltage"`; `float(bias["voltage"])` is extracted as attribute `voltage` on construction |
 | `temperature` | None (required downstream) | $\text{K}$ | Detector operating temperature (mapped verbatim as an attribute) |
 | `doping` | None (required for field solving or diffusion-only collection) | $\text{cm}^{-3}$ | Doping object containing `"Acceptors"` and `"Donors"` expressions along depth (in $\text{cm}$) and optional irradiation doping terms `"Acceptors_ir"`, `"Donors_ir"` (mapped verbatim as an attribute) |
 | `irradiation` | When absent, `irradiation_model = None`, `irradiation_flux = 0` | `"irradiation_flux"` in $\text{cm}^{-2}$ (`neq/cm^2`) | Irradiation object; when present, must contain both `"irradiation_model"` (`"XingChen"`, `"Perugia"`, `"Schwandt"`, `"CommonDefect"`) and `"irradiation_flux"`, extracted as `irradiation_model` and `irradiation_flux` |
@@ -174,7 +177,7 @@ The device file has no `mesh` section: geometry (layer thicknesses, materials, a
 
 | Key | Default | Unit | Meaning |
 | --- | --- | --- | --- |
-| `default_dimension` | None (required) | None | Default field solving dimension: `1`, `2`, or `3` |
+| `default_dimension` | None (required for ordinary devices) | None | Default field solving dimension: `1`, `2`, or `3` |
 | `field_dimension` | `default_dimension` | None | Field solving dimension overriding `default_dimension`, assigned to `Detector.dimension` on construction |
 | `area_factor` | None (downstream `field` defaults to `1.0`) | 1D $\text{cm}^2$, 2D $\text{cm}$, 3D dimensionless | Area or length factor converting 1D or 2D IV, CV, and specific impedance to whole-device totals (mapped verbatim as an attribute when given) |
 

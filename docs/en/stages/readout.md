@@ -93,9 +93,8 @@ Follow the message to run `raser field <det_name>` first, then rerun.
 
 ### Readout Calculation (`readout.waveforms`)
 
-1. **Multi-position pre-check**: When a position is given and that position has no current file in this job, return `{"events": 0}` immediately.
-2. **Construct device and electrode names**:
-   - `my_d = bdv.Detector(kwargs["det_name"], kwargs["_files"]["device"])` (see [Detector Components (`components/device`)](../components/device.md) for device file keys).
+1. **Validate the device and check the position**. When a device definition is supplied, call `signal_device` first. Devices with `direct_edep: true` raise `ValueError` with the device name and `direct_edep`. When a position is given and that position has no current file in this job, return `{"events": 0}`.
+2. **Construct electrode names**:
    - `electrodes = electrode_names(my_d.read_out_contact, my_d.read_ele_num)`; see [Carrier Drift and Induced Current (`core/current`)](../core/current.md) for naming rules.
    - `part_of = None`, `sheet_ohm = kwargs.get("sheet_resistance")`.
 3. **Assemble the device equivalent circuit**:

@@ -40,13 +40,14 @@ def pair_energy_ev(material: str) -> float:
 
 
 def ionized_pairs(
-    event: EventDeposits, material: str | Mapping[str, str], fano: bool = True
+    event: EventDeposits, material: str | Mapping[str, str | None] | None, fano: bool = True
 ) -> tuple[list[float], list[list[float]]]:
     """Number of pairs of every deposit and where and when they appear.
 
     material is the material of the deposits of the event, or, for deposits
     in several detectors, the material of each detector by its name; a
-    deposit takes the material of the detector it lies in.
+    deposit takes the material of the detector it lies in. None gives
+    zero pairs and skips Fano sampling for that deposit.
 
     With fano, the number is drawn around the mean E / pair energy with the
     variance Fano factor * mean, from the stream of this event number; without, it is the mean itself, and the
@@ -54,6 +55,10 @@ def ionized_pairs(
     every deposit: position [um] in the coordinates of the detector and
     time [s].
     """
+    positions = [list(point) for point in zip(event.x, event.y, event.z, event.t)]
+    if material is None:
+        return [0.0] * len(event.e), positions
+    materials: list[str | None]
     if isinstance(material, str):
         materials = [material] * len(event.e)
         # an event without deposits still names its material, so the material
@@ -61,26 +66,29 @@ def ionized_pairs(
         pair_energy = {material: pair_energy_ev(material)}
     else:
         materials = [material[name] for name in event.detector]
-        pair_energy = {one: pair_energy_ev(one) for one in set(materials)}
+        pair_energy = {one: pair_energy_ev(one) for one in set(materials) if one is not None}
+        if not pair_energy:
+            return [0.0] * len(materials), positions
     if not fano:
         pairs = [
-            energy / (pair_energy[one] * 1.0e-6)
+            0.0 if one is None else energy / (pair_energy[one] * 1.0e-6)
             for energy, one in zip(event.e, materials)
         ]
-        positions = [list(point) for point in zip(event.x, event.y, event.z, event.t)]
         return pairs, positions
-    for one in pair_energy:
-        if one not in FANO_FACTOR:
+    for name in pair_energy:
+        if name not in FANO_FACTOR:
             raise ValueError(
-                f"no Fano factor for the material {one!r}; known: {sorted(FANO_FACTOR)}"
+                f"no Fano factor for the material {name!r}; known: {sorted(FANO_FACTOR)}"
             )
     # each event draws from its own stream: the pairs of an event do not
     # depend on which other events were recorded before it
     generator = stream(f"ionization/{event.event}")
     pairs = []
     for energy, one in zip(event.e, materials):
+        if one is None:
+            pairs.append(0.0)
+            continue
         mean = energy / (pair_energy[one] * 1.0e-6)
         sigma = math.sqrt(FANO_FACTOR[one] * mean)
         pairs.append(max(0.0, generator.Gaus(mean, sigma)))
-    positions = [list(point) for point in zip(event.x, event.y, event.z, event.t)]
     return pairs, positions

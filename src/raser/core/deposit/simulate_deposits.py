@@ -248,7 +248,8 @@ def simulate_deposits(
     over the slots it hits holds, in the window coincidence_window_ns [ns]
     in time, None for any time (see raser.core.deposit.recording).
     fano draws the number of pairs of each deposit with the Fano variance;
-    without, it is energy / pair energy.
+    without, it is energy / pair energy. Direct-deposit devices keep their
+    energy deposits with zero pairs and skip Fano sampling.
     A toy MIP takes only the step limit from the g4setup and does not use
     g4_seed. The g4setup places the source, see `g4_configuration`.
     picture is the path, without its extension, of a png of the Geant4
@@ -260,7 +261,10 @@ def simulate_deposits(
         coincidence_window_ns, generated, generated_limit, picture, drawn,
     )
     deposits.generated_fraction = generated_fraction(source)
-    materials = {slot: my_d.material for slot, my_d in devices.items()}
+    materials = {
+        slot: None if my_d.direct_edep else my_d.material
+        for slot, my_d in devices.items()
+    }
     for event in deposits.events:
         event.pairs, _ = ionized_pairs(event, materials, fano)
     return deposits

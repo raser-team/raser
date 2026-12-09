@@ -131,8 +131,8 @@ Single-event induced current on the `top` electrode of `HPK-Si-PiN`, showing the
 
 ### Induced Current Calculation (`current.currents`)
 
-1. **Multi-position pre-check**: When a position is given, read the job's deposits; if no deposit step has `detector` containing that position, return `{"events": 0}` immediately.
-2. **Construct device**: `my_d = bdv.Detector(kwargs["det_name"], kwargs["_files"]["device"])`.
+1. **Validate the device**. When a device definition is supplied, call `signal_device` first. Devices with `direct_edep: true` raise `ValueError` with the device name and `direct_edep`.
+2. **Multi-position pre-check**. When a position is given, read the job's deposits. If no deposit step has `detector` containing that position, return `{"events": 0}`.
 3. **Write induced currents (`write_induced_currents`)**:
    - Read the deposits; if there are no events, raise `ValueError(f"{deposits_path} holds no event: there is no current to write")`.
    - When `detector=position` is given, use `deposits_in(record, detector)` to retain only deposit steps whose `record.detector` equals that position and drop events with no remaining steps; if empty after filtering, raise `ValueError(f"{deposits_path} holds no deposit in the detector {detector}: there is no current to write")`.

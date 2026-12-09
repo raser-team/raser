@@ -66,7 +66,13 @@ def _setup(column):
 def test_a_pencil_beam_lands_in_a_slot_where_the_transform_says(
     facing, rotation_z
 ) -> None:
-    device = {"l_x": 1000.0, "l_y": 600.0, "l_z": 50.0, "material": "Si"}
+    device = {
+        "l_x": 1000.0,
+        "l_y": 600.0,
+        "l_z": 50.0,
+        "material": "Si",
+        "direct_edep": False,
+    }
     # three beams along z at x, y [um] from the slot's offset: inside the
     # footprint of the device for rotation 0 and 180 only, for 90 and 270
     # only, and for all

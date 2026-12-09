@@ -43,7 +43,7 @@ def test_a_position_with_a_deposit_drifts_its_own_and_its_readout_reads_its_curr
     drifted: list[tuple[str, str, object]] = []
     read: list[tuple[str, str]] = []
     device = type("Device", (), {"read_out_contact": [], "read_ele_num": 1, "device_dict": {}, "irradiation_flux": 0, "voltage": 1})()
-    monkeypatch.setattr(current.bdv, "Detector", lambda name, files: device)
+    monkeypatch.setattr(current, "signal_device", lambda files, name: device)
     monkeypatch.setattr(current, "solved", lambda my_d, kwargs: None)
 
     def drift(deposits, out, *args, **options) -> None:
@@ -51,7 +51,7 @@ def test_a_position_with_a_deposit_drifts_its_own_and_its_readout_reads_its_curr
         Path(out).touch()
 
     monkeypatch.setattr(current, "write_induced_currents", drift)
-    monkeypatch.setattr(readout.bdv, "Detector", lambda name, files: device)
+    monkeypatch.setattr(readout, "signal_device", lambda files, name: device)
     monkeypatch.setattr(readout, "electrode_names", lambda contacts, count: [])
     monkeypatch.setattr(readout, "folder_of", lambda kwargs: None)
     monkeypatch.setattr(readout, "field_circuit", lambda folder, my_d: (None, None, None))

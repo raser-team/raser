@@ -4,6 +4,8 @@
 
 ## 行为
 
+器件设有 `direct_edep: true` 时，`signal_device` 在场求解和共享场检查的入口抛出 `ValueError`，报出器件名及 `direct_edep`。检查先于读取 TCAD 输入、查找或写入场节点。
+
 ### 独立求解、导入、绘图与按实验补算
 
 独立运行 `raser field [路径]`（或 `raser fld [路径]`）时，不给路径即取当前文件夹，给出时取相对或绝对路径。传入 `--draw <对象>` 时只绘制网格和网格节点上的掺杂；常规求解时根据目标路径是否属于某个实验（含实验 `config.json`）区分两类目标：
@@ -179,7 +181,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 
 1. **建立工程上下文**：`register` 在解析器中挂接运行入口。`cli/raser.py` 推算目标所属的工程根目录并进入 `project_root_context`（路径解析见[公共基础设施（`supports`）](../supports/README.md)；不给路径时取当前文件夹）。若带有 `--draw <对象>`，直接绘制网格与网格节点上的掺杂后返回。
 2. **检测目标类型（`run(kwargs)`）**：检查目标路径下是否存在实验的 `config.json`：
-   - **为假（器件名或器件路径）**：定位 `work/<器件>/field/`（或当前所在的 `field` 目录），按 `field` 段设置进入场节点求解。
+   - **为假（器件名或器件路径）**：新运行先读取器件定义，若出现 `direct_edep` 键则交给 `signal_device` 校验。然后定位 `work/<器件>/field/`（或当前所在的 `field` 目录），按 `field` 段设置进入场节点求解。
    - **为真（已有实验文件夹）**：读取实验的 `config.json`。
 3. **拦截场文件夹自身**：若目标本身就是场文件夹，抛出 `SystemExit(f"{folder}: this is the field itself; give its device, raser field {config['device']}")`。
 4. **为实验准备共享场**：根据 `config.json` 加载对应的实验类定义，进入该实验所属的工程根目录与组件上下文，调用 `make_shared`：
@@ -208,7 +210,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
    - 若 `kwargs["mode"] == "fast"` 且 `not HAS_DEVSIM`，打印 `f"devsim is not installed: the field of {kwargs['det_name']} is found in the fast mode, not the full one"`。
    - 若 `kwargs["mode"] != "full"`，抛出 `NotImplementedError(f"the {kwargs['mode']} mode of a field is not there yet: only field.mode 'full' is")`。
 2. **外部 TCAD 导入分支**：若 `kwargs["input"] is not None`，调用 `_import(kwargs)`：
-   - 构造 `my_d = Detector(kwargs["det_name"], kwargs["_files"]["device"])`；
+   - 构造 `my_d = signal_device(kwargs["_files"]["device"], kwargs["det_name"])`；
    - 调用 `bias = tcad.import_field(kwargs["input"], my_d, kwargs["_run_path"], kwargs["bias"], kwargs["flip"])` 导入体区场、生成导电区、求解各读出电极权重场并更新节点记录中的 `axes`、`read` 与 `solved`；
    - 打印 `f"{kwargs['_run_path']}: the field of {kwargs['input']} at {bias} V"` 并直接返回（跳过 `_solved` 检查与 UMFPACK 加载）。
 3. **HEMT 直流输运分支**：取 `physics = kwargs["_files"]["device"].get("hemt_physics", {})`。若 `physics.get("transport_model") == "drift_diffusion_v1"`：
@@ -217,7 +219,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
    - 调用 `_ramp_or_weighting({**kwargs, "noise": False}, cv=False, wf=False)` 并直接返回。
 4. **切线性求解器与解析偏压、求解器配置**：
    - 若 `kwargs["umf"]` 为真，导入 `devsim.umfpack.umfshim` 将本进程 DEVSIM 线性求解器设为 UMFPACK。
-   - `_bias(kwargs)`：若 `kwargs["bias"] is not None`，取 `float(kwargs["bias"])`（$\text{V}$）；否则取 `Detector(kwargs["det_name"], kwargs["_files"]["device"]).voltage`（$\text{V}$）。
+   - `_bias(kwargs)`：若 `kwargs["bias"] is not None`，取 `float(kwargs["bias"])`（$\text{V}$）；否则取 `signal_device(kwargs["_files"]["device"], kwargs["det_name"]).voltage`（$\text{V}$）。
    - `_solver(kwargs)`：深拷贝 `core/field/solver_section.SOLVER`，将 `kwargs["_files"]["device"].get("field", {}).get("solver", {})` 递归深度合并到其上（同键且两端均为 `dict` 时递归合并，否则直接替换）。
 5. **规划子任务并跳过已完成项**：
    - 按顺序生成 `named`：`kwargs["iv"]` 为真加 `"iv"`、`kwargs["cv"] is not None` 加 `"cv"`、`kwargs["wf"]` 为真加 `"wf"`。
@@ -230,7 +232,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 6. **逐项求解并清空 DEVSIM 状态**：遍历 `done, part in enumerate(left)`：
    - 若 `done > 0`，调用 `_empty_devsim()`：从 `devsim.get_parameter_list()` 读取存在的 `"direct_solver"` 与 `"solver_callback"`，调用 `devsim.reset_devsim()`，再把这两个参数写回 DEVSIM。
    - 若 `part == "cv"`，调用 `_capacitance(kwargs)`：
-     1. 令 `my_d = Detector(kwargs["det_name"], kwargs["_files"]["device"])`、`voltage = _bias(kwargs)`（`kwargs["cv"] is True`）或 `float(kwargs["cv"])`（$\text{V}$）、`folder = Path(kwargs["_run_path"])`；
+     1. 令 `my_d = signal_device(kwargs["_files"]["device"], kwargs["det_name"])`、`voltage = _bias(kwargs)`（`kwargs["cv"] is True`）或 `float(kwargs["cv"])`（$\text{V}$）、`folder = Path(kwargs["_run_path"])`；
      2. 调用 `value, frequency = saved_point.capacitance(my_d, folder, voltage, _solver(kwargs))` 加载 `folder / f"{float(voltage)}V.devsim"`（缺失时抛出 `FileNotFoundError`）；
      3. 构造 `point = {"voltage_V": voltage, "specific_capacitance_pF": value, "per": {1: "cm^2", 2: "cm", 3: "device"}[my_d.dimension], "area_factor": float(my_d.device_dict.get("area_factor", 1.0)), "frequency_Hz": frequency}`；
      4. 将 `point` 写入 `folder / f"{voltage}V.cv.json"`，调用 `save_solved(str(folder), "capacitance", voltage)` 更新节点记录，并打印 `point`。

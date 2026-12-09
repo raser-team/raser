@@ -93,9 +93,8 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
 
 ### 读出计算（`readout.waveforms`）
 
-1. **多位置预检**：给了位置且该位置本作业没有电流文件时，直接返回 `{"events": 0}`。
-2. **构造器件与电极名**：
-   - `my_d = bdv.Detector(kwargs["det_name"], kwargs["_files"]["device"])`（器件文件键见[探测器组件（`components/device`）](../components/device.md)）。
+1. **校验器件并检查位置**。提供器件定义时先调用 `signal_device`。器件设有 `direct_edep: true` 时抛出含器件名及 `direct_edep` 的 `ValueError`。给了位置且该位置本作业没有电流文件时，返回 `{"events": 0}`。
+2. **构造电极名**：
    - `electrodes = electrode_names(my_d.read_out_contact, my_d.read_ele_num)`，命名规则见[载流子漂移与感应电流（`core/current`）](../core/current.md)。
    - `part_of = None`，`sheet_ohm = kwargs.get("sheet_resistance")`。
 3. **组装器件等效电路**：
