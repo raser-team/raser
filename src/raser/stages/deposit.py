@@ -15,16 +15,37 @@ from raser.stages.files import output
 from raser.stages.files import plots
 
 
-def detectors(kwargs, slots=None):
+def detectors(kwargs, slots=None, slot_to_device=None):
     """The detectors of the slots of the setup, in the order of the slots; for
-    a single device, {"Device": detector}."""
+    a single device, {"Device": detector}.
+
+    When `slot_to_device` is given (mapping each g4setup position name to its
+    device-table key in `kwargs["_files"]`), each position is built from its
+    device JSON (falling back to top-level `files["device"]` for a single
+    tested device placed at several positions)."""
     files = kwargs["_files"]
+    if slot_to_device is not None:
+        placed = {}
+        for position, device in slot_to_device.items():
+            if (
+                device is not None
+                and device in files
+                and isinstance(files[device], dict)
+                and "device" in files[device]
+            ):
+                dev_dict = files[device]["device"]
+                det_name = dev_dict["det_name"]
+            else:
+                dev_dict = files["device"]
+                det_name = kwargs.get("det_name") or dev_dict["det_name"]
+            placed[position] = bdv.Detector(det_name, dev_dict)
+        return placed
     if slots is None:
         return {"Device": bdv.Detector(kwargs["det_name"], files["device"])}
     return {slot: bdv.Detector(files[slot]["device"]["det_name"], files[slot]["device"]) for slot in slots}
 
 
-def deposits(kwargs, slots=None):
+def deposits(kwargs, slots=None, slot_to_device=None):
     """The source in the g4setup, or the device alone: deposit_<job>.h5.
 
     The job records events_per_job events, the source generating until there
@@ -38,7 +59,11 @@ def deposits(kwargs, slots=None):
             'an event ("any", "all", or slot names joined by AND, OR); a folder made before '
             "the setting existed is made anew, or the setting is written into its deposit section"
         )
-    placed = detectors(kwargs, slots)
+    placed = (
+        detectors(kwargs, slots, slot_to_device=slot_to_device)
+        if slot_to_device is not None
+        else detectors(kwargs, slots)
+    )
     events, generated = kwargs.get("events_per_job"), kwargs.get("generated_per_job")
     if (events is None) == (generated is None):
         raise ValueError(

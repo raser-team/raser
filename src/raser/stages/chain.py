@@ -150,10 +150,13 @@ def analyse(root):
     return analysis.collect(root)
 
 
-def _deposits(kwargs, slots=None):
+def _deposits(kwargs, slots=None, slot_to_device=None):
     from . import deposit
 
-    deposit.deposits(kwargs, slots)
+    if slot_to_device is not None:
+        deposit.deposits(kwargs, slots, slot_to_device=slot_to_device)
+    else:
+        deposit.deposits(kwargs, slots)
 
 
 def _field_project(name, device, application=False):
@@ -346,9 +349,22 @@ CHARGE_KEYS = ("reconstruction.charge_threshold_fC", "reconstruction.seed_charge
 SIGNAL_RECONSTRUCTION_KEYS = tuple(key for key in KEYS if key.startswith("reconstruction."))
 
 
+def _positions(devices) -> tuple:
+    """All placed g4setup position names in table order."""
+    return tuple(position for _, positions in devices.values() for position in positions)
+
+
+def _slot_to_device(devices) -> dict:
+    """Mapping from placed g4setup position name to its device-table slot name."""
+    return {position: device for device, (_, positions) in devices.items() for position in positions}
+
+
 def _slot_bounds(devices) -> tuple:
-    """The energy bounds each slot of several may set for itself."""
-    return tuple(f"deposit.{device}.{bound}" for device in devices for bound in EDEP_BOUNDS)
+    """The energy bounds each placed position of several may set for itself."""
+    positions = _positions(devices)
+    if len(positions) < 2:
+        return ()
+    return tuple(f"deposit.{position}.{bound}" for position in positions for bound in EDEP_BOUNDS)
 
 
 def _signal(devices, direct_edep=()) -> dict:
@@ -375,13 +391,14 @@ def nullable_of(devices, direct_edep=(), hits=False) -> tuple:
     that has a field and the energy bounds of each slot under its name, as
     keys_of builds those keys; with `hits` declared, hits_keys_of too."""
     declared = hits_keys_of(devices, direct_edep) if hits else ()
+    bounds = _slot_bounds(devices)
     if len(devices) < 2:
-        return (*NULLABLE, *declared)
+        return (*NULLABLE, *bounds, *declared)
     own = ("voltage", "irradiation_flux")
     return (
         *NULLABLE,
         *(f"field.{device}.{key}" for device in _signal(devices, direct_edep) for key in own),
-        *_slot_bounds(devices),
+        *bounds,
         *declared,
     )
 
@@ -437,14 +454,18 @@ def expand(devices=None, deposit=None, hits=None, application=False, direct_edep
     # reads them, and with several positions its own.
     own_hits = len(tiers) > 1
     if deposit is None:
-        # With several devices, or one reference, the slots of the setup are
-        # the names of the table.
-        deposit = partial(_deposits, slots=tuple(devices)) if slotted else _deposits
+        # With several devices, several positions, or one reference, each
+        # placed g4setup position maps back to its device entry.
+        if slotted or places:
+            slot_to_device = _slot_to_device(devices)
+            deposit = partial(_deposits, slots=tuple(slot_to_device), slot_to_device=slot_to_device)
+        else:
+            deposit = _deposits
     pieces = [
         Slice(
             "deposit",
             deposit,
-            keys=DEPOSIT_KEYS + (_slot_bounds(devices) if several else ()),
+            keys=DEPOSIT_KEYS + (_slot_bounds(devices) if places else ()),
             counts=("deposit.events_per_job", "deposit.generated_per_job", "deposit.plots"),
             kinds=("deposit.g4setup",),
             needs=(),
@@ -591,15 +612,16 @@ def keys_of(devices, direct_edep=()) -> tuple:
     its name. With no slot that records more than its deposits, those of
     the deposits only."""
     signal = _signal(devices, direct_edep)
+    bounds = _slot_bounds(devices)
     if devices and not signal:
-        return (*DEPOSIT_KEYS, *(_slot_bounds(devices) if len(devices) > 1 else ()))
+        return (*DEPOSIT_KEYS, *bounds)
     if len(devices) < 2:
-        return KEYS
+        return (*KEYS, *bounds)
     own = ("field.voltage", "field.irradiation_flux")
     return (
         *(key for key in KEYS if key not in own),
         *(f"field.{device}.{key.split('.', 1)[1]}" for device in signal for key in own),
-        *_slot_bounds(devices),
+        *bounds,
     )
 
 

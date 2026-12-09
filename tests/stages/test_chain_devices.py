@@ -146,8 +146,9 @@ def test_the_field_of_each_device_is_stamped_as_that_device_sees_it(monkeypatch:
 
 
 def test_the_energy_bound_of_a_slot_is_a_setting_of_the_deposits_of_several_devices() -> None:
-    assert "deposit.A.edep_min" in chain.keys_of(DEVICES) and "deposit.B.edep_max" in chain.keys_of(DEVICES)
-    assert "deposit.A.edep_min" in chain.expand(DEVICES)[0].keys
+    assert "deposit.a1.edep_min" in chain.keys_of(DEVICES) and "deposit.b2.edep_max" in chain.keys_of(DEVICES)
+    assert "deposit.a1.edep_min" in chain.expand(DEVICES)[0].keys
+    assert not any(key.startswith("deposit.a1.") for key in chain.keys_of({"A": ("devA", ["a1"])}))
     assert not any(key.startswith("deposit.A.") for key in chain.keys_of({"A": ("devA", ["a1"])}))
 
 
@@ -174,9 +175,9 @@ def _deposit_node(two: dict[str, Any], **given: Any) -> str:
 def test_the_logic_and_the_bound_of_a_slot_make_new_deposits(two: dict[str, Any]) -> None:
     nodes = [
         _deposit_node(two),
-        _deposit_node(two, **{"deposit.require": "A"}),
+        _deposit_node(two, **{"deposit.require": "a1"}),
         _deposit_node(two, **{"deposit.coincidence_window_ns": 2.5}),
-        _deposit_node(two, **{"deposit.B.edep_min": 0.03}),
+        _deposit_node(two, **{"deposit.b1.edep_min": 0.03}),
     ]
     assert len(set(nodes)) == 4
 
@@ -366,7 +367,7 @@ def straight_track(
 
     x, y, z = 137.3, 111.1, 10.0
 
-    def deposits(kwargs, slots=None) -> None:
+    def deposits(kwargs, slots=None, slot_to_device=None) -> None:
         from raser.core.deposit.deposits import Deposits
         from raser.core.deposit.deposits import EventDeposits
         from raser.core.deposit.deposits import write_deposits
@@ -458,12 +459,13 @@ def test_hits_from_the_deposits_of_a_slot_at_two_positions(
 
     x, y, z = 137.3, 111.1, 10.0
 
-    def deposits(kwargs, slots=None) -> None:
+    def deposits(kwargs, slots=None, slot_to_device=None) -> None:
         from raser.core.deposit.deposits import Deposits
         from raser.core.deposit.deposits import EventDeposits
         from raser.core.deposit.deposits import write_deposits
         from raser.stages.files import output
 
+        assert slot_to_device == {"p1": ONE, "p2": ONE}
         events = [
             EventDeposits(
                 number,
