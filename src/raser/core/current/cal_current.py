@@ -11,8 +11,13 @@ Description:
 import logging
 import math
 import os
+import shutil
+import tempfile
+from contextlib import contextmanager
 from functools import cached_property
+from types import SimpleNamespace
 
+import h5py
 import numpy as np
 import ROOT
 
@@ -29,7 +34,7 @@ from ..deposit.deposits import EventDeposits, read_deposits
 from ..field.resistive_layer import shares
 from ..model.material import Material
 from . import draw
-from .currents import EventCurrents, append_currents
+from .currents import CurrentsWriter, SparseEventCurrents, append_sparse_currents
 from .draw_drift_path import draw_drift_path
 from .drift import (
     Cluster,
@@ -174,6 +179,14 @@ def _array_origin(length, pitch, count):
     return (length - count * pitch) / 2
 
 
+def _dense(rows_of, count, width):
+    """An array (count, width) holding the rows of {electrode: row}, zero elsewhere."""
+    dense = np.zeros((count, width), dtype=np.float64)
+    for number, row in rows_of.items():
+        dense[number] = row
+    return dense
+
+
 class CalCurrent:
     """
     Description:
@@ -191,6 +204,9 @@ class CalCurrent:
     Modify:
         2024/11/09
     """
+    # the gain clusters other drifts of the same event made, held to gain_max_carriers with these
+    gain_clusters_before = 0
+
     def __init__(
         self, my_d, my_f, ionized_pairs, track_position, keep_drift_paths=True, diffusion=True,
         *, build_histograms=True, seed=None, spatial_seed=None,
@@ -306,7 +322,8 @@ class CalCurrent:
 
         if gain is not None:
             gain.fill(my_d, my_f, self)
-            active.update(np.flatnonzero(np.any(gain.hole_bins, axis=1) | np.any(gain.electron_bins, axis=1)))
+            for part in (gain.hole_bins_sparse, gain.electron_bins_sparse):
+                active.update(number for number, row in part.items() if np.any(row))
             for reason, (clusters, carriers) in gain.count_ends().items():
                 ends = self.ends.setdefault(reason, [0, 0.0])
                 ends[0] += clusters
@@ -324,31 +341,48 @@ class CalCurrent:
                 self._hole_rows[row] = hole_bins[number]
             if number in electron_bins:
                 self._electron_rows[row] = electron_bins[number]
-        sum_rows = self._hole_rows + self._electron_rows
+        self._sum_rows = self._hole_rows + self._electron_rows
         if gain is not None:
-            sum_rows += gain.hole_bins[self.sparse_index] + gain.electron_bins[self.sparse_index]
-        self.sparse_current = sum_rows[:, 1:-1]
+            zeros = np.zeros(self.n_bin + 2, dtype=np.float64)
+            for row, number in enumerate(indices):
+                self._sum_rows[row] += (
+                    gain.hole_bins_sparse.get(number, zeros) + gain.electron_bins_sparse.get(number, zeros)
+                )
+        self.sparse_current = self._sum_rows[:, 1:-1]
         # Signed net charge in C. The window holds all the induced charge.
-        self.sparse_charge = sum_rows.sum(axis=1) * self.t_bin
+        self.sparse_charge = self._sum_rows.sum(axis=1) * self.t_bin
         # carriers of the clusters that stopped where the field has no value
         self.carriers_without_field = float(self.ends.get("no_field", [0, 0.0])[1])
 
         # fill the histograms for the callers that still read them
         if self.build_histograms:
             self.current_define(self.read_ele_num)
-            row_of = {number: row for row, number in enumerate(indices)}
-            zeros = np.zeros(self.n_bin + 2, dtype=np.float64)
-            for i in range(self.read_ele_num):
-                active_row = row_of.get(i)
-                fill_histogram(self.positive_cu[i], zeros if active_row is None else self._hole_rows[active_row])
-                fill_histogram(self.negative_cu[i], zeros if active_row is None else self._electron_rows[active_row])
-                fill_histogram(self.sum_cu[i], zeros if active_row is None else sum_rows[active_row])
+            if gain is not None:
+                gain.current_define(self.read_ele_num)
+            self.fill_histograms()
 
         if not self.keep_drift_paths:
             for carrier_system in systems:
                 if carrier_system is not None:
                     carrier_system.paths = []
                     carrier_system.remaining = []
+
+    def fill_histograms(self):
+        """Fill the ROOT histograms, under- and overflow included, from the
+        sparse rows; the electrodes without a row get zeros."""
+        row_of = {int(number): row for row, number in enumerate(self.sparse_index)}
+        zeros = np.zeros(self.n_bin + 2, dtype=np.float64)
+        gain = getattr(self, "gain_current", None)
+        for i in range(self.read_ele_num):
+            row = row_of.get(i)
+            for histograms, rows in (
+                (self.positive_cu, self._hole_rows), (self.negative_cu, self._electron_rows),
+                (self.sum_cu, self._sum_rows),
+            ):
+                fill_histogram(histograms[i], zeros if row is None else rows[row])
+            if gain is not None:
+                fill_histogram(gain.positive_cu[i], gain.hole_bins_sparse.get(i, zeros))
+                fill_histogram(gain.negative_cu[i], gain.electron_bins_sparse.get(i, zeros))
 
     def window_padding(self):
         """Time [s] the window reaches before the first creation and beyond
@@ -498,10 +532,7 @@ class CalCurrent:
         before t_start, the n_bin bins of the time window, and the part
         after t_end.
         """
-        bins = np.zeros((self.read_ele_num, self.n_bin + 2), dtype=np.float64)
-        for number, row in self.binned_sparse(my_d, my_f, carrier_system).items():
-            bins[number] = row
-        return bins
+        return _dense(self.binned_sparse(my_d, my_f, carrier_system), self.read_ele_num, self.n_bin + 2)
 
     def binned_sparse(self, my_d, my_f, carrier_system):
         """Map touched electrode indices to their n_bin + 2 current bins in A."""
@@ -600,6 +631,7 @@ class CalCurrentGain(CalCurrent):
             self._build_planar_gain_carriers(my_d, my_f, my_current, gain_starts, gain_pairs)
 
         logger.info("gain carriers generated: %d", len(gain_starts))
+        self.clusters = len(gain_starts)
 
         self.electron_system = self.drift_all(
             my_d, my_f, gain_starts, [-pairs for pairs in gain_pairs],
@@ -616,14 +648,18 @@ class CalCurrentGain(CalCurrent):
         self.t_start = my_current.t_start
         self.t_end = my_current.t_end
         self.n_bin = my_current.n_bin
-        self.hole_bins = self.binned(my_d, my_f, self.hole_system)
-        self.electron_bins = self.binned(my_d, my_f, self.electron_system)
+        self.hole_bins_sparse = self.binned_sparse(my_d, my_f, self.hole_system)
+        self.electron_bins_sparse = self.binned_sparse(my_d, my_f, self.electron_system)
 
-        # fill the histograms for the callers that still read them
-        self.current_define(self.read_ele_num)
-        for i in range(self.read_ele_num):
-            fill_histogram(self.positive_cu[i], self.hole_bins[i])
-            fill_histogram(self.negative_cu[i], self.electron_bins[i])
+    @cached_property
+    def hole_bins(self):
+        """The gain holes' bins of every electrode, (read_ele_num, n_bin + 2) [A]."""
+        return _dense(self.hole_bins_sparse, self.read_ele_num, self.n_bin + 2)
+
+    @cached_property
+    def electron_bins(self):
+        """The gain electrons' bins of every electrode, (read_ele_num, n_bin + 2) [A]."""
+        return _dense(self.electron_bins_sparse, self.read_ele_num, self.n_bin + 2)
 
     def _build_planar_gain_carriers(self, my_d, my_f, my_current, gain_starts, gain_pairs):
         logger.info("gain_rate=%s", my_f.planar_gain(my_d))
@@ -699,7 +735,7 @@ class CalCurrentGain(CalCurrent):
             """Start `pairs` gain pairs along the segment (x0, y0, z0, t0,
             x1, y1, z1, t1), in emit_slices clusters at the middles of its
             equal parts."""
-            if max_carriers > 0 and len(gain_starts) + emit_slices > max_carriers:
+            if max_carriers > 0 and my_current.gain_clusters_before + len(gain_starts) + emit_slices > max_carriers:
                 raise ValueError(
                     "the gain of {} makes more than gain_max_carriers = {} clusters "
                     "of carriers: raise it in the device file".format(my_d.det_name, max_carriers)
@@ -866,8 +902,12 @@ class CalCurrentLaser(CalCurrent):
         before and after the window."""
         return pulse_reach(self.my_l.timePulse, self.my_l.temporal_FWHM, self.t_bin) * self.t_bin
 
-    def __init__(self, my_d, my_f, my_l, keep_drift_paths=True, diffusion=True, *, seed=None, spatial_seed=None):
+    def __init__(
+        self, my_d, my_f, my_l, keep_drift_paths=True, diffusion=True, *, build_histograms=True,
+        gain_clusters_before=0, seed=None, spatial_seed=None,
+    ):
         self.my_l = my_l
+        self.gain_clusters_before = gain_clusters_before
         super().__init__(
             my_d,
             my_f,
@@ -875,27 +915,37 @@ class CalCurrentLaser(CalCurrent):
             my_l.track_position,
             keep_drift_paths=keep_drift_paths,
             diffusion=diffusion,
+            build_histograms=build_histograms,
             seed=seed,
             spatial_seed=spatial_seed,
         )
-        
-        # convolute the currents with the laser pulse shape in time
+
+        # convolute the sparse rows with the laser pulse shape in time; the
+        # dense arrays are expanded from them, and the net charge stays
         bin_width = (self.t_end - self.t_start) / self.n_bin
         shares = pulse_in_bins(my_l.timePulse, my_l.temporal_FWHM, self.n_bin, bin_width)
         bins = np.arange(self.n_bin)
         pulse = shares[bins[:, None] - bins[None, :] + self.n_bin - 1]
-        convolved = [
-            (self.hole_current, self.positive_cu),
-            (self.electron_current, self.negative_cu),
-            (self.current, self.sum_cu),
-        ]
-        if hasattr(self, "gain_current"):
-            convolved.append((self.gain_current.hole_bins[:, 1:-1], self.gain_current.positive_cu))
-            convolved.append((self.gain_current.electron_bins[:, 1:-1], self.gain_current.negative_cu))
-        for currents, histograms in convolved:
-            currents[:] = currents @ pulse
-            for i in range(self.read_ele_num):
-                fill_histogram(histograms[i], np.pad(currents[i], 1))
+        rows = [self._hole_rows, self._electron_rows, self._sum_rows]
+        gain = getattr(self, "gain_current", None)
+        if gain is not None:
+            rows += [*gain.hole_bins_sparse.values(), *gain.electron_bins_sparse.values()]
+            for name in ("hole_bins", "electron_bins"):
+                gain.__dict__.pop(name, None)
+        for currents in rows:
+            currents[..., 1:-1] = currents[..., 1:-1] @ pulse
+        for name in ("current", "hole_current", "electron_current"):
+            self.__dict__.pop(name, None)
+        if self.build_histograms:
+            self.fill_histograms()
+
+
+def gaussian_pulse(fwhm):
+    """A Gaussian time pulse [1/s] of integral 1 and full width at half
+    maximum `fwhm` [s], at the time t [s] from its middle, as a laser has."""
+    return lambda t: np.exp(-4 * np.log(2) * t ** 2 / fwhm ** 2) / (
+        (2 * np.pi) ** (1 / 2) * fwhm / (2 * (2 * np.log(2)) ** (1 / 2))
+    )
 
 
 def deposits_in(record, detector):
@@ -935,6 +985,20 @@ def log_ends(ends, without_field):
         )
 
 
+@contextmanager
+def replacing(path):
+    """A new path, in a folder of its own beside `path`, to write `path` to:
+    it replaces `path` once the block ends without error. The folder goes
+    either way, and a file that was at `path` stays when the block fails."""
+    folder = tempfile.mkdtemp(dir=os.path.dirname(os.path.abspath(path)), prefix=f".{os.path.basename(path)}.")
+    try:
+        written = os.path.join(folder, os.path.basename(path))
+        yield written
+        os.replace(written, path)
+    finally:
+        shutil.rmtree(folder)
+
+
 def write_induced_currents(deposits_path, currents_path, my_d, my_f, plots=0, plot_path=None, detector=None, *, seed=None):
     """Drift the pairs of every event of the deposits file in the field and
     write the currents they induce to the currents file, event by event.
@@ -947,9 +1011,10 @@ def write_induced_currents(deposits_path, currents_path, my_d, my_f, plots=0, pl
     seeds as plain integers, so an event can be reproduced on its own.
     Without it the job seed that `current_seed` reports is used.
 
-    A currents file an earlier start left there is replaced. The first `plots`
-    events are also drawn into plot_path, named by the event: the drift paths
-    with the deposits, and the currents.
+    A currents file an earlier start left there is replaced once every event
+    is written and drawn, and stays as it was when one fails. The first
+    `plots` events are also drawn into plot_path, named by the event: the
+    drift paths with the deposits, and the currents.
     """
     slice_seed = (
         as_positive_seed(seed, max_value=MAX_INT64)
@@ -968,54 +1033,53 @@ def write_induced_currents(deposits_path, currents_path, my_d, my_f, plots=0, pl
             raise ValueError(
                 f"{deposits_path} holds no deposit in the detector {detector}: there is no current to write"
             )
-    if os.path.exists(currents_path):
-        os.remove(currents_path)
     if plots > 0 and os.path.isdir(plot_path):
         # the pictures of this run only: those an earlier run left go
         for name in os.listdir(plot_path):
-            if name.startswith(("current_", "drift_path_", "charge_per_electrode_")):
+            if name.startswith(("current_", "drift_path_", "charge_per_electrode_")) and name.endswith(
+                (".png", ".pdf", ".root")
+            ):
                 os.remove(os.path.join(plot_path, name))
     ends: dict[str, list[float]] = {}
     without_field = None
-    for count, record in enumerate(events):
-        drawn = count < plots
-        ev_seed = None if slice_seed is None else event_seed(slice_seed, record.event)
-        positions = [list(point) for point in zip(record.x, record.y, record.z, record.t)]
-        my_current = CalCurrent(
-            my_d, my_f, record.pairs, positions, keep_drift_paths=drawn,
-            seed=ev_seed, spatial_seed=slice_seed,
-        )
-        for reason, (clusters, carriers) in my_current.ends.items():
-            total = ends.setdefault(reason, [0, 0.0])
-            total[0] += clusters
-            total[1] += carriers
-        if without_field is None and my_current.without_field is not None:
-            without_field = (record.event, my_current.without_field)
-        append_currents(
-            currents_path,
-            my_current.electrodes,
-            my_current.t_bin,
-            EventCurrents(
-                record.event,
-                my_current.t_start,
-                my_current.current,
-                my_current.charge,
-                my_current.pairs,
-                my_current.sensitive_pairs,
-                my_current.carriers_without_field,
-                event_seed=ev_seed,
-            ),
-            seed=slice_seed,
-        )
-        if drawn:
-            os.makedirs(plot_path, exist_ok=True)
-            draw_drift_path(my_d, list(zip(record.x, record.y, record.z)), my_f, my_current, plot_path, record.event)
-            my_current.draw_currents(plot_path, record.event)
-            if my_d.is_strip:
-                my_current.charge_collection_strip(plot_path, record.event)
-            if my_d.is_pixel:
-                my_current.charge_collection_pixel(plot_path, record.event)
+    dt = t_bin[1] if my_d.is_plugin() else t_bin[my_d.dimension]
+    names = electrode_names(my_d.read_out_contact, my_d.read_ele_num)
+    with replacing(currents_path) as written, CurrentsWriter(
+        written, names, dt, seed=slice_seed
+    ) as writer:
+        for count, record in enumerate(events):
+            drawn = count < plots
+            ev_seed = None if slice_seed is None else event_seed(slice_seed, record.event)
+            positions = [list(point) for point in zip(record.x, record.y, record.z, record.t)]
+            my_current = CalCurrent(
+                my_d, my_f, record.pairs, positions, keep_drift_paths=drawn, build_histograms=False,
+                seed=ev_seed, spatial_seed=slice_seed,
+            )
+            for reason, (clusters, carriers) in my_current.ends.items():
+                total = ends.setdefault(reason, [0, 0.0])
+                total[0] += clusters
+                total[1] += carriers
+            if without_field is None and my_current.without_field is not None:
+                without_field = (record.event, my_current.without_field)
+            writer.append_sparse(sparse_event(record.event, my_current, ev_seed))
+            if drawn:
+                os.makedirs(plot_path, exist_ok=True)
+                draw_drift_path(my_d, list(zip(record.x, record.y, record.z)), my_f, my_current, plot_path, record.event)
+                my_current.draw_currents(plot_path, record.event)
+                if my_d.is_strip:
+                    my_current.charge_collection_strip(plot_path, record.event)
+                if my_d.is_pixel:
+                    my_current.charge_collection_pixel(plot_path, record.event)
     log_ends(ends, without_field)
+
+
+def sparse_event(event, my_current, ev_seed=None):
+    """The sparse record of a CalCurrent as event `event`, drawn from `ev_seed`."""
+    return SparseEventCurrents(
+        event, my_current.t_start, my_current.n_bin, my_current.sparse_index, my_current.sparse_current,
+        my_current.sparse_charge, my_current.pairs, my_current.sensitive_pairs, my_current.carriers_without_field,
+        event_seed=ev_seed,
+    )
 
 
 def write_laser_currents(currents_path, my_d, my_f, my_l, plot_path=None, *, seed=None):
@@ -1040,20 +1104,141 @@ def write_laser_currents(currents_path, my_d, my_f, my_l, plot_path=None, *, see
     if os.path.exists(currents_path):
         os.remove(currents_path)
     my_current = CalCurrentLaser(
-        my_d, my_f, my_l, diffusion=False, seed=ev_seed, spatial_seed=slice_seed
+        my_d, my_f, my_l, diffusion=False, build_histograms=False,
+        seed=ev_seed, spatial_seed=slice_seed,
     )
     log_ends(my_current.ends, None if my_current.without_field is None else (0, my_current.without_field))
-    append_currents(
-        currents_path,
-        my_current.electrodes,
-        my_current.t_bin,
-        EventCurrents(
-            0, my_current.t_start, my_current.current, my_current.charge, my_current.pairs,
-            my_current.sensitive_pairs, my_current.carriers_without_field,
-            event_seed=ev_seed,
-        ),
-        seed=slice_seed,
+    append_sparse_currents(
+        currents_path, my_current.electrodes, my_current.t_bin,
+        sparse_event(0, my_current, ev_seed), seed=slice_seed,
     )
     if plot_path is not None:
         os.makedirs(plot_path, exist_ok=True)
         my_current.draw_currents(plot_path, 0)
+
+
+def laser_event(deposits_path):
+    """The deposits of the one event, 0, of a laser deposit file, as lists,
+    after checking the datasets as stored: `event` and `count` hold one
+    integer each, 0 and n > 0; `detector` and the numbers x, y, z [um], t [s],
+    e, pairs and t_fwhm [s] hold n values each, all finite, pairs not below 0
+    and t_fwhm above 0. The file is then read as any deposit file
+    (`read_deposits`), its attributes and detector names included."""
+    numbers = ("x", "y", "z", "t", "e", "pairs", "t_fwhm")
+    data = {}
+    try:
+        with h5py.File(deposits_path, "r") as file:
+            for name in ("event", "count", "detector", *numbers):
+                item = file.get(name)
+                if item is not None and not isinstance(item, h5py.Dataset):
+                    raise ValueError(f"{deposits_path}: {name} is not a dataset but {item}")
+                data[name] = None if item is None else np.asarray(item[()])
+    except (OSError, TypeError) as error:
+        raise ValueError(f"{deposits_path}: not a readable deposit file: {error}") from error
+    event, count = data["event"], data["count"]
+    if event is None or event.dtype.kind not in "iu" or event.shape != (1,) or event[0] != 0:
+        events = None if event is None else event.tolist()
+        raise ValueError(f"{deposits_path}: a laser deposit file holds one event, 0, not the events {events}")
+    if count is None or count.dtype.kind not in "iu" or count.shape != (1,) or count[0] <= 0:
+        counts = None if count is None else count.tolist()
+        raise ValueError(f"{deposits_path}: event 0 holds no deposit, or not one count of them, but {counts}")
+    n = int(count[0])
+    columns: dict[str, np.ndarray] = {}
+    for name in ("detector", *numbers):
+        values = data[name]
+        if values is None or values.shape != (n,):
+            shape = None if values is None else values.shape
+            raise ValueError(f"{deposits_path}: event 0 has {n} deposits and values of {name} of shape {shape}")
+        columns[name] = values
+    for name in numbers:
+        values = columns[name]
+        if values.dtype.kind not in "iuf" or not np.isfinite(values).all():
+            raise ValueError(f"{deposits_path}: {name} must be finite numbers, not {values.tolist()}")
+    if (columns["pairs"] < 0).any():
+        raise ValueError(f"{deposits_path}: pairs must not be negative, not {columns['pairs'].tolist()}")
+    if (columns["t_fwhm"] <= 0).any():
+        raise ValueError(f"{deposits_path}: t_fwhm must be positive and finite, not {columns['t_fwhm'].tolist()} s")
+    try:
+        read_deposits(deposits_path)
+    except (KeyError, OSError, TypeError, ValueError) as error:
+        raise ValueError(f"{deposits_path}: not a readable deposit file: {error}") from error
+    return SimpleNamespace(**{name: columns[name].tolist() for name in numbers})
+
+
+def write_laser_deposit_currents(deposits_path, currents_path, my_d, my_f, plot_path=None):
+    """Drift the groups of pairs of a laser deposit file (`laser_event`)
+    in the field, without diffusion, and write the currents they induce to
+    the currents file as its event 0.
+
+    The groups of each width t_fwhm drift together and their currents are
+    convolved with a Gaussian pulse of that width (`gaussian_pulse`); the
+    currents of the widths are then added on one time axis, and together
+    they make no more gain clusters than gain_max_carriers. The file is
+    checked before anything is drifted. With plot_path the currents are also
+    drawn there; the currents file replaces one an earlier start left only
+    once it is written and drawn whole.
+    """
+    record = laser_event(deposits_path)
+    parts = []
+    clusters = 0
+    for width in sorted(set(record.t_fwhm)):
+        kept = [k for k, w in enumerate(record.t_fwhm) if w == width]
+        pulse = SimpleNamespace(
+            ionized_pairs=[record.pairs[k] for k in kept],
+            track_position=[[record.x[k], record.y[k], record.z[k], record.t[k]] for k in kept],
+            temporal_FWHM=width,
+            timePulse=gaussian_pulse(width),
+        )
+        parts.append(CalCurrentLaser(
+            my_d, my_f, pulse, keep_drift_paths=False, diffusion=False, build_histograms=False,
+            gain_clusters_before=clusters,
+        ))
+        if hasattr(parts[-1], "gain_current"):
+            clusters += parts[-1].gain_current.clusters
+    first = parts[0]
+    t0 = min(part.t_start for part in parts)
+    shifts = [(part.t_start - t0) / first.t_bin for part in parts]
+    if any(abs(shift - round(shift)) > 1e-6 for shift in shifts):
+        raise ValueError(
+            f"{deposits_path}: the groups of different widths start {shifts} bins apart, not whole bins"
+        )
+    offsets = [round(shift) for shift in shifts]
+    n_bin = max(offset + part.n_bin for offset, part in zip(offsets, parts))
+    index = np.unique(np.concatenate([part.sparse_index for part in parts]))
+
+    def on_one_axis(rows_of):
+        rows = np.zeros((len(index), n_bin), dtype=np.float64)
+        for offset, part in zip(offsets, parts):
+            rows[np.searchsorted(index, part.sparse_index), offset:offset + part.n_bin] += rows_of(part)
+        return rows
+
+    charge = np.zeros(len(index), dtype=np.float64)
+    ends: dict[str, list[int | float]] = {}
+    for part in parts:
+        charge[np.searchsorted(index, part.sparse_index)] += part.sparse_charge
+        for reason, (clusters, carriers) in part.ends.items():
+            total = ends.setdefault(reason, [0, 0.0])
+            total[0] += clusters
+            total[1] += carriers
+    without = next((part.without_field for part in parts if part.without_field is not None), None)
+    log_ends(ends, None if without is None else (0, without))
+    current = on_one_axis(lambda part: part.sparse_current)
+    event = SparseEventCurrents(
+        0, t0, n_bin, index, current, charge,
+        *(sum(getattr(part, name) for part in parts) for name in ("pairs", "sensitive_pairs", "carriers_without_field")),
+    )
+    with replacing(currents_path) as written:
+        append_sparse_currents(written, first.electrodes, first.t_bin, event)
+        if plot_path is not None:
+            os.makedirs(plot_path, exist_ok=True)
+            parts_of = [lambda part: part._hole_rows[:, 1:-1], lambda part: part._electron_rows[:, 1:-1]]
+            if hasattr(first, "gain_current"):
+                parts_of += [
+                    lambda part: part.gain_current.hole_bins[part.sparse_index, 1:-1],
+                    lambda part: part.gain_current.electron_bins[part.sparse_index, 1:-1],
+                ]
+            dense = [
+                _dense(dict(zip(index, rows)), first.read_ele_num, n_bin)
+                for rows in [current, *(on_one_axis(rows_of) for rows_of in parts_of)]
+            ]
+            draw.draw_currents(plot_path, 0, t0, first.t_bin, *dense, *[None] * (5 - len(dense)))

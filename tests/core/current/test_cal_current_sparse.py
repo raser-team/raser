@@ -7,8 +7,10 @@ import numpy as np
 import pytest
 
 from raser.core.current import cal_current
-from raser.core.current.cal_current import CalCurrent, spread_over_bins
+from raser.core.current.cal_current import CalCurrent, spread_over_bins, write_induced_currents
+from raser.core.current.currents import read_sparse_currents
 from raser.core.current.drift import Drifted, e0, induced_charges
+from raser.core.deposit.deposits import Deposits, EventDeposits, write_deposits
 
 PITCH_UM = 25.0
 DEPTH_UM = 150.0
@@ -275,3 +277,179 @@ def test_large_array_allocates_rows_only_for_nine_electrodes(monkeypatch) -> Non
     assert current.sparse_current.shape == (9, current.n_bin)
     assert not hasattr(current, "sum_cu")
     assert peak < 2 * 1024**2
+
+
+class _GainPixelField(_PixelField):
+    """A planar gain of 3 at 1 um depth for the electrons of an oblique drift."""
+
+    axes = ("z",)
+
+    def get_e_field_cached(self, x, y, z):
+        return 0.7e4, -0.4e4, 1e4
+
+    def planar_gain(self, my_d):
+        return 3.0
+
+    def planar_gain_at(self, my_d, z):
+        return 3.0
+
+    def planar_gain_depth(self, my_d):
+        return 1.0
+
+    def planar_gain_carrier(self, my_d):
+        return -1
+
+
+def test_gain_only_electrodes_join_the_sparse_rows() -> None:
+    # the electrons end 4 pixels along x and 2 along y from where they
+    # start, and the gain pairs start there
+    device = SimpleNamespace(**{**vars(_device(9, 5)), "has_avalanche": True})
+    field = _GainPixelField()
+    current = CalCurrent(
+        device, field, [100.0], [(200.0, 60.0, 140.25, 0.0)], diffusion=False, build_histograms=False
+    )
+
+    gain = current.gain_current
+    primary = _dense_reference(current, device, field, current.hole_system) + _dense_reference(
+        current, device, field, current.electron_system
+    )
+    gain_bins = _dense_reference(current, device, field, gain.hole_system) + _dense_reference(
+        current, device, field, gain.electron_system
+    )
+    total = primary + gain_bins
+    only_gain = np.flatnonzero(np.any(gain_bins, axis=1) & ~np.any(primary, axis=1))
+    assert len(only_gain) > 0
+    np.testing.assert_array_equal(gain.hole_bins + gain.electron_bins, gain_bins)
+    np.testing.assert_array_equal(current.sparse_index, np.flatnonzero(np.any(total, axis=1)))
+    np.testing.assert_array_equal(current.current, total[:, 1:-1])
+    np.testing.assert_allclose(
+        current.charge[only_gain], gain_bins[only_gain].sum(axis=1) * current.t_bin, rtol=1e-14, atol=0
+    )
+
+
+def test_electrodes_only_the_electrons_induce_on_keep_their_rows() -> None:
+    # holes made on the top face leave at once; the electrons cross the
+    # device, in steps that do not end on the bottom face
+    class _SlowerField(_PixelField):
+        def get_e_field_cached(self, x, y, z):
+            return 0.0, 0.0, 0.97e4
+
+    device = _device(4, 3)
+    field = _SlowerField()
+    current = CalCurrent(
+        device, field, [50.0], [(47.75, 57.5, DEPTH_UM, 0.0)], diffusion=False, build_histograms=False
+    )
+
+    electrons = _dense_reference(current, device, field, current.electron_system)
+    assert not np.any(current.hole_current)
+    assert len(current.sparse_index) == 9
+    np.testing.assert_array_equal(current.sparse_index, np.flatnonzero(np.any(electrons, axis=1)))
+    np.testing.assert_array_equal(current.electron_current, electrons[:, 1:-1])
+    np.testing.assert_array_equal(current.charge, electrons.sum(axis=1) * current.t_bin)
+
+
+def test_histograms_of_each_carrier_hold_its_own_current() -> None:
+    device = SimpleNamespace(**{**vars(_device(4, 3)), "has_avalanche": True})
+    current = CalCurrent(device, _GainPixelField(), [100.0], [(100.0, 57.5, 75.0, 0.0)], diffusion=False)
+
+    gain = current.gain_current
+    assert np.any(gain.hole_bins) and np.any(gain.electron_bins)
+    pairs = [
+        (current.positive_cu, current.hole_current),
+        (current.negative_cu, current.electron_current),
+        (current.sum_cu, current.current),
+        (gain.positive_cu, gain.hole_bins[:, 1:-1]),
+        (gain.negative_cu, gain.electron_bins[:, 1:-1]),
+    ]
+    assert not np.allclose(current.hole_current, current.electron_current)
+    for histograms, currents in pairs:
+        contents = [[h.GetBinContent(k) for k in range(1, current.n_bin + 1)] for h in histograms]
+        np.testing.assert_allclose(contents, currents, rtol=1e-6, atol=0)
+
+
+def test_gain_without_histograms_builds_none() -> None:
+    device = SimpleNamespace(**{**vars(_device(4, 3)), "has_avalanche": True})
+    current = CalCurrent(
+        device, _GainPixelField(), [100.0], [(100.0, 57.5, 75.0, 0.0)], diffusion=False, build_histograms=False
+    )
+
+    assert not hasattr(current.gain_current, "positive_cu")
+    assert len(current.gain_current.hole_bins_sparse) > 0
+    assert len(current.gain_current.hole_bins_sparse) < device.read_ele_num
+
+
+def test_induced_currents_of_a_large_array_are_written_sparse(tmp_path, monkeypatch) -> None:
+    device = SimpleNamespace(**{**vars(_device(386, 1535)), "is_strip": False, "is_pixel": True})
+    x = X_GUARD_UM + 200.5 * PITCH_UM
+    y = Y_GUARD_UM + 760.5 * PITCH_UM
+    events = [
+        EventDeposits(event, ["d"], [x + shift], [y], [50.25], [0.0], [0.01], pairs=[100.0])
+        for event, shift in ((3, 0.0), (8, 2 * PITCH_UM))
+    ]
+    write_deposits(str(tmp_path / "deposit.h5"), Deposits(2, {}, "any", None, events))
+    zeros = np.zeros
+
+    def reject_dense_zeros(shape, *args, **kwargs):
+        assert not (isinstance(shape, tuple) and shape[:1] == (device.read_ele_num,))
+        return zeros(shape, *args, **kwargs)
+
+    monkeypatch.setattr(cal_current.np, "zeros", reject_dense_zeros)
+    write_induced_currents(str(tmp_path / "deposit.h5"), str(tmp_path / "current.h5"), device, _PixelField())
+    monkeypatch.undo()
+
+    written = read_sparse_currents(str(tmp_path / "current.h5"))
+    assert written.n_electrodes == device.read_ele_num
+    assert [event.event for event in written.events] == [3, 8]
+    for event, shift in zip(written.events, (0, 2)):
+        centre = (200 + shift) * device.y_ele_num + 760
+        assert len(event.index) == 9 and centre in event.index
+        assert event.charge.sum() < 0
+        np.testing.assert_allclose(event.current.sum(axis=1) * written.dt, event.charge, rtol=1e-12, atol=0)
+    np.testing.assert_array_equal(written.events[1].index - written.events[0].index, 2 * device.y_ele_num)
+
+
+def test_a_batch_that_fails_on_a_later_event_leaves_the_earlier_currents(tmp_path) -> None:
+    device = SimpleNamespace(**{**vars(_device(4, 3)), "is_strip": False, "is_pixel": True})
+    x, y = X_GUARD_UM + 1.5 * PITCH_UM, Y_GUARD_UM + 1.5 * PITCH_UM
+    events = [
+        EventDeposits(event, ["d"], [x], [y], [50.25], [t], [0.01], pairs=[100.0])
+        for event, t in ((3, 0.0), (8, float("nan")))
+    ]
+    write_deposits(str(tmp_path / "deposit.h5"), Deposits(2, {}, "any", None, events))
+    currents = tmp_path / "current.h5"
+    currents.write_bytes(b"an earlier run")
+
+    with pytest.raises(ValueError):
+        write_induced_currents(str(tmp_path / "deposit.h5"), str(currents), device, _PixelField())
+
+    assert currents.read_bytes() == b"an earlier run"
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["current.h5", "deposit.h5"]
+
+
+def test_a_failed_batch_drawn_beside_its_currents_removes_only_old_pictures(tmp_path, monkeypatch) -> None:
+    # the pictures go where the currents are, and the currents file and the
+    # file an interrupted write left are named like the pictures
+    device = SimpleNamespace(**{**vars(_device(4, 3)), "is_strip": False, "is_pixel": True})
+    x, y = X_GUARD_UM + 1.5 * PITCH_UM, Y_GUARD_UM + 1.5 * PITCH_UM
+    events = [
+        EventDeposits(event, ["d"], [x], [y], [50.25], [t], [0.01], pairs=[100.0])
+        for event, t in ((3, 0.0), (8, float("nan")))
+    ]
+    write_deposits(str(tmp_path / "deposit.h5"), Deposits(2, {}, "any", None, events))
+    for name in ("current_run.h5", "current_run.h5.partial", "current_7.png", "drift_path_7.root"):
+        (tmp_path / name).write_bytes(b"an earlier run")
+    monkeypatch.setattr(cal_current, "draw_drift_path", lambda *args: None)
+    for name in ("draw_currents", "charge_collection_pixel"):
+        monkeypatch.setattr(CalCurrent, name, lambda *args: None)
+
+    with pytest.raises(ValueError):
+        write_induced_currents(
+            str(tmp_path / "deposit.h5"), str(tmp_path / "current_run.h5"), device, _PixelField(),
+            plots=1, plot_path=str(tmp_path),
+        )
+
+    assert sorted(path.name for path in tmp_path.iterdir()) == [
+        "current_run.h5", "current_run.h5.partial", "deposit.h5"
+    ]
+    for name in ("current_run.h5", "current_run.h5.partial"):
+        assert (tmp_path / name).read_bytes() == b"an earlier run"
