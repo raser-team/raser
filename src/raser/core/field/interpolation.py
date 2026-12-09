@@ -17,7 +17,9 @@ def interpolate_1d(data: Mapping[str, Any]):
 
 
 def interpolate_2d(data: Mapping[str, Any], *, triangles: Delaunay | None = None):
-    points = np.asarray(data["points"], dtype=np.float64) if triangles is None else triangles
+    points = (
+        np.asarray(data["points"], dtype=np.float64) if triangles is None else triangles
+    )
     values = np.asarray(data["values"], dtype=np.float64)
     # 只做一次 Delaunay 三角剖分；griddata 每次调用都会重建
     interpolator = LinearNDInterpolator(points, values)
@@ -54,7 +56,9 @@ class SimplexField:
             if self.hull is None:
                 self.hull = ConvexHull(self.mesh.points).equations
             normals, offsets = self.hull[:, :-1], self.hull[:, -1]
-            low, high = self._clip(-offsets - normals @ start, -normals @ delta, low, high)
+            low, high = self._clip(
+                -offsets - normals @ start, -normals @ delta, low, high
+            )
 
         # Locate the cell containing the middle of each uncovered interval.
         # Its barycentric coordinates are affine in the segment fraction.
@@ -78,7 +82,9 @@ class SimplexField:
             rates = np.append(rates, -rates.sum())
             # A midpoint on an edge or vertex may select a cell it only touches.
             # Clamp tiny negative barycentric roundoff at that midpoint to zero.
-            first, last = self._clip(np.maximum(0.0, weights), rates, low - middle, high - middle)
+            first, last = self._clip(
+                np.maximum(0.0, weights), rates, low - middle, high - middle
+            )
             first, last = middle + first, middle + last
             if high - last > 1e-12:
                 pending.append((last, high, None))
@@ -86,6 +92,8 @@ class SimplexField:
                 pending.append((first, last, cell))
             if first - low > 1e-12:
                 pending.append((low, first, None))
+
+
 def _interpolation_bins_3d(
     bins: Mapping[str, int] | None,
     axes: Sequence[str],

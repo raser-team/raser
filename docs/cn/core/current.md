@@ -114,7 +114,7 @@ $$\frac{dN}{ds} = \alpha(E, T)\,N \tag{7}$$
 - $\alpha(E, T)$：碰撞电离系数，$\text{cm}^{-1}$（电子记 $\alpha_n$，空穴记 $\alpha_p$）；
 - $E$：局部电场模长，$\text{V/cm}$；$T$：器件温度，$\text{K}$。
 
-多维场（`local_path`）沿原生电子和空穴的路径分别做确定性的单程积分。对 600 V 的 `SiC_DC-RSD_strip`，体区初始对的倍增主要来自空穴穿过前侧增益层。一维平板器件（`planar_integral`）同时计入电子与空穴的双向电离反馈。以电子出射面为起点 $b$（峰值场强处 $E_z > 0$ 时取前表面 $z_0$，$E_z < 0$ 时取后表面 $z_M$），沿从 $b$ 指向对面的深度坐标 $z \in [0, W]$（$\text{cm}$，$W$ 为网格深度跨度），在深度 $z$ 处产生一对电子-空穴所对应的稳态倍增因子 $M(z)$ 与净增对数（净增益）$G(z)$ 为：
+多维场（`local_path`）沿原生电子和空穴的路径分别做确定性的单程积分。一维平板器件（`planar_integral`）同时计入电子与空穴的双向电离反馈。以电子出射面为起点 $b$（峰值场强处 $E_z > 0$ 时取前表面 $z_0$，$E_z < 0$ 时取后表面 $z_M$），沿从 $b$ 指向对面的深度坐标 $z \in [0, W]$（$\text{cm}$，$W$ 为网格深度跨度），在深度 $z$ 处产生一对电子-空穴所对应的稳态倍增因子 $M(z)$ 与净增对数（净增益）$G(z)$ 为：
 
 $$K(z) = \exp\!\left(\int_{0}^{z} \bigl[\alpha_n(z') - \alpha_p(z')\bigr]\,dz'\right) \tag{8}$$
 
@@ -271,7 +271,7 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 
 当 `my_d.has_avalanche` 为真时，`CalCurrent` 构造 `CalCurrentGain`。`gain_algorithm(my_f)` 按场轴维数选择算法：一维场（`len(my_f.axes) == 1`）用 `"planar_integral"`，多维场用 `"local_path"`（此时强制 `keep_drift_paths = True`）。两种算法分别生成增益电子-空穴对起点与对数后，调用 `drift_all` 漂移，按 `binned_sparse` 只为触及的电极分箱（`gain_current.hole_bins_sparse`、`gain_current.electron_bins_sparse`，电极下标到长 $n_{\text{bin}} + 2$ 的数组），合并到总电流、`ends` 与 `without_field` 中。
 
-局限：`"local_path"` 只沿原生载流子的路径算一次增益，增益团簇只漂移、不再倍增。`"planar_integral"` 的式 (9) 已含电子、空穴的相互反馈，不受此限。
+局限：`"local_path"` 只沿原生载流子的路径算一次增益，增益团簇只漂移、不再倍增；此外，当时间步长远小于默认值且开启扩散时，反向扩散段的零截断会带来轻微正向偏高。`"planar_integral"` 的式 (9) 已含电子、空穴的相互反馈，不受此限。
 
 #### 一维平板积分（`planar_integral`）
 
@@ -300,8 +300,8 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 倍增之前先调用 `my_f.check_breakdown(my_d)`：逐列求击穿积分（见 [field.md](field.md) 中 `DevsimField` 的第 10 步），任一列 $\ge 1$ 时抛出 `ValueError`，不出信号。这一步在 `CalCurrent._run_current_calculation` 开头、任何载流子漂移之前执行，击穿时直接终止而不先漂移；`CalCurrentGain` 内保留一次调用，作为直接构造它时的防线，结果按材料、雪崩模型与温度缓存，重复调用命中缓存。沿路径的倍增没有异类载流子的反馈，击穿后增益也有限，所以由这一步判击穿。
 
 1. 按原生电子、空穴的路径分别计算。初始未计俘获的有效载流子数 $N_{\text{act}} = |N_0|$。开启俘获或寿命衰减时，沿用原漂移步的平均存活比例 $u_k = \bar N_k/N_0$，否则 $u_k = 1$。
-2. 将每个漂移线段按网格边界切开。二维沿线性势插值使用的三角形，三维用原始电势节点的 Delaunay 四面体。每个单元的电势为仿射函数，故 $\mathbf E_j = -\nabla U_j$ 为常量，单位为 V/cm。周期电场先按电极节距边界切分并映射到求解网格。积分只覆盖网格内的子段。
-3. 设子段位移 $\Delta\mathbf r_j$ 的单位为 cm，载流子电荷符号为 $q_c=\pm1$，则电离指数为
+2. 步长时间 $\Delta t$ 非有限时抛出 `ValueError`，$\Delta t \le 0$ 时跳过。将其余每个漂移线段按网格边界切开（找不到所在网格单元时抛出 `ValueError`）。二维沿线性势插值使用的三角形，三维用原始电势节点的 Delaunay 四面体。每个单元的电势为仿射函数，故 $\mathbf E_j = -\nabla U_j$ 为常量，单位为 V/cm（分量非有限时抛出 `ValueError`）。周期电场先按电极节距边界切分并映射到求解网格。积分只覆盖网格内的子段。
+3. 设子段位移 $\Delta\mathbf r_j$ 的单位为 cm，载流子电荷符号为 $q_c=\pm1$，若 $\alpha_c(|\mathbf E_j|, T)$ 非有限或为负抛出 `ValueError`，否则电离指数为
    $$\eta_j = \alpha_c(|\mathbf E_j|, T)\,\max(0, q_c\,\Delta\mathbf r_j\cdot\mathbf E_j/|\mathbf E_j|).$$
    零场取零。横向扩散位移的场向投影为零。对于沿单一方向完整穿过高场层的轨迹，细分漂移步或加入横向扩散都不改变穿层的电离积分。扩散影响终点、反向运动或经过的电场单元时，积分仍可能变化。
 4. 每个子段产生的对数为 $u_k N_{\text{act}}\operatorname{expm1}(\eta_j)$，同类载流子的增长参与后续子段计算。累积对数达到 `gain_pair_threshold`（默认 `0.05`），或到达无增长子段及路径末尾时发射。单个子段上的 `local_gain_emit_slices` 份团簇均分在其时空区间上。跨多个子段的团簇从各段时空中心按新增对数加权的质心出发。团簇数超过正的 `gain_max_carriers`（默认 `50000`）时抛出 `ValueError`。
@@ -391,7 +391,6 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 | `gain_pair_threshold` | `0.05` | 对 | `"local_path"` 模式下触发发射新增益团簇的最小累积对数（负值截断为 `0.0`） |
 | `gain_max_carriers` | `50000` | 团簇 | `"local_path"` 模式下单事例允许生成的最大增益团簇数（`write_laser_deposit_currents` 的各宽度组合计）；$\le 0$ 时不设上限 |
 | `local_gain_emit_slices` | `1` | 团簇 | `"local_path"` 模式下每次发射生成的等量子团簇数（至少 `1`） |
-| `local_gain_integration_steps` | 无 | 无 | 旧器件文件可保留此键，逐单元积分不读取它 |
 | `e_width_x`, `e_width_y` | 无（`collect_by_diffusion` 必选） | $\mu\text{m}$ | 纯扩散收集模式下每个像素中心矩形收集区尺寸 |
 | `doping.Donors`, `doping.Acceptors` | 无（`collect_by_diffusion` 必选） | $\text{cm}^{-3}$ | 纯扩散收集模式下用于求零场电子迁移率的施主、受主浓度数值 |
 
