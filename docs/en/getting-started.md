@@ -1,7 +1,5 @@
 # Getting Started
 
-This page starts from installation, runs the `HPK-Si-PiN` example in one command, examines the result of each step in chain order, and then shows how to create your own project and change parameters.
-
 ## 1. Installation
 
 In a clean shell (such as a cluster login node) where `conda` is not on `PATH`, running the script directly exits with `Put conda on PATH or source its conda.sh before running this script.`; add `conda` to `PATH` or `source <conda>/etc/profile.d/conda.sh` first (for example, on the IHEP cluster run `source /cvmfs/common.ihep.ac.cn/software/anaconda/miniconda3-202505/etc/profile.d/conda.sh`), then run the installer:
@@ -34,8 +32,6 @@ This simulates electrons emitted from an Sr90 radioactive source passing through
 
 ## 4. Results of Each Step in the Chain
 
-This command runs through all eight stages of the chain in order. Below we inspect what each step computes in the same order.
-
 ### 4.1 field
 
 The first time this device is used, its electric field, IV, and CV are computed and stored in `examples/HPK-Si-PiN/field/`; other experiments on this device share the same field.
@@ -46,11 +42,11 @@ Dark current under reverse bias.
 
 ![HPK-Si-PiN CV curve](../images/field/cv-HPK-Si-PiN.png)
 
-Capacitance decreases with bias voltage and flattens out once the device is fully depleted.
+The left panel shows the capacitance $C$ and the right panel $1/C^2$ against reverse bias: capacitance decreases with bias voltage and flattens out once the device is fully depleted.
 
 ![HPK-Si-PiN 200 V 1D electric field profile](../images/field/efield-HPK-Si-PiN-200V.png)
 
-Electric field along the depth of the device at `200 V`.
+Electric field along the depth of the device at `200 V`: nonzero only in the `1–50 μm` sensitive region, trapezoidal, with a peak of about `42.5 kV/cm` at `1 μm`.
 
 ### 4.2 deposit and current
 
@@ -58,7 +54,7 @@ Electric field along the depth of the device at `200 V`.
 
 ![HPK-Si-PiN single-event carrier drift path](../images/current/drift-path-HPK-Si-PiN.png)
 
-Drift trajectories of electrons and holes in a single event.
+Drift trajectories of electrons and holes in a single event: the upper panel is the 3D view in `x/y/z [μm]`, the lower panel the projection on the `x–z` plane.
 
 ![HPK-Si-PiN single-event induced current](../images/current/event-HPK-Si-PiN.png)
 
@@ -94,7 +90,7 @@ Distribution of charge collection efficiency; the dashed line is the mean.
 
 ![HPK-Si-PiN pulse amplitude distribution](../images/analysis/amplitude-HPK-Si-PiN.png)
 
-Pulse amplitude of recorded events; the dashed line is the amplitude threshold.
+Pulse amplitude of selected events; the dashed line is the amplitude threshold. The 200 V point has `100` events, of which `98` are recorded by `trigger` into `reconstruction.h5` and `65` are selected, so the legend reads `65 of 98 events`.
 
 ![HPK-Si-PiN time difference distribution and truncated Gaussian fit](../images/analysis/time-difference-HPK-Si-PiN.png)
 
@@ -121,13 +117,11 @@ Edit `work/my-PiN/signal/config.json` (for example, set `field.voltage` to `100`
 raser signal my-PiN
 ```
 
-To scan multiple bias voltages, write a list (`"voltage": [100, 200]`) in the `"field"` section of `work/my-PiN/signal/config.json` and run again, then inspect each stage's results per point under `work/my-PiN/signal/points/voltage_100/` and `work/my-PiN/signal/points/voltage_200/`, and view trend plots under the cross-point result folder `work/my-PiN/signal/analysis/` (changing `"voltage"` back to a single number ends the scan). The trend plot below comes from the 50-event × 2-job two-point scan above (`raser signal my-PiN -s 2 --seed 1`); with the default 1 event no time resolution is drawn:
+To scan multiple bias voltages, write a list (`"voltage": [100, 200]`) in the `"field"` section of `work/my-PiN/signal/config.json` and run again, then inspect each stage's results per point under `work/my-PiN/signal/points/voltage_100/` and `work/my-PiN/signal/points/voltage_200/`, and view the trend plot `trend.png` under the cross-point result folder `work/my-PiN/signal/analysis/` (changing `"voltage"` back to a single number ends the scan); with the default 1 event no time resolution is drawn, so raise `deposit.events_per_job` as in Section 4.7:
 
 ```bash
 raser signal my-PiN
 ```
-
-![HPK-Si-PiN charge collection efficiency and time resolution vs. bias](../images/analysis/trend-HPK-Si-PiN.png)
 
 Print the parameter table of `work/my-PiN` (status and node ID of each experiment, scan point, and stage):
 

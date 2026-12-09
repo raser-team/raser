@@ -140,15 +140,15 @@ The next three figures are drawn when, after copying the example with `raser new
 
 ![HPK-Si-PiN IV curve](../../images/field/iv-HPK-Si-PiN.png)
 
-Dark current (IV) curve of `HPK-Si-PiN` from the reverse bias sweep.
+The dark current lies between `7.5` and `8.4 pA` for reverse bias from `10` to `200 V`.
 
 ![HPK-Si-PiN CV curve](../../images/field/cv-HPK-Si-PiN.png)
 
-CV curve of `HPK-Si-PiN` capacitance versus reverse bias voltage.
+The left panel shows the capacitance $C$ and the right panel $1/C^2$ against reverse bias; $1/C^2$ levels off at about `10–20 V`, where the device becomes fully depleted.
 
 ![HPK-Si-PiN 200 V 1D electric field profile](../../images/field/efield-HPK-Si-PiN-200V.png)
 
-1D electric field profile of `HPK-Si-PiN` along depth at `200 V` bias.
+The field is nonzero only in the `1–50 μm` sensitive region, trapezoidal, with a peak of about `42.5 kV/cm` at `1 μm`.
 
 ### Node Fingerprint Reuse, Staleness Notices, and Downstream Propagation
 

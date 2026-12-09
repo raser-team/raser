@@ -140,15 +140,15 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 
 ![HPK-Si-PiN IV 曲线](../../images/field/iv-HPK-Si-PiN.png)
 
-`HPK-Si-PiN` 反向偏压扫描得到的暗电流（IV）曲线。
+`10–200 V` 反向偏压下暗电流在 `7.5–8.4 pA` 之间。
 
 ![HPK-Si-PiN CV 曲线](../../images/field/cv-HPK-Si-PiN.png)
 
-`HPK-Si-PiN` 电容随反向偏压变化的 CV 曲线。
+左图为电容 $C$、右图为 $1/C^2$ 随反向偏压变化；$1/C^2$ 在约 `10–20 V` 处拐平，器件在此全耗尽。
 
 ![HPK-Si-PiN 200 V 一维电场分布](../../images/field/efield-HPK-Si-PiN-200V.png)
 
-`200 V` 偏压下 `HPK-Si-PiN` 沿深度方向的一维电场分布。
+电场只在 `1–50 μm` 的灵敏区里不为零，呈梯形，峰值约 `42.5 kV/cm`，在 `1 μm` 处。
 
 ### 节点指纹复用、过期提示与下游联动
 

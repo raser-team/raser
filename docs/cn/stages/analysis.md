@@ -29,7 +29,7 @@ raser analysis work/my-PiN/signal -s 2 --seed 1
 
 在上面的例子中（每点 `2` 个作业、共 `100` 个事例），两个点的 `result.json` 关键结果如下：
 
-- `200 V`（`work/my-PiN/signal/points/voltage_200/analysis/result.json`）：全部 `100` 个事例的电荷收集效率 `mean = 0.9341`（`0.9340594905887982`）、`mean_error = 0.01479`、`spread = 0.1479`；被 `trigger` 记录、且找到不低于 `10 mV` 幅度阈值的团簇种子的选中事例 `65` 个（`polarity = -1.0`），`ToA` 经 `3` 轮迭代在窗口内保留 `55` 个事例得 `sigma = 96.41 ps`（`9.6413e-11 s`）、`sigma68 = 92.90 ps`，`CFD30` 得 `sigma = 41.49 ps`、`sigma68 = 33.18 ps`。
+- `200 V`（`work/my-PiN/signal/points/voltage_200/analysis/result.json`）：全部 `100` 个事例的电荷收集效率 `mean = 0.9341`（`0.9340594905887982`）、`mean_error = 0.01479`、`spread = 0.1479`；其中 `98` 个被 `trigger` 记录、写入 `reconstruction.h5`，这 `98` 个里找到不低于 `10 mV` 幅度阈值的团簇种子的选中事例 `65` 个（`polarity = -1.0`），`ToA` 经 `3` 轮迭代在窗口内保留 `55` 个事例得 `sigma = 96.41 ps`（`9.6413e-11 s`）、`sigma68 = 92.90 ps`，`CFD30` 得 `sigma = 41.49 ps`、`sigma68 = 33.18 ps`。
 - `100 V`（`work/my-PiN/signal/points/voltage_100/analysis/result.json`）：`100` 个事例的收集效率 `mean = 0.9261`（`0.92611169437806`）、`mean_error = 0.01754`、`spread = 0.1754`；选中事例 `60` 个，`CFD30` 得 `sigma = 50.80 ps`、`sigma68 = 47.22 ps`。
 
 `200 V` 点的三张分布图如下，是 `work/my-PiN/signal/points/voltage_200/analysis/plots/` 里的 `efficiency.png`、`amplitude.png` 和 `time_difference.png`：
@@ -40,7 +40,7 @@ raser analysis work/my-PiN/signal -s 2 --seed 1
 
 ![HPK-Si-PiN 脉冲幅度分布](../../images/analysis/amplitude-HPK-Si-PiN.png)
 
-`200 V` 下 `65` 个选中事例（被 `trigger` 记录且团簇种子幅度不低于 `10 mV`）的脉冲幅度分布直方图，虚线标出幅度阈值。
+`200 V` 下 `65` 个选中事例（被 `trigger` 记录且团簇种子幅度不低于 `10 mV`）的脉冲幅度分布直方图，虚线标出幅度阈值；图例 `65 of 98 events` 中 `65` 是选中数，`98` 是 `100` 个事例中被 `trigger` 记录、写入 `reconstruction.h5` 的事例数。
 
 ![HPK-Si-PiN 时间差分布与截断高斯拟合](../../images/analysis/time-difference-HPK-Si-PiN.png)
 
@@ -83,11 +83,7 @@ raser analysis work/my-PiN/signal -s 2 --seed 1
 ]
 ```
 
-对应的 `work/my-PiN/signal/analysis/trend.png` 如下：
-
-![HPK-Si-PiN 电荷收集效率与时间分辨随偏压变化](../../images/analysis/trend-HPK-Si-PiN.png)
-
-`100 V` 与 `200 V` 两个偏压点的电荷收集效率（左）与各 `CFD` 通道时间分辨（右）对比图。
+`work/my-PiN/signal/analysis/trend.png` 画出 `100 V` 与 `200 V` 两个偏压点的电荷收集效率（左）与各 `CFD` 通道时间分辨（右）。
 
 同样的条件下还写出 `energy_resolution.png`、`energy_resolution.pdf`：左图收集电荷、右图读出幅度，各画 `resolution`（黑色圆点实线）与 `core_resolution`（蓝色方点虚线）随扫描变量的变化。上面例子的 `points.json` 每行也带 `energy_resolution`，节选中未列出。
 
@@ -314,7 +310,7 @@ raser analysis work/my-PiN/signal -s 2 --seed 1
 | 文件路径 | 生成条件 | 内容 | 坐标单位 |
 | --- | --- | --- | --- |
 | `points/<点名>/analysis/plots/efficiency.png`、`.pdf` | 事例数 $\ge 2$ | 全部事例电荷收集效率的 `60` 箱直方图、均值黑色虚线；图例写事例数 `<N> events` 与均值 `mean <均值>` | 横轴 `Charge collection efficiency`（无量纲），纵轴 `Events` |
-| `points/<点名>/analysis/plots/amplitude.png`、`.pdf` | 事例数 $\ge 1$ | 选中事例基线以上脉冲幅度的 `60` 箱直方图、`amplitude_threshold` 黑色虚线；图例写选中数与总事例数 `<n> of <N> events` 和阈值 `threshold <阈值> mV` | 横轴 `Amplitude [mV]`，纵轴 `Events` |
+| `points/<点名>/analysis/plots/amplitude.png`、`.pdf` | 事例数 $\ge 1$ | 选中事例基线以上脉冲幅度的 `60` 箱直方图、`amplitude_threshold` 黑色虚线；图例写 `<n> of <N> events`（`<n>` 为选中数，`<N>` 为被 `trigger` 记录、写入 `reconstruction.h5` 的事例数）和阈值 `threshold <阈值> mV` | 横轴 `Amplitude [mV]`，纵轴 `Events` |
 | `points/<点名>/analysis/plots/time_difference.png`、`.pdf` | `timing.times` 全部算出 | 最多 `3 × 4` 子图展示 `ToA`、`CoG` 与前 `10` 个 `CFD*` 通道相对 `truth` 的时间差分布（`mean ± 8 * sigma` 分 `64` 箱）、末轮拟合窗口阴影与黑色截断高斯拟合曲线；每幅小标题写通道名，左上角写 `sigma68`、`sigma` 与窗内事例数；多位置定时实验的 $\Delta t$ 每个子图叠画 S + B（全部被记录事例）、S、B 三条分布（图例写各自事例数），拟合曲线画 S 的，相对 `truth` 的分布只用 S | 横轴 `<通道名> - truth [ps]`，纵轴 `Events` |
 | `points/<点名>/analysis/plots/resolution_of_fraction.png`、`.pdf` | `timing.times` 全部算出 | 各 `CFD*` 通道的截断高斯拟合 `sigma`（黑色实心圆，带误差棒）与 `sigma68`（黑色空心方块）随恒比比例变化 | 横轴 `CFD fraction`（无量纲），纵轴 `Time resolution [ps]` |
 | `<实验文件夹>/analysis/trend.png`、`.pdf` | 有结果的扫描点多于 `1` 个、变化选项恰有 `1` 个且取值均为非布尔数值 | 按扫描变量升序绘制左右双图：左图为收集效率及误差棒，右图为各 `CFD*` 通道的 `sigma` 及误差棒，每个通道一条线 | 横轴为扫描选项名；左图纵轴 `Charge collection efficiency`，右图纵轴 `Time resolution [ps]` |

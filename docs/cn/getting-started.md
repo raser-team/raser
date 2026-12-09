@@ -1,7 +1,5 @@
 # 快速入门
 
-本页从安装开始，用一条命令跑通 `HPK-Si-PiN` 示例，按链的顺序看每一步的结果，再建自己的 project、改参数。
-
 ## 1. 安装
 
 在干净 shell（例如集群登录节点）里，`conda` 默认不在 `PATH` 中，直接运行会报错退出（`Put conda on PATH or source its conda.sh before running this script.`）；需先把 `conda` 加入 `PATH` 或先 `source <conda>/etc/profile.d/conda.sh`（例如在 IHEP 集群上先执行 `source /cvmfs/common.ihep.ac.cn/software/anaconda/miniconda3-202505/etc/profile.d/conda.sh`），再运行安装脚本：
@@ -34,8 +32,6 @@ raser signal HPK-Si-PiN
 
 ## 4. 链上每一步的结果
 
-这条命令按顺序走完链上的八个环节。下面按同样的顺序看每一步算出了什么。
-
 ### 4.1 field
 
 第一次用到这块器件时，先算它的电场、IV 和 CV，存在 `examples/HPK-Si-PiN/field/`，这块器件的其他实验也用这一份。
@@ -46,11 +42,11 @@ raser signal HPK-Si-PiN
 
 ![HPK-Si-PiN CV 曲线](../images/field/cv-HPK-Si-PiN.png)
 
-电容随偏压下降，器件全耗尽后趋于平缓。
+左图为电容 $C$、右图为 $1/C^2$ 随反向偏压变化：电容随偏压下降，器件全耗尽后趋于平缓。
 
 ![HPK-Si-PiN 200 V 一维电场分布](../images/field/efield-HPK-Si-PiN-200V.png)
 
-`200 V` 下沿器件深度的电场。
+`200 V` 下沿器件深度的电场：只在 `1–50 μm` 的灵敏区里不为零，呈梯形，峰值约 `42.5 kV/cm`，在 `1 μm` 处。
 
 ### 4.2 deposit 和 current
 
@@ -58,7 +54,7 @@ deposit 用 Geant4 算出电子在器件里留下多少能量、留在哪里；c
 
 ![HPK-Si-PiN 单事例载流子漂移路径](../images/current/drift-path-HPK-Si-PiN.png)
 
-一个事例里电子和空穴的漂移轨迹。
+一个事例里电子和空穴的漂移轨迹：上幅是三维的 `x/y/z [μm]`，下幅是在 `x–z` 面上的投影。
 
 ![HPK-Si-PiN 单事例感应电流](../images/current/event-HPK-Si-PiN.png)
 
@@ -94,7 +90,7 @@ analysis 汇总所有事例。示例默认每个作业 `1` 个事例，上面的
 
 ![HPK-Si-PiN 脉冲幅度分布](../images/analysis/amplitude-HPK-Si-PiN.png)
 
-被记录事例的脉冲幅度，虚线是幅度阈值。
+选中事例的脉冲幅度，虚线是幅度阈值。200 V 点共 `100` 个事例，其中 `98` 个经 `trigger` 记录写入 `reconstruction.h5`、`65` 个被选中，所以图例写 `65 of 98 events`。
 
 ![HPK-Si-PiN 时间差分布与截断高斯拟合](../images/analysis/time-difference-HPK-Si-PiN.png)
 
@@ -121,13 +117,11 @@ raser signal my-PiN
 raser signal my-PiN
 ```
 
-把 `field` 段的 `voltage` 改成列表 `[100, 200]` 即展开偏压扫描；再次运行后可在 `work/my-PiN/signal/points/voltage_100/` 和 `work/my-PiN/signal/points/voltage_200/` 下按点看各环节结果，并在跨点结果目录 `work/my-PiN/signal/analysis/` 下看趋势图。下面的趋势图出自上述 50 事例 × 2 作业的两点扫描（`raser signal my-PiN -s 2 --seed 1`），默认 1 个事例画不出时间分辨：
+把 `field` 段的 `voltage` 改成列表 `[100, 200]` 即展开偏压扫描；再次运行后可在 `work/my-PiN/signal/points/voltage_100/` 和 `work/my-PiN/signal/points/voltage_200/` 下按点看各环节结果，并在跨点结果目录 `work/my-PiN/signal/analysis/` 下看趋势图 `trend.png`；默认 1 个事例画不出时间分辨，要像第 4.7 节那样把 `deposit.events_per_job` 调大：
 
 ```bash
 raser signal my-PiN
 ```
-
-![HPK-Si-PiN 电荷收集效率与时间分辨随偏压变化](../images/analysis/trend-HPK-Si-PiN.png)
 
 打印 `work/my-PiN` 的参数表（各实验、各扫描点、各环节的状态和节点号）：
 

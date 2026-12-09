@@ -13,7 +13,7 @@ raser current [路径]
 raser cur [路径]
 ```
 
-`tct` 的 `current` 环节在标准漂移的基础上再与激光时间脉冲卷积，见[瞬态电流技术测试（`bench/tct`）](../bench/tct.md)；本页讲标准仿真链的 `current`。
+`tct` 的 `current` 环节在标准漂移的基础上再与激光时间脉冲卷积，见[瞬态电流技术测试（`bench/tct`）](../bench/tct.md)。
 
 例如在 `HPK-Si-PiN` 上把 `config.json` 的 `field.voltage` 设为 `[100, 200]`、`deposit.events_per_job` 设为 `200`（要保留示例原样时先用 `raser new --from` 复制再改副本的 `config.json`），每个扫描点跑 $2$ 个作业，只跑到感应电流环节：
 

@@ -13,7 +13,7 @@ raser current [path]
 raser cur [path]
 ```
 
-The `current` stage of `tct` additionally convolves the standard drift result with the laser temporal pulse (see [Transient Current Technique Test (`bench/tct`)](../bench/tct.md)); this page documents the standard simulation chain's `current` stage.
+The `current` stage of `tct` additionally convolves the standard drift result with the laser temporal pulse (see [Transient Current Technique Test (`bench/tct`)](../bench/tct.md)).
 
 For example, running a $100\ \text{V}$ and $200\ \text{V}$ bias scan on `HPK-Si-PiN` (`"voltage": [100, 200]` in the `field` section of `config.json`, e.g. on a copy created with `raser new --from HPK-Si-PiN work/my-PiN`), with $2$ jobs per scan point and $200$ recorded events per job, stopping at the induced current stage:
 

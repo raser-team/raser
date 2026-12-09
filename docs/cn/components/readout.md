@@ -15,8 +15,6 @@ flowchart LR
 
 ## 组件文件原文
 
-下面是默认前端链 `SantaCruz+Gali52+Termination50` 上三级组件的 `.cir` 原文与对应原理图：
-
 ### `SantaCruz`
 
 ```spice

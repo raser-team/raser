@@ -15,8 +15,6 @@ When looking up a component, the project folder's own component takes priority; 
 
 ## Component File Contents
 
-Below are the verbatim `.cir` files and corresponding schematics for the three stages in the default front-end chain `SantaCruz+Gali52+Termination50`:
-
 ### `SantaCruz`
 
 ```spice

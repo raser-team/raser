@@ -54,7 +54,7 @@ $$\Delta t = t_{\text{reco}} - t_{\text{truth}}, \qquad t_{\text{truth}} = \min_
 
 ![HPK-Si-PiN 单事例感应电流](../../images/current/event-HPK-Si-PiN.png)
 
-同一个 Sr90 $\beta$ 电子事例在读出电极上的感应电流：电子分量、空穴分量和总电流。
+同一个 Sr90 $\beta$ 电子事例在读出电极 `top` 上的感应电流：电子分量、空穴分量和总电流，横轴 `Time [ns]`，纵轴 `Current [μA]`。
 
 图由 `raser signal my-PiN -s 2 --seed 1` 画出（`my-PiN` 由 `raser new --from HPK-Si-PiN` 复制，`config.json` 里 `field.voltage` 设为 `[100, 200]`、`deposit.events_per_job` 设为 `50`），取自 `200 V` 第 `0` 个作业 `current` 节点的 `plots/current_1055.png`。
 
@@ -137,7 +137,7 @@ raser signal HPK-Si-PiN
   },
   "deposit": {
     "g4setup": "device_alone",
-    "events_per_job": 200,
+    "events_per_job": 1,
     "fano": true,
     "plots": 100
   },
@@ -165,7 +165,7 @@ raser signal HPK-Si-PiN
 | `field.irradiation_flux` | `null`（取器件文件里的辐照注量，器件文件没有辐照块时为 `0`） | $\text{cm}^{-2}$ | 被测器件辐照注量（$1\ \text{MeV}$ 中子等效注量） |
 | `deposit.g4setup` | `"device_alone"` | 无 | Geant4 装置组件名称或路径；装置的 `source` 块写明它用的源 |
 | `deposit.g4setup.source` | 不写（取 `device_alone` 的 `"decay/Sr90"`） | 无 | 整套换源：放射源或束流组件名称或路径；装置里的 `at` 与 `towards` 沿用 |
-| `deposit.events_per_job` | `200` | 事例 | 每作业需记录的有效沉积事例数（与 `deposit.generated_per_job` 互斥） |
+| `deposit.events_per_job` | `1`（做统计分析时按 [stages/analysis.md](../stages/analysis.md#运行) 调大，如 `50`） | 事例 | 每作业需记录的有效沉积事例数（与 `deposit.generated_per_job` 互斥） |
 | `deposit.generated_per_job` | `null`（不用） | 事例 | 每作业由源生成的总事例数（与 `deposit.events_per_job` 互斥） |
 | `deposit.generated_limit` | `10000000` | 事例 | 为录满 `events_per_job` 允许生成的最大源事例数上限 |
 | `deposit.edep_min` | `null`（不设下限） | $\text{MeV}$ | 记录事例在器件内总沉积能量下限 |

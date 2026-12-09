@@ -29,7 +29,7 @@ In multi-position timing experiments, each slot of every event recorded by `trig
 
 In the example above (`2` jobs and `100` events per point), key results in `result.json` for the two points are:
 
-- `200 V` (`work/my-PiN/signal/points/voltage_200/analysis/result.json`): across all `100` events, charge collection efficiency `mean = 0.9341` (`0.9340594905887982`), `mean_error = 0.01479`, `spread = 0.1479`; `65` selected events recorded by `trigger` with a cluster seed at or above the `10 mV` amplitude threshold (`polarity = -1.0`); `ToA` retains `55` events inside the window after `3` iteration rounds, giving `sigma = 96.41 ps` (`9.6413e-11 s`) and `sigma68 = 92.90 ps`, while `CFD30` gives `sigma = 41.49 ps` and `sigma68 = 33.18 ps`.
+- `200 V` (`work/my-PiN/signal/points/voltage_200/analysis/result.json`): across all `100` events, charge collection efficiency `mean = 0.9341` (`0.9340594905887982`), `mean_error = 0.01479`, `spread = 0.1479`; `98` of them recorded by `trigger` into `reconstruction.h5`, and of these `65` selected events with a cluster seed at or above the `10 mV` amplitude threshold (`polarity = -1.0`); `ToA` retains `55` events inside the window after `3` iteration rounds, giving `sigma = 96.41 ps` (`9.6413e-11 s`) and `sigma68 = 92.90 ps`, while `CFD30` gives `sigma = 41.49 ps` and `sigma68 = 33.18 ps`.
 - `100 V` (`work/my-PiN/signal/points/voltage_100/analysis/result.json`): across `100` events, collection efficiency `mean = 0.9261` (`0.92611169437806`), `mean_error = 0.01754`, `spread = 0.1754`; `60` selected events, with `CFD30` giving `sigma = 50.80 ps` and `sigma68 = 47.22 ps`.
 
 The three distribution plots at `200 V` are shown below: `efficiency.png`, `amplitude.png` and `time_difference.png` in `work/my-PiN/signal/points/voltage_200/analysis/plots/`.
@@ -40,7 +40,7 @@ Histogram of charge collection efficiency for `100` events at `200 V`, with the 
 
 ![HPK-Si-PiN pulse amplitude distribution](../../images/analysis/amplitude-HPK-Si-PiN.png)
 
-Histogram of pulse amplitudes for the `65` selected events (recorded by `trigger` with cluster seed amplitude at or above `10 mV`) at `200 V`, with the dashed line marking the amplitude threshold.
+Histogram of pulse amplitudes for the `65` selected events (recorded by `trigger` with cluster seed amplitude at or above `10 mV`) at `200 V`, with the dashed line marking the amplitude threshold; in the legend `65 of 98 events`, `65` is the selected count and `98` the number of the `100` events recorded by `trigger` into `reconstruction.h5`.
 
 ![HPK-Si-PiN time difference distribution and truncated Gaussian fit](../../images/analysis/time-difference-HPK-Si-PiN.png)
 
@@ -83,11 +83,7 @@ An excerpt of `work/my-PiN/signal/analysis/points.json` written by the example a
 ]
 ```
 
-The corresponding `work/my-PiN/signal/analysis/trend.png` is:
-
-![HPK-Si-PiN charge collection efficiency and time resolution vs. bias voltage](../../images/analysis/trend-HPK-Si-PiN.png)
-
-Comparison of charge collection efficiency (left) and time resolution of each `CFD` channel (right) across the `100 V` and `200 V` bias points.
+`work/my-PiN/signal/analysis/trend.png` shows the charge collection efficiency (left) and the time resolution of each `CFD` channel (right) at the `100 V` and `200 V` bias points.
 
 Under the same conditions `energy_resolution.png` and `energy_resolution.pdf` are also written: the collected charge on the left and the read-out amplitude on the right, each showing `resolution` (black circles, solid line) and `core_resolution` (blue squares, dashed line) against the scanned variable. The rows of `points.json` of the example above also carry `energy_resolution`, which the excerpt does not show.
 
@@ -314,7 +310,7 @@ Written when more than `1` scan point has results (2-space indented JSON array, 
 | File path | Generation condition | Content | Axis units |
 | --- | --- | --- | --- |
 | `points/<point>/analysis/plots/efficiency.png`, `.pdf` | Event count $\ge 2$ | `60`-bin histogram of charge collection efficiency for all events with a black dashed mean line; the legend reports the event count `<N> events` and the mean `mean <mean>` | Horizontal `Charge collection efficiency` (dimensionless), vertical `Events` |
-| `points/<point>/analysis/plots/amplitude.png`, `.pdf` | Event count $\ge 1$ | `60`-bin histogram of maximum pulse amplitude above baseline for selected events with a black dashed line at `amplitude_threshold`; the legend reports the selected and total counts `<n> of <N> events` and the threshold `threshold <threshold> mV` | Horizontal `Amplitude [mV]`, vertical `Events` |
+| `points/<point>/analysis/plots/amplitude.png`, `.pdf` | Event count $\ge 1$ | `60`-bin histogram of maximum pulse amplitude above baseline for selected events with a black dashed line at `amplitude_threshold`; the legend reports `<n> of <N> events` (`<n>` the selected count, `<N>` the number of events recorded by `trigger` into `reconstruction.h5`) and the threshold `threshold <threshold> mV` | Horizontal `Amplitude [mV]`, vertical `Events` |
 | `points/<point>/analysis/plots/time_difference.png`, `.pdf` | All `timing.times` computed | Up to `3 × 4` subplots showing time-difference distributions relative to `truth` (`64` bins over `mean ± 8 * sigma`), shaded final-round fit window, and black truncated Gaussian fit curve for `ToA`, `CoG`, and the first `10` `CFD*` channels; each subplot title is the channel name and its upper left corner shows `sigma68`, `sigma` and the in-window count; in multi-position timing experiments, each $\Delta t$ subplot overlays three curves—S + B (all recorded events), S, and B—with their respective event counts in the legend and the fit curve drawn for S, while distributions relative to `truth` use S only | Horizontal `<channel> - truth [ps]`, vertical `Events` |
 | `points/<point>/analysis/plots/resolution_of_fraction.png`, `.pdf` | All `timing.times` computed | Truncated Gaussian fit `sigma` (black filled circles with error bars) and `sigma68` (black open squares) versus constant fraction across all `CFD*` channels | Horizontal `CFD fraction` (dimensionless), vertical `Time resolution [ps]` |
 | `<experiment_folder>/analysis/trend.png`, `.pdf` | More than `1` scan point with results, exactly `1` varying option, and all its values are non-boolean numbers | Side-by-side two-panel plot sorted ascending by the scan variable: left panel shows collection efficiency with error bars; right panel shows `sigma` with error bars for each `CFD*` channel, one line per channel | Horizontal the scan-option name; left vertical `Charge collection efficiency`, right vertical `Time resolution [ps]` |

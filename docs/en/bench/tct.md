@@ -113,14 +113,14 @@ raser field NJU-PiN
 raser tct NJU-PiN
 ```
 
-Following the sectioned format in [Architecture Overview](../architecture.md#project), the configuration structure of the experiment directory `<project>/tct/config.json` is shown below. Only the sections relevant to this page are excerpted below; `examples/NJU-PiN/tct/config.json` writes out all eight sections in full.
+Following the sectioned format in [Architecture Overview](../architecture.md#project), the configuration structure of the experiment directory `<project>/tct/config.json` is shown below. Only the sections relevant to this page are excerpted below; `examples/NJU-PiN/tct/config.json` writes out all eight sections in full; its `field.voltage` is `null` and takes the default bias `-500.0 V` of the device file `NJU-PiN.json`, so the field solved first by `raser field NJU-PiN` without `-bias` matches.
 
 ```json
 {
   "workflow": "tct",
   "device": "NJU-PiN",
   "field": {
-    "voltage": -500.0
+    "voltage": null
   },
   "deposit": {
     "laser": {
@@ -183,12 +183,12 @@ Each laser position is a scan point, and slice outputs are stored under `<projec
 
 ![NJU-PiN laser-injected 2D carrier distribution](../../images/tct/carriers-2d-NJU-PiN.png)
 
-Volume density of initial electron-hole pairs on the $x$-$z$ plane passing through the optical axis, output by `draw_nocarrier2D` for `NJU-PiN` illuminated by the top UV laser `PIL037_top_SiC`.
+Volume density of initial electron-hole pairs on the $x$-$z$ plane through the optical axis for `NJU-PiN` illuminated by the top UV laser `PIL037_top_SiC`: the pairs lie within about `±20 μm` of the axis at `x = 2500 μm`, run through `z = 0–100 μm`, and peak at about `4.6 μm⁻³`.
 
-Drawn by `raser tct NJU-PiN` after `raser field NJU-PiN` has solved the field: `nodes/current/<node id>/plots/pair_density.png`.
+Drawn by `raser tct NJU-PiN` after `raser field NJU-PiN` has solved the field: `nodes/current/<node id>/plots/pair_density.png`; the example does not scan, and the laser position is `fx_rel = 0.5`, `fy_rel = 0.5`, `fz_rel = 0` from the `PIL037_top_SiC` file.
 
 ![NJU-PiN TCT induced current waveform](../../images/tct/current-NJU-PiN.png)
 
-Electron component, hole component, and total induced-current waveforms on the readout electrode output by `write_laser_currents` for `NJU-PiN` in a `tct` test.
+Electron component, hole component, and total induced current on the readout electrode of `NJU-PiN`, with `Time [ns]` on the horizontal and `Current [μA]` on the vertical axis: the total current peaks at about `55 μA` near `1.05 ns`, the electrons are collected by about `1.9 ns`, and the hole tail lasts to about `3.8 ns`.
 
 Drawn by the same `raser tct NJU-PiN`: `nodes/current/<node id>/plots/current_0.png`.
