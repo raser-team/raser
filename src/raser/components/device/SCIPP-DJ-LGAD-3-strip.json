@@ -1,9 +1,9 @@
 {
-    "det_name": "DJLGAD_Ayyoub_strip",
+    "det_name": "SCIPP-DJ-LGAD-3-strip",
     "det_model": "lgadstrip",
     "electrodes": "strip",
     "material": "Si",
-    "comment": "Ayyoub-style DJ-LGAD strips, three in a row. Pitch 20 um: one pitch of the mesh holds an 18 um n++ implant and metal window at its centre (1-19 um) and half of a 1 um wide, 1 um deep p-stop of 1e13 cm^-3 at each edge, the middle of a 2 um gap. The buried Gaussian gain layers, the bulk and the backside p+ are as in the coefficient version. The metal width is a choice, not a value of the Ayyoub paper. 50 um thick, 5 mm long; 2D DEVSIM x is depth and y is across the strips, both in cm. No guard ring and no oxide charge.",
+    "comment": "Three-channel SCIPP DJ-LGAD strip, extrapolated to a strip layout from the 1D design of Y. Zhao, S. Ayyoub et al., J. Phys. Conf. Ser. 2374 (2022) 012171, arXiv:2101.00511. Pitch 20 um: one pitch of the mesh holds an 18 um n++ implant and metal window at its centre (1-19 um) and half of a 1 um wide, 1 um deep p-stop of 1e13 cm^-3 at each edge, the middle of a 2 um gap. The buried Gaussian gain layers, the bulk and the backside p+ are as in the coefficient version. The metal width is a choice, not a value of the Ayyoub paper. 50 um thick, 5 mm long; 2D DEVSIM x is depth and y is across the strips, both in cm. No guard ring and no oxide charge.",
     "l_x": 60,
     "l_y": 5000,
     "l_z": 50,
@@ -166,7 +166,7 @@
             "region": [
                 {
                     "material": "Silicon",
-                    "region": "DJLGAD_Ayyoub_strip",
+                    "region": "SCIPP-DJ-LGAD-3-strip",
                     "xl": 0,
                     "xh": 0.005,
                     "yl": 0,
@@ -189,7 +189,7 @@
                 {
                     "name": "top",
                     "material": "metal",
-                    "region": "DJLGAD_Ayyoub_strip",
+                    "region": "SCIPP-DJ-LGAD-3-strip",
                     "xl": 0,
                     "xh": 0,
                     "yl": 0.0001,
@@ -199,7 +199,7 @@
                 {
                     "name": "bot",
                     "material": "metal",
-                    "region": "DJLGAD_Ayyoub_strip",
+                    "region": "SCIPP-DJ-LGAD-3-strip",
                     "xl": 0.005,
                     "xh": 0.005,
                     "bloat": 1e-10

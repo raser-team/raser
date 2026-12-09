@@ -1,7 +1,8 @@
 {
-    "det_name" : "iLGAD",
+    "det_name" : "IMB-CNM-iLGAD",
     "det_model" : "ilgad_planar",
     "material" : "Si",
+    "comment" : "1D IMB-CNM iLGAD: 285 um high-resistivity p-type substrate with an idealised 1D gain layer. Design from A. Doblas et al., Sensors 23 (2023) 3450, arXiv:2202.01552.",
 
     "l_x" : 10000,
     "l_y" : 10000,
@@ -40,7 +41,7 @@
             "region" : [
                 {
                     "material" : "Silicon", 
-                    "region" : "iLGAD", 
+                    "region" : "IMB-CNM-iLGAD",
                     "tag1" : "top", 
                     "tag2" : "bot"
                 }

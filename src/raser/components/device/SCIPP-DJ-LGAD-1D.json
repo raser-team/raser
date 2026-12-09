@@ -1,8 +1,8 @@
 {
-    "det_name" : "DJLGAD_Ayyoub_Table1_1D",
+    "det_name" : "SCIPP-DJ-LGAD-1D",
     "det_model" : "lgad",
     "material" : "Si",
-    "comment" : "Ayyoub Table 1 literature-reproduction version. 1D DJ-LGAD approximation: x=0 is top/readout surface; p-stop omitted because it is lateral/2D; n++ and p++ contacts are finite-width RASER-compatible contact approximations.",
+    "comment" : "1D design based on Y. Zhao, S. Ayyoub et al., J. Phys. Conf. Ser. 2374 (2022) 012171, arXiv:2101.00511. The Table 1 nominal peak of 3.0e16 cm^-3 gave a MIP gain of 1.79 at 300 V in a previous 1D RASER DEVSIM calculation with vanOverstraeten. Both gain-layer peaks are calibrated to 4.0e16 cm^-3. At 300 V, the refined mesh gives a peak field of 314.6 kV/cm and MIP gain of 7.57 (approximately 310 kV/cm and 11.3 in Figs. 3 and 5, respectively). The 1D model omits the lateral structure and p-stop.",
 
     "l_x" : 1300,
     "l_y" : 1300,
@@ -15,7 +15,7 @@
 
     "bias" : {
         "electrode" : "top",
-        "voltage" : 350.0
+        "voltage" : 300.0
     },
 
     "temperature" : 300.0,
@@ -34,14 +34,8 @@
                 {"pos" : 0,       "ps" : 5e-5, "tag" : "top"},
                 {"pos" : 0.5e-4,  "ps" : 1e-5, "tag" : "nplus_mid"},
                 {"pos" : 1e-4,    "ps" : 1e-5, "tag" : "nplus_end"},
-                {"pos" : 3.5e-4,  "ps" : 5e-5, "tag" : "upper_drift_mid"},
-                {"pos" : 3.83e-4, "ps" : 5e-6, "tag" : "deep_n_sigma_low"},
-                {"pos" : 4.0e-4,  "ps" : 5e-6, "tag" : "deep_n_peak"},
-                {"pos" : 4.17e-4, "ps" : 5e-6, "tag" : "deep_n_sigma_high"},
-                {"pos" : 5.33e-4, "ps" : 5e-6, "tag" : "deep_p_sigma_low"},
-                {"pos" : 5.5e-4,  "ps" : 5e-6, "tag" : "deep_p_peak"},
-                {"pos" : 5.67e-4, "ps" : 5e-6, "tag" : "deep_p_sigma_high"},
-                {"pos" : 6.0e-4,  "ps" : 1e-5, "tag" : "buried_pn_end"},
+                {"pos" : 3.5e-4,  "ps" : 5e-6, "tag" : "gain_mesh_start"},
+                {"pos" : 6.0e-4,  "ps" : 5e-6, "tag" : "gain_mesh_end"},
                 {"pos" : 25e-4,   "ps" : 5e-5, "tag" : "lower_bulk_mid"},
                 {"pos" : 49e-4,   "ps" : 1e-5, "tag" : "pplus_start"},
                 {"pos" : 50e-4,   "ps" : 1e-5, "tag" : "bot"}
@@ -49,7 +43,7 @@
             "region" : [
                 {
                     "material" : "Silicon",
-                    "region" : "DJLGAD_Ayyoub_Table1_1D",
+                    "region" : "SCIPP-DJ-LGAD-1D",
                     "tag1" : "top",
                     "tag2" : "bot"
                 }

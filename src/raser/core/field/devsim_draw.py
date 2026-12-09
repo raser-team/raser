@@ -12,19 +12,18 @@ import csv
 from array import array
 import os
 
+import matplotlib.pyplot
+import matplotlib.tri
 import numpy as np
 import ROOT
 from raser.supports import figures
-ROOT.gROOT.SetBatch(True)
-import matplotlib.pyplot
-import matplotlib.tri
 
-from raser.supports.output import output
+ROOT.gROOT.SetBatch(True)
 
 OUTLIER_DECADES = 6  # a point this far below the median of its curve is not drawn
 
 
-def draw_iv(V, I, path):
+def draw_iv(V, I, path):  # noqa: E741
     """Write the IV points as `simIV<min>to<max>.root` and draw `iv` into `<path>/plots`.
 
     V [V] and I [A] are lists of the same length; the figure shows |V| and |I|.
@@ -128,8 +127,6 @@ def draw_electrons(device, positions, electrons, bias_voltages,path):
     matplotlib.pyplot.ticklabel_format(axis="y", style="sci", scilimits=(0,0))
     matplotlib.pyplot.yscale('log')
     ax1.legend(loc='upper right')
-    if device == "SICAR-1.1.8":
-        ax1.set_xlim(0,5e-4)
     fig1.show()
      
     fig1.savefig(os.path.join(path, "{}_electrons.png".format(device)))
@@ -146,8 +143,6 @@ def draw_holes(device, positions, holes, bias_voltages,path):
     matplotlib.pyplot.yscale('log')
 
     ax1.legend(loc='upper right')
-    if device == "SICAR-1.1.8":
-        ax1.set_xlim(0,5e-4)
     fig1.show()
      
     fig1.savefig(os.path.join(path, "{}_holes.png".format(device)))
@@ -162,8 +157,6 @@ def draw_field(device, positions,intensities, bias_voltages,path):
     matplotlib.pyplot.ylabel('E (V/cm)')
     matplotlib.pyplot.ticklabel_format(axis="y", style="sci", scilimits=(0,0))
     ax1.legend(loc='upper right')
-    if device == "SICAR-1.1.8":
-        ax1.set_xlim(0,5e-4)
     fig1.show()
      
     fig1.savefig(os.path.join(path, "{}_electricfield.png".format(device)))
@@ -193,7 +186,7 @@ def doping_boundaries(depth, doping):
     high = np.maximum(magnitude[:-1], magnitude[1:])
     middles = 0.5 * (depth[:-1] + depth[1:])[(high > 10 * low) & (high > 0)]
     merged = []
-    group = []
+    group: list[float] = []
     for position in middles:
         if group and position - group[-1] >= 0.5:
             merged.append(float(np.mean(group)))

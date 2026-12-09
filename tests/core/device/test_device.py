@@ -1,12 +1,23 @@
 from __future__ import annotations
 
 import json
+import re
+from pathlib import Path
 
 import pytest
 
 from raser.core.device.build_device import Detector
 from raser.core.device.build_device import device_file
+from raser.supports.paths import DEFAULT_COMPONENT_ROOT
 from raser.supports.paths import component_path
+
+
+DEVICE_LIBRARY = DEFAULT_COMPONENT_ROOT / "device"
+_DOCS = Path(__file__).resolve().parents[3] / "docs"
+COMPONENT_PAGES = (
+    (_DOCS / "cn" / "components" / "device.md", "22 个探测器组件"),
+    (_DOCS / "en" / "components" / "device.md", "22 detector components"),
+)
 
 
 def _content() -> dict:
@@ -48,13 +59,31 @@ def test_a_layout_with_keys_missing_or_keys_of_another_layout_is_refused() -> No
     def device(**keys: object) -> Detector:
         return Detector("HPK-Si-PiN", {**_content(), **keys})
 
-    with pytest.raises(ValueError, match=r"missing \[\], keys of another layout \['read_ele_num', 'p_x'\]"):
+    with pytest.raises(
+        ValueError,
+        match=r"missing \[\], keys of another layout \['read_ele_num', 'p_x'\]",
+    ):
         device(det_model="strip", read_ele_num=3, p_x=10.0)
-    with pytest.raises(ValueError, match=r"missing \['p_x'\], keys of another layout \[\]"):
+    with pytest.raises(
+        ValueError, match=r"missing \['p_x'\], keys of another layout \[\]"
+    ):
         device(electrodes="strip", read_ele_num=3)
-    with pytest.raises(ValueError, match=r"missing \[\], keys of another layout \['x_ele_num', 'y_ele_num', 'p_y'\]"):
-        device(electrodes="strip", read_ele_num=3, p_x=10.0, x_ele_num=2, y_ele_num=2, p_y=20.0)
-    with pytest.raises(ValueError, match=r"missing \['y_ele_num'\], keys of another layout \['read_ele_num'\]"):
+    with pytest.raises(
+        ValueError,
+        match=r"missing \[\], keys of another layout \['x_ele_num', 'y_ele_num', 'p_y'\]",
+    ):
+        device(
+            electrodes="strip",
+            read_ele_num=3,
+            p_x=10.0,
+            x_ele_num=2,
+            y_ele_num=2,
+            p_y=20.0,
+        )
+    with pytest.raises(
+        ValueError,
+        match=r"missing \['y_ele_num'\], keys of another layout \['read_ele_num'\]",
+    ):
         device(electrodes="pixel", read_ele_num=3, x_ele_num=2, p_x=10.0, p_y=20.0)
 
 
@@ -132,3 +161,94 @@ def test_a_material_outside_the_permittivity_table_keeps_its_model() -> None:
 
     assert device.material == "GaN"
     assert device.mobility_model is None
+
+
+def test_every_device_file_in_the_library_parses_names_itself_and_builds() -> None:
+    """Every component is a real detector: the file parses, `det_name` is the
+    file stem so the name on the command line is the one in the file, no
+    placeholder mesh is named, and `Detector(name)` reads that same file."""
+    paths = sorted(DEVICE_LIBRARY.glob("*.json"))
+
+    assert paths, f"no device files under {DEVICE_LIBRARY}"
+    for path in paths:
+        content = json.loads(path.read_text(encoding="utf-8"))
+
+        assert content.get("det_name") == path.stem, path
+        assert "foo.msh" not in json.dumps(content), path
+        assert device_file(path.stem).resolve() == path.resolve(), path
+        Detector(path.stem)
+
+
+def test_every_built_in_mesh_names_its_device_and_reaches_only_listed_regions() -> None:
+    """A mesh region is the name the solver installs the doping on, and every
+    contact sits in a region of the mesh. HEMT regions carry the materials."""
+    checked = 0
+    for path in sorted(DEVICE_LIBRARY.glob("*.json")):
+        content = json.loads(path.read_text(encoding="utf-8"))
+        if content.get("hemt_physics", {}).get("transport_model"):
+            continue
+        for block_name in ("1D_mesh", "2D_mesh", "3D_mesh", "gmsh_mesh"):
+            block = content.get("mesh", {}).get(block_name)
+            if block is None:
+                continue
+            regions = [region["region"] for region in block["region"]]
+            assert content["det_name"] in regions, (path.name, block_name, regions)
+            for contact in block.get("contact", []):
+                if "region" in contact:
+                    assert contact["region"] in regions, (
+                        path.name,
+                        block_name,
+                        contact,
+                    )
+            checked += 1
+    assert checked, "no built-in mesh was checked"
+
+
+def _component_names_in_page(page: Path, marker: str) -> list[str]:
+    """The first column of the device table that follows `marker`."""
+    lines = page.read_text(encoding="utf-8").splitlines()
+    start = next(index for index, line in enumerate(lines) if marker in line)
+    names = []
+    for line in lines[start + 1 :]:
+        if line.startswith("|"):
+            match = re.match(r"\|\s*`([^`]+)`\s*\|", line)
+            if match:
+                names.append(match.group(1))
+        elif names:
+            break
+    return names
+
+
+def _model_names_in_the_source_column(page: Path, marker: str) -> list[str]:
+    """The backticked model names in the source column of the same table."""
+    lines = page.read_text(encoding="utf-8").splitlines()
+    start = next(index for index, line in enumerate(lines) if marker in line)
+    names = []
+    for line in lines[start + 1 :]:
+        if line.startswith("|"):
+            cells = line.split("|")
+            if len(cells) > 3:
+                names.extend(re.findall(r"`([^`]+)`", cells[3]))
+        elif names:
+            break
+    return names
+
+
+def test_every_component_named_in_the_component_pages_builds_by_its_name() -> None:
+    stems = sorted(path.stem for path in DEVICE_LIBRARY.glob("*.json"))
+    for page, marker in COMPONENT_PAGES:
+        names = _component_names_in_page(page, marker)
+        assert sorted(names) == stems, page
+        for name in names:
+            Detector(name)
+
+
+def test_every_model_name_in_the_component_pages_is_spelled_as_its_file() -> None:
+    spelled = {
+        path.stem.casefold(): path.stem for path in DEVICE_LIBRARY.glob("*.json")
+    }
+    for page, marker in COMPONENT_PAGES:
+        for name in _model_names_in_the_source_column(page, marker):
+            expected = spelled.get(name.casefold())
+            if expected is not None:
+                assert name == expected, (page, name, expected)

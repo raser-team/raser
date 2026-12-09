@@ -136,7 +136,7 @@ Users can configure the device JSON keys listed in the tables below; vacuum perm
 | Key | Default | Unit | Meaning |
 | --- | --- | --- | --- |
 | `det_name` | JSON filename stem (`path.stem`) | None | Detector name, assigned to `det_name` and `device` on construction |
-| `det_model` | None (required when accessing `capacitance` without `capacitance_pF`; required downstream) | None | Detector model identifier, one of `"planar"`, `"lgad"`, `"ilgad_planar"`, `"strip"`, `"lgadstrip"`, `"pixel"`, `"lgad_pixel"`, `"lgadpixel"`, `"3D_pixel"`, `"3D_column_series"`; when lowercased string contains `"3d"`, parallel-plate capacitance returns `None` |
+| `det_model` | None (required when accessing `capacitance` without `capacitance_pF`; required downstream) | None | Detector model identifier, one of `"planar"`, `"lgad"`, `"ilgad_planar"`, `"strip"`, `"lgadstrip"`, `"pixel"`, `"lgad_pixel"`, `"lgadpixel"`, `"3D_column_series"`; when lowercased string contains `"3d"`, parallel-plate capacitance returns `None` |
 | `material` | None (required for parallel-plate `capacitance` branch and downstream) | None | Semiconductor material: `"Si"`, `"SiC"`, `"Diamond"`, or `"GaN"`; the parallel-plate branch passes it to `Material(material)` in [model.md](model.md), where relative permittivity is defined only for `"Si"`, `"SiC"`, and `"Diamond"`, so `"GaN"` devices must provide `capacitance_pF` |
 | `l_x`, `l_y`, `l_z` | None (required) | $\mu\text{m}$ | Full detector dimensions along $x$, $y$, and $z$ ($z$ is thickness), used to construct `bound`, default electrode sizes, and default depletion depth |
 | `direct_edep` | Ordinary device if omitted | None | Set to `true` to record energy deposits directly. Electrode layout must be `"pad"` |
@@ -183,32 +183,32 @@ The device file has no `mesh` section: geometry (layer thicknesses, materials, a
 
 ### Library Components
 
-`src/raser/components/device/` contains the following 23 detector component files:
+`src/raser/components/device/` contains the following 22 detector component files:
 
 | Component Name | Description |
 | --- | --- |
-| `3D-LGAD` | Si `lgad_pixel` device |
+| `3D-LGAD` | Si `lgad_pixel` device; the Liu Manwen group (IMECAS) 3D detector in 8-inch CMOS-compatible processing on $30\ \mu\text{m}$ epitaxial silicon (M. Liu et al., `arXiv:2412.13016`; H. Ji, M. Liu et al., `arXiv:2510.10031`), field imported from Sentaurus TCAD |
 | `3d_column_series` | Si `3D_column_series` device |
-| `3d_pixel` | Si `3D_pixel` device |
-| `AlGaN_GaN_HEMT_TRANSPORT_V1` | GaN `planar` device |
+| `AlGaN_GaN_HEMT_TRANSPORT_V1` | GaN `planar` device; transport-model verification fixture (not a measured radiation detector) |
 | `CMOS_strip` | Si `strip` device |
 | `CMOS_strip_tcad` | Si `strip` device |
-| `DJLGAD_Ayyoub_1D_with_coefficient` | Si `lgad` device, 1D Ayyoub DJ-LGAD coefficient version (gain-layer Gaussian exponent includes `1/2`, peak `3.0e16 cm^-3`, standard deviation `0.17 um`) |
-| `DJLGAD_Ayyoub_Table1_1D` | Si `lgad` device, 1D Ayyoub Table 1 literature reproduction DJ-LGAD approximate model |
-| `general_pixel` | Si `pixel` device |
+| `SCIPP-DJ-LGAD-1D` | Si `lgad` device, 1D SCIPP DJ-LGAD with a default reverse bias of `+300 V` on the top electrode. See [device components](../components/device.md#built-in-components) for the gain-layer parameters and calculation results |
 | `general_strip` | Si `strip` device |
+| `HEPHY-SiC-AC-LGAD` | SiC `lgadstrip` device; AC-LGAD design extrapolated from the HEPHY Vienna / IMB-CNM 4H-SiC DC-LGAD layer stack (S. Onder et al., `arXiv:2510.14531`) |
 | `HPK-Si-LGAD` | Si `lgad` device |
 | `HPK-Si-PiN` | Si `planar` device |
-| `iLGAD` | Si `ilgad_planar` device |
+| `IMB-CNM-iLGAD` | Si `ilgad_planar` device |
 | `ITk-md8` | Si `planar` device |
 | `ITk-Si-strip` | Si `strip` device |
+| `LBNL-SiC-AC-LGAD` | SiC `lgad_pixel` device; LBNL / NCSU / BNL collaboration (T. Yang et al., `arXiv:2610.27535`; IEEE Electron Device Lett. 46 (2025) 845) |
+| `MIM-Diamond` | Diamond `planar` device; draft of a real in-group sample (peiyao), sample and part number still to be filled in |
 | `NJU-PiN` | SiC `planar` device |
-| `DJLGAD_Ayyoub_pixel` | Si `lgadpixel` device, 3×3 array of Ayyoub-style DJ-LGAD pixels (pitch `20 × 20 um`) |
+| `SCIPP-DJ-LGAD-3x3-pixel` | Si `lgadpixel` device, 3×3 array of SCIPP DJ-LGAD pixels (pitch `20 × 20 um`, extrapolated from the 1D design to a 3D pixel); the 3D mesh depends on the external `.msh` file `SCIPP-DJ-LGAD-3x3-pixel.msh` (not shipped with the library) |
 | `SICAR-1` | SiC `lgad` device |
 | `SICAR-1-PiN` | SiC `planar` device |
 | `SiC_DC-RSD_strip` | SiC `lgadstrip` device |
-| `DJLGAD_Ayyoub_strip` | Si `lgadstrip` device, 3-channel Ayyoub-style DJ-LGAD strip detector (pitch `20 um`) |
-| `TAICHU3` | Si `pixel` device |
+| `SCIPP-DJ-LGAD-3-strip` | Si `lgadstrip` device, 3-channel SCIPP DJ-LGAD strip detector (pitch `20 um`, extrapolated from the 1D design to a 2D strip layout) |
+| `TAICHU3` | Si `pixel` device; no built-in solver mesh is configured |
 
 ### Input/Output Files and Plot Outputs
 

@@ -2,6 +2,7 @@
   "det_name": "AlGaN_GaN_HEMT_TRANSPORT_V1",
   "det_model": "planar",
   "material": "GaN",
+  "comment": "Transport-model verification fixture, not a measured radiation detector: an exploratory electron-only 2D drift-diffusion branch with no paper calibration.",
   "l_x": 5000,
   "l_y": 5000,
   "l_z": 2.0,
