@@ -95,7 +95,7 @@ def _application(command: str) -> bool:
 def _context(kwargs):
     explicit = os.environ.get("RASER_PROJECT_PATH")
     if explicit:
-        project = Path(explicit)
+        project = Path(explicit).expanduser().resolve()
     else:
         argument = kwargs.get("_project")
         if argument is None:

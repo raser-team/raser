@@ -288,7 +288,7 @@ def active_project_root(
     if not (kwargs or {}).get("_inferred_project_root"):
         explicit = os.environ.get("RASER_PROJECT_PATH")
         if explicit:
-            return Path(explicit)
+            return Path(explicit).expanduser().resolve()
     is_app = (
         workflow.application or bool((kwargs or {}).get("_application"))
         if application is None

@@ -3503,3 +3503,11 @@ def test_explicit_project_path_is_respected_by_all_entries_and_app_callbacks(
     assert cli_raser.main(["status", str(app_dir)]) == 0
     assert cli_raser.main(["field", str(app_dir), "--dry-run"]) == 0
     assert seen and all(path == explicit for path in seen)
+
+    # A relative RASER_PROJECT_PATH is resolved from the caller's cwd before stage commands chdir.
+    seen.clear()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("RASER_PROJECT_PATH", "explicit_proj")
+    assert cli_raser.main(["deposit", str(app_dir), "--dry-run"]) == 0
+    assert cli_raser.main(["analysis", str(app_dir), "--dry-run"]) == 0
+    assert seen and all(path == explicit for path in seen)
