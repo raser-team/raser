@@ -160,8 +160,9 @@ The digitizer stage writes this module's output to `nodes/digitizer/<node_id>/di
 | `sampling_period` | `float64` | $\text{s}$ | Sampling period $T_s$ |
 | `lsb_V` | `float64` | $\text{V}$ | Voltage per code step $\text{LSB}$ |
 | `offset_V` | `float64` | $\text{V}$ | Center of the range $V_{\text{off}}$ |
-| `range_from` | string | none | Where the range came from: `"config"`, `"waveforms"`, or `"none"` |
-| `range_beyond` | integer | events | Events with sampled extrema outside `lower` or `upper` when the waveforms set the range; 0 when `range_from` is `"config"` or `"none"` |
+| `range_from` | string | none | Where the range came from: `"config"`, `"waveforms"`, `"ideal"`, or `"none"` |
+| `ideal` | boolean | none | Whether the ideal oscilloscope wrote the file; when true the file stores `voltage` and no `code` |
+| `range_beyond` | integer | events | Events with sampled extrema outside `lower` or `upper` when the waveforms set the range; 0 when `range_from` is `"config"`, `"ideal"`, or `"none"` |
 | `bits` | integer | bits | ADC bit depth $N$ |
 | `channels` | integer | count | Number of channels per unit |
 | `pre_window` | `float64` | $\text{s}$ | Pre-window length, copied verbatim from the `readout` file |
@@ -192,8 +193,8 @@ Reading and appending check the file layout: a written `ideal` must be a boolean
 
 See [Figures](../supports/figures.md) for style, file names, and locations.
 
-- `samples_<event>`: one for each of the first `plots` events that store waveforms. Each electrode going through `readout` has one line (the band-limited analog waveform, drawn at the bin centres of `readout`) and points of the same colour (the voltages converted back from codes by Eq. (5), drawn at their sampling times); the horizontal axis is time ($\text{ns}$), the vertical axis voltage ($\text{mV}$), and the legend gives the electrode names. Noise-only channels have no analog waveform and are not drawn here.
-- `codes`: one per node when `plots` is greater than `0`. A histogram of the codes of all samples in the node, one bin per code ($0$ to $2^N - 1$), including the codes of noise-only channels; the horizontal axis is the code, and the count axis is titled `Events` as the figure rules say: logarithmic when the bin counts differ widely, otherwise linear with integer ticks only. An event contributes the $K$ samples of each electrode it stores, so a bin counts samples. Clipped samples pile up at code $0$ or code $2^N - 1$.
+- `samples_<event>`: one for each of the first `plots` events that store waveforms. Each electrode going through `readout` has one line (the band-limited analog waveform, drawn at the bin centres of `readout`) and points of the same colour (the voltages converted back from codes by Eq. (5), or the stored voltages of an ideal digitizer, drawn at their sampling times); the horizontal axis is time ($\text{ns}$), the vertical axis voltage ($\text{mV}$), and the legend gives the electrode names. Noise-only channels have no analog waveform and are not drawn here.
+- `codes`: for a real digitizer, one per node when `plots` is greater than `0`; an ideal digitizer has no codes and draws none. A histogram of the codes of all samples in the node, one bin per code ($0$ to $2^N - 1$), including the codes of noise-only channels; the horizontal axis is the code, and the count axis is titled `Events` as the figure rules say: logarithmic when the bin counts differ widely, otherwise linear with integer ticks only. An event contributes the $K$ samples of each electrode it stores, so a bin counts samples. Clipped samples pile up at code $0$ or code $2^N - 1$.
 
 ## References
 

@@ -57,10 +57,10 @@ raser trig [路径]
 
 ### 执行流程
 
-1. 读 `digitizer` 节点的 `digitizer.h5`（按 `lsb_V`、`offset_V` 把量化码换回电压，单位 $\text{V}$），以及 `trigger` 段的触发条件或触发组件里的符合条件。
+1. 读 `digitizer` 节点的 `digitizer.h5`（真实数字化器按 `lsb_V`、`offset_V` 把量化码 `code` 换回电压，理想数字化器直接读电压 `voltage`，单位 $\text{V}$），以及 `trigger` 段的触发条件或触发组件里的符合条件。
 2. 边沿触发留空的 `slope`、`level_V` 按[由波形定电平](#由波形定电平)定好。
-3. 按触发条件逐个事例判断，决定哪些事例被记录：`trigger.device` 为 `null` 时用各位置示波器的边沿或码型触发，否则用独立触发设备的符合条件。式子见[触发（`core/trigger`）](../core/trigger.md)。
-4. 把被记录事例的事例号数据集 `event`（`int64`）和触发时刻 `trigger_time`（$\text{s}$）写进 `nodes/trigger/<节点号>/trigger.h5`（多位置实验里同节点下每个位置一个文件 `trigger.<位置>.h5`），并写出本环节的图 `trigger_amplitude`。
+3. 按触发条件逐个事例判断，决定哪些事例被记录：`trigger.device` 为 `null` 时用各位置示波器的边沿、码型触发或 `all` 模式，否则用独立触发设备的符合条件。式子见[触发（`core/trigger`）](../core/trigger.md)。
+4. 把被记录事例的事例号数据集 `event`（`int64`）和触发时刻 `trigger_time`（$\text{s}$）写进 `nodes/trigger/<节点号>/trigger.h5`（多位置实验里同节点下每个位置一个文件 `trigger.<位置>.h5`），边沿和码型触发另画本环节的图 `trigger_amplitude`；`all` 模式的 `trigger_time` 为 `NaN`，不画这张图。
 
 本环节节点的指纹由 `trigger` 段里用到的设置值、触发组件里用到的部分，以及上游 `digitizer` 节点的节点号组成。
 
@@ -105,7 +105,7 @@ raser trig [路径]
 
 ### 读写的文件
 
-- **读：`digitizer` 节点的 `digitizer.h5`**（多位置实验为 `digitizer.<位置>.h5`）：数字波形（量化码 `code` 与 `sampling_period`、`lsb_V`、`offset_V`、`bits` 等），由[数字化环节（`stages/digitizer`）](digitizer.md)写出，本环节只读。
+- **读：`digitizer` 节点的 `digitizer.h5`**（多位置实验为 `digitizer.<位置>.h5`）：数字波形（真实数字化器为量化码 `code` 与 `sampling_period`、`lsb_V`、`offset_V`、`bits` 等，理想数字化器为电压 `voltage` 与 `sampling_period`，属性 `ideal` 区分两者），由[数字化环节（`stages/digitizer`）](digitizer.md)写出，本环节只读。
 - **写：`nodes/trigger/<节点号>/trigger.h5`**（多位置实验为同节点下的 `trigger.<位置>.h5`）：被记录事例清单，含形状为 `(recorded,)`、类型 `int64`、无单位的数据集 `event`，存通过触发条件的事例编号；形状相同、类型 `float64` 的数据集 `trigger_time`（$\text{s}$），存触发时刻；属性 `events_seen` 为 `digitizer.h5` 里的事例总数；边沿触发另有属性 `slope`、`level_V`（$\text{V}$），是实际用的触发沿和电平，`slope_from`（`"config"` 或 `"pulse_edge"`）和 `level_from`（`"config"`、`"waveforms"` 或 `"none"`）记它们从哪里来，`"none"` 时 `level_V` 为 NaN；下游[事件重建环节（`stages/reconstruction`）](reconstruction.md)据此从 `digitizer.h5` 读取这些事例的数字波形。
 - **写：本环节的图与 `nodes/trigger/<节点号>/node.json`**：节点里另含本环节的图与 `node.json`，记下本环节的输入、代码版本、运行环境和运行状态。写到一半的节点带 `.part` 后缀，写完才改成正式的名字。
 - **写：`points.json` 与 `points/<点名>/trigger/<作业号>`**：参数表记各点 `trigger` 用的节点号；视图软链接指向 `../../../nodes/trigger/<节点号>`。

@@ -56,7 +56,7 @@ Two kinds of channels bypass `current` and `readout`, with `digitizer` directly 
 3. **Bandwidth and sampling**: Limit bandwidth according to the component's `response` (`"brickwall"` or `"none"`), and evaluate the voltage ($\text{V}$) via band-limited interpolation at sampling instants $t_k = t_0 + \varphi + k\,T_s + \delta_k$: $t_0$ is the event's `t0` in `readout.h5` ($\text{s}$), $T_s = 10^{-9}/$`digitizer.sampling_rate_GSps` ($\text{s}$), $\varphi$ is uniformly distributed on $[0, T_s)$, and $\delta_k$ is Gaussian aperture jitter with RMS `aperture_jitter_ps` ($\text{ps}$). Take $\lfloor n_{\text{bin}}\,\Delta t / T_s \rfloor$ samples per electrode ($n_{\text{bin}}$ and $\Delta t$ are the bin count and bin width of the event's `readout` waveform). See [Digitizer (`core/digitizer`)](../core/digitizer.md) for the equations.
 4. **Quantization**: $\text{LSB} = $`digitizer.full_scale_V`$/2^N$ ($\text{V}$), where $N$ is the component's `bits`; code $= \lfloor(V - $`digitizer.offset_V`$)/\text{LSB}\rfloor + 2^{N-1}$, clipped to $[0,\ 2^N - 1]$. The number of clipped points is recorded individually for each electrode.
 5. **Noise-only channels**: Channels listed as noise-only for that event draw noise at the sampling points from their noise spectrum assets and then quantize it; the sample count and clock phase are the same as for the other channels in the event. In multi-position experiments, when a slot is not hit in an event recorded by `deposit`, all electrodes of that slot are listed as noise-only channels with the same sample count and clock phase as the other slots in that event.
-6. **Write outputs**: Write the digital waveform file `digitizer.h5` and this stage's plots into the `digitizer` node (in multi-position experiments, each position's `digitizer.<position>.h5` contains all events recorded by `deposit`, with electrodes of events in which the slot is not hit marked `noise_only`). Two plot types are produced: one `samples_<event>` for each of the first `digitizer.plots` events that store waveforms (the bandwidth-filtered analog waveform overlaid with the digitized samples), and one `codes` per node (a histogram of codes); neither is drawn when `digitizer.plots` is `0`.
+6. **Write outputs**: Write the digital waveform file `digitizer.h5` and this stage's plots into the `digitizer` node (in multi-position experiments, each position's `digitizer.<position>.h5` contains all events recorded by `deposit`, with electrodes of events in which the slot is not hit marked `noise_only`). Two plot types are produced: one `samples_<event>` for each of the first `digitizer.plots` events that store waveforms (the bandwidth-filtered analog waveform overlaid with the digitized samples), and, for a real digitizer, one `codes` per node (a histogram of codes; an ideal digitizer has no codes and draws only `samples_<event>`); neither is drawn when `digitizer.plots` is `0`.
 
 ### Seed
 
@@ -97,13 +97,13 @@ Fixed instrument parameters come from the component file. To override them in `c
   | --- | --- | --- | --- | --- |
   | Attribute (`attrs`) | `electrodes` | `(outputs,)`, variable-length string array | None | Readout channel names, copied verbatim from `readout.h5` |
   | Attribute (`attrs`) | `sampling_period` | scalar, `float64` | $\text{s}$ | Sampling period $T_s$ |
-  | Attribute (`attrs`) | `lsb_V` | scalar, `float64` | $\text{V}$ | Voltage per step (LSB) |
-  | Attribute (`attrs`) | `offset_V` | scalar, `float64` | $\text{V}$ | Range center |
+  | Attribute (`attrs`) | `lsb_V` | scalar, `float64` | $\text{V}$ | Voltage per step (LSB); NaN for an ideal digitizer |
+  | Attribute (`attrs`) | `offset_V` | scalar, `float64` | $\text{V}$ | Range center; NaN for an ideal digitizer |
   | Attribute (`attrs`) | `range_from` | scalar, string | None | Where the range came from, `"config"`, `"waveforms"`, `"ideal"` or `"none"` (older sparse files lacking both `range_from` and `range_beyond` with complete, valid core attributes are read as `"config"`) |
   | Attribute (`attrs`) | `ideal` | scalar, boolean | None | Whether the file was written by the ideal oscilloscope, without codes |
   | Attribute (`attrs`) | `range_beyond` | scalar, integer | events | Events with sampled extrema outside `lower` or `upper` when the waveforms set the range; 0 when `range_from` is `"config"`, `"ideal"` or `"none"` (read as `0` for those older sparse files) |
-  | Attribute (`attrs`) | `bits` | scalar, integer | bits | ADC resolution $N$ |
-  | Attribute (`attrs`) | `channels` | scalar, integer | count | Number of channels per unit |
+  | Attribute (`attrs`) | `bits` | scalar, integer | bits | ADC resolution $N$; 0 for an ideal digitizer |
+  | Attribute (`attrs`) | `channels` | scalar, integer | count | Number of channels per unit; 0 for an ideal digitizer |
   | Attribute (`attrs`) | `pulse_edge` | `(outputs,)`, variable-length string array | None | Pulse edge direction matching `electrodes` one-to-one, copied verbatim from `readout.h5` |
   | Attribute (`attrs`) | `pre_window` | scalar, `float64` | $\text{s}$ | Pre-window length, copied verbatim from `readout.h5` |
   | Attribute (`attrs`) | `device` | scalar, string | None | Name of the digitizer component used |
@@ -118,6 +118,6 @@ Fixed instrument parameters come from the component file. To override them in `c
   | Dataset (`datasets`) | `voltage` | `(sum(stored * count),)`, `float64` | $\text{V}$ | Stored voltages flattened as `code`; an ideal digitizer only, with the attribute `ideal` true |
 
   Converting codes back to voltage: $V = (\texttt{code} - 2^{N-1} + 0.5)\cdot\texttt{lsb\_V} + \texttt{offset\_V}$ (in $\text{V}$), where $N$ is the attribute `bits`; for each electrode with a stored waveform, the nominal time of the $k$-th sample (0-based) is that electrode's `t0` $+ k\cdot$`sampling_period` (in $\text{s}$). For the $i$-th event (0-based), its codes start at the sum of `stored * count` over the preceding $i$ events in `code`, containing `count` points for each electrode listed in that event's `index` slice.
-- **Write: plots of this stage**: `samples_<event>` and `codes`, stored in `plots/` of this stage's node; see [Figures](../supports/figures.md) for style.
+- **Write: plots of this stage**: `samples_<event>` and `codes` (`codes` for a real digitizer only), stored in `plots/` of this stage's node; see [Figures](../supports/figures.md) for style.
 - **Write: `nodes/digitizer/<node_id>/node.json`**: Records the inputs of this stage, code version, runtime environment, and run status. A partially written node carries the `.part` suffix and is renamed to its final name only after writing finishes.
 - **Write: `points.json` and `points/<point>/digitizer/<job>`**: The parameter table records the `digitizer` node ID used by each point; the view symlink points to `../../../nodes/digitizer/<node_id>`.

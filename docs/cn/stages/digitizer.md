@@ -56,7 +56,7 @@ $$Q_1', Q_3' = \operatorname{percentile}(m, [25, 75]),\qquad \text{lower} = \min
 3. **带宽与采样**：按组件的 `response`（`"brickwall"` 或 `"none"`）限带宽，在采样时刻 $t_k = t_0 + \varphi + k\,T_s + \delta_k$ 按带限插值取电压（$\text{V}$）：$t_0$ 为 `readout.h5` 里该事例的 `t0`（$\text{s}$），$T_s = 10^{-9}/$`digitizer.sampling_rate_GSps`（$\text{s}$），$\varphi$ 在 $[0, T_s)$ 上均匀分布，$\delta_k$ 是均方根为 `aperture_jitter_ps`（$\text{ps}$）的高斯孔径抖动。每个电极取 $\lfloor n_{\text{bin}}\,\Delta t / T_s \rfloor$ 个点（$n_{\text{bin}}$、$\Delta t$ 为该事例 `readout` 波形的箱数和箱宽）。式子见[数字化器（`core/digitizer`）](../core/digitizer.md)。
 4. **量化**：$\text{LSB} = $`digitizer.full_scale_V`$/2^N$（$\text{V}$），$N$ 为组件的 `bits`；码 $= \lfloor(V - $`digitizer.offset_V`$)/\text{LSB}\rfloor + 2^{N-1}$，截到 $[0,\ 2^N - 1]$。每个电极被截的点数逐个记下。
 5. **纯噪声道**：该事例列为纯噪声的道按其噪声谱资产抽出采样点上的噪声，再量化；点数和时钟相位与同一事例的其他道相同。多位置实验里，某槽位在 `deposit` 记录的某个事例未命中时，该槽位的全部电极均列为纯噪声道，点数、时钟相位与同一事例其他槽位相同。
-6. **写出**：把数字波形文件 `digitizer.h5` 和本环节的图写进 `digitizer` 节点（多位置实验里每个位置的 `digitizer.<位置>.h5` 含 `deposit` 记录的全部事例，未命中的事例其电极标 `noise_only`）。图有两种：前 `digitizer.plots` 个存了波形的事例各一张 `samples_<事例号>`（带宽滤波后的模拟波形叠上数字化后的样点），以及每个节点一张 `codes`（码的直方图）；`digitizer.plots` 为 `0` 时都不画。
+6. **写出**：把数字波形文件 `digitizer.h5` 和本环节的图写进 `digitizer` 节点（多位置实验里每个位置的 `digitizer.<位置>.h5` 含 `deposit` 记录的全部事例，未命中的事例其电极标 `noise_only`）。图有两种：前 `digitizer.plots` 个存了波形的事例各一张 `samples_<事例号>`（带宽滤波后的模拟波形叠上数字化后的样点），以及真实数字化器每个节点一张 `codes`（码的直方图；理想数字化器没有码，只画 `samples_<事例号>`）；`digitizer.plots` 为 `0` 时都不画。
 
 ### 种子
 
@@ -97,13 +97,13 @@ $$Q_1', Q_3' = \operatorname{percentile}(m, [25, 75]),\qquad \text{lower} = \min
   | --- | --- | --- | --- | --- |
   | 属性（`attrs`） | `electrodes` | `(outputs,)`，变长字符串数组 | 无 | 读出通道名，照抄 `readout.h5` |
   | 属性（`attrs`） | `sampling_period` | 标量，`float64` | $\text{s}$ | 采样间隔 $T_s$ |
-  | 属性（`attrs`） | `lsb_V` | 标量，`float64` | $\text{V}$ | 每档电压 LSB |
-  | 属性（`attrs`） | `offset_V` | 标量，`float64` | $\text{V}$ | 量程中心 |
+  | 属性（`attrs`） | `lsb_V` | 标量，`float64` | $\text{V}$ | 每档电压 LSB；理想数字化器为 NaN |
+  | 属性（`attrs`） | `offset_V` | 标量，`float64` | $\text{V}$ | 量程中心；理想数字化器为 NaN |
   | 属性（`attrs`） | `range_from` | 标量，字符串 | 无 | 量程的来源，`"config"`、`"waveforms"`、`"ideal"` 或 `"none"`（读回同时缺 `range_from` 与 `range_beyond` 且核心属性齐全有效的旧稀疏文件时视为 `"config"`） |
   | 属性（`attrs`） | `ideal` | 标量，布尔 | 无 | 是否由理想示波器写出、没有码 |
   | 属性（`attrs`） | `range_beyond` | 标量，整数 | 个 | 由波形定量程时，采样极值超出 `lower` 或 `upper` 的事例数；`range_from` 为 `"config"`、`"ideal"` 或 `"none"` 时为 0（读回上述旧稀疏文件时视为 `0`） |
-  | 属性（`attrs`） | `bits` | 标量，整数 | 位 | ADC 位数 $N$ |
-  | 属性（`attrs`） | `channels` | 标量，整数 | 个 | 一台设备的通道数 |
+  | 属性（`attrs`） | `bits` | 标量，整数 | 位 | ADC 位数 $N$；理想数字化器为 0 |
+  | 属性（`attrs`） | `channels` | 标量，整数 | 个 | 一台设备的通道数；理想数字化器为 0 |
   | 属性（`attrs`） | `pulse_edge` | `(outputs,)`，变长字符串数组 | 无 | 与 `electrodes` 一一对应的脉冲方向，照抄 `readout.h5` |
   | 属性（`attrs`） | `pre_window` | 标量，`float64` | $\text{s}$ | 前段长度，照抄 `readout.h5` |
   | 属性（`attrs`） | `device` | 标量，字符串 | 无 | 所用的数字化器组件名 |
@@ -118,6 +118,6 @@ $$Q_1', Q_3' = \operatorname{percentile}(m, [25, 75]),\qquad \text{lower} = \min
   | 数据集（`datasets`） | `voltage` | `(sum(stored * count),)`，`float64` | $\text{V}$ | 按 `code` 的方式展开的电压；只有理想数字化器，属性 `ideal` 为真 |
 
   码换回电压：$V = (\texttt{code} - 2^{N-1} + 0.5)\cdot\texttt{lsb\_V} + \texttt{offset\_V}$（单位 $\text{V}$），其中 $N$ 为属性 `bits`；每个存了波形的电极第 $k$ 个点（从 `0` 起）的标称时刻为该电极对应的 `t0` $+ k\cdot$`sampling_period`（单位 $\text{s}$）。第 $i$ 个事例（从 `0` 起）的码从 `code` 里前 $i$ 个事例 `stored * count` 之和处起，依次是该事例 `index` 所列各电极的 `count` 个点。
-- **写：本环节的图**：`samples_<事例号>` 和 `codes`，放在本环节节点的 `plots/` 里，样式见[出图](../supports/figures.md)。
+- **写：本环节的图**：`samples_<事例号>` 和 `codes`（`codes` 只有真实数字化器），放在本环节节点的 `plots/` 里，样式见[出图](../supports/figures.md)。
 - **写：`nodes/digitizer/<节点号>/node.json`**：记下本环节的输入、代码版本、运行环境和运行状态。写到一半的节点带 `.part` 后缀，写完才改成正式的名字。
 - **写：`points.json` 与 `points/<点名>/digitizer/<作业号>`**：参数表记各点 `digitizer` 用的节点号；视图软链接指向 `../../../nodes/digitizer/<节点号>`。
