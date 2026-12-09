@@ -49,9 +49,9 @@ def _half_rc_nodes(**layer):
 
 
 def _build(over, layer, strips=None):
-    content = json.loads(device_file("SiC_LGAD_strip").read_text(encoding="utf-8"))
+    content = json.loads(device_file("SiC_DC-RSD_strip").read_text(encoding="utf-8"))
     return Detector(
-        "SiC_LGAD_strip",
+        "SiC_DC-RSD_strip",
         {
             **content,
             "read_ele_num": 20,

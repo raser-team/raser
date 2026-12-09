@@ -24,7 +24,7 @@ def _resistive_strips(tmp_path):
     strips 1000 um long on the RC nodes 2 to 4 and 15 to 17 (from 0), and a
     currents file with 1 fC on the RC node 7, node8 by its name, 25 um from the
     edge of the left strip and 75 um from that of the right one."""
-    device = json.loads(device_file("SiC_LGAD_strip").read_text(encoding="utf-8"))
+    device = json.loads(device_file("SiC_DC-RSD_strip").read_text(encoding="utf-8"))
     device.update(
         {
             "read_ele_num": 20,
@@ -47,7 +47,7 @@ def _resistive_strips(tmp_path):
         EventCurrents(0, 0.0, current, current.sum(axis=1) * DT_S, 0.0),
     )
     return {
-        "det_name": "SiC_LGAD_strip",
+        "det_name": "SiC_DC-RSD_strip",
         "_files": {"device": device},
         "_node_paths": {"current": tmp_path, "readout": tmp_path},
         "amplifier": "Termination50",

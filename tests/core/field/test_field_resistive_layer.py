@@ -152,9 +152,9 @@ def test_pads_coupled_to_a_grounded_layer_carry_no_net_charge():
 def _rsd_strips(**layer):
     """A device of RC nodes 10 um wide and 1000 um long, with 12.3 fF each, and
     the two strips of the tests above on its resistive layer."""
-    content = json.loads(device_file("SiC_LGAD_strip").read_text(encoding="utf-8"))
+    content = json.loads(device_file("SiC_DC-RSD_strip").read_text(encoding="utf-8"))
     return Detector(
-        "SiC_LGAD_strip",
+        "SiC_DC-RSD_strip",
         {
             **content,
             "p_x": 10,
@@ -201,10 +201,10 @@ def test_sheet_resistance_of_the_implanted_layer_where_the_device_gives_none():
 
 
 def test_pads_of_a_device_are_coupled_through_the_dielectric_it_gives():
-    content = json.loads(device_file("SiC_LGAD_strip").read_text(encoding="utf-8"))
+    content = json.loads(device_file("SiC_DC-RSD_strip").read_text(encoding="utf-8"))
     content.pop("read_ele_num")
     device = Detector(
-        "SiC_LGAD_strip",
+        "SiC_DC-RSD_strip",
         {
             **content,
             "electrodes": "pixel",
@@ -353,3 +353,23 @@ def test_the_charge_under_a_pad_of_the_hephy_sic_ac_lgad_leaves_through_its_grou
     peaks = np.abs(voltage).max(axis=1)
     assert peaks[1] > 2 * peaks[0]
     assert peaks[1] > 2 * peaks[2]
+
+
+def test_sic_dc_rsd_strip_uses_default_sheet_resistance_and_allows_override():
+    device = Detector("SiC_DC-RSD_strip")
+
+    assert sheet_resistance(device) == (1000.0, "device file")
+    assert sheet_resistance(device, chosen_ohm=2500.0) == (2500.0, "chosen")
+
+    rc_nodes = [f"node{k}" for k in range(1, device.read_ele_num + 1)]
+    circuit, values = device_row(device, rc_nodes)
+
+    assert values["sheet_resistance"] == {"ohm": 1000.0, "from": "device file"}
+    assert list(circuit.sources) == rc_nodes
+    assert list(circuit.outputs) == ["top1", "top2", "top3"]
+
+    # RC node 6 (index 6, 130 um) lies between top1 (3..5, up to 120 um) and
+    # top2 (9..11, from 180 um), closer to top1; all charge leaves through the strips.
+    charges = _charges(circuit, "node7")
+    assert sum(charges) == pytest.approx(1.0, rel=0.01)
+    assert charges[0] > charges[1] > charges[2] > 0.0
