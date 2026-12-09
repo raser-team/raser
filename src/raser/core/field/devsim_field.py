@@ -7,6 +7,7 @@
 @Version :   3.0
 '''
 
+import itertools
 import json
 import pickle
 import os
@@ -25,6 +26,7 @@ from .gradient import gradient
 from .interpolation import interpolate_1d
 from .interpolation import interpolate_2d
 from .interpolation import interpolate_3d
+from .interpolation import resampled_axes_3d
 from raser.supports.paths import project_path
 ROOT.gROOT.SetBatch(True)
 
@@ -37,6 +39,108 @@ resolution_default_1d = {'z': 0.05, 'x': 10000.0, 'y': 10000.0}
 resolution_default_2d = {'z': 0.1, 'x': 0.5, 'y': 10000.0}
 resolution_default_plugin_2d = {'x': 0.1, 'y': 0.1, 'z': 10000.0}
 resolution_default_3d = {'z': 0.5, 'x': 1, 'y': 1}
+
+
+def _breakdown_of_segment(field, width, alpha_n, alpha_p):
+    """The breakdown integral of one run of intervals whose field has one
+    sign [V/cm], with the coefficients at those intervals: log K at the
+    nodes of the run and the integral, both counted from the face the
+    electrons leave by within this run."""
+    rate = alpha_n - alpha_p
+    steps = rate * width
+    if field[0] > 0:
+        # electrons drift against the field, towards smaller depths
+        log_growth = np.concatenate([[0.0], np.cumsum(steps)])
+        nearer = log_growth[:-1]
+    else:
+        # electrons drift along the field, towards larger depths
+        log_growth = np.concatenate([np.cumsum(steps[::-1])[::-1], [0.0]])
+        nearer = log_growth[1:]
+    # Evaluate each interval's contribution in log space when needed so an
+    # interval with alpha_p == 0 behind a large accumulated log_growth never
+    # produces 0 * inf = nan and lets breakdown pass undetected.
+    det = 0.0
+    for ap, r, w, s, n in zip(alpha_p, rate, width, steps, nearer):
+        if ap <= 0.0:
+            continue
+        if s == 0.0:
+            log_within = math.log(w)
+        elif s > 50.0:
+            log_within = s - math.log(r)
+        else:
+            within = math.expm1(s) / r
+            if within <= 0.0:
+                continue
+            log_within = math.log(within)
+        log_term = math.log(ap) + n + log_within
+        if log_term > 709.0:
+            det = math.inf
+            break
+        det += math.exp(log_term)
+    return log_growth, float(det)
+
+
+def _same_sign_segments(field):
+    """The runs of intervals with one sign of a field [V/cm], as pairs
+    (first, end): a zero-field interval separates the runs and closes the
+    one it interrupts, and a change of sign starts a new run."""
+    segments = []
+    start = None
+    sign = 0
+    for index, value in enumerate(field):
+        if value == 0.0:
+            if start is not None:
+                segments.append((start, index))
+                start = None
+            continue
+        here = 1 if value > 0 else -1
+        if start is None:
+            start, sign = index, here
+        elif here != sign:
+            segments.append((start, index))
+            start, sign = index, here
+    if start is not None:
+        segments.append((start, len(field)))
+    return segments
+
+
+def _breakdown_along(depths, potential, cal_coefficient, temperature):
+    """The breakdown integral along one line of depth nodes [cm] with the
+    potential [V] at them: the field in every interval [V/cm], log(1 + G)
+    at the two ends of every interval, and the integral.
+
+    The potential is linear between two nodes, so the field is constant in
+    each interval, and both integrals are exact for it. Where the field
+    changes sign or passes through zero, the column is split into runs of
+    one sign, each is integrated with the direction of its own field, and
+    the largest run integral is returned: a run's carriers drift within it
+    and cannot multiply in the run on the other side of the zero field.
+    The gain G of a pair made in a run is K / (1 - I) - 1 with K counted
+    from the face its electrons leave by and I the integral of that run;
+    a pair made where the field is zero does not drift and has no gain.
+    An integral that is not a number makes the returned integral NaN.
+    """
+    if len(depths) < 2:
+        raise ValueError(
+            "at least two depth nodes are required for a breakdown integral"
+        )
+    width = np.diff(depths)
+    field = -np.diff(potential) / width  # V/cm
+    alpha_n = np.array([cal_coefficient(abs(E), -1, temperature) for E in field])
+    alpha_p = np.array([cal_coefficient(abs(E), +1, temperature) for E in field])
+    log_gain = np.zeros((len(field), 2))
+    dets = [0.0]
+    for start, end in _same_sign_segments(field):
+        log_growth, det = _breakdown_of_segment(
+            field[start:end], width[start:end], alpha_n[start:end], alpha_p[start:end]
+        )
+        dets.append(det)
+        below = math.log1p(-det) if det < 1 else math.nan
+        log_gain[start:end, 0] = log_growth[:-1] - below
+        log_gain[start:end, 1] = log_growth[1:] - below
+    det = math.nan if any(math.isnan(det) for det in dets) else max(dets)
+    return field, log_gain, float(det)
+
 
 class DevsimField:
     def __init__(self, device_name, voltage, read_out_contact, irradiation_flux=0,
@@ -196,6 +300,11 @@ class DevsimField:
         )
         self.potential_ranges = list(zip(points.min(axis=0).tolist(), points.max(axis=0).tolist()))
         self.potential_points = points
+        self.potential_values = np.asarray(PotentialNotUniform['values'], dtype=float)
+        # what was derived from the potential before belongs to the old one
+        self.e_field_cache = {}
+        self._breakdown_cache = {}
+        self._planar_gain = None
 
     def set_w_p(self, WeightingPotentialFiles):
         self.WeightingPotential = []
@@ -484,8 +593,12 @@ class DevsimField:
         many more pairs it becomes. The pairs made in front of the gain layer
         send the other carrier through it, and have another gain."""
         self._integrate_planar_gain(my_d)
-        nodes, log_growth, det = self._planar_gain_profile
-        return float(np.exp(np.interp(z * 1e-4, nodes, log_growth)) / (1 - det) - 1)
+        nodes, log_gain = self._planar_gain_profile
+        # the interval the depth lies in, with log(1 + G) linear across it
+        depth = min(max(z * 1e-4, nodes[0]), nodes[-1])
+        m = min(int(np.searchsorted(nodes, depth, side="right")) - 1, len(nodes) - 2)
+        share = (depth - nodes[m]) / (nodes[m + 1] - nodes[m])
+        return float(math.expm1(log_gain[m, 0] + share * (log_gain[m, 1] - log_gain[m, 0])))
 
     def _integrate_planar_gain(self, my_d):
         """One integration through the whole depth, along the line through the
@@ -510,10 +623,7 @@ class DevsimField:
         potential = np.array(
             [self.get_potential(0.5 * my_d.l_x, 0.5 * my_d.l_y, depth * 1e4) for depth in z], dtype=float
         )
-        width = np.diff(z)
-        field = -np.diff(potential) / width  # V/cm
-        alpha_n = np.array([cal_coefficient(abs(E), -1, my_d.temperature) for E in field])
-        alpha_p = np.array([cal_coefficient(abs(E), +1, my_d.temperature) for E in field])
+        field, log_gain, det = _breakdown_along(z, potential, cal_coefficient, my_d.temperature)
 
         # The gain layer is where the field is strongest, and the multiplied
         # carriers start from the middle of that interval.
@@ -525,20 +635,10 @@ class DevsimField:
         # towards the face the layer lies at.
         layer_at_front = z[strongest] + z[strongest + 1] <= z[0] + z[-1]
         self._planar_gain_carrier = -1 if electrons_to_front == layer_at_front else +1
-
-        # K at the nodes, counted from the face the electrons leave by. Both
-        # integrals are exact for a field that is constant in each interval.
-        rate = alpha_n - alpha_p
-        steps = rate * width
-        if electrons_to_front:
-            log_growth = np.concatenate([[0.0], np.cumsum(steps)])
-            nearer = log_growth[:-1]
-        else:
-            log_growth = np.concatenate([np.cumsum(steps[::-1])[::-1], [0.0]])
-            nearer = log_growth[1:]
-        even = rate == 0
-        within = np.where(even, width, np.expm1(steps) / np.where(even, 1.0, rate))
-        det = float(np.sum(alpha_p * np.exp(nearer) * within))  # determinant of breakdown
+        if math.isnan(det):
+            raise ValueError(
+                "the breakdown integral of {} at {} V is not a number".format(self.name, self.voltage)
+            )
         if det >= 1:
             raise ValueError(
                 "{} breaks down at {} V: the breakdown integral is {:.4g}, not below 1".format(
@@ -546,10 +646,10 @@ class DevsimField:
                 )
             )
 
-        # K at every node comes with the one integration
-        self._planar_gain_profile = (z, log_growth, det)
-        bulk = log_growth[-1] if layer_at_front else log_growth[0]
-        self._planar_gain = float(np.exp(bulk) / (1 - det) - 1)
+        # the gain at every depth comes with the one integration
+        self._planar_gain_profile = (z, log_gain)
+        bulk = log_gain[-1, 1] if layer_at_front else log_gain[0, 0]
+        self._planar_gain = float(math.expm1(bulk))
 
     def planar_gain_depth(self, my_d):
         """The depth in um that the carriers of the planar gain start from:
@@ -562,6 +662,450 @@ class DevsimField:
         -1 for electrons, +1 for holes. They drift from the bulk into the gain layer."""
         self.planar_gain(my_d)
         return self._planar_gain_carrier
+
+    def _raw_peak_field(self):
+        """The largest axial field |dpsi/dz| [V/cm] estimated from local
+        weighted linear least-squares gradient fits over neighbouring nodes
+        of the stored potential cloud, before resampling onto a regular grid.
+        For any uniform linear potential this recovers |dpsi/dz| exactly."""
+        points = np.asarray(self.potential_points, dtype=float)
+        values = np.asarray(self.potential_values, dtype=float)
+        if len(points) < 2 or len(values) != len(points):
+            return 0.0
+        depth = self.axes.index("z")
+        span = float(points[:, depth].max() - points[:, depth].min())
+        if span <= 0.0:
+            return 0.0
+
+        n, dim = points.shape
+        k0 = min(n, 16)
+        tree = cKDTree(points)
+        _, idx0 = tree.query(points, k=k0)
+        nbrs = np.asarray(idx0, dtype=int).reshape(n, k0)
+
+        # When lateral spacing is finer than depth spacing, the nearest k0
+        # neighbours can all lie in one z-plane; supplement out-of-plane nodes.
+        dz0 = np.abs(points[nbrs, depth] - points[:, depth, None])
+        needs_z = np.max(dz0, axis=1) <= 1e-9 * span
+        if np.any(needs_z):
+            def supplement_out_of_plane():
+                k_out = min(n, 8)
+                idx_out = np.full((n, k_out), -1, dtype=int)
+                z = points[:, depth]
+                order = np.argsort(z, kind="mergesort")
+                z_sorted = z[order]
+                z_tol = 1e-12 * span
+                plane_tol = 1e-9 * span
+
+                breaks = np.flatnonzero(np.diff(z_sorted) > z_tol) + 1
+                starts = np.concatenate(([0], breaks))
+                ends = np.concatenate((breaks, [n]))
+                if np.any(z_sorted[ends - 1] - z_sorted[starts] > z_tol):
+                    refined_starts, refined_ends = [], []
+                    for s, e in zip(starts, ends):
+                        cur, end_i = int(s), int(e)
+                        while cur < end_i:
+                            if z_sorted[end_i - 1] - z_sorted[cur] <= z_tol:
+                                refined_starts.append(cur)
+                                refined_ends.append(end_i)
+                                break
+                            nxt = cur + int(
+                                np.searchsorted(
+                                    z_sorted[cur:end_i],
+                                    z_sorted[cur] + z_tol,
+                                    side="right",
+                                )
+                            )
+                            refined_starts.append(cur)
+                            refined_ends.append(nxt)
+                            cur = nxt
+                    starts = np.asarray(refined_starts, dtype=int)
+                    ends = np.asarray(refined_ends, dtype=int)
+
+                num_layers = len(starts)
+                layer_z_min = z_sorted[starts]
+                layer_z_max = z_sorted[ends - 1]
+                layer_nodes = [order[s:e] for s, e in zip(starts, ends)]
+                layer_trees: dict[int, cKDTree] = {}
+
+                node_layer = np.empty(n, dtype=int)
+                node_layer[order] = np.repeat(np.arange(num_layers), ends - starts)
+
+                coplanar = np.flatnonzero(needs_z)
+                coplanar_order = np.argsort(node_layer[coplanar], kind="mergesort")
+                coplanar_sorted = coplanar[coplanar_order]
+                coplanar_layers = node_layer[coplanar_sorted]
+                group_breaks = np.flatnonzero(np.diff(coplanar_layers)) + 1
+                group_starts = np.concatenate(([0], group_breaks))
+                group_ends = np.concatenate((group_breaks, [len(coplanar_sorted)]))
+
+                def query_layer(nb, query_pts):
+                    nb_nodes = layer_nodes[nb]
+                    m = len(query_pts)
+                    if len(nb_nodes) <= k_out:
+                        cand_d = np.linalg.norm(
+                            query_pts[:, None, :] - points[nb_nodes][None, :, :],
+                            axis=-1,
+                        )
+                        cand_idx = np.broadcast_to(
+                            nb_nodes[None, :], (m, len(nb_nodes))
+                        )
+                        return cand_d, cand_idx
+                    nb_tree = layer_trees.get(nb)
+                    if nb_tree is None:
+                        nb_tree = cKDTree(points[nb_nodes])
+                        layer_trees[nb] = nb_tree
+                    cand_d, q = nb_tree.query(query_pts, k=k_out)
+                    cand_d = np.asarray(cand_d, dtype=float).reshape(m, k_out)
+                    q = np.asarray(q, dtype=int).reshape(m, k_out)
+                    return cand_d, nb_nodes[q]
+
+                def query_critical_layer(nb, g, query_pts, query_z):
+                    nb_nodes = layer_nodes[nb]
+                    m = len(query_pts)
+                    if len(nb_nodes) <= k_out or m * len(nb_nodes) <= 65536:
+                        dz = np.abs(z[nb_nodes][None, :] - query_z[:, None])
+                        valid_mask = dz > plane_tol
+                        cand_d = np.linalg.norm(
+                            query_pts[:, None, :] - points[nb_nodes][None, :, :],
+                            axis=-1,
+                        )
+                        cand_d = np.where(valid_mask, cand_d, np.inf)
+                        cand_idx = np.where(valid_mask, nb_nodes[None, :], -1)
+                        return cand_d, cand_idx
+
+                    cand_d = np.full((m, k_out), np.inf, dtype=float)
+                    cand_idx = np.full((m, k_out), -1, dtype=int)
+                    above = nb > g
+                    if above:
+                        all_valid = (layer_z_min[nb] - query_z) > plane_tol
+                        none_valid = (layer_z_max[nb] - query_z) <= plane_tol
+                    else:
+                        all_valid = (query_z - layer_z_max[nb]) > plane_tol
+                        none_valid = (query_z - layer_z_min[nb]) <= plane_tol
+
+                    if np.any(all_valid):
+                        d_all, idx_all = query_layer(nb, query_pts[all_valid])
+                        cand_d[all_valid] = d_all
+                        cand_idx[all_valid] = idx_all
+
+                    some_rows = np.flatnonzero(~all_valid & ~none_valid)
+                    if len(some_rows) == 0:
+                        return cand_d, cand_idx
+
+                    nb_z = z[nb_nodes]
+                    nb_len = len(nb_nodes)
+                    cuts: dict[int, list[int]] = {}
+                    for row in some_rows:
+                        q_z = float(query_z[row])
+                        if above:
+                            cut = int(np.searchsorted(nb_z, q_z + plane_tol, side="left"))
+                            while cut > 0 and nb_z[cut - 1] - q_z > plane_tol:
+                                cut -= 1
+                            while cut < nb_len and nb_z[cut] - q_z <= plane_tol:
+                                cut += 1
+                        else:
+                            cut = int(np.searchsorted(nb_z, q_z - plane_tol, side="right"))
+                            while cut < nb_len and q_z - nb_z[cut] > plane_tol:
+                                cut += 1
+                            while cut > 0 and q_z - nb_z[cut - 1] <= plane_tol:
+                                cut -= 1
+                        cuts.setdefault(cut, []).append(int(row))
+
+                    for cut, rows_list in cuts.items():
+                        valid_nodes = nb_nodes[cut:] if above else nb_nodes[:cut]
+                        if len(valid_nodes) == 0:
+                            continue
+                        rows_arr = np.asarray(rows_list, dtype=int)
+                        sub_pts = query_pts[rows_arr]
+                        if len(valid_nodes) <= k_out:
+                            d_c = np.linalg.norm(
+                                sub_pts[:, None, :] - points[valid_nodes][None, :, :],
+                                axis=-1,
+                            )
+                            cand_d[rows_arr, : len(valid_nodes)] = d_c
+                            cand_idx[rows_arr, : len(valid_nodes)] = valid_nodes
+                        elif len(rows_arr) * len(valid_nodes) <= 65536:
+                            d_c = np.linalg.norm(
+                                sub_pts[:, None, :] - points[valid_nodes][None, :, :],
+                                axis=-1,
+                            )
+                            pick = np.argpartition(d_c, k_out - 1, axis=1)[:, :k_out]
+                            cand_d[rows_arr] = np.take_along_axis(d_c, pick, axis=1)
+                            cand_idx[rows_arr] = valid_nodes[pick]
+                        else:
+                            sub_tree = cKDTree(points[valid_nodes])
+                            d_c, q_c = sub_tree.query(sub_pts, k=k_out)
+                            cand_d[rows_arr] = np.asarray(d_c, dtype=float).reshape(
+                                len(rows_arr), k_out
+                            )
+                            q_c = np.asarray(q_c, dtype=int).reshape(len(rows_arr), k_out)
+                            cand_idx[rows_arr] = valid_nodes[q_c]
+                    return cand_d, cand_idx
+
+                for gs, ge in zip(group_starts, group_ends):
+                    g = int(coplanar_layers[gs])
+                    group = coplanar_sorted[gs:ge]
+                    m = len(group)
+                    query_pts = points[group]
+                    query_z = z[group]
+                    best_d = np.full((m, k_out), np.inf, dtype=float)
+                    best_idx = np.full((m, k_out), -1, dtype=int)
+
+                    lo = g - 1
+                    hi = g + 1
+                    while True:
+                        while lo >= 0 and layer_z_max[g] - layer_z_min[lo] <= plane_tol:
+                            lo -= 1
+                        while (
+                            hi < num_layers
+                            and layer_z_max[hi] - layer_z_min[g] <= plane_tol
+                        ):
+                            hi += 1
+
+                        bound = float(np.max(best_d[:, -1]))
+                        lo_min_gap = 0.0
+                        if lo >= 0:
+                            lo_min_gap = max(0.0, float(layer_z_min[g] - layer_z_max[lo]))
+                            if lo_min_gap >= bound:
+                                lo = -1
+                        hi_min_gap = 0.0
+                        if hi < num_layers:
+                            hi_min_gap = max(0.0, float(layer_z_min[hi] - layer_z_max[g]))
+                            if hi_min_gap >= bound:
+                                hi = num_layers
+
+                        if lo < 0 and hi >= num_layers:
+                            break
+
+                        if lo >= 0 and (hi >= num_layers or lo_min_gap <= hi_min_gap):
+                            nb = lo
+                            min_gap = lo_min_gap
+                            lo -= 1
+                        else:
+                            nb = hi
+                            min_gap = hi_min_gap
+                            hi += 1
+
+                        if min_gap > plane_tol:
+                            cand_d, cand_idx = query_layer(nb, query_pts)
+                        else:
+                            cand_d, cand_idx = query_critical_layer(
+                                nb, g, query_pts, query_z
+                            )
+
+                        merged_d = np.concatenate((best_d, cand_d), axis=1)
+                        merged_idx = np.concatenate((best_idx, cand_idx), axis=1)
+                        pick = np.argpartition(merged_d, k_out - 1, axis=1)[:, :k_out]
+                        best_d = np.take_along_axis(merged_d, pick, axis=1)
+                        best_idx = np.take_along_axis(merged_idx, pick, axis=1)
+
+                    idx_out[group] = np.where(np.isfinite(best_d), best_idx, -1)
+
+                return idx_out
+
+            nbrs = np.concatenate([nbrs, supplement_out_of_plane()], axis=1)
+
+        def fit_gradients(node_ids, node_nbrs):
+            def fit_batch(batch_ids, batch_nbrs):
+                valid = (batch_nbrs >= 0) & (batch_nbrs != batch_ids[:, None])
+                safe_nbrs = np.where(valid, batch_nbrs, batch_ids[:, None])
+                dr = points[safe_nbrs] - points[batch_ids, None, :]
+                dist = np.sqrt(np.einsum("nmk,nmk->nm", dr, dr))
+                valid &= dist > 1e-15 * span
+                safe_dist = np.where(valid, dist, 1.0)
+                unit_dr = dr / safe_dist[:, :, None]
+                rhs = np.where(
+                    valid, (values[safe_nbrs] - values[batch_ids, None]) / safe_dist, 0.0
+                )
+
+                in_plane = valid & (np.abs(dr[:, :, depth]) <= 1e-9 * span)
+                out_plane = valid & ~in_plane
+                d_in_min = np.min(np.where(in_plane, safe_dist, np.inf), axis=1)
+                d_in_min = np.where(np.isfinite(d_in_min), d_in_min, 0.0)
+                d_out_min = np.min(np.where(out_plane, safe_dist, np.inf), axis=1)
+                d_out_min = np.where(np.isfinite(d_out_min), d_out_min, 0.0)
+                d_ref = np.where(in_plane, d_in_min[:, None], d_out_min[:, None])
+                weights = np.where(valid, np.square(d_ref / safe_dist), 0.0)
+
+                matrix = unit_dr * weights[:, :, None]
+                weighted_rhs = rhs * weights
+                u, sv, vt = np.linalg.svd(matrix, full_matrices=False)
+                batch_good = (sv.shape[1] == dim) & (sv[:, -1] > 1e-6 * sv[:, 0])
+                batch_grad = np.zeros((len(batch_ids), dim), dtype=float)
+                if np.any(batch_good):
+                    ut_b = np.einsum("nmk,nm->nk", u[batch_good], weighted_rhs[batch_good])
+                    batch_grad[batch_good] = np.einsum(
+                        "nkj,nk->nj", vt[batch_good], ut_b / sv[batch_good]
+                    )
+                return batch_good, batch_grad
+
+            batch_size = 8192
+            total = len(node_ids)
+            if total <= batch_size:
+                return fit_batch(node_ids, node_nbrs)
+            good = np.zeros(total, dtype=bool)
+            gradients = np.zeros((total, dim), dtype=float)
+            for start in range(0, total, batch_size):
+                stop = min(start + batch_size, total)
+                good[start:stop], gradients[start:stop] = fit_batch(
+                    node_ids[start:stop], node_nbrs[start:stop]
+                )
+            return good, gradients
+
+        all_nodes = np.arange(n)
+        good, gradients = fit_gradients(all_nodes, nbrs)
+
+        # If a node's nearest neighbours all lie along a narrow vertical column
+        # (coarse lateral spacing with fine z layers), supplement lateral neighbours.
+        if np.any(~good):
+            poor = np.flatnonzero(~good)
+            lat_axes = [axis for axis in range(dim) if axis != depth]
+            lat_span = max(
+                (float(points[:, axis].max() - points[:, axis].min()) for axis in lat_axes),
+                default=0.0,
+            )
+            if lat_span > 0.0:
+                scaled = points.copy()
+                scaled[:, depth] *= 1e3 * max(1.0, lat_span / span)
+                k_lat = min(n, 8)
+                _, idx_lat = cKDTree(scaled).query(scaled[poor], k=k_lat)
+                idx_lat = np.asarray(idx_lat, dtype=int).reshape(len(poor), k_lat)
+                poor_nbrs = np.concatenate([nbrs[poor], idx_lat], axis=1)
+                poor_good, poor_grad = fit_gradients(poor, poor_nbrs)
+                good[poor] = poor_good
+                gradients[poor] = poor_grad
+
+        if not np.any(good):
+            return 0.0
+        return float(np.max(np.abs(gradients[good, depth])))
+
+    def check_breakdown(self, my_d):
+        """The largest breakdown integral of a field of more dimensions over
+        its columns: one line of depth nodes at each lateral coordinate of
+        the nodes of the potential mesh. A ValueError names the column where
+        it is not below 1.
+
+        The result, or the message of a failure, is cached under the material,
+        avalanche model and temperature it was computed for: the same field
+        asked again for the same device model is not integrated again.
+        """
+        cache = self.__dict__.setdefault("_breakdown_cache", {})
+        key = (my_d.material, my_d.avalanche_model, float(my_d.temperature))
+        if key in cache:
+            message, value = cache[key]
+            if message is not None:
+                raise ValueError(message)
+            return value
+        if "z" not in self.axes:
+            raise ValueError(
+                "the field of {} is stored along {}, without the depth z: it has no breakdown integral".format(
+                    self.name, self.axes
+                )
+            )
+        cal_coefficient = Material(my_d.material, avalanche_model=my_d.avalanche_model).cal_coefficient
+        depth = self.axes.index("z")
+        depths = np.unique(self.potential_points[:, depth])  # cm
+        lateral = [axis for axis in range(len(self.axes)) if axis != depth]
+        coordinates = [np.unique(self.potential_points[:, axis]) for axis in range(len(self.axes))]
+        regular = len(self.potential_points) == math.prod(
+            len(values) for values in coordinates
+        ) and len(np.unique(self.potential_points, axis=0)) == len(self.potential_points)
+        if regular:
+            # A regular mesh: every column is a line of nodes, with the
+            # potential the solve stored at them.
+            grid = np.empty(tuple(len(values) for values in coordinates))
+            grid[tuple(np.searchsorted(coordinates[axis], self.potential_points[:, axis]) for axis in range(len(self.axes)))] = self.potential_values
+            grid = np.moveaxis(grid, depth, -1)
+            columns = (
+                ([coordinates[axis][i] for axis, i in zip(lateral, index)], grid[index])
+                for index in itertools.product(*(range(len(coordinates[axis])) for axis in lateral))
+            )
+        else:
+            # Otherwise the columns are looked up in the interpolated
+            # potential. In three dimensions it is linear between the nodes
+            # of the grid it is resampled onto, so the depths are the nodes
+            # of that grid; the columns are its lateral nodes and the
+            # lateral places of the stored nodes, between which the grid
+            # columns can mix into a stronger run.
+            if len(self.axes) == 3:
+                coordinates = list(
+                    resampled_axes_3d(
+                        self.potential_points, self.interpolation_bins, axes=self.axes
+                    )
+                )
+                depths = coordinates[depth]
+            places = dict.fromkeys(
+                itertools.chain(
+                    itertools.product(*(coordinates[axis] for axis in lateral)),
+                    map(tuple, np.unique(self.potential_points[:, lateral], axis=0)),
+                )
+            )
+
+            def looked_up(column):
+                place = [0.0] * len(self.axes)
+                for axis, value in zip(lateral, column):
+                    place[axis] = value
+                potential = []
+                for z in depths:
+                    place[depth] = z
+                    potential.append(self.Potential(*place))
+                return np.array(potential, dtype=float)
+
+            columns = ((list(column), looked_up(column)) for column in places)
+
+        # A non-regular field of three dimensions is resampled onto an
+        # equally spaced grid: the peak of a thin gain layer may be flattened,
+        # so the interpolated peak field is compared with the stored nodes.
+        check_peak_field = not regular and len(self.axes) == 3
+        interp_peak_field = 0.0
+        largest, where = -np.inf, None
+        for column, potential in columns:
+            name = ", ".join(
+                "{} = {:g} um".format(self.axes[axis], value * 1e4) for axis, value in zip(lateral, column)
+            )
+            if not np.all(np.isfinite(potential)):
+                message = "the potential of {} at {} V is not defined along the column at {}".format(
+                    self.name, self.voltage, name
+                )
+                cache[key] = (message, None)
+                raise ValueError(message)
+            field, _, det = _breakdown_along(depths, potential, cal_coefficient, my_d.temperature)
+            if check_peak_field:
+                interp_peak_field = max(interp_peak_field, float(np.max(np.abs(field))))
+            if math.isnan(det):
+                message = "the breakdown integral of {} at {} V is not a number at {}".format(
+                    self.name, self.voltage, name
+                )
+                cache[key] = (message, None)
+                raise ValueError(message)
+            if det > largest:
+                largest, where = det, name
+        logger.info("%s at %s V: the largest breakdown integral is %.4g, at %s", self.name, self.voltage, largest, where)
+        if check_peak_field:
+            raw_peak_field = self._raw_peak_field()
+            if raw_peak_field > 0.0 and interp_peak_field < 0.8 * raw_peak_field:
+                bins = {"x": 30, "y": 30, "z": 30}
+                for axis, count in (getattr(self, "interpolation_bins", None) or {}).items():
+                    if axis in bins:
+                        bins[axis] = int(count)
+                logger.warning(
+                    "%s at %s V: the non-regular 3D field is resampled onto an equally spaced "
+                    "grid by inverse-distance interpolation (bin counts %s), which can flatten a "
+                    "thin gain layer: the interpolated peak field is %.4g V/cm against %.4g V/cm "
+                    "estimated from the stored nodes, so the breakdown integral may be underestimated",
+                    self.name, self.voltage,
+                    ", ".join("{}={}".format(axis, bins[axis]) for axis in self.axes),
+                    interp_peak_field, raw_peak_field,
+                )
+        if largest >= 1:
+            message = "{} breaks down at {} V: the breakdown integral is {:.4g} at {}, not below 1".format(
+                self.name, self.voltage, largest, where
+            )
+            cache[key] = (message, None)
+            raise ValueError(message)
+        cache[key] = (None, float(largest))
+        return float(largest)
 
     def get_e_field_cached(self, x, y, z):
         try:
@@ -738,6 +1282,7 @@ class DevsimField:
     def clear_cache(self):
         """清空所有缓存"""
         self.e_field_cache.clear()
+        self._breakdown_cache = {}
         self.doping_cache.clear()
         self.w_p_cache.clear()
         self.trap_h_cache.clear()

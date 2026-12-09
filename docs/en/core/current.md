@@ -128,8 +128,23 @@ where:
 
 - $K(z)$: dimensionless depth factor;
 - $\alpha_n(z'), \alpha_p(z')$: electron and hole impact ionization coefficients at depth $z'$, $\text{cm}^{-1}$;
-- $\int_{0}^{W} \alpha_p(z')\,K(z')\,dz'$: breakdown integral (dimensionless); when $\ge 1$, the device undergoes avalanche breakdown;
+- $\int_{0}^{W} \alpha_p(z')\,K(z')\,dz'$: breakdown integral (dimensionless, denoted $I_{\text{bd}}$); when $\ge 1$, the device undergoes avalanche breakdown;
 - $M(z)$: total multiplication factor (dimensionless), and $G(z)$ is the number of extra secondary pairs per primary electron-hole pair (value returned by `planar_gain_at`).
+
+In Eq. (9), $G(z)$ gives the net gain for an electron-hole pair created at any depth $z \in [0, W]$. At the two faces of the device, $G(z)$ evaluates to
+
+$$G(b) = \frac{1}{1 - I_{\text{bd}}} - 1 = \frac{I_{\text{bd}}}{1 - I_{\text{bd}}}$$
+
+at the electron-exiting face $b$ (corresponding to a hole crossing the device from $b$, non-zero when $\alpha_p > 0$), and $G(\text{opposite}) = K(W)/(1 - I_{\text{bd}}) - 1$ at the opposite face (corresponding to an electron crossing the device from the opposite face, non-zero when $\alpha_n > 0$). The bulk's main multiplying carrier starts at the face away from the gain layer, drifts into the layer and crosses it, and `planar_gain` returns its $G$ at that face; the other carrier starts at the face the layer lies at and crosses the layer, giving the $G$ at the other face. Each corresponds to one of $G(b)$ and $G(\text{opposite})$, as listed in the table below.
+
+For $E_z > 0$ electrons drift towards smaller $z$ and $b = z_0$; for $E_z < 0$ they drift towards larger $z$ and $b = z_M$. With the gain layer in the front half ($z_{m^*} + z_{m^*+1} \le z_0 + z_M$) or the back half, the four combinations are ($z_{\text{gain}}$ is the gain-layer center depth, $z < z_{\text{gain}}$ is the side towards $z_0$):
+
+| Peak field direction | Gain layer | Electron-exiting face $b$ | Bulk main carrier `planar_gain_carrier` and crossing direction | Other carrier from the face the layer lies at: crossing direction and net gain |
+| --- | --- | --- | --- | --- |
+| $E_z > 0$ | front half | $z_0$ | electrons ($-1$), from the bulk at $z > z_{\text{gain}}$ towards $-z$, $G(\text{opposite}) = K(W)/(1 - I_{\text{bd}}) - 1$ | holes from $z_0$ towards $+z$, $G(b) = I_{\text{bd}}/(1 - I_{\text{bd}})$ |
+| $E_z > 0$ | back half | $z_0$ | holes ($+1$), from the bulk at $z < z_{\text{gain}}$ towards $+z$, $G(b) = I_{\text{bd}}/(1 - I_{\text{bd}})$ | electrons from $z_M$ towards $-z$, $G(\text{opposite}) = K(W)/(1 - I_{\text{bd}}) - 1$ |
+| $E_z < 0$ | front half | $z_M$ | holes ($+1$), from the bulk at $z > z_{\text{gain}}$ towards $-z$, $G(b) = I_{\text{bd}}/(1 - I_{\text{bd}})$ | electrons from $z_0$ towards $+z$, $G(\text{opposite}) = K(W)/(1 - I_{\text{bd}}) - 1$ |
+| $E_z < 0$ | back half | $z_M$ | electrons ($-1$), from the bulk at $z < z_{\text{gain}}$ towards $+z$, $G(\text{opposite}) = K(W)/(1 - I_{\text{bd}}) - 1$ | holes from $z_M$ towards $-z$, $G(b) = I_{\text{bd}}/(1 - I_{\text{bd}})$ |
 
 The 1D steady-state two-carrier multiplication integral is from Ref. [7]. Impact ionization coefficients are supplied by `Material(material, avalanche_model=avalanche_model).cal_coefficient`, the same formula as the field solve (see [model.md](model.md) for formulas and parameters), supporting four models:
 
@@ -250,10 +265,10 @@ Limitation: `"local_path"` computes gain only once along primary carrier paths; 
    - Verifies `"z"` is in `my_f.axes`, raising `ValueError` otherwise. Extracts unique depth nodes $z_0 < z_1 < \dots < z_M$ ($\text{cm}$) of the potential mesh along the device centerline $(x, y) = (0.5 l_x, 0.5 l_y)$ and queries potential $U_m$ ($\text{V}$) at each node.
    - Takes a piecewise-constant electric field $E_m = -(U_{m+1} - U_m) / \Delta z_m$ ($\text{V/cm}$) on each interval $[z_m, z_{m+1}]$ ($\Delta z_m = z_{m+1} - z_m$) and calls `cal_coefficient(|E_m|, ±1, T)` to obtain $\alpha_{n,m}$ and $\alpha_{p,m}$ ($\text{cm}^{-1}$).
    - Finds the interval $m^*$ with largest $|E_m|$ and sets the gain-layer center depth to $z_{\text{gain}} = 0.5(z_{m^*} + z_{m^*+1})\times 10^4$ ($\mu\text{m}$). Uses $E_{m^*} > 0$ to determine whether electrons drift toward front face $z_0$ and $z_{m^*} + z_{m^*+1} \le z_0 + z_M$ to determine whether the gain layer lies in the front half, yielding the polarity `planar_gain_carrier` of carriers drifting from the bulk into the gain layer (`-1` for electrons, `+1` for holes).
-   - Sets $r_m = \alpha_{n,m} - \alpha_{p,m}$. Accumulates $\ln K(z_m) = \sum r_m \Delta z_m$ starting from the electron-exiting face, and computes the breakdown integral analytically over the piecewise-constant intervals:
+   - Sets $r_m = \alpha_{n,m} - \alpha_{p,m}$. Where the field changes sign or passes through zero, the column is split into runs of one sign (step 9 of `DevsimField` in [field.md](field.md)); each run accumulates $\ln K(z_m) = \sum r_m \Delta z_m$ starting from its own electron-exiting face, and computes its breakdown integral analytically over the piecewise-constant intervals (the column takes the largest run):
      $$I_{\text{bd}} = \sum_{m=0}^{M-1} \alpha_{p,m}\,K_{\text{near},m} \cdot \begin{cases} \Delta z_m, & r_m = 0 \\ \dfrac{e^{r_m \Delta z_m} - 1}{r_m}, & r_m \ne 0 \end{cases}$$
      where $K_{\text{near},m}$ is the value of $K$ at the end of the interval closer to the electron-exiting face. Raises `ValueError` if $I_{\text{bd}} \ge 1$.
-   - For any creation depth $z$ ($\mu\text{m}$), `planar_gain_at(my_d, z)` linearly interpolates $\ln K$ at $z \times 10^{-4}$ on the mesh nodes and returns net gain $G(z) = \exp(\ln K) / (1 - I_{\text{bd}}) - 1$. `planar_gain(my_d)` returns the net gain at the far bulk face.
+   - For any creation depth $z$ ($\mu\text{m}$), `planar_gain_at(my_d, z)` takes the interval that $z \times 10^{-4}$ lies in, computes $\ln(1+G)$ at its two ends from the $K$ and $I_{\text{bd}}$ of the run the interval belongs to, interpolates linearly inside the interval, and returns net gain $G(z) = K(z) / (1 - I_{\text{bd}}) - 1$; a zero-field interval returns $0$. `planar_gain(my_d)` returns the net gain at the far bulk face.
 2. **Generating gain clusters (`_build_planar_gain_carriers`)**:
    - Takes the primary carrier system matching `planar_gain_carrier` as `source_system`.
    - For each path in `source_system` with $\ge 2$ points, computes depth offsets relative to the gain layer $d_k = z_k - z_{\text{gain}}$:
@@ -263,6 +278,8 @@ Limitation: `"local_path"` computes gain only once along primary carrier paths; 
    - Spawns a pair of gain electron and hole clusters at $(x_{\text{end}}, y_{\text{end}}, z_{\text{gain}}, t_{\text{end}})$—where $x_{\text{end}}, y_{\text{end}}, t_{\text{end}}$ are the lateral position and time when the primary cluster stops drifting (not when it crosses the gain layer)—with pair count $|N_{\text{arr}}| \cdot G(z_0)$, where $z_0$ is the primary cluster's starting depth.
 
 #### Multi-Dimensional Local Path Integral (`local_path`)
+
+Before multiplying, `my_f.check_breakdown(my_d)` is called: the breakdown integral column by column (step 10 of `DevsimField` in [field.md](field.md)); if any column reaches $\ge 1$, `ValueError` is raised and no signal is made. This runs at the start of `CalCurrent._run_current_calculation`, before any carrier drifts, so a broken-down device stops without drifting first; `CalCurrentGain` keeps the call as a guard when it is constructed directly, and the result is cached by material, avalanche model and temperature, so a repeated call hits the cache. The multiplication along the paths has no feedback from the other carrier and stays finite past breakdown, so breakdown is decided by this step.
 
 1. Read configuration parameters: `min_pairs = max(gain_pair_threshold, 0.0)` (default `0.05`), `max_carriers = gain_max_carriers` (default `50000`), `emit_slices = max(1, local_gain_emit_slices)` (default `1`), and `samples = max(1, local_gain_integration_steps)` (default `3`).
 2. Iterate over every path with $\ge 2$ points in both primary electron and hole systems. Initialize untrapped cumulative active carrier count $N_{\text{act}} = |N_0|$, pending pair count $N_{\text{pend}} = 0$, and pending segment list `pending = []`. On step $k$, the untrapped fraction is $u_k = 1$ (no trapping) or $u_k = N_{k + 1/2} / N_0$ (with trapping).

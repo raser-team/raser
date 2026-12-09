@@ -49,6 +49,24 @@ def _interpolation_bins_3d(
     return values[first], values[second], values[third]
 
 
+def resampled_axes_3d(
+    points: np.ndarray,
+    bins: Mapping[str, int] | None,
+    *,
+    axes: Sequence[str] = ("x", "y", "z"),
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return equally spaced resampling nodes in the order of the point columns."""
+    points = np.asarray(points, dtype=np.float64)
+    counts = _interpolation_bins_3d(bins, axes)
+    first, second, third = (
+        np.linspace(np.min(points[:, axis]), np.max(points[:, axis]), counts[axis])
+        for axis in range(3)
+    )
+    if any(axis_values[0] == axis_values[-1] for axis_values in (first, second, third)):
+        raise ValueError("3D interpolation point cloud must span every axis")
+    return first, second, third
+
+
 def _idw_grid_3d(
     points: np.ndarray,
     values: np.ndarray,
@@ -108,13 +126,7 @@ def interpolate_3d(
         grid = np.empty(tuple(len(axis) for axis in grid_axes), dtype=np.float64)
         grid[indices] = values
     else:
-        counts = _interpolation_bins_3d(bins, axes)
-        grid_axes = tuple(
-            np.linspace(np.min(points[:, axis]), np.max(points[:, axis]), counts[axis])
-            for axis in range(3)
-        )
-        if any(axis_values[0] == axis_values[-1] for axis_values in grid_axes):
-            raise ValueError("3D interpolation point cloud must span every axis")
+        grid_axes = resampled_axes_3d(points, bins, axes=axes)
         grid = _idw_grid_3d(points, values, grid_axes)
     interpolator = RegularGridInterpolator(
         grid_axes,

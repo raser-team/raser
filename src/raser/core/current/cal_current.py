@@ -179,6 +179,11 @@ class CalCurrent:
 
     def _run_current_calculation(self, my_d, my_f, ionized_pairs, track_position):
         logger.info("current calculation start...")
+        # A field of more dimensions is checked for breakdown before any
+        # carrier drifts, so a broken-down device stops without a signal.
+        # check_breakdown caches its result for the same device model.
+        if my_d.has_avalanche and gain_algorithm(my_f) == "local_path":
+            my_f.check_breakdown(my_d)
         self.t_bin = t_bin[1] if my_d.is_plugin() else t_bin[my_d.dimension]
         self.delta_t = delta_t[1] if my_d.is_plugin() else delta_t[my_d.dimension]
         self.max_drift_time = max_drift_time_of(my_d, my_f, Material(my_d.material, mobility_model=my_d.mobility_model).cal_mobility)
@@ -477,6 +482,7 @@ class CalCurrentGain(CalCurrent):
         gain_starts: list[tuple[float, float, float, float]] = []
         gain_pairs: list[float] = []
         if gain_algorithm(my_f) == "local_path":
+            my_f.check_breakdown(my_d)
             self._build_local_gain_carriers(my_d, my_f, my_current, gain_starts, gain_pairs)
         else:
             self._build_planar_gain_carriers(my_d, my_f, my_current, gain_starts, gain_pairs)
