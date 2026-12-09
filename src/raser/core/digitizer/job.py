@@ -302,31 +302,26 @@ def write_digitized(
         return
     range_from = "config"
     range_beyond = 0
-    if resolved_range is not None:
-        if settings.full_scale_V is not None:
-            raise ValueError(
-                "a resolved range needs digitizer.full_scale_V null"
-            )
-        settings = replace(
-            settings,
-            full_scale_V=resolved_range.full_scale_V,
-            offset_V=resolved_range.offset_V,
-        )
-        range_from = resolved_range.range_from
-        range_beyond = resolved_range.beyond
-    elif settings.full_scale_V is None:
+    if resolved_range is None and settings.full_scale_V is None:
         found = range_from_readout_files([readout_path], settings, [seed])
-        settings = replace(
-            settings, full_scale_V=found.full_scale_V, offset_V=found.offset_V
-        )
-        range_from = found.range_from
-        range_beyond = found.beyond
+        resolved_range = found
         if found.range_from == "none":
             print(f"{digitizer_path}: no waveform, the range stays unset")
         else:
             print(
                 f"{digitizer_path}: range from the waveforms: {found.lower_V:.4g} V to "
                 f"{found.upper_V:.4g} V; {found.beyond} of {found.events_seen} events go beyond it"
+            )
+    if resolved_range is not None:
+        if settings.full_scale_V is not None:
+            raise ValueError("a resolved range needs digitizer.full_scale_V null")
+        range_from = resolved_range.range_from
+        range_beyond = resolved_range.beyond
+        if range_from != "none":
+            settings = replace(
+                settings,
+                full_scale_V=resolved_range.full_scale_V,
+                offset_V=resolved_range.offset_V,
             )
     attributes = DigitizerFileSettings.from_settings(
         settings, device_name, readout.pre_window, range_from, range_beyond
