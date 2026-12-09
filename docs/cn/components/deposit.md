@@ -162,6 +162,8 @@ G4SETUP = {
 | `{"slot": "<槽位名>", ...}` | `slot`、`facing`、`offset`、`rotation_x`、`rotation_y`、`rotation_z`、`colour` | `facing` 默认 `"upstream"`，`offset` 默认 `[0, 0]`，`rotation_x`、`rotation_y`、`rotation_z` 默认 `0`，`colour` 默认 `[1, 0.1, 0.8]` | `offset` 为 `um`，三个转角为 `degree` | 一块器件（只有一块器件的装置槽位名写 `"Device"`），沿 $z$ 占其几何全部层的盒子转动后的长度（不倾斜时为总厚 $l_z + t$）；`facing` 取 `"upstream"`（前表面朝源）或 `"downstream"`（绕 $y$ 轴翻转 $180^\circ$，前表面朝下游）；`rotation_x`、`rotation_y` 是绕 $x$、$y$ 轴的倾角，绝对值小于 `90`，转轴过槽位盒子中心，先 $x$ 后 $y$；`rotation_z` 绕 $z$ 轴转角只取 `0`、`90`、`180`、`270`，最后转；`colour` 为可视化 RGB 颜色列表 `[r, g, b]`（`0` 至 `1`） |
 | `[项, 项, ...]` | 列表中各项 | 无 | 无 | 并排放置的几项，起始世界 $z$（物体前端面或旋转后槽位包围盒的最小世界 $z$）对齐在同一个 $z$，沿 $z$ 占其中最厚一项的厚度，靠各自的 `offset` 横向错开 |
 
+槽位将器件的 [`metal_layers`](device.md) 算入外部厚度，敏感体与金属层采用相同的翻面与旋转。槽位名只标识敏感体；金属层使用 `槽位:层名`。GDML 模式由 GDML 提供金属几何，给器件配置 `metal_layers` 会报 `ValueError`。
+
 `along_beam` 第一项不是 `"source"`、`gap` 为负、物体名不在 `objects` 里、同一物体或槽位出现两次、`facing` 不是 `"upstream"` 或 `"downstream"`、`rotation_z` 是布尔值或超出允许的集合、`rotation_x` 或 `rotation_y` 的绝对值不小于 `90`、`slots` 覆盖块不合法、并排的几项横向重叠，以及槽位名与实验器件表对不上时，均抛 `ValueError`。
 
 #### `materials` 与 `objects` 键

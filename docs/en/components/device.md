@@ -6,7 +6,7 @@ Device component files (`components/device/<device_name>.json` or `device.json` 
 flowchart LR
     FILE["Device file (.json)"] --> DET["Detector object (core/device)"]
     DET -- "doping, bias, temperature, area_factor, default_dimension / field_dimension, read_out_contact, irradiation, material, mobility_model, enable_gain, avalanche_model" --> FLD["field"]
-    DET -- "l_x, l_y, l_z, material" --> DEP["deposit"]
+    DET -- "l_x, l_y, l_z, material, metal_layers" --> DEP["deposit"]
     DET -- "read_out_contact, electrodes, irradiation, enable_trapping, trapping_model, enable_gain, avalanche_model, mobility_model, material, temperature" --> CUR["current"]
     DET -- "capacitance_pF, undepleted_resistance_ohm, undepleted_capacitance_pF, bias, read_out_contact" --> RDO["readout"]
     FLD -- "Electric field, weighting potential, trapping rate, conductive flag" --> CUR
@@ -64,6 +64,7 @@ The only keys users can set in a device JSON file are listed in the tables below
 | `material` | None (required) | None | Semiconductor material name: `"Si"`, `"SiC"`, `"Diamond"` (passed to `Material` in [`core/model`](../core/model.md) and [`core/deposit`](../core/deposit.md)), or `"GaN"` (HEMT transport branch) |
 | `direct_edep` | Omitted (ordinary device) | None | May only be written as `true` (any other value raises `ValueError`); when `true`, the device records Geant4 deposited energy directly (`0` ionization pairs), requires `electrodes == "pad"`, may omit `bias` and `default_dimension` (ignored even if present, with `voltage = None` and `dimension = None`), and is refused by `field`, `current`, and `readout` |
 | `l_x`, `l_y`, `l_z` | None (required) | `um` | Full detector dimensions along $x$, $y$, and $z$, with $z$ as the thickness direction |
+| `metal_layers` | None (optional) | `um` | Rectangular metal layers on the active faces. Each entry gives `name`, `material`, `size: [lx, ly, lz]` and `offset: [ox, oy]` relative to the face center. |
 | `electrodes` | `"pad"` | None | Readout electrode layout: `"pad"`, `"strip"`, or `"pixel"`, with exclusive keys validated by `LAYOUT_KEYS` |
 | `read_ele_num` | `1` for `"pad"`, `x_ele_num * y_ele_num` for `"pixel"` | count | Total number of readout electrodes; required for `"strip"` layout |
 | `x_ele_num`, `y_ele_num` | `1, 1` for `"pad"`, `read_ele_num, 1` for `"strip"` | count | Number of readout electrodes along $x$ and $y$; required for `"pixel"` layout |
@@ -163,6 +164,8 @@ Three-region depth doping profile of `HPK-Si-PiN`: `0–1 um` at the surface is 
 ### `deposit` Stage (`stages/deposit`, `core/deposit`)
 
 `GeneralDetectorConstruction` (`detector_construction.py`) reads `l_x`, `l_y`, `l_z` (in `um`) and `material` (supporting `"Si"`, `"SiC"`, `"Diamond"`) to build a box solid named `"Device"` at the center of the Geant4 world spanning $x \in [-l_x/2, l_x/2]$, $y \in [-l_y/2, l_y/2]$, $z \in [0, l_z]$, with the origin at the center of the top face (see [`deposit.md`](deposit.md) for details). Straight-line minimum-ionizing tracks (`mip_deposits`), laser injection (`LaserInjection`), and ionization pair conversion (`ionized_pairs`) likewise read these four keys to determine device spatial bounds, material mean ionization energy, Fano factor, and interband absorption coefficient table.
+
+`metal_layers.front` stacks toward negative local z from `z=0`, and `back` toward positive local z from `z=l_z`. Either list can be omitted. The first layer touches the active volume. Sizes must be positive and finite, offsets finite, footprints within the device face, and names unique across both faces. Geant4 names each volume `slot:layer` and uses a NIST or setup-defined material. Metal takes part in transport and overlap checks. Only the active volume records deposits and produces recorded ionization pairs. The field solver uses the device mesh and contacts. GDML setups reject devices declaring this key.
 
 ### `current` Stage (`stages/current`, `core/current`)
 

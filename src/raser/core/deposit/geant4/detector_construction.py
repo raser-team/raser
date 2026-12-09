@@ -231,6 +231,14 @@ class GeneralDetectorConstruction(g4b.G4VUserDetectorConstruction):
             slot.colour,
             rotation,
         )
+        for name, layer in slot.metal_volumes():
+            material = self.materials.get(layer.material)
+            if material is None:
+                material = self.nist.FindOrBuildMaterial(layer.material, False)
+            if not material:
+                raise ValueError(f"unknown Geant4 material {layer.material!r} for {name!r}")
+            self.create_box(name, material, layer.size, slot.to_world(*layer.centre),
+                            OBJECT_COLOUR, rotation)
 
     def device_material(self, material, slot_name="Device"):
         """The Geant4 material of the active layer of a device whose

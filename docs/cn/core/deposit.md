@@ -180,11 +180,11 @@ $$\varepsilon = \frac{\texttt{emitted}}{\texttt{decays}}, \qquad \dot{N}_{\text{
 
 ### 沿束流的一列
 
-装置用 `along_beam` 描述沿束流方向的一列几何：第一项必须是 `"source"`；不带准直孔时世界坐标原点 $(0, 0, 0)$ 在源上，带准直孔时世界坐标原点在准直孔出口面的中心、准直孔本体在 $z < 0$ 一侧（装置里不把准直孔当物体摆），装置里各 `gap` 从准直孔出口面算起，$z$ 轴沿束流（孔轴）指向下游。列中其余项依次为间隔 `{"gap": d}`（$d \ge 0$，$\mu\text{m}$）、`objects` 中的物体（`"<物体名>"` 或 `{"object": "<物体名>", "offset": [o_x, o_y]}`，沿 $z$ 占物体的厚度：`box` 取 `size[2]`，`tube` 取 `length`）、器件槽位 `{"slot": "<槽位名>", ...}`（沿 $z$ 占器件几何全部层的盒子 $l_x \times l_y \times (l_z + t)$ 转动后沿 $z$ 的长度 $h$，不倾斜时 $h = l_z + t$，见 [探测器组件](../components/device.md)，没有灵敏层以外各层时 $t = 0$），或起始世界 $z$（物体前端面或旋转后槽位包围盒的最小世界 $z$）对齐在同一个 $z$、靠各自 `offset` 横向错开的并排列表 `[项, 项, ...]`（沿 $z$ 占其中最厚一项的厚度）。相邻两项之间不写 `gap` 即在沿 $z$ 包围盒上紧挨（零倾角时即表面贴合）；源的厚度为 $0$，第 $i$ 项的起始世界 $z$ 坐标 $z_i$（物体为前端面，槽位为旋转后包围盒的最小世界 $z$）等于它前面所有项的厚度与间隔之和，器件坐标 $(x, y, z)$（原点在器件前表面一角，有源层占据 $[0, l_x] \times [0, l_y] \times [0, l_z]$）到 Geant4 世界坐标 $\mathbf{r}_{\text{G4}}$ 的变换为：
+装置用 `along_beam` 描述沿束流方向的一列几何：第一项必须是 `"source"`；不带准直孔时世界坐标原点 $(0, 0, 0)$ 在源上，带准直孔时世界坐标原点在准直孔出口面的中心、准直孔本体在 $z < 0$ 一侧（装置里不把准直孔当物体摆），装置里各 `gap` 从准直孔出口面算起，$z$ 轴沿束流（孔轴）指向下游。列中其余项依次为间隔 `{"gap": d}`（$d \ge 0$，$\mu\text{m}$）、`objects` 中的物体（`"<物体名>"` 或 `{"object": "<物体名>", "offset": [o_x, o_y]}`，沿 $z$ 占物体的厚度：`box` 取 `size[2]`，`tube` 取 `length`）、器件槽位 `{"slot": "<槽位名>", ...}`（沿 $z$ 占器件几何全部层的盒子 $l_x \times l_y \times (l_z + t)$ 转动后沿 $z$ 的长度 $h$，不倾斜时 $h = l_z + t$，见 [探测器组件](../components/device.md)，没有灵敏层以外各层时 $t_f=t_b=0$），或起始世界 $z$（物体前端面或旋转后槽位包围盒的最小世界 $z$）对齐在同一个 $z$、靠各自 `offset` 横向错开的并排列表 `[项, 项, ...]`（沿 $z$ 占其中最厚一项的厚度）。相邻两项之间不写 `gap` 即在沿 $z$ 包围盒上紧挨（零倾角时即表面贴合）；源的厚度为 $0$，第 $i$ 项的起始世界 $z$ 坐标 $z_i$（物体为前端面，槽位为旋转后包围盒的最小世界 $z$）等于它前面所有项的厚度与间隔之和，器件坐标 $(x, y, z)$（原点在器件前表面一角，有源层占据 $[0, l_x] \times [0, l_y] \times [0, l_z]$）到 Geant4 世界坐标 $\mathbf{r}_{\text{G4}}$ 的变换为：
 
 $$z_i = \sum_{j < i} d_j, \qquad \mathbf{C} = \bigl(o_x,\ o_y,\ z_i + h/2\bigr), \qquad h = \sum_{k} |M_{zk}|\, a_k, \qquad (a_x, a_y, a_z) = (l_x,\ l_y,\ l_z + t) \tag{17}$$
 
-$$\mathbf{r}_{\text{G4}} = \mathbf{C} + M \begin{pmatrix} x - l_x/2 \\ y - l_y/2 \\ z - (l_z + t)/2 \end{pmatrix}, \qquad M = R_z(\phi)\, R_y(\beta)\, R_x(\alpha)\, F, \qquad F = \begin{cases} \mathrm{diag}(1, 1, 1), & \texttt{facing} = \texttt{"upstream"} \\ \mathrm{diag}(-1, 1, -1), & \texttt{facing} = \texttt{"downstream"} \end{cases} \tag{18}$$
+$$\mathbf{r}_{\text{G4}} = \mathbf{C} + M \begin{pmatrix} x - l_x/2 \\ y - l_y/2 \\ z - (l_z + t_b - t_f)/2 \end{pmatrix}, \qquad M = R_z(\phi)\, R_y(\beta)\, R_x(\alpha)\, F, \qquad F = \begin{cases} \mathrm{diag}(1, 1, 1), & \texttt{facing} = \texttt{"upstream"} \\ \mathrm{diag}(-1, 1, -1), & \texttt{facing} = \texttt{"downstream"} \end{cases} \tag{18}$$
 
 其中：
 
@@ -195,9 +195,9 @@ $$\mathbf{r}_{\text{G4}} = \mathbf{C} + M \begin{pmatrix} x - l_x/2 \\ y - l_y/2
 - $M$：器件的转动，$M_{zk}$ 为它第三行的元素；$R_x$、$R_y$、$R_z$：绕世界 $x$、$y$、$z$ 轴的右手转动矩阵；$h$：转动后的盒子沿 $z$ 的长度，$\mu\text{m}$；
 - $\alpha$、$\beta$：槽位的 `rotation_x`、`rotation_y`，度，绝对值小于 `90`，缺省 `0`；$\phi$：槽位的 `rotation_z`，度，只取 `0`、`90`、`180`、`270`；$l_x, l_y$：该槽位器件的横向尺寸，$\mu\text{m}$。
 
-$\alpha = \beta = 0$ 时 $h = l_z + t$，$\mathbf{P}$ 在 `"upstream"` 时为 $(o_x,\ o_y,\ z_i)$、在 `"downstream"` 时为 $(o_x,\ o_y,\ z_i + l_z + t)$。倾斜的槽位绕整个槽位盒的中心 $\mathbf{C}$ 转动。支持非盒体几何时，可以增加显式指定的转轴锚点。按 `facing` 完成翻转后，先绕 $x$ 转 $\alpha$，再绕 $y$ 转 $\beta$，最后绕 $z$ 转 $\phi$；它沿 $z$ 占转动后的长度 $h$，后面的各项从 $z_i + h$ 起往后排。
+令 $t_f$ 和 $t_b$ 为局部前面和后面的金属层总厚度，$t=t_f+t_b$。整个槽位盒的局部 $z$ 范围为 $[-t_f,l_z+t_b]$。敏感体前表面中心 $\mathbf{P}$ 由式 (18) 取局部点 $(l_x/2,l_y/2,0)$ 得到。敏感体和金属层共用式 (18) 的变换，所有金属体积名均须与其他放置体积及世界体积名互异。
 
-零倾角（$\alpha = \beta = 0$）下：`facing` 为 `"upstream"`（缺省）时，有源层占 $[z_i,\ z_i + l_z]$、灵敏层以外的各层占 $[z_i + l_z,\ z_i + l_z + t]$，器件前表面在 $P_z = z_i$ 朝源，器件坐标的 $z$ 轴沿 $+z$；把零倾角槽位写在板前面且中间不留间隔，器件的衬底等外层就贴在板朝源的一面、有源层在外侧。`facing` 为 `"downstream"` 时，器件绕 $y$ 轴翻转 $180^\circ$（$\alpha = \beta = 0$ 且 $\phi = 0$ 时即 $x_{\text{G4}} = P_x - (x - l_x/2)$、$y_{\text{G4}} = P_y + (y - l_y/2)$、$z_{\text{G4}} = P_z - z$），零倾角时灵敏层以外的各层占 $[z_i,\ z_i + t]$、有源层占 $[z_i + t,\ z_i + t + l_z]$，器件前表面在 $P_z = z_i + l_z + t$ 朝下游；把零倾角槽位写在板后面并写 `"facing": "downstream"`，衬底就贴在板背源的一面、有源层在外侧。两块板相对的两面各贴一块零倾角器件时（前一块板后写 `"downstream"` 槽位、后一块板前写 `"upstream"` 槽位，中间用 `{"gap": g}` 分隔），两块器件的有源层相向，间距就是中间那个 `gap`。非零倾角（$\alpha$ 或 $\beta$ 不为 `0`）时，槽位仍按式 (17)–(18) 放置，但前表面与有源层不再对应单一世界 $z$ 坐标或区间 $[z_i, z_i + l_z]$，不写 `gap` 时仅指相邻项沿 $z$ 的包围盒在 $z_i$ 或 $z_i + h$ 处相接（槽位盒子中心在 $\mathbf{C}$，前表面中心 $\mathbf{P}$ 位于包围盒内部）。世界立方体以这一列的中点为中心，半边长取这一列总长的一半、各项横向半尺寸加偏移、源圆盘半径中的最大值 $\rho$ 在 $\rho \le 25000\ \mu\text{m}$ 时为 `25000` $\mu\text{m}$，否则为 $2\rho$。
+零倾角时，`"upstream"` 的有源区占 $[z_i+t_f,z_i+t_f+l_z]$，前表面中心在 $z_i+t_f$。`"downstream"` 的有源区占 $[z_i+t_b,z_i+t_b+l_z]$，前表面中心在 $z_i+t_b+l_z$。有倾角时，下一项从旋转后的槽位包围盒末端 $z_i+h$ 起排。`PlacedSlot.front` 始终是敏感体局部 $z=0$ 的中心。
 
 ### 多器件的记录条件
 

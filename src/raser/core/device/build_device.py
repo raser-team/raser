@@ -10,6 +10,8 @@ Description:  The detector as its json describes it
 
 import copy
 import json
+import math
+from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
 from typing import Any
@@ -27,6 +29,57 @@ LAYOUT_KEYS = {
     'strip': ('read_ele_num', 'p_x'),
     'pixel': ('x_ele_num', 'y_ele_num', 'p_x', 'p_y'),
 }
+
+
+@dataclass(frozen=True)
+class MetalLayer:
+    name: str
+    material: str
+    size: tuple[float, float, float]
+    centre: tuple[float, float, float]
+
+
+def _layer_vector(value, length, label):
+    if not isinstance(value, (list, tuple)) or len(value) != length or any(
+        type(v) not in (int, float) or not math.isfinite(v) for v in value
+    ):
+        raise ValueError(f"{label} must have {length} finite numbers")
+    return value
+
+
+def _metal_layers(raw, lx, ly, lz) -> dict[str, tuple[MetalLayer, ...]]:
+    if not isinstance(raw, dict) or raw.keys() - {"front", "back"}:
+        raise ValueError("metal_layers must be an object with front and/or back lists")
+    names = set()
+    faces = {}
+    for side, z, sign in (("front", 0.0, -1), ("back", lz, 1)):
+        entries = raw.get(side, [])
+        if not isinstance(entries, list):
+            raise ValueError(f"metal_layers.{side} must be a list")
+        layers = []
+        for entry in entries:
+            if not isinstance(entry, dict) or set(entry) != {"name", "material", "size", "offset"}:
+                raise ValueError(f"metal_layers.{side} entries require name, material, size and offset")
+            name, material = entry["name"], entry["material"]
+            if any(not isinstance(v, str) or not v.strip() for v in (name, material)):
+                raise ValueError("metal layer name and material must be nonempty strings")
+            if name in names:
+                raise ValueError(f"duplicate metal layer {name!r}")
+            names.add(name)
+            label = f"metal layer {name!r}"
+            x, y, thickness = _layer_vector(entry["size"], 3, f"{label} size")
+            ox, oy = _layer_vector(entry["offset"], 2, f"{label} offset")
+            if min(x, y, thickness) <= 0:
+                raise ValueError(f"{label} size must be positive")
+            if abs(ox) + x / 2 > lx / 2 or abs(oy) + y / 2 > ly / 2:
+                raise ValueError(f"{label} projects outside the device face")
+            layers.append(MetalLayer(name, material, (x, y, thickness),
+                                     (lx / 2 + ox, ly / 2 + oy, z + sign * thickness / 2)))
+            z += sign * thickness
+            if not math.isfinite(z):
+                raise ValueError(f"{label} outer surface must be finite")
+        faces[side] = tuple(layers)
+    return faces
 
 
 def device_file(device_name):
@@ -127,6 +180,10 @@ class Detector:
             )
         )
         self.bound = {'x':(0, self.l_x), 'y':(0, self.l_y), 'z':(0, self.l_z)}
+        self.metal_layers = (
+            _metal_layers(self.device_dict["metal_layers"], self.l_x, self.l_y, self.l_z)
+            if "metal_layers" in self.device_dict else None
+        )
 
         # How the readout electrodes are laid out: one pad unless the json says.
         self.electrodes = self.device_dict.get('electrodes', 'pad')

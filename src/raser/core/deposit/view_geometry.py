@@ -50,6 +50,7 @@ def view_geometry(
             f"the driver {driver!r} writes no picture to a given path; "
             "use a TSG or an OGL driver, or no output"
         )
+    layout = layout_of(devices, g4setup)
     # g4ppyy creates the Geant4 managers when imported.
     from raser.core.deposit.geant4.g4ppyy_runtime import g4b
 
@@ -103,7 +104,6 @@ def view_geometry(
             elif output:
                 command("/vis/ogl/export")
 
-    layout = layout_of(devices, g4setup)
     windows = {slot: (None, None) for slot in devices}
     configuration = g4_configuration(
         source, g4setup, layout, None, windows, "any", None, generated=events

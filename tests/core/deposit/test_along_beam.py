@@ -1,5 +1,6 @@
 import importlib.util
 import math
+from math import cos, radians, sin
 from types import SimpleNamespace
 
 import pytest
@@ -8,6 +9,8 @@ from raser.core.deposit import along_beam
 from raser.core.deposit.along_beam import ellipsoid_path_lengths
 from raser.core.deposit.along_beam import parse_along_beam
 from raser.core.deposit.along_beam import slot_names
+from raser.core.deposit.simulate_deposits import layout_of
+from raser.core.device.build_device import Detector, device_json
 from raser.supports.paths import app_file_path
 
 OBJECTS = {
@@ -70,29 +73,96 @@ def test_a_list_side_by_side_takes_the_thickest_item() -> None:
     assert thick.objects[-1].z == 75
 
 
-def test_layers_around_the_active_one_add_to_the_thickness_of_the_slot(
-    monkeypatch,
-) -> None:
-    monkeypatch.setattr(along_beam, "inactive_thickness", lambda device: 7.0)
-    column = [
-        "source",
-        {"gap": 100},
-        {"slot": "up"},
-        {"slot": "down", "facing": "downstream"},
-        "A",
-    ]
+FRONT = {"name": "front", "material": "G4_Au", "size": [20, 10, 2], "offset": [7, -3]}
+BACK = {"name": "back", "material": "G4_Au", "size": [30, 20, 5], "offset": [0, 0]}
+
+
+def _coated(**faces):
+    data = device_json("HPK-Si-PiN")
+    data.update(l_x=60, l_y=40, l_z=30, metal_layers=faces)
+    return Detector("HPK-Si-PiN", data)
+
+
+def test_layers_around_the_active_one_add_to_the_thickness_of_the_slot() -> None:
+    second = {**FRONT, "name": "second", "size": [15, 8, 1]}
+    device = _coated(front=[FRONT, second], back=[BACK])
     layout = parse_along_beam(
-        _setup(column), {"up": _device(l_z=30), "down": _device(l_z=30)}
+        _setup(
+            [
+                "source",
+                {"gap": 100},
+                {"slot": "up"},
+                {"slot": "down", "facing": "downstream", "rotation_z": 90},
+                "A",
+            ]
+        ),
+        {"up": device, "down": device},
     )
     up, down = layout.slots
+    assert (up.z, down.z, layout.objects[0].z, layout.length) == (100, 138, 176, 181)
+    assert up.active_z == (103, 133)
+    assert up.front == (0, 0, 103)
+    assert down.active_z == (143, 173)
+    assert down.front == (0, 0, 173)
+    assert down.side == (40, 60)
+    layers = dict(down.metal_volumes())
+    assert set(layers) == {"down:front", "down:second", "down:back"}
+    assert up.to_world(*layers["down:second"].centre) == pytest.approx((7, -3, 100.5))
+    assert down.to_world(*layers["down:front"].centre) == pytest.approx((3, -7, 174))
+    assert down.to_device(3, -7, 174) == pytest.approx((37, 17, -1))
 
-    assert (up.z, down.z, layout.objects[0].z) == (100, 137, 174)
-    # upstream: the active layer first, then the other layers
-    assert up.active_z == (100, 130)
-    assert up.front[2] == 100
-    # downstream: the other layers first, the front face behind the slot
-    assert down.active_z == (144, 174)
-    assert down.front[2] == 174
+
+def test_tilted_metal_centres_and_slot_envelope_share_the_same_pose() -> None:
+    device = _coated(front=[FRONT], back=[BACK])
+    layout = parse_along_beam(
+        _setup(
+            ["source", {"gap": 10}, {"slot": "s", "rotation_x": 30, "rotation_y": 20}]
+        ),
+        {"s": device},
+    )
+    slot = layout.slot("s")
+    a, b = radians(30), radians(20)
+    extent = 60 * sin(b) + 40 * cos(b) * sin(a) + 37 * cos(b) * cos(a)
+    assert layout.length == pytest.approx(10 + extent)
+    layer = dict(slot.metal_volumes())["s:front"]
+    x, y, z = 7, -3, -17.5
+    y1, z1 = y * cos(a) - z * sin(a), y * sin(a) + z * cos(a)
+    centre = (
+        x * cos(b) + z1 * sin(b),
+        y1,
+        10 + extent / 2 - x * sin(b) + z1 * cos(b),
+    )
+    assert slot.to_world(*layer.centre) == pytest.approx(centre)
+    assert slot.to_device(*centre) == pytest.approx(layer.centre)
+
+
+@pytest.mark.parametrize(
+    ("faces", "message"),
+    [
+        ({"front": [{**FRONT, "size": [20, 10, 0]}]}, "positive"),
+        ({"front": [{**FRONT, "size": [20, 10, float("inf")]}]}, "finite"),
+        ({"front": [{**FRONT, "offset": [float("nan"), 0]}]}, "finite"),
+        ({"front": [{**FRONT, "offset": [21, 0]}]}, "outside"),
+        ({"front": [FRONT], "back": [FRONT]}, "duplicate"),
+        ({"side": []}, "front and/or back"),
+    ],
+)
+def test_invalid_metal_layers_are_rejected(faces, message) -> None:
+    with pytest.raises(ValueError, match=message):
+        _coated(**faces)
+
+
+def test_metal_volume_cannot_take_another_slots_name() -> None:
+    with pytest.raises(ValueError, match="metal volume name 's:front' collides"):
+        parse_along_beam(
+            _setup(["source", {"slot": "s"}, {"slot": "s:front"}]),
+            {"s": _coated(front=[FRONT]), "s:front": _device()},
+        )
+
+
+def test_gdml_does_not_accept_devices_declaring_metal_layers() -> None:
+    with pytest.raises(ValueError, match="GDML imports take no device metal_layers"):
+        layout_of({"Device": _coated()}, {"geant4_model": "gdml_import"})
 
 
 @pytest.mark.parametrize("rotation_z", [0, 90, 180, 270])

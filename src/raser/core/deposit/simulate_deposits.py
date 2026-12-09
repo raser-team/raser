@@ -63,12 +63,14 @@ def layout_of(devices: Mapping, g4setup: dict | None) -> Layout:
             f"the g4setup places ['Device'], the devices are {list(devices)}"
         )
     my_d = devices["Device"]
+    if getattr(my_d, "metal_layers", None) is not None:
+        raise ValueError("GDML imports take no device metal_layers; include metal in the GDML")
     return Layout(
         (),
         (
             PlacedSlot(
                 "Device", 0.0, (0.0, 0.0), "upstream", 0, SLOT_COLOUR,
-                float(my_d.l_x), float(my_d.l_y), float(my_d.l_z), 0.0,
+                float(my_d.l_x), float(my_d.l_y), float(my_d.l_z),
             ),
         ),
         0.0,

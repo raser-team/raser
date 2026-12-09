@@ -14,9 +14,12 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import cached_property
 from numbers import Real
 
 import numpy as np
+
+from raser.core.device.build_device import MetalLayer
 
 # (cos, sin) of the rotations about z that a slot may have [degree].
 ROTATIONS = {0: (1, 0), 90: (0, 1), 180: (-1, 0), 270: (0, -1)}
@@ -72,22 +75,6 @@ _MASS_FRACTION_SUM_TOL = 1e-12
 BUILTIN_DEVICE_MATERIALS = frozenset(("Diamond", "SiC"))
 
 
-def inactive_thickness(device) -> float:
-    """The thickness [um] of the layers of `device` around its active layer.
-
-    The device files do not describe these layers yet, so it is 0. Once they
-    do, it is the sum of their thicknesses, and it adds to the thickness of
-    the slot of the device here and nowhere else.
-    """
-    return 0.0
-
-
-def device_thickness(device) -> float:
-    """The thickness [um] of the slot of `device` along z: the active layer
-    l_z and the layers around it. Of those, see `inactive_thickness`."""
-    return float(device.l_z) + inactive_thickness(device)
-
-
 @dataclass(frozen=True)
 class PlacedObject:
     """An object of the g4setup in the column. z is its front face [um],
@@ -103,7 +90,7 @@ class PlacedObject:
 @dataclass(frozen=True)
 class PlacedSlot:
     """A slot of the column holding a device of the sizes l_x, l_y, l_z
-    [um] and, around the active layer, the thickness t.
+    [um] and optional front and back metal layers.
 
     The slot is a box l_x x l_y x (l_z + t) of the device, its active layer
     at the front face z = 0 of the device. It is turned about its centre by
@@ -122,9 +109,27 @@ class PlacedSlot:
     l_x: float
     l_y: float
     l_z: float
-    t: float
     rotation_x: float = 0.0
     rotation_y: float = 0.0
+    front_layers: tuple[MetalLayer, ...] = ()
+    back_layers: tuple[MetalLayer, ...] = ()
+
+    def metal_volumes(self):
+        """Volume names and layers, with layer centres in device coordinates."""
+        for layer in (*self.front_layers, *self.back_layers):
+            yield f"{self.name}:{layer.name}", layer
+
+    @cached_property
+    def _front_thickness(self) -> float:
+        return sum(layer.size[2] for layer in self.front_layers)
+
+    @cached_property
+    def _back_thickness(self) -> float:
+        return sum(layer.size[2] for layer in self.back_layers)
+
+    @cached_property
+    def _local_centre_z(self) -> float:
+        return (self.l_z + self._back_thickness - self._front_thickness) / 2
 
     @property
     def matrix(self):
@@ -136,7 +141,7 @@ class PlacedSlot:
 
     @property
     def _sizes(self) -> tuple[float, float, float]:
-        return (self.l_x, self.l_y, self.l_z + self.t)
+        return (self.l_x, self.l_y, self.l_z + self._front_thickness + self._back_thickness)
 
     @property
     def _centre(self) -> tuple[float, float, float]:
@@ -171,7 +176,7 @@ class PlacedSlot:
     def to_world(self, x: float, y: float, z: float) -> tuple[float, float, float]:
         """The point (x, y, z) [um] of the coordinates of the device in the
         world."""
-        a = (x - self.l_x / 2, y - self.l_y / 2, z - (self.l_z + self.t) / 2)
+        a = (x - self.l_x / 2, y - self.l_y / 2, z - self._local_centre_z)
         m, c = self.matrix, self._centre
         return tuple(c[i] + sum(m[i][j] * a[j] for j in range(3)) for i in range(3))
 
@@ -181,7 +186,7 @@ class PlacedSlot:
         m, c = self.matrix, self._centre
         d = (x - c[0], y - c[1], z - c[2])
         a = [sum(m[j][i] * d[j] for j in range(3)) for i in range(3)]
-        return (a[0] + self.l_x / 2, a[1] + self.l_y / 2, a[2] + (self.l_z + self.t) / 2)
+        return (a[0] + self.l_x / 2, a[1] + self.l_y / 2, a[2] + self._local_centre_z)
 
     def crossing(self, point, direction) -> tuple[float, float]:
         """Where the line point + s * direction (world [um]) crosses the
@@ -459,6 +464,11 @@ def parse_along_beam(g4setup: Mapping, devices: Mapping) -> Layout:
             f"the g4setup places {placed}, the devices are {list(devices)}"
         )
     table = objects_of(g4setup)
+    materials = g4setup.get("materials") or {}
+    volume_names = {"world", *table, *placed}
+    for name, body in table.items():
+        if body.get("hole"):
+            volume_names.update((name + "box", name + "hole"))
     z = 0.0
     objects: list[PlacedObject] = []
     slot_items: list[PlacedSlot] = []
@@ -471,22 +481,29 @@ def parse_along_beam(g4setup: Mapping, devices: Mapping) -> Layout:
             offset = _offset(item)
             if "slot" in item:
                 device = devices[item["slot"]]
-                members.append(
-                    PlacedSlot(
-                        name=item["slot"],
-                        z=z,
-                        offset=offset,
-                        facing=item.get("facing", "upstream"),
-                        rotation_z=int(item.get("rotation_z", 0)),
-                        rotation_x=float(item.get("rotation_x", 0)),
-                        rotation_y=float(item.get("rotation_y", 0)),
-                        colour=_colour(item),
-                        l_x=float(device.l_x),
-                        l_y=float(device.l_y),
-                        l_z=float(device.l_z),
-                        t=inactive_thickness(device),
-                    )
+                layers = getattr(device, "metal_layers", None) or {}
+                slot = PlacedSlot(
+                    name=item["slot"],
+                    z=z,
+                    offset=offset,
+                    facing=item.get("facing", "upstream"),
+                    rotation_z=int(item.get("rotation_z", 0)),
+                    rotation_x=float(item.get("rotation_x", 0)),
+                    rotation_y=float(item.get("rotation_y", 0)),
+                    colour=_colour(item),
+                    l_x=float(device.l_x),
+                    l_y=float(device.l_y),
+                    l_z=float(device.l_z),
+                    front_layers=layers.get("front", ()),
+                    back_layers=layers.get("back", ()),
                 )
+                for name, layer in slot.metal_volumes():
+                    if name in volume_names:
+                        raise ValueError(f"metal volume name {name!r} collides with another volume")
+                    if layer.material not in materials and not layer.material.startswith("G4_"):
+                        raise ValueError(f"unknown material {layer.material!r} for metal volume {name!r}")
+                    volume_names.add(name)
+                members.append(slot)
             else:
                 body = table[item["object"]]
                 members.append(
