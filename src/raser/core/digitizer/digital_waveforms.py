@@ -3,7 +3,7 @@
 import math
 import numbers
 import os
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 import h5py
 import numpy as np
@@ -179,26 +179,41 @@ def _check_layout(file, path) -> bool:
     if "channels" not in file.attrs:
         raise ValueError(f"{path} is missing digitizer attribute 'channels'")
     if ideal:
-        attrs = file.attrs
-        lsb = _real_number(attrs.get("lsb_V"))
-        offset = _real_number(attrs.get("offset_V"))
-        if not (
-            isinstance(attrs.get("range_from"), str)
-            and attrs["range_from"] == "ideal"
-            and _real_number(attrs.get("range_beyond")) == 0
-            and _real_number(attrs.get("bits")) == 0
-            and _real_number(attrs.get("channels")) == 0
-            and lsb is not None
-            and math.isnan(lsb)
-            and offset is not None
-            and math.isnan(offset)
-        ):
-            raise ValueError(
-                f"{path} is an ideal digitizer file whose settings are not those of "
-                "an ideal digitizer (range_from 'ideal', range_beyond, bits and "
-                "channels 0, lsb_V and offset_V NaN)"
-            )
+        _check_ideal_settings(file.attrs, path)
     return ideal
+
+
+def _text(raw):
+    """A string attribute as str (fixed-length HDF5 strings come as bytes),
+    None unless it is valid UTF-8."""
+    if isinstance(raw, bytes):
+        try:
+            return raw.decode()
+        except UnicodeDecodeError:
+            return None
+    return raw if isinstance(raw, str) else None
+
+
+def _check_ideal_settings(attrs, path):
+    """Refuse the settings `attrs` (a mapping) of an ideal digitizer file
+    unless they are those of an ideal digitizer."""
+    lsb = _real_number(attrs.get("lsb_V"))
+    offset = _real_number(attrs.get("offset_V"))
+    if not (
+        _text(attrs.get("range_from")) == "ideal"
+        and _real_number(attrs.get("range_beyond")) == 0
+        and _real_number(attrs.get("bits")) == 0
+        and _real_number(attrs.get("channels")) == 0
+        and lsb is not None
+        and math.isnan(lsb)
+        and offset is not None
+        and math.isnan(offset)
+    ):
+        raise ValueError(
+            f"{path} is an ideal digitizer file whose settings are not those of "
+            "an ideal digitizer (range_from 'ideal', range_beyond, bits and "
+            "channels 0, lsb_V and offset_V NaN)"
+        )
 
 
 def _check_pulse_edge(pulse_edge, electrodes):
@@ -293,15 +308,28 @@ def _strict_text(text: str, attr_name: str, path) -> str:
 
 def _clip_counts(values):
     """The clipped sample counts of an event as int64, refused unless each is
-    a whole number of at least zero."""
-    raw = np.asarray(values)
-    if raw.dtype.kind not in "iuf" or not (
-        np.all(np.isfinite(raw)) and np.all(raw >= 0) and np.all(raw == np.floor(raw))
-    ):
+    a whole number from 0 to the int64 maximum; each item is checked before
+    any conversion, so neither booleans nor out-of-range values slip through;
+    a NumPy array must hold integers, floats or objects, since an object
+    conversion turns nanosecond dates and durations into plain integers."""
+    if isinstance(values, np.ndarray) and values.dtype.kind not in "iufO":
         raise ValueError(
-            f"clipped must hold whole sample counts of at least 0, not {raw!r}"
+            f"clipped must hold whole sample counts from 0 to 2**63 - 1, not {values!r}"
         )
-    return raw.astype(np.int64)
+    items = np.asarray(values, dtype=object)
+    for item in items.ravel():
+        if isinstance(item, (bool, np.bool_)) or not isinstance(item, numbers.Real):
+            count = -1
+        elif isinstance(item, numbers.Integral):
+            count = int(item)
+        else:
+            value = float(item)
+            count = int(value) if math.isfinite(value) and value.is_integer() else -1
+        if not 0 <= count <= np.iinfo(np.int64).max:
+            raise ValueError(
+                f"clipped must hold whole sample counts from 0 to 2**63 - 1, not {values!r}"
+            )
+    return items.astype(np.int64)
 
 
 def create_digitized(path, electrodes, attributes: DigitizerFileSettings, pulse_edge):
@@ -311,6 +339,8 @@ def create_digitized(path, electrodes, attributes: DigitizerFileSettings, pulse_
     electrodes = list(electrodes)
     pulse_edge = list(pulse_edge)
     _check_pulse_edge(pulse_edge, electrodes)
+    if attributes.ideal:
+        _check_ideal_settings(asdict(attributes), path)
     with h5py.File(str(path), "w") as file:
         file.attrs.create("electrodes", electrodes, dtype=h5py.string_dtype())
         file.attrs["sampling_period"] = attributes.sampling_period
@@ -410,8 +440,7 @@ def append_digitized(
             or float(file.attrs["sampling_period"]) != attributes.sampling_period
             or not _same_number(float(file.attrs["lsb_V"]), attributes.lsb_V)
             or not _same_number(float(file.attrs["offset_V"]), attributes.offset_V)
-            or "range_from" not in file.attrs
-            or str(file.attrs["range_from"]) != attributes.range_from
+            or _text(file.attrs.get("range_from")) != attributes.range_from
             or "range_beyond" not in file.attrs
             or int(file.attrs["range_beyond"]) != attributes.range_beyond
             or int(file.attrs["bits"]) != attributes.bits

@@ -1,5 +1,6 @@
 """The ideal oscilloscope: pass-through voltages, no range, no quantisation."""
 
+import warnings
 from dataclasses import replace
 
 import h5py
@@ -300,3 +301,84 @@ def test_a_big_endian_ideal_voltage_is_read_as_its_values(tmp_path):
     assert [event.event for event in result.events] == [7, 8]
     np.testing.assert_array_equal(result.events[1].voltage, [[0.0, 1.0, 2.0, 3.0]])
     assert result.events[1].voltage.dtype == np.dtype("float64")
+
+
+_REAL = DigitizerFileSettings(1e-9, 0.001, 0.0, 12, 4, "real", 3e-9, "config")
+_REAL_EVENT = EventDigitized(
+    7,
+    np.array([[0, 1000], [2500, 4095]], dtype="int16"),
+    np.zeros(2, dtype="int64"),
+    np.zeros(2),
+    ["a", "b"],
+    np.zeros(2, dtype=bool),
+)
+
+
+@pytest.mark.parametrize(
+    "clipped",
+    [
+        [False, 0],
+        [0, True],
+        np.array([False, 0], dtype=object),
+        np.array([2**63, 0], dtype="uint64"),
+        np.array([2.0**63, 0.0]),
+        [2**63, 0],
+        [0, np.inf],
+        np.array([1, 0], dtype="datetime64[ns]"),
+        np.array([1, 0], dtype="timedelta64[ns]"),
+        np.array([np.datetime64(1, "ns"), 0], dtype=object),
+    ],
+)
+def test_a_clipped_count_that_is_a_boolean_or_beyond_int64_is_not_appended(
+    tmp_path, clipped
+):
+    path = tmp_path / "clip.h5"
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match="clipped must hold whole sample counts"):
+            append_digitized(
+                path,
+                ["a", "b"],
+                _REAL,
+                replace(_REAL_EVENT, clipped=clipped),
+                ["rising", "rising"],
+            )
+    assert not path.exists()
+
+
+def test_the_largest_int64_clipped_count_is_kept(tmp_path):
+    path = tmp_path / "clip.h5"
+    clipped = np.array([2**63 - 1, 3], dtype="uint64")
+    append_digitized(
+        path,
+        ["a", "b"],
+        _REAL,
+        replace(_REAL_EVENT, clipped=clipped),
+        ["rising", "rising"],
+    )
+    assert read_digitized(path).events[0].clipped.tolist() == [2**63 - 1, 3]
+
+
+def test_a_refused_first_append_leaves_no_file_and_a_retry_succeeds(tmp_path):
+    path = tmp_path / "retry.h5"
+    with pytest.raises(ValueError, match="not those of an ideal digitizer"):
+        append_digitized(path, ["a"], replace(_IDEAL, bits=12), _EVENT, ["rising"])
+    assert not path.exists()
+    append_digitized(path, ["a"], _IDEAL, _EVENT, ["rising"])
+    assert [event.event for event in read_digitized(path).events] == [7]
+
+
+def test_a_fixed_length_range_from_is_read_and_appended_to(tmp_path):
+    path = _ideal_file(
+        tmp_path / "fixed.h5",
+        lambda file: file.attrs.__setitem__("range_from", np.bytes_("ideal")),
+    )
+    with h5py.File(path, "r") as file:
+        assert (
+            h5py.check_string_dtype(file.attrs.get_id("range_from").dtype).length == 5
+        )
+    result = read_digitized(path)
+    assert (result.ideal, result.range_from) == (True, "ideal")
+    np.testing.assert_array_equal(result.events[1].voltage, [[0.0, 1.0, 2.0, 3.0]])
+    _append_third(path)
+    assert [event.event for event in read_digitized(path).events] == [7, 8, 9]

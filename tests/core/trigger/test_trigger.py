@@ -845,6 +845,15 @@ def test_the_level_of_extreme_but_finite_samples_is_finite_and_right(scale):
     assert level == pytest.approx(5 * np.sqrt(2.0) * scale, rel=1e-15)
 
 
+def test_a_level_near_the_largest_float_does_not_overflow_on_the_way():
+    with np.errstate(all="raise"):
+        level, baseline, noise = level_from_waveforms([-1.6e308, -1.05e308], "rising")
+    assert baseline == pytest.approx(-1.325e308, rel=1e-15)
+    assert noise == pytest.approx(0.55e308 / np.sqrt(2.0), rel=1e-15)
+    expected = (-1.325 + 5 * 0.55 / np.sqrt(2.0)) * 1e308
+    assert level == pytest.approx(expected, rel=1e-14)
+
+
 def test_a_level_beyond_the_largest_float_is_refused():
     big = np.finfo(np.float64).max
     with pytest.raises(ValueError, match="not finite"):

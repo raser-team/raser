@@ -63,7 +63,8 @@ def level_from_waveforms(volts, slope):
     # that neither the squares overflow nor a small noise underflows to 0
     scale = float(np.max(np.abs(volts)))
     unit = volts / scale if scale > 0.0 else volts
-    noise = 0.0 if np.ptp(unit) == 0.0 else scale * float(np.std(unit, ddof=1))
+    spread = 0.0 if np.ptp(unit) == 0.0 else float(np.std(unit, ddof=1))
+    noise = scale * spread
     # a noise below the smallest normal float has lost its precision: none
     if noise < np.finfo(np.float64).tiny:
         raise ValueError(
@@ -74,7 +75,8 @@ def level_from_waveforms(volts, slope):
         )
     baseline = scale * float(np.mean(unit))
     sign = -1.0 if slope == "falling" else 1.0
-    level = baseline + sign * K_NOISE * noise
+    # the level in the same scaled units, so that K_NOISE * noise cannot overflow
+    level = scale * (float(np.mean(unit)) + sign * K_NOISE * spread)
     if not (math.isfinite(level) and math.isfinite(noise)):
         raise ValueError(
             f"the trigger level {level!r} V set from the samples (noise {noise!r} V) "
