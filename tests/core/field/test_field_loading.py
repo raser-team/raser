@@ -429,3 +429,115 @@ def test_a_field_folder_without_its_record_is_refused(tmp_path: Path) -> None:
 
     with pytest.raises(FileNotFoundError, match="node.json is missing"):
         DevsimField("synthetic", 57, [{"name": "center"}], field_directory=tmp_path)
+
+
+def _depth_profile(x, y, z):
+    """Potential in V at positions in µm, with a steep change near 48 µm."""
+    return 0.45 + 0.42 * np.tanh((z - 48) / 5) + 0.0002 * x + 0.0003 * y
+
+
+@pytest.fixture
+def depth_cloud():
+    rng = np.random.default_rng(20261209)
+    depth = np.linspace(0, 100, 40)
+    points_um = np.array(
+        [
+            (x, y, z)
+            for x in np.linspace(0, 100, 4)
+            for y in np.linspace(0, 100, 4)
+            for z in np.r_[0, depth[1:-1] + rng.uniform(-0.55, 0.55, 38), 100]
+        ]
+    )
+    return points_um / 1e4, _depth_profile(*points_um.T)
+
+
+DEPTH_BINS = {"x": 4, "y": 4, "z": 40}
+DEPTH_QUERIES = [(45, 57, z) for z in (40, 48, 55)]
+
+
+def test_3d_bins_follow_physical_axes(depth_cloud) -> None:
+    points, values = depth_cloud
+    default = interpolate_3d({"points": points, "values": values}, bins=DEPTH_BINS)
+    xyz = interpolate_3d(
+        {"points": points, "values": values}, bins=DEPTH_BINS, axes=("x", "y", "z")
+    )
+    zxy = interpolate_3d(
+        {"points": points[:, [2, 0, 1]], "values": values},
+        bins=DEPTH_BINS,
+        axes=("z", "x", "y"),
+    )
+
+    for x, y, z in DEPTH_QUERIES:
+        reference = xyz(x / 1e4, y / 1e4, z / 1e4)
+        assert reference == pytest.approx(_depth_profile(x, y, z), abs=0.025)
+        assert default(x / 1e4, y / 1e4, z / 1e4) == pytest.approx(reference)
+        assert zxy(z / 1e4, x / 1e4, y / 1e4) == pytest.approx(reference)
+
+
+@pytest.mark.parametrize(
+    ("axes", "columns"),
+    [(("x", "y", "z"), [0, 1, 2]), (("z", "x", "y"), [2, 0, 1])],
+)
+def test_3d_field_assets_use_physical_axis_bins(
+    tmp_path: Path, depth_cloud, axes, columns
+) -> None:
+    points, potential = depth_cloud
+    for name, values, voltage in (
+        ("Potential_57V.pkl", potential, 57),
+        ("NetDoping_0V.pkl", 1e12 * potential, 0),
+        ("TrappingRate_p_57V.pkl", 2e9 * potential, 57),
+        ("TrappingRate_n_57V.pkl", 3e9 * potential, 57),
+        ("weightingfield/center/Potential_57V.pkl", 0.9 * potential, 57),
+        ("Conductive_57V.pkl", np.zeros(len(points)), 57),
+    ):
+        _write_field_pickle(
+            tmp_path / name, points[:, columns], values, voltage=voltage
+        )
+    (tmp_path / "node.json").write_text(json.dumps({"axes": axes}))
+    field = DevsimField(
+        "synthetic",
+        57,
+        [{"name": "center"}],
+        field_directory=tmp_path,
+        interpolation_bins=DEPTH_BINS,
+    )
+
+    for query in DEPTH_QUERIES:
+        expected = pytest.approx(_depth_profile(*query), abs=0.025)
+        assert field.get_potential(*query) == expected
+        assert field.get_doping(*query) / 1e12 == expected
+        assert field.get_trap_h(*query) / 2e9 == expected
+        assert field.get_trap_e(*query) / 3e9 == expected
+        assert field.get_w_p(*query, 0) / 0.9 == expected
+
+
+@pytest.mark.parametrize("axes", [("x", "x", "z"), ("x", "z"), ("x", "y", "w")])
+def test_3d_interpolation_rejects_invalid_axes(depth_cloud, axes) -> None:
+    points, _ = depth_cloud
+    with pytest.raises(ValueError, match="3D interpolation axes"):
+        interpolate_3d({"points": points, "values": np.zeros(len(points))}, axes=axes)
+
+
+def test_3d_field_rejects_repeated_axes(tmp_path: Path) -> None:
+    points = _grid_3d()
+    _write_field(tmp_path, points, points[:, 0], axes=("z", "x", "x"))
+
+    with pytest.raises(ValueError, match="3D interpolation axes"):
+        DevsimField("synthetic", 57, [{"name": "center"}], field_directory=tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("bins", "message"),
+    [
+        ({"w": 3}, "Unknown interpolation axes"),
+        ({"z": 1}, "at least two bins"),
+        ({"z": True}, "must be integers"),
+        ({"z": 4.5}, "must be integers"),
+    ],
+)
+def test_unstructured_3d_interpolation_rejects_invalid_bins(
+    depth_cloud, bins, message
+) -> None:
+    points, values = depth_cloud
+    with pytest.raises(ValueError, match=message):
+        interpolate_3d({"points": points, "values": values}, bins=bins)
