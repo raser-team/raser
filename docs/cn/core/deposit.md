@@ -373,7 +373,7 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 - `mip_track.py`：toy MIP 的径迹与分段 `mip_deposits`。
 - `ionization.py`：`PAIR_ENERGY_EV`、`pair_energy_ev`、`FANO_FACTOR` 与 `ionized_pairs`。
 - `deposits.py`：数据结构 `EventDeposits`、`Deposits`，以及 `deposits_of_steps`、`write_deposits`、`read_deposits`。
-- `laser.py`：`absorption_coefficient`、`LaserInjection`（载流子群、`deposits()`、`timePulse`、两张群分布图）、`laser_deposits` 与 `gaussian_time_pulse`（归一化高斯时间脉冲，只按 `temporal_FWHM` 算，供只读 `deposit.h5` 的电流卷积使用）。
+- `laser.py`：`absorption_coefficient`、`LaserInjection`（载流子群、`deposits()`、`timePulse`、两张群分布图）、`laser_deposits` 与 `gaussian_time_pulse`（按 `temporal_FWHM` 计算的归一化高斯时间脉冲，供 `LaserInjection.timePulse` 使用）。
 - `view_geometry.py`：`view_geometry`。
 - `vis_focus.py`：离屏视图的白底、视角、圆周分段、装置包围盒 `apparatus_bounds`、可见场景包围球半径 `scene_radius_um`、对焦与缩放 `camera_focus`、命令列表 `offscreen_focus_commands`、物体体积名 `object_volume_name`/`object_volume_names` 与世界半边长 `world_half_side_for_vis`。
 - `geant4/interaction.py`：`GeneralG4Interaction`，一次 Geant4 运行的建立、运行、记录与释放。

@@ -10,7 +10,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from raser.core.current.cal_current import CalCurrent
+from raser.core.current import draw as current_draw
 from raser.core.current.currents import read_currents
 from raser.core.deposit.deposits import read_deposits
 from raser.core.deposit.laser import LaserInjection
@@ -41,10 +41,10 @@ class _UniformField:
     def get_conductive(self, x: float, y: float, z: float) -> bool:
         return False
 
-    def get_doping_cached(self, x: float, y: float, z: float) -> float:
+    def get_doping(self, x: float, y: float, z: float) -> float:
         return 0.0
 
-    def get_e_field_cached(self, x: float, y: float, z: float) -> tuple[float, float, float]:
+    def get_e_field(self, x: float, y: float, z: float) -> tuple[float, float, float]:
         return (0.0, 0.0, 4.0e4)
 
     def get_w_p(self, x: float, y: float, z: float, electrode: int = 0) -> float:
@@ -120,7 +120,7 @@ def test_a_pulse_runs_the_chain_and_one_below_the_trigger_records_no_event(
     )
     monkeypatch.setattr(LaserInjection, "draw_nocarrier3D", lambda self, path: None)
     monkeypatch.setattr(LaserInjection, "draw_nocarrier2D", lambda self, path: None)
-    monkeypatch.setattr(CalCurrent, "draw_currents", lambda self, path, event: None)
+    monkeypatch.setattr(current_draw, "draw_currents", lambda *args, **kwargs: None)
     monkeypatch.setattr(tct_laser, "solved", lambda my_d, kwargs: _UniformField(my_d.l_z))
 
     shared = Shared(
@@ -179,6 +179,7 @@ def test_a_pulse_runs_the_chain_and_one_below_the_trigger_records_no_event(
     currents = read_currents(str(node("E_1e-11", "current")))
     (pulse,), (current,) = deposits.events, currents.events
     assert pulse.event == current.event == 0
+    assert pulse.pairs is not None
     assert current.pairs == pytest.approx(sum(pulse.pairs), rel=1e-12, abs=0)
     assert abs(current.charge[0]) == pytest.approx(current.pairs * ELECTRON, rel=0.02, abs=0)
     bright = read_event_table(str(node("E_1e-11", "reconstruction")))

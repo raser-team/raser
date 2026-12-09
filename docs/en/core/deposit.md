@@ -373,7 +373,7 @@ A negative or nonfinite pair count raises `ValueError`. The file omits groups wi
 - `mip_track.py`: toy MIP tracks and segmentation `mip_deposits`.
 - `ionization.py`: `PAIR_ENERGY_EV`, `pair_energy_ev`, `FANO_FACTOR`, and `ionized_pairs`.
 - `deposits.py`: data structures `EventDeposits` and `Deposits`, along with `deposits_of_steps`, `write_deposits`, and `read_deposits`.
-- `laser.py`: `absorption_coefficient`, `LaserInjection` (carrier groups, `deposits()`, `timePulse`, and two group-distribution plots), `laser_deposits`, and `gaussian_time_pulse` (the normalized Gaussian time pulse, computed from `temporal_FWHM` alone, for the current convolution that reads only `deposit.h5`).
+- `laser.py`: `absorption_coefficient`, `LaserInjection` (carrier groups, `deposits()`, `timePulse`, and two group-distribution plots), `laser_deposits`, and `gaussian_time_pulse` (the normalized Gaussian time pulse computed from `temporal_FWHM`, used by `LaserInjection.timePulse`).
 - `view_geometry.py`: `view_geometry`.
 - `vis_focus.py`: white background, viewing angle, and circle facets of the off-screen view, apparatus bounds `apparatus_bounds`, visible scene sphere radius `scene_radius_um`, target point and zoom `camera_focus`, command list `offscreen_focus_commands`, object volume names `object_volume_name`/`object_volume_names`, and world half-side `world_half_side_for_vis`.
 - `geant4/interaction.py`: `GeneralG4Interaction`, setting up, running, recording, and tearing down a Geant4 run.

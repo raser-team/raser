@@ -48,6 +48,5 @@ def currents(kwargs):
         output(kwargs, "current"),
         my_d,
         solved(my_d, kwargs),
-        files["laser"]["temporal_FWHM"],
         plots(kwargs, "current"),
     )
