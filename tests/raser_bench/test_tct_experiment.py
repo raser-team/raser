@@ -150,6 +150,11 @@ def test_a_pulse_runs_the_chain_and_one_below_the_trigger_records_no_event(
                 "deposit.laser.groups": 32,
                 "deposit.laser.pairs_per_group": 1e9,
                 "digitizer.plots": 0,
+                # the falling pulse of the toy front end, on a range of its own
+                "digitizer.full_scale_V": 0.04,
+                "digitizer.offset_V": -0.01,
+                "trigger.slope": "falling",
+                "trigger.level_V": -0.002,
             },
             "scan": {"deposit.laser.pulse_energy": [1.0e-18, 1.0e-11]},
             "names": {"deposit.laser.pulse_energy": "E"},
