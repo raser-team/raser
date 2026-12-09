@@ -385,7 +385,7 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 ### 核心数据结构
 
 - `EventDeposits`：一个事例的沉积。`event`（事例号）；每步一项的列表 `detector`（探测器名）、`x`、`y`、`z`（器件坐标中的步中点，$\mu\text{m}$）、`t`（$\text{s}$）、`e`（$\text{MeV}$）；`pairs`（对，电离抽样前为 `None`）；`x_start`、`y_start`、`z_start`（步起点，$\mu\text{m}$，未知时为 `None`）；`t_fwhm`（产生时刻围绕 `t` 的高斯展宽 FWHM，$\text{s}$，`None` 表示都在 `t` 产生）。
-- `Deposits`：一个作业的沉积。`generated_events`（源或出射分布发出的全部生成事例数）、`windows`（槽位名到 `(edep_min, edep_max)` 的字典，$\text{MeV}$，各侧可为 `None`）、`require`（槽位逻辑式字符串）、`coincidence_window_ns`（时间窗，$\text{ns}$，可为 `None`）、`events`（`EventDeposits` 列表）、`emission_probability`（缺省 `1.0`）、`dropped_primaries`（全部观察者 `primary` 方法一共减掉的初级粒子数，无观察者时为 `0`）、`vetoed_events`（被观察者 `event` 方法否决的事例数，无观察者时为 `0`）。
+- `Deposits`：一个作业的沉积。`generated_events`（源发出的全部生成事例数）、`windows`（槽位名到 `(edep_min, edep_max)` 的字典，$\text{MeV}$，各侧可为 `None`）、`require`（槽位逻辑式字符串）、`coincidence_window_ns`（时间窗，$\text{ns}$，可为 `None`）、`events`（`EventDeposits` 列表）、`generated_fraction`（缺省 `1.0`，源发射中本次生成的部分比例）、`seed`（作业明文正整数种子，未播种或单事例重放时为 `None`）、`dropped_primaries`（全部观察者 `primary` 方法一共减掉的初级粒子数，无观察者时为 `0`）、`vetoed_events`（满足记录条件后被观察者 `event` 方法返回 `False` 否决的事例数，无观察者时为 `0`）。
 - `LaserInjection`：`track_position`（每群 `[x, y, z, t]`，$\mu\text{m}$、$\text{s}$）、`ionized_pairs`（每群对数）、`time_FWHM`（每群时间展宽，$\text{s}$），以及 `temporal_FWHM`、`timePulse` 等供电流卷积使用的属性。
 
 ## 接口
@@ -668,14 +668,14 @@ RASER 按 XML 元素读取 `<setup>` 下的 `<world ref="…"/>` 和 `<structure
 | `generated_events` | `int` | 事例 | 源或出射分布发出的事例数（带准直孔时按出射的衰变数计） |
 | `recorded_events` | `int` | 事例 | 文件里的事例数 |
 | `seed` | `int64`（可选） | 无 | 本次 `deposit` 作业使用的明文正整数种子（给定作业种子时写入；各事例的 `event_seed` 由它派生；独立明文事例种子重放时不写该属性） |
-| `emission_probability` | `float` | 无 | 源的出射概率 $\varepsilon$（式 (24)；用到多块时取所用各块的 `sum(emitted) / sum(decays)`）；没有出射分布的源为 `1.0` |
+| `generated_fraction` | `float` | 无 | 源发出的粒子中本次生成的那部分比例（例如放射源在发射锥内的比例；束流、toy MIP 与激光为 `1.0`） |
 | `dropped_primaries` | `int` | 粒子 | 全部观察者 `primary` 方法一共减掉的初级粒子数（无观察者时为 `0`） |
 | `vetoed_events` | `int` | 事例 | 满足记录条件后被观察者 `event` 方法返回 `False` 否决的事例数（无观察者时为 `0`） |
 | `edep_min.<槽位>`, `edep_max.<槽位>` | `float` | $\text{MeV}$ | 该槽位有源层内总沉积能量窗的下限、上限（单器件槽位名为 `"Device"`），给了才写 |
 | `require` | `str` | 无 | 槽位逻辑式 |
 | `coincidence_window_ns` | `float` | $\text{ns}$ | 时间窗，给了才写 |
 
-生成事例中被记录的比例是 `recorded_events / generated_events`；每次源衰变记录的事例数是 `recorded_events / generated_events * emission_probability`（`generated_fraction` 只属于出射分布文件 `emission.h5`）。
+生成事例中被记录的比例是 `recorded_events / generated_events`；每次源发射记录的事例数是 `recorded_events / generated_events * generated_fraction`。
 
 #### 数据集
 
@@ -702,7 +702,7 @@ RASER 按 XML 元素读取 `<setup>` 下的 `<world ref="…"/>` 和 `<structure
 | `pair_density_3d.png`, `.pdf`, `.root` | `LaserInjection.draw_nocarrier3D` | 电子-空穴对的体密度（对每 $\mu\text{m}^3$）的 `TH3D`，$50^3$ 箱，每箱取箱中心处由式 (10)、(11) 的 $dN/ds$ 乘横向分布 $\frac{k}{\pi w^2}\exp(-k r^2/w^2)$ 算出的值，低于最大值 $10\%$ 的箱留空，只画出光束；沿光路和横向的范围同 `nocarrier2D`，两个横向各画到光轴两侧 $2 w_{\max}$；轴标题 `x [μm]`、`y [μm]`、`z [μm]`；画布与格式按[出图](../supports/figures.md) | $\mu\text{m}$ |
 | `pair_density.png`, `.pdf`, `.root` | `LaserInjection.draw_nocarrier2D` | $y = f_y l_y$ 的 $x$-$z$ 面上（三种入射方向下这个面都过光轴）电子-空穴对的体密度，`TH2D`（`COLZ`），由式 (10)、(11) 的 $dN/ds$ 乘横向分布 $\frac{k}{\pi w^2}\exp(-k r^2/w^2)$ 在 $200 \times 200$ 的网格上直接算出，颜色为对每 $\mu\text{m}^3$（`Pair density [μm⁻³]`），轴标题 `x [μm]`、`z [μm]`；画布与格式按[出图](../supports/figures.md)；沿光路从入射面画到累积对数 $M(s)$ 达到 $0.99\,N_{\text{tot}}$ 处，横向画到光轴两侧 $2 w_{\max}$（$w_{\max}$ 为这段光路上光斑半径的最大值，超出器件处截掉） | $\mu\text{m}$ |
 
-`<picture>.png` 与 TSG 驱动的 `<output>.png` 是白底的离屏图。执行绘图宏（`<picture>.png` 与普通装置的 `<output>.png` 为 `vis.mac`，`gdml_import` 的 `<output>.png` 为 `vis_pcb.mac`）后设圆周分段（`/vis/viewer/set/lineSegmentsPerCircle 36`）；辅助边不开，带孔的盒开了辅助边会从孔到四角画出成片的斜线。随后确保构造时已设为不可见的 `world` 框不被宏重新打开，设为视角 $(70^\circ, 25^\circ)$，再把镜头对到 `layout` 中全部槽位与物体的轴对齐包围盒中心：沿 $x$、$y$ 取 `offset` 加减半个 `side`（槽位倾角与 `rotation_z` 已计入 `PlacedSlot.side`），沿 $z$ 取 `z` 到 `z + thickness`（槽位取转动后包围盒的起点与长度）。包围盒只取槽位与物体，源到第一个槽位的空束流段留在画面之外。由于 `world` 不可见时 Geant4 的可见场景范围由装置包围盒与原点坐标轴共同决定，缩放取 `TARGET_FILL` 乘可见场景包围球半径（`scene_radius_um`，以世界包围球半径 $\sqrt{3}\,r_{\text{world}}$ 为上限）再除以装置包围球半径，钳在 `[MIN_ZOOM, MAX_ZOOM]`；没有槽位与物体时只设白底、圆周分段与视角，回退到全场景。`gdml_import` 下只设白底与圆周分段，视角、缩放与绘制样式沿用前面执行的宏：`<picture>.png` 沿用 `vis.mac`（视角 $(150^\circ, 140^\circ)$，不缩放，取全场景），`<output>.png` 沿用 `vis_pcb.mac`（线框样式，视角 $(60^\circ, 30^\circ)$，`/vis/viewer/zoom 38`）。非 `gdml_import` 装置的离屏图里，每个非探测器 `objects` 的每个 Geant4 体积由 `/vis/geometry/set/forceWireframe <体积名> 0 true` 画成线框（`ellipsoids` 物体的各壳 `<体积名>.shell<i>` 逐个设），不挡住其中的槽位和穿过它的径迹；未给颜色的物体用 `OBJECT_COLOUR` 的钢蓝色，探测器槽位仍用 `slot.colour` 绘制。线框只由离屏命令设，构造几何时不设，交互窗口仍按 `vis.mac` 的视角、坐标轴与绘制样式显示。物体的体积名是 Geant4 逻辑体的名字，构造几何与离屏命令都由 `object_volume_name` 给出：物体名中字母、数字、`_`、`.`、`-`、`~` 以外的字符写成 UTF-8 字节的 `%XX`，名为 `all` 的物体写成 `%61%6C%6C`，例如 `Copper shield` 的体积名是 `Copper%20shield`。Geant4 命令以空格分隔参数、把 `all` 当作全部逻辑体，这样含空格或名为 `all` 的物体只选中它自己；只含上述字符的物体名就是它的体积名。构造几何前，`geant4_volumes` 列出 Geant4 实际用的全部体积名及其所属：`world`、各槽位、槽位的金属层 `<槽位名>:<层名>`、各物体的体积名，以及 `ellipsoids` 物体的内层壳 `<体积名>.shell<k>`（属于该物体）。其中任两个同名时，构造几何与离屏命令都抛 `ValueError`（`<前者> would be the Geant4 volume '<体积名>', which is also <后者>; rename the object`），否则一个体积里的步会算进同名的另一个，或该物体随 `world` 一起不可见。离屏线框命令设的正是这份清单里属于物体的体积。
+`<picture>.png` 与 TSG 驱动的 `<output>.png` 是白底的离屏图。执行绘图宏（`<picture>.png` 与普通装置的 `<output>.png` 为 `vis.mac`，`gdml_import` 的 `<output>.png` 为 `vis_pcb.mac`）后设圆周分段（`/vis/viewer/set/lineSegmentsPerCircle 36`）；辅助边不开，带孔的盒开了辅助边会从孔到四角画出成片的斜线。随后确保构造时已设为不可见的 `world` 框不被宏重新打开，设为视角 $(70^\circ, 25^\circ)$，再把镜头对到 `layout` 中全部槽位与物体的轴对齐包围盒中心：沿 $x$、$y$ 取 `offset` 加减半个 `side`（槽位倾角与 `rotation_z` 已计入 `PlacedSlot.side`），沿 $z$ 取 `z` 到 `z + thickness`（槽位取转动后包围盒的起点与长度）。包围盒只取槽位与物体，源到第一个槽位的空束流段留在画面之外。由于 `world` 不可见时 Geant4 的可见场景范围由装置包围盒与原点坐标轴共同决定，缩放取 `TARGET_FILL` 乘可见场景包围球半径（`scene_radius_um`，以世界包围球半径 $\sqrt{3}\,r_{\text{world}}$ 为上限）再除以装置包围球半径，钳在 `[MIN_ZOOM, MAX_ZOOM]`；没有槽位与物体时只设白底、圆周分段与视角，回退到全场景。`gdml_import` 下只设白底与圆周分段，视角、缩放与绘制样式沿用前面执行的宏：`<picture>.png` 沿用 `vis.mac`（视角 $(150^\circ, 140^\circ)$，不缩放，取全场景），`<output>.png` 沿用 `vis_pcb.mac`（线框样式，视角 $(60^\circ, 30^\circ)$，`/vis/viewer/zoom 38`）。非 `gdml_import` 装置的离屏图里，每个非探测器 `objects` 的每个 Geant4 体积由 `/vis/geometry/set/forceWireframe <体积名> 0 true` 画成线框（`ellipsoids` 物体的各壳 `<体积名>.shell<i>` 逐个设），不挡住其中的槽位和穿过它的径迹；未给颜色的物体用 `OBJECT_COLOUR` 的钢蓝色，探测器槽位仍用 `slot.colour` 绘制。线框只由离屏命令设，构造几何时不设，交互窗口仍按 `vis.mac` 的视角、坐标轴与绘制样式显示。物体的体积名是 Geant4 逻辑体的名字，构造几何与离屏命令都由 `object_volume_name` 给出：物体名中字母、数字、`_`、`.`、`-`、`~` 以外的字符写成 UTF-8 字节的 `%XX`，名为 `all` 的物体写成 `%61%6C%6C`，例如 `Copper shield` 的体积名是 `Copper%20shield`。Geant4 命令以空格分隔参数、把 `all` 当作全部逻辑体，这样含空格或名为 `all` 的物体只选中它自己；只含上述字符的物体名就是它的体积名。构造几何前，`geant4_volumes` 列出 Geant4 实际用的全部体积名及其所属：`world`、各槽位、槽位的金属层 `<槽位名>:<层名>`、各物体的体积名，以及 `ellipsoids` 物体的内层壳 `<体积名>.shell<k>`（属于该物体）。其中任两个同名时，构造几何与离屏命令都抛 `ValueError`（`<前者> would be the Geant4 volume '<体积名>', which is also <后者>; rename the object` 或 `rename the slot`），否则一个体积里的步会算进同名的另一个，或该物体随 `world` 一起不可见。离屏线框命令设的正是这份清单里属于物体的体积。
 
 ### 实验脚本的入口
 
