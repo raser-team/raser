@@ -112,6 +112,14 @@ def _laser_number(name: str, key: str, value: object, *, positive: bool = False)
     return result
 
 
+def gaussian_time_pulse(t, fwhm):
+    """Normalized Gaussian laser time pulse [1/s] of full width at half
+    maximum `fwhm` [s], at the offset `t` [s] from its centre."""
+    return np.exp(-4 * np.log(2) * t ** 2 / fwhm ** 2) / (
+        (2 * np.pi) ** (1 / 2) * fwhm / (2 * (2 * np.log(2)) ** (1 / 2))
+    )
+
+
 def laser_deposits(my_d, laser_dic: dict, name: str) -> Deposits:
     """Return the carrier groups of one laser pulse as event 0."""
     return LaserInjection(my_d, laser_dic, name).deposits()
@@ -360,7 +368,7 @@ class LaserInjection:
 
     def timePulse(self, t):
         # to reduce run time, convolute the time pulse function with the signal after the signal is calculated
-        return np.exp(-4 * np.log(2) * t ** 2 / self.temporal_FWHM ** 2) / ((2*np.pi)**(1/2) * self.temporal_FWHM / (2 * (2*np.log(2))**(1/2)))
+        return gaussian_time_pulse(t, self.temporal_FWHM)
     
     def _drawn_box(self):
         """The box (low, high) of x, y, z [um] the pictures show: along the

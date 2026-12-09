@@ -130,7 +130,7 @@ where:
 - $\tau$: temporal full width at half maximum of the pulse `temporal_FWHM`, $\text{s}$;
 - $dN/ds$: number of pairs generated per meter of beam path, $\text{m}^{-1}$ ($10^{-6}$ and $10^{-12}$ convert $\mu\text{m}$ and $\mu\text{m}^2$ to $\text{m}$ and $\text{m}^2$);
 - $r$: distance from the optical axis, $\mu\text{m}$;
-- $P(t)$: normalized temporal distribution at offset $t$ ($\text{s}$) from the pulse center, $\text{s}^{-1}$ (`timePulse`).
+- $P(t)$: normalized temporal distribution at offset $t$ ($\text{s}$) from the pulse center, $\text{s}^{-1}$ (`gaussian_time_pulse(t, temporal_FWHM)`, which `timePulse` calls).
 
 The second factor in Eq. (11) is the integral of the squared Gaussian temporal pulse distribution. Beam intensity along the path attenuates only according to $\alpha$. When $\alpha > 0$, SPA carrier groups are added according to Eq. (10); when `tech` is `"TPA"` and $\beta_2 > 0$, TPA carrier groups are additionally added according to Eq. (11); for a two-photon laser, $\alpha$ represents defect absorption of sub-bandgap photons (code comment). The generation time of each group is broadened around `central_time` with FWHM $\tau$ for SPA groups and $\tau/\sqrt{2}$ for TPA groups, because $P^2(t)$ is a Gaussian narrower by a factor of $\sqrt{2}$. This is implemented by `LaserInjection`. The absorption-coefficient table `Si.txt` is taken from Ref. [7].
 
@@ -373,7 +373,7 @@ A negative or nonfinite pair count raises `ValueError`. The file omits groups wi
 - `mip_track.py`: toy MIP tracks and segmentation `mip_deposits`.
 - `ionization.py`: `PAIR_ENERGY_EV`, `pair_energy_ev`, `FANO_FACTOR`, and `ionized_pairs`.
 - `deposits.py`: data structures `EventDeposits` and `Deposits`, along with `deposits_of_steps`, `write_deposits`, and `read_deposits`.
-- `laser.py`: `absorption_coefficient`, `LaserInjection` (carrier groups, `deposits()`, `timePulse`, and two group-distribution plots), and `laser_deposits`.
+- `laser.py`: `absorption_coefficient`, `LaserInjection` (carrier groups, `deposits()`, `timePulse`, and two group-distribution plots), `laser_deposits`, and `gaussian_time_pulse` (the normalized Gaussian time pulse, computed from `temporal_FWHM` alone, for the current convolution that reads only `deposit.h5`).
 - `view_geometry.py`: `view_geometry`.
 - `vis_focus.py`: white background, viewing angle, and circle facets of the off-screen view, apparatus bounds `apparatus_bounds`, visible scene sphere radius `scene_radius_um`, target point and zoom `camera_focus`, command list `offscreen_focus_commands`, object volume names `object_volume_name`/`object_volume_names`, and world half-side `world_half_side_for_vis`.
 - `geant4/interaction.py`: `GeneralG4Interaction`, setting up, running, recording, and tearing down a Geant4 run.
