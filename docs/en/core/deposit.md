@@ -496,7 +496,7 @@ The outermost shell of `"ellipsoids"` has full widths $2a$, $2b$, and $2c$ along
 | `outer_radius` | `objects.<object name>` (`"tube"`) | none (required for `"tube"`) | $\mu\text{m}$ | Outer radius of the cylinder (must be positive) |
 | `length` | `objects.<object name>` (`"tube"`) | none (required for `"tube"`) | $\mu\text{m}$ | Length of the cylinder along $z$ (thickness along $z$ is `length`; must be positive) |
 | `inner_radius` | `objects.<object name>` (`"tube"`) | `0` (optional) | $\mu\text{m}$ | Inner radius of the cylinder (default `0` for a solid cylinder; $> 0$ for a tube or ring; must satisfy $0 \le \texttt{inner\_radius} < \texttt{outer\_radius}$) |
-| `shells` | `objects.<object name>` (`ellipsoids`) | none (required) | none | One or more shells, ordered outside in |
+| `shells` | `objects.<object name>` (`"ellipsoids"`) | none (required) | none | One or more shells, ordered outside in |
 | `semi_axes` | `shells` | none (required) | $\mu\text{m}$ | Positive finite semi-axes `[a, b, c]` along $x, y, z$, with finite diameters. Each must be at least twice the Geant4 surface tolerance and strictly smaller than the corresponding semi-axis of the previous shell |
 | `material` | `shells` | none (required) | none | Custom or Geant4 NIST material name for this shell |
 | `colour` | `objects.<object name>` | none (optional) | none | Visualization RGB color `[r, g, b]` |
@@ -506,7 +506,7 @@ The outermost shell of `"ellipsoids"` has full widths $2a$, $2b$, and $2c$ along
 - an element symbol is not recognized by Geant4 (`unknown Geant4 element '<symbol>' in material '<name>'`);
 - density, atomic shares, mass fractions, or `I_eV` are invalid, the mass fractions do not sum to 1 within tolerance, or the `nist` name is absent from the Geant4 NIST catalog;
 - `shape` is outside `"box"`, `"tube"`, and `"ellipsoids"`, or the ellipsoid shells violate the semi-axis or containment requirements;
-- a required dimension key is missing or a dimension is not positive (`object '<name>' is missing required key '<key>'`, `dimensions of object '<name>' must be positive`);
+- a required dimension key is missing or a dimension is not positive and finite (`object '<name>' is missing required key '<key>'`, `dimensions of object '<name>' must be positive and finite`);
 - `hole` is not less than the box transverse half-sizes (`hole radius (<hole> um) of object '<name>' must be less than half of x and y sizes`);
 - `inner_radius` is not less than `outer_radius` (`inner_radius (<r_in> um) of object '<name>' must be less than outer_radius (<r_out> um)`);
 - `material` is neither in `materials` nor a NIST material name (`unknown material '<material>' for object '<name>'`).

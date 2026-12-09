@@ -166,7 +166,7 @@ G4SETUP = {
 
 #### `materials` 与 `objects` 键
 
-`materials` 中的每种材料都指定 `density`，并从 `elements`、`mass_fractions` 和 `nist` 中选择一项。 程序按原子量转换 `elements`，直接传入 `mass_fractions`，或以指定密度克隆 `nist`。省略 `I_eV` 时，Geant4 根据元素组成计算平均激发能，或沿用 NIST 原材料的值。Geant4 的进程级材料表持有新材料，拒绝名称冲突。公式见 [`core/deposit`](../core/deposit.md#装置) 式 (25)。
+`materials` 中的每种材料都指定 `density`，并从 `elements`、`mass_fractions` 和 `nist` 中选择一项。程序按原子量转换 `elements`，直接传入 `mass_fractions`，或以指定密度克隆 `nist`。省略 `I_eV` 时，Geant4 根据元素组成计算平均激发能，或沿用 NIST 原材料的值。Geant4 的进程级材料表持有新材料，拒绝名称冲突。公式见 [`core/deposit`](../core/deposit.md#装置) 式 (25)。
 
 | 键名 | 所属字典 / 适用形状 | 默认值 | 单位 | 含义 |
 | --- | --- | --- | --- | --- |
@@ -182,7 +182,7 @@ G4SETUP = {
 | `outer_radius` | `objects.<物体名>`（`"tube"`） | 无（`"tube"` 必填） | `um` | 圆柱外半径（须为正数） |
 | `length` | `objects.<物体名>`（`"tube"`） | 无（`"tube"` 必填） | `um` | 圆柱沿 $z$ 的总长度（沿 $z$ 厚度为 `length`，须为正数） |
 | `inner_radius` | `objects.<物体名>`（`"tube"`） | `0`（可选） | `um` | 圆柱内半径（缺省 `0` 为实心圆柱；大于 `0` 时为管子或圆环，须满足 $0 \le \texttt{inner\_radius} < \texttt{outer\_radius}$） |
-| `shells` | `objects.<物体名>` (`ellipsoids`) | 无（必填） | 无 | 至少一层，按从外到内的顺序填写 |
+| `shells` | `objects.<物体名>`（`"ellipsoids"`） | 无（必填） | 无 | 至少一层，按从外到内的顺序填写 |
 | `semi_axes` | `shells` | 无（必填） | `um` | 沿 $x$、$y$、$z$ 的正有限半轴 `[a, b, c]`，对应直径须为有限值，半轴至少为 Geant4 表面容差的两倍，内层的每个半轴都须严格小于上一层 |
 | `material` | `shells` | 无（必填） | 无 | 本层的自定义材料名或 Geant4 NIST 材料名 |
 | `colour` | `objects.<物体名>` | 无（可选） | 无 | 可视化 RGB 颜色列表 `[r, g, b]`（无量纲，`0` 至 `1`） |

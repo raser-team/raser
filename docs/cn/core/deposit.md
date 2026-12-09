@@ -466,7 +466,7 @@ G4SETUP = {
 }
 ```
 
-`materials` 中的每种材料都指定 `density`，并从 `elements`、`mass_fractions` 和 `nist` 中选择一项。 使用 `elements` 时，程序先将原子数份额除以最大份额，再按元素原子量换算为质量分数：
+`materials` 中的每种材料都指定 `density`，并从 `elements`、`mass_fractions` 和 `nist` 中选择一项。使用 `elements` 时，程序先将原子数份额除以最大份额，再按元素原子量换算为质量分数：
 
 $$m_i = \frac{n_i A_i}{\sum_j n_j A_j} \tag{25}$$
 
@@ -476,7 +476,7 @@ $$m_i = \frac{n_i A_i}{\sum_j n_j A_j} \tag{25}$$
 - $A_i$：第 $i$ 种元素的原子量（由 Geant4 按元素符号给出）；
 - $m_i$：第 $i$ 种元素的质量份额（无量纲）。
 
-程序将 `mass_fractions` 的数值直接传给 Geant4。省略 `I_eV` 时，Geant4 根据元素组成计算平均激发能，或在克隆时沿用 NIST 原材料的值。设置 `I_eV` 只修改新材料的平均激发能。 Geant4 的进程级材料表持有新材料，删除 Python 代理后材料仍然有效。自定义名称与 NIST、内置器件材料或进程级材料表中的名称冲突时，程序抛出 `ValueError`。器件内置的 `SiC` 和 `Diamond` 可在多次构造间复用。
+程序将 `mass_fractions` 的数值直接传给 Geant4。省略 `I_eV` 时，Geant4 根据元素组成计算平均激发能，或在克隆时沿用 NIST 原材料的值。设置 `I_eV` 只修改新材料的平均激发能。Geant4 的进程级材料表持有新材料，删除 Python 代理后材料仍然有效。自定义名称与 NIST、内置器件材料或进程级材料表中的名称冲突时，程序抛出 `ValueError`。器件内置的 `SiC` 和 `Diamond` 可在多次构造间复用。
 
 `objects` 里的 `material` 可以写 `materials` 中定义的名字，也可以直接写 Geant4 NIST 材料名（以 `"G4_"` 开头）；这两类名字只用于 `objects`，器件的 `material` 只取 `"Si"`、`"SiC"`、`"Diamond"`。`objects` 将物体名映射到形状、尺寸、材料与可选 `colour`；物体不写位置，位置由 `along_beam` 给出。`"box"` 沿 $z$ 占的厚度为 `size[2]`，`"tube"` 沿 $z$ 占的厚度为 `length`。
 
@@ -496,7 +496,7 @@ $$m_i = \frac{n_i A_i}{\sum_j n_j A_j} \tag{25}$$
 | `outer_radius` | `objects.<物体名>`（`"tube"`） | 无（`"tube"` 必填） | $\mu\text{m}$ | 圆柱外半径（须为正数） |
 | `length` | `objects.<物体名>`（`"tube"`） | 无（`"tube"` 必填） | $\mu\text{m}$ | 圆柱沿 $z$ 的长度（沿 $z$ 厚度为 `length`，须为正数） |
 | `inner_radius` | `objects.<物体名>`（`"tube"`） | `0`（可选） | $\mu\text{m}$ | 圆柱内半径（缺省 `0` 为实心圆柱；大于 `0` 时为管子或圆环，须满足 $0 \le \texttt{inner\_radius} < \texttt{outer\_radius}$） |
-| `shells` | `objects.<物体名>` (`ellipsoids`) | 无（必填） | 无 | 至少一层，按从外到内的顺序填写 |
+| `shells` | `objects.<物体名>`（`"ellipsoids"`） | 无（必填） | 无 | 至少一层，按从外到内的顺序填写 |
 | `semi_axes` | `shells` | 无（必填） | $\mu\text{m}$ | 沿 $x$、$y$、$z$ 的正有限半轴 `[a, b, c]`，对应直径须为有限值，半轴至少为 Geant4 表面容差的两倍，内层的每个半轴都须严格小于上一层 |
 | `material` | `shells` | 无（必填） | 无 | 本层的自定义材料名或 Geant4 NIST 材料名 |
 | `colour` | `objects.<物体名>` | 无（可选） | 无 | 可视化 RGB 颜色 `[r, g, b]` |
@@ -506,7 +506,7 @@ $$m_i = \frac{n_i A_i}{\sum_j n_j A_j} \tag{25}$$
 - 元素符号 Geant4 不认识（`unknown Geant4 element '<符号>' in material '<名称>'`）；
 - 密度、原子数份额、质量分数或 `I_eV` 非法，质量分数总和超出容差，或 `nist` 不在 Geant4 NIST 材料表中；
 - `shape` 不在 `"box"`、`"tube"` 和 `"ellipsoids"` 中，或椭球壳层参数不满足半轴或包含关系要求；
-- 缺少尺寸键或尺寸不是正数（`object '<名称>' is missing required key '<键>'`、`dimensions of object '<名称>' must be positive`）；
+- 缺少尺寸键或尺寸不是正有限数（`object '<名称>' is missing required key '<键>'`、`dimensions of object '<名称>' must be positive and finite`）；
 - `hole` 不小于盒子横向半尺寸（`hole radius (<hole> um) of object '<名称>' must be less than half of x and y sizes`）；
 - `inner_radius` 不小于 `outer_radius`（`inner_radius (<r_in> um) of object '<名称>' must be less than outer_radius (<r_out> um)`）；
 - `material` 既不在 `materials` 里也不是 NIST 材料名（`unknown material '<材料>' for object '<名称>'`）。

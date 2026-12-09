@@ -182,7 +182,7 @@ Each entry in `materials` specifies `density` and exactly one of `elements`, `ma
 | `outer_radius` | `objects.<object name>` (`"tube"`) | None (required for `"tube"`) | `um` | Outer radius of the cylinder (must be positive) |
 | `length` | `objects.<object name>` (`"tube"`) | None (required for `"tube"`) | `um` | Total length of the cylinder along $z$ (thickness along $z$ is `length`; must be positive) |
 | `inner_radius` | `objects.<object name>` (`"tube"`) | `0` (optional) | `um` | Inner radius of the cylinder (default `0` for a solid cylinder; $> 0$ for a tube or ring; must satisfy $0 \le \texttt{inner\_radius} < \texttt{outer\_radius}$) |
-| `shells` | `objects.<object name>` (`ellipsoids`) | none (required) | none | One or more shells, ordered outside in |
+| `shells` | `objects.<object name>` (`"ellipsoids"`) | none (required) | none | One or more shells, ordered outside in |
 | `semi_axes` | `shells` | none (required) | `um` | Positive finite semi-axes `[a, b, c]` along $x, y, z$, with finite diameters. Each must be at least twice the Geant4 surface tolerance and strictly smaller than the corresponding semi-axis of the previous shell |
 | `material` | `shells` | none (required) | none | Custom or Geant4 NIST material name for this shell |
 | `colour` | `objects.<object name>` | None (optional) | None | Visualization RGB color list `[r, g, b]` (dimensionless, `0` to `1`) |
