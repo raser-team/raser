@@ -62,7 +62,7 @@ A component that writes `"ideal": true` replaces Eqs. (1)–(5) by a pass-throug
 
 ### Range from the Waveforms
 
-When both `digitizer.full_scale_V` and `digitizer.offset_V` are `null`, the range is set once per scan point: `range_from_readout_files` in `job.py` first samples every event with an electrode of every job of the point by Eq. (2), with the same seeds as the main loop, taking the maximum $M_i$ and minimum $m_i$ over each event's electrodes. The point's one `(full_scale_V, offset_V)` is then written identically into every job by `write_digitized_point`, so all jobs of a point share `lsb_V` and `offset_V`. With $M$, $m$ the sets of the $M_i$, $m_i$, $Q_1$, $Q_3$ the quartiles from `np.percentile(..., [25, 75])`, and $\mathrm{IQR} = Q_3 - Q_1$, the far fences are
+When both `digitizer.full_scale_V` and `digitizer.offset_V` are `null`, the range is set once per scan point: `range_from_readout_files` in `job.py` first samples every event with an electrode of every job of the point by Eq. (2), with the same seeds as the main loop, taking the maximum $M_i$ and minimum $m_i$ over each event's electrodes. The point's one `(full_scale_V, offset_V)` is then passed to `write_digitized` as `resolved_range` and written identically into every job, so all jobs of a point share `lsb_V` and `offset_V`. With $M$, $m$ the sets of the $M_i$, $m_i$, $Q_1$, $Q_3$ the quartiles from `np.percentile(..., [25, 75])`, and $\mathrm{IQR} = Q_3 - Q_1$, the far fences are
 
 $$\text{upper} = \max\{M_i : M_i \le Q_3(M) + 3\,\mathrm{IQR}(M)\},\qquad \text{lower} = \min\{m_i : m_i \ge Q_1(m) - 3\,\mathrm{IQR}(m)\}$$
 

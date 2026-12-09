@@ -62,7 +62,7 @@ $$\hat V = \left(c - 2^{N-1} + 0.5\right)\text{LSB} + V_{\text{off}} \tag{5}$$
 
 ### 量程由波形定
 
-`digitizer.full_scale_V` 和 `digitizer.offset_V` 都为 `null` 时，量程每个扫描点定一次：`job.py` 的 `range_from_readout_files` 先把点内每个作业的每个带电极事例按式 (2) 采样一遍（种子与主循环一致），取每个事例各电极上的最大值 $M_i$ 和最小值 $m_i$。整个点唯一的 `(full_scale_V, offset_V)` 由 `write_digitized_point` 原样写进每个作业，所以同一扫描点的各作业共用一组 `lsb_V`、`offset_V`。$M$、$m$ 为各事例 $M_i$、$m_i$ 的集合，$Q_1$、$Q_3$ 为用 `np.percentile(..., [25, 75])` 取的四分位数，$\mathrm{IQR} = Q_3 - Q_1$，远栅栏取
+`digitizer.full_scale_V` 和 `digitizer.offset_V` 都为 `null` 时，量程每个扫描点定一次：`job.py` 的 `range_from_readout_files` 先把点内每个作业的每个带电极事例按式 (2) 采样一遍（种子与主循环一致），取每个事例各电极上的最大值 $M_i$ 和最小值 $m_i$。整个点唯一的 `(full_scale_V, offset_V)` 以 `write_digitized` 的 `resolved_range` 原样写进每个作业，所以同一扫描点的各作业共用一组 `lsb_V`、`offset_V`。$M$、$m$ 为各事例 $M_i$、$m_i$ 的集合，$Q_1$、$Q_3$ 为用 `np.percentile(..., [25, 75])` 取的四分位数，$\mathrm{IQR} = Q_3 - Q_1$，远栅栏取
 
 $$\text{upper} = \max\{M_i : M_i \le Q_3(M) + 3\,\mathrm{IQR}(M)\},\qquad \text{lower} = \min\{m_i : m_i \ge Q_1(m) - 3\,\mathrm{IQR}(m)\}$$
 
