@@ -38,7 +38,7 @@ from .model_create import (
     InNodeModelList,
 )
 from .physics_avalanche import CreateImpactGeneration
-from .physics_irradiation import CreateIrradiation
+from .physics_irradiation import CreateIrradiation, register_hurkx_assembly
 
 contactcharge_edge="contactcharge_edge"
 ece_name="ElectronContinuityEquation"
@@ -301,12 +301,17 @@ def CreateSiliconDriftDiffusion(device, region, mobility_model=None, irradiation
         CreateNodeModel(device, region, "TrappingRate_p", "0")
         # For carrier lifetime
 
-    CreatePE(device, region, irradiation_model)
+    # HPTM contributes its trap charge and recombination through the bulk
+    # callback, which can include the off-node derivatives of the projected field.
+    node_irradiation = None if irradiation_model == "Schwandt" else irradiation_model
+    CreatePE(device, region, node_irradiation)
     CreateMobility(device, region, material.mobility)
     CreateBernoulli(device, region)
-    CreateSRH(device, region, irradiation_model)
+    CreateSRH(device, region, node_irradiation)
     CreateECE(device, region, "ElectronMobility", material.impact_ionization if impact_model is not None else None)
     CreateHCE(device, region, "HoleMobility", material.impact_ionization if impact_model is not None else None)
+    if irradiation_model == "Schwandt":
+        register_hurkx_assembly(device, region)
 
 
 def CreateSiliconDriftDiffusionAtContact(device, region, contact, contact_type, is_circuit=False):

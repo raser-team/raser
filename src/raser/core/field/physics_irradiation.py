@@ -8,12 +8,196 @@ Description:  physics_irradiation.py
 @version    : 3.0
 '''
 
-import devsim
-from .model_create import CreateNodeModel, CreateNodeModelDerivative
+from itertools import chain
 
-from raser.core.model.constants import ELEMENTARY_CHARGE_C
+import devsim
+import numpy as np
+
+from raser.core.model.constants import ELECTRON_MASS_KG, ELEMENTARY_CHARGE_C, PLANCK_J_S
+
+from .model_create import (
+    CreateEdgeModel,
+    CreateEdgeModelDerivatives,
+    CreateNodeModel,
+    CreateNodeModelDerivative,
+)
 
 CARRIER_FLOOR = 1.0  # cm^-3
+
+HURKX_FIELD_SQUARED = "HurkxFieldSquared"
+HURKX_PROJECTION = "HurkxFieldProjection"
+HPTM_TUNNEL_MASS = 0.25  # electron rest masses, Schwandt et al. (2018)
+CARRIERS = ("Electrons", "Holes")
+
+
+def hptm_thermal_velocities(temperature: float) -> tuple[float, float]:
+    """Electron and hole thermal velocities [cm/s], Sentaurus silicon defaults."""
+    scale = (temperature / 300.0) ** 0.5
+    return 2.0420e7 * scale, 1.5626e7 * scale
+
+
+def hurkx_field_scale(k_t: float, tunnel_mass: float) -> float:
+    """Hurkx field scale E_0 [V/cm] for kT [J] and mass in electron rest masses."""
+    hbar = PLANCK_J_S / (2 * np.pi)
+    return (8 * ELECTRON_MASS_KG * tunnel_mass * k_t**3) ** 0.5 / (100 * ELEMENTARY_CHARGE_C * hbar)
+
+
+def create_hurkx_field(device, region, k_t):
+    """Create the field projection and its local potential derivatives."""
+    mesh = {"device": device, "region": region}
+    scale = hurkx_field_scale(k_t, HPTM_TUNNEL_MASS)
+    dimension = devsim.get_dimension(device=device)
+    # This stores a derived nodal field, with no corresponding equation.
+    devsim.node_solution(**mesh, name=HURKX_FIELD_SQUARED)
+    if dimension == 1:
+        devsim.edge_from_node_model(**mesh, node_model="node_index")
+        expression = f"(ElectricField / {scale:.17g})^2"
+        CreateEdgeModel(device, region, HURKX_PROJECTION, expression)
+        CreateEdgeModelDerivatives(device, region, HURKX_PROJECTION, expression, "Potential")
+    else:
+        devsim.element_from_node_model(**mesh, node_model="node_index")
+        devsim.element_from_edge_model(**mesh, edge_model="ElectricField")
+        devsim.element_from_edge_model(**mesh, edge_model="ElectricField", derivative="Potential")
+        squares = " + ".join(f"ElectricField_{axis}^2" for axis in "xyz"[:dimension])
+        expression = f"({squares}) / {scale**2:.17g}"
+        devsim.element_model(**mesh, name=HURKX_PROJECTION, equation=expression)
+        for node in range(dimension + 1):
+            variable = f"Potential@en{node}"
+            devsim.element_model(
+                **mesh, name=f"{HURKX_PROJECTION}:{variable}",
+                equation=f"diff({expression}, {variable})",
+            )
+
+
+def project_hurkx_field(device, region):
+    """Update the nodal mean of |E/E_0|² using the Poisson control volumes."""
+    mesh = {"device": device, "region": region}
+    dimension = devsim.get_dimension(device=device)
+    if dimension == 1:
+        read, kind, suffix = devsim.get_edge_model_values, "edge", "n"
+    else:
+        read, kind, suffix = devsim.get_element_model_values, "element", "en"
+    nodes = tuple(
+        np.asarray(read(**mesh, name=f"node_index@{suffix}{i}"), dtype=np.intp)
+        for i in range(dimension + 1)
+    )
+    volume = np.asarray(devsim.get_node_model_values(
+        **mesh, name=devsim.get_parameter(**mesh, name="node_volume_model"),
+    ))
+    field_squared = np.asarray(read(**mesh, name=HURKX_PROJECTION))
+    weights = tuple(
+        np.asarray(read(**mesh, name=devsim.get_parameter(**mesh, name=f"{kind}_node{i}_volume_model"))) / volume[nodes[i]]
+        for i in range(2)
+    )
+    field = np.zeros_like(volume)
+    for index, weight in zip(nodes[:2], weights):
+        field += np.bincount(index, weights=weight * field_squared, minlength=len(volume))
+    devsim.set_node_values(**mesh, name=HURKX_FIELD_SQUARED, values=field.tolist())
+    return nodes, weights, volume
+
+
+def register_hurkx_assembly(device, region):
+    """Assemble HPTM charge and generation in the existing three equations.
+
+    The projection makes the nodal trap terms depend on off-node potentials.
+    Apply its Jacobian by the chain rule in DEVSIM's bulk assembly callback.
+    """
+    mesh = {"device": device, "region": region}
+    sources = (
+        ("Potential", "HptmCharge", "-ElectronCharge * (TrappedHoles - TrappedElectrons)"),
+        ("Electrons", "HptmElectronGeneration", "-ElectronCharge * U_r"),
+        ("Holes", "HptmHoleGeneration", "ElectronCharge * U_r"),
+    )
+    for _, model, expression in sources:
+        CreateNodeModel(device, region, model, expression)
+        CreateNodeModelDerivative(device, region, model, expression, *CARRIERS, HURKX_FIELD_SQUARED)
+
+    def assemble(what, time_mode):
+        matrix: list[int | float] = []
+        residual: list[int | float] = []
+        # DEVSIM retains custom callbacks when individual devices are deleted.
+        if time_mode != "DC" or device not in devsim.get_device_list():
+            return matrix, residual, True
+        if region not in devsim.get_region_list(device=device) or HURKX_FIELD_SQUARED not in devsim.get_node_model_list(**mesh):
+            return matrix, residual, True
+
+        nodes, weights, volume = project_hurkx_field(device, region)
+        equations = {
+            variable: np.asarray(devsim.get_equation_numbers(**mesh, variable=variable))
+            for variable, _, _ in sources
+        }
+        if what != "MATRIXONLY":
+            for variable, model, _ in sources:
+                values = volume * devsim.get_node_model_values(**mesh, name=model)
+                residual.extend(chain.from_iterable(zip(equations[variable].tolist(), values.tolist())))
+
+        if what != "RHS":
+            dimension = len(nodes) - 1
+            read = devsim.get_edge_model_values if dimension == 1 else devsim.get_element_model_values
+            suffix = "n" if dimension == 1 else "en"
+            potential = equations["Potential"]
+            field_derivatives = tuple(
+                np.asarray(read(**mesh, name=f"{HURKX_PROJECTION}:Potential@{suffix}{i}"))
+                for i in range(len(nodes))
+            )
+            for variable, model, _ in sources:
+                rows = equations[variable]
+                for carrier in CARRIERS:
+                    values = volume * devsim.get_node_model_values(**mesh, name=f"{model}:{carrier}")
+                    matrix.extend(chain.from_iterable(
+                        zip(rows.tolist(), equations[carrier].tolist(), values.tolist())
+                    ))
+                values = volume * devsim.get_node_model_values(**mesh, name=f"{model}:{HURKX_FIELD_SQUARED}")
+                for index, weight in zip(nodes[:2], weights):
+                    for neighbour, derivative in zip(nodes, field_derivatives):
+                        entries = values[index] * weight * derivative
+                        matrix.extend(chain.from_iterable(
+                            zip(rows[index].tolist(), potential[neighbour].tolist(), entries.tolist())
+                        ))
+        # DEVSIM applies its contact/interface row permutations to bulk entries.
+        return matrix, residual, True
+
+    devsim.custom_equation(name=f"Hptm:{device}:{region}", procedure=assemble)
+
+
+def create_hurkx_gamma(device, region, name, carrier, level):
+    """Dimensionless Hurkx factor for one band, with smooth numerical junctions."""
+    def add(suffix, expression):
+        model = name + suffix
+        CreateNodeModel(device, region, model, expression)
+        CreateNodeModelDerivative(device, region, model, expression, carrier, HURKX_FIELD_SQUARED)
+        return model
+
+    # On the physical domain the polynomial joins sqrt(S) at S=1e-10
+    # with matching slope, and extends as zero to negative Newton iterates.
+    s = add("SmallField", f"min(max({HURKX_FIELD_SQUARED} / 1e-10, 0), 1)")
+    x = add("Field", f"ifelse({HURKX_FIELD_SQUARED} > 1e-10, "
+            f"max({HURKX_FIELD_SQUARED}, 1e-10)^0.5, 1e-5 * {s}^2 * (2.5 - 1.5 * {s}))")
+    # Eq. (377): the barrier ends at the higher of the trap and the
+    # carrier quasi-Fermi level. Round the max over 1e-4 kT.
+    offset = add("FermiOffset", f"log({carrier} / n_i) - ({level}) / k_T")
+    part = f"ifelse({offset} > 1e-4, {offset}, max({offset} + 1e-4, 0)^2 / 4e-4)"
+    depth = add("Depth", f"(E_g/2 - ({level})) / k_T - ({part})")
+    a = add("SafeDepth", f"max({depth}, 1e-4)")
+    cutoff = add("Cutoff", f"min(max({depth} / 1e-4, 0), 1)")
+    b = add("Boundary", f"{a}^0.5")
+    # The two saddle-point estimates agree at x=b but have different slopes.
+    # Blend within 1% of b. Bound inactive arguments before evaluating models.
+    left = add("LeftField", f"max(min({x}, 1.01 * {b}), 1e-15)")
+    right = add("RightField", f"max({x}, 0.99 * {b})")
+    weight = add("Branch", f"min(max(({x}/{b} - 0.99) / 0.02, 0), 1)")
+    gamma_left = f"{np.pi**0.5:.17g} * {x} * exp({left}^2/3) * (1 + erf(({a}/{left} - {left})/2))"
+    z = add("ErfcArg", f"({b} * {right})^0.5 - ({b}^3 / {right})^0.5")
+    limited = f"min({z}, 20)"
+    # Use the asymptotic erfcx smoothly above z=18 to avoid overflow in exp(z^2).
+    tail = add("ErfcxTail", f"max({z}, 18)")
+    tail_weight = add("ErfcxBlend", f"min(max(({z} - 18)/2, 0), 1)")
+    asymptotic = f"(1 - 0.5/{tail}^2 + 0.75/{tail}^4) / ({np.pi**0.5:.17g} * {tail})"
+    tail_blend = f"({tail_weight}^2 * (3 - 2 * {tail_weight}))"
+    erfcx = add("Erfcx", f"(1 - {tail_blend}) * exp(({limited})^2) * erfc({limited}) + {tail_blend} * ({asymptotic})")
+    gamma_right = f"({np.pi:.17g} * {b} * {right})^0.5 * exp({a} - 2*{b}^3/(3*{right})) * {erfcx}"
+    blend = f"({weight}^2 * (3 - 2 * {weight}))"
+    return add("", f"{cutoff}^2 * (3 - 2 * {cutoff}) * ((1 - {blend}) * ({gamma_left}) + {blend} * ({gamma_right}))")
 
 
 def floored(expression):
@@ -76,6 +260,15 @@ def CreateIrradiation(device, region, label="XingChen", flux=1e15, custom_defect
     diamond = devsim.get_material(device=device, region=region) == "Diamond"
     set_defect_parameters(device, region, defects, flux)
 
+    v_n = v_p = "vel_mean"
+    if label == "Schwandt":
+        temperature = devsim.get_parameter(device=device, region=region, name="T")
+        v_n, v_p = "HptmThermalVelocity_n", "HptmThermalVelocity_p"
+        for name, velocity in zip((v_n, v_p), hptm_thermal_velocities(temperature)):
+            devsim.set_parameter(device=device, region=region, name=name, value=velocity)
+        k_t = devsim.get_parameter(device=device, region=region, name="k_T")
+        create_hurkx_field(device, region, k_t)
+
     TrappedElectrons="0"
     TrappedHoles="0"
     TrappingRate_n="0"
@@ -84,16 +277,26 @@ def CreateIrradiation(device, region, label="XingChen", flux=1e15, custom_defect
 
     for defect in defects:
         name = defect["name"]
-
-        r_n = "(vel_mean * sigma_n_irr_{name})".format(name=name)#c_n
+        r_n = f"({v_n} * sigma_n_irr_{name})"
         n_1 = "(N_c * exp(-(E_g/2 - E_t_{name})/k_T))".format(name=name)#e_n
-        r_p = "(vel_mean * sigma_p_irr_{name})".format(name=name)#c_p
+        r_p = f"({v_p} * sigma_p_irr_{name})"
         p_1 = "(N_v * exp(-(E_t_{name} - (-E_g/2))/k_T))".format(name=name)#e_p
+        if label == "Schwandt" and name == "Ip":
+            gamma_n = create_hurkx_gamma(device, region, "HurkxGamma_n", "Electrons", "E_t_Ip")
+            gamma_p = create_hurkx_gamma(device, region, "HurkxGamma_p", "Holes", "-E_t_Ip")
+            for coefficient, base, gamma, carrier in (
+                ("HptmCapture_n_Ip", r_n, gamma_n, "Electrons"),
+                ("HptmCapture_p_Ip", r_p, gamma_p, "Holes"),
+            ):
+                capture = f"{base} * (1 + {gamma})"
+                CreateNodeModel(device, region, coefficient, capture)
+                CreateNodeModelDerivative(device, region, coefficient, capture, carrier, HURKX_FIELD_SQUARED)
+            r_n, r_p = "HptmCapture_n_Ip", "HptmCapture_p_Ip"
         n_t_irr_n = "+(N_t_irr_{name}*(Electrons*{r_n}+{p_1}*{r_p})/({r_n}*(Electrons+{n_1})+{r_p}*(Holes+{p_1})))".format(name=name,r_n=r_n,n_1=n_1,r_p=r_p,p_1=p_1)
         n_t_irr_p = "+(N_t_irr_{name}*(Holes*{r_p}+{n_1}*{r_n})/({r_n}*(Electrons+{n_1})+{r_p}*(Holes+{p_1})))".format(name=name,r_n=r_n,n_1=n_1,r_p=r_p,p_1=p_1)
         # An electron is captured by a defect that holds none, a hole by one that holds an electron.
-        trap_n = "+(vel_mean * sigma_n_irr_{name})*(N_t_irr_{name}*(Holes*{r_p}+{n_1}*{r_n})/({r_n}*(Electrons+{n_1})+{r_p}*(Holes+{p_1})))".format(name=name,r_n=r_n,n_1=n_1,r_p=r_p,p_1=p_1)
-        trap_p = "+(vel_mean * sigma_p_irr_{name})*(N_t_irr_{name}*(Electrons*{r_n}+{p_1}*{r_p})/({r_n}*(Electrons+{n_1})+{r_p}*(Holes+{p_1})))".format(name=name,r_n=r_n,n_1=n_1,r_p=r_p,p_1=p_1)
+        trap_n = f"+{r_n}*{n_t_irr_p[1:]}"
+        trap_p = f"+{r_p}*{n_t_irr_n[1:]}"
         U_r_i="+(N_t_irr_{name}*{r_n}*{r_p}*(Electrons*Holes-n_i^2)/({r_n}*(Electrons+{n_1})+{r_p}*(Holes+{p_1})))".format(name=name,r_n=r_n,n_1=n_1,r_p=r_p,p_1=p_1)
         if diamond:
             n_t_irr_n, n_t_irr_p, trap_n, trap_p = (
@@ -123,12 +326,13 @@ def CreateIrradiation(device, region, label="XingChen", flux=1e15, custom_defect
 
     CreateNodeModel(device, region, "TrappedElectrons", TrappedElectrons)
     CreateNodeModel(device, region, "TrappedHoles", TrappedHoles)
-    for i in ("Electrons", "Holes", "Potential"):
+    field_variables = (HURKX_FIELD_SQUARED,) if label == "Schwandt" else ()
+    for i in (*CARRIERS, "Potential", *field_variables):
         CreateNodeModelDerivative(device, region, "TrappedElectrons", TrappedElectrons, i)
         CreateNodeModelDerivative(device, region, "TrappedHoles", TrappedHoles, i)
     
     CreateNodeModel(device, region, "U_r", U_r)
-    for i in ("Electrons", "Holes"):
+    for i in (*CARRIERS, *field_variables):
         CreateNodeModelDerivative(device, region, "U_r", U_r, i)
 
     CreateNodeModel(device, region, "TrappingRate_n", TrappingRate_n)

@@ -88,14 +88,14 @@ $$U_r = \sum_i \frac{N_{t,i}\,c_{n,i}\,c_{p,i}\,(np - n_i^2)}{c_{n,i}(n + n_{1,i
 
 $$\Gamma_n = \sum_i c_{n,i} N_{t,i}\,(1 - f_i), \qquad \Gamma_p = \sum_i c_{p,i} N_{t,i}\,f_i \tag{13}$$
 
-$$n_{1,i} = N_c \exp\!\Bigl(-\frac{E_g/2 - E_{t,i}}{kT}\Bigr), \qquad p_{1,i} = N_v \exp\!\Bigl(-\frac{E_{t,i} + E_g/2}{kT}\Bigr), \qquad c_{n,i} = v_{\text{th}}\sigma_{n,i},\ c_{p,i} = v_{\text{th}}\sigma_{p,i} \tag{14}$$
+$$n_{1,i} = N_c \exp\!\Bigl(-\frac{E_g/2 - E_{t,i}}{kT}\Bigr), \qquad p_{1,i} = N_v \exp\!\Bigl(-\frac{E_{t,i} + E_g/2}{kT}\Bigr), \qquad e_{n,i} = c_{n,i} n_{1,i},\quad e_{p,i} = c_{p,i} p_{1,i} \tag{14}$$
 
 其中：
 
 - $\Phi$：辐照注量，$\text{cm}^{-2}$；$g_i$：缺陷引入率（`g_int`），$\text{cm}^{-1}$；$N_{0,i}$：与注量无关的本底浓度（`N_t0`，缺陷字典没写时为 `0`），$\text{cm}^{-3}$；$N_{t,i}$：缺陷浓度，$\text{cm}^{-3}$；
 - $f_i$：缺陷被电子占据的比例（无量纲）；受主型缺陷贡献 $N_t^{-} = \sum N_{t,i} f_i$，施主型缺陷贡献 $N_t^{+} = \sum N_{t,i}(1 - f_i)$；
 - $E_{t,i}$：缺陷能级（`E_t_ev`，以禁带中央为零点、向导带为正，$\text{eV}$，乘以 $1.602176634\times10^{-19}\ \text{J/eV}$ 换成 J）；$E_g$：禁带宽度，J；$N_c$、$N_v$：导带、价带有效态密度，$\text{cm}^{-3}$；
-- $\sigma_{n,i}$、$\sigma_{p,i}$：电子、空穴俘获截面，$\text{cm}^2$；$v_{\text{th}}$ = `vel_mean` $= 10^7\ \text{cm/s}$；
+- $\sigma_{n,i}$、$\sigma_{p,i}$ 是电子和空穴的俘获截面，单位为 $\text{cm}^2$。载流子 $s=n,p$ 的俘获系数为 $c_{s,i}=v_{\mathrm{th},s}\sigma_{s,i}$。除 HPTM 外，两种载流子均使用 `vel_mean` $=10^7\ \text{cm/s}$。
 - $\Gamma_n$、$\Gamma_p$：电子、空穴俘获率（`TrappingRate_n`、`TrappingRate_p`），$\text{s}^{-1}$，存盘后由 `DevsimField.get_trap_e`、`get_trap_h` 交给 [current.md](current.md)。
 
 `physics_irradiation.CreateIrradiation` 按 `irradiation.irradiation_model` 选缺陷表；`"CommonDefect"` 在 `Diamond` 区域取金刚石本底缺陷表，在其他区域取 SiC 表；其余名字取参数 `custom_defect`，缺省为空表。有 `irradiation` 块且求解电场时建立辐照项；其余情况俘获率为 `0`。缺陷字典的 `"type"` 不是 `"donor"` 或 `"acceptor"` 时抛出 `ValueError`。`"Schwandt"` 是 Hamburg Penta Trap Model [15]，`"XingChen"` 是组里拟合质子辐照硅的结果 [16]，`"Perugia"` 是 p 型 FZ 硅的三能级模型 [17]：
@@ -124,6 +124,20 @@ $$n_{1,i} = N_c \exp\!\Bigl(-\frac{E_g/2 - E_{t,i}}{kT}\Bigr), \qquad p_{1,i} = 
 金刚石表的本底浓度 `N_t0`：硼 `2.0e14`、氮 `5.0e14`、空位 `1.0e14` $\text{cm}^{-3}$。能级取硼受主 $E_v + 0.37\ \text{eV}$ [23]、替位氮施主 $E_c - 1.70\ \text{eV}$ [24]；空位以负电荷态 $V^-$ 存在 [25]，按受主处理，能级取 $E_v + 2.00\ \text{eV}$。本底浓度、俘获截面与空位能级是待用 IV、TCT、CCE 拟合的起始值。
 
 `Diamond` 区域照 peiyao 的做法处理，以便不掺杂的金刚石能解：式 (11)、(13) 里和式 (12) 分母里的 $n$、$p$ 取 $\max(n, n_f)$、$\max(p, n_f)$，式 (12) 分子的 $np - n_i^2$ 用原值，平衡态时 $U_r = 0$；$n_f$ = `CARRIER_FLOOR` $= 1\ \text{cm}^{-3}$；每个缺陷都按 $N_{t,i} f_i$ 计入俘获电子、按 $N_{t,i}(1 - f_i)$ 计入俘获空穴，不分受主、施主；欧姆接触的电势等于偏压，不掺杂节点在接触处的电子、空穴浓度取 $n_f$；漂移扩散的初值取 $\max(N_{\text{net}}, n_f)$ 与 $\max(-N_{\text{net}}, n_f)$。$n_f$ 与这种计电荷的方式没有出处，是数值上能解的假设。
+
+HPTM（`"Schwandt"`）采用随温度变化的热速度 $v_{\mathrm{th},s}=v_{0,s}\sqrt{T/(300\,\mathrm K)}$。Sentaurus Device V-2023.09 的 `sdevice -P:Silicon` 给出了硅 `Traps` 的默认值（`VthFormula=1`），电子为 $v_{0,n}=2.0420\times10^7\ \mathrm{cm/s}$，空穴为 $v_{0,p}=1.5626\times10^7\ \mathrm{cm/s}$。HPTM 论文 [15] 未给出热速度。
+
+HPTM 对 `Ip` 使用 Hurkx 陷阱辅助隧穿 [6, 15]。令 $x=|E|/E_0$，其中 $E_0=\sqrt{8m_0m_t(k_BT)^3}/(q\hbar)$，$m_0$ 为电子静质量，$m_t=0.25$。节点场强取相邻网格边（一维）或单元（二维和三维）场强的体积加权均方根。以 $k_BT$ 为单位，电子势垒为 $a_n=\max[0,E_g/(2k_BT)-\max(E_t/(k_BT),\ln(n/n_i))]$，空穴势垒为 $a_p=\max[0,E_g/(2k_BT)-\max(-E_t/(k_BT),\ln(p/n_i))]$。当 $a>0$ 且 $x>0$ 时，令 $b=\sqrt a$、$z=\sqrt{bx}-\sqrt{b^3/x}$，Sentaurus 使用的鞍点近似给出
+
+$$
+\Gamma_{\mathrm{TAT}}(x,a)=
+\begin{cases}
+\sqrt\pi\,x\,e^{x^2/3}\,[1+\operatorname{erf}((a/x-x)/2)], & x\le b,\\
+\sqrt{\pi b x}\,e^{a-2b^3/(3x)}\operatorname{erfcx}(z), & x>b,
+\end{cases}
+$$
+
+其中 $\operatorname{erfcx}(z)=e^{z^2}\operatorname{erfc}(z)$。零场或零势垒时，增强因子为零。零场、零势垒和两段近似的交界处均采用窄区间平滑过渡。电子和空穴各自的俘获系数及对应发射率均乘以 $1+\Gamma_{\mathrm{TAT}}$，以保持详尽平衡。式 (11)–(14) 使用增强后的系数，求解未知量仍为 $\psi$、$n$、$p$。
 
 ### 权重势
 
@@ -276,7 +290,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 | `k` | `1.380649e-23` | J/K | 同上（取自 `core/model/constants.py`） | 无 |
 | `eps_0` | `8.8541878128e-14` | F/cm | 同上（取自 `core/model/constants.py`），及各材料 `Permittivity` | 无 |
 | `T0` | `300.0` | K | 同上，区域参数 | 无 |
-| `vel_mean` | `1e7` | cm/s | 缺陷俘获的热速度 $v_{\text{th}}$ | 无 |
+| `vel_mean` | `1e7` | cm/s | 缺陷俘获的热速度 $v_{\text{th}}$（除 HPTM 外） | 无 |
 | `taun`, `taup` | Si `7e-3`/`7e-3`；SiC `2.5e-6`/`0.5e-6`；Diamond `5.6e-7`/`2.4e-7` | s | `SRH_LIFETIME` | 无 |
 | `n1`, `p1` | $n_i$ | $\text{cm}^{-3}$ | SRH 陷阱取本征能级 | 无 |
 | `n_i`（`gas`） | `1e-9` | $\text{cm}^{-3}$ | 权重场介质 | 无 |
@@ -380,7 +394,7 @@ HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界�
 
    其中 $I_{V1}$ 为偏压电路节点 `V1` 上的交流小信号电流，复数（1D 为 $\text{A/cm}^2$，2D 为 $\text{A/cm}$，3D 为 A）；$V_{\text{ac}} =$ `ac.real` $+\,j\,$`ac.imaginary` 为复数交流激励（V）；$f$ 为频率（Hz）。$f$ 不是有限正数、或 $V_{\text{ac}}$ 不是有限的非零值时，在初值求解之前抛出 `ValueError`（`small_signal.settings`）；CV 模式检查这两项，只打开噪声开关时检查 $f$（`small_signal.frequency`）。交流求解给出的电流算不出有限的电容时抛出 `RuntimeError`（`small_signal.capacitance`，单点电容同）。
    结果画进 CV 图；`cv.json` 由下一步的单点电容写出。
-2. **单点电容**（`saved_point.capacitance`，单点电容子任务）：读 `<V>V.devsim`（文件名用浮点格式，如 `200.0V.devsim`；不存在时抛出 `FileNotFoundError`，列出已有文件）；频率与激励照上一步检查，在读回存点之前。`.devsim` 只存网格、模型和解，不存参数，所以存盘时把 DEVSIM 里当时的全部参数另写进 `<V>V.parameters.json`：全局参数、器件参数、各区域参数三组，值是数、字符串或布尔的都写，别的类型（回调之类）不写。读回时先设全局参数，载入器件，再设器件参数和各区域参数，然后把各区域的电子、空穴浓度截到不低于最小正规浮点数（约 $2.2\times10^{-308}\ \text{cm}^{-3}$），与升压时每一步初值的做法相同（第 9 步）：存点里低到下溢的浓度读回为 $0$，DEVSIM 不接受从 $0$ 开始的求解；截断只改动低于这个值的浓度，比器件里起作用的载流子浓度小数百个数量级；`<V>V.parameters.json` 不存在时抛出 `FileNotFoundError`，写明这个存点要重解。然后偏压电极置 $V$、其余置 $0$，用 `voltage_step` 的容差直流求解，按第 9 步检查电流平衡，平衡后再做交流求解，按上式（不乘 `area_factor`）得比电容：1D 为 $\text{pF/cm}^2$，2D 为 $\text{pF/cm}$，3D 为 pF。电流不平衡时抛出 `Unbalanced`。只有存盘点（$0\ \text{V}$、`saved_voltage_interval` 的倍数与目标偏压）有 `.devsim` 文件。
+2. **单点电容**（`saved_point.capacitance`，单点电容子任务）：读 `<V>V.devsim`（文件名用浮点格式，如 `200.0V.devsim`；不存在时抛出 `FileNotFoundError`，列出已有文件）；频率与激励照上一步检查，在读回存点之前。`.devsim` 只存网格、模型和解，不存参数，所以存盘时把 DEVSIM 里当时的全部参数另写进 `<V>V.parameters.json`：全局参数、器件参数、各区域参数三组，值是数、字符串或布尔的都写，别的类型（回调之类）不写。读回时先设全局参数，载入器件，再设器件参数和各区域参数，然后把各区域的电子、空穴浓度截到不低于最小正规浮点数（约 $2.2\times10^{-308}\ \text{cm}^{-3}$），与升压时每一步初值的做法相同（第 9 步）：存点里低到下溢的浓度读回为 $0$，DEVSIM 不接受从 $0$ 开始的求解；截断只改动低于这个值的浓度，比器件里起作用的载流子浓度小数百个数量级；`<V>V.parameters.json` 不存在时抛出 `FileNotFoundError`，写明这个存点要重解。直流重解前，读回过程为各 HPTM 区域恢复 DEVSIM 的自定义组装回调，使陷阱电荷与复合项继续参与直流和交流求解。然后偏压电极置 $V$、其余置 $0$，用 `voltage_step` 的容差直流求解，按第 9 步检查电流平衡，平衡后再做交流求解，按上式（不乘 `area_factor`）得比电容：1D 为 $\text{pF/cm}^2$，2D 为 $\text{pF/cm}$，3D 为 pF。电流不平衡时抛出 `Unbalanced`。只有存盘点（$0\ \text{V}$、`saved_voltage_interval` 的倍数与目标偏压）有 `.devsim` 文件。
 3. **噪声**：打开噪声开关时在每个曲线点做频率 $f$ 的 DEVSIM 噪声求解（输出节点 `V1.I`），记录电路节点 `V1.I` 的网格值。
 
 ### 权重场求解

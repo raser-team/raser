@@ -9,6 +9,7 @@ import numpy as np
 from . import small_signal
 from .loop_section import check_balance
 from .physics_drift_diffusion import GetContactBiasName
+from .physics_irradiation import HURKX_FIELD_SQUARED, register_hurkx_assembly
 
 
 def _plain(names, value_of):
@@ -55,7 +56,8 @@ def load_point(device, saved):
     parameters, the device, then its parameters and those of its regions.
     The electron and hole densities are held no lower than the smallest
     positive float, as at the start of every step of the ramp: a density
-    that underflowed is read back as 0, which devsim does not start from."""
+    that underflowed is read back as 0, which devsim does not start from.
+    Re-register the Python assembly callback for each HPTM region."""
     saved = Path(saved)
     if not parameters_file(saved).exists():
         raise FileNotFoundError(
@@ -73,13 +75,16 @@ def load_point(device, saved):
         for name, value in of_region.items():
             devsim.set_parameter(device=device, region=region, name=name, value=value)
     for region in devsim.get_region_list(device=device):
+        models = devsim.get_node_model_list(device=device, region=region)
         for name in ("Electrons", "Holes"):
-            if name in devsim.get_node_model_list(device=device, region=region):
+            if name in models:
                 values = np.maximum(
                     devsim.get_node_model_values(device=device, region=region, name=name),
                     np.finfo(float).tiny,
                 )
                 devsim.set_node_values(device=device, region=region, name=name, values=list(values))
+        if HURKX_FIELD_SQUARED in models:
+            register_hurkx_assembly(device, region)
 
 
 def capacitance(my_d, folder, voltage, solver):
