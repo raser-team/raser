@@ -163,7 +163,7 @@ $$\text{ev} = \texttt{event\_seed}(\text{slice\_seed},\ \text{event}), \qquad \t
 | --- | --- | --- |
 | 原生漂移扩散 | `("drift", "electron")`, `("drift", "hole")` | `advance` 的单步高斯位移 |
 | 增益漂移扩散 | `("gain_drift", "electron")`, `("gain_drift", "hole")` | 增益团簇的单步高斯位移 |
-| 随机俘获 | `("trap", "electron")`, `("trap", "hole")` | `stochastic_survivors` 的俘获、释放与寿命抽样 |
+| 随机俘获 | `("trap", "electron")`, `("trap", "hole")` | `stochastic_survivors` 的俘获与寿命抽样 |
 | 增益随机俘获 | `("gain_trap", "electron")`, `("gain_trap", "hole")` | 增益团簇的随机俘获 |
 | 纯扩散 | `("diffusion",)` | `collect_by_diffusion` 的二维随机游走 |
 | 空间涨落单元 | `derive_seed(spatial_seed, "trap_cell", spatial_variation.seed, i, j, k)` | 单元 $g_c$ 的第一个高斯数 |

@@ -163,7 +163,7 @@ where `slice_seed` is the job seed and `event` the event number. Each subprocess
 | --- | --- | --- |
 | Native drift diffusion | `("drift", "electron")`, `("drift", "hole")` | the Gaussian step of `advance` |
 | Gain drift diffusion | `("gain_drift", "electron")`, `("gain_drift", "hole")` | the Gaussian step of gain clusters |
-| Stochastic trapping | `("trap", "electron")`, `("trap", "hole")` | trapping, release and lifetime draws of `stochastic_survivors` |
+| Stochastic trapping | `("trap", "electron")`, `("trap", "hole")` | trapping and lifetime draws of `stochastic_survivors` |
 | Gain stochastic trapping | `("gain_trap", "electron")`, `("gain_trap", "hole")` | trapping draws of gain clusters |
 | Diffusion alone | `("diffusion",)` | the 2D random walk of `collect_by_diffusion` |
 | Spatial cell | `derive_seed(spatial_seed, "trap_cell", spatial_variation.seed, i, j, k)` | the first Gaussian number of a cell $g_c$ |
