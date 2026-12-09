@@ -3,12 +3,15 @@
 A pixel is (i_x, i_y) with i_x < n_x along x and i_y < n_y along y; its
 electrode index is k = i_x * n_y + i_y. Its centre is
 (first_x + (i_x + 0.5) * p_x, first_y + (i_y + 0.5) * p_y) [um].
-For deposits each axis of the array starts at (L - n * p) / 2.
+For deposits and charges each axis of the array starts at (L - n * p) / 2,
+where the currents put it too.
 
 Arrays of a job, one row per event:
     fired   (events, n_x, n_y), bool: the pixel is above threshold
     weight  (events, n_x, n_y), float: what the seed of a cluster is looked
-            for in; the amplitude [V] of a pixel, or the pairs of a deposit
+            for in; the amplitude [V] of a pixel, the pairs of a deposit,
+            or the net charge [C] of a pixel turned to the sign of the
+            net charge of the whole array
 
 Columns `pixel_cluster_columns` gives, each of length events:
     clusters         number of clusters of the event
@@ -27,6 +30,7 @@ from pathlib import Path
 
 import numpy as np
 
+from raser.core.current.currents import Currents
 from raser.core.deposit.deposits import Deposits
 from raser.core.deposit.deposits import EventDeposits
 from raser.supports import figures
@@ -194,9 +198,9 @@ def fired_from_table(
     return fired, weight, table.amplitude_threshold
 
 
-def _require_independent_pixels(device) -> None:
+def _require_independent_pixels(device, hits: str = "deposit") -> None:
     if not device.is_pixel or "resistive_layer" in device.device_dict:
-        raise ValueError("deposit clustering requires independent readout pixels")
+        raise ValueError(f"{hits} clustering requires independent readout pixels")
 
 
 def _deposit_weights(
@@ -283,6 +287,69 @@ def table_from_deposits(deposits: Deposits, slot: str, device) -> EventTable:
         edges=[],
         columns={"event": events, "selected": columns["clusters"] > 0, **columns},
         hits="deposit",
+    )
+
+
+def fired_from_charges(
+    currents: Currents, device, threshold: float, seed_threshold: float
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(events, fired, weight) of the net charges of the pixels in a current
+    file. The weight of a pixel is its net charge [C] turned to the sign of
+    the net charge of all of them in the event, as the carriers the pixels
+    collect have that sign; a pixel fires where it reaches `threshold` [C].
+    An event whose net charge is zero fires no pixel."""
+    _require_independent_pixels(device, "charge")
+    _check_charge_thresholds(threshold, seed_threshold)
+    n_x, n_y = device.x_ele_num, device.y_ele_num
+    if len(currents.electrodes) != n_x * n_y:
+        raise ValueError(
+            f"the currents have {len(currents.electrodes)} electrodes, a {n_x} x {n_y} array has {n_x * n_y}"
+        )
+    events = np.array([record.event for record in currents.events], dtype="int64")
+    charge = np.array([record.charge for record in currents.events], dtype="float64").reshape(len(events), n_x, n_y)
+    sign = np.sign(charge.sum(axis=(1, 2)))
+    weight = sign[:, None, None] * charge
+    return events, weight >= threshold, weight
+
+
+def _check_charge_thresholds(threshold: float, seed_threshold: float) -> None:
+    if not (np.isfinite(threshold) and threshold > 0):
+        raise ValueError(f"charge threshold {threshold!r} C: a finite charge above 0")
+    if not (np.isfinite(seed_threshold) and seed_threshold >= threshold):
+        raise ValueError(
+            f"seed charge threshold {seed_threshold!r} C: a finite charge not below the charge threshold {threshold!r} C"
+        )
+
+
+def table_from_charges(
+    currents: Currents, device, threshold: float, seed_threshold: float
+) -> EventTable:
+    """Cluster the pixels that fired on their net charge, event by event, as
+    `fired_from_charges` finds them; a cluster needs a pixel that reaches
+    `seed_threshold` [C]. Each event of the current file is a row; `charge`
+    holds the net charge [C] of each electrode as the file has it."""
+    events, fired, weight = fired_from_charges(currents, device, threshold, seed_threshold)
+    first_x, first_y = pixel_origin(device)
+    columns = pixel_cluster_columns(
+        fired, weight, seed_threshold, device.p_x, device.p_y, first_x, first_y
+    )
+    return EventTable(
+        electrodes=list(currents.electrodes),
+        threshold=0.0,
+        amplitude_threshold=0.0,
+        fractions=(),
+        edges=[],
+        columns={
+            "event": events,
+            "selected": columns["clusters"] > 0,
+            **columns,
+            "charge": np.array([record.charge for record in currents.events], dtype="float64").reshape(
+                len(events), len(currents.electrodes)
+            ),
+        },
+        hits="charge",
+        charge_threshold=float(threshold),
+        seed_charge_threshold=float(seed_threshold),
     )
 
 

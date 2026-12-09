@@ -5,6 +5,7 @@ slices import their stage when they run.
 """
 
 from functools import partial
+import math
 
 from raser.components.loader import load_component
 from raser.components.loader import read_g4setup
@@ -298,10 +299,12 @@ def _triggered(kwargs, device=None, position=None, name=None):
     return trigger.triggered(_of(kwargs, device, name), position)
 
 
-def _reconstruction(kwargs, device=None, position=None, name=None):
+def _reconstruction(kwargs, device=None, position=None, name=None, hits=None):
     from . import reconstruction
 
-    return reconstruction.run(_of(kwargs, device, name), position, slot=device if device is not None else ONE)
+    return reconstruction.run(
+        _of(kwargs, device, name), position, slot=device if device is not None else ONE, hits=hits
+    )
 
 
 def _shared_field(device, name=None):
@@ -335,6 +338,12 @@ DEPOSIT_KEYS = tuple(key for key in KEYS if key.startswith("deposit."))
 EDEP_BOUNDS = ("edep_min", "edep_max")  # the keys a slot may set for itself: deposit.<slot>.<bound>
 # A job records a number of events or generates one: one of the two is given.
 EXCLUSIVE = (("deposit.events_per_job", "deposit.generated_per_job"),)
+HITS = ("deposit", "charge", "signal")  # where the hits of the reconstruction come from
+# What the "charge" hits read [fC]: the net charge a pixel reaches to fire, and
+# its seed pixel to make a cluster.
+CHARGE_KEYS = ("reconstruction.charge_threshold_fC", "reconstruction.seed_charge_threshold_fC")
+# What the "signal" hits read; the others read no waveform.
+SIGNAL_RECONSTRUCTION_KEYS = tuple(key for key in KEYS if key.startswith("reconstruction."))
 
 
 def _slot_bounds(devices) -> tuple:
@@ -347,26 +356,44 @@ def _signal(devices, direct_edep=()) -> dict:
     return {device: row for device, row in devices.items() if device not in direct_edep}
 
 
-def nullable_of(devices, direct_edep=()) -> tuple:
+def _signal_positions(devices, direct_edep=()) -> tuple:
+    """The positions of the slots that record more than their deposits."""
+    return tuple(position for _, positions in _signal(devices, direct_edep).values() for position in positions)
+
+
+def hits_keys_of(devices, direct_edep=()) -> tuple:
+    """The settings of an experiment that declares `reconstruction.hits`:
+    the charge thresholds, and with several positions the hits of each,
+    reconstruction.<position>.hits, null to take reconstruction.hits."""
+    positions = _signal_positions(devices or {}, direct_edep)
+    own = tuple(f"reconstruction.{position}.hits" for position in positions) if len(positions) > 1 else ()
+    return (*CHARGE_KEYS, *own)
+
+
+def nullable_of(devices, direct_edep=(), hits=False) -> tuple:
     """NULLABLE, and with several devices the field settings of each slot
     that has a field and the energy bounds of each slot under its name, as
-    keys_of builds those keys."""
+    keys_of builds those keys; with `hits` declared, hits_keys_of too."""
+    declared = hits_keys_of(devices, direct_edep) if hits else ()
     if len(devices) < 2:
-        return NULLABLE
+        return (*NULLABLE, *declared)
     own = ("voltage", "irradiation_flux")
     return (
         *NULLABLE,
         *(f"field.{device}.{key}" for device in _signal(devices, direct_edep) for key in own),
         *_slot_bounds(devices),
+        *declared,
     )
 
 
-def _hits_error(hits) -> ValueError:
-    """The refusal of a value of `reconstruction.hits` that is neither of the
-    two: null is refused where the experiment declared the setting."""
+def _hits_error(hits, key="reconstruction.hits") -> ValueError:
+    """The refusal of a value of `reconstruction.hits`, or of a position's
+    own, that is none of the three: null is refused where the experiment
+    declared the setting, and inherits it in a position's own."""
     return ValueError(
-        f"reconstruction.hits = {hits!r}: it is \"signal\" (the digitized waveforms the trigger "
-        "recorded) or \"deposit\" (the pixels the deposits lie in)"
+        f"{key} = {hits!r}: it is \"deposit\" (the pixels the deposits lie in), \"charge\" "
+        "(the pixels whose net charge in current.h5 reaches the threshold) or \"signal\" (the "
+        "digitized waveforms the trigger recorded)"
     )
 
 
@@ -387,10 +414,12 @@ def expand(devices=None, deposit=None, hits=None, application=False, direct_edep
     scripts place its devices (a stopgap for cflm).
 
     `hits` is where the hits of the reconstruction come from: None, the
-    slices above as they always were; "signal", the same, the reconstruction
-    reading `reconstruction.hits` too; "deposit", the deposits only, a
-    reconstruction of each position reading the deposit slice itself, with no
-    field, current, readout, digitizer or trigger.
+    slices above as they always were; one of HITS for every position, or
+    position -> one of HITS. "signal", the same slices, the reconstruction
+    reading `reconstruction.hits` too; "charge", the current only, which the
+    reconstruction reads; "deposit", the reconstruction reading the deposit
+    slice itself, with no current, readout, digitizer or trigger. A device
+    none of whose positions reads more than the deposits has no field.
 
     `direct_edep` are the slots that only record the energy deposited in
     them: the deposit slice holds them, and no other slice is theirs.
@@ -399,17 +428,18 @@ def expand(devices=None, deposit=None, hits=None, application=False, direct_edep
     is solved and found in the project of its device, not of the application.
     A single slot that a reference device takes is named as its slot, as one
     of several is."""
-    if hits not in (None, "signal", "deposit"):
-        raise _hits_error(hits)
-    reading_hits = ("reconstruction.hits",) if hits is not None else ()
     devices = devices or {None: (None, [None])}
     several = len(devices) > 1
     slotted = several or any(named is not None for named, _ in devices.values())
+    places = sum(len(positions) for _, positions in devices.values()) > 1
+    tiers = _tiers(hits, _signal_positions(devices, direct_edep))
+    # Of an experiment that declares the hits, each position's reconstruction
+    # reads them, and with several positions its own.
+    own_hits = len(tiers) > 1
     if deposit is None:
         # With several devices, or one reference, the slots of the setup are
         # the names of the table.
         deposit = partial(_deposits, slots=tuple(devices)) if slotted else _deposits
-    places = sum(len(positions) for _, positions in devices.values()) > 1
     pieces = [
         Slice(
             "deposit",
@@ -420,149 +450,138 @@ def expand(devices=None, deposit=None, hits=None, application=False, direct_edep
             needs=(),
         )
     ]
-    if hits == "deposit":
-        for device, (named, positions) in _signal(devices, direct_edep).items():
-            for position in positions:
-                at = position if places else None
-                pieces.append(
-                    Slice(
-                        f"reconstruction.{at}" if at else "reconstruction",
-                        partial(
-                            _reconstruction,
-                            device=device if slotted else None,
-                            position=at,
-                            name=named if slotted else None,
-                        )
-                        if at or slotted
-                        else _reconstruction,
-                        keys=(
-                            *(key for key in KEYS if key.startswith("reconstruction.")),
-                            *reading_hits,
-                        ),
-                        new_events=False,
-                        needs=("deposit",),
-                    )
-                )
-        return tuple(pieces)
     for device, (named, positions) in _signal(devices, direct_edep).items():
         prefix = f"field.{device}." if several else "field."
         name = f"field.{device}" if several else "field"
         # The field is shared by the experiments of a device, in work/<device>/field;
         # it and the deposits do not read each other. The device of the slot is
         # the one its row of the table names, None for the one the command tests.
-        pieces.append(
-            Slice(
-                name,
-                partial(_field, device=device, name=named if slotted else None) if slotted else _field,
-                keys=(f"{prefix}voltage", f"{prefix}irradiation_flux", "field.mode"),
-                shared=(
-                    _shared_field(device, named)
-                    if slotted
-                    else (_tested_field() if application else field.SHARED)
-                ),
-                needs=(),
+        # A device all of whose positions take their hits from the deposits has none.
+        if any(tiers[position] != "deposit" for position in positions):
+            pieces.append(
+                Slice(
+                    name,
+                    partial(_field, device=device, name=named if slotted else None) if slotted else _field,
+                    keys=(f"{prefix}voltage", f"{prefix}irradiation_flux", "field.mode"),
+                    shared=(
+                        _shared_field(device, named)
+                        if slotted
+                        else (_tested_field() if application else field.SHARED)
+                    ),
+                    needs=(),
+                )
             )
-        )
         for position in positions:
             at = position if places else None
-            current = f"current.{at}" if at else "current"
-            pieces.append(
-                Slice(
-                    current,
-                    partial(
-                        _currents,
-                        device=device if slotted else None,
-                        position=at,
-                        name=named if slotted else None,
-                    )
-                    if at or slotted
-                    else _currents,
-                    keys=("current.plots",),
-                    counts=("current.plots",),
-                    needs=("deposit", name),
-                )
-            )
-            # The electronics works on what was measured: its points read the same
-            # currents. It takes the circuit of the device from its field too.
-            readout = f"readout.{at}" if at else "readout"
-            pieces.append(
-                Slice(
-                    readout,
-                    partial(
-                        _waveforms,
-                        device=device if slotted else None,
-                        position=at,
-                        name=named if slotted else None,
-                    )
-                    if at or slotted
-                    else _waveforms,
-                    keys=(
-                        "readout.amplifier",
-                        "readout.sheet_resistance",
-                        "readout.pre_window_ns",
-                        "readout.max_post_window_ns",
-                        "readout.cable",
-                    ),
-                    new_events=False,
-                    needs=(current, name),
-                )
-            )
+            tier = tiers[position]
             of = {
                 "device": device if slotted else None,
                 "position": at,
                 "name": named if slotted else None,
             }
-            # What the digitizer draws, its clock phase and its jitter, is of
-            # its own seed: the seed of the slice, which holds its position.
-            digitizer = f"digitizer.{at}" if at else "digitizer"
-            pieces.append(
-                Slice(
-                    digitizer,
-                    partial(_digitized, **of) if at or slotted else _digitized,
-                    keys=(
-                        "digitizer.device",
-                        "digitizer.sampling_rate_GSps",
-                        "digitizer.full_scale_V",
-                        "digitizer.offset_V",
-                        "digitizer.plots",
-                    ),
-                    counts=("digitizer.plots",),
-                    kinds=("digitizer.device",),
-                    new_events=False,
-                    needs=(readout,),
+
+            def at_of(run, of=of, at=at):
+                return partial(run, **of) if at or slotted else run
+
+            last: tuple[str, ...] = ("deposit",)
+            if tier != "deposit":
+                current = f"current.{at}" if at else "current"
+                pieces.append(
+                    Slice(
+                        current,
+                        at_of(_currents),
+                        keys=("current.plots",),
+                        counts=("current.plots",),
+                        needs=("deposit", name),
+                    )
                 )
-            )
-            trigger = f"trigger.{at}" if at else "trigger"
-            pieces.append(
-                Slice(
-                    trigger,
-                    partial(_triggered, **of) if at or slotted else _triggered,
-                    keys=tuple(key for key in KEYS if key.startswith("trigger.")),
-                    kinds=("trigger.device",),
-                    new_events=False,
-                    needs=(digitizer,),
+                last = (current,)
+            if tier == "signal":
+                # The electronics works on what was measured: its points read the same
+                # currents. It takes the circuit of the device from its field too.
+                readout = f"readout.{at}" if at else "readout"
+                pieces.append(
+                    Slice(
+                        readout,
+                        at_of(_waveforms),
+                        keys=(
+                            "readout.amplifier",
+                            "readout.sheet_resistance",
+                            "readout.pre_window_ns",
+                            "readout.max_post_window_ns",
+                            "readout.cable",
+                        ),
+                        new_events=False,
+                        needs=(current, name),
+                    )
                 )
+                # What the digitizer draws, its clock phase and its jitter, is of
+                # its own seed: the seed of the slice, which holds its position.
+                digitizer = f"digitizer.{at}" if at else "digitizer"
+                pieces.append(
+                    Slice(
+                        digitizer,
+                        at_of(_digitized),
+                        keys=(
+                            "digitizer.device",
+                            "digitizer.sampling_rate_GSps",
+                            "digitizer.full_scale_V",
+                            "digitizer.offset_V",
+                            "digitizer.plots",
+                        ),
+                        counts=("digitizer.plots",),
+                        kinds=("digitizer.device",),
+                        new_events=False,
+                        needs=(readout,),
+                    )
+                )
+                trigger = f"trigger.{at}" if at else "trigger"
+                pieces.append(
+                    Slice(
+                        trigger,
+                        at_of(_triggered),
+                        keys=tuple(key for key in KEYS if key.startswith("trigger.")),
+                        kinds=("trigger.device",),
+                        new_events=False,
+                        needs=(digitizer,),
+                    )
+                )
+                last = (trigger, digitizer)
+            read = {
+                "deposit": (),
+                "charge": CHARGE_KEYS,
+                "signal": SIGNAL_RECONSTRUCTION_KEYS,
+            }[tier]
+            reading_hits = (
+                ("reconstruction.hits", *((f"reconstruction.{position}.hits",) if own_hits else ()))
+                if hits is not None
+                else ()
             )
             pieces.append(
                 Slice(
                     f"reconstruction.{at}" if at else "reconstruction",
-                    partial(
-                        _reconstruction,
-                        device=device if slotted else None,
-                        position=at,
-                        name=named if slotted else None,
-                    )
-                    if at or slotted
-                    else _reconstruction,
-                    keys=(
-                        *(key for key in KEYS if key.startswith("reconstruction.")),
-                        *reading_hits,
-                    ),
+                    partial(_reconstruction, **of, hits=tier) if hits is not None else at_of(_reconstruction),
+                    keys=(*read, *reading_hits),
                     new_events=False,
-                    needs=(trigger, digitizer),
+                    needs=last,
                 )
             )
     return tuple(pieces)
+
+
+def _tiers(hits, positions) -> dict:
+    """Where the hits of each position come from: `hits` is None, an
+    experiment that declares none, whose positions run the whole chain; one of
+    HITS for all; or position -> one of HITS."""
+    if hits is None:
+        return dict.fromkeys(positions, "signal")
+    if isinstance(hits, str):
+        hits = dict.fromkeys(positions, hits)
+    for position in positions:
+        if hits.get(position) not in HITS:
+            key = f"reconstruction.{position}.hits" if position is not None and len(positions) > 1 else "reconstruction.hits"
+            raise _hits_error(hits.get(position), key)
+    return dict(hits)
 
 
 def keys_of(devices, direct_edep=()) -> tuple:
@@ -605,23 +624,50 @@ SLICES = expand()
 
 def _by_hits(devices, application=False, direct_edep=()):
     """The slices of a run of an experiment that says where its hits come
-    from, `reconstruction.hits`, as the settings of the run have it."""
+    from, `reconstruction.hits`, and with several positions
+    `reconstruction.<position>.hits`, as the settings of the run have them."""
+    positions = _signal_positions(devices or {None: (None, [None])}, direct_edep)
 
     def reslice(options):
         # An options dict that does not hold the setting is no run of this
         # experiment, as an older run.json: the chain as it always was. The
         # experiment that declares it writes it, and null there is a value of
-        # neither of the two.
-        if "reconstruction.hits" in options and options["reconstruction.hits"] is None:
-            raise _hits_error(None)
-        return expand(
-            devices,
-            hits=options.get("reconstruction.hits"),
-            application=application,
-            direct_edep=direct_edep,
-        )
+        # none of the three; a position's own null takes it.
+        if "reconstruction.hits" not in options:
+            return expand(devices, application=application, direct_edep=direct_edep)
+        default = options["reconstruction.hits"]
+        if default not in HITS:
+            raise _hits_error(default)
+        tiers = {}
+        for position in positions:
+            own = options.get(f"reconstruction.{position}.hits") if len(positions) > 1 else None
+            if own is not None and own not in HITS:
+                raise _hits_error(own, f"reconstruction.{position}.hits")
+            tiers[position] = default if own is None else own
+        if "charge" in tiers.values():
+            _check_charge_thresholds(options)
+        return expand(devices, hits=tiers, application=application, direct_edep=direct_edep)
 
     return reslice
+
+
+def _check_charge_thresholds(options) -> None:
+    """The thresholds a position whose hits are "charge" reads [fC]: finite,
+    the first above zero, the seed's not below it."""
+    for key in CHARGE_KEYS:
+        value = options.get(key)
+        if value is None:
+            raise ValueError(f"config.json has no {key}: a position takes its hits from the charge")
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise ValueError(f"{key} = {value!r}: a finite number of fC")
+    threshold, seed = (float(options[key]) for key in CHARGE_KEYS)
+    if threshold <= 0:
+        raise ValueError(f"reconstruction.charge_threshold_fC = {threshold!r}: above zero")
+    if seed < threshold:
+        raise ValueError(
+            f"reconstruction.seed_charge_threshold_fC = {seed!r}: not below "
+            f"reconstruction.charge_threshold_fC = {threshold!r}"
+        )
 
 
 class Chain(Experiment):
@@ -644,6 +690,7 @@ class Chain(Experiment):
     def build(cls) -> Workflow:
         devices = cls.table()
         direct_edep = cls.direct_edep_slots()
+        declared = "reconstruction.hits" in cls.own_keys
         if devices:
             pieces = expand(devices, application=cls.application, direct_edep=direct_edep)
         elif cls.application:
@@ -653,12 +700,16 @@ class Chain(Experiment):
             pieces = SLICES
         return Workflow(
             name=cls.name,
-            keys=(*keys_of(devices, direct_edep), *cls.own_keys),
+            keys=(
+                *keys_of(devices, direct_edep),
+                *(hits_keys_of(devices, direct_edep) if declared else ()),
+                *cls.own_keys,
+            ),
             sections=SECTIONS,
             scanned=SCANNED,
             slots=SLOTS,
             components=COMPONENTS,
-            nullable=nullable_of(devices, direct_edep),
+            nullable=nullable_of(devices, direct_edep, hits=declared),
             readers=READERS,
             derived=DERIVED,
             open_blocks=OPEN_BLOCKS,
@@ -668,11 +719,7 @@ class Chain(Experiment):
             exclusive=EXCLUSIVE,
             command=job_command,
             analysis=cls.analysis,
-            reslice=(
-                _by_hits(devices, cls.application, direct_edep)
-                if "reconstruction.hits" in cls.own_keys
-                else None
-            ),
+            reslice=_by_hits(devices, cls.application, direct_edep) if declared else None,
             own_keys=cls.own_keys,
             devices=devices,
             direct_edep=direct_edep,

@@ -241,12 +241,14 @@ When the device's `electrodes` is `"pixel"`, the event table uses `cluster_seed`
 
 `table_from_deposits(deposits, slot, device)` clusters pixels with positive pair counts event by event. It returns an event table with `hits="deposit"`, containing `event`, `selected` (`clusters > 0`), and the five cluster columns. The centroid is the arithmetic mean of member pixel centers in Eq. (15). If the slot has no deposit step in the job, the table has zero rows and all seven columns. When the slot has deposit steps, the table keeps every recorded event, and events with zero pairs have zero clusters. Both deposit entry points require independent pixels and raise `ValueError` for strips, pads, and grids with a `resistive_layer`.
 
+`table_from_charges(currents, device, threshold, seed_threshold)` clusters on the net charge $Q_k$ ($\text{C}$) of each electrode in a current file. The sign of an event is $s=\operatorname{sign}(\sum_k Q_k)$ and the weight of a pixel is $w_k = sQ_k$; a pixel with $w_k \ge$ `threshold` fires, and a cluster needs a pixel with $w_k \ge$ `seed_threshold`; an event whose total net charge is `0` fires no pixel. The thresholds must be finite, `threshold > 0` and `seed_threshold >= threshold`, and the number of electrodes must equal $n_x n_y$, otherwise it raises `ValueError`; it requires independent pixels. It returns an event table with `hits="charge"`, one row per event, containing `event`, `selected`, the five cluster columns, and `charge` of shape `(events, electrodes)` in $\text{C}$; `electrodes` are the electrode names of the current file, and the two thresholds go to `charge_threshold` and `seed_charge_threshold`.
+
 ## Software Implementation
 
 ### Module and Function Responsibilities
 
 - `event.py`: implements single-electrode baseline subtraction, linearly interpolated threshold crossings, constant-fraction timing, center-of-gravity time calculation, and the standalone single-event reconstruction class. `net_pulse` computes and subtracts the baseline of the leading $N_{\text{base}}$ samples and returns baseline noise; `get_amplitude`, `crossing`, `get_ToA`, `get_ToT`, `get_CFD50`, `get_CoG`, and `get_charge` extract features from a single positive waveform; `InputWaveform`, together with `get_conjoined_time`, `get_total_amp`, `get_gravity_center_and_cluster_size`, and `remove_none`, aggregates single-event features across multiple strip channels.
-- `pixel_clusters.py`: implements 2D clustering for pixel devices. `pixel_clusters` clusters using eight-neighbor connectivity; `fired_from_table` and `fired_from_deposits` give the pixels above threshold; `pixel_cluster_columns` gives the five event-table columns; `table_from_deposits` gives an event table directly from the deposit file; `draw_hitmap` draws the hit map.
+- `pixel_clusters.py`: implements 2D clustering for pixel devices. `pixel_clusters` clusters using eight-neighbor connectivity; `fired_from_table` and `fired_from_deposits` give the pixels above threshold; `pixel_cluster_columns` gives the five event-table columns; `table_from_deposits` gives an event table directly from the deposit file, and `table_from_charges` from the net charges of the current file; `draw_hitmap` draws the hit map.
 - `event_table.py`: implements job-level multi-event feature extraction, multi-electrode clustering, and `reconstruction.h5` file I/O. `lobe_area` computes the positive main-lobe integral area containing the peak; `electrode_row` assembles the threshold check and all feature columns for one electrode; `cluster` performs 1D multi-electrode clustering and computes the amplitude-weighted center; `chosen_edges` resolves and validates per-electrode trigger edges; `event_table` reconstructs an entire job's `Waveforms` into an `EventTable`; `write_event_table` and `read_event_table` perform one-shot writing and reading of the HDF5 event table file.
 - `draw.py`: provides `draw_features`, calling `raser.supports.figures` to mark the baseline, amplitude, `ToA` on the threshold line, and `CFD` times for each fraction in `reconstruction.fractions` on the rising-edge segment of the digital waveform, saving them as `.png` and `.pdf`.
 
@@ -259,7 +261,8 @@ When the device's `electrodes` is `"pixel"`, the event table uses `cluster_seed`
   - `fractions` (`tuple[float, ...]`, dimensionless): tuple of constant-fraction timing fractions;
   - `edges` (`list[str]`, unitless): list of trigger-edge directions used for each electrode, with entries `"rising"` or `"falling"`;
   - `columns` (`dict[str, np.ndarray]`): dictionary mapping column names to their NumPy arrays, whose shapes, types, and units are listed in the `reconstruction.h5` dataset table below.
-  - `hits` (`str`, default `"signal"`): hit source, either `"deposit"` for deposits or `"signal"` for waveforms.
+  - `hits` (`str`, default `"signal"`): hit source, `"deposit"` for deposits, `"charge"` for the net charges of the current file, or `"signal"` for waveforms.
+  - `charge_threshold`, `seed_charge_threshold` (`float`, $\text{C}$, default `NaN`): the fired-pixel and seed thresholds of a `"charge"` table, `NaN` for the others.
 - `InputWaveform` (`event.py`): standalone single-event reconstruction object with attributes:
   - `times` (`np.ndarray`, shape `(bins,)`, $\text{s}$): sample timestamps;
   - `waveforms` (`list[np.ndarray]`, length `read_ele_num`, $\text{V}$): positive-polarity voltage waveforms above baseline for each electrode;
@@ -330,7 +333,8 @@ The file is written to `nodes/reconstruction/<node>/reconstruction.h5` (`reconst
 | `amplitude_threshold` | `float64` | $\text{V}$ | Amplitude threshold (above baseline) for cluster seed electrodes |
 | `fractions` | 1D `float64` array, shape `(fractions,)` | dimensionless | Array of constant-fraction timing fractions, matching the 3rd dimension order of the `CFD` dataset |
 | `edge` | string array | none | Trigger-edge direction actually used for each electrode, with entries `"rising"` or `"falling"` (corresponding to `EventTable.edges`) |
-| `hits` | string | none | Hit source, either `"deposit"` or `"signal"`. When the attribute is absent, a legacy file with `clusters` and neither `traced` nor `amplitude` is read as a deposit table. Other legacy files are read as waveform tables |
+| `hits` | string | none | Hit source, `"deposit"`, `"charge"`, or `"signal"`; any other value is refused on writing. When the attribute is absent, a legacy file with `clusters` and neither `traced` nor `amplitude` is read as a deposit table. Other legacy files are read as waveform tables |
+| `charge_threshold`, `seed_charge_threshold` | `float64` | $\text{C}$ | Fired-pixel and seed net-charge thresholds of a `"charge"` table; `NaN` for the others and for legacy tables without the attribute |
 
 Deposit tables have empty `electrodes`, `edge`, and `fractions` arrays and both voltage thresholds set to `0.0`. A zero-row deposit table stores these attributes and all seven datasets with shape `(0,)`.
 

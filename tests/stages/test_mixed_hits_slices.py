@@ -1,0 +1,249 @@
+"""The hits of the reconstruction, position by position: "deposit", "charge"
+or "signal", and the slices each of them runs."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from raser.core.current.currents import EventCurrents
+from raser.core.current.currents import append_currents
+from raser.core.readout.waveforms import EventWaveforms
+from raser.core.readout.waveforms import Waveforms
+from raser.core.reconstruction.event_table import read_event_table
+from raser.lifecycle.experiment import REFERENCE
+from raser.lifecycle.experiment import Slot
+from raser.stages import chain
+from raser.stages import reconstruction
+
+DEVICES = {"A": ("devA", ["a1", "a2"]), "B": ("devB", ["b1"])}
+MIXED = {"a1": "signal", "a2": "charge", "b1": "deposit"}
+THRESHOLDS = {"reconstruction.charge_threshold_fC": 0.5, "reconstruction.seed_charge_threshold_fC": 2.0}
+FC = 1e-15  # C
+
+
+def _of(pieces) -> dict:
+    return {piece.name: piece for piece in pieces}
+
+
+# Deliberate mistake that turns this red: the current of a "charge" position
+# left out, or the readout of one put in.
+def test_each_position_runs_the_slices_of_its_own_hits() -> None:
+    pieces = _of(chain.expand(DEVICES, hits=MIXED))
+
+    assert list(pieces) == [
+        "deposit",
+        "field.A",
+        "current.a1", "readout.a1", "digitizer.a1", "trigger.a1", "reconstruction.a1",
+        "current.a2", "reconstruction.a2",
+        "reconstruction.b1",
+    ]  # fmt: skip
+    assert pieces["reconstruction.a1"].needs == ("trigger.a1", "digitizer.a1")
+    assert pieces["reconstruction.a2"].needs == ("current.a2",)
+    assert pieces["current.a2"].needs == ("deposit", "field.A")
+    assert pieces["reconstruction.b1"].needs == ("deposit",)
+    # B takes all its hits from the deposits: it solves no field
+    assert "field.B" not in pieces
+    assert {piece.run.keywords["hits"] for name, piece in pieces.items() if name.startswith("reconstruction.")} == {
+        "signal",
+        "charge",
+        "deposit",
+    }
+
+
+# Deliberate mistake that turns this red: every reconstruction reading the
+# keys of all three hits.
+def test_a_position_reads_the_settings_of_its_own_hits_only() -> None:
+    pieces = _of(chain.expand(DEVICES, hits=MIXED))
+
+    signal, charge, deposit = (set(pieces[f"reconstruction.{at}"].keys) for at in ("a1", "a2", "b1"))
+    assert {"reconstruction.threshold", "reconstruction.fractions"} <= signal
+    assert not set(chain.CHARGE_KEYS) & signal
+    assert set(chain.CHARGE_KEYS) <= charge and "reconstruction.threshold" not in charge
+    assert deposit == {"reconstruction.hits", "reconstruction.b1.hits"}
+
+
+def test_an_experiment_that_declares_no_hits_runs_the_whole_chain_as_always() -> None:
+    pieces = chain.expand(DEVICES)
+    assert [piece.name for piece in pieces if piece.name.startswith("field.")] == ["field.A", "field.B"]
+    for piece in pieces:
+        if piece.name.startswith("reconstruction."):
+            assert "reconstruction.hits" not in piece.keys
+            assert getattr(piece.run, "keywords", {}).get("hits") is None
+    assert [piece.name for piece in chain.expand()] == [piece.name for piece in chain.SLICES]
+
+
+# Deliberate mistake that turns this red: a position's null taken as "signal"
+# rather than the hits of the experiment.
+def test_a_null_position_hits_takes_the_experiments() -> None:
+    reslice = chain._by_hits(DEVICES)
+    pieces = _of(
+        reslice({"reconstruction.hits": "deposit", "reconstruction.a1.hits": None, "reconstruction.a2.hits": "charge", **THRESHOLDS})
+    )
+    assert pieces["reconstruction.a1"].needs == ("deposit",)
+    assert pieces["reconstruction.a2"].needs == ("current.a2",)
+    assert pieces["reconstruction.b1"].needs == ("deposit",)
+
+
+@pytest.mark.parametrize(
+    "options, match",
+    [
+        ({"reconstruction.hits": "pixels"}, "reconstruction.hits = 'pixels'"),
+        ({"reconstruction.hits": None}, "reconstruction.hits = None"),
+        ({"reconstruction.hits": "signal", "reconstruction.b1.hits": "waveform"}, "reconstruction.b1.hits = 'waveform'"),
+        ({"reconstruction.hits": "charge"}, "config.json has no reconstruction.charge_threshold_fC"),
+        (
+            {"reconstruction.hits": "charge", **THRESHOLDS, "reconstruction.charge_threshold_fC": 0.0},
+            "charge_threshold_fC = 0.0: above zero",
+        ),
+        (
+            {"reconstruction.hits": "deposit", "reconstruction.a2.hits": "charge", **THRESHOLDS,
+             "reconstruction.seed_charge_threshold_fC": 0.4},
+            "seed_charge_threshold_fC = 0.4: not below",
+        ),
+        (
+            {"reconstruction.hits": "charge", **THRESHOLDS, "reconstruction.charge_threshold_fC": True},
+            "a finite number of fC",
+        ),
+    ],
+)
+def test_hits_and_charge_thresholds_out_of_place_are_refused(options, match) -> None:
+    with pytest.raises(ValueError, match=match):
+        chain._by_hits(DEVICES)(options)
+
+
+def test_thresholds_of_no_charge_position_are_not_checked() -> None:
+    pieces = chain._by_hits(DEVICES)({"reconstruction.hits": "deposit"})
+    assert [piece.name for piece in pieces] == ["deposit", "reconstruction.a1", "reconstruction.a2", "reconstruction.b1"]
+
+
+class Tracker(chain.Chain):
+    name = "mixed_tracker"
+    devices = {"dut": Slot(positions=("front", "rear")), "ref": Slot(REFERENCE, "refpix")}
+    own_keys = ("reconstruction.hits",)
+
+
+class Plain(chain.Chain):
+    name = "plain_tracker"
+
+
+class Single(chain.Chain):
+    name = "single_tracker"
+    own_keys = ("reconstruction.hits",)
+
+
+# Deliberate mistake that turns this red: build adds hits_keys_of to the keys
+# and not to the nullable.
+def test_an_experiment_that_declares_hits_holds_the_settings_of_each_position() -> None:
+    workflow = Tracker.workflow()
+    own = ("reconstruction.front.hits", "reconstruction.rear.hits", "reconstruction.ref.hits")
+    assert set(own) | set(chain.CHARGE_KEYS) <= set(workflow.keys)
+    assert set(own) | set(chain.CHARGE_KEYS) <= set(workflow.nullable)
+
+    single = Single.workflow()
+    assert set(chain.CHARGE_KEYS) <= set(single.keys)
+    assert not any(key.endswith(".hits") and key != "reconstruction.hits" for key in single.keys)
+    assert not set(chain.CHARGE_KEYS) & set(Plain.workflow().keys)
+
+
+def _pixel_device(name: str) -> dict:
+    return {
+        "det_name": name,
+        "det_model": "pixel",
+        "electrodes": "pixel",
+        "x_ele_num": 4,
+        "y_ele_num": 4,
+        "p_x": 25.0,
+        "p_y": 50.0,
+        "l_x": 100.0,
+        "l_y": 200.0,
+        "l_z": 50.0,
+        "default_dimension": 2,
+        "bias": {"voltage": 100.0},
+    }
+
+
+# Deliberate mistake that turns this red: the thresholds passed on in fC
+# rather than C.
+def test_charge_hits_of_a_position_are_the_pixels_its_current_collected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "Pixel").mkdir()
+    (tmp_path / "Pixel" / "device.json").write_text(json.dumps(_pixel_device("Pixel")))
+    electrodes = [f"e{k}" for k in range(16)]
+    charge = np.zeros(16)
+    charge[5], charge[6] = -3.0 * FC, -1.0 * FC
+    append_currents(tmp_path / "current.rear.h5", electrodes, 1e-10, EventCurrents(7, 0.0, np.zeros((16, 1)), charge, 1.0))
+    kwargs = {
+        "det_name": "Pixel",
+        "_files": {"device": _pixel_device("Pixel")},
+        "_node_paths": {"current.rear": str(tmp_path), "reconstruction.rear": str(tmp_path)},
+        "charge_threshold_fC": 0.5,
+        "seed_charge_threshold_fC": 2.0,
+    }
+
+    assert reconstruction.run(kwargs, "rear", slot="dut", hits="charge") is None
+    table = read_event_table(tmp_path / "reconstruction.rear.h5")
+    assert table.hits == "charge"
+    assert table.columns["event"].tolist() == [7]
+    assert table.columns["cluster_pixels"].tolist() == [2]
+    assert table.columns["cluster_x"][0] == pytest.approx(37.5, rel=1e-12, abs=0)
+    assert table.columns["cluster_y"][0] == pytest.approx(100.0, rel=1e-12, abs=0)
+    assert table.charge_threshold == pytest.approx(0.5 * FC, rel=1e-12, abs=0)
+
+    # a position whose deposits left no current
+    kwargs["_node_paths"] = {"current.front": str(tmp_path), "reconstruction.front": str(tmp_path)}
+    assert reconstruction.run(kwargs, "front", slot="dut", hits="charge") == {"events": 0}
+    assert not (tmp_path / "reconstruction.front.h5").exists()
+
+
+PIXELS_2X2 = SimpleNamespace(
+    det_name="Pixel",
+    device_dict={},
+    is_strip=False,
+    is_pixel=True,
+    electrodes="pixel",
+    x_ele_num=2,
+    y_ele_num=2,
+    p_x=25.0,
+    p_y=50.0,
+    l_x=50.0,
+    l_y=100.0,
+)
+PULSE = np.array([0.0, 0, 2, 4, 6, 8, 10, 8, 6, 4, 2, 0, 0]) * 1e-3  # V, 10 mV at its peak
+
+
+# Deliberate mistake that turns this red: `pixels` dropped when the stage
+# tabulates the waveforms of a pixel device whose hits are "signal".
+@pytest.mark.parametrize("pixels", [True, False])
+def test_signal_hits_of_a_pixel_device_are_clusters_on_its_array(tmp_path: Path, pixels: bool) -> None:
+    names = ["p0", "p1", "p2", "p3"]
+    corner = np.zeros((4, len(PULSE)))
+    corner[0] = corner[3] = PULSE  # pixels (0, 0) and (1, 1) touch at a corner
+    events = [
+        EventWaveforms(1, 3e-9, corner, names),
+        EventWaveforms(2, 3e-9, np.zeros((4, len(PULSE))), names),
+    ]
+    waveforms = Waveforms(names, 1e-9, events, ["rising"] * 4, 2e-9)
+
+    table = reconstruction.tabulate(
+        waveforms, "digitizer.h5", tmp_path / "reconstruction.h5", 3.0, 5.0, (0.5,), None,
+        device=PIXELS_2X2, pixels=pixels,
+    )
+
+    if not pixels:
+        assert "cluster_x" not in table.columns
+        return
+    assert table.columns["clusters"].tolist() == [1, 0]
+    assert table.columns["selected"].tolist() == [True, False]
+    assert table.columns["cluster_pixels"].tolist() == [2, 0]
+    assert table.columns["cluster_seed"].tolist() == [0, -1]
+    # centres (12.5, 25) and (37.5, 75)
+    assert table.columns["cluster_x"][0] == pytest.approx(25.0, rel=1e-12, abs=0)
+    assert table.columns["cluster_y"][0] == pytest.approx(50.0, rel=1e-12, abs=0)
+    assert read_event_table(tmp_path / "reconstruction.h5").hits == "signal"

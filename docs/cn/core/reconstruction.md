@@ -241,12 +241,14 @@ $$(x_p, y_p) = \bigl(x_0+(i_x+0.5)\,p_x,\ y_0+(i_y+0.5)\,p_y\bigr), \qquad (\bar
 
 `table_from_deposits(deposits, slot, device)` 逐事例在有正对数的像素上成簇，输出含 `event`、`selected`（`clusters > 0`）与这五列的 `hits="deposit"` 事件表。团簇坐标按式 (15) 取成员像素中心的算术平均。槽位在整个作业中没有沉积步时，输出保留全部七列的零行表。槽位有沉积步时，表保留每个记录事例，零对数事例的团簇数为零。这两个沉积入口只接受独立像素器件，条、垫及带 `resistive_layer` 的网格均抛出 `ValueError`。
 
+`table_from_charges(currents, device, threshold, seed_threshold)` 用电流文件里各电极的净电荷 $Q_k$（$\text{C}$）成簇。事例的符号 $s=\operatorname{sign}(\sum_k Q_k)$，像素权重 $w_k = sQ_k$，$w_k \ge$ `threshold` 的像素过阈，团簇须含 $w_k \ge$ `seed_threshold` 的像素；总净电荷为 `0` 的事例没有过阈像素。阈值须有限、`threshold > 0`、`seed_threshold >= threshold`，电极数须等于 $n_x n_y$，否则抛出 `ValueError`；只接受独立像素器件。输出 `hits="charge"` 的事件表，每个事例一行，含 `event`、`selected`、五个团簇列和形状为 `(events, electrodes)` 的 `charge`（$\text{C}$），`electrodes` 取电流文件的电极名，两个阈值写进 `charge_threshold` 与 `seed_charge_threshold`。
+
 ## 软件实现
 
 ### 模块与函数分工
 
 - `event.py`：实现单电极脉冲基线扣除、阈值过零线性插值、恒比定时、时间重心计算以及单事例独立重建类。`net_pulse` 计算并扣除脉冲前 $N_{\text{base}}$ 点基线、给出基线噪声；`get_amplitude`、`crossing`、`get_ToA`、`get_ToT`、`get_CFD50`、`get_CoG` 与 `get_charge` 提取单条正向波形的特征量；`InputWaveform` 配合 `get_conjoined_time`、`get_total_amp`、`get_gravity_center_and_cluster_size` 与 `remove_none` 汇总单事例多条形通道特征。
-- `pixel_clusters.py`：实现像素器件的二维成簇。`pixel_clusters` 按八邻域成簇；`fired_from_table`、`fired_from_deposits` 给出过阈像素；`pixel_cluster_columns` 给出事件表的五列；`table_from_deposits` 由沉积文件直接给出事件表；`draw_hitmap` 画击中图。
+- `pixel_clusters.py`：实现像素器件的二维成簇。`pixel_clusters` 按八邻域成簇；`fired_from_table`、`fired_from_deposits` 给出过阈像素；`pixel_cluster_columns` 给出事件表的五列；`table_from_deposits` 由沉积文件、`table_from_charges` 由电流文件的净电荷直接给出事件表；`draw_hitmap` 画击中图。
 - `event_table.py`：实现作业级多事例特征提取、跨电极成簇与 `reconstruction.h5` 文件读写。`lobe_area` 计算包含峰值的正向主瓣积分面积；`electrode_row` 汇总单电极的过阈判定与全部特征列；`cluster` 执行跨电极一维成簇并计算幅度加权中心；`chosen_edges` 解析并校验各电极触发边沿；`event_table` 将整个作业的 `Waveforms` 重建为 `EventTable`；`write_event_table` 与 `read_event_table` 负责 HDF5 事件表文件的一次性写出与读取。
 - `draw.py`：提供 `draw_features`，调用 `raser.supports.figures` 在数字波形的上升沿一段上标出基线、幅度、阈值线上的 `ToA` 与 `reconstruction.fractions` 各比例的 `CFD` 时刻，并存为 `.png` 与 `.pdf`。
 
@@ -259,7 +261,8 @@ $$(x_p, y_p) = \bigl(x_0+(i_x+0.5)\,p_x,\ y_0+(i_y+0.5)\,p_y\bigr), \qquad (\bar
   - `fractions`（`tuple[float, ...]`，无量纲）：恒比定时的比例元组；
   - `edges`（`list[str]`，无单位）：各电极使用的触发边沿方向列表，元素为 `"rising"` 或 `"falling"`；
   - `columns`（`dict[str, np.ndarray]`）：将列名映射到对应 NumPy 数组的字典，各数组形状、类型与单位见下节 `reconstruction.h5` 数据集表；
-  - `hits`（`str`，默认 `"signal"`）：击中来源，`"deposit"` 表示沉积，`"signal"` 表示波形。
+  - `hits`（`str`，默认 `"signal"`）：击中来源，`"deposit"` 表示沉积，`"charge"` 表示电流文件的净电荷，`"signal"` 表示波形。
+  - `charge_threshold`、`seed_charge_threshold`（`float`，$\text{C}$，默认 `NaN`）：`"charge"` 表的像素过阈与种子阈值，其余表为 `NaN`。
 - `InputWaveform`（`event.py`）：单事例独立重建对象，包含以下属性字段：
   - `times`（`np.ndarray`，形状 `(bins,)`，$\text{s}$）：各采样点时刻；
   - `waveforms`（`list[np.ndarray]`，长度为 `read_ele_num`，$\text{V}$）：各电极基线以上正向电压波形；
@@ -330,7 +333,8 @@ $$(x_p, y_p) = \bigl(x_0+(i_x+0.5)\,p_x,\ y_0+(i_y+0.5)\,p_y\bigr), \qquad (\bar
 | `amplitude_threshold` | `float64` | $\text{V}$ | 团簇种子电极的幅度阈值（基线以上） |
 | `fractions` | `float64` 一维数组，形状 `(fractions,)` | 无量纲 | 恒比定时比例数组，与 `CFD` 数据集第 3 维顺序一致 |
 | `edge` | 字符串数组 | 无 | 各电极实际使用的触发边沿方向，元素为 `"rising"` 或 `"falling"`（对应 `EventTable.edges`） |
-| `hits` | 字符串 | 无 | 击中来源，`"deposit"` 或 `"signal"`。读取缺少该属性的旧表时，含 `clusters` 且没有 `traced` 和 `amplitude` 的文件识别为沉积表，其余识别为波形表 |
+| `hits` | 字符串 | 无 | 击中来源，`"deposit"`、`"charge"` 或 `"signal"`，其余值写入时报错。读取缺少该属性的旧表时，含 `clusters` 且没有 `traced` 和 `amplitude` 的文件识别为沉积表，其余识别为波形表 |
+| `charge_threshold`、`seed_charge_threshold` | `float64` | $\text{C}$ | `"charge"` 表的像素过阈与种子净电荷阈值；其余表及缺该属性的旧表为 `NaN` |
 
 沉积表的 `electrodes`、`edge` 和 `fractions` 为空数组，两个电压阈值均为 `0.0`。零行沉积表也写入这些属性和七个形状为 `(0,)` 的数据集。
 
