@@ -382,6 +382,7 @@ def test_a_primary_observer_drops_particles_and_they_are_counted(order):
     }
     # whatever the order of the observers, every recorded event starts the one
     # particle sent to Geant4, at the first offset
+    assert result["events"]
     assert set(starts) == {event["event"] for event in result["events"]}
     for event in result["events"]:
         assert len(starts[event["event"]]) == 1

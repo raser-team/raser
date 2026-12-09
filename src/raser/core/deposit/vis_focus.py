@@ -10,11 +10,12 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from typing import Any
-from urllib.parse import quote
 
 from .along_beam import Layout
 from .along_beam import PlacedObject
 from .along_beam import PlacedSlot
+from .along_beam import ellipsoid_shell_volume_name
+from .along_beam import object_volume_name
 from .simulate_deposits import world_half_side
 
 # White background of the off-screen picture.
@@ -28,21 +29,6 @@ TARGET_FILL = 0.68
 # Bounds of the zoom, loose enough for a 1 mm device seen from 1 m away.
 MIN_ZOOM = 1.0
 MAX_ZOOM = 20000.0
-
-
-def object_volume_name(name: str) -> str:
-    """The name of the Geant4 logical volume of the object `name`.
-
-    A Geant4 UI command splits its parameters at spaces and reads the name
-    `all` as every volume, so the volume name is `name` with every character
-    other than a letter, a digit, `_`, `.`, `-` and `~` written as `%XX`
-    (UTF-8 bytes), and `all` is written as `%61%6C%6C`. A plain name stays
-    as it is; two different names never give the same volume name.
-    """
-    volume = quote(name, safe="")
-    if volume == "all":
-        return "".join(f"%{byte:02X}" for byte in name.encode())
-    return volume
 
 
 def object_volume_names(layout: Layout) -> dict[str, str]:
@@ -95,7 +81,7 @@ def geant4_volumes(
         if body.get("shape") == "ellipsoids":
             for index in range(1, len(body.get("shells") or ())):
                 add(
-                    f"{volume}.shell{index}",
+                    ellipsoid_shell_volume_name(volume, index),
                     item.name,
                     f"shell {index} of object {item.name!r}",
                     "object",

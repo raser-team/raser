@@ -16,6 +16,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cached_property
 from numbers import Real
+from urllib.parse import quote
 
 import numpy as np
 
@@ -30,6 +31,27 @@ SLOT_COLOUR = (1.0, 0.1, 0.8)
 _SLOT_KEYS = {"slot", "facing", "offset", "rotation_x", "rotation_y", "rotation_z", "colour"}
 # A tilt about x or y is below this in magnitude [degree].
 MAX_TILT = 90.0
+
+
+def object_volume_name(name: str) -> str:
+    """The name of the Geant4 logical volume of the object `name`.
+
+    A Geant4 UI command splits its parameters at spaces and reads the name
+    `all` as every volume, so the volume name is `name` with every character
+    other than a letter, a digit, `_`, `.`, `-` and `~` written as `%XX`
+    (UTF-8 bytes), and `all` is written as `%61%6C%6C`. A plain name stays
+    as it is; two different names never give the same volume name.
+    """
+    volume = quote(name, safe="")
+    if volume == "all":
+        return "".join(f"%{byte:02X}" for byte in name.encode())
+    return volume
+
+
+def ellipsoid_shell_volume_name(volume: str, index: int) -> str:
+    """The name of the Geant4 logical volume of inner shell `index` (>= 1)
+    of an ellipsoid object whose outer volume is `volume`."""
+    return f"{volume}.shell{index}"
 
 
 def _turn(angle: float) -> tuple[float, float]:
@@ -465,10 +487,12 @@ def parse_along_beam(g4setup: Mapping, devices: Mapping) -> Layout:
         )
     table = objects_of(g4setup)
     materials = g4setup.get("materials") or {}
-    volume_names = {"world", *table, *placed}
+    volume_names = {"world", *placed}
     for name, body in table.items():
+        volume = object_volume_name(name)
+        volume_names.add(volume)
         if body.get("hole"):
-            volume_names.update((name + "box", name + "hole"))
+            volume_names.update((volume + "box", volume + "hole"))
     z = 0.0
     objects: list[PlacedObject] = []
     slot_items: list[PlacedSlot] = []
@@ -573,6 +597,7 @@ def _structure(g4setup: Mapping):
         if not isinstance(keys, dict) or "slot" in keys:
             raise ValueError(f"slots.{name} of the g4setup is not an object of the keys of a slot")
     seen: set[str] = set()
+    placed_volumes: set[str] = set()
     shell_volumes: set[str] = set()
     steps: list = []
     slots: list = []
@@ -600,9 +625,12 @@ def _structure(g4setup: Mapping):
         if name in seen:
             raise ValueError(f"duplicate {name!r} in along_beam")
         seen.add(name)
+        volume = name if "slot" in item else object_volume_name(name)
+        placed_volumes.add(volume)
         if "object" in item and table[name]["shape"] == "ellipsoids":
             shell_volumes.update(
-                f"{name}.shell{k}" for k in range(1, len(table[name]["shells"]))
+                ellipsoid_shell_volume_name(volume, k)
+                for k in range(1, len(table[name]["shells"]))
             )
         if "slot" in item:
             facing = item.get("facing", "upstream")
@@ -637,9 +665,9 @@ def _structure(g4setup: Mapping):
             steps.append([member(one) for one in item])
         else:
             steps.append([member(item)])
-    if seen & shell_volumes:
+    if placed_volumes & shell_volumes:
         raise ValueError(
-            f"along_beam names conflict with ellipsoid shell volumes: {sorted(seen & shell_volumes)}"
+            f"along_beam names conflict with ellipsoid shell volumes: {sorted(placed_volumes & shell_volumes)}"
         )
     unknown = set(overrides) - {slot["slot"] for _, slot in slots}
     if unknown:

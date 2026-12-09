@@ -496,3 +496,44 @@ def test_layout_rejects_a_slot_using_an_inner_shell_name() -> None:
         ValueError, match=r"conflict with ellipsoid shell volumes.*head\.shell1"
     ):
         parse_along_beam(setup, {"head.shell1": _device()})
+
+
+def test_layout_checks_encoded_inner_shell_and_metal_volume_names() -> None:
+    # "Copper shield" builds Geant4 volumes Copper%20shield and Copper%20shield.shell1:
+    # a slot of the encoded shell name collides, while a slot of the unencoded name does not.
+    colliding = {
+        "objects": {"Copper shield": {"shape": "ellipsoids", "shells": _SHELLS}},
+        "along_beam": ["source", "Copper shield", {"slot": "Copper%20shield.shell1"}],
+    }
+    with pytest.raises(
+        ValueError,
+        match=r"conflict with ellipsoid shell volumes.*Copper%20shield\.shell1",
+    ):
+        parse_along_beam(colliding, {"Copper%20shield.shell1": _device()})
+
+    distinct_shell = {
+        "objects": {"Copper shield": {"shape": "ellipsoids", "shells": _SHELLS}},
+        "along_beam": ["source", "Copper shield", {"slot": "Copper shield.shell1"}],
+    }
+    layout_shell = parse_along_beam(
+        distinct_shell, {"Copper shield.shell1": _device()}
+    )
+    assert [s.name for s in layout_shell.slots] == ["Copper shield.shell1"]
+
+    # An object named "ref:Au" builds Geant4 volume ref%3AAu, distinct from slot ref's metal volume ref:Au.
+    distinct_metal = {
+        "objects": {
+            "ref:Au": {
+                "shape": "box",
+                "size": [1000, 1000, 10],
+                "material": "G4_Al",
+            }
+        },
+        "along_beam": ["source", "ref:Au", {"slot": "ref"}],
+    }
+    layout_metal = parse_along_beam(
+        distinct_metal,
+        {"ref": _coated(front=[{**FRONT, "name": "Au"}])},
+    )
+    assert [o.name for o in layout_metal.objects] == ["ref:Au"]
+    assert [s.name for s in layout_metal.slots] == ["ref"]
