@@ -732,7 +732,9 @@ When supplied by the caller, `primaries` returns a list of particles in world co
 
 - The list returned by an observer's `primary` method contains an item that was not passed in `particles` (`observer returned a primary that it was not given`);
 - `primaries` returns an invalid value other than an empty list (`primaries must return a sequence of 9-tuples`);
-- A name in an observer's `watched` attribute is not an object or slot in the setup (`watched volume '<name>' is not in setup`).
+- A name in an observer's `watched` attribute is not an object or slot in the setup (`watched volume '<name>' is not in setup`);
+- `observers` are given with a `toy_mip` source (`observers need a Geant4 source`);
+- An observer has a `primary` method and the source contains `nuclides` without `collimator` (`observers with a primary method need a source without nuclides`).
 
 ## References
 

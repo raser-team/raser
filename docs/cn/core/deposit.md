@@ -732,7 +732,9 @@ RASER 按 XML 元素读取 `<setup>` 下的 `<world ref="…"/>` 和 `<structure
 
 - 观察者 `primary` 返回的列表里有不是传入 `particles` 中的项（`observer returned a primary that it was not given`）；
 - `primaries` 返回空列表以外的非法值（`primaries must return a sequence of 9-tuples`）；
-- 观察者 `watched` 里的名字不在装置的物体或槽位中（`watched volume '<名称>' is not in setup`）。
+- 观察者 `watched` 里的名字不在装置的物体或槽位中（`watched volume '<名称>' is not in setup`）；
+- 源为 `toy_mip` 时给了 `observers`（`observers need a Geant4 source`）；
+- 源含 `nuclides` 但不带 `collimator` 时，有观察者带 `primary` 方法（`observers with a primary method need a source without nuclides`）。
 
 ## 参考文献
 
