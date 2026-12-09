@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from typing import Any
+from urllib.parse import quote
 
 from .along_beam import Layout
 from .along_beam import PlacedObject
@@ -29,21 +30,56 @@ MIN_ZOOM = 1.0
 MAX_ZOOM = 20000.0
 
 
+def object_volume_name(name: str) -> str:
+    """The name of the Geant4 logical volume of the object `name`.
+
+    A Geant4 UI command splits its parameters at spaces and reads the name
+    `all` as every volume, so the volume name is `name` with every character
+    other than a letter, a digit, `_`, `.`, `-` and `~` written as `%XX`
+    (UTF-8 bytes), and `all` is written as `%61%6C%6C`. A plain name stays
+    as it is; two different names never give the same volume name.
+    """
+    volume = quote(name, safe="")
+    if volume == "all":
+        return "".join(f"%{byte:02X}" for byte in name.encode())
+    return volume
+
+
+def object_volume_names(layout: Layout) -> dict[str, str]:
+    """The logical-volume name of every object of `layout`, by object name.
+
+    A volume name equal to a slot name or to `world` would make the steps
+    in the object count as steps in that slot, or hide the object with the
+    world: a ValueError.
+    """
+    taken = {slot.name for slot in layout.slots} | {"world"}
+    names = {}
+    for item in layout.objects:
+        volume = object_volume_name(item.name)
+        if volume in taken:
+            raise ValueError(
+                f"object {item.name!r} would be the Geant4 volume {volume!r}, "
+                "which is the name of a slot or of the world; rename the object"
+            )
+        names[item.name] = volume
+    return names
+
+
 def _wireframe_names(
     layout: Layout, objects: Mapping[str, Any] | None
 ) -> list[str]:
-    """Every logical volume of the objects of `layout`: the name of each
-    object and, for an "ellipsoids" object, the names of its shells
-    (`<object name>.shell<index>`, built by
+    """Every logical volume of the objects of `layout`: the volume of each
+    object and, for an "ellipsoids" object, the volumes of its shells
+    (`<object volume>.shell<index>`, built by
     `geant4/detector_construction.py`)."""
     table = objects or {}
     names: list[str] = []
-    for item in layout.objects:
-        names.append(item.name)
-        body = table.get(item.name) or {}
+    for name, volume in object_volume_names(layout).items():
+        names.append(volume)
+        body = table.get(name) or {}
         if body.get("shape") == "ellipsoids":
             for index in range(1, len(body.get("shells") or ())):
-                names.append(f"{item.name}.shell{index}")
+                names.append(f"{volume}.shell{index}")
     return names
 
 
@@ -182,10 +218,11 @@ def offscreen_focus_commands(
     facets are applied; the viewpoint and zoom stay those of the macro run
     before.
     For standard setups, the world box is kept hidden by name, every object
-    of `layout` is drawn as a wireframe (together with the shell volumes of
-    an `objects[<name>]` of shape "ellipsoids"), so that it hides neither
-    the slots inside it nor the tracks that cross it, the oblique viewpoint
-    is set, and `targetPoint` / `zoomTo` frame the apparatus. The wireframe is set here and not when the
+    of `layout` is drawn as a wireframe (addressed by `object_volume_name`,
+    together with the shell volumes of an `objects[name]` of shape
+    "ellipsoids"), so that it hides neither the slots inside it nor the
+    tracks that cross it, the oblique viewpoint is set, and `targetPoint` /
+    `zoomTo` frame the apparatus. The wireframe is set here and not when the
     geometry is built, so that a view with a window keeps the style of its
     own macro.
     """

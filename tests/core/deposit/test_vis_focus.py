@@ -16,6 +16,8 @@ from raser.core.deposit.vis_focus import TARGET_FILL
 from raser.core.deposit.vis_focus import VIEWPOINT_THETA_PHI
 from raser.core.deposit.vis_focus import apparatus_bounds
 from raser.core.deposit.vis_focus import camera_focus
+from raser.core.deposit.vis_focus import object_volume_name
+from raser.core.deposit.vis_focus import object_volume_names
 from raser.core.deposit.vis_focus import offscreen_focus_commands
 from raser.core.deposit.vis_focus import scene_radius_um
 from raser.core.deposit.vis_focus import world_half_side_for_vis
@@ -220,9 +222,48 @@ def test_only_the_objects_are_drawn_as_wireframes_and_only_off_screen_commands_s
     )
 
 
+def test_an_object_name_with_a_space_or_the_word_all_selects_only_that_object():
+    # Geant4 splits a command at spaces, and reads the volume name `all` as
+    # every volume: the commands name the volume that Geant4 builds instead.
+    device = _slot("Device", 1000.0, 1000, 1000, 50)
+    shield = _object("Copper shield", 900.0, (4500.0, 4500.0), 10.0)
+    every = _object("all", 1100.0, (4500.0, 4500.0), 10.0)
+    layout = Layout((shield, every), (device,), 1110.0)
+
+    wireframes = [
+        command
+        for command in offscreen_focus_commands(layout, 500_000)
+        if command.startswith("/vis/geometry/set/forceWireframe")
+    ]
+    assert wireframes == [
+        "/vis/geometry/set/forceWireframe Copper%20shield 0 true",
+        "/vis/geometry/set/forceWireframe %61%6C%6C 0 true",
+    ]
+    # the name, depth and flag are three parameters; none selects every volume
+    assert all(len(command.split()) == 4 for command in wireframes)
+    assert [command.split()[1] for command in wireframes] == [
+        object_volume_name("Copper shield"),
+        object_volume_name("all"),
+    ]
+    assert object_volume_names(layout) == {
+        "Copper shield": "Copper%20shield",
+        "all": "%61%6C%6C",
+    }
+    # a plain name is the volume name itself; a name that already looks
+    # escaped stays distinct from the name it would decode to
+    assert object_volume_name("FrontAu") == "FrontAu"
+    assert object_volume_name("Copper%20shield") == "Copper%2520shield"
+    assert object_volume_name("All") == "All"
+    # gdml_import still sets no wireframe
+    assert not any(
+        "forceWireframe" in command
+        for command in offscreen_focus_commands(layout, None, gdml=True)
+    )
+
+
 def test_a_shell_of_an_ellipsoids_object_is_a_wireframe_too():
     # detector_construction builds the shells of an ellipsoids object as
-    # `<name>.shell<index>`; the inner shells must not stay solid
+    # `<volume>.shell<index>`; the inner shells must not stay solid
     device = _slot("Device", 5_000.0, 1000, 1000, 50)
     head = _object("head", 1_000.0, (120_000.0, 140_000.0), 192_000.0)
     layout = Layout((head,), (device,), 5_050.0)
@@ -247,3 +288,21 @@ def test_a_shell_of_an_ellipsoids_object_is_a_wireframe_too():
         "/vis/geometry/set/forceWireframe head.shell1 0 true",
         "/vis/geometry/set/forceWireframe head.shell2 0 true",
     ]
+
+
+@pytest.mark.parametrize(
+    ("object_name", "slot_name"),
+    [("Copper shield", "Copper%20shield"), ("world", "Device")],
+)
+def test_an_object_whose_volume_name_is_a_slot_or_the_world_is_refused(
+    object_name, slot_name
+):
+    # steps in the object would count as steps in the slot of that name, or
+    # the object would be hidden with the world
+    slot = _slot(slot_name, 1000.0, 1000, 1000, 50)
+    layout = Layout((_object(object_name, 900.0, (4500.0, 4500.0), 10.0),), (slot,), 1050.0)
+
+    with pytest.raises(ValueError, match="rename the object"):
+        object_volume_names(layout)
+    with pytest.raises(ValueError, match="rename the object"):
+        offscreen_focus_commands(layout, 500_000)
