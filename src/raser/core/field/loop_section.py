@@ -8,6 +8,7 @@
 @Version :   1.0
 '''
 
+import math
 import os
 
 import devsim
@@ -22,6 +23,54 @@ from raser.supports.memory_decorator import memory_decorator
 
 # The smallest step in fluence, as a fraction of the target fluence.
 SMALLEST_FLUX_STEP = 1e-7
+
+# A solved bias is kept only if the currents into the contacts sum to zero
+# within BALANCE_TOLERANCE of the current through the device, plus
+# BALANCE_FLOOR[dimension] for currents that are rounding noise.
+# DEVSIM gives contact currents in A/cm^2 (1D), A/cm (2D), and A (3D).
+BALANCE_TOLERANCE = 1e-4
+BALANCE_FLOOR = {
+    1: 1e-18,  # A/cm^2
+    2: 1e-18,  # A/cm
+    3: 1e-18,  # A
+}
+CURRENT_UNIT = {
+    1: "A/cm^2",
+    2: "A/cm",
+    3: "A",
+}
+
+
+class Unbalanced(Exception):
+    """A solve converged, but the currents into its contacts do not sum to zero."""
+
+
+def check_balance(device, v):
+    """Raise Unbalanced if the currents into the contacts of `device` at `v` [V] do not sum to zero."""
+    dimension = devsim.get_dimension(device=device)
+    if dimension not in BALANCE_FLOOR:
+        raise ValueError(f"{device}: unsupported mesh dimension {dimension!r} for current balance check")
+    floor = BALANCE_FLOOR[dimension]
+    unit = CURRENT_UNIT[dimension]
+    equations = ("ElectronContinuityEquation", "HoleContinuityEquation")
+    currents = {
+        contact: sum(devsim.get_contact_current(device=device, contact=contact, equation=equation) for equation in equations)
+        for contact in devsim.get_contact_list(device=device)
+        if set(equations) <= set(devsim.get_contact_equation_list(device=device, contact=contact))
+    }
+    total = sum(currents.values())
+    through = sum(abs(current) for current in currents.values()) / 2
+    if (
+        not all(math.isfinite(current) for current in currents.values())
+        or not (math.isfinite(total) and math.isfinite(through))
+        or abs(total) > BALANCE_TOLERANCE * through + floor
+    ):
+        listed = ", ".join(f"{contact} {current:.3e}" for contact, current in currents.items())
+        raise Unbalanced(
+            f"{device}: at {v} V the currents into the contacts ({listed}) sum to {total:.3e} {unit}. "
+            f"Expected finite currents and an absolute sum of at most "
+            f"{BALANCE_TOLERANCE:g} of the {through:.3e} {unit} through the device plus {floor:g} {unit}"
+        )
 
 
 def raise_fluence(target, first_share, increase, decrease, solve, restore):
@@ -184,12 +233,14 @@ class loop_section:
         devsim.set_parameter(device=self.device, name=physics_drift_diffusion.GetContactBiasName(circuit_contact), value=v_trial,)
         try:
             devsim.solve(type="dc", absolute_error=self.paras['absolute_error_VoltageSteps'], relative_error=self.paras['relative_error_VoltageSteps'], maximum_iterations=self.paras['maximum_iterations_VoltageSteps'],)
-            if on_curve:
-                self.voltage.append(v_trial)
-        except devsim.error:
+            if self.solve_model != "wf":
+                check_balance(self.device, v_trial)
+        except (devsim.error, Unbalanced):
             devsim.write_devices(file=os.path.join(self.path, "last_solvable.dd"), type="tecplot")
             raise
-        
+        if on_curve:
+            self.voltage.append(v_trial)
+
         if self.solve_model !="wf":     
             self.keep_solved(v_trial)
             if not on_curve:  # a step between two points of the IV and CV curves

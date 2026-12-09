@@ -20,7 +20,13 @@ def solved(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         set_parameter=lambda **_: None,
         circuit_alter=lambda **_: None,
         solve=lambda **asked: kinds.append(asked["type"]),
-        get_contact_current=lambda **_: 1.0,
+        get_dimension=lambda **_: 1,
+        get_contact_list=lambda **_: ["top", "bot"],
+        get_contact_equation_list=lambda **_: (
+            "ElectronContinuityEquation",
+            "HoleContinuityEquation",
+        ),
+        get_contact_current=lambda **asked: 1.0 if asked["contact"] == "top" else -1.0,
         get_node_model_values=lambda **_: [0.0],
         set_node_values=lambda **_: None,
         get_circuit_node_value=lambda **_: 1.0,
@@ -92,6 +98,46 @@ def test_the_capacitance_of_a_step_is_the_current_of_the_source_over_its_excitat
     assert ramp.get_cap_values() == pytest.approx([1.5], rel=1e-12, abs=0)
 
 
+@pytest.mark.parametrize(("dimension", "unit"), [(1, "A/cm^2"), (2, "A/cm"), (3, "A")])
+@pytest.mark.parametrize("top_current", [2.0, math.nan, math.inf])
+def test_a_failed_current_balance_is_not_recorded(
+    solved: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    dimension: int,
+    unit: str,
+    top_current: float,
+) -> None:
+    saved: list[str] = []
+    monkeypatch.setattr(loop_section.devsim, "get_dimension", lambda **_: dimension)
+    monkeypatch.setattr(
+        loop_section.devsim,
+        "get_contact_current",
+        lambda **kw: top_current if kw["contact"] == "top" else -1.0,
+    )
+    monkeypatch.setattr(
+        loop_section.devsim,
+        "write_devices",
+        lambda **kw: saved.append(kw["file"]),
+        raising=False,
+    )
+    paras = {
+        "absolute_error_VoltageSteps": 1.0,
+        "relative_error_VoltageSteps": 1.0,
+        "maximum_iterations_VoltageSteps": 1,
+    }
+    ramp = loop_section.loop_section(paras, "d", "r", None, False, "folder")
+
+    with pytest.raises(loop_section.Unbalanced) as refusal:
+        ramp.loop_solver(circuit_contact="top", v_trial=1.0, area_factor=1.0)
+
+    assert solved == ["dc"]
+    assert str(refusal.value).endswith(f"1e-18 {unit}")
+    assert saved == ["folder/last_solvable.dd"]
+    assert ramp.get_voltage_values() == []
+    assert ramp.get_current_values() == []
+    assert ramp.solved == []
+
+
 @pytest.mark.parametrize("solve_model", ["cv", None, "wf"])
 def test_only_a_capacitance_curve_refuses_an_excitation_of_zero_before_any_solve(
     solved: list[str], solve_model: Any
@@ -144,7 +190,13 @@ def _ramp_on_a_line(monkeypatch: pytest.MonkeyPatch, fails_at: float | None = No
         error=RuntimeError,
         set_parameter=set_parameter,
         solve=solve,
-        get_contact_current=lambda **_: 1.0,
+        get_dimension=lambda **_: 1,
+        get_contact_list=lambda **_: ["top", "bot"],
+        get_contact_equation_list=lambda **_: (
+            "ElectronContinuityEquation",
+            "HoleContinuityEquation",
+        ),
+        get_contact_current=lambda **asked: 1.0 if asked["contact"] == "top" else -1.0,
         get_node_model_values=lambda **asked: state[asked["name"]],
         set_node_values=set_node_values,
         write_devices=lambda **_: None,

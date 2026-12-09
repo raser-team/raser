@@ -53,13 +53,17 @@ def _written_models(monkeypatch: pytest.MonkeyPatch, material: str) -> dict[str,
     return models
 
 
-def test_diamond_holds_the_densities_in_its_defect_terms_at_the_floor(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_diamond_keeps_the_recombination_numerator_unfloored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     diamond = _written_models(monkeypatch, "Diamond")
     silicon_carbide = _written_models(monkeypatch, "SiliconCarbide")
 
     for name in ("TrappedElectrons", "TrappingRate_n", "U_r"):
         assert "ifelse(Electrons > CarrierFloor, Electrons, CarrierFloor)" in diamond[name]
         assert "CarrierFloor" not in silicon_carbide[name]
+    assert "ifelse(Holes > CarrierFloor, Holes, CarrierFloor)" in diamond["U_r"]
+    assert "(Electrons*Holes-n_i^2)" in diamond["U_r"]
 
 
 def test_every_diamond_defect_counts_both_its_trapped_electrons_and_holes(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -7,6 +7,7 @@ import devsim
 import numpy as np
 
 from . import small_signal
+from .loop_section import check_balance
 from .physics_drift_diffusion import GetContactBiasName
 
 
@@ -119,6 +120,7 @@ def capacitance(my_d, folder, voltage, solver):
         relative_error=float(step["relative_error"]),
         maximum_iterations=int(step["maximum_iterations"]),
     )
+    check_balance(my_d.device, float(voltage))
     devsim.circuit_alter(name="V1", value=float(voltage))
     devsim.solve(type="ac", frequency=frequency)
     current = complex(
