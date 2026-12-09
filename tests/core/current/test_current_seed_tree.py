@@ -198,20 +198,25 @@ def test_the_gain_does_not_change_the_native_drift_or_survivors() -> None:
         assert _same(getattr(multiplying, carrier), getattr(plain, carrier))
 
 
-def test_electron_release_does_not_change_the_hole_drift_or_trapping() -> None:
+def test_electron_trapping_scale_does_not_change_the_hole_drift_or_trapping() -> None:
     seed = event_seed(17, 3)
     plain = CalCurrent(_device(), _Field(), PAIRS, POSITIONS, seed=seed)
-    releasing = CalCurrent(
-        _device(trapping_model={"mode": "stochastic", "electron_release_time": 1.0e-10}),
+    scaled = CalCurrent(
+        _device(
+            trapping_model={
+                "mode": "stochastic",
+                "trapping_rate_scale": {"electron": 5.0, "hole": 1.0},
+            }
+        ),
         _Field(), PAIRS, POSITIONS, seed=seed,
     )
 
-    assert np.array_equal(plain.hole_system.paths[0], releasing.hole_system.paths[0])
+    assert np.array_equal(plain.hole_system.paths[0], scaled.hole_system.paths[0])
     np.testing.assert_array_equal(
-        plain.hole_system.remaining[0], releasing.hole_system.remaining[0]
+        plain.hole_system.remaining[0], scaled.hole_system.remaining[0]
     )
     assert not np.array_equal(
-        plain.electron_system.remaining[0], releasing.electron_system.remaining[0]
+        plain.electron_system.remaining[0], scaled.electron_system.remaining[0]
     )
 
 
