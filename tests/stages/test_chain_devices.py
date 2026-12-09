@@ -268,7 +268,7 @@ def test_a_tct_run_reads_its_laser(tmp_path: Path, write_config) -> None:
     kwargs = {"det_name": "HPK-Si-PiN"}
 
     _, files = workflow._point(TCT, kwargs, settings)
-    assert set(files) == {"device", "laser"}
+    assert set(files) == {"device", "laser", "digitizer"}
 
     _, changed_files = workflow._point(TCT, kwargs, {**settings, "deposit.laser.pulse_energy": 2.46e-12})
     assert changed_files["laser"]["pulse_energy"] == 2.46e-12
@@ -277,17 +277,18 @@ def test_a_tct_run_reads_its_laser(tmp_path: Path, write_config) -> None:
     def nodes_of(options):
         """The fingerprint of each node of the run with `options`."""
         reads = {
-            piece.name: workflow._read_by(TCT, kwargs, options, k)
+            piece.name: {**workflow._read_by(TCT, kwargs, options, k), "axes": {}}
             for k, piece in enumerate(TCT.slices)
         }
-        record = {"point": "", "slices": reads, "options": options}
+        record = {"point": "", "slices": reads, "options": options, "seed": 1}
         return {name: node for name, (_, node) in workflow.job_nodes(TCT, record, 0).items()}
 
     made = nodes_of(settings)
     changed = nodes_of({**settings, "deposit.laser.pulse_energy": 2.46e-12})
 
-    assert changed["current"] != made["current"]
-    assert changed["readout"] != made["readout"]  # its node reads the current one
+    assert changed["deposit"] != made["deposit"]
+    assert changed["current"] != made["current"]  # its node reads the deposit one
+    assert changed["readout"] != made["readout"]
 
 
 # Deliberate mistake that turns this red: the trigger of one position left in, or the reconstruction still needing trigger.

@@ -58,16 +58,19 @@ def test_tct_dry_run_names_the_point_folders_under_the_tct_experiment(
         json.dumps(written_config(TCT, {**config, "device": "HPK-Si-PiN", "scan": {**config.get("scan", {}), "field.voltage": [200, 300]}}))
     )
     before = (experiment / "config.json").read_bytes()
-    command = "tct HPK-Si-PiN"
+    command = "tct HPK-Si-PiN --seed 42"
 
     assert main([*command.split(), "--dry-run"]) == 0
     lines = capsys.readouterr().out.splitlines()
 
-    slices = [f"  {name:<12}jobs [0]" for name in ("current", "readout")]
+    # the laser pulse reads no field: one deposit for both voltages
+    slices = [f"  {name:<15}jobs [0]" for name in ("field", "current", "readout", "digitizer", "trigger", "reconstruction")]
     assert lines == [
-        f"{experiment / 'voltage_200'}: jobs [0]",
+        f"{experiment / 'seed_42'}: jobs [0]",
+        f"  {'deposit':<12}jobs [0]",
+        f"{experiment / 'voltage_200' / 'seed_42'}: jobs [0]",
         *slices,
-        f"{experiment / 'voltage_300'}: jobs [0]",
+        f"{experiment / 'voltage_300' / 'seed_42'}: jobs [0]",
         *slices,
     ]
     assert sorted(path.name for path in experiment.iterdir()) == ["config.json"]
