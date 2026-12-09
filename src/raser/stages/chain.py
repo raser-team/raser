@@ -564,6 +564,8 @@ def expand(devices=None, deposit=None, hits=None, application=False, direct_edep
                     keys=(*read, *reading_hits),
                     new_events=False,
                     needs=last,
+                    # 1: the table of a pixel device holds its 2D clusters.
+                    version=1 if hits is not None and tier == "signal" else 0,
                 )
             )
     return tuple(pieces)

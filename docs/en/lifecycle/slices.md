@@ -32,6 +32,8 @@ One result computed by a stage for a given set of inputs is a node, stored in `<
 - the node IDs of its upstream nodes;
 - the stage slice seed (for measurement stages `deposit` and `current`, as well as `readout`'s NGspice noise and `digitizer`'s clock phase and aperture jitter), derived on the deterministic parameter tree via `numpy.random.SeedSequence` from the master seed, the job index, the slice name, and only the scanned parameters read up to that slice (see [Experiments, Scan Points, and Seeds](experiments.md#seeds)).
 
+When the format of the files a stage writes has changed, its format version `Slice.version` (above `0`) enters the inputs too: a node of the older format is not reused, the stages that read it are computed again, and the upstream ones are reused as before. At present only a reconstruction of an experiment that declares `reconstruction.hits` as `"signal"` has `1`; its pixel tables hold the 2D cluster columns.
+
 The fingerprint is computed from these inputs, and the fingerprint is the node ID. The node folder contains the files written by this stage and a `node.json`. `node.json` records the inputs verbatim, and additionally records the code version, runtime environment, and run status. A device's field is likewise a node, stored under `work/<device>/field/`.
 
 Upstream node IDs are inputs to downstream stages. When a node changes, every stage that reads it directly or indirectly receives a new node ID, while the node IDs of all other stages remain unchanged. For example, changing only one setting in the `readout` section reuses the `field`, `deposit`, and `current` nodes as usual, while `readout` and the downstream `digitizer`, `trigger`, `reconstruction`, and `analysis` stages are computed as new nodes.
@@ -172,6 +174,7 @@ Keys of `node.json`:
 | `inputs.settings` | object | yes | Keys and values this stage reads from its section of `config.json` |
 | `inputs.components` | object | yes | Slot → the part of the component file that is used |
 | `inputs.upstream` | object | yes | Upstream stage read directly → node ID; fields are listed by slot; `analysis` lists the node IDs of the jobs of this point |
+| `inputs.version` | integer | yes | Format version of the stage, present only for stages above `0` |
 | `inputs.seed` | integer | yes | Plaintext parameter-tree seed of this slice (positive 31-bit integer in $[1, 2^{31}-1]$), only for `deposit`, `current`, `readout`, `digitizer` |
 | `job` | object | no | Job number `index`, master seed `master_seed`, slice seed `seed` (when seeded), and run folder name `run` |
 | `code` | string | no | Code version, with `+dirty` when the working tree has uncommitted changes |

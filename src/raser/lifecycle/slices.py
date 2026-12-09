@@ -52,6 +52,9 @@ class Slice:
     shared: Shared | None = None
     # The slices whose files it reads, by name; None: the one before it.
     needs: tuple | None = None
+    # The format of what it writes, raised when the same inputs come to give
+    # other files: a node of another format is not taken. 0 is in no node.
+    version: int = 0
 
 
 class Ended(Exception):

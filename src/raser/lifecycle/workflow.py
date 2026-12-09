@@ -873,6 +873,7 @@ def measured_thing(workflow, inputs) -> str:
             "components": inputs["components"],
             "shared": {key: value for key, value in inputs["upstream"].items() if key not in names},
             "command_line": inputs.get("command_line"),
+            **({"version": inputs["version"]} if "version" in inputs else {}),
         }
     )
 
@@ -924,7 +925,7 @@ def jobs_of_points(root) -> list[tuple[str, dict, list[tuple[Path, dict]], list[
         """What tells one set of slices from another: their names and what
         they read."""
         return tuple(
-            (piece.name, piece.keys, piece.counts, piece.kinds, piece.new_events, piece.needs)
+            (piece.name, piece.keys, piece.counts, piece.kinds, piece.new_events, piece.needs, piece.version)
             for piece in own_of(flow)
         )
 
@@ -1802,6 +1803,8 @@ def job_nodes(workflow, record, index) -> dict:
         }
         if "settings" in record:
             inputs["command_line"] = record["settings"]
+        if piece.version:
+            inputs["version"] = piece.version
         if not workflow.seeds:
             inputs["job"] = index
         else:

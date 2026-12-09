@@ -4,6 +4,7 @@ or "signal", and the slices each of them runs."""
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -19,6 +20,7 @@ from raser.core.reconstruction.event_table import read_event_table
 from raser.core.reconstruction.event_table import write_event_table
 from raser.lifecycle.experiment import REFERENCE
 from raser.lifecycle.experiment import Slot
+from raser.lifecycle import workflow as lifecycle
 from raser.stages import chain
 from raser.stages import reconstruction
 from raser.stages.analysis.timing import point_tables
@@ -153,6 +155,28 @@ def test_an_experiment_that_declares_hits_holds_the_settings_of_each_position() 
     assert set(chain.CHARGE_KEYS) <= set(single.keys)
     assert not any(key.endswith(".hits") and key != "reconstruction.hits" for key in single.keys)
     assert not set(chain.CHARGE_KEYS) & set(Plain.workflow().keys)
+
+
+def _nodes(flow) -> dict:
+    """slice -> node of job 0 of a run of `flow` that read nothing scanned."""
+    reads: dict[str, dict[str, dict]] = {piece.name: {"options": {}, "files": {}, "axes": {}} for piece in flow.slices}
+    return {name: node for name, (_, node) in lifecycle.job_nodes(flow, {"seed": 1, "slices": reads}, 0).items()}
+
+
+# Deliberate mistake that turns this red: the signal reconstruction of an
+# experiment that declares hits built with version 0, as before it held 2D clusters.
+def test_a_declared_signal_reconstruction_is_not_taken_from_a_node_written_before_its_2d_clusters() -> None:
+    flow = lifecycle.of_run(Single.workflow(), {"reconstruction.hits": "signal"})
+    before = replace(flow, slices=tuple(replace(piece, version=0) for piece in flow.slices))
+    now, then = _nodes(flow), _nodes(before)
+
+    assert now["reconstruction"] != then["reconstruction"]
+    assert {name: node for name, node in now.items() if name != "reconstruction"} == {
+        name: node for name, node in then.items() if name != "reconstruction"
+    }
+    # An experiment that declares no hits writes the tables it always wrote.
+    plain = Plain.workflow()
+    assert all(piece.version == 0 for piece in plain.slices)
 
 
 def _pixel_device(name: str) -> dict:

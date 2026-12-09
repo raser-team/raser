@@ -165,7 +165,7 @@ raser reco work/my-PiN/signal
 | `reconstruction.<位置>.hits` | 无 | 无 | 声明了 `reconstruction.hits` 且信号位置多于 `1` 个的实验才有：这个位置自己的击中来源，取值同上；`null` 时沿用 `reconstruction.hits` |
 | `reconstruction.charge_threshold_fC`、`reconstruction.seed_charge_threshold_fC` | 无 | $\text{fC}$ | 声明了 `reconstruction.hits` 的实验才有，只给 `"charge"` 的位置：像素过阈与团簇种子的净电荷阈值；有位置取 `"charge"` 时须为有限数、前者大于 `0`、后者不小于前者，否则开跑前报错，没有位置取 `"charge"` 时可为 `null` |
 
-位置自己的击中来源在 `reconstruction` 段里写成以位置名开头的一个键 `"<位置>.hits"`，不写成嵌套对象；省略或写 `null` 时沿用 `hits`。下面这段让位置 `rear` 读净电荷、位置 `front` 沿用 `"deposit"`（`reconstruction` 段的其余设置照常写）。声明了 `reconstruction.hits` 的实验要给自己的 `analysis`，见[跑整链的实验类](README.md#跑整链的实验类)。
+位置自己的击中来源在 `reconstruction` 段里写成以位置名开头的一个键 `"<位置>.hits"`，不写成嵌套对象；省略或写 `null` 时沿用 `hits`。下面这段让位置 `rear` 读净电荷、位置 `front` 沿用 `"deposit"`（`reconstruction` 段的其余设置照常写）。声明了 `reconstruction.hits` 的实验要给自己的 `analysis`，见[跑整链的实验类](README.md#跑整链的实验类)。这类实验里取 `"signal"` 的重建格式版本为 `1`，像素表带二维团簇列：此前写下的同输入节点不复用，重建重算，`trigger` 及上游节点照常复用（见[节点与指纹](../lifecycle/slices.md#节点与指纹)）。
 
 ```json
 "reconstruction": {
