@@ -6,6 +6,7 @@ from scipy.interpolate import LinearNDInterpolator
 from scipy.interpolate import interp1d
 
 from raser.core.field.gradient import STEP
+from raser.core.field.gradient import OutOfMeshError
 from raser.core.field.gradient import gradient
 
 DEPTH = 50.0e-4  # cm
@@ -40,7 +41,7 @@ def test_each_coordinate_keeps_to_its_own_ends() -> None:
 
 @pytest.mark.parametrize("z", [-STEP / 4, DEPTH + STEP / 4])
 def test_a_point_outside_the_mesh_has_no_field(z: float) -> None:
-    with pytest.raises(ValueError, match="outside the mesh"):
+    with pytest.raises(OutOfMeshError, match="outside the mesh"):
         gradient(lambda z: 0.0, [z], [(0.0, DEPTH)])
 
 
@@ -79,3 +80,28 @@ def test_the_field_is_found_at_an_edge_whose_nodes_are_rounded(
 
     assert -e_x == pytest.approx(3.0e4, rel=1e-6)
     assert e_z == pytest.approx(0.0, abs=1e-6)
+
+
+def test_every_axis_is_checked_before_the_function_is_called() -> None:
+    # a quantity read by an interpolator raises its own error for a point
+    # outside; an axis farther out must still be answered by the mesh check
+    calls = []
+
+    def potential(x: float, y: float, z: float) -> float:
+        calls.append((x, y, z))
+        assert 0.0 <= z <= 1.0, "the data of z cannot be read outside its mesh"
+        return x + y + z
+
+    with pytest.raises(OutOfMeshError, match="outside the mesh"):
+        gradient(potential, [0.5, 0.5, -0.5], [(0.0, 1.0), (0.0, 1.0), (0.0, 1.0)])
+    assert calls == []
+
+
+def test_ranges_given_as_a_single_use_iterator_are_checked_and_differentiated() -> None:
+    assert gradient(lambda z: 2 * z, [0.5], iter([(0.0, 1.0)])) == pytest.approx((2.0,))
+
+    with pytest.raises(OutOfMeshError, match="outside the mesh"):
+        gradient(lambda z: 2 * z, [1.5], iter([(0.0, 1.0)]))
+
+    with pytest.raises(ValueError, match="coordinates"):
+        gradient(lambda z: 2 * z, [0.5, 0.5], iter([(0.0, 1.0)]))

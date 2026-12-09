@@ -5,6 +5,10 @@ import math
 STEP = 1.0e-5  # cm, the distance the difference is taken over
 
 
+class OutOfMeshError(ValueError):
+    """A point that the mesh does not cover."""
+
+
 def gradient(function, point, ranges):
     """The gradient of `function` at `point`, per unit of its coordinates.
 
@@ -15,15 +19,25 @@ def gradient(function, point, ranges):
     the mesh: a mesh that is not a box, or whose edge is not straight to the
     last bit, has no value just inside an end. Where one side of the
     difference has no value, NaN, the difference stops at the point, which
-    makes it one-sided there too. A point outside the ranges is an error.
+    makes it one-sided there too. A point outside the ranges raises
+    `OutOfMeshError`, so callers can distinguish it from a failed read inside
+    the mesh.
+
+    Every axis is checked before `function` is called at all: a function
+    that is only known inside the mesh would otherwise raise its own error
+    for a point that another axis already puts outside it.
     """
     point = [float(value) for value in point]
-    components = []
+    ranges = tuple(ranges)
+    if len(ranges) != len(point):
+        raise ValueError(f"point has {len(point)} coordinates, ranges has {len(ranges)}")
     for axis, (low, high) in enumerate(ranges):
         if not low <= point[axis] <= high:
-            raise ValueError(
+            raise OutOfMeshError(
                 f"{point[axis]} is outside the mesh, which runs from {low} to {high}"
             )
+    components = []
+    for axis, (low, high) in enumerate(ranges):
         below, above = point[axis] - STEP / 2, point[axis] + STEP / 2
         width = STEP
         if below < low or above > high:
