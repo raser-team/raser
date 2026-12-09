@@ -15,8 +15,8 @@ from raser.supports.paths import component_path
 DEVICE_LIBRARY = DEFAULT_COMPONENT_ROOT / "device"
 _DOCS = Path(__file__).resolve().parents[3] / "docs"
 COMPONENT_PAGES = (
-    (_DOCS / "cn" / "components" / "device.md", "23 个探测器组件"),
-    (_DOCS / "en" / "components" / "device.md", "23 detector components"),
+    (_DOCS / "cn" / "components" / "device.md", "22 个探测器组件"),
+    (_DOCS / "en" / "components" / "device.md", "22 detector components"),
 )
 
 

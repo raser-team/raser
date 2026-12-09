@@ -180,7 +180,7 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 
 ### 库中组件
 
-`src/raser/components/device/` 包含以下 23 个探测器组件文件：
+`src/raser/components/device/` 包含以下 22 个探测器组件文件：
 
 | 组件名 | 说明 |
 | --- | --- |
@@ -189,8 +189,7 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 | `AlGaN_GaN_HEMT_TRANSPORT_V1` | GaN `planar` 器件；输运模型验证夹具（非实测辐射探测器） |
 | `CMOS_strip` | Si `strip` 器件 |
 | `CMOS_strip_tcad` | Si `strip` 器件 |
-| `SCIPP-DJ-LGAD-1D-coefficient` | Si `lgad` 器件，一维 SCIPP DJ-LGAD 系数版本（增益层高斯指数含 `1/2`，峰值 `3.0e16 cm^-3`，标准差 `0.17 um`） |
-| `SCIPP-DJ-LGAD-Table1-1D` | Si `lgad` 器件，一维 SCIPP DJ-LGAD 复现文献 Table 1 的近似模型；两层增益高斯峰值保留基线值 `4.0e16 cm^-3`，原文 `arXiv:2101.00511` Table 1 为 `3.0e16 cm^-3` |
+| `SCIPP-DJ-LGAD-1D` | Si `lgad` 器件，一维 SCIPP DJ-LGAD，顶电极默认反偏 `+300 V`。增益层参数和计算结果见[器件组件](../components/device.md#库里有哪些组件) |
 | `general_strip` | Si `strip` 器件 |
 | `HEPHY-SiC-AC-LGAD` | SiC `lgadstrip` 器件；基于 HEPHY Vienna / IMB-CNM 4H-SiC DC-LGAD 外延堆叠（S. Onder et al., `arXiv:2510.14531`）外推的 AC-LGAD 设计 |
 | `HPK-Si-LGAD` | Si `lgad` 器件 |

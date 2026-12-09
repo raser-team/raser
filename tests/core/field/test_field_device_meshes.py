@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 from raser.core.device.build_device import Detector
@@ -9,8 +10,7 @@ from raser.core.device.build_device import Detector
 # on `Detector.region`, the device name.
 BUILT_IN_MESH_DEVICES = (
     "IMB-CNM-iLGAD",
-    "SCIPP-DJ-LGAD-Table1-1D",
-    "SCIPP-DJ-LGAD-1D-coefficient",
+    "SCIPP-DJ-LGAD-1D",
     "SCIPP-DJ-LGAD-3-strip",
 )
 
@@ -46,5 +46,30 @@ def test_a_renamed_device_builds_its_mesh_and_doping_under_its_own_name(
             device=name, region=name, name="NetDoping"
         )
         assert len(net_doping) > 0
+    finally:
+        _clear()
+
+
+@pytest.mark.devsim
+def test_dj_lgad_mesh_resolves_both_gain_layers_at_uniform_spacing() -> None:
+    import devsim
+
+    from raser.core.field.create_mesh import DevsimMesh
+
+    detector = Detector("SCIPP-DJ-LGAD-1D")
+    try:
+        DevsimMesh(detector, NO_DOPING_SOLVE).mesh_define(write=False)
+        depth_cm = np.sort(
+            devsim.get_node_model_values(
+                device=detector.device, region=detector.region, name="x"
+            )
+        )
+        gain_nodes_cm = depth_cm[
+            (depth_cm > 3.5e-4 - 1e-12) & (depth_cm < 6.0e-4 + 1e-12)
+        ]
+
+        np.testing.assert_allclose(
+            gain_nodes_cm, np.linspace(3.5e-4, 6.0e-4, 51), rtol=0, atol=1e-12
+        )
     finally:
         _clear()

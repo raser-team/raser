@@ -41,7 +41,7 @@ def _device(name):
         # as the reconstruction line measured them in full runs, 2026-11-18
         ("HPK-Si-PiN", "falling"),
         ("HPK-Si-LGAD", "falling"),
-        ("SCIPP-DJ-LGAD-Table1-1D", "falling"),
+        ("SCIPP-DJ-LGAD-1D", "falling"),
         ("ITk-md8", "falling"),
         ("NJU-PiN", "rising"),
         ("SICAR-1-PiN", "rising"),
