@@ -344,12 +344,13 @@ G4SETUP = {
 | --- | --- | --- | --- |
 | `device_alone` | 器件单独放在真空（`"G4_Galactic"`）中，源（`decay/Sr90`，`angle = 0`）在器件前表面上游 `17 mm`，`maxstep = 2 um` | `description`：`The device alone in vacuum` | [`deposit`](../stages/deposit.md)、[`signal`](../bench/signal.md)、[`bmos`](../apps/bmos.md) 默认装置 |
 | `pcb_readout_gdml` | 导入外部 `pcb_readout.gdml` 的 PCB 读出板装置（`"geant4_model": "gdml_import"`），源 `decay/Sr90`，`angle = 0` | 文件文档字符串：`The readout board of the PCB, imported from pcb_readout.gdml` | [`signal`](../bench/signal.md) |
-| `mim_diamond_gold` | 真空中 Am-241 α 正入射到 MIM 金刚石，器件前后两面各 `0.2 um` 金（`"G4_Au"`），`maxstep = 2 um`；入射角由 `source.angle` 给 | peiyao 的 V8 草稿（金电极 200 nm） | `MIM-Diamond` 的 [`signal`](../bench/signal.md) |
 | `head_phantom` | `G4_Galactic` 真空中的双层椭球头模，前后各三层追踪器，末端为量能器槽位。源为 `beam/proton_field`，`angle = 0`，`maxstep = 200 um` | 简化的 FORBILD 头模 | 六层 `pCT_tracker` 的头模几何 |
 | `telescope` | 真空（`"G4_Galactic"`）中沿束流排布 8 个槽位 `ref1`、`ref2`、`ref3`、`dut1`、`dut2`、`ref4`、`ref5`、`ref6`，源后隔 `260 mm` 是第一层，此后每层与前一层背面相隔 `40 mm`，`rotation_z` 都为 `0`，`maxstep = 2 um` | 文件文档字符串 | [`telescope`](../bench/telescope.md) 默认装置 |
 | `time_resolution` | `along_beam` 沿束流依次放置 `Al`（`10 um`）、参考硅器件（槽位 `ref`）、上层开孔板 `pcb1`（`1500 um`）、被测器件（槽位 `dut`）与下层开孔板 `pcb2`（`1500 um`），间隔依次为 `1990`、`0`、`500 um`（见 [`timeres`](../bench/timeres.md)），源 `decay/Sr90`，`angle = 0` | 文件文档字符串：`The setup of the time-resolution experiment: a reference silicon device and boards` | [`timeres`](../bench/timeres.md) 默认装置 |
 
 为 `head_phantom` 提供 `front1`、`front2`、`front3`、`rear1`、`rear2`、`rear3` 和 `calorimeter` 七个槽位的器件。源到 `front1` 前表面为 `5000 mm`。每组三层追踪器的层间净距为 `49.6 mm`，`front3` 到头模、头模到 `rear1`、`rear3` 到 `calorimeter` 的净距均为 `20 mm`。头模外层 `skull_water` 的半轴为 `[120000, 125000, 96000] um`，密度为 `1.80 g/cm³`。内层 `brain_water` 的半轴为 `[114000, 119000, 90000] um`，密度为 `1.05 g/cm³`。两层均克隆 `G4_WATER`，沿中心轴的颅骨及脑组织总弦长分别为 `12 mm` 和 `180 mm`。
+
+复现 [Su 等](https://doi.org/10.1063/1.5135105) 的 α 入射时，使用真空通用槽位与 `Su2020-Diamond`。从源到器件外表面的间隔约为 10000 µm，令 `facing: "downstream"` 使顶电极朝向入射粒子，并选 `decay/Am241`。确定性损能对照可用 5.486 MeV 的单能 α 束。
 
 ### 库中放射源和束流
 

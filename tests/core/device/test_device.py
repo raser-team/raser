@@ -110,9 +110,9 @@ def test_a_device_with_gain_takes_the_avalanche_model_of_its_material() -> None:
 
 
 def test_a_material_without_an_avalanche_model_cannot_amplify() -> None:
-    content = json.loads(device_file("MIM-Diamond").read_text(encoding="utf-8"))
+    content = json.loads(device_file("Su2020-Diamond").read_text(encoding="utf-8"))
     with pytest.raises(ValueError, match="has no avalanche model"):
-        Detector("MIM-Diamond", {**content, "enable_gain": True})
+        Detector("Su2020-Diamond", {**content, "enable_gain": True})
 
 
 def test_an_avalanche_model_the_material_lacks_is_refused() -> None:
@@ -124,7 +124,7 @@ def test_an_avalanche_model_the_material_lacks_is_refused() -> None:
 
 @pytest.mark.parametrize(
     ("name", "default"),
-    [("HPK-Si-PiN", "Selberherr"), ("SICAR-1", "Das"), ("MIM-Diamond", "Pernegger")],
+    [("HPK-Si-PiN", "Selberherr"), ("SICAR-1", "Das"), ("Su2020-Diamond", "Pernegger")],
 )
 def test_a_mobility_model_absent_or_none_normalizes_to_the_material_default(
     name: str, default: str

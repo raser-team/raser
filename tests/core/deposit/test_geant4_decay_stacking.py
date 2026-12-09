@@ -149,10 +149,11 @@ from raser.stages.chain import source_of
 from raser.supports import process
 
 seed_generators(7)
-g4setup = read_g4setup("mim_diamond_gold")
+g4setup = read_g4setup("device_alone")
+g4setup["along_beam"] = ["source", {"gap": 10000}, {"slot": "Device", "facing": "downstream"}]
 g4setup["source"]["name"] = "decay/Am241"
 deposits = simulate_deposits(
-    {"Device": Detector("MIM-Diamond")}, source_of(g4setup), g4setup, None, 7,
+    {"Device": Detector("Su2020-Diamond")}, source_of(g4setup), g4setup, None, 7,
     {"Device": (None, None)}, "any", None, generated=2000,
 )
 print("RESULT " + json.dumps([[[t * 1e9 for t in event.t], [e * 1e3 for e in event.e]] for event in deposits.events]))
@@ -161,9 +162,9 @@ process.close()
 
 
 @pytest.fixture(scope="module")
-def am241_on_mim_diamond() -> list[tuple[list[float], list[float]]]:
+def am241_on_su2020_diamond() -> list[tuple[list[float], list[float]]]:
     """The steps, times [ns] and energies [keV], of each recorded event of
-    2000 Am-241 decays on the MIM diamond pad behind 0.2 um of gold."""
+    2000 Am-241 decays on the Su 2020 diamond pad behind 0.15 um of gold."""
     done = subprocess.run(
         [sys.executable, "-c", RUN], capture_output=True, text=True, check=False
     )
@@ -174,10 +175,10 @@ def am241_on_mim_diamond() -> list[tuple[list[float], list[float]]]:
     ]
 
 
-def test_am241_on_the_mim_diamond_pad(
-    am241_on_mim_diamond: list[tuple[list[float], list[float]]],
+def test_am241_on_the_su2020_diamond_pad(
+    am241_on_su2020_diamond: list[tuple[list[float], list[float]]],
 ) -> None:
-    events = am241_on_mim_diamond
+    events = am241_on_su2020_diamond
     # every decay sends its alpha into the pad, but for one in about 60000
     # the gold scatters back past 90 degrees
     assert len(events) >= 2000 - 2

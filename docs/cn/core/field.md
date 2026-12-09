@@ -201,7 +201,7 @@ $$C_p = C_\infty + \frac{C_{\text{dep}} - C_\infty}{1 + (\omega b)^2}, \qquad C_
 
 $$\nabla\cdot(\hat{\mathbf J} + s\,\hat{\mathbf D}) = s\,\hat\rho_t \neq 0, \qquad s = j\omega \tag{18c}$$
 
-这类器件现在的小信号 CV 暂不守恒：本征金刚石 `MIM-Diamond` 在 $+300\ \text{V}$ 给出 $92.9\ \text{pF/cm}$，几何值是 $4.54\ \text{pF/cm}$。代码不拦这类器件的 CV，照常求解并写出；动态陷阱方程由后续专项补上。
+这类含冻结缺陷的器件仍可请求小信号 CV。陷阱电荷没有对交流扰动做出响应时，应将输出与权重场静电容对照。
 
 未耗尽体区按 Riegler 的集总 $R \parallel C$ 模型 [10] 处理，一维、二维、三维器件用同一组式子 [22]。场给出比电阻 $r$ 与比电容 $c$（单位面积），电路乘器件面积 $A$：
 
@@ -357,7 +357,9 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 8. **权重场**：半导体区域的材料换成 `"gas"`，只解电势，介电常数取原来那种半导体的值；`"air"`、`"SiO2"` 区域保持原样，用自己的介电常数；界面条件同第 5 条；电极一律设 $\psi_w$ 为 $1$ 或 $0$。
 9. **存盘与读取**：存盘遍历所有区域；未耗尽层、导电节点只在半导体区域里找。读回 `<V>V.devsim` 后照同名的 `<V>V.parameters.json` 把参数设回去。
 
-只有一个半导体区域、没有别的区域的网格，结果与此前逐点相同。带 `"air"` 区域的二维网格（`ITk-Si-strip`、`SCIPP-DJ-LGAD-3-strip`、`SiC_DC-RSD_strip`、`NJU-PiN` 的二维网格、`MIM-Diamond`）此前不解空气里的电势，空气区域只用来放电极；现在空气里也解，表面附近的电场会变，这些网格要补上 `interface`。
+只有一个半导体区域、没有别的区域的网格，结果与此前逐点相同。带 `"air"` 区域的二维网格（`ITk-Si-strip`、`SCIPP-DJ-LGAD-3-strip`、`SiC_DC-RSD_strip`、`NJU-PiN` 的二维网格）此前不解空气里的电势，空气区域只用来放电极；现在空气里也解，表面附近的电场会变，这些网格要补上 `interface`。
+
+`Su2020-Diamond` 的本征 2D 截面在金刚石两面各留 300 µm 绝缘自由边。网格里的 `air` 区域用于建立接触，未声明介质接口。截面的电容单位为 F/cm，乘电极宽度 0.4 cm 得器件估算值。按 16 mm² 电极面积与 300 µm 厚度计算，1D 平行板参考值为 2.692 pF。计算结果包含截面内边缘场，方形电极的其余边缘和角部需要三维模型。
 
 HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界面。它的 `create_parameter` 转交 `hemt_material_params.initialize_hemt_materials`：按 `hemt_physics` 的 Al 组分 `al_mole_fraction`、势垒是否赝晶 `pseudomorphic_barrier`、是否 Ga 面 `ga_face` 和所选文献参数（`polarization_parameter_set` 取 `"ambacher_1999"` 或 `"lee_2002"`，`band_parameter_set` 另可取 `"ibbetson_2000_x034"`，只用于 $x = 0.34$）给 `AlGaN_barrier`、`GaN_buffer` 写入导带有效态密度 $N_c$、禁带、介电常数、导带偏移 `EcOffset_eV`、极化面电荷 `SigmaPol_C_cm2` 与肖特基势垒 `SchottkyPhiBn_eV`。这五个键都要写，两个开关只取 `true`、`false`。$N_c$ 按电子有效质量 $0.22\,m_0$ 算，只有 `"lee_2002"` 能带参数让 AlGaN 的有效质量随 $x$ 变；价带有效态密度 $N_v$ 固定为 $4.6\times 10^{19}\ \text{cm}^{-3}$。`eps_GaN`、`eps_AlGaN` 随 `polarization_parameter_set` 切换（`"lee_2002"` 下为 $10$ 与 $10 - 1.5x$），`SchottkyPhiBn_eV` 在各参数集下都取 Ambacher 的 $0.84 + 1.3x$。`al_mole_fraction` 与 `temperature` 须为数值，布尔值和数字字符串都抛 `TypeError`；缺键抛出 `KeyError`，开关不是布尔值抛出 `TypeError`；温度不是 `300` K、$x$ 不在 $[0, 1]$、`"ibbetson_2000_x034"` 用于 $|x - 0.34| > 0.002$、参数集名字不认得、两个区域的材料不是 `AlGaN`、`GaN` 时抛出 `ValueError`。材料参数模块本身支持 `ga_face` 为 `false`，但 `drift_diffusion_v1`（`run_hemt_transport`）当前只支持 Ga 面赝晶势垒：`ga_face` 或 `pseudomorphic_barrier` 取 `false` 时抛出 `NotImplementedError`。HEMT 器件不支持器件级 `parameter` 覆写，器件文件写了 `parameter` 时抛出 `NotImplementedError`。
 
