@@ -8,7 +8,7 @@
   },
   "deposit": {
     "g4setup": "device_alone",
-    "events_per_job": 1,
+    "events_per_job": 200,
     "generated_per_job": null,
     "generated_limit": 10000000,
     "edep_min": null,
