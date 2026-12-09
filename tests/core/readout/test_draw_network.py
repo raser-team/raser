@@ -24,7 +24,7 @@ def _device(name):
 def _strip_device(count=20, pitch=10.0, length_x=None, length_y=1000.0, **layer):
     """A strip device with `count` RC cells of `pitch` um on `length_x` um,
     its strips on the first and the last three cells."""
-    content = _device("SiC_LGAD_strip")
+    content = _device("SiC_DC-RSD_strip")
     content.update(
         {
             "read_ele_num": count,
@@ -40,7 +40,7 @@ def _strip_device(count=20, pitch=10.0, length_x=None, length_y=1000.0, **layer)
             },
         }
     )
-    return Detector("SiC_LGAD_strip", content)
+    return Detector("SiC_DC-RSD_strip", content)
 
 
 def _grid_device(count, pitch=20.0, capacitance_pF=0.01):

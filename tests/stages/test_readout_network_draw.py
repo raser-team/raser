@@ -17,7 +17,7 @@ BINS = readout.NETWORK_BINS
 def _strip_device():
     """A strip device with 20 RC cells of 10 um on 200 by 1000 um, two strips
     of three cells each and 1 kOhm a square."""
-    content = json.loads(device_file("SiC_LGAD_strip").read_text(encoding="utf-8"))
+    content = json.loads(device_file("SiC_DC-RSD_strip").read_text(encoding="utf-8"))
     content.update(
         {
             "read_ele_num": 20,
@@ -56,7 +56,7 @@ def _network(kwargs, monkeypatch, project, field_dir):
     return readout.draw_network(kwargs)
 
 
-def test_the_short_readout_command_takes_draw_network_and_at(monkeypatch, tmp_path):
+def test_the_short_readout_command_takes_draw_network_at_and_set(monkeypatch, tmp_path):
     seen = []
 
     def draw(kwargs):
@@ -66,18 +66,36 @@ def test_the_short_readout_command_takes_draw_network_and_at(monkeypatch, tmp_pa
     monkeypatch.setattr(readout, "draw_network", draw)
 
     assert (
-        main(["rdo", "--draw", "network", "LBNL-SiC-AC-LGAD", "--at", "250,500"]) == 0
+        main(
+            [
+                "rdo",
+                "--draw",
+                "network",
+                "LBNL-SiC-AC-LGAD",
+                "--at",
+                "250,500",
+                "--set",
+                "readout.amplifier=Termination50",
+            ]
+        )
+        == 0
     )
 
     assert len(seen) == 1
     assert seen[0]["target"] == "LBNL-SiC-AC-LGAD"
     assert seen[0]["draw"] == "network"
     assert seen[0]["at"] == "250,500"
+    assert seen[0]["set"] == ["readout.amplifier=Termination50"]
 
 
 def test_at_without_draw_network_is_refused():
     with pytest.raises(SystemExit, match="--at can only be used with --draw network"):
         main(["rdo", "--at", "250,500", "LBNL-SiC-AC-LGAD"])
+
+
+def test_set_without_draw_network_is_refused():
+    with pytest.raises(SystemExit, match="--set can only be used with --draw network"):
+        main(["rdo", "LBNL-SiC-AC-LGAD", "--set", "readout.amplifier=Termination50"])
 
 
 def test_an_object_readout_cannot_draw_is_refused():
@@ -89,12 +107,10 @@ def test_an_object_readout_cannot_draw_is_refused():
 @pytest.mark.parametrize(
     "extra",
     [
-        ["--scan", "readout.sheet_resistance=500,1000"],
         ["-b"],
         ["--dry-run"],
         ["-s", "2"],
         ["--seed", "1"],
-        ["--same-seeds"],
         ["-mem", "2"],
     ],
 )
@@ -103,12 +119,26 @@ def test_chain_run_options_are_refused_by_draw_network(extra):
         main(["rdo", "--draw", "network", "LBNL-SiC-AC-LGAD", *extra])
 
 
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ["--scan", "readout.sheet_resistance=500,1000"],
+        ["--same-seeds"],
+    ],
+)
+def test_removed_chain_options_are_refused_by_argument_parsing(extra, capsys):
+    with pytest.raises(SystemExit) as exc_info:
+        main(["rdo", "--draw", "network", "LBNL-SiC-AC-LGAD", *extra])
+    assert exc_info.value.code == 2
+    assert f"unrecognized arguments: {extra[0]}" in capsys.readouterr().err
+
+
 def test_experiment_folder_uses_its_own_project_not_work_root(tmp_path, monkeypatch):
     # Even if RASER_WORK_PATH holds a project for the same device, an explicit
     # experiment folder must look for its field and write its network node
     # under its own project (folder.parents[len(workflow) - 1]).
     work = tmp_path / "work"
-    (work / "SiC_LGAD_strip").mkdir(parents=True)
+    (work / "SiC_DC-RSD_strip").mkdir(parents=True)
     monkeypatch.setenv("RASER_WORK_PATH", str(work))
 
     custom_project = tmp_path / "custom_project"
@@ -116,12 +146,12 @@ def test_experiment_folder_uses_its_own_project_not_work_root(tmp_path, monkeypa
     experiment.mkdir(parents=True)
     dev_dir = custom_project / "components" / "device"
     dev_dir.mkdir(parents=True)
-    (dev_dir / "SiC_LGAD_strip.json").write_text(json.dumps(_strip_device()))
+    (dev_dir / "SiC_DC-RSD_strip.json").write_text(json.dumps(_strip_device()))
     (experiment / "config.json").write_text(
         json.dumps(
             {
                 "workflow": "signal",
-                "device": "SiC_LGAD_strip",
+                "device": "SiC_DC-RSD_strip",
                 "readout": {
                     "amplifier": {
                         "name": "Termination50",
@@ -145,7 +175,7 @@ def test_experiment_folder_uses_its_own_project_not_work_root(tmp_path, monkeypa
 
     assert main(["rdo", "--draw", "network", str(experiment), "--at", "75"]) == 0
 
-    assert not (work / "SiC_LGAD_strip" / "network").exists()
+    assert not (work / "SiC_DC-RSD_strip" / "network").exists()
     (node,) = [p for p in (custom_project / "network").iterdir() if p.is_dir()]
     assert (node / "network.h5").is_file()
     # Config element override on the final load (addressed by .cir stem) applied!
@@ -161,7 +191,7 @@ def test_field_device_override_in_config_is_refused(tmp_path):
         json.dumps(
             {
                 "workflow": "signal",
-                "device": "SiC_LGAD_strip",
+                "device": "SiC_DC-RSD_strip",
                 "field": {"device": {"temperature": 250.0}},
                 "readout": {"amplifier": "Termination50"},
             }
@@ -298,22 +328,33 @@ def test_point_mode_writes_no_sharing_figure(tmp_path, monkeypatch):
 def test_a_real_strip_device_draws_a_network_of_one_real_impulse(tmp_path, monkeypatch):
     project = tmp_path / "project"
     project.mkdir()
-    (project / "device.json").write_text(json.dumps(_strip_device()))
-    signal = project / "signal"
-    signal.mkdir()
-    (signal / "config.json").write_text(
-        json.dumps({"readout": {"amplifier": "Termination50"}})
-    )
+    device = _strip_device()
+    (project / "device.json").write_text(json.dumps(device))
     # The field solved no capacitance and a fully depleted device at its bias.
     field = project / "field" / "nodes" / "fixed"
     field.mkdir(parents=True)
-    (field / "node.json").write_text(json.dumps({"solved": {"undepleted": [740.0]}}))
-    (field / "740.0V.undepleted.json").write_text(
+    bias = float(device["bias"]["voltage"])
+    (field / "node.json").write_text(json.dumps({"solved": {"undepleted": [bias]}}))
+    (field / f"{bias}V.undepleted.json").write_text(
         json.dumps({"undepleted_width_um": 0.0})
     )
     monkeypatch.setattr(readout, "folder_of", lambda _: field)
 
-    assert main(["rdo", "--draw", "network", str(project), "--at", "75,500"]) == 0
+    assert (
+        main(
+            [
+                "rdo",
+                "--draw",
+                "network",
+                str(project),
+                "--at",
+                "75,500",
+                "--set",
+                "readout.amplifier=Termination50",
+            ]
+        )
+        == 0
+    )
 
     (node,) = [path for path in (project / "network").iterdir() if path.is_dir()]
     with h5py.File(str(node / "network.h5"), "r") as file:

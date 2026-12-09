@@ -257,6 +257,7 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
 | `[路径]` | 当前文件夹 | 无 | 实验文件夹、器件项目目录，或一个器件名或器件文件。省略路径时，`--draw network` 使用当前目录，其余模式要求当前目录有 `config.json` |
 | `--draw network` | 无（不画） | 无 | 绘制阻性层器件的冲激响应、俯视布局和小型网络的电路图 |
 | `--at <x,y>` | 无（沿中线扫描） | $\mu\text{m}$ | `--draw network` 的冲击点，2 个有限浮点数为 $(x, y)$，1 个为 $x$ 且 $y = l_y/2$；非数字、空值、多于 2 个或 `NaN`/`Inf` 报错，落在 RC 格点范围外报错；只与 `--draw network` 连用 |
+| `--set <地址>=<值>` | 无（读取实验设置） | 随设置而定 | 只覆盖本次 `--draw network` 的设置，可重复传入 |
 | `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | 无 | 以 `"+"` 连接的 `readout/<名称>.cir` 子电路链，前几项是双端口放大级，末项是单端口负载 |
 | `readout.sheet_resistance` | `null`（取器件文件里阻性层的方块电阻） | $\Omega$ | 覆盖阻性层器件的方阻；对常规器件给出会抛出 `ValueError` |
 | `readout.cable` | `null`（不接线缆） | 无 | 读出线缆组件槽位：填线缆组件名（如 `"Belden8259"`）或含 `name` 与 `length_m` 的对象；显式写 `null` 时不接线缆 |

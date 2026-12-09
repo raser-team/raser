@@ -34,13 +34,11 @@ STAGES = {
 
 # Run options that belong to the simulation chain and are not accepted by `--draw network`.
 _DISALLOWED_DRAW_OPTIONS = (
-    ("scan", "--scan", lambda v: bool(v)),
     ("batch", "-b/--batch", lambda v: bool(v)),
     ("dry_run", "--dry-run", lambda v: bool(v)),
     ("test", "-t/--test", lambda v: bool(v)),
     ("jobs", "-s/--jobs", lambda v: v is not None),
     ("seed", "--seed", lambda v: v is not None),
-    ("same_seeds", "--same-seeds", lambda v: bool(v)),
     ("mem", "-mem", lambda v: v is not None and v != 1),
     ("g4_vis", "-g4_vis", lambda v: bool(v)),
     ("run_job", "--run-job", lambda v: v is not None),
@@ -85,6 +83,8 @@ def run(stage, kwargs):
     if stage == "readout":
         if kwargs.get("at") is not None and draw != "network":
             raise SystemExit("--at can only be used with --draw network")
+        if kwargs.get("set") and draw != "network":
+            raise SystemExit("--set can only be used with --draw network")
         if draw == "network":
             _reject_chain_options(kwargs)
             from raser.stages import readout
@@ -173,5 +173,11 @@ def register(subparsers):
                 "--at",
                 default=None,
                 help="impulse point x,y [um] (or x [um] for strips) for --draw network",
+            )
+            parser.add_argument(
+                "--set",
+                action="append",
+                metavar="ADDRESS=VALUE",
+                help="override a setting for --draw network",
             )
         parser.set_defaults(_run=partial(run, stage))
