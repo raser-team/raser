@@ -121,7 +121,8 @@ def _components() -> dict:
 
 
 def _layout(components):
-    return parse_along_beam(components["g4setup"], analysis.devices_of(components))
+    devices = analysis.devices_of(components, "node.json")
+    return parse_along_beam(components["g4setup"], devices)
 
 
 def _head_z(components) -> float:
@@ -146,12 +147,13 @@ class Point:
         self.components = _components()
         self.jobs: list[tuple[Path, dict]] = []
 
-    def add_job(self, protons, missing=(), tables=True) -> None:
+    def add_job(self, protons, missing=(), tables=True, rear_shift_um=0.0) -> None:
         """A job of `protons`, each (event, E_in, E_out) or (event, E_in,
         E_out, (x0, y0, kx, ky)): a straight track through (x0, y0) [mm] at
         the z of the head centre with slopes kx, ky; on the beam axis when
         not given. `missing` slots get no deposit; without `tables` the job
-        leaves no reconstruction file, as a job that recorded no event."""
+        leaves no reconstruction file, as a job that recorded no event;
+        `rear_shift_um` moves the clusters of rear1 to rear3 along local x."""
         index = len(self.jobs)
         deposit = f"deposit{index}"
         chain = {"deposit": deposit}
@@ -198,7 +200,9 @@ class Point:
                 x0, y0, kx, ky = proton[3] if len(proton) > 3 else (0.0, 0.0, 0.0, 0.0)
                 gx = x0 * 1000.0 + kx * (z - head_z)
                 gy = y0 * 1000.0 + ky * (z - head_z)
-                local.append(placed.to_device(gx, gy, z)[:2])
+                lx, ly = placed.to_device(gx, gy, z)[:2]
+                shift = rear_shift_um if position.startswith("rear") else 0.0
+                local.append((lx + shift, ly))
             n = len(protons)
             place = self.root / "nodes" / "reconstruction" / node
             place.mkdir(parents=True)
@@ -230,14 +234,6 @@ def _events(folder: Path) -> dict:
 
 def _result(folder: Path) -> dict:
     return json.loads((folder / "result.json").read_text())["wepl"]
-
-
-@pytest.fixture(autouse=True)
-def _test_devices(monkeypatch, tmp_path):
-    """The two test devices are no components: their files sit in tmp_path."""
-    for device in (TRACKER, CALORIMETER_DEVICE):
-        (tmp_path / f"{device['det_name']}.json").write_text(json.dumps(device))
-    monkeypatch.setattr(bdv, "device_file", lambda name: tmp_path / f"{name}.json")
 
 
 @pytest.fixture
@@ -384,6 +380,78 @@ def test_energy_boundaries(point, tmp_path) -> None:
     assert _result(folder)["invalid"] == 2
 
 
+# Deliberate mistake that turns this red: check only the lower energy bound,
+# so wepl() refuses E_in above ENERGY_MAX and the whole point fails.
+def test_an_entrance_energy_above_the_wepl_range_drops_only_that_proton(
+    point, tmp_path
+) -> None:
+    beam = 270.0
+    point.components["source"] = {**SOURCE, "par_energy": beam}
+    # add_job takes the front deposits as (BEAM_MEV - e_in) / 3: shift e_in so
+    # that the beam of 270 MeV minus them is the E_in wanted.
+    offset = beam - BEAM_MEV
+    point.add_job([(1, 248.0 - offset, 70.0), (2, 260.0 - offset, 70.0)])
+    folder = tmp_path / "out"
+    analysis.write_point(point.jobs, point.components, BIN_MM, 0, folder)
+
+    events = _events(folder)
+    assert events["e_in"] == pytest.approx([248.0, 260.0], rel=1e-12)
+    assert events["wepl_mm"][0] == pytest.approx(float(wepl(248.0, 70.0)), rel=1e-12)
+    assert np.isnan(events["wepl_mm"][1])
+    assert _result(folder)["invalid"] == 1
+
+
+# Deliberate mistake that turns this red: fit the line through all six layers,
+# so moving the rear clusters moves the projected position.
+def test_the_position_comes_from_the_front_arm_only(point, tmp_path) -> None:
+    point.add_job([(1, 194.0, 78.0, (1.0, 2.0, 0.0, 0.0))], rear_shift_um=2000.0)
+    folder = tmp_path / "out"
+    analysis.write_point(point.jobs, point.components, BIN_MM, 0, folder)
+    events = _events(folder)
+    assert events["x_mm"][0] == pytest.approx(1.0, abs=1e-9)
+    assert events["y_mm"][0] == pytest.approx(2.0, abs=1e-9)
+
+
+# Deliberate mistake that turns this red: look the devices up by name in the
+# current project instead of building them from the node snapshot.
+def test_a_moved_node_is_analysed_without_the_device_files(
+    point, tmp_path, monkeypatch
+) -> None:
+    def no_files(name):
+        if not str(name).endswith("node.json"):
+            raise FileNotFoundError(f"no device file for {name}")
+        return Path(name)
+
+    monkeypatch.setattr(bdv, "device_file", no_files)
+    point.add_job([(1, 194.0, 78.0)])
+    folder = tmp_path / "out"
+    analysis.write_point(point.jobs, point.components, BIN_MM, 0, folder)
+    assert _events(folder)["e_out"][0] == pytest.approx(78.0, rel=1e-12)
+
+
+# Deliberate mistake that turns this red: draw only from the first job with
+# selected protons.
+def test_track_pictures_are_taken_over_all_jobs(point, tmp_path) -> None:
+    point.add_job([(1, 194.0, 78.0)])
+    point.add_job([(1, 194.0, 78.0), (2, 194.0, 78.0)])
+    folder = tmp_path / "out"
+    analysis.write_point(point.jobs, point.components, BIN_MM, 3, folder)
+    drawn = sorted(path.name for path in (folder / "plots").glob("track_*.png"))
+    assert drawn == ["track_job0_1.png", "track_job1_1.png", "track_job1_2.png"]
+
+
+# Deliberate mistake that turns this red: take the histogram range from every
+# finite E_out, so two extreme invalid values overflow its width.
+def test_the_residual_histogram_skips_energies_outside_the_wepl_range(
+    tmp_path,
+) -> None:
+    e_out = np.array([-1e308, 1e308, 70.0, 71.0, 72.0])
+    kept = np.array([False, False, True, True, False])
+    with np.errstate(all="raise"):
+        analysis.draw_residual(e_out, kept, tmp_path)
+    assert (tmp_path / "residual_energy.png").is_file()
+
+
 def test_jobs_without_events_give_an_empty_map(point, tmp_path) -> None:
     point.add_job([], tables=False)  # recorded no event: no reconstruction file
     point.add_job([])  # tables without rows
@@ -436,7 +504,7 @@ def test_collect_writes_one_node_for_the_jobs_of_a_point(point, monkeypatch) -> 
     events = _events(view)
     assert list(events["job"]) == [0, 0, 1]
     assert list(events["event"]) == [1, 2, 1]
-    assert (view / "plots" / "track_1.png").is_file()
+    assert (view / "plots" / "track_job0_1.png").is_file()
 
     # another bin width is another node
     config = {"workflow": "pimg", "analysis": {"wepl_bin": 4.0, "plots": 1}}
@@ -540,33 +608,42 @@ def test_pimg_declares_seven_reference_slots() -> None:
     assert SLOTS == (*POSITIONS, CALORIMETER)
 
 
+BEAM = {"kind": "beam"}
+
+
 @pytest.mark.parametrize(
     "source",
     [
-        {"par_type": "proton", "par_energy": 200.0},
-        {"par_type": ["proton"], "par_energy": [200.0]},
-        {"par_type": "proton", "par_energy": 200},
-        {"particles": [{"par_type": "proton", "par_energy": 200.0}]},
+        {**BEAM, "par_type": "proton", "par_energy": 200.0},
+        {**BEAM, "par_type": ["proton"], "par_energy": [200.0]},
+        {**BEAM, "par_type": "proton", "par_energy": 200},
+        {**BEAM, "particles": [{"par_type": "proton", "par_energy": 200.0}]},
     ],
 )
 def test_a_single_proton_beam_gives_its_energy(source) -> None:
     assert proton_beam_energy(source) == 200.0
 
 
+# Deliberate mistake that turns this red: drop the kind check, or let
+# float(10**400) raise OverflowError instead of the pimg refusal.
 @pytest.mark.parametrize(
     "source",
     [
-        {"par_type": "e-", "par_energy": 200.0},
-        {"par_type": ["proton", "proton"], "par_energy": [200.0, 200.0]},
-        {"par_type": [], "par_energy": []},
-        {"par_type": "proton", "par_energy": 0.0},
-        {"par_type": "proton", "par_energy": -200.0},
-        {"par_type": "proton", "par_energy": float("nan")},
-        {"par_type": "proton", "par_energy": float("inf")},
-        {"par_type": "proton", "par_energy": True},
-        {"par_type": "proton"},
-        {"particles": [{"par_type": "proton", "par_energy": 200.0}] * 2},
-        {"nuclides": [[38, 90]]},
+        {**BEAM, "par_type": "e-", "par_energy": 200.0},
+        {**BEAM, "par_type": ["proton", "proton"], "par_energy": [200.0, 200.0]},
+        {**BEAM, "par_type": [], "par_energy": []},
+        {**BEAM, "par_type": "proton", "par_energy": 0.0},
+        {**BEAM, "par_type": "proton", "par_energy": -200.0},
+        {**BEAM, "par_type": "proton", "par_energy": float("nan")},
+        {**BEAM, "par_type": "proton", "par_energy": float("inf")},
+        {**BEAM, "par_type": "proton", "par_energy": 10**400},
+        {**BEAM, "par_type": "proton", "par_energy": True},
+        {**BEAM, "par_type": "proton"},
+        {**BEAM, "particles": [{"par_type": "proton", "par_energy": 200.0}] * 2},
+        {**BEAM, "nuclides": [[38, 90]]},
+        {"kind": "toy_mip", "par_type": "proton", "par_energy": 200.0},
+        {"kind": "decay_source", "par_type": "proton", "par_energy": 200.0},
+        {"par_type": "proton", "par_energy": 200.0},
         ["proton", 200.0],
     ],
 )

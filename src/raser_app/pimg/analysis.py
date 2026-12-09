@@ -7,14 +7,17 @@ the centre of the head, and its energies are E_in = the beam energy minus the
 deposits of front1 to front3, E_out = the deposits of rear1 to rear3 and the
 calorimeter; the water-equivalent path length is wepl(e_in, e_out) [mm].
 
-A proton whose E_out is outside ENERGY_MIN <= E_out <= E_in + ROUNDING_MEV
-has no WEPL: it is counted apart (result.json wepl.invalid) and takes no part
-in any bin; an E_out above E_in within ROUNDING_MEV counts as E_in. In
+A proton whose energies are outside ENERGY_MIN <= E_out <= E_in + ROUNDING_MEV
+and E_in <= ENERGY_MAX (core/analysis/wepl.py: 10 and 250 MeV) has no WEPL:
+it is counted apart (result.json wepl.invalid) and takes no part in any bin,
+and the other protons of its job keep theirs; an E_out above E_in within
+ROUNDING_MEV counts as E_in. In
 each bin of the point, of the protons of all its jobs, a proton is kept when
 its E_out is within 5 sigma_MAD of the median of the bin
 (core/analysis/resolution.py); the colour of a bin is the median of its kept
 protons. The files of the point are events.h5,
-result.json and the plots wepl, energy_loss, residual_energy and track_<event>
+result.json and the plots wepl, energy_loss, residual_energy and
+track_job<job>_<event>
 in the analysis node of the point.
 """
 
@@ -38,7 +41,9 @@ from raser.core.analysis.tracking import Placement
 from raser.core.analysis.tracking import SlotHits
 from raser.core.analysis.tracking import draw_track
 from raser.core.analysis.tracking import track_events
+from raser.core.analysis.wepl import ENERGY_MAX
 from raser.core.analysis.wepl import ENERGY_MIN
+from raser.core.analysis.wepl import ROUNDING_MEV
 from raser.core.analysis.wepl import wepl
 from raser.core.deposit.deposits import read_deposits
 from raser.core.deposit.simulate_deposits import layout_of
@@ -57,10 +62,6 @@ from . import CALORIMETER
 from . import POSITIONS
 from . import SLOTS
 from . import proton_beam_energy
-
-# E_in and E_out are sums of deposits taken in different orders; for a
-# proton that loses nothing between them they differ by about 3e-14 MeV
-ROUNDING_MEV = 1e-9
 
 FRONT = POSITIONS[:3]
 REAR = POSITIONS[3:]
@@ -130,13 +131,12 @@ def components_of(jobs, name: str) -> dict[str, Any]:
     return found
 
 
-def devices_of(components) -> dict[str, Any]:
-    """The device of every slot of the g4setup, from the component files."""
+def devices_of(components, source: str | Path) -> dict[str, Any]:
+    """The device of every slot of the g4setup, from the component files a
+    deposit node recorded; `source` is that node.json, the definition the
+    devices name, so no device file of the current project is looked up."""
     return {
-        slot: bdv.Detector(
-            components[DEVICE_OF[slot]]["device"]["det_name"],
-            components[DEVICE_OF[slot]]["device"],
-        )
+        slot: bdv.Detector(str(source), components[DEVICE_OF[slot]]["device"])
         for slot in SLOTS
     }
 
@@ -301,10 +301,11 @@ def draw_map(medians, bin_mm, half_x, half_y, label, head, offset, folder, name)
 
 
 def draw_residual(e_out, kept, folder):
-    """The histogram of E_out of all protons, the kept and the cut ones in two
-    colours."""
+    """The histogram of E_out of the protons with E_out in [ENERGY_MIN,
+    ENERGY_MAX], the kept and the cut ones in two colours; the others are
+    counted in the legend only."""
     figure, axis = figures.new()
-    finite = np.isfinite(e_out)
+    finite = np.isfinite(e_out) & (e_out >= ENERGY_MIN) & (e_out <= ENERGY_MAX)
     if finite.any():
         low, high = float(e_out[finite].min()), float(e_out[finite].max())
         if low == high:
@@ -322,7 +323,8 @@ def draw_residual(e_out, kept, folder):
             range=(low, high),
             color=figures.HOLE,
             alpha=0.7,
-            label=f"cut {int((~kept & finite).sum())}",
+            label=f"cut {int((~kept & finite).sum())}, "
+            f"outside [{ENERGY_MIN:g}, {ENERGY_MAX:g}] MeV {int((~finite).sum())}",
         )
         figures.events(axis, counts=np.add(kept_counts, cut_counts))
         axis.legend()
@@ -336,7 +338,11 @@ def write_point(jobs, components, bin_mm, drawn, folder):
     jobs : (experiment folder, slice -> node) pairs, as lifecycle hands them out.
     components : the component files the deposit nodes of the jobs read.
     """
-    devices = devices_of(components)
+    if not jobs:
+        raise ValueError("no jobs to analyse")
+    experiment, chain = jobs[0]
+    snapshot = nodes.node_dir(experiment, "deposit", chain["deposit"]) / "node.json"
+    devices = devices_of(components, snapshot)
     g4setup = components["g4setup"]
     layout = layout_of(devices, g4setup)
     head, body = head_of(layout, g4setup)
@@ -358,7 +364,7 @@ def write_point(jobs, components, bin_mm, drawn, folder):
             "bins_y",
         )
     }
-    first = None
+    drawable = []  # (job, tracks) of the jobs with selected protons, in order
     for index, (experiment, chain) in enumerate(jobs):
         paths = {
             position: job_file(experiment, chain, f"reconstruction.{position}")
@@ -411,6 +417,7 @@ def write_point(jobs, components, bin_mm, drawn, folder):
             & np.isfinite(e_in)
             & np.isfinite(e_out)
             & (e_in >= ENERGY_MIN)
+            & (e_in <= ENERGY_MAX)
             & (e_out >= ENERGY_MIN)
             & (e_out <= e_in + ROUNDING_MEV)
             & (e_out_clamped >= ENERGY_MIN)
@@ -438,8 +445,8 @@ def write_point(jobs, components, bin_mm, drawn, folder):
             ("bins_y", bins_y),
         ):
             columns[name].append(values)
-        if first is None and len(events):
-            first = tracks
+        if len(events):
+            drawable.append((index, tracks))
 
     def column(name, dtype):
         return (
@@ -525,10 +532,14 @@ def write_point(jobs, components, bin_mm, drawn, folder):
         "energy_loss",
     )
     draw_residual(e_out, kept, pictures)
-    if first is not None and drawn > 0:
-        chosen = first.columns["event"][first.columns["selected"]]
-        for event in chosen[:drawn]:
-            draw_track(first, int(event), pictures)
+    left = drawn
+    for index, tracks in drawable:
+        if left <= 0:
+            break
+        chosen = tracks.columns["event"][tracks.columns["selected"]][:left]
+        for event in chosen:
+            draw_track(tracks, int(event), pictures, job=index)
+        left -= len(chosen)
 
 
 def collect(root: str | Path) -> None:

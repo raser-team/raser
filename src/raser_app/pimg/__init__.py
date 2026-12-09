@@ -59,13 +59,18 @@ def proton_beam_energy(source: Mapping[str, Any]) -> float:
     """Validate that `source` describes a single monoenergetic proton per event
     and return its kinetic energy [MeV].
 
-    Accepts scalar (`par_type="proton"`, `par_energy=200.0`) and equivalent
-    single-element list forms (`par_type=["proton"]`, `par_energy=[200.0]`),
-    refusing non-proton species, multi-particle sources, and non-positive or
-    non-finite energies.
+    Accepts a `kind="beam"` source in scalar (`par_type="proton"`,
+    `par_energy=200.0`) and equivalent single-element list forms
+    (`par_type=["proton"]`, `par_energy=[200.0]`), refusing other kinds,
+    non-proton species, multi-particle sources, and non-positive, non-finite
+    or unrepresentable energies.
     """
     if not isinstance(source, Mapping):
         raise ValueError(f"pimg source must be a mapping, got {type(source).__name__}")
+    if source.get("kind") != "beam":
+        raise ValueError(
+            f"pimg requires a beam source (kind='beam'), got kind={source.get('kind')!r}"
+        )
     if source.get("nuclides") is not None:
         raise ValueError(
             "pimg requires a single monoenergetic proton beam, not a nuclide decay source"
@@ -105,16 +110,18 @@ def proton_beam_energy(source: Mapping[str, Any]) -> float:
         raise ValueError(
             f"pimg requires a proton beam (par_type='proton'), got {particle!r}"
         )
-    if (
-        isinstance(energy, bool)
-        or not isinstance(energy, (int, float))
-        or not math.isfinite(energy)
-        or float(energy) <= 0.0
-    ):
-        raise ValueError(
-            f"pimg requires a positive finite proton beam energy [MeV], got {energy!r}"
-        )
-    return float(energy)
+    refused = ValueError(
+        f"pimg requires a positive finite proton beam energy [MeV], got {energy!r}"
+    )
+    if isinstance(energy, bool) or not isinstance(energy, (int, float)):
+        raise refused
+    try:
+        value = float(energy)
+    except OverflowError:
+        raise refused from None
+    if not math.isfinite(value) or value <= 0.0:
+        raise refused
+    return value
 
 
 def _validate(options, files, left_out) -> None:

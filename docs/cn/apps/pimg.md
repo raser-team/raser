@@ -18,7 +18,9 @@ $$\Delta E = E_{\text{in}} - E_{\text{out}}, \qquad \text{WEPL}(x, y) = \int_{\t
 
 在 RASER 的 `pimg` 中，默认装置 `head_phantom` 在真空中沿束流依次放三层前置跟踪层 `front1`–`front3`（层距 $50\ \text{mm}$）、由两层同心椭球壳构成的简化 FORBILD 人头模型 `head`（外层颅骨为密度 $1.80\ \text{g/cm}^3$ 的水，内层脑为密度 $1.05\ \text{g/cm}^3$ 的水；束流沿 $z$，半轴 $z$ 向外层 $96\ \text{mm}$、内层 $90\ \text{mm}$，束轴上理论 WEPL 为 $2 \times 6 \times 1.80 + 2 \times 90 \times 1.05 = 210.6\ \text{mm}$）、三层后置跟踪层 `rear1`–`rear3` 和末端量能器 `calorimeter`。束流为 `beam/proton_field`：$200\ \text{MeV}$ 质子，横向瞄准展宽半宽 `par_randx = 40498 um`、`par_randy = 161049 um`，按直线传播时束流包络到 `rear3` 背面仍落在跟踪层有效面内。质子照相与断层成像的物理范式与探测器系统见文献 [1]（R. P. Johnson, “Review of medical radiography and tomography with proton beams”, *Rep. Prog. Phys.* 81 (2018) 016701, doi:10.1088/1361-6633/aa8b1d）。
 
-局限：束流包络只按直线传播选在有效面内。多次库仑散射会把靠近有效面边缘的质子散出后置层，而 `deposit.require` 要求七个槽位全部命中，这些质子被整件丢弃，成像图边缘一带每箱的质子数偏少。$x$ 向跟踪层半宽 $44.004\ \text{mm}$，只比束流半宽多 $3.5\ \text{mm}$，这一带在 $x$ 两侧最明显；$y$ 向余量为 $13.9\ \text{mm}$。
+局限：束流包络只按直线传播选在有效面内。多次库仑散射会把靠近有效面边缘的质子散出后置层，而 `deposit.require` 要求七个槽位全部命中，这些质子被整件丢弃，成像图边缘一带每箱的质子数偏少。$x$ 向跟踪层半宽 $44.004\ \text{mm}$，在束流半宽给定的瞄准面（`front1` 前表面）上只多 $3.5\ \text{mm}$，$y$ 向多 $13.9\ \text{mm}$；束流自源点发散，到 `rear3` 背面时直线包络已贴满有效面，两向余量都不到 $1\ \mu\text{m}$，散射造成的边带丢失主要发生在下游各层。
+
+局限：$E_{\text{out}}$ 取后三层与量能器的沉积之和，是残余动能的估计，前提是质子在量能器里停下、能量全部留下。质子穿透量能器或次级粒子逃逸时，漏掉的能量让 $E_{\text{out}}$ 偏低、WEPL 偏高。
 
 ## 用到的环节和组件
 
@@ -29,7 +31,7 @@ $$\Delta E = E_{\text{in}} - E_{\text{out}}, \qquad \text{WEPL}(x, y) = \int_{\t
 - [`current`](../stages/current.md)：只为取 `"charge"` 或 `"signal"` 档的跟踪层运行；`calorimeter` 不跑。
 - [`readout`](../stages/readout.md)、[`digitizer`](../stages/digitizer.md)、[`trigger`](../stages/trigger.md)：只为取 `"signal"` 档的跟踪层运行；`calorimeter` 不跑。
 - [`reconstruction`](../stages/reconstruction.md)：与 [`telescope`](../bench/telescope.md) 共用二维像素聚类。`"deposit"` 档取沉积所在的像素，`"charge"` 档取像素的净收集电荷，`"signal"` 档取被 `trigger` 记录的数字化波形。默认 `reconstruction.hits = "deposit"`，`reconstruction.<层名>.hits`（`front1`–`rear3`）为 `null` 时继承它；`calorimeter` 不进重建。
-- `pimg` 自己的分析（`raser_app.pimg.analysis`）：汇总一个扫描点全部作业的 `deposit.h5` 与六层 `reconstruction.<层名>.h5`。束流必须是单能单质子源（`par_type`、`par_energy` 写标量或单元素列表均可，非质子、多粒子源、放射源与非正能量都拒绝）。分析选六层都恰有 `1` 个团簇的质子，用前三层团簇拟合的直线外推到人头中心的 $z$ 得 $(x, y)$（$\text{mm}$），由各层与量能器的沉积求 $E_{\text{in}}$、$E_{\text{out}}$ 与 WEPL。不满足 $E_{\text{in}} \ge 10\ \text{MeV}$ 且 $10\ \text{MeV} \le E_{\text{out}} \le E_{\text{in}} + 10^{-9}\ \text{MeV}$ 的质子没有 WEPL，计入 `result.json` 的 `wepl.invalid`，不进任何箱。其余质子按 `analysis.wepl_bin` 分进二维网格箱，每箱在 $E_{\text{out}}$ 中位数的 $5\,\sigma_{\text{MAD}}$ 以外的质子被剔除，箱的颜色取保留质子的中位数；网格单元超过 `20000000` 个时报错，要求加大 `analysis.wepl_bin`。一个作业没有记录任何事例时，它不贡献质子；全部作业都没有事例时，成像图为空，`wepl.center_mm` 为 `null`。
+- `pimg` 自己的分析（`raser_app.pimg.analysis`）：汇总一个扫描点全部作业的 `deposit.h5` 与六层 `reconstruction.<层名>.h5`。束流必须是 `kind = "beam"` 的单能单质子源（`par_type`、`par_energy` 写标量或单元素列表均可；其他 `kind`、非质子、多粒子源、放射源、非正能量与超出浮点范围的能量都拒绝）。分析选六层都恰有 `1` 个团簇的质子，用前三层团簇拟合的直线外推到人头中心的 $z$ 得 $(x, y)$（$\text{mm}$）；后三层只用于要求恰有一个团簇和画残差，不参与位置估计，也没有用双臂的最可能路径（MLP）。由各层与量能器的沉积求 $E_{\text{in}}$、$E_{\text{out}}$ 与 WEPL。不满足 $10\ \text{MeV} \le E_{\text{in}} \le 250\ \text{MeV}$ 且 $10\ \text{MeV} \le E_{\text{out}} \le E_{\text{in}} + 10^{-9}\ \text{MeV}$ 的质子没有 WEPL（$10$ 与 $250\ \text{MeV}$ 是 `wepl` 的积分范围），计入 `result.json` 的 `wepl.invalid`，不进任何箱，同一作业的其他质子照常计算。其余质子按 `analysis.wepl_bin` 分进二维网格箱，每箱在 $E_{\text{out}}$ 中位数的 $5\,\sigma_{\text{MAD}}$ 以外的质子被剔除，箱的颜色取保留质子的中位数；网格单元超过 `20000000` 个时报错，要求加大 `analysis.wepl_bin`。一个作业没有记录任何事例时，它不贡献质子；全部作业都没有事例时，成像图为空，`wepl.center_mm` 为 `null`。
 
 ### 组件
 
@@ -85,7 +87,7 @@ raser pimg
 | `reconstruction.charge_threshold_fC`, `reconstruction.seed_charge_threshold_fC` | `null`, `null` | $\text{fC}$ | `"charge"` 档像素入簇阈值与种子阈值，有层取 `"charge"` 时必填 |
 | `reconstruction.threshold`, `reconstruction.amplitude_threshold` | `10.0`, `10.0` | $\text{mV}$ | `"signal"` 档波形过阈阈值与种子幅度阈值 |
 | `analysis.wepl_bin` | `2.0` | $\text{mm}$ | WEPL 与能量损失二维图的箱宽，须为正有限数 |
-| `analysis.plots` | `10` | 张 | 单质子径迹图 `track_<event>` 的张数，非负整数 |
+| `analysis.plots` | `10` | 张 | 单质子径迹图 `track_job<作业号>_<event>` 的张数，按作业顺序在全部作业中累计，非负整数 |
 
 ## 输出
 
@@ -99,4 +101,4 @@ raser pimg
 | `reconstruction.<层名>.h5` | [`reconstruction`](../stages/reconstruction.md) | 六层跟踪层各自的二维像素团簇事例表（`event`、`selected`、`clusters`、`cluster_x`、`cluster_y` 等） | 坐标 $\mu\text{m}$ |
 | `events.h5` | `pimg` 分析 | 扫描点的全部选中质子：`job`、`event`、`x_mm`、`y_mm`、`e_in`、`e_out`、`delta_e`、`wepl_mm`（无 WEPL 时为 `NaN`）、`kept` | 坐标与 WEPL $\text{mm}$，能量 $\text{MeV}$ |
 | `result.json` | `pimg` 分析 | `wepl.center_mm`（中心箱 `(0, 0)` 的中位 WEPL，箱里没有保留的质子时为 `null`）、`wepl.invalid`（没有 WEPL 的质子数）、`wepl.protons_per_bin`（各箱保留质子数的 `min` 与 `median`） | $\text{mm}$，个 |
-| `plots/wepl.{png,pdf}`, `plots/energy_loss.{png,pdf}`, `plots/residual_energy.{png,pdf}`, `plots/track_<event>.{png,pdf}` | `pimg` 分析 | WEPL 与能量损失二维图（叠人头内外轮廓）、$E_{\text{out}}$ 的保留与剔除直方图、单质子径迹图 | $\text{mm}$，$\text{MeV}$，$\mu\text{m}$ |
+| `plots/wepl.{png,pdf}`, `plots/energy_loss.{png,pdf}`, `plots/residual_energy.{png,pdf}`, `plots/track_job<作业号>_<event>.{png,pdf}` | `pimg` 分析 | WEPL 与能量损失二维图（叠人头内外轮廓）、$E_{\text{out}}$ 的保留与剔除直方图、单质子径迹图 | $\text{mm}$，$\text{MeV}$，$\mu\text{m}$ |
