@@ -23,7 +23,7 @@
     
     "temperature" : 254.0,
     "irradiation" : {
-        "irradiation_model" : "XingChen",
+        "irradiation_model" : "Schwandt",
         "irradiation_flux" : 1.7e15
     },
 
