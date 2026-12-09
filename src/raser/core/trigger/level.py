@@ -59,14 +59,25 @@ def level_from_waveforms(volts, slope):
         )
     if not np.all(np.isfinite(volts)):
         raise ValueError("the samples to set the trigger level from must be finite")
-    noise = 0.0 if np.ptp(volts) == 0.0 else float(np.std(volts, ddof=1))
-    if noise == 0.0:
+    # the statistics of the samples divided by their largest magnitude, so
+    # that neither the squares overflow nor a small noise underflows to 0
+    scale = float(np.max(np.abs(volts)))
+    unit = volts / scale if scale > 0.0 else volts
+    noise = 0.0 if np.ptp(unit) == 0.0 else scale * float(np.std(unit, ddof=1))
+    # a noise below the smallest normal float has lost its precision: none
+    if noise < np.finfo(np.float64).tiny:
         raise ValueError(
             "the samples before the pulse have no noise (sigma = 0): the 5-sigma "
             "auto-trigger is only for a real digitizer with verified noise; use an "
             "ideal digitizer (digitizer.device='ideal' with trigger.mode='all') or "
             "write trigger.level_V"
         )
-    baseline = float(np.mean(volts))
+    baseline = scale * float(np.mean(unit))
     sign = -1.0 if slope == "falling" else 1.0
-    return baseline + sign * K_NOISE * noise, baseline, noise
+    level = baseline + sign * K_NOISE * noise
+    if not (math.isfinite(level) and math.isfinite(noise)):
+        raise ValueError(
+            f"the trigger level {level!r} V set from the samples (noise {noise!r} V) "
+            "is not finite"
+        )
+    return level, baseline, noise

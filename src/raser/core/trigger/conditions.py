@@ -44,7 +44,7 @@ class TriggerConditions:
             raise ValueError(
                 "config.json has no trigger.mode: it is 'edge', 'pattern' or 'all'"
             )
-        if mode not in {"edge", "pattern", "all"}:
+        if not isinstance(mode, str) or mode not in {"edge", "pattern", "all"}:
             raise ValueError("trigger.mode must be 'edge', 'pattern' or 'all'")
         if mode == "all":
             for key in ("source", "slope", "level_V", "channels"):
@@ -63,7 +63,9 @@ class TriggerConditions:
             channel = _validate_channel(values["source"], "trigger.source")
             level = None if values["level_V"] is None else number(values["level_V"], "trigger.level_V")
             slope = values["slope"]
-            if slope not in {None, "falling", "rising"}:
+            if slope is not None and (
+                not isinstance(slope, str) or slope not in {"falling", "rising"}
+            ):
                 raise ValueError("trigger.slope must be 'falling' or 'rising'")
             return cls("edge", (TriggerCondition(channel, level, slope=slope),))
 
@@ -80,7 +82,7 @@ class TriggerConditions:
             _check_keys(condition, {"level_V", "state"}, f"trigger channel {channel!r}")
             level = number(condition["level_V"], f"trigger.channels.{channel}.level_V")
             state = condition["state"]
-            if state not in {"low", "high"}:
+            if not isinstance(state, str) or state not in {"low", "high"}:
                 raise ValueError(
                     f"trigger.channels.{channel}.state must be 'low' or 'high'"
                 )

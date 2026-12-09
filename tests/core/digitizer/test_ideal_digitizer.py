@@ -1,10 +1,17 @@
 """The ideal oscilloscope: pass-through voltages, no range, no quantisation."""
 
+from dataclasses import replace
+
 import h5py
 import numpy as np
 import pytest
 
-from raser.core.digitizer.digital_waveforms import read_digitized
+from raser.core.digitizer.digital_waveforms import (
+    DigitizerFileSettings,
+    EventDigitized,
+    append_digitized,
+    read_digitized,
+)
 from raser.core.digitizer.job import write_digitized
 from raser.core.digitizer.quantize import quantize
 from raser.core.digitizer.settings import DigitizerSettings
@@ -156,3 +163,140 @@ def test_quantize_refuses_ideal_settings():
     settings = DigitizerSettings.from_component("ideal", {"ideal": True}, None, None, None)
     with pytest.raises(ValueError, match="ideal digitizer does not quantize"):
         quantize(np.zeros((1, 4)), settings)
+
+
+_IDEAL = DigitizerFileSettings.from_settings(
+    _settings(), "ideal", PRE_WINDOW, "ideal", 0, sampling_period=DT_S
+)
+_EVENT = EventDigitized(
+    7,
+    None,
+    np.array([0]),
+    np.array([1.0e-9]),
+    ["a"],
+    np.array([False]),
+    np.array([[0.0, 1.0, 2.0, 3.0]]),
+)
+
+
+def _ideal_file(path, change):
+    """A valid two-event ideal file, then changed by ``change(file)``."""
+    for number in (7, 8):
+        append_digitized(path, ["a"], _IDEAL, replace(_EVENT, event=number), ["rising"])
+    with h5py.File(path, "r+") as file:
+        change(file)
+    return path
+
+
+def _append_third(path):
+    append_digitized(path, ["a"], _IDEAL, replace(_EVENT, event=9), ["rising"])
+
+
+@pytest.mark.parametrize(
+    "flag", ["false", "true", 2, 0, 1, float("nan"), np.array([True])]
+)
+def test_an_ideal_flag_that_is_not_a_boolean_is_neither_read_nor_appended_to(
+    tmp_path, flag
+):
+    path = _ideal_file(
+        tmp_path / "flag.h5", lambda file: file.attrs.__setitem__("ideal", flag)
+    )
+    with pytest.raises(ValueError, match="attribute 'ideal' .*not a boolean"):
+        read_digitized(path)
+    with pytest.raises(ValueError, match="attribute 'ideal' .*not a boolean"):
+        _append_third(path)
+    with h5py.File(path, "r") as file:
+        assert file["event"][()].tolist() == [7, 8]
+
+
+def test_an_ideal_file_that_also_holds_code_is_neither_read_nor_appended_to(tmp_path):
+    path = _ideal_file(
+        tmp_path / "both.h5",
+        lambda file: file.create_dataset("code", data=np.zeros(8, "int16")),
+    )
+    with pytest.raises(ValueError, match="both voltage and code"):
+        read_digitized(path)
+    with pytest.raises(ValueError, match="both voltage and code"):
+        _append_third(path)
+
+
+def test_a_real_file_that_also_holds_voltage_is_refused(tmp_path):
+    path = _ideal_file(tmp_path / "real.h5", lambda file: None)
+    with h5py.File(path, "r+") as file:
+        file.attrs["ideal"] = False
+        file.create_dataset("code", data=np.zeros(8, "int16"))
+    with pytest.raises(ValueError, match="both code and voltage"):
+        read_digitized(path)
+
+
+@pytest.mark.parametrize(
+    ("attr", "value"),
+    [
+        ("range_from", "config"),
+        ("range_beyond", 2),
+        ("bits", 12),
+        ("channels", 4),
+        ("lsb_V", 1.0e-3),
+        ("offset_V", 0.0),
+    ],
+)
+def test_an_ideal_file_with_settings_of_a_quantizing_digitizer_is_refused(
+    tmp_path, attr, value
+):
+    path = _ideal_file(
+        tmp_path / "settings.h5", lambda file: file.attrs.__setitem__(attr, value)
+    )
+    with pytest.raises(ValueError, match="not those of an ideal digitizer"):
+        read_digitized(path)
+
+
+def test_an_ideal_file_without_its_range_attributes_is_not_read_as_a_legacy_file(
+    tmp_path,
+):
+    def drop_range(file):
+        del file.attrs["range_from"]
+        del file.attrs["range_beyond"]
+
+    path = _ideal_file(tmp_path / "no-range.h5", drop_range)
+    with pytest.raises(ValueError, match="not those of an ideal digitizer"):
+        read_digitized(path)
+
+
+@pytest.mark.parametrize(
+    ("dataset", "value"),
+    [("voltage", np.nan), ("voltage", np.inf), ("clipped", 2)],
+)
+def test_an_ideal_record_with_a_bad_voltage_or_clipped_count_is_not_read(
+    tmp_path, dataset, value
+):
+    def spoil(file):
+        file[dataset][0] = value
+
+    path = _ideal_file(tmp_path / "record.h5", spoil)
+    with pytest.raises(ValueError, match="not finite or a clipped count that is not 0"):
+        read_digitized(path)
+
+
+@pytest.mark.parametrize("clipped", [[0.9], [True], [-1], [np.nan], [1]])
+def test_an_ideal_event_with_a_clipped_count_other_than_zero_is_not_appended(
+    tmp_path, clipped
+):
+    path = tmp_path / "append.h5"
+    with pytest.raises(ValueError, match="clipped|cannot clip"):
+        append_digitized(
+            path, ["a"], _IDEAL, replace(_EVENT, clipped=np.array(clipped)), ["rising"]
+        )
+    assert not path.exists()
+
+
+def test_a_big_endian_ideal_voltage_is_read_as_its_values(tmp_path):
+    def big_endian(file):
+        data = file["voltage"][()]
+        del file["voltage"]
+        file.create_dataset("voltage", data=data, dtype=">f8", maxshape=(None,))
+
+    path = _ideal_file(tmp_path / "be.h5", big_endian)
+    result = read_digitized(path)
+    assert [event.event for event in result.events] == [7, 8]
+    np.testing.assert_array_equal(result.events[1].voltage, [[0.0, 1.0, 2.0, 3.0]])
+    assert result.events[1].voltage.dtype == np.dtype("float64")

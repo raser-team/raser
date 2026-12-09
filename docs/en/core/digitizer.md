@@ -186,6 +186,8 @@ When reading an older fixed-range sparse `digitizer.h5` that has complete, valid
 
 Codes are converted back to voltage via Eq. (5); the time of the $k$-th sample on an electrode is that electrode's `t0` $+ k\cdot$`sampling_period`. An ideal file stores the voltage directly and has no `code` dataset.
 
+Reading and appending check the file layout: a written `ideal` must be a boolean scalar, and a missing one is taken as `False`; a `False` file holds only `code` (16-bit signed integers), a `True` file only `voltage` (64-bit floats), either byte order is read and returned in native order; the attributes of a `True` file must be the values given in [Ideal Oscilloscope](#ideal-oscilloscope), its `voltage` finite, and its `clipped` all 0. `clipped` must be whole numbers of at least 0 before it is written. Anything else is an error.
+
 ### Plot Output
 
 See [Figures](../supports/figures.md) for style, file names, and locations.

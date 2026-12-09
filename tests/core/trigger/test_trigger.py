@@ -836,6 +836,39 @@ def test_the_level_refuses_noise_that_underflows_to_zero():
         level_from_waveforms([0.0, np.finfo(np.float64).tiny], "falling")
 
 
+@pytest.mark.parametrize("scale", [1.0e155, 1.0e-170, 1.0e-300])
+def test_the_level_of_extreme_but_finite_samples_is_finite_and_right(scale):
+    with np.errstate(all="raise"):
+        level, baseline, noise = level_from_waveforms([-scale, scale], "rising")
+    assert baseline == 0.0
+    assert noise == pytest.approx(np.sqrt(2.0) * scale, rel=1e-15)
+    assert level == pytest.approx(5 * np.sqrt(2.0) * scale, rel=1e-15)
+
+
+def test_a_level_beyond_the_largest_float_is_refused():
+    big = np.finfo(np.float64).max
+    with pytest.raises(ValueError, match="not finite"):
+        level_from_waveforms([-big, big], "rising")
+
+
+@pytest.mark.parametrize(
+    ("settings", "key"),
+    [
+        ({"mode": []}, "trigger.mode"),
+        ({"mode": {}}, "trigger.mode"),
+        ({"mode": "edge", "source": "CH1", "slope": {}}, "trigger.slope"),
+        ({"mode": "edge", "source": "CH1", "slope": []}, "trigger.slope"),
+        (
+            {"mode": "pattern", "channels": {"CH1": {"level_V": 0.1, "state": []}}},
+            r"trigger\.channels\.CH1\.state",
+        ),
+    ],
+)
+def test_a_trigger_setting_of_a_list_or_mapping_names_its_key(settings, key):
+    with pytest.raises(ValueError, match=key):
+        _from(settings)
+
+
 def test_two_zero_readout_events_cannot_set_a_trigger_level(tmp_path):
     readout = tmp_path / "readout.h5"
     digitizer = tmp_path / "digitizer.h5"

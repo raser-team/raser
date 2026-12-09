@@ -137,22 +137,68 @@ class DigitizedWaveforms:
         return DigitizerFileSettings.from_waveforms(self)
 
 
-def _check_layout(file, path):
-    ideal = bool(file.attrs.get("ideal", False))
-    trace = "voltage" if ideal else "code"
+def _ideal_flag(file, path) -> bool:
+    """The ideal flag of a digitizer file: False when it is not written (a
+    file of a quantizing digitizer), else a boolean scalar."""
+    if "ideal" not in file.attrs:
+        return False
+    raw = file.attrs["ideal"]
+    if not isinstance(raw, (bool, np.bool_)):
+        raise ValueError(
+            f"{path} has digitizer attribute 'ideal' {raw!r}, not a boolean"
+        )
+    return bool(raw)
+
+
+def _real_number(raw):
+    if isinstance(raw, (bool, np.bool_)) or not isinstance(raw, numbers.Real):
+        return None
+    return float(raw)
+
+
+def _check_layout(file, path) -> bool:
+    """Check the datasets (and, of an ideal file, the settings) of a digitizer
+    file and return its ideal flag."""
+    ideal = _ideal_flag(file, path)
+    trace, other = ("voltage", "code") if ideal else ("code", "voltage")
     names = tuple(name for name in _DATASETS if name != "code") + (trace,)
     missing = [name for name in names if name not in file]
     if missing or file[trace].ndim != 1 or file["t0"].ndim != 1:
         raise ValueError(
             f"{path} is a digitizer file of an older layout or is missing {missing or [f'one-dimensional {trace}/t0']}"
         )
-    expected = np.dtype("float64") if ideal else np.dtype("int16")
-    if file[trace].dtype != expected:
+    if other in file:
         raise ValueError(
-            f"{path} has {trace} of type {file[trace].dtype}, not {expected}"
+            f"{path} has both {trace} and {other}: a digitizer file with "
+            f"ideal={ideal} holds only {trace}"
         )
+    kind, size, expected = ("f", 8, "float64") if ideal else ("i", 2, "int16")
+    dtype = file[trace].dtype
+    if dtype.kind != kind or dtype.itemsize != size:
+        raise ValueError(f"{path} has {trace} of type {dtype}, not {expected}")
     if "channels" not in file.attrs:
         raise ValueError(f"{path} is missing digitizer attribute 'channels'")
+    if ideal:
+        attrs = file.attrs
+        lsb = _real_number(attrs.get("lsb_V"))
+        offset = _real_number(attrs.get("offset_V"))
+        if not (
+            isinstance(attrs.get("range_from"), str)
+            and attrs["range_from"] == "ideal"
+            and _real_number(attrs.get("range_beyond")) == 0
+            and _real_number(attrs.get("bits")) == 0
+            and _real_number(attrs.get("channels")) == 0
+            and lsb is not None
+            and math.isnan(lsb)
+            and offset is not None
+            and math.isnan(offset)
+        ):
+            raise ValueError(
+                f"{path} is an ideal digitizer file whose settings are not those of "
+                "an ideal digitizer (range_from 'ideal', range_beyond, bits and "
+                "channels 0, lsb_V and offset_V NaN)"
+            )
+    return ideal
 
 
 def _check_pulse_edge(pulse_edge, electrodes):
@@ -192,7 +238,7 @@ def _decode_legacy_text_sequence(raw, attr_name: str, path) -> list[str]:
                 raise _legacy_attr_error(path, attr_name) from error
         if not isinstance(item, str):
             raise _legacy_attr_error(path, attr_name)
-        items.append(item)
+        items.append(_strict_text(item, attr_name, path))
     return items
 
 
@@ -232,7 +278,30 @@ def _legacy_device_name(raw, path) -> str:
             raise _legacy_attr_error(path, "device") from error
     if not isinstance(raw, (str, np.str_)) or not str(raw).strip():
         raise _legacy_attr_error(path, "device")
-    return str(raw)
+    return _strict_text(str(raw), "device", path)
+
+
+def _strict_text(text: str, attr_name: str, path) -> str:
+    """Text that is valid UTF-8: h5py hands invalid bytes of a variable-length
+    string back as surrogate code points."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise _legacy_attr_error(path, attr_name) from error
+    return text
+
+
+def _clip_counts(values):
+    """The clipped sample counts of an event as int64, refused unless each is
+    a whole number of at least zero."""
+    raw = np.asarray(values)
+    if raw.dtype.kind not in "iuf" or not (
+        np.all(np.isfinite(raw)) and np.all(raw >= 0) and np.all(raw == np.floor(raw))
+    ):
+        raise ValueError(
+            f"clipped must hold whole sample counts of at least 0, not {raw!r}"
+        )
+    return raw.astype(np.int64)
 
 
 def create_digitized(path, electrodes, attributes: DigitizerFileSettings, pulse_edge):
@@ -291,7 +360,7 @@ def append_digitized(
         raise ValueError(
             f"the event {record.event} has traces of {names}, not each once of the electrodes {electrodes}"
         )
-    clipped = np.asarray(record.clipped, dtype=np.int64)
+    clipped = _clip_counts(record.clipped)
     starts = np.asarray(record.t0, dtype=np.float64)
     noise_only = np.asarray(record.noise_only, dtype=bool)
     if attributes.ideal:
@@ -329,7 +398,7 @@ def append_digitized(
     if not os.path.exists(path):
         create_digitized(path, electrodes, attributes, pulse_edge)
     with h5py.File(str(path), "a") as file:
-        _check_layout(file, path)
+        ideal = _check_layout(file, path)
         if "electrodes" not in file.attrs:
             raise ValueError(f"{path} is missing digitizer attribute 'electrodes'")
         if file.attrs["electrodes"].tolist() != electrodes:
@@ -337,7 +406,7 @@ def append_digitized(
                 f"{path} holds waveforms of electrodes {file.attrs['electrodes'].tolist()}, not {electrodes}"
             )
         if (
-            bool(file.attrs.get("ideal", False)) != attributes.ideal
+            ideal != attributes.ideal
             or float(file.attrs["sampling_period"]) != attributes.sampling_period
             or not _same_number(float(file.attrs["lsb_V"]), attributes.lsb_V)
             or not _same_number(float(file.attrs["offset_V"]), attributes.offset_V)
@@ -377,7 +446,7 @@ def append_digitized(
 def read_digitized(path):
     """Read a complete digitizer file and reconstruct every sparse event."""
     with h5py.File(str(path), "r") as file:
-        _check_layout(file, path)
+        ideal = _check_layout(file, path)
         if "electrodes" not in file.attrs:
             raise ValueError(f"{path} is missing digitizer attribute 'electrodes'")
         if "pulse_edge" not in file.attrs:
@@ -448,14 +517,20 @@ def read_digitized(path):
             device = _legacy_device_name(file.attrs["device"], path)
             range_from = "config"
             range_beyond = 0
-        ideal = bool(file.attrs.get("ideal", False))
         numbers, counts, stored = (
             file[name][()] for name in ("event", "count", "stored")
         )
         index, starts, clipped, noise_only = (
             file[name][()] for name in ("index", "t0", "clipped", "noise_only")
         )
-        values = file["voltage" if ideal else "code"][()]
+        values = file["voltage" if ideal else "code"][()].astype(
+            np.float64 if ideal else np.int16
+        )
+    if ideal and not (np.all(np.isfinite(values)) and np.all(clipped == 0)):
+        raise ValueError(
+            f"{path} is an ideal digitizer file with a voltage that is not finite "
+            "or a clipped count that is not 0"
+        )
     events: list[EventDigitized] = []
     first = sample = 0
     for number, count_value, many_value in zip(numbers, counts, stored, strict=True):

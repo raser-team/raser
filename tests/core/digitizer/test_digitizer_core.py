@@ -309,6 +309,32 @@ def test_digitizer_file_missing_electrodes_attribute_raises_value_error(tmp_path
         read_digitized(path)
 
 
+def test_legacy_digitizer_file_with_big_endian_code_reads_its_codes(tmp_path):
+    path = tmp_path / "legacy-big-endian.h5"
+    _, codes = _baseline_sparse_file(path)
+    with h5py.File(path, "a") as file:
+        del file.attrs["ideal"]
+        del file["code"]
+        file.create_dataset("code", data=codes.reshape(-1), dtype=">i2")
+
+    event = read_digitized(path).events[0]
+    np.testing.assert_array_equal(event.code, codes)
+    assert event.code.dtype == np.dtype("int16")
+
+
+@pytest.mark.parametrize(
+    ("attr", "value"), [("electrodes", [b"\xff"]), ("device", b"\xff")]
+)
+def test_legacy_digitizer_file_with_invalid_utf8_text_is_refused(tmp_path, attr, value):
+    path = tmp_path / f"legacy-utf8-{attr}.h5"
+    _baseline_sparse_file(path)
+    with h5py.File(path, "a") as file:
+        file.attrs.create(attr, value, dtype=h5py.string_dtype())
+
+    with pytest.raises(ValueError, match=f"has invalid {attr}"):
+        read_digitized(path)
+
+
 @pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf])
 def test_quantize_refuses_non_finite_samples(bad):
     with pytest.raises(ValueError, match="finite voltages"):
