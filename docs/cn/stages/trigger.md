@@ -60,7 +60,7 @@ raser trig [路径]
 1. 读 `digitizer` 节点的 `digitizer.h5`（真实数字化器按 `lsb_V`、`offset_V` 把量化码 `code` 换回电压，理想数字化器直接读电压 `voltage`，单位 $\text{V}$），以及 `trigger` 段的触发条件或触发组件里的符合条件。
 2. 边沿触发留空的 `slope`、`level_V` 按[由波形定电平](#由波形定电平)定好。
 3. 按触发条件逐个事例判断，决定哪些事例被记录：`trigger.device` 为 `null` 时用各位置示波器的边沿、码型触发或 `all` 模式，否则用独立触发设备的符合条件。式子见[触发（`core/trigger`）](../core/trigger.md)。
-4. 把被记录事例的事例号数据集 `event`（`int64`）和触发时刻 `trigger_time`（$\text{s}$）写进 `nodes/trigger/<节点号>/trigger.h5`（多位置实验里同节点下每个位置一个文件 `trigger.<位置>.h5`），边沿和码型触发另画本环节的图 `trigger_amplitude`；`all` 模式的 `trigger_time` 为 `NaN`，不画这张图。
+4. 把被记录事例的事例号数据集 `event`（`int64`）和触发时刻 `trigger_time`（$\text{s}$）写进 `nodes/trigger/<节点号>/trigger.h5`（多位置实验里同节点下每个位置一个文件 `trigger.<位置>.h5`），边沿和码型触发另画本环节的图 `trigger_amplitude`；`all` 模式的 `trigger_time` 为 `NaN`，不画这张图。一个事例也没记下时打印 `<digitizer.h5 的路径>: the trigger recorded 0 of <N> events: <触发条件>`，`<N>` 是 `events_seen`；边沿触发写成 `edge CH1 falling at -0.002 V` 这样（`slope` 或 `level_V` 留空时写由波形定出的斜率与电平，无处可定时写 `level unset, no waveform`），码型触发写成 `pattern CH1 low at -0.002 V, CH2 high at 0.002 V` 这样，`all` 模式写成 `the all trigger`；示波器触发的多位置实验里每个位置各打一行，按扫描点触发时每个作业的日志里各打自己的一行。独立触发设备写成 `the coincidence of trigger.device`，各位置记录同一批事例，只打一行，路径取实验列出的位置里第一个有 `digitizer.<位置>.h5` 的位置的文件，`<N>` 是各位置 `digitizer.<位置>.h5` 里事例号的并集个数。
 
 本环节节点的指纹由 `trigger` 段里用到的设置值、触发组件里用到的部分，以及上游 `digitizer` 节点的节点号组成。
 

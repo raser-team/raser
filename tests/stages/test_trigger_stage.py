@@ -315,3 +315,32 @@ def test_a_missing_trigger_key_is_named_in_the_error(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="trigger"):
         coincident(kwargs, ["A", "B"])
+
+
+# Deliberate changes: the print removed, or the condition left out of it.
+def test_pulses_the_trigger_condition_never_meets_are_told_with_the_condition(
+    tmp_path: Path, capsys
+) -> None:
+    kwargs = make_kwargs(tmp_path)
+    _digitize(tmp_path, kwargs, {1: 0.010, 2: 0.010}, None)
+
+    assert triggered(kwargs) == {"events": 0}
+
+    assert (
+        f"{tmp_path / 'digitizer' / 'digitizer.h5'}: the trigger recorded 0 of 2 "
+        "events: edge CH1 falling at -0.002 V"
+    ) in capsys.readouterr().out
+
+
+# Deliberate change: the path of the first position listed, which has no file.
+def test_a_coincidence_that_records_nothing_names_the_first_position_with_a_file(
+    tmp_path: Path, capsys
+) -> None:
+    kwargs = _two_positions(tmp_path, {1: FLAT_V, 2: FLAT_V}, None)
+
+    assert coincident(kwargs, ["B", "A"]) == {"events": 0}
+
+    assert (
+        f"{tmp_path / 'digitizer.A' / 'digitizer.A.h5'}: the trigger recorded 0 of 2 "
+        "events: the coincidence of trigger.device"
+    ) in capsys.readouterr().out

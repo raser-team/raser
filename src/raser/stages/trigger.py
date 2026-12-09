@@ -1,6 +1,7 @@
 """The trigger slice of a signal job: the oscilloscope's own trigger, or a
 trigger device of its own over several positions."""
 
+import math
 import os
 
 from raser.core.trigger.coincidence import CoincidenceSettings
@@ -24,6 +25,24 @@ def _component(kwargs, kind, address):
 SETTINGS = ("mode", "source", "slope", "level_V", "channels")  # the keys of the trigger section the oscilloscope reads
 
 
+def _described(conditions, used=None):
+    """The condition of a TriggerConditions as text, with the slope and level
+    an edge was given when they were set from the waveforms."""
+    if conditions.mode == "all":
+        return "the all trigger"
+    if conditions.mode == "edge":
+        condition = conditions.conditions[0]
+        slope = condition.slope if used is None else used["slope"]
+        level = condition.level_V if used is None else used["level_V"]
+        if level is None or not math.isfinite(level):
+            return f"edge {condition.channel} {slope} at level unset, no waveform"
+        return f"edge {condition.channel} {slope} at {level:g} V"
+    return "pattern " + ", ".join(
+        f"{condition.channel} {condition.state} at {condition.level_V:g} V"
+        for condition in conditions
+    )
+
+
 def triggered(kwargs, position=None):
     """The events the oscilloscope's own trigger records, as the settings
     trigger.mode, .source, .slope, .level_V and .channels (kwargs under
@@ -38,7 +57,10 @@ def triggered(kwargs, position=None):
 
     With a position, the slice trigger.<position> on the file of
     digitizer.<position>; a position that left no digitized waveforms leaves
-    no file and {"events": 0}."""
+    no file and {"events": 0}.
+
+    A trigger that records none of the events says so, with its condition,
+    after the path of the digitized waveforms it read."""
     upstream = "digitizer" if position is None else f"digitizer.{position}"
     name = "trigger" if position is None else f"trigger.{position}"
     conditions = TriggerConditions.from_settings({key: kwargs[key] for key in SETTINGS})
@@ -61,7 +83,13 @@ def triggered(kwargs, position=None):
                 f"{condition.channel}, which go {used['pulse_edge']} (pulse_edge)",
                 flush=True,
             )
-    return {"events": int(read_triggered(output(kwargs, name)).event.size)}
+    record = read_triggered(output(kwargs, name))
+    if record.event.size == 0:
+        print(
+            f"{output(kwargs, upstream)}: the trigger recorded 0 of {record.events_seen} "
+            f"events: {_described(conditions, used)}"
+        )
+    return {"events": int(record.event.size)}
 
 
 def _said(channel, used):
@@ -134,7 +162,9 @@ def coincident(kwargs, positions):
     node "trigger". Returns {"events": the number of events recorded}.
 
     A position that left no digitized waveforms has no file to read: its slot
-    is hit in no event."""
+    is hit in no event. A coincidence that records none of the events says so,
+    after the path of the digitized waveforms of the first position that left
+    them."""
     positions = list(positions)
     values = _component(kwargs, "trigger", "trigger.device")
     settings = CoincidenceSettings.from_component(values, positions)
@@ -146,4 +176,12 @@ def coincident(kwargs, positions):
         position: output(kwargs, f"trigger.{position}") for position in positions
     }
     write_coincidence(inputs, outputs, settings, plots(kwargs, "trigger"))
-    return {"events": int(read_triggered(outputs[positions[0]]).event.size)}
+    record = read_triggered(outputs[positions[0]])
+    if record.event.size == 0:
+        sources = [path for path in inputs.values() if path is not None]
+        if sources:
+            print(
+                f"{sources[0]}: the trigger recorded 0 of {record.events_seen} "
+                "events: the coincidence of trigger.device"
+            )
+    return {"events": int(record.event.size)}
