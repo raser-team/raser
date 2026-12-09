@@ -27,8 +27,12 @@ def point_tables(jobs, position=None):
     name = slice_name("reconstruction", position)
     for place, (experiment, nodes) in enumerate(jobs):
         path = job_file(experiment, nodes, name)
-        if path is not None:
-            tables.append((place, experiment, nodes, read_event_table(path)))
+        if path is None:
+            continue
+        table = read_event_table(path)
+        if table.hits != "signal":
+            raise ValueError(f"job {place} in {experiment}: hits = {table.hits!r}; waveform timing requires hits = 'signal'")
+        tables.append((place, experiment, nodes, table))
     _check_table_settings(tables)
     return tables
 
@@ -118,8 +122,6 @@ def event_times(tables):
     used_edges: set[str] = set()
     for place, experiment, nodes, table in tables:
         source = f"job {place} in {experiment}"
-        if table.hits != "signal":
-            raise ValueError(f"{source}: hits = {table.hits!r}; waveform timing requires hits = 'signal'")
         rows = table.columns
         cfd = rows.get("CFD")
         expected_shape = (len(table), len(table.electrodes), len(labels))

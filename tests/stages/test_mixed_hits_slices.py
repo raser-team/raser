@@ -14,11 +14,14 @@ from raser.core.current.currents import EventCurrents
 from raser.core.current.currents import append_currents
 from raser.core.readout.waveforms import EventWaveforms
 from raser.core.readout.waveforms import Waveforms
+from raser.core.reconstruction.event_table import EventTable
 from raser.core.reconstruction.event_table import read_event_table
+from raser.core.reconstruction.event_table import write_event_table
 from raser.lifecycle.experiment import REFERENCE
 from raser.lifecycle.experiment import Slot
 from raser.stages import chain
 from raser.stages import reconstruction
+from raser.stages.analysis.timing import point_tables
 
 DEVICES = {"A": ("devA", ["a1", "a2"]), "B": ("devB", ["b1"])}
 MIXED = {"a1": "signal", "a2": "charge", "b1": "deposit"}
@@ -285,3 +288,16 @@ def test_a_signal_pixel_table_without_events_keeps_its_cluster_columns(tmp_path:
     columns = ("clusters", "cluster_x", "cluster_y", "cluster_pixels", "cluster_seed", "selected")
     assert {name: len(table.columns[name]) for name in columns} == dict.fromkeys(columns, 0)
     assert table.hits == "signal"
+
+
+# Deliberate mistake that turns this red: the check of hits back after the
+# check of the edges, which a table of deposits has none of.
+@pytest.mark.parametrize("hits", ["deposit", "charge"])
+def test_the_timing_of_a_point_refuses_hits_that_are_not_waveforms(tmp_path: Path, hits: str) -> None:
+    place = tmp_path / "nodes" / "reconstruction" / "n1" / "reconstruction.p.h5"
+    place.parent.mkdir(parents=True)
+    columns = {"event": np.array([1]), "selected": np.array([True]), "charge": np.zeros((1, 2))}
+    write_event_table(place, EventTable(["p0", "p1"], 0.0, 0.0, (), [], columns, hits=hits))
+
+    with pytest.raises(ValueError, match=f"job 0 in .*: hits = '{hits}'; waveform timing requires hits = 'signal'"):
+        point_tables([(tmp_path, {"reconstruction.p": "n1"})], "p")
