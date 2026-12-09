@@ -58,7 +58,7 @@ def test_head_phantom_component_layout_and_beams() -> None:
 
     tracker_slots = ("front1", "front2", "front3", "rear1", "rear2", "rear3")
     devices = {name: tracker for name in tracker_slots}
-    devices["calorimeter"] = Detector("general_pixel")
+    devices["calorimeter"] = Detector("TAICHU3")
     layout = layout_of(devices, setup)
     assert tuple(slot.name for slot in layout.slots) == (*tracker_slots, "calorimeter")
     assert tuple(slot.z for slot in layout.slots) == (
@@ -76,7 +76,7 @@ def test_head_phantom_component_layout_and_beams() -> None:
         5120400,
         192000,
     )
-    assert world_half_side(layout, setup) == 8179650
+    assert world_half_side(layout, setup) == 8179230
 
     assert setup["source"] == {"name": "beam/proton_field"}
     assert (protons["kind"], protons["par_type"], protons["par_energy"]) == (

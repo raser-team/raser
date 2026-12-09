@@ -41,7 +41,7 @@ def test_native_head_phantom_materials_overlaps_and_centerline() -> None:
     setup = read_g4setup("head_phantom")
     tracker = Detector("pCT_tracker")
     devices = dict.fromkeys(TRACKER_SLOTS, tracker)
-    devices["calorimeter"] = Detector("general_pixel")
+    devices["calorimeter"] = Detector("TAICHU3")
     layout = layout_of(devices, setup)
     construction = GeneralDetectorConstruction(devices, layout, setup, setup["maxstep"])
     world = construction.Construct()
