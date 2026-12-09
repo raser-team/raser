@@ -191,28 +191,6 @@ def test_a_component_that_still_has_a_panel_key_is_refused(key):
         DigitizerSettings.from_component("test", values, 16, 0.04, 0.0)
 
 
-# Deliberate change: the finite, order, and bit count checks of
-# the range dropped.
-@pytest.mark.parametrize(
-    "maxima, minima, bits, message",
-    [
-        ([np.nan], [0.0], 8, "finite"),
-        ([1.0], [np.inf], 8, "finite"),
-        ([0.0], [1.0], 8, "minimum is above"),
-        ([1.0], [0.0], 0, "bits"),
-        ([1.0], [0.0], 16, "bits"),
-        ([1.0], [0.0], 8.0, "bits"),
-        ([1.0], [0.0], True, "bits"),
-    ],
-)
-def test_range_from_waveforms_refuses_bad_bounds(maxima, minima, bits, message):
-    with pytest.raises(ValueError, match=message):
-        range_from_waveforms(maxima, minima, bits)
-
-
-
-# Deliberate change: the range taken from an empty set of waveforms, or the
-# unset range written as numbers rather than NaN.
 # Deliberate change: the finite, order, bit count, and narrow-span checks of
 # the range dropped.
 @pytest.mark.parametrize(
@@ -320,6 +298,8 @@ def test_a_waveform_of_one_sampling_point_is_refused_when_setting_the_range(
         _digitize(readout_path, tmp_path / "digitizer.h5", _settings())
 
 
+# Deliberate change: the range taken from an empty set of waveforms, or the
+# unset range written as numbers rather than NaN.
 def test_a_node_with_no_waveform_leaves_the_range_unset(tmp_path):
     readout_path = tmp_path / "readout.h5"
     for number in range(1, 4):
