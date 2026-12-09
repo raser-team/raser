@@ -16,15 +16,27 @@ pytestmark = pytest.mark.devsim
 
 SOLVE = {"weightfield": False, "ac-weightfield": False}
 LIBRARY = sorted(path.stem for path in (DEFAULT_COMPONENT_ROOT / "device").glob("*.json"))
-# The devices of the library that have no mesh devsim builds: an external
-# TCAD mesh, or none at all.
+# Library devices without a mesh devsim builds: none at all, or the sde mesher.
 WITHOUT_MESH = {
     "3D-LGAD": ('no mesh.gmsh_mesh to build its 3D mesh', 'mesh.mesher = "sde"'),
     "TAICHU3": ("no mesh.gmsh_mesh to build its 3D mesh", "the device json has no mesh"),
     "pCT_tracker": ("no mesh.gmsh_mesh to build its 3D mesh", "the device json has no mesh"),
-    "CMOS_strip_tcad": ("no mesh.2D_mesh to build its 2D mesh", "mesh.tcad_mesh.file = "),
-    "general_strip": ("no mesh.2D_mesh to build its 2D mesh", "mesh.tcad_mesh.file = "),
 }
+
+
+def _builds_its_mesh(name: str) -> bool:
+    # A device declaring an external mesh (tcad_mesh, the sde mesher) or no
+    # mesh at all has none for devsim to build.
+    mesh = device_json(name).get("mesh")
+    return (
+        isinstance(mesh, dict)
+        and "tcad_mesh" not in mesh
+        and mesh.get("mesher") != "sde"
+        and bool({"1D_mesh", "2D_mesh", "gmsh_mesh"} & set(mesh))
+    )
+
+
+MESHED = [name for name in LIBRARY if _builds_its_mesh(name)]
 
 
 def _mesh(detector, cells: int = 0):
@@ -47,14 +59,27 @@ def test_a_library_device_without_a_devsim_mesh_says_which_block_it_lacks(name: 
     assert f"raser field {name} -ext=<TCAD_FILE>" in str(error.value)
 
 
+def test_a_tcad_mesh_alone_says_which_block_it_lacks() -> None:
+    name = "SCIPP-DJ-LGAD-3-strip"
+    device = copy.deepcopy(device_json(name))
+    device["mesh"] = {"tcad_mesh": {"file": "strip.tdr"}}
+    with pytest.raises(ValueError) as error:
+        _defined(name, device)
+    assert str(error.value).startswith(f"{name}: no mesh.2D_mesh to build its 2D mesh")
+    assert 'mesh.tcad_mesh.file = "strip.tdr"' in str(error.value)
+    assert f"raser field {name} -ext=<TCAD_FILE>" in str(error.value)
+
+
 def test_every_other_device_of_the_library_passes_the_check_of_its_mesh() -> None:
-    meshed = [name for name in LIBRARY if name not in WITHOUT_MESH]
-    assert len(meshed) == 18
-    for name in meshed:
+    assert not set(WITHOUT_MESH) & set(MESHED)
+    dimensions = {name: Detector(name).dimension for name in MESHED}
+    assert {"HPK-Si-PiN", "SCIPP-DJ-LGAD-3-strip", "SCIPP-DJ-LGAD-3x3-pixel"} <= set(MESHED)
+    assert set(dimensions.values()) == {1, 2, 3}
+    for name in MESHED:
         _mesh(Detector(name))._check_mesh()  # no error
 
 
-@pytest.mark.parametrize("name", [name for name in LIBRARY if name not in WITHOUT_MESH])
+@pytest.mark.parametrize("name", MESHED)
 def test_the_check_reads_no_key_of_the_mesh_that_its_build_does_not(name: str) -> None:
     # What a solve reads names its field node: a key the check alone read
     # would make every field solved before it out of date. Red when the
