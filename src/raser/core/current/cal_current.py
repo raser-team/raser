@@ -11,6 +11,7 @@ Description:
 import logging
 import math
 import os
+from functools import cached_property
 
 import numpy as np
 import ROOT
@@ -169,6 +170,10 @@ def gain_algorithm(my_f):
     return "planar_integral" if len(my_f.axes) == 1 else "local_path"
 
 
+def _array_origin(length, pitch, count):
+    return (length - count * pitch) / 2
+
+
 class CalCurrent:
     """
     Description:
@@ -186,7 +191,10 @@ class CalCurrent:
     Modify:
         2024/11/09
     """
-    def __init__(self, my_d, my_f, ionized_pairs, track_position, keep_drift_paths=True, diffusion=True, *, seed=None, spatial_seed=None):
+    def __init__(
+        self, my_d, my_f, ionized_pairs, track_position, keep_drift_paths=True, diffusion=True,
+        *, build_histograms=True, seed=None, spatial_seed=None,
+    ):
         self.seed: int | None = (
             None if seed is None else as_positive_seed(seed, max_value=MAX_INT64)
         )
@@ -199,10 +207,36 @@ class CalCurrent:
             self.spatial_seed = None
         self.keep_drift_paths = bool(keep_drift_paths)
         self.diffusion = bool(diffusion)
+        self.build_histograms = bool(build_histograms)
         self.pairs = float(sum(ionized_pairs))  # electron-hole pairs given, before gain
         if my_d.has_avalanche and gain_algorithm(my_f) == "local_path":
             self.keep_drift_paths = True
         self._run_current_calculation(my_d, my_f, ionized_pairs, track_position)
+
+    @cached_property
+    def electrodes(self):
+        return electrode_names(self.read_out_contact, self.read_ele_num)
+
+    def _dense_rows(self, values):
+        dense = np.zeros((self.read_ele_num, *values.shape[1:]), dtype=np.float64)
+        dense[self.sparse_index] = values
+        return dense
+
+    @cached_property
+    def hole_current(self):
+        return self._dense_rows(self._hole_rows[:, 1:-1])
+
+    @cached_property
+    def electron_current(self):
+        return self._dense_rows(self._electron_rows[:, 1:-1])
+
+    @cached_property
+    def current(self):
+        return self._dense_rows(self.sparse_current)
+
+    @cached_property
+    def charge(self):
+        return self._dense_rows(self.sparse_charge)
 
     def _run_current_calculation(self, my_d, my_f, ionized_pairs, track_position):
         logger.info("current calculation start...")
@@ -225,7 +259,10 @@ class CalCurrent:
             self.l_x, self.l_y = my_d.l_x, my_d.l_y
             self.p_x, self.p_y = my_d.p_x, my_d.p_y
         self.read_out_contact = my_d.read_out_contact
-        self.electrodes = electrode_names(self.read_out_contact, self.read_ele_num)
+        # Validate existing contact definitions at construction. For a repeated
+        # contact, generate the names only if a caller asks for them.
+        if len(self.read_out_contact) != 1 or "name" not in self.read_out_contact[0]:
+            self.electrodes = electrode_names(self.read_out_contact, self.read_ele_num)
         
         # the carriers to drift: those created inside the detector, over an electrode
         starts = []
@@ -263,14 +300,13 @@ class CalCurrent:
             systems.extend((gain.electron_system, gain.hole_system))
         self.set_window(systems, self.window_padding())
 
-        # the currents: arrays (read_ele_num, n_bin + 2) in A; the first and last columns hold the parts before and after the time window, which stay empty
-        hole_bins = self.binned(my_d, my_f, self.hole_system)
-        electron_bins = self.binned(my_d, my_f, self.electron_system)
-        sum_bins = hole_bins + electron_bins
+        hole_bins = self.binned_sparse(my_d, my_f, self.hole_system)
+        electron_bins = self.binned_sparse(my_d, my_f, self.electron_system)
+        active = hole_bins.keys() | electron_bins.keys()
 
         if gain is not None:
             gain.fill(my_d, my_f, self)
-            sum_bins += gain.hole_bins + gain.electron_bins
+            active.update(np.flatnonzero(np.any(gain.hole_bins, axis=1) | np.any(gain.electron_bins, axis=1)))
             for reason, (clusters, carriers) in gain.count_ends().items():
                 ends = self.ends.setdefault(reason, [0, 0.0])
                 ends[0] += clusters
@@ -278,21 +314,35 @@ class CalCurrent:
             if self.without_field is None:
                 self.without_field = gain.first_without_field()
 
-        # current of each electrode inside the time window, (read_ele_num, n_bin), in A
-        self.hole_current = hole_bins[:, 1:-1]
-        self.electron_current = electron_bins[:, 1:-1]
-        self.current = sum_bins[:, 1:-1]
+        indices = sorted(active)
+        self.sparse_index = np.array(indices, dtype=np.int64)
+        shape = (len(indices), self.n_bin + 2)
+        self._hole_rows = np.zeros(shape, dtype=np.float64)
+        self._electron_rows = np.zeros(shape, dtype=np.float64)
+        for row, number in enumerate(indices):
+            if number in hole_bins:
+                self._hole_rows[row] = hole_bins[number]
+            if number in electron_bins:
+                self._electron_rows[row] = electron_bins[number]
+        sum_rows = self._hole_rows + self._electron_rows
+        if gain is not None:
+            sum_rows += gain.hole_bins[self.sparse_index] + gain.electron_bins[self.sparse_index]
+        self.sparse_current = sum_rows[:, 1:-1]
+        # Signed net charge in C. The window holds all the induced charge.
+        self.sparse_charge = sum_rows.sum(axis=1) * self.t_bin
         # carriers of the clusters that stopped where the field has no value
         self.carriers_without_field = float(self.ends.get("no_field", [0, 0.0])[1])
-        # signed net charge of each electrode in C: the window holds all the induced charge
-        self.charge = sum_bins.sum(axis=1) * self.t_bin
 
         # fill the histograms for the callers that still read them
-        self.current_define(self.read_ele_num)
-        for i in range(self.read_ele_num):
-            fill_histogram(self.positive_cu[i], hole_bins[i])
-            fill_histogram(self.negative_cu[i], electron_bins[i])
-            fill_histogram(self.sum_cu[i], sum_bins[i])
+        if self.build_histograms:
+            self.current_define(self.read_ele_num)
+            row_of = {number: row for row, number in enumerate(indices)}
+            zeros = np.zeros(self.n_bin + 2, dtype=np.float64)
+            for i in range(self.read_ele_num):
+                active_row = row_of.get(i)
+                fill_histogram(self.positive_cu[i], zeros if active_row is None else self._hole_rows[active_row])
+                fill_histogram(self.negative_cu[i], zeros if active_row is None else self._electron_rows[active_row])
+                fill_histogram(self.sum_cu[i], zeros if active_row is None else sum_rows[active_row])
 
         if not self.keep_drift_paths:
             for carrier_system in systems:
@@ -342,7 +392,7 @@ class CalCurrent:
         for here, length, pitch, count in (
             (x, my_d.l_x, my_d.p_x, my_d.x_ele_num), (y, my_d.l_y, my_d.p_y, my_d.y_ele_num)
         ):
-            first_edge = (length - count * pitch) / 2
+            first_edge = _array_origin(length, pitch, count)
             number = math.floor((here - first_edge) / pitch)
             # the far edge of the last electrode belongs to it
             numbers.append(count - 1 if here == first_edge + count * pitch else number)
@@ -432,8 +482,8 @@ class CalCurrent:
         x_num, y_num = self.electrode_under(x, y, my_d)
         x_span = my_f.cells_either_side
         y_span = self.read_out_contact[0].get('y_span', 0)
-        x_first = (my_d.l_x - my_d.x_ele_num * my_d.p_x) / 2
-        y_first = (my_d.l_y - my_d.y_ele_num * my_d.p_y) / 2
+        x_first = _array_origin(my_d.l_x, my_d.p_x, my_d.x_ele_num)
+        y_first = _array_origin(my_d.l_y, my_d.p_y, my_d.y_ele_num)
         near = []
         for i in range(max(x_num - x_span, 0), min(x_num + x_span, my_d.x_ele_num - 1) + 1):
             for j in range(max(y_num - y_span, 0), min(y_num + y_span, my_d.y_ele_num - 1) + 1):
@@ -449,8 +499,25 @@ class CalCurrent:
         after t_end.
         """
         bins = np.zeros((self.read_ele_num, self.n_bin + 2), dtype=np.float64)
+        for number, row in self.binned_sparse(my_d, my_f, carrier_system).items():
+            bins[number] = row
+        return bins
+
+    def binned_sparse(self, my_d, my_f, carrier_system):
+        """Map touched electrode indices to their n_bin + 2 current bins in A."""
+        sparse: dict[int, np.ndarray] = {}
         if carrier_system is None:
-            return bins
+            return sparse
+
+        def bins_for(number):
+            row = sparse.get(number)
+            if row is None:
+                if not 0 <= number < self.read_ele_num:
+                    raise IndexError(f"electrode index {number} outside [0, {self.read_ele_num})")
+                row = np.zeros(self.n_bin + 2, dtype=np.float64)
+                sparse[number] = row
+            return row
+
         bin_width = (self.t_end - self.t_start) / self.n_bin
         for born, remaining, path in zip(carrier_system.carriers, carrier_system.remaining, carrier_system.paths):
             if len(path) < 2:
@@ -461,17 +528,22 @@ class CalCurrent:
                 for value, start, end in zip(induced, path[:-1], path[1:]):
                     middle = (0.5 * (start[0] + end[0]), 0.5 * (start[1] + end[1]))
                     for number, share in shares(my_d, middle).items():
-                        spread_over_bins(
-                            bins[number], share * value / self.t_bin, start[3], end[3], self.t_start, bin_width
-                        )
+                        charge = share * value
+                        if charge != 0.0:
+                            spread_over_bins(
+                                bins_for(number), charge / self.t_bin, start[3], end[3], self.t_start, bin_width
+                            )
                 continue
             for number, in_field, offset in self.electrodes_near(path[0][0], path[0][1], my_d, my_f):
                 induced = induced_charges(path, carriers, my_f, in_field, offset)
+                if not np.any(induced):
+                    continue
+                bins = bins_for(number)
                 for value, t_from, t_to in zip(induced, path[:-1, 3], path[1:, 3]):
                     spread_over_bins(
-                        bins[number], value / self.t_bin, t_from, t_to, self.t_start, bin_width
+                        bins, value / self.t_bin, t_from, t_to, self.t_start, bin_width
                     )
-        return bins
+        return sparse
 
     def current_define(self, read_ele_num):
         """Create the current histograms."""
@@ -650,7 +722,8 @@ class CalCurrentGain(CalCurrent):
 
                 active_pairs = abs(carrier_system.carriers[carrier_idx])
                 pending_pairs = 0.0
-                pending: list[tuple[tuple[float, ...], float]] = []  # the steps the pending pairs grew on, with how many on each
+                # The steps the pending pairs grew on, with how many on each.
+                pending: list[tuple[tuple[float, ...], float]] = []
                 if active_pairs <= 0:
                     continue
                 charge_sign = -1 if carrier_system.carriers[carrier_idx] < 0 else 1

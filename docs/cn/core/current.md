@@ -200,7 +200,7 @@ $$\text{ev} = \texttt{event\_seed}(\text{slice\_seed},\ \text{event}), \qquad \t
 3. **确定读出电极名**：调用 `electrode_names(read_out_contact, read_ele_num)`。若 `read_out_contact` 长度等于 `read_ele_num`，取各项 `"name"`；若长度为 `1`，生成 `"<name>1"` 至 `"<name><read_ele_num>"`；其余情况抛出 `ValueError`。
 4. **统计总对数并筛选空间位置**：将全部输入 `ionized_pairs` 之和记为 `pairs`。随后仅保留同时满足以下条件的沉积步 $(x, y, z, t)$：
    - 位于器件边界内：$0 \le x \le l_x$、$0 \le y \le l_y$、$0 \le z \le l_z$；
-   - 位于居中电极阵列投影范围内：对 $x$、$y$ 轴分别令首电极左边界 $u_{\text{first}} = (l_u - N_u p_u)/2$，计算电极索引 $i_u = \lfloor (u - u_{\text{first}})/p_u \rfloor$（右边界 $u = u_{\text{first}} + N_u p_u$ 归入 $N_u - 1$），要求 $0 \le i_x < N_x$ 且 $0 \le i_y < N_y$。
+   - 位于居中电极阵列投影范围内：对 $x$、$y$ 轴分别令首电极左边界 $u_{\text{first}} = (l_u - N_u p_u)/2$，计算电极索引 $i_u = \lfloor (u - u_{\text{first}})/p_u \rfloor$（最远边界 $u = u_{\text{first}} + N_u p_u$ 归入 $N_u - 1$），要求 $0 \le i_x < N_x$ 且 $0 \le i_y < N_y$。阵列投影外的护边沉积计入 `pairs`，但不启动漂移。
 5. **统计灵敏对数并启动漂移**：在通过筛选的沉积步中，将满足 `not my_f.get_conductive(x, y, z)` 的对数之和记为 `sensitive_pairs`。将通过筛选的各步分别以 `-n_pairs` 与 `+n_pairs` 构造电子与空穴团簇，先将全部电子团簇逐个完整漂移至停止，再将全部空穴团簇逐个完整漂移至停止（固定随机流抽取顺序）。
 
 对于横跨导电区与耗尽区边界的粒子步，模块另提供辅助函数 `split_at_conductor_edges(start, middle, pairs, conducts, spacing, tolerance)`：先还原步末点 $\mathbf{r}_{\text{end}} = 2\mathbf{r}_{\text{mid}} - \mathbf{r}_{\text{start}}$，以不大于 `spacing`（默认 `0.05` $\mu\text{m}$）的间距采样 `conducts(x, y, z)`，对导电状态发生跳变的相邻采样区间用二分法细化至长度 $\le$ `tolerance`（默认 `1e-4` $\mu\text{m}$），将整步切分为若干子段并按各段长度比例分配对数、置于子段中点。局限：厚度小于 `spacing` 的导电层可能未被采样命中而漏检。
@@ -250,20 +250,22 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 
 其中 $t_{\text{bin}}$（$\text{s}$）为上表的时间箱宽度。窗从最早的产生时刻起、到最后一个团簇停止时止，前后都不留空白：信号前的基线段和放大器回落的长度由 [电子学读出](readout.md) 自己补。一维、二维、三维用同一条规则。窗覆盖全部停止时刻，且每一步的时刻都不早于 $t_{\min}$，所以不再有感应电荷落进上溢箱或下溢箱，两箱保留在数组里，值为零。事例的时间箱数不再固定（文件里每个事例本来就有自己的 `count`），二维、三维器件的典型文件比原来小一到两个数量级。
 
-`CalCurrent.binned` 为每个电极分配长度为 $n_{\text{bin}} + 2$ 的浮点数组 `bins`（$\text{A}$），下标 `0` 为欠流箱（$t < t_{\text{start}}$），下标 `1` 至 `n_bin` 为时间窗内各箱，下标 `n_bin + 1` 为溢流箱（$t \ge t_{\text{end}}$）。对每条点数 $\ge 2$ 的路径：
+`CalCurrent.binned_sparse` 为有非零步进感应电荷的电极分别分配长度为 $n_{\text{bin}} + 2$ 的浮点数组 `bins`（$\text{A}$）。下标 `0` 为欠流箱（$t < t_{\text{start}}$），下标 `1` 至 `n_bin` 为时间窗内各箱，下标 `n_bin + 1` 为溢流箱（$t \ge t_{\text{end}}$）。`CalCurrent.binned` 展开为形状 `(read_ele_num, n_bin + 2)` 的稠密数组，并将其余电极填零。对每条点数 $\ge 2$ 的路径：
 
 1. **确定待算电极与权重势平移量（`electrodes_near`）**：
    - 若 `len(read_out_contact) != 1`，计算所有读出电极，权重势偏移量均为 $(0, 0)$。
    - 若 `len(read_out_contact) == 1`（单个重复电极），由路径起点 $(x_0, y_0)$ 求所在电极编号 $(i_x, i_y)$，仅计算满足 $i \in [\max(i_x - s_x, 0),\, \min(i_x + s_x, N_x - 1)]$、$j \in [\max(i_y - s_y, 0),\, \min(i_y + s_y, N_y - 1)]$ 的近邻电极，其中 $s_x = \text{my\_f.cells\_either\_side}$，$s_y = \text{read\_out\_contact}[0].\text{get}(\text{"y\_span"}, 0)$。电极序号为 $i \cdot N_y + j$，查询场中第 `0` 号权重势，平移偏移量为：
      $$\Delta x_{\text{off}} = x_{\text{first}} + (i - s_x)\,p_x, \qquad \Delta y_{\text{off}} = y_{\text{first}} + (j - s_y)\,p_y$$
-     范围外的电极忽略为零。
+     近邻以轨迹起点确定，与沉积筛选使用同一居中索引。轨迹跨过像素边界时，仍对这些电极使用整条路径计算权重势差。
    - 若器件有 `resistive_layer`，读出电极是阻性层的 RC 格点，权重势只有阻性层这一个平面电极的（见 [field.md](field.md) 的“权重势”），偏移量为 $(0, 0)$。每一步按第 2 步算出这个平面电极上的感应电荷 $\Delta Q_k$，再按这一步中点的横向位置 $\bigl(\tfrac{x_k + x_{k+1}}{2}, \tfrac{y_k + y_{k+1}}{2}\bigr)$ 分给 RC 格点：第 $n$ 个格点得 $s_n\,\Delta Q_k$，份额 $s_n$ 即 [readout.md](readout.md) 式 (5)–(7) 按到相邻格点中心的距离线性分配的份额，各格点之和为 $\Delta Q_k$。中点落在格点阵列之外时抛出 `ValueError`，写明坐标和阵列的范围。
 2. **计算每步感应电荷（`induced_charges`）**：对每个待算电极，在路径各点查询 $\phi_{w,k} = \text{my\_f.get\_w\_p}(x_k - \Delta x_{\text{off}},\, y_k - \Delta y_{\text{off}},\, z_k,\, e_{\text{field}})$，计算第 $k$ 步感应电荷 $\Delta Q_k = N_k e_0 (\phi_{w,k+1} - \phi_{w,k})$（$\text{C}$），其中开启俘获或寿命衰减时取步内权重 $\bar{N}_k$，两者均关闭时取 $N_0$。
 3. **按时间占比分配到各箱（`spread_over_bins`）**：令箱宽 $\Delta t_{\text{bin}} = (t_{\text{end}} - t_{\text{start}}) / n_{\text{bin}}$（按式 (10)、(11) 即等于 $t_{\text{bin}}$），等效单箱电流 $v_k = \Delta Q_k / t_{\text{bin}}$。计算该步 $[t_k, t_{k+1}]$ 覆盖的逻辑箱号范围 $m_{\text{first}} = \lfloor (t_k - t_{\text{start}}) / \Delta t_{\text{bin}} \rfloor$ 至 $m_{\text{last}} = \lfloor (t_{k+1} - t_{\text{start}}) / \Delta t_{\text{bin}} \rfloor$。对每个 $m \in [m_{\text{first}}, m_{\text{last}}]$：
    - 重叠区间为 $[a_m, b_m] = \bigl[\max(t_k,\, t_{\text{start}} + m\,\Delta t_{\text{bin}}),\, \min(t_{k+1},\, t_{\text{start}} + (m + 1)\,\Delta t_{\text{bin}})\bigr]$；
    - 时间占比 $w_m = \max(b_m - a_m,\, 0) / (t_{k+1} - t_k)$；
-   - 将 $v_k w_m$ 累加到 `bins[e, clamp(m + 1, 0, n_bin + 1)]`，从而 $m < 0$ 全部计入欠流箱 `0`，$m \ge n_{\text{bin}}$ 全部计入溢流箱 `n_bin + 1`。
-4. **合成总电流与净电荷**：将原生空穴箱、原生电子箱（以及开启雪崩后的增益空穴箱与增益电子箱）逐元素相加得 `sum_bins`。时间窗内的电极电流取切片 `[:, 1:-1]`，而各电极净感应电荷 `charge = sum_bins.sum(axis=1) * t_bin`（$\text{C}$）对全部箱求和，窗已覆盖全部时刻，故等于窗内各箱之和。
+   - 将 $v_k w_m$ 累加到该电极的 `bins[clamp(m + 1, 0, n_bin + 1)]`。首尾箱只分到实际重叠时长对应的电荷。$m < 0$ 的份额计入欠流箱 `0`，$m \ge n_{\text{bin}}$ 的份额计入溢流箱 `n_bin + 1`。
+4. **合成总电流与净电荷**：按电极下标升序生成 `sparse_index`，取空穴与电子电极的并集（启用雪崩时也包含增益分量的非零电极）。逐箱先合成原生空穴和电子，再加上两个增益分量之和。`sparse_current` 取时间窗内各箱，形状为 `(len(sparse_index), n_bin)`，单位为 A。`sparse_charge` 将含欠流和溢流在内的各箱电流求和再乘以 $t_{\text{bin}}$，形状为 `(len(sparse_index),)`，单位为 C。空事例的下标和净电荷形状均为 `(0,)`，波形形状为 `(0, n_bin)`。
+
+访问 `current`、`hole_current`、`electron_current` 或 `charge` 时，`CalCurrent` 展开并缓存对应的稠密数组。直接读取初级漂移的稀疏结果时，可传入 `build_histograms=False` 关闭初级 ROOT 直方图。默认仍创建直方图，供既有调用方读取。激光时间卷积更新稠密波形，稀疏数组记录卷积前的漂移结果。
 
 ### 雪崩倍增算法
 
