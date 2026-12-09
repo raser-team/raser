@@ -344,3 +344,21 @@ def test_a_coincidence_that_records_nothing_names_the_first_position_with_a_file
         f"{tmp_path / 'digitizer.A' / 'digitizer.A.h5'}: the trigger recorded 0 of 2 "
         "events: the coincidence of trigger.device"
     ) in capsys.readouterr().out
+
+
+# Deliberate change: triggered_point(..., position=None) skips missing
+# digitizer files instead of raising before writing any job.
+def test_triggered_point_refuses_missing_digitizer_when_position_is_none(
+    tmp_path: Path,
+) -> None:
+    present = tmp_path / "job_present"
+    absent = tmp_path / "job_absent"
+    present.mkdir()
+    absent.mkdir()
+    kw_present = make_kwargs(present)
+    kw_absent = make_kwargs(absent)
+    _digitize(present, kw_present, {1: PULSE_V}, None)
+
+    with pytest.raises(FileNotFoundError, match="digitizer.h5"):
+        triggered_point([kw_present, kw_absent])
+    assert not (present / "trigger" / "trigger.h5").exists()

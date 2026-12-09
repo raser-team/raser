@@ -237,3 +237,21 @@ def test_a_missing_component_is_named_in_the_error(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="digitizer.device"):
         digitized(kwargs)
+
+
+# Deliberate change: digitized_point(..., position=None) skips missing readout
+# files instead of raising before writing any job.
+def test_digitized_point_refuses_missing_readout_when_position_is_none(
+    tmp_path: Path,
+) -> None:
+    present = tmp_path / "job_present"
+    absent = tmp_path / "job_absent"
+    present.mkdir()
+    absent.mkdir()
+    kw_present = make_kwargs(present)
+    kw_absent = make_kwargs(absent)
+    write_readout(present / "readout" / "readout.h5", {1: PULSE_V})
+
+    with pytest.raises(FileNotFoundError, match="readout.h5"):
+        digitized_point([kw_present, kw_absent])
+    assert not (present / "digitizer" / "digitizer.h5").exists()

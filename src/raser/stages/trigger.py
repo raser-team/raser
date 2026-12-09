@@ -139,9 +139,15 @@ def triggered_point(job_kwargs_list, position=None):
                 "the jobs of a scan point must use the same trigger condition"
             )
     upstream = "digitizer" if position is None else f"digitizer.{position}"
-    selected = [job for job in jobs if os.path.exists(output(job, upstream))]
-    if not selected:
-        return None
+    if position is None:
+        missing = [output(job, upstream) for job in jobs if not os.path.exists(output(job, upstream))]
+        if missing:
+            raise FileNotFoundError(f"missing upstream digitizer file: {missing[0]}")
+        selected = jobs
+    else:
+        selected = [job for job in jobs if os.path.exists(output(job, upstream))]
+        if not selected:
+            return None
     resolved = (
         resolve_point_edge(
             [output(job, upstream) for job in selected], jobs[0]
