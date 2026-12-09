@@ -22,7 +22,7 @@ G4SETUP = {
             ],
         }
     },
-    "source": {"name": "beam/proton_field", "angle": 0},
+    "source": {"name": "beam/proton_field"},
     # A 49.6 mm face-to-face gap gives a 50 mm pitch for 400 um trackers.
     "along_beam": [
         "source",

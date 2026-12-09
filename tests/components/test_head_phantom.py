@@ -78,7 +78,7 @@ def test_head_phantom_component_layout_and_beams() -> None:
     )
     assert world_half_side(layout, setup) == 8179650
 
-    assert setup["source"] == {"name": "beam/proton_field", "angle": 0}
+    assert setup["source"] == {"name": "beam/proton_field"}
     assert (protons["kind"], protons["par_type"], protons["par_energy"]) == (
         "beam",
         "proton",
