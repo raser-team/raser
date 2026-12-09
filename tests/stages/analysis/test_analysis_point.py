@@ -1,0 +1,428 @@
+import hashlib
+import json
+
+import h5py
+import numpy as np
+import pytest
+
+from raser.lifecycle import nodes
+from raser.stages import analysis as ana
+from raser.stages.analysis.point import write_point
+from raser.core.readout.waveforms import read_waveforms
+from raser.stages.reconstruction import tabulate
+from raser.core.current.currents import EventCurrents
+from raser.core.current.currents import append_currents
+from raser.core.readout.waveforms import EventWaveforms
+from raser.core.readout.waveforms import append_waveforms
+from raser.core.deposit.deposits import Deposits
+from raser.core.deposit.deposits import EventDeposits
+from raser.core.deposit.deposits import write_deposits
+
+E = 1.602176634e-19
+# a negative triangle [V]: 2 mV per bin up to 10 mV in bin 6, then down again;
+# its half height is 4 ns after its start
+TRIANGLE = 1.0e-3 * np.array([0.0, 0, -2, -4, -6, -8, -10, -8, -6, -4, -2, 0, 0])
+DT = 1.0e-9
+BEFORE = 200  # bins before the triangle
+
+
+def _nodes(folder, index):
+    """The node of each slice of job `index` of the experiment folder
+    `folder`: twelve hex digits, a different one for each file."""
+    return {
+        name: hashlib.sha1(f"{folder}/{index}/{name}".encode()).hexdigest()[:12]
+        for name in ("deposit", "current", "readout", "reconstruction")
+    }
+
+
+def _of(folder, index):
+    """Job `index` of the experiment folder `folder`, as lifecycle hands it
+    out: the experiment folder and the node of each of its slices."""
+    return (folder, _nodes(folder, index))
+
+
+def _slice(folder, index, name):
+    """The file of the slice `name` of job `index` of the experiment folder
+    `folder`: in the node of the slice."""
+    path = folder / "nodes" / name / _nodes(folder, index)[name] / f"{name}.h5"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _job(folder, index, scale, count, seed, amplitude_threshold=5, jitter=3.0e-11, spread=1.0e-9, fractions=(0.2, 0.5, 0.8)):
+    """A job of `count` events in a seed folder that holds its slices. Each
+    event has 1000 pairs, collects 90 % of them and gives the triangle times
+    `scale`; the pulse starts within 30 ps of the deposit, and the deposits
+    are spread over 1 ns. Its reconstruction has the thresholds 3 mV and
+    `amplitude_threshold` mV, on the falling edge, and the constant
+    fractions `fractions`."""
+    folder.mkdir(parents=True, exist_ok=True)
+    rng = np.random.default_rng(seed)
+    truths = rng.normal(0.0, spread, count)
+    starts = truths + rng.normal(0.0, jitter, count)
+    deposits = []
+    for number in range(count):
+        deposits.append(
+            EventDeposits(number, ["Device"], [0.0], [0.0], [1.0], [truths[number]], [0.1], [1000.0])
+        )
+        append_currents(
+            _slice(folder, index, "current"),
+            ["top"],
+            1.0e-11,
+            EventCurrents(number, 0.0, np.zeros((1, 2)), np.array([-900 * E]), 1000.0),
+        )
+        samples = np.concatenate([np.zeros(BEFORE), scale * TRIANGLE])
+        append_waveforms(
+            _slice(folder, index, "readout"),
+            ["top"],
+            DT,
+            BEFORE * DT,
+            EventWaveforms(number, starts[number] - BEFORE * DT, np.array([samples])),
+            pulse_edge=["falling"],
+        )
+    write_deposits(str(_slice(folder, index, "deposit")), Deposits(50, {}, "any", None, deposits))
+    if count:
+        tabulate(
+            read_waveforms(_slice(folder, index, "readout")), _slice(folder, index, "readout"), _slice(folder, index, "reconstruction"), 3, amplitude_threshold, fractions, "falling"
+        )
+
+
+def test_point_takes_its_events_from_the_reconstruction_tables(tmp_path) -> None:
+    seed = tmp_path / "seed_1"
+    _job(seed, 0, 1.0, 300, seed=4)  # 10 mV
+    _job(seed, 1, 0.4, 300, seed=5)  # 4 mV, below the amplitude threshold
+    # the waveforms are not read again: only the tables hold the times
+    for index in (0, 1):
+        _slice(seed, index, "readout").unlink()
+
+    error = write_point([_of(seed, 0), _of(seed, 1)], tmp_path / "out")
+
+    assert error is None
+    result = json.loads((tmp_path / "out" / "result.json").read_text())
+    assert result["reconstruction"] == {"threshold": 3.0, "amplitude_threshold": 5.0, "fractions": [0.2, 0.5, 0.8], "edge": ["falling"]}
+    assert set(result["timing"]["times"]) == {"ToA", "CoG", "CFD20", "CFD50", "CFD80"}
+    assert result["collection"]["events"] == 600
+    assert result["collection"]["mean"] == pytest.approx(0.9)
+    timing = result["timing"]
+    assert (timing["events"], timing["selected"], timing["polarity"]) == (600, 300, -1.0)
+    half = timing["times"]["CFD50"]
+    assert half["mean"] == pytest.approx(4.0e-9, abs=5 * half["mean_error"])
+    assert half["sigma"] == pytest.approx(3.0e-11, abs=5 * half["sigma_error"])
+    assert half["sigma_error"] < 5.0e-12
+    # one row per selected event: those of the first job
+    with h5py.File(tmp_path / "out" / "events.h5", "r") as file:
+        assert list(file["job"][:]) == [0] * 300
+        assert list(file["event"][:]) == list(range(300))
+        assert file["amplitude"][:] == pytest.approx(np.full(300, 10.0e-3))
+
+
+def test_point_with_too_few_selected_events_keeps_its_efficiency_and_tells_why(tmp_path) -> None:
+    seed = tmp_path / "seed_1"
+    _job(seed, 0, 1.0, 10, seed=4)
+    _job(seed, 1, 0.4, 300, seed=5)
+
+    error = write_point([_of(seed, 0), _of(seed, 1)], tmp_path / "out")
+
+    assert error == "no time resolution: 10 values, fewer than 20"
+    result = json.loads((tmp_path / "out" / "result.json").read_text())
+    assert result["collection"]["events"] == 310
+    assert result["timing"] == {"events": 310, "selected": 10, "polarity": -1.0, "error": "10 values, fewer than 20"}
+    assert not (tmp_path / "out" / "time_difference.png").exists()
+
+
+def test_point_without_selected_events_is_a_result_not_a_failure(tmp_path, monkeypatch, capsys) -> None:
+    root = tmp_path / "work" / "device" / "signal"
+    _job(root / "seed_1", 0, 0.4, 100, seed=5)  # 4 mV, below the amplitude threshold
+    monkeypatch.setattr(ana, "batches", lambda jobs: "seed 1: 1 jobs")
+    monkeypatch.setattr(ana, "jobs_of_points", lambda folder: [("default", {}, [_of(root / "seed_1", 0)], [])])
+    monkeypatch.setattr(ana, "complete_points", lambda folder: ["default"])
+
+    ana.collect(root)
+
+    # the result is in the analysis node of the point, which its view links to
+    timing = json.loads((root / "points" / "default" / "analysis" / "result.json").read_text())["timing"]
+    assert timing == {"events": 100, "selected": 0, "polarity": -1.0, "error": "0 values, fewer than 20"}
+    assert (root / "points" / "default" / "analysis").resolve().parent == (root / "nodes" / "analysis").resolve()
+    assert "no time resolution: 0 values, fewer than 20" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("count", "why"), [(0, "the jobs recorded no event"), (1, "1 values, fewer than 20")])
+def test_point_with_fewer_than_two_events_is_a_result_not_a_failure(tmp_path, monkeypatch, capsys, count, why) -> None:
+    root = tmp_path / "work" / "device" / "timeres"
+    _job(root / "seed_1", 0, 1.0, count, seed=4)
+    monkeypatch.setattr(ana, "batches", lambda jobs: "seed 1: 1 jobs")
+    monkeypatch.setattr(ana, "jobs_of_points", lambda folder: [("default", {}, [_of(root / "seed_1", 0)], [])])
+    monkeypatch.setattr(ana, "complete_points", lambda folder: ["default"])
+
+    ana.collect(root)
+
+    result = json.loads((root / "points" / "default" / "analysis" / "result.json").read_text())
+    assert result["collection"] == {"events": count, "error": f"{count} events in the point, a mean and a spread need at least 2"}
+    assert (result["timing"]["events"], result["timing"]["selected"], result["timing"]["error"]) == (count, count, why)
+    printed = capsys.readouterr().out
+    assert f"no efficiency: {count} events in the point" in printed and f"no time resolution: {why}" in printed
+
+
+@pytest.mark.parametrize(
+    ("others", "after"),
+    [([], ""), ([(1, {})], "; 1 job measured something else and is not counted: other files or another field")],
+)
+def test_point_whose_jobs_are_done_but_none_measures_it_is_an_error(tmp_path, monkeypatch, others, after) -> None:
+    root = tmp_path / "work" / "device" / "timeres"
+    monkeypatch.setattr(ana, "batches", lambda jobs: "")
+    # a point without jobs of its own: the jobs set apart have no settings of the point to differ from
+    monkeypatch.setattr(ana, "jobs_of_points", lambda folder: [("default", {}, [], others)])
+    monkeypatch.setattr(ana, "complete_points", lambda folder: ["default"])
+
+    with pytest.raises(ValueError) as raised:
+        ana.collect(root)
+
+    assert str(raised.value) == f"{root}: default: its jobs are done, but no finished job in nodes/ measures it{after}"
+    assert not (root / "nodes" / "analysis").exists()
+    assert not (root / "points" / "default" / "analysis").exists()
+
+
+def _positioned_nodes(folder):
+    """The node of each slice of a job with the positions `a` and `b`: twelve
+    hex digits, a different one for each file."""
+    return {
+        name: hashlib.sha1(f"{folder}/{name}".encode()).hexdigest()[:12]
+        for name in (
+            "deposit",
+            "current.a", "readout.a", "reconstruction.a",
+            "current.b", "readout.b", "reconstruction.b",
+        )
+    }
+
+
+def _positioned_slice(folder, nodes, name):
+    """The file of the slice `name` of a job with positions, in the node of
+    the slice: reconstruction.a is in nodes/reconstruction/<node>/."""
+    path = folder / "nodes" / name.split(".")[0] / nodes[name] / f"{name}.h5"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _position(folder, nodes, position, scale, count, seed):
+    """The currents, waveforms and reconstruction of `count` events at
+    `position`, as in `_job`: 1000 pairs, 90 % collected, the triangle times
+    `scale`, the pulse within 30 ps of a deposit spread over 1 ns."""
+    rng = np.random.default_rng(seed)
+    truths = rng.normal(0.0, 1.0e-9, count)
+    starts = truths + rng.normal(0.0, 3.0e-11, count)
+    for number in range(count):
+        append_currents(
+            _positioned_slice(folder, nodes, f"current.{position}"),
+            ["top"],
+            1.0e-11,
+            EventCurrents(number, 0.0, np.zeros((1, 2)), np.array([-900 * E]), 1000.0),
+        )
+        samples = np.concatenate([np.zeros(BEFORE), scale * TRIANGLE])
+        append_waveforms(
+            _positioned_slice(folder, nodes, f"readout.{position}"),
+            ["top"],
+            DT,
+            BEFORE * DT,
+            EventWaveforms(number, starts[number] - BEFORE * DT, np.array([samples])),
+            pulse_edge=["falling"],
+        )
+    tabulate(
+        read_waveforms(_positioned_slice(folder, nodes, f"readout.{position}")),
+        _positioned_slice(folder, nodes, f"readout.{position}"),
+        _positioned_slice(folder, nodes, f"reconstruction.{position}"),
+        3, 5, (0.2, 0.5, 0.8), "falling",
+    )
+
+
+def test_each_position_has_its_own_statistics(tmp_path) -> None:
+    seed = tmp_path / "seed_1"
+    seed.mkdir()
+    nodes = _positioned_nodes(seed)
+    write_deposits(
+        str(_positioned_slice(seed, nodes, "deposit")),
+        Deposits(50, {}, "any", None, [
+            EventDeposits(number, ["Device"], [0.0], [0.0], [1.0], [0.0], [0.1], [1000.0])
+            for number in range(5)
+        ]),
+    )
+    _position(seed, nodes, "a", 1.0, 3, seed=4)
+    _position(seed, nodes, "b", 1.0, 5, seed=5)
+
+    write_point([(seed, nodes)], tmp_path / "out")
+
+    result = json.loads((tmp_path / "out" / "result.json").read_text())
+    assert "timing" not in result
+    positions = result["positions"]
+    assert positions["a"]["timing"]["events"] == 3
+    assert positions["b"]["timing"]["events"] == 5
+    assert positions["a"]["collection"]["events"] == 3
+    assert positions["b"]["collection"]["events"] == 5
+    assert (tmp_path / "out" / "events.a.h5").exists()
+    assert (tmp_path / "out" / "events.b.h5").exists()
+
+
+def test_enough_events_whose_fit_fails_are_an_error(tmp_path) -> None:
+    # every deposit at 0 and every pulse starting there: time - truth is one value
+    seed = tmp_path / "seed_1"
+    _job(seed, 0, 1.0, 30, seed=4, jitter=0.0, spread=0.0)
+
+    with pytest.raises(ValueError, match=r"the window \[.*\] is empty"):
+        write_point([_of(seed, 0)], tmp_path / "out")
+
+
+# Deliberate change: the efficiency of the recorded events only, or the charges of all the currents.
+def test_the_efficiency_counts_every_current_and_the_charge_the_recorded_events(tmp_path) -> None:
+    seed = tmp_path / "seed_1"
+    _job(seed, 0, 1.0, 30, seed=4)
+    other = tmp_path / "other"
+    _job(other, 0, 1.0, 31, seed=4)
+    # the currents of events 0 ... 30 next to the reconstruction of 0 ... 29:
+    # event 30 was not recorded by the trigger
+    _slice(seed, 0, "current").write_bytes(_slice(other, 0, "current").read_bytes())
+
+    write_point([_of(seed, 0)], tmp_path / "out")
+
+    result = json.loads((tmp_path / "out" / "result.json").read_text())
+    assert result["collection"]["events"] == 31
+    assert result["energy_resolution"]["charge"]["events"] == 30
+
+
+# Deliberate change: the check dropped, so that a table of other currents is taken.
+def test_a_reconstruction_of_events_not_in_the_currents_is_refused(tmp_path) -> None:
+    seed = tmp_path / "seed_1"
+    _job(seed, 0, 1.0, 30, seed=4)
+    other = tmp_path / "other"
+    _job(other, 0, 1.0, 31, seed=4)
+    # the reconstruction of events 0 ... 30 next to the currents of 0 ... 29
+    _slice(seed, 0, "reconstruction").write_bytes(_slice(other, 0, "reconstruction").read_bytes())
+
+    with pytest.raises(ValueError, match=r"events \[30\] are in the reconstruction of the job, not in its currents"):
+        write_point([_of(seed, 0)], tmp_path / "out")
+
+
+def test_jobs_reconstructed_with_other_thresholds_are_refused(tmp_path) -> None:
+    seed = tmp_path / "seed_1"
+    _job(seed, 0, 1.0, 30, seed=4)
+    _job(seed, 1, 1.0, 30, seed=5, amplitude_threshold=6)
+
+    with pytest.raises(ValueError, match="reconstructed with different settings"):
+        write_point([_of(seed, 0), _of(seed, 1)], tmp_path / "out")
+
+
+def test_the_result_of_other_jobs_is_another_node_and_the_one_of_these_jobs_is_not_written_twice(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    root = tmp_path / "work" / "device" / "signal"
+    _job(root / "seed_1", 0, 1.0, 100, seed=4)
+    _job(root / "seed_2", 0, 1.0, 60, seed=5)
+    first, second = _of(root / "seed_1", 0), _of(root / "seed_2", 0)
+    asked: list = [[first]]
+    written: list = []
+    monkeypatch.setattr(ana, "batches", lambda jobs: "seed 1: 1 job")
+    monkeypatch.setattr(ana, "jobs_of_points", lambda folder: [("default", {}, asked[0], [(1, {"source": "alpha"})])])
+
+    def counted(jobs, folder):
+        written.append(len(jobs))
+        return write_point(jobs, folder)
+
+    monkeypatch.setattr(ana, "write_point", counted)
+    monkeypatch.setattr(ana, "complete_points", lambda folder: ["default"])
+    view = root / "points" / "default" / "analysis"
+
+    ana.collect(root)
+    one = view.resolve()
+    asked[0] = [second]  # the point measures something else now
+    ana.collect(root)
+    other = view.resolve()
+    asked[0] = [first]
+    ana.collect(root)
+
+    assert one != other and view.resolve() == one
+    assert json.loads((one / "result.json").read_text())["collection"]["events"] == 100
+    assert json.loads((other / "result.json").read_text())["collection"]["events"] == 60
+    assert written == [1, 1]  # the third command found its node
+    printed = capsys.readouterr().out
+    assert "default: 100 events of seed 1: 1 job" in printed
+    assert "default: 1 job measured something else and is not counted: source=alpha" in printed
+
+
+# Deliberate change: `"form": RESULT_FORM` left out of the inputs of the node
+# in collect (the node of the earlier form is the node of voltage_300, whose
+# row has CFD20 where the row of voltage_100 has CFD20.1: KeyError in the trend).
+def test_a_result_of_an_earlier_form_stays_and_its_point_is_analysed_anew(tmp_path, monkeypatch) -> None:
+    root = tmp_path / "work" / "device" / "timeres"
+    _job(root / "seed_1", 0, 1.0, 100, seed=4, fractions=(0.201, 0.5))
+    _job(root / "voltage_100" / "seed_1", 0, 0.4, 100, seed=5, amplitude_threshold=2, fractions=(0.201, 0.5))
+    (root / "config.json").write_text(json.dumps({"workflow": "timeres", "device": "device"}))
+    points: list[tuple[str, dict, list, list]] = [
+        ("voltage_300", {"voltage": 300.0}, [_of(root / "seed_1", 0)], []),
+        ("voltage_100", {"voltage": 100.0}, [_of(root / "voltage_100" / "seed_1", 0)], []),
+    ]
+    # what an earlier analysis left for voltage_300: a node without the form
+    # among its inputs, the time at 20.1 % under the rounded key CFD20
+    jobs = points[0][2]
+    inputs = {"slice": "analysis", "jobs": sorted(sorted(chain.items()) for _, chain in jobs)}
+    earlier = nodes.node_dir(root, "analysis", nodes.node_of(inputs))
+    part = nodes.start(earlier, "analysis", inputs, {"code": "earlier"})
+    write_point(jobs, part)
+    result = json.loads((part / "result.json").read_text())
+    result["timing"]["times"]["CFD20"] = result["timing"]["times"].pop("CFD20.1")
+    (part / "result.json").write_text(json.dumps(result))
+    nodes.finish(part, notes={"error": None})
+    left = (earlier / "result.json").read_text()
+    monkeypatch.setattr(ana, "batches", lambda jobs: "seed 1: 1 jobs")
+    monkeypatch.setattr(ana, "jobs_of_points", lambda folder: points)
+    monkeypatch.setattr(ana, "complete_points", lambda folder: ["voltage_300", "voltage_100"])
+
+    ana.collect(root)
+
+    view = root / "points" / "voltage_300" / "analysis"
+    assert view.resolve() != earlier.resolve()
+    assert set(json.loads((view / "result.json").read_text())["timing"]["times"]) == {"ToA", "CoG", "CFD20.1", "CFD50"}
+    assert (earlier / "result.json").read_text() == left
+    rows = json.loads((root / "analysis" / "points.json").read_text())
+    assert [sorted(key for key in row if key.startswith("CFD")) for row in rows] == [["CFD20.1", "CFD50"]] * 2
+    assert (root / "analysis" / "trend.png").is_file()
+
+
+def test_analysis_holds_the_results_of_the_points_whose_jobs_are_done(tmp_path, monkeypatch, capsys) -> None:
+    root = tmp_path / "work" / "device" / "timeres"
+    _job(root / "seed_1", 0, 1.0, 100, seed=4)
+    _job(root / "voltage_100" / "seed_1", 0, 0.4, 100, seed=5, amplitude_threshold=2)  # 4 mV
+    (root / "config.json").write_text(json.dumps({"workflow": "timeres", "device": "device"}))
+    points: list[tuple[str, dict, list, list]] = [
+        ("voltage_300", {"voltage": 300.0, "plots": 0}, [_of(root / "seed_1", 0)], []),
+        ("voltage_100", {"voltage": 100.0, "plots": 0}, [_of(root / "voltage_100" / "seed_1", 0)], []),
+        ("voltage_200", {"voltage": 200.0, "plots": 0}, [], []),
+    ]
+    monkeypatch.setattr(ana, "batches", lambda jobs: "seed 1: 1 jobs")
+    monkeypatch.setattr(ana, "jobs_of_points", lambda folder: points)
+
+    monkeypatch.setattr(ana, "complete_points", lambda folder: ["voltage_300", "voltage_100"])
+
+    ana.collect(root)
+
+    assert "voltage_200: no analysis yet, its jobs are not all done" in capsys.readouterr().out
+    place = root / "analysis"
+    views = {name: root / "points" / name / "analysis" for name in ("voltage_300", "voltage_100")}
+    results = {name: json.loads((view / "result.json").read_text()) for name, view in views.items()}
+    assert {name: result["timing"]["selected"] for name, result in results.items()} == {"voltage_300": 100, "voltage_100": 100}
+    assert results["voltage_100"]["reconstruction"]["amplitude_threshold"] == 2.0
+    assert views["voltage_300"].resolve() != views["voltage_100"].resolve()  # a node for each point
+    assert (views["voltage_100"] / "plots" / "time_difference.png").is_file()
+    assert not (root / "points" / "voltage_200").exists()
+    assert {name: result["deposited_energy"] for name, result in results.items()} == {
+        name: {"events": 100, "mean": pytest.approx(0.1), "std": pytest.approx(0.0, abs=1e-12)} for name in ("voltage_300", "voltage_100")
+    }
+    assert (place / "currents.png").exists()
+    assert (place / "deposited_energy.png").exists()
+    # one row per point that ran, with the option that differs between them
+    rows = json.loads((place / "points.json").read_text())
+    assert [(row["point"], row["voltage"], row["events"]) for row in rows] == [
+        ("voltage_300", 300.0, 100),
+        ("voltage_100", 100.0, 100),
+    ]
+    assert "plots" not in rows[0]
+    half = results["voltage_100"]["timing"]["times"]["CFD50"]
+    assert rows[1]["CFD50"] == {key: half[key] for key in ("sigma68", "sigma", "sigma_error")}
+    assert rows[1]["efficiency"] == pytest.approx(0.9)

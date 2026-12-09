@@ -9,14 +9,42 @@ Description:  physics_drift_diffusion.py
 @version    : 1.0
 '''
 
-from devsim import *
-from .model_create import *
+from devsim import (
+    contact_equation,
+    edge_from_node_model,
+    equation,
+    get_contact_current,
+    get_material,
+    get_parameter,
+    interface_equation,
+    set_parameter,
+)
+
+from raser.core.model.constants import VACUUM_PERMITTIVITY_F_PER_CM
+from raser.core.model.material import Material
+from raser.core.model.recombination import SRH
+
+from .model_create import (
+    CreateContactNodeModel,
+    CreateContactNodeModelDerivative,
+    CreateContinuousInterfaceModel,
+    CreateEdgeModel,
+    CreateEdgeModelDerivatives,
+    CreateNodeModel,
+    CreateNodeModelDerivative,
+    CreateSolution,
+    EnsureEdgeFromNodeModelExists,
+    InEdgeModelList,
+    InNodeModelList,
+)
 from .physics_avalanche import CreateImpactGeneration
-from .physics_irradiation import CreateIrradiation
+from .physics_irradiation import CreateIrradiation, register_hurkx_assembly
 
 contactcharge_edge="contactcharge_edge"
 ece_name="ElectronContinuityEquation"
 hce_name="HoleContinuityEquation"
+RASER_MATERIAL = {"Silicon": "Si", "SiliconCarbide": "SiC", "Diamond": "Diamond"}
+
 celec_model = "(1e-10 + 0.5*abs(NetDoping+(NetDoping^2 + 4 * n_i^2)^(0.5)))"
 chole_model = "(1e-10 + 0.5*abs(-NetDoping+(NetDoping^2 + 4 * n_i^2)^(0.5)))"
 
@@ -91,6 +119,9 @@ def CreateSiliconPotentialOnlyContact(device, region, contact, contact_type, is_
         phi_0 = "E_g/(3*ElectronCharge)"
         contact_model = "Potential - {0} + {3}*({1} - {2}) - {3}*E_g/ElectronCharge + ({3}-1)*{4} + Volt_thermal*log(N_v/n_i)".format(GetContactBiasName(contact), workfun, affinity, gamma, phi_0)
         # The units of affinity and workfun are eV, assume q=1e to get the V
+    elif get_material(device=device, region=region) == "Diamond":
+        # peiyao: the potential of an ohmic contact on diamond is its bias
+        contact_model = "Potential - {0}".format(GetContactBiasName(contact))
     else:
         contact_model = "Potential -{0} + ifelse(NetDoping >0, \
                         -Volt_thermal*log({1}/n_i), \
@@ -178,7 +209,6 @@ def PrintCurrents(device, contact):
     print out contact currents
     """
     # TODO add charge
-    contact_bias_name = GetContactBiasName(contact)
     electron_current= get_contact_current(device=device, contact=contact, equation=ece_name)
     hole_current    = get_contact_current(device=device, contact=contact, equation=hce_name)
     total_current   = electron_current + hole_current                                        
@@ -187,11 +217,11 @@ def PrintCurrents(device, contact):
 
 
 def CreateSRH(device, region, irradiation_model):
-    USRH="(Electrons*Holes - n_i^2)/(taup*(Electrons + n1) + taun*(Holes + p1))"
+    USRH = SRH.devsim(n="Electrons", p="Holes", n_i="n_i", n1="n1", p1="p1", tau_n="taun", tau_p="taup")
     Gn = "-ElectronCharge * (USRH+U_const)"
     Gp = "+ElectronCharge * (USRH+U_const)"
 
-    if irradiation_model != None:
+    if irradiation_model is not None:
         Gn = Gn + "-ElectronCharge * U_r"
         Gp = Gp + "+ElectronCharge * U_r"
 
@@ -209,14 +239,14 @@ def CreateSRH(device, region, irradiation_model):
     #CreateEdgeModelDerivatives(device,region,)
     
 
-def CreateECE(device, region, mu_n, impact_model):
+def CreateECE(device, region, mu_n, impact_ionization):
     CreateElectronCurrent(device, region, mu_n)
 
     NCharge = "-ElectronCharge * Electrons"
     CreateNodeModel(device, region, "NCharge", NCharge)
     CreateNodeModelDerivative(device, region, "NCharge", NCharge, "Electrons")
-    if impact_model != None:
-        CreateImpactGeneration(device, region, impact_model)
+    if impact_ionization is not None:
+        CreateImpactGeneration(device, region, impact_ionization)
         equation(device=device, region=region, name="ElectronContinuityEquation", variable_name="Electrons",
                 time_node_model = "NCharge",
                 edge_model="ElectronCurrent", variable_update="positive", node_model="ElectronGeneration",
@@ -227,13 +257,13 @@ def CreateECE(device, region, mu_n, impact_model):
                 edge_model="ElectronCurrent", variable_update="positive", node_model="ElectronGeneration",)
     
 
-def CreateHCE(device, region, mu_p, impact_model):
+def CreateHCE(device, region, mu_p, impact_ionization):
     CreateHoleCurrent(device, region, mu_p)
     PCharge = "ElectronCharge * Holes"
     CreateNodeModel(device, region, "PCharge", PCharge)
     CreateNodeModelDerivative(device, region, "PCharge", PCharge, "Holes")
-    if impact_model != None:
-        CreateImpactGeneration(device, region, impact_model)
+    if impact_ionization is not None:
+        CreateImpactGeneration(device, region, impact_ionization)
         equation(device=device, region=region, name="HoleContinuityEquation", variable_name="Holes",
                 time_node_model = "PCharge",
                 edge_model="HoleCurrent", variable_update="positive", node_model="HoleGeneration",
@@ -246,7 +276,7 @@ def CreateHCE(device, region, mu_p, impact_model):
 
 def CreatePE(device, region, irradiation_model):
     pne = "-ElectronCharge*kahan3(Holes, -Electrons, NetDoping)"
-    if irradiation_model != None:
+    if irradiation_model is not None:
         pne = "-ElectronCharge*kahan3(Holes, -Electrons, kahan3(NetDoping, TrappedHoles, -TrappedElectrons))"
 
     CreateNodeModel(device, region, "PotentialNodeCharge", pne)
@@ -258,19 +288,30 @@ def CreatePE(device, region, irradiation_model):
              time_node_model="", variable_update="log_damp",)
 
 
-def CreateSiliconDriftDiffusion(device, region, mu_n="mu_n", mu_p="mu_p", irradiation_model=None, irradiation_flux=1e15, impact_model=None,):
-    if irradiation_model != None:
+def CreateSiliconDriftDiffusion(device, region, mobility_model=None, irradiation_model=None, irradiation_flux=1e15, impact_model=None):
+    material = Material(
+        RASER_MATERIAL[get_material(device=device, region=region)],
+        mobility_model=mobility_model,
+        avalanche_model=impact_model,
+    )
+    if irradiation_model is not None:
         CreateIrradiation(device, region, label=irradiation_model, flux=irradiation_flux)
     else:
         CreateNodeModel(device, region, "TrappingRate_n", "0")
         CreateNodeModel(device, region, "TrappingRate_p", "0")
         # For carrier lifetime
 
-    CreatePE(device, region, irradiation_model)
+    # HPTM contributes its trap charge and recombination through the bulk
+    # callback, which can include the off-node derivatives of the projected field.
+    node_irradiation = None if irradiation_model == "Schwandt" else irradiation_model
+    CreatePE(device, region, node_irradiation)
+    CreateMobility(device, region, material.mobility)
     CreateBernoulli(device, region)
-    CreateSRH(device, region, irradiation_model)
-    CreateECE(device, region, mu_n, impact_model=impact_model)
-    CreateHCE(device, region, mu_p, impact_model=impact_model)
+    CreateSRH(device, region, node_irradiation)
+    CreateECE(device, region, "ElectronMobility", material.impact_ionization if impact_model is not None else None)
+    CreateHCE(device, region, "HoleMobility", material.impact_ionization if impact_model is not None else None)
+    if irradiation_model == "Schwandt":
+        register_hurkx_assembly(device, region)
 
 
 def CreateSiliconDriftDiffusionAtContact(device, region, contact, contact_type, is_circuit=False):
@@ -296,6 +337,10 @@ def CreateSiliconDriftDiffusionAtContact(device, region, contact, contact_type, 
         # The units of affinity and workfun are eV, assume q=1e to get the V
         contact_electrons_model = "Electrons - {0}".format(Equi_Electrons)
         contact_holes_model = "Holes - {0}".format(Equi_Holes)
+    elif get_material(device=device, region=region) == "Diamond":
+        # peiyao: an undoped diamond node at an ohmic contact holds CarrierFloor electrons and holes
+        contact_electrons_model = "Electrons - ifelse(abs(NetDoping) < 1, CarrierFloor, ifelse(NetDoping > 0, {0}, n_i^2/{1}))".format(celec_model, chole_model)
+        contact_holes_model = "Holes - ifelse(abs(NetDoping) < 1, CarrierFloor, ifelse(NetDoping < 0, {1}, n_i^2/{0}))".format(celec_model, chole_model)
     else:
         contact_electrons_model = ( "Electrons - ifelse(NetDoping > 0, {0}, n_i^2/{1})".format(celec_model, chole_model
             ))
@@ -351,14 +396,20 @@ def CreateOxidePotentialOnly(device, region, update_type="default"):
 
 
 #in the future, worry about workfunction
-def CreateOxideContact(device, region, contact):
-    set_parameter(name = "Permittivity", value=9.76*8.85e-14)
-    conteq="Permittivity *ElectricField"
+def CreateWeightingContact(device, contact):
+    """The contact holds the potential at its bias, without the built-in
+    potential of the doping under it: what a weighting potential asks for."""
+    set_parameter(name = "Permittivity", value=9.76 * VACUUM_PERMITTIVITY_F_PER_CM)
     contact_bias_name  = GetContactBiasName(contact)
     contact_model_name = GetContactNodeModelName(contact)
     eq = "Potential - {0}".format(contact_bias_name)
     CreateContactNodeModel(device, contact, contact_model_name, eq)
     CreateContactNodeModelDerivative(device, contact, contact_model_name, eq, "Potential")
+
+
+def CreateOxideContact(device, region, contact):
+    CreateWeightingContact(device, contact)
+    contact_model_name = GetContactNodeModelName(contact)
 
     #TODO: make everyone use dfield
     if not InEdgeModelList(device, region, contactcharge_edge):
@@ -389,29 +440,31 @@ def CreateSiliconSiliconInterface(device, interface):
     hname = CreateContinuousInterfaceModel(device, interface, "Holes")
     interface_equation(device=device, interface=interface, name="HoleContinuityEquation", interface_model=hname, type="continuous",)
 
-'''
-def CreateMobility(device, region):
+# The field the mobility takes on an edge, and the step of the forward
+# difference that gives its slope in that field for the Jacobian [V/cm].
+MOBILITY_FIELD = "abs(ElectricField)"
+MOBILITY_FIELD_STEP = "(1e-5*abs(ElectricField)+0.01)"
 
-    if not InEdgeModelList(device, region, "ElectricField"):
-        
-        CreateEdgeModel(device, region, "ElectricField", "(Potential@n0-Potential@n1)*EdgeInverseLength")
-        CreateEdgeModelDerivatives(device, region, "ElectricField", "(Potential@n0-Potential@n1)*EdgeInverseLength", "Potential")
 
-    # debugE = devsim.get_edge_model_values(device, region, "Eparallel")
-    # print("\n\n*********************************\n")
-    # print(debugE)
-    # print("\n*********************************\n\n")
+def CreateMobility(device, region, mobility):
+    """The mobilities of `mobility` of a Material: on the edges at the field
+    there, the mean of the mobilities at the net doping of the two ends; at
+    the nodes at zero field. The derivative of an edge mobility in the
+    potential at an end is its slope in the field, a forward difference,
+    times the derivative of the field."""
+    ahead = "({0}+{1})".format(MOBILITY_FIELD, MOBILITY_FIELD_STEP)
+    for name, carrier in (("Electron", "electron"), ("Hole", "hole")):
+        formula = mobility[carrier]
 
-    #mu_n = "{0} / (pow(1.0 + pow({1} * ElectricField /{2}, {3}), 1.0 / {4}))".format( str(n_lfm), str(n_lfm), str(n_vsatp), str(n_betap), str(n_betap))
-    mu_n = "n_lfm / (pow(1.0 + pow(n_lfm * 40.0 / n_vsatp, n_betap), 1.0 / n_betap))"
+        def at(field, end):
+            return "({0})".format(formula.devsim(T="T", N="NetDoping@" + end, E=field))
 
-    #mu_p = "{0} / (pow(1.0 + pow({1} * ElectricField /{2}, {3}), 1.0 / {4}))".format( str(p_lfm), str(p_lfm), str(p_vsatp), str(p_betap), str(p_betap))
-    mu_p = "p_lfm / (pow(1.0 + pow(p_lfm * 40.0 / p_vsatp, p_betap), 1.0/p_betap))"
-
-    CreateEdgeModel(device, region, "ElectronMobility", mu_n)
-    CreateEdgeModel(device, region, "HoleMobility", mu_p)
-
-    CreateEdgeModelDerivatives(device, region,"ElectronMobility", mu_n, "Potential")
-    CreateEdgeModelDerivatives(device, region, "HoleMobility", mu_p, "Potential")
-'''
-
+        edge = "0.5*({0}+{1})".format(at(MOBILITY_FIELD, "n0"), at(MOBILITY_FIELD, "n1"))
+        slope = "0.5*({0}+{1}-{2}-{3})/{4}".format(
+            at(ahead, "n0"), at(ahead, "n1"), at(MOBILITY_FIELD, "n0"), at(MOBILITY_FIELD, "n1"), MOBILITY_FIELD_STEP)
+        CreateEdgeModel(device, region, name + "Mobility", edge)
+        CreateEdgeModel(device, region, name + "MobilityFieldSlope", slope)
+        for end in ("n0", "n1"):
+            CreateEdgeModel(device, region, "{0}Mobility:Potential@{1}".format(name, end),
+                            "{0}MobilityFieldSlope*diff({1}, Potential@{2})".format(name, MOBILITY_FIELD, end))
+        CreateNodeModel(device, region, name + "LowFieldMobility", formula.devsim(T="T", N="NetDoping", E="0"))

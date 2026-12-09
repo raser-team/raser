@@ -1,0 +1,479 @@
+from __future__ import annotations
+
+import json
+import os
+import sys
+from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from raser.cli.raser import build_parser
+from raser.core.device.build_device import Detector
+from raser.core.device.build_device import device_json
+from raser.core.field.reading import Reading
+from raser.lifecycle import nodes
+from raser.lifecycle import workflow
+from raser.lifecycle.slices import Shared
+from raser.lifecycle.workflow import execute
+from raser.stages import chain
+from raser.stages import field
+from raser_bench.signal import WORKFLOW
+
+
+def _device(acceptors: str | None = None) -> dict[str, Any]:
+    device = device_json("HPK-Si-PiN")
+    device["bias"]["voltage"] = 200.0
+    if acceptors is not None:
+        device["doping"]["Acceptors"] = acceptors
+    return device
+
+
+def _read(device: dict[str, Any]) -> dict[str, Any]:
+    """What a solve of `device` reads from it: its dimension, its mobility
+    model, its acceptors and its solver settings."""
+    reading = Reading(Detector(device["det_name"], device))
+    reading.dimension
+    reading.mobility_model
+    reading.device_dict["doping"]["Acceptors"]
+    reading.device_dict.get("field", {}).get("solver")
+    return reading.read
+
+
+def _with_solver(device: dict[str, Any], interval: float) -> dict[str, Any]:
+    return {**device, "field": {"solver": {"saved_voltage_interval": interval}}}
+
+
+def _parsed(device: dict[str, Any], *words: str) -> dict[str, Any]:
+    """The options a job of the field command receives for `device`."""
+    argv = ["field", device["det_name"], *words]
+    parsed = vars(build_parser().parse_args(argv))
+    parsed["mode"] = parsed["mode"] or "full"
+    return {**parsed, "_argv": argv, "_run_path": "/no such folder", "_files": {"device": device}}
+
+
+@pytest.fixture
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
+    monkeypatch.setattr(workflow, "_commit", lambda: "abc")
+    return tmp_path
+
+
+@pytest.fixture
+def solved(project: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, list[Any]]:
+    """The biases read_of is called at (each call builds the device with devsim), and the folders the parts are solved in."""
+    seen: dict[str, list[Any]] = {"reads": [], "parts": [], "had_node_json": []}
+
+    def read_of(kwargs: dict[str, Any]) -> dict[str, Any]:
+        seen["reads"].append(kwargs["bias"])
+        return {"read": _read(kwargs["_files"]["device"])}
+
+    def parts(kwargs: dict[str, Any]) -> None:
+        seen["parts"].append(kwargs["_run_path"])
+        seen["had_node_json"].append((Path(kwargs["_run_path"]) / "node.json").is_file())
+
+    monkeypatch.setattr(field, "_read_of", read_of)
+    monkeypatch.setattr(field, "_parts", parts)
+    return seen
+
+
+def _node(
+    project: Path,
+    device: dict[str, Any],
+    *words: str,
+    state: str = "done",
+    solved: dict[str, list[float]] | None = None,
+    read: dict[str, Any] | None = None,
+) -> Path:
+    """A node of the field of `device` as the command `words` leaves it."""
+    inputs = {
+        "settings": field._settings(_parsed(device, *words), device),
+        "read": _read(device) if read is None else read,
+    }
+    folder = project / "field" / "nodes" / nodes.node_of(inputs)
+    part = nodes.start(folder, "field", inputs, {"code": "abc"})
+    record = nodes.read(part)
+    (part / "node.json").write_text(json.dumps({**record, "solved": solved or {}}))
+    if state == "done":
+        return nodes.finish(part)
+    os.replace(part, folder)  # a node that is still written: running
+    return folder
+
+
+def _settings(device: dict[str, Any], *words: str) -> dict[str, Any]:
+    return field._settings(_parsed(device, *words), device)
+
+
+# Deliberate change: find taking a node without comparing the recorded reading
+# with the device (`if not changed(...)` left out).
+def test_a_node_is_found_for_the_settings_when_what_it_read_from_the_device_is_still_there(
+    project: Path,
+) -> None:
+    device = _device()
+    folder = _node(project, device, "-bias", "200")
+
+    assert field.find(_settings(device, "-bias", "200"), device) == folder
+    assert field.find(_settings(_device("1e13"), "-bias", "200"), _device("1e13")) is None
+
+
+# Deliberate change: find taking a node in any state (the `state != "done"` test left out).
+def test_a_node_that_is_still_written_is_not_found(project: Path) -> None:
+    device = _device()
+    _node(project, device, "-bias", "200", state="running")
+
+    assert field.find(_settings(device, "-bias", "200"), device) is None
+
+
+# Deliberate change: find comparing only the voltage-free part of the settings
+# (`inputs.settings` compared without the voltage).
+def test_a_node_of_another_bias_is_not_found(project: Path) -> None:
+    device = _device()
+    _node(project, device, "-bias", "200")
+
+    assert field.find(_settings(device, "-bias", "300"), device) is None
+
+
+# Deliberate change: solve asking read_of again when the node is there
+# (find skipped), or the node named without what was read.
+def test_the_first_solve_builds_the_device_once_to_name_the_node_the_second_finds_the_node_by_its_reading(
+    project: Path, solved: dict[str, list[Any]]
+) -> None:
+    """The first solve calls read_of once, which builds the device with devsim, and
+    names the node by the settings and what the build read. The second solve does
+    not call read_of: it still compares the reading kept in node.json with the
+    device file (find), without devsim, and solves the parts in the node it found."""
+    device = _device()
+    parsed = _parsed(device, "-bias", "200")
+    name = nodes.node_of({"settings": field._settings(parsed, device), "read": _read(device)})
+    folder = project / "field" / "nodes" / name
+
+    field.solve(parsed)
+
+    assert solved["reads"] == [200.0]
+    assert solved["parts"] == [str(folder) + ".part"]
+    assert solved["had_node_json"] == [True]
+    assert nodes.read(folder)["state"] == "done"
+    assert not list((project / "field" / "nodes").glob("*.part"))
+
+    field.solve(parsed)
+
+    assert solved["reads"] == [200.0]
+    assert solved["parts"] == [str(folder) + ".part", str(folder)]
+
+
+# Deliberate change: find without the test of the name of the folder.
+def test_a_node_that_is_finished_and_not_yet_named_is_not_found(project: Path) -> None:
+    device = _device()
+    folder = _node(project, device, "-bias", "200")
+    os.replace(folder, folder.with_name(folder.name + ".part"))  # as nodes.finish leaves it before it names it
+
+    assert field.find(_settings(device, "-bias", "200"), device) is None
+
+
+# Deliberate change: find without the rule for the nodes that did not note
+# the solver settings (the `"field" not in read["keys"]` test left out), or
+# with it only for a device that gives solver settings; the reading without
+# the solver settings is test_field_read_of's.
+def test_a_node_is_the_field_of_the_solver_settings_it_was_solved_with(project: Path) -> None:
+    device = _device()
+    coarse, finer = _with_solver(device, 50.0), _with_solver(device, 25.0)
+    folder = _node(project, coarse, "-bias", "200")
+
+    assert field.find(_settings(coarse, "-bias", "200"), coarse) == folder
+    assert field.find(_settings(finer, "-bias", "200"), finer) is None
+    assert field.find(_settings(device, "-bias", "200"), device) is None
+
+    # a node solved before the solver settings were noted does not say which it was solved with
+    before = _read(device)
+    del before["keys"]["field"]
+    _node(project, device, "-bias", "200", read=before)
+    assert field.find(_settings(device, "-bias", "200"), device) is None
+    plain = _node(project, device, "-bias", "200")
+    assert field.find(_settings(device, "-bias", "200"), device) == plain
+
+
+# Deliberate change: find without the rule for the DEVSIM nodes that did not
+# note the mobility model (the `"mobility_model" not in read["attributes"]`
+# test left out), or with it for TCAD imports or the HEMT transport solve too.
+def test_a_devsim_node_is_the_field_of_the_mobility_model_it_was_solved_with(project: Path) -> None:
+    selberherr = _device()
+    reggiani = {**selberherr, "mobility_model": "Reggiani"}
+    before = _read(selberherr)
+    del before["attributes"]["mobility_model"]  # as a solve before the Material mobility left it
+
+    # an old node is the field of neither model, the default one included
+    _node(project, selberherr, "-bias", "200", read=before)
+    assert field.find(_settings(selberherr, "-bias", "200"), selberherr) is None
+    assert field.find(_settings(reggiani, "-bias", "200"), reggiani) is None
+
+    # a node that noted the model is the field of that model alone
+    noted = _node(project, selberherr, "-bias", "200")
+    assert field.find(_settings(selberherr, "-bias", "200"), selberherr) == noted
+    assert field.find(_settings(reggiani, "-bias", "200"), reggiani) is None
+
+    # an imported field does not take the mobility of the device
+    imported = {**_settings(selberherr, "-bias", "300"), "imported": "sha256:tdr", "flip": False}
+    inputs = {"settings": imported, "read": before}
+    part = nodes.start(project / "field" / "nodes" / nodes.node_of(inputs), "field", inputs, {"code": "abc"})
+    tcad = nodes.finish(part)
+    assert field.find(imported, selberherr) == tcad
+
+    # nor does the HEMT transport solve
+    hemt = device_json("AlGaN_GaN_HEMT_TRANSPORT_V1")
+    reading = Reading(Detector(hemt["det_name"], hemt))
+    reading.device_dict.get("hemt_physics", {}).get("transport_model")
+    reading.device_dict.get("field", {}).get("solver")
+    assert "mobility_model" not in reading.read["attributes"]
+    hemt_node = _node(project, hemt, read=reading.read)
+    assert field.find(_settings(hemt), hemt) == hemt_node
+
+
+# Deliberate change: _flux_of_run giving the flux without asking for the model.
+def test_a_flux_is_refused_for_a_device_without_an_irradiation_model(project: Path) -> None:
+    device = _device()
+    irradiated = {**_parsed(device, "-bias", "200"), "irradiation_flux": 1e15}
+
+    with pytest.raises(ValueError, match="HPK-Si-PiN has no irradiation_model.*1e\\+15"):
+        field._settings(irradiated, device)
+    with pytest.raises(ValueError, match="no irradiation_model"):
+        field.ready({"mode": "full", "irradiation_flux": 1e15}, {"device": device})
+    assert not (project / "field").exists()
+    assert field._settings({**irradiated, "irradiation_flux": 0.0}, device)["irradiation_flux"] == 0
+
+
+# Deliberate change: solve importing into the node it found (the `already
+# solved` branch left out), or _settings taking the bias of the device.
+@pytest.mark.devsim
+def test_an_imported_field_is_named_by_the_bias_of_its_file_and_is_imported_once(
+    project: Path, solved: dict[str, list[Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tdr = project / "solved.tdr"
+    tdr.write_bytes(b"a solution at -210 V")
+    monkeypatch.setattr("raser.core.field.tcad.bias_of", lambda tdr, electrode, asked=None: -210.0)
+    device = _device()
+
+    field.solve(_parsed(device, "-ext", str(tdr)))
+    node = (project / "field" / "points" / "voltage_-210").resolve()
+    (node / "weightingfield" / "top").mkdir(parents=True)
+    for name in ("Potential_-210V.pkl", "Capacitance_-210V.json"):  # of its electrode, as an import writes them
+        (node / "weightingfield" / "top" / name).touch()
+    field.solve(_parsed(device, "-ext", str(tdr)))
+
+    assert nodes.read(node)["inputs"]["settings"]["voltage"] == -210
+    assert solved["parts"] == [str(node) + ".part"]
+
+
+def _slab_from_tdr(_tdr: str, converted: str) -> str:
+    """In place of tdr_import.import_tdr: 10 um of silicon between the
+    electrodes top and bottom, whose 4 um at the back conduct."""
+    import devsim
+    import numpy as np
+
+    devsim.create_1d_mesh(mesh="slab")
+    devsim.add_1d_mesh_line(mesh="slab", pos=0.0, ps=1.0, tag="top")
+    devsim.add_1d_mesh_line(mesh="slab", pos=10.0, ps=1.0, tag="bottom")
+    devsim.add_1d_contact(mesh="slab", name="top", tag="top", material="metal")
+    devsim.add_1d_contact(mesh="slab", name="bottom", tag="bottom", material="metal")
+    devsim.add_1d_region(mesh="slab", material="Silicon", region="bulk", tag1="top", tag2="bottom")
+    devsim.finalize_mesh(mesh="slab")
+    devsim.create_device(mesh="slab", device="slab")
+    x = np.array(devsim.get_node_model_values(device="slab", region="bulk", name="x"))
+    at_the_back = x >= 6.0
+    for name, values in (
+        ("eDensity", np.full(len(x), 1e2)),
+        ("hDensity", np.where(at_the_back, 1e19, 1e2)),
+        ("DopingConcentration", np.where(at_the_back, -1e19, -1e12)),
+        ("eMobility", np.full(len(x), 1450.0)),
+        ("hMobility", np.full(len(x), 500.0)),
+    ):
+        devsim.node_solution(device="slab", region="bulk", name=name)
+        devsim.set_node_values(device="slab", region="bulk", name=name, values=[float(value) for value in values])
+    Path(converted).write_text("the converted mesh")
+    return "slab"
+
+
+# Deliberate change: solve taking an imported node for whole by its name
+# alone (the `_weighting_written` branch left out): `already solved`, and the
+# readout then finds no Capacitance_200V.json.
+@pytest.mark.devsim
+def test_an_imported_field_without_the_capacitances_of_its_electrode_gets_them_from_the_same_file(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from raser.core.field import tcad
+    from raser.core.field.circuit_parameters import VACUUM_PERMITTIVITY_F_CM
+
+    tdr = project / "solved.tdr"
+    tdr.write_bytes(b"a solution at 200 V")
+    monkeypatch.setattr(tcad, "bias_of", lambda tdr, electrode, asked=None: 200.0)
+    monkeypatch.setattr(tcad, "import_tdr", _slab_from_tdr)
+    device = _device()
+    # as an import left it before the capacitances of an electrode were written
+    folder = _node(project, device, "-ext", str(tdr), solved={"potential": [200.0], "weighting": [200.0]})
+    potential = folder / "weightingfield" / "top" / "Potential_200V.pkl"
+    potential.parent.mkdir(parents=True)
+    potential.write_bytes(b"the potential of the earlier import")
+    (folder / "converted.devsim").write_text("the mesh of the earlier import")
+
+    field.solve(_parsed(device, "-ext", str(tdr)))
+
+    stored = json.loads(potential.with_name("Capacitance_200V.json").read_text())
+    assert (stored["of"], stored["unit"]) == ("top", "F/cm^2")
+    # of the 6 um of silicon that do not conduct
+    assert stored["total"] == pytest.approx(VACUUM_PERMITTIVITY_F_CM * 11.9 / 6e-4, rel=1e-6, abs=0)
+    assert potential.read_bytes() == b"the potential of the earlier import"
+    assert (folder / "converted.devsim").read_text() == "the mesh of the earlier import"
+    assert "already solved" not in capsys.readouterr().out
+
+    field.solve(_parsed(device, "-ext", str(tdr)))
+
+    assert "already solved" in capsys.readouterr().out
+
+
+# Deliberate change: _write_weighting opening Capacitance_200V.json itself
+# (`written_whole` left out): what the write that fails leaves under that name
+# makes the node ready, and the next import finds no file to write.
+@pytest.mark.devsim
+def test_an_import_that_fails_while_it_writes_the_capacitances_leaves_no_file_and_the_next_one_writes_them(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from raser.core.field import tcad
+    from raser.core.field.circuit_parameters import VACUUM_PERMITTIVITY_F_CM
+
+    tdr = project / "solved.tdr"
+    tdr.write_bytes(b"a solution at 200 V")
+    monkeypatch.setattr(tcad, "bias_of", lambda tdr, electrode, asked=None: 200.0)
+    monkeypatch.setattr(tcad, "import_tdr", _slab_from_tdr)
+    device = _device()
+    parsed = _parsed(device, "-ext", str(tdr))
+    # as an import left it before the capacitances of an electrode were written
+    folder = _node(project, device, "-ext", str(tdr), solved={"potential": [200.0], "weighting": [200.0]})
+    of_top = folder / "weightingfield" / "top"
+    of_top.mkdir(parents=True)
+    (of_top / "Potential_200V.pkl").write_bytes(b"the potential of the earlier import")
+
+    def no_space_left(stored: dict[str, Any], stream: Any, **_: Any) -> None:
+        stream.write('{"unit": "F/cm^2", "of": "top", "tot')
+        raise OSError("No space left on device")
+
+    with monkeypatch.context() as failing:
+        failing.setattr(tcad, "json", SimpleNamespace(dump=no_space_left, dumps=json.dumps, loads=json.loads))
+        with pytest.raises(OSError, match="No space left on device"):
+            field.solve(parsed)
+
+    assert [path.name for path in of_top.iterdir()] == ["Potential_200V.pkl"]
+    assert field.ready(parsed, {"device": device}) is None
+
+    field.solve(parsed)
+
+    stored = json.loads((of_top / "Capacitance_200V.json").read_text())
+    # of the 6 um of silicon that do not conduct
+    assert stored["total"] == pytest.approx(VACUUM_PERMITTIVITY_F_CM * 11.9 / 6e-4, rel=1e-6, abs=0)
+    assert field.ready(parsed, {"device": device}) == folder
+
+
+# Deliberate change: point_name always writing the flux.
+def test_the_point_of_a_field_is_named_by_its_bias_and_by_a_flux_that_is_not_the_one_of_the_device() -> None:
+    device = {**_device(), "irradiation": {"irradiation_model": "Perugia", "irradiation_flux": 0.0}}
+
+    assert field.point_name(_settings(device, "-bias", "200"), device) == "voltage_200"
+    irradiated = field._settings({**_parsed(device, "-bias", "200"), "irradiation_flux": 1e15}, device)
+    assert field.point_name(irradiated, device) == "irradiation_flux_1e+15_voltage_200"
+
+
+# Deliberate change: _view linking an absolute path, or writing the node of the
+# table row from the old node when a point is solved again.
+def test_the_point_is_a_relative_link_to_its_node_and_follows_the_node_of_a_changed_device(
+    project: Path, solved: dict[str, list[Any]]
+) -> None:
+    device = _device()
+    field.solve(_parsed(device, "-bias", "200"))
+    link = project / "field" / "points" / "voltage_200"
+    first = link.resolve()
+
+    assert link.is_symlink() and not os.path.isabs(os.readlink(link))
+    assert first.parent == (project / "field" / "nodes").resolve() and first.is_dir()
+    table = json.loads((project / "field" / "points.json").read_text())
+    assert table == {
+        "voltage_200": {
+            "values": {"voltage": 200, "irradiation_flux": 0, "mode": "full"},
+            "node": first.name,
+        }
+    }
+
+    changed = _device("1e13")  # a value the solve read is another now
+    field.solve(_parsed(changed, "-bias", "200"))
+
+    assert link.resolve() != first and link.resolve().is_dir()
+    assert first.is_dir()
+    table = json.loads((project / "field" / "points.json").read_text())
+    assert table["voltage_200"]["node"] == link.resolve().name
+
+
+# Deliberate change: ready asking only for the potential at the bias
+# (the weighting field left out of the test), or taking the weighting field
+# from node.json alone (`_weighting_written` left out), or _weighting_written
+# asking for the potential of the electrode alone.
+def test_a_node_is_ready_when_it_has_the_field_and_the_weighting_field_of_its_electrode_at_the_bias(
+    project: Path,
+) -> None:
+    device = _device()
+    folder = _node(project, device, "-bias", "200", solved={"potential": [0.0, 200.0], "weighting": [100.0]})
+
+    assert field.ready({"mode": "full"}, {"device": device}) is None
+
+    record = nodes.read(folder)
+    record["solved"]["weighting"].append(200.0)  # listed by a solve that stopped before its file
+    (folder / "node.json").write_text(json.dumps(record))
+
+    assert field.ready({"mode": "full"}, {"device": device}) is None
+
+    (folder / "weightingfield" / "top").mkdir(parents=True)
+    (folder / "weightingfield" / "top" / "Potential_200V.pkl").touch()
+
+    # as a solve left it before the capacitances of an electrode were written
+    assert field.ready({"mode": "full"}, {"device": device}) is None
+
+    (folder / "weightingfield" / "top" / "Capacitance_200V.json").touch()
+
+    assert field.ready({"mode": "full"}, {"device": device}) == folder
+
+
+# Deliberate change: _write_points not linking the shared slices (the loop over
+# the shared slices left out), or writing another node into points.json.
+def test_the_view_of_an_experiment_links_the_field_node_of_each_point_and_names_it_in_points_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, signal_config
+) -> None:
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path / "dev"))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(workflow, "_commit", lambda: "abc")
+    monkeypatch.setattr(workflow, "device_json", lambda name: {"det_name": name, "bias": {"voltage": 200.0}})
+    monkeypatch.setitem(sys.modules, "raser.core.seeding", SimpleNamespace(seed_generators=lambda seed: None))
+    monkeypatch.setattr(
+        workflow, "_own_process", lambda flow, kwargs, words: workflow._run_job(flow, {**kwargs, "job_dir": words[-1]})
+    )
+    fields = {}
+    for voltage in (100, 300):
+        fields[voltage] = tmp_path / "fields" / f"{voltage}" / "field" / "nodes" / f"node{voltage:09d}"
+        fields[voltage].mkdir(parents=True)
+    shared = Shared(
+        ready=lambda options, files: fields[int(options["voltage"])],
+        start=lambda kwargs, options, files: None,
+        stamp=lambda options, files: str(options["voltage"]),
+    )
+    pieces = tuple(
+        replace(piece, run=lambda options: None, shared=shared if piece.shared else None) for piece in chain.SLICES
+    )
+    toy = replace(WORKFLOW, slices=pieces, analysis=None)
+    kwargs: dict[str, Any] = {"det_name": "dev", "jobs": None, "batch": False, "mem": 1, "seed": 1}
+    kwargs.update(dry_run=False, _entry_command_prefix=("signal",))
+    root = tmp_path / "dev" / "signal"
+    signal_config(root, "dev", scan={"field.voltage": [100, 300]})
+
+    execute(toy, kwargs)
+    table = json.loads((root / "points.json").read_text())
+    for voltage in (100, 300):
+        point = f"voltage_{voltage}"
+        assert (root / "points" / point / "field").resolve() == fields[voltage].resolve()
+        assert table[point]["nodes"]["field"] == fields[voltage].name

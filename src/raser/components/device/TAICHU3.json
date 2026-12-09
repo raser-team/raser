@@ -1,6 +1,7 @@
 {
-    "det_name" : "Taichu3",
+    "det_name" : "TAICHU3",
     "det_model" : "pixel",
+    "electrodes" : "pixel",
     "material" : "Si",
 
     "l_x" : 1500,
@@ -11,6 +12,8 @@
     "p_y" : 25.0,
     "x_ele_num" : 60,
     "y_ele_num" : 60,
+    "e_width_x" : 10.0,
+    "e_width_y" : 10.0,
 
     "doping":{
         "Acceptors" : "1e12",
@@ -33,23 +36,5 @@
     "default_dimension" : 3,
     "read_out_contact" : [{"x_span":1, "y_span":1, "name":"top"}],
     "field_shift_x" : 25,
-    "field_shift_y" : 25,
-
-    "mesh" : {
-        "gmsh_mesh":{
-            "file" : "foo.msh",
-            "region" : [
-                {
-                    "material" : "Silicon", 
-                    "region" : "TAICHU3", 
-                    "tag1" : "top", 
-                    "tag2" : "bot"
-                }
-            ],
-            "contact" : [
-                {"name" : "top", "tag" : "top", "material" : "metal"},
-                {"name" : "bot", "tag" : "bot", "material" : "metal"}
-            ]
-        }
-    }
+    "field_shift_y" : 25
 }

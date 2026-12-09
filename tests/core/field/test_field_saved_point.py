@@ -1,0 +1,102 @@
+from __future__ import annotations
+
+import devsim
+import pytest
+
+from raser.core.field.saved_point import load_point
+from raser.core.field.saved_point import save_point
+
+pytestmark = pytest.mark.devsim
+
+
+def _bar(device: str) -> None:
+    devsim.create_1d_mesh(mesh=device)
+    devsim.add_1d_mesh_line(mesh=device, pos=0.0, ps=0.1, tag="left")
+    devsim.add_1d_mesh_line(mesh=device, pos=1.0, ps=0.1, tag="right")
+    devsim.add_1d_contact(mesh=device, name="left", tag="left", material="metal")
+    devsim.add_1d_contact(mesh=device, name="right", tag="right", material="metal")
+    devsim.add_1d_region(mesh=device, material="Silicon", region="bar", tag1="left", tag2="right")
+    devsim.finalize_mesh(mesh=device)
+    devsim.create_device(mesh=device, device=device)
+
+
+def test_a_saved_point_read_back_evaluates_a_model_on_the_parameters_it_was_saved_with(
+    tmp_path,
+) -> None:
+    _bar("saved")
+    # a model on a parameter of each kind, none of which create_parameter knows
+    devsim.set_parameter(name="of_everything", value=2.0)
+    devsim.set_parameter(device="saved", name="of_the_device", value=3.0)
+    devsim.set_parameter(device="saved", region="bar", name="of_the_region", value=5.0)
+    devsim.node_model(
+        device="saved", region="bar", name="product", equation="of_everything*of_the_device*of_the_region"
+    )
+    save_point("saved", tmp_path / "1.0V.devsim")
+
+    # devsim forgets the device and its parameters; the global one is left at another value
+    devsim.delete_device(device="saved")
+    devsim.delete_mesh(mesh="saved")
+    devsim.set_parameter(name="of_everything", value=7.0)
+    load_point("saved", tmp_path / "1.0V.devsim")
+
+    values = devsim.get_node_model_values(device="saved", region="bar", name="product")
+    assert values == pytest.approx([30.0] * len(values), rel=1e-12, abs=0)
+
+
+def test_a_point_saved_without_its_parameters_is_an_error_that_says_to_solve_again(tmp_path) -> None:
+    _bar("bare")
+    devsim.write_devices(file=str(tmp_path / "1.0V.devsim"), type="devsim")
+
+    devsim.delete_device(device="bare")
+    devsim.delete_mesh(mesh="bare")
+    with pytest.raises(FileNotFoundError, match=r"1\.0V\.parameters\.json.*solved again"):
+        load_point("bare", tmp_path / "1.0V.devsim")
+
+
+def test_a_saved_point_whose_electrons_underflowed_gives_its_capacitance(tmp_path) -> None:
+    from raser.core.device.build_device import Detector
+    from raser.core.field import saved_point, solver_section
+
+    solver_section._forget_devices()  # a saved point holds one device
+    folder = tmp_path / "field"
+    kwargs = {"target": "HPK-Si-PiN", "cv": None, "wf": False, "noise": False}
+    solver_section.main({**kwargs, "irradiation_flux": None, "bias": 10.0, "_field_directory": str(folder)})
+    # as a saved point of an undoped diamond reads back: some densities 0
+    electrons = devsim.get_node_model_values(device="HPK-Si-PiN", region="HPK-Si-PiN", name="Electrons")
+    zeros = [0.0] * 5 + list(electrons[5:])
+    devsim.set_node_values(device="HPK-Si-PiN", region="HPK-Si-PiN", name="Electrons", values=zeros)
+    save_point("HPK-Si-PiN", folder / "10.0V.devsim")
+    solver_section._forget_devices()
+
+    specific, _ = saved_point.capacitance(Detector("HPK-Si-PiN"), folder, 10.0, solver_section.SOLVER)
+
+    assert specific > 0
+    solver_section._forget_devices()
+
+
+def test_a_saved_point_has_one_capacitance_under_any_excitation(tmp_path) -> None:
+    from raser.core.device.build_device import Detector
+    from raser.core.field import saved_point, solver_section
+
+    solver_section._forget_devices()  # a saved point holds one device
+    folder = tmp_path / "field"
+    kwargs = {"target": "HPK-Si-PiN", "cv": None, "wf": False, "noise": False}
+    solver_section.main({**kwargs, "irradiation_flux": None, "bias": 10.0, "_field_directory": str(folder)})
+    solver_section._forget_devices()
+
+    # at 100 kHz, where the admittance is 1e4 times what the solve of devsim
+    # is off by, about 1e-8 S/cm^2
+    specific = []
+    for real_v, imaginary_v in ((1.0, 0.0), (0.0, 2.0), (0.3, -0.4)):
+        ac = {"real": real_v, "imaginary": imaginary_v, "frequency": 1e5}
+        solved, _ = saved_point.capacitance(
+            Detector("HPK-Si-PiN"), folder, 10.0, {**solver_section.SOLVER, "ac": ac}
+        )
+        specific.append(solved)
+        solver_section._forget_devices()
+
+    # 50 um of silicon, depleted: 11.9 x 8.854e-14 F/cm / 50 um = 211 pF/cm^2
+    assert specific[0] == pytest.approx(211.0, rel=0.1, abs=0)
+    # an excitation turned by a right angle and doubled is the same solve
+    assert specific[1] == pytest.approx(specific[0], rel=1e-9, abs=0)
+    assert specific[2] == pytest.approx(specific[0], rel=1e-3, abs=0)

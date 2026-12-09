@@ -1,0 +1,57 @@
+{
+    "det_name" : "SCIPP-DJ-LGAD-1D",
+    "det_model" : "lgad",
+    "material" : "Si",
+    "comment" : "1D design based on Y. Zhao, S. Ayyoub et al., J. Phys. Conf. Ser. 2374 (2022) 012171, arXiv:2101.00511. The Table 1 nominal peak of 3.0e16 cm^-3 gave a MIP gain of 1.79 at 300 V in a previous 1D RASER DEVSIM calculation with vanOverstraeten. Both gain-layer peaks are calibrated to 4.0e16 cm^-3. At 300 V, the refined mesh gives a peak field of 314.6 kV/cm and MIP gain of 7.57 (approximately 310 kV/cm and 11.3 in Figs. 3 and 5, respectively). The 1D model omits the lateral structure and p-stop.",
+
+    "l_x" : 1300,
+    "l_y" : 1300,
+    "l_z" : 50,
+
+    "doping":{
+        "Acceptors" : "4.0e16*exp(-0.5*pow((x-5.5e-4)/(0.17e-4),2)) + 3.0e12*(step((49e-4)-x)-step(5.5e-4-x)) + 1.0e19*(step((50e-4)-x)-step((49e-4)-x))",
+        "Donors" : "1.0e19*step(1e-4-x) + 3.0e12*(step((4.0e-4)-x)-step(1e-4-x)) + 4.0e16*exp(-0.5*pow((x-4.0e-4)/(0.17e-4),2))"
+    },
+
+    "bias" : {
+        "electrode" : "top",
+        "voltage" : 300.0
+    },
+
+    "temperature" : 300.0,
+
+    "avalanche_model" : "vanOverstraeten",
+    "enable_gain" : true,
+
+    "area_factor" : 0.0169,
+    "default_dimension" : 1,
+    "read_out_contact" : [{"x_span":0, "y_span":0, "name":"top"}],
+    "field_shift_x" : 0,
+
+    "mesh" : {
+        "1D_mesh" : {
+            "mesh_line" : [
+                {"pos" : 0,       "ps" : 5e-5, "tag" : "top"},
+                {"pos" : 0.5e-4,  "ps" : 1e-5, "tag" : "nplus_mid"},
+                {"pos" : 1e-4,    "ps" : 1e-5, "tag" : "nplus_end"},
+                {"pos" : 3.5e-4,  "ps" : 5e-6, "tag" : "gain_mesh_start"},
+                {"pos" : 6.0e-4,  "ps" : 5e-6, "tag" : "gain_mesh_end"},
+                {"pos" : 25e-4,   "ps" : 5e-5, "tag" : "lower_bulk_mid"},
+                {"pos" : 49e-4,   "ps" : 1e-5, "tag" : "pplus_start"},
+                {"pos" : 50e-4,   "ps" : 1e-5, "tag" : "bot"}
+            ],
+            "region" : [
+                {
+                    "material" : "Silicon",
+                    "region" : "SCIPP-DJ-LGAD-1D",
+                    "tag1" : "top",
+                    "tag2" : "bot"
+                }
+            ],
+            "contact" : [
+                {"name" : "top", "tag" : "top", "material" : "metal"},
+                {"name" : "bot", "tag" : "bot", "material" : "metal"}
+            ]
+        }
+    }
+}

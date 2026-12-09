@@ -1,0 +1,8 @@
+{
+  "workflow": "telescope taichu_v1",
+  "set": {
+    "events_per_job": 1000,
+    "mode": "full"
+  },
+  "scan": {}
+}

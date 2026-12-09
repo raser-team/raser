@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import math
+import os
 import re
+from contextlib import contextmanager
 from pathlib import Path
 
 
@@ -20,6 +22,43 @@ def field_pickle_name(prefix, voltage):
 
 def field_pickle_path(directory, prefix, voltage):
     return Path(directory) / field_pickle_name(prefix, voltage)
+
+
+@contextmanager
+def written_whole(path, mode="w"):
+    """Open `path` to be written, as <name>.part beside it: the file takes
+    its name when the block ends. A block that raises leaves no <name>.part,
+    and what `path` held before, a file or none, stays as it was."""
+    path = Path(path)
+    part = path.with_name(path.name + ".part")
+    try:
+        with open(part, mode, encoding=None if "b" in mode else "utf-8") as stream:
+            yield stream
+        os.replace(part, path)
+    except BaseException:
+        part.unlink(missing_ok=True)
+        raise
+
+
+def weighting_contacts(device_dict):
+    """The mesh contacts the weighting potential is solved for, each of which
+    stores Capacitance_<V>V.json beside it.
+
+    A device with a resistive layer has one: the contact of the layer, a plane
+    electrode to the carriers. Any other device has its readout contacts. Of
+    the layer only the key contact is read: its sheet resistance is not what
+    a field is solved from.
+    """
+    layer = device_dict.get("resistive_layer")
+    if layer is None:
+        return [contact["name"] for contact in device_dict["read_out_contact"]]
+    contact = layer.get("contact")
+    if not contact:
+        raise ValueError(
+            f"The device {device_dict.get('det_name')} has a resistive layer but not the key "
+            "resistive_layer.contact, the name of the mesh contact the layer lies on"
+        )
+    return [contact]
 
 
 def resolve_field_pickle(directory, prefix, voltage):

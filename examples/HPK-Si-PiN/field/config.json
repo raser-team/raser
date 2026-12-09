@@ -1,0 +1,9 @@
+{
+  "workflow": "field",
+  "device": "HPK-Si-PiN",
+  "set": {
+    "irradiation_flux": null,
+    "mode": "full"
+  },
+  "scan": {}
+}

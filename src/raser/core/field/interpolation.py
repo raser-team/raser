@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from numbers import Integral
 from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
@@ -25,18 +26,45 @@ def interpolate_2d(data: Mapping[str, Any]):
 
 def _interpolation_bins_3d(
     bins: Mapping[str, int] | None,
+    axes: Sequence[str],
 ) -> tuple[int, int, int]:
     values = {"x": 30, "y": 30, "z": 30}
     if bins is not None:
+        if not isinstance(bins, Mapping):
+            raise ValueError("3D interpolation bins must be a mapping by axis name")
         unknown = set(bins) - set(values)
         if unknown:
             raise ValueError(
-                f"Unknown interpolation axes: {', '.join(sorted(unknown))}"
+                f"Unknown interpolation axes: {', '.join(sorted(map(str, unknown)))}"
             )
+        if any(
+            isinstance(count, bool) or not isinstance(count, Integral)
+            for count in bins.values()
+        ):
+            raise ValueError("3D interpolation bin counts must be integers")
         values.update({axis: int(count) for axis, count in bins.items()})
     if any(count < 2 for count in values.values()):
         raise ValueError("3D interpolation requires at least two bins per axis")
-    return values["x"], values["y"], values["z"]
+    first, second, third = axes
+    return values[first], values[second], values[third]
+
+
+def resampled_axes_3d(
+    points: np.ndarray,
+    bins: Mapping[str, int] | None,
+    *,
+    axes: Sequence[str] = ("x", "y", "z"),
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return equally spaced resampling nodes in the order of the point columns."""
+    points = np.asarray(points, dtype=np.float64)
+    counts = _interpolation_bins_3d(bins, axes)
+    first, second, third = (
+        np.linspace(np.min(points[:, axis]), np.max(points[:, axis]), counts[axis])
+        for axis in range(3)
+    )
+    if any(axis_values[0] == axis_values[-1] for axis_values in (first, second, third)):
+        raise ValueError("3D interpolation point cloud must span every axis")
+    return first, second, third
 
 
 def _idw_grid_3d(
@@ -64,7 +92,16 @@ def interpolate_3d(
     data: Mapping[str, Any],
     *,
     bins: Mapping[str, int] | None = None,
+    axes: Sequence[str] = ("x", "y", "z"),
 ):
+    """Interpolate a 3D field with points and queries in the given axis order."""
+    if (
+        not isinstance(axes, Sequence)
+        or isinstance(axes, str)
+        or len(axes) != 3
+        or any(axis not in axes for axis in ("x", "y", "z"))
+    ):
+        raise ValueError("3D interpolation axes must contain x, y and z exactly once")
     points = np.asarray(data["points"], dtype=np.float64)
     values = np.asarray(data["values"], dtype=np.float64)
     if points.ndim != 2 or points.shape[1] != 3:
@@ -80,25 +117,19 @@ def interpolate_3d(
     if np.all(values == values[0]):
         constant = float(values[0])
         return lambda x, y, z: constant
-    axes = tuple(np.unique(points[:, axis]) for axis in range(3))
-    expected = np.prod([len(axis) for axis in axes])
+    grid_axes = tuple(np.unique(points[:, axis]) for axis in range(3))
+    expected = np.prod([len(axis) for axis in grid_axes])
     if len(points) == expected and len(np.unique(points, axis=0)) == len(points):
         indices = tuple(
-            np.searchsorted(axes[axis], points[:, axis]) for axis in range(3)
+            np.searchsorted(grid_axes[axis], points[:, axis]) for axis in range(3)
         )
-        grid = np.empty(tuple(len(axis) for axis in axes), dtype=np.float64)
+        grid = np.empty(tuple(len(axis) for axis in grid_axes), dtype=np.float64)
         grid[indices] = values
     else:
-        counts = _interpolation_bins_3d(bins)
-        axes = tuple(
-            np.linspace(np.min(points[:, axis]), np.max(points[:, axis]), counts[axis])
-            for axis in range(3)
-        )
-        if any(axis_values[0] == axis_values[-1] for axis_values in axes):
-            raise ValueError("3D interpolation point cloud must span every axis")
-        grid = _idw_grid_3d(points, values, axes)
+        grid_axes = resampled_axes_3d(points, bins, axes=axes)
+        grid = _idw_grid_3d(points, values, grid_axes)
     interpolator = RegularGridInterpolator(
-        axes,
+        grid_axes,
         grid,
         method="linear",
         bounds_error=True,

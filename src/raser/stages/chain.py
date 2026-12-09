@@ -1,0 +1,629 @@
+"""The slices of the chain, from the deposits to the reconstruction, put together for an experiment.
+
+Building the command line imports this file: it loads nothing heavy. The
+slices import their stage when they run.
+"""
+
+from functools import partial
+
+from raser.components.loader import load_component
+from raser.components.loader import read_g4setup
+from raser.core.deposit.source_pose import SOURCE_PLACEMENT_KEYS, source_points
+from raser.lifecycle.experiment import ONE
+from raser.lifecycle.experiment import Experiment
+from raser.lifecycle.slices import Shared
+from raser.lifecycle.slices import Slice
+from raser.lifecycle.workflow import Workflow
+from raser.stages import field
+from raser.supports.paths import examples_root
+from raser.supports.paths import project_of
+from raser.supports.paths import project_root
+from raser.supports.paths import project_root_context
+from raser.supports.paths import work_root
+
+SECTIONS = ("field", "deposit", "current", "readout", "digitizer", "trigger", "reconstruction", "analysis")
+# What is measured is set up to the readout; from the digitizer on the events are analysed.
+SCANNED = ("field", "deposit", "current", "readout")
+KEYS = (
+    "field.voltage",
+    "field.irradiation_flux",
+    "field.mode",
+    "deposit.g4setup",
+    "deposit.g4setup.source",
+    "deposit.events_per_job",
+    "deposit.generated_per_job",
+    "deposit.generated_limit",
+    "deposit.edep_min",
+    "deposit.edep_max",
+    "deposit.require",
+    "deposit.coincidence_window_ns",
+    "deposit.fano",
+    "deposit.plots",
+    "current.plots",
+    "readout.amplifier",
+    "readout.sheet_resistance",
+    "readout.pre_window_ns",
+    "readout.max_post_window_ns",
+    "readout.cable",
+    "digitizer.device",
+    "digitizer.plots",
+    "trigger.device",
+    "reconstruction.threshold",
+    "reconstruction.amplitude_threshold",
+    "reconstruction.fractions",
+    "reconstruction.edge",
+)
+# kind of file -> the setting naming it; a setting that is null names no file
+COMPONENTS = {
+    "g4setup": "deposit.g4setup",
+    "digitizer": "digitizer.device",
+    "trigger": "trigger.device",
+}
+# The settings whose page gives null a meaning: null is a value of theirs, not
+# a key their section lacks.
+NULLABLE = (
+    "field.voltage",
+    "field.irradiation_flux",
+    "deposit.g4setup.source",
+    "deposit.generated_per_job",
+    "deposit.events_per_job",
+    "deposit.edep_min",
+    "deposit.edep_max",
+    "deposit.coincidence_window_ns",
+    "readout.sheet_resistance",
+    "readout.cable",
+    "trigger.device",
+    "reconstruction.edge",
+)
+READERS = {"g4setup": read_g4setup}  # kind of file -> what reads the file its setting names
+# <section>.<slot> -> the kind of file: a key inside it is <section>.<slot>.<key>
+SLOTS = {
+    "field.device": "device",
+    "deposit.g4setup": "g4setup",
+    "digitizer.device": "digitizer",
+    "trigger.device": "trigger",
+}
+# setting -> where it sits in a file; the source is named in the g4setup
+IN_FILE = {"field.voltage": "device.bias.voltage", "deposit.g4setup.source": "g4setup.source.name"}
+
+
+def source_of(g4setup: dict) -> dict:
+    """The source the g4setup names: the file of its source component, whose
+    keys the source block of the g4setup replaces except for name and world
+    placement."""
+    source_points(g4setup)
+    block = g4setup.get("source", {})
+    if "name" not in block:
+        raise ValueError(f"the g4setup {g4setup.get('name')!r} has no source.name: it names the source component")
+    keys = {key: value for key, value in block.items() if key not in ("name", *SOURCE_PLACEMENT_KEYS)}
+    return {**load_component("source", block["name"])[1], **keys}
+
+
+DERIVED = {"source": ("g4setup", source_of)}  # kind of file -> (the kind it is read from, what reads it)
+OPEN_BLOCKS = ("g4setup.source",)  # a key of the source block of a g4setup replaces that of the source
+
+
+def run_arguments(parser):
+    """What holds for one run only and is no setting of config.json."""
+    parser.add_argument(
+        "-g4_vis", help="open a window to turn the Geant4 geometry and tracks in", action="store_true"
+    )
+    parser.add_argument(
+        "--g4-vis-driver",
+        default="TSG_QT_GLES",
+        help="Geant4 visualization driver of -g4_vis (default: TSG_QT_GLES, a window)",
+    )
+
+
+def add_arguments(parser):
+    parser.add_argument("det_name", help="Device project")
+    run_arguments(parser)
+
+
+def job_command(kwargs):
+    if kwargs.get("g4_vis"):
+        return ["-g4_vis", "--g4-vis-driver", kwargs["g4_vis_driver"]]
+    return []
+
+
+def analyse(root):
+    """The last stage, for the experiments whose chain ends in an analysis."""
+    from . import analysis
+
+    return analysis.collect(root)
+
+
+def _deposits(kwargs, slots=None):
+    from . import deposit
+
+    deposit.deposits(kwargs, slots)
+
+
+def _field_project(name, device, application=False):
+    """The project the field of a slot is solved and found in: that of the
+    device `name` names. A reference device, `device` its row of the table, or
+    a tested slot of an application, `application`, whose project is one of the
+    examples is taken from work/ while the command of the experiment runs
+    outside them. A tested slot, `device` None, is the project of the device
+    of the command; with no name, the options of a run that do not hold that
+    device, it is the project the command runs in."""
+    if name is None:
+        return project_root()
+    project = project_of(name)
+    examples = examples_root()
+    if (
+        (device is not None or application)
+        and examples is not None
+        and project.resolve().is_relative_to(examples.resolve())
+        and not project_root().resolve().is_relative_to(examples.resolve())
+    ):
+        return work_root() / name
+    return project
+
+
+def _of(kwargs, device, name=None):
+    """The options and files of a job as one device of it sees them: its
+    own options without the prefix <device>., its file as files["device"].
+    `name` is the device its row of the table names, None for the slot the
+    command tests, whose device is the one the command names. The tested slot
+    of an application reads its field in the project of its device."""
+    if device is None:
+        if not kwargs.get("_application"):
+            return kwargs
+        return {
+            **kwargs,
+            "_field_project": str(
+                _field_project(kwargs.get("det_name"), None, application=True)
+            ),
+        }
+    prefix = device + "."
+    seen = {**kwargs, **{key[len(prefix):]: value for key, value in kwargs.items() if key.startswith(prefix)}}
+    device_file = kwargs["_files"][device]["device"]
+    det_name = kwargs.get("det_name") if name is None else name
+    return {
+        **seen,
+        "_files": {**kwargs["_files"], "device": device_file},
+        "det_name": det_name,
+        # Where the field of this device is solved and found, see files.field_project.
+        "_field_project": str(
+            _field_project(det_name, name, application=bool(kwargs.get("_application")))
+        ),
+    }
+
+
+def _home(kwargs, device):
+    """The project of a slot's field, where it is solved and found,
+    whichever project the command of the experiment runs in; `kwargs` is
+    what _of gives, `device` the row of the table of the slot."""
+    return project_root_context(
+        _field_project(
+            kwargs.get("det_name"), device, application=bool(kwargs.get("_application"))
+        )
+    )
+
+
+def _tested_field():
+    """The field of the one device of an application, shared as field.SHARED
+    is: found and solved in the project of that device, work/<device> when
+    the device is one of the examples and the command runs outside them."""
+
+    def project(files):
+        return project_root_context(
+            _field_project(files["device"]["det_name"], None, application=True)
+        )
+
+    def ready(options, files):
+        with project(files):
+            return field.SHARED.ready(options, files)
+
+    def start(kwargs, options, files):
+        with project(files):
+            field.SHARED.start(kwargs, options, files)
+
+    def stamp(options, files):
+        with project(files):
+            return field.SHARED.stamp(options, files)
+
+    return Shared(ready=ready, start=start, stamp=stamp)
+
+
+def _field(kwargs, device=None, name=None):
+    """The field the currents take: found, not solved. A command of the
+    chain solves it before the jobs start."""
+    kwargs = _of(kwargs, device, name)
+    shared = (
+        _shared_field(device, name)
+        if device is not None
+        else (_tested_field() if kwargs.get("_application") else field.SHARED)
+    )
+    folder = shared.ready(kwargs, kwargs["_files"])
+    if folder is None:
+        raise FileNotFoundError(
+            f"no field of {kwargs['det_name']} ready for this run: solve it with `raser field {kwargs['det_name']}`"
+        )
+    return {"field": str(folder)}
+
+
+def _currents(kwargs, device=None, position=None, name=None):
+    from . import current
+
+    return current.currents(_of(kwargs, device, name), position)
+
+
+def _waveforms(kwargs, device=None, position=None, name=None):
+    from . import readout
+
+    return readout.waveforms(_of(kwargs, device, name), position)
+
+
+def _digitized(kwargs, device=None, position=None, name=None):
+    from . import digitizer
+
+    return digitizer.digitized(_of(kwargs, device, name), position)
+
+
+def _triggered(kwargs, device=None, position=None, name=None):
+    """The trigger of the digitizer of each position. A trigger device of
+    its own judges an event over all the positions at once, in one node that
+    holds a file for each: the chain does not run that yet."""
+    from . import trigger
+
+    if kwargs["device"] is not None:
+        raise ValueError(
+            f"trigger.device {kwargs['device']}: a trigger device of its own is not run by the chain yet; "
+            "set trigger.device to null for the trigger of digitizer.device"
+        )
+    return trigger.triggered(_of(kwargs, device, name), position)
+
+
+def _reconstruction(kwargs, device=None, position=None, name=None):
+    from . import reconstruction
+
+    return reconstruction.run(_of(kwargs, device, name), position, slot=device if device is not None else ONE)
+
+
+def _shared_field(device, name=None):
+    """The field of one of several devices, shared as field.SHARED is."""
+
+    def seen(options, files):
+        of = _of({**options, "_files": files}, device, name)
+        return of, of["_files"]
+
+    def ready(options, files):
+        of, files = seen(options, files)
+        with _home(of, name):
+            return field.ready(of, files)
+
+    def start(kwargs, options, files):
+        # The device of the command names the tested slot's field, though the
+        # options of a point do not hold it.
+        of, files = seen({**options, "det_name": kwargs.get("det_name")}, files)
+        with _home(of, name):
+            field.start(kwargs, of, files)
+
+    def stamp(options, files):
+        of, files = seen(options, files)
+        with _home(of, name):
+            return field.stamp(of, files)
+
+    return Shared(ready=ready, start=start, stamp=stamp)
+
+
+DEPOSIT_KEYS = tuple(key for key in KEYS if key.startswith("deposit."))
+EDEP_BOUNDS = ("edep_min", "edep_max")  # the keys a slot may set for itself: deposit.<slot>.<bound>
+# A job records a number of events or generates one: one of the two is given.
+EXCLUSIVE = (("deposit.events_per_job", "deposit.generated_per_job"),)
+
+
+def _slot_bounds(devices) -> tuple:
+    """The energy bounds each slot of several may set for itself."""
+    return tuple(f"deposit.{device}.{bound}" for device in devices for bound in EDEP_BOUNDS)
+
+
+def nullable_of(devices) -> tuple:
+    """NULLABLE, and with several devices the field settings and the energy
+    bounds of each slot under its name, as keys_of builds those keys."""
+    if len(devices) < 2:
+        return NULLABLE
+    own = ("voltage", "irradiation_flux")
+    return (
+        *NULLABLE,
+        *(f"field.{device}.{key}" for device in devices for key in own),
+        *_slot_bounds(devices),
+    )
+
+
+def _hits_error(hits) -> ValueError:
+    """The refusal of a value of `reconstruction.hits` that is neither of the
+    two: null is refused where the experiment declared the setting."""
+    return ValueError(
+        f"reconstruction.hits = {hits!r}: it is \"signal\" (the digitized waveforms the trigger "
+        "recorded) or \"deposit\" (the pixels the deposits lie in)"
+    )
+
+
+def expand(devices=None, deposit=None, hits=None, application=False) -> tuple:
+    """The slices of the chain for the devices of an experiment, the table of
+    Workflow.devices: name -> (device, positions). None is one device in one
+    place, the chain as it always was: deposit, field, current, readout,
+    reconstruction.
+
+    One deposit slice; a field for each device, field.<device> when there are
+    more than one; a current and a readout for each position, current.<position>
+    and readout.<position> when there are more than one, and a
+    digitizer.<position>, a trigger.<position> and a reconstruction.<position>
+    of each readout. The digitizer reads the readout, the trigger the
+    digitizer, and the reconstruction the events the trigger recorded of the
+    digitizer. `deposit` lets an experiment put its
+    own energy deposition in place of the stage's, until the Geant4 world
+    scripts place its devices (a stopgap for cflm).
+
+    `hits` is where the hits of the reconstruction come from: None, the
+    slices above as they always were; "signal", the same, the reconstruction
+    reading `reconstruction.hits` too; "deposit", the deposits only, a
+    reconstruction of each position reading the deposit slice itself, with no
+    field, current, readout, digitizer or trigger.
+
+    `application` says the one device is that of an application, whose field
+    is solved and found in the project of its device, not of the application."""
+    if hits not in (None, "signal", "deposit"):
+        raise _hits_error(hits)
+    reading_hits = ("reconstruction.hits",) if hits is not None else ()
+    devices = devices or {None: (None, [None])}
+    several = len(devices) > 1
+    if deposit is None:
+        # With several devices the slots of the setup are the names of the table.
+        deposit = partial(_deposits, slots=tuple(devices)) if several else _deposits
+    places = sum(len(positions) for _, positions in devices.values()) > 1
+    pieces = [
+        Slice(
+            "deposit",
+            deposit,
+            keys=DEPOSIT_KEYS + (_slot_bounds(devices) if several else ()),
+            counts=("deposit.events_per_job", "deposit.generated_per_job", "deposit.plots"),
+            kinds=("deposit.g4setup",),
+            needs=(),
+        )
+    ]
+    if hits == "deposit":
+        for device, (named, positions) in devices.items():
+            for position in positions:
+                at = position if places else None
+                pieces.append(
+                    Slice(
+                        f"reconstruction.{at}" if at else "reconstruction",
+                        partial(
+                            _reconstruction,
+                            device=device if several else None,
+                            position=at,
+                            name=named if several else None,
+                        )
+                        if at or several
+                        else _reconstruction,
+                        keys=(
+                            *(key for key in KEYS if key.startswith("reconstruction.")),
+                            *reading_hits,
+                        ),
+                        new_events=False,
+                        needs=("deposit",),
+                    )
+                )
+        return tuple(pieces)
+    for device, (named, positions) in devices.items():
+        prefix = f"field.{device}." if several else "field."
+        name = f"field.{device}" if several else "field"
+        # The field is shared by the experiments of a device, in work/<device>/field;
+        # it and the deposits do not read each other. The device of the slot is
+        # the one its row of the table names, None for the one the command tests.
+        pieces.append(
+            Slice(
+                name,
+                partial(_field, device=device, name=named if several else None) if several else _field,
+                keys=(f"{prefix}voltage", f"{prefix}irradiation_flux", "field.mode"),
+                shared=(
+                    _shared_field(device, named)
+                    if several
+                    else (_tested_field() if application else field.SHARED)
+                ),
+                needs=(),
+            )
+        )
+        for position in positions:
+            at = position if places else None
+            current = f"current.{at}" if at else "current"
+            pieces.append(
+                Slice(
+                    current,
+                    partial(
+                        _currents,
+                        device=device if several else None,
+                        position=at,
+                        name=named if several else None,
+                    )
+                    if at or several
+                    else _currents,
+                    keys=("current.plots",),
+                    counts=("current.plots",),
+                    needs=("deposit", name),
+                )
+            )
+            # The electronics works on what was measured: its points read the same
+            # currents. It takes the circuit of the device from its field too.
+            readout = f"readout.{at}" if at else "readout"
+            pieces.append(
+                Slice(
+                    readout,
+                    partial(
+                        _waveforms,
+                        device=device if several else None,
+                        position=at,
+                        name=named if several else None,
+                    )
+                    if at or several
+                    else _waveforms,
+                    keys=(
+                        "readout.amplifier",
+                        "readout.sheet_resistance",
+                        "readout.pre_window_ns",
+                        "readout.max_post_window_ns",
+                        "readout.cable",
+                    ),
+                    new_events=False,
+                    needs=(current, name),
+                )
+            )
+            of = {
+                "device": device if several else None,
+                "position": at,
+                "name": named if several else None,
+            }
+            # What the digitizer draws, its clock phase and its jitter, is of
+            # its own seed: the seed of the slice, which holds its position.
+            digitizer = f"digitizer.{at}" if at else "digitizer"
+            pieces.append(
+                Slice(
+                    digitizer,
+                    partial(_digitized, **of) if at or several else _digitized,
+                    keys=("digitizer.device", "digitizer.plots"),
+                    counts=("digitizer.plots",),
+                    kinds=("digitizer.device",),
+                    new_events=False,
+                    needs=(readout,),
+                )
+            )
+            # The level of the trigger is a key of digitizer.device that the
+            # digitizer does not use: both slices read the file.
+            trigger = f"trigger.{at}" if at else "trigger"
+            pieces.append(
+                Slice(
+                    trigger,
+                    partial(_triggered, **of) if at or several else _triggered,
+                    keys=("trigger.device", "digitizer.device"),
+                    kinds=("trigger.device",),
+                    new_events=False,
+                    needs=(digitizer,),
+                )
+            )
+            pieces.append(
+                Slice(
+                    f"reconstruction.{at}" if at else "reconstruction",
+                    partial(
+                        _reconstruction,
+                        device=device if several else None,
+                        position=at,
+                        name=named if several else None,
+                    )
+                    if at or several
+                    else _reconstruction,
+                    keys=(
+                        *(key for key in KEYS if key.startswith("reconstruction.")),
+                        *reading_hits,
+                    ),
+                    new_events=False,
+                    needs=(trigger, digitizer),
+                )
+            )
+    return tuple(pieces)
+
+
+def keys_of(devices) -> tuple:
+    """The options of the chain for the devices: those of each device under its name."""
+    if len(devices) < 2:
+        return KEYS
+    own = ("field.voltage", "field.irradiation_flux")
+    return (
+        *(key for key in KEYS if key not in own),
+        *(f"field.{device}.{key.split('.', 1)[1]}" for device in devices for key in own),
+        *_slot_bounds(devices),
+    )
+
+
+def in_file_of(devices) -> dict:
+    """Where the options of the devices sit in their files."""
+    if len(devices) < 2:
+        return IN_FILE
+    return {
+        **{f"field.{device}.voltage": f"{device}.device.bias.voltage" for device in devices},
+        "deposit.g4setup.source": IN_FILE["deposit.g4setup.source"],
+    }
+
+
+# A slice is named by the file it writes; its keys and kinds of file are what
+# it reads and no slice before it does.
+SLICES = expand()
+
+
+def _by_hits(devices, application=False):
+    """The slices of a run of an experiment that says where its hits come
+    from, `reconstruction.hits`, as the settings of the run have it."""
+
+    def reslice(options):
+        # An options dict that does not hold the setting is no run of this
+        # experiment, as an older run.json: the chain as it always was. The
+        # experiment that declares it writes it, and null there is a value of
+        # neither of the two.
+        if "reconstruction.hits" in options and options["reconstruction.hits"] is None:
+            raise _hits_error(None)
+        return expand(
+            devices, hits=options.get("reconstruction.hits"), application=application
+        )
+
+    return reslice
+
+
+class Chain(Experiment):
+    """An experiment that runs the chain for its devices: a field for each
+    slot, and a current, a readout, a digitizer, a trigger and a
+    reconstruction for each position."""
+
+    stages = SECTIONS
+    # Settings only this experiment has, beside those of the chain, as
+    # "section.key" addresses; its config.json holds them as the others.
+    own_keys: tuple = ()
+    # The last stage of the experiment; `analyse` unless the experiment gives
+    # its own as a staticmethod.
+    analysis = staticmethod(analyse)
+
+    @classmethod
+    def build(cls) -> Workflow:
+        devices = cls.table()
+        if devices:
+            pieces = expand(devices, application=cls.application)
+        elif cls.application:
+            # An application of one device takes it from its config.json.
+            pieces = expand(None, application=True)
+        else:
+            pieces = SLICES
+        return Workflow(
+            name=cls.name,
+            keys=(*keys_of(devices), *cls.own_keys),
+            sections=SECTIONS,
+            scanned=SCANNED,
+            slots=SLOTS,
+            components=COMPONENTS,
+            nullable=nullable_of(devices),
+            readers=READERS,
+            derived=DERIVED,
+            open_blocks=OPEN_BLOCKS,
+            in_file=in_file_of(devices),
+            slices=pieces,
+            exclusive=EXCLUSIVE,
+            command=job_command,
+            analysis=cls.analysis,
+            reslice=(
+                _by_hits(devices, cls.application)
+                if "reconstruction.hits" in cls.own_keys
+                else None
+            ),
+            own_keys=cls.own_keys,
+            devices=devices,
+        )
+
+    @classmethod
+    def arguments(cls, parser) -> None:
+        # An application takes the device from its config.json, so its command
+        # names none.
+        if cls.application:
+            run_arguments(parser)
+        else:
+            add_arguments(parser)

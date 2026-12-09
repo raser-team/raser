@@ -1,0 +1,1169 @@
+from __future__ import annotations
+
+import argparse
+import importlib
+import json
+import math
+import shutil
+import sys
+from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from raser.core.reconstruction.event_table import read_event_table
+from raser.lifecycle import jobs
+from raser.lifecycle import nodes
+from raser.lifecycle import slices
+from raser.lifecycle import status
+from raser.lifecycle import workflow
+from raser.lifecycle.experiment import ONE
+from raser.lifecycle.experiment import REFERENCE
+from raser.lifecycle.experiment import Slot
+from raser.lifecycle.slices import Shared
+from raser.lifecycle.slices import Slice
+from raser.lifecycle.workflow import Workflow
+from raser.lifecycle.workflow import execute
+from raser.lifecycle.workflow import written_config
+from raser.stages import chain
+from raser.stages import stage_commands
+from raser_bench.tct import WORKFLOW as TCT
+
+DEVICES = {"A": ("devA", ["a1", "a2"]), "B": ("devB", ["b1", "b2"])}
+EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
+
+
+@pytest.fixture
+def two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """Two devices, A and B, in two positions each; the slices only note that they ran."""
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path / "devA"))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(workflow, "_commit", lambda: "abc")
+    monkeypatch.setattr(workflow, "device_json", lambda name: {"det_name": name, "bias": {"voltage": 100.0}})
+    monkeypatch.setitem(sys.modules, "raser.core.seeding", SimpleNamespace(seed_generators=lambda seed: None))
+    monkeypatch.setattr(
+        workflow, "_own_process", lambda flow, kwargs, words: workflow._run_job(flow, {**kwargs, "job_dir": words[-1]})
+    )
+    ran: list[str] = []
+    node = tmp_path / "fields" / "field" / "nodes" / "aaaaaaaaaaaa"
+    node.mkdir(parents=True)
+    ready = Shared(ready=lambda options, files: node, start=lambda kwargs, options, files: None)
+    pieces = tuple(
+        replace(piece, run=lambda options, name=piece.name: ran.append(name), shared=ready if piece.shared else None)
+        for piece in chain.expand(DEVICES)
+    )
+    toy = Workflow(
+        name="toy",
+        keys=chain.keys_of(DEVICES),
+        nullable=chain.keys_of(DEVICES),  # the slices only record: no setting of it is read
+        in_file=chain.in_file_of(DEVICES),
+        slices=pieces,
+        devices=DEVICES,
+    )
+    config = {"workflow": "toy", "device": "devA", "set": dict.fromkeys(toy.keys), "scan": {}}
+    root = tmp_path / "devA" / "toy"
+    root.mkdir(parents=True)
+    (root / "config.json").write_text(json.dumps(config))
+    return {"workflow": toy, "ran": ran, "root": root, "config": config}
+
+
+def _kwargs(**given: Any) -> dict[str, Any]:
+    kwargs: dict[str, Any] = {"det_name": "devA", "jobs": None, "batch": False, "mem": 1, "seed": 1}
+    kwargs.update(dry_run=False, _entry_command_prefix=("toy",))
+    return {**kwargs, **given}
+
+
+def test_the_slices_of_two_devices_in_two_positions_each() -> None:
+    names = [piece.name for piece in chain.expand(DEVICES)]
+    assert names == [
+        "deposit",
+        "field.A", "current.a1", "readout.a1", "digitizer.a1", "trigger.a1", "reconstruction.a1", "current.a2", "readout.a2", "digitizer.a2", "trigger.a2", "reconstruction.a2",
+        "field.B", "current.b1", "readout.b1", "digitizer.b1", "trigger.b1", "reconstruction.b1", "current.b2", "readout.b2", "digitizer.b2", "trigger.b2", "reconstruction.b2",
+    ]
+    needs = {piece.name: piece.needs for piece in chain.expand(DEVICES)}
+    assert needs["current.b2"] == ("deposit", "field.B") and needs["readout.b2"] == ("current.b2", "field.B")
+
+
+def test_another_bias_of_one_device_runs_its_field_and_positions_alone_again(two: dict[str, Any]) -> None:
+    execute(two["workflow"], _kwargs())
+    two["ran"].clear()
+
+    config = json.loads((two["root"] / "config.json").read_text())
+    config["set"]["field.A.voltage"] = 200.0
+    (two["root"] / "config.json").write_text(json.dumps(config))
+    execute(two["workflow"], _kwargs())
+
+    assert two["ran"] == [
+        "field.A", "current.a1", "readout.a1", "digitizer.a1", "trigger.a1", "reconstruction.a1", "current.a2", "readout.a2", "digitizer.a2", "trigger.a2", "reconstruction.a2"
+    ]
+    record = json.loads((two["root"] / "seed_1" / "run.json").read_text())
+    assert record["files"]["A"]["device"]["bias"]["voltage"] == 200.0
+    assert record["files"]["B"]["device"]["bias"]["voltage"] == 100.0
+
+
+def test_a_scanned_bias_of_one_device_shares_deposits_and_branches_its_own_slices(two: dict[str, Any]) -> None:
+    config = json.loads((two["root"] / "config.json").read_text())
+    config["scan"] = {"field.A.voltage": [200, 300]}
+    (two["root"] / "config.json").write_text(json.dumps(config))
+
+    execute(two["workflow"], _kwargs())
+
+    assert two["ran"].count("deposit") == 1
+    assert two["ran"].count("field.B") == 1
+    assert two["ran"].count("field.A") == 2
+    seeds_a1 = []
+    for point in ("A.voltage_200", "A.voltage_300"):
+        record = json.loads((two["root"] / point / "seed_1" / "run.json").read_text())
+        held_in = record["held_in"]
+        assert held_in["deposit"] == "" and held_in["field.B"] == ""
+        assert held_in["field.A"] == point and held_in["current.a1"] == point
+        seeds_a1.append(record["job_seeds"]["0"]["current.a1"])
+    assert len(set(seeds_a1)) == 2
+
+
+def test_raser_status_lists_the_slices_of_every_position(two: dict[str, Any]) -> None:
+    execute(two["workflow"], _kwargs())
+    folder = two["root"] / "seed_1"
+
+    states = status.folder_states(two["workflow"], folder, json.loads((folder / "run.json").read_text()))
+
+    assert set(states) == {piece.name for piece in two["workflow"].slices}
+    assert all(by_state["done"] == [0] for by_state in states.values())
+
+
+def test_the_field_of_each_device_is_stamped_as_that_device_sees_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    from raser.stages import field
+
+    monkeypatch.setattr(field, "stamp", lambda options, files: f"{files['device']['det_name']} at {options.get('voltage')}")
+    pieces = {piece.name: piece for piece in chain.expand(DEVICES)}
+    files = {"A": {"device": {"det_name": "devA"}}, "B": {"device": {"det_name": "devB"}}}
+    options = {"A.voltage": 100.0, "B.voltage": 200.0}
+
+    assert pieces["field.A"].shared.stamp(options, files) == "devA at 100.0"
+    assert pieces["field.B"].shared.stamp(options, files) == "devB at 200.0"
+
+
+def test_the_energy_bound_of_a_slot_is_a_setting_of_the_deposits_of_several_devices() -> None:
+    assert "deposit.A.edep_min" in chain.keys_of(DEVICES) and "deposit.B.edep_max" in chain.keys_of(DEVICES)
+    assert "deposit.A.edep_min" in chain.expand(DEVICES)[0].keys
+    assert not any(key.startswith("deposit.A.") for key in chain.keys_of({"A": ("devA", ["a1"])}))
+
+
+def test_a_slot_the_experiment_does_not_have_is_told_with_its_key(two: dict[str, Any]) -> None:
+    config = json.loads((two["root"] / "config.json").read_text())
+    config["set"]["deposit.C.edep_min"] = 0.03
+    (two["root"] / "config.json").write_text(json.dumps(config))
+    with pytest.raises(ValueError, match=r"deposit\.C\.edep_min"):
+        execute(two["workflow"], _kwargs())
+
+
+def _deposit_node(two: dict[str, Any], **given: Any) -> str:
+    """The node of the deposits of a fresh run with the settings `given`."""
+    shutil.rmtree(two["root"], ignore_errors=True)
+    two["root"].mkdir(parents=True)
+    config = json.loads(json.dumps(two["config"]))
+    config["set"].update(given)
+    (two["root"] / "config.json").write_text(json.dumps(config))
+    execute(two["workflow"], _kwargs())
+    record = json.loads((two["root"] / "seed_1" / "run.json").read_text())
+    return str(workflow.job_nodes(two["workflow"], record, 0)["deposit"][1])
+
+
+def test_the_logic_and_the_bound_of_a_slot_make_new_deposits(two: dict[str, Any]) -> None:
+    nodes = [
+        _deposit_node(two),
+        _deposit_node(two, **{"deposit.require": "A"}),
+        _deposit_node(two, **{"deposit.coincidence_window_ns": 2.5}),
+        _deposit_node(two, **{"deposit.B.edep_min": 0.03}),
+    ]
+    assert len(set(nodes)) == 4
+
+
+def _own_analysis(root) -> None:
+    return None
+
+
+class _Analysed(chain.Chain):
+    name = "analysed"
+    analysis = staticmethod(_own_analysis)
+
+
+class _Plain(chain.Chain):
+    name = "plain"
+
+
+class Track(chain.Chain):
+    """Two pixel slots, the reference a component of the test, the device of
+    the command under test; the hits may come from the deposits."""
+
+    name = "pixeltrack"
+    devices = {"dut": Slot(), "ref": Slot(REFERENCE, "refpix")}
+    own_keys = ("reconstruction.hits", "analysis.plots")
+    analysis = staticmethod(_own_analysis)
+
+
+def _track_config(workflow_, device: str, **settings: Any) -> dict:
+    """config.json of a chain in sections, every setting of it, with `settings`."""
+    held = {
+        "workflow": workflow_.name,
+        "device": device,
+        "set": {**dict.fromkeys(workflow_.keys), **settings},
+        "scan": {},
+    }
+    return written_config(workflow_, held)
+
+
+def _pixel_device(name: str, x_ele_num: int, y_ele_num: int, p_x: float, p_y: float) -> dict:
+    return {
+        "det_name": name,
+        "det_model": "pixel",
+        "electrodes": "pixel",
+        "x_ele_num": x_ele_num,
+        "y_ele_num": y_ele_num,
+        "p_x": p_x,
+        "p_y": p_y,
+        "l_x": x_ele_num * p_x,
+        "l_y": y_ele_num * p_y,
+        "l_z": 50.0,
+        "default_dimension": 2,
+        "bias": {"voltage": 100.0},
+    }
+
+
+# Deliberate mistake that turns this red: build passes `analyse` again.
+def test_a_chain_experiment_takes_its_own_analysis() -> None:
+    assert _Analysed.workflow().analysis is _own_analysis
+    assert _Plain.workflow().analysis is chain.analyse
+
+
+# Deliberate mistake that turns this red: the own_keys check in read_config deleted.
+def test_the_own_keys_of_a_chain_experiment_are_settings_its_config_must_hold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write_config
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    workflow_ = Track.workflow()
+    assert "reconstruction.hits" in workflow_.keys and "analysis.plots" in workflow_.keys
+    config = _track_config(workflow_, "Pixel")
+    del config["reconstruction"]["hits"]
+    write_config(tmp_path / "pixeltrack", config)
+
+    with pytest.raises(ValueError, match="reconstruction.hits"):
+        execute(workflow_, _kwargs(det_name="Pixel"))
+
+    config = _track_config(workflow_, "Pixel")  # reconstruction.hits is there
+    del config["analysis"]["plots"]
+    write_config(tmp_path / "pixeltrack", config)
+
+    with pytest.raises(ValueError, match="analysis.plots"):
+        execute(workflow_, _kwargs(det_name="Pixel"))
+
+
+# Deliberate mistake that turns this red: a component file skipped when its section has no slice of the same name.
+def test_a_tct_run_reads_its_laser(tmp_path: Path, write_config) -> None:
+    folder = tmp_path / "HPK-Si-PiN" / "tct"
+    example = workflow.read_config(TCT, EXAMPLES / "NJU-PiN" / "tct")
+    write_config(folder, written_config(TCT, {**example, "device": "HPK-Si-PiN"}))
+    settings = workflow.read_config(TCT, folder)["set"]
+    kwargs = {"det_name": "HPK-Si-PiN"}
+
+    _, files = workflow._point(TCT, kwargs, settings)
+    assert set(files) == {"device", "laser"}
+
+    _, changed_files = workflow._point(TCT, kwargs, {**settings, "deposit.laser.pulse_energy": 2.46e-12})
+    assert changed_files["laser"]["pulse_energy"] == 2.46e-12
+    assert files["device"] == changed_files["device"]
+
+    def nodes_of(options):
+        """The fingerprint of each node of the run with `options`."""
+        reads = {
+            piece.name: workflow._read_by(TCT, kwargs, options, k)
+            for k, piece in enumerate(TCT.slices)
+        }
+        record = {"point": "", "slices": reads, "options": options}
+        return {name: node for name, (_, node) in workflow.job_nodes(TCT, record, 0).items()}
+
+    made = nodes_of(settings)
+    changed = nodes_of({**settings, "deposit.laser.pulse_energy": 2.46e-12})
+
+    assert changed["current"] != made["current"]
+    assert changed["readout"] != made["readout"]  # its node reads the current one
+
+
+# Deliberate mistake that turns this red: the trigger of one position left in, or the reconstruction still needing trigger.
+def test_hits_from_the_deposits_run_only_the_deposit_and_the_reconstruction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write_config
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    workflow_ = Track.workflow()
+
+    written = workflow_.reslice({"reconstruction.hits": "deposit"})
+    assert [piece.name for piece in written] == ["deposit", "reconstruction.dut", "reconstruction.ref"]
+    assert [piece.needs for piece in written[1:]] == [("deposit",), ("deposit",)]
+
+    signal = workflow_.reslice({"reconstruction.hits": "signal"})
+    expected = chain.expand(workflow_.devices)
+    assert [(piece.name, piece.needs) for piece in signal] == [(piece.name, piece.needs) for piece in expected]
+
+    with pytest.raises(ValueError, match="reconstruction.hits"):
+        workflow_.reslice({"reconstruction.hits": "pixels"})
+
+    write_config(
+        tmp_path / "pixeltrack",
+        _track_config(workflow_, "Pixel", **{"reconstruction.hits": "signal"}),
+    )
+    with pytest.raises(ValueError, match="reconstruction.hits is not scanned"):
+        execute(
+            workflow_,
+            _kwargs(det_name="Pixel", overlay={"scan": {"reconstruction.hits": ["signal", "deposit"]}}),
+            register=False,
+        )
+    assert not (tmp_path / "pixeltrack" / "nodes").exists()
+    assert not (tmp_path / "pixeltrack" / "seed_1").exists()
+
+
+TRACK_SETTINGS = {
+    "field.mode": "full",
+    "deposit.g4setup": "device_alone",
+    "deposit.require": "any",
+    "deposit.events_per_job": 2,
+    "deposit.generated_limit": 10000000,
+    "deposit.fano": True,
+    "deposit.plots": 0,
+    "current.plots": 0,
+    "readout.amplifier": "standard",
+    "readout.pre_window_ns": 15.0,
+    "readout.max_post_window_ns": 1000.0,
+    "digitizer.device": "MXR608A",
+    "digitizer.plots": 0,
+    "trigger.device": None,
+    "reconstruction.threshold": 10.0,
+    "reconstruction.amplitude_threshold": 10.0,
+    "reconstruction.fractions": [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9],
+    "reconstruction.hits": "deposit",
+}
+
+
+@pytest.fixture
+def straight_track(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write_config
+) -> dict[str, Any]:
+    """The chain run with the hits from the deposits: a straight track that
+    crosses one pixel of each of the two slots. No field is solved, the
+    deposits are written by this test."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(workflow, "_commit", lambda: "abc")
+    monkeypatch.setitem(sys.modules, "raser.core.seeding", SimpleNamespace(seed_generators=lambda seed: None))
+    dut = _pixel_device("Pixel", 10, 8, 20.0, 30.0)
+    ref = _pixel_device("refpix", 10, 20, 40.0, 10.0)
+    for name, held in (("Pixel", dut), ("refpix", ref)):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "device.json").write_text(json.dumps(held))
+
+    x, y, z = 137.3, 111.1, 10.0
+
+    def deposits(kwargs, slots=None) -> None:
+        from raser.core.deposit.deposits import Deposits
+        from raser.core.deposit.deposits import EventDeposits
+        from raser.core.deposit.deposits import write_deposits
+        from raser.stages.files import output
+
+        events = [
+            EventDeposits(
+                number,
+                ["dut", "ref"],
+                [x, x],
+                [y, y],
+                [z, z],
+                [0.0, 0.0],
+                [0.05, 0.05],
+                pairs=[100.0, 100.0],
+            )
+            for number in (0, 1)
+        ]
+        write_deposits(output(kwargs, "deposit"), Deposits(2, {}, "any", None, events))
+
+    monkeypatch.setattr(chain, "_deposits", deposits)
+    workflow_ = Track.workflow()
+    # jobs_of_points and status find the workflow by the name in config.json.
+    monkeypatch.setitem(workflow.WORKFLOWS, workflow_.name, workflow_)
+    write_config(tmp_path / workflow_.name, _track_config(workflow_, "Pixel", **TRACK_SETTINGS))
+    execute(workflow_, _kwargs(det_name="Pixel"))
+    root = tmp_path / workflow_.name
+    return {
+        "workflow": workflow_,
+        "root": root,
+        "record": json.loads((root / "seed_1" / "run.json").read_text()),
+        "track": (x, y),
+        "centres": {"dut": (20.0, 30.0), "ref": (40.0, 10.0)},
+    }
+
+
+def _deposit_node_in_points(root: Path) -> str:
+    """The node of the deposits of the only point of the run in `root`, as
+    points.json lists it."""
+    ((row,)) = json.loads((root / "points.json").read_text()).values()
+    return row["nodes"]["deposit"][0]
+
+
+# Deliberate mistake that turns this red: x and y swapped when the pixel is found.
+def test_hits_from_the_deposits_are_the_pixels_a_straight_track_crosses(
+    straight_track: dict[str, Any],
+) -> None:
+    workflow_ = straight_track["workflow"]
+    root, record = straight_track["root"], straight_track["record"]
+    x, y = straight_track["track"]
+    pieces = replace(workflow_, slices=workflow_.reslice(record["options"]))
+    planned = workflow.job_nodes(pieces, record, 0)
+    hit_slots = {0: 0, 1: 0}
+    for slot, (p_x, p_y) in straight_track["centres"].items():
+        node = root / "nodes" / "reconstruction" / planned[f"reconstruction.{slot}"][1]
+        table = read_event_table(node / f"reconstruction.{slot}.h5")
+        for event in (0, 1):
+            hit_slots[event] += int(table.columns["clusters"][event] > 0)
+            assert int(table.columns["clusters"][event]) == 1
+            assert abs(float(table.columns["cluster_x"][event]) - (math.floor(x / p_x) + 0.5) * p_x) < 1e-9
+            assert abs(float(table.columns["cluster_y"][event]) - (math.floor(y / p_y) + 0.5) * p_y) < 1e-9
+    assert hit_slots == {0: 2, 1: 2}  # both slots, one cluster each
+
+    for stage in ("field", "current", "readout", "digitizer", "trigger"):
+        assert not (root / "nodes" / stage).exists()
+    assert not (root.parent / "Pixel" / "field").exists()
+    assert not (root.parent / "refpix" / "field").exists()
+
+
+class TwoPositions(chain.Chain):
+    """One pixel slot at two positions named otherwise than the slot; the hits
+    may come from the deposits."""
+
+    name = "two_positions"
+    devices = {ONE: Slot(positions=("p1", "p2"))}
+    own_keys = ("reconstruction.hits", "analysis.plots")
+    analysis = staticmethod(_own_analysis)
+
+
+# Deliberate mistake that turns this red: the slot of a deposit-mode reconstruction taken as its position name.
+def test_hits_from_the_deposits_of_a_slot_at_two_positions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write_config
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(workflow, "_commit", lambda: "abc")
+    monkeypatch.setitem(sys.modules, "raser.core.seeding", SimpleNamespace(seed_generators=lambda seed: None))
+    (tmp_path / "Pixel").mkdir()
+    (tmp_path / "Pixel" / "device.json").write_text(json.dumps(_pixel_device("Pixel", 10, 8, 20.0, 30.0)))
+
+    x, y, z = 137.3, 111.1, 10.0
+
+    def deposits(kwargs, slots=None) -> None:
+        from raser.core.deposit.deposits import Deposits
+        from raser.core.deposit.deposits import EventDeposits
+        from raser.core.deposit.deposits import write_deposits
+        from raser.stages.files import output
+
+        events = [
+            EventDeposits(
+                number,
+                [ONE, ONE],
+                [x, x],
+                [y, y],
+                [z, z],
+                [0.0, 0.0],
+                [0.05, 0.05],
+                pairs=[100.0, 100.0],
+            )
+            for number in (0, 1)
+        ]
+        write_deposits(output(kwargs, "deposit"), Deposits(2, {}, "any", None, events))
+
+    monkeypatch.setattr(chain, "_deposits", deposits)
+    workflow_ = TwoPositions.workflow()
+    monkeypatch.setitem(workflow.WORKFLOWS, workflow_.name, workflow_)
+    write_config(tmp_path / workflow_.name, _track_config(workflow_, "Pixel", **TRACK_SETTINGS))
+    execute(workflow_, _kwargs(det_name="Pixel"))
+
+    root = tmp_path / workflow_.name
+    record = json.loads((root / "seed_1" / "run.json").read_text())
+    planned = workflow.job_nodes(replace(workflow_, slices=workflow_.reslice(record["options"])), record, 0)
+    p_x, p_y = 20.0, 30.0
+    for position in ("p1", "p2"):
+        node = root / "nodes" / "reconstruction" / planned[f"reconstruction.{position}"][1]
+        table = read_event_table(node / f"reconstruction.{position}.h5")
+        for event in (0, 1):
+            assert int(table.columns["clusters"][event]) == 1
+            assert abs(float(table.columns["cluster_x"][event]) - (math.floor(x / p_x) + 0.5) * p_x) < 1e-9
+            assert abs(float(table.columns["cluster_y"][event]) - (math.floor(y / p_y) + 0.5) * p_y) < 1e-9
+
+
+# Deliberate mistake that turns this red: owners ignores sections (the old rule: an unnamed key goes to the root slices).
+def test_a_setting_of_a_stage_this_run_does_not_run_is_in_no_node() -> None:
+    workflow_ = Track.workflow()
+    from_deposits = workflow_.reslice({"reconstruction.hits": "deposit"})
+    for key in ("field.voltage", "readout.amplifier", "digitizer.device", "analysis.plots"):
+        assert slices.owners(from_deposits, key, workflow_.sections) == set()
+
+    from_signal = workflow_.reslice({"reconstruction.hits": "signal"})
+    assert slices.owners(from_signal, "analysis.plots", workflow_.sections) == set()
+    assert slices.owners(from_signal, "reconstruction.hits", workflow_.sections) == {
+        index for index, piece in enumerate(from_signal) if piece.name.startswith("reconstruction.")
+    }
+
+
+# Deliberate mistake that turns this red: a key of an unknown section, or an unknown key of a known section, let through as read by no slice.
+def test_a_misspelled_setting_is_still_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write_config
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    workflow_ = Track.workflow()
+
+    config = _track_config(workflow_, "Pixel", **TRACK_SETTINGS)
+    config["analysis"]["plot"] = 1
+    write_config(tmp_path / workflow_.name, config)
+    with pytest.raises(ValueError, match=r"analysis\.plot"):
+        workflow.read_config(workflow_, tmp_path / workflow_.name)
+
+    config = _track_config(workflow_, "Pixel", **TRACK_SETTINGS)
+    config["readuot"] = {"amplifier": "standard"}
+    write_config(tmp_path / workflow_.name, config)
+    with pytest.raises(ValueError, match="readuot"):
+        workflow.read_config(workflow_, tmp_path / workflow_.name)
+
+    write_config(tmp_path / workflow_.name, _track_config(workflow_, "Pixel", **TRACK_SETTINGS))
+    with pytest.raises(ValueError, match="no such setting"):
+        execute(workflow_, _kwargs(det_name="Pixel", overlay={"set": {"analysis.plot": 1}}), register=False)
+
+
+# Deliberate mistake that turns this red: a key of the analysis section no slice names read by the root slices.
+def test_an_analysis_setting_changed_reuses_the_deposits_already_made(
+    straight_track: dict[str, Any], write_config
+) -> None:
+    """This workflow has an analysis and no analysis slice: a setting of the
+    analysis is in no node, so every slice keeps its node."""
+    workflow_, root = straight_track["workflow"], straight_track["root"]
+    assert not any(piece.name == "analysis" for piece in workflow_.slices)
+    deposits_folder = root / "nodes" / "deposit"
+    ((before,)) = json.loads((root / "points.json").read_text()).values()
+    made = sorted(path.name for path in deposits_folder.iterdir())
+
+    write_config(root, _track_config(workflow_, "Pixel", **{**TRACK_SETTINGS, "analysis.plots": 1}))
+    execute(workflow_, _kwargs(det_name="Pixel"))
+
+    ((after,)) = json.loads((root / "points.json").read_text()).values()
+    assert set(after["nodes"]) == {"deposit", "reconstruction.dut", "reconstruction.ref"}
+    assert after["nodes"] == before["nodes"]
+    assert sorted(path.name for path in deposits_folder.iterdir()) == made
+
+
+# Deliberate mistake that turns this red: reconstruction.hits entering the deposit fingerprint.
+def test_switching_the_hits_keeps_the_same_deposit_node(straight_track: dict[str, Any]) -> None:
+    workflow_, record = straight_track["workflow"], straight_track["record"]
+    deposit_node = workflow.job_nodes(workflow.of_run(workflow_, record["options"]), record, 0)["deposit"][1]
+
+    options = {**record["options"], "reconstruction.hits": "signal"}
+    signal_run = workflow.of_run(workflow_, options)
+    # The node of the deposits of the run the same config makes with the hits
+    # of the signal: its inputs are the reads the command would write into
+    # run.json for each slice, taken by workflow._read_by, and job_nodes names
+    # the node from them. Nothing runs, no field is solved and no waveform is
+    # digitized.
+    reads = {
+        piece.name: {**workflow._read_by(signal_run, _kwargs(det_name="Pixel"), options, index, set()), "axes": {}}
+        for index, piece in enumerate(signal_run.slices)
+    }
+    signal_node = workflow.job_nodes(signal_run, {**record, "slices": reads}, 0)["deposit"][1]
+
+    assert signal_node == deposit_node
+
+
+def _signal_workflow() -> Workflow:
+    """A stand-in chain where `reconstruction.hits` chooses its slices: the
+    deposits, a current and a reconstruction when the hits come from the
+    signal, the deposits and the reconstruction alone when they do not. The
+    slices only note that they ran."""
+    deposit = Slice("deposit", lambda options: None)
+    current = Slice("current", lambda options: None, needs=("deposit",))
+    reconstruction = Slice(
+        "reconstruction", lambda options: None, keys=("reconstruction.hits",), needs=("current",)
+    )
+
+    def reslice(options):
+        if options.get("reconstruction.hits") == "signal":
+            return deposit, current, reconstruction
+        return deposit, replace(reconstruction, needs=("deposit",))
+
+    return Workflow(
+        name="hits",
+        slices=(deposit, current, reconstruction),
+        keys=("reconstruction.hits",),
+        reslice=reslice,
+        device=False,
+    )
+
+
+# Deliberate mistake that turns this red: status reading the slices of the class (all eight stages) instead of of_run.
+def test_status_reads_a_run_with_the_slices_its_hits_chose(
+    straight_track: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write_config
+) -> None:
+    workflow_, root = straight_track["workflow"], straight_track["root"]
+    lines = status._lines(workflow_, root, {"det_name": "Pixel"})
+    assert not any("out of date" in line for line in lines)
+    assert [line.split()[0] for line in lines[1:]] == ["deposit", "reconstruction.dut", "reconstruction.ref"]
+    assert all(line.endswith("1/1 done") for line in lines[1:])
+
+    ((point, values, jobs, others),) = workflow.jobs_of_points(root)
+    assert (point, values, others) == ("default", {}, [])
+    assert [sorted(mine) for _, mine in jobs] == [["deposit", "reconstruction.dut", "reconstruction.ref"]]
+
+    # The signal case runs no field either: its slices are stand-ins.
+    signal = _signal_workflow()
+    monkeypatch.setitem(workflow.WORKFLOWS, signal.name, signal)
+    write_config(
+        tmp_path / signal.name,
+        {"workflow": signal.name, "set": {"reconstruction.hits": "signal"}, "scan": {}},
+    )
+    execute(signal, _kwargs())
+
+    root = tmp_path / signal.name
+    lines = status._lines(signal, root, {"det_name": None})
+    assert not any("out of date" in line for line in lines)
+    assert [line.split()[0] for line in lines[1:]] == ["deposit", "current", "reconstruction"]
+    assert all(line.endswith("1/1 done") for line in lines[1:])
+
+    ((point, values, jobs, others),) = workflow.jobs_of_points(root)
+    assert (point, values, others) == ("default", {}, [])
+    assert [sorted(mine) for _, mine in jobs] == [["current", "deposit", "reconstruction"]]
+
+
+def _stand_in(piece: Slice, node: Path, ran: list[str]) -> Slice:
+    """The slice `piece` with its computing replaced: a stand-in that writes
+    the file of the slice into its node, notes that it ran, and leaves a
+    shared slice reading the field node `node`."""
+    def run(options):
+        folder = options.get("_node_paths", {}).get(piece.name)
+        if folder is not None:
+            Path(folder, f"{piece.name}.h5").write_bytes(b"")
+        ran.append(piece.name)
+        return {"field": str(node)} if piece.shared is not None else {}
+
+    shared = piece.shared
+    if shared is not None:
+        shared = Shared(
+            ready=lambda options, files: node,
+            start=lambda kwargs, options, files: None,
+            stamp=lambda options, files: "stand-in",
+        )
+    return replace(piece, run=run, shared=shared)
+
+
+@pytest.fixture
+def deposit_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write_config) -> dict[str, Any]:
+    """The chain of Track with every slice's computing replaced by a stand-in;
+    the devices, the field node, run.json and the marks are real. Its first
+    run is made with the hits from the deposits, seed 1."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(workflow, "_commit", lambda: "abc")
+    monkeypatch.setitem(sys.modules, "raser.core.seeding", SimpleNamespace(seed_generators=lambda seed: None))
+    for name, held in (
+        ("Pixel", _pixel_device("Pixel", 10, 8, 20.0, 30.0)),
+        ("refpix", _pixel_device("refpix", 10, 20, 40.0, 10.0)),
+    ):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "device.json").write_text(json.dumps(held))
+    node = tmp_path / "fields" / "field" / "nodes" / "aaaaaaaaaaaa"
+    node.mkdir(parents=True)
+    ran: list[str] = []
+    real = Track.workflow()
+    reslice = real.reslice
+
+    def stand_in_reslice(options):
+        return tuple(_stand_in(piece, node, ran) for piece in reslice(options))
+
+    workflow_ = replace(
+        real,
+        slices=tuple(_stand_in(piece, node, ran) for piece in real.slices),
+        reslice=stand_in_reslice,
+    )
+    monkeypatch.setitem(workflow.WORKFLOWS, workflow_.name, workflow_)
+    write_config(tmp_path / workflow_.name, _track_config(workflow_, "Pixel", **TRACK_SETTINGS))
+    execute(workflow_, _kwargs(det_name="Pixel", seed=1))
+    return {"workflow": workflow_, "root": tmp_path / workflow_.name, "ran": ran}
+
+
+def _run_of(root: Path, chain_: dict) -> str:
+    """The seed folder a job of `jobs_of_points` was run in, from the first
+    node of its chain."""
+    name, node = sorted(chain_.items())[0]
+    record = json.loads((root / "nodes" / workflow.stage_of(name) / node / "node.json").read_text())
+    return record["job"]["run"]
+
+
+def test_two_runs_with_other_hits_are_read_each_with_its_slices(
+    deposit_run: dict[str, Any], write_config
+) -> None:
+    workflow_, root = deposit_run["workflow"], deposit_run["root"]
+    deposit = ["deposit", "reconstruction.dut", "reconstruction.ref"]
+
+    ((point, values, jobs, others),) = workflow.jobs_of_points(root)
+    assert (point, values, others) == ("default", {}, [])
+    assert {_run_of(root, mine): sorted(mine) for _, mine in jobs} == {"seed_1": deposit}
+    first = [mine for _, mine in jobs]
+
+    write_config(root, _track_config(workflow_, "Pixel", **{**TRACK_SETTINGS, "reconstruction.hits": "signal"}))
+    execute(workflow_, _kwargs(det_name="Pixel", seed=2))
+    signal = sorted(
+        piece.name for piece in workflow_.reslice({"reconstruction.hits": "signal"}) if not piece.shared
+    )
+
+    ((point, values, jobs, others),) = workflow.jobs_of_points(root)
+    assert (point, values, others) == ("default", {}, [(1, {"reconstruction.hits": "deposit"})])
+    assert {_run_of(root, mine): sorted(mine) for _, mine in jobs} == {"seed_2": signal}
+
+    lines = status._lines(workflow_, root, {"det_name": "Pixel"})
+    blocks: dict[str, list[str]] = {}
+    folder = None
+    for line in lines:
+        if line.startswith(str(root)):
+            folder = "seed_1" if line.startswith(str(root / "seed_1")) else "seed_2" if line.startswith(str(root / "seed_2")) else None
+        if folder is not None:
+            blocks.setdefault(folder, []).append(line)
+    assert any("out of date" in line and "other options" in line for line in blocks["seed_1"])
+    assert not any("out of date" in line for line in blocks["seed_2"])
+    slices_1 = [line for line in blocks["seed_1"] if len(line.split()) > 1 and "/" in line.split()[1]]
+    assert slices_1
+    for line in slices_1:
+        done, _, total = line.split()[1].partition("/")
+        assert done == total
+        assert "not started" not in line and "waiting" not in line
+
+    # Seed 1 asked for again with the hits from the deposits: its nodes are
+    # reused, and config.json and points.json are those of this command.
+    write_config(root, _track_config(workflow_, "Pixel", **{**TRACK_SETTINGS, "reconstruction.hits": "deposit"}))
+    execute(workflow_, _kwargs(det_name="Pixel", seed=1))
+
+    ((point, values, jobs, others),) = workflow.jobs_of_points(root)
+    assert (point, values, others) == ("default", {}, [(1, {"reconstruction.hits": "signal"})])
+    assert [mine for _, mine in jobs] == first
+
+
+def test_a_stage_command_takes_the_hits_only_from_config_json(
+    deposit_run: dict[str, Any], monkeypatch: pytest.MonkeyPatch, write_config
+) -> None:
+    workflow_, root = deposit_run["workflow"], deposit_run["root"]
+    seen: list[tuple[Any, dict]] = []
+    monkeypatch.setattr(stage_commands, "execute", lambda flow, options: seen.append((flow, options)))
+
+    base_kwargs = {
+        "target": str(root),
+        "set": ["reconstruction.hits=signal"],  # stray kwarg must be ignored
+        "batch": False,
+        "mem": 1,
+        "seed": 1,
+        "jobs": None,
+        "dry_run": False,
+        "_components_of": {"pixeltrack": ()},
+        "_entry_command_prefix": ("pixeltrack",),
+    }
+    with pytest.raises(SystemExit, match="has no digitizer slice"):
+        stage_commands.run("digitizer", base_kwargs)
+    assert seen == []
+
+    write_config(root, _track_config(workflow_, "Pixel", **{**TRACK_SETTINGS, "reconstruction.hits": "signal"}))
+    before = (root / "config.json").read_bytes()
+    stage_commands.run("digitizer", {**base_kwargs, "set": ["reconstruction.hits=deposit"]})
+
+    ((flow, options),) = seen
+    assert options["until"] == "digitizer"
+    assert "digitizer.dut" in [piece.name for piece in flow.slices]
+    assert "field.dut" in [piece.name for piece in flow.slices]
+    assert (root / "config.json").read_bytes() == before
+
+
+# Deliberate mistake that turns this red: put back `workflow.device and` in the condition.
+def test_reference_slots_read_their_own_devices_when_the_command_names_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    devices = {"A": ("devA", ["a1"]), "B": ("devB", ["b1"])}
+    bias = {"devA": 100.0, "devB": 100.0}
+    monkeypatch.setattr(
+        workflow, "device_json", lambda name: {"det_name": name, "bias": {"voltage": bias[name]}}
+    )
+    toy = Workflow(name="toy", device=False, devices=devices, slices=chain.expand(devices))
+    kwargs = {key: value for key, value in _kwargs().items() if key != "det_name"}
+
+    _, files = workflow._point(toy, kwargs, {})
+
+    assert set(files) == {"A", "B"}
+    assert files["A"]["device"]["det_name"] == "devA"
+    assert files["B"]["device"]["det_name"] == "devB"
+
+    def fingerprints(point_files: dict) -> dict[str, str]:
+        """The node of each slot's slices, named by the device file it reads:
+        its own, with nothing of the other slot."""
+        return {
+            slot: nodes.node_of({"slice": f"field.{slot}", "components": point_files[slot]})
+            for slot in devices
+        }
+
+    before = fingerprints(files)
+    bias["devB"] = 200.0
+    _, changed = workflow._point(toy, kwargs, {})
+    after = fingerprints(changed)
+
+    assert after["B"] != before["B"]
+    assert after["A"] == before["A"]
+
+
+# Deliberate mistake that turns this red: `elif workflow.device:` in `_point` becomes `else:`.
+def test_the_files_of_the_telescope_are_unchanged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    telescope_command = importlib.import_module("raser_bench.telescope")
+    parser = argparse.ArgumentParser()
+    telescope_command.register(parser.add_subparsers())
+    monkeypatch.chdir(tmp_path)
+    flow = workflow.WORKFLOWS["telescope taichu_v1"]
+
+    _, files = workflow._point(flow, {}, {"events_per_job": 1000, "mode": "full"})
+
+    assert files == {}
+
+
+# Deliberate mistake that turns this red: remove the guard (a KeyError on det_name comes instead).
+def test_a_tested_slot_of_a_command_with_no_device_is_told() -> None:
+    devices = {"A": (None, ["a1"]), "B": ("devB", ["b1"])}
+    toy = Workflow(name="toy", device=False, devices=devices, slices=chain.expand(devices))
+
+    with pytest.raises(ValueError, match="the slot A takes the device of the command") as error:
+        workflow._point(toy, {}, {})
+
+    assert "and this command names none" in str(error.value)
+
+
+# Deliberate mistake that turns this red: `device_json(kwargs.get("det_name"))` for reference slots.
+def test_reference_slots_with_hits_from_the_deposits_run_without_a_device(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    devices = {"A": ("devA", ["a1"]), "B": ("devB", ["b1"])}
+    called: list[Any] = []
+
+    def device_json(name):
+        called.append(name)
+        return {"det_name": name, "bias": {"voltage": 100.0}}
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(workflow, "_commit", lambda: "abc")
+    monkeypatch.setattr(workflow, "device_json", device_json)
+    toy = Workflow(
+        name="toy",
+        device=False,
+        keys=chain.keys_of(devices),
+        nullable=chain.keys_of(devices),
+        in_file=chain.in_file_of(devices),
+        slices=chain.expand(devices, hits="deposit"),
+        devices=devices,
+    )
+    assert not any(piece.shared for piece in toy.slices)  # no field slice, nothing shared
+    (tmp_path / "config.json").write_text(
+        json.dumps({"workflow": toy.name, "set": dict.fromkeys(toy.keys), "scan": {}})
+    )
+
+    execute(toy, _kwargs(dry_run=True))
+
+    assert set(called) == {"devA", "devB"}
+    assert None not in called
+
+
+# Deliberate mistake that turns this red: in `_of`, det_name = kwargs.get("det_name") whatever `name` is.
+def test_reference_slots_with_a_field_see_each_its_own_device(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    devices = {"A": ("devA", ["a1"]), "B": ("devB", ["b1"])}
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(workflow, "_commit", lambda: "abc")
+    monkeypatch.setattr(
+        workflow, "device_json", lambda name: {"det_name": name, "bias": {"voltage": 100.0}}
+    )
+    ready_calls: list[tuple[str, str]] = []
+    node = tmp_path / "fields" / "field" / "nodes" / "aaaaaaaaaaaa"
+
+    def ready(options, files):
+        ready_calls.append((options["det_name"], files["device"]["det_name"]))
+        return node
+
+    monkeypatch.setattr(chain.field, "ready", ready)
+    monkeypatch.setattr(chain.field, "start", lambda kwargs, options, files: None)
+    monkeypatch.setattr(chain.field, "stamp", lambda options, files: None)
+
+    toy = Workflow(
+        name="toy",
+        device=False,
+        keys=chain.keys_of(devices),
+        nullable=chain.keys_of(devices),
+        in_file=chain.in_file_of(devices),
+        slices=tuple(replace(piece, run=lambda options: None) for piece in chain.expand(devices)),
+        devices=devices,
+    )
+    (tmp_path / "config.json").write_text(
+        json.dumps({"workflow": toy.name, "set": dict.fromkeys(toy.keys), "scan": {}})
+    )
+
+    workflow.make_shared(toy, _kwargs(dry_run=True), tmp_path)
+    execute(toy, _kwargs(dry_run=True))
+
+    assert set(ready_calls) == {("devA", "devA"), ("devB", "devB")}
+    assert all(first == second and first is not None for first, second in ready_calls)
+
+
+def test_make_shared_selects_points_only_from_config_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    devices = {"A": ("devA", ["a1"]), "B": ("devB", ["b1"])}
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(workflow, "_commit", lambda: "abc")
+    monkeypatch.setattr(
+        workflow, "device_json", lambda name: {"det_name": name, "bias": {"voltage": 100.0}}
+    )
+    started: list[tuple[str, float]] = []
+    monkeypatch.setattr(chain.field, "ready", lambda options, files: None)
+    monkeypatch.setattr(
+        chain.field,
+        "start",
+        lambda kwargs, options, files: started.append(
+            (files["device"]["det_name"], float(files["device"]["bias"]["voltage"]))
+        ),
+    )
+    monkeypatch.setattr(chain.field, "stamp", lambda options, files: None)
+
+    toy = Workflow(
+        name="toy",
+        device=False,
+        keys=chain.keys_of(devices),
+        nullable=chain.keys_of(devices),
+        in_file=chain.in_file_of(devices),
+        slices=tuple(replace(piece, run=lambda options: None) for piece in chain.expand(devices)),
+        devices=devices,
+    )
+    config_path = tmp_path / "config.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "workflow": toy.name,
+                "set": dict.fromkeys(toy.keys),
+                "scan": {"field.A.voltage": [200, 300]},
+            }
+        )
+    )
+    before = config_path.read_bytes()
+
+    workflow.make_shared(
+        toy,
+        _kwargs(dry_run=True, scan=["field.A.voltage=400"], set=["field.B.voltage=500"]),
+        tmp_path,
+    )
+    dry_out = capsys.readouterr().out
+    assert "200" in dry_out and "300" in dry_out
+    assert "400" not in dry_out and "500" not in dry_out
+    assert started == []
+
+    workflow.make_shared(
+        toy,
+        _kwargs(batch=True, dry_run=False, scan=["field.A.voltage=400"], set=["field.B.voltage=500"]),
+        tmp_path,
+    )
+
+    assert sorted(started) == [("devA", 200.0), ("devA", 300.0), ("devB", 100.0)]
+    assert config_path.read_bytes() == before
+
+
+# Deliberate mistake that turns this red: _field_project taken again from project_of(device_file["det_name"]).
+def test_the_field_of_each_slot_is_in_the_project_its_table_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    from raser.supports import paths
+
+    work, examples = tmp_path / "work", tmp_path / "examples"
+    (work / "b-PiN" / "timeres").mkdir(parents=True)
+    (work / "b-PiN" / "timeres" / "config.json").write_text(json.dumps({"device": "HPK-Si-PiN"}))
+    (examples / "HPK-Si-PiN").mkdir(parents=True)
+    (examples / "refdev").mkdir()
+    monkeypatch.setattr(paths, "work_root", lambda: work)
+    monkeypatch.setattr(paths, "examples_root", lambda: examples)
+    monkeypatch.setattr(chain, "work_root", lambda: work)
+    monkeypatch.setattr(chain, "examples_root", lambda: examples)
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(work / "b-PiN"))
+    # The component a project copied from an example has: no device.json of its own.
+    monkeypatch.setattr(
+        workflow,
+        "device_json",
+        lambda name: {"det_name": "HPK-Si-PiN" if name == "b-PiN" else name, "bias": {"voltage": 100.0}},
+    )
+    table = {"ref": ("refdev", ["ref"]), "dut": (None, ["dut"])}
+    files = {
+        "dut": {"device": workflow.device_json("b-PiN")},
+        "ref": {"device": workflow.device_json("refdev")},
+    }
+    kwargs = {"det_name": "b-PiN", "_files": files}
+
+    tested = chain._of(kwargs, "dut", None)
+    assert tested["det_name"] == "b-PiN"
+    assert Path(tested["_field_project"]) == work / "b-PiN"
+
+    reference = chain._of(kwargs, "ref", "refdev")
+    assert reference["det_name"] == "refdev"
+    assert Path(reference["_field_project"]) == work / "refdev"  # not examples/refdev
+
+    # The experiment run in its example keeps the example's reference device.
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(examples / "HPK-Si-PiN"))
+    assert Path(chain._of(kwargs, "ref", "refdev")["_field_project"]) == examples / "refdev"
+
+    # Each field is solved in that project, and nothing is written among the examples.
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(work / "b-PiN"))
+    started: list[Path] = []
+
+    def start(given, options, given_files):
+        started.append(Path(os.environ["RASER_PROJECT_PATH"]))
+
+    monkeypatch.setattr(chain.field, "start", start)
+    pieces = {piece.name: piece for piece in chain.expand(table)}
+    before = sorted(path for path in examples.rglob("*"))
+    pieces["field.dut"].shared.start(kwargs, {}, files)
+    pieces["field.ref"].shared.start(kwargs, {}, files)
+    assert started == [work / "b-PiN", work / "refdev"]
+    assert sorted(path for path in examples.rglob("*")) == before
+
+
+# Deliberate mistake that turns this red: the application branch of _field_project removed.
+def test_the_field_of_an_application_is_solved_in_work_when_its_device_is_an_example(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from raser.supports import paths
+
+    work, examples = tmp_path / "work", tmp_path / "examples"
+    (examples / "NJU-PiN").mkdir(parents=True)
+    monkeypatch.setattr(paths, "work_root", lambda: work)
+    monkeypatch.setattr(paths, "examples_root", lambda: examples)
+    monkeypatch.setattr(chain, "work_root", lambda: work)
+    monkeypatch.setattr(chain, "examples_root", lambda: examples)
+
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(work / "bmos"))
+    assert Path(chain._field_project("NJU-PiN", None, application=True)) == work / "NJU-PiN"
+
+    # Run in its example, the application keeps the device of the example.
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(examples / "bmos"))
+    assert Path(chain._field_project("NJU-PiN", None, application=True)) == examples / "NJU-PiN"
+
+    # A test's tested slot is unchanged: the project of the device it names.
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(work / "bmos"))
+    assert Path(chain._field_project("NJU-PiN", None)) == examples / "NJU-PiN"
+
+
+# Deliberate mistake that turns this red: expand gives field.SHARED to an application too.
+def test_the_field_of_an_application_with_one_device_is_looked_for_in_the_project_of_its_device(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from raser.supports import paths
+    from raser.stages import field
+
+    work, examples = tmp_path / "work", tmp_path / "examples"
+    (examples / "NJU-PiN").mkdir(parents=True)
+    monkeypatch.setattr(paths, "work_root", lambda: work)
+    monkeypatch.setattr(paths, "examples_root", lambda: examples)
+    monkeypatch.setattr(chain, "work_root", lambda: work)
+    monkeypatch.setattr(chain, "examples_root", lambda: examples)
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(work / "bmos"))
+
+    seen: list[Path] = []
+
+    def ready(options, files):
+        seen.append(paths.project_root())
+        return None
+
+    monkeypatch.setattr(field.SHARED, "ready", ready)
+    files = {"device": {"det_name": "NJU-PiN"}}
+    shared = {piece.name: piece for piece in chain.expand(None, application=True)}["field"].shared
+    shared.ready({}, files)
+    assert seen == [work / "NJU-PiN"]
+
+    seen.clear()
+    shared = {piece.name: piece for piece in chain.expand(None)}["field"].shared
+    shared.ready({}, files)
+    assert seen == [work / "bmos"]
+
+
+@pytest.fixture
+def waiting_on_field(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """Two devices whose fields are not ready and are made by another
+    command: the one this command would make is run elsewhere."""
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path / "devA"))
+    monkeypatch.delenv("RASER_SUBMIT_QUEUE", raising=False)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(workflow, "_commit", lambda: "abc")
+    monkeypatch.setattr(workflow, "device_json", lambda name: {"det_name": name, "bias": {"voltage": 100.0}})
+    monkeypatch.setitem(sys.modules, "raser.core.seeding", SimpleNamespace(seed_generators=lambda seed: None))
+    monkeypatch.setattr(
+        workflow, "_own_process", lambda flow, kwargs, words: workflow._run_job(flow, {**kwargs, "job_dir": words[-1]})
+    )
+
+    def never_ready(options, files):
+        return None
+
+    def running(kwargs, options, files):
+        raise workflow.Running("the field is run by another process now")
+
+    def use(start) -> Workflow:
+        """The toy whose fields are made by `start`."""
+        shared = Shared(ready=never_ready, start=start)
+        pieces = tuple(
+            replace(piece, run=lambda options: None, shared=shared if piece.shared else None)
+            for piece in chain.expand(DEVICES)
+        )
+        return Workflow(
+            name="toy",
+            keys=chain.keys_of(DEVICES),
+            nullable=chain.keys_of(DEVICES),  # the slices only record: no setting of it is read
+            in_file=chain.in_file_of(DEVICES),
+            slices=pieces,
+            devices=DEVICES,
+        )
+
+    config = {"workflow": "toy", "device": "devA", "set": dict.fromkeys(chain.keys_of(DEVICES)), "scan": {}}
+    root = tmp_path / "devA" / "toy"
+    root.mkdir(parents=True)
+    (root / "config.json").write_text(json.dumps(config))
+    return {"workflow": use(running), "use": use, "root": root, "config": config}
+
+
+# Deliberate mistake that turns this red: the point appended to `failed` with -b as well.
+def test_a_point_waiting_for_its_field_on_the_cluster_is_no_failure(
+    waiting_on_field: dict[str, Any], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    started: list[Any] = []
+    monkeypatch.setattr(jobs, "run_indexed_jobs", lambda *args, **options: started.append(args))
+    monkeypatch.setattr(workflow, "_own_process", lambda *args: started.append(args))
+
+    execute(waiting_on_field["use"](lambda kwargs, options, files: None), _kwargs(batch=True))
+
+    printed = capsys.readouterr().out
+    assert "they start again by themselves" in printed
+    record = json.loads((waiting_on_field["root"] / "seed_1" / "run.json").read_text())
+    assert "command" in record
+    assert started == []
+
+    with pytest.raises(SystemExit) as stopped:
+        execute(waiting_on_field["workflow"], _kwargs(batch=False))
+    assert "points failed" in str(stopped.value)
+
+
+# Deliberate mistake that turns this red: _run_points ignores `elsewhere`.
+def test_a_point_whose_field_another_command_makes_is_a_failure_on_the_cluster_too(
+    waiting_on_field: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        execute(waiting_on_field["workflow"], _kwargs(batch=True))
+    assert "points failed" in str(stopped.value)
+
+    printed = capsys.readouterr().out
+    assert "run the command again when it is done" in printed
+    assert "by themselves" not in printed

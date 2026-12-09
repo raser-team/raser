@@ -1,14 +1,15 @@
 {
-    "det_name" : "3D_column_series",
+    "det_name" : "3d_column_series",
     "det_model" : "3D_column_series",
+    "electrodes" : "pixel",
     "material" : "Si",
 
     "l_x" : 50,
     "l_y" : 50,
     "l_z" : 100,
 
-    "p_x" : 25,
-    "p_y" : 25,
+    "p_x" : 50,
+    "p_y" : 50,
     "column_cell_x_um" : 50,
     "column_cell_y_um" : 50,
     "column_radius_um" : 3,
@@ -16,17 +17,18 @@
     "readout_column_y_um" : 25,
     "ground_columns_um" : [[0, 0], [0, 50], [50, 0], [50, 50]],
     "weighting_series_terms" : 51,
+    "max_drift_time_ns" : 20,
 
     "x_ele_num" : 1,
     "y_ele_num" : 1,
 
     "doping": {
-        "Acceptors" : "0",
-        "Donors" : "1e13"
+        "Acceptors" : "1e19*step(1.225e-07-(pow(x-0.0025,2)+pow(y-0.0025,2)))",
+        "Donors" : "1e13+1e19*(step(1.225e-07-(pow(x-0,2)+pow(y-0,2)))+step(1.225e-07-(pow(x-0,2)+pow(y-0.005,2)))+step(1.225e-07-(pow(x-0.005,2)+pow(y-0,2)))+step(1.225e-07-(pow(x-0.005,2)+pow(y-0.005,2))))"
     },
 
     "bias" : {
-        "electrode" : "center",
+        "electrode" : "readout",
         "voltage" : -50
     },
 
@@ -35,10 +37,24 @@
     "area_factor" : 1,
     "field" : {
         "source" : "devsim",
-        "dimension" : 3
+        "dimension" : 2
     },
-    "default_dimension" : 3,
+    "default_dimension" : 2,
     "read_out_contact" : [{"x_span": 0, "y_span": 0, "name": "readout"}],
     "field_shift_x" : 0,
-    "field_shift_y" : 0
+    "field_shift_y" : 0,
+
+    "mesh" : {
+        "plugin" : true,
+        "gmsh_mesh" : {
+            "file" : "3d_column_series.msh",
+            "region" : [
+                {"material" : "Silicon", "region" : "3d_column_series", "gmsh_name" : "bulk"}
+            ],
+            "contact" : [
+                {"name" : "readout", "region" : "3d_column_series", "material" : "metal", "gmsh_name" : "readout"},
+                {"name" : "ground", "region" : "3d_column_series", "material" : "metal", "gmsh_name" : "ground"}
+            ]
+        }
+    }
 }

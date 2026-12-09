@@ -1,0 +1,2245 @@
+"""`raser <command> -s <n>`: an experiment, its points, a seed folder in each, n jobs."""
+
+from __future__ import annotations
+
+import argparse
+import errno
+import fcntl
+import itertools
+import json
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import time
+import traceback
+from contextlib import contextmanager
+from dataclasses import dataclass
+from dataclasses import field
+from dataclasses import replace
+from pathlib import Path
+from typing import Callable, IO, Mapping
+
+import raser
+from raser.components import load_component
+from raser.core.device.build_device import device_json
+from raser.lifecycle import jobs
+from raser.lifecycle import nodes
+from raser.lifecycle import scheduler
+from raser.lifecycle import slices
+from raser.supports.paths import REPO_ROOT
+from raser.supports.paths import project_of
+from raser.supports.paths import project_path
+
+
+WORKFLOWS: dict = {}  # the workflows that have a command, by name
+
+
+class Running(SystemExit):
+    """Another process runs this already: a folder of a command, or a job.
+    The command stops with the message alone."""
+
+
+def _lock(path, what, wait=False) -> IO[str] | None:
+    """Hold the lock on `path` until the handle it returns is closed or the
+    process ends; Running when another process holds it. A file system that
+    cannot lock, as some network ones, gets a warning, and the run goes on.
+    With wait, it waits for the other process instead."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle = open(path, "a")
+    try:
+        if wait:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+        else:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        handle.close()
+        raise Running(f"{what} is run by another process now; run the command again when it is done") from None
+    except OSError as error:
+        handle.close()
+        if error.errno not in (errno.ENOLCK, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EINVAL):
+            raise
+        print(f"warning: {path} cannot be locked here ({error.strerror}): nothing keeps another command off it")
+        return None
+    return handle
+
+
+def _running_jobs(folder) -> list[int]:
+    """The jobs of a seed or point folder whose lock another process holds."""
+    running = []
+    for path in sorted(Path(folder).glob("batch/job_*.lock")):
+        with open(path, "a") as handle:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                running.append(int(path.stem.split("_")[1]))
+            except OSError:
+                pass  # a file system that cannot lock tells nothing
+    return sorted(running)
+
+
+def _folder_lock(folder) -> Path:
+    """The lock of a seed or point folder, beside it, so that it holds when the folder is put aside."""
+    folder = Path(folder)
+    return folder.parent / f".{folder.name}.lock"
+
+
+def _waiting_lock(folder) -> Path:
+    """The lock of the list of commands that wait for the jobs of a folder, beside it."""
+    folder = Path(folder)
+    return folder.parent / f".{folder.name}.waiting.lock"
+
+
+@dataclass(frozen=True)
+class Workflow:
+    """What an application hands in."""
+
+    name: str  # command words, "signal" or "telescope taichu_v1"; folder work/<device>/<words>
+    job: Callable | None = None  # runs one job; receives the options as a dict
+    # Instead of `job`: the Slices of slices.py that a job runs one after
+    # another. A slice is run again when what it or a slice it reads
+    # (Slice.needs) reads changed; the slices it does not read stay as they are.
+    slices: tuple = ()
+    keys: tuple = ()  # the options an experiment may set; their values are those of config.json
+    components: Mapping = field(default_factory=dict)  # kind of json file -> the option naming it
+    # The options that may be null, each whose page gives null a meaning, as
+    # trigger.device names no trigger device of its own. Any other option that
+    # a slice of the run reads and that is null is an error.
+    nullable: tuple = ()
+    # kind of file -> the function that reads the file its option names into
+    # a dict, for a file that is not json, such as the SPICE files of a chain
+    readers: Mapping = field(default_factory=dict)
+    # kind of file -> (the kind of file it is read from, the function that
+    # reads it from that file): a file that another one names, such as the
+    # source a g4setup names. Made after the options are written into the files.
+    derived: Mapping = field(default_factory=dict)
+    in_file: Mapping = field(default_factory=dict)  # option -> where its value sits in a file
+    # Addresses of blocks inside a file, "<kind>.<key>...", whose keys may be
+    # new: a key given below one is added to the block, or replaces the key
+    # there; a file without the block gets an empty one.
+    open_blocks: tuple = ()
+    device: bool = True  # the command names a device
+    # False: nothing is drawn; a point holds one run, in its own folder, and its
+    # job is started by every command: the job itself sees what is left to do.
+    seeds: bool = True
+    # (the run.json of an old run, the record of this one) -> what makes the old
+    # run out of date, or None. Not given: any difference between the two does,
+    # and so do uncommitted changes of the code.
+    outdated: Callable | None = None
+    # the options of a command -> the settings of its command line that change
+    # what its jobs write and that no option of the experiment holds, such as
+    # the linear solver of a field; recorded in run.json, other ones make the
+    # run out of date whatever `outdated` judges. Given no options, the
+    # default settings.
+    settings: Callable | None = None
+    command: Callable | None = None  # extra words of the job command
+    # the options of a command -> its experiment folder, for an experiment that
+    # is not at work/<device>/<words>, such as one inside another experiment
+    folder: Callable | None = None
+    # Groups of keys of which one is given: a key of a group given on the
+    # command line or in an overlay leaves out the others of its group in the
+    # config's "set"; two of a group in one layer are an error.
+    exclusive: tuple = ()
+    # More than one device: name -> (its device, None for the one the command
+    # names; the positions it takes). Each device file is files[name]["device"],
+    # its options at the addresses <name>.device.... One device is the one the
+    # command names, in files["device"].
+    devices: Mapping = field(default_factory=dict)
+    # The sections of config.json, for an experiment whose settings are
+    # written whole in sections: its keys are then addresses <section>.<key>,
+    # config.json holds every one of them, a key it lacks or does not know is
+    # an error, and each slice reads those of its stage under their bare names.
+    sections: tuple = ()
+    # Those of the sections whose settings say what is measured: a list of
+    # values for one of them is a scan, a run of the experiment for each
+    # value. A setting of the other sections says how what was measured is
+    # analysed: a list is its value, and it is not scanned.
+    scanned: tuple = ()
+    # <section>.<slot> -> the kind of file the slot names: a key inside that
+    # file is given as <section>.<slot>.<keys down to it>.
+    slots: Mapping = field(default_factory=dict)
+    # The last stage of the chain, the analysis: (the experiment folder) ->
+    # the results of its points whose jobs are all done. It works on the jobs
+    # of a point together, so it is no slice of a job: the command runs it
+    # when its jobs are done, and so does the last job on the cluster.
+    analysis: Callable | None = None
+    # The settings of a run, the "set" of config.json, choose the slices this
+    # run runs. An experiment whose stages follow a setting, such as
+    # reconstruction.hits, chooses them so.
+    reslice: Callable | None = None
+    # The sections whose stages this run's settings dropped: their settings
+    # and the component files they name are in no node.
+    idle: tuple = ()
+    # Settings only this experiment has, beside those of its stages: its
+    # config.json writes them like the others, and one missing is told.
+    own_keys: tuple = ()
+
+    @property
+    def words(self):
+        return self.name.split()
+
+    def attach(self, parser):
+        run_arguments(parser, self.seeds)
+        if self.slices:
+            parser.add_argument("--job-slices", help=argparse.SUPPRESS)
+        parser.add_argument("--job-dir", help=argparse.SUPPRESS)
+        parser.add_argument("--job-index", type=int, help=argparse.SUPPRESS)
+        parser.set_defaults(_run=lambda kwargs: execute(self, kwargs))
+        WORKFLOWS[self.name] = self
+
+
+def of_run(workflow, options):
+    """The slices a run already made has, from the options it was made with:
+    a workflow whose stages a setting chooses takes the slices that setting
+    gives, and the sections of the stages it leaves out are idle; the others
+    keep their own. A workflow already resliced keeps the stages it left out
+    idle while the new slices do not have them."""
+    if workflow.reslice is None:
+        return workflow
+    pieces = workflow.reslice(options)
+    kept = {piece.name.split(".", 1)[0] for piece in pieces}
+    before = {piece.name.split(".", 1)[0] for piece in workflow.slices}
+    return replace(workflow, slices=pieces, idle=tuple(sorted((set(workflow.idle) | before) - kept)))
+
+
+def _idle(workflow) -> tuple:
+    """The sections whose settings no slice of this run reads: those its
+    settings dropped, and the analysis, whose settings belong to the final
+    analysis and to no slice."""
+    return ("analysis", *workflow.idle) if "analysis" in workflow.sections else workflow.idle
+
+
+def options_of_run(workflow, folder) -> dict:
+    """The options the run in `folder` was made with, from its run.json. A
+    folder with no run.json is an experiment not run yet: the settings of its
+    config.json, as the command that runs it reads them."""
+    folder = Path(folder)
+    record = _read(folder / "run.json")
+    if record:
+        return record.get("options", {})
+    return read_config(workflow, folder).get("set", {})
+
+
+def run_arguments(parser, seeds=True):
+    """The options of how a command runs: its jobs and their seeds, the
+    cluster and a dry run. A command that runs a workflow of its own
+    gets them from `Workflow.attach`."""
+    if seeds:
+        parser.add_argument("-s", "--jobs", type=int)
+        parser.add_argument("--seed", type=int)
+        # A job on the cluster that starts the command again goes on in the seed
+        # folder of the command, whatever names it, not in a new one.
+        parser.add_argument("--seed-folder", help=argparse.SUPPRESS)
+    parser.add_argument("-b", "--batch", action="store_true")
+    parser.add_argument("-mem", type=int, default=1)
+    parser.add_argument("--dry-run", action="store_true")
+
+
+def execute(workflow, kwargs, register=True):
+    """Run the points of an experiment that a command asks for.
+
+    register=False runs only the points the command itself gives, not the
+    scans of the config, and leaves config.json as it is; a config made now
+    holds only what names the experiment. The command line has no such
+    switch: a shared slice that a point of another experiment needs, such
+    as its field, is made so, and the experiment of the shared slice does
+    not take that point for one of its own."""
+    # An application's command names no device: it is the one its config.json
+    # names, from its experiment folder, here or at the default place. Told
+    # before any job or file is made, for the command and for its jobs.
+    if kwargs.get("_application") and kwargs.get("det_name") is None:
+        here = Path.cwd() / "config.json"
+        folder = (
+            Path.cwd()
+            if _read(here).get("workflow") == workflow.name
+            else project_of(workflow.words[0])
+        )
+        named = _read(Path(folder) / "config.json").get("device")
+        if named is None:
+            raise ValueError("config.json has no device")
+        kwargs["det_name"] = named
+
+    if kwargs.get("job_dir"):
+        return _run_job(workflow, kwargs)  # one of the jobs started below
+
+    # The experiment: a folder with a config.json, here or at the default place.
+    # Its options are the config's "set".
+    identity = {"workflow": workflow.name}
+    if workflow.device:
+        identity["device"] = kwargs["det_name"]
+    root = Path(workflow.folder(kwargs)) if workflow.folder else Path.cwd()
+    config = _read(root / "config.json")
+    if not workflow.folder and any(config.get(key) != value for key, value in identity.items()):
+        # An application is one experiment folder, work/<application>; any
+        # other experiment is <project>/<command words>.
+        root = (
+            project_of(workflow.words[0])
+            if kwargs.get("_application")
+            else Path(project_path(*workflow.words))
+        )
+    # One command at a time reads and writes the config of an experiment: it
+    # is read again under the lock, and the lock is let go once the command
+    # holds the folders it writes and has written the config.
+    lock = None if kwargs["dry_run"] else _lock(root.parent / f".{root.name}.config.lock", f"the config of {root}")
+    held = [lock]
+
+    def release() -> None:
+        if held[0] is not None:
+            held[0].close()
+            held[0] = None
+
+    try:
+        return _execute(workflow, kwargs, register, root, read_config(workflow, root), identity, release)
+    finally:
+        release()
+
+
+def _execute(workflow, kwargs, register, root, config, identity, release):
+    """execute, from the config of the experiment in `root` on; `release`
+    lets go of the lock of the config."""
+    if not config and register:
+        raise FileNotFoundError(
+            f"{root / 'config.json'}: no such file; the settings of an experiment are those of its config.json. "
+            "Make a project with `raser new --from <example> <path>`"
+        )
+    # The settings and scans another command hands to a run it makes for
+    # itself (register=False), as values; a command gives no overlay.
+    overlay = {} if register else (kwargs.get("overlay") or {})
+    given = {key: kwargs[key] for key in workflow.keys if kwargs.get(key) is not None}
+    fixed_here = dict(overlay.get("set", {}))
+    scanned_here = set(overlay.get("scan", {}))
+    # Only a list is looked up in the files: any other value is told below as before.
+    listed = {key for key, value in fixed_here.items() if isinstance(value, list)}
+    held_here = _held_lists(workflow, kwargs, {**config.get("set", {}), **given}, listed)
+    for key, value in fixed_here.items():
+        if workflow.sections and key.split(".")[0] not in workflow.scanned:
+            continue  # a setting of the analysis names no folder: any value
+        if isinstance(value, list) and key in held_here:
+            raise _held_list(key)
+        if workflow.sections and isinstance(value, list):
+            raise ValueError(f"{key}: a list of values is a scan; pass it in overlay['scan'], not overlay['set']")
+        _check_folder_names(key, [value])
+    if workflow.sections:
+        # what the overlay gives is a setting or a key under a slot; anything else is told now
+        for key in sorted(scanned_here | set(fixed_here)):
+            if key not in workflow.keys:
+                in_file(workflow, key)
+    if workflow.sections:
+        for key in sorted(scanned_here):
+            if key.split(".")[0] not in workflow.scanned:
+                raise ValueError(
+                    f"{key} is not scanned: a setting of {key.split('.')[0]} says how the events that were measured "
+                    f"are analysed, not what is measured. Pass a single value in overlay['set'] instead of scanning it: "
+                    f"the events are used as they are. Scanned are the settings of {', '.join(workflow.scanned)}"
+                )
+    if both := sorted(scanned_here & set(fixed_here)):
+        raise ValueError(f"{', '.join(both)}: given in both overlay['set'] and overlay['scan']; give it in one of them")
+    given = {**given, **fixed_here}
+    # The stages of this run, chosen from the settings before any point is
+    # made: all of them, or only those the settings name.
+    workflow = of_run(workflow, {**config.get("set", {}), **given})
+    point_config = config if register else {**config, "scan": {}}
+    scan, points, asked = _points(
+        workflow, kwargs, point_config, given, overlay_scan=None if register else overlay.get("scan", {})
+    )
+
+    # The seed folder of this command in every point, and the jobs left in it.
+    # Without seeds the point folder itself holds the run, and its one job.
+    if not workflow.seeds:
+        label, seed = "", None
+    elif kwargs.get("seed_folder"):
+        label, seed = kwargs["seed_folder"], _seed_of(root, kwargs["seed_folder"])
+    elif kwargs["seed"] is None:
+        label, seed = time.strftime("%Y_%m%d_%H%M%S"), secrets.randbits(31)
+    else:
+        label, seed = f"seed_{kwargs['seed']}", kwargs["seed"]
+    # A seed folder that was run with another record is run again from the start,
+    # and so is any when the code has uncommitted changes; the old one is kept.
+    commit = _commit()
+    todo = []
+    # The slices this command runs: all, or one and those it reads.
+    runs = set(range(len(workflow.slices)))
+    if kwargs.get("until"):
+        # A stage whose slices are one per position, current.<position>: all of them.
+        named = [piece.name for piece in workflow.slices]
+        until = [k for k, name in enumerate(named) if kwargs["until"] in (name, name.split(".")[0])]
+        if kwargs["until"] == "analysis" and workflow.analysis:
+            until = list(range(len(named)))  # the last stage: every slice before it
+        if not until:
+            raise ValueError(f"no slice {kwargs['until']} in {named}")
+        runs = set(until).union(*(slices.upstream(workflow.slices, k) for k in until))
+    # A slice is held by the run of the point that differs from this one only
+    # in what the slice reads: the points that hold slices of others come first.
+    # A point that holds none of its slices, as one whose two roots are held by
+    # two others, comes after them.
+    def depth(name) -> int:
+        holders = set(points[name][3]) - {name}
+        return 1 + max(map(depth, holders)) if holders else 0
+
+    order = sorted(points, key=lambda name: (depth(name), points[name][3].index(name) if name in points[name][3] else 0))
+    for name in order:
+        options, files, given_here, held_in, values = points[name]
+        folder = root / name / label
+        # The slices to run in this folder: those that an asked point has here.
+        wanted = [
+            piece
+            for k, piece in enumerate(workflow.slices)
+            if k in runs and any(points[other][3][k] == name for other in asked)
+        ]
+        if not workflow.seeds:
+            record = {"point": name}
+        elif workflow.slices:
+            record = {"seed": seed, "point": name}
+        else:
+            record = {"seed": seed, "point": name, "axes": {key: options[key] for key in values}}
+        # Whether the chain goes on to its last stage when the jobs are done.
+        analysed = bool(workflow.analysis) and kwargs.get("until") in (None, "analysis")
+        if workflow.analysis:
+            record["analysis"] = analysed
+        if workflow.slices:
+            # Its view: the scanned options with their values, every one of
+            # them; DEFAULT for an experiment that scans nothing. A point that
+            # only holds slices of the points asked has none.
+            titles = config.get("names", {})
+            view = (
+                "_".join(
+                    f"{_label(key, titles, workflow)}_{_text(options.get(key, given_here.get(key)))}" for key in scan
+                )
+                or DEFAULT
+            )
+            record["view"] = view if name in asked else None
+        record.update(commit=commit, options=options, files=files)
+        if workflow.settings:
+            record["settings"] = workflow.settings(kwargs)
+        left_out = set(scan) - set(values)  # scanned, and not in this point
+        for k, piece in enumerate(workflow.slices):
+            slice_read = _read_by(workflow, kwargs, given_here, k, left_out)
+            if workflow.seeds:
+                slice_read["axes"] = {
+                    key: options[key]
+                    for key in values
+                    if slices.reads(workflow.slices, key, k, _idle(workflow))
+                }
+            record.setdefault("slices", {})[piece.name] = slice_read
+            record.setdefault("held_in", {})[piece.name] = held_in[k]
+        _stamp(workflow, record, options, files)
+        record = json.loads(json.dumps(record))
+        old = _read(folder / "run.json")
+        why = _outdated(workflow, old, record) if old else None
+        if workflow.slices and old and old.get("commit") != commit:
+            print(f"note: {folder} was run by {old.get('commit')}, the code is {commit} now; what it wrote is used")
+        # With slices: when some slice of the folder, a shared one aside, reads
+        # what it read in the old run and nothing else of the record changed,
+        # the old run is not out of date; the slices in `again`, those that read
+        # something else, are run again in it.
+        everything = set(range(len(workflow.slices)))
+        again = slices.to_run_again(workflow.slices, old, record) if old else everything
+        own = {k for k, piece in enumerate(workflow.slices) if not piece.shared}
+        rest = {key: value for key, value in record.items() if key not in SLICED}
+        if workflow.slices and not own <= again and _outdated(workflow, {key: old.get(key) for key in rest}, rest) is None:
+            why = None
+        stale = why is not None
+        left = [
+            i
+            for i in range(kwargs.get("jobs") or 1)
+            if stale or not workflow.seeds or not _done(folder, i).exists()
+        ]
+        if workflow.slices:
+            to_run = slices.left(
+                workflow.slices, folder, range(kwargs.get("jobs") or 1), everything if stale else again
+            )
+            left = sorted(set().union(*(to_run[piece.name] for piece in wanted)))
+        aside = "kept aside" if workflow.seeds else "replaced"
+        print(f"{folder}: jobs {left}" + (f", the old run is {aside}: {why}" if stale else ""))
+        width = max([12, *(len(piece.name) + 1 for piece in wanted)])  # a long name keeps a space after it
+        for piece in wanted:
+            print(f"  {piece.name:<{width}}" + (f"jobs {to_run[piece.name]}" if to_run[piece.name] else "reused"))
+        again = again if old and not stale else set()  # nothing to run again in place
+        # What the jobs wrote into run.json themselves stays while the run is not out of date.
+        # `waiting` is managed exclusively under `_waiting_lock` in `_write_record` / `_start_again`.
+        if not stale:
+            record = {**{key: old[key] for key in old if key not in record and key != "waiting"}, **record}
+        # The slices that those run here read and that do not run here, each
+        # with the seed folder that holds it.
+        here = {workflow.slices.index(piece) for piece in wanted}
+        read = set().union(*(slices.upstream(workflow.slices, k) for k in here)) - here
+        before = [(workflow.slices[k].name, root / held_in[k] / label) for k in sorted(read)]
+        names = ",".join(piece.name for piece in wanted)
+        # The shared slices this point reads: those a slice it runs is or reads.
+        shared = [
+            piece
+            for k, piece in enumerate(workflow.slices)
+            if piece.shared
+            and any(
+                to_run[later.name]
+                for later in wanted
+                if (j := workflow.slices.index(later)) == k or k in slices.upstream(workflow.slices, j)
+            )
+        ]
+        run_again = [piece for k, piece in enumerate(workflow.slices) if k in again]
+        todo.append((folder, left, stale, record, run_again, before, names, (shared, options, files)))
+    if kwargs["dry_run"]:
+        return None
+    if commit.endswith("+dirty"):
+        print("warning: the code has uncommitted changes; run.json records this")
+
+    # No other command writes these folders while this one does; one that
+    # holds one of them stops this command before the config is written.
+    held = []
+    try:
+        for folder, *_ in todo:
+            held.append(_lock(_folder_lock(folder), folder))
+    except BaseException:
+        _close(held)
+        raise
+    try:
+        _write_config(workflow, root, config, identity)
+    except BaseException:
+        _close(held)
+        raise
+    release()
+    try:
+        # On the cluster, a shared slice made for this command starts it again
+        # in its seed folder when it is done.
+        waiting = {
+            "command": _without_seed_folder(kwargs.get("_argv") or []),
+            "cwd": os.getcwd(),
+            "seed_folder": label or None,
+            "project": os.environ.get("RASER_PROJECT_PATH"),
+        }
+        elsewhere = _make_shared(
+            workflow, {**kwargs, "_waiting": waiting} if kwargs["batch"] else kwargs, [need for *_, need in todo], root
+        )
+        for folder, left, stale, record, run_again, before, names, (shared, options, files) in todo:
+            _stamp(workflow, record, options, files)  # of what was made just now
+        # The table is of the points of the experiment: a command that runs
+        # points of its own beside them (register=False) leaves it as it is.
+        if workflow.slices and register:
+            _write_points(workflow, kwargs, root, scan, asked, todo)
+        failed = _run_points(workflow, kwargs, todo, label, elsewhere)
+    finally:
+        _close(held)
+    if failed:
+        raise SystemExit("\n".join([f"{len(failed)} of {len(todo)} points failed:", *failed]))
+    if workflow.analysis and kwargs.get("until") in (None, "analysis"):
+        workflow.analysis(root)
+    return None
+
+
+def complete_points(root) -> list[str]:
+    """The points of points.json whose jobs are all finished (_finished), by
+    the nodes the table lists for them."""
+    root = Path(root)
+    table = _read(root / "points.json")
+    if not table:
+        return []  # no command ran yet
+    pieces = WORKFLOWS[_read(root / "config.json")["workflow"]].slices
+    done = []
+    for name, row in table.items():
+        # a list over the jobs for the slices run job by job; one node, as of a field, is no job
+        by_job = {piece: listed for piece, listed in row["nodes"].items() if isinstance(listed, list)}
+        whole = True
+        for index in range(max(map(len, by_job.values()))):
+            places = {piece: nodes.node_dir(root, stage_of(piece), listed[index]) for piece, listed in by_job.items()}
+            states = {
+                piece: nodes.read(place)["state"] for piece, place in places.items() if (place / "node.json").is_file()
+            }
+            whole = whole and _finished(pieces, states)
+        if whole:
+            done.append(name)
+    return done
+
+
+def _finished(pieces, states) -> bool:
+    """Whether a job is finished, `states` giving the state of the node of
+    each of its slices that has one: every slice the experiment holds itself
+    has its node, or one of the slices it reads ended the job. A slice that
+    ended does not stand for the slices that do not read it, as those of
+    another position."""
+    return all(
+        piece.shared
+        or piece.name in states
+        or any(states.get(pieces[j].name) == "ended" for j in slices.upstream(pieces, k))
+        for k, piece in enumerate(pieces)
+    )
+
+
+def _write_points(workflow, kwargs, root, scan, asked, todo) -> None:
+    """points.json of the experiment: per point asked, the values of the
+    scanned options and the node of each slice of each job; and the views of
+    the nodes that are there already. An experiment that scans has no point
+    DEFAULT: none of its points is the one it would run without the scan."""
+    records = {record["point"]: record for _, _, _, record, *_ in todo}
+    default = Path(root) / "points" / DEFAULT
+    if default.is_symlink():
+        default.unlink()
+    elif scan and default.is_dir():
+        shutil.rmtree(default)  # the view of the experiment before it scanned: links only
+    rows: dict = {}
+    for name in asked:
+        record = records[name]
+        table: dict = {}
+        for index in range(kwargs.get("jobs") or 1):
+            for piece, (_, node) in job_nodes(workflow, record, index).items():
+                table.setdefault(piece, []).append(node)
+                place = nodes.node_dir(root, stage_of(piece), node)
+                if (place / "node.json").is_file():
+                    nodes.link_view(root, record["view"], piece, place, job=index)
+        # The shared slices, a field, link the node the point takes, when it is there.
+        for piece in workflow.slices:
+            if piece.shared is None:
+                continue
+            place = piece.shared.ready(flat(workflow, record["options"], stage_of(piece.name)), record["files"])
+            if place is not None:
+                nodes.link_view(root, record["view"], piece.name, place)
+                table[piece.name] = Path(place).name
+        measures = {
+            piece: measured_thing(workflow, inputs) for piece, (inputs, _) in job_nodes(workflow, record, 0).items()
+        }
+        rows[record["view"]] = {
+            "values": {key: record["options"].get(key) for key in scan},
+            "nodes": table,
+            "measures": measures,
+        }
+    root.mkdir(parents=True, exist_ok=True)
+    nodes.write_points(root, rows)
+    # The views of points the experiment no longer has go: they hold links only.
+    for old in default.parent.iterdir() if default.parent.is_dir() else ():
+        if old.name not in rows:
+            old.unlink() if old.is_symlink() else shutil.rmtree(old)
+
+
+def _close(handles) -> None:
+    for handle in handles:
+        if handle is not None:
+            handle.close()
+
+
+def _write_config(workflow, root, config, identity):
+    """config.json of an experiment that has none: it runs only for a shared
+    slice of another (register=False); its config names it and holds no
+    settings, the overlay gives them all."""
+    if config:
+        return
+    root.mkdir(parents=True, exist_ok=True)
+    new = {**identity, "set": {}, "scan": {}}
+    _write(root / "config.json", written_config(workflow, new))
+
+
+def _run_points(workflow, kwargs, todo, label, elsewhere) -> list:
+    """Start the jobs of every point of `todo`, in folders this command
+    holds; what failed, a line each. `elsewhere` holds the keys of the shared
+    slices another command is making: nothing starts this command again when
+    one of them is done."""
+    failed: list = []
+    submitted_folders: set[Path] = set()
+    for folder, left, stale, record, run_again, before, names, (shared, options, files) in todo:
+        if (stale or run_again) and (running := _running_jobs(folder)):
+            # A job that runs read the old settings: the folder stays as it is.
+            said = (
+                f"{folder}: jobs {running} run there now; the new settings did not take effect "
+                "there; run the command again when they are done"
+            )
+            print(said)
+            failed.append(f"  {said}")
+            continue
+        slices.forget(run_again, folder)
+        if workflow.slices and not stale and (folder / "batch").is_dir():
+            # A job killed after the mark of its last slice and before its own.
+            held_by = _slice_folders(workflow, record, folder)
+            for i in range(kwargs.get("jobs") or 1):
+                if all(slices.mark(held_by[piece.name], i, piece.name).exists() for piece in workflow.slices):
+                    _done(folder, i).touch()
+        unready = [
+            piece
+            for piece in shared
+            if piece.shared.ready(flat(workflow, options, stage_of(piece.name)), files) is None
+        ]
+        waiting = [
+            i
+            for i in left
+            if unready or any(not slices.mark(place, i, piece).exists() for piece, place in before)
+        ]
+        if waiting:
+            left = [i for i in left if i not in waiting]
+            needed = ", ".join(
+                [f"{piece.name}, shared with other experiments" for piece in unready]
+                + [f"{piece} in {place}" for piece, place in before]
+            )
+            auto_shared = (
+                kwargs["batch"]
+                and not os.environ.get("RASER_SUBMIT_QUEUE")
+                and all(_shared_key(piece, options, files) not in elsewhere for piece in unready)
+            )
+            auto_before = (
+                kwargs["batch"]
+                and not os.environ.get("RASER_SUBMIT_QUEUE")
+                and all(place in submitted_folders for _, place in before)
+            )
+            if kwargs["batch"] and (unready or before) and (not unready or auto_shared) and (not before or auto_before):
+                # The shared slice or upstream holder just submitted starts the command again when it is done.
+                print(
+                    f"{folder}: jobs {waiting} wait for {needed}; "
+                    "they start again by themselves when it is done"
+                )
+            else:
+                print(f"{folder}: jobs {waiting} wait for {needed}; run the command again when it is done")
+                failed.append(f"  {folder}: jobs {waiting} wait for {needed}")
+        if stale and workflow.seeds:
+            folder.rename(folder.with_name(f"{label}_{time.strftime('%Y_%m%d_%H%M%S')}"))
+        elif stale:  # a point without seeds has no folder of its own to set aside
+            slices.forget(workflow.slices, folder)
+            for i in left:
+                _done(folder, i).unlink(missing_ok=True)
+        # The command that waits for this job, kept over a new run of it.
+        entry = kwargs.get("_waiting") if left else None
+        if left or (waiting and kwargs["batch"]):  # a run whose jobs all wait goes on from its record
+            (folder / "batch").mkdir(parents=True, exist_ok=True)
+            # The most jobs the seed folder was asked for, for raser status;
+            # it does not make a run out of date: -s 5 after -s 3 adds two.
+            record["jobs"] = max(record.get("jobs", 0), kwargs.get("jobs") or 1)
+            if workflow.seeds:
+                record["job_seeds"] = _job_seeds(workflow, record, record["jobs"])
+            if kwargs["batch"] and os.environ.get("RASER_SUBMIT_QUEUE"):
+                # Jobs the host submits are not recorded: a job that started the
+                # command again would submit them all once more.
+                record.pop("command", None)
+            elif kwargs["batch"]:
+                # What a job on the cluster starts again when it is done.
+                if workflow.slices:
+                    record["command"] = _without_seed_folder(kwargs.get("_argv") or [])
+                    record["cwd"] = os.getcwd()
+                else:
+                    record.pop("command", None)
+                    record.pop("cwd", None)
+                left = _not_submitted(folder, left, names.split(",") if workflow.slices else ["job"])
+            _write_record(folder, record, entry)
+            if not left:
+                continue
+            try:
+                _start(workflow, {**kwargs, "job_slices": names}, folder, left, alone=len(todo) == 1)
+                if kwargs["batch"] and not os.environ.get("RASER_SUBMIT_QUEUE") and record.get("command"):
+                    submitted_folders.add(folder)
+            except Exception as error:
+                if len(todo) == 1:
+                    raise
+                # The points do not depend on each other: the rest still run.
+                traceback.print_exc()
+                failed.append(f"  {folder}: {error!r}")
+    return failed
+
+
+def _stamp(workflow, record, options, files) -> None:
+    """Write into what each slice of `record` reads the stamps of the shared
+    slices it reads, itself or through others: a shared slice made again
+    runs it again."""
+    for k, piece in enumerate(workflow.slices):
+        shared = [j for j in sorted(slices.upstream(workflow.slices, k) | {k}) if workflow.slices[j].shared]
+        if shared:
+            record["slices"][piece.name]["shared"] = {
+                workflow.slices[j].name: workflow.slices[j].shared.stamp(
+                    flat(workflow, options, stage_of(workflow.slices[j].name)), files
+                )
+                for j in shared
+            }
+
+
+def _shared_key(piece, options, files) -> str:
+    """The key of a shared slice: the points that read the same of it share one."""
+    return json.dumps([piece.name, {key: options.get(key) for key in piece.keys}, files.get("device")])
+
+
+def _make_shared(workflow, kwargs, needs, root) -> set[str]:
+    """Make what the points share and is not ready, once for all the points
+    that read the same of it. `needs` holds, per point, (its shared slices,
+    its options, its files). A shared slice that another command is making
+    is left to it: the points wait. The keys of those are returned: nothing
+    of this command starts it again when the other one is done."""
+    started = set()
+    elsewhere: set[str] = set()
+    for shared, options, files in needs:
+        for piece in shared:
+            same = _shared_key(piece, options, files)
+            options = flat(workflow, options, stage_of(piece.name))
+            if same not in started and piece.shared.ready(options, files) is None:
+                started.add(same)
+                try:
+                    piece.shared.start(kwargs, options, files)
+                except Running as running:  # another command makes it: the point waits
+                    print(f"{piece.name}: {running}")
+                    elsewhere.add(same)
+                    continue
+                if not kwargs["batch"] and not kwargs["dry_run"] and piece.shared.ready(options, files) is None:
+                    raise RuntimeError(
+                        f"{piece.name} was made in this process and is still not ready for a point of "
+                        f"{root}: waiting would not help"
+                    )
+    return elsewhere
+
+
+def make_shared(workflow, kwargs, root) -> None:
+    """What every point of the experiment in `root` shares and is not ready,
+    made as a command of the experiment makes it before its jobs start, as
+    raser field <experiment> does; no job of the experiment runs. Its
+    config.json chooses the points."""
+    config = read_config(workflow, root)
+    _, points, asked = _points(workflow, kwargs, config, {})
+    shared = [piece for piece in workflow.slices if piece.shared]
+    needs = [(shared, *points[name][:2]) for name in asked]
+    if kwargs["dry_run"]:
+        for _, options, files in needs:
+            for piece in shared:
+                seen = flat(workflow, options, stage_of(piece.name))
+                state = "ready" if piece.shared.ready(seen, files) is not None else "to be made"
+                print(f"{root}: {piece.name} {state} for {options}")
+        return
+    _make_shared(workflow, kwargs, needs, root)
+
+
+def finished(workflow, kwargs, root) -> list[tuple[str, dict, list[tuple[Path, int]]]]:
+    """The points of the experiment in `root`, each with its folder name, its
+    options and the finished (seed folder, job index) pairs.
+
+    A point's jobs come from all its seed folders that ran with the options and
+    files the experiment has now, whatever their seed and commit. Folders kept
+    aside by a rerun are left out: their name is not seed_<their seed>."""
+    config = read_config(workflow, root)
+    workflow = of_run(workflow, config.get("set", {}))
+    _, points, asked = _points(workflow, kwargs, config, {})
+    result = []
+    for name in asked:
+        options, files = points[name][:2]
+        now = json.loads(json.dumps({"options": options, "files": files}))
+        done = []
+        for path in sorted((root / name).glob("*/run.json" if workflow.seeds else "run.json")):
+            old, label = _read(path), path.parent.name
+            # Each run folder is read with the stages its own run.json chose.
+            run = of_run(workflow, options_of_run(workflow, path.parent))
+            # A seed folder kept aside by a rerun is named seed_<n>_<time>.
+            kept = workflow.seeds and label.startswith("seed_") and label != f"seed_{old['seed']}"
+            any_code = {**old, "commit": ""}  # a finished run counts whatever its commit
+            if not kept and _outdated(run, any_code, {**any_code, **now}) is None:
+                marks = sorted((path.parent / "batch").glob("job_*.done"))
+                done += [(path.parent, int(mark.stem.split("_")[1])) for mark in marks]
+        result.append((name, options, done))
+    return result
+
+
+def finished_in(root) -> list[tuple[str, dict, list[tuple[Path, int]]]]:
+    """`finished` for the experiment in the folder `root`, whichever command
+    ran it: its config.json names the workflow and the device."""
+    config = _read(Path(root) / "config.json")
+    if "workflow" not in config:
+        raise ValueError(f"{root}: not an experiment folder, no config.json that names a workflow")
+    if config["workflow"] not in WORKFLOWS:
+        raise ValueError(f"{root}: no command runs its workflow {config['workflow']!r}")
+    kwargs = {"det_name": config.get("device")}
+    workflow = WORKFLOWS[config["workflow"]]
+    return finished(workflow, kwargs, Path(root))
+
+
+def measured_thing(workflow, inputs) -> str:
+    """The fingerprint of what a node measured, from its inputs: the same
+    for nodes that differ only in how much was measured or drawn
+    (Slice.counts), in their seed and in the nodes they read. The stamps of
+    the shared slices they read, as a field, are part of it."""
+    counts = {key for piece in workflow.slices for key in piece.counts}
+    names = {piece.name for piece in workflow.slices if not piece.shared}
+    return nodes.fingerprint(
+        {
+            "slice": inputs["slice"],
+            "settings": {key: value for key, value in inputs["settings"].items() if key not in counts},
+            "components": inputs["components"],
+            "shared": {key: value for key, value in inputs["upstream"].items() if key not in names},
+            "command_line": inputs.get("command_line"),
+        }
+    )
+
+
+def jobs_of_points(root) -> list[tuple[str, dict, list[tuple[Path, dict]], list[tuple[int, dict]]]]:
+    """The points of the experiment in `root` as its last command left them
+    in points.json, each with its name, the values of its scanned options,
+    the finished jobs that measured it and, for the screen, the finished
+    jobs that measured something no point of the experiment measures now:
+    (how many, the settings they have otherwise). A job is (the experiment
+    folder, slice -> its node).
+
+    Each run has the slices its own run.json chose, and a chain is read with
+    those. The jobs of a point are all those whose run chose the slices
+    config.json asks now and that measured what the point measures
+    (points.json: "measures"), whichever run, seed or number of events they
+    are of: running a point again with another seed adds to it. A finished
+    job whose run chose other slices is set apart under the point by the
+    settings that chose them. A job is finished (_finished) when every slice
+    of its run has its node, or a slice it reads ended it, as a job that
+    recorded no event; a node that is still <node>.part is none.
+
+    The events of a job are those of its first slice, the one slice of the
+    experiment that reads no other, as the deposits: the experiment is
+    refused when it has several. They are counted once. Jobs hold the same
+    events when their first slices measured the same thing with the same
+    seed (the same job index, without seeds) and count their events by the
+    same key of Workflow.exclusive, as events_per_job: of these the job
+    whose first slice has the largest counts (Slice.counts, in their order,
+    as whole numbers) is taken, which holds the events of the others, and of
+    equal ones the first by the names of its nodes. Jobs of the same seed
+    that count their events by different keys share events no one knows the
+    number of: a point that has them is an error."""
+    root = Path(root)
+    table = _read(root / "points.json")
+    if not table:
+        raise ValueError(f"{root}: no points.json; run the experiment first")
+    config = _read(root / "config.json")
+    workflow = WORKFLOWS[config["workflow"]]
+    # The stages config.json asks now.
+    asked = read_config(workflow, root).get("set", {})
+    workflow = of_run(workflow, asked)
+
+    def own_of(flow) -> list:
+        """The slices a run of `flow` runs itself."""
+        return [piece for piece in flow.slices if not piece.shared]
+
+    def sign_of(flow) -> tuple:
+        """What tells one set of slices from another: their names and what
+        they read."""
+        return tuple(
+            (piece.name, piece.keys, piece.counts, piece.kinds, piece.new_events, piece.needs)
+            for piece in own_of(flow)
+        )
+
+    config_own = own_of(workflow)
+    config_sign = sign_of(workflow)
+    names = [piece.name for piece in config_own]
+    counts = {key for piece in workflow.slices for key in piece.counts}
+    firsts = [piece for piece in config_own if not _needs(workflow.slices, piece)]
+    if len(firsts) != 1:
+        raise NotImplementedError(
+            f"{root}: the slices {', '.join(piece.name for piece in firsts)} each read no other slice of the "
+            "experiment: its jobs are counted by the events of one first slice"
+        )
+    first = firsts[0]
+
+    # The run folders of the experiment, each with the slices its run.json
+    # chose. A run.json deeper in is an experiment inside this one.
+    runs = []
+    for folder in sorted({path.parent for depth in ("*/run.json", "*/*/run.json") for path in root.glob(depth)}):
+        record = _read(folder / "run.json")
+        if not record or (workflow.seeds and "seed" not in record):
+            continue
+        options = options_of_run(workflow, folder)
+        flow = of_run(workflow, options)
+        runs.append((folder, record, options, flow, sign_of(flow)))
+
+    for run in runs:
+        names += [piece.name for piece in own_of(run[3]) if piece.name not in names]
+    written: dict = {name: {} for name in names}  # slice -> node -> its node.json
+    for name in names:
+        for path in sorted((root / "nodes" / stage_of(name)).glob("*/node.json")):
+            if path.parent.name.endswith(".part"):
+                continue  # being written, or left by a slice that failed
+            record = nodes.read(path.parent)
+            if record["inputs"].get("slice") == name:
+                written[name][record["node"]] = record
+
+    groups: dict = {config_sign: workflow}
+    for run in runs:
+        groups.setdefault(run[4], run[3])
+
+    def finished(flow, chain) -> bool:
+        return _finished(flow.slices, {name: written[name][node]["state"] for name, node in chain.items()})
+
+    def roots(flow, chain) -> tuple:
+        return tuple(
+            chain[piece.name] for piece in own_of(flow) if not _needs(flow.slices, piece) and piece.name in chain
+        )
+
+    def events(chain) -> tuple:
+        """Which events the job holds: two jobs of the same hold the same events."""
+        inputs = written[first.name][chain[first.name]]["inputs"]
+        counted = [key for group in workflow.exclusive for key in group if inputs["settings"].get(key) is not None]
+        return measured_thing(workflow, inputs), inputs.get("seed"), inputs.get("job"), *counted
+
+    def amount(chain) -> tuple:
+        """How much the first slice of the job measured and drew."""
+        given = written[first.name][chain[first.name]]["inputs"]["settings"]
+        return tuple(int(given.get(key) or 0) for key in first.counts)
+
+    def ends(chain) -> list[str]:
+        """The slices of the chain that no other slice of the chain reads."""
+        return [
+            piece.name
+            for piece in config_own
+            if piece.name in chain
+            and not any(
+                piece.name in _needs(workflow.slices, other)
+                for other in config_own
+                if other.name in chain and other.name != piece.name
+            )
+        ]
+
+    def settings(chain) -> dict:
+        """What a job was set to, of what says what is measured: its last
+        slice holds the settings of those it reads."""
+        last = [name for name in names if name in chain][-1]
+        given = written[last][chain[last]]["inputs"]["settings"]
+        return {key: value for key, value in given.items() if key not in counts}
+
+    def writer(chain):
+        """The options, the workflow and the sign of the run whose job wrote
+        the slices of `chain` it holds itself, or None when no run folder is
+        left that reproduces them."""
+        for folder, record, options, flow, sign in runs:
+            held = record.get("held_in") or {}
+            here = [name for name in chain if held.get(name) == record.get("point")]
+            # The job that ran the chain wrote its ends; a run that holds only
+            # slices the chain reads is the run of those, not of this job.
+            if not any(name in ends(chain) for name in here):
+                continue
+            expected: dict = {}
+            agrees = True
+            for name in here:
+                note = written[name][chain[name]].get("job") or {}
+                if note.get("run") != folder.name:
+                    agrees = False
+                    break
+                index = note.get("index", 0)
+                if index not in expected:
+                    try:
+                        expected[index] = job_nodes(flow, record, index)
+                    except (KeyError, TypeError):
+                        expected[index] = None
+                found = expected[index]
+                if found is not None and (name not in found or found[name][1] != chain[name]):
+                    agrees = False
+                    break
+            if agrees:
+                return options, flow, sign
+        return None
+
+    # Every finished chain once, under the slices of the run that wrote it; a
+    # chain no run folder is left of keeps the slices it was found with.
+    candidates: dict = {}
+    for sign, flow in groups.items():
+        for chain in _joined(_chains(flow.slices, _nodes_of(flow.slices, written))):
+            if roots(flow, chain) and finished(flow, chain):
+                candidates.setdefault(tuple(sorted(chain.items())), []).append((chain, flow, sign))
+    everything = []  # (chain, the workflow of its run, its sign, its options)
+    for found in candidates.values():
+        chain = found[0][0]
+        run = writer(chain)
+        if run is not None:
+            options, flow, sign = run
+            if finished(flow, chain):
+                everything.append((chain, flow, sign, options))
+            continue
+        flow, sign = found[0][1], found[0][2]
+        for item in found:
+            if item[2] == config_sign:
+                flow, sign = item[1], item[2]
+                break
+        everything.append((chain, flow, sign, None))
+
+    def measures(chain, row) -> bool:
+        return all(
+            measured_thing(workflow, written[name][node]["inputs"]) == row["measures"][name]
+            for name, node in chain.items()
+        )
+
+    def apart_by(chain, options) -> dict:
+        """What chose the slices of a chain of another set: the settings only
+        its experiment has, from its run's options; its nodes tell them when
+        no run folder is left."""
+        if options is None:
+            differ = {}
+            for name, node in chain.items():
+                given = written[name][node]["inputs"]["settings"]
+                for key in workflow.own_keys:
+                    if key in given and given[key] != asked.get(key):
+                        differ[key] = given[key]
+            return differ
+        return {key: options.get(key) for key in workflow.own_keys if options.get(key) != asked.get(key)}
+
+    # A job of another point of the experiment is counted there: it is not
+    # set apart here. Set apart are the jobs that no point of now measures,
+    # and those whose run chose other slices.
+    of_config = [item[0] for item in everything if item[2] == config_sign]
+    of_other = [item for item in everything if item[2] != config_sign]
+    of_no_point = [chain for chain in of_config if not any(measures(chain, row) for row in table.values())]
+    result = []
+    for point, row in table.items():
+        mine: dict = {}  # the events of a job -> the job that holds the most of them
+        ways: dict = {}  # what was measured with which seed -> the key its events are counted by, and such a job
+        for chain in of_config:
+            if not measures(chain, row):
+                continue
+            held = events(chain)
+            way, other = ways.setdefault(held[:3], (held[3:], chain))
+            if way != held[3:]:
+                folder = root / "nodes" / stage_of(first.name)
+                raise ValueError(
+                    f"{root}: the point {point} has jobs of one seed whose events are counted by {', '.join(way)} "
+                    f"and by {', '.join(held[3:])}: they share events, and the point is not counted with both. "
+                    f"Take one of {folder / other[first.name]} and {folder / chain[first.name]} away"
+                )
+            if held not in mine or amount(chain) > amount(mine[held]):
+                mine[held] = chain
+        here = settings(next(iter(mine.values()))) if mine else {}
+        apart: dict = {}  # what they are set to otherwise -> their events
+        for chain in of_no_point:
+            differ: dict = {}
+            for name in ends(chain):
+                theirs = written[name][chain[name]]["inputs"]["settings"]
+                for key in sorted(set(theirs) | set(here)):
+                    if key not in counts and theirs.get(key) != here.get(key):
+                        differ[key] = theirs.get(key)
+            if mine and any(key in row["values"] for key in differ):
+                continue  # measured at other values of the scan: set apart under the point of those values, if any
+            apart.setdefault(json.dumps(differ if mine else {}, sort_keys=True, default=str), set()).add(events(chain))
+        for chain, flow, sign, options in of_other:
+            differ = apart_by(chain, options)
+            if mine and any(key in row["values"] for key in differ):
+                continue
+            apart.setdefault(json.dumps(differ, sort_keys=True, default=str), set()).add(roots(flow, chain))
+        jobs = [(root, chain) for chain in sorted(mine.values(), key=lambda chain: chain[first.name])]
+        result.append((point, row["values"], jobs, [(len(found), json.loads(text)) for text, found in apart.items()]))
+    return result
+
+
+def _needs(pieces, piece) -> list[str]:
+    """Of the slices the experiment holds itself, those that `piece` reads
+    itself: Slice.needs or, where it gives none, the slice before it in
+    `pieces`, all the slices of the workflow. A slice that a run left out is
+    not read."""
+    names = [other.name for other in pieces]
+    k = names.index(piece.name)
+    needs = piece.needs if piece.needs is not None else names[max(k - 1, 0) : k]
+    return [name for name in needs if name in names and not pieces[names.index(name)].shared]
+
+
+def _nodes_of(pieces, written) -> dict:
+    """The nodes of `written` that a run of the slices `pieces` made: of each
+    slice it holds itself, those whose upstream, kept to those slices, are
+    the slices it reads."""
+    own = [piece for piece in pieces if not piece.shared]
+    names = {piece.name for piece in own}
+    return {
+        piece.name: {
+            node: record
+            for node, record in written[piece.name].items()
+            if set(record["inputs"]["upstream"]) & names == set(_needs(pieces, piece))
+        }
+        for piece in own
+    }
+
+
+def _chains(pieces, same) -> list[dict]:
+    """The jobs in the nodes `same` (slice -> node -> node.json): each a
+    slice -> node, from a node of a slice that no other slice reads up to
+    the nodes it reads. A slice whose node is not there is left out."""
+    own = [piece for piece in pieces if not piece.shared]
+    read = {name for piece in own for name in _needs(pieces, piece)}
+    last = [piece for piece in own if piece.name not in read]
+    chains = []
+
+    def follow(piece, node, chain) -> None:
+        chain[piece.name] = node
+        for name in _needs(pieces, piece):
+            above = same[piece.name][node]["inputs"]["upstream"].get(name)
+            if above in same[name]:
+                follow(next(other for other in own if other.name == name), above, chain)
+
+    seen: set[tuple[str, str]] = set()
+    for piece in last:
+        for node in same[piece.name]:
+            chain: dict = {}
+            follow(piece, node, chain)
+            chains.append(chain)
+            seen.update(chain.items())
+    # A job that an early slice ended has no node of a last slice.
+    for piece in reversed(own):
+        for node in same[piece.name]:
+            if (piece.name, node) not in seen:
+                chain = {}
+                follow(piece, node, chain)
+                chains.append(chain)
+                seen.update(chain.items())
+    return chains
+
+
+def _joined(chains) -> list[dict]:
+    """The chains of a job joined: the slices of several positions over one
+    deposit are one job, not one job each.
+
+    Two chains join into the items of both when they give the same node for
+    every slice they both have and both together have more slices than each
+    of them alone. Every such join is added to the set of chains, and the
+    joins are repeated until no new chain is formed; a chain is the same as
+    another when it has the same slice -> node items. The chains that remain
+    are those no other chain holds whole (every item of one among the items
+    of the other, which has more items), sorted by their sorted items."""
+
+    def agree(a, b) -> bool:
+        return all(a[name] == b[name] for name in a if name in b)
+
+    joined = {tuple(sorted(chain.items())): chain for chain in chains}
+    while True:
+        made = dict(joined)
+        every = list(joined.values())
+        for k, a in enumerate(every):
+            for b in every[k + 1 :]:
+                if not agree(a, b):
+                    continue
+                both = {**a, **b}
+                if len(both) <= len(a) or len(both) <= len(b):
+                    continue
+                made[tuple(sorted(both.items()))] = both
+        if len(made) == len(joined):
+            break
+        joined = made
+    every = list(joined.values())
+    return sorted(
+        (
+            chain
+            for chain in every
+            if not any(
+                len(other) > len(chain) and all(other.get(name) == node for name, node in chain.items())
+                for other in every
+            )
+        ),
+        key=lambda chain: sorted(chain.items()),
+    )
+
+
+def batches(jobs) -> str:
+    """The jobs of a point by the run that wrote them, for the screen: its
+    seed, or the time of a run that was given none."""
+    count: dict = {}
+    for root, chain in jobs:
+        name, node = sorted(chain.items())[0]
+        job = nodes.read(nodes.node_dir(root, stage_of(name), node))["job"]
+        run = str(job.get("run") or f"seed_{job['master_seed']}")
+        label = f"seed {run[5:]}" if run.startswith("seed_") else f"the run of {run}, without --seed"
+        count[label] = count.get(label, 0) + 1
+    return ", ".join(f"{label}: {number} job{'s' * (number != 1)}" for label, number in sorted(count.items()))
+
+
+def set_apart(others) -> list[str]:
+    """A line for each group of finished jobs a point does not count: how
+    many, and what they were set to otherwise."""
+    lines = []
+    for number, differ in others:
+        what = ", ".join(f"{key}={value}" for key, value in differ.items()) or "other files or another field"
+        lines.append(f"{number} job{'s' * (number != 1)} measured something else and {'are' if number != 1 else 'is'} not counted: {what}")
+    return lines
+
+
+def _outdated(workflow, old, record) -> str | None:
+    """What makes the run that wrote `old` out of date for `record`, or None."""
+    # A run recorded without its settings was made with the default ones:
+    # those of a command line that gives none.
+    default = workflow.settings({}) if workflow.settings else None
+    if old.get("settings", default) != record.get("settings"):
+        return "other settings of the command line"
+    if workflow.outdated:
+        return workflow.outdated(old, record)
+    # The nodes of a run in slices are named by what they read, not by the
+    # code that wrote them: another version of the code uses them, with a note.
+    if record["commit"].endswith("+dirty") and not workflow.slices:
+        return "the code has uncommitted changes"
+    # Nor does the name of the view of a point change what its jobs wrote.
+    # Nor does whether the chain goes on to the analysis: the jobs are the same.
+    changed = [
+        key
+        for key in record
+        if old.get(key) != record[key] and not (workflow.slices and key in ("commit", "view", "analysis"))
+    ]
+    return "other " + ", ".join(changed) if changed else None
+
+
+def _points(workflow, kwargs, config, given, overlay_scan=None) -> tuple[dict, dict, list[str]]:
+    """The scanned options and the points of an experiment.
+
+    One point for every combination of the scanned values. A point's folder is
+    named by every scanned option and its value, as its view is."""
+    # "names" in the config gives an address a short name: the scan may be
+    # written with it, and the folders are named by it.
+    names = config.get("names", {})
+    address = {name: key for key, name in names.items()}
+    over_scan = {address.get(key, key): values for key, values in (overlay_scan or {}).items()}
+    # Another component in a slot is another file: what config.json set or
+    # scanned inside the one before it is not read by this command.
+    replaced = tuple(
+        slot + "."
+        for slot in workflow.slots
+        if slot in given or slot in over_scan
+    )
+    if replaced:
+        config = {
+            **config,
+            **{part: {key: v for key, v in config.get(part, {}).items() if not key.startswith(replaced)} for part in ("set", "scan")},
+        }
+    fixed = {**config.get("set", {}), **given}
+    if workflow.sections:
+        # every setting is there, None where nothing sets it, as config.json holds them:
+        # the first command and the ones after it read the same
+        fixed = {**dict.fromkeys(workflow.keys), **fixed}
+    # Of a group of keys of which one is given, the highest layer that gives
+    # one decides; the others of the group from the layers below are left out.
+    top_layer = "the command line" if overlay_scan is None else "the overlay"
+    layers = ((top_layer, given), ('the "set" of config.json', config.get("set", {})))
+    for group in workflow.exclusive:
+        top = next((layer for where, layer in layers if _one_of_each_group([group], layer, where)), None)
+        for key in group:
+            if top is not None and top.get(key) is None:
+                fixed.pop(key, None)
+    scan = {address.get(key, key): values for key, values in config.get("scan", {}).items()}
+    scan.update(over_scan)
+    scan = {key: values for key, values in scan.items() if key not in given}
+    # A key of a group that is scanned is the one of its group: the others'
+    # values from the layers below are left out; two of a group in one layer are an error.
+    for group in workflow.exclusive:
+        scanned = [key for key in group if key in scan]
+        if any(key in given for key in group):
+            for key in scanned:
+                if key in over_scan:
+                    raise ValueError(f"{key} is scanned and another key of its group is given; give one of them")
+                del scan[key]
+        elif len(scanned) > 1:
+            raise ValueError(f"{scanned[0]} and {scanned[1]} are scanned at once; scan one of them")
+        elif scanned:
+            if scanned[0] not in over_scan:
+                if other := [key for key in group if key != scanned[0] and config.get("set", {}).get(key) is not None]:
+                    raise ValueError(f"{scanned[0]} is scanned and {other[0]} is set in config.json; give one of them")
+            for key in group:
+                if key != scanned[0]:
+                    fixed.pop(key, None)
+    if not workflow.sections:
+        # Every setting is in the "set" of config.json, null where it takes none;
+        # of a group of keys, one of them.
+        there = {*config.get("set", {}), *given, *scan}
+        groups = [next((group for group in workflow.exclusive if key in group), (key,)) for key in workflow.keys]
+        if missing := [key for key, group in zip(workflow.keys, groups) if not there.intersection(group)]:
+            raise ValueError(
+                f'the "set" of the config.json of {workflow.name} has no {", ".join(missing)}: '
+                f"it holds every setting of the experiment, {', '.join(workflow.keys)}; null where none is taken"
+            )
+    # A list given to a key whose component file holds a list would make the
+    # values points of the file's list, not of the key: told before any point.
+    held = _held_lists(workflow, kwargs, fixed, {*scan, *(key for key, value in fixed.items() if isinstance(value, list))})
+    for key in sorted(held):
+        if key in scan or isinstance(fixed.get(key), list):
+            raise _held_list(key)
+    for key, values in scan.items():
+        _check_folder_names(key, values)
+    label = {key: _label(key, names, workflow) for key in scan}
+    for key, other in itertools.combinations(scan, 2):
+        if label[key] == label[other]:
+            raise ValueError(
+                f"{key} and {other} would both be {label[key]!r} in the names of folders: "
+                'give one of them a name under "names" in config.json'
+            )
+    # A scanned address that no file of the run holds is told before any point is made.
+    _point(
+        workflow,
+        kwargs,
+        {**dict.fromkeys(key for key in scan if "." in key and key not in workflow.keys), **fixed},
+        left_out=set(scan),
+    )
+    # folder inside the experiment -> (options, files, the options given, per
+    # slice the folder of the point whose run holds it)
+    points: dict = {}
+
+    def point(values) -> str:
+        """The folder of the point where the scanned options have `values`.
+        Each of its slices is held by the point that leaves out the scanned
+        options the slice and the ones before it do not read."""
+        given_here = {**fixed, **values}
+        options, files = _point(workflow, kwargs, given_here, left_out=set(scan) - set(values))
+        name = "_".join(f"{label[key]}_{_text(options[key])}" for key in values)
+        if name in points and any(points[name][0].get(key) != options.get(key) for key in scan):
+            other = {key: points[name][0].get(key) for key in scan}
+            raise ValueError(
+                f"{other} and {({key: options.get(key) for key in scan})} would both be the folder {name!r}; "
+                "scan values that do not hold the names of other scanned options"
+            )
+        if name not in points:
+            points[name] = (options, files, given_here, held_in := [], dict(values))
+            for k in range(len(workflow.slices)):
+                read = {
+                    key: v
+                    for key, v in values.items()
+                    if slices.reads(workflow.slices, key, k, _idle(workflow))
+                }
+                held_in.append(name if len(read) == len(values) else point(read))
+        return name
+
+    asked = [point(dict(zip(scan, combination))) for combination in itertools.product(*scan.values())]
+    return scan, points, list(dict.fromkeys(asked))
+
+
+def _point(workflow, kwargs, options, left_out=()) -> tuple[dict, dict]:
+    """The options and json files of one run, from the options that were set.
+    A scanned setting that the point leaves out names no file of it: the
+    slices it holds do not read that file."""
+    options = dict(options)
+
+    # The json files the run uses: the device, and the files its options name.
+    files = {}
+    if len(workflow.devices) > 1:
+        for name, (device, _) in workflow.devices.items():
+            if device is None and not workflow.device:
+                raise ValueError(
+                    f"{workflow.name}: the slot {name} takes the device of the command, "
+                    "and this command names none"
+                )
+            files[name] = {"device": device_json(kwargs["det_name"] if device is None else device)}
+    elif workflow.device:
+        files["device"] = device_json(kwargs["det_name"])
+    for kind, key in workflow.components.items():
+        if key.split(".", 1)[0] in _idle(workflow):
+            continue  # no slice of that stage in this run reads the file
+        if (key in workflow.nullable or key in left_out) and options.get(key) is None:
+            continue
+        if options.get(key) is None:
+            raise ValueError(f"config.json has no {key}: it names the {kind} of the experiment")
+        read = workflow.readers.get(kind)
+        files[kind] = read(options[key]) if read else load_component(kind, options[key])[1]
+
+    # An option that is a value inside a file, such as the bias in the device:
+    # given, it is written into the file; not given, it takes the file's value.
+    # An option may also be named by its address, "afe.stages.first.R1.ohm":
+    # the kind of file, then the keys down to a value the file has.
+    addresses = {key: in_file(workflow, key) for key in options if "." in key and key not in workflow.keys}
+    for key, address in {**addresses, **workflow.in_file}.items():
+        *steps, last = address.split(".")
+        if key in workflow.in_file and steps[0] not in files and steps[0] not in ("device", *workflow.devices):
+            continue  # a file that this run does not read, as a slice that does not read the g4setup
+        place, walked = files, "the files of this run"
+        block = next((block for block in workflow.open_blocks if address.startswith(block + ".")), None)
+        if block is not None and steps[0] in files:
+            inside = files[steps[0]]
+            for step in block.split(".")[1:]:
+                inside = inside.setdefault(step, {})
+        for step in steps:
+            if not isinstance(place, dict) or step not in place:
+                raise ValueError(f"{address}: no {step!r} in {walked}")
+            place, walked = place[step], step if place is files else f"{walked}.{step}"
+        new = block is not None
+        if key in addresses and not new and (not isinstance(place, dict) or last not in place):
+            raise ValueError(f"{address}: no {last!r} in {walked}")
+        if options.get(key) is None:
+            options[key] = place.get(last) if new else place[last]
+        else:
+            place[last] = options[key]
+
+    # Every setting a slice of this run reads is given a value: a null one
+    # whose page gives null no meaning is a config.json that lacks it. Told by
+    # its full address, "section.key": "plots" names a setting of each section.
+    read_keys = {key for piece in workflow.slices for key in piece.keys}
+    for key in sorted(read_keys):
+        if key in options and options[key] is None and key not in workflow.nullable and key not in left_out:
+            raise ValueError(f"config.json has no {key}")
+
+    for kind, (origin, read) in workflow.derived.items():
+        if origin in files:
+            files[kind] = read(files[origin])
+    return options, files
+
+
+SLICED = ("options", "files", "slices")  # the part of a record that the slices judge
+
+
+def _read_by(workflow, kwargs, given, k, left_out=()) -> dict:
+    """The options and files that the k-th slice reads, itself or through the
+    slices it reads, when the options `given` were set. The options of the
+    other slices are not given here: the files they name are left out, and a
+    value they would write into a file stays as the file has it."""
+    mine = {key for key in [*given, *workflow.keys] if slices.reads(workflow.slices, key, k, _idle(workflow))}
+    named = {kind: key for kind, key in workflow.components.items() if key in mine}
+    options, files = _point(
+        replace(workflow, components=named),
+        kwargs,
+        {key: value for key, value in given.items() if key in mine},
+        left_out=left_out,
+    )
+    return {"options": {key: options[key] for key in options if key in mine}, "files": files}
+
+
+def _start(workflow, kwargs, folder, left, alone) -> None:
+    """Start the jobs `left` of a seed folder; `alone` when the command has no other point."""
+    single = kwargs.get("jobs") is None and not kwargs["batch"]
+    if single and alone:
+        with _logged(Path(folder) / "batch" / "job_0.log"):
+            _run_job(workflow, {**kwargs, "job_dir": str(folder)})  # in this process
+        return
+    tail = workflow.words[1:]
+    if workflow.device and not kwargs.get("_application"):
+        tail.append(kwargs["det_name"])
+    if workflow.command:
+        tail += workflow.command(kwargs)
+    if kwargs.get("job_slices"):
+        tail += ["--job-slices", kwargs["job_slices"]]
+    if single:  # one point among several: a process of its own, as on the cluster
+        _own_process(workflow, kwargs, [*kwargs["_entry_command_prefix"], *tail, "--job-dir", str(folder)])
+        return
+    names = kwargs["job_slices"].split(",") if kwargs.get("job_slices") else ["job"]
+    if kwargs["batch"] and os.environ.get("RASER_SUBMIT_QUEUE"):
+        print(
+            "the jobs go to the queue the host submits: a job that waits for others is not "
+            "started again by itself; run the command again when those are done"
+        )
+    jobs.run_indexed_jobs(
+        kwargs["_entry_command_prefix"],
+        [*tail, "--job-dir", str(folder)],
+        len(left),
+        use_cluster=kwargs["batch"],
+        mem=kwargs["mem"],
+        destination="." if kwargs.get("_application") else workflow.words[0],
+        indices=left,
+        log_folder=None if kwargs["batch"] else Path(folder) / "batch",
+        submitted=(lambda index, job: _note_submitted(folder, index, names, job)) if kwargs["batch"] else None,
+    )
+
+
+class _Both:
+    """A stream that writes to the terminal's stream and to a log."""
+
+    def __init__(self, stream, log):
+        self.stream, self.log = stream, log
+
+    def write(self, text):
+        self.log.write(text)
+        return self.stream.write(text)
+
+    def flush(self):
+        self.log.flush()
+        self.stream.flush()
+
+    def __getattr__(self, name):
+        return getattr(self.stream, name)
+
+
+@contextmanager
+def _logged(log):
+    """What Python prints while a job runs in this process goes to the
+    terminal and to `log`, as for a job in a process of its own; a failure
+    leaves its traceback in the log. What Geant4 and ROOT print from C++
+    goes to the terminal only."""
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with open(log, "w") as file:
+        out, err = sys.stdout, sys.stderr
+        sys.stdout, sys.stderr = _Both(out, file), _Both(err, file)
+        try:
+            yield
+        except BaseException:
+            file.write(traceback.format_exc())
+            raise
+        finally:
+            sys.stdout, sys.stderr = out, err
+
+
+def _own_process(workflow, kwargs, words) -> None:
+    """Run the command `words`, the single job of one point, in another
+    process; what it prints goes to the terminal and to batch/job_0.log."""
+    log = Path(words[-1]) / "batch" / "job_0.log"
+    try:
+        jobs._run_local_job(tuple(words), log)
+    except subprocess.CalledProcessError as error:
+        raise RuntimeError(f"the job failed: {jobs.last_line(log)} ({log})") from error
+
+
+def _run_job(workflow, kwargs):
+    """One job: its options, files and seed come from the run.json of its seed folder.
+
+    Each slice's seed is derived deterministically from the run's master seed,
+    the job index, the slice name and the scanned options read up to that slice,
+    so upstream slices that do not read a downstream scan share one node and
+    branched slices draw independent child seeds."""
+    folder, index = Path(kwargs["job_dir"]), kwargs.get("job_index") or 0
+    # The same job run twice at once, as when it is submitted twice: the second stops.
+    held = _lock(folder / "batch" / f"job_{index}.lock", f"job {index} of {folder}")
+    try:
+        _run_one_job(workflow, kwargs, folder, index)
+    finally:
+        if held is not None:
+            held.close()
+
+
+def _run_one_job(workflow, kwargs, folder, index):
+    record = _read(folder / "run.json")
+    # A job of a process of its own runs the stages the run's settings chose.
+    workflow = of_run(workflow, record["options"])
+    for line in waited_for_by(record):
+        print(line)
+    options = {**kwargs, **record["options"]}
+    options["_run_path"] = str(folder)
+    options["_run_batch_path"] = str(folder / "batch")
+    options["_files"] = record["files"]
+
+    def seed(piece=None) -> None:
+        """Seed the generators for this job, or for one slice of it. A slice
+        is run by the point that holds it, so the points that read what it
+        wrote all have the numbers it drew there."""
+        from raser.core.seeding import seed_generators  # loads ROOT
+
+        if piece is None:
+            if "axes" not in record:
+                raise ValueError(f"{folder / 'run.json'}: missing parameter-tree axes; run the command again")
+            options["seed"] = nodes.job_seed(record["seed"], index, record["axes"])
+        else:
+            reads = record["slices"][piece]
+            if "axes" not in reads:
+                raise ValueError(
+                    f"{folder / 'run.json'}: slice {piece!r} missing parameter-tree axes; run the command again"
+                )
+            options["seed"] = nodes.slice_seed(record["seed"], index, piece, reads["axes"])
+        seed_generators(options["seed"])
+
+    if not workflow.slices:
+        if workflow.seeds:
+            seed()
+        workflow.job(flat(workflow, options, None))
+        _done(folder, index).touch()
+        _submitted(folder, index, "job").unlink(missing_ok=True)
+        _start_again(workflow, record, folder, progress=True)
+        return
+    folders = _slice_folders(workflow, record, folder)
+    root = experiment_of(folder, record, workflow.seeds)
+    planned = job_nodes(workflow, record, index)
+    # Where each slice of the job writes and the later ones read: its node,
+    # <node>.part while the slice writes it.
+    options["_node_paths"] = {
+        name: str(nodes.node_dir(root, stage_of(name), node)) for name, (_, node) in planned.items()
+    }
+    wanted = (kwargs.get("job_slices") or ",".join(folders)).split(",")
+    view = record["view"]
+
+    def call(piece, options):
+        """Run a slice into its node, or take the node that is there: what a
+        slice wrote for these inputs is not written twice, whichever point,
+        run or version of the code wrote it."""
+        if piece.name not in planned:
+            return piece.run(flat(workflow, options, stage_of(piece.name)))  # shared: held outside the experiment
+        inputs, node = planned[piece.name]
+        stage = stage_of(piece.name)
+        place = nodes.node_dir(root, stage, node)
+        held = None
+        try:
+            written = nodes.found(place, inputs)
+            if written is None:
+                held = nodes.lock(place)
+                written = nodes.found(place, inputs)  # written while this job waited for the lock
+            if written is None:
+                noted = {
+                    "job": {
+                        "index": index,
+                        "master_seed": record.get("seed"),
+                        **({"seed": inputs["seed"]} if "seed" in inputs else {}),
+                        "run": folder.name,
+                    },
+                    "code": record["commit"],
+                }
+                part = nodes.start(place, stage, inputs, noted)
+                options["_node_paths"][piece.name] = str(part)
+                try:
+                    left, state = piece.run(flat(workflow, options, stage_of(piece.name))) or {}, "done"
+                except slices.Ended:
+                    left, state = {}, "ended"
+                finally:
+                    options["_node_paths"][piece.name] = str(place)
+                nodes.finish(part, state, left)
+                written = nodes.read(place)
+            elif note := nodes.code_differs(written, record["commit"]):
+                print(note)
+        finally:
+            if held is not None:
+                held.close()
+        return {**written["notes"], "node": node, **({"ended": True} if written["state"] == "ended" else {})}
+
+    def before(piece) -> None:
+        if workflow.seeds:
+            seed(piece.name)
+
+    read = _what_a_job_reads(record)
+
+    def publish(piece) -> bool:
+        """Whether `piece` ran by the run.json there is now. If another
+        command changed it meanwhile, the node the slice wrote stays, named
+        by what it read, and the slice has no mark in this run."""
+        return _what_a_job_reads(_read(folder / "run.json")) == read
+
+    marked = {name for name in wanted if slices.mark(folders[name], index, name).exists()}
+    try:
+        whole = slices.run(workflow.slices, folders, index, options, wanted, before, publish, call)
+    finally:
+        # The view of this point holds the nodes of the slices another point ran too.
+        for name, (_, node) in planned.items():
+            place = nodes.node_dir(root, stage_of(name), node)
+            if view is not None and (place / "node.json").is_file():
+                nodes.link_view(root, view, name, place, job=index)
+    if whole:
+        _done(folder, index).touch()
+    now = {name for name in wanted if slices.mark(folders[name], index, name).exists()}
+    for name in now:
+        _submitted(folder, index, name).unlink(missing_ok=True)
+    print(f"{JOB_ENDED}: {','.join(wanted)}")
+    _start_again(workflow, record, folder, progress=bool(now - marked))
+    if workflow.analysis and record.get("analysis") and os.environ.get("RASER_CLUSTER_JOB"):
+        # On the cluster no command waits for the jobs: the one that ends
+        # last finds the points whole. Another job that analyses now does it.
+        try:
+            workflow.analysis(root)
+        except nodes.Running as running:
+            print(running)
+
+
+DEFAULT = "default"  # the view of the point of an experiment that scans nothing
+
+
+def stage_of(name) -> str:
+    """The stage of a slice: current of current.<position>."""
+    return name.split(".")[0]
+
+
+def experiment_of(folder, record, seeds=True) -> Path:
+    """The experiment folder of the seed or point folder `folder` of a run."""
+    root = Path(folder).parent if seeds else Path(folder)
+    return root.parent if record["point"] else root
+
+
+def _job_seeds(workflow, record, count) -> dict:
+    """Plaintext deterministic integer seeds actually used by each job (and each
+    non-shared slice for sliced workflows), recorded in run.json."""
+    if not workflow.slices:
+        if "axes" not in record:
+            raise ValueError("run record missing parameter-tree axes")
+        axes = record["axes"]
+        return {str(i): nodes.job_seed(record["seed"], i, axes) for i in range(count)}
+    return {
+        str(i): {
+            piece.name: nodes.slice_seed(
+                record["seed"], i, piece.name, record["slices"][piece.name]["axes"]
+            )
+            for piece in workflow.slices
+            if not piece.shared
+        }
+        for i in range(count)
+    }
+
+
+def job_nodes(workflow, record, index) -> dict:
+    """slice -> (its inputs, its node) for job `index` of the run of `record`,
+    for the slices the experiment holds itself. The inputs of a slice: the
+    options and files it reads, the stamps of the shared slices it reads, the
+    nodes of the slices it reads, and its seed."""
+    names = [piece.name for piece in workflow.slices]
+    found: dict = {}
+    for k, piece in enumerate(workflow.slices):
+        if piece.shared:
+            continue
+        reads = record["slices"][piece.name]
+        needs = piece.needs if piece.needs is not None else names[max(k - 1, 0) : k]
+        upstream = {name: found[name][1] for name in needs if name in found}
+        inputs = {
+            "slice": piece.name,
+            "settings": reads["options"],
+            "components": reads["files"],
+            "upstream": {**reads.get("shared", {}), **upstream},
+        }
+        if "settings" in record:
+            inputs["command_line"] = record["settings"]
+        if not workflow.seeds:
+            inputs["job"] = index
+        else:
+            if "axes" not in reads:
+                raise ValueError(f"slice {piece.name!r} missing parameter-tree axes in run record")
+            inputs["seed"] = nodes.slice_seed(record["seed"], index, piece.name, reads["axes"])
+        found[piece.name] = (inputs, nodes.node_of(inputs))
+    return found
+
+
+def _what_a_job_reads(record) -> str:
+    """The part of a run.json that a job runs by, without what the command
+    keeps there for itself: what the jobs asked for, and how to start it again."""
+    return json.dumps(
+        {key: value for key, value in record.items() if key not in ("jobs", "job_seeds", "command", "cwd")},
+        sort_keys=True,
+    )
+
+
+# The line a job of slices prints when it ran them all; a log without it is
+# of a job that failed, or that runs.
+JOB_ENDED = "raser: the job ran its slices"
+
+
+def _slice_folders(workflow, record, folder) -> dict[str, Path]:
+    """The seed folder of each slice: the one of this run in the point that holds it."""
+    root = folder.parent if workflow.seeds else folder
+    root = root.parent if record["point"] else root
+    label = folder.name if workflow.seeds else ""
+    return {name: root / point / label for name, point in record["held_in"].items()}
+
+
+def _submitted(folder, index, name) -> Path:
+    """The record that the slice `name` of a job was submitted to the cluster."""
+    return Path(folder) / "batch" / f"{name}_{index}.submitted"
+
+
+def _note_submitted(folder, index, names, job) -> None:
+    """Record that a job was submitted for its slices `names`: what the
+    scheduler named it and when. A job queued for the host has no name yet:
+    nothing is recorded, and nothing starts the command again for it."""
+    if job is None:
+        return
+    text = json.dumps({"job": job, "time": time.strftime("%Y-%m-%d %H:%M:%S")}) + "\n"
+    for name in names:
+        # Written beside it, then linked in whole: a record is never there half
+        # written, and one already there stays.
+        path = _submitted(folder, index, name)
+        part = path.with_name(f"{path.name}.{os.getpid()}.part")
+        part.write_text(text)
+        try:
+            os.link(part, path)
+        except FileExistsError:
+            pass
+        finally:
+            part.unlink()
+
+
+def _not_submitted(folder, left, names) -> list[int]:
+    """The jobs of `left` to submit: not those already submitted for a slice
+    they would run. On the login node the scheduler is asked about each: one
+    it no more holds failed, its record goes and it is submitted again; one
+    it cannot be asked about stays as it is. A job on the cluster that
+    starts the command again submits only the jobs never submitted."""
+    on_cluster = bool(os.environ.get("RASER_CLUSTER_JOB"))
+    asked: dict = {}
+    kept = []
+    for index in left:
+        records = [path for name in names if (path := _submitted(folder, index, name)).is_file()]
+        if not records:
+            kept.append(index)
+            continue
+        if on_cluster:
+            continue
+        job = json.loads(records[0].read_text())["job"]
+        if job not in asked:
+            asked[job] = scheduler.job_alive(job)
+        if asked[job] is False:
+            print(f"{folder}: job {index} ({job}) is no more on the cluster: it failed and is submitted again")
+            for path in records:
+                path.unlink(missing_ok=True)
+            kept.append(index)
+        elif asked[job] is None:
+            print(f"{folder}: job {index} ({job}): the scheduler cannot be asked; left as it is")
+    if len(kept) < len(left):
+        print(f"{folder}: jobs {sorted(set(left) - set(kept))} are submitted already")
+    return kept
+
+
+def _start_again(workflow, record, folder, progress) -> None:
+    """On the cluster, after a job that wrote a mark it had not: the command
+    of the run again, in the same seed folder, so that the jobs that wait
+    for this one are submitted. As many starts deep as the chain has slices,
+    no more."""
+    if not os.environ.get("RASER_CLUSTER_JOB") or not progress:
+        return
+    depth = int(os.environ.get("RASER_RESUBMIT_DEPTH", "0"))
+    # The commands that wait for this job, as for a field others share; what
+    # they start counts its own depth from here.
+    for entry in _read(folder / "run.json").get("waiting", []):
+        words = [*entry["command"], *(["--seed-folder", entry["seed_folder"]] if entry["seed_folder"] else [])]
+        if depth >= _WAITING_DEPTH:
+            print(f"not starting raser {' '.join(words)}: {depth} starts deep")
+        elif _run_again(words, entry["cwd"], depth, entry.get("project")):
+            held = _lock(_waiting_lock(folder), f"the waiting list of {folder}", wait=True)
+            try:
+                done = _read(folder / "run.json")
+                done["waiting"] = [other for other in done.get("waiting", []) if other != entry]
+                _write(folder / "run.json", done)
+            finally:
+                _close([held])
+    # Its own command, for the jobs of the run that wait for this one; a job
+    # of a workflow without slices leaves none waiting.
+    if not workflow.slices or not record.get("command"):
+        return
+    if depth >= len(workflow.slices):
+        print(f"not starting the command again: {depth} starts deep, as many as the slices of the chain")
+        return
+    _run_again(
+        [*record["command"], *(["--seed-folder", folder.name] if workflow.seeds else [])],
+        record["cwd"],
+        depth,
+        os.environ.get("RASER_PROJECT_PATH"),
+    )
+
+
+def waited_for_by(record) -> list[str]:
+    """A line for each command that waits for the jobs of `record`."""
+    return [
+        f"  waited for by: (in {entry['cwd']}) raser "
+        + " ".join([*entry["command"], *(["--seed-folder", entry["seed_folder"]] if entry["seed_folder"] else [])])
+        for entry in record.get("waiting", [])
+    ]
+
+
+def _run_again(words, cwd, depth, project) -> bool:
+    """Start `raser <words>` in `cwd` one start deeper, in `project`; whether
+    it started. The command runs in the project it was made in, not in the
+    one this job runs in; no project, its environment holds none."""
+    print("starting the command again: raser " + " ".join(words))
+    environment = {**os.environ, "RASER_RESUBMIT_DEPTH": str(depth + 1)}
+    if project is None:
+        environment.pop("RASER_PROJECT_PATH", None)
+    else:
+        environment["RASER_PROJECT_PATH"] = str(project)
+    # Another job that ended at the same time may hold the folders: try again a few times.
+    for attempt in range(_STARTS):
+        if attempt:
+            time.sleep(_PAUSE)
+        started = subprocess.run([sys.executable, "-m", "raser.cli.raser", *words], cwd=cwd, env=environment, check=False)
+        if getattr(started, "returncode", 0) == 0:
+            return True
+    print(f"the command did not start again in {_STARTS} tries: give it again when the jobs it waits for are done")
+    return False
+
+
+_STARTS, _PAUSE = 4, 30  # tries to start a command again on the cluster, and seconds between
+_WAITING_DEPTH = 8  # the most starts deep a job starts the commands that wait for it
+
+
+def _without_seed_folder(argv) -> list[str]:
+    """The words of a command without --seed-folder and its folder."""
+    words, skip = [], False
+    for word in argv:
+        if skip:
+            skip = False
+        elif word == "--seed-folder":
+            skip = True
+        elif not word.startswith("--seed-folder="):
+            words.append(word)
+    return words
+
+
+def _seed_of(root, label) -> int:
+    """The seed of the seed folder `label` of the experiment in `root`: in
+    the experiment or in one of its points, not in an experiment inside it."""
+    points = [Path(root)] + sorted(
+        place for place in Path(root).iterdir() if place.is_dir() and not (place / "config.json").exists()
+    )
+    for path in (place / label / "run.json" for place in points):
+        if path.is_file():
+            return int(json.loads(path.read_text())["seed"])
+    raise ValueError(f"{root}: no seed folder {label} to go on in")
+
+
+def _done(folder, index) -> Path:
+    return slices.mark(folder, index)
+
+
+def _label(key, names, workflow=None) -> str:
+    """A scanned option in the name of a folder: the name the config gives it,
+    else the key of a setting without its section, else the last two steps of
+    an address into a file, else the option itself."""
+    if workflow is not None and workflow.sections and key in workflow.keys:
+        return names.get(key) or key.split(".", 1)[1]
+    return names.get(key) or ".".join(key.split(".")[-2:])
+
+
+def in_file(workflow, key) -> str:
+    """Where the key `key`, no setting of the experiment, sits in the files
+    of a run: <kind of file>.<keys down to it>. In an experiment written in
+    sections the key is <section>.<slot>.<keys>, of a slot of Workflow.slots."""
+    for slot, kind in workflow.slots.items():
+        if key.startswith(slot + "."):
+            return kind + key[len(slot) :]
+    if workflow.sections:
+        raise ValueError(
+            f"{key}: no such setting. The settings are {', '.join(workflow.keys)}; "
+            f"a key inside a component is <section>.<slot>.<key>, with the slots {', '.join(workflow.slots) or 'none'}"
+        )
+    return key
+
+
+_NOT_IN_FILES = object()
+
+
+def _value_at(held, steps):
+    """The value at the keys `steps` in `held`, or _NOT_IN_FILES when a step
+    is not there."""
+    for step in steps:
+        if not isinstance(held, dict) or step not in held:
+            return _NOT_IN_FILES
+        held = held[step]
+    return held
+
+
+def _value_in_files(files, workflow, address):
+    """The value of an address in the files of a run, or _NOT_IN_FILES. An
+    address under an open block is looked for in the block of its file first,
+    then in the file the block derives."""
+    block = next((block for block in workflow.open_blocks if address.startswith(block + ".")), None)
+    if block is None:
+        return _value_at(files, address.split("."))
+    kind, *inside = block.split(".")
+    rest = address[len(block) + 1 :].split(".")
+    value = _value_at(files.get(kind), [*inside, *rest])
+    if value is not _NOT_IN_FILES:
+        return value
+    return _value_at(files.get(inside[-1]), rest)
+
+
+def _held_lists(workflow, kwargs, fixed, keys) -> set[str]:
+    """The addresses in `keys`, keys inside a component, whose value in the
+    files of the run is a list. The files are read with what is given into
+    them but the lists, so that a source named in the source block of the
+    g4setup is the file looked in."""
+    inside = [key for key in keys if "." in key and key not in workflow.keys]
+    if not inside:
+        return set()
+    options = {key: value for key, value in fixed.items() if not (key in inside and isinstance(value, list))}
+    # A null option names no file of the run: the error for it is told where it
+    # was told before, by the point itself.
+    left_out = {key for key, value in options.items() if value is None}
+    files = _point(workflow, kwargs, options, left_out=left_out)[1]
+    return {key for key in inside if isinstance(_value_in_files(files, workflow, in_file(workflow, key)), list)}
+
+
+def _held_list(key) -> ValueError:
+    """The error of a list given to a key whose component file holds a list."""
+    return ValueError(
+        f"{key} holds a list in its component file: a list given to it in config.json "
+        "is not taken; to change it, copy the component file into the project and change it there"
+    )
+
+
+def flat(workflow, options, stage) -> dict:
+    """The options as a slice of `stage` reads them: the settings of the
+    sections under their bare names, those of its own section over the
+    others, so that deposit.plots and current.plots are each "plots" to
+    their stage. Without sections, the options as they are."""
+    if not workflow.sections:
+        return options
+    seen = dict(options)
+    ordered = sorted((key for key in workflow.keys if key in options), key=lambda key: key.split(".")[0] == stage)
+    for key in ordered:
+        seen[key.split(".", 1)[1]] = options[key]
+    return seen
+
+
+def _leaves(held, path=()):
+    """(keys down to it, value) of every value in the nested objects `held`."""
+    for key, value in held.items():
+        if isinstance(value, dict):
+            yield from _leaves(value, (*path, key))
+        else:
+            yield ".".join((*path, key)), value
+
+
+def read_config(workflow, root) -> dict:
+    """config.json of the experiment in `root`, {} when there is none. For
+    an experiment written in sections, its settings as "set": address ->
+    value, and as "scan": address -> values those of the sections that are
+    scanned (Workflow.scanned) whose value is a list. A setting that is not
+    there is null; nothing but its settings is in a section. A slot may hold an object: its
+    "name" is the component, its other keys are keys inside the file."""
+    raw = _read(Path(root) / "config.json")
+    if not raw:
+        return raw
+    path = Path(root) / "config.json"
+    if not workflow.sections:
+        if "same_seeds" in raw:
+            raise ValueError(
+                f"{path}: same_seeds is no longer a config.json key (remove it from config.json); "
+                "upstream stages that do not read a scan share their node automatically, and branched stages draw independent seeds"
+            )
+        return raw
+    known = {"workflow", "device", "names", *workflow.sections}
+    if unknown := sorted(set(raw) - known):
+        raise ValueError(
+            f"{path}: no {', '.join(unknown)} in a config.json; it holds workflow, device, the sections "
+            f"{', '.join(workflow.sections)} and names"
+        )
+    settings: dict = {}
+    scan: dict = {}
+
+    def take(address, value, section) -> None:
+        (scan if isinstance(value, list) and section in workflow.scanned else settings)[address] = value
+
+    for section in workflow.sections:
+        held = raw.get(section, {})
+        if not isinstance(held, dict):
+            raise ValueError(f"{path}: {section} is a section, an object of its settings")
+        for key, value in held.items():
+            address = f"{section}.{key}"
+            if address in workflow.slots and isinstance(value, dict):
+                inside = dict(value)
+                if address in workflow.keys:
+                    if "name" not in inside:
+                        raise ValueError(f"{path}: {address} is an object without the name of its component")
+                    take(address, inside.pop("name"), section)
+                for below, leaf in _leaves(inside):
+                    take(f"{address}.{below}", leaf, section)
+            elif address in workflow.keys:
+                take(address, value, section)
+            else:
+                mine = [name.split(".", 1)[1] for name in workflow.keys if name.startswith(section + ".")]
+                raise ValueError(f"{path}: no {address}; the settings of {section} are {', '.join(mine) or 'none'}")
+    # A setting only this experiment has is written like the others: a
+    # missing one is not a null that a stage may tell, but a config at fault.
+    written = {*settings, *scan}
+    if missing := [key for key in workflow.own_keys if key not in written]:
+        raise ValueError(
+            f"{path}: no {', '.join(missing)}: the settings only this experiment has are written in its "
+            "config.json, like the settings of its stages"
+        )
+    # A setting that is not written is null: the stage that needs a value of it tells.
+    settings = {**{key: None for key in workflow.keys if key not in scan}, **settings}
+    return {**{key: raw[key] for key in raw if key not in workflow.sections}, "set": settings, "scan": scan}
+
+
+def _inside_slot(workflow, key) -> bool:
+    """Whether the setting `key` is a key inside the file of a slot, such as
+    deposit.g4setup.source in the g4setup."""
+    return key in workflow.keys and any(key.startswith(slot + ".") for slot in workflow.slots)
+
+
+def written_config(workflow, config) -> dict:
+    """`config` as config.json holds it: for an experiment written in
+    sections, each section with every setting of it, null where none is
+    set and the list of its values where it is scanned; a key inside the
+    file of a slot is in the object of the slot, beside its name."""
+    if not workflow.sections:
+        return config
+    values = {**config.get("set", {}), **config.get("scan", {})}
+    out = {key: config[key] for key in ("workflow", "device") if key in config}
+    for section in workflow.sections:
+        out[section] = {
+            key.split(".", 1)[1]: values.get(key)
+            for key in workflow.keys
+            if key.startswith(section + ".") and not _inside_slot(workflow, key)
+        }
+    for address, value in values.items():
+        inside = _inside_slot(workflow, address)
+        if address in workflow.keys and not (inside and value is not None):
+            continue
+        slot = next(slot for slot in workflow.slots if address.startswith(slot + "."))
+        section, name = slot.split(".", 1)
+        held = out[section].get(name)
+        if not isinstance(held, dict):
+            if isinstance(held, list):
+                raise ValueError(f"{address}: {slot} is scanned; a key inside it belongs to one component")
+            held = out[section][name] = {"name": held} if slot in workflow.keys else {}
+        *steps, last = address[len(slot) + 1 :].split(".")
+        for step in steps:
+            below = held.setdefault(step, {})
+            if isinstance(below, str):
+                below = held[step] = {"name": below}
+            held = below
+        if isinstance(value, str) and isinstance(held.get(last), dict):
+            held[last]["name"] = value
+        else:
+            held[last] = value
+    out["names"] = config.get("names", {})
+    return out
+
+
+def _one_of_each_group(groups, layer, where) -> bool:
+    """Whether `layer` gives a key of the one group in `groups`; two keys of
+    a group in it are an error that names them and `where` they are."""
+    gives = False
+    for group in groups:
+        present = [key for key in group if layer.get(key) is not None]
+        if len(present) > 1:
+            raise ValueError(f"{present[0]} and {present[1]} are given at once in {where}; give one of them")
+        gives = gives or bool(present)
+    return gives
+
+
+# The text a value names a folder with may hold only these.
+_FOLDER_TEXT = re.compile(r"[A-Za-z0-9._+-]+")
+
+
+def _check_folder_names(key, values) -> None:
+    """Refuse values of `key` that cannot name a folder, as an expression,
+    and two values that would name the same folder, as beam/muon and
+    other/muon. What is scanned or set is a number or a short name; an
+    expression, as a doping profile, becomes a parameter with a name in its
+    file, and that number is scanned."""
+    seen: dict[str, object] = {}
+    for value in values:
+        text = _text(value)
+        if not _FOLDER_TEXT.fullmatch(text):
+            raise ValueError(
+                f"{key} = {value!r}: the folder of this value would be named {text!r}, which "
+                "holds more than letters, digits and ._+-; scan or set a number or a short name, "
+                "and give an expression such as a doping profile a parameter with a name in its file"
+            )
+        if text in seen and seen[text] != value:
+            raise ValueError(f"{key}: {seen[text]!r} and {value!r} would both be the folder {text!r}")
+        seen[text] = value
+
+
+def _text(value) -> str:
+    number = isinstance(value, (int, float)) and not isinstance(value, bool)
+    return "%g" % value if number else str(value).rstrip("/").split("/")[-1]
+
+
+def _read(path) -> dict:
+    return json.loads(path.read_text()) if path.is_file() else {}
+
+
+def _write(path, content) -> None:
+    """The file whole: written beside itself and put in its place, so that
+    no command reads half of it. A write that fails leaves the file as it
+    was, and nothing beside it."""
+    part = path.with_name(f"{path.name}.{secrets.token_hex(4)}.part")
+    try:
+        part.write_text(json.dumps(content, indent=2) + "\n")
+        os.replace(part, path)
+    except BaseException:
+        part.unlink(missing_ok=True)
+        raise
+
+
+def _write_record(folder, record, entry) -> None:
+    """run.json of `folder` holding `record`; `entry`, a command that waits
+    for the jobs of the folder, joins the commands listed there now. The list
+    is read again under its lock, so that a job taking a command off it and
+    this command adding one do not write over each other. Any stale `waiting`
+    field in `record` is ignored so the on-disk list under the lock is always
+    authoritative."""
+    held = _lock(_waiting_lock(folder), f"the waiting list of {folder}", wait=True)
+    try:
+        listed = _read(folder / "run.json").get("waiting", [])
+        payload = {key: value for key, value in record.items() if key != "waiting"}
+        if entry is not None:
+            payload["waiting"] = listed + [entry] * (entry not in listed)
+        elif listed:
+            # A run that no command waits for keeps those that wait for the folder.
+            payload["waiting"] = listed
+        _write(folder / "run.json", payload)
+    finally:
+        _close([held])
+
+
+def _commit() -> str:
+    """The commit of the code, +dirty when files differ from it. Where there
+    is no commit to read, in a package that is installed or in a source tree
+    that is not a git repository, the version of the package."""
+    version = f"raser {raser.__version__}"
+    if REPO_ROOT is None:
+        return version
+
+    def git(*words):
+        command = ["git", "-C", str(REPO_ROOT), *words]
+        result = subprocess.run(command, capture_output=True, text=True)
+        return result.stdout.strip() if result.returncode == 0 else None
+
+    commit, changes = git("rev-parse", "HEAD"), git("status", "--short")
+    if commit is None:
+        return version
+    return commit + ("" if changes == "" else "+dirty")

@@ -1,138 +1,656 @@
-# Field
+# 器件场（`core/field`）
 
-_RASER 5.0 半导体场计算_
+`src/raser/core/field/` 从 [器件定义](device.md) 取得几何、掺杂、偏压与辐照设定，按 `field` 段的设置选用网格，从 [材料模型](model.md) 取得能带、介电常数、迁移率、复合寿命与碰撞电离系数。它用 DEVSIM 求解器件在给定偏压与辐照注量下的电势、载流子浓度、俘获率与导电区，再求各读出电极的权重势、单位条长互容、IV/CV/噪声曲线与一维器件的未耗尽体区参数，也可以从 Sentaurus TDR 文件导入场。结果写入场节点 `field/nodes/<节点号>/`，每个偏压一个场节点，节点记录为 `node.json`；[载流子输运](current.md) 通过 `DevsimField` 读取插值后的电场、掺杂、俘获率、导电标志、权重势与平面雪崩增益，[电子学读出](readout.md) 通过 `field_circuit` 与 `device_circuit` 取得器件的等效 SPICE 电路。命令行入口见 [../stages/field.md](../stages/field.md)。
 
-Field 包含物理方程、网格构造、数值求解、TCAD 转换与场数据 I/O。一项解析后的配置选择完整计算，所得数据保存在相应 Device 项目下。
+## 物理
 
----
+### 泊松方程与漂移-扩散方程
 
-## ⚙️ 配置
+DEVSIM 在器件网格上联立求解电势与电子、空穴浓度。空间电荷由自由载流子、净掺杂和带电的辐照缺陷组成，电流由漂移与扩散组成，两种载流子的连续性方程通过复合与碰撞电离耦合。代码求解的稳态方程组为：
 
-偏压、温度、辐照状态、`field_dimension`、`field_source`、物理设置、网格设置与求解器设置共同构成一项 Field 配置。`field_source` 与其他值同为配置值。当前 source 包括 `devsim` 与 `tcad`。
+$$\nabla\cdot\bigl(\varepsilon\,\nabla\psi\bigr) = -q\,\bigl(p - n + N_{\text{net}} + N_t^{+} - N_t^{-}\bigr) \tag{1}$$
 
-结果所用配置保存为 `config.json`。其哈希作为 `field/` 下对应目录的名称：
+$$\nabla\cdot\mathbf{J}_n = q\,(U - G_{\text{ii}}), \qquad \nabla\cdot\mathbf{J}_p = -q\,(U - G_{\text{ii}}) \tag{2}$$
 
-```text
-<device>/field/
-└── <config-hash>/
-    ├── config.json
-    └── <field-files>
-```
+$$U = U_{\text{SRH}} + U_{\text{const}} + U_r + R_{\text{TAT}} \tag{3}$$
 
-配置记录已解析的 Field 设置，以及提供传感器结构的 Device 版本。这些值共同标识 Physics、Mesher、Solver、Converter 与 I/O 所用输入。任一值发生变化即产生新的哈希与目录。
+其中：
 
-## 🧮 Physics
+- $\psi$：静电势，$\text{V}$；
+- $\varepsilon = \varepsilon_r \varepsilon_0$：介电常数，$\text{F/cm}$（$\varepsilon_0 = 8.8541878128\times10^{-14}\ \text{F/cm}$，$\varepsilon_r$ 取 [model.md](model.md) 的 `RELATIVE_PERMITTIVITY`：Si `11.9`、SiC `9.76`、Diamond `5.7`）；
+- $q = 1.602176634\times10^{-19}\ \text{C}$：元电荷（`ElectronCharge`）；
+- $n$、$p$：电子、空穴浓度，$\text{cm}^{-3}$；
+- $N_{\text{net}} = N_D - N_A$：净掺杂（`NetDoping = Donors - Acceptors`），$\text{cm}^{-3}$；
+- $N_t^{+}$、$N_t^{-}$：带正电的施主型缺陷与带负电的受主型缺陷浓度（`TrappedHoles`、`TrappedElectrons`），$\text{cm}^{-3}$，见式 (11)；无辐照模型时为零；
+- $\mathbf{J}_n$、$\mathbf{J}_p$：电子、空穴电流密度，$\text{A/cm}^2$；
+- $U$：净复合率，$\text{cm}^{-3}\,\text{s}^{-1}$；$U_{\text{const}}$ 为器件文件 `U_const` 给出的附加复合率（数值或 DEVSIM 表达式，缺省 `0`）；$U_r$ 为辐照缺陷的复合率，见式 (12)；$R_{\text{TAT}}$ 为 SiC 在启用雪崩项时的陷阱辅助隧穿项，见式 (8)；
+- $G_{\text{ii}}$：碰撞电离产生率，$\text{cm}^{-3}\,\text{s}^{-1}$，见式 (7)；不启用雪崩项时为零。
 
-Physics 定义半导体区域上求解的方程。基础方程组包含泊松方程，以及电子与空穴连续性方程。
+电流按 Scharfetter-Gummel 离散化写在网格边上 [1]：
 
-静电势 `φ` 给出电场
+$$J_n = \frac{q\,\mu_n V_T}{L}\Bigl[n_1 B(-\Delta) - n_0 B(\Delta)\Bigr], \qquad J_p = -\frac{q\,\mu_p V_T}{L}\Bigl[p_1 B(\Delta) - p_0 B(-\Delta)\Bigr] \tag{4}$$
 
-```math
-\mathbf{E}=-\nabla\phi.
-```
+$$\Delta = \frac{\psi_0 - \psi_1}{V_T}, \qquad B(x) = \frac{x}{e^{x} - 1}, \qquad V_T = \frac{kT}{q} \tag{5}$$
 
-泊松方程为
+其中：
 
-```math
-\nabla\cdot(\varepsilon\nabla\phi)=-\rho,
-```
+- 下标 $0$、$1$：一条网格边的两个端点；$L$：边长，$\text{cm}$；
+- $\mu_n$、$\mu_p$：电子、空穴迁移率，$\text{cm}^2/(\text{V}\cdot\text{s})$；
+- $k = 1.380649\times10^{-23}\ \text{J/K}$；$T$：器件温度 `temperature`，$\text{K}$。
 
-其中电荷密度包含电子、空穴、电离掺杂，以及所选辐照修正引入的电荷。
+复合采用 Shockley-Read-Hall 形式 [2]：
 
-电子与空穴连续性方程为
+$$U_{\text{SRH}} = \frac{np - n_i^2}{\tau_p\,(n + n_1) + \tau_n\,(p + p_1)}, \qquad n_1 = p_1 = n_i \tag{6}$$
 
-```math
-\frac{\partial n}{\partial t}
-=\frac{1}{q}\nabla\cdot\mathbf{J}_n+G_n-R_n,
-```
+其中 $n_i$ 为本征载流子浓度（$\text{cm}^{-3}$，由 [model.md](model.md) 的 `BAND_STRUCTURE` 在温度 $T$ 下给出），$\tau_n$、$\tau_p$ 为寿命（$\text{s}$）。
 
-```math
-\frac{\partial p}{\partial t}
-=-\frac{1}{q}\nabla\cdot\mathbf{J}_p+G_p-R_p.
-```
+代码对应关系：`physics_drift_diffusion.CreateSiliconDriftDiffusion` 依次建立 `CreatePE`（式 1）、`CreateMobility`（式 4 的迁移率）、`CreateBernoulli` 与 `CreateElectronCurrent`/`CreateHoleCurrent`（式 4、5）、`CreateSRH`（式 3、6）、`CreateECE`/`CreateHCE`（式 2）。`create_parameter.create_parameter` 按 DEVSIM 区域材料 `Silicon`、`SiliconCarbide`、`Diamond`、`gas` 写入常数。式 (4) 的迁移率与 [current.md](current.md) 的漂移是同一个式子：器件 `Material` 的 `mobility`（模型由器件文件的可选键 `mobility_model` 选，不写时取材料缺省模型，见 [model.md](model.md)）。`physics_drift_diffusion.CreateMobility` 把它写成边模型 `ElectronMobility`、`HoleMobility`，$T$ 取区域参数 `T`，$E$ 取 `abs(ElectricField)`，边上的值是两端节点按各自净掺杂 `NetDoping@n0`、`NetDoping@n1` 求得的迁移率的平均（先求迁移率再平均，不先平均掺杂，pn 结两端异号的掺杂不会相消）；同一式子取 $N$ = `NetDoping`、$E = 0$ 写成节点模型 `ElectronLowFieldMobility`、`HoleLowFieldMobility`，供式 (18) 与未耗尽体区电阻使用。边模型对电势的导数按链式法则取 $\partial\mu/\partial E \cdot \partial|E|/\partial\psi$，其中 $\partial\mu/\partial E$ 用前向差分 $[\mu(E+h)-\mu(E)]/h$，$h = 10^{-5}|E| + 0.01\ \text{V/cm}$；它只进 Newton 的雅可比，不改变解。寿命取 `SRH_LIFETIME`（Si `7e-3`/`7e-3` s，SiC `2.5e-6`/`0.5e-6` s，Diamond `5.6e-7`/`2.4e-7` s）；SiC 的电子寿命取自 [20]，空穴寿命 `0.5e-6` s 由组里的时间分辨光致发光测量确认 [21]。
 
-`J_n` 与 `J_p` 包含载流子的漂移和扩散。`G_n`、`G_p`、`R_n` 与 `R_p` 汇集已配置的产生与复合项。
+所有电极按欧姆接触处理（各调用处 `set_contact_type` 均为 `None`）：电极节点上 $n = n_0$、$p = n_i^2/n_0$（$N_{\text{net}} > 0$）或 $p = p_0$、$n = n_i^2/p_0$（$N_{\text{net}} \le 0$），电势 $\psi = V_{\text{bias}} + V_T \ln(n_0/n_i)$ 或 $\psi = V_{\text{bias}} - V_T \ln(p_0/n_i)$，其中 $n_0 = 10^{-10} + \tfrac12\bigl|N_{\text{net}} + \sqrt{N_{\text{net}}^2 + 4n_i^2}\bigr|$，$p_0$ 同式但 $N_{\text{net}}$ 取负。方程组与接触条件改写自 DEVSIM 示例 [3]。
 
-### 辐照修正
+### 碰撞电离
 
-辐照修正定义缺陷能级、引入率、俘获截面和注量。这些数值决定被俘获的电子与空穴密度、缺陷辅助产生与复合，以及电子和空穴俘获率。俘获电荷进入泊松方程，产生率与复合率进入连续性方程。
+高场区的载流子在一个平均自由程内获得足以电离晶格的能量，产生次级电子-空穴对。DEVSIM 求解中，产生率由两种载流子的电流与各自的电离系数给出：
 
-### 碰撞电离与击穿修正
+$$G_{\text{ii}} = \frac{\alpha_n(E)\,|J_n| + \alpha_p(E)\,|J_p|}{q} \tag{7}$$
 
-碰撞电离修正根据材料参数与电场计算电子和空穴电离系数。所得载流子产生项进入两条连续性方程。步进加压期间求解该耦合方程组，得到 IV 结果中的雪崩与击穿行为。
+其中 $\alpha_n$、$\alpha_p$ 为电子、空穴碰撞电离系数（$\text{cm}^{-1}$），$E$ 为网格边上的场强（$\text{V/cm}$）。系数公式取自 [model.md](model.md)：判断阈值时用 $|E|$，其余处用 $|E| + 1\ \text{V/cm}$，使 $b/E$ 有限（`EDGE_FIELD`、`EDGE_FIELD_IN_THRESHOLDS`）。
 
-### 隧穿修正
+仅当 `has_avalanche` 为真（器件文件 `enable_gain` 为真）时，`physics_avalanche.CreateImpactGeneration` 把器件 `Material` 的 `impact_ionization` 写成边模型 `Ion_coeff_n`、`Ion_coeff_p`，与 [current.md](current.md) 的倍增是同一个式子；模型由器件文件的 `avalanche_model` 选，不写时取材料缺省模型：
 
-隧穿修正将配置的隧穿率加入载流子产生与复合项。当前实现包含带间隧穿、陷阱辅助隧穿与场增强复合表达式。
+- `Silicon`：`"vanOverstraeten"`（缺省），van Overstraeten–de Man 系数 [4]；`"Okuto"`，Okuto–Crowell 系数（[model.md](model.md) 式 (13)）；
+- `SiliconCarbide`：`"Hatakeyama"`（缺省），Hatakeyama 系数 [5]；`"Thornber"`，Thornber 系数 [13, 14]（[model.md](model.md) 式 (17)）；
+- `Diamond`：没有雪崩模型。
 
-## 🕸️ Mesher
+名字不在该材料能选的模型里时，构造 `Material` 就抛出 `ValueError`，场求解与 current 都在这一步报错。
 
-Mesher 定义 Physics 与 Solver 所用的材料、界面、接触、求解区域和数值网格。
+SiC 区域另从 $G_{\text{ii}}$ 中减去陷阱辅助隧穿项 $R_{\text{TAT}}$（`CreateFESRH`），其场增强因子采用 Hurkx 形式并在 $F_{\text{sat}}$ 以上保持不变 [6]：
 
-DEVSIM 路径根据网格线、区域、接触和界面创建网格。该路径使用 DEVSIM 提供的一维与二维网格构造函数。
+$$R_{\text{TAT}} = \Gamma(|E|)\,U_{\text{const}}, \qquad \Gamma(F) = 2\sqrt{3\pi}\,\frac{F'}{F_\Gamma}\exp\!\Bigl[\Bigl(\frac{F'}{F_\Gamma}\Bigr)^2\Bigr], \quad F' = \min(F, F_{\text{sat}}) \tag{8}$$
 
-Gmsh 路径读取 Gmsh 网格，并将其物理组映射至 DEVSIM 区域、接触与界面。该映射与 Gmsh 文件和网格设置共同保存在 Field 配置中。
+其中 $F_\Gamma = 3.9\times10^4\ \text{V/cm}$，$F_{\text{sat}}$ 缺省 `TAT_SATURATION_FIELD` $= 10^5\ \text{V/cm}$（参数名 `F_sat`，可由器件文件 `parameter` 改写），$\pi$ 取 `3.14159`；$U_{\text{const}}$ 取边的 `n1` 端节点值。
 
-两条路径均产生一个包含已配置材料、区域、界面、接触、坐标与掺杂分布的 DEVSIM device。Mesher 在构造方程前校验这些定义。
+`DevsimField` 另提供一维平板倍增的稳态积分，供 [current.md](current.md) 的 `"planar_integral"` 算法使用。沿深度 $z$，从电子离开的一面 $b$ 起积分 [7]：
 
-## 🧭 Solver
+$$K(z) = \exp\!\int_b^z (\alpha_n - \alpha_p)\,dz', \qquad I_{\text{bd}} = \int_0^W \alpha_p K\,dz \tag{9}$$
 
-Solver 接收方程与网格，建立初始解并施加配置的电压。数值设置包括绝对与相对误差限、迭代次数上限、初始电压步长、最大电压步长、步长增加因子、步长减小因子及保存电压点。
+$$G(z) = \frac{K(z)}{1 - I_{\text{bd}}} - 1 \tag{10}$$
 
-### 步进加压
+其中 $W$ 为网格深度（$\text{cm}$），$I_{\text{bd}}$ 为击穿积分（无量纲），$G(z)$ 为深度 $z$ 处产生的一对载流子额外增加的对数。这里的系数由器件 `Material` 的 `cal_coefficient` 给出，与式 (7) 的边模型是同一个式子（见 [model.md](model.md)）。
 
-步进加压从初始解开始，向配置偏压推进。收敛解作为下一步的起点。收敛后根据配置因子增加后续步长。收敛失败时减小步长，并从前一收敛解重新尝试。
+### 辐照缺陷与俘获率
 
-求解器保存指定电压点与最终偏压点。每个保存点包含所选物理设置产生的场物理量。
+辐照在禁带中引入深能级缺陷，材料本身也带有生长中留下的缺陷。缺陷按 SRH 统计占据电子，带电的缺陷进入泊松方程，空缺陷俘获电子、满缺陷俘获空穴，并贡献复合。对每个缺陷 $i$：
 
-### IV 与 CV
+$$N_{t,i} = N_{0,i} + g_i\,\Phi, \qquad f_i = \frac{c_{n,i}\,n + c_{p,i}\,p_{1,i}}{c_{n,i}(n + n_{1,i}) + c_{p,i}(p + p_{1,i})} \tag{11}$$
 
-IV 计算在每个收敛电压点记录电压、电子电流、空穴电流与总电流。
+$$U_r = \sum_i \frac{N_{t,i}\,c_{n,i}\,c_{p,i}\,(np - n_i^2)}{c_{n,i}(n + n_{1,i}) + c_{p,i}(p + p_{1,i})} \tag{12}$$
 
-CV 计算在每个收敛 DC 电压点执行 AC 求解。其配置包含频率与 AC 电压。结果记录电压与电容。
+$$\Gamma_n = \sum_i c_{n,i} N_{t,i}\,(1 - f_i), \qquad \Gamma_p = \sum_i c_{p,i} N_{t,i}\,f_i \tag{13}$$
 
-Field AC 计算还为 [Frontend](frontend.md) 提供传感器电学值。这些数值可包括体电容、电极间耦合、偏置电阻和 AC 耦合电容，并与计算所用的 Field 配置及工作条件关联。
+$$n_{1,i} = N_c \exp\!\Bigl(-\frac{E_g/2 - E_{t,i}}{kT}\Bigr), \qquad p_{1,i} = N_v \exp\!\Bigl(-\frac{E_{t,i} + E_g/2}{kT}\Bigr), \qquad e_{n,i} = c_{n,i} n_{1,i},\quad e_{p,i} = c_{p,i} p_{1,i} \tag{14}$$
 
-<!-- TODO: 定义用于生成传感器网表的 Field AC 输出模式。 -->
+其中：
 
-### 权重场
+- $\Phi$：辐照注量，$\text{cm}^{-2}$；$g_i$：缺陷引入率（`g_int`），$\text{cm}^{-1}$；$N_{0,i}$：与注量无关的本底浓度（`N_t0`，缺陷字典没写时为 `0`），$\text{cm}^{-3}$；$N_{t,i}$：缺陷浓度，$\text{cm}^{-3}$；
+- $f_i$：缺陷被电子占据的比例（无量纲）；受主型缺陷贡献 $N_t^{-} = \sum N_{t,i} f_i$，施主型缺陷贡献 $N_t^{+} = \sum N_{t,i}(1 - f_i)$；
+- $E_{t,i}$：缺陷能级（`E_t_ev`，以禁带中央为零点、向导带为正，$\text{eV}$，乘以 $1.602176634\times10^{-19}\ \text{J/eV}$ 换成 J）；$E_g$：禁带宽度，J；$N_c$、$N_v$：导带、价带有效态密度，$\text{cm}^{-3}$；
+- $\sigma_{n,i}$、$\sigma_{p,i}$ 是电子和空穴的俘获截面，单位为 $\text{cm}^2$。载流子 $s=n,p$ 的俘获系数为 $c_{s,i}=v_{\mathrm{th},s}\sigma_{s,i}$。除 HPTM 外，两种载流子均使用 `vel_mean` $=10^7\ \text{cm/s}$。
+- $\Gamma_n$、$\Gamma_p$：电子、空穴俘获率（`TrappingRate_n`、`TrappingRate_p`），$\text{s}^{-1}$，存盘后由 `DevsimField.get_trap_e`、`get_trap_h` 交给 [current.md](current.md)。
 
-为每个配置的读出电极求解权重势。对于电极 `k`，权重势 `ψ_k` 满足
+`physics_irradiation.CreateIrradiation` 按 `irradiation.irradiation_model` 选缺陷表；`"CommonDefect"` 在 `Diamond` 区域取金刚石本底缺陷表，在其他区域取 SiC 表；其余名字取参数 `custom_defect`，缺省为空表。有 `irradiation` 块且求解电场时建立辐照项；其余情况俘获率为 `0`。缺陷字典的 `"type"` 不是 `"donor"` 或 `"acceptor"` 时抛出 `ValueError`。`"Schwandt"` 是 Hamburg Penta Trap Model [15]，`"XingChen"` 是组里拟合质子辐照硅的结果 [16]，`"Perugia"` 是 p 型 FZ 硅的三能级模型 [17]：
 
-```math
-\nabla\cdot\left(\varepsilon\nabla\psi_k\right)=0.
-```
+| 模型 | 缺陷 | 类型 | `E_t_ev` [eV] | `g_int` [$\text{cm}^{-1}$] | $\sigma_n$ [$\text{cm}^2$] | $\sigma_p$ [$\text{cm}^2$] |
+| --- | --- | --- | --- | --- | --- | --- |
+| `"XingChen"` | `E30K` | 施主 | `0.56-0.1` | `2.0810` | `2.300e-14` | `2.920e-16` |
+| | `V3` | 受主 | `0.56-0.458` | `1.6504` | `2.551e-14` | `1.511e-13` |
+| | `Ip` | 受主 | `0.56-0.545` | `0.6936` | `4.478e-15` | `6.709e-15` |
+| | `H220` | 施主 | `-0.56+0.48` | `2.6112` | `4.166e-15` | `1.965e-16` |
+| | `CiOi` | 施主 | `-0.56+0.36` | `1.6511` | `3.230e-17` | `2.036e-14` |
+| `"Perugia"` | `DA1` | 受主 | `0.56-0.42` | `1.613` | `1e-15` | `1e-14` |
+| | `DA2` | 受主 | `0.56-0.46` | `0.9` | `7e-15` | `7e-14` |
+| | `DD` | 施主 | `-0.56+0.36` | `0.9` | `3.23e-13` | `3.23e-14` |
+| `"Schwandt"` | `E30K` | 施主 | `0.56-0.1` | `0.0497` | `2.300e-14` | `2.920e-16` |
+| | `V3` | 受主 | `0.56-0.458` | `0.6447` | `2.551e-14` | `1.511e-13` |
+| | `Ip` | 受主 | `0.56-0.545` | `0.4335` | `4.478e-15` | `6.709e-15` |
+| | `H220` | 施主 | `-0.56+0.48` | `0.5978` | `4.166e-15` | `1.965e-16` |
+| | `CiOi` | 施主 | `-0.56+0.36` | `0.3780` | `3.230e-17` | `2.036e-14` |
+| `"CommonDefect"`（SiC） | `Z12` | 受主 | `1.63-0.67` | `1` | `3e-16` | `2e-12` |
+| | `EH67` | 施主 | `1.63-1.65` | `1` | `2e-17` | `3e-17` |
+| `"CommonDefect"`（金刚石） | `BoronAcceptor` | 受主 | `-5.47/2+0.37` | `0` | `1.0e-15` | `2.0e-14` |
+| | `SubstitutionalNitrogen_P1` | 施主 | `5.47/2-1.70` | `0` | `2.0e-14` | `1.0e-15` |
+| | `VacancyRelated` | 受主 | `-5.47/2+2.00` | `0` | `1.0e-14` | `1.0e-14` |
 
-电极 `k` 设为 `1 V`，其余电极设为 `0 V`。权重场为
+金刚石表的本底浓度 `N_t0`：硼 `2.0e14`、氮 `5.0e14`、空位 `1.0e14` $\text{cm}^{-3}$。能级取硼受主 $E_v + 0.37\ \text{eV}$ [23]、替位氮施主 $E_c - 1.70\ \text{eV}$ [24]；空位以负电荷态 $V^-$ 存在 [25]，按受主处理，能级取 $E_v + 2.00\ \text{eV}$。本底浓度、俘获截面与空位能级是待用 IV、TCT、CCE 拟合的起始值。
 
-```math
-\mathbf{E}_{w,k}=-\nabla\psi_k.
-```
+`Diamond` 区域照 peiyao 的做法处理，以便不掺杂的金刚石能解：式 (11)、(13) 里和式 (12) 分母里的 $n$、$p$ 取 $\max(n, n_f)$、$\max(p, n_f)$，式 (12) 分子的 $np - n_i^2$ 用原值，平衡态时 $U_r = 0$；$n_f$ = `CARRIER_FLOOR` $= 1\ \text{cm}^{-3}$；每个缺陷都按 $N_{t,i} f_i$ 计入俘获电子、按 $N_{t,i}(1 - f_i)$ 计入俘获空穴，不分受主、施主；欧姆接触的电势等于偏压，不掺杂节点在接触处的电子、空穴浓度取 $n_f$；漂移扩散的初值取 $\max(N_{\text{net}}, n_f)$ 与 $\max(-N_{\text{net}}, n_f)$。$n_f$ 与这种计电荷的方式没有出处，是数值上能解的假设。
 
-结果按对应电极名称保存。当前实现保存权重势，并在需要时由该势得到权重场。
+HPTM（`"Schwandt"`）采用随温度变化的热速度 $v_{\mathrm{th},s}=v_{0,s}\sqrt{T/(300\,\mathrm K)}$。Sentaurus Device V-2023.09 的 `sdevice -P:Silicon` 给出了硅 `Traps` 的默认值（`VthFormula=1`），电子为 $v_{0,n}=2.0420\times10^7\ \mathrm{cm/s}$，空穴为 $v_{0,p}=1.5626\times10^7\ \mathrm{cm/s}$。HPTM 论文 [15] 未给出热速度。
 
-## 🔄 Converter
+HPTM 对 `Ip` 使用 Hurkx 陷阱辅助隧穿 [6, 15]。令 $x=|E|/E_0$，其中 $E_0=\sqrt{8m_0m_t(k_BT)^3}/(q\hbar)$，$m_0$ 为电子静质量，$m_t=0.25$。节点场强取相邻网格边（一维）或单元（二维和三维）场强的体积加权均方根。以 $k_BT$ 为单位，电子势垒为 $a_n=\max[0,E_g/(2k_BT)-\max(E_t/(k_BT),\ln(n/n_i))]$，空穴势垒为 $a_p=\max[0,E_g/(2k_BT)-\max(-E_t/(k_BT),\ln(p/n_i))]$。当 $a>0$ 且 $x>0$ 时，令 $b=\sqrt a$、$z=\sqrt{bx}-\sqrt{b^3/x}$，Sentaurus 使用的鞍点近似给出
 
-Converter 读取 TCAD TDR 文件，在 DEVSIM 中构建设备网格与数据集，并将 `converted.devsim` 写入选定的 Field 输出目录。转换后的设备在同一进程中传给 Field I/O。
+$$
+\Gamma_{\mathrm{TAT}}(x,a)=
+\begin{cases}
+\sqrt\pi\,x\,e^{x^2/3}\,[1+\operatorname{erf}((a/x-x)/2)], & x\le b,\\
+\sqrt{\pi b x}\,e^{a-2b^3/(3x)}\operatorname{erfcx}(z), & x>b,
+\end{cases}
+$$
 
-TDR 读取器与 DEVSIM 导入器分别位于 `raser.core.field.tdr_reader` 和 `raser.core.field.tdr_import`。代码来源及许可记录见[第三方软件声明](../../third-party/tdr-convert.md)。
+其中 $\operatorname{erfcx}(z)=e^{z^2}\operatorname{erfc}(z)$。零场或零势垒时，增强因子为零。零场、零势垒和两段近似的交界处均采用窄区间平滑过渡。电子和空穴各自的俘获系数及对应发射率均乘以 $1+\Gamma_{\mathrm{TAT}}$，以保持详尽平衡。式 (11)–(14) 使用增强后的系数，求解未知量仍为 $\psi$、$n$、$p$。
 
-转换配置包含 TDR 文件、偏压、坐标方向与指定 TCAD 数据集。当前实现读取 TCAD 电势、电场、掺杂、空间电荷、电子密度、空穴密度，以及电子和空穴复合数据。
+### 权重势
 
-## 💾 I/O
+由 Shockley-Ramo 定理 [8, 9]，读出电极的权重势是该电极置 $1$、其余电极置 $0$、去掉空间电荷后的静电解。偏压下器件里导电的部分对信号相当于导体：代码在每个偏压把节点分成导电与介质两类，导电节点与它接触的电极等势，其余为介质。求解的方程为：
 
-I/O 读取解析后的 Field 配置，并将计算所得场物理量写入由配置哈希选择的目录。
+$$\nabla\cdot\bigl(\varepsilon_0\,[1 + 10^{10}\,c_0 c_1]\,\nabla\phi_w\bigr) = 0, \qquad \phi_w\big|_{\text{读出电极}} = 1, \quad \phi_w\big|_{\text{其他电极}} = 0 \tag{15}$$
 
-当前实现分别以 Python pickle（`.pkl`）文件写入电势、净掺杂、电子俘获率、空穴俘获率与权重势。每个 pickle 包含
+其中：
 
-```text
-points
-values
-metadata:
-    voltage
-    dimension
-```
+- $\phi_w$：无量纲权重势；
+- $c_0$、$c_1$：一条网格边两端节点的导电标志（`Conductive`，`1.0` 或 `0.0`），来自该偏压的 `Conductive_<V>V.pkl`，判据见式 (18)；两端都导电的边的介电常数放大 `CONDUCTOR_PERMITTIVITY` $= 10^{10}$ 倍，导体内残留的权重势量级为 $10^{-10}$；不接触任何电极的导电区浮空，同时接触两个电极的导电区报错（见“权重场求解”第 4 步）；
+- 介质部分一律取真空介电常数 $\varepsilon_0$：`DevsimMesh._regions` 把所有区域材料换成 `"gas"`（`n_i = 1e-9`），掺杂换成 `Acceptors = "0"`、`Donors = "1"`，权重势与材料无关。
 
-电势、俘获率和掺杂按偏压保存。权重势按电极名称保存。加载时由已保存电势计算电场。
+所以“按电阻率换材料”在代码里的做法是：低电阻率或未耗尽的节点当作导体并入电极，其余（包括耗尽的半导体）当作介电常数为 $\varepsilon_0$ 的介质。`weighting.take_conductors_into_electrodes` 实现这一步。
 
-<!-- TODO: 定义最终场文件格式；`.pkl` 记录当前实现。 -->
+一个读出电极重复排成一行（`read_out_contact` 只列一项、`read_ele_num > 1`）时，网格只画一个晶胞。权重势在这个晶胞左右各拼 $s$ 个晶胞的一行上求一次，代码按全耗尽器件中权重势随距离衰减的估计取初始的 $s$：
+
+$$s_0 = \Bigl\lceil \frac{d}{\pi\,p}\,\ln\frac{2}{\delta} \Bigr\rceil \tag{16}$$
+
+其中 $d$ 为 `l_z`，$p$ 为 `p_x`（均为 $\mu\text{m}$），$\delta$ 为 `weighting_tolerance`；远离电极处权重势按 $\exp(-\pi x/d)$ 衰减，行端的反射使该处加倍（`cells_to_fall_off` 的注释）。
+
+同一个解给出该条到其余各电极的单位条长互容：
+
+$$C_j = \frac{\varepsilon_r\,|Q_j|}{V_1} \tag{17}$$
+
+其中 $Q_j$ 为第 $j$ 个电极上的接触电荷，$V_1 = 1\ \text{V}$ 为读出电极上置的电压，$\varepsilon_r$ 为器件材料的相对介电常数（解在 $\varepsilon_0$ 中求得，再乘回）；二维网格上 $Q_j$ 单位 $\text{C/cm}$、$C_j$ 单位 $\text{F/cm}$，一维网格上为 $\text{C/cm}^2$ 与 $\text{F/cm}^2$，三维为 $\text{C}$ 与 $\text{F}$。离读出条 $k$ 个位置的左右两条合为一个电极 `neighbour<k>`。不成行的器件也按式 (17) 求每个读出电极到其余电极的电容；导电区已并进电极，这就是耗尽部分的电容，读出取它作结电容。
+
+式 (15)、(17) 在 $\varepsilon_0$ 中求解、再乘回一个 $\varepsilon_r$，只在电极之间的电力线全在同一种介质里时严格成立，平板器件即是。条间的电力线有一部分经表面的氧化层与空气，这部分没有按它们自己的介电常数计，条间电容有偏。各区域用自己介电常数的做法见“分区域求解”第 8 条；TCAD 导入的场已经这样求（“TCAD 场的导入”第 5 步），没有这项偏差。
+
+阻性电荷共享层（器件文件有 `resistive_layer`）是连续的一片导体，对漂移的载流子是一个平面电极：权重势只求一个，是层所在的接触 `resistive_layer.contact` 置 $1$、其余电极置 $0$ 的解，在器件自己的网格上按式 (15) 求得，一维网格上即平板的权重势。RC 格点不各求权重势；总的感应电流落到哪几个 RC 格点由 [current.md](current.md) 按载流子的横向位置分配。器件文件有 `resistive_layer` 而 `resistive_layer.contact` 缺失、为 `null` 或空串时，`assets.weighting_contacts` 抛出 `ValueError`，写明器件名和这个键。
+
+### 导电区的划分
+
+求解后，代码按每个节点的电阻率与耗尽程度判定它在该偏压下是否导电：
+
+$$\text{导电} \iff \rho < \rho_0 \ \ \text{或}\ \ \bigl(|N_{\text{net}}| > 0 \ \text{且}\ n_{\text{maj}} > 0.5\,|N_{\text{net}}|\bigr), \qquad \rho = \frac{1}{q(\mu_n n + \mu_p p)} \tag{18}$$
+
+其中 $\rho$ 为电阻率（$\Omega\cdot\text{cm}$），$\rho_0$ = `RESISTIVITY` $= 10\ \Omega\cdot\text{cm}$，$n_{\text{maj}}$ 为多子浓度（$N_{\text{net}} > 0$ 的 n 型节点取 $n$，$N_{\text{net}} < 0$ 的 p 型节点取 $p$），`UNDEPLETED` $= 0.5$ 为每个净掺杂离子对应的多子数阈值：第二条判多子是否还在、未被耗尽，从别处溢入的少子不算，少子只经第一条的电阻率计入，$q$ 取 `1.602176634e-19` C。无净掺杂的节点只看电阻率。DEVSIM 求解的场用节点零场迁移率 `ElectronLowFieldMobility`、`HoleLowFieldMobility`（见式 (4) 下的说明）；TCAD 导入的场用文件里每个节点的 `eMobility`、`hMobility`。实现为 `conductive.conductive`，判定结果写成 `Conductive_<V>V.pkl`，同时用于式 (15) 与 [current.md](current.md) 的“已收集”判定（`DevsimField.get_conductive`）。
+
+$\rho_0$ 是固定的，不随信号频率变：电阻率为 $\rho$ 的区域在 $\omega\varepsilon\rho \ll 1$ 时才像导体（硅在 $\rho_0$ 处 $\varepsilon\rho \approx 10\ \text{ps}$），判据不看 $\omega$。按第二条并进电极的高阻未耗尽体区，它的频率依赖由式 (19) 的 $R_{\text{und}} \parallel C_{\text{und}}$ 补回。
+
+### 器件电路参数
+
+器件在电子学网表中表示为电容、电阻与感应电流源组成的网络（`DeviceCircuit`）。每个读出电极 `<e>` 的耗尽层电容 $C_{\text{dep}}$ 接在 `<e>_pad` 与耗尽层背面的节点 `undepleted` 之间，感应电流源与它并联；所有读出电极共用这一个 `undepleted` 节点。未耗尽体区为 $R_{\text{und}} \parallel C_{\text{und}}$，接在 `undepleted` 与地之间。可选的偏置电阻 $R_{\text{bias}}$ 从 `<e>_pad` 接地，可选的耦合电容 $C_{\text{c}}$ 接在 `<e>_pad` 与读出端 `<e>_port` 之间。
+
+结电容 $C_{\text{dep}}$ 由 `junction_capacitance` 依次取：器件文件 `capacitance_pF`（实测值）、场在该偏压给出的电容、`Detector.capacitance` 的平行板估计（读出面积除以 `depletion_depth`，缺省 `l_z`）；三者都没有时抛出 `ValueError`。场电容是权重场按式 (17) 存下的 `Capacitance_<V>V.json` 的 `total` 乘 `area_factor`：常规器件每个读出电极取自己的，有 `resistive_layer` 的器件取 `resistive_layer.contact` 的那一个；DEVSIM 求解的场与 TCAD 导入的场都写这个文件。场节点在该偏压没有权重场时，结电容取平行板估计。
+
+$C_{\text{dep}}$ 是读出网表里一条支路的参数，不是器件端口上量到的电容。它与权重场同源：未耗尽的导电节点并进电极后，式 (17) 给出耗尽部分的几何电容，网表把它与未耗尽体区的 $R_{\text{und}} \parallel C_{\text{und}}$ 串联，平板下这个网络与 Riegler 的含时权重场 [10] 等价。LCR 表量的、`saved_point.capacitance` 与 `loop_section` 的小信号解给出的，是整个器件的端口导纳
+
+$$Y(\omega) = G_p + j\omega C_p, \qquad \omega = 2\pi f \tag{18a}$$
+
+中的并联等效电容 $C_p(f)$，写进 `<V>V.cv.json` 与 CV 图。串联网络在端口上是
+
+$$C_p = C_\infty + \frac{C_{\text{dep}} - C_\infty}{1 + (\omega b)^2}, \qquad C_s = C_{\text{dep}}\,\frac{1 + \omega^2 a^2}{1 + \omega^2 a b}, \qquad G_p = \frac{\omega^2 C_{\text{dep}}\,(b - a)}{1 + (\omega b)^2} \tag{18b}$$
+
+其中 $a = R_{\text{und}} C_{\text{und}} = \varepsilon\rho$，$b = R_{\text{und}}(C_{\text{und}} + C_{\text{dep}}) = \varepsilon\rho\,d/w$，$C_\infty = C_{\text{dep}} C_{\text{und}}/(C_{\text{dep}} + C_{\text{und}}) = \varepsilon A/d$，$C_s = -1/(\omega\operatorname{Im}(1/Y))$ 为串联等效电容，$w$ 为耗尽宽度，$d$ 为器件厚度，$\rho$ 为未耗尽体区的电阻率。$\omega b \ll 1$ 时 $C_p = C_s = C_{\text{dep}}$；$w/d > 0$ 固定、$\omega \to \infty$ 时二者趋于 $\varepsilon A/d$，$C_p$ 在 $\omega b \gg \sqrt{d/w}$ 时到，$C_s$ 在 $\omega a \gg 1$ 时到；全耗尽后 $w = d$、$a = b$，这个平板网络的 $C_p = C_s = C_{\text{dep}} = \varepsilon A/d$，与频率无关。
+
+没有缺陷的器件里，DEVSIM 的小信号解电荷守恒，$C_p$、$G_p$ 物理上准确，含未耗尽体区的 RC 色散（式 (18b)）与近零偏的扩散电容。`HPK-Si-PiN` 在未耗尽的 $2\ \text{V}$、$4\ \text{V}$ 上（这里取频率用的 $b$ 按体区均匀掺杂的电阻率算，式 (18b) 的网络用积分得到的 $R_{\text{und}}$），$\omega b \le 0.03$ 的 $C_p$ 与权重场的 $C_{\text{dep}}$ 差不到 $1\%$，$\omega b$ 从 $0.01$ 到 $100$ 的 $C_p$、$C_s$ 与式 (18b) 差不到 $4\%$；全耗尽的 $20\ \text{V}$ 上各频率 $C_p = C_s$，与 $\varepsilon A/d$ 差不到 $1\%$。这两个偏压在 $\omega b = 30$ 处的 $G_p$ 分别是式 (18b) 的 $1.36$ 倍与 $1.66$ 倍，单位面积的 $G_p/A$ 比按直流空穴电导率 $\sigma(x)$ 逐层串联的单位面积导纳的实部 $\operatorname{Re}\!\left[\left(1/(j\omega c_{\text{dep}}) + \int \mathrm{d}x/(\sigma + j\omega\varepsilon)\right)^{-1}\right]$ 分别大 $4.49\%$ 与 $6.02\%$，$c_{\text{dep}} = C_{\text{dep}}/A = \varepsilon/w$：这个器件背面 $p/p^{+}$ 处的电导率是渐变的，两层的集总网络不描述它。
+
+打开静态代数缺陷模型（`physics_irradiation.py`）的器件里，缺陷占据率 $f_i$ 是 $n$、$p$ 的代数函数（式 (11)），没有单独求解它随时间变化的方程 $\partial f_i/\partial t$。小信号下缺陷电荷 $\hat\rho_t$ 跟着载流子变，却没有电流为它供给电荷，总电流不再无散：
+
+$$\nabla\cdot(\hat{\mathbf J} + s\,\hat{\mathbf D}) = s\,\hat\rho_t \neq 0, \qquad s = j\omega \tag{18c}$$
+
+这类含冻结缺陷的器件仍可请求小信号 CV。陷阱电荷没有对交流扰动做出响应时，应将输出与权重场静电容对照。
+
+未耗尽体区按 Riegler 的集总 $R \parallel C$ 模型 [10] 处理，一维、二维、三维器件用同一组式子 [22]。场给出比电阻 $r$ 与比电容 $c$（单位面积），电路乘器件面积 $A$：
+
+$$R_{\text{und}} = \frac{r}{A}, \qquad C_{\text{und}} = c\,A, \qquad c = \frac{\varepsilon}{W_{\text{und}}} \tag{19}$$
+
+$$\text{1D:}\quad r = \sum_{k} w_k\,\bar\rho_k, \quad W_{\text{und}} = \sum_k w_k; \qquad \text{2D、3D:}\quad r = \frac{1}{S}\sum_{i} \rho_i\,V_i, \quad W_{\text{und}} = \frac{1}{S}\sum_i V_i \tag{19a}$$
+
+其中：
+
+- 体区节点的条件是有净掺杂、$n_{\text{maj}} > 0.5|N_{\text{net}}|$（多子同式 (18)）且 $\rho \ge 10\ \Omega\cdot\text{cm}$（电极下的重掺杂层不算）；
+- 1D：求和遍及相邻两节点都属于未耗尽体区的网格区间 $k$；$w_k$ 为区间宽度（cm），$\bar\rho_k$ 为两端节点电阻率的平均（$\Omega\cdot\text{cm}$）；
+- 2D、3D：求和遍及未耗尽体区节点 $i$；$V_i$ 为节点体积（DEVSIM 的 `NodeVolume`，2D 为 $\text{cm}^2$，3D 为 $\text{cm}^3$），$\rho_i$ 为节点电阻率；$S$ 为网格在电极平面内的跨度（2D 为横向宽度 cm，3D 为横向面积 $\text{cm}^2$）；$W_{\text{und}}$ 为未耗尽层的平均厚度；
+- $r$：$\Omega\cdot\text{cm}^2$；$c$：$\text{F/cm}^2$；$\varepsilon$：区域参数 `Permittivity`，$\text{F/cm}$；
+- $A$：1D 取 `area_factor`，2D、3D 取 $l_x l_y$，$\text{cm}^2$。
+
+全耗尽时 $W_{\text{und}} = 0$，`undepleted` 节点直接接地。器件文件可以用 `undepleted_resistance_ohm` 与 `undepleted_capacitance_pF` 成对给定 $R_{\text{und}}$、$C_{\text{und}}$，优先于场。
+
+一维的集总模型是精确的。二维、三维中共用节点只保留所有电极同相的那一部分，对所有电极信号之和是精确的，对单个电极在成形时间远大于 $\max(\tau_0, 2\tau_r)$ 时趋于精确，对相邻电极的信号不准（$\tau_r = \varepsilon\rho$，$\tau_0 = \tau_r\,l_z/d_0$，$d_0 = l_z - W_{\text{und}}$ 为耗尽深度）。二维、三维器件有未耗尽层时，组装器件电路的一步打印一条警告，给出偏压、$d_0$、$\tau_r$ 与 $\tau_0$，说明偏压过低、未耗尽层的集总参数对相邻电极不准。
+
+条形电极行（一个读出电极重复排布、没有 `resistive_layer` 的器件，`field_circuit` 读 `Capacitance_<V>V.json`）中，相隔 $k$ 个位置的两条之间接电容 $C_k = \tfrac12 C_{\text{neighbour}k}\,L$，$k \le$ `neighbours_coupled`，$L$ 为条长 `l_y`（换成 cm）；每条接到 `undepleted` 的电容为 $C_{\text{total}}L$（或 `capacitance_pF`）减去它到行内其他条的互容之和，行端的条只算它实有的邻条；行里有一条的这份电容不大于零时抛出 `ValueError`。只为击中条附近的一段条搭电路时（`part_of_row`），每根条仍按它在整行里的位置取这份电容，段外的条在虚地上：段内一根条到段外各条的互容接在这根条与地之间（`C<条>_left_out`），段外各条接到 `undepleted` 的电容之和接在 `undepleted` 与地之间（`C_undepleted_rest`）。
+
+阻性电荷共享层（`resistive_layer`）把层切成宽为间距的 RC 格点，每个 RC 格点是一个节点，经耗尽层电容接到 `undepleted`；相邻 RC 格点之间接层电阻：
+
+$$C_{\text{node}} = c_A\,w\,l, \qquad R_{\text{row}} = \frac{R_\square}{l}\,w\,\Bigl(1 - \frac{m}{2}\Bigr), \qquad R_{\text{grid}} = R_\square\,\frac{w_\parallel}{w_\perp}\Bigl(1 - \frac{m}{2}\Bigr) \tag{20}$$
+
+其中 $c_A = C_{\text{dep}}/(w\,l)$ 为单位面积耗尽层电容（$\text{F/m}^2$，$C_{\text{dep}}$ 为一个 RC 格点的结电容）；$w$、$l$ 为 RC 格点宽度（`p_x`）与条长（`l_y`），$\text{m}$（网格中为 `p_x`、`p_y`）；$R_\square$ 为方块电阻，$\Omega$；$m \in \{0, 1\}$ 为这对 RC 格点中位于电极下的个数（电极从 RC 格点边缘开始，离邻 RC 格点中心半个 RC 格点）；网格中 $w_\parallel$、$w_\perp$ 为沿电阻方向与垂直方向的 RC 格点宽度。电极下的 RC 格点并成一个节点；给出 `coupling` 时电极经介质耦合到层上，层在电极下连续，每个 RC 格点到电极的电容为 $\varepsilon_0\varepsilon_r w l / t$（$t$ 为 `coupling.thickness`，器件文件里以 $\mu\text{m}$ 给出，代码换成 m）。
+
+方块电阻 $R_\square$ 取器件文件 `resistive_layer.sheet_resistance`，没有时由铝注入 4H-SiC 层的模型算出 [11]：
+
+$$R_\square = \frac{1}{q\,p\,t\,\mu}, \qquad N = \frac{D}{t}, \quad N_A = N\,a(T_a), \quad N_D = N\,\frac{\langle N_D\rangle}{10^{20}}, \quad \mu = \frac{\langle\mu_H\rangle}{\mu_{\text{drift}}(300\,\text{K}, 10^{20})}\,\mu_{\text{drift}}(T, N) \tag{21}$$
+
+$$a(T_a) = \min\!\Bigl[1,\ \exp\Bigl(b + \frac{s}{k_B T_a}\Bigr)\Bigr] \tag{22}$$
+
+其中：
+
+- $D$：注入剂量 `implanted`，$\text{cm}^{-2}$；$t$：层厚 `thickness`（$\mu\text{m}$，代码换成 cm）；$N$：注入浓度，$\text{cm}^{-3}$；
+- $a$：退火后成为受主的比例；$T_a$：退火温度 `anneal`（$^\circ\text{C}$，代码加 $273.15$ 换成 K）；$s$、$b$：$\ln(N_A/10^{20})$ 对 $1/(k_B T_a)$ 的线性拟合斜率（eV）与截距，拟合点为文献表 1、2 在 $1675$、$1775$、$1825\ ^\circ\text{C}$ 的三组测量；$k_B = 8.617333262\times10^{-5}\ \text{eV/K}$；
+- $\langle N_D\rangle$、$\langle\mu_H\rangle$：三组测量的补偿施主浓度与霍尔迁移率的平均；$\mu_{\text{drift}}$：`Material("SiC").cal_mobility` 的零场空穴迁移率，$\text{cm}^2/(\text{V}\cdot\text{s})$；
+- $p$：自由空穴浓度，由 [model.md](model.md) 的 `free_holes("SiC", "Al", N_A, N_D, T)` 按不完全电离求得，$\text{cm}^{-3}$；$T$：器件温度，K。
+
+近似：退火温度在 $1675$–$1825\ ^\circ\text{C}$ 以外时，式 (22) 是外推（代码注释举例 sicar3 的 $1500\ ^\circ\text{C}$）。
+
+### 解析场
+
+`simple.py` 给出一维漂移场配上平板、条/像素、三维柱电极权重势的闭式 toy 场，接口与 `DevsimField` 的 `*_cached` 方法同名。
+
+线性耗尽场（`LinearDepletionField1D`，代码注释称仿照 Allpix² [12]）：
+
+$$E_z(z) = \operatorname{sgn}(V)\,\max\!\Bigl[0,\ \frac{|V| - V'_d}{d_{\text{eff}}} + \frac{2V'_d}{d_{\text{eff}}}\Bigl(1 - \frac{s}{d_{\text{eff}}}\Bigr)\Bigr]\times10^4 \tag{23}$$
+
+$$d_{\text{eff}} = \begin{cases} d\sqrt{|V|/|V_d|}, & |V| < |V_d| \\ d, & |V| \ge |V_d| \end{cases}, \qquad V'_d = \min(|V_d|, |V|) \tag{24}$$
+
+其中 $E_z$ 单位 $\text{V/cm}$（$10^4$ 由 $\text{V}/\mu\text{m}$ 换算），$V$ 为偏压，$V_d$ 为全耗尽电压（V），$d$ 为厚度（$\mu\text{m}$），$s = d - z$（`deplete_from_implants=True`，缺省）或 $s = z$，$z$ 先截到 $[0, d]$。$V \ge 0$ 时 $\operatorname{sgn}(V) = +1$。低于全耗尽电压时 $s > d_{\text{eff}}$ 的区域场为零，即未耗尽区。三种解析场的掺杂取常数 `doping_cm3`（缺省 $10^{12}\ \text{cm}^{-3}$），俘获率恒为 $0$。
+
+平板（`AnalyticPlanarField`）：$\phi_w = z/d$（$z$ 截到 $[0, d]$），位置在 $[0, l_x]\times[0, l_y]$ 以外时 `get_w_p_cached` 抛出 `ValueError`；电场为式 (23)。
+
+条与像素（`AnalyticStripPixelField`）：电极为宽 $a$ = `pitch_x_um`、长 $b$ 的矩形（像素 $b$ = `pitch_y_um`；条依次取 `sensor_y_um`、`pitch_y_um`、`pitch_x_um`），权重势为两接地平板间矩形电极的镜像级数 [18]：
+
+$$\phi_w = \frac{1}{2\pi}\Bigl\{F(x, y, u) - \sum_{n=1}^{N}\bigl[F(x, y, 2nd - u) - F(x, y, 2nd + u)\bigr]\Bigr\} \tag{25}$$
+
+$$F(x, y, u) = \sum_{\pm,\pm} (\pm)(\pm)\arctan\frac{x_\pm\,y_\pm}{u\,\sqrt{x_\pm^2 + y_\pm^2 + u^2}}, \qquad x_\pm = x \pm \tfrac{a}{2},\ y_\pm = y \pm \tfrac{b}{2} \tag{26}$$
+
+其中 $(x, y)$ 为相对电极中心的位置（$\mu\text{m}$），$u = d - z$ 为到电极平面的距离，$N$ = `weighting_series_terms`（缺省 `100`）；$F$ 中 $(x_+, y_+)$ 与 $(x_-, y_-)$ 两项取正、交叉两项取负；结果截到 $[0, 1]$。只列一个读出电极（`central_electrode`）时电极中心在器件中央，否则按电极序号排成 `round(l_x / p_x)` 列。
+
+三维柱（`AnalyticColumn3DField`）：在 $W\times H$ 的矩形晶胞（缺省 $2p_x \times 2p_y$）内用零边界的正弦级数求二维解，忽略 $z$。权重势为读出柱上 49 个源点平均的格林函数，按柱面一点 $(x_r + r_c, y_r)$ 归一；电势为权重势与均匀空间电荷解的叠加，两者都是矩形区域上 Dirichlet 问题的本征函数展开 [19]：
+
+$$\mathcal{G}(x, y) = \sum_{m,n=1}^{M}\frac{4}{WH}\,\frac{\overline{\sin k_m x_s \sin k_n y_s}}{k_m^2 + k_n^2}\,\sin k_m x\,\sin k_n y, \qquad \phi_w = \frac{\mathcal{G}(x, y)}{\mathcal{G}(x_r + r_c, y_r)} \tag{27}$$
+
+$$u_1 = \sum_{m,n\ \text{奇}}\frac{16}{\pi^2 mn\,(k_m^2 + k_n^2)}\sin k_m x\,\sin k_n y, \qquad P = u_1 - \frac{u_1(x_r + r_c, y_r)}{\mathcal{G}(x_r + r_c, y_r)}\,\mathcal{G} \tag{28}$$
+
+$$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} = \Bigl(V\nabla\phi_w - \frac{qN}{\varepsilon_0\varepsilon_r}\nabla P\Bigr)\times10^4 \tag{29}$$
+
+其中 $k_m = m\pi/W$、$k_n = n\pi/H$（$\mu\text{m}^{-1}$），$M$ = `series_terms`；源点为柱心与半径 $0.35r_c$、$0.65r_c$、$0.9r_c$ 上的 8、16、24 点；$(x_r, y_r)$ 为读出柱位置（缺省晶胞中心），$r_c$ 为柱半径（$\mu\text{m}$）；$N$ 为 `doping_cm3`，$\varepsilon_r$ 缺省 `11.9`；$\psi$ 单位 V，$\mathbf{E}$ 单位 $\text{V/cm}$（$q N/(\varepsilon_0\varepsilon_r)$ 先按 SI 算出再乘 $10^{-12}$ 换成 $\text{V}/\mu\text{m}^2$）。位置先截到晶胞内；读出柱内 $\phi_w = 1$，接地柱（缺省四角）内 $\phi_w = 0$，其余截到 $[0, 1]$。
+
+`strip_pixel_field_from_detector` 按小写的 `det_model` 选场：含 `"3d"` 用三维柱，含 `"planar"` 或等于 `"lgad"` 用平板，含 `"strip"` 或 `"pixel"` 用条/像素（含 `"pixel"` 为像素），其余抛出 `ValueError`。
+
+## 算法
+
+### 内置常数
+
+下表的量写在代码里。“键”一列写明器件文件里能否改它。
+
+| 常数 | 取值 | 单位 | 位置与含义 | 键 |
+| --- | --- | --- | --- | --- |
+| `q`（`ElectronCharge`） | `1.602176634e-19` | C | `CreateGlobalConstant`（取自 `core/model/constants.py`），DEVSIM 方程 | 无 |
+| `k` | `1.380649e-23` | J/K | 同上（取自 `core/model/constants.py`） | 无 |
+| `eps_0` | `8.8541878128e-14` | F/cm | 同上（取自 `core/model/constants.py`），及各材料 `Permittivity` | 无 |
+| `T0` | `300.0` | K | 同上，区域参数 | 无 |
+| `vel_mean` | `1e7` | cm/s | 缺陷俘获的热速度 $v_{\text{th}}$（除 HPTM 外） | 无 |
+| `taun`, `taup` | Si `7e-3`/`7e-3`；SiC `2.5e-6`/`0.5e-6`；Diamond `5.6e-7`/`2.4e-7` | s | `SRH_LIFETIME` | 无 |
+| `n1`, `p1` | $n_i$ | $\text{cm}^{-3}$ | SRH 陷阱取本征能级 | 无 |
+| `n_i`（`gas`） | `1e-9` | $\text{cm}^{-3}$ | 权重场介质 | 无 |
+| `F_sat` | `1e5` | V/cm | `TAT_SATURATION_FIELD` | `parameter: {"name": "F_sat", ...}` |
+| `F_gamma` | `3.9e4` | V/cm | 式 (8) | 无 |
+| `EDGE_FIELD` 偏移 | `1` | V/cm | 电离系数中 $|E| + 1$ | 无 |
+| 缺陷能量换算 `e` | `1.602176634e-19` | J/eV | `CreateIrradiation` | 无 |
+| `CONDUCTOR_PERMITTIVITY` | `1e10` | 无 | 式 (15)，DEVSIM 与 TCAD 权重场 | 无 |
+| `RESISTIVITY` | `10.0` | $\Omega\cdot\text{cm}$ | 式 (18) | 无 |
+| `UNDEPLETED` | `0.5` | 无 | 式 (18) | 无 |
+| `ELEMENTARY_CHARGE_C` | `1.602176634e-19` | C | `conductive.py`（本地别名 `ELEMENTARY_CHARGE`）、`simple.py` | 无 |
+| 接触 $n_0$ 偏移 | `1e-10` | $\text{cm}^{-3}$ | 欧姆接触浓度 | 无 |
+| 最小偏压步长 | `1e-7` | V | 偏压扫描放弃条件 | 无 |
+| 电流平衡容差 `BALANCE_TOLERANCE` | `1e-4` | 无 | 偏压扫描每步与单点电容的电流平衡 | 无 |
+| 电流平衡下限 `BALANCE_FLOOR` | 各维均为 `1e-18` | 1D $\text{A/cm}^2$、2D $\text{A/cm}$、3D A | 以 DEVSIM 原始接触电流的单位计入容差，允许舍入噪声 | 无 |
+| 最小注量步长 | `1e-7` 倍目标注量 | $\text{cm}^{-2}$ | 初值里升注量的放弃条件 | 无 |
+| 行晶胞扩展倍数 | `1.5`，上限 `2` 倍 $s_0$ | 无 | 权重场单晶胞拼接 | 无 |
+| 晶胞宽度容差 | `1e-6` 倍 `p_x` | 无 | `createRowOfCells` | 无 |
+| 节点重合容差 | `1e-9` 倍网格跨度 | 无 | `createRowOfCells`、`take_conductors_into_electrodes` | 无 |
+| `STEP` | `1.0e-5` | cm | `gradient` 中心差分步长 | 无 |
+| `max_size` | `50000` | $\mu\text{m}$ | 缓存接受的最大坐标 | 无 |
+| `resolution_default_1d` | `z: 0.05`, `x: 10000.0`, `y: 10000.0` | $\mu\text{m}$ | 缓存箱宽 | 无 |
+| `resolution_default_2d` | `z: 0.1`, `x: 0.5`, `y: 10000.0` | $\mu\text{m}$ | 同上，轴 `("z", "x")` | 无 |
+| `resolution_default_plugin_2d` | `x: 0.1`, `y: 0.1`, `z: 10000.0` | $\mu\text{m}$ | 同上，轴 `("x", "y")` | 无 |
+| `resolution_default_3d` | `z: 0.5`, `x: 1`, `y: 1` | $\mu\text{m}$ | 同上 | 无 |
+| 三维规则化箱数 | `x: 30`, `y: 30`, `z: 30` | 个 | `interpolate_3d` | `field_interpolation_bins` |
+| IDW 近邻数、幂次、零距离 | `8`、`2`、`1e-15` | 个、无、cm | `_idw_grid_3d` | 无 |
+| TCAD 介电常数 | Silicon `11.9`、SiliconCarbide `9.76`、Oxide `3.9`、Nitride `7.5`、Oxynitride `5.7`（介于 Oxide 与 Nitride 之间、随含氮量近似线性，取中点）、SRO `5.0`（硅富氧化物，介于 Oxide 与 Silicon 之间，按线性混合取氧化物里约含 14% 体积的硅）；Aluminum、Tungsten 为导体；Oxynitride、SRO 不是测量值 | 无 | `tcad.PERMITTIVITY`、`METALS` | 无 |
+| TCAD 电极钳位系数 | `1e20` | 无 | `set_up_weighting` 的 `Hold` | 无 |
+| TCAD 权重场收敛 | 绝对 `1e-6`、相对 `1e-6`、`20` 次 | 无 | `solve_weighting` | 无 |
+| `DEFAULT_RELATIVE_PERMITTIVITY` | `11.9` | 无 | `simple.py` 三维柱 | `relative_permittivity` |
+| 解析场掺杂 | `1.0e12` | $\text{cm}^{-3}$ | `simple.py` | `input_doping` |
+| `VACUUM_PERMITTIVITY_F_M` | `8.8541878128e-12` | F/m | 阻性层耦合电容 | 无 |
+| 铝注入参考层 | 浓度 `1e20` $\text{cm}^{-3}$、厚 `300e-7` cm、测量温度 `300.0` K、表 `ANNEALED` | 见左 | `implanted_aluminium.py` | 无 |
+
+求解器的收敛设置 `SOLVER` 可由器件文件 `field.solver` 改写，见 [接口](#求解器设置-solver)。
+
+### 网格
+
+网格属于 `field`：器件文件里没有 `mesh` 段，几何（各层厚度、材料、电极在哪一面）是器件的固有性质；用哪一套网格由 `field` 段的设置指定。
+
+1. **取坐标轴**：`mesh_axes` 给出存盘坐标对应的器件轴：1D 为 `("z",)`；2D 为 `("x", "y")`（所选网格在横向 $x$-$y$ 平面）或 `("z", "x")`；3D 为 `("x", "y", "z")`（所选网格由 `sde` 生成）或 `("z", "x", "y")`。DEVSIM 内部长度单位为 cm。
+2. **建网格**（`DevsimMesh.mesh_define`）：求单晶胞拼接的权重场时（$s > 0$）调用 `createRowOfCells`；否则 1D 用所选一维网格的 `mesh_line`、`region`、`contact`；2D 用所选的 Gmsh 网格文件或内置二维网格（`mesh_line`、`region`、`contact`）；3D 一律读 Gmsh 网格文件。`dimension` 不是 1、2、3 时抛出 `ValueError`。各区域的名字由网格自己起，与器件名无关；Gmsh 网格文件里物理组的名字写在 `gmsh_name`。代码里没有“主区域”：参数、掺杂、方程、存盘都按区域逐个建，见[分区域求解](#分区域求解)。
+3. **权重场的材料与掺杂**：求权重场时 `_regions` 把每个区域材料换成 `"gas"`（内置 2D 网格里的 `"air"` 区域保留；Gmsh 网格不保留），`setDoping` 把掺杂换成 `Acceptors = "0"`、`Donors = "1"`。
+4. **掺杂**：`Acceptors` 取 `doping.Acceptors`，有 `doping.Acceptors_ir` 时以 `+` 相接；`Donors` 同理；`NetDoping = Donors - Acceptors`。HEMT 器件（`hemt_physics.transport_model == "drift_diffusion_v1"`）不求权重场时，掺杂只建在 `AlGaN_barrier`、`GaN_buffer` 两个区域上，各取 `doping.by_region.<区域>` 的值，那里没写的取 `doping` 里的同名键，都没写取 `"0"`；有 `Acceptors_ir`、`Donors_ir` 时同样先取区域里的、再取 `doping` 里的，以 `+` 相接。HEMT 的顶层 `doping` 只允许 `Acceptors`、`Donors`、`Acceptors_ir`、`Donors_ir`、`by_region` 五个键，写了别的键（包括大小写拼错的键名）抛出 `ValueError`；网格缺这两个区域、`by_region` 写了别的区域，或某个区域里写了这四个以外的键，也抛出 `ValueError`；`doping`、`by_region` 或 `by_region.<区域>` 不是映射，或掺杂值是 `null`、布尔值，抛出 `TypeError`；`drift_diffusion_v1` 遇到非零的 `Acceptors_ir`、`Donors_ir`（顶层或区域级）抛出 `NotImplementedError`，只有数值零放行。不求权重场的 1D 器件画 `plots/doping`。最后写出 `<det_name>.dat`（Tecplot）。
+5. **HEMT 界面**：`hemt_physics.transport_model == "drift_diffusion_v1"` 时 2D 网格还加所选二维网格的 `interface`，没有界面时抛出 `ValueError`。
+6. **单晶胞拼接**（`createRowOfCells`）：
+   - 只支持非 `plugin` 的 2D 网格，否则抛出 `ValueError`；
+   - 先建一个晶胞，读出其节点坐标（深度、横向）；晶胞宽度与 `p_x` 之差超过 $10^{-6}\,p_x$ 时抛出 `ValueError`；
+   - 把晶胞沿横向复制 $2s + 1$ 份，坐标按 $10^{-9}$ 倍晶胞宽度取整后合并重合节点；合并后的节点数不等于 $(2s+1)N - 2s\,N_{\text{face}}$（$N_{\text{face}}$ 为一个侧面上的节点数）时抛出 `ValueError`，即两个侧面的节点必须一一对应；
+   - 中间晶胞的读出电极保留原名；距中间 $k$ 个晶胞的两份读出电极合为 `neighbour<k>`；不读出的电极在所有晶胞上合为一个；整行一个区域，材料 `"gas"`，电极材料 `"metal"`。
+
+### 分区域求解
+
+网格里有几个区域就解几个区域，每个区域按自己的 `material` 处理，求解器不挑出其中一个。
+
+1. **区域的类别**：`material` 为 `"Silicon"`、`"SiliconCarbide"`、`"Diamond"` 的是半导体区域；`"air"`、`"SiO2"` 的是绝缘区域。`"gas"` 不是网格里写的材料：它是求权重场时代码给半导体区域换上的电介质替身（第 8 条），器件文件的网格不写它。别的材料名在建网格后抛出 `ValueError`，写明器件名、区域名和材料名。
+2. **参数**：`create_parameter` 对每个区域各调用一次，按该区域的材料写常数。
+3. **掺杂**：`doping` 的表达式是坐标的函数，建在每个半导体区域上；绝缘区域没有掺杂。
+4. **方程**：半导体区域解电势、电子、空穴，即式 (1)–(6)，辐照项、雪崩项、缺陷参数各区域各建一份；绝缘区域只解电势，$\nabla\cdot(\varepsilon\nabla\psi) = 0$。
+5. **界面**：两个区域相接处由网格的 `interface` 列表（内置网格）或物理组（Gmsh 网格）给出。每个界面上电势连续、电位移法向分量连续。半导体与绝缘区域的界面上载流子没有通量；两个半导体区域的界面上电子、空穴浓度连续（同一种材料）。两种不同半导体之间的界面本页不处理，建方程时抛出 `ValueError`。
+6. **电极**：电极属于它的 `region` 键所写的区域。半导体区域上的电极按接触类型（欧姆、肖特基）设电势和载流子；绝缘区域上的电极只设电势 $\psi = V$。
+7. **不与任何东西相连的绝缘区域**：既没有界面也没有电极的绝缘区域，电势没有定解，建方程时抛出 `ValueError`，写明区域名。
+8. **权重场**：半导体区域的材料换成 `"gas"`，只解电势，介电常数取原来那种半导体的值；`"air"`、`"SiO2"` 区域保持原样，用自己的介电常数；界面条件同第 5 条；电极一律设 $\psi_w$ 为 $1$ 或 $0$。
+9. **存盘与读取**：存盘遍历所有区域；未耗尽层、导电节点只在半导体区域里找。读回 `<V>V.devsim` 后照同名的 `<V>V.parameters.json` 把参数设回去。
+
+只有一个半导体区域、没有别的区域的网格，结果与此前逐点相同。带 `"air"` 区域的二维网格（`ITk-Si-strip`、`SCIPP-DJ-LGAD-3-strip`、`SiC_DC-RSD_strip`、`NJU-PiN` 的二维网格）此前不解空气里的电势，空气区域只用来放电极；现在空气里也解，表面附近的电场会变，这些网格要补上 `interface`。
+
+`Su2020-Diamond` 的本征 2D 截面在金刚石两面各留 300 µm 绝缘自由边。网格里的 `air` 区域用于建立接触，未声明介质接口。截面的电容单位为 F/cm，乘电极宽度 0.4 cm 得器件估算值。按 16 mm² 电极面积与 300 µm 厚度计算，1D 平行板参考值为 2.692 pF。计算结果包含截面内边缘场，方形电极的其余边缘和角部需要三维模型。
+
+HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界面。它的 `create_parameter` 转交 `hemt_material_params.initialize_hemt_materials`：按 `hemt_physics` 的 Al 组分 `al_mole_fraction`、势垒是否赝晶 `pseudomorphic_barrier`、是否 Ga 面 `ga_face` 和所选文献参数（`polarization_parameter_set` 取 `"ambacher_1999"` 或 `"lee_2002"`，`band_parameter_set` 另可取 `"ibbetson_2000_x034"`，只用于 $x = 0.34$）给 `AlGaN_barrier`、`GaN_buffer` 写入导带有效态密度 $N_c$、禁带、介电常数、导带偏移 `EcOffset_eV`、极化面电荷 `SigmaPol_C_cm2` 与肖特基势垒 `SchottkyPhiBn_eV`。这五个键都要写，两个开关只取 `true`、`false`。$N_c$ 按电子有效质量 $0.22\,m_0$ 算，只有 `"lee_2002"` 能带参数让 AlGaN 的有效质量随 $x$ 变；价带有效态密度 $N_v$ 固定为 $4.6\times 10^{19}\ \text{cm}^{-3}$。`eps_GaN`、`eps_AlGaN` 随 `polarization_parameter_set` 切换（`"lee_2002"` 下为 $10$ 与 $10 - 1.5x$），`SchottkyPhiBn_eV` 在各参数集下都取 Ambacher 的 $0.84 + 1.3x$。`al_mole_fraction` 与 `temperature` 须为数值，布尔值和数字字符串都抛 `TypeError`；缺键抛出 `KeyError`，开关不是布尔值抛出 `TypeError`；温度不是 `300` K、$x$ 不在 $[0, 1]$、`"ibbetson_2000_x034"` 用于 $|x - 0.34| > 0.002$、参数集名字不认得、两个区域的材料不是 `AlGaN`、`GaN` 时抛出 `ValueError`。材料参数模块本身支持 `ga_face` 为 `false`，但 `drift_diffusion_v1`（`run_hemt_transport`）当前只支持 Ga 面赝晶势垒：`ga_face` 或 `pseudomorphic_barrier` 取 `false` 时抛出 `NotImplementedError`。HEMT 器件不支持器件级 `parameter` 覆写，器件文件写了 `parameter` 时抛出 `NotImplementedError`。
+
+### 偏压扫描与收敛
+
+`solver_section.main` 求电场时按以下顺序执行：
+
+1. **包装器件**：`Reading(Detector(...))` 记下求解期间读取的属性、键与网格文件哈希。器件文件有 `frequency` 时覆盖小信号频率；`area_factor` 缺省 `1.0`；器件文件 `"field"` 段的 `solver`（求解器设置）也在这里读，使它进入节点号。HEMT 器件转交 `run_hemt_transport`，它不读 `frequency`。转交前先读 HEMT 求解要读的键（`hemt_physics` 的 `transport_v1`、`al_mole_fraction`、`ga_face`、`pseudomorphic_barrier`、`polarization_parameter_set`、`band_parameter_set`、`polarization_spread_nm`；`mesh.2D_mesh`、`mesh.plugin`、`mesh.gmsh_mesh`；`doping` 及其 `by_region`、`Donors`、`Acceptors`、`Donors_ir`、`Acceptors_ir`；`area_factor`、`U_const`、`parameter` 的存在性；温度与维数），使它们进入节点号。其中 `transport_v1`、`mesh.2D_mesh`、`doping.by_region` 按整块 JSON 哈希计入，不逐子键追踪。
+2. **建网格与常数**：见上节；`create_parameter` 写入温度与材料常数、可选 `parameter`、节点模型 `U_const`。
+3. **辐照与雪崩**：有 `irradiation` 块且不求权重场时启用辐照项；注量取 `field.irradiation_flux`，为 `null` 时取 `irradiation.irradiation_flux`。`has_avalanche` 为真时建雪崩项，模型取 `Detector.avalanche_model`（器件文件不写时为材料缺省模型）。
+4. **电路**：在 `bias.electrode` 上接电压源 `V1`（直流 `0`，交流幅值 `ac.real`、`ac.imaginary`）。
+5. **初值**（`loop_section.initial_solver`）：先只解泊松方程，载流子取本征分布 $n = n_i e^{\psi/V_T}$、$p = n_i^2/n$，用 `initial` 的容差直流求解；再以本征浓度为初值建立式 (1)–(6) 并求解；然后删去本征载流子模型。启用辐照项时，式 (1)–(6) 先在注量为 $0$ 下求解，再把注量逐步升到目标值 $\Phi$：各缺陷的浓度参数 `N_t_irr_<缺陷>` 取 $g_{\text{int}}\Phi_k$，每步以上一步的解为初值，用 `initial` 的容差直流求解。初始步长为 $\Phi\times$ `flux_step.initial`；一步成功，步长乘 `flux_step.increase_factor`，下一步超过 $\Phi$ 时截到 $\Phi$；一步报 `"Convergence failure"`，退回上一步的解，步长乘 `flux_step.decrease_factor` 后重试；步长小于 $10^{-7}\,\Phi$ 时抛出 `RuntimeError`，写明器件名和停下时的注量。只解泊松方程、建立式 (1)–(6)（启用辐照项时在注量 $0$ 下）这两次求解不重试，升注量途中报 `"Convergence failure"` 以外的错也不重试：DEVSIM 报的错都改抛 `RuntimeError`，写明器件名、出错的是哪一次求解和 DEVSIM 的原话，提示先查掺杂（表达式与数值）和重掺杂层两侧的网格；这几处不写 `last_solvable.dd`。
+6. **零偏压**：在 $0\ \text{V}$ 求解并存盘，写 `0V.dd`、`0V.devsim`、`0V.parameters.json`，在 `node.json` 的 `solved.potential` 记 `0.0`。这一步也不重试：DEVSIM 报错或电流不平衡（第 9 步）时先在场节点目录写出出错时的状态 `last_solvable.dd`，再改抛 `RuntimeError`，写明器件名、“0 V 求解”和 DEVSIM 的原话或不平衡的各接触电流。
+7. **目标与停点**：目标偏压 $V_g$ 取 `field.voltage`，为 `null` 时取 `bias.voltage`。一个场节点对应一个目标偏压；节点里存的中间偏压文件是升压到 $V_g$ 途中的存盘点。存盘点为 $\pm k\Delta_s$（$k = 1, \dots, \lfloor |V_g|/\Delta_s\rfloor$，$\Delta_s$ = `saved_voltage_interval`），末点不足 $|V_g|$ 时补上 $V_g$；曲线点同样按 `curve_voltage_interval` 生成。正负号随 $V_g$。间隔为 `0` 时抛出 `ValueError`。
+8. **步进**：初始步长 $\Delta$ = `voltage_step.initial`，符号随 $V_g$。每步试探 $V_t = V_c + \Delta$；若 $|V_t|$ 超过最近的停点（$V_g$、下一个存盘点、下一个曲线点中绝对值最小者），把 $V_t$ 截到该停点。
+9. **单步求解**（`loop_solver`）：初值取上一个解，电子、空穴浓度不低于最小正规浮点数；已有两个解时电势按两点线性外推到 $V_t$。设偏压后用 `voltage_step` 的容差直流求解。求电场时，带电子和空穴连续性方程的各接触电流 $I_c = I_{n,c} + I_{p,c}$（DEVSIM 原始值，未乘 `area_factor`）须满足 $\left|\sum_c I_c\right| \le 10^{-4}\cdot\tfrac12\sum_c |I_c| + B_d$，其中 $B_d$ 为对应网格维数的电流平衡下限。任一接触电流、电流和或绝对值之和的一半为非有限值时也拒绝这一步。
+10. **成功**（收敛且电流平衡）：$\Delta \leftarrow \Delta \times$ `increase_factor`。$V_t$ 是曲线点时记录电压、电流 $(I_n + I_p)\times$ `area_factor`（A），以及下节的电容、噪声。$V_t$ 是存盘点或 $V_g$ 时存盘，写 `<V_t>V.dd`、`<V_t>V.devsim`、`<V_t>V.parameters.json`，记入 `solved.potential`；到达 $V_g$ 即结束。
+11. **失败**：单步求解出任何 DEVSIM 错误或电流不平衡时先写 `last_solvable.dd`，这一步的电压、电流和解都不记。报错信息含 `"Convergence failure"` 或 `"negative or zero value before update"`，或电流不平衡时，令 $\Delta \leftarrow (V_t - V_c)\times$ `decrease_factor` 后重试；其他 DEVSIM 错误原样抛出。$|\Delta| < 10^{-7}\ \text{V}$ 时停止：最后一次失败是电流不平衡的，抛出 `RuntimeError`，写明器件名、偏压、各接触电流、它们的和与容许值，指向 `last_solvable.dd`；否则抛出 `RuntimeError("Step size too small (less than 1e-7). Exiting loop.")`。
+12. **收尾**：在 `node.json` 写 `read`，画 IV 曲线；CV 模式画 CV 与 $1/C^2$ 曲线；打开噪声开关时画噪声曲线。
+
+### 建器件与求解两段
+
+`solver_section.main` 分成建器件和求解两段；场节点的节点号由 `read_of` 的结果算出（见 [`stages/field`](../stages/field.md)），`read_of` 只做建器件那一段，导入 TCAD 场时连器件也不建。
+
+1. **建器件**（`solver_section.build(kwargs)`）：做“偏压扫描与收敛”的第 1–4 步，不含第 5 步的初值求解，返回建好的器件（`Reading` 包着的 `Detector`、求解参数、DEVSIM 里的器件名）。这一段读完求解要从器件取的全部属性、键和网格文件，包括后面才用到的 `bias.voltage`、缺陷模型、迁移率模型和雪崩模型；求权重场时还包括 `read_out_contact`、`resistive_layer`、`p_x`、`l_z`、`read_ele_num`。
+2. **只取读到的内容**（`solver_section.read_of(kwargs)`）：收和 `main` 相同的 `kwargs`，先按求电场、再按求权重场各建一次器件（HEMT 器件由它自己的输运求解器解、没有权重场，只建电场那一次；其余器件建权重场时出的错照常抛出），返回 `{"read": ..., "axes": [...]}`：`read` 是这几次建器件读到的内容之并，格式同 `node.json` 的 `read`；`axes` 同 `mesh_axes`。返回值只含数、字符串、`null`、列表和字典，可直接写成 json。它不写任何文件、不建目录、不求解。导入 TCAD 场时（`kwargs` 的 `input` 给出 TCAD 文件）不建器件，返回 `tcad.read_of` 读到的内容。
+3. **求解**（`solver_section.main(kwargs)`）：先 `build`，再做第 5 步起的各步。HEMT 器件在 `build` 之后由 `run_hemt_transport` 求解。两种器件求解结束时都把 `Reading` 记下的内容与本次 `build` 结束时的比一遍；多出任何一项就抛出 `RuntimeError`，写明器件名和多读的属性或键：节点号按 `read_of` 读到的内容算，而 `read_of` 只跑 `build`，`build` 之后才读的内容不在节点号里。HEMT 器件在求解后向 `node.json` 写入 `axes` 与 `read`，但暂不写 `solved`，因此同参数重跑 `raser field` 会重新求解。
+4. **补做子任务不改 `read`**：`read_of` 覆盖整套求解，所以在同一个节点上补做 IV 扫描、单点电容、权重场，`read` 都是同一份。
+
+### 小信号电容与噪声
+
+1. **扫描中的 CV**：CV 模式（`field` 段未单独打开 IV 扫描、单点电容或权重场子任务时的整套求解）在每个曲线点先 `circuit_alter` 到该偏压，再做频率 $f$ 的交流小信号求解：
+   $$C = \frac{10^{12}}{2\pi f}\,\operatorname{Im}\frac{-I_{V1}}{V_{\text{ac}}}\times\texttt{area\_factor}\quad[\text{pF}]$$
+
+   其中 $I_{V1}$ 为偏压电路节点 `V1` 上的交流小信号电流，复数（1D 为 $\text{A/cm}^2$，2D 为 $\text{A/cm}$，3D 为 A）；$V_{\text{ac}} =$ `ac.real` $+\,j\,$`ac.imaginary` 为复数交流激励（V）；$f$ 为频率（Hz）。$f$ 不是有限正数、或 $V_{\text{ac}}$ 不是有限的非零值时，在初值求解之前抛出 `ValueError`（`small_signal.settings`）；CV 模式检查这两项，只打开噪声开关时检查 $f$（`small_signal.frequency`）。交流求解给出的电流算不出有限的电容时抛出 `RuntimeError`（`small_signal.capacitance`，单点电容同）。
+   结果画进 CV 图；`cv.json` 由下一步的单点电容写出。
+2. **单点电容**（`saved_point.capacitance`，单点电容子任务）：读 `<V>V.devsim`（文件名用浮点格式，如 `200.0V.devsim`；不存在时抛出 `FileNotFoundError`，列出已有文件）；频率与激励照上一步检查，在读回存点之前。`.devsim` 只存网格、模型和解，不存参数，所以存盘时把 DEVSIM 里当时的全部参数另写进 `<V>V.parameters.json`：全局参数、器件参数、各区域参数三组，值是数、字符串或布尔的都写，别的类型（回调之类）不写。读回时先设全局参数，载入器件，再设器件参数和各区域参数，然后把各区域的电子、空穴浓度截到不低于最小正规浮点数（约 $2.2\times10^{-308}\ \text{cm}^{-3}$），与升压时每一步初值的做法相同（第 9 步）：存点里低到下溢的浓度读回为 $0$，DEVSIM 不接受从 $0$ 开始的求解；截断只改动低于这个值的浓度，比器件里起作用的载流子浓度小数百个数量级；`<V>V.parameters.json` 不存在时抛出 `FileNotFoundError`，写明这个存点要重解。直流重解前，读回过程为各 HPTM 区域恢复 DEVSIM 的自定义组装回调，使陷阱电荷与复合项继续参与直流和交流求解。然后偏压电极置 $V$、其余置 $0$，用 `voltage_step` 的容差直流求解，按第 9 步检查电流平衡，平衡后再做交流求解，按上式（不乘 `area_factor`）得比电容：1D 为 $\text{pF/cm}^2$，2D 为 $\text{pF/cm}$，3D 为 pF。电流不平衡时抛出 `Unbalanced`。只有存盘点（$0\ \text{V}$、`saved_voltage_interval` 的倍数与目标偏压）有 `.devsim` 文件。
+3. **噪声**：打开噪声开关时在每个曲线点做频率 $f$ 的 DEVSIM 噪声求解（输出节点 `V1.I`），记录电路节点 `V1.I` 的网格值。
+
+### 权重场求解
+
+1. **前提**：`Conductive_<V_g>V.pkl` 不存在时抛出 `FileNotFoundError`，提示先求该偏压的场。
+2. **电极**：读出电极取 `read_out_contact` 的 `name`（所选二维网格的 `ac_contact` 非空时取它的 `name`），每个电极接一个电压源。
+3. **行晶胞数**：`read_out_contact` 只有一项且 `read_ele_num > 1` 时，$s$ 取式 (16)。 器件有 `resistive_layer` 时 $s = 0$，读出电极只取 `resistive_layer.contact` 一个。
+4. **逐个电极**：只解泊松方程（材料 `"gas"`）；`take_conductors_into_electrodes` 读 `Conductive_<V_g>V.pkl`，每个区域节点按最近邻匹配到文件中的点（拼接行先把横向坐标对晶胞宽度取模），距离超过 $10^{-9}$ 倍网格跨度的节点视为不在网格上，抛出 `ValueError`；然后沿两端都导电的网格边把导电节点连成片，一片里有两个电极的接触节点时抛出 `ValueError`，写明这两个电极、偏压 $V_g$、该片的节点数与坐标范围：这片导电区把两个电极连成一块导体，式 (17) 的互容会被放大约 `CONDUCTOR_PERMITTIVITY` 倍；最后按式 (15) 改写 `PotentialEdgeFlux` 与 `contactcharge_edge`，读出电极置 $1\ \text{V}$ 求解。
+5. **行端检查**（$s > 0$）：取两端各一个晶胞内 $|\phi_w|$ 的最大值 $r$，按式 (17) 求互容，`neighbours_coupled` 从 `neighbour1` 起数满足 $C_{\text{neighbour}k} \ge$ `crosstalk_tolerance` $\times\sum_j C_j$ 的连续个数 $c$。若 $r >$ `weighting_tolerance` 或 $c = s$：令 $s' = \lceil 1.5\,s\rceil$；$s' > 2s_0$ 时抛出 `ValueError`（行上权重势不衰减，通常是接触读出电极的导电区所致）；否则清空 DEVSIM（保留 `direct_solver`、`solver_callback`）后以 $s'$ 从头重解。
+6. **存盘**：权重势存为 `weightingfield/<contact>/Potential_<V_g>V.pkl`，并写 `weightingfield/weightingfield.dat`；按式 (17) 写 `Capacitance_<V_g>V.json`，先写成 `Capacitance_<V_g>V.json.part`、写完才改名；全部读出电极写完后在 `solved.weighting` 记 $V_g$。节点里已有的文件不改：`Potential_<V_g>V.pkl` 与 `Capacitance_<V_g>V.json` 都在的电极不做第 4、5 步，只缺一个的电极求解后只写所缺的那个，只缺 `Capacitance_<V_g>V.json` 时也不写 `weightingfield.dat`；第 5 步以 $s'$ 重解时各电极的这两个文件都重写。求解权重场的网格写在 `weightingfield/<det_name>.dat`，每次建网格都重写，只补所缺文件时也是。
+
+### 存盘
+
+`save_milestone` 按维数与是否权重场分派，跳过材料为 `"Aluminum"` 或 `"air"` 的区域：
+
+1. **节点量**：逐区域收集坐标与 `Potential`、`NetDoping`、`Electrons`、`Holes`、`TrappingRate_n`、`TrappingRate_p`；DEVSIM 场另算 `Conductive`（式 18）。
+2. **未耗尽体区**（DEVSIM 场，1D、2D、3D）：按式 (19a) 求 $W_{\text{und}}$ 与比电阻 $r$，写 `<V>V.undepleted.json`，比电容为 $10^{12}\varepsilon/W_{\text{und}}$（$\text{pF/cm}^2$），全耗尽时为 `null`；记入 `solved.undepleted`。
+3. **画图**：电势、电子与空穴俘获率（无辐照时不画）、电场。1D 的电场：DEVSIM 场取网格边中点的边电场，TCAD 场取 `ElectricField_0`。2D、3D 的电场画场强 $|\mathbf{E}| = |\nabla\psi|$：在每个网格单元（三角形、四面体）上按节点电势的线性插值求梯度，再按单元面积（体积）加权平均到节点，DEVSIM 场与 TCAD 场相同；权重场同样画 $|\nabla\phi_w|$。
+4. **写 pickle**：每个量一个文件；`NetDoping` 只在 $V = 0$ 或 TCAD 场时写。`is_flip` 为真时（TCAD 导入的 `flip`）各点的坐标倒序：2D 的两坐标互换，3D 的 $x$ 与 $z$ 互换，与导入时 `Conductive` 和权重势所存的点一致。
+
+### 读取：场节点里的资产
+
+1. **场节点**：偏压、辐照注量、场模式、所选网格及其文件的哈希与 `read` 记下的器件部分（求解期间读到的器件属性、器件文件的键及其值，如 `doping`、`bias`、`irradiation`）都是场节点的输入，节点号由它们的指纹给出（见 [../stages/field.md](../stages/field.md)）；改了其中任何一项就得到新节点。本包从给定的场节点目录 `field/nodes/<节点号>/` 读取。
+2. **资产检查**：`solved.potential` 或 `solved.weighting` 中没有该偏压时抛出 `FileNotFoundError`。
+3. **电容与未耗尽层**：`solved_capacitance` 返回 `specific_capacitance_pF × area_factor × 1e-12`（F）；`solved_undepleted` 返回 $(r/A,\ c\cdot A\cdot10^{-12})$（$\Omega$、F），$A$ 见式 (19)，未耗尽宽度为 `0` 时返回 `None`；对应偏压未求解时抛出 `FileNotFoundError`。
+4. **电路取值**（`field_circuit`）：
+   - 条形行（只列一个读出电极、`read_ele_num > 1`、无 `resistive_layer`）读这个电极的 `Capacitance_<V>V.json`，文件不存在时抛出 `FileNotFoundError`，文件里没有 `neighbours_coupled`（TCAD 导入的场不拼行，不存条间互容）时抛出 `ValueError`。
+   - 有 `resistive_layer` 的器件读 `resistive_layer.contact` 的 `Capacitance_<V>V.json`，取这一个值。
+   - 其余器件读列出的每个读出电极的 `Capacitance_<V>V.json`；只列一个时，重复排布的各电极都取它。后两类器件缺文件时，`solved.weighting` 有该偏压则抛出 `ValueError`，写明重解或重新导入的命令，否则不取场电容；单位与网格维数不符时抛出 `ValueError`。器件文件写了 `capacitance_pF` 的器件不读这些文件，缺文件也不报错。
+   - 所有器件取未耗尽层。
+
+### 插值与缓存
+
+`DevsimField(device_name, voltage, read_out_contact, bounds, resolution, field_directory, interpolation_bins, pitch)` 构造时：
+
+1. **目录**：用 `field_directory` 给出的场节点目录 `field/nodes/<节点号>/`。`node.json` 缺失时抛出 `FileNotFoundError`；`axes` 取自其中。
+2. **加载**：`NetDoping` 取目录中第一个匹配 `NetDoping_<V>V.pkl` 的文件；`Potential`、`TrappingRate_p`、`TrappingRate_n`、`Conductive` 与各读出电极的权重势取该偏压的文件。文件缺失时抛出 `FileNotFoundError`；文件的维数小于 `axes` 的长度时抛出 `ValueError`。
+3. **插值器**：1D 用 `interp1d`（线性，界外报错）；2D 用 `LinearNDInterpolator`（一次 Delaunay 剖分，凸包外为 `NaN`）；3D 用 `interpolate_3d`：
+   - `axes` 给出点云列和查询坐标的物理轴顺序，必须恰好包含 `x`、`y`、`z` 各一次，否则抛出 `ValueError`。`DevsimField` 对这五种插值场量都传入 `node.json` 的 `axes`。直接调用 `interpolate_3d` 时，`axes` 默认为 `("x", "y", "z")`；
+   - 点数不足 2、含非有限值、点形状不是 $N\times3$ 或值数不符时抛出 `ValueError`；所有值相同时返回常数；
+   - 点恰好构成完整规则网格（各轴唯一坐标数之积等于点数且无重复）时直接填格；
+   - 否则在各轴 $[\min, \max]$ 上取 `field_interpolation_bins` 个等距坐标。箱数按物理轴名映射到 `axes` 对应的列，例如 `{"x": 4, "y": 4, "z": 40}` 在 `("z", "x", "y")` 顺序下生成形状为 `(40, 4, 4)` 的网格。未指定的轴取 30，箱数须为至少 2 的整数（布尔值不合法），遇到未知轴名、非法箱数或无跨度的轴时抛出 `ValueError`。每个格点取 8 个最近邻做反距离平方加权 $\hat v = \sum v_j d_j^{-2}/\sum d_j^{-2}$（$d_j$ 下限 $10^{-15}$，距离 $\le 10^{-15}$ 时取该点值）；
+   - 最后用 `RegularGridInterpolator`（线性，界外报错）。
+4. **晶胞折回**（`_in_the_cell`）：只列一个读出电极时，对 `bounds` 中给出的非 `z` 轴，若器件宽度大于电势网格跨度的 $1 + 10^{-6}$ 倍，把位置折回网格中的一个晶胞：晶胞宽为该轴的节距 $p$（`pitch`，`x` 轴为 `p_x`，`y` 轴为 `p_y`），从第一个读出电极的边 $x_{\text{first}} = (l - n\,p)/2$ 起数（$l$ 为该轴的器件宽度 `l_x` 或 `l_y`，$n$ 为该轴的电极数），与 [`core/current`](current.md) 排电极的起点相同：位置 $x$ 折回为 $x_0 + m\,p + \big((x - x_{\text{first}}) \bmod p\big)$，$x_0$ 为网格在该轴的左端，$m = \lfloor \operatorname{round}(L/p)/2 \rfloor$ 为中间晶胞的序号（$L$ 为网格在该轴的跨度，单晶胞网格 $m = 0$）。电势、掺杂、俘获率、导电标志经折回查询；权重势不折回，按调用方给的位置查询；各电极的平移由 [`core/current`](current.md) 在查询前做。加载时核对网格与节距（`_check_mesh_against_pitch`）：电势网格沿 `x` 或 `y` 的跨度小于该轴节距时抛出 `ValueError`；要折回的轴上网格跨度不是节距的整数倍、或没有给出该轴节距时抛出 `ValueError`；只列一个读出电极时，在 `axes` 中且给出节距的 `x`、`y` 轴上（不论是否折回）权重势网格的跨度不等于 $(2s+1)\,p$（$s$ 为该轴两侧各拼的晶胞数：`x` 轴为行晶胞数 `cells_either_side`，`y` 轴为读出电极的 `y_span`）时抛出 `ValueError`；报错写明器件名、偏压、轴、网格跨度与节距，跨度不等于 $(2s+1)\,p$ 的那一条还写明应有的跨度。
+5. **电场**：`get_e_field` 取 $\mathbf{E} = -\nabla\psi$，`gradient` 在每个轴上以 `STEP` 为宽做中心差分；跨出网格端点时截到端点成为单侧差分；端点取网格节点坐标的最小、最大值，网格不是长方形或边上节点坐标有舍入误差时，端点内侧可能已在网格外、插值为 `NaN`，这时那一侧截到该点本身，同样成为单侧差分；点在网格坐标范围外时抛出 `ValueError`。返回 $(E_x, E_y, E_z)$（V/cm），不在 `axes` 中的分量为 $0$。
+6. **权重势**：`get_w_p` 的结果 $< 0$ 或 `NaN` 时返回 $0$，$> 1$ 时返回 $1$。
+7. **导电标志**：`get_conductive` 在 1D 找位置所在区间，两端点都导电才为真；多维在 Delaunay 剖分中找所在单纯形，所有顶点都导电才为真；位置在网格外时取最近节点的值。
+8. **缓存**：`*_cached` 方法把位置（$\mu\text{m}$）按 `resolution` 分箱，箱号 $\lfloor u/r_u\rfloor$ 截到 $[\lfloor u_{\min}/r_u\rfloor,\ \lfloor (u_{\max} - 10^{-12})/r_u\rfloor]$（`bounds` 给出时）；同一箱内复用第一次查询的值。坐标绝对值超过 `max_size` 或非有限时不缓存，直接计算。`resolution` 中非正或非数值的项换回缺省。查询抛错时：电场重新直接计算并让错误抛出；掺杂与俘获率记警告并返回 `0.0`；权重势抛出 `RuntimeError`。
+9. **平面增益**（`_integrate_planar_gain`，首次调用后缓存）：`axes` 不含 `"z"` 时抛出 `ValueError`；沿 $(0.5l_x, 0.5l_y)$ 取电势网格的所有深度节点，区间内取常数场 $E_m = -\Delta\psi_m/\Delta z_m$，按式 (9) 精确积分分段常数场，$I_{\text{bd}}$ 为 `NaN` 时抛出写明器件名与偏压的 `ValueError`，$I_{\text{bd}} \ge 1$ 时抛出 `ValueError`。积分前 `_breakdown_along` 把整列按电场方向切成连续同号非零段（零场处切开）：每段按本段电场方向（$E > 0$ 时电子向深度小的方向漂移，$E < 0$ 时向深度大的方向）从该段的电子出射面累加 $\ln K$，用式 (9) 求该段 $I_{\text{bd}}$，整列取各段的最大值（全零场为 $0$）。任一段的积分为 `NaN` 时整列的积分为 `NaN`。产生在某段内深度 $z$ 处的电子-空穴对的净增益 $G(z) = K(z)/(1 - I_{\text{bd}}) - 1$ 只用本段：$K$ 从本段的电子出射面起算，$I_{\text{bd}}$ 是本段的积分；电场变号处一种载流子汇聚、另一种背离，载流子不进入相邻段。零场区间内的对不漂移，$G = 0$。各区间两端的 $\ln(1+G)$ 按所属段算出，区间内线性插值。电场不变号且无中间零场区间时整列就是一段，结果与逐点积分一致。场最强区间的中点为增益层深度，场方向与增益层位于前后哪一半决定被倍增的载流子极性。各步的详细取法见 [current.md](current.md)。
+10. **多维场的击穿积分**（`check_breakdown`，按 (`material`, `avalanche_model`, `temperature`) 缓存）：`axes` 多于一维时，[`core/current`](current.md) 在载流子漂移前调用。`axes` 不含 `"z"` 时抛出 `ValueError`。电势网格节点的每个横向坐标取一列（二维为每个 `x`，三维为每对 `x`、`y`），列上取网格的全部深度节点，坐标就是网格坐标，不按周期折回（三维非规则点云例外，见下）；每列按第 9 步求击穿积分 $I_{\text{bd}}$，沿列电场变号或过零时按第 9 步分段分别积分并取最大。各列的最大值 $\ge 1$ 时抛出与一维相同的 `ValueError`，并写明这一列的横向坐标。材料、雪崩模型与温度都相同时再次调用直接返回缓存值；击穿、列电势非有限或积分为 `NaN` 的失败也按同一键缓存，再次调用直接抛出缓存的消息，不重复遍历各列。网格是规则网格（各轴坐标数之积等于节点数）时，每列直接取求解存下的节点电势；否则在插值后的电势里查，查不到（`NaN`）时抛出 `ValueError`：二维取电势网格节点的每个 `x` 与全部深度节点；三维非规则点云的电势在重采样后的等距格点之间线性插值，列取这套格点的每对横向坐标与电势节点的每个横向位置（节点的每对 `x`、`y`），列上取这套格点的全部深度格点，即载流子漂移时读到的电势；格点列之间的电势是两侧列的横向线性混合，两侧各自不击穿的分段可以混合成一段击穿的同号段。`set_potential` 重新加载电势时清空这一缓存、平面增益与电场缓存，`clear_cache` 也清空这一缓存。三维非规则点云的限制：点云不是完整规则网格时，`interpolate_3d` 把它重采样到等距网格（缺省每轴 30 箱，或 `field_interpolation_bins` 配置的箱数）再做 8 近邻反距离平方插值，含薄增益层（约 0.5–1 μm）的器件会被抹平峰值场，击穿积分随之可能被低估。非规则三维场的这条路径上，遍历各列时取插值格点上的最大轴向场强，并用 `(potential_points, potential_values)` 在近邻节点间做局部线性最小二乘梯度拟合来估计原始轴向峰值场 $|\partial\psi/\partial z|$（近邻全共面或秩不足时补充异层或横向近邻，退化节点跳过）；原始峰值场大于 $0$ 且插值峰值场小于其 $0.8$ 倍时记一条 `WARNING`，写明器件名、偏压、两个峰值场（V/cm）与当前各轴箱数，提示薄增益层被非规则三维等距 IDW 插值抹平、击穿积分可能被低估。反距离平方加权不保证重现线性电势，均匀线性电势也可能因插值失真触发这条告警。
+
+### TCAD 场的导入
+
+`tcad.import_field(tdr, my_d, folder, asked, flip)`：
+
+0. **读器件**：`tcad.read_of(my_d)` 只读导入要用的 `bias.electrode`、`dimension`、`read_out_contact` 与坐标轴，返回 `{"read": ..., "axes": [...]}`。`import_field` 先做这一步。TCAD 文件的内容不进 `read`，它的 SHA-256 记在场节点的设置里，也参与节点号。
+1. **偏压**：读 `/collection/geometry_0/state_0` 中名为 `ContactExternalVoltage` 的数据集，取 `bias.electrode` 的电压。文件没有电极电压且 `field.voltage` 为 `null` 时、没有该电极时、或给出的偏压与文件不符时抛出 `ValueError`。
+2. **转换网格**：`tdr_reader.read_tdr` 读 2D（三角形）或 3D（四面体）网格的几何与节点数据集（只读体区域、位于节点上的标量或矢量数据集；别的维数、元素类型混杂、区域多于一部分等情况抛出 `RuntimeError`），`tdr_import.import_tdr` 建 DEVSIM 网格与节点解（多行数据集命名为 `<name>_<row>`），写 `converted.devsim`，其中坐标仍是 TDR 文件的 $\mu\text{m}$。
+3. **存场**：`save_milestone(..., is_tcad=True)` 把 `ElectrostaticPotential`、`DopingConcentration`、`eDensity`、`hDensity`、`eGapStatesRecombination`、`hGapStatesRecombination` 存为 `Potential`、`NetDoping`、`Electrons`、`Holes`、`TrappingRate_n`、`TrappingRate_p`，这时各点坐标由 $\mu\text{m}$ 乘 `1e-4` 换成 cm（`Conductive` 与权重势在第 4、5 步存盘时同样换算）。没有 `DopingConcentration` 的区域（如氧化层）不存。`save_milestone` 对 1D 器件按同一规则存，电场图也只画存下的区域；TDR 转换不给出 1D 网格。导入的场不写 `<V>V.undepleted.json`，`solved.undepleted` 里没有它的偏压：坐标轴含 `z` 的器件，`field_circuit` 在导入的场上取未耗尽层时抛出 `FileNotFoundError`。
+4. **导电区**：金属（`METALS`：`Aluminum`、`Tungsten`）区域全部导电；没有 `eDensity`、`hDensity` 的区域不导电；半导体区域缺 `eDensity`、`hDensity`、`DopingConcentration`、`eMobility`、`hMobility` 之一时抛出 `ValueError`；其余按式 (18) 用节点迁移率判定，写 `Conductive_<V>V.pkl`。
+5. **权重场**：每个区域的介电常数取 `PERMITTIVITY`（金属取 `1.0`，又是导体），不在表中的材料抛出 `ValueError`；边通量为式 (15)；与电极节点同位置的所有节点（含界面另一侧）以 $10^{20}(\phi - \phi_{\text{held}})$ 钳在电极电势；区域之间电势连续。每个读出电极置 $1$、其余置 $0$ 求解，电极不在文件中时抛出 `ValueError`。每个解按该电极连同并进它的导电节点这一整块导体外边界上的电位移通量，求它到其余各电极的电容（`tcad.capacitances`），与式 (17) 的接触电荷是同一个量，写 `Capacitance_<V>V.json`（`unit`、`of`、`total`、`to`）。
+6. **记录**：写 `node.json` 的 `axes`、`read`，在 `solved.potential` 与 `solved.weighting` 记该偏压。导入途中读到的内容多于第 0 步时抛出 `RuntimeError`，写明器件名和多读的键：节点号是按第 0 步读到的内容算的。
+
+`tcad.complete_weighting(tdr, my_d, folder, asked, flip)` 给已导入的场节点补权重场文件：按第 1、2 步重读同一个 TDR 文件（`converted.devsim` 写在临时目录），按第 4 步判定导电区，按第 5 步对每个读出电极只写 `folder` 里没有的 `Potential_<V>V.pkl` 与 `Capacitance_<V>V.json`，两个都在的电极不求解，已有的文件不改，然后在 `solved.weighting` 记该偏压。第 5 步写 `Capacitance_<V>V.json` 之前导入的节点由它补上这个文件。`Conductive_<V>V.pkl`、`weightingfield/<contact>/Potential_<V>V.pkl` 与 `Capacitance_<V>V.json` 都先写成 `<文件名>.part`、写完才改名：写到一半出错时删掉 `.part`，正式文件名下不会留下写了一半的文件，再导入一次照缺文件补写。
+
+## 软件实现
+
+### 文件分工
+
+- `solver_section.py`：`SOLVER` 缺省设置与求解主流程 `main`（偏压扫描、权重场、行晶胞扩展）。
+- `loop_section.py`：`loop_section` 类，初值求解、单步求解与 IV/CV/噪声记录。
+- `initial.py`：只含泊松方程与漂移-扩散的初值建模。
+- `physics_drift_diffusion.py`：泊松方程、SG 电流、SRH、连续性方程与欧姆/肖特基接触。
+- `physics_avalanche.py`：碰撞电离产生率与 SiC 陷阱辅助隧穿项。
+- `physics_irradiation.py`：辐照缺陷表、缺陷电荷、复合率与俘获率。
+- `create_mesh.py`：`DevsimMesh` 建网格、掺杂与单晶胞拼接；`mesh_axes`。
+- `create_parameter.py`：DEVSIM 区域常数。
+- `model_create.py`：DEVSIM 节点、边、接触模型的封装（取自 DEVSIM）。
+- `weighting.py`：把导电节点并入电极。
+- `conductive.py`：导电判定与未耗尽体区。
+- `save_milestone.py`：存盘、画图与 `node.json` 记录（`save_record`、`save_solved`；`node.json` 每次整份替换）。
+- `saved_point.py`：从存盘点求单点小信号电容。
+- `small_signal.py`：小信号频率与激励的检查（`frequency`、`settings`），由电流求电容（`capacitance`）。
+- `reading.py`：`Reading` 包装器，记下求解期间读取的器件部分。
+- `solved.py`：读场节点的电容与未耗尽层；`HAS_DEVSIM`（是否装有 DEVSIM）。
+- `assets.py`：场文件名（`voltage_label`、`field_pickle_path`、`resolve_field_pickle`）。
+- `devsim_field.py`：`DevsimField` 插值查询、缓存与平面增益。
+- `interpolation.py`：1D/2D/3D 插值器与中心差分函数 `calculate_gradient`。
+- `gradient.py`：限定在网格范围内的中心差分梯度。
+- `device_circuit.py`：`DeviceCircuit`、`planar_circuit`、`side_by_side`、`row_of_electrodes`。
+- `circuit_parameters.py`：结电容、偏置与耦合、未耗尽层、方块电阻的取值，`field_circuit`、`device_circuit`、`part_of_row`、`device_row`、`device_grid`；`undepleted_layer` 按 Riegler 的平板式由面积、厚度、耗尽宽度、介电常数与电阻率给出未耗尽层的 $R$、$C$。
+- `resistive_layer.py`：阻性层的行电路 `resistive_row` 与网格电路 `resistive_grid`，以及 `shares(my_d, point_um)`：一点的电荷分到各 RC 格点的份额。
+- `implanted_aluminium.py`：铝注入 4H-SiC 层的方块电阻。
+- `simple.py`：解析 toy 场。
+- `tcad.py`：TDR 场导入与其权重场求解。
+- `tdr_reader.py`、`tdr_import.py`：读 TDR 并建 DEVSIM 器件（改写自 DEVSIM LLC 的 tdr-convert 0.1.7，Apache-2.0）。
+- `devsim_draw.py`：IV/CV/噪声曲线（`draw_iv(V, I, path)`、`draw_cv(V, C, path)`、`draw_noise(V, noise, path)`，同时写 `simIV`、`simCV`、`simnoise` 的 `.root`）与 1D/2D/3D 场分布图；1D 的剖面由 `draw_profile(x, curves, ylabel, path, name, *suffixes, log=False, boundaries=())` 画进 `<path>/plots`，在 `boundaries` 的各深度画灰色细虚线；分界由 `doping_boundaries(depth, doping)` 取：相邻网格点净掺杂的绝对值相差 10 倍以上处取两点中点，相距不到 0.5 μm 的合并取平均。权重场求解时掺杂换成了常数，权重势、权重场两张图的分界取自场文件夹的 `NetDoping_0V.pkl`；`draw_electrons`、`draw_holes`、`draw_field` 画一维电子、空穴浓度与电场，`save_field` 把电场随深度写成表。
+- `hemt_solver_2d_transport_v1.py`：2D AlGaN/GaN HEMT 只含电子的直流转移特性求解分支，由 `solver_section.main` 转交，写 `HEMT_TRANSPORT_*` 文件。
+- `hemt_material_params.py`：HEMT 两个区域的材料与极化参数。
+- `plot_hemt_transport_csv.py`：独立脚本，读 `work/AlGaN_GaN_HEMT_TRANSPORT_V1/field`（或环境变量 `RASER_HEMT_FIELD_DIR`）下最新的 `HEMT_TRANSPORT_final_profile.csv` 作图。
+
+### 核心数据结构
+
+- 场 pickle：字典 `{"points", "values", "metadata"}`。`points` 为节点坐标（cm），1D 为长 $N$ 的数组，2D、3D 为 $N$ 个 `[u, v]` 或 `[u, v, w]` 列表，顺序同 `axes`；`values` 为长 $N$ 的 `float64` 数组，单位随量；`metadata` 含 `voltage`（V）、`dimension`，权重势另可含 `cells_either_side`（2D 拼接行）或 `contact_name`（3D）。
+- `node.json`：本包写 `axes`（列表）、`read`（`{"attributes", "keys", "files"}`，值为数、字符串、`null` 或 `"sha256:<hex>"`，缺失项记 `["absent"]`）、`solved`（`potential`、`weighting`、`capacitance`、`undepleted` 各为已求偏压列表，V）。HEMT 器件求解后也写 `axes` 与 `read`，但暂不写 `solved`，所以同参数重跑 `raser field` 会重新求解。节点的其余输入、代码版本、运行环境与运行状态由 [../stages/field.md](../stages/field.md) 的命令写入。
+- `DevsimField`：`axes`；`resolution`（$\mu\text{m}$）；`potential_ranges`、`weighting_ranges`（各轴端点，cm）；`cells_either_side`；五个缓存字典；`WeightingPotential`（各读出电极的插值器列表）。
+- `DeviceCircuit`：`lines`（SPICE 元件行，地为节点 `0`，电容 F、电阻 $\Omega$）、`sources`（电极名到感应电流源节点对 `(from, to)`）、`outputs`（读出名到第一级放大器输入节点）、`alike`（噪声谱相同的输出分组）。`device_circuit` 等函数另返回记录字典，写明各值及其来源（`"device file"`、`"field"`、`"parallel plate"`、`"chosen"`、`"implanted layer"`）。
+
+## 接口
+
+使用者能设的是下表中器件文件的键，以及 `field.solver` 下的求解器设置；网格不在器件文件里，用哪一套由 `field` 段的设置指定；其余参数写死在代码里。命令行用法见 [../stages/field.md](../stages/field.md)，器件文件的通用写法见 [../components/device.md](../components/device.md)。
+
+### 器件文件读取的键
+
+| 键 | 默认值 | 单位 | 含义 |
+| --- | --- | --- | --- |
+| `det_name`, `default_dimension`, `field_dimension` | 见 [device.md](device.md) | 无 | 器件名与求解维数（1、2、3） |
+| `l_x`, `l_y`, `l_z` | 无（必选） | $\mu\text{m}$ | 器件尺寸；`l_z` 用于式 (16)，`l_y` 为条长 |
+| `electrodes`, `p_x`, `p_y`, `read_ele_num`, `x_ele_num`, `y_ele_num` | 见 [device.md](device.md) | $\mu\text{m}$ / 个 | 电极布局；`p_x` 为拼接晶胞宽度 |
+| `area_factor` | `1.0` | 1D $\text{cm}^2$，2D cm，3D 无 | 网格比电流、比电容换成器件值的因子 |
+| `temperature` | 无（必选） | K | 器件温度 |
+| `material` | 无（必选） | 无 | 器件材料，决定式 (17) 的 $\varepsilon_r$ 与平面增益的系数 |
+| `bias.electrode`, `bias.voltage` | 无（必选） | 无, V | 偏压电极与 `field.voltage` 为 `null` 时的目标偏压 |
+| `read_out_contact` | 无（必选） | 无 | 读出电极列表，每项含 `name`，可选 `x_span`、`y_span`（晶胞跨度） |
+| `doping.Acceptors`, `doping.Donors` | 无（必选） | $\text{cm}^{-3}$ | DEVSIM 表达式 |
+| `doping.Acceptors_ir`, `doping.Donors_ir` | 无 | $\text{cm}^{-3}$ | 叠加的附加掺杂表达式 |
+| `doping.by_region.<region>` | 无 | $\text{cm}^{-3}$ | HEMT 区域级掺杂，`<region>` 取 `AlGaN_barrier` 或 `GaN_buffer`；可写 `Acceptors`、`Donors`、`Acceptors_ir`、`Donors_ir`，覆盖顶层同名值 |
+| `irradiation.irradiation_model` | 无块时 `None` | 无 | `"XingChen"`、`"Perugia"`、`"Schwandt"`、`"CommonDefect"`；其他名字为空缺陷表 |
+| `irradiation.irradiation_flux` | 无块时 `0` | $\text{cm}^{-2}$ | `field.irradiation_flux` 为 `null` 时的注量 |
+| `mobility_model` | 材料缺省模型 | 无 | 式 (4) 的迁移率模型，见 [model.md](model.md) |
+| `avalanche_model`, `enable_gain` | 材料缺省模型, `False` | 无 | `enable_gain` 为真时启用式 (7)，系数取 `avalanche_model` |
+| `parameter` | 无 | 依参数 | 一个 `{"name", "value"}` 对象，在材料常数之后写入器件区域的一个 DEVSIM 区域参数，如 `{"name": "F_sat", "value": 2e5}`；一个器件文件写一个参数。名字须是该区域已有的参数，否则抛出 `ValueError: the device file sets parameter <name>, which region <region> does not have`。求权重场时区域材料换成介质 `gas`，这个参数不写入 |
+| `U_const` | `0` | $\text{cm}^{-3}\,\text{s}^{-1}$ | 附加复合率（数值或表达式） |
+| `frequency` | `ac.frequency` | Hz | 小信号与噪声频率 |
+| `field.solver` | `SOLVER` | 见下表 | 逐层覆盖求解器设置 |
+| `hemt_physics.transport_model` | 无 | 无 | `"drift_diffusion_v1"` 时转交 HEMT 求解 |
+| `hemt_physics.al_mole_fraction` | 无（HEMT 时必填） | 无 | Al 组分 $x$，取 $[0, 1]$ |
+| `hemt_physics.pseudomorphic_barrier` | 无（HEMT 时必填） | 无 | 势垒是否赝晶，取布尔；`drift_diffusion_v1` 只支持 `true` |
+| `hemt_physics.ga_face` | 无（HEMT 时必填） | 无 | 是否 Ga 面，取布尔；`drift_diffusion_v1` 只支持 `true` |
+| `hemt_physics.polarization_parameter_set` | 无（HEMT 时必填） | 无 | `"ambacher_1999"` 或 `"lee_2002"` |
+| `hemt_physics.band_parameter_set` | 无（HEMT 时必填） | 无 | `"ambacher_1999"`、`"lee_2002"` 或 `"ibbetson_2000_x034"`（仅 $x = 0.34$） |
+| `hemt_physics.polarization_spread_nm` | `5.0` | nm | 界面极化电荷在 GaN 侧的高斯展宽 |
+| `hemt_physics.transport_v1` | 见含义栏 | 迁移率 $\text{cm}^2/(\text{V}\,\text{s})$、电压 V、次 | 转移扫描设置：`mu_n_gan_cm2_Vs`（`1000`）、`mu_n_algan_cm2_Vs`（`300`）、`drain_bias_V`（`0.05`）、`drain_ramp_steps`（`5`）、`gate_start_V`（`-3.0`）、`gate_stop_V`（`1.0`）、`gate_step_V`（`0.25`）、`gate_ramp_steps`（`20`）、`polarization_ramp_steps`（`20`）、`absolute_error`（`1e-12`）、`relative_error`（`1e-7`）、`maximum_iterations`（`100`） |
+| `field_interpolation_bins` | `None`（各轴 `30`） | 个 | 3D 非规则点云的规则化箱数，按轴名给的字典，如 `{"x": 60, "y": 60, "z": 60}`；只给某些轴时其余轴取 `30`（由 [../stages/current.md](../stages/current.md) 传入） |
+| `capacitance_pF` | 无 | pF | 单电极结电容，优先于场 |
+| `depletion_depth` | `l_z` | $\mu\text{m}$ | 平行板估计的耗尽深度 |
+| `bias_resistance_ohm` | `None` | $\Omega$ | 单电极偏置电阻 |
+| `coupling_capacitance_pF` | `None` | pF | 单电极耦合电容，需同时给 `bias_resistance_ohm`，否则抛出 `ValueError` |
+| `undepleted_resistance_ohm`, `undepleted_capacitance_pF` | `None` | $\Omega$, pF | 未耗尽层，必须成对给出 |
+| `resistive_layer.sheet_resistance` | 无 | $\Omega$ | 方块电阻 |
+| `resistive_layer.implanted`, `.thickness`, `.anneal` | 无 | $\text{cm}^{-2}$, $\mu\text{m}$, $^\circ\text{C}$ | 无 `sheet_resistance` 时按式 (21) 计算 |
+| `resistive_layer.strips` | 无 | RC 格点号 | 行电路：条名到首末 RC 格点号 `[first, last]` |
+| `resistive_layer.pads` | 无 | RC 格点号 | 网格电路：电极名到 `[x_first, x_last, y_first, y_last]` |
+| `resistive_layer.grounded` | `{}` | RC 格点号 | 接地触点；行为 `[first, last]`，网格为矩形列表 |
+| `resistive_layer.contact` | 无（有 `resistive_layer` 时必选） | 无 | 阻性层所在的网格接触名；权重势按这个接触求，存为 `weightingfield/<contact>/Potential_<V>V.pkl` |
+| `resistive_layer.coupling.thickness`, `.permittivity` | 无 | $\mu\text{m}$, 无 | 电极下介质层 |
+| `det_model` | 无 | 无 | 选解析场类型；含 `"3d"` 时 `Detector.capacitance` 在没有 `capacitance_pF` 时为 `None` |
+| `depletion_voltage`, `input_doping` | `|bias.voltage|`, `1e12` | V, $\text{cm}^{-3}$ | 解析场 |
+| `column_radius_um`, `column_cell_x_um`, `column_cell_y_um`, `readout_column_x_um`, `readout_column_y_um`, `ground_columns_um`, `relative_permittivity`, `weighting_series_terms` | 必选、`2*p_x`、`2*p_y`、晶胞中心、晶胞中心、四角、`11.9`、`100` | $\mu\text{m}$ / 无 | 解析场（三维柱与条/像素） |
+
+### 求解器设置 `SOLVER`
+
+器件文件写 `"field": {"solver": {...}}`，按下表的键路径嵌套，逐层叠在缺省设置上，只写要改的键，例如 `"field": {"solver": {"voltage_step": {"initial": 0.2, "decrease_factor": 0.25}, "saved_voltage_interval": 50.0}}`。
+
+| 键路径 | 默认值 | 单位 | 含义 |
+| --- | --- | --- | --- |
+| `initial.absolute_error`, `.relative_error`, `.maximum_iterations` | `1e10`, `1e-4`, `100` | 无, 无, 次 | 初值求解 |
+| `voltage_step.absolute_error`, `.relative_error`, `.maximum_iterations` | `1e20`, `1e-4`, `100` | 无, 无, 次 | 偏压步与单点电容的直流求解 |
+| `voltage_step.initial` | `1.0` | V | 初始步长 |
+| `voltage_step.increase_factor`, `.decrease_factor` | `2.0`, `0.5` | 无 | 成功放大、失败缩小倍数 |
+| `flux_step.initial` | `0.01` | 无 | 初值里升注量的初始步长，占目标注量的比例 |
+| `flux_step.increase_factor`, `.decrease_factor` | `2.0`, `0.5` | 无 | 升注量一步成功放大、失败缩小的倍数 |
+| `saved_voltage_interval` | `100.0` | V | 存盘间隔 |
+| `curve_voltage_interval` | `10.0` | V | IV/CV/噪声曲线点间隔 |
+| `ac.real`, `ac.imaginary` | `1.0`, `0.0` | V | 小信号激励 |
+| `ac.frequency` | `1000.0` | Hz | 小信号频率 |
+| `weighting_tolerance` | `5e-2` | 无 | 行端残留权重势上限 $\delta$ |
+| `crosstalk_tolerance` | `5e-2` | 无 | 判为耦合的互容占比下限 |
+
+### 输出文件
+
+文件写入场节点目录 `work/<device>/field/nodes/<节点号>/`。pickle 与 `Capacitance_*.json` 的偏压用 `voltage_label`（整数值写成整数，如 `Potential_200V.pkl`）；`.devsim`、`.dd`、`.undepleted.json`、`.cv.json` 用浮点格式（如 `200.0V.devsim`、`0.0V.undepleted.json`），零偏压的状态文件为 `0V.devsim`、`0V.dd`。负偏压照此带负号，如 `Potential_-100V.pkl`、`-100.0V.devsim`。
+
+| 文件 | 内容、形状、类型 | 单位 |
+| --- | --- | --- |
+| `node.json` | `axes`、`read`、`solved`，见核心数据结构；HEMT 器件暂不写 `solved` | 偏压 V |
+| `Potential_<V>V.pkl` | 节点电势，`values` 为 `(N,)` `float64` | `points` cm；V |
+| `Electrons_<V>V.pkl`, `Holes_<V>V.pkl` | 电子、空穴浓度 | cm；$\text{cm}^{-3}$ |
+| `TrappingRate_n_<V>V.pkl`, `TrappingRate_p_<V>V.pkl` | 电子、空穴俘获率 | cm；$\text{s}^{-1}$ |
+| `Conductive_<V>V.pkl` | 导电标志，`1.0` 或 `0.0` | cm；无 |
+| `NetDoping_0V.pkl`（TCAD 为 `NetDoping_<V>V.pkl`） | 净掺杂 | cm；$\text{cm}^{-3}$ |
+| `<V>V.undepleted.json` | DEVSIM 场：`voltage_V`、`undepleted_width_um`、`specific_resistance_ohm_cm2`、`specific_capacitance_pF`（全耗尽为 `null`）、`per`（`"cm^2"`） | V、$\mu\text{m}$、$\Omega\cdot\text{cm}^2$、$\text{pF/cm}^2$ |
+| `<V>V.cv.json` | 单点电容子任务写出：`voltage_V`、`specific_capacitance_pF`、`per`（`"cm^2"`、`"cm"`、`"device"`）、`area_factor`、`frequency_Hz` | V、pF/单位、—、Hz |
+| `weightingfield/<contact>/Potential_<V>V.pkl` | 权重势 | cm；无 |
+| `weightingfield/<contact>/Capacitance_<V>V.json` | `unit`（一维 `"F/cm^2"`、二维 `"F/cm"`、三维 `"F"`）、`of`、`total`、`to`（各其余电极；拼接行为 `neighbour<k>` 及不读出的电极）；拼接行另有 `neighbours_coupled` | `unit` |
+| `<V>V.devsim`, `<V>V.dd`, `0V.devsim`, `0V.dd` | DEVSIM 状态（供单点电容重载）与 Tecplot 数据 | cm, V |
+| `<V>V.parameters.json`, `0V.parameters.json` | 存 `.devsim` 时 DEVSIM 里的全部参数：`global`、`device`、`regions.<区域名>` 三组，各是参数名到值的表；`.devsim` 不存参数，读回时靠它 | 各参数自己的单位 |
+| `<det_name>.dat`, `weightingfield/<det_name>.dat`, `weightingfield/weightingfield.dat`, `last_solvable.dd`, `converted.devsim` | 网格、求解权重场的网格、权重场、收敛失败前一状态、TCAD 转换结果 | cm, V |
+| `simIV<min>to<max>.root` | TTree `SicarTestIV`，分支 `voltage`、`Current` | V, A |
+| `simCV<min>to<max>.root` | TTree `SicarTestCV`，分支 `voltage`、`CAP` | V, pF |
+| `simnoise<min>to<max>.root` | TTree `SicarTestnoise`，分支 `voltage`、`Current` | V, — |
+| `HEMT_TRANSPORT_IdVg.csv`, `HEMT_TRANSPORT_final_profile.csv`, `HEMT_TRANSPORT_final.devsim`, `HEMT_TRANSPORT_summary.json` | HEMT 分支的转移特性、末态剖面、状态与摘要 | V, mA/mm, $\text{cm}^{-3}$ |
+
+### 画出的图
+
+1D、2D、3D 器件的图都存进场节点目录的 `plots/`，样式见[出图（`supports/figures`）](../supports/figures.md)。
+
+| 文件 | 内容 | 坐标单位 |
+| --- | --- | --- |
+| `plots/iv.png/.pdf` | IV 曲线：反向偏压（取绝对值）对漏电流（取绝对值），对数纵轴；比整条曲线的中位数低 6 个数量级以上的离群点（例如 pA 量级曲线上 0 V 的那一点）图上不画，`simIV` 文件里照旧保留；整条曲线都很小时照原样画；轴 `Reverse bias [V]`、`Leakage current [A]` | V, A |
+| `plots/cv.png/.pdf` | 左：电容随反向偏压，轴 `Capacitance [pF]`；右：$1/C^2$ 随反向偏压，轴 `1/C² [pF⁻²]`；横轴 `Reverse bias [V]` | V, pF, $\text{pF}^{-2}$ |
+| `plots/noise.png/.pdf` | 噪声电流随反向偏压，对数纵轴 `Noise current [A]` | V, A |
+| `plots/doping.png/.pdf` | 1D 施主、受主浓度沿深度，对数纵轴；轴 `Depth [μm]`、`Doping [cm⁻³]` | μm, $\text{cm}^{-3}$ |
+| `plots/potential_<V>V`, `plots/electric_field_<V>V`, `plots/trapping_rate_<V>V`（均有 `.png/.pdf`） | 1D 每档偏压的电势 `Potential [V]`、电场 `Electric field [kV/cm]`、电子（蓝）与空穴（红）俘获率同画一张，对数纵轴 `Trapping rate [s⁻¹]`；两者全为零（无辐照）时不画俘获率；`<V>` 写成最短形式（`200.0` 写作 `200`） | μm；V、kV/cm、$\text{s}^{-1}$ |
+| `plots/weighting_potential_<contact>_<V>V`, `plots/weighting_field_<contact>_<V>V`（均有 `.png/.pdf`） | 1D 每个读出电极、每档算了权重场的偏压的权重势 `Weighting potential`、权重场 `Weighting field [cm⁻¹]`；与其他图同在 `plots/`，不在 `weightingfield/<contact>/` 下 | μm；无、$\text{cm}^{-1}$ |
+| `plots/potential_<V>V`, `plots/electric_field_<V>V`（均有 `.png/.pdf`） | 2D、3D 每档偏压一张，三幅并排：左为二维切面（viridis 色图，色标为该量），中为深度剖面，右为横向剖面；轴 `Potential [V]`、`Electric field [kV/cm]` | μm；V、kV/cm |
+| `plots/trapping_rate_<V>V`（`.png/.pdf`） | 2D、3D 电子（蓝）与空穴（红）俘获率的深度剖面，同画一张，对数纵轴；全为零（无辐照）时不画 | μm；$\text{s}^{-1}$ |
+| `plots/weighting_potential_<contact>_<V>V`, `plots/weighting_field_<contact>_<V>V`（均有 `.png/.pdf`） | 2D、3D 每个读出电极的权重势、权重场，三幅同上；轴 `Weighting potential`、`Weighting field [cm⁻¹]` | μm；无、$\text{cm}^{-1}$ |
+| `HEMT_TRANSPORT_IdVg.png/.pdf` | HEMT 转移特性 | V, mA/mm |
+
+2D、3D 图的切面与剖面按 `mesh_axes` 取，轴标题写器件的轴：横向为 `x [μm]`、`y [μm]`，深度为 `Depth [μm]`。“中点”指该坐标在网格上的最小值与最大值的平均。
+
+- 深度与 $x$ 的网格 `("z", "x")`：切面为整张网格；深度剖面取在 $x$ 的中点，横向剖面沿 $x$、取在深度的中点。
+- 横截面网格 `("x", "y")`：切面为整张网格；没有深度，两条剖面分别沿 $x$（取在 $y$ 的中点）、沿 $y$（取在 $x$ 的中点）。
+- 3D：切面为过 $y$ 中点的 $x$-$z$ 平面；深度剖面取在 $x$、$y$ 的中点，横向剖面沿 $x$、取在 $y$ 与深度的中点。
+- 权重势、权重场：深度剖面取在该读出电极各节点横向坐标的平均处，即电极正下方；拼成一行晶胞时即中间晶胞的电极。
+- 剖面和 3D 切面上的值在网格单元上线性插值得到。
+- 每条剖面有一行小标题，写它取在哪里，如 `x = 29.0 μm`、`Depth = 25.0 μm`；3D 的切面写 `y = <值> μm`。
+- 一幅图里的值起伏不到其中绝对值最大者的 1% 时，纵轴（切面为色标）从 0 画起，不贴着数据缩放，免得网格上的数值噪声看着像场的起伏。
+
+## 参考文献
+
+- [1] D. L. Scharfetter, H. K. Gummel, “Large-signal analysis of a silicon Read diode oscillator”, IEEE Trans. Electron Devices 16 (1969) 64, doi:10.1109/T-ED.1969.16566
+- [2] S. M. Sze, K. K. Ng, *Physics of Semiconductor Devices*, 3rd ed., Wiley-Interscience (2007), sec. 1.5.4, doi:10.1002/0470068329
+- [3] J. E. Sanchez, “DEVSIM: A TCAD Semiconductor Device Simulator”, J. Open Source Softw. 7 (2022) 3898, doi:10.21105/joss.03898
+- [4] R. van Overstraeten, H. de Man, “Measurement of the ionization rates in diffused silicon p-n junctions”, Solid-State Electronics 13 (1970) 583, doi:10.1016/0038-1101(70)90139-5
+- [5] T. Hatakeyama, T. Watanabe, T. Shinohe, K. Kojima, K. Arai, N. Sano, “Impact ionization coefficients of 4H silicon carbide”, Appl. Phys. Lett. 85 (2004) 1380, doi:10.1063/1.1784520
+- [6] G. A. M. Hurkx, D. B. M. Klaassen, M. P. G. Knuvers, “A new recombination model for device simulation including tunneling”, IEEE Trans. Electron Devices 39 (1992) 331, doi:10.1109/16.121690
+- [7] R. J. McIntyre, “Multiplication noise in uniform avalanche diodes”, IEEE Trans. Electron Devices ED-13 (1966) 164, doi:10.1109/T-ED.1966.15651
+- [8] W. Shockley, “Currents to Conductors Induced by a Moving Point Charge”, J. Appl. Phys. 9 (1938) 635, doi:10.1063/1.1710367
+- [9] S. Ramo, “Currents Induced by Electron Motion”, Proc. IRE 27 (1939) 584, doi:10.1109/JRPROC.1939.228757
+- [10] W. Riegler, “An application of extensions of the Ramo–Shockley theorem to signals in silicon sensors”, Nucl. Instrum. Methods Phys. Res. A 940 (2019) 453, eq. 50, doi:10.1016/j.nima.2019.06.056, arXiv:1812.07570
+- [11] M. Spera, D. Corso, S. Di Franco, G. Greco, A. Severino, P. Fiorenza, F. Giannazzo, F. Roccaforte, “Effect of high temperature annealing (T > 1650 °C) on the morphological and electrical properties of p-type implanted 4H-SiC layers”, Mater. Sci. Semicond. Process. 93 (2019) 274, doi:10.1016/j.mssp.2019.01.019, arXiv:2001.08021
+- [12] S. Spannagel et al., “Allpix²: A modular simulation framework for silicon detectors”, Nucl. Instrum. Methods Phys. Res. A 901 (2018) 164, doi:10.1016/j.nima.2018.06.020
+- [13] K. K. Thornber, “Applications of scaling to problems in high-field electronic transport”, J. Appl. Phys. 52 (1981) 279, doi:10.1063/1.328490
+- [14] A. O. Konstantinov, Q. Wahab, N. Nordell, U. Lindefelt, “Ionization rates and critical fields in 4H silicon carbide”, Appl. Phys. Lett. 71 (1997) 90, doi:10.1063/1.119478
+- [15] J. Schwandt, E. Fretwurst, E. Garutti, R. Klanner, C. Scharf, G. Steinbrück, “A new model for the TCAD simulation of the silicon damage by high fluence proton irradiation”, 2018 IEEE NSS/MIC, doi:10.1109/NSSMIC.2018.8824412, arXiv:1904.10234
+- [16] X. Li et al., “Simulation of radiation damage effect on silicon detectors using RASER”, JINST 20 (2025) P12009, doi:10.1088/1748-0221/20/12/P12009, arXiv:2504.20463
+- [17] M. Petasecca, F. Moscatelli, D. Passeri, G. U. Pignatel, “Numerical simulation of radiation damage effects in p-type and n-type FZ silicon detectors”, IEEE Trans. Nucl. Sci. 53 (2006) 2971, doi:10.1109/TNS.2006.881910
+- [18] W. Riegler, G. Aglieri Rinella, “Point charge potential and weighting field of a pixel or pad in a plane condenser”, Nucl. Instrum. Methods Phys. Res. A 767 (2014) 267, doi:10.1016/j.nima.2014.08.044；显式级数见 W. Riegler, “Time resolution of silicon pixel sensors”, JINST 12 (2017) P11017, 附录 E, doi:10.1088/1748-0221/12/11/P11017
+- [19] J. D. Jackson, *Classical Electrodynamics*, 3rd ed., Wiley (1999), sec. 3.12
+- [20] A. Das, S. P. Duttagupta, “TCAD simulation for alpha-particle spectroscopy using SiC Schottky diode”, Radiat. Prot. Dosim. 167 (2015) 443, doi:10.1093/rpd/ncu369
+- [21] Z. Li et al., “Mechanisms of proton irradiation-induced defects on the electrical performance of 4H-SiC PIN detectors”, JINST 21 (2026) P03010, doi:10.1088/1748-0221/21/03/P03010, arXiv:2503.09016
+- [22] S. Mägdefessel, R. Mori, N. Sorgenfrei, U. Parzefall, “Understanding the frequency dependence of capacitance measurements of irradiated silicon detectors”, arXiv:2301.09371, eqs. (2), (3)
+- [23] A. T. Collins, A. W. S. Williams, “The nature of the acceptor centre in semiconducting diamond”, J. Phys. C: Solid State Phys. 4 (1971) 1789, doi:10.1088/0022-3719/4/13/030
+- [24] R. G. Farrer, “On the substitutional nitrogen donor in diamond”, Solid State Commun. 7 (1969) 685, doi:10.1016/0038-1098(69)90593-6
+- [25] A. Mainwood, A. M. Stoneham, “Stability of electronic states of the vacancy in diamond”, J. Phys.: Condens. Matter 9 (1997) 2453, doi:10.1088/0953-8984/9/11/013

@@ -8,9 +8,10 @@ import math
 
 import numpy as np
 
+from raser.core.model.constants import ELEMENTARY_CHARGE_C
+from raser.core.model.constants import VACUUM_PERMITTIVITY_F_PER_M
 
-ELEMENTARY_CHARGE_C = 1.602176634e-19
-EPSILON_0_F_PER_M = 8.8541878128e-12
+EPSILON_0_F_PER_M = VACUUM_PERMITTIVITY_F_PER_M
 DEFAULT_RELATIVE_PERMITTIVITY = 11.7
 
 
@@ -551,7 +552,7 @@ def strip_pixel_field_from_detector(detector):
             readout_column_x_um=getattr(detector, "readout_column_x_um", None),
             readout_column_y_um=getattr(detector, "readout_column_y_um", None),
             ground_columns_um=getattr(detector, "ground_columns_um", None),
-            series_terms=int(getattr(detector, "weighting_series_terms", 51)),
+            series_terms=int(getattr(detector, "weighting_series_terms", 100)),
             central_electrode=len(getattr(detector, "read_out_contact", [])) == 1,
         )
 

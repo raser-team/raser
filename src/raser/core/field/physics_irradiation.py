@@ -8,8 +8,243 @@ Description:  physics_irradiation.py
 @version    : 3.0
 '''
 
+from itertools import chain
+
 import devsim
-from .model_create import *
+import numpy as np
+
+from raser.core.model.constants import ELECTRON_MASS_KG, ELEMENTARY_CHARGE_C, PLANCK_J_S
+
+from .model_create import (
+    CreateEdgeModel,
+    CreateEdgeModelDerivatives,
+    CreateNodeModel,
+    CreateNodeModelDerivative,
+)
+
+CARRIER_FLOOR = 1.0  # cm^-3
+
+HURKX_FIELD_SQUARED = "HurkxFieldSquared"
+HURKX_PROJECTION = "HurkxFieldProjection"
+HPTM_TUNNEL_MASS = 0.25  # electron rest masses, Schwandt et al. (2018)
+CARRIERS = ("Electrons", "Holes")
+
+
+def hptm_thermal_velocities(temperature: float) -> tuple[float, float]:
+    """Electron and hole thermal velocities [cm/s], Sentaurus silicon defaults."""
+    scale = (temperature / 300.0) ** 0.5
+    return 2.0420e7 * scale, 1.5626e7 * scale
+
+
+def hurkx_field_scale(k_t: float, tunnel_mass: float) -> float:
+    """Hurkx field scale E_0 [V/cm] for kT [J] and mass in electron rest masses."""
+    hbar = PLANCK_J_S / (2 * np.pi)
+    return (8 * ELECTRON_MASS_KG * tunnel_mass * k_t**3) ** 0.5 / (100 * ELEMENTARY_CHARGE_C * hbar)
+
+
+def create_hurkx_field(device, region, k_t):
+    """Create the field projection and its local potential derivatives."""
+    mesh = {"device": device, "region": region}
+    scale = hurkx_field_scale(k_t, HPTM_TUNNEL_MASS)
+    dimension = devsim.get_dimension(device=device)
+    # This stores a derived nodal field, with no corresponding equation.
+    devsim.node_solution(**mesh, name=HURKX_FIELD_SQUARED)
+    if dimension == 1:
+        devsim.edge_from_node_model(**mesh, node_model="node_index")
+        expression = f"(ElectricField / {scale:.17g})^2"
+        CreateEdgeModel(device, region, HURKX_PROJECTION, expression)
+        CreateEdgeModelDerivatives(device, region, HURKX_PROJECTION, expression, "Potential")
+    else:
+        devsim.element_from_node_model(**mesh, node_model="node_index")
+        devsim.element_from_edge_model(**mesh, edge_model="ElectricField")
+        devsim.element_from_edge_model(**mesh, edge_model="ElectricField", derivative="Potential")
+        squares = " + ".join(f"ElectricField_{axis}^2" for axis in "xyz"[:dimension])
+        expression = f"({squares}) / {scale**2:.17g}"
+        devsim.element_model(**mesh, name=HURKX_PROJECTION, equation=expression)
+        for node in range(dimension + 1):
+            variable = f"Potential@en{node}"
+            devsim.element_model(
+                **mesh, name=f"{HURKX_PROJECTION}:{variable}",
+                equation=f"diff({expression}, {variable})",
+            )
+
+
+def project_hurkx_field(device, region):
+    """Update the nodal mean of |E/E_0|² using the Poisson control volumes."""
+    mesh = {"device": device, "region": region}
+    dimension = devsim.get_dimension(device=device)
+    if dimension == 1:
+        read, kind, suffix = devsim.get_edge_model_values, "edge", "n"
+    else:
+        read, kind, suffix = devsim.get_element_model_values, "element", "en"
+    nodes = tuple(
+        np.asarray(read(**mesh, name=f"node_index@{suffix}{i}"), dtype=np.intp)
+        for i in range(dimension + 1)
+    )
+    volume = np.asarray(devsim.get_node_model_values(
+        **mesh, name=devsim.get_parameter(**mesh, name="node_volume_model"),
+    ))
+    field_squared = np.asarray(read(**mesh, name=HURKX_PROJECTION))
+    weights = tuple(
+        np.asarray(read(**mesh, name=devsim.get_parameter(**mesh, name=f"{kind}_node{i}_volume_model"))) / volume[nodes[i]]
+        for i in range(2)
+    )
+    field = np.zeros_like(volume)
+    for index, weight in zip(nodes[:2], weights):
+        field += np.bincount(index, weights=weight * field_squared, minlength=len(volume))
+    devsim.set_node_values(**mesh, name=HURKX_FIELD_SQUARED, values=field.tolist())
+    return nodes, weights, volume
+
+
+def register_hurkx_assembly(device, region):
+    """Assemble HPTM charge and generation in the existing three equations.
+
+    The projection makes the nodal trap terms depend on off-node potentials.
+    Apply its Jacobian by the chain rule in DEVSIM's bulk assembly callback.
+    """
+    mesh = {"device": device, "region": region}
+    sources = (
+        ("Potential", "HptmCharge", "-ElectronCharge * (TrappedHoles - TrappedElectrons)"),
+        ("Electrons", "HptmElectronGeneration", "-ElectronCharge * U_r"),
+        ("Holes", "HptmHoleGeneration", "ElectronCharge * U_r"),
+    )
+    for _, model, expression in sources:
+        CreateNodeModel(device, region, model, expression)
+        CreateNodeModelDerivative(device, region, model, expression, *CARRIERS, HURKX_FIELD_SQUARED)
+
+    def assemble(what, time_mode):
+        matrix: list[int | float] = []
+        residual: list[int | float] = []
+        # DEVSIM retains custom callbacks when individual devices are deleted.
+        if time_mode != "DC" or device not in devsim.get_device_list():
+            return matrix, residual, True
+        if region not in devsim.get_region_list(device=device) or HURKX_FIELD_SQUARED not in devsim.get_node_model_list(**mesh):
+            return matrix, residual, True
+
+        nodes, weights, volume = project_hurkx_field(device, region)
+        equations = {
+            variable: np.asarray(devsim.get_equation_numbers(**mesh, variable=variable))
+            for variable, _, _ in sources
+        }
+        if what != "MATRIXONLY":
+            for variable, model, _ in sources:
+                values = volume * devsim.get_node_model_values(**mesh, name=model)
+                residual.extend(chain.from_iterable(zip(equations[variable].tolist(), values.tolist())))
+
+        if what != "RHS":
+            dimension = len(nodes) - 1
+            read = devsim.get_edge_model_values if dimension == 1 else devsim.get_element_model_values
+            suffix = "n" if dimension == 1 else "en"
+            potential = equations["Potential"]
+            field_derivatives = tuple(
+                np.asarray(read(**mesh, name=f"{HURKX_PROJECTION}:Potential@{suffix}{i}"))
+                for i in range(len(nodes))
+            )
+            for variable, model, _ in sources:
+                rows = equations[variable]
+                for carrier in CARRIERS:
+                    values = volume * devsim.get_node_model_values(**mesh, name=f"{model}:{carrier}")
+                    matrix.extend(chain.from_iterable(
+                        zip(rows.tolist(), equations[carrier].tolist(), values.tolist())
+                    ))
+                values = volume * devsim.get_node_model_values(**mesh, name=f"{model}:{HURKX_FIELD_SQUARED}")
+                for index, weight in zip(nodes[:2], weights):
+                    for neighbour, derivative in zip(nodes, field_derivatives):
+                        entries = values[index] * weight * derivative
+                        matrix.extend(chain.from_iterable(
+                            zip(rows[index].tolist(), potential[neighbour].tolist(), entries.tolist())
+                        ))
+        # DEVSIM applies its contact/interface row permutations to bulk entries.
+        return matrix, residual, True
+
+    devsim.custom_equation(name=f"Hptm:{device}:{region}", procedure=assemble)
+
+
+def create_hurkx_gamma(device, region, name, carrier, level):
+    """Dimensionless Hurkx factor for one band, with smooth numerical junctions."""
+    def add(suffix, expression):
+        model = name + suffix
+        CreateNodeModel(device, region, model, expression)
+        CreateNodeModelDerivative(device, region, model, expression, carrier, HURKX_FIELD_SQUARED)
+        return model
+
+    # On the physical domain the polynomial joins sqrt(S) at S=1e-10
+    # with matching slope, and extends as zero to negative Newton iterates.
+    s = add("SmallField", f"min(max({HURKX_FIELD_SQUARED} / 1e-10, 0), 1)")
+    x = add("Field", f"ifelse({HURKX_FIELD_SQUARED} > 1e-10, "
+            f"max({HURKX_FIELD_SQUARED}, 1e-10)^0.5, 1e-5 * {s}^2 * (2.5 - 1.5 * {s}))")
+    # Eq. (377): the barrier ends at the higher of the trap and the
+    # carrier quasi-Fermi level. Round the max over 1e-4 kT.
+    offset = add("FermiOffset", f"log({carrier} / n_i) - ({level}) / k_T")
+    part = f"ifelse({offset} > 1e-4, {offset}, max({offset} + 1e-4, 0)^2 / 4e-4)"
+    depth = add("Depth", f"(E_g/2 - ({level})) / k_T - ({part})")
+    a = add("SafeDepth", f"max({depth}, 1e-4)")
+    cutoff = add("Cutoff", f"min(max({depth} / 1e-4, 0), 1)")
+    b = add("Boundary", f"{a}^0.5")
+    # The two saddle-point estimates agree at x=b but have different slopes.
+    # Blend within 1% of b. Bound inactive arguments before evaluating models.
+    left = add("LeftField", f"max(min({x}, 1.01 * {b}), 1e-15)")
+    right = add("RightField", f"max({x}, 0.99 * {b})")
+    weight = add("Branch", f"min(max(({x}/{b} - 0.99) / 0.02, 0), 1)")
+    gamma_left = f"{np.pi**0.5:.17g} * {x} * exp({left}^2/3) * (1 + erf(({a}/{left} - {left})/2))"
+    z = add("ErfcArg", f"({b} * {right})^0.5 - ({b}^3 / {right})^0.5")
+    limited = f"min({z}, 20)"
+    # Use the asymptotic erfcx smoothly above z=18 to avoid overflow in exp(z^2).
+    tail = add("ErfcxTail", f"max({z}, 18)")
+    tail_weight = add("ErfcxBlend", f"min(max(({z} - 18)/2, 0), 1)")
+    asymptotic = f"(1 - 0.5/{tail}^2 + 0.75/{tail}^4) / ({np.pi**0.5:.17g} * {tail})"
+    tail_blend = f"({tail_weight}^2 * (3 - 2 * {tail_weight}))"
+    erfcx = add("Erfcx", f"(1 - {tail_blend}) * exp(({limited})^2) * erfc({limited}) + {tail_blend} * ({asymptotic})")
+    gamma_right = f"({np.pi:.17g} * {b} * {right})^0.5 * exp({a} - 2*{b}^3/(3*{right})) * {erfcx}"
+    blend = f"({weight}^2 * (3 - 2 * {weight}))"
+    return add("", f"{cutoff}^2 * (3 - 2 * {cutoff}) * ((1 - {blend}) * ({gamma_left}) + {blend} * ({gamma_right}))")
+
+
+def floored(expression):
+    """`expression` with the densities Electrons and Holes held at CarrierFloor or above."""
+    return (expression.replace("Electrons", "ifelse(Electrons > CarrierFloor, Electrons, CarrierFloor)")
+            .replace("Holes", "ifelse(Holes > CarrierFloor, Holes, CarrierFloor)"))
+
+
+def irradiation_defects(device, region, label, custom_defect=None):
+    """The defects of the irradiation model `label`, as a list of dicts.
+
+    A label that names no built-in model takes `custom_defect` as the list.
+    """
+    if label == 'XingChen':
+        return CreateIrradiationModel_XingChen(device, region)
+    elif label == 'Perugia':
+        return CreateIrradiationModel_Perugia(device, region)
+    elif label == 'Schwandt':
+        return CreateIrradiationModel_Schwandt(device, region)
+    elif label == 'CommonDefect':
+        if devsim.get_material(device=device, region=region) == "Diamond":
+            return CreateIntrinsicModel_DiamondCommonDefect(device, region)
+        return CreateIntrinsicModel_SiCCommonDefect(device, region)
+    return custom_defect
+
+
+def set_fluence(device, region, defects, flux):
+    """Set the trap concentration N_t_irr_<name> [cm^-3] of every defect to
+    its background N_t0 [cm^-3] plus g_int [cm^-1] times the fluence `flux` [cm^-2]."""
+    for defect in defects:
+        devsim.set_parameter(device=device, region=region, name="N_t_irr_" + defect["name"], value=defect.get("N_t0", 0.0) + defect["g_int"] * flux)
+
+
+def set_defect_parameters(device, region, defects, flux):
+    """Set the parameters the defect terms read: the capture cross sections
+    sigma_n_irr_<name>, sigma_p_irr_<name> [cm^2], the trap concentration
+    N_t_irr_<name> [cm^-3] at the fluence `flux` [cm^-2], the level E_t_<name>
+    [J], and CarrierFloor [cm^-3] in a diamond region."""
+    if devsim.get_material(device=device, region=region) == "Diamond":
+        devsim.set_parameter(device=device, region=region, name="CarrierFloor", value=CARRIER_FLOOR)
+    for defect in defects:
+        name = defect["name"]
+        devsim.set_parameter(device=device, region=region, name="sigma_n_irr_"+name, value=defect["sigma_n_irr"])
+        devsim.set_parameter(device=device, region=region, name="sigma_p_irr_"+name, value=defect["sigma_p_irr"])
+        devsim.set_parameter(device=device, region=region, name="E_t_"+name, value=defect["E_t_ev"] * ELEMENTARY_CHARGE_C)
+    set_fluence(device, region, defects, flux)
+
 
 def CreateIrradiation(device, region, label="XingChen", flux=1e15, custom_defect = {}):
 
@@ -18,16 +253,21 @@ def CreateIrradiation(device, region, label="XingChen", flux=1e15, custom_defect
     #     CreateEdgeModelDerivatives(device, region, "ElectricField", "(Potential@n0-Potential@n1)*EdgeInverseLength", "Potential")
 
     # TODO: change labels into formal names
-    if label == 'XingChen':
-        defects = CreateIrradiationModel_XingChen(device, region)
-    elif label == 'Perugia':
-        defects = CreateIrradiationModel_Perugia(device, region)
-    elif label == 'Schwandt':
-        defects = CreateIrradiationModel_Schwandt(device, region)
-    elif label == 'CommonDefect':
-        defects = CreateIntrinsicModel_SiCCommonDefect(device, region)
-    else:
-        defects = custom_defect
+    defects = irradiation_defects(device, region, label, custom_defect)
+
+    # In a diamond region the carrier densities in the defect terms are held
+    # at CARRIER_FLOOR or above.
+    diamond = devsim.get_material(device=device, region=region) == "Diamond"
+    set_defect_parameters(device, region, defects, flux)
+
+    v_n = v_p = "vel_mean"
+    if label == "Schwandt":
+        temperature = devsim.get_parameter(device=device, region=region, name="T")
+        v_n, v_p = "HptmThermalVelocity_n", "HptmThermalVelocity_p"
+        for name, velocity in zip((v_n, v_p), hptm_thermal_velocities(temperature)):
+            devsim.set_parameter(device=device, region=region, name=name, value=velocity)
+        k_t = devsim.get_parameter(device=device, region=region, name="k_T")
+        create_hurkx_field(device, region, k_t)
 
     TrappedElectrons="0"
     TrappedHoles="0"
@@ -36,29 +276,49 @@ def CreateIrradiation(device, region, label="XingChen", flux=1e15, custom_defect
     U_r = "0"
 
     for defect in defects:
-        name, E_t_ev, g_int, sigma_n_irr, sigma_p_irr = ( defect['name'], defect['E_t_ev'], defect['g_int'], defect['sigma_n_irr'], defect['sigma_p_irr'],
-        )
-        e = 1.6*1e-19
-        E_t = E_t_ev * e
-        N_t_irr = g_int*flux
-
-        devsim.set_parameter(device=device, region=region, name="sigma_n_irr_"+name,   value=sigma_n_irr)
-        devsim.set_parameter(device=device, region=region, name="sigma_p_irr_"+name,   value=sigma_p_irr)
-        devsim.set_parameter(device=device, region=region, name="N_t_irr_"+name,   value=N_t_irr)
-        devsim.set_parameter(device=device, region=region, name="E_t_"+name,   value=E_t)
-
-        r_n = "(vel_mean * sigma_n_irr_{name})".format(name=name)#c_n
+        name = defect["name"]
+        r_n = f"({v_n} * sigma_n_irr_{name})"
         n_1 = "(N_c * exp(-(E_g/2 - E_t_{name})/k_T))".format(name=name)#e_n
-        r_p = "(vel_mean * sigma_p_irr_{name})".format(name=name)#c_p
+        r_p = f"({v_p} * sigma_p_irr_{name})"
         p_1 = "(N_v * exp(-(E_t_{name} - (-E_g/2))/k_T))".format(name=name)#e_p
+        if label == "Schwandt" and name == "Ip":
+            gamma_n = create_hurkx_gamma(device, region, "HurkxGamma_n", "Electrons", "E_t_Ip")
+            gamma_p = create_hurkx_gamma(device, region, "HurkxGamma_p", "Holes", "-E_t_Ip")
+            for coefficient, base, gamma, carrier in (
+                ("HptmCapture_n_Ip", r_n, gamma_n, "Electrons"),
+                ("HptmCapture_p_Ip", r_p, gamma_p, "Holes"),
+            ):
+                capture = f"{base} * (1 + {gamma})"
+                CreateNodeModel(device, region, coefficient, capture)
+                CreateNodeModelDerivative(device, region, coefficient, capture, carrier, HURKX_FIELD_SQUARED)
+            r_n, r_p = "HptmCapture_n_Ip", "HptmCapture_p_Ip"
         n_t_irr_n = "+(N_t_irr_{name}*(Electrons*{r_n}+{p_1}*{r_p})/({r_n}*(Electrons+{n_1})+{r_p}*(Holes+{p_1})))".format(name=name,r_n=r_n,n_1=n_1,r_p=r_p,p_1=p_1)
         n_t_irr_p = "+(N_t_irr_{name}*(Holes*{r_p}+{n_1}*{r_n})/({r_n}*(Electrons+{n_1})+{r_p}*(Holes+{p_1})))".format(name=name,r_n=r_n,n_1=n_1,r_p=r_p,p_1=p_1)
-        trap_n = "+(vel_mean * sigma_n_irr_{name})*(N_t_irr_{name}*(Electrons*{r_n}+{p_1}*{r_p})/({r_n}*(Electrons+{n_1})+{r_p}*(Holes+{p_1})))".format(name=name,r_n=r_n,n_1=n_1,r_p=r_p,p_1=p_1)
-        trap_p = "+(vel_mean * sigma_p_irr_{name})*(N_t_irr_{name}*(Holes*{r_p}+{n_1}*{r_n})/({r_n}*(Electrons+{n_1})+{r_p}*(Holes+{p_1})))".format(name=name,r_n=r_n,n_1=n_1,r_p=r_p,p_1=p_1)
+        # An electron is captured by a defect that holds none, a hole by one that holds an electron.
+        trap_n = f"+{r_n}*{n_t_irr_p[1:]}"
+        trap_p = f"+{r_p}*{n_t_irr_n[1:]}"
         U_r_i="+(N_t_irr_{name}*{r_n}*{r_p}*(Electrons*Holes-n_i^2)/({r_n}*(Electrons+{n_1})+{r_p}*(Holes+{p_1})))".format(name=name,r_n=r_n,n_1=n_1,r_p=r_p,p_1=p_1)
+        if diamond:
+            n_t_irr_n, n_t_irr_p, trap_n, trap_p = (
+                floored(expression)
+                for expression in (n_t_irr_n, n_t_irr_p, trap_n, trap_p)
+            )
+            # The numerator keeps the true n p - n_i^2, so that U_r vanishes in equilibrium.
+            denominator = floored("({r_n}*(Electrons+{n_1})+{r_p}*(Holes+{p_1}))".format(r_n=r_n,n_1=n_1,r_p=r_p,p_1=p_1))
+            U_r_i = "+(N_t_irr_{name}*{r_n}*{r_p}*(Electrons*Holes-n_i^2)/{denominator})".format(name=name,r_n=r_n,r_p=r_p,denominator=denominator)
 
-        TrappedElectrons=TrappedElectrons+n_t_irr_n
-        TrappedHoles=TrappedHoles+n_t_irr_p
+        # The charge a defect carries: an acceptor is negative while it holds
+        # an electron, a donor positive while it holds none.
+        if diamond:
+            # peiyao's charge: every defect adds N f to TrappedElectrons and N (1 - f) to TrappedHoles
+            TrappedElectrons=TrappedElectrons+n_t_irr_n
+            TrappedHoles=TrappedHoles+n_t_irr_p
+        elif defect.get("type") == "acceptor":
+            TrappedElectrons=TrappedElectrons+n_t_irr_n
+        elif defect.get("type") == "donor":
+            TrappedHoles=TrappedHoles+n_t_irr_p
+        else:
+            raise ValueError('the defect {} must have "type": "donor" or "acceptor", it has {}'.format(name, defect.get("type")))
         TrappingRate_n=TrappingRate_n+trap_n
         TrappingRate_p=TrappingRate_p+trap_p
         U_r = U_r+U_r_i
@@ -66,12 +326,13 @@ def CreateIrradiation(device, region, label="XingChen", flux=1e15, custom_defect
 
     CreateNodeModel(device, region, "TrappedElectrons", TrappedElectrons)
     CreateNodeModel(device, region, "TrappedHoles", TrappedHoles)
-    for i in ("Electrons", "Holes", "Potential"):
+    field_variables = (HURKX_FIELD_SQUARED,) if label == "Schwandt" else ()
+    for i in (*CARRIERS, "Potential", *field_variables):
         CreateNodeModelDerivative(device, region, "TrappedElectrons", TrappedElectrons, i)
         CreateNodeModelDerivative(device, region, "TrappedHoles", TrappedHoles, i)
     
     CreateNodeModel(device, region, "U_r", U_r)
-    for i in ("Electrons", "Holes"):
+    for i in (*CARRIERS, *field_variables):
         CreateNodeModelDerivative(device, region, "U_r", U_r, i)
 
     CreateNodeModel(device, region, "TrappingRate_n", TrappingRate_n)
@@ -84,11 +345,11 @@ def CreateIrradiationModel_XingChen(device, region):
     """
     
     defects = []
-    defects.append({"name" : "E30K", "E_t_ev" : 0.56-0.1,   "g_int" : 2.0810, "sigma_n_irr" : 2.300e-14, "sigma_p_irr" : 2.920e-16,})
-    defects.append({"name" : "V3",   "E_t_ev" : 0.56-0.458, "g_int" : 1.6504, "sigma_n_irr" : 2.551e-14, "sigma_p_irr" : 1.551e-13,})
-    defects.append({"name" : "Ip",   "E_t_ev" : 0.56-0.545, "g_int" : 0.6936, "sigma_n_irr" : 4.478e-15, "sigma_p_irr" : 6.709e-15,})
-    defects.append({"name" : "H220", "E_t_ev" : -0.56+0.48, "g_int" : 2.6112, "sigma_n_irr" : 4.166e-15, "sigma_p_irr" : 1.965e-16,})
-    defects.append({"name" : "CiOi", "E_t_ev" : -0.56+0.36, "g_int" : 1.6511, "sigma_n_irr" : 3.230e-17, "sigma_p_irr" : 2.036e-14,})
+    defects.append({"name" : "E30K", "type" : "donor", "E_t_ev" : 0.56-0.1,   "g_int" : 2.0810, "sigma_n_irr" : 2.300e-14, "sigma_p_irr" : 2.920e-16,})
+    defects.append({"name" : "V3", "type" : "acceptor",   "E_t_ev" : 0.56-0.458, "g_int" : 1.6504, "sigma_n_irr" : 2.551e-14, "sigma_p_irr" : 1.551e-13,})
+    defects.append({"name" : "Ip", "type" : "acceptor",   "E_t_ev" : 0.56-0.545, "g_int" : 0.6936, "sigma_n_irr" : 4.478e-15, "sigma_p_irr" : 6.709e-15,})
+    defects.append({"name" : "H220", "type" : "donor", "E_t_ev" : -0.56+0.48, "g_int" : 2.6112, "sigma_n_irr" : 4.166e-15, "sigma_p_irr" : 1.965e-16,})
+    defects.append({"name" : "CiOi", "type" : "donor", "E_t_ev" : -0.56+0.36, "g_int" : 1.6511, "sigma_n_irr" : 3.230e-17, "sigma_p_irr" : 2.036e-14,})
 
     return defects
 
@@ -99,9 +360,9 @@ def CreateIrradiationModel_Perugia(device, region):
     """
 
     defects = []
-    defects.append({"name" : "DA1", "E_t_ev" : 0.56-0.42, "g_int" : 1.613, "sigma_n_irr" : 1e-15,     "sigma_p_irr" : 1e-14,})
-    defects.append({"name" : "DA2", "E_t_ev" : 0.56-0.46, "g_int" : 0.9,   "sigma_n_irr" : 7e-15,     "sigma_p_irr" : 7e-14,})
-    defects.append({"name" : "DD",  "E_t_ev" : -0.56+0.36, "g_int" : 0.9,   "sigma_n_irr" : 3.23e-13,  "sigma_p_irr" : 3.23e-14,})
+    defects.append({"name" : "DA1", "type" : "acceptor", "E_t_ev" : 0.56-0.42, "g_int" : 1.613, "sigma_n_irr" : 1e-15,     "sigma_p_irr" : 1e-14,})
+    defects.append({"name" : "DA2", "type" : "acceptor", "E_t_ev" : 0.56-0.46, "g_int" : 0.9,   "sigma_n_irr" : 7e-15,     "sigma_p_irr" : 7e-14,})
+    defects.append({"name" : "DD", "type" : "donor",  "E_t_ev" : -0.56+0.36, "g_int" : 0.9,   "sigma_n_irr" : 3.23e-13,  "sigma_p_irr" : 3.23e-14,})
 
     return defects
 
@@ -112,11 +373,11 @@ def CreateIrradiationModel_Schwandt(device, region):
     """
 
     defects = []
-    defects.append({"name" : "E30K", "E_t_ev" : 0.56-0.1,   "g_int" : 0.0497, "sigma_n_irr" : 2.300e-14, "sigma_p_irr" : 2.920e-16,})
-    defects.append({"name" : "V3",   "E_t_ev" : 0.56-0.458, "g_int" : 0.6447, "sigma_n_irr" : 2.551e-14, "sigma_p_irr" : 1.551e-13,})
-    defects.append({"name" : "Ip",   "E_t_ev" : 0.56-0.545, "g_int" : 0.4335, "sigma_n_irr" : 4.478e-15, "sigma_p_irr" : 6.709e-15,})
-    defects.append({"name" : "H220", "E_t_ev" : -0.56+0.48, "g_int" : 0.5978, "sigma_n_irr" : 4.166e-15, "sigma_p_irr" : 1.965e-16,})
-    defects.append({"name" : "CiOi", "E_t_ev" : -0.56+0.36, "g_int" : 0.3780, "sigma_n_irr" : 3.230e-17, "sigma_p_irr" : 2.036e-14,})
+    defects.append({"name" : "E30K", "type" : "donor", "E_t_ev" : 0.56-0.1,   "g_int" : 0.0497, "sigma_n_irr" : 2.300e-14, "sigma_p_irr" : 2.920e-16,})
+    defects.append({"name" : "V3", "type" : "acceptor",   "E_t_ev" : 0.56-0.458, "g_int" : 0.6447, "sigma_n_irr" : 2.551e-14, "sigma_p_irr" : 1.511e-13,})
+    defects.append({"name" : "Ip", "type" : "acceptor",   "E_t_ev" : 0.56-0.545, "g_int" : 0.4335, "sigma_n_irr" : 4.478e-15, "sigma_p_irr" : 6.709e-15,})
+    defects.append({"name" : "H220", "type" : "donor", "E_t_ev" : -0.56+0.48, "g_int" : 0.5978, "sigma_n_irr" : 4.166e-15, "sigma_p_irr" : 1.965e-16,})
+    defects.append({"name" : "CiOi", "type" : "donor", "E_t_ev" : -0.56+0.36, "g_int" : 0.3780, "sigma_n_irr" : 3.230e-17, "sigma_p_irr" : 2.036e-14,})
 
     return defects
 
@@ -126,7 +387,20 @@ def CreateIntrinsicModel_SiCCommonDefect(device, region):
     """
     
     defects = []
-    defects.append({"name" : "Z12",  "E_t_ev" : 1.63-0.67, "g_int" : 1, "sigma_n_irr" : 3e-16, "sigma_p_irr" : 2e-12,})
-    defects.append({"name" : "EH67", "E_t_ev" : 1.63-1.65, "g_int" : 1, "sigma_n_irr" : 2e-17, "sigma_p_irr" : 3e-17,})
+    defects.append({"name" : "Z12", "type" : "acceptor",  "E_t_ev" : 1.63-0.67, "g_int" : 1, "sigma_n_irr" : 3e-16, "sigma_p_irr" : 2e-12,})
+    defects.append({"name" : "EH67", "type" : "donor", "E_t_ev" : 1.63-1.65, "g_int" : 1, "sigma_n_irr" : 2e-17, "sigma_p_irr" : 3e-17,})
+
+    return defects
+
+
+def CreateIntrinsicModel_DiamondCommonDefect(device, region):
+    """
+    Diamond background defects
+    """
+
+    defects = []
+    defects.append({"name" : "BoronAcceptor", "type" : "acceptor", "E_t_ev" : -5.47/2+0.37, "g_int" : 0, "N_t0" : 2.0e14, "sigma_n_irr" : 1.0e-15, "sigma_p_irr" : 2.0e-14,})
+    defects.append({"name" : "SubstitutionalNitrogen_P1", "type" : "donor", "E_t_ev" : 5.47/2-1.70, "g_int" : 0, "N_t0" : 5.0e14, "sigma_n_irr" : 2.0e-14, "sigma_p_irr" : 1.0e-15,})
+    defects.append({"name" : "VacancyRelated", "type" : "acceptor", "E_t_ev" : -5.47/2+2.00, "g_int" : 0, "N_t0" : 1.0e14, "sigma_n_irr" : 1.0e-14, "sigma_p_irr" : 1.0e-14,})
 
     return defects

@@ -1,7 +1,9 @@
 {
     "det_name": "3D-LGAD",
     "det_model": "lgad_pixel",
+    "electrodes": "pixel",
     "material": "Si",
+    "comment": "IMECAS 8-inch CMOS-compatible 3D detector on 30 um epitaxial silicon (M. Liu et al., arXiv:2412.13016; H. Ji, M. Liu et al., arXiv:2510.10031). The field is imported from an external Sentaurus TCAD solution.",
 
     "l_x": 35.0,
     "l_y": 35.0,
@@ -26,7 +28,6 @@
 
     "avalanche_model": "vanOverstraeten",
     "enable_gain": true,
-    "gain_algorithm": "local_path",
     "gain_pair_threshold": 0.05,
     "gain_max_carriers": 50000,
     "local_gain_emit_slices": 4,
@@ -51,7 +52,6 @@
         "y": 80,
         "z": 80
     },
-    "vector_collection_weighting_epsilon": 0.005,
 
     "mesh": {
         "mesher": "sde"
