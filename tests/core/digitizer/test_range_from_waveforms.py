@@ -401,8 +401,18 @@ def test_single_job_auto_range_errors_name_readout_path_once(tmp_path):
 
 # Deliberate change: range_from_waveforms only checks floored end codes and
 # misses endpoints that still hit the float64 upper rail and count as clipped.
-def test_range_from_waveforms_refuses_endpoints_that_clip_at_rails():
-    lower = 1.0
-    upper = float(np.nextafter(np.nextafter(lower, np.inf), np.inf))
+@pytest.mark.parametrize(
+    ("lower", "upper"),
+    [
+        (1.0, float(np.nextafter(np.nextafter(1.0, np.inf), np.inf))),
+        (
+            float.fromhex("0x1.0000000000000p-1020"),
+            float.fromhex("0x1.00000000004fep-1020"),
+        ),
+    ],
+)
+def test_range_from_waveforms_refuses_endpoints_that_clip_at_rails(
+    lower: float, upper: float
+) -> None:
     with pytest.raises(ValueError, match="too narrow"):
         range_from_waveforms([upper], [lower], 10)

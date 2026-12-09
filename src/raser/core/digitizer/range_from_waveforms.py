@@ -53,7 +53,7 @@ def range_from_waveforms(maxima, minima, bits):
     full_scale_V = (upper - lower) * codes / (codes - 1)
     offset_V = (upper + lower) / 2
     lsb_V = full_scale_V / codes
-    half_span = (codes // 2) * lsb_V
+    half_span = full_scale_V / 2
     rail_low = offset_V - half_span
     rail_high = offset_V + half_span
     ends = np.floor((np.array([lower, upper]) - offset_V) / lsb_V) + codes // 2
