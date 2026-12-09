@@ -3,7 +3,7 @@
     "det_model": "strip",
     "electrodes": "strip",
     "material": "Si",
-    "comment": "X1 n+-in-p strip sensor (geometry, circuit, and -200 V bias provided by the maintainer): 40 strips at 76.2 um pitch, 2825 um strip length, 150 um substrate thickness, 18 um n+ implants, 2 um p-stops, central 32 readout strips C05-C36 (50.05 pF AC coupling, 1.82 MOhm bias resistor), backside bias -200 V. Idealized assumptions: 1 um uniform box implants (n+ and backside p+ 1e19 cm^-3, p-stop 4e16 cm^-3), 6.7e12 cm^-3 p-type bulk from 2 kOhm cm resistivity, T01-T08 free strips held at reference potential, ideal ohmic contacts, insulating lateral edges and surface gaps (no oxide/interface charge). Full 40-strip mesh (20735 nodes) is slow under default DC continuation (86 min single-core reached -71.875 V); -200 V steady-state verified via transient initialization.",
+    "comment": "X1 n+-in-p strip sensor (geometry, circuit, and -200 V bias provided by the maintainer): 40 strips at 76.2 um pitch, 2825 um strip length, 150 um substrate thickness, 18 um n+ implants, 2 um p-stops, central 32 readout strips C05-C36 (50.05 pF AC coupling, 1.82 MOhm bias resistor), backside bias -200 V. Idealized assumptions: 1 um uniform box implants (n+ and backside p+ 1e19 cm^-3, p-stop 4e16 cm^-3), 6.7e12 cm^-3 p-type bulk from 2 kOhm cm resistivity, T01-T08 free strips held at reference potential, ideal ohmic contacts, insulating lateral edges and surface gaps (no oxide/interface charge). Full 40-strip mesh (20735 nodes).",
     "l_x": 3048.0,
     "l_y": 2825.0,
     "l_z": 150.0,
