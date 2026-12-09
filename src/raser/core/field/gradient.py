@@ -40,10 +40,18 @@ def gradient(function, point, ranges, *, cell_gradient=None):
             raise ValueError(
                 f"the mesh has no span along axis {axis}: {low} to {high}"
             )
-        if not low <= point[axis] <= high:
+        value = point[axis]
+        if not math.isfinite(value):
             raise OutOfMeshError(
-                f"{point[axis]} is outside the mesh, which runs from {low} to {high}"
+                f"{value} is outside the mesh, which runs from {low} to {high}"
             )
+        if not low <= value <= high:
+            tolerance = 1e-12 * max(high - low, abs(low), abs(high), 1e-12)
+            if value < low - tolerance or value > high + tolerance:
+                raise OutOfMeshError(
+                    f"{value} is outside the mesh, which runs from {low} to {high}"
+                )
+            point[axis] = low if value < low else high
     interior = cell_gradient(*point, half_step=STEP / 2) if cell_gradient is not None else None
     if interior is not None and None not in interior:
         return interior

@@ -241,10 +241,10 @@ class DevsimField:
             )
         with open(file, 'rb') as stream:
             stored = pickle.load(stream)
-        if stored['metadata']['dimension'] < len(self.axes):
+        if stored["metadata"]["dimension"] != len(self.axes):
             raise ValueError(
                 "the {} in {} has {} dimensions, the field has {}".format(
-                    what, file, stored['metadata']['dimension'], len(self.axes)
+                    what, file, stored["metadata"]["dimension"], len(self.axes)
                 )
             )
         try:
@@ -292,15 +292,38 @@ class DevsimField:
         self._check_mesh_against_device(ranges, what, file)
         self.Doping = self._interpolate(stored, on_hull=True, locator=self._grid_locator)
         self.doping_ranges = ranges
+        self._doping_file = file
+        self._estimated_max_drift_times = {}
 
     def set_potential(self, file):
         stored, ranges = self._stored(file, "potential")
+        for axis, (low, high) in zip(self.axes, ranges):
+            if not low < high:
+                raise ValueError(
+                    f"the potential of {self.name} at {self.voltage} V has no span along {axis}: "
+                    f"{low * 1e4:g} to {high * 1e4:g} um (in {file})"
+                )
         try:
             folded = self._folded_axes(ranges)
         except ValueError as error:
             raise ValueError(f"{error} (potential in {file})") from error
         self._check_mesh_against_pitch(ranges, folded, file)
         self._check_mesh_against_device(ranges, "potential", file, folded=folded)
+        for attr, file_attr, what, allow_low in (
+            ("doping_ranges", "_doping_file", "net doping", False),
+            ("trap_p_ranges", "_trap_p_file", "hole trapping rate", False),
+            ("trap_n_ranges", "_trap_n_file", "electron trapping rate", False),
+            ("conductive_ranges", "_conductive_file", "conductive part", True),
+        ):
+            existing = getattr(self, attr, None)
+            if existing is not None:
+                self._check_mesh_against_device(
+                    existing,
+                    what,
+                    getattr(self, file_attr, "<loaded>"),
+                    folded=folded,
+                    allow_low_extension=allow_low,
+                )
 
         dimension = stored["metadata"]["dimension"]
         triangles = Delaunay(stored["points"]) if dimension == 2 else None
@@ -361,6 +384,7 @@ class DevsimField:
         self._check_mesh_against_device(ranges, what, file)
         self.TrappingRate_p = self._interpolate(stored, on_hull=True, locator=self._grid_locator)
         self.trap_p_ranges = ranges
+        self._trap_p_file = file
 
     def set_trap_n(self, file):
         what = "electron trapping rate"
@@ -368,6 +392,7 @@ class DevsimField:
         self._check_mesh_against_device(ranges, what, file)
         self.TrappingRate_n = self._interpolate(stored, on_hull=True, locator=self._grid_locator)
         self.trap_n_ranges = ranges
+        self._trap_n_file = file
 
     def set_conductive(self, file):
         what = "conductive part"
@@ -376,6 +401,8 @@ class DevsimField:
         points = stored["points"].reshape(len(stored["points"]), -1)
         self.conductive_nodes = cKDTree(points)
         self.conductive_values = stored["values"] > 0.5
+        self.conductive_ranges = ranges
+        self._conductive_file = file
         # Intervals in one dimension, simplices otherwise.
         if points.shape[1] == 1:
             self.conductive_order = np.argsort(points[:, 0])
@@ -510,14 +537,17 @@ class DevsimField:
             raw_start, raw_end = ends
             start = float(raw_start) if raw_start is not None else None
             end = float(raw_end) if raw_end is not None else None
-            tolerance = 1e-6 * (
-                (end - start) * 1e-4 if start is not None and end is not None else high - low
-            )
-            if start is not None:
+            start_cm = start / 1e4 if start is not None else None
+            end_cm = end / 1e4 if end is not None else None
+            # Use the exact same mesh-based endpoint tolerance and comparison as
+            # runtime queries (_lookup, get_w_p, gradient) so every accepted face
+            # reads consistently without boundary slivers.
+            tolerance = 1e-12 * max(high - low, abs(low), abs(high), 1e-12)
+            if start_cm is not None:
                 low_outside = (
-                    low > start * 1e-4 + tolerance
+                    start_cm < low - tolerance
                     if allow_low_extension
-                    else abs(low - start * 1e-4) > tolerance
+                    else (start_cm < low - tolerance or start_cm > low + tolerance)
                 )
                 if low_outside:
                     raise ValueError(
@@ -525,9 +555,9 @@ class DevsimField:
                         f"along {axis}, the device at {start:g} um ({what} in {file})"
                     )
             if (
-                end is not None
+                end_cm is not None
                 and (weighting or axis not in folded_by_axis)
-                and high < end * 1e-4 - tolerance
+                and end_cm > high + tolerance
             ):
                 raise ValueError(
                     f"the field of {self.name} at {self.voltage} V ends at {high * 1e4:g} um "
@@ -536,8 +566,7 @@ class DevsimField:
             if not weighting and axis in folded_by_axis:
                 p_low, p_high, p_pitch = folded_by_axis[axis]
                 middle = p_low + round((p_high - p_low) / p_pitch) // 2 * p_pitch
-                cell_tol = 1e-6 * p_pitch
-                if low > middle + cell_tol or high < middle + p_pitch - cell_tol:
+                if middle < low - tolerance or middle + p_pitch > high + tolerance:
                     raise ValueError(
                         f"the field of {self.name} at {self.voltage} V spans [{low * 1e4:g}, {high * 1e4:g}] um "
                         f"along {axis}, short of the folded middle cell [{middle * 1e4:g}, "
@@ -663,6 +692,9 @@ class DevsimField:
         for axis, (low, high) in enumerate(self._weighting_ranges_list[i]):
             value = place[axis]
             if not low <= value <= high:
+                tolerance = 1e-12 * max(high - low, abs(low), abs(high), 1e-12)
+                if value < low - tolerance or value > high + tolerance:
+                    return 0.0
                 place = (*place[:axis], low if value < low else high, *place[axis + 1:])
         U_w = self.WeightingPotential[i](*place)
 

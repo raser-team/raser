@@ -12,7 +12,7 @@ from scipy.interpolate import LinearNDInterpolator, RegularGridInterpolator, int
 from scipy.spatial import Delaunay
 
 from raser.core.field.devsim_field import DevsimField
-from raser.core.field.gradient import STEP, gradient
+from raser.core.field.gradient import STEP, OutOfMeshError, gradient
 from raser.core.field.interpolation import (
     interpolate_1d,
     interpolate_2d,
@@ -613,3 +613,42 @@ def test_gradient_matches_finite_differences_inside_a_cell_and_at_its_edge(dimen
             rtol=0.0,
             atol=1e-9,
         )
+
+
+def test_3d_exact_nodes_return_exact_stored_values_at_high_dynamic_range():
+    width = 0.0019
+    points = np.array(list(product([0.0, width], repeat=3)))
+    base = np.where(points[:, 0] == 0.0, 1e19, 0.0)
+    for extra in (0.0, 1e18):
+        values = base.copy()
+        values[1] += extra
+        fast = interpolate_3d({"points": points, "values": values})
+        ref = RegularGridInterpolator(([0.0, width],) * 3, values.reshape(2, 2, 2))
+        for point, expected in zip(points, values):
+            assert fast(*point) == expected
+            assert fast(*point) == float(ref(point).item())
+
+
+def test_2d_coplanar_dropped_vertices_match_array_triangulation():
+    points = np.array(list(product([0.0, 1e-14, 1.0], [0.0, 0.5, 1.0])))
+    values = np.array([float(x == 1e-14) for x, _ in points])
+    fast = interpolate_2d({"points": points, "values": values})
+    query = (1e-14, 0.25)
+    assert fast(*query) == float(fast(np.array([query[0]]), np.array([query[1]])))
+    array_result = fast(np.array([query[0], 0.5]), np.array([query[1], 0.5]))
+    assert fast(*query) == float(array_result[0])
+
+
+def test_gradient_accepts_ulp_rounding_at_periodic_boundary_consistently():
+    low = 3.0e-4
+    high = float(np.nextafter(low + 25.0e-4, -np.inf))
+    value = low + 25.0e-4
+    assert value > high
+    grad = gradient(lambda z, x: 57.0 * z / 0.005, [0.0025, value], [(0.0, 0.005), (low, high)])
+    assert grad[0] == pytest.approx(57.0 / 0.005, rel=1e-12, abs=0)
+    assert grad[1] == pytest.approx(0.0, abs=1e-12)
+
+
+def test_gradient_rejects_nan_coordinate():
+    with pytest.raises(OutOfMeshError, match="outside the mesh"):
+        gradient(lambda z: -200.0 * z, [float("nan")], [(0.0, 0.005)])

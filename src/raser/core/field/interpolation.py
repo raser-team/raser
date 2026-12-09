@@ -173,7 +173,7 @@ def _interpolate_2d(data, *, triangles=None, on_hull=False, simplex_hint=None):
     if values.ndim != 1:
         return read_array
     walk = _walk_2d(tri, values, [0] if simplex_hint is None else simplex_hint)
-    rectangle = _rectangular_lookup(points, values)
+    rectangle = _rectangular_lookup(points, values) if len(tri.coplanar) == 0 else None
     hull = _hull_reader(tri, points, values) if on_hull else None
 
     def at(x, y):
@@ -509,6 +509,10 @@ def _axis_position(nodes):
             elif x > coordinates[i + 1]:
                 i += 1
             inv = inverse[i]
+            if x == coordinates[i]:
+                return i, 0.0, inv
+            if x == coordinates[i + 1]:
+                return i, 1.0, inv
             return i, (x - coordinates[i]) * inv, inv
 
     else:
@@ -516,6 +520,10 @@ def _axis_position(nodes):
         def locate(x):
             i = bisect_right(coordinates, x, 0, count) - 1
             inv = inverse[i]
+            if x == coordinates[i]:
+                return i, 0.0, inv
+            if x == coordinates[i + 1]:
+                return i, 1.0, inv
             return i, (x - coordinates[i]) * inv, inv
 
     return locate

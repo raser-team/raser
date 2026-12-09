@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import pickle
 from pathlib import Path
 
@@ -1207,12 +1208,222 @@ def test_get_w_p_clamps_out_of_mesh_coordinates_in_1d_2d_and_3d(
         field_directory=tmp_path,
     )
 
-    # Just below and well below z = 0 clamp to z = 0 (U_w = 1.0).
+    # Rounding just past z = 0 clamps to z = 0 (U_w = 1.0); well outside returns 0.0.
     assert field.get_w_p(20.0, 20.0, -3.47e-18, 0) == pytest.approx(1.0, rel=1e-12, abs=0)
-    assert field.get_w_p(-5.0, -5.0, -1.0, 0) == pytest.approx(1.0, rel=1e-12, abs=0)
-    # Just above and well above z = 50 um clamp to z = 50 um (U_w = 0.0).
+    assert field.get_w_p(-5.0, -5.0, -1.0, 0) == 0.0
+    # Rounding just past z = 50 um clamps to z = 50 um (U_w = 0.0); well outside returns 0.0.
     assert field.get_w_p(20.0, 20.0, 50.0 + 1.0e-12, 0) == pytest.approx(0.0, abs=1e-12)
-    assert field.get_w_p(60.0, 60.0, 55.0, 0) == pytest.approx(0.0, abs=1e-12)
+    assert field.get_w_p(60.0, 60.0, 55.0, 0) == 0.0
     # Non-finite coordinates return 0.0 instead of raising.
     assert field.get_w_p(20.0, 20.0, float("nan"), 0) == 0.0
     assert field.get_w_p(20.0, 20.0, float("inf"), 0) == 0.0
+
+
+def test_get_w_p_outside_finite_electrode_row_returns_zero_net_charge(
+    tmp_path: Path,
+) -> None:
+    """Finite-row edge residuals must not be extrapolated onto distant grounded electrodes."""
+    from raser.core.current.drift import induced_charges
+
+    xs = np.arange(7) * 50.0
+    top = [0.04, 0.0, 0.04, 1.0, 0.04, 0.0, 0.04]
+    points = [[x * 1e-4, z * 1e-4] for x in xs for z in (0.0, 50.0)]
+    values = [u for w in top for u in (w, 0.0)]
+    for name in FILES:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        stored = {
+            "points": points,
+            "values": values if "weightingfield" in name else [p[1] * 1e4 for p in points],
+            "metadata": {"dimension": 2},
+        }
+        (tmp_path / name).write_bytes(pickle.dumps(stored))
+    (tmp_path / "node.json").write_text(json.dumps({"axes": ["x", "z"]}))
+
+    field = DevsimField(
+        "finite-row",
+        57,
+        [{"name": "top"}],
+        bounds={"x": (0.0, 300.0), "z": (0.0, 50.0)},
+        field_directory=tmp_path,
+    )
+    assert field.get_w_p(350.0, 0.0, 0.0, 0) == 0.0
+    start = (250.0, 0.0, 25.0, 0.0)
+    q_net = (
+        induced_charges([start, (350.0, 0.0, 0.0, 1e-9)], -1, field, 0)
+        + induced_charges([start, (250.0, 0.0, 50.0, 1e-9)], +1, field, 0)
+    ).sum()
+    assert q_net == pytest.approx(0.0, abs=1e-30)
+
+
+def test_file_dimension_mismatch_and_zero_span_potential_are_rejected_at_load(
+    tmp_path: Path,
+) -> None:
+    _solved(tmp_path, ["z"])
+    doping_path = tmp_path / "NetDoping_0V.pkl"
+    doping_path.write_bytes(
+        pickle.dumps(
+            {
+                "points": [[0.0, 0.0], [0.0, 0.005], [0.005, 0.0]],
+                "values": [7.0, 7.0, 7.0],
+                "metadata": {"dimension": 2},
+            }
+        )
+    )
+    with pytest.raises(ValueError, match="has 2 dimensions, the field has 1") as error:
+        _field(tmp_path)
+    assert str(doping_path) in str(error.value)
+
+    _solved(tmp_path, ["z"])
+    pot_path = tmp_path / "Potential_57V.pkl"
+    pot_path.write_bytes(
+        pickle.dumps(
+            {"points": [0.0, 0.0], "values": [0.0, 1.0], "metadata": {"dimension": 1}}
+        )
+    )
+    with pytest.raises(ValueError, match="has no span along z") as error:
+        _field(tmp_path)
+    assert str(pot_path) in str(error.value)
+
+
+def test_potential_reload_revalidates_existing_quantities_and_preserves_state_on_failure(
+    tmp_path: Path,
+) -> None:
+    _solved(tmp_path, ["z", "x"])
+    for rel in (
+        "Potential_57V.pkl",
+        "NetDoping_0V.pkl",
+        "TrappingRate_p_57V.pkl",
+        "TrappingRate_n_57V.pkl",
+        "Conductive_57V.pkl",
+        "weightingfield/top/Potential_57V.pkl",
+    ):
+        _along_x(tmp_path, rel, cells=1)
+    field = DevsimField(
+        "device",
+        57,
+        [{"name": "top", "x_span": 0}],
+        bounds={"x": (0.0, 1000.0), "z": (0.0, 50.0)},
+        field_directory=tmp_path,
+        pitch={"x": 100.0},
+        electrode_counts={"x": 10},
+    )
+    before = field.get_doping(50.0, 0.0, 25.0)
+    assert before == pytest.approx(50.0, rel=1e-12, abs=0)
+
+    wide_pot = tmp_path / "Potential_wide.pkl"
+    _along_x(tmp_path, "Potential_wide.pkl", cells=3)
+    with pytest.raises(ValueError, match="folded middle cell"):
+        field.set_potential(str(wide_pot))
+    # Failed reload must leave the previous valid field state untouched.
+    assert field.get_doping(50.0, 0.0, 25.0) == pytest.approx(before, rel=1e-12, abs=0)
+
+
+def test_doping_reload_invalidates_drift_timeout_cache(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from raser.core.current.drift import max_drift_time_of
+
+    _solved(tmp_path, ["z"])
+    field = _field(tmp_path)
+    device = SimpleNamespace(l_x=10.0, l_y=10.0, l_z=50.0, temperature=300.0)
+
+    def mobility(_temp, doping, _sign, _e):
+        return 1000.0 / (1.0 + abs(doping) / 1e15)
+
+    doping_path = tmp_path / "NetDoping_0V.pkl"
+    doping_path.write_bytes(
+        pickle.dumps(
+            {"points": [0.0, 0.005], "values": [0.0, 0.0], "metadata": {"dimension": 1}}
+        )
+    )
+    field.set_doping(str(doping_path))
+    first = max_drift_time_of(device, field, mobility)
+
+    doping_path.write_bytes(
+        pickle.dumps(
+            {
+                "points": [0.0, 0.005],
+                "values": [1e15, 1e15],
+                "metadata": {"dimension": 1},
+            }
+        )
+    )
+    field.set_doping(str(doping_path))
+    second = max_drift_time_of(device, field, mobility)
+    assert second == pytest.approx(2.0 * first, rel=1e-12, abs=0)
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["Potential_57V.pkl", "NetDoping_0V.pkl", "weightingfield/top/Potential_57V.pkl"],
+)
+@pytest.mark.parametrize(
+    ("lo", "hi"),
+    [
+        (1e-10, 0.005),
+        (0.005 * 1e-12, 0.005 - 0.005 * 1e-12 / 2),
+        (float(np.nextafter(0.005 * 1e-12, 0.0)), 0.005 - 0.005 * 1e-12 / 2),
+    ],
+)
+def test_unfolded_mesh_gap_beyond_query_tolerance_is_rejected_at_load(
+    tmp_path: Path, name: str, lo: float, hi: float
+) -> None:
+    """Any gap that exceeds the mesh-based 1e-12 query tolerance must be rejected at load."""
+    _solved(tmp_path, ["z"])
+    path = tmp_path / name
+    stored = pickle.loads(path.read_bytes())
+    stored["points"] = [lo, hi]
+    path.write_bytes(pickle.dumps(stored))
+
+    with pytest.raises(ValueError, match="starts at") as error:
+        DevsimField(
+            "device",
+            57,
+            [{"name": "top"}],
+            bounds={"z": (0.0, 50.0)},
+            field_directory=tmp_path,
+        )
+    assert str(path) in str(error.value)
+
+
+def test_load_and_query_use_identical_um_to_cm_division_at_nonzero_and_upper_faces(
+    tmp_path: Path,
+) -> None:
+    """Loading and runtime queries must use identical `/ 1e4` conversion at boundary limits."""
+    # 3..53 um: low = 3*1e-4 + tol exceeds 3/1e4 + tol by 1 ULP -> rejected at load.
+    _solved(tmp_path, ["z"])
+    hi = 53.0 / 1e4
+    edge_lo = 3.0 * 1e-4 + hi * 1e-12
+    for name in FILES:
+        path = tmp_path / name
+        stored = pickle.loads(path.read_bytes())
+        stored["points"] = [edge_lo, hi]
+        path.write_bytes(pickle.dumps(stored))
+    with pytest.raises(ValueError, match="starts at"):
+        DevsimField(
+            "device",
+            57,
+            [{"name": "top"}],
+            bounds={"z": (3.0, 53.0)},
+            field_directory=tmp_path,
+        )
+
+    # 0..48 um: high = 0.0047999999999952 satisfies 48/1e4 <= high + tol -> accepted & readable.
+    _solved(tmp_path, ["z"])
+    upper_hi = 0.0047999999999952
+    for name in FILES:
+        path = tmp_path / name
+        stored = pickle.loads(path.read_bytes())
+        stored["points"] = [0.0, upper_hi]
+        stored["values"] = [1.0, 0.0] if "weightingfield" in name or "Potential" in name else [7.0, 7.0]
+        path.write_bytes(pickle.dumps(stored))
+    field = DevsimField(
+        "device",
+        57,
+        [{"name": "top"}],
+        bounds={"z": (0.0, 48.0)},
+        field_directory=tmp_path,
+    )
+    assert field.get_doping(0.0, 0.0, 48.0) == pytest.approx(7.0, rel=1e-12, abs=0)
+    assert field.get_w_p(0.0, 0.0, 48.0, 0) == 0.0
+    assert math.isfinite(field.get_e_field(0.0, 0.0, 48.0)[2])
