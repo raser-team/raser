@@ -56,7 +56,7 @@ Limitations: `write_laser_currents` calls `CalCurrentLaser` with `diffusion=Fals
 
 ### Execution Steps and Built-in Constants
 
-A job for a single `tct` scan point executes all eight stages in the following order:
+In the current implementation, a job for a single `tct` scan point runs the `current` and `readout` slices on top of a pre-solved shared field (without a separate `deposit` slice):
 
 1. **Prepare the shared field (`field`)**: the jobs do not solve the field. Run `raser field <device>` first (e.g. `raser field NJU-PiN`) to store the field matching the current device, bias `voltage` ($\text{V}$), and irradiation fluence `irradiation_flux` ($\text{cm}^{-2}$, $1\ \text{MeV}$ neutron-equivalent fluence) in `<project>/field/nodes/<node>/` (carrying a `.part` suffix while writing, and containing `node.json`); when the `current` stage finds no such field node it stops with ``no field of <device> ready for this run: solve it with `raser field <device>` ``.
 2. **Generate laser carrier groups (inside the `current` stage)**: the `current` stage constructs `Detector` from the device file and `LaserInjection` from the laser component, and prints one line naming the laser component, its direction of incidence, its wavelength and the place of the focus (absolute coordinates in $\mu\text{m}$ and `fx_rel`, `fy_rel`, `fz_rel`). For each active absorption mechanism (single-photon when $\alpha \ne 0$, plus two-photon when `tech == "TPA"`), it evaluates the total pair count $N_{\text{tot}}$ by trapezoidal integration over $\lceil 50 L / \min(L, l_R, 10^6/\alpha) \rceil + 1$ sample points along the full optical path $L$. The beam cross section is partitioned into `4` equal-fraction concentric rings (normalized radii $\rho_r = \sqrt{-\ln(1 - (r + 0.5)/4)/k}$, $r = 0, 1, 2, 3$, with $k = 2$ for single-photon and $k = 4$ for two-photon) and `8` equal-angle sectors ($\phi_m = (m + 0.5)\pi/4$, $m = 0, \dots, 7$), yielding `32` cells per slab, and sliced along the beam path into $N_{\text{slab}} = \lceil \max(N_{\text{tot}} / \text{pairs\_per\_group},\, \text{groups}) / 32 \rceil$ equal-fraction slabs. At the center of each cell lying within the lateral device boundaries, a carrier group carrying $N_{\text{tot}} / (32 N_{\text{slab}})$ electron-hole pairs is placed at time `central_time` ($\text{s}$), handed straight to the drift of the next step without a `deposit` node; once they have drifted, `draw_nocarrier3D` and `draw_nocarrier2D` draw the initial carrier distribution plots in `plots/` of the `current` node.
@@ -83,9 +83,8 @@ The built-in constants in `tct` are listed below:
 
 ### Stages
 
-- [`field`](../stages/field.md): solves or reuses the electric field, weighting field, and device equivalent circuit parameters of the device under test at the target bias and irradiation fluence under `<project>/field/nodes/<node>/`.
-- [`deposit`](../stages/deposit.md): reads the laser component, generates laser-injected electron-hole pair carrier groups at each focal position via Eqs. (1)–(4), writes `deposit.h5`, and draws initial carrier distribution plots.
-- [`current`](../stages/current.md): reads the laser carrier groups in `deposit.h5`, drifts them in the solved field without diffusion, convolves them with the Gaussian laser temporal envelope via Eq. (5), and writes `current.h5` and current waveform plots.
+- [`field`](../stages/field.md): pre-solved or reused via `raser field <device>` under `<project>/field/nodes/<node>/` for the electric field, weighting field, and device equivalent circuit parameters at the target bias and irradiation fluence.
+- [`current`](../stages/current.md): reads the laser component, generates the laser carrier groups inside the stage via Eqs. (1)–(4), drifts them in the solved field without diffusion, convolves them with the Gaussian laser temporal envelope via Eq. (5), and writes `current.h5`, the initial carrier distribution plots, and the current waveform plots directly without a separate `deposit.h5`.
 - [`readout`](../stages/readout.md): feeds the convolved induced current into the device equivalent circuit and front-end amplifier chain, solves output voltage waveforms with `ngspice` and adds circuit thermal noise, and writes `readout.h5`.
 - [`digitizer`](../stages/digitizer.md): converts analog waveforms into quantized-code digital waveforms according to the analog bandwidth, sampling rate, and quantization bit depth of the digitizer component (default `MXR608A`), and writes `digitizer.h5`.
 - [`trigger`](../stages/trigger.md): selects recorded events according to the trigger conditions and writes the `event` (`int64`) dataset of event IDs to `trigger.h5`.
@@ -104,10 +103,13 @@ The built-in constants in `tct` are listed below:
 
 `tct` and [`signal`](signal.md) are separated by scan axis: when scanning the laser position relative to the device (`fx_rel`, `fy_rel`, `fz_rel`), use `tct`; when scanning properties of the laser itself (pulse energy `pulse_energy`, wavelength `wavelength`) or device settings (bias `voltage`, irradiation fluence `irradiation_flux`), use [`signal`](signal.md).
 
-Run `tct` on the device under test with the laser component and position scan list written in the `deposit` section of `config.json` (for example, `"laser": {"name": "PIL037_top_SiC", "fz_rel": [0.1, 0.3, 0.5, 0.7, 0.9]}` to scan the focal depth fraction `fz_rel` relative to device thickness):
+Before running `tct`, solve the shared field at the matching bias and irradiation fluence with `raser field`, then select the laser component and position scan list in the `deposit` section of `config.json` (for example, `"laser": {"name": "PIL037_top_SiC", "fz_rel": [0.1, 0.3, 0.5, 0.7, 0.9]}` to scan the focal depth fraction `fz_rel` relative to device thickness) and run:
 
 ```bash
+raser field <device>
 raser tct <device>
+# For example:
+raser field NJU-PiN
 raser tct NJU-PiN
 ```
 
@@ -156,14 +158,13 @@ All other parameters (`4` concentric rings $\times$ `8` sectors for laser cross-
 
 ## Outputs
 
-Each laser position is a scan point, and stage outputs are stored under `<project>/tct/` just as in [`signal`](signal.md) (see [Architecture Overview](../architecture.md#results)): underlying nodes are stored in `<project>/tct/nodes/<stage>/<node>/` (containing the stage output files, stage plots, and `node.json`; one node per job from `deposit` through `reconstruction`, and one node per scan point for `analysis`), accessed through the `<project>/tct/points/<point>/<stage>/<job>` symlink views (`points/<point>/field` and `points/<point>/analysis` are each a single symlink) and `<project>/tct/points.json`, and [`analysis`](../stages/analysis.md) writes per-point results and distribution plots in each point's `analysis` node and writes the cross-position summary table and trend plots of collected charge and signal versus focal position under `<project>/tct/analysis/`. Device shared field nodes are stored under `<project>/field/nodes/<node>/`.
+Each laser position is a scan point, and slice outputs are stored under `<project>/tct/` (see [Architecture Overview](../architecture.md#results)): underlying nodes are stored in `<project>/tct/nodes/<stage>/<node>/` (the current implementation writes `current` and `readout` slice nodes without a separate `deposit` node, containing the stage output files, stage plots, and `node.json`), accessed through the `<project>/tct/points/<point>/<stage>/<job>` symlink views and `<project>/tct/points.json`. Device shared field nodes are stored under `<project>/field/nodes/<node>/`.
 
 ### Data Files
 
 | Path | Writer Stage | Content and Main Fields | Unit |
 | --- | --- | --- | --- |
-| `nodes/deposit/<node>/deposit.h5` | [`deposit`](../stages/deposit.md) | Laser-injected carrier groups (recorded as event `event = 0`): attributes `generated_events`, `recorded_events`, `emission_probability` (`1.0` for sources without an emission distribution); datasets `event`, `count`, `detector`, `x`/`y`/`z`, `x_start`/`y_start`/`z_start`, `t`, `t_fwhm`, `e`, `pairs` | Coordinates $\mu\text{m}$, time $\text{s}$, energy $\text{MeV}$, `pairs` in pairs |
-| `nodes/current/<node>/current.h5` | [`current`](../stages/current.md) | Induced-current file after convolution with the pulse temporal envelope: attributes `electrodes`, `dt`; datasets `event`, `t0`, `count`, `pairs`, `sensitive_pairs`, `carriers_without_field`, `charge`, `stored`, `index`, `current` | `dt`, `t0` in $\text{s}$; `charge` in $\text{C}$; `current` in $\text{A}$; `pairs` in pairs |
+| `nodes/current/<node>/current.h5` | [`current`](../stages/current.md) | Induced-current file after drifting the laser carrier groups and convolving with the pulse temporal envelope: attributes `electrodes`, `dt`; datasets `event`, `t0`, `count`, `pairs`, `sensitive_pairs`, `carriers_without_field`, `charge`, `stored`, `index`, `current` | `dt`, `t0` in $\text{s}$; `charge` in $\text{C}$; `current` in $\text{A}$; `pairs` in pairs |
 | `nodes/readout/<node>/readout.h5` | [`readout`](../stages/readout.md) | Output voltage waveform solved through the device equivalent circuit and front-end amplifier chain: attributes `electrodes`, `dt`, `pulse_edge`, `device_circuit`; datasets `event`, `t0`, `count`, `stored`, `index`, `voltage` | `dt`, `t0` in $\text{s}$; `voltage` in $\text{V}$ |
 | `nodes/digitizer/<node>/digitizer.h5` | [`digitizer`](../stages/digitizer.md) | Digitized quantized-code waveform: attributes `electrodes`, `sampling_period`, `lsb_V`, `offset_V`, `bits`, `pulse_edge`, `device`; datasets `event`, `t0`, `count`, `stored`, `index`, `clipped`, `code` (`int16`) | `sampling_period`, `t0` in $\text{s}$; `lsb_V`, `offset_V` in $\text{V}$; `bits` in bits; `code` dimensionless |
 | `nodes/trigger/<node>/trigger.h5` | [`trigger`](../stages/trigger.md) | Triggered recorded events: dataset `event` (`int64`, event IDs of recorded events) | dimensionless |

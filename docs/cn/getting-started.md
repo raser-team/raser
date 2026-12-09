@@ -70,7 +70,7 @@ readout 把感应电流送进器件的等效电路，再经过前端放大器，
 
 ![SantaCruz 放大器原理图](../images/readout/schematic-SantaCruz.png)
 
-放大器的噪声也在这一步算出来，叠在输出波形上。上面这张单级 SantaCruz 原理图不是由 `raser signal` 产出的：在副本（见第 5 节）的 `config.json` 里把 `readout.amplifier` 设为 `"SantaCruz"`，再运行 `raser readout --draw schematic work/my-PiN/signal`，写入 `work/afe/SantaCruz/plots/schematic.png`。直接对示例运行 `raser readout --draw schematic examples/HPK-Si-PiN/signal`，画出的是整条链 `SantaCruz+Gali52+Termination50` 三个并排的子电路，写入 `work/afe/SantaCruz+Gali52+Termination50/plots/schematic.png`。
+放大器的噪声也在这一步算出来，叠在输出波形上。上面这张单级 SantaCruz 原理图不是由 `raser signal` 产出的：可先用 `raser new --from HPK-Si-PiN work/santacruz-schematic` 建一个独立副本，把其中的 `readout.amplifier` 设为 `"SantaCruz"` 后运行 `raser readout --draw schematic work/santacruz-schematic/signal`，写入 `work/afe/SantaCruz/plots/schematic.png`（不要改第 5 节用于仿真的 `work/my-PiN`，仿真读出要求链末为终端负载）。直接对示例运行 `raser readout --draw schematic examples/HPK-Si-PiN/signal`，画出的是整条链 `SantaCruz+Gali52+Termination50` 三个并排的子电路，写入 `work/afe/SantaCruz+Gali52+Termination50/plots/schematic.png`。
 
 ### 4.4 digitizer
 
@@ -100,7 +100,7 @@ analysis 汇总所有事例。示例默认每个作业 `1` 个事例，上面的
 
 各种定时方法给出的时刻相对真实沉积时刻的差。仿真知道每个事例真实的沉积时刻，所以能这样算出时间分辨；实验里拿不到真实时刻，要测时间分辨得用参考器件，见 timeres。
 
-每一步的结果按扫描点放在 `examples/HPK-Si-PiN/signal/points/<点名>/<环节>/` 下，每个点的统计结果和上面三张分布图在 `points/<点名>/analysis/` 里（图在其中的 `plots/` 下，不扫描时点名是 `default`）；至少两个扫描点完成 `analysis` 后才创建跨点结果目录 `examples/HPK-Si-PiN/signal/analysis/`，放趋势图，存放方式见 [architecture.md](architecture.md#结果)。
+首次运行的每一步结果按扫描点放在 `examples/HPK-Si-PiN/signal/points/<点名>/<环节>/` 下（不扫描时点名是 `default`），各点统计在 `points/<点名>/analysis/` 下；上面三张分布图来自两点扫描副本的 `work/my-PiN/signal/points/voltage_200/analysis/plots/`，该次扫描的跨点趋势图位于 `work/my-PiN/signal/analysis/`（跨点结果目录只有在至少两个扫描点完成 `analysis` 后才创建），存放方式见 [architecture.md](architecture.md#结果)。
 
 ## 5. 建自己的 project
 

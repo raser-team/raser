@@ -70,7 +70,7 @@ Induced current on the readout electrode for the same event: electron component,
 
 ![SantaCruz amplifier schematic](../images/readout/schematic-SantaCruz.png)
 
-Amplifier noise is also computed in this step and superimposed on the output waveform. The single-stage SantaCruz schematic above is not produced by `raser signal`: set `readout.amplifier` to `"SantaCruz"` in the `config.json` of the copy (see Section 5), then run `raser readout --draw schematic work/my-PiN/signal`, which writes `work/afe/SantaCruz/plots/schematic.png`. Run directly on the example, `raser readout --draw schematic examples/HPK-Si-PiN/signal` draws the whole chain `SantaCruz+Gali52+Termination50` as three subcircuits side by side and writes `work/afe/SantaCruz+Gali52+Termination50/plots/schematic.png`.
+Amplifier noise is also computed in this step and superimposed on the output waveform. The single-stage SantaCruz schematic above is not produced by `raser signal`: make a separate copy with `raser new --from HPK-Si-PiN work/santacruz-schematic`, set `readout.amplifier` to `"SantaCruz"` there, and run `raser readout --draw schematic work/santacruz-schematic/signal`, which writes `work/afe/SantaCruz/plots/schematic.png` (keep the three-stage chain in Section 5's `work/my-PiN`, because readout simulation requires a terminal load at the end of the chain). Run directly on the example, `raser readout --draw schematic examples/HPK-Si-PiN/signal` draws the whole chain `SantaCruz+Gali52+Termination50` as three subcircuits side by side and writes `work/afe/SantaCruz+Gali52+Termination50/plots/schematic.png`.
 
 ### 4.4 digitizer
 
@@ -100,7 +100,7 @@ Pulse amplitude of recorded events; the dashed line is the amplitude threshold.
 
 Difference between the times given by various timing methods and the true deposition time. Because simulation knows each event's true deposition time, time resolution can be computed this way; in an experiment the true time is unavailable, so measuring time resolution requires a reference device—see `timeres`.
 
-The results of each step are organized by scan point under `examples/HPK-Si-PiN/signal/points/<point>/<stage>/`, and the statistics of each point and the three distributions above are in `points/<point>/analysis/` (the figures in `plots/` there; the point is named `default` when nothing is scanned); the cross-point result folder `examples/HPK-Si-PiN/signal/analysis/`, holding the trend plots, is created only once at least two scan points have finished `analysis`; see [architecture.md](architecture.md#results) for how they are stored.
+For the first run, the results of each step are organized by scan point under `examples/HPK-Si-PiN/signal/points/<point>/<stage>/` (the point is named `default` when nothing is scanned), with per-point statistics under `points/<point>/analysis/`; the three distributions above come from the two-point scan copy at `work/my-PiN/signal/points/voltage_200/analysis/plots/`, and its cross-point trend plot lies in `work/my-PiN/signal/analysis/` (the cross-point result folder is created only once at least two scan points have finished `analysis`); see [architecture.md](architecture.md#results) for how they are stored.
 
 ## 5. Creating Your Own Project
 
