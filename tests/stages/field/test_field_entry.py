@@ -140,6 +140,38 @@ def test_a_field_folder_run_in_is_the_project_of_its_device(
     assert not work.exists()
 
 
+@pytest.mark.parametrize("given", ["absolute", "../../custom"])
+def test_raser_project_path_comes_before_the_field_folder_run_in(
+    work: Path,
+    started: list[dict[str, Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    given: str,
+) -> None:
+    # The folder run in is the field of the device, and RASER_PROJECT_PATH
+    # chooses another project, as an absolute path or relative to the folder
+    # run in: the chosen one holds the config, the nodes and the jobs, as
+    # active_project_root of the lifecycle takes it.
+    mine = tmp_path / "mine"
+    _write(mine / "field", FIRST)
+    before = {path: path.read_bytes() if path.is_file() else None for path in mine.rglob("*")}
+    custom = (tmp_path / "custom").resolve()
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(custom) if given == "absolute" else given)
+    monkeypatch.chdir(mine / "field")
+
+    assert main(["field", DEVICE]) == 0
+
+    assert _config(custom / "field") == FIRST
+    # Red with the folder run in first: the job ran in mine/field. Red with
+    # the relative path kept: a job on a node that starts elsewhere would
+    # read its run.json and nodes from another folder.
+    assert [job["project"] for job in started] == [str(custom)]
+    assert started[0]["folder"].is_absolute()
+    assert started[0]["folder"].is_relative_to(custom / "field")
+    assert {path: path.read_bytes() if path.is_file() else None for path in mine.rglob("*")} == before
+    assert not work.exists()
+
+
 def test_a_field_folder_of_another_device_is_not_its_project(
     work: Path, started: list[dict[str, Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -583,20 +583,22 @@ def _refuse_experiment_import(kwargs, folder):
 def project_of(target):
     """The project of `raser field <target>`, which holds its config.json,
     the device it reads, its nodes and its points. A target written as a
-    path: that of supports.paths. A bare device name: the project of the
-    field folder the command runs in when its config.json is the field of
-    that device; else the project RASER_PROJECT_PATH gives; else that of the
+    path: that of supports.paths. A bare device name: the project
+    RASER_PROJECT_PATH gives, when it is set; else the project of the field
+    folder the command runs in when its config.json is the field of that
+    device; else that of the
     name, work/<name>, examples/<name> or ./<name>, but work/<name> for an
     example without a field of its own: nothing is written into examples/."""
     if paths.is_path_input(target):
         return paths.infer_project_root(target)
+    explicit = os.environ.get("RASER_PROJECT_PATH")
+    if explicit:
+        return Path(explicit).expanduser().resolve()
     here = Path.cwd()
     if here.name == "field" and (here / "config.json").is_file():
         config = json.loads((here / "config.json").read_text())
         if config.get("workflow") == WORKFLOW.name and config.get("device") == target:
             return here.parent
-    if os.environ.get("RASER_PROJECT_PATH"):
-        return paths.project_root()
     project = paths.project_of(target)
     examples = paths.examples_root()
     if examples is not None and project.parent == examples and not (project / "field" / "config.json").is_file():
