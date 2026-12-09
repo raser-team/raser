@@ -81,7 +81,8 @@ flowchart LR
 | `bias` | 无（常规器件必填） | `voltage` 为 `V` | 偏置对象，含施加偏压的电极名 `"electrode"` 和偏置电压 `"voltage"`；`direct_edep: true` 时可省略（写出时忽略） |
 | `temperature` | 无（必填） | `K` | 探测器工作温度 $T$ |
 | `doping` | 无（场求解与纯扩散收集必填） | `cm^-3` | 掺杂对象，场求解读取沿深度（网格坐标单位 `cm`）的 `"Acceptors"`、`"Donors"` 表达式及可选辐照附加项 `"Acceptors_ir"`、`"Donors_ir"`；纯扩散收集读取数值型 `"Donors"`、`"Acceptors"` |
-| `irradiation` | 缺省时 `irradiation_model` 为 `None`、`irradiation_flux` 为 `0` | `irradiation_flux` 为 `neq/cm^2` | 辐照对象，给出时须同时含缺陷模型 `"irradiation_model"`（`"XingChen"`、`"Perugia"`、`"Schwandt"`、`"CommonDefect"`）和辐照注量 `"irradiation_flux"` |
+| `irradiation` | 缺省时 `irradiation_model` 为 `None`、`irradiation_flux` 为 `0` | `irradiation_flux` 为 `neq/cm^2` | 辐照对象，给出时须同时含缺陷模型 `"irradiation_model"`（`"Perugia"`、`"Schwandt"`、`"CommonDefect"`）和辐照注量 `"irradiation_flux"` |
+| `bandgap_narrowing` | `null`（使用 `"Schwandt"` 且未显式写出时自动取 `"Slotboom"`） | 无 | 硅禁带变窄模型名称，可选 `null` 或 `"Slotboom"`（仅 `"Si"` 支持且需 $T \ge 250\ \text{K}$）；`"Schwandt"` 下显式写非 `"Slotboom"`（含显式 `null`）、非 `"Si"` 写 `"Slotboom"` 或 $T < 250\ \text{K}$ 时抛出 `ValueError` |
 | `enable_trapping` | 缺省时按 `irradiation_model` 是否非 `None` | 无 | 为真时载流子按场里的俘获率被俘获，写了就与 `irradiation_model` 无关 |
 | `enable_lifetime_decay` | `False` | 无 | 为真时载流子按 `electron_lifetime`、`hole_lifetime` 作有限寿命衰减 |
 | `electron_lifetime`, `hole_lifetime` | 无（`enable_lifetime_decay` 为真时必填） | `s` | 电子、空穴的寿命，大于 `0` |
@@ -206,7 +207,7 @@ flowchart LR
 | `HPK-Si-PiN` | Si `planar` 器件（$1300 \times 1300 \times 50\ \mu\text{m}$，1D） | HPK（Hamamatsu Photonics）硅 PiN，厂家真实；具体型号待补 | [快速入门](../getting-started.md) 与 `examples/HPK-Si-PiN/`（[`signal`](../bench/signal.md) 等示例默认器件） |
 | `IMB-CNM-iLGAD` | Si `ilgad_planar` 器件（$10000 \times 10000 \times 285\ \mu\text{m}$，1D；$285\ \mu\text{m}$ 高阻 p 型衬底加一维理想化增益层） | A. Doblas et al., *Sensors* 23 (2023) 3450, `arXiv:2202.01552` | |
 | `ITk-md8` | Si `planar` 器件（$8000 \times 8000 \times 320\ \mu\text{m}$，1D，配 `"Schwandt"` 辐照模型） | ATLAS ITk MD8 硅平面二极管（组件型号 `ITk-md8`）；厚度见 arXiv:2504.20755 第 2 节 | |
-| `ITk-Si-strip` | Si `strip` 器件（$96791 \times 48000 \times 305\ \mu\text{m}$，$1282$ 条，间距 $75.5\ \mu\text{m}$，配 `"XingChen"` 辐照模型） | ATLAS ITk 硅微条探测器（组件型号 `ITk-Si-strip`） | |
+| `ITk-Si-strip` | Si `strip` 器件（$96791 \times 48000 \times 305\ \mu\text{m}$，$1282$ 条，间距 $75.5\ \mu\text{m}$，配 `"Schwandt"` 辐照模型） | ATLAS ITk 硅微条探测器（组件型号 `ITk-Si-strip`） | |
 | `LBNL-SiC-AC-LGAD` | SiC `lgad_pixel` 器件（$1000 \times 1000 \times 75.8\ \mu\text{m}$，1D 场；阻性层切成 $20 \times 20$ 个 $50\ \mu\text{m}$ 的 RC 格点，4 个 $100\ \mu\text{m}$ 电极经 $0.3\ \mu\text{m}$ 氧化层交流耦合，间距 $500\ \mu\text{m}$，外圈接地） | LBNL / NCSU / BNL 合作：T. Yang et al., `arXiv:2610.27535`；层结构见 IEEE Electron Device Lett. 46 (2025) 845, doi:10.1109/LED.2025.3548509；文献值：P++ 层 $0.3\ \mu\text{m}$、$10^{20}\ \text{cm}^{-3}$，增益层 $0.5\ \mu\text{m}$、标称 $4 \times 10^{17}\ \text{cm}^{-3}$，漂移层 $75\ \mu\text{m}$、约 $2 \times 10^{14}\ \text{cm}^{-3}$；文献实测值：$500\ \text{V}$ 下增益 7 到 8。库里取的值：增益层的施主取 $3.6 \times 10^{17}\ \text{cm}^{-3}$，是标称值的 90%；这个比例是假设，文献没有给出激活浓度的实测值。取它的理由是算出来的：用 Hatakeyama 系数，标称值在约 $330\ \text{V}$ 就击穿，而 $3.6 \times 10^{17}\ \text{cm}^{-3}$ 在 $500\ \text{V}$ 给体区产生的电子空穴对 6.7 倍的增益。估算值：阻性层方阻 $630\ \Omega$ 按掺杂估算，未有实测；缓冲层 $10^{18}\ \text{cm}^{-3}$、衬底 $10^{19}\ \text{cm}^{-3}$、氧化层相对介电常数 3.9 是假设 | [`signal`](../bench/signal.md)：`raser signal LBNL-SiC-AC-LGAD`，电流按 RC 格点给出，读出在四个电极上 |
 | `NJU-PiN` | SiC `planar` 器件（$5000 \times 5000 \times 100\ \mu\text{m}$，1D/2D） | 南京大学（NJU）4H-SiC PiN（组件型号 `NJU-PiN`） | [`signal`](../bench/signal.md)、[`tct`](../bench/tct.md) 碳化硅示例器件；[`bmos`](../apps/bmos.md) |
 | `pCT_tracker` | Si `pixel` 器件（`88008 × 349980 × 400 um`、`386 × 1535` 像素、两个方向的间距均为 `228 um`，像素阵列覆盖整个横截面） | 头模追踪器模型 | [`head_phantom`](deposit.md) 的六个追踪器槽位 |

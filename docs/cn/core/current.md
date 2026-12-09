@@ -144,9 +144,9 @@ $E_z > 0$ 时电子向小 $z$ 漂移、$b = z_0$；$E_z < 0$ 时电子向大 $z$
 
 一维稳态双载流子倍增积分见文献 [7]。碰撞电离系数由 `Material(material, avalanche_model=avalanche_model).cal_coefficient` 提供，与场求解是同一个式子，具体公式与参数见 [model.md](model.md)，支持四种模型：
 
-- `"vanOverstraeten"`（Si 缺省）：van Overstraeten–de Man 分段 Chynoweth 定律，场强低于 $1.75\times 10^5\ \text{V/cm}$ 时置零 [8]；经光学声子能量 $\hbar\omega = 0.063\ \text{eV}$ 引入的温度因子，物理来源见 [12]，这种写法取自 [13]。
+- `"vanOverstraeten"`（Si 缺省）：van Overstraeten–de Man 分段 Chynoweth 定律 [8]（$1.75\times 10^5\ \text{V/cm}$ 以下平滑外推，仅 $E \le 10^3\ \text{V/cm}$ 处截零以防除零）；温度因子 $\gamma(T)$ 基于 Crowell & Sze [12] 的声子平均自由程关系（$\hbar\omega = 0.063\ \text{eV}$）由 $a, b \propto 1/\lambda$ 推导，详见 [model.md](model.md)。
 - `"Okuto"`（Si）：Okuto–Crowell 模型，场强不高于 $1.0\times 10^5\ \text{V/cm}$ 时置零 [9]。
-- `"Hatakeyama"`（4H-SiC 缺省）：Hatakeyama 各向异性模型，按相对 $\langle 0001\rangle$ 偏向 $\langle 11\bar{2}0\rangle$ 的 $4^\circ$ 偏轴角计算，场强不高于 $10^4\ \text{V/cm}$ 时置零 [10, 11]；经光学声子能量 $\hbar\omega = 0.19\ \text{eV}$ 引入的温度因子，物理来源见 [12]，取值见 [14]（原文只对电子给出，代码对空穴也取这个值）。
+- `"Hatakeyama"`（4H-SiC 缺省）：Hatakeyama 各向异性模型，按相对 $\langle 0001\rangle$ 偏向 $\langle 11\bar{2}0\rangle$ 的 $4^\circ$ 偏轴角计算，场强不高于 $10^4\ \text{V/cm}$ 时置零 [10, 11]；经光学声子能量 $\hbar\omega = 0.19\ \text{eV}$ 引入的温度因子，物理来源见 [12]，取值见 [13]（原文只对电子给出，代码对空穴也取这个值）。
 - `"Thornber"`（4H-SiC）：Thornber 形式，取 Konstantinov 的 4H-SiC 参数，式子见 [model.md](model.md) 式 (17)。
 
 ## 算法
@@ -471,5 +471,4 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 - [10] T. Hatakeyama, T. Watanabe, T. Shinohe, K. Kojima, K. Arai, N. Sano, “Impact ionization coefficients of 4H silicon carbide”, Appl. Phys. Lett. 85 (2004) 1380, doi:10.1063/1.1784520
 - [11] T. Hatakeyama, J. Nishio, C. Ota, T. Shinohe, “Physical modeling and scaling properties of 4H-SiC power devices”, Proc. Int. Conf. Simulation of Semiconductor Processes and Devices (SISPAD) (2005) 171, doi:10.1109/SISPAD.2005.201500
 - [12] C. R. Crowell, S. M. Sze, “Temperature dependence of avalanche multiplication in semiconductors”, Appl. Phys. Lett. 9 (1966) 242, doi:10.1063/1.1754731
-- [13] Synopsys, *Sentaurus Device User Guide*, Synopsys Inc., 碰撞电离的 van Overstraeten–de Man 模型一节
-- [14] T. Hatakeyama, “Measurements of impact ionization coefficients of silicon carbide for high voltage power devices”, Phys. Status Solidi A 206 (2009) 2284, doi:10.1002/pssa.200925213
+- [13] T. Hatakeyama, “Measurements of impact ionization coefficients of silicon carbide for high voltage power devices”, Phys. Status Solidi A 206 (2009) 2284, doi:10.1002/pssa.200925213

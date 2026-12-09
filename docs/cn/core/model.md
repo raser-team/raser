@@ -110,11 +110,11 @@ $$\mu_p(T, N_{\text{eff}}, E) = \frac{\mu_{LI,p}}{\Bigl[1 + \bigl(\mu_{LI,p} E /
 
 在高电场下，漂移载流子在自由程内获得的动能超过带隙电离阈值，与晶格碰撞激发出次级电子-空穴对，单位漂移路程上产生次级对的平均次数即为碰撞电离系数 $\alpha(E, T)$。代码实现四种模型：
 
-1. **van Overstraeten–de Man 模型（`"vanOverstraeten"`，`"Si"` 缺省）**：在 $E_0 = 4.0\times 10^5\ \text{V/cm}$ 处分段衔接高低场 Chynoweth 定律，场强低于测量拟合下限 $1.75\times 10^5\ \text{V/cm}$ 时置零，并通过光学声子能量 $\hbar\omega$ 引入温度缩放因子 $\gamma(T)$：
+1. **van Overstraeten–de Man 模型（`"vanOverstraeten"`，`"Si"` 缺省）**：在 $E_0 = 4.0\times 10^5\ \text{V/cm}$ 处分段衔接高低场 Chynoweth 定律，在原文拟合下限 $1.75\times 10^5\ \text{V/cm}$ 以下平滑外推（仅在数值下限 $E \le 10^3\ \text{V/cm}$ 处截零以防除零），并通过光学声子能量 $\hbar\omega$ 引入温度缩放因子 $\gamma(T)$：
 
 $$\gamma(T) = \frac{\tanh\bigl(\hbar\omega / (2 k T_0)\bigr)}{\tanh\bigl(\hbar\omega / (2 k T)\bigr)} \tag{11}$$
 
-$$\alpha(E, T) = \begin{cases} 0, & E < 1.75\times 10^5\ \text{V/cm} \\ \gamma(T)\,a_{\text{low}}\exp\!\left(-\dfrac{\gamma(T)\,b_{\text{low}}}{E}\right), & 1.75\times 10^5\ \text{V/cm} \le E \le E_0 \\ \gamma(T)\,a_{\text{high}}\exp\!\left(-\dfrac{\gamma(T)\,b_{\text{high}}}{E}\right), & E > E_0 \end{cases} \tag{12}$$
+$$\alpha(E, T) = \begin{cases} 0, & E \le 10^3\ \text{V/cm} \\ \gamma(T)\,a_{\text{low}}\exp\!\left(-\dfrac{\gamma(T)\,b_{\text{low}}}{E}\right), & 10^3\ \text{V/cm} < E \le E_0 \\ \gamma(T)\,a_{\text{high}}\exp\!\left(-\dfrac{\gamma(T)\,b_{\text{high}}}{E}\right), & E > E_0 \end{cases} \tag{12}$$
 
 2. **Okuto–Crowell 模型（`"Okuto"`，`"Si"` 备选）**：将前因子与临界场表示为相对参考温度 $T_0 = 300.0\ \text{K}$ 的线性温度函数，场强不高于 $1.0\times 10^5\ \text{V/cm}$ 时置零：
 
@@ -148,7 +148,7 @@ $$\alpha_n(E) = \frac{qE}{\epsilon_{in}}\exp\!\Bigl[-\frac{\epsilon_{in}E_R}{(qE
 
 | 模型 | 公共参数 | 载流子 | 载流子专属参数 |
 | --- | --- | --- | --- |
-| `"vanOverstraeten"` | $E_{\text{th}} = 1.75\times 10^5\ \text{V/cm}$，$E_0 = 4.0\times 10^5\ \text{V/cm}$，$\hbar\omega = 0.063\ \text{eV}$，$T_0 = 293.0\ \text{K}$ | 电子（`charges < 0`） | $a_{\text{low}} = 7.03\times 10^5\ \text{cm}^{-1}$，$a_{\text{high}} = 7.03\times 10^5\ \text{cm}^{-1}$，$b_{\text{low}} = 1.231\times 10^6\ \text{V/cm}$，$b_{\text{high}} = 1.231\times 10^6\ \text{V/cm}$ |
+| `"vanOverstraeten"` | $E_{\text{th}} = 10^3\ \text{V/cm}$（数值下限），$E_0 = 4.0\times 10^5\ \text{V/cm}$，$\hbar\omega = 0.063\ \text{eV}$，$T_0 = 293.0\ \text{K}$ | 电子（`charges < 0`） | $a_{\text{low}} = 7.03\times 10^5\ \text{cm}^{-1}$，$a_{\text{high}} = 7.03\times 10^5\ \text{cm}^{-1}$，$b_{\text{low}} = 1.231\times 10^6\ \text{V/cm}$，$b_{\text{high}} = 1.231\times 10^6\ \text{V/cm}$ |
 | `"vanOverstraeten"` | 同上 | 空穴（`charges > 0`） | $a_{\text{low}} = 1.582\times 10^6\ \text{cm}^{-1}$，$a_{\text{high}} = 6.71\times 10^5\ \text{cm}^{-1}$，$b_{\text{low}} = 2.036\times 10^6\ \text{V/cm}$，$b_{\text{high}} = 1.693\times 10^6\ \text{V/cm}$ |
 | `"Okuto"` | $E_{\text{th}} = 1.0\times 10^5\ \text{V/cm}$，$T_0 = 300.0\ \text{K}$，$\gamma_0 = 1.0$，$\delta = 2.0$ | 电子（`charges < 0`） | $a = 0.426\ \text{V}^{-1}$，$b = 4.81\times 10^5\ \text{V/cm}$，$c = 3.05\times 10^{-4}\ \text{K}^{-1}$，$d = 6.86\times 10^{-4}\ \text{K}^{-1}$ |
 | `"Okuto"` | 同上 | 空穴（`charges > 0`） | $a = 0.243\ \text{V}^{-1}$，$b = 6.53\times 10^5\ \text{V/cm}$，$c = 5.35\times 10^{-4}\ \text{K}^{-1}$，$d = 5.67\times 10^{-4}\ \text{K}^{-1}$ |
@@ -163,33 +163,73 @@ $$\alpha_n(E) = \frac{qE}{\epsilon_{in}}\exp\!\Bigl[-\frac{\epsilon_{in}E_R}{(qE
 - [field.md](field.md) 的 `DevsimField._integrate_planar_gain`（`src/raser/core/field/devsim_field.py`）调用 `Material(my_d.material, avalanche_model=my_d.avalanche_model).cal_coefficient(abs(E), ±1, my_d.temperature)`，沿一维中心深度剖面积分求取平板稳态倍增因子（供 [current.md](current.md) 的 `CalCurrentGain._build_planar_gain_carriers` 使用）；
 - [current.md](current.md) 的 `CalCurrentGain._build_local_gain_carriers`（`src/raser/core/current/cal_current.py`）调用 `Material(my_d.material, avalanche_model=my_d.avalanche_model).cal_coefficient(field, charge_sign, my_d.temperature)`，在多维场中沿原生载流子漂移路径分段积分碰撞电离系数。
 
-van Overstraeten–de Man 模型见文献 [4]，Okuto–Crowell 模型见文献 [5]，Hatakeyama 主轴参数与偏轴角合成公式见文献 [6, 7]，Thornber 形式见文献 [23]，它的 4H-SiC 参数见文献 [24]（数值核对自综述 [8] 收录的文献 [24] 参数表，文献 [24] 原文未核对）。经光学声子能量 $\hbar\omega$ 引入的温度因子 $\gamma(T)$ 的物理来源见文献 [16]；`"vanOverstraeten"` 用 $\hbar\omega = 0.063\ \text{eV}$ 的写法取自文献 [17]；`"Hatakeyama"` 的 $\hbar\omega = 0.19\ \text{eV}$ 见文献 [18]，原文只对电子给出，代码对空穴也取这个值。
+van Overstraeten–de Man 系数见文献 [4]（原文拟合范围下界为 $1.75\times 10^5\ \text{V/cm}$，上界摘要 p. 583 写 $6.0\times 10^5\ \text{V/cm}$、结论 p. 605 写 $6.40\times 10^5\ \text{V/cm}$；代码在 $1.75\times 10^5\ \text{V/cm}$ 以下平滑外推，仅在 $E \le 10^3\ \text{V/cm}$ 处截零以避免 $E=0$ 除零，该处 $\exp(-b/E)$ 在双精度浮点下已下溢为 $0$，不引入阶跃），Okuto–Crowell 模型见文献 [5]（式 (7)–(9) 与 Table 1 p. 163），Hatakeyama 主轴参数与偏轴角合成公式见文献 [6, 7]，Thornber 形式见文献 [23]，它的 4H-SiC 参数见文献 [24]（数值核对自综述 [8] 收录的文献 [24] 参数表，文献 [24] 原文未核对）。`"vanOverstraeten"` 的温度因子 $\gamma(T)$ 中，光学声子平均自由程温度依赖 $\lambda/\lambda_0 = \tanh(\varepsilon_r / (2 k T))$ 取自 Crowell & Sze [16] 式 (1)（p. 242），硅拉曼光学声子能量 $\hbar\omega = \varepsilon_r = 0.063\ \text{eV}$ 取自同文 Table I（p. 242）；将 $\gamma(T)$ 同时乘到 $a$ 与 $b$ 上是由 $a, b \propto 1/\lambda$ 推导得出，文献 [4] 与 [16] 原文均未写出这一显式乘积，且参考温度 $T_0 = 293.0\ \text{K}$ 在两篇原文中均未给出（文献 [16] Table I 取 $300\ \text{K}$）。`"Hatakeyama"` 的 $\hbar\omega = 0.19\ \text{eV}$ 见文献 [18]，原文只对电子给出，代码对空穴也取这个值。
 
-### 能带与本征载流子浓度
+### 能带、本征载流子浓度、热速度与禁带变窄
 
-非简并半导体在热平衡下的导带有效状态密度 $N_c(T)$ 与价带有效状态密度 $N_v(T)$ 按 $T^{1.5}$ 随温度增长，并与禁带宽度 $E_g$ 共同决定本征载流子浓度 $n_i(T)$：
+非简并半导体在热平衡下的导带有效状态密度 $N_c(T)$、价带有效状态密度 $N_v(T)$ 与禁带宽度 $E_g(T)$ 共同决定本征载流子浓度 $n_i(T)$：
 
-$$N_c(T) = N_{c0}\left(\frac{T}{T_{\text{ref}}}\right)^{1.5}, \qquad N_v(T) = N_{v0}\left(\frac{T}{T_{\text{ref}}}\right)^{1.5} \tag{18}$$
+$$n_i(T) = \sqrt{N_c(T)\,N_v(T)}\,\exp\!\left(-\frac{E_g(T)}{2 k T}\right) \tag{18}$$
 
-$$n_i(T) = \sqrt{N_c(T)\,N_v(T)}\,\exp\!\left(-\frac{E_g}{2 k T}\right) \tag{19}$$
+#### 硅的随温能带与热速度
+
+硅（`"Si"`）的本征禁带宽度采用 Varshni 形式 [25] 与 Thurmond 对硅的拟合参数 [26]（式 [21]、Table I 与 III）：
+
+$$E_{g0}(T) = E_{g0}(0) - \frac{\alpha T^2}{T + \beta}, \qquad E_{g0}(0) = 1.1700\ \text{eV},\quad \alpha = 4.73\times 10^{-4}\ \text{eV/K},\quad \beta = 636\ \text{K} \tag{19a}$$
+
+导带与价带有效状态密度采用 Green 1990 [17]（式 (2)–(9)、(13) 与 Table I、III）：
+
+$$N_c(T) = 2\left(\frac{2\pi m_{dc}^*(T)\,k T}{h^2}\right)^{3/2}\times 10^{-6}, \qquad m_{dc}^*(T) = \left(36\,m_l^*\,{m_t^*(T)}^2\right)^{1/3} \tag{19b}$$
+
+$$m_l^* = 0.9163\,m_0, \qquad m_t^*(T) = 0.1905\,m_0\,\frac{E_{g0}(0)}{E_{g0}(T)}$$
+
+$$N_v(T) = 2\left(\frac{2\pi m_0 k T}{h^2}\right)^{3/2}\left(\frac{m_{dv}^*(T)}{m_0}\right)^{3/2}\times 10^{-6}, \qquad \left(\frac{m_{dv}^*(T)}{m_0}\right)^{3/2} = \frac{a + bT + cT^2 + dT^3 + eT^4}{1 + fT + gT^2 + h_v T^3 + i_v T^4} \tag{19c}$$
+
+其中 $a = 0.4435870$、$b = 0.3609528\times 10^{-2}$、$c = 0.1173515\times 10^{-3}$、$d = 0.1263218\times 10^{-5}$、$e = 0.3025581\times 10^{-8}$、$f = 0.4683382\times 10^{-2}$、$g = 0.2286895\times 10^{-3}$、$h_v = 0.7469271\times 10^{-6}$、$i_v = 0.1727481\times 10^{-8}$（温度 $T$ 单位 $\text{K}$）。在 CODATA 2018 常数下，$300\ \text{K}$ 时 $E_{g0} = 1.1245\ \text{eV}$、$N_c = 2.857\times 10^{19}\ \text{cm}^{-3}$、$N_v = 3.105\times 10^{19}\ \text{cm}^{-3}$、$n_i = 1.068\times 10^{10}\ \text{cm}^{-3}$（与 Green 1990 Table I 一致）。
+
+硅的载流子热速度（`silicon_thermal_velocities(T)`）同样取自 Green 1990 [17]（式 (10)–(12) 与 Table I）：
+
+$$v_{\text{th},n}(T) = \sqrt{\frac{8 k T}{\pi m_{tc}^*(T)}}\times 100, \qquad m_{tc}^*(T) = \frac{4 m_l^*}{\left(1 + \sqrt{m_l^*/m_t^*(T)}\,\dfrac{\arcsin\delta}{\delta}\right)^2}, \qquad \delta = \sqrt{\frac{m_l^* - m_t^*(T)}{m_l^*}} \tag{19d}$$
+
+$$v_{\text{th},p}(T) = \sqrt{\frac{8 k T}{\pi m_{tv}^*}}\times 100, \qquad m_{tv}^* = 0.41\,m_0 \tag{19e}$$
+
+其中 $v_{\text{th},n}, v_{\text{th},p}$ 单位为 $\text{cm/s}$（$300\ \text{K}$ 时分别为 $2.046\times 10^7\ \text{cm/s}$ 与 $1.681\times 10^7\ \text{cm/s}$；Table I 的 $m_{tv}^* = 0.41\,m_0$ 覆盖 $100\text{–}300\ \text{K}$）。
+
+#### 硅的禁带变窄（`"Slotboom"`）
+
+硅的重掺杂禁带变窄模型 `"Slotboom"`（`BANDGAP_NARROWING["Si"]["Slotboom"]` 与 `slotboom_reference_shift_j(T)`）依据 Slotboom & de Graaff 1976 [27]（式 (18)–(19)）与 Slotboom 1977 [28]（式 (1)、(12)–(13)）：
+
+$$\Delta V_{g0}(N) = V_1\left(\ln\frac{N}{N_0} + \sqrt{\ln^2\frac{N}{N_0} + C}\right), \qquad V_1 = 9\ \text{meV},\quad N_0 = 10^{17}\ \text{cm}^{-3},\quad C = 0.5 \tag{19f}$$
+
+$$n_{i0,\text{Slotboom}}^2(T) = C_S T^3 \exp\!\left(-\frac{q V_{g0}}{k T}\right), \qquad C_S = 9.61\times 10^{32}\ \text{cm}^{-6}\text{K}^{-3},\quad V_{g0} = 1.206\ \text{eV} \tag{19g}$$
+
+$$\Delta E_{g,\text{ref}}(T) = 2 k T \ln\!\left(\frac{n_{i0,\text{Slotboom}}(T)}{n_{i0,\text{Green}}(T)}\right), \qquad \Delta E_g(N, T) = \Delta E_{g,\text{ref}}(T) + q\,\Delta V_{g0}(N) \tag{19h}$$
+
+有效禁带宽度为 $E_{g,\text{eff}}(N, T) = E_{g0}(T) - \Delta E_g(N, T)$，对应有效本征载流子浓度 $n_{ie}(N, T) = \sqrt{N_c N_v}\exp(-E_{g,\text{eff}}/(2kT)) = n_{i0,\text{Slotboom}}(T)\exp(q\Delta V_{g0}(N)/(2kT))$。式中 $N = \max(|N_D| + |N_A|, 1\ \text{cm}^{-3})$ 为节点总掺杂浓度（$\text{cm}^{-3}$）。Slotboom 1977 式 (1) 基于 $T \ge 250\ \text{K}$ 的线性带隙近似，因此当 `bandgap_narrowing` 为 `"Slotboom"` 且 $T < 250\ \text{K}$ 时抛出 `ValueError`，不作低温外推（低温器件需将 `bandgap_narrowing` 设为 `null`）。
+
+#### 4H-SiC 与金刚石的能带
+
+`"SiC"` 与 `"Diamond"` 仍采用常带隙与 $T^{1.5}$ 有效状态密度：
+
+$$N_c(T) = N_{c0}\left(\frac{T}{T_{\text{ref}}}\right)^{1.5}, \qquad N_v(T) = N_{v0}\left(\frac{T}{T_{\text{ref}}}\right)^{1.5} \tag{19i}$$
 
 其中：
 
 - $T$：温度，$\text{K}$；
-- $N_c(T), N_v(T)$：导带与价带有效状态密度，$\text{cm}^{-3}$；$N_{c0}, N_{v0}$ 为参考温度 $T_{\text{ref}}$（`"Si"` 与 `"Diamond"` 取 $300\ \text{K}$，`"SiC"` 取 $1\ \text{K}$）下的系数值；
-- $E_g$：不随温度变化的禁带宽度，$\text{J}$（由以 $\text{eV}$ 为单位的带隙乘以 CODATA 2018 元电荷 $1.602176634\times 10^{-19}\ \text{J/eV}$ 得到）；
-- $k$：玻尔兹曼常数，取 CODATA 2018 值 $1.380649\times 10^{-23}\ \text{J/K}$（对应 $8.617333262\times 10^{-5}\ \text{eV/K}$）；
+- $N_c(T), N_v(T)$：导带与价带有效状态密度，$\text{cm}^{-3}$；`"Diamond"` 取 $T_{\text{ref}} = 300\ \text{K}$，`"SiC"` 取 $T_{\text{ref}} = 1\ \text{K}$；
+- $E_g$：禁带宽度，$\text{J}$（由以 $\text{eV}$ 为单位的带隙乘以 CODATA 2018 元电荷 $1.602176634\times 10^{-19}\ \text{J/eV}$ 得到）；
+- $k$：玻尔兹曼常数，CODATA 2018 值 $1.380649\times 10^{-23}\ \text{J/K}$（对应 $8.617333262\times 10^{-5}\ \text{eV/K}$）；$h = 6.62607015\times 10^{-34}\ \text{J}\cdot\text{s}$；$m_0 = 9.1093837015\times 10^{-31}\ \text{kg}$；
 - $n_i(T)$：本征载流子浓度，$\text{cm}^{-3}$。
 
 各材料在 `BAND_STRUCTURE`（`band_structure.py`）中的公式与参数如下表：
 
-| 材料 | `N_c`（$\text{cm}^{-3}$） | `N_v`（$\text{cm}^{-3}$） | `E_g`（$\text{J}$） | $300\ \text{K}$ 下的 $N_c, N_v$（$\text{cm}^{-3}$） |
+| 材料 | `N_c`（$\text{cm}^{-3}$） | `N_v`（$\text{cm}^{-3}$） | `E_g`（$\text{J}$） | $300\ \text{K}$ 下的 $E_g$、$N_c$、$N_v$、$n_i$ |
 | --- | --- | --- | --- | --- |
-| `"Si"` | `2.82e19*pow(T/300, 1.5)` | `1.83e19*pow(T/300, 1.5)` | `1.12*1.602176634e-19` | $2.82\times 10^{19},\; 1.83\times 10^{19}$ |
-| `"SiC"` | `3.25e15*pow(T, 1.5)` | `4.8e15*pow(T, 1.5)` | `3.26*1.602176634e-19` | $1.69\times 10^{19},\; 2.49\times 10^{19}$ |
-| `"Diamond"` | `1.8e19*pow(T/300, 1.5)` | `1.5e19*pow(T/300, 1.5)` | `5.47*1.602176634e-19` | $1.80\times 10^{19},\; 1.50\times 10^{19}$ |
+| `"Si"` | Green 1990 式 (19b) | Green 1990 式 (19c) | Thurmond 1975 式 (19a) $\times q$ | $1.1245\ \text{eV}$，$2.857\times 10^{19}$，$3.105\times 10^{19}$，$1.068\times 10^{10}\ \text{cm}^{-3}$ |
+| `"SiC"` | `3.25e15*pow(T, 1.5)` | `4.8e15*pow(T, 1.5)` | `3.26*1.602176634e-19` | $3.26\ \text{eV}$，$1.69\times 10^{19}$，$2.49\times 10^{19}$，$7.59\times 10^{-9}\ \text{cm}^{-3}$ |
+| `"Diamond"` | `1.8e19*pow(T/300, 1.5)` | `1.5e19*pow(T/300, 1.5)` | `5.47*1.602176634e-19` | $5.47\ \text{eV}$，$1.80\times 10^{19}$，$1.50\times 10^{19}$，$1.69\times 10^{-27}\ \text{cm}^{-3}$ |
 
-该模型由 `band_structure.py` 中的 `_material` 构造为字典 `BAND_STRUCTURE[material]`，每项包含 `"N_c"`、`"N_v"`、`"E_g"`、`"n_i"` 四个关于自变量 `["T"]` 的 `Formula`。在调用关系上，[field.md](field.md) 的 `CreateSiliconConstant`、`CreateSiliconCarbideConstant`、`CreateDiamondConstant`（`src/raser/core/field/create_parameter.py`）对 `BAND_STRUCTURE[material]` 中的四个 `Formula` 调用 `.value(T=T)`，向 DEVSIM 区域写入参数 `N_c`、`N_v`、`E_g`、`n_i` 以及 `n1 = n_i`、`p1 = n_i`；本包 `incomplete_ionization.py` 的 `free_holes` 调用 `BAND_STRUCTURE[material]["N_v"].value(T=temperature_k)` 计算价带有效状态密度（供 [field.md](field.md) 的 `implanted_aluminium.py` 计算铝注入 4H-SiC 层方阻）。4H-SiC 的有效状态密度由 $N = 2 M_c (2\pi m^* k T / h^2)^{3/2}$ 按导带 $M_c = 3$ 个能谷（每谷 $0.37\,m_0$）与价带空穴 $1.0\,m_0$ 导出，见文献 [8]（第 6 节）。
+该模型由 `band_structure.py` 中的 `_material` 构造为字典 `BAND_STRUCTURE[material]`，每项包含 `"N_c"`、`"N_v"`、`"E_g"`、`"n_i"` 四个关于自变量 `["T"]` 的 `Formula`；另提供 `BANDGAP_NARROWING`（目前注册 `("Si", "Slotboom")`）、`SLOTBOOM_MIN_TEMPERATURE_K = 250.0`、`slotboom_reference_shift_j(temperature)` 与 `silicon_thermal_velocities(temperature)`。在调用关系上，[field.md](field.md) 的 `CreateSiliconConstant`、`CreateSiliconCarbideConstant`、`CreateDiamondConstant`（`src/raser/core/field/create_parameter.py`）对 `BAND_STRUCTURE[material]` 中的四个 `Formula` 调用 `.value(T=T)`；未启用禁带变窄时向 DEVSIM 区域写入参数 `N_c`、`N_v`、`E_g`、`n_i`、`n1 = n_i`、`p1 = n_i`，硅启用 `"Slotboom"` 时写入参数 `N_c`、`N_v`、`E_g0`、`n_i0` 并按式 (19f)–(19h) 创建节点模型 `TotalDoping`、`BandgapNarrowing`、`E_g`、`n_i`、`n1`、`p1`。本包 `incomplete_ionization.py` 的 `free_holes` 调用 `BAND_STRUCTURE[material]["N_v"].value(T=temperature_k)` 计算价带有效状态密度（供 [field.md](field.md) 的 `implanted_aluminium.py` 计算铝注入 4H-SiC 层方阻）。4H-SiC 的有效状态密度由 $N = 2 M_c (2\pi m^* k T / h^2)^{3/2}$ 按导带 $M_c = 3$ 个能谷（每谷 $0.37\,m_0$）与价带空穴 $1.0\,m_0$ 导出，见文献 [8]（第 6 节）。
 
 ### 杂质与不完全电离
 
@@ -262,8 +302,8 @@ $$\Gamma_{\text{TAT}}(E, F_{\text{sat}}) = \begin{cases} 2\sqrt{3\pi}\,\dfrac{E}
 - $\tau_n, \tau_p$：电子与空穴的 SRH 寿命，$\text{s}$；`SRH_LIFETIME` 中 `"Si"` 取 $\tau_n = 7\times 10^{-3}\ \text{s}$、$\tau_p = 7\times 10^{-3}\ \text{s}$，`"SiC"` 取 $\tau_n = 2.5\times 10^{-6}\ \text{s}$、$\tau_p = 0.5\times 10^{-6}\ \text{s}$，`"Diamond"` 取 $\tau_n = 5.6\times 10^{-7}\ \text{s}$、$\tau_p = 2.4\times 10^{-7}\ \text{s}$，均为与温度无关的定值；
 - $\Gamma_{\text{TAT}}$：陷阱辅助隧穿无量纲场增强因子（代码中为 `TAT_FIELD_ENHANCEMENT`）；
 - $E$：电场模长，$\text{V/cm}$；
-- $F_{\text{sat}}$：TAT 场增强饱和上限场强，$\text{V/cm}$，缺省取 `TAT_SATURATION_FIELD = 1e5` $\text{V/cm}$；
-- $F_\gamma$：TAT 特征场强，代码中固定为 `F_gamma = 3.9e4` $\text{V/cm}$；
+- $F_{\text{sat}}$：4H-SiC 的 TAT 场增强数值饱和上限场强，$\text{V/cm}$，缺省取 `TAT_SATURATION_FIELD = 1e5` $\text{V/cm}$（文献 [15] 原文没有饱和截断，该上限是本库为 4H-SiC 加入的数值保护）；
+- $F_\gamma$：4H-SiC 的 TAT 特征场强，代码中固定为 `F_gamma = 3.9e4` $\text{V/cm}$（文献 [15] 式 (A3) 仅给出理论式 $F_\Gamma = \sqrt{24\,m_0 m_t (kT)^3}/(q\hbar)$，其中 $m^* = m_0 m_t$ 为隧穿有效质量，对应量级约 $4\times 10^5\ \text{V/cm}$；`3.9e4` 为本库 4H-SiC 历史拟合值，未找到对应文献出处，不与硅 HPTM 随温计算的 $F_\Gamma(T)$ 混用）；
 - $\pi$：圆周率近似常数，代码中固定为 `pi = 3.14159`。
 
 `SRH`（自变量为 `["n", "p", "n_i", "n1", "p1", "tau_n", "tau_p"]` 的 `Formula`）、`SRH_LIFETIME`、`TAT_SATURATION_FIELD` 与 `TAT_FIELD_ENHANCEMENT`（自变量为 `["E", "F_sat"]` 的 `Formula`）均定义在 `recombination.py` 中。在调用关系上：
@@ -289,7 +329,7 @@ SRH 复合率公式见文献 [1]（第 1.5.4 节）与原始文献 [14]，Hurkx 
 | `x_step`, 采样点数 | — | — | — | `1000`, `1001` | $\text{V/cm}$, 点 | `material.py`（`Material.draw_velocity`），绘图的电场步长与采样点数（$0$ 至 $10^6\ \text{V/cm}$） |
 | `ELEMENTARY_CHARGE_C`, `BOLTZMANN_J_PER_K`, `BOLTZMANN_EV_PER_K`, `PLANCK_J_S`, `LIGHT_SPEED_M_S`, `ELECTRON_MASS_KG`, `VACUUM_PERMITTIVITY_F_PER_M`, `VACUUM_PERMITTIVITY_F_PER_CM` | — | — | — | `1.602176634e-19`, `1.380649e-23`, `8.617333262e-5`, `6.62607015e-34`, `2.99792458e8`, `9.1093837015e-31`, `8.8541878128e-12`, `8.8541878128e-14` | $\text{C}$, $\text{J/K}$, $\text{eV/K}$, $\text{J}\cdot\text{s}$, $\text{m/s}$, $\text{kg}$, $\text{F/m}$, $\text{F/cm}$ | `constants.py`，全包共用的 CODATA 2018 基本物理常数（$h$、$c$、$e$、$k$ 为 2019 SI 精确定义）；[field.md](field.md) 的 `create_parameter.py`、`physics_irradiation.py`、`physics_drift_diffusion.py`、`simple.py`、`conductive.py`、`circuit_parameters.py`、`implanted_aluminium.py`、`hemt_material_params.py`、`hemt_solver_2d_transport_v1.py`，[current.md](current.md) 的 `draw.py`、`drift.py`、`diffusion.py`，[analysis.md](analysis.md) 的 `collection.py`，[device.md](device.md) 的 `build_device.py`，[deposit.md](deposit.md) 的 `laser.py` 以及 `band_structure.py`、`material.py`、`impact_ionization.py` 从这里导入 |
 | `BOLTZMANN_EV_PER_K` | — | — | — | `8.617333262e-5` | $\text{eV/K}$ | `constants.py`，由 `impact_ionization.py` 导入并重导出（亦被 `incomplete_ionization.py` 导入），CODATA 2018 玻尔兹曼常数 |
-| `_VAN_OVERSTRAETEN` 阈值与常数 | $E_{\text{th}} = 1.75\times 10^5$，$E_0 = 4.0\times 10^5$，$\hbar\omega = 0.063$，$T_0 = 293.0$ | — | — | — | $\text{V/cm}$, $\text{V/cm}$, $\text{eV}$, $\text{K}$ | `impact_ionization.py`，van Overstraeten–de Man 碰撞电离阈值、高低场分界、光学声子能量与参考温度 |
+| `_VAN_OVERSTRAETEN` 阈值与常数 | $E_{\text{th}} = 10^3$，$E_0 = 4.0\times 10^5$，$\hbar\omega = 0.063$，$T_0 = 293.0$ | — | — | — | $\text{V/cm}$, $\text{V/cm}$, $\text{eV}$, $\text{K}$ | `impact_ionization.py`，van Overstraeten–de Man 碰撞电离数值下限、高低场分界、光学声子能量与参考温度 |
 | `OKUTO` 阈值与常数 | $E_{\text{th}} = 1.0\times 10^5$，$T_0 = 300.0$，`gamma = 1.0`，`delta = 2.0` | — | — | — | $\text{V/cm}$, $\text{K}$, 无量纲, 无量纲 | `impact_ionization.py`，Okuto–Crowell 碰撞电离阈值、参考温度与指数 |
 | `_HATAKEYAMA` 阈值与常数 | — | $E_{\text{th}} = 10^4$，`OFF_AXIS_DEG = 4.0`，$\hbar\omega = 0.19$，$T_0 = 300.0$ | — | — | $\text{V/cm}$, 度, $\text{eV}$, $\text{K}$ | `impact_ionization.py`，Hatakeyama 碰撞电离阈值、偏轴角、光学声子能量与参考温度 |
 | `THORNBER_PARAMETERS["Konstantinov"]` 常数 | — | $E_R = 0.36$，$\epsilon_{in} = 10$，$\epsilon_{ip} = 7$，$\lambda_n = 2.99\times 10^{-7}$，$\lambda_p = 3.25\times 10^{-7}$ | — | — | $\text{eV}$, $\text{eV}$, $\text{eV}$, $\text{cm}$, $\text{cm}$ | `impact_ionization.py`，4H-SiC Thornber 碰撞电离模型参数 |
@@ -311,7 +351,7 @@ SRH 复合率公式见文献 [1]（第 1.5.4 节）与原始文献 [14]，Hurkx 
 4. **DEVSIM 符号表达式生成（`Formula.devsim(in_conditions=None, **variables)`）**：首先核对 `set(variables) == set(self.variables)`，不一致时抛出 `ValueError: the formula takes <self.variables>, not <tuple(variables)>`。
    - 若传入了 `in_conditions` 字典，先对 `self.text` 调用 `_substitute_in_conditions(self.text, in_conditions)`：递归定位每一层 `ifelse(condition, if_true, if_false)`（括号不匹配或参数非 3 个时同样抛出 `ValueError`），**仅在第一个参数 `condition` 内**用 `_substitute` 将变量名替换为 `in_conditions` 给定的表达式；
    - 随后对整个表达式调用 `_substitute(..., variables)`，将其余位置的自变量名替换为求解器变量名或表达式。
-   - 这一步用于处理 DEVSIM 边模型中的零场保护（[field.md](field.md) 的 `physics_avalanche.py` 传入 `in_conditions={"E": "abs(ElectricField)"}`、`E="abs(ElectricField)+1"`）：DEVSIM 求值 `ifelse` 时会同时计算两个分支，分支内的 `b / E` 用 `abs(ElectricField)+1` 避免除以零，而条件判断中的阈值比较仍保持精确的 `abs(ElectricField) >= 1.75e5` 或 `abs(ElectricField) > 1e4`。
+   - 这一步用于处理 DEVSIM 边模型中的零场保护（[field.md](field.md) 的 `physics_avalanche.py` 传入 `in_conditions={"E": "abs(ElectricField)"}`、`E="abs(ElectricField)+1"`）：DEVSIM 求值 `ifelse` 时会同时计算两个分支，分支内的 `b / E` 用 `abs(ElectricField)+1` 避免除以零，而条件判断中的阈值比较仍保持精确的 `abs(ElectricField) > 1e3`（`"vanOverstraeten"`）或 `abs(ElectricField) > 1e4`（`"Hatakeyama"`）。
 
 ### 材料初始化、迁移率与碰撞电离系数计算（`material.py`, `impact_ionization.py`）
 
@@ -351,7 +391,7 @@ SRH 复合率公式见文献 [1]（第 1.5.4 节）与原始文献 [14]，Hurkx 
 - `constants.py`：定义全包共用的 CODATA 2018 基本物理常数 `ELEMENTARY_CHARGE_C`、`BOLTZMANN_J_PER_K`、`BOLTZMANN_EV_PER_K`、`PLANCK_J_S`、`LIGHT_SPEED_M_S`、`ELECTRON_MASS_KG`、`VACUUM_PERMITTIVITY_F_PER_M` 与 `VACUUM_PERMITTIVITY_F_PER_CM`。
 - `mobility.py`：定义迁移率公式字典 `MOBILITY`，键为 `(材料, 模型名)`，值为电子与空穴各一个自变量为 `["T", "N", "E"]` 的 `Formula`。
 - `impact_ionization.py`：从 `constants.py` 导入玻尔兹曼常数 `BOLTZMANN_EV_PER_K`，并定义 4H-SiC 缺省晶向偏角 `OFF_AXIS_DEG`、硅的 van Overstraeten–de Man 与 Okuto–Crowell 碰撞电离公式字典 `VAN_OVERSTRAETEN`、`OKUTO`，4H-SiC 的 Thornber 参数集注册表 `THORNBER_PARAMETERS` 与其工厂函数 `thornber`（`THORNBER = thornber("Konstantinov")`），以及带缓存的 4H-SiC Hatakeyama 碰撞电离公式生成函数 `hatakeyama`。
-- `band_structure.py`：通过内部函数 `_material` 构建硅、4H-SiC 与金刚石的导带状态密度 `"N_c"`、价带状态密度 `"N_v"`、禁带宽度 `"E_g"` 与本征载流子浓度 `"n_i"` 公式字典 `BAND_STRUCTURE`。
+- `band_structure.py`：构建硅（Green 1990 有效态密度与热速度、Varshni/Thurmond 随温禁带、Slotboom 1976/1977 禁带变窄）、4H-SiC 与金刚石的能带公式字典 `BAND_STRUCTURE`、禁带变窄公式字典 `BANDGAP_NARROWING`、`SLOTBOOM_MIN_TEMPERATURE_K`、`slotboom_reference_shift_j` 与 `silicon_thermal_velocities`。
 - `dopants.py`：定义掺杂元素数据类 `Dopant`、构造辅助函数 `_donor` 与 `_acceptor` 以及三类材料的掺杂能级注册表 `DOPANTS`。
 - `incomplete_ionization.py`：提供能级浓度修正辅助函数 `_levels`、掺杂电离比例公式生成函数 `ionized_fraction` 与补偿 p 型层自由空穴浓度求解函数 `free_holes`。
 - `recombination.py`：定义 SRH 复合率公式 `SRH`、三类材料的默认载流子寿命字典 `SRH_LIFETIME`、陷阱辅助隧穿默认饱和场强 `TAT_SATURATION_FIELD` 与场增强因子公式 `TAT_FIELD_ENHANCEMENT`。
@@ -376,6 +416,7 @@ SRH 复合率公式见文献 [1]（第 1.5.4 节）与原始文献 [14]，Hurkx 
 | `temperature` | 无（必选） | $\text{K}$ | 器件温度 $T$，传入 `Material.cal_mobility`、`Material.cal_coefficient`、`BAND_STRUCTURE`、`free_holes` 及 DEVSIM 区域参数 `"T"` |
 | `mobility_model` | 材料缺省模型 | 无 | 迁移率模型名称（`"Si"`：`"Selberherr"`、`"Reggiani"`；`"SiC"`：`"Das"`；`"Diamond"`：`"Pernegger"`），不写时取材料缺省模型；同一模型进入 DEVSIM 场求解（[field.md](field.md) 的 `CreateMobility`）与 [current.md](current.md) 的漂移与扩散，名字不认识时抛出 `ValueError` |
 | `avalanche_model`, `enable_gain` | 材料缺省模型, `False` | 无 | `has_avalanche` 为真时启用倍增。模型取器件 `Material` 的 `impact_ionization`（`"Si"`：`"vanOverstraeten"`、`"Okuto"`；`"SiC"`：`"Hatakeyama"`、`"Thornber"`；`"Diamond"`：没有，启用增益时抛 `ValueError`）；同一模型进入 DEVSIM 场求解（[field.md](field.md) 的 `physics_avalanche.py` 的 `CreateImpactGeneration`）、[field.md](field.md) 的 `_integrate_planar_gain` 与 [current.md](current.md) 的 `_build_local_gain_carriers`；`enable_gain` 还控制 `TAT_FIELD_ENHANCEMENT` |
+| `bandgap_narrowing` | `null`（使用 `"Schwandt"` 辐照模型且未显式写出时自动取 `"Slotboom"`） | 无 | 硅禁带变窄模型名称，可选 `null` 或 `"Slotboom"`（仅 `"Si"` 支持，需 $T \ge 250\ \text{K}$）；校验按顺序检查：① 取值只能为 `null` 或 `"Slotboom"`，② 选用 `"Schwandt"` 时显式写成非 `"Slotboom"`（含显式写 `null`）抛出 `ValueError`，③ 非 `"Si"` 写 `"Slotboom"` 抛出 `ValueError`，④ 有效模型为 `"Slotboom"` 且 $T < 250\ \text{K}$ 抛出 `ValueError` |
 | `doping.Donors`, `doping.Acceptors` | 无（场求解与纯扩散必选） | $\text{cm}^{-3}$ | 施主与受主浓度表达式；[field.md](field.md) 求得网格净掺杂 `NetDoping` 后由 [current.md](current.md) 传入 `Material.cal_mobility`，纯扩散收集 `collect_by_diffusion` 直接取两者数值差传入 `Material.cal_mobility` |
 | `parameter` | 无（可选） | 依参数而定 | `{"name": <str>, "value": <float>}`，由 [field.md](field.md) 的 `create_parameter` 写入 DEVSIM 区域参数；当 `"name"` 为 `"F_sat"` 时覆盖 `"SiliconCarbide"` 区域的默认饱和场强 `TAT_SATURATION_FIELD`（`1e5` $\text{V/cm}$）。名字须是该区域已有的参数，否则抛出 `ValueError: the device file sets parameter <name>, which region <region> does not have` |
 | `resistive_layer.implanted`, `resistive_layer.thickness`, `resistive_layer.anneal` | 无（阻性层未给 `sheet_resistance` 时必选） | $\text{cm}^{-2}$, $\mu\text{m}$, $^\circ\text{C}$ | 铝注入 4H-SiC 阻性层的注入剂量、厚度与退火温度，由 [field.md](field.md) 的 `implanted_aluminium.sheet_resistance` 换算为激活受主与补偿施主浓度后传入 `free_holes("SiC", "Al", ...)` 与 `Material("SiC").cal_mobility` |
@@ -410,7 +451,7 @@ SRH 复合率公式见文献 [1]（第 1.5.4 节）与原始文献 [14]，Hurkx 
 - [14] W. Shockley, W. T. Read, Jr., “Statistics of the Recombinations of Holes and Electrons”, Phys. Rev. 87 (1952) 835, doi:10.1103/PhysRev.87.835
 - [15] G. A. M. Hurkx, D. B. M. Klaassen, M. P. G. Knuvers, “A new recombination model for device simulation including tunneling”, IEEE Trans. Electron Devices 39 (1992) 331, doi:10.1109/16.121690
 - [16] C. R. Crowell, S. M. Sze, “Temperature dependence of avalanche multiplication in semiconductors”, Appl. Phys. Lett. 9 (1966) 242, doi:10.1063/1.1754731
-- [17] Synopsys, *Sentaurus Device User Guide*, Synopsys Inc., 碰撞电离的 van Overstraeten–de Man 模型一节
+- [17] M. A. Green, “Intrinsic concentration, effective densities of states, and effective mass in silicon”, J. Appl. Phys. 67 (1990) 2944, doi:10.1063/1.345414
 - [18] T. Hatakeyama, “Measurements of impact ionization coefficients of silicon carbide for high voltage power devices”, Phys. Status Solidi A 206 (2009) 2284, doi:10.1002/pssa.200925213
 - [19] A. Das, S. P. Duttagupta, “TCAD simulation for alpha-particle spectroscopy using SiC Schottky diode”, Radiat. Prot. Dosim. 167 (2015) 443, doi:10.1093/rpd/ncu369
 - [20] W. J. Schaffer, G. H. Negley, K. G. Irvine, J. W. Palmour, “Conductivity anisotropy in epitaxial 6H and 4H SiC”, MRS Proc. 339 (1994) 595, doi:10.1557/PROC-339-595
@@ -418,3 +459,7 @@ SRH 复合率公式见文献 [1]（第 1.5.4 节）与原始文献 [14]，Hurkx 
 - [22] H. Pernegger et al., “Charge-carrier properties in synthetic single-crystal diamond measured with the transient-current technique”, J. Appl. Phys. 97 (2005) 073704, doi:10.1063/1.1863417
 - [23] K. K. Thornber, “Applications of scaling to problems in high-field electronic transport”, J. Appl. Phys. 52 (1981) 279, doi:10.1063/1.328490
 - [24] A. O. Konstantinov, Q. Wahab, N. Nordell, U. Lindefelt, “Ionization rates and critical fields in 4H silicon carbide”, Appl. Phys. Lett. 71 (1997) 90, doi:10.1063/1.119478
+- [25] Y. P. Varshni, “Temperature dependence of the energy gap in semiconductors”, Physica 34 (1967) 149, doi:10.1016/0031-8914(67)90062-6
+- [26] C. D. Thurmond, “The Standard Thermodynamic Functions for the Formation of Electrons and Holes in Ge, Si, GaAs, and GaP”, J. Electrochem. Soc. 122 (1975) 1133, doi:10.1149/1.2134410
+- [27] J. W. Slotboom, H. C. de Graaff, “Measurements of Bandgap Narrowing in Si Bipolar Transistors”, Solid-State Electronics 19 (1976) 857, doi:10.1016/0038-1101(76)90043-5
+- [28] J. W. Slotboom, “The $pn$-product in silicon”, Solid-State Electronics 20 (1977) 279, doi:10.1016/0038-1101(77)90108-3

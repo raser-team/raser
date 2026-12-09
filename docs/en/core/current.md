@@ -144,9 +144,9 @@ For $E_z > 0$ electrons drift towards smaller $z$ and $b = z_0$; for $E_z < 0$ t
 
 The 1D steady-state two-carrier multiplication integral is from Ref. [7]. Impact ionization coefficients are supplied by `Material(material, avalanche_model=avalanche_model).cal_coefficient`, the same formula as the field solve (see [model.md](model.md) for formulas and parameters), supporting four models:
 
-- `"vanOverstraeten"` (default for Si): van Overstraeten–de Man piecewise Chynoweth law, set to zero below $1.75\times 10^5\ \text{V/cm}$ [8]; the physical origin of the temperature factor introduced via the optical phonon energy $\hbar\omega = 0.063\ \text{eV}$ is given in [12], and this formulation is taken from [13].
+- `"vanOverstraeten"` (default for Si): van Overstraeten–de Man piecewise Chynoweth law [8] (extrapolated smoothly below $1.75\times 10^5\ \text{V/cm}$, cut to zero only for $E \le 10^3\ \text{V/cm}$ to avoid division by zero); the temperature factor $\gamma(T)$ is derived via $a, b \propto 1/\lambda$ from the optical-phonon mean-free-path relation of Crowell & Sze [12] ($\hbar\omega = 0.063\ \text{eV}$), see [model.md](model.md).
 - `"Okuto"` (Si): Okuto–Crowell model, set to zero for fields not exceeding $1.0\times 10^5\ \text{V/cm}$ [9].
-- `"Hatakeyama"` (default for 4H-SiC): Hatakeyama anisotropic model evaluated at a $4^\circ$ off-axis angle from $\langle 0001\rangle$ toward $\langle 11\bar{2}0\rangle$, set to zero for fields not exceeding $10^4\ \text{V/cm}$ [10, 11]; the physical origin of the temperature factor introduced via the optical phonon energy $\hbar\omega = 0.19\ \text{eV}$ is given in [12], and the value is from [14] (given only for electrons in the original paper, while the code uses the same value for holes).
+- `"Hatakeyama"` (default for 4H-SiC): Hatakeyama anisotropic model evaluated at a $4^\circ$ off-axis angle from $\langle 0001\rangle$ toward $\langle 11\bar{2}0\rangle$, set to zero for fields not exceeding $10^4\ \text{V/cm}$ [10, 11]; the physical origin of the temperature factor introduced via the optical phonon energy $\hbar\omega = 0.19\ \text{eV}$ is given in [12], and the value is from [13] (given only for electrons in the original paper, while the code uses the same value for holes).
 - `"Thornber"` (4H-SiC): the Thornber form with Konstantinov's 4H-SiC parameters, see Eq. (17) of [model.md](model.md).
 
 ## Algorithms
@@ -471,5 +471,4 @@ Sparse indices must be unique nonnegative integers. Floating-point and Boolean v
 - [10] T. Hatakeyama, T. Watanabe, T. Shinohe, K. Kojima, K. Arai, N. Sano, “Impact ionization coefficients of 4H silicon carbide”, Appl. Phys. Lett. 85 (2004) 1380, doi:10.1063/1.1784520
 - [11] T. Hatakeyama, J. Nishio, C. Ota, T. Shinohe, “Physical modeling and scaling properties of 4H-SiC power devices”, Proc. Int. Conf. Simulation of Semiconductor Processes and Devices (SISPAD) (2005) 171, doi:10.1109/SISPAD.2005.201500
 - [12] C. R. Crowell, S. M. Sze, “Temperature dependence of avalanche multiplication in semiconductors”, Appl. Phys. Lett. 9 (1966) 242, doi:10.1063/1.1754731
-- [13] Synopsys, *Sentaurus Device User Guide*, Synopsys Inc., section on the van Overstraeten–de Man impact ionization model
-- [14] T. Hatakeyama, “Measurements of impact ionization coefficients of silicon carbide for high voltage power devices”, Phys. Status Solidi A 206 (2009) 2284, doi:10.1002/pssa.200925213
+- [13] T. Hatakeyama, “Measurements of impact ionization coefficients of silicon carbide for high voltage power devices”, Phys. Status Solidi A 206 (2009) 2284, doi:10.1002/pssa.200925213

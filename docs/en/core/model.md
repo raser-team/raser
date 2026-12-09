@@ -110,11 +110,11 @@ The `"Selberherr"` model for silicon is from Ref. [2], and the `"Reggiani"` mode
 
 Under high electric fields, drifting carriers acquire kinetic energy exceeding the band-gap ionization threshold within a free path and collide with the lattice to create secondary electron-hole pairs; the average number of secondary pairs generated per unit drift path length is the impact ionization coefficient $\alpha(E, T)$. Four models are implemented in code:
 
-1. **van Overstraeten–de Man model (`"vanOverstraeten"`, default for `"Si"`)**: joins low-field and high-field Chynoweth laws at $E_0 = 4.0\times 10^5\ \text{V/cm}$, sets the coefficient to zero below the fit lower bound $1.75\times 10^5\ \text{V/cm}$, and introduces a temperature scaling factor $\gamma(T)$ via the optical phonon energy $\hbar\omega$:
+1. **van Overstraeten–de Man model (`"vanOverstraeten"`, default for `"Si"`)**: joins low-field and high-field Chynoweth laws at $E_0 = 4.0\times 10^5\ \text{V/cm}$, extrapolates smoothly below the measured fit lower bound $1.75\times 10^5\ \text{V/cm}$ (cutting to zero only at the numerical floor $E \le 10^3\ \text{V/cm}$ to prevent division by zero), and introduces a temperature scaling factor $\gamma(T)$ via the optical phonon energy $\hbar\omega$:
 
 $$\gamma(T) = \frac{\tanh\bigl(\hbar\omega / (2 k T_0)\bigr)}{\tanh\bigl(\hbar\omega / (2 k T)\bigr)} \tag{11}$$
 
-$$\alpha(E, T) = \begin{cases} 0, & E < 1.75\times 10^5\ \text{V/cm} \\ \gamma(T)\,a_{\text{low}}\exp\!\left(-\dfrac{\gamma(T)\,b_{\text{low}}}{E}\right), & 1.75\times 10^5\ \text{V/cm} \le E \le E_0 \\ \gamma(T)\,a_{\text{high}}\exp\!\left(-\dfrac{\gamma(T)\,b_{\text{high}}}{E}\right), & E > E_0 \end{cases} \tag{12}$$
+$$\alpha(E, T) = \begin{cases} 0, & E \le 10^3\ \text{V/cm} \\ \gamma(T)\,a_{\text{low}}\exp\!\left(-\dfrac{\gamma(T)\,b_{\text{low}}}{E}\right), & 10^3\ \text{V/cm} < E \le E_0 \\ \gamma(T)\,a_{\text{high}}\exp\!\left(-\dfrac{\gamma(T)\,b_{\text{high}}}{E}\right), & E > E_0 \end{cases} \tag{12}$$
 
 2. **Okuto–Crowell model (`"Okuto"`, alternative for `"Si"`)**: expresses the prefactor and critical field as linear functions of temperature relative to $T_0 = 300.0\ \text{K}$, and sets the coefficient to zero for fields not exceeding $1.0\times 10^5\ \text{V/cm}$:
 
@@ -148,7 +148,7 @@ All parameter values for the four impact ionization models are listed below:
 
 | Model | Common Parameters | Carrier | Carrier-Specific Parameters |
 | --- | --- | --- | --- |
-| `"vanOverstraeten"` | $E_{\text{th}} = 1.75\times 10^5\ \text{V/cm}$, $E_0 = 4.0\times 10^5\ \text{V/cm}$, $\hbar\omega = 0.063\ \text{eV}$, $T_0 = 293.0\ \text{K}$ | electron (`charges < 0`) | $a_{\text{low}} = 7.03\times 10^5\ \text{cm}^{-1}$, $a_{\text{high}} = 7.03\times 10^5\ \text{cm}^{-1}$, $b_{\text{low}} = 1.231\times 10^6\ \text{V/cm}$, $b_{\text{high}} = 1.231\times 10^6\ \text{V/cm}$ |
+| `"vanOverstraeten"` | $E_{\text{th}} = 10^3\ \text{V/cm}$ (numerical floor), $E_0 = 4.0\times 10^5\ \text{V/cm}$, $\hbar\omega = 0.063\ \text{eV}$, $T_0 = 293.0\ \text{K}$ | electron (`charges < 0`) | $a_{\text{low}} = 7.03\times 10^5\ \text{cm}^{-1}$, $a_{\text{high}} = 7.03\times 10^5\ \text{cm}^{-1}$, $b_{\text{low}} = 1.231\times 10^6\ \text{V/cm}$, $b_{\text{high}} = 1.231\times 10^6\ \text{V/cm}$ |
 | `"vanOverstraeten"` | Same as above | hole (`charges > 0`) | $a_{\text{low}} = 1.582\times 10^6\ \text{cm}^{-1}$, $a_{\text{high}} = 6.71\times 10^5\ \text{cm}^{-1}$, $b_{\text{low}} = 2.036\times 10^6\ \text{V/cm}$, $b_{\text{high}} = 1.693\times 10^6\ \text{V/cm}$ |
 | `"Okuto"` | $E_{\text{th}} = 1.0\times 10^5\ \text{V/cm}$, $T_0 = 300.0\ \text{K}$, $\gamma_0 = 1.0$, $\delta = 2.0$ | electron (`charges < 0`) | $a = 0.426\ \text{V}^{-1}$, $b = 4.81\times 10^5\ \text{V/cm}$, $c = 3.05\times 10^{-4}\ \text{K}^{-1}$, $d = 6.86\times 10^{-4}\ \text{K}^{-1}$ |
 | `"Okuto"` | Same as above | hole (`charges > 0`) | $a = 0.243\ \text{V}^{-1}$, $b = 6.53\times 10^5\ \text{V/cm}$, $c = 5.35\times 10^{-4}\ \text{K}^{-1}$, $d = 5.67\times 10^{-4}\ \text{K}^{-1}$ |
@@ -163,33 +163,73 @@ The dictionaries `VAN_OVERSTRAETEN` and `OKUTO`, the parameter-set registry `THO
 - `DevsimField._integrate_planar_gain` (`src/raser/core/field/devsim_field.py`) in [field.md](field.md) calls `Material(my_d.material, avalanche_model=my_d.avalanche_model).cal_coefficient(abs(E), ±1, my_d.temperature)` to integrate along the 1D centerline depth profile for the steady-state planar multiplication factor (used by `CalCurrentGain._build_planar_gain_carriers` in [current.md](current.md));
 - `CalCurrentGain._build_local_gain_carriers` (`src/raser/core/current/cal_current.py`) in [current.md](current.md) calls `Material(my_d.material, avalanche_model=my_d.avalanche_model).cal_coefficient(field, charge_sign, my_d.temperature)` to integrate impact ionization coefficients piecewise along primary carrier drift paths in multi-dimensional fields.
 
-The van Overstraeten–de Man model is from Ref. [4], the Okuto–Crowell model is from Ref. [5], and the Hatakeyama principal-axis parameters and off-axis synthesis formulas are from Refs. [6, 7], the Thornber form is from Ref. [23], and its 4H-SiC parameters are from Ref. [24] (the values are checked against the table of Ref. [24] in the review [8]; the original of Ref. [24] was not checked). The physical origin of the temperature factor $\gamma(T)$ introduced via the optical phonon energy $\hbar\omega$ is given in Ref. [16]; the formulation of `"vanOverstraeten"` using $\hbar\omega = 0.063\ \text{eV}$ is taken from Ref. [17]; and $\hbar\omega = 0.19\ \text{eV}$ for `"Hatakeyama"` is from Ref. [18], where it is given only for electrons while the code uses the same value for holes.
+The van Overstraeten–de Man coefficients are from Ref. [4] (measured fit range: lower bound $1.75\times 10^5\ \text{V/cm}$; upper bound $6.0\times 10^5\ \text{V/cm}$ in the Abstract p. 583 and $6.40\times 10^5\ \text{V/cm}$ in the Conclusions p. 605; the code extrapolates smoothly below $1.75\times 10^5\ \text{V/cm}$ and cuts to zero only for $E \le 10^3\ \text{V/cm}$ to prevent division by zero at $E=0$, where $\exp(-b/E)$ already underflows to $0$ in IEEE 754 double precision so no step is introduced), the Okuto–Crowell model is from Ref. [5] (Eqs. (7)–(9) and Table 1, p. 163), the Hatakeyama principal-axis parameters and off-axis synthesis formulas are from Refs. [6, 7], the Thornber form is from Ref. [23], and its 4H-SiC parameters are from Ref. [24] (the values are checked against the table of Ref. [24] in the review [8]; the original of Ref. [24] was not checked). In the `"vanOverstraeten"` temperature factor $\gamma(T)$, the optical-phonon mean-free-path ratio $\lambda/\lambda_0 = \tanh(\varepsilon_r / (2 k T))$ comes from Crowell & Sze [16] Eq. (1) (p. 242) with the silicon Raman optical-phonon energy $\hbar\omega = \varepsilon_r = 0.063\ \text{eV}$ from Table I (p. 242); multiplying both $a$ and $b$ by $\gamma(T)$ is derived from $a, b \propto 1/\lambda$ and is not written explicitly in either Ref. [4] or Ref. [16], and neither paper specifies the reference temperature $T_0 = 293.0\ \text{K}$ (Ref. [16] Table I uses $300\ \text{K}$). For `"Hatakeyama"`, $\hbar\omega = 0.19\ \text{eV}$ is from Ref. [18], where it is given only for electrons while the code uses the same value for holes.
 
-### Band Structure and Intrinsic Carrier Concentration
+### Band Structure, Intrinsic Carrier Concentration, Thermal Velocities, and Bandgap Narrowing
 
-In a non-degenerate semiconductor in thermal equilibrium, the conduction-band effective density of states $N_c(T)$ and valence-band effective density of states $N_v(T)$ scale as $T^{1.5}$ with temperature and together with the band gap $E_g$ determine the intrinsic carrier concentration $n_i(T)$:
+In a non-degenerate semiconductor in thermal equilibrium, the conduction-band effective density of states $N_c(T)$, the valence-band effective density of states $N_v(T)$, and the band gap $E_g(T)$ determine the intrinsic carrier concentration $n_i(T)$:
 
-$$N_c(T) = N_{c0}\left(\frac{T}{T_{\text{ref}}}\right)^{1.5}, \qquad N_v(T) = N_{v0}\left(\frac{T}{T_{\text{ref}}}\right)^{1.5} \tag{18}$$
+$$n_i(T) = \sqrt{N_c(T)\,N_v(T)}\,\exp\!\left(-\frac{E_g(T)}{2 k T}\right) \tag{18}$$
 
-$$n_i(T) = \sqrt{N_c(T)\,N_v(T)}\,\exp\!\left(-\frac{E_g}{2 k T}\right) \tag{19}$$
+#### Temperature-Dependent Silicon Bands and Thermal Velocities
+
+The intrinsic band gap of silicon (`"Si"`) uses the Varshni form [25] with Thurmond's parameters for silicon [26] (Eq. [21], Tables I and III):
+
+$$E_{g0}(T) = E_{g0}(0) - \frac{\alpha T^2}{T + \beta}, \qquad E_{g0}(0) = 1.1700\ \text{eV},\quad \alpha = 4.73\times 10^{-4}\ \text{eV/K},\quad \beta = 636\ \text{K} \tag{19a}$$
+
+The conduction- and valence-band effective densities of states follow Green 1990 [17] (Eqs. (2)–(9), (13), and Tables I and III):
+
+$$N_c(T) = 2\left(\frac{2\pi m_{dc}^*(T)\,k T}{h^2}\right)^{3/2}\times 10^{-6}, \qquad m_{dc}^*(T) = \left(36\,m_l^*\,{m_t^*(T)}^2\right)^{1/3} \tag{19b}$$
+
+$$m_l^* = 0.9163\,m_0, \qquad m_t^*(T) = 0.1905\,m_0\,\frac{E_{g0}(0)}{E_{g0}(T)}$$
+
+$$N_v(T) = 2\left(\frac{2\pi m_0 k T}{h^2}\right)^{3/2}\left(\frac{m_{dv}^*(T)}{m_0}\right)^{3/2}\times 10^{-6}, \qquad \left(\frac{m_{dv}^*(T)}{m_0}\right)^{3/2} = \frac{a + bT + cT^2 + dT^3 + eT^4}{1 + fT + gT^2 + h_v T^3 + i_v T^4} \tag{19c}$$
+
+where $a = 0.4435870$, $b = 0.3609528\times 10^{-2}$, $c = 0.1173515\times 10^{-3}$, $d = 0.1263218\times 10^{-5}$, $e = 0.3025581\times 10^{-8}$, $f = 0.4683382\times 10^{-2}$, $g = 0.2286895\times 10^{-3}$, $h_v = 0.7469271\times 10^{-6}$, and $i_v = 0.1727481\times 10^{-8}$ (with $T$ in $\text{K}$). With CODATA 2018 constants at $300\ \text{K}$, $E_{g0} = 1.1245\ \text{eV}$, $N_c = 2.857\times 10^{19}\ \text{cm}^{-3}$, $N_v = 3.105\times 10^{19}\ \text{cm}^{-3}$, and $n_i = 1.068\times 10^{10}\ \text{cm}^{-3}$ (matching Green 1990 Table I).
+
+Silicon carrier thermal velocities (`silicon_thermal_velocities(T)`) also follow Green 1990 [17] (Eqs. (10)–(12) and Table I):
+
+$$v_{\text{th},n}(T) = \sqrt{\frac{8 k T}{\pi m_{tc}^*(T)}}\times 100, \qquad m_{tc}^*(T) = \frac{4 m_l^*}{\left(1 + \sqrt{m_l^*/m_t^*(T)}\,\dfrac{\arcsin\delta}{\delta}\right)^2}, \qquad \delta = \sqrt{\frac{m_l^* - m_t^*(T)}{m_l^*}} \tag{19d}$$
+
+$$v_{\text{th},p}(T) = \sqrt{\frac{8 k T}{\pi m_{tv}^*}}\times 100, \qquad m_{tv}^* = 0.41\,m_0 \tag{19e}$$
+
+where $v_{\text{th},n}$ and $v_{\text{th},p}$ are in $\text{cm/s}$ ($2.046\times 10^7\ \text{cm/s}$ and $1.681\times 10^7\ \text{cm/s}$ at $300\ \text{K}$; Table I's $m_{tv}^* = 0.41\,m_0$ covers $100\text{–}300\ \text{K}$).
+
+#### Silicon Bandgap Narrowing (`"Slotboom"`)
+
+The heavy-doping silicon bandgap narrowing model `"Slotboom"` (`BANDGAP_NARROWING["Si"]["Slotboom"]` and `slotboom_reference_shift_j(T)`) follows Slotboom & de Graaff 1976 [27] (Eqs. (18)–(19)) and Slotboom 1977 [28] (Eqs. (1), (12)–(13)):
+
+$$\Delta V_{g0}(N) = V_1\left(\ln\frac{N}{N_0} + \sqrt{\ln^2\frac{N}{N_0} + C}\right), \qquad V_1 = 9\ \text{meV},\quad N_0 = 10^{17}\ \text{cm}^{-3},\quad C = 0.5 \tag{19f}$$
+
+$$n_{i0,\text{Slotboom}}^2(T) = C_S T^3 \exp\!\left(-\frac{q V_{g0}}{k T}\right), \qquad C_S = 9.61\times 10^{32}\ \text{cm}^{-6}\text{K}^{-3},\quad V_{g0} = 1.206\ \text{eV} \tag{19g}$$
+
+$$\Delta E_{g,\text{ref}}(T) = 2 k T \ln\!\left(\frac{n_{i0,\text{Slotboom}}(T)}{n_{i0,\text{Green}}(T)}\right), \qquad \Delta E_g(N, T) = \Delta E_{g,\text{ref}}(T) + q\,\Delta V_{g0}(N) \tag{19h}$$
+
+The effective band gap is $E_{g,\text{eff}}(N, T) = E_{g0}(T) - \Delta E_g(N, T)$, yielding the effective intrinsic carrier concentration $n_{ie}(N, T) = \sqrt{N_c N_v}\exp(-E_{g,\text{eff}}/(2kT)) = n_{i0,\text{Slotboom}}(T)\exp(q\Delta V_{g0}(N)/(2kT))$, where $N = \max(|N_D| + |N_A|, 1\ \text{cm}^{-3})$ is the nodal total doping concentration ($\text{cm}^{-3}$). Because Slotboom 1977 Eq. (1) rests on a linear band-gap approximation valid for $T \ge 250\ \text{K}$, requesting `"Slotboom"` at $T < 250\ \text{K}$ raises `ValueError` rather than extrapolating (set `bandgap_narrowing` to `null` at cryogenic temperatures).
+
+#### 4H-SiC and Diamond Bands
+
+`"SiC"` and `"Diamond"` retain constant band gaps and $T^{1.5}$ effective densities of states:
+
+$$N_c(T) = N_{c0}\left(\frac{T}{T_{\text{ref}}}\right)^{1.5}, \qquad N_v(T) = N_{v0}\left(\frac{T}{T_{\text{ref}}}\right)^{1.5} \tag{19i}$$
 
 where:
 
 - $T$: temperature, $\text{K}$;
-- $N_c(T), N_v(T)$: conduction and valence band effective densities of states, $\text{cm}^{-3}$; $N_{c0}, N_{v0}$ are the prefactors at reference temperature $T_{\text{ref}}$ ($300\ \text{K}$ for `"Si"` and `"Diamond"`, $1\ \text{K}$ for `"SiC"`);
-- $E_g$: temperature-independent band gap, $\text{J}$ (obtained by multiplying the band gap in $\text{eV}$ by the CODATA 2018 elementary charge $1.602176634\times 10^{-19}\ \text{J/eV}$);
-- $k$: Boltzmann constant, taken as the CODATA 2018 value $1.380649\times 10^{-23}\ \text{J/K}$ (corresponding to $8.617333262\times 10^{-5}\ \text{eV/K}$);
+- $N_c(T), N_v(T)$: conduction and valence band effective densities of states, $\text{cm}^{-3}$; $T_{\text{ref}}$ is $300\ \text{K}$ for `"Diamond"` and $1\ \text{K}$ for `"SiC"`;
+- $E_g$: band gap, $\text{J}$ (obtained by multiplying the band gap in $\text{eV}$ by the CODATA 2018 elementary charge $1.602176634\times 10^{-19}\ \text{J/eV}$);
+- $k$: Boltzmann constant, CODATA 2018 value $1.380649\times 10^{-23}\ \text{J/K}$ (corresponding to $8.617333262\times 10^{-5}\ \text{eV/K}$); $h = 6.62607015\times 10^{-34}\ \text{J}\cdot\text{s}$; $m_0 = 9.1093837015\times 10^{-31}\ \text{kg}$;
 - $n_i(T)$: intrinsic carrier concentration, $\text{cm}^{-3}$.
 
 Formulas and parameters for each material in `BAND_STRUCTURE` (`band_structure.py`) are listed below:
 
-| Material | `N_c` ($\text{cm}^{-3}$) | `N_v` ($\text{cm}^{-3}$) | `E_g` ($\text{J}$) | $N_c, N_v$ at $300\ \text{K}$ ($\text{cm}^{-3}$) |
+| Material | `N_c` ($\text{cm}^{-3}$) | `N_v` ($\text{cm}^{-3}$) | `E_g` ($\text{J}$) | $E_g$, $N_c$, $N_v$, $n_i$ at $300\ \text{K}$ |
 | --- | --- | --- | --- | --- |
-| `"Si"` | `2.82e19*pow(T/300, 1.5)` | `1.83e19*pow(T/300, 1.5)` | `1.12*1.602176634e-19` | $2.82\times 10^{19},\; 1.83\times 10^{19}$ |
-| `"SiC"` | `3.25e15*pow(T, 1.5)` | `4.8e15*pow(T, 1.5)` | `3.26*1.602176634e-19` | $1.69\times 10^{19},\; 2.49\times 10^{19}$ |
-| `"Diamond"` | `1.8e19*pow(T/300, 1.5)` | `1.5e19*pow(T/300, 1.5)` | `5.47*1.602176634e-19` | $1.80\times 10^{19},\; 1.50\times 10^{19}$ |
+| `"Si"` | Green 1990 Eq. (19b) | Green 1990 Eq. (19c) | Thurmond 1975 Eq. (19a) $\times q$ | $1.1245\ \text{eV}$, $2.857\times 10^{19}$, $3.105\times 10^{19}$, $1.068\times 10^{10}\ \text{cm}^{-3}$ |
+| `"SiC"` | `3.25e15*pow(T, 1.5)` | `4.8e15*pow(T, 1.5)` | `3.26*1.602176634e-19` | $3.26\ \text{eV}$, $1.69\times 10^{19}$, $2.49\times 10^{19}$, $7.59\times 10^{-9}\ \text{cm}^{-3}$ |
+| `"Diamond"` | `1.8e19*pow(T/300, 1.5)` | `1.5e19*pow(T/300, 1.5)` | `5.47*1.602176634e-19` | $5.47\ \text{eV}$, $1.80\times 10^{19}$, $1.50\times 10^{19}$, $1.69\times 10^{-27}\ \text{cm}^{-3}$ |
 
-This model is built by `_material` in `band_structure.py` as the dictionary `BAND_STRUCTURE[material]`, whose entries contain four `Formula` objects `"N_c"`, `"N_v"`, `"E_g"`, and `"n_i"` in the independent variable `["T"]`. In call relationships, `CreateSiliconConstant`, `CreateSiliconCarbideConstant`, and `CreateDiamondConstant` (`src/raser/core/field/create_parameter.py`) in [field.md](field.md) call `.value(T=T)` on the four `Formula` entries in `BAND_STRUCTURE[material]` to write the DEVSIM region parameters `N_c`, `N_v`, `E_g`, `n_i`, along with `n1 = n_i` and `p1 = n_i`; `free_holes` in `incomplete_ionization.py` of this package calls `BAND_STRUCTURE[material]["N_v"].value(T=temperature_k)` to compute the valence-band effective density of states (used by `implanted_aluminium.py` in [field.md](field.md) to compute the sheet resistance of Al-implanted 4H-SiC layers). The effective densities of states of 4H-SiC are derived from $N = 2 M_c (2\pi m^* k T / h^2)^{3/2}$ with $M_c = 3$ conduction-band valleys ($0.37\,m_0$ per valley) and valence-band hole mass $1.0\,m_0$, see Ref. [8] (Sec. 6).
+This model is built by `_material` in `band_structure.py` as the dictionary `BAND_STRUCTURE[material]`, whose entries contain four `Formula` objects `"N_c"`, `"N_v"`, `"E_g"`, and `"n_i"` in the independent variable `["T"]`; the module also provides `BANDGAP_NARROWING` (currently registering `("Si", "Slotboom")`), `SLOTBOOM_MIN_TEMPERATURE_K = 250.0`, `slotboom_reference_shift_j(temperature)`, and `silicon_thermal_velocities(temperature)`. In call relationships, `CreateSiliconConstant`, `CreateSiliconCarbideConstant`, and `CreateDiamondConstant` (`src/raser/core/field/create_parameter.py`) in [field.md](field.md) call `.value(T=T)` on `BAND_STRUCTURE[material]`: without bandgap narrowing they write the DEVSIM region parameters `N_c`, `N_v`, `E_g`, `n_i`, `n1 = n_i`, and `p1 = n_i`; with `"Slotboom"` enabled on silicon they write region parameters `N_c`, `N_v`, `E_g0`, `n_i0` and create node models `TotalDoping`, `BandgapNarrowing`, `E_g`, `n_i`, `n1`, and `p1` from Eqs. (19f)–(19h). `free_holes` in `incomplete_ionization.py` of this package calls `BAND_STRUCTURE[material]["N_v"].value(T=temperature_k)` to compute the valence-band effective density of states (used by `implanted_aluminium.py` in [field.md](field.md) to compute the sheet resistance of Al-implanted 4H-SiC layers). The effective densities of states of 4H-SiC are derived from $N = 2 M_c (2\pi m^* k T / h^2)^{3/2}$ with $M_c = 3$ conduction-band valleys ($0.37\,m_0$ per valley) and valence-band hole mass $1.0\,m_0$, see Ref. [8] (Sec. 6).
 
 ### Dopants and Incomplete Ionization
 
@@ -262,8 +302,8 @@ where:
 - $\tau_n, \tau_p$: electron and hole SRH lifetimes, $\text{s}$; in `SRH_LIFETIME`, `"Si"` uses $\tau_n = 7\times 10^{-3}\ \text{s}$, $\tau_p = 7\times 10^{-3}\ \text{s}$, `"SiC"` uses $\tau_n = 2.5\times 10^{-6}\ \text{s}$, $\tau_p = 0.5\times 10^{-6}\ \text{s}$, and `"Diamond"` uses $\tau_n = 5.6\times 10^{-7}\ \text{s}$, $\tau_p = 2.4\times 10^{-7}\ \text{s}$, all temperature-independent constants;
 - $\Gamma_{\text{TAT}}$: dimensionless trap-assisted tunneling field-enhancement factor (`TAT_FIELD_ENHANCEMENT` in code);
 - $E$: electric field magnitude, $\text{V/cm}$;
-- $F_{\text{sat}}$: upper saturation field cap for TAT enhancement, $\text{V/cm}$, defaulting to `TAT_SATURATION_FIELD = 1e5` $\text{V/cm}$;
-- $F_\gamma$: characteristic TAT field, fixed in code to `F_gamma = 3.9e4` $\text{V/cm}$;
+- $F_{\text{sat}}$: numerical upper saturation field cap for 4H-SiC TAT enhancement, $\text{V/cm}$, defaulting to `TAT_SATURATION_FIELD = 1e5` $\text{V/cm}$ (Ref. [15] has no saturation cap; this is a numerical guard added in this codebase for 4H-SiC);
+- $F_\gamma$: characteristic TAT field for 4H-SiC, fixed in code to `F_gamma = 3.9e4` $\text{V/cm}$ (Ref. [15] Eq. (A3) gives only $F_\Gamma = \sqrt{24\,m_0 m_t (kT)^3}/(q\hbar)$ with tunneling effective mass $m^* = m_0 m_t$, on the order of $4\times 10^5\ \text{V/cm}$; `3.9e4` is a historical 4H-SiC fit value in this codebase with no verified literature source and is separate from silicon HPTM's temperature-dependent $F_\Gamma(T)$);
 - $\pi$: approximate value of pi, fixed in code to `pi = 3.14159`.
 
 `SRH` (a `Formula` in independent variables `["n", "p", "n_i", "n1", "p1", "tau_n", "tau_p"]`), `SRH_LIFETIME`, `TAT_SATURATION_FIELD`, and `TAT_FIELD_ENHANCEMENT` (a `Formula` in independent variables `["E", "F_sat"]`) are all defined in `recombination.py`. In call relationships:
@@ -289,7 +329,7 @@ The table below lists all built-in physical constants and hardcoded numerical pa
 | `x_step`, sample count | — | — | — | `1000`, `1001` | $\text{V/cm}$, points | `material.py` (`Material.draw_velocity`), electric-field step and number of points plotted ($0$ to $10^6\ \text{V/cm}$) |
 | `ELEMENTARY_CHARGE_C`, `BOLTZMANN_J_PER_K`, `BOLTZMANN_EV_PER_K`, `PLANCK_J_S`, `LIGHT_SPEED_M_S`, `ELECTRON_MASS_KG`, `VACUUM_PERMITTIVITY_F_PER_M`, `VACUUM_PERMITTIVITY_F_PER_CM` | — | — | — | `1.602176634e-19`, `1.380649e-23`, `8.617333262e-5`, `6.62607015e-34`, `2.99792458e8`, `9.1093837015e-31`, `8.8541878128e-12`, `8.8541878128e-14` | $\text{C}$, $\text{J/K}$, $\text{eV/K}$, $\text{J}\cdot\text{s}$, $\text{m/s}$, $\text{kg}$, $\text{F/m}$, $\text{F/cm}$ | `constants.py`, CODATA 2018 basic physical constants shared by the package ($h$, $c$, $e$ and $k$ are exact in the 2019 SI); imported by `create_parameter.py`, `physics_irradiation.py`, `physics_drift_diffusion.py`, `simple.py`, `conductive.py`, `circuit_parameters.py`, `implanted_aluminium.py`, `hemt_material_params.py` and `hemt_solver_2d_transport_v1.py` of [field.md](field.md), `draw.py`, `drift.py` and `diffusion.py` of [current.md](current.md), `collection.py` of [analysis.md](analysis.md), `build_device.py` of [device.md](device.md), `laser.py` of [deposit.md](deposit.md), and by `band_structure.py`, `material.py` and `impact_ionization.py` |
 | `BOLTZMANN_EV_PER_K` | — | — | — | `8.617333262e-5` | $\text{eV/K}$ | `constants.py`, imported and re-exported by `impact_ionization.py` (also imported by `incomplete_ionization.py`), CODATA 2018 Boltzmann constant |
-| `_VAN_OVERSTRAETEN` thresholds and constants | $E_{\text{th}} = 1.75\times 10^5$, $E_0 = 4.0\times 10^5$, $\hbar\omega = 0.063$, $T_0 = 293.0$ | — | — | — | $\text{V/cm}$, $\text{V/cm}$, $\text{eV}$, $\text{K}$ | `impact_ionization.py`, van Overstraeten–de Man ionization threshold, low/high-field boundary, optical phonon energy, and reference temperature |
+| `_VAN_OVERSTRAETEN` thresholds and constants | $E_{\text{th}} = 10^3$, $E_0 = 4.0\times 10^5$, $\hbar\omega = 0.063$, $T_0 = 293.0$ | — | — | — | $\text{V/cm}$, $\text{V/cm}$, $\text{eV}$, $\text{K}$ | `impact_ionization.py`, van Overstraeten–de Man numerical floor, low/high-field boundary, optical phonon energy, and reference temperature |
 | `OKUTO` thresholds and constants | $E_{\text{th}} = 1.0\times 10^5$, $T_0 = 300.0$, `gamma = 1.0`, `delta = 2.0` | — | — | — | $\text{V/cm}$, $\text{K}$, dimensionless, dimensionless | `impact_ionization.py`, Okuto–Crowell ionization threshold, reference temperature, and exponents |
 | `_HATAKEYAMA` thresholds and constants | — | $E_{\text{th}} = 10^4$, `OFF_AXIS_DEG = 4.0`, $\hbar\omega = 0.19$, $T_0 = 300.0$ | — | — | $\text{V/cm}$, deg, $\text{eV}$, $\text{K}$ | `impact_ionization.py`, Hatakeyama ionization threshold, off-axis angle, optical phonon energy, and reference temperature |
 | `THORNBER_PARAMETERS["Konstantinov"]` constants | — | $E_R = 0.36$, $\epsilon_{in} = 10$, $\epsilon_{ip} = 7$, $\lambda_n = 2.99\times 10^{-7}$, $\lambda_p = 3.25\times 10^{-7}$ | — | — | $\text{eV}$, $\text{eV}$, $\text{eV}$, $\text{cm}$, $\text{cm}$ | `impact_ionization.py`, 4H-SiC Thornber impact ionization parameters |
@@ -311,7 +351,7 @@ So that carrier drift (Python numerical evaluation) and the DEVSIM field solver 
 4. **DEVSIM symbolic expression generation (`Formula.devsim(in_conditions=None, **variables)`)**: first verifies `set(variables) == set(self.variables)`, raising `ValueError: the formula takes <self.variables>, not <tuple(variables)>` on mismatch.
    - If an `in_conditions` dict is provided, first calls `_substitute_in_conditions(self.text, in_conditions)`: recursively locates every `ifelse(condition, if_true, if_false)` (likewise raising `ValueError` on unbalanced parentheses or non-3 argument count) and runs `_substitute` **only within the first argument `condition`** using the expressions in `in_conditions`;
    - Next runs `_substitute(..., variables)` on the entire expression to replace remaining independent variable names with solver variable names or expressions.
-   - This step supports zero-field protection in DEVSIM edge models (`physics_avalanche.py` in [field.md](field.md) passes `in_conditions={"E": "abs(ElectricField)"}` and `E="abs(ElectricField)+1"`): DEVSIM evaluates both branches of `ifelse`, so `b / E` inside the branches uses `abs(ElectricField)+1` to avoid division by zero while threshold comparisons in the condition retain exact `abs(ElectricField) >= 1.75e5` or `abs(ElectricField) > 1e4`.
+   - This step supports zero-field protection in DEVSIM edge models (`physics_avalanche.py` in [field.md](field.md) passes `in_conditions={"E": "abs(ElectricField)"}` and `E="abs(ElectricField)+1"`): DEVSIM evaluates both branches of `ifelse`, so `b / E` inside the branches uses `abs(ElectricField)+1` to avoid division by zero while threshold comparisons in the condition retain exact `abs(ElectricField) > 1e3` (`"vanOverstraeten"`) or `abs(ElectricField) > 1e4` (`"Hatakeyama"`).
 
 ### Material Initialization, Mobility, and Impact Ionization Calculation (`material.py`, `impact_ionization.py`)
 
@@ -351,7 +391,7 @@ So that carrier drift (Python numerical evaluation) and the DEVSIM field solver 
 - `constants.py`: defines the CODATA 2018 basic physical constants shared by the package, `ELEMENTARY_CHARGE_C`, `BOLTZMANN_J_PER_K`, `BOLTZMANN_EV_PER_K`, `PLANCK_J_S`, `LIGHT_SPEED_M_S`, `ELECTRON_MASS_KG`, `VACUUM_PERMITTIVITY_F_PER_M`, and `VACUUM_PERMITTIVITY_F_PER_CM`.
 - `mobility.py`: defines the mobility formula dictionary `MOBILITY`, keyed by `(material, model name)`, whose values hold one `Formula` in the variables `["T", "N", "E"]` for electrons and one for holes.
 - `impact_ionization.py`: imports the Boltzmann constant `BOLTZMANN_EV_PER_K` from `constants.py`, and defines the default 4H-SiC off-axis angle `OFF_AXIS_DEG`, the silicon van Overstraeten–de Man and Okuto–Crowell formula dictionaries `VAN_OVERSTRAETEN` and `OKUTO`, the 4H-SiC Thornber parameter-set registry `THORNBER_PARAMETERS` with its factory `thornber` (`THORNBER = thornber("Konstantinov")`), and the cached 4H-SiC Hatakeyama formula generator `hatakeyama`.
-- `band_structure.py`: constructs `BAND_STRUCTURE` via `_material` with conduction-band density of states `"N_c"`, valence-band density of states `"N_v"`, band gap `"E_g"`, and intrinsic carrier concentration `"n_i"` formulas for silicon, 4H-SiC, and diamond.
+- `band_structure.py`: constructs `BAND_STRUCTURE` (with Green 1990 effective densities of states and Varshni/Thurmond band gap for silicon, plus 4H-SiC and diamond), the bandgap-narrowing registry `BANDGAP_NARROWING` (`("Si", "Slotboom")` from Slotboom 1976/1977), `SLOTBOOM_MIN_TEMPERATURE_K`, `slotboom_reference_shift_j`, and `silicon_thermal_velocities`.
 - `dopants.py`: defines the dopant dataclass `Dopant`, helper constructors `_donor` and `_acceptor`, and the dopant-level registry `DOPANTS` for the three materials.
 - `incomplete_ionization.py`: provides the concentration-adjusted level helper `_levels`, ionized-fraction formula generator `ionized_fraction`, and compensated p-type free-hole solver `free_holes`.
 - `recombination.py`: defines the SRH recombination formula `SRH`, the default carrier lifetime dictionary `SRH_LIFETIME` for the three materials, the default trap-assisted tunneling saturation field `TAT_SATURATION_FIELD`, and the field-enhancement formula `TAT_FIELD_ENHANCEMENT`.
@@ -376,6 +416,7 @@ The following keys in the device JSON are read by [device.md](device.md), [field
 | `temperature` | None (required) | $\text{K}$ | Device temperature $T$, passed to `Material.cal_mobility`, `Material.cal_coefficient`, `BAND_STRUCTURE`, `free_holes`, and the DEVSIM region parameter `"T"` |
 | `mobility_model` | material's default model | None | Mobility model name (`"Si"`: `"Selberherr"`, `"Reggiani"`; `"SiC"`: `"Das"`; `"Diamond"`: `"Pernegger"`), defaulting to the material's default when absent; the same model enters the DEVSIM field solve (`CreateMobility` of [field.md](field.md)) and drift/diffusion of [current.md](current.md), raising `ValueError` for an unknown name |
 | `avalanche_model`, `enable_gain` | material's default model, `False` | None | Enables multiplication when `has_avalanche` is true. The model is the device `Material`'s `impact_ionization` (`"Si"`: `"vanOverstraeten"`, `"Okuto"`; `"SiC"`: `"Hatakeyama"`, `"Thornber"`; `"Diamond"`: none, `ValueError` with gain enabled); the same model enters the DEVSIM field solve (`CreateImpactGeneration` in `physics_avalanche.py` of [field.md](field.md)), `_integrate_planar_gain` of [field.md](field.md) and `_build_local_gain_carriers` of [current.md](current.md); `enable_gain` also controls `TAT_FIELD_ENHANCEMENT` |
+| `bandgap_narrowing` | `null` (`"Slotboom"` automatically when `"Schwandt"` is selected and the key is omitted) | None | Silicon bandgap-narrowing model name: `null` or `"Slotboom"` (supported only for `"Si"` with $T \ge 250\ \text{K}$); validated in order: (1) value must be `null` or `"Slotboom"`, (2) explicitly writing any value other than `"Slotboom"` (including explicit `null`) alongside `"Schwandt"` raises `ValueError`, (3) `"Slotboom"` on non-`"Si"` raises `ValueError`, (4) effective `"Slotboom"` with $T < 250\ \text{K}$ raises `ValueError` |
 | `doping.Donors`, `doping.Acceptors` | None (required for field solving and diffusion-only collection) | $\text{cm}^{-3}$ | Donor and acceptor concentration expressions; [field.md](field.md) computes mesh net doping `NetDoping`, which [current.md](current.md) passes to `Material.cal_mobility`, while diffusion-only collection `collect_by_diffusion` passes their numeric difference directly to `Material.cal_mobility` |
 | `parameter` | None (optional) | parameter-dependent | `{"name": <str>, "value": <float>}`, written to the DEVSIM region parameters by `create_parameter` in [field.md](field.md); when `"name"` is `"F_sat"`, overrides the default saturation field `TAT_SATURATION_FIELD` (`1e5` $\text{V/cm}$) in `"SiliconCarbide"` regions. The name is one of the parameters the region already has, otherwise `ValueError: the device file sets parameter <name>, which region <region> does not have` |
 | `resistive_layer.implanted`, `resistive_layer.thickness`, `resistive_layer.anneal` | None (required when `sheet_resistance` is omitted for a resistive layer) | $\text{cm}^{-2}$, $\mu\text{m}$, $^\circ\text{C}$ | Implanted dose, thickness, and annealing temperature of an Al-implanted 4H-SiC resistive layer, converted by `implanted_aluminium.sheet_resistance` in [field.md](field.md) into activated acceptor and compensating donor concentrations and passed to `free_holes("SiC", "Al", ...)` and `Material("SiC").cal_mobility` |
@@ -410,7 +451,7 @@ On the command line, use `raser model --draw <model>` to plot curves of physical
 - [14] W. Shockley, W. T. Read, Jr., “Statistics of the Recombinations of Holes and Electrons”, Phys. Rev. 87 (1952) 835, doi:10.1103/PhysRev.87.835
 - [15] G. A. M. Hurkx, D. B. M. Klaassen, M. P. G. Knuvers, “A new recombination model for device simulation including tunneling”, IEEE Trans. Electron Devices 39 (1992) 331, doi:10.1109/16.121690
 - [16] C. R. Crowell, S. M. Sze, “Temperature dependence of avalanche multiplication in semiconductors”, Appl. Phys. Lett. 9 (1966) 242, doi:10.1063/1.1754731
-- [17] Synopsys, *Sentaurus Device User Guide*, Synopsys Inc., section on the van Overstraeten–de Man impact ionization model
+- [17] M. A. Green, “Intrinsic concentration, effective densities of states, and effective mass in silicon”, J. Appl. Phys. 67 (1990) 2944, doi:10.1063/1.345414
 - [18] T. Hatakeyama, “Measurements of impact ionization coefficients of silicon carbide for high voltage power devices”, Phys. Status Solidi A 206 (2009) 2284, doi:10.1002/pssa.200925213
 - [19] A. Das, S. P. Duttagupta, “TCAD simulation for alpha-particle spectroscopy using SiC Schottky diode”, Radiat. Prot. Dosim. 167 (2015) 443, doi:10.1093/rpd/ncu369
 - [20] W. J. Schaffer, G. H. Negley, K. G. Irvine, J. W. Palmour, “Conductivity anisotropy in epitaxial 6H and 4H SiC”, MRS Proc. 339 (1994) 595, doi:10.1557/PROC-339-595
@@ -418,3 +459,7 @@ On the command line, use `raser model --draw <model>` to plot curves of physical
 - [22] H. Pernegger et al., “Charge-carrier properties in synthetic single-crystal diamond measured with the transient-current technique”, J. Appl. Phys. 97 (2005) 073704, doi:10.1063/1.1863417
 - [23] K. K. Thornber, “Applications of scaling to problems in high-field electronic transport”, J. Appl. Phys. 52 (1981) 279, doi:10.1063/1.328490
 - [24] A. O. Konstantinov, Q. Wahab, N. Nordell, U. Lindefelt, “Ionization rates and critical fields in 4H silicon carbide”, Appl. Phys. Lett. 71 (1997) 90, doi:10.1063/1.119478
+- [25] Y. P. Varshni, “Temperature dependence of the energy gap in semiconductors”, Physica 34 (1967) 149, doi:10.1016/0031-8914(67)90062-6
+- [26] C. D. Thurmond, “The Standard Thermodynamic Functions for the Formation of Electrons and Holes in Ge, Si, GaAs, and GaP”, J. Electrochem. Soc. 122 (1975) 1133, doi:10.1149/1.2134410
+- [27] J. W. Slotboom, H. C. de Graaff, “Measurements of Bandgap Narrowing in Si Bipolar Transistors”, Solid-State Electronics 19 (1976) 857, doi:10.1016/0038-1101(76)90043-5
+- [28] J. W. Slotboom, “The $pn$-product in silicon”, Solid-State Electronics 20 (1977) 279, doi:10.1016/0038-1101(77)90108-3

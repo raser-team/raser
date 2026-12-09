@@ -28,21 +28,22 @@ where:
 
 Currents are written on mesh edges using the Scharfetter-Gummel discretization [1]:
 
-$$J_n = \frac{q\,\mu_n V_T}{L}\Bigl[n_1 B(-\Delta) - n_0 B(\Delta)\Bigr], \qquad J_p = -\frac{q\,\mu_p V_T}{L}\Bigl[p_1 B(\Delta) - p_0 B(-\Delta)\Bigr] \tag{4}$$
+$$J_n = \frac{q\,\mu_n V_T}{L}\Bigl[n_1 B(-\Delta_n) - n_0 B(\Delta_n)\Bigr], \qquad J_p = -\frac{q\,\mu_p V_T}{L}\Bigl[p_1 B(\Delta_p) - p_0 B(-\Delta_p)\Bigr] \tag{4}$$
 
-$$\Delta = \frac{\psi_0 - \psi_1}{V_T}, \qquad B(x) = \frac{x}{e^{x} - 1}, \qquad V_T = \frac{kT}{q} \tag{5}$$
+$$\Delta_n = \frac{\psi_0 - \psi_1}{V_T} + \frac{\Delta E_{g,0} - \Delta E_{g,1}}{2 k T}, \qquad \Delta_p = \frac{\psi_0 - \psi_1}{V_T} - \frac{\Delta E_{g,0} - \Delta E_{g,1}}{2 k T}, \qquad B(x) = \frac{x}{e^{x} - 1}, \qquad V_T = \frac{kT}{q} \tag{5}$$
 
 where:
 
 - subscripts $0$, $1$: the two endpoints of a mesh edge; $L$: edge length, $\text{cm}$;
 - $\mu_n$, $\mu_p$: electron and hole mobilities, $\text{cm}^2/(\text{V}\cdot\text{s})$;
-- $k = 1.380649\times10^{-23}\ \text{J/K}$; $T$: device temperature `temperature`, $\text{K}$.
+- $k = 1.380649\times10^{-23}\ \text{J/K}$; $T$: device temperature `temperature`, $\text{K}$;
+- $\Delta E_g(N, T)$: bandgap narrowing (node model `BandgapNarrowing`, in $\text{J}$), see Eqs. (19f)–(19h) of [model.md](model.md); when bandgap narrowing is disabled (`bandgap_narrowing: null`), $\Delta E_g \equiv 0$ and $\Delta_n = \Delta_p = (\psi_0 - \psi_1)/V_T$. When `"Slotboom"` is enabled, symmetric band-edge shifts ($\Delta E_c = -\Delta E_g/2$, $\Delta E_v = +\Delta E_g/2$) enter Eq. (5) while the nodal effective band gap $E_g = E_{g0}(T) - \Delta E_g$ and nodal effective intrinsic concentration $n_i = \sqrt{N_c N_v}\exp(-E_g/(2kT))$ (with $n_1 = p_1 = n_i$) feed contacts, SRH, and irradiation defects consistently. At zero-bias thermal equilibrium, both contacts and bulk satisfy $n = n_i\exp(\psi/V_T)$ and $p = n_i\exp(-\psi/V_T)$ (so $np = n_i^2$ and $U_{\text{SRH}} = U_r = 0$); because $n_i \propto \exp(+\Delta E_g/(2kT))$, adjacent nodes obey $n_1/n_0 = \exp\bigl((\psi_1 - \psi_0)/V_T + (\Delta E_{g,1} - \Delta E_{g,0})/(2kT)\bigr) = e^{-\Delta_n}$, and substituting $B(-\Delta_n) = e^{\Delta_n}B(\Delta_n)$ gives $n_1 B(-\Delta_n) - n_0 B(\Delta_n) = 0$ (and identically for holes via $\Delta_p$), so $J_n = J_p = 0$ holds exactly.
 
 Recombination takes the Shockley-Read-Hall form [2]:
 
 $$U_{\text{SRH}} = \frac{np - n_i^2}{\tau_p\,(n + n_1) + \tau_n\,(p + p_1)}, \qquad n_1 = p_1 = n_i \tag{6}$$
 
-where $n_i$ is the intrinsic carrier concentration ($\text{cm}^{-3}$, given by `BAND_STRUCTURE` in [model.md](model.md) at temperature $T$), and $\tau_n$, $\tau_p$ are the lifetimes ($\text{s}$).
+where $n_i$ is the effective intrinsic carrier concentration ($\text{cm}^{-3}$, given by `BAND_STRUCTURE` and any active bandgap-narrowing model in [model.md](model.md) at temperature $T$), and $\tau_n$, $\tau_p$ are the lifetimes ($\text{s}$).
 
 Code correspondence: `physics_drift_diffusion.CreateSiliconDriftDiffusion` sets up in order `CreatePE` (Eq. 1), `CreateMobility` (the mobility of Eq. 4), `CreateBernoulli` and `CreateElectronCurrent`/`CreateHoleCurrent` (Eqs. 4, 5), `CreateSRH` (Eqs. 3, 6), and `CreateECE`/`CreateHCE` (Eq. 2). `create_parameter.create_parameter` writes constants for DEVSIM region materials `Silicon`, `SiliconCarbide`, `Diamond`, and `gas`. The mobility of Eq. (4) is the same formula as the drift of [current.md](current.md): the `mobility` of the device's `Material` (its model chosen by the optional device-file key `mobility_model`, the material's default when absent, see [model.md](model.md)). `physics_drift_diffusion.CreateMobility` writes it as the edge models `ElectronMobility`, `HoleMobility`, with $T$ the region parameter `T`, and $E$ = `abs(ElectricField)`; the edge value is the mean of the mobilities of the two end nodes, each taken at its own net doping `NetDoping@n0`, `NetDoping@n1` (the mobility is averaged, not the doping, so dopings of opposite sign across a pn junction do not cancel); the same formula with $N$ = `NetDoping` and $E = 0$ is written as the node models `ElectronLowFieldMobility`, `HoleLowFieldMobility`, used by Eq. (18) and the resistance of the undepleted bulk. The derivative of the edge models with respect to the potential follows the chain rule $\partial\mu/\partial E \cdot \partial|E|/\partial\psi$, with $\partial\mu/\partial E$ the forward difference $[\mu(E+h)-\mu(E)]/h$, $h = 10^{-5}|E| + 0.01\ \text{V/cm}$; it enters only the Jacobian of Newton's method, not the solution. Lifetimes are taken from `SRH_LIFETIME` (Si `7e-3`/`7e-3` s, SiC `2.5e-6`/`0.5e-6` s, Diamond `5.6e-7`/`2.4e-7` s); the electron lifetime of SiC is taken from [20], and the hole lifetime `0.5e-6` s is confirmed by our group's time-resolved photoluminescence measurements [21].
 
@@ -68,7 +69,7 @@ In SiC regions, a trap-assisted tunneling term $R_{\text{TAT}}$ (`CreateFESRH`) 
 
 $$R_{\text{TAT}} = \Gamma(|E|)\,U_{\text{const}}, \qquad \Gamma(F) = 2\sqrt{3\pi}\,\frac{F'}{F_\Gamma}\exp\!\Bigl[\Bigl(\frac{F'}{F_\Gamma}\Bigr)^2\Bigr], \quad F' = \min(F, F_{\text{sat}}) \tag{8}$$
 
-where $F_\Gamma = 3.9\times10^4\ \text{V/cm}$, $F_{\text{sat}}$ defaults to `TAT_SATURATION_FIELD` $= 10^5\ \text{V/cm}$ (parameter name `F_sat`, overridable via `parameter` in the device file), $\pi$ is taken as `3.14159`, and $U_{\text{const}}$ is evaluated at the `n1` endpoint node of the edge.
+where $F_\Gamma = 3.9\times10^4\ \text{V/cm}$, $F_{\text{sat}}$ defaults to `TAT_SATURATION_FIELD` $= 10^5\ \text{V/cm}$ (parameter name `F_sat`, overridable via `parameter` in the device file), $\pi$ is taken as `3.14159`, and $U_{\text{const}}$ is evaluated at the `n1` endpoint node of the edge. The provenance of these two 4H-SiC values is documented in [model.md](model.md) (they are separate from silicon HPTM's temperature-dependent $F_\Gamma(T)$ below).
 
 `DevsimField` also provides the steady-state 1D planar multiplication integral used by the `"planar_integral"` algorithm in [current.md](current.md). Integrating along depth $z$ starting from the face $b$ where electrons exit [7]:
 
@@ -94,40 +95,37 @@ where:
 
 - $\Phi$: irradiation fluence, $\text{cm}^{-2}$; $g_i$: defect introduction rate (`g_int`), $\text{cm}^{-1}$; $N_{0,i}$: background concentration independent of the fluence (`N_t0`, `0` when the defect dictionary does not give it), $\text{cm}^{-3}$; $N_{t,i}$: defect concentration, $\text{cm}^{-3}$;
 - $f_i$: fraction of defects occupied by electrons (dimensionless); acceptor defects contribute $N_t^{-} = \sum N_{t,i} f_i$, and donor defects contribute $N_t^{+} = \sum N_{t,i}(1 - f_i)$;
-- $E_{t,i}$: defect energy level (`E_t_ev`, referenced to midgap and positive toward the conduction band, $\text{eV}$, multiplied by $1.602176634\times10^{-19}\ \text{J/eV}$ to convert to J); $E_g$: band gap, J; $N_c$, $N_v$: conduction and valence band effective densities of states, $\text{cm}^{-3}$;
+- $E_{t,i}$: defect energy level ($\text{J}$). For the built-in silicon models `"Schwandt"` and `"Perugia"`, levels are anchored to their band edges as in the source papers: $E_c - d$ (`"band_edge": "Ec", "depth_ev": d`) gives $n_{1,i} = N_c\exp(-qd/(kT))$, $p_{1,i} = N_v\exp(-(E_g - qd)/(kT))$, and $E_{t,i} = E_g/2 - qd$; $E_v + d$ (`"band_edge": "Ev", "depth_ev": d`) gives $n_{1,i} = N_c\exp(-(E_g - qd)/(kT))$, $p_{1,i} = N_v\exp(-qd/(kT))$, and $E_{t,i} = -E_g/2 + qd$, keeping the distance $d$ to the reference band edge invariant as temperature or bandgap narrowing changes $E_g$. Other defect dictionaries still accept midgap-referenced `E_t_ev` (positive toward the conduction band, $\text{eV}$, multiplied by $1.602176634\times10^{-19}\ \text{J/eV}$ to convert to $\text{J}$). $E_g$ is the (effective) band gap ($\text{J}$), and $N_c$, $N_v$ are the conduction and valence band effective densities of states ($\text{cm}^{-3}$);
 - $\sigma_{n,i}$, $\sigma_{p,i}$: electron and hole capture cross sections, $\text{cm}^2$. The capture coefficient is $c_{s,i}=v_{\mathrm{th},s}\sigma_{s,i}$ for carrier $s=n,p$. Models other than HPTM use `vel_mean` $=10^7\ \text{cm/s}$ for both carriers.
 - $\Gamma_n$, $\Gamma_p$: electron and hole trapping rates (`TrappingRate_n`, `TrappingRate_p`), $\text{s}^{-1}$, saved to disk and supplied to [current.md](current.md) via `DevsimField.get_trap_e` and `get_trap_h`.
 
-`physics_irradiation.CreateIrradiation` selects the defect table according to `irradiation.irradiation_model`; `"CommonDefect"` takes the diamond background-defect table in a `Diamond` region and the SiC table in other regions; all other names take the parameter `custom_defect`, which defaults to an empty table. Irradiation terms are created when an `irradiation` block is present and the electric field is being solved; otherwise trapping rates are `0`. If `"type"` in a defect dictionary is neither `"donor"` nor `"acceptor"`, a `ValueError` is raised. `"Schwandt"` is the Hamburg Penta Trap Model [15], `"XingChen"` is our group's fit to proton-irradiated silicon [16], and `"Perugia"` is the three-level model for p-type FZ silicon [17]:
+`physics_irradiation.CreateIrradiation` selects the defect table according to `irradiation.irradiation_model`: built-in models are `"Schwandt"`, `"Perugia"`, and `"CommonDefect"` (diamond background-defect table in a `Diamond` region, SiC table in other regions); any non-built-in name uses `custom_defect` when a non-empty list is passed, and otherwise raises `ValueError` (the removed `"XingChen"` likewise raises `ValueError`). Irradiation terms are created when an `irradiation` block is present and the electric field is being solved; otherwise trapping rates are `0`. If `"type"` in a defect dictionary is neither `"donor"` nor `"acceptor"`, a `ValueError` is raised. `"Schwandt"` is the Hamburg Penta Trap Model [15] (calibrated against Slotboom bandgap narrowing, so selecting `"Schwandt"` automatically enables `"Slotboom"` when `bandgap_narrowing` is omitted, while explicitly setting any other value—including explicit `null`—raises `ValueError` instead of silently overriding; validation order is given in [model.md](model.md)); `"Perugia"` is the three-level bulk damage model for p-type FZ silicon taken verbatim from Table III (p. 2721) of Moscatelli et al. 2016 [17] (valid up to $7\times 10^{15}\ \text{n/cm}^2$; Tables IV and V of that paper modify the $E_c - 0.46\ \text{eV}$ cross sections at higher fluences and are not implemented here):
 
-| Model | Defect | Type | `E_t_ev` [eV] | `g_int` [$\text{cm}^{-1}$] | $\sigma_n$ [$\text{cm}^2$] | $\sigma_p$ [$\text{cm}^2$] |
+| Model | Defect | Type | Level (band-edge or `E_t_ev`) [eV] | `g_int` [$\text{cm}^{-1}$] | $\sigma_n$ [$\text{cm}^2$] | $\sigma_p$ [$\text{cm}^2$] |
 | --- | --- | --- | --- | --- | --- | --- |
-| `"XingChen"` | `E30K` | donor | `0.56-0.1` | `2.0810` | `2.300e-14` | `2.920e-16` |
-| | `V3` | acceptor | `0.56-0.458` | `1.6504` | `2.551e-14` | `1.511e-13` |
-| | `Ip` | acceptor | `0.56-0.545` | `0.6936` | `4.478e-15` | `6.709e-15` |
-| | `H220` | donor | `-0.56+0.48` | `2.6112` | `4.166e-15` | `1.965e-16` |
-| | `CiOi` | donor | `-0.56+0.36` | `1.6511` | `3.230e-17` | `2.036e-14` |
-| `"Perugia"` | `DA1` | acceptor | `0.56-0.42` | `1.613` | `1e-15` | `1e-14` |
-| | `DA2` | acceptor | `0.56-0.46` | `0.9` | `7e-15` | `7e-14` |
-| | `DD` | donor | `-0.56+0.36` | `0.9` | `3.23e-13` | `3.23e-14` |
-| `"Schwandt"` | `E30K` | donor | `0.56-0.1` | `0.0497` | `2.300e-14` | `2.920e-16` |
-| | `V3` | acceptor | `0.56-0.458` | `0.6447` | `2.551e-14` | `1.511e-13` |
-| | `Ip` | acceptor | `0.56-0.545` | `0.4335` | `4.478e-15` | `6.709e-15` |
-| | `H220` | donor | `-0.56+0.48` | `0.5978` | `4.166e-15` | `1.965e-16` |
-| | `CiOi` | donor | `-0.56+0.36` | `0.3780` | `3.230e-17` | `2.036e-14` |
+| `"Perugia"` | `DA1` | acceptor | $E_c - 0.42$ | `1.613` | `1e-15` | `1e-14` |
+| | `DA2` | acceptor | $E_c - 0.46$ | `0.9` | `7e-15` | `7e-14` |
+| | `DD` | donor | $E_v + 0.36$ | `0.9` | `3.23e-13` | `3.23e-14` |
+| `"Schwandt"` | `E30K` | donor | $E_c - 0.100$ | `0.0497` | `2.300e-14` | `2.920e-16` |
+| | `V3` | acceptor | $E_c - 0.458$ | `0.6447` | `2.551e-14` | `1.511e-13` |
+| | `Ip` | acceptor | $E_c - 0.545$ | `0.4335` | `4.478e-15` | `6.709e-15` |
+| | `H220` | donor | $E_v + 0.480$ | `0.5978` | `4.166e-15` | `1.965e-16` |
+| | `CiOi` | donor | $E_v + 0.360$ | `0.3780` | `3.230e-17` | `2.036e-14` |
 | `"CommonDefect"` (SiC) | `Z12` | acceptor | `1.63-0.67` | `1` | `3e-16` | `2e-12` |
 | | `EH67` | donor | `1.63-1.65` | `1` | `2e-17` | `3e-17` |
 | `"CommonDefect"` (diamond) | `BoronAcceptor` | acceptor | `-5.47/2+0.37` | `0` | `1.0e-15` | `2.0e-14` |
 | | `SubstitutionalNitrogen_P1` | donor | `5.47/2-1.70` | `0` | `2.0e-14` | `1.0e-15` |
 | | `VacancyRelated` | acceptor | `-5.47/2+2.00` | `0` | `1.0e-14` | `1.0e-14` |
 
+> Note: `"Perugia"` is from Table III of Moscatelli et al. 2016 [17], valid only for $\Phi \le 7\times 10^{15}\ \text{n/cm}^2$ (Tables IV and V for higher fluences are not implemented).
+
 Background concentrations `N_t0` of the diamond table: boron `2.0e14`, nitrogen `5.0e14`, vacancy `1.0e14` $\text{cm}^{-3}$. The levels are the boron acceptor at $E_v + 0.37\ \text{eV}$ [23] and the substitutional nitrogen donor at $E_c - 1.70\ \text{eV}$ [24]; the vacancy exists in the negative charge state $V^-$ [25] and is treated as an acceptor, with its level at $E_v + 2.00\ \text{eV}$. The background concentrations, the capture cross sections and the vacancy level are starting values to be fitted to IV, TCT and CCE data.
 
 A `Diamond` region follows peiyao, so that undoped diamond can be solved: $n$ and $p$ in Eqs. (11) and (13) and in the denominator of Eq. (12) are taken as $\max(n, n_f)$ and $\max(p, n_f)$, while the numerator $np - n_i^2$ of Eq. (12) keeps the true densities, so that $U_r = 0$ in equilibrium; $n_f$ = `CARRIER_FLOOR` $= 1\ \text{cm}^{-3}$; every defect adds $N_{t,i} f_i$ to the trapped electrons and $N_{t,i}(1 - f_i)$ to the trapped holes, whether donor or acceptor; the potential of an ohmic contact equals its bias, and an undoped node at a contact holds $n_f$ electrons and holes; the drift-diffusion start is $\max(N_{\text{net}}, n_f)$ and $\max(-N_{\text{net}}, n_f)$. $n_f$ and this way of counting the charge have no source; they are assumptions that let the equations be solved.
 
-For HPTM (`"Schwandt"`), $v_{\mathrm{th},s}=v_{0,s}\sqrt{T/(300\,\mathrm K)}$. The silicon `Traps` defaults printed by `sdevice -P:Silicon` in Sentaurus Device V-2023.09 (`VthFormula=1`) give $v_{0,n}=2.0420\times10^7\ \mathrm{cm/s}$ and $v_{0,p}=1.5626\times10^7\ \mathrm{cm/s}$. The HPTM paper [15] leaves the thermal velocities unspecified.
+For HPTM (`"Schwandt"`), electron and hole thermal velocities $v_{\mathrm{th},n}(T)$ and $v_{\mathrm{th},p}(T)$ follow Green 1990 [16] (Eqs. (10)–(12) and Table I, see Eqs. (19d)–(19e) of [model.md](model.md); $2.046\times10^7\ \mathrm{cm/s}$ and $1.681\times10^7\ \mathrm{cm/s}$ at $300\ \text{K}$). The HPTM paper [15] leaves the thermal velocities unspecified.
 
-HPTM applies Hurkx trap-assisted tunneling [6, 15] to `Ip`. Let $x=|E|/E_0$, with $E_0=\sqrt{8m_0m_t(k_BT)^3}/(q\hbar)$, where $m_0$ is the electron rest mass and $m_t=0.25$. The nodal field is the volume-weighted root mean square of the adjacent edge fields (1D) or element fields (2D and 3D). The effective barriers in units of $k_BT$ are $a_n=\max[0,E_g/(2k_BT)-\max(E_t/(k_BT),\ln(n/n_i))]$ and $a_p=\max[0,E_g/(2k_BT)-\max(-E_t/(k_BT),\ln(p/n_i))]$. For $a>0$ and $x>0$, let $b=\sqrt a$ and $z=\sqrt{bx}-\sqrt{b^3/x}$. The Sentaurus saddle-point approximation gives
+HPTM applies Hurkx, Klaassen & Knuvers 1992 [6, 15] trap-assisted tunneling to `Ip` (separate from the fixed 4H-SiC $F_\Gamma$ in Eq. (8) above; silicon tunneling effective mass $m^* = m_0 m_t$ with $m_t = 0.25$ from Ref. [6], pp. 331, 334–335). Let $x = |E|/E_0$, with characteristic field $E_0 = \sqrt{8 m_0 m_t (k_B T)^3}/(q\hbar) = F_\Gamma(T) / \sqrt{3}$, where $F_\Gamma(T) = \sqrt{24 m_0 m_t (k_B T)^3}/(q\hbar)$ is the field scale of Ref. [6] Appendix Eq. (A3) and $m_0$ is the electron rest mass. The nodal field is the volume-weighted root mean square of the adjacent edge fields (1D) or element fields (2D and 3D). The effective barriers in units of $k_BT$ are $a_n=\max[0,E_g/(2k_BT)-\max(E_t/(k_BT),\ln(n/n_i))]$ and $a_p=\max[0,E_g/(2k_BT)-\max(-E_t/(k_BT),\ln(p/n_i))]$. For $a>0$ and $x>0$, let $b=\sqrt a$ and $z=\sqrt{bx}-\sqrt{b^3/x}$. The saddle-point approximation to the tunneling integral of Ref. [6] Eq. (7) (retaining the upper integration bound for $x \le b$, which reduces identically to Eq. (A2) as $a \to \infty$ since $x^2/3 = (|E|/F_\Gamma)^2$ and $2\sqrt{\pi}\,x = 2\sqrt{3\pi}\,|E|/F_\Gamma$, and using the endpoint expansion Eq. (A4) for $x > b$) gives
 
 $$
 \Gamma_{\mathrm{TAT}}(x,a)=
@@ -524,8 +522,9 @@ Users can configure the device file keys in the table below and the solver setti
 | `doping.Acceptors`, `doping.Donors` | None (required) | $\text{cm}^{-3}$ | DEVSIM expressions |
 | `doping.Acceptors_ir`, `doping.Donors_ir` | None | $\text{cm}^{-3}$ | Additional doping expressions added on top |
 | `doping.by_region.<region>` | None | $\text{cm}^{-3}$ | HEMT region doping, `<region>` being `AlGaN_barrier` or `GaN_buffer`; may hold `Acceptors`, `Donors`, `Acceptors_ir`, `Donors_ir`, overriding the top-level value of the same name |
-| `irradiation.irradiation_model` | `None` if block absent | None | `"XingChen"`, `"Perugia"`, `"Schwandt"`, `"CommonDefect"`; other names yield an empty defect table |
+| `irradiation.irradiation_model` | `None` if block absent | None | `"Perugia"`, `"Schwandt"`, `"CommonDefect"`; unknown names without `custom_defect` (including the removed `"XingChen"`) raise `ValueError` |
 | `irradiation.irradiation_flux` | `0` if block absent | $\text{cm}^{-2}$ | Fluence when `field.irradiation_flux` is `null` |
+| `bandgap_narrowing` | `null` (`"Slotboom"` automatically when `"Schwandt"` is used and key is omitted) | None | Silicon bandgap-narrowing model: `null` or `"Slotboom"` (requires `"Si"` and $T \ge 250\ \text{K}$); explicitly setting another value (including explicit `null`) with `"Schwandt"` raises `ValueError` |
 | `mobility_model` | The material's default | None | Mobility model of Eq. (4), see [model.md](model.md) |
 | `avalanche_model`, `enable_gain` | The material's default, `False` | None | `enable_gain` true enables Eq. (7), with the coefficients of `avalanche_model` |
 | `parameter` | None | parameter-dependent | A `{"name", "value"}` object written as a DEVSIM region parameter after material constants, e.g. `{"name": "F_sat", "value": 2e5}`; one parameter per device file. The name is one of the parameters the region already has, otherwise `ValueError: the device file sets parameter <name>, which region <region> does not have`. While the weighting field is built the region's material is the dielectric `gas`, and the parameter is not set |
@@ -644,8 +643,8 @@ The slices and profiles of 2D and 3D plots follow `mesh_axes`, and the axis titl
 - [13] K. K. Thornber, “Applications of scaling to problems in high-field electronic transport”, J. Appl. Phys. 52 (1981) 279, doi:10.1063/1.328490
 - [14] A. O. Konstantinov, Q. Wahab, N. Nordell, U. Lindefelt, “Ionization rates and critical fields in 4H silicon carbide”, Appl. Phys. Lett. 71 (1997) 90, doi:10.1063/1.119478
 - [15] J. Schwandt, E. Fretwurst, E. Garutti, R. Klanner, C. Scharf, G. Steinbrück, “A new model for the TCAD simulation of the silicon damage by high fluence proton irradiation”, 2018 IEEE NSS/MIC, doi:10.1109/NSSMIC.2018.8824412, arXiv:1904.10234
-- [16] X. Li et al., “Simulation of radiation damage effect on silicon detectors using RASER”, JINST 20 (2025) P12009, doi:10.1088/1748-0221/20/12/P12009, arXiv:2504.20463
-- [17] M. Petasecca, F. Moscatelli, D. Passeri, G. U. Pignatel, “Numerical simulation of radiation damage effects in p-type and n-type FZ silicon detectors”, IEEE Trans. Nucl. Sci. 53 (2006) 2971, doi:10.1109/TNS.2006.881910
+- [16] M. A. Green, “Intrinsic concentration, effective densities of states, and effective mass in silicon”, J. Appl. Phys. 67 (1990) 2944, doi:10.1063/1.345414
+- [17] F. Moscatelli, D. Passeri, A. Morozzi, R. Mendicino, G.-F. Dalla Betta, G. M. Bilei, “Combined Bulk and Surface Radiation Damage Effects at Very High Fluences in Silicon Detectors: Measurements and TCAD Simulations”, IEEE Trans. Nucl. Sci. 63(5) (2016) 2716, Table III, doi:10.1109/TNS.2016.2599560, arXiv:1611.10138
 - [18] W. Riegler, G. Aglieri Rinella, “Point charge potential and weighting field of a pixel or pad in a plane condenser”, Nucl. Instrum. Methods Phys. Res. A 767 (2014) 267, doi:10.1016/j.nima.2014.08.044; explicit series in W. Riegler, “Time resolution of silicon pixel sensors”, JINST 12 (2017) P11017, Appendix E, doi:10.1088/1748-0221/12/11/P11017
 - [19] J. D. Jackson, *Classical Electrodynamics*, 3rd ed., Wiley (1999), sec. 3.12
 - [20] A. Das, S. P. Duttagupta, “TCAD simulation for alpha-particle spectroscopy using SiC Schottky diode”, Radiat. Prot. Dosim. 167 (2015) 443, doi:10.1093/rpd/ncu369
@@ -654,3 +653,5 @@ The slices and profiles of 2D and 3D plots follow `mesh_axes`, and the axis titl
 - [23] A. T. Collins, A. W. S. Williams, “The nature of the acceptor centre in semiconducting diamond”, J. Phys. C: Solid State Phys. 4 (1971) 1789, doi:10.1088/0022-3719/4/13/030
 - [24] R. G. Farrer, “On the substitutional nitrogen donor in diamond”, Solid State Commun. 7 (1969) 685, doi:10.1016/0038-1098(69)90593-6
 - [25] A. Mainwood, A. M. Stoneham, “Stability of electronic states of the vacancy in diamond”, J. Phys.: Condens. Matter 9 (1997) 2453, doi:10.1088/0953-8984/9/11/013
+- [26] J. W. Slotboom, H. C. de Graaff, “Measurements of Bandgap Narrowing in Si Bipolar Transistors”, Solid-State Electronics 19 (1976) 857, doi:10.1016/0038-1101(76)90043-5
+- [27] J. W. Slotboom, “The $pn$-product in silicon”, Solid-State Electronics 20 (1977) 279, doi:10.1016/0038-1101(77)90108-3
