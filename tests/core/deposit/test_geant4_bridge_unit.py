@@ -46,9 +46,16 @@ def bridge(monkeypatch):
         cloned.__python_owns__ = False
         return cloned
 
+    def find_material(name, warn):
+        assert warn is False
+        if name in {"G4_WATER", "G4_POLYSTYRENE"}:
+            return Material.table.get(name) or Material(name, 1, 0)
+        return None
+
     nist = SimpleNamespace(
-        GetNistMaterialNames=lambda: ["G4_WATER"],
+        GetNistMaterialNames=lambda: ["G4_WATER", "G4_POLYSTYRENE"],
         FindOrBuildElement=find_element,
+        FindOrBuildMaterial=find_material,
         BuildMaterialWithNewDensity=clone,
     )
     fake = SimpleNamespace(
@@ -114,3 +121,23 @@ def test_binding_rejects_global_conflicts_and_reuses_its_own_builtins(bridge) ->
         ValueError, match="built-in device material 'Diamond' is already registered"
     ):
         second.device_material("Diamond")
+
+
+def test_direct_edep_device_resolves_nist_material_and_refuses_unknown_or_non_direct_edep(
+    bridge,
+) -> None:
+    module, nist = bridge
+    construction = module.GeneralDetectorConstruction.__new__(
+        module.GeneralDetectorConstruction
+    )
+    construction.materials = {}
+    construction.nist = nist
+
+    polystyrene = construction.device_material(
+        "G4_POLYSTYRENE", "calorimeter", direct_edep=True
+    )
+    assert construction.materials["G4_POLYSTYRENE"] is polystyrene
+    with pytest.raises(ValueError, match="requires direct_edep"):
+        construction.device_material("G4_POLYSTYRENE", "calorimeter", direct_edep=False)
+    with pytest.raises(ValueError, match="no Geant4 material 'G4_NO_SUCH'"):
+        construction.device_material("G4_NO_SUCH", "calorimeter", direct_edep=True)
