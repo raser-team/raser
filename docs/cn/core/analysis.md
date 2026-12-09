@@ -173,16 +173,16 @@ $$\frac{\mathrm{WEPL}}{\mathrm{mm}} = \frac{10}{\rho_{\text{w}}/(\mathrm{g/cm^3}
 
 `collection_efficiency(charge, pairs)`（`collection.py`）按以下步骤执行：
 
-1. **数组转换与维度核对**：将输入转为双精度数组 `charge = np.asarray(charge, dtype="float64")`、`pairs = np.asarray(pairs, dtype="float64")`。若 `charge.ndim != 2` 或 `pairs.shape != charge.shape[:1]`，抛出 `ValueError: charge has shape <charge.shape> and pairs <pairs.shape>, expected (events, electrodes) and (events,)`。
-2. **初始对数正值检查**：检查 `np.any(pairs <= 0)`。若存在 `pairs <= 0` 的事例，提取全部零或负对数事例下标 `np.flatnonzero(pairs <= 0).tolist()`，抛出 `ValueError: events <indices> have no pairs`。
-3. **计算逐事例收集效率**：按式 (1) 返回 `np.abs(charge.sum(axis=1)) / (pairs * ELEMENTARY_CHARGE)`，输出形状为 `(events,)`。
+1. 将输入转为 `float64` 数组。`charge` 可为 `(events, electrodes)` 的带符号电极净电荷或 `(events,)` 的逐事例带符号总净电荷，单位为库仑。`pairs` 的形状必须为 `(events,)`，其事例数须与 `charge` 一致。形状不符或任一输入含 `NaN` 或无穷值时抛出 `ValueError`。
+2. `pairs` 中每个事例的初始电子-空穴对数必须为正。存在零或负值时抛出 `ValueError`，消息列出对应事例下标。
+3. 二维 `charge` 沿电极轴求代数和，一维 `charge` 直接提供代数和，两者都按式 (1) 先取绝对值再除以 `pairs * ELEMENTARY_CHARGE`，返回形状为 `(events,)` 的无量纲数组。
 4. **扫描点汇总与少事例处理**：在下游 [../stages/analysis.md](../stages/analysis.md) 的 `efficiency_spread(efficiencies)` 中，当扫描点汇总的记录事例数 `count = len(efficiencies) < 2` 时，抛出 `TooFewValues: <count> events in the point, a mean and a spread need at least 2`；环节入口 `write_point` 捕获该异常后，在 `result.json` 的 `"collection"` 段记录 `{"events": count, "error": str(too_few)}` 并跳过生成 `efficiency.png`。当 `count >= 2` 时，计算无偏样本标准差 `spread = float(np.std(efficiencies, ddof=1))` 与均值标准误 `spread / np.sqrt(count)`。
 
 ### 单轮截断高斯拟合与拟合失败处理
 
 `truncated_gaussian(values, low, high)`（`resolution.py`）对已筛入窗口 `[low, high]` 的样本数组 `values` 按以下顺序拟合：
 
-1. **尺度归一化与等值样本检查**：计算窗口内样本的总体标准差 `scale = float(np.std(values))`。若 `scale == 0`，抛出 `ValueError: all values in the window are equal`。否则令 `x = np.asarray(values, dtype="float64") / scale`、`a = low / scale`、`b = high / scale`、`n = len(x)`。
+1. 当 `low < high` 不成立时抛出 `ValueError`。窗口内的样本全部相等或其总体标准差 `scale` 为 `0` 时抛出 `NoSpread`。其余样本按 `x = values / scale`、`a = low / scale`、`b = high / scale` 归一化，样本数为 `n = len(x)`。
 2. **有界负对数似然最小化**：定义参数向量 `parameters = [mean, ln_sigma]`，其中 $\tilde{\sigma} = \exp(\text{parameters}[1])$。在每次求值时计算标准化残差 `z = (x - mean) / sigma` 与式 (4) 的窗口累积概率 `inside`，按式 (5) 返回 `float(0.5 * np.dot(z, z) + n * (parameters[1] + math.log(inside)))`。调用 `scipy.optimize.minimize`，初值取 `[float(x.mean()), 0.0]`，算法设为 `method="L-BFGS-B"`，参数边界设为 `bounds=[(a, b), (None, None)]` 以强制均值留在窗口 `[a, b]` 内。
 3. **未收敛抛错**：若优化器返回 `not fit.success`，立即抛出 `ArithmeticError: the fit in [<low>, <high>] did not converge: <fit.message>`。
 4. **中心差分海森矩阵求逆与量纲还原**：在最优参数 `fit.x` 处取步长 `step = 1e-4`，遍历对称指标 `(i, j) in ((0, 0), (0, 1), (1, 1))`，以 $\mathbf{d}_i = \text{step}\cdot\mathbf{e}_i$、$\mathbf{d}_j = \text{step}\cdot\mathbf{e}_j$ 按四点二阶中心差分公式计算 $2\times 2$ 曲率矩阵 `curvature`：
@@ -195,7 +195,7 @@ $$\frac{\mathrm{WEPL}}{\mathrm{mm}} = \frac{10}{\rho_{\text{w}}/(\mathrm{g/cm^3}
 
 1. **输入维度与总样本数检查**：将 `values` 转为 `float64` 数组。若 `values.ndim != 1`，抛出 `ValueError: values have shape <values.shape>, expected (events,)`。若总样本数 `len(values) < MINIMUM_EVENTS`（`20`），抛出 `TooFewValues: <len(values)> values, fewer than 20`。
 2. **设定并校验初始窗口**：
-   - 若 `window is None`，计算 `median = np.median(values)` 与 `deviation = np.median(np.abs(values - median))`，按式 (2) 令 `low = median - 8 * deviation`、`high = median + 8 * deviation`（代码注释说明：初窗不截断到样本最小/最大值，避免少样本时以极值点为端点的窗口对拟合呈现平坦分布）；
+   - 若 `window is None`，按式 (2) 从中位数和中位绝对偏差计算初始窗口。默认窗口的有限上下界相等时抛出 `NoSpread`，例如过半样本等于中位数时。异常消息仍为 `the window [<low>, <high>] is empty`。
    - 若 `window` 非 `None`，解包 `low, high = window`。
    - 若 `not low < high`（含 `low >= high` 或存在 `NaN`），抛出 `ValueError: the window [<low>, <high>] is empty`。
 3. **迭代缩窗拟合（最多 `ROUNDS = 6` 轮）**：初始化 `fit = None`，对 `round_ = 1, ..., 6` 依次执行：
@@ -209,7 +209,7 @@ $$\frac{\mathrm{WEPL}}{\mathrm{mm}} = \frac{10}{\rho_{\text{w}}/(\mathrm{g/cm^3}
      2. 计算下一轮候选窗口 `new_low = mean - 2 * sigma`、`new_high = mean + 2 * sigma`，若 `new_low < low` 或 `new_high > high`（新窗口任一端超出旧窗口），`break` 停止迭代；
      3. 若 `(high - low) - (new_high - new_low) <= 1e-3 * (high - low)`（窗口宽度缩减量不超过旧宽度的 $0.1\%$），`break` 停止迭代。
    - **更新窗口**：令 `low, high = new_low, new_high`，进入下一轮。
-4. **返回与下游异常分流**：循环结束后返回 `fit`。在 [../stages/analysis.md](../stages/analysis.md) 的 `time_widths` 与 `write_point` 中，对每个时间通道先剔除 `NaN` 样本再调用 `core_width`：若抛出 `TooFewValues`，`write_point` 捕获异常并将原因记入 `result.json` 的 `timing.error`，跳过绘制时间分布图；若样本已满 `20` 个但 `truncated_gaussian` 抛出 `ArithmeticError` 或 `ValueError`，或样本的 MAD 为 `0` 使 `core_width` 自己抛出 `ValueError: the window [...] is empty`，异常向上抛出并中止作业。MAD 为 `0` 即该通道一半以上的 `time - truth` 取同一个值，报错中的窗口上下界就是这个值；此时 `events.h5` 与 `amplitude.png` 已经写出，可从 `events.h5` 中该通道与 `truth` 之差查看这些相同的值，再在 Python 中以 `core_width(values, window=(low, high))` 手给首轮窗口拟合。
+4. 循环结束后返回 `fit`。[统计分析环节](../stages/analysis.md) 在每个时间通道去除 `NaN` 后调用 `core_width`，将 `TooFewValues` 写入 `result.json` 的 `timing.error`，并跳过时间分布图。`NoSpread` 和其他拟合错误会继续向上传递。可用 `events.h5` 中该通道与 `truth` 的差检查重复值。样本仍有展宽时，可以用 `core_width(values, window=(low, high))` 指定更宽的初始窗口。
 
 ### 能量分辨率估计量计算与少样本处理
 
@@ -232,6 +232,8 @@ $$\frac{\mathrm{WEPL}}{\mathrm{mm}} = \frac{10}{\rho_{\text{w}}/(\mathrm{g/cm^3}
 5. 返回 `TrackEvents`：`slots`、`roles`、`z`（各槽位中面中心的 $Z$）与各列 `event`、`selected`、`x`、`y`、`z`（`(events, slots)`，其中 `columns["z"]` 为团簇的世界 $Z'$）、`kx`、`bx`、`ky`、`by`、`chi2`（`(events,)`）、`residual_x`、`residual_y`（`(events, slots)`）。
 
 `residual_widths(tracks)` 读一个扫描点各作业的 `TrackEvents`。各作业的 `slots`、`roles` 不相同时抛 `ValueError`。对每个角色为 `"dut"` 的槽位，把各作业选中事例的 `residual_x`、`residual_y` 分别合成一列，去掉非有限值后各调用一次 `core_width`，返回 `{槽位: {"x": 结果, "y": 结果}}`，结果是 `core_width` 的返回字典，单位 $\mu\text{m}$，其中 `"sigma"` 就是该方向的 $\sigma_{\text{Tol}}$。`core_width` 抛 `TooFewValues` 时，该方向的结果换成 `{"events": 样本数, "error": 报错文字}`。
+
+某个方向触发 `NoSpread` 时，该方向记录 `events`、`degenerate=True`、`sigma=0.0`、`mean`、`median`、`sigma68`、`std` 和 `error`。其中均值、中位数、16% 至 84% 分位数间距的一半和总体标准差均按该方向的全部有限选中残差计算，单位为 $\mu\text{m}$。另一方向独立计算。
 
 ### 水的阻止本领与路径长度积分（`wepl.py`）
 
@@ -272,7 +274,7 @@ $$\frac{\mathrm{WEPL}}{\mathrm{mm}} = \frac{10}{\rho_{\text{w}}/(\mathrm{g/cm^3}
 ### 模块与函数分工
 
 - `collection.py`：从 `core/model/constants.py` 导入元电荷 `ELEMENTARY_CHARGE_C` 作为 `ELEMENTARY_CHARGE`，实现逐事例电荷收集效率计算函数 `collection_efficiency`。
-- `resolution.py`：定义常数 `ROUNDS`、`MINIMUM_EVENTS` 与样本不足异常类 `TooFewValues`，实现单窗口无分箱截断高斯最大似然拟合函数 `truncated_gaussian` 与多轮缩窗迭代求核心宽度函数 `core_width`。`fwhm_over_mean` 与 `mad_core_resolution` 计算全体样本与核心样本的 FWHM/均值，`NoSpread` 表示中位绝对偏差为 `0`。
+- `resolution.py`：实现单窗口截断高斯拟合 `truncated_gaussian`、多轮缩窗核心宽度估计 `core_width`，以及全体样本与核心样本的 FWHM/均值估计 `fwhm_over_mean`、`mad_core_resolution`。拟合使用 `TooFewValues` 和 `NoSpread` 报告样本不足与零展宽。
 - `tracking.py`：实现望远镜的实验级统计。`track_events` 把各槽位的团簇换到全局坐标、拟合直线径迹并求残差；`residual_widths` 求各被测器件残差的核心宽度；`draw_track`、`draw_residual` 画图。
 - `wepl.py` 提供 `water_stopping_power` 和 `wepl`，分别计算水的电子质量阻止本领和质子的水等效路径长度。
 - `waveform_stats.py`：实现基于 PyROOT 的分箱高斯拟合函数 `fit_data_normal`、分箱朗道拟合函数 `fit_data_landau`、直方图箱边界 `bin_edges`、单元内偏移 `cell_offset` 以及面向单事例重建字典的统计绘图类 `WaveformStatistics`。
@@ -281,7 +283,7 @@ $$\frac{\mathrm{WEPL}}{\mathrm{mm}} = \frac{10}{\rho_{\text{w}}/(\mathrm{g/cm^3}
 
 - `core_width` 返回字典（`resolution.py`）：单通道分布核心宽度的拟合结果字典，包含输入总样本数 `"events"`（个）、末轮拟合窗口 `"window"`（`(low, high)` 二元浮点元组，与输入 `values` 同单位）、末轮窗口内样本数 `"window_events"`（个）、实际执行的拟合轮数 `"rounds"`（轮）、截断高斯拟合均值 `"mean"` 及标准误 `"mean_error"`（与输入同单位）、截断高斯拟合标准差 `"sigma"` 及标准误 `"sigma_error"`（与输入同单位），以及末轮窗口内样本 $16\%$ 至 $84\%$ 分位数间距之半 `"sigma68"`（与输入同单位）。
 - `TooFewValues`（`resolution.py`）：继承自 `ValueError` 的异常类，表示样本总数或首轮窗口内样本数低于统计下限（`core_width` 中为 `< 20` 个，`stages/analysis` 的 `efficiency_spread` 中为 `< 2` 个），属于样本统计量的结果状态而非拟合算法崩溃。
-- `NoSpread`（`resolution.py`）：继承自 `ValueError` 的异常类，表示过半样本等于中位数、中位绝对偏差为 `0`、没有核心可取；与 `TooFewValues` 一样是样本的结果状态。
+- `NoSpread`（`resolution.py`）继承自 `ValueError`，表示样本无法提供核心展宽，例如中位绝对偏差为 `0` 或拟合窗口内样本全部相等。显式空窗口会抛出普通 `ValueError`。
 - `mad_core_resolution` 返回字典（`resolution.py`）：`"events"`（个）、`"mean"`、`"sigma"`（与样本同单位）、`"resolution"`（无量纲）为全体样本的 `fwhm_over_mean`；`"median"`、`"mad_sigma"`（与样本同单位）；`"core_events"`（个）、`"core_mean"`、`"core_sigma"`（与样本同单位）、`"core_resolution"`（无量纲）为核心样本的 `fwhm_over_mean`。
 - `WaveformStatistics`（`waveform_stats.py`）：多事例波形特征累积与 ROOT 绘图实例，包含器件对象 `detector`（`Detector`）、读出电极有效间距 `pitch_x` 与 `pitch_y`（$\mu\text{m}$）、过阈阈值 `threshold` 与幅度阈值 `amplitude_threshold`（与 `InputWaveform` 输入电压同单位）、输出目录路径字符串 `output_path`（调用 `draw` 后生成）、按特征名汇集各事例数值的字典 `data`（含 `"ToA"`、`"CFD<percent>"`、`"ToT"`［$\text{s}$］，`"amplitude"`、`"charge"`［随输入电压单位］，`"gravity_center_*"`、`"gravity_center_*_error"`［电极间距倍数，无量纲］，`"cluster_size_*"`、`"cluster_charge"`［个］，`"original_x"`［$\mu\text{m}$］），以及按读出电极存放 `(t, v)` 轨迹的列表 `waveforms`（时间为 $\text{s}$，电压随输入波形单位）。
 
@@ -373,8 +375,8 @@ $$\frac{\mathrm{WEPL}}{\mathrm{mm}} = \frac{10}{\rho_{\text{w}}/(\mathrm{g/cm^3}
 | `<tag>_cluster_size_ToT.pdf`, `.C`；`..._amplitude.pdf`, `.C`；`..._charge.pdf`, `.C` | `WaveformStatistics.cluster_size_fill` 在 `[0, 11)` 区间绘制 `11` 箱团簇大小整型直方图 `TH1I` | 横轴 `<model>`（电极数，个），纵轴 `Events`（个） |
 | `<tag>_gravity_center_ToT_error.pdf`, `.C`；`..._amplitude_error.pdf`, `.C`；`..._charge_error.pdf`, `.C` | `WaveformStatistics.gravity_center_error_fit` 在非空数据下围绕中位点 `mid ± 1` 绘制 `100` 箱一维位置残差直方图与 `'gaus'` 拟合曲线 | 横轴 `<model>`（电极间距倍数，无量纲），纵轴 `Events`（个） |
 | `<tag>_ita_calibration_ToT.pdf`, `.C`；`..._amplitude.pdf`, `.C`；`..._charge.pdf`, `.C` | `WaveformStatistics.ita_calibration` 绘制 `20 × 20` 箱二维 $\eta$ 位置校准图 `TH2F`（`"COLZ"`） | 横轴 `Original x`（`[-0.5, 0.5]`，电极间距倍数），纵轴 `Reconstructed x`（`[-0.5, 0.5]`，电极间距倍数） |
-| `track_<事例号>` | `tracking.py` 的 `draw_track` 对前 `analysis.plots` 个选中事例各画一张：左 $X$-$Z$、右 $Y$-$Z$，参考层实心点、被测器件空心点与式 (13) 的直线。每个点使用该事例团簇的世界 $Z'$ | 横轴 `z [mm]`，纵轴 `x [μm]`、`y [μm]` |
-| `residual_<槽位>` | `tracking.py` 的 `draw_residual` 对每块被测器件画一张：左 `residual_x`、右 `residual_y`，有限残差在 `mean ± 8 * sigma` 内的 `64` 箱直方图、末轮窗口阴影与截断高斯曲线，图例标 $\sigma_{\text{Tol}}$ | 横轴 `Residual x [μm]`、`Residual y [μm]`，纵轴 `Events` |
+| `track_<event>` 或 `track_job<job>_<event>` | 绘制前 `analysis.plots` 个选中事例时，每个事例调用一次 `draw_track(tracks, event, path, *, job=None)`。左侧绘制 $X$-$Z$，右侧绘制 $Y$-$Z$，参考层用实心点，被测器件用空心点，直线采用式 (13)。提供作业号 `job` 时，文件名包含作业号，避免同事例号的图互相覆盖。每个点使用该事例团簇的世界 $Z'$。 | 横轴 `z [mm]`，纵轴 `x [μm]`、`y [μm]` |
+| `residual_<槽位>` | `draw_residual` 对每块被测器件用有限残差绘制 `64` 箱直方图，左侧为 `residual_x`，右侧为 `residual_y`。拟合成功时采用 `mean ± 8 * sigma` 的范围，绘制末轮窗口阴影和截断高斯曲线，并在图例标出 $\sigma_{\text{Tol}}$。样本不足或退化时按样本最小值和最大值绘制直方图，相等时向两侧各扩展 `max(abs(min) * 0.1, 1.0)` μm。 | 横轴 `Residual x [μm]`、`Residual y [μm]`，纵轴 `Events` |
 | `efficiency.png`、`.pdf` | `stages/analysis` 在记录事例数 $\ge 2$ 时绘制全部记录事例的电荷收集效率 `60` 箱直方图与均值黑色竖虚线；图例写 `<N> events` 与 `mean <均值>` | 横轴 `Charge collection efficiency`（无量纲），纵轴 `Events` |
 | `amplitude.png`、`.pdf` | `stages/analysis` 在记录事例数 $\ge 1$ 时绘制选中事例脉冲幅度 `60` 箱直方图与 `amplitude_threshold` 黑色竖虚线；图例写 `<n> of <N> events` 与 `threshold <阈值> mV` | 横轴 `Amplitude [mV]`，纵轴 `Events` |
 | `time_difference.png`、`.pdf` | `stages/analysis` 在时间通道拟合成功时以 `3 × 4` 子图绘制 `ToA`、`CoG` 及前 `10` 个 `CFD*` 通道在 `mean ± 8 * sigma` 内的 `64` 箱时间差直方图、末轮窗口阴影与黑色截断高斯曲线；每幅小标题写通道名，左上角写 `sigma68`、`sigma` 与窗内事例数 | 横轴 `<channel> - truth [ps]`，纵轴 `Events` |

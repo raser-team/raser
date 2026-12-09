@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from raser.core.analysis.resolution import core_width, truncated_gaussian
+from raser.core.analysis.resolution import NoSpread, core_width, truncated_gaussian
 
 
 def test_values_inside_one_sigma_give_the_width_of_the_whole_gaussian() -> None:
@@ -76,3 +76,32 @@ def test_first_window_with_too_few_values_is_an_error() -> None:
 def test_no_values_is_an_error_that_says_so() -> None:
     with pytest.raises(ValueError, match="^0 values, fewer than 20$"):
         core_width(np.empty(0))
+
+
+@pytest.mark.parametrize("tail", [[], [-1.0, 1.0]])
+def test_zero_spread_from_equal_values_at_the_core(tail: list[float]) -> None:
+    values = np.concatenate([np.full(24, 0.1), tail])
+    low, high = 0.0, 0.2
+    inside = values[(low <= values) & (values <= high)]
+
+    with pytest.raises(NoSpread, match=r"the window \[.*\] is empty"):
+        core_width(values)
+    with pytest.raises(NoSpread, match="zero spread"):
+        core_width(values, window=(low, high))
+    with pytest.raises(NoSpread, match="zero spread"):
+        truncated_gaussian(inside, low, high)
+
+
+@pytest.mark.parametrize("bounds", [(0.1, 0.1), (1.0, 0.0), (np.nan, 1.0)])
+def test_explicit_invalid_window_raises_plain_value_error(
+    bounds: tuple[float, float],
+) -> None:
+    values = np.full(24, 0.1)
+
+    with pytest.raises(ValueError, match="window .* is empty") as core_error:
+        core_width(values, window=bounds)
+    assert type(core_error.value) is ValueError
+
+    with pytest.raises(ValueError, match="window .* is empty") as fit_error:
+        truncated_gaussian(values, *bounds)
+    assert type(fit_error.value) is ValueError
