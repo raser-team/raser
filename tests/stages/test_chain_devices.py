@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import argparse
-import importlib
 import json
 import math
 import shutil
@@ -819,14 +817,15 @@ def test_reference_slots_read_their_own_devices_when_the_command_names_none(
 
 
 # Deliberate mistake that turns this red: `elif workflow.device:` in `_point` becomes `else:`.
-def test_the_files_of_the_telescope_are_unchanged(
+def test_the_files_of_a_workflow_without_devices_are_empty(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    telescope_command = importlib.import_module("raser_bench.telescope")
-    parser = argparse.ArgumentParser()
-    telescope_command.register(parser.add_subparsers())
     monkeypatch.chdir(tmp_path)
-    flow = workflow.WORKFLOWS["telescope taichu_v1"]
+    flow = Workflow(
+        name="device_free",
+        device=False,
+        keys=("events_per_job", "mode"),
+    )
 
     _, files = workflow._point(flow, {}, {"events_per_job": 1000, "mode": "full"})
 

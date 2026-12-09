@@ -139,6 +139,8 @@ r_{x,j} &= \hat{x}\!\left(z_j + \frac{l_{z,j}}{2}\right) - \bar{x}_{c,j}, & r_{y
 raser telescope <器件>
 ```
 
+示例配置是 `examples/telescope/TAICHU3/config.json`，中间两块被测器件也取 `TAICHU3`，按快速跑法写好；在 `examples/telescope/TAICHU3/` 下运行 `raser telescope TAICHU3` 即可跑示例。
+
 上述 `toy/MIP_telescope` 与 `"hits": "deposit"` 的组合是快速跑法。改层间距、朝向或增减层，在 `config.json` 的 `deposit` 段把装置写成带 `name` 的对象、给出整列 `along_beam`，例如把第二块被测器件转 $90^\circ$：
 
 ```json
@@ -147,30 +149,30 @@ raser telescope <器件>
 
 实验文件夹 `<project>/telescope/config.json` 按环节分段记录配置（格式见[架构总纲](../architecture.md#project)）。望远镜的器件列表写在 `telescope` 实验类里，前后各 3 层默认取 `TAICHU3`，中间默认放两块被测器件，命令行给定的器件替换被测器件。器件列表、每层朝向和每层器件各自的偏压等设置分别设。
 
-下表列出 `telescope` 与其他测试页共用的环节配置键；`deposit` 段由全部层共用，其余各段在多层望远镜中按层分别设置。“示例里的值”是示例 project 里 `telescope/config.json` 写的值；`config.json` 缺了要用的键时报错，指出缺的“段.键”：
+下表列出 `telescope` 与其他测试页共用的环节配置键；`deposit` 段由全部层共用，其余各段在多层望远镜中按层分别设置。“示例里的值”是 `examples/telescope/TAICHU3/config.json` 写的值；`config.json` 缺了要用的键时报错，指出缺的“段.键”：
 
 | 段.键 | 示例里的值 | 单位 | 含义 |
 | --- | --- | --- | --- |
 | `field.voltage` | `null`（取对应器件文件里的偏压） | $\text{V}$ | 该层器件偏置电压 |
 | `field.irradiation_flux` | `null`（取器件文件里的辐照注量，器件文件没有辐照块时为 `0`） | $\text{cm}^{-2}$ | 该层器件辐照注量（$1\ \text{MeV}$ 中子等效注量） |
-| `deposit.g4setup.source` | 不写（取 `telescope` 装置写的源 `beam/electron_5GeV_spread`） | 无 | 入射粒子束流组件名称或路径 |
-| `deposit.g4setup` | `"telescope"` | 无 | Geant4 束流望远镜装置组件名称或路径 |
+| `deposit.g4setup.source` | `"toy/MIP_telescope"`（不写时取 `telescope` 装置写的源 `beam/electron_5GeV_spread`） | 无 | 入射粒子束流组件名称或路径 |
+| `deposit.g4setup` | `{"name": "telescope", "source": "toy/MIP_telescope"}` | 无 | Geant4 束流望远镜装置组件名称或路径 |
 | `deposit.events_per_job` | `1000` | 事例 | 每作业需记录的有效沉积事例数（与 `deposit.generated_per_job` 互斥） |
 | `deposit.generated_per_job` | `null`（不用） | 事例 | 每作业由束流源生成的总事例数（与 `deposit.events_per_job` 互斥） |
 | `deposit.generated_limit` | `10000000` | 事例 | 为录满 `events_per_job` 允许生成的最大源事例数上限 |
 | `deposit.edep_min` | `null`（不设下限） | $\text{MeV}$ | 记录事例的最小沉积能量下限 |
 | `deposit.edep_max` | `null`（不设上限） | $\text{MeV}$ | 记录事例的最大沉积能量上限 |
 | `deposit.fano` | `true` | 无 | 电离对数转化是否开启 Fano 涨落抽样 |
-| `deposit.plots` | `100` | 事例 | 每作业画 Geant4 几何与径迹图的前若干个记录事例数 |
-| `current.plots` | `100` | 事例 | 每作业画载流子漂移路径与电流图的前若干个记录事例数 |
+| `deposit.plots` | `0` | 事例 | 每作业画 Geant4 几何与径迹图的前若干个记录事例数 |
+| `current.plots` | `0` | 事例 | 每作业画载流子漂移路径与电流图的前若干个记录事例数 |
 | `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | 无 | 以 `+` 连接的前端放大器与终端负载组件链 |
 | `readout.sheet_resistance` | `null`（取器件文件里阻性层的方块电阻） | $\Omega$ | 覆盖含 `resistive_layer` 器件的阻性层方阻 |
 | `reconstruction.threshold` | `10.0` | $\text{mV}$ | 像素信号过阈与邻近像素入簇阈值 |
 | `reconstruction.amplitude_threshold` | `10.0` | $\text{mV}$ | 团簇种子像素的脉冲幅度阈值；在 `trigger` 记录的事例里找到种子的记为 `selected`（事例记不记录由 `trigger` 按触发条件决定） |
 | `reconstruction.fractions` | `[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]` | 无量纲 | 恒比定时（`CFD`）的幅度比例列表，每项须位于 `(0, 1)` 开区间内 |
 | `reconstruction.edge` | `null`（沿用对应层 `readout` 写出的 `pulse_edge`） | 无 | 阈值作用的脉冲边沿方向，可选 `"rising"` 或 `"falling"` |
-| `reconstruction.hits` | `"signal"` | 无 | 击中像素从哪里来：`"signal"` 为 `trigger` 记录的数字波形过 `reconstruction.threshold`，`"deposit"` 为沉积了电子-空穴对的像素（快速跑法） |
-| `analysis.plots` | `10` | 事例 | 每个扫描点画径迹拟合图的前若干个选中事例数 |
+| `reconstruction.hits` | `"deposit"` | 无 | 击中像素从哪里来：`"signal"` 为 `trigger` 记录的数字波形过 `reconstruction.threshold`，`"deposit"` 为沉积了电子-空穴对的像素（快速跑法）；写 `null` 报错 |
+| `analysis.plots` | `10` | 事例 | 每个扫描点跨作业依次取选中事例画径迹拟合图，最多画这么多张；须为非负整数 |
 
 
 ## 输出
@@ -182,7 +184,7 @@ raser telescope <器件>
 各环节与统计分析写出的主要内容如下：
 
 - **上游各环节节点（[`deposit`](../stages/deposit.md) 至 [`reconstruction`](../stages/reconstruction.md)）**：`deposit` 节点的 `deposit.h5` 记录全部 $N$ 层平面的能量沉积步与电离对（坐标 $\mu\text{m}$、时间 $\text{s}$、能量 $\text{MeV}$、电离对数 对）。各层在作业节点里分别保存对应的感应电流与净收集电荷（`current.<位置>.h5`，时间 $\text{s}$、电流 $\text{A}$、电荷 $\text{C}$）、前端读出模拟电压波形（`readout.<位置>.h5`，时间 $\text{s}$、电压 $\text{V}$）、数字化量化码波形（`digitizer.<位置>.h5`，量化整型码 `code`［`int16`，无量纲］与换算属性 `lsb_V`［$\text{V}$］、`offset_V`［$\text{V}$］、`sampling_period`［$\text{s}$］、`bits`［位］，格式见 [`stages/digitizer.md`](../stages/digitizer.md)）、触发记录事例（`trigger.h5`，被记录事例的事例号数据集 `event`［`int64`］），以及逐事例团簇聚类得到的击中位置（$\mu\text{m}$）、团簇大小（个）与直线径迹拟合结果（`reconstruction.<位置>.h5`）。
-- **空间分辨统计与图像（[`analysis`](../stages/analysis.md)）**：`events.h5` 每个选中事例一行，记径迹参数与各层的全局击中位置、残差；`result.json` 的 `residual.<槽位>.x`、`residual.<槽位>.y` 给出各块被测器件 $x$、$y$ 方向残差的截断高斯拟合结果，其中 `sigma` 为残差标准差 $\sigma_{\text{Tol}}$（$\mu\text{m}$）；`residual_<槽位>` 图画出残差分布与拟合曲线。
+- **空间分辨统计与图像（[`analysis`](../stages/analysis.md)）**：`events.h5` 每个选中事例一行，记作业号、事例号、径迹参数与各层的全局击中位置、残差；`result.json` 给出总事例数 `events`、选中事例数 `selected`、选中率 `selection_rate`（没有事例时为 `null`）、槽位顺序 `slots` 与角色 `roles`，以及 `residual.<槽位>.x`、`residual.<槽位>.y`：各块被测器件 $x$、$y$ 方向残差的截断高斯拟合结果，其中 `sigma` 为残差标准差 $\sigma_{\text{Tol}}$（$\mu\text{m}$）；选中事例太少时该项只记事例数与 `error`，残差全部相同时记 `degenerate`；`residual_<槽位>` 图画出残差分布与拟合曲线，没有选中事例时不画。扫了多个点时，`<project>/telescope/analysis/` 下写 `points.json`，只扫一个数值键时再画各被测器件 $\sigma$ 随它变化的 `trend` 图。
 
 各环节节点的 `plots/` 里画下面这些图（规矩见[出图](../supports/figures.md)）：
 
@@ -190,7 +192,7 @@ raser telescope <器件>
 | --- | --- | --- | --- |
 | deposit | `geometry` | 望远镜的 Geant4 几何和前 `deposit.plots` 个事例的径迹 | 每个节点一张 |
 | reconstruction | `hitmap_<槽位>` | 该层恰有一个团簇的记录事例的团簇重心在层局部坐标中的二维分布（`x [μm]`、`y [μm]`，色标为团簇数） | 每层一张 |
-| analysis | `track_<事例号>` | 左：$x$-$z$；右：$y$-$z$。各层团簇重心（参考层实心、被测器件空心）与式 (2) 的拟合直线（`z [mm]`、`x [μm]`、`y [μm]`） | 前 `analysis.plots` 个选中事例 |
+| analysis | `track_job<作业号>_<事例号>` | 左：$x$-$z$；右：$y$-$z$。各层团簇重心（参考层实心、被测器件空心）与式 (2) 的拟合直线（`z [mm]`、`x [μm]`、`y [μm]`） | 跨作业依次取，最多 `analysis.plots` 个选中事例 |
 | analysis | `residual_<槽位>` | 左：$r_x$；右：$r_y$。被测器件残差分布（`Residual x [μm]`、`Events`）与高斯拟合曲线，标出 $\sigma_{\text{Tol}}$ | 每块被测器件一张 |
 
 ![一层 TAICHU3 的像素收集电子数](../../images/telescope/pixel-charge.png)

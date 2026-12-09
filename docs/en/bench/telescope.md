@@ -139,6 +139,8 @@ Pass the name of the DUT placed in the middle of the telescope on the command li
 raser telescope <device>
 ```
 
+The example configuration is `examples/telescope/TAICHU3/config.json`, with `TAICHU3` also in both DUT slots and written for the fast run; run `raser telescope TAICHU3` inside `examples/telescope/TAICHU3/` to run the example.
+
 For the fast run, set `"g4setup": {"name": "telescope", "source": "toy/MIP_telescope"}` in `deposit` and `"hits": "deposit"` in `reconstruction` of `config.json`. To change the layer spacing or orientation, or to add or remove layers, write the setup in the `deposit` section of `config.json` as an object with `name` and give the whole `along_beam` column; for example, to rotate the second DUT by $90^\circ$:
 
 ```json
@@ -147,30 +149,30 @@ For the fast run, set `"g4setup": {"name": "telescope", "source": "toy/MIP_teles
 
 The experiment directory `<project>/telescope/config.json` records settings sectioned by stage (see [Architecture Overview](../architecture.md#project) for the format). The telescope device list is defined in the `telescope` experiment class, with 3 `TAICHU3` layers upstream and 3 downstream by default and two DUTs in the middle; the device given on the command line replaces the DUTs. The device list, per-layer orientations, and per-layer settings such as bias voltage are configured individually.
 
-The table below lists the stage configuration keys shared between `telescope` and other benchmark pages; the `deposit` section is shared across all layers, while all other sections are configured per layer in the multi-layer telescope. "Example Value" shows the value written in `telescope/config.json` of an example project; if `config.json` is missing a required key, an error is raised naming the missing "section.key":
+The table below lists the stage configuration keys shared between `telescope` and other benchmark pages; the `deposit` section is shared across all layers, while all other sections are configured per layer in the multi-layer telescope. "Example Value" shows the value written in `examples/telescope/TAICHU3/config.json`; if `config.json` is missing a required key, an error is raised naming the missing "section.key":
 
 | Section.Key | Example Value | Unit | Meaning |
 | --- | --- | --- | --- |
 | `field.voltage` | `null` (uses bias from the corresponding device file) | $\text{V}$ | Bias voltage of that layer's device |
 | `field.irradiation_flux` | `null` (uses irradiation fluence from the device file, or `0` if the device file has no irradiation block) | $\text{cm}^{-2}$ | Irradiation fluence of that layer's device ($1\ \text{MeV}$ neutron-equivalent fluence) |
-| `deposit.g4setup.source` | not written (the source the `telescope` setup names, `beam/electron_5GeV_spread`) | None | Incident particle beam component name or path |
-| `deposit.g4setup` | `"telescope"` | None | Geant4 beam-telescope setup component name or path |
+| `deposit.g4setup.source` | `"toy/MIP_telescope"` (when not written, the source the `telescope` setup names, `beam/electron_5GeV_spread`) | None | Incident particle beam component name or path |
+| `deposit.g4setup` | `{"name": "telescope", "source": "toy/MIP_telescope"}` | None | Geant4 beam-telescope setup component name or path |
 | `deposit.events_per_job` | `1000` | events | Number of valid deposited events to record per job (mutually exclusive with `deposit.generated_per_job`) |
 | `deposit.generated_per_job` | `null` (unused) | events | Total number of events generated from the beam source per job (mutually exclusive with `deposit.events_per_job`) |
 | `deposit.generated_limit` | `10000000` | events | Maximum number of generated source events allowed to reach `events_per_job` |
 | `deposit.edep_min` | `null` (no lower bound) | $\text{MeV}$ | Lower bound on deposited energy for recorded events |
 | `deposit.edep_max` | `null` (no upper bound) | $\text{MeV}$ | Upper bound on deposited energy for recorded events |
 | `deposit.fano` | `true` | None | Whether to enable Fano fluctuation sampling when converting deposited energy to ionized pairs |
-| `deposit.plots` | `100` | events | Number of leading recorded events per job for which Geant4 geometry and track plots are drawn |
-| `current.plots` | `100` | events | Number of leading recorded events per job for which carrier drift path and current plots are drawn |
+| `deposit.plots` | `0` | events | Number of leading recorded events per job for which Geant4 geometry and track plots are drawn |
+| `current.plots` | `0` | events | Number of leading recorded events per job for which carrier drift path and current plots are drawn |
 | `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | None | Front-end amplifier and termination load component chain joined by `+` |
 | `readout.sheet_resistance` | `null` (uses sheet resistance of the resistive layer in the device file) | $\Omega$ | Overrides the resistive-layer sheet resistance for devices containing `resistive_layer` |
 | `reconstruction.threshold` | `10.0` | $\text{mV}$ | Pixel signal threshold-crossing level and threshold for adding neighboring pixels to a cluster |
 | `reconstruction.amplitude_threshold` | `10.0` | $\text{mV}$ | Pulse amplitude threshold for cluster seed pixels; events recorded by `trigger` in which a seed is found are marked `selected` (whether an event is recorded is decided by `trigger` according to the trigger conditions) |
 | `reconstruction.fractions` | `[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]` | dimensionless | List of amplitude fractions for constant-fraction timing (`CFD`); each entry must lie in the open interval `(0, 1)` |
 | `reconstruction.edge` | `null` (inherits `pulse_edge` written by the corresponding layer's `readout`) | None | Pulse edge direction on which thresholds act, `"rising"` or `"falling"` |
-| `reconstruction.hits` | `"signal"` | None | Source of hit pixels: `"signal"` takes digital waveforms recorded by `trigger` crossing `reconstruction.threshold`; `"deposit"` takes pixels with deposited electron-hole pairs (fast run) |
-| `analysis.plots` | `10` | events | Number of leading selected events per scan point for which track-fit plots are drawn |
+| `reconstruction.hits` | `"deposit"` | None | Source of hit pixels: `"signal"` takes digital waveforms recorded by `trigger` crossing `reconstruction.threshold`; `"deposit"` takes pixels with deposited electron-hole pairs (fast run); `null` is an error |
+| `analysis.plots` | `10` | events | At most this many track-fit plots per scan point, taking the selected events job after job; a non-negative integer |
 
 
 ## Outputs
@@ -182,7 +184,7 @@ Shared field nodes for each telescope layer's device are stored under `field/nod
 The main outputs written by each stage and by statistical analysis are:
 
 - **Upstream stage nodes ([`deposit`](../stages/deposit.md) through [`reconstruction`](../stages/reconstruction.md))**: `deposit.h5` in the `deposit` node records energy deposition steps and ionized pairs across all $N$ planes (coordinates $\mu\text{m}$, time $\text{s}$, energy $\text{MeV}$, ionized pairs in pairs). In the job nodes, each layer separately stores its corresponding induced currents and net collected charge (`current.<position>.h5`, time $\text{s}$, current $\text{A}$, charge $\text{C}$), front-end readout analog voltage waveforms (`readout.<position>.h5`, time $\text{s}$, voltage $\text{V}$), digitized quantized-code waveforms (`digitizer.<position>.h5`, quantized integer codes `code` [`int16`, dimensionless] and conversion attributes `lsb_V` [$\text{V}$], `offset_V` [$\text{V}$], `sampling_period` [$\text{s}$], `bits` [bits]; see [`stages/digitizer.md`](../stages/digitizer.md) for the format), triggered recorded events (`trigger.h5`, dataset `event` [`int64`] of recorded event IDs), and per-event clustered hit positions ($\mu\text{m}$), cluster sizes (count), and straight-track fit results (`reconstruction.<position>.h5`).
-- **Spatial resolution statistics and plots ([`analysis`](../stages/analysis.md))**: `events.h5` holds one row per selected event with the track parameters and the global hit positions and residuals of every layer; `residual.<slot>.x` and `residual.<slot>.y` in `result.json` give the truncated-Gaussian fit results for the $x$ and $y$ residuals of each DUT, where `sigma` is the residual standard deviation $\sigma_{\text{Tol}}$ ($\mu\text{m}$); the `residual_<slot>` plot draws the residual distributions and fit curves.
+- **Spatial resolution statistics and plots ([`analysis`](../stages/analysis.md))**: `events.h5` holds one row per selected event with the job, the event, the track parameters and the global hit positions and residuals of every layer; `result.json` gives the total events `events`, the selected events `selected`, the selection rate `selection_rate` (`null` with no event), the slot order `slots` and roles `roles`, and `residual.<slot>.x` and `residual.<slot>.y`: the truncated-Gaussian fit results for the $x$ and $y$ residuals of each DUT, where `sigma` is the residual standard deviation $\sigma_{\text{Tol}}$ ($\mu\text{m}$); with too few selected events an entry holds only the event count and `error`, and with all residuals equal it records `degenerate`; the `residual_<slot>` plot draws the residual distributions and fit curves, and is not drawn with no selected event. With several scan points, `<project>/telescope/analysis/` holds `points.json`, and for a single numeric scanned key a `trend` plot of each DUT's $\sigma$ against it.
 
 The `plots/` directory of each stage node contains the following plots (see [Plotting](../supports/figures.md) for conventions):
 
@@ -190,7 +192,7 @@ The `plots/` directory of each stage node contains the following plots (see [Plo
 | --- | --- | --- | --- |
 | deposit | `geometry` | Geant4 geometry of the telescope and tracks of the first `deposit.plots` events | One per node |
 | reconstruction | `hitmap_<slot>` | 2D distribution of cluster centroids in layer-local coordinates across the recorded events with exactly one cluster on that layer (`x [μm]`, `y [μm]`, color scale for cluster count) | One per layer |
-| analysis | `track_<event>` | Left: $x$-$z$; right: $y$-$z$. Cluster centroids of each layer (filled for reference layers, open for DUTs) and the fitted straight line from Eq. (2) (`z [mm]`, `x [μm]`, `y [μm]`) | First `analysis.plots` selected events |
+| analysis | `track_job<job>_<event>` | Left: $x$-$z$; right: $y$-$z$. Cluster centroids of each layer (filled for reference layers, open for DUTs) and the fitted straight line from Eq. (2) (`z [mm]`, `x [μm]`, `y [μm]`) | At most `analysis.plots` selected events, job after job |
 | analysis | `residual_<slot>` | Left: $r_x$; right: $r_y$. DUT residual distributions (`Residual x [μm]`, `Events`) with Gaussian fit curves and $\sigma_{\text{Tol}}$ labeled | One per DUT |
 
 ![Electrons collected per pixel on one TAICHU3 layer](../../images/telescope/pixel-charge.png)
