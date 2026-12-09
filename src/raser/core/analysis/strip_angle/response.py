@@ -62,23 +62,25 @@ def loss_tolerance(residual, limit):
 def _sublevel_projection(parameters, residual, limit):
     """Exact projection of a quadratic sublevel intersected with one simplex."""
     bounds = []
-    tolerance = loss_tolerance(residual, limit)
     for i, j in combinations(range(len(parameters)), 2):
         delta = residual[j] - residual[i]
-        a, b, c = (
-            float(delta @ delta),
-            float(2 * residual[i] @ delta),
-            float(residual[i] @ residual[i] - limit),
-        )
-        if a <= 1e-20 * float(residual[i] @ residual[i] + residual[j] @ residual[j]):
-            if c <= tolerance:
+        a = float(delta @ delta)
+        r_i_sq = float(residual[i] @ residual[i])
+        r_j_sq = float(residual[j] @ residual[j])
+        if a <= 1e-20 * (r_i_sq + r_j_sq):
+            edge_tol = 1e-10 * abs(limit) + 1e-24 * max(r_i_sq, r_j_sq)
+            if r_i_sq <= limit + edge_tol:
                 bounds.extend([parameters[i, 0], parameters[j, 0]])
             continue
-        t = min(1.0, max(0.0, -b / (2 * a)))
-        if a * t * t + b * t + c > tolerance:
+        u_star = -float(residual[i] @ delta) / a
+        t = min(1.0, max(0.0, u_star))
+        r_min = residual[i] + t * delta
+        edge_tol = 1e-10 * abs(limit) + 1e-24 * (r_i_sq + (t * t) * a)
+        if float(r_min @ r_min) > limit + edge_tol:
             continue
-        radius = math.sqrt(max(0.0, b * b - 4 * a * c))
-        lo, hi = max(0.0, (-b - radius) / (2 * a)), min(1.0, (-b + radius) / (2 * a))
+        r_star = residual[i] + u_star * delta
+        half_width = math.sqrt(max(0.0, limit - float(r_star @ r_star)) / a)
+        lo, hi = max(0.0, u_star - half_width), min(1.0, u_star + half_width)
         if lo <= hi + 1e-12:
             bounds.extend(
                 parameters[i, 0]
@@ -96,7 +98,11 @@ def _sublevel_projection(parameters, residual, limit):
             remaining = limit - float(r @ r)
             direction = parameters[1:, 0] - parameters[0, 0]
             variance = float(direction @ inverse @ direction)
-            if remaining >= -tolerance and variance > 0:
+            centre_scale = float(residual[0] @ residual[0]) + float(
+                np.sum((centre[:, None] * basis) ** 2)
+            )
+            centre_tol = 1e-10 * abs(limit) + 1e-24 * centre_scale
+            if remaining >= -centre_tol and variance > 0:
                 offset = inverse @ direction * math.sqrt(max(0.0, remaining) / variance)
                 for c in (centre - offset, centre + offset):
                     if np.min(c) >= -1e-10 and c.sum() <= 1 + 1e-10:

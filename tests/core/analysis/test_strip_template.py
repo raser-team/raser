@@ -548,3 +548,62 @@ def test_the_signal_window_is_integrated_from_edge_to_edge() -> None:
     assert f.diagnostics["negative_integrals"] == pytest.approx(
         [5.5, 5.5], rel=1e-12, abs=0
     )
+
+
+def test_asymmetric_triangle_weak_edge_is_not_included_at_zero_limit() -> None:
+    from raser.core.analysis.strip_angle.response import _sublevel_projection
+
+    params = np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]], dtype=float)
+    r0 = np.array([-0.75e-6, 1.0e-6], dtype=float)
+    ds = np.array([3.0e-6, 0.0], dtype=float)
+    du = np.array([0.20, -1.0], dtype=float)
+    residual = np.array(
+        [r0 + s * ds + u * du for s, u in params],
+        dtype=float,
+    )
+    # Exact zero-loss interior point is (0.18333333333333332, 1e-6).
+    expected_s = (0.75e-6 - 0.20e-6) / 3.0e-6
+    lo_s, hi_s = _sublevel_projection(params, residual, 0.0)
+    assert lo_s == pytest.approx(expected_s, rel=1e-9, abs=0)
+    assert hi_s == pytest.approx(expected_s, rel=1e-9, abs=0)
+
+    swapped = params[:, [1, 0]]
+    lo_u, hi_u = _sublevel_projection(swapped, residual, 0.0)
+    assert lo_u == pytest.approx(1.0e-6, rel=1e-9, abs=0)
+    assert hi_u == pytest.approx(1.0e-6, rel=1e-9, abs=0)
+
+
+def test_exact_window_edge_under_seconds_to_ns_rounding_is_accepted() -> None:
+    from raser.core.analysis.strip_angle.features import FeatureConfig, extract_features
+
+    ts = np.linspace(-12e-9, 4.4e-9, 2001)
+    pulse = -20.0 * np.exp(-0.5 * ((ts * 1e9 - 0.5) / 0.25) ** 2)
+    pos3 = [[-20.0, 0.0], [0.0, 0.0], [20.0, 0.0]]
+    f1 = extract_features(
+        [ts, ts, ts],
+        [pulse, pulse, pulse],
+        pos3,
+        mode="joint",
+        config=FeatureConfig(baseline_ns=(-10.0, -1.0), signal_ns=(-0.5, 4.4)),
+    )
+    assert f1.usable is True
+    f2 = joint_features(
+        [ts, ts],
+        [pulse, pulse],
+        POSITIONS,
+        config=JointFeatureConfig(
+            baseline_ns=(-10.0, -1.0), signal_ns=(-0.5, 4.4), shape_ns=(-0.3, 3.0)
+        ),
+        waveform_kind="frontend_mV",
+    )
+    assert f2.usable is True
+
+    short = np.linspace(-12e-9, 4.3e-9, 2001)
+    with pytest.raises(ValueError, match="does not cover"):
+        extract_features(
+            [short, short, short],
+            [pulse, pulse, pulse],
+            pos3,
+            mode="joint",
+            config=FeatureConfig(baseline_ns=(-10.0, -1.0), signal_ns=(-0.5, 4.4)),
+        )

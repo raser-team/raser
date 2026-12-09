@@ -2,6 +2,7 @@
   "workflow": "telescope",
   "device": "TAICHU3",
   "field": {
+    "mode": "full",
     "ref1.voltage": null,
     "ref1.irradiation_flux": null,
     "ref2.voltage": null,
@@ -17,8 +18,7 @@
     "ref5.voltage": null,
     "ref5.irradiation_flux": null,
     "ref6.voltage": null,
-    "ref6.irradiation_flux": null,
-    "mode": "full"
+    "ref6.irradiation_flux": null
   },
   "deposit": {
     "g4setup": {
@@ -77,7 +77,6 @@
     "channels": null
   },
   "reconstruction": {
-    "hits": "deposit",
     "threshold": 10.0,
     "amplitude_threshold": 10.0,
     "fractions": [
@@ -91,7 +90,18 @@
       0.8,
       0.9
     ],
-    "edge": null
+    "edge": null,
+    "charge_threshold_fC": null,
+    "seed_charge_threshold_fC": null,
+    "ref1.hits": null,
+    "ref2.hits": null,
+    "ref3.hits": null,
+    "dut1.hits": null,
+    "dut2.hits": null,
+    "ref4.hits": null,
+    "ref5.hits": null,
+    "ref6.hits": null,
+    "hits": "deposit"
   },
   "analysis": {
     "plots": 10

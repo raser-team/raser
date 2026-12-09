@@ -205,6 +205,12 @@ def test_example_config_runs_the_deposit_tier_and_the_signal_tier_runs_the_whole
         "readout",
         "digitizer",
         "trigger",
+        "reconstruction.threshold",
+        "reconstruction.amplitude_threshold",
+        "reconstruction.fractions",
+        "reconstruction.edge",
+        "reconstruction.charge_threshold_fC",
+        "reconstruction.seed_charge_threshold_fC",
     }
     assert files["source"]["name"] == "MIP_telescope"
 

@@ -64,12 +64,13 @@ def _area(values: np.ndarray, times: np.ndarray) -> float:
 def _covered(times, window):
     """Raise unless the time axis spans the whole declared window."""
     lo, hi = window
-    if times[0] > lo or times[-1] < hi:
+    tol = 1e-12 * max(1.0, abs(lo), abs(hi))
+    if times[0] > lo + tol or times[-1] < hi - tol:
         raise ValueError(
             f"Waveform [{times[0]:g}, {times[-1]:g}] ns does not cover "
             f"the window [{lo:g}, {hi:g}] ns"
         )
-    return (times >= lo) & (times <= hi)
+    return (times >= lo - tol) & (times <= hi + tol)
 
 
 def _window(times, values, window):
