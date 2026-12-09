@@ -472,3 +472,19 @@ def test_currents_of_another_array_are_refused() -> None:
     currents.electrodes = currents.electrodes[:12]
     with pytest.raises(ValueError, match="12 electrodes, a 4 x 4 array has 16"):
         table_from_charges(currents, DEVICE, FC, FC)
+
+
+# Deliberate mistake that turns this red: the sign taken from charge.sum,
+# whose rounding drops 1e-18 fC in one order of the pixels and not the other.
+def test_the_sign_of_a_net_charge_near_zero_does_not_hang_on_the_order_of_the_pixels() -> None:
+    table = table_from_charges(
+        charge_events({0: 1.0, 1: 1e-18, 2: -1.0}, {0: 1.0, 1: -1.0, 2: 1e-18}), DEVICE, 0.5 * FC, 0.5 * FC
+    )
+    assert table.columns["clusters"].tolist() == [1, 1]
+    assert table.columns["cluster_seed"].tolist() == [0, 0]
+
+
+@pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
+def test_a_net_charge_that_is_not_finite_is_refused_with_its_event_and_electrode(value) -> None:
+    with pytest.raises(ValueError, match="event 2: electrode e7 has net charge"):
+        table_from_charges(charge_events({0: 4.0}, {7: value, 0: 4.0}), DEVICE, FC, FC)

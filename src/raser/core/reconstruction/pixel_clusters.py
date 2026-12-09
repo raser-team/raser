@@ -25,6 +25,7 @@ Columns `pixel_cluster_columns` gives, each of length events:
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -297,7 +298,8 @@ def fired_from_charges(
     file. The weight of a pixel is its net charge [C] turned to the sign of
     the net charge of all of them in the event, as the carriers the pixels
     collect have that sign; a pixel fires where it reaches `threshold` [C].
-    An event whose net charge is zero fires no pixel."""
+    An event whose net charge is zero fires no pixel; a net charge that is
+    not finite is refused, naming its event and electrode."""
     _require_independent_pixels(device, "charge")
     _check_charge_thresholds(threshold, seed_threshold)
     n_x, n_y = device.x_ele_num, device.y_ele_num
@@ -306,9 +308,18 @@ def fired_from_charges(
             f"the currents have {len(currents.electrodes)} electrodes, a {n_x} x {n_y} array has {n_x * n_y}"
         )
     events = np.array([record.event for record in currents.events], dtype="int64")
-    charge = np.array([record.charge for record in currents.events], dtype="float64").reshape(len(events), n_x, n_y)
-    sign = np.sign(charge.sum(axis=(1, 2)))
-    weight = sign[:, None, None] * charge
+    charge = np.array([record.charge for record in currents.events], dtype="float64").reshape(len(events), n_x * n_y)
+    for row, record in zip(charge, currents.events):
+        bad = np.flatnonzero(~np.isfinite(row))
+        if bad.size:
+            raise ValueError(
+                f"event {record.event}: electrode {currents.electrodes[bad[0]]} has net charge {row[bad[0]]!r} C; "
+                "a net charge is finite"
+            )
+    # math.fsum: the sign of a net charge near zero does not hang on the order of the pixels.
+    sign = np.array([np.sign(math.fsum(row)) for row in charge]).reshape(len(events), 1, 1)
+    charge = charge.reshape(len(events), n_x, n_y)
+    weight = sign * charge
     return events, weight >= threshold, weight
 
 
