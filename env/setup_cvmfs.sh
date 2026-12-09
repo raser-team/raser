@@ -48,7 +48,6 @@ case "$raser_route" in
         export RASER_GEANT4_DEP_PREFIX=${RASER_GEANT4_DEP_PREFIX:-$RASER_LCG_VIEW}
         export RASER_CLHEP_PREFIX=${RASER_CLHEP_PREFIX:-/cvmfs/sft.cern.ch/lcg/releases/clhep/2.4.7.1-6b452/x86_64-ubuntu2204-gcc11-opt}
         export RASER_SIF_EXTRA_BINDS=${RASER_SIF_EXTRA_BINDS:-/cvmfs/sft.cern.ch/lcg/releases,/cvmfs/sft.cern.ch/lcg/contrib}
-        . "$dir_raser/bootstrap/ubuntu/setup_sif.sh" || return $?
         ;;
     el9)
         export RASER_LCG_VIEW=${RASER_LCG_VIEW:-/cvmfs/sft.cern.ch/lcg/views/LCG_106a_geant4ext20241128/x86_64-el9-gcc11-opt}
@@ -57,17 +56,32 @@ case "$raser_route" in
         export RASER_GEANT4_DEP_PREFIX=${RASER_GEANT4_DEP_PREFIX:-$RASER_LCG_VIEW}
         export RASER_CLHEP_PREFIX=${RASER_CLHEP_PREFIX:-/cvmfs/sft.cern.ch/lcg/releases/clhep/2.4.7.1-b7a7d/x86_64-el9-gcc11-opt}
         export RASER_SIF_EXTRA_BINDS=${RASER_SIF_EXTRA_BINDS:-/cvmfs/sft.cern.ch/lcg/releases,/cvmfs/sft.cern.ch/lcg/contrib}
-        . "$dir_raser/bootstrap/el9/setup_sif.sh" || return $?
         ;;
     *)
         echo "Usage: source env/setup_cvmfs.sh [conda|ubuntu|el9]" >&2
         return 2 2>/dev/null || exit 2
         ;;
 esac
+if [ -z "${G4PPYY_INCLUDE_DIRS:-}" ]; then
+    raser_g4ppyy_include_dirs=
+    for raser_inc_prefix in "${RASER_CLHEP_PREFIX:-}" "${RASER_GEANT4_DEP_PREFIX:-}"; do
+        [ -n "$raser_inc_prefix" ] || continue
+        case ":$raser_g4ppyy_include_dirs:" in
+            *":$raser_inc_prefix/include:"*) ;;
+            *) raser_g4ppyy_include_dirs=${raser_g4ppyy_include_dirs:+$raser_g4ppyy_include_dirs:}$raser_inc_prefix/include ;;
+        esac
+    done
+    [ -n "$raser_g4ppyy_include_dirs" ] && export G4PPYY_INCLUDE_DIRS=$raser_g4ppyy_include_dirs
+    unset raser_g4ppyy_include_dirs raser_inc_prefix
+else
+    export G4PPYY_INCLUDE_DIRS
+fi
 if [ -n "${RASER_CLHEP_PREFIX:-}" ]; then
-    export G4PPYY_INCLUDE_DIRS=${G4PPYY_INCLUDE_DIRS:-$RASER_CLHEP_PREFIX/include}
     export G4PPYY_LIBRARY_DIRS=${G4PPYY_LIBRARY_DIRS:-$RASER_CLHEP_PREFIX/lib}
 fi
+case "$raser_route" in
+    ubuntu|el9) . "$dir_raser/bootstrap/$raser_route/setup_sif.sh" || return $? ;;
+esac
 raser_hepjob_bin=/cvmfs/common.ihep.ac.cn/software/hepjob/bin
 case ":$PATH:" in
     *":$raser_hepjob_bin:"*) ;;
