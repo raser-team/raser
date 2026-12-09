@@ -119,7 +119,11 @@ process.close()
 """
 
 REF_DEVICE = {
-    "l_x": 1000.0, "l_y": 1000.0, "l_z": 50.0, "material": "Si", "direct_edep": False
+    "l_x": 1000.0,
+    "l_y": 1000.0,
+    "l_z": 50.0,
+    "material": "Si",
+    "direct_edep": False,
 }
 
 

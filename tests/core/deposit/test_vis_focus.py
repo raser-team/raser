@@ -303,7 +303,9 @@ def test_an_object_whose_volume_name_is_a_slot_or_the_world_is_refused(
     # steps in the object would count as steps in the slot of that name, or
     # the object would be hidden with the world
     slot = _slot(slot_name, 1000.0, 1000, 1000, 50)
-    layout = Layout((_object(object_name, 900.0, (4500.0, 4500.0), 10.0),), (slot,), 1050.0)
+    layout = Layout(
+        (_object(object_name, 900.0, (4500.0, 4500.0), 10.0),), (slot,), 1050.0
+    )
 
     with pytest.raises(ValueError, match="rename the object"):
         object_volume_names(layout)
