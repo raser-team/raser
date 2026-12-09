@@ -341,7 +341,9 @@ class DevsimField:
             file = field_pickle_path(os.path.dirname(files[i]), "Potential", self.voltage)
             what = "weighting potential of {}".format(contact["name"])
             stored, ranges = self._stored(file, what)
-            self._check_mesh_against_device(ranges, what, file, weighting=True)
+            self._check_mesh_against_device(
+                ranges, what, file, weighting=True, allow_low_extension=True
+            )
             potentials.append(self._interpolate(stored, locator=self._grid_locator))
             mesh_ranges.append(ranges)
             if i == 0:
@@ -370,7 +372,7 @@ class DevsimField:
     def set_conductive(self, file):
         what = "conductive part"
         stored, ranges = self._stored(file, what)
-        self._check_mesh_against_device(ranges, what, file)
+        self._check_mesh_against_device(ranges, what, file, allow_low_extension=True)
         points = stored["points"].reshape(len(stored["points"]), -1)
         self.conductive_nodes = cKDTree(points)
         self.conductive_values = stored["values"] > 0.5
@@ -479,12 +481,25 @@ class DevsimField:
                     )
                 )
 
-    def _check_mesh_against_device(self, ranges, what, file, *, folded=None, weighting=False):
+    def _check_mesh_against_device(
+        self,
+        ranges,
+        what,
+        file,
+        *,
+        folded=None,
+        weighting=False,
+        allow_low_extension=False,
+    ):
         """Check the ends of each quantity's mesh against the known device bounds."""
         bounds = getattr(self, "bounds", None)
         if not bounds:
             return
-        folded = {axis for axis, *_ in (self._folded_axes() if folded is None else folded)}
+        folded_axes = self._folded_axes() if folded is None else folded
+        folded_by_axis = {
+            axis: (p_low, p_high, p_pitch)
+            for axis, p_low, p_high, _, p_pitch in folded_axes
+        }
         for axis, (low, high) in zip(self.axes, ranges):
             if weighting and len(self.read_out_contact) == 1 and axis != "z" and axis in self.pitch:
                 # The weighting coordinate is relative to the electrode row.
@@ -498,16 +513,36 @@ class DevsimField:
             tolerance = 1e-6 * (
                 (end - start) * 1e-4 if start is not None and end is not None else high - low
             )
-            if start is not None and abs(low - start * 1e-4) > tolerance:
-                raise ValueError(
-                    f"the field of {self.name} at {self.voltage} V starts at {low * 1e4:g} um "
-                    f"along {axis}, the device at {start:g} um ({what} in {file})"
+            if start is not None:
+                low_outside = (
+                    low > start * 1e-4 + tolerance
+                    if allow_low_extension
+                    else abs(low - start * 1e-4) > tolerance
                 )
-            if end is not None and (weighting or axis not in folded) and high < end * 1e-4 - tolerance:
+                if low_outside:
+                    raise ValueError(
+                        f"the field of {self.name} at {self.voltage} V starts at {low * 1e4:g} um "
+                        f"along {axis}, the device at {start:g} um ({what} in {file})"
+                    )
+            if (
+                end is not None
+                and (weighting or axis not in folded_by_axis)
+                and high < end * 1e-4 - tolerance
+            ):
                 raise ValueError(
                     f"the field of {self.name} at {self.voltage} V ends at {high * 1e4:g} um "
                     f"along {axis}, short of the device, which ends at {end:g} um ({what} in {file})"
                 )
+            if not weighting and axis in folded_by_axis:
+                p_low, p_high, p_pitch = folded_by_axis[axis]
+                middle = p_low + round((p_high - p_low) / p_pitch) // 2 * p_pitch
+                cell_tol = 1e-6 * p_pitch
+                if low > middle + cell_tol or high < middle + p_pitch - cell_tol:
+                    raise ValueError(
+                        f"the field of {self.name} at {self.voltage} V spans [{low * 1e4:g}, {high * 1e4:g}] um "
+                        f"along {axis}, short of the folded middle cell [{middle * 1e4:g}, "
+                        f"{(middle + p_pitch) * 1e4:g}] um ({what} in {file})"
+                    )
 
     def _in_the_cell(self, x, y, z):
         """A position in cm, as the coordinates of the solved electric field.

@@ -89,6 +89,78 @@ def test_wrong_mesh_extent_names_the_field_file(tmp_path, name, points, bounds, 
     assert str(path) in str(error.value)
 
 
+def test_conductive_and_weighting_meshes_may_extend_below_device_low_bound(
+    tmp_path: Path,
+) -> None:
+    """TCAD imports store conductive flags and weighting potentials over non-semiconductor
+    layers (e.g. surface oxide at z < 0) while semiconductor quantities start at z = 0."""
+    _solved(tmp_path, ["z"])
+    for rel, values in (
+        ("Conductive_57V.pkl", [0.0, 0.0, 1.0]),
+        ("weightingfield/top/Potential_57V.pkl", [1.0, 1.0, 0.0]),
+    ):
+        path = tmp_path / rel
+        stored = pickle.loads(path.read_bytes())
+        stored["points"] = [-0.0005, 0.0, 0.005]
+        stored["values"] = values
+        path.write_bytes(pickle.dumps(stored))
+
+    field = DevsimField(
+        "device",
+        57,
+        [{"name": "top"}],
+        bounds={"z": (0.0, 50.0)},
+        field_directory=tmp_path,
+    )
+    assert field.get_w_p(0.0, 0.0, 25.0, 0) == pytest.approx(0.5, rel=1e-12, abs=0)
+    assert not field.get_conductive(0.0, 0.0, 25.0)
+
+    # Semiconductor quantities still require matching the device low bound.
+    doping_path = tmp_path / "NetDoping_0V.pkl"
+    doping = pickle.loads(doping_path.read_bytes())
+    doping["points"] = [-0.0005, 0.005]
+    doping_path.write_bytes(pickle.dumps(doping))
+    with pytest.raises(ValueError, match="starts at -5 um") as error:
+        DevsimField(
+            "device",
+            57,
+            [{"name": "top"}],
+            bounds={"z": (0.0, 50.0)},
+            field_directory=tmp_path,
+        )
+    assert "net doping" in str(error.value)
+    assert str(doping_path) in str(error.value)
+
+
+def test_folded_quantity_mesh_must_cover_middle_cell(tmp_path: Path) -> None:
+    """Along a folded axis, non-weighting quantities must cover the folded middle cell."""
+    _solved(tmp_path, ["z", "x"])
+    for rel in (
+        "Potential_57V.pkl",
+        "NetDoping_0V.pkl",
+        "TrappingRate_p_57V.pkl",
+        "TrappingRate_n_57V.pkl",
+        "Conductive_57V.pkl",
+        "weightingfield/top/Potential_57V.pkl",
+    ):
+        _along_x(tmp_path, rel, cells=3)
+    # Narrow doping to a single cell [0, 100] um while potential folds into [100, 200] um.
+    _along_x(tmp_path, "NetDoping_0V.pkl", cells=1)
+
+    with pytest.raises(ValueError, match="folded middle cell") as error:
+        DevsimField(
+            "device",
+            57,
+            [{"name": "top", "x_span": 1}],
+            bounds={"x": (0.0, 1000.0), "z": (0.0, 50.0)},
+            field_directory=tmp_path,
+            pitch={"x": 100.0},
+            electrode_counts={"x": 10},
+        )
+    assert "net doping" in str(error.value)
+    assert str(tmp_path / "NetDoping_0V.pkl") in str(error.value)
+
+
 def test_a_field_stored_in_fewer_dimensions_than_its_axes_is_not_loaded(
     tmp_path: Path,
 ) -> None:
