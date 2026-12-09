@@ -50,9 +50,13 @@ $$\Delta t = t_{\text{reco}} - t_{\text{truth}}, \qquad t_{\text{truth}} = \min_
 
 `HPK-Si-PiN` 在 `device_alone` 写的 `decay/Sr90` 源下一个事例的电子和空穴漂移路径：$\beta$ 电子穿透整个器件，沿径迹产生的载流子分别向两极漂移。
 
+图由 `raser signal my-PiN -s 2 --seed 1` 画出（`my-PiN` 由 `raser new --from HPK-Si-PiN` 复制，`config.json` 里 `field.voltage` 设为 `[100, 200]`、`deposit.events_per_job` 设为 `50`），取自 `200 V` 第 `0` 个作业 `current` 节点的 `plots/drift_path_1055.png`。
+
 ![HPK-Si-PiN 单事例感应电流](../../images/current/event-HPK-Si-PiN.png)
 
 同一个 Sr90 $\beta$ 电子事例在读出电极上的感应电流：电子分量、空穴分量和总电流。
+
+图由 `raser signal my-PiN -s 2 --seed 1` 画出（`my-PiN` 由 `raser new --from HPK-Si-PiN` 复制，`config.json` 里 `field.voltage` 设为 `[100, 200]`、`deposit.events_per_job` 设为 `50`），取自 `200 V` 第 `0` 个作业 `current` 节点的 `plots/current_1055.png`。
 
 ### 代码执行步骤与内置常数
 

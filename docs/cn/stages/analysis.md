@@ -8,14 +8,14 @@
 
 `raser analysis [路径]` 在当前文件夹或给定路径的实验上跑到 `analysis`，缺的上游自动补上。`raser signal` 等测试命令跑完整条链，`analysis` 是最后一步。
 
-下面的例子先在 `HPK-Si-PiN` 上把 `config.json` 的 `field.voltage` 设为 `[100, 200]`（要保留示例原样时先用 `raser new --from` 复制再改副本的 `config.json`），每点跑 `2` 个作业、每作业 `200` 个事例（作业事例数写在 `config.json` 的 `deposit` 段）；再单独重跑一次统计分析：
+下面的例子先用 `raser new --from HPK-Si-PiN work/my-PiN` 复制示例，把副本 `config.json` 的 `field.voltage` 设为 `[100, 200]`、`deposit.events_per_job` 设为 `50`，每点跑 `2` 个作业；再以同样的作业数和种子单独重跑一次统计分析：
 
 ```bash
-raser signal HPK-Si-PiN -s 2 --seed 1
-raser analysis examples/HPK-Si-PiN/signal
+raser signal my-PiN -s 2 --seed 1
+raser analysis work/my-PiN/signal -s 2 --seed 1
 ```
 
-`work/` 下没有 `HPK-Si-PiN` 时，第一条命令在 `examples/HPK-Si-PiN/` 下就地运行，实验文件夹是 `examples/HPK-Si-PiN/signal`。链上的 `digitizer` 把每个作业的波形采样、量化，写出 `digitizer.h5`；`trigger` 按幅度阈值把越过阈值的事例号写进 `trigger.h5`，只有这些事例进入 `reconstruction`。第二条命令的上游节点指纹和原来相同，全部复用；`analysis` 节点指纹也相同时同样复用。每个点写完后打印它的 `result.json` 路径；样本不足时，先打印缺了哪项结果及原因。
+实验文件夹是 `work/my-PiN/signal`。链上的 `digitizer` 把每个作业的波形采样、量化，写出 `digitizer.h5`；`trigger` 按幅度阈值把越过阈值的事例号写进 `trigger.h5`，只有这些事例进入 `reconstruction`。第二条命令的上游节点指纹和原来相同，全部复用；`analysis` 节点指纹也相同时同样复用。每个点写完后打印它的 `result.json` 路径；样本不足时，先打印缺了哪项结果及原因。
 
 ### 单点统计与分布图
 
@@ -27,20 +27,20 @@ raser analysis examples/HPK-Si-PiN/signal
 
 多位置定时实验里，对每个被 `trigger` 记录的事例、每个槽位，按 `digitizer` 的 `noise_only` 标记分两类：**S**（signal，该槽位在这个事例命中，波形里有信号）和 **B**（background，该槽位在这个事例是纯噪声道，它过阈值靠的是噪声）。`result.json` 的 `timing` 里，对每个槽位写 `signal`（S 的事例数）与 `noise_only`（B 的事例数）；对每个定时通道的槽位间时间差 $\Delta t = t_{\text{DUT}} - t_{\text{ref}}$，分别给出“两个槽位都是 S 的事例”与“全部被记录事例（S + B）”两套核心宽度、`sigma68` 和拟合误差；相对真实沉积时刻的时间差只对 S 有定义（B 没有 `truth`），只用 S。`events.h5` 每个槽位加一列 `noise_only`（`bool`），`time_difference` 图里 $\Delta t$ 的每个子图叠画 S + B（全部被记录事例）、S、B 三条分布，图例写各自事例数，拟合曲线画 S 的。
 
-在上面的例子中（每点 `2` 个作业、共 `400` 个事例），两个点的 `result.json` 关键结果如下：
+在上面的例子中（每点 `2` 个作业、共 `100` 个事例），两个点的 `result.json` 关键结果如下：
 
-- `200 V`（`examples/HPK-Si-PiN/signal/points/voltage_200/analysis/result.json`）：全部 `400` 个事例的电荷收集效率 `mean = 0.9348`（`0.9347645480767679`）、`mean_error = 0.007225`、`spread = 0.1445`；被 `trigger` 记录、且找到不低于 `10 mV` 幅度阈值的团簇种子的选中事例 `276` 个（`polarity = -1.0`），`ToA` 经 `5` 轮迭代在窗口内保留 `241` 个事例得 `sigma = 123.99 ps`（`1.2399e-10 s`）、`sigma68 = 123.69 ps`，`CFD30` 得 `sigma = 33.35 ps`、`sigma68 = 31.66 ps`。
-- `100 V`（`examples/HPK-Si-PiN/signal/points/voltage_100/analysis/result.json`）：`400` 个事例的收集效率 `mean = 0.9195`（`0.9194852059626839`）、`mean_error = 0.008746`、`spread = 0.1749`；选中事例 `257` 个，`CFD30` 得 `sigma = 43.58 ps`、`sigma68 = 38.87 ps`。
+- `200 V`（`work/my-PiN/signal/points/voltage_200/analysis/result.json`）：全部 `100` 个事例的电荷收集效率 `mean = 0.9341`（`0.9340594905887982`）、`mean_error = 0.01479`、`spread = 0.1479`；被 `trigger` 记录、且找到不低于 `10 mV` 幅度阈值的团簇种子的选中事例 `65` 个（`polarity = -1.0`），`ToA` 经 `3` 轮迭代在窗口内保留 `55` 个事例得 `sigma = 96.41 ps`（`9.6413e-11 s`）、`sigma68 = 92.90 ps`，`CFD30` 得 `sigma = 41.49 ps`、`sigma68 = 33.18 ps`。
+- `100 V`（`work/my-PiN/signal/points/voltage_100/analysis/result.json`）：`100` 个事例的收集效率 `mean = 0.9261`（`0.92611169437806`）、`mean_error = 0.01754`、`spread = 0.1754`；选中事例 `60` 个，`CFD30` 得 `sigma = 50.80 ps`、`sigma68 = 47.22 ps`。
 
-`200 V` 点的三张分布图如下：
+`200 V` 点的三张分布图如下，是 `work/my-PiN/signal/points/voltage_200/analysis/plots/` 里的 `efficiency.png`、`amplitude.png` 和 `time_difference.png`：
 
 ![HPK-Si-PiN 电荷收集效率分布](../../images/analysis/efficiency-HPK-Si-PiN.png)
 
-`200 V` 下 `400` 个事例的电荷收集效率分布直方图，虚线标出平均收集效率 `0.9348`。
+`200 V` 下 `100` 个事例的电荷收集效率分布直方图，虚线标出平均收集效率 `0.9341`。
 
 ![HPK-Si-PiN 脉冲幅度分布](../../images/analysis/amplitude-HPK-Si-PiN.png)
 
-`200 V` 下 `276` 个选中事例（被 `trigger` 记录且团簇种子幅度不低于 `10 mV`）的脉冲幅度分布直方图，虚线标出幅度阈值。
+`200 V` 下 `65` 个选中事例（被 `trigger` 记录且团簇种子幅度不低于 `10 mV`）的脉冲幅度分布直方图，虚线标出幅度阈值。
 
 ![HPK-Si-PiN 时间差分布与截断高斯拟合](../../images/analysis/time-difference-HPK-Si-PiN.png)
 
@@ -50,40 +50,40 @@ raser analysis examples/HPK-Si-PiN/signal
 
 有结果的扫描点多于 `1` 个时，程序在 `<实验文件夹>/analysis/` 下写出 `points.json`。它只保留各点之间取值不同的扫描选项，并汇集每点的效率与时间分辨。取值不同的扫描选项恰好只有 `1` 个、且取值都是非布尔数值时，再按该变量升序画出左右双图 `trend.png`、`trend.pdf`。
 
-上面的例子写出的 `examples/HPK-Si-PiN/signal/analysis/points.json` 节选如下（`CoG` 与 `CFD10`–`CFD90` 通道结构与 `ToA` 相同，此处略去）：
+上面的例子写出的 `work/my-PiN/signal/analysis/points.json` 节选如下（`CoG` 与 `CFD10`–`CFD90` 通道结构与 `ToA` 相同，此处略去）：
 
 ```json
 [
   {
     "point": "voltage_100",
     "field.voltage": 100,
-    "events": 400,
-    "efficiency": 0.9194852059626839,
-    "efficiency_error": 0.00874583566620318,
-    "selected": 257,
+    "events": 100,
+    "efficiency": 0.92611169437806,
+    "efficiency_error": 0.017539211110076437,
+    "selected": 60,
     "ToA": {
-      "sigma68": 1.4373747887851763e-10,
-      "sigma": 1.4600067149809272e-10,
-      "sigma_error": 1.0200597423600211e-11
+      "sigma68": 1.2887025227254873e-10,
+      "sigma": 1.4017925186445982e-10,
+      "sigma_error": 2.3932015350134113e-11
     }
   },
   {
     "point": "voltage_200",
     "field.voltage": 200,
-    "events": 400,
-    "efficiency": 0.9347645480767679,
-    "efficiency_error": 0.007224687825783201,
-    "selected": 276,
+    "events": 100,
+    "efficiency": 0.9340594905887982,
+    "efficiency_error": 0.01479325148371303,
+    "selected": 65,
     "ToA": {
-      "sigma68": 1.2368887903341034e-10,
-      "sigma": 1.2399174526244709e-10,
-      "sigma_error": 9.047206914503263e-12
+      "sigma68": 9.290190663006142e-11,
+      "sigma": 9.641324900096915e-11,
+      "sigma_error": 1.4197379693951387e-11
     }
   }
 ]
 ```
 
-对应的 `examples/HPK-Si-PiN/signal/analysis/trend.png` 如下：
+对应的 `work/my-PiN/signal/analysis/trend.png` 如下：
 
 ![HPK-Si-PiN 电荷收集效率与时间分辨随偏压变化](../../images/analysis/trend-HPK-Si-PiN.png)
 

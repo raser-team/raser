@@ -184,6 +184,10 @@ raser tct NJU-PiN
 
 `NJU-PiN` 在顶面紫外激光 `PIL037_top_SiC` 照射下由 `draw_nocarrier2D` 输出的过光轴 $x$-$z$ 面上初始电子-空穴对的体密度。
 
+图由 `raser field NJU-PiN` 求好场后运行 `raser tct NJU-PiN` 画出，是 `nodes/current/<节点号>/plots/pair_density.png`。
+
 ![NJU-PiN TCT 感应电流波形](../../images/tct/current-NJU-PiN.png)
 
 `NJU-PiN` 在 `tct` 测试中由 `write_laser_currents` 输出的读出电极电子分量、空穴分量与总感应电流波形。
+
+图由同一次 `raser tct NJU-PiN` 画出，是 `nodes/current/<节点号>/plots/current_0.png`。

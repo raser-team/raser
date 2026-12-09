@@ -184,6 +184,10 @@ Each laser position is a scan point, and stage outputs are stored under `<projec
 
 Volume density of initial electron-hole pairs on the $x$-$z$ plane passing through the optical axis, output by `draw_nocarrier2D` for `NJU-PiN` illuminated by the top UV laser `PIL037_top_SiC`.
 
+Drawn by `raser tct NJU-PiN` after `raser field NJU-PiN` has solved the field: `nodes/current/<node id>/plots/pair_density.png`.
+
 ![NJU-PiN TCT induced current waveform](../../images/tct/current-NJU-PiN.png)
 
 Electron component, hole component, and total induced-current waveforms on the readout electrode output by `write_laser_currents` for `NJU-PiN` in a `tct` test.
+
+Drawn by the same `raser tct NJU-PiN`: `nodes/current/<node id>/plots/current_0.png`.

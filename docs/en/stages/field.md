@@ -136,6 +136,8 @@ The program launches two single-job processes sequentially to solve the `100 V` 
 - The experiment records the `field` node IDs for the `voltage_100` and `voltage_200` scan points in `points.json`, and points the symlinks `points/voltage_100/field` and `points/voltage_200/field` to their corresponding field nodes (use `raser status` to inspect the status and node ID of each stage at each point in the parameter table).
 - The field folder has a human-readable view of its own: `field/points/voltage_100` and `field/points/voltage_200` link to these two nodes, and `field/points.json` records the bias, irradiation flux, field mode and node ID of each point.
 
+The next three figures are drawn when `raser signal HPK-Si-PiN -s 2 --seed 1` in the example above solves the field; they are `field/points/voltage_200/plots/iv.png`, `cv.png` and `electric_field_200V.png` of the `200 V` field node.
+
 ![HPK-Si-PiN IV curve](../../images/field/iv-HPK-Si-PiN.png)
 
 Dark current (IV) curve of `HPK-Si-PiN` from the reverse bias sweep.

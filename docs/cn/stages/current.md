@@ -92,9 +92,13 @@ ValueError: <deposits_path> holds no deposit in the detector <detector>: there i
 
 `HPK-Si-PiN` 单个事例的载流子漂移路径图，上方为器件三维体区内的轨迹，下方为 $x$-$z$ 平面内的沉积点、电子与空穴轨迹（坐标单位 $\mu\text{m}$）。
 
+图由 `raser signal my-PiN -s 2 --seed 1` 画出（`my-PiN` 由 `raser new --from HPK-Si-PiN` 复制，`config.json` 里 `field.voltage` 设为 `[100, 200]`、`deposit.events_per_job` 设为 `50`），取自 `200 V` 第 `0` 个作业 `current` 节点的 `plots/drift_path_1055.png`。
+
 ![HPK-Si-PiN 单事例感应电流](../../images/current/event-HPK-Si-PiN.png)
 
-`HPK-Si-PiN` 单个事例在 `top` 电极上的感应电流图，分别画出电子分量、空穴分量与总感应电流随时间的变化（横轴单位 $\text{s}$，纵轴单位 $\text{A}$）。
+`HPK-Si-PiN` 单个事例在 `top` 电极上的感应电流图，分别画出电子分量、空穴分量与总感应电流随时间的变化（横轴 `Time [ns]`，纵轴 `Current [μA]`）。
+
+图由 `raser signal my-PiN -s 2 --seed 1` 画出（`my-PiN` 由 `raser new --from HPK-Si-PiN` 复制，`config.json` 里 `field.voltage` 设为 `[100, 200]`、`deposit.events_per_job` 设为 `50`），取自 `200 V` 第 `0` 个作业 `current` 节点的 `plots/current_1055.png`。
 
 ### 复用与重算
 

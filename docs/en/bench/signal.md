@@ -50,9 +50,13 @@ Changing the source simply changes the source component named by the setup's `so
 
 Electron and hole drift paths for a single event in `HPK-Si-PiN` under the `decay/Sr90` source named by `device_alone`: the $\beta$ electron traverses the entire device, and carriers generated along the track drift toward opposite electrodes.
 
+Drawn by `raser signal my-PiN -s 2 --seed 1` (`my-PiN` copied with `raser new --from HPK-Si-PiN`, with `field.voltage` set to `[100, 200]` and `deposit.events_per_job` to `50` in its `config.json`): the `plots/drift_path_1055.png` of the `current` node of job `0` at `200 V`.
+
 ![HPK-Si-PiN single-event induced current](../../images/current/event-HPK-Si-PiN.png)
 
 Induced current on the readout electrode for the same Sr90 $\beta$-electron event: electron component, hole component, and total current.
+
+Drawn by `raser signal my-PiN -s 2 --seed 1` (`my-PiN` copied with `raser new --from HPK-Si-PiN`, with `field.voltage` set to `[100, 200]` and `deposit.events_per_job` to `50` in its `config.json`): the `plots/current_1055.png` of the `current` node of job `0` at `200 V`.
 
 ### Execution Steps and Built-in Constants
 

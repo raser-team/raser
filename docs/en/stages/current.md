@@ -92,9 +92,13 @@ Taking job `0`'s `current.h5` at the $200\ \text{V}$ point in the example above:
 
 Single-event carrier drift path plot for `HPK-Si-PiN`: top shows 3D trajectories inside the device bulk; bottom shows deposit points, electron trajectories, and hole trajectories in the $x$-$z$ plane (coordinates in $\mu\text{m}$).
 
+Drawn by `raser signal my-PiN -s 2 --seed 1` (`my-PiN` copied with `raser new --from HPK-Si-PiN`, with `field.voltage` set to `[100, 200]` and `deposit.events_per_job` to `50` in its `config.json`): the `plots/drift_path_1055.png` of the `current` node of job `0` at `200 V`.
+
 ![HPK-Si-PiN single-event induced current](../../images/current/event-HPK-Si-PiN.png)
 
-Single-event induced current on the `top` electrode of `HPK-Si-PiN`, showing the electron component, hole component, and total induced current versus time (horizontal axis in $\text{s}$, vertical axis in $\text{A}$).
+Single-event induced current on the `top` electrode of `HPK-Si-PiN`, showing the electron component, hole component, and total induced current versus time (horizontal axis `Time [ns]`, vertical axis `Current [μA]`).
+
+Drawn by `raser signal my-PiN -s 2 --seed 1` (`my-PiN` copied with `raser new --from HPK-Si-PiN`, with `field.voltage` set to `[100, 200]` and `deposit.events_per_job` to `50` in its `config.json`): the `plots/current_1055.png` of the `current` node of job `0` at `200 V`.
 
 ### Reuse and Recomputation
 

@@ -136,6 +136,8 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 - 实验在 `points.json` 中为 `voltage_100` 和 `voltage_200` 两个扫描点记下各自的 `field` 节点号，并将 `points/voltage_100/field`、`points/voltage_200/field` 软链接指向对应的场节点（可用 `raser status` 查看参数表中各点各环节的状态和节点号）。
 - 场文件夹自己也有给人看的视图：`field/points/voltage_100`、`field/points/voltage_200` 分别链到这两个节点，`field/points.json` 记下每个点的偏压、辐照注量、场模式和节点号。
 
+下面三张图由上例的 `raser signal HPK-Si-PiN -s 2 --seed 1` 补算场时画出，取自 `200 V` 场节点的 `field/points/voltage_200/plots/iv.png`、`cv.png` 和 `electric_field_200V.png`。
+
 ![HPK-Si-PiN IV 曲线](../../images/field/iv-HPK-Si-PiN.png)
 
 `HPK-Si-PiN` 反向偏压扫描得到的暗电流（IV）曲线。
