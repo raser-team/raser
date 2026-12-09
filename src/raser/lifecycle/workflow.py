@@ -1396,8 +1396,12 @@ def _points(workflow, kwargs, config, given, overlay_scan=None) -> tuple[dict, d
                 held_in.append(name if len(read) == len(values) else point(read))
         return name
 
-    asked = [point(dict(zip(scan, combination))) for combination in itertools.product(*scan.values())]
-    return scan, points, list(dict.fromkeys(asked))
+    asked = list(dict.fromkeys(point(dict(zip(scan, combination))) for combination in itertools.product(*scan.values())))
+    # The experiment's own check sees every point asked, whole, before any job starts.
+    if workflow.validate is not None:
+        for name in asked:
+            workflow.validate(*points[name][:2], set())
+    return scan, points, asked
 
 
 def _point(workflow, kwargs, options, left_out=()) -> tuple[dict, dict]:
@@ -1416,11 +1420,8 @@ def _point(workflow, kwargs, options, left_out=()) -> tuple[dict, dict]:
                     "and this command names none"
                 )
             files[name] = {"device": device_json(kwargs["det_name"] if device is None else device)}
-            _check_direct_edep(workflow, name, files[name]["device"])
     elif workflow.device:
         files["device"] = device_json(kwargs["det_name"])
-        for name in workflow.devices:
-            _check_direct_edep(workflow, name, files["device"])
     for kind, key in workflow.components.items():
         if _is_idle(key, _idle(workflow)):
             continue  # no slice of that stage in this run reads the file
@@ -1466,11 +1467,13 @@ def _point(workflow, kwargs, options, left_out=()) -> tuple[dict, dict]:
         if key in options and options[key] is None and key not in workflow.nullable and key not in left_out:
             raise ValueError(f"config.json has no {key}")
 
+    # Each device as the options left it agrees with its slot on direct_edep.
+    for name in workflow.devices or (("Device",) if "device" in files else ()):
+        _check_direct_edep(workflow, name, files[name]["device"] if name in files else files["device"])
+
     for kind, (origin, read) in workflow.derived.items():
         if origin in files:
             files[kind] = read(files[origin])
-    if workflow.validate is not None:
-        workflow.validate(options, files, left_out)
     return options, files
 
 
@@ -1480,12 +1483,20 @@ def _is_idle(key, idle) -> bool:
 
 
 def _check_direct_edep(workflow, slot, device) -> None:
-    """Refuse a slot whose device file and declaration disagree on direct_edep."""
+    """Refuse a slot whose device file and declaration disagree on
+    direct_edep. As the device reads it, the file holds the key only as
+    true: any other value of it is refused."""
     declared = slot in workflow.direct_edep
-    if declared != bool(device.get("direct_edep", False)):
+    name = device.get("det_name", slot)
+    if "direct_edep" in device and device["direct_edep"] is not True:
+        raise ValueError(
+            f"{workflow.name}: the device {name} of the slot {slot} has direct_edep = "
+            f"{device['direct_edep']!r}; when present, direct_edep must be written as true"
+        )
+    if declared != ("direct_edep" in device):
         raise ValueError(
             f"{workflow.name}: the slot {slot} is declared with direct_edep={declared}, "
-            f"its device {device.get('det_name', slot)} has direct_edep={not declared}"
+            f"its device {name} has direct_edep={not declared}"
         )
 
 

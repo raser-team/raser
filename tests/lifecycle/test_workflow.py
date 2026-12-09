@@ -3275,7 +3275,8 @@ def _reference_app(ran: list[tuple[str, Any]], checked: list[dict[str, Any]], re
 
 
 def _reference_devices(monkeypatch: pytest.MonkeyPatch, cal_direct: bool = True) -> None:
-    files: dict[str, dict[str, Any]] = {"dev_trk": {"det_name": "dev_trk"}, "dev_cal": {"det_name": "dev_cal", "direct_edep": cal_direct}}
+    cal = {"det_name": "dev_cal", **({"direct_edep": True} if cal_direct else {})}
+    files: dict[str, dict[str, Any]] = {"dev_trk": {"det_name": "dev_trk"}, "dev_cal": cal}
     monkeypatch.setattr(workflow_module, "device_json", lambda name: dict(files[name]))
 
 
@@ -3319,3 +3320,71 @@ def test_a_slot_whose_device_file_disagrees_on_direct_edep_is_refused_before_any
         execute(_reference_app(ran, []), _kwargs(_application=True, det_name=None, source=None))
 
     assert ran == [] and started == []
+
+
+# Deliberate mistake that turns this red: the check back in _point, which
+# runs for each slice with the files that slice reads only.
+def test_the_check_of_the_experiment_sees_each_point_once_whole_and_a_refused_point_starts_no_job(
+    started: list[Any],
+    seeded: list[int],
+    disk: dict[str, Any],
+    ran: list[tuple[str, Any]],
+    tmp_path: Path,
+) -> None:
+    checked: list[tuple[Any, str]] = []
+
+    def validate(options: dict[str, Any], files: dict[str, Any], left_out: Any) -> None:
+        checked.append((options["source"], files["afe"]["selector"]))  # the file of the last slice
+        if options["source"] == "gamma":
+            raise ValueError("source gamma is refused by the experiment")
+
+    workflow = replace(_chain(ran), validate=validate)
+    _experiment_config(
+        tmp_path / "toy", device="dev", scan={"source": ["beta", "gamma"]}, voltage=None, amplifier="standard"
+    )
+
+    with pytest.raises(ValueError, match="source gamma is refused"):
+        execute(workflow, _chain_kwargs())
+
+    assert checked == [("beta", "standard"), ("gamma", "standard")]
+    assert ran == [] and started == []
+
+
+@pytest.mark.parametrize("value", [1, "true", "false", False])
+def test_a_device_whose_direct_edep_is_not_true_is_refused(
+    started: list[Any], seeded: list[int], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: Any
+) -> None:
+    files = {"dev_trk": {"det_name": "dev_trk"}, "dev_cal": {"det_name": "dev_cal", "direct_edep": value}}
+    monkeypatch.setattr(workflow_module, "device_json", lambda name: dict(files[name]))
+    _experiment_config(tmp_path, name="toyref", source="beta")
+    ran: list[tuple[str, Any]] = []
+
+    with pytest.raises(ValueError, match=f"device dev_cal of the slot cal has direct_edep = {value!r}; when present"):
+        execute(_reference_app(ran, []), _kwargs(_application=True, det_name=None, source=None))
+
+    assert ran == [] and started == []
+
+
+def test_direct_edep_is_checked_on_the_device_as_the_options_leave_it(
+    started: list[Any], seeded: list[int], disk: dict[str, Any], ran: list[tuple[str, Any]], tmp_path: Path
+) -> None:
+    disk["direct_edep"] = True  # the file of the device records its deposits only
+    workflow = replace(_chain(ran), devices={"Device": (None, ["Device"])}, direct_edep=frozenset({"Device"}))
+    _chain_config(tmp_path / "toy", **{"device.direct_edep": "false"})
+
+    with pytest.raises(ValueError, match="device dev of the slot Device has direct_edep = 'false'"):
+        execute(workflow, _chain_kwargs())
+
+    assert ran == [] and started == []
+
+
+def test_a_device_that_records_its_deposits_only_is_refused_by_an_experiment_of_one_device_that_does_not_say_so(
+    started: list[Any], seeded: list[int], disk: dict[str, Any], ran: list[tuple[str, Any]], tmp_path: Path
+) -> None:
+    disk["direct_edep"] = True
+    _chain_config(tmp_path / "toy")
+
+    with pytest.raises(ValueError, match="slot Device is declared with direct_edep=False, its device dev has direct_edep=True"):
+        execute(_chain(ran), _chain_kwargs())
+
+    assert ran == []
