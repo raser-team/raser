@@ -375,10 +375,7 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
             scanned = config.get("scan", {})
             config = {**config, "set": {key: value for key, value in first.items() if key not in scanned}}
     if not config and register:
-        raise FileNotFoundError(
-            f"{root / 'config.json'}: no such file; the settings of an experiment are those of its config.json. "
-            "Make a project with `raser new --from <example> <path>`"
-        )
+        raise _no_config(root)
     # The settings and scans another command hands to a run it makes for
     # itself (register=False), as values; a command gives no overlay.
     overlay = {} if register else (kwargs.get("overlay") or {})
@@ -703,9 +700,23 @@ def _write_config(workflow, root, config, identity, made=False):
     whose overlay gives them all."""
     if config and not made:
         return
+    path = root / "config.json"
+    if path.exists() or path.is_symlink():
+        # An empty config or a link to nothing is the user's: it is not
+        # written over.
+        raise _no_config(root)
     root.mkdir(parents=True, exist_ok=True)
     new = config if made else {**identity, "set": {}, "scan": {}}
-    _write(root / "config.json", written_config(workflow, new))
+    _write(path, written_config(workflow, new))
+
+
+def _no_config(root):
+    """The error of an experiment whose config.json holds no settings: not
+    there, empty, or a link to nothing."""
+    return FileNotFoundError(
+        f"{root / 'config.json'}: no such file; the settings of an experiment are those of its config.json. "
+        "Make a project with `raser new --from <example> <path>`"
+    )
 
 
 def _run_points(workflow, kwargs, todo, label, elsewhere) -> list:

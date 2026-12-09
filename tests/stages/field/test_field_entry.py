@@ -216,6 +216,35 @@ def test_a_config_of_a_folder_not_named_field_is_not_read(
     assert os.environ.get("RASER_PROJECT_PATH") == (str(project) if chosen else None)
 
 
+@pytest.mark.parametrize("written", ["{}\n", None])
+def test_a_shared_field_leaves_an_empty_config_or_a_broken_link_as_it_is(
+    work: Path, started: list[dict[str, Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, written: str | None
+) -> None:
+    from raser.core.device.build_device import device_json
+    from raser.stages import field
+
+    # The field another experiment of the project solves first.
+    custom = tmp_path / "custom"
+    folder = custom / "field"
+    folder.mkdir(parents=True)
+    if written is None:
+        (folder / "config.json").symlink_to(tmp_path / "gone.json")
+    else:
+        (folder / "config.json").write_text(written)
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(custom))
+
+    with pytest.raises(FileNotFoundError, match="the settings of an experiment are those of its config.json"):
+        field.start({"batch": False, "mem": 0}, {"mode": "full", "irradiation_flux": None}, {"device": device_json(DEVICE)})
+
+    # Red before the fix: config.json replaced by one with no settings.
+    if written is None:
+        assert (folder / "config.json").is_symlink()
+        assert not (tmp_path / "gone.json").exists()
+    else:
+        assert (folder / "config.json").read_text() == written
+    assert started == []
+
+
 def test_an_example_without_a_field_gets_its_field_in_work(
     work: Path, started: list[dict[str, Any]]
 ) -> None:
