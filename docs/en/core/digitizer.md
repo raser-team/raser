@@ -189,6 +189,10 @@ Codes are converted back to voltage via Eq. (5); the time of the $k$-th sample o
 
 Reading and appending check the file layout: a written `ideal` must be a boolean scalar, and a missing one is taken as `False`; a `False` file holds only `code` (16-bit signed integers), a `True` file only `voltage` (64-bit floats), either byte order is read and returned in native order; the attributes of a `True` file must be the values given in [Ideal Oscilloscope](#ideal-oscilloscope), its `voltage` finite, and its `clipped` all 0. `range_from` is compared by content, whether a variable- or a fixed-length string. Each `clipped` value is checked before it is written and must be a whole number from 0 to $2^{63}-1$; a boolean or an array of dates or durations is not one. Ideal settings are checked before the file is created, so a refused first append leaves no file. Anything else is an error.
 
+Each event has nonnegative integer `count` and `stored` values. `index`, `t0`, `clipped`, and `noise_only` each have `sum(stored)` rows, and the waveform dataset (`code` for a real digitizer or `voltage` for an ideal digitizer) has `sum(stored * count)` samples. Within an event, `index` contains distinct integers in `[0, len(electrodes))`. Boolean and floating-point indices are invalid. Each stored waveform has exactly one finite real `t0`. Reading rejects invalid counts, missing or extra rows, and invalid values with a `ValueError` that gives the path and the event ID when identifiable. Appending an event first checks its waveform electrode names and `t0` values.
+
+`write_digitized` enforces the same index rules for noise-only channels. An electrode can store one waveform per event.
+
 ### Plot Output
 
 See [Figures](../supports/figures.md) for style, file names, and locations.

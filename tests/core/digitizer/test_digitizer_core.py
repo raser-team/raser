@@ -125,6 +125,67 @@ def test_digitizer_file_round_trip_stores_per_electrode_t0_and_noise_flags(tmp_p
         assert "t0" in file
 
 
+@pytest.mark.parametrize(
+    ("dataset", "values", "message"),
+    [
+        ("index", [-1, 1], "index"),
+        ("index", [0, 0], "index"),
+        ("index", [0, 2], "index"),
+        ("index", [0.0, 1.0], "must contain integers"),
+        ("index", [False, True], "must contain integers"),
+        ("t0", [0, np.nan], "finite real"),
+        ("t0", [0, np.inf], "finite real"),
+        ("t0", [0j, 1j], "finite real"),
+        ("t0", [0.0], "2 traces in stored but holds 1 t0"),
+        ("t0", [0.0, 0.0, 0.0], "2 traces in stored but holds 3 t0"),
+        ("count", [], "one of each"),
+        ("count", [-1], "count=-1"),
+        ("count", [3], "code samples"),
+        ("stored", [-1], "stored=-1"),
+        ("stored", [1], "traces in stored"),
+        ("clipped", [0], "clipped values"),
+        ("noise_only", [False], "noise_only values"),
+    ],
+)
+def test_digitizer_refuses_corrupt_event_rows(tmp_path, dataset, values, message):
+    path = tmp_path / "digitizer.h5"
+    attrs = DigitizerFileSettings.from_settings(settings("none"), "test", 1e-9, "config", 0)
+    append_digitized(
+        path,
+        ["a", "b"],
+        attrs,
+        EventDigitized(
+            7, np.zeros((2, 2)), np.zeros(2), np.zeros(2), ["a", "b"], np.zeros(2)
+        ),
+        ["falling", "rising"],
+    )
+    with h5py.File(path, "r+") as file:
+        del file[dataset]
+        file[dataset] = np.asarray(values, dtype=np.int64 if not values else None)
+
+    with pytest.raises(ValueError, match=rf"digitizer\.h5: event 7: .*{message}"):
+        read_digitized(path)
+
+
+@pytest.mark.parametrize("starts", [[np.nan], [np.inf], [0j], [], [0.0, 1.0]])
+def test_digitizer_refuses_invalid_starts_before_appending(tmp_path, starts):
+    path = tmp_path / "digitizer.h5"
+    _digitized_file(path, 1e-9)
+    before = path.read_bytes()
+    attrs = DigitizerFileSettings.from_settings(settings("none"), "test", 1e-9, "config", 0)
+    with pytest.raises(ValueError, match=r"digitizer\.h5: event 7: .*t0"):
+        append_digitized(
+            path,
+            ["a"],
+            attrs,
+            EventDigitized(
+                7, np.zeros((1, 2)), np.zeros(1), np.array(starts), ["a"], np.zeros(1)
+            ),
+            ["falling"],
+        )
+    assert path.read_bytes() == before
+
+
 def test_quantized_codes_round_trip_to_midpoints():
     config = settings("none")
     volts = np.array([[-0.49, -0.01, 0.01, 0.49]])

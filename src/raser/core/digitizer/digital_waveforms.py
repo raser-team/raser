@@ -156,17 +156,25 @@ def _real_number(raw):
     return float(raw)
 
 
-def _check_layout(file, path) -> bool:
+def _check_layout(file, path, event=None) -> bool:
     """Check the datasets (and, of an ideal file, the settings) of a digitizer
     file and return its ideal flag."""
     ideal = _ideal_flag(file, path)
     trace, other = ("voltage", "code") if ideal else ("code", "voltage")
     names = tuple(name for name in _DATASETS if name != "code") + (trace,)
-    missing = [name for name in names if name not in file]
-    if missing or file[trace].ndim != 1 or file["t0"].ndim != 1:
+    missing = [name for name in names if not isinstance(file.get(name), h5py.Dataset)]
+    if event is None:
+        event_rows = file.get("event")
+        if isinstance(event_rows, h5py.Dataset) and event_rows.ndim == 1 and len(event_rows):
+            event = event_rows[0]
+    context = f"{path}: event {event if event is not None else 'ID unavailable'}"
+    if missing:
         raise ValueError(
-            f"{path} is a digitizer file of an older layout or is missing {missing or [f'one-dimensional {trace}/t0']}"
+            f"{context}: the digitizer file is of an older layout or is missing {missing}"
         )
+    for name in names:
+        if file[name].ndim != 1:
+            raise ValueError(f"{context}: {name} must be one-dimensional")
     if other in file:
         raise ValueError(
             f"{path} has both {trace} and {other}: a digitizer file with "
@@ -214,6 +222,35 @@ def _check_ideal_settings(attrs, path):
             "an ideal digitizer (range_from 'ideal', range_beyond, bits and "
             "channels 0, lsb_V and offset_V NaN)"
         )
+
+
+def finite_starts(values, context):
+    """Read real sample starts as float64, without coercing non-real values."""
+    error = f"{context}: t0 values must be finite real numbers"
+    try:
+        starts = np.asarray(values)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(error) from exc
+    if starts.dtype.kind not in "iuf":
+        raise ValueError(error)
+    with np.errstate(over="ignore"):
+        starts = starts.astype(np.float64, copy=False)
+    if not np.isfinite(starts).all():
+        raise ValueError(error)
+    return starts
+
+
+def _check_row_lengths(rows, trace_name, traces, samples, context, *, exact=False):
+    for name in ("t0", "index", "clipped", "noise_only", trace_name):
+        required = samples if name == trace_name else traces
+        actual = len(rows[name])
+        if actual < required or (exact and actual != required):
+            detail = (
+                f"holds {actual} {trace_name} samples for the {samples} samples of its stored traces"
+                if name == trace_name
+                else f"stores {traces} traces in stored but holds {actual} {name} values"
+            )
+            raise ValueError(f"{context}: the file {detail}; run the digitizer again")
 
 
 def _check_pulse_edge(pulse_edge, electrodes):
@@ -383,15 +420,15 @@ def append_digitized(
     """Append one sparse event; the file is created with the first event."""
     if not isinstance(attributes, DigitizerFileSettings):
         raise TypeError("attributes must be DigitizerFileSettings")
+    context = f"{path}: event {record.event}"
     electrodes = list(electrodes)
     names = list(record.electrodes)
-    unknown = sorted(set(names) - set(electrodes))
-    if unknown or len(set(names)) != len(names):
+    if len(set(names)) != len(names) or not set(names) <= set(electrodes):
         raise ValueError(
-            f"the event {record.event} has traces of {names}, not each once of the electrodes {electrodes}"
+            f"{context} has traces of {names}, not each once of the electrodes {electrodes}"
         )
     clipped = _clip_counts(record.clipped)
-    starts = np.asarray(record.t0, dtype=np.float64)
+    starts = finite_starts(record.t0, context)
     noise_only = np.asarray(record.noise_only, dtype=bool)
     if attributes.ideal:
         if record.code is not None:
@@ -401,7 +438,7 @@ def append_digitized(
         trace = np.asarray(record.voltage, dtype=np.float64)
         if trace.ndim != 2 or trace.shape[0] != len(names):
             raise ValueError(
-                f"voltage has shape {trace.shape}, expected ({len(names)}, count)"
+                f"{context}: voltage has shape {trace.shape}, expected ({len(names)}, count)"
             )
         if not np.all(np.isfinite(trace)):
             raise ValueError("the voltage of an ideal digitizer event must be finite")
@@ -413,7 +450,7 @@ def append_digitized(
         trace = np.asarray(record.code, dtype=np.int16)
         if trace.ndim != 2 or trace.shape[0] != len(names):
             raise ValueError(
-                f"code has shape {trace.shape}, expected ({len(names)}, count)"
+                f"{context}: code has shape {trace.shape}, expected ({len(names)}, count)"
             )
     if (
         clipped.shape != (len(names),)
@@ -421,14 +458,14 @@ def append_digitized(
         or noise_only.shape != (len(names),)
     ):
         raise ValueError(
-            "clipped, t0, and noise_only must have one value per stored electrode"
+            f"{context}: clipped, t0, and noise_only must have one value per stored electrode"
         )
     pulse_edge = list(pulse_edge)
     _check_pulse_edge(pulse_edge, electrodes)
     if not os.path.exists(path):
         create_digitized(path, electrodes, attributes, pulse_edge)
     with h5py.File(str(path), "a") as file:
-        ideal = _check_layout(file, path)
+        ideal = _check_layout(file, path, record.event)
         if "electrodes" not in file.attrs:
             raise ValueError(f"{path} is missing digitizer attribute 'electrodes'")
         if file.attrs["electrodes"].tolist() != electrodes:
@@ -546,38 +583,66 @@ def read_digitized(path):
             device = _legacy_device_name(file.attrs["device"], path)
             range_from = "config"
             range_beyond = 0
-        numbers, counts, stored = (
-            file[name][()] for name in ("event", "count", "stored")
-        )
-        index, starts, clipped, noise_only = (
-            file[name][()] for name in ("index", "t0", "clipped", "noise_only")
-        )
-        values = file["voltage" if ideal else "code"][()].astype(
-            np.float64 if ideal else np.int16
-        )
-    if ideal and not (np.all(np.isfinite(values)) and np.all(clipped == 0)):
+        trace_name = "voltage" if ideal else "code"
+        names = tuple(name for name in _DATASETS if name != "code") + (trace_name,)
+        rows = {name: np.asarray(file[name][()]) for name in names}
+    numbers, counts, stored = (rows[name] for name in ("event", "count", "stored"))
+    first = numbers.flat[0] if numbers.size else "ID unavailable"
+    context = f"{path}: event {first}"
+    if ideal and not (np.all(np.isfinite(rows[trace_name])) and np.all(rows["clipped"] == 0)):
         raise ValueError(
-            f"{path} is an ideal digitizer file with a voltage that is not finite "
+            f"{context}: an ideal digitizer file with a voltage that is not finite "
             "or a clipped count that is not 0"
         )
+    for name in ("event", "count", "stored", "index"):
+        dtype = rows[name].dtype
+        if dtype.kind not in "iu":
+            raise ValueError(f"{context}: {name} must contain integers, got {dtype}")
+    if not len(numbers) == len(counts) == len(stored):
+        row = min(len(numbers), len(counts), len(stored))
+        number = numbers[row] if row < len(numbers) else f"ID unavailable at row {row}"
+        raise ValueError(
+            f"{path}: event {number}: the file has {len(numbers)} event, {len(counts)} count "
+            f"and {len(stored)} stored rows; each event needs one of each, run the digitizer again"
+        )
     events: list[EventDigitized] = []
-    first = sample = 0
+    trace = sample = 0
     for number, count_value, many_value in zip(numbers, counts, stored, strict=True):
+        context = f"{path}: event {number}"
         many, count = int(many_value), int(count_value)
-        traces = values[sample : sample + many * count].reshape(many, count)
+        if not 0 <= many <= len(electrodes) or count < 0:
+            raise ValueError(f"{context}: invalid stored={many} or count={count}")
+        stop_trace, stop_sample = trace + many, sample + many * count
+        _check_row_lengths(rows, trace_name, stop_trace, stop_sample, context)
+        indices = rows["index"][trace:stop_trace].tolist()
+        if (
+            any(not 0 <= k < len(electrodes) for k in indices)
+            or len(set(indices)) != many
+        ):
+            raise ValueError(
+                f"{context}: index {indices} must be distinct and within [0, {len(electrodes)})"
+            )
+        try:
+            values = rows[trace_name][sample:stop_sample].reshape(many, count).astype(
+                np.float64 if ideal else np.int16, copy=False
+            )
+        except (OverflowError, ValueError) as exc:
+            raise ValueError(
+                f"{context}: invalid waveform dimensions stored={many}, count={count}"
+            ) from exc
         events.append(
             EventDigitized(
                 int(number),
-                None if ideal else traces,
-                clipped[first : first + many],
-                starts[first : first + many],
-                [electrodes[k] for k in index[first : first + many]],
-                noise_only[first : first + many],
-                traces if ideal else None,
+                None if ideal else values,
+                rows["clipped"][trace:stop_trace],
+                finite_starts(rows["t0"][trace:stop_trace], context),
+                [electrodes[k] for k in indices],
+                rows["noise_only"][trace:stop_trace],
+                values if ideal else None,
             )
         )
-        first += many
-        sample += many * count
+        trace, sample = stop_trace, stop_sample
+    _check_row_lengths(rows, trace_name, trace, sample, context, exact=True)
     return DigitizedWaveforms(
         electrodes,
         period,

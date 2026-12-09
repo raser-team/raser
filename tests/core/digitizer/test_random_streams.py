@@ -85,6 +85,12 @@ def test_noise_only_codes_of_an_electrode_do_not_depend_on_earlier_electrodes(
     assert not np.array_equal(with_earlier["e3"][0], with_earlier["e2"][0])
 
 
+@pytest.mark.parametrize("place", [True, np.bool_(True), 1.0, np.float64(1)])
+def test_writer_refuses_noninteger_noise_only_indices(tmp_path, place):
+    with pytest.raises(ValueError, match=r"digitizer_.*\.h5: event 3: .*must be an integer"):
+        _digitize(tmp_path, ["e0"], [place])
+
+
 @pytest.mark.parametrize("noise_places", [[], [3]])
 def test_clock_phases_differ_between_devices_and_agree_within_one(
     tmp_path, noise_places

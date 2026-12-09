@@ -120,25 +120,28 @@ def range_from_readout_files(readout_paths, settings: DigitizerSettings, seeds):
     )
 
 
-def _noise_places(event, readout, stored_places, noise_only):
+def _noise_places(digitizer_path, event, readout, stored_places, noise_only):
     """The noise-only requests of one event, checked against its stored rows."""
     requested = list(noise_only(event))
+    context = f"{digitizer_path}: event {event.event}"
     seen = set()
     for place, _, _ in requested:
-        place = int(place)
-        if place < 0 or place >= len(readout.electrodes):
+        if not isinstance(place, (int, np.integer)) or isinstance(place, bool):
             raise ValueError(
-                f"noise-only electrode place {place} is outside the electrodes"
+                f"{context}: noise-only electrode place {place!r} must be an integer"
+            )
+        if not 0 <= place < len(readout.electrodes):
+            raise ValueError(
+                f"{context}: noise-only electrode place {place} is outside the electrodes"
             )
         if place in seen:
             raise ValueError(
-                f"noise-only electrode place {place} occurs more than once"
+                f"{context}: noise-only electrode place {place} occurs more than once"
             )
         seen.add(place)
         if place in stored_places:
             raise ValueError(
-                f"electrode place {place} of event {event.event} is both in the "
-                "readout file and noise-only"
+                f"{context}: electrode place {place} is both in the readout file and noise-only"
             )
     return requested
 
@@ -188,7 +191,7 @@ def _write_ideal(
         stored_clipped = [0] * len(stored_places)
         stored_t0 = [start] * len(stored_places)
         stored_noise = [False] * len(stored_places)
-        requested = _noise_places(event, readout, stored_places, noise_only)
+        requested = _noise_places(digitizer_path, event, readout, stored_places, noise_only)
         for place, frequencies_hz, density in requested:
             place = int(place)
             frequencies = np.asarray(frequencies_hz, dtype=np.float64)
@@ -351,32 +354,18 @@ def write_digitized(
         stored_clipped = [int(value) for value in clipped]
         stored_t0 = [event.t0 + float(value) for value in phase]
         stored_noise = [False] * len(stored_places)
-        requested = list(noise_only(event))
+        requested = _noise_places(digitizer_path, event, readout, stored_places, noise_only)
         if requested and range_from == "none":
             raise ValueError(
                 "noise-only electrodes need a range; give digitizer.full_scale_V "
                 "and digitizer.offset_V"
             )
-        seen_noise = set()
         phase_by_device = {
             device_of(place, settings.channels): phase[row]
             for row, place in enumerate(places)
         }
         for place, frequencies_hz, density in requested:
             place = int(place)
-            if place < 0 or place >= len(readout.electrodes):
-                raise ValueError(
-                    f"noise-only electrode place {place} is outside the electrodes"
-                )
-            if place in seen_noise:
-                raise ValueError(
-                    f"noise-only electrode place {place} occurs more than once"
-                )
-            seen_noise.add(place)
-            if place in stored_places:
-                raise ValueError(
-                    f"electrode place {place} of event {event.event} is both in the readout file and noise-only"
-                )
             device = device_of(place, settings.channels)
             if device not in phase_by_device:
                 phase_by_device[device] = float(
