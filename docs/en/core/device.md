@@ -202,13 +202,13 @@ The device file has no `mesh` section: geometry (layer thicknesses, materials, a
 | `ITk-md8` | Si `planar` device |
 | `ITk-Si-strip` | Si `strip` device |
 | `LBNL-SiC-AC-LGAD` | SiC `lgad_pixel` device; LBNL / NCSU / BNL collaboration (T. Yang et al., `arXiv:2610.27535`; IEEE Electron Device Lett. 46 (2025) 845) |
-| `MIM-Diamond` | Diamond `planar` device; draft of a real in-group sample (peiyao), sample and part number still to be filled in |
 | `NJU-PiN` | SiC `planar` device |
 | `SCIPP-DJ-LGAD-3x3-pixel` | Si `lgadpixel` device, 3×3 array of SCIPP DJ-LGAD pixels (pitch `20 × 20 um`, extrapolated from the 1D design to a 3D pixel); the 3D mesh depends on the external `.msh` file `SCIPP-DJ-LGAD-3x3-pixel.msh` (not shipped with the library) |
 | `SICAR-1` | SiC `lgad` device |
 | `SICAR-1-PiN` | SiC `planar` device |
 | `SiC_DC-RSD_strip` | SiC `lgadstrip` device |
 | `SCIPP-DJ-LGAD-3-strip` | Si `lgadstrip` device, 3-channel SCIPP DJ-LGAD strip detector (pitch `20 um`, extrapolated from the 1D design to a 2D strip layout) |
+| `Su2020-Diamond` | Diamond `planar` device; single-crystal diamond with double-sided gold contacts ($4600 \times 4600 \times 300\ \mu\text{m}$, $4000 \times 4000 \times 0.15\ \mu\text{m}$ Au on both faces, default bottom bias `+200 V`, K. Su et al., *Appl. Phys. Lett.* 116, 092104 (2020)) |
 | `TAICHU3` | Si `pixel` device; no built-in solver mesh is configured |
 
 ### Input/Output Files and Plot Outputs

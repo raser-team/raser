@@ -301,13 +301,15 @@ def test_hurkx_projects_uniform_fields_and_potential_derivatives(
 
 
 @pytest.mark.devsim
-def test_mim_diamond_keeps_static_low_bias_capacitance(
+def test_su2020_diamond_keeps_static_low_bias_capacitance(
     no_devices, tmp_path: Path
 ) -> None:
-    solve, runner = _device_loop("MIM-Diamond", 0.1, tmp_path)
+    solve, runner = _device_loop("Su2020-Diamond", 0.1, tmp_path)
     mesh = {"device": solve.device, "region": solve.region}
     assert irr.HURKX_FIELD_SQUARED not in devsim.get_node_model_list(**mesh)
     assert devsim.get_parameter(**mesh, name="vel_mean") == 1e7
     for voltage in (0, 0.1):
         runner.loop_solver(solve.bias_contact, voltage, solve.paras["area_factor"])
-    assert runner.capacitance == pytest.approx([19.25873, 20.08375], abs=5e-4)
+    assert runner.capacitance == pytest.approx(
+        [2.7844304, 2.7844304], rel=1e-4, abs=0
+    )

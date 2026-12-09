@@ -92,8 +92,8 @@ class PlacedSlot:
     """A slot of the column holding a device of the sizes l_x, l_y, l_z
     [um] and optional front and back metal layers.
 
-    The slot is a box l_x x l_y x (l_z + t) of the device, its active layer
-    between local z = 0 and l_z. It is turned about its centre by
+    The slot is a box enclosing the device's active layer (between local z = 0
+    and l_z) together with any front and back metal layers. It is turned about its centre by
     `pose`: rotation_x, rotation_y [degree], below 90 in magnitude, then
     rotation_z; facing "downstream" turns the device about y, so that its
     front face is the one downstream. z is where the turned box begins in
