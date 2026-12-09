@@ -49,6 +49,8 @@ if mode == "geometry":
 else:
     if mode == "bare":
         del raw["metal_layers"]
+    if mode == "thick":
+        raw["metal_layers"]["back"][0]["size"][2] = 0.30
     device = Detector("Su2020-Diamond", json.loads(json.dumps(raw)))
     beam = {
         "kind": "beam", "par_type": "alpha", "par_energy": 5.486,
@@ -96,7 +98,7 @@ def test_the_centre_crosses_both_gold_layers_but_the_edge_misses_them():
 
 
 def test_alpha_loses_energy_in_gold_but_only_diamond_produces_recorded_pairs():
-    spectra = {mode: _run(mode) for mode in ("coated", "bare", "edge")}
+    spectra = {mode: _run(mode) for mode in ("coated", "bare", "edge", "thick")}
     for events in spectra.values():
         assert len(events) == 12
         for energy, pairs, slots, z_min, z_max in events:
@@ -112,3 +114,4 @@ def test_alpha_loses_energy_in_gold_but_only_diamond_produces_recorded_pairs():
     assert means["bare"] == pytest.approx(5.486, abs=1e-6)
     assert means["edge"] == pytest.approx(means["bare"], abs=1e-6)
     assert 0.045 < means["bare"] - means["coated"] < 0.09
+    assert 0.045 < means["coated"] - means["thick"] < 0.09

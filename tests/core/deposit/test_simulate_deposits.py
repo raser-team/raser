@@ -203,11 +203,12 @@ def test_legacy_angle_fails_before_transport(angle, kind):
 
 
 def test_gdml_requires_both_world_points():
-    setup = {"geant4_model": "gdml_import", "source": {"at": [0, 0, -1000]}}
+    placement = {"at": [0, 0, -1000]}
+    setup = {"geant4_model": "gdml_import", "source": placement}
     layout = layout_of(DEVICES, setup)
     with pytest.raises(ValueError, match="give both"):
         g4_configuration(SOURCE, setup, layout, 1, WINDOWS, "all", None)
-    setup["source"]["towards"] = [0, 0, 0]
+    placement["towards"] = [0, 0, 0]
     assert g4_configuration(SOURCE, setup, layout, 1, WINDOWS, "all", None)[
         "par_in"
     ] == [0, 0, -1000]

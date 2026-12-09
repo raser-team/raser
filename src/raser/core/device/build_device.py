@@ -11,6 +11,7 @@ Description:  The detector as its json describes it
 import copy
 import json
 import math
+import sys
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -41,7 +42,7 @@ class MetalLayer:
 
 def _layer_vector(value, length, label):
     if not isinstance(value, (list, tuple)) or len(value) != length or any(
-        type(v) not in (int, float) or not math.isfinite(v) for v in value
+        type(v) not in (int, float) or not -sys.float_info.max <= v <= sys.float_info.max for v in value
     ):
         raise ValueError(f"{label} must have {length} finite numbers")
     return value
