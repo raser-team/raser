@@ -176,6 +176,20 @@ def world_half_side(layout: Layout, configuration: dict) -> float:
     return half + layout.length / 2
 
 
+def _check_source_angle(angle: float | None, layout: Layout) -> None:
+    """Reject a nonzero source.angle on a tilted slot or a multi-slot layout."""
+    if not angle:
+        return
+    for slot in layout.slots:
+        if slot.tilted:
+            raise ValueError(
+                f"slot {slot.name!r} is tilted: source.angle cannot be combined with "
+                "slot rotation_x/rotation_y"
+            )
+    if len(layout.slots) != 1:
+        raise ValueError("a multi-slot g4setup tilts no source")
+
+
 def tilted(source: dict, layout: Layout) -> dict:
     """The configuration `source` turned by its par_angle [degree], the
     angle of incidence.
@@ -192,14 +206,8 @@ def tilted(source: dict, layout: Layout) -> dict:
     angle = source.get("par_angle")
     if not angle:
         return source
-    if len(layout.slots) != 1:
-        raise ValueError("a multi-slot g4setup tilts no source")
+    _check_source_angle(angle, layout)
     slot = layout.slots[0]
-    if slot.tilted:
-        raise ValueError(
-            f"slot {slot.name!r} is tilted: source.angle cannot be combined with "
-            "slot rotation_x/rotation_y"
-        )
     if "par_in" not in source or "par_out" not in source:
         raise ValueError(
             f"a source of kind {source.get('kind')!r} has no par_in and par_out "
@@ -285,8 +293,10 @@ def _energy_deposits(
     asked(events, generated, generated_limit)
     layout = layout_of(devices, g4setup)
     check_condition(list(devices), windows, require, coincidence_window_ns)
+    setup = DEVICE_ALONE if g4setup is None else g4setup
+    _check_source_angle((setup.get("source") or {}).get("angle", 0), layout)
     if kind == "toy_mip":
-        max_step = float((DEVICE_ALONE if g4setup is None else g4setup)["maxstep"])
+        max_step = float(setup["maxstep"])
         return mip_deposits(
             devices, layout, source, events, max_step, windows, require,
             coincidence_window_ns, generated, generated_limit,

@@ -222,6 +222,32 @@ def test_a_tilted_slot_refuses_a_nonzero_source_angle(axis) -> None:
     assert tilted(configuration, _layout(straight)) is configuration
 
 
+def test_multi_slot_toy_mip_refuses_a_tilted_slot_with_nonzero_source_angle() -> None:
+    setup = {
+        **G4SETUP,
+        "source": {"angle": 20},
+        "along_beam": [
+            "source",
+            {"gap": 1000},
+            {"slot": "ref"},
+            {"gap": 1000},
+            {"slot": "dut", "rotation_y": 45},
+        ],
+    }
+    devices = {"ref": SLAB, "dut": SLAB}
+    windows = {"ref": (None, None), "dut": (None, None)}
+    toy = {"kind": "toy_mip", "landau_sampling": False}
+
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"slot 'dut' is tilted: source\.angle cannot be combined with "
+            r"slot rotation_x/rotation_y"
+        ),
+    ):
+        simulate_deposits(devices, toy, setup, 1, 0, windows, "all", None)
+
+
 def test_every_particle_takes_from_the_source_what_it_does_not_give() -> None:
     source = {**SOURCE, "particles": [{}, {"offset": [30, 0, 0], "par_energy": 80.0}]}
     first, second = _configuration(source)["particles"]
