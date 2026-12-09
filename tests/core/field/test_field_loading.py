@@ -1075,3 +1075,49 @@ def test_get_e_field_cached_stores_finite_field_and_skips_nan_field(
     assert not all(np.isfinite(field.get_e_field_cached(90.0, 0.0, 45.0)))
     assert nan_key not in field.e_field_cache
     assert field._cache_stats["hits"] == 1
+
+
+@pytest.mark.parametrize(
+    ("axes", "ends_um"),
+    [
+        (["z"], {"z": (0.0, 50.0)}),
+        (["z", "x"], {"z": (0.0, 50.0), "x": (0.0, 40.0)}),
+        (["z", "x", "y"], {"z": (0.0, 50.0), "x": (0.0, 40.0), "y": (0.0, 40.0)}),
+    ],
+)
+def test_get_w_p_clamps_out_of_mesh_coordinates_in_1d_2d_and_3d(
+    tmp_path: Path, axes: list[str], ends_um: dict[str, tuple[float, float]]
+) -> None:
+    lines = [np.linspace(*ends_um[axis], 3) * 1e-4 for axis in axes]
+    points = np.stack(np.meshgrid(*lines, indexing="ij"), axis=-1).reshape(-1, len(axes))
+    z_index = axes.index("z")
+    z_um = points[:, z_index] * 1e4
+    weighting = 1.0 - z_um / 50.0
+    for name in FILES:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        values = weighting if "weightingfield" in name else z_um
+        stored = {
+            "points": points[:, 0].tolist() if len(axes) == 1 else points.tolist(),
+            "values": values.tolist(),
+            "metadata": {"dimension": len(axes)},
+        }
+        (tmp_path / name).write_bytes(pickle.dumps(stored))
+    (tmp_path / "node.json").write_text(json.dumps({"axes": axes}))
+
+    field = DevsimField(
+        "synthetic-wp",
+        57,
+        [{"name": "top"}],
+        bounds=ends_um,
+        field_directory=tmp_path,
+    )
+
+    # Just below and well below z = 0 clamp to z = 0 (U_w = 1.0).
+    assert field.get_w_p(20.0, 20.0, -3.47e-18, 0) == pytest.approx(1.0, rel=1e-12, abs=0)
+    assert field.get_w_p(-5.0, -5.0, -1.0, 0) == pytest.approx(1.0, rel=1e-12, abs=0)
+    # Just above and well above z = 50 um clamp to z = 50 um (U_w = 0.0).
+    assert field.get_w_p(20.0, 20.0, 50.0 + 1.0e-12, 0) == pytest.approx(0.0, abs=1e-12)
+    assert field.get_w_p(60.0, 60.0, 55.0, 0) == pytest.approx(0.0, abs=1e-12)
+    # Non-finite coordinates return 0.0 instead of raising.
+    assert field.get_w_p(20.0, 20.0, float("nan"), 0) == 0.0
+    assert field.get_w_p(20.0, 20.0, float("inf"), 0) == 0.0

@@ -341,6 +341,7 @@ class DevsimField:
 
     def set_w_p(self, WeightingPotentialFiles):
         self.WeightingPotential = []
+        self._weighting_ranges_list = []
         for i in range(len(self.read_out_contact)):
             WeightingPotentialFile = field_pickle_path(
                 os.path.dirname(WeightingPotentialFiles[i]), "Potential", self.voltage
@@ -362,11 +363,13 @@ class DevsimField:
                 )
 
             self.WeightingPotential.append(WeightingPotentialUniform)
+            points = np.asarray(WeightingPotentialNotUniform['points'], dtype=float).reshape(
+                len(WeightingPotentialNotUniform['points']), -1
+            )
+            ranges = list(zip(points.min(axis=0).tolist(), points.max(axis=0).tolist()))
+            self._weighting_ranges_list.append(ranges)
             if i == 0:  # the ends of its mesh along each axis, in cm
-                points = np.asarray(WeightingPotentialNotUniform['points'], dtype=float).reshape(
-                    len(WeightingPotentialNotUniform['points']), -1
-                )
-                self.weighting_ranges = list(zip(points.min(axis=0).tolist(), points.max(axis=0).tolist()))
+                self.weighting_ranges = ranges
                 # Cells of the row on either side of the electrode's own: what
                 # the solve stored, or what the device lists for a potential
                 # that was not solved here.
@@ -644,8 +647,18 @@ class DevsimField:
                 yield low + (high - low) * a, low + (high - low) * b, vector
 
     def get_w_p(self, x, y, z, i): # used in cal current
+        if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
+            return 0.0
         x, y, z = x/1e4, y/1e4, z/1e4 # um to cm
-        U_w = self.WeightingPotential[i](*self._along_axes(x, y, z))
+        place = self._along_axes(x, y, z)
+        ranges_list = getattr(self, "_weighting_ranges_list", None)
+        if ranges_list is not None and i < len(ranges_list):
+            ranges = ranges_list[i]
+        else:
+            ranges = getattr(self, "weighting_ranges", None)
+        if ranges is not None:
+            place = [min(max(value, low), high) for value, (low, high) in zip(place, ranges)]
+        U_w = self.WeightingPotential[i](*place)
 
         # exclude non-physical values
         if U_w < 0:

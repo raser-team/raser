@@ -211,7 +211,12 @@ def advance(cluster, my_d, my_f, mobility, delta_t, max_drift_time, diffusion=Tr
     next_time = t_stop if inside == 1 and dt_eff == remaining_time else cluster.t + dt_eff * inside
     next_time = min(next_time, t_stop)
     if next_time > cluster.t:
-        cluster.position = [here + move * inside for here, move in zip(position, step)]
+        cluster.position = [
+            min(max(here + move * inside, 0.0), length)
+            if 0.0 <= here <= length
+            else here + move * inside
+            for here, move, length in zip(position, step, size)
+        ]
         cluster.t = next_time
         cluster.path.append((*cluster.position, cluster.t))
     elif inside == 1:

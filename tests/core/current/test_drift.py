@@ -1,3 +1,6 @@
+import json
+import pickle
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -6,9 +9,10 @@ import pytest
 from raser.core import seeding
 from raser.core.current import drift as drift_module
 from raser.core.current.cal_current import CalCurrent, spread_over_bins
-from raser.core.current.drift import Cluster, advance, drift
+from raser.core.current.drift import Cluster, advance, drift, e0
 from raser.core.current.drift import induced_charges
 from raser.core.current.drift import surviving, surviving_and_ends
+from raser.core.field.devsim_field import DevsimField
 
 MOBILITY = 1000.0  # cm^2/V/s
 FIELD = 1.0e4  # V/cm, so carriers move at 1e7 cm/s = 100 um/ns
@@ -338,4 +342,108 @@ def test_trapping_leaves_the_exponential_of_rate_times_time() -> None:
     assert holes[-1] == pytest.approx(100.0 * np.exp(-2.0e9 * 240.0e-12) * avg_factor(2.0e9 * 10.0e-12))
     assert holes_end[-1] == pytest.approx(100.0 * np.exp(-2.0e9 * 250.0e-12))
     assert electrons_end[-1] == pytest.approx(-100.0 * np.exp(-5.0e9 * 180.0e-12))
+
+
+@pytest.mark.parametrize(
+    ("z_start", "length", "field_z", "carriers", "dt", "expected_z"),
+    [
+        # IEEE-754: z_start + move * (-z_start / move) == -1.7347e-18 < 0 without clamping
+        (0.01401, 300.0, 200.0 / 0.03, -1.0, 5.0e-12, 0.0),
+        # IEEE-754: z_start + move * ((length - z_start) / move) == 50.0 + 7.1e-15 > 50 without clamping
+        (3.2306199973832217, 50.0, 9017.896200161813, 1.0, 1.0e-9, 50.0),
+    ],
+)
+def test_face_clipping_keeps_endpoints_within_device_bounds(
+    z_start: float,
+    length: float,
+    field_z: float,
+    carriers: float,
+    dt: float,
+    expected_z: float,
+) -> None:
+    class _UniformField:
+        def get_e_field_cached(self, x, y, z):
+            return (0.0, 0.0, field_z)
+
+        def get_doping_cached(self, x, y, z):
+            return 0.0
+
+        def get_conductive(self, x, y, z):
+            return False
+
+    device = SimpleNamespace(l_x=100.0, l_y=100.0, l_z=length, temperature=300.0)
+    cluster = Cluster.starting(50.0, 50.0, z_start, 0.0, carriers)
+    advance(cluster, device, _UniformField(), _mobility, dt, MAX_TIME, diffusion=False)
+
+    assert cluster.reason == "left_device"
+    assert 0.0 <= cluster.position[2] <= length
+    assert cluster.position[2] == expected_z
+    assert cluster.path[-1][2] == expected_z
+
+
+def test_one_dimensional_drift_to_boundary_conserves_induced_charge(
+    tmp_path: Path,
+) -> None:
+    thickness_um = 300.0
+    z_cm = np.linspace(0.0, thickness_um * 1e-4, 61)
+    potential = 200.0 * (1.0 - z_cm / (thickness_um * 1e-4))
+    weighting = 1.0 - z_cm / (thickness_um * 1e-4)
+    zero = np.zeros_like(z_cm)
+    assets = {
+        "Potential_200V.pkl": potential,
+        "NetDoping_0V.pkl": zero,
+        "TrappingRate_p_200V.pkl": zero,
+        "TrappingRate_n_200V.pkl": zero,
+        "weightingfield/top/Potential_200V.pkl": weighting,
+        "Conductive_200V.pkl": zero,
+    }
+    for rel, values in assets.items():
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(
+            pickle.dumps(
+                {
+                    "points": z_cm.tolist(),
+                    "values": values.tolist(),
+                    "metadata": {"dimension": 1, "voltage": 200},
+                }
+            )
+        )
+    (tmp_path / "node.json").write_text(json.dumps({"axes": ["z"]}))
+
+    field = DevsimField(
+        "synthetic-1d",
+        200,
+        [{"name": "top"}],
+        bounds={"z": (0.0, thickness_um)},
+        field_directory=tmp_path,
+    )
+    device = SimpleNamespace(l_x=100.0, l_y=100.0, l_z=thickness_um, temperature=300.0)
+    pairs = 413919.0  # ~66.317 fC, same order as 5.42 MeV alpha in diamond
+
+    e_path, e_reason = drift(
+        50.0, 50.0, 0.01401, 0.0, -pairs, device, field, _mobility, 5.0e-12, MAX_TIME, diffusion=False
+    )
+    h_path, h_reason = drift(
+        50.0, 50.0, 0.01401, 0.0, pairs, device, field, _mobility, 5.0e-12, MAX_TIME, diffusion=False
+    )
+
+    assert e_reason == "left_device"
+    assert h_reason == "left_device"
+    assert e_path[-1, 2] == 0.0
+    assert h_path[-1, 2] == thickness_um
+
+    q_total = float(
+        induced_charges(e_path, -pairs, field, 0).sum()
+        + induced_charges(h_path, pairs, field, 0).sum()
+    )
+    assert q_total == pytest.approx(-pairs * e0, rel=1e-12, abs=0)
+
+    # Even if a caller passes a path whose endpoint rounds slightly below 0,
+    # get_w_p clamps to the mesh boundary and still conserves the induced charge.
+    subzero_path = np.array(
+        [[50.0, 50.0, 300.0, 0.0], [50.0, 50.0, -3.47e-18, 1.0e-9]]
+    )
+    q_subzero = float(induced_charges(subzero_path, -pairs, field, 0).sum())
+    assert q_subzero == pytest.approx(-pairs * e0, rel=1e-12, abs=0)
 
