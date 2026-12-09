@@ -518,7 +518,7 @@ def test_deposit_hits_of_aliased_single_position_and_empty_sibling_do_not_miss_o
     def run_slice(wf, labelled: str, target: str, folder: Path) -> list[int]:
         slices = wf.reslice({"reconstruction.hits": "deposit"})
         files = {"ref": {"device": load_component("device", "pCT_tracker")[1]}}
-        kw = {"_files": files, "det_name": None}
+        kw: dict[str, object] = {"_files": files, "det_name": None}
         placed = deposit.detectors(kw, slot_to_device=slices[0].run.keywords["slot_to_device"])
         folder.mkdir(parents=True, exist_ok=True)
         write_deposits(
