@@ -404,6 +404,12 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 | `current_<event>.png`, `.pdf`, `.root`（多个读出电极时为 `current_<event>_electrode_<k>`） | 仅对存在非零电流分量的第 $k$ 号电极（从 `1` 起）绘制 `electrons`、`holes`、`total`（开启雪崩时含 `gain electrons`、`gain holes`）波形 | `Time [ns]`, `Current [μA]`；时间轴只画信号所在的一段（见[出图](../supports/figures.md#坐标轴与单位)） |
 | `charge_per_electrode_<event>.png`, `.pdf`, `.root` | `is_strip` 为真时绘各条收集电荷折线图（`TGraph`）；`is_pixel` 为真时绘二维像素分布（`TH2D`）；数值为各电极的净电荷，纵轴（二维像素图为色轴）标题为 `Charge [fC]`；条形图横轴为各条中心的 `x [μm]`，像素图两轴为 `x [μm]`、`y [μm]`，格子按电极的实际位置排 | $\text{fC}$、$\mu\text{m}$ |
 
+`draw_currents` 可接收 `electrode_indices` 和 `n_electrodes`。稀疏输入中，波形数组第 `r` 行对应从 0 开始的电极编号 `electrode_indices[r]`。所有波形数组（包括传入的增益分量）须有相同的二维形状和至少一个时间箱，索引数须等于波形行数。稀疏模式须显式提供正整数 `n_electrodes`，表示器件的电极总数。仅当总数为 1 时，文件名才省略 `_electrode_<k>`。多电极器件即使只有一行活跃波形，也用 `k = electrode_indices[r] + 1`。稠密输入按行号编号，电极总数等于行数。
+
+`pixel_cells`、`pixel_histogram` 和 `charge_collection_pixel` 可接收 `electrode_indices`，它与一维 `charge` 逐项对应。电极编号 `i = ix * y_ele_num + jy`，上限为 `x_ele_num * y_ele_num`（不含），两个维度都须为正整数。稀疏 `pixel_cells` 按输入顺序返回非零项，稠密调用仍返回所有像素。直方图只填非零电荷，省略的像素箱为零。`charge_collection_strip` 也可接收 `electrode_indices`，上限为 `x_ele_num`（不含），稀疏调用在对应的条形电极中心标出非零电荷。
+
+稀疏索引须为唯一的非负整数，浮点数和布尔值均无效。索引类型、范围、重复、长度或稀疏数组维度不符时抛出 `ValueError`。
+
 ## 参考文献
 
 - [1] S. M. Sze, K. K. Ng, *Physics of Semiconductor Devices*, 3rd ed., Wiley-Interscience (2007), doi:10.1002/0470068329
