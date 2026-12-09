@@ -116,6 +116,7 @@ def _sublevel_projection(parameters, residual, limit):
             )
             centre_tol = 1e-10 * abs(limit) + 1e-24 * centre_scale
             if remaining >= -centre_tol:
+                candidates: tuple[np.ndarray, ...]
                 if variance > 0:
                     inv_direction = vt.T @ (weighted / singular)
                     offset = inv_direction * math.sqrt(max(0.0, remaining) / variance)
