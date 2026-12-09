@@ -33,10 +33,11 @@ def _device(acceptors: str | None = None) -> dict[str, Any]:
 
 def _read(device: dict[str, Any]) -> dict[str, Any]:
     """What a solve of `device` reads from it: its dimension, its mobility
-    model, its acceptors and its solver settings."""
+    model, its bandgap narrowing, its acceptors and its solver settings."""
     reading = Reading(Detector(device["det_name"], device))
     reading.dimension
     reading.mobility_model
+    reading.bandgap_narrowing
     reading.device_dict["doping"]["Acceptors"]
     reading.device_dict.get("field", {}).get("solver")
     return reading.read
@@ -228,6 +229,47 @@ def test_a_devsim_node_is_the_field_of_the_mobility_model_it_was_solved_with(pro
     assert "mobility_model" not in reading.read["attributes"]
     hemt_node = _node(project, hemt, read=reading.read)
     assert field.find(_settings(hemt), hemt) == hemt_node
+
+
+# Deliberate change: find without the `"bandgap_narrowing" not in read["attributes"]`
+# check, or solve/find ignoring the field/config.json bandgap_narrowing override.
+def test_a_devsim_node_is_the_field_of_the_bandgap_narrowing_it_was_solved_with(
+    project: Path, solved: dict[str, list[Any]]
+) -> None:
+    plain = _device()
+    slotboom = {**plain, "bandgap_narrowing": "Slotboom"}
+    before = _read(plain)
+    del before["attributes"]["bandgap_narrowing"]
+
+    # An old DEVSIM node without bandgap_narrowing is rejected for both settings.
+    _node(project, plain, "-bias", "200", read=before)
+    assert field.find(_settings(plain, "-bias", "200"), plain) is None
+    assert field.find(_settings(slotboom, "-bias", "200"), slotboom) is None
+
+    # A node noting bandgap_narrowing=None matches None alone, not Slotboom.
+    plain_node = _node(project, plain, "-bias", "200")
+    assert field.find(_settings(plain, "-bias", "200"), plain) == plain_node
+    assert field.find(_settings(slotboom, "-bias", "200"), slotboom) is None
+
+    # field/config.json override: same effective value reuses node, different builds a new node.
+    same_override = {**_parsed(plain, "-bias", "200"), "bandgap_narrowing": None}
+    field.solve(same_override)
+    assert solved["reads"] == []
+    assert solved["parts"] == [str(plain_node)]
+
+    slotboom_override = {**_parsed(plain, "-bias", "200"), "bandgap_narrowing": "Slotboom"}
+    field.solve(slotboom_override)
+    assert solved["reads"] == [200.0]
+    new_node = field.find(_settings(slotboom, "-bias", "200"), slotboom)
+    assert new_node is not None and new_node != plain_node
+    assert field.find(field._settings(slotboom_override, plain), slotboom) == new_node
+
+    # TCAD import without bandgap_narrowing in attributes is still accepted.
+    imported = {**_settings(plain, "-bias", "300"), "imported": "sha256:tdr-bgn", "flip": False}
+    inputs = {"settings": imported, "read": before}
+    part = nodes.start(project / "field" / "nodes" / nodes.node_of(inputs), "field", inputs, {"code": "abc"})
+    tcad = nodes.finish(part)
+    assert field.find(imported, plain) == tcad
 
 
 # Deliberate change: _flux_of_run giving the flux without asking for the model.

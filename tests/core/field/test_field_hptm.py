@@ -10,7 +10,13 @@ import pytest
 from raser.core.field import physics_irradiation as irr
 from raser.core.field import loop_section, saved_point, solver_section
 from raser.core.field.model_create import CreateEdgeModelDerivatives, CreateSolution
-from raser.core.model.constants import BOLTZMANN_J_PER_K, ELEMENTARY_CHARGE_C
+from raser.core.model.band_structure import BAND_STRUCTURE, silicon_thermal_velocities
+from raser.core.model.constants import (
+    BOLTZMANN_J_PER_K,
+    ELECTRON_MASS_KG,
+    ELEMENTARY_CHARGE_C,
+    PLANCK_J_S,
+)
 
 
 def _gamma(
@@ -45,12 +51,57 @@ def _gamma(
     return float(values[model])
 
 
-def test_hurkx_agrees_with_sentaurus_at_254_k(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_hurkx_agrees_with_reference_at_254_k(monkeypatch: pytest.MonkeyPatch) -> None:
     # Low-field resistor and two midline vertices from the trap cross-section run.
     fields = (64000.0, 141319.2294, 344310.7865)
     assert [_gamma(monkeypatch, field) for field in fields] == pytest.approx(
         (1.4371, 3.8459461, 30.9212441), rel=2e-5
     )
+
+
+def test_hurkx_e0_formulation_matches_hurkx_1992_eq_a2_and_a4(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Verify E_0 = F_Gamma / sqrt(3) matches Hurkx, Klaassen & Knuvers (1992)
+    # Eqs. (8), (A2), (A3) and (A4) verbatim at the same electric field.
+    temperature = 254.0
+    k_t = BOLTZMANN_J_PER_K * temperature
+    hbar = PLANCK_J_S / (2.0 * math.pi)
+    m_star = 0.25 * ELECTRON_MASS_KG
+    # Eq. (A3): F_Gamma = sqrt(24 m* (kT)^3) / (q hbar) [V/cm]
+    f_gamma = math.sqrt(24.0 * m_star * k_t**3) / (100.0 * ELEMENTARY_CHARGE_C * hbar)
+    assert f_gamma == pytest.approx(math.sqrt(3.0) * irr.hurkx_field_scale(k_t, 0.25), rel=1e-12)
+
+    # Low-field branch (K > (2/3) DeltaE/kT, deep barrier): Eq. (A2)
+    for field_v_cm in (3.0e4, 6.4e4, 1.4e5):
+        gamma_a2 = (
+            2.0
+            * math.sqrt(3.0 * math.pi)
+            * (field_v_cm / f_gamma)
+            * math.exp((field_v_cm / f_gamma) ** 2)
+        )
+        assert _gamma(monkeypatch, field_v_cm) == pytest.approx(gamma_a2, rel=1e-6)
+
+    # High-field / shallow-barrier branch (K < (2/3) DeltaE/kT): Eq. (8) + Eq. (A4)
+    delta_e_kt = 1.0
+    delta_e_j = delta_e_kt * k_t
+    half_gap_kt = 0.56 * ELEMENTARY_CHARGE_C / k_t
+    quasi_fermi = half_gap_kt - delta_e_kt
+    field_v_cm = 2.0 * irr.hurkx_field_scale(k_t, 0.25)
+    k_hurkx = (4.0 / 3.0) * math.sqrt(2.0 * m_star * delta_e_j**3) / (
+        100.0 * ELEMENTARY_CHARGE_C * hbar * field_v_cm
+    )
+    a_h = 0.375 * k_hurkx
+    b_h = 0.5 * delta_e_kt - 0.75 * k_hurkx
+    c_h = k_hurkx - delta_e_kt
+    gamma_a4 = (
+        0.5
+        * delta_e_kt
+        * math.sqrt(math.pi / a_h)
+        * math.exp((b_h**2 - a_h * c_h) / a_h)
+        * math.erfc(b_h / math.sqrt(a_h))
+    )
+    assert _gamma(monkeypatch, field_v_cm, quasi_fermi) == pytest.approx(gamma_a4, rel=1e-12)
 
 
 def test_hurkx_endpoint_branch_and_smooth_zero_limits(
@@ -74,11 +125,70 @@ def test_hurkx_endpoint_branch_and_smooth_zero_limits(
     )
 
 
-def test_hptm_electron_and_hole_velocities_scale_as_sqrt_temperature() -> None:
-    assert irr.hptm_thermal_velocities(300) == pytest.approx((2.0420e7, 1.5626e7))
-    assert irr.hptm_thermal_velocities(254) == pytest.approx(
-        (1.87894e7, 1.43782e7), rel=1e-5
+def test_hptm_electron_and_hole_velocities_match_green_1990() -> None:
+    # Green (1990) Eqs. (10)-(12) & Table I (replaced old 2.0420e7 / 1.5626e7 at 300 K).
+    assert irr.hptm_thermal_velocities(300.0) == silicon_thermal_velocities(300.0)
+    assert irr.hptm_thermal_velocities(300.0) == pytest.approx(
+        (2.0460e7, 1.6805e7), rel=1e-4
     )
+    assert irr.hptm_thermal_velocities(254.0) == pytest.approx(
+        (1.8908e7, 1.5463e7), rel=1e-4
+    )
+
+
+def test_removed_xingchen_and_unknown_irradiation_models_raise_value_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(irr.devsim, "get_material", lambda device, region: "Silicon")
+    with pytest.raises(ValueError, match="unknown irradiation_model 'XingChen'"):
+        irr.irradiation_defects("d", "r", "XingChen")
+    with pytest.raises(ValueError, match="unknown irradiation_model 'NoSuchModel'"):
+        irr.irradiation_defects("d", "r", "NoSuchModel")
+    custom = [{"name": "c", "type": "acceptor", "E_t_ev": 0.0, "g_int": 1.0, "sigma_n_irr": 1e-15, "sigma_p_irr": 1e-15}]
+    assert irr.irradiation_defects("d", "r", "custom", custom_defect=custom) == custom
+
+
+@pytest.mark.parametrize("model", ["Schwandt", "Perugia"])
+def test_band_edge_anchored_defects_keep_constant_distance_to_band_edges_across_temperatures(
+    monkeypatch: pytest.MonkeyPatch, model: str
+) -> None:
+    # Changing temperature changes E_g(T), but Ec - E_t (for Ec-anchored defects)
+    # and E_t - Ev (for Ev-anchored defects) must stay strictly invariant.
+    def eval_levels(temperature: float) -> dict[str, tuple[float, float, float, float]]:
+        e_g = BAND_STRUCTURE["Si"]["E_g"].value(T=temperature)
+        n_c = BAND_STRUCTURE["Si"]["N_c"].value(T=temperature)
+        n_v = BAND_STRUCTURE["Si"]["N_v"].value(T=temperature)
+        k_t = BOLTZMANN_J_PER_K * temperature
+        params: dict[str, float] = {"E_g": e_g, "N_c": n_c, "N_v": n_v, "k_T": k_t, "T": temperature}
+        models: dict[str, str] = {}
+        monkeypatch.setattr(irr.devsim, "get_material", lambda device, region: "Silicon")
+        monkeypatch.setattr(irr.devsim, "set_parameter", lambda device, region, name, value: params.__setitem__(name, value))
+        monkeypatch.setattr(irr, "CreateNodeModel", lambda _d, _r, name, expr: models.__setitem__(name, expr))
+        defects = irr.irradiation_defects("d", "r", model)
+        irr.set_defect_parameters("d", "r", defects, flux=1e15)
+        out: dict[str, tuple[float, float, float, float]] = {}
+        for defect in defects:
+            name = defect["name"]
+            e_t = float(eval(models[f"E_t_{name}"], {"__builtins__": {}}, params))
+            ec_dist = (e_g / 2.0 - e_t) / ELEMENTARY_CHARGE_C
+            ev_dist = (e_t + e_g / 2.0) / ELEMENTARY_CHARGE_C
+            out[name] = (ec_dist, ev_dist, e_g / ELEMENTARY_CHARGE_C, defect["depth_ev"])
+        return out
+
+    cold = eval_levels(253.15)
+    warm = eval_levels(300.0)
+    monkeypatch.setattr(irr.devsim, "get_material", lambda device, region: "Silicon")
+    for defect in irr.irradiation_defects("d", "r", model):
+        name = defect["name"]
+        assert cold[name][2] != warm[name][2]  # E_g actually changed with temperature
+        if defect["band_edge"] == "Ec":
+            assert cold[name][0] == pytest.approx(defect["depth_ev"], rel=1e-12)
+            assert warm[name][0] == pytest.approx(defect["depth_ev"], rel=1e-12)
+            assert cold[name][1] != pytest.approx(warm[name][1], rel=1e-4)
+        else:
+            assert cold[name][1] == pytest.approx(defect["depth_ev"], rel=1e-12)
+            assert warm[name][1] == pytest.approx(defect["depth_ev"], rel=1e-12)
+            assert cold[name][0] != pytest.approx(warm[name][0], rel=1e-4)
 
 
 @pytest.fixture
@@ -206,9 +316,12 @@ def test_hptm_preserves_equilibrium_and_enhances_capture_at_high_field(
         "HoleContinuityEquation",
     }
     runner.loop_solver(bias, 0, area)
+    assert "BandgapNarrowing" in devsim.get_node_model_list(**mesh)
     assert max(abs(currents(contact)) for contact in ("bot", "top")) < 1e-12
+    n_i_nodes = values("n_i")
+    assert np.max(n_i_nodes) > 2.0 * np.min(n_i_nodes)  # heavy-doping contacts have larger n_i
     assert values("Electrons") * values("Holes") == pytest.approx(
-        parameter("n_i") ** 2, rel=1e-5
+        n_i_nodes**2, rel=1e-5
     )
     for voltage in (-0.1, -0.3, -0.7, -1.5, -3, -5, *range(-10, -351, -10)):
         runner.loop_solver(bias, voltage, area, on_curve=voltage == -350)
@@ -221,6 +334,8 @@ def test_hptm_preserves_equilibrium_and_enhances_capture_at_high_field(
     thermal_n, thermal_p = irr.hptm_thermal_velocities(parameter("T"))
     electron_rate = np.zeros_like(x)
     hole_rate = np.zeros_like(x)
+    e_g_nodes = values("E_g")
+    k_t = parameter("k_T")
     for defect in irr.irradiation_defects(d, r, "Schwandt"):
         name = defect["name"]
         cn = thermal_n * defect["sigma_n_irr"]
@@ -228,10 +343,13 @@ def test_hptm_preserves_equilibrium_and_enhances_capture_at_high_field(
         if name == "Ip":
             cn *= 1 + gamma_n
             cp *= 1 + gamma_p
-        level = defect["E_t_ev"] * ELEMENTARY_CHARGE_C
-        half_gap, k_t = parameter("E_g") / 2, parameter("k_T")
-        en = cn * parameter("N_c") * np.exp(-(half_gap - level) / k_t)
-        ep = cp * parameter("N_v") * np.exp(-(half_gap + level) / k_t)
+        depth_j = defect["depth_ev"] * ELEMENTARY_CHARGE_C
+        if defect["band_edge"] == "Ec":
+            en = cn * parameter("N_c") * np.exp(-depth_j / k_t)
+            ep = cp * parameter("N_v") * np.exp(-(e_g_nodes - depth_j) / k_t)
+        else:
+            en = cn * parameter("N_c") * np.exp(-(e_g_nodes - depth_j) / k_t)
+            ep = cp * parameter("N_v") * np.exp(-depth_j / k_t)
         fill, empty = cn * values("Electrons") + ep, cp * values("Holes") + en
         density = parameter(f"N_t_irr_{name}")
         electron_rate += density * cn * empty / (fill + empty)

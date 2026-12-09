@@ -111,7 +111,9 @@ class _ThinLayer(_Field):
     interfaces = (10.0, 11.0)
 
     def get_e_field(self, x, y, z):
-        return (0.0, 0.0, 3e5 if 10.0 < z < 11.0 else 5e4)
+        # 1e3 V/cm background lies at the van Overstraeten zero-ionization floor
+        # (was 5e4 V/cm before removing the 1.75e5 V/cm step).
+        return (0.0, 0.0, 3e5 if 10.0 < z < 11.0 else 1e3)
 
 
 def test_a_gain_that_needs_more_slices_than_places_left_stops_with_an_error() -> None:
@@ -126,8 +128,9 @@ def test_a_gain_that_needs_more_slices_than_places_left_stops_with_an_error() ->
 def test_a_gain_that_needs_exactly_the_allowed_clusters_is_made_whole(
     monkeypatch,
 ) -> None:
-    # The electron starts just outside the layer and crosses it in one step.
-    monkeypatch.setitem(cal_current.delta_t, 2, 20e-12)
+    # The electron starts just outside the layer and crosses it in one step
+    # (100 ps at 1e3 V/cm moves ~1.4 um across the 10-11 um layer).
+    monkeypatch.setitem(cal_current.delta_t, 2, 100e-12)
     current = CalCurrent(
         _device(gain_max_carriers=4, local_gain_emit_slices=4),
         _ThinLayer(),
@@ -149,7 +152,9 @@ class _TwoLayers(_Field):
     interfaces = (10.0, 12.0, 30.0, 32.0)
 
     def get_e_field(self, x, y, z):
-        return (0.0, 0.0, FIELD if 10.0 < z < 12.0 or 30.0 < z < 32.0 else 5e4)
+        # 1e3 V/cm background lies at the van Overstraeten zero-ionization floor
+        # (was 5e4 V/cm before removing the 1.75e5 V/cm step).
+        return (0.0, 0.0, FIELD if 10.0 < z < 12.0 or 30.0 < z < 32.0 else 1e3)
 
 
 def test_gain_pairs_too_few_to_emit_start_in_the_layer_they_grew_in() -> None:
@@ -213,7 +218,9 @@ def test_gain_crosses_a_thin_cell_layer_with_any_step_size_and_diffusion(
 ) -> None:
     # The hole crosses a 0.05 um layer, much thinner than its coarsest drift step.
     depths = np.array([0.0, 29.9, 29.95, 50.0])
-    potential = np.r_[0.0, -np.cumsum(np.diff(depths) * [5e4, FIELD, 5e4] * 1e-4)]
+    # 1e3 V/cm background lies at the van Overstraeten zero-ionization floor
+    # (was 5e4 V/cm before removing the 1.75e5 V/cm step).
+    potential = np.r_[0.0, -np.cumsum(np.diff(depths) * [1e3, FIELD, 1e3] * 1e-4)]
     axes = ("z", "x") if dimension == 2 else ("z", "y", "x")
     lateral = (
         np.array([[0], [100]])

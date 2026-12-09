@@ -163,6 +163,39 @@ def test_a_material_outside_the_permittivity_table_keeps_its_model() -> None:
     assert device.mobility_model is None
 
 
+def test_bandgap_narrowing_defaults_and_validation_order() -> None:
+    # Default is None for unirradiated Si, SiC and Diamond; Schwandt auto-enables Slotboom.
+    assert Detector("HPK-Si-PiN").bandgap_narrowing is None
+    assert Detector("SICAR-1").bandgap_narrowing is None
+    assert Detector("Su2020-Diamond").bandgap_narrowing is None
+    assert Detector("ITk-md8").bandgap_narrowing == "Slotboom"
+    assert Detector("ITk-Si-strip").bandgap_narrowing == "Slotboom"
+    assert Detector("HPK-Si-PiN", {**_content(), "bandgap_narrowing": "Slotboom"}).bandgap_narrowing == "Slotboom"
+
+    # (1) Unknown value fails first.
+    with pytest.raises(ValueError, match="bandgap_narrowing must be null or one of"):
+        Detector("HPK-Si-PiN", {**_content(), "bandgap_narrowing": "Klaassen"})
+    with pytest.raises(ValueError, match="bandgap_narrowing must be null or one of"):
+        Detector("HPK-Si-PiN", {**_content(), "bandgap_narrowing": ["Slotboom"]})
+
+    # (2) Schwandt refuses explicit non-"Slotboom" (including explicit null) even when T < 250 K.
+    itk = json.loads(device_file("ITk-md8").read_text(encoding="utf-8"))
+    with pytest.raises(ValueError, match="Schwandt.*requires bandgap_narrowing='Slotboom'"):
+        Detector("ITk-md8", {**itk, "bandgap_narrowing": None, "temperature": 240.0})
+
+    # (3) Non-Si material refuses Slotboom.
+    sic = json.loads(device_file("SICAR-1").read_text(encoding="utf-8"))
+    with pytest.raises(ValueError, match="not supported for material 'SiC'"):
+        Detector("SICAR-1", {**sic, "bandgap_narrowing": "Slotboom"})
+
+    # (4) Effective Slotboom refuses T < 250 K and accepts T = 250 K.
+    assert Detector("HPK-Si-PiN", {**_content(), "bandgap_narrowing": "Slotboom", "temperature": 250.0}).bandgap_narrowing == "Slotboom"
+    with pytest.raises(ValueError, match="temperature >= 250.0 K"):
+        Detector("HPK-Si-PiN", {**_content(), "bandgap_narrowing": "Slotboom", "temperature": 249.9})
+    with pytest.raises(ValueError, match="temperature >= 250.0 K"):
+        Detector("ITk-md8", {**itk, "temperature": 240.0})
+
+
 def test_every_device_file_in_the_library_parses_names_itself_and_builds() -> None:
     """Every component is a real detector: the file parses, `det_name` is the
     file stem so the name on the command line is the one in the file, no

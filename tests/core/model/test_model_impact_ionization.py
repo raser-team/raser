@@ -11,12 +11,19 @@ def test_van_overstraeten_holes_take_the_low_field_set_below_e0() -> None:
     # gamma = tanh(0.063/(2 k 293 K)) / tanh(0.063/(2 k 300 K)) at 300 K.
     k = 8.617333262e-5
     gamma = math.tanh(0.063 / (2 * k * 293.0)) / math.tanh(0.063 / (2 * k * 300.0))
-    expected = gamma * 1.582e6 * math.exp(-gamma * 2.036e6 / 3e5)
+    expected_3e5 = gamma * 1.582e6 * math.exp(-gamma * 2.036e6 / 3e5)
+    expected_17e4 = gamma * 1.582e6 * math.exp(-gamma * 2.036e6 / 1.7e5)
 
-    assert VAN_OVERSTRAETEN["hole"].value(E=3e5, T=300.0) == pytest.approx(expected, rel=1e-12)
-    assert VAN_OVERSTRAETEN["hole"].value(E=1.7e5, T=300.0) == 0.0
-    # the fit holds from 1.75e5 V/cm on, that end included
-    assert VAN_OVERSTRAETEN["electron"].value(E=1.75e5, T=300.0) > 500.0
+    assert VAN_OVERSTRAETEN["hole"].value(E=3e5, T=300.0) == pytest.approx(expected_3e5, rel=1e-12)
+    # Smooth extrapolation below 1.75e5 V/cm (was 0.0 before removing the 1.75e5 step)
+    assert VAN_OVERSTRAETEN["hole"].value(E=1.7e5, T=300.0) == pytest.approx(expected_17e4, rel=1e-12)
+    # Continuous across 1.75e5 V/cm with zero step
+    below = VAN_OVERSTRAETEN["electron"].value(E=1.74999e5, T=300.0)
+    above = VAN_OVERSTRAETEN["electron"].value(E=1.75001e5, T=300.0)
+    assert below > 500.0 and above == pytest.approx(below, rel=1e-3)
+    # Numerical underflow floor at E <= 1e3 V/cm
+    assert VAN_OVERSTRAETEN["electron"].value(E=1e3, T=300.0) == 0.0
+    assert VAN_OVERSTRAETEN["hole"].value(E=0.0, T=300.0) == 0.0
 
 
 def test_van_overstraeten_ionization_grows_as_the_lattice_cools() -> None:
