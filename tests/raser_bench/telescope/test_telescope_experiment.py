@@ -17,7 +17,7 @@ import pytest
 
 from raser.cli.raser import APPLICATIONS, build_parser
 from raser.components.loader import load_component, read_g4setup
-from raser.core.deposit.deposits import Deposits, EventDeposits
+from raser.core.deposit.deposits import Deposits, EventDeposits, write_deposits
 from raser.core.deposit.simulate_deposits import layout_of
 from raser.core.reconstruction.event_table import EventTable, write_event_table
 from raser.core.reconstruction.pixel_clusters import table_from_deposits
@@ -738,3 +738,137 @@ def test_n03_telescope_collects_track_plots_across_multiple_jobs(
         "track_job1_2.png",
         "track_job1_3.png",
     ]
+
+
+def _mark_slot_empty(
+    experiment: Path, chain: dict[str, str], slot: str, tag: str
+) -> None:
+    """Make `slot` a slot that saw nothing: its reconstruction node finished
+    with zero events and left no table, as the stage does."""
+    name = f"reconstruction.{slot}"
+    inputs = {"slice": name, "seed_tag": tag}
+    node_id = nodes.node_of(inputs)
+    part = nodes.start(
+        nodes.node_dir(experiment, "reconstruction", node_id),
+        name,
+        inputs,
+        {"code": "test", "job": {"master_seed": 1, "index": 0}},
+    )
+    nodes.finish(part, notes={"events": 0})
+    chain[name] = node_id
+
+
+def _write_job_deposits(experiment: Path, chain: dict[str, str], n_events: int):
+    """A deposit file of `n_events` events, each in ref1, in the deposit node."""
+    events = [
+        EventDeposits(ev, ["ref1"], [1.0], [1.0], [1.0], [0.0], [0.006], pairs=[1.0])
+        for ev in range(n_events)
+    ]
+    deposits = Deposits(n_events, {"ref1": (None, None)}, "any", None, events)
+    folder = nodes.node_dir(experiment, "deposit", chain["deposit"])
+    write_deposits(str(folder / "deposit.h5"), deposits)
+
+
+def test_a_slot_that_saw_nothing_keeps_the_events_of_the_others_unselected(
+    tmp_path: Path,
+) -> None:
+    """A slot whose node finished with zero events and no table takes part
+    empty: the events of the other slots stay in the denominator and none is
+    selected; a file missing without that mark stops the analysis; a job
+    where every slot saw nothing adds no event, whatever it deposited."""
+    taichu3, g4setup = _load_taichu3_and_setup()
+    slots = list(Telescope.devices)
+    components = {"g4setup": g4setup, **{slot: {"device": taichu3} for slot in slots}}
+    devices = telescope_analysis.devices_of(components, slots)
+    layout = layout_of(devices, g4setup)
+    experiment = tmp_path / "telescope"
+    experiment.mkdir()
+    full = _synthetic_straight_tracks_job(
+        experiment, components, devices, layout, seed=11, n_events=40, seed_tag="a"
+    )
+    chain = dict(full)
+    _mark_slot_empty(experiment, chain, "dut2", "one")
+
+    out = tmp_path / "one_empty"
+    error = telescope_analysis.write_point([(experiment, chain)], components, 0, out)
+    result = json.loads((out / "result.json").read_text(encoding="utf-8"))
+    assert result["events"] == 40
+    assert result["selected"] == 0
+    assert result["selection_rate"] == 0.0
+    assert error is not None and "dut2.x" in error
+
+    # with dut2 there, the same events are selected: the empty slot cost them
+    whole = json.loads(
+        (
+            _written(telescope_analysis, [(experiment, full)], components, tmp_path)
+            / "result.json"
+        ).read_text(encoding="utf-8")
+    )
+    assert whole["events"] == 40 and whole["selected"] > 0
+
+    lost = dict(full)
+    lost["reconstruction.dut2"] = "no_such_node"
+    _write_job_deposits(experiment, lost, 40)
+    with pytest.raises(FileNotFoundError, match="recorded 40 events"):
+        telescope_analysis.write_point(
+            [(experiment, lost)], components, 0, tmp_path / "lost"
+        )
+
+    silent = {"deposit": full["deposit"]}
+    for slot in slots:
+        _mark_slot_empty(experiment, silent, slot, "all")
+    out = tmp_path / "silent"
+    telescope_analysis.write_point([(experiment, silent)], components, 0, out)
+    result = json.loads((out / "result.json").read_text(encoding="utf-8"))
+    assert result["events"] == 0
+    assert result["selection_rate"] is None
+
+
+def _written(module, jobs, components, tmp_path: Path) -> Path:
+    out = tmp_path / "whole"
+    module.write_point(jobs, components, 0, out)
+    return out
+
+
+def test_points_json_keeps_unfitted_axes_and_the_trend_draws_only_fits(
+    tmp_path: Path,
+) -> None:
+    """points.json keeps the events and the reason of an axis without a fit,
+    degenerate ones included; the trend is drawn only from fits with an
+    error bar, and not at all when no point has one."""
+    fitted = {"events": 50, "sigma": 7.0, "sigma_error": 0.7, "sigma68": 7.1}
+    flat = {"events": 25, "degenerate": True, "sigma": 0.0, "error": "no spread"}
+    few = {"events": 1, "error": "too few"}
+
+    def result(dut1_x):
+        return {
+            "events": 60,
+            "selected": 50,
+            "selection_rate": 50 / 60,
+            "residual": {"dut1": {"x": dut1_x, "y": fitted}},
+        }
+
+    points = [
+        ("v50", {"field.dut1.voltage": -50.0}),
+        ("v100", {"field.dut1.voltage": -100.0}),
+    ]
+    out = tmp_path / "mixed"
+    telescope_analysis.write_points(points, [result(fitted), result(flat)], out)
+    rows = json.loads((out / "points.json").read_text(encoding="utf-8"))
+    assert rows[0]["residual"]["dut1"]["x"] == fitted
+    assert rows[1]["residual"]["dut1"]["x"] == flat
+    assert (out / "trend.png").is_file()
+
+    none = {"events": 1, "error": "too few"}
+    out = tmp_path / "unfitted"
+    telescope_analysis.write_points(
+        points,
+        [
+            {**result(few), "residual": {"dut1": {"x": few, "y": none}}},
+            {**result(flat), "residual": {"dut1": {"x": flat, "y": none}}},
+        ],
+        out,
+    )
+    rows = json.loads((out / "points.json").read_text(encoding="utf-8"))
+    assert rows[0]["residual"]["dut1"] == {"x": few, "y": none}
+    assert not (out / "trend.png").exists()

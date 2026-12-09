@@ -1,6 +1,6 @@
 # 束流望远镜空间分辨测试（`bench/telescope`）
 
-`telescope`（`raser_bench` 包）是继承 `raser` 实验基类的测试类（见[架构总纲](../architecture.md#实验是-python-类)），用束流望远镜测量位置灵敏被测器件（DUT）在 $x$、$y$ 方向的空间分辨。望远镜由沿束流方向排布的一串探测平面组成，用一个器件列表给出，列几块放几块，每块都是按器件文件建成的真实器件：前面若干层参考层、中间被测器件、后面若干层参考层。参考层默认是 `TAICHU3`（太初 3 号 CMOS 像素探测器），中间被测器件默认放两块，命令行给定的器件替换中间的两块被测器件，两块都换成它。望远镜的总层数任意，每一层的器件都可以换成别的器件，每一层的板子可以朝 $x$-$y$ 平面内四个方向之一摆放。
+`telescope`（`raser_bench` 包）是继承 `raser` 实验基类的测试类（见[架构总纲](../architecture.md#实验是-python-类)），用束流望远镜测量位置灵敏被测器件（DUT）在 $x$、$y$ 方向的空间分辨。望远镜固定 8 个槽位，沿束流依次是 3 层参考层 `ref1`–`ref3`、两块被测器件 `dut1`、`dut2`、3 层参考层 `ref4`–`ref6`，每块都是按器件文件建成的真实器件。参考层默认是 `TAICHU3`（太初 3 号 CMOS 像素探测器），命令行给定的器件替换两块被测器件。每个槽位的器件可以换成别的独立读出像素器件，层间距可调，每一层的板子可以朝 $x$-$y$ 平面内四个方向之一摆放；槽位数由 `telescope` 实验类定，配置不能增减。
 
 `telescope` 读取[探测器组件（`components/device`）](../components/device.md)、[能量沉积组件（`components/deposit`）](../components/deposit.md)、[前端读出电路组件（`components/readout`）](../components/readout.md)、[数字化器组件（`components/digitizer`）](../components/digitizer.md)和[触发组件（`components/trigger`）](../components/trigger.md)，依次走完 [`field`](../stages/field.md)、[`deposit`](../stages/deposit.md)、[`current`](../stages/current.md)、[`readout`](../stages/readout.md)、[`digitizer`](../stages/digitizer.md)、[`trigger`](../stages/trigger.md)、[`reconstruction`](../stages/reconstruction.md) 和 [`analysis`](../stages/analysis.md) 八个环节。全部探测平面共用同一次 [`deposit`](../stages/deposit.md) 模拟高能粒子束流依次穿过各层。每一层各自走一遍 `field`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`，其中 `reconstruction` 在每层做团簇聚类求击中位置。`analysis` 把各层的击中拼成径迹，求被测器件的残差并拟合宽度，给出残差标准差 $\sigma_{\text{Tol}}$。
 
@@ -10,19 +10,19 @@
 
 学术界在束流测试中测量位置灵敏探测器的空间分辨时，将被测器件放置在由前后各若干层高精度像素参考探测器（如 `TAICHU3`、MIMOSA26 或 ALPIDE）组成的束流望远镜中间。高能粒子束穿过全部探测平面后，各层对过阈击中像素做连通团簇聚类（clustering）求出击中重心；用参考层上的击中位置拟合直线径迹并外推到被测器件所在平面，统计被测器件击中位置相对外推位置的残差（residual），残差分布的高斯标准差反映被测器件的空间分辨。
 
-望远镜由前 $N_{\text{front}}$ 层参考层、中间 $N_{\text{DUT}}$ 块被测器件与后 $N_{\text{back}}$ 层参考层组成，默认 3 + 2 + 3（前后各 3 层 `TAICHU3`，中间 2 块被测器件），参考层总数为 $N_{\text{ref}} = N_{\text{front}} + N_{\text{back}}$（参考层索引集合记为 $\mathcal{R}$），望远镜总层数为 $N = N_{\text{front}} + N_{\text{DUT}} + N_{\text{back}}$。在每层的局部坐标系中，[`reconstruction`](../stages/reconstruction.md) 按像素几何中心坐标、八邻域连通判据与算术平均重心对过阈击中像素做团簇聚类：
+望远镜由前 $N_{\text{front}}$ 层参考层、中间 $N_{\text{DUT}}$ 块被测器件与后 $N_{\text{back}}$ 层参考层组成，这里固定为 3 + 2 + 3（前后各 3 层，参考层默认 `TAICHU3`，中间 2 块被测器件），参考层总数为 $N_{\text{ref}} = N_{\text{front}} + N_{\text{back}}$（参考层索引集合记为 $\mathcal{R}$），望远镜总层数为 $N = N_{\text{front}} + N_{\text{DUT}} + N_{\text{back}}$。在每层的局部坐标系中，[`reconstruction`](../stages/reconstruction.md) 按像素几何中心坐标、八邻域连通判据与算术平均重心对过阈击中像素做团簇聚类：
 
 $$(x_{p}, y_{p}) = \bigl((i_x + 0.5)\,p_x,\; (i_y + 0.5)\,p_y\bigr), \qquad \Delta x^{2} + \Delta y^{2} \le p_x^{2} + p_y^{2} + \epsilon, \qquad (\bar{x}_{c}, \bar{y}_{c}) = \frac{1}{n_c}\sum_{m=1}^{n_c}(x_{p,m}, y_{p,m}) \tag{1}$$
 
-各层的局部团簇重心按该层板子在 $x$-$y$ 平面内的摆放朝向变换到望远镜全局 $(x, y)$ 坐标系，第 $j$ 层参考层（$j \in \mathcal{R}$）与第 $d$ 块被测器件（$d = 1, \dots, N_{\text{DUT}}$）的击中位置分别记为 $(\bar{x}_{c,j}, \bar{y}_{c,j})$ 与 $(\bar{x}_{c,d}, \bar{y}_{c,d})$。[`analysis`](../stages/analysis.md) 选取参考层与被测器件均给出单团簇的事例，用全部 $N_{\text{ref}}$ 层参考层的灵敏层中面坐标 $z_j + l_{z,j}/2$ 与击中位置 $(\bar{x}_{c,j}, \bar{y}_{c,j})$ 分别对 $x$-$z$ 和 $y$-$z$ 做最小二乘直线拟合：
+各层的局部团簇重心按该层板子在 $x$-$y$ 平面内的摆放朝向变换到望远镜全局 $(x, y)$ 坐标系，第 $j$ 层参考层（$j \in \mathcal{R}$）与第 $d$ 块被测器件（$d = 1, \dots, N_{\text{DUT}}$）的击中位置分别记为 $(\bar{x}_{c,j}, \bar{y}_{c,j})$ 与 $(\bar{x}_{c,d}, \bar{y}_{c,d})$。[`analysis`](../stages/analysis.md) 选取参考层与被测器件均给出单团簇的事例，用全部 $N_{\text{ref}}$ 层参考层的灵敏层中面坐标 $z_j + s_j l_{z,j}/2$ 与击中位置 $(\bar{x}_{c,j}, \bar{y}_{c,j})$ 分别对 $x$-$z$ 和 $y$-$z$ 做最小二乘直线拟合：
 
 $$\hat{x}(z) = k_x z + b_x, \qquad \hat{y}(z) = k_y z + b_y \tag{2}$$
 
-将参考径迹外推到第 $d$ 块被测器件的中面 $z_d + l_{z,d}/2$，计算被测器件与各参考层上的残差 $(r_{x,d}, r_{y,d})$、$(r_{x,j}, r_{y,j})$，并以 $N_{\text{ref}}$ 层参考层上的拟合残差计算参考径迹卡方 $\chi^2$：
+将参考径迹外推到第 $d$ 块被测器件的中面 $z_d + s_d l_{z,d}/2$，计算被测器件与各参考层上的残差 $(r_{x,d}, r_{y,d})$、$(r_{x,j}, r_{y,j})$，并以 $N_{\text{ref}}$ 层参考层上的拟合残差计算参考径迹卡方 $\chi^2$：
 
 $$\begin{aligned}
-r_{x,d} &= \hat{x}\!\left(z_d + \frac{l_{z,d}}{2}\right) - \bar{x}_{c,d}, & r_{y,d} &= \hat{y}\!\left(z_d + \frac{l_{z,d}}{2}\right) - \bar{y}_{c,d}, \\
-r_{x,j} &= \hat{x}\!\left(z_j + \frac{l_{z,j}}{2}\right) - \bar{x}_{c,j}, & r_{y,j} &= \hat{y}\!\left(z_j + \frac{l_{z,j}}{2}\right) - \bar{y}_{c,j}, & \chi^{2} &= \sum_{j \in \mathcal{R}}\left(\frac{r_{x,j}^{2}}{p_{x,j}^{2}/12} + \frac{r_{y,j}^{2}}{p_{y,j}^{2}/12}\right)
+r_{x,d} &= \hat{x}\!\left(z_d + s_d\frac{l_{z,d}}{2}\right) - \bar{x}_{c,d}, & r_{y,d} &= \hat{y}\!\left(z_d + s_d\frac{l_{z,d}}{2}\right) - \bar{y}_{c,d}, \\
+r_{x,j} &= \hat{x}\!\left(z_j + s_j\frac{l_{z,j}}{2}\right) - \bar{x}_{c,j}, & r_{y,j} &= \hat{y}\!\left(z_j + s_j\frac{l_{z,j}}{2}\right) - \bar{y}_{c,j}, & \chi^{2} &= \sum_{j \in \mathcal{R}}\left(\frac{r_{x,j}^{2}}{p_{x,j}^{2}/12} + \frac{r_{y,j}^{2}}{p_{y,j}^{2}/12}\right)
 \end{aligned} \tag{3}$$
 
 对第 $d$ 块被测器件在 $x$、$y$ 方向的残差分布分别做高斯拟合，得到残差标准差 $\sigma_{\text{Tol},d}$（$\mu\text{m}$）。$\sigma_{\text{Tol},d}$ 包含被测器件自身的分辨和望远镜外推的不确定度，`telescope` 给出的就是这个分布和它的宽度。
@@ -31,9 +31,9 @@ r_{x,j} &= \hat{x}\!\left(z_j + \frac{l_{z,j}}{2}\right) - \bar{x}_{c,j}, & r_{y
 
 | 符号 | 含义 | 单位 |
 | --- | --- | --- |
-| $N_{\text{front}}, N_{\text{back}}$ | 被测器件之前与之后的参考层数（默认各 `3`） | 无量纲 |
+| $N_{\text{front}}, N_{\text{back}}$ | 被测器件之前与之后的参考层数（固定各 `3`） | 无量纲 |
 | $N_{\text{ref}}$ | 参考层总层数，$N_{\text{ref}} = N_{\text{front}} + N_{\text{back}}$（$N_{\text{ref}} \ge 2$）；$\mathcal{R}$ 为全部参考层的索引集合 | 无量纲 |
-| $N_{\text{DUT}}$ | 望远镜中间的被测器件层数（默认 `2`）；$d = 1, \dots, N_{\text{DUT}}$ 为被测器件索引 | 无量纲 |
+| $N_{\text{DUT}}$ | 望远镜中间的被测器件层数（固定 `2`）；$d = 1, \dots, N_{\text{DUT}}$ 为被测器件索引 | 无量纲 |
 | $N$ | 望远镜总层数，$N = N_{\text{front}} + N_{\text{DUT}} + N_{\text{back}}$ | 无量纲 |
 | $i_x, i_y$ | 像素在所属器件阵列中的列、行下标（从 `0` 起） | 无量纲 |
 | $p_x, p_y$ | 像素在层局部 $x$、$y$ 方向的间距（pitch） | $\mu\text{m}$ |
@@ -46,11 +46,12 @@ r_{x,j} &= \hat{x}\!\left(z_j + \frac{l_{z,j}}{2}\right) - \bar{x}_{c,j}, & r_{y
 | $(\bar{x}_{c,j}, \bar{y}_{c,j}), (\bar{x}_{c,d}, \bar{y}_{c,d})$ | 第 $j$ 层参考层、第 $d$ 块被测器件变换到望远镜全局坐标后的团簇重心坐标 | $\mu\text{m}$ |
 | $z_j, z_d$ | 第 $j$ 层参考层、第 $d$ 块被测器件沿束流轴的前表面位置坐标 | $\mu\text{m}$ |
 | $l_{z,j}, l_{z,d}$ | 第 $j$ 层参考层、第 $d$ 块被测器件的灵敏层厚度 | $\mu\text{m}$ |
+| $s_j, s_d$ | 板子朝向符号：前表面朝源（`facing` 为 `"upstream"`）取 $+1$，朝下游（`"downstream"`）取 $-1$，使 $z + s\,l_z/2$ 总是灵敏层中面 | 无量纲 |
 | $k_x, k_y$ | 由参考层拟合得到的直线径迹在 $x$-$z$、$y$-$z$ 平面的斜率 | 无量纲 |
 | $b_x, b_y$ | 由参考层拟合得到的直线径迹在 $x$-$z$、$y$-$z$ 平面的截距 | $\mu\text{m}$ |
 | $\hat{x}(z), \hat{y}(z)$ | 直线径迹外推到束流轴位置 $z$（$\mu\text{m}$）处的全局横坐标 | $\mu\text{m}$ |
-| $r_{x,d}, r_{y,d}$ | 第 $d$ 块被测器件中面 $z_d + l_{z,d}/2$ 处外推位置与实测重心的 $x$、$y$ 残差 | $\mu\text{m}$ |
-| $r_{x,j}, r_{y,j}$ | 第 $j$ 层参考层（$j \in \mathcal{R}$）中面 $z_j + l_{z,j}/2$ 处的径迹拟合 $x$、$y$ 残差 | $\mu\text{m}$ |
+| $r_{x,d}, r_{y,d}$ | 第 $d$ 块被测器件中面 $z_d + s_d l_{z,d}/2$ 处外推位置与实测重心的 $x$、$y$ 残差 | $\mu\text{m}$ |
+| $r_{x,j}, r_{y,j}$ | 第 $j$ 层参考层（$j \in \mathcal{R}$）中面 $z_j + s_j l_{z,j}/2$ 处的径迹拟合 $x$、$y$ 残差 | $\mu\text{m}$ |
 | $\chi^2$ | 按各参考层像素均匀分布方差 $p_{x,j}^2/12$、$p_{y,j}^2/12$ 归一化的参考径迹拟合卡方 | 无量纲 |
 | $\sigma_{\text{Tol},d}$ | 第 $d$ 块被测器件在 $x$ 或 $y$ 方向残差分布的高斯拟合总标准差 | $\mu\text{m}$ |
 
@@ -58,7 +59,7 @@ r_{x,j} &= \hat{x}\!\left(z_j + \frac{l_{z,j}}{2}\right) - \bar{x}_{c,j}, & r_{y
 
 ### 望远镜装置几何
 
-望远镜由沿 $+z$ 方向依次排布的 $N$ 层探测平面组成：前 $N_{\text{front}}$ 层参考层、中间 $N_{\text{DUT}}$ 块被测器件、后 $N_{\text{back}}$ 层参考层，默认 3 + 2 + 3。整套望远镜完全由配置控制：器件列表、层数、每层的器件和板子朝向都写在配置里。整套望远镜用一个器件列表给出，列几块放几块，每块按对应器件文件在 Geant4 装置中建成实体。命令行给定的器件替换中间的两块被测器件，两块都换成它；除被测器件外，前后任意参考层也可替换为其他器件，各段层数按器件列表自由增减。
+望远镜由沿 $+z$ 方向依次排布的 8 层探测平面组成：前 3 层参考层、中间 2 块被测器件、后 3 层参考层。8 个槽位写在 `telescope` 实验类里，每块按对应器件文件在 Geant4 装置中建成实体；配置里能改的是层间距和每层的板子朝向，层数不能改。命令行给定的器件替换中间的两块被测器件，两块都换成它；参考层也可替换为其他器件。每个槽位只接受独立读出的像素器件：击中按式 (1) 在像素阵列上做二维团簇聚类，条形器件和带阻性层的器件不在这条流程的范围内。
 
 参考层默认使用 `TAICHU3`（`TAICHU3.json`）：硅（`"Si"`）像素探测器，全尺寸 $l_x = 1500\ \mu\text{m}$、$l_y = 1500\ \mu\text{m}$、$l_z = 20\ \mu\text{m}$，阵列 $60 \times 60$ 像素（共 `3600` 个），像素间距 $p_x = p_y = 25.0\ \mu\text{m}$，单像素中心矩形收集区 $10.0 \times 10.0\ \mu\text{m}$，工作温度 $300.0\ \text{K}$，默认偏压 `-1.8` $\text{V}$，受主浓度 `1e12` $\text{cm}^{-3}$、施主浓度 `0` $\text{cm}^{-3}$。
 
@@ -89,11 +90,11 @@ r_{x,j} &= \hat{x}\!\left(z_j + \frac{l_{z,j}}{2}\right) - \bar{x}_{c,j}, & r_{y
 | `ref5` | 参考层 | `TAICHU3` | `40` | `0` |
 | `ref6` | 参考层 | `TAICHU3` | `40` | `0` |
 
-示例配置用的束流是 `beam/electron_5GeV_spread`：$5\ \text{GeV}$ 电子从源沿 $+z$ 射出，方向在 $x$、$y$ 上各有 $\pm 1.5\ \text{mrad}$ 的均匀展宽（`par_randx = par_randy = 390 um`，加在指向第一层前表面的 $260\ \text{mm}$ 方向向量上），在最后一层处横向散开约 $\pm 0.8\ \text{mm}$，与参考层 $1.5 \times 1.5\ \text{mm}$ 的灵敏面相当。
+`telescope` 装置写的默认束流是 `beam/electron_5GeV_spread`（示例配置改用直线 MIP 源 `toy/MIP_telescope`，见[快速跑法](#快速跑法)）：$5\ \text{GeV}$ 电子从源沿 $+z$ 射出，方向在 $x$、$y$ 上各有 $\pm 1.5\ \text{mrad}$ 的均匀展宽（`par_randx = par_randy = 390 um`，加在指向第一层前表面的 $260\ \text{mm}$ 方向向量上），在最后一层处横向散开约 $\pm 0.8\ \text{mm}$，与参考层 $1.5 \times 1.5\ \text{mm}$ 的灵敏面相当。
 
 每一层的探测器板子都垂直于束流轴 $z$ 摆放，并可在 $x$-$y$ 平面内朝四个方向之一摆放（绕 $z$ 轴旋转 $0^\circ$、$90^\circ$、$180^\circ$ 或 $270^\circ$）。按学术界束流望远镜的通用做法，这一自由度用于两类需求：
 
-- **测量 $x$、$y$ 两个方向的空间分辨**：条形（strip）探测器或非方形像素探测器（$p_x \ne p_y$）只在单一敏感方向或短边方向具备高位置分辨。将板子旋转 $90^\circ$（例如把两块被测器件分别按 $0^\circ$ 与 $90^\circ$ 正交摆放，或将部分参考层旋转 $90^\circ$），即可在同一望远镜坐标系下测出 $x$、$y$ 两个方向的空间分辨，或为两个正交坐标同时提供高精度径迹约束。
+- **测量 $x$、$y$ 两个方向的空间分辨**：非方形像素探测器（$p_x \ne p_y$）只在短边方向具备高位置分辨。将板子旋转 $90^\circ$（例如把两块被测器件分别按 $0^\circ$ 与 $90^\circ$ 正交摆放，或将部分参考层旋转 $90^\circ$），即可在同一望远镜坐标系下测出 $x$、$y$ 两个方向的空间分辨，或为两个正交坐标同时提供高精度径迹约束。
 - **匹配束流实验中的机械安装与出线方向**：实验现场受支架、冷却接口与读出 PCB 引线位置限制，相邻探测板常旋转 $90^\circ$、$180^\circ$ 或 $270^\circ$ 安装以错开读出芯片与线缆。指定各层板子朝向后，各层局部像素坐标即可正确变换到统一的望远镜全局 $(x, y)$ 坐标系。
 
 ### 执行步骤
@@ -125,7 +126,7 @@ r_{x,j} &= \hat{x}\!\left(z_j + \frac{l_{z,j}}{2}\right) - \bar{x}_{c,j}, & r_{y
 
 ### 组件
 
-- [探测器组件（`components/device`）](../components/device.md)：提供望远镜参考层像素探测器（默认 `TAICHU3`，尺寸 $1500 \times 1500 \times 20\ \mu\text{m}$，间距 $25.0 \times 25.0\ \mu\text{m}$）和放在中间的被测器件定义；列表内每一层都可以选用组件库或用户 project 中的任意器件。
+- [探测器组件（`components/device`）](../components/device.md)：提供望远镜参考层像素探测器（默认 `TAICHU3`，尺寸 $1500 \times 1500 \times 20\ \mu\text{m}$，间距 $25.0 \times 25.0\ \mu\text{m}$）和放在中间的被测器件定义；每个槽位都可以选用组件库或用户 project 中独立读出的像素器件。
 - [能量沉积组件（`components/deposit`）](../components/deposit.md)：提供高能粒子束流组件与按器件列表排布多层探测平面的束流望远镜 Geant4 装置。
 - [前端读出电路组件（`components/readout`）](../components/readout.md)：提供各层探测器使用的前端放大器与终端负载 SPICE 子电路链。
 - [数字化器组件（`components/digitizer`）](../components/digitizer.md)：提供各层读出波形的模拟带宽、采样率与量化位数设置（如 `MXR608A`）。
@@ -133,7 +134,7 @@ r_{x,j} &= \hat{x}\!\left(z_j + \frac{l_{z,j}}{2}\right) - \bar{x}_{c,j}, & r_{y
 
 ## 跑法与配置
 
-命令行传入放在望远镜中间的被测器件名称即可运行空间分辨测试（见[命令行接口](../cli.md#命令)）；可以在 `config.json` 中修改阈值（$\text{mV}$）、击中来源等配置，或在可扫描段里把偏压（$\text{V}$）等参数写成列表展开扫描（如在 `field` 段写 `"voltage": [-100, -200]`，或在 `deposit.g4setup` 写 `"source": "toy/MIP_telescope"`、`reconstruction` 段写 `"hits": "deposit"`）：
+命令行传入放在望远镜中间的被测器件名称即可运行空间分辨测试（见[命令行接口](../cli.md#命令)）；可以在 `config.json` 中修改阈值（$\text{mV}$）、击中来源等配置，或在可扫描段里把偏压（$\text{V}$）等参数写成列表展开扫描（如在 `field` 段写 `"dut1.voltage": [-100, -200]`，或在 `deposit.g4setup` 写 `"source": "toy/MIP_telescope"`、`reconstruction` 段写 `"hits": "deposit"`）：
 
 ```bash
 raser telescope <器件>
@@ -141,7 +142,7 @@ raser telescope <器件>
 
 示例配置是 `examples/telescope/TAICHU3/config.json`，中间两块被测器件也取 `TAICHU3`，按快速跑法写好；在 `examples/telescope/TAICHU3/` 下运行 `raser telescope TAICHU3` 即可跑示例。
 
-上述 `toy/MIP_telescope` 与 `"hits": "deposit"` 的组合是快速跑法。改层间距、朝向或增减层，在 `config.json` 的 `deposit` 段把装置写成带 `name` 的对象、给出整列 `along_beam`，例如把第二块被测器件转 $90^\circ$：
+上述 `toy/MIP_telescope` 与 `"hits": "deposit"` 的组合是快速跑法。改层间距或朝向，在 `config.json` 的 `deposit` 段把装置写成带 `name` 的对象、给出整列 `along_beam`，8 个槽位一个不少、一个不多，例如把第二块被测器件转 $90^\circ$：
 
 ```json
 "g4setup": {"name": "telescope", "along_beam": ["source", {"gap": 260000}, {"slot": "ref1"}, {"gap": 40000}, {"slot": "ref2"}, {"gap": 40000}, {"slot": "ref3"}, {"gap": 40000}, {"slot": "dut1"}, {"gap": 40000}, {"slot": "dut2", "rotation_z": 90}, {"gap": 40000}, {"slot": "ref4"}, {"gap": 40000}, {"slot": "ref5"}, {"gap": 40000}, {"slot": "ref6"}]}
@@ -153,8 +154,8 @@ raser telescope <器件>
 
 | 段.键 | 示例里的值 | 单位 | 含义 |
 | --- | --- | --- | --- |
-| `field.voltage` | `null`（取对应器件文件里的偏压） | $\text{V}$ | 该层器件偏置电压 |
-| `field.irradiation_flux` | `null`（取器件文件里的辐照注量，器件文件没有辐照块时为 `0`） | $\text{cm}^{-2}$ | 该层器件辐照注量（$1\ \text{MeV}$ 中子等效注量） |
+| `field.<槽位>.voltage` | 每个槽位都是 `null`（取对应器件文件里的偏压） | $\text{V}$ | 该槽位器件偏置电压，如 `field.dut1.voltage` |
+| `field.<槽位>.irradiation_flux` | 每个槽位都是 `null`（取器件文件里的辐照注量，器件文件没有辐照块时为 `0`） | $\text{cm}^{-2}$ | 该槽位器件辐照注量（$1\ \text{MeV}$ 中子等效注量） |
 | `deposit.g4setup.source` | `"toy/MIP_telescope"`（不写时取 `telescope` 装置写的源 `beam/electron_5GeV_spread`） | 无 | 入射粒子束流组件名称或路径 |
 | `deposit.g4setup` | `{"name": "telescope", "source": "toy/MIP_telescope"}` | 无 | Geant4 束流望远镜装置组件名称或路径 |
 | `deposit.events_per_job` | `1000` | 事例 | 每作业需记录的有效沉积事例数（与 `deposit.generated_per_job` 互斥） |
@@ -183,15 +184,14 @@ raser telescope <器件>
 
 各环节与统计分析写出的主要内容如下：
 
-- **上游各环节节点（[`deposit`](../stages/deposit.md) 至 [`reconstruction`](../stages/reconstruction.md)）**：`deposit` 节点的 `deposit.h5` 记录全部 $N$ 层平面的能量沉积步与电离对（坐标 $\mu\text{m}$、时间 $\text{s}$、能量 $\text{MeV}$、电离对数 对）。各层在作业节点里分别保存对应的感应电流与净收集电荷（`current.<位置>.h5`，时间 $\text{s}$、电流 $\text{A}$、电荷 $\text{C}$）、前端读出模拟电压波形（`readout.<位置>.h5`，时间 $\text{s}$、电压 $\text{V}$）、数字化量化码波形（`digitizer.<位置>.h5`，量化整型码 `code`［`int16`，无量纲］与换算属性 `lsb_V`［$\text{V}$］、`offset_V`［$\text{V}$］、`sampling_period`［$\text{s}$］、`bits`［位］，格式见 [`stages/digitizer.md`](../stages/digitizer.md)）、触发记录事例（`trigger.h5`，被记录事例的事例号数据集 `event`［`int64`］），以及逐事例团簇聚类得到的击中位置（$\mu\text{m}$）、团簇大小（个）与直线径迹拟合结果（`reconstruction.<位置>.h5`）。
-- **空间分辨统计与图像（[`analysis`](../stages/analysis.md)）**：`events.h5` 每个选中事例一行，记作业号、事例号、径迹参数与各层的全局击中位置、残差；`result.json` 给出总事例数 `events`、选中事例数 `selected`、选中率 `selection_rate`（没有事例时为 `null`）、槽位顺序 `slots` 与角色 `roles`，以及 `residual.<槽位>.x`、`residual.<槽位>.y`：各块被测器件 $x$、$y$ 方向残差的截断高斯拟合结果，其中 `sigma` 为残差标准差 $\sigma_{\text{Tol}}$（$\mu\text{m}$）；选中事例太少时该项只记事例数与 `error`，残差全部相同时记 `degenerate`；`residual_<槽位>` 图画出残差分布与拟合曲线，没有选中事例时不画。扫了多个点时，`<project>/telescope/analysis/` 下写 `points.json`，只扫一个数值键时再画各被测器件 $\sigma$ 随它变化的 `trend` 图。
+- **上游各环节节点（[`deposit`](../stages/deposit.md) 至 [`reconstruction`](../stages/reconstruction.md)）**：`deposit` 节点的 `deposit.h5` 记录全部 $N$ 层平面的能量沉积步与电离对（坐标 $\mu\text{m}$、时间 $\text{s}$、能量 $\text{MeV}$、电离对数 对）。各层在作业节点里分别保存对应的感应电流与净收集电荷（`current.<位置>.h5`，时间 $\text{s}$、电流 $\text{A}$、电荷 $\text{C}$）、前端读出模拟电压波形（`readout.<位置>.h5`，时间 $\text{s}$、电压 $\text{V}$）、数字化量化码波形（`digitizer.<位置>.h5`，量化整型码 `code`［`int16`，无量纲］与换算属性 `lsb_V`［$\text{V}$］、`offset_V`［$\text{V}$］、`sampling_period`［$\text{s}$］、`bits`［位］，格式见 [`stages/digitizer.md`](../stages/digitizer.md)）、触发记录事例（`trigger.h5`，被记录事例的事例号数据集 `event`［`int64`］），以及逐事例团簇聚类得到的击中位置（$\mu\text{m}$）与团簇大小（个）（`reconstruction.<位置>.h5`）。信号模式下一个槽位整批没有沉积或没有触发时，它的 `reconstruction.<位置>` 节点记 `events` 为 `0`、不写文件。直线径迹参数不在这里，写在 `analysis` 的 `events.h5`。
+- **空间分辨统计与图像（[`analysis`](../stages/analysis.md)）**：`events.h5` 每个选中事例一行，记作业号、事例号、径迹参数 `kx`、`bx`、`ky`、`by`、`chi2` 与各层的全局击中位置、残差。总事例数 `events` 是至少一个槽位的重建表记下的事例数：上面那样没有文件的槽位按空表参加，别的槽位记下的事例照计入 `events`、因这一层没有团簇而不选中；所有槽位都没有记下事例的作业不计入，哪怕它有沉积。`result.json` 给出总事例数 `events`、选中事例数 `selected`、选中率 `selection_rate`（没有事例时为 `null`）、槽位顺序 `slots` 与角色 `roles`，以及 `residual.<槽位>.x`、`residual.<槽位>.y`：各块被测器件 $x$、$y$ 方向残差的截断高斯拟合结果，其中 `sigma` 为残差标准差 $\sigma_{\text{Tol}}$（$\mu\text{m}$）；选中事例太少时该项只记事例数与 `error`，残差全部相同时记 `degenerate`；`residual_<槽位>` 图画出残差分布与拟合曲线，没有选中事例时不画。扫了多个点时，`<project>/telescope/analysis/` 下写 `points.json`，每点每块被测器件每个方向记 `events`，拟合成的记 `sigma`、`sigma_error`、`sigma68`，没拟合成的记 `error`（退化的另记 `degenerate` 与 `sigma`）。只扫一个数值键、且至少有一个点拟合出有限的 `sigma` 与 `sigma_error` 时，再画各被测器件 $\sigma$ 随它变化的 `trend` 图，图上只画这样的点。
 
 各环节节点的 `plots/` 里画下面这些图（规矩见[出图](../supports/figures.md)）：
 
 | 环节 | 图名 | 画的是 | 张数 |
 | --- | --- | --- | --- |
-| deposit | `geometry` | 望远镜的 Geant4 几何和前 `deposit.plots` 个事例的径迹 | 每个节点一张 |
-| reconstruction | `hitmap_<槽位>` | 该层恰有一个团簇的记录事例的团簇重心在层局部坐标中的二维分布（`x [μm]`、`y [μm]`，色标为团簇数） | 每层一张 |
+| deposit | `g4_geometry` | 望远镜的 Geant4 几何和前 `deposit.plots` 个事例的径迹 | 每个节点一张 |
 | analysis | `track_job<作业号>_<事例号>` | 左：$x$-$z$；右：$y$-$z$。各层团簇重心（参考层实心、被测器件空心）与式 (2) 的拟合直线（`z [mm]`、`x [μm]`、`y [μm]`） | 跨作业依次取，最多 `analysis.plots` 个选中事例 |
 | analysis | `residual_<槽位>` | 左：$r_x$；右：$r_y$。被测器件残差分布（`Residual x [μm]`、`Events`）与高斯拟合曲线，标出 $\sigma_{\text{Tol}}$ | 每块被测器件一张 |
 

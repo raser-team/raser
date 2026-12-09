@@ -14,8 +14,15 @@ Writes into each point's analysis node:
     events collected across jobs in order;
   - `plots/residual_<slot>.{png,pdf}` for each DUT slot when selected > 0.
 
-Across multiple completed scan points, writes `<root>/analysis/points.json`
-and, for a single numeric scan axis, `<root>/analysis/trend.{png,pdf}`.
+The events of a job are those any slot's table records. A slot whose
+reconstruction node finished with zero events has no table and takes part
+with no event, so the events of the other slots count and are not selected;
+a job where no slot recorded an event adds nothing, whatever it deposited.
+
+Across multiple completed scan points, writes `<root>/analysis/points.json`,
+with the fit, or the reason there is none, of each DUT axis of each point,
+and, for a single numeric scan axis, `<root>/analysis/trend.{png,pdf}` of
+the axes fitted with a finite error, when there is at least one.
 """
 
 from __future__ import annotations
@@ -50,6 +57,7 @@ from raser.lifecycle.workflow import jobs_of_points
 from raser.lifecycle.workflow import set_apart
 from raser.stages.analysis.across_points import scanned_options
 from raser.stages.analysis.files import job_file
+from raser.stages.analysis.files import slice_file
 from raser.supports import figures
 
 ROLE_MAP: dict[str, str] = {
@@ -58,6 +66,18 @@ ROLE_MAP: dict[str, str] = {
 }
 
 _REQUIRED_CLUSTER_COLUMNS = ("clusters", "cluster_x", "cluster_y")
+# what points.json keeps of each residual axis of a point, fitted or not
+_POINT_KEYS = ("events", "sigma", "sigma_error", "sigma68", "degenerate", "error")
+
+
+def _fitted(fit: Mapping[str, Any]) -> bool:
+    """A residual axis the trend draws: a fit without error, with a finite
+    sigma and sigma_error."""
+    return (
+        "error" not in fit
+        and np.isfinite(fit.get("sigma", np.nan))
+        and np.isfinite(fit.get("sigma_error", np.nan))
+    )
 
 
 def _validate_plots(value: Any) -> int:
@@ -142,32 +162,62 @@ def devices_of(components: Mapping[str, Any], slots: list[str]) -> dict[str, Any
     return devices
 
 
+def slot_file(experiment, chain: Mapping[str, str], slot: str) -> Path | None:
+    """The reconstruction table of `slot` in one job, or None when the slot
+    has no table to read: its reconstruction node finished with zero events
+    (no deposit or no trigger in that slot), or the whole job recorded no
+    event. A file missing otherwise is an error (FileNotFoundError)."""
+    name = f"reconstruction.{slot}"
+    path = slice_file(experiment, chain, name)
+    if path.exists():
+        return path
+    node = chain.get(name)
+    if node is not None:
+        folder = nodes.node_dir(experiment, "reconstruction", node)
+        if (folder / "node.json").is_file() and nodes.read(folder).get("notes", {}).get(
+            "events"
+        ) == 0:
+            return None
+    return job_file(experiment, chain, name)
+
+
 def tracks_of(
-    paths: Mapping[str, Path],
+    paths: Mapping[str, Path | None],
     devices: Mapping[str, Any],
     layout,
     roles: Mapping[str, str],
 ) -> TrackEvents:
-    """Build SlotHits and Placements from one job's reconstruction tables and fit tracks."""
+    """Build SlotHits and Placements from one job's reconstruction tables and fit tracks.
+
+    A slot whose path is None has no table: it takes part with no event, so
+    the events of the other slots count and are not selected."""
     slots = [placed.name for placed in layout.slots]
     hits: dict[str, SlotHits] = {}
     placements: dict[str, Placement] = {}
     for placed in layout.slots:
         slot = placed.name
-        table = read_event_table(str(paths[slot]))
-        missing_cols = [
-            col for col in _REQUIRED_CLUSTER_COLUMNS if col not in table.columns
-        ]
-        if missing_cols:
-            raise ValueError(
-                f"{paths[slot]}: slot {slot!r} reconstruction table lacks pixel cluster columns {missing_cols}"
+        if paths[slot] is None:
+            hits[slot] = SlotHits(
+                np.empty(0, dtype="int64"),
+                np.empty(0, dtype="int64"),
+                np.empty(0, dtype="float64"),
+                np.empty(0, dtype="float64"),
             )
-        hits[slot] = SlotHits(
-            table.columns["event"],
-            table.columns["clusters"],
-            table.columns["cluster_x"],
-            table.columns["cluster_y"],
-        )
+        else:
+            table = read_event_table(str(paths[slot]))
+            missing_cols = [
+                col for col in _REQUIRED_CLUSTER_COLUMNS if col not in table.columns
+            ]
+            if missing_cols:
+                raise ValueError(
+                    f"{paths[slot]}: slot {slot!r} reconstruction table lacks pixel cluster columns {missing_cols}"
+                )
+            hits[slot] = SlotHits(
+                table.columns["event"],
+                table.columns["clusters"],
+                table.columns["cluster_x"],
+                table.columns["cluster_y"],
+            )
         device = devices[slot]
         placements[slot] = Placement(
             [placed.front[0], placed.front[1], placed.front[2]],
@@ -270,19 +320,10 @@ def write_point(
 
     job_tracks: list[tuple[int, TrackEvents]] = []
     for index, (experiment, chain) in enumerate(jobs):
-        found_paths = {
-            slot: job_file(experiment, chain, f"reconstruction.{slot}")
-            for slot in slots
-        }
-        missing = sorted(slot for slot, path in found_paths.items() if path is None)
-        if len(missing) == len(slots):
+        paths = {slot: slot_file(experiment, chain, slot) for slot in slots}
+        if all(path is None for path in paths.values()):
+            # no slot recorded an event: the job adds nothing to the events
             continue
-        if missing:
-            raise ValueError(
-                f"job {index} of {experiment} {sorted(chain.items())} has no "
-                f"reconstruction for {missing}: it has the other slots"
-            )
-        paths = {slot: path for slot, path in found_paths.items() if path is not None}
         tracks = tracks_of(paths, devices, layout, roles)
         job_tracks.append((index, tracks))
 
@@ -353,19 +394,19 @@ def write_points(points, results: list[dict[str, Any]], folder: str | Path) -> N
     rows: list[dict[str, Any]] = []
     dut_slots: list[str] = []
     for (name, options), result in zip(points, results):
-        row_residual: dict[str, dict[str, dict[str, float]]] = {}
+        row_residual: dict[str, dict[str, dict[str, Any]]] = {}
         for slot, axes_fit in result.get("residual", {}).items():
             if slot not in dut_slots:
                 dut_slots.append(slot)
-            slot_summary: dict[str, dict[str, float]] = {}
-            for axis in ("x", "y"):
-                fit = axes_fit.get(axis, {})
-                if "error" not in fit and "sigma" in fit:
-                    slot_summary[axis] = {
-                        key: fit[key] for key in ("sigma", "sigma_error", "sigma68")
-                    }
-            if slot_summary:
-                row_residual[slot] = slot_summary
+            row_residual[slot] = {
+                axis: {
+                    key: axes_fit[axis][key]
+                    for key in _POINT_KEYS
+                    if key in axes_fit[axis]
+                }
+                for axis in ("x", "y")
+                if axis in axes_fit
+            }
         rows.append(
             {
                 "point": name,
@@ -396,7 +437,9 @@ def write_points(points, results: list[dict[str, Any]], folder: str | Path) -> N
         axis_plotted = False
         for slot, color in zip(dut_slots, colors):
             measured = [
-                row for row in rows if axis_name in row["residual"].get(slot, {})
+                row
+                for row in rows
+                if _fitted(row["residual"].get(slot, {}).get(axis_name, {}))
             ]
             if not measured:
                 continue
