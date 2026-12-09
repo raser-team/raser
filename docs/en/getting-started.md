@@ -4,6 +4,8 @@ This page starts from installation, runs the `HPK-Si-PiN` example in one command
 
 ## 1. Installation
 
+In a clean shell (such as a cluster login node) where `conda` is not on `PATH`, running the script directly exits with `Put conda on PATH or source its conda.sh before running this script.`; add `conda` to `PATH` or `source <conda>/etc/profile.d/conda.sh` first (for example, on the IHEP cluster run `source /cvmfs/common.ihep.ac.cn/software/anaconda/miniconda3-202505/etc/profile.d/conda.sh`), then run the installer:
+
 ```bash
 env/install_conda.sh
 ```
@@ -19,6 +21,8 @@ source env/setup_cvmfs.sh
 
 raser --version
 ```
+
+On a cluster, running the local script `source env/setup.sh` still lets `raser --version` print the version, but outputs `Warning from raser setup: put geant4-config on PATH, or set RASER_GEANT4_INSTALL, GEANT4_INSTALL, or GEANT4_DIR` (Geant4 is unavailable in that state); switching to `source env/setup_cvmfs.sh` (or setting `RASER_GEANT4_INSTALL` explicitly) eliminates this warning.
 
 ## 3. First Run
 
@@ -66,7 +70,7 @@ Induced current on the readout electrode for the same event: electron component,
 
 ![SantaCruz amplifier schematic](../images/readout/schematic-SantaCruz.png)
 
-Amplifier noise is also computed in this step and superimposed on the output waveform.
+Amplifier noise is also computed in this step and superimposed on the output waveform. The amplifier schematic above is not produced by `raser signal`; draw it separately with `raser readout --draw schematic examples/HPK-Si-PiN/signal` (or the corresponding experiment folder), which writes to `work/afe/<chain>/plots/schematic.png` (here `<chain>` is `SantaCruz+Gali52+Termination50`).
 
 ### 4.4 digitizer
 
@@ -96,7 +100,7 @@ Pulse amplitude of recorded events; the dashed line is the amplitude threshold.
 
 Difference between the times given by various timing methods and the true deposition time. Because simulation knows each event's true deposition time, time resolution can be computed this way; in an experiment the true time is unavailable, so measuring time resolution requires a reference device—see `timeres`.
 
-The results of each step are organized by scan point under `examples/HPK-Si-PiN/signal/points/<point>/<stage>/`, the statistics of each point and the three distributions above are in `points/<point>/analysis/` (the figures in `plots/` there; the point is named `default` when nothing is scanned), and the trend plots across points are placed under `examples/HPK-Si-PiN/signal/analysis/`; see [architecture.md](architecture.md#results) for how they are stored.
+The results of each step are organized by scan point under `examples/HPK-Si-PiN/signal/points/<point>/<stage>/`, and the statistics of each point and the three distributions above are in `points/<point>/analysis/` (the figures in `plots/` there; the point is named `default` when nothing is scanned); cross-point `examples/HPK-Si-PiN/signal/analysis/` for trend plots is created only when at least two scan points have an `analysis` node (with fewer than two such points, there is no such link); see [architecture.md](architecture.md#results) for how they are stored.
 
 ## 5. Creating Your Own Project
 
@@ -107,7 +111,7 @@ raser new --from HPK-Si-PiN work/my-PiN
 raser signal my-PiN
 ```
 
-Results are stored in `work/my-PiN/signal/` (containing `points.json`, `nodes/`, `points/<point>/`, and `analysis/`), and the device field is stored in `work/my-PiN/field/`.
+After this single-point run, results are stored in `work/my-PiN/signal/` (containing `points.json`, `nodes/`, and `points/<point>/`; the cross-point `analysis/` link is created only after expanding at least two scan points in Section 6), and the device field is stored in `work/my-PiN/field/`.
 
 ## 6. Changing Settings and Running Again
 

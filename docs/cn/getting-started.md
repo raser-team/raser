@@ -4,6 +4,8 @@
 
 ## 1. 安装
 
+在干净 shell（例如集群登录节点）里，`conda` 默认不在 `PATH` 中，直接运行会报错退出（`Put conda on PATH or source its conda.sh before running this script.`）；需先把 `conda` 加入 `PATH` 或先 `source <conda>/etc/profile.d/conda.sh`（例如在 IHEP 集群上先执行 `source /cvmfs/common.ihep.ac.cn/software/anaconda/miniconda3-202505/etc/profile.d/conda.sh`），再运行安装脚本：
+
 ```bash
 env/install_conda.sh
 ```
@@ -19,6 +21,8 @@ source env/setup_cvmfs.sh
 
 raser --version
 ```
+
+在集群上如果运行本地脚本 `source env/setup.sh`，`raser --version` 虽会打印版本，但会输出 `Warning from raser setup: put geant4-config on PATH, or set RASER_GEANT4_INSTALL, GEANT4_INSTALL, or GEANT4_DIR`（此时 Geant4 不可用）；改用 `source env/setup_cvmfs.sh`（或显式设置 `RASER_GEANT4_INSTALL`）即可消除该告警。
 
 ## 3. 第一次运行
 
@@ -66,7 +70,7 @@ readout 把感应电流送进器件的等效电路，再经过前端放大器，
 
 ![SantaCruz 放大器原理图](../images/readout/schematic-SantaCruz.png)
 
-放大器的噪声也在这一步算出来，叠在输出波形上。
+放大器的噪声也在这一步算出来，叠在输出波形上。上面这张放大器原理图不是由 `raser signal` 产出的，需要单独运行 `raser readout --draw schematic examples/HPK-Si-PiN/signal`（或对应实验文件夹）画出，输出在 `work/afe/<链名>/plots/schematic.png`（本例链名为 `SantaCruz+Gali52+Termination50`）。
 
 ### 4.4 digitizer
 
@@ -96,7 +100,7 @@ analysis 汇总所有事例。
 
 各种定时方法给出的时刻相对真实沉积时刻的差。仿真知道每个事例真实的沉积时刻，所以能这样算出时间分辨；实验里拿不到真实时刻，要测时间分辨得用参考器件，见 timeres。
 
-每一步的结果按扫描点放在 `examples/HPK-Si-PiN/signal/points/<点名>/<环节>/` 下，每个点的统计结果和上面三张分布图在 `points/<点名>/analysis/` 里（图在其中的 `plots/` 下，不扫描时点名是 `default`），跨点的趋势图放在 `examples/HPK-Si-PiN/signal/analysis/` 下，存放方式见 [architecture.md](architecture.md#结果)。
+每一步的结果按扫描点放在 `examples/HPK-Si-PiN/signal/points/<点名>/<环节>/` 下，每个点的统计结果和上面三张分布图在 `points/<点名>/analysis/` 里（图在其中的 `plots/` 下，不扫描时点名是 `default`）；只有存在至少两个带 `analysis` 节点的扫描点时才建跨点的 `examples/HPK-Si-PiN/signal/analysis/` 放趋势图（有 `analysis` 节点的点不到两个时没有该链接），存放方式见 [architecture.md](architecture.md#结果)。
 
 ## 5. 建自己的 project
 
@@ -107,7 +111,7 @@ raser new --from HPK-Si-PiN work/my-PiN
 raser signal my-PiN
 ```
 
-结果存在 `work/my-PiN/signal/` 里（下有 `points.json`、`nodes/`、`points/<点名>/` 和 `analysis/`），器件场存在 `work/my-PiN/field/` 里。
+单点运行后，结果存在 `work/my-PiN/signal/` 里（下有 `points.json`、`nodes/` 和 `points/<点名>/`；跨点的 `analysis/` 要在第 6 节展开至少两个扫描点后才建立），器件场存在 `work/my-PiN/field/` 里。
 
 ## 6. 改点东西再跑
 
