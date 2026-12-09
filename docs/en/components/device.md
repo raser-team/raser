@@ -71,7 +71,7 @@ The only keys users can set in a device JSON file are listed in the tables below
 | `p_x` | `l_x` for `"pad"` | `um` | Readout electrode pitch along $x$; required for `"strip"` or `"pixel"` layout |
 | `p_y` | `l_y` for `"pad"` and `"strip"` | `um` | Readout electrode pitch along $y$; required for `"pixel"` layout |
 | `e_width_x`, `e_width_y` | None (required for `collect_by_diffusion`) | `um` | $x$ and $y$ dimensions of the central rectangular collection region of each pixel in field-free pure-diffusion pixel collection mode |
-| `read_out_contact` | None (required) | count for `x_span`, `y_span` | List of readout contact dictionaries, each containing `"name"` and optional neighboring unit-cell expansion spans `"x_span"` (default `0`) and `"y_span"` (default `0`) for repeated single-electrode layouts |
+| `read_out_contact` | None (required) | count for `x_span`, `y_span` | List of readout contact dictionaries, each containing `"name"` and optional neighboring cell expansion spans `"x_span"` (default `0`) and `"y_span"` (default `0`) for repeated single-electrode layouts |
 | `comment` | None (optional) | None | Descriptive note about the device |
 
 ### Bias, Doping, Irradiation, and Multiplication

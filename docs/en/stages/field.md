@@ -55,7 +55,7 @@ Behavior of the three solving paths:
 | None of the three enabled (full solve) | Sweeps from `0 V` to the target bias (including CV curve along the sweep), solves the single-point capacitance at the target bias, then solves weighting fields for all readout electrodes | `"potential"`, `"undepleted"`, `"capacitance"`, `"weighting"` |
 | IV sweep | Sweeps from `0 V` to the target bias and plots the IV curve | `"potential"`, `"undepleted"` |
 | Single-point capacitance | Loads the saved `<V>V.devsim`, solves single-point small-signal capacitance, and writes `<V>V.cv.json` | `"capacitance"` |
-| Weighting field | Reads `Conductive_<V>V.pkl` at the same bias and solves weighting fields for all readout electrodes (single-unit-cell strip electrodes also compute inter-strip mutual capacitance) | `"weighting"` |
+| Weighting field | Reads `Conductive_<V>V.pkl` at the same bias and solves weighting fields for all readout electrodes (single-cell strip electrodes also compute inter-strip mutual capacitance) | `"weighting"` |
 
 If the single-point capacitance subtask cannot find the corresponding `<voltage>V.devsim` state archive in the directory, the job aborts with:
 

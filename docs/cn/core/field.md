@@ -153,7 +153,7 @@ $$\nabla\cdot\bigl(\varepsilon_0\,[1 + 10^{10}\,c_0 c_1]\,\nabla\phi_w\bigr) = 0
 
 所以“按电阻率换材料”在代码里的做法是：低电阻率或未耗尽的节点当作导体并入电极，其余（包括耗尽的半导体）当作介电常数为 $\varepsilon_0$ 的介质。`weighting.take_conductors_into_electrodes` 实现这一步。
 
-一个读出电极重复排成一行（`read_out_contact` 只列一项、`read_ele_num > 1`）时，网格只画一个晶胞。权重势在这个晶胞左右各拼 $s$ 个晶胞的一行上求一次，代码按全耗尽器件中权重势随距离衰减的估计取初始的 $s$：
+一个读出电极重复排成一行（`read_out_contact` 只列一项、`read_ele_num > 1`）时，网格只画一个单元。权重势在这个单元左右各拼 $s$ 个单元的一行上求一次，代码按全耗尽器件中权重势随距离衰减的估计取初始的 $s$：
 
 $$s_0 = \Bigl\lceil \frac{d}{\pi\,p}\,\ln\frac{2}{\delta} \Bigr\rceil \tag{16}$$
 
@@ -266,7 +266,7 @@ $$F(x, y, u) = \sum_{\pm,\pm} (\pm)(\pm)\arctan\frac{x_\pm\,y_\pm}{u\,\sqrt{x_\p
 
 其中 $(x, y)$ 为相对电极中心的位置（$\mu\text{m}$），$u = d - z$ 为到电极平面的距离，$N$ = `weighting_series_terms`（缺省 `100`）；$F$ 中 $(x_+, y_+)$ 与 $(x_-, y_-)$ 两项取正、交叉两项取负；结果截到 $[0, 1]$。只列一个读出电极（`central_electrode`）时电极中心在器件中央，否则按电极序号排成 `round(l_x / p_x)` 列。
 
-三维柱（`AnalyticColumn3DField`）：在 $W\times H$ 的矩形晶胞（缺省 $2p_x \times 2p_y$）内用零边界的正弦级数求二维解，忽略 $z$。权重势为读出柱上 49 个源点平均的格林函数，按柱面一点 $(x_r + r_c, y_r)$ 归一；电势为权重势与均匀空间电荷解的叠加，两者都是矩形区域上 Dirichlet 问题的本征函数展开 [19]：
+三维柱（`AnalyticColumn3DField`）：在 $W\times H$ 的矩形单元（缺省 $2p_x \times 2p_y$）内用零边界的正弦级数求二维解，忽略 $z$。权重势为读出柱上 49 个源点平均的格林函数，按柱面一点 $(x_r + r_c, y_r)$ 归一；电势为权重势与均匀空间电荷解的叠加，两者都是矩形区域上 Dirichlet 问题的本征函数展开 [19]：
 
 $$\mathcal{G}(x, y) = \sum_{m,n=1}^{M}\frac{4}{WH}\,\frac{\overline{\sin k_m x_s \sin k_n y_s}}{k_m^2 + k_n^2}\,\sin k_m x\,\sin k_n y, \qquad \phi_w = \frac{\mathcal{G}(x, y)}{\mathcal{G}(x_r + r_c, y_r)} \tag{27}$$
 
@@ -274,7 +274,7 @@ $$u_1 = \sum_{m,n\ \text{奇}}\frac{16}{\pi^2 mn\,(k_m^2 + k_n^2)}\sin k_m x\,\s
 
 $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} = \Bigl(V\nabla\phi_w - \frac{qN}{\varepsilon_0\varepsilon_r}\nabla P\Bigr)\times10^4 \tag{29}$$
 
-其中 $k_m = m\pi/W$、$k_n = n\pi/H$（$\mu\text{m}^{-1}$），$M$ = `series_terms`；源点为柱心与半径 $0.35r_c$、$0.65r_c$、$0.9r_c$ 上的 8、16、24 点；$(x_r, y_r)$ 为读出柱位置（缺省晶胞中心），$r_c$ 为柱半径（$\mu\text{m}$）；$N$ 为 `doping_cm3`，$\varepsilon_r$ 缺省 `11.9`；$\psi$ 单位 V，$\mathbf{E}$ 单位 $\text{V/cm}$（$q N/(\varepsilon_0\varepsilon_r)$ 先按 SI 算出再乘 $10^{-12}$ 换成 $\text{V}/\mu\text{m}^2$）。位置先截到晶胞内；读出柱内 $\phi_w = 1$，接地柱（缺省四角）内 $\phi_w = 0$，其余截到 $[0, 1]$。
+其中 $k_m = m\pi/W$、$k_n = n\pi/H$（$\mu\text{m}^{-1}$），$M$ = `series_terms`；源点为柱心与半径 $0.35r_c$、$0.65r_c$、$0.9r_c$ 上的 8、16、24 点；$(x_r, y_r)$ 为读出柱位置（缺省单元中心），$r_c$ 为柱半径（$\mu\text{m}$）；$N$ 为 `doping_cm3`，$\varepsilon_r$ 缺省 `11.9`；$\psi$ 单位 V，$\mathbf{E}$ 单位 $\text{V/cm}$（$q N/(\varepsilon_0\varepsilon_r)$ 先按 SI 算出再乘 $10^{-12}$ 换成 $\text{V}/\mu\text{m}^2$）。位置先截到单元内；读出柱内 $\phi_w = 1$，接地柱（缺省四角）内 $\phi_w = 0$，其余截到 $[0, 1]$。
 
 `strip_pixel_field_from_detector` 按小写的 `det_model` 选场：含 `"3d"` 用三维柱，含 `"planar"` 或等于 `"lgad"` 用平板，含 `"strip"` 或 `"pixel"` 用条/像素（含 `"pixel"` 为像素），其余抛出 `ValueError`。
 
@@ -307,8 +307,8 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 | 电流平衡容差 `BALANCE_TOLERANCE` | `1e-4` | 无 | 偏压扫描每步与单点电容的电流平衡 | 无 |
 | 电流平衡下限 `BALANCE_FLOOR` | 各维均为 `1e-18` | 1D $\text{A/cm}^2$、2D $\text{A/cm}$、3D A | 以 DEVSIM 原始接触电流的单位计入容差，允许舍入噪声 | 无 |
 | 最小注量步长 | `1e-7` 倍目标注量 | $\text{cm}^{-2}$ | 初值里升注量的放弃条件 | 无 |
-| 行晶胞扩展倍数 | `1.5`，上限 `2` 倍 $s_0$ | 无 | 权重场单晶胞拼接 | 无 |
-| 晶胞宽度容差 | `1e-6` 倍 `p_x` | 无 | `createRowOfCells` | 无 |
+| 行单元扩展倍数 | `1.5`，上限 `2` 倍 $s_0$ | 无 | 权重场单单元拼接 | 无 |
+| 单元宽度容差 | `1e-6` 倍 `p_x` | 无 | `createRowOfCells` | 无 |
 | 节点重合容差 | `1e-9` 倍网格跨度 | 无 | `createRowOfCells`、`take_conductors_into_electrodes` | 无 |
 | `STEP` | `1.0e-5` | cm | `gradient` 中心差分步长 | 无 |
 | `max_size` | `50000` | $\mu\text{m}$ | 缓存接受的最大坐标 | 无 |
@@ -333,15 +333,15 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 网格属于 `field`：器件文件里没有 `mesh` 段，几何（各层厚度、材料、电极在哪一面）是器件的固有性质；用哪一套网格由 `field` 段的设置指定。
 
 1. **取坐标轴**：`mesh_axes` 给出存盘坐标对应的器件轴：1D 为 `("z",)`；2D 为 `("x", "y")`（所选网格在横向 $x$-$y$ 平面）或 `("z", "x")`；3D 为 `("x", "y", "z")`（所选网格由 `sde` 生成）或 `("z", "x", "y")`。DEVSIM 内部长度单位为 cm。
-2. **建网格**（`DevsimMesh.mesh_define`）：求单晶胞拼接的权重场时（$s > 0$）调用 `createRowOfCells`；否则 1D 用所选一维网格的 `mesh_line`、`region`、`contact`；2D 用所选的 Gmsh 网格文件或内置二维网格（`mesh_line`、`region`、`contact`）；3D 一律读 Gmsh 网格文件。`dimension` 不是 1、2、3 时抛出 `ValueError`。各区域的名字由网格自己起，与器件名无关；Gmsh 网格文件里物理组的名字写在 `gmsh_name`。代码里没有“主区域”：参数、掺杂、方程、存盘都按区域逐个建，见[分区域求解](#分区域求解)。
+2. **建网格**（`DevsimMesh.mesh_define`）：求单单元拼接的权重场时（$s > 0$）调用 `createRowOfCells`；否则 1D 用所选一维网格的 `mesh_line`、`region`、`contact`；2D 用所选的 Gmsh 网格文件或内置二维网格（`mesh_line`、`region`、`contact`）；3D 一律读 Gmsh 网格文件。`dimension` 不是 1、2、3 时抛出 `ValueError`。各区域的名字由网格自己起，与器件名无关；Gmsh 网格文件里物理组的名字写在 `gmsh_name`。代码里没有“主区域”：参数、掺杂、方程、存盘都按区域逐个建，见[分区域求解](#分区域求解)。
 3. **权重场的材料与掺杂**：求权重场时 `_regions` 把每个区域材料换成 `"gas"`（内置 2D 网格里的 `"air"` 区域保留；Gmsh 网格不保留），`setDoping` 把掺杂换成 `Acceptors = "0"`、`Donors = "1"`。
 4. **掺杂**：`Acceptors` 取 `doping.Acceptors`，有 `doping.Acceptors_ir` 时以 `+` 相接；`Donors` 同理；`NetDoping = Donors - Acceptors`。HEMT 器件（`hemt_physics.transport_model == "drift_diffusion_v1"`）不求权重场时，掺杂只建在 `AlGaN_barrier`、`GaN_buffer` 两个区域上，各取 `doping.by_region.<区域>` 的值，那里没写的取 `doping` 里的同名键，都没写取 `"0"`；有 `Acceptors_ir`、`Donors_ir` 时同样先取区域里的、再取 `doping` 里的，以 `+` 相接。HEMT 的顶层 `doping` 只允许 `Acceptors`、`Donors`、`Acceptors_ir`、`Donors_ir`、`by_region` 五个键，写了别的键（包括大小写拼错的键名）抛出 `ValueError`；网格缺这两个区域、`by_region` 写了别的区域，或某个区域里写了这四个以外的键，也抛出 `ValueError`；`doping`、`by_region` 或 `by_region.<区域>` 不是映射，或掺杂值是 `null`、布尔值，抛出 `TypeError`；`drift_diffusion_v1` 遇到非零的 `Acceptors_ir`、`Donors_ir`（顶层或区域级）抛出 `NotImplementedError`，只有数值零放行。不求权重场的 1D 器件画 `plots/doping`。最后写出 `<det_name>.dat`（Tecplot）。
 5. **HEMT 界面**：`hemt_physics.transport_model == "drift_diffusion_v1"` 时 2D 网格还加所选二维网格的 `interface`，没有界面时抛出 `ValueError`。
-6. **单晶胞拼接**（`createRowOfCells`）：
+6. **单单元拼接**（`createRowOfCells`）：
    - 只支持非 `plugin` 的 2D 网格，否则抛出 `ValueError`；
-   - 先建一个晶胞，读出其节点坐标（深度、横向）；晶胞宽度与 `p_x` 之差超过 $10^{-6}\,p_x$ 时抛出 `ValueError`；
-   - 把晶胞沿横向复制 $2s + 1$ 份，坐标按 $10^{-9}$ 倍晶胞宽度取整后合并重合节点；合并后的节点数不等于 $(2s+1)N - 2s\,N_{\text{face}}$（$N_{\text{face}}$ 为一个侧面上的节点数）时抛出 `ValueError`，即两个侧面的节点必须一一对应；
-   - 中间晶胞的读出电极保留原名；距中间 $k$ 个晶胞的两份读出电极合为 `neighbour<k>`；不读出的电极在所有晶胞上合为一个；整行一个区域，材料 `"gas"`，电极材料 `"metal"`。
+   - 先建一个单元，读出其节点坐标（深度、横向）；单元宽度与 `p_x` 之差超过 $10^{-6}\,p_x$ 时抛出 `ValueError`；
+   - 把单元沿横向复制 $2s + 1$ 份，坐标按 $10^{-9}$ 倍单元宽度取整后合并重合节点；合并后的节点数不等于 $(2s+1)N - 2s\,N_{\text{face}}$（$N_{\text{face}}$ 为一个侧面上的节点数）时抛出 `ValueError`，即两个侧面的节点必须一一对应；
+   - 中间单元的读出电极保留原名；距中间 $k$ 个单元的两份读出电极合为 `neighbour<k>`；不读出的电极在所有单元上合为一个；整行一个区域，材料 `"gas"`，电极材料 `"metal"`。
 
 ### 分区域求解
 
@@ -403,9 +403,9 @@ HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界�
 
 1. **前提**：`Conductive_<V_g>V.pkl` 不存在时抛出 `FileNotFoundError`，提示先求该偏压的场。
 2. **电极**：读出电极取 `read_out_contact` 的 `name`（所选二维网格的 `ac_contact` 非空时取它的 `name`），每个电极接一个电压源。
-3. **行晶胞数**：`read_out_contact` 只有一项且 `read_ele_num > 1` 时，$s$ 取式 (16)。 器件有 `resistive_layer` 时 $s = 0$，读出电极只取 `resistive_layer.contact` 一个。
-4. **逐个电极**：只解泊松方程（材料 `"gas"`）；`take_conductors_into_electrodes` 读 `Conductive_<V_g>V.pkl`，每个区域节点按最近邻匹配到文件中的点（拼接行先把横向坐标对晶胞宽度取模），距离超过 $10^{-9}$ 倍网格跨度的节点视为不在网格上，抛出 `ValueError`；然后沿两端都导电的网格边把导电节点连成片，一片里有两个电极的接触节点时抛出 `ValueError`，写明这两个电极、偏压 $V_g$、该片的节点数与坐标范围：这片导电区把两个电极连成一块导体，式 (17) 的互容会被放大约 `CONDUCTOR_PERMITTIVITY` 倍；最后按式 (15) 改写 `PotentialEdgeFlux` 与 `contactcharge_edge`，读出电极置 $1\ \text{V}$ 求解。
-5. **行端检查**（$s > 0$）：取两端各一个晶胞内 $|\phi_w|$ 的最大值 $r$，按式 (17) 求互容，`neighbours_coupled` 从 `neighbour1` 起数满足 $C_{\text{neighbour}k} \ge$ `crosstalk_tolerance` $\times\sum_j C_j$ 的连续个数 $c$。若 $r >$ `weighting_tolerance` 或 $c = s$：令 $s' = \lceil 1.5\,s\rceil$；$s' > 2s_0$ 时抛出 `ValueError`（行上权重势不衰减，通常是接触读出电极的导电区所致）；否则清空 DEVSIM（保留 `direct_solver`、`solver_callback`）后以 $s'$ 从头重解。
+3. **行单元数**：`read_out_contact` 只有一项且 `read_ele_num > 1` 时，$s$ 取式 (16)。 器件有 `resistive_layer` 时 $s = 0$，读出电极只取 `resistive_layer.contact` 一个。
+4. **逐个电极**：只解泊松方程（材料 `"gas"`）；`take_conductors_into_electrodes` 读 `Conductive_<V_g>V.pkl`，每个区域节点按最近邻匹配到文件中的点（拼接行先把横向坐标对单元宽度取模），距离超过 $10^{-9}$ 倍网格跨度的节点视为不在网格上，抛出 `ValueError`；然后沿两端都导电的网格边把导电节点连成片，一片里有两个电极的接触节点时抛出 `ValueError`，写明这两个电极、偏压 $V_g$、该片的节点数与坐标范围：这片导电区把两个电极连成一块导体，式 (17) 的互容会被放大约 `CONDUCTOR_PERMITTIVITY` 倍；最后按式 (15) 改写 `PotentialEdgeFlux` 与 `contactcharge_edge`，读出电极置 $1\ \text{V}$ 求解。
+5. **行端检查**（$s > 0$）：取两端各一个单元内 $|\phi_w|$ 的最大值 $r$，按式 (17) 求互容，`neighbours_coupled` 从 `neighbour1` 起数满足 $C_{\text{neighbour}k} \ge$ `crosstalk_tolerance` $\times\sum_j C_j$ 的连续个数 $c$。若 $r >$ `weighting_tolerance` 或 $c = s$：令 $s' = \lceil 1.5\,s\rceil$；$s' > 2s_0$ 时抛出 `ValueError`（行上权重势不衰减，通常是接触读出电极的导电区所致）；否则清空 DEVSIM（保留 `direct_solver`、`solver_callback`）后以 $s'$ 从头重解。
 6. **存盘**：权重势存为 `weightingfield/<contact>/Potential_<V_g>V.pkl`，并写 `weightingfield/weightingfield.dat`；按式 (17) 写 `Capacitance_<V_g>V.json`，先写成 `Capacitance_<V_g>V.json.part`、写完才改名；全部读出电极写完后在 `solved.weighting` 记 $V_g$。节点里已有的文件不改：`Potential_<V_g>V.pkl` 与 `Capacitance_<V_g>V.json` 都在的电极不做第 4、5 步，只缺一个的电极求解后只写所缺的那个，只缺 `Capacitance_<V_g>V.json` 时也不写 `weightingfield.dat`；第 5 步以 $s'$ 重解时各电极的这两个文件都重写。求解权重场的网格写在 `weightingfield/<det_name>.dat`，每次建网格都重写，只补所缺文件时也是。
 
 ### 存盘
@@ -441,7 +441,7 @@ HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界�
    - 点恰好构成完整规则网格（各轴唯一坐标数之积等于点数且无重复）时直接填格；
    - 否则在各轴 $[\min, \max]$ 上取 `field_interpolation_bins` 个等距坐标。箱数按物理轴名映射到 `axes` 对应的列，例如 `{"x": 4, "y": 4, "z": 40}` 在 `("z", "x", "y")` 顺序下生成形状为 `(40, 4, 4)` 的网格。未指定的轴取 30，箱数须为至少 2 的整数（布尔值不合法），遇到未知轴名、非法箱数或无跨度的轴时抛出 `ValueError`。每个格点取 8 个最近邻做反距离平方加权 $\hat v = \sum v_j d_j^{-2}/\sum d_j^{-2}$（$d_j$ 下限 $10^{-15}$，距离 $\le 10^{-15}$ 时取该点值）；
    - 最后用 `RegularGridInterpolator`（线性，界外报错）。
-4. **晶胞折回**（`_in_the_cell`）：只列一个读出电极时，对 `bounds` 中给出的非 `z` 轴（`bounds` 任一端为 `None` 时该轴不折回），若器件宽度大于电势网格跨度的 $1 + 10^{-6}$ 倍，把位置折回网格中的一个晶胞：晶胞宽为该轴的节距 $p$（`pitch`，`x` 轴为 `p_x`，`y` 轴为 `p_y`），从第一个读出电极的边 $x_{\text{first}} = (l - n\,p)/2$ 起数（$l$ 为该轴的器件宽度 `l_x` 或 `l_y`，$n$ 为该轴的电极数），与 [`core/current`](current.md) 排电极的起点相同：位置 $x$ 折回为 $x_0 + m\,p + \big((x - x_{\text{first}}) \bmod p\big)$，$x_0$ 为网格在该轴的下端，与器件在该轴的下端一致（标准器件从 $0$ 起，即 $x_0 = 0$，由 `_check_mesh_against_device` 核对），$m = \lfloor \operatorname{round}(L/p)/2 \rfloor$ 为中间晶胞的序号（$L$ 为网格在该轴的跨度，单晶胞网格 $m = 0$）。电势、掺杂、俘获率、导电标志经折回查询；权重势不折回，按调用方给的位置查询；各电极的平移由 [`core/current`](current.md) 在查询前做。加载时核对网格与节距（`_check_mesh_against_pitch`）：电势网格沿 `x` 或 `y` 的跨度小于该轴节距时抛出 `ValueError`；要折回的轴上网格跨度不是节距的整数倍、或没有给出该轴节距时抛出 `ValueError`；只列一个读出电极时，在 `axes` 中且给出节距的 `x`、`y` 轴上（不论是否折回）权重势网格的跨度不等于 $(2s+1)\,p$（$s$ 为该轴两侧各拼的晶胞数：`x` 轴为行晶胞数 `cells_either_side`，`y` 轴为读出电极的 `y_span`）时抛出 `ValueError`，下端不在 $0$（容差为节距的 $10^{-6}$）时也抛出 `ValueError`，因为 [`core/current`](current.md) 把各电极平移到从 $0$ 起、按节距排开的一排电极上；报错写明器件名、偏压、轴、网格跨度与节距，跨度不等于 $(2s+1)\,p$ 的那一条还写明应有的跨度，下端不在 $0$ 的那一条还写明下端起点坐标。随后核对网格与器件（`_check_mesh_against_device`）：器件坐标就是场坐标，都从器件一角起；在 `axes` 中且 `bounds` 给出的每个轴上，电势网格的下端与器件下端相差超过器件该轴长度的 $10^{-6}$ 时抛出 `ValueError`；不折回的轴上，网格上端比器件上端短出同一容差时也抛出 `ValueError`，长出（如画进衬底）不报错；折回轴的上端由上面的节距核对管。报错写明器件名、偏压、轴，以及网格与器件在该端的坐标；`bounds` 里为 `None` 的一端不核对。
+4. **单元折回**（`_in_the_cell`）：只列一个读出电极时，对 `bounds` 中给出的非 `z` 轴（`bounds` 任一端为 `None` 时该轴不折回），若器件宽度大于电势网格跨度的 $1 + 10^{-6}$ 倍，把位置折回网格中的一个单元：单元宽为该轴的节距 $p$（`pitch`，`x` 轴为 `p_x`，`y` 轴为 `p_y`），从第一个读出电极的边 $x_{\text{first}} = (l - n\,p)/2$ 起数（$l$ 为该轴的器件宽度 `l_x` 或 `l_y`，$n$ 为该轴的电极数），与 [`core/current`](current.md) 排电极的起点相同：位置 $x$ 折回为 $x_0 + m\,p + \big((x - x_{\text{first}}) \bmod p\big)$，$x_0$ 为网格在该轴的下端，与器件在该轴的下端一致（标准器件从 $0$ 起，即 $x_0 = 0$，由 `_check_mesh_against_device` 核对），$m = \lfloor \operatorname{round}(L/p)/2 \rfloor$ 为中间单元的序号（$L$ 为网格在该轴的跨度，单单元网格 $m = 0$）。电势、掺杂、俘获率、导电标志经折回查询；权重势不折回，按调用方给的位置查询；各电极的平移由 [`core/current`](current.md) 在查询前做。加载时核对网格与节距（`_check_mesh_against_pitch`）：电势网格沿 `x` 或 `y` 的跨度小于该轴节距时抛出 `ValueError`；要折回的轴上网格跨度不是节距的整数倍、或没有给出该轴节距时抛出 `ValueError`；只列一个读出电极时，在 `axes` 中且给出节距的 `x`、`y` 轴上（不论是否折回）权重势网格的跨度不等于 $(2s+1)\,p$（$s$ 为该轴两侧各拼的单元数：`x` 轴为行单元数 `cells_either_side`，`y` 轴为读出电极的 `y_span`）时抛出 `ValueError`，下端不在 $0$（容差为节距的 $10^{-6}$）时也抛出 `ValueError`，因为 [`core/current`](current.md) 把各电极平移到从 $0$ 起、按节距排开的一排电极上；报错写明器件名、偏压、轴、网格跨度与节距，跨度不等于 $(2s+1)\,p$ 的那一条还写明应有的跨度，下端不在 $0$ 的那一条还写明下端起点坐标。随后核对网格与器件（`_check_mesh_against_device`）：器件坐标就是场坐标，都从器件一角起；在 `axes` 中且 `bounds` 给出的每个轴上，电势网格的下端与器件下端相差超过器件该轴长度的 $10^{-6}$ 时抛出 `ValueError`；不折回的轴上，网格上端比器件上端短出同一容差时也抛出 `ValueError`，长出（如画进衬底）不报错；折回轴的上端由上面的节距核对管。报错写明器件名、偏压、轴，以及网格与器件在该端的坐标；`bounds` 里为 `None` 的一端不核对。
 5. **电场**：`get_e_field` 取 $\mathbf{E} = -\nabla\psi$，`gradient` 在每个轴上以 `STEP` 为宽做中心差分；跨出网格端点时截到端点成为单侧差分；端点取网格节点坐标的最小、最大值，网格不是长方形或边上节点坐标有舍入误差时，端点内侧可能已在网格外、插值为 `NaN`，这时那一侧截到该点本身，同样成为单侧差分，截到该点的步长不足 $10^{-3}\,\text{STEP}$ 时不做这一步、那一侧保留 `NaN`；插值前检查点的维数与每轴坐标，某轴网格无正跨度（`low >= high`）或维数不符时抛出 `ValueError`，坐标越界时抛出其子类 `OutOfMeshError`。返回 $(E_x, E_y, E_z)$（V/cm），不在 `axes` 中的分量为 $0$。 重新加载电势或显式清理场缓存时，清除依赖该场的[漂移超时估计](current.md#单步推进与停止条件)。
    `field_segments` 给出漂移线段在网格内的各段起止比例及精确单元电场。二维复用电势插值的三角剖分，三维从原始电势节点构建 Delaunay 四面体。周期电场按节距先切分再映射。此接口用于[局部雪崩积分](current.md)，漂移继续使用 `get_e_field`。
 6. **权重势**：`get_w_p` 收到非有限坐标时返回 $0$；有限坐标先沿各轴夹到该电极权重势网格范围内再插值，结果 $< 0$ 或 `NaN` 时返回 $0$，$> 1$ 时返回 $1$。
@@ -471,13 +471,13 @@ HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界�
 
 ### 文件分工
 
-- `solver_section.py`：`SOLVER` 缺省设置与求解主流程 `main`（偏压扫描、权重场、行晶胞扩展）。
+- `solver_section.py`：`SOLVER` 缺省设置与求解主流程 `main`（偏压扫描、权重场、行单元扩展）。
 - `loop_section.py`：`loop_section` 类，初值求解、单步求解与 IV/CV/噪声记录。
 - `initial.py`：只含泊松方程与漂移-扩散的初值建模。
 - `physics_drift_diffusion.py`：泊松方程、SG 电流、SRH、连续性方程与欧姆/肖特基接触。
 - `physics_avalanche.py`：碰撞电离产生率与 SiC 陷阱辅助隧穿项。
 - `physics_irradiation.py`：辐照缺陷表、缺陷电荷、复合率与俘获率。
-- `create_mesh.py`：`DevsimMesh` 建网格、掺杂与单晶胞拼接；`mesh_axes`。
+- `create_mesh.py`：`DevsimMesh` 建网格、掺杂与单单元拼接；`mesh_axes`。
 - `create_parameter.py`：DEVSIM 区域常数。
 - `model_create.py`：DEVSIM 节点、边、接触模型的封装（取自 DEVSIM）。
 - `weighting.py`：把导电节点并入电极。
@@ -520,12 +520,12 @@ HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界�
 | --- | --- | --- | --- |
 | `det_name`, `default_dimension`, `field_dimension` | 见 [device.md](device.md) | 无 | 器件名与求解维数（1、2、3） |
 | `l_x`, `l_y`, `l_z` | 无（必选） | $\mu\text{m}$ | 器件尺寸；`l_z` 用于式 (16)，`l_y` 为条长 |
-| `electrodes`, `p_x`, `p_y`, `read_ele_num`, `x_ele_num`, `y_ele_num` | 见 [device.md](device.md) | $\mu\text{m}$ / 个 | 电极布局；`p_x` 为拼接晶胞宽度 |
+| `electrodes`, `p_x`, `p_y`, `read_ele_num`, `x_ele_num`, `y_ele_num` | 见 [device.md](device.md) | $\mu\text{m}$ / 个 | 电极布局；`p_x` 为拼接单元宽度 |
 | `area_factor` | `1.0` | 1D $\text{cm}^2$，2D cm，3D 无 | 网格比电流、比电容换成器件值的因子 |
 | `temperature` | 无（必选） | K | 器件温度 |
 | `material` | 无（必选） | 无 | 器件材料，决定式 (17) 的 $\varepsilon_r$ 与平面增益的系数 |
 | `bias.electrode`, `bias.voltage` | 无（必选） | 无, V | 偏压电极与 `field.voltage` 为 `null` 时的目标偏压 |
-| `read_out_contact` | 无（必选） | 无 | 读出电极列表，每项含 `name`，可选 `x_span`、`y_span`（晶胞跨度） |
+| `read_out_contact` | 无（必选） | 无 | 读出电极列表，每项含 `name`，可选 `x_span`、`y_span`（单元跨度） |
 | `doping.Acceptors`, `doping.Donors` | 无（必选） | $\text{cm}^{-3}$ | DEVSIM 表达式 |
 | `doping.Acceptors_ir`, `doping.Donors_ir` | 无 | $\text{cm}^{-3}$ | 叠加的附加掺杂表达式 |
 | `doping.by_region.<region>` | 无 | $\text{cm}^{-3}$ | HEMT 区域级掺杂，`<region>` 取 `AlGaN_barrier` 或 `GaN_buffer`；可写 `Acceptors`、`Donors`、`Acceptors_ir`、`Donors_ir`，覆盖顶层同名值 |
@@ -560,7 +560,7 @@ HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界�
 | `resistive_layer.coupling.thickness`, `.permittivity` | 无 | $\mu\text{m}$, 无 | 电极下介质层 |
 | `det_model` | 无 | 无 | 选解析场类型；含 `"3d"` 时 `Detector.capacitance` 在没有 `capacitance_pF` 时为 `None` |
 | `depletion_voltage`, `input_doping` | `|bias.voltage|`, `1e12` | V, $\text{cm}^{-3}$ | 解析场 |
-| `column_radius_um`, `column_cell_x_um`, `column_cell_y_um`, `readout_column_x_um`, `readout_column_y_um`, `ground_columns_um`, `relative_permittivity`, `weighting_series_terms` | 必选、`2*p_x`、`2*p_y`、晶胞中心、晶胞中心、四角、`11.9`、`100` | $\mu\text{m}$ / 无 | 解析场（三维柱与条/像素） |
+| `column_radius_um`, `column_cell_x_um`, `column_cell_y_um`, `readout_column_x_um`, `readout_column_y_um`, `ground_columns_um`, `relative_permittivity`, `weighting_series_terms` | 必选、`2*p_x`、`2*p_y`、单元中心、单元中心、四角、`11.9`、`100` | $\mu\text{m}$ / 无 | 解析场（三维柱与条/像素） |
 
 ### 求解器设置 `SOLVER`
 
@@ -627,7 +627,7 @@ HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界�
 - 深度与 $x$ 的网格 `("z", "x")`：切面为整张网格；深度剖面取在 $x$ 的中点，横向剖面沿 $x$、取在深度的中点。
 - 横截面网格 `("x", "y")`：切面为整张网格；没有深度，两条剖面分别沿 $x$（取在 $y$ 的中点）、沿 $y$（取在 $x$ 的中点）。
 - 3D：切面为过 $y$ 中点的 $x$-$z$ 平面；深度剖面取在 $x$、$y$ 的中点，横向剖面沿 $x$、取在 $y$ 与深度的中点。
-- 权重势、权重场：深度剖面取在该读出电极各节点横向坐标的平均处，即电极正下方；拼成一行晶胞时即中间晶胞的电极。
+- 权重势、权重场：深度剖面取在该读出电极各节点横向坐标的平均处，即电极正下方；拼成一行单元时即中间单元的电极。
 - 剖面和 3D 切面上的值在网格单元上线性插值得到。
 - 每条剖面有一行小标题，写它取在哪里，如 `x = 29.0 μm`、`Depth = 25.0 μm`；3D 的切面写 `y = <值> μm`。
 - 一幅图里的值起伏不到其中绝对值最大者的 1% 时，纵轴（切面为色标）从 0 画起，不贴着数据缩放，免得网格上的数值噪声看着像场的起伏。
