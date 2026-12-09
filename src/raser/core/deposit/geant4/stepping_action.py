@@ -27,16 +27,26 @@ class GeneralSteppingAction(g4b.G4UserSteppingAction):
             self.fEventAction.RecordDevice(
                 self.volume_name, edep, point_in, point_out, point_pre.GetGlobalTime()
             )
-        # the observers watch slots and objects alike; the step is given at
-        # its middle [um] in the world, and at the global time of its start [s]
+        # the observers watch slots and objects alike; an inner shell
+        # <object>.shell<k> of an ellipsoid object belongs to that object. The
+        # step is given at its middle [um] in the world, and at the global time
+        # of its start [s]
+        owner, mark, index = self.volume_name.rpartition(".shell")
+        if not (mark and index.isdigit()):
+            owner = self.volume_name
         for observer in self.observers:
             if self.volume_name in observer.watched:
-                observer.step(
-                    self.fEventAction.event_number,
-                    self.volume_name,
-                    edep,
-                    (point_in.getX() + point_out.getX()) * 500,
-                    (point_in.getY() + point_out.getY()) * 500,
-                    (point_in.getZ() + point_out.getZ()) * 500,
-                    point_pre.GetGlobalTime() / g4b.s,
-                )
+                name = self.volume_name
+            elif owner in observer.watched:
+                name = owner
+            else:
+                continue
+            observer.step(
+                self.fEventAction.event_number,
+                name,
+                edep,
+                (point_in.getX() + point_out.getX()) * 500,
+                (point_in.getY() + point_out.getY()) * 500,
+                (point_in.getZ() + point_out.getZ()) * 500,
+                point_pre.GetGlobalTime() / g4b.s,
+            )

@@ -706,7 +706,7 @@ RASER 按 XML 元素读取 `<setup>` 下的 `<world ref="…"/>` 和 `<structure
 `observers` 是一组对象，每个对象可以有下面三个方法中的任意几个（没有的方法不调用）：
 
 - **`primary(event, particles)`**：每个事例的初级粒子产生后调用一次；`event` 为事例号，`particles` 是一个列表，每项是 `(particle, x, y, z, dx, dy, dz, ekin, t)`（依次为 PDG 编码；世界坐标 $x, y, z$，单位 $\mu\text{m}$；单位方向余弦 $dx, dy, dz$；动能 `ekin`，单位 $\text{MeV}$；全局时间 `t`，单位 $\text{s}$）。`primary` 只能减，不能加、不能改：返回 `None` 表示照发；返回一个列表时（可以是空列表），列表里每一项都必须是传入 `particles` 中的某一项（否则抛 `ValueError`），表示只发留下的这些粒子。有多个观察者时按 `observers` 里的顺序依次调用，后一个收到的是前一个留下的粒子列表。
-- **`step(event, volume, e, x, y, z, t)`**：在类属性 `watched` 给出的物体或槽位里每走一步调用一次；`volume` 为物体名或槽位名，`e` 为这一步沉积的能量（$\text{MeV}$），$(x, y, z)$ 为步位置的世界坐标（$\mu\text{m}$），`t` 为这一步前点的全局时间（$\text{s}$），不返回任何值。观察者通过类属性 `watched = ("pcb1", "ref", ...)` 给出要看的名字。
+- **`step(event, volume, e, x, y, z, t)`**：在类属性 `watched` 给出的物体或槽位里每走一步调用一次；`volume` 为物体名或槽位名（椭球物体内层壳 `<物体名>.shell<k>` 里的步也算该物体），`e` 为这一步沉积的能量（$\text{MeV}$），$(x, y, z)$ 为步位置的世界坐标（$\mu\text{m}$），`t` 为这一步前点的全局时间（$\text{s}$），不返回任何值。观察者通过类属性 `watched = ("pcb1", "ref", ...)` 给出要看的名字。
 - **`event(event, energies, first_times)`**：事例结束时调用一次；`energies`、`first_times` 分别为槽位名到该槽位有源层总沉积能量（$\text{MeV}$）与最早沉积时刻（$\text{s}$）的字典。返回 `False` 表示不记录这个事例（即使它满足记录条件），返回 `None` 或 `True` 不改变结果。
 
 观察者自己记下的数据留在观察者对象本身，供实验脚本在模拟结束后取用。库中自带两个现成的观察者：

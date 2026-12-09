@@ -236,6 +236,41 @@ def test_a_step_observer_sees_only_the_objects_it_watches_and_their_energy_adds_
     )
 
 
+def test_a_watched_ellipsoid_takes_the_steps_of_its_inner_shells():
+    # the outer shell is vacuum: the energy is lost in the inner shell, a
+    # volume of its own named head.shell1
+    objects = {
+        "head": {
+            "shape": "ellipsoids",
+            "shells": [
+                {"semi_axes": [10000, 10000, 100], "material": "G4_Galactic"},
+                {"semi_axes": [9000, 9000, 50], "material": "G4_WATER"},
+            ],
+        }
+    }
+    setup = _setup(
+        ["source", {"gap": 1000}, "head", {"gap": 1000}, {"slot": "ref"}], objects
+    )
+    result = _simulate(
+        _case(
+            9,
+            _beam("proton", 10.0),
+            setup,
+            {"ref": [None, None]},
+            20,
+            [["watch", ["head"]]],
+        )
+    )
+    events = result["observers"][0]["events"]
+    assert len(events) == 20
+    # the steps of the inner shell are given under the name of the object
+    assert {name for _, _, names in events for name in names} == {"head"}
+    # the proton crosses 100 um of water on the axis: 0.4567 MeV (PSTAR)
+    assert statistics.median(total for _, total, _ in events) == pytest.approx(
+        0.4567, rel=0.15, abs=0
+    )
+
+
 def test_watched_energy_of_a_slot_is_the_energy_recorded_in_it():
     setup = _setup(["source", {"gap": 500}, {"slot": "ref"}])
     result = _simulate(
