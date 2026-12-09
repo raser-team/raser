@@ -2,17 +2,24 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import numpy as np
 
-from .features import FeatureConfig, Features, _area, _leading
+from .features import FeatureConfig, Features, _area, _covered, _leading, _window
 
 
 @dataclass(frozen=True)
 class JointFeatureConfig(FeatureConfig):
     shape_ns: tuple[float, float] = (-0.5, 4.5)
     shape_samples: int = 256
+    current_noise_floor_A: float = 1e-8
+
+    def __post_init__(self):
+        super().__post_init__()
+        if not 0 < self.current_noise_floor_A < math.inf:
+            raise ValueError("Current noise floor must be a positive number of A")
 
 
 def joint_features(
@@ -23,6 +30,8 @@ def joint_features(
     Current integrals are fC. Frontend voltage integrals are explicitly mV ns
     charge proxies, requiring a separate transfer calibration for conversion.
     All pulse samples in the configured aligned window contribute to the vector.
+    The noise floor is ``current_noise_floor_A`` for current_A input and
+    ``noise_floor`` (in mV) for frontend_mV input.
     """
     n = len(signals)
     positions = np.asarray(positions_um, dtype=float)
@@ -40,6 +49,11 @@ def joint_features(
     area_factor, amplitude_scale = (
         (1e6, 1e-6) if waveform_kind == "current_A" else (1.0, 1.0)
     )
+    floor = (
+        config.current_noise_floor_A
+        if waveform_kind == "current_A"
+        else config.noise_floor
+    )
     negative, positive, amplitudes, noises, cfds, rises, axes, corrected = (
         [] for _ in range(8)
     )
@@ -56,18 +70,15 @@ def joint_features(
             raise ValueError(
                 "Finite increasing waveform times and matching samples required"
             )
-        baseline = (t >= config.baseline_ns[0]) & (t <= config.baseline_ns[1])
-        pulse = (t >= config.signal_ns[0]) & (t <= config.signal_ns[1])
+        baseline = _covered(t, config.baseline_ns)
+        pulse = _covered(t, config.signal_ns)
         if baseline.sum() < 8 or pulse.sum() < 8:
-            raise ValueError(
-                "Waveform must cover the declared baseline and signal windows"
-            )
+            raise ValueError("Baseline and signal windows need 8 samples each")
         pedestal = float(np.median(v[baseline]))
-        noise = max(
-            config.noise_floor, float(1.4826 * np.median(abs(v[baseline] - pedestal)))
-        )
+        noise = max(floor, float(1.4826 * np.median(abs(v[baseline] - pedestal))))
         v = v - pedestal
-        oriented, st = config.polarity * v[pulse], t[pulse]
+        st, sv = _window(t, v, config.signal_ns)
+        oriented = config.polarity * sv
         peak = int(np.argmax(oriented))
         amplitude = max(0.0, float(oriented[peak]))
         cfd = (
@@ -79,8 +90,8 @@ def joint_features(
         late = _leading(st, oriented, peak, 0.8) if cfd is not None else None
         cfds.append(cfd)
         rises.append(late - early if late is not None and early is not None else 0.0)
-        negative.append(area_factor * _area(np.maximum(-v[pulse], 0), st))
-        positive.append(area_factor * _area(np.maximum(v[pulse], 0), st))
+        negative.append(area_factor * _area(np.maximum(-sv, 0), st))
+        positive.append(area_factor * _area(np.maximum(sv, 0), st))
         amplitudes.append(amplitude)
         noises.append(noise)
         axes.append(t)

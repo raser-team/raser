@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from functools import partial
 from types import SimpleNamespace
 
 from raser.core.analysis.strip_angle import metrics
@@ -11,7 +12,10 @@ from raser.core.analysis.strip_angle.joint_features import (
     joint_features,
 )
 from raser.core.analysis.strip_angle.joint_strip import JointStripResponse
-from raser.core.analysis.strip_angle.response import conformal_quantile
+from raser.core.analysis.strip_angle.response import (
+    _sublevel_projection,
+    conformal_quantile,
+)
 
 POSITIONS = [[-20.0, 0.0], [0.0, 0.0]]
 
@@ -263,8 +267,9 @@ def _strip_event(q, u, event_id, rng):
     return {"event_id": event_id, "times_s": [t, t, t], "signals": signals}
 
 
-def test_a_joint_strip_response_fits_the_compact_prefix_and_predicts() -> None:
-    """StripResponse(method=joint) on extract_features(mode=joint) round trips."""
+def test_a_joint_strip_response_fits_the_compact_prefix_and_predicts(tmp_path) -> None:
+    """StripResponse(method=joint) on extract_features(mode=joint) predicts;
+    without calibration it refuses to be saved and leaves no file."""
     from raser.core.analysis.strip_angle.features import (
         FeatureConfig,
         extract_features,
@@ -312,6 +317,10 @@ def test_a_joint_strip_response_fits_the_compact_prefix_and_predicts() -> None:
     best = model.best_fit(features.values)
     assert best["slope"] == pytest.approx(0.6, abs=0.12)
     assert best["impact_um"] == pytest.approx(1.0, abs=0.35)
+    path = tmp_path / "uncalibrated.npz"
+    with pytest.raises(ValueError, match="calibrated"):
+        model.save(path)
+    assert not path.exists()
 
 
 def _metric_row(event_id):
@@ -369,3 +378,155 @@ def test_metrics_score_and_evaluate_report_the_candidates_and_coverage() -> None
     assert evaluated["accepted_fraction"] == 1.0
     assert evaluated["joint_uncertainty"]["0.95"]["joint_covered"] == 2
     assert evaluated["joint_uncertainty"]["0.95"]["joint_coverage_on_inputs"] == 1.0
+
+
+TRIANGLE = np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]])
+
+
+@pytest.mark.parametrize("scale", [1.0, 1e-3, 1e-6])
+def test_the_sublevel_projection_is_the_disk_cut_by_the_triangle(scale) -> None:
+    """With the loss scale^2 |p - c|^2, c = (0.25, 0.25), the sublevel at
+    scale^2 rho^2 is a disk of radius rho: its x range inside the triangle is
+    the point 0.25 at rho 0, [0.05, 0.45] at rho 0.2 and [0, 0.55] at rho 0.3,
+    whatever the scale."""
+    residual = (TRIANGLE - 0.25) * scale
+    for rho, expected in [(0.0, [0.25, 0.25]), (0.2, [0.05, 0.45]), (0.3, [0.0, 0.55])]:
+        projected = _sublevel_projection(TRIANGLE, residual, scale**2 * rho**2)
+        assert projected == pytest.approx(expected, rel=0, abs=1e-6)
+
+
+def _uninformative_joint_model():
+    y = np.array(
+        [(q, u) for q in [-0.8, 0.0, 0.8] for u in [-2.0, 0.0, 2.0] for _ in range(12)]
+    )
+    x = np.zeros((len(y), 18 + 2 * 8))
+    model = JointStripResponse.fit(
+        x,
+        y,
+        floors=np.full(x.shape[1], 0.02),
+        metadata={
+            "channels": ["1", "2"],
+            "feature_config": {"shape_samples": 8},
+            "training_event_ids": [],
+        },
+        usable=np.ones(len(y), dtype=bool),
+    )
+    return model, x.shape[1]
+
+
+def test_a_failed_joint_calibration_leaves_the_model_free_to_retry() -> None:
+    """20 events give the 68% and 95% cuts but not the 99% response cut; the
+    model keeps no cut and accepts a retry with 120 events."""
+    model, width = _uninformative_joint_model()
+    rng = np.random.default_rng(718)
+    for n in (20, 120):
+        labels = rng.uniform([-0.79, -1.9], [0.79, 1.9], (n, 2))
+        calibrate = partial(
+            model.calibrate,
+            np.zeros((n, width)),
+            labels,
+            usable=[True] * n,
+            event_ids=[f"{n}-{i}" for i in range(n)],
+        )
+        if n == 20:
+            with pytest.raises(ValueError, match="level 0.99"):
+                calibrate()
+            assert model.cuts == {} and model.response_cut is None
+        else:
+            calibrate()
+    assert set(model.cuts) == {"0.68", "0.95"}
+    assert model.response_cut == 0.0
+
+
+def _current_pulses(times_ns):
+    """Two noiseless -10 uA Gaussian current pulses 0.2 ns apart [A]."""
+    return [
+        -10e-6 * np.exp(-0.5 * ((times_ns - 0.8 - delay) / 0.1) ** 2)
+        for delay in (0.0, 0.2)
+    ]
+
+
+def test_a_microampere_current_pulse_is_timed_and_integrated_in_fc() -> None:
+    """Two 10 uA pulses pass the default 10 nA floor: their CFD times differ by
+    0.2 ns and each integral is 10 uA * 0.1 ns * sqrt(2 pi) = 2.5066 fC."""
+    times_ns = np.linspace(-12, 8, 2001)
+    f = joint_features(
+        [times_ns * 1e-9] * 2,
+        _current_pulses(times_ns),
+        POSITIONS,
+        config=JointFeatureConfig(),
+        waveform_kind="current_A",
+    )
+    d = f.diagnostics
+    assert f.usable
+    assert d["baseline_noise"] == [1e-8, 1e-8]
+    assert d["cfd_ns"][1] - d["cfd_ns"][0] == pytest.approx(0.2, rel=1e-6, abs=0)
+    charge = 10e-6 * 0.1e-9 * np.sqrt(2 * np.pi) * 1e15
+    assert d["negative_integrals"] == pytest.approx([charge] * 2, rel=1e-6, abs=0)
+    with pytest.raises(ValueError, match="positive number of A"):
+        JointFeatureConfig(current_noise_floor_A=0.0)
+
+
+def test_both_extractors_refuse_a_waveform_short_of_its_windows() -> None:
+    """A dense waveform over [-5, 4.85] ns misses the baseline start -10 ns and
+    the signal end 5 ns; the same pulses over [-12, 8] ns are accepted."""
+    from raser.core.analysis.strip_angle.features import (
+        FeatureConfig,
+        extract_features,
+    )
+
+    for start, stop in [(-5.0, 4.85), (-12.0, 8.0)]:
+        times_ns = np.linspace(start, stop, 2001)
+        two = _current_pulses(times_ns)
+        three = two + [two[0]]
+        run_joint = partial(
+            joint_features,
+            [times_ns * 1e-9] * 2,
+            two,
+            POSITIONS,
+            config=JointFeatureConfig(),
+            waveform_kind="current_A",
+        )
+        run_single = partial(
+            extract_features,
+            [times_ns * 1e-9] * 3,
+            [w * 1e5 for w in three],
+            POSITIONS + [[20.0, 0.0]],
+            mode="joint",
+            config=FeatureConfig(),
+        )
+        if start == -5.0:
+            for run in (run_joint, run_single):
+                with pytest.raises(ValueError, match="does not cover the window"):
+                    run()
+        else:
+            assert run_joint().usable and run_single().usable
+
+
+def test_metrics_refuse_a_non_finite_truth_candidate_or_width() -> None:
+    """A NaN candidate angle, a NaN truth or an infinite region width is an
+    error naming the event and the field, not a sample of the statistics."""
+    truth = {0: (0.2, 0.1), 1: (0.2, 0.1)}
+    records = {0: {}, 1: {}}
+    features = [SimpleNamespace(values=np.zeros(3))] * 2
+    bad = _metric_row(1)
+    bad["candidate"]["angle_deg"] = float("nan")
+    with pytest.raises(ValueError, match="event 1: candidate angle_deg"):
+        metrics.score([_metric_row(0), bad], truth, records)
+    with pytest.raises(ValueError, match="event 1: truth"):
+        metrics.score(
+            [_metric_row(0), _metric_row(1)], {**truth, 1: (np.nan, 0.1)}, records
+        )
+    wide = _metric_row(0)
+    wide["confidence_sets"]["0.68"]["total_entrance_width_um"] = float("inf")
+    with pytest.raises(ValueError, match="event 0: 0.68 region widths"):
+        metrics.evaluate(
+            {}, [wide, _metric_row(1)], features, records, truth, _ZeroLoss()
+        )
+    slipped = _metric_row(1)
+    slipped["best_fit"]["slope"] = float("nan")
+    slipped["confidence_sets"] = {}
+    with pytest.raises(ValueError, match="event 1: best_fit"):
+        metrics.evaluate(
+            {}, [_metric_row(0), slipped], features, records, truth, _ZeroLoss()
+        )

@@ -13,6 +13,7 @@ from .response import (
     StripResponse,
     _minimum,
     _sublevel_projection,
+    loss_tolerance,
     conformal_quantile,
     merge_intervals,
 )
@@ -155,10 +156,9 @@ class JointStripResponse:
             scores.append(max(0.0, at_truth - best["distance"]))
             distances.append(best["distance"])
             used.append(event_id)
-        self.cuts = {
-            str(level): conformal_quantile(scores, level) for level in JOINT_LEVELS
-        }
-        self.response_cut = conformal_quantile(distances, 0.99)
+        cuts = {str(level): conformal_quantile(scores, level) for level in JOINT_LEVELS}
+        response_cut = conformal_quantile(distances, 0.99)
+        self.cuts, self.response_cut = cuts, response_cut
         self.metadata.update(
             interval_used=len(used),
             interval_used_event_ids=used,
@@ -200,10 +200,9 @@ class JointStripResponse:
                 for shared in combinations(sorted(vertices), count):
                     key = tuple(int(v) for v in shared)
                     v = np.array(key, dtype=int)
-                    if (
-                        _minimum(self.response.parameters[v], residual[v])[1]
-                        <= limit + 1e-9
-                    ):
+                    if _minimum(self.response.parameters[v], residual[v])[
+                        1
+                    ] <= limit + loss_tolerance(residual[v], limit):
                         if key in owners:
                             parent[find(index)] = find(owners[key])
                         else:

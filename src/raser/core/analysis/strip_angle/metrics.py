@@ -9,9 +9,30 @@ import numpy as np
 from .joint_strip import JOINT_LEVELS
 
 
+def _finite(event_id, name, value, shape=()):
+    """`value` as a float array of `shape`; a wrong shape or a NaN or inf is an
+    error that names the event and the field."""
+    array = np.asarray(value, dtype=float)
+    if array.shape != shape or not np.isfinite(array).all():
+        raise ValueError(
+            f"event {event_id}: {name} must be finite with shape {shape}, got {value!r}"
+        )
+    return array
+
+
 def score(rows, truth, records):
     if not rows:
         raise ValueError("score requires at least one event row")
+    for r in rows:
+        if r["candidate"] is not None:
+            _finite(r["event_id"], "truth", truth[r["event_id"]], (2,))
+            _finite(r["event_id"], "candidate angle_deg", r["candidate"]["angle_deg"])
+            if r["candidate"]["entrance_um"] is not None:
+                _finite(
+                    r["event_id"],
+                    "candidate entrance_um",
+                    r["candidate"]["entrance_um"],
+                )
 
     def metrics(selected):
         available = [r for r in selected if r["candidate"] is not None]
@@ -76,9 +97,19 @@ def _metrics(rows, truth, *, accepted_only=False):
             "angle_tail10": None,
         }
     predicted = np.array(
-        [[r["best_fit"]["slope"], r["best_fit"]["entrance_um"]] for r in chosen]
+        [
+            _finite(
+                r["event_id"],
+                "best_fit (slope, entrance_um)",
+                [r["best_fit"]["slope"], r["best_fit"]["entrance_um"]],
+                (2,),
+            )
+            for r in chosen
+        ]
     )
-    actual = np.array([truth[r["event_id"]] for r in chosen])
+    actual = np.array(
+        [_finite(r["event_id"], "truth", truth[r["event_id"]], (2,)) for r in chosen]
+    )
     error = predicted - actual
     error[:, 0] = np.degrees(np.arctan(predicted[:, 0]) - np.arctan(actual[:, 0]))
 
@@ -117,13 +148,23 @@ def evaluate(manifest, rows, fs, truth_records, truth, model):
             if region is None:
                 continue
             available += 1
-            loss = model.loss_at(f.values, truth[r["event_id"]])
+            widths.append(
+                _finite(
+                    r["event_id"],
+                    f"{level} region widths",
+                    [
+                        region["total_angle_width_deg"],
+                        region["total_entrance_width_um"],
+                    ],
+                    (2,),
+                )
+            )
+            loss = model.loss_at(
+                f.values, _finite(r["event_id"], "truth", truth[r["event_id"]], (2,))
+            )
             ok = loss is not None and loss <= region["joint_loss_limit"] + 1e-9
             covered += int(ok)
             accepted_covered += int(ok and r["accepted"])
-            widths.append(
-                [region["total_angle_width_deg"], region["total_entrance_width_um"]]
-            )
         regions[str(level)] = {
             "input_events": len(rows),
             "with_region": available,

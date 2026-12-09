@@ -54,10 +54,15 @@ def _minimum(parameters, residual):
     return p, float(r @ r)
 
 
+def loss_tolerance(residual, limit):
+    """Rounding tolerance of a loss comparison, scaled to its own terms."""
+    return 1e-10 * max(abs(limit), float(np.max(np.sum(residual**2, axis=-1))))
+
+
 def _sublevel_projection(parameters, residual, limit):
     """Exact projection of a quadratic sublevel intersected with one simplex."""
     bounds = []
-    tolerance = 1e-10 * max(1.0, abs(limit))
+    tolerance = loss_tolerance(residual, limit)
     for i, j in combinations(range(len(parameters)), 2):
         delta = residual[j] - residual[i]
         a, b, c = (
@@ -65,14 +70,14 @@ def _sublevel_projection(parameters, residual, limit):
             float(2 * residual[i] @ delta),
             float(residual[i] @ residual[i] - limit),
         )
-        if a < 1e-24:
+        if a <= 1e-20 * float(residual[i] @ residual[i] + residual[j] @ residual[j]):
             if c <= tolerance:
                 bounds.extend([parameters[i, 0], parameters[j, 0]])
             continue
-        discriminant = b * b - 4 * a * c
-        if discriminant < -tolerance:
+        t = min(1.0, max(0.0, -b / (2 * a)))
+        if a * t * t + b * t + c > tolerance:
             continue
-        radius = math.sqrt(max(0.0, discriminant))
+        radius = math.sqrt(max(0.0, b * b - 4 * a * c))
         lo, hi = max(0.0, (-b - radius) / (2 * a)), min(1.0, (-b + radius) / (2 * a))
         if lo <= hi + 1e-12:
             bounds.extend(
@@ -82,8 +87,8 @@ def _sublevel_projection(parameters, residual, limit):
     if len(parameters) == 3:
         basis = residual[1:] - residual[0]
         information = basis @ basis.T
-        if np.linalg.eigvalsh(information).min() > 1e-12 * max(
-            1.0, float(np.linalg.norm(information))
+        if np.linalg.eigvalsh(information).min() > 1e-12 * float(
+            np.linalg.norm(information)
         ):
             inverse = np.linalg.inv(information)
             centre = -inverse @ basis @ residual[0]
@@ -464,6 +469,10 @@ class StripResponse:
         }
 
     def save(self, path):
+        if not self.cuts or self.response_cut is None:
+            raise ValueError(
+                "Only independently calibrated strip responses may be saved"
+            )
         with open(path, "xb") as stream:
             np.savez_compressed(
                 stream,

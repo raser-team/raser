@@ -61,6 +61,25 @@ def _area(values: np.ndarray, times: np.ndarray) -> float:
     return float(np.sum((values[:-1] + values[1:]) * np.diff(times) / 2.0))
 
 
+def _covered(times, window):
+    """Raise unless the time axis spans the whole declared window."""
+    lo, hi = window
+    if times[0] > lo or times[-1] < hi:
+        raise ValueError(
+            f"Waveform [{times[0]:g}, {times[-1]:g}] ns does not cover "
+            f"the window [{lo:g}, {hi:g}] ns"
+        )
+    return (times >= lo) & (times <= hi)
+
+
+def _window(times, values, window):
+    """Samples of a covered window with its ends interpolated onto the edges."""
+    lo, hi = window
+    inside = (times > lo) & (times < hi)
+    edges = np.r_[lo, times[inside], hi]
+    return edges, np.interp(edges, times, values)
+
+
 def _leading(
     times: np.ndarray, values: np.ndarray, peak: int, fraction: float
 ) -> float | None:
@@ -116,17 +135,17 @@ def extract_features(
             raise ValueError(
                 "Waveforms require finite increasing times and matching samples"
             )
-        baseline = (t >= config.baseline_ns[0]) & (t <= config.baseline_ns[1])
-        pulse = (t >= config.signal_ns[0]) & (t <= config.signal_ns[1])
+        baseline = _covered(t, config.baseline_ns)
+        pulse = _covered(t, config.signal_ns)
         if np.count_nonzero(baseline) < 8 or np.count_nonzero(pulse) < 8:
-            raise ValueError("Waveform does not cover baseline and signal windows")
+            raise ValueError("Baseline and signal windows need 8 samples each")
         pedestal = float(np.median(v[baseline]))
         noise = max(
             config.noise_floor,
             float(1.4826 * np.median(np.abs(v[baseline] - pedestal))),
         )
         corrected = v - pedestal
-        st, sv = t[pulse], corrected[pulse]
+        st, sv = _window(t, corrected, config.signal_ns)
         oriented = config.polarity * sv
         peak = int(np.argmax(oriented))
         amp = max(0.0, float(oriented[peak]))
