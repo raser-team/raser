@@ -98,6 +98,9 @@ def triplets(table):
     """The rows of the events with three strips and their L, C, R
     electrodes: (rows, left, centre, right), arrays of indices."""
     columns = table.columns
+    if columns["amplitude"].shape[1] < 3:
+        empty = np.zeros(0, dtype=np.intp)
+        return empty, empty, empty, empty
     amplitude = np.where(
         columns["above"] & np.isfinite(columns["amplitude"]),
         columns["amplitude"],

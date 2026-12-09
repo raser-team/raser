@@ -7,7 +7,7 @@ import pytest
 
 from raser.core.analysis.strip_angle import timing
 from raser.core.reconstruction.event import get_CFD50
-from raser.core.reconstruction.event_table import lobe_area
+from raser.core.reconstruction.event_table import empty_signal_event_table, lobe_area
 
 SIGMA_NS = 0.16
 DT_NS = 0.005
@@ -232,3 +232,13 @@ def test_timing_plots_refuse_no_entry_and_write_a_png(tmp_path) -> None:
     dt_png = timing.draw_dt_vs_angle(entries, tmp_path)
     assert order_png.stat().st_size > 0
     assert dt_png.stat().st_size > 0
+
+
+def test_strip_timing_of_a_table_without_electrodes_is_empty_per_fraction() -> None:
+    """A zero-row table with no electrode gives, for each fraction, no event."""
+    result = timing.strip_timing(empty_signal_event_table(fractions=[0.2, 0.5]))
+    assert set(result) == {0.2, 0.5}
+    for quantities in result.values():
+        assert all(len(v) == 0 for v in quantities.values())
+        assert quantities["dt_RL"].dtype == np.float64
+        assert np.issubdtype(quantities["events"].dtype, np.integer)
