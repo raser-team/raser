@@ -112,19 +112,30 @@ def folder_states(workflow, folder: Path, record: dict, ready=None) -> dict[str,
     return states
 
 
-def _nodes(workflow, record: dict, ready) -> dict[str, list[str]]:
-    """Per slice, its node in each job of the run of `record`; a shared
-    slice, its node once it is ready."""
+def _nodes(workflow, record: dict, ready, why: str | None) -> dict[str, list[str]]:
+    """Per slice, its node in each job of the run of `record`. A shared slice:
+    the node the run recorded it read; for a run of the current config that
+    recorded none, the node once it is ready. A run recorded before the
+    parameter tree, without the axes of its slices, has no node to show."""
     count = record.get("jobs") or 1
     found: dict[str, list[str]] = {}
-    for index in range(count):
-        for name, (_, node) in job_nodes(workflow, record, index).items():
-            found.setdefault(name, []).append(node)
+    reads = record.get("slices") or {}
+    if workflow.seeds and any(not piece.shared and "axes" not in reads.get(piece.name, {}) for piece in workflow.slices):
+        for piece in workflow.slices:
+            if not piece.shared:
+                found[piece.name] = ["unknown (legacy run)"]
+    else:
+        for index in range(count):
+            for name, (_, node) in job_nodes(workflow, record, index).items():
+                found.setdefault(name, []).append(node)
     for piece in workflow.slices:
-        if piece.shared and ready is not None:
-            place = ready(piece)
-            if place is not None:
-                found[piece.name] = [Path(place).name]
+        if not piece.shared:
+            continue
+        recorded = next((r["shared"][piece.name] for r in reads.values() if (r.get("shared") or {}).get(piece.name)), None)
+        if recorded is not None:
+            found[piece.name] = [recorded]
+        elif not why and ready is not None and (place := ready(piece)) is not None:
+            found[piece.name] = [Path(place).name]
     return found
 
 
@@ -137,7 +148,7 @@ def _folder_lines(workflow, folder: Path, record: dict, why: str | None, ready, 
         return [f"{folder}: out of date (recorded with the slices {sorted(held_in)})" + note]
     lines = [f"{folder}:" + (f" out of date ({why})" if why else "") + note, *waited_for_by(record)]
     states = folder_states(workflow, folder, record, ready)
-    node_of = _nodes(workflow, record, ready) if workflow.slices else {}
+    node_of = _nodes(workflow, record, ready, why) if workflow.slices else {}
     width = max(map(len, states), default=0) + 1  # the names in one column, whatever their length
     for piece_name, by_state in states.items():
         count = sum(len(jobs) for jobs in by_state.values())

@@ -261,3 +261,50 @@ def test_the_nodes_of_the_jobs_of_a_slice_stand_in_the_order_of_the_jobs(tmp_pat
         "field": "field_node",
         "current": ", ".join(workflow_module.job_nodes(CHAIN, record, i)["current"][1] for i in (0, 1)),
     }
+
+
+# Deliberate change: job_nodes called for every run, a run without axes stops the whole listing.
+def test_a_run_recorded_before_the_parameter_tree_is_listed_with_unknown_nodes_beside_a_new_one(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
+    root = tmp_path / "toy"
+    root.mkdir()
+    (root / "config.json").write_text(json.dumps({"workflow": "toy", "scan": {"x": [1, 2]}}))
+    legacy = _record(11, "x_1", 2)
+    legacy["slices"] = {name: {"options": {"x": 1}, "files": {}} for name in legacy["slices"]}
+    old = _run(root / "x_1" / "seed_11", legacy)
+    new = _run(root / "x_2" / "seed_22", _record(22, "x_2", 1, x=2))
+    mark(old, 0, "deposit").touch()
+
+    lines = status._lines(CHAIN, root, {})
+
+    assert lines[lines.index(f"{old}:") + 1].split()[:6] == ["deposit", "1/2", "done;", "not", "started", "[1]"]
+    assert _nodes_in(lines, old) == {"deposit": "unknown (legacy run)", "current": "unknown (legacy run)"}
+    found = workflow_module.job_nodes(CHAIN, _record(22, "x_2", 1, x=2), 0)
+    assert _nodes_in(lines, new) == {"deposit": found["deposit"][1], "current": found["current"][1]}
+
+
+# Deliberate change: the field of an out-of-date run taken from the config as it is now.
+def test_an_out_of_date_run_shows_the_field_it_recorded_not_the_one_ready_now(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
+    solved = Shared(ready=lambda options, files: f"/fields/B_{options['x']}", start=lambda kwargs, options, files: None)
+    chain = Workflow(
+        name="toy",
+        keys=("x",),
+        slices=(Slice("deposit", print), Slice("field", print, shared=solved), Slice("current", print)),
+        device=False,
+    )
+    root = tmp_path / "toy"
+    root.mkdir()
+    (root / "config.json").write_text(json.dumps({"workflow": "toy", "set": {"x": 2}}))
+    record = _record(11, "", 1)
+    record["slices"]["field"] = record["slices"]["current"] = {**record["slices"]["deposit"], "shared": {"field": "A"}}
+    folder = _run(root / "seed_11", record)
+
+    lines = status._lines(chain, root, {})
+
+    assert lines[0].startswith(f"{folder}: out of date")
+    found = workflow_module.job_nodes(chain, record, 0)
+    assert found["current"][0]["upstream"]["field"] == "A"
+    assert _nodes_in(lines, folder) == {"deposit": found["deposit"][1], "field": "A", "current": found["current"][1]}
