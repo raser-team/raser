@@ -22,7 +22,7 @@ FIELD = (
 class _Field:
     """A uniform field stored in x and z, so that the gain is taken along the paths."""
 
-    axes = ("x", "z")
+    axes: tuple[str, ...] = ("x", "z")
     cells_either_side = 0
     interfaces: tuple[float, ...] = ()
 
