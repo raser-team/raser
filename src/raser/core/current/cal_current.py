@@ -805,8 +805,10 @@ class CalCurrentGain(CalCurrent):
                 active_pairs = initial_pairs
                 pending_pairs = 0.0
                 pending_peak_alpha = 0.0
-                path_emitted = 0.0
-                last_emit_count = 0
+                # Completed groups on this path: (segment, pairs, tail_candidate).
+                # Threshold flushes are never folded; zone-boundary and end-of-path
+                # tails smaller than 1e-6 of the path total fold into a neighbor.
+                path_groups: list[tuple[tuple[float, ...], float, bool]] = []
                 # The steps the pending pairs grew on, with how many on each.
                 pending: list[tuple[tuple[float, ...], float]] = []
                 if active_pairs <= 0:
@@ -816,25 +818,11 @@ class CalCurrentGain(CalCurrent):
                 remaining = carrier_system.remaining[carrier_idx]
                 untrapped = np.ones(len(path) - 1) if remaining is None else remaining / carrier_system.carriers[carrier_idx]
 
-                def flush_pending(*, final: bool = False, fold_tail: bool = True) -> None:
-                    nonlocal pending_pairs, pending, pending_peak_alpha, path_emitted, last_emit_count
+                def close_pending(*, tail_candidate: bool) -> None:
+                    nonlocal pending_pairs, pending, pending_peak_alpha
                     if pending_pairs <= 0:
                         return
-                    if fold_tail and path_emitted > 0 and pending_pairs < 1e-6 * path_emitted:
-                        # Fold negligible low-field tail charge into the last emitted cluster
-                        # on this path to preserve total charge without wasting clusters.
-                        share_per_slice = pending_pairs / last_emit_count
-                        for idx in range(len(gain_pairs) - last_emit_count, len(gain_pairs)):
-                            gain_pairs[idx] += share_per_slice
-                        path_emitted += pending_pairs
-                    elif path_emitted > 0 or pending_pairs >= 1e-6 * initial_pairs:
-                        emit(where_grown(pending), pending_pairs)
-                        path_emitted += pending_pairs
-                        last_emit_count = emit_slices
-                    elif not final:
-                        # Before the first emission on this path, keep accumulating sub-ppm
-                        # growth until the path either reaches 1e-6 * initial_pairs or ends.
-                        return
+                    path_groups.append((where_grown(pending), pending_pairs, tail_candidate))
                     pending_pairs = 0.0
                     pending = []
                     pending_peak_alpha = 0.0
@@ -860,29 +848,15 @@ class CalCurrentGain(CalCurrent):
 
                         growth = active_pairs * math.expm1(exponent)
                         new_pairs = growth * share
-                        # Flush when leaving a high-field gain zone (zero growth or alpha drops
-                        # by >= 1e3 from the group peak). When entering a gain zone from a
-                        # low-field tail (alpha jumps >= 1e3), fold a negligible pre-layer tail
-                        # into the incoming segment (or previous emission) so segment span and
-                        # total charge are both preserved.
+                        # Close a pending group when leaving a gain zone (zero growth or
+                        # alpha drops by >= 1e3 from the group peak) or entering one from
+                        # a low-field zone (alpha jumps >= 1e3) so separated layers never merge.
                         if pending_pairs > 0 and (
-                            new_pairs <= 0 or alpha < 1e-3 * pending_peak_alpha
+                            new_pairs <= 0
+                            or alpha < 1e-3 * pending_peak_alpha
+                            or (pending_peak_alpha > 0 and alpha > 1e3 * pending_peak_alpha)
                         ):
-                            flush_pending()
-                        elif (
-                            pending_pairs > 0
-                            and pending_peak_alpha > 0
-                            and alpha > 1e3 * pending_peak_alpha
-                        ):
-                            if path_emitted > 0:
-                                flush_pending()
-                            elif pending_pairs < 1e-6 * new_pairs:
-                                new_pairs += pending_pairs
-                                pending_pairs = 0.0
-                                pending = []
-                                pending_peak_alpha = 0.0
-                            else:
-                                flush_pending()
+                            close_pending(tail_candidate=True)
                         if new_pairs > 0:
                             active_pairs += growth
                             pending_pairs += new_pairs
@@ -890,9 +864,32 @@ class CalCurrentGain(CalCurrent):
                             segment = (*(point0 + first * move), *(point0 + last * move))
                             pending.append((segment, new_pairs))
                             if pending_pairs >= min_pairs:
-                                flush_pending(fold_tail=False)
+                                close_pending(tail_candidate=False)
 
-                flush_pending(final=True)
+                close_pending(tail_candidate=True)
+                path_total = sum(pairs for _, pairs, _ in path_groups)
+                if path_total < 1e-6 * initial_pairs:
+                    continue
+                emitted: list[tuple[tuple[float, ...], float]] = []
+                deferred_tail = 0.0
+                for segment, pairs, tail_candidate in path_groups:
+                    if tail_candidate and pairs < 1e-6 * path_total:
+                        if emitted:
+                            prev_seg, prev_pairs = emitted[-1]
+                            emitted[-1] = (prev_seg, prev_pairs + pairs)
+                        else:
+                            deferred_tail += pairs
+                    else:
+                        emitted.append((segment, pairs + deferred_tail))
+                        deferred_tail = 0.0
+                if deferred_tail > 0:
+                    if emitted:
+                        prev_seg, prev_pairs = emitted[-1]
+                        emitted[-1] = (prev_seg, prev_pairs + deferred_tail)
+                    else:
+                        emitted = [(segment, pairs) for segment, pairs, _ in path_groups]
+                for segment, pairs in emitted:
+                    emit(segment, pairs)
 
         logger.info("local gain emitted segments: %d", (len(gain_starts) - num_starts) // emit_slices)
 

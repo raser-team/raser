@@ -238,6 +238,56 @@ def test_local_gain_suppresses_pure_weak_field_sub_ppm_path() -> None:
     assert current.gain_current.hole_system is None
 
 
+class _ModerateTwoLayers(_Field):
+    """Two moderate 67 kV/cm layers (30-31 and 10-12 um) separated by 40 kV/cm."""
+
+    interfaces = (10.0, 12.0, 30.0, 31.0)
+
+    def get_e_field(self, x, y, z):
+        return (0.0, 0.0, 67000.0 if 10.0 < z < 12.0 or 30.0 < z < 31.0 else 40000.0)
+
+
+# Deliberate change: keeping sub-ppm Layer 1 segments inside the same pending list
+# across the low-field gap so Layer 1 and Layer 2 collapse into a gap centroid.
+@pytest.mark.parametrize(
+    ("initial_pairs", "threshold", "dt"),
+    [
+        (1.0, 0.05, 5e-12),
+        (1.0, 0.05, 20e-12),
+        (1e6, 0.05, 5e-12),
+        (1e6, 0.05, 20e-12),
+        (1.0, 0.0, 5e-12),
+    ],
+)
+def test_local_gain_does_not_merge_sub_ppm_first_layer_into_gap(
+    monkeypatch, initial_pairs: float, threshold: float, dt: float
+) -> None:
+    monkeypatch.setitem(cal_current.delta_t, 2, dt)
+    current = CalCurrent(
+        _device(gain_pair_threshold=threshold),
+        _ModerateTwoLayers(),
+        [initial_pairs],
+        [[50.0, 50.0, 50.0, 0.0]],
+        diffusion=False,
+    )
+    gain = current.gain_current.hole_system
+    assert gain is not None
+    births = [(float(path[0][2]), float(q)) for path, q in zip(gain.paths, gain.carriers)]
+    alpha = Material("Si", avalanche_model="vanOverstraeten").cal_coefficient
+    a_hi = alpha(67000.0, -1, 300.0)
+    a_lo = alpha(40000.0, -1, 300.0)
+    expected_total = initial_pairs * math.expm1((3.0 * a_hi + 47.0 * a_lo) * 1e-4)
+    expected_layer1 = initial_pairs * math.expm1(a_hi * 1.0e-4)
+    expected_layer2 = initial_pairs * math.expm1(a_hi * 2.0e-4)
+    layer1_q = sum(q for z, q in births if 30.0 <= z <= 31.0)
+    gap_q = sum(q for z, q in births if 12.0 < z < 30.0)
+    layer2_q = sum(q for z, q in births if 10.0 <= z <= 12.0)
+    assert sum(q for _, q in births) == pytest.approx(expected_total, rel=1e-6)
+    assert layer1_q == pytest.approx(expected_layer1, rel=1e-4)
+    assert layer2_q == pytest.approx(expected_layer2, rel=1e-4)
+    assert gap_q / expected_total < 1e-4
+
+
 class _Trapping(_Field):
     """Electrons and holes trapped at 2e9 /s everywhere."""
 
