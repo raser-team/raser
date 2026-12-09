@@ -687,6 +687,18 @@ class Chain(Experiment):
     validate = None
 
     @classmethod
+    def check(cls) -> None:
+        """Refuse also an experiment that declares reconstruction.hits and
+        keeps the analysis of the chain, which times the waveforms of one
+        table per position and reads neither deposit nor charge hits."""
+        super().check()
+        if "reconstruction.hits" in cls.own_keys and cls.analysis is analyse:
+            raise ValueError(
+                f"{cls.name}: it declares reconstruction.hits and keeps the analysis of the chain, which times "
+                "waveforms only; give it its own analysis, or analysis = None for none"
+            )
+
+    @classmethod
     def build(cls) -> Workflow:
         devices = cls.table()
         direct_edep = cls.direct_edep_slots()
@@ -698,6 +710,7 @@ class Chain(Experiment):
             pieces = expand(None, application=True)
         else:
             pieces = SLICES
+        stages = {piece.name.split(".", 1)[0] for piece in pieces}
         return Workflow(
             name=cls.name,
             keys=(
@@ -708,7 +721,8 @@ class Chain(Experiment):
             sections=SECTIONS,
             scanned=SCANNED,
             slots=SLOTS,
-            components=COMPONENTS,
+            # the files the slices of the experiment read: none of the digitizer without one
+            components={kind: key for kind, key in COMPONENTS.items() if key.split(".", 1)[0] in stages},
             nullable=nullable_of(devices, direct_edep, hits=declared),
             readers=READERS,
             derived=DERIVED,

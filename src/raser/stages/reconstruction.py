@@ -180,8 +180,9 @@ def run(kwargs, position=None, slot=ONE, hits=None):
     charge_threshold_fC, joined as `table_from_charges` joins them; a
     position that left no current file leaves no file and {"events": 0}.
 
-    "deposit": no waveform is read: the table is the pixels of the slot
-    `slot` that the deposits lie in, as `table_from_deposits` finds them."""
+    "deposit": no waveform is read: the table is the pixels that the
+    deposits of the position lie in, as `table_from_deposits` finds them;
+    deposits labelled by no position are those of the slot `slot`."""
     name = "reconstruction" if position is None else f"reconstruction.{position}"
     suffix = "" if position is None else f".{position}"
     settings = (kwargs.get("_files") or {}).get("device")
@@ -189,10 +190,11 @@ def run(kwargs, position=None, slot=ONE, hits=None):
     if hits not in (None, "signal", "charge", "deposit"):
         raise ValueError(f"hits = {hits!r}: one of deposit, charge, signal")
     if hits == "deposit":
-        write_event_table(
-            output(kwargs, name),
-            table_from_deposits(read_deposits(output(kwargs, "deposit")), slot, device),
-        )
+        deposits = read_deposits(output(kwargs, "deposit"))
+        # The deposits of the position, as current.<position> takes them; or,
+        # when no step is labelled by a position, those of the slot it shares.
+        labelled = position is not None and any(position in record.detector for record in deposits.events)
+        write_event_table(output(kwargs, name), table_from_deposits(deposits, position if labelled else slot, device))
         return None
     if hits == "charge":
         currents = output(kwargs, f"current{suffix}")

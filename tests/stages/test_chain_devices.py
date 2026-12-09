@@ -1170,3 +1170,59 @@ def test_a_point_whose_field_another_command_makes_is_a_failure_on_the_cluster_t
     printed = capsys.readouterr().out
     assert "run the command again when it is done" in printed
     assert "by themselves" not in printed
+
+
+# Deliberate mistake that turns this red: the workflow of every chain names
+# the components of all the stages, the digitizer of a chain without one too.
+def test_an_application_whose_slots_only_record_deposits_runs_with_no_digitizer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class Calorimeters(chain.Chain):
+        name = "calorimeters_only"
+        application = True
+        devices = {"front": Slot(REFERENCE, "cal_a", direct_edep=True), "back": Slot(REFERENCE, "cal_b", direct_edep=True)}
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(workflow, "_commit", lambda: "abc")
+    read: list[str] = []
+
+    def device_json(name: str) -> dict[str, Any]:
+        read.append(name)
+        return {"det_name": name, "direct_edep": True}
+
+    monkeypatch.setattr(workflow, "device_json", device_json)
+    workflow_ = Calorimeters.workflow()
+    settings = {key: value for key, value in TRACK_SETTINGS.items() if key in workflow_.keys}
+    held = {"workflow": workflow_.name, "set": {**dict.fromkeys(workflow_.keys), **settings}, "scan": {}}
+    (tmp_path / "config.json").write_text(json.dumps(written_config(workflow_, held)))
+
+    execute(workflow_, _kwargs(det_name=None, _application=True, dry_run=True))
+
+    assert workflow_.components == {"g4setup": "deposit.g4setup"}
+    assert {"cal_a", "cal_b"} <= set(read)
+    assert "deposit" in capsys.readouterr().out
+
+
+def test_an_experiment_that_declares_hits_and_keeps_the_analysis_of_the_chain_is_refused() -> None:
+    class Waveforms(chain.Chain):
+        name = "hits_kept_analysis"
+        own_keys = ("reconstruction.hits",)
+
+    class Nothing(chain.Chain):
+        name = "hits_no_analysis"
+        own_keys = ("reconstruction.hits",)
+        analysis = None
+
+    with pytest.raises(ValueError, match="hits_kept_analysis: it declares reconstruction.hits and keeps the analysis of the chain"):
+        Waveforms.workflow()
+    assert Nothing.workflow().analysis is None
+    assert Track.workflow().analysis is not chain.analyse
+
+
+def test_a_position_in_two_slots_is_refused() -> None:
+    class Twice(chain.Chain):
+        name = "twice"
+        devices = {"A": Slot(positions=("same",)), "B": Slot(REFERENCE, "devB", positions=("same",))}
+
+    with pytest.raises(ValueError, match="twice: the position same is in the slots A and B"):
+        Twice.workflow()

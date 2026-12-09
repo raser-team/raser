@@ -128,6 +128,7 @@ class Tracker(chain.Chain):
     name = "mixed_tracker"
     devices = {"dut": Slot(positions=("front", "rear")), "ref": Slot(REFERENCE, "refpix")}
     own_keys = ("reconstruction.hits",)
+    analysis = None
 
 
 class Plain(chain.Chain):
@@ -137,6 +138,7 @@ class Plain(chain.Chain):
 class Single(chain.Chain):
     name = "single_tracker"
     own_keys = ("reconstruction.hits",)
+    analysis = None
 
 
 # Deliberate mistake that turns this red: build adds hits_keys_of to the keys
@@ -301,3 +303,33 @@ def test_the_timing_of_a_point_refuses_hits_that_are_not_waveforms(tmp_path: Pat
 
     with pytest.raises(ValueError, match=f"job 0 in .*: hits = '{hits}'; waveform timing requires hits = 'signal'"):
         point_tables([(tmp_path, {"reconstruction.p": "n1"})], "p")
+
+
+# Deliberate mistake that turns this red: the deposits of a position taken
+# by the label of its slot, as before.
+def test_deposit_hits_of_two_positions_of_one_slot_are_the_steps_of_each(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from raser.core.deposit.deposits import Deposits
+    from raser.core.deposit.deposits import EventDeposits
+    from raser.core.deposit.deposits import write_deposits
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "Pixel").mkdir()
+    (tmp_path / "Pixel" / "device.json").write_text(json.dumps(_pixel_device("Pixel")))
+    steps = EventDeposits(1, ["front", "rear"], [10.0, 80.0], [30.0, 170.0], [5.0, 5.0], [0.0, 0.0], [0.05, 0.05], pairs=[100.0, 100.0])
+    write_deposits(str(tmp_path / "deposit.h5"), Deposits(1, {}, "any", None, [steps]))
+    kwargs = {
+        "det_name": "Pixel",
+        "_files": {"device": _pixel_device("Pixel")},
+        "_node_paths": {"deposit": str(tmp_path), "reconstruction.front": str(tmp_path), "reconstruction.rear": str(tmp_path)},
+    }
+
+    centres = {}
+    for position in ("front", "rear"):
+        assert reconstruction.run(kwargs, position, slot="dut", hits="deposit") is None
+        table = read_event_table(tmp_path / f"reconstruction.{position}.h5")
+        assert table.columns["clusters"].tolist() == [1]
+        centres[position] = (float(table.columns["cluster_x"][0]), float(table.columns["cluster_y"][0]))
+    # pixel (0, 0) and pixel (3, 3) of the 25 x 50 um pitch
+    assert centres == {"front": (12.5, 25.0), "rear": (87.5, 175.0)}

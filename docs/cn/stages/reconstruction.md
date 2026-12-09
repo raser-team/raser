@@ -98,7 +98,7 @@ raser reco work/my-PiN/signal
 
 ### 单作业重建（`reconstruction.run` 与 `reconstruct`）
 
-实验的 `reconstruction.hits` 为 `"deposit"` 时（见[跑整链的实验类](README.md#跑整链的实验类)），本环节不读波形，下面几步都不做：读本作业的 `deposit.h5`，对这个位置所属的槽位调用[事件重建（`core/reconstruction`）](../core/reconstruction.md)的 `table_from_deposits`，把事件表写进 `reconstruction.h5`。为 `"charge"` 时同样不读波形：读本位置的 `current.h5`（多位置为 `current.<位置>.h5`），对这块像素器件调用 `table_from_charges`，阈值从 $\text{fC}$ 乘 `1e-15` 换成 $\text{C}$；该位置本作业没有电流文件时记 `0` 个事例。
+实验的 `reconstruction.hits` 为 `"deposit"` 时（见[跑整链的实验类](README.md#跑整链的实验类)），本环节不读波形，下面几步都不做：读本作业的 `deposit.h5`，取沉积步标为这个位置的能损（没有一步标为这个位置时，取它所属槽位的，即同一槽位各位置共用的能损），调用[事件重建（`core/reconstruction`）](../core/reconstruction.md)的 `table_from_deposits`，把事件表写进 `reconstruction.h5`。为 `"charge"` 时同样不读波形：读本位置的 `current.h5`（多位置为 `current.<位置>.h5`），对这块像素器件调用 `table_from_charges`，阈值从 $\text{fC}$ 乘 `1e-15` 换成 $\text{C}$；该位置本作业没有电流文件时记 `0` 个事例。
 
 1. **多位置预检**：给了位置且该位置本作业没有输入波形时，直接返回 `{"events": 0}`。
 2. **调用重建**：`reconstruct(数字波形, 被记录事例, 输出事件表, float(threshold), float(amplitude_threshold), tuple(float(part) for part in fractions), edge)`。
@@ -164,6 +164,18 @@ raser reco work/my-PiN/signal
 | `reconstruction.hits` | 这份示例没有这个键（只有声明了它的实验有，`telescope` 示例写 `"signal"`） | 无 | 击中从哪里来：`"signal"` 读 `trigger` 记录的数字波形；`"charge"` 读 `current` 节点，净电荷按事例总净电荷的符号翻正后达到 `charge_threshold_fC` 的像素记为过阈；`"deposit"` 直接读 `deposit` 节点，沉积了电子-空穴对的像素记为过阈；声明了它的实验缺了报错 |
 | `reconstruction.<位置>.hits` | 无 | 无 | 声明了 `reconstruction.hits` 且信号位置多于 `1` 个的实验才有：这个位置自己的击中来源，取值同上；`null` 时沿用 `reconstruction.hits` |
 | `reconstruction.charge_threshold_fC`、`reconstruction.seed_charge_threshold_fC` | 无 | $\text{fC}$ | 声明了 `reconstruction.hits` 的实验才有，只给 `"charge"` 的位置：像素过阈与团簇种子的净电荷阈值；有位置取 `"charge"` 时须为有限数、前者大于 `0`、后者不小于前者，否则开跑前报错，没有位置取 `"charge"` 时可为 `null` |
+
+位置自己的击中来源在 `reconstruction` 段里写成以位置名开头的一个键 `"<位置>.hits"`，不写成嵌套对象；省略或写 `null` 时沿用 `hits`。下面这段让位置 `rear` 读净电荷、位置 `front` 沿用 `"deposit"`（`reconstruction` 段的其余设置照常写）。声明了 `reconstruction.hits` 的实验要给自己的 `analysis`，见[跑整链的实验类](README.md#跑整链的实验类)。
+
+```json
+"reconstruction": {
+  "hits": "deposit",
+  "rear.hits": "charge",
+  "front.hits": null,
+  "charge_threshold_fC": 0.5,
+  "seed_charge_threshold_fC": 1.0
+}
+```
 
 `reconstruction` 段属于分析参数：在 `config.json` 的 `reconstruction` 段里把 `fractions` 写成列表就是该参数自身的取值，不会展开为扫描点。
 

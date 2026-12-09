@@ -56,7 +56,8 @@ class Experiment:
         """Refuse a declaration that names no command or whose slots are not
         slots: a name of letters, digits, _ and -, a role of ROLES, a device
         for each reference and none for a tested slot, and one tested slot at
-        least unless this is an application whose slots are all references."""
+        least unless this is an application whose slots are all references.
+        No position is in two slots."""
         if not cls.name:
             raise ValueError(
                 f"{cls.__name__}: an experiment has a name, its command word"
@@ -83,6 +84,16 @@ class Experiment:
             raise ValueError(
                 f"{cls.name}: no slot is tested; the device of the command takes the tested slots"
             )
+        # A position names the slices of its stages: it is in one slot only.
+        seen: dict = {}
+        for slot, held in cls.devices.items():
+            for position in held.positions or (slot,):
+                if position in seen:
+                    raise ValueError(
+                        f"{cls.name}: the position {position} is in the slots {seen[position]} and {slot}; "
+                        "a position is in one slot"
+                    )
+                seen[position] = slot
 
     @classmethod
     def tested(cls) -> tuple:

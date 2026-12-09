@@ -98,7 +98,7 @@ The constants below are hardcoded in module source code:
 
 ### Single-Job Reconstruction (`reconstruction.run` and `reconstruct`)
 
-When `reconstruction.hits` of the experiment is `"deposit"` (see [Experiment classes that run the chain](README.md#experiment-classes-that-run-the-chain)), this stage reads no waveform and none of the steps below are done: it reads `deposit.h5` of the job, calls `table_from_deposits` of [Event reconstruction (`core/reconstruction`)](../core/reconstruction.md) for the slot this position belongs to, and writes the event table to `reconstruction.h5`. With `"charge"` it reads no waveform either: it reads `current.h5` of this position (`current.<position>.h5` with several positions), calls `table_from_charges` for the pixel device, with the thresholds converted from $\text{fC}$ to $\text{C}$ by `1e-15`; a position with no current file in the job records `0` events.
+When `reconstruction.hits` of the experiment is `"deposit"` (see [Experiment classes that run the chain](README.md#experiment-classes-that-run-the-chain)), this stage reads no waveform and none of the steps below are done: it reads `deposit.h5` of the job, takes the steps labelled with this position (or, when no step is, those of the slot it belongs to, shared by the positions of the slot), calls `table_from_deposits` of [Event reconstruction (`core/reconstruction`)](../core/reconstruction.md) on them, and writes the event table to `reconstruction.h5`. With `"charge"` it reads no waveform either: it reads `current.h5` of this position (`current.<position>.h5` with several positions), calls `table_from_charges` for the pixel device, with the thresholds converted from $\text{fC}$ to $\text{C}$ by `1e-15`; a position with no current file in the job records `0` events.
 
 1. **Multi-position pre-check**: When a position is given and that position has no input waveform in the current job, return `{"events": 0}` immediately.
 2. **Invoke reconstruction**: `reconstruct(digital_waveforms, recorded_events, output_event_table, float(threshold), float(amplitude_threshold), tuple(float(part) for part in fractions), edge)`.
@@ -164,6 +164,18 @@ Only the keys listed below are configurable in this stage; millivolt-to-volt con
 | `reconstruction.hits` | Not in this example (only an experiment that declares it has it; the `telescope` example writes `"signal"`) | None | Where the hits come from: `"signal"` reads the digitized waveforms recorded by `trigger`; `"charge"` reads the `current` node, and a pixel whose net charge, turned to the sign of the event's total net charge, reaches `charge_threshold_fC` counts as over threshold; `"deposit"` reads the `deposit` node directly, and a pixel with electron-hole pairs counts as over threshold; an experiment that declares it and lacks it is refused |
 | `reconstruction.<position>.hits` | None | None | Only of an experiment that declares `reconstruction.hits` and has more than `1` signal position: where the hits of this position come from, as above; `null` takes `reconstruction.hits` |
 | `reconstruction.charge_threshold_fC`, `reconstruction.seed_charge_threshold_fC` | None | $\text{fC}$ | Only of an experiment that declares `reconstruction.hits`, read by `"charge"` positions only: the net-charge thresholds of a fired pixel and of a cluster seed; when a position takes `"charge"` they must be finite, the first above `0` and the second not below it, or the run is refused before it starts; with no `"charge"` position they may be `null` |
+
+The hits of one position are one key of the `reconstruction` section that begins with the name of the position, `"<position>.hits"`, not a nested object; omitted or `null`, it inherits `hits`. The section below has position `rear` read the net charge and position `front` inherit `"deposit"` (the other settings of the section are written as usual). An experiment that declares `reconstruction.hits` gives its own `analysis`; see [Experiment classes that run the chain](README.md#experiment-classes-that-run-the-chain).
+
+```json
+"reconstruction": {
+  "hits": "deposit",
+  "rear.hits": "charge",
+  "front.hits": null,
+  "charge_threshold_fC": 0.5,
+  "seed_charge_threshold_fC": 1.0
+}
+```
 
 Settings for upstream stages live in their own sections; see [Energy Deposition Stage (`stages/deposit`)](deposit.md), [Carrier Transport and Induced Current Stage (`stages/current`)](current.md), [Electronics Readout Stage (`stages/readout`)](readout.md), [Digitization Stage (`stages/digitizer`)](digitizer.md), and [Trigger Stage (`stages/trigger`)](trigger.md). Shared run parameters (`-s`, `--seed`, `-b`, `-t`, `-mem`, `--dry-run`) are documented in [Command-Line Interface (`raser`)](../cli.md) and [Experiments, Scan Points, and Seeds](../lifecycle/experiments.md).
 
