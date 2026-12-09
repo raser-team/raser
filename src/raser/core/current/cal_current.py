@@ -15,7 +15,7 @@ import numpy as np
 import ROOT
 
 from ..model.material import Material
-from .drift import Cluster, Drifted, advance, induced_charges, max_drift_time_of, surviving, surviving_at
+from .drift import Cluster, Drifted, advance, induced_charges, max_drift_time_of, surviving_and_ends, surviving_at
 from .trapping import Trapping
 from . import draw
 from .draw_drift_path import draw_drift_path
@@ -231,11 +231,10 @@ class CalCurrent:
             self.gain_current: CalCurrentGain = gain
 
         # the window reaches the stop of the last cluster, those of the gain included
-        self.set_window(
-            [self.electron_system, self.hole_system]
-            + ([] if gain is None else [gain.electron_system, gain.hole_system]),
-            self.window_padding(),
-        )
+        systems = [self.electron_system, self.hole_system]
+        if gain is not None:
+            systems.extend((gain.electron_system, gain.hole_system))
+        self.set_window(systems, self.window_padding())
 
         # the currents: arrays (read_ele_num, n_bin + 2) in A; the first and last columns hold the parts before and after the time window, which stay empty
         hole_bins = self.binned(my_d, my_f, self.hole_system)
@@ -269,10 +268,7 @@ class CalCurrent:
             fill_histogram(self.sum_cu[i], sum_bins[i])
 
         if not self.keep_drift_paths:
-            gained: CalCurrent = self.gain_current if hasattr(self, "gain_current") else self
-            for carrier_system in (
-                self.electron_system, self.hole_system, gained.electron_system, gained.hole_system
-            ):
+            for carrier_system in systems:
                 if carrier_system is not None:
                     carrier_system.paths = []
                     carrier_system.remaining = []
@@ -327,6 +323,7 @@ class CalCurrent:
 
     def drift_all(self, my_d, my_f, starts, carriers):
         """Drift a cluster from each of `starts` (x, y, z [um], t [s]); None without any."""
+        trapping = Trapping.from_device(my_d)
         if not starts:
             return None
         mobility = Material(my_d.material, mobility_model=my_d.mobility_model).cal_mobility
@@ -338,34 +335,35 @@ class CalCurrent:
             # an array as soon as it stops: the list of points takes about
             # six times the memory, too much to keep for every cluster at once
             cluster.path = np.array(cluster.path)
-        # the carriers not yet trapped along each path, taken once here for
-        # every use: the induced current and the gain
-        trapping = Trapping.from_device(my_d)
-        remaining = [
-            surviving(cluster.path, cluster.carriers, my_f, trapping) if trapping.active else None
-            for cluster in clusters
-        ]
+        # Reuse the step means for current and gain, and retain the last count for stop tallies.
+        remaining: list[np.ndarray | None] = [None] * len(clusters)
+        end_remaining: list[float] | None = [] if trapping.active else None
+        if end_remaining is not None:
+            for i, cluster in enumerate(clusters):
+                remaining[i], step_end = surviving_and_ends(cluster.path, cluster.carriers, my_f, trapping)
+                end_remaining.append(float(step_end[-1]) if len(step_end) else cluster.carriers)
         return Drifted(
             list(carriers),
             [cluster.path for cluster in clusters],
             [cluster.reason for cluster in clusters],
             remaining,
+            end_remaining,
         )
 
     def count_ends(self):
         """For each reason the clusters stopped for, how many and their
-        carriers when they stopped, without sign and not yet trapped:
+        carriers when they stopped, without sign:
         {reason: [clusters, carriers]}."""
         ends: dict[str, list[float]] = {}
         for carrier_system in (self.electron_system, self.hole_system):
             if carrier_system is not None:
-                for reason, carriers, remaining in zip(
-                    carrier_system.reasons, carrier_system.carriers, carrier_system.remaining
-                ):
+                stopped = carrier_system.end_remaining
+                if stopped is None:
+                    stopped = carrier_system.carriers
+                for reason, carriers in zip(carrier_system.reasons, stopped, strict=True):
                     count = ends.setdefault(reason, [0, 0.0])
                     count[0] += 1
-                    # as they were when they stopped
-                    count[1] += abs(carriers if remaining is None or not len(remaining) else remaining[-1])
+                    count[1] += abs(carriers)
         return ends
 
     def first_without_field(self):
@@ -540,7 +538,7 @@ class CalCurrentGain(CalCurrent):
                 if not trapping.active:
                     arriving = carriers
                 elif trapping.mode == "stochastic":
-                    # the one realisation of the drift, at the middle of the step
+                    # reuse the step average from the drift's stochastic realisation
                     arriving = remaining[step]
                 else:
                     arriving = surviving_at(path, carriers, my_f, step, fraction, trapping)
@@ -605,7 +603,7 @@ class CalCurrentGain(CalCurrent):
                 if active_pairs <= 0:
                     continue
                 charge_sign = -1 if carrier_system.carriers[carrier_idx] < 0 else 1
-                # the share of the cluster not yet trapped, at the middle of each step
+                # the share of the cluster still mobile, averaged over each step
                 remaining = carrier_system.remaining[carrier_idx]
                 untrapped = np.ones(len(path) - 1) if remaining is None else remaining / carrier_system.carriers[carrier_idx]
                 for point0, point1, share in zip(path[:-1], path[1:], untrapped):

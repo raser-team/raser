@@ -52,27 +52,23 @@ where:
 - $N_0$: initial signed carrier count at time $t_0$ ($\text{s}$) (dimensionless);
 - $\Gamma(\mathbf{r})$: carrier trapping rate at position $\mathbf{r}$ ($\mu\text{m}$), $\text{s}^{-1}$, provided by `DevsimField.get_trap_e` (electrons) and `DevsimField.get_trap_h` (holes) in [field.md](field.md).
 
-Trapping, release, and lifetime decay are set by the following device keys, whose notation is given in [Keys Read from the Device File](#keys-read-from-the-device-file):
+Trapping and lifetime decay are set by the following device keys, whose notation is given in [Keys Read from the Device File](#keys-read-from-the-device-file):
 
 - When `enable_trapping` is true, carriers are trapped at the field's trapping rate $\Gamma$; when false, $\Gamma = 0$; the name of `irradiation_model` plays no part. When the key is absent the former rule holds: trapping occurs if `irradiation_model` is not `None`, and not otherwise.
 - When `enable_lifetime_decay` is true, finite-lifetime decay is added, with the lifetime $\tau$ of electrons and holes taken from `electron_lifetime` and `hole_lifetime` ($\text{s}$); both keys must be written. The default is false.
-- The `trapping_model` block gives `mode`, the release times, the trapping-rate scale, and the spatial variation; defaults are `"deterministic"`, no release, scale $1$, and no spatial variation.
+- The `trapping_model` block gives `mode`, the trapping-rate scale, and the spatial variation; defaults are `"deterministic"`, scale $1$, and no spatial variation. The retired keys `electron_release_time` and `hole_release_time` raise `ValueError` at the top level of the device file or inside `trapping_model`.
 
 The total rate at which a carrier leaves free motion is
 
 $$\Lambda(\mathbf{r}) = s\, f(\mathbf{r})\, \Gamma(\mathbf{r}) + \frac{1}{\tau}$$
 
-where $s$ is the scale of that carrier in `trapping_rate_scale` (default $1$), $f(\mathbf{r})$ is the spatial-variation factor ($1$ when not enabled), and $1/\tau$ is included only when `enable_lifetime_decay` is true; the first term is $0$ when `enable_trapping` is false.
+where $s$ is the scale of that carrier in `trapping_rate_scale` (default $1$), $f(\mathbf{r})$ is the spatial-variation factor ($1$ when not enabled), and $1/\tau$ is included only when `enable_lifetime_decay` is true; the first term is $0$ when `enable_trapping` is false. The raw trapping rate read from the field, the scale $s$, and the spatial-variation factor $f(\mathbf{r})$ are each checked to be finite and $\ge 0$ before they multiply, raising `ValueError` otherwise. Scalars must be real numbers and time intervals are rejected, so a scale of $0$ does not hide a negative raw rate.
 
-With `mode` `"deterministic"` (default), the surviving number is the mean, Eq. (4) with $\Lambda$ in place of $\Gamma$: $N(t) = N_0 \exp\!\left(-\int \Lambda\, dt'\right)$. This mode has no release.
+With `mode` `"deterministic"` (default), the surviving number is the mean, Eq. (4) with $\Lambda$ in place of $\Gamma$: $N(t) = N_0 \exp\!\left(-\int \Lambda\, dt'\right)$.
 
-With `mode` `"stochastic"`, the cluster is sampled as $n = \max(\mathrm{round}(|N_0|), 1)$ carriers, each of charge $N_0 / n$. In each step of duration $\Delta t$:
+With `mode` `"stochastic"`, the cluster is sampled as $n = \max(\mathrm{round}(|N_0|), 1)$ carriers, each of charge $N_0 / n$. This mode models one-way trapping and finite-lifetime loss only (no release along the original untrapped trajectory): in each step of duration $\Delta t$, carriers in motion leave free motion via a binomial draw with probability $1 - e^{-\Lambda \Delta t}$ and do not return.
 
-- a carrier in motion leaves it with probability $1 - e^{-\Lambda \Delta t}$; the fraction $s f \Gamma / \Lambda$ of those is trapped and the rest are lost to the lifetime, which do not return;
-- a carrier trapped before the step is released with probability $1 - e^{-\Delta t / t_{\text{rel}}}$ and rejoins the carriers in motion, $t_{\text{rel}}$ being `electron_release_time` or `hole_release_time` ($\text{s}$); without it nothing is released. A carrier trapped in this step is not released in it;
-- the numbers for each probability are binomial draws.
-
-The surviving number of a step is the mean of the numbers in motion at its start and end, times the charge of one carrier, in line with the step midpoint taken in the deterministic mode.
+The step-average weight used for induced current is the mean of the numbers in motion at the start and end of the step times the charge of one carrier, whereas the end-of-step surviving count uses the number in motion at the end of the step times the charge of one carrier, matching the separation between step average and step end in the deterministic mode.
 
 The spatial variation (`trapping_model.spatial_variation`, when `enabled` is true) writes $f$ as the product of an interface enhancement and a bulk variation:
 
@@ -82,7 +78,7 @@ where $d = \min(z, l_z - z)$ is the distance to the two contacts ($\mu\text{m}$)
 
 All random numbers come from streams derived from the job seed: the stochastic mode uses `stream("trap_electron")` and `stream("trap_hole")`; the $g_c$ of a cell is the first number of a stream named by the job seed, `spatial_variation.seed`, and the cell index. The results repeat for the same job seed; after `seed_generators` seeds anew, all are drawn anew.
 
-The following values are as written in peiyao's device file and have **no source, to be fitted**: $\sigma = 0.3$, `cell_size_um` $= 25\ \mu\text{m}$, interface `depth_um` $= 5\ \mu\text{m}$, `profile_um` $= 2\ \mu\text{m}$, `factor` $= 3$ (electrons and holes). `electron_release_time` and `hole_release_time` likewise have no source; his file does not write them, so nothing is released. These keys have no default in the code: with the spatial variation or the interface enabled, all must be written.
+The spatial-variation and interface keys have no defaults in the code: when either option is enabled, all of its keys must be specified in the device file.
 
 Deep-level defect trapping kinetics are from Ref. [3], and the effective trapping rate and exponential survival model in irradiated silicon detectors are from Ref. [4].
 
@@ -215,18 +211,15 @@ Starting from $(\mathbf{r}_0, t_0)$, a single cluster repeatedly calls `advance`
 
 ### Surviving Carrier Count under Trapping
 
-After all clusters of one polarity finish drifting, `drift_all` computes surviving counts in one pass. `Trapping.from_device(my_d)` reads the trapping settings; when `enable_trapping` and `enable_lifetime_decay` are both false (without these keys, when `irradiation_model` is `None`), it is skipped and `remaining` is set to `None`. Otherwise, for each path $\{(\mathbf{r}_k, t_k)\}_{k=0}^{M-1}$ of $M$ points ($M - 1$ steps), `mode` `"stochastic"` takes a separate route from item 5; items 1 to 4 below are the `"deterministic"` algorithm, where $\Gamma_k$ stands for $\Lambda_k = s f \Gamma_k + 1/\tau$ (just $\Gamma_k$ without the new keys):
+`Trapping.from_device(my_d)` reads the trapping and lifetime settings. After drifting, `drift_all` computes survival along each path. Both modes reject negative or non-finite loss rates and timestamps that decrease or are non-finite.
 
-1. Select `my_f.get_trap_h_cached` (holes) or `my_f.get_trap_e_cached` (electrons) by carrier charge sign, read trapping rate $\Gamma_k$ ($\text{s}^{-1}$, $k = 0, \dots, M - 2$) at the **start** position $\mathbf{r}_k$ of each step, and treat it as constant over $[t_k, t_{k+1}]$.
-2. Compute step decay $d_k = \Gamma_k (t_{k+1} - t_k)$.
-3. Evaluate the surviving carrier count at each **step midpoint** (`surviving`) for induced-charge and local-avalanche calculations:
-   $$N_{k + 1/2} = N_0 \exp\!\left(-\sum_{j=0}^{k-1} d_j - \frac{1}{2} d_k\right)$$
-4. When the surviving count at an arbitrary fraction $\eta \in [0, 1]$ within a step is needed (`surviving_at`, used for gain-layer crossing in 1D planar gain), evaluate:
-   $$N_{k + \eta} = N_0 \exp\!\left(-\sum_{j=0}^{k-1} d_j - \eta\, d_k\right)$$
+The trapping rate $\Gamma_k$ is sampled at the start of the step, scaled for rate and spatial variation, and combined with any enabled lifetime loss to give $\Lambda_k$, held constant over the step. With $d_k = \Lambda_k(t_{k+1} - t_k)$, deterministic survival starts the step at $N_k = N_0\exp(-\sum_{j<k}d_j)$. The step-average weight and the end-of-step surviving count are
 
-5. Stochastic mode: following the steps in [Trapping](#trapping), draw the numbers trapped, lost, and released from the $n$ carriers step by step; the surviving number of step $k$ is the mean of the numbers in motion at its start and end times the charge of one carrier (`stochastic_survivors`). The 1D planar gain has no interpolation within a step at the crossing; it takes this number of the step the crossing lies in.
+$$\bar{N}_k = N_k\,\frac{-\operatorname{expm1}(-d_k)}{d_k}\quad(N_k\text{ when }d_k = 0), \qquad N_{k+1} = N_k\,e^{-d_k}$$
 
-When `count_ends` tallies carrier counts by stop reason, it takes unsigned values: if trapping is enabled and the path took at least one step, it takes the last step's midpoint surviving count $|N_{M - 3/2}|$, otherwise the initial count $|N_0|$.
+At a planar gain crossing at step fraction $\eta$, deterministic mode uses $N_k e^{-\eta d_k}$. Stochastic mode draws the total loss for each step from a binomial distribution, averages the starting and ending counts for the step weight, and reuses that weight on the crossing step for planar gain.
+
+Induced current and local gain along the path use the step weights. By stop reason, `count_ends` tallies the number of clusters and the unsigned surviving counts at the end of the last step. This includes runs with lifetime decay alone. If a path takes no steps or both losses are disabled, it tallies the initial count.
 
 ### Induced Charge Binning
 
@@ -246,7 +239,7 @@ where $t_{\text{bin}}$ ($\text{s}$) is the time-bin width in the table above. Th
      $$\Delta x_{\text{off}} = x_{\text{first}} + (i - s_x)\,p_x, \qquad \Delta y_{\text{off}} = y_{\text{first}} + (j - s_y)\,p_y$$
      Electrodes outside this neighborhood are neglected as zero.
    - If the device has a `resistive_layer`, the readout electrodes are the RC nodes of the resistive layer, and the weighting potential is only that of the one planar electrode, the resistive layer (see "Weighting potential" in [field.md](field.md)), with shift $(0, 0)$. At each step the induced charge $\Delta Q_k$ on this planar electrode is computed as in step 2, and then divided among the RC nodes by the lateral position of the midpoint of the step, $\bigl(\tfrac{x_k + x_{k+1}}{2}, \tfrac{y_k + y_{k+1}}{2}\bigr)$: the $n$-th node receives $s_n\,\Delta Q_k$, where the share $s_n$ is the share that Eqs. (5)–(7) of [readout.md](readout.md) distribute linearly by the distance to the centers of the adjacent nodes, and the shares of all nodes sum to $\Delta Q_k$. If the midpoint lies outside the node array, `ValueError` is raised, giving the coordinates and the extent of the array.
-2. **Compute per-step induced charge (`induced_charges`)**: for each target electrode, query $\phi_{w,k} = \text{my\_f.get\_w\_p}(x_k - \Delta x_{\text{off}},\, y_k - \Delta y_{\text{off}},\, z_k,\, e_{\text{field}})$ along the path and compute step $k$'s induced charge $\Delta Q_k = N_k e_0 (\phi_{w,k+1} - \phi_{w,k})$ ($\text{C}$), where $N_k = N_0$ without trapping and $N_k = N_{k + 1/2}$ with trapping.
+2. **Compute per-step induced charge (`induced_charges`)**: for each target electrode, query $\phi_{w,k} = \text{my\_f.get\_w\_p}(x_k - \Delta x_{\text{off}},\, y_k - \Delta y_{\text{off}},\, z_k,\, e_{\text{field}})$ along the path and compute step $k$'s induced charge $\Delta Q_k = N_k e_0 (\phi_{w,k+1} - \phi_{w,k})$ ($\text{C}$), where the weight is $\bar{N}_k$ if trapping or lifetime decay is enabled, and $N_0$ if both are disabled.
 3. **Distribute across bins by time overlap (`spread_over_bins`)**: let bin width $\Delta t_{\text{bin}} = (t_{\text{end}} - t_{\text{start}}) / n_{\text{bin}}$ (equal to $t_{\text{bin}}$ by Eqs. (10) and (11)) and equivalent single-bin current $v_k = \Delta Q_k / t_{\text{bin}}$. Compute the range of logical bin indices covered by $[t_k, t_{k+1}]$: $m_{\text{first}} = \lfloor (t_k - t_{\text{start}}) / \Delta t_{\text{bin}} \rfloor$ to $m_{\text{last}} = \lfloor (t_{k+1} - t_{\text{start}}) / \Delta t_{\text{bin}} \rfloor$. For each $m \in [m_{\text{first}}, m_{\text{last}}]$:
    - overlap interval $[a_m, b_m] = \bigl[\max(t_k,\, t_{\text{start}} + m\,\Delta t_{\text{bin}}),\, \min(t_{k+1},\, t_{\text{start}} + (m + 1)\,\Delta t_{\text{bin}})\bigr]$;
    - time fraction $w_m = \max(b_m - a_m,\, 0) / (t_{k+1} - t_k)$;
@@ -272,7 +265,7 @@ Limitation: `"local_path"` computes gain only once along primary carrier paths; 
 2. **Generating gain clusters (`_build_planar_gain_carriers`)**:
    - Takes the primary carrier system matching `planar_gain_carrier` as `source_system`.
    - For each path in `source_system` with $\ge 2$ points, computes depth offsets relative to the gain layer $d_k = z_k - z_{\text{gain}}$:
-     - if $d_k d_{k+1} \le 0$ for some step (crossing the gain layer), takes the first crossing step $k$, interpolates $\eta = d_k / (d_k - d_{k+1})$ ($0$ if $d_k = d_{k+1}$), and evaluates the surviving carrier count at crossing $N_{\text{arr}}$ using `surviving_at` ($N_0$ without trapping);
+     - if $d_k d_{k+1} \le 0$ for some step (crossing the gain layer), takes the first crossing step $k$, interpolates $\eta = d_k / (d_k - d_{k+1})$ ($0$ if $d_k = d_{k+1}$), and takes $N_{\text{arr}}$ from `surviving_at` in deterministic mode, the crossing step's average weight in stochastic mode, or $N_0$ with both losses disabled;
      - if the path never crosses and $|d_{\text{end}}| < |d_0|$ (moving toward the gain layer without reaching it), skips with no multiplication;
      - if the path never crosses and $|d_{\text{end}}| \ge |d_0|$ (born on the near side of the gain layer and drifting away, so the opposite-polarity carrier immediately crosses the gain layer), takes the full initial count $N_{\text{arr}} = N_0$.
    - Spawns a pair of gain electron and hole clusters at $(x_{\text{end}}, y_{\text{end}}, z_{\text{gain}}, t_{\text{end}})$—where $x_{\text{end}}, y_{\text{end}}, t_{\text{end}}$ are the lateral position and time when the primary cluster stops drifting (not when it crosses the gain layer)—with pair count $|N_{\text{arr}}| \cdot G(z_0)$, where $z_0$ is the primary cluster's starting depth.
@@ -282,7 +275,7 @@ Limitation: `"local_path"` computes gain only once along primary carrier paths; 
 Before multiplying, `my_f.check_breakdown(my_d)` is called: the breakdown integral column by column (step 10 of `DevsimField` in [field.md](field.md)); if any column reaches $\ge 1$, `ValueError` is raised and no signal is made. This runs at the start of `CalCurrent._run_current_calculation`, before any carrier drifts, so a broken-down device stops without drifting first; `CalCurrentGain` keeps the call as a guard when it is constructed directly, and the result is cached by material, avalanche model and temperature, so a repeated call hits the cache. The multiplication along the paths has no feedback from the other carrier and stays finite past breakdown, so breakdown is decided by this step.
 
 1. Read configuration parameters: `min_pairs = max(gain_pair_threshold, 0.0)` (default `0.05`), `max_carriers = gain_max_carriers` (default `50000`), `emit_slices = max(1, local_gain_emit_slices)` (default `1`), and `samples = max(1, local_gain_integration_steps)` (default `3`).
-2. Iterate over every path with $\ge 2$ points in both primary electron and hole systems. Initialize untrapped cumulative active carrier count $N_{\text{act}} = |N_0|$, pending pair count $N_{\text{pend}} = 0$, and pending segment list `pending = []`. On step $k$, the untrapped fraction is $u_k = 1$ (no trapping) or $u_k = N_{k + 1/2} / N_0$ (with trapping).
+2. Iterate over every path with $\ge 2$ points in both primary electron and hole systems. Initialize untrapped cumulative active carrier count $N_{\text{act}} = |N_0|$, pending pair count $N_{\text{pend}} = 0$, and pending segment list `pending = []`. On step $k$, the surviving fraction is $u_k = \bar{N}_k / N_0$ if trapping or lifetime decay is enabled, and $1$ if both are disabled.
 3. For each step $(\mathbf{r}_k, t_k) \to (\mathbf{r}_{k+1}, t_{k+1})$ along the path (skipping zero spatial displacement):
    - Sample `samples` equally spaced midpoints $\mathbf{r}_{k,s} = \mathbf{r}_k + \frac{s + 0.5}{\text{samples}}(\mathbf{r}_{k+1} - \mathbf{r}_k)$ ($s = 0, \dots, \text{samples}-1$) along the step, querying $\mathbf{E}(\mathbf{r}_{k,s})$ and magnitude $E$ (on query exception, increment warning count and skip that sample; skip if $E \le 0$).
    - Project displacement along the carrier's drift direction: $\Delta s_{\mu\text{m}} = \text{sign} \cdot (\Delta\mathbf{r} \cdot \mathbf{E}) / E$; only when $\Delta s_{\mu\text{m}} > 0$, evaluate $\alpha = \max(\text{cal\_coefficient}(E, \text{sign}, T), 0)$ ($0$ if non-finite) and accumulate the step exponent:
@@ -325,8 +318,8 @@ Limitation: this model omits junction electric fields and drift, $z$-direction m
 
 ### Module and Function Responsibilities
 
-- `drift.py`: implements single-cluster transport and per-step physics. `advance` performs one step advance and stop checks, and `drift` loops a cluster until stopped; `induced_charges` computes Shockley-Ramo induced charges per step on a specified electrode; `surviving` and `surviving_at` compute surviving carrier counts under trapping, handing over to `trapping.py`.
-- `trapping.py`: `Trapping` reads the trapping settings of the device; `survivors` and `survivors_at` give the deterministic surviving numbers, `stochastic_survivors` does the random sampling, and `spatial_factor` gives the spatial-variation factor.
+- `drift.py`: implements single-cluster transport and per-step physics. `advance` performs one step advance and stop checks, and `drift` loops a cluster until stopped; `induced_charges` computes Shockley-Ramo induced charges per step on a specified electrode; `surviving` returns only the step-average surviving carrier count, `surviving_and_ends` returns `(step_average, step_end)`, and `surviving_at` evaluates deterministic survival at a point within a step, handing over to `trapping.py`.
+- `trapping.py`: `Trapping` reads the trapping and lifetime-decay settings of the device; `survivors_and_ends` returns `(step_average, step_end)`, `survivors` returns only the step-average surviving count, `survivors_at` evaluates deterministic survival at a point within a step, `stochastic_survivors` returns only the step-average surviving count from random sampling, and `spatial_factor` gives the spatial-variation factor.
 - `cal_current.py`: implements event-level transport orchestration, binning, avalanche multiplication, laser convolution, and batch output. `CalCurrent` handles time-window setup, spatial filtering, carrier drift, and binning; `CalCurrentGain` subclasses `CalCurrent` to execute `"planar_integral"` or `"local_path"` multiplication selected by `gain_algorithm`; `CalCurrentLaser` performs laser pulse convolution using `pulse_in_bins`; `spread_over_bins`, `fill_histogram`, `electrode_names`, `split_at_conductor_edges`, `deposits_in`, and `log_ends` are helper functions; `write_induced_currents` and `write_laser_currents` write event results to HDF5 files and trigger plotting.
 - `diffusion.py`: provides `time_bin` and `collect_by_diffusion` for 2D diffusion-only collection in field-free pixel sensors.
 - `currents.py`: defines `EventCurrents`, `Currents`, `append_currents`, and `read_currents` for sparse per-event appending to `current.h5` and full-electrode restoration on read.
@@ -335,7 +328,7 @@ Limitation: this model omits junction electric fields and drift, $z$-direction m
 ### Core Data Structures
 
 - `Cluster` (`drift.py`): represents a single drifting carrier cluster, holding signed carrier count `carriers`, current coordinates `position` ($\mu\text{m}$), current time `t` ($\text{s}$), start time `start` ($\text{s}$), trajectory point list `path`, and stop reason `reason` (`None` while drifting), constructed via `Cluster.starting(x, y, z, t, carriers)`.
-- `Drifted` (`drift.py`): holds the drift results for all clusters of one polarity in four equal-length lists: `carriers` (initial signed carrier counts), `paths` (per-cluster `(x, y, z, t)` arrays of shape `(points, 4)`), `reasons` (stop reasons), and `remaining` (per-step midpoint signed surviving counts, `None` without trapping); when `keep_drift_paths=False`, `paths` and `remaining` are cleared after computation to free memory.
+- `Drifted` (`drift.py`): stores initial signed counts (`carriers`), trajectories (`paths`), stop reasons (`reasons`), and per-step signed average survival weights (`remaining`). When trapping or lifetime decay is active, `end_remaining` stores each cluster's signed count at its stop. Setting `keep_drift_paths=False` releases the paths and step weights while retaining the stop tallies.
 - `EventCurrents` (`currents.py`): single-event current output record containing event ID `event`, left edge of first bin `t0` ($\text{s}$), time-domain current matrix `current` (shape `(electrodes, bins)`, $\text{A}$), net electrode charges `charge` (shape `(electrodes,)`, $\text{C}$), initial pair count `pairs`, and optional fields `sensitive_pairs` and `carriers_without_field` written when drifting in a solved field. `read_currents` returns `Currents(electrodes, dt, events)` wrapping the entire file.
 
 ## Interface
@@ -359,8 +352,7 @@ Users can configure only the keys listed in the table below; the mobility model 
 | `enable_trapping` | Whether `irradiation_model` is non-`None`, when absent | None | When true, carriers are trapped at the field's trapping rate; once written, independent of `irradiation_model` |
 | `enable_lifetime_decay` | `False` | None | When true, adds finite-lifetime decay; `electron_lifetime` and `hole_lifetime` must also be written |
 | `electron_lifetime`, `hole_lifetime` | None (required when `enable_lifetime_decay` is true) | $\text{s}$ | Lifetime $\tau$ of electrons and holes, above $0$ |
-| `trapping_model.mode` | `"deterministic"` | None | `"deterministic"` is the exponential-decay mean, `"stochastic"` is per-carrier random trapping, release, and lifetime loss |
-| `trapping_model.electron_release_time`, `trapping_model.hole_release_time` | No release when absent | $\text{s}$ | Mean release time $t_{\text{rel}}$ of trapped carriers, above $0$; used by `"stochastic"` only |
+| `trapping_model.mode` | `"deterministic"` | None | `"deterministic"` is the exponential-decay mean, `"stochastic"` is per-carrier one-way random trapping and finite-lifetime loss (no release along the original untrapped trajectory) |
 | `trapping_model.trapping_rate_scale.electron`, `.hole` | `1` | None | Scale $s$ of the field's trapping rate, not below $0$ |
 | `trapping_model.spatial_variation.enabled` | `False` | None | When true, the trapping rate is multiplied by the spatial-variation factor; all keys below must be written |
 | `trapping_model.spatial_variation.seed`, `.cell_size_um`, `.lognormal_sigma` | None (required when `enabled` is true) | None, $\mu\text{m}$, None | Seed (integer) for the cell numbers, side of the cubic cell, log-normal $\sigma$; values have no source, to be fitted |

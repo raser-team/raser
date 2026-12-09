@@ -1,7 +1,7 @@
-"""Trapping, release and finite lifetime of the carriers of a cluster."""
+"""Trapping and finite lifetime of the carriers of a cluster."""
 
 import math
-from dataclasses import dataclass
+from dataclasses import KW_ONLY, dataclass
 
 import numpy as np
 
@@ -12,8 +12,6 @@ MODEL_KEYS = {
     "enabled",
     "lifetime_enabled",
     "mode",
-    "electron_release_time",
-    "hole_release_time",
     "trapping_rate_scale",
     "spatial_variation",
 }
@@ -54,7 +52,7 @@ class Trapping:
     trap: bool = True
     lifetime: dict | None = None
     mode: str = "deterministic"
-    release_time: dict | None = None  # s, of "electron" and "hole"; None: not released
+    _: KW_ONLY
     scale: dict | None = None  # of the trapping rate, of "electron" and "hole"
     spatial: Spatial | None = None
 
@@ -65,6 +63,10 @@ class Trapping:
         unknown = set(model) - MODEL_KEYS
         if unknown:
             raise ValueError("`trapping_model` has no key {}".format(sorted(unknown)))
+        device = getattr(my_d, "device_dict", None) or {}
+        for key in ("electron_release_time", "hole_release_time"):
+            if hasattr(my_d, key) or key in device:
+                raise ValueError(f"`{key}` is a retired trapping key")
 
         trap = _switch(my_d, "enable_trapping", my_d.irradiation_model is not None)
         if model.get("enabled", True) is False:
@@ -86,19 +88,13 @@ class Trapping:
         if mode not in MODES:
             raise ValueError("`trapping_model.mode` must be one of {}, not {!r}".format(MODES, mode))
 
-        release = {}
-        for carrier in ("electron", "hole"):
-            key = carrier + "_release_time"
-            if key in model:
-                release[carrier] = _positive(model[key], "trapping_model." + key)
-
         scale = {"electron": 1.0, "hole": 1.0}
         for carrier, value in (model.get("trapping_rate_scale") or {}).items():
             if carrier not in scale:
                 raise ValueError("`trapping_model.trapping_rate_scale` has no key {!r}".format(carrier))
             scale[carrier] = _non_negative(value, "trapping_model.trapping_rate_scale." + carrier)
 
-        return cls(trap, lifetime, mode, release or None, scale, _spatial(model, my_d))
+        return cls(trap, lifetime, mode, scale=scale, spatial=_spatial(model, my_d))
 
     @property
     def active(self):
@@ -181,7 +177,7 @@ def _carrier(carriers):
 # stream of its own so that a cell has the same number whichever cluster
 # reaches it first. They are drawn anew when the generators are seeded anew,
 # which replaces the stream `_anchor` holds.
-_cells = {}
+_cells: dict[tuple[int, int, int, int], float] = {}
 _anchor = None
 
 
@@ -226,61 +222,81 @@ def trap_rates(path, carriers, my_f, trapping):
         return np.zeros(len(path) - 1)
     carrier = _carrier(carriers)
     rate = my_f.get_trap_h_cached if carriers > 0 else my_f.get_trap_e_cached
-    rates = np.array([rate(x, y, z) for x, y, z, _ in path[:-1]])
-    if trapping.scale is not None and trapping.scale[carrier] != 1.0:
-        rates = rates * trapping.scale[carrier]
+    rates = np.array([_non_negative_rate(rate(x, y, z), "trapping rates") for x, y, z, _ in path[:-1]])
+    if trapping.scale is not None:
+        rates *= _non_negative_rate(trapping.scale[carrier], "trapping rate scale")
     if trapping.spatial is not None:
-        rates = rates * np.array([spatial_factor(trapping.spatial, carrier, x, y, z) for x, y, z, _ in path[:-1]])
+        factors = np.array([spatial_factor(trapping.spatial, carrier, x, y, z) for x, y, z, _ in path[:-1]])
+        if not np.all(np.isfinite(factors) & (factors >= 0.0)):
+            raise ValueError("spatial trapping factors must be finite and non-negative")
+        rates *= factors
     return rates
 
 
-def _loss_rates(rates, carriers, trapping):
-    if trapping.lifetime is None:
-        return rates
-    return rates + 1.0 / trapping.lifetime[_carrier(carriers)]
+def _non_negative_rate(value, name):
+    number = np.asarray(value)
+    if number.ndim != 0 or number.dtype.kind not in "iuf" or not np.isfinite(number) or number < 0.0:
+        raise ValueError(f"{name} must be finite and non-negative, not {value!r}")
+    return float(number)
+
+
+def _step_losses(path, carriers, my_f, trapping):
+    """Return the total loss rate times the duration for each step."""
+    times = path[:, 3]
+    with np.errstate(over="ignore"):
+        dt = np.diff(times)
+        if not np.all(np.isfinite(times)) or not np.all(np.isfinite(dt) & (dt >= 0.0)):
+            raise ValueError("path timestamps must be finite and non-decreasing")
+        rates = trap_rates(path, carriers, my_f, trapping)
+        if trapping.lifetime is not None:
+            tau = _positive(trapping.lifetime[_carrier(carriers)], "carrier lifetime")
+            rates += 1.0 / tau
+        if not np.all(np.isfinite(rates)):
+            raise ValueError("total loss rates must be finite and non-negative")
+        return rates * dt
+
+
+def survivors_and_ends(path, carriers, my_f, trapping):
+    """Return signed (step average, step end) arrays of shape (points - 1,)."""
+    decay = _step_losses(path, carriers, my_f, trapping)
+    if trapping.mode == "stochastic":
+        return _stochastic_survivors(decay, carriers)
+    with np.errstate(over="ignore"):
+        end = carriers * np.exp(-np.cumsum(decay))
+    start = np.concatenate(([carriers], end))[:-1]
+    factor = np.divide(-np.expm1(-decay), decay, out=np.ones_like(decay), where=decay != 0.0)
+    return start * factor, end
 
 
 def survivors(path, carriers, my_f, trapping):
-    """Carriers of a cluster not yet lost, with their sign: an array (points - 1,).
-
-    `deterministic`: the carriers at the middle of each step, N0 exp(-H), H
-    the sum of rate times time over the steps before and half of the step.
-    `stochastic`: one realisation, the mean of the numbers at the start and
-    at the end of each step; see `stochastic_survivors`.
-    """
-    if trapping.mode == "stochastic":
-        return stochastic_survivors(path, carriers, my_f, trapping)
-    rates = _loss_rates(trap_rates(path, carriers, my_f, trapping), carriers, trapping)
-    decay = rates * np.diff(path[:, 3])
-    return carriers * np.exp(-(np.cumsum(decay) - decay / 2))
+    """Return the step-average counts used to weight induced current."""
+    return survivors_and_ends(path, carriers, my_f, trapping)[0]
 
 
 def survivors_at(path, carriers, my_f, trapping, step, fraction):
     """Carriers of a cluster not yet lost `fraction` of the way through step
     `step` of its path, as `survivors` does for `deterministic`."""
-    rates = _loss_rates(trap_rates(path[: step + 2], carriers, my_f, trapping), carriers, trapping)
-    decay = rates * np.diff(path[: step + 2, 3])
-    return carriers * np.exp(-(decay[:step].sum() + fraction * decay[step]))
+    if trapping.mode != "deterministic":
+        raise ValueError("survivors_at supports only 'deterministic' trapping mode")
+    if not 0 <= step < len(path) - 1:
+        raise IndexError(f"step {step} is out of range for a path with {len(path) - 1} steps")
+    if not 0.0 <= fraction <= 1.0:
+        raise ValueError(f"fraction must be in [0, 1], not {fraction!r}")
+    decay = _step_losses(path[: step + 2], carriers, my_f, trapping)
+    partial = 0.0 if fraction == 0.0 else fraction * decay[-1]
+    with np.errstate(over="ignore"):
+        return carriers * np.exp(-(decay[:-1].sum() + partial))
 
 
 def stochastic_survivors(path, carriers, my_f, trapping):
-    """Carriers of a cluster not yet lost, drawn one by one in steps.
+    """Return step-average counts from one stochastic realisation."""
+    return _stochastic_survivors(_step_losses(path, carriers, my_f, trapping), carriers)[0]
 
-    The cluster stands for round(|carriers|) carriers, at least 1, each of
-    charge carriers / that number. In a step of time dt a carrier on the
-    move is trapped with the probability 1 - exp(-Gamma dt) and lost to its
-    lifetime with 1 - exp(-dt / tau); with both, one of them happens with
-    probability 1 - exp(-(Gamma + 1 / tau) dt) and is the capture with
-    probability Gamma / (Gamma + 1 / tau). Each carrier that was trapped
-    before the step is released with probability 1 - exp(-dt / t_release).
-    The numbers are binomial draws from the random stream "trap_electron"
-    or "trap_hole". Returns, for each step, the carriers on the move at its
-    start and end averaged, times their charge.
-    """
-    carrier = _carrier(carriers)
-    steps = len(path) - 1
-    if carriers == 0:
-        return np.zeros(steps)
+
+def _stochastic_survivors(decay, carriers):
+    """Draw one-way carrier loss once per step and return its average and end."""
+    if carriers == 0.0:
+        return np.zeros_like(decay), np.zeros_like(decay)
     count = max(int(round(abs(carriers))), 1)
     if count > max_binomial:
         raise ValueError(
@@ -288,32 +304,14 @@ def stochastic_survivors(path, carriers, my_f, trapping):
         )
     charge = carriers / count
 
-    rates = trap_rates(path, carriers, my_f, trapping)
-    lifetime_rate = 0.0 if trapping.lifetime is None else 1.0 / trapping.lifetime[carrier]
-    release_time = None if trapping.release_time is None else trapping.release_time.get(carrier)
-    release_rate = 0.0 if release_time is None or not trapping.trap else 1.0 / release_time
-    generator = stream("trap_" + carrier)
-    times = np.diff(path[:, 3])
-
+    generator = stream("trap_" + _carrier(carriers))
     mobile = count
-    trapped = 0
-    out = np.empty(steps)
-    for k in range(steps):
+    average = np.empty_like(decay)
+    end = np.empty_like(decay)
+    for k, loss in enumerate(decay):
         before = mobile
-        rate = float(rates[k])
-        dt = max(float(times[k]), 0.0)
-        old_trapped = trapped
-        total = rate + lifetime_rate
-        if mobile > 0 and total > 0 and dt > 0:
-            events = generator.Binomial(mobile, min(max(-math.expm1(-total * dt), 0.0), 1.0))
-            captured = 0
-            if events > 0 and rate > 0:
-                captured = generator.Binomial(events, min(max(rate / total, 0.0), 1.0))
-            mobile -= events
-            trapped += captured
-        if release_rate > 0 and old_trapped > 0 and dt > 0:
-            released = generator.Binomial(old_trapped, min(max(-math.expm1(-release_rate * dt), 0.0), 1.0))
-            trapped -= released
-            mobile += released
-        out[k] = charge * (before + mobile) / 2
-    return out
+        if mobile > 0 and loss > 0.0:
+            mobile -= generator.Binomial(mobile, -math.expm1(-loss))
+        average[k] = charge * (before + mobile) / 2
+        end[k] = charge * mobile
+    return average, end

@@ -7,6 +7,7 @@ import numpy as np
 
 import pytest
 
+from raser.core import seeding
 from raser.core.current.cal_current import CalCurrent
 
 GAIN = 3.0
@@ -192,6 +193,21 @@ def test_the_planar_gain_multiplies_the_electrons_left_when_they_cross_the_gain_
     assert made < 0.8 * GAIN * 100.0
 
 
+def test_stochastic_planar_gain_uses_the_sampled_weight_of_the_crossing_step():
+    seeding.seed_generators(17)
+    device = SimpleNamespace(
+        **{**vars(_lgad()), "enable_trapping": True, "trapping_model": {"mode": "stochastic"}}
+    )
+    current = CalCurrent(device, _Trapping(), [100.0], [[50.0, 50.0, 25.0, 0.0]], diffusion=False)
+
+    electrons = current.electron_system
+    z = electrons.paths[0][:, 2] - 1.0
+    crossing_step = np.flatnonzero(z[:-1] * z[1:] <= 0)[0]
+    arriving = abs(electrons.remaining[0][crossing_step])
+    assert 0.0 < arriving < 100.0
+    assert current.gain_current.hole_system.carriers == [GAIN * arriving]
+
+
 class _HolesMultiplyAt49um(_Trapping):
     """Holes, trapped at 8e9 /s and not electrons' 2e9 /s, multiply at 49 um."""
 
@@ -268,6 +284,32 @@ def test_untrapped_carriers_are_kept_only_where_carriers_are_trapped_and_while_t
     assert dropped.electron_system.remaining == [] and dropped.electron_system.paths == []
 
 
+def test_count_ends_answers_after_the_paths_are_released():
+    # the stop tallies keep carriers, reasons and end_remaining: dropping the
+    # per-step arrays frees memory without changing what count_ends answers
+    device = SimpleNamespace(**{**vars(_lgad()), "has_avalanche": False})
+    kept = CalCurrent(device, _UniformField(), [100.0], [[50.0, 50.0, 25.0, 0.0]], diffusion=False)
+    dropped = CalCurrent(
+        device, _UniformField(), [100.0], [[50.0, 50.0, 25.0, 0.0]], diffusion=False, keep_drift_paths=False
+    )
+
+    assert dropped.ends == kept.ends == {"left_device": [2, 200.0]}
+    assert dropped.count_ends() == kept.count_ends() == {"left_device": [2, 200.0]}
+
+
+def test_count_ends_answers_after_trapped_paths_are_released():
+    # the end-of-step counts survive the release, so the tallied carriers are
+    # the ones at the stop, not the initial counts
+    device = SimpleNamespace(**{**vars(_lgad()), "has_avalanche": False, "irradiation_model": "constant"})
+    kept = CalCurrent(device, _Trapping(), [100.0], [[50.0, 50.0, 25.0, 0.0]], diffusion=False)
+    dropped = CalCurrent(
+        device, _Trapping(), [100.0], [[50.0, 50.0, 25.0, 0.0]], diffusion=False, keep_drift_paths=False
+    )
+
+    assert dropped.count_ends() == kept.count_ends()
+    assert dropped.count_ends()["left_device"][1] < 200.0
+
+
 class _TrappedNoFieldBelow10um(_Trapping):
     def get_e_field_cached(self, x, y, z):
         if z < 10.0:
@@ -287,6 +329,6 @@ def test_the_carriers_that_find_no_field_are_counted_as_they_are_when_they_stop(
 
     electron = current.electron_system
     stop = electron.paths[0][-1][3]
-    assert current.carriers_without_field == pytest.approx(100.0 * math.exp(-2.0e9 * stop), rel=0.01)
+    assert current.carriers_without_field == pytest.approx(100.0 * math.exp(-2.0e9 * stop), rel=1e-12)
     assert current.carriers_without_field == current.ends["no_field"][1]
     assert current.carriers_without_field < 95.0
