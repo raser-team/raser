@@ -32,20 +32,19 @@
     "cable": null
   },
   "digitizer": {
-    "device": {
-      "name": "MXR608A",
-      "trigger": {
-        "level_V": 0.02,
-        "slope": "rising"
-      }
-    },
+    "device": "MXR608A",
     "sampling_rate_GSps": 16,
     "full_scale_V": null,
     "offset_V": null,
     "plots": 1
   },
   "trigger": {
-    "device": null
+    "device": null,
+    "mode": "edge",
+    "source": "CH1",
+    "slope": "rising",
+    "level_V": null,
+    "channels": null
   },
   "reconstruction": {
     "threshold": 10.0,

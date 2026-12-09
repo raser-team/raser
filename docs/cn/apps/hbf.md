@@ -71,16 +71,17 @@ raser hbf
     "sheet_resistance": null
   },
   "digitizer": {
-    "device": {
-      "name": "MXR608A",
-      "trigger": {
-        "level_V": 0.02,
-        "slope": "rising"
-      }
-    },
+    "device": "MXR608A",
     "sampling_rate_GSps": 16,
     "full_scale_V": null,
     "offset_V": null
+  },
+  "trigger": {
+    "device": null,
+    "mode": "edge",
+    "source": "CH1",
+    "slope": "rising",
+    "level_V": null
   },
   "reconstruction": {
     "threshold": 10.0,
@@ -102,9 +103,11 @@ raser hbf
 | `deposit.g4setup` | `{"name": "target_chamber", "source": "fusion/pB11_alpha"}` | 无 | Geant4 装置与它的源 |
 | `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | 无 | 以 `+` 连接的前端放大器与终端负载组件链 |
 | `readout.sheet_resistance` | `null`（取器件文件里阻性层的方块电阻） | $\Omega$ | 覆盖 AC-LGAD 阻性电荷共享层的方块电阻 |
-| `digitizer.device` | `{"name": "MXR608A", "trigger": {"level_V": 0.02, "slope": "rising"}}` | 无 | 数字化器组件 `MXR608A`，触发条件覆盖为上升沿、电平 $20\ \text{mV}$，约为噪声均方根 $2.2$ 至 $2.7\ \text{mV}$ 的 $8$ 倍 |
+| `digitizer.device` | `"MXR608A"` | 无 | 数字化器组件 `MXR608A` |
 | `digitizer.full_scale_V`, `digitizer.offset_V` | `null`, `null` | $\text{V}$ | 量程由每个作业的波形各定一次（见[数字化环节](../stages/digitizer.md)）；$\alpha$ 脉冲高到伏量级，事先不知道大小 |
 | `digitizer.sampling_rate_GSps` | `16` | $\text{GS/s}$ | 采样率 |
+| `trigger.mode`, `trigger.source`, `trigger.slope` | `"edge"`, `"CH1"`, `"rising"` | 无 | 在 `CH1` 上升沿触发 |
+| `trigger.level_V` | `null` | $\text{V}$ | 电平由每个作业的波形各定一次，取基线加 5 倍噪声（见[触发环节](../stages/trigger.md#由波形定电平)）；噪声均方根 $2.2$ 至 $2.7\ \text{mV}$，电平约 $11$ 至 $14\ \text{mV}$ |
 | `reconstruction.threshold`, `reconstruction.amplitude_threshold` | `10.0`, `10.0` | $\text{mV}$ | 像素波形过阈定时阈值与团簇种子通道幅度阈值（在被 `trigger` 记录的事例里找到种子的记为 `selected`） |
 | `analysis.time_bin_ns` | `1.0` | $\text{ns}$ | 式 (1) 流强的时间箱宽 $\Delta t$，须为正有限实数（非布尔且换算为秒后大于零），否则在写结果前报错 |
 

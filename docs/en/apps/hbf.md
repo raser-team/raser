@@ -71,16 +71,17 @@ Experiment configuration is written in `work/hbf/config.json`, sectioned by stag
     "sheet_resistance": null
   },
   "digitizer": {
-    "device": {
-      "name": "MXR608A",
-      "trigger": {
-        "level_V": 0.02,
-        "slope": "rising"
-      }
-    },
+    "device": "MXR608A",
     "sampling_rate_GSps": 16,
     "full_scale_V": null,
     "offset_V": null
+  },
+  "trigger": {
+    "device": null,
+    "mode": "edge",
+    "source": "CH1",
+    "slope": "rising",
+    "level_V": null
   },
   "reconstruction": {
     "threshold": 10.0,
@@ -102,9 +103,11 @@ The user-configurable keys are listed below. "Value in Example" lists the values
 | `deposit.g4setup` | `{"name": "target_chamber", "source": "fusion/pB11_alpha"}` | None | The Geant4 setup and its source |
 | `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | None | Front-end amplifier and termination load component chain joined by `+` |
 | `readout.sheet_resistance` | `null` (uses the resistive-layer sheet resistance in the device file) | $\Omega$ | Overrides the sheet resistance of the AC-LGAD resistive charge-sharing layer |
-| `digitizer.device` | `{"name": "MXR608A", "trigger": {"level_V": 0.02, "slope": "rising"}}` | None | The digitizer component `MXR608A` with its trigger overridden: the rising-edge trigger level of $20\ \text{mV}$ is about $8$ times the noise rms of $2.2$ to $2.7\ \text{mV}$ |
+| `digitizer.device` | `"MXR608A"` | None | The digitizer component `MXR608A` |
 | `digitizer.full_scale_V`, `digitizer.offset_V` | `null`, `null` | $\text{V}$ | Each job sets the range once from its own waveforms (see the [digitizer stage](../stages/digitizer.md)); the $\alpha$ pulses reach volts and their size is not known beforehand |
 | `digitizer.sampling_rate_GSps` | `16` | $\text{GS/s}$ | Sampling rate |
+| `trigger.mode`, `trigger.source`, `trigger.slope` | `"edge"`, `"CH1"`, `"rising"` | None | Trigger on the rising edge of `CH1` |
+| `trigger.level_V` | `null` | $\text{V}$ | The level is set once from the waveforms of each job, the baseline plus 5 times the noise (see [the trigger stage](../stages/trigger.md#level-from-the-waveforms)); with a noise rms of $2.2$ to $2.7\ \text{mV}$ the level is about $11$ to $14\ \text{mV}$ |
 | `reconstruction.threshold`, `reconstruction.amplitude_threshold` | `10.0`, `10.0` | $\text{mV}$ | Threshold-crossing timing threshold and cluster-seed channel amplitude threshold for pixel waveforms (events recorded by `trigger` in which a seed is found are marked as `selected`) |
 | `analysis.time_bin_ns` | `1.0` | $\text{ns}$ | The time bin $\Delta t$ of the flux of Eq. (1); must be a finite positive real number (non-boolean and still positive when converted to seconds), or an error is raised before writing outputs |
 
