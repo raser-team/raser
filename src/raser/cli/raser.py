@@ -5,6 +5,7 @@ import argparse
 import importlib
 import importlib.metadata
 import json
+import os
 import re
 import sys
 import tomllib
@@ -92,6 +93,7 @@ def _application(command: str) -> bool:
 
 @contextmanager
 def _context(kwargs):
+    explicit = bool(os.environ.get("RASER_PROJECT_PATH"))
     argument = kwargs.get("_project")
     if argument is None:
         # An application is one experiment folder: work/<application>, else
@@ -105,6 +107,8 @@ def _context(kwargs):
             project = project_of(command).parent if command in APPLICATIONS else work_root()
     else:
         project = infer_project_root(kwargs[argument])
+    if not explicit:
+        kwargs["_inferred_project_root"] = True
     with project_root_context(project, kwargs.get("_components", ())):
         yield
 

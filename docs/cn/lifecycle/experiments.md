@@ -138,7 +138,7 @@ $$\text{seed}_{\text{slice}} = 1 + \left(\operatorname{SeedSequence}\!\left(\tex
    - `kwargs["batch"] = True`；
    - `kwargs["mem"] = max(kwargs["mem"], kwargs["global_batch"])`；
    - `kwargs["global_batch"] = 0`。
-3. **设置 project 根目录上下文并执行命令**：写入 `kwargs["_argv"] = argv` 与 `kwargs["_entry_command_prefix"] = (command,)`。project 按“实验类、project 与目录布局”一节的查找顺序定：测试命令按器件名、应用命令按应用名，依次找 `work/<名字>/`、`examples/<名字>/`、`./<名字>/`；环节命令和 `raser status` 取给定路径（不给为当前文件夹）所在的 project（路径解析见 [公共基础设施（`supports`）](../supports/README.md)）。进入 `project_root_context(project, kwargs.get("_components", ()))` 上下文并调用 `kwargs["_run"](kwargs)`；若捕获 `MissingDependency` 或属于 `ROOT_MODULES` 的 `ModuleNotFoundError`，向标准错误打印提示并返回退出码 `1`；退出前在 `finally` 中调用 `process.close()`。
+3. **设置 project 根目录上下文并执行命令**：写入 `kwargs["_argv"] = argv` 与 `kwargs["_entry_command_prefix"] = (command,)`。未显式设置 `RASER_PROJECT_PATH` 时，进入命令先按“实验类、project 与目录布局”一节的查找顺序定初始 project（测试命令按器件名、应用命令按应用名，依次找 `work/<名字>/`、`examples/<名字>/`、`./<名字>/`）；实验命令、子作业（`--job-dir`）、环节命令、`raser field <实验目录>` 与 `raser status` 在确定实际实验目录 `root` 后，统一由 `project_of_experiment(workflow, root)` 定该实验的 project 根（应用实验取 `root` 本身；测试实验在 `root` 末尾匹配命令词且自身不含 `components/` 时取 `root.parents[len(words) - 1]`，否则取 `root` 本身），确保所有环节与子作业使用同一个 project 根（路径解析见 [公共基础设施（`supports`）](../supports/README.md)）。进入 `project_root_context(project, kwargs.get("_components", ()))` 上下文并调用 `kwargs["_run"](kwargs)`；若捕获 `MissingDependency` 或属于 `ROOT_MODULES` 的 `ModuleNotFoundError`，向标准错误打印提示并返回退出码 `1`；退出前在 `finally` 中调用 `process.close()`。
 
 ### 配置解析、节点规划与加锁调度
 

@@ -16,6 +16,7 @@ import sys
 import time
 import traceback
 from contextlib import contextmanager
+from contextlib import nullcontext
 from dataclasses import dataclass
 from dataclasses import field
 from dataclasses import replace
@@ -32,6 +33,7 @@ from raser.lifecycle import slices
 from raser.supports.paths import REPO_ROOT
 from raser.supports.paths import project_of
 from raser.supports.paths import project_path
+from raser.supports.paths import project_root_context
 
 
 WORKFLOWS: dict = {}  # the workflows that have a command, by name
@@ -122,6 +124,7 @@ class Workflow:
     # there; a file without the block gets an empty one.
     open_blocks: tuple = ()
     device: bool = True  # the command names a device
+    application: bool = False  # True when the experiment folder itself is the project root
     # False: nothing is drawn; a point holds one run, in its own folder, and its
     # job is started by every command: the job itself sees what is left to do.
     seeds: bool = True
@@ -254,6 +257,26 @@ def run_arguments(parser, seeds=True):
     parser.add_argument("--dry-run", action="store_true")
 
 
+def project_of_experiment(workflow, root: str | os.PathLike, *, application: bool | None = None) -> Path:
+    """The project folder that owns the experiment in `root`.
+
+    An application experiment IS its project folder (`root`). A bench/command
+    experiment at `<project>/<workflow.words...>` (such as `work/my-PiN/signal`
+    or `work/TAICHU3-tilt15/telescope`) belongs to `root.parents[len(words) - 1]`,
+    unless `root` itself holds `components/` or does not end with `workflow.words`
+    (as when copied standalone with `raser new`), in which case `root` itself is
+    its project folder.
+    """
+    resolved = Path(root).resolve()
+    is_app = workflow.application if application is None else application
+    if is_app:
+        return resolved
+    words = tuple(workflow.words)
+    if words and resolved.parts[-len(words):] == words and not (resolved / "components").is_dir():
+        return resolved.parents[len(words) - 1]
+    return resolved
+
+
 def execute(workflow, kwargs, register=True):
     """Run the points of an experiment that a command asks for.
 
@@ -307,8 +330,20 @@ def execute(workflow, kwargs, register=True):
             held[0].close()
             held[0] = None
 
+    project_context = (
+        project_root_context(
+            project_of_experiment(
+                workflow,
+                root,
+                application=workflow.application or bool(kwargs.get("_application")),
+            )
+        )
+        if kwargs.get("_inferred_project_root") or not os.environ.get("RASER_PROJECT_PATH")
+        else nullcontext()
+    )
     try:
-        return _execute(workflow, kwargs, register, root, read_config(workflow, root), identity, release)
+        with project_context:
+            return _execute(workflow, kwargs, register, root, read_config(workflow, root), identity, release)
     finally:
         release()
 
@@ -1626,6 +1661,23 @@ def _run_one_job(workflow, kwargs, folder, index):
     record = _read(folder / "run.json")
     # A job of a process of its own runs the stages the run's settings chose.
     workflow = of_run(workflow, record["options"])
+    root = experiment_of(folder, record, workflow.seeds)
+    project_context = (
+        project_root_context(
+            project_of_experiment(
+                workflow,
+                root,
+                application=workflow.application or bool(kwargs.get("_application")),
+            )
+        )
+        if kwargs.get("_inferred_project_root") or not os.environ.get("RASER_PROJECT_PATH")
+        else nullcontext()
+    )
+    with project_context:
+        _run_one_job_in_project(workflow, kwargs, folder, index, record, root)
+
+
+def _run_one_job_in_project(workflow, kwargs, folder, index, record, root):
     for line in waited_for_by(record):
         print(line)
     options = {**kwargs, **record["options"]}
@@ -1661,7 +1713,6 @@ def _run_one_job(workflow, kwargs, folder, index):
         _start_again(workflow, record, folder, progress=True)
         return
     folders = _slice_folders(workflow, record, folder)
-    root = experiment_of(folder, record, workflow.seeds)
     planned = job_nodes(workflow, record, index)
     # Where each slice of the job writes and the later ones read: its node,
     # <node>.part while the slice writes it.
@@ -1761,7 +1812,7 @@ def stage_of(name) -> str:
 def experiment_of(folder, record, seeds=True) -> Path:
     """The experiment folder of the seed or point folder `folder` of a run."""
     root = Path(folder).parent if seeds else Path(folder)
-    return root.parent if record["point"] else root
+    return root.parent if record.get("point") else root
 
 
 def _job_seeds(workflow, record, count) -> dict:

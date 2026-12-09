@@ -3394,3 +3394,67 @@ def test_a_device_that_records_its_deposits_only_is_refused_by_an_experiment_of_
 def test_a_slice_version_that_is_not_a_whole_number_from_0_is_refused(version: Any) -> None:
     with pytest.raises(ValueError, match="a whole number from 0"):
         Slice("reconstruction", lambda options: None, version=version)
+
+
+def test_project_of_experiment_unifies_bench_standalone_and_application_layouts(tmp_path: Path) -> None:
+    bench = Workflow(name="telescope", keys=())
+    nested = tmp_path / "TAICHU3-tilt15" / "telescope"
+    nested.mkdir(parents=True)
+    assert workflow_module.project_of_experiment(bench, nested) == (tmp_path / "TAICHU3-tilt15").resolve()
+
+    standalone = tmp_path / "TAICHU3-tilt15-flat"
+    standalone.mkdir()
+    assert workflow_module.project_of_experiment(bench, standalone) == standalone.resolve()
+
+    own_components = tmp_path / "custom" / "telescope"
+    (own_components / "components").mkdir(parents=True)
+    assert workflow_module.project_of_experiment(bench, own_components) == own_components.resolve()
+
+    multi_word = Workflow(name="tct top", keys=())
+    multi_root = tmp_path / "my-PiN" / "tct" / "top"
+    multi_root.mkdir(parents=True)
+    assert workflow_module.project_of_experiment(multi_word, multi_root) == (tmp_path / "my-PiN").resolve()
+
+    app = Workflow(name="pimg", keys=(), application=True)
+    app_root = tmp_path / "work" / "pimg-custom"
+    app_root.mkdir(parents=True)
+    assert workflow_module.project_of_experiment(app, app_root) == app_root.resolve()
+
+
+@pytest.mark.parametrize("layout", ["nested", "flat"])
+def test_running_in_a_custom_project_without_env_uses_its_project_components_in_every_slice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, layout: str
+) -> None:
+    """Running a command inside a custom experiment folder without RASER_PROJECT_PATH
+    must read project-local components consistently across dry-run, planning, and jobs."""
+    from raser.cli import raser as cli_raser
+
+    repo = Path(__file__).resolve().parents[2]
+    proj = tmp_path / f"TAICHU3-tilt15-{layout}"
+    exp = proj / "telescope" if layout == "nested" else proj
+    exp.mkdir(parents=True)
+    cfg = json.loads((repo / "examples/telescope/TAICHU3/config.json").read_text(encoding="utf-8"))
+    cfg["deposit"]["events_per_job"] = 20
+    (exp / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+
+    g4dir = proj / "components" / "g4setup"
+    g4dir.mkdir(parents=True)
+    src = (repo / "src/raser_bench/telescope/components/g4setup/telescope.py").read_text(encoding="utf-8")
+    tilted = src.replace('{"slot": slot}', '({"slot": slot, "rotation_x": 15} if slot == "dut1" else {"slot": slot})')
+    (g4dir / "telescope.py").write_text(tilted, encoding="utf-8")
+
+    monkeypatch.delenv("RASER_PROJECT_PATH", raising=False)
+    monkeypatch.delenv("RASER_COMPONENT_PATH", raising=False)
+    monkeypatch.setenv("PYTHONPATH", str(repo / "src"))
+    monkeypatch.chdir(exp)
+    monkeypatch.setattr(workflow_module, "_commit", lambda: "abc")
+
+    assert cli_raser.main(["telescope", "TAICHU3", "-s", "1", "--seed", "7"]) == 0
+    run_json = json.loads((exp / "seed_7" / "run.json").read_text(encoding="utf-8"))
+    dut1_entries = [
+        item
+        for item in run_json["files"]["g4setup"]["along_beam"]
+        if isinstance(item, dict) and item.get("slot") == "dut1"
+    ]
+    assert dut1_entries == [{"slot": "dut1", "rotation_x": 15}]
+    assert (exp / "points" / "default" / "analysis").is_symlink()

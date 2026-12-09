@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from dataclasses import replace
 from typing import ClassVar
 
 from raser.lifecycle.workflow import Workflow
@@ -131,7 +132,12 @@ class Experiment:
         """The workflow of the experiment, built once."""
         if "_workflow" not in cls.__dict__:
             cls.check()
-            cls._workflow = cls.build()
+            built = cls.build()
+            cls._workflow = (
+                replace(built, application=cls.application)
+                if built.application != cls.application
+                else built
+            )
         return cls.__dict__["_workflow"]
 
     @classmethod
