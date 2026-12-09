@@ -131,12 +131,11 @@ $$\sigma_1^2 = \frac{\sigma_{12}^2 + \sigma_{13}^2 - \sigma_{23}^2}{2}, \qquad \
 
 ## 跑法与配置
 
-直接对被测器件运行时间分辨测试，或用 `--scan` 扫描偏压、阈值等参数；命令行传入的器件替换被测器件角色，参考器件默认取 `HPK-Si-LGAD`：
+直接对被测器件运行时间分辨测试，或在 `config.json` 中修改阈值等配置项、在可扫描段用列表扫描偏压（如 `"field": {"voltage": [-300, -500]}`）等参数后运行；命令行传入的器件替换被测器件角色，参考器件默认取 `HPK-Si-LGAD`：
 
 ```bash
 raser timeres HPK-Si-PiN
 raser timeres NJU-PiN
-raser timeres NJU-PiN --scan field.voltage=-300,-500
 ```
 
 实验文件夹 `<project>/timeres/config.json` 按环节分段写设置（格式见 [架构总纲](../architecture.md#project)）。器件列表写在 `timeres` 实验类里，命令行给的器件替换被测器件，参考器件默认是 `HPK-Si-LGAD`。列表里每块器件的偏压、辐照、放大器链、触发阈值和重建阈值分别设。下表是一块器件的键；多块器件时每块各有一组。“示例里的值”是 `examples/HPK-Si-PiN/timeres/config.json` 写的值；`config.json` 缺了要用的键时报错，指出缺的“段.键”：

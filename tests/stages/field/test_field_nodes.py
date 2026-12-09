@@ -467,10 +467,9 @@ def test_the_view_of_an_experiment_links_the_field_node_of_each_point_and_names_
     )
     toy = replace(WORKFLOW, slices=pieces, analysis=None)
     kwargs: dict[str, Any] = {"det_name": "dev", "jobs": None, "batch": False, "mem": 1, "seed": 1}
-    kwargs.update(dry_run=False, set=[], scan=["field.voltage=100,300"], same_seeds=False)
-    kwargs["_entry_command_prefix"] = ("signal",)
+    kwargs.update(dry_run=False, _entry_command_prefix=("signal",))
     root = tmp_path / "dev" / "signal"
-    signal_config(root, "dev")
+    signal_config(root, "dev", scan={"field.voltage": [100, 300]})
 
     execute(toy, kwargs)
     table = json.loads((root / "points.json").read_text())

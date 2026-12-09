@@ -15,13 +15,13 @@ raser reco [path]
 
 Multi-position experiments (such as the `24` positions in `cflm`) reconstruct each position separately using the same set of reconstruction settings.
 
-For example, scanning two bias voltages on the `HPK-Si-PiN` example:
+For example, running a two-bias scan on `HPK-Si-PiN` (e.g., after copying the example with `raser new --from HPK-Si-PiN work/my-PiN` and setting `"voltage": [100, 200]` in the `field` section of `config.json`):
 
 ```bash
-raser signal HPK-Si-PiN --scan field.voltage=100,200 -s 2 --set deposit.events_per_job=200 --seed 1
+raser signal my-PiN -s 2 --seed 1
 ```
 
-When `HPK-Si-PiN` is not present under `work/`, the command runs in place under `examples/HPK-Si-PiN/`, and the experiment folder is `examples/HPK-Si-PiN/signal`. Before `reconstruction`, `digitizer` samples and quantizes each job's waveforms using the sampling rate, bandwidth, and range of `MXR608A` and writes `digitizer.h5`; `trigger` writes the event IDs that cross the amplitude threshold into `trigger.h5`. Both `voltage_100` and `voltage_200` are reconstructed with the parameters of the example `threshold = 10.0` $\text{mV}$, `amplitude_threshold = 10.0` $\text{mV}$, and 9 constant fractions `[0.1, ..., 0.9]`, inheriting `pulse_edge = ['falling']` from `readout`. In the node pointed to by `points/voltage_200/reconstruction/0`, `reconstruction.h5` has attributes `threshold = 0.01` (in $\text{V}$), `amplitude_threshold = 0.01` (in $\text{V}$), `edge = ['falling']`, `electrodes = ['top']`, and `fractions = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]`, with 14 datasets as follows (each row is an event recorded by `trigger`, and `recorded` is the length of `event` in that job's `trigger.h5`):
+When `my-PiN` is run under `work/my-PiN/`, the experiment folder is `work/my-PiN/signal` (examples under `examples/` can also be run in place without modifying their `config.json`). Before `reconstruction`, `digitizer` samples and quantizes each job's waveforms using the sampling rate, bandwidth, and range of `MXR608A` and writes `digitizer.h5`; `trigger` writes the event IDs that cross the amplitude threshold into `trigger.h5`. Both `voltage_100` and `voltage_200` are reconstructed with the parameters of the example `threshold = 10.0` $\text{mV}$, `amplitude_threshold = 10.0` $\text{mV}$, and 9 constant fractions `[0.1, ..., 0.9]`, inheriting `pulse_edge = ['falling']` from `readout`. In the node pointed to by `points/voltage_200/reconstruction/0`, `reconstruction.h5` has attributes `threshold = 0.01` (in $\text{V}$), `amplitude_threshold = 0.01` (in $\text{V}$), `edge = ['falling']`, `electrodes = ['top']`, and `fractions = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]`, with 14 datasets as follows (each row is an event recorded by `trigger`, and `recorded` is the length of `event` in that job's `trigger.h5`):
 
 | Dataset name | Example shape | Type | Unit | Meaning |
 | --- | --- | --- | --- | --- |
@@ -42,13 +42,13 @@ When `HPK-Si-PiN` is not present under `work/`, the command runs in place under 
 
 ### Changing Reconstruction Settings with Full Upstream Node Reuse
 
-Reconstruction settings are read only by `reconstruction`. When only this section is changed, the fingerprints of `deposit`, `current`, `readout`, `digitizer`, and `trigger` remain unchanged, all upstream nodes are reused, and only new `reconstruction` nodes are computed:
+Reconstruction settings are read only by `reconstruction`. When only this section is changed in `config.json` (for example, changing `"threshold"` to `15` $\text{mV}$ and `"amplitude_threshold"` to `20` $\text{mV}$ in `work/my-PiN/signal/config.json`), the fingerprints of `deposit`, `current`, `readout`, `digitizer`, and `trigger` remain unchanged, all upstream nodes are reused, and only new `reconstruction` nodes are computed:
 
 ```bash
-raser reco examples/HPK-Si-PiN/signal --set reconstruction.threshold=15 --set reconstruction.amplitude_threshold=20
+raser reco work/my-PiN/signal
 ```
 
-`--set` writes the new thresholds `15` $\text{mV}$ and `20` $\text{mV}$ into the `reconstruction` section of `config.json`, and subsequent `raser analysis` runs gather statistics under the new thresholds. Nodes are append-only: changing the thresholds back to `10` points the view back to the original node. When the code version differs from the one recorded in the node, only a notice is printed and the result is still reused. Each node is locked individually, and a partially written node carries the `.part` suffix. Add `--dry-run` before an actual run to print only the scan points, stages, and job states to be executed. See [Slices and Reruns](../lifecycle/slices.md) for node and reuse rules.
+Subsequent `raser analysis` runs gather statistics under the new thresholds. Nodes are append-only: changing the thresholds back to `10` in `config.json` points the view back to the original node. When the code version differs from the one recorded in the node, only a notice is printed and the result is still reused. Each node is locked individually, and a partially written node carries the `.part` suffix. Add `--dry-run` before an actual run to print only the scan points, stages, and job states to be executed. See [Slices and Reruns](../lifecycle/slices.md) for node and reuse rules.
 
 ### Upstream Zero-Event Jobs and Empty Multi-Position Inputs
 
@@ -89,6 +89,8 @@ The constants below are hardcoded in module source code:
 4. **Launch**: Set the cutoff stage to `reconstruction`, enter the project context of the experiment, change into the experiment folder to run, and restore the original directory afterward. When the experiment folder contains `config.json`, the target argument on the command line is rewritten to an absolute path so that cluster jobs rerunning the original command from the experiment folder can locate it.
 
 ### Single-Job Reconstruction (`reconstruction.run` and `reconstruct`)
+
+When `reconstruction.hits` of the experiment is `"deposit"` (see [Experiment classes that run the chain](README.md#experiment-classes-that-run-the-chain)), this stage reads no waveform and none of the steps below are done: it reads `deposit.h5` of the job, calls `table_from_deposits` of [Event reconstruction (`core/reconstruction`)](../core/reconstruction.md) for the slot this position belongs to, and writes the event table to `reconstruction.h5`.
 
 1. **Multi-position pre-check**: When a position is given and that position has no input waveform in the current job, return `{"events": 0}` immediately.
 2. **Invoke reconstruction**: `reconstruct(digital_waveforms, recorded_events, output_event_table, float(threshold), float(amplitude_threshold), tuple(float(part) for part in fractions), edge)`.
@@ -136,7 +138,7 @@ The constants below are hardcoded in module source code:
 
 ### Options and Configuration Keys
 
-Only the keys listed below are configurable in this stage; millivolt-to-volt conversion factor `1.0e-3` $\text{V/mV}$, and edge polarity multipliers are hardcoded. Settings are stored in the `reconstruction` section of `config.json`, and `--set` and `--scan` use `"section.key"` addresses, such as `--set reconstruction.threshold=15`. The "Value in example" column shows what `examples/HPK-Si-PiN/signal/config.json` sets; if `config.json` is missing a required key, an error is raised naming the missing `"section.key"`.
+Only the keys listed below are configurable in this stage; millivolt-to-volt conversion factor `1.0e-3` $\text{V/mV}$, and edge polarity multipliers are hardcoded. Settings are stored in the `reconstruction` section of `config.json` (a non-scannable analysis section, so a list such as `reconstruction.fractions` is a single setting value, not a scan). The "Value in example" column shows what `examples/HPK-Si-PiN/signal/config.json` sets; if `config.json` is missing a required key, an error is raised naming the missing `"section.key"`.
 
 | Section.key | Value in example | Unit | Meaning |
 | --- | --- | --- | --- |
@@ -145,16 +147,9 @@ Only the keys listed below are configurable in this stage; millivolt-to-volt con
 | `reconstruction.amplitude_threshold` | `10.0` | $\text{mV}$ | Amplitude threshold for cluster seed channels (multiplied by `1e-3` inside the stage to convert to $\text{V}$); electrodes with amplitude at or above it become seeds, events recorded by `trigger` that find a seed are marked `selected`, and `analysis` timing statistics use `selected` events |
 | `reconstruction.edge` | `null` (each electrode inherits `pulse_edge` written by `readout`) | None | Pulse edge direction on which thresholds act: `"rising"` (positive pulse), `"falling"` (negative pulse), or `null` (each electrode inherits `pulse_edge` written by `readout`) |
 | `reconstruction.fractions` | `[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]` | None | Constant fraction discrimination (`CFD`) amplitude ratios, each strictly in $(0, 1)$; written in the `reconstruction` section of `config.json` |
+| `reconstruction.hits` | Not in this example (only an experiment that declares it has it; the `telescope` example writes `"signal"`) | None | Where the hits come from: `"signal"` reads the digitized waveforms recorded by `trigger`; `"deposit"` reads the `deposit` node directly, and a pixel with electron-hole pairs counts as over threshold; an experiment that declares it and lacks it is refused |
 
-Because the list value of `fractions` contains square brackets and commas, passing it on the command line via `--set` or `--scan` raises an error:
-
-```text
-ValueError: reconstruction.fractions = <value>: the folder of this value would be named <name>, which holds more than letters, digits and ._+-; scan or set a number or a short name, and give an expression such as a doping profile a parameter with a name in its file
-```
-
-Edit `fractions` directly in the `reconstruction` section of `config.json` instead.
-
-Settings for upstream stages live in their own sections; see [Energy Deposition Stage (`stages/deposit`)](deposit.md), [Carrier Transport and Induced Current Stage (`stages/current`)](current.md), [Electronics Readout Stage (`stages/readout`)](readout.md), [Digitization Stage (`stages/digitizer`)](digitizer.md), and [Trigger Stage (`stages/trigger`)](trigger.md). Shared run parameters (`-s`, `--seed`, `--same-seeds`, `--set`, `--scan`, `-b`, `-t`, `-mem`, `--dry-run`) are documented in [Command-Line Interface (`raser`)](../cli.md) and [Experiments, Scan Points, and Seeds](../lifecycle/experiments.md).
+Settings for upstream stages live in their own sections; see [Energy Deposition Stage (`stages/deposit`)](deposit.md), [Carrier Transport and Induced Current Stage (`stages/current`)](current.md), [Electronics Readout Stage (`stages/readout`)](readout.md), [Digitization Stage (`stages/digitizer`)](digitizer.md), and [Trigger Stage (`stages/trigger`)](trigger.md). Shared run parameters (`-s`, `--seed`, `-b`, `-t`, `-mem`, `--dry-run`) are documented in [Command-Line Interface (`raser`)](../cli.md) and [Experiments, Scan Points, and Seeds](../lifecycle/experiments.md).
 
 ### Files Read and Written
 

@@ -36,7 +36,7 @@
 
 一个事例记不记录，由这里的触发条件决定；要调触发阈值，改触发条件。[`reconstruction`](../stages/reconstruction.md) 段里的 `reconstruction.threshold` 和 `reconstruction.amplitude_threshold` 是重建用的阈值，作用在已被记录的事例上：`reconstruction.threshold` 用于过阈定时；`reconstruction.amplitude_threshold` 是团簇种子通道的幅度阈值，被记录的事例里找到种子的记为 `selected`。
 
-`trigger.device` 是槽位，组件里的量按“段.槽位.键”寻址：独立触发设备的量写成 `trigger.device.<键>`，用 `--set trigger.device.<键>=<值>` 改；`trigger` 段是分析参数，不能用 `--scan`。兼管触发的示波器，触发条件在 `digitizer.device` 槽位里，写成 `digitizer.device.trigger.<键>`，例如 `digitizer.device.trigger.level_V`（见[数字化器组件](digitizer.md#触发条件)）。`name` 不能用 `--set` 改；换设备写 `--set trigger.device=<组件名>`，这时槽位整个换成那个组件文件，原来覆盖的键一并去掉。环节本身的设置见[触发环节](../stages/trigger.md#设置)。
+`trigger.device` 是槽位，组件里的量在 `config.json` 中按“段.槽位.键”寻址：独立触发设备的量写成 `trigger.device.<键>`（写入 `trigger.device` 对象的键下）；`trigger` 段是分析参数，其中的列表是参数自身值，不是扫描。兼管触发的示波器，触发条件在 `digitizer.device` 槽位里，按 `digitizer.device.trigger.<键>` 寻址，例如在 `digitizer.device` 对象里写 `"trigger": {"level_V": -0.005}`（见[数字化器组件](digitizer.md#触发条件)）。换设备时把 `trigger.device` 写成新的组件名字符串（或带新 `name` 的对象），原来对象里的覆盖键需一并去掉。环节本身的设置见[触发环节](../stages/trigger.md#设置)。
 
 ## 读进程序以后怎么用
 

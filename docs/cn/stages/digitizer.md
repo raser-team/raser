@@ -17,13 +17,13 @@ raser digi [路径]
 
 ### 换设备与改面板设置
 
-`digitizer` 段的 `device` 选用一台设备，设备的各项设置在它的组件文件里。改面板上调的量，例如把 `MXR608A` 的满量程从 `0.04 V` 放大到 `0.08 V`：
+`digitizer` 段的 `device` 选用一台设备，设备的各项设置在它的组件文件里。改面板上调的量，例如把 `config.json` 里的 `digitizer.device` 写成 `{"name": "MXR608A", "full_scale_V": 0.08}`，把满量程从 `0.04 V` 放大到 `0.08 V` 后再运行：
 
 ```bash
-raser digi --set digitizer.device.full_scale_V=0.08
+raser digi
 ```
 
-改的是 `digitizer` 用到的设置，所以得到新的 `digitizer` 节点；`readout` 及更早的节点指纹不变，照常复用。`digitizer` 段是分析参数，不扫描：对它给 `--scan` 会报错；换一个值就用 `--set` 改掉再跑，已经测到的事例复用，只重做 `digitizer` 及之后的环节（见[实验、扫描点与种子](../lifecycle/experiments.md)）。
+改的是 `digitizer` 用到的设置，所以得到新的 `digitizer` 节点；`readout` 及更早的节点指纹不变，照常复用。`digitizer` 段是分析参数，不展开扫描（其中的列表仍是参数自身值，不是扫描）；在 `config.json` 中改写一个值并带上同一个 `--seed` 重跑，已经测到的事例复用，只重做 `digitizer` 及之后的环节（见[实验、扫描点与种子](../lifecycle/experiments.md)）。
 
 ### 一个事例整段数字化
 
@@ -54,7 +54,7 @@ raser digi --set digitizer.device.full_scale_V=0.08
 
 ## 软件实现
 
-- `src/raser/stages/digitizer.py`：本环节的模块，读入 `readout` 节点的波形、`digitizer` 段和组件，按上面的流程调用 `core/digitizer` 的采样与量化，写出数字波形文件和图。函数 `digitized(kwargs, position=None)`：设备名取 `device`，画图的事例数取 `plots`，种子取 `seed`，组件内容由 lifecycle 交来（已并入 `--set digitizer.device.<键>=…` 的覆盖）；缺其中任何一样时报错并写明缺的是哪个。多位置实验里一个位置一片；上游在这个位置没留下 `readout.<位置>.h5` 时，本片不写文件，记 0 个事例。纯噪声道的列表暂不接：现在每个事例都没有纯噪声道。
+- `src/raser/stages/digitizer.py`：本环节的模块，读入 `readout` 节点的波形、`digitizer` 段和组件，按上面的流程调用 `core/digitizer` 的采样与量化，写出数字波形文件和图。函数 `digitized(kwargs, position=None)`：设备名取 `device`，画图的事例数取 `plots`，种子取 `seed`，组件内容由 lifecycle 交来（已并入 `config.json` 中 `digitizer.device.<键>` 的覆盖）。`digitizer.plots` 写 `null` 时，主命令在任何作业开始前报 `config.json has no digitizer.plots`；`digitizer.device` 没给或写 `null` 时，主命令同样先报 `config.json has no digitizer.device: it names the digitizer of the experiment`。多位置实验里一个位置一片；上游在这个位置没留下 `readout.<位置>.h5` 时，本片不写文件，记 0 个事例。纯噪声道的列表暂不接：现在每个事例都没有纯噪声道。
 - `src/raser/core/digitizer/`：带宽、采样与量化的计算，见[数字化器（`core/digitizer`）](../core/digitizer.md)。
 
 ## 接口
@@ -68,7 +68,7 @@ raser digi --set digitizer.device.full_scale_V=0.08
 | `digitizer.device` | `"MXR608A"` | 无 | 选用的数字化器组件名，对应 `components/digitizer/<组件名>.json`；也可写成带 `name` 的对象，其余键覆盖组件文件里的同名键 |
 | `digitizer.plots` | `100`（`timeres`、`bmos`、`cflm` 示例为 `0`） | 事例（个） | 每个作业画 `samples_<事例号>` 的事例数上限 |
 
-设备的设置都写在组件文件里，按“段.槽位.键”寻址：用 `--set digitizer.device.<键>=<值>` 改，例如 `--set digitizer.device.sampling_rate_GSps=8`。设备本身定死的键（如 `bits`、`response`）也能这样改，等于换了一台假想的设备。`name` 不能用 `--set` 改：换设备写 `--set digitizer.device=<组件名>`，这时槽位整个换成那个组件文件，原来覆盖的键一并去掉。各键的名字、单位和含义见[数字化器组件](../components/digitizer.md#键的含义)。一台设备同时管采样和触发时（例如示波器），它的触发条件写在同一个组件文件里，由 `trigger` 读，触发的键也在 `digitizer.device` 里，例如 `digitizer.device.trigger.level_V`。公共运行参数见[命令行接口（`raser`）](../cli.md)，配置分段与扫描见[实验、扫描点与种子](../lifecycle/experiments.md)。
+设备的设置都写在组件文件里，在 `config.json` 中按“段.槽位.键”寻址：把 `digitizer.device` 写成带 `name` 的对象并在其中覆盖键，例如 `{"name": "MXR608A", "sampling_rate_GSps": 8}`。设备本身定死的键（如 `bits`、`response`）也能这样改，等于换了一台假想的设备。换设备时把 `digitizer.device` 写成新的组件名字符串（或带新 `name` 的对象），原来对象里的覆盖键需一并去掉。各键的名字、单位和含义见[数字化器组件](../components/digitizer.md#键的含义)。一台设备同时管采样和触发时（例如示波器），它的触发条件写在同一个组件文件里，由 `trigger` 读，触发的键也在 `digitizer.device` 里，例如 `digitizer.device.trigger.level_V`。公共运行参数见[命令行接口（`raser`）](../cli.md)，配置分段与扫描见[实验、扫描点与种子](../lifecycle/experiments.md)。
 
 ### 读写的文件
 

@@ -37,10 +37,10 @@ This means the newly solved field is missing results needed by the current scan 
 
 Passing `--dry-run` prints only the scan points, stages, and job statuses to be run and returns immediately. For `raser field <experiment_folder>`, it prints whether each scan point's device field is `ready` or `to be made`.
 
-As an example of a two-bias scan, the following command runs jobs `0` and `1` in parallel at each of the two bias points:
+As an example running jobs `0` and `1` in parallel at each scan point (with `--seed 1` fixed):
 
 ```bash
-raser signal HPK-Si-PiN --scan field.voltage=100,200 -s 2 --seed 1
+raser signal HPK-Si-PiN -s 2 --seed 1
 ```
 
 ### Job Logs and Failure Summaries
@@ -136,8 +136,8 @@ Once the job finishes the corresponding stage on the cluster, it deletes this su
 
 Cluster job scripts export `RASER_CLUSTER_JOB=1`. When a cluster job newly finishes at least one requested stage during its run, it automatically relaunches commands waiting on it in order before exiting:
 
-1. **External waiting commands**: For example, when an experiment in `-b` mode triggers a missing device field solve (see [Field Solving Stage (`stages/field`)](../stages/field.md)), that experiment's command and working directory are recorded as waiting on the field job. When the field job finishes, it restarts that command in its original working directory and removes it from the waiting list once it exits with code `0`. The recursion depth limit is `8` levels.
-2. **This experiment's own command**: During direct `-b` submission, the main command records the original command and working directory. This is used to automatically submit downstream scan points once shared upstream nodes finish. The command restarts in the recorded working directory. The recursion depth limit equals the number of stages in the chain.
+1. **External waiting commands**: For example, when an experiment in `-b` mode triggers a missing device field solve (see [Field Solving Stage (`stages/field`)](../stages/field.md)), that experiment's command and working directory are recorded as waiting on the field job. The project the command runs in (`RASER_PROJECT_PATH`) is recorded as well. When the field job finishes, it restarts that command in its original working directory and project, not in the field job's own project; a command recorded with no project is restarted with none in its environment. It is removed from the waiting list once it exits with code `0`. The recursion depth limit is `8` levels. The waiting list is kept in the field's `run.json`; a command adding itself to it and a field job taking a command off it both first take a lock beside the field folder (waiting for it when another holds it), and read the list again under the lock before writing it back, so neither writes over the other; a rerun of the field that no command waits for keeps the list already there. `run.json` and `config.json` are both first written to a temporary file in the same folder and then replace the old file whole, so a command or job reading it meanwhile sees the old file or the new one, never one half written.
+2. **This experiment's own command**: During direct `-b` submission, the main command records the original command and working directory. This is used to automatically submit downstream scan points once shared upstream nodes finish. The command restarts in the recorded working directory and in the job's own project. The recursion depth limit equals the number of stages in the chain.
 
 Before each automatic relaunch, the job prints `starting the command again: raser <command>` and increments `RASER_RESUBMIT_DEPTH` by `1` in the subprocess environment. To handle another job finishing concurrently and still holding a lock, each relaunch tries up to `4` times, waiting `30 s` between consecutive attempts. Because the relaunch runs on a cluster node where `RASER_CLUSTER_JOB=1` remains set, jobs that already have submission records are skipped directly and only previously unsubmitted jobs are submitted.
 
@@ -198,7 +198,7 @@ Terminal notices for each situation are shown below. `<location>` at the start o
   <location>: jobs <job_index_list> wait for <dependency_description>; run the command again when it is done
   ```
 
-  A required device field has not finished solving yet, or an upstream node being computed by another scan point has not finished writing yet. The command adds this scan point to the failed list and skips those jobs. With direct cluster submission, the prerequisite job normally relaunches automatically upon completion; when using the host submission queue, hitting the recursion limit, or encountering a lock held by another local process, wait for the prerequisite job to finish and rerun the original command.
+  A required device field has not finished solving yet, or an upstream node being computed by another scan point has not finished writing yet. The command skips those jobs. With `-b` direct submission, a scan point that waits only on a device field, with the command recorded in the field job's waiting list, prints `<location>: jobs <job_index_list> wait for <dependency_description>; they start again by themselves when it is done` instead, is not counted as failed, and the field job restarts this command when it finishes; one that waits on an upstream node of another scan point is added to the failed list, and the job computing that node normally relaunches this experiment's command when it finishes; one whose field another command is solving is not recorded in that field job's waiting list, is added to the failed list, and nothing restarts this command when the field is done. In every other case (local runs, the host submission queue, the recursion limit, a lock held by another local process) the point is added to the failed list: wait for the prerequisite job to finish and rerun the original command.
 
 ## Rules
 
@@ -238,7 +238,7 @@ The table below lists the built-in constants in `jobs.py`, `scheduler.py`, and t
    - when neither `-b` nor `--dry-run` is active, if the device field is still unavailable after solving finishes, raises `RuntimeError(f"{name} was made in this process and is still not ready for a point of {root}: waiting would not help")`.
 5. **Executing scan points and summarizing**: Launches jobs for each scan point in turn. If any scan point fails, raises `SystemExit("\n".join([f"{len(failed)} of {len(todo)} points failed:", *failed]))` once all points have been processed.
 
-When running `raser field <experiment_folder>` standalone, the entry point calls `workflow.make_shared`: it reads `config.json` read-only and expands scan points using the current config plus command-line `--set`/`--scan`; when `dry_run` is true, it prints `<root>: <name> ready|to be made for <options>` for each point, and otherwise invokes `_make_shared` directly.
+When running `raser field <experiment_folder>` standalone, the entry point calls `workflow.make_shared`: it reads `config.json` read-only and expands scan points from it; when `dry_run` is true, it prints `<root>: <name> ready|to be made for <options>` for each point, and otherwise invokes `_make_shared` directly.
 
 ### Scan-Point Scheduling and Job Launch
 
@@ -290,9 +290,9 @@ For each scan point, execution proceeds in the following order:
 3. **Automatic cluster resume (`_start_again` and `_run_again`)**:
    - returns immediately if `RASER_CLUSTER_JOB` is unset or `progress` is false;
    - reads the current recursion depth `depth = int(os.environ.get("RASER_RESUBMIT_DEPTH", "0"))`;
-   - **External waiting commands**: Reads each waiting command's tokens in turn: if `depth >= 8`, prints `not starting raser <words>: <depth> starts deep`; otherwise calls `_run_again(words, entry["cwd"], depth)` and removes the entry from the waiting list when it returns `True`;
-   - **This experiment's command**: If an original command is recorded, first checks `depth >= <number of stages in the chain>` and prints `not starting the command again: <depth> starts deep, as many as the slices of the chain` and returns if reached; otherwise calls `_run_again(<original command tokens>, <original working directory>, depth)`;
-   - `_run_again(words, cwd, depth)` prints `starting the command again: raser <words>`, sets `RASER_RESUBMIT_DEPTH` to `str(depth + 1)` in the subprocess environment, and loops over `attempt` $\in \{0, 1, 2, 3\}$: sleeps `time.sleep(30)` before any retry after the first attempt, spawns a `raser` subprocess in `cwd` (`check=False`), and returns `True` immediately on exit code `0`; if all `4` attempts return non-zero, prints `the command did not start again in 4 tries: give it again when the jobs it waits for are done` and returns `False`.
+   - **External waiting commands**: Reads each waiting command's tokens in turn: if `depth >= 8`, prints `not starting raser <words>: <depth> starts deep`; otherwise calls `_run_again(words, entry["cwd"], depth, entry.get("project"))` and removes the entry from the waiting list when it returns `True`;
+   - **This experiment's command**: If an original command is recorded, first checks `depth >= <number of stages in the chain>` and prints `not starting the command again: <depth> starts deep, as many as the slices of the chain` and returns if reached; otherwise calls `_run_again(<original command tokens>, <original working directory>, depth, <current RASER_PROJECT_PATH>)`;
+   - `_run_again(words, cwd, depth, project)` prints `starting the command again: raser <words>`, sets `RASER_RESUBMIT_DEPTH` to `str(depth + 1)` in the subprocess environment, sets `RASER_PROJECT_PATH` to `project` when it is given and removes `RASER_PROJECT_PATH` from the environment when it is not, and loops over `attempt` $\in \{0, 1, 2, 3\}$: sleeps `time.sleep(30)` before any retry after the first attempt, spawns a `raser` subprocess in `cwd` (`check=False`), and returns `True` immediately on exit code `0`; if all `4` attempts return non-zero, prints `the command did not start again in 4 tries: give it again when the jobs it waits for are done` and returns `False`.
 
 ## Software Implementation
 

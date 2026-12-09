@@ -21,13 +21,7 @@ def digitized(kwargs, position=None):
     readout.<position>; a position that left no readout leaves no file and
     {"events": 0} with its mark.
 
-    A missing kwargs["device"], ["plots"] or ["seed"], or a missing content
-    of the component, is a ValueError naming it."""
-    for key in ("device", "plots", "seed"):
-        if key not in kwargs:
-            raise ValueError(
-                f"the digitizer slice needs the key {key!r} in its arguments"
-            )
+    A run without the component digitizer.device is a ValueError naming it."""
     if "digitizer" not in kwargs.get("_files", {}):
         raise ValueError("the digitizer slice needs the component digitizer.device")
     upstream = "readout" if position is None else f"readout.{position}"

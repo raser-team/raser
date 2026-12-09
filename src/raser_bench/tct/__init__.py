@@ -24,6 +24,8 @@ READOUT = KEYS[3:]  # those of the readout slice, as in the chain
 COMPONENTS = {"laser": "deposit.laser"}  # kind of file -> the setting naming it
 SLOTS = {"deposit.laser": "laser"}  # a key inside the laser is deposit.laser.<key>
 IN_FILE = {"field.voltage": "device.bias.voltage"}  # setting -> where it sits in a file
+# The settings whose page gives null a meaning, among those tct reads.
+NULLABLE = ("field.voltage", "readout.sheet_resistance", "readout.cable")
 
 
 def _currents(kwargs):
@@ -54,6 +56,7 @@ class Tct(Experiment):
             keys=KEYS,
             components=COMPONENTS,
             in_file=IN_FILE,
+            nullable=NULLABLE,
             sections=SECTIONS,
             scanned=SECTIONS,
             slots=SLOTS,

@@ -111,16 +111,16 @@ Results are stored in `work/my-PiN/signal/` (containing `points.json`, `nodes/`,
 
 ## 6. Changing Settings and Running Again
 
-Change a single bias setting and run again; new nodes are written into `work/my-PiN/signal/nodes/`, and `work/my-PiN/signal/points.json` and the `work/my-PiN/signal/points/<point>/` views are updated:
+Edit `work/my-PiN/signal/config.json` (for example, change `"voltage"` in the `"field"` section from `200.0` to `100.0`) and run `signal` again; new nodes are written into `work/my-PiN/signal/nodes/`, and `work/my-PiN/signal/points.json` and the `work/my-PiN/signal/points/<point>/` views are updated:
 
 ```bash
-raser signal my-PiN --set field.voltage=100
+raser signal my-PiN
 ```
 
-Scan multiple bias voltages, inspect each stage's results per point under `work/my-PiN/signal/points/voltage_100/` and `work/my-PiN/signal/points/voltage_200/`, and view trend plots under `work/my-PiN/signal/analysis/`:
+To scan multiple bias voltages, write a list (`"voltage": [100, 200]`) in the `"field"` section of `work/my-PiN/signal/config.json` and run again, then inspect each stage's results per point under `work/my-PiN/signal/points/voltage_100/` and `work/my-PiN/signal/points/voltage_200/`, and view trend plots under `work/my-PiN/signal/analysis/` (changing `"voltage"` back to a single number ends the scan):
 
 ```bash
-raser signal my-PiN --scan field.voltage=100,200
+raser signal my-PiN
 ```
 
 ![HPK-Si-PiN charge collection efficiency and time resolution vs. bias](../images/analysis/trend-HPK-Si-PiN.png)

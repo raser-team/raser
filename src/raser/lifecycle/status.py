@@ -15,6 +15,7 @@ from raser.lifecycle.workflow import WORKFLOWS
 from raser.lifecycle.workflow import _outdated
 from raser.lifecycle.workflow import _points
 from raser.lifecycle.workflow import flat
+from raser.lifecycle.workflow import of_run
 from raser.lifecycle.workflow import read_config
 from raser.lifecycle.workflow import stage_of
 from raser.lifecycle.workflow import waited_for_by
@@ -111,6 +112,7 @@ def folder_states(workflow, folder: Path, record: dict, ready=None) -> dict[str,
 
 def _folder_lines(workflow, folder: Path, record: dict, why: str | None, ready, note: str = "") -> list[str]:
     """The lines of one seed or point folder: its slices and their jobs."""
+    workflow = of_run(workflow, record.get("options") or {})
     held_in = record.get("held_in", {})
     if workflow.slices and set(held_in) != {piece.name for piece in workflow.slices}:
         # A run of an older raser, whose slices had other names.
@@ -136,6 +138,9 @@ def _runs(workflow, root: Path, name: str) -> list[Path]:
 
 def _lines(workflow, root: Path, kwargs) -> list[str]:
     config = read_config(workflow, root)
+    # The points are read from what config.json asks now; each run folder is
+    # read with the slices its own run.json chose.
+    workflow = of_run(workflow, config.get("set", {}))
     _, points, asked = _points(workflow, kwargs, config, {})
     lines = []
     for name in asked:
@@ -150,12 +155,9 @@ def _lines(workflow, root: Path, kwargs) -> list[str]:
                 continue  # kept aside by a rerun
             any_code = {**record, "commit": ""}
             why = _outdated(workflow, any_code, {**any_code, **now})
-            ready = (
-                lambda piece, options=options, files=files: piece.shared.ready(
-                    flat(workflow, options, stage_of(piece.name)), files
-                )
-                is not None
-            )
+            def ready(piece, options=options, files=files):
+                return piece.shared.ready(flat(workflow, options, stage_of(piece.name)), files) is not None
+
             lines += _folder_lines(workflow, folder, record, why, ready)
     # Points on disk that the config does not ask for: made for another
     # experiment, as a field one of its points needs.
@@ -197,7 +199,7 @@ def run(kwargs):
         workflow = WORKFLOWS[config["workflow"]]
         project = root.parents[len(words) - 1]
         with project_root_context(project, kwargs["_components_of"].get(words[0], ())):
-            for line in _lines(workflow, root, {"det_name": config.get("device"), "scan": []}):
+            for line in _lines(workflow, root, {"det_name": config.get("device")}):
                 print(line)
     return 0
 

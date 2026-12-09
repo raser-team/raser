@@ -17,13 +17,20 @@ Omitting the path uses the current folder; providing a path accepts either a rel
 
 ### Switching Devices and Changing Panel Settings
 
-`device` in the `digitizer` section selects an instrument whose settings live in its component file. To change a panel-adjusted quantity—for example, expanding the full scale of `MXR608A` from `0.04 V` to `0.08 V`:
+`device` in the `digitizer` section selects an instrument whose settings live in its component file. To change a panel-adjusted quantity—for example, expanding the full scale of `MXR608A` from `0.04 V` to `0.08 V`—write the slot as an object with `name` in `config.json` and run `raser digi`:
 
-```bash
-raser digi --set digitizer.device.full_scale_V=0.08
+```json
+"digitizer": {
+  "device": {"name": "MXR608A", "full_scale_V": 0.08},
+  "plots": 100
+}
 ```
 
-Because this modifies a setting used by `digitizer`, a new `digitizer` node is produced, while `readout` and earlier nodes keep unchanged fingerprints and are reused as usual. The `digitizer` section holds analysis parameters and is not scanned: `--scan` on it raises an error; to use another value, change it with `--set` and run again, which reuses the events already measured and redoes only `digitizer` and the stages after it (see [Experiments, Scan Points, and Seeds](../lifecycle/experiments.md)).
+```bash
+raser digi
+```
+
+Because this modifies a setting used by `digitizer`, a new `digitizer` node is produced, while `readout` and earlier nodes keep unchanged fingerprints and are reused as usual. The `digitizer` section holds non-scannable analysis parameters; to use another value, edit `config.json` and run again, which reuses the events already measured and redoes only `digitizer` and the stages after it (see [Experiments, Scan Points, and Seeds](../lifecycle/experiments.md)).
 
 ### Full-Waveform Digitization per Event
 
@@ -54,7 +61,7 @@ The fingerprint of this stage's node is composed of the setting values in the `d
 
 ## Software Implementation
 
-- `src/raser/stages/digitizer.py`: Module for this stage; reads waveforms from the `readout` node, the `digitizer` section, and the component, calls `core/digitizer` for sampling and quantization according to the flow above, and writes the digital waveform file and plots. The function `digitized(kwargs, position=None)` takes the device name from `device`, the number of events to draw from `plots`, the seed from `seed`, and the content of the component as lifecycle hands it over (with the overrides of `--set digitizer.device.<key>=…` merged in); an error naming the missing one is raised if any of them is absent. In multi-position experiments there is one slice per position; when upstream left no `readout.<position>.h5` at a position, the slice writes no file and records 0 events. The list of noise-only channels is not connected yet: for now no event has noise-only channels.
+- `src/raser/stages/digitizer.py`: Module for this stage; reads waveforms from the `readout` node, the `digitizer` section, and the component, calls `core/digitizer` for sampling and quantization according to the flow above, and writes the digital waveform file and plots. The function `digitized(kwargs, position=None)` takes the device name from `device`, the number of events to draw from `plots`, the seed from `seed`, and the content of the component as lifecycle hands it over (with any key overrides from `digitizer.device` in `config.json` merged in). When `digitizer.plots` is `null`, the main command reports `config.json has no digitizer.plots` before any job starts; when `digitizer.device` is not given or is `null`, the main command likewise reports `config.json has no digitizer.device: it names the digitizer of the experiment` first. In multi-position experiments there is one slice per position; when upstream left no `readout.<position>.h5` at a position, the slice writes no file and records 0 events. The list of noise-only channels is not connected yet: for now no event has noise-only channels.
 - `src/raser/core/digitizer/`: Bandwidth filtering, sampling, and quantization computations; see [Digitizer (`core/digitizer`)](../core/digitizer.md).
 
 ## Interface
@@ -68,7 +75,7 @@ The `digitizer` section of `config.json` has two keys: the slot `device` and `pl
 | `digitizer.device` | `"MXR608A"` | None | Selected digitizer component name, corresponding to `components/digitizer/<component_name>.json`; may also be written as an object with `name`, where the remaining keys override the same-named keys in the component file |
 | `digitizer.plots` | `100` (`0` in the `timeres`, `bmos`, and `cflm` examples) | Events | Upper limit on the number of events per job for which `samples_<event>` is drawn |
 
-Instrument settings are defined in the component file and addressed as `"section.slot.key"`: use `--set digitizer.device.<key>=<value>` to modify one, for example `--set digitizer.device.sampling_rate_GSps=8`. Fixed hardware keys of the instrument (such as `bits` and `response`) can also be overridden this way, effectively substituting a hypothetical instrument. `name` cannot be modified with `--set`: to switch instruments write `--set digitizer.device=<component_name>`, which replaces the entire slot with that component file and drops any previously overridden keys. See [Digitizer Components](../components/digitizer.md#key-meanings) for the name, unit, and meaning of each key. When a single instrument handles both sampling and triggering (such as an oscilloscope), its trigger conditions live in the same component file and are read by `trigger`, and its trigger keys also live under `digitizer.device`, for example `digitizer.device.trigger.level_V`. Common run parameters are documented in [Command-Line Interface (`raser`)](../cli.md), and configuration sections and scanning in [Experiments, Scan Points, and Seeds](../lifecycle/experiments.md).
+Instrument settings are defined in the component file and addressed as `"section.slot.key"`: in `config.json`, write the slot as an object with `name` to override keys, for example `"device": {"name": "MXR608A", "sampling_rate_GSps": 8}`. Fixed hardware keys of the instrument (such as `bits` and `response`) can also be overridden this way, effectively substituting a hypothetical instrument. Replacing the slot with another component string (`"device": "<component_name>"`) switches the entire slot to that component file and drops any previously overridden keys; to override keys on the new instrument, write the object form `{"name": "<component_name>", ...}`. See [Digitizer Components](../components/digitizer.md#key-meanings) for the name, unit, and meaning of each key. When a single instrument handles both sampling and triggering (such as an oscilloscope), its trigger conditions live in the same component file and are read by `trigger`, and its trigger keys also live under `digitizer.device`, for example `digitizer.device.trigger.level_V`. Common run parameters are documented in [Command-Line Interface (`raser`)](../cli.md), and configuration sections and scanning in [Experiments, Scan Points, and Seeds](../lifecycle/experiments.md).
 
 ### Files Read and Written
 

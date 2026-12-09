@@ -23,20 +23,24 @@ def test_dry_run_names_the_seed_folder_of_every_point_and_writes_nothing(
     monkeypatch.setenv("RASER_WORK_PATH", str(work_root))
     monkeypatch.delenv("RASER_PROJECT_PATH", raising=False)
     experiment = work_root / "HPK-Si-PiN" / "signal"
-    signal_config(experiment, "HPK-Si-PiN")
-    command = "signal HPK-Si-PiN -s 2 --scan field.voltage=200,300 --seed 42 --dry-run"
+    signal_config(experiment, "HPK-Si-PiN", scan={"field.voltage": [200, 300]})
+    before = (experiment / "config.json").read_bytes()
+    command = "signal HPK-Si-PiN -s 2 --seed 42 --dry-run"
 
     assert main(command.split()) == 0
     lines = capsys.readouterr().out.splitlines()
 
-    slices = [f"  {name:<15}jobs [0, 1]" for name in ("deposit", "field", "current", "readout", "digitizer", "trigger", "reconstruction")]
+    slices = [f"  {name:<15}jobs [0, 1]" for name in ("field", "current", "readout", "digitizer", "trigger", "reconstruction")]
     assert lines == [
+        f"{experiment / 'seed_42'}: jobs [0, 1]",
+        f"  {'deposit':<12}jobs [0, 1]",
         f"{experiment / 'voltage_200' / 'seed_42'}: jobs [0, 1]",
         *slices,
         f"{experiment / 'voltage_300' / 'seed_42'}: jobs [0, 1]",
         *slices,
     ]
     assert sorted(path.name for path in experiment.iterdir()) == ["config.json"]
+    assert (experiment / "config.json").read_bytes() == before
 
 
 def test_tct_dry_run_names_the_point_folders_under_the_tct_experiment(
@@ -51,9 +55,10 @@ def test_tct_dry_run_names_the_point_folders_under_the_tct_experiment(
     experiment.mkdir(parents=True)
     config = read_config(TCT, EXAMPLES / "NJU-PiN" / "tct")
     (experiment / "config.json").write_text(
-        json.dumps(written_config(TCT, {**config, "device": "HPK-Si-PiN"}))
+        json.dumps(written_config(TCT, {**config, "device": "HPK-Si-PiN", "scan": {**config.get("scan", {}), "field.voltage": [200, 300]}}))
     )
-    command = "tct HPK-Si-PiN --scan field.voltage=200,300"
+    before = (experiment / "config.json").read_bytes()
+    command = "tct HPK-Si-PiN"
 
     assert main([*command.split(), "--dry-run"]) == 0
     lines = capsys.readouterr().out.splitlines()
@@ -66,3 +71,4 @@ def test_tct_dry_run_names_the_point_folders_under_the_tct_experiment(
         *slices,
     ]
     assert sorted(path.name for path in experiment.iterdir()) == ["config.json"]
+    assert (experiment / "config.json").read_bytes() == before

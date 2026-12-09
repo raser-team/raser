@@ -44,11 +44,8 @@ class Slice:
     # hold the same events, the one with the largest counts is taken.
     counts: tuple = ()
     kinds: tuple = ()  # the kinds of json file that change what it writes
-    # A scanned option of it makes each point a measurement of its own, with
-    # its own events: the point runs the slices before this one itself. False
-    # for a slice that only works on what was measured, such as electronics:
-    # its points all read the same earlier slices. A run with same_seeds
-    # shares the earlier slices in either case.
+    # Kept on slice metadata; node sharing on the parameter tree follows which
+    # scanned settings each slice and its upstream slices read.
     new_events: bool = True
     # Given: the slice reads something shared with other experiments; the
     # command makes it first where it is not ready, and its jobs wait for it.
@@ -81,21 +78,26 @@ def upstream(slices, k) -> set[int]:
     return direct.union(*(upstream(slices, j) for j in direct))
 
 
-def owners(slices, key) -> set[int]:
+def owners(slices, key, idle=()) -> set[int]:
     """The slices that read the option or the kind of file `key`. One that no
     slice names counts for those that read no other slice: changing it runs
-    everything again."""
+    everything again. A key whose section is one this run left idle is read
+    by no slice at all: it is in no node."""
     named = {
         k
         for k, piece in enumerate(slices)
         if key in piece.keys or any(key == kind or key.startswith(kind + ".") for kind in piece.kinds)
     }
-    return named or {k for k in range(len(slices)) if not upstream(slices, k)}
+    if named:
+        return named
+    if "." in key and key.split(".", 1)[0] in idle:
+        return set()
+    return {k for k in range(len(slices)) if not upstream(slices, k)}
 
 
-def reads(slices, key, k) -> bool:
+def reads(slices, key, k, idle=()) -> bool:
     """Whether the k-th slice reads `key`, itself or through a slice it reads."""
-    return bool(owners(slices, key) & (upstream(slices, k) | {k}))
+    return bool(owners(slices, key, idle) & (upstream(slices, k) | {k}))
 
 
 def to_run_again(slices, old, record) -> set[int]:

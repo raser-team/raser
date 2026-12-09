@@ -30,7 +30,7 @@ One result computed by a stage for a given set of inputs is a node, stored in `<
 - the setting values used by this stage;
 - the part of the component files used by this stage;
 - the node IDs of its upstream nodes;
-- the seeds of the measurement stages (`deposit`, `current`), as well as the own seeds of `readout` (NGspice noise) and `digitizer` (clock phase, aperture jitter), all derived from the job seed; the job seed is derived from the master seed, the job index, and the values of the measurement-related scan axes (see [Experiments, Scan Points, and Seeds](experiments.md#seeds)).
+- the stage slice seed (for measurement stages `deposit` and `current`, as well as `readout`'s NGspice noise and `digitizer`'s clock phase and aperture jitter), derived on the deterministic parameter tree via `numpy.random.SeedSequence` from the master seed, the job index, the slice name, and only the scanned parameters read up to that slice (see [Experiments, Scan Points, and Seeds](experiments.md#seeds)).
 
 The fingerprint is computed from these inputs, and the fingerprint is the node ID. The node folder contains the files written by this stage and a `node.json`. `node.json` records the inputs verbatim, and additionally records the code version, runtime environment, and run status. A device's field is likewise a node, stored under `work/<device>/field/`.
 
@@ -44,16 +44,15 @@ Nodes are append-only. Changing a setting back points the view back to the origi
 
 ### Sharing Nodes Across Scan Points
 
-When a scan affects only downstream settings, upstream nodes are shared across scan points. Changing bias voltage is a new measurement, so each bias is measured separately.
+A seeded run forms a deterministic parameter tree: each stage slice depends only on the scanned parameters read up to that slice. Upstream slices that do not read a downstream scanned parameter automatically share one node (computed once); once a scan branches, each branch derives an independent child seed. To obtain statistically independent upstream events as well, run with a different `--seed`.
 
-Scan two things simultaneously on `signal`: `field.voltage=100,200`, and two values of a resistor in `readout`.
+Scan two parameters simultaneously in `config.json` on `signal`: `"voltage": [100, 200]` in `field`, and two values of a resistor in `readout`.
 
 | Stage | Number of nodes | Reason |
 | --- | --- | --- |
-| `deposit`, `current` | 2 | Changing bias is a new measurement, so each bias is measured separately; only `readout` reads the resistor, so both resistor values share these two nodes |
+| `deposit` | 1 | `deposit` reads neither `field.voltage` nor the `readout` resistor, so all four points automatically share one `deposit` node (computed once) |
+| `current` | 2 | `current` reads `field` (`field.voltage`), so it branches by bias (`100` and `200`, each deriving an independent child seed), while both resistor values share these two `current` nodes |
 | `readout` and downstream | 4 | Two bias values times two resistor values |
-
-When `--same-seeds` is passed, jobs with the same index across scan points share random seeds, so upstream results unaffected by the scan are reused across points.
 
 On each run, the program computes the parameter table `points.json` from `config.json`: one row per scan point, recording the values of all scan axes and the node ID used for each stage.
 
@@ -71,7 +70,7 @@ On each run, the program computes the parameter table `points.json` from `config
 | Statistics | seed, jobs per point, events per job | merged |
 | Drawing only | `plots` | merged |
 
-What a point measures is taken from the latest run. The same events count once, and the events are those of the first stage of a job, `deposit`: two chains that read the same deposits (for example one drawn and one not) are one job; of several jobs with the same seed that measured the same thing and whose number of events is given by the same key (all `events_per_job`, or all `generated_per_job`), one with fewer events holds the first events of one with more, so only the job with the most events is counted (the numbers are compared as whole numbers), and of equal numbers the one with more `plots`. One seed does not take both ways of counting: when jobs of one seed are given `events_per_job` and others `generated_per_job`, they share events whose number is not known, and `raser ana` raises `ValueError` naming the point and the `deposit` nodes of two such jobs. The `deposit` node that `nodes` of the point in `points.json` lists is that of the latest run, and without it the point counts as not finished; take away the one not listed there and count again, or, to keep that one, first run the point again with its way of counting so that `points.json` lists it, then take the other away. When more than one of the experiment's own stages reads no other stage, a job has no single first stage and `raser ana` raises `NotImplementedError`. With several positions, each of `current` to `reconstruction` in the table above has a copy for each position, named with the position, such as `current.a` and `reconstruction.a`; they all read the same `deposit` node, and that node and the nodes of the positions together are one job, which `raser ana` counts as one. When only the threshold of `reconstruction` changes and the chain runs again, the `reconstruction` nodes of the new threshold and the upstream nodes they read are a new job; the job of the old threshold is not counted and is on the screen line `measured something else and is not counted`. The result of a point is written in its `analysis` node; the node ID follows from the jobs it counts, so other settings give another node, the earlier result stays, and `points/<point>/analysis` points back to the earlier node when the settings are restored. `raser ana` writes on screen the number of events counted for each point and the jobs of each run, for example `default: 200 events of seed 1: 2 jobs, seed 2: 4 jobs`; a run given no `--seed` is listed by its start time; jobs left out for other settings get a line of their own with their number and the settings that differ, for example `default: 2 jobs measured something else and are not counted: source=decay/Am241`; a job of another point of the scan is counted in that point and is not on this line.
+What a point measures is taken from the latest run. Which stages a run makes follows from its own settings (for example `reconstruction.hits=deposit` makes only `deposit` and the `reconstruction` of each position), and the jobs of each seed are read with its own `run.json`; jobs made of other stages than those of the latest run are not counted and are on the line `measured something else and is not counted`, for example `reconstruction.hits=signal`. Settings of the `analysis` section are in no node of `deposit` to `reconstruction`: when only they change and the chain runs again, all those nodes are reused. The same events count once, and the events are those of the first stage of a job, `deposit`: two chains that read the same deposits (for example one drawn and one not) are one job; of several jobs with the same seed that measured the same thing and whose number of events is given by the same key (all `events_per_job`, or all `generated_per_job`), one with fewer events holds the first events of one with more, so only the job with the most events is counted (the numbers are compared as whole numbers), and of equal numbers the one with more `plots`. One seed does not take both ways of counting: when jobs of one seed are given `events_per_job` and others `generated_per_job`, they share events whose number is not known, and `raser ana` raises `ValueError` naming the point and the `deposit` nodes of two such jobs. The `deposit` node that `nodes` of the point in `points.json` lists is that of the latest run, and without it the point counts as not finished; take away the one not listed there and count again, or, to keep that one, first run the point again with its way of counting so that `points.json` lists it, then take the other away. When more than one of the experiment's own stages reads no other stage, a job has no single first stage and `raser ana` raises `NotImplementedError`. With several positions, each of `current` to `reconstruction` in the table above has a copy for each position, named with the position, such as `current.a` and `reconstruction.a`; they all read the same `deposit` node, and that node and the nodes of the positions together are one job, which `raser ana` counts as one. When only the threshold of `reconstruction` changes and the chain runs again, the `reconstruction` nodes of the new threshold and the upstream nodes they read are a new job; the job of the old threshold is not counted and is on the screen line `measured something else and is not counted`. The result of a point is written in its `analysis` node; the node ID follows from the jobs it counts, so other settings give another node, the earlier result stays, and `points/<point>/analysis` points back to the earlier node when the settings are restored. `raser ana` writes on screen the number of events counted for each point and the jobs of each run, for example `default: 200 events of seed 1: 2 jobs, seed 2: 4 jobs`; a run given no `--seed` is listed by its start time; jobs left out for other settings get a line of their own with their number and the settings that differ, for example `default: 2 jobs measured something else and are not counted: source=decay/Am241`; a job of another point of the scan is counted in that point and is not on this line.
 
 ### Code Version
 
@@ -109,7 +108,7 @@ Adding `--dry-run` before running prints only the scan points, stages, and job s
 
 ### Propagation of Node IDs
 
-1. A stage has only four inputs: the setting values used by this stage, the part of the component files it uses, the node IDs of the upstream nodes it directly reads, and the seeds of the measurement stages (`deposit`, `current`) as well as the own seeds of `readout` (NGspice noise) and `digitizer` (clock phase, aperture jitter).
+1. A stage has only four inputs: the setting values used by this stage, the part of the component files it uses, the node IDs of the upstream nodes it directly reads, and the parameter-tree slice seed (for `deposit`, `current`, `readout`, and `digitizer`, derived via `numpy.random.SeedSequence` from the master seed, job index, slice name, and the scanned parameters read up to that slice).
 2. The node ID is the fingerprint of these four inputs. The code version, runtime environment, and run status are recorded separately in `node.json`.
 3. Upstream node IDs enter downstream inputs, so changes propagate downward along the table in "Stages in the Chain": when a stage's node ID changes, the node IDs of stages that read it change too, all the way to the end of the chain.
 
@@ -125,7 +124,7 @@ Adding `--dry-run` before running prints only the scan points, stages, and job s
 ### Module and File Responsibilities
 
 - `src/raser/lifecycle/slices.py`: Dependency queries among stages (who reads whom, transitive closure of upstream stages), and running stages one by one in dependency order within a single job.
-- `src/raser/lifecycle/nodes.py`: The nodes themselves: the canonical form of the inputs and the fingerprint (`fingerprint`, `node_of`), job seeds and stage seeds (`job_seed`, `stage_seed`), locking and writing a node (`lock`, `start`, `finish`, `found`), view links (`link_view`) and the parameter table (`write_points`).
+- `src/raser/lifecycle/nodes.py`: The nodes themselves: canonical inputs and fingerprints (`fingerprint`, `node_of`), parameter-tree job and slice seeds via `numpy.random.SeedSequence` (`job_seed`, `stage_seed`, `slice_seed`), locking and writing a node (`lock`, `start`, `finish`, `found`), view links (`link_view`) and the parameter table (`write_points`).
 - `src/raser/lifecycle/workflow.py`: Deciding which results are reused and which are newly computed, coordinating sharing across scan points, and ordering scan-point execution.
 - `src/raser/lifecycle/status.py`: The `raser status` subcommand.
 - `src/raser/stages/chain.py`: Assembling the stages into the standard chain.
@@ -138,10 +137,9 @@ Adding `--dry-run` before running prints only the scan points, stages, and job s
 | --- | --- | --- | --- |
 | `raser status [path]` | None | None | Prints the project's parameter table: status and node ID of each experiment, scan point, and stage |
 | `--seed` | None | None | Integer random seed to make simulation results reproducible |
-| `--same-seeds` | Off | None | Makes jobs with the same index across scan points share random seeds so upstream results unaffected by the scan are reused across points |
 | `--dry-run` | Off | None | Prints only the scan points, stages, and job statuses to be run and returns immediately |
 
-`--set` and `--scan` use `"section.key"` as the address, for example `--set field.voltage=100` and `--scan field.voltage=100,200`; see [Experiments, Scan Points, and Seeds](experiments.md) for scan syntax.
+Parameter scans are configured by writing lists in scannable stage sections of `config.json` (for example `"field": {"voltage": [100, 200]}`); see [Experiments, Scan Points, and Seeds](experiments.md) for `config.json` syntax.
 
 ### Files Read and Written
 
@@ -172,8 +170,8 @@ Keys of `node.json`:
 | `inputs.settings` | object | yes | Keys and values this stage reads from its section of `config.json` |
 | `inputs.components` | object | yes | Slot → the part of the component file that is used |
 | `inputs.upstream` | object | yes | Upstream stage read directly → node ID; fields are listed by slot; `analysis` lists the node IDs of the jobs of this point |
-| `inputs.seed` | integer | yes | Seed of this stage, only for `deposit`, `current`, `readout`, `digitizer` |
-| `job` | object | no | Job number `index` and master seed `master_seed` |
+| `inputs.seed` | integer | yes | Plaintext parameter-tree seed of this slice (positive 31-bit integer in $[1, 2^{31}-1]$), only for `deposit`, `current`, `readout`, `digitizer` |
+| `job` | object | no | Job number `index`, master seed `master_seed`, slice seed `seed` (when seeded), and run folder name `run` |
 | `code` | string | no | Code version, with `+dirty` when the working tree has uncommitted changes |
 | `environment` | object | no | Runtime environment |
 | `state` | string | no | `running` (being written in `.part`), `done`, `ended` (this stage left nothing for the stages after it to compute, such as a `deposit` that recorded no event; the later stages of this job have no node) |

@@ -109,16 +109,16 @@ $$\Delta t = t_{\text{reco}} - t_{\text{truth}}, \qquad t_{\text{truth}} = \min_
 raser signal HPK-Si-PiN
 ```
 
-在命令行用 `--set deposit.g4setup.source=<源名>` 切换信号源（例如换为 $\alpha$ 源 `decay/Am241`），装置里的 `angle` 沿用：
+在 `config.json` 的 `deposit.g4setup` 对象里写 `"source": "<源名>"` 切换信号源（例如换为 $\alpha$ 源 `"decay/Am241"`），装置里的 `angle` 沿用；再运行：
 
 ```bash
-raser signal HPK-Si-PiN --set deposit.g4setup.source=decay/Am241
+raser signal HPK-Si-PiN
 ```
 
-用 `--scan` 扫描偏压、扫描源的能量或扫描激光脉冲能量与波长都在 `signal` 里做；当激光相对器件的位置作为扫描轴时，改用 [`tct`](tct.md)：
+在 `config.json` 里把 `field.voltage`、源能量或激光脉冲能量与波长写成列表即可在 `signal` 里展开扫描（例如 `"voltage": [100, 200]`）；当激光相对器件的位置作为扫描轴时，改用 [`tct`](tct.md)：
 
 ```bash
-raser signal HPK-Si-PiN --scan field.voltage=100,200
+raser signal HPK-Si-PiN
 ```
 
 按 [架构总纲](../architecture.md#project) 的分段格式，实验文件夹 `examples/HPK-Si-PiN/signal/config.json` 按环节分段记录配置。下面只摘和本页有关的段；`examples/HPK-Si-PiN/signal/config.json` 里八段都写全。

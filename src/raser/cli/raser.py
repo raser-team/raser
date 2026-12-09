@@ -75,14 +75,34 @@ SHORT = {
 APPLICATIONS = {**LIBRARY, **experiments()}  # command -> the module that registers it
 
 
+def _application(command: str) -> bool:
+    """Whether the experiment `command` is an application, from the class that
+    registers it: an application takes the device of its config.json, so its
+    command carries no device word."""
+    module, _, name = APPLICATIONS[command].partition(":")
+    registering = importlib.import_module(module)
+    if name:
+        return bool(getattr(registering, name).application)
+    return any(
+        getattr(value, "application", False)
+        and getattr(value, "name", None) == command
+        for value in vars(registering).values()
+    )
+
+
 @contextmanager
 def _context(kwargs):
     argument = kwargs.get("_project")
     if argument is None:
-        # An application's experiment folder is <project>/<application>:
-        # work/<application>, else examples/<application>, else ./<application>.
+        # An application is one experiment folder: work/<application>, else
+        # examples/<application>, else ./<application>. Another command with
+        # no device runs in the work root, its experiment at
+        # <project>/<command>.
         command = kwargs.get("_command")
-        project = project_of(command).parent if command in APPLICATIONS else work_root()
+        if kwargs.get("_application"):
+            project = project_of(command)
+        else:
+            project = project_of(command).parent if command in APPLICATIONS else work_root()
     else:
         project = infer_project_root(kwargs[argument])
     with project_root_context(project, kwargs.get("_components", ())):
@@ -144,7 +164,12 @@ def _experiment_arguments(argv):
     words = str(experiment.get("workflow", "")).split()
     if not words or words[0] not in APPLICATIONS:
         return argv
-    device = [experiment["device"]] if "device" in experiment else []
+    # An application's command names no device: it reads it from this config.json.
+    device = (
+        [experiment["device"]]
+        if "device" in experiment and not _application(words[0])
+        else []
+    )
     lead = 0
     while lead < len(argv) and (
         argv[lead] in GLOBAL_OPTIONS or re.fullmatch(r"-b+", argv[lead])

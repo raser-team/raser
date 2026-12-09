@@ -131,12 +131,11 @@ The built-in constants in `timeres` are listed below:
 
 ## Usage and Configuration
 
-Run the time-resolution test directly on a DUT, or use `--scan` to scan parameters such as bias voltage and thresholds; the device passed on the command line replaces the DUT role while the reference device defaults to `HPK-Si-LGAD`:
+Run the time-resolution test directly on a DUT, or write lists in scannable stage sections of `config.json` (for example `"voltage": [-300, -500]` in `field`) to scan parameters such as bias voltage; the device passed on the command line replaces the DUT role while the reference device defaults to `HPK-Si-LGAD`:
 
 ```bash
 raser timeres HPK-Si-PiN
 raser timeres NJU-PiN
-raser timeres NJU-PiN --scan field.voltage=-300,-500
 ```
 
 The experiment directory `<project>/timeres/config.json` stores settings sectioned by stage (see [Architecture Overview](../architecture.md#project) for the format). The device list is defined in the `timeres` experiment class, where the command-line device replaces the DUT and the reference device defaults to `HPK-Si-LGAD`. Bias voltage, irradiation fluence, amplifier chain, trigger threshold, and reconstruction threshold are configured individually for each device in the list. The table below lists the keys for one device; with multiple devices, each device has its own set. "Example Value" shows the value written in `examples/HPK-Si-PiN/timeres/config.json`; if `config.json` is missing a required key, an error is raised naming the missing "section.key":

@@ -68,7 +68,7 @@
 
 满量程覆盖 [`offset_V` $-$ `full_scale_V`$/2$, `offset_V` $+$ `full_scale_V`$/2$]，分成 $2^N$ 档，每档 $\text{LSB} = $`full_scale_V`$/2^N$。
 
-`digitizer.device` 是槽位，组件里的量按“段.槽位.键”寻址，写成 `digitizer.device.<键>`：用 `--set digitizer.device.<键>=<值>` 改，例如 `--set digitizer.device.full_scale_V=0.08`。面板上调的键这样改，等于在示波器面板上换一档；设备定死的键也能这样改，等于换了一台假想的设备，库里的组件保持数据手册的值。兼管触发的设备，它的触发条件也在 `digitizer.device` 里，例如 `digitizer.device.trigger.level_V`。`digitizer` 段是分析参数，不能用 `--scan`。`name` 不能用 `--set` 改；换设备写 `--set digitizer.device=<组件名>`，这时槽位整个换成那个组件文件，原来覆盖的键一并去掉。环节本身的设置见[数字化环节](../stages/digitizer.md#设置)。
+`digitizer.device` 是槽位，组件里的量在 `config.json` 中按“段.槽位.键”寻址：把 `digitizer.device` 写成带 `name` 的对象并在其中覆盖键，例如 `{"name": "MXR608A", "full_scale_V": 0.08}`。面板上调的键这样改，等于在示波器面板上换一档；设备定死的键也能这样改，等于换了一台假想的设备，库里的组件保持数据手册的值。兼管触发的设备，它的触发条件也在 `digitizer.device` 里，例如 `digitizer.device.trigger.level_V`。`digitizer` 段是分析参数，其中的列表是参数自身值，不是扫描。换设备时把 `digitizer.device` 写成新的组件名字符串（或带新 `name` 的对象），原来对象里的覆盖键需一并去掉。环节本身的设置见[数字化环节](../stages/digitizer.md#设置)。
 
 ## 触发条件
 

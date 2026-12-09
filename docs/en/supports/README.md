@@ -6,10 +6,10 @@
 
 ### Workspace, Project, and Component Path Resolution (`paths`)
 
-Whether RASER is run from a source tree or as an installed package, CLI startup, experiment initialization, and component loading across stages all use `raser.supports.paths` to resolve the workspace root, active project root, and packaged files of benchmark and application classes, and to locate component files across a four-level priority order. When running the following scan command:
+Whether RASER is run from a source tree or as an installed package, CLI startup, experiment initialization, and component loading across stages all use `raser.supports.paths` to resolve the workspace root, active project root, and packaged files of benchmark and application classes, and to locate component files across a four-level priority order. When running the following command:
 
 ```bash
-raser signal HPK-Si-PiN --scan field.voltage=100,200 -s 2 --seed 1
+raser signal HPK-Si-PiN -s 2 --seed 1
 ```
 
 Before entering the subcommand, the CLI entry point calls `infer_project_root("HPK-Si-PiN")` (resolving to `examples/HPK-Si-PiN/` when `HPK-Si-PiN` does not exist under `work/`) and sets the path context via `project_root_context()`, so each layer resolves the following paths:

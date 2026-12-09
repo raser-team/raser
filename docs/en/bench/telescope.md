@@ -133,15 +133,13 @@ When `reconstruction.hits = "deposit"`, `telescope` skips `field`, `current`, `r
 
 ## Usage and Configuration
 
-Pass the name of the DUT placed in the middle of the telescope on the command line to run the spatial resolution test (see [Command-Line Interface](../cli.md#commands)), or use `--set` and `--scan` to modify or scan settings such as bias voltage ($\text{V}$) and threshold ($\text{mV}$):
+Pass the name of the DUT placed in the middle of the telescope on the command line to run the spatial resolution test (see [Command-Line Interface](../cli.md#commands)); edit `config.json` to modify settings such as source, hit mode, or threshold ($\text{mV}$), or write a list in a scannable stage section (for example `"voltage": [-100, -200]` in `field`) to scan:
 
 ```bash
 raser telescope <device>
-raser telescope <device> --scan field.voltage=-100,-200
-raser telescope <device> --set deposit.g4setup.source=toy/MIP_telescope --set reconstruction.hits=deposit
 ```
 
-The third line is the fast run. To change the layer spacing or orientation, or to add or remove layers, write the setup in the `deposit` section of `config.json` as an object with `name` and give the whole `along_beam` column; for example, to rotate the second DUT by $90^\circ$:
+For the fast run, set `"g4setup": {"name": "telescope", "source": "toy/MIP_telescope"}` in `deposit` and `"hits": "deposit"` in `reconstruction` of `config.json`. To change the layer spacing or orientation, or to add or remove layers, write the setup in the `deposit` section of `config.json` as an object with `name` and give the whole `along_beam` column; for example, to rotate the second DUT by $90^\circ$:
 
 ```json
 "g4setup": {"name": "telescope", "along_beam": ["source", {"gap": 260000}, {"slot": "ref1"}, {"gap": 40000}, {"slot": "ref2"}, {"gap": 40000}, {"slot": "ref3"}, {"gap": 40000}, {"slot": "dut1"}, {"gap": 40000}, {"slot": "dut2", "rotation_z": 90}, {"gap": 40000}, {"slot": "ref4"}, {"gap": 40000}, {"slot": "ref5"}, {"gap": 40000}, {"slot": "ref6"}]}

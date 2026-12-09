@@ -17,10 +17,10 @@ raser trig [路径]
 
 ### 按幅度阈值触发
 
-`HPK-Si-PiN` 示例照组里实测的设置，在 `MXR608A` 的 `CH1` 上边沿触发：下降沿、电平 $-2\ \text{mV}$。`CH1` 的数字波形向下越过电平的事例记入 `trigger.h5`，没越过的就丢掉。改电平：
+`HPK-Si-PiN` 示例照组里实测的设置，在 `MXR608A` 的 `CH1` 上边沿触发：下降沿、电平 $-2\ \text{mV}$。`CH1` 的数字波形向下越过电平的事例记入 `trigger.h5`，没越过的就丢掉。在 `config.json` 中把 `digitizer.device` 写成 `{"name": "MXR608A", "trigger": {"level_V": -0.005}}` 改电平，再运行：
 
 ```bash
-raser trig --set digitizer.device.trigger.level_V=-0.005
+raser trig
 ```
 
 改的是触发条件，所以只得到新的 `trigger` 节点，`digitizer` 及更早的节点照常复用。
@@ -48,7 +48,7 @@ raser trig --set digitizer.device.trigger.level_V=-0.005
 
 ### 设置
 
-`config.json` 的 `trigger` 段只有一个键，就是槽位 `device`：`null` 表示用 `digitizer.device` 里示波器的触发条件，否则是独立触发设备的组件名或带 `name` 的对象；缺了这个键时报错。本环节自身的设置写在 `config.json` 的 `trigger` 段里，用 `--set trigger.<键>=<值>` 改。`trigger` 段是分析参数，不扫描：对它给 `--scan` 会报错；换一个值就用 `--set` 改掉再跑，已经测到的事例复用，只重做 `trigger` 及之后的环节。独立触发设备的组件放在 `components/trigger/` 下，由槽位 `trigger.device` 选用，其内部量按“段.槽位.键”寻址（`--set trigger.device.<键>=<值>`）；`name` 不能用 `--set` 改，换设备写 `--set trigger.device=<组件名>`，这时槽位整个换成那个组件文件，原来覆盖的键一并去掉。一台设备同时管采样和触发时（例如示波器 `MXR608A`），设置在[`components/digitizer/`](../components/digitizer.md)下只放一份，`digitizer` 和 `trigger` 都读它，其触发条件在槽位 `digitizer.device` 里，按 `digitizer.device.trigger.<键>` 寻址（例如 `digitizer.device.trigger.level_V`），见[触发组件（`components/trigger`）](../components/trigger.md)。公共运行参数见[命令行接口（`raser`）](../cli.md)，配置分段与扫描见[实验、扫描点与种子](../lifecycle/experiments.md)。
+`config.json` 的 `trigger` 段只有一个键，就是槽位 `device`：`null` 表示用 `digitizer.device` 里示波器的触发条件，否则是独立触发设备的组件名或带 `name` 的对象；缺了这个键时报错。`trigger` 段是分析参数，不展开扫描（其中的列表仍是参数自身值，不是扫描）；在 `config.json` 里修改后带上同一个 `--seed` 重跑，已经测到的事例复用，只重做 `trigger` 及之后的环节。独立触发设备的组件放在 `components/trigger/` 下，由槽位 `trigger.device` 选用，其内部量在 `config.json` 里写进 `trigger.device` 对象（按“段.槽位.键”寻址）；换设备时把 `trigger.device` 写成新的组件名字符串（或带新 `name` 的对象），原来对象里的覆盖键需一并去掉。一台设备同时管采样和触发时（例如示波器 `MXR608A`），设置在[`components/digitizer/`](../components/digitizer.md)下只放一份，`digitizer` 和 `trigger` 都读它，其触发条件在槽位 `digitizer.device` 里，按 `digitizer.device.trigger.<键>` 寻址（例如 `digitizer.device.trigger.level_V`），见[触发组件（`components/trigger`）](../components/trigger.md)。公共运行参数见[命令行接口（`raser`）](../cli.md)，配置分段与扫描见[实验、扫描点与种子](../lifecycle/experiments.md)。
 
 ### 读写的文件
 

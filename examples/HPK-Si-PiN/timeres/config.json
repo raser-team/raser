@@ -12,7 +12,7 @@
     "g4setup": "time_resolution",
     "events_per_job": 10000,
     "generated_per_job": null,
-    "generated_limit": null,
+    "generated_limit": 10000000,
     "edep_min": null,
     "edep_max": null,
     "require": "any",
@@ -58,6 +58,5 @@
     "edge": null
   },
   "analysis": {},
-  "names": {},
-  "same_seeds": false
+  "names": {}
 }

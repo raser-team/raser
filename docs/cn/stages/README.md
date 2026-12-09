@@ -1,6 +1,6 @@
 # 仿真链与环节入口（`stages`）
 
-`src/raser/stages/` 承接[命令行接口（`raser`）](../cli.md)分发的环节命令，以及测试、应用的整链运行。仿真链由八个环节组成，依次是 `field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis`，地位相同。每个环节本身是完整的工作流，可以单独跑，也可以从后往前拼起来跑。本包把链组装起来，为每个环节注册命令和选项，把环节命令的路径解析成实验文件夹，并把运行截到目标环节。每个环节在一组输入下算出的结果是一个节点，存在实验文件夹的 `nodes/<环节>/<节点号>/` 下，由视图 `points/<点名>/<环节>/<作业号>` 指向（`deposit` 到 `reconstruction` 每个作业一个节点，`field`、`analysis` 每个扫描点一个）；器件的场节点存在 `<器件 project>/field/nodes/<节点号>/` 下，被这块器件的各个实验共用。节点、参数表 `points.json` 与复用交给[片与重跑](../lifecycle/slices.md)，配置与扫描点交给[实验、扫描点与种子](../lifecycle/experiments.md)，作业交给[作业与集群](../lifecycle/jobs.md)。各环节分别是[场求解环节（`stages/field`）](field.md)、[能量沉积环节（`stages/deposit`）](deposit.md)、[载流子输运与感应电流环节（`stages/current`）](current.md)、[电子学读出环节（`stages/readout`）](readout.md)、[数字化环节（`stages/digitizer`）](digitizer.md)、[触发环节（`stages/trigger`）](trigger.md)、[事件重建环节（`stages/reconstruction`）](reconstruction.md)和[统计分析环节（`stages/analysis`）](analysis.md)。
+`src/raser/stages/` 承接[命令行接口（`raser`）](../cli.md)分发的环节命令，以及测试、应用的整链运行。仿真链由八个环节组成，依次是 `field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis`，地位相同。每个环节本身是完整的工作流，可以单独跑，也可以从后往前拼起来跑。本包把链组装起来，为每个环节注册命令和选项，把环节命令的路径解析成实验文件夹，并把运行截到目标环节。每个环节在一组输入下算出的结果是一个节点，存在实验文件夹的 `nodes/<环节>/<节点号>/` 下，由视图 `points/<点名>/<环节>/<作业号>` 指向（`deposit` 到 `reconstruction` 每个作业一个节点，`field`、`analysis` 每个扫描点一个）；器件的场节点存在 `<器件 project>/field/nodes/<节点号>/` 下，被这块器件的各个实验共用。被测槽位与参考槽位见[实验、扫描点与种子](../lifecycle/experiments.md)。测试的被测槽位，器件 project 就是命令所在的 project，场在那里求解和查找。参考槽位和应用的被测槽位，器件 project 是这块器件自己的 project；实验不在 `examples/` 下而这块器件只有 `examples/` 里的那份时，改用 `work/<器件>/`，示例里已有的场不拿来用，示例里也不写入任何东西。节点、参数表 `points.json` 与复用交给[片与重跑](../lifecycle/slices.md)，配置与扫描点交给[实验、扫描点与种子](../lifecycle/experiments.md)，作业交给[作业与集群](../lifecycle/jobs.md)。各环节分别是[场求解环节（`stages/field`）](field.md)、[能量沉积环节（`stages/deposit`）](deposit.md)、[载流子输运与感应电流环节（`stages/current`）](current.md)、[电子学读出环节（`stages/readout`）](readout.md)、[数字化环节（`stages/digitizer`）](digitizer.md)、[触发环节（`stages/trigger`）](trigger.md)、[事件重建环节（`stages/reconstruction`）](reconstruction.md)和[统计分析环节（`stages/analysis`）](analysis.md)。
 
 ## 行为
 
@@ -37,10 +37,10 @@ flowchart LR
 
 ### 整链运行
 
-在 `HPK-Si-PiN`（默认偏压 `200 V`）上扫两个偏压，每点跑 `2` 个作业，每个作业记录 `200` 个事例：
+在 `HPK-Si-PiN`（示例默认偏压 `200 V`）上把 `config.json` 的 `field.voltage` 设为 `[100, 200]`、`deposit.events_per_job` 设为 `200`（要保留示例原样时先用 `raser new --from` 复制再改副本的 `config.json`），每点跑 `2` 个作业：
 
 ```bash
-raser signal HPK-Si-PiN --scan field.voltage=100,200 -s 2 --set deposit.events_per_job=200 --seed 1
+raser signal HPK-Si-PiN -s 2 --seed 1
 ```
 
 `work/` 下没有 `HPK-Si-PiN` 时，命令在示例 project `examples/HPK-Si-PiN/` 上就地运行。它先补算 `100 V` 和 `200 V` 的场，存进 `examples/HPK-Si-PiN/field/`；再在 `points/voltage_100/` 和 `points/voltage_200/` 两个扫描点上按链的顺序跑各环节，每个作业在每个环节的节点写进 `examples/HPK-Si-PiN/signal/nodes/<环节>/<节点号>/`。`200 V` 点作业 `0` 的结果：
@@ -110,6 +110,15 @@ raser readout examples/HPK-Si-PiN/signal
 
 开启 `-g4_vis` 时，`chain.job_command` 把 `-g4_vis` 和 `--g4-vis-driver <驱动>` 加到每个作业的命令里，子进程照样打开 Geant4 可视化。
 
+### 跑整链的实验类
+
+跑整条链的测试或应用继承 `chain.Chain`，类里除了环节和器件（槽位，见[实验、扫描点与种子](../lifecycle/experiments.md#核心数据结构)的 `Slot`），还可以写两样：
+
+- **`analysis`**：实验的最后一环，写成 `analysis = staticmethod(<函数>)`。所有扫描点的作业跑完后调用一次，传入实验文件夹（`Path`）；不写时用 [`analysis`](analysis.md) 环节的跨点汇总。
+- **`own_keys`**：只有这个实验有的设置，写成八段之一的“段.键”地址的元组，例如 `telescope` 的 `("reconstruction.hits", "analysis.plots")`。它们和链的设置一样要写在 `config.json` 里，缺了报错。`analysis` 段的设置只给最后的 `analysis`，不进任何节点，改它们不重跑已有的节点。
+
+`own_keys` 里有 `reconstruction.hits` 的实验，读完 `config.json` 之后、任何环节开跑之前，按它的值定这次跑哪些环节：`"signal"` 时是整条链；`"deposit"` 时只有 `deposit`、每个槽位各位置的 `reconstruction` 和最后的 `analysis`，`reconstruction` 直接读 `deposit` 节点，`field`、`current`、`readout`、`digitizer`、`trigger` 不跑，场也不补算，这几段的设置和它们点名的组件文件也不进任何节点。别的值报错。`reconstruction` 段的设置都是分析参数，不展开扫描（见[实验、扫描点与种子](../lifecycle/experiments.md)“`config.json` 的格式”第 2 条），所以一次运行里各点跑的环节相同；要比较两种击中，分别在 `config.json` 中设为 `"signal"` 和 `"deposit"` 各跑一次（或复制到两个实验文件夹分别运行）。每次运行按它自己 `run.json` 里的设置定环节；环节命令按 `config.json` 里的设置定。换了 `reconstruction.hits` 再跑的种子，和原来的种子不算同一个点的作业：统计只收与 `config.json` 现在的环节相同的运行，其余列为测了别的。
+
 ## 软件实现
 
 ### 源文件分工
@@ -122,7 +131,7 @@ raser readout examples/HPK-Si-PiN/signal
 
 ### 设置
 
-`config.json` 按八个环节分段，链上的设置按下表归段。用 `--set <段>.<键>=<值>` 改一个设置，用 `--scan <段>.<键>=<值1>,<值2>` 扫描（只有 `field`、`deposit`、`current`、`readout` 四段的设置能扫描，其余四段是分析参数，只用 `--set` 改）；公共运行参数（`-s`、`--seed`、`--same-seeds`、`--set`、`--scan`、`--dry-run`）见[命令行接口（`raser`）](../cli.md)。`digitizer`、`trigger` 段的设置见各自的页面。代码不留默认值：表里“示例里的值”是 `examples/HPK-Si-PiN/signal/config.json` 写的值，括号里是别的示例写的不同值；`config.json` 缺了要用的键时报错，指出缺的“段.键”，例如 `ValueError: examples/HPK-Si-PiN/signal/config.json has no deposit.generated_limit`；用不到的键（例如 `deposit.generated_per_job` 为 `null` 时）缺了不报错。
+`config.json` 按八个环节分段，链上的设置按下表归段。普通命令只读 `config.json`、不写回它：在可扫描段（`field`、`deposit`、`current`、`readout`）里键写单值是固定取值，写列表是扫描取值；其余四段是分析参数，其中的列表是参数自身值，不展开扫描。公共运行参数（`-s`、`--seed`、`--dry-run`）见[命令行接口（`raser`）](../cli.md)。`digitizer`、`trigger` 段的设置见各自的页面。代码不留默认值：表里“示例里的值”是 `examples/HPK-Si-PiN/signal/config.json` 写的值，括号里是别的示例写的不同值；`config.json` 缺了要用的键时报错，指出缺的“段.键”，例如 `ValueError: config.json has no deposit.generated_limit`；用不到的键（例如 `deposit.generated_per_job` 为 `null` 时）缺了不报错。
 
 | 段.键 | 示例里的值 | 单位 | 含义 |
 | --- | --- | --- | --- |

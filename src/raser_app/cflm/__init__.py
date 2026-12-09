@@ -26,6 +26,7 @@ def _deposits(kwargs):
 class Cflm(Experiment):
     name = "cflm"
     help = "CEPC Fast Luminosity Monitor"
+    application = True
     stages = ("field", "deposit", "current", "readout", "digitizer", "trigger", "reconstruction")
     # One device, the device of the command, in 24 positions: the pads.
     devices = {"Device": Slot(positions=PADS)}
@@ -43,7 +44,7 @@ class Cflm(Experiment):
             nullable=chain.NULLABLE,
             in_file=chain.IN_FILE,
             # Its own deposits until the Geant4 world scripts place the pads.
-            slices=chain.expand(devices, deposit=_deposits),
+            slices=chain.expand(devices, deposit=_deposits, application=cls.application),
             devices=devices,
         )
 

@@ -59,11 +59,10 @@ Limitations: the `3` protons of a bunch in `bunch.json` are emitted in parallel 
 
 ## Usage and Configuration
 
-Run the `bmos` application, or use `--set` and `--scan` to modify and scan bias voltage, device, and beam parameters (the device is specified in `config.json` and can serve as a scan axis; see [Architecture Overview](../architecture.md#experiments-are-python-classes) and [Command-Line Interface](../cli.md#commands) for CLI usage):
+Run the `bmos` application, or edit `config.json` to modify settings and write lists in scannable stage sections to scan bias voltage (e.g., `"voltage": [-300, -500]` in `field`), device, and beam parameters (the device is specified in `config.json` and can serve as a scan axis; see [Architecture Overview](../architecture.md#experiments-are-python-classes) and [Command-Line Interface](../cli.md#commands) for CLI usage):
 
 ```bash
 raser bmos
-raser bmos --scan field.voltage=-300,-500
 ```
 
 Following the sectioned format in [Architecture Overview](../architecture.md#project), the configuration structure of the experiment directory `work/bmos/config.json` is shown below. Only the sections relevant to this page are excerpted here; `examples/bmos/config.json` specifies all eight sections in full.

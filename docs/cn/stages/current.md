@@ -15,13 +15,13 @@ raser cur [路径]
 
 `tct` 的 `current` 环节在标准漂移的基础上再与激光时间脉冲卷积，见[瞬态电流技术测试（`bench/tct`）](../bench/tct.md)；本页讲标准仿真链的 `current`。
 
-例如在 `HPK-Si-PiN` 示例上扫 $100\ \text{V}$ 与 $200\ \text{V}$ 两档偏压，每个扫描点跑 $2$ 个作业、每作业记录 $200$ 个事例，只跑到感应电流环节：
+例如在 `HPK-Si-PiN` 上把 `config.json` 的 `field.voltage` 设为 `[100, 200]`、`deposit.events_per_job` 设为 `200`（要保留示例原样时先用 `raser new --from` 复制再改副本的 `config.json`），每个扫描点跑 $2$ 个作业，只跑到感应电流环节：
 
 ```bash
-raser current examples/HPK-Si-PiN/signal --scan field.voltage=100,200 -s 2 --set deposit.events_per_job=200 --seed 1
+raser current work/my-PiN/signal -s 2 --seed 1
 ```
 
-程序先确认 `examples/HPK-Si-PiN/field/` 里有两档偏压的场节点，没有就在作业开始前补算，存进 `examples/HPK-Si-PiN/field/`；再为 `voltage_100`、`voltage_200` 两个点各算 `deposit` 与 `current` 节点，`points/voltage_100/current/<作业号>`、`points/voltage_200/current/<作业号>` 指向各作业的 `current` 节点。换偏压是重新测，两档偏压各测各的，每点 $2$ 个作业，所以 `deposit`、`current` 各有 $4$ 个节点（每点 $2$ 个）。之后再跑完整的 `raser signal`，这些节点指纹不变，直接复用，只接着算 `readout` 及以后的环节。
+程序先确认器件 `field/` 里有两档偏压的场节点，没有就在作业开始前补算，存进器件 project 的 `field/`；`deposit` 不读 `field.voltage`，因此同 `--seed` 下两个扫描点在参数树上共用同 `2` 个 `deposit` 节点，到 `current` 起分叉为 `voltage_100`、`voltage_200` 共 `4` 个节点（每点 $2$ 个，各分支派生独立子种子），`points/voltage_100/current/<作业号>`、`points/voltage_200/current/<作业号>` 指向各作业的 `current` 节点。之后再跑完整的 `raser signal`，这些节点指纹不变，直接复用，只接着算 `readout` 及以后的环节。
 
 ### 找到场节点，构造插值场
 
@@ -36,13 +36,13 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
 随后本环节取本次运行的辐照注量（`field.irradiation_flux` 不为 `null` 时用它，为 `null` 时取器件文件的 `irradiation_flux`，器件文件没有辐照块时为 $0\ \text{cm}^{-2}$）和偏压（单位 $\text{V}$），调用 `solved_field` 在器件的场里找辐照注量、求解模式和器件参数都对得上、并在该偏压下解过电势和权重场的那一份，构造[场求解与加载（`core/field`）](../core/field.md)的 `DevsimField`，向漂移计算提供插值电场、导电区标志、俘获率、权重电势与一维平面增益接口。找不到时按缺的那一项报错：
 
 ```text
-FileNotFoundError: no <mode> field of <det_name> at the irradiation flux <flux> in <root> (flux and mode of those solved: <have>); solve it with `raser field <det_name> --set field.voltage=<voltage> --set field.mode=<mode> --set field.irradiation_flux=<flux>`
-ValueError: the field in <folder> was solved for another device (<differing>); solve it again with `raser field <det_name> --set field.voltage=<voltage> --set field.mode=<mode>`
-FileNotFoundError: the field in <folder> is not solved at <voltage> V (solved at: <solved>); solve it with `raser field <det_name> --set field.voltage=<voltage> --set field.mode=<mode>`
-FileNotFoundError: the field in <folder> has no weighting field at <voltage> V (solved at: <solved>); solve it with `raser field <det_name> --set field.voltage=<voltage> --set field.mode=<mode>` with the weighting field switched on in the field settings
+FileNotFoundError: no <mode> field of <det_name> at the irradiation flux <flux> in <root> (flux and mode of those solved: <have>); solve it with `raser field <det_name> -bias <voltage> --mode <mode> -irr <flux>`
+ValueError: the field in <folder> was solved for another device (<differing>); solve it again with `raser field <det_name> -bias <voltage> --mode <mode>`
+FileNotFoundError: the field in <folder> is not solved at <voltage> V (solved at: <solved>); solve it with `raser field <det_name> -bias <voltage> --mode <mode>`
+FileNotFoundError: the field in <folder> has no weighting field at <voltage> V (solved at: <solved>); solve it with `raser field <det_name> -bias <voltage> --mode <mode> -wf`
 ```
 
-四条依次表示：缺这个辐照注量与模式的场；场是按改动前的器件参数解的；缺目标偏压下的电势；缺目标偏压下的权重场。按报错末尾的 `raser field` 命令补算后重跑；缺权重场时，在 `field` 段打开权重场求解（用 `--set field.<键>=<值>` 改场的设置）。
+四条依次表示：缺这个辐照注量与模式的场；场是按改动前的器件参数解的；缺目标偏压下的电势；缺目标偏压下的权重场。按报错末尾的 `raser field` 命令补算后重跑；独立运行 `raser field <det_name>` 时使用 `-bias`、`-irr`、`--mode`、`-wf` 等直接命令行开关。
 
 ### 零沉积事例与多位置按探测器过滤
 
@@ -163,7 +163,7 @@ ValueError: <deposits_path> holds no deposit in the detector <detector>: there i
 
 ### 选项与配置键
 
-本环节能设的只有下表这些；截止环节、传给 `CalCurrent` 的热扩散开关 `diffusion=True` 和绘图文件名都写死在代码里。`--set`、`--scan` 用“段.键”作地址，如 `--set field.voltage=100`。共用运行参数（`-s`、`--seed`、`--same-seeds`、`--set`、`--scan`、`-b`、`-t`、`-mem`、`--dry-run`）见[命令行接口（`raser`）](../cli.md)和[实验、扫描点与种子](../lifecycle/experiments.md)；上游各环节的设置写在各自的段里，见[场求解环节（`stages/field`）](field.md)和[能量沉积环节（`stages/deposit`）](deposit.md)；器件几何、电极、温度、材料、掺杂、辐照模型与雪崩倍增键见[载流子漂移与感应电流（`core/current`）](../core/current.md)。配置键的“示例里的值”是 `examples/HPK-Si-PiN/signal/config.json` 写的值，括号里是别的示例写的不同值；`config.json` 缺了要用的键时报错，指出缺的“段.键”。
+本环节能设的只有下表这些；截止环节、传给 `CalCurrent` 的热扩散开关 `diffusion=True` 和绘图文件名都写死在代码里。设置在 `config.json` 中按“段.键”分置，普通命令只读 `config.json`、不写回它（如在 `field` 段写 `"voltage": 100` 或写成列表展开扫描）。共用运行参数（`-s`、`--seed`、`-b`、`-t`、`-mem`、`--dry-run`）见[命令行接口（`raser`）](../cli.md)和[实验、扫描点与种子](../lifecycle/experiments.md)；上游各环节的设置写在各自的段里，见[场求解环节（`stages/field`）](field.md)和[能量沉积环节（`stages/deposit`）](deposit.md)；器件几何、电极、温度、材料、掺杂、辐照模型与雪崩倍增键见[载流子漂移与感应电流（`core/current`）](../core/current.md)。配置键的“示例里的值”是 `examples/HPK-Si-PiN/signal/config.json` 写的值，括号里是别的示例写的不同值；`config.json` 缺了要用的键时报错，指出缺的“段.键”。
 
 | 段.键或命令行选项 | 示例里的值 | 单位 | 含义 |
 | --- | --- | --- | --- |

@@ -6,12 +6,12 @@
 
 ### 器件等效电路与前端波形
 
-本环节把各电极的感应电流送进器件等效电路和 `amplifier` 指定的前端放大器链，算出每个事例各输出通道的电压波形、器件电路参数记录及脉冲方向（`"rising"` 或 `"falling"`），写进波形文件。`readout` 有自己的种子，由作业的种子派生（见[实验、扫描点与种子](../lifecycle/experiments.md#种子)），管 NGspice 的噪声抽样，和 `deposit`、`current` 的种子一样进本环节节点的指纹；只有带种子的运行为每个被存储的通道独立抽样叠加时域热噪声。每个事例只存最大绝对电压摆幅不小于该事例最大通道摆幅 `1e-3` 倍的输出通道；没有非零感应电流的事例存 `0` 个通道。
+本环节把各电极的感应电流送进器件等效电路和 `amplifier` 指定的前端放大器链，算出每个事例各输出通道的电压波形、器件电路参数记录及脉冲方向（`"rising"` 或 `"falling"`），写进波形文件。`readout` 有自己的种子，在确定性参数树上由主种子、作业号、走到本环节为止实际读过的扫描参数和环节名经 `numpy.random.SeedSequence` 派生（明文记入 `run.json` 的 `job_seeds` 与 `node.json` 的 `inputs.seed`、`job.seed`，见[实验、扫描点与种子](../lifecycle/experiments.md#种子)），管 NGspice 的噪声抽样，和 `deposit`、`current` 的种子一样进本环节节点的指纹；只有带种子的运行为每个被存储的通道独立抽样叠加时域热噪声。每个事例只存最大绝对电压摆幅不小于该事例最大通道摆幅 `1e-3` 倍的输出通道；没有非零感应电流的事例存 `0` 个通道。
 
-例如在 `HPK-Si-PiN` 示例上扫两档偏压：
+例如在 `HPK-Si-PiN` 上把 `config.json` 的 `field.voltage` 设为 `[100, 200]`、`deposit.events_per_job` 设为 `200`（要保留示例原样时先用 `raser new --from` 复制再改副本的 `config.json`），运行：
 
 ```bash
-raser signal HPK-Si-PiN --scan field.voltage=100,200 -s 2 --set deposit.events_per_job=200 --seed 1
+raser signal work/my-PiN/signal -s 2 --seed 1
 ```
 
 `work/` 下没有 `HPK-Si-PiN` 时，命令在 `examples/HPK-Si-PiN/` 下就地运行，实验文件夹是 `examples/HPK-Si-PiN/signal`。`HPK-Si-PiN` 是常规单电极平面器件，器件文件直接给出 `capacitance_pF = 3.44162280284`（`3.44162280284e-12 F`），器件文件里的偏压为 `200 V`。`voltage_200` 点用示例里的放大器链 `SantaCruz+Gali52+Termination50`，`points/voltage_200/readout/0` 指向的节点里，作业 `0` 的 `readout.h5` 属性（`attrs`）为：
@@ -44,13 +44,13 @@ raser readout [路径]
 raser rdo [路径]
 ```
 
-放大器链只有 `readout` 读。在上面的实验上再扫两条放大器链：
+放大器链只有 `readout` 读。在上面实验的 `config.json` 中再把 `readout.amplifier` 改为列表 `["SantaCruz+Gali52+Termination50", "BroadBandCividec+Termination50"]` 扫描两条放大器链并运行：
 
 ```bash
-raser rdo examples/HPK-Si-PiN/signal --scan field.voltage=100,200 --scan readout.amplifier=SantaCruz+Gali52+Termination50,BroadBandCividec+Termination50 -s 2 --seed 1
+raser rdo work/my-PiN/signal -s 2 --seed 1
 ```
 
-扫描只影响下游的设置时，上游节点在各点之间共用。`deposit`、`current` 仍是两档偏压各 $2$ 个作业、共 $4$ 个节点，指纹没变，直接复用；`readout` 是两档偏压乘两条链、每点 $2$ 个作业，共 $8$ 个节点，其中 `SantaCruz+Gali52+Termination50` 的 $4$ 个已经算过，只为 `BroadBandCividec+Termination50` 新算 $4$ 个。下游的 `digitizer`、`trigger`、`reconstruction` 读 `readout` 的节点号，同样各有 $8$ 个节点；`analysis` 每个扫描点一个节点，共 $4$ 个。节点只增不减，把链改回去时视图指回原来的节点。代码版本和节点记录的不一致时只给一条提示，结果照常复用。每个节点单独加锁，写到一半的节点带 `.part` 后缀。节点与复用规则见[片与重跑](../lifecycle/slices.md)。
+扫描只影响下游的设置时，上游节点在参数树上自动共用。`deposit` 不读偏压和放大器链，共 $2$ 个节点；`current` 只读偏压而不读放大器链，仍是两档偏压各 $2$ 个作业、共 $4$ 个节点，指纹没变，直接复用；`readout` 是两档偏压乘两条链、每点 $2$ 个作业，共 $8$ 个节点，其中 `SantaCruz+Gali52+Termination50` 的 $4$ 个已经算过，只为 `BroadBandCividec+Termination50` 新算 $4$ 个，并为其派生独立的噪声种子。下游的 `digitizer`、`trigger`、`reconstruction` 读 `readout` 的节点号，同样各有 $8$ 个节点；`analysis` 每个扫描点一个节点，共 $4$ 个。节点只增不减，把链改回去时视图指回原来的节点。代码版本和节点记录的不一致时只给一条提示，结果照常复用。每个节点单独加锁，写到一半的节点带 `.part` 后缀。节点与复用规则见[片与重跑](../lifecycle/slices.md)。
 
 ### 上游零事例与多位置空电流
 
@@ -114,13 +114,13 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
      2. **找场（`solved_field(my_d, my_d.voltage, flux, mode)`）**：在器件已解过的场里筛选辐照注量等于 `float(flux)`、求解模式等于 `field.mode` 的，再用 `changed` 比对器件参数，并检查该偏压下解过电势与权重场。找不到时分别抛出：
 
         ```text
-        FileNotFoundError: no <mode> field of <det_name> at the irradiation flux <flux> in <root> (flux and mode of those solved: <have>); solve it with `raser field <det_name> --set field.voltage=<voltage> --set field.mode=<mode> --set field.irradiation_flux=<flux>`
-        ValueError: the field in <folder> was solved for another device (<differing>); solve it again with `raser field <det_name> --set field.voltage=<voltage> --set field.mode=<mode>`
-        FileNotFoundError: the field in <folder> is not solved at <voltage> V (solved at: <solved>); solve it with `raser field <det_name> --set field.voltage=<voltage> --set field.mode=<mode>`
-        FileNotFoundError: the field in <folder> has no weighting field at <voltage> V (solved at: <solved>); solve it with `raser field <det_name> --set field.voltage=<voltage> --set field.mode=<mode>` with the weighting field switched on in the field settings
+        FileNotFoundError: no <mode> field of <det_name> at the irradiation flux <flux> in <root> (flux and mode of those solved: <have>); solve it with `raser field <det_name> -bias <voltage> --mode <mode> -irr <flux>`
+        ValueError: the field in <folder> was solved for another device (<differing>); solve it again with `raser field <det_name> -bias <voltage> --mode <mode>`
+        FileNotFoundError: the field in <folder> is not solved at <voltage> V (solved at: <solved>); solve it with `raser field <det_name> -bias <voltage> --mode <mode>`
+        FileNotFoundError: the field in <folder> has no weighting field at <voltage> V (solved at: <solved>); solve it with `raser field <det_name> -bias <voltage> --mode <mode> -wf`
         ```
 
-        四条依次表示：缺这个注量与模式的场；场是按改动前的器件参数解的；缺该偏压的电势；缺该偏压的权重场。按报错末尾的命令补算；缺权重场时，在 `field` 段打开权重场求解（用 `--set field.<键>=<值>` 改场的设置）。
+        四条依次表示：缺这个注量与模式的场；场是按改动前的器件参数解的；缺该偏压的电势；缺该偏压的权重场。按报错末尾的命令补算；独立运行 `raser field <det_name>` 时直接带上 `-bias`、`-irr`、`--mode`、`-wf` 等开关。
      3. **读场里的电路参数（`row, solved_f, undepleted = field_circuit(folder, my_d)`）**：
         - `my_d.is_strip and len(my_d.read_out_contact) == 1 and my_d.read_ele_num > 1 and "resistive_layer" not in my_d.device_dict`（单读出接触重复排布的条形行）：读 `weightingfield/<electrode>/Capacitance_<bias>V.json` 为 `row`，`solved_f = None`。文件不存在时抛出
 
@@ -128,12 +128,12 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
           FileNotFoundError: the field in <folder> has no capacitances between the strips of <det_name> at <voltage> V: <path> is missing, and the readout of a row of strips needs it. A field solved by raser stores it with its weighting field: `raser field <det_name> -wf`. A field imported from TCAD (-ext) does not store inter-strip row couplings, so a repeated strip row from an imported field cannot be read out
           ```
 
-          这个文件随 DEVSIM 解的权重场写出；在 `field` 段打开权重场求解（用 `--set field.<键>=<值>` 改场的设置），由 DEVSIM 解权重场。文件里没有 `neighbours_coupled`（TCAD 导入的场不拼行，不存条间互容）时抛出 `ValueError`。
+          这个文件随 DEVSIM 解的权重场写出；运行 `raser field <det_name> -bias <voltage> --mode <mode> -wf` 由 DEVSIM 解权重场。文件里没有 `neighbours_coupled`（TCAD 导入的场不拼行，不存条间互容）时抛出 `ValueError`。
         - `row is None` 时：`solved_f = weighting_capacitance(folder, my_d)`，每个读出电极取 `weightingfield/<electrode>/Capacitance_<bias>V.json` 的 `total * area_factor`（$\text{F}$），DEVSIM 求解的场与 TCAD 导入的场都有这个文件；有 `resistive_layer` 的器件只取 `resistive_layer.contact` 的那一个值。器件文件写了 `capacitance_pF` 时 `solved_f = None`；缺文件时，该偏压记在节点的 `solved.weighting` 里则抛出 `ValueError`，不在则 `solved_f = None`；文件的 `unit` 与网格维数不符时抛出 `ValueError`。
         - `solved_undepleted(Path(folder), my_d.voltage, undepleted_area_cm2(my_d))` 读 `<float(voltage)>V.undepleted.json`。该偏压没存未耗尽层时抛出
 
           ```text
-          FileNotFoundError: the field in <folder> has no undepleted bulk at <voltage> V (solved at: <solved>): solve it with `raser field <det_name> --set field.voltage=<voltage>`
+          FileNotFoundError: the field in <folder> has no undepleted bulk at <voltage> V (solved at: <solved>): solve it with `raser field <det_name> -bias <voltage>`
           ```
 
      4. **组装电路（`circuit, values = device_circuit(my_d, electrodes, solved_f, row=row, solved_undepleted=undepleted)`）**：
@@ -157,7 +157,7 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
           ValueError: <det_name> has no capacitance: its device file gives none, its field was not asked for one, and the device has no estimate
           ```
 
-          在器件文件里补 `capacitance_pF`，或在 `field` 段打开 CV 求解（用 `--set field.<键>=<值>` 改场的设置）解电容。
+          在器件文件里补 `capacitance_pF`，或运行 `raser field <det_name> -bias <voltage> -cv <voltage>` 解电容。
         - `row` 非 `None` 时要求 `row["unit"] == "F/cm"`，否则抛出 `ValueError: The capacitances of the row are in <unit>`。通过后按条长 `l_y * 1e-4`（$\text{cm}$）换算近邻条间互容、组装 `row_of_electrodes`，并定义 `part_of(hit, margin) = part_of_row(my_d, electrodes, hit, margin, solved_f, row)`。
 4. **放大器链与脉冲方向**：
    - `chain = named_chain(str(kwargs["amplifier"]))` 按 `"+"` 拆开 `amplifier`，从组件目录依次加载 `readout/<part>.cir`（子电路语法与内置组件见[前端读出电路组件（`components/readout`）](../components/readout.md)）。找不到时抛出 `FileNotFoundError: Cannot find RASER component readout/<part>.cir:`，检查子电路名的拼写，或确认文件放进了 `readout/`。
@@ -247,7 +247,7 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
 
 ### 选项与配置键
 
-本环节能设的只有下表这些；保存通道的相对摆幅阈值 `PART_EDGE = 1e-3`、频域噪声分析的频段与温度都写死在代码里。`--set`、`--scan` 用“段.键”作地址，如 `--set readout.amplifier=BroadBandCividec+Termination50`。共用运行参数（`-s`、`--seed`、`--same-seeds`、`--set`、`--scan`、`-b`、`-t`、`-mem`、`--dry-run`）见[命令行接口（`raser`）](../cli.md)和[实验、扫描点与种子](../lifecycle/experiments.md)；上游各环节的设置写在各自的段里，见[能量沉积环节（`stages/deposit`）](deposit.md)和[载流子输运与感应电流环节（`stages/current`）](current.md)。配置键的“示例里的值”是 `examples/HPK-Si-PiN/signal/config.json` 写的值；`config.json` 缺了要用的键时报错，指出缺的“段.键”。器件文件键一行写的是器件文件里的写法。
+本环节能设的只有下表这些；保存通道的相对摆幅阈值 `PART_EDGE = 1e-3`、频域噪声分析的频段与温度都写死在代码里。设置在 `config.json` 的 `readout` 段中给出（单值是固定取值，列表是扫描取值），普通命令只读 `config.json`、不写回它。共用运行参数（`-s`、`--seed`、`-b`、`-t`、`-mem`、`--dry-run`）见[命令行接口（`raser`）](../cli.md)和[实验、扫描点与种子](../lifecycle/experiments.md)；上游各环节的设置写在各自的段里，见[能量沉积环节（`stages/deposit`）](deposit.md)和[载流子输运与感应电流环节（`stages/current`）](current.md)。配置键的“示例里的值”是 `examples/HPK-Si-PiN/signal/config.json` 写的值；`config.json` 缺了要用的键时报错，指出缺的“段.键”。器件文件键一行写的是器件文件里的写法。
 
 | 段.键 | 示例里的值 | 单位 | 含义 |
 | --- | --- | --- | --- |

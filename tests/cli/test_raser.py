@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 import json
@@ -11,10 +12,13 @@ import pytest
 from raser.cli.raser import main
 from raser.stages import field
 from raser.lifecycle import jobs
+from raser.lifecycle import scheduler
+from raser.lifecycle import workflow
 from raser.supports import process
 
 
 SOURCE_ROOT = Path(__file__).resolve().parents[2] / "src"
+EXAMPLES_ROOT = Path(__file__).resolve().parents[2] / "examples"
 
 
 @pytest.fixture
@@ -89,6 +93,72 @@ def test_what_an_application_returns_does_not_become_the_exit_status(
     assert main(["field", "HPK-Si-PiN"]) == 0
 
 
+@pytest.mark.parametrize("app", ["bmos", "cflm"])
+# Deliberate mistake that turns this red: `application = True` removed from the class.
+def test_an_application_runs_in_its_own_project_with_the_device_its_config_names(
+    app: str, work_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    experiment = work_root / app
+    experiment.mkdir(parents=True)
+    shutil.copyfile(EXAMPLES_ROOT / app / "config.json", experiment / "config.json")
+    named: list[str] = []
+    reads = workflow.device_json
+    def reading(name):
+        named.append(name)
+        return reads(name)
+
+    monkeypatch.setattr(workflow, "device_json", reading)
+
+    assert main([app, "--dry-run"]) == 0
+
+    printed = Path(capsys.readouterr().out.splitlines()[0].split(":")[0])
+    assert printed.parent.resolve() == experiment.resolve()
+    assert set(named) == {"NJU-PiN"}
+
+
+# Deliberate mistake that turns this red: pass workflow.words[0] as the application job destination.
+def test_an_application_cluster_jobs_use_its_project_jobs(
+    work_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    experiment = work_root / "bmos"
+    experiment.mkdir(parents=True)
+    shutil.copyfile(EXAMPLES_ROOT / "bmos" / "config.json", experiment / "config.json")
+    seen: list[scheduler.ClusterJobPlan] = []
+
+    def submit(plan: scheduler.ClusterJobPlan) -> None:
+        seen.append(plan)
+
+    monkeypatch.setattr(scheduler, "submit_job", submit)
+    monkeypatch.setenv("RASER_SCHEDULER", "hep_sub")
+
+    assert main(["-b", "bmos", "-s", "1", "--seed", "1"]) == 0
+
+    assert len(seen) == 1
+    plan = seen[0]
+    jobs = str(experiment / "jobs")
+    assert str(plan.job_file.parent) == jobs
+    assert plan.job_file.is_file()
+    output = plan.submit_command[plan.submit_command.index("-o") + 1]
+    error = plan.submit_command[plan.submit_command.index("-e") + 1]
+    assert output == jobs
+    assert error == jobs
+    assert all("/./" not in value for value in (str(plan.job_file), output, error))
+
+
+# Deliberate mistake that turns this red: config["device"] taken as it is, None, instead of the check.
+def test_an_application_whose_config_names_no_device_is_told(work_root: Path) -> None:
+    experiment = work_root / "bmos"
+    experiment.mkdir(parents=True)
+    config = json.loads((EXAMPLES_ROOT / "bmos" / "config.json").read_text())
+    config.pop("device")
+    (experiment / "config.json").write_text(json.dumps(config))
+
+    with pytest.raises(ValueError, match=r"config\.json has no device"):
+        main(["bmos", "--dry-run"])
+
+    assert [path.name for path in work_root.iterdir()] == ["bmos"]
+
+
 def test_global_batch_before_a_command_with_jobs_submits_each_job_itself(
     work_root: Path, monkeypatch: pytest.MonkeyPatch, signal_config
 ) -> None:
@@ -130,26 +200,35 @@ def test_inside_an_experiment_folder_the_command_and_device_come_from_its_config
     work_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, signal_config
 ) -> None:
     submitted: list[tuple[list[str], bool, int]] = []
-    monkeypatch.setattr(
-        jobs,
-        "run_indexed_jobs",
-        lambda prefix, tail, count, *, use_cluster, mem, **kwargs: submitted.append(
-            ([*prefix, *tail[:-2]], use_cluster, mem)
-        ),
-    )
-    first = ["signal", "HPK-Si-PiN", "--scan", "field.voltage=200,300", "-s", "1", "--seed", "1"]
+
+    def fake_run_indexed_jobs(prefix, tail, count, *, use_cluster, mem, **kwargs):
+        submitted.append(([*prefix, *tail[:-2]], use_cluster, mem))
+        job_dir = Path(tail[-1])
+        slices_arg = tail[tail.index("--job-slices") + 1] if "--job-slices" in tail else ""
+        if slices_arg == "deposit":
+            for idx in range(count):
+                mark = job_dir / "batch" / f"deposit_{idx}.done"
+                mark.parent.mkdir(parents=True, exist_ok=True)
+                mark.write_text("{}")
+
+    monkeypatch.setattr(jobs, "run_indexed_jobs", fake_run_indexed_jobs)
+    first = ["signal", "HPK-Si-PiN", "-s", "1", "--seed", "1"]
     experiment = work_root / "HPK-Si-PiN" / "signal"
-    signal_config(experiment, "HPK-Si-PiN")
+    signal_config(experiment, "HPK-Si-PiN", scan={"field.voltage": [200, 300]})
+    before = (experiment / "config.json").read_bytes()
     assert main(first) == 0
+    assert (experiment / "config.json").read_bytes() == before
     monkeypatch.chdir(experiment)
     capsys.readouterr()
 
     assert main(["-s", "2", "--seed", "2", "--dry-run"]) == 0
     slices = [
         f"  {name:<15}jobs [0, 1]"
-        for name in ("deposit", "field", "current", "readout", "digitizer", "trigger", "reconstruction")
+        for name in ("field", "current", "readout", "digitizer", "trigger", "reconstruction")
     ]
     assert capsys.readouterr().out.splitlines() == [
+        f"{experiment / 'seed_2'}: jobs [0, 1]",
+        f"  {'deposit':<12}jobs [0, 1]",
         f"{experiment / 'voltage_200' / 'seed_2'}: jobs [0, 1]",
         *slices,
         f"{experiment / 'voltage_300' / 'seed_2'}: jobs [0, 1]",
@@ -157,11 +236,40 @@ def test_inside_an_experiment_folder_the_command_and_device_come_from_its_config
     ]
     submitted.clear()
     assert main(["-bb", "-s", "2", "--seed", "3"]) == 0
-    every = [
+    downstream = [
         "--job-slices",
-        "deposit,field,current,readout,digitizer,trigger,reconstruction",
-    ]  # each voltage is measured anew
-    assert submitted == [(["signal", "HPK-Si-PiN", *every], True, 2)] * 2
+        "field,current,readout,digitizer,trigger,reconstruction",
+    ]
+    assert submitted == [
+        (["signal", "HPK-Si-PiN", "--job-slices", "deposit"], True, 2),
+        (["signal", "HPK-Si-PiN", *downstream], True, 2),
+        (["signal", "HPK-Si-PiN", *downstream], True, 2),
+    ]
+    assert (experiment / "config.json").read_bytes() == before
+
+
+# Deliberate mistake that turns this red: the shortcut adds the device word for an application too.
+def test_the_shortcut_inside_an_application_runs_it_in_its_own_project(
+    work_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    experiment = work_root / "bmos"
+    experiment.mkdir(parents=True)
+    shutil.copyfile(EXAMPLES_ROOT / "bmos" / "config.json", experiment / "config.json")
+    seen: list[str | None] = []
+    reads = workflow.device_json
+
+    def device(name: str) -> dict:
+        seen.append(os.environ.get("RASER_PROJECT_PATH"))
+        return reads(name)
+
+    monkeypatch.setattr(workflow, "device_json", device)
+    monkeypatch.chdir(experiment)
+
+    assert main(["--dry-run"]) == 0
+
+    assert seen and set(seen) == {str(experiment)}
+    printed = Path(capsys.readouterr().out.splitlines()[0].split(":")[0])
+    assert printed.parent.resolve() == experiment.resolve()
 
 
 @pytest.mark.parametrize("command", ["reconstruction", "reco"])
@@ -178,12 +286,12 @@ def test_a_stage_command_given_inside_an_experiment_folder_is_not_taken_for_its_
             {
                 "workflow": "signal",
                 "device": "HPK-Si-PiN",
-                "field": {"voltage": None, "irradiation_flux": None},
+                "field": {"voltage": None, "irradiation_flux": None, "mode": "full"},
                 "deposit": {
                     "g4setup": {"name": "device_alone", "source": "decay/Sr90"},
                     "events_per_job": 1,
                     "generated_per_job": None,
-                    "generated_limit": None,
+                    "generated_limit": 10000000,
                     "edep_min": None,
                     "edep_max": None,
                     "require": "any",
@@ -192,7 +300,13 @@ def test_a_stage_command_given_inside_an_experiment_folder_is_not_taken_for_its_
                     "plots": 100,
                 },
                 "current": {"plots": 100},
-                "readout": {"amplifier": "SantaCruz+Gali52+Termination50", "sheet_resistance": None},
+                "readout": {
+                    "amplifier": "SantaCruz+Gali52+Termination50",
+                    "sheet_resistance": None,
+                    "pre_window_ns": 15.0,
+                    "max_post_window_ns": 1000.0,
+                    "cable": None,
+                },
                 "digitizer": {"device": "MXR608A", "plots": 100},
                 "trigger": {"device": None},
                 "reconstruction": {
@@ -203,7 +317,6 @@ def test_a_stage_command_given_inside_an_experiment_folder_is_not_taken_for_its_
                 },
                 "analysis": {},
                 "names": {},
-                "same_seeds": False,
             }
         )
     )
@@ -343,3 +456,25 @@ def test_an_experiment_takes_a_name_no_other_command_has(
 
     with pytest.raises(SystemExit, match=message):
         experiments(None)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--set", "field.voltage=200"],
+        ["--scan", "field.voltage=200,300"],
+        ["--same-seeds"],
+    ],
+)
+def test_removed_cli_flags_exit_with_argparse_error_and_leave_config_unchanged(
+    work_root: Path, signal_config, args: list[str]
+) -> None:
+    experiment = work_root / "HPK-Si-PiN" / "signal"
+    signal_config(experiment, "HPK-Si-PiN", scan={"field.voltage": [200, 300]})
+    before = (experiment / "config.json").read_bytes()
+
+    with pytest.raises(SystemExit) as stopped:
+        main(["signal", "HPK-Si-PiN", *args, "--dry-run"])
+
+    assert stopped.value.code == 2
+    assert (experiment / "config.json").read_bytes() == before

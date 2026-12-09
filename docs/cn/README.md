@@ -11,7 +11,7 @@ RASER 是半导体辐射探测器全链路仿真软件，用一套命令行连�
 
 ## lifecycle
 
-- [lifecycle/experiments.md](lifecycle/experiments.md)：project 与实验文件夹、`config.json`、节点与 `points.json`、`--set` 与 `--scan` 参数扫描、随机种子。
+- [lifecycle/experiments.md](lifecycle/experiments.md)：project 与实验文件夹、`config.json`、节点与 `points.json`、分段配置与参数扫描、随机种子。
 - [lifecycle/slices.md](lifecycle/slices.md)：节点与指纹、复用、代码版本提示与 `raser status` 状态查看。
 - [lifecycle/jobs.md](lifecycle/jobs.md)：并行作业拆分、日志、文件锁、断点续跑与集群提交。
 

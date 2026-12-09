@@ -31,6 +31,8 @@ from raser.lifecycle.workflow import WORKFLOWS
 from raser.lifecycle.workflow import Workflow
 from raser.lifecycle.workflow import execute
 from raser.lifecycle.workflow import make_shared
+from raser.lifecycle.workflow import of_run
+from raser.lifecycle.workflow import read_config
 from raser.supports.paths import project_path
 from raser.supports.paths import project_root_context
 
@@ -85,6 +87,8 @@ def _settings(options, device):
     file for an imported field, else the one given, else the device's), the
     irradiation flux (the device's when none is given), the mode, the linear
     solver, the content of the TCAD file and whether it is flipped."""
+    if options.get("mode") is None:
+        raise ValueError("config.json has no field.mode")
     my_d = Detector(device["det_name"], device)
     bias = options.get("bias")
     if options.get("input") is not None:
@@ -462,6 +466,9 @@ def run(kwargs):
     if words == WORKFLOW.words:
         raise SystemExit(f"{folder}: this is the field itself; give its device, raser field {config['device']}")
     experiment = WORKFLOWS[config["workflow"]]
+    # The stages this command runs: those the experiment's config.json chooses.
+    settings = read_config(experiment, folder)
+    experiment = of_run(experiment, settings.get("set", {}))
     folder = folder.resolve()
     with project_root_context(folder.parents[len(words) - 1], kwargs["_components_of"][words[0]]):
         make_shared(experiment, {**kwargs, "det_name": config.get("device")}, folder)
@@ -521,35 +528,41 @@ def start(kwargs, options, files):
     not ready, at the flux of the point in a folder of its own when that is
     not the device's; as jobs on the cluster when the command has -b."""
     device = files["device"]
+    if options.get("mode") is None:
+        raise ValueError("config.json has no field.mode")
     my_d = Detector(device["det_name"], device)
     # Every setting of the field is given: its config may hold none.
     words = ["field", device["det_name"], "-bias", str(my_d.voltage), "--mode", options["mode"]]
-    flux = _flux_of_run(my_d, options)
-    if flux != float(my_d.irradiation_flux):
-        words += ["--scan", f"irradiation_flux={flux:g}"]
-    else:
-        words += ["--set", "irradiation_flux=null"]
-    # What the point changed in the device file, the field is solved for too,
-    # in a folder of its own; the bias is -bias.
-    for address in sorted(key for key in options if key.startswith("device.") and key != "device.bias.voltage"):
-        value = json.dumps(options[address])
-        if "," in value:
-            raise ValueError(
-                f"{address} = {value}: a value with a comma cannot be handed to `raser field --scan`; "
-                f"solve the field of this device yourself, with the device file changed"
-            )
-        words += ["--scan", f"{address}={value}"]
     parser = argparse.ArgumentParser(prog="raser")
     register(parser.add_subparsers(dest="_command"))
     field_kwargs = vars(parser.parse_args(words))
+    # The flux and what the point changed in the device file are handed as
+    # values via overlay rather than command-line words; as scan values,
+    # they are still checked by _check_folder_names in _points.
+    overlay: dict[str, dict] = {"scan": {}, "set": {}}
+    flux = _flux_of_run(my_d, options)
+    if flux != float(my_d.irradiation_flux):
+        overlay["scan"]["irradiation_flux"] = [flux]
+    else:
+        overlay["set"]["irradiation_flux"] = None
+    # What the point changed in the device file, the field is solved for too,
+    # in a folder of its own; the bias is -bias.
+    for address in sorted(key for key in options if key.startswith("device.") and key != "device.bias.voltage"):
+        overlay["scan"][address] = [options[address]]
     # jobs=1: each field is solved in a process of its own, as devsim holds
     # one device a process, and the command of the experiment never loads it.
     field_kwargs.update(
-        batch=kwargs["batch"], mem=kwargs["mem"], jobs=1, _argv=words, _entry_command_prefix=("field",),
+        batch=kwargs["batch"],
+        mem=kwargs["mem"],
+        jobs=1,
+        _argv=None if overlay["scan"] else words,
+        _entry_command_prefix=("field",),
+        overlay=overlay,
         # the command of the experiment, which the field job starts again when it is done
         _waiting=kwargs.get("_waiting"),
     )
-    print("solving the field first: " + " ".join(["raser", *words]))
+    extra = ", ".join(f"{key}={values[0]!r}" for key, values in overlay["scan"].items())
+    print("solving the field first: " + " ".join(["raser", *words]) + (f" ({extra})" if extra else ""))
     # The point is this experiment's, not one of the field's own scans.
     execute(WORKFLOW, field_kwargs, register=False)
 

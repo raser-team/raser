@@ -37,7 +37,7 @@ In RASER's `pimg`, the Geant4 setup follows the multi-layer pixel tracking plane
 
 ## Usage and Configuration
 
-Run the `pimg` application directly, or use `--set` and `--scan` to scan tracking-layer device parameters (the device is specified in `config.json` and can serve as a scan axis; see [Command-Line Interface](../cli.md#commands) for CLI usage):
+Run the `pimg` application directly, or edit `config.json` to modify settings and write lists in scannable stage sections to scan tracking-layer device parameters (the device is specified in `config.json` and can serve as a scan axis; see [Command-Line Interface](../cli.md#commands) for CLI usage):
 
 ```bash
 raser pimg

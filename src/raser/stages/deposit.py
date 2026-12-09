@@ -8,7 +8,6 @@ that owns the stage. Nothing is written onto the device.
 import os
 
 from raser.core.device import build_device as bdv
-from raser.core.deposit.generation import GENERATED_LIMIT
 from raser.core.deposit.simulate_deposits import write_simulated_deposits
 from raser.core.deposit.view_geometry import view_geometry
 from raser.lifecycle.slices import Ended
@@ -46,7 +45,10 @@ def deposits(kwargs, slots=None):
             f"events_per_job ({events}) and generated_per_job ({generated}): a job "
             "records a number of events or generates one, so exactly one of them is set"
         )
-    limit = kwargs.get("generated_limit")
+    fano = kwargs["fano"]
+    if not isinstance(fano, bool):
+        raise ValueError(f"deposit.fano is {fano!r}: true or false")
+    limit = int(kwargs["generated_limit"])
     if kwargs.get("g4_vis"):
         # A window to turn the Geant4 geometry and the tracks in: the job ends
         # when it is closed. An off-screen driver writes the picture instead.
@@ -74,9 +76,9 @@ def deposits(kwargs, slots=None):
         _windows(kwargs, placed),
         kwargs["require"],
         kwargs.get("coincidence_window_ns"),
-        kwargs["fano"],
+        fano,
         None if generated is None else int(generated),
-        GENERATED_LIMIT if limit is None else int(limit),
+        limit,
         *_picture(kwargs),
     )
     if not recorded:
@@ -102,7 +104,7 @@ def _picture(kwargs):
     """The picture of the Geant4 geometry and the first `plots` recorded
     events of this job, plots/g4_geometry.png in the node of the
     deposits, and the number of events drawn; none for plots 0."""
-    drawn = int(kwargs.get("plots") or 0)
+    drawn = int(kwargs["plots"])
     if not drawn:
         return None, 0
     folder = plots(kwargs, "deposit")

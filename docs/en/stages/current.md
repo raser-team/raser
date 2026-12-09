@@ -15,13 +15,13 @@ raser cur [path]
 
 The `current` stage of `tct` additionally convolves the standard drift result with the laser temporal pulse (see [Transient Current Technique Test (`bench/tct`)](../bench/tct.md)); this page documents the standard simulation chain's `current` stage.
 
-For example, scanning $100\ \text{V}$ and $200\ \text{V}$ bias on the `HPK-Si-PiN` example, with $2$ jobs per scan point and $200$ recorded events per job, stopping at the induced current stage:
+For example, running a $100\ \text{V}$ and $200\ \text{V}$ bias scan on `HPK-Si-PiN` (`"voltage": [100, 200]` in the `field` section of `config.json`, e.g. on a copy created with `raser new --from HPK-Si-PiN work/my-PiN`), with $2$ jobs per scan point and $200$ recorded events per job, stopping at the induced current stage:
 
 ```bash
-raser current examples/HPK-Si-PiN/signal --scan field.voltage=100,200 -s 2 --set deposit.events_per_job=200 --seed 1
+raser current work/my-PiN/signal -s 2 --seed 1
 ```
 
-The program first checks that field nodes for both biases exist in `examples/HPK-Si-PiN/field/` and solves any missing ones before jobs start, storing them in `examples/HPK-Si-PiN/field/`; it then computes `deposit` and `current` nodes for the two scan points `voltage_100` and `voltage_200`, with `points/voltage_100/current/<job>` and `points/voltage_200/current/<job>` pointing to each job's `current` node. Changing the bias voltage constitutes a separate measurement, so the two bias points are measured independently with $2$ jobs per point, giving $4$ nodes each for `deposit` and `current` ($2$ per point). Running the full `raser signal` afterward leaves these node fingerprints unchanged, reusing them directly and computing only `readout` and subsequent stages.
+The program first checks that field nodes for both biases exist in `work/my-PiN/field/` and solves any missing ones before jobs start, storing them in `work/my-PiN/field/`; it then computes `deposit` and `current` nodes for the two scan points `voltage_100` and `voltage_200`, with `points/voltage_100/current/<job>` and `points/voltage_200/current/<job>` pointing to each job's `current` node. Because `deposit` does not read `field.voltage`, both bias points automatically share `2` `deposit` nodes (one per job index, computed once), whereas `current` reads `field` and branches by bias with independent child seeds, giving `4` `current` nodes (`2` per point). Running the full `raser signal` afterward leaves these node fingerprints unchanged, reusing them directly and computing only `readout` and subsequent stages.
 
 ### Locating the Field Node and Constructing the Interpolated Field
 
@@ -36,13 +36,13 @@ This usually occurs after bypassing the main command's automatic field solve or 
 Next, this stage resolves the run's irradiation fluence (using `field.irradiation_flux` when it is not `null`, otherwise `irradiation_flux` from the device file, or $0\ \text{cm}^{-2}$ if the device file has no irradiation block) and bias voltage (in $\text{V}$), and calls `solved_field` to locate the solved device field whose irradiation fluence, solve mode, and device parameters all match and which has both potential and weighting field solved at that bias, constructing `DevsimField` from [Field Solving and Loading (`core/field`)](../core/field.md) to provide interpolated electric field, conductive-region flags, trapping rates, weighting potential, and the 1D planar gain interface for drift calculation. If no matching field is found, it raises an error specifying the missing item:
 
 ```text
-FileNotFoundError: no <mode> field of <det_name> at the irradiation flux <flux> in <root> (flux and mode of those solved: <have>); solve it with `raser field <det_name> --set field.voltage=<voltage> --set field.mode=<mode> --set field.irradiation_flux=<flux>`
-ValueError: the field in <folder> was solved for another device (<differing>); solve it again with `raser field <det_name> --set field.voltage=<voltage> --set field.mode=<mode>`
-FileNotFoundError: the field in <folder> is not solved at <voltage> V (solved at: <solved>); solve it with `raser field <det_name> --set field.voltage=<voltage> --set field.mode=<mode>`
-FileNotFoundError: the field in <folder> has no weighting field at <voltage> V (solved at: <solved>); solve it with `raser field <det_name> --set field.voltage=<voltage> --set field.mode=<mode>` with the weighting field switched on in the field settings
+FileNotFoundError: no <mode> field of <det_name> at the irradiation flux <flux> in <root> (flux and mode of those solved: <have>); solve it with `raser field <det_name> -bias <voltage> --mode <mode> -irr <flux>`
+ValueError: the field in <folder> was solved for another device (<differing>); solve it again with `raser field <det_name> -bias <voltage> --mode <mode>`
+FileNotFoundError: the field in <folder> is not solved at <voltage> V (solved at: <solved>); solve it with `raser field <det_name> -bias <voltage> --mode <mode>`
+FileNotFoundError: the field in <folder> has no weighting field at <voltage> V (solved at: <solved>); solve it with `raser field <det_name> -bias <voltage> --mode <mode> -wf`
 ```
 
-The four messages indicate, respectively: no field at that irradiation fluence and mode; the field was solved for device parameters prior to a change; missing electric potential at the target bias; missing weighting field at the target bias. Run the `raser field` command shown at the end of the error message and then rerun; when the weighting field is missing, enable weighting-field solving in the `field` section (modify field settings with `--set field.<key>=<value>`).
+The four messages indicate, respectively: no field at that irradiation fluence and mode; the field was solved for device parameters prior to a change; missing electric potential at the target bias; missing weighting field at the target bias. Run the `raser field` command shown at the end of the error message (with `-wf` when the weighting field is missing) and then rerun.
 
 ### Zero-Deposit Events and Multi-Position Filtering by Detector
 
@@ -163,7 +163,7 @@ Single-event induced current on the `top` electrode of `HPK-Si-PiN`, showing the
 
 ### Options and Configuration Keys
 
-Only the options and keys listed below are configurable in this stage; the cutoff stage, thermal diffusion switch `diffusion=True` passed to `CalCurrent`, and plot filenames are hardcoded. `--set` and `--scan` use `"section.key"` addresses, such as `--set field.voltage=100`. Shared run parameters (`-s`, `--seed`, `--same-seeds`, `--set`, `--scan`, `-b`, `-t`, `-mem`, `--dry-run`) are documented in [Command-Line Interface (`raser`)](../cli.md) and [Experiments, Scan Points, and Seeds](../lifecycle/experiments.md); settings for upstream stages live in their respective sections, see [Field Solving Stage (`stages/field`)](field.md) and [Energy Deposition Stage (`stages/deposit`)](deposit.md); device geometry, electrodes, temperature, material, doping, irradiation model, and avalanche multiplication keys are documented in [Carrier Drift and Induced Current (`core/current`)](../core/current.md). For configuration keys, "Value in example" shows the value written in `examples/HPK-Si-PiN/signal/config.json`, with different values from other examples in parentheses; if `config.json` is missing a key that is needed, an error is raised naming the missing `section.key`.
+Only the options and keys listed below are configurable in this stage; the cutoff stage, thermal diffusion switch `diffusion=True` passed to `CalCurrent`, and plot filenames are hardcoded. Settings are written in `config.json` (and lists in scannable stage sections are scanned). Shared run parameters (`-s`, `--seed`, `-b`, `-t`, `-mem`, `--dry-run`) are documented in [Command-Line Interface (`raser`)](../cli.md) and [Experiments, Scan Points, and Seeds](../lifecycle/experiments.md); settings for upstream stages live in their respective sections, see [Field Solving Stage (`stages/field`)](field.md) and [Energy Deposition Stage (`stages/deposit`)](deposit.md); device geometry, electrodes, temperature, material, doping, irradiation model, and avalanche multiplication keys are documented in [Carrier Drift and Induced Current (`core/current`)](../core/current.md). For configuration keys, "Value in example" shows the value written in `examples/HPK-Si-PiN/signal/config.json`, with different values from other examples in parentheses; if `config.json` is missing a key that is needed, an error is raised naming the missing `section.key`.
 
 | Section.Key or CLI option | Value in example | Unit | Meaning |
 | --- | --- | --- | --- |

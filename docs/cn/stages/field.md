@@ -8,8 +8,8 @@
 
 独立运行 `raser field [路径]`（或 `raser fld [路径]`）时，不给路径即取当前文件夹，给出时取相对或绝对路径。传入 `--draw <对象>` 时只绘制网格和网格节点上的掺杂；常规求解时根据目标路径是否属于某个实验（含实验 `config.json`）区分两类目标：
 
-- **器件或工程路径**：按[器件模型（`core/device`）](../core/device.md)的规则查找器件定义（project 文件夹里有自己的器件文件就用自己的，只写名字时到内置[探测器组件（`components/device`）](../components/device.md)里找），在 `work/<器件>/field/nodes/<节点号>/`（或对应 project 根目录下的 `field/nodes/<节点号>/`）下求解或导入场节点。器件的几何写在器件文件里，网格属于 `field`：同一个器件可以有几套网格，用哪一套由 `field` 段的设置指定。IV 扫描、单点电容、权重场、噪声、UMFPACK 线性求解器、TCAD 导入及其坐标翻转这些求解开关也是 `field` 段的设置，用 `--set field.<键>=<值>` 改。配合 `--set` 或 `--scan` 时按“段.键”地址（如 `field.voltage`、`field.irradiation_flux`、`field.mode`）传入设置。
-- **实验文件夹路径**：当目标下存在实验的 `config.json` 时，命令读取其中的实验类定义、器件与分段配置，切到该实验所属的工程根目录与组件路径，逐扫描点检查并补算尚未就绪的共享场节点。配合 `--scan` 或 `--set` 仅筛选本次命令要准备的点（实验的 `config.json` 保持原样）；配合 `--dry-run` 只打印各点共享场是 `ready` 还是 `to be made`。
+- **器件或工程路径**：按[器件模型（`core/device`）](../core/device.md)的规则查找器件定义（project 文件夹里有自己的器件文件就用自己的，只写名字时到内置[探测器组件（`components/device`）](../components/device.md)里找），在 `work/<器件>/field/nodes/<节点号>/`（或对应 project 根目录下的 `field/nodes/<节点号>/`）下求解或导入场节点。器件的几何写在器件文件里，网格属于 `field`：同一个器件可以有几套网格，用哪一套由器件或 `field` 的设置指定。独立运行 `raser field <器件>` 时使用其自身的直接命令行选项（`-bias`、`-irr`、`--mode`、`-iv`、`-cv`、`-wf`、`-noise`、`-umf`、`-ext`、`-flip`）指定偏压、辐照注量、场模式及求解子任务与导入选项。
+- **实验文件夹路径**：当目标下存在实验的 `config.json` 时，命令读取其中的实验类定义、器件与分段配置，切到该实验所属的工程根目录与组件路径，按 `config.json` 的设置定这次跑哪些环节（`reconstruction.hits=deposit` 的链实验不跑 `field`，见[仿真链与环节入口](README.md#跑整链的实验类)），再按 `config.json` 中各扫描点的需求逐点检查并补算尚未就绪的共享场节点（实验的 `config.json` 保持原样）；配合 `--dry-run` 只打印各点共享场是 `ready` 还是 `to be made`。
 
 如果把共享场文件夹本身作为目标传入，命令立即中止：
 
@@ -19,11 +19,11 @@
 
 原因：传入的是共享场文件夹本身。改传报错末尾给出的器件名（`raser field <device>`）即可。
 
-最小示例：用 `raser new --from HPK-Si-PiN work/my-PiN` 建好 project 后，先预览实验各扫描点的共享场是否就绪，再在已保存的 `200.0V.devsim` 上补算单点小信号电容（`--set field.<键>=<值>` 打开 `field` 段的单点电容开关）：
+最小示例：用 `raser new --from HPK-Si-PiN work/my-PiN` 建好 project 后，先预览实验各扫描点的共享场是否就绪，再在已保存的 `200.0V.devsim` 上补算单点小信号电容（`-cv 200` 打开单点电容求解）：
 
 ```bash
 raser field work/my-PiN/signal --dry-run
-raser field my-PiN --set field.voltage=200 --set field.<键>=<值>
+raser field my-PiN -bias 200 -cv 200
 ```
 
 第一条命令逐点打印 `<实验文件夹绝对路径>: field ready for <options>` 或 `to be made`。第二条命令加载 `200.0V.devsim`，写出 `200.0V.cv.json` 并把 `200.0` 记入已完成求解的 `capacitance`，同时在终端打印写入的点记录字典：
@@ -34,7 +34,7 @@ raser field my-PiN --set field.voltage=200 --set field.<键>=<值>
 
 ### 三条求解路径与子任务
 
-每次非 `--dry-run` 的场求解作业先核对 `field.mode`，再按 `field` 段的设置走外部 TCAD 导入、HEMT 直流输运或常规 DEVSIM 求解三条路径之一。`field.mode` 为 `"fast"` 且未安装 `devsim` 时，作业开始时先打印 `devsim is not installed: the field of <det_name> is found in the fast mode, not the full one`。当前只实现了 `"full"` 模式，`field.mode` 为 `"semi_fast"` 或 `"fast"` 时直接报错：
+`field.mode` 写 `null` 时，命令在算场节点号、拼求解命令之前报 `config.json has no field.mode`。每次非 `--dry-run` 的场求解作业先核对 `field.mode`，再按 `field` 段的设置走外部 TCAD 导入、HEMT 直流输运或常规 DEVSIM 求解三条路径之一。`field.mode` 为 `"fast"` 且未安装 `devsim` 时，作业开始时先打印 `devsim is not installed: the field of <det_name> is found in the fast mode, not the full one`。当前只实现了 `"full"` 模式，`field.mode` 为 `"semi_fast"` 或 `"fast"` 时直接报错：
 
 ```text
 NotImplementedError: the <mode> mode of a field is not there yet: only field.mode 'full' is
@@ -53,7 +53,7 @@ NotImplementedError: the <mode> mode of a field is not there yet: only field.mod
 | 三个子任务都未打开（整套求解） | 从 `0 V` 扫到目标偏压（含沿途 CV 曲线），在目标偏压求单点电容，再求解各读出电极权重场 | `"potential"`、`"undepleted"`、`"capacitance"`、`"weighting"` |
 | IV 扫描 | 从 `0 V` 扫到目标偏压并绘制 IV 曲线 | `"potential"`、`"undepleted"` |
 | 单点电容 | 加载已保存的 `<V>V.devsim`，在单点求解小信号电容并写出 `<V>V.cv.json` | `"capacitance"` |
-| 权重场 | 读取同偏压的 `Conductive_<V>V.pkl`，求解各读出电极权重场（单晶胞条形电极另算条间互容） | `"weighting"` |
+| 权重场 | 读取同偏压的 `Conductive_<V>V.pkl`，求解各读出电极权重场（单单元条形电极另算条间互容） | `"weighting"` |
 
 单点电容子任务若在目录中找不到对应的 `<voltage>V.devsim` 状态归档，作业报错中止：
 
@@ -61,12 +61,12 @@ NotImplementedError: the <mode> mode of a field is not there yet: only field.mod
 FileNotFoundError: no field saved at <voltage> V in <folder>: <have>
 ```
 
-原因：单点电容依赖偏压扫描保存的 `<V>V.devsim` 归档。先用 `raser field <device> --set field.voltage=<voltage>` 做 IV 扫描或整套求解，保存该偏压后再求单点电容。
+原因：单点电容依赖偏压扫描保存的 `<V>V.devsim` 归档。先用 `raser field <device> -bias <voltage>` 做 IV 扫描或整套求解，保存该偏压后再求单点电容。
 
 权重场子任务若找不到同偏压的导电区文件，作业报错中止：
 
 ```text
-FileNotFoundError: the weighting field at <v_goal> V needs the field solved at that bias: <conductive_file> is missing; solve it with `raser field <simname> --set field.voltage=<v_goal>`
+FileNotFoundError: the weighting field at <v_goal> V needs the field solved at that bias: <conductive_file> is missing; solve it with `raser field <simname> -bias <v_goal>`
 ```
 
 原因：权重场求解需要同偏压的 `Conductive_<V>V.pkl` 来合并导电区。先按提示求解该偏压的电势场，再求权重场。
@@ -81,7 +81,7 @@ ValueError: <det_name> has no irradiation_model: its field cannot be solved at t
 
 ### 仿真链中的共享场补算、等待与交付
 
-在测试、应用或下游环节命令（如 `raser signal`、`raser current`、`raser readout`、`raser digitizer`、`raser trigger`、`raser reconstruction`、`raser analysis`）中，每个实验是一个继承 `raser` 实验基类的 Python 类，写明它包含的环节、器件与各器件角色。主命令在启动实验作业前，对去重后的各扫描点共享场需求逐项调用 `ready` 检查；未就绪时打印 `solving the field first: raser field <device> --set field.voltage=<V> ...`，以独立单作业进程（随主命令在本地运行或 `-b` 提交集群，已有的 `field` 配置保持原样）先行补算。
+在测试、应用或下游环节命令（如 `raser signal`、`raser current`、`raser readout`、`raser digitizer`、`raser trigger`、`raser reconstruction`、`raser analysis`）中，每个实验是一个继承 `raser` 实验基类的 Python 类，写明它包含的环节、器件与各器件角色。主命令在启动实验作业前，对去重后的各扫描点共享场需求逐项调用 `ready` 检查；未就绪时打印 `solving the field first: raser field <device> -bias <V> --mode <mode> ...`，以独立单作业进程（随主命令在本地运行或 `-b` 提交集群，已有的 `field` 配置保持原样）先行补算。
 
 如果另一进程正在求解同一个共享场节点（节点锁冲突），主命令打印 `<环节名>: <被占用对象> is run by another process now; run the command again when it is done`，随后下游实验作业进入等待（集群 `-b` 提交共享场尚未完成时同样进入等待）：
 
@@ -89,7 +89,13 @@ ValueError: <det_name> has no irradiation_model: its field cannot be solved at t
 <folder>: jobs <waiting> wait for <name>, shared with other experiments; run the command again when it is done
 ```
 
-原因：该扫描点依赖的共享场节点尚未就绪或正由另一进程求解。本地运行需等对方结束后重跑原命令；集群 `-b` 模式下（未走宿主机提交队列时），场作业完成后会自动重新拉起等待它的下游实验命令，作业日志与集群自动续跑见[作业、日志、锁、断点续跑与集群提交](../lifecycle/jobs.md)。
+原因：该扫描点依赖的共享场节点尚未就绪或正由另一进程求解。本地运行需等对方结束后重跑原命令。集群 `-b` 模式下（未走宿主机提交队列时），场作业由本命令提交、本命令已记进它的等待列表的，打印的是
+
+```text
+<folder>: jobs <waiting> wait for <name>, shared with other experiments; they start again by themselves when it is done
+```
+
+这个扫描点不记失败，场作业完成后在原工作目录、原 project 下重新拉起本命令；场由另一条命令正在求解时，本命令没有记进等待列表，打印的仍是 `...; run the command again when it is done`，这个扫描点记失败，场算完后不会自动重拉，要自己再运行原命令。作业日志与集群自动续跑见[作业、日志、锁、断点续跑与集群提交](../lifecycle/jobs.md)。
 
 如果本地进程跑完 `raser field` 后该共享场仍判定未就绪，主命令直接报错中止：
 
@@ -105,19 +111,19 @@ RuntimeError: field was made in this process and is still not ready for a point 
 FileNotFoundError: no field of <det_name> ready for this run: solve it with `raser field <det_name>`
 ```
 
-原因：共享场尚未求解、缺少该偏压的电势、权重场或电极电容，或期间器件文件已变动。按提示运行 `raser field <det_name>`（必要时附带 `--set field.voltage=<值>` 或 `--set field.irradiation_flux=<值>`）或重跑原链命令补算。
+原因：共享场尚未求解、缺少该偏压的电势、权重场或电极电容，或期间器件文件已变动。按提示运行 `raser field <det_name>`（必要时附带 `-bias <值>`、`-irr <值>` 或 `--mode <模式>`）或重跑原链命令补算。
 
-最小示例：在[快速入门](../getting-started.md)的示例里，当 `HPK-Si-PiN` 的场节点尚未求解时，运行：
+最小示例：在[快速入门](../getting-started.md)的示例里，把 `config.json` 的 `field.voltage` 设为 `[100, 200]`、`deposit.events_per_job` 设为 `200`（要保留示例原样时先用 `raser new --from` 复制再改副本的 `config.json`），当 `HPK-Si-PiN` 的场节点尚未求解时，运行：
 
 ```bash
-raser signal HPK-Si-PiN --scan field.voltage=100,200 -s 2 --set deposit.events_per_job=200 --seed 1
+raser signal HPK-Si-PiN -s 2 --seed 1
 ```
 
 主命令在启动信号作业前依次打印：
 
 ```text
-solving the field first: raser field HPK-Si-PiN -bias 100.0 --mode full --set irradiation_flux=null
-solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full --set irradiation_flux=null
+solving the field first: raser field HPK-Si-PiN -bias 100.0 --mode full
+solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 ```
 
 程序先后启动两个单作业进程求解 `100 V` 与 `200 V` 的场，结果存放在 `HPK-Si-PiN` project 的 `field/` 下，两个目标偏压各是一个场节点：
@@ -177,7 +183,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full --set ir
    - **为真（已有实验文件夹）**：读取实验的 `config.json`。
 3. **拦截场文件夹自身**：若目标本身就是场文件夹，抛出 `SystemExit(f"{folder}: this is the field itself; give its device, raser field {config['device']}")`。
 4. **为实验准备共享场**：根据 `config.json` 加载对应的实验类定义，进入该实验所属的工程根目录与组件上下文，调用 `make_shared`：
-   - 按实验 `config.json` 的分段设置以及本次命令传入的 `--set`、`--scan`（“段.键”地址，如 `field.voltage`）展开目标扫描点，实验的 `config.json` **保持原样**。
+   - 按实验 `config.json` 的分段设置展开目标扫描点，实验的 `config.json` **保持原样**。
    - 收集各扫描点所需的共享场需求。
    - 若 `kwargs["dry_run"]` 为真：逐点检查 `ready(options, files) is not None`，打印 `f"{root}: {piece.name} {state} for {options}"`（`state` 为 `"ready"` 或 `"to be made"`）后返回。
    - 否则调用 `_make_shared` 补算全部未就绪的共享场节点。
@@ -192,7 +198,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full --set ir
    - 若需要求解或补算子任务，对该节点单独加锁（写到一半的节点带 `.part` 后缀，写完才改为正式名字，`find` 跳过带 `.part` 后缀的目录），并在 `node.json` 中记录输入、代码版本、运行环境与运行状态。已有正式名字的节点：TCAD 导入在 `_weighting_written(folder, device, asked["voltage"])` 为假时调用 `_complete_import`，由 `tcad.complete_weighting(kwargs["input"], my_d, folder, kwargs["bias"], kwargs["flip"])` 从同一文件补写所缺的权重场文件，打印 `f"{folder}: the weighting field of {kwargs['input']} at {bias} V"`，为真时与 HEMT 器件一样打印 `f"{folder}: already solved"`；其余器件就地补算它缺的子任务。
 3. **启动作业与构造子命令（`job_command(kwargs)`）**：
    - 单个目标、未传 `jobs` 且非 `-b` 时，在当前进程通过 `_logged` 直接调用 `_run_job`；多目标或 `jobs=1`（仿真链 `start` 传入，确保 DEVSIM 只在独立子进程或集群作业里加载）且非 `-b` 时启动独立子进程；`-b` 时提交到集群。
-   - 启动独立子进程或集群作业时，由 `job_command(kwargs)` 构造子命令 `raser field <路径>`，并把本节点的 `field` 段设置（偏压、求解开关、TCAD 导入文件的绝对路径等）以 `--set field.<键>=<值>` 传给子命令。
+   - 启动独立子进程或集群作业时，由 `job_command(kwargs)` 构造子命令参数，把本节点的 `-bias`、求解开关（`-iv`、`-cv`、`-wf`、`-noise`、`-umf`、`-flip`）与 TCAD 导入文件的绝对路径（`-ext`）传给子命令。
 
 ### 作业求解调度
 
@@ -243,9 +249,9 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full --set ir
    - 调用 `find(asked, device)` 在 `work/<器件>/field/nodes/` 下找设置值相同、已写完、`read` 与器件一致（`changed(read, my_d)` 逐项比对 `"attributes"`、`"keys"` 与外部网格文件 `"files"` 的 SHA-256 哈希）的节点，再核对 `solved.potential`、`solved.weighting` 均含该偏压，且每个读出电极的 `weightingfield/<电极>/Potential_<V>V.pkl` 与 `Capacitance_<V>V.json` 都在；找不到节点或有一项不满足时返回 `None`，就绪时返回场节点目录 `folder`。
 4. **去重补算与等待（`_make_shared` 与 `start`）**：
    - 主命令遍历每个待运行扫描点所需的共享场，按器件与 `field` 段设置去重；当某组需求未在本次命令中启动且 `ready(options, files) is None` 时，调用 `start(kwargs, options, files)`：
-     1. 组装 `raser field <device> -bias <偏压> --mode <场模式>` 命令参数（若辐照注量不同于器件文件里的值，或扫描点改了器件文件里偏压以外的值，用 `--scan` 一并传入）。
-     2. 写入 `batch=kwargs["batch"]`、`mem=kwargs["mem"]`、`jobs=1`（确保在独立子进程或集群作业中执行，DEVSIM 只在那里加载）、`_argv=words`、`_entry_command_prefix=("field",)`、`_waiting=kwargs.get("_waiting")`（仅 `-b` 时非空）。
-     3. 打印 `"solving the field first: " + " ".join(["raser", *words])`，启动场求解。
+     1. 组装 `raser field <device> -bias <偏压> --mode <模式>` 命令参数（若辐照注量不同于器件文件里的值，或扫描点改了器件文件里偏压以外的值，则写入内部 `overlay` 传入，不写回实验配置）。
+     2. 写入 `batch=kwargs["batch"]`、`mem=kwargs["mem"]`、`jobs=1`（确保在独立子进程或集群作业中执行，DEVSIM 只在那里加载）、`_argv`（存在 `overlay["scan"]` 时为 `None`，否则为命令词）、`_entry_command_prefix=("field",)`、`overlay=overlay`、`_waiting=kwargs.get("_waiting")`（仅 `-b` 时非空）。
+     3. 打印 `"solving the field first: " + " ".join(["raser", *words])`（存在 `overlay["scan"]` 项时在末尾括号中列出），启动场求解。
    - 若 `start` 因另一进程持有节点锁而抛出 `Running`，`_make_shared` 打印 `f"{piece.name}: {running}"` 并跳过；随后主命令检测到 `ready` 为 `None`，将对应下游作业移入等待并打印等待提示。
    - 若非 `-b` 且非 `--dry-run`，`start` 返回后再次检查 `ready(options, files)`；仍为 `None` 时抛出 `RuntimeError(f"{piece.name} was made in this process and is still not ready for a point of {root}: waiting would not help")`。
 5. **参数表记录、视图链接与作业内校验（`chain._field`）**：
@@ -278,13 +284,13 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full --set ir
 
 ### 选项与配置键
 
-命令是 `raser field [路径]`：不给路径就是当前文件夹，给了就是相对或绝对路径，可为器件名、器件 project 路径或含 `config.json` 的实验文件夹路径；传入场文件夹本身会中止。`--draw <对象>` 只绘制网格和网格节点上的掺杂。公共运行、扫描与集群选项 `-b`/`--batch`、`-t`、`-mem`、`--dry-run`、`--scan`、`--set` 见[命令行接口（`raser`）](../cli.md)与[实验、扫描点与种子](../lifecycle/experiments.md)。
+命令是 `raser field [路径]`：不给路径就是当前文件夹，给了就是相对或绝对路径，可为器件名、器件 project 路径或含 `config.json` 的实验文件夹路径；传入场文件夹本身会中止。`--draw <对象>` 只绘制网格和网格节点上的掺杂。独立运行使用直接命令行选项 `-bias`、`-irr`、`--mode`、`-iv`、`-cv`、`-wf`、`-noise`、`-umf`、`-ext`、`-flip`；公共运行与集群选项 `-b`/`--batch`、`-t`、`-mem`、`--dry-run` 见[命令行接口（`raser`）](../cli.md)与[实验、扫描点与种子](../lifecycle/experiments.md)。
 
-`field` 段的设置取自实验 `config.json`，用 `--set field.<键>=<值>`、`--scan field.<键>=<值1>,<值2>` 改。代码不留默认值：表里“示例里的值”是 `examples/HPK-Si-PiN/signal/config.json` 写的值；`config.json` 缺了要用的键时报错，指出缺的“段.键”。
+实验中的 `field` 段设置取自实验 `config.json`（单值是固定取值，列表是扫描取值；普通命令只读不写回）；独立求解 `raser field <器件>` 则由上述直接命令行选项指定。代码不留默认值：表里“示例里的值”是 `examples/HPK-Si-PiN/signal/config.json` 写的值；`config.json` 缺了要用的键时报错，指出缺的“段.键”。
 
 | 段.键 | 示例里的值 | 单位 | 含义 |
 | --- | --- | --- | --- |
-| `field.voltage` | `200.0`（写 `null` 时取器件文件里的偏压 `bias.voltage`） | $\text{V}$ | 目标偏置电压（`float`）；缺场时链命令以 `--set field.voltage=<值>` 调用 `raser field`；TCAD 导入时核对 TDR 电极电压，或在 TDR 无电极电压时指定偏压 |
+| `field.voltage` | `200.0`（写 `null` 时取器件文件里的偏压 `bias.voltage`） | $\text{V}$ | 目标偏置电压（`float`）；缺场时链命令以 `-bias <值> --mode <模式>` 调用 `raser field`；TCAD 导入时核对 TDR 电极电压，或在 TDR 无电极电压时指定偏压 |
 | `field.irradiation_flux` | `null`（取器件文件里的辐照注量，器件文件没有辐照块时为 `0`） | $\text{cm}^{-2}$ | 辐照注量（`float`，$1\ \text{MeV}$ 中子等效注量）；不为 `0` 时器件文件要有辐照模型 |
 | `field.mode` | `"full"` | 无 | 场获取模式，可选 `"full"`、`"semi_fast"`、`"fast"`；当前只实现 `"full"` |
 

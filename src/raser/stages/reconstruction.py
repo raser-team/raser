@@ -20,6 +20,8 @@ The content of the file is in raser.core.reconstruction.event_table.
 
 import os
 
+from raser.core.deposit.deposits import read_deposits
+from raser.core.device import build_device as bdv
 from raser.core.digitizer.digital_waveforms import read_digitized
 from raser.core.digitizer.quantize import to_volts
 from raser.core.readout.waveforms import EventWaveforms
@@ -27,7 +29,9 @@ from raser.core.readout.waveforms import Waveforms
 from raser.core.reconstruction.event_table import chosen_edges
 from raser.core.reconstruction.event_table import event_table
 from raser.core.reconstruction.event_table import write_event_table
+from raser.core.reconstruction.pixel_clusters import table_from_deposits
 from raser.core.trigger.job import read_triggered
+from raser.lifecycle.experiment import ONE
 from raser.stages.files import output
 
 MILLIVOLT = 1.0e-3  # V
@@ -76,19 +80,32 @@ def reconstruct(digitizer_path, trigger_path, path, threshold, amplitude_thresho
     return tabulate(waveforms, digitizer_path, path, threshold, amplitude_threshold, fractions, edge)
 
 
-def run(kwargs, position=None):
+def run(kwargs, position=None, slot=ONE):
     """The slice of one job: reconstruction.h5 from trigger.h5 and digitizer.h5.
 
     With a position, the slice reconstruction.<position> on the files of
     trigger.<position> and digitizer.<position>; a position that left no
-    trigger file leaves no file and {"events": 0} with its mark."""
+    trigger file leaves no file and {"events": 0} with its mark.
+
+    With `hits` "deposit", no waveform is read: the table is the pixels of
+    the slot `slot` that the deposits lie in, as `table_from_deposits`
+    finds them, written to reconstruction.h5 as the table of the waveforms
+    would be."""
+    name = "reconstruction" if position is None else f"reconstruction.{position}"
+    if kwargs.get("hits") == "deposit":
+        device = bdv.Detector(kwargs["det_name"], kwargs["_files"]["device"])
+        write_event_table(
+            output(kwargs, name),
+            table_from_deposits(read_deposits(output(kwargs, "deposit")), slot, device),
+        )
+        return None
     suffix = "" if position is None else f".{position}"
     if position is not None and not os.path.exists(output(kwargs, f"trigger{suffix}")):
         return {"events": 0}
     reconstruct(
         output(kwargs, f"digitizer{suffix}"),
         output(kwargs, f"trigger{suffix}"),
-        output(kwargs, "reconstruction" if position is None else f"reconstruction.{position}"),
+        output(kwargs, name),
         float(kwargs["threshold"]),
         float(kwargs["amplitude_threshold"]),
         tuple(float(part) for part in kwargs["fractions"]),

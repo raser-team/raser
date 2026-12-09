@@ -8,8 +8,8 @@ This stage is driven by `raser field [path]` (short alias `raser fld`; see [Comm
 
 When running `raser field [path]` (or `raser fld [path]`) standalone, omitting the path uses the current folder, while providing a path accepts either a relative or an absolute path. Passing `--draw <object>` draws only the mesh and the doping on mesh nodes; for normal solving, the command distinguishes two target types depending on whether the target path belongs to an experiment (contains an experiment `config.json`):
 
-- **Device or project path**: Locates the device definition according to the rules in [Device Model (`core/device`)](../core/device.md) (using the project folder's own device file if present, or searching the built-in [Detector Components (`components/device`)](../components/device.md) when given only a name), and solves or imports the field node under `work/<device>/field/nodes/<node_id>/` (or `field/nodes/<node_id>/` under the corresponding project root). Device geometry lives in the device file, while meshes belong to `field`: a single device can have multiple meshes, and which one is used is specified by settings in the `field` section. Solver switches—IV sweep, single-point capacitance, weighting field, noise, UMFPACK linear solver, TCAD import, and its coordinate flip—are also settings in the `field` section, modified with `--set field.<key>=<value>`. When combined with `--set` or `--scan`, settings are addressed as `"section.key"` (such as `field.voltage`, `field.irradiation_flux`, `field.mode`).
-- **Experiment folder path**: When an experiment `config.json` exists under the target, the command reads its experiment class definition, device, and sectioned configuration, switches to the experiment's project root and component paths, and checks and completes any unready shared field nodes scan point by scan point. Passing `--scan` or `--set` filters only the points prepared by this invocation (leaving the experiment's `config.json` untouched); passing `--dry-run` prints only whether each point's shared field is `ready` or `to be made`.
+- **Device or project path**: Locates the device definition according to the rules in [Device Model (`core/device`)](../core/device.md) (using the project folder's own device file if present, or searching the built-in [Detector Components (`components/device`)](../components/device.md) when given only a name), and solves or imports the field node under `work/<device>/field/nodes/<node_id>/` (or `field/nodes/<node_id>/` under the corresponding project root). Device geometry lives in the device file, while meshes belong to `field`: a single device can have multiple meshes, and which one is used is specified by settings in the `field` section. Standalone `raser field <device>` accepts direct CLI flags for bias (`-bias`), irradiation fluence (`-irr`), field mode (`--mode`), solver subtasks (`-iv`, `-cv`, `-wf`, `-noise`), UMFPACK linear solver (`-umf`), TCAD import (`-ext`), and coordinate flip (`-flip`).
+- **Experiment folder path**: When an experiment `config.json` exists under the target, the command reads its experiment class definition, device, and sectioned configuration (read-only, never writing back to `config.json`), switches to the experiment's project root and component paths, chooses the stages of this run from `config.json` (a chain experiment with `reconstruction.hits=deposit` makes no `field`, see [the simulation chain and stage entries](README.md#experiment-classes-that-run-the-chain)), and checks and completes, scan point by scan point, the unready shared field nodes those stages need; passing `--dry-run` prints only whether each point's shared field is `ready` or `to be made`.
 
 Passing the shared field folder itself as the target aborts immediately:
 
@@ -19,11 +19,11 @@ Passing the shared field folder itself as the target aborts immediately:
 
 Cause: the target passed is the shared field folder itself. Pass the device name shown at the end of the error (`raser field <device>`) instead.
 
-Minimal example: after creating a project with `raser new --from HPK-Si-PiN work/my-PiN`, preview whether the shared fields for all scan points of the experiment are ready, then compute single-point small-signal capacitance on the saved `200.0V.devsim` (`--set field.<key>=<value>` enables the single-point capacitance switch in the `field` section):
+Minimal example: after creating a project with `raser new --from HPK-Si-PiN work/my-PiN`, preview whether the shared fields for all scan points of the experiment are ready, then compute single-point small-signal capacitance on the saved `200.0V.devsim` (`-bias` sets the target bias, `-cv` enables single-point capacitance, and `--mode` selects the field mode):
 
 ```bash
 raser field work/my-PiN/signal --dry-run
-raser field my-PiN --set field.voltage=200 --set field.<key>=<value>
+raser field my-PiN -bias 200 -cv --mode full
 ```
 
 The first command prints `<experiment_folder_abspath>: field ready for <options>` or `to be made` for each scan point. The second command loads `200.0V.devsim`, writes `200.0V.cv.json`, records `200.0` under solved `capacitance`, and prints the written point record dictionary to the terminal:
@@ -34,7 +34,7 @@ The first command prints `<experiment_folder_abspath>: field ready for <options>
 
 ### Three Solving Paths and Subtasks
 
-Every non-`--dry-run` field-solving job first checks `field.mode`, then dispatches according to the `field` section settings along one of three paths: external TCAD import, HEMT DC transport, or standard DEVSIM solving. When `field.mode` is `"fast"` and `devsim` is not installed, the job prints `devsim is not installed: the field of <det_name> is found in the fast mode, not the full one` at startup. Only `"full"` mode is currently implemented; when `field.mode` is `"semi_fast"` or `"fast"`, it immediately raises:
+When `field.mode` is `null`, the command reports `config.json has no field.mode` before it computes a field node id or builds the solve command. Every non-`--dry-run` field-solving job first checks `field.mode`, then dispatches according to the `field` section settings along one of three paths: external TCAD import, HEMT DC transport, or standard DEVSIM solving. When `field.mode` is `"fast"` and `devsim` is not installed, the job prints `devsim is not installed: the field of <det_name> is found in the fast mode, not the full one` at startup. Only `"full"` mode is currently implemented; when `field.mode` is `"semi_fast"` or `"fast"`, it immediately raises:
 
 ```text
 NotImplementedError: the <mode> mode of a field is not there yet: only field.mode 'full' is
@@ -61,12 +61,12 @@ If the single-point capacitance subtask cannot find the corresponding `<voltage>
 FileNotFoundError: no field saved at <voltage> V in <folder>: <have>
 ```
 
-Cause: single-point capacitance relies on the `<V>V.devsim` archive saved during a bias sweep. Run `raser field <device> --set field.voltage=<voltage>` for an IV sweep or full solve to save that bias first, then compute single-point capacitance.
+Cause: single-point capacitance relies on the `<V>V.devsim` archive saved during a bias sweep. Run `raser field <device> -bias <voltage> --mode <mode>` for an IV sweep or full solve to save that bias first, then compute single-point capacitance.
 
 If the weighting-field subtask cannot find the conductive-region file at the same bias, the job aborts with:
 
 ```text
-FileNotFoundError: the weighting field at <v_goal> V needs the field solved at that bias: <conductive_file> is missing; solve it with `raser field <simname> --set field.voltage=<v_goal>`
+FileNotFoundError: the weighting field at <v_goal> V needs the field solved at that bias: <conductive_file> is missing; solve it with `raser field <simname> -bias <v_goal>`
 ```
 
 Cause: weighting-field solving requires `Conductive_<V>V.pkl` at the same bias to merge conductive regions. Solve the electric potential at that bias as prompted, then solve the weighting field.
@@ -81,7 +81,7 @@ Cause: the irradiation fluence enters the solve only through `irradiation_model`
 
 ### Shared Field Completion, Waiting, and Handoff in the Simulation Chain
 
-In benchmark, application, or downstream stage commands (such as `raser signal`, `raser current`, `raser readout`, `raser digitizer`, `raser trigger`, `raser reconstruction`, `raser analysis`), each experiment is a Python class inheriting from the `raser` experiment base class that declares its stages, devices, and device roles. Before launching experiment jobs, the main command deduplicates shared field requirements across scan points and checks each with `ready`; for any unready field, it prints `solving the field first: raser field <device> --set field.voltage=<V> ...` and solves it first in an isolated single-job process (running locally or submitted to the cluster with `-b` following the main command, leaving existing `field` configurations intact).
+In benchmark, application, or downstream stage commands (such as `raser signal`, `raser current`, `raser readout`, `raser digitizer`, `raser trigger`, `raser reconstruction`, `raser analysis`), each experiment is a Python class inheriting from the `raser` experiment base class that declares its stages, devices, and device roles. Before launching experiment jobs, the main command deduplicates shared field requirements across scan points and checks each with `ready`; for any unready field, it prints `solving the field first: raser field <device> -bias <V> --mode <mode> ...` and solves it first in an isolated single-job process (running locally or submitted to the cluster with `-b` following the main command, leaving existing `field` configurations intact).
 
 If another process is currently solving the same shared field node (node lock contention), the main command prints `<stage>: <locked_target> is run by another process now; run the command again when it is done`, and downstream experiment jobs enter a waiting state (downstream jobs likewise wait when a cluster `-b` shared field job has not yet completed):
 
@@ -89,7 +89,13 @@ If another process is currently solving the same shared field node (node lock co
 <folder>: jobs <waiting> wait for <name>, shared with other experiments; run the command again when it is done
 ```
 
-Cause: the shared field node required by that scan point is not yet ready or is being solved by another process. In local runs, wait until the other process finishes and rerun the original command; in cluster `-b` mode (when not using a host submission queue), completion of the field job automatically relaunches the waiting downstream experiment command—see [Jobs, Logs, Locks, Resuming, and Cluster Submission](../lifecycle/jobs.md) for job logs and automatic cluster resume.
+Cause: the shared field node required by that scan point is not yet ready or is being solved by another process. In local runs, wait until the other process finishes and rerun the original command. In cluster `-b` mode (when not using a host submission queue), when this command submitted the field job and is recorded in its waiting list, the message is
+
+```text
+<folder>: jobs <waiting> wait for <name>, shared with other experiments; they start again by themselves when it is done
+```
+
+The scan point is not counted as failed, and when the field job finishes it relaunches this command in its original working directory and project; when another command is solving the field, this command is not recorded in the waiting list, so the message is still `...; run the command again when it is done`, the point is counted as failed, and nothing restarts it when the field is done: run the original command again yourself. See [Jobs, Logs, Locks, Resuming, and Cluster Submission](../lifecycle/jobs.md) for job logs and automatic cluster resume.
 
 If the shared field is still reported as unready after `raser field` completes inside the local process, the main command aborts immediately:
 
@@ -105,19 +111,19 @@ Once the shared field node is ready, the experiment records that scan point's `f
 FileNotFoundError: no field of <det_name> ready for this run: solve it with `raser field <det_name>`
 ```
 
-Cause: the shared field has not been solved, lacks the potential, the weighting field or the electrode capacitances at that bias, or the device file changed in the meantime. Run `raser field <det_name>` (with `--set field.voltage=<value>` or `--set field.irradiation_flux=<value>` if needed) or rerun the original chain command to complete it.
+Cause: the shared field has not been solved, lacks the potential, the weighting field or the electrode capacitances at that bias, or the device file changed in the meantime. Run `raser field <det_name>` (with `-bias <value>`, `-irr <value>`, or `--mode <mode>` if needed) or rerun the original chain command to complete it.
 
-Minimal example: in the [Getting Started](../getting-started.md) example, when the field nodes of `HPK-Si-PiN` have not yet been solved, running:
+Minimal example: in the [Getting Started](../getting-started.md) example, when `"voltage": [100, 200]` is configured in the `field` section of `config.json` (e.g., on a project copied with `raser new --from HPK-Si-PiN work/my-PiN`) and the field nodes have not yet been solved, running:
 
 ```bash
-raser signal HPK-Si-PiN --scan field.voltage=100,200 -s 2 --set deposit.events_per_job=200 --seed 1
+raser signal my-PiN -s 2 --seed 1
 ```
 
 causes the main command to print before launching signal jobs:
 
 ```text
-solving the field first: raser field HPK-Si-PiN -bias 100.0 --mode full --set irradiation_flux=null
-solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full --set irradiation_flux=null
+solving the field first: raser field HPK-Si-PiN -bias 100.0 --mode full
+solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 ```
 
 The program launches two single-job processes sequentially to solve the `100 V` and `200 V` fields, storing the results under `field/` of the `HPK-Si-PiN` project, with each target bias as its own field node:
@@ -177,7 +183,7 @@ When executing `raser field [path] [options...]`, routing proceeds in the follow
    - **True (existing experiment folder)**: Read the experiment's `config.json`.
 3. **Reject the field folder itself**: If the target is itself a field folder, raise `SystemExit(f"{folder}: this is the field itself; give its device, raser field {config['device']}")`.
 4. **Prepare shared fields for an experiment**: Load the corresponding experiment class definition from `config.json`, enter that experiment's project root and component context, and invoke `make_shared`:
-   - Expand target scan points from the experiment's sectioned `config.json` together with any `--set` or `--scan` passed on the command line (using `"section.key"` addresses such as `field.voltage`), leaving the experiment's `config.json` **unchanged**.
+   - Expand target scan points from the experiment's sectioned `config.json` (read-only), leaving `config.json` **unchanged**.
    - Collect the shared field requirements across all scan points.
    - If `kwargs["dry_run"]` is true: check `ready(options, files) is not None` point by point, print `f"{root}: {piece.name} {state} for {options}"` (`state` is `"ready"` or `"to be made"`), and return.
    - Otherwise call `_make_shared` to solve all unready shared field nodes.
@@ -192,7 +198,7 @@ When solving a field node, input checking, locking, and job-process launch follo
    - If solving or completing subtasks is needed, acquire an individual lock on that node (partially written nodes carry the `.part` suffix and are renamed to their final name upon completion; `find` skips directories with the `.part` suffix) and record inputs, code version, runtime environment, and run status in `node.json`. For a node that already has its final name: a TCAD import calls `_complete_import` when `_weighting_written(folder, device, asked["voltage"])` is false, where `tcad.complete_weighting(kwargs["input"], my_d, folder, kwargs["bias"], kwargs["flip"])` writes the weighting-field files that are lacking from the same file, and prints `f"{folder}: the weighting field of {kwargs['input']} at {bias} V"`; when it is true it prints `f"{folder}: already solved"`, as a HEMT device does; other devices solve the subtasks the node lacks in place.
 3. **Launch job and build child command (`job_command(kwargs)`)**:
    - For a single target without `jobs` and without `-b`, call `_run_job` directly in the current process through `_logged`; for multiple targets or `jobs=1` (passed by chain `start` so DEVSIM loads only in a separate subprocess or cluster job) without `-b`, spawn an isolated subprocess; with `-b`, submit to the cluster.
-   - When launching an isolated subprocess or cluster job, `job_command(kwargs)` builds the child command `raser field <path>` and passes this node's `field` section settings (bias voltage, solver switches, absolute path of the TCAD import file, etc.) to it via `--set field.<key>=<value>`.
+   - When launching an isolated subprocess or cluster job, `job_command(kwargs)` appends the direct CLI flags (`-iv`, `-cv`, `-wf`, `-noise`, `-umf`, `-flip`, `-ext=<abspath>`, `-bias=<V>`) to the child command `raser field <path>`.
 
 ### Job Solving Dispatch
 
@@ -243,7 +249,7 @@ The eight-stage simulation chain and multi-device experiments interact with shar
    - Call `find(asked, device)` to look under `work/<device>/field/nodes/` for a completed node with the same setting values whose `read` still agrees with the device (`changed(read, my_d)` compares `"attributes"`, `"keys"`, and SHA-256 hashes of external mesh `"files"` item by item), then verify that both `solved.potential` and `solved.weighting` contain the bias and that `weightingfield/<electrode>/Potential_<V>V.pkl` and `Capacitance_<V>V.json` of every readout electrode are there; return `None` if no node is found or any check fails, or the field node directory `folder` if ready.
 4. **Deduplicated completion and waiting (`_make_shared` and `start`)**:
    - The main command iterates over the shared fields required by all pending scan points, deduplicating by device and `field`-section settings; whenever a requirement has not been started in this invocation and `ready(options, files) is None`, it calls `start(kwargs, options, files)`:
-     1. Builds `raser field <device> -bias <bias> --mode <field mode>` arguments (also passing with `--scan` the irradiation fluence if it differs from the device file, and any device-file keys other than bias modified by the scan point).
+     1. Builds `raser field <device> -bias <bias> --mode <mode>` arguments (passing irradiation fluence if it differs from the device file, or any device-file keys other than bias modified by the scan point, via an internal overlay).
      2. Sets `batch=kwargs["batch"]`, `mem=kwargs["mem"]`, `jobs=1` (ensuring execution in an isolated subprocess or cluster job where DEVSIM loads exclusively), `_argv=words`, `_entry_command_prefix=("field",)`, and `_waiting=kwargs.get("_waiting")` (non-empty only under `-b`).
      3. Prints `"solving the field first: " + " ".join(["raser", *words])` and launches the field solve.
    - If `start` raises `Running` because another process holds the node lock, `_make_shared` prints `f"{piece.name}: {running}"` and skips it; the main command subsequently sees `ready` return `None`, moves the corresponding downstream jobs into the waiting state, and prints the waiting message.
@@ -278,13 +284,13 @@ The eight-stage simulation chain and multi-device experiments interact with shar
 
 ### Options and Configuration Keys
 
-The command is `raser field [path]`: omitting the path uses the current folder, while providing a path accepts a relative or absolute path, which may be a device name, a device project path, or an experiment folder path containing `config.json`; passing a field folder itself aborts. `--draw <object>` draws only the mesh and doping on mesh nodes. Shared run, scan, and cluster options `-b`/`--batch`, `-t`, `-mem`, `--dry-run`, `--scan`, `--set` are documented in [Command-Line Interface (`raser`)](../cli.md) and [Experiments, Scan Points, and Seeds](../lifecycle/experiments.md).
+The command is `raser field [path]`: omitting the path uses the current folder, while providing a path accepts a relative or absolute path, which may be a device name, a device project path, or an experiment folder path containing `config.json`; passing a field folder itself aborts. `--draw <object>` draws only the mesh and doping on mesh nodes. Direct CLI flags for standalone `raser field <device>` are `-bias`, `-irr`/`--irradiation_flux`, `--mode`, `-iv`, `-cv`, `-wf`, `-noise`, `-umf`, `-ext`/`--extract`, and `-flip`; shared run and cluster options `-b`/`--batch`, `-t`, `-mem`, `--dry-run` are documented in [Command-Line Interface (`raser`)](../cli.md) and [Experiments, Scan Points, and Seeds](../lifecycle/experiments.md).
 
-Settings in the `field` section are read from the experiment's `config.json` and modified with `--set field.<key>=<value>` or `--scan field.<key>=<value1>,<value2>`. The code keeps no defaults: the "Value in example" column shows what `examples/HPK-Si-PiN/signal/config.json` sets; if `config.json` is missing a required key, an error is raised naming the missing `"section.key"`.
+Settings in the `field` section are read from the experiment's `config.json` (writing a list in `config.json` scans those values). The code keeps no defaults: the "Value in example" column shows what `examples/HPK-Si-PiN/signal/config.json` sets; if `config.json` is missing a required key, an error is raised naming the missing `"section.key"`.
 
 | Section.key | Value in example | Unit | Meaning |
 | --- | --- | --- | --- |
-| `field.voltage` | `200.0` (uses `bias.voltage` from the device file when set to `null`) | $\text{V}$ | Target bias voltage (`float`); when a field is missing, chain commands invoke `raser field` with `--set field.voltage=<value>`; during TCAD import, verifies the TDR contact voltage or specifies the bias when absent in the TDR |
+| `field.voltage` | `200.0` (uses `bias.voltage` from the device file when set to `null`) | $\text{V}$ | Target bias voltage (`float`); when a field is missing, chain commands invoke `raser field` with `-bias <value> --mode <mode>`; during TCAD import, verifies the TDR contact voltage or specifies the bias when absent in the TDR |
 | `field.irradiation_flux` | `null` (uses the irradiation fluence from the device file, or `0` if the device file has no irradiation block) | $\text{cm}^{-2}$ | Irradiation fluence (`float`, $1\ \text{MeV}$ neutron-equivalent fluence); a fluence other than `0` needs an irradiation model in the device file |
 | `field.mode` | `"full"` | None | Field acquisition mode: `"full"`, `"semi_fast"`, or `"fast"`; currently only `"full"` is implemented |
 

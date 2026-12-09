@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import ClassVar
 
 from raser.lifecycle.workflow import Workflow
 
@@ -41,6 +42,7 @@ class Experiment:
     # slot -> Slot, in the order of the experiment
     devices: Mapping = {ONE: Slot()}
     components: tuple = ()  # the roots of the components of its own
+    _workflow: ClassVar[Workflow]
     # A test writes into the project of its device, work/<device>/<name>/;
     # an application into work/<name>/.
     application: bool = False
@@ -109,8 +111,9 @@ class Experiment:
 
     @classmethod
     def arguments(cls, parser) -> None:
-        """The arguments of the command: the device that takes the tested slots."""
-        if cls.devices:
+        """The arguments of the command: the device that takes the tested slots.
+        An application takes the device from its config.json, so it names none."""
+        if cls.devices and not cls.application:
             parser.add_argument("det_name", help="Device project")
 
     @classmethod
@@ -118,6 +121,8 @@ class Experiment:
         parser = subparsers.add_parser(cls.name, help=cls.help or cls.name)
         cls.arguments(parser)
         cls.workflow().attach(parser)
-        if cls.devices and not cls.application:
+        if cls.application:
+            parser.set_defaults(_application=True)
+        elif cls.devices:
             parser.set_defaults(_project="det_name")
         parser.set_defaults(_components=tuple(cls.components))

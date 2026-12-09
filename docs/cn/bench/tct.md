@@ -104,11 +104,11 @@ $$P(t) = \frac{2\sqrt{\ln 2}}{\sqrt{\pi}\,\text{FWHM}_t}\exp\!\left(-\frac{4\ln 
 
 `tct` 和 [`signal`](signal.md) 按扫描轴分界：扫的是激光相对器件的位置（`fx_rel`、`fy_rel`、`fz_rel`），用 `tct`；扫的是激光本身的性质（脉冲能量 `pulse_energy`、波长 `wavelength`）或器件的设置（偏压 `voltage`、辐照注量 `irradiation_flux`），用 [`signal`](signal.md)。
 
-对被测器件运行 `tct`，位置扫描轴写在 `config.json` 的 `deposit` 段里，或在命令行用 `--scan` 给出位置列表（例如扫描激光焦点深度相对器件厚度的比例 `fz_rel`）：
+对被测器件运行 `tct` 时，在 `config.json` 的 `deposit` 段里选定激光组件并把位置坐标写成列表作为扫描轴（例如在 `deposit.laser` 中设 `"name": "PIL037_top_SiC"`、`"fz_rel": [0.1, 0.3, 0.5, 0.7, 0.9]` 扫描激光焦点深度相对器件厚度的比例），然后运行：
 
 ```bash
 raser tct <器件>
-raser tct NJU-PiN --set deposit.laser=PIL037_top_SiC --scan deposit.laser.fz_rel=0.1,0.3,0.5,0.7,0.9
+raser tct NJU-PiN
 ```
 
 按 [架构总纲](../architecture.md#project) 的分段格式，实验文件夹 `<project>/tct/config.json` 的配置结构如下。下面只摘和本页有关的段；`examples/NJU-PiN/tct/config.json` 里八段都写全。

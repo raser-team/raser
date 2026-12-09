@@ -37,10 +37,10 @@ RuntimeError: <环节> was made in this process and is still not ready for a poi
 
 加上 `--dry-run` 时，只打印将要运行的扫描点、环节和作业状态，打印完即返回。对 `raser field <实验文件夹>`，打印各扫描点的器件场是 `ready` 还是 `to be made`。
 
-以双偏压扫描为例，下面这条命令在两个偏压点各并行启动作业 `0` 和 `1`：
+以双偏压扫描为例（`config.json` 的 `field.voltage` 写成 `[100, 200]`），下面这条命令在两个偏压点各并行启动作业 `0` 和 `1`：
 
 ```bash
-raser signal HPK-Si-PiN --scan field.voltage=100,200 -s 2 --seed 1
+raser signal HPK-Si-PiN -s 2 --seed 1
 ```
 
 ### 作业日志与失败摘要
@@ -136,8 +136,8 @@ the jobs go to the queue the host submits: a job that waits for others is not st
 
 集群作业脚本导出了 `RASER_CLUSTER_JOB=1`。集群作业在本次执行中新算完了至少一个所请求的环节时，退出前按顺序自动重新拉起等待它的命令：
 
-1. **外部等待命令**：例如实验在 `-b` 模式下触发了还没有的器件场求解（见 [场求解环节（`stages/field`）](../stages/field.md)），这个实验的命令和工作目录记为等待场作业的命令。场作业跑完后在原工作目录下重启该命令，退出码为 `0` 后把它从等待列表中移除。递归深度上限为 `8` 层。
-2. **本实验命令**：`-b` 直接提交时，主命令记下原命令和工作目录。用于跨扫描点共用的上游节点算完后，自动提交等待它的下游扫描点。命令在记录的工作目录下重启。递归深度上限等于链上环节的个数。
+1. **外部等待命令**：例如实验在 `-b` 模式下触发了还没有的器件场求解（见 [场求解环节（`stages/field`）](../stages/field.md)），这个实验的命令和工作目录记为等待场作业的命令。命令所在的 project（`RASER_PROJECT_PATH`）也一并记下。场作业跑完后在原工作目录、原 project 下重启该命令，不沿用场作业自己的 project；记下时没有 project 的，重启时环境里也没有。退出码为 `0` 后把它从等待列表中移除。递归深度上限为 `8` 层。等待列表写在场的 `run.json` 里；命令往列表里添加、场作业从列表里移除，都先拿场文件夹旁的一把锁（拿不到就等），在锁里重读列表再写回，两边不会互相覆盖；场重跑时这次没有命令要等的，原有的等待列表照留。`run.json` 和 `config.json` 都先写进同目录的临时文件，再整体替换原文件，同时读它的命令或作业看到的是旧文件或新文件，读不到写了一半的。
+2. **本实验命令**：`-b` 直接提交时，主命令记下原命令和工作目录。用于跨扫描点共用的上游节点算完后，自动提交等待它的下游扫描点。命令在记录的工作目录、作业自己的 project 下重启。递归深度上限等于链上环节的个数。
 
 每次自动拉起前打印 `starting the command again: raser <命令>`，并把子进程环境变量 `RASER_RESUBMIT_DEPTH` 加 `1`。为应对同时结束的另一作业还占着锁，每次拉起最多尝试 `4` 次，相邻两次之间等待 `30 s`。自动拉起运行在集群节点上，`RASER_CLUSTER_JOB=1` 仍有效，因此已有提交记录的作业直接跳过，只提交此前没提交过的作业。
 
@@ -198,7 +198,7 @@ not starting raser ...: 8 starts deep
   <位置>: jobs <作业号列表> wait for <依赖说明>; run the command again when it is done
   ```
 
-  要读的器件场还没求解完，或另一个扫描点要算的上游节点还没写好。命令把这个扫描点记入失败列表并跳过这些作业。直接提交到集群时，前置作业完成后通常会自动重拉；用宿主机提交队列、达到递归上限或本地另一进程占锁时，等前置作业完成后再运行原命令即可。
+  要读的器件场还没求解完，或另一个扫描点要算的上游节点还没写好。命令跳过这些作业。`-b` 直接提交时，这个扫描点只在等器件场、命令已记进场作业的等待列表的，打印的是 `<位置>: jobs <作业号列表> wait for <依赖说明>; they start again by themselves when it is done`，不记失败，场作业跑完后自动重拉本命令；在等另一个扫描点的上游节点的，记入失败列表，那个作业算完后通常会自动重拉本实验命令；另一条命令正在求解同一个场的，本命令没有记进它的等待列表，记入失败列表，场算完后不会自动重拉本命令。其余情形（本地运行、用宿主机提交队列、达到递归上限、本地另一进程占锁）都记入失败列表，等前置作业完成后再运行原命令即可。
 
 ## 规则
 
@@ -238,7 +238,7 @@ not starting raser ...: 8 starts deep
    - 若不是 `-b`、也不是 `--dry-run`，求解结束后器件场仍不可用，抛出 `RuntimeError(f"{名字} was made in this process and is still not ready for a point of {root}: waiting would not help")`。
 5. **执行各扫描点并汇总**：逐个扫描点启动作业。若有扫描点失败，全部结束后抛出 `SystemExit("\n".join([f"{len(failed)} of {len(todo)} points failed:", *failed]))`。
 
-单独运行 `raser field <实验文件夹>` 时，入口调用 `workflow.make_shared`：以只读方式读取 `config.json`，按当前配置与命令行的 `--set`/`--scan` 展开扫描点；`dry_run` 为真时逐点打印 `<root>: <名字> ready|to be made for <options>`，否则直接调用 `_make_shared`。
+单独运行 `raser field <实验文件夹>` 时，入口调用 `workflow.make_shared`：以只读方式读取 `config.json`，按其中的设置与扫描取值展开扫描点；`dry_run` 为真时逐点打印 `<root>: <名字> ready|to be made for <options>`，否则直接调用 `_make_shared`。
 
 ### 扫描点调度与作业启动
 
@@ -290,9 +290,9 @@ not starting raser ...: 8 starts deep
 3. **集群自动续跑（`_start_again` 与 `_run_again`）**：
    - 未设 `RASER_CLUSTER_JOB` 或 `progress` 为假时直接返回；
    - 读当前递归深度 `depth = int(os.environ.get("RASER_RESUBMIT_DEPTH", "0"))`；
-   - **外部等待命令**：逐条读出等待列表的命令词：`depth >= 8` 时打印 `not starting raser <words>: <depth> starts deep`；否则调用 `_run_again(words, entry["cwd"], depth)`，返回 `True` 后把该条目从等待列表移除；
-   - **本实验命令**：记有原命令时，先检查 `depth >= <链上环节的个数>`，满足时打印 `not starting the command again: <depth> starts deep, as many as the slices of the chain` 并返回；否则调用 `_run_again(<原命令词>, <原工作目录>, depth)`；
-   - `_run_again(words, cwd, depth)` 打印 `starting the command again: raser <words>`，在子进程环境中把 `RASER_RESUBMIT_DEPTH` 置为 `str(depth + 1)`，循环 `attempt` $\in \{0, 1, 2, 3\}$：非首次尝试前 `time.sleep(30)`，以 `cwd` 启动 `raser` 子进程（`check=False`），返回码为 `0` 立即返回 `True`；`4` 次全非零则打印 `the command did not start again in 4 tries: give it again when the jobs it waits for are done` 并返回 `False`。
+   - **外部等待命令**：逐条读出等待列表的命令词：`depth >= 8` 时打印 `not starting raser <words>: <depth> starts deep`；否则调用 `_run_again(words, entry["cwd"], depth, entry.get("project"))`，返回 `True` 后把该条目从等待列表移除；
+   - **本实验命令**：记有原命令时，先检查 `depth >= <链上环节的个数>`，满足时打印 `not starting the command again: <depth> starts deep, as many as the slices of the chain` 并返回；否则调用 `_run_again(<原命令词>, <原工作目录>, depth, <当前 RASER_PROJECT_PATH>)`；
+   - `_run_again(words, cwd, depth, project)` 打印 `starting the command again: raser <words>`，在子进程环境中把 `RASER_RESUBMIT_DEPTH` 置为 `str(depth + 1)`，`project` 非空时把 `RASER_PROJECT_PATH` 置为它，为空时从环境中去掉 `RASER_PROJECT_PATH`，循环 `attempt` $\in \{0, 1, 2, 3\}$：非首次尝试前 `time.sleep(30)`，以 `cwd` 启动 `raser` 子进程（`check=False`），返回码为 `0` 立即返回 `True`；`4` 次全非零则打印 `the command did not start again in 4 tries: give it again when the jobs it waits for are done` 并返回 `False`。
 
 ## 软件实现
 
