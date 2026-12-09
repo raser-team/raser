@@ -90,7 +90,7 @@ The built-in constants in `tct` are listed below:
 - [`digitizer`](../stages/digitizer.md): converts analog waveforms into quantized-code digital waveforms according to the analog bandwidth, sampling rate, and quantization bit depth of the digitizer component (default `MXR608A`), and writes `digitizer.h5`.
 - [`trigger`](../stages/trigger.md): selects recorded events according to the trigger conditions and writes the `event` (`int64`) dataset of event IDs to `trigger.h5`.
 - [`reconstruction`](../stages/reconstruction.md): reads the events in `digitizer.h5` recorded by `trigger`, converts quantized codes back to voltage ($\text{V}$) using `lsb_V` and `offset_V`, extracts pulse amplitude, timing quantities, area, and cluster features, marks events with a found seed as `selected`, and writes `reconstruction.h5`.
-- [`analysis`](../stages/analysis.md): aggregates the results of each focal scan point into its own `analysis` node, and, with two or more finished points, writes the cross-point summary table and the trend plots of collection efficiency and time resolution under `<project>/tct/analysis/`.
+- [`analysis`](../stages/analysis.md): aggregates the results of each focal scan point into its own `analysis` node, and, with two or more finished points, writes the cross-point summary table under `<project>/tct/analysis/`, and, when one numeric key is scanned, the trend plots of collection efficiency and time resolution.
 
 ### Components
 
@@ -156,7 +156,7 @@ All other parameters (`4` concentric rings $\times$ `8` sectors for laser cross-
 
 ## Outputs
 
-Each laser position is a scan point, and stage outputs are stored under `<project>/tct/` just as in [`signal`](signal.md) (see [Architecture Overview](../architecture.md#results)): underlying nodes are stored in `<project>/tct/nodes/<stage>/<node>/` (containing the stage output files, stage plots, and `node.json`; one node per job from `deposit` through `reconstruction`, and one node per scan point for `analysis`), accessed through the `<project>/tct/points/<point>/<stage>/<job>` symlink views (`points/<point>/field` and `points/<point>/analysis` are each a single symlink) and `<project>/tct/points.json`, and [`analysis`](../stages/analysis.md) writes per-point results and distribution plots in each point's `analysis` node and, with two or more finished points, writes the cross-point summary table and trend plots under `<project>/tct/analysis/`. Device shared field nodes are stored under `<project>/field/nodes/<node>/`.
+Each laser position is a scan point, and stage outputs are stored under `<project>/tct/` just as in [`signal`](signal.md) (see [Architecture Overview](../architecture.md#results)): underlying nodes are stored in `<project>/tct/nodes/<stage>/<node>/` (containing the stage output files, stage plots, and `node.json`; one node per job from `deposit` through `reconstruction`, and one node per scan point for `analysis`), accessed through the `<project>/tct/points/<point>/<stage>/<job>` symlink views (`points/<point>/field` and `points/<point>/analysis` are each a single symlink) and `<project>/tct/points.json`, and [`analysis`](../stages/analysis.md) writes per-point results and distribution plots in each point's `analysis` node and, with two or more finished points, writes the cross-point summary table under `<project>/tct/analysis/`, and, when one numeric key is scanned, the trend plots. Device shared field nodes are stored under `<project>/field/nodes/<node>/`.
 
 ### Data Files
 

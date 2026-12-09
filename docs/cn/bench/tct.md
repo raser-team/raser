@@ -62,7 +62,7 @@ $$P(t) = \frac{2\sqrt{\ln 2}}{\sqrt{\pi}\,\text{FWHM}_t}\exp\!\left(-\frac{4\ln 
 2. **生成激光载流子群（`deposit`）**：`deposit` 环节按器件文件构造 `Detector`，按激光组件构造 `LaserInjection`，并打印一行所用激光的组件名、入射方向、波长和焦点位置（绝对坐标 $\mu\text{m}$ 与 `fx_rel`、`fy_rel`、`fz_rel`）。对生效的每种吸收机制（$\alpha \ne 0$ 时算单光子，`tech == "TPA"` 且 $\beta_2 > 0$ 时加双光子），沿光路总长 $L$ 取 $\lceil 50 L / \min(L, l_R, 10^6/\alpha) \rceil + 1$ 个采样点（$\alpha = 0$ 时 $10^6/\alpha$ 一项换成 $L$）梯形积分求出总对数 $N_{\text{tot}}$；将横截面按 `4` 个等份额同心环（归一化半径 $\rho_r = \sqrt{-\ln(1 - (r + 0.5)/4)/k}$，$r = 0, 1, 2, 3$，单光子 $k = 2$、双光子 $k = 4$）和 `8` 个等角扇区（$\phi_m = (m + 0.5)\pi/4$，$m = 0, \dots, 7$）切分为 `32` 个单元，沿光路按等份额切分为 $N_{\text{slab}} = \lceil \max(N_{\text{tot}} / \text{pairs\_per\_group},\, \text{groups}) / 32 \rceil$ 层，在每个位于器件横向边界内的单元中心放置一个携带 $N_{\text{tot}} / (32 N_{\text{slab}})$ 对电子-空穴、时刻为 `central_time`（$\text{s}$）的载流子群，由 `LaserInjection.deposits()` 记成事例 `0`，经 `write_deposits` 写入 `deposit` 节点的 `deposit.h5`，并在节点内绘制 `draw_nocarrier3D`、`draw_nocarrier2D` 初始载流子分布图；脉冲在器件内产生 `0` 对时写出不含事例的 `deposit.h5`，作业到此正常结束，不跑后面的环节。
 3. **无扩散漂移、脉冲卷积与画图（`current`）**：`current` 环节由 `write_laser_deposit_currents` 读取 `deposit` 节点 `deposit.h5` 中的事例 `0` 并加载共享场 `DevsimField`，在 `CalCurrentLaser`（`diffusion=False`）中完成全部载流子群的漂移、雪崩倍增与 Shockley-Ramo 感应电流分箱，再按单箱采样数 $S = \max(1, \lceil 20\,\Delta t_{\text{bin}} / \text{FWHM}_t \rceil)$ 算出式 (5) 的脉冲权重矩阵右乘电流波形，写入 `current` 节点的 `current.h5`，并在节点内绘制非零电极感应电流波形图。
 4. **前端电路读出（`readout`）**：`readout` 环节读取 `current` 节点的 `current.h5`，组装器件等效电路与 `amplifier` 子电路链，调用 `ngspice` 求解输出电压波形并按由作业种子派生的 `readout` 噪声种子叠加频域热噪声，写入 `readout` 节点的 `readout.h5`。
-5. **数字化与触发（`digitizer`、`trigger`）**：`digitizer` 按数字化器组件（默认 `MXR608A`）的模拟带宽、采样和量化（时钟相位与孔径抖动由作业种子派生的 `digitizer` 种子抽取）把模拟波形转为量化码写入 `digitizer` 节点的 `digitizer.h5`；`trigger` 按触发条件判定记录哪些事例，将被记录事例的事例号数据集 `event`（`int64`）写入 `trigger` 节点的 `trigger.h5`；`tct` 只用示波器自身的触发，`trigger.device` 须为 `null`，写了触发设备时由 读运行计划时报错，`--dry-run` 也一样，不等作业开始。
+5. **数字化与触发（`digitizer`、`trigger`）**：`digitizer` 按数字化器组件（默认 `MXR608A`）的模拟带宽、采样和量化（时钟相位与孔径抖动由作业种子派生的 `digitizer` 种子抽取）把模拟波形转为量化码写入 `digitizer` 节点的 `digitizer.h5`；`trigger` 按触发条件判定记录哪些事例，将被记录事例的事例号数据集 `event`（`int64`）写入 `trigger` 节点的 `trigger.h5`；`tct` 只用示波器自身的触发，`trigger.device` 须为 `null`，写了触发设备时在读运行计划时报错，`--dry-run` 也一样，不等作业开始。
 6. **波形特征提取（`reconstruction`）**：`reconstruction` 环节读取 `digitizer.h5` 中被 `trigger.h5` 记录的事例，按 `lsb_V`、`offset_V` 把量化码换回电压（$\text{V}$），采样时刻为 `t0 + k·sampling_period`，扣除基线、翻正脉冲并提取幅度、定时量、面积与团簇特征，将找到种子的事例记为 `selected`，写入 `reconstruction` 节点的 `reconstruction.h5`；脉冲低于触发电平时 `trigger.h5` 没有事例，`reconstruction.h5` 是 `0` 行的表，这是测量结果，不是错误。
 7. **单点与位置扫描汇总（`analysis`）**：`analysis` 环节汇总每个焦点扫描点的结果，在各扫描点的 `analysis` 节点（`nodes/analysis/<节点号>/`，视图 `points/<点名>/analysis/`）写出单点 `result.json`、`events.h5` 与分布图，一个事例也没记录的点只写 `result.json`；有两个以上做完的点时，在 `<project>/tct/analysis/` 下写出跨点汇总表 `points.json`，只扫一个数值轴时再画收集效率和各 CFD 时间分辨率随它变化的趋势图 `trend.png`、`trend.pdf`。
 
@@ -90,7 +90,7 @@ $$P(t) = \frac{2\sqrt{\ln 2}}{\sqrt{\pi}\,\text{FWHM}_t}\exp\!\left(-\frac{4\ln 
 - [`digitizer`](../stages/digitizer.md)：按数字化器组件（默认 `MXR608A`）的模拟带宽、采样率与量化位数把模拟波形转为量化码数字波形，写出 `digitizer.h5`。
 - [`trigger`](../stages/trigger.md)：按触发条件判选被记录的事例，将事例号数据集 `event`（`int64`）写入 `trigger.h5`。
 - [`reconstruction`](../stages/reconstruction.md)：读取 `digitizer.h5` 中被 `trigger` 记录的事例，按 `lsb_V`、`offset_V` 把量化码换回电压（$\text{V}$），提取脉冲幅度、定时量、面积与团簇特征，将找到种子的事例记为 `selected`，写出 `reconstruction.h5`。
-- [`analysis`](../stages/analysis.md)：汇总各焦点扫描点结果写入各自的 `analysis` 节点，有两个以上做完的点时在 `<project>/tct/analysis/` 下写出跨点汇总表和收集效率、时间分辨率的趋势图。
+- [`analysis`](../stages/analysis.md)：汇总各焦点扫描点结果写入各自的 `analysis` 节点，有两个以上做完的点时在 `<project>/tct/analysis/` 下写出跨点汇总表，只扫一个数值轴时再画收集效率、时间分辨率的趋势图。
 
 ### 组件
 
@@ -156,7 +156,7 @@ raser tct NJU-PiN
 
 ## 输出
 
-每个激光位置是一个扫描点，各环节结果和 [`signal`](signal.md) 一样存放在 `<project>/tct/` 下（见 [架构总纲](../architecture.md#结果)）：底层存放在 `<project>/tct/nodes/<环节>/<节点号>/`（内含该环节输出文件、本环节图像与 `node.json`；`deposit` 到 `reconstruction` 每个作业一个节点，`analysis` 每个扫描点一个节点），上层通过 `<project>/tct/points/<点名>/<环节>/<作业号>` 软链接视图（`points/<点名>/field`、`points/<点名>/analysis` 各是一个软链接）和 `<project>/tct/points.json` 访问，[`analysis`](../stages/analysis.md) 在各点 `analysis` 节点写出单点结果和分布图，有两个以上做完的点时在 `<project>/tct/analysis/` 下写出跨点汇总表和趋势图。器件共享场节点存放在 `<project>/field/nodes/<节点号>/` 下。
+每个激光位置是一个扫描点，各环节结果和 [`signal`](signal.md) 一样存放在 `<project>/tct/` 下（见 [架构总纲](../architecture.md#结果)）：底层存放在 `<project>/tct/nodes/<环节>/<节点号>/`（内含该环节输出文件、本环节图像与 `node.json`；`deposit` 到 `reconstruction` 每个作业一个节点，`analysis` 每个扫描点一个节点），上层通过 `<project>/tct/points/<点名>/<环节>/<作业号>` 软链接视图（`points/<点名>/field`、`points/<点名>/analysis` 各是一个软链接）和 `<project>/tct/points.json` 访问，[`analysis`](../stages/analysis.md) 在各点 `analysis` 节点写出单点结果和分布图，有两个以上做完的点时在 `<project>/tct/analysis/` 下写出跨点汇总表，只扫一个数值轴时再画趋势图。器件共享场节点存放在 `<project>/field/nodes/<节点号>/` 下。
 
 ### 数据文件
 
