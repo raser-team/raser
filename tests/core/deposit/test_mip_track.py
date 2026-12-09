@@ -1,3 +1,4 @@
+import math
 from types import SimpleNamespace
 
 import numpy as np
@@ -57,6 +58,46 @@ def test_track_without_fluctuation_loses_the_energy_of_the_material(
     # each piece runs from its start through its middle: 50 um, one after another
     assert track.z_start == pytest.approx([0.0, 50.0, 100.0, 150.0, 200.0, 250.0])
     assert track.x_start == pytest.approx([500.0] * 6)
+
+
+def test_only_the_part_of_the_track_inside_the_device_deposits() -> None:
+    thin = SimpleNamespace(l_x=100.0, l_y=100.0, l_z=10.0, material="Si")
+    across = {"landau_sampling": False, "start": [50, 50, -5], "end": [50, 50, 15]}
+
+    track = _mip(thin, across, 1, 2.0).events[0]
+
+    # 10 of the 20 um lie in the silicon: 5 pieces of 2 um, 80 pairs/um at 3.6 eV
+    assert track.z == pytest.approx([1.0, 3.0, 5.0, 7.0, 9.0])
+    assert track.z_start == pytest.approx([0.0, 2.0, 4.0, 6.0, 8.0])
+    assert track.e == pytest.approx([80 * 3.6e-6 * 2] * 5, rel=1e-12, abs=0)
+
+    beside = {"landau_sampling": False, "start": [150, 50, 0], "end": [150, 50, 10]}
+    missed = _mip(thin, beside, None, 2.0, generated=3)
+    assert (missed.generated_events, missed.events) == (3, [])
+    with pytest.raises(RuntimeError, match="0 of the 1 events"):
+        _mip(thin, beside, 1, 2.0, generated_limit=5)
+
+
+_ULP = math.ulp(80.0)
+
+
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [
+        # grazes the corner (100, 80): both clipped ends round to the corner
+        ([100 - _ULP, 80 + 10 * _ULP, 5], [100 + _ULP, 80 - 11 * _ULP, 5]),
+        # starts and ends at one point inside the box
+        ([50, 40, 5], [50, 40, 5]),
+    ],
+    ids=["grazing a corner", "one point inside"],
+)
+def test_a_track_with_no_length_inside_the_device_deposits_nothing(start, end) -> None:
+    thin = SimpleNamespace(l_x=100.0, l_y=80.0, l_z=10.0, material="Si")
+    source = {"landau_sampling": False, "start": start, "end": end}
+
+    missed = _mip(thin, source, None, 2.0, generated=3)
+
+    assert (missed.generated_events, missed.events) == (3, [])
 
 
 def test_energy_window_drops_the_track_and_keeps_the_generated_number() -> None:

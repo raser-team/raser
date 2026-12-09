@@ -5,8 +5,8 @@ implementation. It can separately style the imported PCB geometry and the RASER
 Device volume so both can be inspected together in Geant4.
 """
 
+import itertools
 import os
-import xml.etree.ElementTree as ET
 
 from raser.core.deposit.geant4.g4ppyy_runtime import g4b, volumes_to_geant4_on_error
 
@@ -55,7 +55,7 @@ def _resolve_gdml_path(path_text: str) -> str:
         raise ValueError('g4experiment json is missing gdml.file')
     if os.path.isabs(path_text) and os.path.exists(path_text):
         return path_text
-    candidates = []
+    candidates: list[str] = []
     candidates.extend(str(path) for path in component_candidates(path_text))
     candidates.extend(str(path) for path in component_candidates('g4experiment', path_text))
     repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
@@ -117,42 +117,23 @@ def _gdml_has_wrapper_world(gdml_path: str) -> bool:
         return False
     return False
 
-def _estimate_geometry_center_um(gdml_path: str):
-    try:
-        tree = ET.parse(gdml_path)
-        root = tree.getroot()
-    except Exception:
-        return [0.0, 0.0, 0.0]
-
-    coords = {'x': [], 'y': [], 'z': []}
-    for position in root.findall('.//position'):
-        unit = (position.get('unit') or 'mm').strip().lower()
-        if unit == 'mm':
-            scale = 1000.0
-        elif unit == 'cm':
-            scale = 10000.0
-        elif unit == 'um':
-            scale = 1.0
-        elif unit == 'nm':
-            scale = 1e-3
-        else:
-            scale = 1000.0
-        for axis in ('x', 'y', 'z'):
-            value = position.get(axis)
-            if value is None:
-                continue
-            try:
-                coords[axis].append(float(value) * scale)
-            except ValueError:
-                pass
-
-    center = []
-    for axis in ('x', 'y', 'z'):
-        if coords[axis]:
-            center.append((min(coords[axis]) + max(coords[axis])) / 2.0)
-        else:
-            center.append(0.0)
-    return center
+def _content_center_um(logical):
+    """The centre [um] of the box, in the coordinates of the logical volume,
+    around its daughters as they are placed (Geant4's BoundingLimits of each,
+    turned and moved), or around its own solid when it has none."""
+    low, high = g4b.G4ThreeVector(), g4b.G4ThreeVector()
+    daughters = [logical.GetDaughter(i) for i in range(logical.GetNoDaughters())]
+    corners = []
+    for volume in daughters or [None]:
+        solid = (volume.GetLogicalVolume() if volume else logical).GetSolid()
+        solid.BoundingLimits(low, high)
+        for x, y, z in itertools.product(*zip((low.x(), low.y(), low.z()),
+                                              (high.x(), high.y(), high.z()))):
+            corner = g4b.G4ThreeVector(x, y, z)
+            if volume:
+                corner = volume.GetObjectRotationValue() * corner + volume.GetObjectTranslation()
+            corners.append((corner.x(), corner.y(), corner.z()))
+    return [(min(c) + max(c)) / 2.0 / g4b.um for c in zip(*corners)]
 
 
 class GDMLDetectorConstruction(GeneralDetectorConstruction):
@@ -374,17 +355,15 @@ class GDMLDetectorConstruction(GeneralDetectorConstruction):
             position_um = [0.0, 0.0, 0.0]
         position_um = [float(v) for v in position_um]
 
-        if _as_bool(self.gdml_cfg.get('auto_center', True), True):
-            center_um = _estimate_geometry_center_um(self.gdml_path)
-            position_um[0] -= center_um[0]
-            position_um[1] -= center_um[1]
-            position_um[2] -= center_um[2]
-
         translation = g4b.G4ThreeVector(position_um[0] * g4b.um,
                                         position_um[1] * g4b.um,
                                         position_um[2] * g4b.um)
         # the placement keeps a pointer to its rotation
         self.rotation = rotation = self._build_rotation()
+        if _as_bool(self.gdml_cfg.get('auto_center', True), True):
+            # the centre of the content, turned as placed, lands at position_um
+            center = g4b.G4ThreeVector(*(c * g4b.um for c in _content_center_um(imported_logical)))
+            translation -= rotation.inverse() * center if rotation else center
         placement_name = self.gdml_cfg.get('placement_name', 'ImportedGDML')
 
         self.logical[placement_name] = imported_logical
