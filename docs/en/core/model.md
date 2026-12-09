@@ -177,7 +177,7 @@ The intrinsic band gap of silicon (`"Si"`) uses the Varshni form [25] with Thurm
 
 $$E_{g0}(T) = E_{g0}(0) - \frac{\alpha T^2}{T + \beta}, \qquad E_{g0}(0) = 1.1700\ \text{eV},\quad \alpha = 4.73\times 10^{-4}\ \text{eV/K},\quad \beta = 636\ \text{K} \tag{19a}$$
 
-The conduction- and valence-band effective densities of states follow Green 1990 [17] (Eqs. (2)–(9), (13), and Tables I and III):
+The conduction- and valence-band effective densities of states follow Green 1990 [17] (Eqs. (2)–(6), (13), and Tables I and III):
 
 $$N_c(T) = 2\left(\frac{2\pi m_{dc}^*(T)\,k T}{h^2}\right)^{3/2}\times 10^{-6}, \qquad m_{dc}^*(T) = \left(36\,m_l^*\,{m_t^*(T)}^2\right)^{1/3} \tag{19b}$$
 
@@ -185,7 +185,7 @@ $$m_l^* = 0.9163\,m_0, \qquad m_t^*(T) = 0.1905\,m_0\,\frac{E_{g0}(0)}{E_{g0}(T)
 
 $$N_v(T) = 2\left(\frac{2\pi m_0 k T}{h^2}\right)^{3/2}\left(\frac{m_{dv}^*(T)}{m_0}\right)^{3/2}\times 10^{-6}, \qquad \left(\frac{m_{dv}^*(T)}{m_0}\right)^{3/2} = \frac{a + bT + cT^2 + dT^3 + eT^4}{1 + fT + gT^2 + h_v T^3 + i_v T^4} \tag{19c}$$
 
-where $a = 0.4435870$, $b = 0.3609528\times 10^{-2}$, $c = 0.1173515\times 10^{-3}$, $d = 0.1263218\times 10^{-5}$, $e = 0.3025581\times 10^{-8}$, $f = 0.4683382\times 10^{-2}$, $g = 0.2286895\times 10^{-3}$, $h_v = 0.7469271\times 10^{-6}$, and $i_v = 0.1727481\times 10^{-8}$ (with $T$ in $\text{K}$). With CODATA 2018 constants at $300\ \text{K}$, $E_{g0} = 1.1245\ \text{eV}$, $N_c = 2.857\times 10^{19}\ \text{cm}^{-3}$, $N_v = 3.105\times 10^{19}\ \text{cm}^{-3}$, and $n_i = 1.068\times 10^{10}\ \text{cm}^{-3}$ (matching Green 1990 Table I).
+where $a = 0.4435870$, $b = 0.3609528\times 10^{-2}$, $c = 0.1173515\times 10^{-3}$, $d = 0.1263218\times 10^{-5}$, $e = 0.3025581\times 10^{-8}$, $f = 0.4683382\times 10^{-2}$, $g = 0.2286895\times 10^{-3}$, $h_v = 0.7469271\times 10^{-6}$, and $i_v = 0.1727481\times 10^{-8}$ (with $T$ in $\text{K}$). With CODATA 2018 constants at $300\ \text{K}$, $E_{g0} = 1.1245\ \text{eV}$ (Thurmond Eq. [21]; Green Table I lists $1.1242\ \text{eV}$), $N_c = 2.857\times 10^{19}\ \text{cm}^{-3}$, $N_v = 3.105\times 10^{19}\ \text{cm}^{-3}$, and $n_i = 1.068\times 10^{10}\ \text{cm}^{-3}$.
 
 Silicon carrier thermal velocities (`silicon_thermal_velocities(T)`) also follow Green 1990 [17] (Eqs. (10)–(12) and Table I):
 
@@ -193,15 +193,15 @@ $$v_{\text{th},n}(T) = \sqrt{\frac{8 k T}{\pi m_{tc}^*(T)}}\times 100, \qquad m_
 
 $$v_{\text{th},p}(T) = \sqrt{\frac{8 k T}{\pi m_{tv}^*}}\times 100, \qquad m_{tv}^* = 0.41\,m_0 \tag{19e}$$
 
-where $v_{\text{th},n}$ and $v_{\text{th},p}$ are in $\text{cm/s}$ ($2.046\times 10^7\ \text{cm/s}$ and $1.681\times 10^7\ \text{cm/s}$ at $300\ \text{K}$; Table I's $m_{tv}^* = 0.41\,m_0$ covers $100\text{–}300\ \text{K}$).
+where $v_{\text{th},n}$ and $v_{\text{th},p}$ are in $\text{cm/s}$ ($2.046\times 10^7\ \text{cm/s}$ and $1.681\times 10^7\ \text{cm/s}$ at $300\ \text{K}$; Green 1990 Table I lists $m_{tv}^*/m_0 = 0.42$ at $150\ \text{K}$, $0.41$ over $200\text{–}300\ \text{K}$, $0.40$ at $400\ \text{K}$, and $0.39$ at $500\ \text{K}$, adopted here as a constant $0.41\,m_0$ approximation near room temperature).
 
 #### Silicon Bandgap Narrowing (`"Slotboom"`)
 
 The heavy-doping silicon bandgap narrowing model `"Slotboom"` (`BANDGAP_NARROWING["Si"]["Slotboom"]` and `slotboom_reference_shift_j(T)`) follows Slotboom & de Graaff 1976 [27] (Eqs. (18)–(19)) and Slotboom 1977 [28] (Eqs. (1), (12)–(13)):
 
-$$\Delta V_{g0}(N) = V_1\left(\ln\frac{N}{N_0} + \sqrt{\ln^2\frac{N}{N_0} + C}\right), \qquad V_1 = 9\ \text{meV},\quad N_0 = 10^{17}\ \text{cm}^{-3},\quad C = 0.5 \tag{19f}$$
+$$\Delta V_{g0}(N) = V_1\left(\ln\frac{N}{N_0} + \sqrt{\ln^2\frac{N}{N_0} + C}\right), \qquad V_1 = 9\ \text{mV},\quad N_0 = 10^{17}\ \text{cm}^{-3},\quad C = 0.5 \tag{19f}$$
 
-$$n_{i0,\text{Slotboom}}^2(T) = C_S T^3 \exp\!\left(-\frac{q V_{g0}}{k T}\right), \qquad C_S = 9.61\times 10^{32}\ \text{cm}^{-6}\text{K}^{-3},\quad V_{g0} = 1.206\ \text{eV} \tag{19g}$$
+$$n_{i0,\text{Slotboom}}^2(T) = C_S T^3 \exp\!\left(-\frac{q V_{g0}}{k T}\right), \qquad C_S = 9.61\times 10^{32}\ \text{cm}^{-6}\text{K}^{-3},\quad V_{g0} = 1.206\ \text{V} \tag{19g}$$
 
 $$\Delta E_{g,\text{ref}}(T) = 2 k T \ln\!\left(\frac{n_{i0,\text{Slotboom}}(T)}{n_{i0,\text{Green}}(T)}\right), \qquad \Delta E_g(N, T) = \Delta E_{g,\text{ref}}(T) + q\,\Delta V_{g0}(N) \tag{19h}$$
 
@@ -225,9 +225,9 @@ Formulas and parameters for each material in `BAND_STRUCTURE` (`band_structure.p
 
 | Material | `N_c` ($\text{cm}^{-3}$) | `N_v` ($\text{cm}^{-3}$) | `E_g` ($\text{J}$) | $E_g$, $N_c$, $N_v$, $n_i$ at $300\ \text{K}$ |
 | --- | --- | --- | --- | --- |
-| `"Si"` | Green 1990 Eq. (19b) | Green 1990 Eq. (19c) | Thurmond 1975 Eq. (19a) $\times q$ | $1.1245\ \text{eV}$, $2.857\times 10^{19}$, $3.105\times 10^{19}$, $1.068\times 10^{10}\ \text{cm}^{-3}$ |
-| `"SiC"` | `3.25e15*pow(T, 1.5)` | `4.8e15*pow(T, 1.5)` | `3.26*1.602176634e-19` | $3.26\ \text{eV}$, $1.69\times 10^{19}$, $2.49\times 10^{19}$, $7.59\times 10^{-9}\ \text{cm}^{-3}$ |
-| `"Diamond"` | `1.8e19*pow(T/300, 1.5)` | `1.5e19*pow(T/300, 1.5)` | `5.47*1.602176634e-19` | $5.47\ \text{eV}$, $1.80\times 10^{19}$, $1.50\times 10^{19}$, $1.69\times 10^{-27}\ \text{cm}^{-3}$ |
+| `"Si"` | Eq. (19b) above (Green 1990 Eqs. (2)–(6)) | Eq. (19c) above (Green 1990 Eqs. (3), (13)) | Eq. (19a) above (Thurmond 1975 Eq. [21]) $\times q$ | $1.1245\ \text{eV}$, $2.857\times 10^{19}$, $3.105\times 10^{19}$, $1.068\times 10^{10}\ \text{cm}^{-3}$ |
+| `"SiC"` | `3.25e15*pow(T, 1.5)` | `4.8e15*pow(T, 1.5)` | `3.26*1.602176634e-19` | $3.26\ \text{eV}$, $1.69\times 10^{19}$, $2.49\times 10^{19}$, $8.50\times 10^{-9}\ \text{cm}^{-3}$ |
+| `"Diamond"` | `1.8e19*pow(T/300, 1.5)` | `1.5e19*pow(T/300, 1.5)` | `5.47*1.602176634e-19` | $5.47\ \text{eV}$, $1.80\times 10^{19}$, $1.50\times 10^{19}$, $1.86\times 10^{-27}\ \text{cm}^{-3}$ |
 
 This model is built by `_material` in `band_structure.py` as the dictionary `BAND_STRUCTURE[material]`, whose entries contain four `Formula` objects `"N_c"`, `"N_v"`, `"E_g"`, and `"n_i"` in the independent variable `["T"]`; the module also provides `BANDGAP_NARROWING` (currently registering `BANDGAP_NARROWING["Si"]["Slotboom"]`), `SLOTBOOM_MIN_TEMPERATURE_K = 250.0`, `slotboom_reference_shift_j(temperature)`, and `silicon_thermal_velocities(temperature)`. In call relationships, `CreateSiliconConstant`, `CreateSiliconCarbideConstant`, and `CreateDiamondConstant` (`src/raser/core/field/create_parameter.py`) in [field.md](field.md) call `.value(T=T)` on `BAND_STRUCTURE[material]`: without bandgap narrowing they write the DEVSIM region parameters `N_c`, `N_v`, `E_g`, `n_i`, `n1 = n_i`, and `p1 = n_i`; with `"Slotboom"` enabled on silicon they write region parameters `N_c`, `N_v`, `E_g0`, `n_i0` and create node models `TotalDoping`, `BandgapNarrowing`, `E_g`, `n_i`, `n1`, and `p1` from Eqs. (19f)–(19h). `free_holes` in `incomplete_ionization.py` of this package calls `BAND_STRUCTURE[material]["N_v"].value(T=temperature_k)` to compute the valence-band effective density of states (used by `implanted_aluminium.py` in [field.md](field.md) to compute the sheet resistance of Al-implanted 4H-SiC layers). The effective densities of states of 4H-SiC are derived from $N = 2 M_c (2\pi m^* k T / h^2)^{3/2}$ with $M_c = 3$ conduction-band valleys ($0.37\,m_0$ per valley) and valence-band hole mass $1.0\,m_0$, see Ref. [8] (Sec. 6).
 

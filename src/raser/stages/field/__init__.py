@@ -164,13 +164,18 @@ def find(settings, device):
     return None
 
 
-def point_name(settings, device):
+def point_name(settings, device, options=None):
     """The name of the point of the field under these settings: the bias
-    always, the flux when it is not the device's, the mode when it is not
-    full, in the order irradiation_flux, mode, voltage."""
-    my_d = signal_device(device)
+    always, the bandgap narrowing when overridden away from the device's,
+    the flux when it is not the device's, the mode when it is not full, in
+    the order bandgap_narrowing, irradiation_flux, mode, voltage."""
+    raw_d = signal_device(device)
     named = []
-    if settings["irradiation_flux"] != nodes.canonical(float(my_d.irradiation_flux)):
+    if options is not None and "bandgap_narrowing" in options:
+        eff_bgn = signal_device(_effective_device(options, device)).bandgap_narrowing
+        if eff_bgn != raw_d.bandgap_narrowing:
+            named.append(("bandgap_narrowing", "null" if eff_bgn is None else eff_bgn))
+    if settings["irradiation_flux"] != nodes.canonical(float(raw_d.irradiation_flux)):
         named.append(("irradiation_flux", settings["irradiation_flux"]))
     if settings["mode"] != "full":
         named.append(("mode", settings["mode"]))
@@ -178,16 +183,21 @@ def point_name(settings, device):
     return "_".join(f"{key}_{value:g}" if isinstance(value, (int, float)) else f"{key}_{value}" for key, value in named)
 
 
-def _view(settings, device, folder):
+def _view(settings, device, folder, options=None):
     """field/points/<point> -> the node `folder`, and its row in field/points.json."""
     root = project_path("field")
-    name = point_name(settings, device)
+    name = point_name(settings, device, options)
+    values = {key: settings[key] for key in ("voltage", "irradiation_flux", "mode")}
+    if options is not None and "bandgap_narrowing" in options:
+        eff_bgn = signal_device(_effective_device(options, device)).bandgap_narrowing
+        if eff_bgn != signal_device(device).bandgap_narrowing:
+            values["bandgap_narrowing"] = eff_bgn
     held = cast("IO[str] | None", nodes.lock(root / "points"))
     try:
         nodes.link(root / "points" / name, folder)
         table = json.loads((root / "points.json").read_text()) if (root / "points.json").is_file() else {}
         table[name] = {
-            "values": {key: settings[key] for key in ("voltage", "irradiation_flux", "mode")},
+            "values": values,
             "node": Path(folder).name,
         }
         nodes.write_points(root, table)
@@ -357,7 +367,8 @@ def solve(kwargs):
         raise NotImplementedError(
             f"the {kwargs['mode']} mode of a field is not there yet: only `--mode full` is"
         )
-    device = _effective_device(kwargs, kwargs["_files"]["device"])
+    raw_device = kwargs["_files"]["device"]
+    device = _effective_device(kwargs, raw_device)
     kwargs = {**kwargs, "_files": {**kwargs["_files"], "device": device}}
     asked = _settings(kwargs, device)
     folder = find(asked, device)
@@ -382,7 +393,7 @@ def solve(kwargs):
     finally:
         if held is not None:
             held.close()
-    _view(asked, device, folder)
+    _view(asked, raw_device, folder, kwargs)
     return None
 
 
@@ -451,15 +462,32 @@ def outdated(old, record):
     """What makes the field of an earlier solve out of date, or None: another
     flux, other settings in the device file, or a change in what the solve
     read from the device."""
-    if old["options"] != record["options"]:
+    old_core = {key: value for key, value in old["options"].items() if key != "bandgap_narrowing"}
+    rec_core = {key: value for key, value in record["options"].items() if key != "bandgap_narrowing"}
+    if old_core != rec_core:
         return "another irradiation flux or another mode"
     device = _effective_device(record["options"], record["files"]["device"])
     before = _effective_device(old["options"], old["files"]["device"])
     if device.get("field") != before.get("field"):
         return 'other settings under "field" in the device file'
+    my_d = signal_device(device)
+    old_d = signal_device(before)
     if "read" not in old:
+        if my_d.bandgap_narrowing != old_d.bandgap_narrowing:
+            return "another bandgap_narrowing"
         return None  # nothing was solved yet
-    differing = changed(old["read"], signal_device(device))
+    is_hemt = my_d.device_dict.get("hemt_physics", {}).get("transport_model") == "drift_diffusion_v1"
+    is_imported = record.get("settings", {}).get("imported") is not None
+    if (
+        not is_hemt
+        and not is_imported
+        and (
+            "mobility_model" not in old["read"].get("attributes", {})
+            or "bandgap_narrowing" not in old["read"].get("attributes", {})
+        )
+    ):
+        return "the field was solved before mobility_model or bandgap_narrowing was recorded"
+    differing = changed(old["read"], my_d)
     return "the device has another " + ", ".join(differing) if differing else None
 
 
@@ -611,7 +639,7 @@ def start(kwargs, options, files):
     """`raser field <device> -bias <bias of the point>` for a field that is
     not ready, at the flux of the point in a folder of its own when that is
     not the device's; as jobs on the cluster when the command has -b."""
-    device = files["device"]
+    device = _effective_device(options, files["device"])
     my_d = signal_device(device)
     if options.get("mode") is None:
         raise ValueError("config.json has no field.mode")
@@ -620,10 +648,10 @@ def start(kwargs, options, files):
     parser = argparse.ArgumentParser(prog="raser")
     register(parser.add_subparsers(dest="_command"))
     field_kwargs = vars(parser.parse_args(words))
-    # The flux and what the point changed in the device file are handed as
-    # values via overlay rather than command-line words; as scan values,
-    # they are still checked by _check_folder_names in _points.
-    overlay: dict[str, dict] = {"scan": {}, "set": {}}
+    # The flux, effective bandgap_narrowing, and what the point changed in the
+    # device file are handed as values via overlay so standalone field/config.json
+    # cannot override what the calling experiment requested.
+    overlay: dict[str, dict] = {"scan": {}, "set": {"bandgap_narrowing": my_d.bandgap_narrowing}}
     flux = _flux_of_run(my_d, options)
     if flux != float(my_d.irradiation_flux):
         overlay["scan"]["irradiation_flux"] = [flux]

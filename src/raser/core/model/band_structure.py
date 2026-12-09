@@ -50,14 +50,16 @@ _SI_NC = (
     f"*{6.0 * math.sqrt(_SI_ML) * _SI_MT0 * _SI_EG0_EV:.17g}/({_SI_EG_EV})"
 )
 
-# Green (1990) Eq. (9) and Table III valence-band density-of-states effective mass ratio (m_dv / m_0)^(3/2).
+# Green (1990) Eq. (13) and Table III valence-band density-of-states effective mass ratio (m_dv / m_0)^(3/2).
 _SI_MDV_32 = (
     "(0.4435870 + 0.3609528e-2*T + 0.1173515e-3*pow(T, 2) + 0.1263218e-5*pow(T, 3) + 0.3025581e-8*pow(T, 4))"
     "/(1.0 + 0.4683382e-2*T + 0.2286895e-3*pow(T, 2) + 0.7469271e-6*pow(T, 3) + 0.1727481e-8*pow(T, 4))"
 )
 _SI_NV = f"{_DOS_PREFACTOR_CM3_PER_K15:.17g}*pow(T, 1.5)*({_SI_MDV_32})"
 
-# Green (1990) Table I hole conductivity/thermal effective mass (100-300 K, in m_0).
+# Green (1990) Table I hole conductivity/thermal effective mass near 200-300 K
+# (Table I lists 0.42 at 150 K, 0.41 at 200-300 K, 0.40 at 400 K, 0.39 at 500 K;
+# adopted as a constant 0.41*m_0 approximation around 300 K).
 _SI_MTV = 0.41
 
 # J. W. Slotboom (1977) Eq. (1): n_i0^2(T) = C_S * T^3 * exp(-q * V_g0 / (k * T)), valid for T >= 250 K.

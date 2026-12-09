@@ -260,7 +260,16 @@ class Detector:
                 f"bandgap_narrowing {effective_bgn!r} is not supported for material {self.material!r}"
             )
         if effective_bgn == "Slotboom":
-            temperature = float(self.device_dict["temperature"])
+            raw_temp = self.device_dict["temperature"]
+            if (
+                isinstance(raw_temp, bool)
+                or not isinstance(raw_temp, (int, float))
+                or not math.isfinite(raw_temp)
+            ):
+                raise ValueError(
+                    f"bandgap_narrowing 'Slotboom' requires a finite numeric temperature, got {raw_temp!r}"
+                )
+            temperature = float(raw_temp)
             if temperature < SLOTBOOM_MIN_TEMPERATURE_K:
                 raise ValueError(
                     f"bandgap_narrowing 'Slotboom' requires temperature >= {SLOTBOOM_MIN_TEMPERATURE_K} K "

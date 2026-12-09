@@ -24,8 +24,11 @@ def _gamma(
 ) -> float:
     # Evaluate the production algebra without a mesh. The integration test
     # below exercises the same expressions and derivatives in DEVSIM.
+    # Here N_c = n_i * exp(E_g / (2 k T)) represents symmetric bands (E_i = E_m),
+    # so quasi_fermi_kt = (E_Fn - E_m) / (k T) matches the band-edge formula.
     k_t = BOLTZMANN_J_PER_K * 254
     field = irr.hurkx_field_scale(k_t, 0.25)
+    e_g = 1.12 * ELEMENTARY_CHARGE_C
     values = {
         "exp": math.exp,
         "log": math.log,
@@ -33,10 +36,11 @@ def _gamma(
         "erfc": math.erfc,
         "ifelse": lambda condition, yes, no: yes if condition else no,
         irr.HURKX_FIELD_SQUARED: (field_v_cm / field) ** 2,
-        "E_g": 1.12 * ELEMENTARY_CHARGE_C,
+        "E_g": e_g,
         "E_t_Ip": 0.015 * ELEMENTARY_CHARGE_C,
         "k_T": k_t,
         "Electrons": math.exp(quasi_fermi_kt),
+        "N_c": math.exp(e_g / (2.0 * k_t)),
         "n_i": 1.0,
     }
     monkeypatch.setattr(
@@ -126,7 +130,7 @@ def test_hurkx_endpoint_branch_and_smooth_zero_limits(
 
 
 def test_hptm_electron_and_hole_velocities_match_green_1990() -> None:
-    # Green (1990) Eqs. (10)-(12) & Table I (replaced old 2.0420e7 / 1.5626e7 at 300 K).
+    # Green (1990) Eqs. (10)-(12) and Table I.
     assert irr.hptm_thermal_velocities(300.0) == silicon_thermal_velocities(300.0)
     assert irr.hptm_thermal_velocities(300.0) == pytest.approx(
         (2.0460e7, 1.6805e7), rel=1e-4
@@ -134,6 +138,78 @@ def test_hptm_electron_and_hole_velocities_match_green_1990() -> None:
     assert irr.hptm_thermal_velocities(254.0) == pytest.approx(
         (1.8908e7, 1.5463e7), rel=1e-4
     )
+
+
+@pytest.mark.devsim
+@pytest.mark.parametrize("temperature", [253.15, 300.0])
+def test_hurkx_barrier_uses_band_edge_reference_for_both_carriers(
+    no_devices, temperature: float
+) -> None:
+    # Regression for M1: quasi-Fermi limit must share the band-edge energy zero
+    # with the trap level (ln(N_c/n) and ln(N_v/p)), not midgap vs E_i which
+    # differed by (1/2) ln(N_v/N_c). Verify across Slotboom BGN nodes and check
+    # carrier & field derivatives against finite differences.
+    from raser.core.field.create_parameter import CreateGlobalConstant, CreateSiliconConstant
+
+    mesh = {"mesh": "m"}
+    bulk = {"device": "m", "region": "r"}
+    devsim.create_gmsh_mesh(
+        **mesh,
+        coordinates=[0, 0, 0, 1e-4, 0, 0, 0, 1e-4, 0],
+        elements=[2, 0, 0, 1, 2],
+        physical_names=["r"],
+    )
+    devsim.add_gmsh_region(**mesh, gmsh_name="r", region="r", material="Silicon")
+    devsim.finalize_mesh(**mesh)
+    devsim.create_device(**mesh, device="m")
+    for name in ("Potential", "Electrons", "Holes", "Donors", "Acceptors"):
+        CreateSolution("m", "r", name)
+    devsim.set_node_values(**bulk, name="Donors", values=[1e15, 1e17, 1e19])
+    devsim.set_node_values(**bulk, name="Acceptors", values=[1e15, 0.0, 0.0])
+    CreateGlobalConstant(temperature, "m", "r")
+    CreateSiliconConstant(temperature, "m", "r", "Slotboom")
+    irr.set_defect_parameters("m", "r", irr.CreateIrradiationModel_Schwandt("m", "r"), 0.0)
+    devsim.node_solution(**bulk, name=irr.HURKX_FIELD_SQUARED)
+    devsim.set_node_values(**bulk, name=irr.HURKX_FIELD_SQUARED, values=[1.0, 1.0, 1.0])
+
+    n_c = devsim.get_parameter(**bulk, name="N_c")
+    n_v = devsim.get_parameter(**bulk, name="N_v")
+    k_t = devsim.get_parameter(**bulk, name="k_T")
+    e_g = np.asarray(devsim.get_node_model_values(**bulk, name="E_g"))
+    ip_depth_j = 0.545 * ELEMENTARY_CHARGE_C
+
+    for carrier, dos, level, trap_depth_kt in (
+        ("Electrons", n_c, "E_t_Ip", np.full(3, ip_depth_j / k_t)),
+        ("Holes", n_v, "-E_t_Ip", (e_g - ip_depth_j) / k_t),
+    ):
+        name = f"Gamma{carrier}"
+        irr.create_hurkx_gamma("m", "r", name, carrier, level, dos="N_c" if carrier == "Electrons" else "N_v")
+        # Band-edge limit: carrier == N_band -> barrier is 0, Gamma is 0.
+        devsim.set_node_values(**bulk, name=carrier, values=[dos, dos, dos])
+        np.testing.assert_allclose(devsim.get_node_model_values(**bulk, name=f"{name}Depth"), 0.0, atol=1e-12)
+        np.testing.assert_allclose(devsim.get_node_model_values(**bulk, name=name), 0.0, atol=1e-18)
+
+        # Quasi-Fermi limited regime: carrier == N_band * exp(-3) -> barrier is 3.0 kT on all nodes.
+        c3 = dos * math.exp(-3.0)
+        devsim.set_node_values(**bulk, name=carrier, values=[c3, c3, c3])
+        np.testing.assert_allclose(devsim.get_node_model_values(**bulk, name=f"{name}Depth"), 3.0, rtol=1e-12)
+
+        # Check carrier derivative against central finite difference at quasi-Fermi regime.
+        d_ana = np.asarray(devsim.get_node_model_values(**bulk, name=f"{name}:{carrier}"))
+        dc = c3 * 1e-6
+        devsim.set_node_values(**bulk, name=carrier, values=[c3 + dc] * 3)
+        gp = np.asarray(devsim.get_node_model_values(**bulk, name=name))
+        devsim.set_node_values(**bulk, name=carrier, values=[c3 - dc] * 3)
+        gm = np.asarray(devsim.get_node_model_values(**bulk, name=name))
+        np.testing.assert_allclose((gp - gm) / (2 * dc), d_ana, rtol=1e-6)
+
+        # Deep trap-limited regime: carrier << n1/p1 -> barrier equals band-edge trap depth.
+        devsim.set_node_values(**bulk, name=carrier, values=[1.0, 1.0, 1.0])
+        np.testing.assert_allclose(
+            devsim.get_node_model_values(**bulk, name=f"{name}Depth"),
+            trap_depth_kt,
+            rtol=1e-12,
+        )
 
 
 def test_removed_xingchen_and_unknown_irradiation_models_raise_value_error(

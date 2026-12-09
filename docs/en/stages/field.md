@@ -313,7 +313,7 @@ A standalone `field/config.json` (which uses top-level `"set"` / `"scan"` object
 }
 ```
 
-(To sweep both states, omit the key from `"set"` and write `"scan": {"bandgap_narrowing": ["Slotboom", null]}`.)
+(To sweep both states, omit the key from `"set"` and write `"scan": {"bandgap_narrowing": ["Slotboom", null]}`; when the override differs from the device file's resolved value, the view point name is prefixed with `bandgap_narrowing_<value>_` and the value is recorded in `field/points.json`, keeping both scan points distinct. When a downstream experiment automatically launches `raser field` for a shared field, it passes its resolved `bandgap_narrowing` explicitly via overlay so a standalone `field/config.json` cannot silently override it.)
 
 The `field` section also has the following categories of settings, which do the following:
 

@@ -313,7 +313,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 }
 ```
 
-（若需对比开启与关闭，可改写为 `"scan": {"bandgap_narrowing": ["Slotboom", null]}` 并从 `"set"` 中省略该键。）
+（若需对比开启与关闭，可改写为 `"scan": {"bandgap_narrowing": ["Slotboom", null]}` 并从 `"set"` 中省略该键；覆盖值偏离器件文件默认解析值时，视图点名会在最前附加 `bandgap_narrowing_<值>_` 并在 `field/points.json` 中记录对应键值，避免两个扫描点互相覆盖。下游实验链自动触发 `raser field` 求共享场时，会把实验端解析出的有效 `bandgap_narrowing` 通过 overlay 显式传给子作业，不受独立 `field/config.json` 反向覆盖。）
 
 `field` 段还有这几类设置，各自做的事如下：
 

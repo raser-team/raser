@@ -404,7 +404,7 @@ def test_the_field_is_solved_for_the_device_as_the_point_changed_it(
     assert call["kwargs"]["_argv"] is None
     assert call["kwargs"]["overlay"] == {
         "scan": {"device.temperature": [280.0]},
-        "set": {"irradiation_flux": None},
+        "set": {"bandgap_narrowing": None, "irradiation_flux": None},
     }
     assert "(device.temperature=280.0)" in out
 
@@ -432,7 +432,7 @@ def test_the_field_is_solved_for_the_device_as_the_point_changed_it(
             "device.read_out_contact": [nested],
             "device.temperature": [280.0],
         },
-        "set": {},
+        "set": {"bandgap_narrowing": None},
     }
     assert f"irradiation_flux={1e13!r}" in out and "device.temperature=280.0" in out
 
@@ -445,7 +445,7 @@ def test_the_field_is_solved_for_the_device_as_the_point_changed_it(
     )
     out = capsys.readouterr().out
     call = asked[0]
-    assert call["kwargs"]["overlay"] == {"scan": {}, "set": {"irradiation_flux": None}}
+    assert call["kwargs"]["overlay"] == {"scan": {}, "set": {"bandgap_narrowing": None, "irradiation_flux": None}}
     assert call["kwargs"]["_argv"] == ["field", device["det_name"], "-bias", "300.0", "--mode", "full"]
     assert "(" not in out
 

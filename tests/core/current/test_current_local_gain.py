@@ -17,7 +17,7 @@ from raser.core.field.devsim_field import DevsimField
 from raser.core.model.material import Material
 
 FIELD = (
-    2.2e5  # V/cm along z, above the threshold of the van Overstraeten - de Man model
+    2.2e5  # V/cm along z, within the measured range of the van Overstraeten - de Man model
 )
 
 
@@ -111,9 +111,7 @@ class _ThinLayer(_Field):
     interfaces = (10.0, 11.0)
 
     def get_e_field(self, x, y, z):
-        # 1e3 V/cm background lies at the van Overstraeten zero-ionization floor
-        # (was 5e4 V/cm before removing the 1.75e5 V/cm step).
-        return (0.0, 0.0, 3e5 if 10.0 < z < 11.0 else 1e3)
+        return (0.0, 0.0, 3e5 if 10.0 < z < 11.0 else 5e4)
 
 
 def test_a_gain_that_needs_more_slices_than_places_left_stops_with_an_error() -> None:
@@ -128,9 +126,8 @@ def test_a_gain_that_needs_more_slices_than_places_left_stops_with_an_error() ->
 def test_a_gain_that_needs_exactly_the_allowed_clusters_is_made_whole(
     monkeypatch,
 ) -> None:
-    # The electron starts just outside the layer and crosses it in one step
-    # (100 ps at 1e3 V/cm moves ~1.4 um across the 10-11 um layer).
-    monkeypatch.setitem(cal_current.delta_t, 2, 100e-12)
+    # The electron starts just outside the layer and crosses it in one step.
+    monkeypatch.setitem(cal_current.delta_t, 2, 20e-12)
     current = CalCurrent(
         _device(gain_max_carriers=4, local_gain_emit_slices=4),
         _ThinLayer(),
@@ -152,22 +149,42 @@ class _TwoLayers(_Field):
     interfaces = (10.0, 12.0, 30.0, 32.0)
 
     def get_e_field(self, x, y, z):
-        # 1e3 V/cm background lies at the van Overstraeten zero-ionization floor
-        # (was 5e4 V/cm before removing the 1.75e5 V/cm step).
-        return (0.0, 0.0, FIELD if 10.0 < z < 12.0 or 30.0 < z < 32.0 else 1e3)
+        return (0.0, 0.0, FIELD if 10.0 < z < 12.0 or 30.0 < z < 32.0 else 5e4)
 
 
-def test_gain_pairs_too_few_to_emit_start_in_the_layer_they_grew_in() -> None:
-    # an electron from the top face multiplies in both layers, each time by
-    # fewer pairs than the threshold: each layer's pairs start in that layer
+@pytest.mark.parametrize(
+    ("initial_pairs", "threshold"),
+    [
+        (1.0, 1e30),
+        (0.01, 0.05),
+    ],
+)
+def test_gain_pairs_too_few_to_emit_start_in_the_layer_they_grew_in(
+    initial_pairs: float, threshold: float
+) -> None:
+    # An electron from the top face multiplies in two separated layers with a
+    # 5e4 V/cm low-field drift gap between them: smooth van Overstraeten has tiny
+    # positive alpha in the gap, yet each layer's pairs must start in their own
+    # layer and conserve total charge.
     current = CalCurrent(
-        _device(gain_pair_threshold=1e30), _TwoLayers(), [1.0], [[50.0, 50.0, 50.0, 0.0]], diffusion=False
+        _device(gain_pair_threshold=threshold),
+        _TwoLayers(),
+        [initial_pairs],
+        [[50.0, 50.0, 50.0, 0.0]],
+        diffusion=False,
     )
 
     gain = current.gain_current.hole_system
-    births = sorted((float(path[0][2]), charge) for charge, path in zip(gain.carriers, gain.paths))
+    births = sorted((float(path[0][2]), float(charge)) for charge, path in zip(gain.carriers, gain.paths))
     assert len(births) == 2
     assert 9.0 < births[0][0] < 12.5 and 29.0 < births[1][0] < 32.5
+    alpha = Material("Si", avalanche_model="vanOverstraeten").cal_coefficient
+    expected_total = initial_pairs * math.expm1(
+        alpha(FIELD, -1, 300.0) * 4.0e-4 + alpha(5e4, -1, 300.0) * 46.0e-4
+    )
+    assert sum(charge for _, charge in births) == pytest.approx(expected_total, rel=1e-6)
+    expected_first = initial_pairs * math.expm1(alpha(FIELD, -1, 300.0) * 2.0e-4)
+    assert births[1][1] == pytest.approx(expected_first, rel=1e-5)
 
 
 class _Trapping(_Field):
@@ -218,9 +235,7 @@ def test_gain_crosses_a_thin_cell_layer_with_any_step_size_and_diffusion(
 ) -> None:
     # The hole crosses a 0.05 um layer, much thinner than its coarsest drift step.
     depths = np.array([0.0, 29.9, 29.95, 50.0])
-    # 1e3 V/cm background lies at the van Overstraeten zero-ionization floor
-    # (was 5e4 V/cm before removing the 1.75e5 V/cm step).
-    potential = np.r_[0.0, -np.cumsum(np.diff(depths) * [1e3, FIELD, 1e3] * 1e-4)]
+    potential = np.r_[0.0, -np.cumsum(np.diff(depths) * [5e4, FIELD, 5e4] * 1e-4)]
     axes = ("z", "x") if dimension == 2 else ("z", "y", "x")
     lateral = (
         np.array([[0], [100]])

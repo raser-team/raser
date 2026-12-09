@@ -170,8 +170,19 @@ def register_hurkx_assembly(device, region):
     devsim.custom_equation(name=f"Hptm:{device}:{region}", procedure=assemble)
 
 
-def create_hurkx_gamma(device, region, name, carrier, level):
-    """Dimensionless Hurkx factor for one band, with smooth numerical junctions."""
+def create_hurkx_gamma(device, region, name, carrier, level, dos=None):
+    """Dimensionless Hurkx factor for one band, with smooth numerical junctions.
+
+    `level` is the trap energy relative to midgap E_m [J] (positive toward the
+    carrier's band edge: E_t_Ip for electrons, -E_t_Ip for holes). `dos` is
+    the effective density of states of the carrier's band ("N_c" for electrons,
+    "N_v" for holes), so both the trap depth (E_g/2 - level)/(kT) and the
+    quasi-Fermi distance -log(carrier / dos) share the same band-edge energy
+    reference (Hurkx, Klaassen & Knuvers 1992 Eqs. (7), (9a)-(9b)).
+    """
+    if dos is None:
+        dos = "N_c" if carrier == "Electrons" else "N_v"
+
     def add(suffix, expression):
         model = name + suffix
         CreateNodeModel(device, region, model, expression)
@@ -183,11 +194,14 @@ def create_hurkx_gamma(device, region, name, carrier, level):
     s = add("SmallField", f"min(max({HURKX_FIELD_SQUARED} / 1e-10, 0), 1)")
     x = add("Field", f"ifelse({HURKX_FIELD_SQUARED} > 1e-10, "
             f"max({HURKX_FIELD_SQUARED}, 1e-10)^0.5, 1e-5 * {s}^2 * (2.5 - 1.5 * {s}))")
-    # Hurkx, Klaassen & Knuvers (1992) Eq. (7): the barrier ends at the higher
-    # of the trap level and the carrier quasi-Fermi level. Round the max over 1e-4 kT.
-    offset = add("FermiOffset", f"log({carrier} / n_i) - ({level}) / k_T")
+    # Hurkx, Klaassen & Knuvers (1992) Eqs. (7), (9a)-(9b): the tunneling barrier
+    # in kT units is max(0, min((E_edge - E_t)/kT, ln(N_band / carrier))).
+    # With trap_depth = (E_g/2 - level)/k_T and fermi_depth = -log(carrier / dos),
+    # offset = trap_depth - fermi_depth; round max(offset, 0) over 1e-4 kT.
+    trap_depth = f"(E_g/2 - ({level})) / k_T"
+    offset = add("FermiOffset", f"{trap_depth} + log({carrier} / {dos})")
     part = f"ifelse({offset} > 1e-4, {offset}, max({offset} + 1e-4, 0)^2 / 4e-4)"
-    depth = add("Depth", f"(E_g/2 - ({level})) / k_T - ({part})")
+    depth = add("Depth", f"{trap_depth} - ({part})")
     a = add("SafeDepth", f"max({depth}, 1e-4)")
     cutoff = add("Cutoff", f"min(max({depth} / 1e-4, 0), 1)")
     b = add("Boundary", f"{a}^0.5")
@@ -318,8 +332,8 @@ def CreateIrradiation(device, region, label="Schwandt", flux=1e15, custom_defect
             n_1 = "(N_c * exp(-(E_g/2 - E_t_{name})/k_T))".format(name=name)
             p_1 = "(N_v * exp(-(E_t_{name} - (-E_g/2))/k_T))".format(name=name)
         if label == "Schwandt" and name == "Ip":
-            gamma_n = create_hurkx_gamma(device, region, "HurkxGamma_n", "Electrons", "E_t_Ip")
-            gamma_p = create_hurkx_gamma(device, region, "HurkxGamma_p", "Holes", "-E_t_Ip")
+            gamma_n = create_hurkx_gamma(device, region, "HurkxGamma_n", "Electrons", "E_t_Ip", dos="N_c")
+            gamma_p = create_hurkx_gamma(device, region, "HurkxGamma_p", "Holes", "-E_t_Ip", dos="N_v")
             for coefficient, base, gamma, carrier in (
                 ("HptmCapture_n_Ip", r_n, gamma_n, "Electrons"),
                 ("HptmCapture_p_Ip", r_p, gamma_p, "Holes"),

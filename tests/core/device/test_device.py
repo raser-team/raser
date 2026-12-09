@@ -194,6 +194,9 @@ def test_bandgap_narrowing_defaults_and_validation_order() -> None:
         Detector("HPK-Si-PiN", {**_content(), "bandgap_narrowing": "Slotboom", "temperature": 249.9})
     with pytest.raises(ValueError, match="temperature >= 250.0 K"):
         Detector("ITk-md8", {**itk, "temperature": 240.0})
+    for bad_temp in ("nan", float("inf"), float("nan"), "300", True):
+        with pytest.raises(ValueError, match="finite numeric temperature"):
+            Detector("HPK-Si-PiN", {**_content(), "bandgap_narrowing": "Slotboom", "temperature": bad_temp})
 
 
 def test_every_device_file_in_the_library_parses_names_itself_and_builds() -> None:

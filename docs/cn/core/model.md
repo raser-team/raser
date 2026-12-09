@@ -177,7 +177,7 @@ $$n_i(T) = \sqrt{N_c(T)\,N_v(T)}\,\exp\!\left(-\frac{E_g(T)}{2 k T}\right) \tag{
 
 $$E_{g0}(T) = E_{g0}(0) - \frac{\alpha T^2}{T + \beta}, \qquad E_{g0}(0) = 1.1700\ \text{eV},\quad \alpha = 4.73\times 10^{-4}\ \text{eV/K},\quad \beta = 636\ \text{K} \tag{19a}$$
 
-导带与价带有效状态密度采用 Green 1990 [17]（式 (2)–(9)、(13) 与 Table I、III）：
+导带与价带有效状态密度采用 Green 1990 [17]（式 (2)–(6)、(13) 与 Table I、III）：
 
 $$N_c(T) = 2\left(\frac{2\pi m_{dc}^*(T)\,k T}{h^2}\right)^{3/2}\times 10^{-6}, \qquad m_{dc}^*(T) = \left(36\,m_l^*\,{m_t^*(T)}^2\right)^{1/3} \tag{19b}$$
 
@@ -185,7 +185,7 @@ $$m_l^* = 0.9163\,m_0, \qquad m_t^*(T) = 0.1905\,m_0\,\frac{E_{g0}(0)}{E_{g0}(T)
 
 $$N_v(T) = 2\left(\frac{2\pi m_0 k T}{h^2}\right)^{3/2}\left(\frac{m_{dv}^*(T)}{m_0}\right)^{3/2}\times 10^{-6}, \qquad \left(\frac{m_{dv}^*(T)}{m_0}\right)^{3/2} = \frac{a + bT + cT^2 + dT^3 + eT^4}{1 + fT + gT^2 + h_v T^3 + i_v T^4} \tag{19c}$$
 
-其中 $a = 0.4435870$、$b = 0.3609528\times 10^{-2}$、$c = 0.1173515\times 10^{-3}$、$d = 0.1263218\times 10^{-5}$、$e = 0.3025581\times 10^{-8}$、$f = 0.4683382\times 10^{-2}$、$g = 0.2286895\times 10^{-3}$、$h_v = 0.7469271\times 10^{-6}$、$i_v = 0.1727481\times 10^{-8}$（温度 $T$ 单位 $\text{K}$）。在 CODATA 2018 常数下，$300\ \text{K}$ 时 $E_{g0} = 1.1245\ \text{eV}$、$N_c = 2.857\times 10^{19}\ \text{cm}^{-3}$、$N_v = 3.105\times 10^{19}\ \text{cm}^{-3}$、$n_i = 1.068\times 10^{10}\ \text{cm}^{-3}$（与 Green 1990 Table I 一致）。
+其中 $a = 0.4435870$、$b = 0.3609528\times 10^{-2}$、$c = 0.1173515\times 10^{-3}$、$d = 0.1263218\times 10^{-5}$、$e = 0.3025581\times 10^{-8}$、$f = 0.4683382\times 10^{-2}$、$g = 0.2286895\times 10^{-3}$、$h_v = 0.7469271\times 10^{-6}$、$i_v = 0.1727481\times 10^{-8}$（温度 $T$ 单位 $\text{K}$）。在 CODATA 2018 常数下，$300\ \text{K}$ 时 $E_{g0} = 1.1245\ \text{eV}$（Thurmond 式 [21]；Green Table I 取 $1.1242\ \text{eV}$）、$N_c = 2.857\times 10^{19}\ \text{cm}^{-3}$、$N_v = 3.105\times 10^{19}\ \text{cm}^{-3}$、$n_i = 1.068\times 10^{10}\ \text{cm}^{-3}$。
 
 硅的载流子热速度（`silicon_thermal_velocities(T)`）同样取自 Green 1990 [17]（式 (10)–(12) 与 Table I）：
 
@@ -193,15 +193,15 @@ $$v_{\text{th},n}(T) = \sqrt{\frac{8 k T}{\pi m_{tc}^*(T)}}\times 100, \qquad m_
 
 $$v_{\text{th},p}(T) = \sqrt{\frac{8 k T}{\pi m_{tv}^*}}\times 100, \qquad m_{tv}^* = 0.41\,m_0 \tag{19e}$$
 
-其中 $v_{\text{th},n}, v_{\text{th},p}$ 单位为 $\text{cm/s}$（$300\ \text{K}$ 时分别为 $2.046\times 10^7\ \text{cm/s}$ 与 $1.681\times 10^7\ \text{cm/s}$；Table I 的 $m_{tv}^* = 0.41\,m_0$ 覆盖 $100\text{–}300\ \text{K}$）。
+其中 $v_{\text{th},n}, v_{\text{th},p}$ 单位为 $\text{cm/s}$（$300\ \text{K}$ 时分别为 $2.046\times 10^7\ \text{cm/s}$ 与 $1.681\times 10^7\ \text{cm/s}$；Green 1990 Table I 给出 $m_{tv}^*/m_0$ 在 $150\ \text{K}$ 为 $0.42$、$200\text{–}300\ \text{K}$ 为 $0.41$、$400\ \text{K}$ 为 $0.40$、$500\ \text{K}$ 为 $0.39$，本库在室温附近取常值近似 $0.41\,m_0$）。
 
 #### 硅的禁带变窄（`"Slotboom"`）
 
 硅的重掺杂禁带变窄模型 `"Slotboom"`（`BANDGAP_NARROWING["Si"]["Slotboom"]` 与 `slotboom_reference_shift_j(T)`）依据 Slotboom & de Graaff 1976 [27]（式 (18)–(19)）与 Slotboom 1977 [28]（式 (1)、(12)–(13)）：
 
-$$\Delta V_{g0}(N) = V_1\left(\ln\frac{N}{N_0} + \sqrt{\ln^2\frac{N}{N_0} + C}\right), \qquad V_1 = 9\ \text{meV},\quad N_0 = 10^{17}\ \text{cm}^{-3},\quad C = 0.5 \tag{19f}$$
+$$\Delta V_{g0}(N) = V_1\left(\ln\frac{N}{N_0} + \sqrt{\ln^2\frac{N}{N_0} + C}\right), \qquad V_1 = 9\ \text{mV},\quad N_0 = 10^{17}\ \text{cm}^{-3},\quad C = 0.5 \tag{19f}$$
 
-$$n_{i0,\text{Slotboom}}^2(T) = C_S T^3 \exp\!\left(-\frac{q V_{g0}}{k T}\right), \qquad C_S = 9.61\times 10^{32}\ \text{cm}^{-6}\text{K}^{-3},\quad V_{g0} = 1.206\ \text{eV} \tag{19g}$$
+$$n_{i0,\text{Slotboom}}^2(T) = C_S T^3 \exp\!\left(-\frac{q V_{g0}}{k T}\right), \qquad C_S = 9.61\times 10^{32}\ \text{cm}^{-6}\text{K}^{-3},\quad V_{g0} = 1.206\ \text{V} \tag{19g}$$
 
 $$\Delta E_{g,\text{ref}}(T) = 2 k T \ln\!\left(\frac{n_{i0,\text{Slotboom}}(T)}{n_{i0,\text{Green}}(T)}\right), \qquad \Delta E_g(N, T) = \Delta E_{g,\text{ref}}(T) + q\,\Delta V_{g0}(N) \tag{19h}$$
 
@@ -225,9 +225,9 @@ $$N_c(T) = N_{c0}\left(\frac{T}{T_{\text{ref}}}\right)^{1.5}, \qquad N_v(T) = N_
 
 | 材料 | `N_c`（$\text{cm}^{-3}$） | `N_v`（$\text{cm}^{-3}$） | `E_g`（$\text{J}$） | $300\ \text{K}$ 下的 $E_g$、$N_c$、$N_v$、$n_i$ |
 | --- | --- | --- | --- | --- |
-| `"Si"` | Green 1990 式 (19b) | Green 1990 式 (19c) | Thurmond 1975 式 (19a) $\times q$ | $1.1245\ \text{eV}$，$2.857\times 10^{19}$，$3.105\times 10^{19}$，$1.068\times 10^{10}\ \text{cm}^{-3}$ |
-| `"SiC"` | `3.25e15*pow(T, 1.5)` | `4.8e15*pow(T, 1.5)` | `3.26*1.602176634e-19` | $3.26\ \text{eV}$，$1.69\times 10^{19}$，$2.49\times 10^{19}$，$7.59\times 10^{-9}\ \text{cm}^{-3}$ |
-| `"Diamond"` | `1.8e19*pow(T/300, 1.5)` | `1.5e19*pow(T/300, 1.5)` | `5.47*1.602176634e-19` | $5.47\ \text{eV}$，$1.80\times 10^{19}$，$1.50\times 10^{19}$，$1.69\times 10^{-27}\ \text{cm}^{-3}$ |
+| `"Si"` | 本页式 (19b)（Green 1990 式 (2)–(6)） | 本页式 (19c)（Green 1990 式 (3)、(13)） | 本页式 (19a)（Thurmond 1975 式 [21]）$\times q$ | $1.1245\ \text{eV}$，$2.857\times 10^{19}$，$3.105\times 10^{19}$，$1.068\times 10^{10}\ \text{cm}^{-3}$ |
+| `"SiC"` | `3.25e15*pow(T, 1.5)` | `4.8e15*pow(T, 1.5)` | `3.26*1.602176634e-19` | $3.26\ \text{eV}$，$1.69\times 10^{19}$，$2.49\times 10^{19}$，$8.50\times 10^{-9}\ \text{cm}^{-3}$ |
+| `"Diamond"` | `1.8e19*pow(T/300, 1.5)` | `1.5e19*pow(T/300, 1.5)` | `5.47*1.602176634e-19` | $5.47\ \text{eV}$，$1.80\times 10^{19}$，$1.50\times 10^{19}$，$1.86\times 10^{-27}\ \text{cm}^{-3}$ |
 
 该模型由 `band_structure.py` 中的 `_material` 构造为字典 `BAND_STRUCTURE[material]`，每项包含 `"N_c"`、`"N_v"`、`"E_g"`、`"n_i"` 四个关于自变量 `["T"]` 的 `Formula`；另提供 `BANDGAP_NARROWING`（目前注册 `BANDGAP_NARROWING["Si"]["Slotboom"]`）、`SLOTBOOM_MIN_TEMPERATURE_K = 250.0`、`slotboom_reference_shift_j(temperature)` 与 `silicon_thermal_velocities(temperature)`。在调用关系上，[field.md](field.md) 的 `CreateSiliconConstant`、`CreateSiliconCarbideConstant`、`CreateDiamondConstant`（`src/raser/core/field/create_parameter.py`）对 `BAND_STRUCTURE[material]` 中的四个 `Formula` 调用 `.value(T=T)`；未启用禁带变窄时向 DEVSIM 区域写入参数 `N_c`、`N_v`、`E_g`、`n_i`、`n1 = n_i`、`p1 = n_i`，硅启用 `"Slotboom"` 时写入参数 `N_c`、`N_v`、`E_g0`、`n_i0` 并按式 (19f)–(19h) 创建节点模型 `TotalDoping`、`BandgapNarrowing`、`E_g`、`n_i`、`n1`、`p1`。本包 `incomplete_ionization.py` 的 `free_holes` 调用 `BAND_STRUCTURE[material]["N_v"].value(T=temperature_k)` 计算价带有效状态密度（供 [field.md](field.md) 的 `implanted_aluminium.py` 计算铝注入 4H-SiC 层方阻）。4H-SiC 的有效状态密度由 $N = 2 M_c (2\pi m^* k T / h^2)^{3/2}$ 按导带 $M_c = 3$ 个能谷（每谷 $0.37\,m_0$）与价带空穴 $1.0\,m_0$ 导出，见文献 [8]（第 6 节）。
 

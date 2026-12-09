@@ -271,6 +271,58 @@ def test_a_devsim_node_is_the_field_of_the_bandgap_narrowing_it_was_solved_with(
     tcad = nodes.finish(part)
     assert field.find(imported, plain) == tcad
 
+    # Scanning bandgap_narrowing creates two distinct views in field/points.json (no clobber).
+    table = json.loads((project / "field" / "points.json").read_text())
+    assert "voltage_200" in table
+    assert "bandgap_narrowing_Slotboom_voltage_200" in table
+    assert table["voltage_200"]["node"] == plain_node.name
+    assert table["bandgap_narrowing_Slotboom_voltage_200"]["node"] == new_node.name
+    assert table["bandgap_narrowing_Slotboom_voltage_200"]["values"]["bandgap_narrowing"] == "Slotboom"
+
+    # outdated() rejects legacy read missing bandgap_narrowing and treats omitted vs explicit None as equal.
+    base_options: dict[str, Any] = {"mode": "full", "irradiation_flux": None}
+    rec_base: dict[str, Any] = {"options": base_options, "files": {"device": plain}}
+    assert field.outdated({**rec_base, "read": before}, rec_base) is not None
+    assert (
+        field.outdated(
+            {**rec_base, "read": _read(plain)},
+            {**rec_base, "options": {**base_options, "bandgap_narrowing": None}},
+        )
+        is None
+    )
+
+
+# Deliberate change: start() omitting bandgap_narrowing from overlay["set"].
+def test_shared_field_start_passes_effective_bandgap_narrowing_over_standalone_config(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plain = _device()
+    captured: list[dict[str, Any]] = []
+    monkeypatch.setattr(field, "execute", lambda _wf, kw, register=True: captured.append(kw))
+
+    for parent_override, standalone_bgn, expected_bgn in (
+        ({}, "Slotboom", None),
+        ({"bandgap_narrowing": "Slotboom"}, None, "Slotboom"),
+    ):
+        captured.clear()
+        parent_options = {"mode": "full", "irradiation_flux": None, **parent_override}
+        field.start({"batch": False, "mem": 1}, parent_options, {"device": plain})
+        overlay = captured[0]["overlay"]
+        child_config = {
+            "set": {"mode": "full", "irradiation_flux": None, "bandgap_narrowing": standalone_bgn},
+            "scan": {},
+        }
+        _, points, asked = workflow._points(
+            field.WORKFLOW,
+            {"det_name": plain["det_name"]},
+            child_config,
+            overlay["set"],
+            overlay_scan=overlay["scan"],
+        )
+        child_options = points[asked[0]][0]
+        child_device = field._effective_device(child_options, plain)
+        assert field.signal_device(child_device).bandgap_narrowing == expected_bgn
+
 
 # Deliberate change: _flux_of_run giving the flux without asking for the model.
 def test_a_flux_is_refused_for_a_device_without_an_irradiation_model(project: Path) -> None:
