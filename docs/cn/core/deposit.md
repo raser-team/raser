@@ -723,7 +723,7 @@ RASER 按 XML 元素读取 `<setup>` 下的 `<world ref="…"/>` 和 `<structure
 
 | 类名 | 用法与记录内容 |
 | --- | --- |
-| `WatchedEnergy(names)` | 记录每个被记录事例在 `names` 所列物体或槽位中的总沉积能量（$\text{MeV}$）与最早沉积时刻（$\text{s}$） |
+| `WatchedEnergy(names)` | 记录每个被记录事例在 `names` 所列物体或槽位中的总沉积能量（$\text{MeV}$）与最早沉积时刻（$\text{s}$；只计沉积能量大于 `0` 的步，没有这样的步时为 `nan`） |
 | `PrimaryStart()` | 用 `launched` 记录每个被记录事例实际送入 Geant4 的初级粒子出发状态 `(particle, x, y, z, dx, dy, dz, ekin, t)`，即全部 `primary` 减掉之后剩下的粒子 |
 
 全部观察者 `primary` 一共减掉的粒子数与被 `event` 否决的事例数记入 `Deposits` 与 `deposit.h5` 的属性 `dropped_primaries`、`vetoed_events`（没有观察者时均为 `0`）；`generated_events` 仍计全部生成的事例。

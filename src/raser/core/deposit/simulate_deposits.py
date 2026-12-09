@@ -193,7 +193,8 @@ class WatchedEnergy:
 
     After the run, ``energies[event][name]`` and ``first_times[event][name]``
     hold the recorded events only, keyed by the Geant4 event number; an event
-    without a step in a name holds 0.0 and nan. A step cannot know whether
+    without a step in a name holds 0.0 there, and one without a step that
+    deposited energy there holds nan as its time. A step cannot know whether
     its event will be recorded, so the observer keeps data for every event
     and drops the events that were not recorded when the run says so.
     """
@@ -207,7 +208,8 @@ class WatchedEnergy:
         energies = self.energies.setdefault(event, {})
         energies[volume] = energies.get(volume, 0.0) + e
         first_times = self.first_times.setdefault(event, {})
-        if volume not in first_times or t < first_times[volume]:
+        # a step that deposited nothing does not count as a deposition
+        if e > 0 and (volume not in first_times or t < first_times[volume]):
             first_times[volume] = t
 
     def event(self, event, energies, first_times):

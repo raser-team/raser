@@ -723,7 +723,7 @@ Whatever an observer records remains on the observer instance itself for the exp
 
 | Class Name | Usage and Recorded Data |
 | --- | --- |
-| `WatchedEnergy(names)` | Records for each recorded event the total deposited energy ($\text{MeV}$) and earliest deposition time ($\text{s}$) in each object or slot listed in `names` |
+| `WatchedEnergy(names)` | Records for each recorded event the total deposited energy ($\text{MeV}$) and earliest deposition time ($\text{s}$; only steps that deposit more than `0`, `nan` without such a step) in each object or slot listed in `names` |
 | `PrimaryStart()` | Records through `launched`, for each recorded event, the launch state `(particle, x, y, z, dx, dy, dz, ekin, t)` of the primary particles actually sent to Geant4, the particles left after every `primary` drop |
 
 The total number of particles dropped across all observers' `primary` methods and the number of events vetoed by `event` are recorded in `Deposits` and in the `deposit.h5` attributes `dropped_primaries` and `vetoed_events` (both `0` when no observers are provided); `generated_events` still counts all generated events.

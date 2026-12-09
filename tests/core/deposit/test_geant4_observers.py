@@ -1,4 +1,5 @@
 import json
+import math
 import statistics
 import subprocess
 import sys
@@ -6,6 +7,8 @@ import sys
 import h5py
 import numpy as np
 import pytest
+
+from raser.core.deposit.simulate_deposits import WatchedEnergy
 
 pytestmark = pytest.mark.geant4
 
@@ -383,6 +386,25 @@ def test_a_primary_observer_drops_particles_and_they_are_counted(order):
     refused = _refused({**case, "observers": [["move_primary"]]})
     # an observer may drop a particle, not hand back one it was not given
     assert "observer returned a primary that it was not given" in refused
+
+
+def test_watched_energy_times_the_first_step_that_deposited_energy():
+    watched = WatchedEnergy(["head"])
+    # event 1: a step that deposits nothing comes first, at 1 ns
+    watched.step(1, "head", 0.0, 0.0, 0.0, 0.0, 1.0e-9)
+    watched.step(1, "head", 0.25, 0.0, 0.0, 10.0, 2.0e-9)
+    watched.step(1, "head", 0.5, 0.0, 0.0, 20.0, 3.0e-9)
+    # event 2: the particle crosses head and deposits nothing there
+    watched.step(2, "head", 0.0, 0.0, 0.0, 0.0, 1.0e-9)
+    watched.step(2, "head", 0.0, 0.0, 0.0, 10.0, 2.0e-9)
+    watched.recorded(1, True)
+    watched.recorded(2, True)
+
+    assert watched.energies == {1: {"head": 0.75}, 2: {"head": 0.0}}
+    # the earliest deposition is the first step with energy, not the first step
+    assert watched.first_times[1] == {"head": 2.0e-9}
+    # an event without deposition has no deposition time
+    assert math.isnan(watched.first_times[2]["head"])
 
 
 def test_an_event_observer_vetoes_events_and_they_are_counted():
