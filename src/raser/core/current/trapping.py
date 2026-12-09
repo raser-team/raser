@@ -5,7 +5,7 @@ from dataclasses import KW_ONLY, dataclass
 
 import numpy as np
 
-from raser.core.seeding import stream
+from raser.core.seeding import MAX_INT64, as_positive_seed, current_seed, derive_seed, generator_for_seed, reset_count, stream
 
 MODES = ("deterministic", "stochastic")
 MODEL_KEYS = {
@@ -173,27 +173,31 @@ def _carrier(carriers):
     return "hole" if carriers > 0 else "electron"
 
 
-# Gaussian numbers of the cells, one for each cell of a seed, drawn once from a
-# stream of its own so that a cell has the same number whichever cluster
-# reaches it first. They are drawn anew when the generators are seeded anew,
-# which replaces the stream `_anchor` holds.
-_cells: dict[tuple[int, int, int, int], float] = {}
-_anchor = None
+# Gaussian numbers of the cells, one for each cell of a seed, drawn once so
+# that a cell has the same number whichever cluster reaches it first. They are
+# cleared whenever `seed_generators` reseeds the global generators.
+_cells: dict[tuple[object, ...], float] = {}
+_seen_reset = -1
 
 
-def _cell_number(seed, cell):
-    global _anchor
-    anchor = stream("trap_cells")
-    if anchor is not _anchor:
+def _cell_number(seed, cell, spatial_seed=None):
+    global _seen_reset
+    current_reset = reset_count()
+    if current_reset != _seen_reset:
         _cells.clear()
-        _anchor = anchor
-    key = (seed, *cell)
+        _seen_reset = current_reset
+    base_seed = current_seed() if spatial_seed is None else as_positive_seed(spatial_seed, max_value=MAX_INT64)
+    key: tuple[object, ...] = (base_seed, seed, *cell)
     if key not in _cells:
-        _cells[key] = stream("trap_cell/{}/{}/{}/{}".format(seed, *cell)).Gaus(0.0, 1.0)
+        if base_seed is None:
+            generator = stream("trap_cell/{}/{}/{}/{}".format(seed, *cell))
+        else:
+            generator = generator_for_seed(derive_seed(base_seed, "trap_cell", seed, *cell))
+        _cells[key] = generator.Gaus(0.0, 1.0)
     return _cells[key]
 
 
-def spatial_factor(spatial, carrier, x, y, z):
+def spatial_factor(spatial, carrier, x, y, z, spatial_seed=None):
     """Factor of the trapping rate at x, y, z [um] from the interface and the cell.
 
     The interface raises the rate within `depth_um` of a contact by
@@ -212,11 +216,11 @@ def spatial_factor(spatial, carrier, x, y, z):
     sigma = spatial.lognormal_sigma
     if sigma > 0:
         cell = tuple(math.floor(value / spatial.cell_size_um) for value in (x, y, z))
-        factor *= math.exp(sigma * _cell_number(spatial.seed, cell) - 0.5 * sigma * sigma)
+        factor *= math.exp(sigma * _cell_number(spatial.seed, cell, spatial_seed) - 0.5 * sigma * sigma)
     return factor
 
 
-def trap_rates(path, carriers, my_f, trapping):
+def trap_rates(path, carriers, my_f, trapping, spatial_seed=None):
     """Rate [1/s] each step of a path traps its carriers at, read at its start."""
     if not trapping.trap:
         return np.zeros(len(path) - 1)
@@ -226,7 +230,9 @@ def trap_rates(path, carriers, my_f, trapping):
     if trapping.scale is not None:
         rates *= _non_negative_rate(trapping.scale[carrier], "trapping rate scale")
     if trapping.spatial is not None:
-        factors = np.array([spatial_factor(trapping.spatial, carrier, x, y, z) for x, y, z, _ in path[:-1]])
+        factors = np.array(
+            [spatial_factor(trapping.spatial, carrier, x, y, z, spatial_seed) for x, y, z, _ in path[:-1]]
+        )
         if not np.all(np.isfinite(factors) & (factors >= 0.0)):
             raise ValueError("spatial trapping factors must be finite and non-negative")
         rates *= factors
@@ -240,14 +246,14 @@ def _non_negative_rate(value, name):
     return float(number)
 
 
-def _step_losses(path, carriers, my_f, trapping):
+def _step_losses(path, carriers, my_f, trapping, spatial_seed=None):
     """Return the total loss rate times the duration for each step."""
     times = path[:, 3]
     with np.errstate(over="ignore"):
         dt = np.diff(times)
         if not np.all(np.isfinite(times)) or not np.all(np.isfinite(dt) & (dt >= 0.0)):
             raise ValueError("path timestamps must be finite and non-decreasing")
-        rates = trap_rates(path, carriers, my_f, trapping)
+        rates = trap_rates(path, carriers, my_f, trapping, spatial_seed)
         if trapping.lifetime is not None:
             tau = _positive(trapping.lifetime[_carrier(carriers)], "carrier lifetime")
             rates += 1.0 / tau
@@ -256,11 +262,11 @@ def _step_losses(path, carriers, my_f, trapping):
         return rates * dt
 
 
-def survivors_and_ends(path, carriers, my_f, trapping):
+def survivors_and_ends(path, carriers, my_f, trapping, *, rng=None, spatial_seed=None):
     """Return signed (step average, step end) arrays of shape (points - 1,)."""
-    decay = _step_losses(path, carriers, my_f, trapping)
+    decay = _step_losses(path, carriers, my_f, trapping, spatial_seed)
     if trapping.mode == "stochastic":
-        return _stochastic_survivors(decay, carriers)
+        return _stochastic_survivors(decay, carriers, rng=rng)
     with np.errstate(over="ignore"):
         end = carriers * np.exp(-np.cumsum(decay))
     start = np.concatenate(([carriers], end))[:-1]
@@ -268,12 +274,12 @@ def survivors_and_ends(path, carriers, my_f, trapping):
     return start * factor, end
 
 
-def survivors(path, carriers, my_f, trapping):
+def survivors(path, carriers, my_f, trapping, *, rng=None, spatial_seed=None):
     """Return the step-average counts used to weight induced current."""
-    return survivors_and_ends(path, carriers, my_f, trapping)[0]
+    return survivors_and_ends(path, carriers, my_f, trapping, rng=rng, spatial_seed=spatial_seed)[0]
 
 
-def survivors_at(path, carriers, my_f, trapping, step, fraction):
+def survivors_at(path, carriers, my_f, trapping, step, fraction, *, spatial_seed=None):
     """Carriers of a cluster not yet lost `fraction` of the way through step
     `step` of its path, as `survivors` does for `deterministic`."""
     if trapping.mode != "deterministic":
@@ -282,18 +288,18 @@ def survivors_at(path, carriers, my_f, trapping, step, fraction):
         raise IndexError(f"step {step} is out of range for a path with {len(path) - 1} steps")
     if not 0.0 <= fraction <= 1.0:
         raise ValueError(f"fraction must be in [0, 1], not {fraction!r}")
-    decay = _step_losses(path[: step + 2], carriers, my_f, trapping)
+    decay = _step_losses(path[: step + 2], carriers, my_f, trapping, spatial_seed)
     partial = 0.0 if fraction == 0.0 else fraction * decay[-1]
     with np.errstate(over="ignore"):
         return carriers * np.exp(-(decay[:-1].sum() + partial))
 
 
-def stochastic_survivors(path, carriers, my_f, trapping):
+def stochastic_survivors(path, carriers, my_f, trapping, *, rng=None, spatial_seed=None):
     """Return step-average counts from one stochastic realisation."""
-    return _stochastic_survivors(_step_losses(path, carriers, my_f, trapping), carriers)[0]
+    return _stochastic_survivors(_step_losses(path, carriers, my_f, trapping, spatial_seed), carriers, rng=rng)[0]
 
 
-def _stochastic_survivors(decay, carriers):
+def _stochastic_survivors(decay, carriers, *, rng=None):
     """Draw one-way carrier loss once per step and return its average and end."""
     if carriers == 0.0:
         return np.zeros_like(decay), np.zeros_like(decay)
@@ -304,7 +310,7 @@ def _stochastic_survivors(decay, carriers):
         )
     charge = carriers / count
 
-    generator = stream("trap_" + _carrier(carriers))
+    generator = stream("trap_" + _carrier(carriers)) if rng is None else rng
     mobile = count
     average = np.empty_like(decay)
     end = np.empty_like(decay)

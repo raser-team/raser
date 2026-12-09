@@ -48,6 +48,9 @@ def currents(kwargs, position=None):
         return {"events": 0}
     if my_d is None:
         my_d = signal_device(kwargs["_files"]["device"], kwargs["det_name"])
+    options = {} if position is None else {"detector": position}
+    if "seed" in kwargs and kwargs["seed"] is not None:
+        options["seed"] = kwargs["seed"]
     write_induced_currents(
         output(kwargs, "deposit"),
         output(kwargs, name),
@@ -55,6 +58,6 @@ def currents(kwargs, position=None):
         solved(my_d, kwargs),
         int(kwargs["plots"]),
         plots(kwargs, name),
-        **({} if position is None else {"detector": position}),
+        **options,
     )
     return None

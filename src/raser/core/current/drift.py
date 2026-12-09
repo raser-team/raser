@@ -51,7 +51,7 @@ class Cluster:
         return cls(carriers, [x, y, z], t, t, [(x, y, z, t)])
 
 
-def drift(x, y, z, t, carriers, my_d, my_f, mobility, delta_t, max_drift_time, diffusion=True):
+def drift(x, y, z, t, carriers, my_d, my_f, mobility, delta_t, max_drift_time, diffusion=True, *, rng=None):
     """Path of one cluster of carriers and why it stopped.
 
     The cluster starts at x, y, z [um] and time t [s]; the sign of `carriers`,
@@ -76,7 +76,7 @@ def drift(x, y, z, t, carriers, my_d, my_f, mobility, delta_t, max_drift_time, d
     """
     cluster = Cluster.starting(x, y, z, t, carriers)
     while cluster.reason is None:
-        advance(cluster, my_d, my_f, mobility, delta_t, max_drift_time, diffusion)
+        advance(cluster, my_d, my_f, mobility, delta_t, max_drift_time, diffusion, rng=rng)
     return np.array(cluster.path), cluster.reason
 
 
@@ -136,7 +136,7 @@ def max_drift_time_of(my_d, my_f, mobility):
     return estimate
 
 
-def advance(cluster, my_d, my_f, mobility, delta_t, max_drift_time, diffusion=True):
+def advance(cluster, my_d, my_f, mobility, delta_t, max_drift_time, diffusion=True, *, rng=None):
     """One step of `drift` for a cluster that has not stopped.
 
     Either the cluster moves by one step, of `delta_t` or less where it
@@ -172,7 +172,7 @@ def advance(cluster, my_d, my_f, mobility, delta_t, max_drift_time, diffusion=Tr
     step = [sign * component * mu * delta_t * 1e4 for component in field]  # um
     if diffusion:
         sigma = math.sqrt(2.0 * kboltz * my_d.temperature * mu * delta_t) * 1e4  # um
-        generator = stream("drift")
+        generator = stream("drift") if rng is None else rng
         step = [move + generator.Gaus(0.0, sigma) for move in step]
 
     # the share of the step that lies inside the device
@@ -211,7 +211,7 @@ def induced_charges(path, carriers, my_f, electrode, offset=(0.0, 0.0)):
     return carriers * e0 * np.diff(potential)
 
 
-def surviving(path, carriers, my_f, trapping=None):
+def surviving(path, carriers, my_f, trapping=None, *, rng=None, spatial_seed=None):
     """Step-average carriers of a cluster not yet lost.
 
     `trapping` is a `Trapping`; without it the carriers are trapped at the
@@ -219,15 +219,22 @@ def surviving(path, carriers, my_f, trapping=None):
     read at the start of each step and held over the step. See
     `trapping.survivors` for the other ways to lose them.
     """
-    return survivors(path, carriers, my_f, Trapping() if trapping is None else trapping)
+    return survivors(path, carriers, my_f, Trapping() if trapping is None else trapping, rng=rng, spatial_seed=spatial_seed)
 
 
-def surviving_and_ends(path, carriers, my_f, trapping=None):
+def surviving_and_ends(path, carriers, my_f, trapping=None, *, rng=None, spatial_seed=None):
     """Return the step averages and step-end counts for a cluster."""
-    return survivors_and_ends(path, carriers, my_f, Trapping() if trapping is None else trapping)
+    return survivors_and_ends(
+        path,
+        carriers,
+        my_f,
+        Trapping() if trapping is None else trapping,
+        rng=rng,
+        spatial_seed=spatial_seed,
+    )
 
 
-def surviving_at(path, carriers, my_f, step, fraction, trapping=None):
+def surviving_at(path, carriers, my_f, step, fraction, trapping=None, *, spatial_seed=None):
     """Carriers of a cluster not yet lost `fraction` of the way through
     step `step` of its path, with the rates `surviving` takes."""
-    return survivors_at(path, carriers, my_f, Trapping() if trapping is None else trapping, step, fraction)
+    return survivors_at(path, carriers, my_f, Trapping() if trapping is None else trapping, step, fraction, spatial_seed=spatial_seed)

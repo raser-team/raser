@@ -461,32 +461,30 @@ def test_field_gives_a_row_on_a_resistive_layer_no_capacitances_between_strips(
 
 
 def test_field_gives_a_device_the_capacitance_of_its_weighting_field(tmp_path):
-    # MIM-Diamond at 300 V: 4.5422 pF per cm of the 0.5 mm of diamond between
-    # its plates, eps0 x 5.7 x 0.45 cm / 0.05 cm over 1 cm, on the 0.45 cm of
-    # the device: 2.0440 pF. The small-signal capacitance of 92.93 pF per cm
-    # beside it does not hold the charge of the defects and is not taken
-    content = json.loads(device_file("MIM-Diamond").read_text(encoding="utf-8"))
-    device = Detector("MIM-Diamond", content)
+    # A 2D weighting capacitance of 6.961 pF/cm extruded over 0.4 cm.
+    # Place a distinct CV value beside it to check which asset supplies readout.
+    content = json.loads(device_file("Su2020-Diamond").read_text(encoding="utf-8"))
+    device = Detector("Su2020-Diamond", content)
     (tmp_path / "node.json").write_text(
         json.dumps(
             {
-                "files": {"device": {"det_name": "MIM-Diamond", "area_factor": 0.45}},
+                "files": {"device": {"det_name": "Su2020-Diamond", "area_factor": 0.4}},
                 "solved": {
-                    "undepleted": [300.0],
-                    "capacitance": [300.0],
-                    "weighting": [300.0],
+                    "undepleted": [200.0],
+                    "capacitance": [200.0],
+                    "weighting": [200.0],
                 },
             }
         )
     )
-    (tmp_path / "300.0V.undepleted.json").write_text(
+    (tmp_path / "200.0V.undepleted.json").write_text(
         json.dumps({"undepleted_width_um": 0.0})
     )
-    (tmp_path / "300.0V.cv.json").write_text(
-        json.dumps({"specific_capacitance_pF": 92.93, "area_factor": 0.45})
+    (tmp_path / "200.0V.cv.json").write_text(
+        json.dumps({"specific_capacitance_pF": 92.93, "area_factor": 0.4})
     )
     stored = field_pickle_path(
-        tmp_path / "weightingfield" / "top", "Capacitance", 300.0
+        tmp_path / "weightingfield" / "top", "Capacitance", 200.0
     ).with_suffix(".json")
     stored.parent.mkdir(parents=True)
     stored.write_text(
@@ -494,8 +492,8 @@ def test_field_gives_a_device_the_capacitance_of_its_weighting_field(tmp_path):
             {
                 "unit": "F/cm",
                 "of": "top",
-                "total": 4.5422e-12,
-                "to": {"bot": 4.5422e-12},
+                "total": 6.961e-12,
+                "to": {"bot": 6.961e-12},
             }
         )
     )
@@ -504,7 +502,7 @@ def test_field_gives_a_device_the_capacitance_of_its_weighting_field(tmp_path):
     _, values = device_circuit(device, ["top"], solved_f)
 
     assert values["junction_capacitance"] == {
-        "farad": {"top": pytest.approx(2.04399e-12, rel=1e-6, abs=0)},
+        "farad": {"top": pytest.approx(2.7844e-12, rel=1e-6, abs=0)},
         "from": "field",
     }
 
@@ -802,26 +800,26 @@ def test_pixel_with_one_contact_reuses_its_weighting_capacitance(tmp_path):
 
 
 def test_weighting_capacitance_in_the_unit_of_another_mesh_is_an_error(tmp_path):
-    # a two-dimensional mesh of MIM-Diamond has its capacitance per cm
-    content = json.loads(device_file("MIM-Diamond").read_text(encoding="utf-8"))
-    device = Detector("MIM-Diamond", content)
+    # a two-dimensional mesh of Su2020-Diamond has its capacitance per cm
+    content = json.loads(device_file("Su2020-Diamond").read_text(encoding="utf-8"))
+    device = Detector("Su2020-Diamond", content)
     (tmp_path / "node.json").write_text(
         json.dumps(
             {
-                "files": {"device": {"det_name": "MIM-Diamond", "area_factor": 0.45}},
-                "solved": {"undepleted": [300.0], "weighting": [300.0]},
+                "files": {"device": {"det_name": "Su2020-Diamond", "area_factor": 0.4}},
+                "solved": {"undepleted": [200.0], "weighting": [200.0]},
             }
         )
     )
-    (tmp_path / "300.0V.undepleted.json").write_text(
+    (tmp_path / "200.0V.undepleted.json").write_text(
         json.dumps({"undepleted_width_um": 0.0})
     )
     stored = field_pickle_path(
-        tmp_path / "weightingfield" / "top", "Capacitance", 300.0
+        tmp_path / "weightingfield" / "top", "Capacitance", 200.0
     ).with_suffix(".json")
     stored.parent.mkdir(parents=True)
     stored.write_text(
-        json.dumps({"unit": "F/cm^2", "of": "top", "total": 4.5422e-12, "to": {}})
+        json.dumps({"unit": "F/cm^2", "of": "top", "total": 6.961e-12, "to": {}})
     )
 
     with pytest.raises(ValueError, match=r"in F/cm\^2; .* has it in F/cm$"):

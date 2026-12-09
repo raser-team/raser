@@ -30,11 +30,11 @@ Limitations: Eq. (2) directly uses the simulated true earliest deposition time $
 
 ### Geant4 Setup Geometry
 
-The default setup is `device_alone` (`raser/components/deposit/device_alone.py`, see [`../components/deposit.md`](../components/deposit.md)): the world cube material is vacuum `"G4_Galactic"`, centered at the midpoint of the `along_beam` line with half-side at least `WORLD_HALF_SIDE = 25000` $\mu\text{m}$. The world coordinate origin $(0, 0, 0)\ \mu\text{m}$ sits on the source (at the center of the collimator exit plane when carrying a collimator, with the collimator body on the $z < 0$ side and all `gap`s in the setup measured from the collimator exit plane), the $z$ axis points downstream along the beam, and the incidence angle is `angle = 0` $\text{degree}$; the setup uses `"along_beam": ["source", {"gap": 17000}, {"slot": "Device"}]` (`"materials": {}`, `"objects": {}`) to place the device under test logical volume `"Device"` $17\ \text{mm}$ downstream of the source, with its front surface centered at $(0, 0, 17000)\ \mu\text{m}$, its active layer spanning $x \in [-l_x/2, l_x/2]$, $y \in [-l_y/2, l_y/2]$, $z \in [17000, 17000 + l_z]\ \mu\text{m}$ (any layers outside the active layer follow immediately downstream), and maximum step size `maxstep = 2` $\mu\text{m}$ inside the device.
+The default setup is `device_alone` (`raser/components/deposit/device_alone.py`, see [`../components/deposit.md`](../components/deposit.md)): the world cube material is vacuum `"G4_Galactic"`, centered at the midpoint of the `along_beam` line with half-side at least `WORLD_HALF_SIDE = 25000` $\mu\text{m}$. The world coordinate origin $(0, 0, 0)\ \mu\text{m}$ sits on the source (at the center of the collimator exit plane when carrying a collimator, with the collimator body on the $z < 0$ side and all `gap`s in the setup measured from the collimator exit plane), the $z$ axis points downstream along the beam; the setup uses `"along_beam": ["source", {"gap": 17000}, {"slot": "Device"}]` (`"materials": {}`, `"objects": {}`) to place the device under test logical volume `"Device"` $17\ \text{mm}$ downstream of the source, with its front surface centered at $(0, 0, 17000)\ \mu\text{m}$, its active layer spanning $x \in [-l_x/2, l_x/2]$, $y \in [-l_y/2, l_y/2]$, $z \in [17000, 17000 + l_z]\ \mu\text{m}$ (any layers outside the active layer follow immediately downstream), and maximum step size `maxstep = 2` $\mu\text{m}$ inside the device.
 
 Charge collection efficiency is produced by this setup using the same batch of events as time resolution; measuring efficiency does not use a separate setup.
 
-The `source` block of `device_alone` is `{"name": "decay/Sr90", "angle": 0}`, so collimated-source measurements directly use the copper-collimated `decay/Sr90`. In addition, the `signal` component directory (`src/raser_bench/signal/components/deposit/`, see [`../components/deposit.md`](../components/deposit.md)) provides `pcb_readout_gdml` (`"geant4_model": "gdml_import"`, importing external `pcb_readout.gdml` with world half-side `world_half_size_um = 2000000` $\mu\text{m}$, and a `source` block likewise `{"name": "decay/Sr90", "angle": 0}`).
+The `source` block of `device_alone` is `{"name": "decay/Sr90"}`, so collimated-source measurements directly use the copper-collimated `decay/Sr90`. In addition, the `signal` component directory (`src/raser_bench/signal/components/deposit/`, see [`../components/deposit.md`](../components/deposit.md)) provides `pcb_readout_gdml` (`"geant4_model": "gdml_import"`, importing external `pcb_readout.gdml` with world half-side `world_half_size_um = 2000000` $\mu\text{m}$, and a `source` block `{"name": "decay/Sr90", "at": [0, 0, -60000], "towards": [0, 0, 10000]}`).
 
 ### Four Types of Signal Sources
 
@@ -109,7 +109,7 @@ Run `signal` directly on the device under test (quick-start example; see [Gettin
 raser signal HPK-Si-PiN
 ```
 
-To switch the signal source (for example, to the $\alpha$ source `decay/Am241` while keeping the setup's `angle`), edit the `deposit` section of `config.json` (copy the example first with `raser new --from HPK-Si-PiN work/my-PiN` to keep the example untouched):
+To switch the signal source (for example, to the $\alpha$ source `decay/Am241` while keeping the setup's `at` and `towards`), edit the `deposit` section of `config.json` (copy the example first with `raser new --from HPK-Si-PiN work/my-PiN` to keep the example untouched):
 
 ```json
 "g4setup": {"name": "device_alone", "source": "decay/Am241"}
@@ -156,7 +156,7 @@ The configuration keys users can set in `signal` are listed below (see [Simulati
 | `field.voltage` | `200.0` (uses bias from the device file if set to `null`) | $\text{V}$ | Reverse bias voltage of the device under test |
 | `field.irradiation_flux` | `null` (uses irradiation fluence from the device file, or `0` if the device file has no irradiation block) | $\text{cm}^{-2}$ | Irradiation fluence of the device under test ($1\ \text{MeV}$ neutron-equivalent fluence) |
 | `deposit.g4setup` | `"device_alone"` | None | Geant4 setup component name or path; the setup's `source` block names the source it uses |
-| `deposit.g4setup.source` | not written (`"decay/Sr90"` from `device_alone`) | None | Replaces the whole source: radioactive source or beam component name or path; the setup's `angle` is kept |
+| `deposit.g4setup.source` | not written (`"decay/Sr90"` from `device_alone`) | None | Replaces the whole source: radioactive source or beam component name or path; the setup's `at` and `towards` is kept |
 | `deposit.events_per_job` | `200` | events | Number of valid deposited events to record per job (mutually exclusive with `deposit.generated_per_job`) |
 | `deposit.generated_per_job` | `null` (unused) | events | Total number of events generated from the source per job (mutually exclusive with `deposit.events_per_job`) |
 | `deposit.generated_limit` | `10000000` | events | Maximum number of generated source events allowed to reach `events_per_job` |

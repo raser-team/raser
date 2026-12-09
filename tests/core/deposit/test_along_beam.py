@@ -1,11 +1,16 @@
 import importlib.util
+import math
+from math import cos, radians, sin
 from types import SimpleNamespace
 
 import pytest
 
 from raser.core.deposit import along_beam
+from raser.core.deposit.along_beam import ellipsoid_path_lengths
 from raser.core.deposit.along_beam import parse_along_beam
 from raser.core.deposit.along_beam import slot_names
+from raser.core.deposit.simulate_deposits import layout_of
+from raser.core.device.build_device import Detector, device_json
 from raser.supports.paths import app_file_path
 
 OBJECTS = {
@@ -33,7 +38,8 @@ def test_fronts_of_the_time_resolution_setup_add_up_along_the_beam() -> None:
 
     layout = parse_along_beam(module.G4SETUP, devices)
 
-    fronts = {item.name: item.z for item in (*layout.objects, *layout.slots)}
+    items: list[along_beam.PlacedObject | along_beam.PlacedSlot] = [*layout.objects, *layout.slots]
+    fronts = {item.name: item.z for item in items}
     assert fronts == {
         "Al": 1990,
         "ref": 2000,
@@ -54,7 +60,8 @@ def test_a_list_side_by_side_takes_the_thickest_item() -> None:
         "C",
     ]
     layout = parse_along_beam(_setup(column), devices)
-    assert {item.name: item.z for item in (*layout.objects, *layout.slots)} == {
+    items: list[along_beam.PlacedObject | along_beam.PlacedSlot] = [*layout.objects, *layout.slots]
+    assert {item.name: item.z for item in items} == {
         "A": 10,
         "s": 15,
         "B": 15,
@@ -66,29 +73,96 @@ def test_a_list_side_by_side_takes_the_thickest_item() -> None:
     assert thick.objects[-1].z == 75
 
 
-def test_layers_around_the_active_one_add_to_the_thickness_of_the_slot(
-    monkeypatch,
-) -> None:
-    monkeypatch.setattr(along_beam, "inactive_thickness", lambda device: 7.0)
-    column = [
-        "source",
-        {"gap": 100},
-        {"slot": "up"},
-        {"slot": "down", "facing": "downstream"},
-        "A",
-    ]
+FRONT = {"name": "front", "material": "G4_Au", "size": [20, 10, 2], "offset": [7, -3]}
+BACK = {"name": "back", "material": "G4_Au", "size": [30, 20, 5], "offset": [0, 0]}
+
+
+def _coated(**faces):
+    data = device_json("HPK-Si-PiN")
+    data.update(l_x=60, l_y=40, l_z=30, metal_layers=faces)
+    return Detector("HPK-Si-PiN", data)
+
+
+def test_layers_around_the_active_one_add_to_the_thickness_of_the_slot() -> None:
+    second = {**FRONT, "name": "second", "size": [15, 8, 1]}
+    device = _coated(front=[FRONT, second], back=[BACK])
     layout = parse_along_beam(
-        _setup(column), {"up": _device(l_z=30), "down": _device(l_z=30)}
+        _setup(
+            [
+                "source",
+                {"gap": 100},
+                {"slot": "up"},
+                {"slot": "down", "facing": "downstream", "rotation_z": 90},
+                "A",
+            ]
+        ),
+        {"up": device, "down": device},
     )
     up, down = layout.slots
+    assert (up.z, down.z, layout.objects[0].z, layout.length) == (100, 138, 176, 181)
+    assert up.active_z == (103, 133)
+    assert up.front == (0, 0, 103)
+    assert down.active_z == (143, 173)
+    assert down.front == (0, 0, 173)
+    assert down.side == (40, 60)
+    layers = dict(down.metal_volumes())
+    assert set(layers) == {"down:front", "down:second", "down:back"}
+    assert up.to_world(*layers["down:second"].centre) == pytest.approx((7, -3, 100.5))
+    assert down.to_world(*layers["down:front"].centre) == pytest.approx((3, -7, 174))
+    assert down.to_device(3, -7, 174) == pytest.approx((37, 17, -1))
 
-    assert (up.z, down.z, layout.objects[0].z) == (100, 137, 174)
-    # upstream: the active layer first, then the other layers
-    assert up.active_z == (100, 130)
-    assert up.front[2] == 100
-    # downstream: the other layers first, the front face behind the slot
-    assert down.active_z == (144, 174)
-    assert down.front[2] == 174
+
+def test_tilted_metal_centres_and_slot_envelope_share_the_same_pose() -> None:
+    device = _coated(front=[FRONT], back=[BACK])
+    layout = parse_along_beam(
+        _setup(
+            ["source", {"gap": 10}, {"slot": "s", "rotation_x": 30, "rotation_y": 20}]
+        ),
+        {"s": device},
+    )
+    slot = layout.slot("s")
+    a, b = radians(30), radians(20)
+    extent = 60 * sin(b) + 40 * cos(b) * sin(a) + 37 * cos(b) * cos(a)
+    assert layout.length == pytest.approx(10 + extent)
+    layer = dict(slot.metal_volumes())["s:front"]
+    x, y, z = 7, -3, -17.5
+    y1, z1 = y * cos(a) - z * sin(a), y * sin(a) + z * cos(a)
+    centre = (
+        x * cos(b) + z1 * sin(b),
+        y1,
+        10 + extent / 2 - x * sin(b) + z1 * cos(b),
+    )
+    assert slot.to_world(*layer.centre) == pytest.approx(centre)
+    assert slot.to_device(*centre) == pytest.approx(layer.centre)
+
+
+@pytest.mark.parametrize(
+    ("faces", "message"),
+    [
+        ({"front": [{**FRONT, "size": [20, 10, 0]}]}, "positive"),
+        ({"front": [{**FRONT, "size": [20, 10, float("inf")]}]}, "finite"),
+        ({"front": [{**FRONT, "offset": [float("nan"), 0]}]}, "finite"),
+        ({"front": [{**FRONT, "offset": [21, 0]}]}, "outside"),
+        ({"front": [FRONT], "back": [FRONT]}, "duplicate"),
+        ({"side": []}, "front and/or back"),
+    ],
+)
+def test_invalid_metal_layers_are_rejected(faces, message) -> None:
+    with pytest.raises(ValueError, match=message):
+        _coated(**faces)
+
+
+def test_metal_volume_cannot_take_another_slots_name() -> None:
+    with pytest.raises(ValueError, match="metal volume name 's:front' collides"):
+        parse_along_beam(
+            _setup(["source", {"slot": "s"}, {"slot": "s:front"}]),
+            {"s": _coated(front=[FRONT]), "s:front": _device()},
+        )
+
+
+def test_gdml_does_not_accept_devices_declaring_metal_layers() -> None:
+    with pytest.raises(ValueError, match="GDML imports take no device metal_layers"):
+        layout_of({"Device": _coated()}, {"geant4_model": "gdml_import"})
 
 
 @pytest.mark.parametrize("rotation_z", [0, 90, 180, 270])
@@ -255,3 +329,170 @@ def test_objects_and_materials_that_cannot_be_built_are_refused(objects, materia
         return
     with pytest.raises(ValueError, match=message):
         parse_along_beam(setup, {"s": _device()})
+
+
+@pytest.mark.parametrize(
+    ("material", "message"),
+    [
+        ({"density": 0, "elements": {"O": 1}}, "density"),
+        ({"density": True, "elements": {"O": 1}}, "density"),
+        ({"density": float("inf"), "elements": {"O": 1}}, "density"),
+        ({"density": 1, "elements": {"O": True}}, "element share"),
+        ({"density": 1, "elements": {"": 1}}, "element symbol"),
+        ({"density": 1}, "exactly one"),
+        ({"density": 1, "elements": {"H": 2}, "nist": "G4_WATER"}, "exactly one"),
+        (
+            {"density": 1, "elements": {"O": 1}, "mass_fractions": {"O": 1}},
+            "exactly one",
+        ),
+        ({"density": 1, "mass_fractions": {"O": 1}, "nist": "G4_WATER"}, "exactly one"),
+        ({"density": 1, "nist": ""}, "non-empty"),
+        ({"density": 1, "nist": "G4_WATER", "densty": 2}, "unknown keys"),
+        ({"density": 1, "mass_fractions": {}}, "no mass_fractions"),
+        ({"density": 1, "mass_fractions": {"H": 0, "O": 1}}, "mass fraction of 'H'"),
+        (
+            {"density": 1, "mass_fractions": {"H": -0.1, "O": 1.1}},
+            "mass fraction of 'H'",
+        ),
+        ({"density": 1, "mass_fractions": {"H": True}}, "mass fraction of 'H'"),
+        ({"density": 1, "mass_fractions": {"H": float("nan")}}, "mass fraction of 'H'"),
+        ({"density": 1, "mass_fractions": {"H": float("inf")}}, "mass fraction of 'H'"),
+        ({"density": 1, "mass_fractions": {"H": 0.2, "O": 0.7}}, "must equal 1"),
+        (
+            {"density": 1, "mass_fractions": {"H": 0.5, "O": 0.5 + 2e-12}},
+            "must equal 1",
+        ),
+        ({"density": 1, "mass_fractions": {"H": 1e308, "O": 1e308}}, "must equal 1"),
+        ({"density": 1, "mass_fractions": {"O": 1 + 5e-13}}, "must be at most 1"),
+    ],
+)
+def test_invalid_material_definition_is_rejected(material, message) -> None:
+    setup = {"materials": {"mix": material}, "along_beam": ["source", {"slot": "s"}]}
+    with pytest.raises(ValueError, match=message):
+        parse_along_beam(setup, {"s": _device()})
+
+
+@pytest.mark.parametrize(
+    "excitation", [None, False, True, 0, -75, "75", float("nan"), float("inf")]
+)
+def test_excitation_energy_must_be_positive_and_finite(excitation) -> None:
+    setup = {
+        "materials": {
+            "mix": {"density": 1, "mass_fractions": {"O": 1}, "I_eV": excitation}
+        },
+        "along_beam": ["source", {"slot": "s"}],
+    }
+    with pytest.raises(
+        ValueError, match="I_eV of material 'mix' must be positive and finite"
+    ):
+        parse_along_beam(setup, {"s": _device()})
+
+
+@pytest.mark.parametrize("total", [1.0 - 5e-13, 1.0, 1.0 + 5e-13])
+def test_mass_fraction_tolerance_is_absolute(total) -> None:
+    setup = {
+        "materials": {
+            "mix": {
+                "density": 1,
+                "mass_fractions": {"H": 0.25, "O": total - 0.25},
+                "I_eV": 75,
+            }
+        },
+        "along_beam": ["source", {"slot": "s"}],
+    }
+    assert parse_along_beam(setup, {"s": _device()}).slot("s").z == 0
+
+
+_SHELLS = [
+    {"semi_axes": [100, 120, 300], "material": "G4_Al"},
+    {"semi_axes": [80, 100, 200], "material": "G4_WATER"},
+    {"semi_axes": [50, 60, 100], "material": "G4_AIR"},
+]
+
+
+def test_ellipsoid_layout_and_chords_use_the_outer_dimensions() -> None:
+    head = {"shape": "ellipsoids", "shells": _SHELLS}
+    setup = {
+        "objects": {"head": head},
+        "along_beam": [
+            "source",
+            {"gap": 10},
+            {"object": "head", "offset": [30, -40]},
+            {"slot": "s"},
+        ],
+    }
+    layout = parse_along_beam(setup, {"s": _device()})
+    assert layout.objects[0] == along_beam.PlacedObject(
+        "head", 10, (30, -40), 600, (200, 240)
+    )
+    assert layout.reach == 160
+    assert layout.slot("s").z == 610
+
+    assert ellipsoid_path_lengths(head, 0, 0) == pytest.approx([200, 200, 200])
+    outer = 600 * math.sqrt(1 - (60 / 100) ** 2)
+    middle = 400 * math.sqrt(1 - (60 / 80) ** 2)
+    assert ellipsoid_path_lengths(head, 60, 0) == pytest.approx(
+        [outer - middle, middle, 0]
+    )
+    assert ellipsoid_path_lengths(head, 100, 0) == pytest.approx([0, 0, 0])
+    assert ellipsoid_path_lengths(head, 1e308, 0) == pytest.approx([0, 0, 0])
+
+
+@pytest.mark.parametrize(
+    ("shells", "message"),
+    [
+        (None, "at least one shell"),
+        ([], "at least one shell"),
+        ([None], "must be a mapping"),
+        ([{"material": "G4_Al"}], "missing required key 'semi_axes'"),
+        ([{"semi_axes": [100, 120, 300]}], "missing required key 'material'"),
+        ([{**_SHELLS[0], "semi_axes": None}], "three positive finite lengths"),
+        ([{**_SHELLS[0], "semi_axes": "123"}], "three positive finite lengths"),
+        ([{**_SHELLS[0], "semi_axes": [100, 120]}], "three positive finite lengths"),
+        ([{**_SHELLS[0], "semi_axes": [100, 120, 0]}], "three positive finite lengths"),
+        (
+            [{**_SHELLS[0], "semi_axes": [100, -120, 300]}],
+            "three positive finite lengths",
+        ),
+        (
+            [{**_SHELLS[0], "semi_axes": [100, 120, True]}],
+            "three positive finite lengths",
+        ),
+        (
+            [{**_SHELLS[0], "semi_axes": [float("nan"), 120, 300]}],
+            "three positive finite lengths",
+        ),
+        (
+            [{**_SHELLS[0], "semi_axes": [100, 120, float("inf")]}],
+            "three positive finite lengths",
+        ),
+        ([{**_SHELLS[0], "semi_axes": [100, 120, 1e308]}], "finite diameters"),
+        (
+            [_SHELLS[0], {**_SHELLS[1], "semi_axes": [100, 100, 200]}],
+            "not strictly inside shell 0",
+        ),
+        ([_SHELLS[0], _SHELLS[2], _SHELLS[1]], "not strictly inside shell 1"),
+        (
+            [_SHELLS[0], {**_SHELLS[1], "material": "missing"}],
+            "unknown material 'missing' for shell 1",
+        ),
+    ],
+)
+def test_invalid_ellipsoids_are_rejected(shells, message) -> None:
+    setup = {
+        "objects": {"head": {"shape": "ellipsoids", "shells": shells}},
+        "along_beam": ["source", "head", {"slot": "s"}],
+    }
+    with pytest.raises(ValueError, match=message):
+        parse_along_beam(setup, {"s": _device()})
+
+
+def test_layout_rejects_a_slot_using_an_inner_shell_name() -> None:
+    setup = {
+        "objects": {"head": {"shape": "ellipsoids", "shells": _SHELLS}},
+        "along_beam": ["source", "head", {"slot": "head.shell1"}],
+    }
+    with pytest.raises(
+        ValueError, match=r"conflict with ellipsoid shell volumes.*head\.shell1"
+    ):
+        parse_along_beam(setup, {"head.shell1": _device()})

@@ -76,7 +76,7 @@ $$f(\mathbf{r}) = \left[1 + (F - 1)\, e^{-d/\lambda}\right]_{d \le d_0} \cdot \e
 
 where $d = \min(z, l_z - z)$ is the distance to the two contacts ($\mu\text{m}$), $d_0$, $\lambda$, $F$ are `depth_um`, `profile_um`, `factor` of `interface` (one for electrons and one for holes; the first factor is $1$ for $d > d_0$), $\sigma$ is `lognormal_sigma`, and $g_c$ is the standard normal number of the cubic cell $c$ of side `cell_size_um`. $\exp(\sigma g - \sigma^2/2)$ has mean $1$ and leaves the mean trapping rate unchanged. $g_c$ is fixed within a cell, whichever cluster reaches it first.
 
-All random numbers come from streams derived from the job seed: the stochastic mode uses `stream("trap_electron")` and `stream("trap_hole")`; the $g_c$ of a cell is the first number of a stream named by the job seed, `spatial_variation.seed`, and the cell index. The results repeat for the same job seed; after `seed_generators` seeds anew, all are drawn anew.
+All random numbers come from generators derived by the [seed tree](#seed-tree) below: the stochastic mode uses the subprocess tags `("trap", "electron")` and `("trap", "hole")`; the $g_c$ of a cell is the first Gaussian number of `derive_seed(spatial_seed, "trap_cell", spatial_variation.seed, i, j, k)`, with `spatial_seed` and `seed` as described there. The results repeat for the same job seed; after `seed_generators` seeds anew, all are drawn anew.
 
 The spatial-variation and interface keys have no defaults in the code: when either option is enabled, all of its keys must be specified in the device file.
 
@@ -151,6 +151,25 @@ The 1D steady-state two-carrier multiplication integral is from Ref. [7]. Impact
 
 ## Algorithms
 
+### Seed Tree
+
+A job sets its job seed with `seed_generators(seed)`, and `current_seed()` returns it (`None` before that). Seeds are 63-bit positive integers in $[1, 2^{63}-1]$ derived transparently with `numpy.random.SeedSequence`, no longer by hashing: integers are encoded with their sign and strings with their byte length, without ambiguity, as the entropy. The two levels are
+
+$$\text{ev} = \texttt{event\_seed}(\text{slice\_seed},\ \text{event}), \qquad \text{sub} = \texttt{subprocess\_seed}(\text{ev},\ \text{tag}_1, \dots)$$
+
+where `slice_seed` is the job seed and `event` the event number. Each subprocess builds an independent generator backed by a 64-bit `numpy.random.Generator` (PCG64) via `generator_for_seed(sub)` (requiring no PyROOT and free of 32-bit seed limits), so different subprocesses of one event do not affect each other, and the same subprocess of different events does not either; with `diffusion=False` no drift subprocess generator is built.
+
+| Subprocess | Tags | Used by |
+| --- | --- | --- |
+| Native drift diffusion | `("drift", "electron")`, `("drift", "hole")` | the Gaussian step of `advance` |
+| Gain drift diffusion | `("gain_drift", "electron")`, `("gain_drift", "hole")` | the Gaussian step of gain clusters |
+| Stochastic trapping | `("trap", "electron")`, `("trap", "hole")` | trapping and lifetime draws of `stochastic_survivors` |
+| Gain stochastic trapping | `("gain_trap", "electron")`, `("gain_trap", "hole")` | trapping draws of gain clusters |
+| Diffusion alone | `("diffusion",)` | the 2D random walk of `collect_by_diffusion` |
+| Spatial cell | `derive_seed(spatial_seed, "trap_cell", spatial_variation.seed, i, j, k)` | the first Gaussian number of a cell $g_c$ |
+
+`write_induced_currents` and `write_laser_currents` take `seed` as `slice_seed` where given, and `current_seed()` otherwise, validating that `slice_seed` is a positive integer at most `2**63 - 1` before removing any existing output file; the file attribute `seed` and the dataset `event_seed` of `current.h5` record the integers actually used as plain `int64`. An advanced user who does not call `seed_generators` passes the `event_seed` of the file to `CalCurrent(..., seed=ev_seed)` to repeat that event bit for bit. When `seed` is passed explicitly and `spatial_seed` is omitted, `spatial_seed` is fixed to that `seed` and never reads the process-global `current_seed()`; repeating an event with spatial variation needs `spatial_seed=the file attribute seed` explicitly.
+
 ### Built-in Constants
 
 The table below lists all built-in physical constants and numerical step parameters in `drift.py`, `cal_current.py`, and `diffusion.py`. They are module constants with no corresponding keys in the device file; the step size is selected from the table by device dimension, the time window is set by the drift result (see the opening of "Induced Charge Binning"), and `max_drift_time` comes from a device-file key or an estimate (see step 1 of "Single-Step Advance and Stop Conditions"):
@@ -202,7 +221,7 @@ Starting from $(\mathbf{r}_0, t_0)$, a single cluster repeatedly calls `advance`
 4. **Low field check (`"low_field"`)**: compute field magnitude $E = \sqrt{E_x^2 + E_y^2 + E_z^2}$. If $E \le \text{min\_intensity}$, stop immediately and record `reason = "low_field"`.
 5. **Compute drift step**: read local doping $N_{\text{eff}} = \text{my\_f.get\_doping\_cached}(x, y, z)$ ($\text{cm}^{-3}$), call `mobility(T, N_eff, carriers, E)` for $\mu$ ($\text{cm}^2/(\text{V}\cdot\text{s})$), set polarity sign $s = +1$ (`carriers > 0`) or $-1$, and compute the drift displacement for fixed step $\Delta t$:
    $$\Delta \mathbf{r} = s\,\mu\,\mathbf{E}\,\Delta t \times 10^4 \quad [\mu\text{m}]$$
-6. **Add Gaussian thermal diffusion step**: if `diffusion=True`, compute per-axis standard deviation $\sigma$ ($\mu\text{m}$) from Eq. (3) and draw three independent $\mathcal{N}(0, \sigma^2)$ samples for $x, y, z$ from the dedicated random stream `stream("drift")`, adding them to $\Delta \mathbf{r}$. If `diffusion=False`, the random stream is not queried. `diffusion` is a constructor argument of `CalCurrent` with no corresponding device-file key: `write_induced_currents` always uses the default `True`, and `write_laser_currents` always passes `False`.
+6. **Add Gaussian thermal diffusion step**: if `diffusion=True`, compute per-axis standard deviation $\sigma$ ($\mu\text{m}$) from Eq. (3) and add three independent $\mathcal{N}(0, \sigma^2)$ samples for $x, y, z$ to $\Delta \mathbf{r}$, drawn from the generator of the subprocess `("drift", "electron")` or `("drift", "hole")`; without an event seed it falls back to `stream("drift")` (derived from the job seed if `seed_generators` was called, unseeded otherwise). If `diffusion=False`, no random number is queried. `diffusion` is a constructor argument of `CalCurrent` with no corresponding device-file key: `write_induced_currents` always uses the default `True`, and `write_laser_currents` always passes `False`.
 7. **Clip on exiting a device face (`"left_device"`)**: initialize the retained step fraction $f = 1.0$. For each axis $u \in \{x, y, z\}$ (device size $L_u$):
    - if $u + \Delta u < 0$, update $f \leftarrow \min(f, -u / \Delta u)$;
    - if $u + \Delta u > L_u$, update $f \leftarrow \min(f, (L_u - u) / \Delta u)$.
@@ -301,12 +320,12 @@ Before multiplying, `my_f.check_breakdown(my_d)` is called: the breakdown integr
 
 ### Diffusion-Only Collection
 
-`collect_by_diffusion(my_d, pairs, positions, window, step)` (`diffusion.py`) simulates pure diffusion collection of electrons in low-bias, field-free pixel sensors:
+`collect_by_diffusion(my_d, pairs, positions, window, step, *, seed=None, rng=None)` (`diffusion.py`) simulates pure diffusion collection of electrons in low-bias, field-free pixel sensors:
 
 1. **Validation and geometry precomputation**: requires `my_d.is_pixel` to be true and `e_width_x`, `e_width_y` ($\mu\text{m}$) to be defined on the device. Computes intra-pixel margins `low_x = (p_x - e_width_x)/2`, `low_y = (p_y - e_width_y)/2`, and the centered pixel-array origin `first_x = (l_x - x_ele_num * p_x)/2`, `first_y = (l_y - y_ele_num * p_y)/2`.
 2. **Zero-field mobility and step standard deviation**: takes effective doping $N_{\text{eff}} = \text{Donors} - \text{Acceptors}$ ($\text{cm}^{-3}$), calls `Material(material, mobility_model=mobility_model).cal_mobility(T, N_eff, -1, 0)` for zero-field electron mobility $\mu_n(0)$, and computes the Gaussian displacement standard deviation $\sigma$ ($\mu\text{m}$) for time step `step` ($\text{s}$) using Eq. (3).
 3. **Time binning**: sets step cap $K = \text{round}(\text{window} / \text{step})$, first-bin left edge $t_0 = \min_m t_m$, and latest creation time $t_{\max} = \max_m t_m$ ($0.0$ if no deposits). Helper `time_bin(t, t0, step)` computes $k = \lfloor q \rfloor$ for $q = (t - t_0)/\text{step}$, adding $1$ when $q - k > 1 - 10^{-9}$ to eliminate floating-point boundary error at integer steps. Total bin count is $n_{\text{bin}} = \text{time\_bin}(t_{\max}, t_0, \text{step}) + K + 1$.
-4. **2D random walk**: draws random numbers from dedicated random stream `stream("diffusion")` and iterates over each deposit cluster $(x, y, z, t, n_{\text{pairs}})$ satisfying $0 \le z \le l_z$, with starting bin $k_0 = \text{time\_bin}(t, t_0, \text{step})$, looping $k = 0, 1, \dots, K$:
+4. **2D random walk**: draws random numbers using `rng` when provided, else an independent generator seeded with `subprocess_seed(seed, "diffusion")` when `seed` is provided, else `stream("diffusion")` (derived from the job seed if `seed_generators` was called, unseeded otherwise), and iterates over each deposit cluster $(x, y, z, t, n_{\text{pairs}})$ satisfying $0 \le z \le l_z$, with starting bin $k_0 = \text{time\_bin}(t, t_0, \text{step})$, looping $k = 0, 1, \dots, K$:
    - if $0 < x < l_x$ and $0 < y < l_y$ does not hold, the cluster exits through a side face and terminates;
    - compute pixel indices $i = \lfloor (x - \text{first\_x}) / p_x \rfloor$, $j = \lfloor (y - \text{first\_y}) / p_y \rfloor$ and check whether the position falls strictly inside the pixel's central rectangular collection zone ($\text{low\_x} < x - \text{first\_x} - i p_x < p_x - \text{low\_x}$, similarly in $y$, with $0 \le i < N_x$ and $0 \le j < N_y$); on hit, add $n_{\text{pairs}}$ to bin $k_0 + k$ of pixel $i N_y + j$ and terminate;
    - otherwise update $x \leftarrow x + \mathcal{N}(0, \sigma^2)$, $y \leftarrow y + \mathcal{N}(0, \sigma^2)$.
@@ -329,7 +348,7 @@ Limitation: this model omits junction electric fields and drift, $z$-direction m
 
 - `Cluster` (`drift.py`): represents a single drifting carrier cluster, holding signed carrier count `carriers`, current coordinates `position` ($\mu\text{m}$), current time `t` ($\text{s}$), start time `start` ($\text{s}$), trajectory point list `path`, and stop reason `reason` (`None` while drifting), constructed via `Cluster.starting(x, y, z, t, carriers)`.
 - `Drifted` (`drift.py`): stores initial signed counts (`carriers`), trajectories (`paths`), stop reasons (`reasons`), and per-step signed average survival weights (`remaining`). When trapping or lifetime decay is active, `end_remaining` stores each cluster's signed count at its stop. Setting `keep_drift_paths=False` releases the paths and step weights while retaining the stop tallies.
-- `EventCurrents` (`currents.py`): single-event current output record containing event ID `event`, left edge of first bin `t0` ($\text{s}$), time-domain current matrix `current` (shape `(electrodes, bins)`, $\text{A}$), net electrode charges `charge` (shape `(electrodes,)`, $\text{C}$), initial pair count `pairs`, and optional fields `sensitive_pairs` and `carriers_without_field` written when drifting in a solved field. `read_currents` returns `Currents(electrodes, dt, events)` wrapping the entire file.
+- `EventCurrents` (`currents.py`): single-event current output record containing event ID `event`, left edge of first bin `t0` ($\text{s}$), time-domain current matrix `current` (shape `(electrodes, bins)`, $\text{A}$), net electrode charges `charge` (shape `(electrodes,)`, $\text{C}$), initial pair count `pairs`, optional fields `sensitive_pairs` and `carriers_without_field` written when drifting in a solved field, and the plain integer seed of the event `event_seed`. `read_currents` returns `Currents(electrodes, dt, events, seed)` wrapping the entire file, `seed` being the job seed.
 
 ## Interface
 
@@ -378,12 +397,14 @@ Written event by event via `append_currents`, storing only electrodes whose curr
 | --- | --- | --- | --- |
 | `electrodes` | string array | None | List of readout electrode names, ordered identically to columns of `charge` |
 | `dt` | `float64` | $\text{s}$ | Time-bin width (equal to `t_bin`) |
+| `seed` | `int64` (optional) | None | Job seed; written with a given `seed` or a seeded job, and the event seeds are derived from it |
 
 **Datasets**
 
 | Dataset | Shape and Type | Unit | Meaning |
 | --- | --- | --- | --- |
 | `event` | `(events,)`, `int64` | None | Event ID (`0` when written by `write_laser_currents`) |
+| `event_seed` | `(events,)`, `int64` (optional) | None | Plain integer seed of the event, `event_seed(seed, event)`; present with the `seed` attribute |
 | `t0` | `(events,)`, `float64` | $\text{s}$ | Left edge of the event's first time bin (equal to `t_start`) |
 | `count` | `(events,)`, `int64` | bins | Number of time bins for the event (equal to `n_bin`) |
 | `pairs` | `(events,)`, `float64` | pairs | Total input electron-hole pairs for the event (before avalanche multiplication) |
@@ -396,7 +417,7 @@ Written event by event via `append_currents`, storing only electrodes whose curr
 
 ### Plot Outputs
 
-`write_induced_currents(deposits_path, currents_path, my_d, my_f, plots=0, plot_path=None, detector=None)` reads the deposit file at `deposits_path` and writes currents to `currents_path`; with the default `plots=0`, no plots are drawn and `plot_path` need not be given. When `plots > 0`, the old figures in `<plot_path>` whose names start with `current_`, `drift_path_`, or `charge_per_electrode_` are removed first, then drift-path plots, current-waveform plots, and (for strip/pixel layouts) collected-charge plots are generated under `<plot_path>` for the first `plots` events, each name followed by the event number `<event>`, where the stage passes `current.plots` as `plots` and places `plot_path` inside the `current` node itself; `write_laser_currents` draws only current-waveform plots when `plot_path` is provided, with event number `0`.
+`write_induced_currents(deposits_path, currents_path, my_d, my_f, plots=0, plot_path=None, detector=None, *, seed=None)` reads the deposit file at `deposits_path` and writes currents to `currents_path`; `seed` is the job seed (defaulting to `current_seed()`) and is written to the file's `seed` attribute together with per-event `event_seed` values; with the default `plots=0`, no plots are drawn and `plot_path` need not be given. When `plots > 0`, the old figures in `<plot_path>` whose names start with `current_`, `drift_path_`, or `charge_per_electrode_` are removed first, then drift-path plots, current-waveform plots, and (for strip/pixel layouts) collected-charge plots are generated under `<plot_path>` for the first `plots` events, each name followed by the event number `<event>`, where the stage passes `current.plots` as `plots` and places `plot_path` inside the `current` node itself; `write_laser_currents` draws only current-waveform plots when `plot_path` is provided, with event number `0`.
 
 | Filename | Content | Unit |
 | --- | --- | --- |

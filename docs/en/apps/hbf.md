@@ -48,7 +48,7 @@ Run the `hbf` application directly, or write lists in scannable stage sections o
 raser hbf
 ```
 
-Experiment configuration is written in `work/hbf/config.json`, sectioned by stage. This scenario requires three types of components: a SiC AC-LGAD pixel device (detector component), a fusion α-particle source `fusion/pB11_alpha`, and a target-chamber-to-device flight-distance setup `target_chamber` (both energy deposition components); the setup `target_chamber` is selected in the `deposit` section, and its `source` block is `{"name": "fusion/pB11_alpha", "angle": 0}`. Only the sections relevant to this page are excerpted below; `examples/hbf/config.json` specifies all eight sections in full.
+Experiment configuration is written in `work/hbf/config.json`, sectioned by stage. This scenario requires three types of components: a SiC AC-LGAD pixel device (detector component), a fusion α-particle source `fusion/pB11_alpha`, and a target-chamber-to-device flight-distance setup `target_chamber` (both energy deposition components); the setup `target_chamber` is selected in the `deposit` section, and its `source` block is `{"name": "fusion/pB11_alpha"}`. Only the sections relevant to this page are excerpted below; `examples/hbf/config.json` specifies all eight sections in full.
 
 ```json
 {

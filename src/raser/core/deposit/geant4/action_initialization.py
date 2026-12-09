@@ -6,22 +6,26 @@ Description:  action_initialization.py
 '''
 
 from raser.core.deposit.geant4.g4ppyy_runtime import g4b
+from raser.core.deposit.source_pose import axis_and_plane
+
+from .event_action import GeneralEventAction
+from .nuclide_source import DecayStackingAction, NuclideGeneratorAction
+from .primary_generator_action import GeneralPrimaryGeneratorAction
+from .run_action import GeneralRunAction
+from .stepping_action import GeneralSteppingAction
 
 g4b.include("G4VUserActionInitialization.hh")
 
-from .run_action import GeneralRunAction
-from .event_action import GeneralEventAction
-from .stepping_action import GeneralSteppingAction
-from .primary_generator_action import GeneralPrimaryGeneratorAction
-from .nuclide_source import DecayStackingAction
-from .nuclide_source import NuclideGeneratorAction
-from .nuclide_source import axis_and_plane
-
 class GeneralActionInitialization(g4b.G4VUserActionInitialization):
     def __init__(self, par_in, par_out, par_randx, par_randy, par_type, par_energy,
-                 records, windows, tree, coincidence_window_ns, geant4_model, particles=None, nuclides=None, recorded_events=None,):
+                 records, windows, tree, coincidence_window_ns, geant4_model, particles=None, nuclides=None, recorded_events=None, seed=None, start_event=0, event_seed=None):
         super().__init__()
         self.particles = particles
+        # seed: the seed of the job, which each event derives its own event_seed
+        # from; event_seed replays one event from that plain integer seed
+        self.seed = seed
+        self.start_event = int(start_event)
+        self.event_seed = event_seed
         # nuclides: what NuclideGeneratorAction takes, for a source of nuclides
         self.nuclides = nuclides
         # recorded_events: the run stops when this many events are recorded
@@ -45,10 +49,21 @@ class GeneralActionInitialization(g4b.G4VUserActionInitialization):
         self.actions = []
 
     def Build(self):
+        stacking_action = None
         if self.nuclides is not None:
-            primary_action = NuclideGeneratorAction(**self.nuclides)
+            primary_action = NuclideGeneratorAction(
+                **self.nuclides,
+                seed=self.seed,
+                start_event=self.start_event,
+                event_seed=self.event_seed,
+            )
+            axis, first, second = axis_and_plane(
+                self.nuclides["par_in"], self.nuclides["par_out"]
+            )
             stacking_action = DecayStackingAction(
-                *axis_and_plane(self.nuclides["par_in"], self.nuclides["par_out"]),
+                axis,
+                first,
+                second,
                 self.nuclides["cone"],
             )
             self.actions.append(stacking_action)
@@ -61,7 +76,10 @@ class GeneralActionInitialization(g4b.G4VUserActionInitialization):
                                                         self.par_type,
                                                         self.par_energy,
                                                         self.geant4_model,
-                                                        self.particles,)
+                                                        self.particles,
+                                                        seed=self.seed,
+                                                        start_event=self.start_event,
+                                                        event_seed=self.event_seed,)
         self.actions.append(primary_action)
         self.SetUserAction(primary_action)
         # global myRA_action
@@ -69,7 +87,9 @@ class GeneralActionInitialization(g4b.G4VUserActionInitialization):
         self.actions.append(myRA_action)
         self.SetUserAction(myRA_action)
         myEA = GeneralEventAction(myRA_action, self.records, self.windows, self.tree,
-                                  self.coincidence_window_ns, self.recorded_events,)
+                                  self.coincidence_window_ns, self.recorded_events,
+                                  seed=self.seed, event_seed=self.event_seed,
+                                  stacking_action=stacking_action,)
         self.actions.append(myEA)
         self.event_action = myEA
         self.SetUserAction(myEA)

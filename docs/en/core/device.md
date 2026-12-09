@@ -140,6 +140,7 @@ Users can configure the device JSON keys listed in the tables below; vacuum perm
 | `material` | None (required for parallel-plate `capacitance` branch and downstream) | None | Semiconductor material: `"Si"`, `"SiC"`, `"Diamond"`, or `"GaN"`; the parallel-plate branch passes it to `Material(material)` in [model.md](model.md), where relative permittivity is defined only for `"Si"`, `"SiC"`, and `"Diamond"`, so `"GaN"` devices must provide `capacitance_pF` |
 | `l_x`, `l_y`, `l_z` | None (required) | $\mu\text{m}$ | Full detector dimensions along $x$, $y$, and $z$ ($z$ is thickness), used to construct `bound`, default electrode sizes, and default depletion depth |
 | `direct_edep` | Ordinary device if omitted | None | Set to `true` to record energy deposits directly. Electrode layout must be `"pad"` |
+| `metal_layers` | None (optional) | $\mu\text{m}$ | `Detector` validates the layers and computes their local centers. The original entries remain in `device_dict`. See [detector components](../components/device.md). |
 | `electrodes` | `"pad"` | None | Readout electrode layout: `"pad"`, `"strip"`, or `"pixel"` |
 | `read_ele_num` | `1` for `"pad"`; `x_ele_num * y_ele_num` for `"pixel"` | count | Total number of readout electrodes; required for `"strip"` layout (forbidden in JSON for `"pad"` and `"pixel"` layouts) |
 | `x_ele_num`, `y_ele_num` | `1, 1` for `"pad"`; `read_ele_num, 1` for `"strip"` | count | Number of readout electrodes along $x$ and $y$; required for `"pixel"` layout (forbidden in JSON for `"pad"` and `"strip"` layouts) |
@@ -201,13 +202,13 @@ The device file has no `mesh` section: geometry (layer thicknesses, materials, a
 | `ITk-md8` | Si `planar` device |
 | `ITk-Si-strip` | Si `strip` device |
 | `LBNL-SiC-AC-LGAD` | SiC `lgad_pixel` device; LBNL / NCSU / BNL collaboration (T. Yang et al., `arXiv:2610.27535`; IEEE Electron Device Lett. 46 (2025) 845) |
-| `MIM-Diamond` | Diamond `planar` device; draft of a real in-group sample (peiyao), sample and part number still to be filled in |
 | `NJU-PiN` | SiC `planar` device |
 | `SCIPP-DJ-LGAD-3x3-pixel` | Si `lgadpixel` device, 3×3 array of SCIPP DJ-LGAD pixels (pitch `20 × 20 um`, extrapolated from the 1D design to a 3D pixel); the 3D mesh depends on the external `.msh` file `SCIPP-DJ-LGAD-3x3-pixel.msh` (not shipped with the library) |
 | `SICAR-1` | SiC `lgad` device |
 | `SICAR-1-PiN` | SiC `planar` device |
 | `SiC_DC-RSD_strip` | SiC `lgadstrip` device |
 | `SCIPP-DJ-LGAD-3-strip` | Si `lgadstrip` device, 3-channel SCIPP DJ-LGAD strip detector (pitch `20 um`, extrapolated from the 1D design to a 2D strip layout) |
+| `Su2020-Diamond` | Diamond `planar` device; single-crystal diamond with double-sided gold contacts ($4600 \times 4600 \times 300\ \mu\text{m}$, $4000 \times 4000 \times 0.15\ \mu\text{m}$ Au on both faces, default bottom bias `+200 V`, K. Su et al., *Appl. Phys. Lett.* 116, 092104 (2020)) |
 | `TAICHU3` | Si `pixel` device; no built-in solver mesh is configured |
 
 ### Input/Output Files and Plot Outputs

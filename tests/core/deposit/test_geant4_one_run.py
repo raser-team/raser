@@ -24,7 +24,6 @@ BEAM = {"kind": "beam", "par_type": "pi-", "par_energy": 10000.0}
 # the beam crosses the device of the slot "first", then that of "second"
 SETUP = {
     "geant4_model": "device", "world": "G4_Galactic", "maxstep": 2, "objects": {},
-    "source": {"angle": 0},
     "along_beam": ["source", {"gap": 500}, {"slot": "first"}, {"gap": 500}, {"slot": "second"}],
 }
 

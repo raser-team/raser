@@ -8,6 +8,7 @@ from functools import partial
 
 from raser.components.loader import load_component
 from raser.components.loader import read_g4setup
+from raser.core.deposit.source_pose import SOURCE_PLACEMENT_KEYS, source_points
 from raser.lifecycle.experiment import ONE
 from raser.lifecycle.experiment import Experiment
 from raser.lifecycle.slices import Shared
@@ -88,12 +89,13 @@ IN_FILE = {"field.voltage": "device.bias.voltage", "deposit.g4setup.source": "g4
 
 def source_of(g4setup: dict) -> dict:
     """The source the g4setup names: the file of its source component, whose
-    keys the keys of the source block of the g4setup other than name and angle
-    replace."""
+    keys the source block of the g4setup replaces except for name and world
+    placement."""
+    source_points(g4setup)
     block = g4setup.get("source", {})
     if "name" not in block:
         raise ValueError(f"the g4setup {g4setup.get('name')!r} has no source.name: it names the source component")
-    keys = {key: value for key, value in block.items() if key not in ("name", "angle")}
+    keys = {key: value for key, value in block.items() if key not in ("name", *SOURCE_PLACEMENT_KEYS)}
     return {**load_component("source", block["name"])[1], **keys}
 
 

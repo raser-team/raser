@@ -6,7 +6,7 @@
 flowchart LR
     FILE["器件文件 (.json)"] --> DET["Detector 器件对象 (core/device)"]
     DET -- "doping, bias, temperature, area_factor, default_dimension / field_dimension, read_out_contact, irradiation, material, mobility_model, enable_gain, avalanche_model" --> FLD["field"]
-    DET -- "l_x, l_y, l_z, material" --> DEP["deposit"]
+    DET -- "l_x, l_y, l_z, material, metal_layers" --> DEP["deposit"]
     DET -- "read_out_contact, electrodes, irradiation, enable_trapping, trapping_model, enable_gain, avalanche_model, mobility_model, material, temperature" --> CUR["current"]
     DET -- "capacitance_pF, undepleted_resistance_ohm, undepleted_capacitance_pF, bias, read_out_contact" --> RDO["readout"]
     FLD -- "电场、权重势、俘获率、导电标志" --> CUR
@@ -64,6 +64,7 @@ flowchart LR
 | `material` | 无（必填） | 无 | 半导体材料名，取 `"Si"`、`"SiC"`、`"Diamond"`（传入 [`core/model`](../core/model.md) 的 `Material` 及 [`core/deposit`](../core/deposit.md)）或 `"GaN"`（HEMT 输运分支） |
 | `direct_edep` | 省略（常规器件） | 无 | 只允许写 `true`（写其他值抛 `ValueError`）；为 `true` 时器件直接记录 Geant4 沉积能量（电离对数为 `0`），电极布局须为 `"pad"`，可省略 `bias` 与 `default_dimension`（即使写出也忽略，`voltage`、`dimension` 均为 `None`），并被 `field`、`current`、`readout` 拒绝 |
 | `l_x`, `l_y`, `l_z` | 无（必填） | `um` | 探测器沿 $x$、$y$、$z$ 方向的全尺寸，$z$ 为厚度方向 |
+| `metal_layers` | 无（可选） | `um` | 敏感体两面的矩形金属层。每条记录给出 `name`、`material`、`size: [lx, ly, lz]` 和 `offset: [ox, oy]`，偏移相对于本面的中心。 |
 | `electrodes` | `"pad"` | 无 | 读出电极排布方式，取 `"pad"`、`"strip"` 或 `"pixel"`，由 `LAYOUT_KEYS` 校验专属键 |
 | `read_ele_num` | `"pad"` 为 `1`，`"pixel"` 为 `x_ele_num * y_ele_num` | 个 | 读出电极总数，`"strip"` 布局必填 |
 | `x_ele_num`, `y_ele_num` | `"pad"` 为 `1, 1`，`"strip"` 为 `read_ele_num, 1` | 个 | $x$、$y$ 方向的读出电极数，`"pixel"` 布局必填 |
@@ -164,6 +165,8 @@ flowchart LR
 
 `GeneralDetectorConstruction`（`detector_construction.py`）读取 `l_x`、`l_y`、`l_z`（单位 `um`）和 `material`（支持 `"Si"`、`"SiC"`、`"Diamond"`），在 Geant4 世界中心构建名为 `"Device"` 的长方体实体，占据 $x \in [-l_x/2, l_x/2]$、$y \in [-l_y/2, l_y/2]$、$z \in [0, l_z]$，原点位于顶面中心（细节见 [`deposit.md`](deposit.md)）。直线最小电离径迹（`mip_deposits`）、激光注入（`LaserInjection`）与电离对转化（`ionized_pairs`）同样读取这四个键，确定器件空间边界、材料平均电离能、Fano 因子与带间吸收系数表。
 
+`metal_layers.front` 从敏感面 `z=0` 向负方向堆叠，`back` 从 `z=l_z` 向正方向堆叠。两面列表均可省略，第一层与敏感体贴合。每层尺寸必须为有限正数，偏移必须有限，矩形投影必须处于器件面内，名称在两面之间也必须唯一。Geant4 用 `槽位:层名` 命名体积，材料取 NIST 或装置中定义的材料。金属参与粒子输运和重叠检查，只有敏感体记录沉积并计算电离产对。器件场仍从 `mesh` 与接触配置求解。GDML 装置拒绝带此键的器件。
+
 ### `current` 环节（`stages/current`、`core/current`）
 
 1. **通道命名与权重势平移（`cal_current.py`）**：`electrode_names(read_out_contact, read_ele_num)` 在 `len(read_out_contact) == read_ele_num` 时直接取各项 `"name"`，在 `len(read_out_contact) == 1` 时生成 `"<name>1"` 至 `"<name><read_ele_num>"`。配合 `electrodes`（`"pad"`、`"strip"` 或 `"pixel"`）及 `x_ele_num`、`y_ele_num`、`p_x`、`p_y`（`um`）定出居中电极阵列范围。`read_out_contact` 列出全部电极时，每个通道用各自的权重势计算 Shockley-Ramo 感应电荷；只列 1 个电极并重复排布时，`electrodes_near` 按载流子轨迹起点所在电极编号 $(i_x, i_y)$，把第 `0` 号权重势平移到 $i \in [\max(i_x - s_x, 0),\, \min(i_x + s_x, N_x - 1)]$、$j \in [\max(i_y - s_y, 0),\, \min(i_y + s_y, N_y - 1)]$ 的近邻电极（其中 $s_x$ 取场对象 `cells_either_side` 或 `x_span`，$s_y$ 取 `y_span`）。
@@ -188,7 +191,7 @@ flowchart LR
 
 ## 库里有哪些组件
 
-`components/device/` 包含以下 22 个探测器组件：
+`components/device/` 包含以下 23 个探测器组件：
 
 | 组件名 | 说明 | 出处 | 适用的器件或实验 |
 | --- | --- | --- | --- |
@@ -207,7 +210,8 @@ flowchart LR
 | `ITk-Si-strip` | Si `strip` 器件（$96791 \times 48000 \times 305\ \mu\text{m}$，$1282$ 条，间距 $75.5\ \mu\text{m}$，配 `"XingChen"` 辐照模型） | ATLAS ITk 硅微条探测器（组件型号 `ITk-Si-strip`） | |
 | `LBNL-SiC-AC-LGAD` | SiC `lgad_pixel` 器件（$1000 \times 1000 \times 75.8\ \mu\text{m}$，1D 场；阻性层切成 $20 \times 20$ 个 $50\ \mu\text{m}$ 的 RC 格点，4 个 $100\ \mu\text{m}$ 电极经 $0.3\ \mu\text{m}$ 氧化层交流耦合，间距 $500\ \mu\text{m}$，外圈接地） | LBNL / NCSU / BNL 合作：T. Yang et al., `arXiv:2610.27535`；层结构见 IEEE Electron Device Lett. 46 (2025) 845, doi:10.1109/LED.2025.3548509；文献值：P++ 层 $0.3\ \mu\text{m}$、$10^{20}\ \text{cm}^{-3}$，增益层 $0.5\ \mu\text{m}$、标称 $4 \times 10^{17}\ \text{cm}^{-3}$，漂移层 $75\ \mu\text{m}$、约 $2 \times 10^{14}\ \text{cm}^{-3}$；文献实测值：$500\ \text{V}$ 下增益 7 到 8。库里取的值：增益层的施主取 $3.6 \times 10^{17}\ \text{cm}^{-3}$，是标称值的 90%；这个比例是假设，文献没有给出激活浓度的实测值。取它的理由是算出来的：用 Hatakeyama 系数，标称值在约 $330\ \text{V}$ 就击穿，而 $3.6 \times 10^{17}\ \text{cm}^{-3}$ 在 $500\ \text{V}$ 给体区产生的电子空穴对 6.7 倍的增益。估算值：阻性层方阻 $630\ \Omega$ 按掺杂估算，未有实测；缓冲层 $10^{18}\ \text{cm}^{-3}$、衬底 $10^{19}\ \text{cm}^{-3}$、氧化层相对介电常数 3.9 是假设 | [`signal`](../bench/signal.md)：`raser signal LBNL-SiC-AC-LGAD`，电流按 RC 格点给出，读出在四个电极上 |
 | `NJU-PiN` | SiC `planar` 器件（$5000 \times 5000 \times 100\ \mu\text{m}$，1D/2D） | 南京大学（NJU）4H-SiC PiN（组件型号 `NJU-PiN`） | [`signal`](../bench/signal.md)、[`tct`](../bench/tct.md) 碳化硅示例器件；[`bmos`](../apps/bmos.md) |
-| `MIM-Diamond` | Diamond `planar` 器件（$4500 \times 4500 \times 500\ \mu\text{m}$，2D，`area_factor` 为垂直于求解平面的长度 $l_y = 0.45\ \text{cm}$，金属–本征金刚石–金属，顶电极 $+300\ \text{V}$，配 `"CommonDefect"` 本底缺陷） | 金属–本征金刚石–金属平板示例（参数为教学起点） | [`signal`](../bench/signal.md)，装置 `mim_diamond_gold` |
+| `pCT_tracker` | Si `pixel` 器件（`88008 × 349980 × 400 um`、`386 × 1535` 像素、两个方向的间距均为 `228 um`，像素阵列覆盖整个横截面） | 头模追踪器模型 | [`head_phantom`](deposit.md) 的六个追踪器槽位 |
+| `Su2020-Diamond` | 单晶 CVD 金刚石（4600 × 4600 × 300 µm），双面居中 Au（4000 × 4000 × 0.15 µm），底电极 +200 V，顶电极读出。2D 截面两侧各有 300 µm 自由绝缘边，`area_factor = 0.4 cm` 为电极垂直于截面的宽度。 | [Su 等，APL 116, 092104 (2020)](https://doi.org/10.1063/1.5135105) | 通用槽位使用 `facing: "downstream"`，从顶电极一侧入射 |
 | `SCIPP-DJ-LGAD-3x3-pixel` | Si `lgadpixel` 器件，3×3 阵列 SCIPP DJ-LGAD 像素（间距 $20 \times 20\ \mu\text{m}$；由一维设计外推为三维像素）；三维网格依赖外部 Gmsh 文件 `SCIPP-DJ-LGAD-3x3-pixel.msh`（不在库中），物理组名为 `SCIPP-DJ-LGAD-3x3-pixel` | Y. Zhao, S. Ayyoub et al., *J. Phys. Conf. Ser.* 2374 (2022) 012171, `arXiv:2101.00511` | |
 | `SICAR-1` | SiC `lgad` 器件（$1000 \times 1000 \times 32.5\ \mu\text{m}$，1D） | SICAR-1 4H-SiC LGAD（组件型号 `SICAR-1`） | |
 | `SICAR-1-PiN` | SiC `planar` 器件（$1000 \times 1000 \times 50\ \mu\text{m}$，1D） | SICAR-1 4H-SiC PiN（组件型号 `SICAR-1-PiN`） | |

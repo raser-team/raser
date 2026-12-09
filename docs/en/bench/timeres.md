@@ -35,7 +35,7 @@ Eq. (2) is implemented by [`stages/analysis`](../stages/analysis.md) calling `co
 
 ### `time_resolution` Setup Geometry
 
-By default, `timeres` loads the Geant4 setup `time_resolution` (`src/raser_bench/timeres/components/deposit/time_resolution.py`, see [energy deposition components (`components/deposit`)](../components/deposit.md)). The world material is vacuum `"G4_Galactic"`, centered at the midpoint of the `along_beam` line with half-side at least `WORLD_HALF_SIDE = 25000` $\mu\text{m}$. The setup's `source` block is `{"name": "decay/Sr90", "angle": 0}`, and this $\beta$ source carries a copper collimator (`par_radius = 0`; see [`../components/deposit.md`](../components/deposit.md)), so the world coordinate origin $(0, 0, 0)$ lies at the center of the collimator exit plane, the $z$ axis points downstream along the collimator bore axis, the collimator body lies on the $z < 0$ side, and the incidence angle is `angle = 0` $\text{degree}$.
+By default, `timeres` loads the Geant4 setup `time_resolution` (`src/raser_bench/timeres/components/deposit/time_resolution.py`, see [energy deposition components (`components/deposit`)](../components/deposit.md)). The world material is vacuum `"G4_Galactic"`, centered at the midpoint of the `along_beam` line with half-side at least `WORLD_HALF_SIDE = 25000` $\mu\text{m}$. The setup's `source` block is `{"name": "decay/Sr90"}`, and this $\beta$ source carries a copper collimator (`par_radius = 0`; see [`../components/deposit.md`](../components/deposit.md)), so the world coordinate origin $(0, 0, 0)$ lies at the center of the collimator exit plane, the $z$ axis points downstream along the collimator bore axis, the collimator body lies on the $z < 0$ side.
 
 The setup uses `along_beam` to arrange, starting from the source along $+z$, an aluminum foil `Al`, the reference device (slot `ref`), an upper PCB `pcb1` with a centered circular hole, the DUT (slot `dut`), and a lower PCB `pcb2` with a centered circular hole:
 
@@ -145,7 +145,7 @@ The experiment directory `<project>/timeres/config.json` stores settings section
 | `field.voltage` | `200.0` (uses bias from the DUT device file if set to `null`) | $\text{V}$ | DUT bias voltage |
 | `field.irradiation_flux` | `null` (uses irradiation fluence from the device file, or `0` if the device file has no irradiation block) | $\text{cm}^{-2}$ | DUT irradiation fluence ($1\ \text{MeV}$ neutron-equivalent fluence) |
 | `deposit.g4setup` | `"time_resolution"` | None | Geant4 setup component name or path; the setup's `source` block names the source it uses |
-| `deposit.g4setup.source` | not written (`"decay/Sr90"` from `time_resolution`) | None | Replaces the whole source: radioactive source or beam component name or path; the setup's `angle` is kept |
+| `deposit.g4setup.source` | not written (`"decay/Sr90"` from `time_resolution`) | None | Replaces the whole source: radioactive source or beam component name or path; the setup's `at` and `towards` is kept |
 | `deposit.events_per_job` | `10000` | events | Number of valid deposited events to record per job (mutually exclusive with `deposit.generated_per_job`) |
 | `deposit.generated_per_job` | `null` (unused) | events | Total number of events generated from the source per job (mutually exclusive with `deposit.events_per_job`) |
 | `deposit.generated_limit` | `10000000` | events | Maximum number of generated source events allowed to reach `events_per_job` |

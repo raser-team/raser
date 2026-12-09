@@ -1,0 +1,32 @@
+{
+    "det_name" : "pCT_tracker",
+    "det_model" : "pixel",
+    "electrodes" : "pixel",
+    "material" : "Si",
+
+    "l_x" : 88008,
+    "l_y" : 349980,
+    "l_z" : 400,
+
+    "p_x" : 228.0,
+    "p_y" : 228.0,
+    "x_ele_num" : 386,
+    "y_ele_num" : 1535,
+
+    "doping":{
+        "Acceptors" : "1e12",
+        "Donors" : "0"
+    },
+
+    "bias" : {
+        "electrode" : "top",
+        "voltage" : -200
+    },
+
+    "temperature" : 300.0,
+    "weighting_series_terms" : 20,
+
+    "area_factor" : 1,
+    "default_dimension" : 3,
+    "read_out_contact" : [{"x_span":1, "y_span":1, "name":"top"}]
+}

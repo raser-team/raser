@@ -1,4 +1,3 @@
-import math
 from types import SimpleNamespace
 
 import pytest
@@ -7,10 +6,12 @@ from raser.core.deposit.along_beam import parse_along_beam
 from raser.core.deposit.generation import GENERATED_LIMIT
 from raser.core.deposit.simulate_deposits import simulate_deposits
 from raser.core.deposit.simulate_deposits import g4_configuration
+from raser.core.deposit.simulate_deposits import layout_of
 from raser.core.deposit.simulate_deposits import generated_fraction
-from raser.core.deposit.simulate_deposits import tilted
 from raser.core.deposit.simulate_deposits import world_half_side
 from raser.core.deposit.simulate_deposits import WORLD_HALF_SIDE
+from raser.core.deposit.source_pose import axis_and_plane
+from raser.stages.chain import source_of
 
 SOURCE = {
     "name": "pion",
@@ -28,7 +29,6 @@ G4SETUP = {
     "maxstep": 2,
     "g4_vis": False,
     "par_energy": 5.0,
-    "source": {"angle": 0},
     "along_beam": ["source", {"gap": 1000}, {"slot": "Device"}],
 }
 SLAB = SimpleNamespace(l_x=100.0, l_y=100.0, l_z=50.0, material="Si", direct_edep=False)
@@ -156,96 +156,98 @@ def test_toy_mip_takes_the_step_limit_of_the_g4setup() -> None:
     assert len(coarse.events[0].e) == 6
 
 
-def test_par_angle_turns_the_source_about_where_it_enters_the_device() -> None:
-    # 50 um thick; the source comes along +z and enters the front face at (0, 0, 1000)
-    setup = {**G4SETUP, "source": {"angle": 60}}
-    layout = _layout(setup)
-    placed = _configuration(setup=setup)
-    turned = tilted(placed, layout)
-    assert turned["par_in"] == pytest.approx(
-        [-1000 * math.sin(math.radians(60)), 0, 500]
-    )
-    assert turned["par_out"] == pytest.approx([0, 0, 1000])
-    assert placed["par_in"] == [0, 0, 0]
-    # a source 0.5 um in front of the face stays in front of it at any angle
-    close = {"par_in": [0, 0, 999.5], "par_out": [0, 0, 1500], "par_angle": 80}
-    assert tilted(close, layout)["par_in"][2] < 1000.0
-    with pytest.raises(ValueError, match="neither face"):
-        tilted(
-            {"par_in": [0, 0, 1020], "par_out": [0, 0, 1500], "par_angle": 30}, layout
-        )
-
-
-def test_par_angle_turns_about_the_front_face_of_a_slot_that_faces_downstream() -> None:
+def test_world_source_can_aim_back_through_tilted_slots():
     setup = {
         **G4SETUP,
-        "along_beam": [
-            "source",
-            {"gap": 1000},
-            {"slot": "Device", "facing": "downstream"},
-        ],
-    }
-    layout = _layout(setup)
-    # the front face of the device is the one at the back: the pivot is at z = 1050
-    turned = tilted(
-        {"par_in": [0, 0, 0], "par_out": [0, 0, 1050], "par_angle": 90}, layout
-    )
-    assert turned["par_in"] == pytest.approx([-1050, 0, 1050])
-    assert turned["par_out"] == pytest.approx([0, 0, 1050])
-
-
-def test_a_g4setup_with_more_than_one_slot_tilts_no_source() -> None:
-    setup = {
-        **G4SETUP,
-        "along_beam": ["source", {"gap": 1000}, {"slot": "ref"}, {"slot": "dut"}],
-    }
-    layout = _layout(setup, {"ref": SLAB, "dut": SLAB})
-    with pytest.raises(ValueError, match="a multi-slot g4setup tilts no source"):
-        tilted({"par_in": [0, 0, 0], "par_out": [0, 0, 1000], "par_angle": 10}, layout)
-    # an angle of 0 is no tilt, whatever the slots
-    straight = {"par_in": [0, 0, 0], "par_out": [0, 0, 1000], "par_angle": 0}
-    assert tilted(straight, layout) is straight
-
-
-@pytest.mark.parametrize("axis", ["rotation_x", "rotation_y"])
-def test_a_tilted_slot_refuses_a_nonzero_source_angle(axis) -> None:
-    setup = {
-        **G4SETUP,
-        "source": {"angle": -30},
-        "slots": {"Device": {axis: 10}},
-    }
-    with pytest.raises(ValueError, match=r"slot 'Device' is tilted: source\.angle"):
-        simulate_deposits(DEVICES, SOURCE, setup, 1, 0, WINDOWS, "all", None)
-
-    straight = {**setup, "source": {"angle": 0}}
-    configuration = _configuration(setup=straight)
-    assert tilted(configuration, _layout(straight)) is configuration
-
-
-def test_multi_slot_toy_mip_refuses_a_tilted_slot_with_nonzero_source_angle() -> None:
-    setup = {
-        **G4SETUP,
-        "source": {"angle": 20},
+        "source": {"at": [0, 0, 80000], "towards": [0, 0, 1000]},
         "along_beam": [
             "source",
             {"gap": 1000},
             {"slot": "ref"},
-            {"gap": 1000},
-            {"slot": "dut", "rotation_y": 45},
+            {"slot": "dut", "rotation_y": 30},
         ],
     }
-    devices = {"ref": SLAB, "dut": SLAB}
-    windows = {"ref": (None, None), "dut": (None, None)}
-    toy = {"kind": "toy_mip", "landau_sampling": False}
+    layout = _layout(setup, {"ref": SLAB, "dut": SLAB})
+    placed = g4_configuration(SOURCE, setup, layout, 1, {}, "any", None)
+    assert placed["par_in"] == [0, 0, 80000]
+    assert placed["par_out"] == [0, 0, 1000]
+    assert world_half_side(layout, placed) > 80000
+    assert axis_and_plane(placed["par_in"], placed["par_out"]) == (
+        [0, 0, -1],
+        [1, 0, 0],
+        [0, -1, 0],
+    )
 
-    with pytest.raises(
-        ValueError,
-        match=(
-            r"slot 'dut' is tilted: source\.angle cannot be combined with "
-            r"slot rotation_x/rotation_y"
-        ),
-    ):
-        simulate_deposits(devices, toy, setup, 1, 0, windows, "all", None)
+
+@pytest.mark.parametrize(
+    "placement",
+    [
+        {"at": [0, 0, 0]},
+        {"at": [0, 0, 0], "towards": [0, 0, 0]},
+        {"at": [0, 0, 0], "towards": [0, 1]},
+        {"at": [0, 0, 0], "towards": [0, 0, float("inf")]},
+        {"at": [False, 0, 0], "towards": [0, 0, 1]},
+    ],
+)
+def test_source_rejects_two_points_without_a_finite_axis(placement):
+    with pytest.raises(ValueError, match=r"source\.(at|towards)"):
+        _configuration(setup={**G4SETUP, "source": placement})
+
+
+@pytest.mark.parametrize("angle", [0, -30])
+@pytest.mark.parametrize("kind", ["beam", "toy_mip"])
+def test_legacy_angle_fails_before_transport(angle, kind):
+    setup = {**G4SETUP, "source": {"angle": angle}}
+    with pytest.raises(ValueError, match=r"source\.angle has been removed.*source\.at"):
+        simulate_deposits(DEVICES, {"kind": kind}, setup, 1, 0, WINDOWS, "all", None)
+
+
+def test_gdml_requires_both_world_points():
+    placement = {"at": [0, 0, -1000]}
+    setup = {"geant4_model": "gdml_import", "source": placement}
+    layout = layout_of(DEVICES, setup)
+    with pytest.raises(ValueError, match="give both"):
+        g4_configuration(SOURCE, setup, layout, 1, WINDOWS, "all", None)
+    placement["towards"] = [0, 0, 0]
+    assert g4_configuration(SOURCE, setup, layout, 1, WINDOWS, "all", None)[
+        "par_in"
+    ] == [0, 0, -1000]
+
+
+def test_source_resolution_keeps_only_particle_settings():
+    setup = {
+        "source": {
+            "name": "decay/Am241",
+            "at": [0, 0, 1000],
+            "towards": [0, 0, 0],
+            "par_cone": 2,
+        }
+    }
+    source = source_of(setup)
+    assert source["nuclides"] == [[95, 241]]
+    assert source["par_cone"] == 2
+    assert not {"at", "towards", "angle"}.intersection(source)
+    with pytest.raises(ValueError, match="belong to the g4setup"):
+        _configuration({**SOURCE, "particles": [{"at": [0, 0, 0]}]})
+
+
+def test_explicit_toy_mip_ray_runs_backwards_in_the_device():
+    setup = {**G4SETUP, "source": {"at": [10, 0, 2000], "towards": [10, 0, 1000]}}
+    result = simulate_deposits(
+        DEVICES,
+        {"kind": "toy_mip", "landau_sampling": False},
+        setup,
+        1,
+        0,
+        WINDOWS,
+        "all",
+        None,
+        fano=False,
+    )
+    (event,) = result.events
+    assert event.x == pytest.approx([60] * len(event.x))
+    assert event.z == sorted(event.z, reverse=True)
+    assert event.z[0] > 45 and event.z[-1] < 5
 
 
 def test_every_particle_takes_from_the_source_what_it_does_not_give() -> None:
@@ -254,12 +256,11 @@ def test_every_particle_takes_from_the_source_what_it_does_not_give() -> None:
     assert first["par_in"] == [0, 0, 0] and first["par_energy"] == 1000.0
     assert second["par_in"] == [30, 0, 0] and second["par_energy"] == 80.0
     assert second["par_out"] == [30, 0, 1000] and second["par_type"] == "pi-"
-    # par_angle turns the points of the particles with those of the source
-    setup = {**G4SETUP, "source": {"angle": 90}}
-    placed = _configuration(source, setup)
-    assert tilted(placed, _layout(setup))["particles"][1]["par_in"] == pytest.approx(
-        [-1000, 0, 970]
-    )
+    # At +x incidence the local x/y axes are world +y/+z.
+    setup = {**G4SETUP, "source": {"at": [-1000, 0, 1050], "towards": [0, 0, 1050]}}
+    placed = _configuration(source, setup)["particles"][1]
+    assert placed["par_in"] == [-1000, 30, 1050]
+    assert placed["par_out"] == [0, 30, 1050]
 
 
 def _wide(side_x, side_y=100.0, l_z=50.0):

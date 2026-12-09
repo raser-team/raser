@@ -76,7 +76,7 @@ $$f(\mathbf{r}) = \left[1 + (F - 1)\, e^{-d/\lambda}\right]_{d \le d_0} \cdot \e
 
 其中 $d = \min(z, l_z - z)$ 为到两个接触面的距离（$\mu\text{m}$），$d_0$、$\lambda$、$F$ 为 `interface` 的 `depth_um`、`profile_um`、`factor`（电子、空穴各一个；$d > d_0$ 时第一个因子为 $1$）；$\sigma$ 为 `lognormal_sigma`，$g_c$ 为边长 `cell_size_um` 的立方体单元 $c$ 的标准正态数。$\exp(\sigma g - \sigma^2/2)$ 的均值为 $1$，不改变平均俘获率。同一单元内的 $g_c$ 固定，与团簇到达的先后无关。
 
-随机数都从按作业种子派生的流中取：随机模式用 `stream("trap_electron")`、`stream("trap_hole")`；单元的 $g_c$ 取自以作业种子、`spatial_variation.seed` 与单元编号命名的流的第一个数。同一作业种子下结果可复现；`seed_generators` 重新播种后全部重新抽取。
+随机数都从按[随机种子树](#随机种子树)的规则派生的生成器中取：随机模式用子过程标签 `("trap", "electron")`、`("trap", "hole")`；单元的 $g_c$ 取自 `derive_seed(spatial_seed, "trap_cell", spatial_variation.seed, i, j, k)` 的第一个高斯数，`spatial_seed` 与 `seed` 的取法见该节。同一作业种子下结果可复现；`seed_generators` 重新播种后全部重新抽取。
 
 代码里空间涨落与界面相关键均无缺省值：开启对应功能时须在器件文件中写全。
 
@@ -151,6 +151,25 @@ $E_z > 0$ 时电子向小 $z$ 漂移、$b = z_0$；$E_z < 0$ 时电子向大 $z$
 
 ## 算法
 
+### 随机种子树
+
+一次作业在 `seed_generators(seed)` 设定作业种子，`current_seed()` 返回它（未设时为 `None`）。种子由 `numpy.random.SeedSequence` 透明派生为 $[1, 2^{63}-1]$ 的 63 位正整数，不再使用哈希：整数按符号、字符串按字节长度无歧义编码后作熵。事例与子过程两层派生为
+
+$$\text{ev} = \texttt{event\_seed}(\text{slice\_seed},\ \text{event}), \qquad \text{sub} = \texttt{subprocess\_seed}(\text{ev},\ \text{tag}_1, \dots)$$
+
+其中 `slice_seed` 为作业种子，`event` 为事例号。每个子过程用 `generator_for_seed(sub)` 构造基于 64 位 `numpy.random.Generator`（PCG64）的独立生成器（不依赖 PyROOT，也不受 32 位种子上限约束），所以同一事例的不同子过程互不影响，不同事例的同一子过程也互不影响；`diffusion=False` 时不构造漂移的子过程生成器。
+
+| 子过程 | 标签 | 用于 |
+| --- | --- | --- |
+| 原生漂移扩散 | `("drift", "electron")`, `("drift", "hole")` | `advance` 的单步高斯位移 |
+| 增益漂移扩散 | `("gain_drift", "electron")`, `("gain_drift", "hole")` | 增益团簇的单步高斯位移 |
+| 随机俘获 | `("trap", "electron")`, `("trap", "hole")` | `stochastic_survivors` 的俘获与寿命抽样 |
+| 增益随机俘获 | `("gain_trap", "electron")`, `("gain_trap", "hole")` | 增益团簇的随机俘获 |
+| 纯扩散 | `("diffusion",)` | `collect_by_diffusion` 的二维随机游走 |
+| 空间涨落单元 | `derive_seed(spatial_seed, "trap_cell", spatial_variation.seed, i, j, k)` | 单元 $g_c$ 的第一个高斯数 |
+
+`write_induced_currents` 与 `write_laser_currents` 在给定 `seed` 时以它为 `slice_seed`，否则取 `current_seed()`，并在移除已有输出文件之前校验 `slice_seed` 为不超过 `2**63 - 1` 的正整数；`current.h5` 的文件属性 `seed` 与数据集 `event_seed` 以明文 `int64` 记下实际取用的整数。高级用户不调用 `seed_generators`，直接把文件里的 `event_seed` 传给 `CalCurrent(..., seed=ev_seed)` 即可逐位复现该事例。显式传入 `seed` 而省略 `spatial_seed` 时，`spatial_seed` 固定取该 `seed`，不再读取进程全局 `current_seed()`；带空间涨落的单事例复现须显式传 `spatial_seed=文件属性 seed`。
+
 ### 内置常数
 
 下表列出 `drift.py`、`cal_current.py` 与 `diffusion.py` 中的全部内置物理常数与数值步长参数。它们是模块常量，器件文件里没有对应的键；步长按器件维度取表中的值；时间窗由漂移结果定（见“感应电荷分箱”一节开头），`max_drift_time` 由器件文件的键或估计给出（见“单步推进与停止条件”第 1 步）：
@@ -202,7 +221,7 @@ $E_z > 0$ 时电子向小 $z$ 漂移、$b = z_0$；$E_z < 0$ 时电子向大 $z$
 4. **低场判定（`"low_field"`）**：计算场强模长 $E = \sqrt{E_x^2 + E_y^2 + E_z^2}$。若 $E \le \text{min\_intensity}$，立即停止并记 `reason = "low_field"`。
 5. **计算漂移步**：读取局部掺杂 $N_{\text{eff}} = \text{my\_f.get\_doping\_cached}(x, y, z)$（$\text{cm}^{-3}$），调用 `mobility(T, N_eff, carriers, E)` 得 $\mu$（$\text{cm}^2/(\text{V}\cdot\text{s})$），取极性符号 $s = +1$（`carriers > 0`）或 $-1$，计算固定步长 $\Delta t$ 的漂移位移：
    $$\Delta \mathbf{r} = s\,\mu\,\mathbf{E}\,\Delta t \times 10^4 \quad [\mu\text{m}]$$
-6. **叠加高斯热扩散步**：若 `diffusion=True`，计算式 (3) 给出的各轴标准差 $\sigma$（$\mu\text{m}$），从独立随机流 `stream("drift")` 对 $x, y, z$ 三个方向各独立抽取一个 $\mathcal{N}(0, \sigma^2)$ 样本加到 $\Delta \mathbf{r}$ 上。若 `diffusion=False`，不请求随机流。`diffusion` 是 `CalCurrent` 的构造参数，器件文件里没有对应的键：`write_induced_currents` 总用默认值 `True`，`write_laser_currents` 总用 `False`。
+6. **叠加高斯热扩散步**：若 `diffusion=True`，计算式 (3) 给出的各轴标准差 $\sigma$（$\mu\text{m}$），对 $x, y, z$ 三个方向各独立抽取一个 $\mathcal{N}(0, \sigma^2)$ 样本加到 $\Delta \mathbf{r}$ 上，随机数取子过程 `("drift", "electron")` 或 `("drift", "hole")` 的生成器；未传事例种子时回退到 `stream("drift")`（已调用 `seed_generators` 时由作业种子派生，否则未播种）。若 `diffusion=False`，不请求随机数。`diffusion` 是 `CalCurrent` 的构造参数，器件文件里没有对应的键：`write_induced_currents` 总用默认值 `True`，`write_laser_currents` 总用 `False`。
 7. **穿出器件表面截断（`"left_device"`）**：初始化步内保留比例 $f = 1.0$。对每个坐标轴 $u \in \{x, y, z\}$（对应器件尺寸 $L_u$）：
    - 若 $u + \Delta u < 0$，更新 $f \leftarrow \min(f, -u / \Delta u)$；
    - 若 $u + \Delta u > L_u$，更新 $f \leftarrow \min(f, (L_u - u) / \Delta u)$。
@@ -301,12 +320,12 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 
 ### 纯扩散收集
 
-`collect_by_diffusion(my_d, pairs, positions, window, step)`（`diffusion.py`）模拟低偏压无场像素传感器中电子的纯扩散收集：
+`collect_by_diffusion(my_d, pairs, positions, window, step, *, seed=None, rng=None)`（`diffusion.py`）模拟低偏压无场像素传感器中电子的纯扩散收集：
 
 1. **校验与几何预计算**：要求 `my_d.is_pixel` 为真且器件定义了 `e_width_x`、`e_width_y`（$\mu\text{m}$）。计算像素内收集区边缘留白 `low_x = (p_x - e_width_x)/2`、`low_y = (p_y - e_width_y)/2`，以及居中像素阵列起点 `first_x = (l_x - x_ele_num * p_x)/2`、`first_y = (l_y - y_ele_num * p_y)/2`。
 2. **零场迁移率与步长标准差**：取有效掺杂 $N_{\text{eff}} = \text{Donors} - \text{Acceptors}$（$\text{cm}^{-3}$），调用 `Material(material, mobility_model=mobility_model).cal_mobility(T, N_eff, -1, 0)` 求零场电子迁移率 $\mu_n(0)$，按式 (3) 计算单步时间 `step`（$\text{s}$）的高斯位移标准差 $\sigma$（$\mu\text{m}$）。
 3. **时间箱划分**：令步数上限 $K = \text{round}(\text{window} / \text{step})$，首箱左边界 $t_0 = \min_m t_m$，最晚产生时刻 $t_{\max} = \max_m t_m$（无沉积时取 $0.0$）。辅助函数 `time_bin(t, t0, step)` 计算 $q = (t - t_0)/\text{step}$ 的下取整 $k = \lfloor q \rfloor$，当 $q - k > 1 - 10^{-9}$ 时进位加 $1$ 以消除浮点整步边界误差。总箱数 $n_{\text{bin}} = \text{time\_bin}(t_{\max}, t_0, \text{step}) + K + 1$。
-4. **二维随机游走**：从独立随机流 `stream("diffusion")` 抽取随机数，遍历每个满足 $0 \le z \le l_z$ 的沉积团簇 $(x, y, z, t, n_{\text{pairs}})$，记初始箱号 $k_0 = \text{time\_bin}(t, t_0, \text{step})$，循环 $k = 0, 1, \dots, K$：
+4. **二维随机游走**：随机数优先取 `rng`，其次由 `seed` 经 `subprocess_seed(seed, "diffusion")` 构造独立生成器，两者均未给时回退 `stream("diffusion")`（已调用 `seed_generators` 时由作业种子派生，否则未播种），遍历每个满足 $0 \le z \le l_z$ 的沉积团簇 $(x, y, z, t, n_{\text{pairs}})$，记初始箱号 $k_0 = \text{time\_bin}(t, t_0, \text{step})$，循环 $k = 0, 1, \dots, K$：
    - 若不满足 $0 < x < l_x$ 且 $0 < y < l_y$，判定从器件侧面逸出并终止；
    - 计算像素索引 $i = \lfloor (x - \text{first\_x}) / p_x \rfloor$、$j = \lfloor (y - \text{first\_y}) / p_y \rfloor$，检查是否严格落入像素中心矩形收集区（$\text{low\_x} < x - \text{first\_x} - i p_x < p_x - \text{low\_x}$，$y$ 向同理，且 $0 \le i < N_x$、$0 \le j < N_y$）；若命中，立即将 $n_{\text{pairs}}$ 累加至像素 $i N_y + j$ 的第 $k_0 + k$ 箱并终止；
    - 否则执行 $x \leftarrow x + \mathcal{N}(0, \sigma^2)$、$y \leftarrow y + \mathcal{N}(0, \sigma^2)$。
@@ -329,7 +348,7 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 
 - `Cluster`（`drift.py`）：表示漂移中的单个载流子团簇，包含带符号载流子数 `carriers`、当前坐标 `position`（$\mu\text{m}$）、当前时刻 `t`（$\text{s}$）、出发时刻 `start`（$\text{s}$）、轨迹点列表 `path` 与停止原因 `reason`（漂移中为 `None`），由 `Cluster.starting(x, y, z, t, carriers)` 构造。
 - `Drifted`（`drift.py`）：按团簇保存初始带符号载流子数 `carriers`、轨迹 `paths`、停止原因 `reasons` 和各步的带符号平均存活权重 `remaining`。开启俘获或寿命衰减时，`end_remaining` 另存各团簇停止时的带符号载流子数。`keep_drift_paths=False` 会释放轨迹和步内权重，停止统计仍可读取。
-- `EventCurrents`（`currents.py`）：单事例电流输出记录，包含事例号 `event`、首箱左边界 `t0`（$\text{s}$）、时域电流矩阵 `current`（形状 `(electrodes, bins)`，$\text{A}$）、各电极净电荷 `charge`（形状 `(electrodes,)`，$\text{C}$）、初始对数 `pairs`，以及求解场漂移时附带的可选字段 `sensitive_pairs` 与 `carriers_without_field`。`read_currents` 返回封装整文件的 `Currents(electrodes, dt, events)`。
+- `EventCurrents`（`currents.py`）：单事例电流输出记录，包含事例号 `event`、首箱左边界 `t0`（$\text{s}$）、时域电流矩阵 `current`（形状 `(electrodes, bins)`，$\text{A}$）、各电极净电荷 `charge`（形状 `(electrodes,)`，$\text{C}$）、初始对数 `pairs`，求解场漂移时附带的可选字段 `sensitive_pairs` 与 `carriers_without_field`，以及该事例的明文整数种子 `event_seed`。`read_currents` 返回封装整文件的 `Currents(electrodes, dt, events, seed)`，`seed` 为作业种子。
 
 ## 接口
 
@@ -378,12 +397,14 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 | --- | --- | --- | --- |
 | `electrodes` | 字符串数组 | 无 | 读出电极名称列表，顺序与 `charge` 列顺序一致 |
 | `dt` | `float64` | $\text{s}$ | 时间箱宽度（等于 `t_bin`） |
+| `seed` | `int64`（可选） | 无 | 作业种子；给定 `seed` 或作业已播种时写，事例种子由它派生 |
 
 **数据集（Datasets）**
 
 | 数据集名 | 形状与类型 | 单位 | 含义 |
 | --- | --- | --- | --- |
 | `event` | `(events,)`, `int64` | 无 | 事例编号（`write_laser_currents` 写入时为 `0`） |
+| `event_seed` | `(events,)`, `int64`（可选） | 无 | 该事例的明文整数种子 `event_seed(seed, event)`；写 `seed` 属性时存在 |
 | `t0` | `(events,)`, `float64` | $\text{s}$ | 该事例首个时间箱左边界时刻（等于 `t_start`） |
 | `count` | `(events,)`, `int64` | 箱 | 该事例的时间箱数（等于 `n_bin`） |
 | `pairs` | `(events,)`, `float64` | 对 | 该事例输入的电子-空穴对总数（雪崩倍增前） |
@@ -396,7 +417,7 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 
 ### 绘图输出
 
-`write_induced_currents(deposits_path, currents_path, my_d, my_f, plots=0, plot_path=None, detector=None)` 读 `deposits_path` 的沉积文件，把电流写进 `currents_path`；缺省 `plots=0` 时不画图，`plot_path` 不用给。`plots > 0` 时先删掉 `<plot_path>` 里以 `current_`、`drift_path_`、`charge_per_electrode_` 开头的旧图，再为前 `plots` 个事例在 `<plot_path>` 下生成漂移路径图、电流波形图及（条形/像素布局下的）收集电荷图，图名后接事例号 `<event>`，环节传入的 `plots` 是 `current.plots`，`plot_path` 在 `current` 自己的节点里；`write_laser_currents` 在提供 `plot_path` 时仅生成电流波形图，事例号为 `0`。
+`write_induced_currents(deposits_path, currents_path, my_d, my_f, plots=0, plot_path=None, detector=None, *, seed=None)` 读 `deposits_path` 的沉积文件，把电流写进 `currents_path`；`seed` 为作业种子，缺省取 `current_seed()`，并写入文件的 `seed` 属性与 `event_seed` 数据集；缺省 `plots=0` 时不画图，`plot_path` 不用给。`plots > 0` 时先删掉 `<plot_path>` 里以 `current_`、`drift_path_`、`charge_per_electrode_` 开头的旧图，再为前 `plots` 个事例在 `<plot_path>` 下生成漂移路径图、电流波形图及（条形/像素布局下的）收集电荷图，图名后接事例号 `<event>`，环节传入的 `plots` 是 `current.plots`，`plot_path` 在 `current` 自己的节点里；`write_laser_currents` 在提供 `plot_path` 时仅生成电流波形图，事例号为 `0`。
 
 | 文件名 | 内容 | 单位 |
 | --- | --- | --- |

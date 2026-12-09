@@ -141,6 +141,7 @@ def test_a_decay_kills_the_ground_state_nucleus_and_keeps_the_de_excitation_dela
 # One Geant4 run per process.
 RUN = """
 import json
+import sys
 from raser.components.loader import read_g4setup
 from raser.core.device.build_device import Detector
 from raser.core.deposit.simulate_deposits import simulate_deposits
@@ -149,23 +150,26 @@ from raser.stages.chain import source_of
 from raser.supports import process
 
 seed_generators(7)
-g4setup = read_g4setup("mim_diamond_gold")
-g4setup["source"]["name"] = "decay/Am241"
+g4setup = read_g4setup("device_alone")
+g4setup["along_beam"] = ["source", {"gap": 10000}, {"slot": "Device"}]
+distance, count = float(sys.argv[1]), int(sys.argv[2])
+g4setup["source"] = {
+    "name": "decay/Am241", "at": [0, 0, 10300.30 + distance],
+    "towards": [0, 0, 10300.30],
+}
 deposits = simulate_deposits(
-    {"Device": Detector("MIM-Diamond")}, source_of(g4setup), g4setup, None, 7,
-    {"Device": (None, None)}, "any", None, generated=2000,
+    {"Device": Detector("Su2020-Diamond")}, source_of(g4setup), g4setup, None, 7,
+    {"Device": (None, None)}, "any", None, generated=count,
 )
 print("RESULT " + json.dumps([[[t * 1e9 for t in event.t], [e * 1e3 for e in event.e]] for event in deposits.events]))
 process.close()
 """
 
 
-@pytest.fixture(scope="module")
-def am241_on_mim_diamond() -> list[tuple[list[float], list[float]]]:
-    """The steps, times [ns] and energies [keV], of each recorded event of
-    2000 Am-241 decays on the MIM diamond pad behind 0.2 um of gold."""
+def _am241(distance_um: float, count: int) -> list[tuple[list[float], list[float]]]:
     done = subprocess.run(
-        [sys.executable, "-c", RUN], capture_output=True, text=True, check=False
+        [sys.executable, "-c", RUN, str(distance_um), str(count)],
+        capture_output=True, text=True, check=False,
     )
     assert done.returncode == 0, done.stdout[-2000:] + done.stderr[-2000:]
     lines = [line for line in done.stdout.splitlines() if line.startswith("RESULT ")]
@@ -174,10 +178,10 @@ def am241_on_mim_diamond() -> list[tuple[list[float], list[float]]]:
     ]
 
 
-def test_am241_on_the_mim_diamond_pad(
-    am241_on_mim_diamond: list[tuple[list[float], list[float]]],
-) -> None:
-    events = am241_on_mim_diamond
+def test_am241_on_the_su2020_diamond_pad() -> None:
+    # A nearby source gives the pad acceptance for the isotropic conversion
+    # electrons and de-excitation lines of the decay.
+    events = _am241(0.3, 2000)
     # every decay sends its alpha into the pad, but for one in about 60000
     # the gold scatters back past 90 degrees
     assert len(events) >= 2000 - 2
@@ -192,6 +196,7 @@ def test_am241_on_the_mim_diamond_pad(
     # the alpha line of 5443 keV, 13 % of the decays, 43 keV below that of
     # 5486 keV: a single line leaves only its tail there
     second = sum(peak - 55 < total <= peak - 30 for total in totals) / len(totals)
+    # The subsidiary line can land outside the window through Au straggling.
     assert 0.04 <= second <= 0.12
 
     # the conversion electrons of the 59.5 and 33.2 keV transitions of
@@ -209,3 +214,12 @@ def test_am241_on_the_mim_diamond_pad(
     # the half-life of the 59.5 keV level of Np-237: 67.2 ns (ENSDF)
     half_life = math.log(2) * sum(t - 2.0 for t in late) / len(late)
     assert 55 <= half_life <= 85
+
+
+def test_a_reverse_collimated_am241_source_reaches_the_pad_after_one_cm() -> None:
+    events = _am241(10000, 120)
+    assert len(events) >= 119
+    flight_times = sorted(min(times) for times, _ in events)
+    assert 0.60 < flight_times[len(flight_times) // 2] < 0.64
+    energies = [sum(steps) for _, steps in events]
+    assert sum(5300 < value < 5500 for value in energies) >= 110

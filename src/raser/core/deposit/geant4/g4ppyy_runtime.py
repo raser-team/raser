@@ -74,6 +74,17 @@ def volumes_to_geant4_on_error(construct):
     return constructed
 
 
+def reseed_clhep(seed: int) -> None:
+    """Reset the active CLHEP random engine and clear cached Box-Muller draws."""
+    clhep = g4b.cppyy.gbl.CLHEP
+    clhep.HepRandom.setTheSeed(int(seed))
+    clhep.RandGauss.setFlag(False)
+    if hasattr(clhep, "RandGaussQ"):
+        clhep.RandGaussQ.setFlag(False)
+    if hasattr(clhep, "RandGaussT"):
+        clhep.RandGaussT.setFlag(False)
+
+
 def _release():
     # no run starts once the managers are gone
     _the_run.acquire(blocking=False)

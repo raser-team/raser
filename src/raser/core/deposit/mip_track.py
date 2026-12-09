@@ -4,7 +4,17 @@ from __future__ import annotations
 
 import math
 
-from raser.core.seeding import stream
+import numpy as np
+
+from raser.core.seeding import (
+    MAX_INT64,
+    as_positive_seed,
+    current_seed,
+    event_seed as derive_event_seed,
+    generator_for_seed,
+    stream,
+    subprocess_seed,
+)
 
 from .deposits import Deposits, EventDeposits
 from .along_beam import Layout, PlacedSlot
@@ -12,6 +22,7 @@ from .generation import GENERATED_LIMIT
 from .generation import generation
 from .ionization import PAIR_ENERGY_EV
 from .recording import event_recorded, parse_require
+from .source_pose import axis_and_plane
 
 # Electron-hole pairs a MIP creates per um of track.
 PAIRS_PER_UM = {"Si": 80.0, "SiC": 55.0}
@@ -42,6 +53,11 @@ def mip_deposits(
     coincidence_window_ns: float | None,
     generated: int | None = None,
     generated_limit: int = GENERATED_LIMIT,
+    *,
+    seed: int | None = None,
+    start_event: int = 0,
+    event_seed: int | None = None,
+    source_points: tuple[list[float], list[float]] | None = None,
 ) -> Deposits:
     """Deposits of straight tracks through the devices: `events` recorded
     ones, generated until there are that many, or those recorded of
@@ -66,16 +82,21 @@ def mip_deposits(
     pieces and its length sets their energy; a track that misses the box
     deposits nothing.
 
-    With more than one slot, the track starts at the source, the origin of
-    the Geant4 world of `layout`, and runs along +z with the slopes drawn
-    around 0 (direction_sigma_mrad); start, end and position_range_um are
-    errors. The ray is clipped to each slot's active box in device coordinates
+    With more than one slot or explicit source_points, the track follows
+    the world ray of the source (by default from the origin along +z), with
+    slopes in its local plane. start, end and position_range_um are errors.
+    The ray is clipped to each slot's active box in device coordinates
     before splitting it into pieces. A slot the ray misses has no deposits.
 
     All deposits of a track are at time 0. An event is recorded when the
     slots hit (the energy [MeV] of the pieces of the slot above 0 and in its
     window) satisfy `require` (see raser.core.deposit.recording); every slot
     keeps its pieces.
+
+    `seed` is the seed of the job: the track of event `number` draws from
+    subprocess_seed(event_seed(seed, number), "toy_mip"), and keeps that
+    event seed. Without it the job seed that `current_seed` reports is used;
+    without either, one unseeded stream draws every track.
     """
     unknown = sorted(set(source) - _SOURCE_KEYS)
     if unknown:
@@ -93,14 +114,14 @@ def mip_deposits(
                 f"no toy MIP energy loss for the material {material!r}; "
                 f"known: {sorted(PAIRS_PER_UM)}"
             )
-    multi = len(slots) > 1
-    if multi:
+    world_ray = len(slots) > 1 or source_points is not None
+    if world_ray:
         if layout is None:
-            raise ValueError("multi-slot toy MIP requires a g4setup layout")
+            raise ValueError("a world ray for toy MIP requires a g4setup layout")
         given = sorted({"start", "end", "position_range_um"} & set(source))
         if given:
             raise ValueError(
-                f"keys {given} of the toy MIP source are not read with more than one slot: "
+                f"keys {given} of the toy MIP source are not read with a world ray: "
                 "the track starts at the source of the g4setup"
             )
     elif layout is not None and slots and layout.slot(slots[0]).tilted:
@@ -109,15 +130,58 @@ def mip_deposits(
             "use Geant4, or set the slot tilt to zero and give start/end in device coordinates"
         )
     tree = parse_require(require, slots)
-    generator = stream("toy_mip")
+    if (
+        isinstance(start_event, (bool, np.bool_))
+        or not isinstance(start_event, (int, np.integer))
+        or int(start_event) < 0
+    ):
+        raise ValueError(
+            f"start_event must be a non-negative integer, not {start_event!r}"
+        )
+    first_event = int(start_event)
+    replay_seed = (
+        None
+        if event_seed is None
+        else as_positive_seed(event_seed, max_value=MAX_INT64)
+    )
+    if replay_seed is not None and (events is not None or generated != 1):
+        raise ValueError(
+            "event_seed replays a single generated event: set generated=1 and events=None"
+        )
+    slice_seed = (
+        None if seed is None else as_positive_seed(seed, max_value=MAX_INT64)
+    )
+    if slice_seed is None and replay_seed is None:
+        job_seed = current_seed()
+        slice_seed = (
+            None
+            if job_seed is None
+            else as_positive_seed(job_seed, max_value=MAX_INT64)
+        )
+
+    origin, aim = source_points or ([0.0, 0.0, 0.0], [0.0, 0.0, 1.0])
+    frame = axis_and_plane(origin, aim)
 
     recorded: list[EventDeposits] = []
-    number = -1
-    for number in generation(events, generated, generated_limit, lambda: len(recorded)):
-        if multi:
-            record = _multi_slot_event(
+    generated_count = 0
+    for offset in generation(events, generated, generated_limit, lambda: len(recorded)):
+        number = first_event + offset
+        generated_count = offset + 1
+        ev_seed = (
+            replay_seed
+            if replay_seed is not None
+            else (
+                None if slice_seed is None else derive_event_seed(slice_seed, number)
+            )
+        )
+        if ev_seed is None:
+            generator = stream("toy_mip")
+        else:
+            generator = generator_for_seed(subprocess_seed(ev_seed, "toy_mip"))
+        if world_ray:
+            record = _world_ray_event(
                 number, devices, layout, source, generator, max_step, windows, tree,
-                coincidence_window_ns,
+                coincidence_window_ns, origin, frame,
             )
         else:
             record = _single_slot_event(
@@ -125,8 +189,11 @@ def mip_deposits(
                 tree, coincidence_window_ns,
             )
         if record is not None:
+            record.event_seed = ev_seed
             recorded.append(record)
-    return Deposits(number + 1, dict(windows), require, coincidence_window_ns, recorded)
+    return Deposits(
+        generated_count, dict(windows), require, coincidence_window_ns, recorded, seed=slice_seed
+    )
 
 
 def _energies(material, source, generator, count, piece):
@@ -222,15 +289,18 @@ def _single_slot_event(
     return _event(number, pieces)
 
 
-def _multi_slot_event(
-    number, devices, layout, source, generator, max_step, windows, tree, coincidence_window_ns
+def _world_ray_event(
+    number, devices, layout, source, generator, max_step, windows, tree, coincidence_window_ns,
+    origin, frame,
 ):
     slope_x, slope_y = _slopes(source, generator)
     norm = math.hypot(slope_x, slope_y, 1.0)
-    direction = (slope_x / norm, slope_y / norm, 1.0 / norm)
+    direction = tuple(
+        (a + slope_x * x + slope_y * y) / norm for a, x, y in zip(*frame)
+    )
     pieces, energies = [], {}
     for slot, my_d in devices.items():
-        segment = _box_segment(layout.slot(slot), direction)
+        segment = _box_segment(layout.slot(slot), origin, direction)
         slot_pieces = _pieces(slot, my_d, segment, source, generator, max_step)
         energies[slot] = sum(piece[3] for piece in slot_pieces)
         pieces += slot_pieces
@@ -242,13 +312,13 @@ def _multi_slot_event(
 
 
 def _box_segment(
-    slot: PlacedSlot, direction: tuple[float, float, float]
+    slot: PlacedSlot, world_origin: list[float], direction: tuple[float, ...]
 ) -> tuple[tuple[float, ...], tuple[float, ...], float] | None:
-    """Clip the ray from the world origin along a unit direction to the active box.
+    """Clip a world ray with a unit direction to the active box.
 
     Return the endpoints in device coordinates and the chord length, all in um.
     """
-    origin = slot.to_device(0.0, 0.0, 0.0)
+    origin = slot.to_device(*world_origin)
     matrix = slot.matrix
     local_direction = tuple(
         sum(row[axis] * component for row, component in zip(matrix, direction))

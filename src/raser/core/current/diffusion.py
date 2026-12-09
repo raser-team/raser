@@ -17,9 +17,14 @@ import math
 
 import numpy as np
 
-from raser.core.model.constants import BOLTZMANN_EV_PER_K
-from raser.core.model.constants import ELEMENTARY_CHARGE_C
-from raser.core.seeding import stream
+from raser.core.model.constants import BOLTZMANN_EV_PER_K, ELEMENTARY_CHARGE_C
+from raser.core.seeding import (
+    MAX_INT64,
+    as_positive_seed,
+    generator_for_seed,
+    stream,
+    subprocess_seed,
+)
 
 from ..model.material import Material
 
@@ -39,7 +44,7 @@ def time_bin(t, t0, step):
     return k
 
 
-def collect_by_diffusion(my_d, pairs, positions, window, step):
+def collect_by_diffusion(my_d, pairs, positions, window, step, *, seed=None, rng=None):
     """The charge the pixels of `my_d` collect from one event.
 
     Parameters:
@@ -86,7 +91,14 @@ def collect_by_diffusion(my_d, pairs, positions, window, step):
     bins = time_bin(last, t0, step) + steps + 1
     electrons = np.zeros((my_d.x_ele_num * my_d.y_ele_num, bins))
 
-    generator = stream("diffusion")
+    if rng is not None:
+        generator = rng
+    elif seed is not None:
+        generator = generator_for_seed(
+            subprocess_seed(as_positive_seed(seed, max_value=MAX_INT64), "diffusion")
+        )
+    else:
+        generator = stream("diffusion")
     for n_pairs, (x, y, z, t) in zip(pairs, positions, strict=True):
         if not 0 <= z <= my_d.l_z:
             continue

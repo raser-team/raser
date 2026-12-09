@@ -92,7 +92,7 @@ setup = {
     "world": "G4_Galactic",
     "maxstep": 100,
     "objects": {},
-    "source": {"angle": 0},
+    "source": {},
     "along_beam": ["source", {"gap": 1000}, {"slot": "si"}, {"slot": "calorimeter"}],
 }
 source = {"kind": "beam", "par_type": "proton", "par_energy": 200.0}

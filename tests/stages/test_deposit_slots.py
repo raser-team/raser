@@ -1,11 +1,17 @@
 from __future__ import annotations
 
+import json
+from dataclasses import replace
 from typing import Any
 
 import pytest
 
+from raser.core.deposit.simulate_deposits import layout_of
+from raser.core.device.build_device import device_json
+from raser.lifecycle.workflow import job_nodes
 from raser.stages import chain
 from raser.stages import deposit as stage
+from raser_bench.signal import WORKFLOW
 
 
 class _Detector:
@@ -28,6 +34,24 @@ def test_a_single_device_keeps_its_one_slot(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(stage.bdv, "Detector", _Detector)
     built = stage.detectors({"det_name": "PiN", "_files": {"device": {"det_name": "PiN"}}})
     assert list(built) == ["Device"]
+
+
+def test_saved_metal_layers_rebuild_the_slot_and_change_its_deposit_asset() -> None:
+    workflow = replace(WORKFLOW, slices=chain.expand()[:1])
+    raw = device_json("Su2020-Diamond")
+    files = {"device": raw}
+    record = {"seed": 7, "slices": {"deposit": {"files": files, "options": {}, "axes": {}}}}
+    saved = json.loads(json.dumps(record))
+    _, old_node = job_nodes(workflow, saved, 0)["deposit"]
+    raw["metal_layers"]["back"][0]["size"][2] = 0.30
+    _, new_node = job_nodes(workflow, record, 0)["deposit"]
+
+    saved_files = saved["slices"]["deposit"]["files"]
+    archived = stage.detectors({"_files": saved_files, "det_name": "Su2020-Diamond"})
+    changed = stage.detectors({"_files": files, "det_name": "Su2020-Diamond"})
+    assert layout_of(archived, None).slot("Device").thickness == pytest.approx(300.30)
+    assert layout_of(changed, None).slot("Device").thickness == pytest.approx(300.45)
+    assert old_node != new_node
 
 
 def test_the_deposit_slice_of_several_devices_carries_their_names_in_table_order() -> None:
