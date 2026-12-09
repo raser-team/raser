@@ -109,11 +109,16 @@ def mesh_of(device_name):
             f'{my_d.det_name}: its mesh is "mesher": "sde", read from a Sentaurus TDR file; '
             "RASER builds no mesh of it to draw"
         )
+    dimension = my_d.dimension
+    if dimension not in (1, 2, 3):
+        raise SystemExit(
+            f"{my_d.det_name}: its dimension is {dimension}, which RASER builds no mesh of to draw"
+        )
     mesh_kinds = {
         1: {"1D_mesh"},
         2: {"gmsh_mesh", "2D_mesh"},
         3: {"gmsh_mesh"},
-    }[my_d.dimension]
+    }[dimension]
     if not any(mesh_section.get(kind) for kind in mesh_kinds):
         listed = ", ".join(f'"{key}"' for key in mesh_section) or '"<none>"'
         raise SystemExit(
