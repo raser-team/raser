@@ -81,10 +81,10 @@ def flight_distance(experiment, nodes):
     if "source" not in along_beam:
         raise ValueError(f"{path}: the along_beam of the g4setup holds no source followed by a slot: {along_beam}")
     distance = 0.0
-    slot = False
+    slot_item = None
     for item in along_beam[along_beam.index("source") + 1:]:
         if isinstance(item, dict) and "slot" in item:
-            slot = True
+            slot_item = item
             break
         if isinstance(item, dict) and "gap" in item and len(item) == 1:
             distance += item["gap"]
@@ -92,8 +92,17 @@ def flight_distance(experiment, nodes):
             raise ValueError(
                 f"{path}: hbf flight_distance supports only gaps between source and the first slot, got {item!r}"
             )
-    if not slot:
+    if slot_item is None:
         raise ValueError(f"{path}: the along_beam of the g4setup holds no source followed by a slot: {along_beam}")
+    slot_name = slot_item["slot"]
+    slot_overrides = g4setup.get("slots") or {}
+    override = slot_overrides.get(slot_name, {}) if isinstance(slot_overrides, dict) else {}
+    for axis in ("rotation_x", "rotation_y"):
+        angle = override.get(axis, slot_item.get(axis, 0.0)) if isinstance(override, dict) else slot_item.get(axis, 0.0)
+        if angle:
+            raise ValueError(
+                f"{path}: hbf flight_distance does not support tilted slot {slot_name!r} ({axis}={angle})"
+            )
     if distance <= 0.0:
         raise ValueError(f"{path}: hbf flight_distance must be positive, got {distance} um")
     return distance * 1.0e-6

@@ -61,7 +61,9 @@ def test_the_time_of_flight_returns_the_energy() -> None:
     assert tof_energy(1.0, time_s) == pytest.approx(energy, rel=1e-12)
 
 
-@pytest.mark.parametrize("distance_m", [0.25, 0.5, 0.85, 1.0, 1.5, 2.0])
+@pytest.mark.parametrize(
+    "distance_m", [0.25, 0.5, 0.85, 1.0, 1.5, 2.0, SPEED_OF_LIGHT]
+)
 def test_tof_energy_refuses_light_speed_threshold_and_handles_adjacent_floats(
     distance_m: float,
 ) -> None:
@@ -69,13 +71,13 @@ def test_tof_energy_refuses_light_speed_threshold_and_handles_adjacent_floats(
     below = float(np.nextafter(light_time, -np.inf))
     above = float(np.nextafter(light_time, np.inf))
 
-    with pytest.raises(ValueError, match="light time"):
-        tof_energy(distance_m, light_time)
-    with pytest.raises(ValueError, match="light time"):
-        tof_energy(distance_m, below)
-
-    energy = tof_energy(distance_m, above)
-    assert math.isfinite(energy) and energy > 0.0
+    for candidate in (below, light_time, above):
+        if Fraction(299792458) * Fraction(candidate) <= Fraction(distance_m):
+            with pytest.raises(ValueError, match="light time"):
+                tof_energy(distance_m, candidate)
+        else:
+            energy = tof_energy(distance_m, candidate)
+            assert math.isfinite(energy) and energy > 0.0
 
 
 def test_tof_energy_handles_huge_finite_inputs_without_overflow() -> None:
@@ -102,3 +104,4 @@ def test_tof_energy_matches_high_precision_reference_near_light_speed_and_subnor
                 * (Decimal(1) / (Decimal(1) - beta_d * beta_d).sqrt() - Decimal(1))
             )
         assert tof_energy(distance_m, time_s) == pytest.approx(expected, rel=1e-12)
+    assert tof_energy(1.1e-315, 1.0) == 0.0

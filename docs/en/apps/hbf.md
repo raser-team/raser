@@ -12,7 +12,7 @@ $$\text{p} + {}^{11}\text{B} \longrightarrow 3\,{}^{4}\text{He} + 8.68\ \text{Me
 
 where:
 
-- $t_0$: fusion reaction time, $\text{s}$, $0$ in the simulation; $L_{\text{ToF}}$ is the flight distance from the target source to the entrance surface of the pixel device, $\text{m}$ (only axial setups with pure `gap` items between `source` and the first slot and no custom `source.at`/`towards` are accepted, otherwise an error is raised);
+- $t_0$: fusion reaction time, $\text{s}$, $0$ in the simulation; $L_{\text{ToF}}$ is the flight distance from the target source to the entrance surface of the pixel device, $\text{m}$ (only axial setups with pure `gap` items between `source` and an untilted first slot and no custom `source.at`/`towards` are accepted, otherwise an error is raised);
 - $m_{\alpha} c^2$, $E_{\alpha}$: rest energy ($3727.379\ \text{MeV}$) and kinetic energy of the $\alpha$ particle, $\text{MeV}$; $c = 299792458\ \text{m/s}$. The non-relativistic $L_{\text{ToF}}\sqrt{m_{\alpha}/2E_{\alpha}}$ is $29$ to $70\ \text{ps}$ short over $1\ \text{m}$ at $1$ to $5.8\ \text{MeV}$;
 - $t_{\text{hit}}$: hit time of the $\alpha$ particle, the threshold-crossing time `ToA` of the hit pad (the pad of the largest amplitude), $\text{s}$; $E_{\text{ToF}}$ is the kinetic energy it gives over the flight distance, $\text{MeV}$;
 - $N_k(t, t + \Delta t)$: number of hits on pad $k$ in the time bin $[t, t + \Delta t)$, count, that is the hits with $t \le t_{\text{hit}} < t + \Delta t$; a hit exactly on an edge counts in the bin to its right and the latest hit lies in the last bin; each event is one $\alpha$ and gives one hit, pile-up is not handled; a hit without `ToA` counts in `hits` but not in $N_k$;

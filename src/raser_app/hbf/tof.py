@@ -21,9 +21,10 @@ def tof_energy(distance_m: float, time_s: float) -> float:
     time_s [s] from t0 = 0.
 
     beta = L / (c t), gamma = 1 / sqrt(1 - beta^2), T = m_alpha (gamma - 1).
-    A distance_m or time_s that is not finite or not positive is a ValueError
-    naming the argument, and so is time_s <= distance_m / c or a beta that is
-    not finite or is 1 or more.
+    The light-speed boundary is evaluated on the exact rational values of the
+    float inputs (c * time_s > distance_m). A distance_m or time_s that is not
+    finite or not positive is a ValueError naming the argument, and so is
+    c * time_s <= distance_m.
     """
     if not math.isfinite(distance_m) or distance_m <= 0.0:
         raise ValueError(f"distance_m = {distance_m} m is not a finite positive distance")
@@ -54,9 +55,9 @@ def tof_energy(distance_m: float, time_s: float) -> float:
         root_d = omb2_d.sqrt()
         mass_d = Decimal.from_float(NUCLEAR_MASS_MEV["alpha"])
         energy = float(mass_d * (beta_d * beta_d) / (root_d * (Decimal(1) + root_d)))
-    if not math.isfinite(energy) or energy <= 0.0:
+    if not math.isfinite(energy) or energy < 0.0:
         raise ValueError(
             f"an alpha covers distance_m = {distance_m} m in time_s = {time_s} s: "
-            f"energy {energy} MeV is not finite positive"
+            f"energy {energy} MeV is not finite non-negative"
         )
     return energy

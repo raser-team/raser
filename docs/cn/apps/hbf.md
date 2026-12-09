@@ -12,7 +12,7 @@ $$\text{p} + {}^{11}\text{B} \longrightarrow 3\,{}^{4}\text{He} + 8.68\ \text{Me
 
 其中：
 
-- $t_0$：聚变反应发生时刻，$\text{s}$，模拟里取 $0$；$L_{\text{ToF}}$ 为靶源到像素器件入射面的飞行距离，$\text{m}$（仅支持 `along_beam` 中 `source` 到首个槽位间全为 `gap` 且无自定义 `source.at`/`towards` 的轴向装置，否则报错）；
+- $t_0$：聚变反应发生时刻，$\text{s}$，模拟里取 $0$；$L_{\text{ToF}}$ 为靶源到像素器件入射面的飞行距离，$\text{m}$（仅支持 `along_beam` 中 `source` 到首个无倾角槽位间全为 `gap` 且无自定义 `source.at`/`towards` 的轴向装置，否则报错）；
 - $m_{\alpha} c^2$、$E_{\alpha}$：$\alpha$ 粒子静止能量（$3727.379\ \text{MeV}$）与动能，$\text{MeV}$；$c = 299792458\ \text{m/s}$。用非相对论的 $L_{\text{ToF}}\sqrt{m_{\alpha}/2E_{\alpha}}$ 在 $1$ 至 $5.8\ \text{MeV}$、$1\ \text{m}$ 上会短 $29$ 至 $70\ \text{ps}$；
 - $t_{\text{hit}}$：$\alpha$ 粒子的击中时刻，取被击中焊盘（幅度最大的焊盘）的过阈时刻 `ToA`，$\text{s}$；$E_{\text{ToF}}$ 是它按飞行距离反推的动能，$\text{MeV}$；
 - $N_k(t, t + \Delta t)$：焊盘 $k$ 在时间箱 $[t, t + \Delta t)$ 内的击中数，个，即 $t \le t_{\text{hit}} < t + \Delta t$ 的击中；恰好落在边界上的击中计入右侧的箱，最晚的击中落在最后一个箱内；每个事例一颗 $\alpha$，只记一个击中，不处理堆积；没有 `ToA` 的击中只计入 `hits`，不进 $N_k$；

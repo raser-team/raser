@@ -276,6 +276,25 @@ def test_flight_distance_refuses_custom_source_placement_and_intervening_objects
                 ],
             },
         ),
+        (
+            "tilted_inline",
+            {
+                "source": {"name": "fusion/pB11_alpha"},
+                "along_beam": [
+                    "source",
+                    {"gap": 1000000},
+                    {"slot": "Device", "rotation_y": 30},
+                ],
+            },
+        ),
+        (
+            "tilted_override",
+            {
+                "source": {"name": "fusion/pB11_alpha"},
+                "along_beam": ["source", {"gap": 1000000}, {"slot": "Device"}],
+                "slots": {"Device": {"rotation_y": 30}},
+            },
+        ),
     ):
         exp = tmp_path / label
         node = exp / "nodes" / "deposit" / "d1"
