@@ -309,7 +309,8 @@ def draw_residual(e_out, kept, folder):
     if finite.any():
         low, high = float(e_out[finite].min()), float(e_out[finite].max())
         if low == high:
-            low, high = low - 1.0, high + 1.0
+            low = max(ENERGY_MIN, low - 1.0)
+            high = min(ENERGY_MAX, high + 1.0)
         kept_counts, _, _ = axis.hist(
             e_out[kept & finite],
             bins=HISTOGRAM_BINS,

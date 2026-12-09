@@ -143,11 +143,12 @@ class Pimg(chain.Chain):
     # Every slot names its reference device file directly: the command names no device.
     devices = {
         "tracker": Slot(REFERENCE, "pCT_tracker", positions=POSITIONS),
-        "calorimeter": Slot(REFERENCE, "pCT_calorimeter"),
+        "calorimeter": Slot(REFERENCE, "pCT_calorimeter", direct_edep=True),
     }
     application = True
     own_keys = ("reconstruction.hits", "analysis.wepl_bin", "analysis.plots")
     analysis = staticmethod(_analysis)
+    validate = staticmethod(_validate)
 
     @classmethod
     def build(cls):
@@ -160,3 +161,6 @@ class Pimg(chain.Chain):
             return base_reslice(options) if base_reslice is not None else built.slices
 
         return replace(built, reslice=reslice)
+
+
+WORKFLOW = Pimg.workflow()

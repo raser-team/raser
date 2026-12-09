@@ -19,6 +19,7 @@ import numpy as np
 import pytest
 from scipy.optimize import brentq
 
+from raser.core.analysis.wepl import ENERGY_MAX
 from raser.core.analysis.wepl import ENERGY_MIN
 from raser.core.analysis.wepl import wepl
 from raser.core.deposit.along_beam import parse_along_beam
@@ -657,3 +658,80 @@ def test_write_point_refuses_a_source_that_is_not_one_proton(point, tmp_path) ->
     point.components["source"] = {**SOURCE, "par_type": "e-"}
     with pytest.raises(ValueError, match="pimg requires a proton beam"):
         analysis.write_point(point.jobs, point.components, BIN_MM, 0, tmp_path / "out")
+
+
+@pytest.mark.parametrize("energy_mev", [ENERGY_MIN, ENERGY_MAX])
+def test_draw_residual_keeps_single_endpoint_bins_within_wepl_bounds(
+    tmp_path, monkeypatch, energy_mev
+) -> None:
+    captured: list[tuple[float, float]] = []
+    from matplotlib.axes import Axes
+
+    orig_hist = Axes.hist
+
+    def spy_hist(self, x, *args, **kwargs):
+        if "range" in kwargs and kwargs["range"] is not None:
+            captured.append(tuple(kwargs["range"]))
+        return orig_hist(self, x, *args, **kwargs)
+
+    monkeypatch.setattr(Axes, "hist", spy_hist)
+    e_out = np.array([energy_mev, energy_mev], dtype="float64")
+    kept = np.array([True, True])
+    analysis.draw_residual(e_out, kept, tmp_path)
+    assert captured
+    for low, high in captured:
+        assert low >= ENERGY_MIN
+        assert high <= ENERGY_MAX
+        assert high > low
+
+
+def test_pimg_workflow_expands_seven_deposit_slots_and_six_tracking_reconstructions() -> None:
+    workflow = Pimg.workflow()
+    assert workflow.validate is not None
+    assert workflow.direct_edep == frozenset({CALORIMETER})
+    assert workflow.reslice is not None
+    deposit_plan = workflow.reslice({"reconstruction.hits": "deposit", "deposit.require": "all"})
+    assert [piece.name for piece in deposit_plan] == [
+        "deposit",
+        *(f"reconstruction.{pos}" for pos in POSITIONS),
+    ]
+    assert deposit_plan[0].run.keywords["slots"] == SLOTS
+    assert deposit_plan[0].run.keywords["slot_to_device"] == {
+        **dict.fromkeys(POSITIONS, "tracker"),
+        CALORIMETER: CALORIMETER,
+    }
+    mixed_plan = workflow.reslice(
+        {
+            "reconstruction.hits": "deposit",
+            "reconstruction.front1.hits": "charge",
+            "reconstruction.charge_threshold_fC": 0.5,
+            "reconstruction.seed_charge_threshold_fC": 1.0,
+            "deposit.require": "all",
+        }
+    )
+    names = [piece.name for piece in mixed_plan]
+    assert "field.tracker" in names
+    assert "current.front1" in names
+    assert "field.calorimeter" not in names
+    assert "reconstruction.calorimeter" not in names
+
+
+def test_pimg_cli_dry_run_accepts_example_and_refuses_non_proton_source(
+    tmp_path, monkeypatch
+) -> None:
+    import json
+    from raser.cli.raser import main as raser_main
+
+    project = tmp_path / "pimg"
+    project.mkdir()
+    example = Path(__file__).resolve().parents[2] / "examples" / "pimg" / "config.json"
+    cfg = json.loads(example.read_text(encoding="utf-8"))
+    (project / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+    monkeypatch.chdir(project)
+    assert raser_main(["pimg", "--dry-run", "--seed", "7"]) == 0
+
+    bad = json.loads(example.read_text(encoding="utf-8"))
+    bad["deposit"]["g4setup"] = {"name": "head_phantom", "source": "beam/electron_5GeV_spread"}
+    (project / "config.json").write_text(json.dumps(bad), encoding="utf-8")
+    with pytest.raises(ValueError, match="pimg requires a proton beam"):
+        raser_main(["pimg", "--dry-run", "--seed", "7"])

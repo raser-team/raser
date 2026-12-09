@@ -190,7 +190,7 @@ flowchart LR
 
 ## 库里有哪些组件
 
-`components/device/` 包含以下 23 个探测器组件：
+`components/device/` 包含以下 24 个探测器组件：
 
 | 组件名 | 说明 | 出处 | 适用的器件或实验 |
 | --- | --- | --- | --- |

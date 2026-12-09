@@ -59,6 +59,7 @@ telescope = "raser_bench.telescope"
 bmos = "raser_app.bmos:Bmos"
 cflm = "raser_app.cflm:Cflm"
 hbf = "raser_app.hbf:Hbf"
+pimg = "raser_app.pimg:Pimg"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
