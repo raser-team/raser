@@ -303,6 +303,7 @@ class DevsimField:
         self.potential_values = np.asarray(PotentialNotUniform['values'], dtype=float)
         # what was derived from the potential before belongs to the old one
         self.e_field_cache = {}
+        self._estimated_max_drift_times = {}
         self._breakdown_cache = {}
         self._planar_gain = None
 
@@ -1282,6 +1283,7 @@ class DevsimField:
     def clear_cache(self):
         """清空所有缓存"""
         self.e_field_cache.clear()
+        self._estimated_max_drift_times = {}
         self._breakdown_cache = {}
         self.doping_cache.clear()
         self.w_p_cache.clear()

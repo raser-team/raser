@@ -5,7 +5,8 @@ import pytest
 
 from raser.core import seeding
 from raser.core.current import drift as drift_module
-from raser.core.current.drift import drift
+from raser.core.current.cal_current import CalCurrent, spread_over_bins
+from raser.core.current.drift import Cluster, advance, drift
 from raser.core.current.drift import induced_charges
 from raser.core.current.drift import surviving, surviving_and_ends
 
@@ -57,13 +58,107 @@ def test_hole_drifts_along_the_field_and_stops_on_the_surface() -> None:
 
 
 def test_a_carrier_stops_by_time_after_the_longest_drift_it_is_given() -> None:
-    # 100 um/ns in steps of 30 ps: 100 ps passed after the fourth step, at 37 um
+    # 100 um/ns in steps of 30 ps: the final step is clamped to the remaining 10 ps, stopping at 35 um
     path, reason = drift(
         50.0, 50.0, 25.0, 1.0e-9, 100.0, _device(), _Field(), _mobility, 3.0e-11, 1.0e-10, diffusion=False
     )
 
     assert reason == "time_out"
-    assert _um_ps(path[-1]) == pytest.approx([50.0, 50.0, 37.0, 1120.0])
+    assert _um_ps(path[-1]) == pytest.approx([50.0, 50.0, 35.0, 1100.0])
+
+
+def test_final_drift_step_is_clamped_to_max_drift_time_for_drift_and_diffusion() -> None:
+    # max_drift_time = 1 ps with delta_t = 5 ps: must advance 1 ps (0.1 um), not 5 ps (0.5 um)
+    path, reason = drift(
+        50.0, 50.0, 25.0, 0.0, 100.0, _device(), _Field(), _mobility, 5.0e-12, 1.0e-12, diffusion=False
+    )
+
+    assert reason == "time_out"
+    assert len(path) == 2
+    assert _um_ps(path[-1]) == pytest.approx([50.0, 50.0, 25.1, 1.0])
+
+    # with diffusion enabled, variance on x uses dt_eff = 1 ps (2 D * 1 ps), not delta_t = 5 ps
+    seeding.seed_generators(13)
+    ends = []
+    for _ in range(600):
+        diff_path, diff_reason = drift(
+            50.0, 50.0, 25.0, 0.0, 100.0, _device(), _Field(), _mobility, 5.0e-12, 1.0e-12, diffusion=True
+        )
+        assert diff_reason == "time_out"
+        assert len(diff_path) == 2
+        ends.append(diff_path[-1])
+
+    ends_arr = np.array(ends)
+    expected_var = 2.0 * drift_module.kboltz * 300.0 * MOBILITY * 1.0e-12 * 1.0e8
+    assert ends_arr[:, 3] * 1.0e12 == pytest.approx(1.0)
+    assert ends_arr[:, 0].var() == pytest.approx(expected_var, rel=0.2)
+
+
+def test_timeout_step_at_nonzero_start_time_stays_strictly_increasing_and_finite() -> None:
+    # t0 = 1 ns, delta_t = 2 ps, max_drift_time_ns = 0.002: float subtraction leaves a tiny
+    # positive remainder under (max_drift_time - (t - t0)), which must not append a zero-dt point.
+    path, reason = drift(
+        50.0, 50.0, 25.0, 1.0e-9, -100.0, _device(), _Field(), _mobility, 2.0e-12, 0.002 * 1.0e-9, diffusion=False
+    )
+    assert reason == "time_out"
+    assert len(path) == 2
+    assert np.all(np.diff(path[:, 3]) > 0.0)
+
+    # End-to-end CalCurrent produces finite net charge instead of NaN
+    class _PlanarField(_Field):
+        axes = ("z",)
+        cells_either_side = 0
+
+    device = SimpleNamespace(
+        dimension=1,
+        is_plugin=lambda: False,
+        material="Si",
+        temperature=300.0,
+        l_x=100.0,
+        l_y=100.0,
+        l_z=50.0,
+        p_x=100.0,
+        p_y=100.0,
+        x_ele_num=1,
+        y_ele_num=1,
+        read_ele_num=1,
+        read_out_contact=[{"x_span": 0, "y_span": 0, "name": "top"}],
+        irradiation_model=None,
+        det_model="planar",
+        voltage=200.0,
+        has_avalanche=False,
+        max_drift_time_ns=0.002,
+        det_name="planar",
+    )
+    current = CalCurrent(device, _PlanarField(), [100.0], [[50.0, 50.0, 25.0, 1.0e-9]], diffusion=False)
+    assert np.isfinite(current.charge[0])
+    assert current.charge[0] != 0.0
+    assert np.all(np.diff(current.electron_system.paths[0][:, 3]) > 0.0)
+    assert np.all(np.diff(current.hole_system.paths[0][:, 3]) > 0.0)
+
+    # Tiny delta_t below ULP of start time stops cleanly without appending a zero-dt step
+    stalled_path, stalled_reason = drift(
+        50.0, 50.0, 25.0, 1.0, -100.0, _device(), _Field(), _mobility, 1.0e-18, 1.0e-9, diffusion=False
+    )
+    assert stalled_reason == "time_out"
+    assert len(stalled_path) == 1
+
+
+@pytest.mark.parametrize("bad_dt", [0.0, -1.0e-12, float("nan"), float("inf"), False])
+def test_non_positive_or_non_finite_delta_t_is_rejected(bad_dt) -> None:
+    with pytest.raises(ValueError, match="delta_t"):
+        drift(50.0, 50.0, 25.0, 0.0, -100.0, _device(), _Field(), _mobility, bad_dt, MAX_TIME, diffusion=False)
+    cluster = Cluster.starting(50.0, 50.0, 25.0, 0.0, -100.0)
+    with pytest.raises(ValueError, match="delta_t"):
+        advance(cluster, _device(), _Field(), _mobility, bad_dt, MAX_TIME, diffusion=False)
+
+
+def test_spread_over_bins_rejects_non_increasing_step_times() -> None:
+    bins = np.zeros(5, dtype=np.float64)
+    with pytest.raises(ValueError, match="strictly greater"):
+        spread_over_bins(bins, 1.0, 1.0e-9, 1.0e-9, 0.0, 5.0e-12)
+    with pytest.raises(ValueError, match="strictly greater"):
+        spread_over_bins(bins, 1.0, 2.0e-9, 1.0e-9, 0.0, 5.0e-12)
 
 
 def test_electron_drifts_against_the_field_and_stops_where_it_is_low() -> None:

@@ -76,12 +76,15 @@ def spread_over_bins(bins, value, t_from, t_to, t_first, bin_width):
     overflow bin. Each bin receives the share of `value` that the step, lasting
     from `t_from` to `t_to`, spends inside it.
     """
+    duration = t_to - t_from
+    if not math.isfinite(duration) or duration <= 0:
+        raise ValueError(f"step end time {t_to} must be strictly greater than start time {t_from}")
     first = math.floor((t_from - t_first) / bin_width)
     last = math.floor((t_to - t_first) / bin_width)
     for index in range(first, last + 1):
         start = max(t_from, t_first + index * bin_width)
         end = min(t_to, t_first + (index + 1) * bin_width)
-        share = max(end - start, 0.0) / (t_to - t_from)
+        share = max(end - start, 0.0) / duration
         bins[min(max(index + 1, 0), len(bins) - 1)] += value * share
 
 
@@ -163,6 +166,12 @@ def split_at_conductor_edges(start, middle, pairs, conducts, spacing=edge_sampli
         (*at((first + last) / 2), pairs * (last - first))
         for first, last in zip(bounds, bounds[1:])
     ]
+
+
+def _material_of(my_d, *, avalanche_model=None):
+    return Material(
+        my_d.material, mobility_model=getattr(my_d, "mobility_model", None), avalanche_model=avalanche_model
+    )
 
 
 def gain_algorithm(my_f):
@@ -263,7 +272,7 @@ class CalCurrent:
             my_f.check_breakdown(my_d)
         self.t_bin = t_bin[1] if my_d.is_plugin() else t_bin[my_d.dimension]
         self.delta_t = delta_t[1] if my_d.is_plugin() else delta_t[my_d.dimension]
-        self.max_drift_time = max_drift_time_of(my_d, my_f, Material(my_d.material, mobility_model=my_d.mobility_model).cal_mobility)
+        self.max_drift_time = max_drift_time_of(my_d, my_f, _material_of(my_d).cal_mobility)
         creation_times = [float(position[3]) for position in track_position]
         # the window opens at the first creation; where it ends waits for the drift
         self.t_start = min(creation_times, default=0.0)
@@ -437,7 +446,7 @@ class CalCurrent:
         trapping = Trapping.from_device(my_d)
         if not starts:
             return None
-        mobility = Material(my_d.material, mobility_model=my_d.mobility_model).cal_mobility
+        mobility = _material_of(my_d).cal_mobility
         clusters = [Cluster.starting(x, y, z, t, number) for (x, y, z, t), number in zip(starts, carriers)]
         if carrier_tag is None:
             carrier_tag = "electron" if carriers[0] < 0 else "hole"
