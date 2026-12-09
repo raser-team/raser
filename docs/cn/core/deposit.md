@@ -276,7 +276,7 @@ $$h_s(t_0) = h_s \cdot \mathbb{I}\bigl(t_0 \le t_s \le t_0 + W\bigr), \qquad \ex
    7. 事例记录：事例结束时，按式 (19) 对每个槽位 $s$ 计算有源层内总沉积 $E_s$：若 $E_s > 0$ 且满足 `windows[s]`（`None` 一侧不检查），记该槽位命中（$h_s = 1$）并取该槽位最早一个沉积步的全局时间为 $t_s$；否则未命中（$h_s = 0$）。不卡时间窗（`coincidence_window_ns` 为 `None`）时直接用 $\{h_s\}$ 对 `require` 求值；否则依次以各命中槽位的 $t_s$ 作左端点 $t_0$，按式 (20) 将命中时刻落在 $[t_0, t_0 + W]$ 内的槽位算作命中并对 `require` 求值，存在令 `require` 为真的 $t_0$ 时判定满足记录条件。随后若 `observers` 中有实现 `event(event, energies, first_times)` 的观察者则调用之；若返回 `False`，则否决该事例（不记录；该事例满足记录条件时 `vetoed_events` 加 `1`）。被记录的事例保留所有槽位的沉积步。按记录数运行时，记录数达到 `recorded_events` 即 `AbortRun`；生成事例数 `generated_events` 取已结束的全部生成事例数（对带准直孔的源，即从出射分布发出的衰变数）。按生成数运行时 `generated_events = total_events`。
    8. `deposits()`：按记录数运行而记录数仍少于 `recorded_events` 时抛 `RuntimeError`（`... events asked for were recorded when the limit of ... generated events was reached ...`）。否则把各步位置由 Geant4 世界坐标按所在槽位式 (18) 的逆变换换到该槽位器件的器件坐标；对每块器件用 `deposits_of_steps(<槽位名>, ...)` 去掉 $E_k \le 0$ 的步，一个事例的各器件沉积步按 `devices` 的顺序首尾相接，去掉没有剩余步的事例。事例号是 Geant4 的 `eventID`。
    9. 运行正常结束、出错，或在第 4 至 6 步中途失败（含 `KeyboardInterrupt`），最后都调用 `close()`，用 `hand_to_geant4` 把这次运行建出的对象交给 Geant4：几何（探测器构造及其属性里的体；GDML 的 parser 除外，Geant4 里没有对象删它，仍归 Python）；物理表；各用户动作及其属性；动作初始化；随机引擎。交出的对象 Python 不再删：交给运行管理器的由它在进程结束时删除，其余的留到进程结束（CLHEP 只借用随机引擎的指针）。其中若有对象仍由 Python 持有，它会被 Python 与运行管理器各删一次，进程退出时段错误。探测器的构造函数自己出错时，已建出的物理体、逻辑体和实体当场交给 Geant4：它们一建出就登记在 Geant4 的体表里，放置的子体还指着母体；探测器对象没有交给过 Geant4，仍由 Python 删除。运行管理器和可视化管理器由 `process.close()` 释放：`raser` 命令结束时调用它，脚本直接调用 `simulate_deposits` 或 `view_geometry` 时由脚本在最后调用 `process.close()`。
-5. **写入出射概率与观察者记账**：源含 `nuclides` 且带 `collimator` 时取所用出射分布的出射概率 $\varepsilon$（单块为式 (24)；一个作业用到多块时取所用各块的 `sum(emitted) / sum(decays)`）写入 `emission_probability`，否则为 `1.0`；将 `dropped_primaries` 与 `vetoed_events` 写入 `Deposits`（无观察者时均为 `0`）。
+5. **写入生成比例与观察者记账**：将 `generated_fraction`（普通束流、toy MIP 与激光为 `1.0`，带发射锥 `par_cone` 的核素源为 $(1 - \cos(\texttt{par\_cone})) / 2$）、`dropped_primaries` 与 `vetoed_events` 写入 `Deposits`（无观察者时后两项均为 `0`）。待下节出射分布路径实现后，带 `collimator` 的核素源将改按出射概率 $\varepsilon$ 记账。
 6. **电离**：对每个事例调用 `ionized_pairs(event, material, fano, seed=event.event_seed)`。`material` 可以是单个材料名、`None`，或把槽位名映射到材料名或 `None` 的映射表。`simulate_deposits` 为常规槽位传入器件材料名，为 `direct_edep: true` 的槽位传入 `None`。材料名须存在于 `PAIR_ENERGY_EV`，且 `fano=True` 时须存在于 `FANO_FACTOR`，否则抛出 `ValueError`。为 `None` 的沉积步保留能量（MeV），写出 `pairs = 0.0`，跳过 Fano 抽样。全部沉积步都为 `None` 时直接返回零对数列表。插入直接沉积步后，常规沉积步的抽样顺序和数值保持一致。
 
    当作业已播种（`slice_seed` 非 `None`）时，写入 `Deposits.seed = slice_seed` 与每个记录事例的 63 位正整数 `event.event_seed = event_seed(slice_seed, event.event)`；`ionized_pairs` 经 `numpy.random.SeedSequence` 透明派生 `subprocess_seed(event_seed, "ionization")` 构造独立 64 位 `numpy.random.Generator`（不传 `seed` 时自动取 `current_seed()` 按同一公式派生，未播种时回退 `stream(f"ionization/{event.event}")`；`fano=False` 时不触碰任何生成器）。因为 Geant4 初级粒子产生（含核素源 GPS）、输运（`CLHEP::MixMaxRng`）、衰变锥角、toy MIP 与 Fano 电离均按该事例的 `event_seed` 独立播种，任一事例的完整沉积都不受其他事例或记录筛选影响：既可给定作业种子与 `start_event=k, generated=1` 跳过前 $k$ 个事例直接从原始事例号 $k$ 开始运行，也可不调用 `seed_generators` 直接将 `deposit.h5` 的明文 `event_seed` 传给 `simulate_deposits(..., g4_seed=0, events=None, generated=1, start_event=k, event_seed=ev_seed)` 或 `ionized_pairs(event, material, fano=True, seed=ev_seed)` 逐位重放。
@@ -299,9 +299,9 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 下游实验的 `deposit` 运行使用带 `collimator` 的放射源时，不重新模拟准直孔内的衰变与散射，而是按块依次取用 `emission.h5`：
 
 1. **逐衰变重放**：`emission.h5` 中每一条记录是穿过出口面的一次衰变，下游运行时每个 Geant4 事例对应该次衰变，从出口面 $(x, y, 0)$ 沿 $(dx, dy, dz)$ 以动能 `ekin` 和起始时刻 `t` 同时发射该次衰变记录的全部 `count` 个粒子；一块用完后取下一块（`block = 0, 1, ...`）。
-2. **计数与出射概率**：沉积文件 `deposit.h5` 的 `generated_events` 按从出射分布发出的衰变数计，属性 `emission_probability` 记入出射概率 $\varepsilon = \texttt{emitted} / \texttt{decays}$（式 (24)；一个作业用到多块时取所用各块的 `sum(emitted) / sum(decays)`），使 `recorded_events / generated_events * emission_probability` 等于每次衰变的记录事例数。`generated_fraction` 属性只属于出射分布文件 `emission.h5`。
+2. **计数与出射概率（待实现）**：在出射分布路径实现后，带 `collimator` 源的 `deposit.h5` 将以 `generated_events` 记从出射分布发出的衰变数，并以 `emission_probability` 记出射概率 $\varepsilon = \texttt{emitted} / \texttt{decays}$（式 (24)；用到多块时取所用各块的 `sum(emitted) / sum(decays)`），使 `recorded_events / generated_events * emission_probability` 等于每次衰变的记录事例数；届时 `generated_fraction` 只属于 `emission.h5`。现行实现尚未接入出射分布，`deposit.h5` 统一写入 `generated_fraction`（见下文“`deposit.h5` 文件格式”）。
 3. **跨实验与跨扫描点的相关性**：不同实验、不同扫描点在源和种子相同时共用同一批出射粒子。比较这些实验或扫描点时，上游准直孔出射分布的统计涨落彼此相消，因此这些结果在统计上彼此不独立。
-4. **无准直孔源与束流源**：没有 `collimator` 的放射源、`beam` 源与 `primaries` 源不生成出射分布，每个事例直接发射，对应 `deposit.h5` 的 `emission_probability` 为 `1.0`。
+4. **无准直孔源与束流源**：没有 `collimator` 的放射源、`beam` 源与 `primaries` 源不生成出射分布，每个事例直接发射；现行 `deposit.h5` 对束流、toy MIP 与无锥源写入 `generated_fraction = 1.0`（带 `par_cone` 的核素源写入 $(1 - \cos(\texttt{par\_cone})) / 2$）。
 
 ### 能损线切成沉积步
 
@@ -385,7 +385,7 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 ### 核心数据结构
 
 - `EventDeposits`：一个事例的沉积。`event`（事例号）；每步一项的列表 `detector`（探测器名）、`x`、`y`、`z`（器件坐标中的步中点，$\mu\text{m}$）、`t`（$\text{s}$）、`e`（$\text{MeV}$）；`pairs`（对，电离抽样前为 `None`）；`x_start`、`y_start`、`z_start`（步起点，$\mu\text{m}$，未知时为 `None`）；`t_fwhm`（产生时刻围绕 `t` 的高斯展宽 FWHM，$\text{s}$，`None` 表示都在 `t` 产生）。
-- `Deposits`：一个作业的沉积。`generated_events`（源发出的全部生成事例数）、`windows`（槽位名到 `(edep_min, edep_max)` 的字典，$\text{MeV}$，各侧可为 `None`）、`require`（槽位逻辑式字符串）、`coincidence_window_ns`（时间窗，$\text{ns}$，可为 `None`）、`events`（`EventDeposits` 列表）、`generated_fraction`（缺省 `1.0`，源发射中本次生成的部分比例）、`seed`（作业明文正整数种子，未播种或单事例重放时为 `None`）、`dropped_primaries`（全部观察者 `primary` 方法一共减掉的初级粒子数，无观察者时为 `0`）、`vetoed_events`（满足记录条件后被观察者 `event` 方法返回 `False` 否决的事例数，无观察者时为 `0`）。
+- `Deposits`：一个作业的沉积。`generated_events`（源发出的全部生成事例数）、`windows`（槽位名到 `(edep_min, edep_max)` 的字典，$\text{MeV}$，各侧可为 `None`）、`require`（槽位逻辑式字符串）、`coincidence_window_ns`（时间窗，$\text{ns}$，可为 `None`）、`events`（`EventDeposits` 列表）、`generated_fraction`（缺省 `1.0`，源发射中本次生成的部分比例）、`seed`（作业明文正整数种子，未播种或独立明文事例种子重放时为 `None`）、`dropped_primaries`（全部观察者 `primary` 方法一共减掉的初级粒子数，无观察者时为 `0`）、`vetoed_events`（满足记录条件后被观察者 `event` 方法返回 `False` 否决的事例数，无观察者时为 `0`）。
 - `LaserInjection`：`track_position`（每群 `[x, y, z, t]`，$\mu\text{m}$、$\text{s}$）、`ionized_pairs`（每群对数）、`time_FWHM`（每群时间展宽，$\text{s}$），以及 `temporal_FWHM`、`timePulse` 等供电流卷积使用的属性。
 
 ## 接口
@@ -665,7 +665,7 @@ RASER 按 XML 元素读取 `<setup>` 下的 `<world ref="…"/>` 和 `<structure
 
 | 属性 | 类型 | 单位 | 含义 |
 | --- | --- | --- | --- |
-| `generated_events` | `int` | 事例 | 源或出射分布发出的事例数（带准直孔时按出射的衰变数计） |
+| `generated_events` | `int` | 事例 | 源发出的事例数 |
 | `recorded_events` | `int` | 事例 | 文件里的事例数 |
 | `seed` | `int64`（可选） | 无 | 本次 `deposit` 作业使用的明文正整数种子（给定作业种子时写入；各事例的 `event_seed` 由它派生；独立明文事例种子重放时不写该属性） |
 | `generated_fraction` | `float` | 无 | 源发出的粒子中本次生成的那部分比例（例如放射源在发射锥内的比例；束流、toy MIP 与激光为 `1.0`） |
