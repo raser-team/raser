@@ -1,0 +1,12 @@
+{
+    "det_name" : "pCT_calorimeter",
+    "det_model" : "pad",
+    "electrodes" : "pad",
+    "material" : "G4_POLYSTYRENE",
+
+    "l_x" : 110000,
+    "l_y" : 410000,
+    "l_z" : 255000,
+
+    "direct_edep" : true
+}

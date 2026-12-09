@@ -252,3 +252,13 @@ def test_every_model_name_in_the_component_pages_is_spelled_as_its_file() -> Non
             expected = spelled.get(name.casefold())
             if expected is not None:
                 assert name == expected, (page, name, expected)
+
+
+def test_the_pimg_calorimeter_records_deposits_in_polystyrene() -> None:
+    calorimeter = Detector("pCT_calorimeter")
+
+    assert calorimeter.direct_edep is True
+    assert calorimeter.material == "G4_POLYSTYRENE"
+    assert calorimeter.electrodes == "pad"
+    assert calorimeter.read_ele_num == 1
+    assert (calorimeter.voltage, calorimeter.dimension) == (None, None)
