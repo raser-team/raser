@@ -134,7 +134,8 @@ def test_a_pulse_runs_the_chain_and_one_below_the_trigger_records_no_event(
         else replace(piece, run=_readout) if piece.name == "readout" else piece
         for piece in TCT.slices
     )
-    toy = replace(TCT, slices=pieces)
+    # the toy keeps its own slices: the run's settings choose no others
+    toy = replace(TCT, slices=pieces, reslice=None)
     monkeypatch.setitem(workflow.WORKFLOWS, toy.name, toy)
 
     base = read_config(TCT, EXAMPLES / "NJU-PiN" / "tct")

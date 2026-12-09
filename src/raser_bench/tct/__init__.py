@@ -27,6 +27,18 @@ IN_FILE = {"field.voltage": "device.bias.voltage"}
 NULLABLE = tuple(key for key in chain.NULLABLE if key in KEYS)
 
 
+def _without_trigger_device(options):
+    """The slices of a run, once its settings hold no trigger device: a
+    trigger device of its own is not run by the chain, and a pulse that ends
+    its job before the trigger would hide it, so the run is refused here."""
+    if options.get("trigger.device") is not None:
+        raise ValueError(
+            f"trigger.device {options['trigger.device']}: tct runs the oscilloscope's own trigger only; "
+            "set trigger.device to null"
+        )
+    return SLICES
+
+
 def _deposits(kwargs):
     from . import laser
 
@@ -37,6 +49,17 @@ def _currents(kwargs):
     from . import laser
 
     laser.currents(kwargs)
+
+
+SLICES = chain.expand(
+    deposit=_deposits,
+    deposit_keys=("deposit.laser",),
+    deposit_kinds=("deposit.laser",),
+    deposit_counts=(),
+    currents=_currents,
+    current_keys=(),
+    current_counts=(),
+)
 
 
 class Tct(chain.Chain):
@@ -58,16 +81,9 @@ class Tct(chain.Chain):
             components=COMPONENTS,
             nullable=NULLABLE,
             in_file=IN_FILE,
-            slices=chain.expand(
-                deposit=_deposits,
-                deposit_keys=("deposit.laser",),
-                deposit_kinds=("deposit.laser",),
-                deposit_counts=(),
-                currents=_currents,
-                current_keys=(),
-                current_counts=(),
-            ),
+            slices=SLICES,
             analysis=cls.analysis,
+            reslice=_without_trigger_device,
         )
 
 

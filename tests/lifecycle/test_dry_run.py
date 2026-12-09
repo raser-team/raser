@@ -75,3 +75,23 @@ def test_tct_dry_run_names_the_point_folders_under_the_tct_experiment(
     ]
     assert sorted(path.name for path in experiment.iterdir()) == ["config.json"]
     assert (experiment / "config.json").read_bytes() == before
+
+
+def test_a_tct_run_with_a_trigger_device_is_refused_before_any_job(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # a pulse that ends its job before the trigger would hide a trigger device
+    # the chain does not run: the run is refused while its plan is read
+    work_root = tmp_path / "work"
+    monkeypatch.setenv("RASER_WORK_PATH", str(work_root))
+    monkeypatch.delenv("RASER_PROJECT_PATH", raising=False)
+    experiment = work_root / "HPK-Si-PiN" / "tct"
+    experiment.mkdir(parents=True)
+    config = read_config(TCT, EXAMPLES / "NJU-PiN" / "tct")
+    config = {**config, "device": "HPK-Si-PiN", "set": {**config["set"], "trigger.device": "coincidence"}}
+    (experiment / "config.json").write_text(json.dumps(written_config(TCT, config)))
+
+    with pytest.raises(ValueError, match="trigger.device coincidence"):
+        main(["tct", "HPK-Si-PiN", "--seed", "42", "--dry-run"])
+    assert sorted(path.name for path in experiment.iterdir()) == ["config.json"]
