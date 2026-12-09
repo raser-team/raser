@@ -31,7 +31,7 @@ $$t_{\text{trig}} = \min\Bigl\{\, t \;:\; t \in \bigcap_{s} I_s \Bigr\},\qquad t
 
 ### 由波形定电平
 
-边沿触发的电平留空时，电平每个扫描点定一次，取点内全部作业、全部事例中信源通道的脉冲前样点 $\hat V_j$。只用脉冲前的样点：按 `sampling_period` 取样，长度为 `pre_window`，再减去数字化器零相位砖墙带宽滤波（及带限重采样）在脉冲前的 1 ns 预振铃：
+边沿触发的电平留空时，按所传入波形中信源通道的脉冲前样点 $\hat V_j$ 定一次电平：命令行逐作业入口 `write_triggered` 用本作业的波形各定一次；点级入口 `edge_from_digitized_files` / `write_triggered_point`（或经 `resolve_point_edge` 以 `resolved_edge` 传入）则汇合同一扫描点全部作业的脉冲前样点定一个共享电平。只用脉冲前的样点：按 `sampling_period` 取样，长度为 `pre_window`，再减去数字化器零相位砖墙带宽滤波（及带限重采样）在脉冲前的 1 ns 预振铃：
 
 $$b = \frac{1}{n}\sum_j \hat V_j,\qquad s = \sqrt{\frac{1}{n-1}\sum_j (\hat V_j - b)^2},\qquad L = b \mp k s \tag{4}$$
 
@@ -39,10 +39,10 @@ $$b = \frac{1}{n}\sum_j \hat V_j,\qquad s = \sqrt{\frac{1}{n-1}\sum_j (\hat V_j 
 
 - $b$：基线（$\text{V}$）；
 - $s$：脉冲前样点的样本标准差（$\text{V}$）；
-- $n$：整个点合起来的脉冲前样点数，$n \ge 2$；
+- $n$：所传入波形合起来的脉冲前样点数，$n \ge 2$；
 - $k = 5$；下降沿取减号，上升沿取加号。
 
-信源通道在整个点上没有波形时，电平留空（`NaN`、`level_from = "none"`），随后直接写出结果。真实数字化器有波形时，脉冲前样点少于 2 个、波形短于脉冲前窗口、样点含非有限值、样点全部相同、$s$ 小于最小的正规双精度数（约 $2.2\times10^{-308}$ V，按 $s = 0$ 处理）或 $L$ 超出双精度范围都报错；式 (4) 先把样点除以其最大绝对值再求和，极大或极小的样点不会溢出或下溢。噪声为 0 时，可写出 `trigger.level_V`，或将 `digitizer.device = "ideal"` 与 `trigger.mode = "all"` 一起使用。留空的触发沿取信源电极的 `pulse_edge`。同一扫描点各作业的信源电极脉冲方向必须一致。
+信源通道在所传入的波形上都没有数据时，电平留空（`NaN`、`level_from = "none"`），随后直接写出结果。真实数字化器有波形时，脉冲前样点少于 2 个、波形短于脉冲前窗口、样点含非有限值、样点全部相同、$s$ 小于最小的正规双精度数（约 $2.2\times10^{-308}$ V，按 $s = 0$ 处理）或 $L$ 超出双精度范围都报错；式 (4) 先把样点除以其最大绝对值再求和，极大或极小的样点不会溢出或下溢。噪声为 0 时，可写出 `trigger.level_V`，或将 `digitizer.device = "ideal"` 与 `trigger.mode = "all"` 一起使用。留空的触发沿取信源电极的 `pulse_edge`；多文件点级调用时，同一扫描点各作业的信源电极脉冲方向必须一致。
 
 ### 全通触发
 
