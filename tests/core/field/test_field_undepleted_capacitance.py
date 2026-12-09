@@ -19,7 +19,7 @@ import pytest
 from raser.core.device.build_device import device_file
 from raser.core.field.assets import field_pickle_path
 from raser.core.field.circuit_parameters import VACUUM_PERMITTIVITY_F_CM
-from raser.core.model.material import RELATIVE_PERMITTIVITY
+from raser.core.model.material import RELATIVE_PERMITTIVITY, Material
 
 pytestmark = pytest.mark.devsim
 
@@ -118,8 +118,12 @@ def solve(
     }  # fmt: skip
     solver_section._forget_devices()
     solver_section.main({**kwargs, "wf": False, "bias": DEPLETED_V})
-    parameters = json.loads((folder / f"{DEPLETED_V}V.parameters.json").read_text())
-    mobility = parameters["regions"][NAME]["mu_p"]
+    # the low-field hole mobility of the device's Material at the bulk doping,
+    # as the solver takes it at each node of the undepleted bulk
+    device = Detector(NAME)
+    mobility = Material(device.material, mobility_model=device.mobility_model).cal_mobility(
+        device.temperature, -ACCEPTORS_CM3, 1, 0.0
+    )
     resistivity = 1 / (ELEMENTARY_CHARGE_C * mobility * ACCEPTORS_CM3)
     points = {}
     frequencies: list[float] = []

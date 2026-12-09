@@ -47,6 +47,64 @@ VAN_OVERSTRAETEN = {
 }
 
 
+# Okuto and Crowell, Solid-State Electronics 18 (1975) 161: the pre-factor and
+# the critical field linear in T - T0, the field powers gamma = 1 and
+# delta = 2, as in the silicon defaults of the Okuto-Crowell model of
+# Sentaurus Device. At a field not above 1e5 V/cm the coefficient is taken to
+# be zero.
+_OKUTO = "ifelse(E > 1e5, a*(1+c*(T-T0))*pow(E,gamma)*exp(-pow(b*(1+d*(T-T0))/E,delta)), 0)"
+
+OKUTO = {
+    "electron": Formula(_OKUTO, ["E", "T"], T0=300.0, gamma=1.0, delta=2.0, a=0.426, b=4.81e5, c=3.05e-4, d=6.86e-4),
+    "hole": Formula(_OKUTO, ["E", "T"], T0=300.0, gamma=1.0, delta=2.0, a=0.243, b=6.53e5, c=5.35e-4, d=5.67e-4),
+}
+
+
+# Thornber, J. Appl. Phys. 52 (1981) 279: the ionization coefficient built on
+# the ionization energy eps_i [eV], the mean free path mfp [cm] and E_R = 3 Ep
+# [eV], with Ep the optical phonon energy. The physical form keeps E_R in the
+# exponential; the high-field asymptote q E mfp >> E_R drops it. Energies are
+# in eV and lengths in cm, so that E * mfp is the energy in eV a carrier gains
+# over mfp in the field E in V/cm.
+# At E = 0 both are 0, the limit of the expressions; the 1e-100 V/cm floor
+# prevents float64 underflow in (E * mfp)^2 without altering any representable
+# non-zero value.
+_THORNBER = "ifelse(E > 1e-100, E / eps_i * exp(-eps_i * E_R / (E * mfp * (E_R + E * mfp))), 0)"
+_THORNBER_HIGH_FIELD = "ifelse(E > 1e-100, E / eps_i * exp(-eps_i * E_R / pow(E * mfp, 2)), 0)"
+
+# The 4H-SiC parameters of Konstantinov, Wahab, Nordell and Lindefelt, Appl.
+# Phys. Lett. 71 (1997) 90, as tabulated by Burin et al., arXiv:2410.06798
+# (Kons97): ionization energies eps_i of 10 eV for electrons and 7 eV for
+# holes, mean free paths 29.9 and 32.5 Angstrom, E_R = 3 x 120 meV, E_kT = 0;
+# electrons take only the high-field asymptote.
+THORNBER_PARAMETERS = {
+    "Konstantinov": {
+        "electron": {"eps_i": 10.0, "mfp": 2.99e-7, "E_R": 0.36, "high_field_only": True},
+        "hole": {"eps_i": 7.0, "mfp": 3.25e-7, "E_R": 0.36, "high_field_only": False},
+    },
+}
+
+
+def thornber(parameter_set="Konstantinov"):
+    """The Thornber coefficients of `parameter_set`: its electrons and its holes."""
+    if parameter_set not in THORNBER_PARAMETERS:
+        raise ValueError(f"Thornber parameter set {parameter_set!r} is not defined")
+    parameters = THORNBER_PARAMETERS[parameter_set]
+    return {
+        carrier: Formula(
+            _THORNBER_HIGH_FIELD if values["high_field_only"] else _THORNBER,
+            ["E", "T"],
+            eps_i=values["eps_i"],
+            mfp=values["mfp"],
+            E_R=values["E_R"],
+        )
+        for carrier, values in parameters.items()
+    }
+
+
+THORNBER = thornber("Konstantinov")
+
+
 # Hatakeyama et al., Appl. Phys. Lett. 85 (2004) 1380: the coefficients of
 # 4H-SiC along <0001> and <11-20>; Hatakeyama, Nishio, Ota and Shinohe,
 # SISPAD 2005, "Physical modeling and scaling properties of 4H-SiC power

@@ -9,7 +9,6 @@
 '''
 
 import os
-import pickle
 
 import devsim
 import numpy as np
@@ -133,7 +132,7 @@ class loop_section:
         except devsim.error as error:
             raise RuntimeError(f"{self.device}: {solve} {NOT_RETRIED}: {error}. {LOOK_AT}") from error
 
-    def initial_solver(self, contact, set_contact_type, irradiation_model, irradiation_flux, impact_model,):
+    def initial_solver(self, contact, set_contact_type, irradiation_model, irradiation_flux, impact_model, mobility_model,):
         initial.PotentialOnlyInitialSolution(device=self.device, region=self.region, circuit_contacts=contact, paras=self.paras, set_contact_type=set_contact_type,)
         self._initial_solve("the initial solve of the Poisson equation alone")
         print("======================\nFirst initialize successfully\n===============================")
@@ -143,7 +142,7 @@ class loop_section:
             print("======RASER info ===========\nradiation\n================info=================")
             raised = irradiation_model is not None and irradiation_flux > 0
             initial.DriftDiffusionInitialSolution(device=self.device, region=self.region, circuit_contacts=contact,paras=self.paras,set_contact_type=set_contact_type,
-                                                irradiation_model=irradiation_model,irradiation_flux=0 if raised else irradiation_flux,impact_model=impact_model,)
+                                                irradiation_model=irradiation_model,irradiation_flux=0 if raised else irradiation_flux,impact_model=impact_model,mobility_model=mobility_model,)
             self._initial_solve("the initial solve of the drift-diffusion equations")
             if raised:
                 self._raise_initial_fluence(irradiation_model, irradiation_flux)
@@ -187,7 +186,7 @@ class loop_section:
             devsim.solve(type="dc", absolute_error=self.paras['absolute_error_VoltageSteps'], relative_error=self.paras['relative_error_VoltageSteps'], maximum_iterations=self.paras['maximum_iterations_VoltageSteps'],)
             if on_curve:
                 self.voltage.append(v_trial)
-        except devsim.error as msg:
+        except devsim.error:
             devsim.write_devices(file=os.path.join(self.path, "last_solvable.dd"), type="tecplot")
             raise
         

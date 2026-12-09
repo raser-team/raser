@@ -71,9 +71,9 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
    - 否则若 `self.is_pixel`（即 `self.electrodes == 'pixel'`）为真，令 `self.read_ele_num = self.x_ele_num * self.y_ele_num`。
    - 否则（即 `self.electrodes == 'pad'`），令 `self.x_ele_num = 1`、`self.y_ele_num = 1`、`self.read_ele_num = 1`。
 7. **校验并计算雪崩倍增开关**：
-   - 读取 `self.avalanche_model = self.device_dict.get('avalanche_model')`（缺省为 `None`）与 `enable_gain = bool(self.device_dict.get('enable_gain', False))`。
-   - 若 `enable_gain` 为真且 `self.avalanche_model is None`，抛出 `ValueError`（``gain is enabled but `avalanche_model` is missing in detector settings``）。
-   - 令 `self.has_avalanche = self.avalanche_model is not None and enable_gain`。
+   - 读取原始值 `raw_mobility_model = self.device_dict.get('mobility_model')`。当 `device_dict.get('material')` 属于 `RELATIVE_PERMITTIVITY`（`"Si"`、`"SiC"`、`"Diamond"`）时，构造 `Material(self.material, mobility_model=raw_mobility_model)` 并把其 `mobility_model` 赋给 `self.mobility_model`，在构造时即校验并归一化为具体模型名（不写或写 `None` 归一化为材料缺省模型，未知或不属于该材料的名字抛出 `ValueError`）；其他材料（如 `"GaN"`）保留 JSON 原值。再读取 `self.has_avalanche = bool(self.device_dict.get('enable_gain', False))`。
+   - 若 `self.has_avalanche` 为真，令 `self.avalanche_model = Material(self.material, avalanche_model=self.device_dict.get('avalanche_model')).avalanche_model`（不写时为材料缺省模型；名字不认识时由 `Material` 抛出 `ValueError`）；为 `None`（`"Diamond"`）时抛出 `ValueError`（``gain is enabled but <material> has no avalanche model``）。
+   - 若 `self.has_avalanche` 为假，令 `self.avalanche_model = self.device_dict.get('avalanche_model')`，不使用。
 8. **派生单电极间距**：
    - 若 `self.electrodes == 'pad'`，令 `self.p_x = self.device_dict['l_x']`、`self.p_y = self.device_dict['l_y']`（$\mu\text{m}$）。
    - 若 `self.is_strip` 为真，令 `self.p_x = self.device_dict['p_x']`、`self.p_y = self.device_dict['l_y']`（$\mu\text{m}$）。
@@ -117,8 +117,9 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 | `is_strip`, `is_pixel` | `bool` | 无 | `electrodes` 是否为 `"strip"` 或 `"pixel"` |
 | `x_ele_num`, `y_ele_num`, `read_ele_num` | `int` | 个 | $x$ 方向、$y$ 方向及总读出电极数 |
 | `p_x`, `p_y` | `float \| int` | $\mu\text{m}$ | 单个读出电极在 $x$、$y$ 方向的间距或尺寸 |
-| `avalanche_model` | `str \| None` | 无 | 碰撞电离倍增模型名称 |
-| `has_avalanche` | `bool` | 无 | 是否同时满足 `avalanche_model is not None` 与 `bool(enable_gain)` |
+| `mobility_model` | `str \| None` | 无 | 迁移率模型名称；`"Si"`、`"SiC"`、`"Diamond"` 在构造时归一化为具体模型名，其他材料保留 JSON 原值（`None` 表示材料缺省模型） |
+| `avalanche_model` | `str \| None` | 无 | 碰撞电离倍增模型名称；`has_avalanche` 为真时已换成材料缺省模型 |
+| `has_avalanche` | `bool` | 无 | `bool(enable_gain)` |
 | `capacitance` | `float \| None` | $\text{pF}$ | 单个读出电极结电容（直接指定值、平行板估算值，或 3D 模型返回 `None`） |
 | `file(name)` | `Path` | 无 | 解析器件 JSON 引用的附属文件绝对路径并校验文件存在 |
 
@@ -152,8 +153,9 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 | `temperature` | 无（下游必填） | $\text{K}$ | 探测器工作温度（原样映射为同名属性） |
 | `doping` | 无（场求解或纯扩散收集必填） | $\text{cm}^{-3}$ | 掺杂对象，含沿深度（单位 $\text{cm}$）的 `"Acceptors"`、`"Donors"` 表达式及可选辐照掺杂项 `"Acceptors_ir"`、`"Donors_ir"`（原样映射为同名属性） |
 | `irradiation` | 缺省时 `irradiation_model = None`、`irradiation_flux = 0` | `"irradiation_flux"` 为 $\text{cm}^{-2}$（`neq/cm^2`） | 辐照对象，给出时须同时含 `"irradiation_model"`（`"XingChen"`、`"Perugia"`、`"Schwandt"`、`"CommonDefect"`）和 `"irradiation_flux"`，提取为 `irradiation_model` 与 `irradiation_flux` 属性 |
-| `avalanche_model` | `None` | 无 | 碰撞电离倍增模型名称，取 `"vanOverstraeten"`、`"Okuto"` 或 `"Hatakeyama"` |
-| `enable_gain` | `False` | 无 | 是否启用载流子倍增；转为布尔值后为 `True` 时必须同时提供 `avalanche_model`，二者共同决定 `has_avalanche` |
+| `mobility_model` | 材料缺省模型 | 无 | 迁移率模型名称，见 [model.md](model.md)；`"Si"`、`"SiC"`、`"Diamond"` 在构造 `Detector` 时校验并归一化为具体模型名，未知名字抛出 `ValueError` |
+| `avalanche_model` | 材料缺省模型 | 无 | 碰撞电离倍增模型名称，取该材料 `AVALANCHE_MODELS` 里的名字（见 [model.md](model.md)） |
+| `enable_gain` | `False` | 无 | 是否启用载流子倍增，转为布尔值即 `has_avalanche` |
 
 #### 器件电路
 

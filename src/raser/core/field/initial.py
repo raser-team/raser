@@ -5,12 +5,20 @@ Description:  Initial.py
 @version    : 1.0
 '''
 
-import json
-
 import devsim
 
-from .model_create import *
-from .physics_drift_diffusion import *
+from .model_create import CreateNodeModel, CreateSolution
+from .physics_drift_diffusion import (
+    CreateOxideContact,
+    CreateOxidePotentialOnly,
+    CreateSiliconDriftDiffusion,
+    CreateSiliconDriftDiffusionAtContact,
+    CreateSiliconOxideInterface,
+    CreateSiliconPotentialOnly,
+    CreateSiliconPotentialOnlyContact,
+    CreateWeightingContact,
+    GetContactBiasName,
+)
 from .physics_irradiation import CARRIER_FLOOR
 
 def switch_cylindrical_coordinate(device, region):
@@ -29,7 +37,7 @@ def switch_cylindrical_coordinate(device, region):
 
 
 def PotentialOnlyInitialSolution(device, region, paras, circuit_contacts, set_contact_type=None):
-    if paras["Cylindrical_coordinate"]==True:
+    if paras["Cylindrical_coordinate"] is True:
         switch_cylindrical_coordinate(device,region)
     else:
         pass
@@ -42,7 +50,7 @@ def PotentialOnlyInitialSolution(device, region, paras, circuit_contacts, set_co
     devsim.edge_from_node_model(device=device,region=region,node_model="InitialHole")
     CreateSiliconPotentialOnly(device, region)
     # the weighting field of a mesh that has an oxide region is solved in it too
-    with_oxide = paras["weightfield"] == True and "SiO2" in devsim.get_region_list(device=device)
+    with_oxide = paras["weightfield"] is True and "SiO2" in devsim.get_region_list(device=device)
     if with_oxide:
         CreateOxidePotentialOnly(device=device, region="SiO2", update_type="default")
         for interface in devsim.get_interface_list(device=device):
@@ -63,11 +71,11 @@ def PotentialOnlyInitialSolution(device, region, paras, circuit_contacts, set_co
             CreateSiliconPotentialOnlyContact(device, region, i, contact_type)
         if with_oxide:
             CreateOxideContact(device=device, region="SiO2", contact=i)
-        elif paras["weightfield"] == True:
+        elif paras["weightfield"] is True:
             CreateWeightingContact(device, i)
 
-def DriftDiffusionInitialSolution(device, region, paras, irradiation_model=None, irradiation_flux=1e15, impact_model=None, circuit_contacts=None, set_contact_type=None,):
-    if paras["Cylindrical_coordinate"]==True:
+def DriftDiffusionInitialSolution(device, region, paras, irradiation_model=None, irradiation_flux=1e15, impact_model=None, mobility_model=None, circuit_contacts=None, set_contact_type=None,):
+    if paras["Cylindrical_coordinate"] is True:
         switch_cylindrical_coordinate(device,region)
     else:
         pass
@@ -97,7 +105,7 @@ def DriftDiffusionInitialSolution(device, region, paras, irradiation_model=None,
     ### Set up equations
     ###
     
-    CreateSiliconDriftDiffusion(device, region, irradiation_model=irradiation_model, irradiation_flux=irradiation_flux, impact_model=impact_model,)
+    CreateSiliconDriftDiffusion(device, region, mobility_model=mobility_model, irradiation_model=irradiation_model, irradiation_flux=irradiation_flux, impact_model=impact_model,)
     for i in devsim.get_contact_list(device=device):
         if set_contact_type and i in set_contact_type:
             contact_type = set_contact_type[i]

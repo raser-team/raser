@@ -10,11 +10,9 @@ Description:
 
 import math
 import os
-import csv
 import logging
 import numpy as np
 import ROOT
-ROOT.gROOT.SetBatch(True)
 
 from ..model.material import Material
 from .drift import Cluster, Drifted, advance, induced_charges, max_drift_time_of, surviving, surviving_at
@@ -25,7 +23,8 @@ from .currents import EventCurrents, append_currents
 from ..field.resistive_layer import shares
 
 from ..deposit.deposits import EventDeposits, read_deposits
-from raser.supports.output import output
+
+ROOT.gROOT.SetBatch(True)
 
 # smaller steps no longer change the waveforms: the CFD time moves by less
 # than 1 ps and the rise time by less than 2 % behind a 2 GHz front end
@@ -182,7 +181,7 @@ class CalCurrent:
         logger.info("current calculation start...")
         self.t_bin = t_bin[1] if my_d.is_plugin() else t_bin[my_d.dimension]
         self.delta_t = delta_t[1] if my_d.is_plugin() else delta_t[my_d.dimension]
-        self.max_drift_time = max_drift_time_of(my_d, my_f, Material(my_d.material).cal_mobility)
+        self.max_drift_time = max_drift_time_of(my_d, my_f, Material(my_d.material, mobility_model=my_d.mobility_model).cal_mobility)
         creation_times = [float(position[3]) for position in track_position]
         # the window opens at the first creation; where it ends waits for the drift
         self.t_start = min(creation_times, default=0.0)
@@ -224,7 +223,7 @@ class CalCurrent:
         self.det_model = my_d.det_model
         gain = CalCurrentGain(my_d, my_f, self) if my_d.has_avalanche else None
         if gain is not None:
-            self.gain_current = gain
+            self.gain_current: CalCurrentGain = gain
 
         # the window reaches the stop of the last cluster, those of the gain included
         self.set_window(
@@ -265,9 +264,9 @@ class CalCurrent:
             fill_histogram(self.sum_cu[i], sum_bins[i])
 
         if not self.keep_drift_paths:
-            gain = getattr(self, "gain_current", self)
+            gained: CalCurrent = self.gain_current if hasattr(self, "gain_current") else self
             for carrier_system in (
-                self.electron_system, self.hole_system, gain.electron_system, gain.hole_system
+                self.electron_system, self.hole_system, gained.electron_system, gained.hole_system
             ):
                 if carrier_system is not None:
                     carrier_system.paths = []
@@ -325,7 +324,7 @@ class CalCurrent:
         """Drift a cluster from each of `starts` (x, y, z [um], t [s]); None without any."""
         if not starts:
             return None
-        mobility = Material(my_d.material).cal_mobility
+        mobility = Material(my_d.material, mobility_model=my_d.mobility_model).cal_mobility
         clusters = [Cluster.starting(x, y, z, t, number) for (x, y, z, t), number in zip(starts, carriers)]
         # one cluster after another, each to its end: the order of the random draws
         for cluster in clusters:
@@ -352,7 +351,7 @@ class CalCurrent:
         """For each reason the clusters stopped for, how many and their
         carriers when they stopped, without sign and not yet trapped:
         {reason: [clusters, carriers]}."""
-        ends = {}
+        ends: dict[str, list[float]] = {}
         for carrier_system in (self.electron_system, self.hole_system):
             if carrier_system is not None:
                 for reason, carriers, remaining in zip(
@@ -475,8 +474,8 @@ class CalCurrentGain(CalCurrent):
         self.read_out_contact = my_current.read_out_contact
 
         # the gain carriers: where and when they start, and how many pairs
-        gain_starts = []
-        gain_pairs = []
+        gain_starts: list[tuple[float, float, float, float]] = []
+        gain_pairs: list[float] = []
         if gain_algorithm(my_f) == "local_path":
             self._build_local_gain_carriers(my_d, my_f, my_current, gain_starts, gain_pairs)
         else:
@@ -596,7 +595,7 @@ class CalCurrentGain(CalCurrent):
 
                 active_pairs = abs(carrier_system.carriers[carrier_idx])
                 pending_pairs = 0.0
-                pending = []  # the steps the pending pairs grew on, with how many on each
+                pending: list[tuple[tuple[float, ...], float]] = []  # the steps the pending pairs grew on, with how many on each
                 if active_pairs <= 0:
                     continue
                 charge_sign = -1 if carrier_system.carriers[carrier_idx] < 0 else 1
@@ -772,9 +771,13 @@ class CalCurrentLaser(CalCurrent):
 def deposits_in(record, detector):
     """The deposits of an event that lie in the detector of this name."""
     kept = [k for k, name in enumerate(record.detector) if name == detector]
+    names, x, y, z, t, e = (
+        [column[k] for k in kept]
+        for column in (record.detector, record.x, record.y, record.z, record.t, record.e)
+    )
     return EventDeposits(
         record.event,
-        *([column[k] for k in kept] for column in (record.detector, record.x, record.y, record.z, record.t, record.e)),
+        names, x, y, z, t, e,
         pairs=None if record.pairs is None else [record.pairs[k] for k in kept],
     )
 
@@ -829,7 +832,7 @@ def write_induced_currents(deposits_path, currents_path, my_d, my_f, plots=0, pl
         for name in os.listdir(plot_path):
             if name.startswith(("current_", "drift_path_", "charge_per_electrode_")):
                 os.remove(os.path.join(plot_path, name))
-    ends = {}
+    ends: dict[str, list[float]] = {}
     without_field = None
     for count, record in enumerate(events):
         drawn = count < plots

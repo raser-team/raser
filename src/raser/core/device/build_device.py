@@ -14,7 +14,7 @@ from functools import cached_property
 from pathlib import Path
 
 from ..model.constants import VACUUM_PERMITTIVITY_F_PER_M
-from ..model.material import Material
+from ..model.material import Material, RELATIVE_PERMITTIVITY
 from raser.supports.paths import component_file_path
 from raser.supports.paths import project_of
 
@@ -73,6 +73,14 @@ class Detector:
     ---------
         2026/11/13
     """
+    # keys of the json read below, set by the update of __dict__
+    l_x: float
+    l_y: float
+    l_z: float
+    material: str
+    det_model: str
+    read_ele_num: int
+
     def __init__(self, device_name, device_dict=None):
         path = device_file(device_name)
         # A run hands in the content it recorded; otherwise the file is read.
@@ -135,12 +143,21 @@ class Detector:
             self.y_ele_num = 1
             self.read_ele_num = 1
 
-        self.avalanche_model = self.device_dict.get('avalanche_model')
+        raw_mobility_model = self.device_dict.get('mobility_model')
+        if self.device_dict.get('material') in RELATIVE_PERMITTIVITY:
+            self.mobility_model = Material(
+                self.material, mobility_model=raw_mobility_model
+            ).mobility_model
+        else:
+            self.mobility_model = raw_mobility_model
         # The gain layer is on only when the json says so.
-        enable_gain = bool(self.device_dict.get('enable_gain', False))
-        if enable_gain and self.avalanche_model is None:
-            raise ValueError("gain is enabled but `avalanche_model` is missing in detector settings")
-        self.has_avalanche = self.avalanche_model is not None and enable_gain
+        self.has_avalanche = bool(self.device_dict.get('enable_gain', False))
+        if self.has_avalanche:
+            self.avalanche_model = Material(self.material, avalanche_model=self.device_dict.get('avalanche_model')).avalanche_model
+            if self.avalanche_model is None:
+                raise ValueError("gain is enabled but {} has no avalanche model".format(self.material))
+        else:
+            self.avalanche_model = self.device_dict.get('avalanche_model')
 
         if self.electrodes == 'pad':
             self.p_x = self.device_dict['l_x']

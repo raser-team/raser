@@ -9,13 +9,13 @@ import json
 import os
 import pickle
 import re
+from typing import Any
 
 import devsim
 import numpy as np
 
 from .assets import field_pickle_path
 from . import devsim_draw
-from .create_parameter import create_parameter, delete_init
 from .conductive import conductive
 from .conductive import undepleted_bulk
 from .conductive import undepleted_layer_of_mesh
@@ -90,11 +90,9 @@ def conductive_of_region(device, region):
     def values(name):
         return devsim.get_node_model_values(device=device, region=region, name=name)
 
-    def mobility(name):
-        return float(devsim.get_parameter(device=device, region=region, name=name))
-
     return conductive(
-        values("Electrons"), values("Holes"), values("NetDoping"), mobility("mu_n"), mobility("mu_p")
+        values("Electrons"), values("Holes"), values("NetDoping"),
+        values("ElectronLowFieldMobility"), values("HoleLowFieldMobility"),
     ).astype(float)
 
 
@@ -120,14 +118,16 @@ def milestone_save_1D(device, v, path, is_tcad):
         trap_p = "TrappingRate_p"  
         geometry_scale = 1 # Devsim uses cm
 
-    x = []
-    Potential = [] # get the potential dat
-    NetDoping= []
-    Electrons = []
-    Holes = []
-    TrappingRate_n = []
-    TrappingRate_p = []
+    x: Any = []
+    Potential: Any = [] # get the potential dat
+    NetDoping: Any = []
+    Electrons: Any = []
+    Holes: Any = []
+    TrappingRate_n: Any = []
+    TrappingRate_p: Any = []
     Conductive = []
+    Mobility_n = []
+    Mobility_p = []
 
     for region in devsim.get_region_list(device=device):
         if ( devsim.get_material(device=device, region=region) == "Aluminum" or devsim.get_material(device=device, region=region) == "air"
@@ -144,15 +144,14 @@ def milestone_save_1D(device, v, path, is_tcad):
         TrappingRate_p.extend(devsim.get_node_model_values(device=device, region=region, name=trap_p))
         if not is_tcad:
             Conductive.extend(conductive_of_region(device, region))
-            mu_n, mu_p, permittivity = (
-                float(devsim.get_parameter(device=device, region=region, name=name))
-                for name in ("mu_n", "mu_p", "Permittivity")
-            )
+            Mobility_n.extend(devsim.get_node_model_values(device=device, region=region, name="ElectronLowFieldMobility"))
+            Mobility_p.extend(devsim.get_node_model_values(device=device, region=region, name="HoleLowFieldMobility"))
+            permittivity = float(devsim.get_parameter(device=device, region=region, name="Permittivity"))
 
     if not is_tcad:
         # The undepleted bulk at this bias, per area: its resistance and its
         # capacitance, which a run takes with the area factor of the device.
-        width, resistance = undepleted_bulk(x, Electrons, Holes, NetDoping, mu_n, mu_p)
+        width, resistance = undepleted_bulk(x, Electrons, Holes, NetDoping, Mobility_n, Mobility_p)
         layer = {
             "voltage_V": float(v),
             "undepleted_width_um": width * 1e4,
@@ -185,7 +184,7 @@ def milestone_save_1D(device, v, path, is_tcad):
             boundaries=boundaries)
 
     if is_tcad:
-        ElectricField = []
+        ElectricField: Any = []
         for region in devsim.get_region_list(device=device):
             if ( devsim.get_material(device=device, region=region) == "Aluminum" or devsim.get_material(device=device, region=region) == "air"
             ):
@@ -199,7 +198,7 @@ def milestone_save_1D(device, v, path, is_tcad):
             figures.label("Electric field", "kV/cm"), path, "electric_field", (v, "V"),
             boundaries=boundaries)
     else:
-        x_mid = []
+        x_mid: Any = []
         ElectricField = []
         for region in devsim.get_region_list(device=device): 
             if ( devsim.get_material(device=device, region=region) == "Aluminum" or devsim.get_material(device=device, region=region) == "air"
@@ -237,10 +236,10 @@ def milestone_save_wf_1D(device, v, path, contact_name, is_tcad):
     save_wf_path = os.path.join(path, contact_name)
     create_path(save_wf_path)
 
-    x = []
-    Potential = [] # get the potential dat
-    ElectricField = []
-    x_mid = []
+    x: Any = []
+    Potential: Any = [] # get the potential dat
+    ElectricField: Any = []
+    x_mid: Any = []
 
     for region in devsim.get_region_list(device=device):
         if ( devsim.get_material(device=device, region=region) == "Aluminum" or devsim.get_material(device=device, region=region) == "air"
@@ -306,16 +305,18 @@ def milestone_save_2D(device, v, path, is_tcad, is_flip=False, axes=None):
         geometry_scale = 1 # Devsim uses cm
 
     _axes_required(axes)
-    x = []
-    y = []
+    x: Any = []
+    y: Any = []
     elements = []
-    Potential = [] # get the potential dat
-    NetDoping= []
-    Electrons = []
-    Holes = []
-    TrappingRate_n = []
-    TrappingRate_p = []
+    Potential: Any = [] # get the potential dat
+    NetDoping: Any = []
+    Electrons: Any = []
+    Holes: Any = []
+    TrappingRate_n: Any = []
+    TrappingRate_p: Any = []
     Conductive = []
+    Mobility_n = []
+    Mobility_p = []
     volumes = []
 
     for region in devsim.get_region_list(device=device):
@@ -336,10 +337,9 @@ def milestone_save_2D(device, v, path, is_tcad, is_flip=False, axes=None):
         if not is_tcad:
             Conductive.extend(conductive_of_region(device, region))
             volumes.extend(devsim.get_node_model_values(device=device, region=region, name="NodeVolume"))
-            mu_n, mu_p, permittivity = (
-                float(devsim.get_parameter(device=device, region=region, name=name))
-                for name in ("mu_n", "mu_p", "Permittivity")
-            )
+            Mobility_n.extend(devsim.get_node_model_values(device=device, region=region, name="ElectronLowFieldMobility"))
+            Mobility_p.extend(devsim.get_node_model_values(device=device, region=region, name="HoleLowFieldMobility"))
+            permittivity = float(devsim.get_parameter(device=device, region=region, name="Permittivity"))
 
     if not is_tcad and axes is not None and "z" in axes:
         # The undepleted bulk at this bias, per area: its mean width over the
@@ -350,7 +350,7 @@ def milestone_save_2D(device, v, path, is_tcad, is_flip=False, axes=None):
         for axis in axes:
             if axis != "z":
                 span *= float(np.max(coordinates[axis]) - np.min(coordinates[axis]))
-        width, resistance = undepleted_layer_of_mesh(volumes, span, Electrons, Holes, NetDoping, mu_n, mu_p)
+        width, resistance = undepleted_layer_of_mesh(volumes, span, Electrons, Holes, NetDoping, Mobility_n, Mobility_p)
         layer = {
             "voltage_V": float(v),
             "undepleted_width_um": width * 1e4,
@@ -419,10 +419,10 @@ def milestone_save_wf_2D(device, v, path, contact_name, is_tcad, is_flip=False, 
     save_wf_path = os.path.join(path,contact_name)
     create_path(save_wf_path)
 
-    x = []
-    y = []
+    x: Any = []
+    y: Any = []
     elements = []
-    Potential = [] # get the potential dat
+    Potential: Any = [] # get the potential dat
 
     for region in devsim.get_region_list(device=device):
         print(devsim.get_material(device=device, region=region))
@@ -493,17 +493,19 @@ def milestone_save_3D(device, v, path, is_tcad, is_flip=False, axes=None):
         geometry_scale = 1               
 
     _axes_required(axes)
-    x = []  
-    y = []  
-    z = []  
+    x: Any = []
+    y: Any = []
+    z: Any = []
     elements = []
-    Potential = []          
-    NetDoping = []          
-    Electrons = []
-    Holes = []              
-    TrappingRate_n = []     
-    TrappingRate_p = []    
+    Potential: Any = []
+    NetDoping: Any = []
+    Electrons: Any = []
+    Holes: Any = []
+    TrappingRate_n: Any = []
+    TrappingRate_p: Any = []
     Conductive = []
+    Mobility_n = []
+    Mobility_p = []
     volumes = []
 
     
@@ -526,10 +528,9 @@ def milestone_save_3D(device, v, path, is_tcad, is_flip=False, axes=None):
         if not is_tcad:
             Conductive.extend(conductive_of_region(device, region))
             volumes.extend(devsim.get_node_model_values(device=device, region=region, name="NodeVolume"))
-            mu_n, mu_p, permittivity = (
-                float(devsim.get_parameter(device=device, region=region, name=name))
-                for name in ("mu_n", "mu_p", "Permittivity")
-            )
+            Mobility_n.extend(devsim.get_node_model_values(device=device, region=region, name="ElectronLowFieldMobility"))
+            Mobility_p.extend(devsim.get_node_model_values(device=device, region=region, name="HoleLowFieldMobility"))
+            permittivity = float(devsim.get_parameter(device=device, region=region, name="Permittivity"))
 
   
     if not is_tcad and axes is not None and "z" in axes:
@@ -541,7 +542,7 @@ def milestone_save_3D(device, v, path, is_tcad, is_flip=False, axes=None):
         for axis in axes:
             if axis != "z":
                 span *= float(np.max(coordinates[axis]) - np.min(coordinates[axis]))
-        width, resistance = undepleted_layer_of_mesh(volumes, span, Electrons, Holes, NetDoping, mu_n, mu_p)
+        width, resistance = undepleted_layer_of_mesh(volumes, span, Electrons, Holes, NetDoping, Mobility_n, Mobility_p)
         layer = {
             "voltage_V": float(v),
             "undepleted_width_um": width * 1e4,
@@ -611,11 +612,11 @@ def milestone_save_wf_3D(device, v, path, contact_name, is_tcad, axes=None):
     save_wf_path = os.path.join(path, contact_name)
     create_path(save_wf_path)
 
-    x = []
-    y = []
-    z = []
+    x: Any = []
+    y: Any = []
+    z: Any = []
     elements = []
-    Potential = []
+    Potential: Any = []
 
     for region in devsim.get_region_list(device=device):
         if ( devsim.get_material(device=device, region=region) == "Aluminum" or devsim.get_material(device=device, region=region) == "air"
@@ -654,7 +655,7 @@ def milestone_save_wf_3D(device, v, path, contact_name, is_tcad, axes=None):
     metadata['contact_name'] = contact_name
 
     with open(field_pickle_path(save_wf_path, "Potential", v), 'wb') as file:
-        data = {}
+        data: dict[str, Any] = {}
         data['values'] = Potential
         merged_list = [x, y, z]
         transposed_list = list(map(list, zip(*merged_list)))
@@ -687,23 +688,23 @@ def save_solved(path, asset, at):
 
 def save_milestone(device, v, path, dimension, contact_name, is_wf, is_tcad = False, is_flip=False, cells_either_side=None, axes=None):
     if dimension == 1:
-        if is_wf == True:
+        if is_wf == True:  # noqa: E712 - np.bool_ and 1 count as True
             milestone_save_wf_1D(device, v, path, contact_name, is_tcad)
-        elif is_wf == False:
+        elif is_wf == False:  # noqa: E712 - np.bool_ and 0 count as False
             milestone_save_1D(device, v, path, is_tcad)
         else:
             print("==========RASER info ==========\nis_wf only has 2 values, True or False\n==========Error=========")
     if dimension == 2:
-        if is_wf == True:
+        if is_wf == True:  # noqa: E712 - np.bool_ and 1 count as True
             milestone_save_wf_2D(device, v, path, contact_name, is_tcad, is_flip, cells_either_side, axes=axes)
-        elif is_wf == False:
+        elif is_wf == False:  # noqa: E712 - np.bool_ and 0 count as False
             milestone_save_2D(device, v, path, is_tcad, is_flip, axes=axes)
         else:
             print("==========RASER info ==========\nis_wf only has 2 values, True or False\n==========Error=========")
     if dimension == 3:
-        if is_wf == True:
+        if is_wf == True:  # noqa: E712 - np.bool_ and 1 count as True
             milestone_save_wf_3D(device, v, path, contact_name, is_tcad, axes=axes)
-        elif is_wf == False:
+        elif is_wf == False:  # noqa: E712 - np.bool_ and 0 count as False
             milestone_save_3D(device, v, path, is_tcad, is_flip, axes=axes)
         else:
             print("==========RASER info ==========\nis_wf only has 2 values, True or False\n==========Error=========")

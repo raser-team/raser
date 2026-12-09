@@ -76,7 +76,7 @@ def collect_by_diffusion(my_d, pairs, positions, window, step):
     first_y = (my_d.l_y - my_d.y_ele_num * my_d.p_y) / 2
 
     neff = float(my_d.doping["Donors"]) - float(my_d.doping["Acceptors"])
-    mobility = Material(my_d.material).cal_mobility(my_d.temperature, neff, -1, 0)
+    mobility = Material(my_d.material, mobility_model=my_d.mobility_model).cal_mobility(my_d.temperature, neff, -1, 0)
     # one step along an axis is a Gaussian of variance 2 D step, D = mobility kT/e
     sigma = math.sqrt(2 * BOLTZMANN * my_d.temperature * mobility * step) * 1e4  # um
 

@@ -124,3 +124,26 @@ def test_the_undepleted_bulk_leaves_out_nodes_with_inflowing_minority_carriers()
     holes = np.array([3e13, 3e13, 3e13, 0.0, 0.0])
     width, _ = undepleted_bulk(depth, electrons, holes, net_doping, MU_N, MU_P)
     assert width == pytest.approx(1e-4, rel=1e-12, abs=0)
+
+
+def test_the_undepleted_bulk_pairs_each_nodes_mobility_with_its_own_depth() -> None:
+    # Four p-type nodes of 1e14 cm^-3 of holes, out of depth order. Only the
+    # shallowest node (0 cm) has mu_p = 400, the others have 100; pairing a
+    # mobility with the wrong depth would move that node and change the sum.
+    depth = np.array([2e-4, 0.0, 3e-4, 1e-4])
+    net_doping = np.full(4, -1.0e14)
+    electrons = np.full(4, 1.0e2)
+    holes = np.full(4, 1.0e14)
+    mu_p = np.array([100.0, 400.0, 100.0, 100.0])  # same order as depth
+    mu_n = np.full(4, 1400.0)
+
+    # In depth order: 0 cm at mu_p = 400, 1e-4, 2e-4 and 3e-4 cm at 100.
+    # The three intervals are 1e-4 cm wide, each at the mean of its two ends.
+    rho_400 = 1.0 / (ELEMENTARY_CHARGE * (1400.0 * 1e2 + 400.0 * 1e14))
+    rho_100 = 1.0 / (ELEMENTARY_CHARGE * (1400.0 * 1e2 + 100.0 * 1e14))
+    width = 3e-4
+    resistance = 1e-4 * (rho_400 + rho_100) / 2 + 1e-4 * rho_100 + 1e-4 * rho_100
+
+    measured_width, measured_resistance = undepleted_bulk(depth, electrons, holes, net_doping, mu_n, mu_p)
+    assert measured_width == pytest.approx(width, rel=1e-12, abs=0)
+    assert measured_resistance == pytest.approx(resistance, rel=1e-12, abs=0)

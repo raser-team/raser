@@ -32,9 +32,11 @@ def _device(acceptors: str | None = None) -> dict[str, Any]:
 
 
 def _read(device: dict[str, Any]) -> dict[str, Any]:
-    """What a solve of `device` reads from it: its dimension, its acceptors and its solver settings."""
+    """What a solve of `device` reads from it: its dimension, its mobility
+    model, its acceptors and its solver settings."""
     reading = Reading(Detector(device["det_name"], device))
     reading.dimension
+    reading.mobility_model
     reading.device_dict["doping"]["Acceptors"]
     reading.device_dict.get("field", {}).get("solver")
     return reading.read
@@ -190,6 +192,42 @@ def test_a_node_is_the_field_of_the_solver_settings_it_was_solved_with(project: 
     assert field.find(_settings(device, "-bias", "200"), device) is None
     plain = _node(project, device, "-bias", "200")
     assert field.find(_settings(device, "-bias", "200"), device) == plain
+
+
+# Deliberate change: find without the rule for the DEVSIM nodes that did not
+# note the mobility model (the `"mobility_model" not in read["attributes"]`
+# test left out), or with it for TCAD imports or the HEMT transport solve too.
+def test_a_devsim_node_is_the_field_of_the_mobility_model_it_was_solved_with(project: Path) -> None:
+    selberherr = _device()
+    reggiani = {**selberherr, "mobility_model": "Reggiani"}
+    before = _read(selberherr)
+    del before["attributes"]["mobility_model"]  # as a solve before the Material mobility left it
+
+    # an old node is the field of neither model, the default one included
+    _node(project, selberherr, "-bias", "200", read=before)
+    assert field.find(_settings(selberherr, "-bias", "200"), selberherr) is None
+    assert field.find(_settings(reggiani, "-bias", "200"), reggiani) is None
+
+    # a node that noted the model is the field of that model alone
+    noted = _node(project, selberherr, "-bias", "200")
+    assert field.find(_settings(selberherr, "-bias", "200"), selberherr) == noted
+    assert field.find(_settings(reggiani, "-bias", "200"), reggiani) is None
+
+    # an imported field does not take the mobility of the device
+    imported = {**_settings(selberherr, "-bias", "300"), "imported": "sha256:tdr", "flip": False}
+    inputs = {"settings": imported, "read": before}
+    part = nodes.start(project / "field" / "nodes" / nodes.node_of(inputs), "field", inputs, {"code": "abc"})
+    tcad = nodes.finish(part)
+    assert field.find(imported, selberherr) == tcad
+
+    # nor does the HEMT transport solve
+    hemt = device_json("AlGaN_GaN_HEMT_TRANSPORT_V1")
+    reading = Reading(Detector(hemt["det_name"], hemt))
+    reading.device_dict.get("hemt_physics", {}).get("transport_model")
+    reading.device_dict.get("field", {}).get("solver")
+    assert "mobility_model" not in reading.read["attributes"]
+    hemt_node = _node(project, hemt, read=reading.read)
+    assert field.find(_settings(hemt), hemt) == hemt_node
 
 
 # Deliberate change: _flux_of_run giving the flux without asking for the model.

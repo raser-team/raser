@@ -204,7 +204,7 @@ def _solved_field(project: Path, device: dict[str, Any], solved: dict[str, list[
     """The node of a field of `device` solved at 200 V, as `raser field` records it,
     in the nodes of the field of the project."""
     read = {
-        "attributes": {},
+        "attributes": {"mobility_model": "Selberherr"},
         "keys": {"doping": {"Acceptors": device["doping"]["Acceptors"]}, "field": ["absent"]},
         "files": {},
     }

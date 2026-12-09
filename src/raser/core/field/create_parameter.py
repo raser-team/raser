@@ -4,7 +4,7 @@ from raser.core.model.band_structure import BAND_STRUCTURE
 from raser.core.model.constants import BOLTZMANN_J_PER_K
 from raser.core.model.constants import ELEMENTARY_CHARGE_C
 from raser.core.model.constants import VACUUM_PERMITTIVITY_F_PER_CM
-from raser.core.model.material import RELATIVE_PERMITTIVITY, Material
+from raser.core.model.material import RELATIVE_PERMITTIVITY
 from raser.core.model.recombination import SRH_LIFETIME, TAT_SATURATION_FIELD
 
 from . import model_create
@@ -57,9 +57,6 @@ def CreateSiliconCarbideConstant(T, device, region):
     N_i = band["n_i"]
     devsim.set_parameter(device=device, region=region, name="n_i", value=N_i)
 
-    devsim.set_parameter(device=device, region=region, name="mu_n", value=1100)
-    devsim.set_parameter(device=device, region=region, name="mu_p", value=114)
-
     devsim.set_parameter(device=device, region=region, name="n1", value=N_i)
     devsim.set_parameter(device=device, region=region, name="p1", value=N_i)
     devsim.set_parameter(device=device, region=region, name="taun", value=SRH_LIFETIME["SiC"]["tau_n"])
@@ -79,11 +76,6 @@ def CreateDiamondConstant(T, device, region):
     devsim.set_parameter(device=device, region=region, name="Permittivity", value=RELATIVE_PERMITTIVITY["Diamond"] * eps_0)
     N_i = band["n_i"]
     devsim.set_parameter(device=device, region=region, name="n_i", value=N_i)
-
-    # the low-field mobilities of the default mobility model of diamond
-    diamond = Material("Diamond")
-    devsim.set_parameter(device=device, region=region, name="mu_n", value=diamond.cal_mobility(T, 0.0, -1, 0.0))
-    devsim.set_parameter(device=device, region=region, name="mu_p", value=diamond.cal_mobility(T, 0.0, 1, 0.0))
 
     devsim.set_parameter(device=device, region=region, name="n1", value=N_i)
     devsim.set_parameter(device=device, region=region, name="p1", value=N_i)
@@ -105,25 +97,10 @@ def CreateSiliconConstant(T, device, region):
     N_i = band["n_i"]
     devsim.set_parameter(device=device, region=region, name="n_i", value=N_i)
 
-    devsim.set_parameter(device=device, region=region, name="mu_n", value=1450)
-    devsim.set_parameter(device=device, region=region, name="mu_p", value=500)
-
     devsim.set_parameter(device=device, region=region, name="n1", value=N_i)
     devsim.set_parameter(device=device, region=region, name="p1", value=N_i)
     devsim.set_parameter(device=device, region=region, name="taun", value=SRH_LIFETIME["Si"]["tau_n"])
     devsim.set_parameter(device=device, region=region, name="taup", value=SRH_LIFETIME["Si"]["tau_p"])
-
-def CreateFineExponentialModels(T, device, region):
-    epsilon_model_in = 10 * ELEMENTARY_CHARGE_C  # J
-    epsilon_model_ip = 7 * ELEMENTARY_CHARGE_C
-    epsilon_model_0 = 0.36 * ELEMENTARY_CHARGE_C
-    lambda_model_n = 2.99 * 1e-7
-    lambda_model_p = 3.25 * 1e-7
-    devsim.set_parameter(device=device, region=region, name="epsilon_model_in", value=epsilon_model_in)
-    devsim.set_parameter(device=device, region=region, name="epsilon_model_ip", value=epsilon_model_ip)
-    devsim.set_parameter(device=device, region=region, name="epsilon_model_0", value=epsilon_model_0)
-    devsim.set_parameter(device=device, region=region, name="lambda_model_n", value=lambda_model_n)
-    devsim.set_parameter(device=device, region=region, name="lambda_model_p", value=lambda_model_p)
 
 def CreateTAT(T, device, region):
     '''saturation field of the trap assisted tunneling in SiC; a device file may set another'''
@@ -152,7 +129,6 @@ def create_parameter(MyDetector, device, region):
     CreateGlobalConstant(T, device, region)
     if devsim.get_material(device=device, region=region) == "SiliconCarbide":
         CreateSiliconCarbideConstant(T, device, region)
-        CreateFineExponentialModels(T, device, region)
         CreateTAT(T, device, region)
     elif devsim.get_material(device=device, region=region) == "Silicon":
         CreateSiliconConstant(T, device, region)
@@ -161,9 +137,14 @@ def create_parameter(MyDetector, device, region):
     elif devsim.get_material(device=device, region=region) == "gas":
         CreateGasConstant(T, device, region)
 
-    if "parameter" in MyDetector.device_dict:
+    # The weighting field replaces the material by gas, which has none of
+    # the semiconductor's parameters: the device file's one is not set there.
+    if "parameter" in MyDetector.device_dict and devsim.get_material(device=device, region=region) != "gas":
+        name = MyDetector.device_dict['parameter']['name']
+        if name not in devsim.get_parameter_list(device=device, region=region):
+            raise ValueError(f"the device file sets parameter {name}, which region {region} does not have")
         devsim.set_parameter(device=device, region=region,
-                             name=MyDetector.device_dict['parameter']['name'],
+                             name=name,
                              value=MyDetector.device_dict['parameter']['value'],)
         
     if "U_const" in MyDetector.device_dict:
