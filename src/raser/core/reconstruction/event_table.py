@@ -24,8 +24,8 @@ Datasets, one row per event:
                     event has no unique cluster
     clusters        pixel devices only: clusters of the event on the 2D array
     cluster_x, cluster_y
-                    pixel devices only: place of the cluster in the device
-                    [um]; NaN unless the event has one cluster
+                    position in the device [um] for pixels, strips and pads;
+                    NaN along a strip or where there is no position
     cluster_pixels  pixel devices only: pixels of the cluster; 0 unless the
                     event has one cluster
 Datasets, one row per event and one column per electrode:
@@ -60,6 +60,8 @@ from numbers import Real
 
 import h5py
 import numpy as np
+
+from raser.core.digitizer.digital_waveforms import finite_starts
 
 from .event import cfd_labels
 from .event import get_amplitude
@@ -225,7 +227,7 @@ def chosen_edges(given, derived, electrodes):
     return [given] * len(electrodes), notes
 
 
-def event_table(waveforms, threshold, amplitude_threshold, fractions, edges):
+def event_table(waveforms, threshold, amplitude_threshold, fractions, edges, *, source=None):
     """The rows of the events of one job.
 
     waveforms : the waveforms of the job, as `read_waveforms` gives them; an
@@ -234,6 +236,7 @@ def event_table(waveforms, threshold, amplitude_threshold, fractions, edges):
     threshold, amplitude_threshold : in the unit of the waveforms [V]
     edges : "rising" or "falling" for each electrode, as `chosen_edges`
         gives them
+    source : optional path of the input waveform file for diagnostics
     """
     _validate_edges(waveforms.electrodes, edges)
     polarity = [EDGE_SIGN[edge] for edge in edges]
@@ -254,15 +257,25 @@ def event_table(waveforms, threshold, amplitude_threshold, fractions, edges):
     nothing = float("nan")
     columns: dict[str, list] = {name: [] for name in (*EVENT_COLUMNS, *ELECTRODE_COLUMNS, "CFD")}
     for record in waveforms.events:
+        context = f"{source}: event {record.event}" if source is not None else f"event {record.event}"
+        names = record.electrodes
+        if names is None or len(set(names)) != len(names) or not set(names) <= place.keys():
+            raise ValueError(f"{context}: waveform electrodes must be known and distinct, got {names}")
+        if record.voltage.ndim != 2 or record.voltage.shape[0] != len(names):
+            raise ValueError(f"{context}: voltage must have one row per waveform electrode")
         # one start for the event, or one for each of its traces, as of a
         # digitizer whose devices sample on clocks of their own
-        starts = np.broadcast_to(np.asarray(record.t0, dtype="float64"), (len(record.electrodes),))
+        starts = finite_starts(record.t0, context)
+        if starts.ndim == 0:
+            starts = np.broadcast_to(starts, (len(names),))
+        elif starts.shape != (len(names),):
+            raise ValueError(f"{context} holds {starts.size} t0 values for {len(names)} waveforms: give one start per trace")
         middles = (np.arange(record.voltage.shape[1]) + 0.5) * waveforms.dt
         untraced = {"traced": False, "baseline": nothing, "noise": nothing, "amplitude": nothing, "above": False,
                     "ToA": nothing, "ToT": nothing, "CoG": nothing, "area": nothing}
         rows = [dict(untraced) for _ in range(width)]
         constant = [[nothing] * len(fractions) for _ in range(width)]
-        for name, samples, start in zip(record.electrodes, record.voltage, starts, strict=True):
+        for name, samples, start in zip(names, record.voltage, starts, strict=True):
             k = place[name]
             net, baseline, noise = net_pulse(samples, n_base)
             row, constant[k] = electrode_row(start + middles, waveforms.dt, polarity[k] * net, threshold, fractions)

@@ -160,6 +160,8 @@ Before building the event table, the program determines each electrode's pulse e
 4. **Validate non-empty event list (`event_table`)**: If `not waveforms.events` (the input `Waveforms` object holds no events), raise `ValueError("the readout holds no event")`.
 5. **Compute the number of baseline samples (`event_table`)**: $N_{\text{base}} = \lfloor T_{\text{pre}}/\Delta t\,(1+10^{-12}) \rfloor$, where $T_{\text{pre}}$ is `waveforms.pre_window` and $\Delta t$ is `waveforms.dt`; the factor $(1+10^{-12})$ prevents quotients that are exactly integers, such as `15e-9/62.5e-12`, from landing at `239.999…` in floating point. If $N_{\text{base}} < 2$, raise `ValueError("the baseline before the pulse holds <N_base> samples of <Ts> s in pre_window <T> s: lengthen readout.pre_window_ns")`, where `<Ts>` is the sampling period and `<T>` is `pre_window`, both in Python's `:g` format.
 
+When building an event row, electrode names must belong to the file's `electrodes`, occur once per event, and match the voltage matrix rows. Readout waveforms can share a single finite real `t0` for the event. Per-waveform starts require exactly one finite real `t0` for every waveform. On failure, `ValueError` gives the event ID and the source file path when supplied by the caller.
+
 ### Single-Electrode Baseline Subtraction, Edge Search, and Interpolated Feature Extraction
 
 `event_table` iterates over each event `record` in `waveforms.events` (with total electrode count $W = \text{len}(\text{waveforms.electrodes})$ and sample count $N = \text{record.voltage.shape}[1]$ for the current event), processing electrode waveforms in the following order:
@@ -343,7 +345,7 @@ Deposit tables have empty `electrodes`, `edge`, and `fractions` arrays and both 
 | `cluster_size` | `(events,)`, `int64` | count | Number of electrodes in the cluster (`0` when no cluster exists) |
 | `cluster_center` | `(events,)`, `float64` | electrode index (0-based) | Amplitude-weighted electrode-index center of the cluster (`NaN` when no cluster exists) |
 | `clusters` | `(events,)`, `int64` | count | Pixel devices only: number of 2D clusters (Eq. (15)) |
-| `cluster_x`, `cluster_y` | `(events,)`, `float64` | $\mu\text{m}$ | Pixel devices only: cluster position in device coordinates; `NaN` when the number of clusters is not `1` |
+| `cluster_x`, `cluster_y` | `(events,)`, `float64` | $\mu\text{m}$ | Cluster position in device coordinates. Pixel coordinates require a single cluster, strips give only `cluster_x`, and pads give the active-area center. Axes without a coordinate contain `NaN` |
 | `cluster_pixels` | `(events,)`, `int64` | count | Pixel devices only: number of pixels in the cluster; `0` when the number of clusters is not `1` |
 | `cluster_seed` | `(events,)`, `int64` | none | Zero-based seed electrode index of the unique cluster. Waveform tables use amplitude and deposit tables use the positive pair sum, breaking ties by the smallest index. The index is `-1` when the cluster is not unique |
 | `traced` | `(events, len(electrodes))`, `bool` | none | Whether the input `digitizer.h5` stores a waveform for that electrode in the event; when `False`, all numeric columns of that electrode are `NaN` and `above` is `False` |

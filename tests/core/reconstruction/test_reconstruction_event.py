@@ -285,6 +285,25 @@ def test_empty_signal_table_round_trips_with_waveform_metadata(tmp_path) -> None
     assert result.columns["CFD"].shape == (0, 2, 2)
 
 
+@pytest.mark.parametrize(
+    ("names", "starts", "message"),
+    [
+        (["a", "b"], np.array([T0]), "1 t0 values for 2 waveforms"),
+        (["a", "b"], np.array([T0, np.nan]), "finite real"),
+        (["a", "b"], np.inf, "finite real"),
+        (["a", "a"], T0, "known and distinct"),
+        (["a", "c"], T0, "known and distinct"),
+    ],
+)
+def test_event_table_rejects_invalid_waveform_rows(names, starts, message):
+    edges = ["rising", "rising"]
+    record = EventWaveforms(29, starts, np.tile(TRIANGLE, (2, 1)), names)
+    waveforms = Waveforms(["a", "b"], DT, [record], edges, 2 * DT)
+
+    with pytest.raises(ValueError, match=rf"digitizer\.h5: event 29.*{message}"):
+        event_table(waveforms, 1, 1, (0.5,), edges, source="digitizer.h5")
+
+
 def test_numpy_real_fractions_keep_their_order_and_column_names() -> None:
     values, names = constant_fractions((np.float32(0.5), np.float64(0.25)))
 

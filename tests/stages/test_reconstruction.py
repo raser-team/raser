@@ -63,21 +63,22 @@ LSB = 1.0e-4  # V
 PERIOD = 0.5e-9  # s
 
 
-def _digitized(path, events):
+def _digitized(path, events, names=("left", "right"), *, offset=0.0):
     """A digitizer file of the electrodes left and right: for each event
     number the start [s] and the scale of the triangle of each electrode it
     stored, sampled every PERIOD and quantized as the digitizer does."""
     settings = DigitizerFileSettings(
-        PERIOD, LSB, 0.0, BITS, 4, "toy", BEFORE * PERIOD, "config"
+        PERIOD, LSB, offset, BITS, 4, "toy", BEFORE * PERIOD, "config"
     )
     volts = np.concatenate([np.zeros(BEFORE), TRIANGLE])
     for number, traces in events.items():
-        codes = [np.floor(scale * volts / LSB).astype(int) + 2 ** (BITS - 1) for _, scale in traces.values()]
+        codes = [np.floor((scale * volts - offset) / LSB).astype(int) + 2 ** (BITS - 1) for _, scale in traces.values()]
         record = EventDigitized(
-            number, np.array(codes), np.zeros(len(traces), dtype=int), np.array([start for start, _ in traces.values()]),
+            number, np.array(codes).reshape(len(traces), volts.size), np.zeros(len(traces), dtype=int),
+            np.array([start for start, _ in traces.values()]),
             list(traces), np.zeros(len(traces), dtype=bool),
         )
-        append_digitized(path, ["left", "right"], settings, record, ["falling", "falling"])
+        append_digitized(path, names, settings, record, ["falling"] * len(names))
 
 
 def _triggered(path, events, seen):
@@ -251,6 +252,70 @@ def test_position_reads_and_writes_the_files_of_its_own_slices(tmp_path) -> None
 
     assert list(read_event_table(node / "reconstruction.left.h5").columns["event"]) == [7]
     assert not (node / "reconstruction.right.h5").exists()
+
+
+@pytest.mark.parametrize("failure", ["absent file", "absent event", "no traces", "no samples"])
+def test_triggered_event_requires_digitized_waveforms(tmp_path, failure):
+    digitizer = tmp_path / "digitizer.h5"
+    trigger = tmp_path / "trigger.h5"
+    result = tmp_path / "reconstruction.h5"
+    events = {1: {"left": (0.0, 1.0)}}
+    if failure not in ("absent file", "absent event"):
+        events[7] = {} if failure == "no traces" else events[1]
+    if failure != "absent file":
+        _digitized(digitizer, events)
+    if failure == "no samples":
+        with h5py.File(digitizer, "r+") as file:
+            file["count"][1] = 0
+            file["code"].resize((BEFORE + TRIANGLE.size,))
+    _triggered(trigger, [1, 7], 2)
+
+    with pytest.raises(ValueError, match=r"digitizer\.h5: triggered events \[.*7\].*no digitized waveforms"):
+        reconstruction.reconstruct(digitizer, trigger, result, 3, 5, FRACTIONS, None)
+    assert not result.exists()
+
+
+@pytest.mark.parametrize("layout", ["strip", "pad"])
+def test_geometry_and_empty_trigger_use_the_same_event_table_schema(tmp_path, layout):
+    geometry = {
+        "l_x": 120, "l_y": 80, "l_z": 10, "default_dimension": 1, "bias": {"voltage": 0},
+    }
+    traces = {"left": (0.0, 1.0)}
+    names = ["left"]
+    if layout == "strip":
+        geometry.update(electrodes="strip", read_ele_num=2, p_x=40)
+        traces["right"] = (0.0, 0.5)
+        names.append("right")
+    digitizer = tmp_path / "digitizer.h5"
+    trigger = tmp_path / "trigger.h5"
+    result = tmp_path / "reconstruction.h5"
+    # Make the ADC midpoint of the zero waveform exactly zero.
+    _digitized(digitizer, {1: traces, 7: {"left": (0.0, 0.0)}}, names, offset=-0.5 * LSB)
+    _triggered(trigger, [1, 7], 2)
+    kwargs = {
+        "_node_paths": dict.fromkeys(("digitizer", "trigger", "reconstruction"), str(tmp_path)),
+        "det_name": str(tmp_path / "device.json"), "_files": {"device": geometry},
+        "threshold": 0, "amplitude_threshold": 0, "fractions": FRACTIONS,
+    }
+
+    reconstruction.run(kwargs)
+    hits = read_event_table(result)
+    assert hits.columns["selected"].tolist() == [True, False]
+    assert hits.columns["cluster_seed"].tolist() == [0, -1]
+    assert not hits.columns["above"][1].any()
+    np.testing.assert_allclose(hits.columns["cluster_x"], [40 + 40 / 3 if layout == "strip" else 60, np.nan])
+    np.testing.assert_allclose(hits.columns["cluster_y"], [np.nan if layout == "strip" else 40, np.nan])
+
+    _triggered(trigger, [], 2)
+    reconstruction.run(kwargs)
+    empty = read_event_table(result)
+    assert len(empty) == 0
+    assert (empty.hits, empty.threshold, empty.amplitude_threshold, empty.fractions) == ("signal", 0, 0, FRACTIONS)
+    assert empty.electrodes == names and empty.edges == ["falling"] * len(names)
+    assert set(empty.columns) == set(hits.columns)
+    for name, values in hits.columns.items():
+        assert empty.columns[name].shape == (0, *values.shape[1:])
+        assert empty.columns[name].dtype == values.dtype
 
 
 def test_event_at_the_amplitude_threshold_is_selected_with_its_cluster(tmp_path) -> None:
