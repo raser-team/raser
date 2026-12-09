@@ -397,3 +397,12 @@ def test_single_job_auto_range_errors_name_readout_path_once(tmp_path):
     assert short_message.startswith(f"{short_path}: ")
     assert short_message.count(str(short_path)) == 1
     assert "needs at least 2" in short_message
+
+
+# Deliberate change: range_from_waveforms only checks floored end codes and
+# misses endpoints that still hit the float64 upper rail and count as clipped.
+def test_range_from_waveforms_refuses_endpoints_that_clip_at_rails():
+    lower = 1.0
+    upper = float(np.nextafter(np.nextafter(lower, np.inf), np.inf))
+    with pytest.raises(ValueError, match="too narrow"):
+        range_from_waveforms([upper], [lower], 10)

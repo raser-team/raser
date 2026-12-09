@@ -53,8 +53,15 @@ def range_from_waveforms(maxima, minima, bits):
     full_scale_V = (upper - lower) * codes / (codes - 1)
     offset_V = (upper + lower) / 2
     lsb_V = full_scale_V / codes
+    half_span = (codes // 2) * lsb_V
+    rail_low = offset_V - half_span
+    rail_high = offset_V + half_span
     ends = np.floor((np.array([lower, upper]) - offset_V) / lsb_V) + codes // 2
-    if ends[0] != 0 or ends[1] != codes - 1:
+    if (
+        ends[0] != 0
+        or ends[1] != codes - 1
+        or not (rail_low <= lower and upper < rail_high)
+    ):
         raise ValueError(
             f"the waveforms span {lower!r} V to {upper!r} V, too narrow to "
             "quantize: the range has to be given in digitizer.full_scale_V "
