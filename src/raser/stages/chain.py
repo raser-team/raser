@@ -203,13 +203,18 @@ def _of(kwargs, device, name=None):
     seen = {**kwargs, **{key[len(prefix):]: value for key, value in kwargs.items() if key.startswith(prefix)}}
     device_file = kwargs["_files"][device]["device"]
     det_name = kwargs.get("det_name") if name is None else name
+    field_target = (
+        name
+        if name is not None
+        else ((det_name or device_file.get("det_name")) if kwargs.get("_application") else None)
+    )
     return {
         **seen,
         "_files": {**kwargs["_files"], "device": device_file},
         "det_name": det_name,
         # Where the field of this device is solved and found, see files.field_project.
         "_field_project": str(
-            _field_project(det_name, name, application=bool(kwargs.get("_application")))
+            _field_project(field_target, name, application=bool(kwargs.get("_application")))
         ),
     }
 
@@ -218,9 +223,16 @@ def _home(kwargs, device):
     """The project of a slot's field, where it is solved and found,
     whichever project the command of the experiment runs in; `kwargs` is
     what _of gives, `device` the row of the table of the slot."""
+    if device is None and not kwargs.get("_application"):
+        return project_root_context(project_root())
+    target = (
+        device
+        if device is not None
+        else (kwargs.get("det_name") or ((kwargs.get("_files") or {}).get("device") or {}).get("det_name"))
+    )
     return project_root_context(
         _field_project(
-            kwargs.get("det_name"), device, application=bool(kwargs.get("_application"))
+            target, device, application=bool(kwargs.get("_application"))
         )
     )
 

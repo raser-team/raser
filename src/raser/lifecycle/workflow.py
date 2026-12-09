@@ -16,7 +16,6 @@ import sys
 import time
 import traceback
 from contextlib import contextmanager
-from contextlib import nullcontext
 from dataclasses import dataclass
 from dataclasses import field
 from dataclasses import replace
@@ -277,6 +276,27 @@ def project_of_experiment(workflow, root: str | os.PathLike, *, application: boo
     return resolved
 
 
+def active_project_root(
+    workflow,
+    root: str | os.PathLike,
+    kwargs: Mapping | None = None,
+    *,
+    application: bool | None = None,
+) -> Path:
+    """The project root for running `workflow` in `root`: an explicit external
+    RASER_PROJECT_PATH wins; otherwise project_of_experiment(workflow, root)."""
+    if not (kwargs or {}).get("_inferred_project_root"):
+        explicit = os.environ.get("RASER_PROJECT_PATH")
+        if explicit:
+            return Path(explicit)
+    is_app = (
+        workflow.application or bool((kwargs or {}).get("_application"))
+        if application is None
+        else application
+    )
+    return project_of_experiment(workflow, root, application=is_app)
+
+
 def execute(workflow, kwargs, register=True):
     """Run the points of an experiment that a command asks for.
 
@@ -330,17 +350,7 @@ def execute(workflow, kwargs, register=True):
             held[0].close()
             held[0] = None
 
-    project_context = (
-        project_root_context(
-            project_of_experiment(
-                workflow,
-                root,
-                application=workflow.application or bool(kwargs.get("_application")),
-            )
-        )
-        if kwargs.get("_inferred_project_root") or not os.environ.get("RASER_PROJECT_PATH")
-        else nullcontext()
-    )
+    project_context = project_root_context(active_project_root(workflow, root, kwargs))
     try:
         with project_context:
             return _execute(workflow, kwargs, register, root, read_config(workflow, root), identity, release)
@@ -1662,18 +1672,7 @@ def _run_one_job(workflow, kwargs, folder, index):
     # A job of a process of its own runs the stages the run's settings chose.
     workflow = of_run(workflow, record["options"])
     root = experiment_of(folder, record, workflow.seeds)
-    project_context = (
-        project_root_context(
-            project_of_experiment(
-                workflow,
-                root,
-                application=workflow.application or bool(kwargs.get("_application")),
-            )
-        )
-        if kwargs.get("_inferred_project_root") or not os.environ.get("RASER_PROJECT_PATH")
-        else nullcontext()
-    )
-    with project_context:
+    with project_root_context(active_project_root(workflow, root, kwargs)):
         _run_one_job_in_project(workflow, kwargs, folder, index, record, root)
 
 

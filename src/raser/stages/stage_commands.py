@@ -13,9 +13,9 @@ from pathlib import Path
 
 from raser.core.device.build_device import device_json
 from raser.lifecycle.workflow import WORKFLOWS
+from raser.lifecycle.workflow import active_project_root
 from raser.lifecycle.workflow import execute
 from raser.lifecycle.workflow import of_run
-from raser.lifecycle.workflow import project_of_experiment
 from raser.lifecycle.workflow import read_config
 from raser.lifecycle.workflow import run_arguments
 from raser.stages import chain
@@ -64,7 +64,7 @@ def run(stage, kwargs):
             f"{folder}: the experiment {' '.join(words)} has no {stage} slice; its slices: {names}"
         )
     # Its files are found as its own command finds them; the jobs are its own.
-    project = project_of_experiment(workflow, folder)
+    project = active_project_root(workflow, folder, kwargs)
     options = {**kwargs, "det_name": device, "until": stage, "_entry_command_prefix": (words[0],)}
     if (folder / "config.json").is_file():
         # A job on the cluster starts the command again from the experiment

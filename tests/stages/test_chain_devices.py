@@ -1278,3 +1278,49 @@ def test_an_experiment_gives_its_deposit_and_current_slices_their_keys() -> None
     callback = FalsyCallable()
     custom = chain.expand(currents=callback, current_keys=(), current_counts=())
     assert next(piece for piece in custom if piece.name == "current").run is callback
+
+
+def test_bench_tested_slot_shared_field_ready_and_start_use_the_same_project_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In a custom bench project (proj/telescope), a tested slot's shared field
+    must check ready() and run start() in the same project_root()."""
+    from raser.cli import raser as cli_raser
+    from raser.stages import field
+    from raser.supports.paths import project_root
+
+    repo = Path(__file__).resolve().parents[2]
+    home = (tmp_path / "proj").resolve()
+    folder = home / "telescope"
+    folder.mkdir(parents=True)
+    cfg = json.loads((repo / "examples/telescope/TAICHU3/config.json").read_text(encoding="utf-8"))
+    cfg["reconstruction"].update(
+        {"dut1.hits": "charge", "charge_threshold_fC": 0.5, "seed_charge_threshold_fC": 2.0}
+    )
+    (folder / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+
+    monkeypatch.delenv("RASER_PROJECT_PATH", raising=False)
+    monkeypatch.delenv("RASER_COMPONENT_PATH", raising=False)
+    monkeypatch.setenv("RASER_WORK_PATH", str(tmp_path / "work"))
+    monkeypatch.chdir(folder)
+    monkeypatch.setattr(workflow, "_commit", lambda: "abc")
+
+    seen: list[tuple[str, Path]] = []
+    made: set[Path] = set()
+
+    def ready(options: Any, files: Any) -> Path | None:
+        here = project_root().resolve()
+        seen.append(("ready", here))
+        return here / "ready" if here in made else None
+
+    def start(kwargs: Any, options: Any, files: Any) -> None:
+        here = project_root().resolve()
+        seen.append(("start", here))
+        made.add(here)
+
+    monkeypatch.setattr(field, "ready", ready)
+    monkeypatch.setattr(field, "start", start)
+    monkeypatch.setattr(field, "stamp", lambda options, files: "stub")
+
+    assert cli_raser.main(["field", str(folder)]) == 0
+    assert seen == [("ready", home), ("start", home), ("ready", home)]

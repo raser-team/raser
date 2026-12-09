@@ -3458,3 +3458,48 @@ def test_running_in_a_custom_project_without_env_uses_its_project_components_in_
     ]
     assert dut1_entries == [{"slot": "dut1", "rotation_x": 15}]
     assert (exp / "points" / "default" / "analysis").is_symlink()
+
+
+def test_explicit_project_path_is_respected_by_all_entries_and_app_callbacks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Explicit RASER_PROJECT_PATH must win across main, stage, status, field, and --job-dir,
+    including application commands like pimg that have no device argument."""
+    from raser.cli import raser as cli_raser
+    from raser.supports.paths import project_root
+
+    repo = Path(__file__).resolve().parents[2]
+    explicit = (tmp_path / "explicit_proj").resolve()
+    explicit.mkdir()
+    app_dir = (tmp_path / "work" / "pimg-custom").resolve()
+    app_dir.mkdir(parents=True)
+    shutil.copyfile(repo / "examples/pimg/config.json", app_dir / "config.json")
+    outside = (tmp_path / "outside").resolve()
+    outside.mkdir()
+
+    seen: list[Path] = []
+    real_execute = workflow_module._execute
+    real_points = workflow_module._points
+
+    def rec_execute(*args: Any, **kwargs: Any) -> Any:
+        seen.append(project_root().resolve())
+        return real_execute(*args, **kwargs)
+
+    def rec_points(*args: Any, **kwargs: Any) -> Any:
+        seen.append(project_root().resolve())
+        return real_points(*args, **kwargs)
+
+    monkeypatch.setenv("RASER_WORK_PATH", str(tmp_path / "work"))
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(explicit))
+    monkeypatch.delenv("RASER_COMPONENT_PATH", raising=False)
+    monkeypatch.setattr(workflow_module, "_commit", lambda: "abc")
+    monkeypatch.setattr(workflow_module, "_execute", rec_execute)
+    monkeypatch.setattr(workflow_module, "_points", rec_points)
+
+    monkeypatch.chdir(app_dir)
+    assert cli_raser.main(["pimg", "--dry-run"]) == 0
+    monkeypatch.chdir(outside)
+    assert cli_raser.main(["deposit", str(app_dir), "--dry-run"]) == 0
+    assert cli_raser.main(["status", str(app_dir)]) == 0
+    assert cli_raser.main(["field", str(app_dir), "--dry-run"]) == 0
+    assert seen and all(path == explicit for path in seen)
