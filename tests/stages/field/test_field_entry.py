@@ -188,6 +188,31 @@ def test_the_device_of_the_project_raser_project_path_gives_is_the_one_solved(
     assert not (work / DEVICE / "field").exists()
 
 
+@pytest.mark.parametrize("own", [True, False])
+def test_a_folder_of_the_device_name_here_does_not_take_the_place_of_the_chosen_project(
+    work: Path, started: list[dict[str, Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, own: bool
+) -> None:
+    # ./<device>/ in the folder run in, with a device of its own at 100 V
+    # or with none, and the chosen project with that device at 150 V.
+    here = Path.cwd()
+    (here / DEVICE).mkdir()
+    if own:
+        (here / DEVICE / "device.json").write_text(json.dumps(_device(100.0)))
+    custom = tmp_path / "custom"
+    (custom / "components" / "device").mkdir(parents=True)
+    (custom / "components" / "device" / f"{DEVICE}.json").write_text(json.dumps(_device(150.0)))
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(custom))
+
+    # Red before the fix: the job solved 100.0, or FileNotFoundError for
+    # ./<device>/device.json.
+    assert main(["field", DEVICE]) == 0
+
+    assert [job["voltage"] for job in started] == [150.0]
+    assert started[0]["project"] == str(custom)
+    assert _config(custom / "field") == FIRST
+    assert sorted(path.name for path in (here / DEVICE).iterdir()) == (["device.json"] if own else [])
+
+
 @pytest.mark.parametrize("chosen", [False, True])
 def test_a_config_of_a_folder_not_named_field_is_not_read(
     work: Path, started: list[dict[str, Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chosen: bool

@@ -23,6 +23,7 @@ from ..model.band_structure import BANDGAP_NARROWING, SLOTBOOM_MIN_TEMPERATURE_K
 from ..model.constants import VACUUM_PERMITTIVITY_F_PER_M
 from ..model.material import Material, RELATIVE_PERMITTIVITY
 from raser.supports.paths import component_file_path
+from raser.supports.paths import is_path_input
 from raser.supports.paths import optional_component_path
 from raser.supports.paths import project_of
 from raser.supports.paths import project_root
@@ -89,17 +90,18 @@ def _metal_layers(raw, lx, ly, lz) -> dict[str, tuple[MetalLayer, ...]]:
 
 
 def device_file(device_name):
-    """The json of a device: a file, a folder holding device.json, or a name.
+    """The json of a device: a path (supports.paths.is_path_input), the file
+    it names or the device.json of the folder it names, or a bare name.
     For a name, in the project RASER_PROJECT_PATH chooses first: its
     device.json when that is the device of the name, else its
     components/device/<name>.json. Then the device.json of the project of
     that name (supports.paths.project_of), else the device the experiments
-    of that project name, else the device of that name in the components."""
-    candidate = Path(device_name).expanduser()
-    if candidate.is_dir():
-        return candidate / "device.json"
-    if candidate.suffix or len(candidate.parts) > 1:
-        return candidate
+    of that project name, else the device of that name in the components.
+    A folder of the name in the current folder is not a path: it is the
+    last place project_of looks."""
+    if is_path_input(device_name):
+        candidate = Path(device_name).expanduser()
+        return candidate / "device.json" if candidate.is_dir() else candidate
     if os.environ.get("RASER_PROJECT_PATH"):
         chosen = project_root()
         own = chosen / "device.json"
