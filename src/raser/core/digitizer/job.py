@@ -303,7 +303,13 @@ def write_digitized(
     range_from = "config"
     range_beyond = 0
     if resolved_range is None and settings.full_scale_V is None:
-        found = range_from_readout_files([readout_path], settings, [seed])
+        try:
+            found = range_from_readout_files([readout_path], settings, [seed])
+        except ValueError as error:
+            prefix = f"{readout_path}: "
+            if str(error).startswith(prefix):
+                raise
+            raise ValueError(f"{prefix}{error}") from error
         resolved_range = found
         if found.range_from == "none":
             print(f"{digitizer_path}: no waveform, the range stays unset")

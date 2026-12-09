@@ -375,3 +375,25 @@ def test_narrow_auto_range_clips_large_positive_and_negative_outliers_to_rails(
     assert result.events[0].code.tolist() == [[0] * 3, [255] * 3]
     assert result.events[-1].code.tolist() == [[0] * 3, [255] * 3]
     assert result.events[-1].clipped.tolist() == [3, 3]
+
+
+# Deliberate change: single-job automatic range errors drop the readout file
+# path prefix, or duplicate it when range_from_readout_files already added it.
+def test_single_job_auto_range_errors_name_readout_path_once(tmp_path):
+    flat_path = tmp_path / "flat-readout.h5"
+    _append(flat_path, 0, np.zeros((1, 4), dtype=float))
+    with pytest.raises(ValueError) as flat_exc:
+        _digitize(flat_path, tmp_path / "flat-digitizer.h5", _settings())
+    flat_message = str(flat_exc.value)
+    assert flat_message.startswith(f"{flat_path}: ")
+    assert flat_message.count(str(flat_path)) == 1
+    assert "flat" in flat_message
+
+    short_path = tmp_path / "short-readout.h5"
+    _append(short_path, 0, np.array([[0.01, 0.02]], dtype=float))
+    with pytest.raises(ValueError) as short_exc:
+        _digitize(short_path, tmp_path / "short-digitizer.h5", _settings())
+    short_message = str(short_exc.value)
+    assert short_message.startswith(f"{short_path}: ")
+    assert short_message.count(str(short_path)) == 1
+    assert "needs at least 2" in short_message

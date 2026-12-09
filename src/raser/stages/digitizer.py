@@ -11,11 +11,6 @@ from raser.stages.files import plots
 
 def _settings(kwargs):
     """The component name, its values, and the settings of one job."""
-    for key in ("device", "plots", "seed"):
-        if key not in kwargs:
-            raise ValueError(
-                f"the digitizer slice needs the key {key!r} in its arguments"
-            )
     for key in ("sampling_rate_GSps", "full_scale_V", "offset_V"):
         if key not in kwargs:
             raise ValueError(
@@ -48,11 +43,10 @@ def digitized(kwargs, position=None):
     readout.<position>; a position that left no readout leaves no file and
     {"events": 0} with its mark.
 
-    A missing kwargs["device"], ["plots"], ["seed"],
-    ["sampling_rate_GSps"], ["full_scale_V"] or ["offset_V"], or a missing
-    content of the component, is a ValueError naming it. The range may be
-    null in both ["full_scale_V"] and ["offset_V"]: then the samples of the
-    node set it, and a node without a waveform leaves it unset. The optional
+    A missing kwargs["sampling_rate_GSps"], ["full_scale_V"] or ["offset_V"],
+    or a missing content of the component, is a ValueError naming it. The range
+    may be null in both ["full_scale_V"] and ["offset_V"]: then the samples of
+    the node set it, and a node without a waveform leaves it unset. The optional
     kwargs["_resolved_range"] is the one range of the scan point."""
     component, _, settings = _settings(kwargs)
     upstream = "readout" if position is None else f"readout.{position}"
