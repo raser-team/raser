@@ -10,7 +10,7 @@ downstream is flipped about its y axis, so its device x runs against global x.
 number; `slots` is the order of the columns of the 2D arrays:
     event        (events,), int64
     selected     (events,), bool: every slot has one cluster
-    x, y         (events, slots): cluster in global coordinates [um]; NaN
+    x, y, z      (events, slots): cluster in global coordinates [um]; NaN
                  for a slot without one cluster
     kx, ky       (events,): slope of the track fitted to the reference layers
     bx, by       (events,): intercept [um] of that track at Z = 0
@@ -28,6 +28,7 @@ from pathlib import Path
 
 import numpy as np
 
+from raser.core.deposit.along_beam import MAX_TILT, pose
 from raser.supports import figures
 
 from .resolution import TooFewValues
@@ -37,6 +38,8 @@ from .resolution import core_width
 ROTATIONS = {0: (1.0, 0.0), 90: (0.0, 1.0), 180: (-1.0, 0.0), 270: (0.0, -1.0)}
 # the sign of the device x axis along global x, and of the thickness direction
 FACINGS = {"upstream": 1.0, "downstream": -1.0}
+# A track whose angle to the middle plane has sine at most this value is parallel.
+PARALLEL_SINE = 1e-12
 ROLES = ("reference", "dut")
 BINS = 64
 
@@ -61,6 +64,16 @@ class Placement:
     l_z: float
     p_x: float  # pixel pitch [um]
     p_y: float
+    rotation_x: float = 0.0  # degrees, a tilt of a device under test
+    rotation_y: float = 0.0
+
+    @property
+    def tilted(self) -> bool:
+        return self.rotation_x != 0 or self.rotation_y != 0
+
+    @property
+    def matrix(self) -> np.ndarray:
+        return np.array(pose(self.rotation_x, self.rotation_y, int(self.rotation_z), self.facing))
 
 
 @dataclass
@@ -88,14 +101,24 @@ def track_events(
             raise ValueError(
                 f"facing {placements[slot].facing!r} of slot {slot}: one of {tuple(FACINGS)}"
             )
-        if placements[slot].rotation_z not in ROTATIONS:
+        rotation = placements[slot].rotation_z
+        if isinstance(rotation, (bool, np.bool_)) or rotation not in ROTATIONS:
             raise ValueError(
-                f"rotation_z {placements[slot].rotation_z} of slot {slot}: one of 0, 90, 180, 270"
+                f"rotation_z {rotation} of slot {slot}: one of 0, 90, 180, 270"
             )
+        for axis in ("rotation_x", "rotation_y"):
+            tilt = getattr(placements[slot], axis)
+            if isinstance(tilt, bool) or not isinstance(tilt, (int, float)) or not abs(tilt) < MAX_TILT:
+                raise ValueError(
+                    f"slot {slot!r} has {axis} {tilt!r}: expected degrees below {MAX_TILT:g} in magnitude"
+                )
+        if roles[slot] == "reference" and placements[slot].tilted:
+            raise ValueError(f"reference slot {slot} is tilted: the track is fitted to untilted layers")
+    # the z of the middle of the active layer, at its centre
     z = np.array(
         [
             placements[slot].front[2]
-            + FACINGS[placements[slot].facing] * placements[slot].l_z / 2
+            + placements[slot].matrix[2, 2] * placements[slot].l_z / 2
             for slot in slots
         ]
     )
@@ -110,19 +133,19 @@ def track_events(
     clusters = np.zeros((n_events, n_slots), dtype="int64")
     x = np.full((n_events, n_slots), np.nan)
     y = np.full((n_events, n_slots), np.nan)
+    hit_z = np.full((n_events, n_slots), np.nan)
     for s, slot in enumerate(slots):
         hit, place = hits[slot], placements[slot]
         row = np.searchsorted(events, hit.event)
         clusters[row, s] = hit.clusters
-        cos, sin = ROTATIONS[int(place.rotation_z)]
-        side = FACINGS[place.facing]
-        local_x = side * (np.asarray(hit.cluster_x, dtype="float64") - place.l_x / 2)
-        local_y = np.asarray(hit.cluster_y, dtype="float64") - place.l_y / 2
-        x[row, s] = place.front[0] + cos * local_x - sin * local_y
-        y[row, s] = place.front[1] + sin * local_x + cos * local_y
+        world = _hit_points(hit, place)
+        x[row, s] = world[:, 0]
+        y[row, s] = world[:, 1]
+        hit_z[row, s] = world[:, 2]
     # a slot without one cluster has no position, whatever its columns hold
     x[clusters != 1] = np.nan
     y[clusters != 1] = np.nan
+    hit_z[clusters != 1] = np.nan
     selected = np.all(clusters == 1, axis=1)
 
     nothing = np.full(n_events, np.nan)
@@ -131,6 +154,7 @@ def track_events(
         "selected": selected,
         "x": x,
         "y": y,
+        "z": hit_z,
         "kx": nothing.copy(),
         "bx": nothing.copy(),
         "ky": nothing.copy(),
@@ -159,6 +183,18 @@ def track_events(
         ).sum(axis=1) / np.dot(z_centred, z_centred)
         intercept = on_reference.mean(axis=1) - slope * z_reference.mean()
         residual = slope[:, None] * z + intercept[:, None] - chosen
+        if axis == "y":
+            # a tilted slot: the residual on its plane, see `_tilted_residuals`
+            fit = {
+                "kx": columns["kx"][selected], "bx": columns["bx"][selected],
+                "ky": slope, "by": intercept,
+            }
+            for s, slot in enumerate(slots):
+                if placements[slot].tilted:
+                    hit = np.stack([x[selected, s], y[selected, s], hit_z[selected, s]], axis=1)
+                    rx, ry = _tilted_residuals(fit, placements[slot], hit)
+                    columns["residual_x"][np.flatnonzero(selected), s] = rx
+                    residual[:, s] = ry
         columns[f"k{axis}"][selected] = slope
         columns[f"b{axis}"][selected] = intercept
         columns[f"residual_{axis}"][selected] = residual
@@ -168,12 +204,49 @@ def track_events(
     return TrackEvents(slots, [roles[slot] for slot in slots], z, columns)
 
 
+def _hit_points(hit: SlotHits, place: Placement) -> np.ndarray:
+    """The clusters of `hit` in the world [um], (events, 3): the middle of
+    the active layer under the cluster, turned as the slot is."""
+    local = np.stack(
+        [
+            np.asarray(hit.cluster_x, dtype="float64") - place.l_x / 2,
+            np.asarray(hit.cluster_y, dtype="float64") - place.l_y / 2,
+            np.full(len(hit.event), place.l_z / 2),
+        ],
+        axis=1,
+    )
+    return np.asarray(place.front, dtype="float64") + local @ place.matrix.T
+
+
+def _tilted_residuals(fit, place: Placement, hit):
+    """Track minus cluster on the plane of a tilted slot [um], along the
+    global x and y that the slot would have without its tilt.
+
+    hit (events, 3) is the cluster H in the world, on the middle plane of the
+    active layer; the track meets that plane, of normal n, at T; T - H lies
+    in the plane. It is turned back by the tilt alone, so that an untilted
+    slot gets the residual of the untilted formula. A track parallel to the
+    plane has no unique intersection and gets a NaN residual."""
+    m = place.matrix
+    normal = m[:, 2]
+    direction = np.stack([fit["kx"], fit["ky"], np.ones(len(hit))], axis=1)
+    base = np.stack([fit["bx"], fit["by"], np.zeros(len(hit))], axis=1)
+    along = direction @ normal
+    crosses = np.abs(along) > PARALLEL_SINE * np.linalg.norm(direction, axis=1)
+    s = np.full(len(hit), np.nan)
+    np.divide((hit - base) @ normal, along, out=s, where=crosses)
+    difference = base + s[:, None] * direction - hit
+    untilted = np.array(pose(0.0, 0.0, int(place.rotation_z), place.facing))
+    turned = difference @ m @ untilted.T
+    return turned[:, 0], turned[:, 1]
+
+
 def residual_widths(tracks: list[TrackEvents]) -> dict:
     """Core width of the residuals of each "dut" slot, {slot: {"x": ..., "y": ...}}.
 
     tracks : the jobs of a point, with the same slots and roles. Each result
-        is what `core_width` returns [um] over the selected events of all
-        jobs, or {"events": count, "error": text} when there are too few.
+        is what `core_width` returns [um] over the finite selected residuals of
+        all jobs, or {"events": count, "error": text} when there are too few.
     """
     if not tracks:
         raise ValueError("no tracks")
@@ -194,6 +267,7 @@ def residual_widths(tracks: list[TrackEvents]) -> dict:
                     for track in tracks
                 ]
             )
+            values = values[np.isfinite(values)]
             try:
                 widths[slot][axis] = core_width(values)
             except TooFewValues as error:
@@ -209,8 +283,12 @@ def draw_track(tracks: TrackEvents, event: int, path) -> Path:
         raise ValueError(f"event {event} is not a selected event of the tracks")
     row = rows[0]
     reference = np.array([role == "reference" for role in tracks.roles])
-    z_mm = tracks.z * 1e-6 / figures.UNIT["mm"]
-    line = np.array([tracks.z.min(), tracks.z.max()])
+    z_hit = tracks.columns["z"][row]
+    z_mm = z_hit * 1e-6 / figures.UNIT["mm"]
+    finite_z = z_hit[np.isfinite(z_hit)]
+    line = np.array(
+        [finite_z.min(initial=tracks.z.min()), finite_z.max(initial=tracks.z.max())]
+    )
     figure, axes = figures.new(1, 2)
     for ax, axis in zip(axes, ("x", "y")):
         position = tracks.columns[axis][row]
@@ -277,8 +355,9 @@ def draw_residual(tracks: list[TrackEvents], slot: str, widths: dict, path) -> P
         values = np.concatenate(
             [t.columns[f"residual_{axis}"][t.columns["selected"], s] for t in tracks]
         )
+        values = values[np.isfinite(values)]
         if len(values) == 0:
-            raise ValueError(f"no selected event for the residual {axis} of {slot}")
+            raise ValueError(f"no finite residual {axis} of {slot}")
         fit = widths[axis]
         if "error" in fit:
             low, high = float(values.min()), float(values.max())

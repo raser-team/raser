@@ -41,7 +41,9 @@ def _layout(setup=G4SETUP, devices=DEVICES):
 
 
 def _configuration(source=SOURCE, setup=G4SETUP, events=1, windows=WINDOWS, **more):
-    return g4_configuration(source, setup, _layout(setup), events, windows, "all", None, **more)
+    return g4_configuration(
+        source, setup, _layout(setup), events, windows, "all", None, **more
+    )
 
 
 def test_experiment_overrides_source_overrides_g4setup() -> None:
@@ -54,7 +56,10 @@ def test_experiment_overrides_source_overrides_g4setup() -> None:
     counted = _configuration(events=None, generated=5)
     assert (counted["recorded_events"], counted["total_events"]) == (None, 5)
     assert configuration["windows"] == {"Device": (None, 0.1)}
-    assert configuration["require"] == "all" and configuration["coincidence_window_ns"] is None
+    assert (
+        configuration["require"] == "all"
+        and configuration["coincidence_window_ns"] is None
+    )
     # the particle is of the source
     assert configuration["par_energy"] == 1000.0
     # the surroundings are of the g4setup; the names of the files are gone
@@ -62,18 +67,31 @@ def test_experiment_overrides_source_overrides_g4setup() -> None:
     assert configuration["objects"] == {}
     assert "name" not in configuration and "kind" not in configuration
     # the source is at the origin and aims at the front face of the first slot
-    assert configuration["par_in"] == [0, 0, 0] and configuration["par_out"] == [0, 0, 1000]
+    assert configuration["par_in"] == [0, 0, 0] and configuration["par_out"] == [
+        0,
+        0,
+        1000,
+    ]
     with pytest.raises(ValueError, match="par_in"):
         _configuration({**SOURCE, "par_in": [0, 0, 1000]})
 
 
 def test_the_source_aims_at_the_front_of_the_first_slot_along_the_beam() -> None:
-    setup = {**G4SETUP, "along_beam": ["source", {"gap": 300}, {"slot": "ref"}, {"slot": "dut"}]}
+    setup = {
+        **G4SETUP,
+        "along_beam": ["source", {"gap": 300}, {"slot": "ref"}, {"slot": "dut"}],
+    }
     devices = {"ref": SLAB, "dut": SLAB}
     layout = _layout(setup, devices)
 
     configuration = g4_configuration(
-        SOURCE, setup, layout, 1, {"ref": (None, None), "dut": (None, None)}, "any", None
+        SOURCE,
+        setup,
+        layout,
+        1,
+        {"ref": (None, None), "dut": (None, None)},
+        "any",
+        None,
     )
 
     assert configuration["par_out"] == [0, 0, 300]
@@ -91,12 +109,22 @@ def test_source_of_an_unknown_kind_is_refused() -> None:
 def test_slots_of_the_g4setup_and_the_devices_must_be_the_same() -> None:
     setup = {**G4SETUP, "along_beam": ["source", {"slot": "ref"}, {"slot": "dut"}]}
     source = {"kind": "toy_mip", "landau_sampling": False}
-    with pytest.raises(ValueError, match=r"places \['ref', 'dut'\], the devices are \['Device'\]"):
+    with pytest.raises(
+        ValueError, match=r"places \['ref', 'dut'\], the devices are \['Device'\]"
+    ):
         simulate_deposits(DEVICES, source, setup, 1, 0, WINDOWS, "all", None)
-    with pytest.raises(ValueError, match=r"places \['Device'\], the devices are \['ref', 'dut'\]"):
+    with pytest.raises(
+        ValueError, match=r"places \['Device'\], the devices are \['ref', 'dut'\]"
+    ):
         simulate_deposits(
-            {"ref": SLAB, "dut": SLAB}, source, None, 1, 0,
-            {"ref": (None, None), "dut": (None, None)}, "any", None,
+            {"ref": SLAB, "dut": SLAB},
+            source,
+            None,
+            1,
+            0,
+            {"ref": (None, None), "dut": (None, None)},
+            "any",
+            None,
         )
 
 
@@ -120,7 +148,9 @@ def test_toy_mip_takes_the_step_limit_of_the_g4setup() -> None:
     source = {"kind": "toy_mip", "landau_sampling": False}
 
     alone = simulate_deposits(device, source, None, 1, 0, WINDOWS, "all", None)
-    coarse = simulate_deposits(device, source, {**G4SETUP, "maxstep": 50}, 1, 0, WINDOWS, "all", None)
+    coarse = simulate_deposits(
+        device, source, {**G4SETUP, "maxstep": 50}, 1, 0, WINDOWS, "all", None
+    )
 
     assert len(alone.events[0].e) == 150
     assert len(coarse.events[0].e) == 6
@@ -132,33 +162,90 @@ def test_par_angle_turns_the_source_about_where_it_enters_the_device() -> None:
     layout = _layout(setup)
     placed = _configuration(setup=setup)
     turned = tilted(placed, layout)
-    assert turned["par_in"] == pytest.approx([-1000 * math.sin(math.radians(60)), 0, 500])
+    assert turned["par_in"] == pytest.approx(
+        [-1000 * math.sin(math.radians(60)), 0, 500]
+    )
     assert turned["par_out"] == pytest.approx([0, 0, 1000])
     assert placed["par_in"] == [0, 0, 0]
     # a source 0.5 um in front of the face stays in front of it at any angle
     close = {"par_in": [0, 0, 999.5], "par_out": [0, 0, 1500], "par_angle": 80}
     assert tilted(close, layout)["par_in"][2] < 1000.0
     with pytest.raises(ValueError, match="neither face"):
-        tilted({"par_in": [0, 0, 1020], "par_out": [0, 0, 1500], "par_angle": 30}, layout)
+        tilted(
+            {"par_in": [0, 0, 1020], "par_out": [0, 0, 1500], "par_angle": 30}, layout
+        )
 
 
 def test_par_angle_turns_about_the_front_face_of_a_slot_that_faces_downstream() -> None:
-    setup = {**G4SETUP, "along_beam": ["source", {"gap": 1000}, {"slot": "Device", "facing": "downstream"}]}
+    setup = {
+        **G4SETUP,
+        "along_beam": [
+            "source",
+            {"gap": 1000},
+            {"slot": "Device", "facing": "downstream"},
+        ],
+    }
     layout = _layout(setup)
     # the front face of the device is the one at the back: the pivot is at z = 1050
-    turned = tilted({"par_in": [0, 0, 0], "par_out": [0, 0, 1050], "par_angle": 90}, layout)
+    turned = tilted(
+        {"par_in": [0, 0, 0], "par_out": [0, 0, 1050], "par_angle": 90}, layout
+    )
     assert turned["par_in"] == pytest.approx([-1050, 0, 1050])
     assert turned["par_out"] == pytest.approx([0, 0, 1050])
 
 
 def test_a_g4setup_with_more_than_one_slot_tilts_no_source() -> None:
-    setup = {**G4SETUP, "along_beam": ["source", {"gap": 1000}, {"slot": "ref"}, {"slot": "dut"}]}
+    setup = {
+        **G4SETUP,
+        "along_beam": ["source", {"gap": 1000}, {"slot": "ref"}, {"slot": "dut"}],
+    }
     layout = _layout(setup, {"ref": SLAB, "dut": SLAB})
     with pytest.raises(ValueError, match="a multi-slot g4setup tilts no source"):
         tilted({"par_in": [0, 0, 0], "par_out": [0, 0, 1000], "par_angle": 10}, layout)
     # an angle of 0 is no tilt, whatever the slots
     straight = {"par_in": [0, 0, 0], "par_out": [0, 0, 1000], "par_angle": 0}
     assert tilted(straight, layout) is straight
+
+
+@pytest.mark.parametrize("axis", ["rotation_x", "rotation_y"])
+def test_a_tilted_slot_refuses_a_nonzero_source_angle(axis) -> None:
+    setup = {
+        **G4SETUP,
+        "source": {"angle": -30},
+        "slots": {"Device": {axis: 10}},
+    }
+    with pytest.raises(ValueError, match=r"slot 'Device' is tilted: source\.angle"):
+        simulate_deposits(DEVICES, SOURCE, setup, 1, 0, WINDOWS, "all", None)
+
+    straight = {**setup, "source": {"angle": 0}}
+    configuration = _configuration(setup=straight)
+    assert tilted(configuration, _layout(straight)) is configuration
+
+
+def test_multi_slot_toy_mip_refuses_a_tilted_slot_with_nonzero_source_angle() -> None:
+    setup = {
+        **G4SETUP,
+        "source": {"angle": 20},
+        "along_beam": [
+            "source",
+            {"gap": 1000},
+            {"slot": "ref"},
+            {"gap": 1000},
+            {"slot": "dut", "rotation_y": 45},
+        ],
+    }
+    devices = {"ref": SLAB, "dut": SLAB}
+    windows = {"ref": (None, None), "dut": (None, None)}
+    toy = {"kind": "toy_mip", "landau_sampling": False}
+
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"slot 'dut' is tilted: source\.angle cannot be combined with "
+            r"slot rotation_x/rotation_y"
+        ),
+    ):
+        simulate_deposits(devices, toy, setup, 1, 0, windows, "all", None)
 
 
 def test_every_particle_takes_from_the_source_what_it_does_not_give() -> None:
@@ -170,7 +257,9 @@ def test_every_particle_takes_from_the_source_what_it_does_not_give() -> None:
     # par_angle turns the points of the particles with those of the source
     setup = {**G4SETUP, "source": {"angle": 90}}
     placed = _configuration(source, setup)
-    assert tilted(placed, _layout(setup))["particles"][1]["par_in"] == pytest.approx([-1000, 0, 970])
+    assert tilted(placed, _layout(setup))["particles"][1]["par_in"] == pytest.approx(
+        [-1000, 0, 970]
+    )
 
 
 def _wide(side_x, side_y=100.0, l_z=50.0):
@@ -190,13 +279,23 @@ def test_world_holds_the_column_the_objects_and_the_source() -> None:
 
     # what fits is the cube it always had, about the middle of the column; the
     # world is about the origin, so half the column is added
-    assert world_half_side(layout, {"par_radius": 2500}) == WORLD_HALF_SIDE + layout.length / 2
+    assert (
+        world_half_side(layout, {"par_radius": 2500})
+        == WORLD_HALF_SIDE + layout.length / 2
+    )
     # a device wider than the world: its edge is inside, with room around
     wide = {"Device": _wide(96791)}
-    assert world_half_side(_layout(setup, wide), {}) == 96791 + _layout(setup, wide).length / 2
+    assert (
+        world_half_side(_layout(setup, wide), {})
+        == 96791 + _layout(setup, wide).length / 2
+    )
     # an object that starts beyond the world
     objects, item = _box(2000, 29000)
-    far = {**setup, "objects": objects, "along_beam": ["source", {"gap": 17000}, item, {"slot": "Device"}]}
+    far = {
+        **setup,
+        "objects": objects,
+        "along_beam": ["source", {"gap": 17000}, item, {"slot": "Device"}],
+    }
     far_layout = _layout(far, small)
     assert world_half_side(far_layout, {}) == 60000 + far_layout.length / 2
     # a disk of a source reaches by its radius
@@ -204,7 +303,10 @@ def test_world_holds_the_column_the_objects_and_the_source() -> None:
     # a column longer than the cube is wide
     long = {**setup, "along_beam": ["source", {"gap": 60000}, {"slot": "Device"}]}
     long_layout = _layout(long, small)
-    assert world_half_side(long_layout, {}) == 2 * (long_layout.length / 2) + long_layout.length / 2
+    assert (
+        world_half_side(long_layout, {})
+        == 2 * (long_layout.length / 2) + long_layout.length / 2
+    )
 
 
 def test_world_reaches_the_outer_radius_of_a_tube() -> None:
@@ -238,7 +340,15 @@ def test_an_event_draws_the_same_pairs_whatever_else_is_recorded() -> None:
     for edep_min in (None, 0.124):  # about half of the tracks lose more
         seeding.seed_generators(4)
         deposits = simulate_deposits(
-            device, source, None, None, 0, {"Device": (edep_min, None)}, "all", None, generated=40
+            device,
+            source,
+            None,
+            None,
+            0,
+            {"Device": (edep_min, None)},
+            "all",
+            None,
+            generated=40,
         )
         runs.append({event.event: event.pairs for event in deposits.events})
     everything, some = runs

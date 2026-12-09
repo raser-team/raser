@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 
+from raser.core.analysis import tracking
 from raser.core.analysis.tracking import (
     Placement,
     SlotHits,
@@ -298,12 +299,13 @@ def test_slot_names_that_differ_between_the_three_dictionaries_are_refused() -> 
         track_events(hits, placements, roles)
 
 
-def test_rotation_that_is_not_a_quarter_turn_is_refused() -> None:
+@pytest.mark.parametrize("rotation", [45, False, True, np.bool_(False)])
+def test_rotation_that_is_not_a_numeric_quarter_turn_is_refused(rotation) -> None:
     hits, placements, roles = telescope()
     placements["dut"] = Placement(
-        [0.0, 0.0, 30000.0], "upstream", 45, L, L, 100.0, 10.0, 10.0
+        [0.0, 0.0, 30000.0], "upstream", rotation, L, L, 100.0, 10.0, 10.0
     )
-    with pytest.raises(ValueError, match="rotation_z 45"):
+    with pytest.raises(ValueError, match=f"rotation_z {rotation}"):
         track_events(hits, placements, roles)
 
 
@@ -390,3 +392,126 @@ def test_residual_is_written_as_a_png_with_and_without_a_fit(tmp_path) -> None:
 
     assert png.name == "residual_dut.png"
     assert png.stat().st_size > 0
+
+
+def test_a_local_offset_of_a_tilted_dut_reads_on_the_untilted_axes() -> None:
+    """A (-3, +2) um local offset of a DUT tilted about y reads (3, -2) um."""
+    dut = Placement(
+        [0.0, 0.0, 30000.0],
+        "upstream",
+        0,
+        L,
+        L,
+        100.0,
+        10.0,
+        10.0,
+        rotation_y=30.0,
+    )
+    placements = {
+        "r0": place(0.0),
+        "r1": place(10000.0),
+        "r2": place(20000.0),
+        "dut": dut,
+    }
+    # 30 degrees about y, written out so that a wrong pose cannot hide here
+    c, s = np.cos(np.radians(30.0)), np.sin(np.radians(30.0))
+    turn = np.array([[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]])
+    normal = turn[:, 2]
+    middle = np.asarray(dut.front) + normal * dut.l_z / 2
+    z = (middle @ normal - BX * normal[0] - BY * normal[1]) / (
+        KX * normal[0] + KY * normal[1] + normal[2]
+    )
+    crossing = np.array([KX * z + BX, KY * z + BY, z])
+    local = (crossing - np.asarray(dut.front)) @ turn
+    z_middle = {"r0": 50.0, "r1": 10050.0, "r2": 20050.0}
+    hits = {slot: on_line(value) for slot, value in z_middle.items()}
+    hits["dut"] = SlotHits(
+        np.array([1]),
+        np.array([1]),
+        np.array([local[0] + dut.l_x / 2 - 3.0]),
+        np.array([local[1] + dut.l_y / 2 + 2.0]),
+    )
+    roles = {"r0": "reference", "r1": "reference", "r2": "reference", "dut": "dut"}
+
+    columns = track_events(hits, placements, roles).columns
+
+    assert columns["residual_x"][0, 3] == pytest.approx(3.0, abs=1e-9)
+    assert columns["residual_y"][0, 3] == pytest.approx(-2.0, abs=1e-9)
+    assert columns["residual_x"][0, :3] == pytest.approx(0.0, abs=1e-9)
+    assert columns["residual_y"][0, :3] == pytest.approx(0.0, abs=1e-9)
+
+
+def test_a_parallel_track_leaves_only_its_tilted_dut_residuals_as_nan() -> None:
+    """A track of slope -cot30 is parallel to the DUT tilted 30 degrees about y."""
+    slope = -1.0 / np.tan(np.radians(30.0))
+    placements = {
+        "r0": place(0.0),
+        "r1": place(10000.0),
+        "r2": place(20000.0),
+        "dut": Placement(
+            [0.0, 0.0, 30000.0], "upstream", 0, L, L, 100.0, 10.0, 10.0, rotation_y=30.0
+        ),
+    }
+    hits = {
+        slot: hits_at([slope * z, 0.0, 0.0], 0.0, events=(7, 8, 9))
+        for slot, z in (("r0", 50.0), ("r1", 10050.0), ("r2", 20050.0))
+    }
+    hits["dut"] = hits_at(20.0, 0.0, events=(7, 8, 9))
+    hits["dut"].clusters[-1] = 2
+    roles = {"r0": "reference", "r1": "reference", "r2": "reference", "dut": "dut"}
+
+    tracks = track_events(hits, placements, roles)
+    columns = tracks.columns
+    assert columns["selected"].tolist() == [True, True, False]
+    assert columns["kx"][0] == pytest.approx(slope)
+    for axis in ("x", "y"):
+        residuals = columns[f"residual_{axis}"]
+        assert residuals[0, :3] == pytest.approx(0.0, abs=1e-9)
+        assert np.isnan(residuals[0, 3])
+        assert np.isfinite(residuals[1, 3])
+    expected_z = 30000.0 - 20.0 * np.sin(np.radians(30)) + 50.0 * np.cos(np.radians(30))
+    assert columns["z"][:2, 3] == pytest.approx([expected_z, expected_z])
+    assert np.isnan(columns["z"][2, 3])
+    assert columns["z"][2, :3] == pytest.approx([50.0, 10050.0, 20050.0])
+    widths = residual_widths([tracks])
+    assert widths["dut"]["x"]["events"] == widths["dut"]["y"]["events"] == 1
+
+
+@pytest.mark.root
+def test_track_plot_marks_the_cluster_at_its_world_z(monkeypatch, tmp_path) -> None:
+    hits, placements, roles = telescope(shift_x=-340.0)
+    placements["dut"].rotation_y = 30.0
+    tracks = track_events(hits, placements, roles)
+    expected_z = 30000.0 - (KX * 30050 + BX - 340) * 0.5 + 50 * np.cos(np.pi / 6)
+    figures = []
+    save = tracking.figures.save
+
+    def capture(figure, *args):
+        figures.append(figure)
+        return save(figure, *args)
+
+    monkeypatch.setattr(tracking.figures, "save", capture)
+    assert draw_track(tracks, 1, tmp_path).stat().st_size > 0
+    for axis in figures[0].axes:
+        dut_z = axis.collections[1].get_offsets()[0, 0]
+        assert dut_z == pytest.approx(expected_z / 1000)
+
+
+@pytest.mark.root
+def test_residual_histogram_uses_only_finite_residuals(tmp_path) -> None:
+    tracks = gaussian_tracks(1, count=5)
+    for axis in ("x", "y"):
+        tracks.columns[f"residual_{axis}"][:2, 2] = [np.nan, np.inf]
+    widths = residual_widths([tracks])["dut"]
+    assert widths["x"]["events"] == widths["y"]["events"] == 3
+    assert draw_residual([tracks], "dut", widths, tmp_path).stat().st_size > 0
+
+
+@pytest.mark.parametrize("tilt", [float("nan"), 90.0, True, "30"])
+def test_a_dut_tilt_that_is_not_below_90_degrees_is_refused(tilt) -> None:
+    """A tilt that along_beam would refuse raises: NaN, 90 degrees, a bool, a string."""
+    hits, placements, roles = telescope()
+    placements["dut"].rotation_y = tilt
+
+    with pytest.raises(ValueError, match="slot 'dut' has rotation_y"):
+        track_events(hits, placements, roles)

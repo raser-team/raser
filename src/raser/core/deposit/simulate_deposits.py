@@ -176,6 +176,20 @@ def world_half_side(layout: Layout, configuration: dict) -> float:
     return half + layout.length / 2
 
 
+def _check_source_angle(angle: float | None, layout: Layout) -> None:
+    """Reject a nonzero source.angle on a tilted slot or a multi-slot layout."""
+    if not angle:
+        return
+    for slot in layout.slots:
+        if slot.tilted:
+            raise ValueError(
+                f"slot {slot.name!r} is tilted: source.angle cannot be combined with "
+                "slot rotation_x/rotation_y"
+            )
+    if len(layout.slots) != 1:
+        raise ValueError("a multi-slot g4setup tilts no source")
+
+
 def tilted(source: dict, layout: Layout) -> dict:
     """The configuration `source` turned by its par_angle [degree], the
     angle of incidence.
@@ -186,13 +200,13 @@ def tilted(source: dict, layout: Layout) -> dict:
     keep hitting that point. A source along +z comes, at a positive angle,
     with a component along +x, from the -x side. The spread par_randx and
     par_randy stays along x and y; the slots and objects do not move. A
-    g4setup with more than one slot tilts no source (ValueError).
+    nonzero par_angle requires a single slot with zero rotation_x and
+    rotation_y (ValueError otherwise).
     """
     angle = source.get("par_angle")
     if not angle:
         return source
-    if len(layout.slots) != 1:
-        raise ValueError("a multi-slot g4setup tilts no source")
+    _check_source_angle(angle, layout)
     slot = layout.slots[0]
     if "par_in" not in source or "par_out" not in source:
         raise ValueError(
@@ -283,22 +297,24 @@ def _energy_deposits(
     asked(events, generated, generated_limit)
     layout = layout_of(devices, g4setup)
     check_condition(list(devices), windows, require, coincidence_window_ns)
+    setup = DEVICE_ALONE if g4setup is None else g4setup
+    _check_source_angle((setup.get("source") or {}).get("angle", 0), layout)
     if kind == "toy_mip":
-        max_step = float((DEVICE_ALONE if g4setup is None else g4setup)["maxstep"])
+        max_step = float(setup["maxstep"])
         return mip_deposits(
             devices, layout, source, events, max_step, windows, require,
             coincidence_window_ns, generated, generated_limit,
         )
-    # g4ppyy creates the Geant4 managers when imported; sources that do
-    # not need Geant4 must not pay for it.
-    from .geant4.interaction import GeneralG4Interaction
-
     configuration = g4_configuration(
         source, g4setup, layout, events, windows, require, coincidence_window_ns,
         generated, generated_limit,
     )
+    configuration = tilted(configuration, layout)
+    # Import only after validating the setup: g4ppyy creates the Geant4 managers.
+    from .geant4.interaction import GeneralG4Interaction
+
     my_g4 = GeneralG4Interaction(
-        devices, layout, tilted(configuration, layout), g4_seed, picture=picture, drawn=drawn
+        devices, layout, configuration, g4_seed, picture=picture, drawn=drawn
     )
     try:
         return my_g4.deposits()

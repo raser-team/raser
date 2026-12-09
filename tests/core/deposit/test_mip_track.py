@@ -5,8 +5,10 @@ import numpy as np
 import pytest
 
 from raser.core import seeding
+from raser.core.deposit.along_beam import parse_along_beam
 from raser.core.deposit.generation import GENERATED_LIMIT
 from raser.core.deposit.mip_track import mip_deposits
+from raser.core.deposit.simulate_deposits import simulate_deposits
 
 
 def _device(material: str) -> SimpleNamespace:
@@ -187,8 +189,6 @@ def test_tracks_are_generated_until_enough_are_recorded() -> None:
 def _column(**slots):
     """A layout of the slots (name -> options) 100 um apart along the beam, each
     100 x 100 x 50 um."""
-    from raser.core.deposit.along_beam import parse_along_beam
-
     devices = {
         name: SimpleNamespace(l_x=100.0, l_y=100.0, l_z=50.0, material="Si")
         for name in slots
@@ -296,3 +296,71 @@ def test_the_slope_of_a_track_lengthens_its_piece_and_moves_it_across_the_device
             50 + slope * (100 + 25.0 / len(ref)), abs=1e-6
         )
     assert np.std([e.x[0] for e in events]) > 1.0
+
+
+def test_single_slot_toy_mip_refuses_a_tilted_slot() -> None:
+    devices = {"Device": _device("Si")}
+    setup = {
+        "maxstep": 2,
+        "along_beam": ["source", {"gap": 100}, {"slot": "Device", "rotation_y": 10}],
+    }
+    source = {"kind": "toy_mip", "landau_sampling": False}
+    with pytest.raises(ValueError, match="single-slot toy MIP does not tilt"):
+        simulate_deposits(
+            devices, source, setup, 1, 0, {"Device": (None, None)}, "all", None
+        )
+
+
+@pytest.mark.parametrize("packets", [1, 4, 31])
+def test_tilted_toy_mip_deposits_up_to_the_side_wall(packets) -> None:
+    devices, layout = _column(ref={}, dut={"rotation_y": 60, "offset": [25.5, 0]})
+    source = {"landau_sampling": False, "packets": packets}
+
+    event = _mip_slots(devices, layout, "all", source=source).events[0]
+
+    dut = [k for k, name in enumerate(event.detector) if name == "dut"]
+    assert len(dut) == packets
+    sin, cos = np.sin(np.pi / 3), np.cos(np.pi / 3)
+    delta = 50 * cos + 25 * sin - 25.5
+    expected_length = delta / (sin * cos)
+    assert sum(event.e[k] for k in dut) == pytest.approx(80 * 3.6e-6 * expected_length)
+    first, last = dut[0], dut[-1]
+    assert (
+        event.x_start[first],
+        event.y_start[first],
+        event.z_start[first],
+    ) == pytest.approx((delta / cos, 50.0, 0.0))
+    assert 2 * event.x[last] - event.x_start[last] == pytest.approx(0.0, abs=1e-9)
+    assert 2 * event.z[last] - event.z_start[last] == pytest.approx(delta / sin)
+
+
+@pytest.mark.parametrize("inside", [False, True])
+def test_parallel_toy_mip_hits_only_if_the_ray_is_inside_the_tilted_box(
+    monkeypatch, inside
+) -> None:
+    devices = {
+        "ref": SimpleNamespace(l_x=4000.0, l_y=100.0, l_z=50.0, material="Si"),
+        "dut": SimpleNamespace(l_x=100.0, l_y=100.0, l_z=50.0, material="Si"),
+    }
+    centre_z = 250 + 75 / np.sqrt(2)
+    offset = [-centre_z if inside else 0, 0]
+    layout = parse_along_beam(
+        {
+            "along_beam": [
+                "source",
+                {"gap": 100},
+                {"slot": "ref"},
+                {"gap": 100},
+                {"slot": "dut", "rotation_y": 45, "offset": offset},
+            ],
+        },
+        devices,
+    )
+    monkeypatch.setattr("raser.core.deposit.mip_track._slopes", lambda *_: [-1.0, 0.0])
+    source = {"landau_sampling": False, "packets": 4}
+
+    event = _mip_slots(devices, layout, "any", source=source).events[0]
+
+    assert "ref" in event.detector
+    deposited = sum(e for slot, e in zip(event.detector, event.e) if slot == "dut")
+    assert deposited == pytest.approx(80 * 3.6e-6 * 100 if inside else 0.0)
