@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from fractions import Fraction
-from numbers import Integral
+from math import isfinite
+from numbers import Integral, Real
 from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
@@ -13,18 +15,185 @@ from scipy.interpolate import interp1d
 from scipy.spatial import ConvexHull, Delaunay, cKDTree
 
 
+class _Linear1D(interp1d):
+    def __init__(self, points, values):
+        super().__init__(points, values)
+        self._xs = self.x.tolist()
+        self._ys = self.y.tolist()
+        self._slopes = None
+        widths = np.diff(self.x)
+        if self.y.ndim == 1 and np.all(widths > 0) and np.all(np.isfinite(self.y)):
+            self._slopes = (np.diff(self.y) / widths).tolist()
+
+    def __call__(self, x):
+        xs, ys, slopes = self._xs, self._ys, self._slopes
+        if (
+            slopes is not None
+            and (type(x) is float or isinstance(x, Real))
+            and xs[0] <= x <= xs[-1]
+        ):
+            if x == xs[-1]:
+                return ys[-1]
+            i = bisect_right(xs, x) - 1
+            return ys[i] + (x - xs[i]) * slopes[i]
+        return super().__call__(x)
+
+
 def interpolate_1d(data: Mapping[str, Any]):
-    return interp1d(data["points"], data["values"])
+    points = np.asarray(data["points"])
+    if points.ndim == 2 and points.shape[1] == 1:
+        points = points[:, 0]
+    return _Linear1D(points, data["values"])
 
 
-def interpolate_2d(data: Mapping[str, Any], *, triangles: Delaunay | None = None):
-    points = (
-        np.asarray(data["points"], dtype=np.float64) if triangles is None else triangles
-    )
+def _grid_data(points, values):
+    """Return the axes and ordered values of a complete Cartesian grid."""
+    axes = tuple(np.unique(column) for column in points.T)
+    shape = tuple(map(len, axes))
+    if len(points) != np.prod(shape) or len(np.unique(points, axis=0)) != len(points):
+        return axes, None
+    indices = tuple(np.searchsorted(axis, col) for axis, col in zip(axes, points.T))
+    grid = np.empty(shape, dtype=np.float64)
+    grid[indices] = values
+    return axes, grid
+
+
+def _rectangular_lookup(points, values):
+    axes, grid = _grid_data(points, values)
+    if grid is None or not np.isfinite(grid).all():
+        return None
+
+    # Bilinear and triangle interpolation agree on a coplanar rectangle.
+    # A nonzero mixed difference needs the original Delaunay diagonal.
+    coplanar = (np.diff(np.diff(grid, axis=0), axis=1) == 0).ravel().tolist()
+    if not any(coplanar):
+        return None
+    xs, ys = (axis.tolist() for axis in axes)
+    nx, ny = len(xs) - 1, len(ys) - 1
+    flat = grid.ravel().tolist()
+
+    def at(x, y):
+        if not (xs[0] <= x <= xs[-1] and ys[0] <= y <= ys[-1]):
+            return None
+        i = bisect_right(xs, x, 0, nx) - 1
+        j = bisect_right(ys, y, 0, ny) - 1
+        if not coplanar[i * ny + j]:
+            return None
+        tx = (x - xs[i]) / (xs[i + 1] - xs[i])
+        ty = (y - ys[j]) / (ys[j + 1] - ys[j])
+        k = i * (ny + 1) + j
+        a = flat[k] * (1 - ty) + flat[k + 1] * ty
+        b = flat[k + ny + 1] * (1 - ty) + flat[k + ny + 2] * ty
+        return a * (1 - tx) + b * tx
+
+    return at
+
+
+def _walk_2d(tri, values, hint):
+    transforms = tri.transform.reshape(-1, 6).tolist()
+    vertex_values = values[tri.simplices].tolist()
+    neighbors = tri.neighbors.tolist()
+    tolerance = 100 * np.finfo(float).eps.item()
+    margins = [
+        (max(abs(a), abs(b)), max(abs(c), abs(d)), max(abs(a + c), abs(b + d)))
+        for a, b, c, d, _, _ in transforms
+    ]
+    gradients = [
+        ((va - vc) * a + (vb - vc) * c, (va - vc) * b + (vb - vc) * d)
+        for (va, vb, vc), (a, b, c, d, _, _) in zip(vertex_values, transforms)
+    ]
+
+    def weights(simplex, x, y):
+        a, b, c, d, x0, y0 = transforms[simplex]
+        dx, dy = x - x0, y - y0
+        u, v = a * dx + b * dy, c * dx + d * dy
+        return u, v, 1.0 - u - v
+
+    def at(x, y, *, half_step=0.0):
+        simplex = hint[0]
+        for _ in range(12):
+            a, b, c, d, x0, y0 = transforms[simplex]
+            dx, dy = x - x0, y - y0
+            u, v = a * dx + b * dy, c * dx + d * dy
+            w = 1.0 - u - v
+            # Leave points within floating-point tolerance of an edge to
+            # SciPy, which also decides which triangle owns an exact tie.
+            if u > tolerance and v > tolerance and w > tolerance:
+                break
+            if u >= -tolerance and v >= -tolerance and w >= -tolerance:
+                simplex = -1
+                break
+            if u < v and u < w:
+                simplex = neighbors[simplex][0]
+            elif v < w:
+                simplex = neighbors[simplex][1]
+            else:
+                simplex = neighbors[simplex][2]
+            if simplex < 0:
+                break
+        else:
+            simplex = -1
+        if simplex < 0:
+            if not (isfinite(x) and isfinite(y)):
+                return None
+            simplex = int(tri.find_simplex((x, y)))
+            if simplex < 0:
+                return None
+            u, v, w = weights(simplex, x, y)
+        hint[0] = simplex
+        if half_step:
+            eu, ev, ew = margins[simplex]
+            if u >= half_step * eu and v >= half_step * ev and w >= half_step * ew:
+                dx, dy = gradients[simplex]
+                if isfinite(dx) and isfinite(dy):
+                    return dx, dy
+            return None
+        a, b, c = vertex_values[simplex]
+        return u * a + v * b + w * c
+
+    return at
+
+
+def interpolate_2d(
+    data: Mapping[str, Any], *, triangles: Delaunay | None = None, simplex_hint=None
+):
+    return _interpolate_2d(data, triangles=triangles, simplex_hint=simplex_hint)
+
+
+def _interpolate_2d(data, *, triangles=None, on_hull=False, simplex_hint=None):
+    points = np.asarray(data["points"], dtype=np.float64)
     values = np.asarray(data["values"], dtype=np.float64)
-    # 只做一次 Delaunay 三角剖分；griddata 每次调用都会重建
-    interpolator = LinearNDInterpolator(points, values)
-    return lambda x, y: float(interpolator(x, y))
+    tri = Delaunay(points) if triangles is None else triangles
+    array = LinearNDInterpolator(tri, values)
+
+    def read_array(x, y):
+        result = array(x, y)
+        return float(result.item()) if result.size == 1 else result
+
+    if values.ndim != 1:
+        return read_array
+    walk = _walk_2d(tri, values, [0] if simplex_hint is None else simplex_hint)
+    rectangle = _rectangular_lookup(points, values)
+    hull = _hull_reader(tri, points, values) if on_hull else None
+
+    def at(x, y):
+        if not type(x) is type(y) is float:
+            if not (isinstance(x, Real) and isinstance(y, Real)):
+                return read_array(x, y)
+            x, y = float(x), float(y)
+        if rectangle is not None:
+            value = rectangle(x, y)
+            if value is not None:
+                return value
+        value = walk(x, y)
+        if value is not None:
+            return value
+        if hull is not None:
+            return hull(x, y)
+        return float("nan")
+
+    setattr(at, "cell_gradient", walk)
+    return at
 
 
 def _exact_squared_distance(start, end, point) -> Fraction:
@@ -43,7 +212,9 @@ def _exact_squared_distance(start, end, point) -> Fraction:
     return sum(((o - along * e) ** 2 for o, e in zip(offset, edge)), Fraction(0))
 
 
-def interpolate_2d_on_hull(data: Mapping[str, Any]):
+def interpolate_2d_on_hull(
+    data: Mapping[str, Any], *, triangles: Delaunay | None = None, simplex_hint=None
+):
     """`interpolate_2d` that also reads a position rounded just off the hull.
 
     A node given in um and divided by 1e4 can round just outside the convex
@@ -53,10 +224,12 @@ def interpolate_2d_on_hull(data: Mapping[str, Any]):
     nearest edge is finite; every other position keeps the value of
     `interpolate_2d`, NaN included.
     """
-    points = np.asarray(data["points"], dtype=np.float64)
-    values = np.asarray(data["values"], dtype=np.float64)
-    interpolator = LinearNDInterpolator(points, values)
-    tri = interpolator.tri
+    return _interpolate_2d(
+        data, triangles=triangles, on_hull=True, simplex_hint=simplex_hint
+    )
+
+
+def _hull_reader(tri, points, values):
     # each hull edge is the side of one triangle, opposite its missing neighbour
     simplex, opposite = np.nonzero(tri.neighbors == -1)
     corners = tri.simplices[simplex]
@@ -69,8 +242,8 @@ def interpolate_2d_on_hull(data: Mapping[str, Any]):
     tolerance = 1e-12 * max(np.ptp(points, axis=0).max(), np.abs(points).max(), 1e-12)
 
     def at(x, y):
-        value = float(interpolator(x, y))
-        if not (np.isfinite(x) and np.isfinite(y)) or tri.find_simplex((x, y)) >= 0:
+        value = float("nan")
+        if not (np.isfinite(x) and np.isfinite(y)):
             return value
         # measure from the nearer end of each edge, so that an end is exact
         # and swapping the ends of an edge changes nothing
@@ -256,6 +429,7 @@ def interpolate_3d(
     *,
     bins: Mapping[str, int] | None = None,
     axes: Sequence[str] = ("x", "y", "z"),
+    locator: _GridLocator | None = None,
 ):
     """Interpolate a 3D field with points and queries in the given axis order."""
     if (
@@ -279,16 +453,15 @@ def interpolate_3d(
         raise ValueError("3D interpolation requires finite points and values")
     if np.all(values == values[0]):
         constant = float(values[0])
-        return lambda x, y, z: constant
-    grid_axes = tuple(np.unique(points[:, axis]) for axis in range(3))
-    expected = np.prod([len(axis) for axis in grid_axes])
-    if len(points) == expected and len(np.unique(points, axis=0)) == len(points):
-        indices = tuple(
-            np.searchsorted(grid_axes[axis], points[:, axis]) for axis in range(3)
-        )
-        grid = np.empty(tuple(len(axis) for axis in grid_axes), dtype=np.float64)
-        grid[indices] = values
-    else:
+
+        def at_constant(x, y, z):
+            return constant
+
+        setattr(at_constant, "cell_gradient", None)
+        setattr(at_constant, "locator", None)
+        return at_constant
+    grid_axes, grid = _grid_data(points, values)
+    if grid is None:
         grid_axes = resampled_axes_3d(points, bins, axes=axes)
         grid = _idw_grid_3d(points, values, grid_axes)
     interpolator = RegularGridInterpolator(
@@ -297,7 +470,160 @@ def interpolate_3d(
         method="linear",
         bounds_error=True,
     )
-    return lambda x, y, z: float(interpolator((x, y, z)))
+    if min(grid.shape) < 2:
+        # SciPy also supports a singleton axis.
+        def at_array(x, y, z):
+            return _read_rgi(interpolator, x, y, z)
+
+        setattr(at_array, "cell_gradient", None)
+        setattr(at_array, "locator", None)
+        return at_array
+    if locator is None or any(
+        not np.array_equal(old, new) for old, new in zip(locator.axes, grid_axes)
+    ):
+        locator = _GridLocator(grid_axes)
+    return _trilinear(locator, grid, interpolator)
+
+
+def _read_rgi(interpolator, x, y, z):
+    result = interpolator((x, y, z))
+    return float(result.item()) if result.size == 1 else result
+
+
+def _axis_position(nodes):
+    coordinates = nodes.tolist()
+    widths = np.diff(nodes)
+    inverse = (1.0 / widths).tolist()
+    count = len(coordinates) - 1
+    start = coordinates[0]
+    width = (coordinates[-1] - start) / count
+    if np.all(np.abs(widths - width) <= abs(width) * 1e-12):
+        inverse_width = 1 / width
+
+        def locate(x):
+            i = int((x - start) * inverse_width)
+            if i >= count:
+                i = count - 1
+            elif x < coordinates[i]:
+                i -= 1
+            elif x > coordinates[i + 1]:
+                i += 1
+            inv = inverse[i]
+            return i, (x - coordinates[i]) * inv, inv
+
+    else:
+
+        def locate(x):
+            i = bisect_right(coordinates, x, 0, count) - 1
+            inv = inverse[i]
+            return i, (x - coordinates[i]) * inv, inv
+
+    return locate
+
+
+class _GridLocator:
+    """Share the last exact cell coordinates across fields on the same grid."""
+
+    def __init__(self, axes):
+        self.axes = axes
+        self.x_at, self.y_at, self.z_at = map(_axis_position, axes)
+        self._last: (
+            tuple[tuple[float, float, float], tuple[tuple[int, float, float], ...]]
+            | None
+        ) = None
+
+    def __call__(self, x, y, z):
+        last = self._last
+        point = (x, y, z)
+        if last is not None and last[0] == point:
+            return last[1]
+        locations = self.x_at(x), self.y_at(y), self.z_at(z)
+        self._last = (point, locations)
+        return locations
+
+
+def _trilinear(locator, grid, interpolator):
+    x_nodes, y_nodes, z_nodes = (axis.tolist() for axis in locator.axes)
+    _, ny, nz = grid.shape
+    yz = ny * nz
+    values = grid.ravel().tolist()
+
+    def at(x, y, z):
+        if (
+            (
+                type(x) is type(y) is type(z) is float
+                or isinstance(x, Real)
+                and isinstance(y, Real)
+                and isinstance(z, Real)
+            )
+            and x_nodes[0] <= x <= x_nodes[-1]
+            and y_nodes[0] <= y <= y_nodes[-1]
+            and z_nodes[0] <= z <= z_nodes[-1]
+        ):
+            (i, u, _), (j, v, _), (k, w, _) = locator(x, y, z)
+            a = i * yz + j * nz + k
+            b = a + yz
+            rv, rw = 1 - v, 1 - w
+            a0 = values[a] * rw + values[a + 1] * w
+            a1 = values[a + nz] * rw + values[a + nz + 1] * w
+            b0 = values[b] * rw + values[b + 1] * w
+            b1 = values[b + nz] * rw + values[b + nz + 1] * w
+            return (a0 * rv + a1 * v) * (1 - u) + (b0 * rv + b1 * v) * u
+        return _read_rgi(interpolator, x, y, z)
+
+    def cell_gradient(x, y, z, *, half_step):
+        (i, u, dx), (j, v, dy), (k, w, dz) = locator(x, y, z)
+        # A difference within a single cell equals the bilinear blend of
+        # its four parallel edge slopes. A crossing uses finite differences.
+        hx, hy, hz = half_step * dx, half_step * dy, half_step * dz
+        a = i * yz + j * nz + k
+        b = a + yz
+        a00, a01 = values[a], values[a + 1]
+        a10, a11 = values[a + nz], values[a + nz + 1]
+        b00, b01 = values[b], values[b + 1]
+        b10, b11 = values[b + nz], values[b + nz + 1]
+        ru, rv, rw = 1 - u, 1 - v, 1 - w
+        gx = ((b00 - a00) * rw + (b01 - a01) * w) * rv
+        gx += ((b10 - a10) * rw + (b11 - a11) * w) * v
+        gy = ((a10 - a00) * rw + (a11 - a01) * w) * ru
+        gy += ((b10 - b00) * rw + (b11 - b01) * w) * u
+        gz = ((a01 - a00) * rv + (a11 - a10) * v) * ru
+        gz += ((b01 - b00) * rv + (b11 - b10) * v) * u
+        gx, gy, gz = gx * dx, gy * dy, gz * dz
+        return (
+            gx if hx <= u <= 1 - hx and isfinite(gx) else None,
+            gy if hy <= v <= 1 - hy and isfinite(gy) else None,
+            gz if hz <= w <= 1 - hz and isfinite(gz) else None,
+        )
+
+    setattr(at, "cell_gradient", cell_gradient)
+    setattr(at, "locator", locator)
+    varying = [axis for axis in range(3) if np.any(np.diff(grid, axis=axis) != 0)]
+    if len(varying) == 1:
+        axis = varying[0]
+        locate_axis = (locator.x_at, locator.y_at, locator.z_at)[axis]
+        line = np.moveaxis(grid, axis, 0)[:, 0, 0].tolist()
+
+        def at_profile(x, y, z):
+            if (
+                (
+                    type(x) is type(y) is type(z) is float
+                    or isinstance(x, Real)
+                    and isinstance(y, Real)
+                    and isinstance(z, Real)
+                )
+                and x_nodes[0] <= x <= x_nodes[-1]
+                and y_nodes[0] <= y <= y_nodes[-1]
+                and z_nodes[0] <= z <= z_nodes[-1]
+            ):
+                i, fraction, _ = locate_axis((x, y, z)[axis])
+                return line[i] * (1 - fraction) + line[i + 1] * fraction
+            return _read_rgi(interpolator, x, y, z)
+
+        setattr(at_profile, "cell_gradient", cell_gradient)
+        setattr(at_profile, "locator", locator)
+        return at_profile
+    return at
 
 
 def calculate_gradient(

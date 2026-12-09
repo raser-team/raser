@@ -3,14 +3,22 @@
 import json
 import pickle
 import re
-from itertools import permutations
+from itertools import permutations, product
 from pathlib import Path
 
 import numpy as np
 import pytest
+from scipy.interpolate import LinearNDInterpolator, RegularGridInterpolator, interp1d
+from scipy.spatial import Delaunay
 
 from raser.core.field.devsim_field import DevsimField
-from raser.core.field.interpolation import interpolate_2d, interpolate_2d_on_hull
+from raser.core.field.gradient import STEP, gradient
+from raser.core.field.interpolation import (
+    interpolate_1d,
+    interpolate_2d,
+    interpolate_2d_on_hull,
+    interpolate_3d,
+)
 
 
 def _axis_um() -> np.ndarray:
@@ -511,3 +519,97 @@ def test_the_electric_field_in_a_sharp_corner_of_a_2d_mesh_is_not_made_up(
     e_x, e_y, e_z = field.get_e_field(1e-10, 0.0, 1.5e-10)
 
     assert np.isnan(e_x) and e_y == 0.0 and np.isnan(e_z)
+
+
+def test_scalar_1d_interpolation_matches_scipy_and_keeps_array_access():
+    nodes = [0.85, 0.0, 0.3, 1.0, 0.7]
+    values = np.cos(nodes)
+    fast = interpolate_1d({"points": nodes, "values": values})
+    reference = interp1d(nodes, values)
+    queries = np.linspace(0.0, 1.0, 101)
+    np.testing.assert_array_equal(fast.x, reference.x)
+    np.testing.assert_array_equal(fast.y, reference.y)
+    np.testing.assert_array_equal(fast(queries), reference(queries))
+    np.testing.assert_allclose(
+        [fast(float(q)) for q in queries], reference(queries), atol=1e-12, rtol=0
+    )
+    with pytest.raises(ValueError):
+        fast(1.001)
+
+
+@pytest.mark.parametrize("mesh", ["coplanar", "mixed", "irregular"])
+def test_scalar_2d_interpolation_matches_scipy(mesh):
+    rng = np.random.default_rng(8084)
+    points = np.array(list(product([0.0, 0.25, 0.5, 1.0], [0.0, 0.5, 1.0])))
+    if mesh == "irregular":
+        points = np.concatenate((points, rng.random((40, 2))))
+    x, y = points.T
+    values = x**2 + 2 * y if mesh == "coplanar" else np.cos(2 * x - y)
+    triangles = Delaunay(points)
+    fast = interpolate_2d({"points": points, "values": values}, triangles=triangles)
+    reference = LinearNDInterpolator(triangles, values)
+    queries = np.concatenate((points, rng.random((400, 2)), [[0.4, 1.2]]))
+    expected = reference(queries)
+    np.testing.assert_allclose(
+        [fast(*map(float, q)) for q in queries], expected, atol=1e-12, rtol=0
+    )
+    np.testing.assert_allclose(fast(*queries.T), expected, atol=0, rtol=0)
+
+
+@pytest.mark.parametrize("nonuniform", [False, True])
+def test_scalar_3d_interpolation_matches_scipy(nonuniform):
+    rng = np.random.default_rng(901)
+    xs = np.array([0.0, 0.125, 0.5, 1.0] if nonuniform else [0.0, 0.25, 0.5, 0.75, 1.0])
+    ys, zs = np.linspace(0.0, 1.0, 6), np.linspace(0.0, 1.0, 7)
+    points = np.array(list(product(xs, ys, zs)))
+    grid = rng.uniform(-1.0, 1.0, (len(xs), len(ys), len(zs)))
+    ref = RegularGridInterpolator((xs, ys, zs), grid)
+    fast = interpolate_3d({"points": points, "values": grid.ravel()})
+    queries = np.concatenate((points, rng.random((400, 3))))
+    expected = ref(queries)
+    np.testing.assert_allclose(
+        [fast(*map(float, q)) for q in queries], expected, atol=1e-12, rtol=0
+    )
+    np.testing.assert_allclose(fast(*queries.T), expected, atol=0, rtol=0)
+
+    double = interpolate_3d(
+        {"points": points, "values": 2 * grid.ravel()}, locator=fast.locator
+    )
+    assert double.locator is fast.locator
+    first, second = (0.15, 0.08, 0.07), (0.151, 0.08, 0.07)
+    assert double(*first) == pytest.approx(2 * fast(*first), abs=1e-12, rel=0.0)
+    assert double(*second) == pytest.approx(2 * float(ref(second)), abs=1e-12, rel=0.0)
+
+    with pytest.raises(ValueError, match="out of bounds"):
+        fast(0.0, 0.0, -1e-10)
+
+
+@pytest.mark.parametrize("dimension", [2, 3])
+def test_gradient_matches_finite_differences_inside_a_cell_and_at_its_edge(dimension):
+    axis = [0.0, 0.5, 1.0]
+    points = np.array(list(product(axis, repeat=dimension)))
+    shape = (3,) * dimension
+    values = np.random.default_rng(1902).uniform(-1, 1, shape)
+    data = {"points": points, "values": values.ravel()}
+    if dimension == 2:
+        fast = interpolate_2d(data)
+        slow = LinearNDInterpolator(points, values.ravel())
+    else:
+        fast = interpolate_3d(data)
+        regular = RegularGridInterpolator((axis,) * dimension, values)
+
+        def slow(*place):
+            return regular(place)
+
+    ranges = [(0.0, 1.0)] * dimension
+    inside = (0.17, 0.31, 0.27)[:dimension]
+    crossing = (0.5, *inside[1:])
+    available = fast.cell_gradient(*inside, half_step=STEP / 2)
+    assert available is not None and None not in available
+    for place in (inside, crossing):
+        np.testing.assert_allclose(
+            gradient(fast, place, ranges, cell_gradient=fast.cell_gradient),
+            gradient(slow, place, ranges),
+            rtol=0.0,
+            atol=1e-9,
+        )

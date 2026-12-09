@@ -13,8 +13,9 @@ import os
 import logging
 import math
 import re
+from operator import itemgetter
 from pathlib import Path
-from typing import NoReturn
+from typing import Callable, NoReturn
 
 import numpy as np
 import ROOT
@@ -140,6 +141,8 @@ def _breakdown_along(depths, potential, cal_coefficient, temperature):
 
 
 class DevsimField:
+    _select_axes: Callable[[tuple[float, float, float]], tuple[float, ...]]
+
     def __init__(self, device_name, voltage, read_out_contact, irradiation_flux=0,
                  bounds=None, field_set="default", field_directory=None,
                  interpolation_bins=None, pitch=None, electrode_counts=None):
@@ -268,21 +271,26 @@ class DevsimField:
         ranges = list(zip(nodes.min(axis=0).tolist(), nodes.max(axis=0).tolist()))
         return stored, ranges
 
-    def _interpolate(self, stored, *, triangles=None, on_hull=False):
+    def _interpolate(self, stored, *, on_hull=False, locator=None):
         dimension = stored["metadata"]["dimension"]
         if dimension == 1:
             return interpolate_1d(stored)
         if dimension == 2:
-            if on_hull:
-                return interpolate_2d_on_hull(stored)
-            return interpolate_2d(stored, triangles=triangles)
-        return interpolate_3d(stored, bins=self.interpolation_bins, axes=self.axes)
+            interpolate = interpolate_2d_on_hull if on_hull else interpolate_2d
+            if self._potential_triangles is not None and np.array_equal(stored["points"], self.potential_points):
+                return interpolate(
+                    stored, triangles=self._potential_triangles, simplex_hint=self._potential_simplex_hint
+                )
+            return interpolate(stored)
+        return interpolate_3d(
+            stored, bins=self.interpolation_bins, axes=self.axes, locator=locator
+        )
 
     def set_doping(self, file):
         what = "net doping"
         stored, ranges = self._stored(file, what)
         self._check_mesh_against_device(ranges, what, file)
-        self.Doping = self._interpolate(stored, on_hull=True)
+        self.Doping = self._interpolate(stored, on_hull=True, locator=self._grid_locator)
         self.doping_ranges = ranges
 
     def set_potential(self, file):
@@ -296,12 +304,31 @@ class DevsimField:
 
         dimension = stored["metadata"]["dimension"]
         triangles = Delaunay(stored["points"]) if dimension == 2 else None
-        self.Potential = self._interpolate(stored, triangles=triangles)
+        simplex_hint = [0]
+        if triangles is not None:
+            potential = interpolate_2d(stored, triangles=triangles, simplex_hint=simplex_hint)
+        else:
+            potential = self._interpolate(stored)
+        self.Potential = potential
+        self._cell_gradient = potential.cell_gradient if dimension > 1 else None
+        self._grid_locator = potential.locator if dimension == 3 else None
         self._potential_triangles = triangles
+        self._potential_simplex_hint = simplex_hint
         self._simplex_field = None
         self.potential_ranges = ranges
         self.potential_points = stored["points"].reshape(-1, dimension)
         self.potential_values = stored["values"]
+        indices = tuple("xyz".index(axis) for axis in self.axes)
+        if len(indices) == 1:
+            index = indices[0]
+            self._select_axes = lambda position: (position[index],)
+        else:
+            self._select_axes = itemgetter(*indices)
+        self._lookup_folds = [
+            (self.axes.index(axis), low + round((high - low) / pitch) // 2 * pitch, start, pitch)
+            for axis, low, high, start, pitch in folded
+        ]
+        self._components = tuple((indices.index(i) if i in indices else len(indices)) for i in range(3))
         # Reloading the potential invalidates the derived results.
         self._estimated_max_drift_times = {}
         self._breakdown_cache = {}
@@ -315,7 +342,7 @@ class DevsimField:
             what = "weighting potential of {}".format(contact["name"])
             stored, ranges = self._stored(file, what)
             self._check_mesh_against_device(ranges, what, file, weighting=True)
-            potentials.append(self._interpolate(stored))
+            potentials.append(self._interpolate(stored, locator=self._grid_locator))
             mesh_ranges.append(ranges)
             if i == 0:
                 cells_either_side = stored["metadata"].get("cells_either_side", contact.get("x_span", 0))
@@ -330,14 +357,14 @@ class DevsimField:
         what = "hole trapping rate"
         stored, ranges = self._stored(file, what)
         self._check_mesh_against_device(ranges, what, file)
-        self.TrappingRate_p = self._interpolate(stored, on_hull=True)
+        self.TrappingRate_p = self._interpolate(stored, on_hull=True, locator=self._grid_locator)
         self.trap_p_ranges = ranges
 
     def set_trap_n(self, file):
         what = "electron trapping rate"
         stored, ranges = self._stored(file, what)
         self._check_mesh_against_device(ranges, what, file)
-        self.TrappingRate_n = self._interpolate(stored, on_hull=True)
+        self.TrappingRate_n = self._interpolate(stored, on_hull=True, locator=self._grid_locator)
         self.trap_n_ranges = ranges
 
     def set_conductive(self, file):
@@ -353,11 +380,6 @@ class DevsimField:
             self.conductive_line = points[self.conductive_order, 0]
         else:
             self.conductive_cells = Delaunay(points)
-
-    def _along_axes(self, x, y, z):
-        """A position, as the coordinates the field files are stored in."""
-        position = {"x": x, "y": y, "z": z}
-        return [position[axis] for axis in self.axes]
 
     def _folded_axes(self, ranges=None):
         """The axes along which the device is wider than the mesh of its
@@ -495,11 +517,13 @@ class DevsimField:
         solved on, a position is taken back into one cell of that mesh, the
         middle one if it holds several. A cell is one pitch wide.
         """
-        position = {"x": x, "y": y, "z": z}
-        for axis, low, high, start, pitch in self._folded_axes():
-            middle = round((high - low) / pitch) // 2
-            position[axis] = low + middle * pitch + (position[axis] - start) % pitch
-        return [position[axis] for axis in self.axes]
+        place = self._select_axes((x, y, z))
+        if self._lookup_folds:
+            folded = list(place)
+            for index, middle, start, pitch in self._lookup_folds:
+                folded[index] = middle + (folded[index] - start) % pitch
+            return tuple(folded)
+        return place
 
     def _lookup(self, quantity, interpolator, ranges, x, y, z):
         """Read a quantity at the given position in um, warning on an invalid read."""
@@ -514,7 +538,7 @@ class DevsimField:
                             self.axes[i], low * 1e4, high * 1e4
                         )
                         break
-                    place[i] = low if value < low else high
+                    place = (*place[:i], low if value < low else high, *place[i + 1:])
             else:
                 try:
                     value = float(interpolator(*place))
@@ -551,9 +575,13 @@ class DevsimField:
         """ 
         x, y, z = x / 1e4, y / 1e4, z / 1e4  # um to cm
 
-        nabla_U = gradient(self.Potential, self._in_the_cell(x, y, z), self.potential_ranges)
-        E = {axis: -1 * component for axis, component in zip(self.axes, nabla_U)}
-        return (E.get("x", 0), E.get("y", 0), E.get("z", 0))
+        nabla_U = gradient(
+            self.Potential, self._in_the_cell(x, y, z), self.potential_ranges,
+            cell_gradient=self._cell_gradient,
+        )
+        ex, ey, ez = self._components
+        components = (*nabla_U, -0.0)
+        return -components[ex], -components[ey], -components[ez]
 
     def field_segments(self, start, end):
         """Yield in-mesh fractions and cell fields for a 2D/3D segment in um."""
@@ -596,14 +624,11 @@ class DevsimField:
         if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
             return 0.0
         x, y, z = x/1e4, y/1e4, z/1e4 # um to cm
-        place = self._along_axes(x, y, z)
-        ranges_list = getattr(self, "_weighting_ranges_list", None)
-        if ranges_list is not None and i < len(ranges_list):
-            ranges = ranges_list[i]
-        else:
-            ranges = getattr(self, "weighting_ranges", None)
-        if ranges is not None:
-            place = [min(max(value, low), high) for value, (low, high) in zip(place, ranges)]
+        place = self._select_axes((x, y, z))
+        for axis, (low, high) in enumerate(self._weighting_ranges_list[i]):
+            value = place[axis]
+            if not low <= value <= high:
+                place = (*place[:axis], low if value < low else high, *place[axis + 1:])
         U_w = self.WeightingPotential[i](*place)
 
         # exclude non-physical values

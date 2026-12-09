@@ -12,7 +12,7 @@ class OutOfMeshError(ValueError):
     """A point that the mesh does not cover."""
 
 
-def gradient(function, point, ranges):
+def gradient(function, point, ranges, *, cell_gradient=None):
     """The gradient of `function` at `point`, per unit of its coordinates.
 
     `ranges` gives for every coordinate the two ends between which the
@@ -31,7 +31,7 @@ def gradient(function, point, ranges):
     that is only known inside the mesh would otherwise raise its own error
     for a point that another axis already puts outside it.
     """
-    point = [float(value) for value in point]
+    point = list(map(float, point))
     ranges = tuple(ranges)
     if len(ranges) != len(point):
         raise ValueError(f"point has {len(point)} coordinates, ranges has {len(ranges)}")
@@ -44,16 +44,26 @@ def gradient(function, point, ranges):
             raise OutOfMeshError(
                 f"{point[axis]} is outside the mesh, which runs from {low} to {high}"
             )
+    interior = cell_gradient(*point, half_step=STEP / 2) if cell_gradient is not None else None
+    if interior is not None and None not in interior:
+        return interior
+
     components = []
     for axis, (low, high) in enumerate(ranges):
+        if interior is not None and interior[axis] is not None:
+            components.append(interior[axis])
+            continue
         below, above = point[axis] - STEP / 2, point[axis] + STEP / 2
         width = STEP
         if below < low or above > high:
             below, above = max(below, low), min(above, high)
             width = above - below
-        lower, upper = list(point), list(point)
-        lower[axis], upper[axis] = below, above
-        below_value, above_value = float(function(*lower)), float(function(*upper))
+        original = point[axis]
+        point[axis] = below
+        below_value = float(function(*point))
+        point[axis] = above
+        above_value = float(function(*point))
+        point[axis] = original
         if (
             math.isnan(below_value)
             and not math.isnan(above_value)
