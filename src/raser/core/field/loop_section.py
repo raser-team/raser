@@ -18,7 +18,7 @@ from . import initial
 from . import physics_drift_diffusion
 from . import small_signal
 from .create_parameter import delete_init
-from .physics_irradiation import irradiation_defects, set_fluence
+from .physics_irradiation import irradiation_defects, project_hurkx_field, set_fluence
 from raser.supports.memory_decorator import memory_decorator
 
 # The smallest step in fluence, as a fraction of the target fluence.
@@ -124,6 +124,7 @@ class loop_section:
         self.device = device
         self.region = region
         self.irradiation = irradiation
+        self.hurkx = False
         self.voltage = []
         self.solved = []  # the last two solved biases: (bias, {solution name: node values})
         self.current = []
@@ -192,9 +193,12 @@ class loop_section:
             raised = irradiation_model is not None and irradiation_flux > 0
             initial.DriftDiffusionInitialSolution(device=self.device, region=self.region, circuit_contacts=contact,paras=self.paras,set_contact_type=set_contact_type,
                                                 irradiation_model=irradiation_model,irradiation_flux=0 if raised else irradiation_flux,impact_model=impact_model,mobility_model=mobility_model,)
+            self.hurkx = irradiation_model == "Schwandt"
             self._initial_solve("the initial solve of the drift-diffusion equations")
             if raised:
                 self._raise_initial_fluence(irradiation_model, irradiation_flux)
+            if self.hurkx:
+                project_hurkx_field(self.device, self.region)
 
         # eliminate calculation fatals from intrinsic carrier concentration
         delete_init(device=self.device, region=self.region)
@@ -243,6 +247,8 @@ class loop_section:
 
         if self.solve_model !="wf":     
             self.keep_solved(v_trial)
+            if self.hurkx:
+                project_hurkx_field(self.device, self.region)
             if not on_curve:  # a step between two points of the IV and CV curves
                 return
             physics_drift_diffusion.PrintCurrents(device=self.device, contact=circuit_contact)
