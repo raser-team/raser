@@ -310,14 +310,14 @@ $$\frac{\mathrm{WEPL}}{\mathrm{mm}} = \frac{10}{\rho_{\text{w}}/(\mathrm{g/cm^3}
 | `current.h5`（[current.md](current.md)） | 数据集 `event` | `(events,)`, `int64` | 无 | 与 `reconstruction.h5` 的 `event` 核对事例号集合完全一致 |
 | `current.h5`（[current.md](current.md)） | 数据集 `charge` | `(events, len(electrodes))`, `float64` | $\text{C}$ | 作为 `collection_efficiency(charge, pairs)` 的 `charge` 输入，其各电极代数和的绝对值也是逐事例收集电荷，交给 `mad_core_resolution` |
 | `current.h5`（[current.md](current.md)） | 数据集 `pairs` | `(events,)`, `float64` | 对 | 作为 `collection_efficiency(charge, pairs)` 的 `pairs` 输入 |
-| `reconstruction.h5`（[reconstruction.md](reconstruction.md)） | 属性 `electrodes` | 字符串数组 | 无 | 校验单电极约束（`len(electrodes) == 1`） |
+| `reconstruction.h5`（[reconstruction.md](reconstruction.md)） | 属性 `electrodes` | 字符串数组 | 无 | 读出电极名称顺序，与 `cluster_seed` 电极下标及二维/三维电极列对应 |
 | `reconstruction.h5`（[reconstruction.md](reconstruction.md)） | 属性 `threshold`, `amplitude_threshold`, `fractions`, `edge` | `float64`, `float64`, `float64[]`, 字符串数组 | $\text{V}$, $\text{V}$, 无量纲, 无 | 校验同扫描点各作业重建参数一致，并将两个阈值除以 `1e-3` 换算为 $\text{mV}$ 写入 `result.json` |
-| `reconstruction.h5`（[reconstruction.md](reconstruction.md)） | 数据集 `event`, `selected` | `(events,)`, `int64` / `bool` | 无 | 筛选满足 `selected == True` 的选中事例 |
-| `reconstruction.h5`（[reconstruction.md](reconstruction.md)） | 数据集 `ToA`, `ToT`, `CoG`, `amplitude`, `baseline`, `noise` | `(events, electrodes)`, `float64` | 前三项 $\text{s}$，后三项 $\text{V}$ | 提取选中事例在第 `0` 号电极上的定时量与波形电压量 |
-| `reconstruction.h5`（[reconstruction.md](reconstruction.md)） | 数据集 `CFD` | `(events, electrodes, fractions)`, `float64` | $\text{s}$ | 提取选中事例在第 `0` 号电极上各恒比分数 `part` 对应的 `CFD<percent>` 时刻（键名取自 `cfd_labels`） |
+| `reconstruction.h5`（[reconstruction.md](reconstruction.md)） | 数据集 `event`, `selected`, `cluster_seed` | `(events,)`, `int64` / `bool` / `int64` | 无 | 筛选满足 `selected == True`（像素表为单团簇）的事例，并按 `cluster_seed` 指定种子电极（缺该列的旧表回退为该行最大幅度电极） |
+| `reconstruction.h5`（[reconstruction.md](reconstruction.md)） | 数据集 `ToA`, `ToT`, `CoG`, `amplitude`, `baseline`, `noise` | `(events, electrodes)`, `float64` | 前三项 $\text{s}$，后三项 $\text{V}$ | 提取选中事例在团簇种子电极（旧表取最大幅度电极）上的定时量与波形电压量 |
+| `reconstruction.h5`（[reconstruction.md](reconstruction.md)） | 数据集 `CFD` | `(events, electrodes, fractions)`, `float64` | $\text{s}$ | 提取选中事例在团簇种子电极（旧表取最大幅度电极）上各恒比分数 `part` 对应的 `CFD<percent>` 时刻（键名取自 `cfd_labels`） |
 | `deposit.h5`（[deposit.md](deposit.md)） | 数据集 `event`, `count`, `t` | `(recorded_events,)`, `int64` / `(sum(count),)`, `float64` | 无, 步, $\text{s}$ | 取每个事例所有沉积步的最小 `t` 作为真实参考时刻 `truth`（$\text{s}$），将 `time - truth` 传入 `core_width` |
 
-局限：`analysis` 对单槽位实验现在只统计单电极的结果，多电极的统计（例如 cflm 各焊盘的汇总）还没做。
+局限：多电极逐电极分别汇总（例如 cflm 各焊盘的独立汇总）尚未接入通用单点统计；定时分析对每个选中事例只取团簇种子电极。
 
 多槽位的望远镜读同一扫描点各作业 `reconstruction` 节点里每个槽位的 `reconstruction.<槽位>.h5`，取 `event`、`clusters`、`cluster_x`、`cluster_y` 四列交给 `track_events`；种子和各层的击中时刻由 `reconstruction` 给出，这里只读。这时 `events.h5` 每个选中事例一行，数据集为 `job`、`event`、`kx`、`ky`（无量纲）、`bx`、`by`（$\mu\text{m}$）、`chi2`（无量纲），以及每个槽位的 `x.<槽位>`、`y.<槽位>`、`residual_x.<槽位>`、`residual_y.<槽位>`（$\mu\text{m}$）；`result.json` 的 `residual.<槽位>.x`、`residual.<槽位>.y` 是 `residual_widths` 对各被测器件给出的结果。
 
