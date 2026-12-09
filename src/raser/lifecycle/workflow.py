@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from dataclasses import field
 from dataclasses import replace
 from pathlib import Path
-from typing import Callable, IO, Mapping
+from typing import Callable, Collection, IO, Mapping
 
 import raser
 from raser.components import load_component
@@ -170,12 +170,20 @@ class Workflow:
     # run runs. An experiment whose stages follow a setting, such as
     # reconstruction.hits, chooses them so.
     reslice: Callable | None = None
-    # The sections whose stages this run's settings dropped: their settings
-    # and the component files they name are in no node.
+    # The sections whose stages this run's settings dropped, and the settings
+    # of the stages that no slice of this run reads, as the field of a slot
+    # whose hits come from its deposits: they and the component files they
+    # name are in no node.
     idle: tuple = ()
     # Settings only this experiment has, beside those of its stages: its
     # config.json writes them like the others, and one missing is told.
     own_keys: tuple = ()
+    # The slots that only record the energy deposited in them, Slot.direct_edep:
+    # the device file of each says "direct_edep": true, and only theirs do.
+    direct_edep: frozenset = frozenset()
+    # A check of the experiment on each point, (options, files, left_out),
+    # once its options and files are resolved and before any job starts.
+    validate: Callable[[Mapping, Mapping, Collection[str]], None] | None = None
 
     @property
     def words(self):
@@ -196,13 +204,21 @@ def of_run(workflow, options):
     a workflow whose stages a setting chooses takes the slices that setting
     gives, and the sections of the stages it leaves out are idle; the others
     keep their own. A workflow already resliced keeps the stages it left out
-    idle while the new slices do not have them."""
+    idle while the new slices do not have them. A setting of the stages that
+    no new slice reads, though its section has slices, is idle too."""
     if workflow.reslice is None:
         return workflow
     pieces = workflow.reslice(options)
     kept = {piece.name.split(".", 1)[0] for piece in pieces}
     before = {piece.name.split(".", 1)[0] for piece in workflow.slices}
-    return replace(workflow, slices=pieces, idle=tuple(sorted((set(workflow.idle) | before) - kept)))
+    sections = (set(workflow.sections) & {*workflow.idle}) | before
+    idle = sections - kept
+    unread = {
+        key
+        for key in set(workflow.keys) - set(workflow.own_keys)
+        if key.split(".", 1)[0] in kept and not slices.owners(pieces, key, named_only=True)
+    }
+    return replace(workflow, slices=pieces, idle=tuple(sorted(idle | unread)))
 
 
 def _idle(workflow) -> tuple:
@@ -250,7 +266,7 @@ def execute(workflow, kwargs, register=True):
     # An application's command names no device: it is the one its config.json
     # names, from its experiment folder, here or at the default place. Told
     # before any job or file is made, for the command and for its jobs.
-    if kwargs.get("_application") and kwargs.get("det_name") is None:
+    if workflow.device and kwargs.get("_application") and kwargs.get("det_name") is None:
         here = Path.cwd() / "config.json"
         folder = (
             Path.cwd()
@@ -1334,6 +1350,8 @@ def _points(workflow, kwargs, config, given, overlay_scan=None) -> tuple[dict, d
             raise _held_list(key)
     for key, values in scan.items():
         _check_folder_names(key, values)
+        if workflow.slices and _is_idle(key, _idle(workflow)):
+            raise ValueError(f"{key} is scanned, and no slice of this run reads it")
     label = {key: _label(key, names, workflow) for key in scan}
     for key, other in itertools.combinations(scan, 2):
         if label[key] == label[other]:
@@ -1388,7 +1406,7 @@ def _point(workflow, kwargs, options, left_out=()) -> tuple[dict, dict]:
 
     # The json files the run uses: the device, and the files its options name.
     files = {}
-    if len(workflow.devices) > 1:
+    if len(workflow.devices) > 1 or (workflow.devices and not workflow.device):
         for name, (device, _) in workflow.devices.items():
             if device is None and not workflow.device:
                 raise ValueError(
@@ -1396,10 +1414,13 @@ def _point(workflow, kwargs, options, left_out=()) -> tuple[dict, dict]:
                     "and this command names none"
                 )
             files[name] = {"device": device_json(kwargs["det_name"] if device is None else device)}
+            _check_direct_edep(workflow, name, files[name]["device"])
     elif workflow.device:
         files["device"] = device_json(kwargs["det_name"])
+        for name in workflow.devices:
+            _check_direct_edep(workflow, name, files["device"])
     for kind, key in workflow.components.items():
-        if key.split(".", 1)[0] in _idle(workflow):
+        if _is_idle(key, _idle(workflow)):
             continue  # no slice of that stage in this run reads the file
         if (key in workflow.nullable or key in left_out) and options.get(key) is None:
             continue
@@ -1446,7 +1467,24 @@ def _point(workflow, kwargs, options, left_out=()) -> tuple[dict, dict]:
     for kind, (origin, read) in workflow.derived.items():
         if origin in files:
             files[kind] = read(files[origin])
+    if workflow.validate is not None:
+        workflow.validate(options, files, left_out)
     return options, files
+
+
+def _is_idle(key, idle) -> bool:
+    """Whether no slice of the run reads `key`: it, or its section, is idle."""
+    return key in idle or key.split(".", 1)[0] in idle
+
+
+def _check_direct_edep(workflow, slot, device) -> None:
+    """Refuse a slot whose device file and declaration disagree on direct_edep."""
+    declared = slot in workflow.direct_edep
+    if declared != bool(device.get("direct_edep", False)):
+        raise ValueError(
+            f"{workflow.name}: the slot {slot} is declared with direct_edep={declared}, "
+            f"its device {device.get('det_name', slot)} has direct_edep={not declared}"
+        )
 
 
 SLICED = ("options", "files", "slices")  # the part of a record that the slices judge

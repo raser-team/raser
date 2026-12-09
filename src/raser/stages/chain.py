@@ -342,15 +342,21 @@ def _slot_bounds(devices) -> tuple:
     return tuple(f"deposit.{device}.{bound}" for device in devices for bound in EDEP_BOUNDS)
 
 
-def nullable_of(devices) -> tuple:
-    """NULLABLE, and with several devices the field settings and the energy
-    bounds of each slot under its name, as keys_of builds those keys."""
+def _signal(devices, direct_edep=()) -> dict:
+    """The rows of the table whose slots record more than their deposits."""
+    return {device: row for device, row in devices.items() if device not in direct_edep}
+
+
+def nullable_of(devices, direct_edep=()) -> tuple:
+    """NULLABLE, and with several devices the field settings of each slot
+    that has a field and the energy bounds of each slot under its name, as
+    keys_of builds those keys."""
     if len(devices) < 2:
         return NULLABLE
     own = ("voltage", "irradiation_flux")
     return (
         *NULLABLE,
-        *(f"field.{device}.{key}" for device in devices for key in own),
+        *(f"field.{device}.{key}" for device in _signal(devices, direct_edep) for key in own),
         *_slot_bounds(devices),
     )
 
@@ -364,7 +370,7 @@ def _hits_error(hits) -> ValueError:
     )
 
 
-def expand(devices=None, deposit=None, hits=None, application=False) -> tuple:
+def expand(devices=None, deposit=None, hits=None, application=False, direct_edep=()) -> tuple:
     """The slices of the chain for the devices of an experiment, the table of
     Workflow.devices: name -> (device, positions). None is one device in one
     place, the chain as it always was: deposit, field, current, readout,
@@ -386,16 +392,23 @@ def expand(devices=None, deposit=None, hits=None, application=False) -> tuple:
     reconstruction of each position reading the deposit slice itself, with no
     field, current, readout, digitizer or trigger.
 
+    `direct_edep` are the slots that only record the energy deposited in
+    them: the deposit slice holds them, and no other slice is theirs.
+
     `application` says the one device is that of an application, whose field
-    is solved and found in the project of its device, not of the application."""
+    is solved and found in the project of its device, not of the application.
+    A single slot that a reference device takes is named as its slot, as one
+    of several is."""
     if hits not in (None, "signal", "deposit"):
         raise _hits_error(hits)
     reading_hits = ("reconstruction.hits",) if hits is not None else ()
     devices = devices or {None: (None, [None])}
     several = len(devices) > 1
+    slotted = several or any(named is not None for named, _ in devices.values())
     if deposit is None:
-        # With several devices the slots of the setup are the names of the table.
-        deposit = partial(_deposits, slots=tuple(devices)) if several else _deposits
+        # With several devices, or one reference, the slots of the setup are
+        # the names of the table.
+        deposit = partial(_deposits, slots=tuple(devices)) if slotted else _deposits
     places = sum(len(positions) for _, positions in devices.values()) > 1
     pieces = [
         Slice(
@@ -408,7 +421,7 @@ def expand(devices=None, deposit=None, hits=None, application=False) -> tuple:
         )
     ]
     if hits == "deposit":
-        for device, (named, positions) in devices.items():
+        for device, (named, positions) in _signal(devices, direct_edep).items():
             for position in positions:
                 at = position if places else None
                 pieces.append(
@@ -416,11 +429,11 @@ def expand(devices=None, deposit=None, hits=None, application=False) -> tuple:
                         f"reconstruction.{at}" if at else "reconstruction",
                         partial(
                             _reconstruction,
-                            device=device if several else None,
+                            device=device if slotted else None,
                             position=at,
-                            name=named if several else None,
+                            name=named if slotted else None,
                         )
-                        if at or several
+                        if at or slotted
                         else _reconstruction,
                         keys=(
                             *(key for key in KEYS if key.startswith("reconstruction.")),
@@ -431,7 +444,7 @@ def expand(devices=None, deposit=None, hits=None, application=False) -> tuple:
                     )
                 )
         return tuple(pieces)
-    for device, (named, positions) in devices.items():
+    for device, (named, positions) in _signal(devices, direct_edep).items():
         prefix = f"field.{device}." if several else "field."
         name = f"field.{device}" if several else "field"
         # The field is shared by the experiments of a device, in work/<device>/field;
@@ -440,11 +453,11 @@ def expand(devices=None, deposit=None, hits=None, application=False) -> tuple:
         pieces.append(
             Slice(
                 name,
-                partial(_field, device=device, name=named if several else None) if several else _field,
+                partial(_field, device=device, name=named if slotted else None) if slotted else _field,
                 keys=(f"{prefix}voltage", f"{prefix}irradiation_flux", "field.mode"),
                 shared=(
                     _shared_field(device, named)
-                    if several
+                    if slotted
                     else (_tested_field() if application else field.SHARED)
                 ),
                 needs=(),
@@ -458,11 +471,11 @@ def expand(devices=None, deposit=None, hits=None, application=False) -> tuple:
                     current,
                     partial(
                         _currents,
-                        device=device if several else None,
+                        device=device if slotted else None,
                         position=at,
-                        name=named if several else None,
+                        name=named if slotted else None,
                     )
-                    if at or several
+                    if at or slotted
                     else _currents,
                     keys=("current.plots",),
                     counts=("current.plots",),
@@ -477,11 +490,11 @@ def expand(devices=None, deposit=None, hits=None, application=False) -> tuple:
                     readout,
                     partial(
                         _waveforms,
-                        device=device if several else None,
+                        device=device if slotted else None,
                         position=at,
-                        name=named if several else None,
+                        name=named if slotted else None,
                     )
-                    if at or several
+                    if at or slotted
                     else _waveforms,
                     keys=(
                         "readout.amplifier",
@@ -495,9 +508,9 @@ def expand(devices=None, deposit=None, hits=None, application=False) -> tuple:
                 )
             )
             of = {
-                "device": device if several else None,
+                "device": device if slotted else None,
                 "position": at,
-                "name": named if several else None,
+                "name": named if slotted else None,
             }
             # What the digitizer draws, its clock phase and its jitter, is of
             # its own seed: the seed of the slice, which holds its position.
@@ -505,7 +518,7 @@ def expand(devices=None, deposit=None, hits=None, application=False) -> tuple:
             pieces.append(
                 Slice(
                     digitizer,
-                    partial(_digitized, **of) if at or several else _digitized,
+                    partial(_digitized, **of) if at or slotted else _digitized,
                     keys=(
                         "digitizer.device",
                         "digitizer.sampling_rate_GSps",
@@ -523,7 +536,7 @@ def expand(devices=None, deposit=None, hits=None, application=False) -> tuple:
             pieces.append(
                 Slice(
                     trigger,
-                    partial(_triggered, **of) if at or several else _triggered,
+                    partial(_triggered, **of) if at or slotted else _triggered,
                     keys=tuple(key for key in KEYS if key.startswith("trigger.")),
                     kinds=("trigger.device",),
                     new_events=False,
@@ -535,11 +548,11 @@ def expand(devices=None, deposit=None, hits=None, application=False) -> tuple:
                     f"reconstruction.{at}" if at else "reconstruction",
                     partial(
                         _reconstruction,
-                        device=device if several else None,
+                        device=device if slotted else None,
                         position=at,
-                        name=named if several else None,
+                        name=named if slotted else None,
                     )
-                    if at or several
+                    if at or slotted
                     else _reconstruction,
                     keys=(
                         *(key for key in KEYS if key.startswith("reconstruction.")),
@@ -552,26 +565,37 @@ def expand(devices=None, deposit=None, hits=None, application=False) -> tuple:
     return tuple(pieces)
 
 
-def keys_of(devices) -> tuple:
-    """The options of the chain for the devices: those of each device under its name."""
+def keys_of(devices, direct_edep=()) -> tuple:
+    """The options of the chain for the devices: those of each device under
+    its name. With no slot that records more than its deposits, those of
+    the deposits only."""
+    signal = _signal(devices, direct_edep)
+    if devices and not signal:
+        return (*DEPOSIT_KEYS, *(_slot_bounds(devices) if len(devices) > 1 else ()))
     if len(devices) < 2:
         return KEYS
     own = ("field.voltage", "field.irradiation_flux")
     return (
         *(key for key in KEYS if key not in own),
-        *(f"field.{device}.{key.split('.', 1)[1]}" for device in devices for key in own),
+        *(f"field.{device}.{key.split('.', 1)[1]}" for device in signal for key in own),
         *_slot_bounds(devices),
     )
 
 
-def in_file_of(devices) -> dict:
-    """Where the options of the devices sit in their files."""
-    if len(devices) < 2:
+def in_file_of(devices, direct_edep=()) -> dict:
+    """Where the options of the devices sit in their files: the bias of each
+    slot that has a field in the file of its slot, of a single tested
+    device in files["device"]."""
+    source = {"deposit.g4setup.source": IN_FILE["deposit.g4setup.source"]}
+    signal = _signal(devices, direct_edep)
+    if devices and not signal:
+        return source
+    if len(devices) < 2 and all(named is None for named, _ in devices.values()):
         return IN_FILE
-    return {
-        **{f"field.{device}.voltage": f"{device}.device.bias.voltage" for device in devices},
-        "deposit.g4setup.source": IN_FILE["deposit.g4setup.source"],
-    }
+    if len(devices) < 2:
+        ((slot, _),) = devices.items()
+        return {"field.voltage": f"{slot}.device.bias.voltage", **source}
+    return {**{f"field.{device}.voltage": f"{device}.device.bias.voltage" for device in signal}, **source}
 
 
 # A slice is named by the file it writes; its keys and kinds of file are what
@@ -579,7 +603,7 @@ def in_file_of(devices) -> dict:
 SLICES = expand()
 
 
-def _by_hits(devices, application=False):
+def _by_hits(devices, application=False, direct_edep=()):
     """The slices of a run of an experiment that says where its hits come
     from, `reconstruction.hits`, as the settings of the run have it."""
 
@@ -591,7 +615,10 @@ def _by_hits(devices, application=False):
         if "reconstruction.hits" in options and options["reconstruction.hits"] is None:
             raise _hits_error(None)
         return expand(
-            devices, hits=options.get("reconstruction.hits"), application=application
+            devices,
+            hits=options.get("reconstruction.hits"),
+            application=application,
+            direct_edep=direct_edep,
         )
 
     return reslice
@@ -609,12 +636,16 @@ class Chain(Experiment):
     # The last stage of the experiment; `analyse` unless the experiment gives
     # its own as a staticmethod.
     analysis = staticmethod(analyse)
+    # A check of the experiment on each point, (options, files, left_out) ->
+    # None, run before any job starts; it raises to refuse the point.
+    validate = None
 
     @classmethod
     def build(cls) -> Workflow:
         devices = cls.table()
+        direct_edep = cls.direct_edep_slots()
         if devices:
-            pieces = expand(devices, application=cls.application)
+            pieces = expand(devices, application=cls.application, direct_edep=direct_edep)
         elif cls.application:
             # An application of one device takes it from its config.json.
             pieces = expand(None, application=True)
@@ -622,27 +653,30 @@ class Chain(Experiment):
             pieces = SLICES
         return Workflow(
             name=cls.name,
-            keys=(*keys_of(devices), *cls.own_keys),
+            keys=(*keys_of(devices, direct_edep), *cls.own_keys),
             sections=SECTIONS,
             scanned=SCANNED,
             slots=SLOTS,
             components=COMPONENTS,
-            nullable=nullable_of(devices),
+            nullable=nullable_of(devices, direct_edep),
             readers=READERS,
             derived=DERIVED,
             open_blocks=OPEN_BLOCKS,
-            in_file=in_file_of(devices),
+            in_file=in_file_of(devices, direct_edep),
+            device=bool(cls.tested()),
             slices=pieces,
             exclusive=EXCLUSIVE,
             command=job_command,
             analysis=cls.analysis,
             reslice=(
-                _by_hits(devices, cls.application)
+                _by_hits(devices, cls.application, direct_edep)
                 if "reconstruction.hits" in cls.own_keys
                 else None
             ),
             own_keys=cls.own_keys,
             devices=devices,
+            direct_edep=direct_edep,
+            validate=cls.validate,
         )
 
     @classmethod

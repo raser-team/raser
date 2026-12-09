@@ -4,7 +4,7 @@ This stage is driven by `raser field [path]` (short alias `raser fld`; see [Comm
 
 ## Behavior
 
-For devices with `direct_edep: true`, `signal_device` raises `ValueError` with the device name and `direct_edep` at the field solve and shared-field entry points. This check precedes reading TCAD input or looking up or writing field nodes.
+For devices with `direct_edep: true`, `signal_device` raises `ValueError` with the device name and `direct_edep` at the field solve and shared-field entry points. This check precedes reading TCAD input or looking up or writing field nodes. A slot declared `Slot(direct_edep=True)` in a chain experiment has no `field` stage and no `field.<slot>.voltage` or `field.<slot>.irradiation_flux` setting.
 
 ### Standalone Solving, Import, Plotting, and Per-Experiment Completion
 

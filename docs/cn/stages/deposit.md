@@ -70,7 +70,7 @@ raser dep work/my-PiN/signal -g4_vis --g4-vis-driver TSG_OFFSCREEN
 
 | 常数名 | 值 | 单位 | 定义位置与含义 |
 | --- | --- | --- | --- |
-| `DEPOSIT_KEYS` | `("g4setup", "events_per_job", "generated_per_job", "generated_limit", "edep_min", "edep_max", "require", "coincidence_window_ns", "fano", "plots")` | 无 | `stages/chain.py`，归属 `deposit` 环节计算节点指纹的设置键元组（另含按槽位覆盖的 `<槽位>.edep_min`、`<槽位>.edep_max`） |
+| `DEPOSIT_KEYS` | `("g4setup", "events_per_job", "generated_per_job", "generated_limit", "edep_min", "edep_max", "require", "coincidence_window_ns", "fano", "plots")` | 无 | `stages/chain.py`，归属 `deposit` 环节计算节点指纹的设置键元组（另含按槽位覆盖的 `<槽位>.edep_min`、`<槽位>.edep_max`）；`direct_edep` 槽位与其他槽位一样放进装置、有自己的能量窗，实验的槽位全是 `direct_edep` 时整个实验只有这些设置 |
 | `COMPONENTS` | `{"g4setup": "deposit"}` | 无 | `stages/chain.py`，标准仿真链中 `deposit` 环节加载的设置键到组件目录（`components/deposit/`）的映射 |
 | `READERS` | `{"g4setup": read_g4setup}` | 无 | `stages/chain.py`，非 JSON 组件类别的自定义读取器映射 |
 | `STAGES["deposit"]` | `("dep", "the energy deposited by the source", (chain.deposit_arguments,))` | 无 | `stages/stage_commands.py`，`raser deposit` 子命令的短别名、帮助说明与命令行选项挂载函数元组 |

@@ -109,3 +109,58 @@ def test_the_command_of_an_experiment_class_is_its_name_and_writes_where_its_kin
     assert test.get_default("_components") == ("my_lab/mine",)
     assert commands.choices["plant"].get_default("_project") is None  # work/plant/
     assert set(workflow_module.WORKFLOWS) == {"mine", "plant"}
+
+
+def test_an_application_of_references_only_names_each_slot_and_reads_no_device_of_the_command() -> None:
+    class Imaging(chain.Chain):
+        name = "imaging"
+        application = True
+        devices = {
+            "tracker": Slot(REFERENCE, "trk_dev", positions=("front", "rear")),
+            "calorimeter": Slot(REFERENCE, "cal_dev", direct_edep=True),
+        }
+
+    class Single(chain.Chain):
+        name = "single-ref"
+        application = True
+        devices = {"plane": Slot(REFERENCE, "trk_dev")}
+
+    imaging = Imaging.workflow()
+    names = [piece.name for piece in imaging.slices]
+    assert imaging.device is False and imaging.direct_edep == {"calorimeter"}
+    assert names[:2] == ["deposit", "field.tracker"]
+    assert {"current.front", "reconstruction.rear"} <= set(names)
+    # The calorimeter records its deposits: no slice of its own, no field setting.
+    assert not [name for name in names if "calorimeter" in name]
+    assert "field.calorimeter.voltage" not in imaging.keys
+    assert "deposit.calorimeter.edep_min" in imaging.keys
+    assert "field.calorimeter.voltage" not in imaging.in_file
+
+    single = Single.workflow()
+    assert Single.table() == {"plane": ("trk_dev", ["plane"])} and single.device is False
+    field = next(piece for piece in single.slices if piece.name == "field")
+    assert field.run.keywords == {"device": "plane", "name": "trk_dev"}  # the field of the reference
+    assert single.in_file["field.voltage"] == "plane.device.bias.voltage"
+
+
+def test_an_experiment_whose_slots_only_record_deposits_has_the_deposit_slice_and_its_settings_only() -> None:
+    calorimeters = _chain(
+        "calorimeters",
+        {"front": Slot(REFERENCE, "cal_dev", direct_edep=True), "dut": Slot(direct_edep=True)},
+    )
+
+    built = calorimeters.workflow()
+    assert [piece.name for piece in built.slices] == ["deposit"]
+    assert all(key.startswith("deposit.") for key in built.keys)
+
+
+def test_the_check_of_a_chain_experiment_is_that_of_its_workflow() -> None:
+    def refuse(options: Any, files: Any, left_out: Any) -> None:
+        raise ValueError("refused")
+
+    class Checked(chain.Chain):
+        name = "checked"
+        validate = staticmethod(refuse)
+
+    assert Checked.workflow().validate is refuse
+    assert _chain("plain", {"Device": Slot()}).workflow().validate is None

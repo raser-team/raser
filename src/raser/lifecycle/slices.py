@@ -78,19 +78,19 @@ def upstream(slices, k) -> set[int]:
     return direct.union(*(upstream(slices, j) for j in direct))
 
 
-def owners(slices, key, idle=()) -> set[int]:
+def owners(slices, key, idle=(), named_only=False) -> set[int]:
     """The slices that read the option or the kind of file `key`. One that no
     slice names counts for those that read no other slice: changing it runs
-    everything again. A key whose section is one this run left idle is read
-    by no slice at all: it is in no node."""
+    everything again, unless `named_only`. A key this run left idle, or whose
+    section is one it left idle, is read by no slice at all: it is in no node."""
     named = {
         k
         for k, piece in enumerate(slices)
         if key in piece.keys or any(key == kind or key.startswith(kind + ".") for kind in piece.kinds)
     }
-    if named:
+    if named or named_only:
         return named
-    if "." in key and key.split(".", 1)[0] in idle:
+    if key in idle or ("." in key and key.split(".", 1)[0] in idle):
         return set()
     return {k for k in range(len(slices)) if not upstream(slices, k)}
 

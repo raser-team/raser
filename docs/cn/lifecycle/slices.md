@@ -125,7 +125,7 @@ raser status work/my-PiN
 
 - `src/raser/lifecycle/slices.py`：环节之间的依赖查询（谁读谁、上游的传递闭包），以及一个作业里按依赖顺序逐个运行各环节。
 - `src/raser/lifecycle/nodes.py`：节点本身：输入的规范写法与指纹（`fingerprint`、`node_of`）、基于 `numpy.random.SeedSequence` 的确定性参数树种子派生（`_derive_seed`、`job_seed`、`stage_seed`、`slice_seed`）、节点的加锁与写入（`lock`、`start`、`finish`、`found`）、视图链接（`link_view`）和参数表（`write_points`）。
-- `src/raser/lifecycle/workflow.py`：判断哪些结果复用、哪些新算，安排扫描点之间的共用和各扫描点的运行顺序。
+- `src/raser/lifecycle/workflow.py`：判断哪些结果复用、哪些新算，安排扫描点之间的共用和各扫描点的运行顺序；按槽位读器件文件（包括全是参考槽位、不写顶层 `device` 的应用），核对槽位的 `direct_edep` 声明与器件文件，并在任何作业开始前对每个扫描点调用实验的 `validate`。
 - `src/raser/lifecycle/status.py`：`raser status` 子命令。
 - `src/raser/stages/chain.py`：把各环节组装成标准链。
 

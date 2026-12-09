@@ -4,7 +4,7 @@
 
 ## 行为
 
-器件设有 `direct_edep: true` 时，`signal_device` 在场求解和共享场检查的入口抛出 `ValueError`，报出器件名及 `direct_edep`。检查先于读取 TCAD 输入、查找或写入场节点。
+器件设有 `direct_edep: true` 时，`signal_device` 在场求解和共享场检查的入口抛出 `ValueError`，报出器件名及 `direct_edep`。检查先于读取 TCAD 输入、查找或写入场节点。实验链里声明为 `Slot(direct_edep=True)` 的槽位没有 `field` 环节，也没有 `field.<槽位>.voltage`、`field.<槽位>.irradiation_flux` 设置。
 
 ### 独立求解、导入、绘图与按实验补算
 

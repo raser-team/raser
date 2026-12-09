@@ -33,7 +33,7 @@ flowchart LR
 
 `readout` obtains the device equivalent circuit from `field`. `analysis` is responsible for the results of the entire experiment: each scan point has its own result, and cross-point statistics and trend plots are placed directly under `<experiment>/analysis/`. Plots from every other stage are placed in that stage's own node.
 
-When an experiment has multiple devices, each device has its own field; when an experiment has multiple positions (for example, `1` device with `24` positions in `cflm`), each position runs `current` and its downstream stages separately, reading the same deposition and the corresponding device's field. `deposit` runs only once (`cflm` replaces it with its own deposition calculation).
+When an experiment has multiple devices, each device has its own field (a single reference slot also takes its device and field by its slot name); a `direct_edep` slot only records its deposited energy in `deposit`, with no field and no `current` or later stage; when an experiment has multiple positions (for example, `1` device with `24` positions in `cflm`), each position runs `current` and its downstream stages separately, reading the same deposition and the corresponding device's field. `deposit` runs only once (`cflm` replaces it with its own deposition calculation).
 
 ### Full-Chain Run
 

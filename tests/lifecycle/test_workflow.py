@@ -3220,3 +3220,74 @@ def test_stale_rerun_record_does_not_revive_drained_waiter_or_drop_new_one(
     assert workflow_module._read(folder / "run.json")["waiting"] == []
     workflow_module._write_record(folder, {**old_snapshot, "jobs": 3}, None)
     assert workflow_module._read(folder / "run.json").get("waiting", []) == []
+
+
+def _reference_app(ran: list[tuple[str, Any]], checked: list[dict[str, Any]], refuse: str | None = None) -> Workflow:
+    """An application of two reference slots, a tracker and a calorimeter that
+    only records its deposits; its check refuses the source `refuse`."""
+
+    def deposits(options: dict[str, Any]) -> None:
+        files = options["_files"]
+        ran.append(("deposits", (files["trk"]["device"]["det_name"], files["cal"]["device"]["det_name"])))
+
+    def validate(options: Any, files: Any, left_out: Any) -> None:
+        checked.append(dict(options))
+        if options["source"] == refuse:
+            raise ValueError(f"source {refuse} is refused by the experiment")
+
+    return Workflow(
+        name="toyref",
+        slices=(Slice("deposits", deposits, keys=("source",)),),
+        keys=("source",),
+        device=False,
+        devices={"trk": ("dev_trk", ["trk"]), "cal": ("dev_cal", ["cal"])},
+        direct_edep=frozenset({"cal"}),
+        validate=validate,
+    )
+
+
+def _reference_devices(monkeypatch: pytest.MonkeyPatch, cal_direct: bool = True) -> None:
+    files: dict[str, dict[str, Any]] = {"dev_trk": {"det_name": "dev_trk"}, "dev_cal": {"det_name": "dev_cal", "direct_edep": cal_direct}}
+    monkeypatch.setattr(workflow_module, "device_json", lambda name: dict(files[name]))
+
+
+def test_an_application_of_references_only_runs_each_slot_on_its_own_device_without_a_device_in_its_config(
+    started: list[Any], seeded: list[int], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _reference_devices(monkeypatch)
+    _experiment_config(tmp_path, name="toyref", source="beta")  # no "device" in it
+    ran: list[tuple[str, Any]] = []
+    checked: list[dict[str, Any]] = []
+
+    execute(_reference_app(ran, checked), _kwargs(_application=True, det_name=None, source=None))
+
+    assert ran == [("deposits", ("dev_trk", "dev_cal"))]
+    assert checked and checked[-1]["source"] == "beta"
+    assert "device" not in json.loads((tmp_path / "config.json").read_text())
+
+
+def test_the_check_of_the_experiment_refuses_a_point_before_any_job_starts(
+    started: list[Any], seeded: list[int], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _reference_devices(monkeypatch)
+    _experiment_config(tmp_path, name="toyref", source="beta")
+    ran: list[tuple[str, Any]] = []
+
+    with pytest.raises(ValueError, match="source beta is refused by the experiment"):
+        execute(_reference_app(ran, [], refuse="beta"), _kwargs(_application=True, det_name=None, source=None))
+
+    assert ran == [] and started == []
+    assert not list(tmp_path.glob("**/run.json"))
+
+
+def test_a_slot_whose_device_file_disagrees_on_direct_edep_is_refused_before_any_job_starts(
+    started: list[Any], seeded: list[int], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _reference_devices(monkeypatch, cal_direct=False)
+    _experiment_config(tmp_path, name="toyref", source="beta")
+    ran: list[tuple[str, Any]] = []
+
+    with pytest.raises(ValueError, match="slot cal is declared with direct_edep=True, its device dev_cal has direct_edep=False"):
+        execute(_reference_app(ran, []), _kwargs(_application=True, det_name=None, source=None))
+
+    assert ran == [] and started == []

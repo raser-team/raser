@@ -25,11 +25,15 @@ SLOT = re.compile(r"[A-Za-z0-9_-]+")
 class Slot:
     """One device of an experiment. A tested slot takes the device the
     command names; a reference slot takes `device`. `positions` are the
-    places the device takes, one place named as the slot when none is given."""
+    places the device takes, one place named as the slot when none is given.
+    `direct_edep` marks a slot that only records the energy deposited in it:
+    it gets no field, current, readout, digitizer, trigger or reconstruction,
+    and its device file says `"direct_edep": true` as well."""
 
     role: str = TESTED
     device: str | None = None
     positions: tuple = ()
+    direct_edep: bool = False
 
 
 class Experiment:
@@ -51,12 +55,13 @@ class Experiment:
     def check(cls) -> None:
         """Refuse a declaration that names no command or whose slots are not
         slots: a name of letters, digits, _ and -, a role of ROLES, a device
-        for each reference and none for a tested slot, one tested slot at least."""
+        for each reference and none for a tested slot, and one tested slot at
+        least unless this is an application whose slots are all references."""
         if not cls.name:
             raise ValueError(
                 f"{cls.__name__}: an experiment has a name, its command word"
             )
-        if len(cls.devices) == 1 and ONE not in cls.devices:
+        if len(cls.devices) == 1 and cls.tested() and ONE not in cls.devices:
             raise ValueError(
                 f"{cls.name}: the slot of an experiment of one device is {ONE}"
             )
@@ -74,7 +79,7 @@ class Experiment:
                     f"{cls.name}: the slot {slot} is {held.role}: a reference names its device, "
                     "a tested slot takes the device of the command"
                 )
-        if cls.devices and not cls.tested():
+        if cls.devices and not cls.tested() and not cls.application:
             raise ValueError(
                 f"{cls.name}: no slot is tested; the device of the command takes the tested slots"
             )
@@ -85,11 +90,20 @@ class Experiment:
         return tuple(slot for slot, held in cls.devices.items() if held.role == TESTED)
 
     @classmethod
+    def direct_edep_slots(cls) -> frozenset:
+        """The slots that only record the energy deposited in them."""
+        return frozenset(slot for slot, held in cls.devices.items() if held.direct_edep)
+
+    @classmethod
     def table(cls) -> dict:
         """The devices as Workflow.devices holds them, slot -> (device,
-        positions): None for the device of the command. Empty for one device."""
-        if len(cls.devices) < 2 and not any(
-            held.positions for held in cls.devices.values()
+        positions): None for the device of the command. Empty for one tested
+        device that takes one place and records more than its deposits."""
+        if not cls.devices or (
+            len(cls.devices) == 1
+            and cls.tested()
+            and not cls.direct_edep_slots()
+            and not any(held.positions for held in cls.devices.values())
         ):
             return {}
         return {

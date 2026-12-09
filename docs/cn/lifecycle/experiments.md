@@ -184,8 +184,9 @@ $$\text{seed}_{\text{slice}} = 1 + \left(\operatorname{SeedSequence}\!\left(\tex
 | 数据结构与字段 | 类型与默认值 | 单位 | 含义 |
 | --- | --- | --- | --- |
 | 实验基类与实验子类 | Python 类 | 无 | `raser_bench`、`raser_app` 及用户自定义实验继承的基类，声明实验包含的环节、器件清单、各器件角色（如被测器件、参考器件），通过包入口点 `raser.experiments` 或 project 文件夹自动发现并按名字注册（见[架构总纲](../architecture.md#实验是-python-类)） |
-| `Experiment` 的类属性 | `name`（命令词）、`stages`（环节）、`devices`（槽位名 → `Slot`，按实验里的顺序）、`components`、`application`（默认 `False`） | 无 | 一个器件的实验只有槽位 `Device`；槽位名只用字母、数字、`_`、`-`；`application` 为 `True` 时输出放在 `work/<名字>/`，命令不带器件，被测槽位的器件取 `config.json` 的 `device`，缺这一项时在任何作业开始前报 `config.json has no device`；否则输出放在 `work/<器件>/<名字>/` |
-| `Slot(role, device, positions)` | `role` 为 `"tested"`（默认）或 `"reference"`；`device` 默认 `None`；`positions` 默认 `()` | 无 | 被测槽位由命令行给的器件占用，不写 `device`；参考槽位必须写 `device`；至少有一个被测槽位；`positions` 是这块器件占的各个位置，不写时只有一个位置、名字同槽位 |
+| `Experiment` 的类属性 | `name`（命令词）、`stages`（环节）、`devices`（槽位名 → `Slot`，按实验里的顺序）、`components`、`application`（默认 `False`） | 无 | 只有一个被测槽位的实验，槽位名是 `Device`；槽位名只用字母、数字、`_`、`-`；`application` 为 `True` 时输出放在 `work/<名字>/`，命令不带器件：有被测槽位时被测器件取 `config.json` 的 `device`，缺这一项时在任何作业开始前报 `config.json has no device`；槽位全是参考槽位时不读 `device`，每个槽位读自己的器件文件；否则输出放在 `work/<器件>/<名字>/` |
+| `Slot(role, device, positions, direct_edep)` | `role` 为 `"tested"`（默认）或 `"reference"`；`device` 默认 `None`；`positions` 默认 `()`；`direct_edep` 默认 `False` | 无 | 被测槽位由命令行或 `config.json` 给的器件占用，不写 `device`；参考槽位必须写 `device`；测试至少有一个被测槽位，应用可以全是参考槽位；`positions` 是这块器件占的各个位置，不写时只有一个位置、名字同槽位；`direct_edep = True` 的槽位只记录 `deposit` 里的沉积能量，没有 `field`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction` 环节，也没有 `field.<槽位>.*` 设置；它的器件文件也必须写 `"direct_edep": true`，两边不一致时在任何作业开始前报 `the slot <槽位> is declared with direct_edep=…, its device <器件> has direct_edep=…` |
+| `Chain.validate` | `(options, files, left_out) -> None` 或 `None`（默认） | 无 | 实验自己的检查：每个扫描点的设置和文件定下来后、任何作业开始前调用一次，抛异常即拒绝这个点 |
 | `Running` | `SystemExit` 子类 | 无 | 目标锁文件已被另一进程持有时抛出的并发占用退出异常 |
 | `seeding._job_seed` | `int \| None`，默认 `None` | 无 | 当前由 `seed_generators` 写入的整数随机种子（范围 $[1, 2^{31}-1]$） |
 | `seeding._streams` | `dict[str, ROOT.TRandom3]`，默认 `{}` | 无 | 当前作业或环节内按流名 `name` 缓存的独立 `ROOT.TRandom3` 实例字典 |

@@ -125,7 +125,7 @@ Adding `--dry-run` before running prints only the scan points, stages, and job s
 
 - `src/raser/lifecycle/slices.py`: Dependency queries among stages (who reads whom, transitive closure of upstream stages), and running stages one by one in dependency order within a single job.
 - `src/raser/lifecycle/nodes.py`: The nodes themselves: canonical inputs and fingerprints (`fingerprint`, `node_of`), parameter-tree job and slice seeds via `numpy.random.SeedSequence` (`job_seed`, `stage_seed`, `slice_seed`), locking and writing a node (`lock`, `start`, `finish`, `found`), view links (`link_view`) and the parameter table (`write_points`).
-- `src/raser/lifecycle/workflow.py`: Deciding which results are reused and which are newly computed, coordinating sharing across scan points, and ordering scan-point execution.
+- `src/raser/lifecycle/workflow.py`: Deciding which results are reused and which are newly computed, coordinating sharing across scan points, and ordering scan-point execution; reading the device file of each slot (including applications of reference slots only, with no top-level `device`), checking each slot's `direct_edep` declaration against its device file, and calling the experiment's `validate` on each scan point before any job starts.
 - `src/raser/lifecycle/status.py`: The `raser status` subcommand.
 - `src/raser/stages/chain.py`: Assembling the stages into the standard chain.
 
