@@ -52,27 +52,23 @@ $$N(t) = N_0 \exp\!\left(-\int_{t_0}^{t} \Gamma\bigl(\mathbf{r}(t')\bigr)\,dt'\r
 - $N_0$：初始时刻 $t_0$（$\text{s}$）的带符号载流子数（无量纲）；
 - $\Gamma(\mathbf{r})$：位置 $\mathbf{r}$（$\mu\text{m}$）处的载流子俘获率，$\text{s}^{-1}$，由 [field.md](field.md) 的 `DevsimField.get_trap_e`（电子）与 `DevsimField.get_trap_h`（空穴）提供。
 
-俘获、释放与寿命衰减由下列器件键决定，键的写法见[器件文件读取的键](#器件文件读取的键)：
+俘获与寿命衰减由下列器件键决定，键的写法见[器件文件读取的键](#器件文件读取的键)：
 
 - `enable_trapping` 为真时按场的俘获率 $\Gamma$ 俘获，为假时 $\Gamma = 0$；与 `irradiation_model` 的名字无关。键没写时沿用原规则：`irradiation_model` 非 `None` 即俘获，否则不俘获。
 - `enable_lifetime_decay` 为真时再加有限寿命衰减，电子、空穴的寿命 $\tau$ 取 `electron_lifetime`、`hole_lifetime`（$\text{s}$），两个键都须写；缺省为假。
-- `trapping_model` 块给出 `mode`、释放时间、俘获率倍率与空间涨落；缺省为 `"deterministic"`、不释放、倍率 $1$、无空间涨落。
+- `trapping_model` 块给出 `mode`、俘获率倍率与空间涨落；缺省为 `"deterministic"`、倍率 $1$、无空间涨落。器件文件顶层或 `trapping_model` 内出现已废弃的 `electron_release_time` 或 `hole_release_time` 时抛出 `ValueError`。
 
 一个载流子被移出自由运动的总速率为
 
 $$\Lambda(\mathbf{r}) = s\, f(\mathbf{r})\, \Gamma(\mathbf{r}) + \frac{1}{\tau}$$
 
-其中 $s$ 为 `trapping_rate_scale` 中该种载流子的倍率（缺省 $1$），$f(\mathbf{r})$ 为空间涨落因子（未开启时为 $1$），$1/\tau$ 仅在 `enable_lifetime_decay` 为真时计入；`enable_trapping` 为假时第一项为 $0$。
+其中 $s$ 为 `trapping_rate_scale` 中该种载流子的倍率（缺省 $1$），$f(\mathbf{r})$ 为空间涨落因子（未开启时为 $1$），$1/\tau$ 仅在 `enable_lifetime_decay` 为真时计入；`enable_trapping` 为假时第一项为 $0$。从场读到的原始俘获率、倍率 $s$ 与空间涨落因子 $f(\mathbf{r})$ 在相乘前各自校验为有限且 $\ge 0$，任一不满足即抛出 `ValueError`，标量须为实数，拒绝时间间隔类型。因此倍率取 $0$ 时负的原始俘获率仍会被拒绝。
 
-`mode` 为 `"deterministic"`（缺省）时，存活数是平均值，即式 (4) 中以 $\Lambda$ 代替 $\Gamma$：$N(t) = N_0 \exp\!\left(-\int \Lambda\, dt'\right)$。此模式不含释放。
+`mode` 为 `"deterministic"`（缺省）时，存活数是平均值，即式 (4) 中以 $\Lambda$ 代替 $\Gamma$：$N(t) = N_0 \exp\!\left(-\int \Lambda\, dt'\right)$。
 
-`mode` 为 `"stochastic"` 时，团簇按 $n = \max(\mathrm{round}(|N_0|), 1)$ 个载流子逐个抽样，每个电荷为 $N_0 / n$。每一步时长 $\Delta t$ 内：
+`mode` 为 `"stochastic"` 时，团簇按 $n = \max(\mathrm{round}(|N_0|), 1)$ 个载流子逐个抽样，每个电荷为 $N_0 / n$。该模式仅计单向俘获与有限寿命损失（不提供沿原未俘获轨迹的释放）：在每一步时长 $\Delta t$ 内，仍在运动的载流子按概率 $1 - e^{-\Lambda \Delta t}$ 以二项抽样离开自由运动，离开的载流子不再返回。
 
-- 仍在运动的载流子以概率 $1 - e^{-\Lambda \Delta t}$ 离开运动；其中被俘获的比例为 $s f \Gamma / \Lambda$，其余因寿命湮灭，湮灭的不再回来；
-- 步开始时已被俘获的载流子以概率 $1 - e^{-\Delta t / t_{\text{rel}}}$ 释放，回到运动的载流子中，$t_{\text{rel}}$ 为 `electron_release_time`、`hole_release_time`（$\text{s}$）；没写则不释放。本步新俘获的不在本步释放；
-- 各概率下的个数为二项抽样。
-
-某步的存活数取该步开始与结束时运动载流子数的平均乘以单个载流子电荷，与确定性模式取步中点的约定一致。
+某步用于感应电流的步内平均权重取该步开始与结束时运动载流子数的平均乘以单个载流子电荷，而步末剩余数取该步结束时的运动载流子数乘以单个载流子电荷，与确定性模式区分步内平均与步末剩余的约定一致。
 
 空间涨落（`trapping_model.spatial_variation`，`enabled` 为真时）把 $f$ 写成界面增强与体涨落之积：
 
@@ -82,7 +78,7 @@ $$f(\mathbf{r}) = \left[1 + (F - 1)\, e^{-d/\lambda}\right]_{d \le d_0} \cdot \e
 
 随机数都从按作业种子派生的流中取：随机模式用 `stream("trap_electron")`、`stream("trap_hole")`；单元的 $g_c$ 取自以作业种子、`spatial_variation.seed` 与单元编号命名的流的第一个数。同一作业种子下结果可复现；`seed_generators` 重新播种后全部重新抽取。
 
-以下数值是 peiyao 器件文件里的写法，**无出处、待拟合**：$\sigma = 0.3$、`cell_size_um` $= 25\ \mu\text{m}$、界面 `depth_um` $= 5\ \mu\text{m}$、`profile_um` $= 2\ \mu\text{m}$、`factor` $= 3$（电子、空穴）。`electron_release_time`、`hole_release_time` 同样没有出处；他的文件不写它们，即不释放。代码里这些键没有缺省值：开启空间涨落或界面时须写全。
+代码里空间涨落与界面相关键均无缺省值：开启对应功能时须在器件文件中写全。
 
 深能级缺陷俘获动力学见文献 [3]，辐照硅探测器中有效俘获率与指数存活模型见文献 [4]。
 
@@ -215,18 +211,15 @@ $E_z > 0$ 时电子向小 $z$ 漂移、$b = z_0$；$E_z < 0$ 时电子向大 $z$
 
 ### 俘获存活数计算
 
-`drift_all` 在同号团簇全部漂移完成后一次性计算存活数。`Trapping.from_device(my_d)` 读出俘获设置；`enable_trapping` 与 `enable_lifetime_decay` 都为假（未写这两个键时即 `irradiation_model` 为 `None`）时跳过，`remaining` 置为 `None`。否则对每条含 $M$ 个点（$M - 1$ 步）的路径 $\{(\mathbf{r}_k, t_k)\}_{k=0}^{M-1}$，`mode` 为 `"stochastic"` 时从第 5 点起另走，下面第 1 至 4 点是 `"deterministic"` 的算法，其中 $\Gamma_k$ 都指 $\Lambda_k$ 中的 $s f \Gamma_k + 1/\tau$（未写新键时就是 $\Gamma_k$）：
+`Trapping.from_device(my_d)` 读取俘获与寿命设置。`drift_all` 在漂移后沿每条轨迹计算存活数。两种模式都拒绝负值或非有限的损失率，以及倒序或非有限的时间戳。
 
-1. 按团簇电荷符号选用 `my_f.get_trap_h_cached`（空穴）或 `my_f.get_trap_e_cached`（电子），在每一步的**步首**位置 $\mathbf{r}_k$ 读取俘获率 $\Gamma_k$（$\text{s}^{-1}$，$k = 0, \dots, M - 2$），并在整步 $[t_k, t_{k+1}]$ 内视为常数。
-2. 计算各步衰减量 $d_k = \Gamma_k (t_{k+1} - t_k)$。
-3. 在各步**步中点**取存活载流子数（`surviving`），用于感应电荷与局部雪崩计算：
-   $$N_{k + 1/2} = N_0 \exp\!\left(-\sum_{j=0}^{k-1} d_j - \frac{1}{2} d_k\right)$$
-4. 若需要求某步内任意比例 $\eta \in [0, 1]$ 处的存活数（`surviving_at`，用于一维平板增益穿层计算），则取：
-   $$N_{k + \eta} = N_0 \exp\!\left(-\sum_{j=0}^{k-1} d_j - \eta\, d_k\right)$$
+在步首位置读取俘获率 $\Gamma_k$，经倍率和空间涨落修正，再加上启用的寿命损失率，得到整步使用的常数 $\Lambda_k$。令 $d_k = \Lambda_k(t_{k+1} - t_k)$。确定性模式下，步首存活数为 $N_k = N_0\exp(-\sum_{j<k}d_j)$，步内平均权重及步末存活数分别为
 
-5. 随机模式：按[俘获](#俘获)一节的步骤，逐步从 $n$ 个载流子中抽出被俘获、湮灭与释放的个数，$k$ 步的存活数为该步开始与结束时运动载流子数的平均乘以单个载流子电荷（`stochastic_survivors`）。一维平板增益穿层处没有步内插值，取穿层所在步的这个数。
+$$\bar{N}_k = N_k\,\frac{-\operatorname{expm1}(-d_k)}{d_k}\quad(d_k = 0\text{ 时取 }N_k), \qquad N_{k+1} = N_k\,e^{-d_k}$$
 
-`count_ends` 汇总各停止原因对应的载流子数时，取无符号值；若开启俘获且路径至少走了一步，取最后一步中点的存活数 $|N_{M - 3/2}|$，否则取初始数 $|N_0|$。
+一维平板增益在步内比例 $\eta$ 处穿层时，确定性模式取 $N_k e^{-\eta d_k}$。随机模式对每步的总损失做二项抽样，取步首与步末的平均值作为步内权重，平板增益复用穿层所在步的这一权重。
+
+感应电流与沿路径的局部倍增使用步内权重。`count_ends` 按停止原因汇总团簇数与最后一步的无符号存活数，即只开启寿命衰减时也取步末值。路径没有走过任何一步，或两种损失均关闭时，统计初始载流子数。
 
 ### 感应电荷分箱
 
@@ -246,7 +239,7 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
      $$\Delta x_{\text{off}} = x_{\text{first}} + (i - s_x)\,p_x, \qquad \Delta y_{\text{off}} = y_{\text{first}} + (j - s_y)\,p_y$$
      范围外的电极忽略为零。
    - 若器件有 `resistive_layer`，读出电极是阻性层的 RC 格点，权重势只有阻性层这一个平面电极的（见 [field.md](field.md) 的“权重势”），偏移量为 $(0, 0)$。每一步按第 2 步算出这个平面电极上的感应电荷 $\Delta Q_k$，再按这一步中点的横向位置 $\bigl(\tfrac{x_k + x_{k+1}}{2}, \tfrac{y_k + y_{k+1}}{2}\bigr)$ 分给 RC 格点：第 $n$ 个格点得 $s_n\,\Delta Q_k$，份额 $s_n$ 即 [readout.md](readout.md) 式 (5)–(7) 按到相邻格点中心的距离线性分配的份额，各格点之和为 $\Delta Q_k$。中点落在格点阵列之外时抛出 `ValueError`，写明坐标和阵列的范围。
-2. **计算每步感应电荷（`induced_charges`）**：对每个待算电极，在路径各点查询 $\phi_{w,k} = \text{my\_f.get\_w\_p}(x_k - \Delta x_{\text{off}},\, y_k - \Delta y_{\text{off}},\, z_k,\, e_{\text{field}})$，计算第 $k$ 步感应电荷 $\Delta Q_k = N_k e_0 (\phi_{w,k+1} - \phi_{w,k})$（$\text{C}$），其中未开启俘获时 $N_k = N_0$，开启俘获时 $N_k = N_{k + 1/2}$。
+2. **计算每步感应电荷（`induced_charges`）**：对每个待算电极，在路径各点查询 $\phi_{w,k} = \text{my\_f.get\_w\_p}(x_k - \Delta x_{\text{off}},\, y_k - \Delta y_{\text{off}},\, z_k,\, e_{\text{field}})$，计算第 $k$ 步感应电荷 $\Delta Q_k = N_k e_0 (\phi_{w,k+1} - \phi_{w,k})$（$\text{C}$），其中开启俘获或寿命衰减时取步内权重 $\bar{N}_k$，两者均关闭时取 $N_0$。
 3. **按时间占比分配到各箱（`spread_over_bins`）**：令箱宽 $\Delta t_{\text{bin}} = (t_{\text{end}} - t_{\text{start}}) / n_{\text{bin}}$（按式 (10)、(11) 即等于 $t_{\text{bin}}$），等效单箱电流 $v_k = \Delta Q_k / t_{\text{bin}}$。计算该步 $[t_k, t_{k+1}]$ 覆盖的逻辑箱号范围 $m_{\text{first}} = \lfloor (t_k - t_{\text{start}}) / \Delta t_{\text{bin}} \rfloor$ 至 $m_{\text{last}} = \lfloor (t_{k+1} - t_{\text{start}}) / \Delta t_{\text{bin}} \rfloor$。对每个 $m \in [m_{\text{first}}, m_{\text{last}}]$：
    - 重叠区间为 $[a_m, b_m] = \bigl[\max(t_k,\, t_{\text{start}} + m\,\Delta t_{\text{bin}}),\, \min(t_{k+1},\, t_{\text{start}} + (m + 1)\,\Delta t_{\text{bin}})\bigr]$；
    - 时间占比 $w_m = \max(b_m - a_m,\, 0) / (t_{k+1} - t_k)$；
@@ -272,7 +265,7 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 2. **生成增益团簇（`_build_planar_gain_carriers`）**：
    - 取 `planar_gain_carrier` 对应的原生载流子系统作为 `source_system`。
    - 对 `source_system` 中每条点数 $\ge 2$ 的路径，计算各点相对增益层深度的偏移 $d_k = z_k - z_{\text{gain}}$：
-     - 若存在 $d_k d_{k+1} \le 0$（穿过增益层），取首次穿越步 $k$，按线性插值比例 $\eta = d_k / (d_k - d_{k+1})$（$d_k = d_{k+1}$ 时取 $0$）用 `surviving_at` 求穿层时刻的存活载流子数 $N_{\text{arr}}$（无俘获时取 $N_0$）；
+     - 若存在 $d_k d_{k+1} \le 0$（穿过增益层），取首次穿越步 $k$，按线性插值比例 $\eta = d_k / (d_k - d_{k+1})$（$d_k = d_{k+1}$ 时取 $0$）确定性模式用 `surviving_at` 求穿层时刻的存活载流子数 $N_{\text{arr}}$，随机模式取穿层所在步的平均权重，两种损失均关闭时取 $N_0$；
      - 若未穿越且 $|d_{\text{end}}| < |d_0|$（朝向增益层移动但未到达），不产生倍增，跳过；
      - 若未穿越且 $|d_{\text{end}}| \ge |d_0|$（产生于增益层前侧并背离增益层运动，另一极性载流子立即穿过增益层），取完整初始数 $N_{\text{arr}} = N_0$。
    - 在 $(x_{\text{end}}, y_{\text{end}}, z_{\text{gain}}, t_{\text{end}})$ 生成一对增益电子、空穴团簇，其中 $x_{\text{end}}, y_{\text{end}}, t_{\text{end}}$ 是原生团簇停止漂移时的横向位置和时刻（不是它穿过增益层的时刻），对数为 $|N_{\text{arr}}| \cdot G(z_0)$，其中 $z_0$ 为原生团簇起始深度。
@@ -282,7 +275,7 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 倍增之前先调用 `my_f.check_breakdown(my_d)`：逐列求击穿积分（见 [field.md](field.md) 中 `DevsimField` 的第 10 步），任一列 $\ge 1$ 时抛出 `ValueError`，不出信号。这一步在 `CalCurrent._run_current_calculation` 开头、任何载流子漂移之前执行，击穿时直接终止而不先漂移；`CalCurrentGain` 内保留一次调用，作为直接构造它时的防线，结果按材料、雪崩模型与温度缓存，重复调用命中缓存。沿路径的倍增没有异类载流子的反馈，击穿后增益也有限，所以由这一步判击穿。
 
 1. 读取配置参数：`min_pairs = max(gain_pair_threshold, 0.0)`（默认 `0.05`）、`max_carriers = gain_max_carriers`（默认 `50000`）、`emit_slices = max(1, local_gain_emit_slices)`（默认 `1`）、`samples = max(1, local_gain_integration_steps)`（默认 `3`）。
-2. 遍历原生电子和空穴系统的每条点数 $\ge 2$ 的路径。初始化未计俘获的累积有效载流子数 $N_{\text{act}} = |N_0|$、待发射对数 $N_{\text{pend}} = 0$ 与待发射段列表 `pending = []`。对每一步 $k$，未俘获比例为 $u_k = 1$（无俘获）或 $u_k = N_{k + 1/2} / N_0$（有俘获）。
+2. 遍历原生电子和空穴系统的每条点数 $\ge 2$ 的路径。初始化未计俘获的累积有效载流子数 $N_{\text{act}} = |N_0|$、待发射对数 $N_{\text{pend}} = 0$ 与待发射段列表 `pending = []`。对每一步 $k$，开启俘获或寿命衰减时，存活比例为 $u_k = \bar{N}_k / N_0$，两者均关闭时为 $1$。
 3. 对路径的每一步 $(\mathbf{r}_k, t_k) \to (\mathbf{r}_{k+1}, t_{k+1})$（跳过零空间位移步）：
    - 在步长上取 `samples` 个等分中点 $\mathbf{r}_{k,s} = \mathbf{r}_k + \frac{s + 0.5}{\text{samples}}(\mathbf{r}_{k+1} - \mathbf{r}_k)$（$s = 0, \dots, \text{samples}-1$），查询 $\mathbf{E}(\mathbf{r}_{k,s})$ 与模长 $E$（查询异常时累计告警计数并跳过该采样点；$E \le 0$ 跳过）。
    - 计算位移沿该载流子漂移方向的投影 $\Delta s_{\mu\text{m}} = \text{sign} \cdot (\Delta\mathbf{r} \cdot \mathbf{E}) / E$；仅当 $\Delta s_{\mu\text{m}} > 0$ 时，查 $\alpha = \max(\text{cal\_coefficient}(E, \text{sign}, T), 0)$（非有限值取 $0$），累加单步指数：
@@ -325,8 +318,8 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 
 ### 模块与函数分工
 
-- `drift.py`：实现单团簇输运与单步物理量计算。`advance` 执行单步推进与停止判定，`drift` 循环推进单团簇至停止；`induced_charges` 计算路径各步在指定电极上的 Shockley-Ramo 感应电荷；`surviving` 与 `surviving_at` 计算俘获后的存活载流子数，交给 `trapping.py`。
-- `trapping.py`：`Trapping` 读器件的俘获设置；`survivors`、`survivors_at` 算确定性存活数，`stochastic_survivors` 做随机抽样，`spatial_factor` 给空间涨落因子。
+- `drift.py`：实现单团簇输运与单步物理量计算。`advance` 执行单步推进与停止判定，`drift` 循环推进单团簇至停止；`induced_charges` 计算路径各步在指定电极上的 Shockley-Ramo 感应电荷；`surviving` 只返回步内平均存活载流子数，`surviving_and_ends` 返回 `(步内平均, 步末存活数)`，`surviving_at` 计算确定性模式下步内任意时刻存活数，三者均交给 `trapping.py`。
+- `trapping.py`：`Trapping` 读器件的俘获与寿命衰减设置；`survivors_and_ends` 返回 `(步内平均, 步末存活数)`，`survivors` 只返回步内平均存活数，`survivors_at` 算确定性模式下步内任意时刻存活数，`stochastic_survivors` 只返回随机抽样的步内平均存活数，`spatial_factor` 给空间涨落因子。
 - `cal_current.py`：实现事例级输运调度、分箱、雪崩倍增、激光卷积与批处理写出。`CalCurrent` 完成时间窗设定、空间筛选、载流子漂移与分箱；`CalCurrentGain` 继承 `CalCurrent`，按 `gain_algorithm` 执行 `"planar_integral"` 或 `"local_path"` 倍增；`CalCurrentLaser` 结合 `pulse_in_bins` 执行激光脉冲卷积；`spread_over_bins`、`fill_histogram`、`electrode_names`、`split_at_conductor_edges`、`deposits_in` 与 `log_ends` 为支撑函数；`write_induced_currents` 与 `write_laser_currents` 负责将事例结果写出到 HDF5 文件并触发绘图。
 - `diffusion.py`：提供 `time_bin` 与 `collect_by_diffusion`，实现无场像素传感器的二维纯扩散收集。
 - `currents.py`：定义 `EventCurrents`、`Currents` 以及 `append_currents`、`read_currents`，负责 `current.h5` 的稀疏追加写入与全电极还原读取。
@@ -335,7 +328,7 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 ### 核心数据结构
 
 - `Cluster`（`drift.py`）：表示漂移中的单个载流子团簇，包含带符号载流子数 `carriers`、当前坐标 `position`（$\mu\text{m}$）、当前时刻 `t`（$\text{s}$）、出发时刻 `start`（$\text{s}$）、轨迹点列表 `path` 与停止原因 `reason`（漂移中为 `None`），由 `Cluster.starting(x, y, z, t, carriers)` 构造。
-- `Drifted`（`drift.py`）：保存同号载流子全部团簇漂移后的结果，包含四个等长列表：`carriers`（初始带符号载流子数）、`paths`（各团簇形状为 `(points, 4)` 的 `(x, y, z, t)` 数组）、`reasons`（停止原因）与 `remaining`（各步中点带符号存活数数组，未开启俘获时为 `None`）；当 `keep_drift_paths=False` 时，计算结束后会清空 `paths` 与 `remaining` 以释放内存。
+- `Drifted`（`drift.py`）：按团簇保存初始带符号载流子数 `carriers`、轨迹 `paths`、停止原因 `reasons` 和各步的带符号平均存活权重 `remaining`。开启俘获或寿命衰减时，`end_remaining` 另存各团簇停止时的带符号载流子数。`keep_drift_paths=False` 会释放轨迹和步内权重，停止统计仍可读取。
 - `EventCurrents`（`currents.py`）：单事例电流输出记录，包含事例号 `event`、首箱左边界 `t0`（$\text{s}$）、时域电流矩阵 `current`（形状 `(electrodes, bins)`，$\text{A}$）、各电极净电荷 `charge`（形状 `(electrodes,)`，$\text{C}$）、初始对数 `pairs`，以及求解场漂移时附带的可选字段 `sensitive_pairs` 与 `carriers_without_field`。`read_currents` 返回封装整文件的 `Currents(electrodes, dt, events)`。
 
 ## 接口
@@ -359,8 +352,7 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 | `enable_trapping` | 未写时为 `irradiation_model` 是否非 `None` | 无 | 为真时按场的俘获率俘获；写了就与 `irradiation_model` 无关 |
 | `enable_lifetime_decay` | `False` | 无 | 为真时加有限寿命衰减，须同时写 `electron_lifetime`、`hole_lifetime` |
 | `electron_lifetime`, `hole_lifetime` | 无（`enable_lifetime_decay` 为真时必选） | $\text{s}$ | 电子、空穴的寿命 $\tau$，大于 $0$ |
-| `trapping_model.mode` | `"deterministic"` | 无 | `"deterministic"` 为指数衰减的平均值，`"stochastic"` 为逐个载流子的随机俘获、释放与寿命湮灭 |
-| `trapping_model.electron_release_time`, `trapping_model.hole_release_time` | 未写为不释放 | $\text{s}$ | 被俘获载流子的平均释放时间 $t_{\text{rel}}$，大于 $0$；仅 `"stochastic"` 用 |
+| `trapping_model.mode` | `"deterministic"` | 无 | `"deterministic"` 为指数衰减的平均值，`"stochastic"` 为逐个载流子的单向随机俘获与有限寿命损失（不提供沿原未俘获轨迹的释放） |
 | `trapping_model.trapping_rate_scale.electron`, `.hole` | `1` | 无 | 场俘获率的倍率 $s$，不小于 $0$ |
 | `trapping_model.spatial_variation.enabled` | `False` | 无 | 为真时俘获率乘空间涨落因子，下面各键须写全 |
 | `trapping_model.spatial_variation.seed`, `.cell_size_um`, `.lognormal_sigma` | 无（`enabled` 为真时必选） | 无, $\mu\text{m}$, 无 | 单元编号用的种子（整数）、立方体单元边长、对数正态的 $\sigma$；数值无出处、待拟合 |

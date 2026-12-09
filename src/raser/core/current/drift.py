@@ -10,7 +10,7 @@ from raser.core.model.constants import BOLTZMANN_EV_PER_K
 from raser.core.model.constants import ELEMENTARY_CHARGE_C
 from raser.core.seeding import stream
 
-from .trapping import Trapping, survivors, survivors_at
+from .trapping import Trapping, survivors, survivors_and_ends, survivors_at
 
 kboltz = BOLTZMANN_EV_PER_K  # eV/K
 e0 = ELEMENTARY_CHARGE_C  # C
@@ -28,10 +28,10 @@ class Drifted:
     carriers: list  # number of carriers of each, with their sign
     paths: list  # what `drift` returns: arrays (points, 4) of x, y, z [um], t [s]
     reasons: list  # why each stopped
-    # of each, the carriers not yet trapped at the middle of every step of
-    # its path, with their sign: an array (points - 1,), as `surviving`
-    # gives; None where nothing is trapped
+    # Signed step-average counts for each cluster, or None if loss is inactive.
     remaining: list
+    # Signed counts at stop time, or None if loss is inactive.
+    end_remaining: list | None = None
 
 
 @dataclass
@@ -212,7 +212,7 @@ def induced_charges(path, carriers, my_f, electrode, offset=(0.0, 0.0)):
 
 
 def surviving(path, carriers, my_f, trapping=None):
-    """Carriers of a cluster not yet lost, at the middle of each step.
+    """Step-average carriers of a cluster not yet lost.
 
     `trapping` is a `Trapping`; without it the carriers are trapped at the
     rate of `my_f` [1/s] for holes or electrons, by the sign of `carriers`,
@@ -220,6 +220,11 @@ def surviving(path, carriers, my_f, trapping=None):
     `trapping.survivors` for the other ways to lose them.
     """
     return survivors(path, carriers, my_f, Trapping() if trapping is None else trapping)
+
+
+def surviving_and_ends(path, carriers, my_f, trapping=None):
+    """Return the step averages and step-end counts for a cluster."""
+    return survivors_and_ends(path, carriers, my_f, Trapping() if trapping is None else trapping)
 
 
 def surviving_at(path, carriers, my_f, step, fraction, trapping=None):

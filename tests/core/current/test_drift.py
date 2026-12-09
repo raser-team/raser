@@ -7,7 +7,7 @@ from raser.core import seeding
 from raser.core.current import drift as drift_module
 from raser.core.current.drift import drift
 from raser.core.current.drift import induced_charges
-from raser.core.current.drift import surviving
+from raser.core.current.drift import surviving, surviving_and_ends
 
 MOBILITY = 1000.0  # cm^2/V/s
 FIELD = 1.0e4  # V/cm, so carriers move at 1e7 cm/s = 100 um/ns
@@ -220,7 +220,7 @@ class _Irradiated(_Field):
 
 
 def test_trapping_leaves_the_exponential_of_rate_times_time() -> None:
-    # steps of 30 ps: the middles of the first and the sixth are at 15 and 165 ps
+    # steps of 30 ps: exact step-average is N_start * (-expm1(-x) / x) and end-of-step is N0 exp(-rate * t)
     hole, _ = drift(
         50.0, 50.0, 25.0, 1.0e-9, 100.0, _device(), _Field(), _mobility, 3.0e-11, MAX_TIME, diffusion=False
     )
@@ -228,13 +228,19 @@ def test_trapping_leaves_the_exponential_of_rate_times_time() -> None:
         50.0, 50.0, 25.0, 1.0e-9, -100.0, _device(), _Field(), _mobility, 3.0e-11, MAX_TIME, diffusion=False
     )
 
-    holes = surviving(hole, 100.0, _Irradiated())
-    electrons = surviving(electron, -100.0, _Irradiated())
+    holes, holes_end = surviving_and_ends(hole, 100.0, _Irradiated())
+    electrons, electrons_end = surviving_and_ends(electron, -100.0, _Irradiated())
+
+    def avg_factor(x):
+        return -np.expm1(-x) / x
 
     assert len(holes) == len(hole) - 1
-    assert holes[0] == pytest.approx(100.0 * np.exp(-2.0e9 * 15.0e-12))
-    assert holes[5] == pytest.approx(100.0 * np.exp(-2.0e9 * 165.0e-12))
-    assert electrons[5] == pytest.approx(-100.0 * np.exp(-5.0e9 * 165.0e-12))
-    # the last step of the hole ends on the surface after 10 of the 30 ps
-    assert holes[-1] == pytest.approx(100.0 * np.exp(-2.0e9 * 245.0e-12))
+    assert np.array_equal(holes, surviving(hole, 100.0, _Irradiated()))
+    assert holes[0] == pytest.approx(100.0 * avg_factor(2.0e9 * 30.0e-12))
+    assert holes[5] == pytest.approx(100.0 * np.exp(-2.0e9 * 150.0e-12) * avg_factor(2.0e9 * 30.0e-12))
+    assert electrons[5] == pytest.approx(-100.0 * np.exp(-5.0e9 * 150.0e-12) * avg_factor(5.0e9 * 30.0e-12))
+    # the last step of the hole ends on the surface after 10 of the 30 ps (t = 250 ps)
+    assert holes[-1] == pytest.approx(100.0 * np.exp(-2.0e9 * 240.0e-12) * avg_factor(2.0e9 * 10.0e-12))
+    assert holes_end[-1] == pytest.approx(100.0 * np.exp(-2.0e9 * 250.0e-12))
+    assert electrons_end[-1] == pytest.approx(-100.0 * np.exp(-5.0e9 * 180.0e-12))
 
