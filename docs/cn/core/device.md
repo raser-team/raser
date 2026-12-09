@@ -45,7 +45,7 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 1. **展开用户目录**：计算 `candidate = Path(device_name).expanduser()`。
 2. **已有目录分支**：若 `candidate.is_dir()` 为真，返回该目录下的 `candidate / "device.json"`。
 3. **显式路径分支**：若 `candidate.suffix` 非空（带文件后缀）或 `len(candidate.parts) > 1`（含多段路径），直接返回 `candidate`。
-4. **项目分支**：调用 [../supports/README.md](../supports/README.md) 的 `project_of(device_name)` 按 `work/<名字>/`、`examples/<名字>/`、`./<名字>/` 的顺序找到 project；project 下有自己的 `device.json` 时返回它；没有时，若 project 里某个实验的 `config.json` 写的 `device` 是另一个名字（从示例复制、改了名的 project），返回组件库里那个器件的文件。
+4. **项目分支**：设了 `RASER_PROJECT_PATH` 时先在这个选定的工程里找：它的 `device.json` 的 `det_name` 就是该名字时返回它，否则有 `<工程>/components/device/<名字>.json` 时返回它，不会先去读别处同名 project 的 `device.json`。都没有时，调用 [../supports/README.md](../supports/README.md) 的 `project_of(device_name)` 按 `work/<名字>/`、`examples/<名字>/`、`./<名字>/` 的顺序找到 project；project 下有自己的 `device.json` 时返回它；没有时，若 project 里某个实验的 `config.json` 写的 `device` 是另一个名字（从示例复制、改了名的 project），返回组件库里那个器件的文件。
 5. **组件目录查找分支**：调用 `component_file_path("device", str(device_name))`，依次在项目组件目录 `<项目根>/components/device/`（项目根取环境变量 `RASER_PROJECT_PATH`，未设时为当前目录，见 [工程支撑](../supports/README.md)）、环境变量 `RASER_COMPONENT_PATH` 列出的各目录与内置 `src/raser/components/device/` 下查找 `<device_name>.json`。若所有候选目录均不存在该文件，`component_file_path` 抛出 `FileNotFoundError`（报错信息为 `Cannot find RASER component device/<device_name>.json:` 及搜索路径列表）。
 6. **加载 JSON 字典**：`device_json(device_name)` 打开 `device_file(device_name)` 返回的路径并调用 `json.load` 解析。若步骤 2 或步骤 3 返回的路径在磁盘上不存在，打开文件时抛出 `FileNotFoundError`；若该路径指向目录而非文件，抛出 `IsADirectoryError`。
 

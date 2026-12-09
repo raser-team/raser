@@ -11,6 +11,7 @@ Description:  The detector as its json describes it
 import copy
 import json
 import math
+import os
 import shlex
 import sys
 from dataclasses import dataclass
@@ -22,7 +23,9 @@ from ..model.band_structure import BANDGAP_NARROWING, SLOTBOOM_MIN_TEMPERATURE_K
 from ..model.constants import VACUUM_PERMITTIVITY_F_PER_M
 from ..model.material import Material, RELATIVE_PERMITTIVITY
 from raser.supports.paths import component_file_path
+from raser.supports.paths import optional_component_path
 from raser.supports.paths import project_of
+from raser.supports.paths import project_root
 
 EPSILON_0_F_PER_M = VACUUM_PERMITTIVITY_F_PER_M
 
@@ -86,15 +89,25 @@ def _metal_layers(raw, lx, ly, lz) -> dict[str, tuple[MetalLayer, ...]]:
 
 
 def device_file(device_name):
-    """The json of a device: a file, a folder holding device.json, or a name:
-    the device.json of the project of that name (supports.paths.project_of),
-    else the device the experiments of that project name, else the device
-    of that name in the components."""
+    """The json of a device: a file, a folder holding device.json, or a name.
+    For a name, in the project RASER_PROJECT_PATH chooses first: its
+    device.json when that is the device of the name, else its
+    components/device/<name>.json. Then the device.json of the project of
+    that name (supports.paths.project_of), else the device the experiments
+    of that project name, else the device of that name in the components."""
     candidate = Path(device_name).expanduser()
     if candidate.is_dir():
         return candidate / "device.json"
     if candidate.suffix or len(candidate.parts) > 1:
         return candidate
+    if os.environ.get("RASER_PROJECT_PATH"):
+        chosen = project_root()
+        own = chosen / "device.json"
+        if own.is_file() and json.loads(own.read_text()).get("det_name") == str(device_name):
+            return own
+        named = optional_component_path("device", f"{device_name}.json", roots=[chosen / "components"])
+        if named is not None:
+            return named
     project = project_of(str(device_name))
     if (project / "device.json").is_file():
         return project / "device.json"

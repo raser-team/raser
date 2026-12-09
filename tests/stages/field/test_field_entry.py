@@ -15,6 +15,7 @@ from raser.cli.raser import main
 from raser.lifecycle import workflow
 
 EXAMPLES_ROOT = Path(__file__).resolve().parents[3] / "examples"
+COMPONENTS = Path(__file__).resolve().parents[3] / "src" / "raser" / "components"
 DEVICE = "HPK-Si-LGAD"
 # What the first run writes: the settings of examples/HPK-Si-PiN/field/config.json.
 FIRST = {
@@ -47,7 +48,8 @@ def started(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     seen: list[dict[str, Any]] = []
 
     def start(flow, kwargs, folder, left, alone) -> None:
-        options = json.loads((Path(folder) / "run.json").read_text())["options"]
+        record = json.loads((Path(folder) / "run.json").read_text())
+        options = record["options"]
         seen.append(
             {
                 "folder": Path(folder),
@@ -55,11 +57,20 @@ def started(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
                 "project": os.environ.get("RASER_PROJECT_PATH"),
                 "mode": options["mode"],
                 "irradiation_flux": options["irradiation_flux"],
+                # the device the job solves, as its run.json hands it
+                "voltage": record["files"]["device"]["bias"]["voltage"],
             }
         )
 
     monkeypatch.setattr(workflow, "_start", start)
     return seen
+
+
+def _device(voltage: float) -> dict[str, Any]:
+    """HPK-Si-LGAD of the components, biased at `voltage`."""
+    device = json.loads((COMPONENTS / "device" / f"{DEVICE}.json").read_text())
+    device["bias"]["voltage"] = voltage
+    return device
 
 
 def _config(folder: Path) -> dict[str, Any]:
@@ -153,6 +164,28 @@ def test_the_project_raser_project_path_gives_is_kept(
     assert _config(custom / "field") == FIRST
     assert started[0]["folder"].is_relative_to(custom / "field")
     assert not work.exists()
+
+
+def test_the_device_of_the_project_raser_project_path_gives_is_the_one_solved(
+    work: Path, started: list[dict[str, Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # work/<device> has a device of that name too, at another bias.
+    (work / DEVICE).mkdir(parents=True)
+    (work / DEVICE / "device.json").write_text(json.dumps(_device(100.0)))
+    custom = tmp_path / "custom"
+    (custom / "components" / "device").mkdir(parents=True)
+    (custom / "components" / "device" / f"{DEVICE}.json").write_text(json.dumps(_device(150.0)))
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(custom))
+
+    assert main(["field", DEVICE]) == 0
+
+    assert _config(custom / "field") == FIRST
+    # Red before the fix: 100.0, the device of work/<device>.
+    assert [job["voltage"] for job in started] == [150.0]
+    # the nodes of the job: <project>/field/nodes
+    assert started[0]["project"] == str(custom)
+    assert started[0]["folder"].is_relative_to(custom / "field")
+    assert not (work / DEVICE / "field").exists()
 
 
 def test_an_example_without_a_field_gets_its_field_in_work(
