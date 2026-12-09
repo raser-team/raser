@@ -554,6 +554,9 @@ WORKFLOW = Workflow(
     seeds=False,
     outdated=outdated,
     settings=settings,
+    # field/ of the project the command chose (project_of): its config, its
+    # points and its nodes in one place, whatever folder the command runs in.
+    folder=lambda kwargs: project_path("field"),
 )
 
 

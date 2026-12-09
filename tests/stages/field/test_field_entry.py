@@ -188,6 +188,34 @@ def test_the_device_of_the_project_raser_project_path_gives_is_the_one_solved(
     assert not (work / DEVICE / "field").exists()
 
 
+@pytest.mark.parametrize("chosen", [False, True])
+def test_a_config_of_a_folder_not_named_field_is_not_read(
+    work: Path, started: list[dict[str, Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chosen: bool
+) -> None:
+    # The config of a saved field, valid but at another flux: the command
+    # runs in the field of its project, its config, points and nodes in one
+    # folder, and leaves this one as it is.
+    saved = tmp_path / "saved-field"
+    text = _write(saved, {**FIRST, "set": {"irradiation_flux": 1e14, "mode": "full"}})
+    monkeypatch.chdir(saved)
+    project = tmp_path / "custom" if chosen else work / DEVICE
+    if chosen:
+        monkeypatch.setenv("RASER_PROJECT_PATH", str(project))
+
+    assert main(["field", DEVICE]) == 0
+
+    field = project / "field"
+    assert _config(field) == FIRST
+    # Red before the fix: the point (and its points.json) in saved-field
+    # at 1e14, the nodes in <project>/field/nodes.
+    assert [job["irradiation_flux"] for job in started] == [None]
+    assert started[0]["project"] == str(project)
+    assert started[0]["folder"] == field
+    assert sorted(path.name for path in saved.iterdir()) == ["config.json"]
+    assert (saved / "config.json").read_text() == text
+    assert os.environ.get("RASER_PROJECT_PATH") == (str(project) if chosen else None)
+
+
 def test_an_example_without_a_field_gets_its_field_in_work(
     work: Path, started: list[dict[str, Any]]
 ) -> None:
