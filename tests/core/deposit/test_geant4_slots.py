@@ -145,7 +145,13 @@ def test_a_pencil_beam_lands_in_a_slot_where_the_transform_says(
 @pytest.mark.parametrize("facing", ["upstream", "downstream"])
 def test_a_tilted_offset_slot_has_the_predicted_entry_and_exit_points(facing) -> None:
     """A tilted offset slot records beam steps on its predicted two faces."""
-    device = {"l_x": 58.0, "l_y": 5000.0, "l_z": 50.0, "material": "Si"}
+    device = {
+        "l_x": 58.0,
+        "l_y": 5000.0,
+        "l_z": 50.0,
+        "material": "Si",
+        "direct_edep": False,
+    }
     rotation_x, rotation_y = 15.0, 30.0
     matrix = _independent_pose(rotation_x, rotation_y, 0.0, facing)
     sizes = np.array((device["l_x"], device["l_y"], device["l_z"]))
