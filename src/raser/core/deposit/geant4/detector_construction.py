@@ -17,7 +17,7 @@ from ..along_beam import (
     objects_of,
 )
 from ..simulate_deposits import world_half_side
-from ..vis_focus import object_volume_names
+from ..vis_focus import geant4_volumes, object_volume_name
 
 g4b.include("G4VUserDetectorConstruction.hh")
 g4b.include("G4UserLimits.hh")
@@ -154,6 +154,8 @@ class GeneralDetectorConstruction(g4b.G4VUserDetectorConstruction):
             for name, material in definitions.items()
         }
         table = objects_of(g4_dic)
+        # every volume name, checked before any volume is built
+        geant4_volumes(layout, table)
         for name, body in table.items():
             ellipsoids = body["shape"] == "ellipsoids"
             if ellipsoids:
@@ -186,10 +188,9 @@ class GeneralDetectorConstruction(g4b.G4VUserDetectorConstruction):
             self.create_slot(slot, devices[slot.name])
             self.logical[slot.name].SetUserLimits(self.fStepLimit)
 
-        volume_names = object_volume_names(layout)
         for placed in layout.objects:
             self.create_object(
-                volume_names[placed.name],
+                object_volume_name(placed.name),
                 table[placed.name],
                 (placed.offset[0], placed.offset[1], placed.z + placed.thickness / 2.0),
             )

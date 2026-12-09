@@ -52,35 +52,68 @@ def object_volume_names(layout: Layout) -> dict[str, str]:
     in the object count as steps in that slot, or hide the object with the
     world: a ValueError.
     """
-    taken = {slot.name for slot in layout.slots} | {"world"}
-    names = {}
+    geant4_volumes(layout)
+    return {item.name: object_volume_name(item.name) for item in layout.objects}
+
+
+def geant4_volumes(
+    layout: Layout, objects: Mapping[str, Any] | None = None
+) -> dict[str, str | None]:
+    """Every logical volume Geant4 builds for `layout`, by its name, with the
+    slot or object it belongs to.
+
+    The volumes are `world`, each slot, the metal layers of a slot
+    (`<slot>:<layer>`), the volume of each object (`object_volume_name`) and,
+    for an `objects[name]` of shape "ellipsoids", its inner shells
+    (`<object volume>.shell<index>`, built by
+    `geant4/detector_construction.py`). A slot and an object, inner shells
+    included, belong to themselves; `world` and the metal layers belong to
+    none (None). Two volumes of the same name would put the steps of one in
+    the other, or let a command select both: a ValueError.
+    """
+    table = objects or {}
+    volumes: dict[str, str | None] = {"world": None}
+    labels = {"world": "the world"}
+
+    def add(volume: str, owner: str | None, label: str, kind: str) -> None:
+        if volume in volumes:
+            raise ValueError(
+                f"{label} would be the Geant4 volume {volume!r}, which is "
+                f"also {labels[volume]}; rename the {kind}"
+            )
+        volumes[volume] = owner
+        labels[volume] = label
+
+    for slot in layout.slots:
+        add(slot.name, slot.name, f"slot {slot.name!r}", "slot")
+        for volume, layer in slot.metal_volumes():
+            add(volume, None, f"metal layer {layer.name!r} of slot {slot.name!r}", "slot")
     for item in layout.objects:
         volume = object_volume_name(item.name)
-        if volume in taken:
-            raise ValueError(
-                f"object {item.name!r} would be the Geant4 volume {volume!r}, "
-                "which is the name of a slot or of the world; rename the object"
-            )
-        names[item.name] = volume
-    return names
+        add(volume, item.name, f"object {item.name!r}", "object")
+        body = table.get(item.name) or {}
+        if body.get("shape") == "ellipsoids":
+            for index in range(1, len(body.get("shells") or ())):
+                add(
+                    f"{volume}.shell{index}",
+                    item.name,
+                    f"shell {index} of object {item.name!r}",
+                    "object",
+                )
+    return volumes
 
 
 def _wireframe_names(
     layout: Layout, objects: Mapping[str, Any] | None
 ) -> list[str]:
-    """Every logical volume of the objects of `layout`: the volume of each
-    object and, for an "ellipsoids" object, the volumes of its shells
-    (`<object volume>.shell<index>`, built by
-    `geant4/detector_construction.py`)."""
-    table = objects or {}
-    names: list[str] = []
-    for name, volume in object_volume_names(layout).items():
-        names.append(volume)
-        body = table.get(name) or {}
-        if body.get("shape") == "ellipsoids":
-            for index in range(1, len(body.get("shells") or ())):
-                names.append(f"{volume}.shell{index}")
-    return names
+    """Every logical volume of the objects of `layout`, inner shells
+    included, as `geant4_volumes` names them."""
+    names = {item.name for item in layout.objects}
+    return [
+        volume
+        for volume, owner in geant4_volumes(layout, objects).items()
+        if owner in names
+    ]
 
 
 def _positive_finite(value: float, name: str) -> float:
@@ -218,10 +251,10 @@ def offscreen_focus_commands(
     facets are applied; the viewpoint and zoom stay those of the macro run
     before.
     For standard setups, the world box is kept hidden by name, every object
-    of `layout` is drawn as a wireframe (addressed by `object_volume_name`,
-    together with the shell volumes of an `objects[name]` of shape
-    "ellipsoids"), so that it hides neither the slots inside it nor the
-    tracks that cross it, the oblique viewpoint is set, and `targetPoint` /
+    of `layout` is drawn as a wireframe (its volumes as `geant4_volumes`
+    lists them, the shell volumes of an `objects[name]` of shape
+    "ellipsoids" included), so that it hides neither the slots inside it nor
+    the tracks that cross it, the oblique viewpoint is set, and `targetPoint` /
     `zoomTo` frame the apparatus. The wireframe is set here and not when the
     geometry is built, so that a view with a window keeps the style of its
     own macro.

@@ -1,5 +1,6 @@
 """The framing of the off-screen Geant4 view, without Geant4."""
 
+import dataclasses
 import math
 
 import pytest
@@ -16,11 +17,13 @@ from raser.core.deposit.vis_focus import TARGET_FILL
 from raser.core.deposit.vis_focus import VIEWPOINT_THETA_PHI
 from raser.core.deposit.vis_focus import apparatus_bounds
 from raser.core.deposit.vis_focus import camera_focus
+from raser.core.deposit.vis_focus import geant4_volumes
 from raser.core.deposit.vis_focus import object_volume_name
 from raser.core.deposit.vis_focus import object_volume_names
 from raser.core.deposit.vis_focus import offscreen_focus_commands
 from raser.core.deposit.vis_focus import scene_radius_um
 from raser.core.deposit.vis_focus import world_half_side_for_vis
+from raser.core.device.build_device import MetalLayer
 
 
 def _slot(name, z, l_x, l_y, l_z, offset=(0.0, 0.0), rotation_z=0, facing="upstream"):
@@ -306,3 +309,92 @@ def test_an_object_whose_volume_name_is_a_slot_or_the_world_is_refused(
         object_volume_names(layout)
     with pytest.raises(ValueError, match="rename the object"):
         offscreen_focus_commands(layout, 500_000)
+
+
+# a gold layer 1 um thick on the front face of a 1000 x 1000 um device
+_GOLD = MetalLayer("Au", "G4_Au", (1000.0, 1000.0, 1.0), (500.0, 500.0, -0.5))
+
+
+def _two_shells(outer_z, inner_z):
+    return {
+        "shape": "ellipsoids",
+        "shells": [
+            {"semi_axes": [5000, 5000, outer_z], "material": "G4_Galactic"},
+            {"semi_axes": [4000, 4000, inner_z], "material": "G4_WATER"},
+        ],
+    }
+
+
+def test_every_geant4_volume_belongs_to_the_slot_or_object_it_was_built_for():
+    # the observers see a step under the owner of its volume: an encoded
+    # name, the inner shell of an ellipsoid, and a box that only looks like a
+    # shell each belong to their own object
+    device = _slot("ref", 2000.0, 1000, 1000, 50)
+    device = dataclasses.replace(device, front_layers=(_GOLD,))
+    items = [
+        _object(name, 100.0 * k, (10_000.0, 10_000.0), 100.0)
+        for k, name in enumerate(["Copper shield", "all", "head", "head.shell1"])
+    ]
+    layout = Layout(tuple(items), (device,), 2050.0)
+    objects = {"Copper shield": _two_shells(50, 25)}
+
+    assert geant4_volumes(layout, objects) == {
+        "world": None,
+        "ref": "ref",
+        "ref:Au": None,
+        "Copper%20shield": "Copper shield",
+        "Copper%20shield.shell1": "Copper shield",
+        "%61%6C%6C": "all",
+        "head": "head",
+        "head.shell1": "head.shell1",
+    }
+    wireframes = [
+        command.split()[1]
+        for command in offscreen_focus_commands(layout, 500_000, objects=objects)
+        if command.startswith("/vis/geometry/set/forceWireframe")
+    ]
+    # the off-screen commands draw the same object volumes, the slot and its
+    # metal layer stay solid
+    assert wireframes == [
+        "Copper%20shield",
+        "Copper%20shield.shell1",
+        "%61%6C%6C",
+        "head",
+        "head.shell1",
+    ]
+
+
+def test_an_inner_shell_named_as_a_slot_is_refused():
+    # the inner shell of "Copper shield" is built as Copper%20shield.shell1:
+    # its steps would count in the slot of that name
+    slot = _slot("Copper%20shield.shell1", 2000.0, 1000, 1000, 50)
+    shield = _object("Copper shield", 100.0, (10_000.0, 10_000.0), 100.0)
+    layout = Layout((shield,), (slot,), 2050.0)
+    objects = {"Copper shield": _two_shells(50, 25)}
+
+    message = (
+        "shell 1 of object 'Copper shield' would be the Geant4 volume "
+        "'Copper%20shield.shell1', which is also slot 'Copper%20shield.shell1'; "
+        "rename the object"
+    )
+    with pytest.raises(ValueError) as refused:
+        geant4_volumes(layout, objects)
+    assert str(refused.value) == message
+    with pytest.raises(ValueError) as refused:
+        offscreen_focus_commands(layout, 500_000, objects=objects)
+    assert str(refused.value) == message
+
+
+def test_a_slot_named_as_the_metal_layer_of_another_slot_is_refused():
+    first = dataclasses.replace(
+        _slot("ref", 2000.0, 1000, 1000, 50), front_layers=(_GOLD,)
+    )
+    second = _slot("ref:Au", 3000.0, 1000, 1000, 50)
+    layout = Layout((), (first, second), 3050.0)
+
+    with pytest.raises(
+        ValueError,
+        match="slot 'ref:Au' would be the Geant4 volume 'ref:Au', which is also "
+        "metal layer 'Au' of slot 'ref'; rename the slot",
+    ):
+        geant4_volumes(layout)

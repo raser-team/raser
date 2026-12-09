@@ -18,7 +18,7 @@ g4b.include("G4VUserActionInitialization.hh")
 
 class GeneralActionInitialization(g4b.G4VUserActionInitialization):
     def __init__(self, par_in, par_out, par_randx, par_randy, par_type, par_energy,
-                 records, windows, tree, coincidence_window_ns, geant4_model, particles=None, nuclides=None, recorded_events=None, seed=None, start_event=0, event_seed=None, observers=None,):
+                 records, windows, tree, coincidence_window_ns, geant4_model, particles=None, nuclides=None, recorded_events=None, seed=None, start_event=0, event_seed=None, observers=None, owners=None,):
         super().__init__()
         self.particles = particles
         # seed: the seed of the job, which each event derives its own event_seed
@@ -31,6 +31,8 @@ class GeneralActionInitialization(g4b.G4VUserActionInitialization):
         self.observers = [] if observers is None else list(observers)
         if nuclides is not None and any(hasattr(one, "primary") for one in self.observers):
             raise ValueError("observers with a primary method need a source without nuclides")
+        # owners: the slot or object each Geant4 volume belongs to, by name
+        self.owners = owners
         self.primary_action = None
         # nuclides: what NuclideGeneratorAction takes, for a source of nuclides
         self.nuclides = nuclides
@@ -102,6 +104,6 @@ class GeneralActionInitialization(g4b.G4VUserActionInitialization):
         self.actions.append(myEA)
         self.event_action = myEA
         self.SetUserAction(myEA)
-        stepping_action = GeneralSteppingAction(myEA, self.observers)
+        stepping_action = GeneralSteppingAction(myEA, self.observers, self.owners)
         self.actions.append(stepping_action)
         self.SetUserAction(stepping_action)

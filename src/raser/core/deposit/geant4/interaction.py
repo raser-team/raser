@@ -21,7 +21,12 @@ from raser.supports.paths import component_path
 from ..deposits import Deposits, deposits_of_steps, joined
 from ..generation import too_few
 from ..recording import RecordedSteps, parse_require
-from ..vis_focus import offscreen_focus_commands, world_half_side_for_vis
+from ..along_beam import objects_of
+from ..vis_focus import (
+    geant4_volumes,
+    offscreen_focus_commands,
+    world_half_side_for_vis,
+)
 from .detector_construction import GeneralDetectorConstruction
 from .action_initialization import GeneralActionInitialization
 from .drivers import register_driver
@@ -119,6 +124,8 @@ class GeneralG4Interaction:
             for name in observer.watched:
                 if name not in watched_names:
                     raise ValueError(f"watched volume {name!r} is not in setup")
+        # the slot or object each Geant4 volume belongs to, by volume name
+        self.volume_owners = geant4_volumes(layout, objects_of(g4_dic))
         # g4_vis keeps its place among the arguments until the callers that
         # pass it by position are gone.
         if g4_vis:
@@ -215,6 +222,7 @@ class GeneralG4Interaction:
             self.coincidence_window_ns,
             self.geant4_model,
             observers=self.observers,
+            owners=self.volume_owners,
             **({"particles": g4_dic["particles"]} if "particles" in g4_dic else {}),
             **({"seed": self.seed} if self.seed is not None else {}),
             **({"start_event": self.start_event} if self.start_event else {}),

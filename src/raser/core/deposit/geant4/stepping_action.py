@@ -4,9 +4,13 @@ g4b.include("G4UserSteppingAction.hh")
 
 class GeneralSteppingAction(g4b.G4UserSteppingAction):
     "My Stepping Action"
-    def __init__(self, eventAction, observers=None):
+    def __init__(self, eventAction, observers=None, owners=None):
         super().__init__()
         self.fEventAction = eventAction
+        # owners: the slot or object each Geant4 volume belongs to, by volume
+        # name (raser.core.deposit.vis_focus.geant4_volumes); the observers
+        # see the steps of a volume under the name of its owner
+        self.owners = {} if owners is None else dict(owners)
         # observers: the entry points of experiment scripts; those with a
         # step method see the steps taken in the volumes they watch
         self.observers = [
@@ -27,23 +31,18 @@ class GeneralSteppingAction(g4b.G4UserSteppingAction):
             self.fEventAction.RecordDevice(
                 self.volume_name, edep, point_in, point_out, point_pre.GetGlobalTime()
             )
-        # the observers watch slots and objects alike; an inner shell
-        # <object>.shell<k> of an ellipsoid object belongs to that object. The
-        # step is given at its middle [um] in the world, and at the global time
-        # of its start [s]
-        owner, mark, index = self.volume_name.rpartition(".shell")
-        if not (mark and index.isdigit()):
-            owner = self.volume_name
+        # the observers watch slots and objects alike; the step is given
+        # under the name of the slot or object its volume belongs to, at its
+        # middle [um] in the world, and at the global time of its start [s]
+        owner = self.owners.get(self.volume_name)
+        if owner is None:
+            return
         for observer in self.observers:
-            if self.volume_name in observer.watched:
-                name = self.volume_name
-            elif owner in observer.watched:
-                name = owner
-            else:
+            if owner not in observer.watched:
                 continue
             observer.step(
                 self.fEventAction.event_number,
-                name,
+                owner,
                 edep,
                 (point_in.getX() + point_out.getX()) * 500,
                 (point_in.getY() + point_out.getY()) * 500,

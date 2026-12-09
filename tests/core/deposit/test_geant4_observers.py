@@ -271,6 +271,50 @@ def test_a_watched_ellipsoid_takes_the_steps_of_its_inner_shells():
     )
 
 
+def test_each_observer_takes_the_steps_of_its_own_object_under_its_own_name():
+    # Geant4 builds "Copper shield" as Copper%20shield with an inner shell
+    # Copper%20shield.shell1, and "all" as %61%6C%6C; the box head.shell1 is
+    # an object of its own, not a shell of the box head
+    water = {"shape": "box", "size": [20000, 20000, 100], "material": "G4_WATER"}
+    objects = {
+        "Copper shield": {
+            "shape": "ellipsoids",
+            "shells": [
+                {"semi_axes": [10000, 10000, 100], "material": "G4_Galactic"},
+                {"semi_axes": [9000, 9000, 50], "material": "G4_WATER"},
+            ],
+        },
+        "all": water,
+        "head": water,
+        "head.shell1": water,
+    }
+    names = ["Copper shield", "all", "head", "head.shell1"]
+    setup = _setup(
+        ["source", {"gap": 1000}, *names, {"gap": 1000}, {"slot": "ref"}], objects
+    )
+    result = _simulate(
+        _case(
+            11,
+            _beam("proton", 10.0),
+            setup,
+            {"ref": [None, None]},
+            20,
+            [["watch", [name]] for name in names],
+        )
+    )
+    for name, watcher in zip(names, result["observers"]):
+        events = watcher["events"]
+        # the proton crosses every object in each of the 20 generated events
+        assert len(events) == 20, name
+        assert {volume for _, _, volumes in events for volume in volumes} == {name}
+        # 100 um of water on the axis takes 0.4567 MeV from a 10 MeV proton
+        # (PSTAR), a little more downstream as the proton slows down; the
+        # steps of no other object are added
+        assert statistics.median(total for _, total, _ in events) == pytest.approx(
+            0.5, rel=0.2, abs=0
+        ), name
+
+
 def test_watched_energy_of_a_slot_is_the_energy_recorded_in_it():
     setup = _setup(["source", {"gap": 500}, {"slot": "ref"}])
     result = _simulate(
