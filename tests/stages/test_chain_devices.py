@@ -468,7 +468,7 @@ def test_hits_from_the_deposits_of_a_slot_at_two_positions(
         events = [
             EventDeposits(
                 number,
-                [ONE, ONE],
+                ["p1", "p2"],
                 [x, x],
                 [y, y],
                 [z, z],
@@ -1266,3 +1266,15 @@ def test_an_experiment_gives_its_deposit_and_current_slices_their_keys() -> None
     assert sorted(runs) == ["current.left", "current.right"]
     assert all(run.func is laser_currents for run in runs.values())
     assert runs["current.left"].keywords["position"] == "left"
+
+    # a falsy custom callable is kept rather than replaced by the stage's own
+    class FalsyCallable:
+        def __bool__(self) -> bool:
+            return False
+
+        def __call__(self, *args: Any, **kwargs: Any) -> None:
+            return None
+
+    callback = FalsyCallable()
+    custom = chain.expand(currents=callback, current_keys=(), current_counts=())
+    assert next(piece for piece in custom if piece.name == "current").run is callback

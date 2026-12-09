@@ -491,3 +491,49 @@ def test_deposit_hits_of_two_positions_of_one_slot_are_the_steps_of_each(
         centres[position] = (float(table.columns["cluster_x"][0]), float(table.columns["cluster_y"][0]))
     # pixel (0, 0) and pixel (3, 3) of the 25 x 50 um pitch
     assert centres == {"front": (12.5, 25.0), "rear": (87.5, 175.0)}
+
+
+def test_deposit_hits_of_aliased_single_position_and_empty_sibling_do_not_miss_or_leak(
+    tmp_path: Path,
+) -> None:
+    from raser.components import load_component
+    from raser.core.deposit.deposits import Deposits
+    from raser.core.deposit.deposits import EventDeposits
+    from raser.core.deposit.deposits import write_deposits
+    from raser.lifecycle.experiment import REFERENCE
+    from raser.lifecycle.experiment import Slot
+    from raser.stages import deposit
+
+    class SingleAlias(chain.Chain):
+        name = "single_alias"
+        application = True
+        own_keys = ("reconstruction.hits",)
+        analysis = None
+        devices = {"ref": Slot(REFERENCE, "pCT_tracker", positions=("front",))}
+
+    class PairWithSlotName(SingleAlias):
+        name = "pair_with_slot_name"
+        devices = {"ref": Slot(REFERENCE, "pCT_tracker", positions=("ref", "rear"))}
+
+    def run_slice(wf, labelled: str, target: str, folder: Path) -> list[int]:
+        slices = wf.reslice({"reconstruction.hits": "deposit"})
+        files = {"ref": {"device": load_component("device", "pCT_tracker")[1]}}
+        kw = {"_files": files, "det_name": None}
+        placed = deposit.detectors(kw, slot_to_device=slices[0].run.keywords["slot_to_device"])
+        folder.mkdir(parents=True, exist_ok=True)
+        write_deposits(
+            folder / "deposit.h5",
+            Deposits(
+                1,
+                dict.fromkeys(placed, (None, None)),
+                "any",
+                None,
+                [EventDeposits(0, [labelled], [137.3], [111.1], [10.0], [0.0], [0.05], [100.0])],
+            ),
+        )
+        kw["_node_paths"] = dict.fromkeys(("deposit", target), str(folder))
+        next(piece for piece in slices if piece.name == target).run(kw)
+        return read_event_table(str(folder / f"{target}.h5")).columns["clusters"].tolist()
+
+    assert run_slice(SingleAlias.workflow(), "front", "reconstruction", tmp_path / "alias") == [1]
+    assert run_slice(PairWithSlotName.workflow(), "ref", "reconstruction.rear", tmp_path / "pair") == []

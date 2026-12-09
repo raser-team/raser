@@ -164,7 +164,7 @@ def reconstruct(digitizer_path, trigger_path, path, threshold, amplitude_thresho
     )
 
 
-def run(kwargs, position=None, slot=ONE, hits=None):
+def run(kwargs, position=None, slot=ONE, hits=None, *, detector=None):
     """The slice of one job: reconstruction.h5, from where its hits come from.
 
     `hits` is what the chain chose for this position: None for an experiment
@@ -181,8 +181,8 @@ def run(kwargs, position=None, slot=ONE, hits=None):
     position that left no current file leaves no file and {"events": 0}.
 
     "deposit": no waveform is read: the table is the pixels that the
-    deposits of the position lie in, as `table_from_deposits` finds them;
-    deposits labelled by no position are those of the slot `slot`."""
+    deposits of `detector` (defaulting to `position` when given, else `slot`)
+    lie in, as `table_from_deposits` finds them."""
     name = "reconstruction" if position is None else f"reconstruction.{position}"
     suffix = "" if position is None else f".{position}"
     settings = (kwargs.get("_files") or {}).get("device")
@@ -191,10 +191,8 @@ def run(kwargs, position=None, slot=ONE, hits=None):
         raise ValueError(f"hits = {hits!r}: one of deposit, charge, signal")
     if hits == "deposit":
         deposits = read_deposits(output(kwargs, "deposit"))
-        # The deposits of the position, as current.<position> takes them; or,
-        # when no step is labelled by a position, those of the slot it shares.
-        labelled = position is not None and any(position in record.detector for record in deposits.events)
-        write_event_table(output(kwargs, name), table_from_deposits(deposits, position if labelled else slot, device))
+        label = detector if detector is not None else (position if position is not None else slot)
+        write_event_table(output(kwargs, name), table_from_deposits(deposits, label, device))
         return None
     if hits == "charge":
         currents = output(kwargs, f"current{suffix}")

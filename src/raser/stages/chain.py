@@ -267,10 +267,10 @@ def _field(kwargs, device=None, name=None):
     return {"field": str(folder)}
 
 
-def _currents(kwargs, device=None, position=None, name=None):
+def _currents(kwargs, device=None, position=None, name=None, detector=None):
     from . import current
 
-    return current.currents(_of(kwargs, device, name), position)
+    return current.currents(_of(kwargs, device, name), position, detector=detector)
 
 
 def _waveforms(kwargs, device=None, position=None, name=None):
@@ -305,11 +305,15 @@ def _triggered(kwargs, device=None, position=None, name=None):
     return trigger.triggered(_of(kwargs, device, name), position)
 
 
-def _reconstruction(kwargs, device=None, position=None, name=None, hits=None):
+def _reconstruction(kwargs, device=None, position=None, name=None, hits=None, detector=None):
     from . import reconstruction
 
     return reconstruction.run(
-        _of(kwargs, device, name), position, slot=device if device is not None else ONE, hits=hits
+        _of(kwargs, device, name),
+        position,
+        slot=device if device is not None else ONE,
+        hits=hits,
+        detector=detector,
     )
 
 
@@ -524,6 +528,7 @@ def expand(
             )
         for position in positions:
             at = position if places else None
+            deposit_label = position if position is not None else (device if slotted else ONE)
             tier = tiers[position]
             of = {
                 "device": device if slotted else None,
@@ -537,10 +542,16 @@ def expand(
             last: tuple[str, ...] = ("deposit",)
             if tier != "deposit":
                 current = f"current.{at}" if at else "current"
+                current_run = _currents if currents is None else currents
+                current_slice = (
+                    partial(_currents, **of, detector=deposit_label)
+                    if currents is None and position is not None and at is None
+                    else at_of(current_run)
+                )
                 pieces.append(
                     Slice(
                         current,
-                        at_of(currents or _currents),
+                        current_slice,
                         keys=("current.plots",) if current_keys is None else tuple(current_keys),
                         counts=("current.plots",) if current_counts is None else tuple(current_counts),
                         needs=("deposit", name),
@@ -611,7 +622,9 @@ def expand(
             pieces.append(
                 Slice(
                     f"reconstruction.{at}" if at else "reconstruction",
-                    partial(_reconstruction, **of, hits=tier) if hits is not None else at_of(_reconstruction),
+                    partial(_reconstruction, **of, hits=tier, detector=deposit_label)
+                    if hits is not None
+                    else (partial(_reconstruction, **of, detector=deposit_label) if (at or slotted) else _reconstruction),
                     keys=(*read, *reading_hits),
                     new_events=False,
                     needs=last,
