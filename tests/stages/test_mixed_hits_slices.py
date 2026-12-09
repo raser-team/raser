@@ -4,6 +4,8 @@ or "signal", and the slices each of them runs."""
 from __future__ import annotations
 
 import json
+import shutil
+import sys
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,10 +22,12 @@ from raser.core.reconstruction.event_table import read_event_table
 from raser.core.reconstruction.event_table import write_event_table
 from raser.lifecycle.experiment import REFERENCE
 from raser.lifecycle.experiment import Slot
+from raser.lifecycle.slices import Shared
 from raser.lifecycle import workflow as lifecycle
 from raser.stages import chain
 from raser.stages import reconstruction
 from raser.stages.analysis.timing import point_tables
+from raser.stages.files import output
 
 DEVICES = {"A": ("devA", ["a1", "a2"]), "B": ("devB", ["b1"])}
 MIXED = {"a1": "signal", "a2": "charge", "b1": "deposit"}
@@ -194,6 +198,136 @@ def _pixel_device(name: str) -> dict:
         "default_dimension": 2,
         "bias": {"voltage": 100.0},
     }
+
+
+# Deliberate mistake that turns this red: the version of the slice left out
+# of what run.json records it reads, so the run takes the old marks.
+def test_a_run_written_before_the_2d_clusters_runs_its_signal_reconstruction_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One 4 x 4 pixel device, hits from the waveforms: a run with the
+    reconstruction at version 0, then the same config and seed at version 1.
+    Stand-ins write the deposits, the currents and the waveforms."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(lifecycle, "_commit", lambda: "abc")
+    monkeypatch.setitem(sys.modules, "raser.core.seeding", SimpleNamespace(seed_generators=lambda seed: None))
+    (tmp_path / "Pixel").mkdir()
+    (tmp_path / "Pixel" / "device.json").write_text(json.dumps(_pixel_device("Pixel")))
+    ran: list[str] = []
+
+    def deposits(kwargs, slots=None) -> None:
+        from raser.core.deposit.deposits import Deposits, EventDeposits, write_deposits
+
+        ran.append("deposit")
+        event = EventDeposits(0, ["Pixel"], [30.0], [80.0], [25.0], [1e-9], [0.05], pairs=[20000.0])
+        write_deposits(output(kwargs, "deposit"), Deposits(1, {}, "any", None, [event]))
+
+    def currents(kwargs, device=None, position=None, name=None) -> None:
+        ran.append("current")
+        charge = np.zeros(16)
+        charge[[5, 9]] = -20000 * 1.602176634e-19 * np.array([0.8, 0.2])  # pixel (1, 1) and its +x neighbour
+        append_currents(
+            output(kwargs, "current"), [f"p{k}" for k in range(16)], 1e-10,
+            EventCurrents(0, 1e-9, np.zeros((16, 1)), charge, 20000.0),
+        )
+
+    def carry(name, source):
+        def run(kwargs, device=None, position=None, slice_name=None) -> None:
+            ran.append(name)
+            shutil.copy(output(kwargs, source), output(kwargs, name))
+        return run
+
+    def triggered(kwargs, device=None, position=None, name=None) -> None:
+        ran.append("trigger")
+        Path(output(kwargs, "trigger")).write_bytes(b"")
+
+    def recorded_waveforms(digitizer_path, trigger_path) -> Waveforms:
+        from raser.core.current.currents import read_currents
+
+        held = read_currents(digitizer_path)
+        triangle = np.array([0, 0, 1, 2, 3, 4, 5, 4, 3, 2, 1, 0, 0], dtype=float) / 5
+        events = [
+            EventWaveforms(r.event, 1e-9, np.outer(-r.charge / FC * 1e-3, triangle), list(held.electrodes))
+            for r in held.events
+        ]
+        return Waveforms(list(held.electrodes), 1e-10, events, ["rising"] * 16, 2e-10)
+
+    monkeypatch.setattr(chain, "_deposits", deposits)
+    monkeypatch.setattr(chain, "_currents", currents)
+    monkeypatch.setattr(chain, "_waveforms", carry("readout", "current"))
+    monkeypatch.setattr(chain, "_digitized", carry("digitizer", "readout"))
+    monkeypatch.setattr(chain, "_triggered", triggered)
+    monkeypatch.setattr(reconstruction, "recorded_waveforms", recorded_waveforms)
+    tabulated = reconstruction.tabulate
+
+    def tabulate(*args, **kw):
+        ran.append("reconstruction")
+        return tabulated(*args, **kw)
+
+    monkeypatch.setattr(reconstruction, "tabulate", tabulate)
+    field = tmp_path / "fields" / "field" / "nodes" / "standin"
+    field.mkdir(parents=True)
+
+    def held(piece, version):
+        if piece.shared is not None:
+            return replace(
+                piece,
+                run=lambda options: {"field": str(field)},
+                shared=Shared(ready=lambda o, f: field, start=lambda k, o, f: None, stamp=lambda o, f: "stand-in"),
+            )
+        return replace(piece, version=version) if piece.name == "reconstruction" else piece
+
+    real = Single.workflow()
+
+    def at(version):
+        flow = replace(
+            real,
+            slices=tuple(held(piece, version) for piece in real.slices),
+            reslice=lambda options: tuple(held(piece, version) for piece in real.reslice(options)),
+        )
+        monkeypatch.setitem(lifecycle.WORKFLOWS, flow.name, flow)
+        return flow
+
+    settings = {
+        **dict.fromkeys(real.keys),
+        "field.mode": "full", "deposit.g4setup": "device_alone", "deposit.require": "any",
+        "deposit.events_per_job": 1, "deposit.generated_limit": 1000, "deposit.fano": True, "deposit.plots": 0,
+        "current.plots": 0, "readout.amplifier": "standard", "readout.pre_window_ns": 15.0,
+        "readout.max_post_window_ns": 1000.0, "digitizer.device": "MXR608A", "digitizer.sampling_rate_GSps": 16,
+        "digitizer.full_scale_V": 0.04, "digitizer.offset_V": -0.01, "digitizer.plots": 0, "trigger.device": None,
+        "reconstruction.threshold": 0.3, "reconstruction.amplitude_threshold": 1.0,
+        "reconstruction.fractions": [0.5], "reconstruction.hits": "signal",
+    }
+    folder = tmp_path / real.name
+    folder.mkdir()
+    config = lifecycle.written_config(real, {"workflow": real.name, "device": "Pixel", "set": settings, "scan": {}})
+    (folder / "config.json").write_text(json.dumps(config))
+    kwargs = {"det_name": "Pixel", "jobs": None, "batch": False, "mem": 1, "seed": 1, "dry_run": False,
+              "_entry_command_prefix": (real.name,)}
+
+    before = at(0)
+    lifecycle.execute(before, dict(kwargs))
+    assert ran == ["deposit", "current", "readout", "digitizer", "trigger", "reconstruction"]
+    first = json.loads((folder / "seed_1" / "run.json").read_text())
+    old = {
+        name: node
+        for name, (_, node) in lifecycle.job_nodes(replace(before, slices=before.reslice(first["options"])), first, 0).items()
+    }
+    ran.clear()
+
+    now = at(1)
+    lifecycle.execute(now, dict(kwargs))
+    assert ran == ["reconstruction"]
+    record = json.loads((folder / "seed_1" / "run.json").read_text())
+    planned = lifecycle.job_nodes(replace(now, slices=now.reslice(record["options"])), record, 0)
+    assert {name: node for name, (_, node) in planned.items() if name != "reconstruction"} == {
+        name: node for name, node in old.items() if name != "reconstruction"
+    }
+    assert planned["reconstruction"][1] != old["reconstruction"]
+    table = read_event_table(folder / "nodes" / "reconstruction" / planned["reconstruction"][1] / "reconstruction.h5")
+    assert {"clusters", "cluster_x", "cluster_y", "cluster_pixels", "cluster_seed"} <= set(table.columns)
+    assert table.columns["clusters"].tolist() == [1]
+    assert lifecycle.complete_points(folder) == ["default"]
 
 
 # Deliberate mistake that turns this red: the thresholds passed on in fC

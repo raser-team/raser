@@ -433,6 +433,8 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
         left_out = set(scan) - set(values)  # scanned, and not in this point
         for k, piece in enumerate(workflow.slices):
             slice_read = _read_by(workflow, kwargs, given_here, k, left_out)
+            if piece.version > 0:
+                slice_read["version"] = piece.version
             if workflow.seeds:
                 slice_read["axes"] = {
                     key: options[key]
@@ -1803,7 +1805,7 @@ def job_nodes(workflow, record, index) -> dict:
         }
         if "settings" in record:
             inputs["command_line"] = record["settings"]
-        if piece.version:
+        if piece.version > 0:
             inputs["version"] = piece.version
         if not workflow.seeds:
             inputs["job"] = index

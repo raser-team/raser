@@ -3388,3 +3388,9 @@ def test_a_device_that_records_its_deposits_only_is_refused_by_an_experiment_of_
         execute(_chain(ran), _chain_kwargs())
 
     assert ran == []
+
+
+@pytest.mark.parametrize("version", [-1, 1.5, True])
+def test_a_slice_version_that_is_not_a_whole_number_from_0_is_refused(version: Any) -> None:
+    with pytest.raises(ValueError, match="a whole number from 0"):
+        Slice("reconstruction", lambda options: None, version=version)
