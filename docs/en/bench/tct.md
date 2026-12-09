@@ -113,7 +113,7 @@ raser field NJU-PiN
 raser tct NJU-PiN
 ```
 
-Following the sectioned format in [Architecture Overview](../architecture.md#project), the configuration structure of the experiment directory `<project>/tct/config.json` is shown below. Only the sections relevant to this page are excerpted below; `examples/NJU-PiN/tct/config.json` writes out all eight sections in full; its `field.voltage` is `null` and takes the default bias `-500.0 V` of the device file `NJU-PiN.json`, so the field solved first by `raser field NJU-PiN` without `-bias` matches.
+Following the sectioned format in [Architecture Overview](../architecture.md#project), `<project>/tct/config.json` contains the three stage sections `field`, `deposit`, and `readout`. `examples/NJU-PiN/tct/config.json` provides these three sections, writing `deposit.laser` as the string `"PIL037_top_SiC"` (no scan) and `field.voltage` as `null` (taking the default bias `-500.0 V` of `NJU-PiN.json`, so the field solved first by `raser field NJU-PiN` without `-bias` matches). To enable a focal-depth scan, write an object form such as:
 
 ```json
 {
@@ -138,14 +138,14 @@ Following the sectioned format in [Architecture Overview](../architecture.md#pro
 
 When `laser` in the `deposit` section is written as an object containing `name`, `name` selects the laser component and the remaining keys override the identically named keys in that component file, corresponding one-to-one with `deposit.laser.fz_rel` on the command line; when only selecting a component without modifying keys, write it as a string `"laser": "PIL037_top_SiC"`.
 
-The configuration keys users can set in `tct` are listed below (see [Energy Deposition Components (`components/deposit`)](../components/deposit.md#laser-and-absorption-coefficient-table) for laser component key definitions, and [Simulation Chain and Stage Entry Points (`stages`)](../stages/README.md) for settings of the remaining stages in their respective sections). "Example Value" shows the value written in `examples/NJU-PiN/tct/config.json`; if `config.json` is missing a required key, an error is raised naming the missing "section.key":
+The configuration keys users can set in `tct` are listed below (see [Energy Deposition Components (`components/deposit`)](../components/deposit.md#laser-and-absorption-coefficient-table) for laser component key definitions, and [Simulation Chain and Stage Entry Points (`stages`)](../stages/README.md) for settings of the remaining stages in their respective sections). "Example Value" shows the values in `examples/NJU-PiN/tct/config.json` (which does not scan and keeps the defaults of `PIL037_top_SiC`, with the depth-scan form above noted in parentheses); if `config.json` is missing a required key, an error is raised naming the missing "section.key":
 
 | Section.Key | Example Value | Unit | Meaning |
 | --- | --- | --- | --- |
-| `deposit.laser` | `{"name": "PIL037_top_SiC", …}` | None | Laser component name or path; when written as an object containing `name`, the remaining keys override the identically named keys in the component file |
-| `deposit.laser.fx_rel` | `0.5` | dimensionless | Relative coordinate of the laser focus along device $x$; absolute position $x_{\text{focus}} = \text{fx\_rel}\cdot l_x$ ($\mu\text{m}$) |
-| `deposit.laser.fy_rel` | `0.5` | dimensionless | Relative coordinate of the laser focus along device $y$; absolute position $y_{\text{focus}} = \text{fy\_rel}\cdot l_y$ ($\mu\text{m}$) |
-| `deposit.laser.fz_rel` | `[0.1, 0.3, 0.5, 0.7, 0.9]` (scan axis) | dimensionless | Relative coordinate of the laser focus along device depth $z$; absolute position $z_{\text{focus}} = \text{fz\_rel}\cdot l_z$ ($\mu\text{m}$) |
+| `deposit.laser` | `"PIL037_top_SiC"` (`{"name": "PIL037_top_SiC", …}` for a scan) | None | Laser component name or path; when written as an object containing `name`, the remaining keys override the identically named keys in the component file |
+| `deposit.laser.fx_rel` | `0.5` (component default) | dimensionless | Relative coordinate of the laser focus along device $x$; absolute position $x_{\text{focus}} = \text{fx\_rel}\cdot l_x$ ($\mu\text{m}$) |
+| `deposit.laser.fy_rel` | `0.5` (component default) | dimensionless | Relative coordinate of the laser focus along device $y$; absolute position $y_{\text{focus}} = \text{fy\_rel}\cdot l_y$ ($\mu\text{m}$) |
+| `deposit.laser.fz_rel` | `0` (component default; `[0.1, 0.3, 0.5, 0.7, 0.9]` as a scan axis) | dimensionless | Relative coordinate of the laser focus along device depth $z$; absolute position $z_{\text{focus}} = \text{fz\_rel}\cdot l_z$ ($\mu\text{m}$) |
 | `field.voltage` | `-500.0` (uses bias from the device file if set to `null`) | $\text{V}$ | Reverse bias voltage of the device under test |
 | `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | None | Front-end amplifier and termination load component chain joined by `+` |
 | `readout.sheet_resistance` | `null` (uses sheet resistance of the resistive layer in the device file) | $\Omega$ | Overrides the resistive-layer sheet resistance for devices containing `resistive_layer` |
@@ -183,7 +183,7 @@ Each laser position is a scan point, and slice outputs are stored under `<projec
 
 ![NJU-PiN laser-injected 2D carrier distribution](../../images/tct/carriers-2d-NJU-PiN.png)
 
-Volume density of initial electron-hole pairs on the $x$-$z$ plane through the optical axis for `NJU-PiN` illuminated by the top UV laser `PIL037_top_SiC`: the pairs lie within about `±20 μm` of the axis at `x = 2500 μm`, run through `z = 0–100 μm`, and peak at about `4.6 μm⁻³`.
+Volume density of initial electron-hole pairs on the $x$-$z$ plane through the optical axis for `NJU-PiN` illuminated by the top UV laser `PIL037_top_SiC`: the density is concentrated within about `±20 μm` of the axis at `x = 2500 μm` and falls off laterally, runs through `z = 0–100 μm`, and peaks at about `4.6 μm⁻³`.
 
 Drawn by `raser tct NJU-PiN` after `raser field NJU-PiN` has solved the field: `nodes/current/<node id>/plots/pair_density.png`; the example does not scan, and the laser position is `fx_rel = 0.5`, `fy_rel = 0.5`, `fz_rel = 0` from the `PIL037_top_SiC` file.
 

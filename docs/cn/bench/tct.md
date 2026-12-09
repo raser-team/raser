@@ -113,7 +113,7 @@ raser field NJU-PiN
 raser tct NJU-PiN
 ```
 
-按 [架构总纲](../architecture.md#project) 的分段格式，实验文件夹 `<project>/tct/config.json` 的配置结构如下。下面只摘和本页有关的段；`examples/NJU-PiN/tct/config.json` 里八段都写全，其中 `field.voltage` 为 `null`，取器件文件 `NJU-PiN.json` 的默认偏压 `-500.0 V`，所以先运行不带 `-bias` 的 `raser field NJU-PiN` 解出的场正好匹配。
+按 [架构总纲](../architecture.md#project) 的分段格式，实验文件夹 `<project>/tct/config.json` 包含 `field`、`deposit`、`readout` 三个环节配置段。`examples/NJU-PiN/tct/config.json` 提供这三个配置段，其中 `deposit.laser` 写字符串 `"PIL037_top_SiC"`（不扫描），`field.voltage` 为 `null`（取器件文件 `NJU-PiN.json` 的默认偏压 `-500.0 V`，所以先运行不带 `-bias` 的 `raser field NJU-PiN` 解出的场正好匹配）。若打开深度扫描，可写成下例：
 
 ```json
 {
@@ -138,14 +138,14 @@ raser tct NJU-PiN
 
 `deposit` 段里的 `laser` 写成带 `name` 的对象时，`name` 选用激光组件，其余键覆盖这个组件文件里的同名键，和命令行的 `deposit.laser.fz_rel` 一一对应；只选组件、不改键时写成字符串 `"laser": "PIL037_top_SiC"`。
 
-使用者在 `tct` 中能设的配置键如下表（激光组件各键定义见 [能量沉积组件（`components/deposit`）](../components/deposit.md#激光与吸收系数表)，其余各环节设置写在各自的段里，见 [仿真链与环节入口（`stages`）](../stages/README.md)）。“示例里的值”是 `examples/NJU-PiN/tct/config.json` 写的值；`config.json` 缺了要用的键时报错，指出缺的“段.键”：
+使用者在 `tct` 中能设的配置键如下表（激光组件各键定义见 [能量沉积组件（`components/deposit`）](../components/deposit.md#激光与吸收系数表)，其余各环节设置写在各自的段里，见 [仿真链与环节入口（`stages`）](../stages/README.md)）。“示例里的值”取自 `examples/NJU-PiN/tct/config.json`（该示例不扫描，焦点坐标沿用激光组件 `PIL037_top_SiC` 默认值；括号内给出上例深度扫描写法）；`config.json` 缺了要用的键时报错，指出缺的“段.键”：
 
 | 段.键 | 示例里的值 | 单位 | 含义 |
 | --- | --- | --- | --- |
-| `deposit.laser` | `{"name": "PIL037_top_SiC", …}` | 无 | 激光组件名称或路径；写成带 `name` 的对象时其余键覆盖组件文件里的同名键 |
-| `deposit.laser.fx_rel` | `0.5` | 无量纲 | 激光焦点在器件 $x$ 方向的相对坐标，绝对位置 $x_{\text{focus}} = \text{fx\_rel}\cdot l_x$（$\mu\text{m}$） |
-| `deposit.laser.fy_rel` | `0.5` | 无量纲 | 激光焦点在器件 $y$ 方向的相对坐标，绝对位置 $y_{\text{focus}} = \text{fy\_rel}\cdot l_y$（$\mu\text{m}$） |
-| `deposit.laser.fz_rel` | `[0.1, 0.3, 0.5, 0.7, 0.9]`（扫描轴） | 无量纲 | 激光焦点在器件深度 $z$ 方向的相对坐标，绝对位置 $z_{\text{focus}} = \text{fz\_rel}\cdot l_z$（$\mu\text{m}$） |
+| `deposit.laser` | `"PIL037_top_SiC"`（扫描可写 `{"name": "PIL037_top_SiC", …}`） | 无 | 激光组件名称或路径；写成带 `name` 的对象时其余键覆盖组件文件里的同名键 |
+| `deposit.laser.fx_rel` | `0.5`（组件默认） | 无量纲 | 激光焦点在器件 $x$ 方向的相对坐标，绝对位置 $x_{\text{focus}} = \text{fx\_rel}\cdot l_x$（$\mu\text{m}$） |
+| `deposit.laser.fy_rel` | `0.5`（组件默认） | 无量纲 | 激光焦点在器件 $y$ 方向的相对坐标，绝对位置 $y_{\text{focus}} = \text{fy\_rel}\cdot l_y$（$\mu\text{m}$） |
+| `deposit.laser.fz_rel` | `0`（组件默认；扫描轴可写 `[0.1, 0.3, 0.5, 0.7, 0.9]`） | 无量纲 | 激光焦点在器件深度 $z$ 方向的相对坐标，绝对位置 $z_{\text{focus}} = \text{fz\_rel}\cdot l_z$（$\mu\text{m}$） |
 | `field.voltage` | `-500.0`（写 `null` 时取器件文件里的偏压） | $\text{V}$ | 被测器件反向偏置电压 |
 | `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | 无 | 以 `+` 连接的前端放大器与终端负载组件链 |
 | `readout.sheet_resistance` | `null`（取器件文件里阻性层的方块电阻） | $\Omega$ | 覆盖含 `resistive_layer` 器件的阻性层方阻 |
@@ -183,7 +183,7 @@ raser tct NJU-PiN
 
 ![NJU-PiN 激光注入二维载流子分布](../../images/tct/carriers-2d-NJU-PiN.png)
 
-`NJU-PiN` 在顶面紫外激光 `PIL037_top_SiC` 照射下过光轴 $x$-$z$ 面上初始电子-空穴对的体密度：对在 `x = 2500 μm` 的光轴两侧约 `±20 μm` 内，沿 `z` 贯穿 `0–100 μm`，最大约 `4.6 μm⁻³`。
+`NJU-PiN` 在顶面紫外激光 `PIL037_top_SiC` 照射下过光轴 $x$-$z$ 面上初始电子-空穴对的体密度：体密度主要集中于 `x = 2500 μm` 的光轴两侧约 `±20 μm` 并向两侧逐渐减小，沿 `z` 贯穿 `0–100 μm`，最大约 `4.6 μm⁻³`。
 
 图由 `raser field NJU-PiN` 求好场后运行 `raser tct NJU-PiN` 画出，是 `nodes/current/<节点号>/plots/pair_density.png`；示例不扫描，激光位置取 `PIL037_top_SiC` 文件里的 `fx_rel = 0.5`、`fy_rel = 0.5`、`fz_rel = 0`。
 

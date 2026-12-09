@@ -90,7 +90,7 @@ analysis 汇总所有事例。示例默认每个作业 `1` 个事例，上面的
 
 ![HPK-Si-PiN 脉冲幅度分布](../images/analysis/amplitude-HPK-Si-PiN.png)
 
-选中事例的脉冲幅度，虚线是幅度阈值。200 V 点共 `100` 个事例，其中 `98` 个经 `trigger` 记录写入 `reconstruction.h5`、`65` 个被选中，所以图例写 `65 of 98 events`。
+选中事例的脉冲幅度，虚线是幅度阈值。200 V 点共 `100` 个事例，其中 `98` 个由 `trigger` 记录事例号、再由 `reconstruction` 写入 `reconstruction.h5`，`65` 个被选中，所以图例写 `65 of 98 events`。
 
 ![HPK-Si-PiN 时间差分布与截断高斯拟合](../images/analysis/time-difference-HPK-Si-PiN.png)
 

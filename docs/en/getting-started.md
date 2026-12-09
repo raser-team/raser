@@ -90,7 +90,7 @@ Distribution of charge collection efficiency; the dashed line is the mean.
 
 ![HPK-Si-PiN pulse amplitude distribution](../images/analysis/amplitude-HPK-Si-PiN.png)
 
-Pulse amplitude of selected events; the dashed line is the amplitude threshold. The 200 V point has `100` events, of which `98` are recorded by `trigger` into `reconstruction.h5` and `65` are selected, so the legend reads `65 of 98 events`.
+Pulse amplitude of selected events; the dashed line is the amplitude threshold. The 200 V point has `100` events, of which `98` have their event IDs recorded by `trigger` and written into `reconstruction.h5` by `reconstruction`, and `65` are selected, so the legend reads `65 of 98 events`.
 
 ![HPK-Si-PiN time difference distribution and truncated Gaussian fit](../images/analysis/time-difference-HPK-Si-PiN.png)
 
