@@ -247,3 +247,41 @@ def test_signal_hits_of_a_pixel_device_are_clusters_on_its_array(tmp_path: Path,
     assert table.columns["cluster_x"][0] == pytest.approx(25.0, rel=1e-12, abs=0)
     assert table.columns["cluster_y"][0] == pytest.approx(50.0, rel=1e-12, abs=0)
     assert read_event_table(tmp_path / "reconstruction.h5").hits == "signal"
+
+
+PIXELS_3X1 = SimpleNamespace(**{**vars(PIXELS_2X2), "x_ele_num": 3, "y_ele_num": 1, "l_x": 75.0, "l_y": 50.0})
+
+
+def test_signal_pixels_apart_are_two_clusters_with_no_one_position(tmp_path: Path) -> None:
+    names = ["p0", "p1", "p2"]
+    apart = np.zeros((3, len(PULSE)))
+    apart[0] = apart[2] = PULSE  # pixel 1 between them stays quiet
+    waveforms = Waveforms(names, 1e-9, [EventWaveforms(1, 3e-9, apart, names)], ["rising"] * 3, 2e-9)
+
+    reconstruction.tabulate(
+        waveforms, "digitizer.h5", tmp_path / "reconstruction.h5", 3.0, 5.0, (0.5,), None,
+        device=PIXELS_3X1, pixels=True,
+    )
+
+    table = read_event_table(tmp_path / "reconstruction.h5")
+    assert table.columns["clusters"].tolist() == [2]
+    # an event of two clusters has no one cluster to place
+    assert table.columns["cluster_pixels"].tolist() == [0]
+    assert table.columns["cluster_seed"].tolist() == [-1]
+    assert np.isnan(table.columns["cluster_x"][0])
+    assert table.columns["selected"].tolist() == [True]
+
+
+def test_a_signal_pixel_table_without_events_keeps_its_cluster_columns(tmp_path: Path) -> None:
+    names = ["p0", "p1", "p2"]
+    waveforms = Waveforms(names, 1e-9, [], ["rising"] * 3, 2e-9)
+
+    reconstruction.tabulate(
+        waveforms, "digitizer.h5", tmp_path / "reconstruction.h5", 3.0, 5.0, (0.5,), None,
+        device=PIXELS_3X1, pixels=True,
+    )
+
+    table = read_event_table(tmp_path / "reconstruction.h5")
+    columns = ("clusters", "cluster_x", "cluster_y", "cluster_pixels", "cluster_seed", "selected")
+    assert {name: len(table.columns[name]) for name in columns} == dict.fromkeys(columns, 0)
+    assert table.hits == "signal"

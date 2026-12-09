@@ -97,7 +97,7 @@ def _waiting_lock(folder) -> Path:
 class Workflow:
     """What an application hands in."""
 
-    name: str  # command words, "signal" or "telescope taichu_v1"; folder work/<device>/<words>
+    name: str  # command words, "signal" or "telescope"; folder work/<device>/<words>
     job: Callable | None = None  # runs one job; receives the options as a dict
     # Instead of `job`: the Slices of slices.py that a job runs one after
     # another. A slice is run again when what it or a slice it reads
@@ -552,7 +552,9 @@ def complete_points(root) -> list[str]:
     table = _read(root / "points.json")
     if not table:
         return []  # no command ran yet
-    pieces = WORKFLOWS[_read(root / "config.json")["workflow"]].slices
+    workflow = WORKFLOWS[_read(root / "config.json")["workflow"]]
+    # The slices of the stages config.json asks, as jobs_of_points reads them.
+    pieces = of_run(workflow, read_config(workflow, root).get("set", {})).slices
     done = []
     for name, row in table.items():
         # a list over the jobs for the slices run job by job; one node, as of a field, is no job

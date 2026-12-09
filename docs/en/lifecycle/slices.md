@@ -84,6 +84,8 @@ Each node is locked individually. A node being written carries a `.part` suffix 
 
 When a stage leaves nothing computable for downstream stages, the job ends there. For example, if `deposit` records zero events, downstream stages are marked done directly. Only the stages that read it, directly or through other stages, are marked done; a stage that does not read it, such as one of another position, still needs its own node for the job to be finished.
 
+The stages a job needs nodes of are those the settings of `config.json` choose: when a chain experiment takes its hits from the deposits by `reconstruction.hits`, it has no current, readout, digitizer or trigger stage, the job is finished without their nodes, and `analysis` counts the point as usual.
+
 ### Checking Progress
 
 `raser status [path]` prints the project's parameter table: the status and node ID of each experiment, scan point, and stage. The path is an experiment folder, a project folder, or the name of a project (looked up in `work/<name>/`, `examples/<name>/` and `./<name>/` in that order).

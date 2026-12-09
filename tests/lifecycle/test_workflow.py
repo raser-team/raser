@@ -1655,6 +1655,34 @@ def test_an_experiment_whose_jobs_begin_at_several_slices_is_not_counted(
         workflow_module.jobs_of_points(tmp_path / "toy")
 
 
+def test_a_point_whose_settings_drop_slices_is_complete_by_the_slices_it_runs(
+    started: list[Any],
+    seeded: list[int],
+    disk: dict[str, Any],
+    ran: list[tuple[str, Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reconstructing from the deposits runs no current and no trigger: the
+    point is complete without their nodes, and the analysis may run."""
+    full = _positions(ran)
+    deposits, reconstruction = full.slices[0], replace(full.slices[5], needs=("deposits",))
+
+    def by_hits(options: dict[str, Any]) -> tuple:
+        return (deposits, reconstruction) if options.get("hits") == "deposit" else full.slices
+
+    workflow = replace(full, keys=(*full.keys, "hits"), own_keys=("hits",), reslice=by_hits)
+    monkeypatch.setitem(workflow_module.WORKFLOWS, "toy", workflow)
+    _experiment_config(
+        tmp_path / "toy", device="dev", source="beta", voltage=None, trigger=1.0, threshold=10.0, hits="deposit"
+    )
+
+    execute(workflow, _chain_kwargs())
+
+    assert ran == [("deposits", "beta"), ("reconstruction.a", 10.0)]
+    assert workflow_module.complete_points(tmp_path / "toy") == ["default"]
+
+
 def _positions(ran: list[tuple[str, Any]]) -> Workflow:
     """Two positions over one deposit: a current, a trigger and a
     reconstruction of each, the positions meeting only at the deposit."""
