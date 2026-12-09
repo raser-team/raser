@@ -7,22 +7,51 @@ import numpy as np
 RECORD = 256
 
 
-def band_power(frequencies_hz, density):
-    """Function giving the power of the spectrum from zero to a frequency.
+def fft_bin_edges(bins, dt):
+    """Edges [Hz] of the extended real FFT, including DC and Nyquist."""
+    if bins <= 0 or not np.isfinite(dt) or dt <= 0:
+        raise ValueError("Noise synthesis needs positive bins and a finite positive dt")
+    nyquist = 0.5 / dt
+    half_record = RECORD * bins // 2
+    interior = np.arange(0.5, half_record) * (nyquist / half_record)
+    return np.concatenate(([0.0], interior, [nyquist]))
 
-    frequencies_hz : increasing frequencies [Hz].
-    density : one-sided amplitude spectral density at them [unit / sqrt(Hz)];
-        the spectrum is zero outside the frequencies given.
-    """
-    frequencies_hz = np.asarray(frequencies_hz, dtype=np.float64)
-    power_density = np.square(np.asarray(density, dtype=np.float64))
-    steps = np.diff(frequencies_hz)
-    if frequencies_hz.size < 2 or np.any(steps <= 0):
-        raise ValueError("A noise spectrum needs at least two increasing frequencies")
-    cumulative = np.concatenate(
-        ([0.0], np.cumsum((power_density[1:] + power_density[:-1]) / 2 * steps))
-    )
-    return lambda frequency: np.interp(frequency, frequencies_hz, cumulative)
+
+def power_spectrum(frequencies_hz, density):
+    """Validate a one-sided amplitude spectrum and square its sampled values."""
+    frequencies = np.asarray(frequencies_hz, dtype=np.float64)
+    values = np.asarray(density, dtype=np.float64)
+    if frequencies.ndim != 1 or frequencies.shape != values.shape:
+        raise ValueError("Frequencies and density must be equally sized 1-D arrays")
+    if (
+        frequencies.size < 2
+        or not np.isfinite(frequencies).all()
+        or frequencies[0] < 0
+        or np.any(np.diff(frequencies) <= 0)
+    ):
+        raise ValueError(
+            "A noise spectrum needs increasing non-negative finite frequencies"
+        )
+    if not np.isfinite(values).all() or np.any(values < 0):
+        raise ValueError("Noise density must be finite and non-negative")
+    return frequencies, values**2
+
+
+def band_power(frequencies_hz, power_density, edges_hz, cutoff_hz=np.inf):
+    """Integrate a piecewise-linear PSD within each interval of ordered edges."""
+    low = max(frequencies_hz[0], edges_hz[0])
+    high = min(frequencies_hz[-1], edges_hz[-1], cutoff_hz)
+    count = len(edges_hz) - 1
+    if low >= high:
+        return np.zeros(count)
+    # Each segment of the combined grid lies in one FFT bin and one PSD interval.
+    spectrum_inner = frequencies_hz[(frequencies_hz > low) & (frequencies_hz < high)]
+    bin_inner = edges_hz[(edges_hz > low) & (edges_hz < high)]
+    points = np.unique(np.concatenate(([low], bin_inner, spectrum_inner, [high])))
+    levels = np.interp(points, frequencies_hz, power_density)
+    areas = np.diff(points) * (levels[:-1] / 2 + levels[1:] / 2)
+    indices = np.searchsorted(edges_hz, points[:-1], side="right") - 1
+    return np.bincount(indices, weights=areas, minlength=count)
 
 
 def noise_from_spectrum(frequencies_hz, density, bins, dt, generator):
@@ -37,12 +66,14 @@ def noise_from_spectrum(frequencies_hz, density, bins, dt, generator):
 
     generator : numpy random Generator.
     """
+    frequencies, power_density = power_spectrum(frequencies_hz, density)
+    in_band = band_power(frequencies, power_density, fft_bin_edges(bins, dt))
+    return noise_from_bin_power(in_band, bins, generator)
+
+
+def noise_from_bin_power(in_band, bins, generator):
+    """Draw a waveform from the one-sided FFT bin powers of an extended record."""
     record = RECORD * bins
-    step_hz = 1.0 / (record * dt)
-    centres = np.fft.rfftfreq(record, d=dt)
-    power = band_power(frequencies_hz, density)
-    # power between the edges half a step below and above each frequency
-    in_band = power(centres + step_hz / 2) - power(np.maximum(centres - step_hz / 2, 0))
     # numpy's inverse transform of a one-sided spectrum X gives the variance
     # 4 <Re X^2> / record^2 at an inner frequency and <X^2> / record^2 at the
     # constant and at the highest frequency

@@ -37,38 +37,38 @@ The record window is determined by the length of the upstream waveform.
 
 ### Quantization
 
-An $N$-bit ADC divides the full scale into $2^N$ levels, clipping points outside full scale to the maximum or minimum code:
+An $N$-bit ADC divides the full scale into $2^N$ levels. Before quantization, the voltage is clamped to the rails $V_{\pm}=V_{\text{off}}\pm V_{\text{FS}}/2$.
 
 $$\text{LSB} = \frac{V_{\text{FS}}}{2^N} \tag{3}$$
 
-$$c = \min\!\left(\max\!\left(\left\lfloor \frac{V - V_{\text{off}}}{\text{LSB}} \right\rfloor + 2^{N-1},\ 0\right),\ 2^N - 1\right) \tag{4}$$
+$$V_{\text{clamp}} = \min(\max(V,V_-),V_+), \qquad c = \min\!\left(\max\!\left(\left\lfloor \frac{V_{\text{clamp}} - V_{\text{off}}}{\text{LSB}} \right\rfloor + 2^{N-1},\ 0\right),\ 2^N - 1\right) \tag{4}$$
 
 $$\hat V = \left(c - 2^{N-1} + 0.5\right)\text{LSB} + V_{\text{off}} \tag{5}$$
 
 where:
 
 - $V_{\text{FS}}$: full-scale range, $\text{V}$, taken from the component's `full_scale_V`;
-- $N$: ADC bit depth, taken from the component's `bits`;
+- $N$ is the ADC bit depth, from 1 through 15, taken from the component's `bits`.
 - $V$: voltage at the sampling instant, $\text{V}$;
 - $V_{\text{off}}$: center of the range, $\text{V}$, taken from the component's `offset_V`;
 - $c$: code, taking values $0, 1, \dots, 2^N - 1$;
 - $\hat V$: voltage reconstructed from the code, $\text{V}$, taken at the midpoint of the bin.
 
-On unclipped samples, the root-mean-square quantization error $V - \hat V$ is $\text{LSB}/\sqrt{12}$ (Ref. [3]).
+The lower rail maps to code $0$ and the upper rail to $2^N-1$. The clipped count includes samples with $V<V_-$ or $V\ge V_+$. The ADC requires a finite range center, finite rails that strictly bracket the center, and a finite positive $\text{LSB}$. A `NaN` input voltage raises an error. On unclipped samples, the root-mean-square quantization error $V - \hat V$ is $\text{LSB}/\sqrt{12}$ (Ref. [3]).
 
 ### Noise-Only Channels
 
 The `readout` noise is stationary Gaussian noise drawn from the single-sided amplitude spectral density $S_V(f)$, added linearly to the signal, and uncorrelated across outputs (see [Electronics Readout](readout.md#frequency-domain-thermal-noise-from-a-given-spectrum-and-time-domain-synthesis)). A channel with noise only remains a stationary Gaussian sequence after bandwidth limiting and sampling, with spectrum:
 
-$$S_d^2(f) = \sum_{m=-\infty}^{\infty} S_V^2\!\left(|f + m f_s|\right)\,\bigl|H(f + m f_s)\bigr|^2,\qquad 0 \le f \le \frac{f_s}{2} \tag{6}$$
+$$S_d^2(f) = \sum_{m=-\infty}^{\infty} Q\!\left(|f + m f_s|\right)\,\bigl|H(|f + m f_s|)\bigr|^2,\qquad 0 < f < \frac{f_s}{2} \tag{6}$$
 
 where:
 
 - $f_s = 1/T_s$: sampling rate, $\text{Hz}$;
-- $S_V(f)$: noise spectrum asset of that channel (see "Interface"), $\text{V}/\sqrt{\text{Hz}}$, taken as zero outside the asset frequency band;
+- $Q(f)$ is the power spectral density in $\text{V}^2/\text{Hz}$, interpolated linearly between squared amplitudes from the spectrum asset and set to zero outside its frequency band.
 - $S_d(f)$: single-sided amplitude spectral density of the sampled sequence, $\text{V}/\sqrt{\text{Hz}}$.
 
-A noise-only channel uses the same synthesis method as `readout` (Eqs. (5)–(9) of [Electronics Readout](readout.md#frequency-domain-thermal-noise-from-a-given-spectrum-and-time-domain-synthesis)) to directly draw $K$ sampled voltages with spectrum $S_d$ and step $T_s$, and then quantizes them by Eq. (4); aperture jitter does not alter the statistics of stationary noise and is omitted here. Whether a channel takes the noise-only path is decided upstream before `current` for channels not in the trigger condition whose deposited energy is below the energy cut (see "Interface" for the decision function); in multi-position experiments, when a slot is not hit in an event, all electrodes of that slot are listed as noise-only channels (regardless of whether the slot is in the trigger condition), as determined by `stages/digitizer` from the `detector` and `e` columns of `deposit.h5` and the lower bound in energy.
+The noise-only path integrates over the positive-frequency passband. It maps each baseband FFT bin back to each alias branch, intersects it with the spectrum and filter passbands, and adds the resulting powers directly in that bin. The channel uses the bin powers in Eqs. (11)–(13) of [Electronics Readout](readout.md#frequency-domain-thermal-noise-from-a-given-spectrum-and-time-domain-synthesis) to draw $K$ voltages with step $T_s$, then quantizes them by Eq. (4). Aperture jitter does not alter the statistics of stationary noise and is omitted here. Whether a channel takes the noise-only path is decided upstream before `current` for channels not in the trigger condition whose deposited energy is below the energy cut (see "Interface" for the decision function); in multi-position experiments, when a slot is not hit in an event, all electrodes of that slot are listed as noise-only channels (regardless of whether the slot is in the trigger condition), as determined by `stages/digitizer` from the `detector` and `e` columns of `deposit.h5` and the lower bound in energy.
 
 ### Comparison of Noise-Only Channels with the Complete Path
 
@@ -96,8 +96,8 @@ Each event is processed in the following order:
    $$V(t) = l(t) + \frac{1}{n_{\text{bin}}}\operatorname{Re}\sum_{j} w_j\,X_j\,|H(f_j)|\,\mathrm{e}^{\mathrm{i}2\pi f_j (t - t_{c})} \tag{7}$$
 
    where $f_j = j/(n_{\text{bin}}\Delta t)$, $t_c = t_0 + \Delta t/2$, $w_0 = 1$, $w_j = 2$ for interior frequencies, and $w = 1$ at the Nyquist frequency when $n_{\text{bin}}$ is even. Eq. (7) is band-limited interpolation: the `readout` waveform contains only components below its Nyquist frequency, so band-limited interpolation is exact for it.
-4. **Quantization**: Convert to codes via Eqs. (3) and (4); count, per electrode, the number of samples whose pre-clipping code is $< 0$ or $> 2^N - 1$ as the clipped count.
-5. **Noise-only channels**: For each channel listed as noise-only in that event, obtain $S_d$ from its noise spectrum asset via Eq. (6), draw $K$ voltages, and quantize them; $K$ and $\varphi$ are the same as for the other channels in the event. $S_d$ is computed only once for the same spectrum.
+4. **Quantization** by Eqs. (3) and (4) converts voltages to codes and counts the original samples outside $[V_-,V_+)$ for each electrode.
+5. **Noise-only channels** integrate each alias contribution to the FFT bin powers via Eq. (6), then draw and quantize $K$ voltages. $K$ and $\varphi$ are the same as for the other channels in the event.
 6. **Output**: Pass the codes, clipped counts, and each electrode's first sampling instant $t_0 + \varphi$ to the digitizer stage to write into the digital waveform file.
 
 $\varphi$, $\delta_k$, and noise-only samples are drawn using `digitizer`'s own seed. This seed is derived from the job's seed (see [experiments, scan points, and seeds](../lifecycle/experiments.md#seeds)), enters the `digitizer` node's fingerprint, and is independent of `readout`'s seed. Each instrument's $\varphi$ is determined by the seed, event ID, and instrument ID; each electrode's $\delta_k$ and noise-only samples are determined by the seed, event ID, and the electrode's index in `electrodes`. In multi-position experiments each position uses its own seed, derived from the job seed, the stage name, and the position name, so that $\varphi$, $\delta_k$, and the noise of noise-only channels differ between positions. An error is raised when the number of samples $K$ of an event is below 2.
@@ -161,7 +161,7 @@ The digitizer stage writes this module's output to `nodes/digitizer/<node_id>/di
 | `index` | `(sum(stored),)`, `int64` | none | 0-based index of each stored electrode in `electrodes`, partitioned by `stored` across events |
 | `t0` | `(sum(stored),)`, `float64` | $\text{s}$ | Time of the first sample $t_0 + \varphi$ for that electrode; electrodes on the same instrument share the same value |
 | `noise_only` | `(sum(stored),)`, `bool` | none | Whether that electrode is a noise-only channel |
-| `clipped` | `(sum(stored),)`, `int64` | samples | Number of samples on that electrode clipped to the maximum or minimum code |
+| `clipped` | `(sum(stored),)`, `int64` | samples | Number of original voltages on that electrode outside $[V_-,V_+)$ |
 | `code` | `(sum(stored * count),)`, `int16` | none | Codes $c$, flattened in order of events and stored electrodes, with each electrode occupying `count` samples of its event |
 
 Codes are converted back to voltage via Eq. (5); the time of the $k$-th sample on an electrode is that electrode's `t0` $+ k\cdot$`sampling_period`.

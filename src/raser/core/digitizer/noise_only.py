@@ -2,7 +2,12 @@
 
 import numpy as np
 
-from raser.core.readout.spectral_noise import noise_from_spectrum
+from raser.core.readout.spectral_noise import (
+    band_power,
+    fft_bin_edges,
+    noise_from_bin_power,
+    power_spectrum,
+)
 
 from .bandwidth import response_values
 from .quantize import quantize
@@ -27,65 +32,36 @@ def noise_only_channels(deposited_keV, trigger_places, cut_keV):
     ]
 
 
-def _validate_spectrum(frequencies_hz, density):
-    frequencies = np.asarray(frequencies_hz, dtype=np.float64)
-    values = np.asarray(density, dtype=np.float64)
-    if frequencies.ndim != 1 or values.ndim != 1 or frequencies.shape != values.shape:
-        raise ValueError(
-            "frequencies_hz and density must be one-dimensional arrays of equal length"
-        )
-    if (
-        frequencies.size < 2
-        or np.any(~np.isfinite(frequencies))
-        or np.any(frequencies < 0)
-        or np.any(np.diff(frequencies) <= 0)
-    ):
-        raise ValueError(
-            "frequencies_hz must contain at least two increasing non-negative finite values"
-        )
-    if np.any(~np.isfinite(values)) or np.any(values < 0):
-        raise ValueError("density must contain finite non-negative values")
-    return frequencies, values
+def prepare_sampled_power(frequencies_hz, density, response, bandwidth_hz):
+    """Return a function integrating the folded power for baseband bin edges."""
+    frequencies, power_density = power_spectrum(frequencies_hz, density)
+    response_values(
+        0.0, response, bandwidth_hz
+    )  # validate the same response as sampling
+    cutoff = np.inf if bandwidth_hz is None else float(bandwidth_hz)
+    low, high = frequencies[0], min(frequencies[-1], cutoff)
+
+    def sampled_power(edges_hz):
+        nyquist = edges_hz[-1]
+        total = np.zeros(len(edges_hz) - 1)
+        if low >= high:
+            return total
+        for zone in range(int(low / nyquist), int(high / nyquist) + 1):
+            left, right = zone * nyquist, (zone + 1) * nyquist
+            # Odd Nyquist zones are reflected, even zones are translated.
+            reflected = zone % 2
+            analogue_edges = right - edges_hz[::-1] if reflected else left + edges_hz
+            analogue_edges[0], analogue_edges[-1] = left, right
+            powers = band_power(frequencies, power_density, analogue_edges, cutoff)
+            total += powers[::-1] if reflected else powers
+        return total
+
+    return sampled_power
 
 
-def sampled_density(frequencies_hz, density, response, bandwidth_hz, sampling_rate_hz):
-    """Fold an analogue one-sided density through equation (6)."""
-    frequencies, values = _validate_spectrum(frequencies_hz, density)
-    sampling_rate = float(sampling_rate_hz)
-    if not np.isfinite(sampling_rate) or sampling_rate <= 0:
-        raise ValueError("sampling_rate_hz must be positive and finite")
-    nyquist = 0.5 * sampling_rate
-    points = max(2, frequencies.size, 1024)
-    grid = np.linspace(0.0, nyquist, points, dtype=np.float64)
-    maximum = frequencies[-1]
-    aliases = np.arange(
-        -int(np.ceil(maximum / sampling_rate)) - 1,
-        int(np.ceil(maximum / sampling_rate)) + 2,
-        dtype=np.int64,
-    )
-    folded = []
-    for frequency in frequencies:
-        positions = np.abs(frequency - aliases * sampling_rate)
-        folded.extend(positions[positions <= nyquist])
-    if folded:
-        grid = np.unique(np.concatenate((grid, np.asarray(folded, dtype=np.float64))))
-    total_power = np.zeros_like(grid)
-    for alias in aliases:
-        argument = np.abs(grid + alias * sampling_rate)
-        source = np.interp(argument, frequencies, values, left=0.0, right=0.0)
-        transfer = response_values(argument, response, bandwidth_hz)
-        total_power += source * source * transfer * transfer
-    return grid, np.sqrt(total_power)
-
-
-def noise_codes(sampled, count, period, settings: DigitizerSettings, generator):
+def noise_codes(sampled_power, count, period, settings: DigitizerSettings, generator):
     """Draw and quantise one stationary noise-only waveform."""
-    frequencies_hz, density = sampled
-    count = int(count)
-    if count < 0:
-        raise ValueError("count must be non-negative")
-    values = noise_from_spectrum(
-        frequencies_hz, density, count, float(period), generator
-    )
+    in_band = sampled_power(fft_bin_edges(count, period))
+    values = noise_from_bin_power(in_band, count, generator)
     codes, clipped = quantize(values[None, :], settings)
     return codes[0], int(clipped[0])

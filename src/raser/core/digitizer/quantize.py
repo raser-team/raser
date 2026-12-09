@@ -12,14 +12,19 @@ def quantize(samples, settings: DigitizerSettings):
         raise ValueError(
             f"samples has shape {values.shape}, expected (electrodes, bins)"
         )
-    raw = np.floor((values - settings.offset_V) / settings.lsb_V).astype(np.int64) + (
+    if np.isnan(values).any():
+        raise ValueError("samples cannot contain NaN")
+    lower, upper = settings.rails_V
+    maximum = (1 << settings.bits) - 1
+    clipped = np.sum((values < lower) | (values >= upper), axis=1, dtype=np.int64)
+    limited = np.clip(values, lower, upper)
+    raw = np.floor((limited - settings.offset_V) / settings.lsb_V) + (
         1 << (settings.bits - 1)
     )
-    clipped = np.sum(
-        (raw < 0) | (raw > (1 << settings.bits) - 1), axis=1, dtype=np.int64
-    )
-    codes = np.clip(raw, 0, (1 << settings.bits) - 1).astype(np.int16)
-    return codes, clipped
+    codes = np.clip(raw, 0, maximum)
+    codes[limited == lower] = 0
+    codes[limited == upper] = maximum
+    return codes.astype(np.int16), clipped
 
 
 def to_volts(codes, bits, lsb_V, offset_V):
