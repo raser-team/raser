@@ -4,6 +4,9 @@ Building the command line imports this file: it loads nothing heavy. The
 slices import their stage when they run.
 """
 
+from collections.abc import Callable
+from collections.abc import Collection
+from collections.abc import Mapping
 from functools import partial
 import math
 
@@ -708,7 +711,7 @@ class Chain(Experiment):
     analysis = staticmethod(analyse)
     # A check of the experiment on each point, (options, files, left_out) ->
     # None, run before any job starts; it raises to refuse the point.
-    validate = None
+    validate: Callable[[Mapping, Mapping, Collection[str]], None] | None = None
 
     @classmethod
     def check(cls) -> None:
