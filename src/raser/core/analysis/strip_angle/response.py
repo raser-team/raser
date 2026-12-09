@@ -59,6 +59,26 @@ def loss_tolerance(residual, limit):
     return 1e-10 * max(abs(limit), float(np.max(np.sum(residual**2, axis=-1))))
 
 
+def _face_in_sublevel(residual, limit) -> bool:
+    """Whether a vertex or edge of a response simplex intersects the sublevel."""
+    if len(residual) == 1:
+        r_sq = float(residual[0] @ residual[0])
+        return r_sq <= limit + 1e-10 * abs(limit) + 1e-24 * r_sq
+    if len(residual) == 2:
+        delta = residual[1] - residual[0]
+        a = float(delta @ delta)
+        r_i_sq = float(residual[0] @ residual[0])
+        r_j_sq = float(residual[1] @ residual[1])
+        if a <= 1e-20 * (r_i_sq + r_j_sq):
+            edge_tol = 1e-10 * abs(limit) + 1e-24 * max(r_i_sq, r_j_sq)
+            return min(r_i_sq, r_j_sq) <= limit + edge_tol
+        t = min(1.0, max(0.0, -float(residual[0] @ delta) / a))
+        r_min = residual[0] + t * delta
+        edge_tol = 1e-10 * abs(limit) + 1e-24 * (r_i_sq + (t * t) * a)
+        return float(r_min @ r_min) <= limit + edge_tol
+    raise ValueError(f"Expected 1 or 2 face vertices, got {len(residual)}")
+
+
 def _sublevel_projection(parameters, residual, limit):
     """Exact projection of a quadratic sublevel intersected with one simplex."""
     bounds = []
@@ -67,17 +87,12 @@ def _sublevel_projection(parameters, residual, limit):
         a = float(delta @ delta)
         r_i_sq = float(residual[i] @ residual[i])
         r_j_sq = float(residual[j] @ residual[j])
+        if not _face_in_sublevel(residual[[i, j]], limit):
+            continue
         if a <= 1e-20 * (r_i_sq + r_j_sq):
-            edge_tol = 1e-10 * abs(limit) + 1e-24 * max(r_i_sq, r_j_sq)
-            if r_i_sq <= limit + edge_tol:
-                bounds.extend([parameters[i, 0], parameters[j, 0]])
+            bounds.extend([parameters[i, 0], parameters[j, 0]])
             continue
         u_star = -float(residual[i] @ delta) / a
-        t = min(1.0, max(0.0, u_star))
-        r_min = residual[i] + t * delta
-        edge_tol = 1e-10 * abs(limit) + 1e-24 * (r_i_sq + (t * t) * a)
-        if float(r_min @ r_min) > limit + edge_tol:
-            continue
         r_star = residual[i] + u_star * delta
         half_width = math.sqrt(max(0.0, limit - float(r_star @ r_star)) / a)
         lo, hi = max(0.0, u_star - half_width), min(1.0, u_star + half_width)
@@ -88,23 +103,26 @@ def _sublevel_projection(parameters, residual, limit):
             )
     if len(parameters) == 3:
         basis = residual[1:] - residual[0]
-        information = basis @ basis.T
-        if np.linalg.eigvalsh(information).min() > 1e-12 * float(
-            np.linalg.norm(information)
-        ):
-            inverse = np.linalg.inv(information)
-            centre = -inverse @ basis @ residual[0]
+        u, singular, vt = np.linalg.svd(basis.T, full_matrices=False)
+        if len(singular) == 2 and singular[1] > 1e-12 * singular[0]:
+            centre = vt.T @ ((-u.T @ residual[0]) / singular)
             r = residual[0] + centre @ basis
             remaining = limit - float(r @ r)
             direction = parameters[1:, 0] - parameters[0, 0]
-            variance = float(direction @ inverse @ direction)
+            weighted = (vt @ direction) / singular
+            variance = float(weighted @ weighted)
             centre_scale = float(residual[0] @ residual[0]) + float(
                 np.sum((centre[:, None] * basis) ** 2)
             )
             centre_tol = 1e-10 * abs(limit) + 1e-24 * centre_scale
-            if remaining >= -centre_tol and variance > 0:
-                offset = inverse @ direction * math.sqrt(max(0.0, remaining) / variance)
-                for c in (centre - offset, centre + offset):
+            if remaining >= -centre_tol:
+                if variance > 0:
+                    inv_direction = vt.T @ (weighted / singular)
+                    offset = inv_direction * math.sqrt(max(0.0, remaining) / variance)
+                    candidates = (centre - offset, centre + offset)
+                else:
+                    candidates = (centre,)
+                for c in candidates:
                     if np.min(c) >= -1e-10 and c.sum() <= 1 + 1e-10:
                         bounds.append(parameters[0, 0] + c @ direction)
     return [float(min(bounds)), float(max(bounds))] if bounds else None

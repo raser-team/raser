@@ -607,3 +607,61 @@ def test_exact_window_edge_under_seconds_to_ns_rounding_is_accepted() -> None:
             mode="joint",
             config=FeatureConfig(baseline_ns=(-10.0, -1.0), signal_ns=(-0.5, 4.4)),
         )
+
+    # Aligned pulse-shape window touching the exact rounded waveform end (4.4 ns).
+    anchor = f2.diagnostics["alignment_ns"]
+    hi = 4.4 - anchor
+    assert joint_features(
+        [ts, ts],
+        [pulse, pulse],
+        POSITIONS,
+        config=JointFeatureConfig(
+            baseline_ns=(-10.0, -1.0), signal_ns=(-0.5, 4.4), shape_ns=(-0.3, hi)
+        ),
+        waveform_kind="frontend_mV",
+    ).usable is True
+    assert extract_features(
+        [ts, ts, ts],
+        [pulse, pulse, pulse],
+        pos3,
+        mode="joint",
+        config=FeatureConfig(
+            baseline_ns=(-10.0, -1.0), signal_ns=(-0.5, 4.4), shape_ns=(-0.3, hi)
+        ),
+    ).usable is True
+    with pytest.raises(ValueError, match="aligned pulse"):
+        joint_features(
+            [ts, ts],
+            [pulse, pulse],
+            POSITIONS,
+            config=JointFeatureConfig(
+                baseline_ns=(-10.0, -1.0), signal_ns=(-0.5, 4.4), shape_ns=(-0.3, hi + 0.05)
+            ),
+            waveform_kind="frontend_mV",
+        )
+
+
+def test_thin_full_rank_triangle_and_disconnected_shared_edge_at_zero_cut() -> None:
+    from raser.core.analysis.strip_angle.response import StripResponse
+
+    # Thin but full-rank residual triangle whose normal equations exceed 1e12 condition number.
+    p = np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]])
+    r = np.array([[-1.0, -(2.0**-22)], [1.0, -(2.0**-22)], [-1.0, 3.0 * (2.0**-22)]])
+    thin = StripResponse(p, r, np.array([[0, 1, 2]]), np.eye(2), {"estimator": "continuous"})
+    assert thin.confidence_set(np.zeros(2), 0.95, cut=0.0)["slope_intervals"] == [
+        [pytest.approx(0.5, rel=1e-12, abs=0), pytest.approx(0.5, rel=1e-12, abs=0)]
+    ]
+
+    # Two triangles sharing an edge whose minimum loss (1e-12) exceeds limit (~0).
+    p2 = np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [0.0, -1.0]])
+    r2 = np.array([[-1.0, 1e-6], [1.0, 1e-6], [0.0, -1.0], [0.0, -1.0]])
+    model = JointStripResponse(
+        StripResponse(p2, r2, np.array([[0, 1, 2], [0, 1, 3]]), np.eye(2), {"estimator": "continuous"}),
+        np.eye(2),
+        np.zeros(2),
+        {},
+        cuts={"0.95": 0.0},
+    )
+    out = model.confidence_set(np.zeros(2), 0.95)
+    assert out["components"] == 2
+    assert out["multimodal"] is True

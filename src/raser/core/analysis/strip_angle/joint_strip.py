@@ -11,9 +11,8 @@ import numpy as np
 
 from .response import (
     StripResponse,
-    _minimum,
+    _face_in_sublevel,
     _sublevel_projection,
-    loss_tolerance,
     conformal_quantile,
     merge_intervals,
 )
@@ -200,9 +199,7 @@ class JointStripResponse:
                 for shared in combinations(sorted(vertices), count):
                     key = tuple(int(v) for v in shared)
                     v = np.array(key, dtype=int)
-                    if _minimum(self.response.parameters[v], residual[v])[
-                        1
-                    ] <= limit + loss_tolerance(residual[v], limit):
+                    if _face_in_sublevel(residual[v], limit):
                         if key in owners:
                             parent[find(index)] = find(owners[key])
                         else:

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .features import FeatureConfig, Features, _area, _covered, _leading, _window
+from .features import FeatureConfig, Features, _area, _covered, _leading, _window, _window_tol
 
 
 @dataclass(frozen=True)
@@ -107,8 +107,9 @@ def joint_features(
     shape_scale = max(sum(float(abs(v).max()) for v in corrected), np.finfo(float).tiny)
     grid = anchor + np.linspace(*config.shape_ns, config.shape_samples)
     shapes: list[float] = []
+    shape_tol = _window_tol(float(grid[0]), float(grid[-1]))
     for t, v in zip(axes, corrected):
-        if grid[0] < t[0] or grid[-1] > t[-1]:
+        if grid[0] < t[0] - shape_tol or grid[-1] > t[-1] + shape_tol:
             raise ValueError("Waveform must cover the complete aligned pulse window")
         shapes.extend(np.interp(grid, t, v) / shape_scale)
     absolute_area = neg + pos

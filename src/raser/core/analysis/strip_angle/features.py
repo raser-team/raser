@@ -61,10 +61,14 @@ def _area(values: np.ndarray, times: np.ndarray) -> float:
     return float(np.sum((values[:-1] + values[1:]) * np.diff(times) / 2.0))
 
 
+def _window_tol(lo: float, hi: float) -> float:
+    return 1e-12 * max(1.0, abs(lo), abs(hi))
+
+
 def _covered(times, window):
     """Raise unless the time axis spans the whole declared window."""
     lo, hi = window
-    tol = 1e-12 * max(1.0, abs(lo), abs(hi))
+    tol = _window_tol(lo, hi)
     if times[0] > lo + tol or times[-1] < hi - tol:
         raise ValueError(
             f"Waveform [{times[0]:g}, {times[-1]:g}] ns does not cover "
@@ -216,8 +220,9 @@ def extract_features(
         grid = alignment + np.linspace(*config.shape_ns, config.shape_samples)
         shape = []
         scale = max(float(amp_array.sum()), np.finfo(float).tiny)
+        shape_tol = _window_tol(float(grid[0]), float(grid[-1]))
         for t, v in zip(axes, baselined):
-            if grid[0] < t[0] or grid[-1] > t[-1]:
+            if grid[0] < t[0] - shape_tol or grid[-1] > t[-1] + shape_tol:
                 raise ValueError(
                     "Waveform does not cover the aligned pulse-shape window"
                 )
