@@ -23,6 +23,7 @@ from scipy.spatial import cKDTree
 from ..model.material import Material
 from .assets import field_pickle_path
 from .gradient import gradient
+from .interpolation import SimplexField
 from .interpolation import interpolate_1d
 from .interpolation import interpolate_2d
 from .interpolation import interpolate_3d
@@ -283,11 +284,14 @@ class DevsimField:
 
     def set_potential(self, PotentialFile):
         PotentialNotUniform = self._stored(PotentialFile, "potential")
+        self._potential_triangles = None
+        self._simplex_field = None
         
         if PotentialNotUniform['metadata']['dimension'] == 1:
             PotentialUniform = interpolate_1d(PotentialNotUniform)
         elif PotentialNotUniform['metadata']['dimension'] == 2:
-            PotentialUniform = interpolate_2d(PotentialNotUniform)
+            self._potential_triangles = Delaunay(PotentialNotUniform['points'])
+            PotentialUniform = interpolate_2d(PotentialNotUniform, triangles=self._potential_triangles)
         elif PotentialNotUniform['metadata']['dimension'] == 3:
             PotentialUniform = interpolate_3d(
                 PotentialNotUniform, bins=self.interpolation_bins, axes=self.axes
@@ -521,6 +525,43 @@ class DevsimField:
         nabla_U = gradient(self.Potential, self._in_the_cell(x, y, z), self.potential_ranges)
         E = {axis: -1 * component for axis, component in zip(self.axes, nabla_U)}
         return (E.get("x", 0), E.get("y", 0), E.get("z", 0))
+
+    def field_segments(self, start, end):
+        """Yield in-mesh fractions and cell fields for a 2D/3D segment in um."""
+        if self._simplex_field is None:
+            mesh = self._potential_triangles
+            if mesh is None:
+                mesh = Delaunay(self.potential_points)
+            self._simplex_field = SimplexField(mesh, self.potential_values)
+
+        indices = ["xyz".index(axis) for axis in self.axes]
+        start = np.asarray(start)[indices] / 1e4
+        delta = np.asarray(end)[indices] / 1e4 - start
+        cuts = {0.0, 1.0}
+        folded = self._folded_axes()
+        for axis, _, _, origin, pitch in folded:
+            index = self.axes.index(axis)
+            if delta[index] == 0:
+                continue
+            lo, hi = sorted((start[index], start[index] + delta[index]))
+            for k in range(math.floor((lo - origin) / pitch) + 1, math.ceil((hi - origin) / pitch)):
+                cuts.add((origin + k * pitch - start[index]) / delta[index])
+
+        boundaries = sorted(cuts)
+        for low, high in zip(boundaries, boundaries[1:]):
+            first = start + low * delta
+            last = start + high * delta
+            for axis, mesh_low, mesh_high, origin, pitch in folded:
+                index = self.axes.index(axis)
+                copy = math.floor(((first[index] + last[index]) / 2 - origin) / pitch)
+                shift = mesh_low + round((mesh_high - mesh_low) / pitch) // 2 * pitch - origin - copy * pitch
+                first[index] += shift
+                last[index] += shift
+            for a, b, field in self._simplex_field.segments(first, last):
+                vector = [0.0, 0.0, 0.0]
+                for index, component in zip(indices, field):
+                    vector[index] = component
+                yield low + (high - low) * a, low + (high - low) * b, vector
 
     def get_w_p(self, x, y, z, i): # used in cal current
         x, y, z = x/1e4, y/1e4, z/1e4 # um to cm

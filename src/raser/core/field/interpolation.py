@@ -9,21 +9,83 @@ import numpy as np
 from scipy.interpolate import LinearNDInterpolator
 from scipy.interpolate import RegularGridInterpolator
 from scipy.interpolate import interp1d
-from scipy.spatial import cKDTree
+from scipy.spatial import ConvexHull, Delaunay, cKDTree
 
 
 def interpolate_1d(data: Mapping[str, Any]):
     return interp1d(data["points"], data["values"])
 
 
-def interpolate_2d(data: Mapping[str, Any]):
-    points = np.asarray(data["points"], dtype=np.float64)
+def interpolate_2d(data: Mapping[str, Any], *, triangles: Delaunay | None = None):
+    points = np.asarray(data["points"], dtype=np.float64) if triangles is None else triangles
     values = np.asarray(data["values"], dtype=np.float64)
     # 只做一次 Delaunay 三角剖分；griddata 每次调用都会重建
     interpolator = LinearNDInterpolator(points, values)
     return lambda x, y: float(interpolator(x, y))
 
 
+class SimplexField:
+    """Piecewise-constant negative gradient on a triangulated potential mesh."""
+
+    def __init__(self, mesh: Delaunay, values: np.ndarray):
+        self.mesh = mesh
+        self.hull: np.ndarray | None = None
+        vertices = values[mesh.simplices]
+        self.field = np.einsum(
+            "mi,mij->mj", vertices[:, -1:] - vertices[:, :-1], mesh.transform[:, :-1]
+        )
+
+    @staticmethod
+    def _clip(offset, rate, low, high):
+        # Intersect offset + rate * t >= 0 for every half-space.
+        increasing = rate > 0
+        decreasing = rate < 0
+        if np.any((rate == 0) & (offset < 0)):
+            return high, low
+        low = max(low, np.max(-offset[increasing] / rate[increasing], initial=-np.inf))
+        high = min(high, np.min(-offset[decreasing] / rate[decreasing], initial=np.inf))
+        return float(low), float(high)
+
+    def segments(self, start, end):
+        """Yield (first fraction, last fraction, field) in path order, in mesh axes."""
+        delta = end - start
+        low, high = 0.0, 1.0
+        if np.any(self.mesh.find_simplex([start, end], tol=1e-10) < 0):
+            if self.hull is None:
+                self.hull = ConvexHull(self.mesh.points).equations
+            normals, offsets = self.hull[:, :-1], self.hull[:, -1]
+            low, high = self._clip(-offsets - normals @ start, -normals @ delta, low, high)
+
+        # Locate the cell containing the middle of each uncovered interval.
+        # Its barycentric coordinates are affine in the segment fraction.
+        pending: list[tuple[float, float, int | None]] = [(low, high, None)]
+        while pending:
+            low, high, resolved = pending.pop()
+            if high - low <= 1e-12:
+                continue
+            if resolved is not None:
+                yield low, high, self.field[resolved]
+                continue
+            middle = (low + high) / 2
+            place = start + middle * delta
+            cell = int(self.mesh.find_simplex(place, tol=1e-10))
+            if cell < 0:
+                raise ValueError(f"could not locate a potential cell at {place} cm")
+            gradients = self.mesh.transform[cell, :-1]
+            weights = gradients @ (place - self.mesh.transform[cell, -1])
+            rates = gradients @ delta
+            weights = np.append(weights, 1 - weights.sum())
+            rates = np.append(rates, -rates.sum())
+            # A midpoint on an edge or vertex may select a cell it only touches.
+            # Clamp tiny negative barycentric roundoff at that midpoint to zero.
+            first, last = self._clip(np.maximum(0.0, weights), rates, low - middle, high - middle)
+            first, last = middle + first, middle + last
+            if high - last > 1e-12:
+                pending.append((last, high, None))
+            if last - first > 1e-12:
+                pending.append((first, last, cell))
+            if first - low > 1e-12:
+                pending.append((low, first, None))
 def _interpolation_bins_3d(
     bins: Mapping[str, int] | None,
     axes: Sequence[str],

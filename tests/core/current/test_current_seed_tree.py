@@ -367,6 +367,15 @@ class _LocalGainField(_Field):
     def get_e_field_cached(self, x, y, z):
         return (0.0, 0.0, 3.0e5 if z < 10.0 else 2.0e4)
 
+    def field_segments(self, start, end):
+        """The parts of the step on either side of z = 10 um, each with its field."""
+        dz = end[2] - start[2]
+        cut = (10.0 - start[2]) / dz if dz else None
+        cuts = [0.0, *([cut] if cut is not None and 0.0 < cut < 1.0 else []), 1.0]
+        for first, last in zip(cuts, cuts[1:]):
+            middle = [a + (first + last) / 2 * (b - a) for a, b in zip(start, end)]
+            yield first, last, self.get_e_field_cached(*middle)
+
     def check_breakdown(self, my_d):
         return 0.0
 

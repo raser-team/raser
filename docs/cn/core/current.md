@@ -19,7 +19,7 @@ $$\mathbf{v}(\mathbf{r}) = \pm \mu\bigl(T,\, N_{\text{eff}}(\mathbf{r}),\, E(\ma
 - $N_{\text{eff}}(\mathbf{r})$：位置 $\mathbf{r}$ 处的有效净掺杂浓度，$\text{cm}^{-3}$；
 - $\mu$：载流子迁移率，$\text{cm}^2/(\text{V}\cdot\text{s})$。
 
-迁移率由 `Material(material, mobility_model=mobility_model).cal_mobility` 计算，具体参数化见 [model.md](model.md)，与场求解是同一个式子。迁移率模型按名字注册，器件文件用可选键 `mobility_model` 选用；每种材料有缺省选用的模型：Si 为 `"Selberherr"`，SiC（4H-SiC）为 `"Das"`，Diamond 为 `"Pernegger"`。`core/current` 中的漂移（`drift_all`）、超时估算（`max_drift_time_of`）与局部雪崩（`_build_local_gain_carriers`）统一按器件选用的模型求迁移率（未指定时回退材料缺省模型）。半导体载流子漂移输运见文献 [1]。
+迁移率由 `Material(material, mobility_model=mobility_model).cal_mobility` 计算，具体参数化见 [model.md](model.md)，与场求解是同一个式子。迁移率模型按名字注册，器件文件用可选键 `mobility_model` 选用；每种材料有缺省选用的模型：Si 为 `"Selberherr"`，SiC（4H-SiC）为 `"Das"`，Diamond 为 `"Pernegger"`。`core/current` 中的漂移（`drift_all`）与超时估算（`max_drift_time_of`）均按器件选用的模型求迁移率（未指定时回退材料缺省模型）。半导体载流子漂移输运见文献 [1]。
 
 ### 扩散
 
@@ -114,7 +114,7 @@ $$\frac{dN}{ds} = \alpha(E, T)\,N \tag{7}$$
 - $\alpha(E, T)$：碰撞电离系数，$\text{cm}^{-1}$（电子记 $\alpha_n$，空穴记 $\alpha_p$）；
 - $E$：局部电场模长，$\text{V/cm}$；$T$：器件温度，$\text{K}$。
 
-多维场（`local_path`）直接沿原生载流子漂移路径积分式 (7)。一维平板器件（`planar_integral`）同时计入电子与空穴的双向电离反馈。以电子出射面为起点 $b$（峰值场强处 $E_z > 0$ 时取前表面 $z_0$，$E_z < 0$ 时取后表面 $z_M$），沿从 $b$ 指向对面的深度坐标 $z \in [0, W]$（$\text{cm}$，$W$ 为网格深度跨度），在深度 $z$ 处产生一对电子-空穴所对应的稳态倍增因子 $M(z)$ 与净增对数（净增益）$G(z)$ 为：
+多维场（`local_path`）沿原生电子和空穴的路径分别做确定性的单程积分。对 600 V 的 `SiC_DC-RSD_strip`，体区初始对的倍增主要来自空穴穿过前侧增益层。一维平板器件（`planar_integral`）同时计入电子与空穴的双向电离反馈。以电子出射面为起点 $b$（峰值场强处 $E_z > 0$ 时取前表面 $z_0$，$E_z < 0$ 时取后表面 $z_M$），沿从 $b$ 指向对面的深度坐标 $z \in [0, W]$（$\text{cm}$，$W$ 为网格深度跨度），在深度 $z$ 处产生一对电子-空穴所对应的稳态倍增因子 $M(z)$ 与净增对数（净增益）$G(z)$ 为：
 
 $$K(z) = \exp\!\left(\int_{0}^{z} \bigl[\alpha_n(z') - \alpha_p(z')\bigr]\,dz'\right) \tag{8}$$
 
@@ -299,17 +299,12 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 
 倍增之前先调用 `my_f.check_breakdown(my_d)`：逐列求击穿积分（见 [field.md](field.md) 中 `DevsimField` 的第 10 步），任一列 $\ge 1$ 时抛出 `ValueError`，不出信号。这一步在 `CalCurrent._run_current_calculation` 开头、任何载流子漂移之前执行，击穿时直接终止而不先漂移；`CalCurrentGain` 内保留一次调用，作为直接构造它时的防线，结果按材料、雪崩模型与温度缓存，重复调用命中缓存。沿路径的倍增没有异类载流子的反馈，击穿后增益也有限，所以由这一步判击穿。
 
-1. 读取配置参数：`min_pairs = max(gain_pair_threshold, 0.0)`（默认 `0.05`）、`max_carriers = gain_max_carriers`（默认 `50000`）、`emit_slices = max(1, local_gain_emit_slices)`（默认 `1`）、`samples = max(1, local_gain_integration_steps)`（默认 `3`）。
-2. 遍历原生电子和空穴系统的每条点数 $\ge 2$ 的路径。初始化未计俘获的累积有效载流子数 $N_{\text{act}} = |N_0|$、待发射对数 $N_{\text{pend}} = 0$ 与待发射段列表 `pending = []`。对每一步 $k$，开启俘获或寿命衰减时，存活比例为 $u_k = \bar{N}_k / N_0$，两者均关闭时为 $1$。
-3. 对路径的每一步 $(\mathbf{r}_k, t_k) \to (\mathbf{r}_{k+1}, t_{k+1})$（步长 $\Delta t_k = t_{k+1} - t_k \le 0$ 时跳过）：
-   - 在步段上取 `samples` 个等分中点 $\mathbf{r}_{k,s} = \mathbf{r}_k + \frac{s + 0.5}{\text{samples}}(\mathbf{r}_{k+1} - \mathbf{r}_k)$（$s = 0, \dots, \text{samples}-1$），查询 $\mathbf{E}(\mathbf{r}_{k,s})$（网格越界抛出的 `OutOfMeshError` 是 `ValueError` 的子类，仅这种情形累计告警计数并跳过该采样点；网格内的读取失败（如电势无效）及其他异常一律抛出带采样坐标的 `ValueError` 并保留原因链，不得当作越界跳过；若场强分量非有限则抛出带坐标的 `ValueError`；场强 $E \le 0$ 跳过）。
-   - 查 $\alpha_s = \text{cal\_coefficient}(E, \text{sign}, T)$（非有限或负值抛出带坐标的 `ValueError`；$\alpha_s = 0$ 跳过），再查局部掺杂 $N_{\text{eff}}(\mathbf{r}_{k,s})$ 与器件指定模型下的迁移率 $\mu_s = \text{cal\_mobility}(T, N_{\text{eff}}, \text{sign}, E)$（掺杂读取失败/非有限或迁移率非有限/非正时均显式抛出 `ValueError` 并报告采样坐标，不返回静默部分积分），以确定性漂移速度模长 $|\mathbf{v}_{\text{drift}}| = \mu_s E$（$\text{cm/s}$）计算确定性漂移路程并累加单步指数（热扩散仅更新轨迹采样位置，不将布朗噪声路程计入电离路程）：
-     $$\eta_{\text{step}} = \sum_{s} \alpha_s\,\mu_s E\,\frac{\Delta t_k}{\text{samples}}$$
-   - 将 $\eta_{\text{step}}$ 截断于上限 `50.0`，计算未计俘获增长 $\Delta N_{\text{grow}} = N_{\text{act}}(\exp(\eta_{\text{step}}) - 1)$ 与计入俘获比例的新增对数 $\Delta N_{\text{new}} = \Delta N_{\text{grow}} \cdot u_k$。
-   - 若 $\Delta N_{\text{new}} \le 0$：若当前已有 $N_{\text{pend}} > 0$，立即发射并清空 `pending`，然后进入下一步。
-   - 否则更新 $N_{\text{act}} \leftarrow N_{\text{act}} + \Delta N_{\text{grow}}$、$N_{\text{pend}} \leftarrow N_{\text{pend}} + \Delta N_{\text{new}}$，将当前步段与 $\Delta N_{\text{new}}$ 记入 `pending`；一旦 $N_{\text{pend}} \ge \text{min\_pairs}$，立即发射并清空 `pending`。
-4. 路径结束时若仍有 $N_{\text{pend}} > 0$，再发射一次。
-5. **发射规则**：若 `pending` 仅含一个步段，发射区间为该步段本身；若跨多个步段，取各步段时空中心点 $(x, y, z, t)$ 按 $\Delta N_{\text{new}}$ 加权的质心作为单点发射区间。在发射区间上按 `emit_slices` 等分中点 $\frac{m + 0.5}{\text{emit\_slices}}$ 生成 `emit_slices` 个增益对起点，每份携带 $N_{\text{pend}} / \text{emit\_slices}$ 对。若 `max_carriers > 0` 且发射后总增益团簇数超过 `max_carriers`，抛出 `ValueError`。
+1. 按原生电子、空穴的路径分别计算。初始未计俘获的有效载流子数 $N_{\text{act}} = |N_0|$。开启俘获或寿命衰减时，沿用原漂移步的平均存活比例 $u_k = \bar N_k/N_0$，否则 $u_k = 1$。
+2. 将每个漂移线段按网格边界切开。二维沿线性势插值使用的三角形，三维用原始电势节点的 Delaunay 四面体。每个单元的电势为仿射函数，故 $\mathbf E_j = -\nabla U_j$ 为常量，单位为 V/cm。周期电场先按电极节距边界切分并映射到求解网格。积分只覆盖网格内的子段。
+3. 设子段位移 $\Delta\mathbf r_j$ 的单位为 cm，载流子电荷符号为 $q_c=\pm1$，则电离指数为
+   $$\eta_j = \alpha_c(|\mathbf E_j|, T)\,\max(0, q_c\,\Delta\mathbf r_j\cdot\mathbf E_j/|\mathbf E_j|).$$
+   零场取零。横向扩散位移的场向投影为零。对于沿单一方向完整穿过高场层的轨迹，细分漂移步或加入横向扩散都不改变穿层的电离积分。扩散影响终点、反向运动或经过的电场单元时，积分仍可能变化。
+4. 每个子段产生的对数为 $u_k N_{\text{act}}\operatorname{expm1}(\eta_j)$，同类载流子的增长参与后续子段计算。累积对数达到 `gain_pair_threshold`（默认 `0.05`），或到达无增长子段及路径末尾时发射。单个子段上的 `local_gain_emit_slices` 份团簇均分在其时空区间上。跨多个子段的团簇从各段时空中心按新增对数加权的质心出发。团簇数超过正的 `gain_max_carriers`（默认 `50000`）时抛出 `ValueError`。
 
 ### 激光时间脉冲卷积
 
@@ -395,8 +390,8 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 | `enable_gain`, `avalanche_model` | `False`, 材料缺省模型 | 无 | `enable_gain` 为真时 `has_avalanche` 为真并启用 `CalCurrentGain`；支持 `"vanOverstraeten"`、`"Okuto"`、`"Hatakeyama"`、`"Thornber"` |
 | `gain_pair_threshold` | `0.05` | 对 | `"local_path"` 模式下触发发射新增益团簇的最小累积对数（负值截断为 `0.0`） |
 | `gain_max_carriers` | `50000` | 团簇 | `"local_path"` 模式下单事例允许生成的最大增益团簇数（`write_laser_deposit_currents` 的各宽度组合计）；$\le 0$ 时不设上限 |
-| `local_gain_emit_slices` | `1` | 团簇 | `"local_path"` 模式下每次发射沿步段等分生成的子团簇数（至少 `1`） |
-| `local_gain_integration_steps` | `3` | 步 | `"local_path"` 模式下单漂移步内积分电离系数的采样点数（至少 `1`） |
+| `local_gain_emit_slices` | `1` | 团簇 | `"local_path"` 模式下每次发射生成的等量子团簇数（至少 `1`） |
+| `local_gain_integration_steps` | 无 | 无 | 旧器件文件可保留此键，逐单元积分不读取它 |
 | `e_width_x`, `e_width_y` | 无（`collect_by_diffusion` 必选） | $\mu\text{m}$ | 纯扩散收集模式下每个像素中心矩形收集区尺寸 |
 | `doping.Donors`, `doping.Acceptors` | 无（`collect_by_diffusion` 必选） | $\text{cm}^{-3}$ | 纯扩散收集模式下用于求零场电子迁移率的施主、受主浓度数值 |
 

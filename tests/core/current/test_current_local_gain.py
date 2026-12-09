@@ -1,18 +1,22 @@
 """Gain along the drift paths, in fields of more than one dimension."""
 
 import math
+import pickle
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from raser.core import seeding
 from raser.core.current import cal_current
 from raser.core.current.cal_current import CalCurrent
 from raser.core.current.drift import max_drift_time_of
-from raser.core.field.gradient import OutOfMeshError
+from raser.core.field.devsim_field import DevsimField
 from raser.core.model.material import Material
 
-FIELD = 2.2e5  # V/cm along z, above the threshold of the van Overstraeten - de Man model
+FIELD = (
+    2.2e5  # V/cm along z, above the threshold of the van Overstraeten - de Man model
+)
 
 
 class _Field:
@@ -20,6 +24,18 @@ class _Field:
 
     axes = ("x", "z")
     cells_either_side = 0
+    interfaces: tuple[float, ...] = ()
+
+    def field_segments(self, start, end):
+        dz = end[2] - start[2]
+        crossings = ((z - start[2]) / dz for z in self.interfaces) if dz else ()
+        cuts = [0.0, *sorted(t for t in crossings if 0 < t < 1), 1.0]
+        for first, last in zip(cuts, cuts[1:]):
+            yield (
+                first,
+                last,
+                self.get_e_field_cached(0.0, 0.0, start[2] + (first + last) / 2 * dz),
+            )
 
     def get_e_field_cached(self, x, y, z):
         return (0.0, 0.0, FIELD)
@@ -90,6 +106,8 @@ def test_pairs_too_few_to_emit_on_the_way_are_emitted_at_the_end_of_the_path() -
 class _ThinLayer(_Field):
     """Gain only between z = 10 and 11 um: an electron from the top face multiplies once."""
 
+    interfaces = (10.0, 11.0)
+
     def get_e_field_cached(self, x, y, z):
         return (0.0, 0.0, 3e5 if 10.0 < z < 11.0 else 5e4)
 
@@ -103,22 +121,30 @@ def test_a_gain_that_needs_more_slices_than_places_left_stops_with_an_error() ->
         )
 
 
-def test_a_gain_that_needs_exactly_the_allowed_clusters_is_made_whole(monkeypatch) -> None:
-    # steps of 20 ps carry the electron through the 1 um layer in one step:
-    # one emission of four slices
+def test_a_gain_that_needs_exactly_the_allowed_clusters_is_made_whole(
+    monkeypatch,
+) -> None:
+    # The electron starts just outside the layer and crosses it in one step.
     monkeypatch.setitem(cal_current.delta_t, 2, 20e-12)
     current = CalCurrent(
-        _device(gain_max_carriers=4, local_gain_emit_slices=4), _ThinLayer(),
-        [100.0], [[50.0, 50.0, 50.0, 0.0]], diffusion=False,
+        _device(gain_max_carriers=4, local_gain_emit_slices=4),
+        _ThinLayer(),
+        [100.0],
+        [[50.0, 50.0, 11.1, 0.0]],
+        diffusion=False,
     )
 
-    births = sorted(float(path[0][2]) for path in current.gain_current.hole_system.paths)
+    births = sorted(
+        float(path[0][2]) for path in current.gain_current.hole_system.paths
+    )
     assert len(births) == 4
     assert births[-1] - births[0] > 0.5
 
 
 class _TwoLayers(_Field):
     """Gain between z = 30 and 32 um and between 10 and 12 um, little elsewhere."""
+
+    interfaces = (10.0, 12.0, 30.0, 32.0)
 
     def get_e_field_cached(self, x, y, z):
         return (0.0, 0.0, FIELD if 10.0 < z < 12.0 or 30.0 < z < 32.0 else 5e4)
@@ -179,39 +205,53 @@ def test_the_gain_pairs_are_trapped_as_they_drift_from_where_they_start():
     assert gain.remaining[longest][-1] / gain.carriers[longest] == pytest.approx(math.exp(-2.0e9 * duration), rel=0.02)
 
 
-def test_local_avalanche_with_diffusion_is_consistent_across_time_steps(monkeypatch) -> None:
-    # uniform high field over fixed max_drift_time = 2 ps: integrating along deterministic
-    # drift distance alpha |v_drift| dt gives the same total gain across time steps with or
-    # without diffusion, down to d / sigma ~ 0.25 (dt = 1.5 fs)
-    material = Material("Si", avalanche_model="vanOverstraeten")
-    duration = 2.0e-12
-    expected = sum(
-        100.0
-        * math.expm1(
-            material.cal_coefficient(FIELD, charge, 300.0)
-            * material.cal_mobility(300.0, 0.0, charge, FIELD)
-            * FIELD
-            * duration
-        )
-        for charge in (-1, 1)
+@pytest.mark.parametrize("dimension", [2, 3])
+def test_gain_crosses_a_thin_cell_layer_with_any_step_size_and_diffusion(
+    tmp_path, monkeypatch, dimension
+) -> None:
+    # The hole crosses a 0.05 um layer, much thinner than its coarsest drift step.
+    depths = np.array([0.0, 29.9, 29.95, 50.0])
+    potential = np.r_[0.0, -np.cumsum(np.diff(depths) * [5e4, FIELD, 5e4] * 1e-4)]
+    axes = ("z", "x") if dimension == 2 else ("z", "y", "x")
+    lateral = (
+        np.array([[0], [100]])
+        if dimension == 2
+        else np.array([[0, 0], [0, 100], [100, 0], [100, 100]])
     )
+    points = np.array([[z, *xy] for z in depths for xy in lateral]) * 1e-4
+    data = dict(
+        points=points,
+        values=np.repeat(potential, len(lateral)),
+        metadata={"dimension": dimension},
+    )
+    path = tmp_path / "potential.pkl"
+    path.write_bytes(pickle.dumps(data))
 
-    for dt in (5.0e-12, 0.2e-12, 0.025e-12, 0.0015e-12):
-        monkeypatch.setitem(cal_current.delta_t, 2, dt)
+    class _MeshField(_Field, DevsimField):
+        field_segments = DevsimField.field_segments
+
+    field = object.__new__(_MeshField)
+    field.axes = axes
+    field.read_out_contact = []
+    field.interpolation_bins = None
+    field.set_potential(path)
+    # Keep drift uniform so a coarse step straddles the whole gain layer.
+    dev = _device(dimension=dimension, max_drift_time_ns=1.0, gain_pair_threshold=1e30)
+    alpha = Material("Si", avalanche_model="vanOverstraeten").cal_coefficient
+    expected = math.expm1(alpha(FIELD, 1, 300.0) * 0.05e-4)
+    for dt in (20e-12, 2e-12):
+        monkeypatch.setitem(cal_current.delta_t, dimension, dt)
         for diffusion in (False, True):
             seeding.seed_generators(7)
             current = CalCurrent(
-                _device(max_drift_time_ns=duration * 1e9, gain_pair_threshold=1e30),
-                _Field(),
-                [100.0],
-                [[50.0, 50.0, 25.0, 0.0]],
-                diffusion=diffusion,
+                dev, field, [1.0], [[50.0, 50.0, 25.0, 0.0]], diffusion=diffusion
             )
-            made = sum(current.gain_current.hole_system.carriers)
-            assert made == pytest.approx(expected, rel=1e-9, abs=0.0)
+            gain = current.gain_current.hole_system
+            assert sum(gain.carriers) == pytest.approx(expected, rel=1e-10)
+            assert all(29.9 <= p[0][2] <= 29.95 for p in gain.paths)
 
 
-def test_device_mobility_model_applies_to_drift_timeout_and_local_avalanche() -> None:
+def test_device_mobility_model_applies_to_drift_and_timeout() -> None:
     class _DopedField(_Field):
         def get_doping_cached(self, x, y, z):
             return -1.0e17
@@ -266,75 +306,12 @@ def test_device_mobility_model_applies_to_drift_timeout_and_local_avalanche() ->
     assert cur_est.max_drift_time != pytest.approx(sel_est, rel=1e-3)
 
 
-def test_local_avalanche_raises_on_invalid_doping_field_or_mobility() -> None:
-    class _NanSecondSampleDoping(_Field):
-        def get_doping_cached(self, x, y, z):
-            if abs(z - 25.0) > 0.05:
-                return float("nan")
-            return 0.0
+def test_local_gain_raises_on_an_invalid_cell_field() -> None:
+    class _InvalidCell(_Field):
+        def field_segments(self, start, end):
+            yield 0.0, 1.0, (0.0, 0.0, math.nan)
 
-    dev = _device(
-        max_drift_time_ns=0.001,
-        gain_pair_threshold=1e30,
-        local_gain_integration_steps=2,
-    )
-    with pytest.raises(ValueError, match=r"doping at x, y, z = 50\.0000, 50\.0000, .* um"):
-        CalCurrent(dev, _NanSecondSampleDoping(), [100.0], [[50.0, 50.0, 25.0, 0.0]], diffusion=False)
-
-    class _NanSampleField(_Field):
-        def get_e_field_cached(self, x, y, z):
-            if abs(z - 25.0) > 0.05:
-                return (0.0, 0.0, float("nan"))
-            return (0.0, 0.0, FIELD)
-
-    with pytest.raises(ValueError, match=r"field at x, y, z = 50\.0000, 50\.0000, .* um"):
-        CalCurrent(dev, _NanSampleField(), [100.0], [[50.0, 50.0, 25.0, 0.0]], diffusion=False)
-
-    class _ZeroMobilityMaterial(Material):
-        def cal_mobility(self, temperature, input_doping, charge, electric_field):
-            return 0.0
-
-    # Inject a non-positive mobility during local gain only (after drift succeeds)
-    cur = CalCurrent(_device(max_drift_time_ns=0.001, has_avalanche=False), _Field(), [100.0], [[50.0, 50.0, 25.0, 0.0]], diffusion=False)
-    gain = object.__new__(cal_current.CalCurrentGain)
-    orig = cal_current._material_of
-    try:
-        cal_current._material_of = lambda my_d, *, avalanche_model=None: _ZeroMobilityMaterial(
-            my_d.material, avalanche_model=avalanche_model
+    with pytest.raises(ValueError, match="non-finite field on local gain step"):
+        CalCurrent(
+            _device(), _InvalidCell(), [1.0], [[50.0, 50.0, 25.0, 0.0]], diffusion=False
         )
-        with pytest.raises(ValueError, match=r"mobility at x, y, z = 50\.0000, 50\.0000, .* um"):
-            gain._build_local_gain_carriers(dev, _Field(), cur, [], [])
-    finally:
-        cal_current._material_of = orig
-
-
-def test_local_gain_skips_only_samples_outside_the_mesh() -> None:
-    dev = _device(max_drift_time_ns=0.001, gain_pair_threshold=1e30, local_gain_integration_steps=2)
-    cur = CalCurrent(
-        _device(max_drift_time_ns=0.001, has_avalanche=False),
-        _Field(),
-        [100.0],
-        [[50.0, 50.0, 25.0, 0.0]],
-        diffusion=False,
-    )
-    gain = object.__new__(cal_current.CalCurrentGain)
-
-    class _InvalidPotential(_Field):
-        def get_e_field_cached(self, x, y, z):
-            raise ValueError("invalid potential on mesh")
-
-    # a sample inside the mesh that cannot be read is an error, never a silent short integral
-    with pytest.raises(
-        ValueError,
-        match=r"field at x, y, z = 50\.0000, 50\.0000, .* um could not be read: invalid potential on mesh",
-    ):
-        gain._build_local_gain_carriers(dev, _InvalidPotential(), cur, [], [])
-
-    class _OutsideTheMesh(_Field):
-        def get_e_field_cached(self, x, y, z):
-            raise OutOfMeshError("{} is outside the mesh".format(z))
-
-    starts: list = []
-    pairs: list = []
-    gain._build_local_gain_carriers(dev, _OutsideTheMesh(), cur, starts, pairs)
-    assert starts == [] and pairs == []

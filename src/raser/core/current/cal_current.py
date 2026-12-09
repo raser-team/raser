@@ -31,7 +31,6 @@ from raser.core.seeding import (
 )
 
 from ..deposit.deposits import EventDeposits, read_deposits
-from ..field.gradient import OutOfMeshError
 from ..field.resistive_layer import shares
 from ..model.material import Material
 from . import draw
@@ -759,13 +758,10 @@ class CalCurrentGain(CalCurrent):
     def _build_local_gain_carriers(self, my_d, my_f, my_current, gain_starts, gain_pairs):
         material = _material_of(my_d, avalanche_model=my_d.avalanche_model)
         cal_coefficient = material.cal_coefficient
-        cal_mobility = material.cal_mobility
         min_pairs = max(float(getattr(my_d, "gain_pair_threshold", 0.05)), 0.0)
         max_carriers = int(getattr(my_d, "gain_max_carriers", 50000))
         emit_slices = max(1, int(getattr(my_d, "local_gain_emit_slices", 1)))
-        samples = max(1, int(getattr(my_d, "local_gain_integration_steps", 3)))
-        emitted_segments = 0
-        field_failures = 0
+        num_starts = len(gain_starts)
 
         def where_grown(pending):
             """Where pairs that grew on several steps start: the one step
@@ -816,86 +812,40 @@ class CalCurrentGain(CalCurrent):
                 remaining = carrier_system.remaining[carrier_idx]
                 untrapped = np.ones(len(path) - 1) if remaining is None else remaining / carrier_system.carriers[carrier_idx]
                 for point0, point1, share in zip(path[:-1], path[1:], untrapped):
-                    x0, y0, z0, t0 = point0
-                    x1, y1, z1, t1 = point1
-                    dt = float(t1 - t0)
-                    if not math.isfinite(dt):
-                        raise ValueError(f"local gain step duration must be finite, got {dt} s")
-                    if dt <= 0:
+                    move = point1 - point0
+                    if not math.isfinite(move[3]):
+                        raise ValueError(f"local gain step duration must be finite, got {move[3]} s")
+                    if move[3] <= 0:
                         continue
-                    dx, dy, dz = x1 - x0, y1 - y0, z1 - z0
-                    sample_time = dt / samples
-                    exponent = 0.0
-                    for sample_idx in range(samples):
-                        fraction = (sample_idx + 0.5) / samples
-                        x, y, z = x0 + fraction * dx, y0 + fraction * dy, z0 + fraction * dz
-                        try:
-                            field = math.hypot(*my_f.get_e_field_cached(x, y, z))
-                        except OutOfMeshError:
-                            field_failures += 1
-                            continue
-                        except Exception as exc:
-                            raise ValueError(
-                                f"the field at x, y, z = {x:.4f}, {y:.4f}, {z:.4f} um could not be read: {exc}"
-                            ) from exc
+                    for first, last, vector in my_f.field_segments(point0[:3], point1[:3]):
+                        field = math.hypot(*vector)
                         if not math.isfinite(field):
-                            raise ValueError(f"the field at x, y, z = {x:.4f}, {y:.4f}, {z:.4f} um is {field} V/cm")
-                        if field == 0:
-                            continue
-                        alpha = cal_coefficient(field, charge_sign, my_d.temperature)
-                        if not math.isfinite(alpha) or alpha < 0:
-                            raise ValueError(
-                                f"the impact ionization coefficient at x, y, z = {x:.4f}, {y:.4f}, {z:.4f} um is {alpha}"
-                            )
-                        if alpha == 0:
-                            continue
-                        try:
-                            doping = float(my_f.get_doping_cached(x, y, z))
-                        except Exception as exc:
-                            raise ValueError(
-                                f"the doping at x, y, z = {x:.4f}, {y:.4f}, {z:.4f} um could not be read: {exc}"
-                            ) from exc
-                        if not math.isfinite(doping):
-                            raise ValueError(f"the doping at x, y, z = {x:.4f}, {y:.4f}, {z:.4f} um is {doping} cm^-3")
-                        mu = cal_mobility(my_d.temperature, doping, charge_sign, field)
-                        if not math.isfinite(mu) or mu <= 0:
-                            raise ValueError(
-                                f"the mobility at x, y, z = {x:.4f}, {y:.4f}, {z:.4f} um is {mu} cm^2/(V s)"
-                            )
-                        # Diffusion changes the sampling locations, not the drift distance.
-                        exponent += alpha * (mu * (field * sample_time))
+                            raise ValueError(f"non-finite field on local gain step starting at {point0[:3]} um")
+                        exponent = 0.0
+                        if field:
+                            alpha = cal_coefficient(field, charge_sign, my_d.temperature)
+                            if not math.isfinite(alpha) or alpha < 0:
+                                raise ValueError(f"invalid impact ionization coefficient {alpha} at {point0[:3]} um")
+                            distance = max(0.0, charge_sign * float(np.dot(vector, move[:3])) / field)
+                            exponent = alpha * distance * (last - first) * 1e-4
 
-                    exponent = min(exponent, 50.0)
-                    # active_pairs is the cluster with its gain so far, were
-                    # none trapped; the untrapped share of it multiplies
-                    growth = active_pairs * math.expm1(exponent)
-                    new_pairs = growth * share
-                    if new_pairs <= 0:
-                        # the growth stops: what grew since the last emission
-                        # starts on the last segment it grew on
+                        growth = active_pairs * math.expm1(exponent)
+                        new_pairs = growth * share
+                        if new_pairs > 0:
+                            active_pairs += growth
+                            pending_pairs += new_pairs
+                            segment = (*(point0 + first * move), *(point0 + last * move))
+                            pending.append((segment, new_pairs))
+                            if pending_pairs < min_pairs:
+                                continue
                         if pending_pairs > 0:
                             emit(where_grown(pending), pending_pairs)
                             pending_pairs, pending = 0.0, []
-                            emitted_segments += 1
-                        continue
-                    active_pairs += growth
-                    pending_pairs += new_pairs
-                    pending.append(((x0, y0, z0, t0, x1, y1, z1, t1), new_pairs))
-                    if pending_pairs < min_pairs:
-                        continue
 
-                    emit(where_grown(pending), pending_pairs)
-                    pending_pairs, pending = 0.0, []
-                    emitted_segments += 1
-
-                # pairs too few to emit by the end of the path start on the
-                # last segment they grew on
                 if pending_pairs > 0:
                     emit(where_grown(pending), pending_pairs)
 
-        logger.info("local gain emitted segments: %d", emitted_segments)
-        if field_failures:
-            logger.warning("local gain skipped %d field samples because field lookup failed.", field_failures)
+        logger.info("local gain emitted segments: %d", (len(gain_starts) - num_starts) // emit_slices)
 
     def current_define(self,read_ele_num):
         """
