@@ -155,7 +155,7 @@ class DevsimMesh:
             path = output(__file__, "default")
         else:
             path = str(create_path(Path(self.output_directory)))
-        if ( self.solve_paras["weightfield"] == True or self.solve_paras["ac-weightfield"] == True
+        if ( self.solve_paras["weightfield"] or self.solve_paras["ac-weightfield"]
         ):
             # its regions are dielectric: not written over the mesh of the field
             path = str(create_path(Path(path) / "weightingfield"))
@@ -199,7 +199,7 @@ class DevsimMesh:
         """The regions of a mesh block as devsim is given them. For a weighting
         field the material of each is replaced by "gas", a dielectric; "air",
         the space left for an electrode, stays unless `keep_air` is False."""
-        if self.solve_paras["weightfield"] != True:
+        if not self.solve_paras["weightfield"]:
             return mesh["region"]
         return [
             region if keep_air and region["material"] == "air" else {**region, "material": "gas"}
@@ -231,7 +231,7 @@ class DevsimMesh:
         
         for contact in mesh["contact"] :
             devsim.add_2d_contact  (mesh=mesh_name, **contact)
-        if self.solve_paras["ac-weightfield"] == True:
+        if self.solve_paras["ac-weightfield"]:
             print("==============================================")
             for ac_contact in mesh["ac_contact"] :
                 devsim.add_2d_contact  (mesh=mesh_name, **ac_contact)
@@ -387,7 +387,7 @@ class DevsimMesh:
         Doping
         '''
         doping = self.device_dict["doping"]
-        if ( self.solve_paras["weightfield"] == True or self.solve_paras["ac-weightfield"] == True
+        if ( self.solve_paras["weightfield"] or self.solve_paras["ac-weightfield"]
         ):
             # The weighting field is solved without the doping of the device.
             doping = {**doping, "Acceptors": "0", "Donors": "1"}
