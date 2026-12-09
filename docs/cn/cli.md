@@ -1,6 +1,6 @@
 # 命令行接口（`raser`）
 
-`raser` 是统一命令行入口，`cli` 只负责把命令和参数分发给对应的环节、测试、应用或生命周期模块。环节名和它们的短命令、`status`、`new`、`model`、`device` 是保留字，实验文件夹不用这些名字。只写名字的实验命令（`raser signal HPK-Si-PiN`、`raser bmos`）在进入子命令前定下 project，按 `work/<名字>/`、`examples/<名字>/`、`./<名字>/` 的顺序找，见[实验、扫描点与种子](lifecycle/experiments.md)。
+`raser` 是统一命令行入口，`cli` 只负责把命令和参数分发给对应的环节、测试、应用或生命周期模块。环节名和它们的短命令、`status`、`new`、`model`、`device` 是保留字，实验文件夹不用这些名字。只写名字的实验命令（`raser signal HPK-Si-PiN`、`raser bmos`）在进入子命令前定下 project，按 `work/<名字>/`、`examples/<名字>/`、`./<名字>/` 的顺序找，见[实验、扫描点与种子](lifecycle/experiments.md)。`raser field <器件>` 的 project 由场环节自己定：当前所在的该器件的 field 文件夹优先，示例里没有场的器件落到 `work/<器件>/`，见[场](stages/field.md)。
 
 ## 命令
 

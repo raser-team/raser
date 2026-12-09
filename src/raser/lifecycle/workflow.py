@@ -361,6 +361,19 @@ def execute(workflow, kwargs, register=True):
 def _execute(workflow, kwargs, register, root, config, identity, release):
     """execute, from the config of the experiment in `root` on; `release`
     lets go of the lock of the config."""
+    # The settings a command gives an experiment of its own whose config.json
+    # is not there: the config it writes below, once its folders are held.
+    # A config.json made for a shared slice of another experiment holds no
+    # settings: it takes them from these, and is left as it is.
+    first = kwargs.get("_first_settings") if register else None
+    made = False
+    if first is not None:
+        path = root / "config.json"
+        if not config and not path.exists() and not path.is_symlink():
+            config, made = {**identity, "set": dict(first), "scan": {}}, True
+        elif config and config.get("set") == {}:
+            scanned = config.get("scan", {})
+            config = {**config, "set": {key: value for key, value in first.items() if key not in scanned}}
     if not config and register:
         raise FileNotFoundError(
             f"{root / 'config.json'}: no such file; the settings of an experiment are those of its config.json. "
@@ -559,7 +572,7 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
         _close(held)
         raise
     try:
-        _write_config(workflow, root, config, identity)
+        _write_config(workflow, root, config, identity, made)
     except BaseException:
         _close(held)
         raise
@@ -683,14 +696,15 @@ def _close(handles) -> None:
             handle.close()
 
 
-def _write_config(workflow, root, config, identity):
-    """config.json of an experiment that has none: it runs only for a shared
-    slice of another (register=False); its config names it and holds no
-    settings, the overlay gives them all."""
-    if config:
+def _write_config(workflow, root, config, identity, made=False):
+    """config.json of an experiment that has none: `config` when the command
+    `made` it of the settings it gives; else one that names it and holds no
+    settings, for a run only for a shared slice of another (register=False),
+    whose overlay gives them all."""
+    if config and not made:
         return
     root.mkdir(parents=True, exist_ok=True)
-    new = {**identity, "set": {}, "scan": {}}
+    new = config if made else {**identity, "set": {}, "scan": {}}
     _write(root / "config.json", written_config(workflow, new))
 
 

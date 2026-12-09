@@ -72,9 +72,20 @@ def project_path(*parts: str):
     return project_root().joinpath(*parts)
 
 
-def _is_path_input(value: str | os.PathLike):
-    path = Path(value)
-    return path.is_absolute() or len(path.parts) > 1 or bool(path.suffix)
+def is_path_input(value: str | os.PathLike):
+    """Whether `value` is written as a path, not a bare name: absolute, of
+    more than one part, with a suffix, or as it is written beginning with
+    ./ or ../ or ending with /, which Path drops."""
+    text = os.fspath(value)
+    path = Path(text)
+    return (
+        path.is_absolute()
+        or len(path.parts) != 1
+        or bool(path.suffix)
+        or path.name == ".."
+        or text.startswith(("./", "../"))
+        or text.endswith("/")
+    )
 
 
 def _project_root_from_path(path: Path):
@@ -91,7 +102,7 @@ def infer_project_root(input_value: str | os.PathLike | None):
         return project_root()
     if input_value is None:
         return project_root()
-    if _is_path_input(input_value):
+    if is_path_input(input_value):
         return _project_root_from_path(Path(input_value).expanduser()).resolve()
     return project_of(str(input_value))
 
@@ -220,7 +231,7 @@ def component_file_path(
     name_or_path: str | os.PathLike,
     suffix: str = ".json",
 ):
-    if _is_path_input(name_or_path):
+    if is_path_input(name_or_path):
         path = Path(name_or_path).expanduser()
         if path.is_file():
             return path

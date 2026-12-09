@@ -96,12 +96,13 @@ Memory increase: RSS = 1.50 MB, VMS = 0.00 MB
 1. **检查环境变量与空输入（`infer_project_root(input_value)`）**：
    - 若 `os.environ.get("RASER_PROJECT_PATH")` 已设置且非空，直接返回 `project_root()`；
    - 若 `input_value is None`，直接返回 `project_root()`。
-2. **区分路径输入与非路径输入（`_is_path_input(input_value)`）**：令 `path = Path(input_value)`。判断是否满足以下三个条件之一：
+2. **区分路径输入与非路径输入（`is_path_input(input_value)`）**：令 `path = Path(input_value)`。判断是否满足以下四个条件之一：
    - `path.is_absolute()` 为真（绝对路径）；
-   - `len(path.parts) > 1`（包含多级路径）；
-   - `bool(path.suffix)` 为真（带文件后缀）。
+   - `len(path.parts) != 1`（包含多级路径，或是 `.` 这样没有一段名字的路径）；
+   - `bool(path.suffix)` 为真（带文件后缀）；
+   - 按原样写的输入是 `..`、以 `./` 或 `../` 开头，或以 `/` 结尾（`Path` 会把 `./HPK-Si-PiN` 和 `HPK-Si-PiN/` 都化成 `HPK-Si-PiN`，所以看原样写的字符串）。
 
-   若三者均不满足（纯名字，例如 `"HPK-Si-PiN"`、`"bmos"`），按 `work/<名字>/`（`work_root() / str(input_value)`）、`examples/<名字>/`（源码树下 `REPO_ROOT / "examples" / str(input_value)`）、`./<名字>/`（`Path.cwd() / str(input_value)`）的顺序查找 project，返回第一个存在的目录；三处都没有时报错退出（新建 project 用 `raser new --from`，见[实验、扫描点与种子](../lifecycle/experiments.md)）。例如 `raser signal HPK-Si-PiN` 在 `work/` 下没有它时解析到 `examples/HPK-Si-PiN/`。若满足任一条件，判定为路径输入，先对 `Path(input_value)` 调用 `.expanduser()` 展开 `~`，经第 3 步提取项目根目录后再按当前工作目录 `Path.cwd()` 调用 `.resolve()` 化为绝对路径。
+   若四者均不满足（纯名字，例如 `"HPK-Si-PiN"`、`"bmos"`），按 `work/<名字>/`（`work_root() / str(input_value)`）、`examples/<名字>/`（源码树下 `REPO_ROOT / "examples" / str(input_value)`）、`./<名字>/`（`Path.cwd() / str(input_value)`）的顺序查找 project，返回第一个存在的目录；三处都没有时返回 `work/<名字>/`，由第一次运行建出（从示例新建 project 用 `raser new --from`，见[实验、扫描点与种子](../lifecycle/experiments.md)）。例如 `raser signal HPK-Si-PiN` 在 `work/` 下没有它时解析到 `examples/HPK-Si-PiN/`。若满足任一条件，判定为路径输入，先对 `Path(input_value)` 调用 `.expanduser()` 展开 `~`，经第 3 步提取项目根目录后再按当前工作目录 `Path.cwd()` 调用 `.resolve()` 化为绝对路径。
 3. **从路径输入提取项目根目录（`_project_root_from_path(path)`）**：取路径分段元组 `parts = path.parts`：
    - 若 `"components" in parts`，取首次出现的位置 `index = parts.index("components")`；当 `index > 0`（即 `"components"` 位于首段之后）时，返回第一个 `"components"` 之前的父路径 `Path(*parts[:index])`；
    - 否则检查 `path.is_dir()`：若路径本身是已存在的目录，返回 `path`；其余情况返回其父目录 `path.parent`。
@@ -134,7 +135,7 @@ Memory increase: RSS = 1.50 MB, VMS = 0.00 MB
 
      其中 `<parts>` 是用 `/` 拼接的传入片段。原因是各级搜索根目录里都没有这个组件文件；核对组件名称与子目录，或把自定义组件放到当前项目的 `components/` 目录或 `RASER_COMPONENT_PATH` 中。
 4. **按组件类别解析文件路径（`component_file_path(kind, name_or_path, suffix=".json")`）**：
-   - 调用 `_is_path_input(name_or_path)` 判断 `name_or_path` 是否属于路径输入（绝对路径、含多级路径或带后缀）；
+   - 调用 `is_path_input(name_or_path)` 判断 `name_or_path` 是否属于路径输入（绝对路径、含多级路径、带后缀，或按原样写以 `./`、`../` 开头或以 `/` 结尾）；
    - 若属于路径输入，令 `path = Path(name_or_path).expanduser()` 直接检查文件系统：
      - `path.is_file()` 为真时，返回 `path`；
      - `path.exists()` 为真但不是文件（例如传了目录）时，抛出 `IsADirectoryError: RASER <kind> input must be a file: <path>`，应改为指向具体文件；

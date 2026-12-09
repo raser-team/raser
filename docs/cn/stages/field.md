@@ -10,7 +10,7 @@
 
 独立运行 `raser field [路径]`（或 `raser fld [路径]`）时，不给路径即取当前文件夹，给出时取相对或绝对路径。传入 `--draw <器件>` 时 `<器件>` 取代路径，只能是器件名，命令不求解，只画该器件的网格和网格节点上的掺杂（见[选项与配置键](#选项与配置键)）；常规求解时根据目标路径是否属于某个实验（含实验 `config.json`）区分两类目标：
 
-- **器件或工程路径**：按[器件模型（`core/device`）](../core/device.md)的规则查找器件定义（project 文件夹里有自己的器件文件就用自己的，只写名字时到内置[探测器组件（`components/device`）](../components/device.md)里找），在 `work/<器件>/field/nodes/<节点号>/`（或对应 project 根目录下的 `field/nodes/<节点号>/`）下求解或导入场节点。器件的几何写在器件文件里，网格属于 `field`：同一个器件可以有几套网格，用哪一套由器件或 `field` 的设置指定。独立运行 `raser field <器件>` 时使用其自身的直接命令行选项（`-bias`、`-irr`、`--mode`、`-iv`、`-cv`、`-wf`、`-noise`、`-umf`、`-ext`、`-flip`）指定偏压、辐照注量、场模式及求解子任务与导入选项。
+- **器件或工程路径**：按[器件模型（`core/device`）](../core/device.md)的规则查找器件定义（project 文件夹里有自己的器件文件就用自己的，只写名字时到内置[探测器组件（`components/device`）](../components/device.md)里找），在 `work/<器件>/field/nodes/<节点号>/`（或对应 project 根目录下的 `field/nodes/<节点号>/`）下求解或导入场节点。器件的几何写在器件文件里，网格属于 `field`：同一个器件可以有几套网格，用哪一套由器件或 `field` 的设置指定。独立运行 `raser field <器件>` 时使用其自身的直接命令行选项（`-bias`、`-irr`、`--mode`、`-iv`、`-cv`、`-wf`、`-noise`、`-umf`、`-ext`、`-flip`）指定偏压、辐照注量、场模式及求解子任务与导入选项。只写器件名时，config、器件、节点与点表都在同一个 project 里，project 按以下顺序定：当前文件夹名为 `field`、其 `config.json` 是这个器件的场（`workflow` 为 `"field"`，`device` 为这个名字）时取它的上一级；否则设了 `RASER_PROJECT_PATH` 时取它；否则按名字找 `work/<器件>/`、`examples/<器件>/`、`./<器件>/`，找到 `examples/<器件>/` 而其中没有 `field/config.json` 时改用 `work/<器件>/`，命令不往 `examples/` 写文件。这个 project 的 `field/config.json` 不存在时（第一次求这个器件的场），命令以 `{"mode": "full", "irradiation_flux": null}`（与示例的场配置相同）求解，在占住要写的节点文件夹之后写出这份 `config.json`；`--dry-run` 与 `-b -t` 只打印，不建文件夹或文件；空的 `{}` 或断开软链接的 `config.json` 不覆盖，照样报 `config.json` 不存在。`config.json` 是别的实验补算共享场时写下的、`set` 为空时，命令在内存里补上这两个值（`scan` 里有的键不补）并复用已有节点，文件不改。目标写成路径（绝对路径、多段路径、带后缀、以 `./` 或 `../` 开头或以 `/` 结尾）而不存在时，命令在读任何文件之前报 `FileNotFoundError: <目标>: no such file or directory`，不按同名器件求解，不建文件夹或锁。
 - **实验文件夹路径**：当目标下存在实验的 `config.json` 时，命令读取其中的实验类定义、器件与分段配置，切到该实验所属的工程根目录与组件路径，按 `config.json` 的设置定这次跑哪些环节（`reconstruction.hits=deposit` 的链实验不跑 `field`，见[仿真链与环节入口](README.md#跑整链的实验类)），再按 `config.json` 中各扫描点的需求逐点检查并补算尚未就绪的共享场节点（实验的 `config.json` 保持原样）；配合 `--dry-run` 只打印各点共享场是 `ready` 还是 `to be made`。
 
 如果把共享场文件夹本身作为目标传入，命令立即中止：
@@ -181,9 +181,9 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 
 执行 `raser field [路径] [选项...]` 时，按以下顺序路由：
 
-1. **建立工程上下文**：`register` 在解析器中挂接运行入口。`cli/raser.py` 推算目标所属的工程根目录并进入 `project_root_context`（路径解析见[公共基础设施（`supports`）](../supports/README.md)；不给路径时取当前文件夹）。若带有 `--draw <器件>`，搭出该器件的网格，画两张图后返回，不求解。
-2. **检测目标类型（`run(kwargs)`）**：检查目标路径下是否存在实验的 `config.json`：
-   - **为假（器件名或器件路径）**：新运行先读取器件定义，若出现 `direct_edep` 键则交给 `signal_device` 校验。然后定位 `work/<器件>/field/`（或当前所在的 `field` 目录），按 `field` 段设置进入场节点求解。
+1. **建立工程上下文**：`register` 在解析器中挂接运行入口。`cli/raser.py` 用本环节的 `project_of(target)` 推算目标所属的工程根目录并进入 `project_root_context`（只写器件名时的规则见上文“器件或工程路径”，路径的解析见[公共基础设施（`supports`）](../supports/README.md)；不给路径时取当前文件夹）。若带有 `--draw <器件>`，搭出该器件的网格，画两张图后返回，不求解。
+2. **检测目标类型（`run(kwargs)`）**：目标写成路径（`supports.paths.is_path_input`）而不存在时，先抛出 `FileNotFoundError(f"{target}: no such file or directory")`。再检查目标路径下是否存在实验的 `config.json`：
+   - **为假（器件名或器件路径）**：新运行先读取器件定义，若出现 `direct_edep` 键则交给 `signal_device` 校验；只写器件名时把 `FIRST_SETTINGS`（`{"mode": "full", "irradiation_flux": null}`）交给 `execute`，作为 `config.json` 不存在时的设置。然后定位第 1 步定下的 project 的 `field/`，按 `field` 段设置进入场节点求解。
    - **为真（已有实验文件夹）**：命令带有 `-ext`、`--tcad-trapping` 或 `-flip` 时，先抛出 `ValueError`（实验目录入口只按 `config.json` 求解共享场，TCAD 导入直接对器件使用 `raser field <器件> -ext=<文件>`）；否则读取实验的 `config.json`。
 3. **拦截场文件夹自身**：若目标本身就是场文件夹，抛出 `SystemExit(f"{folder}: this is the field itself; give its device, raser field {config['device']}")`。
 4. **为实验准备共享场**：根据 `config.json` 加载对应的实验类定义，进入该实验所属的工程根目录与组件上下文，调用 `make_shared`：
@@ -292,7 +292,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 
 命令是 `raser field [路径]`：不给路径就是当前文件夹，给了就是相对或绝对路径，可为器件名、器件 project 路径或含 `config.json` 的实验文件夹路径；传入场文件夹本身会中止。`raser field --draw <器件>` 不求解，不读实验设置，按器件文件 `mesh` 段写的那套网格搭出该器件的网格，画两张图存进 `work/<器件>/plots/`：`mesh.png` 是网格的形状（一维横轴是各节点的深度、纵轴是该节点到下一节点的距离，两轴都线性，二维画三角形网格，三维画器件表面的三角形面片），`mesh_doping.png` 是各网格节点上的净掺杂 $N_D-N_A$，按浓度着色：二维器件在网格的三角形上、三维器件在网格里离 $y$ 范围中点最近的那层节点上的四面体面上，按节点值线性插值，铺到在横向、深度上都比最小的三角形更细的规则网格上画出，所需像素超过 $5\times10^7$ 时报错退出，写出所需行列数、最窄三角形的横向跨度和最扁三角形的深度跨度；三维图内写出这层的 $y$，这层上没有四面体面时报错退出。二维纵深网格与三维切面都是横轴器件横向坐标 $x$、纵轴深度（0 在上向下增大）；二维横向网格（`mesh.plugin` 为真，如柱电极单元）按物理坐标画 $x$-$y$ 平面（横轴 $x$、纵轴 $y$，0 在下向上增大）。含多个半导体区域的器件（如异质结 HEMT）会读取全部含 `NetDoping` 模型的区域、跳过无掺杂空气区，并逐区插值合成到同一张掺杂图上；任一节点的 `NetDoping` 为非有限值（NaN 或 Inf）时报错退出。器件文件 `mesh` 段写 `"mesher": "sde"` 的器件，网格来自 Sentaurus 的 TDR 文件，RASER 不自己搭网格，命令报错退出：`<器件>: its mesh is "mesher": "sde", read from a Sentaurus TDR file; RASER builds no mesh of it to draw`。`mesh` 段只有 `tcad_mesh` 或 `plugin`、没有 RASER 自己搭的网格（二维要 `gmsh_mesh` 或 `2D_mesh`，三维要 `gmsh_mesh`）的器件同样报错退出：`<器件>: its mesh is "<键>", which RASER does not build; RASER draws no mesh of this kind`。独立运行使用直接命令行选项 `-bias`、`-irr`、`--mode`、`-iv`、`-cv`、`-wf`、`-noise`、`-umf`、`-ext`、`-flip`；公共运行与集群选项 `-b`/`--batch`、`-t`、`-mem`、`--dry-run` 见[命令行接口（`raser`）](../cli.md)与[实验、扫描点与种子](../lifecycle/experiments.md)；其中 `-b`/`--batch`、`-t`/`--test` 与 `--dry-run` 与 `--draw` 联用时报错退出。
 
-实验中的 `field` 段设置取自实验 `config.json`（单值是固定取值，列表是扫描取值；普通命令只读不写回）；独立求解 `raser field <器件>` 则由上述直接命令行选项指定。代码不留默认值：表里“示例里的值”是 `examples/HPK-Si-PiN/signal/config.json` 写的值；`config.json` 缺了要用的键时报错，指出缺的“段.键”。
+实验中的 `field` 段设置取自实验 `config.json`（单值是固定取值，列表是扫描取值；普通命令只读不写回）；独立求解 `raser field <器件>` 则由上述直接命令行选项指定。代码不留默认值（只写器件名第一次求场时写出的 `field/config.json` 例外，见上文“器件或工程路径”）：表里“示例里的值”是 `examples/HPK-Si-PiN/signal/config.json` 写的值；`config.json` 缺了要用的键时报错，指出缺的“段.键”。
 
 | 段.键 | 示例里的值 | 单位 | 含义 |
 | --- | --- | --- | --- |
@@ -346,6 +346,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
   - `<实验文件夹>/config.json`：按八个环节分段的完整配置文件；在 `raser field <实验文件夹>` 或链命令补算共享场时读取其中的 `field` 段及实验设置。
   - TCAD 导入的 TDR 文件（Sentaurus TDR，HDF5）：由 `settings` 读取全文计算 64 位 SHA-256 哈希，由 `tcad.import_field` 读取网格、电极电压与体区场。
   - `<场节点目录>/<voltage>V.devsim` 与 `<场节点目录>/Conductive_<V>V.pkl`：分别由单点电容（`saved_point.capacitance`）与权重场（`solver_section.main`）子任务读取。
+- **`work/<器件>/field/config.json`**（写者：本环节，只在它不存在时写一次）：场自己的配置，`{"workflow": "field", "device": <器件>, "set": {...}, "scan": {}}`。只写器件名第一次求场时 `set` 为 `{"mode": "full", "irradiation_flux": null}`；为别的实验补算共享场时写出的 `set` 为空。
 - **`<场节点目录>/node.json`**（写者：生命周期节点管理与场求解作业）：JSON 对象，原样记录该场节点的输入（`field` 环节用到的设置值与器件组件文件里用到的那一部分，指纹由它们算出），同时另记代码版本、运行环境和运行状态。
 - **`<场节点目录>/<voltage>V.cv.json`**（文件名保留浮点格式，如 `200.0V.cv.json`；写者：单点电容子任务 `_capacitance`）：JSON 对象，包含 `voltage_V`（`float`，$\text{V}$）、`specific_capacitance_pF`（`float`，1D $\text{pF/cm}^2$、2D $\text{pF/cm}$、3D $\text{pF}$）、`per`（`str`，`"cm^2"`/`"cm"`/`"device"`，无）、`area_factor`（`float`，1D $\text{cm}^2$、2D $\text{cm}$、3D 无量纲）、`frequency_Hz`（`float`，$\text{Hz}$）。
 - **器件参数电路图资产**（写者：`field` 环节，位于 `work/<器件>/field/` 下）：标上结电容、耦合电容与未耗尽层数值的器件参数电路图，作为器件资产供 `readout` 环节接进器件电路。
