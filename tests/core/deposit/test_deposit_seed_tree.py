@@ -25,7 +25,11 @@ def _reset_seeding(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(seeding, "_job_seed", None)
     seeding._streams.clear()
 
-DEVICE = {"Device": SimpleNamespace(l_x=100.0, l_y=100.0, l_z=300.0, material="Si")}
+DEVICE = {
+    "Device": SimpleNamespace(
+        l_x=100.0, l_y=100.0, l_z=300.0, material="Si", direct_edep=False
+    )
+}
 SOURCE = {"kind": "toy_mip", "landau_sampling": True}
 WINDOWS = {"Device": (None, None)}
 SEED = 31

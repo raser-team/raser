@@ -362,6 +362,9 @@ class _LocalGainField(_Field):
     def get_e_field_cached(self, x, y, z):
         return (0.0, 0.0, 3.0e5 if z < 10.0 else 2.0e4)
 
+    def check_breakdown(self, my_d):
+        return 0.0
+
 
 def test_local_path_gain_keeps_native_drift_untouched_and_repeats() -> None:
     seed = event_seed(41, 6)
@@ -493,7 +496,7 @@ def test_current_stage_forwards_seed_to_write_induced_currents(
         "seed": 77,
     }
     seen: list[object] = []
-    monkeypatch.setattr(current_stage.bdv, "Detector", lambda name, files: object())
+    monkeypatch.setattr(current_stage, "signal_device", lambda files, name: object())
     monkeypatch.setattr(current_stage, "solved", lambda my_d, kw: None)
     monkeypatch.setattr(
         current_stage,
