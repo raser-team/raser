@@ -187,6 +187,57 @@ def test_gain_pairs_too_few_to_emit_start_in_the_layer_they_grew_in(
     assert births[1][1] == pytest.approx(expected_first, rel=1e-5)
 
 
+class _UniformField(_Field):
+    """Uniform electric field throughout the 50 um silicon slab."""
+
+    def __init__(self, field_v_cm: float) -> None:
+        self._field = field_v_cm
+
+    def get_e_field(self, x, y, z):
+        return (0.0, 0.0, self._field)
+
+
+# Deliberate change: discarding sub-ppm pending_pairs mid-path instead of keeping
+# them pending until the path finishes or reaches 1e-6 * initial_pairs.
+@pytest.mark.parametrize(
+    ("initial_pairs", "threshold", "dt"),
+    [
+        (1e6, 0.05, 5e-12),
+        (1e6, 10.0, 5e-12),
+        (1e6, 0.05, 20e-12),
+        (1.0, 0.0, 5e-12),
+    ],
+)
+def test_local_gain_preserves_sub_ppm_step_accumulation_on_moderate_uniform_field(
+    monkeypatch, initial_pairs: float, threshold: float, dt: float
+) -> None:
+    field_v_cm = 67000.0
+    monkeypatch.setitem(cal_current.delta_t, 2, dt)
+    current = CalCurrent(
+        _device(gain_pair_threshold=threshold),
+        _UniformField(field_v_cm),
+        [initial_pairs],
+        [[50.0, 50.0, 50.0, 0.0]],
+        diffusion=False,
+    )
+    gain = current.gain_current.hole_system
+    assert gain is not None and len(gain.carriers) > 0
+    alpha = Material("Si", avalanche_model="vanOverstraeten").cal_coefficient
+    expected = initial_pairs * math.expm1(alpha(field_v_cm, -1, 300.0) * 50.0e-4)
+    assert sum(gain.carriers) == pytest.approx(expected, rel=1e-6)
+
+
+def test_local_gain_suppresses_pure_weak_field_sub_ppm_path() -> None:
+    current = CalCurrent(
+        _device(gain_pair_threshold=0.05),
+        _UniformField(50000.0),
+        [1.0],
+        [[50.0, 50.0, 50.0, 0.0]],
+        diffusion=False,
+    )
+    assert current.gain_current.hole_system is None
+
+
 class _Trapping(_Field):
     """Electrons and holes trapped at 2e9 /s everywhere."""
 

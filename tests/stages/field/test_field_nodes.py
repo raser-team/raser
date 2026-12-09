@@ -324,6 +324,33 @@ def test_shared_field_start_passes_effective_bandgap_narrowing_over_standalone_c
         assert field.signal_device(child_device).bandgap_narrowing == expected_bgn
 
 
+# Deliberate change: point_name/_view validating raw device before applying override,
+# or outdated() raising on a legacy record with invalid temperature string.
+def test_field_view_and_outdated_handle_cold_bgn_disable_and_legacy_invalid_record(
+    project: Path, solved: dict[str, list[Any]]
+) -> None:
+    cold_slotboom = {**_device(), "bandgap_narrowing": "Slotboom", "temperature": 240.0}
+    disabled_cold = {**_parsed(cold_slotboom, "-bias", "200"), "bandgap_narrowing": None}
+    field.solve(disabled_cold)
+    table = json.loads((project / "field" / "points.json").read_text())
+    assert "bandgap_narrowing_null_voltage_200" in table
+    assert table["bandgap_narrowing_null_voltage_200"]["values"]["bandgap_narrowing"] is None
+    eff_cold = field._effective_device(disabled_cold, cold_slotboom)
+    found = field.find(field._settings(disabled_cold, eff_cold), eff_cold)
+    assert found is not None
+    assert table["bandgap_narrowing_null_voltage_200"]["node"] == found.name
+
+    base_options: dict[str, Any] = {"mode": "full", "irradiation_flux": None}
+    valid_now = {**_device(), "bandgap_narrowing": "Slotboom", "temperature": 300.0}
+    legacy_bad = {**valid_now, "temperature": "300"}
+    rec_now: dict[str, Any] = {"options": base_options, "files": {"device": valid_now}}
+    rec_old: dict[str, Any] = {"options": base_options, "files": {"device": legacy_bad}}
+    assert field.outdated(rec_old, rec_now) is not None
+    assert field.outdated({**rec_old, "read": _read(valid_now)}, rec_now) is not None
+    with pytest.raises(ValueError, match="finite numeric temperature"):
+        field.outdated(rec_now, rec_old)
+
+
 # Deliberate change: _flux_of_run giving the flux without asking for the model.
 def test_a_flux_is_refused_for_a_device_without_an_irradiation_model(project: Path) -> None:
     device = _device()

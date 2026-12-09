@@ -816,11 +816,11 @@ class CalCurrentGain(CalCurrent):
                 remaining = carrier_system.remaining[carrier_idx]
                 untrapped = np.ones(len(path) - 1) if remaining is None else remaining / carrier_system.carriers[carrier_idx]
 
-                def flush_pending() -> None:
+                def flush_pending(*, final: bool = False, fold_tail: bool = True) -> None:
                     nonlocal pending_pairs, pending, pending_peak_alpha, path_emitted, last_emit_count
                     if pending_pairs <= 0:
                         return
-                    if path_emitted > 0 and pending_pairs < 1e-6 * path_emitted:
+                    if fold_tail and path_emitted > 0 and pending_pairs < 1e-6 * path_emitted:
                         # Fold negligible low-field tail charge into the last emitted cluster
                         # on this path to preserve total charge without wasting clusters.
                         share_per_slice = pending_pairs / last_emit_count
@@ -831,6 +831,10 @@ class CalCurrentGain(CalCurrent):
                         emit(where_grown(pending), pending_pairs)
                         path_emitted += pending_pairs
                         last_emit_count = emit_slices
+                    elif not final:
+                        # Before the first emission on this path, keep accumulating sub-ppm
+                        # growth until the path either reaches 1e-6 * initial_pairs or ends.
+                        return
                     pending_pairs = 0.0
                     pending = []
                     pending_peak_alpha = 0.0
@@ -886,9 +890,9 @@ class CalCurrentGain(CalCurrent):
                             segment = (*(point0 + first * move), *(point0 + last * move))
                             pending.append((segment, new_pairs))
                             if pending_pairs >= min_pairs:
-                                flush_pending()
+                                flush_pending(fold_tail=False)
 
-                flush_pending()
+                flush_pending(final=True)
 
         logger.info("local gain emitted segments: %d", (len(gain_starts) - num_starts) // emit_slices)
 

@@ -164,18 +164,28 @@ def find(settings, device):
     return None
 
 
+def _raw_bgn_name(device):
+    """Bandgap narrowing label implied by the raw device dict without full validation."""
+    if "bandgap_narrowing" in device:
+        return device["bandgap_narrowing"]
+    if (device.get("irradiation") or {}).get("irradiation_model") == "Schwandt":
+        return "Slotboom"
+    return None
+
+
 def point_name(settings, device, options=None):
     """The name of the point of the field under these settings: the bias
     always, the bandgap narrowing when overridden away from the device's,
     the flux when it is not the device's, the mode when it is not full, in
     the order bandgap_narrowing, irradiation_flux, mode, voltage."""
-    raw_d = signal_device(device)
+    eff_d = signal_device(_effective_device(options or {}, device))
     named = []
     if options is not None and "bandgap_narrowing" in options:
-        eff_bgn = signal_device(_effective_device(options, device)).bandgap_narrowing
-        if eff_bgn != raw_d.bandgap_narrowing:
-            named.append(("bandgap_narrowing", "null" if eff_bgn is None else eff_bgn))
-    if settings["irradiation_flux"] != nodes.canonical(float(raw_d.irradiation_flux)):
+        if eff_d.bandgap_narrowing != _raw_bgn_name(device):
+            named.append(
+                ("bandgap_narrowing", "null" if eff_d.bandgap_narrowing is None else eff_d.bandgap_narrowing)
+            )
+    if settings["irradiation_flux"] != nodes.canonical(float(eff_d.irradiation_flux)):
         named.append(("irradiation_flux", settings["irradiation_flux"]))
     if settings["mode"] != "full":
         named.append(("mode", settings["mode"]))
@@ -190,7 +200,7 @@ def _view(settings, device, folder, options=None):
     values = {key: settings[key] for key in ("voltage", "irradiation_flux", "mode")}
     if options is not None and "bandgap_narrowing" in options:
         eff_bgn = signal_device(_effective_device(options, device)).bandgap_narrowing
-        if eff_bgn != signal_device(device).bandgap_narrowing:
+        if eff_bgn != _raw_bgn_name(device):
             values["bandgap_narrowing"] = eff_bgn
     held = cast("IO[str] | None", nodes.lock(root / "points"))
     try:
@@ -471,7 +481,10 @@ def outdated(old, record):
     if device.get("field") != before.get("field"):
         return 'other settings under "field" in the device file'
     my_d = signal_device(device)
-    old_d = signal_device(before)
+    try:
+        old_d = signal_device(before)
+    except ValueError:
+        return "the earlier run recorded an invalid device configuration"
     if "read" not in old:
         if my_d.bandgap_narrowing != old_d.bandgap_narrowing:
             return "another bandgap_narrowing"
