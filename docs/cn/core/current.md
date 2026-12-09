@@ -19,7 +19,7 @@ $$\mathbf{v}(\mathbf{r}) = \pm \mu\bigl(T,\, N_{\text{eff}}(\mathbf{r}),\, E(\ma
 - $N_{\text{eff}}(\mathbf{r})$：位置 $\mathbf{r}$ 处的有效净掺杂浓度，$\text{cm}^{-3}$；
 - $\mu$：载流子迁移率，$\text{cm}^2/(\text{V}\cdot\text{s})$。
 
-迁移率由 `Material(material, mobility_model=mobility_model).cal_mobility` 计算，具体参数化见 [model.md](model.md)，与场求解是同一个式子。迁移率模型按名字注册，器件文件用可选键 `mobility_model` 选用；每种材料有缺省选用的模型：Si 为 `"Selberherr"`，SiC（4H-SiC）为 `"Das"`，Diamond 为 `"Pernegger"`。`core/current` 用器件选用的模型求迁移率。半导体载流子漂移输运见文献 [1]。
+迁移率由 `Material(material, mobility_model=mobility_model).cal_mobility` 计算，具体参数化见 [model.md](model.md)，与场求解是同一个式子。迁移率模型按名字注册，器件文件用可选键 `mobility_model` 选用；每种材料有缺省选用的模型：Si 为 `"Selberherr"`，SiC（4H-SiC）为 `"Das"`，Diamond 为 `"Pernegger"`。`core/current` 中的漂移（`drift_all`）、超时估算（`max_drift_time_of`）与局部雪崩（`_build_local_gain_carriers`）统一按器件选用的模型求迁移率（未指定时回退材料缺省模型）。半导体载流子漂移输运见文献 [1]。
 
 ### 扩散
 
@@ -301,10 +301,10 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 
 1. 读取配置参数：`min_pairs = max(gain_pair_threshold, 0.0)`（默认 `0.05`）、`max_carriers = gain_max_carriers`（默认 `50000`）、`emit_slices = max(1, local_gain_emit_slices)`（默认 `1`）、`samples = max(1, local_gain_integration_steps)`（默认 `3`）。
 2. 遍历原生电子和空穴系统的每条点数 $\ge 2$ 的路径。初始化未计俘获的累积有效载流子数 $N_{\text{act}} = |N_0|$、待发射对数 $N_{\text{pend}} = 0$ 与待发射段列表 `pending = []`。对每一步 $k$，开启俘获或寿命衰减时，存活比例为 $u_k = \bar{N}_k / N_0$，两者均关闭时为 $1$。
-3. 对路径的每一步 $(\mathbf{r}_k, t_k) \to (\mathbf{r}_{k+1}, t_{k+1})$（跳过零空间位移步）：
-   - 在步长上取 `samples` 个等分中点 $\mathbf{r}_{k,s} = \mathbf{r}_k + \frac{s + 0.5}{\text{samples}}(\mathbf{r}_{k+1} - \mathbf{r}_k)$（$s = 0, \dots, \text{samples}-1$），查询 $\mathbf{E}(\mathbf{r}_{k,s})$ 与模长 $E$（查询异常时累计告警计数并跳过该采样点；$E \le 0$ 跳过）。
-   - 计算位移沿该载流子漂移方向的投影 $\Delta s_{\mu\text{m}} = \text{sign} \cdot (\Delta\mathbf{r} \cdot \mathbf{E}) / E$；仅当 $\Delta s_{\mu\text{m}} > 0$ 时，查 $\alpha = \max(\text{cal\_coefficient}(E, \text{sign}, T), 0)$（非有限值取 $0$），累加单步指数：
-     $$\eta_{\text{step}} = \sum_{s} \alpha_s \cdot \frac{\Delta s_{\mu\text{m}}}{\text{samples}} \times 10^{-4}$$
+3. 对路径的每一步 $(\mathbf{r}_k, t_k) \to (\mathbf{r}_{k+1}, t_{k+1})$（步长 $\Delta t_k = t_{k+1} - t_k \le 0$ 时跳过）：
+   - 在步段上取 `samples` 个等分中点 $\mathbf{r}_{k,s} = \mathbf{r}_k + \frac{s + 0.5}{\text{samples}}(\mathbf{r}_{k+1} - \mathbf{r}_k)$（$s = 0, \dots, \text{samples}-1$），查询 $\mathbf{E}(\mathbf{r}_{k,s})$（网格越界抛出的 `OutOfMeshError` 是 `ValueError` 的子类，仅这种情形累计告警计数并跳过该采样点；网格内的读取失败（如电势无效）及其他异常一律抛出带采样坐标的 `ValueError` 并保留原因链，不得当作越界跳过；若场强分量非有限则抛出带坐标的 `ValueError`；场强 $E \le 0$ 跳过）。
+   - 查 $\alpha_s = \text{cal\_coefficient}(E, \text{sign}, T)$（非有限或负值抛出带坐标的 `ValueError`；$\alpha_s = 0$ 跳过），再查局部掺杂 $N_{\text{eff}}(\mathbf{r}_{k,s})$ 与器件指定模型下的迁移率 $\mu_s = \text{cal\_mobility}(T, N_{\text{eff}}, \text{sign}, E)$（掺杂读取失败/非有限或迁移率非有限/非正时均显式抛出 `ValueError` 并报告采样坐标，不返回静默部分积分），以确定性漂移速度模长 $|\mathbf{v}_{\text{drift}}| = \mu_s E$（$\text{cm/s}$）计算确定性漂移路程并累加单步指数（热扩散仅更新轨迹采样位置，不将布朗噪声路程计入电离路程）：
+     $$\eta_{\text{step}} = \sum_{s} \alpha_s\,\mu_s E\,\frac{\Delta t_k}{\text{samples}}$$
    - 将 $\eta_{\text{step}}$ 截断于上限 `50.0`，计算未计俘获增长 $\Delta N_{\text{grow}} = N_{\text{act}}(\exp(\eta_{\text{step}}) - 1)$ 与计入俘获比例的新增对数 $\Delta N_{\text{new}} = \Delta N_{\text{grow}} \cdot u_k$。
    - 若 $\Delta N_{\text{new}} \le 0$：若当前已有 $N_{\text{pend}} > 0$，立即发射并清空 `pending`，然后进入下一步。
    - 否则更新 $N_{\text{act}} \leftarrow N_{\text{act}} + \Delta N_{\text{grow}}$、$N_{\text{pend}} \leftarrow N_{\text{pend}} + \Delta N_{\text{new}}$，将当前步段与 $\Delta N_{\text{new}}$ 记入 `pending`；一旦 $N_{\text{pend}} \ge \text{min\_pairs}$，立即发射并清空 `pending`。

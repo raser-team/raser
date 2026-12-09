@@ -5,8 +5,11 @@ from types import SimpleNamespace
 
 import pytest
 
+from raser.core import seeding
 from raser.core.current import cal_current
 from raser.core.current.cal_current import CalCurrent
+from raser.core.current.drift import max_drift_time_of
+from raser.core.field.gradient import OutOfMeshError
 from raser.core.model.material import Material
 
 FIELD = 2.2e5  # V/cm along z, above the threshold of the van Overstraeten - de Man model
@@ -174,3 +177,164 @@ def test_the_gain_pairs_are_trapped_as_they_drift_from_where_they_start():
     longest = max(range(len(gain.paths)), key=lambda k: gain.paths[k][-1][3] - gain.paths[k][0][3])
     duration = gain.paths[longest][-1][3] - gain.paths[longest][0][3]
     assert gain.remaining[longest][-1] / gain.carriers[longest] == pytest.approx(math.exp(-2.0e9 * duration), rel=0.02)
+
+
+def test_local_avalanche_with_diffusion_is_consistent_across_time_steps(monkeypatch) -> None:
+    # uniform high field over fixed max_drift_time = 2 ps: integrating along deterministic
+    # drift distance alpha |v_drift| dt gives the same total gain across time steps with or
+    # without diffusion, down to d / sigma ~ 0.25 (dt = 1.5 fs)
+    material = Material("Si", avalanche_model="vanOverstraeten")
+    duration = 2.0e-12
+    expected = sum(
+        100.0
+        * math.expm1(
+            material.cal_coefficient(FIELD, charge, 300.0)
+            * material.cal_mobility(300.0, 0.0, charge, FIELD)
+            * FIELD
+            * duration
+        )
+        for charge in (-1, 1)
+    )
+
+    for dt in (5.0e-12, 0.2e-12, 0.025e-12, 0.0015e-12):
+        monkeypatch.setitem(cal_current.delta_t, 2, dt)
+        for diffusion in (False, True):
+            seeding.seed_generators(7)
+            current = CalCurrent(
+                _device(max_drift_time_ns=duration * 1e9, gain_pair_threshold=1e30),
+                _Field(),
+                [100.0],
+                [[50.0, 50.0, 25.0, 0.0]],
+                diffusion=diffusion,
+            )
+            made = sum(current.gain_current.hole_system.carriers)
+            assert made == pytest.approx(expected, rel=1e-9, abs=0.0)
+
+
+def test_device_mobility_model_applies_to_drift_timeout_and_local_avalanche() -> None:
+    class _DopedField(_Field):
+        def get_doping_cached(self, x, y, z):
+            return -1.0e17
+
+    duration = 1.0e-12
+    sel_mat = Material("Si", mobility_model="Selberherr", avalanche_model="vanOverstraeten")
+    reg_mat = Material("Si", mobility_model="Reggiani", avalanche_model="vanOverstraeten")
+
+    def expected_gain(mat: Material) -> float:
+        return sum(
+            100.0
+            * math.expm1(
+                mat.cal_coefficient(FIELD, charge, 300.0)
+                * mat.cal_mobility(300.0, -1.0e17, charge, FIELD)
+                * FIELD
+                * duration
+            )
+            for charge in (-1, 1)
+        )
+
+    cur_default = CalCurrent(
+        _device(max_drift_time_ns=duration * 1e9, gain_pair_threshold=1e30),
+        _DopedField(),
+        [100.0],
+        [[50.0, 50.0, 25.0, 0.0]],
+        diffusion=False,
+    )
+    cur_reg = CalCurrent(
+        _device(mobility_model="Reggiani", max_drift_time_ns=duration * 1e9, gain_pair_threshold=1e30),
+        _DopedField(),
+        [100.0],
+        [[50.0, 50.0, 25.0, 0.0]],
+        diffusion=False,
+    )
+
+    assert sum(cur_default.gain_current.hole_system.carriers) == pytest.approx(expected_gain(sel_mat), rel=1e-9, abs=0.0)
+    assert sum(cur_reg.gain_current.hole_system.carriers) == pytest.approx(expected_gain(reg_mat), rel=1e-9, abs=0.0)
+    assert sum(cur_reg.gain_current.hole_system.carriers) != pytest.approx(
+        sum(cur_default.gain_current.hole_system.carriers), rel=1e-3
+    )
+
+    # Drift displacement also follows Reggiani mobility
+    expected_e_dz = reg_mat.cal_mobility(300.0, -1.0e17, -1, FIELD) * FIELD * duration * 1.0e4
+    assert 25.0 - cur_reg.electron_system.paths[0][-1][2] == pytest.approx(expected_e_dz, rel=1e-9, abs=0.0)
+
+    # Estimated max_drift_time (without max_drift_time_ns) also uses Reggiani mobility
+    reg_dev = _device(mobility_model="Reggiani", has_avalanche=False)
+    cur_est = CalCurrent(reg_dev, _DopedField(), [100.0], [[50.0, 50.0, 25.0, 0.0]], diffusion=False)
+    expected_est = max_drift_time_of(reg_dev, _DopedField(), reg_mat.cal_mobility)
+    sel_est = max_drift_time_of(_device(has_avalanche=False), _DopedField(), sel_mat.cal_mobility)
+    assert cur_est.max_drift_time == pytest.approx(expected_est, rel=1e-12, abs=0.0)
+    assert cur_est.max_drift_time != pytest.approx(sel_est, rel=1e-3)
+
+
+def test_local_avalanche_raises_on_invalid_doping_field_or_mobility() -> None:
+    class _NanSecondSampleDoping(_Field):
+        def get_doping_cached(self, x, y, z):
+            if abs(z - 25.0) > 0.05:
+                return float("nan")
+            return 0.0
+
+    dev = _device(
+        max_drift_time_ns=0.001,
+        gain_pair_threshold=1e30,
+        local_gain_integration_steps=2,
+    )
+    with pytest.raises(ValueError, match=r"doping at x, y, z = 50\.0000, 50\.0000, .* um"):
+        CalCurrent(dev, _NanSecondSampleDoping(), [100.0], [[50.0, 50.0, 25.0, 0.0]], diffusion=False)
+
+    class _NanSampleField(_Field):
+        def get_e_field_cached(self, x, y, z):
+            if abs(z - 25.0) > 0.05:
+                return (0.0, 0.0, float("nan"))
+            return (0.0, 0.0, FIELD)
+
+    with pytest.raises(ValueError, match=r"field at x, y, z = 50\.0000, 50\.0000, .* um"):
+        CalCurrent(dev, _NanSampleField(), [100.0], [[50.0, 50.0, 25.0, 0.0]], diffusion=False)
+
+    class _ZeroMobilityMaterial(Material):
+        def cal_mobility(self, temperature, input_doping, charge, electric_field):
+            return 0.0
+
+    # Inject a non-positive mobility during local gain only (after drift succeeds)
+    cur = CalCurrent(_device(max_drift_time_ns=0.001, has_avalanche=False), _Field(), [100.0], [[50.0, 50.0, 25.0, 0.0]], diffusion=False)
+    gain = object.__new__(cal_current.CalCurrentGain)
+    orig = cal_current._material_of
+    try:
+        cal_current._material_of = lambda my_d, *, avalanche_model=None: _ZeroMobilityMaterial(
+            my_d.material, avalanche_model=avalanche_model
+        )
+        with pytest.raises(ValueError, match=r"mobility at x, y, z = 50\.0000, 50\.0000, .* um"):
+            gain._build_local_gain_carriers(dev, _Field(), cur, [], [])
+    finally:
+        cal_current._material_of = orig
+
+
+def test_local_gain_skips_only_samples_outside_the_mesh() -> None:
+    dev = _device(max_drift_time_ns=0.001, gain_pair_threshold=1e30, local_gain_integration_steps=2)
+    cur = CalCurrent(
+        _device(max_drift_time_ns=0.001, has_avalanche=False),
+        _Field(),
+        [100.0],
+        [[50.0, 50.0, 25.0, 0.0]],
+        diffusion=False,
+    )
+    gain = object.__new__(cal_current.CalCurrentGain)
+
+    class _InvalidPotential(_Field):
+        def get_e_field_cached(self, x, y, z):
+            raise ValueError("invalid potential on mesh")
+
+    # a sample inside the mesh that cannot be read is an error, never a silent short integral
+    with pytest.raises(
+        ValueError,
+        match=r"field at x, y, z = 50\.0000, 50\.0000, .* um could not be read: invalid potential on mesh",
+    ):
+        gain._build_local_gain_carriers(dev, _InvalidPotential(), cur, [], [])
+
+    class _OutsideTheMesh(_Field):
+        def get_e_field_cached(self, x, y, z):
+            raise OutOfMeshError("{} is outside the mesh".format(z))
+
+    starts: list = []
+    pairs: list = []
+    gain._build_local_gain_carriers(dev, _OutsideTheMesh(), cur, starts, pairs)
+    assert starts == [] and pairs == []

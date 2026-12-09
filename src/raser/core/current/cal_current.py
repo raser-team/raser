@@ -31,6 +31,7 @@ from raser.core.seeding import (
 )
 
 from ..deposit.deposits import EventDeposits, read_deposits
+from ..field.gradient import OutOfMeshError
 from ..field.resistive_layer import shares
 from ..model.material import Material
 from . import draw
@@ -756,7 +757,9 @@ class CalCurrentGain(CalCurrent):
                 gain_pairs.append(emitted_pairs)
 
     def _build_local_gain_carriers(self, my_d, my_f, my_current, gain_starts, gain_pairs):
-        cal_coefficient = Material(my_d.material, avalanche_model=my_d.avalanche_model).cal_coefficient
+        material = _material_of(my_d, avalanche_model=my_d.avalanche_model)
+        cal_coefficient = material.cal_coefficient
+        cal_mobility = material.cal_mobility
         min_pairs = max(float(getattr(my_d, "gain_pair_threshold", 0.05)), 0.0)
         max_carriers = int(getattr(my_d, "gain_max_carriers", 50000))
         emit_slices = max(1, int(getattr(my_d, "local_gain_emit_slices", 1)))
@@ -815,40 +818,53 @@ class CalCurrentGain(CalCurrent):
                 for point0, point1, share in zip(path[:-1], path[1:], untrapped):
                     x0, y0, z0, t0 = point0
                     x1, y1, z1, t1 = point1
-                    dx = x1 - x0
-                    dy = y1 - y0
-                    dz = z1 - z0
-                    if dx == 0 and dy == 0 and dz == 0:
+                    dt = float(t1 - t0)
+                    if not math.isfinite(dt):
+                        raise ValueError(f"local gain step duration must be finite, got {dt} s")
+                    if dt <= 0:
                         continue
-
+                    dx, dy, dz = x1 - x0, y1 - y0, z1 - z0
+                    sample_time = dt / samples
                     exponent = 0.0
                     for sample_idx in range(samples):
                         fraction = (sample_idx + 0.5) / samples
-                        x = x0 + fraction * (x1 - x0)
-                        y = y0 + fraction * (y1 - y0)
-                        z = z0 + fraction * (z1 - z0)
+                        x, y, z = x0 + fraction * dx, y0 + fraction * dy, z0 + fraction * dz
                         try:
-                            field_vector = my_f.get_e_field_cached(x, y, z)
-                            field = math.hypot(*field_vector)
-                        except Exception:
+                            field = math.hypot(*my_f.get_e_field_cached(x, y, z))
+                        except OutOfMeshError:
                             field_failures += 1
                             continue
-                        if field <= 0:
-                            continue
-                        direction = 1.0 if charge_sign > 0 else -1.0
-                        drift_length_um = direction * (
-                            dx * field_vector[0] + dy * field_vector[1] + dz * field_vector[2]
-                        ) / field
-                        if drift_length_um <= 0:
+                        except Exception as exc:
+                            raise ValueError(
+                                f"the field at x, y, z = {x:.4f}, {y:.4f}, {z:.4f} um could not be read: {exc}"
+                            ) from exc
+                        if not math.isfinite(field):
+                            raise ValueError(f"the field at x, y, z = {x:.4f}, {y:.4f}, {z:.4f} um is {field} V/cm")
+                        if field == 0:
                             continue
                         alpha = cal_coefficient(field, charge_sign, my_d.temperature)
-                        if not math.isfinite(alpha):
-                            alpha = 0.0
-                        alpha = max(alpha, 0.0)
-                        exponent += alpha * (drift_length_um / samples) * 1e-4
+                        if not math.isfinite(alpha) or alpha < 0:
+                            raise ValueError(
+                                f"the impact ionization coefficient at x, y, z = {x:.4f}, {y:.4f}, {z:.4f} um is {alpha}"
+                            )
+                        if alpha == 0:
+                            continue
+                        try:
+                            doping = float(my_f.get_doping_cached(x, y, z))
+                        except Exception as exc:
+                            raise ValueError(
+                                f"the doping at x, y, z = {x:.4f}, {y:.4f}, {z:.4f} um could not be read: {exc}"
+                            ) from exc
+                        if not math.isfinite(doping):
+                            raise ValueError(f"the doping at x, y, z = {x:.4f}, {y:.4f}, {z:.4f} um is {doping} cm^-3")
+                        mu = cal_mobility(my_d.temperature, doping, charge_sign, field)
+                        if not math.isfinite(mu) or mu <= 0:
+                            raise ValueError(
+                                f"the mobility at x, y, z = {x:.4f}, {y:.4f}, {z:.4f} um is {mu} cm^2/(V s)"
+                            )
+                        # Diffusion changes the sampling locations, not the drift distance.
+                        exponent += alpha * (mu * (field * sample_time))
 
-                    if not math.isfinite(exponent):
-                        continue
                     exponent = min(exponent, 50.0)
                     # active_pairs is the cluster with its gain so far, were
                     # none trapped; the untrapped share of it multiplies
