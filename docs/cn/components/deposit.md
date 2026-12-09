@@ -141,7 +141,7 @@ G4SETUP = {
 
 #### `along_beam` 各项键
 
-`along_beam` 从 `"source"` 出发沿 $+z$ 依次列出各项，相邻两项之间不写 `gap` 即紧贴在一起：
+`along_beam` 从 `"source"` 出发沿世界 $+z$ 依次列出各项。相邻两项之间省略 `gap` 时，两项的包围盒沿世界 $z$ 相接。下例中的器件槽位倾角为零，器件与相邻板的表面贴合。
 
 ```python
 "along_beam": [
@@ -276,7 +276,7 @@ G4SETUP = {
 
 ### Geant4 装置构建与坐标变换（`simulate_deposits.py`、`geant4/`）
 
-1. **合并装置与源配置（`read_g4setup`、`g4_configuration`）**：`read_g4setup`（`loader.py`）执行 `<name>.py` 获取 `G4SETUP` 字典并记录脚本 `"sha256"`（若指向 `.json` 文件则抛出 `ValueError`）；未提供装置时取 `DEVICE_ALONE`。`g4_configuration` 校验源字典中不含位置键 `par_in`、`par_out`、`par_angle`，将 `par_in` 置为世界原点 `[0, 0, 0]`、`par_out` 置为沿 $+z$ 的瞄准点（单槽位时为器件前表面中心 `[0, 0, P_z]`），并从装置的 `source` 块取出 `angle`（缺省 `0`）写入 `par_angle`（`degree`）；传入的源是 `source` 块的 `name` 指的源组件连同覆盖的键，由环节读出（见 [`deposit`](../stages/deposit.md)）。几何可视化由 [`deposit`](../stages/deposit.md) 环节的 `-g4_vis` 选项控制。
+1. **合并装置与源配置（`read_g4setup`、`g4_configuration`）**：`read_g4setup`（`loader.py`）执行 `<name>.py` 获取 `G4SETUP` 字典并记录脚本 `"sha256"`（若指向 `.json` 文件则抛出 `ValueError`）；未提供装置时取 `DEVICE_ALONE`。`g4_configuration` 校验源字典中不含位置键 `par_in`、`par_out`、`par_angle`，将 `par_in` 置为世界原点 `[0, 0, 0]`、`par_out` 置为沿 $+z$ 的瞄准点 `[0, 0, z_i]`，其中 $z_i$ 是第一个槽位包围盒的最小世界 $z$（单槽位在零倾角、居中且朝向上游时，该点为器件前表面中心），并从装置的 `source` 块取出 `angle`（缺省 `0`）写入 `par_angle`（`degree`）；传入的源是 `source` 块的 `name` 指的源组件连同覆盖的键，由环节读出（见 [`deposit`](../stages/deposit.md)）。几何可视化由 [`deposit`](../stages/deposit.md) 环节的 `-g4_vis` 选项控制。
 2. **计算世界尺寸并搭建几何（`world_half_side`、`GeneralDetectorConstruction`、`GDMLDetectorConstruction`）**：
    - `world_half_side` 以 `along_beam` 一列的中点 $(0, 0, L_{\text{col}}/2)$ 为世界立方体中心，求一列总长的一半 $L_{\text{col}}/2$、所有项的横向半尺寸加 `offset` 以及源圆盘半径 `par_radius` 的最大延伸距离 `reach`（`um`）：若 $\text{reach} \le 25000\ \mu\text{m}$，世界立方体半边长取 $25000\ \mu\text{m}$，否则取 $2 \times \text{reach}$。
    - Geant4 世界坐标系原点 $(0, 0, 0)$ 设在源上（带准直孔时在准直孔出口面中心，装置里各 `gap` 从准直孔出口面算起），$z$ 轴沿束流指向下游，单位 `um`。从 `"source"`（$z = 0$）起沿 `along_beam` 依次按厚度与 `gap` 累加得到每一项的起始世界 $z$ 坐标 $z_i$（物体为前端面，槽位为旋转后包围盒的最小世界 $z$）：每个槽位建一个以槽位名命名的有源层逻辑体（单器件槽位名为 `"Device"`）和灵敏层以外各层的逻辑体（见 [探测器组件](../components/device.md)，只记录有源层里的沉积），按 `facing`（`"upstream"` 朝源或 `"downstream"` 绕 $y$ 轴翻转 $180^\circ$ 朝下游）、`offset`、`rotation_x`、`rotation_y` 与 `rotation_z` 放置；多槽位装置中源不能倾斜（`angle` 须为 `0`），`toy_mip` 源的径迹从世界原点 `(0, 0, 0)` 沿 $+z$ 出发，按各槽位有源盒内的径迹长度计算沉积，不能给 `start`、`end`、`position_range_um`。
