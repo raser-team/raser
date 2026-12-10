@@ -589,6 +589,8 @@ def project_of(target):
     device; else that of the
     name, work/<name>, examples/<name> or ./<name>, but work/<name> for an
     example without a field of its own: nothing is written into examples/."""
+    if target is None:
+        return paths.infer_project_root(None)
     if paths.is_path_input(target):
         return paths.infer_project_root(target)
     explicit = os.environ.get("RASER_PROJECT_PATH")
