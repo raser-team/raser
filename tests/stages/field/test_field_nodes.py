@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -449,7 +448,7 @@ def test_the_view_of_an_experiment_links_the_field_node_of_each_point_and_names_
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(workflow, "_commit", lambda: "abc")
     monkeypatch.setattr(workflow, "device_json", lambda name: {"det_name": name, "bias": {"voltage": 200.0}})
-    monkeypatch.setitem(sys.modules, "raser.core.seeding", SimpleNamespace(seed_generators=lambda seed: None))
+    monkeypatch.setattr("raser.core.seeding.seed_generators", lambda seed: None)
     monkeypatch.setattr(
         workflow, "_own_process", lambda flow, kwargs, words: workflow._run_job(flow, {**kwargs, "job_dir": words[-1]})
     )
