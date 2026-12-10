@@ -395,12 +395,13 @@ def test_a_project_folder_without_device_json_reads_as_its_signal_experiment(tmp
         ("not-a-workflow dummy", "", "is not a workflow"),
         ("not-a-workflow dummy", "signal", "is not a workflow"),
         # a registered workflow two folders deep would put the project above
-        ("telescope taichu_v1", "", "is not the signal experiment of"),
+        ("nested bench", "", "is not the signal experiment of"),
     ],
 )
 def test_a_signal_config_of_no_workflow_or_another_project_is_refused(
-    tmp_path, workflow, inside, refusal
+    tmp_path, monkeypatch, workflow, inside, refusal
 ):
+    monkeypatch.setitem(readout.WORKFLOWS, "nested bench", object())
     # `raser new --from HEPHY-SiC-AC-LGAD`, with the workflow of its signal changed
     project = tmp_path / "parent" / "project"
     (project / "signal").mkdir(parents=True)
