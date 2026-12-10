@@ -83,13 +83,13 @@ raser analysis examples/HPK-Si-PiN/signal
 ]
 ```
 
-对应的 `examples/HPK-Si-PiN/signal/analysis/trend.png` 如下：
+下面另附一次独立运行（用 `raser new --from HPK-Si-PiN work/my-PiN` 复制示例，仅改 `field.voltage` 为 `[100, 200]`、保持默认每点 `1` 个作业 `200` 事例，运行 `raser signal my-PiN --seed 12345`，并非上面 `400` 事例 `--seed 1` 的 `points.json` 节选）得到的 `work/my-PiN/signal/analysis/trend.png`：
 
 ![HPK-Si-PiN 电荷收集效率与时间分辨随偏压变化](../../images/analysis/trend-HPK-Si-PiN.png)
 
-`100 V` 与 `200 V` 两个偏压点的电荷收集效率（左）与各 `CFD` 通道时间分辨（右）对比图。
+`100 V` 与 `200 V` 两个偏压点（每点 `200` 事例、`--seed 12345`）的电荷收集效率（左：`0.9423 ± 0.0087` 与 `0.9430 ± 0.0087`）与各 `CFD` 通道时间分辨（右：`CFD30` 为 `44.8 ps` 与 `32.3 ps`；浅灰竖虚线标出真实偏压，各通道在其两侧对称横向错开以缓解误差棒横向叠压）对比图。
 
-同样的条件下还写出 `energy_resolution.png`、`energy_resolution.pdf`：左图收集电荷、右图读出幅度，各画 `resolution`（黑色圆点实线）与 `core_resolution`（蓝色方点虚线）随扫描变量的变化。上面例子的 `points.json` 每行也带 `energy_resolution`，节选中未列出。
+在前述 `trend.png` 的触发条件（单一数值扫描变量且多于 `1` 个有结果的点）下，还写出 `energy_resolution.png`、`energy_resolution.pdf`：左图收集电荷、右图读出幅度，各画 `resolution`（黑色圆点实线）与 `core_resolution`（蓝色方点虚线）随扫描变量的变化。前文 `400` 事例示例的 `points.json` 每行也带 `energy_resolution`，节选中未列出。
 
 有结果的扫描点多于 `1` 个时，另写出两张各点叠画的图，一点一条曲线：`currents.png`、`currents.pdf` 是该点全部记录事例的平均感应电流随时间的曲线；`deposited_energy.png`、`deposited_energy.pdf` 是该点全部记录事例在灵敏层内沉积能量的直方图，各点用同一组 `60` 个箱。这两张图不要求变化选项恰有一个数值：曲线名写各点变化选项的取值，变化选项恰有一个且为数值时按它升序、用渐变色。没有记录事例的点没有曲线，所有点都没有时不画这张图。
 
@@ -114,7 +114,7 @@ raser analysis examples/HPK-Si-PiN/signal
 | 能量分辨率最少样本数（字面量） | `2` | 个 | `core/analysis/resolution.py` 的 `fwhm_over_mean`；收集电荷与读出幅度的 FWHM/均值所需的最少样本数 |
 | `MINIMUM_EVENTS` | `20` | 个 | 定义于 `raser.core.analysis.resolution`，在 `timing.py` 的 `time_widths` 调用 `core_width` 时生效；单通道非 `NaN` 样本数及首轮窗口内样本数下限 |
 | 分布图分箱与曲线采样数（字面量） | 效率、幅度与跨点沉积能量直方图 `60` 箱；时间差在 `mean ± 8 * sigma` 内 `64` 箱、`200` 个拟合曲线点、最多 `3 × 4` 子图 | 箱 / 点 / 格 | `plots.py`、`across_points.py`；写死在 `draw_efficiencies`、`draw_amplitudes`、`draw_differences`、`write_signals` 中 |
-| 图像画幅与分辨率（字面量） | 单图 `(6, 4)`、`150 dpi`；时间差 `(16, 10)`、`130 dpi`；跨点图 `(11, 4)`、`150 dpi` | $\text{in}$ / $\text{dpi}$ | `plots.py`、`across_points.py`；导出 PNG 的固定画幅与分辨率 |
+| 图像画幅与分辨率（统一由 `supports/figures` 给出） | 单图 `6 × 4 in`；跨点双图默认 `12 × 4 in`（趋势图超过 `9` 个 `CFD` 通道时按四列图例每行增高 `0.28 in`）；时间差 `3 × 4` 子图 `24 × 12 in`；PNG 均 `200 dpi` | $\text{in}$ / $\text{dpi}$ | `plots.py`、`across_points.py` 通过 `figures.new` 与 `figures.save` 统一设置 |
 
 ### 0 事例作业与缺失文件
 
@@ -157,7 +157,7 @@ raser analysis examples/HPK-Si-PiN/signal
    - 否则调用 `collection_efficiency([event.charge for event in events], [event.pairs for event in events])` 计算电流文件里每个事例的无量纲收集效率，全部作业拼接为一维数组 `efficiencies`（`tables` 为空时返回空数组）。
 3. **记录重建参数并统计效率展宽（`efficiency_spread`）**：若 `tables` 非空，将 `table_setting(tables[0][3])` 写入 `result["reconstruction"]`（两阈值单位 `mV`）。对 `efficiencies` 统计样本数 `count = len(efficiencies)`：
    - 若 `count < 2`，`efficiency_spread` 抛出 `TooFewValues`，消息为 `<count> events in the point, a mean and a spread need at least 2`。`write_point` 捕获后写入 `result["collection"] = {"events": count, "error": str(too_few)}`，向 `missing` 追加 `no efficiency: <too_few>`，并跳过 `efficiency.png`。
-   - 若 `count >= 2`，计算样本标准差 `spread = float(np.std(efficiencies, ddof=1))`、均值 `mean = float(np.mean(efficiencies))` 与均值标准误 `mean_error = spread / np.sqrt(count)`，写入 `result["collection"]`，并调用 `plots.draw_efficiencies` 画出 `efficiency.png`（`60` 箱直方图，均值处画虚线，`150 dpi`）。
+   - 若 `count >= 2`，计算样本标准差 `spread = float(np.std(efficiencies, ddof=1))`、均值 `mean = float(np.mean(efficiencies))` 与均值标准误 `mean_error = spread / np.sqrt(count)`，写入 `result["collection"]`，并调用 `plots.draw_efficiencies` 画出 `efficiency.png`（`60` 箱直方图，均值处画虚线，`200 dpi`）。
 4. **全点 0 事例提前结束**：若 `len(efficiencies) == 0`，写入 `result["timing"] = {"events": 0, "selected": 0, "error": "the jobs recorded no event"}`，向 `missing` 追加 `"no time resolution: the jobs recorded no event"`，写出 `result.json` 并返回 `"; ".join(missing)`。
 5. **提取种子电极时间与真值（`event_times`）**。
    - 定时使用 `hits="signal"` 的波形表。通常按 `selected` 取事例。含 `clusters` 的像素表只取恰有一个团簇的事例，发现多团簇时抛出 `ValueError`。
@@ -195,8 +195,8 @@ raser analysis examples/HPK-Si-PiN/signal
 - 为每个点构造一行记录，包含 `"point"`、每个变化扫描选项的当前值、`"events"`、`"efficiency"`（无 `mean` 时为 `None`）、`"efficiency_error"`（无 `mean_error` 时为 `None`）、`"selected"`，以及 `timing.times` 中每个通道的 `{"sigma68", "sigma", "sigma_error"}`（单位 `s`；有 `times` 时才写时间键），以 2 空格缩进写出 `points.json`。
 - 每行再加 `"energy_resolution"`：对 `charge`、`amplitude` 中有结果（无 `error`）的量，写 `{"resolution", "core_resolution"}`，没有结果的量省略。
 - 判定是否作图：`len(scanned) == 1` 且对所有行均满足 `isinstance(row[scanned[0]], (int, float)) and not isinstance(row[scanned[0]], bool)`。不满足时直接返回。
-- 满足时按 `key = scanned[0]` 升序排列各行，用 `figures.new(1, 2)` 建立 `1 × 2` 画幅：左图筛选 `row["efficiency"] is not None` 的行，以黑色圆点连线和误差棒绘制效率，纵轴 `Charge collection efficiency`；右图筛选 `"ToA" in row` 的行记为 `timed`，若 `timed` 非空则取 `timed[0]` 中所有 `CFD*` 通道名，逐通道绘制 `sigma / figures.UNIT["ps"]` 及误差棒 `sigma_error / figures.UNIT["ps"]`（`ps`），颜色取 `figures.series(通道数, True)`，纵轴 `Time resolution [ps]`，下限设为 `0`；两幅的横轴都写扫描键名本身。存为 `trend.png`、`trend.pdf`。
-- 同一条件下再用 `figures.new(1, 2)` 画 `energy_resolution`：左、右图依次为 `charge`、`amplitude`；每幅取该量有结果的行，以 `resolution`（黑色圆点实线，图例 `FWHM / mean`）与 `core_resolution`（`figures.HISTOGRAM` 色方点虚线，图例 `FWHM / mean of the core`）对扫描键作图，横轴为扫描键名，纵轴 `Energy resolution of the charge` 或 `Energy resolution of the amplitude`，下限设为 `0`，存为 `energy_resolution.png`、`energy_resolution.pdf`。
+- 满足时按 `key = scanned[0]` 升序排列各行，横轴标题由 `scan_axis_label(key)` 按已知数值扫描键写为带单位的物理量（例如 `field.voltage` 写作 `Reverse bias [V]`、`readout.sheet_resistance` 写作 `Sheet resistance [Ω]`，未登记键名原样显示）。用 `figures.new(1, 2)` 建立 `1 × 2` 画幅：左图筛选 `row["efficiency"] is not None` 的行，以黑色圆点连线和误差棒绘制，纵轴由 `collection_label` 按传入各点均值决定（全部不大于 `1 + 10⁻⁶` 时写 `Charge collection efficiency`，存在任一点均值大于 `1 + 10⁻⁶` 时写 `Collected charge per pair`）；右图筛选 `"ToA" in row` 的行记为 `timed`，若 `timed` 非空则取 `timed[0]` 中所有 `CFD*` 通道名，逐通道绘制 `sigma / figures.UNIT["ps"]` 及误差棒 `sigma_error / figures.UNIT["ps"]`（`ps`），颜色取 `figures.series(通道数, True)`，通道数多于 `1` 且扫描点不少于 `2` 时以相邻扫描点最小间距的 `±14%` 对称横向错开各通道以缓解横向叠压（并在真实扫描值处画浅灰竖虚线、留 `25%` 边距；扫描点不多于 `8` 个时直接将横轴刻度设在各真实扫描值上），纵轴 `Time resolution [ps]`、下限 `0`，上限按所有有限中心值及有限 `sigma + |sigma_error|` 确定（`NaN`/`Inf` 误差不截断有限点）；通道数不超过 `9` 时留 `38%` 顶空将至多三列图例置于顶部居中，通道数多于 `9` 时按图例行数同步增高画幅、留 `8%` 顶空并将四列图例置于坐标轴上方外侧以避免遮挡误差棒或压缩数据区。存为 `trend.png`、`trend.pdf`。
+- 同一条件下再用 `figures.new(1, 2)` 画 `energy_resolution`：左、右图依次为 `charge`、`amplitude`；每幅取该量有结果的行，以 `resolution`（黑色圆点实线，图例 `FWHM / mean`）与 `core_resolution`（`figures.HISTOGRAM` 色方点虚线，图例 `FWHM / mean of the core`）对扫描键作图，横轴同为 `scan_axis_label(key)`，纵轴 `Energy resolution of the charge` 或 `Energy resolution of the amplitude`，下限设为 `0`，存为 `energy_resolution.png`、`energy_resolution.pdf`。
 - 再调用 `write_signals(done, done_jobs, folder)`（`done_jobs` 为各点的作业列表）画 `currents` 与 `deposited_energy`，不要求变化选项恰有一个。曲线名是各变化选项的 `<键> = <值>` 用 `, ` 连接（没有变化选项时用点名）；变化选项恰有一个且取值均为非布尔数值时，按它升序并取 `figures.series(点数, True)` 的渐变色，否则保持点的顺序、取 `figures.series(点数, False)` 的颜色。
   - `currents`：对每点调用 `mean_current(jobs)`。对每个作业经 `job_file(folder, index, "current")` 读 `current.h5`，返回 `None` 的 `0` 事例作业跳过，作业之间 `dt` 不同时抛出 `ValueError: <path>: time bins of <dt> s, those of the other jobs are <step> s wide`。每个事例的电流取各电极电流之和（$\text{A}$）。公共时间轴的箱中心为 `start + (j + 0.5) * dt`（$\text{s}$，自 primary 产生起算），`start` 为全点最早的事例 `t0`。一个事例的 `t0` 比 `start` 迟 $p = (t_0 - \text{start})/\text{dt}$ 个箱，$p$ 先舍入到 $10^{-9}$ 个箱，使整数箱的偏移不受浮点误差影响，再记 $i = \lfloor p \rfloor$、$f = p - i$，它的第 $k$ 箱电流 $c_k$ 按重叠比例分给公共轴的第 $i + k$ 箱（$(1 - f)\,c_k$）与第 $i + k + 1$ 箱（$f\,c_k$），事例的总电荷不变。事例没有的箱电流为 $0$，该事例仍计入分母：平均电流是各事例叠加之和除以该点记录事例数。没有记录事例的点没有曲线，没有曲线时不画图。横轴 `Time [ns]`，纵轴 `Mean induced current [μA]`。
   - `deposited_energy`：对每点调用 `event_energies(jobs)`，读 `deposit.h5`，每个记录事例取全部沉积步 `e` 之和（$\text{MeV}$；该文件只含灵敏层内的沉积，多器件时各器件相加），乘 `KEV_PER_MEV` 换为 $\text{keV}$。事例数为 `0` 的点没有曲线，没有曲线时不画图。用 `np.histogram_bin_edges` 在全部点的全部事例上取 `60` 个等宽箱的边界，各点以同一组边界画 `histtype="step"` 的直方图，图例 `<曲线名>: <N> events`。横轴 `Deposited energy [keV]`，纵轴 `Events`。
@@ -309,11 +309,11 @@ raser analysis examples/HPK-Si-PiN/signal
 
 | 文件路径 | 生成条件 | 内容 | 坐标单位 |
 | --- | --- | --- | --- |
-| `points/<点名>/analysis/plots/efficiency.png`、`.pdf` | 事例数 $\ge 2$ | 全部事例电荷收集效率的 `60` 箱直方图、均值黑色虚线；图例写事例数 `<N> events` 与均值 `mean <均值>` | 横轴 `Charge collection efficiency`（无量纲），纵轴 `Events` |
+| `points/<点名>/analysis/plots/efficiency.png`、`.pdf` | 事例数 $\ge 2$ | 全部事例每沉积对收集电荷（无增益时即电荷收集效率）的 `60` 箱直方图、均值黑色虚线；图例写事例数 `<N> events` 与均值 `mean <均值>` | 横轴 `Charge collection efficiency`（存在任一事例值大于 `1 + 10⁻⁶` 时为 `Collected charge per pair`，均无量纲），纵轴 `Events` |
 | `points/<点名>/analysis/plots/amplitude.png`、`.pdf` | 事例数 $\ge 1$ | 选中事例基线以上脉冲幅度的 `60` 箱直方图、`amplitude_threshold` 黑色虚线；图例写选中数与总事例数 `<n> of <N> events` 和阈值 `threshold <阈值> mV` | 横轴 `Amplitude [mV]`，纵轴 `Events` |
 | `points/<点名>/analysis/plots/time_difference.png`、`.pdf` | `timing.times` 全部算出 | 最多 `3 × 4` 子图展示 `ToA`、`CoG` 与前 `10` 个 `CFD*` 通道相对 `truth` 的时间差分布（`mean ± 8 * sigma` 分 `64` 箱）、末轮拟合窗口阴影与黑色截断高斯拟合曲线；每幅小标题写通道名，左上角写 `sigma68`、`sigma` 与窗内事例数；多位置定时实验的 $\Delta t$ 每个子图叠画 S + B（全部被记录事例）、S、B 三条分布（图例写各自事例数），拟合曲线画 S 的，相对 `truth` 的分布只用 S | 横轴 `<通道名> - truth [ps]`，纵轴 `Events` |
 | `points/<点名>/analysis/plots/resolution_of_fraction.png`、`.pdf` | `timing.times` 全部算出 | 各 `CFD*` 通道的截断高斯拟合 `sigma`（黑色实心圆，带误差棒）与 `sigma68`（黑色空心方块）随恒比比例变化 | 横轴 `CFD fraction`（无量纲），纵轴 `Time resolution [ps]` |
-| `<实验文件夹>/analysis/trend.png`、`.pdf` | 有结果的扫描点多于 `1` 个、变化选项恰有 `1` 个且取值均为非布尔数值 | 按扫描变量升序绘制左右双图：左图为收集效率及误差棒，右图为各 `CFD*` 通道的 `sigma` 及误差棒，每个通道一条线 | 横轴为扫描选项名；左图纵轴 `Charge collection efficiency`，右图纵轴 `Time resolution [ps]` |
-| `<实验文件夹>/analysis/energy_resolution.png`、`.pdf` | 同 `trend` | 按扫描变量升序，左图收集电荷、右图读出幅度，各画 `resolution`（黑色圆点实线）与 `core_resolution`（蓝色方点虚线）；缺该量结果的点在该幅中省略 | 横轴为扫描选项名；纵轴 `Energy resolution of the charge`、`Energy resolution of the amplitude`（无量纲，下限 `0`） |
+| `<实验文件夹>/analysis/trend.png`、`.pdf` | 有结果的扫描点多于 `1` 个、变化选项恰有 `1` 个且取值均为非布尔数值 | 按扫描变量升序绘制左右双图：左图为收集效率或每沉积对收集电荷及误差棒，右图为各 `CFD*` 通道的 `sigma` 及误差棒（多通道对称横向错开以缓解横向叠压，≤9 通道图例置顶部留白区、>9 通道置轴上方外侧），每个通道一条线 | 横轴为已知物理量与单位（如 `Reverse bias [V]`），未登记键写原键名；左图纵轴 `Charge collection efficiency`（存在任一点均值大于 `1 + 10⁻⁶` 时为 `Collected charge per pair`），右图纵轴 `Time resolution [ps]` |
+| `<实验文件夹>/analysis/energy_resolution.png`、`.pdf` | 同 `trend` | 按扫描变量升序，左图收集电荷、右图读出幅度，各画 `resolution`（黑色圆点实线）与 `core_resolution`（蓝色方点虚线）；缺该量结果的点在该幅中省略 | 横轴同 `trend`；纵轴 `Energy resolution of the charge`、`Energy resolution of the amplitude`（无量纲，下限 `0`） |
 | `<实验文件夹>/analysis/currents.png`、`.pdf` | 有结果的扫描点多于 `1` 个，且至少一个点有记录事例 | 每个点一条曲线：该点全部记录事例的平均感应电流（各电极电流之和，对事例取平均）随时间；输入为各作业 `current` 节点里的 `current.h5`；没有记录事例的点省略 | 横轴 `Time [ns]`（自 primary 产生起算，箱中心），纵轴 `Mean induced current [μA]` |
 | `<实验文件夹>/analysis/deposited_energy.png`、`.pdf` | 有结果的扫描点多于 `1` 个，且至少一个点有记录事例 | 每个点一条阶梯直方图：该点全部记录事例在灵敏层内的沉积能量分布，各点同用 `60` 个箱；输入为各作业 `deposit` 节点里的 `deposit.h5`；图例 `<曲线名>: <N> events`；没有记录事例的点省略 | 横轴 `Deposited energy [keV]`，纵轴 `Events` |

@@ -13,7 +13,7 @@ Figures drawn with ROOT save an extra `.root` copy containing the canvas itself,
 
 ## Dimensions and Fonts
 
-- A single panel is 6 × 4 inches, and its `.png` is 1200 × 800 pixels; a ROOT canvas is likewise 1200 × 800 pixels. When multiple panels are arranged side by side, each panel remains 6 × 4 inches and the full figure is scaled by rows and columns.
+- A single panel has a nominal size of 6 × 4 inches (nominally 1200 × 800 pixels at 200 dpi; matplotlib saves with `bbox_inches="tight"`, so actual pixel dimensions vary slightly); a ROOT canvas is likewise 1200 × 800 pixels. When multiple panels are arranged side by side, each panel defaults to 6 × 4 inches and the full figure is scaled by rows and columns (tall outside legends may expand figure height).
 - Sans-serif fonts: matplotlib uses the default DejaVu Sans, and ROOT uses Helvetica (font code 43, size in pixels). Axis titles are 12 pt; tick labels and legends are 10 pt.
 - Figures carry no overall suptitle; what a figure shows is described by its filename and the caption in the documentation. When multiple panels are arranged side by side, each panel may have a one-line subtitle naming only the quantity distinguishing the panels, such as `CFD 30%`.
 - Ticks point inward on all four sides; legends have no frame; ROOT does not draw statistics boxes.
@@ -110,11 +110,11 @@ Each stage draws at least the figures listed below. "Per-event" figures are draw
 | digitizer | `samples_<event>` | Analog waveform overlaid with digitized samples | Per event |
 | trigger | `trigger_amplitude` | Amplitude distributions of recorded and discarded events, with the trigger threshold drawn | One per node |
 | reconstruction | `features_<event>` | Rising-edge section of the digital waveform, annotated with baseline, amplitude, ToA on the threshold line, and the CFD time of each fraction in `reconstruction.fractions` (drawn as points on the edge, labelled with the fraction) | Per event |
-| analysis | `efficiency` | Charge collection efficiency distribution, with a dashed line at the mean | One per scan point |
+| analysis | `efficiency` | Charge collection efficiency distribution (labelled `Collected charge per pair` when any event value exceeds `1 + 10⁻⁶`), with a dashed line at the mean | One per scan point |
 | analysis | `amplitude` | Amplitude distribution of recorded events, with a dashed line at the amplitude threshold | One per scan point |
 | analysis | `time_difference` | Distribution and truncated-Gaussian fit of timestamp minus true time for each timing method, one panel per method | One per scan point |
 | analysis | `resolution_of_fraction` | Time resolution versus CFD fraction | One per scan point |
-| analysis | `trend` | Left: charge collection efficiency versus scan quantity; right: time resolution of each timing method versus scan quantity | One per experiment, drawn when scanning a single numeric quantity |
+| analysis | `trend` | Left: charge collection efficiency (labelled `Collected charge per pair` when any scan-point mean exceeds `1 + 10⁻⁶`) versus scan quantity; right: time resolution of each `CFD*` channel versus scan quantity | One per experiment, drawn when scanning a single numeric quantity |
 
 ## Usage
 
