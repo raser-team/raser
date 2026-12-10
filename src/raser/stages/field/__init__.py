@@ -487,8 +487,10 @@ def _solved_as(options, device):
     them under their bare names. Each bias is a node of its own."""
     my_d = signal_device(_effective_device(options, device))
     voltage, flux = options.get("voltage"), options.get("irradiation_flux")
+    if voltage is None:
+        voltage = my_d.voltage
     return {
-        "voltage": float(my_d.voltage if voltage is None else voltage),
+        "voltage": None if voltage is None else float(voltage),
         "irradiation_flux": float(my_d.irradiation_flux if flux is None else flux),
         "mode": options.get("mode"),
         "bandgap_narrowing": my_d.bandgap_narrowing,
