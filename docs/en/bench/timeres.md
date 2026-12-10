@@ -35,7 +35,7 @@ Eq. (2) is implemented by [`stages/analysis`](../stages/analysis.md) calling `co
 
 ### `time_resolution` Setup Geometry
 
-By default, `timeres` loads the Geant4 setup `time_resolution` (`src/raser_bench/timeres/components/g4setup/time_resolution.py`, see [energy deposition components (`components/deposit`)](../components/deposit.md)). The world material is vacuum `"G4_Galactic"`, centered at the midpoint of the `along_beam` line with half-side at least `WORLD_HALF_SIDE = 25000` $\mu\text{m}$. The setup's `source` block is `{"name": "decay/Sr90"}`, and this $\beta$ source carries a copper collimator (`par_radius = 0`; see [`../components/deposit.md`](../components/deposit.md)), so the world coordinate origin $(0, 0, 0)$ lies at the center of the collimator exit plane, the $z$ axis points downstream along the collimator bore axis, the collimator body lies on the $z < 0$ side.
+By default, `timeres` loads the Geant4 setup `time_resolution` (`src/raser_bench/timeres/components/g4setup/time_resolution.py`, see [energy deposition components (`components/deposit`)](../components/deposit.md)). The world material is vacuum `"G4_Galactic"`, centered at the midpoint of the `along_beam` line with half-side at least `WORLD_HALF_SIDE = 25000` $\mu\text{m}$. The setup's `source` block is `{"name": "decay/Sr90"}`: current `decay/Sr90` uses `par_radius = 2500` $\mu\text{m}$ and `par_cone = 15^\circ` (without `collimator`), with the world coordinate origin $(0, 0, 0)$ at the source plane; the copper-collimated `decay/Sr90` (`par_radius = 0`, origin at the center of the collimator exit plane, $z$ axis downstream along the bore axis, collimator body on the $z < 0$ side; see [`../components/deposit.md`](../components/deposit.md)) is planned and not yet implemented in the current code.
 
 The setup uses `along_beam` to arrange, starting from the source along $+z$, an aluminum foil `Al`, the reference device (slot `ref`), an upper PCB `pcb1` with a centered circular hole, the DUT (slot `dut`), and a lower PCB `pcb2` with a centered circular hole:
 
@@ -56,8 +56,8 @@ Geant4 fully simulates energy deposition, multiple scattering, and secondary par
 
 | Item (in Order Along Beam) | Type | Material and Density | Gap to Preceding Item `gap` ($\mu\text{m}$) | Transverse Size `size[0] × size[1]` ($\mu\text{m}$) | Thickness `size[2]` or $l_z + t$ ($\mu\text{m}$) | Centered Hole `hole` ($\mu\text{m}$) |
 | --- | --- | --- | --- | --- | --- | --- |
-| `"source"` (`decay/Sr90`) | Source | — | — | Collimator exit plane (`par_radius = 0` in source) | `0` | None |
-| `Al` | Surrounding object (`box`) | `"G4_Al"` | `1990` (measured from collimator exit) | $5000 \times 5000$ | `10` | None |
+| `"source"` (`decay/Sr90`) | Source | — | — | Current disk of `par_radius = 2500` $\mu\text{m}$ (`par_cone = 15^\circ`); planned collimator exit plane (`par_radius = 0`, planned and not yet implemented in the current code) | `0` | None |
+| `Al` | Surrounding object (`box`) | `"G4_Al"` | `1990` (measured from source plane; from collimator exit once planned collimator support is implemented) | $5000 \times 5000$ | `10` | None |
 | Reference device (slot `ref`, default `HPK-Si-LGAD`) | Device (active layer and other layers) | From device file | `0` (flush) | From device file ($l_{x,\text{ref}} \times l_{y,\text{ref}}$) | From device file (active layer $l_{z,\text{ref}}$ plus other layers $t_{\text{ref}}$) | None |
 | `pcb1` | Surrounding object (`box`) | `"SiO2"` (`Si:O = 1:2`, `2.2 g/cm^3`) | `0` (flush) | $20000 \times 20000$ | `1500` | `500` |
 | DUT (slot `dut`, given on CLI) | Device (active layer and other layers) | From device file | `500` | From device file ($l_x \times l_y$) | From device file (active layer $l_z$ plus other layers $t$) | None |
