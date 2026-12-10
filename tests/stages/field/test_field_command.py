@@ -136,9 +136,10 @@ def test_a_field_is_out_of_date_for_what_its_solve_read_its_flux_and_its_setting
         field.outdated(old, _record(lambda device: device.update(capacitance_pF=9.9)))
         is None
     )
+    # The bias of the device is the bias of a record that gives none.
     assert (
         field.outdated(old, _record(lambda device: device["bias"].update(voltage=1.0)))
-        is None
+        == "another voltage"
     )
     assert "doping.Donors" in field.outdated(
         old, _record(lambda device: device["doping"].update(Donors="1e18"))

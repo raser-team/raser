@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 import shutil
@@ -133,16 +132,9 @@ def test_explicit_relative_path_resolves_against_cwd_while_project_env_wins(
         project_q / "device.json",
     )
     for folder in (project_p / "field", project_q / "field"):
-        (folder / "config.json").write_text(
-            json.dumps(
-                {
-                    "workflow": "field",
-                    "device": "HPK-Si-PiN",
-                    "set": {"mode": "full", "irradiation_flux": None},
-                    "scan": {},
-                }
-            ),
-            encoding="utf-8",
+        shutil.copyfile(
+            repo_root / "examples" / "HPK-Si-PiN" / "field" / "config.json",
+            folder / "config.json",
         )
 
     monkeypatch.chdir(project_p)

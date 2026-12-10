@@ -33,6 +33,7 @@ from raser.lifecycle.workflow import WORKFLOWS
 from raser.lifecycle.workflow import Workflow
 from raser.lifecycle.workflow import active_project_root
 from raser.lifecycle.workflow import execute
+from raser.lifecycle.workflow import flat
 from raser.lifecycle.workflow import make_shared
 from raser.lifecycle.workflow import of_run
 from raser.lifecycle.workflow import read_config
@@ -42,7 +43,7 @@ from raser.supports.paths import project_root_context
 
 # The settings of the field a first `raser field <device>` writes into its
 # config.json, those of the examples: solved in full, at the flux of the device.
-FIRST_SETTINGS = {"mode": "full", "irradiation_flux": None}
+FIRST_SETTINGS = {"field.mode": "full", "field.irradiation_flux": None}
 
 
 def signal_device(device: dict, device_name: str | Path | None = None) -> Detector:
@@ -475,26 +476,48 @@ def _parts(kwargs):
     return None
 
 
+def _solved_as(options, device):
+    """The settings of a record as its solve takes them: the bias and the
+    irradiation flux, those of the device where the record gives none, as
+    a record written before the field settings were sections does not give
+    the bias; the mode; the bandgap narrowing of the device with the
+    record's override, so that an override left out and one of null are
+    the same where the device has none; the field settings an experiment
+    has of its own, none where the record gives none. Such a record gives
+    them under their bare names. Each bias is a node of its own."""
+    my_d = signal_device(_effective_device(options, device))
+    voltage, flux = options.get("voltage"), options.get("irradiation_flux")
+    if voltage is None:
+        voltage = my_d.voltage
+    return {
+        "voltage": None if voltage is None else float(voltage),
+        "irradiation_flux": float(my_d.irradiation_flux if flux is None else flux),
+        "mode": options.get("mode"),
+        "bandgap_narrowing": my_d.bandgap_narrowing,
+        "own": options.get("own") or {},
+    }
+
+
 def outdated(old, record):
     """What makes the field of an earlier solve out of date, or None: another
-    flux, other settings in the device file, or a change in what the solve
-    read from the device."""
-    old_core = {key: value for key, value in old["options"].items() if key != "bandgap_narrowing"}
-    rec_core = {key: value for key, value in record["options"].items() if key != "bandgap_narrowing"}
-    if differ := sorted(key for key in {*old_core, *rec_core} if old_core.get(key) != rec_core.get(key)):
-        return "other settings: " + ", ".join(differ)
-    device = _effective_device(record["options"], record["files"]["device"])
-    before = _effective_device(old["options"], old["files"]["device"])
+    flux, mode or bandgap narrowing as the solve takes them, other
+    settings in the device file, or a change in what the solve read from the
+    device."""
+    options = flat(WORKFLOW, record["options"], "field")
+    before_options = flat(WORKFLOW, old["options"], "field")
+    device = _effective_device(options, record["files"]["device"])
+    before = _effective_device(before_options, old["files"]["device"])
+    try:
+        old_settings = _solved_as(before_options, old["files"]["device"])
+    except ValueError:
+        return "the earlier run recorded an invalid device configuration"
+    now = _solved_as(options, record["files"]["device"])
+    if differing := [key for key in now if now[key] != old_settings[key]]:
+        return "another " + ", ".join(differing)
     if device.get("field") != before.get("field"):
         return 'other settings under "field" in the device file'
     my_d = signal_device(device)
-    try:
-        old_d = signal_device(before)
-    except ValueError:
-        return "the earlier run recorded an invalid device configuration"
     if "read" not in old:
-        if my_d.bandgap_narrowing != old_d.bandgap_narrowing:
-            return "another bandgap_narrowing"
         return None  # nothing was solved yet
     is_imported = record.get("settings", {}).get("imported") is not None
     if not is_imported and not _models_recorded(old["read"]):
@@ -539,11 +562,34 @@ def settings(kwargs):
     return result
 
 
+def _one_bias_and_a_mode(options, files, left_out):
+    """Before any job, a dry run too: the field of a point has a mode, and
+    its bias is given once; field.device.bias.voltage is the bias that
+    field.voltage gives, and two values of it would solve one of them."""
+    if options.get("field.mode") is None:
+        raise ValueError("config.json has no field.mode")
+    inside = options.get("field.device.bias.voltage")
+    if inside is not None and float(inside) != float(options["field.voltage"]):
+        raise ValueError(
+            f"field.voltage {options['field.voltage']:g} and field.device.bias.voltage {float(inside):g} "
+            "are both the bias of the device: give it once, as field.voltage or -bias"
+        )
+
+
 WORKFLOW = Workflow(
     name="field",
     job=solve,
     command=job_command,
-    keys=("irradiation_flux", "mode"),
+    keys=("field.voltage", "field.irradiation_flux", "field.mode", "field.bandgap_narrowing", "field.own"),
+    optional=("field.bandgap_narrowing", "field.own"),
+    # field.own: the field settings an experiment has of its own, as one
+    # object, which only a field solved for its points is handed.
+    internal=("field.own",),
+    sections=("field",),
+    scanned=("field",),
+    slots={"field.device": "device"},
+    in_file={"field.voltage": "device.bias.voltage"},
+    validate=_one_bias_and_a_mode,
     seeds=False,
     outdated=outdated,
     settings=settings,
@@ -571,6 +617,22 @@ def _refuse_experiment_import(kwargs, folder):
             f"asks for and does not take {' '.join(given)}; import a TCAD field directly with "
             "`raser field <device> -ext=<file>`"
         )
+
+
+def _direct_settings(kwargs):
+    """The direct options of `raser field <device>` as settings of its
+    field section, over those of its config.json for this run: -bias is
+    field.voltage, -irr field.irradiation_flux, --mode field.mode."""
+    given = {
+        address: kwargs[option]
+        for option, address in (
+            ("bias", "field.voltage"),
+            ("irradiation_flux", "field.irradiation_flux"),
+            ("mode", "field.mode"),
+        )
+        if kwargs.get(option) is not None
+    }
+    return {**kwargs, **given}
 
 
 def project_of(target):
@@ -646,7 +708,17 @@ def run(kwargs):
             if not paths.is_path_input(target):
                 # A device by its name: a field without a config.json gets one.
                 kwargs["_first_settings"] = FIRST_SETTINGS
-        return execute(WORKFLOW, kwargs)
+            if kwargs.get("input") is not None:
+                # One TCAD file is one bias, that of the file on the electrode
+                # the device is biased on, as config.json may set it: the run
+                # has that bias alone, whatever field.voltage would scan.
+                from raser.core.field import tcad
+
+                written = read_config(WORKFLOW, project_path("field")).get("set", {})
+                electrode = written.get("field.device.bias.electrode") or device["bias"]["electrode"]
+                bias = tcad.bias_of(kwargs["input"], electrode, kwargs["bias"])
+                kwargs = {**kwargs, "bias": bias}
+        return execute(WORKFLOW, _direct_settings(kwargs))
     config = json.loads((folder / "config.json").read_text())
     words = config["workflow"].split()
     if words == WORKFLOW.words:
@@ -736,51 +808,48 @@ def view(options, files, iv_only=False):
 
 def start(kwargs, options, files, iv_only=False):
     """`raser field <device> -bias <bias of the point>` for a field that is
-    not ready, at the flux of the point in a folder of its own when that is
-    not the device's; as jobs on the cluster when the command has -b. With
-    `iv_only` the field and its IV alone, -iv; the field settings the
-    experiment has of its own, options["own"], are handed as one object."""
+    not ready, of the device file of the point, at the flux of the point;
+    its run in a folder of its own, named by all its job reads; as jobs on
+    the cluster when the command has -b. With `iv_only` the field and its IV
+    alone, -iv; the field settings the experiment has of its own,
+    options["own"], are handed as one object, field.own."""
     device = _effective_device(options, files["device"])
     my_d = signal_device(device)
     if options.get("mode") is None:
         raise ValueError("config.json has no field.mode")
-    # Every setting of the field is given: its config may hold none.
+    # Every setting of the field is given, and the device whole as this
+    # point resolved it: the field's own config.json gives none of them.
     words = ["field", device["det_name"], "-bias", str(my_d.voltage), "--mode", options["mode"]]
     if iv_only:
         words.append("-iv")
     parser = argparse.ArgumentParser(prog="raser")
     register(parser.add_subparsers(dest="_command"))
-    field_kwargs = vars(parser.parse_args(words))
-    # The flux, effective bandgap_narrowing, and what the point changed in the
-    # device file are handed as values via overlay so standalone field/config.json
-    # cannot override what the calling experiment requested.
-    overlay: dict[str, dict] = {"scan": {}, "set": {"bandgap_narrowing": my_d.bandgap_narrowing}}
+    field_kwargs = _direct_settings(vars(parser.parse_args(words)))
     flux = _flux_of_run(my_d, options)
-    if flux != float(my_d.irradiation_flux):
-        overlay["scan"]["irradiation_flux"] = [flux]
-    else:
-        overlay["set"]["irradiation_flux"] = None
-    # What the point changed in the device file, the field is solved for too,
-    # in a folder of its own; the bias is -bias.
-    for address in sorted(key for key in options if key.startswith("device.") and key != "device.bias.voltage"):
-        overlay["scan"][address] = [options[address]]
+    other_flux = flux != float(my_d.irradiation_flux)
+    overlay: dict[str, dict] = {
+        "set": {"field.irradiation_flux": flux if other_flux else None},
+        "files": {"device": device},
+    }
     own = options.get("own") or {}
     if own:
-        overlay["set"]["own"] = own
+        overlay["set"]["field.own"] = own
     # jobs=1: each field is solved in a process of its own, as devsim holds
     # one device a process, and the command of the experiment never loads it.
     field_kwargs.update(
         batch=kwargs["batch"],
         mem=kwargs["mem"],
         jobs=1,
-        _argv=None if overlay["scan"] or own else words,
+        _argv=None if other_flux or own else words,
         _entry_command_prefix=("field",),
         overlay=overlay,
+        # the config.json of the field, where there is none: that of `raser field <device>`
+        _first_settings=FIRST_SETTINGS,
         # the command of the experiment, which the field job starts again when it is done
         _waiting=kwargs.get("_waiting"),
     )
     extra = ", ".join(
-        [*(f"{key}={values[0]!r}" for key, values in overlay["scan"].items()), *(f"{key}={value!r}" for key, value in own.items())]
+        [*([f"field.irradiation_flux={flux!r}"] if other_flux else []), *(f"{key}={value!r}" for key, value in own.items())]
     )
     print("solving the field first: " + " ".join(["raser", *words]) + (f" ({extra})" if extra else ""))
     # The point is this experiment's, not one of the field's own scans.

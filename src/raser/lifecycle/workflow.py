@@ -36,6 +36,8 @@ from raser.supports.paths import project_root_context
 
 
 WORKFLOWS: dict = {}  # the workflows that have a command, by name
+# The sections of a config.json written in sections, in the order it holds them.
+SECTIONS = ("field", "deposit", "current", "readout", "digitizer", "trigger", "reconstruction", "analysis")
 
 
 class Running(SystemExit):
@@ -180,6 +182,13 @@ class Workflow:
     # Settings only this experiment has, beside those of its stages: its
     # config.json writes them like the others, and one missing is told.
     own_keys: tuple = ()
+    # Settings a config.json may leave out: one left out is not there at all,
+    # which is not null, so that a page may give the two different meanings.
+    # A written config.json holds one when it is there, null too.
+    optional: tuple = ()
+    # Settings a config.json does not hold: only a run made for a point of
+    # another experiment (execute with register=False) is handed them.
+    internal: tuple = ()
     # The slots that only record the energy deposited in them, Slot.direct_edep:
     # the device file of each says "direct_edep": true, and only theirs do.
     direct_edep: frozenset = frozenset()
@@ -300,9 +309,13 @@ def active_project_root(
 def execute(workflow, kwargs, register=True):
     """Run the points of an experiment that a command asks for.
 
-    register=False runs only the points the command itself gives, not the
-    scans of the config, and leaves config.json as it is; a config made now
-    holds only what names the experiment. The command line has no such
+    register=False runs only the point the command itself gives, with the
+    settings of its options and overlay and none of the scans of the config;
+    a config made now names the experiment and sets nothing. One that the
+    overlay hands its files whole under "files" takes nothing of config.json
+    and does not read it: it writes the one of `_first_settings` only where
+    there is none, and its folder is named by all it runs with, so that runs
+    with other inputs never share one. The command line has no such
     switch: a shared slice that a point of another experiment needs, such
     as its field, is made so, and the experiment of the shared slice does
     not take that point for one of its own."""
@@ -330,8 +343,11 @@ def execute(workflow, kwargs, register=True):
     if workflow.device:
         identity["device"] = kwargs["det_name"]
     root = Path(workflow.folder(kwargs)) if workflow.folder else Path.cwd()
-    config = _read(root / "config.json")
-    if not workflow.folder and any(config.get(key) != value for key, value in identity.items()):
+    # A run handed its files whole takes nothing of the config.json of its
+    # folder, not even to find the folder: it does not read it.
+    handed = not register and bool((kwargs.get("overlay") or {}).get("files"))
+    config = {} if handed else _read(root / "config.json")
+    if not handed and not workflow.folder and any(config.get(key) != value for key, value in identity.items()):
         # An application is one experiment folder, work/<application>; any
         # other experiment is <project>/<command words>.
         root = (
@@ -353,7 +369,8 @@ def execute(workflow, kwargs, register=True):
     project_context = project_root_context(active_project_root(workflow, root, kwargs))
     try:
         with project_context:
-            return _execute(workflow, kwargs, register, root, read_config(workflow, root), identity, release)
+            config = {} if handed else read_config(workflow, root)
+            return _execute(workflow, kwargs, register, root, config, identity, release)
     finally:
         release()
 
@@ -361,30 +378,27 @@ def execute(workflow, kwargs, register=True):
 def _execute(workflow, kwargs, register, root, config, identity, release):
     """execute, from the config of the experiment in `root` on; `release`
     lets go of the lock of the config."""
-    # The settings a command gives an experiment of its own whose config.json
-    # is not there: the config it writes below, once its folders are held.
-    # A config.json made for a shared slice of another experiment holds no
-    # settings: it takes them from these, and is left as it is.
-    first = kwargs.get("_first_settings") if register else None
+    # The settings a command gives an experiment whose config.json is not
+    # there: the config it writes below, once its folders are held.
+    first = kwargs.get("_first_settings")
     made = False
-    if first is not None:
-        path = root / "config.json"
-        if not config and not path.exists() and not path.is_symlink():
-            config, made = {**identity, "set": dict(first), "scan": {}}, True
-        elif config and config.get("set") == {}:
-            scanned = config.get("scan", {})
-            config = {**config, "set": {key: value for key, value in first.items() if key not in scanned}}
+    path = root / "config.json"
+    if first is not None and not config and not path.exists() and not path.is_symlink():
+        config, made = {**identity, "set": dict(first), "scan": {}}, True
     if not config and register:
         raise _no_config(root)
     # The settings and scans another command hands to a run it makes for
-    # itself (register=False), as values; a command gives no overlay.
+    # itself (register=False), as values; a command gives no overlay. Such a
+    # run takes no scan from config.json, and one handed its files whole
+    # nothing of it: the overlay and the options give all its settings.
     overlay = {} if register else (kwargs.get("overlay") or {})
+    own = config if register else {"set": {}, **config, "scan": {}}
     given = {key: kwargs[key] for key in workflow.keys if kwargs.get(key) is not None}
     fixed_here = dict(overlay.get("set", {}))
     scanned_here = set(overlay.get("scan", {}))
     # Only a list is looked up in the files: any other value is told below as before.
     listed = {key for key, value in fixed_here.items() if isinstance(value, list)}
-    held_here = _held_lists(workflow, kwargs, {**config.get("set", {}), **given}, listed)
+    held_here = _held_lists(workflow, kwargs, {**own.get("set", {}), **given}, listed)
     for key, value in fixed_here.items():
         if workflow.sections and key.split(".")[0] not in workflow.scanned:
             continue  # a setting of the analysis names no folder: any value
@@ -413,11 +427,24 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
     given = {**given, **fixed_here}
     # The stages of this run, chosen from the settings before any point is
     # made: all of them, or only those the settings name.
-    workflow = of_run(workflow, {**config.get("set", {}), **given})
-    point_config = config if register else {**config, "scan": {}}
+    workflow = of_run(workflow, {**own.get("set", {}), **given})
     scan, points, asked = _points(
-        workflow, kwargs, point_config, given, overlay_scan=None if register else overlay.get("scan", {})
+        workflow, kwargs, own, given, overlay_scan=None if register else overlay.get("scan", {})
     )
+    if overlay.get("files"):
+        # A run for a point of another experiment: its folder is named by all
+        # its job reads, so that two runs with other inputs, asked by one
+        # command or by two, never write one run.json.
+        command = workflow.command(kwargs) if workflow.command else []
+        renamed = {
+            name: "shared_" + nodes.node_of({"options": points[name][0], "files": points[name][1], "command": command})
+            for name in points
+        }
+        points = {
+            renamed[name]: (options, files, given_here, [renamed[held] for held in held_in], values)
+            for name, (options, files, given_here, held_in, values) in points.items()
+        }
+        asked = [renamed[name] for name in asked]
 
     # The seed folder of this command in every point, and the jobs left in it.
     # Without seeds the point folder itself holds the run, and its one job.
@@ -571,7 +598,10 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
         _close(held)
         raise
     try:
-        _write_config(workflow, root, config, identity, made)
+        if made:
+            _write_config(workflow, root, config)
+        elif not register and not config and not overlay.get("files"):
+            _write_config(workflow, root, {**identity, "set": {}, "scan": {}})
     except BaseException:
         _close(held)
         raise
@@ -697,21 +727,17 @@ def _close(handles) -> None:
             handle.close()
 
 
-def _write_config(workflow, root, config, identity, made=False):
-    """config.json of an experiment that has none: `config` when the command
-    `made` it of the settings it gives; else one that names it and holds no
-    settings, for a run only for a shared slice of another (register=False),
-    whose overlay gives them all."""
-    if config and not made:
-        return
+def _write_config(workflow, root, config):
+    """config.json of an experiment that has none: `config`, which the
+    command made of the settings it gives, or, for a run of register=False
+    that takes the settings of config.json, one that sets nothing."""
     path = root / "config.json"
     if path.exists() or path.is_symlink():
         # An empty config or a link to nothing is the user's: it is not
         # written over.
         raise _no_config(root)
     root.mkdir(parents=True, exist_ok=True)
-    new = config if made else {**identity, "set": {}, "scan": {}}
-    _write(path, written_config(workflow, new))
+    _write(path, written_config(workflow, config))
 
 
 def _no_config(root):
@@ -1383,7 +1409,7 @@ def _points(workflow, kwargs, config, given, overlay_scan=None) -> tuple[dict, d
     if workflow.sections:
         # every setting is there, None where nothing sets it, as config.json holds them:
         # the first command and the ones after it read the same
-        fixed = {**dict.fromkeys(workflow.keys), **fixed}
+        fixed = {**dict.fromkeys(key for key in workflow.keys if key not in workflow.optional), **fixed}
     # Of a group of keys of which one is given, the highest layer that gives
     # one decides; the others of the group from the layers below are left out.
     top_layer = "the command line" if overlay_scan is None else "the overlay"
@@ -1501,7 +1527,10 @@ def _point(workflow, kwargs, options, left_out=()) -> tuple[dict, dict]:
                 )
             files[name] = {"device": device_json(kwargs["det_name"] if device is None else device)}
     elif workflow.device:
-        files["device"] = device_json(kwargs["det_name"])
+        # The device a run for another experiment's point is handed, as that
+        # point resolved it; else the one the command names.
+        handed = (kwargs.get("overlay") or {}).get("files", {}).get("device")
+        files["device"] = device_json(kwargs["det_name"]) if handed is None else json.loads(json.dumps(handed))
     for kind, key in workflow.components.items():
         if _is_idle(key, _idle(workflow)):
             continue  # no slice of that stage in this run reads the file
@@ -2182,7 +2211,11 @@ def read_config(workflow, root) -> dict:
     an experiment written in sections, its settings as "set": address ->
     value, and as "scan": address -> values those of the sections that are
     scanned (Workflow.scanned) whose value is a list. A setting that is not
-    there is null; nothing but its settings is in a section. A slot may hold an object: its
+    there is null, but for an optional one (Workflow.optional), which is
+    then not there; nothing but its settings is in a section, and an
+    internal one (Workflow.internal) is none of them. A section of
+    SECTIONS in which the experiment has no setting, no key and no slot, is
+    an empty object or left out. A slot may hold an object: its
     "name" is the component, its other keys are keys inside the file."""
     raw = _read(Path(root) / "config.json")
     if not raw:
@@ -2195,12 +2228,20 @@ def read_config(workflow, root) -> dict:
                 "upstream stages that do not read a scan share their node automatically, and branched stages draw independent seeds"
             )
         return raw
-    known = {"workflow", "device", "names", *workflow.sections}
+    sections = tuple(dict.fromkeys((*SECTIONS, *workflow.sections)))
+    known = {"workflow", "device", "names", *sections}
     if unknown := sorted(set(raw) - known):
         raise ValueError(
             f"{path}: no {', '.join(unknown)} in a config.json; it holds workflow, device, the sections "
-            f"{', '.join(workflow.sections)} and names"
+            f"{', '.join(sections)} and names"
         )
+    configured = {address.split(".", 1)[0] for address in (*workflow.keys, *workflow.slots)}
+    for section in sections:
+        if section not in configured and section in raw and raw[section] != {}:
+            raise ValueError(
+                f"{path}: {workflow.name} has no settings for {section}; "
+                f"{section} in config.json must be an empty object {{}}"
+            )
     settings: dict = {}
     scan: dict = {}
 
@@ -2221,10 +2262,14 @@ def read_config(workflow, root) -> dict:
                     take(address, inside.pop("name"), section)
                 for below, leaf in _leaves(inside):
                     take(f"{address}.{below}", leaf, section)
-            elif address in workflow.keys:
+            elif address in workflow.keys and address not in workflow.internal:
                 take(address, value, section)
             else:
-                mine = [name.split(".", 1)[1] for name in workflow.keys if name.startswith(section + ".")]
+                mine = [
+                    name.split(".", 1)[1]
+                    for name in workflow.keys
+                    if name.startswith(section + ".") and name not in workflow.internal
+                ]
                 raise ValueError(f"{path}: no {address}; the settings of {section} are {', '.join(mine) or 'none'}")
     # A setting only this experiment has is written like the others: a
     # missing one is not a null that a stage may tell, but a config at fault.
@@ -2235,8 +2280,8 @@ def read_config(workflow, root) -> dict:
             "config.json, like the settings of its stages"
         )
     # A setting that is not written is null: the stage that needs a value of it tells.
-    settings = {**{key: None for key in workflow.keys if key not in scan}, **settings}
-    return {**{key: raw[key] for key in raw if key not in workflow.sections}, "set": settings, "scan": scan}
+    settings = {**{key: None for key in workflow.keys if key not in scan and key not in workflow.optional}, **settings}
+    return {**{key: raw[key] for key in raw if key not in sections}, "set": settings, "scan": scan}
 
 
 def _inside_slot(workflow, key) -> bool:
@@ -2247,18 +2292,22 @@ def _inside_slot(workflow, key) -> bool:
 
 def written_config(workflow, config) -> dict:
     """`config` as config.json holds it: for an experiment written in
-    sections, each section with every setting of it, null where none is
-    set and the list of its values where it is scanned; a key inside the
-    file of a slot is in the object of the slot, beside its name."""
+    sections, every section of SECTIONS in that order, each with every
+    setting of it, null where none is set and the list of its values where
+    it is scanned, an empty object where the experiment has none; an
+    optional setting only when it is there. A key inside the file of a slot
+    is in the object of the slot, beside its name."""
     if not workflow.sections:
         return config
     values = {**config.get("set", {}), **config.get("scan", {})}
     out = {key: config[key] for key in ("workflow", "device") if key in config}
-    for section in workflow.sections:
+    for section in dict.fromkeys((*SECTIONS, *workflow.sections)):
         out[section] = {
             key.split(".", 1)[1]: values.get(key)
             for key in workflow.keys
-            if key.startswith(section + ".") and not _inside_slot(workflow, key)
+            if key.startswith(section + ".")
+            and not _inside_slot(workflow, key)
+            and (key in values or key not in workflow.optional)
         }
     for address, value in values.items():
         inside = _inside_slot(workflow, address)

@@ -99,6 +99,37 @@ def test_the_example_reads_as_the_eight_sections_of_the_chain() -> None:
     assert config["scan"] == {}
 
 
+# tct runs the current stage, and no setting of its config.json is one of
+# current or of analysis. Deliberate mistake that turns this red: telling
+# those sections by the stages run, or reading a section as its settings.
+@pytest.mark.parametrize("section", ["current", "analysis"])
+@pytest.mark.parametrize("held", [{"plots": 1}, None, [], 123, ""])
+def test_a_section_without_settings_holds_an_empty_object(
+    tmp_path: Path, section: str, held: object
+) -> None:
+    example = json.loads((EXAMPLES / "NJU-PiN" / "tct" / "config.json").read_text())
+    (tmp_path / "config.json").write_text(json.dumps({**example, section: held}))
+
+    with pytest.raises(ValueError) as told:
+        read_config(TCT, tmp_path)
+
+    assert str(told.value) == (
+        f"{tmp_path / 'config.json'}: tct has no settings for {section}; "
+        f"{section} in config.json must be an empty object {{}}"
+    )
+
+
+def test_sections_without_settings_left_out_read_and_are_written_as_in_the_example(tmp_path: Path) -> None:
+    example = json.loads((EXAMPLES / "NJU-PiN" / "tct" / "config.json").read_text())
+    shorter = {key: value for key, value in example.items() if key not in ("current", "analysis")}
+    (tmp_path / "config.json").write_text(json.dumps(shorter))
+
+    read = read_config(TCT, tmp_path)
+
+    assert read == read_config(TCT, EXAMPLES / "NJU-PiN" / "tct")
+    assert written_config(TCT, read) == example
+
+
 # Deliberate mistake that turns this red: the current drifting groups that are not those of deposit.h5,
 # or a pulse below the trigger taken for an error.
 def test_a_pulse_runs_the_chain_and_one_below_the_trigger_records_no_event(

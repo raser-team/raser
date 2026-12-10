@@ -17,13 +17,16 @@ from raser.lifecycle import workflow
 EXAMPLES_ROOT = Path(__file__).resolve().parents[3] / "examples"
 COMPONENTS = Path(__file__).resolve().parents[3] / "src" / "raser" / "components"
 DEVICE = "HPK-Si-LGAD"
-# What the first run writes: the settings of examples/HPK-Si-PiN/field/config.json.
+# What the first run writes: examples/HPK-Si-PiN/field/config.json, of this device.
 FIRST = {
-    "workflow": "field",
+    **json.loads((EXAMPLES_ROOT / "HPK-Si-PiN" / "field" / "config.json").read_text()),
     "device": DEVICE,
-    "set": {"irradiation_flux": None, "mode": "full"},
-    "scan": {},
 }
+
+
+def _field(**given: Any) -> dict[str, Any]:
+    """FIRST with these settings in its field section."""
+    return {**FIRST, "field": {**FIRST["field"], **given}}
 
 
 @pytest.fixture
@@ -55,8 +58,8 @@ def started(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
                 "folder": Path(folder),
                 # where the job finds the device and writes the nodes of the field
                 "project": os.environ.get("RASER_PROJECT_PATH"),
-                "mode": options["mode"],
-                "irradiation_flux": options["irradiation_flux"],
+                "mode": options["field.mode"],
+                "irradiation_flux": options["field.irradiation_flux"],
                 # the device the job solves, as its run.json hands it
                 "voltage": record["files"]["device"]["bias"]["voltage"],
             }
@@ -288,7 +291,7 @@ def test_a_config_of_a_folder_not_named_field_is_not_read(
     # runs in the field of its project, its config, points and nodes in one
     # folder, and leaves this one as it is.
     saved = tmp_path / "saved-field"
-    text = _write(saved, {**FIRST, "set": {"irradiation_flux": 1e14, "mode": "full"}})
+    text = _write(saved, _field(irradiation_flux=1e14))
     monkeypatch.chdir(saved)
     project = tmp_path / "custom" if chosen else work / DEVICE
     if chosen:
@@ -308,8 +311,12 @@ def test_a_config_of_a_folder_not_named_field_is_not_read(
     assert os.environ.get("RASER_PROJECT_PATH") == (str(project) if chosen else None)
 
 
-@pytest.mark.parametrize("written", ["{}\n", None])
-def test_a_shared_field_leaves_an_empty_config_or_a_broken_link_as_it_is(
+# The field config.json raser 5db1b2bd3 wrote, before config.json was in sections.
+OLD_FIELD = {"workflow": "field", "device": DEVICE, "set": {"irradiation_flux": None, "mode": "full"}, "scan": {}}
+
+
+@pytest.mark.parametrize("written", ["{}\n", None, json.dumps(OLD_FIELD), '{"workflow":'])
+def test_a_shared_field_reads_no_config_of_the_field_and_leaves_it_as_it_is(
     work: Path,
     started: list[dict[str, Any]],
     tmp_path: Path,
@@ -319,7 +326,9 @@ def test_a_shared_field_leaves_an_empty_config_or_a_broken_link_as_it_is(
     from raser.core.device.build_device import device_json
     from raser.stages import field
 
-    # The field another experiment of the project solves first.
+    # The field another experiment of the project solves first; the
+    # field's own config.json is empty, a link to nothing, of an older
+    # raser, or cut off in the middle: none of them is read.
     custom = tmp_path / "custom"
     folder = custom / "field"
     folder.mkdir(parents=True)
@@ -329,23 +338,46 @@ def test_a_shared_field_leaves_an_empty_config_or_a_broken_link_as_it_is(
         (folder / "config.json").write_text(written)
     monkeypatch.setenv("RASER_PROJECT_PATH", str(custom))
 
-    with pytest.raises(
-        FileNotFoundError,
-        match="the settings of an experiment are those of its config.json",
-    ):
-        field.start(
-            {"batch": False, "mem": 0},
-            {"mode": "full", "irradiation_flux": None},
-            {"device": device_json(DEVICE)},
-        )
+    # Red before the fix: FileNotFoundError, "no scan, set in a config.json",
+    # or JSONDecodeError on the cut-off file.
+    field.start(
+        {"batch": False, "mem": 0},
+        {"mode": "full", "irradiation_flux": None},
+        {"device": device_json(DEVICE)},
+    )
 
-    # Red before the fix: config.json replaced by one with no settings.
+    assert [(job["folder"].parent, job["mode"], job["voltage"]) for job in started] == [(folder, "full", 200.0)]
     if written is None:
         assert (folder / "config.json").is_symlink()
         assert not (tmp_path / "gone.json").exists()
     else:
         assert (folder / "config.json").read_text() == written
-    assert started == []
+
+
+def test_a_shared_field_without_a_config_writes_the_first_one_and_status_reads_it(
+    work: Path,
+    started: list[dict[str, Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from raser.core.device.build_device import device_json
+    from raser.stages import field
+
+    custom = tmp_path / "custom"
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(custom))
+    field.start(
+        {"batch": False, "mem": 0},
+        {"mode": "full", "irradiation_flux": None},
+        {"device": device_json(DEVICE)},
+    )
+    capsys.readouterr()
+
+    # Red before the fix: field.mode null, and raser status stopped on it.
+    assert _config(custom / "field") == FIRST
+    assert main(["status", str(custom)]) == 0
+    out = capsys.readouterr().out
+    assert f"{started[0]['folder']}: asked for by another experiment, not in this config" in out
 
 
 def test_an_example_without_a_field_gets_its_field_in_work(
@@ -436,10 +468,7 @@ def test_a_config_another_command_wrote_while_this_one_waited_is_the_one_read(
     # Another command writes config.json after this one looked and before it
     # holds the lock of the config: that config is run, and kept.
     folder = work / DEVICE / "field"
-    theirs = {
-        **FIRST,
-        "set": {"irradiation_flux": None, "mode": "full", "voltage": -100.0},
-    }
+    theirs = _field(voltage=-100.0)
     lock = workflow._lock
     texts: list[str] = []
 
@@ -475,44 +504,120 @@ def test_a_held_point_stops_the_command_before_the_config_is_written(
     assert started == []
 
 
-def test_a_config_a_shared_field_wrote_takes_the_first_settings_and_is_left_as_it_is(
+def test_an_explicit_null_bandgap_narrowing_is_kept_beside_settings_left_out(
     work: Path, started: list[dict[str, Any]]
 ) -> None:
-    # A chain command that solved the field first wrote config.json with
-    # no settings: the field it solved is the one this command finds.
-    main(["field", DEVICE])
-    first = started[0]["folder"]
-    shutil.rmtree(work / DEVICE)
-    text = _write(
-        work / DEVICE / "field",
-        {"workflow": "field", "device": DEVICE, "set": {}, "scan": {}},
-    )
+    from raser.stages import field
 
+    # ITk-md8 has the Schwandt model, whose bandgap narrowing is Slotboom.
+    folder = work / "ITk-md8" / "field"
+    _write(folder, {**FIRST, "device": "ITk-md8", "field": {"bandgap_narrowing": None}})
+
+    assert main(["field", "ITk-md8", "--mode", "full"]) == 0
+
+    record = json.loads((folder / "run.json").read_text())
+    options = workflow.flat(field.WORKFLOW, record["options"], "field")
+    # Red before the fix: the null was dropped and the device's Slotboom solved.
+    assert "bandgap_narrowing" in options and options["bandgap_narrowing"] is None
+    with pytest.raises(ValueError, match="requires bandgap_narrowing='Slotboom'"):
+        field.signal_device(field._effective_device(options, record["files"]["device"]))
+
+
+def test_the_field_settings_of_an_experiment_are_not_in_the_config_of_a_field(
+    work: Path, started: list[dict[str, Any]]
+) -> None:
+    # field.own is what an experiment hands the field it solves first.
+    folder = work / DEVICE / "field"
+    text = _write(folder, _field(own={"drain_bias": 0.05}))
+
+    with pytest.raises(ValueError, match=r"no field\.own; the settings of field are voltage, irradiation_flux, mode, bandgap_narrowing$"):
+        main(["field", DEVICE])
+
+    assert (folder / "config.json").read_text() == text
+    assert started == []
+
+
+def test_another_bias_makes_the_field_of_a_folder_out_of_date(
+    work: Path, started: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = work / DEVICE / "field"
     assert main(["field", DEVICE]) == 0
+    workflow._done(folder, 0).touch()
+    capsys.readouterr()
+    assert main(["status", str(work / DEVICE)]) == 0
+    assert "1/1 done" in capsys.readouterr().out
 
-    assert started[1] == {
-        **started[0],
-        "folder": first,
-        "mode": "full",
-        "irradiation_flux": None,
-    }
-    assert (work / DEVICE / "field" / "config.json").read_text() == text
+    _write(folder, _field(voltage=150.0))
+
+    # Red before the fix: still 1/1 done, as the solve at 200 V.
+    assert main(["status", str(work / DEVICE)]) == 0
+    out = capsys.readouterr().out
+    assert f"{folder}: out of date (another voltage)" in out
 
 
 def test_a_scan_of_a_shared_field_config_is_not_given_a_setting_too(
     work: Path, started: list[dict[str, Any]]
 ) -> None:
-    _write(
-        work / DEVICE / "field",
-        {
-            "workflow": "field",
-            "device": DEVICE,
-            "set": {},
-            "scan": {"irradiation_flux": [0.0, 1e14]},
-        },
-    )
+    # A config that scans takes no first settings: its mode is the one the
+    # command gives, and none is an error before anything is made.
+    folder = work / DEVICE / "field"
+    text = _write(folder, _field(irradiation_flux=[0.0, 1e14], mode=None))
 
-    assert main(["field", DEVICE]) == 0
+    for words in (["field", DEVICE], ["field", DEVICE, "--dry-run"]):
+        with pytest.raises(ValueError, match=r"^config.json has no field.mode$"):
+            main(words)
 
+    assert sorted(path.name for path in folder.iterdir()) == ["config.json"]
+    assert (folder / "config.json").read_text() == text
+    assert started == []
+    assert main(["field", DEVICE, "--mode", "full"]) == 0
     assert sorted(job["irradiation_flux"] for job in started) == [0.0, 1e14]
     assert {job["mode"] for job in started} == {"full"}
+
+
+def test_a_bias_of_the_command_is_the_one_point_whatever_field_voltage_scans(
+    work: Path, started: list[dict[str, Any]]
+) -> None:
+    _write(work / DEVICE / "field", _field(voltage=[100.0, 200.0]))
+
+    assert main(["field", DEVICE, "-bias", "150"]) == 0
+
+    assert [(job["folder"], job["voltage"]) for job in started] == [
+        (work / DEVICE / "field", 150.0)
+    ]
+
+
+def test_a_bias_given_twice_is_refused_before_anything_is_made(
+    work: Path, started: list[dict[str, Any]]
+) -> None:
+    # field.device.bias.voltage is the bias field.voltage, here -bias, gives.
+    folder = work / DEVICE / "field"
+    _write(folder, _field(device={"bias": {"voltage": [100.0, 200.0]}}))
+
+    with pytest.raises(ValueError, match="are both the bias of the device"):
+        main(["field", DEVICE, "-bias", "150"])
+
+    assert sorted(path.name for path in folder.iterdir()) == ["config.json"]
+    assert started == []
+    # Without -bias, each value is the bias of its point.
+    assert main(["field", DEVICE]) == 0
+    assert sorted(job["voltage"] for job in started) == [100.0, 200.0]
+
+
+@pytest.mark.devsim
+def test_a_tcad_file_is_planned_on_the_electrode_config_json_biases(
+    work: Path, started: list[dict[str, Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from raser.core.field import tcad
+
+    # HPK-Si-PiN has the electrodes top and bot; its file biases top.
+    custom = tmp_path / "custom"
+    _write(custom / "field", {**FIRST, "device": "HPK-Si-PiN", "field": {**FIRST["field"], "device": {"bias": {"electrode": "bot"}}}})
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(custom))
+    # The TCAD file holds these contact voltages; its bytes are only hashed.
+    monkeypatch.setattr(tcad, "electrode_voltages", lambda path: {"top": 100.0, "bot": 150.0})
+    solution = COMPONENTS / "device" / "HPK-Si-PiN.json"
+
+    # Red before the fix: planned at 100 V, the bias of top.
+    assert main(["field", "HPK-Si-PiN", "-ext", str(solution)]) == 0
+    assert [(job["folder"], job["voltage"]) for job in started] == [(custom / "field", 150.0)]

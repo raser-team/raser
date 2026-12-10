@@ -293,36 +293,87 @@ def test_a_devsim_node_is_the_field_of_the_bandgap_narrowing_it_was_solved_with(
     )
 
 
-# Deliberate change: start() omitting bandgap_narrowing from overlay["set"].
+# Deliberate change: start() handing the device without the point's bandgap_narrowing.
 def test_shared_field_start_passes_effective_bandgap_narrowing_over_standalone_config(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     plain = _device()
     captured: list[dict[str, Any]] = []
-    monkeypatch.setattr(field, "execute", lambda _wf, kw, register=True: captured.append(kw))
+    monkeypatch.setattr(
+        field, "execute", lambda _wf, kw, register=True: captured.append(kw)
+    )
 
-    for parent_override, standalone_bgn, expected_bgn in (
-        ({}, "Slotboom", None),
-        ({"bandgap_narrowing": "Slotboom"}, None, "Slotboom"),
+    for parent_override, expected_bgn in (
+        ({}, None),
+        ({"bandgap_narrowing": "Slotboom"}, "Slotboom"),
     ):
         captured.clear()
         parent_options = {"mode": "full", "irradiation_flux": None, **parent_override}
         field.start({"batch": False, "mem": 1}, parent_options, {"device": plain})
-        overlay = captured[0]["overlay"]
-        child_config = {
-            "set": {"mode": "full", "irradiation_flux": None, "bandgap_narrowing": standalone_bgn},
-            "scan": {},
-        }
-        _, points, asked = workflow._points(
-            field.WORKFLOW,
-            {"det_name": plain["det_name"]},
-            child_config,
-            overlay["set"],
-            overlay_scan=overlay["scan"],
+        handed = captured[0]["overlay"]["files"]["device"]
+        assert field.signal_device(handed).bandgap_narrowing == expected_bgn
+
+
+def test_a_record_is_out_of_date_for_its_settings_as_the_solve_takes_them() -> None:
+    # A record of before the sections, with the bias and the flux of the
+    # device, and one of now that writes them out.
+    device = _device()
+    before = {
+        "options": {"mode": "full", "irradiation_flux": None},
+        "files": {"device": device},
+    }
+    now: dict[str, Any] = {
+        "options": {
+            "field.voltage": 200.0,
+            "field.irradiation_flux": 0.0,
+            "field.mode": "full",
+        },
+        "files": {"device": device},
+    }
+    assert field.outdated(before, now) is None
+    assert (
+        field.outdated(
+            before, {**now, "options": {**now["options"], "field.mode": "fast"}}
         )
-        child_options = points[asked[0]][0]
-        child_device = field._effective_device(child_options, plain)
-        assert field.signal_device(child_device).bandgap_narrowing == expected_bgn
+        == "another mode"
+    )
+    # The field settings of an experiment's own: none and an empty object are
+    # the same; another value is another field.
+    assert (
+        field.outdated(before, {**now, "options": {**now["options"], "field.own": {}}})
+        is None
+    )
+    assert (
+        field.outdated(
+            {**now, "options": {**now["options"], "field.own": {"drain_bias": 1.0}}},
+            {**now, "options": {**now["options"], "field.own": {"drain_bias": 5.0}}},
+        )
+        == "another own"
+    )
+    # Slotboom is the bandgap narrowing of a device with the Schwandt model
+    # whether config.json names it or not; null is not that device's.
+    itk = device_json("ITk-md8")
+    left_out = {
+        "options": {
+            "field.voltage": None,
+            "field.irradiation_flux": None,
+            "field.mode": "full",
+        },
+        "files": {"device": itk},
+    }
+    named = {
+        "options": {**left_out["options"], "field.bandgap_narrowing": "Slotboom"},
+        "files": {"device": itk},
+    }
+    assert field.outdated(left_out, named) is None
+    with pytest.raises(ValueError, match="requires bandgap_narrowing='Slotboom'"):
+        field.outdated(
+            left_out,
+            {
+                "options": {**left_out["options"], "field.bandgap_narrowing": None},
+                "files": {"device": itk},
+            },
+        )
 
 
 # Deliberate change: point_name/_view validating raw device before applying override,

@@ -17,6 +17,7 @@ from raser.lifecycle.experiment import ONE
 from raser.lifecycle.experiment import Experiment
 from raser.lifecycle.slices import Shared
 from raser.lifecycle.slices import Slice
+from raser.lifecycle.workflow import SECTIONS
 from raser.lifecycle.workflow import Workflow
 from raser.stages import field
 from raser.supports.paths import examples_root
@@ -25,7 +26,6 @@ from raser.supports.paths import project_root
 from raser.supports.paths import project_root_context
 from raser.supports.paths import work_root
 
-SECTIONS = ("field", "deposit", "current", "readout", "digitizer", "trigger", "reconstruction", "analysis")
 # What is measured is set up to the readout; from the digitizer on the events are analysed.
 SCANNED = ("field", "deposit", "current", "readout")
 KEYS = (

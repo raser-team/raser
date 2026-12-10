@@ -1,9 +1,17 @@
 {
   "workflow": "field",
   "device": "NJU-PiN",
-  "set": {
+  "field": {
+    "voltage": null,
     "irradiation_flux": null,
     "mode": "full"
   },
-  "scan": {}
+  "deposit": {},
+  "current": {},
+  "readout": {},
+  "digitizer": {},
+  "trigger": {},
+  "reconstruction": {},
+  "analysis": {},
+  "names": {}
 }
