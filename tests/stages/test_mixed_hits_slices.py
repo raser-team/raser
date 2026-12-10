@@ -193,6 +193,16 @@ def test_a_declared_signal_reconstruction_is_not_taken_from_a_node_written_befor
     }
 
 
+# Deliberate mistake that turns this red: the deposit reconstruction of an
+# experiment that declares hits back at version 0, as before it counted the
+# clusters within the saved slot energy window.
+def test_a_declared_deposit_reconstruction_is_not_taken_from_a_node_written_before_its_energy_windows() -> None:
+    flow = lifecycle.of_run(Single.workflow(), {"reconstruction.hits": "deposit"})
+    versions = {piece.name: piece.version for piece in flow.slices}
+
+    assert versions["reconstruction"] == 1
+
+
 def _pixel_device(name: str) -> dict:
     return {
         "det_name": name,
