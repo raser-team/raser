@@ -75,7 +75,7 @@ def test_laser_deposit_currents_follow_and_record_seed(tmp_path, monkeypatch):
         return path, read_sparse_currents(path), read_currents(path)
 
     path, first, dense = run("first.h5", seed=17)
-    assert not np.array_equal(charges[0], charges[1])
+    assert not np.allclose(charges[0], charges[1], rtol=1e-6, atol=0.0)
     assert seeds == [(event_seed(17, 0), 17), (subprocess_seed(event_seed(17, 0), "width", 1), 17)]
     _, repeat, _ = run("repeat.h5", seed=17)
     _, other, _ = run("other.h5", seed=18)
