@@ -95,7 +95,7 @@ def test_another_bias_of_one_device_runs_its_field_and_positions_alone_again(two
     assert two["ran"] == [
         "field.A", "current.a1", "readout.a1", "digitizer.a1", "trigger.a1", "reconstruction.a1", "current.a2", "readout.a2", "digitizer.a2", "trigger.a2", "reconstruction.a2"
     ]
-    record = json.loads((two["root"] / "seed_1" / "run.json").read_text())
+    record = json.loads((two["root"] / "runs" / "default" / "seed_1" / "run.json").read_text())
     assert record["files"]["A"]["device"]["bias"]["voltage"] == 200.0
     assert record["files"]["B"]["device"]["bias"]["voltage"] == 100.0
 
@@ -112,7 +112,7 @@ def test_a_scanned_bias_of_one_device_shares_deposits_and_branches_its_own_slice
     assert two["ran"].count("field.A") == 2
     seeds_a1 = []
     for point in ("A.voltage_200", "A.voltage_300"):
-        record = json.loads((two["root"] / point / "seed_1" / "run.json").read_text())
+        record = json.loads((two["root"] / "runs" / point / "seed_1" / "run.json").read_text())
         held_in = record["held_in"]
         assert held_in["deposit"] == "" and held_in["field.B"] == ""
         assert held_in["field.A"] == point and held_in["current.a1"] == point
@@ -122,7 +122,7 @@ def test_a_scanned_bias_of_one_device_shares_deposits_and_branches_its_own_slice
 
 def test_raser_status_lists_the_slices_of_every_position(two: dict[str, Any]) -> None:
     execute(two["workflow"], _kwargs())
-    folder = two["root"] / "seed_1"
+    folder = two["root"] / "runs" / "default" / "seed_1"
 
     states = status.folder_states(two["workflow"], folder, json.loads((folder / "run.json").read_text()))
 
@@ -165,7 +165,7 @@ def _deposit_node(two: dict[str, Any], **given: Any) -> str:
     config["set"].update(given)
     (two["root"] / "config.json").write_text(json.dumps(config))
     execute(two["workflow"], _kwargs())
-    record = json.loads((two["root"] / "seed_1" / "run.json").read_text())
+    record = json.loads((two["root"] / "runs" / "default" / "seed_1" / "run.json").read_text())
     return str(workflow.job_nodes(two["workflow"], record, 0)["deposit"][1])
 
 
@@ -319,7 +319,7 @@ def test_hits_from_the_deposits_run_only_the_deposit_and_the_reconstruction(
             register=False,
         )
     assert not (tmp_path / "pixeltrack" / "nodes").exists()
-    assert not (tmp_path / "pixeltrack" / "seed_1").exists()
+    assert not (tmp_path / "pixeltrack" / "runs" / "default" / "seed_1").exists()
 
 
 TRACK_SETTINGS = {
@@ -396,7 +396,7 @@ def straight_track(
     return {
         "workflow": workflow_,
         "root": root,
-        "record": json.loads((root / "seed_1" / "run.json").read_text()),
+        "record": json.loads((root / "runs" / "default" / "seed_1" / "run.json").read_text()),
         "track": (x, y),
         "centres": {"dut": (20.0, 30.0), "ref": (40.0, 10.0)},
     }
@@ -486,7 +486,7 @@ def test_hits_from_the_deposits_of_a_slot_at_two_positions(
     execute(workflow_, _kwargs(det_name="Pixel"))
 
     root = tmp_path / workflow_.name
-    record = json.loads((root / "seed_1" / "run.json").read_text())
+    record = json.loads((root / "runs" / "default" / "seed_1" / "run.json").read_text())
     planned = workflow.job_nodes(replace(workflow_, slices=workflow_.reslice(record["options"])), record, 0)
     p_x, p_y = 20.0, 30.0
     for position in ("p1", "p2"):
@@ -726,7 +726,7 @@ def test_two_runs_with_other_hits_are_read_each_with_its_slices(
     folder = None
     for line in lines:
         if line.startswith(str(root)):
-            folder = "seed_1" if line.startswith(str(root / "seed_1")) else "seed_2" if line.startswith(str(root / "seed_2")) else None
+            folder = "seed_1" if line.startswith(str(root / "runs" / "default" / "seed_1")) else "seed_2" if line.startswith(str(root / "runs" / "default" / "seed_2")) else None
         if folder is not None:
             blocks.setdefault(folder, []).append(line)
     assert any("out of date" in line and "other options" in line for line in blocks["seed_1"])
@@ -1151,7 +1151,7 @@ def test_a_point_waiting_for_its_field_on_the_cluster_is_no_failure(
 
     printed = capsys.readouterr().out
     assert "they start again by themselves" in printed
-    record = json.loads((waiting_on_field["root"] / "seed_1" / "run.json").read_text())
+    record = json.loads((waiting_on_field["root"] / "runs" / "default" / "seed_1" / "run.json").read_text())
     assert "command" in record
     assert started == []
 

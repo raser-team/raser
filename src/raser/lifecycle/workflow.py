@@ -456,7 +456,7 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
     elif kwargs.get("seed_folder"):
         label, seed = kwargs["seed_folder"], _seed_of(root, kwargs["seed_folder"])
     elif kwargs["seed"] is None:
-        label, seed = time.strftime("%Y_%m%d_%H%M%S"), secrets.randbits(31)
+        label, seed = _new_label(root), secrets.randbits(31)
     else:
         label, seed = f"seed_{kwargs['seed']}", kwargs["seed"]
     # A seed folder that was run with another record is run again from the start,
@@ -485,7 +485,7 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
     order = sorted(points, key=lambda name: (depth(name), points[name][3].index(name) if name in points[name][3] else 0))
     for name in order:
         options, files, given_here, held_in, values = points[name]
-        folder = root / name / label
+        folder = run_folder(root, name, label)
         # The slices to run in this folder: those that an asked point has here.
         wanted = [
             piece
@@ -571,7 +571,7 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
         # with the seed folder that holds it.
         here = {workflow.slices.index(piece) for piece in wanted}
         read = set().union(*(slices.upstream(workflow.slices, k) for k in here)) - here
-        before = [(workflow.slices[k].name, root / held_in[k] / label) for k in sorted(read)]
+        before = [(workflow.slices[k].name, run_folder(root, held_in[k], label)) for k in sorted(read)]
         names = ",".join(piece.name for piece in wanted)
         # The shared slices this point reads: those a slice it runs is or reads.
         shared = [
@@ -947,7 +947,7 @@ def finished(workflow, kwargs, root) -> list[tuple[str, dict, list[tuple[Path, i
         options, files = points[name][:2]
         now = json.loads(json.dumps({"options": options, "files": files}))
         done = []
-        for path in sorted((root / name).glob("*/run.json" if workflow.seeds else "run.json")):
+        for path in sorted(run_folder(root, name).glob("*/run.json" if workflow.seeds else "run.json")):
             old, label = _read(path), path.parent.name
             # Each run folder is read with the stages its own run.json chose.
             run = of_run(workflow, options_of_run(workflow, path.parent))
@@ -1057,9 +1057,9 @@ def jobs_of_points(root) -> list[tuple[str, dict, list[tuple[Path, dict]], list[
     first = firsts[0]
 
     # The run folders of the experiment, each with the slices its run.json
-    # chose. A run.json deeper in is an experiment inside this one.
+    # chose: runs/<point>/<label>, or runs/<point> without seeds.
     runs = []
-    for folder in sorted({path.parent for depth in ("*/run.json", "*/*/run.json") for path in root.glob(depth)}):
+    for folder in sorted({path.parent for depth in ("*/run.json", "*/*/run.json") for path in (root / RUNS).glob(depth)}):
         record = _read(folder / "run.json")
         if not record or (workflow.seeds and "seed" not in record):
             continue
@@ -1742,7 +1742,7 @@ def _run_one_job(workflow, kwargs, folder, index):
     record = _read(folder / "run.json")
     # A job of a process of its own runs the stages the run's settings chose.
     workflow = of_run(workflow, record["options"])
-    root = experiment_of(folder, record, workflow.seeds)
+    root = experiment_of(folder, workflow.seeds)
     with project_root_context(active_project_root(workflow, root, kwargs)):
         _run_one_job_in_project(workflow, kwargs, folder, index, record, root)
 
@@ -1872,6 +1872,7 @@ def _run_one_job_in_project(workflow, kwargs, folder, index, record, root):
 
 
 DEFAULT = "default"  # the view of the point of an experiment that scans nothing
+RUNS = "runs"  # the folder of the run records of an experiment
 
 
 def stage_of(name) -> str:
@@ -1879,10 +1880,28 @@ def stage_of(name) -> str:
     return name.split(".")[0]
 
 
-def experiment_of(folder, record, seeds=True) -> Path:
-    """The experiment folder of the seed or point folder `folder` of a run."""
-    root = Path(folder).parent if seeds else Path(folder)
-    return root.parent if record.get("point") else root
+def experiment_of(folder, seeds=True) -> Path:
+    """The experiment folder of the run folder `folder`: <root>/runs/<point>/<label>,
+    or <root>/runs/<point> without seeds."""
+    return Path(folder).parents[2 if seeds else 1]
+
+
+def run_folder(root, point, label="") -> Path:
+    """The run record of the point `point` under the seed label `label`:
+    <root>/runs/<point>/<label>; the point of an experiment that scans
+    nothing, and the one that holds the slices that read no scanned option,
+    is named DEFAULT there. Without seeds, <root>/runs/<point>."""
+    folder = Path(root) / RUNS / (point or DEFAULT)
+    return folder / label if label else folder
+
+
+def _new_label(root) -> str:
+    """The label of a run given no --seed: the time it starts and a random
+    suffix, one that no point of the experiment holds a run folder of."""
+    while True:
+        label = f"{time.strftime('%Y_%m%d_%H%M%S')}_{secrets.token_hex(2)}"
+        if not any((Path(root) / RUNS).glob(f"*/{label}")):
+            return label
 
 
 def _job_seeds(workflow, record, count) -> dict:
@@ -1954,10 +1973,9 @@ JOB_ENDED = "raser: the job ran its slices"
 
 def _slice_folders(workflow, record, folder) -> dict[str, Path]:
     """The seed folder of each slice: the one of this run in the point that holds it."""
-    root = folder.parent if workflow.seeds else folder
-    root = root.parent if record["point"] else root
+    root = experiment_of(folder, workflow.seeds)
     label = folder.name if workflow.seeds else ""
-    return {name: root / point / label for name, point in record["held_in"].items()}
+    return {name: run_folder(root, point, label) for name, point in record["held_in"].items()}
 
 
 def _submitted(folder, index, name) -> Path:
@@ -2102,14 +2120,10 @@ def _without_seed_folder(argv) -> list[str]:
 
 
 def _seed_of(root, label) -> int:
-    """The seed of the seed folder `label` of the experiment in `root`: in
-    the experiment or in one of its points, not in an experiment inside it."""
-    points = [Path(root)] + sorted(
-        place for place in Path(root).iterdir() if place.is_dir() and not (place / "config.json").exists()
-    )
-    for path in (place / label / "run.json" for place in points):
-        if path.is_file():
-            return int(json.loads(path.read_text())["seed"])
+    """The seed of the seed folder `label` of the experiment in `root`, from
+    the run.json of one of its points."""
+    for path in sorted((Path(root) / RUNS).glob(f"*/{label}/run.json")):
+        return int(json.loads(path.read_text())["seed"])
     raise ValueError(f"{root}: no seed folder {label} to go on in")
 
 

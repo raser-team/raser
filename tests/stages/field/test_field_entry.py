@@ -346,7 +346,7 @@ def test_a_shared_field_reads_no_config_of_the_field_and_leaves_it_as_it_is(
         {"device": device_json(DEVICE)},
     )
 
-    assert [(job["folder"].parent, job["mode"], job["voltage"]) for job in started] == [(folder, "full", 200.0)]
+    assert [(job["folder"].parent, job["mode"], job["voltage"]) for job in started] == [(folder / "runs", "full", 200.0)]
     if written is None:
         assert (folder / "config.json").is_symlink()
         assert not (tmp_path / "gone.json").exists()
@@ -515,7 +515,7 @@ def test_an_explicit_null_bandgap_narrowing_is_kept_beside_settings_left_out(
 
     assert main(["field", "ITk-md8", "--mode", "full"]) == 0
 
-    record = json.loads((folder / "run.json").read_text())
+    record = json.loads((folder / "runs" / "default" / "run.json").read_text())
     options = workflow.flat(field.WORKFLOW, record["options"], "field")
     # Red before the fix: the null was dropped and the device's Slotboom solved.
     assert "bandgap_narrowing" in options and options["bandgap_narrowing"] is None
@@ -542,7 +542,8 @@ def test_another_bias_makes_the_field_of_a_folder_out_of_date(
 ) -> None:
     folder = work / DEVICE / "field"
     assert main(["field", DEVICE]) == 0
-    workflow._done(folder, 0).touch()
+    run = folder / "runs" / "default"
+    workflow._done(run, 0).touch()
     capsys.readouterr()
     assert main(["status", str(work / DEVICE)]) == 0
     assert "1/1 done" in capsys.readouterr().out
@@ -552,7 +553,7 @@ def test_another_bias_makes_the_field_of_a_folder_out_of_date(
     # Red before the fix: still 1/1 done, as the solve at 200 V.
     assert main(["status", str(work / DEVICE)]) == 0
     out = capsys.readouterr().out
-    assert f"{folder}: out of date (another voltage)" in out
+    assert f"{run}: out of date (another voltage)" in out
 
 
 def test_a_scan_of_a_shared_field_config_is_not_given_a_setting_too(
@@ -583,7 +584,7 @@ def test_a_bias_of_the_command_is_the_one_point_whatever_field_voltage_scans(
     assert main(["field", DEVICE, "-bias", "150"]) == 0
 
     assert [(job["folder"], job["voltage"]) for job in started] == [
-        (work / DEVICE / "field", 150.0)
+        (work / DEVICE / "field" / "runs" / "default", 150.0)
     ]
 
 
@@ -620,7 +621,7 @@ def test_a_tcad_file_is_planned_on_the_electrode_config_json_biases(
 
     # Red before the fix: planned at 100 V, the bias of top.
     assert main(["field", "HPK-Si-PiN", "-ext", str(solution)]) == 0
-    assert [(job["folder"], job["voltage"]) for job in started] == [(custom / "field", 150.0)]
+    assert [(job["folder"], job["voltage"]) for job in started] == [(custom / "field" / "runs" / "default", 150.0)]
 
 
 @pytest.mark.parametrize("options", [

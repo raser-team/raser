@@ -44,7 +44,7 @@ def cluster(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         return SimpleNamespace(job_id=str(100 + int(command[-1])))
 
     monkeypatch.setattr(scheduler, "main", main)
-    return {"submitted": submitted, "folder": tmp_path / "toy" / "seed_1"}
+    return {"submitted": submitted, "folder": tmp_path / "toy" / "runs" / "default" / "seed_1"}
 
 
 def _kwargs(**given: Any) -> dict[str, Any]:
@@ -150,13 +150,13 @@ def test_going_on_in_a_seed_folder_named_by_its_time_makes_no_new_one(
 ) -> None:
     argv = ["-b", "toy", "-s", "2"]
     execute(TOY, _kwargs(seed=None, _argv=argv))
-    (label,) = [path.name for path in (tmp_path / "toy").iterdir() if path.is_dir()]
-    drawn = json.loads((tmp_path / "toy" / label / "run.json").read_text())["seed"]
+    (label,) = [path.name for path in (tmp_path / "toy" / "runs" / "default").iterdir() if path.is_dir()]
+    drawn = json.loads((tmp_path / "toy" / "runs" / "default" / label / "run.json").read_text())["seed"]
 
     execute(TOY, _kwargs(seed=None, seed_folder=label, _argv=[*argv, "--seed-folder", label]))
 
-    assert [path.name for path in (tmp_path / "toy").iterdir() if path.is_dir()] == [label]
-    assert json.loads((tmp_path / "toy" / label / "run.json").read_text())["seed"] == drawn
+    assert [path.name for path in (tmp_path / "toy" / "runs" / "default").iterdir() if path.is_dir()] == [label]
+    assert json.loads((tmp_path / "toy" / "runs" / "default" / label / "run.json").read_text())["seed"] == drawn
 
 
 def test_through_the_queue_of_the_host_nothing_is_recorded_and_the_command_says_so(
@@ -195,7 +195,7 @@ def test_a_command_started_again_that_finds_its_folders_held_is_tried_again(
 
 def test_the_seed_of_a_timestamp_folder_comes_from_this_experiment_and_not_one_inside_it(tmp_path: Path) -> None:
     label = "2026_1118_120000"
-    for place, seed in (("analysis", 7), ("x_2", 3)):
+    for place, seed in (("analysis/runs/default", 7), ("runs/x_2", 3)):
         (tmp_path / place / label).mkdir(parents=True)
         (tmp_path / place / label / "run.json").write_text(json.dumps({"seed": seed}))
     (tmp_path / "analysis" / "config.json").write_text("{}")  # an experiment of its own
@@ -219,7 +219,7 @@ def test_the_commands_that_wait_for_a_shared_job_are_listed_once_each_in_its_run
     for waiting in (WAITER, WAITER, other):
         execute(FIELD, _field_kwargs(_waiting=waiting))
 
-    assert json.loads((tmp_path / "shared" / "run.json").read_text())["waiting"] == [WAITER, other]
+    assert json.loads((tmp_path / "shared" / "runs" / "default" / "run.json").read_text())["waiting"] == [WAITER, other]
 
 
 @pytest.mark.parametrize("fails", [False, True])
@@ -237,11 +237,11 @@ def test_a_shared_job_done_starts_the_commands_that_wait_for_it_and_not_itself(
 
     if fails:
         with pytest.raises(RuntimeError):
-            workflow._run_job(replace(FIELD, job=job), {"job_dir": str(tmp_path / "shared"), "job_index": 0})
+            workflow._run_job(replace(FIELD, job=job), {"job_dir": str(tmp_path / "shared" / "runs" / "default"), "job_index": 0})
     else:
-        workflow._run_job(replace(FIELD, job=job), {"job_dir": str(tmp_path / "shared"), "job_index": 0})
+        workflow._run_job(replace(FIELD, job=job), {"job_dir": str(tmp_path / "shared" / "runs" / "default"), "job_index": 0})
 
-    waiting = json.loads((tmp_path / "shared" / "run.json").read_text()).get("waiting", [])
+    waiting = json.loads((tmp_path / "shared" / "runs" / "default" / "run.json").read_text()).get("waiting", [])
     if fails:
         assert started == [] and waiting == [WAITER]  # the next solve still has them
     else:
@@ -253,9 +253,9 @@ def test_status_names_the_commands_that_wait_for_a_shared_job(cluster: dict[str,
     from raser.lifecycle import status
 
     execute(FIELD, _field_kwargs(_waiting=WAITER))
-    record = json.loads((tmp_path / "shared" / "run.json").read_text())
+    record = json.loads((tmp_path / "shared" / "runs" / "default" / "run.json").read_text())
 
-    lines = status._folder_lines(FIELD, tmp_path / "shared", record, None, None)
+    lines = status._folder_lines(FIELD, tmp_path / "shared" / "runs" / "default", record, None, None)
 
     assert "  waited for by: (in /work) raser -b signal D -s 2 --seed-folder 2026_1118_120000" in lines
 
@@ -273,5 +273,5 @@ def test_a_seed_folder_whose_jobs_all_wait_records_the_command_that_goes_on_in_i
     # The jobs wait for a field this command starts: no point fails, the field starts them again.
     execute(toy, _kwargs(seed=None, _argv=["-b", "toy", "-s", "2"]))
 
-    (record,) = [json.loads(path.read_text()) for path in (tmp_path / "toy").glob("*/run.json")]
+    (record,) = [json.loads(path.read_text()) for path in (tmp_path / "toy" / "runs").glob("*/*/run.json")]
     assert record["command"] == ["-b", "toy", "-s", "2"] and cluster["submitted"] == []

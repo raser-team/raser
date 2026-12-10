@@ -99,7 +99,7 @@ def test_s_starts_that_many_jobs_of_the_same_command_in_the_seed_folder(
 
     execute(workflow, _kwargs(det_name="dev", jobs=3))
 
-    folder = tmp_path / "toy" / "run" / "seed_42"
+    folder = tmp_path / "toy" / "run" / "runs" / "default" / "seed_42"
     tail = ["run", "dev", "--fast", "--job-dir", str(folder)]
     assert started == [(("toy",), tail, [0, 1, 2], False)]
     assert json.loads((folder / "run.json").read_text())["seed"] == 42
@@ -118,7 +118,7 @@ def test_without_s_the_single_job_runs_in_this_process_without_a_job_index(
     assert started == []
     assert len(received) == 1
     assert received[0].get("job_index") is None
-    assert received[0]["_run_batch_path"] == str(tmp_path / "toy" / "seed_42" / "batch")
+    assert received[0]["_run_batch_path"] == str(tmp_path / "toy" / "runs" / "default" / "seed_42" / "batch")
     assert seeded == [received[0]["seed"]]
 
 
@@ -146,7 +146,7 @@ def test_without_a_seed_the_folder_is_a_timestamp_and_the_drawn_seed_is_recorded
     _experiment_config(tmp_path / "toy")
     execute(TOY, _kwargs(seed=None, jobs=2))
 
-    (folder,) = (path for path in (tmp_path / "toy").iterdir() if path.is_dir())
+    (folder,) = (path for path in (tmp_path / "toy" / "runs" / "default").iterdir() if path.is_dir())
     assert not folder.name.startswith("seed_")
     assert isinstance(json.loads((folder / "run.json").read_text())["seed"], int)
 
@@ -158,7 +158,7 @@ def test_job_seeds_differ_within_a_run_repeat_exactly_and_do_not_overlap_between
 
     def seeds_of(run_seed: int) -> list[int]:
         execute(TOY, _kwargs(seed=run_seed, jobs=2))
-        folder = str(tmp_path / "toy" / f"seed_{run_seed}")
+        folder = str(tmp_path / "toy" / "runs" / "default" / f"seed_{run_seed}")
         seeded.clear()
         for index in (0, 1):
             execute(TOY, _kwargs(job_dir=folder, job_index=index))
@@ -178,7 +178,7 @@ def test_dry_run_prints_the_seed_folder_and_its_jobs_and_writes_nothing(
     _experiment_config(tmp_path / "toy")
     execute(TOY, _kwargs(jobs=2, dry_run=True))
 
-    assert capsys.readouterr().out == f"{tmp_path / 'toy' / 'seed_42'}: jobs [0, 1]\n"
+    assert capsys.readouterr().out == f"{tmp_path / 'toy' / 'runs' / 'default' / 'seed_42'}: jobs [0, 1]\n"
     assert started == []
     assert sorted(path.name for path in (tmp_path / "toy").iterdir()) == ["config.json"]
 
@@ -206,8 +206,8 @@ def test_options_are_the_config_then_the_command_line(
     execute(GAIN, _kwargs(gain=None, width=None, seed=1))
     execute(GAIN, _kwargs(gain=9, width=None, seed=2, jobs=2))
 
-    assert _options(experiment / "seed_1") == {"gain": 7, "width": 2.0}
-    assert _options(experiment / "seed_2") == {"gain": 9, "width": 2.0}
+    assert _options(experiment / "runs" / "default" / "seed_1") == {"gain": 7, "width": 2.0}
+    assert _options(experiment / "runs" / "default" / "seed_2") == {"gain": 9, "width": 2.0}
 
 
 # Deliberate mistake that turns this red: write a config.json with empty set when there is none.
@@ -245,7 +245,7 @@ def test_a_job_receives_the_options_recorded_in_its_seed_folder(
     _experiment_config(tmp_path / "toy", gain=5)
     execute(workflow, _kwargs(gain=9, jobs=2))
 
-    folder = str(tmp_path / "toy" / "seed_42")
+    folder = str(tmp_path / "toy" / "runs" / "default" / "seed_42")
     execute(workflow, _kwargs(gain=None, job_dir=folder, job_index=1))
 
     assert received[0]["gain"] == 9
@@ -266,9 +266,9 @@ def test_a_config_here_for_this_command_makes_this_folder_the_experiment(
     monkeypatch.chdir(other)
     execute(GAIN, _kwargs(gain=None, width=None, jobs=2))
 
-    assert (mine / "seed_42" / "run.json").is_file()
-    assert not (other / "seed_42").exists()
-    assert (other / "toy" / "seed_42" / "run.json").is_file()
+    assert (mine / "runs" / "default" / "seed_42" / "run.json").is_file()
+    assert not (other / "runs").exists()
+    assert (other / "toy" / "runs" / "default" / "seed_42" / "run.json").is_file()
 
 
 @pytest.fixture
@@ -301,7 +301,7 @@ def test_run_json_holds_the_device_file_and_the_files_the_options_name(
 
     execute(workflow, _kwargs(det_name="dev", amplifier="fast", jobs=2))
 
-    files = json.loads((tmp_path / "toy" / "seed_42" / "run.json").read_text())["files"]
+    files = json.loads((tmp_path / "toy" / "runs" / "default" / "seed_42" / "run.json").read_text())["files"]
     assert files == {
         "device": {
             "det_name": "dev",
@@ -327,7 +327,7 @@ def test_a_job_reads_its_files_from_run_json_and_not_from_disk(
     execute(workflow, _kwargs(amplifier=None, jobs=2))
     disk["marker"] = "edited after the run was created"
 
-    folder = str(tmp_path / "toy" / "seed_42")
+    folder = str(tmp_path / "toy" / "runs" / "default" / "seed_42")
     execute(workflow, _kwargs(amplifier=None, job_dir=folder, job_index=0))
 
     assert received[0]["_files"] == {
@@ -355,7 +355,7 @@ def test_an_option_that_sits_in_a_file_takes_the_value_of_the_file_when_not_give
     _experiment_config(tmp_path / "toy", device="dev", voltage=None)
     execute(BIASED, _kwargs(det_name="dev", voltage=None, jobs=2))
 
-    record = _record(tmp_path / "toy" / "seed_42")
+    record = _record(tmp_path / "toy" / "runs" / "default" / "seed_42")
     assert record["options"]["voltage"] == 200.0
     assert record["files"]["device"]["bias"]["voltage"] == 200.0
 
@@ -366,13 +366,13 @@ def test_an_option_that_sits_in_a_file_is_written_into_the_recorded_file_when_gi
     _experiment_config(tmp_path / "toy", device="dev", voltage=None)
     execute(BIASED, _kwargs(det_name="dev", voltage=300.0, jobs=2))
 
-    record = _record(tmp_path / "toy" / "seed_42")
+    record = _record(tmp_path / "toy" / "runs" / "default" / "seed_42")
     assert record["options"]["voltage"] == 300.0
     assert record["files"]["device"]["bias"] == {"electrode": "top", "voltage": 300.0}
 
 
 def _folders(started: list[Any], experiment: Path) -> list[str]:
-    return [str(Path(tail[-1]).relative_to(experiment)) for _, tail, _, _ in started]
+    return [str(Path(tail[-1]).relative_to(experiment / "runs")) for _, tail, _, _ in started]
 
 
 def test_a_scan_runs_every_value_and_every_value_gets_a_folder_named_by_the_scanned_key(
@@ -384,8 +384,8 @@ def test_a_scan_runs_every_value_and_every_value_gets_a_folder_named_by_the_scan
 
     experiment = tmp_path / "toy"
     assert _folders(started, experiment) == ["voltage_200/seed_42", "voltage_300/seed_42"]
-    assert _record(experiment / "voltage_200" / "seed_42")["options"]["voltage"] == 200
-    assert _record(experiment / "voltage_300" / "seed_42")["options"]["voltage"] == 300
+    assert _record(experiment / "runs" / "voltage_200" / "seed_42")["options"]["voltage"] == 200
+    assert _record(experiment / "runs" / "voltage_300" / "seed_42")["options"]["voltage"] == 300
 
 
 def test_a_scanned_address_is_written_into_the_file_of_each_point(
@@ -397,8 +397,8 @@ def test_a_scanned_address_is_written_into_the_file_of_each_point(
 
     experiment = tmp_path / "toy"
     assert _folders(started, experiment) == ["bias.voltage_200/seed_42", "bias.voltage_300/seed_42"]
-    unscanned = _record(experiment / "bias.voltage_200" / "seed_42")
-    scanned = _record(experiment / "bias.voltage_300" / "seed_42")
+    unscanned = _record(experiment / "runs" / "bias.voltage_200" / "seed_42")
+    scanned = _record(experiment / "runs" / "bias.voltage_300" / "seed_42")
     assert unscanned["files"]["device"]["bias"] == {"electrode": "top", "voltage": 200.0}
     assert scanned["files"]["device"]["bias"] == {"electrode": "top", "voltage": 300}
     assert scanned["options"]["device.bias.voltage"] == 300
@@ -420,7 +420,7 @@ def test_a_name_the_config_gives_an_address_names_the_folders_and_may_be_scanned
     execute(TOY_DEVICE, _kwargs(det_name="dev", jobs=2))
 
     assert _folders(started, experiment) == ["bias_200/seed_42", "bias_300/seed_42"]
-    scanned = _record(experiment / "bias_300" / "seed_42")
+    scanned = _record(experiment / "runs" / "bias_300" / "seed_42")
     assert scanned["files"]["device"]["bias"]["voltage"] == 300
     assert scanned["options"]["device.bias.voltage"] == 300
 
@@ -507,8 +507,8 @@ def test_a_value_given_for_an_option_the_config_scans_runs_only_that_value(
 
     execute(GAIN, _kwargs(gain=9, width=None, jobs=2))
 
-    assert _folders(started, experiment) == ["seed_42"]
-    assert _options(experiment / "seed_42")["gain"] == 9
+    assert _folders(started, experiment) == ["default/seed_42"]
+    assert _options(experiment / "runs" / "default" / "seed_42")["gain"] == 9
 
 
 def test_runs_read_the_scan_from_config_json_and_ignore_stray_scan_or_set_kwargs(
@@ -528,7 +528,7 @@ def test_runs_read_the_scan_from_config_json_and_ignore_stray_scan_or_set_kwargs
         "gain_5/seed_2",
         "gain_7/seed_2",
     ]
-    assert _options(tmp_path / "toy" / "gain_5" / "seed_1")["width"] == 1.0
+    assert _options(tmp_path / "toy" / "runs" / "gain_5" / "seed_1")["width"] == 1.0
 
 
 def test_a_scan_by_short_name_in_config_names_the_folders_without_rewriting_config(
@@ -558,7 +558,7 @@ def test_an_option_without_a_default_can_be_scanned_and_every_value_gets_a_folde
 
 
 def _kept(experiment: Path) -> list[Path]:
-    return sorted(experiment.glob("seed_42_*"))
+    return sorted((experiment / "runs" / "default").glob("seed_42_*"))
 
 
 def test_a_fixed_seed_given_other_options_runs_again_and_keeps_the_old_run(
@@ -573,7 +573,7 @@ def test_a_fixed_seed_given_other_options_runs_again_and_keeps_the_old_run(
     (kept,) = _kept(experiment)
     assert _options(kept)["gain"] == 5
     assert (kept / "batch" / "job_0.done").is_file()
-    assert _options(experiment / "seed_42")["gain"] == 7
+    assert _options(experiment / "runs" / "default" / "seed_42")["gain"] == 7
 
 
 def test_a_fixed_seed_runs_again_when_a_file_it_uses_changed(
@@ -639,7 +639,7 @@ def test_a_folder_that_is_no_experiment_or_whose_workflow_has_no_command_is_refu
     execute(GAIN, _kwargs(gain=None, width=None, jobs=2))
 
     with pytest.raises(ValueError, match="not an experiment folder"):
-        workflow_module.finished_in(tmp_path / "toy" / "seed_42")
+        workflow_module.finished_in(tmp_path / "toy" / "runs" / "default" / "seed_42")
     with pytest.raises(ValueError, match="no command runs its workflow 'toy'"):
         workflow_module.finished_in(tmp_path / "toy")
 
@@ -696,7 +696,7 @@ def _point_seeds(seeded: list[int], experiment: Path, **given: Any) -> list[list
     for point in ("gain_5", "gain_7"):
         seeded.clear()
         for index in (0, 1):
-            folder = str(experiment / point / "seed_42")
+            folder = str(experiment / "runs" / point / "seed_42")
             execute(
                 GAIN, _kwargs(gain=None, width=None, job_dir=folder, job_index=index)
             )
@@ -713,7 +713,7 @@ def test_points_draw_independent_deterministic_job_seeds_and_record_job_seeds(
     assert five[0] != five[1]
     assert five == [nodes.job_seed(42, 0, {"gain": 5}), nodes.job_seed(42, 1, {"gain": 5})]
     assert seven == [nodes.job_seed(42, 0, {"gain": 7}), nodes.job_seed(42, 1, {"gain": 7})]
-    record = _record(tmp_path / "toy" / "gain_5" / "seed_42")
+    record = _record(tmp_path / "toy" / "runs" / "gain_5" / "seed_42")
     assert "same_seeds" not in record and "measured" not in record
     assert record["axes"] == {"gain": 5}
     assert record["job_seeds"] == {"0": five[0], "1": five[1]}
@@ -769,11 +769,11 @@ def test_without_seeds_the_job_of_every_point_runs_in_the_point_folder_at_every_
 
     experiment = tmp_path / "toy"
     assert [options["_run_path"] for options in received] == [
-        str(experiment / "x_1"),
-        str(experiment / "x_2"),
+        str(experiment / "runs" / "x_1"),
+        str(experiment / "runs" / "x_2"),
     ] * 2
     assert "seed" not in received[0]
-    assert _record(experiment / "x_2") == {
+    assert _record(experiment / "runs" / "x_2") == {
         "point": "x_2", "commit": "abc", "options": {"x": 2}, "files": {}, "jobs": 1,
     }
     assert [(name, len(done)) for name, _, done in
@@ -799,8 +799,8 @@ def test_a_workflow_that_names_its_folder_has_its_experiment_there_wherever_the_
     execute(workflow, _plain(inside=str(tmp_path / "second"), x=2))
 
     assert [(options["_run_path"], options["x"]) for options in received] == [
-        (str(tmp_path / "first" / "toy"), 1),
-        (str(tmp_path / "second" / "toy"), 2),
+        (str(tmp_path / "first" / "toy" / "runs" / "default"), 1),
+        (str(tmp_path / "second" / "toy" / "runs" / "default"), 2),
     ]
     assert json.loads((tmp_path / "second" / "toy" / "config.json").read_text())["set"] == {"x": 2}
 
@@ -823,9 +823,9 @@ def test_without_seeds_a_point_run_with_another_record_is_run_again_in_its_place
 
     experiment = tmp_path / "toy"
     assert "the old run is replaced" in capsys.readouterr().out
-    assert _record(experiment)["options"] == {"x": 5}
-    assert sorted(path.name for path in tmp_path.iterdir() if not path.name.startswith(".")) == ["toy"]
-    assert not (experiment / "batch" / "job_0.done").exists()
+    assert _record(experiment / "runs" / "default")["options"] == {"x": 5}
+    assert sorted(path.name for path in (experiment / "runs").iterdir() if not path.name.startswith(".")) == ["default"]
+    assert not (experiment / "runs" / "default" / "batch" / "job_0.done").exists()
 
 
 def _other_options(old: dict[str, Any], record: dict[str, Any]) -> str | None:
@@ -843,9 +843,9 @@ def test_what_a_job_wrote_into_run_json_stays_until_the_workflow_says_the_run_is
     seen: list[Any] = []
 
     def job(options: dict[str, Any]) -> None:
-        record = _record(experiment)
+        record = _record(experiment / "runs" / "default")
         seen.append(record.get("written by the job"))
-        (experiment / "run.json").write_text(
+        (experiment / "runs" / "default" / "run.json").write_text(
             json.dumps({**record, "written by the job": options["x"]})
         )
 
@@ -864,7 +864,7 @@ def test_what_a_job_wrote_into_run_json_stays_until_the_workflow_says_the_run_is
     monkeypatch.setattr(workflow_module, "_commit", lambda: "def+dirty")
     execute(workflow, _plain())
     assert seen == [None, 1, 1]
-    assert _record(experiment)["commit"] == "def+dirty"
+    assert _record(experiment / "runs" / "default")["commit"] == "def+dirty"
     assert [len(done) for _, _, done in
             workflow_module.finished(workflow, _plain(), experiment)] == [1]
 
@@ -920,10 +920,10 @@ def test_each_of_several_points_runs_in_a_process_of_its_own_and_one_failing_lea
 
     assert ran == [1, 2, 3]
     assert commands == [
-        ["toy", "--job-dir", str(experiment / name)] for name in ("x_1", "x_2", "x_3")
+        ["toy", "--job-dir", str(experiment / "runs" / name)] for name in ("x_1", "x_2", "x_3")
     ]
     assert "1 of 3 points failed" in str(stopped.value)
-    assert str(experiment / "x_2") in str(stopped.value)
+    assert str(experiment / "runs" / "x_2") in str(stopped.value)
     assert [len(done) for _, _, done in
             workflow_module.finished(workflow, _plain(), experiment)] == [1, 0, 1]
 
@@ -1000,7 +1000,7 @@ def test_an_option_of_a_later_slice_runs_that_slice_and_the_ones_after_it_again_
     assert ran == again
     assert _kept(tmp_path / "toy") == []
     (key, value), = changed.items()
-    assert _record(tmp_path / "toy" / "seed_42")["options"][key] == value
+    assert _record(tmp_path / "toy" / "runs" / "default" / "seed_42")["options"][key] == value
 
 
 @pytest.mark.parametrize("changed", [{"amplifier": "other"}, {"source": "alpha"}])
@@ -1014,7 +1014,7 @@ def test_a_change_to_a_seed_folder_whose_job_runs_is_refused_and_leaves_it_as_it
 ) -> None:
     _chain_config(tmp_path / "toy")
     execute(_chain(ran), _chain_kwargs())
-    folder = tmp_path / "toy" / "seed_42"
+    folder = tmp_path / "toy" / "runs" / "default" / "seed_42"
     before = (folder / "run.json").read_text()
     marks = sorted(path.name for path in (folder / "batch").glob("*.done"))
     del ran[:]
@@ -1034,7 +1034,7 @@ def test_a_change_to_a_seed_folder_whose_job_runs_is_refused_and_leaves_it_as_it
 def test_a_job_whose_run_json_changed_while_it_ran_has_no_mark_and_its_node_is_of_what_it_read(
     started: list[Any], seeded: list[int], disk: dict[str, Any], tmp_path: Path
 ) -> None:
-    folder = tmp_path / "toy" / "seed_42"
+    folder = tmp_path / "toy" / "runs" / "default" / "seed_42"
 
     def waveforms(options: dict[str, Any]) -> None:
         (Path(options["_node_paths"]["waveforms"]) / "waveforms.h5").write_text("made with the old amplifier")
@@ -1097,12 +1097,12 @@ def test_until_stops_after_a_slice_and_the_next_command_goes_on_from_there(
     execute(_chain(ran), _chain_kwargs(until="currents"))
 
     assert ran == [("deposits", "beta"), ("currents", 200.0)]
-    assert not (tmp_path / "toy" / "seed_42" / "batch" / "job_0.done").exists()
+    assert not (tmp_path / "toy" / "runs" / "default" / "seed_42" / "batch" / "job_0.done").exists()
 
     execute(_chain(ran), _chain_kwargs())
 
     assert ran[2:] == [("waveforms", "standard")]
-    assert (tmp_path / "toy" / "seed_42" / "batch" / "job_0.done").exists()
+    assert (tmp_path / "toy" / "runs" / "default" / "seed_42" / "batch" / "job_0.done").exists()
 
 
 def test_a_slice_that_fails_leaves_the_ones_before_it_done(
@@ -1167,7 +1167,7 @@ def test_without_seeds_a_run_out_of_date_runs_every_slice_again_in_its_folder(
     execute(workflow, _chain_kwargs(source="alpha"))
 
     assert ran == [("deposits", "alpha"), ("currents", 200.0), ("waveforms", "standard")]
-    assert _record(tmp_path / "toy")["options"]["source"] == "alpha"
+    assert _record(tmp_path / "toy" / "runs" / "default")["options"]["source"] == "alpha"
 
 
 def _marks(folder: Path) -> list[str]:
@@ -1188,8 +1188,8 @@ def test_scanning_voltage_shares_upstream_deposits_and_branches_downstream_slice
         ("waveforms", "standard"),
     ]
     experiment = tmp_path / "toy"
-    assert "deposits_0.done" in _marks(experiment / "seed_42")
-    assert "currents_0.done" in _marks(experiment / "voltage_300" / "seed_42")
+    assert "deposits_0.done" in _marks(experiment / "runs" / "default" / "seed_42")
+    assert "currents_0.done" in _marks(experiment / "runs" / "voltage_300" / "seed_42")
     assert len(seeded) == 5
     # Upstream deposits ran once; branched currents & waveforms draw independent seeds per point.
     assert seeded[0] == nodes.slice_seed(42, 0, "deposits", {})
@@ -1198,7 +1198,7 @@ def test_scanning_voltage_shares_upstream_deposits_and_branches_downstream_slice
     assert seeded[1] == nodes.slice_seed(42, 0, "currents", {"voltage": 200})
     assert seeded[3] == nodes.slice_seed(42, 0, "currents", {"voltage": 300})
 
-    record_200 = _record(experiment / "voltage_200" / "seed_42")
+    record_200 = _record(experiment / "runs" / "voltage_200" / "seed_42")
     assert record_200["job_seeds"]["0"] == {
         "deposits": seeded[0],
         "currents": seeded[1],
@@ -1242,7 +1242,7 @@ def test_another_name_of_a_point_leaves_the_seeds_of_its_jobs_as_they_are(
 
     execute(_chain(ran), _chain_kwargs())
 
-    assert (tmp_path / "toy" / "bias_300" / "seed_42").is_dir()
+    assert (tmp_path / "toy" / "runs" / "bias_300" / "seed_42").is_dir()
     assert seeded == named_by_voltage
 
 
@@ -1452,12 +1452,13 @@ def test_a_run_without_a_seed_is_told_by_its_time(
     workflow = _counting(ran, monkeypatch)
     _counting_config(tmp_path)
     monkeypatch.setattr(workflow_module.time, "strftime", lambda form: "2026_1122_190512")
+    monkeypatch.setattr(workflow_module.secrets, "token_hex", lambda size: "beef")
     execute(workflow, _counted(seed=None))
     execute(workflow, _counted(seed=3, jobs=None))
 
     ((_, _, jobs, _),) = workflow_module.jobs_of_points(tmp_path / "toy")
 
-    assert workflow_module.batches(jobs) == "seed 3: 1 job, the run of 2026_1122_190512, without --seed: 1 job"
+    assert workflow_module.batches(jobs) == "seed 3: 1 job, the run of 2026_1122_190512_beef, without --seed: 1 job"
 
 
 def test_deposits_drawn_and_not_drawn_are_one_job_and_their_events_count_once(
@@ -1888,7 +1889,7 @@ def test_a_slice_that_ends_the_job_leaves_a_node_that_says_so_and_none_after_it(
     (node,) = (tmp_path / "toy" / "nodes" / "deposits").glob("*/node.json")
     assert json.loads(node.read_text())["state"] == "ended"
     assert ran == [] and not (tmp_path / "toy" / "nodes" / "currents").exists()
-    assert (tmp_path / "toy" / "seed_42" / "batch" / "job_0.done").exists()
+    assert (tmp_path / "toy" / "runs" / "default" / "seed_42" / "batch" / "job_0.done").exists()
 
 
 def test_the_slices_before_the_scanned_one_stay_in_the_unscanned_point(
@@ -1905,13 +1906,13 @@ def test_the_slices_before_the_scanned_one_stay_in_the_unscanned_point(
         ("waveforms", "standard"),
     ]
     experiment = tmp_path / "toy"
-    assert _marks(experiment / "seed_42") == ["deposits_0.done"]
-    assert _marks(experiment / "voltage_200" / "seed_42") == [
+    assert _marks(experiment / "runs" / "default" / "seed_42") == ["deposits_0.done"]
+    assert _marks(experiment / "runs" / "voltage_200" / "seed_42") == [
         "currents_0.done",
         "job_0.done",
         "waveforms_0.done",
     ]
-    assert _marks(experiment / "voltage_300" / "seed_42") == [
+    assert _marks(experiment / "runs" / "voltage_300" / "seed_42") == [
         "currents_0.done",
         "job_0.done",
         "waveforms_0.done",
@@ -1931,8 +1932,8 @@ def test_the_unscanned_point_runs_only_the_slices_other_points_have_in_it(
         ("waveforms", "slow"),
     ]
     experiment = tmp_path / "toy"
-    assert _marks(experiment / "seed_42") == ["currents_0.done", "deposits_0.done"]
-    assert _marks(experiment / "amplifier_slow" / "seed_42") == ["job_0.done", "waveforms_0.done"]
+    assert _marks(experiment / "runs" / "default" / "seed_42") == ["currents_0.done", "deposits_0.done"]
+    assert _marks(experiment / "runs" / "amplifier_slow" / "seed_42") == ["job_0.done", "waveforms_0.done"]
     points = workflow_module.finished(_chain(ran), _chain_kwargs(), experiment)
     assert [(name, len(done)) for name, _, done in points] == [("amplifier_fast", 1), ("amplifier_slow", 1)]
 
@@ -2033,7 +2034,7 @@ def test_a_second_command_starts_no_job_in_a_point_that_only_holds_slices_of_oth
     execute(_chain(ran), _chain_kwargs())
 
     lines = capsys.readouterr().out.splitlines()
-    assert lines[0].endswith("toy/seed_42: jobs []")
+    assert lines[0].endswith("toy/runs/default/seed_42: jobs []")
     assert [line.split() for line in lines[1:3]] == [["deposits", "reused"], ["currents", "reused"]]
     assert lines[3].endswith("amplifier_fast/seed_42: jobs []")
 
@@ -2117,7 +2118,7 @@ def test_a_job_killed_after_its_last_slice_mark_is_done_at_the_next_command(
 ) -> None:
     _chain_config(tmp_path / "toy")
     execute(_chain(ran), _chain_kwargs())
-    whole = tmp_path / "toy" / "seed_42" / "batch" / "job_0.done"
+    whole = tmp_path / "toy" / "runs" / "default" / "seed_42" / "batch" / "job_0.done"
     whole.unlink()
     ran.clear()
 
@@ -2181,17 +2182,18 @@ def test_a_folder_or_a_job_that_another_process_holds_is_not_run_again(
     ran: list[int] = []
     toy = Workflow(name="toy", job=lambda options: ran.append(1), device=False, seeds=False)
     _experiment_config(tmp_path / "toy")
-    other = workflow_module._lock(workflow_module._folder_lock(tmp_path / "toy"), "toy")  # another command
+    folder = tmp_path / "toy" / "runs" / "default"
+    other = workflow_module._lock(workflow_module._folder_lock(folder), "toy")  # another command
 
     with pytest.raises(workflow_module.Running):
         execute(toy, _plain())
-    assert not (tmp_path / "toy" / "run.json").exists()
+    assert not (folder / "run.json").exists()
 
     other.close()
     execute(toy, _plain())
-    job = workflow_module._lock(tmp_path / "toy" / "batch" / "job_0.lock", "job 0")  # the job runs elsewhere
+    job = workflow_module._lock(folder / "batch" / "job_0.lock", "job 0")  # the job runs elsewhere
     with pytest.raises(workflow_module.Running):
-        workflow_module._run_job(toy, {"job_dir": str(tmp_path / "toy")})
+        workflow_module._run_job(toy, {"job_dir": str(folder)})
     job.close()
     assert ran == [1]
 
@@ -2202,7 +2204,7 @@ def test_a_command_that_finds_a_folder_held_leaves_the_config_as_it_was(
     _gain_config(tmp_path / "toy")
     execute(GAIN, _kwargs(gain=None, width=None, jobs=2))
     config = (tmp_path / "toy" / "config.json").read_text()
-    other = workflow_module._lock(workflow_module._folder_lock(tmp_path / "toy" / "seed_42"), "seed_42")
+    other = workflow_module._lock(workflow_module._folder_lock(tmp_path / "toy" / "runs" / "default" / "seed_42"), "seed_42")
 
     with pytest.raises(workflow_module.Running):
         execute(GAIN, _kwargs(gain=7, width=None, jobs=2))
@@ -2253,12 +2255,12 @@ def test_more_jobs_asked_of_a_seed_folder_add_to_it_and_do_not_make_it_out_of_da
 ) -> None:
     _experiment_config(tmp_path / "toy")
     execute(TOY, _kwargs(jobs=3))
-    first_record = json.loads((tmp_path / "toy" / "seed_42" / "run.json").read_text())
+    first_record = json.loads((tmp_path / "toy" / "runs" / "default" / "seed_42" / "run.json").read_text())
     first_seeds = first_record["job_seeds"]
     assert list(first_seeds) == ["0", "1", "2"]
 
     execute(TOY, _kwargs(jobs=5))
-    second_record = json.loads((tmp_path / "toy" / "seed_42" / "run.json").read_text())
+    second_record = json.loads((tmp_path / "toy" / "runs" / "default" / "seed_42" / "run.json").read_text())
     assert [jobs for _, _, jobs, _ in started] == [[0, 1, 2], [3, 4]]
     assert second_record["jobs"] == 5
     assert list(second_record["job_seeds"]) == ["0", "1", "2", "3", "4"]
@@ -2266,9 +2268,9 @@ def test_more_jobs_asked_of_a_seed_folder_add_to_it_and_do_not_make_it_out_of_da
     # _what_a_job_reads excludes job_seeds and jobs so in-flight jobs still publish cleanly.
     assert workflow_module._what_a_job_reads(first_record) == workflow_module._what_a_job_reads(second_record)
 
-    (tmp_path / "toy" / "seed_42" / "batch" / "job_1.done").unlink()  # a job to redo with fewer asked
+    (tmp_path / "toy" / "runs" / "default" / "seed_42" / "batch" / "job_1.done").unlink()  # a job to redo with fewer asked
     execute(TOY, _kwargs(jobs=3))
-    assert json.loads((tmp_path / "toy" / "seed_42" / "run.json").read_text())["jobs"] == 5
+    assert json.loads((tmp_path / "toy" / "runs" / "default" / "seed_42" / "run.json").read_text())["jobs"] == 5
 
 
 def test_switching_from_unscanned_to_scanned_with_same_seed_reuses_upstream_without_marking_stale(
@@ -2292,7 +2294,7 @@ def test_switching_from_unscanned_to_scanned_with_same_seed_reuses_upstream_with
         ("currents", 300),
         ("waveforms", "standard"),
     ]
-    assert sorted(p.name for p in experiment.glob("seed_42*")) == ["seed_42"]
+    assert sorted(p.name for p in (experiment / "runs" / "default").glob("seed_42*")) == ["seed_42"]
     assert sorted((experiment / "nodes" / "deposits").glob("*/node.json")) == first_dep_nodes
 
 
@@ -2319,7 +2321,7 @@ def test_batch_scan_with_shared_upstream_submits_root_and_exits_cleanly_while_br
     execute(_chain(ran), _chain_kwargs(batch=True, jobs=1, _argv=["-b", "toy", "-s", "1", "--seed", "42"]))
 
     out = capsys.readouterr().out
-    assert submitted == [("deposits", "toy")]
+    assert submitted == [("deposits", "default")]
     assert "they start again by themselves when it is done" in out
 
 
@@ -2331,7 +2333,7 @@ def test_a_set_value_in_config_runs_one_point_and_leaves_config_unchanged(
     execute(GAIN, _kwargs(gain=None, width=None, jobs=2))
 
     assert (tmp_path / "toy" / "config.json").read_bytes() == before
-    assert _options(tmp_path / "toy" / "seed_42") == {"gain": 5, "width": 2.5}
+    assert _options(tmp_path / "toy" / "runs" / "default" / "seed_42") == {"gain": 5, "width": 2.5}
 
 
 def test_editing_config_runs_again_and_keeps_the_previous_run_aside(
@@ -2344,7 +2346,7 @@ def test_editing_config_runs_again_and_keeps_the_previous_run_aside(
     _gain_config(experiment, gain=7)
     execute(GAIN, _kwargs(gain=None, width=None, jobs=2))
 
-    assert _options(experiment / "seed_42")["gain"] == 7
+    assert _options(experiment / "runs" / "default" / "seed_42")["gain"] == 7
     assert len(_kept(experiment)) == 1  # the run with gain 5 is kept aside
 
 
@@ -2396,7 +2398,7 @@ def test_a_job_run_in_this_process_leaves_a_log_with_what_it_printed_and_why_it_
     with pytest.raises(RuntimeError):
         execute(Workflow(name="toy", job=job, device=False), _kwargs())
 
-    log = (tmp_path / "toy" / "seed_42" / "batch" / "job_0.log").read_text()
+    log = (tmp_path / "toy" / "runs" / "default" / "seed_42" / "batch" / "job_0.log").read_text()
     assert "collected 3 points" in capsys.readouterr().out and "collected 3 points" in log
     assert log.rstrip().endswith("RuntimeError: no event selected")
 
@@ -2407,7 +2409,7 @@ def test_a_job_of_slices_run_in_this_process_ends_its_log_with_the_slices_it_ran
     _chain_config(tmp_path / "toy")
     execute(_chain(ran), _chain_kwargs(until="deposits"))
 
-    log = (tmp_path / "toy" / "seed_42" / "batch" / "job_0.log").read_text()
+    log = (tmp_path / "toy" / "runs" / "default" / "seed_42" / "batch" / "job_0.log").read_text()
     assert f"{workflow_module.JOB_ENDED}: deposits" in log
 
 
@@ -2494,8 +2496,8 @@ def test_a_point_whose_two_roots_are_held_by_two_others_runs_each_root_once(
     execute(workflow, _kwargs())
 
     assert sorted(ran) == [("a", 2), ("b", 2)]
-    assert (tmp_path / "toy" / "x_2" / "seed_42" / "run.json").exists()
-    assert (tmp_path / "toy" / "y_2" / "seed_42" / "run.json").exists()
+    assert (tmp_path / "toy" / "runs" / "x_2" / "seed_42" / "run.json").exists()
+    assert (tmp_path / "toy" / "runs" / "y_2" / "seed_42" / "run.json").exists()
 
 
 def test_an_option_of_one_of_two_roots_runs_that_root_again_in_place_and_not_the_other(
@@ -2532,7 +2534,7 @@ def test_a_key_of_a_group_given_on_the_command_line_leaves_out_the_other_of_the_
 
     execute(EITHER, _kwargs(b=5))
 
-    options = _options(tmp_path / "toy" / "seed_42")
+    options = _options(tmp_path / "toy" / "runs" / "default" / "seed_42")
     assert options["b"] == 5 and "a" not in options
 
 
@@ -2542,10 +2544,10 @@ def test_the_command_line_decides_a_group_over_the_set_of_the_config(started: li
     (experiment / "config.json").write_text(json.dumps({"workflow": "toy", "set": {"b": 5}, "scan": {}}))
 
     execute(EITHER, _kwargs())
-    assert "a" not in _options(experiment / "seed_42")  # the set's b leaves out a
+    assert "a" not in _options(experiment / "runs" / "default" / "seed_42")  # the set's b leaves out a
 
     execute(EITHER, _kwargs(a=2, seed=43))
-    options = _options(experiment / "seed_43")
+    options = _options(experiment / "runs" / "default" / "seed_43")
     assert options["a"] == 2 and "b" not in options
 
 
@@ -2555,13 +2557,13 @@ def test_a_key_of_a_group_scanned_leaves_out_a_null_or_overridden_other_and_refu
     # Overlay scan overrides config set a=1 and leaves a out.
     _experiment_config(tmp_path / "toy", a=1)
     execute(EITHER, _kwargs(overlay={"scan": {"b": [2, 3]}}), register=False)
-    points = [_options(tmp_path / "toy" / name / "seed_42") for name in ("b_2", "b_3")]
+    points = [_options(tmp_path / "toy" / "runs" / name / "seed_42") for name in ("b_2", "b_3")]
     assert [(options["b"], "a" in options) for options in points] == [(2, False), (3, False)]
 
     # config.json with scalar null (None) + other key scanned is allowed.
     _experiment_config(tmp_path / "toy", a=None, scan={"b": [2, 3]})
     execute(EITHER, _kwargs(seed=43))
-    points = [_options(tmp_path / "toy" / name / "seed_43") for name in ("b_2", "b_3")]
+    points = [_options(tmp_path / "toy" / "runs" / name / "seed_43") for name in ("b_2", "b_3")]
     assert [(options["b"], "a" in options) for options in points] == [(2, False), (3, False)]
 
     # config.json with non-null scalar + other key scanned in same layer is refused.
@@ -2595,8 +2597,8 @@ def test_changing_config_back_to_scalar_ends_its_scan_for_the_next_commands(
     _gain_config(experiment, gain=6)
     execute(GAIN, _kwargs(gain=None, width=None, jobs=2, seed=43))
 
-    assert _folders(started, experiment) == ["seed_43"]
-    assert _options(experiment / "seed_43")["gain"] == 6
+    assert _folders(started, experiment) == ["default/seed_43"]
+    assert _options(experiment / "runs" / "default" / "seed_43")["gain"] == 6
 
 
 def test_two_keys_of_a_group_in_one_layer_are_refused(started: list[Any], tmp_path: Path) -> None:
@@ -2626,13 +2628,13 @@ def test_a_setting_of_the_command_line_that_changed_makes_the_run_out_of_date_wh
 
     assert ran[-1] is True
     assert "replaced: other settings of the command line" in capsys.readouterr().out
-    assert _record(tmp_path / "toy")["settings"] == {"umf": True}
+    assert _record(tmp_path / "toy" / "runs" / "default")["settings"] == {"umf": True}
 
-    old = _record(tmp_path / "toy")
+    old = _record(tmp_path / "toy" / "runs" / "default")
     # written before the settings were recorded: made with the default ones
     for asked, replaced in ((False, False), (True, True)):
         old = {key: value for key, value in old.items() if key != "settings"}
-        (tmp_path / "toy" / "run.json").write_text(json.dumps(old))
+        (tmp_path / "toy" / "runs" / "default" / "run.json").write_text(json.dumps(old))
         execute(solver, _plain(umf=asked))
         assert ("replaced: other settings of the command line" in capsys.readouterr().out) is replaced
 
@@ -2793,7 +2795,7 @@ def test_a_key_set_inside_a_component_stays_in_the_object_of_its_slot_until_the_
     (tmp_path / "toy" / "config.json").write_text(json.dumps(config))
 
     execute(workflow, _chain_kwargs(seed=7))
-    record = json.loads((tmp_path / "toy" / "seed_7" / "run.json").read_text())
+    record = json.loads((tmp_path / "toy" / "runs" / "default" / "seed_7" / "run.json").read_text())
     assert record["files"]["afe"]["marker"] == "second" and record["options"]["readout.amplifier"] == "standard"
 
     config["readout"] = {"amplifier": {"name": "standard", "marker": ["second", "third"]}}
@@ -2804,7 +2806,7 @@ def test_a_key_set_inside_a_component_stays_in_the_object_of_its_slot_until_the_
     config["readout"] = {"amplifier": "fast"}
     (tmp_path / "toy" / "config.json").write_text(json.dumps(config))
     execute(workflow, _chain_kwargs(seed=9))
-    record = json.loads((tmp_path / "toy" / "seed_9" / "run.json").read_text())
+    record = json.loads((tmp_path / "toy" / "runs" / "default" / "seed_9" / "run.json").read_text())
     assert record["files"]["afe"] == {"kind": "afe", "selector": "fast", "marker": "first"}
 
 
@@ -2828,7 +2830,7 @@ def test_replacing_a_slot_drops_old_config_inside_keys_but_keeps_new_overlay_sca
         register=False,
     )
 
-    record = json.loads((tmp_path / "toy" / "amplifier.marker_third" / "seed_7" / "run.json").read_text())
+    record = json.loads((tmp_path / "toy" / "runs" / "amplifier.marker_third" / "seed_7" / "run.json").read_text())
     assert record["files"]["afe"] == {"kind": "afe", "selector": "fast", "marker": "third"}
     assert _config(tmp_path)["readout"] == {"amplifier": {"name": "standard", "marker": "second"}}
 
@@ -2890,7 +2892,7 @@ def test_a_key_inside_a_component_is_given_through_its_slot_and_no_other_address
 
     execute(workflow, _chain_kwargs())
 
-    record = json.loads((tmp_path / "toy" / "seed_42" / "run.json").read_text())
+    record = json.loads((tmp_path / "toy" / "runs" / "default" / "seed_42" / "run.json").read_text())
     assert record["files"]["afe"]["marker"] == "second"
     with pytest.raises(ValueError, match="deposit.event: no such setting"):
         execute(workflow, _chain_kwargs(overlay={"set": {"deposit.event": 5}}, seed=7), register=False)
@@ -3060,7 +3062,7 @@ def test_a_list_given_to_a_key_whose_file_holds_a_number_is_still_a_scan(
     write_config(voltage, {"workflow": "toy", "field": {"voltage": [100, 200]}, "deposit": {"g4setup": {"name": "g4"}}})
     monkeypatch.chdir(voltage)
     execute(workflow, _plain())
-    assert sorted(path.name for path in voltage.iterdir() if path.is_dir()) == ["voltage_100", "voltage_200"]
+    assert sorted(path.name for path in (voltage / "runs").iterdir() if path.is_dir()) == ["voltage_100", "voltage_200"]
 
     radius = tmp_path / "radius"
     write_config(
@@ -3069,7 +3071,7 @@ def test_a_list_given_to_a_key_whose_file_holds_a_number_is_still_a_scan(
     )
     monkeypatch.chdir(radius)
     execute(workflow, _plain())
-    assert sorted(path.name for path in radius.iterdir() if path.is_dir()) == [
+    assert sorted(path.name for path in (radius / "runs").iterdir() if path.is_dir()) == [
         "source.par_radius_1000",
         "source.par_radius_2000",
     ]

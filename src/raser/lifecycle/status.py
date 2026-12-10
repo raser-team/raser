@@ -11,14 +11,17 @@ from pathlib import Path
 from raser.lifecycle import scheduler
 from raser.lifecycle import slices
 from raser.lifecycle.workflow import JOB_ENDED
+from raser.lifecycle.workflow import RUNS
 from raser.lifecycle.workflow import WORKFLOWS
 from raser.lifecycle.workflow import _outdated
 from raser.lifecycle.workflow import _points
 from raser.lifecycle.workflow import active_project_root
+from raser.lifecycle.workflow import experiment_of
 from raser.lifecycle.workflow import flat
 from raser.lifecycle.workflow import job_nodes
 from raser.lifecycle.workflow import of_run
 from raser.lifecycle.workflow import read_config
+from raser.lifecycle.workflow import run_folder
 from raser.lifecycle.workflow import stage_of
 from raser.lifecycle.workflow import waited_for_by
 from raser.supports.paths import project_root_context
@@ -81,9 +84,7 @@ def folder_states(workflow, folder: Path, record: dict, ready=None) -> dict[str,
 
     `ready(piece)` is the node a shared slice takes for this point, None
     while it is not ready."""
-    root = folder.parent.parent if workflow.seeds and record.get("point") else folder.parent
-    if not workflow.seeds:
-        root = folder.parent if record.get("point") else folder
+    root = experiment_of(folder, workflow.seeds)
     label = folder.name if workflow.seeds else ""
     count = record.get("jobs") or 1
     pieces = workflow.slices or (None,)
@@ -98,7 +99,7 @@ def folder_states(workflow, folder: Path, record: dict, ready=None) -> dict[str,
         for k, piece in enumerate(pieces):
             name = piece.name if piece else "job"
             if piece:
-                holder = root / record["held_in"][piece.name] / label
+                holder = run_folder(root, record["held_in"][piece.name], label)
                 done = slices.mark(holder, i, piece.name).exists()
             else:
                 done = slices.mark(folder, i).exists()
@@ -165,9 +166,7 @@ def _folder_lines(workflow, folder: Path, record: dict, why: str | None, ready, 
 
 def _runs(workflow, root: Path, name: str) -> list[Path]:
     """The run.json of the seed folders (or the point folder) of the point `name`."""
-    runs = sorted((root / name).glob("*/run.json" if workflow.seeds else "run.json"))
-    # Not a seed folder: an experiment inside this one, such as its analysis.
-    return [path for path in runs if not workflow.seeds or "seed" in json.loads(path.read_text())]
+    return sorted(run_folder(root, name).glob("*/run.json" if workflow.seeds else "run.json"))
 
 
 def _ready(workflow, options, files):
@@ -187,7 +186,7 @@ def _lines(workflow, root: Path, kwargs) -> list[str]:
         now = json.loads(json.dumps({"options": options, "files": files}))
         runs = _runs(workflow, root, name)
         if not runs:
-            lines.append(f"{root / name}: not started")
+            lines.append(f"{run_folder(root, name)}: not started")
         for path in runs:
             record, folder = json.loads(path.read_text()), path.parent
             if workflow.seeds and folder.name.startswith("seed_") and folder.name != f"seed_{record['seed']}":
@@ -200,14 +199,13 @@ def _lines(workflow, root: Path, kwargs) -> list[str]:
     # config scans; and those made for another experiment, as a field one
     # of its points needs.
     pattern = "*/*/run.json" if workflow.seeds else "*/run.json"
-    unscanned = "*/run.json" if workflow.seeds else "run.json"
-    for path in sorted({*root.glob(pattern), *root.glob(unscanned)}):
+    for path in sorted((root / RUNS).glob(pattern)):
         record = json.loads(path.read_text())
         if workflow.seeds and "seed" not in record:
             continue  # not a seed folder: an experiment inside this one, such as its analysis
         point = str(record.get("point"))
         point_folder = path.parent.parent if workflow.seeds else path.parent
-        if record.get("point") in asked or point_folder != root / point:
+        if record.get("point") in asked or point_folder != run_folder(root, record.get("point")):
             continue
         if workflow.seeds and path.parent.name.startswith("seed_") and path.parent.name != f"seed_{record['seed']}":
             continue  # kept aside by a rerun

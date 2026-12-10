@@ -22,7 +22,7 @@ CHAIN = Workflow(
 
 
 def _folder(tmp_path: Path, jobs: int) -> tuple[Path, dict]:
-    folder = tmp_path / "toy" / "seed_1"
+    folder = tmp_path / "toy" / "runs" / "default" / "seed_1"
     (folder / "batch").mkdir(parents=True)
     record = {"seed": 1, "point": "", "jobs": jobs, "held_in": dict.fromkeys(("deposit", "field", "current"), "")}
     (folder / "run.json").write_text(json.dumps(record))
@@ -64,7 +64,7 @@ def test_a_seed_folder_run_with_other_options_is_out_of_date_not_done(tmp_path: 
     plain = Workflow(name="toy", job=print, keys=("x",), device=False)
     (tmp_path / "toy").mkdir()
     (tmp_path / "toy" / "config.json").write_text(json.dumps({"workflow": "toy", "set": {"x": 2}}))
-    folder = tmp_path / "toy" / "seed_1"
+    folder = tmp_path / "toy" / "runs" / "default" / "seed_1"
     (folder / "batch").mkdir(parents=True)
     (folder / "run.json").write_text(json.dumps({"seed": 1, "point": "", "options": {"x": 1}, "files": {}, "jobs": 1}))
     mark(folder, 0).touch()
@@ -75,17 +75,16 @@ def test_a_seed_folder_run_with_other_options_is_out_of_date_not_done(tmp_path: 
     assert lines[1].split() == ["job", "1/1", "done,", "out", "of", "date"]
 
 
-def test_an_experiment_inside_is_no_seed_folder_and_a_point_without_runs_is_not_started(tmp_path: Path, monkeypatch) -> None:
+def test_a_point_without_runs_is_not_started(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
     plain = Workflow(name="toy", job=print, keys=("x",), device=False)
     root = tmp_path / "toy"
-    (root / "analysis").mkdir(parents=True)
+    root.mkdir()
     (root / "config.json").write_text(json.dumps({"workflow": "toy", "scan": {"x": [1, 2]}}))
-    (root / "analysis" / "run.json").write_text(json.dumps({"point": "", "options": {}}))  # no seed
 
     lines = status._lines(plain, root, {})
 
-    assert lines == [f"{root / 'x_1'}: not started", f"{root / 'x_2'}: not started"]
+    assert lines == [f"{root / 'runs' / 'x_1'}: not started", f"{root / 'runs' / 'x_2'}: not started"]
 
 
 def test_a_point_on_disk_that_the_config_does_not_ask_for_is_listed_as_another_experiments(
@@ -94,16 +93,17 @@ def test_a_point_on_disk_that_the_config_does_not_ask_for_is_listed_as_another_e
     monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
     field = Workflow(name="toy", job=print, keys=("x",), device=False, seeds=False)
     root = tmp_path / "toy"
-    (root / "x_2" / "batch").mkdir(parents=True)
+    (root / "runs" / "x_2" / "batch").mkdir(parents=True)
+    (root / "runs" / "default").mkdir(parents=True)
     (root / "config.json").write_text(json.dumps({"workflow": "toy", "set": {"x": 1}, "scan": {}}))
-    (root / "run.json").write_text(json.dumps({"point": "", "options": {"x": 1}, "files": {}}))
-    (root / "x_2" / "run.json").write_text(json.dumps({"point": "x_2", "options": {"x": 2}, "files": {}}))
-    mark(root / "x_2", 0).touch()
+    (root / "runs" / "default" / "run.json").write_text(json.dumps({"point": "", "options": {"x": 1}, "files": {}}))
+    (root / "runs" / "x_2" / "run.json").write_text(json.dumps({"point": "x_2", "options": {"x": 2}, "files": {}}))
+    mark(root / "runs" / "x_2", 0).touch()
 
     lines = status._lines(field, root, {})
 
-    assert f"{root / 'x_2'}: asked for by another experiment, not in this config" in lines
-    assert lines[lines.index(f"{root / 'x_2'}: asked for by another experiment, not in this config") + 1].split()[:2] == ["job", "1/1"]
+    assert f"{root / 'runs' / 'x_2'}: asked for by another experiment, not in this config" in lines
+    assert lines[lines.index(f"{root / 'runs' / 'x_2'}: asked for by another experiment, not in this config") + 1].split()[:2] == ["job", "1/1"]
 
 
 def test_a_job_submitted_to_the_cluster_is_submitted_failed_or_uncertain_as_the_scheduler_says(
@@ -182,7 +182,7 @@ def test_the_names_of_the_slices_stand_in_one_column_whatever_their_length(tmp_p
         slices=(Slice("deposit", print, needs=()), Slice("reconstruction.left", print, needs=("deposit",))),
         device=False,
     )
-    folder = tmp_path / "toy" / "seed_1"
+    folder = tmp_path / "toy" / "runs" / "default" / "seed_1"
     (folder / "batch").mkdir(parents=True)
     record = _record(1, "", 1)
     record["held_in"] = {"deposit": "", "reconstruction.left": ""}
