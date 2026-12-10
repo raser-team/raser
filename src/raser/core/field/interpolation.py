@@ -6,7 +6,7 @@ from bisect import bisect_right
 from fractions import Fraction
 from math import isfinite
 from numbers import Integral, Real
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Mapping, Sequence
 
 import numpy as np
 from scipy.interpolate import LinearNDInterpolator
@@ -632,22 +632,3 @@ def _trilinear(locator, grid, interpolator):
         setattr(at_profile, "locator", locator)
         return at_profile
     return at
-
-
-def calculate_gradient(
-    function: Callable[..., float],
-    coordinates: Sequence[float],
-    *,
-    step: float = 1.0e-5,
-) -> tuple[float, ...]:
-    if step <= 0:
-        raise ValueError("Gradient step must be positive")
-    point = tuple(map(float, coordinates))
-    gradient = []
-    for axis in range(len(point)):
-        upper = list(point)
-        lower = list(point)
-        upper[axis] += step / 2.0
-        lower[axis] -= step / 2.0
-        gradient.append((float(function(*upper)) - float(function(*lower))) / step)
-    return tuple(gradient)

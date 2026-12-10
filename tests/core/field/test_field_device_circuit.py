@@ -3,7 +3,6 @@ import dataclasses
 import numpy as np
 import pytest
 
-from raser.core.field.circuit_parameters import undepleted_layer
 from raser.core.field.device_circuit import planar_circuit, side_by_side
 from raser.core.readout.spice import short_circuit_currents, solve
 
@@ -16,6 +15,9 @@ AREA_M2 = 1e-4
 THICKNESS_M = 300e-6
 DEPLETED_M = 200e-6
 RESISTIVITY_OHM_M = 50.0
+# Riegler eq. 50 for the 100 um the bias leaves undepleted
+RESISTANCE_OHM = RESISTIVITY_OHM_M * (THICKNESS_M - DEPLETED_M) / AREA_M2
+CAPACITANCE_F = PERMITTIVITY_F_PER_M * AREA_M2 / (THICKNESS_M - DEPLETED_M)
 DT_S = 20e-12
 
 
@@ -29,18 +31,14 @@ def test_short_circuit_current_of_a_sensor_that_is_not_fully_depleted():
     # I (1 - (1 - w / d) exp(-t / tau)), tau = permittivity resistivity d / w:
     # 7.9 ns in the paper
     depleted_f = PERMITTIVITY_F_PER_M * AREA_M2 / DEPLETED_M
-    undepleted = undepleted_layer(
-        AREA_M2, THICKNESS_M, DEPLETED_M, PERMITTIVITY_F_PER_M, RESISTIVITY_OHM_M
-    )
     times, step = _step()
-    resistance_ohm, capacitance_f = undepleted
     circuit = planar_circuit("top", depleted_f, back="undepleted")
     circuit = dataclasses.replace(
         circuit,
         lines=circuit.lines
         + (
-            f"R_undepleted undepleted 0 {resistance_ohm:.9g}",
-            f"C_undepleted undepleted 0 {capacitance_f:.9g}",
+            f"R_undepleted undepleted 0 {RESISTANCE_OHM:.9g}",
+            f"C_undepleted undepleted 0 {CAPACITANCE_F:.9g}",
         ),
     )
 

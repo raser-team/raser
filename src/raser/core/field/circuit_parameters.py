@@ -102,25 +102,6 @@ def _refuse_top_level_bias_and_coupling(my_d):
         )
 
 
-def undepleted_layer(
-    area_m2, thickness_m, depleted_width_m, permittivity_f_per_m, resistivity_ohm_m
-):
-    """Resistance [Ohm] and capacitance [F] of the layer the bias does not
-    deplete: a slab of the bulk between the depleted layer and the back.
-
-    W. Riegler, NIM A 940 (2019) 453, arXiv:1812.07570, eq. 50.
-    """
-    if not 0 < depleted_width_m < thickness_m:
-        raise ValueError(
-            f"A depleted width of {depleted_width_m} m leaves no undepleted "
-            f"layer in a device {thickness_m} m thick"
-        )
-    undepleted_m = thickness_m - depleted_width_m
-    resistance_ohm = resistivity_ohm_m * undepleted_m / area_m2
-    capacitance_f = permittivity_f_per_m * area_m2 / undepleted_m
-    return resistance_ohm, capacitance_f
-
-
 def undepleted_layer_of(my_d, solved=None):
     """Resistance [Ohm] and capacitance [F] of the layer the bias does not
     deplete, under one read-out electrode, and where they are from, for the
