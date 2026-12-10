@@ -50,7 +50,8 @@ def collect(root, write=write_point, settings=None):
     experiment in `root` whose jobs are all done, from the reconstruction
     tables of its jobs, in the analysis node of the point,
     nodes/analysis/<node>/, which the view of the point links to; and of
-    several points side by side in <root>/analysis.
+    several points side by side in nodes/across/<node>/, which
+    <root>/analysis links to.
 
     The node of a point is named by the jobs it takes together: other jobs
     are another node, and a result is not written over by that of other
@@ -66,7 +67,7 @@ def collect(root, write=write_point, settings=None):
     root = Path(root)
     whole = complete_points(root)
     code = workflow._commit()
-    done, results, done_jobs = [], [], []
+    done, results, done_jobs, analysed = [], [], [], []
     for name, values, jobs, others in jobs_of_points(root):
         if name not in whole:
             print(f"{root}: {name}: no analysis yet, its jobs are not all done")
@@ -120,12 +121,33 @@ def collect(root, write=write_point, settings=None):
         done.append((name, values))
         done_jobs.append(jobs)
         results.append(result)
+        analysed.append(place.name)
     if len(done) > 1:
-        found = sorted({position for result in results for position in result.get("positions", {})})
-        if not found:
-            write_points(done, results, root / "analysis")
-            write_signals(done, done_jobs, root / "analysis")
-        else:
-            for position in found:
-                write_points(done, [result["positions"][position] for result in results], root / "analysis" / position)
-                write_signals(done, done_jobs, root / "analysis" / position, position=position)
+        _across(root, done, results, done_jobs, analysed)
+
+
+def _across(root, done, results, done_jobs, analysed):
+    """The results of several points side by side, in the node
+    nodes/across/<node>/, named by the points, their scanned values and
+    their analysis nodes in the order of the table; <root>/analysis links to
+    it. The same points analysed the same way are the node that is there."""
+    inputs = {"slice": "across", "points": [[name, values, node] for (name, values), node in zip(done, analysed)]}
+    place = nodes.node_dir(root, "across", nodes.node_of(inputs))
+    if nodes.found(place, inputs) is None:
+        held = cast("IO[str] | None", nodes.lock(place))
+        try:
+            if nodes.found(place, inputs) is None:  # written while this one waited for the lock
+                part = nodes.start(place, "across", inputs, {"code": workflow._commit()})
+                found = sorted({position for result in results for position in result.get("positions", {})})
+                if not found:
+                    write_points(done, results, part)
+                    write_signals(done, done_jobs, part)
+                for position in found:
+                    write_points(done, [result["positions"][position] for result in results], part / position)
+                    write_signals(done, done_jobs, part / position, position=position)
+                nodes.finish(part)
+        finally:
+            if held is not None:
+                held.close()
+    nodes.link(root / "analysis", place)
+    print(f"{root / 'analysis'} -> {place}")

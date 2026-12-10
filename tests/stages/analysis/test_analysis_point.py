@@ -488,3 +488,36 @@ def test_analysis_holds_the_results_of_the_points_whose_jobs_are_done(tmp_path, 
     half = results["voltage_100"]["timing"]["times"]["CFD50"]
     assert rows[1]["CFD50"] == {key: half[key] for key in ("sigma68", "sigma", "sigma_error")}
     assert rows[1]["efficiency"] == pytest.approx(0.9)
+
+
+def test_the_points_side_by_side_are_a_node_named_by_the_points_and_their_analyses(tmp_path, monkeypatch) -> None:
+    root = tmp_path / "work" / "device" / "timeres"
+    _job(root / "seed_1", 0, 1.0, 100, seed=4)
+    _job(root / "voltage_100" / "seed_1", 0, 0.4, 100, seed=5, amplitude_threshold=2)
+    points: list[tuple[str, dict, list, list]] = [
+        ("voltage_300", {"voltage": 300.0}, [_of(root / "seed_1", 0)], []),
+        ("voltage_100", {"voltage": 100.0}, [_of(root / "voltage_100" / "seed_1", 0)], []),
+    ]
+    monkeypatch.setattr(ana, "batches", lambda jobs: "seed 1: 1 jobs")
+    monkeypatch.setattr(ana, "jobs_of_points", lambda folder: points)
+    monkeypatch.setattr(ana, "complete_points", lambda folder: ["voltage_300", "voltage_100"])
+
+    ana.collect(root)
+
+    place = (root / "analysis").resolve()
+    assert (root / "analysis").is_symlink() and place.parent == (root / "nodes" / "across").resolve()
+    analysed = [(root / "points" / name / "analysis").resolve().name for name in ("voltage_300", "voltage_100")]
+    assert nodes.read(place)["inputs"]["points"] == [
+        ["voltage_300", {"voltage": 300}, analysed[0]],
+        ["voltage_100", {"voltage": 100}, analysed[1]],
+    ]
+    written = (place / "points.json").stat().st_mtime_ns
+
+    ana.collect(root)  # the same points: the node that is there
+    assert (root / "analysis").resolve() == place and (place / "points.json").stat().st_mtime_ns == written
+
+    points.reverse()  # another order of the table is another node, the link follows it
+    ana.collect(root)
+    assert (root / "analysis").resolve() != place
+    assert [row["point"] for row in json.loads((root / "analysis" / "points.json").read_text())] == ["voltage_100", "voltage_300"]
+    assert place.is_dir()  # the node of the first order stays

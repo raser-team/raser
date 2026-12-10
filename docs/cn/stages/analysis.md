@@ -48,7 +48,7 @@ raser analysis work/my-PiN/signal -s 2 --seed 1
 
 ### 跨扫描点汇总与趋势图
 
-有结果的扫描点多于 `1` 个时，程序在 `<实验文件夹>/analysis/` 下写出 `points.json`。它只保留各点之间取值不同的扫描选项，并汇集每点的效率与时间分辨。取值不同的扫描选项恰好只有 `1` 个、且取值都是非布尔数值时，再按该变量升序画出左右双图 `trend.png`、`trend.pdf`。
+有结果的扫描点多于 `1` 个时，程序在跨点的 `across` 节点 `nodes/across/<节点号>/` 里写出 `points.json`，经软链接 `<实验文件夹>/analysis` 查看。它只保留各点之间取值不同的扫描选项，并汇集每点的效率与时间分辨。取值不同的扫描选项恰好只有 `1` 个、且取值都是非布尔数值时，再按该变量升序画出左右双图 `trend.png`、`trend.pdf`。
 
 上面的例子写出的 `work/my-PiN/signal/analysis/points.json` 节选如下（`CoG` 与 `CFD10`–`CFD90` 通道结构与 `ToA` 相同，此处略去）：
 
@@ -252,7 +252,7 @@ raser analysis work/my-PiN/signal -s 2 --seed 1
 
 ### 写出的文件
 
-单点结果写在这个点的 `analysis` 节点里，从 `points/<点名>/analysis/` 查看；节点里另有一份 `node.json`。跨点结果写在 `<实验文件夹>/analysis/` 下。
+单点结果写在这个点的 `analysis` 节点里，从 `points/<点名>/analysis/` 查看；节点里另有一份 `node.json`。跨点结果写在 `across` 节点 `nodes/across/<节点号>/` 里，从 `<实验文件夹>/analysis/` 查看；这个节点也有一份 `node.json`，输入是各点的点名、扫描取值和 `analysis` 节点号，按参数表里点的顺序排列。同一组点按同样的分析再跑时复用这个节点。
 
 #### `points/<点名>/analysis/result.json`
 

@@ -48,7 +48,7 @@ Time-difference distributions relative to `truth`, shaded fit windows, and trunc
 
 ### Cross-Point Summary and Trend Plot
 
-When more than `1` scan point has results, the program writes `points.json` under `<experiment_folder>/analysis/`. It retains only the scan options whose values differ across points and gathers each point's efficiency and time resolution. When there is exactly `1` scan option with differing values and all of its values are non-boolean numbers, it also draws the side-by-side two-panel plot `trend.png` and `trend.pdf` sorted in ascending order of that variable.
+When more than `1` scan point has results, the program writes `points.json` into the cross-point `across` node `nodes/across/<node_id>/`, viewed through the symlink `<experiment_folder>/analysis`. It retains only the scan options whose values differ across points and gathers each point's efficiency and time resolution. When there is exactly `1` scan option with differing values and all of its values are non-boolean numbers, it also draws the side-by-side two-panel plot `trend.png` and `trend.pdf` sorted in ascending order of that variable.
 
 An excerpt of `work/my-PiN/signal/analysis/points.json` written by the example above is shown below (`CoG` and `CFD10`–`CFD90` channels share the same structure as `ToA` and are omitted here):
 
@@ -252,7 +252,7 @@ The minimum event count `2` for collection efficiency, the minimum event count `
 
 ### Output Files
 
-Per-point results are written in that point's `analysis` node and accessed via `points/<point>/analysis/`; the node also contains `node.json`. Cross-point results are written under `<experiment_folder>/analysis/`.
+Per-point results are written in that point's `analysis` node and accessed via `points/<point>/analysis/`; the node also contains `node.json`. Cross-point results are written in the `across` node `nodes/across/<node_id>/` and accessed via `<experiment_folder>/analysis/`; that node also contains `node.json`, whose inputs are the point names, scanned values and `analysis` node IDs of the points, in the order of the parameter table. The same points analysed the same way reuse the node.
 
 #### `points/<point>/analysis/result.json`
 
