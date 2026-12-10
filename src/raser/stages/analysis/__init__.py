@@ -91,7 +91,12 @@ def collect(root, generation, write=write_point, settings=None):
             # one waits for it and takes its node, so that the last one of
             # them finds every point analysed and publishes the run.
             held = cast("IO[str] | None", nodes.lock(place, wait=True))
-            written = nodes.found(place, inputs)
+            try:
+                written = nodes.found(place, inputs)
+            except BaseException:
+                if held is not None:
+                    held.close()
+                raise
         if written is None:
             try:
                 part = nodes.start(place, "analysis", inputs, {"code": code}, held)
