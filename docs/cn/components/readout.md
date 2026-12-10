@@ -204,7 +204,7 @@ wrdata out.raw v(out1)
 1. **外部模型与各级子电路（`_chain`、`subcircuit`）**：首行是标题行 `device > SantaCruz > Gali52 > load`。随后写出各组件 `"models"` 中的外部定义（如 `BFR840L3RHESD`，相同的模型块在整张网表中去重只出现一次），再依次写出 `.subckt SantaCruz`、`.subckt Gali52` 和末级负载 `.subckt load`（末级不论文件名叫什么，在网表里固定命名为 `load`；主子电路内每个元件名前自动加上 SPICE 类型字母前缀 `R_`、`C_`、`L_`、`V_`、`E_`、`X_`，数值格式化为 `.9g` 的标准国际单位）。
 2. **串联实例（`_chain`）**：对 `circuit.outputs` 的第 $k$ 个输出通道（从 `1` 起），`X<k>_1` 的输入端接器件输出节点（这里是 `top_pad`，由读出电极名 `top` 加 `_pad` 构成），级间节点命名为 `in<k>_<j>`（$j = 2, \dots, N_{\text{stages}}$），末级放大器输出与负载 `Xload<k>` 接在 `out<k>` 上（若链中无放大级而只有负载，负载直接接在器件输出节点上）。
 3. **器件等效电路（`circuit.lines`）**：写出 [`core/field/circuit_parameters.py`](../core/field.md) 构造的 `DeviceCircuit.lines`。全耗尽平板器件为接在 `top_pad` 与地 `0` 之间的结电容 `Ctop_depleted top_pad 0 3.4416228e-12`（单位 `F`）。
-4. **分段线性感应电流源（`_current_sources`）**：写出 `I<k> <from> <to> PWL(...)`，正电流从 `<from>` 流向 `<to>`（全耗尽时从 `0` 流向 `top_pad`）。为避免 `ngspice` 将首个点当作一直流过的稳态直流电流，代码在最前面补 1 个零电流箱（中心时刻 $0.5\,\Delta t = 2.5\times 10^{-12}\ \text{s}$ 处取 `0 A`），随后第 $m$ 个时间箱（$m = 0, \dots, n_{\text{bin}} - 1$）的中心时刻为 $t_m = (m + 1.5)\,\Delta t$（单位 `s`），取值为该箱的平均感应电流（单位 `A`，上例演示三箱电流 `2`、`5`、`1 uA`）。
+4. **分段线性感应电流源（`_current_sources`）**：写出 `I<k> <from> <to> PWL(...)`（全程为零的电流源不写出），正电流从 `<from>` 流向 `<to>`（全耗尽时从 `0` 流向 `top_pad`）。为避免 `ngspice` 将首个点当作一直流过的稳态直流电流，代码在最前面补 1 个零电流箱（中心时刻 $0.5\,\Delta t = 2.5\times 10^{-12}\ \text{s}$ 处取 `0 A`），随后第 $m$ 个时间箱（$m = 0, \dots, n_{\text{bin}} - 1$）的中心时刻为 $t_m = (m + 1.5)\,\Delta t$（单位 `s`），取值为该箱的平均感应电流（单位 `A`，上例演示三箱电流 `2`、`5`、`1 uA`）。
 5. **瞬态求解与插值输出（`_transient`、`_run`）**：`.save` 仅保留待导出的输出节点电压，`tran <dt> <dt * (bins + 1)>` 以感应电流箱宽 $\Delta t$（`5e-12 s`）为步长求解 $(n_{\text{bin}} + 1)\,\Delta t$ 时长并通过 `wrdata` 导出；`_run` 调用 `ngspice -b` 后将输出电压线性插值回各时间箱中心 $t_m = (m + 1.5)\,\Delta t$，得到形状 `(outputs, bins)` 的输出电压波形（单位 `V`）。
 
 对于单接触多条形器件，`write_waveforms`（`job.py`）通过 `_solve_part` 围绕有非零感应电流的受击条，从两侧 `margin = 1` 起逐次将 `margin` 倍增扩展局部电路，直至摆幅 $\ge \text{PART\_EDGE} \times V_{\max}$（`PART_EDGE = 1e-3`）的所有通道在相邻两次扩展间的最大电压变化 $< 10^{-3} V_{\max}$ 或覆盖整行；每个事例仅将最大绝对电压摆幅 $\ge 10^{-3} V_{\max}$（且 $V_{\max} > 0$）的通道写入 `readout.h5`。
@@ -217,7 +217,7 @@ wrdata out.raw v(out1)
 Ctop_depleted top_pad undepleted 3.4416228e-12
 R_undepleted undepleted 0 1000
 C_undepleted undepleted 0 2e-12
-I1 undepleted top_pad PWL(2.5e-12 0 7.5e-12 0 1.25e-11 0 1.75e-11 0)
+I1 undepleted top_pad PWL(2.5e-12 0 7.5e-12 2e-06 1.25e-11 5e-06 1.75e-11 1e-06)
 ```
 
 耗尽层结电容 `Ctop_depleted` 改接在读出电极 `top_pad` 与节点 `undepleted` 之间；`undepleted` 与地 `0` 之间接入并联的未耗尽层电阻 `R_undepleted`（`Ohm`）和电容 `C_undepleted`（`F`）；感应电流源 `I1` 接在 `undepleted` 与 `top_pad` 之间，仅跨过耗尽层。器件有多个读出电极时，各电极的耗尽层电容都接到这一个 `undepleted` 节点。这相当于在耗尽层和背电极之间串联了一级并联 RC 阻抗，对信号产生分压与 RC 时间常数展宽，并由 `R_undepleted` 在频域噪声分析中引入热噪声。
