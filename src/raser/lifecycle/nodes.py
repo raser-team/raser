@@ -7,7 +7,8 @@ settings the stage reads, the part of the component files it uses, the nodes
 it reads and its seed. The commit of the code and the state
 are in node.json and not in the name.
 
-A node is written as <node>.part/ and takes its name when it is whole. The
+A node is written as <node>.<process>_<random>.part/, one per writer, and
+takes its name when it is whole. The
 points of an experiment are views: in a generation of the views of a run,
 <root>/points/<generation>/<point>/<stage>/<job> is a link to the node of that
 job, <root>/points/<generation>/points.json a link to the table of them.
@@ -21,6 +22,7 @@ import hashlib
 import json
 import math
 import os
+import secrets
 import shutil
 import sys
 from pathlib import Path
@@ -257,16 +259,22 @@ def found(folder, inputs) -> dict | None:
     return record
 
 
-def start(folder, stage, inputs, noted) -> Path:
-    """<folder>.part/, empty but for its node.json in the state "running":
-    where the stage writes. What an earlier, interrupted writing left there
-    is removed. `noted` (job, code) is kept and not read into
-    the name. The caller holds the lock of the node."""
+def start(folder, stage, inputs, noted, held=None) -> Path:
+    """<folder>.<process>_<random>.part/, empty but for its node.json in the
+    state "running": where this writer, and no other, writes. `held`, the
+    handle of the lock of the node (lock()) the caller holds: no other writer
+    writes the node then, and the parts interrupted ones left are removed.
+    Without it, as on a file system that cannot lock, two writers of the
+    same node each write a whole part of their own, and no part of another
+    is touched. `noted` (job, code) is kept and not read into
+    the name."""
     folder = Path(folder)
-    part = folder.with_name(folder.name + ".part")
-    if part.exists():
-        shutil.rmtree(part)
-    part.mkdir(parents=True)
+    if held is not None:
+        for left in folder.parent.glob(f"{folder.name}.*.part"):
+            shutil.rmtree(left)
+    part = folder.with_name(f"{folder.name}.{os.getpid()}_{secrets.token_hex(4)}.part")
+    part.parent.mkdir(parents=True, exist_ok=True)
+    part.mkdir()
     record = {
         "stage": stage,
         "node": folder.name,
@@ -291,8 +299,15 @@ def finish(part, state="done", notes=None) -> Path:
     record["state"] = state
     record["notes"] = notes or {}
     _write_json(part / "node.json", record)
-    folder = part.with_name(part.name.removesuffix(".part"))
-    os.replace(part, folder)
+    folder = part.with_name(record["node"])
+    try:
+        os.rename(part, folder)
+    except OSError as error:
+        # Another writer of the same inputs named its whole node first: that
+        # one is the node, and this part goes.
+        if error.errno not in (errno.EEXIST, errno.ENOTEMPTY) or found(folder, record["inputs"]) is None:
+            raise
+        shutil.rmtree(part)
     return folder
 
 

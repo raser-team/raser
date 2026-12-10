@@ -97,7 +97,7 @@ raser analysis work/my-PiN/signal -s 2 --seed 1
 
 ### 节点
 
-`analysis` 节点的输入只有 `config.json` 中 `analysis` 段用到的设置值，这个点上 `deposit`、`current`、`reconstruction` 的节点号，以及 `result.json` 的格式号 `RESULT_FORM`。指纹相同就复用。上游任一节点变了，或格式号变了，节点号跟着变，`analysis` 重算成新节点，原来的节点留在原处。节点单独加锁，写到一半带 `.part` 后缀。代码版本和 `node.json` 记录的不一致时只给一条提示，结果照常复用。
+`analysis` 节点的输入只有 `config.json` 中 `analysis` 段用到的设置值，这个点上 `deposit`、`current`、`reconstruction` 的节点号，以及 `result.json` 的格式号 `RESULT_FORM`。指纹相同就复用。上游任一节点变了，或格式号变了，节点号跟着变，`analysis` 重算成新节点，原来的节点留在原处。节点单独加锁，写到一半带 `.part` 后缀，每个写者写自己的一份（见[片与重跑](../lifecycle/slices.md#加锁)）。代码版本和 `node.json` 记录的不一致时只给一条提示，结果照常复用。
 
 ### 内置常数
 

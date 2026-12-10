@@ -94,7 +94,7 @@ def collect(root, generation, write=write_point, settings=None):
             written = nodes.found(place, inputs)
         if written is None:
             try:
-                part = nodes.start(place, "analysis", inputs, {"code": code})
+                part = nodes.start(place, "analysis", inputs, {"code": code}, held)
                 # too few events for a width or an efficiency is a result of the point;
                 # a fit that fails with enough events raises
                 try:
@@ -162,7 +162,7 @@ def link_across(root, generation, done, analysed, write):
         held = cast("IO[str] | None", nodes.lock(place, wait=True))
         try:
             if nodes.found(place, inputs) is None:  # written while this one waited for the lock
-                part = nodes.start(place, "across", inputs, {"code": workflow._commit()})
+                part = nodes.start(place, "across", inputs, {"code": workflow._commit()}, held)
                 write(part)
                 nodes.finish(part)
         finally:

@@ -1860,7 +1860,7 @@ def _run_one_job_in_project(workflow, kwargs, folder, index, record, root):
                     },
                     "code": record["commit"],
                 }
-                part = nodes.start(place, stage, inputs, noted)
+                part = nodes.start(place, stage, inputs, noted, held)
                 options["_node_paths"][piece.name] = str(part)
                 try:
                     left, state = piece.run(flat(workflow, options, stage_of(piece.name))) or {}, "done"
@@ -2054,7 +2054,7 @@ def _table_node(root, rows) -> Path:
         held = nodes.lock(place, wait=True)
         try:
             if nodes.found(place, inputs) is None:
-                part = nodes.start(place, "table", inputs, {"code": _commit()})
+                part = nodes.start(place, "table", inputs, {"code": _commit()}, held)
                 nodes.write_points(part, rows)
                 nodes.finish(part)
         finally:

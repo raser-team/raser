@@ -503,7 +503,7 @@ def collect(root: str | Path, generation: str) -> None:
                 written = nodes.found(place, inputs)
                 if written is None:
                     part = nodes.start(
-                        place, "analysis", inputs, {"code": workflow._commit()}
+                        place, "analysis", inputs, {"code": workflow._commit()}, held
                     )
                     error = write_point(jobs, components, drawn, part)
                     nodes.finish(part, notes={"error": error})

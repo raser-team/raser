@@ -80,7 +80,7 @@ When the code version differs from the one recorded in a node, only a notice is 
 
 ### Locking
 
-Each node is locked individually. A node being written carries a `.part` suffix and is renamed to its final name only when writing finishes, so every node with a final name is a complete result.
+Each node is locked individually. A node being written carries a `.part` suffix and is renamed to its final name only when writing finishes, so every node with a final name is a complete result. Each writer writes a `<node_id>.<process>_<random>.part` of its own and touches no other; when the file system cannot lock and two writers write the same node at once, the first to finish gives it its name, and the later one removes its own part and takes the named node. The `.part` an interrupted writer leaves stays where it is and is no node.
 
 ### Early Termination
 

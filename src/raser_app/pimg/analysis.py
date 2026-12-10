@@ -577,7 +577,7 @@ def collect(root: str | Path, generation: str) -> None:
             try:
                 if nodes.found(place, inputs) is None:
                     part = nodes.start(
-                        place, "analysis", inputs, {"code": workflow._commit()}
+                        place, "analysis", inputs, {"code": workflow._commit()}, held
                     )
                     write_point(jobs, components, bin_mm, drawn, part)
                     nodes.finish(part)

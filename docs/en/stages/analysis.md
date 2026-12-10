@@ -97,7 +97,7 @@ When more than `1` scan point has a result, two more figures are written with on
 
 ### Nodes
 
-The inputs of an `analysis` node are only the setting values used from the `analysis` section of `config.json`, the node IDs of `deposit`, `current`, and `reconstruction` at that scan point, and the form number `RESULT_FORM` of `result.json`. Matching fingerprints are reused. Whenever any upstream node or the form number changes, the node ID changes accordingly and `analysis` recomputes a new node; the earlier node stays where it is. Each node is locked individually and carries the `.part` suffix while partially written. When the code version differs from the one recorded in `node.json`, only a notice is printed and the result is still reused.
+The inputs of an `analysis` node are only the setting values used from the `analysis` section of `config.json`, the node IDs of `deposit`, `current`, and `reconstruction` at that scan point, and the form number `RESULT_FORM` of `result.json`. Matching fingerprints are reused. Whenever any upstream node or the form number changes, the node ID changes accordingly and `analysis` recomputes a new node; the earlier node stays where it is. Each node is locked individually and carries the `.part` suffix while partially written, a part of its own for each writer (see [Slices and Reruns](../lifecycle/slices.md#locking)). When the code version differs from the one recorded in `node.json`, only a notice is printed and the result is still reused.
 
 ### Built-in Constants
 
