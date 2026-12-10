@@ -20,7 +20,7 @@ $$v_i = s_{\text{edge}}\,(V_i - B) \tag{3}$$
 - $t_0$：该电极第一个采样点的时刻（`digitizer.h5` 的 `t0`，已含时钟相位），$\text{s}$；
 - $\Delta t$：采样间隔（`digitizer.h5` 的 `sampling_period`），$\text{s}$；
 - $V_i$：第 $i$ 个采样点由码换回的电压（`samples`），$V_i = (c_i - 2^{N_{\text{bit}}-1} + 0.5)\cdot$`lsb_V`$ + $`offset_V`，$\text{V}$，其中 $c_i$ 为码，$N_{\text{bit}}$ 为属性 `bits`；
-- $N_{\text{base}} = \lfloor T_{\text{pre}} / \Delta t \rfloor$：脉冲前基线采样点数，$T_{\text{pre}}$ 为 `digitizer.h5` 的属性 `pre_window`（$\text{s}$）。第 $i$ 点的时刻是读出波形的起点加时钟相位 $\varphi \in [0, \Delta t)$ 再加 $i\Delta t$，所以前 $N_{\text{base}}$ 个点都落在前段里，不吃进脉冲；
+- $N_{\text{base}} = \lfloor (T_{\text{pre}} / \Delta t)\,(1+10^{-12}) \rfloor$：脉冲前基线采样点数，$T_{\text{pre}}$ 为 `digitizer.h5` 的属性 `pre_window`（$\text{s}$）。如果前窗长度恰好是采样间隔的整数倍，浮点除法的商可能略小于该整数，乘上这个因子可以避免向下取整时少计一个点。第 $i$ 点的时刻是读出波形的起点加时钟相位 $\varphi \in [0, \Delta t)$ 再加 $i\Delta t$，所以前 $N_{\text{base}}$ 个点都在前窗内；
 - $B$：脉冲前基线均值（`baseline`），$\text{V}$；
 - $\sigma_{\text{noise}}$：脉冲前基线噪声总体标准差（`noise`），$\text{V}$；
 - $s_{\text{edge}}$：触发边沿极性系数（无量纲），由 `EDGE_SIGN` 给出，上升沿 `"rising"` 取 $+1.0$，下降沿 `"falling"` 取 $-1.0$；

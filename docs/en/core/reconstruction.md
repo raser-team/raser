@@ -20,7 +20,7 @@ where:
 - $t_0$: time of the first sample for that electrode (`t0` in `digitizer.h5`, already including clock phase), $\text{s}$;
 - $\Delta t$: sampling period (`sampling_period` in `digitizer.h5`), $\text{s}$;
 - $V_i$: voltage converted back from the code at the $i$-th sample (`samples`), $V_i = (c_i - 2^{N_{\text{bit}}-1} + 0.5)\cdot$`lsb_V`$ + $`offset_V`, $\text{V}$, where $c_i$ is the code and $N_{\text{bit}}$ is the attribute `bits`;
-- $N_{\text{base}} = \lfloor T_{\text{pre}} / \Delta t \rfloor$: number of pre-pulse baseline samples, where $T_{\text{pre}}$ is the attribute `pre_window` of `digitizer.h5` ($\text{s}$). The time of sample $i$ is the start of the readout waveform plus the clock phase $\varphi \in [0, \Delta t)$ plus $i\Delta t$, so the first $N_{\text{base}}$ samples all fall inside the pre-window and do not reach into the pulse;
+- $N_{\text{base}} = \lfloor (T_{\text{pre}} / \Delta t)\,(1+10^{-12}) \rfloor$: number of pre-pulse baseline samples, where $T_{\text{pre}}$ is the attribute `pre_window` of `digitizer.h5` ($\text{s}$). The factor prevents the floor operation from dropping a sample when floating-point division rounds an exact integer quotient slightly downward. The time of sample $i$ is the start of the readout waveform plus the clock phase $\varphi \in [0, \Delta t)$ plus $i\Delta t$, so the first $N_{\text{base}}$ samples fall inside the pre-window;
 - $B$: pre-pulse baseline mean (`baseline`), $\text{V}$;
 - $\sigma_{\text{noise}}$: pre-pulse baseline noise population standard deviation (`noise`), $\text{V}$;
 - $s_{\text{edge}}$: trigger-edge polarity factor (dimensionless), given by `EDGE_SIGN`: $+1.0$ for `"rising"` and $-1.0$ for `"falling"`;
