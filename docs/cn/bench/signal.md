@@ -30,21 +30,21 @@ $$\Delta t = t_{\text{reco}} - t_{\text{truth}}, \qquad t_{\text{truth}} = \min_
 
 ### Geant4 装置几何
 
-默认装置为 `device_alone`（`raser/components/deposit/device_alone.py`，见 [`../components/deposit.md`](../components/deposit.md)）：世界立方体材料为真空 `"G4_Galactic"`，以 `along_beam` 一列的中点为中心，半边长不小于 `WORLD_HALF_SIDE = 25000` $\mu\text{m}$。世界坐标原点 $(0, 0, 0)\ \mu\text{m}$ 在源上（带准直孔时在准直孔出口面中心，准直孔本体在 $z < 0$ 一侧，装置里各 `gap` 从准直孔出口面算起），$z$ 轴沿束流指向下游；装置通过 `"along_beam": ["source", {"gap": 17000}, {"slot": "Device"}]`（`"materials": {}`、`"objects": {}`）在源下游 $17\ \text{mm}$ 处放置被测器件逻辑体 `"Device"`，前表面中心位于 $(0, 0, 17000)\ \mu\text{m}$，有源层占据 $x \in [-l_x/2, l_x/2]$、$y \in [-l_y/2, l_y/2]$、$z \in [17000, 17000 + l_z]\ \mu\text{m}$（器件如含灵敏层以外的各层则紧接在其下游），器件内最大步长 `maxstep = 2` $\mu\text{m}$。
+默认装置为 `device_alone`（`raser/components/g4setup/device_alone.py`，见 [`../components/deposit.md`](../components/deposit.md)）：世界立方体材料为真空 `"G4_Galactic"`，以 `along_beam` 一列的中点为中心，半边长不小于 `WORLD_HALF_SIDE = 25000` $\mu\text{m}$。世界坐标原点 $(0, 0, 0)\ \mu\text{m}$ 在源上（带准直孔时在准直孔出口面中心，准直孔本体在 $z < 0$ 一侧，装置里各 `gap` 从准直孔出口面算起），$z$ 轴沿束流指向下游；装置通过 `"along_beam": ["source", {"gap": 17000}, {"slot": "Device"}]`（`"materials": {}`、`"objects": {}`）在源下游 $17\ \text{mm}$ 处放置被测器件逻辑体 `"Device"`，前表面中心位于 $(0, 0, 17000)\ \mu\text{m}$，有源层占据 $x \in [-l_x/2, l_x/2]$、$y \in [-l_y/2, l_y/2]$、$z \in [17000, 17000 + l_z]\ \mu\text{m}$（器件如含灵敏层以外的各层则紧接在其下游），器件内最大步长 `maxstep = 2` $\mu\text{m}$。
 
 电荷收集效率就由这个装置给出，和时间分辨用同一批事例，测效率不另换装置。
 
-`device_alone` 的 `source` 块写 `{"name": "decay/Sr90"}`，准直源测量直接用带铜准直孔的 `decay/Sr90`。此外，`signal` 组件目录（`src/raser_bench/signal/components/deposit/`，见 [`../components/deposit.md`](../components/deposit.md)）还提供 `pcb_readout_gdml`（`"geant4_model": "gdml_import"`，导入外部 `pcb_readout.gdml`，世界半边长 `world_half_size_um = 2000000` $\mu\text{m}$，`source` 块写 `{"name": "decay/Sr90", "at": [0, 0, -60000], "towards": [0, 0, 10000]}`）。
+`device_alone` 的 `source` 块写 `{"name": "decay/Sr90"}`，准直源测量直接用带铜准直孔的 `decay/Sr90`。此外，`signal` 组件目录（`src/raser_bench/signal/components/g4setup/`，见 [`../components/deposit.md`](../components/deposit.md)）还提供 `pcb_readout_gdml`（`"geant4_model": "gdml_import"`，导入外部 `pcb_readout.gdml`，世界半边长 `world_half_size_um = 2000000` $\mu\text{m}$，`source` 块写 `{"name": "decay/Sr90", "at": [0, 0, -60000], "towards": [0, 0, 10000]}`）。
 
 ### 四类信号源
 
 换源就是换装置 `source` 块指的源组件，链和输出不变：
 
-- **$\beta$ 源**：`device_alone` 写的是 `decay/Sr90`（`raser/components/deposit/decay/Sr90.json`，`"kind": "decay_source"`）。每个事例等概率抽取 $^{90}\text{Sr}$（`[38, 90]`）或子核 $^{90}\text{Y}$（`[39, 90]`）在 `decay/Sr90` 所带铜准直孔（`par_radius = 0`，孔半径 `500` $\mu\text{m}$、长 `3000` $\mu\text{m}$、外边长 `8000` $\mu\text{m}$，见 [`../components/deposit.md`](../components/deposit.md)）的入口面上静止衰变一次，实验从准直孔出口面的出射分布发出粒子。电子穿透器件，整条径迹穿过灵敏区，近似最小电离粒子。
-- **$\alpha$ 源**：例如 `decay/Am241`（`raser/components/deposit/decay/Am241.json`，`"kind": "decay_source"`，`nuclides = [[95, 241]]`，Geant4 模拟 $^{241}\text{Am}$ 衰变，$\alpha$ 主线 $5.486\ \text{MeV}$）。$\alpha$ 粒子在器件表层很浅的深度内停下，能量沉积集中在入射面附近。
+- **$\beta$ 源**：`device_alone` 写的是 `decay/Sr90`（`raser/components/source/decay/Sr90.json`，`"kind": "decay_source"`）。每个事例等概率抽取 $^{90}\text{Sr}$（`[38, 90]`）或子核 $^{90}\text{Y}$（`[39, 90]`）在 `decay/Sr90` 所带铜准直孔（`par_radius = 0`，孔半径 `500` $\mu\text{m}$、长 `3000` $\mu\text{m}$、外边长 `8000` $\mu\text{m}$，见 [`../components/deposit.md`](../components/deposit.md)）的入口面上静止衰变一次，实验从准直孔出口面的出射分布发出粒子。电子穿透器件，整条径迹穿过灵敏区，近似最小电离粒子。
+- **$\alpha$ 源**：例如 `decay/Am241`（`raser/components/source/decay/Am241.json`，`"kind": "decay_source"`，`nuclides = [[95, 241]]`，Geant4 模拟 $^{241}\text{Am}$ 衰变，$\alpha$ 主线 $5.486\ \text{MeV}$）。$\alpha$ 粒子在器件表层很浅的深度内停下，能量沉积集中在入射面附近。
 - **激光**：单光子吸收（`"SPA"`）或双光子吸收（`"TPA"`），从顶面、底面或侧面（`"top"`、`"bottom"`、`"edge"`）入射，在焦点 $(x_{\text{focus}}, y_{\text{focus}}, z_{\text{focus}}) = (\text{fx\_rel}\cdot l_x,\, \text{fy\_rel}\cdot l_y,\, \text{fz\_rel}\cdot l_z)$（单位 $\mu\text{m}$）附近产生载流子。激光组件的键见 [`../components/deposit.md`](../components/deposit.md)。
 
-- **束流**：单能粒子束（`"kind": "beam"`），例如质子束 `beam/proton`（`raser/components/deposit/beam/proton.json`，`par_type = "proton"`，动能 `par_energy = 1000.0` $\text{MeV}$，横向随机偏移半宽 `par_randx = par_randy = 0` $\mu\text{m}$）。一个事例里可以发射单个粒子，也可以通过 `particles` 列表同时发射多个粒子（见 [`../apps/bmos.md`](../apps/bmos.md)）。
+- **束流**：单能粒子束（`"kind": "beam"`），例如质子束 `beam/proton`（`raser/components/source/beam/proton.json`，`par_type = "proton"`，动能 `par_energy = 1000.0` $\text{MeV}$，横向随机偏移半宽 `par_randx = par_randy = 0` $\mu\text{m}$）。一个事例里可以发射单个粒子，也可以通过 `particles` 列表同时发射多个粒子（见 [`../apps/bmos.md`](../apps/bmos.md)）。
 
 ![HPK-Si-PiN 单事例载流子漂移路径](../../images/current/drift-path-HPK-Si-PiN.png)
 

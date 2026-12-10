@@ -25,7 +25,7 @@ $$N_{\text{bunch}} = \sum_{m=1}^{M}\sum_{k \in \mathcal{S}_m} N_{\text{pairs}, k
 
 ### 束团源 `bunch` 与装置几何
 
-`bmos` 的示例使用 `device_alone` Geant4 装置（`raser/components/deposit/device_alone.py`）和专属束团源 `bunch`（`src/raser_app/bmos/components/deposit/bunch.json`，均见[能量沉积组件（`components/deposit`）](../components/deposit.md)）：
+`bmos` 的示例使用 `device_alone` Geant4 装置（`raser/components/g4setup/device_alone.py`）和专属束团源 `bunch`（`src/raser_app/bmos/components/source/bunch.json`，均见[能量沉积组件（`components/deposit`）](../components/deposit.md)）：
 
 - **Geant4 装置（`device_alone`）**：世界立方体材料为真空 `"G4_Galactic"`，以 `along_beam` 一列的中点为中心，半边长不小于 `WORLD_HALF_SIDE = 25000` $\mu\text{m}$；世界坐标原点 $(0, 0, 0)\ \mu\text{m}$ 在源上（带准直孔时在准直孔出口面中心），$z$ 轴沿束流指向下游。装置通过 `"along_beam": ["source", {"gap": 17000}, {"slot": "Device"}]`（`"materials": {}`、`"objects": {}`）在源下游 $17\ \text{mm}$ 处放置监测器件逻辑体 `"Device"`，前表面中心位于 $(0, 0, 17000)\ \mu\text{m}$、有源层占据 $x \in [-l_x/2, l_x/2]$、$y \in [-l_y/2, l_y/2]$、$z \in [17000, 17000 + l_z]\ \mu\text{m}$（器件如含灵敏层以外的各层则紧接在其下游），器件内最大步长 `maxstep = 2` $\mu\text{m}$；源基准发射起点 `par_in = [0, 0, 0]` $\mu\text{m}$，瞄准器件前表面中心 `par_out = [0, 0, 17000]` $\mu\text{m}$。
 - **束团源（`bunch.json`）**：源类型 `"kind": "beam"`，粒子种类 `"par_type": "proton"`（质子），单粒子动能 `"par_energy": 80` $\text{MeV}$，横向方向随机偏移半宽 `par_randx = 0`、`par_randy = 0` $\mu\text{m}$。`"particles"` 列表包含 `3` 个同时发射的质子项，相对于基准发射起点 `par_in = [0, 0, 0]` $\mu\text{m}$ 和瞄准点 `par_out = [0, 0, 17000]` $\mu\text{m}$ 的平移向量 `"offset"` 依次为：
@@ -54,7 +54,7 @@ $$N_{\text{bunch}} = \sum_{m=1}^{M}\sum_{k \in \mathcal{S}_m} N_{\text{pairs}, k
 ### 组件
 
 - [探测器组件（`components/device`）](../components/device.md)：提供在线束流监测器件定义（如 4H-SiC PiN 器件 `NJU-PiN.json`，尺寸 $5000 \times 5000 \times 100\ \mu\text{m}$，默认偏压 `-500.0 V`）。
-- [能量沉积组件（`components/deposit`）](../components/deposit.md)：提供默认多粒子束团源 `bunch.json`（`src/raser_app/bmos/components/deposit/bunch.json`）及默认 Geant4 装置 `device_alone.py`（`raser/components/deposit/device_alone.py`）。
+- [能量沉积组件（`components/deposit`）](../components/deposit.md)：提供默认多粒子束团源 `bunch.json`（`src/raser_app/bmos/components/source/bunch.json`）及默认 Geant4 装置 `device_alone.py`（`raser/components/g4setup/device_alone.py`）。
 - [前端读出电路组件（`components/readout`）](../components/readout.md)、[数字化器组件（`components/digitizer`）](../components/digitizer.md)、[触发组件（`components/trigger`）](../components/trigger.md)：提供 SPICE 前端放大器链（默认 `SantaCruz+Gali52+Termination50`）、数字化采样量化与触发阈值定义。
 
 ## 跑法与配置

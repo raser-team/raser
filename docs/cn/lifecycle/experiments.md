@@ -41,7 +41,7 @@ raser: error: argument command: invalid choice: '2' (choose from ...)
 
 ### 分段配置与参数扫描
 
-每个实验文件夹里的 `config.json` 是实验设置的唯一来源，按链上的八个环节分段（`field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis` 各一段），写全这次运行用到的全部设置；普通命令只读 `config.json`，不写回它。组件文件按读它的环节分文件夹存放在 `raser/components/` 下（`device/` 放器件，`deposit/`、`readout/`、`digitizer/`、`trigger/` 各放对应环节的组件）。
+每个实验文件夹里的 `config.json` 是实验设置的唯一来源，按链上的八个环节分段（`field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis` 各一段），写全这次运行用到的全部设置；普通命令只读 `config.json`，不写回它。组件文件按类别分文件夹存放在 `raser/components/` 下（`device/` 放器件，`source/` 放放射源和束流，`g4setup/` 放 Geant4 装置，`g4macro/` 放 Geant4 可视化宏，`laser/` 放激光与吸收系数表，`afe/` 放前端放大器、端接电路与线缆，`digitizer/` 放采样和量化设置，`trigger/` 放触发条件）。
 
 在 `config.json` 的可扫描环节段（`field`、`deposit`、`current`、`readout`）里，一个设置写单个值就是固定取值，写列表就是扫描取值：多个扫描轴的列表按笛卡尔积展开成一组扫描点（分析段 `digitizer`、`trigger`、`reconstruction`、`analysis` 里的列表仍是参数自身值，不是扫描）：
 

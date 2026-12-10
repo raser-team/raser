@@ -35,7 +35,7 @@ $$\mathcal{L}(\tilde{\mu}, \ln\tilde{\sigma}) = \frac{1}{2}\sum_{i=1}^{n}\left(\
 
 ### `time_resolution` 装置几何
 
-`timeres` 默认加载 Geant4 装置 `time_resolution`（`src/raser_bench/timeres/components/deposit/time_resolution.py`，见 [能量沉积组件（`components/deposit`）](../components/deposit.md)）。世界体材料为真空 `"G4_Galactic"`，以 `along_beam` 一列的中点为中心，半边长不小于 `WORLD_HALF_SIDE = 25000` $\mu\text{m}$。装置的 `source` 块写 `{"name": "decay/Sr90"}`，这个 $\beta$ 源带铜准直孔（`par_radius = 0`，见 [`../components/deposit.md`](../components/deposit.md)），世界坐标原点 $(0, 0, 0)$ 在准直孔出口面中心，$z$ 轴沿孔轴指向下游，准直孔本体在 $z < 0$ 一侧。
+`timeres` 默认加载 Geant4 装置 `time_resolution`（`src/raser_bench/timeres/components/g4setup/time_resolution.py`，见 [能量沉积组件（`components/deposit`）](../components/deposit.md)）。世界体材料为真空 `"G4_Galactic"`，以 `along_beam` 一列的中点为中心，半边长不小于 `WORLD_HALF_SIDE = 25000` $\mu\text{m}$。装置的 `source` 块写 `{"name": "decay/Sr90"}`，这个 $\beta$ 源带铜准直孔（`par_radius = 0`，见 [`../components/deposit.md`](../components/deposit.md)），世界坐标原点 $(0, 0, 0)$ 在准直孔出口面中心，$z$ 轴沿孔轴指向下游，准直孔本体在 $z < 0$ 一侧。
 
 装置用 `along_beam` 从源开始沿 $+z$ 依次排布铝片 `Al`、参考器件（槽位 `ref`）、中心开圆孔的上层 PCB 板 `pcb1`、被测器件（槽位 `dut`）和中心开圆孔的下层 PCB 板 `pcb2`：
 
@@ -124,7 +124,7 @@ $$\sigma_1^2 = \frac{\sigma_{12}^2 + \sigma_{13}^2 - \sigma_{23}^2}{2}, \qquad \
 ### 组件
 
 - [探测器组件（`components/device`）](../components/device.md)：提供被测器件和参考器件的几何、材料、掺杂、偏压、温度、辐照与雪崩倍增参数。参考器件默认使用 `HPK-Si-LGAD`（`HPK-Si-LGAD.json`），被测器件由命令行给定（如 `HPK-Si-PiN`、`NJU-PiN`、`SICAR-1`）。
-- [能量沉积组件（`components/deposit`）](../components/deposit.md)：提供默认 Geant4 装置 `time_resolution`（`src/raser_bench/timeres/components/deposit/time_resolution.py`）和装置写明的 $\beta$ 放射源 `decay/Sr90`（`raser/components/deposit/decay/Sr90.json`）。
+- [能量沉积组件（`components/deposit`）](../components/deposit.md)：提供默认 Geant4 装置 `time_resolution`（`src/raser_bench/timeres/components/g4setup/time_resolution.py`）和装置写明的 $\beta$ 放射源 `decay/Sr90`（`raser/components/source/decay/Sr90.json`）。
 - [前端读出电路组件（`components/readout`）](../components/readout.md)：提供以 `+` 串联的 SPICE 放大器级与终端负载子电路（默认 `SantaCruz+Gali52+Termination50`）。
 - [数字化器组件（`components/digitizer`）](../components/digitizer.md)：提供示波器或数字化板的采样与量化设置（如 `MXR608A`）。
 - [触发组件（`components/trigger`）](../components/trigger.md)：触发条件定义；`timeres` 的触发要求两块（或三块）器件在同一事例里都过幅度阈值。

@@ -1,6 +1,6 @@
 # 前端读出电路组件（`components/readout`）
 
-前端读出电路组件是 SPICE 子电路文件（`.cir`，存放在 `components/readout/` 下，见 [架构总纲](../architecture.md#组件)），承接 [`current`](../stages/current.md)（[`core/current`](../core/current.md)）输出的电极感应电流以及 [`field`](../stages/field.md)（[`core/field`](../core/field.md)）和 [探测器组件](device.md) 给出的器件等效电路 `DeviceCircuit`。[`readout`](../stages/readout.md) 环节（[`core/readout`](../core/readout.md)）按 `+` 连接的顺序读取各级 `.cir` 文件，将它们串成放大器与终端负载链，接在器件等效电路后面交给 `ngspice` 求解瞬态响应与频域热噪声，得到的输出电压波形交给 [`digitizer`](../stages/digitizer.md)（[`core/digitizer`](../core/digitizer.md)）。
+前端读出电路组件是 SPICE 子电路文件（`.cir`，存放在 `components/afe/` 下，见 [架构总纲](../architecture.md#组件)），承接 [`current`](../stages/current.md)（[`core/current`](../core/current.md)）输出的电极感应电流以及 [`field`](../stages/field.md)（[`core/field`](../core/field.md)）和 [探测器组件](device.md) 给出的器件等效电路 `DeviceCircuit`。[`readout`](../stages/readout.md) 环节（[`core/readout`](../core/readout.md)）按 `+` 连接的顺序读取各级 `.cir` 文件，将它们串成放大器与终端负载链，接在器件等效电路后面交给 `ngspice` 求解瞬态响应与频域热噪声，得到的输出电压波形交给 [`digitizer`](../stages/digitizer.md)（[`core/digitizer`](../core/digitizer.md)）。
 
 ```mermaid
 flowchart LR
@@ -132,7 +132,7 @@ R1 in 0 50
 
 ### 线缆组件 JSON 键
 
-读出线缆组件是 JSON 文件，与 `.cir` 放在同一个读出组件目录（`components/readout/`，project 目录优先于库内目录），文件名词干即组件名。文件内支持以下四个键（在阶段设置里通过 `readout.cable` 选用并配置各通道线长 `readout.cable.length_m`，见 [`readout`](../stages/readout.md)）：
+读出线缆组件是 JSON 文件，与 `.cir` 放在同一个读出组件目录（`components/afe/`，project 目录优先于库内目录），文件名词干即组件名。文件内支持以下四个键（在阶段设置里通过 `readout.cable` 选用并配置各通道线长 `readout.cable.length_m`，见 [`readout`](../stages/readout.md)）：
 
 | 键名 | 默认值 | 单位 | 含义 |
 | --- | --- | --- | --- |
@@ -241,7 +241,7 @@ I1 undepleted top_pad PWL(2.5e-12 0 7.5e-12 0 1.25e-11 0 1.75e-11 0)
 
 ## 库里有哪些组件
 
-`raser/components/readout/` 包含以下 5 个 SPICE 电路组件与 1 个线缆组件：
+`raser/components/afe/` 包含以下 5 个 SPICE 电路组件与 1 个线缆组件：
 
 | 组件名称 | 端口数 | 电路描述 | 出处 | 适用的器件或实验 |
 | --- | --- | --- | --- | --- |
