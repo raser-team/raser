@@ -361,7 +361,7 @@ SRH 复合率公式见文献 [1]（第 1.5.4 节）与原始文献 [14]，Hurkx 
    - `charges` 为 `-1`（电子）或 `+1`（空穴）：返回 `self.impact_ionization["electron"]` 或 `["hole"]` 的 `.value(E=electric_field, T=temperature)`；`charges` 为 `0` 时返回 `0.0`。
    - `"vanOverstraeten"`：式 (11)–(12)。`"Okuto"`：式 (13)，$E \le 1.0\times 10^4\ \text{V/cm}$ 时为 $0$。`"Thornber"`：`THORNBER`，式 (17)，$E = 0$ 处为 $0$。
    - `"Hatakeyama"`：`hatakeyama("electron")` 与 `hatakeyama("hole")` 的 `Formula`，在导入 `material.py` 时以缺省 `angle_deg = OFF_AXIS_DEG` 构造一次。`hatakeyama` 把 `angle_deg`（默认 `4.0` 度）转为弧度，求 `along_0001 = cos(angle)` 与 `along_1120 = sin(angle)`，按式 (14)–(15) 预算常数 `B`、`a`、`A` 与子表达式字符串 `b`；`.value(E=E, T=T)` 求式 (16)。
-   - 在缺省 $4^\circ$ 偏角下，式 (15) 的 $b(E)$ 定义于 $E \lesssim 1.16\times 10^8\ \text{V/cm}$（电子）与 $E \lesssim 9.44\times 10^7\ \text{V/cm}$（空穴）。
+   - 在缺省 $4^\circ$ 偏角下，式 (15) 的根号内项在约 $1.16\times 10^8\ \text{V/cm}$（电子）与 $9.44\times 10^7\ \text{V/cm}$（空穴）变为零。当该项小于或等于零时，漂移和场求解均取 $b=0$，使系数连续达到 $\gamma a$。这项数值处理适用于模型实数定义域的边界及其外侧。
 4. **绘制漂移速度曲线（`Material.draw_velocity(temperature, Neff)`）**：
    - 检查 `plt is None`（环境中未安装 `matplotlib`）；若为 `None`，抛出 `RuntimeError: matplotlib is required for draw_velocity`。
    - 对 `i in range(1001)`、步长 `x_step = 1000`（即 $x = 1000\,i\ \text{V/cm}$，覆盖 $0$ 至 $10^6\ \text{V/cm}$），依次计算电子漂移速度 `y_e = x * self.cal_mobility(temperature, Neff, -1, x)` 与空穴漂移速度 `y_h = x * self.cal_mobility(temperature, Neff, +1, x)`（$\text{cm/s}$）。
