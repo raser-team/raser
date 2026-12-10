@@ -133,19 +133,21 @@ $$\sigma_1^2 = \frac{\sigma_{12}^2 + \sigma_{13}^2 - \sigma_{23}^2}{2}, \qquad \
 
 ## 跑法与配置
 
-直接对被测器件运行时间分辨测试，或在 `config.json` 中修改阈值等配置项、在可扫描段用列表扫描偏压（如 `"field": {"voltage": [-300, -500]}`）等参数后运行；命令行传入的器件替换被测器件角色，参考器件默认取 `HPK-Si-LGAD`：
+可以直接指定被测器件运行时间分辨测试，也可以先在 `config.json` 里修改阈值等设置。扫描被测器件的偏压时，将 `field` 段的 `dut.voltage` 设成列表，例如 `[-300, -500]`。参考器件默认取 `HPK-Si-LGAD`。
 
 ```bash
 raser timeres HPK-Si-PiN
 raser timeres NJU-PiN
 ```
 
-实验文件夹 `<project>/timeres/config.json` 按环节分段写设置（格式见 [架构总纲](../architecture.md#project)）。器件列表写在 `timeres` 实验类里，命令行给的器件替换被测器件，参考器件默认是 `HPK-Si-LGAD`。列表里每块器件的偏压、辐照、放大器链、触发阈值和重建阈值分别设。下表是一块器件的键；多块器件时每块各有一组。“示例里的值”是 `examples/HPK-Si-PiN/timeres/config.json` 写的值；`config.json` 缺了要用的键时报错，指出缺的“段.键”：
+**各器件的设置（设计，当前未实现）。** 器件列表写在 `timeres` 实验类里，命令行给定被测器件，参考器件默认是 `HPK-Si-LGAD`。列表里的每块器件分别设置偏压、辐照注量、放大器链、触发阈值和重建阈值，每块器件各有一组配置。
+
+实验文件夹 `<project>/timeres/config.json` 按环节分段写设置（格式见 [架构总纲](../architecture.md#project)）。`ref` 和 `dut` 各自配置偏压与辐照注量，共用 `readout.amplifier` 和重建阈值。“示例里的值”来自 `examples/HPK-Si-PiN/timeres/config.json`。缺少必填键时，错误信息会指出缺少的“段.键”。
 
 | 段.键 | 示例里的值 | 单位 | 含义 |
 | --- | --- | --- | --- |
-| `field.voltage` | `200.0`（写 `null` 时取被测器件文件里的偏压） | $\text{V}$ | 被测器件偏置电压 |
-| `field.irradiation_flux` | `null`（取器件文件里的辐照注量，器件文件没有辐照块时为 `0`） | $\text{cm}^{-2}$ | 被测器件辐照注量（$1\ \text{MeV}$ 中子等效注量） |
+| `field.ref.voltage`、`field.dut.voltage` | 均为 `null`（取对应器件文件里的偏压） | $\text{V}$ | 各槽位的器件偏置电压 |
+| `field.ref.irradiation_flux`、`field.dut.irradiation_flux` | 均为 `null`（取对应器件文件里的辐照注量，文件没有辐照块时为 `0`） | $\text{cm}^{-2}$ | 各槽位的器件辐照注量（$1\ \text{MeV}$ 中子等效注量） |
 | `deposit.g4setup` | `"time_resolution"` | 无 | Geant4 装置组件名称或路径；装置的 `source` 块写明它用的源 |
 | `deposit.g4setup.source` | 不写（取 `time_resolution` 的 `"decay/Sr90"`） | 无 | 整套换源：放射源或束流组件名称或路径；装置里的 `at` 与 `towards` 沿用 |
 | `deposit.events_per_job` | `10000` | 事例 | 每作业需记录的有效沉积事例数（与 `deposit.generated_per_job` 互斥） |
@@ -160,7 +162,7 @@ raser timeres NJU-PiN
 | `deposit.fano` | `true` | 无 | 电离对数转化是否开启 Fano 涨落抽样 |
 | `deposit.plots` | `0` | 事例 | 每作业画 Geant4 几何与径迹图的前若干个记录事例数 |
 | `current.plots` | `0` | 事例 | 每作业画载流子漂移路径图与电流图的前若干个记录事例数 |
-| `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | 无 | 以 `+` 连接的前端放大器与终端负载组件链 |
+| `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | 无 | 两槽位共用的前端放大器与终端负载组件链，以 `+` 连接 |
 | `reconstruction.threshold` | `10.0` | $\text{mV}$ | 提取 `ToA`、`ToT`、`CoG`、`area` 及邻近电极入簇的过阈阈值 |
 | `reconstruction.amplitude_threshold` | `10.0` | $\text{mV}$ | 团簇种子通道的脉冲幅度阈值；在 `trigger` 记录的事例里找到种子的记为 `selected`（事例记不记录由 `trigger` 按触发条件决定） |
 | `reconstruction.fractions` | `[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]` | 无量纲 | 恒比定时（`CFD`）的幅度比例列表，每项须位于 `(0, 1)` 开区间内 |

@@ -133,19 +133,21 @@ The built-in constants in `timeres` are listed below:
 
 ## Usage and Configuration
 
-Run the time-resolution test directly on a DUT, or write lists in scannable stage sections of `config.json` (for example `"voltage": [-300, -500]` in `field`) to scan parameters such as bias voltage; the device passed on the command line replaces the DUT role while the reference device defaults to `HPK-Si-LGAD`:
+Run the time-resolution test on the DUT directly or after changing thresholds and other settings in `config.json`. To scan the DUT bias, set `dut.voltage` in the `field` section to a list such as `[-300, -500]`. The reference device defaults to `HPK-Si-LGAD`.
 
 ```bash
 raser timeres HPK-Si-PiN
 raser timeres NJU-PiN
 ```
 
-The experiment directory `<project>/timeres/config.json` stores settings sectioned by stage (see [Architecture Overview](../architecture.md#project) for the format). The device list is defined in the `timeres` experiment class, where the command-line device replaces the DUT and the reference device defaults to `HPK-Si-LGAD`. Bias voltage, irradiation fluence, amplifier chain, trigger threshold, and reconstruction threshold are configured individually for each device in the list. The table below lists the keys for one device; with multiple devices, each device has its own set. "Example Value" shows the value written in `examples/HPK-Si-PiN/timeres/config.json`; if `config.json` is missing a required key, an error is raised naming the missing "section.key":
+**Per-device settings (design, not implemented).** The `timeres` experiment class defines the device list, with the command line selecting the DUT and `HPK-Si-LGAD` as the default reference. Each listed device has its own set of settings for bias voltage, irradiation fluence, amplifier chain, trigger threshold, and reconstruction threshold.
+
+The `<project>/timeres/config.json` file groups settings by stage (see [Architecture Overview](../architecture.md#project) for the format). The `ref` and `dut` slots each have their own bias voltage and irradiation fluence. They share `readout.amplifier` and the reconstruction thresholds. The example values come from `examples/HPK-Si-PiN/timeres/config.json`. A missing required setting raises an error naming its "section.key".
 
 | Section.Key | Example Value | Unit | Meaning |
 | --- | --- | --- | --- |
-| `field.voltage` | `200.0` (uses bias from the DUT device file if set to `null`) | $\text{V}$ | DUT bias voltage |
-| `field.irradiation_flux` | `null` (uses irradiation fluence from the device file, or `0` if the device file has no irradiation block) | $\text{cm}^{-2}$ | DUT irradiation fluence ($1\ \text{MeV}$ neutron-equivalent fluence) |
+| `field.ref.voltage`, `field.dut.voltage` | Both `null` (use the bias from the corresponding device file) | $\text{V}$ | Device bias voltage for each slot |
+| `field.ref.irradiation_flux`, `field.dut.irradiation_flux` | Both `null` (use the fluence from the corresponding device file, or `0` if it has no irradiation block) | $\text{cm}^{-2}$ | Device irradiation fluence for each slot ($1\ \text{MeV}$ neutron-equivalent fluence) |
 | `deposit.g4setup` | `"time_resolution"` | None | Geant4 setup component name or path; the setup's `source` block names the source it uses |
 | `deposit.g4setup.source` | not written (`"decay/Sr90"` from `time_resolution`) | None | Replaces the whole source: radioactive source or beam component name or path; the setup's `at` and `towards` is kept |
 | `deposit.events_per_job` | `10000` | events | Number of valid deposited events to record per job (mutually exclusive with `deposit.generated_per_job`) |
@@ -160,7 +162,7 @@ The experiment directory `<project>/timeres/config.json` stores settings section
 | `deposit.fano` | `true` | None | Whether to enable Fano fluctuation sampling when converting deposited energy to ionized pairs |
 | `deposit.plots` | `0` | events | Number of leading recorded events per job for which Geant4 geometry and track plots are drawn |
 | `current.plots` | `0` | events | Number of leading recorded events per job for which carrier drift path and current plots are drawn |
-| `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | None | Front-end amplifier and termination load component chain joined by `+` |
+| `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | None | Front-end amplifier and termination load component chain shared by both slots, joined by `+` |
 | `reconstruction.threshold` | `10.0` | $\text{mV}$ | Threshold-crossing level for extracting `ToA`, `ToT`, `CoG`, `area`, and adding neighboring electrodes to a cluster |
 | `reconstruction.amplitude_threshold` | `10.0` | $\text{mV}$ | Pulse amplitude threshold for cluster seed channels; events recorded by `trigger` in which a seed is found are marked `selected` (whether an event is recorded is decided by `trigger` according to the trigger conditions) |
 | `reconstruction.fractions` | `[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]` | dimensionless | List of amplitude fractions for constant-fraction timing (`CFD`); each entry must lie in the open interval `(0, 1)` |
