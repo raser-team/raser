@@ -187,6 +187,9 @@ def test_a_declared_signal_reconstruction_is_not_taken_from_a_node_written_befor
     # An experiment that declares no hits writes the tables it always wrote.
     plain = Plain.workflow()
     assert all(piece.version == 0 for piece in plain.slices if piece.name == "reconstruction")
+    assert {piece.name: piece.version for piece in plain.slices if piece.version} == {
+        "readout": 2,
+    }
 
 
 def _pixel_device(name: str) -> dict:

@@ -255,7 +255,7 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
 
 ### 选项与配置键
 
-本环节能设的只有下表这些；保存通道的相对摆幅阈值 `PART_EDGE = 1e-3`、频域噪声分析的频段与温度都写死在代码里。设置在 `config.json` 的 `readout` 段中给出（单值是固定取值，列表是扫描取值），普通命令只读 `config.json`、不写回它。共用运行参数（`-s`、`--seed`、`-b`、`-t`、`-mem`、`--dry-run`）见[命令行接口（`raser`）](../cli.md)和[实验、扫描点与种子](../lifecycle/experiments.md)；上游各环节的设置写在各自的段里，见[能量沉积环节（`stages/deposit`）](deposit.md)和[载流子输运与感应电流环节（`stages/current`）](current.md)。配置键的“示例里的值”是 `examples/HPK-Si-PiN/signal/config.json` 写的值；`config.json` 缺了要用的键时报错，指出缺的“段.键”。器件文件键一行写的是器件文件里的写法。
+本环节能设的只有下表这些；保存通道的相对摆幅阈值 `PART_EDGE = 1e-3`、频域噪声分析的频段固定。设置在 `config.json` 的 `readout` 段中给出（单值是固定取值，列表是扫描取值），普通命令只读 `config.json`、不写回它。共用运行参数（`-s`、`--seed`、`-b`、`-t`、`-mem`、`--dry-run`）见[命令行接口（`raser`）](../cli.md)和[实验、扫描点与种子](../lifecycle/experiments.md)；上游各环节的设置写在各自的段里，见[能量沉积环节（`stages/deposit`）](deposit.md)和[载流子输运与感应电流环节（`stages/current`）](current.md)。配置键的“示例里的值”是 `examples/HPK-Si-PiN/signal/config.json` 写的值；`config.json` 缺了要用的键时报错，指出缺的“段.键”。器件文件键一行写的是器件文件里的写法。
 
 | 段.键 | 示例里的值 | 单位 | 含义 |
 | --- | --- | --- | --- |
@@ -272,6 +272,7 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
 | `field.voltage` | `200.0`（写 `null` 时取器件文件里的偏压） | $\text{V}$ | 属于 `field` 段：偏压，用来找场并判定收集电荷的极性 |
 | `field.irradiation_flux` | `null`（取器件文件里的辐照注量，器件文件没有辐照块时为 `0`） | $\text{cm}^{-2}$ | 属于 `field` 段：找场时用的辐照注量 |
 | 器件文件键 `read_out_contact`、`read_ele_num`、`electrodes`、`l_y`、`p_x`、`p_y`、`x_ele_num`、`y_ele_num` | 见 `components/device` 页 | $\mu\text{m}$ / 个 | 决定读出电极名称、布局（`"pad"`、`"strip"`、`"pixel"`）、条长与 RC 格点尺寸 |
+| 器件文件键 `temperature` | 见器件文件 | $\text{K}$ | 噪声分析中器件电阻的工作温度 |
 | 器件文件键 `capacitance_pF` | 无（可选） | $\text{pF}$ | 直接给出的单电极耗尽层结电容（或阻性层 RC 格点电容），优先于场电容与平板估算 |
 | 器件文件键 `bias_resistance_ohm` | 不写（可选） | $\Omega$ | 常规器件单电极偏置电阻；给了 `coupling_capacitance_pF` 时必须给 |
 | 器件文件键 `coupling_capacitance_pF` | 不写（可选） | $\text{pF}$ | 常规器件单电极交流耦合电容 |
@@ -297,6 +298,7 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
   | 数据集（`datasets`） | `stored` | `(events,)`，`int64` | 个 | 该事例存储波形的通道数（无电流事例为 `0`） |
   | 数据集（`datasets`） | `index` | `(sum(stored),)`，`int64` | 无 | 被存储通道在 `electrodes` 中从 `0` 起的下标，按 `stored` 切分到各事例 |
   | 数据集（`datasets`） | `voltage` | `(sum(stored * count),)`，`float64`（`gzip` 压缩） | $\text{V}$ | 按事例和存储通道依次展开的时间箱中心输出电压，每通道占所属事例的 `count` 个点 |
+  `readout` 采用节点版本 `2`。此前的节点按固定温度求噪声，`readout` 及下游重算（见[节点与指纹](../lifecycle/slices.md#节点与指纹)）。
 
 - **写：`nodes/readout/<节点号>/node.json`**。记下本节点的输入，以及代码版本和运行状态。其中 `inputs.components.afe` 由 `read_afe` 写入放大器链名 `"name"`、链上每个不重复 `.cir` 组件文件字节流的 SHA-256 摘要映射 `"sha256"` 与解析后的 `"stages"`、`"load"`（不含磁盘路径）；改动链中任意 `.cir` 文件内容或用同名本地/`RASER_COMPONENT_PATH` 文件覆写时，`readout` 与下游节点都会算出新节点号并重算（内容未变时确定性复用原节点），上游 `deposit` 与 `current` 不读 `afe`、照常复用。
 - **写：这一代的 `points/<代>/points.json` 与 `points/<代>/<点名>/readout/<作业号>`**。参数表记各点 `readout` 用的节点号；视图软链接指向该节点。只跑到本环节的命令不发布这一代；跑完整条链发布后，同样的内容经 `points/latest/` 查看。

@@ -123,7 +123,7 @@ R1 in 0 50
 | --- | --- | --- | --- |
 | `LOWEST_NOISE_HZ` | `1e3` | `Hz` | `src/raser/core/readout/job.py`，`ngspice` 频域噪声分析的起始频率下限（上限为奈奎斯特频率 $0.5 / \Delta t$） |
 | `PER_DECADE` | `50` | 点/十倍频程 | `src/raser/core/readout/spice.py`，`ngspice` `noise` 分析每十倍频程的采样频率点数 |
-| `ngspice` 噪声分析温度 | `27`（`300.15`） | `°C`（`K`） | `src/raser/core/readout/spice.py`，`ngspice` 频域噪声分析的固定工作温度，与器件文件的 `temperature` 无关 |
+| `ngspice` 噪声分析温度 | `27`（`300.15`） | `°C`（`K`） | `src/raser/core/readout/job.py` 的电路温度，适用于前端放大器和终端。器件电阻取器件文件的 `temperature` |
 | `RECORD` | `256` | 倍 | `src/raser/core/readout/spectral_noise.py`，`noise_from_spectrum` 合成时域高斯噪声时的频域记录长度相对于波形时间箱数的倍数 |
 | `PART_EDGE` | `1e-3` | 无量纲 | `src/raser/core/readout/job.py`，保存输出通道波形及停止条形行局部电路扩展的电压摆幅占当事例最大通道摆幅的比例阈值 |
 | 脉冲方向探测参数 | 探针电容 `1e-12`、注入电荷 `1e-15`、`dt = 10e-12`、`2000` 箱（第 `5` 箱注入） | `F`, `C`, `s`, 箱 | `src/raser/core/readout/pulse_edge.py`，`chain_sign` 测试放大器链同相或反相的固定探针输入 |
@@ -224,7 +224,7 @@ I1 undepleted top_pad PWL(2.5e-12 0 7.5e-12 0 1.25e-11 0 1.75e-11 0)
 
 ### 频域噪声分析与时域合成（`spice.py`、`job.py`、`spectral_noise.py`）
 
-1. **求解单边电压噪声谱密度（`noise_spectra`、`output_noise_spectrum`）**：仅当运行传入整数 `noise_seed` 时叠加噪声（`noise_seed` 为 `None` 时输出无噪声波形）。代码对同一套器件电路加放大器链在首个感应电流源节点对之间放一个交流源 `I1 <from> <to> dc 0 ac 1`，对每个等效电路对称组 `circuit.alike` 取中间通道 `group[len(group) // 2]`，调用 `ngspice -b` 在固定温度 `27 °C` 下执行 `noise v(<node>) I1 dec 50 1000 <0.5/dt>`，算出从 $f_{\min} = 10^3\ \text{Hz}$ 到奈奎斯特频率 $f_{\max} = 0.5 / \Delta t\ \text{Hz}$、每十倍频程 `50` 点的单边输出电压噪声幅度谱密度 $S_V(f)$（单位 $\text{V}/\sqrt{\text{Hz}}$）。
+1. **求解单边电压噪声谱密度（`noise_spectra`、`output_noise_spectrum`）**：仅当运行传入整数 `noise_seed` 时叠加噪声（`noise_seed` 为 `None` 时输出无噪声波形）。代码对同一套器件电路加放大器链在首个感应电流源节点对之间放一个交流源 `I1 <from> <to> dc 0 ac 1`，对每个等效电路对称组 `circuit.alike` 取中间通道 `group[len(group) // 2]`，调用 `ngspice -b` 用器件文件的 `temperature` 求器件电阻的噪声，前端和终端取 `27 °C`，并执行 `noise v(<node>) I1 dec 50 1000 <0.5/dt>`，算出从 $f_{\min} = 10^3\ \text{Hz}$ 到奈奎斯特频率 $f_{\max} = 0.5 / \Delta t\ \text{Hz}$、每十倍频程 `50` 点的单边输出电压噪声幅度谱密度 $S_V(f)$（单位 $\text{V}/\sqrt{\text{Hz}}$）。
 2. **频带功率积分与复高斯谱抽样（`band_power`、`noise_from_spectrum`）**：对单事例长度 $n_{\text{bin}}$ 的每条保存波形，在长度 $N_{\text{rec}} = 256\,n_{\text{bin}}$（`RECORD = 256`）、频率步长 $\Delta f = 1 / (N_{\text{rec}}\,\Delta t)$（`Hz`）的实傅里叶频率网格 $f_k = k\,\Delta f$（$k = 0, 1, \dots, \lfloor N_{\text{rec}}/2 \rfloor$）上，由梯形积分累积功率函数 $P(f) = \int_0^f S_V^2(f')\,df'$（谱范围外功率密度置 `0`，单位 $\text{V}^2$）计算第 $k$ 个频带的功率 $\Delta P_k$ 与复高斯谱标准差 $\sigma_k$：
    $$\Delta P_k = P\!\left(f_k + \tfrac{1}{2}\Delta f\right) - P\!\left(\max\!\left(f_k - \tfrac{1}{2}\Delta f,\, 0\right)\right), \qquad \sigma_k = \frac{1}{2}\,N_{\text{rec}}\sqrt{\Delta P_k} \tag{1}$$
    其中：

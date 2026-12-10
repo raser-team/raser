@@ -11,7 +11,7 @@ from raser.core.field.device_circuit import planar_circuit, side_by_side
 from raser.core.readout import job
 from raser.core.readout.circuit import named_chain
 from raser.core.readout.job import LOWEST_NOISE_HZ, noise_spectra, write_waveforms
-from raser.core.readout.waveforms import read_circuit_values, read_waveforms
+from raser.core.readout.waveforms import read_circuit_values, read_noise_spectra, read_waveforms
 
 pytestmark = pytest.mark.ngspice
 
@@ -36,6 +36,38 @@ def _step_event(event, t0, bins, current_a):
     times = t0 + (np.arange(bins) + 0.5) * DT_S
     current = np.where(times > 0, current_a, 0.0)[None, :]
     return times, EventCurrents(event, t0, current, np.zeros(1), 0.0)
+
+
+def test_device_resistor_noise_uses_the_device_temperature(tmp_path):
+    currents_path = tmp_path / "currents.h5"
+    waveforms_path = tmp_path / "waveforms.h5"
+    circuit = side_by_side(
+        [
+            planar_circuit("cold", 10e-12, bias_resistance_ohm=50),
+            planar_circuit("reference", 10e-12),
+        ]
+    )
+    event = EventCurrents(0, 0.0, np.zeros((2, 20)), np.zeros(2), 0.0)
+    append_currents(currents_path, list(circuit.sources), DT_S, event)
+
+    write_waveforms(
+        currents_path,
+        waveforms_path,
+        named_chain("Termination50"),
+        circuit,
+        123,
+        None,
+        pre_window_s=0.0,
+        post_window_s=0.0,
+        device_temperature_K=254.0,
+    )
+
+    _, density = read_noise_spectra(waveforms_path)
+    # At 1 kHz the capacitors have negligible admittance. The two 50 Ohm
+    # resistors at the cold output each contribute half their noise voltage.
+    k_b = 1.380649e-23
+    expected = np.sqrt(k_b * 50 * np.array([254.0 + 300.15, 4 * 300.15]))
+    assert density[:, 0] == pytest.approx(expected, rel=1e-3)
 
 
 def test_each_event_of_the_currents_file_gets_its_waveform(tmp_path):

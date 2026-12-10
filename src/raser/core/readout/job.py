@@ -18,6 +18,8 @@ from .waveforms import append_waveforms
 # the noise of the circuit is taken from here up to half the sampling
 # frequency of the waveforms; what is slower is not in them
 LOWEST_NOISE_HZ = 1e3
+# ngspice default circuit temperature (User's Manual §1.3.1).
+NOISE_CIRCUIT_TEMP_C = 27.0
 
 
 # an output whose largest swing is less than this of the largest of its
@@ -70,13 +72,28 @@ def _solve_part(chain, currents, event, part_of, hit, cable=None):
             return after
 
 
-def noise_spectra(chain, circuit, lowest_hz, highest_hz):
+def noise_spectra(chain, circuit, lowest_hz, highest_hz, *, device_temperature_K=None):
     """Noise spectrum of every output of the circuit, as
     spice.output_noise_spectrum gives it, shape (outputs, frequencies) in
     the order of circuit.outputs, with the frequencies: the outputs of one
     group of circuit.alike take the spectrum of the middle one of the
     group, the others their own. Each spectrum analysed takes the whole
-    circuit."""
+    circuit. With a device temperature [K], its resistors use that instance
+    temperature (ngspice manual §3.3.1). The amplifier and load use the
+    circuit temperature."""
+    if device_temperature_K is not None:
+        if not np.isfinite(device_temperature_K) or device_temperature_K <= 0:
+            raise ValueError("device_temperature_K must be finite and positive")
+        # ngspice 41 uses only dtemp for resistor thermal noise (resnoise.c).
+        delta_c = device_temperature_K - (NOISE_CIRCUIT_TEMP_C + 273.15)
+        lines = (
+            f"{line} dtemp={delta_c:.17g}" if line.lstrip().upper().startswith("R") else line
+            for line in circuit.lines
+        )
+        circuit = dataclasses.replace(
+            circuit,
+            lines=(*lines, f".temp {NOISE_CIRCUIT_TEMP_C:g}"),
+        )
     outputs = list(circuit.outputs)
     taken = {output: output for output in outputs}
     for group in circuit.alike:
@@ -104,6 +121,7 @@ def write_waveforms(
     *,
     pre_window_s,
     post_window_s,
+    device_temperature_K=None,
 ):
     """Solve the chain for every event of the currents file and write the
     output voltages to the waveforms file, event by event.
@@ -120,6 +138,7 @@ def write_waveforms(
         the place of the output among all outputs alone, whatever else is
         stored. The noise of two outputs has nothing in common. Spectra are
         as noise_spectra gives them.
+    device_temperature_K : device resistor temperature [K] for noise_spectra.
     cable : None for a read-out without cable. Otherwise the cable.Cable
         behind the outputs, with a length for each output of the circuit. The
         window of each event is lengthened by the greatest delay of the
@@ -155,7 +174,11 @@ def write_waveforms(
         os.remove(waveforms_path)
     if noise_seed is not None:
         frequencies, densities = noise_spectra(
-            chain, circuit, LOWEST_NOISE_HZ, 0.5 / currents.dt
+            chain,
+            circuit,
+            LOWEST_NOISE_HZ,
+            0.5 / currents.dt,
+            device_temperature_K=device_temperature_K,
         )
     outputs = list(circuit.outputs)
     if cable is not None:

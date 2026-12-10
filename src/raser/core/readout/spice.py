@@ -283,8 +283,8 @@ def write_noise_netlist(chain, circuit, lowest_hz, highest_hz, raws):
 
 def output_noise_spectrum(chain, circuit, lowest_hz, highest_hz, outputs=None):
     """Noise of the circuit at outputs, as ngspice calculates it from the
-    thermal noise of the resistors and the noise of the device models, at
-    27 degrees Celsius: the frequencies [Hz], from lowest_hz to highest_hz, and
+    thermal noise of the resistors and the noise of the device models:
+    the frequencies [Hz], from lowest_hz to highest_hz, and
     the amplitude spectral density at them [V / sqrt(Hz)], shape (outputs,
     frequencies). chain and circuit are those of write_netlist; the device and
     the load are part of the circuit.

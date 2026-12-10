@@ -227,18 +227,25 @@ def waveforms(kwargs, position=None):
         dt,
         max_post_ns * 1e-9,
     )
+    noise_seed = kwargs.get("seed")
+    temperature_K = (
+        _finite(my_d.device_dict.get("temperature"), "device temperature [K]", positive=True)
+        if noise_seed is not None
+        else None
+    )
     write_waveforms(
         output(kwargs, current),
         output(kwargs, "readout" if position is None else f"readout.{position}"),
         chain,
         circuit,
-        kwargs.get("seed"),
+        noise_seed,
         cable_of(kwargs, kwargs["det_name"], list(circuit.outputs)),
         circuit_values=values,
         pulse_edge=pulse_edges(my_d, chain, list(circuit.outputs)),
         part_of=part_of,
         pre_window_s=pre_ns * 1e-9,
         post_window_s=post_s,
+        device_temperature_K=temperature_K,
     )
     return None
 
