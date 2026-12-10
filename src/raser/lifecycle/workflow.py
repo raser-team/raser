@@ -2049,6 +2049,37 @@ def _swap(link, target) -> None:
         raise
 
 
+def link_analysis(root, generation, name, node) -> bool:
+    """points/<generation>/<name>/analysis -> the analysis node `node` of
+    the point `name`, under views_lock, while the generation is active and
+    the analysis linked there is not of more jobs; whether the collector
+    goes on with the point. Two collectors of the same generation may find
+    different jobs done: the one that found fewer leaves the link of the
+    other and goes no further."""
+    root = Path(root)
+    view = root / POINTS / generation / name / "analysis"
+    with views_lock(root):
+        if not generation_active(root, generation):
+            print(f"{root}: {generation} is no longer the run of its seed label: its views are left as they are")
+            return False
+        there = view.resolve() if view.is_symlink() else None
+        if there is not None and there.name != Path(node).name:
+            if len(_inputs(there).get("jobs", [])) > len(_inputs(node).get("jobs", [])):
+                print(f"{view}: the analysis of more jobs, {there.name}, stays; {Path(node).name} goes no further")
+                return False
+        nodes.link(view, node)
+    return True
+
+
+def _analyses(root, generation, names) -> list:
+    """The analysis node each point of `names` links to in `generation`, or None."""
+    place = Path(root) / POINTS / generation
+    return [
+        (place / name / "analysis").resolve().name if (place / name / "analysis").is_symlink() else None
+        for name in names
+    ]
+
+
 def _new_generation(root, tag) -> str:
     """points/.<tag>.<time>_<random>/, made anew for one run of the seed
     label `tag`, and points/.<tag> pointing to it; the caller holds
@@ -2164,8 +2195,12 @@ def publish_latest(root, generation, analysed, pieces=None, side_by_side=True) -
                 nodes.link(place.joinpath(*parts), node)
         if analysed:
             states = [_state(place / name / "analysis") for name in table]
+            rows = _inputs(across).get("points", [])
+            # the points side by side are those the points link, analysis by analysis
             whole = (
-                not side_by_side or len(table) == 1 or [row[0] for row in _inputs(across).get("points", [])] == list(table)
+                not side_by_side
+                or len(table) == 1
+                or [[row[0], row[2]] for row in rows] == [list(pair) for pair in zip(table, _analyses(root, generation, table))]
             )
             if states != ["done"] * len(table) or not whole:
                 return False

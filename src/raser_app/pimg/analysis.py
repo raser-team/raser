@@ -584,11 +584,7 @@ def collect(root: str | Path, generation: str) -> None:
             finally:
                 if held is not None:
                     held.close()
-        if not workflow.show(root, generation, [((name, "analysis"), place)]):
-            print(
-                f"{root}: {generation} is no longer the run of its seed label: "
-                "its views are left as they are"
-            )
+        if not workflow.link_analysis(root, generation, name, place):
             return
         print(f"{place / 'result.json'}")
     workflow.publish_latest(root, generation, analysed=True, side_by_side=False)

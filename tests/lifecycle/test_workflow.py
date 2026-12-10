@@ -4240,6 +4240,44 @@ def test_an_analysis_that_puts_no_points_side_by_side_publishes_a_run_of_several
     assert not os.path.lexists(experiment / "analysis")
 
 
+def test_a_run_whose_points_side_by_side_name_other_analyses_than_its_points_is_not_published(
+    started: list[Any], seeded: list[int], disk: dict[str, Any], ran: list[tuple[str, Any]], tmp_path: Path
+) -> None:
+    analysed: list[str] = []
+    chain = replace(_chain(ran), analysis=lambda root, generation: analysed.append(generation))
+    experiment = _chain_config(tmp_path / "toy", source=None)
+    config = json.loads((experiment / "config.json").read_text())
+    (experiment / "config.json").write_text(json.dumps({**config, "scan": {"source": ["alpha", "beta"]}}))
+    execute(chain, _chain_kwargs())
+    (generation,) = analysed
+    names = ("source_alpha", "source_beta")
+
+    def analysis(name: str, jobs: int) -> Path:
+        inputs = {"slice": "analysis", "point": name, "jobs": list(range(jobs))}
+        place = nodes.node_dir(experiment, "analysis", nodes.node_of(inputs))
+        nodes.finish(nodes.start(place, "analysis", inputs, {"code": "abc"}))
+        return place
+
+    def across(places: list[Path]) -> None:
+        inputs = {"slice": "across", "points": [[name, {}, place.name] for name, place in zip(names, places)]}
+        place = nodes.node_dir(experiment, "across", nodes.node_of(inputs))
+        nodes.finish(nodes.start(place, "across", inputs, {"code": "abc"}))
+        nodes.link(experiment / "points" / generation / "analysis", place)
+
+    one, two = [analysis(name, 1) for name in names], [analysis(name, 2) for name in names]
+    for name, place in zip(names, two):
+        assert workflow_module.link_analysis(experiment, generation, name, place)
+    across([one[0], two[1]])  # a collector that found fewer jobs of the first point
+
+    assert workflow_module.publish_latest(experiment, generation, analysed=True, pieces=chain.slices) is False
+    assert not os.path.lexists(experiment / "points" / "latest")
+    across(two)
+    assert workflow_module.publish_latest(experiment, generation, analysed=True, pieces=chain.slices)
+    assert [row[2] for row in nodes.read((experiment / "analysis").resolve())["inputs"]["points"]] == [
+        (experiment / "points" / "latest" / name / "analysis").resolve().name for name in names
+    ]
+
+
 def test_two_runs_in_the_same_second_drawing_the_same_random_part_get_generations_of_their_own(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

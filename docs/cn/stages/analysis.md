@@ -189,7 +189,7 @@ raser analysis work/my-PiN/signal -s 2 --seed 1
 
 ### 跨扫描点汇总
 
-全部扫描点处理完后，有结果的点多于 `1` 个时，`collect` 调用 `link_across`，它在新的 `across` 节点里调用 `write_points(done, results, folder)`：
+一个点的 `analysis` 节点写好后，`collect` 在视图锁下把这一代里这个点的 `analysis` 链过去；这一代里它已链到统计了更多作业的节点时（同一代里稍晚拉起的收集找到了更多已完成作业），那份留着，`collect` 打印两份的节点号后停下，不再写跨点汇总。全部扫描点处理完后，有结果的点多于 `1` 个时，`collect` 调用 `link_across`；它在视图锁下核对要并排的各点及其 `analysis` 节点号仍与这一代各点链着的相同，不同就打印原因、不链 `analysis`，它在新的 `across` 节点里调用 `write_points(done, results, folder)`：
 
 - 调用 `scanned_options(done)`：取所有点 `options` 键的排序并集，保留满足 `len({json.dumps(options.get(key)) for _, options in done}) > 1` 的键列表 `scanned`。
 - 为每个点构造一行记录，包含 `"point"`、每个变化扫描选项的当前值、`"events"`、`"efficiency"`（无 `mean` 时为 `None`）、`"efficiency_error"`（无 `mean_error` 时为 `None`）、`"selected"`，以及 `timing.times` 中每个通道的 `{"sigma68", "sigma", "sigma_error"}`（单位 `s`；有 `times` 时才写时间键），以 2 空格缩进写出 `points.json`。

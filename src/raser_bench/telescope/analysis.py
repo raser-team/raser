@@ -512,11 +512,7 @@ def collect(root: str | Path, generation: str) -> None:
                     held.close()
         if written is not None:
             error = written["notes"].get("error")
-        if not workflow.show(root, generation, [((name, "analysis"), place)]):
-            print(
-                f"{root}: {generation} is no longer the run of its seed label: "
-                "its views are left as they are"
-            )
+        if not workflow.link_analysis(root, generation, name, place):
             return
         result = json.loads((place / "result.json").read_text(encoding="utf-8"))
         print(

@@ -573,3 +573,37 @@ def test_a_late_analysis_of_fewer_points_leaves_the_points_side_by_side_of_more(
     with pytest.raises(RuntimeError, match="cannot be locked"):
         ana.collect(root, _generation(root))
     assert os.readlink(view) == three
+
+
+def test_a_collector_that_found_fewer_jobs_leaves_the_analyses_of_one_that_found_more(tmp_path, monkeypatch) -> None:
+    root = tmp_path / "work" / "device" / "timeres"
+    for index in (0, 1):
+        _job(root / "seed_1", index, 1.0, 100, seed=4 + index)
+        _job(root / "voltage_100" / "seed_1", index, 0.4, 100, seed=6 + index, amplitude_threshold=2)
+
+    def points(jobs):
+        return [
+            ("voltage_300", {"voltage": 300.0}, [_of(root / "seed_1", index) for index in range(jobs)], []),
+            ("voltage_100", {"voltage": 100.0}, [_of(root / "voltage_100" / "seed_1", index) for index in range(jobs)], []),
+        ]
+
+    def earlier(folder, generation):
+        # it analyses the first point with one job each; before it reaches the
+        # second, a later collector that finds two jobs each runs whole
+        first, second = points(1)
+        yield first
+        monkeypatch.setattr(ana, "jobs_of_points", lambda folder, generation: points(2))
+        ana.collect(root, generation)
+        yield second
+
+    monkeypatch.setattr(ana, "batches", lambda jobs: f"seed 1: {len(jobs)} jobs")
+    monkeypatch.setattr(ana, "jobs_of_points", earlier)
+    monkeypatch.setattr(ana, "complete_points", lambda folder, generation: ["voltage_300", "voltage_100"])
+    view = _generation(root, view=True)
+
+    ana.collect(root, _generation(root))
+
+    linked = {name: (view / name / "analysis").resolve() for name in ("voltage_300", "voltage_100")}
+    assert {name: len(nodes.read(place)["inputs"]["jobs"]) for name, place in linked.items()} == {"voltage_300": 2, "voltage_100": 2}
+    rows = nodes.read((view / "analysis").resolve())["inputs"]["points"]
+    assert [[row[0], row[2]] for row in rows] == [[name, place.name] for name, place in linked.items()]

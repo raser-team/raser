@@ -189,7 +189,7 @@ After the efficiency, and before the early end of a point with `0` events, `writ
 
 ### Cross-Point Summary
 
-After all scan points are processed, if more than `1` point has results, `collect` calls `link_across`, which calls `write_points(done, results, folder)` in a new `across` node:
+Once the `analysis` node of a point is written, `collect` links the `analysis` of that point in this generation to it under the views lock; if that link already leads to a node of more jobs (a collection started later in the same generation found more finished jobs), that one stays, and `collect` prints both node IDs and stops without writing the cross-point summary. After all scan points are processed, if more than `1` point has results, `collect` calls `link_across`; under the views lock it checks that the points to put side by side and their `analysis` node IDs are still the ones the points of this generation link to, and otherwise prints why and links no `analysis`; which calls `write_points(done, results, folder)` in a new `across` node:
 
 - Call `scanned_options(done)`: take the sorted union of `options` keys across all points and keep the list `scanned` of keys satisfying `len({json.dumps(options.get(key)) for _, options in done}) > 1`.
 - Build one record row per point containing `"point"`, the current value of each varying scan option, `"events"`, `"efficiency"` (`None` if `mean` is absent), `"efficiency_error"` (`None` if `mean_error` is absent), `"selected"`, and `{"sigma68", "sigma", "sigma_error"}` (in `s`) for every channel in `timing.times` (written only when `times` exists); write `points.json` with 2-space indentation.

@@ -118,8 +118,7 @@ def collect(root, generation, write=write_point, settings=None):
             error = written["notes"].get("error")
             result = json.loads((place / "result.json").read_text())
             _check_result(result, place)
-        if not workflow.show(root, generation, [((name, "analysis"), place)]):
-            print(f"{root}: {generation} is no longer the run of its seed label: its views are left as they are")
+        if not workflow.link_analysis(root, generation, name, place):
             return
         if "positions" in result:
             for position, part in result["positions"].items():
@@ -153,10 +152,14 @@ def link_across(root, generation, done, analysed, write):
     of the table, side by side in the node nodes/across/<node>/, named by
     the points, their scanned values and their analysis nodes `analysed`;
     `write(folder)` writes them into the node. points/<generation>/analysis
-    links to it while the generation is active. The same points analysed the
-    same way are the node that is there; a link to one of more points, by a
-    job that found more of them done, stays."""
-    inputs = {"slice": "across", "points": [[name, values, node] for (name, values), node in zip(done, analysed)]}
+    links to it, under views_lock, while the generation is active and each
+    of the points links the analysis node its row names. The same points
+    analysed the same way are the node that is there; a link to one of more
+    points, by a job that found more of them done, stays."""
+    inputs = {
+        "slice": "across",
+        "points": [[name, values, node] for (name, values), node in zip(done, analysed, strict=True)],
+    }
     place = nodes.node_dir(root, "across", nodes.node_of(inputs))
     if nodes.found(place, inputs) is None:
         held = cast("IO[str] | None", nodes.lock(place, wait=True))
@@ -175,6 +178,9 @@ def link_across(root, generation, done, analysed, write):
             return
         there = view.resolve() if view.is_symlink() else None
         if there is not None and len(workflow._inputs(there).get("points", [])) > len(done):
+            return
+        if workflow._analyses(root, generation, [name for name, _ in done]) != list(analysed):
+            print(f"{root}: the points of {generation} link other analyses now: {place} is not linked")
             return
         nodes.link(view, place)
     print(f"{view} -> {place}")
