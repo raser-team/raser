@@ -326,8 +326,14 @@ def _merged(read, more):
 
 
 def _forget_devices():
-    """Empty devsim of its devices, meshes and circuit, keeping its settings."""
-    settings = {name: devsim.get_parameter(name=name) for name in devsim.get_parameter_list()}
+    """Empty devsim of its devices, meshes and circuit, keeping its settings.
+    The global permittivity is not one of them: it is a property of each
+    region, and restoring it would give it to every region without its own."""
+    settings = {
+        name: devsim.get_parameter(name=name)
+        for name in devsim.get_parameter_list()
+        if name != saved_point.GLOBAL_PERMITTIVITY
+    }
     devsim.reset_devsim()
     for name, value in settings.items():
         devsim.set_parameter(name=name, value=value)
