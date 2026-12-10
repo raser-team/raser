@@ -248,7 +248,7 @@ not starting raser ...: 8 starts deep
 2. **加锁（`_lock`）**：打开锁文件后执行 `fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)`：
    - 捕获 `BlockingIOError` 时关闭句柄，抛出 `Running(f"{what} is run by another process now; run the command again when it is done")`。`Running` 继承 `SystemExit`，只输出这一行就退出。
    - 捕获 `OSError` 且 `error.errno` 在 `{ENOLCK, ENOTSUP, EOPNOTSUPP, EINVAL}` 中时，打印 `warning: <path> cannot be locked here (<error.strerror>): nothing keeps another command off it` 并返回 `None`；其他 `OSError` 原样抛出。
-3. **预览返回**：`kwargs["dry_run"]` 为真时，打印规划后直接返回。
+3. **预览返回**：`kwargs["dry_run"]` 为真时，打印规划后直接返回；带 `-t` 时再打印每个还有剩余作业的点将要提交的各作业的脚本、提交说明和提交命令，只打印、不写脚本也不提交。
 4. **准备器件场（`_make_shared`）**：
    - 遍历各扫描点要读的器件场，同样输入的只处理一次；
    - 对还没有的器件场调用其求解入口（`-b` 时连同等待它的本实验命令和工作目录一起传入）；若捕获 `Running`，打印 `f"{名字}: {running}"` 并继续，下游扫描点随后进入等待；

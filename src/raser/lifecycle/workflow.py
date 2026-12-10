@@ -597,9 +597,11 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
         run_again = [piece for k, piece in enumerate(workflow.slices) if k in again]
         todo.append((folder, left, stale, record, run_again, before, names, (shared, options, files)))
     if kwargs["dry_run"]:
-        if kwargs["batch"]:
-            for folder, left, *_ in todo:
-                _preview(workflow, kwargs, folder, left)
+        # -t shows the jobs a cluster submission would start; --dry-run alone plans only.
+        if kwargs["batch"] and kwargs.get("test"):
+            for folder, left, _, _, _, _, names, _ in todo:
+                if left:  # a point with nothing left to run has no job to show
+                    _preview(workflow, {**kwargs, "job_slices": names}, folder, left)
         return None
     if commit.endswith("+dirty"):
         print("warning: the code has uncommitted changes; run.json records this")
@@ -1707,8 +1709,8 @@ def _job_tail(workflow, kwargs, generation) -> list:
 
 def _preview(workflow, kwargs, folder, left) -> None:
     """What a test run (-t with -b) shows of the jobs `left` of a seed folder:
-    the script, the description and the submit command of each, made as the
-    submission makes them and submitted by none."""
+    the script, the description and the submit command of each, and submits
+    none of them."""
     generation = _read(Path(folder) / "run.json").get("generation")
     destination = "." if _is_application(workflow, kwargs) else workflow.words[0]
     plan = jobs.plan_indexed_jobs(

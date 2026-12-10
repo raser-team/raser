@@ -248,7 +248,7 @@ The table below lists the built-in constants in `jobs.py`, `scheduler.py`, and t
 2. **Locking (`_lock`)**: Opens the lock file and calls `fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)`:
    - on `BlockingIOError`, closes the handle and raises `Running(f"{what} is run by another process now; run the command again when it is done")`. `Running` inherits from `SystemExit` and exits after printing only this line;
    - on `OSError` with `error.errno` in `{ENOLCK, ENOTSUP, EOPNOTSUPP, EINVAL}`, prints `warning: <path> cannot be locked here (<error.strerror>): nothing keeps another command off it` and returns `None`; any other `OSError` propagates unchanged.
-3. **Preview return**: When `kwargs["dry_run"]` is true, prints the plan and returns immediately.
+3. **Preview return**: When `kwargs["dry_run"]` is true, prints the plan and returns immediately; with `-t` it also prints the script, the submission description and the submit command of every job each point with work left would submit, printing only, writing no script and submitting none.
 4. **Preparing device fields (`_make_shared`)**:
    - iterates over the device fields required by all scan points, processing identical inputs only once;
    - invokes the solver entry point for any missing device field (in `-b` mode, also passes this experiment's command and working directory as waiting on it); if `Running` is caught, prints `f"{name}: {running}"` and continues so downstream scan points enter the waiting state;
