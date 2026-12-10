@@ -114,7 +114,7 @@ work/HPK-Si-PiN/                      # 器件 project
 - 上游各节点的节点号；`analysis` 的上游是这个点各作业的节点，所以它的指纹记下了它统计了哪些作业；
 - 测量环节（deposit、current）的种子，以及 readout（NGspice 噪声）、digitizer（时钟相位、孔径抖动）自己的种子。这些种子构成确定性参数树：由主种子（`--seed`）、作业号、环节名以及走到本环节为止实际读过的扫描参数共同派生，不用点名，规则见 [lifecycle/experiments.md](lifecycle/experiments.md#种子)。
 
-对这些输入取指纹，指纹就是节点号。节点文件夹里的 `node.json` 把输入原样记下来；代码版本、运行环境和运行状态也记在里面，但不进指纹。器件的场同样是节点，存在 `work/<器件>/field/nodes/` 下，被这块器件的各个实验引用；`work/<器件>/field/points/` 是给人看的视图，按偏压、辐照注量和场模式起点名，规则见 [stages/field.md](stages/field.md)。
+对这些输入取指纹，指纹就是节点号。节点文件夹里的 `node.json` 把输入原样记下来；代码版本和运行状态也记在里面，但不进指纹。器件的场同样是节点，存在 `work/<器件>/field/nodes/` 下，被这块器件的各个实验引用；`work/<器件>/field/points/` 是给人看的视图，按偏压、辐照注量和场模式起点名，规则见 [stages/field.md](stages/field.md)。
 
 ### 参数表
 
@@ -184,7 +184,7 @@ flowchart LR
 
 ## 组件
 
-- **组件目录**：组件放在 `raser/components/`，随包安装，只放定义。`device/` 放器件；其余按读它的环节分文件夹：`deposit/`（Geant4 装置、放射源和束流、激光）、`readout/`（前端放大器和端接电路）、`digitizer/`（采样和量化设置）、`trigger/`（独立触发设备的符合条件；示波器自己的触发条件写在 `config.json` 的 `trigger` 段）。
+- **组件目录**：组件放在 `raser/components/`，随包安装，只放定义。按类别分文件夹：`device/` 放器件，`source/` 放放射源和束流，`g4setup/` 放 Geant4 装置，`g4macro/` 放 Geant4 可视化宏，`laser/` 放激光与吸收系数表，`afe/` 放前端放大器、端接电路与线缆，`digitizer/` 放采样和量化设置，`trigger/` 放独立触发设备的符合条件（示波器自己的触发条件写在 `config.json` 的 `trigger` 段）。
 - **出处与对照**：每个组件注明出处；对应真实器件的组件和实测对照；用户可以把自己的设计放进组件库。
 - **几何与网格分离**：器件的几何（各层厚度和材料、电极在哪一面）是器件的固有性质，写在器件文件里，Geant4 用同一份几何。网格属于 `field`：同一个器件可以有几套网格，用哪一套由 `field` 的选项指定。
 - **物理模型与算法开关**：物理模型的代码在 `raser.core.model`，每个模型按名字注册；用户自己的模型同样注册。器件文件里按名字选用模型。每个物理算法都带开关。
