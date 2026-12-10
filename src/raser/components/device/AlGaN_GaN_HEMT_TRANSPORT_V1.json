@@ -197,7 +197,6 @@
     "pseudomorphic_barrier": true,
     "polarization_parameter_set": "ambacher_1999",
     "band_parameter_set": "ambacher_1999",
-    "carrier_statistics": "DEVSIM_Fermi3D_Joyce_Dixon",
     "polarization_spread_nm": 5.0,
     "transport_model": "drift_diffusion_v1",
     "model_provenance": "Exploratory electron-only 2D drift-diffusion branch; mobilities from Kwak et al. 2018 Table 2, polarization and band parameters from Ambacher et al. 1999/2000",
