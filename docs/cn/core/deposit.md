@@ -308,7 +308,7 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 
 **toy MIP**（`mip_deposits`）：
 
-1. 源含 `_SOURCE_KEYS`（`name`、`kind`、`description`、`start`、`end`、`position_range_um`、`direction_sigma_mrad`、`packets`、`landau_sampling`）以外的键时抛 `ValueError`；缺 `landau_sampling` 时抛 `ValueError`；材料不在 `PAIRS_PER_UM` 中时抛 `ValueError`。只有一个槽位且未显式给出源的 `at`/`towards` 时，`rotation_x` 或 `rotation_y` 非零会引发 `ValueError`；这时可以用 Geant4、显式给出 `at` 与 `towards` 改走下述世界射线分支，或将槽位倾角归零后在器件坐标中用 `start`、`end` 设置倾斜径迹。
+1. 源含 `_SOURCE_KEYS`（`name`、`kind`、`description`、`start`、`end`、`position_range_um`、`direction_sigma_mrad`、`packets`、`landau_sampling`）以外的键时抛 `ValueError`；缺 `landau_sampling` 时抛 `ValueError`；`packets` 小于 `1` 时抛 `ValueError`；材料不在 `PAIRS_PER_UM` 中时抛 `ValueError`。只有一个槽位且未显式给出源的 `at`/`towards` 时，`rotation_x` 或 `rotation_y` 非零会引发 `ValueError`；这时可以用 Geant4、显式给出 `at` 与 `towards` 改走下述世界射线分支，或将槽位倾角归零后在器件坐标中用 `start`、`end` 设置倾斜径迹。
 2. 由 `generation(events, generated, generated_limit, recorded)` 给出偏移 $0, 1, \dots$，加上 `start_event`（缺省 `0`）作为事例号：按生成数运行时共 `generated` 个；按记录数运行时生成到记录数等于 `events` 为止，生成数达到 `generated_limit` 仍不够时抛 `RuntimeError`。当给定单事例 `event_seed`（须配 `generated=1, events=None`）或给定 `seed`（或 `current_seed()` 非 `None`）时，每个事例 `number` 使用 `ev_seed = event_seed` 或 `event_seed(slice_seed, number)`（63 位正整数）并经 `generator_for_seed(subprocess_seed(ev_seed, "toy_mip"))` 构造独立 64 位生成器抽样（记入 `record.event_seed`，给定作业种子时并记入 `Deposits.seed`），因此增删或过滤其他事例、或以 `start_event=k` / `event_seed=ev_seed` 单事例重放均保持留存事例的径迹与 Landau 能损逐位不变；未播种时全部抽样共用 `stream("toy_mip")`。
 3. 每个事例的径迹端点（`_track_ends`）：起点缺省 $(l_x/2, l_y/2, 0)$，终点缺省 $(l_x/2, l_y/2, l_z)$。有 `position_range_um` 时依次抽 $x_s \sim U(x_{\text{lo}}, x_{\text{hi}})$、$y_s \sim U(y_{\text{lo}}, y_{\text{hi}})$（`"x"`、`"y"` 两项都要给）。有 `direction_sigma_mrad` 时，对 `"x"`、`"y"` 中 $\sigma > 0$ 的分量抽斜率 $k_u \sim \mathcal{N}(0, (10^{-3}\sigma_u)^2)$。抽过起点或斜率时，终点横坐标改为 $u_e = u_s + k_u (z_e - z_s)$。
 4. 只有径迹在有源盒 $[0, l_x] \times [0, l_y] \times [0, l_z]$ 内的一段沉积：按 slab 法把起点到终点的线段裁到盒内，裁后的两端作新的 $\mathbf{r}_s$、$\mathbf{r}_e$；盒内没有长度时这条径迹没有段，按第 5 步不记录。段数 $n$：给了 `packets` 时取 `int(packets)`，否则 $n = \lceil L / \texttt{maxstep} \rceil$，$L$ 为裁后两端的距离（$\mu\text{m}$）。每段长度 $\Delta l = L/n$，按式 (5) 依次抽各段能量。
@@ -582,7 +582,7 @@ RASER 按 XML 元素读取 `<setup>` 下的 `<world ref="…"/>` 和 `<structure
 | `end` | `[l_x / 2, l_y / 2, l_z]` | $\mu\text{m}$ | 径迹在器件坐标中的终点 |
 | `position_range_um` | 无（可选） | $\mu\text{m}$ | 起点横坐标的均匀抽样范围 `{"x": [lo, hi], "y": [lo, hi]}`，两项都要给 |
 | `direction_sigma_mrad` | 无（可选） | mrad | 斜率 $dx/dz$、$dy/dz$ 的高斯抽样标准差 `{"x": sigma_x, "y": sigma_y}`，两项都要给 |
-| `packets` | $\lceil L / \texttt{maxstep} \rceil$ | 段 | 一条径迹切成的沉积段数 |
+| `packets` | $\lceil L / \texttt{maxstep} \rceil$ | 段 | 一条径迹切成的沉积段数，正整数 |
 
 #### 库中放射源和束流
 

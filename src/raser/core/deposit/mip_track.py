@@ -107,6 +107,10 @@ def mip_deposits(
         )
     if "landau_sampling" not in source:
         raise ValueError("the toy MIP source must say landau_sampling: true or false")
+    if "packets" in source and int(source["packets"]) < 1:
+        raise ValueError(
+            f"packets of the toy MIP source must be positive, not {source['packets']!r}"
+        )
     slots = list(devices)
     for slot in slots:
         material = devices[slot].material
