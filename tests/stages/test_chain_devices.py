@@ -10,6 +10,11 @@ from typing import Any
 
 import pytest
 
+from raser.core.device.build_device import Detector
+from raser.core.device.build_device import device_json
+from raser.core.field.assets import field_pickle_path
+from raser.core.field.assets import weighting_contacts
+from raser.core.field.reading import Reading
 from raser.core.reconstruction.event_table import read_event_table
 from raser.lifecycle import jobs
 from raser.lifecycle import nodes
@@ -25,8 +30,11 @@ from raser.lifecycle.workflow import Workflow
 from raser.lifecycle.workflow import execute
 from raser.lifecycle.workflow import written_config
 from raser.stages import chain
+from raser.stages import field
 from raser.stages import stage_commands
+from raser.supports.paths import project_root_context
 from raser_bench.tct import WORKFLOW as TCT
+from raser_bench.timeres import WORKFLOW as TIMERES
 
 DEVICES = {"A": ("devA", ["a1", "a2"]), "B": ("devB", ["b1", "b2"])}
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
@@ -1386,3 +1394,89 @@ def test_slotted_tested_device_of_an_application_looks_for_its_field_in_its_devi
     assert shared is not None
     shared.ready({}, files)
     assert seen == [work / "NJU-PiN"]
+
+
+def test_mixed_application_slots_use_the_same_project_to_solve_stamp_and_show_their_fields(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Use the timeres configuration with its tested and reference slots in an app.
+    # The selected tested device file comes from a project with a different name.
+    work = tmp_path / "work"
+    app = work / "application"
+    app.mkdir(parents=True)
+    alias = work / "tested-alias"
+    alias.mkdir()
+    (alias / "device.json").write_text(json.dumps(device_json("HPK-Si-PiN")))
+    config = json.loads((EXAMPLES / "HPK-Si-PiN" / "timeres" / "config.json").read_text())
+    config["device"] = alias.name
+    config["field"].update({"dut.voltage": 155.0, "ref.voltage": 210.0})
+    (app / "config.json").write_text(json.dumps(config))
+
+    monkeypatch.chdir(app)
+    monkeypatch.setenv("RASER_WORK_PATH", str(work))
+    monkeypatch.setenv("RASER_CALL_PATH", str(tmp_path))
+    monkeypatch.setattr(workflow, "_commit", lambda: "abc")
+    monkeypatch.setattr("raser.core.seeding.seed_generators", lambda seed: None)
+    pieces = tuple(
+        piece if piece.shared else replace(piece, run=lambda options: None)
+        for piece in chain.expand(TIMERES.devices, application=True)
+    )
+    flow = replace(TIMERES, application=True, slices=pieces, analysis=None)
+
+    def read_of(options):
+        device = options["_files"]["device"]
+        reading = Reading(Detector(device["det_name"], device))
+        _ = reading.mobility_model, reading.bandgap_narrowing, reading.device_dict.get("field")
+        return {"read": reading.read}
+
+    def write_solved_field(options):
+        device = options["_files"]["device"]
+        bias = float(device["bias"]["voltage"])
+        place = Path(options["_run_path"])
+        for electrode in weighting_contacts(device):
+            folder = place / "weightingfield" / electrode
+            folder.mkdir(parents=True)
+            field_pickle_path(folder, "Potential", bias).touch()
+            field_pickle_path(folder, "Capacitance", bias).with_suffix(".json").write_text("{}")
+        record = nodes.read(place)
+        (place / "node.json").write_text(json.dumps({**record, "solved": {"potential": [bias], "weighting": [bias]}}))
+
+    start = workflow._start
+
+    def start_here(flow, options, folder, left, alone):
+        if flow is field.WORKFLOW:
+            options = {**options, "jobs": None}
+        start(flow, options, folder, left, alone)
+
+    monkeypatch.setattr(field, "_read_of", read_of)
+    monkeypatch.setattr(field, "_parts", write_solved_field)
+    monkeypatch.setattr(workflow, "_start", start_here)
+
+    kwargs = _kwargs(det_name=alias.name, _entry_command_prefix=("timeres",))
+    with project_root_context(app, ("raser_bench/timeres", "raser_bench/signal")):
+        workflow.make_shared(flow, {**kwargs, "dry_run": True}, app)
+        dry_run = capsys.readouterr().out
+        assert "field.dut to be made" in dry_run and "field.ref to be made" in dry_run
+        execute(flow, kwargs)
+
+        record = json.loads((app / "runs" / "default" / "seed_1" / "run.json").read_text())
+        latest = app / "points" / "latest" / "default"
+        for slot, device, bias in (("dut", "HPK-Si-PiN", 155), ("ref", "HPK-Si-LGAD", 210)):
+            piece = f"field.{slot}"
+            field_root = work / device / "field"
+            node = (latest / piece).resolve(strict=True)
+            assert node.parent == field_root / "nodes"
+            assert nodes.read(node)["inputs"]["settings"]["voltage"] == bias
+            assert record["slices"][piece]["shared"][piece] == node.name
+            view = field_root / "points" / f"voltage_{bias}"
+            assert view.resolve(strict=True) == node
+            view.unlink()
+        assert not (alias / "field").exists()
+
+        workflow.make_shared(flow, {**kwargs, "dry_run": True}, app)
+        dry_run = capsys.readouterr().out
+        assert "field.dut ready" in dry_run and "field.ref ready" in dry_run
+        workflow.make_shared(flow, kwargs, app)
+        for slot, device, bias in (("dut", "HPK-Si-PiN", 155), ("ref", "HPK-Si-LGAD", 210)):
+            view = work / device / "field" / "points" / f"voltage_{bias}"
+            assert view.resolve(strict=True) == (latest / f"field.{slot}").resolve(strict=True)

@@ -139,7 +139,8 @@ def test_an_application_of_references_only_names_each_slot_and_reads_no_device_o
     single = Single.workflow()
     assert Single.table() == {"plane": ("trk_dev", ["plane"])} and single.device is False
     field = next(piece for piece in single.slices if piece.name == "field")
-    assert field.run.keywords == {"device": "plane", "name": "trk_dev"}  # the field of the reference
+    assert field.shared is not None
+    assert field.run.keywords == {"device": "plane", "name": "trk_dev", "shared": field.shared}
     assert single.in_file["field.voltage"] == "plane.device.bias.voltage"
 
 

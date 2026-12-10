@@ -931,24 +931,21 @@ def _make_shared(workflow, kwargs, needs, root) -> set[str]:
     of this command starts it again when the other one is done."""
     started = set()
     elsewhere: set[str] = set()
-    is_app = _is_application(workflow, kwargs)
     for shared, options, files in needs:
         for piece in shared:
             same = _shared_key(piece, options, files)
-            options = flat(workflow, options, stage_of(piece.name))
-            if is_app and not options.get("_application"):
-                options = {**options, "_application": True}
-            if piece.shared.ready(options, files) is not None:
-                piece.shared.view(options, files)
+            seen = flat(workflow, options, stage_of(piece.name))
+            if piece.shared.ready(seen, files) is not None:
+                piece.shared.view(seen, files)
             elif same not in started:
                 started.add(same)
                 try:
-                    piece.shared.start(kwargs, options, files)
+                    piece.shared.start(kwargs, seen, files)
                 except Running as running:  # another command makes it: the point waits
                     print(f"{piece.name}: {running}")
                     elsewhere.add(same)
                     continue
-                if not kwargs["batch"] and not kwargs["dry_run"] and piece.shared.ready(options, files) is None:
+                if not kwargs["batch"] and not kwargs["dry_run"] and piece.shared.ready(seen, files) is None:
                     raise RuntimeError(
                         f"{piece.name} was made in this process and is still not ready for a point of "
                         f"{root}: waiting would not help"
