@@ -120,10 +120,12 @@ raser signal my-PiN
 To scan multiple bias voltages, write a list (`"voltage": [100, 200]`) in the `"field"` section of `work/my-PiN/signal/config.json` and run again, then inspect each stage's results per point under `work/my-PiN/signal/points/voltage_100/` and `work/my-PiN/signal/points/voltage_200/`, and view trend plots under `work/my-PiN/signal/analysis/` (changing `"voltage"` back to a single number ends the scan):
 
 ```bash
-raser signal my-PiN
+raser signal my-PiN --seed 12345
 ```
 
 ![HPK-Si-PiN charge collection efficiency and time resolution vs. bias](../images/analysis/trend-HPK-Si-PiN.png)
+
+`trend.png` from the `100 V` and `200 V` scan (default `200` events per point, `--seed 12345`): charge collection efficiency on the left (`0.9423 ± 0.0087` and `0.9430 ± 0.0087`), and `CFD10`–`CFD90` time resolution on the right (faint vertical dotted lines mark the true bias values and channels are symmetrically dodged horizontally around them to ease overlap).
 
 Print the parameter table of `work/my-PiN` (status and node ID of each experiment, scan point, and stage):
 

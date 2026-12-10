@@ -120,10 +120,12 @@ raser signal my-PiN
 把 `field` 段的 `voltage` 改成列表 `[100, 200]` 即展开偏压扫描；再次运行后可在 `work/my-PiN/signal/points/voltage_100/` 和 `work/my-PiN/signal/points/voltage_200/` 下按点看各环节结果，并在 `work/my-PiN/signal/analysis/` 下看趋势图：
 
 ```bash
-raser signal my-PiN
+raser signal my-PiN --seed 12345
 ```
 
 ![HPK-Si-PiN 电荷收集效率与时间分辨随偏压变化](../images/analysis/trend-HPK-Si-PiN.png)
+
+`100 V` 与 `200 V` 两点扫描（默认每点 `200` 事例、`--seed 12345`）的 `trend.png`：左图为电荷收集效率（`0.9423 ± 0.0087` 与 `0.9430 ± 0.0087`），右图为 `CFD10`–`CFD90` 时间分辨（浅灰竖虚线为真实偏压，各通道在其两侧对称横向错开以缓解遮挡）。
 
 打印 `work/my-PiN` 的参数表（各实验、各扫描点、各环节的状态和节点号）：
 
