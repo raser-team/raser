@@ -17,14 +17,16 @@ from ..along_beam import (
     objects_of,
 )
 from ..simulate_deposits import world_half_side
+from ..vis_focus import geant4_volumes
 
 g4b.include("G4VUserDetectorConstruction.hh")
 g4b.include("G4UserLimits.hh")
 g4b.include("G4Ellipsoid.hh")
 g4b.include("G4GeometryTolerance.hh")
 
-# Colour of an object that gives none.
-OBJECT_COLOUR = (0.7, 0.7, 0.7)
+# Colour of an object that gives none: a steel blue that reads against the
+# white background of the off-screen picture.
+OBJECT_COLOUR = (0.15, 0.45, 0.75)
 # The material of a SiC device: shares of atoms, density [g/cm3] of 4H-SiC at
 # 300 K (Ioffe NSM archive, after Gomes de Mesquita 1967).
 SIC = {"density": 3.211, "elements": {"Si": 50, "C": 50}}
@@ -152,6 +154,8 @@ class GeneralDetectorConstruction(g4b.G4VUserDetectorConstruction):
             for name, material in definitions.items()
         }
         table = objects_of(g4_dic)
+        # every volume name, checked before any volume is built
+        volumes = geant4_volumes(layout, table)
         for name, body in table.items():
             ellipsoids = body["shape"] == "ellipsoids"
             if ellipsoids:
@@ -185,8 +189,11 @@ class GeneralDetectorConstruction(g4b.G4VUserDetectorConstruction):
             self.logical[slot.name].SetUserLimits(self.fStepLimit)
 
         for placed in layout.objects:
+            object_volumes = [
+                volume for volume, owner in volumes.items() if owner == placed.name
+            ]
             self.create_object(
-                placed.name,
+                object_volumes,
                 table[placed.name],
                 (placed.offset[0], placed.offset[1], placed.z + placed.thickness / 2.0),
             )
@@ -285,12 +292,14 @@ class GeneralDetectorConstruction(g4b.G4VUserDetectorConstruction):
 
         self.logical["world"].SetVisAttributes(g4b.G4VisAttributes.GetInvisible())
 
-    def create_object(self, name, body, position):
-        """The object `name` of the g4setup, described by `body` (shape,
-        sizes [um], material, colour), its centre at `position` [um]."""
+    def create_object(self, volume_names, body, position):
+        """The object of the g4setup, described by `body` (shape, sizes [um],
+        material, colour), its centre at `position` [um], using the logical
+        volume names from `geant4_volumes`."""
+        name = volume_names[0]
         colour = body.get("colour", OBJECT_COLOUR)
         if body["shape"] == "ellipsoids":
-            self.create_ellipsoids(name, body["shells"], position, colour)
+            self.create_ellipsoids(volume_names, body["shells"], position, colour)
             return
         material = self.object_material(body["material"], f"object {name!r}")
         if body["shape"] == "box":
@@ -309,13 +318,12 @@ class GeneralDetectorConstruction(g4b.G4VUserDetectorConstruction):
             )
             self.place(name, solid, material, position, colour)
 
-    def create_ellipsoids(self, name, shells, position, colour):
+    def create_ellipsoids(self, volume_names, shells, position, colour):
         """Place concentric ellipsoids, each inside the preceding shell."""
         mother = self.physical["world"]
-        for index, shell in enumerate(shells):
-            volume = name if index == 0 else f"{name}.shell{index}"
+        for index, (volume, shell) in enumerate(zip(volume_names, shells, strict=True)):
             material = self.object_material(
-                shell["material"], f"shell {index} of object {name!r}"
+                shell["material"], f"shell {index} of object {volume_names[0]!r}"
             )
             axes = [float(axis) * g4b.um for axis in shell["semi_axes"]]
             solid = g4b.G4Ellipsoid(volume, *axes)
