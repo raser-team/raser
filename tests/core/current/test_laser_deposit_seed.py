@@ -43,10 +43,28 @@ def test_laser_deposit_currents_follow_and_record_seed(tmp_path, monkeypatch):
     device.trapping_model = {"mode": "stochastic"}
     field = IrradiatedField(device.l_z, device.voltage, 100.0)
     deposit = tmp_path / "deposit.h5"
-    write_deposits(deposit, Deposits(1, {}, "any", None, [EventDeposits(
-        0, ["ITk-md8", "ITk-md8"], [4000.0, 4000.0], [4000.0, 4000.0], [160.0, 160.0],
-        [0.0, 0.0], [0.0, 0.0], pairs=[120.0, 80.0], t_fwhm=[100e-12, 200e-12],
-    )]))
+    write_deposits(
+        deposit,
+        Deposits(
+            1,
+            {},
+            "any",
+            None,
+            [
+                EventDeposits(
+                    0,
+                    ["ITk-md8", "ITk-md8"],
+                    [4000.0, 4000.0],
+                    [4000.0, 4000.0],
+                    [160.0, 160.0],
+                    [0.0, 0.0],
+                    [0.0, 0.0],
+                    pairs=[120.0, 80.0],
+                    t_fwhm=[100e-12, 200e-12],
+                )
+            ],
+        ),
+    )
 
     def run(name, **options):
         path = tmp_path / name
