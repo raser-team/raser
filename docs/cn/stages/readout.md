@@ -171,10 +171,10 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
           在器件文件里补 `capacitance_pF`，或运行 `raser field <det_name> -bias <voltage> -cv <voltage>` 解电容。
         - `row` 非 `None` 时要求 `row["unit"] == "F/cm"`，否则抛出 `ValueError: The capacitances of the row are in <unit>`。通过后按条长 `l_y * 1e-4`（$\text{cm}$）换算近邻条间互容、组装 `row_of_electrodes`，并定义 `part_of(hit, margin) = part_of_row(my_d, electrodes, hit, margin, solved_f, row)`。
 4. **放大器链与脉冲方向**：
-   - `chain = named_chain(str(kwargs["amplifier"]))` 按 `"+"` 拆开 `amplifier`，从组件目录依次加载 `readout/<part>.cir`（子电路语法与内置组件见[前端读出电路组件（`components/readout`）](../components/readout.md)）。找不到时抛出 `FileNotFoundError: Cannot find RASER component readout/<part>.cir:`，检查子电路名的拼写，或确认文件放进了 `readout/`。
+   - `chain = named_chain(str(kwargs["amplifier"]))` 按 `"+"` 拆开 `amplifier`，从组件目录依次加载 `afe/<part>.cir`（子电路语法与内置组件见[前端读出电路组件（`components/readout`）](../components/readout.md)）。找不到时抛出 `FileNotFoundError: Cannot find RASER component afe/<part>.cir:`，检查子电路名的拼写，或确认文件放进了 `afe/`。
    - `pulse_edges(my_d, chain, list(circuit.outputs))` 给出与 `circuit.outputs` 一一对应的脉冲方向。
 5. **读出线缆、校验线长与换算损耗**：
-   - `readout.cable` 为 `null` 时不接线缆；否则按槽位名字读取组件目录下的 `readout/<线缆名>.json`（键格式见[前端读出电路组件（`components/readout`）](../components/readout.md)），取特性阻抗 $Z_0$（$\Omega$）、速度因子 $\text{VF}$ 与两个频率处的衰减，按[电子学读出（`core/readout`）](../core/readout.md)式 (13)–(15) 换算传播速度 $v$（$\text{m/s}$）与损耗系数 $a_s$、$a_d$。
+   - `readout.cable` 为 `null` 时不接线缆；否则按槽位名字读取组件目录下的 `afe/<线缆名>.json`（键格式见[前端读出电路组件（`components/readout`）](../components/readout.md)），取特性阻抗 $Z_0$（$\Omega$）、速度因子 $\text{VF}$ 与两个频率处的衰减，按[电子学读出（`core/readout`）](../core/readout.md)式 (13)–(15) 换算传播速度 $v$（$\text{m/s}$）与损耗系数 $a_s$、$a_d$。
    - 校验 `readout.cable.length_m`（“通道名 $\to$ 线长（$\text{m}$）”映射）：
      - `circuit.outputs` 的每个输出通道都必须给值；缺某个通道时抛出：
 
@@ -266,7 +266,7 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
 | `--draw network` | 无（不画） | 无 | 绘制阻性层器件的冲激响应、俯视布局和小型网络的电路图 |
 | `--at <x,y>` | 无（沿中线扫描） | $\mu\text{m}$ | `--draw network` 的冲击点，2 个有限浮点数为 $(x, y)$，1 个为 $x$ 且 $y = l_y/2$；非数字、空值、多于 2 个或 `NaN`/`Inf` 报错，落在 RC 格点范围外报错；只与 `--draw network` 连用 |
 | `--set <地址>=<值>` | 无（读取实验设置） | 随设置而定 | 只覆盖本次 `--draw network` 的设置，可重复传入 |
-| `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | 无 | 以 `"+"` 连接的 `readout/<名称>.cir` 子电路链，前几项是双端口放大级，末项是单端口负载 |
+| `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | 无 | 以 `"+"` 连接的 `afe/<名称>.cir` 子电路链，前几项是双端口放大级，末项是单端口负载 |
 | `readout.sheet_resistance` | `null`（取器件文件里阻性层的方块电阻） | $\Omega$ | 覆盖阻性层器件的方阻；对常规器件给出会抛出 `ValueError` |
 | `readout.cable` | `null`（不接线缆） | 无 | 读出线缆组件槽位：填线缆组件名（如 `"Belden8259"`）或含 `name` 与 `length_m` 的对象；显式写 `null` 时不接线缆 |
 | `readout.cable.length_m` | 接 `readout.cable` 时必选（如 `{"top": 1.5}`，条形器件 `{"strip1": 2.0, "strip2": 2.0, ...}`） | $\text{m}$ | “通道名 $\to$ 线长”对象；`readout.cable` 不为 `null` 时必须覆盖电路全部输出通道，不能含电路里没有的通道名，值须为非负有限数 |

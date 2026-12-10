@@ -18,11 +18,12 @@ Before entering the subcommand, the CLI entry point calls `infer_project_root("H
 work_root()           -> work/
 project_root()        -> examples/HPK-Si-PiN/
 component_file_path() -> src/raser/components/device/HPK-Si-PiN.json
-                         src/raser/components/deposit/   source decay/Sr90, Geant4 setup device_alone
-                         src/raser/components/readout/   SantaCruz, Gali52, Termination50
+                         src/raser/components/source/    source decay/Sr90
+                         src/raser/components/g4setup/   Geant4 setup device_alone
+                         src/raser/components/afe/       SantaCruz, Gali52, Termination50
 ```
 
-Components are grouped into folders by the stage that reads them: `device/` holds devices, `deposit/` holds Geant4 setups, radioactive sources and beams, and lasers, `readout/` holds front-end amplifiers and termination circuits, `digitizer/` holds sampling and quantization settings, and `trigger/` holds trigger conditions (see [Architecture Overview](../architecture.md#components)).
+Components are grouped into folders by kind: `device/` holds devices, `source/` holds radioactive sources and beams, `g4setup/` holds Geant4 setups, `g4macro/` holds Geant4 visualization macros, `laser/` holds lasers and absorption tables, `afe/` holds front-end amplifiers, termination circuits, and cables, `digitizer/` holds sampling and quantization settings, and `trigger/` holds trigger conditions.
 
 ### In-Project Output Paths and File Deletion Protection (`output`)
 
