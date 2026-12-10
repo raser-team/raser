@@ -131,7 +131,8 @@ def test_landau_width_scales_with_the_length_of_the_piece() -> None:
 
 
 @pytest.mark.parametrize(
-    # w = (K/2) <Z/A> rho / beta^2, beta = 1, per PDG Ch. 34 Eq. (4a)
+    # Eq. (4a) of docs/cn/core/deposit.md: w = (K/2) <Z/A> rho / beta^2 (beta = 1),
+    # from the definition of xi following Eq. (34.12) in PDG 2024 Sec. 34.2.9
     ("material", "z_over_a", "density", "width"),
     [
         ("Si", 0.4985, 2.329, 1.78e-5),
