@@ -133,7 +133,7 @@ def plan_job(destination_subfolder, command, batch_level, *, group=None):
     scheduler = os.environ.get("RASER_SCHEDULER", "hep_sub")
     if scheduler == "hep_sub":
         group_name = group or grp.getgrgid(os.stat(".").st_gid)[0]
-        submit = (
+        submit: tuple[str, ...] = (
             "hep_sub",
             "-o",
             str(directory),
