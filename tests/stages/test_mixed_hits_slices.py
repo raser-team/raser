@@ -314,7 +314,7 @@ def test_a_run_written_before_the_2d_clusters_runs_its_signal_reconstruction_aga
     before = at(0)
     lifecycle.execute(before, dict(kwargs))
     assert ran == ["deposit", "current", "readout", "digitizer", "trigger", "reconstruction"]
-    first = json.loads((folder / "seed_1" / "run.json").read_text())
+    first = json.loads((folder / "runs" / "default" / "seed_1" / "run.json").read_text())
     old = {
         name: node
         for name, (_, node) in lifecycle.job_nodes(replace(before, slices=before.reslice(first["options"])), first, 0).items()
@@ -324,7 +324,7 @@ def test_a_run_written_before_the_2d_clusters_runs_its_signal_reconstruction_aga
     now = at(1)
     lifecycle.execute(now, dict(kwargs))
     assert ran == ["reconstruction"]
-    record = json.loads((folder / "seed_1" / "run.json").read_text())
+    record = json.loads((folder / "runs" / "default" / "seed_1" / "run.json").read_text())
     planned = lifecycle.job_nodes(replace(now, slices=now.reslice(record["options"])), record, 0)
     assert {name: node for name, (_, node) in planned.items() if name != "reconstruction"} == {
         name: node for name, node in old.items() if name != "reconstruction"

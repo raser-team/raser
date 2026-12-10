@@ -203,7 +203,7 @@ def test_a_pulse_runs_the_chain_and_one_below_the_trigger_records_no_event(
     )
 
     def node(point: str, name: str) -> Path:
-        return experiment / "points" / point / name / "0" / f"{name}.h5"
+        return experiment / "points" / "latest" / point / name / "0" / f"{name}.h5"
 
     # the bright pulse: its groups drifted from deposit.h5 collect its pairs at the pad
     deposits = read_deposits(str(node("E_1e-11", "deposit")))

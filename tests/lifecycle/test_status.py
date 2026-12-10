@@ -236,8 +236,8 @@ def test_a_run_that_scanned_nothing_is_listed_with_its_nodes_after_the_config_sc
     root = tmp_path / "toy"
     root.mkdir()
     (root / "config.json").write_text(json.dumps({"workflow": "toy", "scan": {"x": [1]}}))
-    plain = _run(root / "2026_1129_202359", _record(11, "", 1))
-    scanned = _run(root / "x_1" / "2026_1129_204311", _record(22, "x_1", 1))
+    plain = _run(root / "runs" / "default" / "2026_1129_202359", _record(11, "", 1))
+    scanned = _run(root / "runs" / "x_1" / "2026_1129_204311", _record(22, "x_1", 1))
 
     lines = status._lines(CHAIN, root, {})
 
@@ -273,8 +273,8 @@ def test_a_run_recorded_before_the_parameter_tree_is_listed_with_unknown_nodes_b
     (root / "config.json").write_text(json.dumps({"workflow": "toy", "scan": {"x": [1, 2]}}))
     legacy = _record(11, "x_1", 2)
     legacy["slices"] = {name: {"options": {"x": 1}, "files": {}} for name in legacy["slices"]}
-    old = _run(root / "x_1" / "seed_11", legacy)
-    new = _run(root / "x_2" / "seed_22", _record(22, "x_2", 1, x=2))
+    old = _run(root / "runs" / "x_1" / "seed_11", legacy)
+    new = _run(root / "runs" / "x_2" / "seed_22", _record(22, "x_2", 1, x=2))
     mark(old, 0, "deposit").touch()
 
     lines = status._lines(CHAIN, root, {})
@@ -300,7 +300,7 @@ def test_an_out_of_date_run_shows_the_field_it_recorded_not_the_one_ready_now(tm
     (root / "config.json").write_text(json.dumps({"workflow": "toy", "set": {"x": 2}}))
     record = _record(11, "", 1)
     record["slices"]["field"] = record["slices"]["current"] = {**record["slices"]["deposit"], "shared": {"field": "A"}}
-    folder = _run(root / "seed_11", record)
+    folder = _run(root / "runs" / "default" / "seed_11", record)
 
     lines = status._lines(chain, root, {})
 
