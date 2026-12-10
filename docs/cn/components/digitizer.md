@@ -41,7 +41,7 @@
 
 理想示波器不裁剪、没有有限位宽和量化失真、不限带宽、没有抖动。`ideal` 必须是布尔值，旁边不能再写任何别的键：真实设备的硬件键一律拒绝，不静默忽略。`digitizer.full_scale_V` 和 `digitizer.offset_V` 都必须留 `null`；`digitizer.sampling_rate_GSps` 可以留 `null`，这时 `readout` 的箱原样透传，也可以是正数，这时按它重采样，但不限带宽、无抖动、无随机时钟相位。按波形自动量程和 5σ 自动触发只适用于带真实已验证噪声的真实示波器；理想示波器上用 `trigger.mode = "all"` 或写出 `trigger.level_V`（见[触发环节的设置](../stages/trigger.md#设置)）。
 
-`MXR608A` 的各键是设备本身定死的，取数据手册 [1] 的值。孔径抖动 `aperture_jitter_ps` 取 `0.15`：数据手册给 8 通道机型的通道内固有抖动为 $150$–$181\ \text{fs}$ rms [1]。采样率和量程这类面板上的设置写在实验 `config.json` 的 `digitizer` 段，触发条件写在 `trigger` 段；`HPK-Si-PiN` 示例写的是 $16\ \text{GSa/s}$、量程 $-30$ 至 $+10\ \text{mV}$（见[数字化环节的设置](../stages/digitizer.md#设置)）。
+`MXR608A` 的各键是设备本身定死的，取数据手册 [1] 的值。`aperture_jitter_ps = 0.15` 用通道内固有抖动近似孔径抖动。数据手册 [1] 第 23 页为八通道机型在 `100 ns/div` 给出的典型值是 $150\ \text{fs}$ rms，在 `1 ms/div` 是 $181\ \text{fs}$ rms。触发的电平与斜率是可调整的面板参数，见 [1] 第 24–25 页。采样率和量程这类面板上的设置写在实验 `config.json` 的 `digitizer` 段，触发条件写在 `trigger` 段；`HPK-Si-PiN` 示例写的是 $16\ \text{GSa/s}$、量程 $-30$ 至 $+10\ \text{mV}$（见[数字化环节的设置](../stages/digitizer.md#设置)）。
 
 ## 键的含义
 
