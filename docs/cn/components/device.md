@@ -1,6 +1,6 @@
 # 探测器组件（`components/device`）
 
-器件组件文件（`components/device/<器件名>.json` 或项目文件夹下的 `device.json`）由 [`core/device`](../core/device.md) 的 `device_file` 与 `Detector` 定位并读入内存，定义探测器的三维尺寸、半导体材料、读出电极排布、掺杂分布、偏置电压、工作温度、辐照缺陷、雪崩倍增模型及器件等效电路参数，交给 [`field`](../stages/field.md)（[`core/field`](../core/field.md)）、[`deposit`](../stages/deposit.md)（[`core/deposit`](../core/deposit.md)）、[`current`](../stages/current.md)（[`core/current`](../core/current.md)）和 [`readout`](../stages/readout.md)（[`core/readout`](../core/readout.md)）四个环节使用。按 [架构总纲](../architecture.md#组件)，几何与网格分离，网格归属 [`field`](../stages/field.md)。
+器件组件文件（`components/device/<器件名>.json` 或项目文件夹下的 `device.json`）由 [`core/device`](../core/device.md) 的 `device_file` 与 `Detector` 定位并读入内存，定义探测器的三维尺寸、半导体材料、读出电极排布、掺杂分布、偏置电压、工作温度、辐照缺陷、雪崩倍增模型及器件等效电路参数，交给 [`field`](../stages/field.md)（[`core/field`](../core/field.md)）、[`deposit`](../stages/deposit.md)（[`core/deposit`](../core/deposit.md)）、[`current`](../stages/current.md)（[`core/current`](../core/current.md)）和 [`readout`](../stages/readout.md)（[`core/readout`](../core/readout.md)）四个环节使用。按 [架构总纲](../architecture.md#组件)，规划设计是将几何与网格分离、网格归属 [`field`](../stages/field.md)（现行代码中，器件若配置了自建求解网格，仍写在器件 JSON 的单一 `mesh` 段并由 [`field`](../stages/field.md) 按需读取，拆出尚待实现）。
 
 ```mermaid
 flowchart LR
@@ -17,7 +17,7 @@ flowchart LR
 
 ## 组件文件原文
 
-下面是库里的 `components/device/HPK-Si-PiN.json`。器件文件里没有 `mesh` 段：几何（各层厚度、材料、电极在哪一面）是器件的固有性质，用哪一套网格由 [`field`](../stages/field.md) 段的设置指定。
+下面是库里的 `components/device/HPK-Si-PiN.json` 核心配置摘录（本例源文件还包含单一 `mesh` 段，即 `mesh.1D_mesh`，此处略去；规划设计是将网格拆出器件文件、只留各层厚度、材料与电极面等固有几何，由 [`field`](../stages/field.md) 段的设置在多套网格间指定，但现行代码尚未实现）。
 
 ```json
 {
@@ -51,7 +51,7 @@ flowchart LR
 
 ## 键的含义
 
-使用者在器件 JSON 文件中能设的只有下表列出的键。
+下表列出器件 JSON 文件的通用键；配置了自建求解网格的器件另在单一 `mesh` 段定义网格（详见 [`core/field`](../core/field.md#网格)；规划将网格拆出器件文件、由 `field` 段设置在多套网格间指定，尚未实现）。
 
 ### 几何、材料与电极
 
