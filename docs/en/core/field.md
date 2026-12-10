@@ -314,7 +314,7 @@ The quantities in the table below are written into the code. The "Key" column st
 | TCAD permittivities | Silicon `11.9`, SiliconCarbide `9.76`, Oxide `3.9`, Nitride `7.5`, Oxynitride `5.7` (between Oxide and Nitride, about linear in its nitrogen; the middle), SRO `5.0` (a silicon-rich oxide, between Oxide and Silicon; a linear mixture with about 14 % of silicon by volume in the oxide); Aluminum and Tungsten as conductors; Oxynitride and SRO are not measured values | None | `tcad.PERMITTIVITY`, `METALS` | None |
 | TCAD electrode clamping factor | `1e20` | None | `Hold` in `set_up_weighting` | None |
 | TCAD weighting field convergence | absolute `1e-6`, relative `1e-6`, `20` iterations | None | `solve_weighting` | None |
-| `DEFAULT_RELATIVE_PERMITTIVITY` | `11.9` | None | 3D column in `simple.py` | `relative_permittivity` |
+| `DEFAULT_RELATIVE_PERMITTIVITY` | `11.9` | None | 3D column in `simple.py`, from the material model's silicon relative permittivity | `relative_permittivity` |
 | Analytic field doping | `1.0e12` | $\text{cm}^{-3}$ | `simple.py` | `input_doping` |
 | `VACUUM_PERMITTIVITY_F_M` | `8.8541878128e-12` | F/m | Resistive-layer coupling capacitance | None |
 | Al-implanted reference layer | concentration `1e20` $\text{cm}^{-3}$, thickness `300e-7` cm, measurement temperature `300.0` K, table `ANNEALED` | see left | `implanted_aluminium.py` | None |
