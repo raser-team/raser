@@ -232,6 +232,21 @@ def test_a_test_run_of_a_finished_point_previews_no_job(
     assert "hep_sub " not in out
 
 
+def test_a_test_run_after_the_command_with_its_own_batch_previews_the_submission(
+    work_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, signal_config
+) -> None:
+    monkeypatch.setattr(jobs, "run_indexed_jobs", lambda *args, **kwargs: pytest.fail("submitted"))
+    experiment = work_root / "HPK-Si-PiN" / "signal"
+    signal_config(experiment, "HPK-Si-PiN")
+
+    assert main(["-t", "signal", "HPK-Si-PiN", "-s", "2", "--seed", "1", "-b"]) == 0
+
+    out = capsys.readouterr().out
+    assert out.count("#!/bin/bash") == 2
+    assert out.count("hep_sub ") == 2
+    assert sorted(path.name for path in experiment.iterdir()) == ["config.json"]
+
+
 def test_inside_an_experiment_folder_the_command_and_device_come_from_its_config(
     work_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, signal_config
 ) -> None:

@@ -32,7 +32,7 @@
 ## Global Options
 
 - `-b`: Submits jobs to the cluster queue; incompatible with drawing commands (`model --draw`, `device --draw`, `field --draw`, `readout --draw`), exiting with an error when combined.
-- `-t`: Combined with `-b`, checks and previews submission details without actually submitting jobs; exits with an error when combined with the drawing commands above.
+- `-t`: Combined with `-b`, whether that `-b` is before or after the subcommand, checks and previews submission details without actually submitting jobs; exits with an error when combined with the drawing commands above.
 - `-mem <tier>`: Combined with `-b`, requests `8000 × <tier>` MB of memory per job (default `1`); when `-bb`, `-bbb`, etc. are stacked, the tier is the larger of the count of `b` and `-mem`.
 - `--help`: Prints help for the top-level command or a subcommand and exits.
 - `--version`: Prints the current `raser` version number and exits.

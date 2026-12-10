@@ -212,6 +212,9 @@ def main(argv=None):
         kwargs["batch"] = True
         kwargs["mem"] = max(kwargs["mem"], kwargs["global_batch"])
         kwargs["global_batch"] = 0
+    elif kwargs["test"] and kwargs["batch"]:
+        # -t after the subcommand, with its -b: the same preview.
+        kwargs["dry_run"] = True
 
     kwargs["_argv"] = argv
     kwargs["_entry_command_prefix"] = (command,)

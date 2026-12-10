@@ -210,7 +210,7 @@ The table below lists the shared run options and configuration sections users ca
 | `--version` (top-level position) | None | None | Prints the current `raser` version number and exits |
 | `-h`, `--help` | None | None | Prints help for the top-level command or a subcommand and exits |
 | `-b`, `--batch` (top-level position) | `0` | tiers (`8000 MB`/tier) | Can be stacked to accumulate count (e.g., `-b`, `-bb`, `-bbb`); when non-zero, enables cluster submission and updates the memory tier to `max(-mem, count of b)` |
-| `-t`, `--test` (top-level position) | `False` | None | Takes effect only when combined with top-level `-b`: sets `dry_run` to `True` to only check and preview submission details |
+| `-t`, `--test` (top-level position) | `False` | None | Takes effect when combined with `-b`, whether that `-b` is before or after the subcommand: sets `dry_run` to `True` to only check and preview submission details |
 | `raser new --from <example> <path>` | None (required) | None | Copies all of `examples/<example>` into a new project at `<path>` with a complete `config.json`, independent of the example thereafter |
 | `-s`, `--jobs <integer>` | `None` (treated as `1`) | jobs | Sets the number of parallel jobs per scan point, with job indices `0` through `<integer>-1` |
 | `--seed <integer>` | `None` (timestamped run directory, `secrets.randbits(31)` master seed) | None | Sets an integer random seed to make the measurement stages (`deposit`, `current`) and `readout` noise reproducible |
