@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import math
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -223,3 +225,68 @@ def test_the_table_of_points_holds_the_values_and_the_nodes_of_every_job(
         '"field.voltage": 100\n' in path.read_text()
     )  # one spelling, as in the fingerprints
     assert [item.name for item in tmp_path.iterdir()] == ["points.json"]
+
+
+def test_number_text_distinguishes_close_floats_and_keeps_common_spellings() -> None:
+    assert nodes.number_text(200) == "200"
+    assert nodes.number_text(200.0) == "200"
+    assert nodes.number_text(0.05) == "0.05"
+    assert nodes.number_text(1e15) == "1e+15"
+    assert nodes.number_text(-200) == "-200"
+    assert nodes.number_text(0) == "0"
+    assert nodes.number_text(-0.0) == "0"
+    assert nodes.number_text(1e-4) == "0.0001"
+    assert nodes.number_text(1e-5) == "1e-05"
+    assert nodes.number_text(1e6) == "1e+06"
+
+    close_pairs = [
+        (0.05, 0.05000001),
+        (200, 200.0000001),
+        (200.0, math.nextafter(200.0, math.inf)),
+        (0.05, math.nextafter(0.05, math.inf)),
+        (0.3, 0.1 + 0.2),
+        (1e15, 1e15 + 1.0),
+        (5e-324, 1e-323),
+        (10**30, 10**30 + 1),
+    ]
+    for first, second in close_pairs:
+        text_a = nodes.number_text(first)
+        text_b = nodes.number_text(second)
+        assert text_a != text_b
+        if isinstance(first, float) and isinstance(second, float):
+            assert float(text_a) == first
+            assert float(text_b) == second
+
+    with pytest.raises(ValueError, match="not finite"):
+        nodes.number_text(float("nan"))
+    with pytest.raises(ValueError, match="not finite"):
+        nodes.number_text(float("inf"))
+    with pytest.raises(TypeError, match="int or float"):
+        nodes.number_text(True)
+
+
+# Deliberate change: an int written with its own digits although a float equals
+# it, or an int that no float equals written through float().
+def test_number_text_gives_one_text_to_one_value_across_int_and_float() -> None:
+    near = 1.0000000000000001e18  # the float whose value is 1000000000000000128
+    assert nodes.number_text(near) == "1.0000000000000001e+18"
+    assert nodes.number_text(1000000000000000128) == "1.0000000000000001e+18"
+    assert nodes.number_text(1000000000000000100) == "1000000000000000100"
+    assert nodes.number_text(-1000000000000000100) == "-1000000000000000100"
+
+    top = sys.float_info.max
+    assert nodes.number_text(top) == "1.7976931348623157e+308"
+    assert nodes.number_text(nodes.canonical(top)) == "1.7976931348623157e+308"
+
+    values = [0, -0.0, 200, 200.0, -200, 2**53, float(2**53), 2**53 + 1, 10**15, 1e15, 10**23, 1e23,
+              1000000000000000100, 1000000000000000128, near, int(top), top, -int(top), -top]  # fmt: skip
+    for first in values:
+        for second in values:
+            assert (nodes.number_text(first) == nodes.number_text(second)) == (first == second), (first, second)
+
+
+def test_number_text_refuses_an_integer_too_long_for_a_name() -> None:
+    assert nodes.number_text(10**199 + 1) == str(10**199 + 1)
+    for value in (10**200 + 1, 10**4300, -(10**4300)):
+        with pytest.raises(ValueError, match="more than 200 digits"):
+            nodes.number_text(value)

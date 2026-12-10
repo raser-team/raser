@@ -659,3 +659,50 @@ def test_the_field_an_experiment_takes_alone_is_ready_with_the_potential_at_its_
         )
         is None
     )
+
+
+def test_close_field_voltages_keep_distinct_point_views_and_common_names(project: Path) -> None:
+    device = {**_device(), "irradiation": {"irradiation_model": "Perugia", "irradiation_flux": 0.0}}
+
+    assert field.point_name(_settings(device, "-bias", "200"), device) == "voltage_200"
+    assert field.point_name(_settings(device, "-bias", "0.05"), device) == "voltage_0.05"
+    assert field.point_name(_settings(device, "-bias", "-200"), device) == "voltage_-200"
+    irradiated = field._settings({**_parsed(device, "-bias", "200"), "irradiation_flux": 1e15}, device)
+    assert field.point_name(irradiated, device) == "irradiation_flux_1e+15_voltage_200"
+    # The settings hold a whole float as its int, here one of 309 digits.
+    largest = _settings(device, "-bias", "1.7976931348623157e308")
+    assert field.point_name(largest, device) == "voltage_1.7976931348623157e+308"
+
+    for voltage, tag in ((200, "a00000000001"), (200.0000001, "a00000000002"), (0.05, "b00000000001"), (0.05000001, "b00000000002")):
+        folder = nodes.finish(nodes.start(project / "field" / "nodes" / tag, "field", {"voltage": voltage}, {}))
+        field._view(field._settings({**_parsed(device, "-bias", str(voltage))}, device), device, folder)
+
+    table = json.loads((project / "field" / "points.json").read_text())
+    expected = {
+        "voltage_200": 200,
+        "voltage_200.0000001": 200.0000001,
+        "voltage_0.05": 0.05,
+        "voltage_0.05000001": 0.05000001,
+    }
+    assert sorted(table) == sorted(expected)
+    for point, voltage in expected.items():
+        link = project / "field" / "points" / point
+        assert link.is_symlink()
+        assert nodes.read(link.resolve())["inputs"]["voltage"] == voltage
+        assert table[point]["values"]["voltage"] == voltage
+
+    for drain, tag in ((0.05, "c00000000001"), (0.05000001, "c00000000002")):
+        own = {"drain_bias": drain, "gate_start": -3.0, "gate_stop": 1.0, "gate_step": 0.25}
+        folder = nodes.finish(nodes.start(project / "field" / "nodes" / tag, "field", {"voltage": 0.0, "own": own}, {}))
+        field._view(field._settings({**_parsed(device, "-bias", "0"), "own": own}, device), device, folder)
+
+    table = json.loads((project / "field" / "points.json").read_text())
+    hemt_expected = {
+        "drain_bias_0.05_gate_start_-3_gate_step_0.25_gate_stop_1_voltage_0": 0.05,
+        "drain_bias_0.05000001_gate_start_-3_gate_step_0.25_gate_stop_1_voltage_0": 0.05000001,
+    }
+    for point, drain in hemt_expected.items():
+        link = project / "field" / "points" / point
+        assert link.is_symlink()
+        assert nodes.read(link.resolve())["inputs"]["own"]["drain_bias"] == drain
+        assert table[point]["values"]["drain_bias"] == drain

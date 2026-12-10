@@ -77,7 +77,7 @@ raser status work/hemt
 
 ## 输出
 
-应用的点 `points/default/field` 指向 `work/AlGaN_GaN_HEMT_TRANSPORT_V1/field/nodes/<节点号>/`，器件的场点视图名按键名字母序写出 `drain_bias`、`gate_start`、`gate_step`、`gate_stop` 和 `voltage` 的值，每个值按 `%g` 只写 6 位有效数字：两组不同的扫描按 `%g` 写出后名字相同时各有一个节点，却共用一个视图名，`field/points/<视图名>` 指向最近一次运行的那组扫描的节点。数值文件和图片直接保存在场节点目录。
+应用的点在未扫描时是 `points/default/field`，扫描时是各点的 `points/<点名>/field`，指向 `work/AlGaN_GaN_HEMT_TRANSPORT_V1/field/nodes/<节点号>/`。器件的场点视图名按键名字母序写出 `drain_bias`、`gate_start`、`gate_step`、`gate_stop` 和 `voltage` 的值，数值经 `nodes.number_text` 保留完整有效数字（见[实验、扫描点与种子](../lifecycle/experiments.md#分段配置与参数扫描)）：只要两场扫描的任一电压取值不同，就在 `field/points/<视图名>` 下各自拥有独立的视图软链接与 `field/points.json` 记录，互不覆盖。数值文件和图片直接保存在场节点目录。
 
 阈值电压采用 1 mA/mm 定电流法，在相邻栅压点间线性插值。电流未达到该阈值或整段高于阈值时，摘要记录 `null`。跨导由漏极电流对栅压的差分得到，内部点用两侧相邻点，端点用单侧相邻点。相对电流平衡误差用源、漏电流幅值之差的绝对值除以较大幅值，两者均小于 10⁻¹⁸ A/cm 时记为 0。
 

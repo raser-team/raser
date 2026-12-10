@@ -21,6 +21,7 @@ import json
 import math
 import os
 import shutil
+import sys
 from pathlib import Path
 from typing import IO
 
@@ -28,6 +29,9 @@ import numpy as np
 
 DIGITS = 12  # hex digits of the fingerprint that name a node
 STATES = ("running", "done", "ended")
+# The longest name of a point, in bytes. A file system takes 255, and the
+# lock and the part of a name add up to 14.
+NAME_BYTES = 200
 
 
 class Running(SystemExit):
@@ -57,6 +61,63 @@ def canonical(value) -> object:
     if isinstance(value, (list, tuple)):
         return [canonical(item) for item in value]
     raise TypeError(f"{value!r}: a node reads json values, not {type(value).__name__}")
+
+
+def number_text(value: int | float) -> str:
+    """The text of a number in a point name, one text for one value: two
+    finite numbers, int or float, have the same text exactly when they are
+    equal.
+
+    A float, and an int that a float holds exactly, is written with the
+    shortest digits that give that float back: fixed-point when the base-10
+    exponent is in [-4, 6), else <mantissa>e±XX. An int that no float holds is
+    written with all its digits and no "e"; of more than NAME_BYTES digits it
+    is refused.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(f"{value!r}: expected int or float, not {type(value).__name__}")
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError(f"{value!r}: a point name cannot hold a number that is not finite")
+    if value == 0:
+        return "0"
+    # An int compares with a float exactly, and the first test keeps float()
+    # from overflowing.
+    if isinstance(value, int) and not (abs(value) <= sys.float_info.max and float(value) == value):
+        if abs(value) >= 10**NAME_BYTES:
+            # The value is not in the message: Python writes no int of more than 4300 digits.
+            raise ValueError(f"an integer of more than {NAME_BYTES} digits cannot name a point")
+        return str(value)
+    sign = "-" if value < 0 else ""
+    text_repr = repr(abs(float(value)))
+    if "e" in text_repr:
+        mant, exp_str = text_repr.split("e")
+        exp10 = int(exp_str)
+    else:
+        mant, exp10 = text_repr, 0
+    whole, frac = mant.split(".") if "." in mant else (mant, "")
+    raw_digits = whole + frac
+    stripped_leading = raw_digits.lstrip("0")
+    sci_exp = exp10 + len(whole) - 1 - (len(raw_digits) - len(stripped_leading))
+    digits = stripped_leading.rstrip("0")
+    if -4 <= sci_exp < 6:
+        if sci_exp >= len(digits) - 1:
+            return sign + digits + "0" * (sci_exp - len(digits) + 1)
+        if sci_exp >= 0:
+            pos = sci_exp + 1
+            return sign + digits[:pos] + "." + digits[pos:]
+        return sign + "0." + "0" * (-sci_exp - 1) + digits
+    mantissa = digits[0] if len(digits) == 1 else f"{digits[0]}.{digits[1:]}"
+    return f"{sign}{mantissa}e{sci_exp:+03d}"
+
+
+def check_name(name: str) -> str:
+    """`name`, that of a point folder or link; ValueError when it is longer than NAME_BYTES."""
+    if (size := len(name.encode())) > NAME_BYTES:
+        raise ValueError(
+            f"the point name {name[:60]}... is {size} bytes long, more than {NAME_BYTES}: "
+            "scan fewer settings at once or use shorter values and names"
+        )
+    return name
 
 
 def text(inputs) -> str:

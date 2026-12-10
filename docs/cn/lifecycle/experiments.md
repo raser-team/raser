@@ -50,7 +50,11 @@ raser signal my-PiN   # config.json 中 field.voltage 写 100
 raser signal my-PiN   # config.json 中 field.voltage 写 [100, 200]
 ```
 
-每次运行时，程序从 `config.json` 算出 `points.json`，并在 `points/<点名>/` 下更新软链接视图。点名按扫描轴的取值命名（如 `voltage_100`、`voltage_200`），作为给人查看的入口；修改设置或增加扫描轴后，点名可能不变，但软链接指向的节点会随之更新，使参数与结果始终通过指纹严格对应。扫描或设定的取值要能写成文件夹名，只用字母、数字和 `._+-`；别的命令为自己补算时交来的对象取值（如实验自带的场设置）不起文件夹名，不受此限。
+每次运行时，程序从 `config.json` 算出 `points.json`，并在 `points/<点名>/` 下更新软链接视图。点名按扫描轴的取值命名（如 `voltage_100`、`voltage_200`），作为给人查看的入口；修改设置或增加扫描轴后，点名可能不变，但软链接指向的节点会随之更新，使参数与结果始终通过指纹严格对应。扫描或设定的取值要能写成文件夹名，只用字母、数字和 `._+-`；别的命令为自己补算时交来的对象取值（如实验自带的场设置）不起文件夹名，不受此限。点名里的取值格式如下：
+
+- **数值（有限 `int` 或 `float`，不含 `bool`）**：经 `nodes.number_text` 保留完整精度，不做 6 位有效数字舍入，两个取值相等时写法相同，不等时写法不同（`int` 与 `float` 之间也如此）——`0`（含 `-0.0`）写为 `"0"`；以 $10$ 为底的指数在 $[-4, 6)$ 内写为不带末尾多余 `0` 的定点小数（如 `200`、`-200`、`0.05`、`200.0000001`、`0.05000001`、`0.0001`），其余写为指数形式 `<尾数>e±XX`（如 `1e+15`、`1.000000000000001e+15`、`1e-05`）；没有任何浮点数与之相等的大整数写出全部数位（如 `1000000000000000100`），超过 200 位报错拒绝；非有限浮点（`NaN`、`Inf`）报错拒绝。常见取值与旧写法逐字一致。
+- **字符串取值**：去掉末尾 `/` 后取最后一段（如 `decay/Sr90` 取 `Sr90`）。各值文本仅允许 `[A-Za-z0-9._+-]` 字符，两个不同取值产生相同文本时在启动前报错拒绝。
+- **长度**：一个点名最长 200 字节，超过时报错拒绝；扫描点的点名在启动前检查。
 
 `config.json` 里一个键只有一个位置：把单值改成列表即开始扫描，把扫描着的键改回单个值，扫描就结束。
 
@@ -175,7 +179,7 @@ $$\text{seed}_{\text{slice}} = 1 + \left(\operatorname{SeedSequence}\!\left(\tex
 
 - `src/raser/lifecycle/experiment.py`：实验基类 `Experiment` 与器件槽位 `Slot`。
 - `src/raser/lifecycle/workflow.py`：提供并发占用退出异常 `Running`；实现 `raser new --from` 示例 project 复制、公共运行选项注册 `run_arguments`、分段 `config.json` 只读解析与“段.键”设置校验、扫描点展开与参数树共享、节点指纹计算、`points.json` 参数表与 `points/<点名>/<环节>/<作业号>` 软链接视图维护、`run.json` 明文 `job_seeds` 记录、共享场节点准备、多扫描点本地与集群作业调度，以及集群自动续跑 `_start_again`/`_run_again`。
-- `src/raser/lifecycle/nodes.py`：实现确定性规范 JSON 序列化、节点指纹计算（`node_of`）、基于 `numpy.random.SeedSequence` 的透明非加密正 31 位种子派生（`_derive_seed`、`job_seed`、`stage_seed`、`slice_seed`）、节点锁与目录生命周期管理（`start`、`finish`、`found`）。
+- `src/raser/lifecycle/nodes.py`：实现确定性规范 JSON 序列化、点名数值无损格式化（`number_text`）、节点指纹计算（`node_of`）、基于 `numpy.random.SeedSequence` 的透明非加密正 31 位种子派生（`_derive_seed`、`job_seed`、`stage_seed`、`slice_seed`）、节点锁与目录生命周期管理（`start`、`finish`、`found`）。
 - `src/raser/core/seeding.py`：维护模块级当前种子 `_job_seed` 与命名随机流字典 `_streams`；提供 `seed_generators(seed)` 统一播种 Python `random`、`ROOT.gRandom` 并清空流缓存，提供 `stream(name)` 按流名经 SHA-256 派生并缓存独立的 `ROOT.TRandom3` 实例。
 - `src/raser/cli/raser.py`：定义 `raser` 命令行入口 `main` 与参数解析器 `build_parser`，维护子命令映射表 `APPLICATIONS` 与八个环节短别名表 `SHORT`；提供 `_experiment_arguments` 在含 `config.json` 的实验文件夹根目录下自动补全命令词与器件名，并将顶层 `-b`/`-t` 全局选项归并至子命令参数。
 

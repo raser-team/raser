@@ -25,6 +25,9 @@ class Shared:
     # as a digest of what it was made from; None when it is not ready. The
     # slices that read it run again when it changes.
     stamp: Callable = lambda options, files: None
+    # (options, files) of a point whose one is ready: its owner brings the
+    # views it keeps of it up to date, as making it would have
+    view: Callable = lambda options, files: None
 
 
 @dataclass(frozen=True)

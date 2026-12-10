@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import threading
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -3509,3 +3510,457 @@ def test_explicit_project_path_is_respected_by_all_entries_and_app_callbacks(
     assert cli_raser.main(["deposit", str(app_dir), "--dry-run"]) == 0
     assert cli_raser.main(["analysis", str(app_dir), "--dry-run"]) == 0
     assert seen and all(path == explicit for path in seen)
+
+
+@pytest.mark.parametrize(
+    ("axis", "values", "expected_points"),
+    [
+        ("field.voltage", [200, 200.0000001], ["voltage_200", "voltage_200.0000001"]),
+        ("readout.sheet_resistance", [0.05, 0.05000001], ["sheet_resistance_0.05", "sheet_resistance_0.05000001"]),
+    ],
+)
+def test_scanning_close_float_values_with_real_experiment_config_keeps_separate_readable_views(
+    started: list[Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    signal_config,
+    axis: str,
+    values: list[float],
+    expected_points: list[str],
+) -> None:
+    """Scanning two floats that coincide under 6-digit %g on a real experiment config
+    must create distinct views whose results remain independently readable."""
+    from raser.stages import field
+    from raser.supports.paths import project_root_context
+
+    work = tmp_path / "work"
+    monkeypatch.setenv("RASER_WORK_PATH", str(work))
+    monkeypatch.setattr("raser.core.seeding.seed_generators", lambda seed: None)
+    project = work / "HPK-Si-PiN"
+    root = project / "signal"
+    signal_config(root, "HPK-Si-PiN", scan={axis: values})
+
+    with project_root_context(project):
+        def fake_field_ready(options: dict[str, Any], files: dict[str, Any]) -> Path | None:
+            dev = files["device"]
+            settings = field._settings(options, dev)
+            folder = project / "field" / "nodes" / nodes.node_of({"field": settings})
+            if not (folder / "node.json").is_file():
+                nodes.finish(nodes.start(folder, "field", settings, {}))
+            field._view(settings, dev, folder, options)
+            return folder
+
+        shared = Shared(
+            ready=fake_field_ready,
+            start=lambda kwargs, options, files: None,
+            stamp=lambda options, files: str(options.get("voltage")),
+        )
+
+        def run_slice(piece_name: str, is_shared: bool):
+            def _run(options: dict[str, Any]) -> None:
+                if is_shared:
+                    return
+                out = Path(options["_node_paths"][piece_name])
+                (out / f"{piece_name}.json").write_text(
+                    json.dumps(
+                        {
+                            "voltage": options.get("voltage"),
+                            "sheet_resistance": options.get("sheet_resistance"),
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+
+            return _run
+
+        pieces = tuple(
+            replace(
+                piece,
+                run=run_slice(piece.name, piece.shared is not None),
+                shared=shared if piece.shared else None,
+            )
+            for piece in SIGNAL.slices
+        )
+
+        def fake_analysis(exp_root: Path) -> None:
+            table = json.loads((exp_root / "points.json").read_text(encoding="utf-8"))
+            for point, row in table.items():
+                node_dir = exp_root / "nodes" / "analysis" / f"ana_{nodes.node_of({'point': point, 'row': row['nodes']})}"
+                if not (node_dir / "node.json").is_file():
+                    part = nodes.start(node_dir, "analysis", {"point": point}, {})
+                    (part / "result.json").write_text(
+                        json.dumps({"point": point, axis: row["values"][axis]}),
+                        encoding="utf-8",
+                    )
+                    nodes.finish(part)
+                nodes.link_view(exp_root, point, "analysis", node_dir)
+
+        flow = replace(SIGNAL, slices=pieces, analysis=fake_analysis)
+        kwargs: dict[str, Any] = {
+            "det_name": "HPK-Si-PiN",
+            "jobs": None,
+            "batch": False,
+            "mem": 1,
+            "seed": 7,
+            "dry_run": False,
+            "_entry_command_prefix": ("signal",),
+        }
+
+        execute(flow, kwargs)
+
+    table = json.loads((root / "points.json").read_text(encoding="utf-8"))
+    assert sorted(table) == sorted(expected_points)
+    field_key = axis.split(".")[-1]
+    for point, value in zip(expected_points, values):
+        assert table[point]["values"][axis] == value
+        analysis_result = json.loads((root / "points" / point / "analysis" / "result.json").read_text(encoding="utf-8"))
+        assert analysis_result == {"point": point, axis: value}
+        readout_result = json.loads((root / "points" / point / "readout" / "0" / "readout.json").read_text(encoding="utf-8"))
+        assert readout_result[field_key] == value
+        field_link = root / "points" / point / "field"
+        assert field_link.is_symlink()
+        assert nodes.read(field_link.resolve())["inputs"]["voltage"] == (value if axis == "field.voltage" else 200)
+    if axis == "field.voltage":
+        field_points = json.loads((project / "field" / "points.json").read_text(encoding="utf-8"))
+        assert sorted(field_points) == sorted(expected_points)
+        for point, value in zip(expected_points, values):
+            assert (project / "field" / "points" / point).is_symlink()
+            assert field_points[point]["values"]["voltage"] == value
+
+
+def test_hemt_close_drain_bias_sweeps_keep_separate_field_and_experiment_views(
+    started: list[Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Scanning close HEMT field.drain_bias values on examples/hemt/config.json
+    must produce distinct views in both hemt/points and field/points."""
+    import importlib
+
+    from raser.stages import field
+    from raser.supports.paths import project_root_context
+
+    HEMT = importlib.import_module("raser_app.hemt").WORKFLOW
+
+    work = tmp_path / "work"
+    monkeypatch.setenv("RASER_WORK_PATH", str(work))
+    repo = Path(__file__).resolve().parents[2]
+    cfg = json.loads((repo / "examples/hemt/config.json").read_text(encoding="utf-8"))
+    cfg["field"]["drain_bias"] = [0.05, 0.05000001]
+    app_root = work / "hemt"
+    app_root.mkdir(parents=True)
+    (app_root / "config.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+
+    device_project = work / "AlGaN_GaN_HEMT_TRANSPORT_V1"
+
+    def fake_field_ready(options: dict[str, Any], files: dict[str, Any]) -> Path | None:
+        with project_root_context(device_project):
+            dev = files["device"]
+            settings = field._settings(options, dev)
+            folder = device_project / "field" / "nodes" / nodes.node_of({"field": settings})
+            if not (folder / "node.json").is_file():
+                part = nodes.start(folder, "field", settings, {})
+                (part / "HEMT_TRANSPORT_summary.json").write_text(
+                    json.dumps({"drain_bias_V": settings["own"]["drain_bias"]}),
+                    encoding="utf-8",
+                )
+                nodes.finish(part)
+            field._view(settings, dev, folder, options)
+            return folder
+
+    own = HEMT.own_keys
+    bare_own = tuple(key.split(".", 1)[1] for key in own)
+
+    def mine(options: dict[str, Any]) -> dict[str, Any]:
+        return {**options, "own": {key: options[key] for key in bare_own}}
+
+    hemt_shared = Shared(
+        ready=lambda options, files: fake_field_ready(mine(options), files),
+        start=lambda kwargs, options, files: None,
+        stamp=lambda options, files: str(mine(options)["own"]["drain_bias"]),
+    )
+    pieces = tuple(replace(piece, run=lambda options: None, shared=hemt_shared) for piece in HEMT.slices)
+    flow = replace(HEMT, slices=pieces)
+
+    with project_root_context(app_root):
+        execute(
+            flow,
+            {
+                "det_name": None,
+                "jobs": None,
+                "batch": False,
+                "mem": 1,
+                "dry_run": False,
+                "_application": True,
+                "_entry_command_prefix": ("hemt",),
+            },
+        )
+
+    exp_table = json.loads((app_root / "points.json").read_text(encoding="utf-8"))
+    assert sorted(exp_table) == ["drain_bias_0.05", "drain_bias_0.05000001"]
+    field_table = json.loads((device_project / "field" / "points.json").read_text(encoding="utf-8"))
+    expected_field_points = {
+        "drain_bias_0.05_gate_start_-3_gate_step_0.25_gate_stop_1_voltage_0": 0.05,
+        "drain_bias_0.05000001_gate_start_-3_gate_step_0.25_gate_stop_1_voltage_0": 0.05000001,
+    }
+    assert sorted(field_table) == sorted(expected_field_points)
+    for drain, exp_point in ((0.05, "drain_bias_0.05"), (0.05000001, "drain_bias_0.05000001")):
+        summary = json.loads((app_root / "points" / exp_point / "field" / "HEMT_TRANSPORT_summary.json").read_text(encoding="utf-8"))
+        assert summary["drain_bias_V"] == drain
+    for field_point, drain in expected_field_points.items():
+        summary = json.loads((device_project / "field" / "points" / field_point / "HEMT_TRANSPORT_summary.json").read_text(encoding="utf-8"))
+        assert summary["drain_bias_V"] == drain
+
+
+# Deliberate change: leaving the length of the assembled point name unchecked.
+def test_a_point_name_too_long_for_a_file_system_is_refused_before_anything_is_written(
+    started: list[Any], tmp_path: Path, signal_config
+) -> None:
+    from raser.supports.paths import project_root_context
+
+    project = tmp_path / "HEPHY-SiC-AC-LGAD"
+    root = project / "signal"
+    signal_config(root, "HEPHY-SiC-AC-LGAD", scan={"readout.sheet_resistance": [10**199 + 1]})
+    before = sorted(root.rglob("*"))
+    kwargs: dict[str, Any] = {
+        "det_name": "HEPHY-SiC-AC-LGAD", "jobs": None, "batch": False, "mem": 1, "seed": 7,
+        "dry_run": False, "_entry_command_prefix": ("signal",),
+    }  # fmt: skip
+
+    with project_root_context(project), pytest.raises(ValueError, match="bytes long, more than 200"):
+        execute(SIGNAL, kwargs)
+
+    assert sorted(root.rglob("*")) == before
+    assert started == []
+
+
+# Deliberate change: _make_shared, or the table of the points of a finished
+# experiment, taking a field that is ready without updating field/points.
+@pytest.mark.parametrize("entry", ["raser field <experiment>", "the finished experiment again"])
+def test_a_reused_field_gets_back_the_views_that_two_close_values_had_shared(
+    started: list[Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    entry: str,
+) -> None:
+    import importlib
+
+    from raser.cli.raser import build_parser
+    from raser.core.device.build_device import Detector
+    from raser.core.device.build_device import device_json
+    from raser.core.field.reading import Reading
+    from raser.stages import field
+    from raser.supports.paths import project_root_context
+
+    hemt = importlib.import_module("raser_app.hemt").WORKFLOW
+    name = "AlGaN_GaN_HEMT_TRANSPORT_V1"
+    work = tmp_path / "work"
+    monkeypatch.setenv("RASER_WORK_PATH", str(work))
+    repo = Path(__file__).resolve().parents[2]
+    config = json.loads((repo / "examples/hemt/config.json").read_text(encoding="utf-8"))
+    config["field"]["drain_bias"] = [0.05, 0.05000001]
+    app_root = work / "hemt"
+    app_root.mkdir(parents=True)
+    (app_root / "config.json").write_text(json.dumps(config), encoding="utf-8")
+
+    # Two field nodes as `raser field` writes them; only devsim is left out.
+    def read_of(kwargs: dict[str, Any]) -> dict[str, Any]:
+        reading = Reading(Detector(name, kwargs["_files"]["device"]))
+        reading.dimension
+        reading.mobility_model
+        reading.bandgap_narrowing
+        reading.device_dict.get("field", {}).get("solver")
+        return {"read": reading.read}
+
+    def parts(kwargs: dict[str, Any]) -> None:
+        path = Path(kwargs["_run_path"]) / "node.json"
+        record = json.loads(path.read_text())
+        path.write_text(json.dumps({**record, "solved": {"potential": [0.0]}}))
+
+    monkeypatch.setattr(field, "_read_of", read_of)
+    monkeypatch.setattr(field, "_parts", parts)
+    device_project = work / name
+    argv = ["field", name, "-bias", "0", "--mode", "full"]
+    with project_root_context(device_project):
+        for drain in (0.05, 0.05000001):
+            own = {"drain_bias": drain, "gate_start": -3.0, "gate_stop": 1.0, "gate_step": 0.25}
+            options = {**vars(build_parser().parse_args(argv)), "_argv": argv, "_run_path": "", "own": own}
+            field.solve({**options, "_files": {"device": device_json(name)}})
+
+    starts: list[Any] = []
+    monkeypatch.setattr(field, "start", lambda *args, **kwargs: starts.append(args))
+    kwargs: dict[str, Any] = {
+        "det_name": name, "jobs": None, "batch": False, "mem": 1, "dry_run": False,
+        "_application": True, "_entry_command_prefix": ("hemt",),
+    }  # fmt: skip
+
+    def run() -> None:
+        with project_root_context(app_root):
+            if entry == "raser field <experiment>":
+                workflow_module.make_shared(hemt, kwargs, app_root)
+            else:
+                execute(hemt, {**kwargs, "det_name": None})
+
+    if entry == "the finished experiment again":
+        run()
+
+    # field/ as six digits left it: one name for both, linked to the later one.
+    root = device_project / "field"
+    table = json.loads((root / "points.json").read_text())
+    first, second = (
+        f"drain_bias_{drain}_gate_start_-3_gate_step_0.25_gate_stop_1_voltage_0" for drain in ("0.05", "0.05000001")
+    )
+    nodes_of = {point: table[point]["node"] for point in (first, second)}
+    later = root / "nodes" / nodes_of[second]
+    shutil.rmtree(root / "points")
+    nodes.link(root / "points" / first, later)
+    nodes.write_points(root, {first: table[second]})
+
+    run()
+
+    assert starts == []
+    assert sorted(path.name for path in (root / "points").iterdir()) == sorted([first, second])
+    table = json.loads((root / "points.json").read_text())
+    assert {point: row["node"] for point, row in table.items()} == nodes_of
+    for point, node in nodes_of.items():
+        assert (root / "points" / point).resolve() == (root / "nodes" / node).resolve()
+    assert [table[point]["values"]["drain_bias"] for point in (first, second)] == [0.05, 0.05000001]
+
+    # While another command writes field/points, a reused field is taken all the same.
+    (root / "points" / first).unlink()
+    capsys.readouterr()
+    held = nodes.lock(root / "points")
+    assert held is not None
+    try:
+        run()
+    finally:
+        held.close()
+    assert "is not updated" in capsys.readouterr().out
+    assert starts == []
+
+
+def _setup_reused_hemt_field(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    entry: str,
+) -> tuple[Path, list[Any], Callable[[], None]]:
+    import importlib
+
+    from raser.cli.raser import build_parser
+    from raser.core.device.build_device import Detector
+    from raser.core.device.build_device import device_json
+    from raser.core.field.reading import Reading
+    from raser.stages import field
+    from raser.supports.paths import project_root_context
+
+    hemt = importlib.import_module("raser_app.hemt").WORKFLOW
+    name = "AlGaN_GaN_HEMT_TRANSPORT_V1"
+    work = tmp_path / "work"
+    monkeypatch.setenv("RASER_WORK_PATH", str(work))
+    repo = Path(__file__).resolve().parents[2]
+    config = json.loads((repo / "examples/hemt/config.json").read_text(encoding="utf-8"))
+    config["field"]["drain_bias"] = [0.05]
+    app_root = work / "hemt"
+    app_root.mkdir(parents=True)
+    (app_root / "config.json").write_text(json.dumps(config), encoding="utf-8")
+
+    def read_of(kwargs: dict[str, Any]) -> dict[str, Any]:
+        reading = Reading(Detector(name, kwargs["_files"]["device"]))
+        reading.dimension
+        reading.mobility_model
+        reading.bandgap_narrowing
+        reading.device_dict.get("field", {}).get("solver")
+        return {"read": reading.read}
+
+    def parts(kwargs: dict[str, Any]) -> None:
+        path = Path(kwargs["_run_path"]) / "node.json"
+        record = json.loads(path.read_text())
+        path.write_text(json.dumps({**record, "solved": {"potential": [0.0]}}))
+
+    monkeypatch.setattr(field, "_read_of", read_of)
+    monkeypatch.setattr(field, "_parts", parts)
+    device_project = work / name
+    argv = ["field", name, "-bias", "0", "--mode", "full"]
+    with project_root_context(device_project):
+        own = {"drain_bias": 0.05, "gate_start": -3.0, "gate_stop": 1.0, "gate_step": 0.25}
+        options = {**vars(build_parser().parse_args(argv)), "_argv": argv, "_run_path": "", "own": own}
+        field.solve({**options, "_files": {"device": device_json(name)}})
+
+    starts: list[Any] = []
+    monkeypatch.setattr(field, "start", lambda *args, **kwargs: starts.append(args))
+    kwargs: dict[str, Any] = {
+        "det_name": name, "jobs": None, "batch": False, "mem": 1, "dry_run": False,
+        "_application": True, "_entry_command_prefix": ("hemt",),
+    }  # fmt: skip
+
+    def run() -> None:
+        with project_root_context(app_root):
+            if entry == "_make_shared":
+                workflow_module.make_shared(hemt, kwargs, app_root)
+            else:
+                execute(hemt, {**kwargs, "det_name": None})
+
+    if entry == "_write_points":
+        run()
+
+    return device_project, starts, run
+
+
+@pytest.mark.parametrize("entry", ["_make_shared", "_write_points"])
+def test_a_reused_field_with_read_only_points_lock_is_reused_without_error(
+    started: list[Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    entry: str,
+) -> None:
+    device_project, starts, run = _setup_reused_hemt_field(tmp_path, monkeypatch, entry)
+
+    root = device_project / "field"
+    lock_file = root / ".points.lock"
+    point = "drain_bias_0.05_gate_start_-3_gate_step_0.25_gate_stop_1_voltage_0"
+    assert lock_file.is_file()
+    try:
+        # Already matching view: skips the lock without even warning.
+        lock_file.chmod(0o444)
+        capsys.readouterr()
+        run()
+        assert capsys.readouterr().out.count("is not updated") == 0
+        assert starts == []
+
+        # Missing/stale view with read-only lock: prints note and still reuses.
+        lock_file.chmod(0o644)
+        (root / "points" / point).unlink()
+        lock_file.chmod(0o444)
+        capsys.readouterr()
+        run()
+        assert "is not updated" in capsys.readouterr().out
+        assert starts == []
+    finally:
+        lock_file.chmod(0o644)
+
+
+@pytest.mark.parametrize("entry", ["_make_shared", "_write_points"])
+def test_a_reused_field_replaces_a_circular_points_symlink(
+    started: list[Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    entry: str,
+) -> None:
+    device_project, starts, run = _setup_reused_hemt_field(tmp_path, monkeypatch, entry)
+
+    root = device_project / "field"
+    point = "drain_bias_0.05_gate_start_-3_gate_step_0.25_gate_stop_1_voltage_0"
+    link = root / "points" / point
+    expected_node = link.resolve()
+    link.unlink()
+    link.symlink_to(point)
+
+    run()
+
+    assert starts == []
+    assert link.is_symlink()
+    assert link.resolve() == expected_node
+    table = json.loads((root / "points.json").read_text(encoding="utf-8"))
+    assert table[point]["node"] == expected_node.name
