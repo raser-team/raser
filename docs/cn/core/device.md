@@ -22,7 +22,7 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 - $\varepsilon_r$：半导体材料相对介电常数（无量纲），$10^{-12}$ 为 $\text{m}^2/\mu\text{m}^2$ 面积换算因子；
 - $d$：耗尽层厚度 `depletion_depth`，$\mu\text{m}$（$10^{-6}$ 为 $\text{m}/\mu\text{m}$ 长度换算因子）。
 
-面积式 (1) 与电容式 (2) 分别对应 `Detector._readout_area_um2` 与缓存属性 `Detector.capacitance`。当器件 JSON 显式给出 `capacitance_pF` 时，`Detector.capacitance` 直接返回该值；当 `det_model`（转小写后）包含 `"3d"` 时返回 `None`，3D 器件的结电容由器件文件的 `capacitance_pF` 或场求得的电容给出；其余情况按式 (2) 计算，其中耗尽层厚度 `depletion_depth` 缺省取器件厚度 `l_z`（$\mu\text{m}$）。相对介电常数 $\varepsilon_r$ 由 [model.md](model.md) 的 `Material(material).permittivity` 提供（按材料名查 `RELATIVE_PERMITTIVITY`：`"Si"` 取 `11.9`，`"SiC"` 取 `9.76`，`"Diamond"` 取 `5.7`）；表中只有这三种材料，其他材料（如 `"GaN"`）的器件在器件文件里给出 `capacitance_pF`。半导体耗尽层平行板结电容与相对介电常数见文献 [1]，真空介电常数 `EPSILON_0_F_PER_M` 取值见文献 [2]。
+面积式 (1) 与电容式 (2) 分别对应 `Detector._readout_area_um2` 与缓存属性 `Detector.capacitance`。当器件 JSON 显式给出 `capacitance_pF` 时，`Detector.capacitance` 直接返回该值；当 `det_model`（转小写后）包含 `"3d"` 时返回 `None`，3D 器件的结电容由器件文件的 `capacitance_pF` 或场求得的电容给出；其余情况按式 (2) 计算，其中耗尽层厚度 `depletion_depth` 缺省取器件厚度 `l_z`（$\mu\text{m}$）。相对介电常数 $\varepsilon_r$ 由 [model.md](model.md) 的 `Material(material).permittivity` 提供（按材料名查 `RELATIVE_PERMITTIVITY`：`"Si"` 取 `11.9`，`"SiC"` 取 `9.76`，`"Diamond"` 取 `5.7`）；表中只有这三种材料，其他材料的器件要取结电容，须在器件文件里给出 `capacitance_pF`。半导体耗尽层平行板结电容与相对介电常数见文献 [1]，真空介电常数 `EPSILON_0_F_PER_M` 取值见文献 [2]。
 
 ## 算法
 
@@ -72,7 +72,7 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
    - 否则若 `self.is_pixel`（即 `self.electrodes == 'pixel'`）为真，令 `self.read_ele_num = self.x_ele_num * self.y_ele_num`。
    - 否则（即 `self.electrodes == 'pad'`），令 `self.x_ele_num = 1`、`self.y_ele_num = 1`、`self.read_ele_num = 1`。
 7. **校验并计算雪崩倍增开关**：
-   - 读取原始值 `raw_mobility_model = self.device_dict.get('mobility_model')`。当 `device_dict.get('material')` 属于 `RELATIVE_PERMITTIVITY`（`"Si"`、`"SiC"`、`"Diamond"`）时，构造 `Material(self.material, mobility_model=raw_mobility_model)` 并把其 `mobility_model` 赋给 `self.mobility_model`，在构造时即校验并归一化为具体模型名（不写或写 `None` 归一化为材料缺省模型，未知或不属于该材料的名字抛出 `ValueError`）；其他材料（如 `"GaN"`）保留 JSON 原值。再读取 `self.has_avalanche = bool(self.device_dict.get('enable_gain', False))`。
+   - 读取原始值 `raw_mobility_model = self.device_dict.get('mobility_model')`。当 `device_dict.get('material')` 属于 `RELATIVE_PERMITTIVITY`（`"Si"`、`"SiC"`、`"Diamond"`）时，构造 `Material(self.material, mobility_model=raw_mobility_model)` 并把其 `mobility_model` 赋给 `self.mobility_model`，在构造时即校验并归一化为具体模型名（不写或写 `None` 归一化为材料缺省模型，未知或不属于该材料的名字抛出 `ValueError`）；其他材料保留 JSON 原值。再读取 `self.has_avalanche = bool(self.device_dict.get('enable_gain', False))`。
    - 若 `self.has_avalanche` 为真，令 `self.avalanche_model = Material(self.material, avalanche_model=self.device_dict.get('avalanche_model')).avalanche_model`（不写时为材料缺省模型；名字不认识时由 `Material` 抛出 `ValueError`）；为 `None`（`"Diamond"`）时抛出 `ValueError`（``gain is enabled but <material> has no avalanche model``）。
    - 若 `self.has_avalanche` 为假，令 `self.avalanche_model = self.device_dict.get('avalanche_model')`，不使用。
 8. **派生单电极间距**：
@@ -88,7 +88,7 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
    - 若 `"capacitance_pF" in self.device_dict`，返回 `float(self.device_dict["capacitance_pF"])`（$\text{pF}$）。
    - 若 `"3d" in self.det_model.lower()`，返回 `None`（若 JSON 未提供 `det_model`，访问 `self.det_model` 抛出 `AttributeError`）。
    - 计算耗尽层厚度 `depletion_depth = float(self.device_dict.get("depletion_depth", self.l_z))`（$\mu\text{m}$）；若 `depletion_depth <= 0`，抛出 `ValueError`（`depletion_depth must be positive`）。
-   - 调用 `Material(self.material)` 获取 `material.permittivity`（`material` 取 `"Si"`、`"SiC"` 或 `"Diamond"`；JSON 未提供 `material`，或材料不在这三种之中（如 `"GaN"`）时抛出 `AttributeError`），调用 `self._readout_area_um2()` 按式 (1) 计算 `area_um2`（$\mu\text{m}^2$），最终按式 (2) 返回结电容（$\text{pF}$）。
+   - 调用 `Material(self.material)` 获取 `material.permittivity`（`material` 取 `"Si"`、`"SiC"` 或 `"Diamond"`；JSON 未提供 `material`，或材料不在这三种之中时抛出 `AttributeError`），调用 `self._readout_area_um2()` 按式 (1) 计算 `area_um2`（$\mu\text{m}^2$），最终按式 (2) 返回结电容（$\text{pF}$）。
 2. **附属文件定位（`Detector.file(name)`）**：
    - 计算 `path = Path(name).expanduser()`；若 `not path.is_absolute()`，将其拼接到器件 JSON 所在目录：`path = Path(self.definition_path).parent / path`。
    - 调用 `path = path.resolve()`。若 `not path.is_file()`，抛出 `FileNotFoundError`（`Cannot find <path>, named by <definition_path>`）；否则返回解析后的 `Path` 对象。
@@ -98,7 +98,7 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 ### 模块与函数分工
 
 - `__init__.py`：包说明文件。
-- `build_device.py`：实现器件 JSON 路径定位函数 `device_file`、JSON 读取函数 `device_json` 以及探测器数据结构 `Detector`（含构造校验、电极布局判断属性 `is_strip` 与 `is_pixel`、单电极面积计算 `_readout_area_um2`、缓存结电容属性 `capacitance`、缓存的材料区域量 `material_values`（见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支)） 与外部文件解析方法 `file`）。
+- `build_device.py`：实现器件 JSON 路径定位函数 `device_file`、JSON 读取函数 `device_json` 以及探测器数据结构 `Detector`（含构造校验、电极布局判断属性 `is_strip` 与 `is_pixel`、单电极面积计算 `_readout_area_um2`、缓存结电容属性 `capacitance`、材料区域量 `material_values`（只有带 `hemt_physics` 的器件有，见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支)） 与外部文件解析方法 `file`）。
 - `draw.py`：`raser device --draw` 的入口与两张图。`doping_at` 在 numpy 数组上求器件文件里的 DEVSIM 掺杂表达式，认得数字、四则与乘方、比较、`&&`、`||`、`!` 和函数 `step`、`ifelse`、`exp`、`log`、`sqrt`、`abs`、`erf`、`erfc`、`min`、`max`、`pow`，遇到别的名字报错并指名；`strip_bands_um` 取读出电极的横向范围，`doping_profile`、`doping_section` 取一维剖面和一个周期的截面，`geometry`、`doping` 画图。
 
 ### 核心数据结构
@@ -124,7 +124,7 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 | `avalanche_model` | `str \| None` | 无 | 碰撞电离倍增模型名称；`has_avalanche` 为真时已换成材料缺省模型 |
 | `has_avalanche` | `bool` | 无 | `bool(enable_gain)` |
 | `capacitance` | `float \| None` | $\text{pF}$ | 单个读出电极结电容（直接指定值、平行板估算值，或 3D 模型返回 `None`） |
-| `material_values` | `dict` | 各项自带单位 | 按材料分开、首次读取时算出并缓存的区域量，见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支) |
+| `material_values` | `dict` | 各项自带单位 | 只有带 `hemt_physics` 的器件有，见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支) |
 | `file(name)` | `Path` | 无 | 解析器件 JSON 引用的附属文件绝对路径并校验文件存在 |
 
 ## 接口
