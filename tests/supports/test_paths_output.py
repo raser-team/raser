@@ -1,8 +1,13 @@
 from __future__ import annotations
 
+import json
+import os
 from pathlib import Path
+import shutil
 
 import pytest
+
+from raser.cli.raser import main
 
 from raser.supports.output import create_path
 from raser.supports.output import delete_file
@@ -113,3 +118,49 @@ def test_the_files_of_a_bench_or_an_app_are_found_beside_the_library() -> None:
         module_work_name(PACKAGES_ROOT / "raser" / "core" / "readout" / "spice.py")
         == "readout"
     )
+
+
+def test_explicit_relative_path_resolves_against_cwd_while_project_env_wins(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    project_p = tmp_path / "P"
+    project_q = tmp_path / "Q"
+    (project_p / "field").mkdir(parents=True)
+    (project_q / "field").mkdir(parents=True)
+    shutil.copyfile(
+        repo_root / "src" / "raser" / "components" / "device" / "HPK-Si-PiN.json",
+        project_q / "device.json",
+    )
+    for folder in (project_p / "field", project_q / "field"):
+        (folder / "config.json").write_text(
+            json.dumps(
+                {
+                    "workflow": "field",
+                    "device": "HPK-Si-PiN",
+                    "set": {"mode": "full", "irradiation_flux": None},
+                    "scan": {},
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    monkeypatch.chdir(project_p)
+    monkeypatch.delenv("RASER_PROJECT_PATH", raising=False)
+    assert infer_project_root("../Q/device.json") == project_q.resolve()
+    assert main(["field", "../Q/device.json", "--dry-run"]) == 0
+    assert str(project_q.resolve() / "field") in capsys.readouterr().out
+
+    under_components = tmp_path / "edge" / "components" / "proj"
+    under_components.mkdir(parents=True)
+    monkeypatch.chdir(under_components)
+    assert infer_project_root("device.json") == under_components.resolve()
+
+    monkeypatch.chdir(project_p)
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(project_p))
+    assert infer_project_root("../Q/device.json") == project_p
+    assert main(["field", "../Q/device.json", "--dry-run"]) == 0
+    assert str(project_p / "field") in capsys.readouterr().out
+    assert os.environ.get("RASER_PROJECT_PATH") == str(project_p)

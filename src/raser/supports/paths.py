@@ -92,7 +92,7 @@ def infer_project_root(input_value: str | os.PathLike | None):
     if input_value is None:
         return project_root()
     if _is_path_input(input_value):
-        return _project_root_from_path(Path(input_value).expanduser())
+        return _project_root_from_path(Path(input_value).expanduser()).resolve()
     return project_of(str(input_value))
 
 

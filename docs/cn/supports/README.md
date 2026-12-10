@@ -101,7 +101,7 @@ Memory increase: RSS = 1.50 MB, VMS = 0.00 MB
    - `len(path.parts) > 1`（包含多级路径）；
    - `bool(path.suffix)` 为真（带文件后缀）。
 
-   若三者均不满足（纯名字，例如 `"HPK-Si-PiN"`、`"bmos"`），按 `work/<名字>/`（`work_root() / str(input_value)`）、`examples/<名字>/`（源码树下 `REPO_ROOT / "examples" / str(input_value)`）、`./<名字>/`（`Path.cwd() / str(input_value)`）的顺序查找 project，返回第一个存在的目录；三处都没有时报错退出（新建 project 用 `raser new --from`，见[实验、扫描点与种子](../lifecycle/experiments.md)）。例如 `raser signal HPK-Si-PiN` 在 `work/` 下没有它时解析到 `examples/HPK-Si-PiN/`。若满足任一条件，判定为路径输入，先对 `Path(input_value)` 调用 `.expanduser()` 展开 `~`，再进入第 3 步。
+   若三者均不满足（纯名字，例如 `"HPK-Si-PiN"`、`"bmos"`），按 `work/<名字>/`（`work_root() / str(input_value)`）、`examples/<名字>/`（源码树下 `REPO_ROOT / "examples" / str(input_value)`）、`./<名字>/`（`Path.cwd() / str(input_value)`）的顺序查找 project，返回第一个存在的目录；三处都没有时报错退出（新建 project 用 `raser new --from`，见[实验、扫描点与种子](../lifecycle/experiments.md)）。例如 `raser signal HPK-Si-PiN` 在 `work/` 下没有它时解析到 `examples/HPK-Si-PiN/`。若满足任一条件，判定为路径输入，先对 `Path(input_value)` 调用 `.expanduser()` 展开 `~`，经第 3 步提取项目根目录后再按当前工作目录 `Path.cwd()` 调用 `.resolve()` 化为绝对路径。
 3. **从路径输入提取项目根目录（`_project_root_from_path(path)`）**：取路径分段元组 `parts = path.parts`：
    - 若 `"components" in parts`，取首次出现的位置 `index = parts.index("components")`；当 `index > 0`（即 `"components"` 位于首段之后）时，返回第一个 `"components"` 之前的父路径 `Path(*parts[:index])`；
    - 否则检查 `path.is_dir()`：若路径本身是已存在的目录，返回 `path`；其余情况返回其父目录 `path.parent`。

@@ -11,10 +11,8 @@ import argparse
 import importlib
 import json
 import re
-import sys
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -49,7 +47,7 @@ def chain_experiment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, signal_con
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(workflow, "_commit", lambda: "abc")
     monkeypatch.setattr(workflow, "device_json", lambda name: {"det_name": name, "bias": {"voltage": 200.0}})
-    monkeypatch.setitem(sys.modules, "raser.core.seeding", SimpleNamespace(seed_generators=lambda seed: None))
+    monkeypatch.setattr("raser.core.seeding.seed_generators", lambda seed: None)
     node = tmp_path / "fields" / "field" / "nodes" / "aaaaaaaaaaaa"
     node.mkdir(parents=True)
     ready = Shared(ready=lambda options, files: node, start=lambda kwargs, options, files: None)

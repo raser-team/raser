@@ -6,10 +6,8 @@ import json
 import math
 import re
 import shutil
-import sys
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -43,7 +41,7 @@ def two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(workflow, "_commit", lambda: "abc")
     monkeypatch.setattr(workflow, "device_json", lambda name: {"det_name": name, "bias": {"voltage": 100.0}})
-    monkeypatch.setitem(sys.modules, "raser.core.seeding", SimpleNamespace(seed_generators=lambda seed: None))
+    monkeypatch.setattr("raser.core.seeding.seed_generators", lambda seed: None)
     monkeypatch.setattr(
         workflow, "_own_process", lambda flow, kwargs, words: workflow._run_job(flow, {**kwargs, "job_dir": words[-1]})
     )
@@ -358,7 +356,7 @@ def straight_track(
     deposits are written by this test."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(workflow, "_commit", lambda: "abc")
-    monkeypatch.setitem(sys.modules, "raser.core.seeding", SimpleNamespace(seed_generators=lambda seed: None))
+    monkeypatch.setattr("raser.core.seeding.seed_generators", lambda seed: None)
     dut = _pixel_device("Pixel", 10, 8, 20.0, 30.0)
     ref = _pixel_device("refpix", 10, 20, 40.0, 10.0)
     for name, held in (("Pixel", dut), ("refpix", ref)):
@@ -453,7 +451,7 @@ def test_hits_from_the_deposits_of_a_slot_at_two_positions(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(workflow, "_commit", lambda: "abc")
-    monkeypatch.setitem(sys.modules, "raser.core.seeding", SimpleNamespace(seed_generators=lambda seed: None))
+    monkeypatch.setattr("raser.core.seeding.seed_generators", lambda seed: None)
     (tmp_path / "Pixel").mkdir()
     (tmp_path / "Pixel" / "device.json").write_text(json.dumps(_pixel_device("Pixel", 10, 8, 20.0, 30.0)))
 
@@ -666,7 +664,7 @@ def deposit_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write_config) -
     run is made with the hits from the deposits, seed 1."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(workflow, "_commit", lambda: "abc")
-    monkeypatch.setitem(sys.modules, "raser.core.seeding", SimpleNamespace(seed_generators=lambda seed: None))
+    monkeypatch.setattr("raser.core.seeding.seed_generators", lambda seed: None)
     for name, held in (
         ("Pixel", _pixel_device("Pixel", 10, 8, 20.0, 30.0)),
         ("refpix", _pixel_device("refpix", 10, 20, 40.0, 10.0)),
@@ -1105,7 +1103,7 @@ def waiting_on_field(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[st
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(workflow, "_commit", lambda: "abc")
     monkeypatch.setattr(workflow, "device_json", lambda name: {"det_name": name, "bias": {"voltage": 100.0}})
-    monkeypatch.setitem(sys.modules, "raser.core.seeding", SimpleNamespace(seed_generators=lambda seed: None))
+    monkeypatch.setattr("raser.core.seeding.seed_generators", lambda seed: None)
     monkeypatch.setattr(
         workflow, "_own_process", lambda flow, kwargs, words: workflow._run_job(flow, {**kwargs, "job_dir": words[-1]})
     )
