@@ -1256,7 +1256,7 @@ def write_laser_deposit_currents(deposits_path, currents_path, my_d, my_f, plot_
     record = laser_event(deposits_path)
     parts = []
     clusters = 0
-    for width in sorted(set(record.t_fwhm)):
+    for group, width in enumerate(sorted(set(record.t_fwhm))):
         kept = [k for k, w in enumerate(record.t_fwhm) if w == width]
         pulse = SimpleNamespace(
             ionized_pairs=[record.pairs[k] for k in kept],
@@ -1266,7 +1266,9 @@ def write_laser_deposit_currents(deposits_path, currents_path, my_d, my_f, plot_
         )
         parts.append(CalCurrentLaser(
             my_d, my_f, pulse, keep_drift_paths=False, diffusion=False, build_histograms=False,
-            gain_clusters_before=clusters, seed=ev_seed, spatial_seed=slice_seed,
+            gain_clusters_before=clusters,
+            seed=ev_seed if group == 0 or ev_seed is None else subprocess_seed(ev_seed, "width", group),
+            spatial_seed=slice_seed,
         ))
         if hasattr(parts[-1], "gain_current"):
             clusters += parts[-1].gain_current.clusters

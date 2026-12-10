@@ -168,7 +168,7 @@ $$\text{ev} = \texttt{event\_seed}(\text{slice\_seed},\ \text{event}), \qquad \t
 | 纯扩散 | `("diffusion",)` | `collect_by_diffusion` 的二维随机游走 |
 | 空间涨落单元 | `derive_seed(spatial_seed, "trap_cell", spatial_variation.seed, i, j, k)` | 单元 $g_c$ 的第一个高斯数 |
 
-`write_induced_currents` 与 `write_laser_currents` 在给定 `seed` 时以它为 `slice_seed`，否则取 `current_seed()`，并在移除已有输出文件之前校验 `slice_seed` 为不超过 `2**63 - 1` 的正整数；`current.h5` 的文件属性 `seed` 与数据集 `event_seed` 以明文 `int64` 记下实际取用的整数。高级用户不调用 `seed_generators`，直接把文件里的 `event_seed` 传给 `CalCurrent(..., seed=ev_seed)` 即可逐位复现该事例。显式传入 `seed` 而省略 `spatial_seed` 时，`spatial_seed` 固定取该 `seed`，不再读取进程全局 `current_seed()`；带空间涨落的单事例复现须显式传 `spatial_seed=文件属性 seed`。
+`write_induced_currents`、`write_laser_currents` 与 `write_laser_deposit_currents` 在给定 `seed` 时以它为作业种子 `slice_seed`，否则取 `current_seed()`，并在移除已有输出文件之前校验 `slice_seed` 为不超过 `2**63 - 1` 的正整数；`current.h5` 的文件属性 `seed` 与数据集 `event_seed` 以明文 `int64` 记下实际取用的整数。高级用户不调用 `seed_generators`，直接把文件里的 `event_seed` 传给 `CalCurrent(..., seed=ev_seed)` 即可逐位复现该事例。激光沉积按宽度升序分组：第 0 组使用事例种子，第 `k >= 1` 组使用 `subprocess_seed(ev_seed, "width", k)`，各组均以作业种子为 `spatial_seed`；复现多宽度事例时须分别按各组种子计算并叠加。显式传入 `seed` 而省略 `spatial_seed` 时，`spatial_seed` 固定取该 `seed`，不再读取进程全局 `current_seed()`；带空间涨落的单事例复现须显式传 `spatial_seed=文件属性 seed`。
 
 ### 内置常数
 
@@ -321,7 +321,7 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 
 `write_laser_deposit_currents(deposits_path, currents_path, my_d, my_f, plot_path=None, *, seed=None)` 从激光的沉积文件（见 [能量沉积](deposit.md)）算电流，写成 `currents_path` 的事例 `0`：
 
-`seed` 是 current 环节种子；未指定时取 `current_seed()`。事例 0 的种子为 `event_seed(seed, 0)`，每个宽度组以该事例种子和环节种子分别作为 `seed` 与 `spatial_seed`。有种子时文件写入 `seed` 属性和 `event_seed` 数据集。
+`seed` 是作业种子；未指定时取 `current_seed()`。事例 0 的种子为 `event_seed(seed, 0)`；按宽度升序排列后，第 0 组用事例种子，第 `k >= 1` 组用 `subprocess_seed(ev_seed, "width", k)`，各组的 `spatial_seed` 均为作业种子。有种子时文件写入 `seed` 属性和 `event_seed` 数据集。
 
 1. **校验输入**：漂移之前直接检查文件里存的数据集。`event`、`count` 各是只含一个整数的一维列（布尔、浮点都不算），分别为 `0` 和正数 $n$；`detector` 与 `x`、`y`、`z`、`t`、`e`、`pairs`、`t_fwhm` 都是长恰为 $n$ 的一维列，后七列是有限的实数（布尔、字符串不算），`pairs` 不为负，`t_fwhm`（s）为正。读不出、缺列、事例号不对（如 `42` 或 `0.5`）、多事例或空事例、列偏长或偏短、含 NaN 或 Inf 时抛出 `ValueError`，信息含文件路径、列名和原因，不漂移也不动目标文件。某列是 HDF5 组时报 `<列名> is not a dataset`，是指向不存在对象的链接时按缺列报。这些检查通过后再用 `read_deposits` 按普通沉积文件读一遍：缺 `generated_events`、`require` 等文件头属性，`detector` 不是字符串列或不是合法 UTF-8 时，同样在漂移前抛出带文件路径的 `ValueError`。
 2. **按宽度分组卷积**：`t_fwhm` 相同的沉积为一组，各组用 `CalCurrentLaser`（`diffusion=False`、`build_histograms=False`）以宽度为该组 `t_fwhm` 的高斯脉冲 `gaussian_pulse(t_fwhm)` 漂移并卷积。单光子群宽度为 $\tau$、双光子群为 $\tau/\sqrt{2}$ 时，两组各用自己的宽度，不用激光组件的名义宽度。各组以 `keep_drift_paths=False` 构造，不留漂移路径（`"local_path"` 增益仍强制保留）。`"local_path"` 增益的 `gain_max_carriers` 管整个事例：后一组接着前面各组已生成的团簇数计数，超出时抛出与单组相同的 `ValueError`，不写目标文件。

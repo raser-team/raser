@@ -52,7 +52,7 @@ $$P(t) = \frac{2\sqrt{\ln 2}}{\sqrt{\pi}\,\text{FWHM}_t}\exp\!\left(-\frac{4\ln 
 - **底面入射（`"direction": "bottom"`）**：光束从底面 $z = l_z$ 沿 $-z$ 方向射入，器件内光路总长 $L = l_z$（$\mu\text{m}$），焦点距入射面距离 $s_{\text{focus}} = l_z - z_{\text{focus}}$，横截面中心位于 $(x_{\text{focus}}, y_{\text{focus}})$，光路距离 $s$ 对应器件坐标 $z = l_z - s$。
 - **侧面入射（`"direction": "edge"`）**：光束从侧面 $x = 0$ 沿 $+x$ 方向射入，器件内光路总长 $L = l_x$（$\mu\text{m}$），焦点距入射面距离 $s_{\text{focus}} = x_{\text{focus}}$，横截面中心位于 $(y_{\text{focus}}, z_{\text{focus}})$，主要扫描光束所在的深度 `fz_rel`（或沿光束方向的焦深 `fx_rel`）。
 
-每个作业只有一个激光脉冲，即事例 `0`；同一焦点位置的不同种子作业初始载流子分布相同；开启随机俘获时，感应电流也随种子变化。`current` 环节将种子传给电流计算，`current.h5` 记录环节种子 `seed` 和事例种子 `event_seed`。`"TPA"` 模式下单光子群与双光子群分别按各自的 `t_fwhm`（$\text{FWHM}_t$ 与 $\text{FWHM}_t / \sqrt{2}$）由 `write_laser_deposit_currents` 卷积后叠加到同一时间轴。局限：`write_laser_deposit_currents` 调用 `CalCurrentLaser` 时固定传入 `diffusion=False` 关闭载流子热扩散；不计入高密度光生载流子对局部电场的等离子体屏蔽效应。
+每个作业只有一个激光脉冲，即事例 `0`；同一焦点位置的不同种子作业初始载流子分布相同；开启随机俘获或 `trapping_model.spatial_variation.enabled` 时，感应电流也随种子变化。`current` 环节将种子传给电流计算，`current.h5` 记录作业种子 `seed` 和事例种子 `event_seed`。`"TPA"` 模式下单光子群与双光子群分别按各自的 `t_fwhm`（$\text{FWHM}_t$ 与 $\text{FWHM}_t / \sqrt{2}$）由 `write_laser_deposit_currents` 卷积后叠加到同一时间轴。局限：`write_laser_deposit_currents` 调用 `CalCurrentLaser` 时固定传入 `diffusion=False` 关闭载流子热扩散；不计入高密度光生载流子对局部电场的等离子体屏蔽效应。
 
 ### 代码执行步骤与内置常数
 

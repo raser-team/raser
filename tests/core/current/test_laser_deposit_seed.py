@@ -10,7 +10,7 @@ from raser.core.current.currents import read_currents, read_sparse_currents
 from raser.core.deposit.deposits import Deposits, EventDeposits, write_deposits
 from raser.core.device.build_device import Detector
 from raser.core.field.simple import AnalyticPlanarField
-from raser.core.seeding import event_seed
+from raser.core.seeding import event_seed, subprocess_seed
 
 
 class IrradiatedField(AnalyticPlanarField):
@@ -32,11 +32,14 @@ class IrradiatedField(AnalyticPlanarField):
 def test_laser_deposit_currents_follow_and_record_seed(tmp_path, monkeypatch):
     monkeypatch.setattr(seeding, "_job_seed", None)
     seeds = []
+    charges = []
     original = cal_current.CalCurrentLaser
 
     def record_seeds(*args, **kwargs):
         seeds.append((kwargs["seed"], kwargs["spatial_seed"]))
-        return original(*args, **kwargs)
+        part = original(*args, **kwargs)
+        charges.append(part.sparse_charge.copy())
+        return part
 
     monkeypatch.setattr(cal_current, "CalCurrentLaser", record_seeds)
     device = Detector("ITk-md8")
@@ -59,7 +62,7 @@ def test_laser_deposit_currents_follow_and_record_seed(tmp_path, monkeypatch):
                     [160.0, 160.0],
                     [0.0, 0.0],
                     [0.0, 0.0],
-                    pairs=[120.0, 80.0],
+                    pairs=[120.0, 120.0],
                     t_fwhm=[100e-12, 200e-12],
                 )
             ],
@@ -72,7 +75,8 @@ def test_laser_deposit_currents_follow_and_record_seed(tmp_path, monkeypatch):
         return path, read_sparse_currents(path), read_currents(path)
 
     path, first, dense = run("first.h5", seed=17)
-    assert seeds == [(event_seed(17, 0), 17)] * 2
+    assert not np.array_equal(charges[0], charges[1])
+    assert seeds == [(event_seed(17, 0), 17), (subprocess_seed(event_seed(17, 0), "width", 1), 17)]
     _, repeat, _ = run("repeat.h5", seed=17)
     _, other, _ = run("other.h5", seed=18)
     np.testing.assert_array_equal(first.events[0].current, repeat.events[0].current)
