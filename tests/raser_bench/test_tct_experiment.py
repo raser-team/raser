@@ -147,7 +147,11 @@ def test_a_pulse_runs_the_chain_and_one_below_the_trigger_records_no_event(
     monkeypatch.setattr(workflow, "_commit", lambda: "abc123")
     monkeypatch.setitem(sys.modules, "raser.core.seeding", SimpleNamespace(seed_generators=lambda seed: None))
     monkeypatch.setattr(
-        workflow, "_own_process", lambda flow, kw, words: workflow._run_job(flow, {**kw, "job_dir": words[-1]})
+        workflow,
+        "_own_process",
+        lambda flow, kw, words: workflow._run_job(
+            flow, {**kw, "job_dir": words[-1], "generation": words[words.index("--generation") + 1]}
+        ),
     )
     monkeypatch.setattr(LaserInjection, "draw_nocarrier3D", lambda self, path: None)
     monkeypatch.setattr(LaserInjection, "draw_nocarrier2D", lambda self, path: None)

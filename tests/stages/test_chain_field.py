@@ -33,7 +33,11 @@ def experiment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, signal_config) -
     monkeypatch.setattr("raser.core.seeding.seed_generators", lambda seed: None)
     # the job of each point runs here, not in a process of its own
     monkeypatch.setattr(
-        workflow, "_own_process", lambda flow, kwargs, words: workflow._run_job(flow, {**kwargs, "job_dir": words[-1]})
+        workflow,
+        "_own_process",
+        lambda flow, kwargs, words: workflow._run_job(
+            flow, {**kwargs, "job_dir": words[-1], "generation": words[words.index("--generation") + 1]}
+        ),
     )
     ran: list[str] = []
     seeds: list[tuple[str, str, int]] = []  # slice, point folder, the seed it ran with

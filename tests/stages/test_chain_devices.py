@@ -41,7 +41,11 @@ def two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setattr(workflow, "device_json", lambda name: {"det_name": name, "bias": {"voltage": 100.0}})
     monkeypatch.setattr("raser.core.seeding.seed_generators", lambda seed: None)
     monkeypatch.setattr(
-        workflow, "_own_process", lambda flow, kwargs, words: workflow._run_job(flow, {**kwargs, "job_dir": words[-1]})
+        workflow,
+        "_own_process",
+        lambda flow, kwargs, words: workflow._run_job(
+            flow, {**kwargs, "job_dir": words[-1], "generation": words[words.index("--generation") + 1]}
+        ),
     )
     ran: list[str] = []
     node = tmp_path / "fields" / "field" / "nodes" / "aaaaaaaaaaaa"
@@ -1130,7 +1134,11 @@ def waiting_on_field(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[st
     monkeypatch.setattr(workflow, "device_json", lambda name: {"det_name": name, "bias": {"voltage": 100.0}})
     monkeypatch.setattr("raser.core.seeding.seed_generators", lambda seed: None)
     monkeypatch.setattr(
-        workflow, "_own_process", lambda flow, kwargs, words: workflow._run_job(flow, {**kwargs, "job_dir": words[-1]})
+        workflow,
+        "_own_process",
+        lambda flow, kwargs, words: workflow._run_job(
+            flow, {**kwargs, "job_dir": words[-1], "generation": words[words.index("--generation") + 1]}
+        ),
     )
 
     def never_ready(options, files):

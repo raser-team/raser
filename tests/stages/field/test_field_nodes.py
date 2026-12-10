@@ -726,7 +726,11 @@ def test_the_view_of_an_experiment_links_the_field_node_of_each_point_and_names_
     monkeypatch.setattr(workflow, "device_json", lambda name: {"det_name": name, "bias": {"voltage": 200.0}})
     monkeypatch.setattr("raser.core.seeding.seed_generators", lambda seed: None)
     monkeypatch.setattr(
-        workflow, "_own_process", lambda flow, kwargs, words: workflow._run_job(flow, {**kwargs, "job_dir": words[-1]})
+        workflow,
+        "_own_process",
+        lambda flow, kwargs, words: workflow._run_job(
+            flow, {**kwargs, "job_dir": words[-1], "generation": words[words.index("--generation") + 1]}
+        ),
     )
     fields = {}
     for voltage in (100, 300):
