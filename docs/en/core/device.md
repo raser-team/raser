@@ -193,7 +193,7 @@ The device file has no `mesh` section: geometry (layer thicknesses, materials, a
 | --- | --- |
 | `3D-LGAD` | Si `lgad_pixel` device; the Liu Manwen group (IMECAS) 3D detector in 8-inch CMOS-compatible processing on $30\ \mu\text{m}$ epitaxial silicon (M. Liu et al., `arXiv:2412.13016`; H. Ji, M. Liu et al., `arXiv:2510.10031`), field imported from Sentaurus TCAD |
 | `3d_column_series` | Si `3D_column_series` device |
-| `AlGaN_GaN_HEMT_TRANSPORT_V1` | GaN `planar` device; transport-model verification fixture (not a measured radiation detector), see [`apps/hemt`](../apps/hemt.md) |
+| `AlGaN_GaN_HEMT_TRANSPORT_V1` | GaN `planar` device; transport-model verification fixture (not a measured radiation detector), mobilities from H.-T. Kwak et al., *Appl. Sci.* 8, 974 (2018), doi:[10.3390/app8060974](https://doi.org/10.3390/app8060974), Table 2, polarization and bands from Ambacher et al. 1999/2000, see [`apps/hemt`](../apps/hemt.md) |
 | `SCIPP-DJ-LGAD-1D` | Si `lgad` device, 1D SCIPP DJ-LGAD with a default reverse bias of `+300 V` on the top electrode. See [device components](../components/device.md#built-in-components) for the gain-layer parameters and calculation results |
 | `HEPHY-SiC-AC-LGAD` | SiC `lgadstrip` device; AC-LGAD design extrapolated from the HEPHY Vienna / IMB-CNM 4H-SiC DC-LGAD layer stack (S. Onder et al., `arXiv:2510.14531`) |
 | `HPK-Si-LGAD` | Si `lgad` device |
