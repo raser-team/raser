@@ -70,7 +70,7 @@ When the underlying filesystem does not support `flock` (the system call returns
 warning: <lock_file> cannot be locked here (No locks available): nothing keeps another command off it
 ```
 
-This means the network filesystem hosting the experiment directory does not support file locks, leaving concurrent writes unprotected. In that case, avoid issuing concurrent write commands to the same experiment manually; use read-only `raser status` or `--dry-run` to check progress.
+This means the network filesystem hosting the experiment directory does not support file locks, leaving concurrent writes unprotected. In that case, avoid issuing concurrent write commands to the same experiment manually; use `raser status` or `--dry-run` to check progress. `raser status` removes the submission records of jobs the scheduler confirms have left the cluster.
 
 ### Cluster Submission and Host Submission Queue
 

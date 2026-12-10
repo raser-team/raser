@@ -70,7 +70,7 @@ raser signal HPK-Si-PiN -s 2 --seed 1
 warning: <锁文件> cannot be locked here (No locks available): nothing keeps another command off it
 ```
 
-原因是实验目录所在的网络文件系统不支持文件锁，并发写入失去保护。此时需人工避免同时向同一实验发起写命令；查进度改用只读的 `raser status` 或 `--dry-run`。
+原因是实验目录所在的网络文件系统不支持文件锁，并发写入失去保护。此时需人工避免同时向同一实验发起写命令；可以用 `raser status` 或 `--dry-run` 查看进度。`raser status` 会删除调度器确认已离开集群的作业提交记录。
 
 ### 集群提交与宿主机提交队列
 

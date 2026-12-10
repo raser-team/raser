@@ -1,6 +1,7 @@
 """raser status [path]: how far the jobs of every point are, from the marks,
 logs and locks the runs left, for an experiment folder or for every
-experiment of a project. It reads; it writes nothing."""
+experiment of a project. It removes submission records when the scheduler
+confirms that their jobs have left the cluster."""
 
 from __future__ import annotations
 
