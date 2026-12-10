@@ -171,6 +171,7 @@ def draw_profile(x, curves, ylabel, path, name, *suffixes, log=False, boundaries
 
 PROFILE_POINTS = 400  # points of a profile line
 SLICE_POINTS = 200  # points of a 3D slice along each of its two directions
+SLICE_EQUAL_ASPECT_LIMIT = 4.0  # slices with aspect <= this use equal axis scales
 PAIRS_PER_CHUNK = 2_000_000  # point-element pairs judged at once
 INSIDE_TOLERANCE = 1e-9  # barycentric coordinates down to this below 0 are inside
 
@@ -441,6 +442,13 @@ def draw_field_map(points, elements, values, axes, label, path, name, *suffixes,
     colorbar.set_label(label)
     surface.set_xlabel(_axis_label("x"))
     surface.set_ylabel(_axis_label(vertical))
+    vertical_index = axes.index(vertical)
+    dx = float(np.ptp(points[:, horizontal]))
+    dy = float(np.ptp(points[:, vertical_index]))
+    if set(axes) == {"x", "y"} or (
+        dx > 0.0 and dy > 0.0 and max(dx, dy) / min(dx, dy) <= SLICE_EQUAL_ASPECT_LIMIT
+    ):
+        surface.set_aspect("equal", adjustable="box")
 
     for axis, (_, start, end, along) in zip(
         (first, second), profile_positions(axes, points, electrode)
