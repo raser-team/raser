@@ -49,4 +49,5 @@ def currents(kwargs):
         my_d,
         solved(my_d, kwargs),
         plots(kwargs, "current"),
+        seed=kwargs.get("seed"),
     )

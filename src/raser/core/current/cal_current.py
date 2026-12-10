@@ -1236,7 +1236,7 @@ def laser_event(deposits_path):
     return SimpleNamespace(**{name: columns[name].tolist() for name in numbers})
 
 
-def write_laser_deposit_currents(deposits_path, currents_path, my_d, my_f, plot_path=None):
+def write_laser_deposit_currents(deposits_path, currents_path, my_d, my_f, plot_path=None, *, seed=None):
     """Drift the groups of pairs of a laser deposit file (`laser_event`)
     in the field, without diffusion, and write the currents they induce to
     the currents file as its event 0.
@@ -1249,10 +1249,14 @@ def write_laser_deposit_currents(deposits_path, currents_path, my_d, my_f, plot_
     drawn there; the currents file replaces one an earlier start left only
     once it is written and drawn whole.
     """
+    slice_seed = as_positive_seed(seed, max_value=MAX_INT64) if seed is not None else current_seed()
+    if slice_seed is not None:
+        slice_seed = as_positive_seed(slice_seed, max_value=MAX_INT64)
+    ev_seed = None if slice_seed is None else event_seed(slice_seed, 0)
     record = laser_event(deposits_path)
     parts = []
     clusters = 0
-    for width in sorted(set(record.t_fwhm)):
+    for group, width in enumerate(sorted(set(record.t_fwhm))):
         kept = [k for k, w in enumerate(record.t_fwhm) if w == width]
         pulse = SimpleNamespace(
             ionized_pairs=[record.pairs[k] for k in kept],
@@ -1263,6 +1267,8 @@ def write_laser_deposit_currents(deposits_path, currents_path, my_d, my_f, plot_
         parts.append(CalCurrentLaser(
             my_d, my_f, pulse, keep_drift_paths=False, diffusion=False, build_histograms=False,
             gain_clusters_before=clusters,
+            seed=ev_seed if group == 0 or ev_seed is None else subprocess_seed(ev_seed, "width", group),
+            spatial_seed=slice_seed,
         ))
         if hasattr(parts[-1], "gain_current"):
             clusters += parts[-1].gain_current.clusters
@@ -1296,10 +1302,13 @@ def write_laser_deposit_currents(deposits_path, currents_path, my_d, my_f, plot_
     current = on_one_axis(lambda part: part.sparse_current)
     event = SparseEventCurrents(
         0, t0, n_bin, index, current, charge,
-        *(sum(getattr(part, name) for part in parts) for name in ("pairs", "sensitive_pairs", "carriers_without_field")),
+        sum(part.pairs for part in parts),
+        sensitive_pairs=sum(part.sensitive_pairs for part in parts),
+        carriers_without_field=sum(part.carriers_without_field for part in parts),
+        event_seed=ev_seed,
     )
     with replacing(currents_path) as written:
-        append_sparse_currents(written, first.electrodes, first.t_bin, event)
+        append_sparse_currents(written, first.electrodes, first.t_bin, event, seed=slice_seed)
         if plot_path is not None:
             os.makedirs(plot_path, exist_ok=True)
             from . import draw
