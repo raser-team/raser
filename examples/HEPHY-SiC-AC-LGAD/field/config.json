@@ -1,0 +1,9 @@
+{
+  "workflow": "field",
+  "device": "HEPHY-SiC-AC-LGAD",
+  "set": {
+    "irradiation_flux": null,
+    "mode": "full"
+  },
+  "scan": {}
+}

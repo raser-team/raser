@@ -18,19 +18,20 @@ WIDTH_UM = 420.0
 
 def _taken(
     monkeypatch: pytest.MonkeyPatch, device_dict: dict, read_out_contact: list[dict]
-) -> list[tuple[list[dict], dict | None]]:
-    """The electrodes and the pitch the stage hands to the field of a device."""
-    given: list = []
+) -> list[tuple[list[dict], dict[str, float], dict[str, int]]]:
+    """The electrodes and geometry the stage hands to the field loader."""
+    given: list[tuple[list[dict], dict[str, float], dict[str, int]]] = []
 
-    def field(name, voltage, electrodes, **kwargs):
-        given.append((electrodes, kwargs["pitch"]))
+    def field(name, voltage, electrodes, *, pitch, electrode_counts, **kwargs):
+        given.append((electrodes, pitch, electrode_counts))
         return "field"
 
     monkeypatch.setattr("raser.stages.current.devfield.DevsimField", field)
     monkeypatch.setattr("raser.stages.current.folder_of", lambda kwargs: "folder")
     device = SimpleNamespace(
         device="d", voltage=200.0, read_out_contact=read_out_contact, irradiation_flux=0.0,
-        bound={}, device_dict=device_dict, p_x=50.0, p_y=50.0, x_ele_num=1, y_ele_num=1,
+        bound={}, device_dict=device_dict, l_x=300.0, l_y=100.0,
+        p_x=20.0, p_y=100.0, x_ele_num=15, y_ele_num=1,
     )  # fmt: skip
 
     assert current.solved(device, {}) == "field"
@@ -46,9 +47,7 @@ def test_the_field_of_a_device_with_a_resistive_layer_is_the_one_of_the_contact_
         [{"name": "node", "x_span": 0}],
     )
 
-    # the weighting potential of the layer covers the whole contact, so there
-    # is no pitch of a row of electrodes to check it against
-    assert given == [([{"name": "top"}], None)]
+    assert given == [([{"name": "top"}], {"x": 300.0, "y": 100.0}, {"x": 1, "y": 1})]
 
 
 def test_the_field_of_a_device_without_one_is_the_one_of_its_readout_contacts(
@@ -56,7 +55,9 @@ def test_the_field_of_a_device_without_one_is_the_one_of_its_readout_contacts(
 ) -> None:
     listed = [{"name": "a"}, {"name": "b"}]
 
-    assert _taken(monkeypatch, {}, listed) == [(listed, {"x": 50.0, "y": 50.0})]
+    assert _taken(monkeypatch, {}, listed) == [
+        (listed, {"x": 20.0, "y": 100.0}, {"x": 15, "y": 1})
+    ]
 
 
 def _cross_section(folder: Path) -> None:
@@ -96,7 +97,7 @@ def test_the_2d_field_of_a_resistive_layer_is_loaded(
         device="d", voltage=VOLTAGE, read_out_contact=[{"name": "node", "x_span": 0, "y_span": 0}],
         irradiation_flux=0.0, bound={"x": (0.0, WIDTH_UM), "y": (0.0, WIDTH_UM), "z": (0.0, DEPTH_UM)},
         device_dict={"resistive_layer": {"contact": "top"}},
-        p_x=120.0, p_y=120.0, x_ele_num=3, y_ele_num=1,
+        l_x=WIDTH_UM, l_y=WIDTH_UM, p_x=120.0, p_y=120.0, x_ele_num=3, y_ele_num=1,
     )  # fmt: skip
 
     field = current.solved(device, {})

@@ -351,13 +351,13 @@ def test_a_shared_field_leaves_an_empty_config_or_a_broken_link_as_it_is(
 def test_an_example_without_a_field_gets_its_field_in_work(
     work: Path, started: list[dict[str, Any]]
 ) -> None:
-    # examples/HEPHY-SiC-AC-LGAD has a signal and no field: before the fix
-    # the field was the project examples/HEPHY-SiC-AC-LGAD.
+    # Only the signal of the example is copied, for an example with a signal
+    # and no field: before the fix the field was the project of that example.
     from raser.supports import paths
 
     name = "HEPHY-SiC-AC-LGAD"
     example = paths.examples_root() / name
-    shutil.copytree(EXAMPLES_ROOT / name, example)
+    shutil.copytree(EXAMPLES_ROOT / name / "signal", example / "signal")
     before = sorted(path.relative_to(example) for path in example.rglob("*"))
 
     assert main(["field", name]) == 0

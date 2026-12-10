@@ -163,6 +163,8 @@ Three-region depth doping profile of `HPK-Si-PiN`: `0–1 um` at the surface is 
 
 Drawn by `raser field HPK-Si-PiN`: the `plots/doping.png` in the field node.
 
+The two-dimensional field of `HEPHY-SiC-AC-LGAD` uses a lateral mesh spacing of $20\ \mu\text{m}$, equal to the RC node pitch. The doping varies with depth, and the top and bottom DC contacts span the full device width. For a standalone solve, `raser field HEPHY-SiC-AC-LGAD` reads the example's `field/config.json` and takes the default bias from the device file.
+
 ### `deposit` Stage (`stages/deposit`, `core/deposit`)
 
 `GeneralDetectorConstruction` (`detector_construction.py`) reads `l_x`, `l_y`, `l_z` (in `um`) and `material` (supporting `"Si"`, `"SiC"`, `"Diamond"`) to build a box solid named `"Device"` at the center of the Geant4 world spanning $x \in [-l_x/2, l_x/2]$, $y \in [-l_y/2, l_y/2]$, $z \in [0, l_z]$, with the origin at the center of the top face (see [`deposit.md`](deposit.md) for details). Straight-line minimum-ionizing tracks (`mip_deposits`), laser injection (`LaserInjection`), and ionization pair conversion (`ionized_pairs`) likewise read these four keys to determine device spatial bounds, material mean ionization energy, Fano factor, and interband absorption coefficient table.

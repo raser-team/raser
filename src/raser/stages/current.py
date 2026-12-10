@@ -16,14 +16,16 @@ def solved(my_d, kwargs):
     flux = my_d.irradiation_flux
     if kwargs.get("irradiation_flux") is not None:
         flux = float(kwargs["irradiation_flux"])
+    electrodes = my_d.read_out_contact
+    pitch = {"x": my_d.p_x, "y": my_d.p_y}
+    electrode_counts = {"x": my_d.x_ele_num, "y": my_d.y_ele_num}
     if "resistive_layer" in my_d.device_dict:
         # the weighting potential of a resistive layer is that of its whole
         # contact, not of one cell of a row of electrodes
         electrodes = [{"name": my_d.device_dict["resistive_layer"]["contact"]}]
-        pitch = None
-    else:
-        electrodes = my_d.read_out_contact
-        pitch = {"x": my_d.p_x, "y": my_d.p_y}
+        # The field sees the whole resistive contact as one electrode.
+        pitch = {"x": my_d.l_x, "y": my_d.l_y}
+        electrode_counts = {"x": 1, "y": 1}
     with field_project(kwargs):
         directory = folder_of(kwargs)
     return devfield.DevsimField(
@@ -35,7 +37,7 @@ def solved(my_d, kwargs):
         field_directory=directory,
         interpolation_bins=my_d.device_dict.get("field_interpolation_bins"),
         pitch=pitch,
-        electrode_counts={"x": my_d.x_ele_num, "y": my_d.y_ele_num},
+        electrode_counts=electrode_counts,
     )
 
 
