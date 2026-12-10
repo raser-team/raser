@@ -352,10 +352,13 @@ def test_a_stage_command_on_an_application_with_a_device_omits_the_device_from_j
         assert device not in submitted[0][1]
 
 
+@pytest.mark.parametrize("relative", [False, True], ids=["absolute-work", "relative-work"])
 @pytest.mark.parametrize("app", ["bmos", "cflm"])
 def test_a_stage_command_on_an_application_looks_for_its_field_in_its_device_project(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, app: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, app: str, relative: bool
 ) -> None:
+    # A relative RASER_WORK_PATH names the work/ of the folder the command is
+    # given in, also after the command moves into the experiment folder.
     work = tmp_path / "work"
     examples = tmp_path / "examples"
     (examples / "NJU-PiN").mkdir(parents=True)
@@ -363,7 +366,8 @@ def test_a_stage_command_on_an_application_looks_for_its_field_in_its_device_pro
     experiment.mkdir(parents=True)
     shutil.copyfile(EXAMPLES / app / "config.json", experiment / "config.json")
 
-    monkeypatch.setenv("RASER_WORK_PATH", str(work))
+    monkeypatch.setenv("RASER_WORK_PATH", "work" if relative else str(work))
+    target = f"work/{app}" if relative else str(experiment)
     monkeypatch.delenv("RASER_PROJECT_PATH", raising=False)
     monkeypatch.delenv("RASER_COMPONENT_PATH", raising=False)
     monkeypatch.chdir(tmp_path)
@@ -401,15 +405,14 @@ def test_a_stage_command_on_an_application_looks_for_its_field_in_its_device_pro
     monkeypatch.setattr(stage_commands, "WORKFLOWS", patched_workflows)
     monkeypatch.setattr(field, "WORKFLOWS", patched_workflows)
 
-    assert main(["current", str(experiment), "--seed", "1"]) == 0
+    assert main(["current", target, "--seed", "1"]) == 0
 
     expected_device_project = (work / "NJU-PiN").resolve()
     assert seen_field_projects
     assert set(seen_field_projects) == {expected_device_project}
-    assert seen_current_field_projects
-    if app == "bmos":
-        assert set(seen_current_field_projects) == {str(expected_device_project)}
+    assert len(seen_current_field_projects) == (24 if app == "cflm" else 1)
+    assert set(seen_current_field_projects) == {str(expected_device_project)}
 
     seen_field_projects.clear()
-    assert main(["field", str(experiment)]) == 0
+    assert main(["field", target]) == 0
     assert seen_field_projects == [expected_device_project]

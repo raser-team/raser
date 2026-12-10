@@ -125,6 +125,15 @@ def _environment(name: str, value: str | None):
 
 
 @contextmanager
+def fixed_work_root():
+    """Holds work_root() at the absolute folder it names now: a relative
+    RASER_WORK_PATH, or the work/ of the current folder of an installed
+    package, stays where it was when the current folder changes inside."""
+    with _environment("RASER_WORK_PATH", str(work_root().absolute())):
+        yield
+
+
+@contextmanager
 def project_root_context(
     project_path_value: str | os.PathLike | None,
     component_apps: tuple[str, ...] = (),

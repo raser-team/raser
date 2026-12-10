@@ -19,6 +19,7 @@ from raser.lifecycle.workflow import of_run
 from raser.lifecycle.workflow import read_config
 from raser.lifecycle.workflow import run_arguments
 from raser.stages import chain
+from raser.supports.paths import fixed_work_root
 from raser.supports.paths import project_of
 from raser.supports.paths import project_root_context
 
@@ -147,7 +148,7 @@ def run(stage, kwargs):
                 else [*argv[: at + 1], str(folder), *argv[at + 1 :]]
             )
     here = os.getcwd()
-    with project_root_context(project, components):
+    with project_root_context(project, components), fixed_work_root():
         if folder.is_dir():
             os.chdir(folder)  # the experiment of this folder, wherever it is
         try:

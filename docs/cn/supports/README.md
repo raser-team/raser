@@ -110,6 +110,7 @@ Memory increase: RSS = 1.50 MB, VMS = 0.00 MB
    - 计算目标项目路径字符串：`project_path_value is None` 时取 `project = None`，否则取 `project = str(project_path_value)`；
    - 计算附加组件路径字符串：若 `component_apps` 为空，取 `components = None`；若 `component_apps` 非空，按顺序生成 `roots = [str(app_component_root(app)) for app in component_apps]`，读取原环境变量 `previous = os.environ.get("RASER_COMPONENT_PATH")`，当 `previous` 非空时将其追加到 `roots` 末尾，再令 `components = os.pathsep.join(roots)`；
    - 嵌套进入 `_environment("RASER_PROJECT_PATH", project)` 与 `_environment("RASER_COMPONENT_PATH", components)`：当传入值 `value is None` 时保持 `os.environ` 原样，直接 `yield`；当 `value is not None` 时保存进入前的 `previous = os.environ.get(name)` 并设 `os.environ[name] = value`，在 `finally` 块中，若 `previous is None` 则调用 `os.environ.pop(name, None)` 移除该变量，否则恢复 `os.environ[name] = previous`。
+5. **固定工作区根目录（`fixed_work_root()`）**：进入时取 `work_root().absolute()`，经 `_environment("RASER_WORK_PATH", ...)` 在上下文内写成这个绝对路径，退出时恢复原值。相对的 `RASER_WORK_PATH` 和包安装模式下当前目录的 `work/` 由此按进入时的当前目录算定，上下文内切换当前目录后 `work_root()`、`project_of()` 仍指向同一处。环节命令在切到实验文件夹之前进入它（见[仿真环节（`stages`）](../stages/README.md#环节命令的执行)）。
 
 ### 组件搜索优先级与文件定位
 
@@ -207,7 +208,7 @@ Memory increase: RSS = 1.50 MB, VMS = 0.00 MB
 
 ### 源文件分工
 
-- `src/raser/supports/paths.py`：定义 `PACKAGE_ROOT`、`REPO_ROOT`、`DEFAULT_COMPONENT_ROOT`；实现源码树判定（`source_tree`）、工作区与项目根目录解析（`default_work_root`、`work_root`、`project_root`、`project_path`、`infer_project_root`，按名字找 project 的 `examples_root`、`named_projects`、`project_of`）、环境变量上下文管理器（`project_root_context`、`_environment`）、组件与测试、应用包内文件路径定位（`component_roots`、`app_component_root`、`app_component_roots`、`app_file_path`、`component_candidates`、`component_path`、`optional_component_path`、`component_file_path`）以及模块工作目录推导（`module_work_name`、`module_work_path`）。
+- `src/raser/supports/paths.py`：定义 `PACKAGE_ROOT`、`REPO_ROOT`、`DEFAULT_COMPONENT_ROOT`；实现源码树判定（`source_tree`）、工作区与项目根目录解析（`default_work_root`、`work_root`、`project_root`、`project_path`、`infer_project_root`，按名字找 project 的 `examples_root`、`named_projects`、`project_of`）、环境变量上下文管理器（`project_root_context`、`fixed_work_root`、`_environment`）、组件与测试、应用包内文件路径定位（`component_roots`、`app_component_root`、`app_component_roots`、`app_file_path`、`component_candidates`、`component_path`、`optional_component_path`、`component_file_path`）以及模块工作目录推导（`module_work_name`、`module_work_path`）。
 - `src/raser/supports/output.py`：实现项目内相对路径片段校验（`_relative_parts`）、带归属者的项目内路径构造（`owned_path`）、兼容旧调用的模块输出目录创建（`output`）、按需目录创建（`create_path`）以及限制在项目根目录之内的单文件删除（`delete_file`）。
 - `src/raser/supports/dependency.py`：定义缺失依赖异常 `MissingDependency`，以及 PyROOT 模块名集合 `ROOT_MODULES` 和预构造异常实例 `ROOT_MISSING`。
 - `src/raser/supports/process.py`：维护模块级清理回调列表 `_callbacks`，提供去重注册函数 `at_process_end` 和后进先出清理函数 `close`。
@@ -234,7 +235,7 @@ Memory increase: RSS = 1.50 MB, VMS = 0.00 MB
 
 | 选项或键 | 默认值 | 单位 | 含义 |
 | --- | --- | --- | --- |
-| `RASER_WORK_PATH` | 未设置（回退到 `default_work_root()`：源码树下为 `<REPO_ROOT>/work`，包安装模式下为当前工作目录下的 `work`） | 无 | 工作区根目录路径，由 `work_root()` 读取；设置后直接按 `Path(RASER_WORK_PATH)` 解析 |
+| `RASER_WORK_PATH` | 未设置（回退到 `default_work_root()`：源码树下为 `<REPO_ROOT>/work`，包安装模式下为当前工作目录下的 `work`） | 无 | 工作区根目录路径，由 `work_root()` 读取；设置后直接按 `Path(RASER_WORK_PATH)` 解析；`fixed_work_root()` 在上下文内临时把它改写成绝对路径并在退出时恢复 |
 | `RASER_PROJECT_PATH` | 未设置（`project_root()` 回退到 `Path.cwd()`） | 无 | 当前项目根目录路径，由 `project_root()` 和 `infer_project_root()` 读取；设置且非空时 `infer_project_root()` 直接采用它；`project_root_context()` 在上下文内临时覆盖并在退出时恢复该变量 |
 | `RASER_COMPONENT_PATH` | `""` | 无 | 附加组件搜索根目录列表，由 `component_roots()` 读取；多个目录用 `os.pathsep`（Linux 与 macOS 上为 `:`，Windows 上为 `;`）分隔，空片段忽略；`project_root_context()` 传入测试或应用列表时会把对应的 `<包根>/<名字>/components` 目录前置到该变量中，退出时恢复原值 |
 
