@@ -2,6 +2,7 @@
     "det_name" : "ITk-md8",
     "det_model" : "planar",
     "material" : "Si",
+    "comment" : "ATLAS ITk MD8 silicon planar diode (component model ITk-md8). The 320 um thickness follows M. Mikestikova et al., arXiv:2504.20755, Section 2.",
 
     "l_x" : 8000,
     "l_y" : 8000,

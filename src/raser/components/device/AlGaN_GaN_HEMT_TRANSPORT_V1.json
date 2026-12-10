@@ -2,7 +2,7 @@
   "det_name": "AlGaN_GaN_HEMT_TRANSPORT_V1",
   "det_model": "planar",
   "material": "GaN",
-  "comment": "Transport-model verification fixture, not a measured radiation detector: an exploratory electron-only 2D drift-diffusion branch with no paper calibration.",
+  "comment": "Transport-model verification fixture, not a measured radiation detector: an exploratory electron-only 2D drift-diffusion branch. The GaN and AlGaN low-field mobilities are the Table 2 values of H.-T. Kwak et al., Appl. Sci. 8, 974 (2018), doi:10.3390/app8060974; the polarization and band parameters are those of O. Ambacher et al., J. Appl. Phys. 85, 3222 (1999), doi:10.1063/1.369664, and 87, 334 (2000), doi:10.1063/1.371866.",
   "l_x": 5000,
   "l_y": 5000,
   "l_z": 2.0,
@@ -201,7 +201,7 @@
     "carrier_statistics": "DEVSIM_Fermi3D_Joyce_Dixon",
     "polarization_spread_nm": 5.0,
     "transport_model": "drift_diffusion_v1",
-    "model_provenance": "Exploratory electron-only 2D drift-diffusion branch; no paper calibration",
+    "model_provenance": "Exploratory electron-only 2D drift-diffusion branch; mobilities from Kwak et al. 2018 Table 2, polarization and band parameters from Ambacher et al. 1999/2000",
     "transport_v1": {
       "mu_n_gan_cm2_Vs": 1000.0,
       "mu_n_algan_cm2_Vs": 300.0,
