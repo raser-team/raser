@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -9,10 +11,16 @@ import pytest
 from raser_app.cflm import PADS
 from raser_app.cflm import WORKFLOW as CFLM
 from raser_bench.signal import WORKFLOW
+from raser.cli.raser import build_parser
 from raser.cli.raser import main
 from raser.lifecycle import jobs
+from raser.lifecycle import workflow as workflow_mod
 from raser.lifecycle.workflow import read_config
 from raser.lifecycle.workflow import written_config
+from raser.stages import chain
+from raser.stages import field
+from raser.stages import stage_commands
+from raser.supports import paths
 from raser.supports.paths import app_component_root
 
 
@@ -297,3 +305,111 @@ def test_gen_takes_the_place_of_the_events_a_job_records_and_both_at_once_are_re
     signal_config(experiment, "HPK-Si-PiN", **{"deposit.generated_per_job": 30, "deposit.events_per_job": 5})
     with pytest.raises(ValueError, match="deposit.events_per_job and deposit.generated_per_job are given at once"):
         main(["dep", "HPK-Si-PiN", "--seed", "2", "-s", "2"])
+
+
+@pytest.mark.parametrize(
+    ("app", "stage_cmd"),
+    [
+        ("bmos", "deposit"),
+        ("bmos", "current"),
+        ("cflm", "current"),
+        ("hbf", "current"),
+    ],
+)
+def test_a_stage_command_on_an_application_with_a_device_omits_the_device_from_job_commands(
+    work_root: Path, monkeypatch: pytest.MonkeyPatch, app: str, stage_cmd: str
+) -> None:
+    submitted: list[tuple[tuple[str, ...], list[str], str]] = []
+
+    def capture(prefix, tail, count, *, destination, **kwargs):
+        submitted.append((tuple(prefix), list(tail), destination))
+
+    monkeypatch.setattr(jobs, "run_indexed_jobs", capture)
+    experiment = work_root / app
+    experiment.mkdir(parents=True)
+    shutil.copyfile(EXAMPLES / app / "config.json", experiment / "config.json")
+    device = json.loads((experiment / "config.json").read_text())["device"]
+
+    assert main([stage_cmd, str(experiment), "--seed", "1", "-s", "2"]) == 0
+
+    assert len(submitted) == 1
+    prefix, tail, destination = submitted[0]
+    assert prefix == (app,)
+    assert destination == "."
+    assert device not in tail
+    assert tail[0] == "--job-slices"
+    parsed = vars(build_parser().parse_args([*prefix, *tail, "--job-index", "0"]))
+    assert parsed["_command"] == app
+    assert parsed["_application"] is True
+
+    if app == "bmos" and stage_cmd == "current":
+        submitted.clear()
+        monkeypatch.chdir(experiment)
+        assert main(["cur", "--seed", "2", "-s", "2"]) == 0
+        assert len(submitted) == 1
+        assert submitted[0][0] == ("bmos",)
+        assert submitted[0][2] == "."
+        assert device not in submitted[0][1]
+
+
+@pytest.mark.parametrize("app", ["bmos", "cflm"])
+def test_a_stage_command_on_an_application_looks_for_its_field_in_its_device_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, app: str
+) -> None:
+    work = tmp_path / "work"
+    examples = tmp_path / "examples"
+    (examples / "NJU-PiN").mkdir(parents=True)
+    experiment = work / app
+    experiment.mkdir(parents=True)
+    shutil.copyfile(EXAMPLES / app / "config.json", experiment / "config.json")
+
+    monkeypatch.setenv("RASER_WORK_PATH", str(work))
+    monkeypatch.delenv("RASER_PROJECT_PATH", raising=False)
+    monkeypatch.delenv("RASER_COMPONENT_PATH", raising=False)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(paths, "examples_root", lambda: examples)
+    monkeypatch.setattr(chain, "examples_root", lambda: examples)
+    monkeypatch.setattr(workflow_mod, "_commit", lambda: "abc")
+    monkeypatch.setattr("raser.core.seeding.seed_generators", lambda seed: None)
+
+    node = work / "NJU-PiN" / "field" / "nodes" / "aaaaaaaaaaaa"
+    node.mkdir(parents=True)
+    seen_field_projects: list[Path] = []
+    seen_current_field_projects: list[str | None] = []
+
+    def ready(options, files):
+        seen_field_projects.append(paths.project_root().resolve())
+        return node
+
+    monkeypatch.setattr(field.SHARED, "ready", ready)
+    monkeypatch.setattr(field.SHARED, "stamp", lambda options, files: "aaaaaaaaaaaa")
+
+    build_parser()  # the commands' parsers register their workflows
+    base_flow = workflow_mod.WORKFLOWS[app]
+    stubbed_slices = tuple(
+        piece
+        if piece.name == "field"
+        else replace(
+            piece,
+            run=(lambda opts: seen_current_field_projects.append(chain._of(opts, None).get("_field_project")))
+            if piece.name.startswith("current")
+            else (lambda opts: None),
+        )
+        for piece in base_flow.slices
+    )
+    patched_workflows = {**workflow_mod.WORKFLOWS, app: replace(base_flow, slices=stubbed_slices)}
+    monkeypatch.setattr(stage_commands, "WORKFLOWS", patched_workflows)
+    monkeypatch.setattr(field, "WORKFLOWS", patched_workflows)
+
+    assert main(["current", str(experiment), "--seed", "1"]) == 0
+
+    expected_device_project = (work / "NJU-PiN").resolve()
+    assert seen_field_projects
+    assert set(seen_field_projects) == {expected_device_project}
+    assert seen_current_field_projects
+    if app == "bmos":
+        assert set(seen_current_field_projects) == {str(expected_device_project)}
+
+    seen_field_projects.clear()
+    assert main(["field", str(experiment)]) == 0
+    assert seen_field_projects == [expected_device_project]

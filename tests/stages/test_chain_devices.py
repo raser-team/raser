@@ -1323,3 +1323,35 @@ def test_bench_tested_slot_shared_field_ready_and_start_use_the_same_project_roo
 
     assert cli_raser.main(["field", str(folder)]) == 0
     assert seen == [("ready", home), ("start", home), ("ready", home)]
+
+
+def test_slotted_tested_device_of_an_application_looks_for_its_field_in_its_device_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from raser.stages import field
+    from raser.supports import paths
+
+    work, examples = tmp_path / "work", tmp_path / "examples"
+    (examples / "NJU-PiN").mkdir(parents=True)
+    monkeypatch.setattr(paths, "work_root", lambda: work)
+    monkeypatch.setattr(paths, "examples_root", lambda: examples)
+    monkeypatch.setattr(chain, "work_root", lambda: work)
+    monkeypatch.setattr(chain, "examples_root", lambda: examples)
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(work / "custom_app"))
+
+    seen: list[Path] = []
+
+    def ready(options: Any, files: Any) -> Path | None:
+        seen.append(paths.project_root())
+        return None
+
+    monkeypatch.setattr(field, "ready", ready)
+
+    files = {"Device": {"device": {"det_name": "NJU-PiN"}}, "Ref": {"device": {"det_name": "HPK-Si-PiN"}}}
+    shared = {
+        piece.name: piece
+        for piece in chain.expand({"Device": (None, ["pad_a"]), "Ref": ("HPK-Si-PiN", ["ref"])}, application=True)
+    }["field.Device"].shared
+    assert shared is not None
+    shared.ready({}, files)
+    assert seen == [work / "NJU-PiN"]
