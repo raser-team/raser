@@ -88,6 +88,21 @@ def undepleted_bulk(depth, electrons, holes, net_doping, mu_n, mu_p):
     return float(width.sum()), float((width * mean).sum())
 
 
+def undepleted_intervals(depth, electrons, holes, net_doping, mu_n, mu_p):
+    """The intervals of the undepleted bulk, ascending; the arguments as for `undepleted_bulk`."""
+    order = np.argsort(np.asarray(depth, dtype=float))
+    depth = np.asarray(depth, dtype=float)[order]
+    of_bulk, _ = _of_undepleted_bulk(
+        np.asarray(electrons, dtype=float)[order],
+        np.asarray(holes, dtype=float)[order],
+        np.asarray(net_doping, dtype=float)[order],
+        np.broadcast_to(np.asarray(mu_n, dtype=float), depth.shape)[order],
+        np.broadcast_to(np.asarray(mu_p, dtype=float), depth.shape)[order],
+    )
+    between = of_bulk[:-1] & of_bulk[1:]
+    return [(float(start), float(end)) for start, end in zip(depth[:-1][between], depth[1:][between])]
+
+
 def undepleted_layer_of_mesh(volumes, span, electrons, holes, net_doping, mu_n, mu_p):
     """The bulk of a device of two or three dimensions that is not depleted:
     its mean width [cm] and its resistance times its area [Ohm cm^2].

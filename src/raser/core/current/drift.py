@@ -89,10 +89,12 @@ def max_drift_time_of(my_d, my_f, mobility):
     The key `max_drift_time_ns` [ns] of the device file if it has one, which
     must be a positive finite number. Otherwise `margin` times the longer of
     the times electrons and holes take to drift through the thickness along
-    the depth line at the middle of the device: the sum over points `depth_step`
-    [um] apart of dz / (mobility |E|), the points where |E| is above
-    min_intensity only. Estimates for a field are keyed by mobility,
-    temperature and device dimensions, and logged when calculated.
+    depth lines of the device: the sum over points `depth_step` [um] apart of
+    dz / (mobility |E|), the points where |E| is above min_intensity only. A
+    1D device has one line at its middle; a 2D device samples the middle and
+    the quarter points of x, a 3D device those of x and y (up to 3 x 3), and
+    the largest time of the lines is taken. Estimates for a field are keyed by
+    mobility, temperature and device dimensions, and logged when calculated.
     """
     given = getattr(my_d, "max_drift_time_ns", None)
     if given is not None:
@@ -117,27 +119,33 @@ def max_drift_time_of(my_d, my_f, mobility):
         return estimates[key][1]
     count = math.ceil(my_d.l_z / depth_step)
     dz = my_d.l_z / count
-    x, y = my_d.l_x / 2, my_d.l_y / 2
-    fields, dopings = [], []
-    for k in range(count):
-        z = (k + 0.5) * dz
-        try:
-            field = math.hypot(*my_f.get_e_field(x, y, z))
-        except ValueError:
-            continue
-        if field > min_intensity:  # false for a field that is not a number
-            fields.append(field)
-            dopings.append(float(my_f.get_doping(x, y, z)))
-    if not fields:
+    axes = getattr(my_f, "axes", ("z",))
+    xs = (my_d.l_x / 2,) if len(axes) == 1 else (my_d.l_x / 4, my_d.l_x / 2, 3 * my_d.l_x / 4)
+    ys = (my_d.l_y / 2,) if len(axes) < 3 else (my_d.l_y / 4, my_d.l_y / 2, 3 * my_d.l_y / 4)
+    times = {"electrons": 0.0, "holes": 0.0}
+    for x in xs:
+        for y in ys:
+            fields, dopings = [], []
+            for k in range(count):
+                z = (k + 0.5) * dz
+                try:
+                    field = math.hypot(*my_f.get_e_field(x, y, z))
+                except ValueError:
+                    continue
+                if field > min_intensity:  # false for a field that is not a number
+                    fields.append(field)
+                    dopings.append(float(my_f.get_doping(x, y, z)))
+            if not fields:
+                continue
+            for name, charge in (("electrons", -1), ("holes", 1)):
+                times[name] = max(times[name], 1e-4 * dz * sum(
+                    1.0 / (mobility(my_d.temperature, doping, charge, field) * field)
+                    for field, doping in zip(fields, dopings)
+                ))
+    if not any(times.values()):
         raise ValueError(
             "{} has no field above {} V/cm along its depth at the bias {} V: "
             "give max_drift_time_ns in the device file".format(my_d.det_name, min_intensity, my_d.voltage)
-        )
-    times = {}
-    for name, charge in (("electrons", -1), ("holes", 1)):
-        times[name] = 1e-4 * dz * sum(
-            1.0 / (mobility(my_d.temperature, doping, charge, field) * field)
-            for field, doping in zip(fields, dopings)
         )
     estimate = margin * max(times.values())
     logger.info(

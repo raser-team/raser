@@ -11,6 +11,7 @@ from raser.core.current import drift as drift_module
 from raser.core.current.cal_current import CalCurrent, spread_over_bins
 from raser.core.current.drift import Cluster, advance, drift, e0
 from raser.core.current.drift import induced_charges
+from raser.core.current.drift import max_drift_time_of
 from raser.core.current.drift import surviving, surviving_and_ends
 from raser.core.field.devsim_field import DevsimField
 
@@ -59,6 +60,27 @@ def test_hole_drifts_along_the_field_and_stops_on_the_surface() -> None:
     assert _um_ps(path[1]) == pytest.approx([50.0, 50.0, 28.0, 1030.0])
     assert _um_ps(path[-1]) == pytest.approx([50.0, 50.0, 50.0, 1250.0])
     assert len(path) == 10
+
+
+class _LateralField:
+    """FIELD along z at x = l_x/2, half of FIELD at the quarter points."""
+
+    axes = ("z", "x")
+
+    def get_e_field(self, x, y, z):
+        return 0.0, 0.0, FIELD if abs(x - 50.0) < 1e-9 else 0.5 * FIELD
+
+    def get_doping(self, x, y, z):
+        return 0.0
+
+
+def test_max_drift_time_takes_the_slowest_column_of_a_2d_field() -> None:
+    # The old centre line alone saw FIELD = 1e4 V/cm and estimated 5 ns; the
+    # quarter points at x = 25 and 75 um carry 5e3 V/cm and need 10 ns.
+    estimate = max_drift_time_of(_device(), _LateralField(), _mobility)
+
+    assert estimate == pytest.approx(10.0 * 1e-4 * 0.1 * 500 / (MOBILITY * 0.5 * FIELD))
+    assert estimate == pytest.approx(1e-8)
 
 
 def test_a_carrier_stops_by_time_after_the_longest_drift_it_is_given() -> None:

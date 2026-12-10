@@ -116,9 +116,9 @@ $$\gamma(T) = \frac{\tanh\bigl(\hbar\omega / (2 k T_0)\bigr)}{\tanh\bigl(\hbar\o
 
 $$\alpha(E, T) = \begin{cases} 0, & E \le 10^3\ \text{V/cm} \\ \gamma(T)\,a_{\text{low}}\exp\!\left(-\dfrac{\gamma(T)\,b_{\text{low}}}{E}\right), & 10^3\ \text{V/cm} < E \le E_0 \\ \gamma(T)\,a_{\text{high}}\exp\!\left(-\dfrac{\gamma(T)\,b_{\text{high}}}{E}\right), & E > E_0 \end{cases} \tag{12}$$
 
-2. **Okuto–Crowell 模型（`"Okuto"`，`"Si"` 备选）**：将前因子与临界场表示为相对参考温度 $T_0 = 300.0\ \text{K}$ 的线性温度函数，场强不高于 $1.0\times 10^5\ \text{V/cm}$ 时置零：
+2. **Okuto–Crowell 模型（`"Okuto"`，`"Si"` 备选）**：将前因子与临界场表示为相对参考温度 $T_0 = 300.0\ \text{K}$ 的线性温度函数，场强不高于 $1.0\times 10^4\ \text{V/cm}$ 时置零：原式若在 $1.0\times 10^5\ \text{V/cm}$ 处截零，系数会从零跳变到约 $3.8\times 10^{-6}\ \text{cm}^{-1}$；在 $1.0\times 10^4\ \text{V/cm}$ 处 $\exp(-(b/E)^2)$ 已在 float64 下精确下溢为 $0$，置零处不引入阶跃：
 
-$$\alpha(E, T) = \begin{cases} 0, & E \le 1.0\times 10^5\ \text{V/cm} \\ a\bigl[1 + c(T - T_0)\bigr] E^{\gamma_0} \exp\!\left(-\left(\dfrac{b\bigl[1 + d(T - T_0)\bigr]}{E}\right)^{\delta}\right), & E > 1.0\times 10^5\ \text{V/cm} \end{cases} \tag{13}$$
+$$\alpha(E, T) = \begin{cases} 0, & E \le 1.0\times 10^4\ \text{V/cm} \\ a\bigl[1 + c(T - T_0)\bigr] E^{\gamma_0} \exp\!\left(-\left(\dfrac{b\bigl[1 + d(T - T_0)\bigr]}{E}\right)^{\delta}\right), & E > 1.0\times 10^4\ \text{V/cm} \end{cases} \tag{13}$$
 
 3. **Hatakeyama 模型（`"Hatakeyama"`，`"SiC"` 缺省）**：计入 4H-SiC 六方晶格各向异性，当电场方向偏离 $\langle 0001\rangle$ 晶向朝向 $\langle 11\bar{2}0\rangle$ 晶向夹角为 $\theta$（方向余弦 `along_0001` $= \cos\theta$、`along_1120` $= \sin\theta$）时，由两主轴系数 $(a_{0001}, b_{0001})$ 与 $(a_{1120}, b_{1120})$ 合成有效系数，场强不高于 $10^4\ \text{V/cm}$ 时置零：
 
@@ -150,7 +150,7 @@ $$\alpha_n(E) = \frac{qE}{\epsilon_{in}}\exp\!\Bigl[-\frac{\epsilon_{in}E_R}{(qE
 | --- | --- | --- | --- |
 | `"vanOverstraeten"` | $E_{\text{th}} = 10^3\ \text{V/cm}$（数值下限），$E_0 = 4.0\times 10^5\ \text{V/cm}$，$\hbar\omega = 0.063\ \text{eV}$，$T_0 = 293.0\ \text{K}$ | 电子（`charges < 0`） | $a_{\text{low}} = 7.03\times 10^5\ \text{cm}^{-1}$，$a_{\text{high}} = 7.03\times 10^5\ \text{cm}^{-1}$，$b_{\text{low}} = 1.231\times 10^6\ \text{V/cm}$，$b_{\text{high}} = 1.231\times 10^6\ \text{V/cm}$ |
 | `"vanOverstraeten"` | 同上 | 空穴（`charges > 0`） | $a_{\text{low}} = 1.582\times 10^6\ \text{cm}^{-1}$，$a_{\text{high}} = 6.71\times 10^5\ \text{cm}^{-1}$，$b_{\text{low}} = 2.036\times 10^6\ \text{V/cm}$，$b_{\text{high}} = 1.693\times 10^6\ \text{V/cm}$ |
-| `"Okuto"` | $E_{\text{th}} = 1.0\times 10^5\ \text{V/cm}$，$T_0 = 300.0\ \text{K}$，$\gamma_0 = 1.0$，$\delta = 2.0$ | 电子（`charges < 0`） | $a = 0.426\ \text{V}^{-1}$，$b = 4.81\times 10^5\ \text{V/cm}$，$c = 3.05\times 10^{-4}\ \text{K}^{-1}$，$d = 6.86\times 10^{-4}\ \text{K}^{-1}$ |
+| `"Okuto"` | $E_{\text{th}} = 1.0\times 10^4\ \text{V/cm}$，$T_0 = 300.0\ \text{K}$，$\gamma_0 = 1.0$，$\delta = 2.0$ | 电子（`charges < 0`） | $a = 0.426\ \text{V}^{-1}$，$b = 4.81\times 10^5\ \text{V/cm}$，$c = 3.05\times 10^{-4}\ \text{K}^{-1}$，$d = 6.86\times 10^{-4}\ \text{K}^{-1}$ |
 | `"Okuto"` | 同上 | 空穴（`charges > 0`） | $a = 0.243\ \text{V}^{-1}$，$b = 6.53\times 10^5\ \text{V/cm}$，$c = 5.35\times 10^{-4}\ \text{K}^{-1}$，$d = 5.67\times 10^{-4}\ \text{K}^{-1}$ |
 | `"Hatakeyama"` | $E_{\text{th}} = 10^4\ \text{V/cm}$，$\theta = 4.0^\circ$（`OFF_AXIS_DEG`），$\hbar\omega = 0.19\ \text{eV}$，$T_0 = 300.0\ \text{K}$ | 电子（`charges < 0`） | $a_{0001} = 1.76\times 10^8\ \text{cm}^{-1}$，$a_{1120} = 2.10\times 10^7\ \text{cm}^{-1}$，$b_{0001} = 3.30\times 10^7\ \text{V/cm}$，$b_{1120} = 1.70\times 10^7\ \text{V/cm}$ |
 | `"Hatakeyama"` | 同上 | 空穴（`charges > 0`） | $a_{0001} = 3.41\times 10^8\ \text{cm}^{-1}$，$a_{1120} = 2.96\times 10^7\ \text{cm}^{-1}$，$b_{0001} = 2.50\times 10^7\ \text{V/cm}$，$b_{1120} = 1.60\times 10^7\ \text{V/cm}$ |
@@ -330,7 +330,7 @@ SRH 复合率公式见文献 [1]（第 1.5.4 节）与原始文献 [14]，Hurkx 
 | `ELEMENTARY_CHARGE_C`, `BOLTZMANN_J_PER_K`, `BOLTZMANN_EV_PER_K`, `PLANCK_J_S`, `LIGHT_SPEED_M_S`, `ELECTRON_MASS_KG`, `VACUUM_PERMITTIVITY_F_PER_M`, `VACUUM_PERMITTIVITY_F_PER_CM` | — | — | — | `1.602176634e-19`, `1.380649e-23`, `8.617333262e-5`, `6.62607015e-34`, `2.99792458e8`, `9.1093837015e-31`, `8.8541878128e-12`, `8.8541878128e-14` | $\text{C}$, $\text{J/K}$, $\text{eV/K}$, $\text{J}\cdot\text{s}$, $\text{m/s}$, $\text{kg}$, $\text{F/m}$, $\text{F/cm}$ | `constants.py`，全包共用的 CODATA 2018 基本物理常数（$h$、$c$、$e$、$k$ 为 2019 SI 精确定义）；[field.md](field.md) 的 `create_parameter.py`、`physics_irradiation.py`、`physics_drift_diffusion.py`、`simple.py`、`conductive.py`、`circuit_parameters.py`、`implanted_aluminium.py`、`hemt_solver_2d_transport_v1.py`，[current.md](current.md) 的 `draw.py`、`drift.py`、`diffusion.py`，[analysis.md](analysis.md) 的 `collection.py`，[device.md](device.md) 的 `build_device.py`，[deposit.md](deposit.md) 的 `laser.py` 以及 `band_structure.py`、`material.py`、`impact_ionization.py`、`hemt_material_params.py` 从这里导入 |
 | `BOLTZMANN_EV_PER_K` | — | — | — | `8.617333262e-5` | $\text{eV/K}$ | `constants.py`，由 `impact_ionization.py` 导入并重导出（亦被 `incomplete_ionization.py` 导入），CODATA 2018 玻尔兹曼常数 |
 | `_VAN_OVERSTRAETEN` 阈值与常数 | $E_{\text{th}} = 10^3$，$E_0 = 4.0\times 10^5$，$\hbar\omega = 0.063$，$T_0 = 293.0$ | — | — | — | $\text{V/cm}$, $\text{V/cm}$, $\text{eV}$, $\text{K}$ | `impact_ionization.py`，van Overstraeten–de Man 碰撞电离数值下限、高低场分界、光学声子能量与参考温度 |
-| `OKUTO` 阈值与常数 | $E_{\text{th}} = 1.0\times 10^5$，$T_0 = 300.0$，`gamma = 1.0`，`delta = 2.0` | — | — | — | $\text{V/cm}$, $\text{K}$, 无量纲, 无量纲 | `impact_ionization.py`，Okuto–Crowell 碰撞电离阈值、参考温度与指数 |
+| `OKUTO` 阈值与常数 | $E_{\text{th}} = 1.0\times 10^4$，$T_0 = 300.0$，`gamma = 1.0`，`delta = 2.0` | — | — | — | $\text{V/cm}$, $\text{K}$, 无量纲, 无量纲 | `impact_ionization.py`，Okuto–Crowell 碰撞电离阈值、参考温度与指数 |
 | `_HATAKEYAMA` 阈值与常数 | — | $E_{\text{th}} = 10^4$，`OFF_AXIS_DEG = 4.0`，$\hbar\omega = 0.19$，$T_0 = 300.0$ | — | — | $\text{V/cm}$, 度, $\text{eV}$, $\text{K}$ | `impact_ionization.py`，Hatakeyama 碰撞电离阈值、偏轴角、光学声子能量与参考温度 |
 | `THORNBER_PARAMETERS["Konstantinov"]` 常数 | — | $E_R = 0.36$，$\epsilon_{in} = 10$，$\epsilon_{ip} = 7$，$\lambda_n = 2.99\times 10^{-7}$，$\lambda_p = 3.25\times 10^{-7}$ | — | — | $\text{eV}$, $\text{eV}$, $\text{eV}$, $\text{cm}$, $\text{cm}$ | `impact_ionization.py`，4H-SiC Thornber 碰撞电离模型参数 |
 | `_K_J_PER_K` | — | — | — | `1.380649e-23` | $\text{J/K}$ | `constants.py` 定义（`BOLTZMANN_J_PER_K`）、`band_structure.py` 以 `_K_J_PER_K` 引用，计算 $n_i(T)$ 的 CODATA 2018 玻尔兹曼常数；$E_g$ 的 eV→J 换算直接使用上表的 `ELEMENTARY_CHARGE_C` |
@@ -363,7 +363,7 @@ SRH 复合率公式见文献 [1]（第 1.5.4 节）与原始文献 [14]，Hurkx 
    - `self.impact_ionization` 为 `None`（`"Diamond"` 缺省）时抛出 `ValueError: Material <self.mat_name> has no avalanche model`；别的材料的模型名（如为 `"SiC"` 选 `"vanOverstraeten"`）在构造时已报错。
    - `electric_field < 0` 时抛出 `ValueError`（`electric_field must be non-negative, got <electric_field>`），检查在求值之前。
    - `charges` 为 `-1`（电子）或 `+1`（空穴）：返回 `self.impact_ionization["electron"]` 或 `["hole"]` 的 `.value(E=electric_field, T=temperature)`；`charges` 为 `0` 时返回 `0.0`。
-   - `"vanOverstraeten"`：式 (11)–(12)。`"Okuto"`：式 (13)，$E \le 1.0\times 10^5\ \text{V/cm}$ 时为 $0$。`"Thornber"`：`THORNBER`，式 (17)，$E = 0$ 处为 $0$。
+   - `"vanOverstraeten"`：式 (11)–(12)。`"Okuto"`：式 (13)，$E \le 1.0\times 10^4\ \text{V/cm}$ 时为 $0$。`"Thornber"`：`THORNBER`，式 (17)，$E = 0$ 处为 $0$。
    - `"Hatakeyama"`：`hatakeyama("electron")` 与 `hatakeyama("hole")` 的 `Formula`，在导入 `material.py` 时以缺省 `angle_deg = OFF_AXIS_DEG` 构造一次。`hatakeyama` 把 `angle_deg`（默认 `4.0` 度）转为弧度，求 `along_0001 = cos(angle)` 与 `along_1120 = sin(angle)`，按式 (14)–(15) 预算常数 `B`、`a`、`A` 与子表达式字符串 `b`；`.value(E=E, T=T)` 求式 (16)。
    - 在缺省 $4^\circ$ 偏角下，式 (15) 的 $b(E)$ 定义于 $E \lesssim 1.16\times 10^8\ \text{V/cm}$（电子）与 $E \lesssim 9.44\times 10^7\ \text{V/cm}$（空穴）。
 4. **绘制漂移速度曲线（`Material.draw_velocity(temperature, Neff)`）**：
