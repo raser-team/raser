@@ -58,12 +58,12 @@ def _as_bool(value, default=False):
 
 def _resolve_gdml_path(path_text: str) -> str:
     if not path_text:
-        raise ValueError('g4experiment json is missing gdml.file')
+        raise ValueError('g4setup is missing gdml.file')
     if os.path.isabs(path_text) and os.path.exists(path_text):
         return path_text
     candidates: list[str] = []
     candidates.extend(str(path) for path in component_candidates(path_text))
-    candidates.extend(str(path) for path in component_candidates('g4experiment', path_text))
+    candidates.extend(str(path) for path in component_candidates('g4setup', path_text))
     repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
     candidates.append(os.path.join(repo_root, path_text))
 

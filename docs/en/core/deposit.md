@@ -525,7 +525,7 @@ When the selected world volume is named `RASER_GDML_WRAPPER_WORLD`, it becomes t
 | Key | Default | Unit | Meaning |
 | --- | --- | --- | --- |
 | `world_half_size_um` | computed by `gdml_world_half_side` | $\mu\text{m}$ | Overrides the half-side length of the world cube with a positive finite value |
-| `gdml.file` | none (required) | none | Path to the GDML file; searched in order as an absolute path, relative to each component root, under `deposit/<file>` of each component root, and under `src/raser/<file>`; raises `ValueError` if empty and `FileNotFoundError` if not found |
+| `gdml.file` | none (required) | none | Path to the GDML file; searched in order as an absolute path, relative to each component root, under `g4setup/<file>` of each component root, and under `src/raser/<file>`; raises `ValueError` if empty and `FileNotFoundError` if not found |
 | `gdml.top_volume` | `None` | none | Name of the logical volume to place. If omitted, RASER places the GDML world. A name missing from the file raises `ValueError` |
 | `gdml.validate` | `False` | none | Whether to validate the GDML schema while reading |
 | `gdml.auto_center` | `True` | none | When enabled, the center of the imported content's bounding box lands at `gdml.position_um` after the placement rotation. Geant4 uses `BoundingLimits` to enclose the direct daughters of the imported logical volume with their placement rotations and translations, or its own solid when it has no daughters. Before import, RASER checks each `<position>` length unit against the Geant4 units table (e.g., `cm`, `um`, `micrometer`, default `mm`) and checks that the converted coordinates are finite. For coordinates given as expressions, disable this setting and supply `gdml.position_um` |
