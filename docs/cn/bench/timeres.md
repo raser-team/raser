@@ -170,7 +170,7 @@ raser timeres NJU-PiN
 
 ## 输出
 
-结果存放在被测器件 project 下的 `<project>/timeres/`（如 `work/<被测器件>/timeres/`，`examples/` 下就地运行时为 `examples/<被测器件>/timeres/`），存放结构见 [架构总纲](../architecture.md#结果)。各环节按输入指纹写入 `<project>/timeres/nodes/<环节>/<节点号>/`（内含该环节输出文件、本环节图像与 `node.json`；`deposit` 到 `reconstruction` 每个作业一个节点，`analysis` 每个扫描点一个节点），按扫描点在 `<project>/timeres/points/latest/<点名>/<环节>/<作业号>` 生成软链接视图（`points/latest/<点名>/field`、`points/latest/<点名>/analysis` 各是一个软链接）并在 `<project>/timeres/points.json` 记录参数表；各扫描点的单点统计和分布图存放在各自的 `analysis` 节点（视图 `<project>/timeres/points/latest/<点名>/analysis/`）中，跨点统计汇总与趋势图存放在 `<project>/timeres/analysis/` 下。被测器件与参考器件的共享场节点各自存放在对应器件 project 下的 `field/nodes/<节点号>/` 中（如 `work/<被测器件>/field/nodes/<节点号>/` 与 `work/HPK-Si-LGAD/field/nodes/<节点号>/`）。
+结果存放在被测器件 project 下的 `<project>/timeres/`（如 `work/<被测器件>/timeres/`，`examples/` 下就地运行时为 `examples/<被测器件>/timeres/`），存放结构见 [架构总纲](../architecture.md#结果)。各环节按输入指纹写入 `<project>/timeres/nodes/<环节>/<节点号>/`（内含该环节输出文件、本环节图像与 `node.json`；`deposit` 到 `reconstruction` 每个作业一个节点，`analysis` 每个扫描点一个节点），按扫描点在 `<project>/timeres/points/latest/<点名>/<环节>/<作业号>` 生成软链接视图（两个共享场分别链接到 `points/latest/<点名>/field.dut`、`points/latest/<点名>/field.ref`，单点分析链接到 `points/latest/<点名>/analysis`）并在 `<project>/timeres/points.json` 记录参数表；各扫描点的单点统计和分布图存放在各自的 `analysis` 节点（视图 `<project>/timeres/points/latest/<点名>/analysis/`）中，跨点统计汇总与趋势图存放在 `<project>/timeres/analysis/` 下。被测器件与参考器件的共享场节点各自存放在对应器件 project 下的 `field/nodes/<节点号>/` 中（如 `work/<被测器件>/field/nodes/<节点号>/` 与 `work/HPK-Si-LGAD/field/nodes/<节点号>/`）。
 
 ### 数据与图像文件
 
