@@ -186,6 +186,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
    - **为真（已有实验文件夹）**：读取 `config.json`，保留文件读取和解析错误。
 3. **拦截场文件夹自身**：目标是场文件夹时，先检查 `device` 是非空字符串，再提示 `raser field <器件>`；配置无有效器件时指出配置错误。
 4. **为实验准备共享场**：先拒绝 `-ext`、`--tcad-trapping`、`-flip`，再拒绝 `-iv`、`-cv`、`-wf`、`-noise`、`-umf`、`-bias`、`-irr`、`--mode`；其余运行选项照常使用。已注册且有自有 `field.*` 设置的应用提示在目标目录运行应用命令，普通实验提示使用 `raser field <器件>`（TCAD 导入选项提示 `raser field <器件> -ext=<文件>`），未注册的工作流只列出被拒选项。然后加载对应实验类定义，进入该实验所属的工程根目录与组件上下文，调用 `make_shared`：
+   - 先像实验命令一样核对视图布局：`<实验>/analysis` 或 `<实验>/points.json` 是真文件夹、`points` 不是文件夹、`points/latest` 或 `points/.<种子标签>` 不是软链接时报 `SystemExit`，什么都不求；`--dry-run` 也一样。
    - 按实验 `config.json` 的分段设置展开目标扫描点，实验的 `config.json` **保持原样**。
    - 收集各扫描点所需的共享场需求。
    - 若 `kwargs["dry_run"]` 为真：逐点检查 `ready(options, files) is not None`，打印 `f"{root}: {piece.name} {state} for {options}"`（`state` 为 `"ready"` 或 `"to be made"`）后返回。

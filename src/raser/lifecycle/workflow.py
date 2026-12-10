@@ -955,7 +955,10 @@ def make_shared(workflow, kwargs, root) -> None:
     """What every point of the experiment in `root` shares and is not ready,
     made as a command of the experiment makes it before its jobs start, as
     raser field <experiment> does; no job of the experiment runs. Its
-    config.json chooses the points."""
+    config.json chooses the points. A layout of the views that a
+    command of the experiment refuses is refused here too, before anything
+    is made."""
+    _check_layout(root)
     if workflow.application and not kwargs.get("_application"):
         kwargs = {**kwargs, "_application": True}
     config = read_config(workflow, root)
@@ -2112,10 +2115,13 @@ def publish_latest(root, generation, analysed, pieces=None, side_by_side=True) -
     the slices of the experiment, or those of the workflow its config.json
     names.
 
-    The links are switched so that the old ones are read whole until the new
-    ones are there: points/latest first, then the links through it. The
-    generation that points/latest pointed to before is retired; one without
-    --seed goes, with its pointer. The views of the older layout go then."""
+    Switching points/latest is the one step that changes what is read:
+    <root>/points.json and <root>/analysis are made the fixed links through
+    it before, reading what they read so far (see _hold_older_layout), and
+    the generation points/latest pointed to loses its pointer before, so it
+    is never published again whatever fails after. Then a <root>/analysis
+    left with nothing to show goes, the old generation is retired (one
+    without --seed goes) and the views of the older layout go."""
     root = Path(root)
     points = root / POINTS
     place = points / generation
@@ -2138,31 +2144,68 @@ def publish_latest(root, generation, analysed, pieces=None, side_by_side=True) -
             if states != ["done"] * len(table) or not whole:
                 return False
         latest = points / LATEST
+        _hold_older_layout(root, os.readlink(latest) if latest.is_symlink() else None)
         before = os.readlink(latest) if latest.is_symlink() else None
-        shown = root / "analysis"
-        fixed = os.path.join(POINTS, LATEST, "analysis")
-        if shown.is_symlink() and os.readlink(shown) == fixed and not across.is_dir():
-            # read through points/latest until it is switched: to the node itself first
-            if shown.exists():
-                _swap(shown, os.path.relpath(shown.resolve(), root))
-            else:
-                shown.unlink()
-        _swap(latest, generation)
-        table_link = root / "points.json"
-        if not (table_link.is_symlink() and os.readlink(table_link) == os.path.join(POINTS, LATEST, "points.json")):
+        table_link, shown = root / "points.json", root / "analysis"
+        if not table_link.is_symlink():
             _swap(table_link, os.path.join(POINTS, LATEST, "points.json"))
-        if across.is_dir():
-            if not (shown.is_symlink() and os.readlink(shown) == fixed):
-                _swap(shown, fixed)
-        elif shown.is_symlink():
+        fixed = os.path.join(POINTS, LATEST, "analysis")
+        if across.is_dir() and not shown.is_symlink():
+            _swap(shown, fixed)  # nothing to read through it until points/latest is switched
+        if before and before != generation and before.startswith("."):
+            pointer = points / f".{_tag_of(before)}"
+            if pointer.is_symlink() and os.readlink(pointer) == before:
+                pointer.unlink()  # retired before points/latest leaves it: it is never published again
+        _swap(latest, generation)
+        if not across.is_dir() and shown.is_symlink():
             shown.unlink()
         if before and before != generation and before.startswith("."):
-            _retire(points, before)  # a view of the older layout goes with the others below
+            _retire(points, before)
+        if before and not before.startswith(".") and (points / before / "points.json").is_file():
+            (points / before / "points.json").unlink()  # the copy of the table of the older layout
         for old in sorted(points.iterdir()):
             if not old.name.startswith(".") and old.name != LATEST:
                 _drop_old_view(old)
     print(f"{latest} -> {generation}")
     return True
+
+
+def _hold_older_layout(root, before) -> None:
+    """The views of the older layout put behind points/latest, so that the
+    fixed links <root>/points.json and <root>/analysis read through it what
+    they read before: the table, a file <root>/points.json, copied into the
+    folder points/latest points to (points/older_layout when there is none),
+    and the node <root>/analysis links to, linked there too. publish_latest
+    removes the copy once points/latest is switched."""
+    root = Path(root)
+    points = root / POINTS
+    table, shown = root / "points.json", root / "analysis"
+    fixed, fixed_table = os.path.join(POINTS, LATEST, "analysis"), os.path.join(POINTS, LATEST, "points.json")
+    older = table.is_file() and not (table.is_symlink() and os.readlink(table) == fixed_table)
+    loose = shown.is_symlink() and os.readlink(shown) != fixed
+    if not (older or loose):
+        return
+    holder = points / (before if before and not before.startswith(".") else "older_layout")
+    holder.mkdir(parents=True, exist_ok=True)
+    if older:
+        part = holder / f".points.json.{secrets.token_hex(4)}.part"
+        try:
+            shutil.copyfile(table, part)
+            os.replace(part, holder / "points.json")
+        except BaseException:
+            part.unlink(missing_ok=True)
+            raise
+    if loose:
+        if shown.exists():
+            _swap(holder / "analysis", os.path.relpath(shown.resolve(), holder))
+        elif (holder / "analysis").is_symlink():
+            (holder / "analysis").unlink()
+    if before != holder.name:
+        _swap(points / LATEST, holder.name)
+    if older:
+        _swap(table, fixed_table)
+    if loose:
+        _swap(shown, fixed)
 
 
 def _table_links(root, generation) -> list:

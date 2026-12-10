@@ -4004,8 +4004,9 @@ def _dangling(experiment: Path) -> list[str]:
 
 def _older_layout(experiment: Path) -> tuple[Path, str]:
     """The views of the experiment as the older layout had them: points.json
-    a file, points/seed_7/<point> folders of links and points/latest -> seed_7;
-    the old view of job 0 of the deposits, and the table."""
+    a file, points/seed_7/<point> folders of links, points/latest -> seed_7
+    and analysis a link to an across node of its own; the old view of job 0
+    of the deposits, and the table."""
     deposits = os.readlink(experiment / "points" / "latest" / "default" / "deposits" / "0")
     shutil.rmtree(experiment / "points")
     (experiment / "points.json").unlink()
@@ -4015,10 +4016,14 @@ def _older_layout(experiment: Path) -> tuple[Path, str]:
     (experiment / "points" / "latest").symlink_to("seed_7")
     table = json.dumps({"default": {"values": {}}})
     (experiment / "points.json").write_text(table)
+    across = experiment / "nodes" / "across" / "older"
+    across.mkdir(parents=True)
+    (across / "points.json").write_text("the older across")
+    (experiment / "analysis").symlink_to(os.path.join("nodes", "across", "older"))
     return old / "0", table
 
 
-@pytest.mark.parametrize("failing", ["points/latest", "points.json"])
+@pytest.mark.parametrize("failing", ["points/seed_7/points.json", "points.json", "analysis", "points/latest"])
 def test_an_error_while_the_older_layout_is_taken_over_leaves_its_views_readable(
     started: list[Any],
     seeded: list[int],
@@ -4044,19 +4049,75 @@ def test_an_error_while_the_older_layout_is_taken_over_leaves_its_views_readable
         with pytest.raises(OSError, match="Input/output error"):
             execute(_chain(ran), _chain_kwargs())
 
-    # what was read before is read as it was, and no link points to nothing
+    # whichever step fails, the three entries read the older views as they were
+    assert os.readlink(experiment / "points" / "latest") == "seed_7"
     assert (experiment / "points.json").read_text() == table
+    assert (experiment / "analysis" / "points.json").read_text() == "the older across"
     assert (old / "node.json").is_file()
     assert _dangling(experiment) == []
-    if failing == "points/latest":
-        assert os.readlink(experiment / "points" / "latest") == "seed_7"
+    assert not list((experiment / "points" / "seed_7").glob(".*.part"))
 
     execute(_chain(ran), _chain_kwargs())  # the next run takes it over
 
     assert os.readlink(experiment / "points.json") == "points/latest/points.json"
+    assert json.loads((experiment / "points.json").read_text())["default"]["nodes"]
+    assert not os.path.lexists(experiment / "analysis")  # one point: nothing side by side
+    assert (experiment / "nodes" / "across" / "older" / "points.json").is_file()
     assert not os.path.lexists(experiment / "points" / "seed_7")
     assert (experiment / "points" / "latest" / "default" / "deposits" / "0" / "node.json").is_file()
     assert _dangling(experiment) == []
+
+
+@pytest.mark.parametrize("seed", [None, 2])
+def test_an_error_while_the_old_generation_is_retired_never_brings_it_back(
+    started: list[Any],
+    seeded: list[int],
+    disk: dict[str, Any],
+    ran: list[tuple[str, Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    seed: int | None,
+) -> None:
+    experiment = _chain_config(tmp_path / "toy")
+    points, latest = experiment / "points", experiment / "points" / "latest"
+    execute(_chain(ran), _chain_kwargs(seed=1))
+    first = os.readlink(latest)
+    unlink, rmtree = Path.unlink, shutil.rmtree
+
+    def broken_unlink(path: Path, missing_ok: bool = False) -> None:
+        if path == points / ".seed_1":
+            raise OSError(errno.EIO, "Input/output error")
+        unlink(path, missing_ok=missing_ok)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "unlink", broken_unlink)
+        with pytest.raises(OSError, match="Input/output error"):
+            execute(_chain(ran), _chain_kwargs(seed=seed))
+    second = [path.name for path in points.iterdir() if path.name != first and path.is_dir() and not path.is_symlink()]
+
+    # the first stays published as it was; nothing of the second is shown
+    assert os.readlink(latest) == first
+    assert workflow_module.publish_latest(experiment, second[0], analysed=False, pieces=_chain(ran).slices)
+    assert os.readlink(latest) == second[0]
+
+    # an error after the switch, while a generation without --seed is removed
+    execute(_chain(ran), _chain_kwargs(seed=None))
+    third = os.readlink(latest)
+
+    def broken_rmtree(path: Any, *rest: Any, **named: Any) -> None:
+        if Path(path).name == third:
+            raise OSError(errno.EIO, "Input/output error")
+        rmtree(path, *rest, **named)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(workflow_module.shutil, "rmtree", broken_rmtree)
+        with pytest.raises(OSError, match="Input/output error"):
+            execute(_chain(ran), _chain_kwargs(seed=3))
+    fourth = os.readlink(latest)
+
+    assert fourth.startswith(".seed_3.") and (points / third).is_dir()
+    assert workflow_module.publish_latest(experiment, third, analysed=False, pieces=_chain(ran).slices) is False
+    assert os.readlink(latest) == fourth
 
 
 def test_a_folder_analysis_of_the_older_layout_stops_the_run_before_the_shared_slices(
@@ -4085,6 +4146,8 @@ def test_a_folder_analysis_of_the_older_layout_stops_the_run_before_the_shared_s
 
     with pytest.raises(SystemExit, match="analysis is a folder"):
         execute(workflow, _chain_kwargs())
+    with pytest.raises(SystemExit, match="analysis is a folder"):
+        workflow_module.make_shared(workflow, _chain_kwargs(), experiment)  # raser field <experiment>
 
     assert made == [] and ran == []
     assert not (experiment / "points").exists()
