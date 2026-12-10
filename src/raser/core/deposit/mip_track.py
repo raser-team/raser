@@ -26,8 +26,10 @@ from .source_pose import axis_and_plane
 
 # Electron-hole pairs a MIP creates per um of track.
 PAIRS_PER_UM = {"Si": 80.0, "SiC": 55.0}
-# Width of the Landau fluctuation of the energy loss [MeV/um].
-LANDAU_WIDTH_MEV_PER_UM = {"Si": 2.0e-5, "SiC": 3.2e-5}
+# Width of the Landau fluctuation of the energy loss [MeV/um]:
+# w = (K/2) <Z/A> rho / beta^2 with beta = 1, K/2 = 0.1535 MeV cm^2/g,
+# per PDG Ch. 34 Eq. (4a); 10^-4 turns per cm into per um.
+LANDAU_WIDTH_MEV_PER_UM = {"Si": 1.78e-5, "SiC": 2.46e-5}
 
 _SOURCE_KEYS = {
     "name",

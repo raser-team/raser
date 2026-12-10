@@ -7,6 +7,7 @@ import pytest
 from raser.core import seeding
 from raser.core.deposit.along_beam import parse_along_beam
 from raser.core.deposit.generation import GENERATED_LIMIT
+from raser.core.deposit.mip_track import LANDAU_WIDTH_MEV_PER_UM
 from raser.core.deposit.mip_track import mip_deposits
 from raser.core.deposit.simulate_deposits import simulate_deposits
 
@@ -124,10 +125,26 @@ def test_landau_width_scales_with_the_length_of_the_piece() -> None:
     # pieces of 0.015 um; the median of a Landau lies 1.3558 widths above
     # its location, known here to 0.03 widths
     location = 80.0 * 3.6e-6 * 0.015
-    width = 2.0e-5 * 0.015
+    width = 1.78e-5 * 0.015
     assert np.median(track.e) == pytest.approx(
         location + 1.3558 * width, abs=0.15 * width
     )
+
+
+@pytest.mark.parametrize(
+    # w = (K/2) <Z/A> rho / beta^2, beta = 1, per PDG Ch. 34 Eq. (4a)
+    ("material", "z_over_a", "density", "width"),
+    [
+        ("Si", 0.4985, 2.329, 1.78e-5),
+        ("SiC", 0.4988, 3.211, 2.46e-5),
+    ],
+)
+def test_landau_width_follows_the_pdg_formula(
+    material: str, z_over_a: float, density: float, width: float
+) -> None:
+    pdg = 0.1535 * z_over_a * density * 1e-4
+    assert LANDAU_WIDTH_MEV_PER_UM[material] == pytest.approx(pdg, rel=1e-2)
+    assert LANDAU_WIDTH_MEV_PER_UM[material] == pytest.approx(width)
 
 
 def test_drawn_track_starts_in_the_range_and_is_straight() -> None:
