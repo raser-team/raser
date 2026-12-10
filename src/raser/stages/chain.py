@@ -259,7 +259,11 @@ def _tested_field(base=field.SHARED):
         with project(files):
             return base.stamp(options, files)
 
-    return Shared(ready=ready, start=start, stamp=stamp)
+    def view(options, files):
+        with project(files):
+            base.view(options, files)
+
+    return Shared(ready=ready, start=start, stamp=stamp, view=view)
 
 
 def _field(kwargs, device=None, name=None, shared=None):
@@ -363,7 +367,12 @@ def _shared_field(device, name=None):
         with _home(of, name):
             return field.stamp(of, files)
 
-    return Shared(ready=ready, start=start, stamp=stamp)
+    def view(options, files):
+        of, files = seen(options, files)
+        with _home(of, name):
+            field.view(of, files)
+
+    return Shared(ready=ready, start=start, stamp=stamp, view=view)
 
 
 DEPOSIT_KEYS = tuple(key for key in KEYS if key.startswith("deposit."))

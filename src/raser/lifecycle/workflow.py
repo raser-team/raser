@@ -669,8 +669,10 @@ def _write_points(workflow, kwargs, root, scan, asked, todo) -> None:
         for piece in workflow.slices:
             if piece.shared is None:
                 continue
-            place = piece.shared.ready(flat(workflow, record["options"], stage_of(piece.name)), record["files"])
+            seen = flat(workflow, record["options"], stage_of(piece.name))
+            place = piece.shared.ready(seen, record["files"])
             if place is not None:
+                piece.shared.view(seen, record["files"])
                 nodes.link_view(root, record["view"], piece.name, place)
                 table[piece.name] = Path(place).name
         measures = {
@@ -846,7 +848,8 @@ def _shared_key(piece, options, files) -> str:
 
 def _make_shared(workflow, kwargs, needs, root) -> set[str]:
     """Make what the points share and is not ready, once for all the points
-    that read the same of it. `needs` holds, per point, (its shared slices,
+    that read the same of it; what is ready is taken as it is, and its owner
+    brings its views up to date. `needs` holds, per point, (its shared slices,
     its options, its files). A shared slice that another command is making
     is left to it: the points wait. The keys of those are returned: nothing
     of this command starts it again when the other one is done."""
@@ -856,7 +859,9 @@ def _make_shared(workflow, kwargs, needs, root) -> set[str]:
         for piece in shared:
             same = _shared_key(piece, options, files)
             options = flat(workflow, options, stage_of(piece.name))
-            if same not in started and piece.shared.ready(options, files) is None:
+            if piece.shared.ready(options, files) is not None:
+                piece.shared.view(options, files)
+            elif same not in started:
                 started.add(same)
                 try:
                     piece.shared.start(kwargs, options, files)

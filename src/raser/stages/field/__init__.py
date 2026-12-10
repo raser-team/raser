@@ -701,6 +701,20 @@ def stamp(options, files, iv_only=False):
     return None if folder is None else folder.name
 
 
+def view(options, files, iv_only=False):
+    """field/points for the field a point takes, when it is ready: a field
+    that is reused gets the link and the row that solving it gives. While
+    another command writes field/points, this one says so and goes on."""
+    folder = ready(options, files, iv_only)
+    if folder is None:
+        return
+    settings = _settings(options, _effective_device(options, files["device"]))
+    try:
+        _view(settings, files["device"], folder, options)
+    except nodes.Running as running:
+        print(f"note: the view of {folder} is not updated: {running}")
+
+
 def start(kwargs, options, files, iv_only=False):
     """`raser field <device> -bias <bias of the point>` for a field that is
     not ready, at the flux of the point in a folder of its own when that is
@@ -767,6 +781,7 @@ def shared(own=(), iv_only=False):
         ready=lambda options, files: ready(mine(options), files, iv_only),
         start=lambda kwargs, options, files: start(kwargs, mine(options), files, iv_only),
         stamp=lambda options, files: stamp(mine(options), files, iv_only),
+        view=lambda options, files: view(mine(options), files, iv_only),
     )
 
 

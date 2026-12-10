@@ -3731,3 +3731,108 @@ def test_a_point_name_too_long_for_a_file_system_is_refused_before_anything_is_w
 
     assert sorted(root.rglob("*")) == before
     assert started == []
+
+
+# Deliberate change: _make_shared, or the table of the points of a finished
+# experiment, taking a field that is ready without updating field/points.
+@pytest.mark.parametrize("entry", ["raser field <experiment>", "the finished experiment again"])
+def test_a_reused_field_gets_back_the_views_that_two_close_values_had_shared(
+    started: list[Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    entry: str,
+) -> None:
+    import importlib
+
+    from raser.cli.raser import build_parser
+    from raser.core.device.build_device import Detector
+    from raser.core.device.build_device import device_json
+    from raser.core.field.reading import Reading
+    from raser.stages import field
+    from raser.supports.paths import project_root_context
+
+    hemt = importlib.import_module("raser_app.hemt").WORKFLOW
+    name = "AlGaN_GaN_HEMT_TRANSPORT_V1"
+    work = tmp_path / "work"
+    monkeypatch.setenv("RASER_WORK_PATH", str(work))
+    repo = Path(__file__).resolve().parents[2]
+    config = json.loads((repo / "examples/hemt/config.json").read_text(encoding="utf-8"))
+    config["field"]["drain_bias"] = [0.05, 0.05000001]
+    app_root = work / "hemt"
+    app_root.mkdir(parents=True)
+    (app_root / "config.json").write_text(json.dumps(config), encoding="utf-8")
+
+    # Two field nodes as `raser field` writes them; only devsim is left out.
+    def read_of(kwargs: dict[str, Any]) -> dict[str, Any]:
+        reading = Reading(Detector(name, kwargs["_files"]["device"]))
+        reading.dimension
+        reading.mobility_model
+        reading.bandgap_narrowing
+        reading.device_dict.get("field", {}).get("solver")
+        return {"read": reading.read}
+
+    def parts(kwargs: dict[str, Any]) -> None:
+        path = Path(kwargs["_run_path"]) / "node.json"
+        record = json.loads(path.read_text())
+        path.write_text(json.dumps({**record, "solved": {"potential": [0.0]}}))
+
+    monkeypatch.setattr(field, "_read_of", read_of)
+    monkeypatch.setattr(field, "_parts", parts)
+    device_project = work / name
+    argv = ["field", name, "-bias", "0", "--mode", "full"]
+    with project_root_context(device_project):
+        for drain in (0.05, 0.05000001):
+            own = {"drain_bias": drain, "gate_start": -3.0, "gate_stop": 1.0, "gate_step": 0.25}
+            options = {**vars(build_parser().parse_args(argv)), "_argv": argv, "_run_path": "", "own": own}
+            field.solve({**options, "_files": {"device": device_json(name)}})
+
+    starts: list[Any] = []
+    monkeypatch.setattr(field, "start", lambda *args, **kwargs: starts.append(args))
+    kwargs: dict[str, Any] = {
+        "det_name": name, "jobs": None, "batch": False, "mem": 1, "dry_run": False,
+        "_application": True, "_entry_command_prefix": ("hemt",),
+    }  # fmt: skip
+
+    def run() -> None:
+        with project_root_context(app_root):
+            if entry == "raser field <experiment>":
+                workflow_module.make_shared(hemt, kwargs, app_root)
+            else:
+                execute(hemt, {**kwargs, "det_name": None})
+
+    if entry == "the finished experiment again":
+        run()
+
+    # field/ as six digits left it: one name for both, linked to the later one.
+    root = device_project / "field"
+    table = json.loads((root / "points.json").read_text())
+    first, second = (
+        f"drain_bias_{drain}_gate_start_-3_gate_step_0.25_gate_stop_1_voltage_0" for drain in ("0.05", "0.05000001")
+    )
+    nodes_of = {point: table[point]["node"] for point in (first, second)}
+    later = root / "nodes" / nodes_of[second]
+    shutil.rmtree(root / "points")
+    nodes.link(root / "points" / first, later)
+    nodes.write_points(root, {first: table[second]})
+
+    run()
+
+    assert starts == []
+    assert sorted(path.name for path in (root / "points").iterdir()) == sorted([first, second])
+    table = json.loads((root / "points.json").read_text())
+    assert {point: row["node"] for point, row in table.items()} == nodes_of
+    for point, node in nodes_of.items():
+        assert (root / "points" / point).resolve() == (root / "nodes" / node).resolve()
+    assert [table[point]["values"]["drain_bias"] for point in (first, second)] == [0.05, 0.05000001]
+
+    # While another command writes field/points, a reused field is taken all the same.
+    capsys.readouterr()
+    held = nodes.lock(root / "points")
+    assert held is not None
+    try:
+        run()
+    finally:
+        held.close()
+    assert "is not updated" in capsys.readouterr().out
+    assert starts == []
