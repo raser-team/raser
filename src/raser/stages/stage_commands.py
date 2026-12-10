@@ -125,7 +125,13 @@ def run(stage, kwargs):
             f"{folder}: the experiment {' '.join(words)} has no {stage} slice; its slices: {names}"
         )
     # Its files are found as its own command finds them; the jobs are its own.
-    options = {**kwargs, "det_name": device, "until": stage, "_entry_command_prefix": (words[0],)}
+    options = {
+        **kwargs,
+        "det_name": device,
+        "until": stage,
+        "_entry_command_prefix": (words[0],),
+        "_application": workflow.application,
+    }
     if (folder / "config.json").is_file():
         # A job on the cluster starts the command again from the experiment
         # folder: the target is written as the whole path.

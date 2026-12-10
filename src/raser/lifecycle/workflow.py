@@ -276,6 +276,11 @@ def project_of_experiment(workflow, root: str | os.PathLike, *, application: boo
     return resolved
 
 
+def _is_application(workflow, kwargs: Mapping | None = None) -> bool:
+    """Whether `workflow` or `kwargs` runs as an application experiment."""
+    return workflow.application or bool((kwargs or {}).get("_application"))
+
+
 def active_project_root(
     workflow,
     root: str | os.PathLike,
@@ -289,11 +294,7 @@ def active_project_root(
         explicit = os.environ.get("RASER_PROJECT_PATH")
         if explicit:
             return Path(explicit).expanduser().resolve()
-    is_app = (
-        workflow.application or bool((kwargs or {}).get("_application"))
-        if application is None
-        else application
-    )
+    is_app = _is_application(workflow, kwargs) if application is None else application
     return project_of_experiment(workflow, root, application=is_app)
 
 
@@ -306,10 +307,12 @@ def execute(workflow, kwargs, register=True):
     switch: a shared slice that a point of another experiment needs, such
     as its field, is made so, and the experiment of the shared slice does
     not take that point for one of its own."""
+    if workflow.application and not kwargs.get("_application"):
+        kwargs = {**kwargs, "_application": True}
     # An application's command names no device: it is the one its config.json
     # names, from its experiment folder, here or at the default place. Told
     # before any job or file is made, for the command and for its jobs.
-    if workflow.device and kwargs.get("_application") and kwargs.get("det_name") is None:
+    if workflow.device and _is_application(workflow, kwargs) and kwargs.get("det_name") is None:
         here = Path.cwd() / "config.json"
         folder = (
             Path.cwd()
@@ -336,7 +339,7 @@ def execute(workflow, kwargs, register=True):
         # other experiment is <project>/<command words>.
         root = (
             project_of(workflow.words[0])
-            if kwargs.get("_application")
+            if _is_application(workflow, kwargs)
             else Path(project_path(*workflow.words))
         )
     # One command at a time reads and writes the config of an experiment: it
@@ -855,10 +858,13 @@ def _make_shared(workflow, kwargs, needs, root) -> set[str]:
     of this command starts it again when the other one is done."""
     started = set()
     elsewhere: set[str] = set()
+    is_app = _is_application(workflow, kwargs)
     for shared, options, files in needs:
         for piece in shared:
             same = _shared_key(piece, options, files)
             options = flat(workflow, options, stage_of(piece.name))
+            if is_app and not options.get("_application"):
+                options = {**options, "_application": True}
             if piece.shared.ready(options, files) is not None:
                 piece.shared.view(options, files)
             elif same not in started:
@@ -882,6 +888,8 @@ def make_shared(workflow, kwargs, root) -> None:
     made as a command of the experiment makes it before its jobs start, as
     raser field <experiment> does; no job of the experiment runs. Its
     config.json chooses the points."""
+    if workflow.application and not kwargs.get("_application"):
+        kwargs = {**kwargs, "_application": True}
     config = read_config(workflow, root)
     _, points, asked = _points(workflow, kwargs, config, {})
     shared = [piece for piece in workflow.slices if piece.shared]
@@ -903,6 +911,8 @@ def finished(workflow, kwargs, root) -> list[tuple[str, dict, list[tuple[Path, i
     A point's jobs come from all its seed folders that ran with the options and
     files the experiment has now, whatever their seed and commit. Folders kept
     aside by a rerun are left out: their name is not seed_<their seed>."""
+    if workflow.application and not kwargs.get("_application"):
+        kwargs = {**kwargs, "_application": True}
     config = read_config(workflow, root)
     workflow = of_run(workflow, config.get("set", {}))
     _, points, asked = _points(workflow, kwargs, config, {})
@@ -1607,7 +1617,7 @@ def _start(workflow, kwargs, folder, left, alone) -> None:
             _run_job(workflow, {**kwargs, "job_dir": str(folder)})  # in this process
         return
     tail = workflow.words[1:]
-    if workflow.device and not kwargs.get("_application"):
+    if workflow.device and not _is_application(workflow, kwargs):
         tail.append(kwargs["det_name"])
     if workflow.command:
         tail += workflow.command(kwargs)
@@ -1628,7 +1638,7 @@ def _start(workflow, kwargs, folder, left, alone) -> None:
         len(left),
         use_cluster=kwargs["batch"],
         mem=kwargs["mem"],
-        destination="." if kwargs.get("_application") else workflow.words[0],
+        destination="." if _is_application(workflow, kwargs) else workflow.words[0],
         indices=left,
         log_folder=None if kwargs["batch"] else Path(folder) / "batch",
         submitted=(lambda index, job: _note_submitted(folder, index, names, job)) if kwargs["batch"] else None,

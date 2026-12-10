@@ -254,7 +254,7 @@ not starting raser ...: 8 starts deep
 3. **分三路启动作业（`_start`）**：记 `single = kwargs.get("jobs") is None and not kwargs["batch"]`，`alone = len(todo) == 1`：
    - **当前进程模式（`single and alone`）**：在 `with _logged(<作业日志>):` 上下文中直接调用 `_run_job`。`_logged` 用 `_Both` 把 `sys.stdout` 和 `sys.stderr` 同时写向终端与日志文件；捕获 `BaseException` 时把 `traceback.format_exc()` 写入日志后原样重抛，并在 `finally` 恢复标准流。
    - **独立子进程模式（`single and not alone`）**：拼出作业的子命令词，调用 `_own_process` 转调 `jobs._run_local_job(words, <作业日志>)`。`_run_local_job` 用当前 Python 解释器以 `subprocess.Popen(..., stdout=PIPE, stderr=STDOUT, text=True, bufsize=1)` 行缓冲转发输出到终端与日志。退出码非零时调用 `jobs.last_line(log)`（先取非空行，无文件为 `"no log"`、全空为 `"an empty log"`，逆序找首个匹配 `_RAISED` 的行，未命中取末行），抛出 `RuntimeError(f"the job failed: {jobs.last_line(log)} ({log})")`。
-   - **本地进程池或集群模式（`not single`）**：`-b` 且 `RASER_SUBMIT_QUEUE` 非空时，先打印宿主机队列提示行。随后调用 `jobs.run_indexed_jobs(..., count=len(left), use_cluster=kwargs["batch"], mem=kwargs["mem"], destination=<命令首词>, indices=left, ...)`：
+   - **本地进程池或集群模式（`not single`）**：`-b` 且 `RASER_SUBMIT_QUEUE` 非空时，先打印宿主机队列提示行。随后调用 `jobs.run_indexed_jobs(..., count=len(left), use_cluster=kwargs["batch"], mem=kwargs["mem"], destination=<应用的实验为 "."，其余为命令首词>, indices=left, ...)`：
      - `use_cluster=False` 时，启动 `ProcessPoolExecutor(max_workers=min(len(plan.commands), os.cpu_count() or 4))` 并行执行 `_run_local_job`。全部任务结束后若有异常，为每个带日志的失败作业拼出 `\n  job <index>: <last_line(log)> (<log>)`，抛出 `RuntimeError`（链接首个底层异常）。
      - `use_cluster=True` 时，逐个作业调用 `scheduler.main(destination, command, mem, is_test=False)`；成功时记入 `accepted` 并触发 `submitted(index, getattr(plan, "job_id", None))` 回调写提交记录，失败时记入 `failed` 并继续提交其余作业。循环结束后若 `failed` 非空，按 `RASER_SUBMIT_QUEUE` 是否非空选 `"queued"` 或 `"accepted"` 抛出 `RuntimeError`（链接首个底层异常）。
 4. **多点错误汇总**：`_start` 抛出 `Exception` 时，若只有一个扫描点，立即重抛；若有多个，打印异常回溯，把 `f"  {folder}: {error!r}"` 追加到 `failed`，继续处理其余扫描点。
@@ -308,7 +308,7 @@ not starting raser ...: 8 starts deep
 | --- | --- | --- | --- | --- | --- |
 | `IndexedJobPlan` | `jobs.py` | `commands` | `tuple[tuple[str, ...], ...]` | 无 | 每个编号作业的完整命令词元组（末尾含 `--job-index <index>`） |
 | `IndexedJobPlan` | `jobs.py` | `backend` | `str` | 无 | 执行后端，`"cluster"` 或 `"local"` |
-| `IndexedJobPlan` | `jobs.py` | `destination` | `str` | 无 | 作业脚本目录归属的子目录名（命令首词） |
+| `IndexedJobPlan` | `jobs.py` | `destination` | `str` | 无 | 作业脚本目录归属的子目录名：应用的实验（含对应用目录跑的环节命令）为 `"."`，脚本在 `<应用目录>/jobs/`；其余为命令首词 |
 | `IndexedJobPlan` | `jobs.py` | `memory_level` | `int` | 档（`8000 MB`） | 集群作业申请的内存档位（`as_dict()` 导出以上四个字段） |
 | `ClusterJobPlan` | `scheduler.py` | `job_file` | `Path` | 无 | 生成的可执行集群脚本 `<command_name>.job` 路径 |
 | `ClusterJobPlan` | `scheduler.py` | `worker_command` | `tuple[str, ...]` | 无 | 工作节点执行的 `("raser", *command_tokens)` 命令词 |

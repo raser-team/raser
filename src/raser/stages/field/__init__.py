@@ -657,7 +657,11 @@ def run(kwargs):
     experiment = of_run(experiment, settings.get("set", {}))
     folder = folder.resolve()
     with project_root_context(active_project_root(experiment, folder, kwargs), kwargs["_components_of"][words[0]]):
-        make_shared(experiment, {**kwargs, "det_name": config.get("device")}, folder)
+        make_shared(
+            experiment,
+            {**kwargs, "det_name": config.get("device"), "_application": experiment.application},
+            folder,
+        )
     return None
 
 
