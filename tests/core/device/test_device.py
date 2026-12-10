@@ -38,6 +38,18 @@ def test_a_device_and_the_content_it_was_built_from_do_not_change_each_other() -
     assert content["mesh"]["1D_mesh"]["region"][0]["material"] == "Silicon"
 
 
+def test_field_dimension_is_read_without_default_dimension() -> None:
+    content = {
+        key: value
+        for key, value in _content().items()
+        if key not in ("default_dimension", "field_dimension")
+    }
+
+    assert Detector("HPK-Si-PiN", {**content, "field_dimension": 2}).dimension == 2
+    with pytest.raises(KeyError, match="default_dimension"):
+        Detector("HPK-Si-PiN", content)
+
+
 def test_the_electrodes_key_lays_out_the_readout_and_the_name_does_not() -> None:
     def device(**keys: object) -> Detector:
         return Detector("HPK-Si-PiN", {**_content(), **keys})

@@ -61,7 +61,7 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
    - 检查 `"irradiation" in self.device_dict`：若为真，令 `self.irradiation_model = self.device_dict['irradiation']['irradiation_model']`、`self.irradiation_flux = self.device_dict['irradiation']['irradiation_flux']`（$\text{cm}^{-2}$；若 `'irradiation'` 字典内缺少 `'irradiation_model'` 或 `'irradiation_flux'`，抛出 `KeyError`）；若为假，令 `self.irradiation_model = None`、`self.irradiation_flux = 0`。
 4. **计算名称、求解维度与三维边界**：
    - 令 `self.det_name = self.device_dict.get('det_name', path.stem)`，并同时令 `self.device = self.det_name`。
-   - 直接沉积器件可以省略 `field_dimension` 和 `default_dimension`，`self.dimension` 为 `None`。常规器件令 `self.dimension = self.device_dict.get('field_dimension', self.device_dict['default_dimension'])`。`default_dimension` 必填，缺少时抛出 `KeyError`。
+   - 直接沉积器件可以省略 `field_dimension` 和 `default_dimension`，`self.dimension` 为 `None`。常规器件有 `field_dimension` 时取它，否则取 `default_dimension`；此时 `default_dimension` 必填，缺少时抛出 `KeyError`。
    - 构造边界字典 `self.bound = {'x': (0, self.l_x), 'y': (0, self.l_y), 'z': (0, self.l_z)}`（$\mu\text{m}$）。若 JSON 顶层缺少 `l_x`、`l_y`、`l_z` 中任一键，此处访问同名属性时抛出 `AttributeError`。
 5. **校验读出电极布局与专属键**：
    - 读取 `self.electrodes = self.device_dict.get('electrodes', 'pad')`。直接沉积器件仅接受 `"pad"`，其他布局抛出 `ValueError`。若 `self.electrodes not in ('pad', 'strip', 'pixel')`，抛出 `ValueError`（`` `electrodes` must be pad, strip or pixel, not <electrodes> ``）。
@@ -181,7 +181,7 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 
 | 键名 | 默认值 | 单位 | 含义 |
 | --- | --- | --- | --- |
-| `default_dimension` | 无（常规器件必填） | 无 | 默认场求解维度，取 `1`、`2` 或 `3` |
+| `default_dimension` | 无（未给 `field_dimension` 的常规器件必填） | 无 | 默认场求解维度，取 `1`、`2` 或 `3` |
 | `field_dimension` | `default_dimension` | 无 | 覆盖 `default_dimension` 的场求解维度，构造时赋给 `Detector.dimension` |
 | `area_factor` | 无（下游 `field` 缺省取 `1.0`） | 1D 为 $\text{cm}^2$，2D 为 $\text{cm}$，3D 无量纲 | 将一维或二维求解的 IV、CV 与比阻抗换算为整块器件总值的面积或长度因子（给出时原样映射为同名属性） |
 

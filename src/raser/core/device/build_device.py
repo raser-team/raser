@@ -194,11 +194,12 @@ class Detector:
         self.det_name = self.device_dict.get('det_name', path.stem)
         self.device = self.det_name
         self.region = self.det_name
-        self.dimension: int | None = (
-            None if self.direct_edep else self.device_dict.get(
-                'field_dimension', self.device_dict['default_dimension']
-            )
-        )
+        if self.direct_edep:
+            self.dimension: int | None = None
+        elif 'field_dimension' in self.device_dict:
+            self.dimension = self.device_dict['field_dimension']
+        else:
+            self.dimension = self.device_dict['default_dimension']
         self.bound = {'x':(0, self.l_x), 'y':(0, self.l_y), 'z':(0, self.l_z)}
         self.metal_layers = (
             _metal_layers(self.device_dict["metal_layers"], self.l_x, self.l_y, self.l_z)

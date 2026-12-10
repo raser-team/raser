@@ -61,7 +61,7 @@ The table below lists all module-level constants, layout constraint tables, and 
    - Check `"irradiation" in self.device_dict`: if true, set `self.irradiation_model = self.device_dict['irradiation']['irradiation_model']` and `self.irradiation_flux = self.device_dict['irradiation']['irradiation_flux']` ($\text{cm}^{-2}$; raises `KeyError` if `'irradiation_model'` or `'irradiation_flux'` is missing from `'irradiation'`); if false, set `self.irradiation_model = None` and `self.irradiation_flux = 0`.
 4. **Compute name, solve dimension, and 3D bounds**:
    - Set `self.det_name = self.device_dict.get('det_name', path.stem)`, and also set `self.device = self.det_name`.
-   - Direct-deposit devices may omit `field_dimension` and `default_dimension` and have `self.dimension = None`. For ordinary devices, set `self.dimension = self.device_dict.get('field_dimension', self.device_dict['default_dimension'])`. `default_dimension` is required and raises `KeyError` if absent.
+   - Direct-deposit devices may omit `field_dimension` and `default_dimension` and have `self.dimension = None`. An ordinary device takes `field_dimension` when it is present and `default_dimension` otherwise; then `default_dimension` is required and raises `KeyError` if absent.
    - Build bounds dict `self.bound = {'x': (0, self.l_x), 'y': (0, self.l_y), 'z': (0, self.l_z)}` ($\mu\text{m}$). If any of `l_x`, `l_y`, `l_z` is missing from the JSON top level, accessing the attribute raises `AttributeError`.
 5. **Validate readout electrode layout and exclusive keys**:
    - Read `self.electrodes = self.device_dict.get('electrodes', 'pad')`. Direct-deposit devices accept only `"pad"` and raise `ValueError` for other layouts. If `self.electrodes not in ('pad', 'strip', 'pixel')`, raise `ValueError` (`` `electrodes` must be pad, strip or pixel, not <electrodes> ``).
@@ -181,7 +181,7 @@ The device file has no `mesh` section: geometry (layer thicknesses, materials, a
 
 | Key | Default | Unit | Meaning |
 | --- | --- | --- | --- |
-| `default_dimension` | None (required for ordinary devices) | None | Default field solving dimension: `1`, `2`, or `3` |
+| `default_dimension` | None (required for ordinary devices without `field_dimension`) | None | Default field solving dimension: `1`, `2`, or `3` |
 | `field_dimension` | `default_dimension` | None | Field solving dimension overriding `default_dimension`, assigned to `Detector.dimension` on construction |
 | `area_factor` | None (downstream `field` defaults to `1.0`) | 1D $\text{cm}^2$, 2D $\text{cm}$, 3D dimensionless | Area or length factor converting 1D or 2D IV, CV, and specific impedance to whole-device totals (mapped verbatim as an attribute when given) |
 
