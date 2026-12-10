@@ -579,8 +579,9 @@ def ready(options, files):
 def folder_of(kwargs):
     """The node of the field a slice of the chain drifts in or reads its
     circuit from; an error when it is not there, as the command of the chain
-    solves it before its jobs start."""
-    folder = ready(kwargs, kwargs["_files"])
+    solves it before its jobs start. Its mode is field.mode: the bare "mode"
+    a slice other than the field sees is trigger.mode."""
+    folder = ready({**kwargs, "mode": kwargs["field.mode"]}, kwargs["_files"])
     if folder is None:
         name = kwargs["_files"]["device"]["det_name"]
         raise FileNotFoundError(f"no field of {name} ready for this run: solve it with `raser field {name}`")

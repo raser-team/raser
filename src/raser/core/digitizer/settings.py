@@ -11,10 +11,8 @@ _COMMON_KEYS = {
     "max_sampling_rate_GSps",
     "response",
     "aperture_jitter_ps",
-    "sampling_rate_GSps",
-    "full_scale_V",
-    "offset_V",
 }
+_PANEL_KEYS = ("sampling_rate_GSps", "full_scale_V", "offset_V")
 
 
 def number(value, key):
@@ -28,26 +26,36 @@ def number(value, key):
 
 @dataclass(frozen=True)
 class DigitizerSettings:
-    channels: int
-    bits: int
-    max_sampling_rate_GSps: float
+    channels: int | None
+    bits: int | None
+    max_sampling_rate_GSps: float | None
     response: str
     bandwidth_GHz: float | None
     aperture_jitter_ps: float
-    sampling_rate_GSps: float
-    full_scale_V: float
-    offset_V: float
+    sampling_rate_GSps: float | None
+    full_scale_V: float | None
+    offset_V: float | None
+    ideal: bool = False
 
     def __post_init__(self):
-        if (
+        if not self.ideal and (
             isinstance(self.bits, bool)
             or not isinstance(self.bits, Integral)
             or not 1 <= self.bits <= 15
         ):
             raise ValueError("key 'bits' must be an integer from 1 through 15")
-        if number(self.full_scale_V, "full_scale_V") <= 0 or self.lsb_V <= 0:
-            raise ValueError("key 'full_scale_V' must give a positive ADC bin width")
-        offset = number(self.offset_V, "offset_V")
+        if (self.full_scale_V is None) != (self.offset_V is None):
+            raise ValueError(
+                "config.json digitizer.full_scale_V and digitizer.offset_V must both "
+                "be null or both be given"
+            )
+        if self.full_scale_V is None:
+            return
+        if number(self.full_scale_V, "digitizer.full_scale_V") <= 0 or self.lsb_V <= 0:
+            raise ValueError(
+                "key 'digitizer.full_scale_V' must give a positive ADC bin width"
+            )
+        offset = number(self.offset_V, "digitizer.offset_V")
         lower, upper = self.rails_V
         if not (
             math.isfinite(lower) and math.isfinite(upper) and lower < offset < upper
@@ -57,14 +65,61 @@ class DigitizerSettings:
             )
 
     @classmethod
-    def from_component(cls, name: str, values: dict):
-        values = {key: value for key, value in values.items() if key != "trigger"}
+    def from_component(
+        cls, name: str, values: dict, sampling_rate_GSps, full_scale_V, offset_V
+    ):
+        if "trigger" in values:
+            raise ValueError(
+                f"digitizer component {name} has key 'trigger': the trigger condition is a "
+                "setting of the experiment now, config.json trigger.mode, .source, .slope, .level_V, .channels"
+            )
+        for key in _PANEL_KEYS:
+            if key in values:
+                raise ValueError(
+                    f"digitizer component {name} has key {key!r}: it is a setting of "
+                    f"the experiment now, config.json digitizer.{key}"
+                )
+        if "ideal" in values and not isinstance(values["ideal"], bool):
+            raise ValueError("key 'ideal' must be a boolean")
+        if values.get("ideal", False) is True:
+            extra = sorted(values.keys() - {"ideal"})
+            if extra:
+                raise ValueError(
+                    f"ideal digitizer component {name} has unknown key {extra[0]!r}"
+                )
+            if full_scale_V is not None or offset_V is not None:
+                raise ValueError(
+                    "ideal digitizer has no finite range: leave digitizer.full_scale_V "
+                    "and digitizer.offset_V null"
+                )
+            if sampling_rate_GSps is None:
+                sampling_rate = None
+            else:
+                sampling_rate = number(
+                    sampling_rate_GSps, "digitizer.sampling_rate_GSps"
+                )
+                if sampling_rate <= 0:
+                    raise ValueError(
+                        "key 'digitizer.sampling_rate_GSps' must be positive"
+                    )
+            return cls(
+                None,
+                None,
+                None,
+                "none",
+                None,
+                0.0,
+                sampling_rate,
+                None,
+                None,
+                ideal=True,
+            )
         missing = sorted(_COMMON_KEYS - values.keys())
         if missing:
             raise ValueError(
                 f"digitizer component {name} is missing key {missing[0]!r}"
             )
-        extra = sorted(values.keys() - _COMMON_KEYS - {"bandwidth_GHz"})
+        extra = sorted(values.keys() - _COMMON_KEYS - {"bandwidth_GHz", "ideal"})
         if extra:
             raise ValueError(f"digitizer component {name} has unknown key {extra[0]!r}")
 
@@ -99,26 +154,33 @@ class DigitizerSettings:
 
         numbers = {
             key: number(values[key], key)
-            for key in (
-                "max_sampling_rate_GSps",
-                "aperture_jitter_ps",
-                "sampling_rate_GSps",
-                "full_scale_V",
-                "offset_V",
-            )
+            for key in ("max_sampling_rate_GSps", "aperture_jitter_ps")
         }
         bandwidth = (
             number(values["bandwidth_GHz"], "bandwidth_GHz") if has_bandwidth else None
         )
 
-        for key in ("max_sampling_rate_GSps", "sampling_rate_GSps"):
-            if numbers[key] <= 0:
-                raise ValueError(f"key '{key}' must be positive")
+        if sampling_rate_GSps is None:
+            raise ValueError(
+                "config.json has no digitizer.sampling_rate_GSps: the experiment sets it"
+            )
+        sampling_rate = number(sampling_rate_GSps, "digitizer.sampling_rate_GSps")
+        full_scale = (
+            None
+            if full_scale_V is None
+            else number(full_scale_V, "digitizer.full_scale_V")
+        )
+        offset = None if offset_V is None else number(offset_V, "digitizer.offset_V")
+
+        if numbers["max_sampling_rate_GSps"] <= 0:
+            raise ValueError("key 'max_sampling_rate_GSps' must be positive")
+        if sampling_rate <= 0:
+            raise ValueError("key 'digitizer.sampling_rate_GSps' must be positive")
         if bandwidth is not None and bandwidth <= 0:
             raise ValueError("key 'bandwidth_GHz' must be positive")
-        if numbers["sampling_rate_GSps"] > numbers["max_sampling_rate_GSps"]:
+        if sampling_rate > numbers["max_sampling_rate_GSps"]:
             raise ValueError(
-                "key 'sampling_rate_GSps' must not exceed 'max_sampling_rate_GSps'"
+                "key 'digitizer.sampling_rate_GSps' must not exceed 'max_sampling_rate_GSps'"
             )
         if numbers["aperture_jitter_ps"] < 0:
             raise ValueError("key 'aperture_jitter_ps' must be finite and not negative")
@@ -130,13 +192,17 @@ class DigitizerSettings:
             response,
             bandwidth,
             numbers["aperture_jitter_ps"],
-            numbers["sampling_rate_GSps"],
-            numbers["full_scale_V"],
-            numbers["offset_V"],
+            sampling_rate,
+            full_scale,
+            offset,
         )
 
     @property
     def period_s(self) -> float:
+        if self.sampling_rate_GSps is None:
+            raise ValueError(
+                "ideal digitizer without sampling_rate_GSps uses the readout dt"
+            )
         return 1e-9 / self.sampling_rate_GSps
 
     @property
@@ -150,10 +216,18 @@ class DigitizerSettings:
 
     @property
     def lsb_V(self) -> float:
+        if self.ideal:
+            raise ValueError("ideal digitizer has no quantization step (lsb_V)")
+        if self.full_scale_V is None:
+            raise ValueError("the range of the digitizer is not set yet")
+        if self.bits is None:
+            raise ValueError("the digitizer has no bit depth")
         return self.full_scale_V / (1 << self.bits)
 
     @property
     def rails_V(self) -> tuple[float, float]:
+        if self.full_scale_V is None or self.offset_V is None:
+            raise ValueError("the range of the digitizer is not set yet")
         half_range = float(self.full_scale_V) / 2
         offset = float(self.offset_V)
         return offset - half_range, offset + half_range

@@ -70,7 +70,7 @@ Amplifier noise is also computed in this step and superimposed on the output wav
 
 ### 4.4 digitizer
 
-Like an oscilloscope or digitizer board, `digitizer` samples points at a fixed sampling rate and quantizes the voltage at each point into a finite number of levels to produce a digital waveform. The sampling rate and bit depth are specified in the `digitizer` section of the configuration.
+Like an oscilloscope or digitizer board, `digitizer` samples points at a fixed sampling rate and quantizes the voltage at each point into a finite number of levels to produce a digital waveform. Set the sampling rate and range in the `digitizer` section of the configuration. Set the bit depth and other instrument parameters in the component file selected by `digitizer.device`.
 
 ### 4.5 trigger
 

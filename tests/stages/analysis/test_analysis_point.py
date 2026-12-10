@@ -325,17 +325,16 @@ def test_the_result_of_other_jobs_is_another_node_and_the_one_of_these_jobs_is_n
         written.append(len(jobs))
         return write_point(jobs, folder)
 
-    monkeypatch.setattr(ana, "write_point", counted)
     monkeypatch.setattr(ana, "complete_points", lambda folder: ["default"])
     view = root / "points" / "default" / "analysis"
 
-    ana.collect(root)
+    ana.collect(root, write=counted)
     one = view.resolve()
     asked[0] = [second]  # the point measures something else now
-    ana.collect(root)
+    ana.collect(root, write=counted)
     other = view.resolve()
     asked[0] = [first]
-    ana.collect(root)
+    ana.collect(root, write=counted)
 
     assert one != other and view.resolve() == one
     assert json.loads((one / "result.json").read_text())["collection"]["events"] == 100
@@ -383,6 +382,46 @@ def test_a_result_of_an_earlier_form_stays_and_its_point_is_analysed_anew(tmp_pa
     rows = json.loads((root / "analysis" / "points.json").read_text())
     assert [sorted(key for key in row if key.startswith("CFD")) for row in rows] == [["CFD20.1", "CFD50"]] * 2
     assert (root / "analysis" / "trend.png").is_file()
+
+
+def test_a_writer_whose_result_lacks_an_item_collect_reads_is_an_error(tmp_path, monkeypatch) -> None:
+    root = tmp_path / "work" / "device" / "signal"
+    _job(root / "seed_1", 0, 1.0, 100, seed=4)
+    monkeypatch.setattr(ana, "batches", lambda jobs: "seed 1: 1 job")
+    monkeypatch.setattr(ana, "jobs_of_points", lambda folder: [("default", {}, [_of(root / "seed_1", 0)], [])])
+    monkeypatch.setattr(ana, "complete_points", lambda folder: ["default"])
+
+    def without_selected(jobs, folder):
+        write_point(jobs, folder)
+        path = folder / "result.json"
+        result = json.loads(path.read_text())
+        del result["timing"]["selected"]
+        path.write_text(json.dumps(result))
+        return None
+
+    with pytest.raises(ValueError, match=r"no timing\.selected"):
+        ana.collect(root, write=without_selected)
+
+    view = root / "points" / "default" / "analysis"
+    assert not view.exists()
+    assert not [
+        node
+        for node in (root / "nodes" / "analysis").iterdir()
+        if not node.name.endswith(".part") and not node.name.startswith(".")
+    ]
+
+    # After fixing the writer, the same inputs retry and publish a finished node
+    called = []
+
+    def fixed_writer(jobs, folder):
+        called.append(folder)
+        return write_point(jobs, folder)
+
+    ana.collect(root, write=fixed_writer)
+    assert len(called) == 1
+    published = view.resolve()
+    assert json.loads((published / "node.json").read_text())["state"] == "done"
+    assert json.loads((published / "result.json").read_text())["timing"]["selected"] == 100
 
 
 def test_analysis_holds_the_results_of_the_points_whose_jobs_are_done(tmp_path, monkeypatch, capsys) -> None:

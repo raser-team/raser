@@ -259,6 +259,7 @@ The eight-stage simulation chain and multi-device experiments interact with shar
 5. **Parameter table recording, view symlinking, and in-job verification (`chain._field`)**:
    - Once the shared field node is ready, the main command records that field node's `<node_id>` in the experiment's `points.json`, points the symlink `points/<point>/field` to that field node, and passes `<node_id>` as an upstream node ID to `current` and `readout` for their node fingerprint calculations.
    - When a job runs the `field` check, `_field(kwargs, device)` first switches to the target device view via `_of(kwargs, device)` and calls `ready(kwargs, kwargs["_files"])`; if it returns `None`, raises `FileNotFoundError(f"no field of {kwargs['det_name']} ready for this run: solve it with `raser field {kwargs['det_name']}`")`.
+   - When a `current` or `readout` job finds the field it reads (`folder_of(kwargs)`), the mode is `field.mode`: the bare name `mode` these stages see is `trigger.mode`.
 
 ## Software Implementation
 

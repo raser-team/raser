@@ -1,4 +1,4 @@
-"""Every event of a job as one row: what its waveforms give, and its file.
+"""Event rows from waveforms or deposits and their HDF5 file.
 
 The file is HDF5, one per job, and is written at once.
 
@@ -11,22 +11,23 @@ Attributes of the file:
                          the thresholds are set on, as on a scope; a falling
                          pulse is turned positive before its quantities are
                          taken
-Datasets, one row per event of the readout file:
+    hits                 hit source, "signal" or "deposit"
+Datasets, one row per event:
     event           Geant4 event number
-    selected        the amplitude of one of its electrodes at least is not
-                    below amplitude_threshold: it has a cluster
+    selected        the event has a cluster (cluster_size > 0 for waveforms;
+                    clusters > 0 for deposits)
     cluster_size    electrodes of its cluster, 0 when it has none
     cluster_center  amplitude-weighted place of the cluster, in electrodes
                     from the first one; NaN when it has none
+    cluster_seed    electrode index of the largest-weight member of the
+                    unique cluster; smallest index on ties, -1 when the
+                    event has no unique cluster
     clusters        pixel devices only: clusters of the event on the 2D array
     cluster_x, cluster_y
-                    pixel devices only: place of the cluster in the device
-                    [um]; NaN unless the event has one cluster
+                    position in the device [um] for pixels, strips and pads;
+                    NaN along a strip or where there is no position
     cluster_pixels  pixel devices only: pixels of the cluster; 0 unless the
                     event has one cluster
-    cluster_seed    pixel devices only: electrode index of the pixel of the
-                    cluster with the largest amplitude; -1 unless the event
-                    has one cluster
 Datasets, one row per event and one column per electrode:
     traced          the readout holds a waveform of the electrode in the
                     event; one without has NaN in the columns below and is
@@ -34,10 +35,11 @@ Datasets, one row per event and one column per electrode:
     baseline        mean of the samples before the pulse [V]
     noise           their standard deviation [V]
     amplitude       largest sample above the baseline [V]
-    above           amplitude is not below threshold
+    above           amplitude is positive and at least threshold
     ToA             where the rising edge crosses threshold [s]
     ToT             from there to where the falling edge crosses it [s];
-                    0 when it does not fall below it before the record ends
+                    NaN when there is no ToA or it does not fall below it
+                    before the record ends
     CoG             centre of gravity in time of the part above threshold [s]
     area            integral of the lobe of the pulse that holds its peak:
                     the bins on either side of the peak down to where the
@@ -52,10 +54,15 @@ where its crossing is not found.
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable
+from collections.abc import Sequence
 from dataclasses import dataclass
+from numbers import Real
 
 import h5py
 import numpy as np
+
+from raser.core.digitizer.digital_waveforms import finite_starts
 
 from .event import cfd_labels
 from .event import get_amplitude
@@ -66,7 +73,7 @@ from .event import get_ToT
 from .event import net_pulse
 
 ELECTRODE_COLUMNS = ("traced", "baseline", "noise", "amplitude", "above", "ToA", "ToT", "CoG", "area")
-EVENT_COLUMNS = ("event", "selected", "cluster_size", "cluster_center")
+EVENT_COLUMNS = ("event", "selected", "cluster_size", "cluster_center", "cluster_seed")
 EDGE_SIGN = {"rising": 1.0, "falling": -1.0}
 KINDS = {
     "event": "int64",
@@ -80,6 +87,25 @@ KINDS = {
 }
 
 
+def constant_fractions(fractions: Iterable[object]) -> tuple[tuple[float, ...], tuple[str, ...]]:
+    """Return finite fractions in (0, 1) and their distinct CFD column names."""
+    values = []
+    wrong = []
+    for part in fractions:
+        if isinstance(part, Real) and not isinstance(part, (bool, np.bool_)):
+            try:
+                value = float(part)
+            except OverflowError:
+                value = math.inf
+            if 0.0 < value < 1.0:
+                values.append(value)
+                continue
+        wrong.append(part)
+    if wrong:
+        raise ValueError(f"fractions {wrong}: a constant fraction lies between 0 and 1")
+    return tuple(values), tuple(cfd_labels(values))
+
+
 @dataclass
 class EventTable:
     electrodes: list[str]
@@ -87,11 +113,39 @@ class EventTable:
     amplitude_threshold: float  # [V]
     fractions: tuple[float, ...]
     edges: list[str]  # of each electrode
-    # each name of EVENT_COLUMNS, ELECTRODE_COLUMNS and "CFD" to its array
+    # Dataset names to arrays, with one row per event.
     columns: dict[str, np.ndarray]
+    hits: str = "signal"
 
     def __len__(self) -> int:
         return len(self.columns["event"])
+
+
+def _validate_edges(electrodes, edges) -> None:
+    if len(edges) != len(electrodes) or any(edge not in EDGE_SIGN for edge in edges):
+        raise ValueError(f"edges {edges}: one of rising or falling for each of {electrodes}")
+
+
+def empty_signal_event_table(
+    *,
+    threshold: float = 0.0,
+    amplitude_threshold: float = 0.0,
+    fractions: Iterable[object] = (),
+    electrodes: Sequence[str] = (),
+    edges: Sequence[str] = (),
+) -> EventTable:
+    """A zero-row signal table with the same waveform columns as event_table."""
+    values, _ = constant_fractions(fractions)
+    names, pulse_edges = list(electrodes), list(edges)
+    if pulse_edges:
+        _validate_edges(names, pulse_edges)
+    width = len(names)
+    columns = {name: np.empty(0, dtype=KINDS.get(name, "float64")) for name in EVENT_COLUMNS}
+    columns.update(
+        {name: np.empty((0, width), dtype=KINDS.get(name, "float64")) for name in ELECTRODE_COLUMNS}
+    )
+    columns["CFD"] = np.empty((0, width, len(values)), dtype="float64")
+    return EventTable(names, float(threshold), float(amplitude_threshold), values, pulse_edges, columns)
 
 
 def lobe_area(samples, peak, dt):
@@ -113,15 +167,16 @@ def electrode_row(times, dt, net, threshold, fractions):
     and the times of the fractions."""
     amplitude, peak = get_amplitude(net)
     nothing = float("nan")
-    if amplitude < threshold:
+    if not (amplitude > 0 and amplitude >= threshold):
         return {"amplitude": amplitude, "above": False, "ToA": nothing, "ToT": nothing,
                 "CoG": nothing, "area": nothing}, [nothing] * len(fractions)
     arrival = get_ToA(times, net, threshold, peak)
+    duration = get_ToT(times, net, threshold, peak)
     row = {
         "amplitude": amplitude,
         "above": True,
         "ToA": nothing if arrival is None else arrival,
-        "ToT": get_ToT(times, net, threshold, peak),
+        "ToT": nothing if duration is None else duration,
         "CoG": get_CoG(times, net, threshold, peak),
         "area": lobe_area(net, peak, dt),
     }
@@ -129,20 +184,25 @@ def electrode_row(times, dt, net, threshold, fractions):
     return row, [nothing if time is None else time for time in constant]
 
 
-def cluster(amplitudes, threshold, amplitude_threshold):
-    """Size and amplitude-weighted centre of the cluster of one event: the
-    electrodes whose amplitude is not below the amplitude threshold, and
-    their neighbours whose amplitude is not below the threshold. All of them
-    make one cluster. (0, NaN) when no electrode reaches the amplitude
-    threshold."""
-    seeds = [k for k, amplitude in enumerate(amplitudes) if amplitude >= amplitude_threshold]
+def cluster(amplitudes, threshold, amplitude_threshold) -> tuple[int, float, int]:
+    """Size, amplitude-weighted centre and seed index of the event's cluster.
+
+    Positive amplitudes that reach the corresponding thresholds define
+    candidate seeds and their immediate neighbours. The member with the
+    largest amplitude is the seed, with ties going to the smallest index.
+    """
+    seeds = [k for k, amplitude in enumerate(amplitudes) if amplitude > 0 and amplitude >= amplitude_threshold]
     members = sorted(
-        {j for k in seeds for j in (k - 1, k, k + 1) if j == k or (0 <= j < len(amplitudes) and amplitudes[j] >= threshold)}
+        {
+            j for k in seeds for j in (k - 1, k, k + 1)
+            if j == k or (0 <= j < len(amplitudes) and amplitudes[j] > 0 and amplitudes[j] >= threshold)
+        }
     )
     if not members:
-        return 0, float("nan")
+        return 0, float("nan"), -1
     weights = np.array([amplitudes[j] for j in members], dtype="float64")
-    return len(members), float(np.dot(members, weights) / weights.sum())
+    seed = members[int(np.argmax(weights))]
+    return len(members), float(np.dot(members, weights) / weights.sum()), seed
 
 
 def chosen_edges(given, derived, electrodes):
@@ -169,7 +229,7 @@ def chosen_edges(given, derived, electrodes):
     return [given] * len(electrodes), notes
 
 
-def event_table(waveforms, threshold, amplitude_threshold, fractions, edges):
+def event_table(waveforms, threshold, amplitude_threshold, fractions, edges, *, source=None):
     """The rows of the events of one job.
 
     waveforms : the waveforms of the job, as `read_waveforms` gives them; an
@@ -178,15 +238,12 @@ def event_table(waveforms, threshold, amplitude_threshold, fractions, edges):
     threshold, amplitude_threshold : in the unit of the waveforms [V]
     edges : "rising" or "falling" for each electrode, as `chosen_edges`
         gives them
+    source : optional path of the input waveform file for diagnostics
     """
-    if len(edges) != len(waveforms.electrodes) or any(edge not in EDGE_SIGN for edge in edges):
-        raise ValueError(f"edges {edges}: one of rising or falling for each of {waveforms.electrodes}")
+    _validate_edges(waveforms.electrodes, edges)
     polarity = [EDGE_SIGN[edge] for edge in edges]
     place = {name: k for k, name in enumerate(waveforms.electrodes)}
-    wrong = [part for part in fractions if not 0 < part < 1]
-    if wrong:
-        raise ValueError(f"fractions {wrong}: a constant fraction lies between 0 and 1")
-    cfd_labels(fractions)  # refuses two fractions of one key
+    fractions, _ = constant_fractions(fractions)
     if not waveforms.events:
         raise ValueError("the readout holds no event")
     # the factor keeps a quotient that is an integer, such as 15e-9 / 62.5e-12,
@@ -202,24 +259,35 @@ def event_table(waveforms, threshold, amplitude_threshold, fractions, edges):
     nothing = float("nan")
     columns: dict[str, list] = {name: [] for name in (*EVENT_COLUMNS, *ELECTRODE_COLUMNS, "CFD")}
     for record in waveforms.events:
+        context = f"{source}: event {record.event}" if source is not None else f"event {record.event}"
+        names = record.electrodes
+        if names is None or len(set(names)) != len(names) or not set(names) <= place.keys():
+            raise ValueError(f"{context}: waveform electrodes must be known and distinct, got {names}")
+        if record.voltage.ndim != 2 or record.voltage.shape[0] != len(names):
+            raise ValueError(f"{context}: voltage must have one row per waveform electrode")
         # one start for the event, or one for each of its traces, as of a
         # digitizer whose devices sample on clocks of their own
-        starts = np.broadcast_to(np.asarray(record.t0, dtype="float64"), (len(record.electrodes),))
+        starts = finite_starts(record.t0, context)
+        if starts.ndim == 0:
+            starts = np.broadcast_to(starts, (len(names),))
+        elif starts.shape != (len(names),):
+            raise ValueError(f"{context} holds {starts.size} t0 values for {len(names)} waveforms: give one start per trace")
         middles = (np.arange(record.voltage.shape[1]) + 0.5) * waveforms.dt
         untraced = {"traced": False, "baseline": nothing, "noise": nothing, "amplitude": nothing, "above": False,
                     "ToA": nothing, "ToT": nothing, "CoG": nothing, "area": nothing}
         rows = [dict(untraced) for _ in range(width)]
         constant = [[nothing] * len(fractions) for _ in range(width)]
-        for name, samples, start in zip(record.electrodes, record.voltage, starts, strict=True):
+        for name, samples, start in zip(names, record.voltage, starts, strict=True):
             k = place[name]
             net, baseline, noise = net_pulse(samples, n_base)
             row, constant[k] = electrode_row(start + middles, waveforms.dt, polarity[k] * net, threshold, fractions)
             rows[k] = {**row, "traced": True, "baseline": baseline, "noise": noise}
-        size, center = cluster([row["amplitude"] for row in rows], threshold, amplitude_threshold)
+        size, center, seed = cluster([row["amplitude"] for row in rows], threshold, amplitude_threshold)
         columns["event"].append(record.event)
         columns["selected"].append(size > 0)
         columns["cluster_size"].append(size)
         columns["cluster_center"].append(center)
+        columns["cluster_seed"].append(seed)
         for name in ELECTRODE_COLUMNS:
             columns[name].append([row[name] for row in rows])
         columns["CFD"].append(constant)
@@ -227,7 +295,7 @@ def event_table(waveforms, threshold, amplitude_threshold, fractions, edges):
     arrays["CFD"] = arrays["CFD"].reshape(len(waveforms.events), width, len(fractions))
     return EventTable(
         list(waveforms.electrodes), float(threshold), float(amplitude_threshold),
-        tuple(float(part) for part in fractions), list(edges), arrays,
+        fractions, list(edges), arrays,
     )
 
 
@@ -238,12 +306,16 @@ def write_event_table(path, table):
         file.attrs["amplitude_threshold"] = table.amplitude_threshold
         file.attrs["fractions"] = np.array(table.fractions, dtype="float64")
         file.attrs.create("edge", table.edges, dtype=h5py.string_dtype())
+        file.attrs["hits"] = table.hits
         for name, values in table.columns.items():
             file[name] = values
 
 
 def read_event_table(path):
     with h5py.File(str(path), "r") as file:
+        legacy_deposit = "clusters" in file and "traced" not in file and "amplitude" not in file
+        raw_hits = file.attrs.get("hits", "deposit" if legacy_deposit else "signal")
+        hits = raw_hits.decode("utf-8") if isinstance(raw_hits, bytes) else str(raw_hits)
         return EventTable(
             file.attrs["electrodes"].tolist(),
             float(file.attrs["threshold"]),
@@ -251,4 +323,5 @@ def read_event_table(path):
             tuple(float(part) for part in file.attrs["fractions"]),
             file.attrs["edge"].tolist(),
             {name: file[name][()] for name in file},
+            hits=hits,
         )

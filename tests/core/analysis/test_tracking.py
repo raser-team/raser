@@ -1,5 +1,6 @@
 import numpy as np
 import pytest
+from PIL import Image
 
 from raser.core.analysis import tracking
 from raser.core.analysis.tracking import (
@@ -372,14 +373,48 @@ def test_jobs_with_other_slots_or_roles_have_no_common_widths() -> None:
         residual_widths([gaussian_tracks(1), other])
 
 
-@pytest.mark.root
-def test_track_is_written_as_a_png(tmp_path) -> None:
+def test_track_png_can_include_the_job_number(tmp_path) -> None:
     tracks = track_events(*telescope(shift_x=3.0))
 
     png = draw_track(tracks, 1, tmp_path)
+    job_png = draw_track(tracks, 1, tmp_path, job=3)
 
     assert png.name == "track_1.png"
     assert png.stat().st_size > 0
+    assert job_png.name == "track_job3_1.png"
+    assert job_png.stat().st_size > 0
+
+
+def test_degenerate_residuals_keep_sample_statistics_and_draw_without_a_fit(
+    tmp_path, monkeypatch
+) -> None:
+    tracks = gaussian_tracks(1, count=24, sigma=0.0, unselected=2)
+    tracks.columns["residual_x"][:24, 2] = 3.0
+    tracks.columns["residual_y"][18:24, 2] = 8.0
+
+    fits = residual_widths([tracks])["dut"]
+
+    for fit in fits.values():
+        assert fit["events"] == 24
+        assert fit["degenerate"] is True
+        assert fit["sigma"] == 0.0
+        assert "is empty" in fit["error"]
+    sample_statistics = ("mean", "median", "sigma68", "std")
+    assert [fits["x"][key] for key in sample_statistics] == [3.0, 3.0, 0.0, 0.0]
+    assert [fits["y"][key] for key in sample_statistics] == pytest.approx(
+        [2.0, 0.0, 4.0, np.sqrt(12.0)]
+    )
+
+    def fail_on_curve(*args):
+        pytest.fail("a degenerate residual must not draw a truncated-Gaussian curve")
+
+    monkeypatch.setattr(tracking, "truncated_curve", fail_on_curve)
+    png = draw_residual([tracks], "dut", fits, tmp_path)
+
+    assert png.name == "residual_dut.png"
+    with Image.open(png) as image:
+        assert image.format == "PNG"
+        image.verify()
 
 
 @pytest.mark.root

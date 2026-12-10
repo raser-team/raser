@@ -12,7 +12,7 @@
 | `raser telescope <器件>` | 把束流望远镜中间的两块被测器件都换成这块器件，跑空间分辨测试 | [bench/telescope.md](bench/telescope.md) |
 | `raser bmos` | 跑在线束流监测系统（Beam Monitor Online System） | [apps/bmos.md](apps/bmos.md) |
 | `raser cflm` | 跑 CEPC 快速亮度监测器（CEPC Fast Luminosity Monitor） | [apps/cflm.md](apps/cflm.md) |
-| `raser hbf` | 跑氢硼聚变（Hydrogen–Boron Fusion，p–¹¹B） | [apps/hbf.md](apps/hbf.md) |
+| `raser hbf` | 模拟氢硼聚变（Hydrogen–Boron Fusion，p–¹¹B）产生的 α 粒子在配置所选器件上的信号 | [apps/hbf.md](apps/hbf.md) |
 | `raser pimg` | 跑质子成像（Proton Imaging） | [apps/pimg.md](apps/pimg.md) |
 | `raser field [路径]`（短命令 `fld`） | 不给路径就是当前文件夹，给了就是相对或绝对路径；算器件里的电场、权重场、IV/CV | [stages/field.md](stages/field.md) |
 | `raser deposit [路径] [<source>]`（短命令 `dep`） | 在当前文件夹或给定路径的实验上跑到 `deposit`（用 Geant4 算粒子沉积的能量），缺的上游自动补上；`<source>` 可在命令行直接指定能量沉积源 | [stages/deposit.md](stages/deposit.md) |
