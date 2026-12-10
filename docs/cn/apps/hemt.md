@@ -63,7 +63,7 @@ raser status work/hemt
 
 在 `work/hemt/config.json` 修改扫描电压。修改材料参数或掺杂时，可将[内置器件 JSON](../../../src/raser/components/device/AlGaN_GaN_HEMT_TRANSPORT_V1.json) 复制到 `work/my-hemt/device.json`，将其 `det_name` 和应用配置的 `device` 都改为 `"my-hemt"`，然后编辑该器件文件。选用的器件须由 HEMT 分支求解。
 
-`config.json` 包含八个环节段。示例的 `field` 段包含设置，其余七段为 `{}`。四个扫描电压均为必填的有限数字，单位为 V。栅压序列从 `gate_start` 起按步长取点，第 k 点为 `gate_start + k·gate_step`，取到 `gate_stop` 为止。起点和终点总在序列里：最后一个步长点与终点相差不到步长的 10⁻⁶ 时取终点值，否则终点另加一点；步长大于整段时只有起点和终点两点。与 0 V 相差不到步长的 10⁻⁶ 的点取 0 V。序列须含 0 V，最多 10001 点。
+`config.json` 包含八个环节段。示例的 `field` 段包含设置，其余七段为 `{}`。四个扫描电压均为必填的有限数字，单位为 V。栅压序列取 `gate_start + i·gate_step`（i = 0, 1, 2, …）中比 `gate_stop` 低出步长的 10⁻⁶ 以上的各点，最后总加上 `gate_stop` 本身；离终点不到步长 10⁻⁶ 的点算作终点、不重复取，所以序列严格递增、不出 `[gate_start, gate_stop]`，起点离终点也这么近时序列只有终点一点。离 0 V 不到步长 10⁻⁶ 的点取 0 V。是否含 0 V 按最终序列判断：序列须含 0 V，最多 10001 点。例如 `gate_start = -0.5`、`gate_stop = 1e-7`、`gate_step = 0.5` 时 0 V 这一点离终点不到步长的 10⁻⁶，算作终点，序列为 `[-0.5, 1e-7]`，因不含 0 V 而报错。
 
 | 配置键 | 示例值 | 单位 | 含义 |
 | --- | ---: | --- | --- |

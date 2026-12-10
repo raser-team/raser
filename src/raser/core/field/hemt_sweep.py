@@ -29,28 +29,27 @@ def sweep_settings(options):
 
 
 def gate_voltages(settings):
-    """The ascending gate grid: point k is gate_start + k * gate_step,
-    the first point is gate_start and the last is gate_stop."""
+    """The ascending gate grid: gate_start + i * gate_step for every i whose
+    point lies below gate_stop by more than SAME_POINT of a step, then
+    gate_stop itself. A point within SAME_POINT of a step of 0 V is 0 V."""
     start, stop, step = (settings[key] for key in SWEEP_KEYS[1:])
     if step <= 0 or start > 0 or stop < 0:
         raise ValueError("Gate sweep requires a positive step and start <= 0 <= stop")
     steps = (stop - start) / step
     if not math.isfinite(steps):
         raise ValueError("Gate sweep span divided by its step must be finite")
-    last = math.floor(steps + SAME_POINT)
-    tolerance = SAME_POINT * step
-    stop_on_grid = last > 0 and abs(start + last * step - stop) <= tolerance
-    count = last + 1 + (not stop_on_grid and stop != start)
-    if count > MAX_GATE_POINTS:
+    if steps >= MAX_GATE_POINTS:
         raise ValueError(f"Gate sweep may contain at most {MAX_GATE_POINTS} points")
-    values = [start]
-    for k in range(1, last + 1):
-        value = start + k * step
+    tolerance = SAME_POINT * step
+    values = []
+    for i in range(math.ceil(steps)):
+        value = start + i * step
+        if value >= stop - tolerance:
+            break
         values.append(0.0 if abs(value) <= tolerance else value)
-    if stop_on_grid:
-        values[-1] = stop
-    elif stop != start:
-        values.append(stop)
+    values.append(stop)
+    if len(values) > MAX_GATE_POINTS:
+        raise ValueError(f"Gate sweep may contain at most {MAX_GATE_POINTS} points")
     if 0.0 not in values:
         raise ValueError("Gate sweep grid must include Vg=0")
     return values
