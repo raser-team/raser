@@ -96,7 +96,7 @@ analysis 汇总所有事例。示例默认每个作业 `1` 个事例，上面的
 
 各种定时方法给出的时刻相对真实沉积时刻的差。仿真知道每个事例真实的沉积时刻，所以能这样算出时间分辨；实验里拿不到真实时刻，要测时间分辨得用参考器件，见 timeres。
 
-首次运行的每一步结果按扫描点放在 `examples/HPK-Si-PiN/signal/points/latest/<点名>/<环节>/` 下（不扫描时点名是 `default`），各点统计在 `points/latest/<点名>/analysis/` 下；上面三张分布图来自两点扫描副本的 `work/my-PiN/signal/points/latest/voltage_200/analysis/plots/`，该次扫描的跨点趋势图位于 `work/my-PiN/signal/analysis/`（跨点结果目录只有在至少两个扫描点完成 `analysis` 后才创建），存放方式见 [architecture.md](architecture.md#结果)。
+首次运行的每一步结果按扫描点放在 `examples/HPK-Si-PiN/signal/points/latest/<点名>/<环节>/` 下（不扫描时点名是 `default`），各点统计在 `points/latest/<点名>/analysis/` 下；上面三张分布图来自两点扫描副本的 `work/my-PiN/signal/points/latest/voltage_200/analysis/plots/`，该次扫描的跨点趋势图位于 `work/my-PiN/signal/analysis/`（这一代里至少两个扫描点完成 `analysis` 后才写跨点结果；经根下的 `analysis` 第一次看到它，要等这次请求的全部扫描点都完成、这一代发布），存放方式见 [architecture.md](architecture.md#结果)。
 
 ## 5. 建自己的 project
 
@@ -107,7 +107,7 @@ raser new --from HPK-Si-PiN work/my-PiN
 raser signal my-PiN
 ```
 
-单点运行后，结果存在 `work/my-PiN/signal/` 里（下有 `nodes/`、`points/`、`runs/` 和指向 `points/latest/points.json` 的固定软链接 `points.json`；跨点结果 `work/my-PiN/signal/analysis` 是指向 `points/latest/analysis` 的固定软链接，要在第 6 节展开扫描、至少两个扫描点完成 `analysis` 后才有），器件场存在 `work/my-PiN/field/` 里。
+单点运行后，结果存在 `work/my-PiN/signal/` 里（下有 `nodes/`、`points/`、`runs/` 和指向 `points/latest/points.json` 的固定软链接 `points.json`；跨点结果 `work/my-PiN/signal/analysis` 是指向 `points/latest/analysis` 的固定软链接，要在第 6 节展开扫描、这次请求的全部扫描点都完成 `analysis` 并发布后才有），器件场存在 `work/my-PiN/field/` 里。
 
 ## 6. 改点东西再跑
 
