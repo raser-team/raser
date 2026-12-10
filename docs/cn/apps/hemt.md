@@ -18,7 +18,7 @@
 
 ### 环节
 
-- 应用只调度[场求解](../stages/field.md)的共享切片。`raser hemt` 的四个扫描电压是它独有的场设置，进入场节点的指纹和场的点视图名，换一组扫描得到另一个节点；场只求到偏压处的电势和 IV，不求权重场。
+- 应用只调度[场求解](../stages/field.md)的共享切片。`raser hemt` 的四个扫描电压是它独有的场设置，进入场节点的指纹和场的点视图名（写法见[输出](#输出)），换一组扫描得到另一个节点；场只求到偏压处的电势和 IV，不求权重场。
 - 求解先建立无极化平衡，将栅极接触电势从 0 V 逐步调至肖特基基线，然后逐步施加界面极化和漏极偏压。正式扫描前，外加栅压从 0 V 逐步调至扫描起点，之后按递增栅压求解。
 - `hemt_plots.py` 生成图像和面密度估算。扫描写完后发布场节点，`node.json` 记录网格轴 `axes`、器件读取项 `read` 和 `solved.potential`。
 
@@ -47,7 +47,7 @@
 | `hemt_physics.pseudomorphic_barrier` | 无（必填） | 无 | 势垒是否赝晶，取布尔；只支持 `true` |
 | `hemt_physics.ga_face` | 无（必填） | 无 | 是否 Ga 面，取布尔；只支持 `true` |
 | `hemt_physics.polarization_parameter_set` | 无（必填） | 无 | `"ambacher_1999"` 或 `"lee_2002"` |
-| `hemt_physics.band_parameter_set` | 无（必填） | 无 | `"ambacher_1999"`、`"lee_2002"` 或 `"ibbetson_2000_x034"`（仅 $x = 0.34$） |
+| `hemt_physics.band_parameter_set` | 无（必填） | 无 | `"ambacher_1999"`、`"lee_2002"` 或 `"ibbetson_2000_x034"`（仅 $|x-0.34|\le 0.002$） |
 | `hemt_physics.polarization_spread_nm` | `5.0` | nm | 界面极化电荷在 GaN 侧的高斯展宽 |
 | `hemt_physics.transport_v1` | 见含义栏 | cm²/(V·s)、次 | 电子迁移率 `mu_n_gan_cm2_Vs`（`1000`）、`mu_n_algan_cm2_Vs`（`300`）；渐变步数 `drain_ramp_steps`（`5`）、`gate_ramp_steps`（`20`）、`polarization_ramp_steps`（`20`）；收敛容差 `absolute_error`（`1e-12`）、`relative_error`（`1e-7`）；迭代上限 `maximum_iterations`（`100`） |
 
@@ -77,7 +77,7 @@ raser status work/hemt
 
 ## 输出
 
-应用的点 `points/default/field` 指向 `work/AlGaN_GaN_HEMT_TRANSPORT_V1/field/nodes/<节点号>/`，器件的场点视图名按键名字母序写出 `drain_bias`、`gate_start`、`gate_step`、`gate_stop` 和 `voltage` 的值。数值文件和图片直接保存在场节点目录。
+应用的点 `points/default/field` 指向 `work/AlGaN_GaN_HEMT_TRANSPORT_V1/field/nodes/<节点号>/`，器件的场点视图名按键名字母序写出 `drain_bias`、`gate_start`、`gate_step`、`gate_stop` 和 `voltage` 的值，每个值按 `%g` 只写 6 位有效数字：只在第 7 位有效数字以后不同的两组扫描各有一个节点，却共用一个视图名，`field/points/<视图名>` 指向后求的那个节点。数值文件和图片直接保存在场节点目录。
 
 阈值电压采用 1 mA/mm 定电流法，在相邻栅压点间线性插值。电流未达到该阈值或整段高于阈值时，摘要记录 `null`。跨导由漏极电流对栅压的差分得到，内部点用两侧相邻点，端点用单侧相邻点。相对电流平衡误差用源、漏电流幅值之差的绝对值除以较大幅值，两者均小于 10⁻¹⁸ A/cm 时记为 0。
 

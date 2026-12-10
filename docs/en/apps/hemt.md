@@ -18,7 +18,7 @@ The electron mobility of each region is one of two constants in `hemt_physics.tr
 
 ### Stages
 
-- The app schedules only the shared slice of [field solving](../stages/field.md). The four sweep voltages of `raser hemt` are field settings it alone has: they enter the fingerprint of the field node and the name of the field's point view, and another sweep gives another node. The field is solved for the potential and the IV up to its bias, without the weighting field.
+- The app schedules only the shared slice of [field solving](../stages/field.md). The four sweep voltages of `raser hemt` are field settings it alone has: they enter the fingerprint of the field node and the name of the field's point view (written as in [Outputs](#outputs)), and another sweep gives another node. The field is solved for the potential and the IV up to its bias, without the weighting field.
 - The solve establishes unpolarized equilibrium, ramps the gate contact potential from 0 V to the Schottky baseline, and then ramps the interface polarization and drain bias. Before the sweep, the applied gate bias ramps from 0 V to the sweep start, then the solve proceeds in ascending gate voltage.
 - `hemt_plots.py` produces the plots and the sheet-density estimate. The node is published after the sweep; its `node.json` records the mesh `axes`, the device inputs under `read`, and `solved.potential`.
 
@@ -47,7 +47,7 @@ A device whose `hemt_physics.transport_model` is `"drift_diffusion_v1"` is hande
 | `hemt_physics.pseudomorphic_barrier` | None (required) | None | Whether the barrier is pseudomorphic, a boolean; only `true` is supported |
 | `hemt_physics.ga_face` | None (required) | None | Whether the face is Ga, a boolean; only `true` is supported |
 | `hemt_physics.polarization_parameter_set` | None (required) | None | `"ambacher_1999"` or `"lee_2002"` |
-| `hemt_physics.band_parameter_set` | None (required) | None | `"ambacher_1999"`, `"lee_2002"` or `"ibbetson_2000_x034"` ($x = 0.34$ only) |
+| `hemt_physics.band_parameter_set` | None (required) | None | `"ambacher_1999"`, `"lee_2002"` or `"ibbetson_2000_x034"` ($|x-0.34|\le 0.002$ only) |
 | `hemt_physics.polarization_spread_nm` | `5.0` | nm | Gaussian spread of the interface polarization charge on the GaN side |
 | `hemt_physics.transport_v1` | see Meaning | cm²/(V·s), count | Electron mobilities `mu_n_gan_cm2_Vs` (`1000`) and `mu_n_algan_cm2_Vs` (`300`); ramp steps `drain_ramp_steps` (`5`), `gate_ramp_steps` (`20`) and `polarization_ramp_steps` (`20`); tolerances `absolute_error` (`1e-12`) and `relative_error` (`1e-7`); iteration limit `maximum_iterations` (`100`) |
 
@@ -77,7 +77,7 @@ Edit the sweep voltages in `work/hemt/config.json`. To change material settings 
 
 ## Outputs
 
-The app's point `points/default/field` links to `work/AlGaN_GaN_HEMT_TRANSPORT_V1/field/nodes/<node_id>/`; the name of the device's field point view writes the values of `drain_bias`, `gate_start`, `gate_step`, `gate_stop` and `voltage` in the alphabetical order of their keys. Numerical files and plots are saved directly in the field node.
+The app's point `points/default/field` links to `work/AlGaN_GaN_HEMT_TRANSPORT_V1/field/nodes/<node_id>/`; the name of the device's field point view writes the values of `drain_bias`, `gate_start`, `gate_step`, `gate_stop` and `voltage` in the alphabetical order of their keys, each with `%g`, to 6 significant digits: two sweeps that differ only beyond the 6th significant digit have a node each but share one view name, and `field/points/<view name>` links to the node solved later. Numerical files and plots are saved directly in the field node.
 
 The constant-current threshold at 1 mA/mm is found by linear interpolation between adjacent gate points. The summary records `null` if the curve stays below or above the criterion. Transconductance uses drain-current differences across neighboring gate voltages, with centered differences inside the sweep and one-sided differences at the endpoints. Relative current balance error is the absolute difference between the source and drain current magnitudes divided by the larger magnitude, or zero if both magnitudes are below 10⁻¹⁸ A/cm.
 
