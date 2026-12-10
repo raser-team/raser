@@ -16,7 +16,6 @@ except ImportError:
 
 from raser.supports.output import output
 
-from .constants import ELECTRON_MASS_KG
 from .impact_ionization import OKUTO
 from .impact_ionization import THORNBER
 from .impact_ionization import VAN_OVERSTRAETEN
@@ -59,18 +58,12 @@ class Material:
             self.impact_ionization = AVALANCHE_MODELS[self.mat_name][self.avalanche_model]
 
     def mat_database(self):
-        m_e = ELECTRON_MASS_KG
         if self.mat_name == "Si":
             self.permittivity=RELATIVE_PERMITTIVITY["Si"]
-            self.hole_mass = 0.386*m_e
-            self.electron_mass = 0.26*m_e
             self.avalanche_model = "vanOverstraeten"
             self.mobility_model = 'Selberherr'
         if self.mat_name == "SiC":
-            # 4H-SiC, use the longitudinal effective mass
             self.permittivity=RELATIVE_PERMITTIVITY["SiC"]
-            self.hole_mass = 1.0*m_e
-            self.electron_mass = 0.29*m_e
             self.avalanche_model = 'Hatakeyama'
             self.mobility_model = 'Das'
 

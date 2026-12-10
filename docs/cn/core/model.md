@@ -1,32 +1,30 @@
 # 材料与物理模型（`core/model`）
 
-`src/raser/core/model/` 接收 [器件定义](device.md) 从 [探测器组件](../components/device.md) 解析出的材料名 `material`、工作温度 `temperature`、掺杂浓度、迁移率模型名 `mobility_model` 与碰撞电离模型名 `avalanche_model`，以及 [器件场](field.md) 和 [载流子输运](current.md) 传入的局部电场强度与载流子浓度。该包定义硅（`"Si"`）、4H 碳化硅（`"SiC"`）与金刚石（`"Diamond"`）的相对介电常数、有效质量、载流子迁移率、碰撞电离系数、能带结构、本征载流子浓度、杂质不完全电离与 Shockley-Read-Hall（SRH）复合模型，并通过 `Formula` 将同一套物理表达式同时编译为 Python 数值求值函数与 DEVSIM 符号方程。计算出的相对介电常数交给 [器件定义](device.md) 估算平行板结电容并交给 [器件场](field.md) 求解泊松方程与条间互容，能带、SRH 复合、不完全电离与碰撞电离的符号表达式和材料参数交给 [器件场](field.md) 执行 DEVSIM 漂移-扩散求解、一维平板雪崩增益积分与铝注入阻性层方阻计算，迁移率与碰撞电离系数的 Python 数值结果交给 [载流子输运](current.md) 计算载流子漂移、热扩散与多维路径雪崩倍增。
+`src/raser/core/model/` 接收 [器件定义](device.md) 从 [探测器组件](../components/device.md) 解析出的材料名 `material`、工作温度 `temperature`、掺杂浓度、迁移率模型名 `mobility_model` 与碰撞电离模型名 `avalanche_model`，以及 [器件场](field.md) 和 [载流子输运](current.md) 传入的局部电场强度与载流子浓度。该包定义硅（`"Si"`）、4H 碳化硅（`"SiC"`）与金刚石（`"Diamond"`）的相对介电常数、载流子迁移率、碰撞电离系数、能带结构、本征载流子浓度、杂质不完全电离与 Shockley-Read-Hall（SRH）复合模型，并通过 `Formula` 将同一套物理表达式同时编译为 Python 数值求值函数与 DEVSIM 符号方程。计算出的相对介电常数交给 [器件定义](device.md) 估算平行板结电容并交给 [器件场](field.md) 求解泊松方程与条间互容，能带、SRH 复合、不完全电离与碰撞电离的符号表达式和材料参数交给 [器件场](field.md) 执行 DEVSIM 漂移-扩散求解、一维平板雪崩增益积分与铝注入阻性层方阻计算，迁移率与碰撞电离系数的 Python 数值结果交给 [载流子输运](current.md) 计算载流子漂移、热扩散与多维路径雪崩倍增。
 
 ## 物理
 
-### 介电常数与有效质量
+### 介电常数
 
-半导体的静态相对介电常数决定给定空间电荷下的静电势分布与几何电容，电子与空穴有效质量表征载流子在晶格周期势场中对外力的惯性响应。材料介电常数与有效质量由自由空间基准常数按比例给出：
+半导体的静态相对介电常数决定给定空间电荷下的静电势分布与几何电容。材料介电常数由自由空间基准常数按比例给出：
 
-$$\varepsilon = \varepsilon_r \varepsilon_0, \qquad m_n^* = \left(\frac{m_n^*}{m_e}\right) m_e, \qquad m_p^* = \left(\frac{m_p^*}{m_e}\right) m_e \tag{1}$$
+$$\varepsilon = \varepsilon_r \varepsilon_0 \tag{1}$$
 
 其中：
 
 - $\varepsilon$：材料介电常数，在 DEVSIM 场求解中单位为 $\text{F/cm}$，在平行板电容估算中单位为 $\text{F/m}$；
 - $\varepsilon_r$：无量纲相对介电常数（代码中为 `RELATIVE_PERMITTIVITY` 与 `Material.permittivity`），`"Si"` 取 `11.9`，`"SiC"`（4H-SiC，沿 $c$ 轴）取 `9.76`，`"Diamond"` 取 `5.7`；
-- $\varepsilon_0$：真空介电常数，取 $8.8541878128\times 10^{-12}\ \text{F/m}$（CODATA 2018；在 DEVSIM 场求解中以 $\text{F/cm}$ 计为 $8.8541878128\times 10^{-14}\ \text{F/cm}$）；
-- $m_e$：自由电子静止质量，取 CODATA 2018 值 $9.1093837015\times 10^{-31}\ \text{kg}$（`constants.py` 的 `ELECTRON_MASS_KG`）；
-- $m_n^*, m_p^*$：电子与空穴有效质量，$\text{kg}$（代码中为 `Material.electron_mass` 与 `Material.hole_mass`）。
+- $\varepsilon_0$：真空介电常数，取 $8.8541878128\times 10^{-12}\ \text{F/m}$（CODATA 2018；在 DEVSIM 场求解中以 $\text{F/cm}$ 计为 $8.8541878128\times 10^{-14}\ \text{F/cm}$）。
 
 各材料在 `Material.mat_database`（`material.py`）中的基础物性与缺省选用的模型如下表：
 
-| 材料名（`mat_name`） | 相对介电常数 `RELATIVE_PERMITTIVITY` | 电子有效质量 `electron_mass`（$\text{kg}$） | 空穴有效质量 `hole_mass`（$\text{kg}$） | 缺省 `mobility_model` | 缺省 `avalanche_model` |
-| --- | --- | --- | --- | --- | --- |
-| `"Si"` | `11.9` | `0.26 * m_e` | `0.386 * m_e` | `"Selberherr"` | `"vanOverstraeten"` |
-| `"SiC"` | `9.76` | `0.29 * m_e` | `1.0 * m_e` | `"Das"` | `"Hatakeyama"` |
-| `"Diamond"` | `5.7` | 未设置 | 未设置 | `"Pernegger"` | `None` |
+| 材料名（`mat_name`） | 相对介电常数 `RELATIVE_PERMITTIVITY` | 缺省 `mobility_model` | 缺省 `avalanche_model` |
+| --- | --- | --- | --- |
+| `"Si"` | `11.9` | `"Selberherr"` | `"vanOverstraeten"` |
+| `"SiC"` | `9.76` | `"Das"` | `"Hatakeyama"` |
+| `"Diamond"` | `5.7` | `"Pernegger"` | `None` |
 
-相对介电常数定义在 `material.py` 的全局字典 `RELATIVE_PERMITTIVITY` 中，并在 `Material(mat_name).mat_database()` 中赋给 `self.permittivity`；有效质量在 `Material.mat_database()` 中赋给 `self.electron_mass` 与 `self.hole_mass`（`"SiC"` 取 4H-SiC 纵向有效质量，`"Diamond"` 未设置）。在调用关系上，[device.md](device.md) 的 `Detector.capacitance`（`src/raser/core/device/build_device.py`）读取 `Material(self.material).permittivity` 估算平行板结电容；[field.md](field.md) 的 `CreateSiliconConstant`、`CreateSiliconCarbideConstant`、`CreateDiamondConstant`（`src/raser/core/field/create_parameter.py`）读取 `RELATIVE_PERMITTIVITY` 设置 DEVSIM 区域参数 `eps` 与 `Permittivity`；[field.md](field.md) 的 `capacitances`（`src/raser/core/field/solver_section.py`）读取 `Material(MyDetector.material).permittivity`，将真空介电常数下求得的权重场接触电荷换算为周期性条形电极的单位长度互容（$\text{F/cm}$）。硅的相对介电常数见文献 [1]（附录 G）。
+相对介电常数定义在 `material.py` 的全局字典 `RELATIVE_PERMITTIVITY` 中，并在 `Material(mat_name).mat_database()` 中赋给 `self.permittivity`。在调用关系上，[device.md](device.md) 的 `Detector.capacitance`（`src/raser/core/device/build_device.py`）读取 `Material(self.material).permittivity` 估算平行板结电容；[field.md](field.md) 的 `CreateSiliconConstant`、`CreateSiliconCarbideConstant`、`CreateDiamondConstant`（`src/raser/core/field/create_parameter.py`）读取 `RELATIVE_PERMITTIVITY` 设置 DEVSIM 区域参数 `eps` 与 `Permittivity`；[field.md](field.md) 的 `capacitances`（`src/raser/core/field/solver_section.py`）读取 `Material(MyDetector.material).permittivity`，将真空介电常数下求得的权重场接触电荷换算为周期性条形电极的单位长度互容（$\text{F/cm}$）。硅的相对介电常数见文献 [1]（附录 G）。
 
 ### 迁移率
 
@@ -323,11 +321,9 @@ SRH 复合率公式见文献 [1]（第 1.5.4 节）与原始文献 [14]，Hurkx 
 | 常数或内置参数名 | `"Si"` | `"SiC"` | `"Diamond"` | 公共 / 固定值 | 单位 | 定义位置与含义 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `RELATIVE_PERMITTIVITY` | `11.9` | `9.76` | `5.7` | — | 无量纲 | `material.py`，静态相对介电常数 $\varepsilon_r$ |
-| `m_e` | — | — | — | `9.1093837015e-31` | $\text{kg}$ | `constants.py` 的 `ELECTRON_MASS_KG`，由 `material.py`（`Material.mat_database`）导入，自由电子静止质量（CODATA 2018） |
-| `electron_mass` | `0.26 * m_e` | `0.29 * m_e` | 未设置 | — | $\text{kg}$ | `material.py`，电子有效质量 |
-| `hole_mass` | `0.386 * m_e` | `1.0 * m_e` | 未设置 | — | $\text{kg}$ | `material.py`，空穴有效质量 |
+| `m_e` | — | — | — | `9.1093837015e-31` | $\text{kg}$ | `constants.py` 的 `ELECTRON_MASS_KG`，自由电子静止质量（CODATA 2018） |
 | `x_step`, 采样点数 | — | — | — | `1000`, `1001` | $\text{V/cm}$, 点 | `material.py`（`Material.draw_velocity`），绘图的电场步长与采样点数（$0$ 至 $10^6\ \text{V/cm}$） |
-| `ELEMENTARY_CHARGE_C`, `BOLTZMANN_J_PER_K`, `BOLTZMANN_EV_PER_K`, `PLANCK_J_S`, `LIGHT_SPEED_M_S`, `ELECTRON_MASS_KG`, `VACUUM_PERMITTIVITY_F_PER_M`, `VACUUM_PERMITTIVITY_F_PER_CM` | — | — | — | `1.602176634e-19`, `1.380649e-23`, `8.617333262e-5`, `6.62607015e-34`, `2.99792458e8`, `9.1093837015e-31`, `8.8541878128e-12`, `8.8541878128e-14` | $\text{C}$, $\text{J/K}$, $\text{eV/K}$, $\text{J}\cdot\text{s}$, $\text{m/s}$, $\text{kg}$, $\text{F/m}$, $\text{F/cm}$ | `constants.py`，全包共用的 CODATA 2018 基本物理常数（$h$、$c$、$e$、$k$ 为 2019 SI 精确定义）；[field.md](field.md) 的 `create_parameter.py`、`physics_irradiation.py`、`physics_drift_diffusion.py`、`simple.py`、`conductive.py`、`circuit_parameters.py`、`implanted_aluminium.py`、`hemt_solver_2d_transport_v1.py`，[current.md](current.md) 的 `draw.py`、`drift.py`、`diffusion.py`，[analysis.md](analysis.md) 的 `collection.py`，[device.md](device.md) 的 `build_device.py`，[deposit.md](deposit.md) 的 `laser.py` 以及 `band_structure.py`、`material.py`、`impact_ionization.py`、`hemt_material_params.py` 从这里导入 |
+| `ELEMENTARY_CHARGE_C`, `BOLTZMANN_J_PER_K`, `BOLTZMANN_EV_PER_K`, `PLANCK_J_S`, `LIGHT_SPEED_M_S`, `ELECTRON_MASS_KG`, `VACUUM_PERMITTIVITY_F_PER_M`, `VACUUM_PERMITTIVITY_F_PER_CM` | — | — | — | `1.602176634e-19`, `1.380649e-23`, `8.617333262e-5`, `6.62607015e-34`, `2.99792458e8`, `9.1093837015e-31`, `8.8541878128e-12`, `8.8541878128e-14` | $\text{C}$, $\text{J/K}$, $\text{eV/K}$, $\text{J}\cdot\text{s}$, $\text{m/s}$, $\text{kg}$, $\text{F/m}$, $\text{F/cm}$ | `constants.py`，全包共用的 CODATA 2018 基本物理常数（$h$、$c$、$e$、$k$ 为 2019 SI 精确定义）；[field.md](field.md) 的 `create_parameter.py`、`physics_irradiation.py`、`physics_drift_diffusion.py`、`simple.py`、`conductive.py`、`circuit_parameters.py`、`implanted_aluminium.py`、`hemt_solver_2d_transport_v1.py`，[current.md](current.md) 的 `draw.py`、`drift.py`、`diffusion.py`，[analysis.md](analysis.md) 的 `collection.py`，[device.md](device.md) 的 `build_device.py`，[deposit.md](deposit.md) 的 `laser.py` 以及 `band_structure.py`、`impact_ionization.py`、`hemt_material_params.py` 从这里导入 |
 | `BOLTZMANN_EV_PER_K` | — | — | — | `8.617333262e-5` | $\text{eV/K}$ | `constants.py`，由 `impact_ionization.py` 导入并重导出（亦被 `incomplete_ionization.py` 导入），CODATA 2018 玻尔兹曼常数 |
 | `_VAN_OVERSTRAETEN` 阈值与常数 | $E_{\text{th}} = 10^3$，$E_0 = 4.0\times 10^5$，$\hbar\omega = 0.063$，$T_0 = 293.0$ | — | — | — | $\text{V/cm}$, $\text{V/cm}$, $\text{eV}$, $\text{K}$ | `impact_ionization.py`，van Overstraeten–de Man 碰撞电离数值下限、高低场分界、光学声子能量与参考温度 |
 | `OKUTO` 阈值与常数 | $E_{\text{th}} = 1.0\times 10^4$，$T_0 = 300.0$，`gamma = 1.0`，`delta = 2.0` | — | — | — | $\text{V/cm}$, $\text{K}$, 无量纲, 无量纲 | `impact_ionization.py`，Okuto–Crowell 碰撞电离阈值、参考温度与指数 |
@@ -355,7 +351,7 @@ SRH 复合率公式见文献 [1]（第 1.5.4 节）与原始文献 [14]，Hurkx 
 
 ### 材料初始化、迁移率与碰撞电离系数计算（`material.py`, `impact_ionization.py`）
 
-1. **构造 `Material` 实例（`Material.__init__` 与 `mat_database`）**：记录 `self.mat_name = mat_name`，调用 `self.mat_database()` 按 `"Si"`、`"SiC"`、`"Diamond"` 三个 `if` 分支写入 `permittivity`、`hole_mass`、`electron_mass`、默认 `avalanche_model` 与默认 `mobility_model`。若构造参数 `mobility_model != None`，覆盖 `self.mobility_model`；若 `avalanche_model != None`，覆盖 `self.avalanche_model`。随后在 `MOBILITY` 中取键 `(mat_name, mobility_model)` 存为 `self.mobility`，没有这个键时抛出 `ValueError: Mobility model <self.mobility_model> is not defined for <self.mat_name>`；`avalanche_model` 不为 `None` 时在 `AVALANCHE_MODELS[mat_name]` 中取它存为 `self.impact_ionization`，没有时抛出 `ValueError: Avalanche model <self.avalanche_model> is not defined for <self.mat_name>`，为 `None` 时 `self.impact_ionization` 为 `None`。`mat_name` 取 `"Si"`、`"SiC"`、`"Diamond"` 之一。
+1. **构造 `Material` 实例（`Material.__init__` 与 `mat_database`）**：记录 `self.mat_name = mat_name`，调用 `self.mat_database()` 按 `"Si"`、`"SiC"`、`"Diamond"` 三个 `if` 分支写入 `permittivity`、默认 `avalanche_model` 与默认 `mobility_model`。若构造参数 `mobility_model != None`，覆盖 `self.mobility_model`；若 `avalanche_model != None`，覆盖 `self.avalanche_model`。随后在 `MOBILITY` 中取键 `(mat_name, mobility_model)` 存为 `self.mobility`，没有这个键时抛出 `ValueError: Mobility model <self.mobility_model> is not defined for <self.mat_name>`；`avalanche_model` 不为 `None` 时在 `AVALANCHE_MODELS[mat_name]` 中取它存为 `self.impact_ionization`，没有时抛出 `ValueError: Avalanche model <self.avalanche_model> is not defined for <self.mat_name>`，为 `None` 时 `self.impact_ionization` 为 `None`。`mat_name` 取 `"Si"`、`"SiC"`、`"Diamond"` 之一。
 2. **求取载流子迁移率（`Material.cal_mobility(temperature, input_doping, charge, electric_field)`）**：
    - 取构造时存下的 `self.mobility`。若 `electric_field < 0`，抛出 `ValueError`（`electric_field must be non-negative, got <electric_field>`）；全部模型的电场模长非负。
    - `charge > 0` 取 `"hole"`，否则取 `"electron"`，以 `value(T=temperature, N=input_doping, E=electric_field)` 求出这个载流子的 `Formula` 并返回。式子里 $t = T / 300$；`"Selberherr"`、`"Das"` 用 $|N|$ 代入式 (3)–(7)，`"Pernegger"` 不含 $N$；`"Reggiani"` 在 $N \ge 0$ 时取 $N_D = N, N_A = 0$，否则取 $N_A = -N, N_D = 0$，代入式 (8)–(10)。
@@ -401,12 +397,12 @@ SRH 复合率公式见文献 [1]（第 1.5.4 节）与原始文献 [14]，Hurkx 
 ### 核心数据结构
 
 - `Formula`（`formula.py`）：跨求解器物理公式对象，包含自变量名元组 `variables`（`tuple[str, ...]`，自变量单位依具体物理量而定：`E` 与 `F_sat` 为 $\text{V/cm}$，`T` 为 $\text{K}$，`N`、`n`、`p`、`n_i`、`n1`、`p1`、`carriers`、`N_band` 为 $\text{cm}^{-3}$，`tau_n`、`tau_p` 为 $\text{s}$）、展开参数后的 DEVSIM 表达式文本 `text`（`str`）以及预编译 Python 字节码 `_code`（`code` 对象）。
-- `Material`（`material.py`）：材料物性与输运计算实例，包含材料名称 `mat_name`（`str`）、相对介电常数 `permittivity`（`float`，无量纲）、电子有效质量 `electron_mass` 与空穴有效质量 `hole_mass`（`float`，$\text{kg}$，`"Diamond"` 下未设置该属性）、迁移率模型名 `mobility_model`（`str`）、碰撞电离模型名 `avalanche_model`（`str | None`），以及 `mobility_model` 对应的电子、空穴迁移率 `mobility`（`dict[str, Formula]`，键为 `"electron"`、`"hole"`）与 `avalanche_model` 对应的电子、空穴碰撞电离系数 `impact_ionization`（`dict[str, Formula] | None`，无碰撞电离模型时为 `None`）；场求解与漂移都取这两项。
+- `Material`（`material.py`）：材料物性与输运计算实例，包含材料名称 `mat_name`（`str`）、相对介电常数 `permittivity`（`float`，无量纲）、迁移率模型名 `mobility_model`（`str`）、碰撞电离模型名 `avalanche_model`（`str | None`），以及 `mobility_model` 对应的电子、空穴迁移率 `mobility`（`dict[str, Formula]`，键为 `"electron"`、`"hole"`）与 `avalanche_model` 对应的电子、空穴碰撞电离系数 `impact_ionization`（`dict[str, Formula] | None`，无碰撞电离模型时为 `None`）；场求解与漂移都取这两项。
 - `Dopant`（`dopants.py`）：冻结数据类（`@dataclass(frozen=True)`），包含杂质类型 `kind`（`str`，取 `"donor"` 或 `"acceptor"`）、能级与格位占比元组 `levels`（`tuple[tuple[float, float], ...]`，每项为 `(零掺杂电离能 [eV], 格位占比 [无量纲])`）、简并因子 `degeneracy`（`float`，无量纲）以及电离能随浓度下降系数 `fall_ev_cm`（`float`，默认 `0.0`，单位 $\text{eV}\cdot\text{cm}$）。
 
 ## 接口
 
-使用者在器件文件中能设并与本包模型相关的只有下表列出的键，其余全部模型参数（相对介电常数、有效质量、各材料缺省选用的迁移率模型及各模型系数、碰撞电离参数与 $4.0^\circ$ 偏轴角、能带参数、掺杂能级与简并度、SRH 寿命、TAT 特征场强 `F_gamma`）均写死在代码中；其中写入 DEVSIM 区域参数的副本可在场求解中被 `parameter` 键覆盖，一个器件文件只设一个（见上文内置常数）。命令行用 `raser model --draw <材料>` 绘制模型曲线（见 [命令行接口](../cli.md)）；场求解与载流子输运的命令行用法分别见 [../stages/field.md](../stages/field.md) 与 [../stages/current.md](../stages/current.md)。
+使用者在器件文件中能设并与本包模型相关的只有下表列出的键，其余全部模型参数（相对介电常数、各材料缺省选用的迁移率模型及各模型系数、碰撞电离参数与 $4.0^\circ$ 偏轴角、能带参数、掺杂能级与简并度、SRH 寿命、TAT 特征场强 `F_gamma`）均写死在代码中；其中写入 DEVSIM 区域参数的副本可在场求解中被 `parameter` 键覆盖，一个器件文件只设一个（见上文内置常数）。命令行用 `raser model --draw <材料>` 绘制模型曲线（见 [命令行接口](../cli.md)）；场求解与载流子输运的命令行用法分别见 [../stages/field.md](../stages/field.md) 与 [../stages/current.md](../stages/current.md)。
 
 ### 器件文件读取的键
 

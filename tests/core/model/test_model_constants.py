@@ -13,7 +13,6 @@ from raser.core.model.band_structure import (
     slotboom_reference_shift_j,
 )
 from raser.core.model.impact_ionization import BOLTZMANN_EV_PER_K
-from raser.core.model.material import Material
 
 
 def test_the_constants_are_the_codata_2018_values() -> None:
@@ -25,16 +24,6 @@ def test_the_constants_are_the_codata_2018_values() -> None:
     assert constants.ELECTRON_MASS_KG == 9.1093837015e-31
     assert constants.VACUUM_PERMITTIVITY_F_PER_M == 8.8541878128e-12
     assert constants.VACUUM_PERMITTIVITY_F_PER_CM == 8.8541878128e-14
-
-
-def test_the_effective_masses_use_the_codata_electron_mass() -> None:
-    si = Material("Si")
-    sic = Material("SiC")
-
-    assert si.electron_mass == 0.26 * constants.ELECTRON_MASS_KG
-    assert si.hole_mass == 0.386 * constants.ELECTRON_MASS_KG
-    assert sic.electron_mass == 0.29 * constants.ELECTRON_MASS_KG
-    assert sic.hole_mass == 1.0 * constants.ELECTRON_MASS_KG
 
 
 def test_the_ev_boltzmann_is_the_si_one_over_the_charge() -> None:
