@@ -52,13 +52,6 @@ def _root():
     ROOT.gROOT.SetBatch(True)
     return ROOT
 
-
-def draw_drift_path(*args, **kwargs):
-    """Load draw_drift_path on demand so importing cal_current does not pull in PyROOT."""
-    from .draw_drift_path import draw_drift_path as _draw_drift_path
-
-    return _draw_drift_path(*args, **kwargs)
-
 # smaller steps no longer change the waveforms: the CFD time moves by less
 # than 1 ps and the rise time by less than 2 % behind a 2 GHz front end
 t_bin = {
@@ -1139,6 +1132,8 @@ def write_induced_currents(deposits_path, currents_path, my_d, my_f, plots=0, pl
                 without_field = (record.event, my_current.without_field)
             writer.append_sparse(sparse_event(record.event, my_current, ev_seed))
             if drawn:
+                from .draw_drift_path import draw_drift_path
+
                 os.makedirs(plot_path, exist_ok=True)
                 draw_drift_path(my_d, list(zip(record.x, record.y, record.z)), my_f, my_current, plot_path, record.event)
                 my_current.draw_currents(plot_path, record.event)
