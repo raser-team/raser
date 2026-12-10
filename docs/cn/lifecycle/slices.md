@@ -147,7 +147,7 @@ raser status work/my-PiN
 
 ### 读写的文件
 
-结果文件都在节点里；节点之外有 `config.json`、软链接视图 `points/`（`points.json` 也是链接，表本身是节点）和运行记录 `runs/`，记每次跑命令时的命令、种子、选项、作业数和各作业的日志，删掉不丢结果。
+结果文件都在节点里；节点之外有 `config.json`、软链接视图 `points/`（`points.json` 也是链接，表本身是节点）和运行记录 `runs/`，记每次跑命令时的命令、种子、选项、作业数和各作业的日志，删掉不丢结果；例外是 `-g4_vis` 离屏导出的 `g4_geometry.png`，它只在 `runs/<点名>/<种子标签>/` 里，删前先挪走。
 
 - `<实验>/config.json`：本模块只读。写全这次运行用的设置，按 `field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis` 八段分开，格式见 [实验、扫描点与种子](experiments.md)。
 - `<实验>/nodes/table/<节点号>/points.json`：参数表。每次运行时从 `config.json` 算出，一行一个这次要的扫描点，写着各扫描轴的取值和每个环节用的节点号。`<实验>/points.json` 是指向 `points/latest/points.json` 的固定软链接。

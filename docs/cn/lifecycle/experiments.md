@@ -17,7 +17,7 @@ raser signal my-PiN
 
 引用器件时，若 project 文件夹下有自己的器件文件则优先使用该文件；只写器件名字时到 `raser/components/device/` 组件库中查找（组件定义见 [器件定义（`components/device`）](../components/device.md)）。组件库只用来找器件文件；project 本身要在上面三处之一，库里有这个器件也照样报错，新建 project 用 `raser new --from`。
 
-一个实验的结果分两层存放：底下是按输入内容指纹存放的节点，上面是给人按扫描点查看的软链接视图。结果文件都在节点里；节点之外有 `config.json`、软链接视图 `points/`（`points.json` 也是链接，表本身是节点）和运行记录 `runs/`，记每次跑命令时的命令、种子、选项、作业数和各作业的日志，删掉不丢结果。器件 project 与实验文件夹的目录布局如下：
+一个实验的结果分两层存放：底下是按输入内容指纹存放的节点，上面是给人按扫描点查看的软链接视图。结果文件都在节点里；节点之外有 `config.json`、软链接视图 `points/`（`points.json` 也是链接，表本身是节点）和运行记录 `runs/`，记每次跑命令时的命令、种子、选项、作业数和各作业的日志，删掉不丢结果；例外是 `-g4_vis` 离屏导出的 `g4_geometry.png`，它只在 `runs/<点名>/<种子标签>/` 里，删前先挪走。器件 project 与实验文件夹的目录布局如下：
 
 | 路径 | 内容 |
 | --- | --- |
@@ -229,7 +229,7 @@ $$\text{seed}_{\text{slice}} = 1 + \left(\operatorname{SeedSequence}\!\left(\tex
 - **`<实验文件夹>/points/<代>/<点名>/<环节>/<作业号>`**：扫描点视图软链接，`<点名>` 按扫描轴取值命名（如 `voltage_100`）；`deposit` 到 `reconstruction` 每个作业一个，指向 `../../../../nodes/<环节>/<节点号>`；`<点名>/field` 指向 `../../../../field/nodes/<节点号>`，`<点名>/analysis` 指向 `../../../nodes/analysis/<节点号>`。同一代里的 `points.json` 指向 `../../nodes/table/<节点号>/points.json`。
 - **`<实验文件夹>/points/latest`、`<实验文件夹>/points/.<种子标签>`、`<实验文件夹>/points.json`、`<实验文件夹>/analysis`**：分别指向最近一次完整运行的那一代、种子标签当前的那一代、`points/latest/points.json` 和 `points/latest/analysis` 的软链接。不给 `--seed` 的一代被 `points/latest` 换下时删掉；从未成为 `points/latest`（没跑完或失败）的留着。发布时只有改指 `points/latest` 这一步改变读到的内容：`points.json`、`analysis` 两个固定链接在这之前就建好（旧版布局的表先复制进旧的那一代再换成链接），旧的那一代也在这之前失去 `points/.<种子标签>`，所以之后哪一步出错都不会让它再被发布。
 - **`<实验文件夹>/nodes/across/<节点号>/`**：跨扫描点的统计与趋势图所在的节点，一代视图里的 `analysis` 指向它；有 `analysis` 节点的点不到两个或分析不把各点并排时没有。
-- **`<实验文件夹>/runs/<点名>/<种子标签>/`** 与 **`<器件 project>/field/runs/<点名>/`**：运行记录，`run.json`（含主种子 `seed`、各作业/各环节实际整数种子表 `job_seeds` 及这次运行的那一代 `generation`）与 `batch/`，`-g4_vis` 时另有 `g4_geometry.png`；删掉不丢结果，节点照常复用。
+- **`<实验文件夹>/runs/<点名>/<种子标签>/`** 与 **`<器件 project>/field/runs/<点名>/`**：运行记录，`run.json`（含主种子 `seed`、各作业/各环节实际整数种子表 `job_seeds` 及这次运行的那一代 `generation`）与 `batch/`，`-g4_vis` 时另有 `g4_geometry.png`；除这张只存在这里的图外，删掉不丢结果，节点照常复用。
 
 ### `config.json` 的格式
 
