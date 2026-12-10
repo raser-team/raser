@@ -200,10 +200,14 @@ def test_inside_an_experiment_folder_the_command_and_device_come_from_its_config
     work_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, signal_config
 ) -> None:
     submitted: list[tuple[list[str], bool, int]] = []
+    generations: list[tuple[str, str]] = []
 
     def fake_run_indexed_jobs(prefix, tail, count, *, use_cluster, mem, **kwargs):
-        submitted.append(([*prefix, *tail[:-2]], use_cluster, mem))
+        words = tail[:-2]
+        at = words.index("--generation")
+        submitted.append(([*prefix, *words[:at], *words[at + 2 :]], use_cluster, mem))
         job_dir = Path(tail[-1])
+        generations.append((words[at + 1], json.loads((job_dir / "run.json").read_text())["generation"]))
         slices_arg = tail[tail.index("--job-slices") + 1] if "--job-slices" in tail else ""
         if slices_arg == "deposit":
             for idx in range(count):
@@ -245,6 +249,9 @@ def test_inside_an_experiment_folder_the_command_and_device_come_from_its_config
         (["signal", "HPK-Si-PiN", *downstream], True, 2),
         (["signal", "HPK-Si-PiN", *downstream], True, 2),
     ]
+    # every job is sent with the generation of the run that starts it
+    assert [given for given, _ in generations[-3:]] == [recorded for _, recorded in generations[-3:]]
+    assert len({given for given, _ in generations[-3:]}) == 1
     assert (experiment / "config.json").read_bytes() == before
 
 
