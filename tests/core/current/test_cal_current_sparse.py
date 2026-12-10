@@ -438,7 +438,7 @@ def test_a_failed_batch_drawn_beside_its_currents_removes_only_old_pictures(tmp_
     write_deposits(str(tmp_path / "deposit.h5"), Deposits(2, {}, "any", None, events))
     for name in ("current_run.h5", "current_run.h5.partial", "current_7.png", "drift_path_7.root"):
         (tmp_path / name).write_bytes(b"an earlier run")
-    monkeypatch.setattr(cal_current, "draw_drift_path", lambda *args: None)
+    monkeypatch.setattr("raser.core.current.draw_drift_path.draw_drift_path", lambda *args: None)
     for name in ("draw_currents", "charge_collection_pixel"):
         monkeypatch.setattr(CalCurrent, name, lambda *args: None)
 
