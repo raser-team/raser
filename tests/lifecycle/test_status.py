@@ -121,6 +121,33 @@ def test_a_job_submitted_to_the_cluster_is_submitted_failed_or_uncertain_as_the_
     assert states["deposit"]["uncertain"] == [2] and (folder / "batch" / "deposit_2.submitted").exists()
 
 
+def test_a_submitted_record_that_goes_while_status_reads_it_leaves_its_job_in_its_own_state(
+    tmp_path: Path, monkeypatch
+) -> None:
+    folder, record = _folder(tmp_path, 2)
+    for i in (0, 1):
+        (folder / "batch" / f"deposit_{i}.submitted").write_text(json.dumps({"job": str(100 + i)}))
+    monkeypatch.setattr(status.scheduler, "job_alive", lambda job: True)
+    read_text = Path.read_text
+    gone: list[str] = []
+
+    def removed_first(path: Path, *args, **kwargs) -> str:
+        # the generation is switched and its records cleared between the check and the read
+        if path.name == "deposit_0.submitted" and not gone:
+            gone.append(path.name)
+            path.unlink()
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", removed_first)
+
+    states = status.folder_states(CHAIN, folder, record, ready=lambda piece: True)
+
+    assert gone == ["deposit_0.submitted"]
+    assert states["deposit"]["not started"] == [0]
+    assert states["deposit"]["submitted"] == [1]
+    assert states["deposit"]["failed"] == [] and states["deposit"]["uncertain"] == []
+
+
 def test_a_job_that_ran_only_the_slices_it_was_asked_leaves_the_later_ones_not_started(tmp_path: Path) -> None:
     folder, record = _folder(tmp_path, 2)
     for i in (0, 1):

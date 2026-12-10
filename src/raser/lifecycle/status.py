@@ -70,7 +70,10 @@ def _on_cluster(folder: Path, index: int, name: str, generation, asked: dict) ->
     record = _submitted(folder, index, name, generation)
     if not record.is_file():
         return None
-    job = json.loads(record.read_text())["job"]
+    try:
+        job = json.loads(record.read_text())["job"]
+    except FileNotFoundError:  # another command switched the generation and cleared it
+        return None
     if job not in asked:
         asked[job] = scheduler.job_alive(job)
     if asked[job] is None:

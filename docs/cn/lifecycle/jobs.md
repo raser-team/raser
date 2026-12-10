@@ -132,7 +132,7 @@ the jobs go to the queue the host submits: a job that waits for others is not st
 {"job": "123456", "time": "2026-11-22 04:30:00", "generation": ".seed_1.20261122_043000_3fa2c1"}
 ```
 
-作业跑完对应环节后，删除自己那一代名下的提交记录。同一种子标签的新命令接过运行目录后，写的是名字带新代号的记录，旧代作业删不到；旧代的记录由切代的新命令清掉。
+作业跑完对应环节后，删除自己那一代名下的提交记录。同一种子标签的新命令接过运行目录后，写的是名字带新代号的记录，旧代作业删不到；旧代的记录由直接向集群提交的切代命令清掉，本地执行和 `RASER_SUBMIT_QUEUE` 排队不经过这一步。
 
 集群作业脚本导出了 `RASER_CLUSTER_JOB=1`。集群作业在本次执行中新算完了至少一个所请求的环节时，退出前按顺序自动重新拉起等待它的命令：
 
@@ -183,7 +183,7 @@ not starting raser ...: 8 starts deep
   <位置>: <记录名> was submitted for another run: its job is submitted again
   ```
 
-  同一条命令再跑一次就是新的一代，旧代排着的作业开始时发现自己不属于这一代，什么也不做就退出。所以切代的命令先删掉 `batch/` 里不是这一代的记录（旧代的，和名字里不带代号的旧格式），再按这一代重新提交，不问调度器。
+  同一条命令再跑一次就是新的一代，旧代排着的作业开始时发现自己不属于这一代，什么也不做就退出。所以直接向集群提交的切代命令先删掉 `batch/` 里不是这一代的记录（旧代的，和名字里不带代号的旧格式），再按这一代重新提交，不问调度器；本地执行和 `RASER_SUBMIT_QUEUE` 排队不经过这一步。
 
 - **集群上已消失**：
 
@@ -365,7 +365,7 @@ not starting raser ...: 8 starts deep
 
 - **节点**：作业把各环节的结果写进 `<实验>/nodes/<环节>/<节点号>/`；写到一半的节点带 `.part` 后缀，写完才改成正式的名字。每个节点单独加锁。节点与 `node.json` 见 [片与重跑](slices.md)。
 - **作业日志**：每个作业一份纯文本日志，记录标准输出与标准错误（当前进程模式只含 Python 层的输出与回溯）。作业跑完请求的环节后，末尾打印 `raser: the job ran its slices: <逗号分隔的环节名>`；本地作业失败时由 `jobs.last_line` 读出摘要。
-- **提交记录**：集群直接提交并取得作业号后写出的 JSON，`batch/<环节>_<作业号>.<代>.submitted`（没有代的运行为 `batch/<环节>_<作业号>.submitted`），含 `"job"`（集群作业号）、`"time"`（本地时间，格式 `YYYY-MM-DD HH:MM:SS`）和 `"generation"`（代或 `null`）。写入时先写同目录 `<记录名>.<pid>.part`，再经 `os.replace` 整体换上。作业算完对应环节后删自己这一代的；切代的命令删别的代的和旧格式的；登录节点或 `raser status` 确认该作业已离开集群后删除。
+- **提交记录**：集群直接提交并取得作业号后写出的 JSON，`batch/<环节>_<作业号>.<代>.submitted`（没有代的运行为 `batch/<环节>_<作业号>.submitted`），含 `"job"`（集群作业号）、`"time"`（本地时间，格式 `YYYY-MM-DD HH:MM:SS`）和 `"generation"`（代或 `null`）。写入时先写同目录 `<记录名>.<pid>.part`，再经 `os.replace` 整体换上。作业算完对应环节后删自己这一代的；直接向集群提交的切代命令删别的代的和旧格式的，本地执行和 `RASER_SUBMIT_QUEUE` 排队不经过这一步；登录节点或 `raser status` 确认该作业已离开集群后删除。
 - **`<实验>/jobs/<command_name>.job`**：`scheduler.gen_job` 写出的 UTF-8 可执行 bash 脚本（权限 `0o755`）。它清理 X11 环境变量与容器绑定、导出 `RASER_CLUSTER_JOB=1`、`RASER_CALL_PATH` 与 `RASER_WORK_PATH`、按源码树或包安装模式切换目录并激活环境，再执行 `raser <作业命令>`。
 - **`<实验>/jobs/<command_name>.sub`**：只在 `RASER_SCHEDULER=condor` 时由 `scheduler.main` 写出的 UTF-8 HTCondor 提交描述，记录绝对路径的 `executable`、`output`、`error`、`log`，内存请求 `request_memory`（单位 $\text{MB}$）、`getenv = True`、`+JobFlavour` 与 `queue`。
 - **`<实验>/jobs/<command_name>.out`、`.err`（及 `.log`）**：集群作业的标准输出、标准错误及调度器事件日志（纯文本）。`hep_sub` 按 `-o`/`-e` 在 `<jobs目录>` 下写出带集群作业号的 `.out`/`.err`；`condor` 按 `.sub` 写出 `<command_name>.out`、`<command_name>.err` 与调度器日志 `<command_name>.log`。
