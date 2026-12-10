@@ -475,6 +475,20 @@ def test_a_held_point_stops_the_command_before_the_config_is_written(
     assert started == []
 
 
+def test_the_field_settings_of_an_experiment_are_not_in_the_config_of_a_field(
+    work: Path, started: list[dict[str, Any]]
+) -> None:
+    # field.own is what an experiment hands the field it solves first.
+    folder = work / DEVICE / "field"
+    text = _write(folder, _field(own={"drain_bias": 0.05}))
+
+    with pytest.raises(ValueError, match=r"no field\.own; the settings of field are voltage, irradiation_flux, mode, bandgap_narrowing$"):
+        main(["field", DEVICE])
+
+    assert (folder / "config.json").read_text() == text
+    assert started == []
+
+
 def test_a_config_a_shared_field_wrote_takes_the_first_settings_and_is_left_as_it_is(
     work: Path, started: list[dict[str, Any]]
 ) -> None:

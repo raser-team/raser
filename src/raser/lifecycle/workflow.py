@@ -186,6 +186,9 @@ class Workflow:
     # which is not null, so that a page may give the two different meanings.
     # A written config.json holds one when it is there, null too.
     optional: tuple = ()
+    # Settings a config.json does not hold: only a run made for a point of
+    # another experiment (execute with register=False) is handed them.
+    internal: tuple = ()
     # The slots that only record the energy deposited in them, Slot.direct_edep:
     # the device file of each says "direct_edep": true, and only theirs do.
     direct_edep: frozenset = frozenset()
@@ -2201,7 +2204,8 @@ def read_config(workflow, root) -> dict:
     value, and as "scan": address -> values those of the sections that are
     scanned (Workflow.scanned) whose value is a list. A setting that is not
     there is null, but for an optional one (Workflow.optional), which is
-    then not there; nothing but its settings is in a section. A section of
+    then not there; nothing but its settings is in a section, and an
+    internal one (Workflow.internal) is none of them. A section of
     SECTIONS in which the experiment has no setting, no key and no slot, is
     an empty object or left out. A slot may hold an object: its
     "name" is the component, its other keys are keys inside the file."""
@@ -2250,10 +2254,14 @@ def read_config(workflow, root) -> dict:
                     take(address, inside.pop("name"), section)
                 for below, leaf in _leaves(inside):
                     take(f"{address}.{below}", leaf, section)
-            elif address in workflow.keys:
+            elif address in workflow.keys and address not in workflow.internal:
                 take(address, value, section)
             else:
-                mine = [name.split(".", 1)[1] for name in workflow.keys if name.startswith(section + ".")]
+                mine = [
+                    name.split(".", 1)[1]
+                    for name in workflow.keys
+                    if name.startswith(section + ".") and name not in workflow.internal
+                ]
                 raise ValueError(f"{path}: no {address}; the settings of {section} are {', '.join(mine) or 'none'}")
     # A setting only this experiment has is written like the others: a
     # missing one is not a null that a stage may tell, but a config at fault.

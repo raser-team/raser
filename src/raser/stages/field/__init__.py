@@ -578,9 +578,10 @@ WORKFLOW = Workflow(
     job=solve,
     command=job_command,
     keys=("field.voltage", "field.irradiation_flux", "field.mode", "field.bandgap_narrowing", "field.own"),
+    optional=("field.bandgap_narrowing", "field.own"),
     # field.own: the field settings an experiment has of its own, as one
     # object, which only a field solved for its points is handed.
-    optional=("field.bandgap_narrowing", "field.own"),
+    internal=("field.own",),
     sections=("field",),
     scanned=("field",),
     slots={"field.device": "device"},

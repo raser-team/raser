@@ -297,7 +297,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 
 独立求解 `raser field <器件>` 时，`-bias`、`-irr`、`--mode` 依次作为这次的 `field.voltage`、`field.irradiation_flux`、`field.mode`，在展开扫描点之前盖过 `config.json` 里该键的单值或扫描（只用于这次，不写回）：`field.voltage` 写成 `[100, 200]` 而命令给 `-bias 150` 时只规划 `150 V` 一个点。`field.voltage` 就是器件文件里的偏压 `bias.voltage`；`config.json` 另用 `field.device.bias.voltage` 给出不同的值时，规划期报错，指出两者都是器件偏压、只能给一次。`field.mode` 没有值（省略或 `null`，且没给 `--mode`）时，规划期（含 `--dry-run`）报 `config.json has no field.mode`。带 `-ext` 导入 TCAD 文件时，一个文件只有一个偏压：先用 `tcad.bias_of` 定出它（TDR 记有电极电压就取它，给了不同的 `-bias` 报错；没记时须给 `-bias`），这个偏压作为这次的 `field.voltage`，`config.json` 里的偏压扫描不展开。
 
-独立场目录的 `field/config.json` 和实验一样按八段写；它的 `field` 段除 `voltage`、`irradiation_flux`、`mode` 外还接受可选键 `bandgap_narrowing`，只有独立的 `field` 接受（其他实验的 `field` 段写它时读配置即报错），覆盖器件文件的硅禁带变窄模型（省略时沿用器件文件；设为 `"Slotboom"` 或 `null` 时覆盖器件文件，覆盖后的值进入器件 `Reading` 指纹：与器件解析值不同则生成新节点，相同则复用已有节点；校验规则同 [../core/device.md](../core/device.md)）。示例：
+独立场目录的 `field/config.json` 和实验一样按八段写；它的 `field` 段除 `voltage`、`irradiation_flux`、`mode` 外还接受可选键 `bandgap_narrowing`，只有独立的 `field` 接受（其他实验的 `field` 段写它时读配置即报错），覆盖器件文件的硅禁带变窄模型（省略时沿用器件文件；设为 `"Slotboom"` 或 `null` 时覆盖器件文件，覆盖后的值进入器件 `Reading` 指纹：与器件解析值不同则生成新节点，相同则复用已有节点；校验规则同 [../core/device.md](../core/device.md)）。实验自带的场设置（如 `raser hemt` 的 `drain_bias`）只由补算交给子作业，不是 `field/config.json` 的键，`field` 段写 `own` 时读配置即报错。示例：
 
 ```json
 {
