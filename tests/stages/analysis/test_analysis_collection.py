@@ -1,5 +1,6 @@
 import hashlib
 
+import h5py
 import numpy as np
 import pytest
 
@@ -117,3 +118,23 @@ def test_efficiency_divides_by_the_pairs_that_entered_the_drift(tmp_path) -> Non
     _drifted_job(folder, 0, pairs=1000.0, drifted=250.0, efficiency=0.8)
 
     assert event_efficiencies(point_tables([_of(folder, 0)])) == pytest.approx([0.8])
+
+
+def test_currents_row_of_nan_in_the_pairs_that_entered_the_drift_is_an_error(tmp_path) -> None:
+    folder = tmp_path / "seed_1"
+    _drifted_job(folder, 0, pairs=1000.0, drifted=250.0, efficiency=0.8)
+    path = _slice(folder, 0, "current")
+    append_currents(
+        path,
+        ["top"],
+        1.0e-11,
+        EventCurrents(1, 0.0, np.zeros((1, 2)), np.array([-500 * E * 0.9]), 1000.0, sensitive_pairs=500.0),
+    )
+    # the column is there, and a row of it is NaN, as a file of another writer leaves it
+    with h5py.File(path, "r+") as file:
+        file["sensitive_pairs"][1] = np.nan
+    table = EventTable(["top"], 3.0e-3, 5.0e-3, (0.5,), ["falling"], {"event": np.arange(2)})
+    write_event_table(_slice(folder, 0, "reconstruction"), table)
+
+    with pytest.raises(ValueError, match="event 1: sensitive_pairs is None"):
+        event_efficiencies(point_tables([_of(folder, 0)]))
