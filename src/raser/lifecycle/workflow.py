@@ -730,7 +730,9 @@ def _write_points(workflow, kwargs, root, scan, asked, todo, generation, table=T
     node of each slice of each job that is there already, and with `table`
     points.json, the values of the scanned options and the nodes of each
     slice of each job, a link to a node of its own. A command started again
-    in the generation only adds the links of what was made meanwhile."""
+    in the generation adds the links of what was made meanwhile and, while
+    the generation is not published, links the table again: a shared slice
+    made meanwhile, as a field, changes the nodes of the slices that read it."""
     records = {record["point"]: record for _, _, _, record, *_ in todo}
     rows: dict = {}
     links: list = []
@@ -761,9 +763,8 @@ def _write_points(workflow, kwargs, root, scan, asked, todo, generation, table=T
             "nodes": nodes_of,
             "measures": measures,
         }
-    if table:
-        links.append((("points.json",), _table_node(root, rows) / "points.json"))
-    show(root, generation, links)
+    table_link = (("points.json",), _table_node(root, rows) / "points.json")
+    show(root, generation, [*links, table_link] if table else links, unpublished=[] if table else [table_link])
 
 
 def _close(handles) -> None:
@@ -2068,15 +2069,18 @@ def _new_generation(root, tag) -> str:
     return name
 
 
-def show(root, generation, links) -> bool:
+def show(root, generation, links, unpublished=()) -> bool:
     """Each (path inside the generation, node or file) of `links` linked
-    there, while `generation` is active; whether it is. A generation that
+    there, while `generation` is active, and those of `unpublished` while
+    points/latest is not it either; whether it is active. A generation that
     is gone or retired gets no link, and is not made again."""
     with views_lock(root):
         if not generation_active(root, generation):
             return False
         place = Path(root) / POINTS / generation
-        for parts, target in links:
+        latest = Path(root) / POINTS / LATEST
+        published = latest.is_symlink() and os.readlink(latest) == generation
+        for parts, target in [*links, *(() if published else unpublished)]:
             nodes.link(place.joinpath(*parts), target)
     return True
 

@@ -458,3 +458,41 @@ def test_a_command_that_waits_from_before_the_generations_is_not_started(
     workflow._run_job(FIELD, {"job_dir": str(tmp_path / "shared" / "runs" / "default"), "job_index": 0})
 
     assert "it waits from before the generations of the views; run it again" in capsys.readouterr().out
+
+
+def test_a_run_whose_field_is_made_meanwhile_lists_the_nodes_that_read_it_and_is_published(
+    cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    field = tmp_path / "work" / "field" / "nodes" / "abc"
+    made: dict[str, Path | None] = {"field": None}
+    shared = Shared(
+        ready=lambda options, files: made["field"],
+        start=lambda kwargs, options, files: None,  # on the cluster: the jobs wait for it
+        stamp=lambda options, files: None if made["field"] is None else "abc",
+    )
+    toy = Workflow(
+        name="toy",
+        slices=(Slice("field", lambda options: None, shared=shared), Slice("second", lambda options: None)),
+        device=False,
+    )
+    folder, points = cluster["folder"], tmp_path / "toy" / "points"
+    argv = ["-b", "toy", "--seed", "1"]
+    execute(toy, _kwargs(jobs=1, _argv=argv))
+    generation = json.loads((folder / "run.json").read_text())["generation"]
+    before = json.loads((points / generation / "points.json").read_text())["default"]["nodes"]
+    assert "field" not in before and cluster["submitted"] == []
+
+    # the field is made; its job starts the command again in the generation
+    field.mkdir(parents=True)
+    made["field"] = field
+    execute(toy, _kwargs(jobs=1, seed_folder="seed_1", generation=generation, _argv=argv))
+    monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
+    monkeypatch.setattr(workflow.subprocess, "run", lambda words, **kwargs: None)
+    workflow._run_job(toy, {"job_dir": str(folder), "job_index": 0, "generation": generation})
+
+    table = json.loads((points / generation / "points.json").read_text())["default"]["nodes"]
+    assert table["field"] == "abc"
+    assert table["second"] != before["second"]  # it reads the field now
+    assert os.readlink(points / generation / "default" / "second" / "0").endswith(table["second"][0])
+    assert os.readlink(points / "latest") == generation
+    assert json.loads((tmp_path / "toy" / "points.json").read_text())["default"]["nodes"] == table
