@@ -4,6 +4,7 @@ import pytest
 from raser.core.field.conductive import ELEMENTARY_CHARGE
 from raser.core.field.conductive import conductive
 from raser.core.field.conductive import undepleted_bulk
+from raser.core.field.conductive import undepleted_intervals
 from raser.core.field.conductive import undepleted_layer_of_mesh
 
 MU_N, MU_P = 1400.0, 450.0  # cm^2/(V s), silicon
@@ -60,6 +61,14 @@ def test_the_undepleted_bulk_is_what_lies_between_the_depletion_and_the_contact_
 
 def test_a_fully_depleted_device_has_no_undepleted_bulk() -> None:
     assert undepleted_bulk(*_planar(depleted_to_um=100), MU_N, MU_P) == (0.0, 0.0)
+
+
+def test_the_undepleted_bulk_lies_in_the_intervals_between_its_nodes() -> None:
+    intervals = undepleted_intervals(*_planar(depleted_to_um=60), MU_N, MU_P)
+    assert intervals[0][0] == pytest.approx(60e-4)
+    assert intervals[-1][1] == pytest.approx(99e-4)
+    assert all(end == pytest.approx(start) for (_, end), (start, _) in zip(intervals, intervals[1:]))
+    assert undepleted_intervals(*_planar(depleted_to_um=100), MU_N, MU_P) == []
 
 
 def test_the_undepleted_layer_of_a_mesh_is_that_of_its_columns_along_the_depth() -> None:

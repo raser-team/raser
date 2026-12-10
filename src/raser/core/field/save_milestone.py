@@ -17,6 +17,7 @@ from .assets import field_pickle_path
 from . import devsim_draw
 from .conductive import conductive
 from .conductive import undepleted_bulk
+from .conductive import undepleted_intervals
 from .conductive import undepleted_layer_of_mesh
 from .solved import NODE_RECORD, record_of
 from raser.supports import figures
@@ -238,10 +239,13 @@ def milestone_save_1D(device, v, path, is_tcad, trapping_rates=None):
     if not is_tcad:
         # The undepleted bulk at this bias, per area: its resistance and its
         # capacitance, which a run takes with the area factor of the device.
-        width, resistance = undepleted_bulk(
-            x, Electrons, Holes, NetDoping,
-            np.asarray(mobility_n)[order], np.asarray(mobility_p)[order],
-        )
+        mu_n = np.asarray(mobility_n)[order]
+        mu_p = np.asarray(mobility_p)[order]
+        width, resistance = undepleted_bulk(x, Electrons, Holes, NetDoping, mu_n, mu_p)
+        undepleted = [
+            (_depth_um(start), _depth_um(end))
+            for start, end in undepleted_intervals(x, Electrons, Holes, NetDoping, mu_n, mu_p)
+        ]
         layer = {
             "voltage_V": float(v),
             "undepleted_width_um": width * 1e4,
@@ -296,7 +300,7 @@ def milestone_save_1D(device, v, path, is_tcad, trapping_rates=None):
         devsim_draw.draw_profile(
             _depth_um(x_mid), [(_electric_field_kv_per_cm(ElectricField), figures.TOTAL, None)],
             figures.label("Electric field", "kV/cm"), path, "electric_field", (v, "V"),
-            boundaries=boundaries)
+            boundaries=boundaries, undepleted=undepleted)
 
     metadata = {}
     metadata['voltage'] = v

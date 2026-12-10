@@ -197,24 +197,27 @@ def doping_boundaries(depth, doping):
     return merged
 
 
-def draw_profile(x, curves, ylabel, path, name, *suffixes, log=False, boundaries=()):
+def draw_profile(x, curves, ylabel, path, name, *suffixes, log=False, boundaries=(), undepleted=()):
     """Draw curves against the depth into `<path>/plots` as `<name>_<suffixes>`.
 
     x is the depth [um]; curves is a list of (y, color, legend text or None),
     y in the unit of ylabel; log makes the vertical axis logarithmic;
     boundaries are the depths [um] of the boundaries inside the device, each
-    drawn as a thin dashed vertical line.
+    drawn as a thin dashed vertical line; undepleted are (start, end) depth
+    intervals [um], each filled light gray and labelled "Undepleted".
     """
     figure, axis = figures.new()
     for depth in boundaries:
         axis.axvline(depth, color="0.5", linestyle="--", linewidth=0.8)
+    for number, (start, end) in enumerate(undepleted):
+        axis.axvspan(start, end, color="0.9", label="Undepleted" if number == 0 else None)
     for y, color, text in curves:
         axis.plot(x, y, color=color, label=text)
     if log:
         axis.set_yscale("log")
     axis.set_xlabel(figures.label("Depth", "um"))
     axis.set_ylabel(ylabel)
-    if any(text is not None for _, _, text in curves):
+    if undepleted or any(text is not None for _, _, text in curves):
         axis.legend()
     figures.save(figure, os.path.join(path, "plots"), name, *suffixes)
 
