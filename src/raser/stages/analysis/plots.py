@@ -7,8 +7,17 @@ import numpy as np
 from raser.supports import figures
 
 
+def collection_label(values) -> str:
+    """Axis label for collected charge per deposited pair: efficiency when <= 1,
+    collected charge per pair when gain pushes values above 1."""
+    if any(float(value) > 1.0 + 1.0e-6 for value in values):
+        return figures.label("Collected charge per pair")
+    return figures.label("Charge collection efficiency")
+
+
 def draw_efficiencies(efficiencies, folder):
-    """Distribution of the charge collection efficiency of the events."""
+    """Distribution of the charge collection efficiency (or collected charge per
+    deposited pair when gain is enabled) of the events."""
     figure, axis = figures.new()
     counts, _, _ = axis.hist(
         efficiencies, bins=60, histtype="stepfilled", color=figures.HISTOGRAM,
@@ -18,7 +27,7 @@ def draw_efficiencies(efficiencies, folder):
         np.mean(efficiencies), color="black", linestyle="--",
         label=f"mean {np.mean(efficiencies):.4f}",
     )
-    axis.set_xlabel(figures.label("Charge collection efficiency"))
+    axis.set_xlabel(collection_label(efficiencies))
     figures.events(axis, counts=counts)
     axis.legend()
     figures.save(figure, folder, "efficiency")

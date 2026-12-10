@@ -1,10 +1,17 @@
 import json
+import math
+import warnings
 
+import matplotlib
+from matplotlib.container import ErrorbarContainer
 import numpy as np
 import pytest
 
+from raser.stages.analysis.across_points import scan_axis_label
 from raser.stages.analysis.across_points import write_points
 from raser.stages.analysis.collection import energy_resolution
+from raser.stages.analysis.plots import collection_label
+from raser.supports import figures
 
 
 def _result(rng, width):
@@ -38,3 +45,156 @@ def test_points_hold_both_resolutions_of_each_quantity_that_has_one(tmp_path) ->
     assert first["resolution"] > 3 * first["core_resolution"]
     assert (tmp_path / "energy_resolution.png").exists()
     assert (tmp_path / "energy_resolution.pdf").exists()
+
+
+def test_scan_axis_label_and_gain_collection_label() -> None:
+    assert scan_axis_label("field.voltage") == "Reverse bias [V]"
+    assert scan_axis_label("readout.sheet_resistance") == "Sheet resistance [Ω]"
+    assert scan_axis_label("custom.option") == "custom.option"
+    assert collection_label([0.91, 0.94]) == "Charge collection efficiency"
+    assert collection_label([4.68, 6.665]) == "Collected charge per pair"
+
+
+def test_trend_plot_uses_physical_axis_labels_and_dodges_cfd_curves(
+    tmp_path, monkeypatch
+) -> None:
+    matplotlib.use("Agg")
+    captured = {}
+
+    real_save = figures.save
+
+    def spy_save(figure, folder, name, *suffixes):
+        if name == "trend":
+            left, right = figure.axes
+            captured["left_xlabel"] = left.get_xlabel()
+            captured["left_ylabel"] = left.get_ylabel()
+            captured["right_xlabel"] = right.get_xlabel()
+            captured["right_ylim"] = right.get_ylim()
+            captured["right_xs"] = [
+                np.asarray(container.lines[0].get_xdata(), dtype=float).tolist()
+                for container in right.containers
+                if isinstance(container, ErrorbarContainer)
+                and str(container.get_label()).startswith("CFD")
+            ]
+        return real_save(figure, folder, name, *suffixes)
+
+    monkeypatch.setattr(figures, "save", spy_save)
+
+    def timed_result(mean_eff: float, base_ps: float) -> dict:
+        times = {
+            "ToA": {"sigma68": 9.0e-11, "sigma": 9.5e-11, "sigma_error": 1.0e-11},
+        }
+        for pct in range(10, 100, 10):
+            val = (base_ps + 0.5 * pct) * 1.0e-12
+            times[f"CFD{pct}"] = {"sigma68": val, "sigma": val, "sigma_error": 5.0e-12}
+        return {
+            "collection": {"events": 100, "mean": mean_eff, "mean_error": 0.01},
+            "timing": {"selected": 80, "times": times},
+            "energy_resolution": {},
+        }
+
+    points = [("voltage_100", {"field.voltage": 100}), ("voltage_200", {"field.voltage": 200})]
+    results = [timed_result(6.665, 50.0), timed_result(6.665, 35.0)]
+    write_points(points, results, tmp_path)
+
+    assert captured["left_xlabel"] == "Reverse bias [V]"
+    assert captured["right_xlabel"] == "Reverse bias [V]"
+    assert captured["left_ylabel"] == "Collected charge per pair"
+    # All 9 CFD curves have strictly distinct horizontal positions at each bias point.
+    at_100 = [xs[0] for xs in captured["right_xs"]]
+    at_200 = [xs[1] for xs in captured["right_xs"]]
+    assert len(at_100) == 9
+    assert at_100 == sorted(at_100) and len(set(at_100)) == 9
+    assert at_200 == sorted(at_200) and len(set(at_200)) == 9
+    assert min(at_200) > max(at_100)
+    # Top ylim leaves headroom above the tallest error bar (50 + 45 + 5 = 100 ps).
+    assert captured["right_ylim"][1] > 125.0
+
+
+def test_trend_plot_handles_nonfinite_errors_and_many_channels_without_overlap(
+    tmp_path, monkeypatch
+) -> None:
+    matplotlib.use("Agg")
+    seen: list[tuple[float, int, float]] = []
+    real_save = figures.save
+
+    def spy_save(figure, folder, name, *suffixes):
+        if name == "trend":
+            right = figure.axes[1]
+            figure.canvas.draw()
+            renderer = figure.canvas.get_renderer()
+            axis_height = float(right.get_window_extent(renderer).height)
+            legend = right.get_legend()
+            overlaps = 0
+            if legend is not None:
+                leg_box = legend.get_window_extent(renderer)
+                for container in right.containers:
+                    if isinstance(container, ErrorbarContainer):
+                        for bar_coll in container.lines[2]:
+                            for seg in bar_coll.get_segments():
+                                arr = np.asarray(seg, dtype=float)
+                                if arr.ndim != 2 or arr.shape[0] == 0 or not np.all(np.isfinite(arr)):
+                                    continue
+                                pts = right.transData.transform(arr)
+                                x0, x1 = float(pts[:, 0].min()), float(pts[:, 0].max())
+                                y0, y1 = float(pts[:, 1].min()), float(pts[:, 1].max())
+                                if (
+                                    x1 >= leg_box.x0
+                                    and x0 <= leg_box.x1
+                                    and y1 >= leg_box.y0
+                                    and y0 <= leg_box.y1
+                                ):
+                                    overlaps += 1
+            seen.append((float(right.get_ylim()[1]), overlaps, axis_height))
+        return real_save(figure, folder, name, *suffixes)
+
+    monkeypatch.setattr(figures, "save", spy_save)
+
+    def _pair(a: tuple[float, float], b: tuple[float, float]) -> list[dict]:
+        rows = []
+        for s, e in (a, b):
+            w = {"sigma68": s * 1e-12, "sigma": s * 1e-12, "sigma_error": e * 1e-12}
+            rows.append(
+                {
+                    "collection": {"events": 100, "mean": 0.94, "mean_error": 0.01},
+                    "timing": {"selected": 80, "times": {"ToA": w, "CFD30": w}},
+                    "energy_resolution": {},
+                }
+            )
+        return rows
+
+    points = [("voltage_100", {"field.voltage": 100}), ("voltage_200", {"field.voltage": 200})]
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        write_points(points, _pair((100.0, math.nan), (20.0, 1.0)), tmp_path / "nan_err")
+        write_points(points, _pair((math.nan, math.nan), (math.nan, math.nan)), tmp_path / "all_nan")
+        write_points(points, _pair((100.0, math.inf), (20.0, 1.0)), tmp_path / "inf_err")
+    assert not [w for w in caught if "All-NaN slice" in str(w.message)]
+    # 100 ps finite point with NaN or +Inf error must remain inside y-axis limits.
+    assert seen[0][0] > 100.0
+    assert seen[2][0] > 100.0
+
+    # 20 and 70 CFD channels must keep full data area height with zero overlap or layout warning.
+    for n_channels in (20, 70):
+        many_times = {
+            "ToA": {"sigma68": 70e-12, "sigma": 70e-12, "sigma_error": 20e-12},
+            **{
+                f"CFD{pct}": {"sigma68": 70e-12, "sigma": 70e-12, "sigma_error": 20e-12}
+                for pct in range(1, n_channels + 1)
+            },
+        }
+        many_rows = [
+            {
+                "collection": {"events": 100, "mean": 0.94, "mean_error": 0.01},
+                "timing": {"selected": 80, "times": many_times},
+                "energy_resolution": {},
+            }
+            for _ in range(2)
+        ]
+        with warnings.catch_warnings(record=True) as layout_warnings:
+            warnings.simplefilter("always")
+            write_points(points, many_rows, tmp_path / f"many_{n_channels}")
+        assert not [w for w in layout_warnings if "constrained_layout" in str(w.message)]
+        assert seen[-1][0] > 90.0
+        assert seen[-1][1] == 0
+        assert seen[-1][2] >= 300.0

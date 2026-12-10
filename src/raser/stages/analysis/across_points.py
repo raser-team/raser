@@ -1,16 +1,45 @@
 """The results of the points of an experiment side by side."""
 
 import json
+import math
 from pathlib import Path
 
 import numpy as np
 
 from raser.supports import figures
 
+from .plots import collection_label
 from .signals import event_energies
 from .signals import mean_current
 
 KEV_PER_MEV = 1.0e3
+
+_SCAN_LABELS: dict[str, tuple[str, str | None]] = {
+    "field.voltage": ("Reverse bias", "V"),
+    "field.irradiation_flux": ("Irradiation fluence", "cm⁻²"),
+    "readout.sheet_resistance": ("Sheet resistance", "Ω"),
+    "digitizer.sampling_rate_GSps": ("Sampling rate", "GS/s"),
+    "digitizer.full_scale_V": ("Full scale", "V"),
+    "digitizer.offset_V": ("Offset", "V"),
+    "trigger.level_V": ("Trigger level", "V"),
+    "reconstruction.threshold": ("Threshold", "mV"),
+    "reconstruction.amplitude_threshold": ("Amplitude threshold", "mV"),
+    "analysis.time_bin_ns": ("Time bin", "ns"),
+}
+
+
+def scan_axis_label(key: str) -> str:
+    """Return a `Quantity [unit]` axis title for a known numeric scan key, or
+    the key itself when no physical label is registered."""
+    entry = _SCAN_LABELS.get(key)
+    if entry is None:
+        return key
+    quantity, unit = entry
+    if unit is None:
+        return figures.label(quantity)
+    if unit in figures.UNIT:
+        return figures.label(quantity, unit)
+    return f"{quantity} [{unit}]"
 
 
 def scanned_options(points):
@@ -66,31 +95,77 @@ def write_points(points, results, folder):
     if not numbers:
         return
     key = scanned[0]
+    axis_label = scan_axis_label(key)
     rows = sorted(rows, key=lambda row: row[key])
     figure, (left, right) = figures.new(1, 2)
     collected = [row for row in rows if row["efficiency"] is not None]
+    left_xs = np.array([row[key] for row in collected], dtype=float)
     left.errorbar(
-        [row[key] for row in collected],
+        left_xs,
         [row["efficiency"] for row in collected],
         [row["efficiency_error"] for row in collected],
         fmt="o-", color="black", capsize=3,
     )
-    left.set_xlabel(key)
-    left.set_ylabel(figures.label("Charge collection efficiency"))
+    left.set_xlabel(axis_label)
+    left.set_ylabel(collection_label([row["efficiency"] for row in collected]))
+    if 2 <= len(left_xs) <= 8:
+        left_gap = float(np.min(np.diff(np.unique(left_xs)))) if len(np.unique(left_xs)) >= 2 else 0.0
+        if left_gap > 0.0:
+            left.set_xlim(left_xs[0] - 0.25 * left_gap, left_xs[-1] + 0.25 * left_gap)
+        left.set_xticks(np.unique(left_xs))
     timed = [row for row in rows if "ToA" in row]
     names = [name for name in timed[0] if name.startswith("CFD")] if timed else []
-    for name, color in zip(names, figures.series(len(names), True)):
+    right_xs = np.array([row[key] for row in timed], dtype=float)
+    unique_right = np.unique(right_xs)
+    right_gap = float(np.min(np.diff(unique_right))) if len(unique_right) >= 2 else 0.0
+    if len(names) > 1 and right_gap > 0.0:
+        half_span = 0.14 * right_gap
+        offsets = np.linspace(-half_span, half_span, len(names))
+        for x_val in unique_right:
+            right.axvline(float(x_val), color="0.85", linestyle=":", linewidth=0.8, zorder=0)
+    else:
+        offsets = np.zeros(len(names), dtype=float)
+    upper = 0.0
+    for name, color, dx in zip(names, figures.series(len(names), True), offsets):
+        sigmas = np.array([row[name]["sigma"] / figures.UNIT["ps"] for row in timed], dtype=float)
+        errors = np.array([row[name]["sigma_error"] / figures.UNIT["ps"] for row in timed], dtype=float)
+        finite_s = np.isfinite(sigmas)
+        if np.any(finite_s):
+            upper = max(upper, float(np.max(sigmas[finite_s])))
+        finite_both = finite_s & np.isfinite(errors)
+        if np.any(finite_both):
+            upper = max(upper, float(np.max(sigmas[finite_both] + np.abs(errors[finite_both]))))
         right.errorbar(
-            [row[key] for row in timed],
-            [row[name]["sigma"] / figures.UNIT["ps"] for row in timed],
-            [row[name]["sigma_error"] / figures.UNIT["ps"] for row in timed],
-            fmt="o-", color=color, capsize=2, label=name,
+            right_xs + dx,
+            sigmas,
+            errors,
+            fmt="o-", color=color, markersize=4, linewidth=1.1, capsize=2, label=name,
         )
-    right.set_xlabel(key)
+    right.set_xlabel(axis_label)
     right.set_ylabel(figures.label("Time resolution", "ps"))
-    right.set_ylim(bottom=0)
-    if names:
-        right.legend(ncol=3)
+    if right_gap > 0.0:
+        right.set_xlim(unique_right[0] - 0.25 * right_gap, unique_right[-1] + 0.25 * right_gap)
+    if 2 <= len(unique_right) <= 8:
+        right.set_xticks(unique_right)
+    if len(names) > 9:
+        ncol = 4
+        legend_rows = math.ceil(len(names) / ncol)
+        figure.set_size_inches(
+            2 * figures.WIDTH_INCHES,
+            figures.HEIGHT_INCHES + 0.28 * legend_rows,
+        )
+        if upper > 0.0:
+            right.set_ylim(0.0, upper * 1.08)
+        else:
+            right.set_ylim(bottom=0)
+        right.legend(loc="lower center", bbox_to_anchor=(0.5, 1.02), ncol=ncol)
+    else:
+        if upper > 0.0:
+            right.set_ylim(0.0, upper * 1.38)
+        else:
+            right.set_ylim(bottom=0)
+        if names:
+            right.legend(loc="upper center", ncol=min(len(names), 3))
     figures.save(figure, folder, "trend")
 
     figure, axes = figures.new(1, 2)
@@ -102,7 +177,7 @@ def write_points(points, results, folder):
                 [row["energy_resolution"][name][field] for row in measured],
                 marker, color="black" if field == "resolution" else figures.HISTOGRAM, label=text,
             )
-        axis.set_xlabel(key)
+        axis.set_xlabel(axis_label)
         axis.set_ylabel(figures.label(f"Energy resolution of the {name}"))
         axis.set_ylim(bottom=0)
         axis.legend()
