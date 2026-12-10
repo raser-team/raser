@@ -343,8 +343,11 @@ def execute(workflow, kwargs, register=True):
     if workflow.device:
         identity["device"] = kwargs["det_name"]
     root = Path(workflow.folder(kwargs)) if workflow.folder else Path.cwd()
-    config = _read(root / "config.json")
-    if not workflow.folder and any(config.get(key) != value for key, value in identity.items()):
+    # A run handed its files whole takes nothing of the config.json of its
+    # folder, not even to find the folder: it does not read it.
+    handed = not register and bool((kwargs.get("overlay") or {}).get("files"))
+    config = {} if handed else _read(root / "config.json")
+    if not handed and not workflow.folder and any(config.get(key) != value for key, value in identity.items()):
         # An application is one experiment folder, work/<application>; any
         # other experiment is <project>/<command words>.
         root = (
@@ -366,7 +369,6 @@ def execute(workflow, kwargs, register=True):
     project_context = project_root_context(active_project_root(workflow, root, kwargs))
     try:
         with project_context:
-            handed = not register and (kwargs.get("overlay") or {}).get("files")
             config = {} if handed else read_config(workflow, root)
             return _execute(workflow, kwargs, register, root, config, identity, release)
     finally:

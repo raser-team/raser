@@ -315,7 +315,7 @@ def test_a_config_of_a_folder_not_named_field_is_not_read(
 OLD_FIELD = {"workflow": "field", "device": DEVICE, "set": {"irradiation_flux": None, "mode": "full"}, "scan": {}}
 
 
-@pytest.mark.parametrize("written", ["{}\n", None, json.dumps(OLD_FIELD)])
+@pytest.mark.parametrize("written", ["{}\n", None, json.dumps(OLD_FIELD), '{"workflow":'])
 def test_a_shared_field_reads_no_config_of_the_field_and_leaves_it_as_it_is(
     work: Path,
     started: list[dict[str, Any]],
@@ -327,7 +327,8 @@ def test_a_shared_field_reads_no_config_of_the_field_and_leaves_it_as_it_is(
     from raser.stages import field
 
     # The field another experiment of the project solves first; the
-    # field's own config.json is empty, a link to nothing, or of an older raser.
+    # field's own config.json is empty, a link to nothing, of an older
+    # raser, or cut off in the middle: none of them is read.
     custom = tmp_path / "custom"
     folder = custom / "field"
     folder.mkdir(parents=True)
@@ -337,7 +338,8 @@ def test_a_shared_field_reads_no_config_of_the_field_and_leaves_it_as_it_is(
         (folder / "config.json").write_text(written)
     monkeypatch.setenv("RASER_PROJECT_PATH", str(custom))
 
-    # Red before the fix: FileNotFoundError, or "no scan, set in a config.json".
+    # Red before the fix: FileNotFoundError, "no scan, set in a config.json",
+    # or JSONDecodeError on the cut-off file.
     field.start(
         {"batch": False, "mem": 0},
         {"mode": "full", "irradiation_flux": None},
