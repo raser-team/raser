@@ -11,7 +11,14 @@ Attributes of the file:
                          the thresholds are set on, as on a scope; a falling
                          pulse is turned positive before its quantities are
                          taken
-    hits                 hit source, "signal" or "deposit"
+    hits                 where the hits come from: "signal" (the digitized
+                         waveforms the trigger recorded), "charge" (the net
+                         charges of the pixels in the current file) or
+                         "deposit" (the pixels the deposits lie in)
+    charge_threshold     "charge" only: net charge a pixel reaches to fire [C];
+                         NaN for the other two
+    seed_charge_threshold  "charge" only: net charge the seed pixel of a
+                         cluster reaches [C]; NaN for the other two
 Datasets, one row per event:
     event           Geant4 event number
     selected        the event has a cluster (cluster_size > 0 for waveforms;
@@ -116,6 +123,8 @@ class EventTable:
     # Dataset names to arrays, with one row per event.
     columns: dict[str, np.ndarray]
     hits: str = "signal"
+    charge_threshold: float = math.nan  # [C], "charge" only
+    seed_charge_threshold: float = math.nan  # [C], "charge" only
 
     def __len__(self) -> int:
         return len(self.columns["event"])
@@ -299,7 +308,12 @@ def event_table(waveforms, threshold, amplitude_threshold, fractions, edges, *, 
     )
 
 
+HITS = ("deposit", "charge", "signal")
+
+
 def write_event_table(path, table):
+    if table.hits not in HITS:
+        raise ValueError(f"hits = {table.hits!r}: one of {', '.join(HITS)}")
     with h5py.File(str(path), "w") as file:
         file.attrs.create("electrodes", table.electrodes, dtype=h5py.string_dtype())
         file.attrs["threshold"] = table.threshold
@@ -307,6 +321,8 @@ def write_event_table(path, table):
         file.attrs["fractions"] = np.array(table.fractions, dtype="float64")
         file.attrs.create("edge", table.edges, dtype=h5py.string_dtype())
         file.attrs["hits"] = table.hits
+        file.attrs["charge_threshold"] = float(table.charge_threshold)
+        file.attrs["seed_charge_threshold"] = float(table.seed_charge_threshold)
         for name, values in table.columns.items():
             file[name] = values
 
@@ -324,4 +340,6 @@ def read_event_table(path):
             file.attrs["edge"].tolist(),
             {name: file[name][()] for name in file},
             hits=hits,
+            charge_threshold=float(file.attrs.get("charge_threshold", math.nan)),
+            seed_charge_threshold=float(file.attrs.get("seed_charge_threshold", math.nan)),
         )

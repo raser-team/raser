@@ -1653,6 +1653,34 @@ def test_an_experiment_whose_jobs_begin_at_several_slices_is_not_counted(
         workflow_module.jobs_of_points(tmp_path / "toy")
 
 
+def test_a_point_whose_settings_drop_slices_is_complete_by_the_slices_it_runs(
+    started: list[Any],
+    seeded: list[int],
+    disk: dict[str, Any],
+    ran: list[tuple[str, Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reconstructing from the deposits runs no current and no trigger: the
+    point is complete without their nodes, and the analysis may run."""
+    full = _positions(ran)
+    deposits, reconstruction = full.slices[0], replace(full.slices[5], needs=("deposits",))
+
+    def by_hits(options: dict[str, Any]) -> tuple:
+        return (deposits, reconstruction) if options.get("hits") == "deposit" else full.slices
+
+    workflow = replace(full, keys=(*full.keys, "hits"), own_keys=("hits",), reslice=by_hits)
+    monkeypatch.setitem(workflow_module.WORKFLOWS, "toy", workflow)
+    _experiment_config(
+        tmp_path / "toy", device="dev", source="beta", voltage=None, trigger=1.0, threshold=10.0, hits="deposit"
+    )
+
+    execute(workflow, _chain_kwargs())
+
+    assert ran == [("deposits", "beta"), ("reconstruction.a", 10.0)]
+    assert workflow_module.complete_points(tmp_path / "toy") == ["default"]
+
+
 def _positions(ran: list[tuple[str, Any]]) -> Workflow:
     """Two positions over one deposit: a current, a trigger and a
     reconstruction of each, the positions meeting only at the deposit."""
@@ -3218,3 +3246,266 @@ def test_stale_rerun_record_does_not_revive_drained_waiter_or_drop_new_one(
     assert workflow_module._read(folder / "run.json")["waiting"] == []
     workflow_module._write_record(folder, {**old_snapshot, "jobs": 3}, None)
     assert workflow_module._read(folder / "run.json").get("waiting", []) == []
+
+
+def _reference_app(ran: list[tuple[str, Any]], checked: list[dict[str, Any]], refuse: str | None = None) -> Workflow:
+    """An application of two reference slots, a tracker and a calorimeter that
+    only records its deposits; its check refuses the source `refuse`."""
+
+    def deposits(options: dict[str, Any]) -> None:
+        files = options["_files"]
+        ran.append(("deposits", (files["trk"]["device"]["det_name"], files["cal"]["device"]["det_name"])))
+
+    def validate(options: Any, files: Any, left_out: Any) -> None:
+        checked.append(dict(options))
+        if options["source"] == refuse:
+            raise ValueError(f"source {refuse} is refused by the experiment")
+
+    return Workflow(
+        name="toyref",
+        slices=(Slice("deposits", deposits, keys=("source",)),),
+        keys=("source",),
+        device=False,
+        devices={"trk": ("dev_trk", ["trk"]), "cal": ("dev_cal", ["cal"])},
+        direct_edep=frozenset({"cal"}),
+        validate=validate,
+    )
+
+
+def _reference_devices(monkeypatch: pytest.MonkeyPatch, cal_direct: bool = True) -> None:
+    cal = {"det_name": "dev_cal", **({"direct_edep": True} if cal_direct else {})}
+    files: dict[str, dict[str, Any]] = {"dev_trk": {"det_name": "dev_trk"}, "dev_cal": cal}
+    monkeypatch.setattr(workflow_module, "device_json", lambda name: dict(files[name]))
+
+
+def test_an_application_of_references_only_runs_each_slot_on_its_own_device_without_a_device_in_its_config(
+    started: list[Any], seeded: list[int], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _reference_devices(monkeypatch)
+    _experiment_config(tmp_path, name="toyref", source="beta")  # no "device" in it
+    ran: list[tuple[str, Any]] = []
+    checked: list[dict[str, Any]] = []
+
+    execute(_reference_app(ran, checked), _kwargs(_application=True, det_name=None, source=None))
+
+    assert ran == [("deposits", ("dev_trk", "dev_cal"))]
+    assert checked and checked[-1]["source"] == "beta"
+    assert "device" not in json.loads((tmp_path / "config.json").read_text())
+
+
+def test_the_check_of_the_experiment_refuses_a_point_before_any_job_starts(
+    started: list[Any], seeded: list[int], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _reference_devices(monkeypatch)
+    _experiment_config(tmp_path, name="toyref", source="beta")
+    ran: list[tuple[str, Any]] = []
+
+    with pytest.raises(ValueError, match="source beta is refused by the experiment"):
+        execute(_reference_app(ran, [], refuse="beta"), _kwargs(_application=True, det_name=None, source=None))
+
+    assert ran == [] and started == []
+    assert not list(tmp_path.glob("**/run.json"))
+
+
+def test_a_slot_whose_device_file_disagrees_on_direct_edep_is_refused_before_any_job_starts(
+    started: list[Any], seeded: list[int], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _reference_devices(monkeypatch, cal_direct=False)
+    _experiment_config(tmp_path, name="toyref", source="beta")
+    ran: list[tuple[str, Any]] = []
+
+    with pytest.raises(ValueError, match="slot cal is declared with direct_edep=True, its device dev_cal has direct_edep=False"):
+        execute(_reference_app(ran, []), _kwargs(_application=True, det_name=None, source=None))
+
+    assert ran == [] and started == []
+
+
+# Deliberate mistake that turns this red: the check back in _point, which
+# runs for each slice with the files that slice reads only.
+def test_the_check_of_the_experiment_sees_each_point_once_whole_and_a_refused_point_starts_no_job(
+    started: list[Any],
+    seeded: list[int],
+    disk: dict[str, Any],
+    ran: list[tuple[str, Any]],
+    tmp_path: Path,
+) -> None:
+    checked: list[tuple[Any, str]] = []
+
+    def validate(options: dict[str, Any], files: dict[str, Any], left_out: Any) -> None:
+        checked.append((options["source"], files["afe"]["selector"]))  # the file of the last slice
+        if options["source"] == "gamma":
+            raise ValueError("source gamma is refused by the experiment")
+
+    workflow = replace(_chain(ran), validate=validate)
+    _experiment_config(
+        tmp_path / "toy", device="dev", scan={"source": ["beta", "gamma"]}, voltage=None, amplifier="standard"
+    )
+
+    with pytest.raises(ValueError, match="source gamma is refused"):
+        execute(workflow, _chain_kwargs())
+
+    assert checked == [("beta", "standard"), ("gamma", "standard")]
+    assert ran == [] and started == []
+
+
+@pytest.mark.parametrize("value", [1, "true", "false", False])
+def test_a_device_whose_direct_edep_is_not_true_is_refused(
+    started: list[Any], seeded: list[int], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: Any
+) -> None:
+    files = {"dev_trk": {"det_name": "dev_trk"}, "dev_cal": {"det_name": "dev_cal", "direct_edep": value}}
+    monkeypatch.setattr(workflow_module, "device_json", lambda name: dict(files[name]))
+    _experiment_config(tmp_path, name="toyref", source="beta")
+    ran: list[tuple[str, Any]] = []
+
+    with pytest.raises(ValueError, match=f"device dev_cal of the slot cal has direct_edep = {value!r}; when present"):
+        execute(_reference_app(ran, []), _kwargs(_application=True, det_name=None, source=None))
+
+    assert ran == [] and started == []
+
+
+def test_direct_edep_is_checked_on_the_device_as_the_options_leave_it(
+    started: list[Any], seeded: list[int], disk: dict[str, Any], ran: list[tuple[str, Any]], tmp_path: Path
+) -> None:
+    disk["direct_edep"] = True  # the file of the device records its deposits only
+    workflow = replace(_chain(ran), devices={"Device": (None, ["Device"])}, direct_edep=frozenset({"Device"}))
+    _chain_config(tmp_path / "toy", **{"device.direct_edep": "false"})
+
+    with pytest.raises(ValueError, match="device dev of the slot Device has direct_edep = 'false'"):
+        execute(workflow, _chain_kwargs())
+
+    assert ran == [] and started == []
+
+
+def test_a_device_that_records_its_deposits_only_is_refused_by_an_experiment_of_one_device_that_does_not_say_so(
+    started: list[Any], seeded: list[int], disk: dict[str, Any], ran: list[tuple[str, Any]], tmp_path: Path
+) -> None:
+    disk["direct_edep"] = True
+    _chain_config(tmp_path / "toy")
+
+    with pytest.raises(ValueError, match="slot Device is declared with direct_edep=False, its device dev has direct_edep=True"):
+        execute(_chain(ran), _chain_kwargs())
+
+    assert ran == []
+
+
+@pytest.mark.parametrize("version", [-1, 1.5, True])
+def test_a_slice_version_that_is_not_a_whole_number_from_0_is_refused(version: Any) -> None:
+    with pytest.raises(ValueError, match="a whole number from 0"):
+        Slice("reconstruction", lambda options: None, version=version)
+
+
+def test_project_of_experiment_unifies_bench_standalone_and_application_layouts(tmp_path: Path) -> None:
+    bench = Workflow(name="telescope", keys=())
+    nested = tmp_path / "TAICHU3-tilt15" / "telescope"
+    nested.mkdir(parents=True)
+    assert workflow_module.project_of_experiment(bench, nested) == (tmp_path / "TAICHU3-tilt15").resolve()
+
+    standalone = tmp_path / "TAICHU3-tilt15-flat"
+    standalone.mkdir()
+    assert workflow_module.project_of_experiment(bench, standalone) == standalone.resolve()
+
+    own_components = tmp_path / "custom" / "telescope"
+    (own_components / "components").mkdir(parents=True)
+    assert workflow_module.project_of_experiment(bench, own_components) == own_components.resolve()
+
+    multi_word = Workflow(name="tct top", keys=())
+    multi_root = tmp_path / "my-PiN" / "tct" / "top"
+    multi_root.mkdir(parents=True)
+    assert workflow_module.project_of_experiment(multi_word, multi_root) == (tmp_path / "my-PiN").resolve()
+
+    app = Workflow(name="pimg", keys=(), application=True)
+    app_root = tmp_path / "work" / "pimg-custom"
+    app_root.mkdir(parents=True)
+    assert workflow_module.project_of_experiment(app, app_root) == app_root.resolve()
+
+
+@pytest.mark.parametrize("layout", ["nested", "flat"])
+def test_running_in_a_custom_project_without_env_uses_its_project_components_in_every_slice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, layout: str
+) -> None:
+    """Running a command inside a custom experiment folder without RASER_PROJECT_PATH
+    must read project-local components consistently across dry-run, planning, and jobs."""
+    from raser.cli import raser as cli_raser
+
+    repo = Path(__file__).resolve().parents[2]
+    proj = tmp_path / f"TAICHU3-tilt15-{layout}"
+    exp = proj / "telescope" if layout == "nested" else proj
+    exp.mkdir(parents=True)
+    cfg = json.loads((repo / "examples/telescope/TAICHU3/config.json").read_text(encoding="utf-8"))
+    cfg["deposit"]["events_per_job"] = 20
+    (exp / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+
+    g4dir = proj / "components" / "g4setup"
+    g4dir.mkdir(parents=True)
+    src = (repo / "src/raser_bench/telescope/components/g4setup/telescope.py").read_text(encoding="utf-8")
+    tilted = src.replace('{"slot": slot}', '({"slot": slot, "rotation_x": 15} if slot == "dut1" else {"slot": slot})')
+    (g4dir / "telescope.py").write_text(tilted, encoding="utf-8")
+
+    monkeypatch.delenv("RASER_PROJECT_PATH", raising=False)
+    monkeypatch.delenv("RASER_COMPONENT_PATH", raising=False)
+    monkeypatch.setenv("PYTHONPATH", str(repo / "src"))
+    monkeypatch.chdir(exp)
+    monkeypatch.setattr(workflow_module, "_commit", lambda: "abc")
+
+    assert cli_raser.main(["telescope", "TAICHU3", "-s", "1", "--seed", "7"]) == 0
+    run_json = json.loads((exp / "seed_7" / "run.json").read_text(encoding="utf-8"))
+    dut1_entries = [
+        item
+        for item in run_json["files"]["g4setup"]["along_beam"]
+        if isinstance(item, dict) and item.get("slot") == "dut1"
+    ]
+    assert dut1_entries == [{"slot": "dut1", "rotation_x": 15}]
+    assert (exp / "points" / "default" / "analysis").is_symlink()
+
+
+def test_explicit_project_path_is_respected_by_all_entries_and_app_callbacks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Explicit RASER_PROJECT_PATH must win across main, stage, status, field, and --job-dir,
+    including application commands like pimg that have no device argument."""
+    from raser.cli import raser as cli_raser
+    from raser.supports.paths import project_root
+
+    repo = Path(__file__).resolve().parents[2]
+    explicit = (tmp_path / "explicit_proj").resolve()
+    explicit.mkdir()
+    app_dir = (tmp_path / "work" / "pimg-custom").resolve()
+    app_dir.mkdir(parents=True)
+    shutil.copyfile(repo / "examples/pimg/config.json", app_dir / "config.json")
+    outside = (tmp_path / "outside").resolve()
+    outside.mkdir()
+
+    seen: list[Path] = []
+    real_execute = workflow_module._execute
+    real_points = workflow_module._points
+
+    def rec_execute(*args: Any, **kwargs: Any) -> Any:
+        seen.append(project_root().resolve())
+        return real_execute(*args, **kwargs)
+
+    def rec_points(*args: Any, **kwargs: Any) -> Any:
+        seen.append(project_root().resolve())
+        return real_points(*args, **kwargs)
+
+    monkeypatch.setenv("RASER_WORK_PATH", str(tmp_path / "work"))
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(explicit))
+    monkeypatch.delenv("RASER_COMPONENT_PATH", raising=False)
+    monkeypatch.setattr(workflow_module, "_commit", lambda: "abc")
+    monkeypatch.setattr(workflow_module, "_execute", rec_execute)
+    monkeypatch.setattr(workflow_module, "_points", rec_points)
+
+    monkeypatch.chdir(app_dir)
+    assert cli_raser.main(["pimg", "--dry-run"]) == 0
+    monkeypatch.chdir(outside)
+    assert cli_raser.main(["deposit", str(app_dir), "--dry-run"]) == 0
+    assert cli_raser.main(["status", str(app_dir)]) == 0
+    assert cli_raser.main(["field", str(app_dir), "--dry-run"]) == 0
+    assert seen and all(path == explicit for path in seen)
+
+    # A relative RASER_PROJECT_PATH is resolved from the caller's cwd before stage commands chdir.
+    seen.clear()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("RASER_PROJECT_PATH", "explicit_proj")
+    assert cli_raser.main(["deposit", str(app_dir), "--dry-run"]) == 0
+    assert cli_raser.main(["analysis", str(app_dir), "--dry-run"]) == 0
+    assert seen and all(path == explicit for path in seen)

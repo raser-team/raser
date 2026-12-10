@@ -33,7 +33,7 @@ flowchart LR
 
 `readout` 从 `field` 取器件的等效电路。`analysis` 对整个实验的结果负责：每个扫描点有自己的结果，跨点的统计和趋势图直接放在 `<实验>/analysis/` 下。其余每个环节的图放在这个环节自己的节点里。
 
-实验有多个器件时，每个器件各有自己的场；实验有多个位置时（例如 `cflm` 的 `1` 个器件 `24` 个位置），每个位置各跑一遍 `current` 及其下游，读的是同一份沉积和对应器件的场。`deposit` 只跑一份（`cflm` 用自己的沉积计算替换它）。
+实验有多个器件时，每个器件各有自己的场（只有一个参考槽位时也按槽位名取器件和场）；`direct_edep` 槽位只在 `deposit` 里记录沉积能量，没有场，也没有 `current` 及其下游；实验有多个位置时（例如 `cflm` 的 `1` 个器件 `24` 个位置），每个位置各跑一遍 `current` 及其下游，读的是同一份沉积和对应器件的场。`deposit` 只跑一份（`cflm` 用自己的沉积计算替换它）。
 
 ### 整链运行
 
@@ -117,14 +117,14 @@ raser readout examples/HPK-Si-PiN/signal
 - **`analysis`**：实验的最后一环，写成 `analysis = staticmethod(<函数>)`。所有扫描点的作业跑完后调用一次，传入实验文件夹（`Path`）；不写时用 [`analysis`](analysis.md) 环节的跨点汇总。
 - **`own_keys`**：只有这个实验有的设置，写成八段之一的“段.键”地址的元组，例如 `telescope` 的 `("reconstruction.hits", "analysis.plots")`。它们和链的设置一样要写在 `config.json` 里，缺了报错。`analysis` 段的设置只给最后的 `analysis`，不进任何节点，改它们不重跑已有的节点。
 
-`own_keys` 里有 `reconstruction.hits` 的实验，读完 `config.json` 之后、任何环节开跑之前，按它的值定这次跑哪些环节：`"signal"` 时是整条链；`"deposit"` 时只有 `deposit`、每个槽位各位置的 `reconstruction` 和最后的 `analysis`，`reconstruction` 直接读 `deposit` 节点，`field`、`current`、`readout`、`digitizer`、`trigger` 不跑，场也不补算，这几段的设置和它们点名的组件文件也不进任何节点。别的值报错。`reconstruction` 段的设置都是分析参数，不展开扫描（见[实验、扫描点与种子](../lifecycle/experiments.md)“`config.json` 的格式”第 2 条），所以一次运行里各点跑的环节相同；要比较两种击中，分别在 `config.json` 中设为 `"signal"` 和 `"deposit"` 各跑一次（或复制到两个实验文件夹分别运行）。每次运行按它自己 `run.json` 里的设置定环节；环节命令按 `config.json` 里的设置定。换了 `reconstruction.hits` 再跑的种子，和原来的种子不算同一个点的作业：统计只收与 `config.json` 现在的环节相同的运行，其余列为测了别的。
+`own_keys` 里有 `reconstruction.hits` 的实验，读完 `config.json` 之后、任何环节开跑之前，按它的值定这次跑哪些环节：`"signal"` 时是整条链；`"charge"` 时每个位置只跑 `current`，`reconstruction` 读 `current` 节点，`field` 照常、`readout`、`digitizer`、`trigger` 不跑，这时还须有 `reconstruction.charge_threshold_fC` 与 `reconstruction.seed_charge_threshold_fC`；信号位置多于 `1` 个时，`reconstruction.<位置>.hits` 可给这个位置另定三者之一，`null` 时沿用 `reconstruction.hits`，一块器件的位置全取 `"deposit"` 时它的场不跑；`"deposit"` 时只有 `deposit`、每个槽位各位置的 `reconstruction` 和最后的 `analysis`，`reconstruction` 直接读 `deposit` 节点，`field`、`current`、`readout`、`digitizer`、`trigger` 不跑，场也不补算，这几段的设置和它们点名的组件文件也不进任何节点。别的值报错。`reconstruction` 段的设置都是分析参数，不展开扫描（见[实验、扫描点与种子](../lifecycle/experiments.md)“`config.json` 的格式”第 2 条），所以一次运行里各点跑的环节相同；要比较两种击中，分别在 `config.json` 中设为 `"signal"` 和 `"deposit"` 各跑一次（或复制到两个实验文件夹分别运行）。每次运行按它自己 `run.json` 里的设置定环节；环节命令按 `config.json` 里的设置定。换了 `reconstruction.hits` 再跑的种子，和原来的种子不算同一个点的作业：统计只收与 `config.json` 现在的环节相同的运行，其余列为测了别的。声明了 `reconstruction.hits` 的实验要给自己的 `analysis`（不要最后的分析时写 `analysis = None`）：链默认的 `analysis` 只对波形定时，读不了 `"deposit"`、`"charge"` 的表，含 `clusters` 的表遇到多团簇事例也会报错；沿用默认时，取实验类的工作流时就报 `<实验>: it declares reconstruction.hits and keeps the analysis of the chain, which times waveforms only; ...`，任何环节都不开跑。
 
 ## 软件实现
 
 ### 源文件分工
 
 - `src/raser/stages/__init__.py`：`raser.stages` 包入口。
-- `src/raser/stages/chain.py`：把八个环节组装成链，组件种类映射，环节命令共用的实验解析与截断运行，以及 `-g4_vis` 的转发 `job_command`。
+- `src/raser/stages/chain.py`：把八个环节组装成链（实验换上自己的 `deposit` 或 `current` 切片时，经 `expand` 的 `deposit_keys`、`deposit_kinds`、`deposit_counts` 与 `currents`、`current_keys`、`current_counts` 给出该切片读的键、文件种类与计数；不给时用环节自己的），组件种类映射，环节命令共用的实验解析与截断运行，以及 `-g4_vis` 的转发 `job_command`。
 - 各环节的模块与子包：`field/`、`deposit.py`、`current.py`、`readout.py`、`digitizer.py`、`trigger.py`、`reconstruction.py`、`analysis/`。每个模块注册自己的命令和选项，并提供运行回调。
 
 ## 接口

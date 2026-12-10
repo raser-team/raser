@@ -1,0 +1,110 @@
+{
+  "workflow": "telescope",
+  "device": "TAICHU3",
+  "field": {
+    "mode": "full",
+    "ref1.voltage": null,
+    "ref1.irradiation_flux": null,
+    "ref2.voltage": null,
+    "ref2.irradiation_flux": null,
+    "ref3.voltage": null,
+    "ref3.irradiation_flux": null,
+    "dut1.voltage": null,
+    "dut1.irradiation_flux": null,
+    "dut2.voltage": null,
+    "dut2.irradiation_flux": null,
+    "ref4.voltage": null,
+    "ref4.irradiation_flux": null,
+    "ref5.voltage": null,
+    "ref5.irradiation_flux": null,
+    "ref6.voltage": null,
+    "ref6.irradiation_flux": null
+  },
+  "deposit": {
+    "g4setup": {
+      "name": "telescope",
+      "source": "toy/MIP_telescope"
+    },
+    "events_per_job": 1000,
+    "generated_per_job": null,
+    "generated_limit": 10000000,
+    "edep_min": null,
+    "edep_max": null,
+    "require": "any",
+    "coincidence_window_ns": null,
+    "fano": true,
+    "plots": 0,
+    "ref1.edep_min": null,
+    "ref1.edep_max": null,
+    "ref2.edep_min": null,
+    "ref2.edep_max": null,
+    "ref3.edep_min": null,
+    "ref3.edep_max": null,
+    "dut1.edep_min": null,
+    "dut1.edep_max": null,
+    "dut2.edep_min": null,
+    "dut2.edep_max": null,
+    "ref4.edep_min": null,
+    "ref4.edep_max": null,
+    "ref5.edep_min": null,
+    "ref5.edep_max": null,
+    "ref6.edep_min": null,
+    "ref6.edep_max": null
+  },
+  "current": {
+    "plots": 0
+  },
+  "readout": {
+    "amplifier": "SantaCruz+Gali52+Termination50",
+    "sheet_resistance": null,
+    "pre_window_ns": 15.0,
+    "max_post_window_ns": 1000.0,
+    "cable": null
+  },
+  "digitizer": {
+    "device": "MXR608A",
+    "sampling_rate_GSps": 16,
+    "full_scale_V": 0.04,
+    "offset_V": -0.01,
+    "plots": 0
+  },
+  "trigger": {
+    "device": null,
+    "mode": "edge",
+    "source": "CH1",
+    "slope": "falling",
+    "level_V": -0.002,
+    "channels": null
+  },
+  "reconstruction": {
+    "threshold": 10.0,
+    "amplitude_threshold": 10.0,
+    "fractions": [
+      0.1,
+      0.2,
+      0.3,
+      0.4,
+      0.5,
+      0.6,
+      0.7,
+      0.8,
+      0.9
+    ],
+    "edge": null,
+    "charge_threshold_fC": null,
+    "seed_charge_threshold_fC": null,
+    "ref1.hits": null,
+    "ref2.hits": null,
+    "ref3.hits": null,
+    "dut1.hits": null,
+    "dut2.hits": null,
+    "ref4.hits": null,
+    "ref5.hits": null,
+    "ref6.hits": null,
+    "hits": "deposit"
+  },
+  "analysis": {
+    "plots": 10
+  },
+  "names": {}
+}

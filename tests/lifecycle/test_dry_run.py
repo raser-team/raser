@@ -58,17 +58,40 @@ def test_tct_dry_run_names_the_point_folders_under_the_tct_experiment(
         json.dumps(written_config(TCT, {**config, "device": "HPK-Si-PiN", "scan": {**config.get("scan", {}), "field.voltage": [200, 300]}}))
     )
     before = (experiment / "config.json").read_bytes()
-    command = "tct HPK-Si-PiN"
+    command = "tct HPK-Si-PiN --seed 42"
 
     assert main([*command.split(), "--dry-run"]) == 0
     lines = capsys.readouterr().out.splitlines()
 
-    slices = [f"  {name:<12}jobs [0]" for name in ("current", "readout")]
+    # the laser pulse reads no field: one deposit for both voltages
+    slices = [f"  {name:<15}jobs [0]" for name in ("field", "current", "readout", "digitizer", "trigger", "reconstruction")]
     assert lines == [
-        f"{experiment / 'voltage_200'}: jobs [0]",
+        f"{experiment / 'seed_42'}: jobs [0]",
+        f"  {'deposit':<12}jobs [0]",
+        f"{experiment / 'voltage_200' / 'seed_42'}: jobs [0]",
         *slices,
-        f"{experiment / 'voltage_300'}: jobs [0]",
+        f"{experiment / 'voltage_300' / 'seed_42'}: jobs [0]",
         *slices,
     ]
     assert sorted(path.name for path in experiment.iterdir()) == ["config.json"]
     assert (experiment / "config.json").read_bytes() == before
+
+
+def test_a_tct_run_with_a_trigger_device_is_refused_before_any_job(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # a pulse that ends its job before the trigger would hide a trigger device
+    # the chain does not run: the run is refused while its plan is read
+    work_root = tmp_path / "work"
+    monkeypatch.setenv("RASER_WORK_PATH", str(work_root))
+    monkeypatch.delenv("RASER_PROJECT_PATH", raising=False)
+    experiment = work_root / "HPK-Si-PiN" / "tct"
+    experiment.mkdir(parents=True)
+    config = read_config(TCT, EXAMPLES / "NJU-PiN" / "tct")
+    config = {**config, "device": "HPK-Si-PiN", "set": {**config["set"], "trigger.device": "coincidence"}}
+    (experiment / "config.json").write_text(json.dumps(written_config(TCT, config)))
+
+    with pytest.raises(ValueError, match="trigger.device coincidence"):
+        main(["tct", "HPK-Si-PiN", "--seed", "42", "--dry-run"])
+    assert sorted(path.name for path in experiment.iterdir()) == ["config.json"]

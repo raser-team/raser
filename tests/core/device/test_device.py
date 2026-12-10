@@ -15,8 +15,8 @@ from raser.supports.paths import component_path
 DEVICE_LIBRARY = DEFAULT_COMPONENT_ROOT / "device"
 _DOCS = Path(__file__).resolve().parents[3] / "docs"
 COMPONENT_PAGES = (
-    (_DOCS / "cn" / "components" / "device.md", "21 个探测器组件"),
-    (_DOCS / "en" / "components" / "device.md", "21 detector components"),
+    (_DOCS / "cn" / "components" / "device.md", "22 个探测器组件"),
+    (_DOCS / "en" / "components" / "device.md", "22 detector components"),
 )
 
 
@@ -304,3 +304,13 @@ def test_every_model_name_in_the_component_pages_is_spelled_as_its_file() -> Non
             expected = spelled.get(name.casefold())
             if expected is not None:
                 assert name == expected, (page, name, expected)
+
+
+def test_the_pimg_calorimeter_records_deposits_in_polystyrene() -> None:
+    calorimeter = Detector("pCT_calorimeter")
+
+    assert calorimeter.direct_edep is True
+    assert calorimeter.material == "G4_POLYSTYRENE"
+    assert calorimeter.electrodes == "pad"
+    assert calorimeter.read_ele_num == 1
+    assert (calorimeter.voltage, calorimeter.dimension) == (None, None)

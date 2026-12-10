@@ -1,86 +1,106 @@
 # Proton Imaging (`apps/pimg`)
 
-`pimg` (Proton Imaging, in the `raser_app` package) is a dedicated application for proton radiography and computed tomography. Its detector layout resembles [`telescope`](../bench/telescope.md), placing a human head phantom (starting from a simplified geometric toy model and replaceable by a detailed anatomical phantom) between upstream and downstream tracking pixel detector layers. It reads [detector components (`components/device`)](../components/device.md), [energy deposition components (`components/deposit`)](../components/deposit.md), [front-end readout circuit components (`components/readout`)](../components/readout.md), [digitizer components (`components/digitizer`)](../components/digitizer.md), and [trigger components (`components/trigger`)](../components/trigger.md), and executes all eight stages in sequence—[`field`](../stages/field.md), [`deposit`](../stages/deposit.md), [`current`](../stages/current.md), [`readout`](../stages/readout.md), [`digitizer`](../stages/digitizer.md), [`trigger`](../stages/trigger.md), [`reconstruction`](../stages/reconstruction.md), and [`analysis`](../stages/analysis.md)—outputting proton track positions, energy loss, and 2D water-equivalent path length (WEPL) images after traversing the head phantom.
+`pimg` (Proton Imaging, in the `raser_app` package) is an application for proton radiography and computed tomography. It inherits [`chain.Chain`](../stages/README.md#experiment-classes-that-run-the-chain), and every slot is a reference device: three silicon pixel tracking layers on each side (`front1`–`front3`, `rear1`–`rear3`, sharing the reference device `pCT_tracker`) enclose a head phantom (setup `head_phantom`), followed by a polystyrene calorimeter (slot `calorimeter`, reference device `pCT_calorimeter`, `direct_edep = true`). Each tracking layer takes its hits from one of three tiers, `"deposit"`, `"charge"` or `"signal"`, set by `reconstruction.hits` or by the per-layer override `reconstruction.<layer>.hits`. It outputs the proton track positions, the energy loss and the 2D water-equivalent path length (WEPL) map after the protons cross the head phantom.
 
 ## Setup and Standard Practice
 
-In single-particle tracking proton imaging (Proton Radiography / Proton CT), the standard setup mirrors a beam telescope: front and rear position-sensitive tracking detectors (front/rear trackers) followed by a downstream residual energy/range detector, with the imaged object (such as a human head phantom) placed between the front and rear tracking arms. When a high-energy proton beam (typically $150\ \text{MeV}$ to $250\ \text{MeV}$ kinetic energy) passes through the head phantom, the upstream tracking layers measure each proton's entrance position $\mathbf{r}_{\text{in}}$ and direction, the downstream tracking layers measure its exit position $\mathbf{r}_{\text{out}}$ and scattering angle to estimate the most likely path (MLP), and the residual energy detector measures the exit kinetic energy $E_{\text{out}}$. Integrating the energy loss along the path reconstructs the water-equivalent path length (WEPL) of the object on the projection plane $(x, y)$:
+In single-particle tracking proton imaging (Proton Radiography / Proton CT), the standard setup mirrors a beam telescope: front and rear position-sensitive tracking detectors (front/rear trackers) followed by a downstream residual energy/range detector, with the imaged object (such as a human head phantom) placed between the front and rear tracking arms. When a high-energy proton beam (typically $150\ \text{MeV}$ to $250\ \text{MeV}$ kinetic energy) passes through the head phantom, the upstream tracking layers measure each proton's entrance position $\mathbf{r}_{\text{in}}$ and direction, the downstream tracking layers measure its exit position $\mathbf{r}_{\text{out}}$ and scattering angle, and the residual energy detector measures the exit kinetic energy $E_{\text{out}}$. Integrating the energy loss along the path reconstructs the water-equivalent path length (WEPL) of the object on the projection plane $(x, y)$:
 
 $$\Delta E = E_{\text{in}} - E_{\text{out}}, \qquad \text{WEPL}(x, y) = \int_{\text{MLP}} \rho_{s}(\mathbf{r})\,dl = \int_{E_{\text{out}}}^{E_{\text{in}}} \frac{dE}{S_{\text{water}}(E)} \tag{1}$$
 
 where:
 
-- $E_{\text{in}}$, $E_{\text{out}}$: proton kinetic energy upon entering and exiting the head phantom, $\text{MeV}$; $\Delta E$ is the energy lost by the proton traversing the phantom, $\text{MeV}$;
-- $dl$: path element along the most likely path (MLP), $\text{mm}$;
+- $E_{\text{in}}$, $E_{\text{out}}$: proton kinetic energy entering the head phantom (the beam energy minus the deposits in `front1`–`front3`) and leaving it (the sum of the deposits in `rear1`–`rear3` and `calorimeter`), $\text{MeV}$; $\Delta E$ is the energy lost by the proton in the phantom, $\text{MeV}$;
+- $dl$: path element along the proton path (MLP, most likely path), $\text{mm}$;
 - $\rho_{s}(\mathbf{r}) = S(\mathbf{r}, E) / S_{\text{water}}(E)$: relative stopping power (RSP) of the tissue material at position $\mathbf{r}$ relative to liquid water (dimensionless), where $S(\mathbf{r}, E)$ is the linear stopping power of the tissue material at that position, $\text{MeV/mm}$;
 - $S_{\text{water}}(E) = -(dE/dl)_{\text{water}}$: linear stopping power of protons in liquid water, $\text{MeV/mm}$;
-- $\text{WEPL}(x, y)$: water-equivalent path length integrated along the proton path at projection coordinates $(x, y)$ (in $\mu\text{m}$ or $\text{mm}$), $\text{mm}$.
+- $\text{WEPL}(x, y)$: water-equivalent path length along the proton path at projection coordinates $(x, y)$ ($\text{mm}$), $\text{mm}$, integrated numerically by `wepl` of [`core/analysis`](../core/analysis.md#water-equivalent-path-length).
 
-In RASER's `pimg`, the Geant4 setup follows the multi-layer pixel tracking plane arrangement of [`telescope`](../bench/telescope.md) (such as several upstream and downstream `TAICHU3` or SiC pixel layers), placing a human head phantom in the central region of the telescope (by default a simplified `toy` model of skull plus brain tissue formed from concentric spherical shells or ellipsoids, with support for importing detailed head geometries or medical phantoms via `gdml_import`). This enables evaluating the effects of tracker spatial resolution, multiple Coulomb scattering, and energy resolution on image quality within a single simulation chain. The physical paradigm and detector systems of proton radiography and tomography are reviewed in Ref. [1] (R. P. Johnson, “Review of medical radiography and tomography with proton beams”, *Rep. Prog. Phys.* 81 (2018) 016701, doi:10.1088/1361-6633/aa8b1d).
+In RASER's `pimg`, the default setup `head_phantom` places in vacuum, along the beam: three front tracking layers `front1`–`front3` ($50\ \text{mm}$ pitch); a simplified FORBILD head phantom `head` of two concentric ellipsoid shells (skull of water at $1.80\ \text{g/cm}^3$ outside, brain of water at $1.05\ \text{g/cm}^3$ inside; the beam runs along $z$, the $z$ semi-axes are $96\ \text{mm}$ and $90\ \text{mm}$, and the WEPL on the beam axis is $2 \times 6 \times 1.80 + 2 \times 90 \times 1.05 = 210.6\ \text{mm}$); three rear tracking layers `rear1`–`rear3`; and the calorimeter `calorimeter`. The beam is `beam/proton_field`: $200\ \text{MeV}$ protons with transverse aim half-widths `par_randx = 40498 um` and `par_randy = 161049 um`; for straight rays the beam envelope stays within the active area of the tracking layers through the back face of `rear3`. The physical paradigm and detector systems of proton radiography and tomography are reviewed in Ref. [1] (R. P. Johnson, “Review of medical radiography and tomography with proton beams”, *Rep. Prog. Phys.* 81 (2018) 016701, doi:10.1088/1361-6633/aa8b1d).
+
+Limitation: the beam envelope is chosen within the active area for straight rays only. Multiple Coulomb scattering carries protons near the edge of the active area out of the rear layers; since `deposit.require` takes all seven slots, those protons are dropped whole, and the bins along the edge of the map hold fewer protons. The tracking layer half-width in $x$ is $44.004\ \text{mm}$, only $3.5\ \text{mm}$ more than the beam on the aim plane where the half-widths are given (the front face of `front1`), and $13.9\ \text{mm}$ more in $y$; the beam diverges from its source, so at the back face of `rear3` the straight-ray envelope fills the active area with less than $1\ \mu\text{m}$ to spare in either direction, and the edge band lost to scattering comes mainly from the downstream layers.
+
+Limitation: $E_{\text{out}}$ is the sum of the deposits in the three rear layers and the calorimeter, an estimate of the residual kinetic energy that holds when the proton stops in the calorimeter and leaves all its energy there. In a 2000-proton run with the default $255\ \text{mm}$ polystyrene calorimeter and $200\ \text{MeV}$ beam (1974 valid events kept under 2 mm binning), the 601 kept events passing outside the head phantom have a median per-event residual of zero to $0.01\ \text{mm}$ precision ($0.00\ \text{mm}$; 225/601 exact zero and 438/601 zero to $0.01\ \text{mm}$), showing no combined median energy-closure offset from the six silicon tracking layers and calorimeter on these kept events. Inside the phantom, inverting with pure electronic ICRU-90 Bethe stopping power shows a small positive residual against the straight-ray analytic value (for example, $+0.63\ \text{mm}$ median per-event residual over 1296 brain events kept under 2 mm binning; for the 52 kept events within $r \le 15\ \text{mm}$, measured median $210.02\ \text{mm}$ vs analytic median $209.71\ \text{mm}$, a difference of medians of $+0.31\ \text{mm}$ and median per-event residual of $+0.45\ \text{mm}$), which may arise physically from multiple Coulomb scattering path lengthening and invisible nuclear-reaction losses (escaping secondaries and nuclear binding energy) under Geant4 `FTFP_BERT`.
+
+Limitation: `wepl.center_mm` in `result.json` is the median WEPL of the single central bin `(0, 0)` of width `analysis.wepl_bin`. Over the full field (nominal $81 \times 322\ \text{mm}^2$ beam aim plane at `front1`, projected span $\approx 84.9 \times 335.7\ \text{mm}^2$ at the head centre), low total statistics leave individual bins with very few protons: in the 2000-proton run with $2\ \text{mm}$ bins, the central bin `(0, 0)` receives only 1 proton, where $\sigma_{\text{MAD}} = 0$ and the $5\,\sigma_{\text{MAD}}$ filter cannot reject a low-$E_{\text{out}}$ tail event ($222.98\ \text{mm}$ vs $210.59\ \text{mm}$ analytic). Re-binning the same 1983 valid events with `analysis.wepl_bin = 20.0` mm and fresh per-bin $5\,\sigma_{\text{MAD}}$ filtering cuts 3 of 28 events in the central bin and keeps 25, giving a measured median of $209.97\ \text{mm}$ vs $210.30\ \text{mm}$ analytic (difference of medians $-0.33\ \text{mm}$, median per-event residual $-0.17\ \text{mm}$). Increase total proton statistics or widen `analysis.wepl_bin` when a stable per-bin central WEPL is needed.
 
 ## Stages and Components Used
 
 ### Stages
 
-- [`field`](../stages/field.md): reuses the field nodes of the tracking layers and energy detector at their operating biases; if no field is found, it is solved before jobs begin and stored in `work/<device>/field/nodes/<node>/`.
-- [`deposit`](../stages/deposit.md): uses Geant4 to simulate energy deposition steps of the proton beam passing successively through the upstream tracking layers, the central head phantom (`toy` geometry or imported detailed model), the downstream tracking layers, and the terminal energy detector.
-- [`current`](../stages/current.md): computes carrier collected charge and induced current in each pixel tracking layer and the energy detector.
-- [`readout`](../stages/readout.md), [`digitizer`](../stages/digitizer.md), [`trigger`](../stages/trigger.md): solves front-end amplifier waveforms, digitization sampling/quantization, and coincidence triggering for each detector layer.
-- [`reconstruction`](../stages/reconstruction.md): reads the events recorded by `trigger` from the `digitizer` node, converts the quantized codes back to voltage ($\text{V}$), and performs hit clustering on the upstream and downstream pixel tracking layers to reconstruct single-proton entrance and exit tracks.
-- [`analysis`](../stages/analysis.md): Limitation: `analysis` currently only aggregates single-electrode results; multi-electrode and multi-position statistics (such as telescope residuals and per-pad summaries for cflm) are not yet implemented.
+- [`field`](../stages/field.md): solves or reuses the field node of `tracker` only when at least one tracking layer takes the `"charge"` or `"signal"` tier; with every tracking layer on `"deposit"`, `field` does not run. `calorimeter` is a `direct_edep` slot and has no field.
+- [`deposit`](../stages/deposit.md): Geant4 simulates the deposit steps of the proton beam through `front1`–`front3`, `head`, `rear1`–`rear3` and `calorimeter`. The `pCT_tracker` slots make electron-hole pairs by silicon ionization; `calorimeter` records the deposited energy only, with `0` pairs.
+- [`current`](../stages/current.md): runs only for tracking layers on the `"charge"` or `"signal"` tier; not for `calorimeter`.
+- [`readout`](../stages/readout.md), [`digitizer`](../stages/digitizer.md), [`trigger`](../stages/trigger.md): run only for tracking layers on the `"signal"` tier; not for `calorimeter`.
+- [`reconstruction`](../stages/reconstruction.md): shares the 2D pixel clustering of [`telescope`](../bench/telescope.md). The `"deposit"` tier takes the pixels the deposits lie in, `"charge"` the net collected charge of the pixels, `"signal"` the digitized waveforms recorded by `trigger`. By default `reconstruction.hits = "deposit"`, and `reconstruction.<layer>.hits` (`front1`–`rear3`) inherits it when `null`; `calorimeter` is not reconstructed.
+- The analysis of `pimg` (`raser_app.pimg.analysis`): gathers `deposit.h5` and the six `reconstruction.<layer>.h5` of all jobs of a scan point. The beam must be a single monoenergetic proton source of `kind = "beam"` (`par_type` and `par_energy` as scalars or one-element lists; other kinds, non-protons, several particles, decay sources, non-positive energies and energies beyond the floating-point range are refused). The analysis selects protons with exactly `1` cluster in each of the six layers and extrapolates the line fitted to the three front clusters to the $z$ of the head centre to get $(x, y)$ ($\text{mm}$); the three rear layers only require one cluster each and give the residuals, take no part in the position, and no two-arm most likely path (MLP) is used. $E_{\text{in}}$, $E_{\text{out}}$ and the WEPL come from the deposits of the layers and the calorimeter. A proton failing $10\ \text{MeV} \le E_{\text{in}} \le 250\ \text{MeV}$ and $10\ \text{MeV} \le E_{\text{out}} \le E_{\text{in}} + 10^{-9}\ \text{MeV}$ has no WEPL ($10$ and $250\ \text{MeV}$ bound the integration of `wepl`); it is counted in `wepl.invalid` of `result.json` and enters no bin, and the other protons of its job are computed as usual. The other protons go into 2D bins of width `analysis.wepl_bin`; in each bin, protons beyond $5\,\sigma_{\text{MAD}}$ of the median $E_{\text{out}}$ are cut, and the colour of the bin is the median of the kept protons. A grid of more than `20000000` cells is an error asking for a larger `analysis.wepl_bin`. A job that recorded no event adds no proton; when no job has an event, the maps are empty and `wepl.center_mm` is `null`.
 
 ### Components
 
-- [Detector components (`components/device`)](../components/device.md): provides upstream and downstream pixel tracking detectors (such as `TAICHU3.json`) as well as the tested/energy detector definitions.
-- [Energy deposition components (`components/deposit`)](../components/deposit.md): provides broad-beam proton source components and Geant4 setup scripts placing a human head phantom (`toy` head model or GDML detailed head model) in the middle of the telescope.
-- [Front-end readout circuit components (`components/readout`)](../components/readout.md), [digitizer components (`components/digitizer`)](../components/digitizer.md), [trigger components (`components/trigger`)](../components/trigger.md): provides readout amplifier chains, digitization sampling, and trigger configurations.
+- [Detector components (`components/device`)](../components/device.md): `pCT_tracker.json` (a silicon tracking layer of $386 \times 1535$ pixels at $228\ \mu\text{m}$ pitch, $400\ \mu\text{m}$ thick, active area $88.008 \times 349.980\ \text{mm}^2$) and `pCT_calorimeter.json` (a polystyrene calorimeter, `"direct_edep": true`).
+- [Energy deposition components (`components/deposit`)](../components/deposit.md): the proton beam `beam/proton_field.json` and the head phantom setup `head_phantom.py`.
+- [Front-end readout circuit components (`components/readout`)](../components/readout.md), [digitizer components (`components/digitizer`)](../components/digitizer.md), [trigger components (`components/trigger`)](../components/trigger.md): read only when a tracking layer takes the `"signal"` tier.
 
-## Usage and Configuration
+## Running and Configuration
 
-Run the `pimg` application directly, or edit `config.json` to modify settings and write lists in scannable stage sections to scan tracking-layer device parameters (the device is specified in `config.json` and can serve as a scan axis; see [Command-Line Interface](../cli.md#commands) for CLI usage):
+All slots of `pimg` are reference devices: the command names no device, and the configuration has no top-level `"device"` (see [Command-Line Interface](../cli.md#commands) for CLI usage):
 
 ```bash
 raser pimg
 ```
 
-Experiment configuration is written in `work/pimg/config.json`, sectioned by stage. This scenario requires two energy deposition components—a proton beam source `beam/proton` and a setup `head_phantom` placing a toy head phantom between upstream and downstream telescope layers—the setup `head_phantom` is selected in the `deposit` section, and its `source` block is `{"name": "beam/proton"}`; the default tracking-layer device is `TAICHU3`. Only the sections relevant to this page are excerpted below; `examples/pimg/config.json` specifies all eight sections in full.
+The experiment configuration lives in `work/pimg/config.json`, one section per stage; `examples/pimg/config.json` writes all eight sections. Before the jobs start, two things are checked: `deposit.require` must take all seven slots (`"all"` or an equivalent `AND` expression such as `"front1 AND front2 AND front3 AND rear1 AND rear2 AND rear3 AND calorimeter"`; `"any"` and expressions that allow a missing slot are refused), and the beam must be a single monoenergetic proton source. Limitation: the built-in `pCT_tracker.json` has no field mesh yet, so the tracking layers can take only the `"deposit"` tier for now.
+
+The keys of `examples/pimg/config.json` most relevant to this page:
 
 ```json
 {
   "workflow": "pimg",
-  "field": {
-    "voltage": null
-  },
   "deposit": {
-    "g4setup": "head_phantom"
-  },
-  "readout": {
-    "amplifier": "SantaCruz+Gali52+Termination50"
+    "g4setup": {
+      "name": "head_phantom",
+      "source": "beam/proton_field"
+    },
+    "events_per_job": 2000,
+    "require": "front1 AND front2 AND front3 AND rear1 AND rear2 AND rear3 AND calorimeter"
   },
   "reconstruction": {
-    "threshold": 10.0,
-    "amplitude_threshold": 10.0
+    "hits": "deposit",
+    "front1.hits": null,
+    "rear3.hits": null
+  },
+  "analysis": {
+    "wepl_bin": 2.0,
+    "plots": 10
   }
 }
 ```
 
-The user-configurable keys are listed below. "Value in Example" lists the values written in `examples/pimg/config.json`; if a required key is missing from `config.json`, an error is raised naming the missing `section.key`:
+The main configuration keys a user can set are listed below. "Example value" is the value written in `examples/pimg/config.json`; when `config.json` lacks a key in use, an error names the missing "section.key":
 
-| Section.Key | Value in Example | Unit | Meaning |
+| Section.key | Example value | Unit | Meaning |
 | --- | --- | --- | --- |
-| `field.voltage` | `null` (uses the bias voltage in the device file) | $\text{V}$ | Detector bias voltage |
-| `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | None | Front-end amplifier and termination load component chain |
-| `reconstruction.threshold`, `reconstruction.amplitude_threshold` | `10.0`, `10.0` | $\text{mV}$ | Pixel threshold-crossing level and cluster-seed channel amplitude threshold (events recorded by `trigger` in which a seed is found are marked as `selected`) |
+| `field.tracker.voltage`, `field.tracker.irradiation_flux` | `null`, `null` | $\text{V}$, $\text{neq/cm}^2$ | Bias and irradiation fluence of the tracking layers, read only when a tracking layer takes `"charge"` or `"signal"` |
+| `deposit.g4setup` | `{"name": "head_phantom", "source": "beam/proton_field"}` | none | Head phantom setup and proton beam |
+| `deposit.require` | `AND` of the seven slots | none | Event recording condition; must take all seven slots |
+| `deposit.<slot>.edep_min`, `deposit.<slot>.edep_max` | `null`, `null` | $\text{MeV}$ | Deposited-energy window of each slot (`front1`–`rear3`, `calorimeter`) |
+| `reconstruction.hits` | `"deposit"` | none | Default hit tier of the six tracking layers: `"deposit"`, `"charge"` or `"signal"` |
+| `reconstruction.<layer>.hits` | `null` | none | Hit tier of one tracking layer (`front1`–`rear3`); `null` inherits `reconstruction.hits` |
+| `reconstruction.charge_threshold_fC`, `reconstruction.seed_charge_threshold_fC` | `null`, `null` | $\text{fC}$ | Pixel and seed thresholds of the `"charge"` tier, required when a layer takes `"charge"` |
+| `reconstruction.threshold`, `reconstruction.amplitude_threshold` | `10.0`, `10.0` | $\text{mV}$ | Waveform threshold and seed amplitude threshold of the `"signal"` tier |
+| `analysis.wepl_bin` | `2.0` | $\text{mm}$ | Bin width of the 2D WEPL and energy-loss maps; a positive finite number |
+| `analysis.plots` | `10` | pictures | Number of single-proton track pictures `track_job<job>_<event>`, counted over all jobs in job order; a non-negative integer |
 
-All other underlying physical and numerical parameters (material mean ionization energy and Fano factor, 2D/3D induced-current time-bin width `50e-12 s` and drift time step `20e-12 s`, clustering neighborhood distance tolerance `1e-7 um^2`) are hardcoded in the source code.
+## Output
 
-## Outputs
+Results are stored under `work/pimg/` (see [Architecture Overview](../architecture.md#results) for the storage layout): per-stage nodes are stored by input fingerprint under `work/pimg/nodes/<stage>/<node>/` (each carrying a `node.json`; one node per job from `deposit` through `reconstruction`, and one node per scan point for `analysis`), symlink views named by scan point are placed at `work/pimg/points/<point>/<stage>/<job>` (`points/<point>/analysis` is a single symlink), and the parameter table is written to `work/pimg/points.json`. The analysis node is named by the jobs of the scan point together with the two settings of the `analysis` section; another bin width or number of pictures is another node.
 
-Results are stored under `work/pimg/` (see [Architecture Overview](../architecture.md#results) for the storage layout): per-stage nodes are stored by input fingerprint under `work/pimg/nodes/<stage>/<node>/` (each carrying a `node.json`; one node per job from `deposit` through `reconstruction`, and one node per scan point for `analysis`), symlink views named by scan point are placed at `work/pimg/points/<point>/<stage>/<job>` (with `points/<point>/field` and `points/<point>/analysis` each being a single symlink), the parameter table is written to `work/pimg/points.json`, field nodes of the devices used are stored under `work/<device>/field/nodes/<node>/`, and cross-point statistics and comparison plots are stored under `work/pimg/analysis/`.
+The output data files and images:
 
-The output data files and plots are listed below:
-
-| Filename | Writer Stage | Content | Unit |
+| File | Written by | Content | Units |
 | --- | --- | --- | --- |
-| `deposit.h5`, `current.<layer>.h5`, `readout.<layer>.h5`, `digitizer.<layer>.h5`, `trigger.<layer>.h5`, `reconstruction.h5` | `deposit` through `reconstruction` | Per-job node all-layer energy deposition steps, per-layer pixel induced current and collected charge, front-end readout voltage waveforms, digitized quantized codes (see [`stages/digitizer`](../stages/digitizer.md) for the format), trigger-recorded event numbers `event` (`int64`), and per-proton entrance/exit cluster position reconstruction tables | Coordinates $\mu\text{m}$, time $\text{s}$, energy $\text{MeV}$, charge $\text{C}$, current $\text{A}$, voltage $\text{V}$ |
-| `points/<point>/analysis/` | [`analysis`](../stages/analysis.md) | Limitation: `analysis` currently only aggregates single-electrode results; multi-electrode and multi-position statistics (such as telescope residuals and per-pad summaries for cflm) are not yet implemented. | None |
+| `deposit.h5` | [`deposit`](../stages/deposit.md) | Deposit steps and ionization pair counts of the seven slots (`0` pairs for `calorimeter`) | Coordinates $\mu\text{m}$, time $\text{s}$, energy $\text{MeV}$ |
+| `reconstruction.<layer>.h5` | [`reconstruction`](../stages/reconstruction.md) | The 2D pixel cluster event table of each of the six tracking layers (`event`, `selected`, `clusters`, `cluster_x`, `cluster_y`, and others) | Coordinates $\mu\text{m}$ |
+| `events.h5` | `pimg` analysis | All selected protons of the scan point: `job`, `event`, `x_mm`, `y_mm`, `e_in`, `e_out`, `delta_e`, `wepl_mm` (`NaN` without a WEPL), `kept` | Coordinates and WEPL $\text{mm}$, energy $\text{MeV}$ |
+| `result.json` | `pimg` analysis | `wepl.center_mm` (median WEPL of the central bin `(0, 0)`, `null` when it keeps no proton), `wepl.invalid` (number of protons without a WEPL), `wepl.protons_per_bin` (`min` and `median` of the kept protons per bin) | $\text{mm}$, count |
+| `plots/wepl.{png,pdf}`, `plots/energy_loss.{png,pdf}`, `plots/residual_energy.{png,pdf}`, `plots/track_job<job>_<event>.{png,pdf}` | `pimg` analysis | 2D WEPL and energy-loss maps (with the inner and outer outlines of the head), histogram of kept and cut $E_{\text{out}}$, single-proton track pictures | $\text{mm}$, $\text{MeV}$, $\mu\text{m}$ |

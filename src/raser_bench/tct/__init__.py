@@ -5,71 +5,85 @@ Description:  tct/__init__.py
 @version    : 2.0
 """
 
-from raser.lifecycle.experiment import Experiment
-from raser.lifecycle.slices import Slice
 from raser.lifecycle.workflow import Workflow
+from raser.stages import chain
 
-SECTIONS = ("field", "deposit", "readout")
+# The chain of signal with a laser pulse in place of its deposits: the
+# current reads no setting of its own.
 KEYS = (
-    "field.voltage",
-    "field.mode",
+    *(key for key in chain.KEYS if key.startswith("field.")),
     "deposit.laser",
-    "readout.amplifier",
-    "readout.sheet_resistance",
-    "readout.pre_window_ns",
-    "readout.max_post_window_ns",
-    "readout.cable",
+    *(key for key in chain.KEYS if key.split(".")[0] in ("readout", "digitizer", "trigger", "reconstruction")),
 )
-READOUT = KEYS[3:]  # those of the readout slice, as in the chain
-COMPONENTS = {"laser": "deposit.laser"}  # kind of file -> the setting naming it
-SLOTS = {"deposit.laser": "laser"}  # a key inside the laser is deposit.laser.<key>
-IN_FILE = {"field.voltage": "device.bias.voltage"}  # setting -> where it sits in a file
-# The settings whose page gives null a meaning, among those tct reads.
-NULLABLE = ("field.voltage", "readout.sheet_resistance", "readout.cable")
+COMPONENTS = {"laser": "deposit.laser", "digitizer": "digitizer.device", "trigger": "trigger.device"}
+# <section>.<slot> -> the kind of file: a key inside the laser is deposit.laser.<key>
+SLOTS = {
+    "field.device": "device",
+    "deposit.laser": "laser",
+    "digitizer.device": "digitizer",
+    "trigger.device": "trigger",
+}
+IN_FILE = {"field.voltage": "device.bias.voltage"}
+NULLABLE = tuple(key for key in chain.NULLABLE if key in KEYS)
+
+
+def _without_trigger_device(options):
+    """The slices of a run, once its settings hold no trigger device: a
+    trigger device of its own is not run by the chain, and a pulse that ends
+    its job before the trigger would hide it, so the run is refused here."""
+    if options.get("trigger.device") is not None:
+        raise ValueError(
+            f"trigger.device {options['trigger.device']}: tct runs the oscilloscope's own trigger only; "
+            "set trigger.device to null"
+        )
+    return SLICES
+
+
+def _deposits(kwargs):
+    from . import laser
+
+    laser.deposits(kwargs)
 
 
 def _currents(kwargs):
-    from . import tct_signal
+    from . import laser
 
-    tct_signal.currents(kwargs)
-
-
-def _waveforms(kwargs):
-    from . import tct_signal
-
-    tct_signal.waveforms(kwargs)
+    laser.currents(kwargs)
 
 
-class Tct(Experiment):
+SLICES = chain.expand(
+    deposit=_deposits,
+    deposit_keys=("deposit.laser",),
+    deposit_kinds=("deposit.laser",),
+    deposit_counts=(),
+    currents=_currents,
+    current_keys=(),
+    current_counts=(),
+)
+
+
+class Tct(chain.Chain):
     name = "tct"
     help = "TCT simulation"
-    stages = ("field", "current", "readout")
 
     @classmethod
     def arguments(cls, parser) -> None:
-        parser.add_argument("det_name", help="name of the detector")
+        parser.add_argument("det_name", help="Device project")
 
     @classmethod
     def build(cls) -> Workflow:
         return Workflow(
             name=cls.name,
             keys=KEYS,
-            components=COMPONENTS,
-            in_file=IN_FILE,
-            nullable=NULLABLE,
-            sections=SECTIONS,
-            scanned=SECTIONS,
+            sections=chain.SECTIONS,
+            scanned=chain.SCANNED,
             slots=SLOTS,
-            slices=(
-                Slice(
-                    "current",
-                    _currents,
-                    keys=("field.voltage", "field.mode", "deposit.laser"),
-                    kinds=("deposit.laser",),
-                ),
-                Slice("readout", _waveforms, keys=READOUT, new_events=False),
-            ),
-            seeds=False,
+            components=COMPONENTS,
+            nullable=NULLABLE,
+            in_file=IN_FILE,
+            slices=SLICES,
+            analysis=cls.analysis,
+            reslice=_without_trigger_device,
         )
 
 

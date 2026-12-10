@@ -275,6 +275,7 @@ $$\frac{\mathrm{WEPL}}{\mathrm{mm}} = \frac{10}{\rho_{\text{w}}/(\mathrm{g/cm^3}
 
 - `collection.py`：从 `core/model/constants.py` 导入元电荷 `ELEMENTARY_CHARGE_C` 作为 `ELEMENTARY_CHARGE`，实现逐事例电荷收集效率计算函数 `collection_efficiency`。
 - `resolution.py`：实现单窗口截断高斯拟合 `truncated_gaussian`、多轮缩窗核心宽度估计 `core_width`，以及全体样本与核心样本的 FWHM/均值估计 `fwhm_over_mean`、`mad_core_resolution`。拟合使用 `TooFewValues` 和 `NoSpread` 报告样本不足与零展宽。
+- `strip_angle/`：单层条形器件由多条电极波形估计径迹投影斜率 $q = \mathrm{d}x/\mathrm{d}z$ 与入射位置的估计器。`features.py`（需至少三根条的波形）与 `joint_features.py`（支持两根或三根按位置排序的条波形）从波形取特征，两者都要求波形时间轴完整覆盖基线窗与信号窗（否则抛出 `ValueError`），信号窗两端在采样点之间线性插值到窗口边界；`joint_features.py` 对 `current_A` 输入的噪声下限取 `current_noise_floor_A`（默认 `1e-8` A），对 `frontend_mV` 输入取 `noise_floor`；`strip_regression.py` 的 `StripRegressor` 做 `difference-peak`、`difference-waveform`、`ridge`、`mlp` 四种回归；`response.py`、`joint_strip.py` 做模板响应与分裂共形区间，未标定的模型不能保存，联合标定在全部分位数算成后才一次写入模型、失败后可用更多事例重试；`metrics.py` 的 `score` 与 `evaluate` 对真值打分，并在 `rows` 为空（以及 `evaluate` 中 `rows` 与 `fs` 长度不等）时抛出 `ValueError`，参与统计的真值、候选与区间宽度须为维数正确的有限值，否则抛出写明事例号和字段的 `ValueError`。模板响应与联合模型是库内可调用的函数，telescope 不调用。`timing.py` 对每个事例取过阈且幅度最大的电极为中间条 C、它前后两根为 L 与 R（两旁都要有读出，否则不计；表里不足三个电极时每个比例都返回空数组），对事件表的每个恒比比例由 `CFD` 列求 $t_C - t_L$、$t_R - t_C$、$t_R - t_L$［s］与先后类型：`ranks` 给三者的名次（最早为 `0`，相同时刻同名次，`NaN` 为 `-1`），`order_of` 采用严格不等号（`left < centre < right` 为 `LCR`，`right < centre < left` 为 `RCL`，平局或含 `NaN` 均归 `other`）；`summary` 按真值角与比例汇总各类型的占比与各时间差的均值、样本标准差（`ddof=1`），输入为空（无扫描点、无作业或无比例）、同一点不同作业或各扫描点之间的恒比比例集合不一致时抛出 `ValueError`；`draw_order_vs_angle(entries, path)` 与 `draw_dt_vs_angle(entries, path)` 将 `.png` 与 `.pdf` 写入调用者传入的目录 `path`，在空输入或各角度比例集合不一致时抛出 `ValueError`。`opposite_area` 要求调用方先完成脉冲翻正与扣基线，求其最大一个负瓣的面积（取正，［V·s］），拒绝非有限样本或非正/非有限 `dt`（抛出 `ValueError`）；`aligned_samples` 把一个事例的各条脉冲在同一组时刻上线性插值（C 的 CFD 时刻前 $0.3\ \text{ns}$ 到后 $2.5\ \text{ns}$ 取 `32` 点），拒绝非有限 `anchor`、不等长或非严格递增时间轴以及窗口超出波形（抛出 `ValueError`）。这些量都由 analysis 从 CFD 列与数字化波形现算，事件表里没有。还没有环节调用它。
 - `tracking.py`：实现望远镜的实验级统计。`track_events` 把各槽位的团簇换到全局坐标、拟合直线径迹并求残差；`residual_widths` 求各被测器件残差的核心宽度；`draw_track`、`draw_residual` 画图。
 - `wepl.py` 提供 `water_stopping_power` 和 `wepl`，分别计算水的电子质量阻止本领和质子的水等效路径长度。
 - `waveform_stats.py`：实现基于 PyROOT 的分箱高斯拟合函数 `fit_data_normal`、分箱朗道拟合函数 `fit_data_landau`、直方图箱边界 `bin_edges`、单元内偏移 `cell_offset` 以及面向单事例重建字典的统计绘图类 `WaveformStatistics`。
@@ -364,7 +365,7 @@ $$\frac{\mathrm{WEPL}}{\mathrm{mm}} = \frac{10}{\rho_{\text{w}}/(\mathrm{g/cm^3}
 
 ### 绘图输出
 
-下表列出 `WaveformStatistics.draw(output_path, tag, vis)` 直接生成的 ROOT 统计图，以及 [../stages/analysis.md](../stages/analysis.md) 基于 `collection_efficiency` 与 `core_width` 输出生成的 Matplotlib 统计图；后者各有 `.png`、`.pdf`，其中 `trend` 写在 `<实验文件夹>/analysis/` 下，其余写在 `points/<点名>/analysis/` 下：
+下表列出 `WaveformStatistics.draw(output_path, tag, vis)` 直接生成的 ROOT 统计图、`strip_angle/timing.py` 写入调用者传入目录 `path` 的 Matplotlib 定时图，以及 [../stages/analysis.md](../stages/analysis.md) 基于 `collection_efficiency` 与 `core_width` 输出生成的 Matplotlib 统计图；后两类各有 `.png`、`.pdf`，其中 stage 输出的 `trend` 写在 `<实验文件夹>/analysis/` 下，其余 stage 图写在 `points/<点名>/analysis/` 下：
 
 | 文件名 | 内容 | 坐标单位 |
 | --- | --- | --- |
@@ -377,6 +378,8 @@ $$\frac{\mathrm{WEPL}}{\mathrm{mm}} = \frac{10}{\rho_{\text{w}}/(\mathrm{g/cm^3}
 | `<tag>_ita_calibration_ToT.pdf`, `.C`；`..._amplitude.pdf`, `.C`；`..._charge.pdf`, `.C` | `WaveformStatistics.ita_calibration` 绘制 `20 × 20` 箱二维 $\eta$ 位置校准图 `TH2F`（`"COLZ"`） | 横轴 `Original x`（`[-0.5, 0.5]`，电极间距倍数），纵轴 `Reconstructed x`（`[-0.5, 0.5]`，电极间距倍数） |
 | `track_<event>` 或 `track_job<job>_<event>` | 绘制前 `analysis.plots` 个选中事例时，每个事例调用一次 `draw_track(tracks, event, path, *, job=None)`。左侧绘制 $X$-$Z$，右侧绘制 $Y$-$Z$，参考层用实心点，被测器件用空心点，直线采用式 (13)。提供作业号 `job` 时，文件名包含作业号，避免同事例号的图互相覆盖。每个点使用该事例团簇的世界 $Z'$。 | 横轴 `z [mm]`，纵轴 `x [μm]`、`y [μm]` |
 | `residual_<槽位>` | `draw_residual` 对每块被测器件用有限残差绘制 `64` 箱直方图，左侧为 `residual_x`，右侧为 `residual_y`。拟合成功时采用 `mean ± 8 * sigma` 的范围，绘制末轮窗口阴影和截断高斯曲线，并在图例标出 $\sigma_{\text{Tol}}$。样本不足或退化时按样本最小值和最大值绘制直方图，相等时向两侧各扩展 `max(abs(min) * 0.1, 1.0)` μm。 | 横轴 `Residual x [μm]`、`Residual y [μm]`，纵轴 `Events` |
+| `strip_order_vs_angle.png`、`.pdf` | `strip_angle/timing.py` 的 `draw_order_vs_angle(entries, path)` 将图片写入调用者传入的目录 `path`（非 stage 输出）：画 `LCR`、`RCL`、`other` 各一列小图，该类事例占比随真值角的变化，每个比例一条线 | 横轴 `true angle [degree]`，纵轴 `share of events`（`0` 到 `1`） |
+| `strip_dt_vs_angle.png`、`.pdf` | `strip_angle/timing.py` 的 `draw_dt_vs_angle(entries, path)` 将图片写入调用者传入的目录 `path`（非 stage 输出）：画 $t_R - t_L$ 的均值（误差棒为标准差）随真值角的变化，每个比例一条线 | 横轴 `true angle [degree]`，纵轴 `t_R - t_L [ns]` |
 | `efficiency.png`、`.pdf` | `stages/analysis` 在记录事例数 $\ge 2$ 时绘制全部记录事例的电荷收集效率 `60` 箱直方图与均值黑色竖虚线；图例写 `<N> events` 与 `mean <均值>` | 横轴 `Charge collection efficiency`（无量纲），纵轴 `Events` |
 | `amplitude.png`、`.pdf` | `stages/analysis` 在记录事例数 $\ge 1$ 时绘制选中事例脉冲幅度 `60` 箱直方图与 `amplitude_threshold` 黑色竖虚线；图例写 `<n> of <N> events` 与 `threshold <阈值> mV` | 横轴 `Amplitude [mV]`，纵轴 `Events` |
 | `time_difference.png`、`.pdf` | `stages/analysis` 在时间通道拟合成功时以 `3 × 4` 子图绘制 `ToA`、`CoG` 及前 `10` 个 `CFD*` 通道在 `mean ± 8 * sigma` 内的 `64` 箱时间差直方图、末轮窗口阴影与黑色截断高斯曲线；每幅小标题写通道名，左上角写 `sigma68`、`sigma` 与窗内事例数 | 横轴 `<channel> - truth [ps]`，纵轴 `Events` |

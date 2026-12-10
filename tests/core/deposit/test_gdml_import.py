@@ -91,7 +91,7 @@ def importer(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     def construct(
         path: Path, setup: dict[str, object] | None = None, **settings: object
     ):
-        device = SimpleNamespace(l_x=100, l_y=100, l_z=50)
+        device = SimpleNamespace(l_x=100, l_y=100, l_z=50, direct_edep=False)
         configuration = {
             "world": "G4_Galactic",
             "geant4_model": "gdml_import",

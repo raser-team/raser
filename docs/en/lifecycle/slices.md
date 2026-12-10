@@ -32,6 +32,8 @@ One result computed by a stage for a given set of inputs is a node, stored in `<
 - the node IDs of its upstream nodes;
 - the stage slice seed (for measurement stages `deposit` and `current`, as well as `readout`'s NGspice noise and `digitizer`'s clock phase and aperture jitter), derived on the deterministic parameter tree via `numpy.random.SeedSequence` from the master seed, the job index, the slice name, and only the scanned parameters read up to that slice (see [Experiments, Scan Points, and Seeds](experiments.md#seeds)).
 
+When the format of the files a stage writes has changed, its format version `Slice.version` (above `0`) enters the inputs too, and what `run.json` records the stage reads: a node of the older format is not reused, a finished run started again runs this stage and the stages that read it again, and the upstream ones are reused as before; the version is a whole number from `0`. At present only a reconstruction of an experiment that declares `reconstruction.hits` as `"signal"` has `1`; its pixel tables hold the 2D cluster columns.
+
 The fingerprint is computed from these inputs, and the fingerprint is the node ID. The node folder contains the files written by this stage and a `node.json`. `node.json` records the inputs verbatim, and additionally records the code version, runtime environment, and run status. A device's field is likewise a node, stored under `work/<device>/field/`.
 
 Upstream node IDs are inputs to downstream stages. When a node changes, every stage that reads it directly or indirectly receives a new node ID, while the node IDs of all other stages remain unchanged. For example, changing only one setting in the `readout` section reuses the `field`, `deposit`, and `current` nodes as usual, while `readout` and the downstream `digitizer`, `trigger`, `reconstruction`, and `analysis` stages are computed as new nodes.
@@ -84,6 +86,8 @@ Each node is locked individually. A node being written carries a `.part` suffix 
 
 When a stage leaves nothing computable for downstream stages, the job ends there. For example, if `deposit` records zero events, downstream stages are marked done directly. Only the stages that read it, directly or through other stages, are marked done; a stage that does not read it, such as one of another position, still needs its own node for the job to be finished.
 
+The stages a job needs nodes of are those the settings of `config.json` choose: when a chain experiment takes its hits from the deposits by `reconstruction.hits`, it has no current, readout, digitizer or trigger stage, the job is finished without their nodes, and `analysis` counts the point as usual.
+
 ### Checking Progress
 
 `raser status [path]` prints the project's parameter table: the status and node ID of each experiment, scan point, and stage. The path is an experiment folder, a project folder, or the name of a project (looked up in `work/<name>/`, `examples/<name>/` and `./<name>/` in that order).
@@ -125,7 +129,7 @@ Adding `--dry-run` before running prints only the scan points, stages, and job s
 
 - `src/raser/lifecycle/slices.py`: Dependency queries among stages (who reads whom, transitive closure of upstream stages), and running stages one by one in dependency order within a single job.
 - `src/raser/lifecycle/nodes.py`: The nodes themselves: canonical inputs and fingerprints (`fingerprint`, `node_of`), parameter-tree job and slice seeds via `numpy.random.SeedSequence` (`job_seed`, `stage_seed`, `slice_seed`), locking and writing a node (`lock`, `start`, `finish`, `found`), view links (`link_view`) and the parameter table (`write_points`).
-- `src/raser/lifecycle/workflow.py`: Deciding which results are reused and which are newly computed, coordinating sharing across scan points, and ordering scan-point execution.
+- `src/raser/lifecycle/workflow.py`: Deciding which results are reused and which are newly computed, coordinating sharing across scan points, and ordering scan-point execution; reading the device file of each slot (including applications of reference slots only, with no top-level `device`), checking each slot's `direct_edep` declaration against its device file, and calling the experiment's `validate` on each scan point before any job starts.
 - `src/raser/lifecycle/status.py`: The `raser status` subcommand.
 - `src/raser/stages/chain.py`: Assembling the stages into the standard chain.
 
@@ -170,6 +174,7 @@ Keys of `node.json`:
 | `inputs.settings` | object | yes | Keys and values this stage reads from its section of `config.json` |
 | `inputs.components` | object | yes | Slot → the part of the component file that is used |
 | `inputs.upstream` | object | yes | Upstream stage read directly → node ID; fields are listed by slot; `analysis` lists the node IDs of the jobs of this point |
+| `inputs.version` | integer | yes | Format version of the stage, present only for stages above `0` |
 | `inputs.seed` | integer | yes | Plaintext parameter-tree seed of this slice (positive 31-bit integer in $[1, 2^{31}-1]$), only for `deposit`, `current`, `readout`, `digitizer` |
 | `job` | object | no | Job number `index`, master seed `master_seed`, slice seed `seed` (when seeded), and run folder name `run` |
 | `code` | string | no | Code version, with `+dirty` when the working tree has uncommitted changes |

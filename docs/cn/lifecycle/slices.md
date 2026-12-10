@@ -32,6 +32,8 @@
 - 上游各节点的节点号；
 - 测量环节（`deposit`、`current`）的种子，以及 `readout`（NGspice 噪声）、`digitizer`（时钟相位、孔径抖动）自己的种子，构成确定性参数树：只由主种子、作业号、环节名以及走到本环节为止实际读过的扫描参数经 `numpy.random.SeedSequence` 派生，且实际整数种子明文记入 `run.json`（`job_seeds`）与 `node.json`（`inputs.seed`、`job.seed`），见[实验、扫描点与种子](experiments.md#种子)。
 
+环节写出的文件格式改过时，它的格式版本 `Slice.version`（大于 `0`）也进输入，并记进 `run.json` 里这个环节读的东西：旧格式的节点不再复用，已跑完的运行原样再跑时这个环节和读它的下游重算，上游照常复用；版本须为不小于 `0` 的整数；目前只有声明了 `reconstruction.hits` 且取 `"signal"` 的重建为 `1`，它的像素表带二维团簇列。
+
 指纹由这些输入算出，指纹就是节点号。节点文件夹里有这个环节写出的文件和一份 `node.json`。`node.json` 原样记下输入，另记代码版本、运行环境和运行状态。器件的场同样是节点，存在 `work/<器件>/field/` 下。
 
 上游的节点号是下游的输入。一个节点变了，直接或间接读它的环节都得到新节点号，其余环节的节点号保持不变。例如只改 `readout` 段的一个设置：`field`、`deposit`、`current` 的节点照常复用，`readout` 和下游的 `digitizer`、`trigger`、`reconstruction`、`analysis` 算成新节点。
@@ -84,6 +86,8 @@
 
 一个环节没给下游留下可算的东西时，这个作业到此结束。例如 `deposit` 一个事例也没记录：下游环节直接记为完成。记为完成的只是读它的环节（直接读，或经别的环节读）；不读它的环节，例如另一个位置的，仍要有自己的节点，作业才算完成。
 
+作业要有节点的环节，是 `config.json` 的设置选中的那些：链实验按 `reconstruction.hits` 只跑能损时，没有电流、读出、数字化与触发环节，这几环不缺节点，作业照样完成，`analysis` 照常统计这个点。
+
 ### 查看进度
 
 `raser status [路径]` 打印 project 的参数表：各实验、各扫描点、各环节的状态和节点号。路径可以是实验文件夹、project 文件夹，或 project 的名字（按 `work/<名字>/`、`examples/<名字>/`、`./<名字>/` 的顺序找）。
@@ -125,7 +129,7 @@ raser status work/my-PiN
 
 - `src/raser/lifecycle/slices.py`：环节之间的依赖查询（谁读谁、上游的传递闭包），以及一个作业里按依赖顺序逐个运行各环节。
 - `src/raser/lifecycle/nodes.py`：节点本身：输入的规范写法与指纹（`fingerprint`、`node_of`）、基于 `numpy.random.SeedSequence` 的确定性参数树种子派生（`_derive_seed`、`job_seed`、`stage_seed`、`slice_seed`）、节点的加锁与写入（`lock`、`start`、`finish`、`found`）、视图链接（`link_view`）和参数表（`write_points`）。
-- `src/raser/lifecycle/workflow.py`：判断哪些结果复用、哪些新算，安排扫描点之间的共用和各扫描点的运行顺序。
+- `src/raser/lifecycle/workflow.py`：判断哪些结果复用、哪些新算，安排扫描点之间的共用和各扫描点的运行顺序；按槽位读器件文件（包括全是参考槽位、不写顶层 `device` 的应用），核对槽位的 `direct_edep` 声明与器件文件，并在任何作业开始前对每个扫描点调用实验的 `validate`。
 - `src/raser/lifecycle/status.py`：`raser status` 子命令。
 - `src/raser/stages/chain.py`：把各环节组装成标准链。
 
@@ -170,6 +174,7 @@ raser status work/my-PiN
 | `inputs.settings` | 对象 | 是 | `config.json` 本段里这个环节读的键和取值 |
 | `inputs.components` | 对象 | 是 | 槽位 → 组件文件里用到的部分 |
 | `inputs.upstream` | 对象 | 是 | 直接读的上游环节 → 节点号；场按槽位写；`analysis` 写这个点各作业的节点号列表 |
+| `inputs.version` | 整数 | 是 | 环节的格式版本，只有大于 `0` 的环节有 |
 | `inputs.seed` | 整数 | 是 | 这个环节实际使用的正 31 位整数种子，只有 `deposit`、`current`、`readout`、`digitizer` 有 |
 | `job` | 对象 | 否 | 作业号 `index`、主种子 `master_seed`、本环节实际整数种子 `seed`（有种子时）及运行标签 `run` |
 | `code` | 字符串 | 否 | 代码版本，工作树有未提交改动时带 `+dirty` |

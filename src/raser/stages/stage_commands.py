@@ -13,6 +13,7 @@ from pathlib import Path
 
 from raser.core.device.build_device import device_json
 from raser.lifecycle.workflow import WORKFLOWS
+from raser.lifecycle.workflow import active_project_root
 from raser.lifecycle.workflow import execute
 from raser.lifecycle.workflow import of_run
 from raser.lifecycle.workflow import read_config
@@ -106,14 +107,14 @@ def run(stage, kwargs):
             )
         target = "."
     folder, words, device = _experiment(target)
-    project = folder.parents[len(words) - 1]
+    workflow = WORKFLOWS[" ".join(words)]
+    project = active_project_root(workflow, folder, kwargs)
     components = kwargs["_components_of"][words[0]]
     if draw:
         from raser.stages import readout
 
         with project_root_context(project, components):
             return readout.draw(folder, device, kwargs)
-    workflow = WORKFLOWS[" ".join(words)]
     # The stages this command runs: those its config.json chooses.
     config = read_config(workflow, folder)
     workflow = of_run(workflow, config.get("set", {}))

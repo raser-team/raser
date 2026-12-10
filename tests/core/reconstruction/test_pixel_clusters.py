@@ -4,6 +4,7 @@ import h5py
 import numpy as np
 import pytest
 
+from raser.core.current.currents import Currents, EventCurrents
 from raser.core.deposit.deposits import Deposits, EventDeposits
 from raser.core.reconstruction.event_table import (
     EventTable,
@@ -18,6 +19,7 @@ from raser.core.reconstruction.pixel_clusters import (
     pixel_cluster_columns,
     pixel_clusters,
     pixel_origin,
+    table_from_charges,
     table_from_deposits,
 )
 
@@ -400,3 +402,89 @@ def test_hitmap_is_written_as_a_png(tmp_path) -> None:
     assert png.name == "hitmap_a.png"
     assert png.stat().st_size > 0
     assert draw_hitmap(table, DEVICE, tmp_path).name == "hitmap.png"
+
+
+FC = 1e-15  # C
+
+
+def charge_events(*charges):
+    """Currents of DEVICE, one event per {electrode: net charge [fC]}."""
+    events = []
+    for event, of in enumerate(charges, start=1):
+        charge = np.zeros(16)
+        for electrode, value in of.items():
+            charge[electrode] = value * FC
+        events.append(EventCurrents(event, 0.0, np.zeros((16, 1)), charge, 1.0))
+    return Currents([f"e{k}" for k in range(16)], 1e-10, events)
+
+
+# Deliberate mistake that turns this red: the weight taken as the charge
+# itself, without the sign of the net charge of the event.
+def test_pixels_fire_on_the_net_charge_of_the_sign_the_event_collected(tmp_path) -> None:
+    currents = charge_events(
+        {5: -3.0, 6: -1.0, 0: 0.2},  # electrons: 5 and 6 fire, the crosstalk of 0 does not
+        {15: -1.0},  # fires, and no pixel of it reaches the seed
+        {},  # nothing collected
+        {0: 4.0},  # holes
+    )
+    table = table_from_charges(currents, DEVICE, 0.5 * FC, 2.0 * FC)
+
+    assert table.columns["clusters"].tolist() == [1, 0, 0, 1]
+    assert table.columns["selected"].tolist() == [True, False, False, True]
+    assert table.columns["cluster_pixels"].tolist() == [2, 0, 0, 1]
+    assert table.columns["cluster_seed"].tolist() == [5, -1, -1, 0]
+    # pixels (1, 1) and (1, 2): centres (37.5, 75) and (37.5, 125)
+    assert table.columns["cluster_x"][[0, 3]].tolist() == pytest.approx([37.5, 12.5], rel=1e-12, abs=0)
+    assert table.columns["cluster_y"][[0, 3]].tolist() == pytest.approx([100.0, 25.0], rel=1e-12, abs=0)
+    assert table.columns["charge"][0, 5] == pytest.approx(-3.0 * FC, rel=1e-12, abs=0)
+
+    write_event_table(tmp_path / "reconstruction.h5", table)
+    back = read_event_table(tmp_path / "reconstruction.h5")
+    assert back.hits == "charge"
+    assert back.charge_threshold == pytest.approx(0.5 * FC, rel=1e-12, abs=0)
+    assert back.seed_charge_threshold == pytest.approx(2.0 * FC, rel=1e-12, abs=0)
+    np.testing.assert_array_equal(back.columns["charge"], table.columns["charge"])
+
+
+def test_tables_of_the_other_hits_hold_no_charge_threshold(tmp_path) -> None:
+    deposits = Deposits(1, {}, "any", None, [deposit_event(1, [("a", 30.0, 80.0, 10.0, 100.0)])])
+    write_event_table(tmp_path / "reconstruction.h5", table_from_deposits(deposits, "a", DEVICE))
+    back = read_event_table(tmp_path / "reconstruction.h5")
+    assert np.isnan(back.charge_threshold) and np.isnan(back.seed_charge_threshold)
+
+
+@pytest.mark.parametrize(
+    "threshold, seed, match",
+    [
+        (0.0, 1.0, "above 0"),
+        (np.nan, 1.0, "above 0"),
+        (1.0, 0.5, "not below"),
+        (1.0, np.inf, "not below"),
+    ],
+)
+def test_charge_thresholds_out_of_order_are_refused(threshold, seed, match) -> None:
+    with pytest.raises(ValueError, match=match):
+        table_from_charges(charge_events({0: 4.0}), DEVICE, threshold * FC, seed * FC)
+
+
+def test_currents_of_another_array_are_refused() -> None:
+    currents = charge_events({0: 4.0})
+    currents.electrodes = currents.electrodes[:12]
+    with pytest.raises(ValueError, match="12 electrodes, a 4 x 4 array has 16"):
+        table_from_charges(currents, DEVICE, FC, FC)
+
+
+# Deliberate mistake that turns this red: the sign taken from charge.sum,
+# whose rounding drops 1e-18 fC in one order of the pixels and not the other.
+def test_the_sign_of_a_net_charge_near_zero_does_not_hang_on_the_order_of_the_pixels() -> None:
+    table = table_from_charges(
+        charge_events({0: 1.0, 1: 1e-18, 2: -1.0}, {0: 1.0, 1: -1.0, 2: 1e-18}), DEVICE, 0.5 * FC, 0.5 * FC
+    )
+    assert table.columns["clusters"].tolist() == [1, 1]
+    assert table.columns["cluster_seed"].tolist() == [0, 0]
+
+
+@pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
+def test_a_net_charge_that_is_not_finite_is_refused_with_its_event_and_electrode(value) -> None:
+    with pytest.raises(ValueError, match="event 2: electrode e7 has net charge"):
+        table_from_charges(charge_events({0: 4.0}, {7: value, 0: 4.0}), DEVICE, FC, FC)

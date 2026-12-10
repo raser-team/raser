@@ -39,7 +39,7 @@ def solved(my_d, kwargs):
     )
 
 
-def currents(kwargs, position=None):
+def currents(kwargs, position=None, *, detector=None):
     """The deposits drifted in the solved field of the device: current_<job>.h5,
     and the pictures of the first `plots` events in plots/ of its node.
 
@@ -47,13 +47,14 @@ def currents(kwargs, position=None):
     current.<position>, its file and pictures named so; a position with no
     deposit in the job leaves no file and {"events": 0} with its mark."""
     name = "current" if position is None else f"current.{position}"
+    label = position if detector is None else detector
     device = kwargs.get("_files", {}).get("device")
     my_d = signal_device(device, kwargs.get("det_name")) if device is not None else None
-    if position is not None and not any(position in record.detector for record in read_deposits(output(kwargs, "deposit")).events):
+    if label is not None and not any(label in record.detector for record in read_deposits(output(kwargs, "deposit")).events):
         return {"events": 0}
     if my_d is None:
         my_d = signal_device(kwargs["_files"]["device"], kwargs["det_name"])
-    options = {} if position is None else {"detector": position}
+    options = {} if label is None else {"detector": label}
     if "seed" in kwargs and kwargs["seed"] is not None:
         options["seed"] = kwargs["seed"]
     write_induced_currents(

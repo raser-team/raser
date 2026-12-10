@@ -30,6 +30,7 @@ from raser.lifecycle import nodes
 from raser.lifecycle.slices import Shared
 from raser.lifecycle.workflow import WORKFLOWS
 from raser.lifecycle.workflow import Workflow
+from raser.lifecycle.workflow import active_project_root
 from raser.lifecycle.workflow import execute
 from raser.lifecycle.workflow import make_shared
 from raser.lifecycle.workflow import of_run
@@ -620,7 +621,7 @@ def run(kwargs):
     settings = read_config(experiment, folder)
     experiment = of_run(experiment, settings.get("set", {}))
     folder = folder.resolve()
-    with project_root_context(folder.parents[len(words) - 1], kwargs["_components_of"][words[0]]):
+    with project_root_context(active_project_root(experiment, folder, kwargs), kwargs["_components_of"][words[0]]):
         make_shared(experiment, {**kwargs, "det_name": config.get("device")}, folder)
     return None
 

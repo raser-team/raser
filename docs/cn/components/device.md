@@ -60,8 +60,8 @@ flowchart LR
 | 键名 | 默认值 | 单位 | 含义 |
 | --- | --- | --- | --- |
 | `det_name` | JSON 文件名词干（`path.stem`） | 无 | 探测器名称，同时赋给 `Detector` 的 `det_name`、`device` 属性；网格里的区域不以它命名，见 [`core/field`](../core/field.md) 的建网格一步 |
-| `det_model` | 无（必填） | 无 | 探测器结构模型标识，库中取 `"planar"`、`"lgad"`、`"ilgad_planar"`、`"strip"`、`"lgadstrip"`、`"pixel"`、`"lgad_pixel"`、`"lgadpixel"`、`"3D_column_series"` 之一；转小写后含 `"3d"` 时不做平行板结电容估算 |
-| `material` | 无（必填） | 无 | 半导体材料名，取 `"Si"`、`"SiC"`、`"Diamond"`（传入 [`core/model`](../core/model.md) 的 `Material` 及 [`core/deposit`](../core/deposit.md)）或 `"GaN"`（HEMT 输运分支） |
+| `det_model` | 无（必填） | 无 | 探测器结构模型标识，库中取 `"planar"`、`"lgad"`、`"ilgad_planar"`、`"strip"`、`"lgadstrip"`、`"pixel"`、`"lgad_pixel"`、`"lgadpixel"`、`"3D_column_series"`、`"pad"` 之一；转小写后含 `"3d"` 时不做平行板结电容估算 |
+| `material` | 无（必填） | 无 | 半导体材料名，取 `"Si"`、`"SiC"`、`"Diamond"`（传入 [`core/model`](../core/model.md) 的 `Material` 及 [`core/deposit`](../core/deposit.md)）或 `"GaN"`（HEMT 输运分支）；`direct_edep: true` 的器件写 Geant4 材料名（如 `"G4_POLYSTYRENE"`） |
 | `direct_edep` | 省略（常规器件） | 无 | 只允许写 `true`（写其他值抛 `ValueError`）；为 `true` 时器件直接记录 Geant4 沉积能量（电离对数为 `0`），电极布局须为 `"pad"`，可省略 `bias` 与 `default_dimension`（即使写出也忽略，`voltage`、`dimension` 均为 `None`），并被 `field`、`current`、`readout` 拒绝 |
 | `l_x`, `l_y`, `l_z` | 无（必填） | `um` | 探测器沿 $x$、$y$、$z$ 方向的全尺寸，$z$ 为厚度方向 |
 | `metal_layers` | 无（可选） | `um` | 敏感体两面的矩形金属层。每条记录给出 `name`、`material`、`size: [lx, ly, lz]` 和 `offset: [ox, oy]`，偏移相对于本面的中心。 |
@@ -193,7 +193,7 @@ flowchart LR
 
 ## 库里有哪些组件
 
-`components/device/` 包含以下 21 个探测器组件：
+`components/device/` 包含以下 22 个探测器组件：
 
 | 组件名 | 说明 | 出处 | 适用的器件或实验 |
 | --- | --- | --- | --- |
@@ -216,7 +216,8 @@ flowchart LR
 | `SICAR-1-PiN` | SiC `planar` 器件（$1000 \times 1000 \times 50.35\ \mu\text{m}$，1D；网格到 $65.35\ \mu\text{m}$ 处的背电极） | 与 `SICAR-1` 同批、去掉增益层的 4H-SiC PiN：S. Zhao et al., `arXiv:2405.18112`。体区从 P++ 层下的 $0.3\ \mu\text{m}$ 起，分段同 `SICAR-1`、整体浅 $0.95\ \mu\text{m}$；`l_z` 是 P++ 层与体区之和 | |
 | `SiC_DC-RSD_strip` | SiC `lgadstrip` 器件，直流耦合阻性读出（DC-RSD）（$420 \times 420 \times 65\ \mu\text{m}$，2D 场，开雪崩增益，额定偏压 $600\ \text{V}$；外延层厚 $50\ \mu\text{m}$：P++ $0.3\ \mu\text{m}$、增益层 $0.5\ \mu\text{m}$、漂移层 $49.2\ \mu\text{m}$，下接 $5\ \mu\text{m}$ 缓冲层与 $10\ \mu\text{m}$ 衬底；P++ 阻性层切成 21 个 $20\ \mu\text{m}$ 的 RC 格点，默认方阻 $1000\ \Omega$，3 条 $60\ \mu\text{m}$ 的条直接接在层上，间距 $120\ \mu\text{m}$，层不另接地，`area_factor` 取垂直于求解平面的长度 $0.042\ \text{cm}$） | DC-RSD 读出方式见 L. Menzio et al., *Nucl. Instrum. Methods Phys. Res. A* 1041 (2022) 167374, doi:10.1016/j.nima.2022.167374。结构掺杂：P++ 受主 $3 \times 10^{19}\ \text{cm}^{-3}$（$0$–$0.3\ \mu\text{m}$），增益层活性施主 $3.6 \times 10^{17}\ \text{cm}^{-3}$（$0.3$–$0.8\ \mu\text{m}$，假设标称 $4 \times 10^{17}\ \text{cm}^{-3}$ 中 90% 激活，与 `LBNL-SiC-AC-LGAD` 一致），漂移层施主 $1.8 \times 10^{14}\ \text{cm}^{-3}$（$0.8$–$50\ \mu\text{m}$），缓冲层与衬底施主均取 $10^{19}\ \text{cm}^{-3}$；默认方阻 `resistive_layer.sheet_resistance` 选定为 $1000\ \Omega$（非实测，可由 `readout.sheet_resistance` 覆盖）。工作点依据：以 Hatakeyama 模型在 $300\ \text{K}$ 下用 DEVSIM 求解，器件在 $500\ \text{V}$ 前全耗尽，$600\ \text{V}$ 下峰值电场 $3.524\ \text{MV/cm}$、击穿积分 $I_{\text{bd}} = 0.860 < 1$、体区倍增 $M = 7.14$（`planar_gain` $= M - 1 = 6.14$） | |
 | `SCIPP-DJ-LGAD-3-strip` | Si `lgadstrip` 器件，SCIPP DJ-LGAD 条形探测器（$60 \times 5000 \times 50\ \mu\text{m}$，二维，一条 `top` 重复 $3$ 条，间距 $20\ \mu\text{m}$，网格只建一个节距；结电容和条间电容取自权重场；由一维设计外推为二维条带，使用内置 `2D_mesh`，不依赖外部 `.msh` 文件） | Y. Zhao, S. Ayyoub et al., *J. Phys. Conf. Ser.* 2374 (2022) 012171, `arXiv:2101.00511` | |
-| `TAICHU3` | Si `pixel` 器件（$1500 \times 1500 \times 20\ \mu\text{m}$，$60 \times 60$ 像素，间距 $25 \times 25\ \mu\text{m}$） | TAICHU3（太初 3 号）CMOS 像素传感器（组件型号 `TAICHU3`） | [`telescope`](../bench/telescope.md)（`taichu_v1` 默认传感器）；未配置内置求解网格 |
+| `pCT_calorimeter` | 聚苯乙烯（`G4_POLYSTYRENE`）`pad` 量能器（$110000 \times 410000 \times 255000\ \mu\text{m}$），`direct_edep: true`：只记录 Geant4 沉积能量，不做场、电流与读出 | 未注明 | [`pimg`](../apps/pimg.md)（末端量能器槽 `calorimeter`） |
+| `TAICHU3` | Si `pixel` 器件（$1500 \times 1500 \times 20\ \mu\text{m}$，$60 \times 60$ 像素，间距 $25 \times 25\ \mu\text{m}$） | TAICHU3（太初 3 号）CMOS 像素传感器（组件型号 `TAICHU3`） | [`telescope`](../bench/telescope.md)（默认参考层与示例传感器）；未配置内置求解网格 |
 | `X1` | Si `strip` 器件（40 条，节距 $76.2\ \mu\text{m}$、条长 $2825\ \mu\text{m}$、衬底厚 $150\ \mu\text{m}$） | 参数由维护者提供（40 条、节距 $76.2\ \mu\text{m}$、条长 $2825\ \mu\text{m}$、厚 $150\ \mu\text{m}$、$18\ \mu\text{m}$ n⁺、$2\ \mu\text{m}$ p-stop、中央 32 条读出、$50.05\ \text{pF}$ / $1.82\ \text{M}\Omega$，背偏 $-200\ \text{V}$）；体区与盒形注入浓度为通用理想化假设 | `raser field` |
 
 `X1` 的二维截面包含全部 40 条，n⁺ 注入宽 $18\ \mu\text{m}$，相邻条之间的 p-stop 宽 $2\ \mu\text{m}$。只为中间 32 条（`C05`–`C36`）计算读出权重场，两侧各 4 条自由条（`T01`–`T08`）在场求解中取参考电位（对最外读出条 `C05`/`C36` 存在额外屏蔽边界）。每个读出通道使用 $50.05\ \text{pF}$ 交流耦合电容和 $1.82\ \text{M}\Omega$ 偏置电阻。p 型体区按假设电阻率 $2\ \text{k}\Omega\,\text{cm}$ 估算为 $6.7\times10^{12}\ \text{cm}^{-3}$，n⁺、背部 p⁺（$10^{19}\ \text{cm}^{-3}$）及 p-stop（$4\times10^{16}\ \text{cm}^{-3}$）均采用 $1\ \mu\text{m}$ 理想化均匀盒形分布，未建表面氧化层与界面电荷（权重场中 p-stop 按浮空导体处理，条间电容视为下限）。截面沿条长外推，侧边和表面间隙视为绝缘边界。全宽 40 条网格共 20,735 节点 / 39,984 三角形，可使用 `raser field X1 -bias -200 -iv` 完成 $0 \to -200\ \text{V}$ 扫压。

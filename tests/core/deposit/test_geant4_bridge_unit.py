@@ -46,9 +46,19 @@ def bridge(monkeypatch):
         cloned.__python_owns__ = False
         return cloned
 
+    def find_material(name, warn):
+        assert warn is False
+        existing = Material.table.get(name)
+        if existing is not None:
+            return existing
+        if name in {"G4_WATER", "G4_POLYSTYRENE"}:
+            return Material(name, 1, 0)
+        return None
+
     nist = SimpleNamespace(
-        GetNistMaterialNames=lambda: ["G4_WATER"],
+        GetNistMaterialNames=lambda: ["G4_WATER", "G4_POLYSTYRENE"],
         FindOrBuildElement=find_element,
+        FindOrBuildMaterial=find_material,
         BuildMaterialWithNewDensity=clone,
     )
     fake = SimpleNamespace(
@@ -114,3 +124,50 @@ def test_binding_rejects_global_conflicts_and_reuses_its_own_builtins(bridge) ->
         ValueError, match="built-in device material 'Diamond' is already registered"
     ):
         second.device_material("Diamond")
+
+
+def test_direct_edep_device_resolves_nist_material_and_refuses_unknown_or_non_direct_edep(
+    bridge, monkeypatch
+) -> None:
+    from unittest.mock import Mock
+
+    module, nist = bridge
+    construction = module.GeneralDetectorConstruction.__new__(
+        module.GeneralDetectorConstruction
+    )
+    construction.materials = {}
+    construction.nist = nist
+
+    polystyrene = construction.device_material(
+        "G4_POLYSTYRENE", "calorimeter", direct_edep=True
+    )
+    assert construction.materials["G4_POLYSTYRENE"] is polystyrene
+    with pytest.raises(ValueError, match="requires direct_edep"):
+        construction.device_material("G4_POLYSTYRENE", "calorimeter", direct_edep=False)
+    with pytest.raises(ValueError, match="no Geant4 material 'G4_NO_SUCH'"):
+        construction.device_material("G4_NO_SUCH", "calorimeter", direct_edep=True)
+
+    # Custom material registered in Geant4's global table with a G4_ prefix must not bypass NIST lookup.
+    construction.create_material("G4_CUSTOM_ONLY", 1, {"C": 1})
+    with pytest.raises(ValueError, match="no Geant4 material 'G4_CUSTOM_ONLY'"):
+        construction.device_material("G4_CUSTOM_ONLY", "calorimeter", direct_edep=True)
+
+    # GDML import forwards my_d.direct_edep to device_material (isolated without polluting sys.modules).
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    gdml_spec = importlib.util.find_spec("raser.core.deposit.geant4.g4_gdml_import")
+    assert gdml_spec is not None and gdml_spec.loader is not None
+    gdml_module = importlib.util.module_from_spec(gdml_spec)
+    gdml_spec.loader.exec_module(gdml_module)
+
+    gdml = gdml_module.GDMLDetectorConstruction.__new__(
+        gdml_module.GDMLDetectorConstruction
+    )
+    gdml.materials = {}
+    gdml.nist = nist
+    gdml.create_box = Mock()
+    direct_dev = SimpleNamespace(l_x=1, l_y=1, l_z=1, direct_edep=True)
+    gdml._build_raser_detector_and_objects(direct_dev, {}, "G4_POLYSTYRENE")
+    assert gdml.create_box.call_args[0][1] is polystyrene
+    ordinary_dev = SimpleNamespace(l_x=1, l_y=1, l_z=1, direct_edep=False)
+    with pytest.raises(ValueError, match="requires direct_edep"):
+        gdml._build_raser_detector_and_objects(ordinary_dev, {}, "G4_POLYSTYRENE")

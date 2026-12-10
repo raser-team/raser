@@ -5,6 +5,7 @@ import argparse
 import importlib
 import importlib.metadata
 import json
+import os
 import re
 import sys
 import tomllib
@@ -98,19 +99,24 @@ def _application(command: str) -> bool:
 
 @contextmanager
 def _context(kwargs):
-    argument = kwargs.get("_project")
-    if argument is None:
-        # An application is one experiment folder: work/<application>, else
-        # examples/<application>, else ./<application>. Another command with
-        # no device runs in the work root, its experiment at
-        # <project>/<command>.
-        command = kwargs.get("_command")
-        if kwargs.get("_application"):
-            project = project_of(command)
-        else:
-            project = project_of(command).parent if command in APPLICATIONS else work_root()
+    explicit = os.environ.get("RASER_PROJECT_PATH")
+    if explicit:
+        project = Path(explicit).expanduser().resolve()
     else:
-        project = infer_project_root(kwargs[argument])
+        argument = kwargs.get("_project")
+        if argument is None:
+            # An application is one experiment folder: work/<application>, else
+            # examples/<application>, else ./<application>. Another command with
+            # no device runs in the work root, its experiment at
+            # <project>/<command>.
+            command = kwargs.get("_command")
+            if kwargs.get("_application"):
+                project = project_of(command)
+            else:
+                project = project_of(command).parent if command in APPLICATIONS else work_root()
+        else:
+            project = infer_project_root(kwargs[argument])
+        kwargs["_inferred_project_root"] = True
     with project_root_context(project, kwargs.get("_components", ())):
         yield
 

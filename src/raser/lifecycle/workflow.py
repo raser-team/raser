@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from dataclasses import field
 from dataclasses import replace
 from pathlib import Path
-from typing import Callable, IO, Mapping
+from typing import Callable, Collection, IO, Mapping
 
 import raser
 from raser.components import load_component
@@ -32,6 +32,7 @@ from raser.lifecycle import slices
 from raser.supports.paths import REPO_ROOT
 from raser.supports.paths import project_of
 from raser.supports.paths import project_path
+from raser.supports.paths import project_root_context
 
 
 WORKFLOWS: dict = {}  # the workflows that have a command, by name
@@ -97,7 +98,7 @@ def _waiting_lock(folder) -> Path:
 class Workflow:
     """What an application hands in."""
 
-    name: str  # command words, "signal" or "telescope taichu_v1"; folder work/<device>/<words>
+    name: str  # command words, "signal" or "telescope"; folder work/<device>/<words>
     job: Callable | None = None  # runs one job; receives the options as a dict
     # Instead of `job`: the Slices of slices.py that a job runs one after
     # another. A slice is run again when what it or a slice it reads
@@ -122,6 +123,7 @@ class Workflow:
     # there; a file without the block gets an empty one.
     open_blocks: tuple = ()
     device: bool = True  # the command names a device
+    application: bool = False  # True when the experiment folder itself is the project root
     # False: nothing is drawn; a point holds one run, in its own folder, and its
     # job is started by every command: the job itself sees what is left to do.
     seeds: bool = True
@@ -170,12 +172,20 @@ class Workflow:
     # run runs. An experiment whose stages follow a setting, such as
     # reconstruction.hits, chooses them so.
     reslice: Callable | None = None
-    # The sections whose stages this run's settings dropped: their settings
-    # and the component files they name are in no node.
+    # The sections whose stages this run's settings dropped, and the settings
+    # of the stages that no slice of this run reads, as the field of a slot
+    # whose hits come from its deposits: they and the component files they
+    # name are in no node.
     idle: tuple = ()
     # Settings only this experiment has, beside those of its stages: its
     # config.json writes them like the others, and one missing is told.
     own_keys: tuple = ()
+    # The slots that only record the energy deposited in them, Slot.direct_edep:
+    # the device file of each says "direct_edep": true, and only theirs do.
+    direct_edep: frozenset = frozenset()
+    # A check of the experiment on each point, (options, files, left_out),
+    # once its options and files are resolved and before any job starts.
+    validate: Callable[[Mapping, Mapping, Collection[str]], None] | None = None
 
     @property
     def words(self):
@@ -196,13 +206,21 @@ def of_run(workflow, options):
     a workflow whose stages a setting chooses takes the slices that setting
     gives, and the sections of the stages it leaves out are idle; the others
     keep their own. A workflow already resliced keeps the stages it left out
-    idle while the new slices do not have them."""
+    idle while the new slices do not have them. A setting of the stages that
+    no new slice reads, though its section has slices, is idle too."""
     if workflow.reslice is None:
         return workflow
     pieces = workflow.reslice(options)
     kept = {piece.name.split(".", 1)[0] for piece in pieces}
     before = {piece.name.split(".", 1)[0] for piece in workflow.slices}
-    return replace(workflow, slices=pieces, idle=tuple(sorted((set(workflow.idle) | before) - kept)))
+    sections = (set(workflow.sections) & {*workflow.idle}) | before
+    idle = sections - kept
+    unread = {
+        key
+        for key in set(workflow.keys) - set(workflow.own_keys)
+        if key.split(".", 1)[0] in kept and not slices.owners(pieces, key, named_only=True)
+    }
+    return replace(workflow, slices=pieces, idle=tuple(sorted(idle | unread)))
 
 
 def _idle(workflow) -> tuple:
@@ -238,6 +256,47 @@ def run_arguments(parser, seeds=True):
     parser.add_argument("--dry-run", action="store_true")
 
 
+def project_of_experiment(workflow, root: str | os.PathLike, *, application: bool | None = None) -> Path:
+    """The project folder that owns the experiment in `root`.
+
+    An application experiment IS its project folder (`root`). A bench/command
+    experiment at `<project>/<workflow.words...>` (such as `work/my-PiN/signal`
+    or `work/TAICHU3-tilt15/telescope`) belongs to `root.parents[len(words) - 1]`,
+    unless `root` itself holds `components/` or does not end with `workflow.words`
+    (as when copied standalone with `raser new`), in which case `root` itself is
+    its project folder.
+    """
+    resolved = Path(root).resolve()
+    is_app = workflow.application if application is None else application
+    if is_app:
+        return resolved
+    words = tuple(workflow.words)
+    if words and resolved.parts[-len(words):] == words and not (resolved / "components").is_dir():
+        return resolved.parents[len(words) - 1]
+    return resolved
+
+
+def active_project_root(
+    workflow,
+    root: str | os.PathLike,
+    kwargs: Mapping | None = None,
+    *,
+    application: bool | None = None,
+) -> Path:
+    """The project root for running `workflow` in `root`: an explicit external
+    RASER_PROJECT_PATH wins; otherwise project_of_experiment(workflow, root)."""
+    if not (kwargs or {}).get("_inferred_project_root"):
+        explicit = os.environ.get("RASER_PROJECT_PATH")
+        if explicit:
+            return Path(explicit).expanduser().resolve()
+    is_app = (
+        workflow.application or bool((kwargs or {}).get("_application"))
+        if application is None
+        else application
+    )
+    return project_of_experiment(workflow, root, application=is_app)
+
+
 def execute(workflow, kwargs, register=True):
     """Run the points of an experiment that a command asks for.
 
@@ -250,7 +309,7 @@ def execute(workflow, kwargs, register=True):
     # An application's command names no device: it is the one its config.json
     # names, from its experiment folder, here or at the default place. Told
     # before any job or file is made, for the command and for its jobs.
-    if kwargs.get("_application") and kwargs.get("det_name") is None:
+    if workflow.device and kwargs.get("_application") and kwargs.get("det_name") is None:
         here = Path.cwd() / "config.json"
         folder = (
             Path.cwd()
@@ -291,8 +350,10 @@ def execute(workflow, kwargs, register=True):
             held[0].close()
             held[0] = None
 
+    project_context = project_root_context(active_project_root(workflow, root, kwargs))
     try:
-        return _execute(workflow, kwargs, register, root, read_config(workflow, root), identity, release)
+        with project_context:
+            return _execute(workflow, kwargs, register, root, read_config(workflow, root), identity, release)
     finally:
         release()
 
@@ -417,6 +478,8 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
         left_out = set(scan) - set(values)  # scanned, and not in this point
         for k, piece in enumerate(workflow.slices):
             slice_read = _read_by(workflow, kwargs, given_here, k, left_out)
+            if piece.version > 0:
+                slice_read["version"] = piece.version
             if workflow.seeds:
                 slice_read["axes"] = {
                     key: options[key]
@@ -536,7 +599,9 @@ def complete_points(root) -> list[str]:
     table = _read(root / "points.json")
     if not table:
         return []  # no command ran yet
-    pieces = WORKFLOWS[_read(root / "config.json")["workflow"]].slices
+    workflow = WORKFLOWS[_read(root / "config.json")["workflow"]]
+    # The slices of the stages config.json asks, as jobs_of_points reads them.
+    pieces = of_run(workflow, read_config(workflow, root).get("set", {})).slices
     done = []
     for name, row in table.items():
         # a list over the jobs for the slices run job by job; one node, as of a field, is no job
@@ -855,6 +920,7 @@ def measured_thing(workflow, inputs) -> str:
             "components": inputs["components"],
             "shared": {key: value for key, value in inputs["upstream"].items() if key not in names},
             "command_line": inputs.get("command_line"),
+            **({"version": inputs["version"]} if "version" in inputs else {}),
         }
     )
 
@@ -906,7 +972,7 @@ def jobs_of_points(root) -> list[tuple[str, dict, list[tuple[Path, dict]], list[
         """What tells one set of slices from another: their names and what
         they read."""
         return tuple(
-            (piece.name, piece.keys, piece.counts, piece.kinds, piece.new_events, piece.needs)
+            (piece.name, piece.keys, piece.counts, piece.kinds, piece.new_events, piece.needs, piece.version)
             for piece in own_of(flow)
         )
 
@@ -1334,6 +1400,8 @@ def _points(workflow, kwargs, config, given, overlay_scan=None) -> tuple[dict, d
             raise _held_list(key)
     for key, values in scan.items():
         _check_folder_names(key, values)
+        if workflow.slices and _is_idle(key, _idle(workflow)):
+            raise ValueError(f"{key} is scanned, and no slice of this run reads it")
     label = {key: _label(key, names, workflow) for key in scan}
     for key, other in itertools.combinations(scan, 2):
         if label[key] == label[other]:
@@ -1376,8 +1444,12 @@ def _points(workflow, kwargs, config, given, overlay_scan=None) -> tuple[dict, d
                 held_in.append(name if len(read) == len(values) else point(read))
         return name
 
-    asked = [point(dict(zip(scan, combination))) for combination in itertools.product(*scan.values())]
-    return scan, points, list(dict.fromkeys(asked))
+    asked = list(dict.fromkeys(point(dict(zip(scan, combination))) for combination in itertools.product(*scan.values())))
+    # The experiment's own check sees every point asked, whole, before any job starts.
+    if workflow.validate is not None:
+        for name in asked:
+            workflow.validate(*points[name][:2], set())
+    return scan, points, asked
 
 
 def _point(workflow, kwargs, options, left_out=()) -> tuple[dict, dict]:
@@ -1388,7 +1460,7 @@ def _point(workflow, kwargs, options, left_out=()) -> tuple[dict, dict]:
 
     # The json files the run uses: the device, and the files its options name.
     files = {}
-    if len(workflow.devices) > 1:
+    if len(workflow.devices) > 1 or (workflow.devices and not workflow.device):
         for name, (device, _) in workflow.devices.items():
             if device is None and not workflow.device:
                 raise ValueError(
@@ -1399,7 +1471,7 @@ def _point(workflow, kwargs, options, left_out=()) -> tuple[dict, dict]:
     elif workflow.device:
         files["device"] = device_json(kwargs["det_name"])
     for kind, key in workflow.components.items():
-        if key.split(".", 1)[0] in _idle(workflow):
+        if _is_idle(key, _idle(workflow)):
             continue  # no slice of that stage in this run reads the file
         if (key in workflow.nullable or key in left_out) and options.get(key) is None:
             continue
@@ -1443,10 +1515,37 @@ def _point(workflow, kwargs, options, left_out=()) -> tuple[dict, dict]:
         if key in options and options[key] is None and key not in workflow.nullable and key not in left_out:
             raise ValueError(f"config.json has no {key}")
 
+    # Each device as the options left it agrees with its slot on direct_edep.
+    for name in workflow.devices or (("Device",) if "device" in files else ()):
+        _check_direct_edep(workflow, name, files[name]["device"] if name in files else files["device"])
+
     for kind, (origin, read) in workflow.derived.items():
         if origin in files:
             files[kind] = read(files[origin])
     return options, files
+
+
+def _is_idle(key, idle) -> bool:
+    """Whether no slice of the run reads `key`: it, or its section, is idle."""
+    return key in idle or key.split(".", 1)[0] in idle
+
+
+def _check_direct_edep(workflow, slot, device) -> None:
+    """Refuse a slot whose device file and declaration disagree on
+    direct_edep. As the device reads it, the file holds the key only as
+    true: any other value of it is refused."""
+    declared = slot in workflow.direct_edep
+    name = device.get("det_name", slot)
+    if "direct_edep" in device and device["direct_edep"] is not True:
+        raise ValueError(
+            f"{workflow.name}: the device {name} of the slot {slot} has direct_edep = "
+            f"{device['direct_edep']!r}; when present, direct_edep must be written as true"
+        )
+    if declared != ("direct_edep" in device):
+        raise ValueError(
+            f"{workflow.name}: the slot {slot} is declared with direct_edep={declared}, "
+            f"its device {name} has direct_edep={not declared}"
+        )
 
 
 SLICED = ("options", "files", "slices")  # the part of a record that the slices judge
@@ -1572,6 +1671,12 @@ def _run_one_job(workflow, kwargs, folder, index):
     record = _read(folder / "run.json")
     # A job of a process of its own runs the stages the run's settings chose.
     workflow = of_run(workflow, record["options"])
+    root = experiment_of(folder, record, workflow.seeds)
+    with project_root_context(active_project_root(workflow, root, kwargs)):
+        _run_one_job_in_project(workflow, kwargs, folder, index, record, root)
+
+
+def _run_one_job_in_project(workflow, kwargs, folder, index, record, root):
     for line in waited_for_by(record):
         print(line)
     options = {**kwargs, **record["options"]}
@@ -1607,7 +1712,6 @@ def _run_one_job(workflow, kwargs, folder, index):
         _start_again(workflow, record, folder, progress=True)
         return
     folders = _slice_folders(workflow, record, folder)
-    root = experiment_of(folder, record, workflow.seeds)
     planned = job_nodes(workflow, record, index)
     # Where each slice of the job writes and the later ones read: its node,
     # <node>.part while the slice writes it.
@@ -1707,7 +1811,7 @@ def stage_of(name) -> str:
 def experiment_of(folder, record, seeds=True) -> Path:
     """The experiment folder of the seed or point folder `folder` of a run."""
     root = Path(folder).parent if seeds else Path(folder)
-    return root.parent if record["point"] else root
+    return root.parent if record.get("point") else root
 
 
 def _job_seeds(workflow, record, count) -> dict:
@@ -1751,6 +1855,8 @@ def job_nodes(workflow, record, index) -> dict:
         }
         if "settings" in record:
             inputs["command_line"] = record["settings"]
+        if piece.version > 0:
+            inputs["version"] = piece.version
         if not workflow.seeds:
             inputs["job"] = index
         else:

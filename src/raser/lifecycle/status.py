@@ -14,6 +14,7 @@ from raser.lifecycle.workflow import JOB_ENDED
 from raser.lifecycle.workflow import WORKFLOWS
 from raser.lifecycle.workflow import _outdated
 from raser.lifecycle.workflow import _points
+from raser.lifecycle.workflow import active_project_root
 from raser.lifecycle.workflow import flat
 from raser.lifecycle.workflow import job_nodes
 from raser.lifecycle.workflow import of_run
@@ -242,7 +243,7 @@ def run(kwargs):
         config = json.loads((root / "config.json").read_text())
         words = config["workflow"].split()
         workflow = WORKFLOWS[config["workflow"]]
-        project = root.parents[len(words) - 1]
+        project = active_project_root(workflow, root, kwargs)
         with project_root_context(project, kwargs["_components_of"].get(words[0], ())):
             for line in _lines(workflow, root, {"det_name": config.get("device")}):
                 print(line)

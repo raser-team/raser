@@ -12,7 +12,7 @@ import pytest
 
 from raser.core.deposit.deposits import read_deposits, write_deposits
 from raser.core.deposit.ionization import PAIR_ENERGY_EV
-from raser.core.deposit.laser import LaserInjection, absorption_coefficient, laser_deposits
+from raser.core.deposit.laser import LaserInjection, absorption_coefficient, gaussian_time_pulse, laser_deposits
 from raser.core.model.constants import LIGHT_SPEED_M_S
 from raser.core.model.constants import PLANCK_J_S
 from raser.supports.paths import component_path
@@ -256,6 +256,20 @@ def test_laser_pulse_is_one_event_of_deposits_with_the_spread_of_its_times(
     np.testing.assert_array_equal(np.column_stack((event.x, event.y, event.z, event.t)), groups.track_position)
     assert event.t_fwhm == [float(w) for w in groups.time_FWHM]
     assert event.pairs == groups.ionized_pairs
+
+
+def test_the_laser_time_pulse_holds_one_pulse_and_halves_at_half_its_width() -> None:
+    fwhm = 400e-12
+    t = np.linspace(-5.0 * fwhm, 5.0 * fwhm, 4001)
+    pulse = gaussian_time_pulse(t, fwhm)
+    integral = float(np.sum((pulse[1:] + pulse[:-1]) * 0.5 * np.diff(t)))
+    assert integral == pytest.approx(1.0, rel=1e-6, abs=0)
+    peak = gaussian_time_pulse(0.0, fwhm)
+    assert gaussian_time_pulse(fwhm / 2, fwhm) == pytest.approx(peak / 2, rel=1e-12, abs=0)
+    assert gaussian_time_pulse(-fwhm / 2, fwhm) == pytest.approx(peak / 2, rel=1e-12, abs=0)
+    # the pulse of a laser is this one, of its temporal_FWHM
+    laser = _laser("LA01IR_top_Si", temporal_FWHM=fwhm)
+    np.testing.assert_array_equal(laser.timePulse(t), pulse)
 
 
 @pytest.mark.parametrize(

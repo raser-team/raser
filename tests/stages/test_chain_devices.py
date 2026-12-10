@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import argparse
-import importlib
 import json
 import math
 import re
@@ -145,8 +143,9 @@ def test_the_field_of_each_device_is_stamped_as_that_device_sees_it(monkeypatch:
 
 
 def test_the_energy_bound_of_a_slot_is_a_setting_of_the_deposits_of_several_devices() -> None:
-    assert "deposit.A.edep_min" in chain.keys_of(DEVICES) and "deposit.B.edep_max" in chain.keys_of(DEVICES)
-    assert "deposit.A.edep_min" in chain.expand(DEVICES)[0].keys
+    assert "deposit.a1.edep_min" in chain.keys_of(DEVICES) and "deposit.b2.edep_max" in chain.keys_of(DEVICES)
+    assert "deposit.a1.edep_min" in chain.expand(DEVICES)[0].keys
+    assert not any(key.startswith("deposit.a1.") for key in chain.keys_of({"A": ("devA", ["a1"])}))
     assert not any(key.startswith("deposit.A.") for key in chain.keys_of({"A": ("devA", ["a1"])}))
 
 
@@ -173,9 +172,9 @@ def _deposit_node(two: dict[str, Any], **given: Any) -> str:
 def test_the_logic_and_the_bound_of_a_slot_make_new_deposits(two: dict[str, Any]) -> None:
     nodes = [
         _deposit_node(two),
-        _deposit_node(two, **{"deposit.require": "A"}),
+        _deposit_node(two, **{"deposit.require": "a1"}),
         _deposit_node(two, **{"deposit.coincidence_window_ns": 2.5}),
-        _deposit_node(two, **{"deposit.B.edep_min": 0.03}),
+        _deposit_node(two, **{"deposit.b1.edep_min": 0.03}),
     ]
     assert len(set(nodes)) == 4
 
@@ -268,7 +267,7 @@ def test_a_tct_run_reads_its_laser(tmp_path: Path, write_config) -> None:
     kwargs = {"det_name": "HPK-Si-PiN"}
 
     _, files = workflow._point(TCT, kwargs, settings)
-    assert set(files) == {"device", "laser"}
+    assert set(files) == {"device", "laser", "digitizer"}
 
     _, changed_files = workflow._point(TCT, kwargs, {**settings, "deposit.laser.pulse_energy": 2.46e-12})
     assert changed_files["laser"]["pulse_energy"] == 2.46e-12
@@ -277,17 +276,18 @@ def test_a_tct_run_reads_its_laser(tmp_path: Path, write_config) -> None:
     def nodes_of(options):
         """The fingerprint of each node of the run with `options`."""
         reads = {
-            piece.name: workflow._read_by(TCT, kwargs, options, k)
+            piece.name: {**workflow._read_by(TCT, kwargs, options, k), "axes": {}}
             for k, piece in enumerate(TCT.slices)
         }
-        record = {"point": "", "slices": reads, "options": options}
+        record = {"point": "", "slices": reads, "options": options, "seed": 1}
         return {name: node for name, (_, node) in workflow.job_nodes(TCT, record, 0).items()}
 
     made = nodes_of(settings)
     changed = nodes_of({**settings, "deposit.laser.pulse_energy": 2.46e-12})
 
-    assert changed["current"] != made["current"]
-    assert changed["readout"] != made["readout"]  # its node reads the current one
+    assert changed["deposit"] != made["deposit"]
+    assert changed["current"] != made["current"]  # its node reads the deposit one
+    assert changed["readout"] != made["readout"]
 
 
 # Deliberate mistake that turns this red: the trigger of one position left in, or the reconstruction still needing trigger.
@@ -365,7 +365,7 @@ def straight_track(
 
     x, y, z = 137.3, 111.1, 10.0
 
-    def deposits(kwargs, slots=None) -> None:
+    def deposits(kwargs, slots=None, slot_to_device=None) -> None:
         from raser.core.deposit.deposits import Deposits
         from raser.core.deposit.deposits import EventDeposits
         from raser.core.deposit.deposits import write_deposits
@@ -457,16 +457,17 @@ def test_hits_from_the_deposits_of_a_slot_at_two_positions(
 
     x, y, z = 137.3, 111.1, 10.0
 
-    def deposits(kwargs, slots=None) -> None:
+    def deposits(kwargs, slots=None, slot_to_device=None) -> None:
         from raser.core.deposit.deposits import Deposits
         from raser.core.deposit.deposits import EventDeposits
         from raser.core.deposit.deposits import write_deposits
         from raser.stages.files import output
 
+        assert slot_to_device == {"p1": ONE, "p2": ONE}
         events = [
             EventDeposits(
                 number,
-                [ONE, ONE],
+                ["p1", "p2"],
                 [x, x],
                 [y, y],
                 [z, z],
@@ -816,14 +817,15 @@ def test_reference_slots_read_their_own_devices_when_the_command_names_none(
 
 
 # Deliberate mistake that turns this red: `elif workflow.device:` in `_point` becomes `else:`.
-def test_the_files_of_the_telescope_are_unchanged(
+def test_the_files_of_a_workflow_without_devices_are_empty(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    telescope_command = importlib.import_module("raser_bench.telescope")
-    parser = argparse.ArgumentParser()
-    telescope_command.register(parser.add_subparsers())
     monkeypatch.chdir(tmp_path)
-    flow = workflow.WORKFLOWS["telescope taichu_v1"]
+    flow = Workflow(
+        name="device_free",
+        device=False,
+        keys=("events_per_job", "mode"),
+    )
 
     _, files = workflow._point(flow, {}, {"events_per_job": 1000, "mode": "full"})
 
@@ -1169,3 +1171,155 @@ def test_a_point_whose_field_another_command_makes_is_a_failure_on_the_cluster_t
     printed = capsys.readouterr().out
     assert "run the command again when it is done" in printed
     assert "by themselves" not in printed
+
+
+# Deliberate mistake that turns this red: the workflow of every chain names
+# the components of all the stages, the digitizer of a chain without one too.
+def test_an_application_whose_slots_only_record_deposits_runs_with_no_digitizer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class Calorimeters(chain.Chain):
+        name = "calorimeters_only"
+        application = True
+        devices = {"front": Slot(REFERENCE, "cal_a", direct_edep=True), "back": Slot(REFERENCE, "cal_b", direct_edep=True)}
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(workflow, "_commit", lambda: "abc")
+    read: list[str] = []
+
+    def device_json(name: str) -> dict[str, Any]:
+        read.append(name)
+        return {"det_name": name, "direct_edep": True}
+
+    monkeypatch.setattr(workflow, "device_json", device_json)
+    workflow_ = Calorimeters.workflow()
+    settings = {key: value for key, value in TRACK_SETTINGS.items() if key in workflow_.keys}
+    held = {"workflow": workflow_.name, "set": {**dict.fromkeys(workflow_.keys), **settings}, "scan": {}}
+    (tmp_path / "config.json").write_text(json.dumps(written_config(workflow_, held)))
+
+    execute(workflow_, _kwargs(det_name=None, _application=True, dry_run=True))
+
+    assert workflow_.components == {"g4setup": "deposit.g4setup"}
+    assert {"cal_a", "cal_b"} <= set(read)
+    assert "deposit" in capsys.readouterr().out
+
+
+def test_an_experiment_that_declares_hits_and_keeps_the_analysis_of_the_chain_is_refused() -> None:
+    class Waveforms(chain.Chain):
+        name = "hits_kept_analysis"
+        own_keys = ("reconstruction.hits",)
+
+    class Nothing(chain.Chain):
+        name = "hits_no_analysis"
+        own_keys = ("reconstruction.hits",)
+        analysis = None
+
+    with pytest.raises(ValueError, match="hits_kept_analysis: it declares reconstruction.hits and keeps the analysis of the chain"):
+        Waveforms.workflow()
+    assert Nothing.workflow().analysis is None
+    assert Track.workflow().analysis is not chain.analyse
+
+
+def test_a_position_in_two_slots_is_refused() -> None:
+    class Twice(chain.Chain):
+        name = "twice"
+        devices = {"A": Slot(positions=("same",)), "B": Slot(REFERENCE, "devB", positions=("same",))}
+
+    with pytest.raises(ValueError, match="twice: the position same is in the slots A and B"):
+        Twice.workflow()
+
+
+# Deliberate mistake that turns this red: expand keeps the stage's own current, or its keys, beside an experiment's.
+def test_an_experiment_gives_its_deposit_and_current_slices_their_keys() -> None:
+    def laser_deposits(kwargs):
+        return None
+
+    def laser_currents(kwargs, device=None, position=None, name=None):
+        return None
+
+    own = chain.expand()
+    laser = chain.expand(
+        deposit=laser_deposits,
+        deposit_keys=("deposit.laser",),
+        deposit_kinds=("deposit.laser",),
+        deposit_counts=(),
+        currents=laser_currents,
+        current_keys=(),
+        current_counts=(),
+    )
+
+    assert [piece.name for piece in laser] == [piece.name for piece in own]
+    (deposit, _, current, *rest), (own_deposit, _, own_current, *own_rest) = laser, own
+    assert (deposit.run, deposit.keys, deposit.kinds, deposit.counts) == (
+        laser_deposits, ("deposit.laser",), ("deposit.laser",), ()
+    )
+    assert (current.run, current.keys, current.counts, current.needs) == (laser_currents, (), (), ("deposit", "field"))
+    assert rest == own_rest
+    # the stage's own slices are those of the chain as it always was
+    assert (own_deposit.keys, own_deposit.kinds) == (chain.DEPOSIT_KEYS, ("deposit.g4setup",))
+    assert (own_current.keys, own_current.counts) == (("current.plots",), ("current.plots",))
+
+    # a current of each position runs the experiment's, told its position
+    places = chain.expand({None: (None, ["left", "right"])}, currents=laser_currents)
+    runs = {piece.name: piece.run for piece in places if piece.name.startswith("current.")}
+    assert sorted(runs) == ["current.left", "current.right"]
+    assert all(run.func is laser_currents for run in runs.values())
+    assert runs["current.left"].keywords["position"] == "left"
+
+    # a falsy custom callable is kept rather than replaced by the stage's own
+    class FalsyCallable:
+        def __bool__(self) -> bool:
+            return False
+
+        def __call__(self, *args: Any, **kwargs: Any) -> None:
+            return None
+
+    callback = FalsyCallable()
+    custom = chain.expand(currents=callback, current_keys=(), current_counts=())
+    assert next(piece for piece in custom if piece.name == "current").run is callback
+
+
+def test_bench_tested_slot_shared_field_ready_and_start_use_the_same_project_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In a custom bench project (proj/telescope), a tested slot's shared field
+    must check ready() and run start() in the same project_root()."""
+    from raser.cli import raser as cli_raser
+    from raser.stages import field
+    from raser.supports.paths import project_root
+
+    repo = Path(__file__).resolve().parents[2]
+    home = (tmp_path / "proj").resolve()
+    folder = home / "telescope"
+    folder.mkdir(parents=True)
+    cfg = json.loads((repo / "examples/telescope/TAICHU3/config.json").read_text(encoding="utf-8"))
+    cfg["reconstruction"].update(
+        {"dut1.hits": "charge", "charge_threshold_fC": 0.5, "seed_charge_threshold_fC": 2.0}
+    )
+    (folder / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+
+    monkeypatch.delenv("RASER_PROJECT_PATH", raising=False)
+    monkeypatch.delenv("RASER_COMPONENT_PATH", raising=False)
+    monkeypatch.setenv("RASER_WORK_PATH", str(tmp_path / "work"))
+    monkeypatch.chdir(folder)
+    monkeypatch.setattr(workflow, "_commit", lambda: "abc")
+
+    seen: list[tuple[str, Path]] = []
+    made: set[Path] = set()
+
+    def ready(options: Any, files: Any) -> Path | None:
+        here = project_root().resolve()
+        seen.append(("ready", here))
+        return here / "ready" if here in made else None
+
+    def start(kwargs: Any, options: Any, files: Any) -> None:
+        here = project_root().resolve()
+        seen.append(("start", here))
+        made.add(here)
+
+    monkeypatch.setattr(field, "ready", ready)
+    monkeypatch.setattr(field, "start", start)
+    monkeypatch.setattr(field, "stamp", lambda options, files: "stub")
+
+    assert cli_raser.main(["field", str(folder)]) == 0
+    assert seen == [("ready", home), ("start", home), ("ready", home)]

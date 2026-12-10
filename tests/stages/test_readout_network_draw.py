@@ -394,8 +394,6 @@ def test_a_project_folder_without_device_json_reads_as_its_signal_experiment(tmp
     [
         ("not-a-workflow dummy", "", "is not a workflow"),
         ("not-a-workflow dummy", "signal", "is not a workflow"),
-        # a registered workflow two folders deep would put the project above
-        ("telescope taichu_v1", "", "is not the signal experiment of"),
     ],
 )
 def test_a_signal_config_of_no_workflow_or_another_project_is_refused(

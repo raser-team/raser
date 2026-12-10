@@ -7,8 +7,6 @@ no job is started. Those whose page gives null a meaning pass.
 
 from __future__ import annotations
 
-import argparse
-import importlib
 import json
 import re
 from dataclasses import replace
@@ -19,6 +17,7 @@ import pytest
 
 from raser.lifecycle import workflow
 from raser.lifecycle.slices import Shared
+from raser.lifecycle.slices import Slice
 from raser.lifecycle.workflow import execute
 from raser.stages import field
 from raser_bench.signal import WORKFLOW as SIGNAL
@@ -61,15 +60,19 @@ def chain_experiment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, signal_con
 
 
 @pytest.fixture
-def telescope(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[workflow.Workflow, Path]:
-    """The telescope of taichu_v1, an experiment without sections, in a folder
-    of its own."""
-    telescope_command = importlib.import_module("raser_bench.telescope")
-    parser = argparse.ArgumentParser()
-    telescope_command.register(parser.add_subparsers())
+def flat_workflow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[workflow.Workflow, Path]:
+    """A workflow without sections, in a folder of its own."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(workflow, "_commit", lambda: "abc")
-    return workflow.WORKFLOWS["telescope taichu_v1"], tmp_path
+    flow = workflow.Workflow(
+        name="flat_demo",
+        device=False,
+        keys=("events_per_job", "mode"),
+        slices=(
+            Slice("step", lambda options: None, keys=("events_per_job", "mode")),
+        ),
+    )
+    return flow, tmp_path
 
 
 def _kwargs(**given: Any) -> dict[str, Any]:
@@ -104,13 +107,13 @@ def test_a_null_setting_whose_page_gives_null_no_meaning_is_told_before_a_job(
 @pytest.mark.parametrize("key", ["events_per_job", "mode"])
 def test_a_null_setting_of_a_workflow_without_sections_is_told_by_its_name(
     key: str,
-    telescope: tuple[workflow.Workflow, Path],
+    flat_workflow: tuple[workflow.Workflow, Path],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    flow, folder = telescope
+    flow, folder = flat_workflow
     settings = {"events_per_job": 100, "mode": "full", key: None}
     (folder / "config.json").write_text(
-        json.dumps({"workflow": "telescope taichu_v1", "set": settings, "scan": {}})
+        json.dumps({"workflow": "flat_demo", "set": settings, "scan": {}})
     )
     started = _no_job(monkeypatch)
 

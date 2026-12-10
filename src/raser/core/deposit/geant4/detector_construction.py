@@ -232,7 +232,7 @@ class GeneralDetectorConstruction(g4b.G4VUserDetectorConstruction):
         self.rotations.append(rotation)
         self.create_box(
             slot.name,
-            self.device_material(my_d.material, slot.name),
+            self.device_material(my_d.material, slot.name, direct_edep=my_d.direct_edep),
             (slot.l_x, slot.l_y, slot.l_z),
             centre,
             slot.colour,
@@ -247,9 +247,30 @@ class GeneralDetectorConstruction(g4b.G4VUserDetectorConstruction):
             self.create_box(name, material, layer.size, slot.to_world(*layer.centre),
                             OBJECT_COLOUR, rotation)
 
-    def device_material(self, material, slot_name="Device"):
+    def device_material(self, material, slot_name="Device", direct_edep=False):
         """The Geant4 material of the active layer of a device whose
-        material is "Si", "Diamond" or "SiC"."""
+        material is "Si", "Diamond", "SiC" or, for a direct_edep device,
+        the name of a NIST material, "G4_...".
+
+        A material whose name starts with "G4_" is the NIST material of that
+        name (only for a direct_edep device); Geant4 has none of it: ValueError
+        naming the material and the slot."""
+        if isinstance(material, str) and material.startswith("G4_"):
+            if not direct_edep:
+                raise ValueError(
+                    f"device material {material!r} for slot {slot_name!r} requires direct_edep"
+                )
+            if material not in set(map(str, self.nist.GetNistMaterialNames())):
+                raise ValueError(
+                    f"no Geant4 material {material!r} for the device of slot {slot_name!r}"
+                )
+            found = self.nist.FindOrBuildMaterial(material, False)
+            if not found:
+                raise ValueError(
+                    f"no Geant4 material {material!r} for the device of slot {slot_name!r}"
+                )
+            self.materials[material] = found
+            return found
         if material == "Si":
             return self.nist.FindOrBuildMaterial("G4_Si", False)
         if material in BUILTIN_DEVICE_MATERIALS:

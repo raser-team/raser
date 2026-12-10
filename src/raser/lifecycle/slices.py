@@ -52,6 +52,14 @@ class Slice:
     shared: Shared | None = None
     # The slices whose files it reads, by name; None: the one before it.
     needs: tuple | None = None
+    # The format of what it writes, raised when the same inputs come to give
+    # other files: a node of another format is not taken, and a run that
+    # wrote one runs the slice again. 0 is in no node and no run.json.
+    version: int = 0
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.version, int) or isinstance(self.version, bool) or self.version < 0:
+            raise ValueError(f"slice {self.name}: version {self.version!r}; a whole number from 0")
 
 
 class Ended(Exception):
@@ -78,19 +86,19 @@ def upstream(slices, k) -> set[int]:
     return direct.union(*(upstream(slices, j) for j in direct))
 
 
-def owners(slices, key, idle=()) -> set[int]:
+def owners(slices, key, idle=(), named_only=False) -> set[int]:
     """The slices that read the option or the kind of file `key`. One that no
     slice names counts for those that read no other slice: changing it runs
-    everything again. A key whose section is one this run left idle is read
-    by no slice at all: it is in no node."""
+    everything again, unless `named_only`. A key this run left idle, or whose
+    section is one it left idle, is read by no slice at all: it is in no node."""
     named = {
         k
         for k, piece in enumerate(slices)
         if key in piece.keys or any(key == kind or key.startswith(kind + ".") for kind in piece.kinds)
     }
-    if named:
+    if named or named_only:
         return named
-    if "." in key and key.split(".", 1)[0] in idle:
+    if key in idle or ("." in key and key.split(".", 1)[0] in idle):
         return set()
     return {k for k in range(len(slices)) if not upstream(slices, k)}
 

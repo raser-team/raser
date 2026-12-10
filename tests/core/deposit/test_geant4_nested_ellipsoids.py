@@ -12,7 +12,11 @@ def _construct(inner_material, materials=None, inner_axes=(50, 60, 100)):
         GeneralDetectorConstruction,
     )
 
-    devices = {"sensor": SimpleNamespace(l_x=1000, l_y=1000, l_z=100, material="Si")}
+    devices = {
+        "sensor": SimpleNamespace(
+            l_x=1000, l_y=1000, l_z=100, material="Si", direct_edep=False
+        )
+    }
     setup = {
         "geant4_model": "device",
         "world": "G4_Galactic",

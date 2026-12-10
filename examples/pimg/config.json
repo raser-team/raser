@@ -1,0 +1,92 @@
+{
+  "workflow": "pimg",
+  "field": {
+    "mode": "full",
+    "tracker.voltage": null,
+    "tracker.irradiation_flux": null
+  },
+  "deposit": {
+    "g4setup": {
+      "name": "head_phantom",
+      "source": "beam/proton_field"
+    },
+    "events_per_job": 2000,
+    "generated_per_job": null,
+    "generated_limit": 10000000,
+    "edep_min": null,
+    "edep_max": null,
+    "require": "front1 AND front2 AND front3 AND rear1 AND rear2 AND rear3 AND calorimeter",
+    "coincidence_window_ns": null,
+    "fano": true,
+    "plots": 0,
+    "front1.edep_min": null,
+    "front1.edep_max": null,
+    "front2.edep_min": null,
+    "front2.edep_max": null,
+    "front3.edep_min": null,
+    "front3.edep_max": null,
+    "rear1.edep_min": null,
+    "rear1.edep_max": null,
+    "rear2.edep_min": null,
+    "rear2.edep_max": null,
+    "rear3.edep_min": null,
+    "rear3.edep_max": null,
+    "calorimeter.edep_min": null,
+    "calorimeter.edep_max": null
+  },
+  "current": {
+    "plots": 0
+  },
+  "readout": {
+    "amplifier": "SantaCruz+Gali52+Termination50",
+    "sheet_resistance": null,
+    "pre_window_ns": 15.0,
+    "max_post_window_ns": 1000.0,
+    "cable": null
+  },
+  "digitizer": {
+    "device": "MXR608A",
+    "sampling_rate_GSps": null,
+    "full_scale_V": null,
+    "offset_V": null,
+    "plots": 0
+  },
+  "trigger": {
+    "device": null,
+    "mode": null,
+    "source": null,
+    "slope": null,
+    "level_V": null,
+    "channels": null
+  },
+  "reconstruction": {
+    "threshold": 10.0,
+    "amplitude_threshold": 10.0,
+    "fractions": [
+      0.1,
+      0.2,
+      0.3,
+      0.4,
+      0.5,
+      0.6,
+      0.7,
+      0.8,
+      0.9
+    ],
+    "edge": null,
+    "charge_threshold_fC": null,
+    "seed_charge_threshold_fC": null,
+    "front1.hits": null,
+    "front2.hits": null,
+    "front3.hits": null,
+    "rear1.hits": null,
+    "rear2.hits": null,
+    "rear3.hits": null,
+    "hits": "deposit"
+  },
+  "analysis": {
+    "wepl_bin": 2.0,
+    "plots": 10
+  },
+  "names": {}
+}
