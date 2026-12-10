@@ -99,6 +99,25 @@ def test_material_values_the_model_gives_otherwise_put_the_field_out_of_date(
     assert changed(read, Detector(DEVICE, device_json(DEVICE))) == ["material_values"]
 
 
+def test_a_region_value_the_model_gives_otherwise_puts_the_field_out_of_date(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    kwargs = _kwargs(DEVICE, _files={"device": device_json(DEVICE)})
+    read = solver_section.read_of(kwargs)["read"]
+
+    # The same material values, with core/model deriving another GaN N_c from them.
+    region = build_device.hemt_region_parameters
+
+    def other_region(temperature, material, values):
+        result = region(temperature, material, values)
+        return {**result, "N_c": result["N_c"] * 1.01} if material == "GaN" else result
+
+    monkeypatch.setattr(build_device, "hemt_region_parameters", other_region)
+
+    assert changed(read, Detector(DEVICE, device_json(DEVICE))) == ["material_values"]
+
+
 def test_a_hemt_solve_that_reads_more_than_its_build_is_an_error(
     tmp_path, monkeypatch
 ) -> None:

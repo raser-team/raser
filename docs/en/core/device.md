@@ -124,7 +124,7 @@ A `Detector` instance provides the following on-demand properties and methods at
 | `avalanche_model` | `str \| None` | None | Impact ionization multiplication model name; the material's default already put in when `has_avalanche` is true |
 | `has_avalanche` | `bool` | None | `bool(enable_gain)` |
 | `capacitance` | `float \| None` | $\text{pF}$ | Single-electrode junction capacitance (explicit value, parallel-plate estimate, or `None` for 3D models) |
-| `material_values` | `dict` | each value in its own unit | For a device of `raser hemt`, the material values computed on first read by `resolve_hemt_material_values` of [`core/model`](model.md) and cached; the field node records their hash, so the field is out of date when the model gives other values, see [`apps/hemt`](../apps/hemt.md#the-hemt-branch-of-the-field-solve) |
+| `material_values` | `dict` | each value in its own unit | The region values by material, computed on first read and cached, see [`apps/hemt`](../apps/hemt.md#the-hemt-branch-of-the-field-solve) |
 | `file(name)` | `Path` | None | Resolves the absolute path of an auxiliary file referenced by the device JSON and verifies it exists |
 
 ## Interface

@@ -124,7 +124,7 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 | `avalanche_model` | `str \| None` | 无 | 碰撞电离倍增模型名称；`has_avalanche` 为真时已换成材料缺省模型 |
 | `has_avalanche` | `bool` | 无 | `bool(enable_gain)` |
 | `capacitance` | `float \| None` | $\text{pF}$ | 单个读出电极结电容（直接指定值、平行板估算值，或 3D 模型返回 `None`） |
-| `material_values` | `dict` | 各项自带单位 | `raser hemt` 器件首次读取时由 [`core/model`](model.md) 的 `resolve_hemt_material_values` 算出并缓存的材料取值；场节点记下它的哈希，模型给出的值变了，场就过期，见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支) |
+| `material_values` | `dict` | 各项自带单位 | 按材料分开、首次读取时算出并缓存的区域量，见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支) |
 | `file(name)` | `Path` | 无 | 解析器件 JSON 引用的附属文件绝对路径并校验文件存在 |
 
 ## 接口

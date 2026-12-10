@@ -172,7 +172,10 @@ def test_hemt_materials_write_every_region_parameter_with_the_2018_si_constants(
         detector = types.SimpleNamespace(
             device_dict={**settings, "U_const": 0},
             device=device,
-            material_values=values,
+            material_values={
+                material: hemt_region_parameters(temperature, material, values)
+                for material in ("AlGaN", "GaN")
+            },
         )
         create_parameter(detector, device, device)
 
