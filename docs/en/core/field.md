@@ -481,16 +481,16 @@ On constructing `DevsimField(device_name, voltage, read_out_contact, bounds, fie
 - `solved.py`: reads capacitance and undepleted layer from a field node; `HAS_DEVSIM` (whether DEVSIM is installed).
 - `assets.py`: field filenames (`voltage_label`, `field_pickle_path`, `resolve_field_pickle`).
 - `devsim_field.py`: `DevsimField` interpolated queries and planar gain.
-- `interpolation.py`: 1D/2D/3D interpolators and central-difference function `calculate_gradient`.
+- `interpolation.py`: 1D/2D/3D interpolators.
 - `gradient.py`: central-difference gradient bounded to the mesh range.
 - `device_circuit.py`: `DeviceCircuit`, `planar_circuit`, `side_by_side`, `row_of_electrodes`.
-- `circuit_parameters.py`: lookup of junction capacitance, bias and coupling elements, undepleted layer, and sheet resistance; `field_circuit`, `device_circuit`, `part_of_row`, `device_row`, `device_grid`; `undepleted_layer` computes $R$ and $C$ of the undepleted layer by Riegler's planar formula from area, thickness, depleted width, permittivity, and resistivity.
+- `circuit_parameters.py`: lookup of junction capacitance, bias and coupling elements, undepleted layer, and sheet resistance; `field_circuit`, `device_circuit`, `part_of_row`, `device_row`, `device_grid`.
 - `resistive_layer.py`: resistive-layer row circuit `resistive_row` and grid circuit `resistive_grid`, and `shares(my_d, point_um)`: the shares of the charge of a point among the RC nodes.
 - `implanted_aluminium.py`: sheet resistance of Al-implanted 4H-SiC layers.
 - `simple.py`: analytic toy fields.
 - `tcad.py`: TDR field import and weighting field solving.
 - `tdr_reader.py`, `tdr_import.py`: TDR reading and DEVSIM device creation (adapted from DEVSIM LLC's tdr-convert 0.1.7, Apache-2.0).
-- `devsim_draw.py`: IV/CV/noise curves (`draw_iv(V, I, path)`, `draw_cv(V, C, path)`, `draw_noise(V, noise, path)`, which also write the `.root` files `simIV`, `simCV`, `simnoise`) and 1D/2D/3D field plots; 1D profiles are drawn into `<path>/plots` by `draw_profile(x, curves, ylabel, path, name, *suffixes, log=False, boundaries=(), undepleted=())`, which draws a thin gray dashed line at each depth of `boundaries` and a light gray band labelled `Undepleted` for each `(start, end)` depth interval of `undepleted`; the boundaries come from `doping_boundaries(depth, doping)`: the midpoint of neighbouring mesh nodes whose net doping differs in magnitude by more than a factor of 10, with boundaries closer than 0.5 μm merged into their mean. The weighting field is solved with a constant doping, so the boundaries of the weighting potential and weighting field come from `NetDoping_0V.pkl` of the field folder; `draw_electrons`, `draw_holes`, `draw_field` plot 1D electron/hole concentrations and electric field, and `save_field` writes electric field versus depth as a table.
+- `devsim_draw.py`: IV/CV/noise curves (`draw_iv(V, I, path)`, `draw_cv(V, C, path)`, `draw_noise(V, noise, path)`, which also write the `.root` files `simIV`, `simCV`, `simnoise`) and 1D/2D/3D field plots; 1D profiles are drawn into `<path>/plots` by `draw_profile(x, curves, ylabel, path, name, *suffixes, log=False, boundaries=(), undepleted=())`, which draws a thin gray dashed line at each depth of `boundaries` and a light gray band labelled `Undepleted` for each `(start, end)` depth interval of `undepleted`; the boundaries come from `doping_boundaries(depth, doping)`: the midpoint of neighbouring mesh nodes whose net doping differs in magnitude by more than a factor of 10, with boundaries closer than 0.5 μm merged into their mean. The weighting field is solved with a constant doping, so the boundaries of the weighting potential and weighting field come from `NetDoping_0V.pkl` of the field folder.
 - `hemt_solver_2d_transport_v1.py`, `hemt_sweep.py`, `hemt_plots.py`: see [`apps/hemt`](../apps/hemt.md#the-hemt-branch-of-the-field-solve).
 
 ### Core Data Structures

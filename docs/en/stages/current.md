@@ -31,18 +31,9 @@ Required fields are solved before jobs start and stored in the device project's 
 FileNotFoundError: no field of <det_name> ready for this run: solve it with `raser field <det_name>`
 ```
 
-This usually occurs after bypassing the main command's automatic field solve or modifying a field node midway. Follow the message by running `raser field` to solve the field for the required bias voltage and irradiation fluence, then rerun this command.
+This usually occurs after bypassing the main command's automatic field solve or modifying a field node midway. Follow the message by running `raser field` to solve the field for the required bias voltage and irradiation fluence, then rerun this command; the conditions a field is ready under, its node naming, and its completion are in [Field Solving Stage (`stages/field`)](field.md).
 
-Next, this stage resolves the run's irradiation fluence (using `field.irradiation_flux` when it is not `null`, otherwise `irradiation_flux` from the device file, or $0\ \text{cm}^{-2}$ if the device file has no irradiation block) and bias voltage (in $\text{V}$), and calls `solved_field` to locate the solved device field whose irradiation fluence, solve mode, and device parameters all match and which has both potential and weighting field solved at that bias, constructing `DevsimField` from [Field Solving and Loading (`core/field`)](../core/field.md) to provide interpolated electric field, conductive-region flags, trapping rates, weighting potential, and the 1D planar gain interface for drift calculation. If no matching field is found, it raises an error specifying the missing item:
-
-```text
-FileNotFoundError: no <mode> field of <det_name> at the irradiation flux <flux> in <root> (flux and mode of those solved: <have>); solve it with `raser field <det_name> -bias <voltage> --mode <mode> -irr <flux>`
-ValueError: the field in <folder> was solved for another device (<differing>); solve it again with `raser field <det_name> -bias <voltage> --mode <mode>`
-FileNotFoundError: the field in <folder> is not solved at <voltage> V (solved at: <solved>); solve it with `raser field <det_name> -bias <voltage> --mode <mode>`
-FileNotFoundError: the field in <folder> has no weighting field at <voltage> V (solved at: <solved>); solve it with `raser field <det_name> -bias <voltage> --mode <mode> -wf`
-```
-
-The four messages indicate, respectively: no field at that irradiation fluence and mode; the field was solved for device parameters prior to a change; missing electric potential at the target bias; missing weighting field at the target bias. Run the `raser field` command shown at the end of the error message (with `-wf` when the weighting field is missing) and then rerun.
+Next, this stage resolves the run's irradiation fluence (using `field.irradiation_flux` when it is not `null`, otherwise `irradiation_flux` from the device file, or $0\ \text{cm}^{-2}$ if the device file has no irradiation block) and bias voltage (in $\text{V}$), and uses `folder_of` to take the field ready at that bias, irradiation fluence, and `field.mode`, constructing `DevsimField` from [Field Solving and Loading (`core/field`)](../core/field.md) to provide interpolated electric field, conductive-region flags, trapping rates, weighting potential, and the 1D planar gain interface for drift calculation.
 
 ### Zero-Deposit Events and Multi-Position Filtering by Detector
 
@@ -126,13 +117,16 @@ Drawn by `raser signal my-PiN -s 2 --seed 1` (`my-PiN` copied with `raser new --
 
 4. **Launch**: Set the cutoff stage to `current`, enter the project context of the experiment, change into the experiment folder to run, and restore the original directory afterward. When the experiment folder contains `config.json`, the target argument on the command line is rewritten to an absolute path so that cluster jobs rerunning the original command from the experiment folder can locate it.
 
-### Field Lookup and Interpolated Field Construction (`current.solved` and `solved_field`)
+### Field Lookup and Interpolated Field Construction (`current.solved`)
 
 1. **Irradiation fluence**: Take `my_d.irradiation_flux` (in $\text{cm}^{-2}$); when `field.irradiation_flux` is not `null`, use `float(irradiation_flux)` instead.
-2. **Locate and validate field (`solved_field(my_d, my_d.voltage, flux, mode)`, with `mode` taken from `field.mode`)**:
-   - Filter the device's solved fields to those with irradiation fluence equal to `flux` and solve mode equal to `mode`; if none exist, raise `FileNotFoundError` for missing fluence and mode.
-   - Compare the device parameters read at solve time against the current `my_d` using `changed`, preferring a field with no differences; if all differ, take the first and raise `ValueError: the field in <folder> was solved for another device ...`.
-   - If `float(my_d.voltage)` (in $\text{V}$) is not in the biases with solved potential, raise `FileNotFoundError` for missing potential; if it is not in the biases with solved weighting field, raise `FileNotFoundError` for missing weighting field. Once all checks pass, return that field folder.
+2. **Locate the field folder (`folder_of(kwargs)`)**: Take the node of the field ready for this run at its bias, irradiation fluence, and `field.mode`; when there is none, raise
+
+   ```text
+   FileNotFoundError: no field of <det_name> ready for this run: solve it with `raser field <det_name>`
+   ```
+
+   The conditions a field is ready under, its node naming, and its completion are in [Field Solving Stage (`stages/field`)](field.md).
 3. **Construct interpolated field**: Call `devfield.DevsimField` with the device, bias, fluence, device bounds, field folder, and interpolation settings. Pass the readout contacts, pitches, and electrode counts for a device without a resistive layer. With `resistive_layer`, use its `contact`, the lateral device dimensions, and one electrode per axis to validate the full-width weighting-potential mesh. Induced charge is distributed over the original RC grid using its pitch and node counts.
 
 ### Induced Current Calculation (`current.currents`)
@@ -149,7 +143,7 @@ Drawn by `raser signal my-PiN -s 2 --seed 1` (`my-PiN` copied with `raser new --
 
 ### Source File Responsibilities
 
-- `src/raser/stages/current.py`: `solved(my_d, kwargs)` resolves the run irradiation fluence and calls `solved_field` to construct `DevsimField`; `currents(kwargs, position=None)` performs the multi-position pre-check, constructs `Detector`, assembles output and plot paths, and calls `write_induced_currents`.
+- `src/raser/stages/current.py`: `solved(my_d, kwargs)` resolves the run irradiation fluence, takes the field folder with `folder_of`, and constructs `DevsimField`; `currents(kwargs, position=None)` performs the multi-position pre-check, constructs `Detector`, assembles output and plot paths, and calls `write_induced_currents`.
 - `src/raser/stages/chain.py`: Defines the lazy-import entry point `_currents` for the `current` module and `_field` for verifying field readiness at job startup.
 - `src/raser/stages/stage_commands.py`: Registers stage commands; resolves the target experiment, verifies it includes the target stage, sets the cutoff stage, and switches into the experiment folder to run.
 - `src/raser/stages/files.py`: Provides the output file paths for this stage in the current job.

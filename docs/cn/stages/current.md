@@ -31,18 +31,9 @@ raser current work/my-PiN/signal -s 2 --seed 1
 FileNotFoundError: no field of <det_name> ready for this run: solve it with `raser field <det_name>`
 ```
 
-这通常发生在跳过了主命令的自动补算，或场节点被中途改动之后。按提示运行 `raser field` 补齐对应偏压与辐照注量的场，再重跑本命令。
+这通常发生在跳过了主命令的自动补算，或场节点被中途改动之后。按提示运行 `raser field` 补齐对应偏压与辐照注量的场，再重跑本命令；场的就绪条件、节点命名与补算见[场求解环节（`stages/field`）](field.md)。
 
-随后本环节取本次运行的辐照注量（`field.irradiation_flux` 不为 `null` 时用它，为 `null` 时取器件文件的 `irradiation_flux`，器件文件没有辐照块时为 $0\ \text{cm}^{-2}$）和偏压（单位 $\text{V}$），调用 `solved_field` 在器件的场里找辐照注量、求解模式和器件参数都对得上、并在该偏压下解过电势和权重场的那一份，构造[场求解与加载（`core/field`）](../core/field.md)的 `DevsimField`，向漂移计算提供插值电场、导电区标志、俘获率、权重电势与一维平面增益接口。找不到时按缺的那一项报错：
-
-```text
-FileNotFoundError: no <mode> field of <det_name> at the irradiation flux <flux> in <root> (flux and mode of those solved: <have>); solve it with `raser field <det_name> -bias <voltage> --mode <mode> -irr <flux>`
-ValueError: the field in <folder> was solved for another device (<differing>); solve it again with `raser field <det_name> -bias <voltage> --mode <mode>`
-FileNotFoundError: the field in <folder> is not solved at <voltage> V (solved at: <solved>); solve it with `raser field <det_name> -bias <voltage> --mode <mode>`
-FileNotFoundError: the field in <folder> has no weighting field at <voltage> V (solved at: <solved>); solve it with `raser field <det_name> -bias <voltage> --mode <mode> -wf`
-```
-
-四条依次表示：缺这个辐照注量与模式的场；场是按改动前的器件参数解的；缺目标偏压下的电势；缺目标偏压下的权重场。按报错末尾的 `raser field` 命令补算后重跑；独立运行 `raser field <det_name>` 时使用 `-bias`、`-irr`、`--mode`、`-wf` 等直接命令行开关。
+随后本环节取本次运行的辐照注量（`field.irradiation_flux` 不为 `null` 时用它，为 `null` 时取器件文件的 `irradiation_flux`，器件文件没有辐照块时为 $0\ \text{cm}^{-2}$）和偏压（单位 $\text{V}$），用 `folder_of` 取该偏压、辐照注量与 `field.mode` 下已就绪的场，构造[场求解与加载（`core/field`）](../core/field.md)的 `DevsimField`，向漂移计算提供插值电场、导电区标志、俘获率、权重电势与一维平面增益接口。
 
 ### 零沉积事例与多位置按探测器过滤
 
@@ -126,13 +117,16 @@ ValueError: <deposits_path> holds no deposit in the detector <detector>: there i
 
 4. **启动**：截止环节设为 `current`，进入实验所在 project 的上下文、切到实验文件夹后执行，结束后切回原目录。实验文件夹带 `config.json` 时，命令行里的目标被改写成绝对路径，集群上的作业从实验文件夹重新运行原命令时用它。
 
-### 场定位与插值场构造（`current.solved` 与 `solved_field`）
+### 场定位与插值场构造（`current.solved`）
 
 1. **辐照注量**：取 `my_d.irradiation_flux`（单位 $\text{cm}^{-2}$）；`field.irradiation_flux` 不为 `null` 时改用 `float(irradiation_flux)`。
-2. **查找并校验场（`solved_field(my_d, my_d.voltage, flux, mode)`，`mode` 取 `field.mode`）**：
-   - 在器件已解过的场里筛选辐照注量等于 `flux`、求解模式等于 `mode` 的；一个都没有时抛出缺注量与模式的 `FileNotFoundError`。
-   - 对筛出的场用 `changed` 比对当时读到的器件参数与当前 `my_d`，优先取无差异的；全部有差异时取第一个并抛出 `ValueError: the field in <folder> was solved for another device ...`。
-   - `float(my_d.voltage)`（单位 $\text{V}$）不在已解电势的偏压里时，抛出缺电势的 `FileNotFoundError`；不在已解权重场的偏压里时，抛出缺权重场的 `FileNotFoundError`。都通过后返回该场的文件夹。
+2. **定位场目录（`folder_of(kwargs)`）**：按本次运行的偏压、辐照注量与 `field.mode` 取已就绪的场节点；没有时报
+
+   ```text
+   FileNotFoundError: no field of <det_name> ready for this run: solve it with `raser field <det_name>`
+   ```
+
+   场的就绪条件、节点命名与补算见 [场求解环节（`stages/field`）](field.md)。
 3. **构造插值场**：调用 `devfield.DevsimField`，传入器件、偏压、辐照注量、器件范围、场目录及插值网格设置。普通器件传入读出接触、节距和电极数。器件有 `resistive_layer` 时使用该层的 `contact`，以器件横向尺寸和每轴一个电极检查整面权重势的网格。感应电荷仍按原有 RC 格点的节距和数量分配。
 
 ### 感应电流计算（`current.currents`）
@@ -149,7 +143,7 @@ ValueError: <deposits_path> holds no deposit in the detector <detector>: there i
 
 ### 源文件分工
 
-- `src/raser/stages/current.py`：`solved(my_d, kwargs)` 解析运行辐照注量并调用 `solved_field` 构造 `DevsimField`；`currents(kwargs, position=None)` 做多位置预检、构造 `Detector`、拼出输出与绘图路径并调用 `write_induced_currents`。
+- `src/raser/stages/current.py`：`solved(my_d, kwargs)` 解析运行辐照注量、调用 `folder_of` 取场目录并构造 `DevsimField`；`currents(kwargs, position=None)` 做多位置预检、构造 `Detector`、拼出输出与绘图路径并调用 `write_induced_currents`。
 - `src/raser/stages/chain.py`：定义按需导入 `current` 模块的入口 `_currents` 和作业开始时核对场是否就绪的 `_field`。
 - `src/raser/stages/stage_commands.py`：注册各环节命令；解析目标实验，核对实验含目标环节，设截止环节并切入实验文件夹执行。
 - `src/raser/stages/files.py`：给出本环节在当前作业下的输出文件路径。

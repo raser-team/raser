@@ -122,16 +122,13 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
      去掉 `readout.sheet_resistance` 的设置或扫描后再运行。
    - **常规器件**：
      1. **辐照注量**：取 `my_d.irradiation_flux`（$\text{cm}^{-2}$）；`field.irradiation_flux` 不为 `null` 时改用 `float(irradiation_flux)`。
-     2. **找场（`solved_field(my_d, my_d.voltage, flux, mode)`）**：在器件已解过的场里筛选辐照注量等于 `float(flux)`、求解模式等于 `field.mode` 的，再用 `changed` 比对器件参数，并检查该偏压下解过电势与权重场。找不到时分别抛出：
+     2. **找场（`folder_of(kwargs)`）**：按偏压、辐照注量与 `field.mode` 取已就绪的场节点，记为 `folder`；没有时抛出
 
         ```text
-        FileNotFoundError: no <mode> field of <det_name> at the irradiation flux <flux> in <root> (flux and mode of those solved: <have>); solve it with `raser field <det_name> -bias <voltage> --mode <mode> -irr <flux>`
-        ValueError: the field in <folder> was solved for another device (<differing>); solve it again with `raser field <det_name> -bias <voltage> --mode <mode>`
-        FileNotFoundError: the field in <folder> is not solved at <voltage> V (solved at: <solved>); solve it with `raser field <det_name> -bias <voltage> --mode <mode>`
-        FileNotFoundError: the field in <folder> has no weighting field at <voltage> V (solved at: <solved>); solve it with `raser field <det_name> -bias <voltage> --mode <mode> -wf`
+        FileNotFoundError: no field of <det_name> ready for this run: solve it with `raser field <det_name>`
         ```
 
-        四条依次表示：缺这个注量与模式的场；场是按改动前的器件参数解的；缺该偏压的电势；缺该偏压的权重场。按报错末尾的命令补算；独立运行 `raser field <det_name>` 时直接带上 `-bias`、`-irr`、`--mode`、`-wf` 等开关。
+        场的就绪条件、节点命名与补算见 [场求解环节（`stages/field`）](field.md)。
      3. **读场里的电路参数（`row, solved_f, undepleted = field_circuit(folder, my_d)`）**：
         - `my_d.is_strip and len(my_d.read_out_contact) == 1 and my_d.read_ele_num > 1 and "resistive_layer" not in my_d.device_dict`（单读出接触重复排布的条形行）：读 `weightingfield/<electrode>/Capacitance_<bias>V.json` 为 `row`，`solved_f = None`。文件不存在时抛出
 

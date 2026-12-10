@@ -2,17 +2,15 @@
 # -*- encoding: utf-8 -*-
 
 """
-Description:  This module is for drawing IV, CV, noise, electron, hole, electric field plots.
+Description:  This module is for drawing IV, CV, noise and field plots.
 @Date       : 2023
 @Author     : Tao Yang, Xingchen Li, Zaiyi Li
 @version    : 2.0
 """
 
-import csv
 from array import array
 import os
 
-import matplotlib.pyplot
 import matplotlib.tri
 import numpy as np
 import ROOT
@@ -116,61 +114,6 @@ def draw_cv(V, C, path):
     right.set_xlabel(figures.label("Reverse bias", "V"))
     right.set_ylabel(r"$1/C^2$ [pF$^{-2}$]")
     figures.save(figure, os.path.join(path, "plots"), "cv")
-
-def draw_electrons(device, positions, electrons, bias_voltages,path):
-    fig1=matplotlib.pyplot.figure()
-    ax1 = fig1.add_subplot(111)
-    for x,n,V in zip(positions, electrons, bias_voltages):
-        matplotlib.pyplot.plot(x,n,label="%s"%(str(V)))
-    matplotlib.pyplot.xlabel('Depth [cm]')
-    matplotlib.pyplot.ylabel('Electron Density [cm^{-3}]')
-    matplotlib.pyplot.ticklabel_format(axis="y", style="sci", scilimits=(0,0))
-    matplotlib.pyplot.yscale('log')
-    ax1.legend(loc='upper right')
-    fig1.show()
-     
-    fig1.savefig(os.path.join(path, "{}_electrons.png".format(device)))
-    fig1.clear()
-
-def draw_holes(device, positions, holes, bias_voltages,path):
-    fig1=matplotlib.pyplot.figure()
-    ax1 = fig1.add_subplot(111)
-    for x,p,V in zip(positions, holes, bias_voltages):
-        matplotlib.pyplot.plot(x,p,label="%s"%(str(V)))
-    matplotlib.pyplot.xlabel('Depth [cm]')
-    matplotlib.pyplot.ylabel('Hole Density [cm^{-3}]')
-    matplotlib.pyplot.ticklabel_format(axis="y", style="sci", scilimits=(0,0))
-    matplotlib.pyplot.yscale('log')
-
-    ax1.legend(loc='upper right')
-    fig1.show()
-     
-    fig1.savefig(os.path.join(path, "{}_holes.png".format(device)))
-    fig1.clear()
-
-def draw_field(device, positions,intensities, bias_voltages,path):
-    fig1=matplotlib.pyplot.figure()
-    ax1 = fig1.add_subplot(111)
-    for x,E,V in zip(positions,intensities, bias_voltages):
-        matplotlib.pyplot.plot(x,E,label="%s"%(str(V)))
-    matplotlib.pyplot.xlabel('Depth [cm]')
-    matplotlib.pyplot.ylabel('E (V/cm)')
-    matplotlib.pyplot.ticklabel_format(axis="y", style="sci", scilimits=(0,0))
-    ax1.legend(loc='upper right')
-    fig1.show()
-     
-    fig1.savefig(os.path.join(path, "{}_electricfield.png".format(device)))
-    fig1.clear()
-
-def save_field(device, positions, intensities, bias_voltages,path):
-    for x,E,V in zip(positions,intensities, bias_voltages):
-        header_iv = ["Depth [cm]","E (V/cm)"]
-         
-        f=open(os.path.join(path, str(V)+'V_x_E.csv'),'w')
-        writer_E = csv.writer(f)
-        writer_E.writerow(header_iv)
-        for per_x,per_E in zip(x,E):
-            writer_E.writerow([float(per_x),float(per_E)])
 
 def doping_boundaries(depth, doping):
     """Depths [um] of the boundaries inside the device, ascending.
