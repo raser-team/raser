@@ -4149,6 +4149,32 @@ def test_a_run_that_stops_early_over_stages_done_before_still_leaves_points_late
     assert os.readlink(latest) == whole
 
 
+def test_an_analysis_that_puts_no_points_side_by_side_publishes_a_run_of_several_points(
+    started: list[Any], seeded: list[int], disk: dict[str, Any], ran: list[tuple[str, Any]], tmp_path: Path
+) -> None:
+    analysed: list[str] = []
+    chain = replace(_chain(ran), analysis=lambda root, generation: analysed.append(generation))
+    experiment = _chain_config(tmp_path / "toy", source=None)
+    config = json.loads((experiment / "config.json").read_text())
+    (experiment / "config.json").write_text(json.dumps({**config, "scan": {"source": ["alpha", "beta"]}}))
+    execute(chain, _chain_kwargs())
+    (generation,) = analysed
+    for name in ("source_alpha", "source_beta"):
+        inputs = {"slice": "analysis", "point": name}
+        place = nodes.node_dir(experiment, "analysis", nodes.node_of(inputs))
+        nodes.finish(nodes.start(place, "analysis", inputs, {"code": "abc"}))
+        assert workflow_module.show(experiment, generation, [((name, "analysis"), place)])
+
+    # each point has its analysis, but no node holds the two of them side by side
+    assert workflow_module.publish_latest(experiment, generation, analysed=True, pieces=chain.slices) is False
+    assert not os.path.lexists(experiment / "points" / "latest")
+    assert workflow_module.publish_latest(
+        experiment, generation, analysed=True, pieces=chain.slices, side_by_side=False
+    )
+    assert os.readlink(experiment / "points" / "latest") == generation
+    assert not os.path.lexists(experiment / "analysis")
+
+
 def test_two_runs_in_the_same_second_drawing_the_same_random_part_get_generations_of_their_own(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -2090,15 +2090,16 @@ def _check_layout(root) -> None:
         )
 
 
-def publish_latest(root, generation, analysed, pieces=None) -> bool:
+def publish_latest(root, generation, analysed, pieces=None, side_by_side=True) -> bool:
     """points/latest -> `generation`, with <root>/points.json ->
     points/latest/points.json and, when it has the points side by side,
     <root>/analysis -> points/latest/analysis; whether it was published.
     Under views_lock it is checked first that the generation is active, that
     every point of its table has its jobs finished and, when `analysed`, its
-    analysis linked and, for several points, the points side by side of
-    them all. `pieces`, the slices of the experiment, or those of the
-    workflow its config.json names.
+    analysis linked and, for several points and an analysis that puts them
+    side by side (`side_by_side`), the points side by side of them all. `pieces`,
+    the slices of the experiment, or those of the workflow its config.json
+    names.
 
     The links are switched so that the old ones are read whole until the new
     ones are there: points/latest first, then the links through it. The
@@ -2120,7 +2121,9 @@ def publish_latest(root, generation, analysed, pieces=None) -> bool:
                 nodes.link(place.joinpath(*parts), node)
         if analysed:
             states = [_state(place / name / "analysis") for name in table]
-            whole = len(table) == 1 or [row[0] for row in _inputs(across).get("points", [])] == list(table)
+            whole = (
+                not side_by_side or len(table) == 1 or [row[0] for row in _inputs(across).get("points", [])] == list(table)
+            )
             if states != ["done"] * len(table) or not whole:
                 return False
         latest = points / LATEST

@@ -227,7 +227,7 @@ $$\text{seed}_{\text{slice}} = 1 + \left(\operatorname{SeedSequence}\!\left(\tex
 - **`<实验文件夹>/nodes/<环节>/<节点号>/` 与 `<器件 project>/field/nodes/<节点号>/`**：按输入指纹命名的节点目录（写到一半时带 `.part` 后缀，写完后改为正式名字，每个节点单独加锁），存放该环节写出的数据文件（如 HDF5 文件与本环节图像，具体格式见 [仿真链与环节入口（`stages`）](../stages/README.md) 与 `docs/cn/core/` 各页）以及一份 `node.json`。`node.json` 原样记录决定节点指纹的四项输入（本环节用到的设置值、组件文件中用到的部分、上游各节点号、本环节的实际整数种子 `inputs.seed`），并在 `job` 下明文记下作业号 `index`、主种子 `master_seed`、实际使用的整数种子 `seed` 及运行标签 `run`，另记代码版本和运行状态。
 - **`<实验文件夹>/points/<代>/<点名>/<环节>/<作业号>`**：扫描点视图软链接，`<点名>` 按扫描轴取值命名（如 `voltage_100`）；`deposit` 到 `reconstruction` 每个作业一个，指向 `../../../../nodes/<环节>/<节点号>`；`<点名>/field` 指向 `../../../../field/nodes/<节点号>`，`<点名>/analysis` 指向 `../../../nodes/analysis/<节点号>`。同一代里的 `points.json` 指向 `../../nodes/table/<节点号>/points.json`。
 - **`<实验文件夹>/points/latest`、`<实验文件夹>/points/.<种子标签>`、`<实验文件夹>/points.json`、`<实验文件夹>/analysis`**：分别指向最近一次完整运行的那一代、种子标签当前的那一代、`points/latest/points.json` 和 `points/latest/analysis` 的软链接。不给 `--seed` 的一代被 `points/latest` 换下时删掉；从未成为 `points/latest`（没跑完或失败）的留着。
-- **`<实验文件夹>/nodes/across/<节点号>/`**：跨扫描点的统计与趋势图所在的节点，一代视图里的 `analysis` 指向它；有 `analysis` 节点的点不到两个时没有。
+- **`<实验文件夹>/nodes/across/<节点号>/`**：跨扫描点的统计与趋势图所在的节点，一代视图里的 `analysis` 指向它；有 `analysis` 节点的点不到两个或分析不把各点并排时没有。
 - **`<实验文件夹>/runs/<点名>/<种子标签>/`** 与 **`<器件 project>/field/runs/<点名>/`**：运行记录，`run.json`（含主种子 `seed`、各作业/各环节实际整数种子表 `job_seeds` 及这次运行的那一代 `generation`）与 `batch/`，`-g4_vis` 时另有 `g4_geometry.png`；删掉不丢结果，节点照常复用。
 
 ### `config.json` 的格式
