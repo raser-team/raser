@@ -740,3 +740,24 @@ def test_a_record_that_goes_while_the_command_reads_it_is_not_submitted_and_the_
     assert "job 0: its record went while it was read; not submitted this time" in capsys.readouterr().out
     assert cluster["submitted"] == ["1"]  # job 1, never submitted, still is
 
+
+def test_a_job_index_outside_the_jobs_of_its_point_or_holder_does_nothing(
+    cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder, points = cluster["folder"], tmp_path / "toy" / "points"
+    execute(TOY, _kwargs(jobs=1, _argv=["-b", "toy", "-s", "1", "--seed", "1"]))
+    generation = json.loads((folder / "run.json").read_text())["generation"]
+    monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
+    monkeypatch.setattr(workflow.subprocess, "run", lambda words, **kwargs: None)
+    workflow._run_job(TOY, {"job_dir": str(folder), "job_index": 0, "job_slices": "first,second", "generation": generation})
+    record = json.loads((folder / "run.json").read_text())
+
+    for index in (-1, 1):
+        workflow._run_job(TOY, {"job_dir": str(folder), "job_index": index, "job_slices": "first,second", "generation": generation})
+        assert "the job does nothing" in capsys.readouterr().out
+    assert sorted(os.listdir(points / "latest" / "default" / "second")) == ["0"]
+    # a run folder that holds upstream slices for other points only: the jobs the table lists for them
+    holder = {**record, "view": None}
+    assert [workflow._of_generation(holder, tmp_path / "toy", i, generation, TOY.slices) for i in (-1, 0, 1)] == [
+        False, True, False
+    ]

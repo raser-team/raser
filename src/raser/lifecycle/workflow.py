@@ -1812,18 +1812,19 @@ def _run_one_job(workflow, kwargs, folder, index):
 def _of_generation(record, root, index, generation, pieces=None) -> bool:
     """Whether job `index` of the run `record` is a job of `generation`, the
     one check of the jobs: a run without generations (register=False) has
-    jobs of none; else the record is of that run, the generation is active
-    and its table lists the job for the point of the record, job 0 for a
-    point of shared slices only `pieces`."""
+    jobs of none, as many as its record; else the record is of that run,
+    the generation is active and its table lists the job for the point of
+    the record, job 0 for a point of shared slices only `pieces`."""
     if record.get("generation") is None:
-        return generation is None
+        return generation is None and 0 <= index < (record.get("jobs") or 1)
     if not (generation and generation == record["generation"] and generation_active(root, generation)):
         return False
-    if record.get("view") is None:
-        return True
-    listed = [v for v in _table(root, generation).get(record["view"], {}).get("nodes", {}).values() if isinstance(v, list)]
+    # a run folder that holds upstream slices for other points only (view None): the jobs of the most of them
+    table = _table(root, generation)
+    rows = [table.get(record["view"], {})] if record.get("view") is not None else list(table.values())
+    listed = [len(v) for row in rows for v in row.get("nodes", {}).values() if isinstance(v, list)]
     if listed:
-        return any(index < len(v) for v in listed)
+        return 0 <= index < max(listed)
     return index == 0 and bool(pieces) and all(piece.shared is not None for piece in pieces)
 
 
