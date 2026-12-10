@@ -41,7 +41,10 @@ def _generation(root, view=False):
 
 def _nodes(folder, index):
     """The node of each slice of job `index` of the experiment folder
-    `folder`: twelve hex digits, a different one for each file."""
+    `folder`: twelve hex digits, a different one for each file. `index`
+    is the number of the job, or a name that tells apart the jobs of
+    several runs and points of one experiment, whose nodes are all in its
+    nodes/ as those of a run are."""
     return {
         name: hashlib.sha1(f"{folder}/{index}/{name}".encode()).hexdigest()[:12]
         for name in ("deposit", "current", "readout", "reconstruction")
@@ -63,7 +66,7 @@ def _slice(folder, index, name):
 
 
 def _job(folder, index, scale, count, seed, amplitude_threshold=5, jitter=3.0e-11, spread=1.0e-9, fractions=(0.2, 0.5, 0.8)):
-    """A job of `count` events in a seed folder that holds its slices. Each
+    """A job `index` of `count` events of the experiment folder `folder`, its slices in the nodes there. Each
     event has 1000 pairs, collects 90 % of them and gives the triangle times
     `scale`; the pulse starts within 30 ps of the deposit, and the deposits
     are spread over 1 ns. Its reconstruction has the thresholds 3 mV and
@@ -145,9 +148,9 @@ def test_point_with_too_few_selected_events_keeps_its_efficiency_and_tells_why(t
 
 def test_point_without_selected_events_is_a_result_not_a_failure(tmp_path, monkeypatch, capsys) -> None:
     root = tmp_path / "work" / "device" / "signal"
-    _job(root / "seed_1", 0, 0.4, 100, seed=5)  # 4 mV, below the amplitude threshold
+    _job(root, "seed_1/0", 0.4, 100, seed=5)  # 4 mV, below the amplitude threshold
     monkeypatch.setattr(ana, "batches", lambda jobs: "seed 1: 1 jobs")
-    monkeypatch.setattr(ana, "jobs_of_points", lambda folder, generation: [("default", {}, [_of(root / "seed_1", 0)], [])])
+    monkeypatch.setattr(ana, "jobs_of_points", lambda folder, generation: [("default", {}, [_of(root, "seed_1/0")], [])])
     monkeypatch.setattr(ana, "complete_points", lambda folder, generation: ["default"])
 
     ana.collect(root, _generation(root))
@@ -162,9 +165,9 @@ def test_point_without_selected_events_is_a_result_not_a_failure(tmp_path, monke
 @pytest.mark.parametrize(("count", "why"), [(0, "the jobs recorded no event"), (1, "1 values, fewer than 20")])
 def test_point_with_fewer_than_two_events_is_a_result_not_a_failure(tmp_path, monkeypatch, capsys, count, why) -> None:
     root = tmp_path / "work" / "device" / "timeres"
-    _job(root / "seed_1", 0, 1.0, count, seed=4)
+    _job(root, "seed_1/0", 1.0, count, seed=4)
     monkeypatch.setattr(ana, "batches", lambda jobs: "seed 1: 1 jobs")
-    monkeypatch.setattr(ana, "jobs_of_points", lambda folder, generation: [("default", {}, [_of(root / "seed_1", 0)], [])])
+    monkeypatch.setattr(ana, "jobs_of_points", lambda folder, generation: [("default", {}, [_of(root, "seed_1/0")], [])])
     monkeypatch.setattr(ana, "complete_points", lambda folder, generation: ["default"])
 
     ana.collect(root, _generation(root))
@@ -326,9 +329,9 @@ def test_the_result_of_other_jobs_is_another_node_and_the_one_of_these_jobs_is_n
     tmp_path, monkeypatch, capsys
 ) -> None:
     root = tmp_path / "work" / "device" / "signal"
-    _job(root / "seed_1", 0, 1.0, 100, seed=4)
-    _job(root / "seed_2", 0, 1.0, 60, seed=5)
-    first, second = _of(root / "seed_1", 0), _of(root / "seed_2", 0)
+    _job(root, "seed_1/0", 1.0, 100, seed=4)
+    _job(root, "seed_2/0", 1.0, 60, seed=5)
+    first, second = _of(root, "seed_1/0"), _of(root, "seed_2/0")
     asked: list = [[first]]
     written: list = []
     monkeypatch.setattr(ana, "batches", lambda jobs: "seed 1: 1 job")
@@ -386,12 +389,12 @@ def test_the_result_of_another_code_version_is_reused_and_noted(tmp_path, monkey
 # row has CFD20 where the row of voltage_100 has CFD20.1: KeyError in the trend).
 def test_a_result_of_an_earlier_form_stays_and_its_point_is_analysed_anew(tmp_path, monkeypatch) -> None:
     root = tmp_path / "work" / "device" / "timeres"
-    _job(root / "seed_1", 0, 1.0, 100, seed=4, fractions=(0.201, 0.5))
-    _job(root / "voltage_100" / "seed_1", 0, 0.4, 100, seed=5, amplitude_threshold=2, fractions=(0.201, 0.5))
+    _job(root, "seed_1/0", 1.0, 100, seed=4, fractions=(0.201, 0.5))
+    _job(root, "voltage_100/seed_1/0", 0.4, 100, seed=5, amplitude_threshold=2, fractions=(0.201, 0.5))
     (root / "config.json").write_text(json.dumps({"workflow": "timeres", "device": "device"}))
     points: list[tuple[str, dict, list, list]] = [
-        ("voltage_300", {"voltage": 300.0}, [_of(root / "seed_1", 0)], []),
-        ("voltage_100", {"voltage": 100.0}, [_of(root / "voltage_100" / "seed_1", 0)], []),
+        ("voltage_300", {"voltage": 300.0}, [_of(root, "seed_1/0")], []),
+        ("voltage_100", {"voltage": 100.0}, [_of(root, "voltage_100/seed_1/0")], []),
     ]
     # what an earlier analysis left for voltage_300: a node without the form
     # among its inputs, the time at 20.1 % under the rounded key CFD20
@@ -422,9 +425,9 @@ def test_a_result_of_an_earlier_form_stays_and_its_point_is_analysed_anew(tmp_pa
 
 def test_a_writer_whose_result_lacks_an_item_collect_reads_is_an_error(tmp_path, monkeypatch) -> None:
     root = tmp_path / "work" / "device" / "signal"
-    _job(root / "seed_1", 0, 1.0, 100, seed=4)
+    _job(root, "seed_1/0", 1.0, 100, seed=4)
     monkeypatch.setattr(ana, "batches", lambda jobs: "seed 1: 1 job")
-    monkeypatch.setattr(ana, "jobs_of_points", lambda folder, generation: [("default", {}, [_of(root / "seed_1", 0)], [])])
+    monkeypatch.setattr(ana, "jobs_of_points", lambda folder, generation: [("default", {}, [_of(root, "seed_1/0")], [])])
     monkeypatch.setattr(ana, "complete_points", lambda folder, generation: ["default"])
 
     def without_selected(jobs, folder):
@@ -462,12 +465,12 @@ def test_a_writer_whose_result_lacks_an_item_collect_reads_is_an_error(tmp_path,
 
 def test_analysis_holds_the_results_of_the_points_whose_jobs_are_done(tmp_path, monkeypatch, capsys) -> None:
     root = tmp_path / "work" / "device" / "timeres"
-    _job(root / "seed_1", 0, 1.0, 100, seed=4)
-    _job(root / "voltage_100" / "seed_1", 0, 0.4, 100, seed=5, amplitude_threshold=2)  # 4 mV
+    _job(root, "seed_1/0", 1.0, 100, seed=4)
+    _job(root, "voltage_100/seed_1/0", 0.4, 100, seed=5, amplitude_threshold=2)  # 4 mV
     (root / "config.json").write_text(json.dumps({"workflow": "timeres", "device": "device"}))
     points: list[tuple[str, dict, list, list]] = [
-        ("voltage_300", {"voltage": 300.0, "plots": 0}, [_of(root / "seed_1", 0)], []),
-        ("voltage_100", {"voltage": 100.0, "plots": 0}, [_of(root / "voltage_100" / "seed_1", 0)], []),
+        ("voltage_300", {"voltage": 300.0, "plots": 0}, [_of(root, "seed_1/0")], []),
+        ("voltage_100", {"voltage": 100.0, "plots": 0}, [_of(root, "voltage_100/seed_1/0")], []),
         ("voltage_200", {"voltage": 200.0, "plots": 0}, [], []),
     ]
     monkeypatch.setattr(ana, "batches", lambda jobs: "seed 1: 1 jobs")
@@ -505,11 +508,11 @@ def test_analysis_holds_the_results_of_the_points_whose_jobs_are_done(tmp_path, 
 
 def test_the_points_side_by_side_are_a_node_named_by_the_points_and_their_analyses(tmp_path, monkeypatch) -> None:
     root = tmp_path / "work" / "device" / "timeres"
-    _job(root / "seed_1", 0, 1.0, 100, seed=4)
-    _job(root / "voltage_100" / "seed_1", 0, 0.4, 100, seed=5, amplitude_threshold=2)
+    _job(root, "seed_1/0", 1.0, 100, seed=4)
+    _job(root, "voltage_100/seed_1/0", 0.4, 100, seed=5, amplitude_threshold=2)
     points: list[tuple[str, dict, list, list]] = [
-        ("voltage_300", {"voltage": 300.0}, [_of(root / "seed_1", 0)], []),
-        ("voltage_100", {"voltage": 100.0}, [_of(root / "voltage_100" / "seed_1", 0)], []),
+        ("voltage_300", {"voltage": 300.0}, [_of(root, "seed_1/0")], []),
+        ("voltage_100", {"voltage": 100.0}, [_of(root, "voltage_100/seed_1/0")], []),
     ]
     monkeypatch.setattr(ana, "batches", lambda jobs: "seed 1: 1 jobs")
     monkeypatch.setattr(ana, "jobs_of_points", lambda folder, generation: points)
@@ -538,13 +541,13 @@ def test_the_points_side_by_side_are_a_node_named_by_the_points_and_their_analys
 
 def test_a_late_analysis_of_fewer_points_leaves_the_points_side_by_side_of_more(tmp_path, monkeypatch) -> None:
     root = tmp_path / "work" / "device" / "timeres"
-    _job(root / "seed_1", 0, 1.0, 100, seed=4)
-    _job(root / "voltage_100" / "seed_1", 0, 0.4, 100, seed=5, amplitude_threshold=2)
-    _job(root / "voltage_200" / "seed_1", 0, 0.7, 100, seed=6)
+    _job(root, "seed_1/0", 1.0, 100, seed=4)
+    _job(root, "voltage_100/seed_1/0", 0.4, 100, seed=5, amplitude_threshold=2)
+    _job(root, "voltage_200/seed_1/0", 0.7, 100, seed=6)
     points: list[tuple[str, dict, list, list]] = [
-        ("voltage_300", {"voltage": 300.0}, [_of(root / "seed_1", 0)], []),
-        ("voltage_100", {"voltage": 100.0}, [_of(root / "voltage_100" / "seed_1", 0)], []),
-        ("voltage_200", {"voltage": 200.0}, [_of(root / "voltage_200" / "seed_1", 0)], []),
+        ("voltage_300", {"voltage": 300.0}, [_of(root, "seed_1/0")], []),
+        ("voltage_100", {"voltage": 100.0}, [_of(root, "voltage_100/seed_1/0")], []),
+        ("voltage_200", {"voltage": 200.0}, [_of(root, "voltage_200/seed_1/0")], []),
     ]
     done = ["voltage_300", "voltage_100", "voltage_200"]
     monkeypatch.setattr(ana, "batches", lambda jobs: "seed 1: 1 jobs")
@@ -578,13 +581,13 @@ def test_a_late_analysis_of_fewer_points_leaves_the_points_side_by_side_of_more(
 def test_a_collector_that_found_fewer_jobs_leaves_the_analyses_of_one_that_found_more(tmp_path, monkeypatch) -> None:
     root = tmp_path / "work" / "device" / "timeres"
     for index in (0, 1):
-        _job(root / "seed_1", index, 1.0, 100, seed=4 + index)
-        _job(root / "voltage_100" / "seed_1", index, 0.4, 100, seed=6 + index, amplitude_threshold=2)
+        _job(root, f"seed_1/{index}", 1.0, 100, seed=4 + index)
+        _job(root, f"voltage_100/seed_1/{index}", 0.4, 100, seed=6 + index, amplitude_threshold=2)
 
     def points(jobs):
         return [
-            ("voltage_300", {"voltage": 300.0}, [_of(root / "seed_1", index) for index in range(jobs)], []),
-            ("voltage_100", {"voltage": 100.0}, [_of(root / "voltage_100" / "seed_1", index) for index in range(jobs)], []),
+            ("voltage_300", {"voltage": 300.0}, [_of(root, f"seed_1/{index}") for index in range(jobs)], []),
+            ("voltage_100", {"voltage": 100.0}, [_of(root, f"voltage_100/seed_1/{index}") for index in range(jobs)], []),
         ]
 
     def earlier(folder, generation):
