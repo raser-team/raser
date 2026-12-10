@@ -50,9 +50,13 @@ Changing the source simply changes the source component named by the setup's `so
 
 Electron and hole drift paths for a single event in `HPK-Si-PiN` under the `decay/Sr90` source named by `device_alone`: the $\beta$ electron traverses the entire device, and carriers generated along the track drift toward opposite electrodes.
 
+Drawn by `raser signal my-PiN -s 2 --seed 1` (`my-PiN` copied with `raser new --from HPK-Si-PiN`, with `field.voltage` set to `[100, 200]` and `deposit.events_per_job` to `50` in its `config.json`): the `plots/drift_path_1055.png` of the `current` node of job `0` at `200 V`.
+
 ![HPK-Si-PiN single-event induced current](../../images/current/event-HPK-Si-PiN.png)
 
-Induced current on the readout electrode for the same Sr90 $\beta$-electron event: electron component, hole component, and total current.
+Induced current on the readout electrode `top` for the same Sr90 $\beta$-electron event: electron component, hole component, and total current, with `Time [ns]` on the horizontal and `Current [μA]` on the vertical axis.
+
+Drawn by `raser signal my-PiN -s 2 --seed 1` (`my-PiN` copied with `raser new --from HPK-Si-PiN`, with `field.voltage` set to `[100, 200]` and `deposit.events_per_job` to `50` in its `config.json`): the `plots/current_1055.png` of the `current` node of job `0` at `200 V`.
 
 ### Execution Steps and Built-in Constants
 
@@ -129,7 +133,7 @@ Following the sectioned format in [Architecture Overview](../architecture.md#pro
   },
   "deposit": {
     "g4setup": "device_alone",
-    "events_per_job": 200,
+    "events_per_job": 1,
     "fano": true,
     "plots": 100
   },
@@ -157,7 +161,7 @@ The configuration keys users can set in `signal` are listed below (see [Simulati
 | `field.irradiation_flux` | `null` (uses irradiation fluence from the device file, or `0` if the device file has no irradiation block) | $\text{cm}^{-2}$ | Irradiation fluence of the device under test ($1\ \text{MeV}$ neutron-equivalent fluence) |
 | `deposit.g4setup` | `"device_alone"` | None | Geant4 setup component name or path; the setup's `source` block names the source it uses |
 | `deposit.g4setup.source` | not written (`"decay/Sr90"` from `device_alone`) | None | Replaces the whole source: radioactive source or beam component name or path; the setup's `at` and `towards` is kept |
-| `deposit.events_per_job` | `200` | events | Number of valid deposited events to record per job (mutually exclusive with `deposit.generated_per_job`) |
+| `deposit.events_per_job` | `1` (raise it for statistics as in [stages/analysis.md](../stages/analysis.md#running), e.g. `50`) | events | Number of valid deposited events to record per job (mutually exclusive with `deposit.generated_per_job`) |
 | `deposit.generated_per_job` | `null` (unused) | events | Total number of events generated from the source per job (mutually exclusive with `deposit.events_per_job`) |
 | `deposit.generated_limit` | `10000000` | events | Maximum number of generated source events allowed to reach `events_per_job` |
 | `deposit.edep_min` | `null` (no lower bound) | $\text{MeV}$ | Lower bound on total deposited energy in the device for a recorded event |

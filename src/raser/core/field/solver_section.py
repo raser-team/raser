@@ -278,6 +278,7 @@ def build(kwargs, write=True):
         irradiation_flux=0
     impact_model = _resolve_impact_model(MyDetector)
     mobility_model = MyDetector.mobility_model
+    MyDetector.bandgap_narrowing
         
     if is_wf is True:
         readout_contacts=[]

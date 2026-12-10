@@ -17,7 +17,7 @@ from raser.core.field.devsim_field import DevsimField
 from raser.core.model.material import Material
 
 FIELD = (
-    2.2e5  # V/cm along z, above the threshold of the van Overstraeten - de Man model
+    2.2e5  # V/cm along z, within the measured range of the van Overstraeten - de Man model
 )
 
 
@@ -152,17 +152,140 @@ class _TwoLayers(_Field):
         return (0.0, 0.0, FIELD if 10.0 < z < 12.0 or 30.0 < z < 32.0 else 5e4)
 
 
-def test_gain_pairs_too_few_to_emit_start_in_the_layer_they_grew_in() -> None:
-    # an electron from the top face multiplies in both layers, each time by
-    # fewer pairs than the threshold: each layer's pairs start in that layer
+@pytest.mark.parametrize(
+    ("initial_pairs", "threshold"),
+    [
+        (1.0, 1e30),
+        (0.01, 0.05),
+    ],
+)
+def test_gain_pairs_too_few_to_emit_start_in_the_layer_they_grew_in(
+    initial_pairs: float, threshold: float
+) -> None:
+    # An electron from the top face multiplies in two separated layers with a
+    # 5e4 V/cm low-field drift gap between them: smooth van Overstraeten has tiny
+    # positive alpha in the gap, yet each layer's pairs must start in their own
+    # layer and conserve total charge.
     current = CalCurrent(
-        _device(gain_pair_threshold=1e30), _TwoLayers(), [1.0], [[50.0, 50.0, 50.0, 0.0]], diffusion=False
+        _device(gain_pair_threshold=threshold),
+        _TwoLayers(),
+        [initial_pairs],
+        [[50.0, 50.0, 50.0, 0.0]],
+        diffusion=False,
     )
 
     gain = current.gain_current.hole_system
-    births = sorted((float(path[0][2]), charge) for charge, path in zip(gain.carriers, gain.paths))
+    births = sorted((float(path[0][2]), float(charge)) for charge, path in zip(gain.carriers, gain.paths))
     assert len(births) == 2
     assert 9.0 < births[0][0] < 12.5 and 29.0 < births[1][0] < 32.5
+    alpha = Material("Si", avalanche_model="vanOverstraeten").cal_coefficient
+    expected_total = initial_pairs * math.expm1(
+        alpha(FIELD, -1, 300.0) * 4.0e-4 + alpha(5e4, -1, 300.0) * 46.0e-4
+    )
+    assert sum(charge for _, charge in births) == pytest.approx(expected_total, rel=1e-6)
+    expected_first = initial_pairs * math.expm1(alpha(FIELD, -1, 300.0) * 2.0e-4)
+    assert births[1][1] == pytest.approx(expected_first, rel=1e-5)
+
+
+class _UniformField(_Field):
+    """Uniform electric field throughout the 50 um silicon slab."""
+
+    def __init__(self, field_v_cm: float) -> None:
+        self._field = field_v_cm
+
+    def get_e_field(self, x, y, z):
+        return (0.0, 0.0, self._field)
+
+
+# Deliberate change: discarding sub-ppm pending_pairs mid-path instead of keeping
+# them pending until the path finishes or reaches 1e-6 * initial_pairs.
+@pytest.mark.parametrize(
+    ("initial_pairs", "threshold", "dt"),
+    [
+        (1e6, 0.05, 5e-12),
+        (1e6, 10.0, 5e-12),
+        (1e6, 0.05, 20e-12),
+        (1.0, 0.0, 5e-12),
+    ],
+)
+def test_local_gain_preserves_sub_ppm_step_accumulation_on_moderate_uniform_field(
+    monkeypatch, initial_pairs: float, threshold: float, dt: float
+) -> None:
+    field_v_cm = 67000.0
+    monkeypatch.setitem(cal_current.delta_t, 2, dt)
+    current = CalCurrent(
+        _device(gain_pair_threshold=threshold),
+        _UniformField(field_v_cm),
+        [initial_pairs],
+        [[50.0, 50.0, 50.0, 0.0]],
+        diffusion=False,
+    )
+    gain = current.gain_current.hole_system
+    assert gain is not None and len(gain.carriers) > 0
+    alpha = Material("Si", avalanche_model="vanOverstraeten").cal_coefficient
+    expected = initial_pairs * math.expm1(alpha(field_v_cm, -1, 300.0) * 50.0e-4)
+    assert sum(gain.carriers) == pytest.approx(expected, rel=1e-6)
+
+
+def test_local_gain_suppresses_pure_weak_field_sub_ppm_path() -> None:
+    current = CalCurrent(
+        _device(gain_pair_threshold=0.05),
+        _UniformField(50000.0),
+        [1.0],
+        [[50.0, 50.0, 50.0, 0.0]],
+        diffusion=False,
+    )
+    assert current.gain_current.hole_system is None
+
+
+class _ModerateTwoLayers(_Field):
+    """Two moderate 67 kV/cm layers (30-31 and 10-12 um) separated by 40 kV/cm."""
+
+    interfaces = (10.0, 12.0, 30.0, 31.0)
+
+    def get_e_field(self, x, y, z):
+        return (0.0, 0.0, 67000.0 if 10.0 < z < 12.0 or 30.0 < z < 31.0 else 40000.0)
+
+
+# Deliberate change: keeping sub-ppm Layer 1 segments inside the same pending list
+# across the low-field gap so Layer 1 and Layer 2 collapse into a gap centroid.
+@pytest.mark.parametrize(
+    ("initial_pairs", "threshold", "dt"),
+    [
+        (1.0, 0.05, 5e-12),
+        (1.0, 0.05, 20e-12),
+        (1e6, 0.05, 5e-12),
+        (1e6, 0.05, 20e-12),
+        (1.0, 0.0, 5e-12),
+    ],
+)
+def test_local_gain_does_not_merge_sub_ppm_first_layer_into_gap(
+    monkeypatch, initial_pairs: float, threshold: float, dt: float
+) -> None:
+    monkeypatch.setitem(cal_current.delta_t, 2, dt)
+    current = CalCurrent(
+        _device(gain_pair_threshold=threshold),
+        _ModerateTwoLayers(),
+        [initial_pairs],
+        [[50.0, 50.0, 50.0, 0.0]],
+        diffusion=False,
+    )
+    gain = current.gain_current.hole_system
+    assert gain is not None
+    births = [(float(path[0][2]), float(q)) for path, q in zip(gain.paths, gain.carriers)]
+    alpha = Material("Si", avalanche_model="vanOverstraeten").cal_coefficient
+    a_hi = alpha(67000.0, -1, 300.0)
+    a_lo = alpha(40000.0, -1, 300.0)
+    expected_total = initial_pairs * math.expm1((3.0 * a_hi + 47.0 * a_lo) * 1e-4)
+    expected_layer1 = initial_pairs * math.expm1(a_hi * 1.0e-4)
+    expected_layer2 = initial_pairs * math.expm1(a_hi * 2.0e-4)
+    layer1_q = sum(q for z, q in births if 30.0 <= z <= 31.0)
+    gap_q = sum(q for z, q in births if 12.0 < z < 30.0)
+    layer2_q = sum(q for z, q in births if 10.0 <= z <= 12.0)
+    assert sum(q for _, q in births) == pytest.approx(expected_total, rel=1e-6)
+    assert layer1_q == pytest.approx(expected_layer1, rel=1e-4)
+    assert layer2_q == pytest.approx(expected_layer2, rel=1e-4)
+    assert gap_q / expected_total < 1e-4
 
 
 class _Trapping(_Field):

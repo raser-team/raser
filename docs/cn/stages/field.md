@@ -1,6 +1,6 @@
 # 场求解环节（`stages/field`）
 
-本环节由命令 `raser field [路径]`（短别名 `raser fld`，详见[命令行接口（`raser`）](../cli.md)）驱动，也在[仿真链与环节入口（`stages`）](README.md)的八环节仿真链（`field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis`）中与[能量沉积环节（`stages/deposit`）](deposit.md)同处最前端。本环节调度 DEVSIM 求解（或从 Sentaurus TDR 文件导入）器件在给定偏压与辐照注量下的电势、电场、载流子浓度、俘获率、导电区标志、读出电极权重场、IV/CV/噪声曲线，以及标上数值的器件参数电路图（结电容、耦合电容、未耗尽层），也支持通过 `raser field --draw <对象>` 绘制网格和网格节点上的掺杂。算出的场作为器件资产，按输入指纹存放在各实验共用的场节点 `work/<器件>/field/nodes/<节点号>/`（就地运行示例时为 `examples/<器件>/field/nodes/<节点号>/`）下，由实验的 `points.json` 参数表记录节点号并通过 `points/<点名>/field` 软链接视图引用（结果布局见[架构总纲](../architecture.md#结果)）。它向[载流子输运与感应电流环节（`stages/current`）](current.md)交付电场、权重场、导电区与俘获率以漂移载流子，向[电子学读出环节（`stages/readout`）](readout.md)交付器件参数电路图及结电容、条间互容和未耗尽层参数以组装器件等效电路；场节点号变化时，上述下游环节以及[数字化环节（`stages/digitizer`）](digitizer.md)、[触发环节（`stages/trigger`）](trigger.md)、[事件重建环节（`stages/reconstruction`）](reconstruction.md)和[统计分析环节（`stages/analysis`）](analysis.md)随之算出新节点。
+本环节由命令 `raser field [路径]`（短别名 `raser fld`，详见[命令行接口（`raser`）](../cli.md)）驱动，也在[仿真链与环节入口（`stages`）](README.md)的八环节仿真链（`field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis`）中与[能量沉积环节（`stages/deposit`）](deposit.md)同处最前端。本环节调度 DEVSIM 求解（或从 Sentaurus TDR 文件导入）器件在给定偏压与辐照注量下的电势、电场、载流子浓度、俘获率、导电区标志、读出电极权重场、IV/CV/噪声曲线，以及标上数值的器件参数电路图（结电容、耦合电容、未耗尽层），也支持通过 `raser field --draw <器件>` 不求解、只画出该器件的网格和网格节点上的掺杂。算出的场作为器件资产，按输入指纹存放在各实验共用的场节点 `work/<器件>/field/nodes/<节点号>/`（就地运行示例时为 `examples/<器件>/field/nodes/<节点号>/`）下，由实验的 `points.json` 参数表记录节点号并通过 `points/<点名>/field` 软链接视图引用（结果布局见[架构总纲](../architecture.md#结果)）。它向[载流子输运与感应电流环节（`stages/current`）](current.md)交付电场、权重场、导电区与俘获率以漂移载流子，向[电子学读出环节（`stages/readout`）](readout.md)交付器件参数电路图及结电容、条间互容和未耗尽层参数以组装器件等效电路；场节点号变化时，上述下游环节以及[数字化环节（`stages/digitizer`）](digitizer.md)、[触发环节（`stages/trigger`）](trigger.md)、[事件重建环节（`stages/reconstruction`）](reconstruction.md)和[统计分析环节（`stages/analysis`）](analysis.md)随之算出新节点。
 
 ## 行为
 
@@ -8,7 +8,7 @@
 
 ### 独立求解、导入、绘图与按实验补算
 
-独立运行 `raser field [路径]`（或 `raser fld [路径]`）时，不给路径即取当前文件夹，给出时取相对或绝对路径。传入 `--draw <对象>` 时只绘制网格和网格节点上的掺杂；常规求解时根据目标路径是否属于某个实验（含实验 `config.json`）区分两类目标：
+独立运行 `raser field [路径]`（或 `raser fld [路径]`）时，不给路径即取当前文件夹，给出时取相对或绝对路径。传入 `--draw <器件>` 时 `<器件>` 取代路径，只能是器件名，命令不求解，只画该器件的网格和网格节点上的掺杂（见[选项与配置键](#选项与配置键)）；常规求解时根据目标路径是否属于某个实验（含实验 `config.json`）区分两类目标：
 
 - **器件或工程路径**：按[器件模型（`core/device`）](../core/device.md)的规则查找器件定义（project 文件夹里有自己的器件文件就用自己的，只写名字时到内置[探测器组件（`components/device`）](../components/device.md)里找），在 `work/<器件>/field/nodes/<节点号>/`（或对应 project 根目录下的 `field/nodes/<节点号>/`）下求解或导入场节点。器件的几何写在器件文件里，网格属于 `field`：同一个器件可以有几套网格，用哪一套由器件或 `field` 的设置指定。独立运行 `raser field <器件>` 时使用其自身的直接命令行选项（`-bias`、`-irr`、`--mode`、`-iv`、`-cv`、`-wf`、`-noise`、`-umf`、`-ext`、`-flip`）指定偏压、辐照注量、场模式及求解子任务与导入选项。
 - **实验文件夹路径**：当目标下存在实验的 `config.json` 时，命令读取其中的实验类定义、器件与分段配置，切到该实验所属的工程根目录与组件路径，按 `config.json` 的设置定这次跑哪些环节（`reconstruction.hits=deposit` 的链实验不跑 `field`，见[仿真链与环节入口](README.md#跑整链的实验类)），再按 `config.json` 中各扫描点的需求逐点检查并补算尚未就绪的共享场节点（实验的 `config.json` 保持原样）；配合 `--dry-run` 只打印各点共享场是 `ready` 还是 `to be made`。
@@ -136,25 +136,27 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 - 实验在 `points.json` 中为 `voltage_100` 和 `voltage_200` 两个扫描点记下各自的 `field` 节点号，并将 `points/voltage_100/field`、`points/voltage_200/field` 软链接指向对应的场节点（可用 `raser status` 查看参数表中各点各环节的状态和节点号）。
 - 场文件夹自己也有给人看的视图：`field/points/voltage_100`、`field/points/voltage_200` 分别链到这两个节点，`field/points.json` 记下每个点的偏压、辐照注量、场模式和节点号。
 
+下面三张图由 `raser new --from HPK-Si-PiN work/my-PiN` 复制示例、把副本 `config.json` 的 `field.voltage` 设为 `[100, 200]` 后运行 `raser signal my-PiN -s 2 --seed 1` 补算场时画出，取自 `200 V` 场节点的 `work/my-PiN/field/points/voltage_200/plots/iv.png`、`cv.png` 和 `electric_field_200V.png`。
+
 ![HPK-Si-PiN IV 曲线](../../images/field/iv-HPK-Si-PiN.png)
 
-`HPK-Si-PiN` 反向偏压扫描得到的暗电流（IV）曲线。
+`10–200 V` 反向偏压下暗电流在 `7.5–8.4 pA` 之间。
 
 ![HPK-Si-PiN CV 曲线](../../images/field/cv-HPK-Si-PiN.png)
 
-`HPK-Si-PiN` 电容随反向偏压变化的 CV 曲线。
+左图为电容 $C$、右图为 $1/C^2$ 随反向偏压变化；$1/C^2$ 在约 `10–20 V` 处拐平，器件在此全耗尽。
 
 ![HPK-Si-PiN 200 V 一维电场分布](../../images/field/efield-HPK-Si-PiN-200V.png)
 
-`200 V` 偏压下 `HPK-Si-PiN` 沿深度方向的一维电场分布。
+电场只在 `1–50 μm` 的灵敏区里不为零，呈梯形，峰值约 `42.5 kV/cm`，在 `1 μm` 处。
 
 ### 节点指纹复用、过期提示与下游联动
 
 场节点的身份由它的输入指纹决定（详见[片与重跑](../lifecycle/slices.md)与[架构总纲](../architecture.md#节点)）：
 
-- **输入指纹与只增不减**：`field` 节点的输入包括本环节用到的设置值（偏压、辐照注量、场模式、所选网格及其文件的 SHA-256、UMFPACK 线性求解器开关、TCAD 导入文件的 SHA-256 及其坐标是否翻转等）和器件组件文件里 `field` 用到的那一部分（含器件 `"field"` 段的求解器设置及求解期间经 `Reading` 读取的器件属性与 JSON 键）；`field` 的指纹只由这两部分输入算出。`read` 里没有记 `"field"` 段的 DEVSIM 场节点不复用，器件的场另算一个节点；`read` 的属性里没有记 `mobility_model`（迁移率改由器件 `Material` 给出之前求出）的 DEVSIM 场节点同样不复用，TCAD 导入和 HEMT 直流输运的节点不受此限。偏压在指纹里，每个偏压是一个场节点：补算一个新偏压就多一个节点，已有偏压的节点和读它们的实验照常复用。对这些输入取指纹，指纹就是节点号。指纹相同就复用已有场节点，不论它是在哪个点、哪次运行里算出来的。节点只增不减：修改设置后算出新节点，旧节点保留；把设置改回去，`points.json` 和 `points/<点名>/field` 视图重新指回旧节点。
+- **输入指纹与只增不减**：`field` 节点的输入包括本环节用到的设置值（偏压、辐照注量、场模式、所选网格及其文件的 SHA-256、UMFPACK 线性求解器开关、TCAD 导入文件的 SHA-256 及其坐标是否翻转等）和器件组件文件里 `field` 用到的那一部分（含器件 `"field"` 段的求解器设置及求解期间经 `Reading` 读取的器件属性与 JSON 键）；`field` 的指纹只由这两部分输入算出。`read` 里没有记 `"field"` 段的 DEVSIM 场节点不复用，器件的场另算一个节点；`read` 的属性里没有记 `mobility_model`（迁移率改由器件 `Material` 给出之前求出）或没有记 `bandgap_narrowing`（硅能带与禁带变窄更新之前求出）的 DEVSIM 场节点同样不复用，TCAD 导入和 HEMT 直流输运的节点不受此限。偏压在指纹里，每个偏压是一个场节点：补算一个新偏压就多一个节点，已有偏压的节点和读它们的实验照常复用。对这些输入取指纹，指纹就是节点号。指纹相同就复用已有场节点，不论它是在哪个点、哪次运行里算出来的。节点只增不减：修改设置后算出新节点，旧节点保留；把设置改回去，`points.json` 和 `points/<点名>/field` 视图重新指回旧节点。
 - **单节点加锁与 `.part` 后缀**：每个节点单独加锁。写到一半的场节点带 `.part` 后缀，写完才改成正式节点名，正式节点名下总是完整的结果；带 `.part` 后缀的节点不参与复用。正式节点名下的文件不重写：HEMT 的扫描在得名时已经完整，TCAD 导入的场只补它缺的权重场文件；其余子任务各写各的文件，写完才记进 `node.json` 的 `solved`：权重场在每个读出电极的 `weightingfield/<电极>/Potential_<V>V.pkl` 与 `Capacitance_<V>V.json` 都写完之后才记，记了而缺文件的节点重求权重场，求解权重场用的网格文件 `<器件名>.dat` 写在 `weightingfield/` 下；`node.json` 每次整份替换。
-- **视图与点名**：节点放在 `field/nodes/<节点号>/` 下，人看的是 `field/points/<点名>`，指向这个点现在的节点；`field/points.json` 记下每个点的偏压、辐照注量、场模式和节点号。点名由这三项起，按 `irradiation_flux`、`mode`、`voltage` 的顺序写成 `<键>_<取值>`，用 `_` 连起来，取值的写法和实验的点名相同：偏压总是写；辐照注量只在不取器件文件自带的值时写；场模式只在不是 `"full"` 时写。例如 `voltage_200`、`irradiation_flux_1e+15_voltage_200`。器件文件里场读到的内容变了，同一个点名解出新节点，视图改指新节点，旧节点留在 `nodes/` 下；改回去，视图又指回旧节点。`raser field` 和实验补算场时更新视图。
+- **视图与点名**：节点放在 `field/nodes/<节点号>/` 下，人看的是 `field/points/<点名>`，指向这个点现在的节点；`field/points.json` 记下每个点的偏压、辐照注量、场模式、禁带变窄覆盖（仅与器件文件不同时记录）和节点号。点名按 `bandgap_narrowing`、`irradiation_flux`、`mode`、`voltage` 的顺序写成 `<键>_<取值>`，用 `_` 连起来，取值的写法和实验的点名相同：偏压总是写；`bandgap_narrowing` 只在被覆盖为与器件文件不同时写（关闭记为 `null`）；辐照注量只在不取器件文件自带的值时写；场模式只在不是 `"full"` 时写。例如 `voltage_200`、`bandgap_narrowing_Slotboom_voltage_200`、`irradiation_flux_1e+15_voltage_200`。器件文件里场读到的内容变了，同一个点名解出新节点，视图改指新节点，旧节点留在 `nodes/` 下；改回去，视图又指回旧节点。`raser field` 和实验补算场时更新视图。
 - **代码版本不一致只提示**：代码版本、运行环境和运行状态另记在 `node.json` 里，指纹只取输入。当前代码版本和 `node.json` 记录的不一致时，只给一条提示，已有场节点照常复用。
 - **下游环节联动**：下游环节把上游各节点的节点号纳入自己的输入指纹。当 `field` 节点因输入改变而切换为新节点号时，依赖它的 `current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis` 指纹随之改变并算出新节点；`deposit` 节点只取自己的输入，照常复用。
 
@@ -179,7 +181,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 
 执行 `raser field [路径] [选项...]` 时，按以下顺序路由：
 
-1. **建立工程上下文**：`register` 在解析器中挂接运行入口。`cli/raser.py` 推算目标所属的工程根目录并进入 `project_root_context`（路径解析见[公共基础设施（`supports`）](../supports/README.md)；不给路径时取当前文件夹）。若带有 `--draw <对象>`，直接绘制网格与网格节点上的掺杂后返回。
+1. **建立工程上下文**：`register` 在解析器中挂接运行入口。`cli/raser.py` 推算目标所属的工程根目录并进入 `project_root_context`（路径解析见[公共基础设施（`supports`）](../supports/README.md)；不给路径时取当前文件夹）。若带有 `--draw <器件>`，搭出该器件的网格，画两张图后返回，不求解。
 2. **检测目标类型（`run(kwargs)`）**：检查目标路径下是否存在实验的 `config.json`：
    - **为假（器件名或器件路径）**：新运行先读取器件定义，若出现 `direct_edep` 键则交给 `signal_device` 校验。然后定位 `work/<器件>/field/`（或当前所在的 `field` 目录），按 `field` 段设置进入场节点求解。
    - **为真（已有实验文件夹）**：命令带有 `-ext`、`--tcad-trapping` 或 `-flip` 时，先抛出 `ValueError`（实验目录入口只按 `config.json` 求解共享场，TCAD 导入直接对器件使用 `raser field <器件> -ext=<文件>`）；否则读取实验的 `config.json`。
@@ -288,7 +290,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 
 ### 选项与配置键
 
-命令是 `raser field [路径]`：不给路径就是当前文件夹，给了就是相对或绝对路径，可为器件名、器件 project 路径或含 `config.json` 的实验文件夹路径；传入场文件夹本身会中止。`--draw <对象>` 只绘制网格和网格节点上的掺杂。独立运行使用直接命令行选项 `-bias`、`-irr`、`--mode`、`-iv`、`-cv`、`-wf`、`-noise`、`-umf`、`-ext`、`-flip`；公共运行与集群选项 `-b`/`--batch`、`-t`、`-mem`、`--dry-run` 见[命令行接口（`raser`）](../cli.md)与[实验、扫描点与种子](../lifecycle/experiments.md)。
+命令是 `raser field [路径]`：不给路径就是当前文件夹，给了就是相对或绝对路径，可为器件名、器件 project 路径或含 `config.json` 的实验文件夹路径；传入场文件夹本身会中止。`raser field --draw <器件>` 不求解，不读实验设置，按器件文件 `mesh` 段写的那套网格搭出该器件的网格，画两张图存进 `work/<器件>/plots/`：`mesh.png` 是网格的形状（一维横轴是各节点的深度、纵轴是该节点到下一节点的距离，两轴都线性，二维画三角形网格，三维画器件表面的三角形面片），`mesh_doping.png` 是各网格节点上的净掺杂 $N_D-N_A$，按浓度着色：二维器件在网格的三角形上、三维器件在网格里离 $y$ 范围中点最近的那层节点上的四面体面上，按节点值线性插值，铺到在横向、深度上都比最小的三角形更细的规则网格上画出，所需像素超过 $5\times10^7$ 时报错退出，写出所需行列数、最窄三角形的横向跨度和最扁三角形的深度跨度；三维图内写出这层的 $y$，这层上没有四面体面时报错退出。二维纵深网格与三维切面都是横轴器件横向坐标 $x$、纵轴深度（0 在上向下增大）；二维横向网格（`mesh.plugin` 为真，如柱电极单元）按物理坐标画 $x$-$y$ 平面（横轴 $x$、纵轴 $y$，0 在下向上增大）。含多个半导体区域的器件（如异质结 HEMT）会读取全部含 `NetDoping` 模型的区域、跳过无掺杂空气区，并逐区插值合成到同一张掺杂图上；任一节点的 `NetDoping` 为非有限值（NaN 或 Inf）时报错退出。器件文件 `mesh` 段写 `"mesher": "sde"` 的器件，网格来自 Sentaurus 的 TDR 文件，RASER 不自己搭网格，命令报错退出：`<器件>: its mesh is "mesher": "sde", read from a Sentaurus TDR file; RASER builds no mesh of it to draw`。`mesh` 段只有 `tcad_mesh` 或 `plugin`、没有 RASER 自己搭的网格（二维要 `gmsh_mesh` 或 `2D_mesh`，三维要 `gmsh_mesh`）的器件同样报错退出：`<器件>: its mesh is "<键>", which RASER does not build; RASER draws no mesh of this kind`。独立运行使用直接命令行选项 `-bias`、`-irr`、`--mode`、`-iv`、`-cv`、`-wf`、`-noise`、`-umf`、`-ext`、`-flip`；公共运行与集群选项 `-b`/`--batch`、`-t`、`-mem`、`--dry-run` 见[命令行接口（`raser`）](../cli.md)与[实验、扫描点与种子](../lifecycle/experiments.md)；其中 `-b`/`--batch`、`-t`/`--test` 与 `--dry-run` 与 `--draw` 联用时报错退出。
 
 实验中的 `field` 段设置取自实验 `config.json`（单值是固定取值，列表是扫描取值；普通命令只读不写回）；独立求解 `raser field <器件>` 则由上述直接命令行选项指定。代码不留默认值：表里“示例里的值”是 `examples/HPK-Si-PiN/signal/config.json` 写的值；`config.json` 缺了要用的键时报错，指出缺的“段.键”。
 
@@ -297,6 +299,23 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 | `field.voltage` | `200.0`（写 `null` 时取器件文件里的偏压 `bias.voltage`） | $\text{V}$ | 目标偏置电压（`float`）；缺场时链命令以 `-bias <值> --mode <模式>` 调用 `raser field`；TCAD 导入时核对 TDR 电极电压，或在 TDR 无电极电压时指定偏压 |
 | `field.irradiation_flux` | `null`（取器件文件里的辐照注量，器件文件没有辐照块时为 `0`） | $\text{cm}^{-2}$ | 辐照注量（`float`，$1\ \text{MeV}$ 中子等效注量）；不为 `0` 时器件文件要有辐照模型 |
 | `field.mode` | `"full"` | 无 | 场获取模式，可选 `"full"`、`"semi_fast"`、`"fast"`；当前只实现 `"full"` |
+
+独立场目录 `field/config.json`（采用顶层 `"set"` / `"scan"` 结构，不含分段前缀）支持可选键 `bandgap_narrowing` 覆盖器件文件的硅禁带变窄模型（省略时沿用器件文件；设为 `"Slotboom"` 或 `null` 时覆盖器件文件，覆盖后的值进入器件 `Reading` 指纹：与器件解析值不同则生成新节点，相同则复用已有节点；校验规则同 [../core/device.md](../core/device.md)）。示例：
+
+```json
+{
+  "workflow": "field",
+  "device": "HPK-Si-PiN",
+  "set": {
+    "irradiation_flux": null,
+    "mode": "full",
+    "bandgap_narrowing": "Slotboom"
+  },
+  "scan": {}
+}
+```
+
+（若需对比开启与关闭，可改写为 `"scan": {"bandgap_narrowing": ["Slotboom", null]}` 并从 `"set"` 中省略该键；覆盖值偏离器件文件默认解析值时，视图点名会在最前附加 `bandgap_narrowing_<值>_` 并在 `field/points.json` 中记录对应键值，避免两个扫描点互相覆盖。下游实验链自动触发 `raser field` 求共享场时，会把实验端解析出的有效 `bandgap_narrowing` 通过 overlay 显式传给子作业，不受独立 `field/config.json` 反向覆盖。）
 
 `field` 段还有这几类设置，各自做的事如下：
 

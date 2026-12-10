@@ -99,6 +99,7 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 
 - `__init__.py`：包说明文件。
 - `build_device.py`：实现器件 JSON 路径定位函数 `device_file`、JSON 读取函数 `device_json` 以及探测器数据结构 `Detector`（含构造校验、电极布局判断属性 `is_strip` 与 `is_pixel`、单电极面积计算 `_readout_area_um2`、缓存结电容属性 `capacitance`与外部文件解析方法 `file`）。
+- `draw.py`：`raser device --draw` 的入口与两张图。`doping_at` 在 numpy 数组上求器件文件里的 DEVSIM 掺杂表达式，认得数字、四则与乘方、比较、`&&`、`||`、`!` 和函数 `step`、`ifelse`、`exp`、`log`、`sqrt`、`abs`、`erf`、`erfc`、`min`、`max`、`pow`，遇到别的名字报错并指名；`strip_bands_um` 取读出电极的横向范围，`doping_profile`、`doping_section` 取一维剖面和一个周期的截面，`geometry`、`doping` 画图。
 
 ### 核心数据结构
 
@@ -127,7 +128,7 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 
 ## 接口
 
-使用者能设的是下表列出的器件 JSON 键；真空介电常数 `EPSILON_0_F_PER_M`、布局专属键约束 `LAYOUT_KEYS` 及单位换算系数均写死在代码里。`core/device` 没有独立的命令行环节入口，它在各仿真环节启动时被调用，命令行用法分别见 [../stages/field.md](../stages/field.md)、[../stages/deposit.md](../stages/deposit.md)、[../stages/current.md](../stages/current.md) 与 [../stages/readout.md](../stages/readout.md)。
+使用者能设的是下表列出的器件 JSON 键；真空介电常数 `EPSILON_0_F_PER_M`、布局专属键约束 `LAYOUT_KEYS` 及单位换算系数均写死在代码里。`core/device` 没有独立的命令行环节入口，它在各仿真环节启动时被调用；`raser device --draw <器件>` 只画器件本身（见下文绘图输出）。命令行用法分别见 [../stages/field.md](../stages/field.md)、[../stages/deposit.md](../stages/deposit.md)、[../stages/current.md](../stages/current.md) 与 [../stages/readout.md](../stages/readout.md)。
 
 ### 器件文件读取的键
 
@@ -156,7 +157,8 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 | `bias` | 无（常规器件必填，含必填子键 `"voltage"`） | `"voltage"` 为 $\text{V}$ | 偏置对象，含加偏压电极名 `"electrode"` 和偏置电压 `"voltage"`；构造时将 `float(bias["voltage"])` 提取为 `voltage` 属性 |
 | `temperature` | 无（下游必填） | $\text{K}$ | 探测器工作温度（原样映射为同名属性） |
 | `doping` | 无（场求解或纯扩散收集必填） | $\text{cm}^{-3}$ | 掺杂对象，含沿深度（单位 $\text{cm}$）的 `"Acceptors"`、`"Donors"` 表达式及可选辐照掺杂项 `"Acceptors_ir"`、`"Donors_ir"`（原样映射为同名属性） |
-| `irradiation` | 缺省时 `irradiation_model = None`、`irradiation_flux = 0` | `"irradiation_flux"` 为 $\text{cm}^{-2}$（`neq/cm^2`） | 辐照对象，给出时须同时含 `"irradiation_model"`（`"XingChen"`、`"Perugia"`、`"Schwandt"`、`"CommonDefect"`）和 `"irradiation_flux"`，提取为 `irradiation_model` 与 `irradiation_flux` 属性 |
+| `irradiation` | 缺省时 `irradiation_model = None`、`irradiation_flux = 0` | `"irradiation_flux"` 为 $\text{cm}^{-2}$（`neq/cm^2`） | 辐照对象，给出时须同时含 `"irradiation_model"`（`"Perugia"`、`"Schwandt"`、`"CommonDefect"`）和 `"irradiation_flux"`，提取为 `irradiation_model` 与 `irradiation_flux` 属性 |
+| `bandgap_narrowing` | `null`（使用 `"Schwandt"` 且未显式写出时自动取 `"Slotboom"`） | 无 | 硅禁带变窄模型名称，可选 `null` 或 `"Slotboom"`（仅 `"Si"` 支持且需 $T \ge 250\ \text{K}$）；构造 `Detector` 时依次校验取值合法性、`"Schwandt"` 显式非 `"Slotboom"`（含显式 `null`）冲突、材料 `"Si"` 与 $T \ge 250\ \text{K}$，不符即抛出 `ValueError` |
 | `mobility_model` | 材料缺省模型 | 无 | 迁移率模型名称，见 [model.md](model.md)；`"Si"`、`"SiC"`、`"Diamond"` 在构造 `Detector` 时校验并归一化为具体模型名，未知名字抛出 `ValueError` |
 | `avalanche_model` | 材料缺省模型 | 无 | 碰撞电离倍增模型名称，取该材料 `AVALANCHE_MODELS` 里的名字（见 [model.md](model.md)） |
 | `enable_gain` | `False` | 无 | 是否启用载流子倍增，转为布尔值即 `has_avalanche` |
@@ -184,17 +186,14 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 
 ### 库中组件
 
-`src/raser/components/device/` 包含以下 22 个探测器组件文件：
+`src/raser/components/device/` 包含以下 21 个探测器组件文件：
 
 | 组件名 | 说明 |
 | --- | --- |
 | `3D-LGAD` | Si `lgad_pixel` 器件；刘曼文团队（IMECAS）8 英寸 CMOS 兼容工艺在 $30\ \mu\text{m}$ 外延硅上的 3D 探测器（M. Liu et al., `arXiv:2412.13016`；H. Ji, M. Liu et al., `arXiv:2510.10031`），场由外部 Sentaurus TCAD 导入 |
 | `3d_column_series` | Si `3D_column_series` 器件 |
 | `AlGaN_GaN_HEMT_TRANSPORT_V1` | GaN `planar` 器件；输运模型验证夹具（非实测辐射探测器） |
-| `CMOS_strip` | Si `strip` 器件 |
-| `CMOS_strip_tcad` | Si `strip` 器件 |
 | `SCIPP-DJ-LGAD-1D` | Si `lgad` 器件，一维 SCIPP DJ-LGAD，顶电极默认反偏 `+300 V`。增益层参数和计算结果见[器件组件](../components/device.md#库里有哪些组件) |
-| `general_strip` | Si `strip` 器件 |
 | `HEPHY-SiC-AC-LGAD` | SiC `lgadstrip` 器件；基于 HEPHY Vienna / IMB-CNM 4H-SiC DC-LGAD 外延堆叠（S. Onder et al., `arXiv:2510.14531`）外推的 AC-LGAD 设计 |
 | `HPK-Si-LGAD` | Si `lgad` 器件 |
 | `HPK-Si-PiN` | Si `planar` 器件 |
@@ -203,6 +202,7 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 | `ITk-Si-strip` | Si `strip` 器件 |
 | `LBNL-SiC-AC-LGAD` | SiC `lgad_pixel` 器件；LBNL / NCSU / BNL 合作（T. Yang et al., `arXiv:2610.27535`；IEEE Electron Device Lett. 46 (2025) 845） |
 | `NJU-PiN` | SiC `planar` 器件 |
+| `pCT_tracker` | Si `pixel` 器件；头模追踪器模型（`386 × 1535` 像素，间距 `228 um`） |
 | `SCIPP-DJ-LGAD-3x3-pixel` | Si `lgadpixel` 器件，3×3 阵列 SCIPP DJ-LGAD 像素（间距 `20 × 20 um`，由一维设计外推为三维像素）；三维网格依赖外部 `.msh` 文件 `SCIPP-DJ-LGAD-3x3-pixel.msh`（不在库中） |
 | `SICAR-1` | SiC `lgad` 器件 |
 | `SICAR-1-PiN` | SiC `planar` 器件 |
@@ -210,12 +210,15 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 | `SCIPP-DJ-LGAD-3-strip` | Si `lgadstrip` 器件，三通道 SCIPP DJ-LGAD 条形探测器（间距 `20 um`，由一维设计外推为二维条带） |
 | `Su2020-Diamond` | Diamond `planar` 器件；单晶金刚石双面金电极（$4600 \times 4600 \times 300\ \mu\text{m}$，双面 $4000 \times 4000 \times 0.15\ \mu\text{m}$ Au，底极默认 `+200 V`，K. Su et al., *Appl. Phys. Lett.* 116, 092104 (2020)） |
 | `TAICHU3` | Si `pixel` 器件；未配置内置求解网格 |
+| `X1` | Si `strip` 器件，40 条，32 条读出 |
 
 ### 输入输出文件与绘图输出
 
 - **输入文件**：UTF-8 编码的器件 JSON 文件（`<project>/device.json`、`components/device/<device_name>.json` 或显式路径）以及通过 `Detector.file(name)` 解析的附属文件。
 - **输出文件与数据集**：无。`core/device` 仅在内存中构造 `Detector` 实例，不写出磁盘数据文件、属性或数据集。
-- **绘图输出**：无。
+- **绘图输出**：`raser device --draw <器件>` 不求解场，按器件文件直接画两张图，存进 `work/<器件>/plots/`：
+  - `geometry.png`：俯视图，$x$-$y$ 平面上的器件外形和读出电极。条形器件的条画成沿 $y$ 贯通的带，位置取器件文件里读出电极的横向范围：有 `resistive_layer` 的 `strips` 时取各条所占的格，否则取 `2D_mesh` 里 `read_out_contact` 所列接触的 `yl` 到 `yh`；只有一个读出电极时按间距平铺；像素器件每个像素画成一格；两者都只画前 $6$ 个周期，左上角小字写出电极总数和间距。`pad` 器件整个面是一个电极，尺寸写在同一处。器件文件里没有读出电极的横向范围时（网格来自 TDR 文件或 gmsh 脚本），定不出条的位置，`geometry.png` 报错退出。
+  - `doping.png`：掺杂。一维器件画施主 `Donors` 和受主 `Acceptors` 沿深度的两条曲线，纵轴对数；常规二维、三维器件画一个电极周期内横向坐标 $x$ 与深度的截面（横轴 $x$，纵轴深度，0 在上向下增大）上的净掺杂 $\operatorname{sign}(N_D-N_A)\log_{10}|N_D-N_A|$（正为 n 型、负为 p 型），深度轴线性；三维器件的截面取另一横向坐标的周期中点；二维横向器件（`mesh.plugin` 为真，如柱电极单元）画一个周期内的 $x$-$y$ 横向截面（横轴 $x$、纵轴 $y$，0 在下向上增大）。掺杂取器件文件里的表达式在这些点上的值，不经网格；求值出现非有限值（NaN 或 Inf）时报错退出，指出变量与器件名。
 
 ## 参考文献
 

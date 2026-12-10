@@ -16,6 +16,7 @@ from raser.lifecycle.workflow import _outdated
 from raser.lifecycle.workflow import _points
 from raser.lifecycle.workflow import active_project_root
 from raser.lifecycle.workflow import flat
+from raser.lifecycle.workflow import job_nodes
 from raser.lifecycle.workflow import of_run
 from raser.lifecycle.workflow import read_config
 from raser.lifecycle.workflow import stage_of
@@ -78,7 +79,8 @@ def _on_cluster(folder: Path, index: int, name: str, asked: dict) -> str | None:
 def folder_states(workflow, folder: Path, record: dict, ready=None) -> dict[str, dict[str, list[int]]]:
     """Per slice (or "job" for a workflow without slices), the job indices in each state.
 
-    `ready(piece)` says whether a shared slice is ready for this point."""
+    `ready(piece)` is the node a shared slice takes for this point, None
+    while it is not ready."""
     root = folder.parent.parent if workflow.seeds and record.get("point") else folder.parent
     if not workflow.seeds:
         root = folder.parent if record.get("point") else folder
@@ -105,14 +107,41 @@ def folder_states(workflow, folder: Path, record: dict, ready=None) -> dict[str,
             state = job_state(done, running, logged and not done, upstream)
             if not done and not running:
                 state = _on_cluster(folder, i, name, asked) or state
-            if piece is not None and piece.shared and ready is not None and not ready(piece):
+            if piece is not None and piece.shared and ready is not None and ready(piece) is None:
                 state = "waiting" if not done else state
             states.setdefault(name, {s: [] for s in STATES})[state].append(i)
     return states
 
 
+def _nodes(workflow, record: dict, ready, why: str | None) -> dict[str, list[str]]:
+    """Per slice, its node in each job of the run of `record`. A shared slice:
+    the node the run recorded it read; for a run of the current config that
+    recorded none, the node once it is ready. A run recorded before the
+    parameter tree, without the axes of its slices, has no node to show."""
+    count = record.get("jobs") or 1
+    found: dict[str, list[str]] = {}
+    reads = record.get("slices") or {}
+    if workflow.seeds and any(not piece.shared and "axes" not in reads.get(piece.name, {}) for piece in workflow.slices):
+        for piece in workflow.slices:
+            if not piece.shared:
+                found[piece.name] = ["unknown (legacy run)"]
+    else:
+        for index in range(count):
+            for name, (_, node) in job_nodes(workflow, record, index).items():
+                found.setdefault(name, []).append(node)
+    for piece in workflow.slices:
+        if not piece.shared:
+            continue
+        recorded = next((r["shared"][piece.name] for r in reads.values() if (r.get("shared") or {}).get(piece.name)), None)
+        if recorded is not None:
+            found[piece.name] = [recorded]
+        elif not why and ready is not None and (place := ready(piece)) is not None:
+            found[piece.name] = [Path(place).name]
+    return found
+
+
 def _folder_lines(workflow, folder: Path, record: dict, why: str | None, ready, note: str = "") -> list[str]:
-    """The lines of one seed or point folder: its slices and their jobs."""
+    """The lines of one seed or point folder: its slices, their jobs and their nodes."""
     workflow = of_run(workflow, record.get("options") or {})
     held_in = record.get("held_in", {})
     if workflow.slices and set(held_in) != {piece.name for piece in workflow.slices}:
@@ -120,13 +149,17 @@ def _folder_lines(workflow, folder: Path, record: dict, why: str | None, ready, 
         return [f"{folder}: out of date (recorded with the slices {sorted(held_in)})" + note]
     lines = [f"{folder}:" + (f" out of date ({why})" if why else "") + note, *waited_for_by(record)]
     states = folder_states(workflow, folder, record, ready)
+    node_of = _nodes(workflow, record, ready, why) if workflow.slices else {}
     width = max(map(len, states), default=0) + 1  # the names in one column, whatever their length
     for piece_name, by_state in states.items():
         count = sum(len(jobs) for jobs in by_state.values())
         done = len(by_state["done"])
         shown = f"{done}/{count} done" if not why else f"{done}/{count} done, out of date"
         rest = ", ".join(f"{state} {jobs}" for state, jobs in by_state.items() if state != "done" and jobs)
-        lines.append(f"  {piece_name:<{width}}{shown}" + (f"; {rest}" if rest else ""))
+        held = node_of.get(piece_name)
+        lines.append(
+            f"  {piece_name:<{width}}{shown}" + (f"; {rest}" if rest else "") + (f"  node {', '.join(held)}" if held else "")
+        )
     return lines
 
 
@@ -135,6 +168,11 @@ def _runs(workflow, root: Path, name: str) -> list[Path]:
     runs = sorted((root / name).glob("*/run.json" if workflow.seeds else "run.json"))
     # Not a seed folder: an experiment inside this one, such as its analysis.
     return [path for path in runs if not workflow.seeds or "seed" in json.loads(path.read_text())]
+
+
+def _ready(workflow, options, files):
+    """piece -> the node a shared slice takes for `options` and `files`, None while not ready."""
+    return lambda piece: piece.shared.ready(flat(workflow, options, stage_of(piece.name)), files)
 
 
 def _lines(workflow, root: Path, kwargs) -> list[str]:
@@ -156,19 +194,26 @@ def _lines(workflow, root: Path, kwargs) -> list[str]:
                 continue  # kept aside by a rerun
             any_code = {**record, "commit": ""}
             why = _outdated(workflow, any_code, {**any_code, **now})
-            def ready(piece, options=options, files=files):
-                return piece.shared.ready(flat(workflow, options, stage_of(piece.name)), files) is not None
-
-            lines += _folder_lines(workflow, folder, record, why, ready)
-    # Points on disk that the config does not ask for: made for another
-    # experiment, as a field one of its points needs.
+            lines += _folder_lines(workflow, folder, record, why, _ready(workflow, options, files))
+    # Points on disk that the config does not ask for: those of a run with
+    # another scan, as the point of a run that scanned nothing once the
+    # config scans; and those made for another experiment, as a field one
+    # of its points needs.
     pattern = "*/*/run.json" if workflow.seeds else "*/run.json"
-    for path in sorted(root.glob(pattern)):
+    unscanned = "*/run.json" if workflow.seeds else "run.json"
+    for path in sorted({*root.glob(pattern), *root.glob(unscanned)}):
         record = json.loads(path.read_text())
+        if workflow.seeds and "seed" not in record:
+            continue  # not a seed folder: an experiment inside this one, such as its analysis
+        point = str(record.get("point"))
         point_folder = path.parent.parent if workflow.seeds else path.parent
-        if record.get("point") in asked or point_folder != root / str(record.get("point")):
+        if record.get("point") in asked or point_folder != root / point:
             continue
-        lines += _folder_lines(workflow, path.parent, record, None, None, " asked for by another experiment, not in this config")
+        if workflow.seeds and path.parent.name.startswith("seed_") and path.parent.name != f"seed_{record['seed']}":
+            continue  # kept aside by a rerun
+        note = " not in this config" if point == "" else " asked for by another experiment, not in this config"
+        ready = _ready(workflow, record["options"], record["files"]) if workflow.slices else None
+        lines += _folder_lines(workflow, path.parent, record, None, ready, note)
     return lines
 
 

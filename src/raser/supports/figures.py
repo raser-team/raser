@@ -43,6 +43,22 @@ STYLE = {
     "ytick.right": True,
 }
 
+
+def in_frame_note(axis, text: str, *, three_dimensional: bool = False) -> None:
+    """Put a small explanatory note in the upper-left of a plot frame."""
+    method = axis.text2D if three_dimensional else axis.text
+    method(
+        0.02,
+        0.98,
+        text,
+        transform=axis.transAxes,
+        ha="left",
+        va="top",
+        fontsize=8,
+        bbox={"facecolor": "white", "alpha": 0.8, "edgecolor": "none", "pad": 1.5},
+    )
+
+
 UNIT: dict[str, float] = {
     "ns": 1e-9,
     "ps": 1e-12,

@@ -99,6 +99,7 @@ A `Detector` instance provides the following on-demand properties and methods at
 
 - `__init__.py`: package docstring file.
 - `build_device.py`: implements device JSON path resolution `device_file`, JSON loader `device_json`, and the detector data structure `Detector` (including construction validation, electrode-layout properties `is_strip` and `is_pixel`, single-electrode area calculation `_readout_area_um2`, cached junction capacitance property `capacitance`, and external file resolution method `file`).
+- `draw.py`: the entry of `raser device --draw` and its two figures. `doping_at` evaluates the DEVSIM doping expressions of the device file on numpy arrays; it reads numbers, the four operations and powers, comparisons, `&&`, `||`, `!` and the functions `step`, `ifelse`, `exp`, `log`, `sqrt`, `abs`, `erf`, `erfc`, `min`, `max`, `pow`, and stops with an error naming any other name; `strip_bands_um` gives the lateral extent of the read-out electrodes, `doping_profile` and `doping_section` the profile along the depth and the section of one period, and `geometry` and `doping` draw.
 
 ### Core Data Structures
 
@@ -127,7 +128,7 @@ A `Detector` instance provides the following on-demand properties and methods at
 
 ## Interface
 
-Users can configure the device JSON keys listed in the tables below; vacuum permittivity `EPSILON_0_F_PER_M`, layout key constraints `LAYOUT_KEYS`, and unit conversion factors are hardcoded. `core/device` has no standalone command-line stage entry point and is invoked at the start of each simulation stage; see [../stages/field.md](../stages/field.md), [../stages/deposit.md](../stages/deposit.md), [../stages/current.md](../stages/current.md), and [../stages/readout.md](../stages/readout.md) for command-line usage.
+Users can configure the device JSON keys listed in the tables below; vacuum permittivity `EPSILON_0_F_PER_M`, layout key constraints `LAYOUT_KEYS`, and unit conversion factors are hardcoded. `core/device` has no standalone command-line stage entry point and is invoked at the start of each simulation stage; `raser device --draw <device>` only plots the device itself (see Plot outputs below); see [../stages/field.md](../stages/field.md), [../stages/deposit.md](../stages/deposit.md), [../stages/current.md](../stages/current.md), and [../stages/readout.md](../stages/readout.md) for command-line usage.
 
 ### Keys Read from the Device File
 
@@ -156,7 +157,8 @@ Users can configure the device JSON keys listed in the tables below; vacuum perm
 | `bias` | None (required for ordinary devices, with required subkey `"voltage"`) | `"voltage"` in $\text{V}$ | Bias object containing biased electrode name `"electrode"` and bias voltage `"voltage"`; `float(bias["voltage"])` is extracted as attribute `voltage` on construction |
 | `temperature` | None (required downstream) | $\text{K}$ | Detector operating temperature (mapped verbatim as an attribute) |
 | `doping` | None (required for field solving or diffusion-only collection) | $\text{cm}^{-3}$ | Doping object containing `"Acceptors"` and `"Donors"` expressions along depth (in $\text{cm}$) and optional irradiation doping terms `"Acceptors_ir"`, `"Donors_ir"` (mapped verbatim as an attribute) |
-| `irradiation` | When absent, `irradiation_model = None`, `irradiation_flux = 0` | `"irradiation_flux"` in $\text{cm}^{-2}$ (`neq/cm^2`) | Irradiation object; when present, must contain both `"irradiation_model"` (`"XingChen"`, `"Perugia"`, `"Schwandt"`, `"CommonDefect"`) and `"irradiation_flux"`, extracted as `irradiation_model` and `irradiation_flux` |
+| `irradiation` | When absent, `irradiation_model = None`, `irradiation_flux = 0` | `"irradiation_flux"` in $\text{cm}^{-2}$ (`neq/cm^2`) | Irradiation object; when present, must contain both `"irradiation_model"` (`"Perugia"`, `"Schwandt"`, `"CommonDefect"`) and `"irradiation_flux"`, extracted as `irradiation_model` and `irradiation_flux` |
+| `bandgap_narrowing` | `null` (`"Slotboom"` automatically when `"Schwandt"` is used and the key is omitted) | None | Silicon bandgap-narrowing model name: `null` or `"Slotboom"` (supported only for `"Si"` with $T \ge 250\ \text{K}$); validated on `Detector` construction in order (allowed value, `"Schwandt"` conflict including explicit `null`, `"Si"` material, $T \ge 250\ \text{K}$), raising `ValueError` on violation |
 | `mobility_model` | The material's default | None | Mobility model name, see [model.md](model.md); `"Si"`, `"SiC"` and `"Diamond"` are validated and normalized to a concrete name when the `Detector` is built, an unknown name raising `ValueError` |
 | `avalanche_model` | The material's default | None | Impact ionization multiplication model name, one of the names in `AVALANCHE_MODELS` of the material (see [model.md](model.md)) |
 | `enable_gain` | `False` | None | Whether carrier multiplication is enabled, as a boolean `has_avalanche` |
@@ -184,17 +186,14 @@ The device file has no `mesh` section: geometry (layer thicknesses, materials, a
 
 ### Library Components
 
-`src/raser/components/device/` contains the following 22 detector component files:
+`src/raser/components/device/` contains the following 21 detector component files:
 
 | Component Name | Description |
 | --- | --- |
 | `3D-LGAD` | Si `lgad_pixel` device; the Liu Manwen group (IMECAS) 3D detector in 8-inch CMOS-compatible processing on $30\ \mu\text{m}$ epitaxial silicon (M. Liu et al., `arXiv:2412.13016`; H. Ji, M. Liu et al., `arXiv:2510.10031`), field imported from Sentaurus TCAD |
 | `3d_column_series` | Si `3D_column_series` device |
 | `AlGaN_GaN_HEMT_TRANSPORT_V1` | GaN `planar` device; transport-model verification fixture (not a measured radiation detector) |
-| `CMOS_strip` | Si `strip` device |
-| `CMOS_strip_tcad` | Si `strip` device |
 | `SCIPP-DJ-LGAD-1D` | Si `lgad` device, 1D SCIPP DJ-LGAD with a default reverse bias of `+300 V` on the top electrode. See [device components](../components/device.md#built-in-components) for the gain-layer parameters and calculation results |
-| `general_strip` | Si `strip` device |
 | `HEPHY-SiC-AC-LGAD` | SiC `lgadstrip` device; AC-LGAD design extrapolated from the HEPHY Vienna / IMB-CNM 4H-SiC DC-LGAD layer stack (S. Onder et al., `arXiv:2510.14531`) |
 | `HPK-Si-LGAD` | Si `lgad` device |
 | `HPK-Si-PiN` | Si `planar` device |
@@ -203,6 +202,7 @@ The device file has no `mesh` section: geometry (layer thicknesses, materials, a
 | `ITk-Si-strip` | Si `strip` device |
 | `LBNL-SiC-AC-LGAD` | SiC `lgad_pixel` device; LBNL / NCSU / BNL collaboration (T. Yang et al., `arXiv:2610.27535`; IEEE Electron Device Lett. 46 (2025) 845) |
 | `NJU-PiN` | SiC `planar` device |
+| `pCT_tracker` | Si `pixel` device; head phantom tracker model (`386 × 1535` pixels, pitch `228 um`) |
 | `SCIPP-DJ-LGAD-3x3-pixel` | Si `lgadpixel` device, 3×3 array of SCIPP DJ-LGAD pixels (pitch `20 × 20 um`, extrapolated from the 1D design to a 3D pixel); the 3D mesh depends on the external `.msh` file `SCIPP-DJ-LGAD-3x3-pixel.msh` (not shipped with the library) |
 | `SICAR-1` | SiC `lgad` device |
 | `SICAR-1-PiN` | SiC `planar` device |
@@ -210,12 +210,15 @@ The device file has no `mesh` section: geometry (layer thicknesses, materials, a
 | `SCIPP-DJ-LGAD-3-strip` | Si `lgadstrip` device, 3-channel SCIPP DJ-LGAD strip detector (pitch `20 um`, extrapolated from the 1D design to a 2D strip layout) |
 | `Su2020-Diamond` | Diamond `planar` device; single-crystal diamond with double-sided gold contacts ($4600 \times 4600 \times 300\ \mu\text{m}$, $4000 \times 4000 \times 0.15\ \mu\text{m}$ Au on both faces, default bottom bias `+200 V`, K. Su et al., *Appl. Phys. Lett.* 116, 092104 (2020)) |
 | `TAICHU3` | Si `pixel` device; no built-in solver mesh is configured |
+| `X1` | Si `strip` device, 40 strips with 32 readout channels |
 
 ### Input/Output Files and Plot Outputs
 
 - **Input files**: UTF-8 encoded device JSON file (`<project>/device.json`, `components/device/<device_name>.json`, or an explicit path) and auxiliary files resolved through `Detector.file(name)`.
 - **Output files and datasets**: None. `core/device` only constructs `Detector` instances in memory and writes no disk data files, attributes, or datasets.
-- **Plot outputs**: None.
+- **Plot outputs**: `raser device --draw <device>` solves no field and draws two figures straight from the device file, into `work/<device>/plots/`:
+  - `geometry.png`: top view, the device outline and the read-out electrodes in the $x$-$y$ plane. The strips of a strip device are drawn as bands running through $y$, placed where the device file puts the read-out electrodes: the cells of each of the `strips` of `resistive_layer` when it has them, otherwise the `yl` to `yh` of the `2D_mesh` contacts listed in `read_out_contact`; a single read-out electrode repeats at every pitch; each pixel of a pixel device is drawn as a cell; both show the first $6$ periods only, with the electrode count and pitch in a small note at the upper left. A `pad` device is one electrode over its whole face, with its size in the same note. When the device file gives no lateral extent of the read-out electrodes (its mesh read from a TDR file or built by a gmsh script), the strips cannot be placed and `geometry.png` exits with an error.
+  - `doping.png`: the doping. A one-dimensional device shows `Donors` and `Acceptors` along the depth as two curves on a logarithmic axis; a standard two- or three-dimensional device shows the net doping $\operatorname{sign}(N_D-N_A)\log_{10}|N_D-N_A|$ (positive n-type, negative p-type) on a section of one electrode period in the lateral coordinate $x$ and the depth (x across, the depth downward from 0 at the top), the depth axis linear; a three-dimensional device is cut at the middle of the period of the other lateral coordinate; a lateral two-dimensional device (`mesh.plugin` is true, such as a column-electrode cell) shows the $x$-$y$ lateral section over one period ($x$ across, $y$ upward from 0 at the bottom). The doping is the device file's expressions evaluated at those points, without a mesh; any non-finite value (NaN or Inf) raises a `ValueError` naming the variable and the device.
 
 ## References
 

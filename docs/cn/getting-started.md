@@ -1,8 +1,8 @@
 # 快速入门
 
-本页从安装开始，用一条命令跑通 `HPK-Si-PiN` 示例，按链的顺序看每一步的结果，再建自己的 project、改参数。
-
 ## 1. 安装
+
+在干净 shell（例如集群登录节点）里，`conda` 默认不在 `PATH` 中，直接运行会报错退出（`Put conda on PATH or source its conda.sh before running this script.`）；需先把 `conda` 加入 `PATH` 或先 `source <conda>/etc/profile.d/conda.sh`（例如在 IHEP 集群上先执行 `source /cvmfs/common.ihep.ac.cn/software/anaconda/miniconda3-202505/etc/profile.d/conda.sh`），再运行安装脚本：
 
 ```bash
 env/install_conda.sh
@@ -20,6 +20,8 @@ source env/setup_cvmfs.sh
 raser --version
 ```
 
+在集群上如果运行本地脚本 `source env/setup.sh`，`raser --version` 虽会打印版本，但会输出 `Warning from raser setup: put geant4-config on PATH, or set RASER_GEANT4_INSTALL, GEANT4_INSTALL, or GEANT4_DIR`（此时 Geant4 不可用）；改用 `source env/setup_cvmfs.sh`（或显式设置 `RASER_GEANT4_INSTALL`）即可消除该告警。
+
 ## 3. 第一次运行
 
 ```bash
@@ -29,8 +31,6 @@ raser signal HPK-Si-PiN
 它模拟 Sr90 放射源发出的电子穿过 `HPK-Si-PiN`：电子在器件里留下电荷，电荷漂移产生电流，经放大、采样、触发后被记录，最后统计出电荷收集效率和相对真实时刻的时间分辨。所有设置都写在 `examples/HPK-Si-PiN/signal/config.json` 里，结果也存在 `examples/HPK-Si-PiN/` 下。
 
 ## 4. 链上每一步的结果
-
-这条命令按顺序走完链上的八个环节。下面按同样的顺序看每一步算出了什么。
 
 ### 4.1 field
 
@@ -42,11 +42,11 @@ raser signal HPK-Si-PiN
 
 ![HPK-Si-PiN CV 曲线](../images/field/cv-HPK-Si-PiN.png)
 
-电容随偏压下降，器件全耗尽后趋于平缓。
+左图为电容 $C$、右图为 $1/C^2$ 随反向偏压变化：电容随偏压下降，器件全耗尽后趋于平缓。
 
 ![HPK-Si-PiN 200 V 一维电场分布](../images/field/efield-HPK-Si-PiN-200V.png)
 
-`200 V` 下沿器件深度的电场。
+`200 V` 下沿器件深度的电场：只在 `1–50 μm` 的灵敏区里不为零，呈梯形，峰值约 `42.5 kV/cm`，在 `1 μm` 处。
 
 ### 4.2 deposit 和 current
 
@@ -54,7 +54,7 @@ deposit 用 Geant4 算出电子在器件里留下多少能量、留在哪里；c
 
 ![HPK-Si-PiN 单事例载流子漂移路径](../images/current/drift-path-HPK-Si-PiN.png)
 
-一个事例里电子和空穴的漂移轨迹。
+一个事例里电子和空穴的漂移轨迹：上幅是三维的 `x/y/z [μm]`，下幅是在 `x–z` 面上的投影。
 
 ![HPK-Si-PiN 单事例感应电流](../images/current/event-HPK-Si-PiN.png)
 
@@ -66,7 +66,7 @@ readout 把感应电流送进器件的等效电路，再经过前端放大器，
 
 ![SantaCruz 放大器原理图](../images/readout/schematic-SantaCruz.png)
 
-放大器的噪声也在这一步算出来，叠在输出波形上。
+放大器的噪声也在这一步算出来，叠在输出波形上。上面这张单级 SantaCruz 原理图不是由 `raser signal` 产出的：可先用 `raser new --from HPK-Si-PiN work/santacruz-schematic` 建一个独立副本，把其中的 `readout.amplifier` 设为 `"SantaCruz"` 后运行 `raser readout --draw schematic work/santacruz-schematic/signal`，写入 `work/afe/SantaCruz/plots/schematic.png`（不要改第 5 节用于仿真的 `work/my-PiN`，仿真读出要求链末为终端负载）。直接对示例运行 `raser readout --draw schematic examples/HPK-Si-PiN/signal`，画出的是整条链 `SantaCruz+Gali52+Termination50` 三个并排的子电路，写入 `work/afe/SantaCruz+Gali52+Termination50/plots/schematic.png`。
 
 ### 4.4 digitizer
 
@@ -82,7 +82,7 @@ reconstruction 在每个被记录的事例里，从波形上取出这些量：�
 
 ### 4.7 analysis
 
-analysis 汇总所有事例。
+analysis 汇总所有事例。示例默认每个作业 `1` 个事例，上面的单点运行只用来走通流程：效率分布至少要 `2` 个事例，定时拟合至少要 `20` 个有效值，样本不足时相应的图跳过。下面三张图出自 [stages/analysis.md](stages/analysis.md#运行) 的两点扫描：副本 `work/my-PiN` 的 `field.voltage` 设为 `[100, 200]`、`deposit.events_per_job` 设为 `50`，运行 `raser signal my-PiN -s 2 --seed 1`，取 200 V 点。
 
 ![HPK-Si-PiN 电荷收集效率分布](../images/analysis/efficiency-HPK-Si-PiN.png)
 
@@ -90,13 +90,13 @@ analysis 汇总所有事例。
 
 ![HPK-Si-PiN 脉冲幅度分布](../images/analysis/amplitude-HPK-Si-PiN.png)
 
-被记录事例的脉冲幅度，虚线是幅度阈值。
+选中事例的脉冲幅度，虚线是幅度阈值。200 V 点共 `100` 个事例，其中 `98` 个由 `trigger` 记录事例号、再由 `reconstruction` 写入 `reconstruction.h5`，`65` 个被选中，所以图例写 `65 of 98 events`。
 
 ![HPK-Si-PiN 时间差分布与截断高斯拟合](../images/analysis/time-difference-HPK-Si-PiN.png)
 
 各种定时方法给出的时刻相对真实沉积时刻的差。仿真知道每个事例真实的沉积时刻，所以能这样算出时间分辨；实验里拿不到真实时刻，要测时间分辨得用参考器件，见 timeres。
 
-每一步的结果按扫描点放在 `examples/HPK-Si-PiN/signal/points/<点名>/<环节>/` 下，每个点的统计结果和上面三张分布图在 `points/<点名>/analysis/` 里（图在其中的 `plots/` 下，不扫描时点名是 `default`），跨点的趋势图放在 `examples/HPK-Si-PiN/signal/analysis/` 下，存放方式见 [architecture.md](architecture.md#结果)。
+首次运行的每一步结果按扫描点放在 `examples/HPK-Si-PiN/signal/points/<点名>/<环节>/` 下（不扫描时点名是 `default`），各点统计在 `points/<点名>/analysis/` 下；上面三张分布图来自两点扫描副本的 `work/my-PiN/signal/points/voltage_200/analysis/plots/`，该次扫描的跨点趋势图位于 `work/my-PiN/signal/analysis/`（跨点结果目录只有在至少两个扫描点完成 `analysis` 后才创建），存放方式见 [architecture.md](architecture.md#结果)。
 
 ## 5. 建自己的 project
 
@@ -107,7 +107,7 @@ raser new --from HPK-Si-PiN work/my-PiN
 raser signal my-PiN
 ```
 
-结果存在 `work/my-PiN/signal/` 里（下有 `points.json`、`nodes/`、`points/<点名>/` 和 `analysis/`），器件场存在 `work/my-PiN/field/` 里。
+单点运行后，结果存在 `work/my-PiN/signal/` 里（下有 `points.json`、`nodes/` 和 `points/<点名>/`；跨点结果目录 `work/my-PiN/signal/analysis/` 要在第 6 节展开扫描、至少两个扫描点完成 `analysis` 后才创建），器件场存在 `work/my-PiN/field/` 里。
 
 ## 6. 改点东西再跑
 
@@ -117,18 +117,22 @@ raser signal my-PiN
 raser signal my-PiN
 ```
 
-把 `field` 段的 `voltage` 改成列表 `[100, 200]` 即展开偏压扫描；再次运行后可在 `work/my-PiN/signal/points/voltage_100/` 和 `work/my-PiN/signal/points/voltage_200/` 下按点看各环节结果，并在 `work/my-PiN/signal/analysis/` 下看趋势图：
+把 `field` 段的 `voltage` 改成列表 `[100, 200]` 即展开偏压扫描；再次运行后可在 `work/my-PiN/signal/points/voltage_100/` 和 `work/my-PiN/signal/points/voltage_200/` 下按点看各环节结果，并在跨点结果目录 `work/my-PiN/signal/analysis/` 下看趋势图 `trend.png`；默认 1 个事例画不出时间分辨，要像第 4.7 节那样把 `deposit.events_per_job` 调大：
 
 ```bash
 raser signal my-PiN
 ```
 
-![HPK-Si-PiN 电荷收集效率与时间分辨随偏压变化](../images/analysis/trend-HPK-Si-PiN.png)
-
 打印 `work/my-PiN` 的参数表（各实验、各扫描点、各环节的状态和节点号）：
 
 ```bash
 raser status work/my-PiN
+```
+
+不跑仿真，只画器件本身的几何、电极和掺杂：俯视图 `geometry.png` 和掺杂图 `doping.png` 存进 `work/HPK-Si-PiN/plots/`，图上画什么见 [core/device.md](core/device.md)：
+
+```bash
+raser device --draw HPK-Si-PiN
 ```
 
 加 `--seed <整数>` 结果可重复（更多参数与扫描用法见 [cli.md](cli.md) 和 [lifecycle/experiments.md](lifecycle/experiments.md)）。

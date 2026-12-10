@@ -144,9 +144,9 @@ $E_z > 0$ 时电子向小 $z$ 漂移、$b = z_0$；$E_z < 0$ 时电子向大 $z$
 
 一维稳态双载流子倍增积分见文献 [7]。碰撞电离系数由 `Material(material, avalanche_model=avalanche_model).cal_coefficient` 提供，与场求解是同一个式子，具体公式与参数见 [model.md](model.md)，支持四种模型：
 
-- `"vanOverstraeten"`（Si 缺省）：van Overstraeten–de Man 分段 Chynoweth 定律，场强低于 $1.75\times 10^5\ \text{V/cm}$ 时置零 [8]；经光学声子能量 $\hbar\omega = 0.063\ \text{eV}$ 引入的温度因子，物理来源见 [12]，这种写法取自 [13]。
+- `"vanOverstraeten"`（Si 缺省）：van Overstraeten–de Man 分段 Chynoweth 定律 [8]（$1.75\times 10^5\ \text{V/cm}$ 以下平滑外推，仅 $E \le 10^3\ \text{V/cm}$ 处截零以防除零）；温度因子 $\gamma(T)$ 基于 Crowell & Sze [12] 的声子平均自由程关系（$\hbar\omega = 0.063\ \text{eV}$）由 $a, b \propto 1/\lambda$ 推导，详见 [model.md](model.md)。
 - `"Okuto"`（Si）：Okuto–Crowell 模型，场强不高于 $1.0\times 10^5\ \text{V/cm}$ 时置零 [9]。
-- `"Hatakeyama"`（4H-SiC 缺省）：Hatakeyama 各向异性模型，按相对 $\langle 0001\rangle$ 偏向 $\langle 11\bar{2}0\rangle$ 的 $4^\circ$ 偏轴角计算，场强不高于 $10^4\ \text{V/cm}$ 时置零 [10, 11]；经光学声子能量 $\hbar\omega = 0.19\ \text{eV}$ 引入的温度因子，物理来源见 [12]，取值见 [14]（原文只对电子给出，代码对空穴也取这个值）。
+- `"Hatakeyama"`（4H-SiC 缺省）：Hatakeyama 各向异性模型，按相对 $\langle 0001\rangle$ 偏向 $\langle 11\bar{2}0\rangle$ 的 $4^\circ$ 偏轴角计算，场强不高于 $10^4\ \text{V/cm}$ 时置零 [10, 11]；经光学声子能量 $\hbar\omega = 0.19\ \text{eV}$ 引入的温度因子，物理来源见 [12]，取值见 [13]（原文只对电子给出，代码对空穴也取这个值）。
 - `"Thornber"`（4H-SiC）：Thornber 形式，取 Konstantinov 的 4H-SiC 参数，式子见 [model.md](model.md) 式 (17)。
 
 ## 算法
@@ -304,7 +304,7 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 3. 设子段位移 $\Delta\mathbf r_j$ 的单位为 cm，载流子电荷符号为 $q_c=\pm1$，若 $\alpha_c(|\mathbf E_j|, T)$ 非有限或为负抛出 `ValueError`，否则电离指数为
    $$\eta_j = \alpha_c(|\mathbf E_j|, T)\,\max(0, q_c\,\Delta\mathbf r_j\cdot\mathbf E_j/|\mathbf E_j|).$$
    零场取零。横向扩散位移的场向投影为零。对于沿单一方向完整穿过高场层的轨迹，细分漂移步或加入横向扩散都不改变穿层的电离积分。扩散影响终点、反向运动或经过的电场单元时，积分仍可能变化。
-4. 每个子段产生的对数为 $u_k N_{\text{act}}\operatorname{expm1}(\eta_j)$，同类载流子的增长参与后续子段计算。累积对数达到 `gain_pair_threshold`（默认 `0.05`），或到达无增长子段及路径末尾时发射。单个子段上的 `local_gain_emit_slices` 份团簇均分在其时空区间上。跨多个子段的团簇从各段时空中心按新增对数加权的质心出发。团簇数超过正的 `gain_max_carriers`（默认 `50000`）时抛出 `ValueError`。
+4. 每个子段产生的对数为 $u_k N_{\text{act}}\operatorname{expm1}(\eta_j)$，同类载流子的增长参与后续子段计算。累积对数达到 `gain_pair_threshold`（默认 `0.05`），或跨越倍增区边界（进入无增长子段，或局部 $\alpha_c$ 相对当前累积组峰值下降或跃升不少于 $10^3$ 倍），以及到达路径末尾时封存当前累积组及其质心位置；整条轨迹结束后先汇总总产生对数，若整条轨迹总产生对数低于初始载流子对数 $|N_0|$ 的 $10^{-6}$，则不生成次级团簇（避免为未进倍增区的极弱场路径耗费团簇配额）；否则将其中因跨区边界或路径末尾封存且小于整条轨迹总产生对数 $10^{-6}$ 的极小低场尾量并入相邻发射组以保持电荷守恒，其余各组按各自质心发射。单个子段上的 `local_gain_emit_slices` 份团簇均分在其时空区间上。跨多个子段的团簇从各段时空中心按新增对数加权的质心出发。团簇数超过正的 `gain_max_carriers`（默认 `50000`）时抛出 `ValueError`。
 
 ### 激光时间脉冲卷积
 
@@ -447,7 +447,7 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 
 | 文件名 | 内容 | 单位 |
 | --- | --- | --- |
-| `drift_path_<event>.png`, `.pdf`, `.root` | 上半图为三维器件边界框与沉积点（灰）、空穴（红）、电子（蓝）、增益空穴（橙）、增益电子（浅蓝）路径；下半图为 $x$-$z$ 平面投影 | 空间轴 $\mu\text{m}$ |
+| `drift_path_<event>.png`, `.pdf`, `.root` | 上半图为三维器件边界框与沉积点（灰）、空穴（红）、电子（蓝）、增益空穴（橙）、增益电子（浅蓝）路径；下半图为 $x$-$z$ 平面投影，图例横排在下半图坐标框上方，不遮挡路径 | 空间轴 $\mu\text{m}$ |
 | `current_<event>.png`, `.pdf`, `.root`（多个读出电极时为 `current_<event>_electrode_<k>`） | 仅对存在非零电流分量的第 $k$ 号电极（从 `1` 起）绘制 `electrons`、`holes`、`total`（开启雪崩时含 `gain electrons`、`gain holes`）波形 | `Time [ns]`, `Current [μA]`；时间轴只画信号所在的一段（见[出图](../supports/figures.md#坐标轴与单位)） |
 | `charge_per_electrode_<event>.png`, `.pdf`, `.root` | `is_strip` 为真时绘各条收集电荷折线图（`TGraph`）；`is_pixel` 为真时绘二维像素分布（`TH2D`）；数值为各电极的净电荷，纵轴（二维像素图为色轴）标题为 `Charge [fC]`；条形图横轴为各条中心的 `x [μm]`，像素图两轴为 `x [μm]`、`y [μm]`，格子按电极的实际位置排 | $\text{fC}$、$\mu\text{m}$ |
 
@@ -471,5 +471,4 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 - [10] T. Hatakeyama, T. Watanabe, T. Shinohe, K. Kojima, K. Arai, N. Sano, “Impact ionization coefficients of 4H silicon carbide”, Appl. Phys. Lett. 85 (2004) 1380, doi:10.1063/1.1784520
 - [11] T. Hatakeyama, J. Nishio, C. Ota, T. Shinohe, “Physical modeling and scaling properties of 4H-SiC power devices”, Proc. Int. Conf. Simulation of Semiconductor Processes and Devices (SISPAD) (2005) 171, doi:10.1109/SISPAD.2005.201500
 - [12] C. R. Crowell, S. M. Sze, “Temperature dependence of avalanche multiplication in semiconductors”, Appl. Phys. Lett. 9 (1966) 242, doi:10.1063/1.1754731
-- [13] Synopsys, *Sentaurus Device User Guide*, Synopsys Inc., 碰撞电离的 van Overstraeten–de Man 模型一节
-- [14] T. Hatakeyama, “Measurements of impact ionization coefficients of silicon carbide for high voltage power devices”, Phys. Status Solidi A 206 (2009) 2284, doi:10.1002/pssa.200925213
+- [13] T. Hatakeyama, “Measurements of impact ionization coefficients of silicon carbide for high voltage power devices”, Phys. Status Solidi A 206 (2009) 2284, doi:10.1002/pssa.200925213

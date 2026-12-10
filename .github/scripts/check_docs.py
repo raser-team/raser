@@ -134,8 +134,6 @@ def _extract_link_occurrences(cleaned: str) -> list[tuple[bool, str]]:
 
 def check_links(root: Path) -> tuple[list[str], int]:
     root_resolved = root.resolve()
-    images_dir = root_resolved / "docs" / "images"
-    images_present = images_dir.is_dir()
 
     errors: list[str] = []
     checked = 0
@@ -166,7 +164,7 @@ def check_links(root: Path) -> tuple[list[str], int]:
                         f"malformed figure link in {rel_md}: {target} -> {rel_target} "
                         "(expected docs/images/<stage>/<file>)"
                     )
-                elif images_present and not resolved.is_file():
+                elif not resolved.is_file():
                     errors.append(f"missing figure in {rel_md}: {target} -> {rel_target}")
 
                 if rel_md.startswith("docs/cn/"):

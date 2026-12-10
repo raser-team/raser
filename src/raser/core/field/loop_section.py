@@ -24,6 +24,9 @@ from raser.supports.memory_decorator import memory_decorator
 # The smallest step in fluence, as a fraction of the target fluence.
 SMALLEST_FLUX_STEP = 1e-7
 
+# Time steps [s] for relaxing the carriers before retrying a failed DC solve.
+TRANSIENT_TIMESTEPS_S = (1e-13, 1e-11, 1e-9, 1e-7, 1e-5, 1e-3)
+
 # A solved bias is kept only if the currents into the contacts sum to zero
 # within BALANCE_TOLERANCE of the current through the device, plus
 # BALANCE_FLOOR[dimension] for currents that are rounding noise.
@@ -125,6 +128,7 @@ class loop_section:
         self.region = region
         self.irradiation = irradiation
         self.hurkx = False
+        self.has_avalanche = False
         self.voltage = []
         self.solved = []  # the last two solved biases: (bias, {solution name: node values})
         self.current = []
@@ -183,6 +187,7 @@ class loop_section:
             raise RuntimeError(f"{self.device}: {solve} {NOT_RETRIED}: {error}. {LOOK_AT}") from error
 
     def initial_solver(self, contact, set_contact_type, irradiation_model, irradiation_flux, impact_model, mobility_model,):
+        self.has_avalanche = impact_model is not None
         initial.PotentialOnlyInitialSolution(device=self.device, region=self.region, circuit_contacts=contact, paras=self.paras, set_contact_type=set_contact_type,)
         self._initial_solve("the initial solve of the Poisson equation alone")
         print("======================\nFirst initialize successfully\n===============================")
@@ -230,13 +235,54 @@ class loop_section:
         else:
             self.solved = self.solved[-1:] + [(v_trial, state)]
 
+    def _transient_guess(self, bias_name, v_trial, tolerances):
+        """Evolve the last accepted state at the new bias to seed a second DC solve."""
+        previous_bias = self.solved[-1][0]
+        self.start_from_solved(previous_bias)
+        devsim.set_parameter(device=self.device, name=bias_name, value=previous_bias)
+        devsim.solve(type="transient_dc", **tolerances)
+
+        self.start_from_solved(v_trial)
+        devsim.set_parameter(device=self.device, name=bias_name, value=v_trial)
+        poisson = devsim.get_equation_command(device=self.device, region=self.region, name="PotentialEquation")
+        devsim.equation(**{**poisson, "variable_update": "default"})
+        try:
+            for dt in TRANSIENT_TIMESTEPS_S:
+                devsim.solve(type="transient_bdf1", tdelta=dt, charge_error=1.0, **tolerances)
+        finally:
+            devsim.equation(**poisson)
+
+    def _solve_dc(self, bias_name, v_trial):
+        tolerances = {
+            "absolute_error": self.paras["absolute_error_VoltageSteps"],
+            "relative_error": self.paras["relative_error_VoltageSteps"],
+            "maximum_iterations": self.paras["maximum_iterations_VoltageSteps"],
+        }
+        try:
+            devsim.solve(type="dc", **tolerances)
+        except devsim.error as error:
+            if (
+                self.solve_model == "wf"
+                or self.has_avalanche
+                or not self.solved
+                or "Convergence failure" not in str(error)
+            ):
+                raise
+            print(f"{self.device}: retrying DC at {v_trial:g} V with a transient initial guess")
+            try:
+                self._transient_guess(bias_name, v_trial, tolerances)
+            except devsim.error as transient_error:
+                raise error from transient_error
+            devsim.solve(type="dc", **tolerances)
+
     @memory_decorator
     def loop_solver(self, circuit_contact, v_trial, area_factor, on_curve=True):
         if self.solve_model != "wf":
             self.start_from_solved(v_trial)
-        devsim.set_parameter(device=self.device, name=physics_drift_diffusion.GetContactBiasName(circuit_contact), value=v_trial,)
+        bias_name = physics_drift_diffusion.GetContactBiasName(circuit_contact)
+        devsim.set_parameter(device=self.device, name=bias_name, value=v_trial)
         try:
-            devsim.solve(type="dc", absolute_error=self.paras['absolute_error_VoltageSteps'], relative_error=self.paras['relative_error_VoltageSteps'], maximum_iterations=self.paras['maximum_iterations_VoltageSteps'],)
+            self._solve_dc(bias_name, v_trial)
             if self.solve_model != "wf":
                 check_balance(self.device, v_trial)
         except (devsim.error, Unbalanced):

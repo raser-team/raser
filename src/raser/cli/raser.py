@@ -25,10 +25,14 @@ from raser.supports.paths import work_root
 
 LIBRARY = {  # command of the library -> the module that registers it
     "analysis": "raser.stages.stage_commands",
+    "device": "raser.core.device.draw",
+    "model": "raser.core.model.draw",
     "field": "raser.stages.field",
     "deposit": "raser.stages.stage_commands",
     "current": "raser.stages.stage_commands",
     "readout": "raser.stages.stage_commands",
+    "digitizer": "raser.stages.stage_commands",
+    "trigger": "raser.stages.stage_commands",
     "reconstruction": "raser.stages.stage_commands",
     "status": "raser.lifecycle.status",
     "new": "raser.lifecycle.new",
@@ -70,6 +74,8 @@ SHORT = {
     "dep": "deposit",
     "cur": "current",
     "rdo": "readout",
+    "digi": "digitizer",
+    "trig": "trigger",
     "reco": "reconstruction",
     "ana": "analysis",
 }
@@ -194,6 +200,9 @@ def main(argv=None):
         parser.print_help()
         return 1
 
+    if (kwargs["global_batch"] != 0 or kwargs["test"]) and not {"batch", "dry_run", "mem"}.issubset(kwargs):
+        flags = [f for f, on in (("-b/--batch", kwargs["global_batch"] != 0), ("-t/--test", kwargs["test"])) if on]
+        raise SystemExit(f"raser {command}: does not support {', '.join(flags)}")
     if kwargs["global_batch"] != 0:
         # Every command splits into jobs and submits each job itself: -b, -bb,
         # ... before it is its own -b, with the memory level the b's count, and

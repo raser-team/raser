@@ -13,7 +13,7 @@ raser current [路径]
 raser cur [路径]
 ```
 
-`tct` 的 `current` 环节在标准漂移的基础上再与激光时间脉冲卷积，见[瞬态电流技术测试（`bench/tct`）](../bench/tct.md)；本页讲标准仿真链的 `current`。
+`tct` 的 `current` 环节在标准漂移的基础上再与激光时间脉冲卷积，见[瞬态电流技术测试（`bench/tct`）](../bench/tct.md)。
 
 例如在 `HPK-Si-PiN` 上把 `config.json` 的 `field.voltage` 设为 `[100, 200]`、`deposit.events_per_job` 设为 `200`（要保留示例原样时先用 `raser new --from` 复制再改副本的 `config.json`），每个扫描点跑 $2$ 个作业，只跑到感应电流环节：
 
@@ -88,13 +88,19 @@ ValueError: <deposits_path> holds no deposit in the detector <detector>: there i
 
 `index` 长度为 `196`，表示 $200$ 个记录事例中有 $196$ 个的感应电流写进了 `current`，其余 $4$ 个在全部时间箱上都为零。下游读取时按 `stored` 与 `count` 切分 `index` 和 `current`，把未存储的电极还原为零。
 
+下面两张图不出自上表的 $200$ 事例样本，而是另一次每作业 $50$ 个事例的独立运行（副本 `work/my-PiN`，$200\ \text{V}$ 点作业 `0` 的事例 `1055`）。
+
 ![HPK-Si-PiN 单事例载流子漂移路径](../../images/current/drift-path-HPK-Si-PiN.png)
 
 `HPK-Si-PiN` 单个事例的载流子漂移路径图，上方为器件三维体区内的轨迹，下方为 $x$-$z$ 平面内的沉积点、电子与空穴轨迹（坐标单位 $\mu\text{m}$）。
 
+图由 `raser signal my-PiN -s 2 --seed 1` 画出（`my-PiN` 由 `raser new --from HPK-Si-PiN` 复制，`config.json` 里 `field.voltage` 设为 `[100, 200]`、`deposit.events_per_job` 设为 `50`），取自 `200 V` 第 `0` 个作业 `current` 节点的 `plots/drift_path_1055.png`。
+
 ![HPK-Si-PiN 单事例感应电流](../../images/current/event-HPK-Si-PiN.png)
 
-`HPK-Si-PiN` 单个事例在 `top` 电极上的感应电流图，分别画出电子分量、空穴分量与总感应电流随时间的变化（横轴单位 $\text{s}$，纵轴单位 $\text{A}$）。
+`HPK-Si-PiN` 单个事例在 `top` 电极上的感应电流图，分别画出电子分量、空穴分量与总感应电流随时间的变化（横轴 `Time [ns]`，纵轴 `Current [μA]`）。
+
+图由 `raser signal my-PiN -s 2 --seed 1` 画出（`my-PiN` 由 `raser new --from HPK-Si-PiN` 复制，`config.json` 里 `field.voltage` 设为 `[100, 200]`、`deposit.events_per_job` 设为 `50`），取自 `200 V` 第 `0` 个作业 `current` 节点的 `plots/current_1055.png`。
 
 ### 复用与重算
 

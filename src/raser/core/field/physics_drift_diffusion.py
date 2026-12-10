@@ -147,39 +147,57 @@ def CreateSiliconPotentialOnlyContact(device, region, contact, contact_type, is_
                          node_current_model="", edge_current_model="",)
 
 
-def CreateBernoulli (device, region):
-    '''
-    Creates the Bernoulli function for Scharfetter Gummel
-    '''
-    #### test for requisite models here
+def CreateBernoulli(device, region):
+    """Creates the Bernoulli function(s) for Scharfetter-Gummel.
+
+    When BandgapNarrowing [J] is present as a node model, symmetric band-edge
+    shifts (Delta E_c = -Delta E_g / 2, Delta E_v = +Delta E_g / 2) enter the
+    electron and hole driving terms with opposite signs so that J_n = J_p = 0
+    holds identically at zero-bias thermal equilibrium.
+    """
     EnsureEdgeFromNodeModelExists(device, region, "Potential")
-    vdiffstr="(Potential@n0 - Potential@n1)/Volt_thermal"
+    if InNodeModelList(device, region, "BandgapNarrowing"):
+        EnsureEdgeFromNodeModelExists(device, region, "BandgapNarrowing")
+        bgn_term = "0.5*(BandgapNarrowing@n0 - BandgapNarrowing@n1)/k_T"
+        for suffix, sign in (("n", "+"), ("p", "-")):
+            vdiff = f"vdiff_{suffix}"
+            bern = f"Bern01_{suffix}"
+            CreateEdgeModel(
+                device,
+                region,
+                vdiff,
+                f"(Potential@n0 - Potential@n1)/Volt_thermal {sign} {bgn_term}",
+            )
+            CreateEdgeModel(device, region, f"{vdiff}:Potential@n0", "Volt_thermal^(-1)")
+            CreateEdgeModel(device, region, f"{vdiff}:Potential@n1", f"-{vdiff}:Potential@n0")
+            CreateEdgeModel(device, region, bern, f"B({vdiff})")
+            CreateEdgeModel(device, region, f"{bern}:Potential@n0", f"dBdx({vdiff}) * {vdiff}:Potential@n0")
+            CreateEdgeModel(device, region, f"{bern}:Potential@n1", f"-{bern}:Potential@n0")
+        return
+    vdiffstr = "(Potential@n0 - Potential@n1)/Volt_thermal"
     CreateEdgeModel(device, region, "vdiff", vdiffstr)
-    CreateEdgeModel(device, region, "vdiff:Potential@n0",  "Volt_thermal^(-1)")
-    CreateEdgeModel(device, region, "vdiff:Potential@n1",  "-vdiff:Potential@n0")
-    CreateEdgeModel(device, region, "Bern01",              "B(vdiff)")
+    CreateEdgeModel(device, region, "vdiff:Potential@n0", "Volt_thermal^(-1)")
+    CreateEdgeModel(device, region, "vdiff:Potential@n1", "-vdiff:Potential@n0")
+    CreateEdgeModel(device, region, "Bern01", "B(vdiff)")
     CreateEdgeModel(device, region, "Bern01:Potential@n0", "dBdx(vdiff) * vdiff:Potential@n0")
     CreateEdgeModel(device, region, "Bern01:Potential@n1", "-Bern01:Potential@n0")
-    #identity of Bernoulli functions
-    # CreateEdgeModel(device, region, "Bern10",              "Bern01 + vdiff")
-    # CreateEdgeModel(device, region, "Bern10:Potential@n0", "Bern01:Potential@n0 + vdiff:Potential@n0")
-    # CreateEdgeModel(device, region, "Bern10:Potential@n1", "Bern01:Potential@n1 + vdiff:Potential@n1")
 
 
 def CreateElectronCurrent(device, region, mu_n):
-    '''
+    """
     Electron current
-    '''
+    """
     EnsureEdgeFromNodeModelExists(device, region, "Potential")
     EnsureEdgeFromNodeModelExists(device, region, "Electrons")
     EnsureEdgeFromNodeModelExists(device, region, "Holes")
-    # Make sure the bernoulli functions exist
-    if not InEdgeModelList(device, region, "Bern01"):
+    has_bgn = InNodeModelList(device, region, "BandgapNarrowing")
+    bern, vdiff = ("Bern01_n", "vdiff_n") if has_bgn else ("Bern01", "vdiff")
+    if not InEdgeModelList(device, region, bern):
         CreateBernoulli(device, region)
-    #### test for requisite models here
-    # Jn = "ElectronCharge*{0}*EdgeInverseLength*Volt_thermal*(Electrons@n1*Bern10 - Electrons@n0*Bern01)".format(mu_n)
-    Jn = "ElectronCharge*{0}*EdgeInverseLength*Volt_thermal*kahan3(Electrons@n1*Bern01,  Electrons@n1*vdiff,  -Electrons@n0*Bern01)".format(mu_n)
-    # Jn = "ElectronCharge*{0}*EdgeInverseLength*Volt_thermal*((Electrons@n1-Electrons@n0)*Bern01 +  Electrons@n1*vdiff)".format(mu_n)
+    Jn = (
+        f"ElectronCharge*{mu_n}*EdgeInverseLength*Volt_thermal*"
+        f"kahan3(Electrons@n1*{bern}, Electrons@n1*{vdiff}, -Electrons@n0*{bern})"
+    )
 
     CreateEdgeModel(device, region, "ElectronCurrent", Jn)
     for i in ("Electrons", "Potential", "Holes"):
@@ -187,18 +205,19 @@ def CreateElectronCurrent(device, region, mu_n):
 
 
 def CreateHoleCurrent(device, region, mu_p):
-    '''
+    """
     Hole current
-    '''
+    """
     EnsureEdgeFromNodeModelExists(device, region, "Potential")
     EnsureEdgeFromNodeModelExists(device, region, "Holes")
-    # Make sure the bernoulli functions exist
-    if not InEdgeModelList(device, region, "Bern01"):
+    has_bgn = InNodeModelList(device, region, "BandgapNarrowing")
+    bern, vdiff = ("Bern01_p", "vdiff_p") if has_bgn else ("Bern01", "vdiff")
+    if not InEdgeModelList(device, region, bern):
         CreateBernoulli(device, region)
-    ##### test for requisite models here
-    # Jp ="-ElectronCharge*{0}*EdgeInverseLength*Volt_thermal*(Holes@n1*Bern01 - Holes@n0*Bern10)".format(mu_p)
-    Jp ="-ElectronCharge*{0}*EdgeInverseLength*Volt_thermal*kahan3(Holes@n1*Bern01, -Holes@n0*Bern01, -Holes@n0*vdiff)".format(mu_p)
-    # Jp ="-ElectronCharge*{0}*EdgeInverseLength*Volt_thermal*((Holes@n1 - Holes@n0)*Bern01 - Holes@n0*vdiff)".format(mu_p)
+    Jp = (
+        f"-ElectronCharge*{mu_p}*EdgeInverseLength*Volt_thermal*"
+        f"kahan3(Holes@n1*{bern}, -Holes@n0*{bern}, -Holes@n0*{vdiff})"
+    )
     CreateEdgeModel(device, region, "HoleCurrent", Jp)
     for i in ("Holes", "Potential", "Electrons"):
         CreateEdgeModelDerivatives(device, region, "HoleCurrent", Jp, i)

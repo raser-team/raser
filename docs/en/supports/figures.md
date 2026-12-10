@@ -15,7 +15,7 @@ Figures drawn with ROOT save an extra `.root` copy containing the canvas itself,
 
 - A single panel is 6 × 4 inches, and its `.png` is 1200 × 800 pixels; a ROOT canvas is likewise 1200 × 800 pixels. When multiple panels are arranged side by side, each panel remains 6 × 4 inches and the full figure is scaled by rows and columns.
 - Sans-serif fonts: matplotlib uses the default DejaVu Sans, and ROOT uses Helvetica (font code 43, size in pixels). Axis titles are 12 pt; tick labels and legends are 10 pt.
-- Figures carry no overall suptitle; what a figure shows is described by its filename and the caption in the documentation. When multiple panels are arranged side by side, each panel may have a one-line subtitle naming only the quantity distinguishing the panels, such as `CFD 30%`.
+- Regular figures carry no overall title; what a figure shows is described by its filename and the caption in the documentation; single-object `--draw` figures (such as device, mesh, material, and amplifier-chain plots) carry a title starting with the object name. When multiple panels are arranged side by side, each panel may have a one-line subtitle naming only the quantity distinguishing the panels, such as `CFD 30%`.
 - Ticks point inward on all four sides; legends have no frame; ROOT does not draw statistics boxes.
 - Two-dimensional distributions use the viridis colormap (`kViridis` in ROOT).
 
@@ -80,7 +80,8 @@ When plotting several curves of the same kind in one figure: ordered curves (suc
 | Device field figures | `work/<device>/field/nodes/<node_id>/plots/` |
 | Per-point statistical plots | `plots/` inside that point's `analysis` node |
 | Cross-point trend plots | `<experiment>/analysis/` |
-| Front-end circuit schematic and impulse response | Circuit asset `work/<circuit>/plots/` |
+| Front-end circuit schematic and impulse response | `work/afe/<chain>/plots/` |
+| Curves of the material models | `work/model/<material>/plots/` |
 | Object-only figures from `raser <stage> --draw <object>` | `plots/` inside that object's folder, such as `work/<device>/plots/` |
 
 When inspecting figures by scan point, enter through the view `<experiment>/points/<point>/<stage>/<job>/plots/`, which points to the corresponding node in the table above; `field` and `analysis` have only one node per point, with views `<experiment>/points/<point>/field/plots/` and `<experiment>/points/<point>/analysis/plots/`.
@@ -106,7 +107,8 @@ Each stage draws at least the figures listed below. "Per-event" figures are draw
 | current | `charge_per_electrode_<event>` | Charge collected by each electrode in strip and pixel devices | Per event |
 | current | `collected_charge` | Total collected charge distribution across all events in this node | One per node |
 | readout | `waveform_<event>` | Top: input induced current; bottom: amplifier output voltage waveform (including noise) | Per event |
-| readout | `schematic`, `impulse_response` | Front-end circuit schematic and impulse response, saved into the circuit asset | One per circuit |
+| readout | `schematic`, `impulse_response` | Schematics of the parts of the front-end amplifier chain and its response to a $1\ \text{fC}$ impulse, drawn by `raser readout --draw` into `work/afe/<chain>/plots/` | One per amplifier chain |
+| readout | `network_layout`, `network_waveforms`, `network_sharing`, `network_schematic` | `raser readout --draw network` draws the resistive-layer layout and waveforms, plus charge sharing for a scan and a schematic for a small network | One set per network node |
 | digitizer | `samples_<event>` | Analog waveform overlaid with digitized samples | Per event |
 | trigger | `trigger_amplitude` | Amplitude distributions of recorded and discarded events, with the trigger threshold drawn | One per node |
 | reconstruction | `features_<event>` | Rising-edge section of the digital waveform, annotated with baseline, amplitude, ToA on the threshold line, and the CFD time of each fraction in `reconstruction.fractions` (drawn as points on the edge, labelled with the fraction) | Per event |

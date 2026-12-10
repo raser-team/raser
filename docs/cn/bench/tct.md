@@ -182,8 +182,12 @@ raser tct NJU-PiN
 
 ![NJU-PiN 激光注入二维载流子分布](../../images/tct/carriers-2d-NJU-PiN.png)
 
-`NJU-PiN` 在顶面紫外激光 `PIL037_top_SiC` 照射下由 `draw_nocarrier2D` 输出的过光轴 $x$-$z$ 面上初始电子-空穴对的体密度。
+`NJU-PiN` 在顶面紫外激光 `PIL037_top_SiC` 照射下过光轴 $x$-$z$ 面上初始电子-空穴对的体密度：体密度主要集中于 `x = 2500 μm` 的光轴两侧约 `±20 μm` 并向两侧逐渐减小，沿 `z` 贯穿 `0–100 μm`，最大约 `4.6 μm⁻³`。
+
+图由 `raser tct NJU-PiN` 画出（共享场未就绪时在作业前自动求解），是 `nodes/deposit/<节点号>/plots/pair_density.png`；示例不扫描，激光位置取示例配置里的 `fx_rel = 0.5`、`fy_rel = 0.5`、`fz_rel = 0.5`。
 
 ![NJU-PiN TCT 感应电流波形](../../images/tct/current-NJU-PiN.png)
 
-`NJU-PiN` 在 `tct` 测试中由 `write_laser_deposit_currents` 输出的读出电极电子分量、空穴分量与总感应电流波形。
+`NJU-PiN` 读出电极的电子分量、空穴分量与总感应电流，横轴 `Time [ns]`，纵轴 `Current [μA]`：总电流约 `1.05 ns` 达峰值约 `55 μA`，电子分量约 `1.9 ns` 收完，空穴分量拖尾到约 `3.8 ns`。
+
+图由同一次 `raser tct NJU-PiN` 经 `write_laser_deposit_currents` 画出，是 `nodes/current/<节点号>/plots/current_0.png`。

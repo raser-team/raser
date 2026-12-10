@@ -15,8 +15,8 @@ from raser.supports.paths import component_path
 DEVICE_LIBRARY = DEFAULT_COMPONENT_ROOT / "device"
 _DOCS = Path(__file__).resolve().parents[3] / "docs"
 COMPONENT_PAGES = (
-    (_DOCS / "cn" / "components" / "device.md", "24 个探测器组件"),
-    (_DOCS / "en" / "components" / "device.md", "24 detector components"),
+    (_DOCS / "cn" / "components" / "device.md", "22 个探测器组件"),
+    (_DOCS / "en" / "components" / "device.md", "22 detector components"),
 )
 
 
@@ -163,6 +163,42 @@ def test_a_material_outside_the_permittivity_table_keeps_its_model() -> None:
     assert device.mobility_model is None
 
 
+def test_bandgap_narrowing_defaults_and_validation_order() -> None:
+    # Default is None for unirradiated Si, SiC and Diamond; Schwandt auto-enables Slotboom.
+    assert Detector("HPK-Si-PiN").bandgap_narrowing is None
+    assert Detector("SICAR-1").bandgap_narrowing is None
+    assert Detector("Su2020-Diamond").bandgap_narrowing is None
+    assert Detector("ITk-md8").bandgap_narrowing == "Slotboom"
+    assert Detector("ITk-Si-strip").bandgap_narrowing == "Slotboom"
+    assert Detector("HPK-Si-PiN", {**_content(), "bandgap_narrowing": "Slotboom"}).bandgap_narrowing == "Slotboom"
+
+    # (1) Unknown value fails first.
+    with pytest.raises(ValueError, match="bandgap_narrowing must be null or one of"):
+        Detector("HPK-Si-PiN", {**_content(), "bandgap_narrowing": "Klaassen"})
+    with pytest.raises(ValueError, match="bandgap_narrowing must be null or one of"):
+        Detector("HPK-Si-PiN", {**_content(), "bandgap_narrowing": ["Slotboom"]})
+
+    # (2) Schwandt refuses explicit non-"Slotboom" (including explicit null) even when T < 250 K.
+    itk = json.loads(device_file("ITk-md8").read_text(encoding="utf-8"))
+    with pytest.raises(ValueError, match="Schwandt.*requires bandgap_narrowing='Slotboom'"):
+        Detector("ITk-md8", {**itk, "bandgap_narrowing": None, "temperature": 240.0})
+
+    # (3) Non-Si material refuses Slotboom.
+    sic = json.loads(device_file("SICAR-1").read_text(encoding="utf-8"))
+    with pytest.raises(ValueError, match="not supported for material 'SiC'"):
+        Detector("SICAR-1", {**sic, "bandgap_narrowing": "Slotboom"})
+
+    # (4) Effective Slotboom refuses T < 250 K and accepts T = 250 K.
+    assert Detector("HPK-Si-PiN", {**_content(), "bandgap_narrowing": "Slotboom", "temperature": 250.0}).bandgap_narrowing == "Slotboom"
+    with pytest.raises(ValueError, match="temperature >= 250.0 K"):
+        Detector("HPK-Si-PiN", {**_content(), "bandgap_narrowing": "Slotboom", "temperature": 249.9})
+    with pytest.raises(ValueError, match="temperature >= 250.0 K"):
+        Detector("ITk-md8", {**itk, "temperature": 240.0})
+    for bad_temp in ("nan", float("inf"), float("nan"), "300", True):
+        with pytest.raises(ValueError, match="finite numeric temperature"):
+            Detector("HPK-Si-PiN", {**_content(), "bandgap_narrowing": "Slotboom", "temperature": bad_temp})
+
+
 def test_every_device_file_in_the_library_parses_names_itself_and_builds() -> None:
     """Every component is a real detector: the file parses, `det_name` is the
     file stem so the name on the command line is the one in the file, no
@@ -202,6 +238,22 @@ def test_every_built_in_mesh_names_its_device_and_reaches_only_listed_regions() 
                     )
             checked += 1
     assert checked, "no built-in mesh was checked"
+
+
+def test_x1_mesh_covers_all_strips_but_only_the_central_32_are_read_out() -> None:
+    device = Detector("X1")
+    contacts = device.device_dict["mesh"]["2D_mesh"]["contact"]
+    strips = [contact for contact in contacts if contact["name"] != "bot"]
+    centres_um = [(contact["yl"] + contact["yh"]) * 5000 for contact in strips]
+    widths_um = [(contact["yh"] - contact["yl"]) * 10000 for contact in strips]
+    front_ends = [f"C{index:02}" for index in range(5, 37)]
+
+    assert centres_um == pytest.approx([(index + 0.5) * 76.2 for index in range(40)])
+    assert widths_um == pytest.approx([18.0] * 40)
+    assert device.read_ele_num == len(front_ends)
+    assert [contact["name"] for contact in device.read_out_contact] == front_ends
+    assert [contact["name"] for contact in strips[4:36]] == front_ends
+    assert device.voltage == -200
 
 
 def _component_names_in_page(page: Path, marker: str) -> list[str]:

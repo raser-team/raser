@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import shutil
 import sys
 from dataclasses import replace
@@ -612,7 +613,7 @@ def test_status_reads_a_run_with_the_slices_its_hits_chose(
     lines = status._lines(workflow_, root, {"det_name": "Pixel"})
     assert not any("out of date" in line for line in lines)
     assert [line.split()[0] for line in lines[1:]] == ["deposit", "reconstruction.dut", "reconstruction.ref"]
-    assert all(line.endswith("1/1 done") for line in lines[1:])
+    assert all(re.fullmatch(r"  \S+ +1/1 done  node [0-9a-f]+", line) for line in lines[1:]), lines
 
     ((point, values, jobs, others),) = workflow.jobs_of_points(root)
     assert (point, values, others) == ("default", {}, [])
@@ -631,7 +632,7 @@ def test_status_reads_a_run_with_the_slices_its_hits_chose(
     lines = status._lines(signal, root, {"det_name": None})
     assert not any("out of date" in line for line in lines)
     assert [line.split()[0] for line in lines[1:]] == ["deposit", "current", "reconstruction"]
-    assert all(line.endswith("1/1 done") for line in lines[1:])
+    assert all(re.fullmatch(r"  \S+ +1/1 done  node [0-9a-f]+", line) for line in lines[1:]), lines
 
     ((point, values, jobs, others),) = workflow.jobs_of_points(root)
     assert (point, values, others) == ("default", {}, [])
