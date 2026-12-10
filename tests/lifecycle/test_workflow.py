@@ -3117,12 +3117,14 @@ def test_a_waiting_command_is_started_again_in_its_own_project(
                         "command": ["toy", "b-PiN"],
                         "cwd": str(experiment),
                         "seed_folder": "seed_1",
+                        "generation": ".seed_1.20261210_120000_abcdef",
                         "project": str(experiment),
                     },
                     {
                         "command": ["toy", "b-PiN"],
                         "cwd": str(experiment),
                         "seed_folder": "seed_1",
+                        "generation": ".seed_1.20261210_120000_abcdef",
                         "project": None,
                     },
                 ]
@@ -3176,8 +3178,8 @@ def test_a_command_added_while_a_job_takes_another_off_the_waiting_list_stays_on
 ) -> None:
     folder = tmp_path / "field"
     folder.mkdir()
-    done_one = {"command": ["toy", "a"], "cwd": str(tmp_path), "seed_folder": None, "project": None}
-    new_one = {"command": ["toy", "b"], "cwd": str(tmp_path), "seed_folder": None, "project": None}
+    done_one = {"command": ["toy", "a"], "cwd": str(tmp_path), "seed_folder": None, "generation": None, "project": None}
+    new_one = {"command": ["toy", "b"], "cwd": str(tmp_path), "seed_folder": None, "generation": None, "project": None}
     workflow_module._write(folder / "run.json", {"waiting": [done_one]})
     monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
     monkeypatch.delenv("RASER_RESUBMIT_DEPTH", raising=False)
@@ -3249,8 +3251,8 @@ def test_stale_rerun_record_does_not_revive_drained_waiter_or_drop_new_one(
 ) -> None:
     folder = tmp_path / "field"
     folder.mkdir()
-    entry_a = {"command": ["wait-a"], "cwd": str(tmp_path), "seed_folder": None, "project": None}
-    entry_b = {"command": ["wait-b"], "cwd": str(tmp_path), "seed_folder": None, "project": None}
+    entry_a = {"command": ["wait-a"], "cwd": str(tmp_path), "seed_folder": None, "generation": None, "project": None}
+    entry_b = {"command": ["wait-b"], "cwd": str(tmp_path), "seed_folder": None, "generation": None, "project": None}
     workflow_module._write_record(folder, {"jobs": 1}, entry_a)
     old_snapshot = workflow_module._read(folder / "run.json")
 

@@ -160,6 +160,7 @@ $$\text{seed}_{\text{slice}} = 1 + \left(\operatorname{SeedSequence}\!\left(\tex
    - 单扫描点且省略 `-s`、不加 `-b`：在当前进程经 `_logged` 将 Python 标准输出与标准错误同步写入日志并直接执行 `_run_job`；
    - 多扫描点且省略 `-s`、不加 `-b`：调用 `_own_process` 为每个扫描点启动独立子进程 `jobs._run_local_job`；
    - 传入 `-s` 或 `-b`：调用 `jobs.run_indexed_jobs` 使用本地进程池并行运行或打包提交到集群调度器（启用 `RASER_SUBMIT_QUEUE` 时打印 `the jobs go to the queue the host submits: a job that waits for others is not started again by itself; run the command again when those are done`）。
+   - 另起进程的作业命令都带 `--generation <代>`，即这次运行的那一代。作业开始时若 `run.json` 已不是这一代的（同一种子标签的新命令接过了这个运行目录），或这一代的参数表在这个点没有这个作业号，就打印 `job <作业号> of <运行目录> was started for <代> and is no job of it there now (run.json is of <代>): another command of the seed label took it over; the job does nothing` 后退出，不跑环节、不写视图、也不再拉起命令；作业跑的过程中 `run.json` 被新命令接过时，它写完自己的节点后同样不拉起任何命令，新运行由它自己的作业拉起。
 
 ### 随机种子播种、命名随机流与集群自动续跑
 
@@ -174,7 +175,7 @@ $$\text{seed}_{\text{slice}} = 1 + \left(\operatorname{SeedSequence}\!\left(\tex
 
      其中 $\text{seed}_{\text{stream}}(name)$ 为传入 `ROOT.TRandom3` 的正整数种子（无量纲，取值范围 $[1, 2^{31}-1]$），`_job_seed` 为当前整数种子（无量纲），`name` 为随机流名称字符串。构造 `_streams[name] = ROOT.TRandom3(seed)` 存入缓存并返回。
 3. **集群作业完成后自动重新拉起命令（`_start_again`、`_run_again`）**：当环境变量 `RASER_CLUSTER_JOB` 非空且本次作业完成了新的计算进展时，读取当前递归深度 `depth = int(os.environ.get("RASER_RESUBMIT_DEPTH", "0"))`：
-   - 先遍历等待当前共享结果的外部命令列表：若 `depth >= _WAITING_DEPTH`（`8` 层），打印 `not starting raser <命令>: <深度> starts deep`；否则调用 `_run_again` 拉起该外部命令，成功后将其从等待列表移除；
+   - 先遍历等待当前共享结果的外部命令列表：没有 `generation` 键的等待项是旧版本写下的，拉起它会新建一代，所以只打印 `not starting raser <命令>: it waits from before the generations of the views; run it again`，留在列表里不动；其余的，若 `depth >= _WAITING_DEPTH`（`8` 层），打印 `not starting raser <命令>: <深度> starts deep`；否则调用 `_run_again` 拉起该外部命令，成功后将其从等待列表移除；
    - 再检查本实验待续跑命令（未启用 `RASER_SUBMIT_QUEUE` 时记录）：若 `depth` 已达到链的片数，打印 `not starting the command again: <深度> starts deep, ...` 并返回；否则调用 `_run_again` 重新拉起本实验命令以提交等待上游完成的下游作业；
    - `_run_again(words, cwd, depth)` 打印 `starting the command again: raser <命令>`，将子进程环境变量 `RASER_RESUBMIT_DEPTH` 设为 `str(depth + 1)`，在 `cwd` 下最多尝试 `_STARTS = 4` 次（相邻两次间隔 `time.sleep(_PAUSE)` 即 `30` $\text{s}$）；任一次返回码为 `0` 即返回 `True`，`4` 次均失败则打印 `the command did not start again in 4 tries: give it again when the jobs it waits for are done` 并返回 `False`。
 

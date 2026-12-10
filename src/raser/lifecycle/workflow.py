@@ -1698,6 +1698,10 @@ def _start(workflow, kwargs, folder, left, alone) -> None:
         tail += workflow.command(kwargs)
     if kwargs.get("job_slices"):
         tail += ["--job-slices", kwargs["job_slices"]]
+    # A job is of the generation of the run that started it: run.json may be
+    # another run's by the time a job waiting in the queue starts.
+    if generation := _read(Path(folder) / "run.json").get("generation"):
+        tail += ["--generation", generation]
     if single:  # one point among several: a process of its own, as on the cluster
         _own_process(workflow, kwargs, [*kwargs["_entry_command_prefix"], *tail, "--job-dir", str(folder)])
         return
@@ -1786,11 +1790,29 @@ def _run_job(workflow, kwargs):
 
 def _run_one_job(workflow, kwargs, folder, index):
     record = _read(folder / "run.json")
+    root = experiment_of(folder, workflow.seeds)
+    if (given := kwargs.get("generation")) and not _of_generation(record, root, index, given):
+        print(
+            f"job {index} of {folder} was started for {given} and is no job of it there now (run.json is of "
+            f"{record.get('generation')}): another command of the seed label took it over; the job does nothing"
+        )
+        return
     # A job of a process of its own runs the stages the run's settings chose.
     workflow = of_run(workflow, record["options"])
-    root = experiment_of(folder, workflow.seeds)
     with project_root_context(active_project_root(workflow, root, kwargs)):
         _run_one_job_in_project(workflow, kwargs, folder, index, record, root)
+
+
+def _of_generation(record, root, index, generation) -> bool:
+    """Whether job `index` of the run `record` is a job of `generation`:
+    the record is of that run, and the table of the generation lists the
+    job for the point of the record."""
+    if record.get("generation") != generation:
+        return False
+    if record.get("view") is None:
+        return True
+    row = _table(root, generation).get(record["view"], {})
+    return any(isinstance(listed, list) and index < len(listed) for listed in row.get("nodes", {}).values())
 
 
 def _run_one_job_in_project(workflow, kwargs, folder, index, record, root):
@@ -1913,10 +1935,10 @@ def _run_one_job_in_project(workflow, kwargs, folder, index, record, root):
         _submitted(folder, index, name).unlink(missing_ok=True)
     print(f"{JOB_ENDED}: {','.join(wanted)}")
     # The run.json there is now: a newer command of the seed label may have
-    # taken it over; the jobs it waits for are its own to start.
+    # taken it over; its own jobs start it again, not this one.
     current = _read(folder / "run.json")
     if generation and current.get("generation") != generation:
-        _start_again(workflow, current, folder, progress=bool(now - marked))
+        print(f"{folder}: {current.get('generation')} took the run over while this job ran: it starts no command")
         return
     if generation and not generation_active(root, generation):
         print(f"{root}: {generation} is no longer the run of its seed label: its views are left as they are")
@@ -2405,7 +2427,10 @@ def _start_again(workflow, record, folder, progress) -> None:
     # they start counts its own depth from here.
     for entry in _read(folder / "run.json").get("waiting", []):
         words = _resume_words(entry["command"], entry["seed_folder"], entry.get("generation"))
-        if depth >= _WAITING_DEPTH:
+        if "generation" not in entry:
+            # written by an older version: started again, it would make a new generation
+            print(f"not starting raser {' '.join(words)}: it waits from before the generations of the views; run it again")
+        elif depth >= _WAITING_DEPTH:
             print(f"not starting raser {' '.join(words)}: {depth} starts deep")
         elif _run_again(words, entry["cwd"], depth, entry.get("project")):
             held = _lock(_waiting_lock(folder), f"the waiting list of {folder}", wait=True)

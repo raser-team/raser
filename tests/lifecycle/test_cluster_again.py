@@ -209,7 +209,13 @@ def test_the_seed_of_a_timestamp_folder_comes_from_this_experiment_and_not_one_i
 
 
 FIELD = Workflow(name="shared", job=lambda options: None, device=False, seeds=False)
-WAITER = {"command": ["-b", "signal", "D", "-s", "2"], "cwd": "/work", "seed_folder": "2026_1118_120000"}
+WAITER = {
+    "command": ["-b", "signal", "D", "-s", "2"],
+    "cwd": "/work",
+    "seed_folder": "2026_1118_120000",
+    "generation": ".2026_1118_120000.20261118_120000_abcdef",
+}
+GOING_ON = ["--seed-folder", "2026_1118_120000", "--generation", ".2026_1118_120000.20261118_120000_abcdef"]
 
 
 def _field_kwargs(**given: Any) -> dict[str, Any]:
@@ -250,7 +256,7 @@ def test_a_shared_job_done_starts_the_commands_that_wait_for_it_and_not_itself(
     if fails:
         assert started == [] and waiting == [WAITER]  # the next solve still has them
     else:
-        assert started == [([*WAITER["command"], "--seed-folder", WAITER["seed_folder"]], "/work")]
+        assert started == [([*WAITER["command"], *GOING_ON], "/work")]
         assert waiting == []
 
 
@@ -262,7 +268,7 @@ def test_status_names_the_commands_that_wait_for_a_shared_job(cluster: dict[str,
 
     lines = status._folder_lines(FIELD, tmp_path / "shared" / "runs" / "default", record, None, None)
 
-    assert "  waited for by: (in /work) raser -b signal D -s 2 --seed-folder 2026_1118_120000" in lines
+    assert "  waited for by: (in /work) raser -b signal D -s 2 " + " ".join(GOING_ON) in lines
 
 
 def test_a_seed_folder_whose_jobs_all_wait_records_the_command_that_goes_on_in_it(
@@ -292,7 +298,7 @@ def _tree(place: Path) -> dict[str, str]:
     return found
 
 
-def test_a_late_job_of_a_run_a_newer_command_took_over_links_nothing_and_starts_only_the_newer_run(
+def test_a_late_job_of_a_run_a_newer_command_took_over_links_nothing_and_starts_nothing(
     cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     folder, points = cluster["folder"], tmp_path / "toy" / "points"
@@ -316,8 +322,7 @@ def test_a_late_job_of_a_run_a_newer_command_took_over_links_nothing_and_starts_
 
     assert {name: _tree(points / name) for name in trees} == trees  # neither generation got a link of it
     assert not os.path.lexists(points / "latest")
-    # the command started again is the newer one, in its own generation
-    assert started == [["-b", "toy", "-s", "2", "--seed", "1", "--seed-folder", "seed_1", "--generation", newer, "2"]]
+    assert started == []  # the jobs of the newer run start it again
 
 
 def test_on_the_cluster_the_job_that_ends_last_publishes_the_run_and_an_earlier_one_does_not(
@@ -380,3 +385,76 @@ def test_two_jobs_on_the_cluster_that_end_together_publish_the_run_once_both_are
     assert failures == []
     assert published == [True, True]  # neither gave up
     assert os.readlink(points / "latest") == generation
+
+
+def test_a_job_is_submitted_for_the_generation_of_its_run(cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    commands: list[list[str]] = []
+
+    def main(destination: Any, command: Any, mem: Any, is_test: bool = False) -> SimpleNamespace:
+        commands.append(list(command))
+        return SimpleNamespace(job_id="100")
+
+    monkeypatch.setattr(scheduler, "main", main)
+    execute(TOY, _kwargs())
+    generation = json.loads((cluster["folder"] / "run.json").read_text())["generation"]
+
+    assert len(commands) == 2
+    assert all(command[command.index("--generation") + 1] == generation for command in commands)
+
+
+@pytest.mark.parametrize("jobs", [1, 2])
+def test_a_queued_job_that_starts_after_a_newer_command_of_its_label_does_nothing(
+    cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str], jobs: int
+) -> None:
+    # job 1 of a run of two jobs waits in the queue; the same seed label runs
+    # again with `jobs` jobs, and that run is published before job 1 starts
+    folder, points = cluster["folder"], tmp_path / "toy" / "points"
+    execute(TOY, _kwargs())
+    older = json.loads((folder / "run.json").read_text())["generation"]
+    execute(TOY, _kwargs(jobs=jobs, _argv=["-b", "toy", "-s", str(jobs), "--seed", "1"]))
+    newer = json.loads((folder / "run.json").read_text())["generation"]
+    monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
+    started: list[Any] = []
+    monkeypatch.setattr(workflow.subprocess, "run", lambda words, **kwargs: started.append(words))
+    for index in range(jobs):
+        workflow._run_job(TOY, {"job_dir": str(folder), "job_index": index, "job_slices": "first,second", "generation": newer})
+    assert os.readlink(points / "latest") == newer
+    trees = {name: _tree(points / name) for name in (older, newer) if (points / name).is_dir()}
+    started.clear()
+
+    workflow._run_job(TOY, {"job_dir": str(folder), "job_index": 1, "job_slices": "first,second", "generation": older})
+
+    assert "the job does nothing" in capsys.readouterr().out
+    assert {name: _tree(points / name) for name in trees} == trees
+    assert os.readlink(points / "latest") == newer
+    assert started == []
+    assert sorted(os.listdir(points / "latest" / "default" / "second")) == [str(index) for index in range(jobs)]
+
+
+def test_a_job_the_table_of_its_generation_does_not_list_does_nothing(
+    cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    folder, points = cluster["folder"], tmp_path / "toy" / "points"
+    execute(TOY, _kwargs(jobs=1, _argv=["-b", "toy", "-s", "1", "--seed", "1"]))
+    generation = json.loads((folder / "run.json").read_text())["generation"]
+    monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
+    monkeypatch.setattr(workflow.subprocess, "run", lambda words, **kwargs: pytest.fail("started a command"))
+    before = _tree(points / generation)
+
+    workflow._run_job(TOY, {"job_dir": str(folder), "job_index": 1, "job_slices": "first,second", "generation": generation})
+
+    assert _tree(points / generation) == before
+    assert not workflow._done(folder, 1).exists()
+
+
+def test_a_command_that_waits_from_before_the_generations_is_not_started(
+    cluster: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    older = {key: value for key, value in WAITER.items() if key != "generation"}
+    execute(FIELD, _field_kwargs(_waiting=older))
+    monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
+    monkeypatch.setattr(workflow.subprocess, "run", lambda words, **kwargs: pytest.fail("started a command"))
+
+    workflow._run_job(FIELD, {"job_dir": str(tmp_path / "shared" / "runs" / "default"), "job_index": 0})
+
+    assert "it waits from before the generations of the views; run it again" in capsys.readouterr().out
