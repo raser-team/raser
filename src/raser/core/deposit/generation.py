@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
-from typing import cast
 
 
 def asked(events: int | None, generated: int | None, limit: int) -> None:
@@ -39,11 +38,14 @@ def generation(
     if generated is not None:
         yield from range(int(generated))
         return
-    # asked() has refused a call with neither count, so `events` is an int here.
-    target = cast(int, events)
+    # asked() has refused a call with neither count, so `events` is not None;
+    # it validated both counts by int(), which is also how they are counted.
+    assert events is not None
+    target = int(events)
+    cap = int(limit)
     number = 0
     while recorded() < target:
-        if number >= limit:
+        if number >= cap:
             raise too_few(target, recorded(), number)
         yield number
         number += 1
