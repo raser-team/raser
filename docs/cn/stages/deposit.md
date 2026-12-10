@@ -199,7 +199,7 @@ raser dep work/my-PiN/signal -g4_vis --g4-vis-driver TSG_OFFSCREEN
 | `-g4_vis` | `False` | 无 | 仅用于当次运行的命令行布尔开关；开启后只做 Geant4 几何与径迹可视化，传入的事例数取 `deposit.events_per_job` 或 `deposit.generated_per_job` 的值并按生成事例运行，完成后退出作业 |
 | `--g4-vis-driver` | `"TSG_QT_GLES"` | 无 | 仅用于当次运行、配合 `-g4_vis` 使用的 Geant4 可视化驱动名；驱动名为 `"TSG"`、`"TSG_FILE"` 或 `"TSG_OFFSCREEN"`（不区分大小写）时直接导出 PNG 图像后退出，`"TSG_QT_GLES"`、`"OGL"` 等带窗口驱动打开可拖动旋转的交互窗口，关窗后退出 |
 
-实验是 project 里的 Python 类时，可以在类里给出 `observers` 与 `primaries`，由 `deposit` 环节传给 `simulate_deposits`（见 [能量沉积与电离（`core/deposit`）](../core/deposit.md#实验脚本的入口)）；怎么写在实验类里见 [实验、扫描点与种子](../lifecycle/experiments.md)。实验类里给了 `observers` 或 `primaries` 时，定义它们的 Python 文件的内容摘要算进 `deposit` 节点的指纹，改了这些函数就得到新的节点。
+`deposit` 环节目前不从实验类读取或转发 `observers`，也不把回调文件的内容摘要纳入 `deposit` 节点的指纹。实验脚本若需使用 `observers`（例如 `WatchedEnergy`、`PrimaryStart`），需直接调用核心入口 `simulate_deposits` 或 `write_simulated_deposits`（见 [能量沉积与电离（`core/deposit`）](../core/deposit.md#实验脚本的入口)）；观察者的写法见该页“实验脚本的入口”一节。
 
 各选项在配置或运行出错时触发的终端报错如下：
 
