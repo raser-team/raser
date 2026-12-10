@@ -24,7 +24,6 @@ import devsim
 
 from raser.core.model.constants import BOLTZMANN_J_PER_K
 from raser.core.model.constants import ELEMENTARY_CHARGE_C
-from raser.core.model.hemt_material_params import resolve_hemt_material_values
 
 from . import model_create
 from .create_mesh import DevsimMesh
@@ -300,7 +299,6 @@ def run_hemt_transport(detector, kwargs, paras):
     if "doping" not in raw:
         raise KeyError("doping")
     validate_hemt_doping(raw["doping"])
-    resolve_hemt_material_values(raw)
     if not hp["ga_face"] or not hp["pseudomorphic_barrier"]:
         raise NotImplementedError("HEMT_TRANSPORT_V1 currently assumes a Ga-face pseudomorphic barrier")
     if "2D_mesh" not in raw.get("mesh", {}):

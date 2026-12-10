@@ -151,20 +151,17 @@ def find(settings, device):
         # "field" in its file, does not say which it was solved with.
         if settings["imported"] is None and "field" not in read["keys"]:
             continue
-        if settings["imported"] is None and not _models_recorded(read, device):
+        if settings["imported"] is None and not _models_recorded(read):
             continue
         if not changed(read, my_d):
             return path.parent
     return None
 
 
-def _models_recorded(read, device):
+def _models_recorded(read):
     """Whether a solved node says which mobility and bandgap narrowing models
-    it was solved with: a DEVSIM node solved before the solve took them from
-    the device does not. The HEMT solve has its own transport and reads
-    neither."""
-    if device.get("hemt_physics", {}).get("transport_model") == "drift_diffusion_v1":
-        return True
+    it was solved with: a node solved before the solve took them from the
+    device does not."""
     attributes = read.get("attributes", {})
     return "mobility_model" in attributes and "bandgap_narrowing" in attributes
 
@@ -474,7 +471,7 @@ def outdated(old, record):
             return "another bandgap_narrowing"
         return None  # nothing was solved yet
     is_imported = record.get("settings", {}).get("imported") is not None
-    if not is_imported and not _models_recorded(old["read"], device):
+    if not is_imported and not _models_recorded(old["read"]):
         return "the field was solved before mobility_model or bandgap_narrowing was recorded"
     differing = changed(old["read"], my_d)
     return "the device has another " + ", ".join(differing) if differing else None

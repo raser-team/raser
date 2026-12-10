@@ -98,7 +98,7 @@ A `Detector` instance provides the following on-demand properties and methods at
 ### Module and Function Responsibilities
 
 - `__init__.py`: package docstring file.
-- `build_device.py`: implements device JSON path resolution `device_file`, JSON loader `device_json`, and the detector data structure `Detector` (including construction validation, electrode-layout properties `is_strip` and `is_pixel`, single-electrode area calculation `_readout_area_um2`, cached junction capacitance property `capacitance`, and external file resolution method `file`).
+- `build_device.py`: implements device JSON path resolution `device_file`, JSON loader `device_json`, and the detector data structure `Detector` (including construction validation, electrode-layout properties `is_strip` and `is_pixel`, single-electrode area calculation `_readout_area_um2`, cached junction capacitance property `capacitance`, cached HEMT material values `material_values`, and external file resolution method `file`).
 - `draw.py`: the entry of `raser device --draw` and its two figures. `doping_at` evaluates the DEVSIM doping expressions of the device file on numpy arrays; it reads numbers, the four operations and powers, comparisons, `&&`, `||`, `!` and the functions `step`, `ifelse`, `exp`, `log`, `sqrt`, `abs`, `erf`, `erfc`, `min`, `max`, `pow`, and stops with an error naming any other name; `strip_bands_um` gives the lateral extent of the read-out electrodes, `doping_profile` and `doping_section` the profile along the depth and the section of one period, and `geometry` and `doping` draw.
 
 ### Core Data Structures
@@ -124,6 +124,7 @@ A `Detector` instance provides the following on-demand properties and methods at
 | `avalanche_model` | `str \| None` | None | Impact ionization multiplication model name; the material's default already put in when `has_avalanche` is true |
 | `has_avalanche` | `bool` | None | `bool(enable_gain)` |
 | `capacitance` | `float \| None` | $\text{pF}$ | Single-electrode junction capacitance (explicit value, parallel-plate estimate, or `None` for 3D models) |
+| `material_values` | `dict` | each value in its own unit | For a device of `raser hemt`, the material values computed on first read by `resolve_hemt_material_values` of [`core/model`](model.md) and cached; the field node records their hash, so the field is out of date when the model gives other values, see [`apps/hemt`](../apps/hemt.md#the-hemt-branch-of-the-field-solve) |
 | `file(name)` | `Path` | None | Resolves the absolute path of an auxiliary file referenced by the device JSON and verifies it exists |
 
 ## Interface

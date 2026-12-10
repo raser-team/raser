@@ -196,7 +196,7 @@ def test_a_node_is_the_field_of_the_solver_settings_it_was_solved_with(project: 
 
 # Deliberate change: find without the rule for the DEVSIM nodes that did not
 # note the mobility model (the `"mobility_model" not in read["attributes"]`
-# test left out), or with it for TCAD imports or the HEMT transport solve too.
+# test left out), or with it for TCAD imports too.
 def test_a_devsim_node_is_the_field_of_the_mobility_model_it_was_solved_with(project: Path) -> None:
     selberherr = _device()
     reggiani = {**selberherr, "mobility_model": "Reggiani"}
@@ -220,12 +220,14 @@ def test_a_devsim_node_is_the_field_of_the_mobility_model_it_was_solved_with(pro
     tcad = nodes.finish(part)
     assert field.find(imported, selberherr) == tcad
 
-    # nor does the HEMT transport solve
+    # a HEMT transport node is no exception: one that did not note them is not taken
     hemt = device_json("AlGaN_GaN_HEMT_TRANSPORT_V1")
     reading = Reading(Detector(hemt["det_name"], hemt))
     reading.device_dict.get("hemt_physics", {}).get("transport_model")
     reading.device_dict.get("field", {}).get("solver")
-    assert "mobility_model" not in reading.read["attributes"]
+    _node(project, hemt, read=json.loads(json.dumps(reading.read)))
+    assert field.find(_settings(hemt), hemt) is None
+    reading.mobility_model, reading.bandgap_narrowing
     hemt_node = _node(project, hemt, read=reading.read)
     assert field.find(_settings(hemt), hemt) == hemt_node
 

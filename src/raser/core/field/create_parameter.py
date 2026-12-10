@@ -9,7 +9,6 @@ from raser.core.model.constants import BOLTZMANN_J_PER_K
 from raser.core.model.constants import ELEMENTARY_CHARGE_C
 from raser.core.model.constants import VACUUM_PERMITTIVITY_F_PER_CM
 from raser.core.model.hemt_material_params import hemt_region_parameters
-from raser.core.model.hemt_material_params import resolve_hemt_material_values
 from raser.core.model.material import RELATIVE_PERMITTIVITY
 from raser.core.model.recombination import SRH_LIFETIME, TAT_SATURATION_FIELD
 
@@ -139,7 +138,8 @@ def delete_init(device, region):
     devsim.delete_node_model(device=device, region=region, name="IntrinsicCharge:Potential")
 
 def _initialize_hemt_materials(detector, device):
-    temperature, values = resolve_hemt_material_values(detector.device_dict)
+    values = detector.material_values
+    temperature = float(detector.device_dict["temperature"])
     materials = {
         region: devsim.get_material(device=device, region=region)
         for region in devsim.get_region_list(device=device)

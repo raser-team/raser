@@ -98,7 +98,7 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 ### 模块与函数分工
 
 - `__init__.py`：包说明文件。
-- `build_device.py`：实现器件 JSON 路径定位函数 `device_file`、JSON 读取函数 `device_json` 以及探测器数据结构 `Detector`（含构造校验、电极布局判断属性 `is_strip` 与 `is_pixel`、单电极面积计算 `_readout_area_um2`、缓存结电容属性 `capacitance`与外部文件解析方法 `file`）。
+- `build_device.py`：实现器件 JSON 路径定位函数 `device_file`、JSON 读取函数 `device_json` 以及探测器数据结构 `Detector`（含构造校验、电极布局判断属性 `is_strip` 与 `is_pixel`、单电极面积计算 `_readout_area_um2`、缓存结电容属性 `capacitance`、缓存的 HEMT 材料取值 `material_values` 与外部文件解析方法 `file`）。
 - `draw.py`：`raser device --draw` 的入口与两张图。`doping_at` 在 numpy 数组上求器件文件里的 DEVSIM 掺杂表达式，认得数字、四则与乘方、比较、`&&`、`||`、`!` 和函数 `step`、`ifelse`、`exp`、`log`、`sqrt`、`abs`、`erf`、`erfc`、`min`、`max`、`pow`，遇到别的名字报错并指名；`strip_bands_um` 取读出电极的横向范围，`doping_profile`、`doping_section` 取一维剖面和一个周期的截面，`geometry`、`doping` 画图。
 
 ### 核心数据结构
@@ -124,6 +124,7 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 | `avalanche_model` | `str \| None` | 无 | 碰撞电离倍增模型名称；`has_avalanche` 为真时已换成材料缺省模型 |
 | `has_avalanche` | `bool` | 无 | `bool(enable_gain)` |
 | `capacitance` | `float \| None` | $\text{pF}$ | 单个读出电极结电容（直接指定值、平行板估算值，或 3D 模型返回 `None`） |
+| `material_values` | `dict` | 各项自带单位 | `raser hemt` 器件首次读取时由 [`core/model`](model.md) 的 `resolve_hemt_material_values` 算出并缓存的材料取值；场节点记下它的哈希，模型给出的值变了，场就过期，见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支) |
 | `file(name)` | `Path` | 无 | 解析器件 JSON 引用的附属文件绝对路径并校验文件存在 |
 
 ## 接口

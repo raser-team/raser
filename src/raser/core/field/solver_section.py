@@ -232,6 +232,7 @@ def build(kwargs, write=True):
         "parameter" in MyDetector.device_dict
         MyDetector.dimension, MyDetector.temperature, MyDetector.device, MyDetector.region
         MyDetector.p_x, MyDetector.det_name
+        MyDetector.material_values, MyDetector.mobility_model, MyDetector.bandgap_narrowing
         mesh_axes(MyDetector)
         return SimpleNamespace(MyDetector=MyDetector, paras=paras, hemt=True)
     if kwargs.get("own"):

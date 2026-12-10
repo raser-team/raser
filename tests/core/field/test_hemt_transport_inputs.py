@@ -200,6 +200,7 @@ def test_hemt_materials_write_every_region_parameter_with_the_2018_si_constants(
         detector = types.SimpleNamespace(
             device_dict={**settings, "U_const": 0},
             device=device,
+            material_values=values,
         )
         create_parameter(detector, device, device)
 
@@ -309,15 +310,6 @@ def _run_transport(settings: dict, tmp_path, monkeypatch):
         },
         {},
     )
-
-
-@pytest.mark.devsim
-def test_the_transport_entry_refuses_a_non_boolean_ga_face_before_building_the_mesh(
-    tmp_path, monkeypatch
-) -> None:
-    for value in (0, "", None, "false"):
-        with pytest.raises(TypeError, match="ga_face"):
-            _run_transport(_transport_device(ga_face=value), tmp_path, monkeypatch)
 
 
 @pytest.mark.devsim

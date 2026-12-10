@@ -5,9 +5,11 @@ import json
 
 import pytest
 
-from raser.core.device.build_device import device_json
+from raser.core.device import build_device
+from raser.core.device.build_device import Detector, device_json
 from raser.core.field import solver_section
 from raser.core.field import hemt_solver_2d_transport_v1
+from raser.core.field.reading import changed
 from raser.core.field.hemt_plots import interface_sheet_density
 from raser.lifecycle.nodes import node_of
 
@@ -74,6 +76,26 @@ def test_a_frequency_the_hemt_does_not_read_leaves_the_node(
     after["frequency"] = 2000.0
 
     assert _node_number(after) == _node_number(before)
+
+
+def test_material_values_the_model_gives_otherwise_put_the_field_out_of_date(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    kwargs = _kwargs(DEVICE, _files={"device": device_json(DEVICE)})
+    read = solver_section.read_of(kwargs)["read"]
+    assert changed(read, Detector(DEVICE, device_json(DEVICE))) == []
+
+    # The same device file, with core/model giving GaN another permittivity.
+    model = build_device.resolve_hemt_material_values
+
+    def other_model(device_dict):
+        temperature, values = model(device_dict)
+        return temperature, {**values, "eps_GaN": values["eps_GaN"] + 0.1}
+
+    monkeypatch.setattr(build_device, "resolve_hemt_material_values", other_model)
+
+    assert changed(read, Detector(DEVICE, device_json(DEVICE))) == ["material_values"]
 
 
 def test_a_hemt_solve_that_reads_more_than_its_build_is_an_error(

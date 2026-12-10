@@ -19,6 +19,7 @@ from typing import Any
 
 from ..model.band_structure import BANDGAP_NARROWING, SLOTBOOM_MIN_TEMPERATURE_K
 from ..model.constants import VACUUM_PERMITTIVITY_F_PER_M
+from ..model.hemt_material_params import resolve_hemt_material_values
 from ..model.material import Material, RELATIVE_PERMITTIVITY
 from raser.supports.paths import component_file_path
 from raser.supports.paths import project_of
@@ -326,6 +327,13 @@ class Detector:
             / (depletion_depth * 1e-6)
         )
         return capacitance_f * 1e12
+
+    @cached_property
+    def material_values(self):
+        """The AlGaN/GaN material values a HEMT drift_diffusion_v1 solve
+        takes from core/model for this device, so that a field noting them
+        is out of date when the model gives others."""
+        return resolve_hemt_material_values(self.device_dict)[1]
 
     def file(self, name):
         """A file the device json names, beside the json unless its path is absolute."""
