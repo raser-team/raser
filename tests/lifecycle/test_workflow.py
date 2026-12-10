@@ -4223,3 +4223,20 @@ def test_a_file_system_that_cannot_lock_stops_every_writer_of_the_views(
     assert ran == []  # refused before any job
     assert os.readlink(experiment / "points" / "latest") == latest
     assert not os.path.lexists(experiment / "points" / latest / "default" / "deposits" / "1")
+
+
+def test_a_run_without_seed_never_takes_the_label_of_a_running_one(tmp_path, monkeypatch):
+    monkeypatch.setattr(workflow_module.time, "strftime", lambda form, *rest: "2026_1210_120000")
+    monkeypatch.setattr(workflow_module.secrets, "token_hex", lambda size=None: "ab" * (size or 2))
+    first = workflow_module._new_label(tmp_path)
+    generation = workflow_module._new_generation(tmp_path, first)
+
+    second = workflow_module._new_label(tmp_path)
+    workflow_module._new_generation(tmp_path, second)
+    (tmp_path / "runs" / "p").mkdir(parents=True)
+    (tmp_path / "runs" / "p" / f".{first}_3.lock").touch()
+    third = workflow_module._new_label(tmp_path)
+
+    assert first == "2026_1210_120000_abab"
+    assert (second, third) == (f"{first}_2", f"{first}_4")
+    assert workflow_module.generation_active(tmp_path, generation)

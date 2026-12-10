@@ -1956,11 +1956,22 @@ def run_folder(root, point, label="") -> Path:
 
 def _new_label(root) -> str:
     """The label of a run given no --seed: the time it starts and a random
-    suffix, one that no point of the experiment holds a run folder of."""
-    while True:
-        label = f"{time.strftime('%Y_%m%d_%H%M%S')}_{secrets.token_hex(2)}"
-        if not any((Path(root) / RUNS).glob(f"*/{label}")):
-            return label
+    suffix, and a number after it when that is taken. A label is taken when
+    a point of the experiment has a run folder of it or its lock, or the
+    views have its pointer points/.<label>: a command makes the lock and the
+    pointer before it lets go of the lock of the config, under which this
+    is called, so two commands never take the same label."""
+    root = Path(root)
+    base = f"{time.strftime('%Y_%m%d_%H%M%S')}_{secrets.token_hex(2)}"
+    label, number = base, 1
+    while (
+        any((root / RUNS).glob(f"*/{label}"))
+        or any((root / RUNS).glob(f"*/.{label}.lock"))
+        or os.path.lexists(root / POINTS / f".{label}")
+    ):
+        number += 1
+        label = f"{base}_{number}"
+    return label
 
 
 POINTS = "points"  # the folder of the views of an experiment
