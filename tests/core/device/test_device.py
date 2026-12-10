@@ -15,8 +15,8 @@ from raser.supports.paths import component_path
 DEVICE_LIBRARY = DEFAULT_COMPONENT_ROOT / "device"
 _DOCS = Path(__file__).resolve().parents[3] / "docs"
 COMPONENT_PAGES = (
-    (_DOCS / "cn" / "components" / "device.md", "23 个探测器组件"),
-    (_DOCS / "en" / "components" / "device.md", "23 detector components"),
+    (_DOCS / "cn" / "components" / "device.md", "21 个探测器组件"),
+    (_DOCS / "en" / "components" / "device.md", "21 detector components"),
 )
 
 
@@ -238,6 +238,22 @@ def test_every_built_in_mesh_names_its_device_and_reaches_only_listed_regions() 
                     )
             checked += 1
     assert checked, "no built-in mesh was checked"
+
+
+def test_x1_mesh_covers_all_strips_but_only_the_central_32_are_read_out() -> None:
+    device = Detector("X1")
+    contacts = device.device_dict["mesh"]["2D_mesh"]["contact"]
+    strips = [contact for contact in contacts if contact["name"] != "bot"]
+    centres_um = [(contact["yl"] + contact["yh"]) * 5000 for contact in strips]
+    widths_um = [(contact["yh"] - contact["yl"]) * 10000 for contact in strips]
+    front_ends = [f"C{index:02}" for index in range(5, 37)]
+
+    assert centres_um == pytest.approx([(index + 0.5) * 76.2 for index in range(40)])
+    assert widths_um == pytest.approx([18.0] * 40)
+    assert device.read_ele_num == len(front_ends)
+    assert [contact["name"] for contact in device.read_out_contact] == front_ends
+    assert [contact["name"] for contact in strips[4:36]] == front_ends
+    assert device.voltage == -200
 
 
 def _component_names_in_page(page: Path, marker: str) -> list[str]:

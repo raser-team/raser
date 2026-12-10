@@ -186,17 +186,14 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 
 ### 库中组件
 
-`src/raser/components/device/` 包含以下 22 个探测器组件文件：
+`src/raser/components/device/` 包含以下 21 个探测器组件文件：
 
 | 组件名 | 说明 |
 | --- | --- |
 | `3D-LGAD` | Si `lgad_pixel` 器件；刘曼文团队（IMECAS）8 英寸 CMOS 兼容工艺在 $30\ \mu\text{m}$ 外延硅上的 3D 探测器（M. Liu et al., `arXiv:2412.13016`；H. Ji, M. Liu et al., `arXiv:2510.10031`），场由外部 Sentaurus TCAD 导入 |
 | `3d_column_series` | Si `3D_column_series` 器件 |
 | `AlGaN_GaN_HEMT_TRANSPORT_V1` | GaN `planar` 器件；输运模型验证夹具（非实测辐射探测器） |
-| `CMOS_strip` | Si `strip` 器件 |
-| `CMOS_strip_tcad` | Si `strip` 器件 |
 | `SCIPP-DJ-LGAD-1D` | Si `lgad` 器件，一维 SCIPP DJ-LGAD，顶电极默认反偏 `+300 V`。增益层参数和计算结果见[器件组件](../components/device.md#库里有哪些组件) |
-| `general_strip` | Si `strip` 器件 |
 | `HEPHY-SiC-AC-LGAD` | SiC `lgadstrip` 器件；基于 HEPHY Vienna / IMB-CNM 4H-SiC DC-LGAD 外延堆叠（S. Onder et al., `arXiv:2510.14531`）外推的 AC-LGAD 设计 |
 | `HPK-Si-LGAD` | Si `lgad` 器件 |
 | `HPK-Si-PiN` | Si `planar` 器件 |
@@ -205,6 +202,7 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 | `ITk-Si-strip` | Si `strip` 器件 |
 | `LBNL-SiC-AC-LGAD` | SiC `lgad_pixel` 器件；LBNL / NCSU / BNL 合作（T. Yang et al., `arXiv:2610.27535`；IEEE Electron Device Lett. 46 (2025) 845） |
 | `NJU-PiN` | SiC `planar` 器件 |
+| `pCT_tracker` | Si `pixel` 器件；头模追踪器模型（`386 × 1535` 像素，间距 `228 um`） |
 | `SCIPP-DJ-LGAD-3x3-pixel` | Si `lgadpixel` 器件，3×3 阵列 SCIPP DJ-LGAD 像素（间距 `20 × 20 um`，由一维设计外推为三维像素）；三维网格依赖外部 `.msh` 文件 `SCIPP-DJ-LGAD-3x3-pixel.msh`（不在库中） |
 | `SICAR-1` | SiC `lgad` 器件 |
 | `SICAR-1-PiN` | SiC `planar` 器件 |
@@ -212,6 +210,7 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 | `SCIPP-DJ-LGAD-3-strip` | Si `lgadstrip` 器件，三通道 SCIPP DJ-LGAD 条形探测器（间距 `20 um`，由一维设计外推为二维条带） |
 | `Su2020-Diamond` | Diamond `planar` 器件；单晶金刚石双面金电极（$4600 \times 4600 \times 300\ \mu\text{m}$，双面 $4000 \times 4000 \times 0.15\ \mu\text{m}$ Au，底极默认 `+200 V`，K. Su et al., *Appl. Phys. Lett.* 116, 092104 (2020)） |
 | `TAICHU3` | Si `pixel` 器件；未配置内置求解网格 |
+| `X1` | Si `strip` 器件，40 条，32 条读出 |
 
 ### 输入输出文件与绘图输出
 
