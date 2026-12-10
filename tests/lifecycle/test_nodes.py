@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -262,3 +263,30 @@ def test_number_text_distinguishes_close_floats_and_keeps_common_spellings() -> 
         nodes.number_text(float("inf"))
     with pytest.raises(TypeError, match="int or float"):
         nodes.number_text(True)
+
+
+# Deliberate change: an int written with its own digits although a float equals
+# it, or an int that no float equals written through float().
+def test_number_text_gives_one_text_to_one_value_across_int_and_float() -> None:
+    near = 1.0000000000000001e18  # the float whose value is 1000000000000000128
+    assert nodes.number_text(near) == "1.0000000000000001e+18"
+    assert nodes.number_text(1000000000000000128) == "1.0000000000000001e+18"
+    assert nodes.number_text(1000000000000000100) == "1000000000000000100"
+    assert nodes.number_text(-1000000000000000100) == "-1000000000000000100"
+
+    top = sys.float_info.max
+    assert nodes.number_text(top) == "1.7976931348623157e+308"
+    assert nodes.number_text(nodes.canonical(top)) == "1.7976931348623157e+308"
+
+    values = [0, -0.0, 200, 200.0, -200, 2**53, float(2**53), 2**53 + 1, 10**15, 1e15, 10**23, 1e23,
+              1000000000000000100, 1000000000000000128, near, int(top), top, -int(top), -top]  # fmt: skip
+    for first in values:
+        for second in values:
+            assert (nodes.number_text(first) == nodes.number_text(second)) == (first == second), (first, second)
+
+
+def test_number_text_refuses_an_integer_too_long_for_a_name() -> None:
+    assert nodes.number_text(10**199 + 1) == str(10**199 + 1)
+    for value in (10**200 + 1, 10**4300, -(10**4300)):
+        with pytest.raises(ValueError, match="more than 200 digits"):
+            nodes.number_text(value)

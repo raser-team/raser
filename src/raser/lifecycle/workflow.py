@@ -477,7 +477,7 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
             # them; DEFAULT for an experiment that scans nothing. A point that
             # only holds slices of the points asked has none.
             titles = config.get("names", {})
-            view = (
+            view = nodes.check_name(
                 "_".join(
                     f"{_label(key, titles, workflow)}_{_text(options.get(key, given_here.get(key)))}" for key in scan
                 )
@@ -1453,7 +1453,7 @@ def _points(workflow, kwargs, config, given, overlay_scan=None) -> tuple[dict, d
         options the slice and the ones before it do not read."""
         given_here = {**fixed, **values}
         options, files = _point(workflow, kwargs, given_here, left_out=set(scan) - set(values))
-        name = "_".join(f"{label[key]}_{_text(options[key])}" for key in values)
+        name = nodes.check_name("_".join(f"{label[key]}_{_text(options[key])}" for key in values))
         if name in points and any(points[name][0].get(key) != options.get(key) for key in scan):
             other = {key: points[name][0].get(key) for key in scan}
             raise ValueError(

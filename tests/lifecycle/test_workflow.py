@@ -3709,3 +3709,25 @@ def test_hemt_close_drain_bias_sweeps_keep_separate_field_and_experiment_views(
     for field_point, drain in expected_field_points.items():
         summary = json.loads((device_project / "field" / "points" / field_point / "HEMT_TRANSPORT_summary.json").read_text(encoding="utf-8"))
         assert summary["drain_bias_V"] == drain
+
+
+# Deliberate change: leaving the length of the assembled point name unchecked.
+def test_a_point_name_too_long_for_a_file_system_is_refused_before_anything_is_written(
+    started: list[Any], tmp_path: Path, signal_config
+) -> None:
+    from raser.supports.paths import project_root_context
+
+    project = tmp_path / "HPK-Si-PiN"
+    root = project / "signal"
+    signal_config(root, "HPK-Si-PiN", scan={"readout.sheet_resistance": [10**199 + 1]})
+    before = sorted(root.rglob("*"))
+    kwargs: dict[str, Any] = {
+        "det_name": "HPK-Si-PiN", "jobs": None, "batch": False, "mem": 1, "seed": 7,
+        "dry_run": False, "_entry_command_prefix": ("signal",),
+    }  # fmt: skip
+
+    with project_root_context(project), pytest.raises(ValueError, match="bytes long, more than 200"):
+        execute(SIGNAL, kwargs)
+
+    assert sorted(root.rglob("*")) == before
+    assert started == []

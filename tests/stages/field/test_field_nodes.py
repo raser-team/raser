@@ -669,6 +669,9 @@ def test_close_field_voltages_keep_distinct_point_views_and_common_names(project
     assert field.point_name(_settings(device, "-bias", "-200"), device) == "voltage_-200"
     irradiated = field._settings({**_parsed(device, "-bias", "200"), "irradiation_flux": 1e15}, device)
     assert field.point_name(irradiated, device) == "irradiation_flux_1e+15_voltage_200"
+    # The settings hold a whole float as its int, here one of 309 digits.
+    largest = _settings(device, "-bias", "1.7976931348623157e308")
+    assert field.point_name(largest, device) == "voltage_1.7976931348623157e+308"
 
     for voltage, tag in ((200, "a00000000001"), (200.0000001, "a00000000002"), (0.05, "b00000000001"), (0.05000001, "b00000000002")):
         folder = nodes.finish(nodes.start(project / "field" / "nodes" / tag, "field", {"voltage": voltage}, {}))

@@ -199,11 +199,13 @@ def point_name(settings, device, options=None):
         named.append(("mode", settings["mode"]))
     named.append(("voltage", settings["voltage"]))
     named = sorted([*named, *settings.get("own", {}).items()], key=lambda item: item[0])
-    return "_".join(
-        f"{key}_{nodes.number_text(value)}"
-        if isinstance(value, (int, float)) and not isinstance(value, bool)
-        else f"{key}_{value}"
-        for key, value in named
+    return nodes.check_name(
+        "_".join(
+            f"{key}_{nodes.number_text(value)}"
+            if isinstance(value, (int, float)) and not isinstance(value, bool)
+            else f"{key}_{value}"
+            for key, value in named
+        )
     )
 
 
