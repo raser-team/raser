@@ -45,8 +45,6 @@
             "name": "center"
         }
     ],
-    "field_shift_x": 0,
-    "field_shift_y": 0,
     "field_interpolation_bins": {
         "x": 80,
         "y": 80,

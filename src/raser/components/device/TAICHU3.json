@@ -34,7 +34,5 @@
 
     "area_factor" : 1,
     "default_dimension" : 3,
-    "read_out_contact" : [{"x_span":1, "y_span":1, "name":"top"}],
-    "field_shift_x" : 25,
-    "field_shift_y" : 25
+    "read_out_contact" : [{"x_span":1, "y_span":1, "name":"top"}]
 }
