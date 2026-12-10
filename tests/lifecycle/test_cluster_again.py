@@ -198,14 +198,16 @@ def test_a_command_started_again_that_finds_its_folders_held_is_tried_again(
     assert len(tries) == 3
 
 
-def test_the_seed_of_a_timestamp_folder_comes_from_this_experiment_and_not_one_inside_it(tmp_path: Path) -> None:
-    label = "2026_1118_120000"
-    for place, seed in (("analysis/runs/default", 7), ("runs/x_2", 3)):
-        (tmp_path / place / label).mkdir(parents=True)
-        (tmp_path / place / label / "run.json").write_text(json.dumps({"seed": seed}))
-    (tmp_path / "analysis" / "config.json").write_text("{}")  # an experiment of its own
+def test_each_seed_folder_named_by_its_time_gives_back_the_seed_drawn_for_it(
+    cluster: dict[str, Any], tmp_path: Path
+) -> None:
+    for _ in range(2):
+        execute(TOY, _kwargs(seed=None, _argv=["-b", "toy", "-s", "2"]))
+    runs = tmp_path / "toy" / "runs" / "default"
+    drawn = {path.name: json.loads((path / "run.json").read_text())["seed"] for path in runs.iterdir() if path.is_dir()}
 
-    assert workflow._seed_of(tmp_path, label) == 3
+    assert len(drawn) == 2 and len(set(drawn.values())) == 2
+    assert {label: workflow._seed_of(tmp_path / "toy", label) for label in drawn} == drawn
 
 
 FIELD = Workflow(name="shared", job=lambda options: None, device=False, seeds=False)
