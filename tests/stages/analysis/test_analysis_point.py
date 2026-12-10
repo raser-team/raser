@@ -174,7 +174,9 @@ def test_point_where_no_event_drifts_keeps_the_timing_of_its_recorded_events(tmp
     result = json.loads((tmp_path / "out" / "result.json").read_text())
     assert (result["collection"]["events"], result["collection"]["left_out"]) == (0, 30)
     assert (result["timing"]["events"], result["timing"]["selected"]) == (30, 30)
-    assert result["energy_resolution"]["amplitude"]["mean"] == pytest.approx(10.0e-3)
+    assert result["energy_resolution"]["amplitude"]["events"] == 30
+    with h5py.File(tmp_path / "out" / "events.h5", "r") as file:
+        assert file["amplitude"][:] == pytest.approx(np.full(30, 10.0e-3))
     assert result["energy_resolution"]["charge"] == {"events": 30, "error": "30 values, all of them 0"}
 
 
