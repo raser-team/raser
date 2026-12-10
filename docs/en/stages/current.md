@@ -39,7 +39,7 @@ Next, this stage resolves the run's irradiation fluence (using `field.irradiatio
 
 When upstream `deposit` records $0$ valid events in a job, `current` skips that job accordingly.
 
-Multi-position experiments (such as the 24 pads in `cflm`) compute induced currents per position. When a position has no deposit step with `detector` equal to that position in the current job, that position directly records $0$ events while other positions in the same job run normally.
+This stage reads energy windows from the `edep_min.<slot>` and `edep_max.<slot>` attributes of `deposit.h5`; when either bound is set, it sums the deposits of each event in the slot (MeV) and drifts events with positive energy inside the inclusive window. An omitted bound leaves that side open, and when neither bound is set no filtering is applied. An unnamed single device uses `Device`, and a named slot uses its own name. A position without eligible events records zero events while other positions continue. An empty single current slice ends the job steps that depend on it.
 
 If a deposit file is not marked as having ended early yet contains no recorded events (for example, after manual editing), or has no deposit steps left after filtering by `detector`, the calculation entry point raises:
 
@@ -132,9 +132,9 @@ Drawn by `raser signal my-PiN -s 2 --seed 1` (`my-PiN` copied with `raser new --
 ### Induced Current Calculation (`current.currents`)
 
 1. **Validate the device**. When a device definition is supplied, call `signal_device` first. Devices with `direct_edep: true` raise `ValueError` with the device name and `direct_edep`.
-2. **Multi-position pre-check**. When a position is given, read the job's deposits. If no deposit step has `detector` containing that position, return `{"events": 0}`.
+2. **Select events in the slot**. Read the job deposits and apply the slot energy window. The standard `current` slice uses version `1` so earlier current nodes are recalculated.
 3. **Write induced currents (`write_induced_currents`)**:
-   - Read the deposits; if there are no events, raise `ValueError(f"{deposits_path} holds no event: there is no current to write")`.
+   - Pass the selected events to the writer; direct callers can supply the deposit file to read. Empty input raises `ValueError(f"{deposits_path} holds no event: there is no current to write")`.
    - When `detector=position` is given, use `deposits_in(record, detector)` to retain only deposit steps whose `record.detector` equals that position and drop events with no remaining steps; if empty after filtering, raise `ValueError(f"{deposits_path} holds no deposit in the detector {detector}: there is no current to write")`.
    - Construct `CalCurrent(my_d, my_f, record.pairs, positions, keep_drift_paths=(count < plots), build_histograms=False)` event by event and append it through one `CurrentsWriter` with `writer.append_sparse(sparse_event(record.event, my_current))` in a temporary folder beside the current file, which replaces an existing one only once every event is written and drawn, leaving it unchanged if one fails; when `plots > 0`, first remove the `.png`, `.pdf` and `.root` figures an earlier run left in `plot_path` whose names start with `current_`, `drift_path_`, or `charge_per_electrode_`, leaving every other file; when `count < plots`, draw trajectory plots, waveform plots, and (when `my_d.is_strip` or `my_d.is_pixel` is true) the charge-per-electrode plot.
    - After all events finish, call `log_ends(ends, without_field)` to summarize stop reasons.
@@ -143,7 +143,7 @@ Drawn by `raser signal my-PiN -s 2 --seed 1` (`my-PiN` copied with `raser new --
 
 ### Source File Responsibilities
 
-- `src/raser/stages/current.py`: `solved(my_d, kwargs)` resolves the run irradiation fluence, takes the field folder with `folder_of`, and constructs `DevsimField`; `currents(kwargs, position=None)` performs the multi-position pre-check, constructs `Detector`, assembles output and plot paths, and calls `write_induced_currents`.
+- `src/raser/stages/current.py`: `solved(my_d, kwargs)` resolves the run irradiation fluence, takes the field folder with `folder_of`, and constructs `DevsimField`; `currents(kwargs, position=None)` performs slot event selection, constructs `Detector`, assembles output and plot paths, and calls `write_induced_currents`.
 - `src/raser/stages/chain.py`: Defines the lazy-import entry point `_currents` for the `current` module and `_field` for verifying field readiness at job startup.
 - `src/raser/stages/stage_commands.py`: Registers stage commands; resolves the target experiment, verifies it includes the target stage, sets the cutoff stage, and switches into the experiment folder to run.
 - `src/raser/stages/files.py`: Provides the output file paths for this stage in the current job.

@@ -3,6 +3,7 @@
 from raser.core.current.cal_current import write_induced_currents
 from raser.core.deposit.deposits import read_deposits
 from raser.core.field import devsim_field as devfield
+from raser.lifecycle.experiment import ONE
 from raser.stages.field import folder_of
 from raser.stages.field import signal_device
 from raser.stages.files import field_project
@@ -46,26 +47,43 @@ def currents(kwargs, position=None, *, detector=None):
     and the pictures of the first `plots` events in plots/ of its node.
 
     With a position, the deposits of that position of the device: the slice
-    current.<position>, its file and pictures named so; a position with no
-    deposit in the job leaves no file and {"events": 0} with its mark."""
+    current.<position>, its file and pictures named so. Use the slot's
+    energy window before loading the field, even for a single device."""
     name = "current" if position is None else f"current.{position}"
     label = position if detector is None else detector
     device = kwargs.get("_files", {}).get("device")
     my_d = signal_device(device, kwargs.get("det_name")) if device is not None else None
-    if label is not None and not any(label in record.detector for record in read_deposits(output(kwargs, "deposit")).events):
-        return {"events": 0}
+    deposits_path = output(kwargs, "deposit")
+    deposits = read_deposits(deposits_path)
+    events = deposits.events
+    if label is None and not events:
+        raise ValueError(f"{deposits_path} holds no event: there is no current to write")
+    if label is not None:
+        events = [record for record in events if label in record.detector]
+    slot = ONE if label is None else label
+    if slot in deposits.windows:
+        low, high = deposits.windows[slot]
+        events = [record for record in events if _in_window(record, slot, low, high)]
+    if not events:
+        return {"events": 0, "ended": True} if position is None else {"events": 0}
     if my_d is None:
         my_d = signal_device(kwargs["_files"]["device"], kwargs["det_name"])
-    options = {} if label is None else {"detector": label}
-    if "seed" in kwargs and kwargs["seed"] is not None:
-        options["seed"] = kwargs["seed"]
     write_induced_currents(
-        output(kwargs, "deposit"),
+        deposits_path,
         output(kwargs, name),
         my_d,
         solved(my_d, kwargs),
         int(kwargs["plots"]),
         plots(kwargs, name),
-        **options,
+        detector=label,
+        seed=kwargs.get("seed"),
+        events=events,
     )
     return None
+
+
+def _in_window(record, slot, low, high):
+    energy = sum(
+        energy for label, energy in zip(record.detector, record.e, strict=True) if label == slot
+    )
+    return energy > 0 and (low is None or low <= energy) and (high is None or energy <= high)

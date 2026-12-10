@@ -171,7 +171,13 @@ def _nodes(flow) -> dict:
 # experiment that declares hits built with version 0, as before it held 2D clusters.
 def test_a_declared_signal_reconstruction_is_not_taken_from_a_node_written_before_its_2d_clusters() -> None:
     flow = lifecycle.of_run(Single.workflow(), {"reconstruction.hits": "signal"})
-    before = replace(flow, slices=tuple(replace(piece, version=0) for piece in flow.slices))
+    before = replace(
+        flow,
+        slices=tuple(
+            replace(piece, version=0) if piece.name == "reconstruction" else piece
+            for piece in flow.slices
+        ),
+    )
     now, then = _nodes(flow), _nodes(before)
 
     assert now["reconstruction"] != then["reconstruction"]
@@ -180,7 +186,7 @@ def test_a_declared_signal_reconstruction_is_not_taken_from_a_node_written_befor
     }
     # An experiment that declares no hits writes the tables it always wrote.
     plain = Plain.workflow()
-    assert all(piece.version == 0 for piece in plain.slices)
+    assert all(piece.version == 0 for piece in plain.slices if piece.name == "reconstruction")
 
 
 def _pixel_device(name: str) -> dict:
