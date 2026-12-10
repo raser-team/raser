@@ -38,6 +38,8 @@ def _current_sources(electrodes, dt, currents, circuit):
         )
     lines = []
     for k, (electrode, current) in enumerate(zip(electrodes, currents), start=1):
+        if not current.any():
+            continue
         # the bin added in front carries no current: ngspice takes the first
         # value of a source as a current that has been flowing forever
         points = f"{dt / 2:.9g} 0 " + " ".join(
