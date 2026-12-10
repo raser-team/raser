@@ -5,7 +5,6 @@ import errno
 import json
 import os
 import shutil
-import sys
 import threading
 from dataclasses import replace
 from pathlib import Path
@@ -50,8 +49,7 @@ def started(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
 def seeded(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     """The seeds given to the generators, without loading ROOT."""
     seeds: list[int] = []
-    seeding = SimpleNamespace(seed_generators=seeds.append)
-    monkeypatch.setitem(sys.modules, "raser.core.seeding", seeding)
+    monkeypatch.setattr("raser.core.seeding.seed_generators", seeds.append)
     return seeds
 
 

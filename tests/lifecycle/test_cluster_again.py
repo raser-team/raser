@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import sys
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -32,7 +31,7 @@ def cluster(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.delenv("RASER_SUBMIT_QUEUE", raising=False)
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(workflow, "_commit", lambda: "abc")
-    monkeypatch.setitem(sys.modules, "raser.core.seeding", SimpleNamespace(seed_generators=lambda seed: None))
+    monkeypatch.setattr("raser.core.seeding.seed_generators", lambda seed: None)
     for name in ("toy", "shared"):  # the experiments of this file, every setting in config.json
         (tmp_path / name).mkdir(parents=True)
         (tmp_path / name / "config.json").write_text(
