@@ -3827,6 +3827,7 @@ def test_a_reused_field_gets_back_the_views_that_two_close_values_had_shared(
     assert [table[point]["values"]["drain_bias"] for point in (first, second)] == [0.05, 0.05000001]
 
     # While another command writes field/points, a reused field is taken all the same.
+    (root / "points" / first).unlink()
     capsys.readouterr()
     held = nodes.lock(root / "points")
     assert held is not None
@@ -3836,3 +3837,94 @@ def test_a_reused_field_gets_back_the_views_that_two_close_values_had_shared(
         held.close()
     assert "is not updated" in capsys.readouterr().out
     assert starts == []
+
+
+@pytest.mark.parametrize("entry", ["_make_shared", "_write_points"])
+def test_a_reused_field_with_read_only_points_lock_is_reused_without_error(
+    started: list[Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    entry: str,
+) -> None:
+    import importlib
+
+    from raser.cli.raser import build_parser
+    from raser.core.device.build_device import Detector
+    from raser.core.device.build_device import device_json
+    from raser.core.field.reading import Reading
+    from raser.stages import field
+    from raser.supports.paths import project_root_context
+
+    hemt = importlib.import_module("raser_app.hemt").WORKFLOW
+    name = "AlGaN_GaN_HEMT_TRANSPORT_V1"
+    work = tmp_path / "work"
+    monkeypatch.setenv("RASER_WORK_PATH", str(work))
+    repo = Path(__file__).resolve().parents[2]
+    config = json.loads((repo / "examples/hemt/config.json").read_text(encoding="utf-8"))
+    config["field"]["drain_bias"] = [0.05]
+    app_root = work / "hemt"
+    app_root.mkdir(parents=True)
+    (app_root / "config.json").write_text(json.dumps(config), encoding="utf-8")
+
+    def read_of(kwargs: dict[str, Any]) -> dict[str, Any]:
+        reading = Reading(Detector(name, kwargs["_files"]["device"]))
+        reading.dimension
+        reading.mobility_model
+        reading.bandgap_narrowing
+        reading.device_dict.get("field", {}).get("solver")
+        return {"read": reading.read}
+
+    def parts(kwargs: dict[str, Any]) -> None:
+        path = Path(kwargs["_run_path"]) / "node.json"
+        record = json.loads(path.read_text())
+        path.write_text(json.dumps({**record, "solved": {"potential": [0.0]}}))
+
+    monkeypatch.setattr(field, "_read_of", read_of)
+    monkeypatch.setattr(field, "_parts", parts)
+    device_project = work / name
+    argv = ["field", name, "-bias", "0", "--mode", "full"]
+    with project_root_context(device_project):
+        own = {"drain_bias": 0.05, "gate_start": -3.0, "gate_stop": 1.0, "gate_step": 0.25}
+        options = {**vars(build_parser().parse_args(argv)), "_argv": argv, "_run_path": "", "own": own}
+        field.solve({**options, "_files": {"device": device_json(name)}})
+
+    starts: list[Any] = []
+    monkeypatch.setattr(field, "start", lambda *args, **kwargs: starts.append(args))
+    kwargs: dict[str, Any] = {
+        "det_name": name, "jobs": None, "batch": False, "mem": 1, "dry_run": False,
+        "_application": True, "_entry_command_prefix": ("hemt",),
+    }  # fmt: skip
+
+    def run() -> None:
+        with project_root_context(app_root):
+            if entry == "_make_shared":
+                workflow_module.make_shared(hemt, kwargs, app_root)
+            else:
+                execute(hemt, {**kwargs, "det_name": None})
+
+    if entry == "_write_points":
+        run()
+
+    root = device_project / "field"
+    lock_file = root / ".points.lock"
+    point = "drain_bias_0.05_gate_start_-3_gate_step_0.25_gate_stop_1_voltage_0"
+    assert lock_file.is_file()
+    try:
+        # Already matching view: skips the lock without even warning.
+        lock_file.chmod(0o444)
+        capsys.readouterr()
+        run()
+        assert capsys.readouterr().out.count("is not updated") == 0
+        assert starts == []
+
+        # Missing/stale view with read-only lock: prints note and still reuses.
+        lock_file.chmod(0o644)
+        (root / "points" / point).unlink()
+        lock_file.chmod(0o444)
+        capsys.readouterr()
+        run()
+        assert "is not updated" in capsys.readouterr().out
+        assert starts == []
+    finally:
+        lock_file.chmod(0o644)

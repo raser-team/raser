@@ -13,6 +13,7 @@ now, and field/points.json is the table of them.
 
 import argparse
 import copy
+import errno
 import hashlib
 import json
 import os
@@ -209,6 +210,18 @@ def point_name(settings, device, options=None):
     )
 
 
+def _view_matches(link: Path, points_file: Path, name: str, folder: Path, row: object) -> bool:
+    try:
+        if not folder.is_dir() or not link.is_symlink() or not points_file.is_file():
+            return False
+        if link.resolve() != folder.resolve():
+            return False
+        table = json.loads(points_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(table, dict) and table.get(name) == row
+
+
 def _view(settings, device, folder, options=None):
     """field/points/<point> -> the node `folder`, and its row in field/points.json."""
     root = project_path("field")
@@ -219,14 +232,15 @@ def _view(settings, device, folder, options=None):
         eff_bgn = signal_device(_effective_device(options, device)).bandgap_narrowing
         if eff_bgn != _raw_bgn_name(device):
             values["bandgap_narrowing"] = eff_bgn
+    folder_path = Path(folder)
+    row = nodes.canonical({"values": values, "node": folder_path.name})
+    if _view_matches(root / "points" / name, root / "points.json", name, folder_path, row):
+        return
     held = cast("IO[str] | None", nodes.lock(root / "points"))
     try:
-        nodes.link(root / "points" / name, folder)
+        nodes.link(root / "points" / name, folder_path)
         table = json.loads((root / "points.json").read_text()) if (root / "points.json").is_file() else {}
-        table[name] = {
-            "values": values,
-            "node": Path(folder).name,
-        }
+        table[name] = row
         nodes.write_points(root, table)
     finally:
         if held is not None:
@@ -704,7 +718,8 @@ def stamp(options, files, iv_only=False):
 def view(options, files, iv_only=False):
     """field/points for the field a point takes, when it is ready: a field
     that is reused gets the link and the row that solving it gives. While
-    another command writes field/points, this one says so and goes on."""
+    another command writes field/points, or when field/points cannot be written,
+    this one says so and goes on."""
     folder = ready(options, files, iv_only)
     if folder is None:
         return
@@ -713,6 +728,10 @@ def view(options, files, iv_only=False):
         _view(settings, files["device"], folder, options)
     except nodes.Running as running:
         print(f"note: the view of {folder} is not updated: {running}")
+    except OSError as error:
+        if not isinstance(error, PermissionError) and error.errno not in (errno.EACCES, errno.EROFS):
+            raise
+        print(f"note: the view of {folder} is not updated: {error}")
 
 
 def start(kwargs, options, files, iv_only=False):
