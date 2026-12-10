@@ -3,7 +3,6 @@ from types import SimpleNamespace
 import pytest
 
 from raser.core.deposit.along_beam import parse_along_beam
-from raser.core.deposit.generation import GENERATED_LIMIT
 from raser.core.deposit.simulate_deposits import simulate_deposits
 from raser.core.deposit.simulate_deposits import g4_configuration
 from raser.core.deposit.simulate_deposits import layout_of
@@ -42,7 +41,8 @@ def _layout(setup=G4SETUP, devices=DEVICES):
 
 def _configuration(source=SOURCE, setup=G4SETUP, events=1, windows=WINDOWS, **more):
     return g4_configuration(
-        source, setup, _layout(setup), events, windows, "all", None, **more
+        source, setup, _layout(setup), events, windows, "all", None, **more,
+        generated_limit=10_000_000,
     )
 
 
@@ -52,7 +52,7 @@ def test_experiment_overrides_source_overrides_g4setup() -> None:
     # of the experiment, whatever the files say
     # 3 events to record, generated until there are that many
     assert configuration["recorded_events"] == 3
-    assert configuration["total_events"] == GENERATED_LIMIT
+    assert configuration["total_events"] == 10_000_000
     counted = _configuration(events=None, generated=5)
     assert (counted["recorded_events"], counted["total_events"]) == (None, 5)
     assert configuration["windows"] == {"Device": (None, 0.1)}
@@ -91,19 +91,19 @@ def test_the_source_aims_at_the_front_of_the_first_slot_along_the_beam() -> None
         1,
         {"ref": (None, None), "dut": (None, None)},
         "any",
-        None,
+        None, generated_limit=10_000_000,
     )
 
     assert configuration["par_out"] == [0, 0, 300]
     # a slot right at the source leaves no direction to aim along
     touching = {**G4SETUP, "along_beam": ["source", {"slot": "Device"}]}
     with pytest.raises(ValueError, match="no direction"):
-        g4_configuration(SOURCE, touching, _layout(touching), 1, WINDOWS, "all", None)
+        g4_configuration(SOURCE, touching, _layout(touching), 1, WINDOWS, "all", None, generated_limit=10_000_000)
 
 
 def test_source_of_an_unknown_kind_is_refused() -> None:
     with pytest.raises(ValueError, match="laser"):
-        simulate_deposits(DEVICES, {"kind": "laser"}, None, 1, 0, WINDOWS, "all", None)
+        simulate_deposits(DEVICES, {"kind": "laser"}, None, 1, 0, WINDOWS, "all", None, generated_limit=10_000_000)
 
 
 def test_slots_of_the_g4setup_and_the_devices_must_be_the_same() -> None:
@@ -112,7 +112,7 @@ def test_slots_of_the_g4setup_and_the_devices_must_be_the_same() -> None:
     with pytest.raises(
         ValueError, match=r"places \['ref', 'dut'\], the devices are \['Device'\]"
     ):
-        simulate_deposits(DEVICES, source, setup, 1, 0, WINDOWS, "all", None)
+        simulate_deposits(DEVICES, source, setup, 1, 0, WINDOWS, "all", None, generated_limit=10_000_000)
     with pytest.raises(
         ValueError, match=r"places \['Device'\], the devices are \['ref', 'dut'\]"
     ):
@@ -124,7 +124,7 @@ def test_slots_of_the_g4setup_and_the_devices_must_be_the_same() -> None:
             0,
             {"ref": (None, None), "dut": (None, None)},
             "any",
-            None,
+            None, generated_limit=10_000_000,
         )
 
 
@@ -137,7 +137,19 @@ def test_conditions_that_do_not_fit_the_slots_are_refused_before_the_run() -> No
         (WINDOWS, "all", 0, "must be positive"),
     ):
         with pytest.raises(ValueError, match=message):
-            simulate_deposits(DEVICES, source, None, 1, 0, windows, require, window)
+            simulate_deposits(DEVICES, source, None, 1, 0, windows, require, window, generated_limit=10_000_000)
+
+
+def test_the_generated_limit_is_given_explicitly_and_is_positive() -> None:
+    source = {"kind": "toy_mip", "landau_sampling": False}
+    with pytest.raises(TypeError, match="generated_limit"):
+        simulate_deposits(DEVICES, source, None, 1, 0, WINDOWS, "all", None)
+    with pytest.raises(TypeError, match="generated_limit"):
+        g4_configuration(SOURCE, G4SETUP, _layout(G4SETUP), 1, WINDOWS, "all", None)
+    with pytest.raises(ValueError, match="the generated_limit asked for are 0: at least 1"):
+        simulate_deposits(
+            DEVICES, source, None, 1, 0, WINDOWS, "all", None, generated_limit=0
+        )
 
 
 DEVICE = SimpleNamespace(l_x=100.0, l_y=100.0, l_z=300.0, material="Si", direct_edep=False)
@@ -147,9 +159,10 @@ def test_toy_mip_takes_the_step_limit_of_the_g4setup() -> None:
     device = {"Device": DEVICE}
     source = {"kind": "toy_mip", "landau_sampling": False}
 
-    alone = simulate_deposits(device, source, None, 1, 0, WINDOWS, "all", None)
+    alone = simulate_deposits(device, source, None, 1, 0, WINDOWS, "all", None, generated_limit=10_000_000)
     coarse = simulate_deposits(
-        device, source, {**G4SETUP, "maxstep": 50}, 1, 0, WINDOWS, "all", None
+        device, source, {**G4SETUP, "maxstep": 50}, 1, 0, WINDOWS, "all", None,
+        generated_limit=10_000_000,
     )
 
     assert len(alone.events[0].e) == 150
@@ -168,7 +181,7 @@ def test_world_source_can_aim_back_through_tilted_slots():
         ],
     }
     layout = _layout(setup, {"ref": SLAB, "dut": SLAB})
-    placed = g4_configuration(SOURCE, setup, layout, 1, {}, "any", None)
+    placed = g4_configuration(SOURCE, setup, layout, 1, {}, "any", None, generated_limit=10_000_000)
     assert placed["par_in"] == [0, 0, 80000]
     assert placed["par_out"] == [0, 0, 1000]
     assert world_half_side(layout, placed) > 80000
@@ -199,7 +212,7 @@ def test_source_rejects_two_points_without_a_finite_axis(placement):
 def test_legacy_angle_fails_before_transport(angle, kind):
     setup = {**G4SETUP, "source": {"angle": angle}}
     with pytest.raises(ValueError, match=r"source\.angle has been removed.*source\.at"):
-        simulate_deposits(DEVICES, {"kind": kind}, setup, 1, 0, WINDOWS, "all", None)
+        simulate_deposits(DEVICES, {"kind": kind}, setup, 1, 0, WINDOWS, "all", None, generated_limit=10_000_000)
 
 
 def test_gdml_requires_both_world_points():
@@ -207,9 +220,9 @@ def test_gdml_requires_both_world_points():
     setup = {"geant4_model": "gdml_import", "source": placement}
     layout = layout_of(DEVICES, setup)
     with pytest.raises(ValueError, match="give both"):
-        g4_configuration(SOURCE, setup, layout, 1, WINDOWS, "all", None)
+        g4_configuration(SOURCE, setup, layout, 1, WINDOWS, "all", None, generated_limit=10_000_000)
     placement["towards"] = [0, 0, 0]
-    assert g4_configuration(SOURCE, setup, layout, 1, WINDOWS, "all", None)[
+    assert g4_configuration(SOURCE, setup, layout, 1, WINDOWS, "all", None, generated_limit=10_000_000)[
         "par_in"
     ] == [0, 0, -1000]
 
@@ -242,7 +255,7 @@ def test_explicit_toy_mip_ray_runs_backwards_in_the_device():
         WINDOWS,
         "all",
         None,
-        fano=False,
+        fano=False, generated_limit=10_000_000,
     )
     (event,) = result.events
     assert event.x == pytest.approx([60] * len(event.x))
@@ -349,7 +362,7 @@ def test_an_event_draws_the_same_pairs_whatever_else_is_recorded() -> None:
             {"Device": (edep_min, None)},
             "all",
             None,
-            generated=40,
+            generated=40, generated_limit=10_000_000,
         )
         runs.append({event.event: event.pairs for event in deposits.events})
     everything, some = runs

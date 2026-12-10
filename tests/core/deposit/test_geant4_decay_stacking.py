@@ -159,7 +159,7 @@ g4setup["source"] = {
 }
 deposits = simulate_deposits(
     {"Device": Detector("Su2020-Diamond")}, source_of(g4setup), g4setup, None, 7,
-    {"Device": (None, None)}, "any", None, generated=count,
+    {"Device": (None, None)}, "any", None, generated=count, generated_limit=10_000_000,
 )
 print("RESULT " + json.dumps([[[t * 1e9 for t in event.t], [e * 1e3 for e in event.e]] for event in deposits.events]))
 process.close()

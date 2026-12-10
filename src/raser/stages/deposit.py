@@ -91,6 +91,7 @@ def deposits(kwargs, slots=None, slot_to_device=None):
             picture,
         )
         raise SystemExit
+    picture, drawn = _picture(kwargs)
     recorded = write_simulated_deposits(
         output(kwargs, "deposit"),
         placed,
@@ -103,8 +104,9 @@ def deposits(kwargs, slots=None, slot_to_device=None):
         kwargs.get("coincidence_window_ns"),
         fano,
         None if generated is None else int(generated),
-        limit,
-        *_picture(kwargs),
+        generated_limit=limit,
+        picture=picture,
+        drawn=drawn,
     )
     if not recorded:
         # the file keeps the number of generated events; nothing is left to drift

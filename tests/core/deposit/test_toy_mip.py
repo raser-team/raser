@@ -12,7 +12,7 @@ def _sensor(material: str) -> SimpleNamespace:
 
 @pytest.mark.parametrize(
     ("material", "pairs_per_um"),
-    [("Si", 80.0), ("SiC", 80.0)],
+    [("Si", 80.0), ("SiC", 55.0)],
 )
 def test_a_toy_mip_takes_the_pair_energy_of_ionization(
     material: str, pairs_per_um: float

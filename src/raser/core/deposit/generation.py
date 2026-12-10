@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
-
-# The most events generated for the recorded events asked for.
-GENERATED_LIMIT = 10_000_000
+from typing import cast
 
 
-def asked(events: int | None, generated: int | None, limit: int = GENERATED_LIMIT) -> None:
+def asked(events: int | None, generated: int | None, limit: int) -> None:
     """Either `events`, the recorded events asked for, or `generated`, the
     events to generate, is given: not both, not neither. That number and
     `limit`, the most events generated for `events`, are positive."""
@@ -41,9 +39,11 @@ def generation(
     if generated is not None:
         yield from range(int(generated))
         return
+    # asked() has refused a call with neither count, so `events` is an int here.
+    target = cast(int, events)
     number = 0
-    while recorded() < int(events):
+    while recorded() < target:
         if number >= limit:
-            raise too_few(int(events), recorded(), number)
+            raise too_few(target, recorded(), number)
         yield number
         number += 1

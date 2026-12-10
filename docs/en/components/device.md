@@ -109,7 +109,7 @@ The only keys users can set in a device JSON file are listed in the tables below
 
 | Key | Default | Unit | Meaning |
 | --- | --- | --- | --- |
-| `default_dimension` | None (required for ordinary devices) | None | Default field-solving dimension: `1`, `2`, or `3`; may be omitted when `direct_edep: true` (ignored if present) |
+| `default_dimension` | None (required for ordinary devices without `field_dimension`) | None | Default field-solving dimension: `1`, `2`, or `3`; may be omitted when `direct_edep: true` (ignored if present) |
 | `field_dimension` | `default_dimension` | None | Field-solving dimension overriding `default_dimension` |
 | `area_factor` | `1.0` | `cm^2` for 1D, `cm` for 2D, dimensionless for 3D | Area or length factor converting specific current, specific capacitance, and undepleted specific impedance from 1D or 2D solutions to full-device totals |
 | `frequency` | `field.solver.ac.frequency` (`1000.0`) | `Hz` | Overrides the small-signal AC capacitance and noise analysis frequency in field solving |
@@ -140,7 +140,7 @@ Physical models are registered by name and selected by name in device files; eac
    - If `<work_root>/<device_name>/device.json` exists, returns that project's custom device file;
    - Otherwise calls `component_file_path("device", str(device_name))` to return `device/<device_name>.json` from the component search paths.
 2. **Validating layout and deriving attributes (`Detector.__init__`)**:
-   - Deep-copies the JSON dictionary into `device_dict` and assigns all top-level keys to identically named attributes of `Detector`. If `"direct_edep"` is present, it must be strictly `true` and `electrodes` must be `"pad"` (otherwise raises `ValueError`); `direct_edep: true` devices ignore `bias`, `field_dimension`, and `default_dimension` and set `voltage = None` and `dimension = None`; ordinary devices extract `voltage = float(device_dict["bias"]["voltage"])` (in `V`) and `dimension = device_dict.get("field_dimension", device_dict["default_dimension"])`.
+   - Deep-copies the JSON dictionary into `device_dict` and assigns all top-level keys to identically named attributes of `Detector`. If `"direct_edep"` is present, it must be strictly `true` and `electrodes` must be `"pad"` (otherwise raises `ValueError`); `direct_edep: true` devices ignore `bias`, `field_dimension`, and `default_dimension` and set `voltage = None` and `dimension = None`; ordinary devices extract `voltage = float(device_dict["bias"]["voltage"])` (in `V`), and `dimension` from `field_dimension` when present and from `default_dimension` otherwise (raising `KeyError` when that is absent).
    - Validates that `electrodes` is one of `("pad", "strip", "pixel")`, and that `device_dict` contains all keys in `LAYOUT_KEYS[electrodes]` and no keys exclusive to another layout; otherwise raises `ValueError`.
    - Reads the optional key `mobility_model`; for `"Si"`, `"SiC"` and `"Diamond"` it validates through `Material` and normalizes to a concrete name at construction (the material's default when absent, `ValueError` for an unknown name), other materials keep the value; the avalanche flag `has_avalanche = bool(enable_gain)`; when `has_avalanche` is true, `avalanche_model` is the model of `Material(material, avalanche_model=...)` (the material's default when absent), and a material without an avalanche model raises `ValueError`.
 

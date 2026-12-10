@@ -109,7 +109,7 @@ flowchart LR
 
 | 键名 | 默认值 | 单位 | 含义 |
 | --- | --- | --- | --- |
-| `default_dimension` | 无（常规器件必填） | 无 | 默认场求解维度，取 `1`、`2` 或 `3`；`direct_edep: true` 时可省略（写出时忽略） |
+| `default_dimension` | 无（未给 `field_dimension` 的常规器件必填） | 无 | 默认场求解维度，取 `1`、`2` 或 `3`；`direct_edep: true` 时可省略（写出时忽略） |
 | `field_dimension` | 取 `default_dimension` | 无 | 覆盖 `default_dimension` 的场求解维度 |
 | `area_factor` | `1.0` | 1D 为 `cm^2`，2D 为 `cm`，3D 无量纲 | 将一维或二维求解的比电流、比电容与未耗尽层比阻抗换算为整块器件总值的面积或长度因子 |
 | `frequency` | `field.solver.ac.frequency`（`1000.0`） | `Hz` | 覆盖场求解中小信号交流电容与噪声分析的频率 |
@@ -140,7 +140,7 @@ flowchart LR
    - 若 `<work_root>/<device_name>/device.json` 存在，返回该项目自定义的器件文件；
    - 否则调用 `component_file_path("device", str(device_name))` 在组件搜索路径下返回 `device/<device_name>.json`。
 2. **校验布局与生成派生属性（`Detector.__init__`）**：
-   - 将 JSON 字典深拷贝为 `device_dict`，把所有顶层键写入 `Detector` 同名属性。若 JSON 含 `"direct_edep"`，要求其严格为 `true` 且 `electrodes == "pad"`，否则抛 `ValueError`；`direct_edep: true` 器件忽略 `bias`、`field_dimension` 与 `default_dimension`，直接设 `voltage = None`、`dimension = None`；常规器件提取 `voltage = float(device_dict["bias"]["voltage"])`（单位 `V`）与 `dimension = device_dict.get("field_dimension", device_dict["default_dimension"])`。
+   - 将 JSON 字典深拷贝为 `device_dict`，把所有顶层键写入 `Detector` 同名属性。若 JSON 含 `"direct_edep"`，要求其严格为 `true` 且 `electrodes == "pad"`，否则抛 `ValueError`；`direct_edep: true` 器件忽略 `bias`、`field_dimension` 与 `default_dimension`，直接设 `voltage = None`、`dimension = None`；常规器件提取 `voltage = float(device_dict["bias"]["voltage"])`（单位 `V`），`dimension` 在有 `field_dimension` 时取它、否则取 `default_dimension`（后者缺失时抛 `KeyError`）。
    - 校验 `electrodes` 必须属于 `("pad", "strip", "pixel")`，且 `device_dict` 必须完整包含 `LAYOUT_KEYS[electrodes]` 中的键、不得包含其他布局的专属键，否则抛出 `ValueError`。
    - 读取可选键 `mobility_model`；`"Si"`、`"SiC"`、`"Diamond"` 在构造时经 `Material` 校验并归一化为具体模型名（不写时为材料缺省模型，名字不认识时抛出 `ValueError`），其他材料保留原值；雪崩标志 `has_avalanche = bool(enable_gain)`；`has_avalanche` 为真时 `avalanche_model` 取 `Material(material, avalanche_model=...)` 的模型（不写时为材料缺省），材料没有雪崩模型时抛出 `ValueError`。
 

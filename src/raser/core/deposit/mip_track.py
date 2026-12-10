@@ -18,7 +18,6 @@ from raser.core.seeding import (
 
 from .deposits import Deposits, EventDeposits
 from .along_beam import Layout, PlacedSlot
-from .generation import GENERATED_LIMIT
 from .generation import generation
 from .ionization import PAIR_ENERGY_EV
 from .recording import event_recorded, parse_require
@@ -26,8 +25,10 @@ from .source_pose import axis_and_plane
 
 # Electron-hole pairs a MIP creates per um of track.
 PAIRS_PER_UM = {"Si": 80.0, "SiC": 55.0}
-# Width of the Landau fluctuation of the energy loss [MeV/um].
-LANDAU_WIDTH_MEV_PER_UM = {"Si": 2.0e-5, "SiC": 3.2e-5}
+# Width of the Landau fluctuation of the energy loss [MeV/um]:
+# w = (K/2) <Z/A> rho / beta^2 with beta = 1, K/2 = 0.1535 MeV cm^2/g,
+# per PDG Ch. 34 Eq. (4a); 10^-4 turns per cm into per um.
+LANDAU_WIDTH_MEV_PER_UM = {"Si": 1.78e-5, "SiC": 2.46e-5}
 
 _SOURCE_KEYS = {
     "name",
@@ -52,8 +53,8 @@ def mip_deposits(
     require: str,
     coincidence_window_ns: float | None,
     generated: int | None = None,
-    generated_limit: int = GENERATED_LIMIT,
     *,
+    generated_limit: int,
     seed: int | None = None,
     start_event: int = 0,
     event_seed: int | None = None,
@@ -106,6 +107,10 @@ def mip_deposits(
         )
     if "landau_sampling" not in source:
         raise ValueError("the toy MIP source must say landau_sampling: true or false")
+    if "packets" in source and int(source["packets"]) < 1:
+        raise ValueError(
+            f"packets of the toy MIP source must be positive, not {source['packets']!r}"
+        )
     slots = list(devices)
     for slot in slots:
         material = devices[slot].material

@@ -41,7 +41,8 @@ def _totals(deposits: Deposits) -> list[float]:
 
 def test_a_deposit_file_keeps_the_plain_event_seeds(tmp_path) -> None:
     full = simulate_deposits(
-        DEVICE, SOURCE, None, None, SEED, WINDOWS, "all", None, True, generated=12
+        DEVICE, SOURCE, None, None, SEED, WINDOWS, "all", None, True, generated=12,
+        generated_limit=10_000_000,
     )
     totals = _totals(full)
     # the energy window keeps the tracks that lost more than the median
@@ -50,7 +51,7 @@ def test_a_deposit_file_keeps_the_plain_event_seeds(tmp_path) -> None:
 
     write_simulated_deposits(
         path, DEVICE, SOURCE, None, None, SEED, {"Device": (edep_min, None)}, "all", None,
-        True, generated=12,
+        True, generated=12, generated_limit=10_000_000,
     )
     filtered = read_deposits(path)
 
@@ -70,13 +71,14 @@ def test_a_deposit_file_keeps_the_plain_event_seeds(tmp_path) -> None:
 
 def test_an_event_keeps_its_track_and_pairs_whatever_else_is_recorded(tmp_path) -> None:
     everything = simulate_deposits(
-        DEVICE, SOURCE, None, None, SEED, WINDOWS, "all", None, True, generated=12
+        DEVICE, SOURCE, None, None, SEED, WINDOWS, "all", None, True, generated=12,
+        generated_limit=10_000_000,
     )
     edep_min = sorted(_totals(everything))[len(everything.events) // 2]
     path = tmp_path / "deposit.h5"
     write_simulated_deposits(
         path, DEVICE, SOURCE, None, None, SEED, {"Device": (edep_min, None)}, "all", None,
-        True, generated=12,
+        True, generated=12, generated_limit=10_000_000,
     )
 
     kept = read_deposits(path).events
@@ -214,7 +216,8 @@ def test_joined_keeps_matching_event_seed_and_refuses_conflicting_ones() -> None
 def test_toy_mip_single_event_replays_by_start_event_and_plain_event_seed(tmp_path) -> None:
     batch_path = tmp_path / "batch.h5"
     written = write_simulated_deposits(
-        batch_path, DEVICE, SOURCE, None, None, SEED, WINDOWS, "all", None, True, generated=12
+        batch_path, DEVICE, SOURCE, None, None, SEED, WINDOWS, "all", None, True, generated=12,
+        generated_limit=10_000_000,
     )
     assert written == 12
     full = read_deposits(batch_path)
@@ -223,7 +226,7 @@ def test_toy_mip_single_event_replays_by_start_event_and_plain_event_seed(tmp_pa
 
     by_offset = simulate_deposits(
         DEVICE, SOURCE, None, None, SEED, WINDOWS, "all", None, True,
-        generated=1, start_event=7,
+        generated=1, start_event=7, generated_limit=10_000_000,
     )
     assert by_offset.generated_events == 1
     assert by_offset.seed == SEED
@@ -234,7 +237,7 @@ def test_toy_mip_single_event_replays_by_start_event_and_plain_event_seed(tmp_pa
     seeding.seed_generators(999)
     by_plain_seed = simulate_deposits(
         DEVICE, SOURCE, None, None, 0, WINDOWS, "all", None, True,
-        generated=1, start_event=7, event_seed=target.event_seed,
+        generated=1, start_event=7, event_seed=target.event_seed, generated_limit=10_000_000,
     )
     assert by_plain_seed.generated_events == 1
     assert by_plain_seed.seed is None
@@ -245,7 +248,7 @@ def test_toy_mip_single_event_replays_by_start_event_and_plain_event_seed(tmp_pa
     assert (
         write_simulated_deposits(
             replay_path, DEVICE, SOURCE, None, None, 0, WINDOWS, "all", None, True,
-            generated=1, start_event=target.event, event_seed=target.event_seed,
+            generated=1, start_event=target.event, event_seed=target.event_seed, generated_limit=10_000_000,
         )
         == 1
     )
@@ -259,19 +262,19 @@ def test_toy_mip_single_event_replays_by_start_event_and_plain_event_seed(tmp_pa
     assert replayed.events == [target]
 
     with pytest.raises(ValueError, match="at most"):
-        simulate_deposits(DEVICE, SOURCE, None, None, 2**63, WINDOWS, "all", None, True, generated=1)
+        simulate_deposits(DEVICE, SOURCE, None, None, 2**63, WINDOWS, "all", None, True, generated=1, generated_limit=10_000_000)
     with pytest.raises(ValueError, match="single generated event"):
         simulate_deposits(
             DEVICE, SOURCE, None, None, 0, WINDOWS, "all", None, True,
-            generated=2, event_seed=target.event_seed,
+            generated=2, event_seed=target.event_seed, generated_limit=10_000_000,
         )
     with pytest.raises(ValueError, match="does not match"):
         simulate_deposits(
             DEVICE, SOURCE, None, None, SEED, WINDOWS, "all", None, True,
-            generated=1, start_event=6, event_seed=target.event_seed,
+            generated=1, start_event=6, event_seed=target.event_seed, generated_limit=10_000_000,
         )
     with pytest.raises(ValueError, match="start_event"):
         simulate_deposits(
             DEVICE, SOURCE, None, None, SEED, WINDOWS, "all", None, True,
-            generated=1, start_event=-1,
+            generated=1, start_event=-1, generated_limit=10_000_000,
         )

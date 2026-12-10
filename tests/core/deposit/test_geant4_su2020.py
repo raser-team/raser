@@ -59,7 +59,7 @@ else:
     seed_generators(20200921)
     deposits = simulate_deposits(
         {"Device": device}, beam, setup, None, 20200921, {"Device": (None, None)},
-        "any", None, fano=False, generated=12,
+        "any", None, fano=False, generated=12, generated_limit=10_000_000,
     )
     result = [[sum(e.e), sum(e.pairs), sorted(set(e.detector)), min(e.z), max(e.z)]
               for e in deposits.events]

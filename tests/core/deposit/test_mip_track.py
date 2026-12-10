@@ -6,7 +6,7 @@ import pytest
 
 from raser.core import seeding
 from raser.core.deposit.along_beam import parse_along_beam
-from raser.core.deposit.generation import GENERATED_LIMIT
+from raser.core.deposit.mip_track import LANDAU_WIDTH_MEV_PER_UM
 from raser.core.deposit.mip_track import mip_deposits
 from raser.core.deposit.simulate_deposits import simulate_deposits
 
@@ -23,7 +23,7 @@ def _mip(
     edep_min=None,
     edep_max=None,
     generated=None,
-    generated_limit=GENERATED_LIMIT,
+    generated_limit=10_000_000,
 ):
     """mip_deposits of the one slot "Device"."""
     return mip_deposits(
@@ -36,7 +36,7 @@ def _mip(
         "all",
         None,
         generated,
-        generated_limit,
+        generated_limit=generated_limit,
     )
 
 
@@ -124,10 +124,26 @@ def test_landau_width_scales_with_the_length_of_the_piece() -> None:
     # pieces of 0.015 um; the median of a Landau lies 1.3558 widths above
     # its location, known here to 0.03 widths
     location = 80.0 * 3.6e-6 * 0.015
-    width = 2.0e-5 * 0.015
+    width = 1.78e-5 * 0.015
     assert np.median(track.e) == pytest.approx(
         location + 1.3558 * width, abs=0.15 * width
     )
+
+
+@pytest.mark.parametrize(
+    # w = (K/2) <Z/A> rho / beta^2, beta = 1, per PDG Ch. 34 Eq. (4a)
+    ("material", "z_over_a", "density", "width"),
+    [
+        ("Si", 0.4985, 2.329, 1.78e-5),
+        ("SiC", 0.4988, 3.211, 2.46e-5),
+    ],
+)
+def test_landau_width_follows_the_pdg_formula(
+    material: str, z_over_a: float, density: float, width: float
+) -> None:
+    pdg = 0.1535 * z_over_a * density * 1e-4
+    assert LANDAU_WIDTH_MEV_PER_UM[material] == pytest.approx(pdg, rel=1e-2)
+    assert LANDAU_WIDTH_MEV_PER_UM[material] == pytest.approx(width)
 
 
 def test_drawn_track_starts_in_the_range_and_is_straight() -> None:
@@ -150,6 +166,14 @@ def test_drawn_track_starts_in_the_range_and_is_straight() -> None:
     assert all(t.y == pytest.approx([270.0] * len(t.y)) for t in tracks)
     for t in tracks:
         assert np.diff(t.x) == pytest.approx([np.diff(t.x)[0]] * (len(t.x) - 1))
+
+
+@pytest.mark.parametrize("packets", [0, -1])
+def test_a_toy_mip_refuses_no_segments(packets) -> None:
+    source = {"landau_sampling": False, "packets": packets}
+
+    with pytest.raises(ValueError, match="packets of the toy MIP source must be positive"):
+        _mip(_device("Si"), source, 1, 50.0)
 
 
 def test_key_that_is_not_read_is_refused() -> None:
@@ -203,7 +227,8 @@ def _mip_slots(devices, layout, require, windows=None, source=None, generated=1)
     windows = windows or {name: (None, None) for name in devices}
     source = source or {"landau_sampling": False}
     return mip_deposits(
-        devices, layout, source, None, 2.0, windows, require, None, generated=generated
+        devices, layout, source, None, 2.0, windows, require, None, generated=generated,
+        generated_limit=10_000_000,
     )
 
 
@@ -307,7 +332,8 @@ def test_single_slot_toy_mip_refuses_a_tilted_slot() -> None:
     source = {"kind": "toy_mip", "landau_sampling": False}
     with pytest.raises(ValueError, match="single-slot toy MIP does not tilt"):
         simulate_deposits(
-            devices, source, setup, 1, 0, {"Device": (None, None)}, "all", None
+            devices, source, setup, 1, 0, {"Device": (None, None)}, "all", None,
+        generated_limit=10_000_000,
         )
 
 

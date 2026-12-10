@@ -37,7 +37,7 @@ def deposits(source=BEAM, second=None):
     devices = {"first": device("HPK-Si-PiN"), "second": device("HPK-Si-PiN", second)}
     found = simulate_deposits(
         devices, source, SETUP, None, 1,
-        {"first": (None, None), "second": (None, None)}, "all", None, generated=2,
+        {"first": (None, None), "second": (None, None)}, "all", None, generated=2, generated_limit=10_000_000,
     )
     print("RESULT", found.generated_events, "generated", len(found.events), "recorded")
 

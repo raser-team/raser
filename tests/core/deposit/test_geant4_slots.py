@@ -29,7 +29,7 @@ for name, spec in case["devices"].items():
 deposits = simulate_deposits(
     devices, case["source"], case["setup"], None, case["seed"],
     {name: tuple(window) for name, window in case["windows"].items()},
-    case["require"], case["coincidence_window_ns"], False, generated=case["generated"],
+    case["require"], case["coincidence_window_ns"], False, generated=case["generated"], generated_limit=10_000_000,
 )
 fields = (
     "event", "detector", "x", "y", "z", "x_start", "y_start", "z_start", "t", "e"
