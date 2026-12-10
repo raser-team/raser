@@ -614,7 +614,7 @@ The slices and profiles of 2D and 3D plots follow `mesh_axes`, and the axis titl
 - Weighting potential and weighting field: the depth profile is at the mean lateral coordinate of the nodes of the read-out electrode, right below it; in a row of cells, the electrode of the middle cell.
 - Values on profiles and on 3D slices are linear interpolations on the mesh elements.
 - Each profile has a one-line panel title saying where it lies, such as `x = 29.0 μm` or `Depth = 25.0 μm`; a 3D slice says `y = <value> μm`.
-- Slice aspect ratio: cross-section meshes `("x", "y")` and slices whose two plotted axis spans satisfy `max(dx, dy) / min(dx, dy) <= 4` use an `equal` aspect ratio; more elongated depth slices keep automatic stretching so the depth direction is not squashed.
+- Slice aspect ratio: cross-section meshes `("x", "y")` and, when both plotted axis spans are positive, slices satisfying `max(dx, dy) / min(dx, dy) <= 4` use an `equal` aspect ratio; more elongated depth slices keep automatic stretching so the depth direction is not squashed.
 - When the values of a panel vary by less than 1% of the largest of them in magnitude, its vertical axis (the colour scale of a slice) starts from 0 instead of closing in on the data, so that numerical noise on the mesh does not look like a variation of the field.
 
 ## References

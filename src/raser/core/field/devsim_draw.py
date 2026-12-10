@@ -397,6 +397,26 @@ def _along_line(points, elements, values, axes, start, end, along):
     return _um(line[:, axes.index(along)]), interpolate_on_elements(points, elements, values, line)
 
 
+def _slice_spans(axes, points):
+    """The spans [cm] of the two plotted axes of a slice: across x, and along
+    y in a 2D depth slice or z in a 3D one, never the slice normal y."""
+    across = axes.index("x")
+    along = axes.index("z" if "z" in axes else "y")
+    return float(np.ptp(points[:, across])), float(np.ptp(points[:, along]))
+
+
+def _should_use_equal_aspect(axes, dx, dy):
+    """Whether a slice of the two plotted spans dx, dy [cm] takes an equal
+    aspect ratio: always on a lateral cross section, and otherwise when both
+    spans are positive and at most SLICE_EQUAL_ASPECT_LIMIT apart. A zero or
+    NaN span has no ratio to judge and stays on automatic stretching."""
+    if set(axes) == {"x", "y"}:
+        return True
+    return bool(
+        dx > 0.0 and dy > 0.0 and max(dx, dy) / min(dx, dy) <= SLICE_EQUAL_ASPECT_LIMIT
+    )
+
+
 def draw_field_map(points, elements, values, axes, label, path, name, *suffixes, electrode=None, boundaries=()):
     """Draw a field of a 2D or 3D device into `<path>/plots`: the slice, the
     profile along the depth and the profile across it.
@@ -442,12 +462,7 @@ def draw_field_map(points, elements, values, axes, label, path, name, *suffixes,
     colorbar.set_label(label)
     surface.set_xlabel(_axis_label("x"))
     surface.set_ylabel(_axis_label(vertical))
-    vertical_index = axes.index(vertical)
-    dx = float(np.ptp(points[:, horizontal]))
-    dy = float(np.ptp(points[:, vertical_index]))
-    if set(axes) == {"x", "y"} or (
-        dx > 0.0 and dy > 0.0 and max(dx, dy) / min(dx, dy) <= SLICE_EQUAL_ASPECT_LIMIT
-    ):
+    if _should_use_equal_aspect(axes, *_slice_spans(axes, points)):
         surface.set_aspect("equal", adjustable="box")
 
     for axis, (_, start, end, along) in zip(
