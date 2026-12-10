@@ -599,24 +599,47 @@ WORKFLOW = Workflow(
 )
 
 
-def _refuse_experiment_import(kwargs, folder):
+def _refuse_experiment_import(kwargs, folder, experiment=None):
     """An experiment folder entry solves the shared fields its config.json
-    asks for; a TCAD import belongs to the field of a device, not to it."""
-    given = [
-        word
-        for word, asked in (
-            ("-ext", kwargs.get("input") is not None),
-            ("--tcad-trapping", kwargs.get("tcad_trapping") is not None),
-            ("-flip", bool(kwargs.get("flip"))),
-        )
-        if asked
-    ]
-    if given:
-        raise ValueError(
-            f"{folder}: an experiment folder entry solves the shared fields its config.json "
-            f"asks for and does not take {' '.join(given)}; import a TCAD field directly with "
-            "`raser field <device> -ext=<file>`"
-        )
+    asks for; TCAD import and direct field options belong to the field of a
+    device, not to it."""
+    own_app = (
+        experiment is not None
+        and experiment.application
+        and any(key.startswith("field.") for key in experiment.own_keys)
+    )
+    groups = (
+        (
+            [word for word, asked in (
+                ("-ext", kwargs.get("input") is not None),
+                ("--tcad-trapping", kwargs.get("tcad_trapping") is not None),
+                ("-flip", bool(kwargs.get("flip"))),
+            ) if asked],
+            "import a TCAD field directly with `raser field <device> -ext=<file>`",
+        ),
+        (
+            [word for word, asked in (
+                ("-iv", kwargs.get("iv")),
+                ("-cv", kwargs.get("cv") is not None),
+                ("-wf", kwargs.get("wf")),
+                ("-noise", kwargs.get("noise")),
+                ("-umf", kwargs.get("umf")),
+                ("-bias", kwargs.get("bias") is not None),
+                ("-irr", kwargs.get("irradiation_flux") is not None),
+                ("--mode", kwargs.get("mode") is not None),
+            ) if asked],
+            "use `raser field <device>` for direct field options",
+        ),
+    )
+    for given, fallback in groups:
+        if given:
+            advice = ""
+            if experiment is not None:
+                advice = f"; run `raser {experiment.name}` in {folder.resolve()}" if own_app else f"; {fallback}"
+            raise ValueError(
+                f"{folder}: an experiment folder entry solves the shared fields its config.json "
+                f"asks for and does not take {' '.join(given)}{advice}"
+            )
 
 
 def _direct_settings(kwargs):
@@ -697,10 +720,8 @@ def run(kwargs):
     target = kwargs["det_name"]
     if paths.is_path_input(target) and not folder.exists():
         raise FileNotFoundError(f"{target}: no such file or directory")
-    if (folder / "config.json").is_file():
-        _refuse_experiment_import(kwargs, folder)
-    _tcad_trapping(kwargs)
     if not (folder / "config.json").is_file():
+        _tcad_trapping(kwargs)
         if not kwargs.get("job_dir"):
             device = device_json(target)
             if "direct_edep" in device:
@@ -721,8 +742,14 @@ def run(kwargs):
         return execute(WORKFLOW, _direct_settings(kwargs))
     config = json.loads((folder / "config.json").read_text())
     words = config["workflow"].split()
+    if not words:
+        raise KeyError(config["workflow"])
     if words == WORKFLOW.words:
-        raise SystemExit(f"{folder}: this is the field itself; give its device, raser field {config['device']}")
+        device = config.get("device")
+        if not isinstance(device, str) or not device.strip():
+            raise ValueError(f"{folder}/config.json: field has no valid device")
+        raise SystemExit(f"{folder}: this is the field itself; give its device, raser field {device}")
+    _refuse_experiment_import(kwargs, folder, WORKFLOWS.get(config["workflow"]))
     experiment = WORKFLOWS[config["workflow"]]
     # The stages this command runs: those the experiment's config.json chooses.
     settings = read_config(experiment, folder)
