@@ -1,7 +1,7 @@
 {
     "name" : "pB11_alpha",
     "kind" : "beam",
-    "description" : "Alphas of p + 11B -> 3 alpha at a proton energy of 0.675 MeV (the 2- resonance), one alpha per event: par_energy holds 200 equal-probability kinetic energies [MeV], alpha_energies(0.675, 200, 1000000, 1) of raser_app.hbf.spectrum, the sequential decay through the 2+ level of 8Be at 3.03 MeV (width 1.513 MeV) without the alpha_0 channel, isotropic, angle integrated",
+    "description" : "Alphas of p + 11B -> 3 alpha at a proton lab energy of 0.675 MeV (the 16.576 MeV 2- resonance of 12C*, Kelley et al., Nucl. Phys. A 968 (2017) 71, Table 12.19; Becker et al., Z. Phys. A 327 (1987) 341), one alpha per event: par_energy holds 200 equal-probability lab-frame kinetic energies [MeV] integrated over 4 pi solid angle, alpha_energies(0.675, 200, 1000000, 1) of raser_app.hbf.spectrum, the sequential decay through the 2+ level of 8Be at 3.03 +- 0.01 MeV with c.m. width 1.513 +- 0.015 MeV (Tilley et al., Nucl. Phys. A 745 (2004) 155, Table 8.9), without the parity-forbidden alpha_0 channel, isotropic without the l = 3 angular correlation (Stave et al., Phys. Lett. B 696 (2011) 26), using AME2020 atomic masses (Wang et al., Chin. Phys. C 45 (2021) 030003) and CODATA 2018 constants (Tiesinga et al., Rev. Mod. Phys. 93 (2021) 025010)",
     "par_type" : [
         "alpha", "alpha", "alpha", "alpha", "alpha", "alpha", "alpha", "alpha", "alpha", "alpha",
         "alpha", "alpha", "alpha", "alpha", "alpha", "alpha", "alpha", "alpha", "alpha", "alpha",
@@ -41,7 +41,7 @@
         3.9537, 3.9701, 3.9868, 4.0033, 4.0197, 4.0363, 4.0528, 4.0693, 4.0857, 4.1021,
         4.1186, 4.1346, 4.1513, 4.1678, 4.1844, 4.2010, 4.2177, 4.2348, 4.2516, 4.2687,
         4.2856, 4.3028, 4.3201, 4.3374, 4.3548, 4.3724, 4.3901, 4.4079, 4.4258, 4.4443,
-        4.4627, 4.4815, 4.5005, 4.5195, 4.5389, 4.5589, 4.5792, 4.5995, 4.6202, 4.6415,
+        4.4627, 4.4815, 4.5005, 4.5195, 4.5389, 4.5588, 4.5792, 4.5995, 4.6202, 4.6415,
         4.6635, 4.6858, 4.7087, 4.7319, 4.7558, 4.7803, 4.8056, 4.8317, 4.8590, 4.8871,
         4.9159, 4.9465, 4.9782, 5.0113, 5.0463, 5.0824, 5.1209, 5.1616, 5.2050, 5.2514,
         5.3007, 5.3541, 5.4134, 5.4764, 5.5483, 5.6302, 5.7301, 5.8548, 6.0266, 6.3229

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from decimal import Decimal
 from decimal import localcontext
 from fractions import Fraction
@@ -105,3 +107,21 @@ def test_tof_energy_matches_high_precision_reference_near_light_speed_and_subnor
             )
         assert tof_energy(distance_m, time_s) == pytest.approx(expected, rel=1e-12)
     assert tof_energy(1.1e-315, 1.0) == 0.0
+
+
+def test_ame2020_q_value_and_pb11_alpha_component_table() -> None:
+    q_value = NUCLEAR_MASS_MEV["p"] + NUCLEAR_MASS_MEV["11B"] - 3.0 * NUCLEAR_MASS_MEV["alpha"]
+    assert q_value == pytest.approx(8.681932, abs=1.0e-5)
+
+    source_path = (
+        Path(__file__).resolve().parents[3]
+        / "src/raser/components/source/fusion/pB11_alpha.json"
+    )
+    data = json.loads(source_path.read_text())
+    energies = np.asarray(data["par_energy"], dtype=float)
+    assert len(energies) == 200
+    assert np.all(np.isfinite(energies))
+    assert np.all(np.diff(energies) > 0.0)
+    assert 0.0 < energies[0] < 0.2 and 6.0 < energies[-1] < 7.0
+    assert "Tilley" in data["description"] and "Stave" in data["description"]
+    assert "AME2020" in data["description"]

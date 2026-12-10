@@ -1,13 +1,20 @@
 """The alphas of p + 11B -> 3 alpha, in the lab: the spectrum of the app.
 
-The reaction runs through 12C* -> alpha_1 + 8Be* -> 3 alpha, the 8Be* in
-its 2+ resonance at 3.03 MeV. The primary alpha and the 8Be* share the
-centre-of-mass energy of the 12C*; the pair from 8Be* is back to back in
-its rest frame, each with half its mass, and is boosted into the
-centre-of-mass frame with the velocity of the 8Be*. The ground-state
-channel alpha_0 is left out: 2- -> 0+ + 0+ is forbidden by parity.
-Directions are isotropic; the l = 3 correlation of Stave et al. 2011 is
-not modelled.
+The reaction runs at the proton lab energy T_p = 0.675 MeV (the 16.576 MeV
+J^pi = 2-, T = 1 resonance of 12C*: J. H. Kelley, J. E. Purcell, and
+C. G. Sheu, Nucl. Phys. A 968 (2017) 71, Table 12.19,
+doi:10.1016/j.nuclphysa.2017.07.015; H. W. Becker, C. Rolfs, and
+H. P. Trautvetter, Z. Phys. A 327 (1987) 341, doi:10.1007/BF01284459)
+through 12C* -> alpha_1 + 8Be* -> 3 alpha, with 8Be* in its first excited 2+
+resonance at E_x = 3.03 +- 0.01 MeV and width Gamma = 1513 +- 15 keV
+(D. R. Tilley et al., Nucl. Phys. A 745 (2004) 155, Table 8.9,
+doi:10.1016/j.nuclphysa.2004.09.059). The primary alpha and the
+8Be* share the centre-of-mass energy of the 12C*; the pair from 8Be* is back
+to back in its rest frame, each with half its mass, and is boosted into the
+centre-of-mass frame with the velocity of the 8Be*. The ground-state channel
+alpha_0 is left out: 2- -> 0+ + 0+ is forbidden by parity. Directions are
+isotropic; the l = 3 correlation of S. Stave et al., Phys. Lett. B 696
+(2011) 26 (doi:10.1016/j.physletb.2010.12.015) is not modelled.
 """
 
 from __future__ import annotations
@@ -16,18 +23,22 @@ import math
 
 import numpy as np
 
-# Atomic mass unit [MeV] (CODATA 2018).
+# Atomic mass unit [MeV] (CODATA 2018: E. Tiesinga et al., Rev. Mod. Phys. 93
+# (2021) 025010, doi:10.1103/RevModPhys.93.025010).
 ATOMIC_MASS_UNIT = 931.49410242
 # Electron mass [MeV] (CODATA 2018).
 ELECTRON_MASS = 0.51099895000
-# Atomic mass of 1H [u] (AME2020).
-HYDROGEN_ATOMIC_MASS = 1.00782503223
-# Atomic mass of 4He [u] (AME2020).
+# Atomic masses [u] (AME2020: M. Wang et al., Chin. Phys. C 45 (2021) 030003,
+# doi:10.1088/1674-1137/abddaf). 1H uses the unrounded table (mass_1.mas20);
+# 4He, 8Be, and 11B use the published rounded table (massround.mas20).
+# 1H: 1.007825031898(14) u.
+HYDROGEN_ATOMIC_MASS = 1.007825031898
+# 4He: 4.00260325413(16) u.
 HELIUM4_ATOMIC_MASS = 4.00260325413
-# Atomic mass of 8Be [u] (AME2020).
+# 8Be: 8.00530510(4) u.
 BERYLLIUM8_ATOMIC_MASS = 8.00530510
-# Atomic mass of 11B [u] (AME2020).
-BORON11_ATOMIC_MASS = 11.00930517
+# 11B: 11.009305167(13) u.
+BORON11_ATOMIC_MASS = 11.009305167
 
 # Nuclear masses [MeV]: the atom less its Z electrons.
 NUCLEAR_MASS_MEV = {
@@ -37,9 +48,10 @@ NUCLEAR_MASS_MEV = {
     "11B": BORON11_ATOMIC_MASS * ATOMIC_MASS_UNIT - 5 * ELECTRON_MASS,
 }
 
-# Centre [MeV] of the 8Be 2+ resonance (Tilley et al., Nucl. Phys. A 745 (2004) 155).
+# Centre [MeV] (3.03 +- 0.01 MeV) and c.m. full width [MeV] (1513 +- 15 keV)
+# of the 8Be 2+ resonance (D. R. Tilley et al., Nucl. Phys. A 745 (2004) 155,
+# Table 8.9, doi:10.1016/j.nuclphysa.2004.09.059).
 RESONANCE_ENERGY = 3.03
-# Full width [MeV] of the 8Be 2+ resonance (Tilley et al., Nucl. Phys. A 745 (2004) 155).
 RESONANCE_WIDTH = 1.513
 
 
