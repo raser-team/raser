@@ -23,7 +23,29 @@ from .across_points import write_signals
 RESULT_FORM = 2
 
 
-def collect(root):
+def _check_result(result, place):
+    """Every part of `result` has the items collect and write_points read of
+    it: collection.events; collection.mean and collection.mean_error, or
+    collection.error in place of both; timing.selected; energy_resolution."""
+    parts = (
+        [("", result)] if "positions" not in result
+        else [(f"positions.{position}.", part) for position, part in result["positions"].items()]
+    )
+    for prefix, part in parts:
+        for name in ("collection.events", "timing.selected", "energy_resolution"):
+            value = part
+            for key in name.split("."):
+                if not isinstance(value, dict) or key not in value:
+                    raise ValueError(f"{place / 'result.json'}: no {prefix}{name}")
+                value = value[key]
+        collection = part.get("collection", {})
+        if "error" not in collection:
+            for name in ("mean", "mean_error"):
+                if name not in collection:
+                    raise ValueError(f"{place / 'result.json'}: no {prefix}collection.{name} (nor collection.error)")
+
+
+def collect(root, write=write_point, settings=None):
     """The last stage of the chain: the result of every point of the
     experiment in `root` whose jobs are all done, from the reconstruction
     tables of its jobs, in the analysis node of the point,
@@ -32,7 +54,15 @@ def collect(root):
 
     The node of a point is named by the jobs it takes together: other jobs
     are another node, and a result is not written over by that of other
-    settings. One that is there is used as it is."""
+    settings. One that is there is used as it is.
+
+    `write(jobs, folder)` writes the result of one point into `folder` and
+    returns what the point has no result of for too few events (a string,
+    items separated by "; "), or None; a statistic it does not do yet raises
+    NotImplementedError, and the point is skipped with the reason printed. By
+    default, the `write_point` of point.py. `settings`, when given, are the
+    settings of the analysis section that `write` uses; they are part of what
+    names the node, so other settings are another node."""
     root = Path(root)
     whole = complete_points(root)
     done, results, done_jobs = [], [], []
@@ -48,6 +78,8 @@ def collect(root):
         for line in set_apart(others):
             print(f"{root}: {name}: {line}")
         inputs = {"slice": "analysis", "form": RESULT_FORM, "jobs": sorted(sorted(chain.items()) for _, chain in jobs)}
+        if settings is not None:
+            inputs["settings"] = settings
         place = nodes.node_dir(root, "analysis", nodes.node_of(inputs))
         written = nodes.found(place, inputs)
         if written is None:
@@ -57,19 +89,22 @@ def collect(root):
                 # too few events for a width or an efficiency is a result of the point;
                 # a fit that fails with enough events raises
                 try:
-                    error = write_point(jobs, part)
+                    error = write(jobs, part)
                 except NotImplementedError as limit:
                     # what the analysis does not do yet is told, and the point has no result
                     print(f"{root}: {name}: no analysis: {limit}")
                     continue
+                result = json.loads((part / "result.json").read_text())
+                _check_result(result, part)
                 nodes.finish(part, notes={"error": error})
             finally:
                 if held is not None:
                     held.close()
         else:
             error = written["notes"].get("error")
+            result = json.loads((place / "result.json").read_text())
+            _check_result(result, place)
         nodes.link_view(root, name, "analysis", place)
-        result = json.loads((place / "result.json").read_text())
         if "positions" in result:
             for position, part in result["positions"].items():
                 print(f"{root}: {name}.{position}: {part['collection']['events']} events of {batches(jobs)}")

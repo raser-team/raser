@@ -31,6 +31,7 @@ import numpy as np
 from raser.core.deposit.along_beam import MAX_TILT, pose
 from raser.supports import figures
 
+from .resolution import NoSpread
 from .resolution import TooFewValues
 from .resolution import core_width
 
@@ -247,6 +248,8 @@ def residual_widths(tracks: list[TrackEvents]) -> dict:
     tracks : the jobs of a point, with the same slots and roles. Each result
         is what `core_width` returns [um] over the finite selected residuals of
         all jobs, or {"events": count, "error": text} when there are too few.
+        With no core spread, it records degenerate=True, sigma=0.0, the
+        sample's mean, median, sigma68 and std, and the reason in error.
     """
     if not tracks:
         raise ValueError("no tracks")
@@ -272,12 +275,24 @@ def residual_widths(tracks: list[TrackEvents]) -> dict:
                 widths[slot][axis] = core_width(values)
             except TooFewValues as error:
                 widths[slot][axis] = {"events": len(values), "error": str(error)}
+            except NoSpread as error:
+                widths[slot][axis] = {
+                    "events": len(values),
+                    "degenerate": True,
+                    "mean": float(np.mean(values)),
+                    "median": float(np.median(values)),
+                    "sigma": 0.0,
+                    "sigma68": float(np.diff(np.quantile(values, [0.16, 0.84]))[0] / 2),
+                    "std": float(np.std(values)),
+                    "error": str(error),
+                }
     return widths
 
 
-def draw_track(tracks: TrackEvents, event: int, path) -> Path:
+def draw_track(tracks: TrackEvents, event: int, path, *, job: int | None = None) -> Path:
     """Draw the clusters and the fitted line of one selected event, X-Z
-    (left) and Y-Z (right), as `track_<event>` in the folder `path`; returns the png."""
+    (left) and Y-Z (right), as `track_<event>` or `track_job<job>_<event>`
+    when `job` is given. Return the path of the PNG in `path`."""
     rows = np.nonzero(tracks.columns["event"] == event)[0]
     if len(rows) == 0 or not tracks.columns["selected"][rows[0]]:
         raise ValueError(f"event {event} is not a selected event of the tracks")
@@ -321,7 +336,9 @@ def draw_track(tracks: TrackEvents, event: int, path) -> Path:
         ax.set_xlabel(figures.label("z", "mm"))
         ax.set_ylabel(figures.label(axis, "um"))
         ax.legend()
-    return figures.save(figure, path, "track", event)
+    if job is None:
+        return figures.save(figure, path, "track", event)
+    return figures.save(figure, path, "track", f"job{job}", event)
 
 
 def truncated_curve(grid: np.ndarray, fit: dict, bin_width: float) -> np.ndarray:
@@ -359,12 +376,16 @@ def draw_residual(tracks: list[TrackEvents], slot: str, widths: dict, path) -> P
         if len(values) == 0:
             raise ValueError(f"no finite residual {axis} of {slot}")
         fit = widths[axis]
-        if "error" in fit:
-            low, high = float(values.min()), float(values.max())
-        else:
+        has_fit = "error" not in fit and not fit.get("degenerate")
+        if has_fit:
             low, high = fit["mean"] - 8 * fit["sigma"], fit["mean"] + 8 * fit["sigma"]
+        else:
+            low, high = float(values.min()), float(values.max())
+            if low == high:
+                span = max(abs(low) * 0.1, 1.0)
+                low, high = low - span, high + span
         ax.hist(values, bins=BINS, range=(low, high), color=figures.HISTOGRAM)
-        if "error" not in fit:
+        if has_fit:
             ax.axvspan(*fit["window"], color="lightgrey", alpha=0.5, zorder=0)
             grid = np.linspace(low, high, 400)
             ax.plot(

@@ -71,7 +71,7 @@ flowchart LR
 | `p_x` | `"pad"` 取 `l_x` | `um` | $x$ 方向读出电极间距，`"strip"` 或 `"pixel"` 布局必填 |
 | `p_y` | `"pad"`、`"strip"` 取 `l_y` | `um` | $y$ 方向读出电极间距，`"pixel"` 布局必填 |
 | `e_width_x`, `e_width_y` | 无（`collect_by_diffusion` 必填） | `um` | 无场像素纯扩散收集模式下每个像素中心矩形收集区的 $x$、$y$ 尺寸 |
-| `read_out_contact` | 无（必填） | `x_span`、`y_span` 为个 | 读出接触电极字典列表，每项含 `"name"` 及单电极重复排布时的可选邻近扩展晶胞数 `"x_span"`（默认 `0`）、`"y_span"`（默认 `0`） |
+| `read_out_contact` | 无（必填） | `x_span`、`y_span` 为个 | 读出接触电极字典列表，每项含 `"name"` 及单电极重复排布时的可选邻近扩展单元数 `"x_span"`（默认 `0`）、`"y_span"`（默认 `0`） |
 | `comment` | 无（可选） | 无 | 器件说明文本 |
 
 ### 偏压、掺杂、辐照与倍增
@@ -91,8 +91,7 @@ flowchart LR
 | `enable_gain` | `False` | 无 | 是否启用载流子雪崩倍增；为 `true` 而材料没有雪崩模型（`"Diamond"`）时抛出 `ValueError` |
 | `gain_pair_threshold` | `0.05` | 对 | 多维场 `"local_path"` 倍增模式下触发发射新增益团簇的最小累积对数（负值截断为 `0.0`） |
 | `gain_max_carriers` | `50000` | 团簇 | 多维场 `"local_path"` 倍增模式下单事例允许生成的最大增益团簇数；$\le 0$ 时不设上限 |
-| `local_gain_emit_slices` | `1` | 团簇 | 多维场 `"local_path"` 倍增模式下每次发射沿步段等分生成的子团簇数（至少为 `1`） |
-| `local_gain_integration_steps` | `3` | 步 | 多维场 `"local_path"` 倍增模式下单漂移步内积分碰撞电离系数的中点采样点数（至少为 `1`） |
+| `local_gain_emit_slices` | `1` | 团簇 | 多维场 `"local_path"` 倍增模式下每次发射沿子段等分生成的子团簇数（至少为 `1`） |
 | `U_const` | `0` | `cm^-3 s^-1` | 场求解中附加到 SRH 复合率上的常数或节点表达式；碳化硅中同时与场增强因子构成 `R_TAT` |
 | `parameter` | 无（可选） | 依参数而定 | 向 DEVSIM 求解区域写入的参数字典 `{"name": <str>, "value": <float>}`（如碳化硅陷阱辅助隧穿饱和场强 `"F_sat"`，默认 `1e5 V/cm`） |
 
@@ -102,8 +101,8 @@ flowchart LR
 | --- | --- | --- | --- |
 | `capacitance_pF` | 无（可选） | `pF` | 单个读出电极的结电容；未给定时依次取场求解结果或平行板公式估算值 |
 | `depletion_depth` | 取 `l_z` | `um` | 平行板结电容估算使用的耗尽层深度（须大于 `0`） |
-| `bias_resistance_ohm` | `None` | `Ohm` | 单个读出电极到信号地的偏置电阻 |
-| `coupling_capacitance_pF` | `None` | `pF` | 单个读出电极到放大器输入端的交流耦合电容，给出时须同时提供 `bias_resistance_ohm` |
+| `bias_resistance_ohm` | `None` | `Ohm` | 单个读出电极到信号地的偏置电阻；不为 `null` 时不能与 `resistive_layer` 同写 |
+| `coupling_capacitance_pF` | `None` | `pF` | 单个读出电极到放大器输入端的交流耦合电容，给出时须同时提供 `bias_resistance_ohm`；不为 `null` 时不能与 `resistive_layer` 同写 |
 | `undepleted_resistance_ohm`, `undepleted_capacitance_pF` | `None` | `Ohm`, `pF` | 偏压未耗尽体区的等效并联电阻与电容；未给定时由一维 `field` 按运行时偏压从场解算出，两个键须同时给出或同时省略 |
 | `resistive_layer` | 无（可选） | `sheet_resistance` 为 `Ohm`，`implanted` 为 `cm^-2`，`thickness` 为 `um`，`anneal` 为 `°C` | 阻性电荷共享层定义对象，含方阻 `"sheet_resistance"`（或铝注入参数 `"implanted"`、`"thickness"`、`"anneal"`）、RC 格点跨度（`"strips"` 或 `"pads"`）、层所在的网格接触名 `"contact"` 及可选接地接触 `"grounded"`、介电耦合层 `"coupling"`（含 `"thickness"` [`um`] 与无量纲 `"permittivity"`） |
 
@@ -172,7 +171,7 @@ flowchart LR
 ### `current` 环节（`stages/current`、`core/current`）
 
 1. **通道命名与权重势平移（`cal_current.py`）**：`electrode_names(read_out_contact, read_ele_num)` 在 `len(read_out_contact) == read_ele_num` 时直接取各项 `"name"`，在 `len(read_out_contact) == 1` 时生成 `"<name>1"` 至 `"<name><read_ele_num>"`。配合 `electrodes`（`"pad"`、`"strip"` 或 `"pixel"`）及 `x_ele_num`、`y_ele_num`、`p_x`、`p_y`（`um`）定出居中电极阵列范围。`read_out_contact` 列出全部电极时，每个通道用各自的权重势计算 Shockley-Ramo 感应电荷；只列 1 个电极并重复排布时，`electrodes_near` 按载流子轨迹起点所在电极编号 $(i_x, i_y)$，把第 `0` 号权重势平移到 $i \in [\max(i_x - s_x, 0),\, \min(i_x + s_x, N_x - 1)]$、$j \in [\max(i_y - s_y, 0),\, \min(i_y + s_y, N_y - 1)]$ 的近邻电极（其中 $s_x$ 取场对象 `cells_either_side` 或 `x_span`，$s_y$ 取 `y_span`）。
-2. **漂移、俘获与雪崩倍增（`drift.py`、`cal_current.py`、`diffusion.py`）**：单步漂移按 `material` 和 `mobility_model` 选择迁移率模型，并使用 `temperature`（`K`）计算迁移率和热扩散步长标准差。`surviving` 沿漂移路径积分场中的电子或空穴俘获率，按指数衰减扣除被俘获的载流子；`enable_trapping`（缺省为 `irradiation_model is not None`）为真时计入俘获，`enable_lifetime_decay` 为真时另计有限寿命衰减，`trapping_model.mode` 为 `"stochastic"` 时改为逐个载流子单向随机俘获与有限寿命湮灭（不提供沿原未俘获轨迹的释放）。当 `has_avalanche` 为真时，`CalCurrentGain` 在原生载流子漂移后计算倍增载流子并叠回总电流：一维场（`len(my_f.axes) == 1`）走 `"planar_integral"` 沿深度积分碰撞电离系数并在峰值场强区间中心深度释放倍增对；多维场走 `"local_path"` 沿每条轨迹按 `local_gain_integration_steps` 采样积分碰撞电离系数，待发射对数达到 `gain_pair_threshold` 时按 `local_gain_emit_slices` 切分发射新增益团簇（总数超过 `gain_max_carriers` 时抛出 `ValueError`）。无场像素纯扩散收集 `collect_by_diffusion` 则读取 `e_width_x`、`e_width_y`（`um`）与数值型 `doping.Donors`、`doping.Acceptors`（`cm^-3`）。
+2. **漂移、俘获与雪崩倍增（`drift.py`、`cal_current.py`、`diffusion.py`）**：单步漂移按 `material` 和 `mobility_model` 选择迁移率模型，并使用 `temperature`（`K`）计算迁移率和热扩散步长标准差。`surviving` 沿漂移路径积分场中的电子或空穴俘获率，按指数衰减扣除被俘获的载流子；`enable_trapping`（缺省为 `irradiation_model is not None`）为真时计入俘获，`enable_lifetime_decay` 为真时另计有限寿命衰减，`trapping_model.mode` 为 `"stochastic"` 时改为逐个载流子单向随机俘获与有限寿命湮灭（不提供沿原未俘获轨迹的释放）。当 `has_avalanche` 为真时，`CalCurrentGain` 在原生载流子漂移后计算倍增载流子并叠回总电流：一维场（`len(my_f.axes) == 1`）走 `"planar_integral"` 沿深度积分碰撞电离系数，在载流子首次穿过峰值场强区间中心深度时发射倍增对；多维场走 `"local_path"` 沿轨迹按网格单元切段，用各单元的精确电场积分碰撞电离系数，待发射对数达到 `gain_pair_threshold` 时按 `local_gain_emit_slices` 切分发射新增益团簇（总数超过 `gain_max_carriers` 时抛出 `ValueError`）。无场像素纯扩散收集 `collect_by_diffusion` 则读取 `e_width_x`、`e_width_y`（`um`）与数值型 `doping.Donors`、`doping.Acceptors`（`cm^-3`）。
 
 ### `readout` 环节（`stages/readout`、`core/field`、`core/readout`）
 
@@ -187,9 +186,9 @@ flowchart LR
      - $\varepsilon_r$：`Material(material).permittivity` 给出的材料相对介电常数（无量纲）；
      - $A$：单电极读出面积，`um^2`，`"strip"` 或 `"pixel"` 布局取 $p_x p_y$，`"pad"` 布局取 $l_x l_y$；
      - $d$：耗尽层深度 `depletion_depth`（缺省取 `l_z`），`um`。
-2. **未耗尽层与附加器件电路（`circuit_parameters.py`、`device_circuit.py`、`pulse_edge.py`）**：未耗尽层并联电阻与电容优先取器件文件成对给出的 `undepleted_resistance_ohm`（`Ohm`）和 `undepleted_capacitance_pF`（`pF`）；未给定时取 `field` 解出的 `<V>V.undepleted.json`（比电阻除以器件面积、比电容乘以器件面积，一维取 `area_factor`，二维、三维取 `l_x`×`l_y`；参见 W. Riegler, *Nucl. Instrum. Methods Phys. Res. A* 940 (2019) 453, doi:10.1016/j.nima.2019.06.056），全耗尽时无此层。若器件文件还配置了 `bias_resistance_ohm`、`coupling_capacitance_pF` 或 `resistive_layer`（由 `device_row` 或 `device_grid` 构建阻性网格电路，铝注入碳化硅方阻模型来自 M. Spera et al., *Materials* 12 (2019) 3468, doi:10.3390/ma12213468 / `arXiv:2001.08021`），一并接在放大器链前面（网表结构见 [`readout.md`](readout.md#读进程序以后怎么用)）。`pulse_edges` 根据 `bias.electrode`、`bias.voltage` 与 `read_out_contact` 判定读出电极收集电子还是空穴，确定输出脉冲边沿是 `"rising"` 还是 `"falling"`。
+2. **未耗尽层与附加器件电路（`circuit_parameters.py`、`device_circuit.py`、`pulse_edge.py`）**：未耗尽层并联电阻与电容优先取器件文件成对给出的 `undepleted_resistance_ohm`（`Ohm`）和 `undepleted_capacitance_pF`（`pF`）；未给定时取 `field` 解出的 `<V>V.undepleted.json`（比电阻除以器件面积、比电容乘以器件面积，一维取 `area_factor`，二维、三维取 `l_x`×`l_y`；参见 W. Riegler, *Nucl. Instrum. Methods Phys. Res. A* 940 (2019) 453, doi:10.1016/j.nima.2019.06.056），全耗尽时无此层。若器件文件还配置了 `bias_resistance_ohm`、`coupling_capacitance_pF` 或 `resistive_layer`（由 `device_row` 或 `device_grid` 构建阻性网格电路，铝注入碳化硅方阻模型来自 M. Spera et al., *Materials* 12 (2019) 3468, doi:10.3390/ma12213468 / `arXiv:2001.08021`），一并接在放大器链前面（网表结构见 [`readout.md`](readout.md#读进程序以后怎么用)）。有 `resistive_layer` 时，条或 pad 经 `resistive_layer.coupling` 耦合到层上（不写则直接接在层上），层经 `resistive_layer.grounded`（可选）接地；再写不为 `null` 的顶层 `bias_resistance_ohm` 或 `coupling_capacitance_pF` 会报错。`pulse_edges` 根据 `bias.electrode`、`bias.voltage` 与 `read_out_contact` 判定读出电极收集电子还是空穴，确定输出脉冲边沿是 `"rising"` 还是 `"falling"`。
 
-`bias.electrode` 和 `read_out_contact` 里的 `name` 须与 `field` 网格中的接触名一致；示例文件中保留的 `field_source`、`field_shift_x`、`field_shift_y` 键现不被代码读取，编写新器件文件时可省略。
+`bias.electrode` 和 `read_out_contact` 里的 `name` 须与 `field` 网格中的接触名一致；有 `resistive_layer` 的器件例外：权重势解在 `resistive_layer.contact` 上，`read_out_contact` 的 `name` 只给 RC 格点命名，不必是网格接触，只写一项时它是前缀，`node` 给出 `node1` … `node<read_ele_num>`；示例文件中保留的 `field_source`、`field_shift_x`、`field_shift_y` 键现不被代码读取，编写新器件文件时可省略。
 
 ## 库里有哪些组件
 
@@ -215,8 +214,8 @@ flowchart LR
 | `pCT_tracker` | Si `pixel` 器件（`88008 × 349980 × 400 um`、`386 × 1535` 像素、两个方向的间距均为 `228 um`，像素阵列覆盖整个横截面） | 头模追踪器模型 | [`head_phantom`](deposit.md) 的六个追踪器槽位 |
 | `Su2020-Diamond` | 单晶 CVD 金刚石（4600 × 4600 × 300 µm），双面居中 Au（4000 × 4000 × 0.15 µm），底电极 +200 V，顶电极读出。2D 截面两侧各有 300 µm 自由绝缘边，`area_factor = 0.4 cm` 为电极垂直于截面的宽度。 | [Su 等，APL 116, 092104 (2020)](https://doi.org/10.1063/1.5135105) | 通用槽位使用 `facing: "downstream"`，从顶电极一侧入射 |
 | `SCIPP-DJ-LGAD-3x3-pixel` | Si `lgadpixel` 器件，3×3 阵列 SCIPP DJ-LGAD 像素（间距 $20 \times 20\ \mu\text{m}$；由一维设计外推为三维像素）；三维网格依赖外部 Gmsh 文件 `SCIPP-DJ-LGAD-3x3-pixel.msh`（不在库中），物理组名为 `SCIPP-DJ-LGAD-3x3-pixel` | Y. Zhao, S. Ayyoub et al., *J. Phys. Conf. Ser.* 2374 (2022) 012171, `arXiv:2101.00511` | |
-| `SICAR-1` | SiC `lgad` 器件（$1000 \times 1000 \times 32.5\ \mu\text{m}$，1D） | SICAR-1 4H-SiC LGAD（组件型号 `SICAR-1`） | |
-| `SICAR-1-PiN` | SiC `planar` 器件（$1000 \times 1000 \times 50\ \mu\text{m}$，1D） | SICAR-1 4H-SiC PiN（组件型号 `SICAR-1-PiN`） | |
+| `SICAR-1` | SiC `lgad` 器件（$1000 \times 1000 \times 51.3\ \mu\text{m}$，1D；网格到 $66.3\ \mu\text{m}$ 处的背电极） | IHEP 全外延 4H-SiC LGAD：K. Wang et al., `arXiv:2306.09576`；S. Zhao et al., `arXiv:2405.18112`。文献值：P++ 层 $0.3\ \mu\text{m}$，增益层 $1\ \mu\text{m}$、$1.4$–$1.48 \times 10^{17}\ \text{cm}^{-3}$，N⁻ 体区 $50\ \mu\text{m}$；`l_z` 是这三层之和。库里取的值：体区分三段 $2.1 \times 10^{14}$、$4.8 \times 10^{14}$、$1.8 \times 10^{16}\ \text{cm}^{-3}$，沿用组里早先的器件文件，没有出处，耗尽止于约 $25\ \mu\text{m}$；缓冲层 $5\ \mu\text{m}$、$10^{18}\ \text{cm}^{-3}$ 和网格里 $10\ \mu\text{m}$ 的 $10^{19}\ \text{cm}^{-3}$ 衬底是假设。S. Zhao et al., `arXiv:2507.12238` 给的体区 $3.8 \times 10^{14}\ \text{cm}^{-3}$、增益层 $8.6 \times 10^{16}\ \text{cm}^{-3}$ 与此不同 | |
+| `SICAR-1-PiN` | SiC `planar` 器件（$1000 \times 1000 \times 50.35\ \mu\text{m}$，1D；网格到 $65.35\ \mu\text{m}$ 处的背电极） | 与 `SICAR-1` 同批、去掉增益层的 4H-SiC PiN：S. Zhao et al., `arXiv:2405.18112`。体区从 P++ 层下的 $0.3\ \mu\text{m}$ 起，分段同 `SICAR-1`、整体浅 $0.95\ \mu\text{m}$；`l_z` 是 P++ 层与体区之和 | |
 | `SiC_DC-RSD_strip` | SiC `lgadstrip` 器件，直流耦合阻性读出（DC-RSD）（$420 \times 420 \times 65\ \mu\text{m}$，2D 场，开雪崩增益，额定偏压 $600\ \text{V}$；外延层厚 $50\ \mu\text{m}$：P++ $0.3\ \mu\text{m}$、增益层 $0.5\ \mu\text{m}$、漂移层 $49.2\ \mu\text{m}$，下接 $5\ \mu\text{m}$ 缓冲层与 $10\ \mu\text{m}$ 衬底；P++ 阻性层切成 21 个 $20\ \mu\text{m}$ 的 RC 格点，默认方阻 $1000\ \Omega$，3 条 $60\ \mu\text{m}$ 的条直接接在层上，间距 $120\ \mu\text{m}$，层不另接地，`area_factor` 取垂直于求解平面的长度 $0.042\ \text{cm}$） | DC-RSD 读出方式见 L. Menzio et al., *Nucl. Instrum. Methods Phys. Res. A* 1041 (2022) 167374, doi:10.1016/j.nima.2022.167374。结构掺杂：P++ 受主 $3 \times 10^{19}\ \text{cm}^{-3}$（$0$–$0.3\ \mu\text{m}$），增益层活性施主 $3.6 \times 10^{17}\ \text{cm}^{-3}$（$0.3$–$0.8\ \mu\text{m}$，假设标称 $4 \times 10^{17}\ \text{cm}^{-3}$ 中 90% 激活，与 `LBNL-SiC-AC-LGAD` 一致），漂移层施主 $1.8 \times 10^{14}\ \text{cm}^{-3}$（$0.8$–$50\ \mu\text{m}$），缓冲层与衬底施主均取 $10^{19}\ \text{cm}^{-3}$；默认方阻 `resistive_layer.sheet_resistance` 选定为 $1000\ \Omega$（非实测，可由 `readout.sheet_resistance` 覆盖）。工作点依据：以 Hatakeyama 模型在 $300\ \text{K}$ 下用 DEVSIM 求解，器件在 $500\ \text{V}$ 前全耗尽，$600\ \text{V}$ 下峰值电场 $3.524\ \text{MV/cm}$、击穿积分 $I_{\text{bd}} = 0.860 < 1$、体区倍增 $M = 7.14$（`planar_gain` $= M - 1 = 6.14$） | |
 | `SCIPP-DJ-LGAD-3-strip` | Si `lgadstrip` 器件，SCIPP DJ-LGAD 条形探测器（$60 \times 5000 \times 50\ \mu\text{m}$，二维，一条 `top` 重复 $3$ 条，间距 $20\ \mu\text{m}$，网格只建一个节距；结电容和条间电容取自权重场；由一维设计外推为二维条带，使用内置 `2D_mesh`，不依赖外部 `.msh` 文件） | Y. Zhao, S. Ayyoub et al., *J. Phys. Conf. Ser.* 2374 (2022) 012171, `arXiv:2101.00511` | |
 | `TAICHU3` | Si `pixel` 器件（$1500 \times 1500 \times 20\ \mu\text{m}$，$60 \times 60$ 像素，间距 $25 \times 25\ \mu\text{m}$） | TAICHU3（太初 3 号）CMOS 像素传感器（组件型号 `TAICHU3`） | [`telescope`](../bench/telescope.md)（`taichu_v1` 默认传感器）；未配置内置求解网格 |

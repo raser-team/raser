@@ -1,8 +1,9 @@
 """Clusters of a pixel device: fired pixels joined over the 2D array.
 
 A pixel is (i_x, i_y) with i_x < n_x along x and i_y < n_y along y; its
-electrode index is k = i_x * n_y + i_y and its centre in the coordinates of
-the device is ((i_x + 0.5) * p_x, (i_y + 0.5) * p_y) [um].
+electrode index is k = i_x * n_y + i_y. Its centre is
+(first_x + (i_x + 0.5) * p_x, first_y + (i_y + 0.5) * p_y) [um].
+For deposits each axis of the array starts at (L - n * p) / 2.
 
 Arrays of a job, one row per event:
     fired   (events, n_x, n_y), bool: the pixel is above threshold
@@ -21,11 +22,13 @@ Columns `pixel_cluster_columns` gives, each of length events:
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from pathlib import Path
 
 import numpy as np
-from scipy import ndimage
 
+from raser.core.deposit.deposits import Deposits
+from raser.core.deposit.deposits import EventDeposits
 from raser.supports import figures
 
 from .event_table import EventTable
@@ -37,8 +40,65 @@ CLUSTER_COLUMNS = (
     "cluster_pixels",
     "cluster_seed",
 )
-# the eight neighbours of a pixel, the diagonal ones included
-EIGHT_NEIGHBOURS = np.ones((3, 3), dtype=int)
+EIGHT_NEIGHBOURS = (
+    (-1, -1),
+    (-1, 0),
+    (-1, 1),
+    (0, -1),
+    (0, 1),
+    (1, -1),
+    (1, 0),
+    (1, 1),
+)
+
+
+def pixel_origin(device) -> tuple[float, float]:
+    """Lower edges [um] of the pixel array in device coordinates."""
+    return (
+        (device.l_x - device.x_ele_num * device.p_x) / 2,
+        (device.l_y - device.y_ele_num * device.p_y) / 2,
+    )
+
+
+def _connected_clusters(
+    weights: dict[tuple[int, int], float],
+    seed_threshold: float,
+    n_y: int,
+    p_x: float,
+    p_y: float,
+    first_x: float = 0.0,
+    first_y: float = 0.0,
+) -> list[tuple[float, float, int, int]]:
+    """Eight-neighbour components using storage proportional to hit pixels."""
+    remaining = {pixel for pixel, weight in weights.items() if weight > 0}
+    found = []
+    while remaining:
+        stack = [remaining.pop()]
+        component = []
+        while stack:
+            x, y = stack.pop()
+            component.append((x, y))
+            for dx, dy in EIGHT_NEIGHBOURS:
+                neighbour = (x + dx, y + dy)
+                if neighbour in remaining:
+                    remaining.remove(neighbour)
+                    stack.append(neighbour)
+
+        seed = max(
+            (
+                (weights[x, y], -(x * n_y + y))
+                for x, y in component
+                if weights[x, y] >= seed_threshold
+            ),
+            default=None,
+        )
+        if seed is None:
+            continue
+        count = len(component)
+        x_c = first_x + (sum(x for x, _ in component) / count + 0.5) * p_x
+        y_c = first_y + (sum(y for _, y in component) / count + 0.5) * p_y
+        found.append((float(x_c), float(y_c), count, -seed[1]))
+    return sorted(found, key=lambda cluster: cluster[3])
 
 
 def pixel_clusters(
@@ -47,11 +107,14 @@ def pixel_clusters(
     seed_threshold: float,
     p_x: float,
     p_y: float,
+    first_x: float = 0.0,
+    first_y: float = 0.0,
 ) -> list[tuple[float, float, int, int]]:
     """Clusters (x_c, y_c, n_c, seed_k) of one event, ascending in seed_k.
 
-    fired_event, weight_event : (n_x, n_y); a connected set of fired pixels is
-        a cluster when one of its pixels has weight >= seed_threshold. The
+    fired_event, weight_event : (n_x, n_y); only fired pixels of positive
+        weight can join a cluster. A connected set needs at least one pixel
+        with weight >= seed_threshold. The
         position [um] is the mean of the centres of its n_c pixels, the seed
         its pixel of the largest weight, the lower k among equal ones.
     """
@@ -59,20 +122,13 @@ def pixel_clusters(
         raise ValueError(
             f"fired has shape {fired_event.shape}, weight {weight_event.shape}"
         )
-    n_y = fired_event.shape[1]
-    labels, count = ndimage.label(fired_event, structure=EIGHT_NEIGHBOURS)
-    found = []
-    for label in range(1, count + 1):
-        i_x, i_y = np.nonzero(labels == label)  # ascending in k
-        weights = weight_event[i_x, i_y]
-        if not np.any(weights >= seed_threshold):
-            continue
-        # a NaN weight is no seed
-        seed = int(np.argmax(np.where(np.isnan(weights), -np.inf, weights)))
-        x_c = float(np.mean((i_x + 0.5) * p_x))
-        y_c = float(np.mean((i_y + 0.5) * p_y))
-        found.append((x_c, y_c, len(i_x), int(i_x[seed] * n_y + i_y[seed])))
-    return sorted(found, key=lambda cluster: cluster[3])
+    weights = {
+        (int(x), int(y)): float(weight_event[x, y])
+        for x, y in zip(*np.nonzero(fired_event), strict=True)
+    }
+    return _connected_clusters(
+        weights, seed_threshold, fired_event.shape[1], p_x, p_y, first_x, first_y
+    )
 
 
 def pixel_cluster_columns(
@@ -81,6 +137,8 @@ def pixel_cluster_columns(
     seed_threshold: float,
     p_x: float,
     p_y: float,
+    first_x: float = 0.0,
+    first_y: float = 0.0,
 ) -> dict[str, np.ndarray]:
     """The columns of CLUSTER_COLUMNS of the events of a job.
 
@@ -90,7 +148,18 @@ def pixel_cluster_columns(
         raise ValueError(
             f"fired has shape {fired.shape}, weight {weight.shape}, expected (events, n_x, n_y) for both"
         )
-    events = len(fired)
+    return _cluster_columns(
+        len(fired),
+        (
+            pixel_clusters(mask, weights, seed_threshold, p_x, p_y, first_x, first_y)
+            for mask, weights in zip(fired, weight, strict=True)
+        ),
+    )
+
+
+def _cluster_columns(
+    events: int, clusters: Iterable[list[tuple[float, float, int, int]]]
+) -> dict[str, np.ndarray]:
     columns = {
         "clusters": np.zeros(events, dtype="int64"),
         "cluster_x": np.full(events, np.nan),
@@ -98,8 +167,7 @@ def pixel_cluster_columns(
         "cluster_pixels": np.zeros(events, dtype="int64"),
         "cluster_seed": np.full(events, -1, dtype="int64"),
     }
-    for row in range(events):
-        found = pixel_clusters(fired[row], weight[row], seed_threshold, p_x, p_y)
+    for row, found in enumerate(clusters):
         columns["clusters"][row] = len(found)
         if len(found) == 1:
             x_c, y_c, n_c, seed = found[0]
@@ -126,55 +194,86 @@ def fired_from_table(
     return fired, weight, table.amplitude_threshold
 
 
-def fired_from_deposits(
-    deposits, slot: str, device
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
-    """(events, fired, weight, seed_threshold) of the deposits of a detector.
+def _require_independent_pixels(device) -> None:
+    if not device.is_pixel or "resistive_layer" in device.device_dict:
+        raise ValueError("deposit clustering requires independent readout pixels")
 
-    A step of `slot` with pairs > 0 inside the device fires the pixel it lies
-    in, and its pairs add to the weight of that pixel. events are the Geant4
-    event numbers of all recorded events, seed_threshold is 0.
-    """
+
+def _deposit_weights(
+    record: EventDeposits, slot: str, device, first_x: float, first_y: float
+) -> dict[tuple[int, int], float]:
+    if record.pairs is None:
+        raise ValueError(
+            f"event {record.event} has no pairs: the ionization is not drawn"
+        )
     n_x, n_y = device.x_ele_num, device.y_ele_num
+    last_x = first_x + n_x * device.p_x
+    last_y = first_y + n_y * device.p_y
+    names = np.asarray(record.detector, dtype=str)
+    x, y, z = (
+        np.asarray(values, dtype="float64") for values in (record.x, record.y, record.z)
+    )
+    pairs = np.asarray(record.pairs, dtype="float64")
+    inside = (
+        (names == slot)
+        & (pairs > 0)
+        & (x >= max(0, first_x))
+        & (x <= min(device.l_x, last_x))
+        & (y >= max(0, first_y))
+        & (y <= min(device.l_y, last_y))
+        & (z >= 0)
+        & (z <= device.l_z)
+    )
+    # The far edge of the array is included in the last pixel.
+    i_x = np.minimum(np.floor((x[inside] - first_x) / device.p_x), n_x - 1).astype(int)
+    i_y = np.minimum(np.floor((y[inside] - first_y) / device.p_y), n_y - 1).astype(int)
+    weights: dict[tuple[int, int], float] = {}
+    for x_index, y_index, val in zip(i_x, i_y, pairs[inside], strict=True):
+        pixel = (int(x_index), int(y_index))
+        weights[pixel] = weights.get(pixel, 0.0) + float(val)
+    return weights
+
+
+def fired_from_deposits(
+    deposits: Deposits, slot: str, device
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
+    """Recorded events, dense hit flags, positive pair sums, and seed threshold."""
+    _require_independent_pixels(device)
+    first_x, first_y = pixel_origin(device)
     events = np.array([record.event for record in deposits.events], dtype="int64")
-    fired = np.zeros((len(events), n_x, n_y), dtype=bool)
-    weight = np.zeros((len(events), n_x, n_y))
+    weight = np.zeros((len(events), device.x_ele_num, device.y_ele_num))
     for row, record in enumerate(deposits.events):
-        if record.pairs is None:
-            raise ValueError(
-                f"event {record.event} has no pairs: the ionization is not drawn"
+        for (x, y), pairs in _deposit_weights(
+            record, slot, device, first_x, first_y
+        ).items():
+            weight[row, x, y] = pairs
+    return events, weight > 0, weight, 0.0
+
+
+def table_from_deposits(deposits: Deposits, slot: str, device) -> EventTable:
+    """Cluster deposits event by event, or return zero rows for an absent slot."""
+    _require_independent_pixels(device)
+    first_x, first_y = pixel_origin(device)
+    records = (
+        deposits.events
+        if any(slot in record.detector for record in deposits.events)
+        else []
+    )
+    events = np.array([record.event for record in records], dtype="int64")
+    columns = _cluster_columns(
+        len(events),
+        (
+            _connected_clusters(
+                _deposit_weights(record, slot, device, first_x, first_y),
+                0.0,
+                device.y_ele_num,
+                device.p_x,
+                device.p_y,
+                first_x,
+                first_y,
             )
-        names = np.array(record.detector)
-        x, y, z = (
-            np.array(values, dtype="float64")
-            for values in (record.x, record.y, record.z)
-        )
-        pairs = np.array(record.pairs, dtype="float64")
-        inside = (
-            (names == slot)
-            & (pairs > 0)
-            & (x >= 0)
-            & (x <= device.l_x)
-            & (y >= 0)
-            & (y <= device.l_y)
-            & (z >= 0)
-            & (z <= device.l_z)
-        )
-        i_x = np.floor(x[inside] / device.p_x).astype(int)
-        i_y = np.floor(y[inside] / device.p_y).astype(int)
-        # a step on the far edge of the device lies beyond the last pixel
-        on_array = (i_x < n_x) & (i_y < n_y)
-        np.add.at(weight[row], (i_x[on_array], i_y[on_array]), pairs[inside][on_array])
-        fired[row] = weight[row] > 0
-    return events, fired, weight, 0.0
-
-
-def table_from_deposits(deposits, slot: str, device) -> EventTable:
-    """Event table with the event, selected and CLUSTER_COLUMNS columns from
-    the deposits of a detector."""
-    events, fired, weight, seed_threshold = fired_from_deposits(deposits, slot, device)
-    columns = pixel_cluster_columns(
-        fired, weight, seed_threshold, device.p_x, device.p_y
+            for record in records
+        ),
     )
     return EventTable(
         electrodes=[],
@@ -183,6 +282,7 @@ def table_from_deposits(deposits, slot: str, device) -> EventTable:
         fractions=(),
         edges=[],
         columns={"event": events, "selected": columns["clusters"] > 0, **columns},
+        hits="deposit",
     )
 
 

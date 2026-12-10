@@ -15,8 +15,7 @@ class TooFewValues(ValueError):
 
 
 class NoSpread(ValueError):
-    """More than half of the values equal their median: the median absolute
-    deviation is 0 and has no core to cut."""
+    """The median-based core window or the sample within a fit window has zero spread."""
 
 
 FWHM_OVER_SIGMA = 2 * math.sqrt(2 * math.log(2))
@@ -33,11 +32,15 @@ def truncated_gaussian(values, low, high):
 
     Returns (mean, mean_error, sigma, sigma_error) in the unit of the values.
     """
+    if not low < high:
+        raise ValueError(f"the window [{low}, {high}] is empty")
+    values = np.asarray(values, dtype="float64")
     scale = float(np.std(values))
-    if scale == 0:
-        raise ValueError("all values in the window are equal")
+    # Rounding in the mean can give equal values a nonzero computed std.
+    if scale == 0 or (values.size and np.all(values == values.flat[0])):
+        raise NoSpread("the values in the window have zero spread")
     # in units of their spread the values, the steps and the widths are near 1
-    x = np.asarray(values, dtype="float64") / scale
+    x = values / scale
     a, b = low / scale, high / scale
     n = len(x)
 
@@ -111,6 +114,8 @@ def core_width(values, window=None):
         # not cut to the smallest and largest value: a window that ends
         # at the values themselves looks flat to the fit of few values
         low, high = median - 8 * deviation, median + 8 * deviation
+        if low == high and np.isfinite(low):
+            raise NoSpread(f"the window [{low}, {high}] is empty")
     else:
         low, high = window
     if not low < high:

@@ -18,10 +18,10 @@ def _settings(jitter_ps):
             "max_sampling_rate_GSps": 20,
             "response": "none",
             "aperture_jitter_ps": jitter_ps,
-            "sampling_rate_GSps": 10,
-            "full_scale_V": 1.0,
-            "offset_V": 0.0,
         },
+        10,
+        1.0,
+        0.0,
     )
 
 
@@ -74,15 +74,14 @@ def test_aperture_jitter_is_required_and_not_negative():
         "bits": 10,
         "max_sampling_rate_GSps": 20,
         "response": "none",
-        "sampling_rate_GSps": 10,
-        "full_scale_V": 1.0,
-        "offset_V": 0.0,
     }
     with pytest.raises(ValueError, match="aperture_jitter_ps"):
-        DigitizerSettings.from_component("x", values)
+        DigitizerSettings.from_component("x", values, 10, 1.0, 0.0)
     with pytest.raises(ValueError, match="aperture_jitter_ps"):
-        DigitizerSettings.from_component("x", {**values, "aperture_jitter_ps": -0.1})
+        DigitizerSettings.from_component(
+            "x", {**values, "aperture_jitter_ps": -0.1}, 10, 1.0, 0.0
+        )
     config = DigitizerSettings.from_component(
-        "x", {**values, "aperture_jitter_ps": 0.15}
+        "x", {**values, "aperture_jitter_ps": 0.15}, 10, 1.0, 0.0
     )
     assert config.aperture_jitter_s == pytest.approx(0.15e-12, rel=1e-12)

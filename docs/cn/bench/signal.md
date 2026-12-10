@@ -102,7 +102,7 @@ $$\Delta t = t_{\text{reco}} - t_{\text{truth}}, \qquad t_{\text{truth}} = \min_
 - [探测器组件（`components/device`）](../components/device.md)：提供被测器件的尺寸、材料、掺杂、偏压、温度、辐照模型、雪崩模型与等效电路参数（如 `HPK-Si-PiN.json`、`NJU-PiN.json`）。
 - [能量沉积组件（`components/deposit`）](../components/deposit.md)：提供放射源与束流（如 `decay/Sr90.json`、`decay/Am241.json`、`beam/proton.json`）、激光（如 `PIL037_top_SiC.json`）及 Geant4 装置（如默认 `device_alone.py`、`pcb_readout_gdml.py`）。
 - [前端读出电路组件（`components/readout`）](../components/readout.md)：提供以 `+` 串联的 SPICE 放大器级与终端负载子电路（默认 `SantaCruz+Gali52+Termination50`）。
-- [数字化器组件（`components/digitizer`）](../components/digitizer.md)：提供示波器或数字化板的采样和量化设置；兼管触发的设备（如示波器 `MXR608A`），它的触发条件也写在这里。
+- [数字化器组件（`components/digitizer`）](../components/digitizer.md)：提供示波器或数字化板的采样和量化设置；示波器的触发条件写在 `config.json` 的 `trigger` 段。
 - [触发组件（`components/trigger`）](../components/trigger.md)：提供独立触发设备的触发判选条件定义。
 
 ## 跑法与配置

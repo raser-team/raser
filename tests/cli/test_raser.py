@@ -307,7 +307,13 @@ def test_a_stage_command_given_inside_an_experiment_folder_is_not_taken_for_its_
                     "max_post_window_ns": 1000.0,
                     "cable": None,
                 },
-                "digitizer": {"device": "MXR608A", "plots": 100},
+                "digitizer": {
+                    "device": "MXR608A",
+                    "sampling_rate_GSps": 16,
+                    "full_scale_V": 0.04,
+                    "offset_V": -0.01,
+                    "plots": 100,
+                },
                 "trigger": {"device": None},
                 "reconstruction": {
                     "threshold": 10.0,

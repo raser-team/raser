@@ -8,13 +8,14 @@
 '''
 
 import itertools
-import json
 import pickle
 import os
 import logging
 import math
 import re
+from operator import itemgetter
 from pathlib import Path
+from typing import Callable, NoReturn
 
 import numpy as np
 import ROOT
@@ -23,22 +24,19 @@ from scipy.spatial import cKDTree
 from ..model.material import Material
 from .assets import field_pickle_path
 from .gradient import gradient
+from .interpolation import SimplexField
 from .interpolation import interpolate_1d
 from .interpolation import interpolate_2d
+from .interpolation import interpolate_2d_on_hull
 from .interpolation import interpolate_3d
 from .interpolation import resampled_axes_3d
+from .solved import load_json_record
+from .solved import trapping_record_at
 from raser.supports.paths import project_path
 ROOT.gROOT.SetBatch(True)
 
 verbose = 0
 logger = logging.getLogger(__name__)
-
-# 缓存配置常量
-max_size = 50000  # 50 mm
-resolution_default_1d = {'z': 0.05, 'x': 10000.0, 'y': 10000.0} 
-resolution_default_2d = {'z': 0.1, 'x': 0.5, 'y': 10000.0}
-resolution_default_plugin_2d = {'x': 0.1, 'y': 0.1, 'z': 10000.0}
-resolution_default_3d = {'z': 0.5, 'x': 1, 'y': 1}
 
 
 def _breakdown_of_segment(field, width, alpha_n, alpha_p):
@@ -143,8 +141,10 @@ def _breakdown_along(depths, potential, cal_coefficient, temperature):
 
 
 class DevsimField:
+    _select_axes: Callable[[tuple[float, float, float]], tuple[float, ...]]
+
     def __init__(self, device_name, voltage, read_out_contact, irradiation_flux=0,
-                 bounds=None, resolution=None, field_set="default", field_directory=None,
+                 bounds=None, field_set="default", field_directory=None,
                  interpolation_bins=None, pitch=None, electrode_counts=None):
         self.name = device_name
         # the pitch of the read-out electrodes along x and y [um], as {"x": p_x, "y": p_y}
@@ -158,20 +158,6 @@ class DevsimField:
 
         self.bounds = bounds or {}
         
-        # 初始化缓存字典
-        self.e_field_cache = {}
-        self.doping_cache = {}
-        self.w_p_cache = {}
-        self.trap_h_cache = {}  # 空穴陷阱率缓存
-        self.trap_e_cache = {}  # 电子陷阱率缓存
-        
-        # 缓存统计
-        self._cache_stats = {
-            'hits': 0, 'misses': 0, 'errors': 0, 'fallbacks': 0,
-            'trap_h_hits': 0, 'trap_h_misses': 0,
-            'trap_e_hits': 0, 'trap_e_misses': 0,
-        }
-
         explicit_directory = field_directory is not None
         path = str(
             Path(field_directory)
@@ -195,36 +181,16 @@ class DevsimField:
                 "{} is missing: solve the field again, or write the axes of its "
                 'files there, for example {{"axes": ["z"]}}'.format(record)
             )
-        with open(record) as file:
-            self.axes = tuple(json.load(file)["axes"])
+        node_record = load_json_record(record)
+        self.axes = tuple(node_record["axes"])
+        # The trapping record of this bias: whether the import found trapping
+        # rates, and where they came from. A record that says they are absent
+        # lets the field load without them; every other field needs them.
+        self.trapping_info = trapping_record_at(node_record, self.voltage, record)
+        self.has_trapping = not (
+            self.trapping_info is not None and self.trapping_info["available"] is False
+        )
 
-        # 初始化缓存相关属性
-        if len(self.axes) == 1:
-            resolution_default = resolution_default_1d
-        elif self.axes == ("x", "y"):
-            resolution_default = resolution_default_plugin_2d
-        elif len(self.axes) == 2:
-            resolution_default = resolution_default_2d
-        else:
-            resolution_default = resolution_default_3d
-
-        try:
-            self.resolution = resolution or resolution_default
-            # 验证字典中的所有分辨率值
-            for key, value in self.resolution.items():
-                try:
-                    float_value = float(value)
-                    if float_value <= 0:
-                        self.resolution[key] = resolution_default[key]
-                    else:
-                        self.resolution[key] = float_value
-                except (TypeError, ValueError):
-                    self.resolution[key] = resolution_default[key]
-        except (TypeError, AttributeError):
-            # 如果resolution不是字典，使用默认值
-            logger.warning("Invalid resolution format, using default resolution: {}".format(resolution_default))
-            self.resolution = resolution_default
-        
         DopingFile = None
         doping_file_pattern = re.compile(r'^NetDoping_(-?\d+\.?\d*)V\.pkl$')
         for filename in os.listdir(path):
@@ -238,15 +204,31 @@ class DevsimField:
         TrappingRate_nFile = field_pickle_path(path, "TrappingRate_n", self.voltage)
         ConductiveFile = field_pickle_path(path, "Conductive", self.voltage)
 
-        self.set_doping(DopingFile) #self.Doping
-        self.set_potential(PotentialFile) #self.Potential, self.x_efield, self.y_efield, self.z_efield
-        self.set_trap_p(TrappingRate_pFile) # self.TrappingRate_p
-        self.set_trap_n(TrappingRate_nFile) # self.TrappingRate_n
-        self.set_w_p(WeightingPotentialFiles) #self.weighting_potential[]
-        self.set_conductive(ConductiveFile) # self.conductive_nodes, self.conductive_values
-        self._check_mesh_against_pitch()
+        if not self.has_trapping:
+            # The record says this bias holds no trapping rate: a file left by
+            # an earlier import contradicts it.
+            for carrier, carrier_file in (
+                ("hole", TrappingRate_pFile),
+                ("electron", TrappingRate_nFile),
+            ):
+                if os.path.exists(carrier_file):
+                    raise ValueError(
+                        f"{record} records no {carrier} trapping rate at {self.voltage} V, "
+                        f"but {carrier_file} exists: the record and the files of the field disagree"
+                    )
+
+        self.set_potential(PotentialFile)
+        self.set_doping(DopingFile)
+        if self.has_trapping:
+            self.set_trap_p(TrappingRate_pFile)
+            self.set_trap_n(TrappingRate_nFile)
+        else:
+            self.TrappingRate_p = None
+            self.TrappingRate_n = None
+        self.set_w_p(WeightingPotentialFiles)
+        self.set_conductive(ConductiveFile)
         
-        logger.info(f"DevsimField initialization complete, resolution: {self.resolution} um")
+        logger.info("DevsimField initialization complete")
 
     def _stored(self, file, what):
         """What one file of the field holds. A file that is missing, or that
@@ -259,136 +241,176 @@ class DevsimField:
             )
         with open(file, 'rb') as stream:
             stored = pickle.load(stream)
-        if stored['metadata']['dimension'] < len(self.axes):
+        if stored["metadata"]["dimension"] != len(self.axes):
             raise ValueError(
                 "the {} in {} has {} dimensions, the field has {}".format(
-                    what, file, stored['metadata']['dimension'], len(self.axes)
+                    what, file, stored["metadata"]["dimension"], len(self.axes)
                 )
             )
-        return stored
+        try:
+            points = np.asarray(stored["points"], dtype=float)
+            values = np.asarray(stored["values"], dtype=float)
+        except (KeyError, TypeError, ValueError, OverflowError) as error:
+            raise ValueError(f"the {what} in {file} has invalid points or values") from error
+        dimension = stored["metadata"]["dimension"]
+        if (
+            points.size == 0
+            or values.size == 0
+            or not np.isfinite(points).all()
+            or not np.isfinite(values).all()
+        ):
+            raise ValueError(f"the {what} in {file} requires nonempty, finite points and values")
+        if (
+            (points.ndim != 2 or points.shape[1] != dimension)
+            and not (dimension == 1 and points.ndim == 1)
+        ) or values.shape != (len(points),):
+            raise ValueError(f"the {what} in {file} requires one value per node in {dimension} dimensions")
+        stored["points"] = points
+        stored["values"] = values
+        nodes = points.reshape(-1, dimension)
+        ranges = list(zip(nodes.min(axis=0).tolist(), nodes.max(axis=0).tolist()))
+        return stored, ranges
 
-    def set_doping(self, DopingFile):
-        DopingNotUniform = self._stored(DopingFile, "net doping")
-        
-        if DopingNotUniform['metadata']['dimension'] == 1:
-            DopingUniform = interpolate_1d(DopingNotUniform)
-        elif DopingNotUniform['metadata']['dimension'] == 2:
-            DopingUniform = interpolate_2d(DopingNotUniform)
-        elif DopingNotUniform['metadata']['dimension'] == 3:
-            DopingUniform = interpolate_3d(
-                DopingNotUniform, bins=self.interpolation_bins, axes=self.axes
-            )
-
-        self.Doping = DopingUniform
-
-    def set_potential(self, PotentialFile):
-        PotentialNotUniform = self._stored(PotentialFile, "potential")
-        
-        if PotentialNotUniform['metadata']['dimension'] == 1:
-            PotentialUniform = interpolate_1d(PotentialNotUniform)
-        elif PotentialNotUniform['metadata']['dimension'] == 2:
-            PotentialUniform = interpolate_2d(PotentialNotUniform)
-        elif PotentialNotUniform['metadata']['dimension'] == 3:
-            PotentialUniform = interpolate_3d(
-                PotentialNotUniform, bins=self.interpolation_bins, axes=self.axes
-            )
-
-        self.Potential = PotentialUniform
-        # The ends of the mesh along each of its axes, in cm.
-        points = np.asarray(PotentialNotUniform['points'], dtype=float).reshape(
-            len(PotentialNotUniform['points']), -1
+    def _interpolate(self, stored, *, on_hull=False, locator=None):
+        dimension = stored["metadata"]["dimension"]
+        if dimension == 1:
+            return interpolate_1d(stored)
+        if dimension == 2:
+            interpolate = interpolate_2d_on_hull if on_hull else interpolate_2d
+            if self._potential_triangles is not None and np.array_equal(stored["points"], self.potential_points):
+                return interpolate(
+                    stored, triangles=self._potential_triangles, simplex_hint=self._potential_simplex_hint
+                )
+            return interpolate(stored)
+        return interpolate_3d(
+            stored, bins=self.interpolation_bins, axes=self.axes, locator=locator
         )
-        self.potential_ranges = list(zip(points.min(axis=0).tolist(), points.max(axis=0).tolist()))
-        self.potential_points = points
-        self.potential_values = np.asarray(PotentialNotUniform['values'], dtype=float)
-        # what was derived from the potential before belongs to the old one
-        self.e_field_cache = {}
+
+    def set_doping(self, file):
+        what = "net doping"
+        stored, ranges = self._stored(file, what)
+        self._check_mesh_against_device(ranges, what, file)
+        self.Doping = self._interpolate(stored, on_hull=True, locator=self._grid_locator)
+        self.doping_ranges = ranges
+        self._doping_file = file
+        self._estimated_max_drift_times = {}
+
+    def set_potential(self, file):
+        stored, ranges = self._stored(file, "potential")
+        for axis, (low, high) in zip(self.axes, ranges):
+            if not low < high:
+                raise ValueError(
+                    f"the potential of {self.name} at {self.voltage} V has no span along {axis}: "
+                    f"{low * 1e4:g} to {high * 1e4:g} um (in {file})"
+                )
+        try:
+            folded = self._folded_axes(ranges)
+        except ValueError as error:
+            raise ValueError(f"{error} (potential in {file})") from error
+        self._check_mesh_against_pitch(ranges, folded, file)
+        self._check_mesh_against_device(ranges, "potential", file, folded=folded)
+        for attr, file_attr, what, allow_low in (
+            ("doping_ranges", "_doping_file", "net doping", False),
+            ("trap_p_ranges", "_trap_p_file", "hole trapping rate", False),
+            ("trap_n_ranges", "_trap_n_file", "electron trapping rate", False),
+            ("conductive_ranges", "_conductive_file", "conductive part", True),
+        ):
+            existing = getattr(self, attr, None)
+            if existing is not None:
+                self._check_mesh_against_device(
+                    existing,
+                    what,
+                    getattr(self, file_attr, "<loaded>"),
+                    folded=folded,
+                    allow_low_extension=allow_low,
+                )
+
+        dimension = stored["metadata"]["dimension"]
+        triangles = Delaunay(stored["points"]) if dimension == 2 else None
+        simplex_hint = [0]
+        if triangles is not None:
+            potential = interpolate_2d(stored, triangles=triangles, simplex_hint=simplex_hint)
+        else:
+            potential = self._interpolate(stored)
+        self.Potential = potential
+        self._cell_gradient = potential.cell_gradient if dimension > 1 else None
+        self._grid_locator = potential.locator if dimension == 3 else None
+        self._potential_triangles = triangles
+        self._potential_simplex_hint = simplex_hint
+        self._simplex_field = None
+        self.potential_ranges = ranges
+        self.potential_points = stored["points"].reshape(-1, dimension)
+        self.potential_values = stored["values"]
+        indices = tuple("xyz".index(axis) for axis in self.axes)
+        if len(indices) == 1:
+            index = indices[0]
+            self._select_axes = lambda position: (position[index],)
+        else:
+            self._select_axes = itemgetter(*indices)
+        self._lookup_folds = [
+            (self.axes.index(axis), low + round((high - low) / pitch) // 2 * pitch, start, pitch)
+            for axis, low, high, start, pitch in folded
+        ]
+        self._components = tuple((indices.index(i) if i in indices else len(indices)) for i in range(3))
+        # Reloading the potential invalidates the derived results.
+        self._estimated_max_drift_times = {}
         self._breakdown_cache = {}
         self._planar_gain = None
 
-    def set_w_p(self, WeightingPotentialFiles):
-        self.WeightingPotential = []
-        for i in range(len(self.read_out_contact)):
-            WeightingPotentialFile = field_pickle_path(
-                os.path.dirname(WeightingPotentialFiles[i]), "Potential", self.voltage
+    def set_w_p(self, files):
+        potentials, mesh_ranges = [], []
+        cells_either_side = 0
+        for i, contact in enumerate(self.read_out_contact):
+            file = field_pickle_path(os.path.dirname(files[i]), "Potential", self.voltage)
+            what = "weighting potential of {}".format(contact["name"])
+            stored, ranges = self._stored(file, what)
+            self._check_mesh_against_device(
+                ranges, what, file, weighting=True, allow_low_extension=True
             )
-            WeightingPotentialNotUniform = self._stored(
-                WeightingPotentialFile,
-                "weighting potential of {}".format(self.read_out_contact[i]['name']),
-            )
-            
-            if WeightingPotentialNotUniform['metadata']['dimension'] == 1:
-                WeightingPotentialUniform = interpolate_1d(WeightingPotentialNotUniform)
-            elif WeightingPotentialNotUniform['metadata']['dimension'] == 2:
-                WeightingPotentialUniform = interpolate_2d(WeightingPotentialNotUniform)
-            elif WeightingPotentialNotUniform['metadata']['dimension'] == 3:
-                WeightingPotentialUniform = interpolate_3d(
-                    WeightingPotentialNotUniform,
-                    bins=self.interpolation_bins,
-                    axes=self.axes,
-                )
+            potentials.append(self._interpolate(stored, locator=self._grid_locator))
+            mesh_ranges.append(ranges)
+            if i == 0:
+                cells_either_side = stored["metadata"].get("cells_either_side", contact.get("x_span", 0))
+                self._check_weighting_pitch(ranges, cells_either_side, file)
+        self.WeightingPotential = potentials
+        self._weighting_ranges_list = mesh_ranges
+        if mesh_ranges:
+            self.weighting_ranges = mesh_ranges[0]
+            self.cells_either_side = cells_either_side
 
-            self.WeightingPotential.append(WeightingPotentialUniform)
-            if i == 0:  # the ends of its mesh along each axis, in cm
-                points = np.asarray(WeightingPotentialNotUniform['points'], dtype=float).reshape(
-                    len(WeightingPotentialNotUniform['points']), -1
-                )
-                self.weighting_ranges = list(zip(points.min(axis=0).tolist(), points.max(axis=0).tolist()))
-                # Cells of the row on either side of the electrode's own: what
-                # the solve stored, or what the device lists for a potential
-                # that was not solved here.
-                self.cells_either_side = WeightingPotentialNotUniform['metadata'].get(
-                    'cells_either_side', self.read_out_contact[0].get('x_span', 0)
-                )
-    
-    def set_trap_p(self, TrappingRate_pFile):
-        TrappingRate_pNotUniform = self._stored(TrappingRate_pFile, "hole trapping rate")
-        
-        if TrappingRate_pNotUniform['metadata']['dimension'] == 1:
-            TrappingRate_pUniform = interpolate_1d(TrappingRate_pNotUniform)
-        elif TrappingRate_pNotUniform['metadata']['dimension'] == 2:
-            TrappingRate_pUniform = interpolate_2d(TrappingRate_pNotUniform)
-        elif TrappingRate_pNotUniform['metadata']['dimension'] == 3:
-            TrappingRate_pUniform = interpolate_3d(
-                TrappingRate_pNotUniform, bins=self.interpolation_bins, axes=self.axes
-            )
+    def set_trap_p(self, file):
+        what = "hole trapping rate"
+        stored, ranges = self._stored(file, what)
+        self._check_mesh_against_device(ranges, what, file)
+        self.TrappingRate_p = self._interpolate(stored, on_hull=True, locator=self._grid_locator)
+        self.trap_p_ranges = ranges
+        self._trap_p_file = file
 
-        self.TrappingRate_p = TrappingRate_pUniform
-    
-    def set_trap_n(self, TrappingRate_nFile):
-        TrappingRate_nNotUniform = self._stored(TrappingRate_nFile, "electron trapping rate")
-        
-        if TrappingRate_nNotUniform['metadata']['dimension'] == 1:
-            TrappingRate_nUniform = interpolate_1d(TrappingRate_nNotUniform)
-        elif TrappingRate_nNotUniform['metadata']['dimension'] == 2:
-            TrappingRate_nUniform = interpolate_2d(TrappingRate_nNotUniform)
-        elif TrappingRate_nNotUniform['metadata']['dimension'] == 3:
-            TrappingRate_nUniform = interpolate_3d(
-                TrappingRate_nNotUniform, bins=self.interpolation_bins, axes=self.axes
-            )
+    def set_trap_n(self, file):
+        what = "electron trapping rate"
+        stored, ranges = self._stored(file, what)
+        self._check_mesh_against_device(ranges, what, file)
+        self.TrappingRate_n = self._interpolate(stored, on_hull=True, locator=self._grid_locator)
+        self.trap_n_ranges = ranges
+        self._trap_n_file = file
 
-        self.TrappingRate_n = TrappingRate_nUniform
-        
-
-    def set_conductive(self, ConductiveFile):
-        stored = self._stored(ConductiveFile, "conductive part")
-        points = np.asarray(stored['points'], dtype=float).reshape(len(stored['points']), -1)
+    def set_conductive(self, file):
+        what = "conductive part"
+        stored, ranges = self._stored(file, what)
+        self._check_mesh_against_device(ranges, what, file, allow_low_extension=True)
+        points = stored["points"].reshape(len(stored["points"]), -1)
         self.conductive_nodes = cKDTree(points)
-        self.conductive_values = np.asarray(stored['values']) > 0.5
-        # The cells of the mesh: the intervals between its nodes in one
-        # dimension, the simplices that join its nodes otherwise.
+        self.conductive_values = stored["values"] > 0.5
+        self.conductive_ranges = ranges
+        self._conductive_file = file
+        # Intervals in one dimension, simplices otherwise.
         if points.shape[1] == 1:
             self.conductive_order = np.argsort(points[:, 0])
             self.conductive_line = points[self.conductive_order, 0]
         else:
             self.conductive_cells = Delaunay(points)
 
-    def _along_axes(self, x, y, z):
-        """A position, as the coordinates the field files are stored in."""
-        position = {"x": x, "y": y, "z": z}
-        return [position[axis] for axis in self.axes]
-
-    def _folded_axes(self):
+    def _folded_axes(self, ranges=None):
         """The axes along which the device is wider than the mesh of its
         electric field, each with the edges of that mesh [cm], the edge of
         the first read-out electrode the cells are counted from, (l - n p) / 2
@@ -398,13 +420,15 @@ class DevsimField:
         Only a device that lists one read-out electrode for a row of equal
         ones has such axes: its field repeats from one pitch to the next.
         """
-        if len(self.read_out_contact) != 1:
+        if len(getattr(self, "read_out_contact", ())) != 1:
             return []
+        ranges = self.potential_ranges if ranges is None else ranges
         folded = []
-        for axis, (low, high) in zip(self.axes, self.potential_ranges):
-            if axis == "z" or axis not in self.bounds:
+        for axis, (low, high) in zip(self.axes, ranges):
+            bounds = self.bounds.get(axis)
+            if axis == "z" or bounds is None or len(bounds) == 0 or None in bounds:
                 continue
-            start, end = (edge * 1e-4 for edge in self.bounds[axis])
+            start, end = (float(edge) * 1e-4 for edge in bounds)
             if end - start > (high - low) * (1 + 1e-6):
                 if axis not in self.pitch:
                     raise ValueError(
@@ -426,40 +450,37 @@ class DevsimField:
                 folded.append((axis, low, high, first, pitch))
         return folded
 
-    def _check_mesh_against_pitch(self):
+    def _check_mesh_against_pitch(self, ranges, folded, file):
         """The mesh of the electric field against the pitch of the read-out
         electrodes, when the field is loaded.
 
-        Along x and y the mesh spans at least one pitch. Where the device is
-        wider than the mesh, which then is of some cells of a row, the mesh
-        spans a whole number of pitches. Where one read-out electrode stands
-        for a row of equal ones, core/current moves each electrode of the
-        row onto the weighting potential of that one, which is solved on
-        the cell of the electrode and s cells on either side of it: along x
-        and y its mesh spans 2 s + 1 pitches, whether or not the device is
-        wider than the mesh. Otherwise a ValueError names the device, the
-        axis, the span of the mesh and the pitch.
+        Along x and y the potential mesh spans at least one pitch. Where
+        the device is wider than the mesh, it spans a whole number of pitches.
         """
-        for axis, (low, high) in zip(self.axes, self.potential_ranges):
-            if axis == "z" or axis not in self.pitch:
+        pitches = getattr(self, "pitch", {})
+        for axis, (low, high) in zip(self.axes, ranges):
+            if axis == "z" or axis not in pitches:
                 continue
-            pitch = float(self.pitch[axis]) * 1e-4
+            pitch = float(pitches[axis]) * 1e-4
             if high - low < pitch * (1 - 1e-6):
                 raise ValueError(
                     "the mesh of the field of {} at {} V spans {:g} um along {}, less than the pitch, {:g} um: "
-                    "the mesh has to hold a whole cell, the half electrodes at its edges with it".format(
-                        self.name, self.voltage, (high - low) * 1e4, axis, pitch * 1e4
+                    "the mesh has to hold a whole cell, the half electrodes at its edges with it (potential in {})".format(
+                        self.name, self.voltage, (high - low) * 1e4, axis, pitch * 1e4, file
                     )
                 )
-        for axis, low, high, _, pitch in self._folded_axes():
+        for axis, low, high, _, pitch in folded:
             cells = (high - low) / pitch
             if abs(cells - round(cells)) > 1e-6 * cells:
                 raise ValueError(
                     "the mesh of the field of {} at {} V spans {:g} um along {}, which is {:g} pitches of {:g} um: "
-                    "a mesh narrower than the device has to span a whole number of pitches".format(
-                        self.name, self.voltage, (high - low) * 1e4, axis, cells, pitch * 1e4
+                    "a mesh narrower than the device has to span a whole number of pitches (potential in {})".format(
+                        self.name, self.voltage, (high - low) * 1e4, axis, cells, pitch * 1e4, file
                     )
                 )
+
+    def _check_weighting_pitch(self, ranges, cells_either_side, file):
+        """A repeated electrode is queried in its own row starting from zero."""
         if len(self.read_out_contact) != 1:
             return
         for axis in self.axes:
@@ -467,18 +488,90 @@ class DevsimField:
                 continue
             pitch = float(self.pitch[axis]) * 1e-4
             either_side = int(
-                (self.cells_either_side if axis == "x" else self.read_out_contact[0].get("y_span", 0)) or 0
+                (cells_either_side if axis == "x" else self.read_out_contact[0].get("y_span", 0)) or 0
             )
-            w_low, w_high = self.weighting_ranges[self.axes.index(axis)]
+            w_low, w_high = ranges[self.axes.index(axis)]
             should = (2 * either_side + 1) * pitch
             if abs((w_high - w_low) - should) > 1e-6 * should:
                 raise ValueError(
                     "the weighting potential of {} at {} V spans {:g} um along {}, the pitch is {:g} um "
-                    "with {} cells on either side: it should span {:g} um".format(
+                    "with {} cells on either side: it should span {:g} um (in {})".format(
                         self.name, self.voltage, (w_high - w_low) * 1e4, axis, pitch * 1e4,
-                        either_side, should * 1e4,
+                        either_side, should * 1e4, file,
                     )
                 )
+            if abs(w_low) > 1e-6 * pitch:
+                raise ValueError(
+                    "the weighting potential of {} at {} V starts at {:g} um along {}, spans {:g} um and the pitch "
+                    "is {:g} um: core/current moves each electrode onto a row of electrodes laid out at the pitch from 0 (in {})".format(
+                        self.name, self.voltage, w_low * 1e4, axis, (w_high - w_low) * 1e4, pitch * 1e4, file
+                    )
+                )
+
+    def _check_mesh_against_device(
+        self,
+        ranges,
+        what,
+        file,
+        *,
+        folded=None,
+        weighting=False,
+        allow_low_extension=False,
+    ):
+        """Check the ends of each quantity's mesh against the known device bounds."""
+        bounds = getattr(self, "bounds", None)
+        if not bounds:
+            return
+        folded_axes = self._folded_axes() if folded is None else folded
+        folded_by_axis = {
+            axis: (p_low, p_high, p_pitch)
+            for axis, p_low, p_high, _, p_pitch in folded_axes
+        }
+        for axis, (low, high) in zip(self.axes, ranges):
+            if weighting and len(self.read_out_contact) == 1 and axis != "z" and axis in self.pitch:
+                # The weighting coordinate is relative to the electrode row.
+                continue
+            ends = bounds.get(axis)
+            if ends is None or len(ends) == 0:
+                continue
+            raw_start, raw_end = ends
+            start = float(raw_start) if raw_start is not None else None
+            end = float(raw_end) if raw_end is not None else None
+            start_cm = start / 1e4 if start is not None else None
+            end_cm = end / 1e4 if end is not None else None
+            # Use the exact same mesh-based endpoint tolerance and comparison as
+            # runtime queries (_lookup, get_w_p, gradient) so every accepted face
+            # reads consistently without boundary slivers.
+            tolerance = 1e-12 * max(high - low, abs(low), abs(high), 1e-12)
+            if start_cm is not None:
+                low_outside = (
+                    start_cm < low - tolerance
+                    if allow_low_extension
+                    else (start_cm < low - tolerance or start_cm > low + tolerance)
+                )
+                if low_outside:
+                    raise ValueError(
+                        f"the field of {self.name} at {self.voltage} V starts at {low * 1e4:g} um "
+                        f"along {axis}, the device at {start:g} um ({what} in {file})"
+                    )
+            if (
+                end_cm is not None
+                and (weighting or axis not in folded_by_axis)
+                and end_cm > high + tolerance
+            ):
+                raise ValueError(
+                    f"the field of {self.name} at {self.voltage} V ends at {high * 1e4:g} um "
+                    f"along {axis}, short of the device, which ends at {end:g} um ({what} in {file})"
+                )
+            if not weighting and axis in folded_by_axis:
+                p_low, p_high, p_pitch = folded_by_axis[axis]
+                middle = p_low + round((p_high - p_low) / p_pitch) // 2 * p_pitch
+                if middle < low - tolerance or middle + p_pitch > high + tolerance:
+                    raise ValueError(
+                        f"the field of {self.name} at {self.voltage} V spans [{low * 1e4:g}, {high * 1e4:g}] um "
+                        f"along {axis}, short of the folded middle cell [{middle * 1e4:g}, "
+                        f"{(middle + p_pitch) * 1e4:g}] um ({what} in {file})"
+                    )
 
     def _in_the_cell(self, x, y, z):
         """A position in cm, as the coordinates of the solved electric field.
@@ -488,20 +581,49 @@ class DevsimField:
         solved on, a position is taken back into one cell of that mesh, the
         middle one if it holds several. A cell is one pitch wide.
         """
-        position = {"x": x, "y": y, "z": z}
-        for axis, low, high, start, pitch in self._folded_axes():
-            middle = round((high - low) / pitch) // 2
-            position[axis] = low + middle * pitch + (position[axis] - start) % pitch
-        return [position[axis] for axis in self.axes]
+        place = self._select_axes((x, y, z))
+        if self._lookup_folds:
+            folded = list(place)
+            for index, middle, start, pitch in self._lookup_folds:
+                folded[index] = middle + (folded[index] - start) % pitch
+            return tuple(folded)
+        return place
+
+    def _lookup(self, quantity, interpolator, ranges, x, y, z):
+        """Read a quantity at the given position in um, warning on an invalid read."""
+        if math.isfinite(x) and math.isfinite(y) and math.isfinite(z):
+            place = self._in_the_cell(x / 1e4, y / 1e4, z / 1e4)
+            for i, (low, high) in enumerate(ranges):
+                value = place[i]
+                if not low <= value <= high:
+                    tolerance = 1e-12 * max(high - low, abs(low), abs(high), 1e-12)
+                    if value < low - tolerance or value > high + tolerance:
+                        detail = "outside its mesh along {}: from {:g} to {:g} um".format(
+                            self.axes[i], low * 1e4, high * 1e4
+                        )
+                        break
+                    place = (*place[:i], low if value < low else high, *place[i + 1:])
+            else:
+                try:
+                    value = float(interpolator(*place))
+                except Exception as error:
+                    detail = str(error)
+                else:
+                    if math.isfinite(value):
+                        return value
+                    detail = f"interpolation result is not a finite number: {value}"
+        else:
+            detail = "coordinate is not finite"
+        logger.warning(
+            "the %s of %s at %s V cannot be read at x, y, z = %g, %g, %g um: %s",
+            quantity, self.name, self.voltage, x, y, z, detail,
+        )
+        return 0.0
 
     def get_doping(self, x, y, z):
-        """
-        input: position in um
-        output: doping in cm^-3
-        """
-        x, y, z = x/1e4, y/1e4, z/1e4 # um to cm
-        return self.Doping(*self._in_the_cell(x, y, z))
-    
+        """Read net doping in cm^-3 at x, y, z in um."""
+        return self._lookup("doping", self.Doping, self.doping_ranges, x, y, z)
+
     def get_potential(self, x, y, z):
         """
         input: position in um
@@ -517,13 +639,64 @@ class DevsimField:
         """ 
         x, y, z = x / 1e4, y / 1e4, z / 1e4  # um to cm
 
-        nabla_U = gradient(self.Potential, self._in_the_cell(x, y, z), self.potential_ranges)
-        E = {axis: -1 * component for axis, component in zip(self.axes, nabla_U)}
-        return (E.get("x", 0), E.get("y", 0), E.get("z", 0))
+        nabla_U = gradient(
+            self.Potential, self._in_the_cell(x, y, z), self.potential_ranges,
+            cell_gradient=self._cell_gradient,
+        )
+        ex, ey, ez = self._components
+        components = (*nabla_U, -0.0)
+        return -components[ex], -components[ey], -components[ez]
+
+    def field_segments(self, start, end):
+        """Yield in-mesh fractions and cell fields for a 2D/3D segment in um."""
+        if self._simplex_field is None:
+            mesh = self._potential_triangles
+            if mesh is None:
+                mesh = Delaunay(self.potential_points)
+            self._simplex_field = SimplexField(mesh, self.potential_values)
+
+        indices = ["xyz".index(axis) for axis in self.axes]
+        start = np.asarray(start)[indices] / 1e4
+        delta = np.asarray(end)[indices] / 1e4 - start
+        cuts = {0.0, 1.0}
+        folded = self._folded_axes()
+        for axis, _, _, origin, pitch in folded:
+            index = self.axes.index(axis)
+            if delta[index] == 0:
+                continue
+            lo, hi = sorted((start[index], start[index] + delta[index]))
+            for k in range(math.floor((lo - origin) / pitch) + 1, math.ceil((hi - origin) / pitch)):
+                cuts.add((origin + k * pitch - start[index]) / delta[index])
+
+        boundaries = sorted(cuts)
+        for low, high in zip(boundaries, boundaries[1:]):
+            first = start + low * delta
+            last = start + high * delta
+            for axis, mesh_low, mesh_high, origin, pitch in folded:
+                index = self.axes.index(axis)
+                copy = math.floor(((first[index] + last[index]) / 2 - origin) / pitch)
+                shift = mesh_low + round((mesh_high - mesh_low) / pitch) // 2 * pitch - origin - copy * pitch
+                first[index] += shift
+                last[index] += shift
+            for a, b, field in self._simplex_field.segments(first, last):
+                vector = [0.0, 0.0, 0.0]
+                for index, component in zip(indices, field):
+                    vector[index] = component
+                yield low + (high - low) * a, low + (high - low) * b, vector
 
     def get_w_p(self, x, y, z, i): # used in cal current
+        if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
+            return 0.0
         x, y, z = x/1e4, y/1e4, z/1e4 # um to cm
-        U_w = self.WeightingPotential[i](*self._along_axes(x, y, z))
+        place = self._select_axes((x, y, z))
+        for axis, (low, high) in enumerate(self._weighting_ranges_list[i]):
+            value = place[axis]
+            if not low <= value <= high:
+                tolerance = 1e-12 * max(high - low, abs(low), abs(high), 1e-12)
+                if value < low - tolerance or value > high + tolerance:
+                    return 0.0
+                place = (*place[:axis], low if value < low else high, *place[axis + 1:])
+        U_w = self.WeightingPotential[i](*place)
 
         # exclude non-physical values
         if U_w < 0:
@@ -563,21 +736,32 @@ class DevsimField:
                 return bool(self.conductive_values[self.conductive_cells.simplices[cell]].all())
         return bool(self.conductive_values[self.conductive_nodes.query(place)[1]])
 
+    def _require_trapping(self, carrier: str) -> NoReturn:
+        source = self.trapping_info.get("source") if self.trapping_info else None
+        raise ValueError(
+            f"the field of {self.name} at {self.voltage} V has no {carrier} trapping rate "
+            f"(trapping source={source!r}): disable trapping for this run, or re-import the TCAD "
+            "field with custom TrappingRate_n/TrappingRate_p datasets in s^-1 or explicit "
+            "`--tcad-trapping lifetime`"
+        )
+
     def get_trap_e(self, x, y, z):
         """
         input: position in um
         output: electron trapping rate in s^-1
         """
-        x, y, z = x/1e4, y/1e4, z/1e4 # um to cm
-        return self.TrappingRate_n(*self._in_the_cell(x, y, z))
+        if self.TrappingRate_n is None:
+            self._require_trapping("electron")
+        return self._lookup("electron trapping rate", self.TrappingRate_n, self.trap_n_ranges, x, y, z)
 
     def get_trap_h(self, x, y, z):
         """
         input: position in um
         output: hole trapping rate in s^-1
         """
-        x, y, z = x/1e4, y/1e4, z/1e4 # um to cm
-        return self.TrappingRate_p(*self._in_the_cell(x, y, z))
+        if self.TrappingRate_p is None:
+            self._require_trapping("hole")
+        return self._lookup("hole trapping rate", self.TrappingRate_p, self.trap_p_ranges, x, y, z)
 
     # 缓存方法
     _planar_gain = None
@@ -1106,188 +1290,6 @@ class DevsimField:
             raise ValueError(message)
         cache[key] = (None, float(largest))
         return float(largest)
-
-    def get_e_field_cached(self, x, y, z):
-        try:
-            if not self._is_position_valid(x, y, z):
-                return self.get_e_field(x, y, z) # 不缓存异常位置的电场值，继承报错
-                
-            key_x, key_y, key_z = self._get_index_coords(x, y, z)
-            key = (key_x, key_y, key_z)
-            
-            if key in self.e_field_cache:
-                self._cache_stats['hits'] += 1
-                return self.e_field_cache[key]
-            else:
-                self._cache_stats['misses'] += 1
-                e_field = self.get_e_field(x, y, z)
-                if e_field is not None:
-                    self.e_field_cache[key] = e_field
-                return e_field
-                
-        except Exception as e:
-            self._cache_stats['errors'] += 1
-            logger.warning(f"failed when getting field cache ({x:.1f}, {y:.1f}, {z:.1f}): {e}")
-            return self.get_e_field(x, y, z) # 出错时不使用缓存，直接计算电场值，继承报错
-    
-    # TODO: Propagate invalid field data instead of returning physical zero values.
-    def get_doping_cached(self, x, y, z):
-        try:
-            if not self._is_position_valid(x, y, z):
-                return self.get_doping(x, y, z)
-                
-            key_x, key_y, key_z = self._get_index_coords(x, y, z)
-            key = (key_x, key_y, key_z)
-            
-            if key in self.doping_cache:
-                return self.doping_cache[key]
-            else:
-                doping = self.get_doping(x, y, z)
-                if doping is not None:
-                    self.doping_cache[key] = doping
-                return doping
-        except Exception as e:
-            logger.warning(f"failed when getting doping cache ({x:.1f}, {y:.1f}, {z:.1f}): {e}")
-            return 0.0  # 默认掺杂浓度
-        
-    def get_w_p_cached(self, x, y, z, n):
-        try:
-            if not self._is_position_valid(x, y, z):
-                return self.get_w_p(x, y, z, n)
-            key_x, key_y, key_z = self._get_index_coords(x, y, z)
-            key = (key_x, key_y, key_z, n)
-            if key in self.w_p_cache:
-                return self.w_p_cache[key]
-            else:
-                w_p = self.get_w_p(x, y, z, n)
-                if w_p is not None:
-                    self.w_p_cache[key] = w_p
-                return w_p
-        except Exception as e:
-            logger.warning(f"failed when getting w_p cache ({x:.1f}, {y:.1f}, {z:.1f}, {n}): {e}")
-            raise RuntimeError(
-                f"failed when getting w_p cache ({x:.1f}, {y:.1f}, {z:.1f}, {n})"
-            ) from e
-    
-    def get_trap_h_cached(self, x, y, z):
-        """获取空穴陷阱率 - 带缓存"""
-        try:
-            if not self._is_position_valid(x, y, z):
-                return self.get_trap_h(x, y, z)
-                
-            key_x, key_y, key_z = self._get_index_coords(x, y, z)
-            key = (key_x, key_y, key_z)
-            
-            if key in self.trap_h_cache:
-                self._cache_stats['trap_h_hits'] += 1
-                return self.trap_h_cache[key]
-            else:
-                self._cache_stats['trap_h_misses'] += 1
-                trap_rate = self.get_trap_h(x, y, z)
-                if trap_rate is not None:
-                    self.trap_h_cache[key] = trap_rate
-                return trap_rate
-                
-        except Exception as e:
-            logger.warning(f"failed when getting hole trap rate cache ({x:.1f}, {y:.1f}, {z:.1f}): {e}")
-            return 0.0  # 默认陷阱率
-    
-    def get_trap_e_cached(self, x, y, z):
-        """获取电子陷阱率 - 带缓存"""
-        try:
-            if not self._is_position_valid(x, y, z):
-                return self.get_trap_e(x, y, z)
-                
-            key_x, key_y, key_z = self._get_index_coords(x, y, z)
-            key = (key_x, key_y, key_z)
-            
-            if key in self.trap_e_cache:
-                self._cache_stats['trap_e_hits'] += 1
-                return self.trap_e_cache[key]
-            else:
-                self._cache_stats['trap_e_misses'] += 1
-                trap_rate = self.get_trap_e(x, y, z)
-                if trap_rate is not None:
-                    self.trap_e_cache[key] = trap_rate
-                return trap_rate
-                
-        except Exception as e:
-            logger.warning(f"failed when getting electron trap rate cache ({x:.1f}, {y:.1f}, {z:.1f}): {e}")
-            return 0.0  # 默认陷阱率
-
-    # 缓存辅助方法
-    def _is_position_valid(self, x, y, z):
-        if (abs(x) > max_size or abs(y) > max_size or abs(z) > max_size or
-            math.isnan(x) or math.isnan(y) or math.isnan(z) or
-            math.isinf(x) or math.isinf(y) or math.isinf(z)):
-            return False
-        return True
-    
-    def _get_index_coords(self, x, y, z):
-        return (
-            self._get_index_axis(x, 'x'),
-            self._get_index_axis(y, 'y'),
-            self._get_index_axis(z, 'z'),
-        )
-    
-    def _get_index_axis(self, value, axis):
-        tol = 1e-12
-        bounds = self.bounds.get(axis)
-        idx = int(math.floor(value / self.resolution[axis]))
-        if bounds:
-            lower, upper = bounds
-            if lower is not None:
-                lower_idx = int(math.floor(lower / self.resolution[axis]))
-                idx = max(idx, lower_idx)
-            if upper is not None:
-                # 略微缩小上边界，避免刚好落在网格外
-                adjusted_upper = upper - tol
-                upper_idx = int(math.floor(adjusted_upper / self.resolution[axis]))
-                idx = min(idx, upper_idx)
-        return idx
-
-    def get_cache_stats(self):
-        total = ( self._cache_stats['hits'] + self._cache_stats['misses'] + self._cache_stats['errors']
-        )
-        hit_rate = self._cache_stats['hits'] / total if total > 0 else 0
-        
-        # 陷阱率缓存统计
-        trap_h_total = ( self._cache_stats['trap_h_hits'] + self._cache_stats['trap_h_misses']
-        )
-        trap_h_hit_rate = ( self._cache_stats['trap_h_hits'] / trap_h_total if trap_h_total > 0 else 0
-        )
-        
-        trap_e_total = ( self._cache_stats['trap_e_hits'] + self._cache_stats['trap_e_misses']
-        )
-        trap_e_hit_rate = ( self._cache_stats['trap_e_hits'] / trap_e_total if trap_e_total > 0 else 0
-        )
-        
-        return {
-            'hits': self._cache_stats['hits'],
-            'misses': self._cache_stats['misses'],
-            'errors': self._cache_stats['errors'],
-            'fallbacks': self._cache_stats['fallbacks'],
-            'hit_rate': hit_rate,
-            'total_entries': len(self.e_field_cache),
-            'trap_h_hits': self._cache_stats['trap_h_hits'],
-            'trap_h_misses': self._cache_stats['trap_h_misses'],
-            'trap_h_hit_rate': trap_h_hit_rate,
-            'trap_h_entries': len(self.trap_h_cache),
-            'trap_e_hits': self._cache_stats['trap_e_hits'],
-            'trap_e_misses': self._cache_stats['trap_e_misses'],
-            'trap_e_hit_rate': trap_e_hit_rate,
-            'trap_e_entries': len(self.trap_e_cache),
-        }
-    
-    def clear_cache(self):
-        """清空所有缓存"""
-        self.e_field_cache.clear()
-        self._breakdown_cache = {}
-        self.doping_cache.clear()
-        self.w_p_cache.clear()
-        self.trap_h_cache.clear()
-        self.trap_e_cache.clear()
-        logger.info("所有缓存已清空")
 
 if __name__ == "__main__":
     pass

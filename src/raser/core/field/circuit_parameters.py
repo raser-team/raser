@@ -86,6 +86,22 @@ def bias_and_coupling(my_d):
     )
 
 
+def _refuse_top_level_bias_and_coupling(my_d):
+    """Refuse a top-level bias resistance or coupling capacitance on a device
+    with a resistive layer: its own keys give them."""
+    given = [
+        key
+        for key in ("bias_resistance_ohm", "coupling_capacitance_pF")
+        if my_d.device_dict.get(key) is not None
+    ]
+    if given:
+        raise ValueError(
+            f"{my_d.det_name} writes {', '.join(given)} with resistive_layer; the "
+            "coupling of a resistive layer is resistive_layer.coupling and its "
+            "contacts to ground are resistive_layer.grounded"
+        )
+
+
 def undepleted_layer(
     area_m2, thickness_m, depleted_width_m, permittivity_f_per_m, resistivity_ohm_m
 ):
@@ -526,6 +542,9 @@ def device_row(my_d, rc_nodes, solved_f=None, sheet_ohm=None, solved_undepleted=
     """DeviceCircuit of the row of strips on the resistive layer of a device,
     and the values it is made of, for the record of the run.
 
+    A resistive layer refuses the top-level bias_resistance_ohm and
+    coupling_capacitance_pF keys.
+
     rc_nodes : names of the RC nodes of the layer, those of the currents, each as
         wide as the pitch of the device.
     solved_f : capacitance [F] of one RC node to the back, as
@@ -544,6 +563,8 @@ def device_row(my_d, rc_nodes, solved_f=None, sheet_ohm=None, solved_undepleted=
     through it to the layer, which goes on under them, as the pads of
     device_grid are.
     """
+    _refuse_top_level_bias_and_coupling(my_d)
+    layer = my_d.device_dict["resistive_layer"]
     farad, capacitance_from = junction_capacitance(my_d, solved_f)
     ohm, resistance_from = sheet_resistance(my_d, sheet_ohm)
     undepleted, undepleted_from = undepleted_layer_of(my_d, solved_undepleted)
@@ -560,7 +581,6 @@ def device_row(my_d, rc_nodes, solved_f=None, sheet_ohm=None, solved_undepleted=
         .get("grounded", {})
         .items()
     }
-    layer = my_d.device_dict["resistive_layer"]
     per_area = farad / (width_m * length_m)
     if "coupling" in layer:
         # a row is a grid one RC node long along the strips
@@ -609,6 +629,9 @@ def device_grid(my_d, rc_nodes, solved_f=None, sheet_ohm=None, solved_undepleted
     """DeviceCircuit of the pads on the resistive layer of a device, and the
     values it is made of, for the record of the run.
 
+    A resistive layer refuses the top-level bias_resistance_ohm and
+    coupling_capacitance_pF keys.
+
     rc_nodes : names of the RC nodes of the layer, those of the currents, x_ele_num
         by y_ele_num at the pitches of the device.
     solved_f : capacitance [F] of one RC node to the back, as
@@ -620,6 +643,7 @@ def device_grid(my_d, rc_nodes, solved_f=None, sheet_ohm=None, solved_undepleted
     device file. With coupling there, thickness [um] and permittivity of the
     dielectric under the pads, the pads are coupled through it.
     """
+    _refuse_top_level_bias_and_coupling(my_d)
     layer = my_d.device_dict["resistive_layer"]
     farad, capacitance_from = junction_capacitance(my_d, solved_f)
     ohm, resistance_from = sheet_resistance(my_d, sheet_ohm)

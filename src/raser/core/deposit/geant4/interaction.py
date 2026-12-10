@@ -21,6 +21,12 @@ from raser.supports.paths import component_path
 from ..deposits import Deposits, deposits_of_steps, joined
 from ..generation import too_few
 from ..recording import RecordedSteps, parse_require
+from ..along_beam import objects_of
+from ..vis_focus import (
+    geant4_volumes,
+    offscreen_focus_commands,
+    world_half_side_for_vis,
+)
 from .detector_construction import GeneralDetectorConstruction
 from .action_initialization import GeneralActionInitialization
 from .drivers import register_driver
@@ -47,6 +53,7 @@ class GeneralG4Interaction:
         seed=None,
         start_event=0,
         event_seed=None,
+        observers=None,
     ):
         """
         Description:
@@ -106,6 +113,19 @@ class GeneralG4Interaction:
                 if job_seed is None
                 else as_positive_seed(job_seed, max_value=MAX_INT64)
             )
+        # observers: the entry points of experiment scripts; a name they watch
+        # is a logical volume of the setup, a slot or an object
+        self.observers = [] if observers is None else list(observers)
+        watched_names = {slot.name for slot in layout.slots}
+        watched_names.update(one.name for one in layout.objects)
+        for observer in self.observers:
+            if not hasattr(observer, "step"):
+                continue
+            for name in observer.watched:
+                if name not in watched_names:
+                    raise ValueError(f"watched volume {name!r} is not in setup")
+        # the slot or object each Geant4 volume belongs to, by volume name
+        self.volume_owners = geant4_volumes(layout, objects_of(g4_dic))
         # g4_vis keeps its place among the arguments until the callers that
         # pass it by position are gone.
         if g4_vis:
@@ -117,6 +137,7 @@ class GeneralG4Interaction:
         self.my_g4d: Any = None
         self.devices = devices
         self.layout = layout
+        self.g4_dic = g4_dic
         self.geant4_model = g4_dic["geant4_model"]
         self.rand_engine = None
         self.physics_list = None
@@ -200,6 +221,8 @@ class GeneralG4Interaction:
             parse_require(self.require, list(devices)),
             self.coincidence_window_ns,
             self.geant4_model,
+            observers=self.observers,
+            owners=self.volume_owners,
             **({"particles": g4_dic["particles"]} if "particles" in g4_dic else {}),
             **({"seed": self.seed} if self.seed is not None else {}),
             **({"start_event": self.start_event} if self.start_event else {}),
@@ -258,6 +281,13 @@ class GeneralG4Interaction:
         command("/vis/tsg/offscreen/set/format zb_png")
         command(f"/vis/tsg/offscreen/set/file {self.picture}.png")
         command(f"/control/execute {component_path('g4macro', 'vis.mac')}")
+        for focus_command in offscreen_focus_commands(
+            self.layout,
+            world_half_side_for_vis(self.layout, self.g4_dic),
+            gdml=self.geant4_model == "gdml_import",
+            objects=self.g4_dic.get("objects"),
+        ):
+            command(focus_command)
         command("/vis/drawOnlyToBeKeptEvents")
         command(f"/vis/scene/endOfEventAction accumulate {self.drawn}")
 
@@ -293,6 +323,10 @@ class GeneralG4Interaction:
             self.require,
             self.coincidence_window_ns,
             joined(per_detector),
+            dropped_primaries=getattr(
+                self.action_initialization.primary_action, "dropped_primaries", 0
+            ),
+            vetoed_events=self.action_initialization.event_action.vetoed_events,
         )
 
     def close(self):

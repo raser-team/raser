@@ -145,10 +145,31 @@ def test_another_digitizer_runs_the_digitizer_and_what_follows_it_alone(
     assert files["digitizer"]["bits"] == 14 and "trigger" not in files
 
 
-# Deliberate change: the check dropped, so that the trigger of the digitizer is taken silently.
+# Deliberate change: the check dropped, so that the oscilloscope's own trigger is taken silently.
 def test_a_trigger_device_of_its_own_is_told_not_to_run_yet() -> None:
+    unset = dict.fromkeys(("mode", "source", "slope", "level_V", "channels"))
     with pytest.raises(ValueError, match="trigger.device coincidence: a trigger device of its own is not run"):
-        chain._triggered({"device": "coincidence", "_files": {}})
+        chain._triggered({"device": "coincidence", **unset, "_files": {}})
+
+
+# T5. Deliberate change: the check dropped, so that one of the two triggers is ignored.
+def test_a_trigger_device_and_a_level_of_the_oscilloscope_are_one_too_many() -> None:
+    written = {**dict.fromkeys(("mode", "source", "slope", "channels")), "level_V": -0.002}
+    with pytest.raises(ValueError, match="trigger.device coincidence and trigger.level_V.*choose one"):
+        chain._triggered({"device": "coincidence", **written, "_files": {}})
+
+
+# T4. Deliberate change: trigger.level_V among the keys of the digitizer slice.
+def test_another_trigger_level_runs_the_trigger_and_what_follows_it_alone(
+    experiment: dict[str, Any], signal_config
+) -> None:
+    execute(experiment["workflow"], _kwargs())
+    experiment["ran"].clear()
+
+    signal_config(experiment["root"], "dev", **{"trigger.level_V": -0.005})
+    execute(experiment["workflow"], _kwargs())
+
+    assert experiment["ran"] == ["trigger", "reconstruction"]
 
 
 def test_another_sheet_resistance_runs_the_readout_and_what_follows_it_alone(
@@ -271,6 +292,20 @@ def test_the_field_is_ready_only_as_raser_field_would_leave_it(
     irradiated = {**device, "irradiation": {"irradiation_model": "Perugia", "irradiation_flux": 0.0}}
     assert field.ready(options, {"device": irradiated}) == folder
     assert field.ready({**options, "irradiation_flux": 1e14}, {"device": irradiated}) is None  # another flux
+
+
+def test_the_current_slice_finds_the_field_of_its_mode_beside_the_mode_of_the_trigger(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
+    device = device_json("HPK-Si-PiN")
+    device["bias"]["voltage"] = 200.0
+    folder = _solved_field(tmp_path, device)
+    options = {**dict.fromkeys(chain.KEYS), "field.mode": "full", "trigger.mode": "edge"}
+    seen = workflow.flat(WORKFLOW, options, "current")
+
+    assert seen["mode"] == "edge"
+    assert field.folder_of({**seen, "_files": {"device": device}}) == folder
 
 
 def test_of_the_fields_at_a_flux_the_one_of_this_device_is_taken(

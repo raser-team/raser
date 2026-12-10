@@ -25,10 +25,10 @@ def _settings():
             "max_sampling_rate_GSps": 16,
             "response": "none",
             "aperture_jitter_ps": 20,
-            "sampling_rate_GSps": 16,
-            "full_scale_V": 0.04,
-            "offset_V": 0.0,
         },
+        16,
+        0.04,
+        0.0,
     )
 
 
@@ -83,6 +83,12 @@ def test_noise_only_codes_of_an_electrode_do_not_depend_on_earlier_electrodes(
     assert with_earlier["e3"][1] == alone["e3"][1]
     # the noise really is drawn: it differs from the codes of another electrode
     assert not np.array_equal(with_earlier["e3"][0], with_earlier["e2"][0])
+
+
+@pytest.mark.parametrize("place", [True, np.bool_(True), 1.0, np.float64(1)])
+def test_writer_refuses_noninteger_noise_only_indices(tmp_path, place):
+    with pytest.raises(ValueError, match=r"digitizer_.*\.h5: event 3: .*must be an integer"):
+        _digitize(tmp_path, ["e0"], [place])
 
 
 @pytest.mark.parametrize("noise_places", [[], [3]])

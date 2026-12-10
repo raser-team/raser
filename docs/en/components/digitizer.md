@@ -1,6 +1,6 @@
 # Digitizer Components (`components/digitizer`)
 
-`components/digitizer/` holds oscilloscope or digitizer-board settings; each file describes how a real instrument converts the analog voltage waveforms output by [`readout`](../stages/readout.md) into digital waveforms: analog bandwidth, sampling, and quantization. The [`digitizer`](../stages/digitizer.md) stage reads the component here specified by `device` in the `digitizer` section, producing digital waveforms handed off to [`trigger`](../stages/trigger.md). When a single instrument handles both sampling and triggering (such as an oscilloscope), its settings are stored once here, and both the `digitizer` and `trigger` stages read this same file (see [Architecture Overview](../architecture.md#components)).
+`components/digitizer/` holds oscilloscope or digitizer-board settings; each file describes how a real instrument converts the analog voltage waveforms output by [`readout`](../stages/readout.md) into digital waveforms: analog bandwidth, sampling, and quantization. The [`digitizer`](../stages/digitizer.md) stage reads the component here specified by `device` in the `digitizer` section, producing digital waveforms handed off to [`trigger`](../stages/trigger.md). The trigger condition on the oscilloscope panel is not in the component: it is written in the `trigger` section of the experiment's `config.json` (see [the settings of the trigger stage](../stages/trigger.md#settings)).
 
 When looking up a component, the project folder's own component takes priority; if not found, it is searched by name in the component library.
 
@@ -15,20 +15,11 @@ A component file `components/digitizer/<device>.json` describes one instrument; 
     "max_sampling_rate_GSps": 16,
     "response": "brickwall",
     "bandwidth_GHz": 6,
-    "aperture_jitter_ps": 0.15,
-    "sampling_rate_GSps": 16,
-    "full_scale_V": 0.04,
-    "offset_V": -0.01,
-    "trigger": {
-        "mode": "edge",
-        "source": "CH1",
-        "level_V": -0.002,
-        "slope": "falling"
-    }
+    "aperture_jitter_ps": 0.15
 }
 ```
 
-`toy.json` is the toy device: unlimited bandwidth and no aperture jitter, with round values for the remaining keys and the same `trigger` as `MXR608A`:
+`toy.json` is the toy device: unlimited bandwidth and no aperture jitter, with round values for the remaining keys:
 
 ```json
 {
@@ -36,20 +27,21 @@ A component file `components/digitizer/<device>.json` describes one instrument; 
     "bits": 14,
     "max_sampling_rate_GSps": 20,
     "response": "none",
-    "aperture_jitter_ps": 0,
-    "sampling_rate_GSps": 20,
-    "full_scale_V": 1.0,
-    "offset_V": 0.0,
-    "trigger": {
-        "mode": "edge",
-        "source": "CH1",
-        "level_V": -0.002,
-        "slope": "falling"
-    }
+    "aperture_jitter_ps": 0
 }
 ```
 
-The first six keys of `MXR608A` are fixed by the instrument itself and take values from the datasheet [1]; the next three are adjusted by the user on the front panel and take the settings used in the group's bench measurements (range $-30\ \text{mV}$ to $+10\ \text{mV}$); `trigger` is the trigger condition handled by the oscilloscope, also adjusted on the front panel and taking the settings used in the group's bench measurements (`CH1` falling edge, level $-2\ \text{mV}$). Aperture jitter `aperture_jitter_ps` is set to `0.15`: the datasheet specifies a within-channel intrinsic jitter of $150$–$181\ \text{fs}$ rms for 8-channel models [1]. Because the oscilloscope also handles triggering, its trigger conditions are written in `trigger` of the same file and read by the `trigger` stage (see [Trigger Conditions](#trigger-conditions)).
+`ideal.json` is the ideal oscilloscope, the recommended baseline for physics studies that should not carry instrument artefacts:
+
+```json
+{
+    "ideal": true
+}
+```
+
+An ideal digitizer clips nothing, has no finite bit depth or quantization distortion, no bandwidth limit, and no jitter. `ideal` must be a boolean, and no other key may accompany it: the hardware keys of a real device are refused rather than ignored. `digitizer.full_scale_V` and `digitizer.offset_V` must both stay `null`; `digitizer.sampling_rate_GSps` may be `null`, which passes the `readout` bins through unchanged, or a positive number, which resamples them without bandwidth limiting, jitter, or random clock phase. The automatic range from the waveforms and the 5σ automatic trigger are only for a real digitizer with verified noise; on an ideal digitizer use `trigger.mode = "all"` or write `trigger.level_V` (see [the settings of the trigger stage](../stages/trigger.md#settings)).
+
+The keys of `MXR608A` are fixed by the instrument itself and take values from the datasheet [1]. Aperture jitter `aperture_jitter_ps` is set to `0.15`: the datasheet specifies a within-channel intrinsic jitter of $150$–$181\ \text{fs}$ rms for 8-channel models [1]. Panel settings such as the sampling rate and the range are written in the `digitizer` section of the experiment's `config.json`, the trigger condition in the `trigger` section; the `HPK-Si-PiN` example writes $16\ \text{GSa/s}$ and a range of $-30$ to $+10\ \text{mV}$ (see the [settings of the digitizer stage](../stages/digitizer.md#settings)).
 
 ## Key Meanings
 
@@ -61,45 +53,24 @@ The first six keys of `MXR608A` are fixed by the instrument itself and take valu
 | Fixed by device | `response` | None | Bandwidth response, `"brickwall"` (ideal brick wall) or `"none"` (unlimited bandwidth) | `"brickwall"` |
 | Fixed by device | `bandwidth_GHz` | $\text{GHz}$ | Analog bandwidth; written only when `response` is `"brickwall"` | `6` |
 | Fixed by device | `aperture_jitter_ps` | $\text{ps}$ | Root-mean-square aperture jitter | `0.15` |
-| Panel setting | `sampling_rate_GSps` | $\text{GS/s}$ | Sampling rate, not exceeding `max_sampling_rate_GSps` | `16` |
-| Panel setting | `full_scale_V` | $\text{V}$ | Full scale | `0.04` |
-| Panel setting | `offset_V` | $\text{V}$ | Range center | `-0.01` |
-| Trigger | `trigger` | None | Trigger condition, see [Trigger Conditions](#trigger-conditions) | `CH1` falling edge, $-2\ \text{mV}$ |
+| Fixed by device | `ideal` | None | `true` for the ideal oscilloscope; no other key may accompany it | not written |
 
 The full scale covers [`offset_V` $-$ `full_scale_V`$/2$, `offset_V` $+$ `full_scale_V`$/2$], divided into $2^N$ levels with step size $\text{LSB} = $`full_scale_V`$/2^N$.
 
-`digitizer.device` is a slot; quantities inside the component are addressed as `"section.slot.key"`, written `digitizer.device.<key>`: in `config.json`, write the slot as an object with `name` to override keys, for example `"device": {"name": "MXR608A", "full_scale_V": 0.08}`. Changing a panel-setting key this way is equivalent to changing a range on the oscilloscope panel; keys fixed by the device can also be overridden the same way to represent a hypothetical instrument while the library component retains the datasheet values. For an instrument that also handles triggering, its trigger conditions are also in `digitizer.device`, for example `digitizer.device.trigger.level_V`. The `digitizer` section holds non-scannable analysis parameters. To switch devices, replace the slot in `config.json` with `"device": "<component_name>"` (or an object with the new `name` if overrides are needed). Settings of the stage itself are described in [Digitizer Stage](../stages/digitizer.md#settings).
+`digitizer.device` is a slot; quantities inside the component are addressed as `"section.slot.key"`, written `digitizer.device.<key>`: in `config.json`, write the slot as an object with `name` to override keys, for example `"device": {"name": "MXR608A", "bits": 12}`, to represent a hypothetical instrument while the library component retains the datasheet values. Write the sampling rate, full scale, and range center directly in the `digitizer` section of `config.json`. If a component file still contains `sampling_rate_GSps`, `full_scale_V`, or `offset_V`, the digitizer stage reports an error and gives the key's address in `config.json`, `digitizer.<key>`. A component file that still contains `trigger` also raises an error directing the reader to the `trigger` section of `config.json`. The `digitizer` section holds non-scannable analysis parameters. To switch devices, replace the slot in `config.json` with `"device": "<component_name>"` (or an object with the new `name` if overrides are needed). Settings of the stage itself are described in [Digitizer Stage](../stages/digitizer.md#settings).
 
-## Trigger Conditions
-
-`mode` in `trigger` selects the trigger mode, corresponding to the two modes on the oscilloscope front panel:
-
-- **`"edge"`** (edge trigger): triggers when a source channel `source` crosses `level_V` ($\text{V}$) along `slope` (`"falling"` or `"rising"`).
-- **`"pattern"`** (pattern trigger): lists channels under `channels`, each given a `level_V` ($\text{V}$) and a `state` (`"low"`: below the level, `"high"`: above the level); triggers at the instant when all channels are simultaneously in their respective states. For example:
-
-  ```json
-  "trigger": {
-      "mode": "pattern",
-      "channels": {
-          "CH1": {"level_V": -0.002, "state": "low"},
-          "CH2": {"level_V": -0.003, "state": "low"}
-      }
-  }
-  ```
-
-Channels are written as `CH1`, `CH2`, ..., where the $n$-th channel is the electrode at index $n-1$ in the `electrodes` attribute of `readout.h5`; when there are more electrodes than one instrument's `channels`, numbering continues onto the next instrument. See [Trigger (`core/trigger`)](../core/trigger.md) for the evaluation equations. Coincidence between multiple devices is handled by a standalone trigger device; see [Trigger Components](trigger.md).
 
 ## How the Program Uses the Component
 
-1. **`digitizer` stage**: Locates the component from `digitizer.device` and uses each key as follows (equations in [Digitizer (`core/digitizer`)](../core/digitizer.md#physics)):
-   - `response`, `bandwidth_GHz`: bandwidth response and bandwidth $B$.
-   - `sampling_rate_GSps`: sampling interval $T_s = 10^{-9}/$`sampling_rate_GSps` ($\text{s}$).
-   - `aperture_jitter_ps`: root-mean-square Gaussian aperture jitter $\sigma_a$ at each sampling instant.
-   - `bits`, `full_scale_V`, `offset_V`: bit depth, voltage step per level, and offset for quantization.
-   - `channels`: when the `readout` file contains more readout channels than this count, channels are grouped in blocks of `channels` following the order of `electrodes`, with one identical instrument per group and an independently drawn clock phase for each instrument.
+The `digitizer` stage locates the component from `digitizer.device` and uses each key as follows (equations in [Digitizer (`core/digitizer`)](../core/digitizer.md#physics)):
 
-   Keys of the component other than `trigger` enter the `digitizer` node's fingerprint; changing any one of them produces a new `digitizer` node. Digital waveforms are written into `nodes/digitizer/<node_id>/`.
-2. **`trigger` stage**: When an instrument also handles triggering, reads `trigger` from the same component file. Only `trigger` enters the `trigger` node's fingerprint; changing it produces only a new `trigger` node, while the `digitizer` node is reused as normal.
+- `response`, `bandwidth_GHz`: bandwidth response and bandwidth $B$.
+- `bits`: bit depth $N$ for quantization.
+- `aperture_jitter_ps`: root-mean-square Gaussian aperture jitter $\sigma_a$ at each sampling instant.
+- `channels`: when the `readout` file contains more readout channels than this count, channels are grouped in blocks of `channels` following the order of `electrodes`, with one identical instrument per group and an independently drawn clock phase for each instrument.
+- The sampling rate, full scale, and range center: taken from `sampling_rate_GSps`, `full_scale_V`, and `offset_V` of the `digitizer` section, not from the component (see [the settings of the digitizer stage](../stages/digitizer.md#settings)).
+
+All keys of the component enter the `digitizer` node's fingerprint; changing any one of them produces a new `digitizer` node. Digital waveforms are written into `nodes/digitizer/<node_id>/`. The trigger condition does not enter this fingerprint: changing it produces only a new `trigger` node.
 
 See [Slices and Reruns](../lifecycle/slices.md) for nodes, fingerprints, and reuse.
 
@@ -107,8 +78,9 @@ See [Slices and Reruns](../lifecycle/slices.md) for nodes, fingerprints, and reu
 
 | Component Name | Device | Source | Applicability |
 | --- | --- | --- | --- |
-| `MXR608A` | Keysight MXR608A oscilloscope ($6\ \text{GHz}$, 8 channels, $16\ \text{GSa/s}$, 10-bit ADC), handling both sampling and triggering | Device-fixed keys: datasheet [1]; panel-setting keys and trigger conditions: front-panel settings used in the group's bench measurements with this oscilloscope (sampling rate $16\ \text{GSa/s}$, range $-30$ to $+10\ \text{mV}$, `CH1` falling-edge trigger, level $-2\ \text{mV}$) | Device selected in examples such as `HPK-Si-PiN` |
+| `MXR608A` | Keysight MXR608A oscilloscope ($6\ \text{GHz}$, 8 channels, $16\ \text{GSa/s}$, 10-bit ADC) | Device-fixed keys: datasheet [1]; sampling rate and range are written in each experiment's `config.json` ($16\ \text{GSa/s}$ and $-30$ to $+10\ \text{mV}$ in the `HPK-Si-PiN` example) | Device selected in examples such as `HPK-Si-PiN` |
 | `toy` | Toy device with unlimited bandwidth and no aperture jitter | None | Used when oscilloscope details are not of concern |
+| `ideal` | Ideal oscilloscope: no clipping, no quantization distortion, no bandwidth limit, no jitter | None | Baseline when instrument artefacts should not enter the result |
 
 Limitation: `MXR608A` uses a brick-wall filter, for which the datasheet gives a 10–90% rise time of $71.7\ \text{ps}$ ($0.43/B$) [1]; this module's ideal brick wall gives $0.446/B = 74\ \text{ps}$, and the shape of the transition band remains to be determined against the datasheet.
 

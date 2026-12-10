@@ -10,6 +10,7 @@ import pytest
 from raser.core.current import cal_current
 from raser.core.current.cal_current import CalCurrent
 from raser.core.current.drift import max_drift_time_of
+from raser.core.model.material import Material
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_current_gain_time_axis import _lgad, _last_stop, _UniformField  # noqa: E402
@@ -107,10 +108,10 @@ class _Field:
     def __init__(self, high, low=None, edge=0.0):
         self.high, self.low, self.edge = high, high if low is None else low, edge
 
-    def get_e_field_cached(self, x, y, z):
+    def get_e_field(self, x, y, z):
         return (0.0, 0.0, self.high if z >= self.edge else self.low)
 
-    def get_doping_cached(self, x, y, z):
+    def get_doping(self, x, y, z):
         return 0.0
 
 
@@ -149,14 +150,156 @@ def test_a_device_with_no_field_above_min_intensity_along_its_depth_needs_the_ke
 
 def test_the_estimate_skips_points_where_the_field_has_no_value() -> None:
     class _HalfMesh(_Field):
-        def get_e_field_cached(self, x, y, z):
+        def get_e_field(self, x, y, z):
             if z < 25.0:
                 raise ValueError("outside the mesh")
-            return super().get_e_field_cached(x, y, z)
+            return super().get_e_field(x, y, z)
 
     estimate = max_drift_time_of(_depth_device(), _HalfMesh(E_FIELD), _mobility)
 
     assert estimate == pytest.approx(10 * 25e-4 / (500.0 * E_FIELD), rel=1e-9, abs=0)
+
+
+def test_the_estimate_is_kept_apart_for_each_mobility_model_temperature_and_size() -> (
+    None
+):
+    class _DopedField(_Field):
+        def __init__(self, intensity):
+            super().__init__(intensity)
+            self.calls = 0
+
+        def get_doping(self, x, y, z):
+            self.calls += 1
+            return -1.0e17
+
+    field = _DopedField(E_FIELD)
+    device = _depth_device()
+    reggiani = Material("Si", mobility_model="Reggiani").cal_mobility
+
+    estimate = max_drift_time_of(device, field, reggiani)
+    calls = field.calls
+    assert calls > 0
+    same_model = Material("Si", mobility_model="Reggiani").cal_mobility
+    assert max_drift_time_of(device, field, same_model) == pytest.approx(
+        estimate, rel=1e-12, abs=0.0
+    )
+    assert field.calls == calls
+
+    # another model of the same material on the same field is estimated on its own
+    selberherr = Material("Si", mobility_model="Selberherr").cal_mobility
+    other = max_drift_time_of(device, field, selberherr)
+    assert other != pytest.approx(estimate, rel=1e-3)
+    assert field.calls > calls
+    calls = field.calls
+    assert max_drift_time_of(device, field, selberherr) == pytest.approx(
+        other, rel=1e-12, abs=0.0
+    )
+    assert field.calls == calls
+
+    # so are another temperature and another thickness
+    warm = SimpleNamespace(**{**vars(_depth_device()), "temperature": 310.0})
+    assert max_drift_time_of(warm, field, reggiani) != pytest.approx(estimate, rel=1e-6)
+    deeper = SimpleNamespace(**{**vars(_depth_device()), "l_z": 60.0})
+    assert max_drift_time_of(deeper, field, reggiani) != pytest.approx(
+        estimate, rel=1e-6
+    )
+
+
+class _CustomMobility:
+    """One instance of a custom mobility model, with its own value and calls."""
+
+    def __init__(self, value):
+        self.value, self.calls = value, 0
+
+    def cal_mobility(self, temperature, doping, charge, field):
+        self.calls += 1
+        return self.value
+
+
+def test_two_instances_of_one_custom_mobility_class_do_not_share_an_estimate() -> None:
+    field = _Field(E_FIELD)
+    device = _depth_device()
+    slower = _CustomMobility(100.0)
+    faster = _CustomMobility(200.0)
+
+    first = max_drift_time_of(device, field, slower.cal_mobility)
+    second = max_drift_time_of(device, field, faster.cal_mobility)
+
+    assert first == pytest.approx(10 * 50e-4 / (100.0 * E_FIELD), rel=1e-9, abs=0)
+    assert second == pytest.approx(10 * 50e-4 / (200.0 * E_FIELD), rel=1e-9, abs=0)
+    # each instance answers its own estimate from then on
+    calls = slower.calls
+    assert max_drift_time_of(device, field, slower.cal_mobility) == first
+    assert slower.calls == calls
+
+
+def test_equal_custom_mobility_instances_are_still_keyed_by_identity() -> None:
+    class _EqualMobility(_CustomMobility):
+        def __eq__(self, other):
+            return isinstance(other, _EqualMobility)
+
+        def __hash__(self):
+            return 42
+
+    class _UnhashableMobility(_CustomMobility):
+        def __eq__(self, other):
+            return isinstance(other, _UnhashableMobility)
+
+    class _NoWeakrefMobility:
+        __slots__ = ("value", "calls")
+
+        def __init__(self, value):
+            self.value, self.calls = value, 0
+
+        def cal_mobility(self, temperature, doping, charge, field):
+            self.calls += 1
+            return self.value
+
+    field = _Field(E_FIELD)
+    device = _depth_device()
+    slower = _EqualMobility(100.0)
+    faster = _EqualMobility(200.0)
+
+    assert slower == faster and hash(slower) == hash(faster)
+    first = max_drift_time_of(device, field, slower.cal_mobility)
+    second = max_drift_time_of(device, field, faster.cal_mobility)
+    assert first == pytest.approx(50e-9, rel=1e-9, abs=0)
+    assert second == pytest.approx(25e-9, rel=1e-9, abs=0)
+    slower_calls = slower.calls
+    faster_calls = faster.calls
+    assert max_drift_time_of(device, field, slower.cal_mobility) == first
+    assert max_drift_time_of(device, field, faster.cal_mobility) == second
+    assert slower.calls == slower_calls
+    assert faster.calls == faster_calls
+
+    unhashable_a = _UnhashableMobility(100.0)
+    unhashable_b = _UnhashableMobility(200.0)
+    assert max_drift_time_of(device, field, unhashable_a.cal_mobility) == pytest.approx(
+        50e-9, rel=1e-9, abs=0
+    )
+    assert max_drift_time_of(device, field, unhashable_b.cal_mobility) == pytest.approx(
+        25e-9, rel=1e-9, abs=0
+    )
+
+    slots_a = _NoWeakrefMobility(100.0)
+    slots_b = _NoWeakrefMobility(200.0)
+    assert max_drift_time_of(device, field, slots_a.cal_mobility) == pytest.approx(
+        50e-9, rel=1e-9, abs=0
+    )
+    assert max_drift_time_of(device, field, slots_b.cal_mobility) == pytest.approx(
+        25e-9, rel=1e-9, abs=0
+    )
+
+
+def test_the_low_field_error_of_a_frozen_field_is_not_replaced_by_a_write_error() -> (
+    None
+):
+    from raser.core.field.simple import AnalyticPlanarField
+
+    field = AnalyticPlanarField(50.0, 1e-10, 50.0)
+    with pytest.raises(ValueError, match="no field above"):
+        max_drift_time_of(_depth_device(), field, _mobility)
+    assert not hasattr(field, "_estimated_max_drift_times")
 
 
 def test_the_key_of_the_device_file_is_used_in_place_of_the_estimate() -> None:

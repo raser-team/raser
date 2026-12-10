@@ -21,7 +21,7 @@ g4b.include("G4RunManager.hh")
 
 class GeneralEventAction(g4b.G4UserEventAction):
     "My Event Action"
-    def __init__(self, runAction, records, windows, tree, coincidence_window_ns, recorded_events=None, seed=None, event_seed=None, stacking_action=None):
+    def __init__(self, runAction, records, windows, tree, coincidence_window_ns, recorded_events=None, seed=None, event_seed=None, stacking_action=None, observers=None):
         super().__init__()
         # the run stops when this many events are recorded; None: it does not
         self.recorded_events = recorded_events
@@ -34,6 +34,12 @@ class GeneralEventAction(g4b.G4UserEventAction):
         self.stacking_action = stacking_action
         self.recorded = 0
         self.ended = 0
+        # observers: the entry points of experiment scripts; those with an
+        # event method may veto the event
+        self.observers = [] if observers is None else list(observers)
+        self.vetoed_events = 0
+        # the Geant4 event number the steps of the event belong to
+        self.event_number = 0
         # the first this many recorded events are kept for the picture of the run
         self.drawn = 0
         self.fRunAction = runAction
@@ -47,6 +53,7 @@ class GeneralEventAction(g4b.G4UserEventAction):
         self.coincidence_window_ns = coincidence_window_ns
 
     def BeginOfEventAction(self, event):
+        self.event_number = event.GetEventID()
         self.p_step: dict[str, list] = {slot: [] for slot in self.slots}
         self.start_step: dict[str, list] = {slot: [] for slot in self.slots}
         self.energy_step: dict[str, list] = {slot: [] for slot in self.slots}
@@ -64,22 +71,35 @@ class GeneralEventAction(g4b.G4UserEventAction):
     def EndOfEventAction(self, event):
         eventID = event.GetEventID()
         self.ended += 1
-        if not self.in_condition():
-            return
-        self.save_geant4_events(eventID)
-        self.recorded += 1
-        if self.recorded <= self.drawn:
-            g4b.G4EventManager.GetEventManager().KeepTheCurrentEvent()
-        if self.recorded == self.recorded_events:
-            g4b.G4RunManager.GetRunManager().AbortRun(True)
+        energies, first_times = self.slot_totals()
+        in_condition = self.in_condition(energies, first_times)
+        vetoed = False
+        for observer in self.observers:
+            if not hasattr(observer, "event"):
+                continue
+            if observer.event(eventID, energies, first_times) is False:
+                vetoed = True
+        # a veto counts for an event that would otherwise be recorded
+        if vetoed and in_condition:
+            self.vetoed_events += 1
+        kept = in_condition and not vetoed
+        if kept:
+            self.save_geant4_events(eventID)
+            self.recorded += 1
+            if self.recorded <= self.drawn:
+                g4b.G4EventManager.GetEventManager().KeepTheCurrentEvent()
+            if self.recorded == self.recorded_events:
+                g4b.G4RunManager.GetRunManager().AbortRun(True)
+        # an observer cannot know at step time whether its event will be
+        # recorded: it keeps data per event, and is told here to drop the
+        # events that were not recorded
+        for observer in self.observers:
+            if hasattr(observer, "recorded"):
+                observer.recorded(eventID, kept)
 
-    def in_condition(self):
-        """Whether the event is recorded: the energy [MeV] a slot got lies in
-        its window, and the slots hit satisfy the logic expression in the
-        window in time. The time of a slot is that of its earliest step that
-        deposited energy. An event that left nothing in the slots is not
-        kept: a source that seldom hits the device would otherwise hold a
-        record of every miss until the end of the run."""
+    def slot_totals(self):
+        """The energy [MeV] a slot got and the time [s] of its earliest step
+        that deposited energy, by slot."""
         energies, first_times = {}, {}
         for slot in self.slots:
             energies[slot] = sum(self.energy_step[slot])
@@ -89,6 +109,14 @@ class GeneralEventAction(g4b.G4UserEventAction):
             ]
             if deposited:
                 first_times[slot] = min(deposited)
+        return energies, first_times
+
+    def in_condition(self, energies, first_times):
+        """Whether the event is recorded: the energy [MeV] a slot got lies in
+        its window, and the slots hit satisfy the logic expression in the
+        window in time. An event that left nothing in the slots is not
+        kept: a source that seldom hits the device would otherwise hold a
+        record of every miss until the end of the run."""
         return event_recorded(
             self.tree, self.slots, self.windows, energies, first_times,
             self.coincidence_window_ns,

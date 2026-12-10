@@ -21,16 +21,18 @@ For example, running a two-bias scan on `HPK-Si-PiN` (e.g., after copying the ex
 raser signal my-PiN -s 2 --seed 1
 ```
 
-When `my-PiN` is run under `work/my-PiN/`, the experiment folder is `work/my-PiN/signal` (examples under `examples/` can also be run in place without modifying their `config.json`). Before `reconstruction`, `digitizer` samples and quantizes each job's waveforms using the sampling rate, bandwidth, and range of `MXR608A` and writes `digitizer.h5`; `trigger` writes the event IDs that cross the amplitude threshold into `trigger.h5`. Both `voltage_100` and `voltage_200` are reconstructed with the parameters of the example `threshold = 10.0` $\text{mV}$, `amplitude_threshold = 10.0` $\text{mV}$, and 9 constant fractions `[0.1, ..., 0.9]`, inheriting `pulse_edge = ['falling']` from `readout`. In the node pointed to by `points/voltage_200/reconstruction/0`, `reconstruction.h5` has attributes `threshold = 0.01` (in $\text{V}$), `amplitude_threshold = 0.01` (in $\text{V}$), `edge = ['falling']`, `electrodes = ['top']`, and `fractions = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]`, with 14 datasets as follows (each row is an event recorded by `trigger`, and `recorded` is the length of `event` in that job's `trigger.h5`):
+When `my-PiN` is run under `work/my-PiN/`, the experiment folder is `work/my-PiN/signal` (examples under `examples/` can also be run in place without modifying their `config.json`). Before `reconstruction`, `digitizer` samples and quantizes each job's waveforms using the sampling rate, bandwidth, and range of `MXR608A` and writes `digitizer.h5`; `trigger` writes the event IDs that cross the amplitude threshold into `trigger.h5`. Both `voltage_100` and `voltage_200` are reconstructed with the parameters of the example `threshold = 10.0` $\text{mV}$, `amplitude_threshold = 10.0` $\text{mV}$, and 9 constant fractions `[0.1, ..., 0.9]`, inheriting `pulse_edge = ['falling']` from `readout`. In the node pointed to by `points/voltage_200/reconstruction/0`, `reconstruction.h5` has attributes `threshold = 0.01` (in $\text{V}$), `amplitude_threshold = 0.01` (in $\text{V}$), `edge = ['falling']`, `electrodes = ['top']`, and `fractions = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]`, with 17 datasets as follows (each row is an event recorded by `trigger`, and `recorded` is the length of `event` in that job's `trigger.h5`):
 
 | Dataset name | Example shape | Type | Unit | Meaning |
 | --- | --- | --- | --- | --- |
 | `event` | `(recorded,)` | `int64` | None | Geant4 event ID of each event recorded by `trigger` |
-| `selected` | `(recorded,)` | `bool` | None | Whether the event finds a cluster seed: at least one electrode has amplitude at least `amplitude_threshold` |
+| `selected` | `(recorded,)` | `bool` | None | Whether the event finds a cluster seed: at least one electrode has positive amplitude at least `amplitude_threshold` |
 | `cluster_size` | `(recorded,)` | `int64` | electrodes | Number of electrodes in the cluster |
 | `cluster_center` | `(recorded,)` | `float64` | electrode index (0-based) | Amplitude-weighted center position of the cluster (`NaN` when there is no cluster) |
+| `cluster_seed` | `(recorded,)` | `int64` | electrode index (0-based) | Index of the largest-amplitude seed electrode in the cluster (smallest index on ties; `-1` without a unique cluster) |
+| `cluster_x`, `cluster_y` | `(recorded,)` | `float64` | $\mu\text{m}$ | Pad-hit coordinates in the device frame, `NaN` for unselected events |
 | `traced` | `(recorded, 1)` | `bool` | None | Whether this event has a stored waveform for this electrode |
-| `above` | `(recorded, 1)` | `bool` | None | Whether the waveform peak reaches `threshold` |
+| `above` | `(recorded, 1)` | `bool` | None | Whether the waveform peak is positive and reaches `threshold` |
 | `baseline` | `(recorded, 1)` | `float64` | $\text{V}$ | Baseline mean over the $N_{\text{base}}$ samples in the pre-window ([definition](../core/reconstruction.md#baseline-subtraction-and-polarity-inversion)) |
 | `noise` | `(recorded, 1)` | `float64` | $\text{V}$ | Baseline population standard deviation over the $N_{\text{base}}$ samples in the pre-window ([definition](../core/reconstruction.md#baseline-subtraction-and-polarity-inversion)) |
 | `amplitude` | `(recorded, 1)` | `float64` | $\text{V}$ | Maximum pulse amplitude above baseline |
@@ -53,6 +55,12 @@ Subsequent `raser analysis` runs gather statistics under the new thresholds. Nod
 ### Upstream Zero-Event Jobs and Empty Multi-Position Inputs
 
 When upstream `deposit` records `0` valid events in a job, `reconstruction` skips that job accordingly. In a multi-position experiment, when a position has no energy deposition—and therefore no waveform—in a job, that position directly records `0` events while other positions in the same job run normally.
+
+When a trigger file exists and records zero events, reconstruction writes a zero-row table that preserves the electrode order, edges used, voltage thresholds, constant fractions, and `hits="signal"`. The remaining dimensions of each column match a nonempty table. A recorded event without a digital waveform raises `ValueError` with the digitizer file path and event ID.
+
+### Hit Positions for Strips and Pads
+
+Independent strip arrays and single-electrode pads add `float64` columns `cluster_x` and `cluster_y` in $\mu\text{m}$. The strip array is centered along $x$. For a hit, `cluster_x` is $(l_x - N p_x)/2 + (\bar{i}+1/2)p_x$, where $N$ is the number of strips, $p_x$ is their pitch, and $\bar{i}$ is `cluster_center`. The along-strip coordinate `cluster_y` is `NaN`. Pad hits give $l_x/2$ and $l_y/2$. Both coordinates are `NaN` for unselected events, and both columns have shape `(0,)` for zero triggers.
 
 ### Inheriting Pulse Edge Direction and Reversed-Edge Notice
 
@@ -94,7 +102,13 @@ When `reconstruction.hits` of the experiment is `"deposit"` (see [Experiment cla
 
 1. **Multi-position pre-check**: When a position is given and that position has no input waveform in the current job, return `{"events": 0}` immediately.
 2. **Invoke reconstruction**: `reconstruct(digital_waveforms, recorded_events, output_event_table, float(threshold), float(amplitude_threshold), tuple(float(part) for part in fractions), edge)`.
-3. **Read digital waveforms of recorded events**: Read the `event` dataset from `trigger.h5`, fetch the codes of those events from `digitizer.h5`, and convert them back to voltage (in $\text{V}$) via $V = (\texttt{code} - 2^{N-1} + 0.5)\cdot\texttt{lsb\_V} + \texttt{offset\_V}$ (where $N$ is the `bits` attribute); the timestamp of the $k$-th sample (0-based) of each electrode is that electrode's `t0` $+ k\cdot$`sampling_period` (in $\text{s}$). Pulse edge directions are taken from the `pulse_edge` attribute of `digitizer.h5`. See [Digitization Stage (`stages/digitizer`)](digitizer.md) for the digital waveform format.
+3. **Read digital waveforms of recorded events**: Read the `event` dataset from `trigger.h5`, fetch the codes of those events from `digitizer.h5`, and convert them back to voltage (in $\text{V}$) via $V = (\texttt{code} - 2^{N-1} + 0.5)\cdot\texttt{lsb\_V} + \texttt{offset\_V}$ (where $N$ is the `bits` attribute); an ideal oscilloscope's file has no `code`, and its stored `voltage` (in $\text{V}$) is taken directly; the timestamp of the $k$-th sample (0-based) of each electrode is that electrode's `t0` $+ k\cdot$`sampling_period` (in $\text{s}$). Pulse edge directions are taken from the `pulse_edge` attribute of `digitizer.h5`. When `digitizer.h5` holds no event, raise
+
+   ```text
+   ValueError: <path of digitizer.h5> holds no event
+   ```
+
+   and check the numbers of events written by the job's `digitizer` node and its upstream `readout` and `current` nodes. See [Digitization Stage (`stages/digitizer`)](digitizer.md) for the digital waveform format.
 4. **Select pulse edge direction (`chosen_edges(edge, waveforms.pulse_edge, waveforms.electrodes)`)**:
    - When `edge is None`, return `list(waveforms.pulse_edge)` and an empty notice list.
    - When `edge` is not in `EDGE_SIGN`, raise:
@@ -108,9 +122,9 @@ When `reconstruction.hits` of the experiment is `"deposit"` (see [Experiment cla
 5. **Convert thresholds and extract features (`event_table`)**:
    - Pass `threshold * MILLIVOLT` and `amplitude_threshold * MILLIVOLT` (in $\text{V}$).
    - If any element of `fractions` lies outside the open interval $(0, 1)$, raise `ValueError: fractions <invalid_list>: a constant fraction lies between 0 and 1`.
-   - If the input contains no events, raise `ValueError: the readout holds no event`; inspect the job's `trigger` and upstream outputs and recompute upstream stages if needed.
+   - When the trigger file contains zero events, print `<path of trigger.h5>: the trigger recorded 0 of <N> events: the event table is empty` (where `<N>` is the `events_seen` attribute of `trigger.h5`, the number of events `digitizer.h5` saw), write the zero-row table as usual with exit code 0, and let the analysis of the point go on; the trigger condition is printed by the `trigger` stage in the same job log. Call `empty_signal_event_table` with the same thresholds, electrodes, edges, and fractions.
    - Call `net_pulse(samples, baseline_points)` on every stored electrode waveform of every event, with `baseline_points` equal to $N_{\text{base}}$. If the number of samples is `<= N_base`, raise `ValueError: <count> samples, not more than the <baseline_points> of the baseline`; check whether the simulation time window or sampling interval `sampling_period` is too short. When the sample count exceeds $N_{\text{base}}$, subtract the mean of the first $N_{\text{base}}$ samples as `baseline` ($\text{V}$), compute the population standard deviation of the first $N_{\text{base}}$ samples as `noise` ($\text{V}$), multiply by `EDGE_SIGN[edge]` to flip positive, and compute single-electrode features and cross-electrode clusters via `electrode_row` and `cluster`, assembling an `EventTable`.
-6. **Write output (`write_event_table(path, table)`)**: Write the `EventTable` to `reconstruction.h5` in one pass.
+6. **Write output (`write_event_table(path, table)`)**. Add the position columns for independent strip or pad geometry, then write the `EventTable` to `reconstruction.h5`. After writing, when an electrode has $k > 0$ events whose `above` is true and `ToT` is `NaN`, print `<path of digitizer.h5>: electrode <electrode name>: <k> of <m> events above threshold have no ToT: the pulse is above threshold at the start or the end of the record`, where `<m>` is the number of events of that electrode whose `above` is true; those events stay in the table, and a `NaN` `ToT` does not change the values of the other columns.
 
 ## Software Implementation
 
@@ -132,7 +146,7 @@ When `reconstruction.hits` of the experiment is `"deposit"` (see [Experiment cla
 | `amplitude_threshold` | `float` | $\text{V}$ | Amplitude threshold for finding cluster seeds, converted to $\text{V}$ |
 | `fractions` | `tuple[float, ...]` | None | Constant fraction discrimination ratios, each in $(0, 1)$ |
 | `edges` | `list[str]` | None | Actual pulse edge direction used for each electrode (`"rising"` or `"falling"`) |
-| `columns` | `dict[str, np.ndarray]` | $\text{V}$ for `baseline`, `noise`, `amplitude`; $\text{s}$ for `ToA`, `ToT`, `CoG`, `CFD`; $\text{V}\cdot\text{s}$ for `area`; electrodes for `cluster_size`; electrode index for `cluster_center`; dimensionless for the rest | Mapping from the 14 output dataset names to NumPy arrays |
+| `columns` | `dict[str, np.ndarray]` | $\text{V}$ for `baseline`, `noise`, `amplitude`; $\text{s}$ for `ToA`, `ToT`, `CoG`, `CFD`; $\text{V}\cdot\text{s}$ for `area`; electrodes for `cluster_size`; electrode index for `cluster_center` and `cluster_seed`; $\mu\text{m}$ for `cluster_x` and `cluster_y`; dimensionless for the rest | Mapping from output dataset names to NumPy arrays |
 
 ## Interface
 
@@ -144,7 +158,7 @@ Only the keys listed below are configurable in this stage; millivolt-to-volt con
 | --- | --- | --- | --- |
 | `[path]` | Current folder | None | Experiment folder |
 | `reconstruction.threshold` | `10.0` | $\text{mV}$ | Pulse over-threshold value (multiplied by `1e-3` inside the stage to convert to $\text{V}$); used to determine per-electrode `above`, compute `ToA`, `ToT`, `CoG`, and `area`, and include immediately adjacent electrodes around a seed in a cluster |
-| `reconstruction.amplitude_threshold` | `10.0` | $\text{mV}$ | Amplitude threshold for cluster seed channels (multiplied by `1e-3` inside the stage to convert to $\text{V}$); electrodes with amplitude at or above it become seeds, events recorded by `trigger` that find a seed are marked `selected`, and `analysis` timing statistics use `selected` events |
+| `reconstruction.amplitude_threshold` | `10.0` | $\text{mV}$ | Amplitude threshold for cluster seed channels (multiplied by `1e-3` inside the stage to convert to $\text{V}$); electrodes with positive amplitude at or above it become seeds, events recorded by `trigger` that find a seed are marked `selected`, and `analysis` timing statistics use `selected` events |
 | `reconstruction.edge` | `null` (each electrode inherits `pulse_edge` written by `readout`) | None | Pulse edge direction on which thresholds act: `"rising"` (positive pulse), `"falling"` (negative pulse), or `null` (each electrode inherits `pulse_edge` written by `readout`) |
 | `reconstruction.fractions` | `[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]` | None | Constant fraction discrimination (`CFD`) amplitude ratios, each strictly in $(0, 1)$; written in the `reconstruction` section of `config.json` |
 | `reconstruction.hits` | Not in this example (only an experiment that declares it has it; the `telescope` example writes `"signal"`) | None | Where the hits come from: `"signal"` reads the digitized waveforms recorded by `trigger`; `"deposit"` reads the `deposit` node directly, and a pixel with electron-hole pairs counts as over threshold; an experiment that declares it and lacks it is refused |
@@ -153,7 +167,7 @@ Settings for upstream stages live in their own sections; see [Energy Deposition 
 
 ### Files Read and Written
 
-- **Read: `trigger.h5` in the `trigger` node and `digitizer.h5` in the `digitizer` node** (`trigger.<position>.h5` and `digitizer.<position>.h5` in the same node for multi-position experiments). The `event` dataset (`(recorded,)`, `int64`) in `trigger.h5` gives the recorded event IDs; `digitizer.h5` provides the quantized codes `code` (`int16`) for those events along with attributes `electrodes`, `sampling_period` ($\text{s}$), `lsb_V` ($\text{V}$), `offset_V` ($\text{V}$), `bits`, `pulse_edge`, and `pre_window` ($\text{s}$, the length of the part before the currents, which sets the number of baseline samples). See [Digitization Stage (`stages/digitizer`)](digitizer.md) for the format.
-- **Write: `nodes/reconstruction/<node_id>/reconstruction.h5`** (one file `reconstruction.<position>.h5` per position in the same node in multi-position experiments). Written when upstream stages have recorded events and (in multi-position experiments) the position has input waveforms. The HDF5 file contains 5 attributes (`electrodes` [`string[]`, dimensionless], `threshold` [`float64`, in $\text{V}$], `amplitude_threshold` [`float64`, in $\text{V}$], `fractions` [`float64[]`, shape `(fractions,)`, dimensionless], `edge` [`string[]`, `"rising"` or `"falling"`]), 4 1D datasets of shape `(recorded,)` (`event` [`int64`], `selected` [`bool`], `cluster_size` [`int64`, in electrodes], `cluster_center` [`float64`, in 0-based electrode index]), 9 2D datasets of shape `(recorded, electrodes)` (`traced` [`bool`], `baseline` [`float64`, in $\text{V}$], `noise` [`float64`, in $\text{V}$], `amplitude` [`float64`, in $\text{V}$], `above` [`bool`], `ToA` [`float64`, in $\text{s}$], `ToT` [`float64`, in $\text{s}$], `CoG` [`float64`, in $\text{s}$], `area` [`float64`, in $\text{V}\cdot\text{s}$]), and 1 3D dataset `CFD` of shape `(recorded, electrodes, fractions)` (`float64`, in $\text{s}$). See [Event Reconstruction (`core/reconstruction`)](../core/reconstruction.md) for definitions of all attributes and datasets.
+- **Read: `trigger.h5` in the `trigger` node and `digitizer.h5` in the `digitizer` node** (`trigger.<position>.h5` and `digitizer.<position>.h5` in the same node for multi-position experiments). The `event` dataset (`(recorded,)`, `int64`) in `trigger.h5` gives the recorded event IDs; `digitizer.h5` provides the quantized codes `code` (`int16`, or `voltage` as `float64` for an ideal oscilloscope) for those events along with attributes `electrodes`, `sampling_period` ($\text{s}$), `lsb_V` ($\text{V}$), `offset_V` ($\text{V}$), `bits`, `pulse_edge`, and `pre_window` ($\text{s}$, the length of the part before the currents, which sets the number of baseline samples). See [Digitization Stage (`stages/digitizer`)](digitizer.md) for the format.
+- **Write: `nodes/reconstruction/<node_id>/reconstruction.h5`** (one file `reconstruction.<position>.h5` per position in the same node in multi-position experiments). See [Event Reconstruction (`core/reconstruction`)](../core/reconstruction.md) for the waveform table schema. When the trigger file and digitizer input are available, zero-row tables also store the same six attributes and datasets.
 - **Write: `nodes/reconstruction/<node_id>/node.json`**. Records this node's inputs along with the code version, runtime environment, and run status.
 - **Write: `points.json` and `points/<point>/reconstruction/<job>`**. The parameter table records the `reconstruction` node ID used by each point; the view symlink points to that node.
