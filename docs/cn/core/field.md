@@ -470,7 +470,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 - `physics_avalanche.py`：碰撞电离产生率与 SiC 陷阱辅助隧穿项。
 - `physics_irradiation.py`：辐照缺陷表、缺陷电荷、复合率与俘获率。
 - `create_mesh.py`：`DevsimMesh` 建网格、掺杂与单单元拼接；`mesh_axes`。
-- `create_parameter.py`：DEVSIM 区域常数。
+- `create_parameter.py`：设置 DEVSIM 区域常数。通用路径接受 `Silicon`、`SiliconCarbide`、`Diamond` 和 `gas`，遇到其他材料时抛出包含材料名与区域名的 `ValueError`；HEMT 路径按器件的 AlGaN 和 GaN 区域设置材料常数。
 - `model_create.py`：DEVSIM 节点、边、接触模型的封装（取自 DEVSIM）。
 - `weighting.py`：把导电节点并入电极。
 - `conductive.py`：导电判定与未耗尽体区。

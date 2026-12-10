@@ -470,7 +470,7 @@ On constructing `DevsimField(device_name, voltage, read_out_contact, bounds, fie
 - `physics_avalanche.py`: impact ionization generation rates and SiC trap-assisted tunneling term.
 - `physics_irradiation.py`: irradiation defect tables, defect charges, recombination rate, and trapping rates.
 - `create_mesh.py`: `DevsimMesh` for mesh construction, doping, and single-cell stitching; `mesh_axes`.
-- `create_parameter.py`: DEVSIM region constants.
+- `create_parameter.py`: sets DEVSIM region constants. The general path accepts `Silicon`, `SiliconCarbide`, `Diamond`, and `gas` and raises `ValueError` with the material and region names for other materials. The HEMT path sets material constants for the device's AlGaN and GaN regions.
 - `model_create.py`: wrappers for DEVSIM node, edge, and contact models (from DEVSIM).
 - `weighting.py`: merges conductive nodes into electrodes.
 - `conductive.py`: conductive classification and undepleted bulk parameters.
