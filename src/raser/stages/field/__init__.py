@@ -707,11 +707,14 @@ def run(kwargs):
                 # A device by its name: a field without a config.json gets one.
                 kwargs["_first_settings"] = FIRST_SETTINGS
             if kwargs.get("input") is not None:
-                # One TCAD file is one bias, that of the file: the run has
-                # that bias alone, whatever field.voltage would scan.
+                # One TCAD file is one bias, that of the file on the electrode
+                # the device is biased on, as config.json may set it: the run
+                # has that bias alone, whatever field.voltage would scan.
                 from raser.core.field import tcad
 
-                bias = tcad.bias_of(kwargs["input"], device["bias"]["electrode"], kwargs["bias"])
+                written = read_config(WORKFLOW, project_path("field")).get("set", {})
+                electrode = written.get("field.device.bias.electrode") or device["bias"]["electrode"]
+                bias = tcad.bias_of(kwargs["input"], electrode, kwargs["bias"])
                 kwargs = {**kwargs, "bias": bias}
         return execute(WORKFLOW, _direct_settings(kwargs))
     config = json.loads((folder / "config.json").read_text())

@@ -576,3 +576,23 @@ def test_a_bias_given_twice_is_refused_before_anything_is_made(
     assert main(["field", DEVICE]) == 0
     assert sorted(job["voltage"] for job in started) == [100.0, 200.0]
 
+
+@pytest.mark.devsim
+def test_a_tcad_file_is_planned_on_the_electrode_config_json_biases(
+    work: Path, started: list[dict[str, Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from raser.core.field import tcad
+
+    # HPK-Si-PiN has the electrodes top and bot; its file biases top.
+    custom = tmp_path / "custom"
+    _write(custom / "field", {**FIRST, "device": "HPK-Si-PiN", "field": {**FIRST["field"], "device": {"bias": {"electrode": "bot"}}}})
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(custom))
+    # The TCAD file holds these contact voltages; its bytes are only hashed.
+    monkeypatch.setattr(tcad, "electrode_voltages", lambda path: {"top": 100.0, "bot": 150.0})
+    solution = COMPONENTS / "device" / "HPK-Si-PiN.json"
+
+    # Red before the fix: planned at 100 V, the bias of top.
+    assert main(["field", "HPK-Si-PiN", "-ext", str(solution)]) == 0
+    assert [(job["folder"], job["voltage"]) for job in started] == [(custom / "field", 150.0)]
+    with pytest.raises(ValueError, match="was solved with 150.0 V on bot, not at 100.0 V"):
+        main(["field", "HPK-Si-PiN", "-ext", str(solution), "-bias", "100"])
