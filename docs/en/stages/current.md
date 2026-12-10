@@ -13,7 +13,7 @@ raser current [path]
 raser cur [path]
 ```
 
-The `current` stage of `tct` additionally convolves the standard drift result with the laser temporal pulse (see [Transient Current Technique Test (`bench/tct`)](../bench/tct.md)); this page documents the standard simulation chain's `current` stage.
+The `current` stage of `tct` additionally convolves the standard drift result with the laser temporal pulse (see [Transient Current Technique Test (`bench/tct`)](../bench/tct.md)).
 
 For example, running a $100\ \text{V}$ and $200\ \text{V}$ bias scan on `HPK-Si-PiN` (`"voltage": [100, 200]` in the `field` section of `config.json`, e.g. on a copy created with `raser new --from HPK-Si-PiN work/my-PiN`), with $2$ jobs per scan point and $200$ recorded events per job, stopping at the induced current stage:
 
@@ -88,13 +88,19 @@ Taking job `0`'s `current.h5` at the $200\ \text{V}$ point in the example above:
 
 `index` has length `196`, meaning $196$ of the $200$ recorded events wrote induced current into `current`, while the remaining $4$ were zero across all time bins. Downstream readers slice `index` and `current` using `stored` and `count`, reconstructing unstored electrodes as zero.
 
+The two figures below do not come from the $200$-event sample of the table above but from a separate run with $50$ events per job (the copy `work/my-PiN`, event `1055` of job `0` at the $200\ \text{V}$ point).
+
 ![HPK-Si-PiN single-event carrier drift path](../../images/current/drift-path-HPK-Si-PiN.png)
 
 Single-event carrier drift path plot for `HPK-Si-PiN`: top shows 3D trajectories inside the device bulk; bottom shows deposit points, electron trajectories, and hole trajectories in the $x$-$z$ plane (coordinates in $\mu\text{m}$).
 
+Drawn by `raser signal my-PiN -s 2 --seed 1` (`my-PiN` copied with `raser new --from HPK-Si-PiN`, with `field.voltage` set to `[100, 200]` and `deposit.events_per_job` to `50` in its `config.json`): the `plots/drift_path_1055.png` of the `current` node of job `0` at `200 V`.
+
 ![HPK-Si-PiN single-event induced current](../../images/current/event-HPK-Si-PiN.png)
 
-Single-event induced current on the `top` electrode of `HPK-Si-PiN`, showing the electron component, hole component, and total induced current versus time (horizontal axis in $\text{s}$, vertical axis in $\text{A}$).
+Single-event induced current on the `top` electrode of `HPK-Si-PiN`, showing the electron component, hole component, and total induced current versus time (horizontal axis `Time [ns]`, vertical axis `Current [μA]`).
+
+Drawn by `raser signal my-PiN -s 2 --seed 1` (`my-PiN` copied with `raser new --from HPK-Si-PiN`, with `field.voltage` set to `[100, 200]` and `deposit.events_per_job` to `50` in its `config.json`): the `plots/current_1055.png` of the `current` node of job `0` at `200 V`.
 
 ### Reuse and Recomputation
 

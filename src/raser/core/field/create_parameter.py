@@ -1,6 +1,10 @@
 import devsim
 
-from raser.core.model.band_structure import BAND_STRUCTURE
+from raser.core.model.band_structure import (
+    BAND_STRUCTURE,
+    BANDGAP_NARROWING,
+    slotboom_reference_shift_j,
+)
 from raser.core.model.constants import BOLTZMANN_J_PER_K
 from raser.core.model.constants import ELEMENTARY_CHARGE_C
 from raser.core.model.constants import VACUUM_PERMITTIVITY_F_PER_CM
@@ -82,25 +86,44 @@ def CreateDiamondConstant(T, device, region):
     devsim.set_parameter(device=device, region=region, name="taun", value=SRH_LIFETIME["Diamond"]["tau_n"])
     devsim.set_parameter(device=device, region=region, name="taup", value=SRH_LIFETIME["Diamond"]["tau_p"])
 
-def CreateSiliconConstant(T, device, region):
+def CreateSiliconConstant(T, device, region, bandgap_narrowing=None):
     # define Silicon parameters
     band = {name: formula.value(T=T) for name, formula in BAND_STRUCTURE["Si"].items()}
     devsim.set_parameter(device=device, region=region, name="N_c", value=band["N_c"])
     devsim.set_parameter(device=device, region=region, name="N_v", value=band["N_v"])
-
-    E_g = band["E_g"]
-    devsim.set_parameter(device=device, region=region, name="E_g", value=E_g)
-
     devsim.set_parameter(device=device, region=region, name="eps", value=RELATIVE_PERMITTIVITY["Si"])
     eps_0 = VACUUM_PERMITTIVITY_F_PER_CM
     devsim.set_parameter(device=device, region=region, name="Permittivity", value=RELATIVE_PERMITTIVITY["Si"] * eps_0)
-    N_i = band["n_i"]
-    devsim.set_parameter(device=device, region=region, name="n_i", value=N_i)
-
-    devsim.set_parameter(device=device, region=region, name="n1", value=N_i)
-    devsim.set_parameter(device=device, region=region, name="p1", value=N_i)
     devsim.set_parameter(device=device, region=region, name="taun", value=SRH_LIFETIME["Si"]["tau_n"])
     devsim.set_parameter(device=device, region=region, name="taup", value=SRH_LIFETIME["Si"]["tau_p"])
+
+    if bandgap_narrowing is None:
+        devsim.set_parameter(device=device, region=region, name="E_g", value=band["E_g"])
+        n_i = band["n_i"]
+        devsim.set_parameter(device=device, region=region, name="n_i", value=n_i)
+        devsim.set_parameter(device=device, region=region, name="n1", value=n_i)
+        devsim.set_parameter(device=device, region=region, name="p1", value=n_i)
+        return
+
+    if bandgap_narrowing != "Slotboom":
+        raise ValueError(f"unsupported silicon bandgap_narrowing {bandgap_narrowing!r}")
+
+    ref_shift_j = slotboom_reference_shift_j(T)
+    devsim.set_parameter(device=device, region=region, name="E_g0", value=band["E_g"])
+    devsim.set_parameter(device=device, region=region, name="n_i0", value=band["n_i"])
+    model_create.CreateNodeModel(device, region, "TotalDoping", "max(abs(Donors) + abs(Acceptors), 1.0)")
+    bgn_doping = BANDGAP_NARROWING["Si"]["Slotboom"].devsim(N="TotalDoping")
+    model_create.CreateNodeModel(
+        device,
+        region,
+        "BandgapNarrowing",
+        f"{ref_shift_j:.17g} + ({bgn_doping})",
+    )
+    model_create.CreateNodeModel(device, region, "E_g", "E_g0 - BandgapNarrowing")
+    model_create.CreateNodeModel(device, region, "n_i", "pow(N_c*N_v, 0.5)*exp(-E_g/(2*k_T))")
+    model_create.CreateNodeModel(device, region, "n1", "n_i")
+    model_create.CreateNodeModel(device, region, "p1", "n_i")
+    devsim.edge_from_node_model(device=device, region=region, node_model="BandgapNarrowing")
 
 def CreateTAT(T, device, region):
     '''saturation field of the trap assisted tunneling in SiC; a device file may set another'''
@@ -131,7 +154,7 @@ def create_parameter(MyDetector, device, region):
         CreateSiliconCarbideConstant(T, device, region)
         CreateTAT(T, device, region)
     elif devsim.get_material(device=device, region=region) == "Silicon":
-        CreateSiliconConstant(T, device, region)
+        CreateSiliconConstant(T, device, region, bandgap_narrowing=getattr(MyDetector, "bandgap_narrowing", None))
     elif devsim.get_material(device=device, region=region) == "Diamond":
         CreateDiamondConstant(T, device, region)
     elif devsim.get_material(device=device, region=region) == "gas":

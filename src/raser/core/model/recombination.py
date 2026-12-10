@@ -24,13 +24,13 @@ SRH_LIFETIME = {
 }
 
 # The field enhancement of trap-assisted tunnelling, Gamma = 2 sqrt(3 pi)
-# F / F_gamma exp((F / F_gamma)^2) (Hurkx, de Graaff, Kloosterman and
-# Knuvers, IEEE Trans. Electron Devices 39 (1992) 331), held at its value at
-# the field F_sat [V/cm] above it, by default TAT_SATURATION_FIELD (a device
-# file may set another). F_gamma = 3.9e4 V/cm, F_sat = 1e5 V/cm and pi as
-# 3.14159 are the values the field solver has taken for 4H-SiC; their
-# source has not been found (Hurkx's F_gamma = sqrt(24 m (kT)^3)/(q hbar) is
-# of the order of 4e5 V/cm here).
+# F / F_gamma exp((F / F_gamma)^2) (Hurkx, Klaassen and Knuvers, IEEE Trans.
+# Electron Devices 39 (1992) 331, Eq. (A2)), held at its value at the field
+# F_sat [V/cm] above it, by default TAT_SATURATION_FIELD (a device file may
+# set another). F_gamma = 3.9e4 V/cm, F_sat = 1e5 V/cm and pi as 3.14159 are
+# the historical 4H-SiC values in this repository; neither F_gamma = 3.9e4 V/cm
+# nor the F_sat saturation cap has a literature source (Hurkx Eq. (A3) gives
+# F_gamma = sqrt(24 m (kT)^3)/(q hbar), of order 4e5 V/cm here).
 TAT_SATURATION_FIELD = 1e5
 TAT_FIELD_ENHANCEMENT = Formula(
     "ifelse(E < F_sat, 2*(3*pi)^0.5*E/F_gamma*exp((E/F_gamma)^2), 2*(3*pi)^0.5*F_sat/F_gamma*exp((F_sat/F_gamma)^2))",

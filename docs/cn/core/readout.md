@@ -198,7 +198,7 @@ $$t_0^{\text{out}} = t_0 - n_{\text{pre}}\,\Delta t, \qquad \text{count} = n_{\t
 - $\Delta t$：感应电流时间箱宽度，$\text{s}$；$n_{\text{bin}}$：`current` 的窗的时间箱数，箱；$t_0$：`current` 的窗首个时间箱的左边界，$\text{s}$；
 - $n_{\text{pre}}$、$n_{\text{post}}$：前段与后段的时间箱数，箱，感应电流在这两段为零；
 - $n_{\text{extra}}$：读出线缆的补长，$n_{\text{extra}} = \lceil \tau_{\max} / \Delta t \rceil$（见“读出线缆”与“脉冲极性判定与波形文件写出”），无线缆时为 $0$，箱；它接在整段最后；
-- $t_0^{\text{out}}$：写进 `readout.h5` 的 `t0`，$\text{s}$；`count` 为每条保存波形的时间箱数，箱，$n_{\text{tot}}$ 是补长后的总箱数，式 (3)、(4)、(12) 与噪声合成里的箱数 $n_{\text{bin}}$ 都取 $n_{\text{tot}}$。`readout.h5` 的格式不变。
+- $t_0^{\text{out}}$：写进 `readout.h5` 的 `t0`，$\text{s}$；`count` 为每条保存波形的时间箱数，箱，$n_{\text{tot}}$ 是补长后的总箱数，式 (3)、(4)、(12) 与噪声合成里的箱数 $n_{\text{bin}}$ 都取 $n_{\text{tot}}$。
 
 $T_{\text{settle}}$ 每个作业对本作业的放大器链算一次。求解窗从 $20\ \text{ns}$ 起，未回落就加倍（$20, 40, 80, \dots\ \text{ns}$），直到回落或窗长达到 $T_{\max}$ 为止：某个窗内最后一次超过阈值的时刻早于该窗末端，就是回落，该时刻即 $T_{\text{settle}}$；窗长达到 $T_{\max}$ 仍未回落时，$T_{\text{settle}}$ 只知道不小于该窗内最后一次超过阈值的时刻。$T_{\text{settle}} > T_{\max}$ 时后段被 $T_{\max}$ 截断，打印一行 INFO，写明 $T_{\text{settle}}$ 至少多长、取用的后段长度，不静默截断：
 
@@ -210,7 +210,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
 
 ### 内置常数
 
-下表列出 `job.py`、`spice.py`、`spectral_noise.py`、`pulse_edge.py`、`circuit.py` 与 `schematic.py` 中的全部内置常数与写死的数值。它们是模块常量或函数内固定参数，在器件文件和 `.cir` 组件文件里都没有对应的键：
+下表列出 `job.py`、`spice.py`、`spectral_noise.py`、`pulse_edge.py`、`circuit.py`、`network.py`、`draw_network.py` 与 `schematic.py` 中的全部内置常数与写死的数值。它们是模块常量或函数内固定参数，在器件文件和 `.cir` 组件文件里都没有对应的键：
 
 | 常数名或固定参数 | 取值 | 单位 | 定义位置与含义 |
 | --- | --- | --- | --- |
@@ -225,6 +225,8 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
 | `SCALES` | `t`: `1e12`, `g`: `1e9`, `meg`: `1e6`, `k`: `1e3`, `m`: `1e-3`, `u`: `1e-6`, `n`: `1e-9`, `p`: `1e-12`, `f`: `1e-15` | 无量纲 | `circuit.py`，`spice_number` 解析 SPICE 元件数值词头的缩放因子 |
 | `COLLECTOR`, `EMITTER` | `(2, 1)`, `(2, -1)` | 网格步 | `schematic.py`，NPN 晶体管集电极与发射极相对于基极坐标的网格偏移 |
 | 原理图排布与导出参数 | 默认跨度 `2.0`, 旁路横移步距 `1.5`, `dpi = 160` | 网格步, 网格步, $\text{dpi}$ | `schematic.py`，元件默认跨度、并联支路避碰平移步长及 `savefig` 导出分辨率 |
+| `MAX_SCHEMATIC_1D_NODES`, `MAX_SCHEMATIC_2D_NODES`, `MAX_SCHEMATIC_ELEMENTS` | `40`, `16`, `80` | 个 | `draw_network.py`，`schematic` 绘制器件网络电路图的 RC 格点数（一维条阵、二维网格，按是否含 `Rylayer_` 区分）与元件数上限；超过时打印一行 INFO 并跳过 |
+| `WAVEFORM_LINESTYLES` | `("-", "--", "-.", ":")` | 无 | `draw_network.py`，`waveforms` 按读出电极序号每 4 个一循环取用的线型，有助于辨认线型不同的重合波形（与 8 色 Okabe–Ito 色板组合时，每 8 个电极颜色与线型同时重复） |
 
 ### 子电路链解析与网表拼接
 
@@ -328,7 +330,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
      - 按 `circuit.outputs` 的顺序筛选满足 `name in solved and largest > 0 and swing[name] >= PART_EDGE * largest` 的通道列表 `names`，组装形状为 `(len(names), bins)` 的电压矩阵 `voltage`（无信号事例时 `names = []`，`voltage` 形状为 `(0, bins)`）；
      - 若配置了读出线缆且 `names` 非空，对每个存储通道以第一个时间箱的电压 $V_{r,0}$ 为参照，将 $V_r - V_{r,0}$ 在两倍长度上补零后做实傅里叶变换，乘以式 (15) 的传递因子 $H_r(f)$，逆变换回时域取前 $n_{\text{tot}}$ 个点，再加回 $V_{r,0}$（因 $H_r(0) = 1$，参照电平不变；补零到两倍长度使色散不绕回窗口开头）；
      - 若 `noise_seed is not None` 且 `names` 非空，逐通道生成 `noise_from_spectrum` 并加到 `voltage` 上（接有线缆时，各通道的输出噪声谱密度先乘对应 $|H_r(f)|$ 再合成，各通道线长不同时各用各的谱）；
-     - 调用 `append_waveforms` 将当事例写入 HDF5 文件；`t0` 为 `current` 的 `t0` 减 $n_{\text{pre}}\,\Delta t$，`count` 为 $n_{\text{tot}}$（式 (22)），`readout.h5` 新增属性 `pre_window`（$n_{\text{pre}}\Delta t$，式 (21)）。
+     - 调用 `append_waveforms` 将当事例写入 HDF5 文件；`t0` 为 `current` 的 `t0` 减 $n_{\text{pre}}\,\Delta t$，`count` 为 $n_{\text{tot}}$（式 (22)），`readout.h5` 写入属性 `pre_window`（$n_{\text{pre}}\Delta t$，式 (21)）。
 3. **波形文件校验与追加写入（`append_waveforms`、`read_waveforms`、`read_circuit_values`）**：
    - **输入参数校验**：`append_waveforms` 取 `names = electrodes if record.electrodes is None else list(record.electrodes)`。若 `names` 含有不在 `electrodes` 中的名字或存在重复名字，抛出 `ValueError("the event <event> has traces of <names>, not each once of the electrodes <electrodes>")`。将 `record.voltage` 转为 `float64` 数组：若 `voltage.ndim != 2 or voltage.shape[0] != len(names)`，抛出 `ValueError("voltage has shape <shape>, expected (<len(names)>, bins)")`。若 `pulse_edge is not None` 且（`len(pulse_edge) != len(electrodes)` 或元素不全属于 `{"rising", "falling"}`），抛出 `ValueError("pulse_edge <pulse_edge> is not one of rising and falling for each of the electrodes <electrodes>")`。
    - **建表或校验已有文件结构**：若文件尚不存在，创建 HDF5 文件，写入属性 `electrodes`、`dt`、`pre_window`（$n_{\text{pre}}\Delta t$）、可选 `device_circuit`（`json.dumps(circuit_values)`）和可选 `pulse_edge`，并创建一维可扩展数据集 `event`、`t0`、`count`、`stored`、`index` 与启用 `compression="gzip"` 的 `voltage`。若文件已存在，先调用 `_check_layout` 检查 `DATASETS = ("event", "t0", "count", "stored", "index", "voltage")` 是否齐全且 `file["voltage"].ndim == 1`，不满足时抛出 `ValueError("<path> is a readout file of an older layout (no ...): run the readout again")`；再核对文件属性 `electrodes`、`dt` 与 `pre_window` 是否与本次传入一致，不一致时抛出 `ValueError("<path> holds waveforms of electrodes <in_file> with dt <dt_file> s and pre_window <pre_window_file> s, not of <electrodes> with dt <dt> s and pre_window <pre_window> s")`。
@@ -365,7 +367,8 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
 - `schematic.py`：提供 `read_hints`、`arrange`、`layout`、`value_text` 与 `draw`，将 `.cir` 子电路文件绘制为原理图图像。
 - `draw.py`：提供 `draw_waveform`，使用 `raser.supports.figures` 绘制单事例的输入感应电流与放大器输出电压波形图并保存为 `.png` 与 `.pdf`。
 - `network.py`：计算阻性层网络对点冲击的响应。`impulse_response(my_d, circuit, chain, points_um, dt=10e-12, bins=2000, charge=1e-15)` 逐点将各 RC 格点份额作为首箱矩形脉冲电流调用 `spice.solve`，按 `circuit.outputs` 顺序返回形状 `(points, outputs, bins)` 的输出电压（$\text{V}$）；`admittance(circuit, frequencies_hz)` 对每个读出端口加 $1\ \text{V}$ 交流小信号、其余端口交流接地、感应电流源开路，按式 (8) 返回形状 `(frequencies, outputs, outputs)` 的复数导纳矩阵（$\text{S}$）。
-- `draw_network.py`：绘制阻性层网络冲击响应图与器件网络电路图。`sharing` 绘制各读出电极波形最大绝对值及积分随冲击点 $x$ 的变化，经 `raser.supports.figures.save` 在 `folder` 下存为 `network_sharing.png` 与 `.pdf`；`waveforms` 绘制单个冲击点上各读出电极的输出波形，经 `raser.supports.figures.save` 存为 `network_waveforms.png` 与 `.pdf`；`schematic` 以 `circuit.outputs` 前两个读出节点为端口生成临时 `.cir` 子电路，按元件名前缀添加布局提示（`Rxlayer_`、`Rlayer_` 标 `; right`，`Rylayer_`、`Cpad_` 标 `; up`，`Clayer_` 标 `; down`），调用 `schematic.draw` 绘成 `network_schematic.png`。
+- `draw_network.py`：绘制阻性层的物理布局、网络冲击响应图与器件网络电路图。`layout_geometry` 返回居中 RC 格点阵列、读出条/焊盘与接地接触的物理坐标矩形（$\mu\text{m}$）；`layout` 绘出阻性层俯视图（遵循 [出图](../supports/figures.md) 规范，不写总标题，在图右侧图例下方以 10 pt 注记尺寸、网格、方阻、耦合介质与接地情况，长宽比大于 `2.5` 的细长条阵不强行等比例），经 `raser.supports.figures.save` 在 `folder` 下存为 `network_layout.png` 与 `.pdf`；`sharing` 绘制各读出电极波形最大绝对值及积分随冲击点 $x$ 的变化，经 `raser.supports.figures.save` 在 `folder` 下存为 `network_sharing.png` 与 `.pdf`；`waveforms` 绘制单个冲击点上各读出电极的输出波形，各电极按 Okabe–Ito 色板取色并按 `WAVEFORM_LINESTYLES` 的 `-`、`--`、`-.`、`:` 每 4 个电极循环线型，有助于辨认线型不同的重合波形（每 4 个电极线型重复、每 8 个电极颜色与线型同时重复），经 `raser.supports.figures.save` 存为 `network_waveforms.png` 与 `.pdf`；`schematic` 以 `circuit.outputs` 前两个读出节点为端口生成临时 `.cir` 子电路，按元件名前缀添加布局提示（`Rxlayer_`、`Rlayer_` 标 `; right`，`Rylayer_`、`Cpad_` 标 `; up`，`Clayer_` 标 `; down`），调用 `schematic.draw` 绘成 `network_schematic.png`；RC 格点数超过 `MAX_SCHEMATIC_1D_NODES`（一维条阵）或 `MAX_SCHEMATIC_2D_NODES`（二维网格，按含 `Rylayer_` 判定），或元件数超过 `MAX_SCHEMATIC_ELEMENTS` 时，打印一行 INFO 并返回 `None`，不进入 `schematic.draw`；`schematic_drawn(circuit)` 按同一上限返回 `schematic` 是否会画这张图。
+- `draw_chain.py`：放大器链的原理图与冲激响应。`impulse_response` 用 `planar_circuit` 在链的输入端接一个电容，在第一个时间箱置入非零电流并经 `spice.solve` 的箱中心 PWL 电流源注入（峰值 $Q/\Delta t$、底宽 $2\Delta t$、面积为 $Q$ 的对称三角电流脉冲），求负载上的输出电压；`schematic` 把链上各部件的 `schematic.draw` 并排画成 `schematic.png`；`impulse_responses` 画 `impulse_response.png` 和 `impulse_response_<器件>.png`。
 
 ### 核心数据结构
 
@@ -429,9 +432,13 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
 
 CIVIDEC C2 宽带电流放大器，带宽 `1 MHz - 2 GHz`，增益 `40 dB`。`Rbias` 是输入端的 `1 MΩ` 直流偏置，`Cin` 是 `1 nF` 交流耦合；输入的 `50 Ohm` 拆成产生噪声的 `Rn`（`325.4 Ohm`）和无噪声的 `Rq`（`59.08 Ohm`，`noisy=0`）两个并联电阻，使 `2 GHz` 单极点带宽内的输入电流噪声等于厂家给的 `0.4 uA rms`。`E1` 的增益是 `200`，经 `50 Ohm` 输出电阻 `Rout` 与 `50 Ohm` 负载分压后为 `100`，即 `40 dB`；`Rp`（`1 Ohm`）、`Cp`（`79.58 pF`）给出 `2 GHz` 的单极点。
 
+图由 `raser readout --draw schematic <实验文件夹>` 画出，该实验 `config.json` 的 `readout.amplifier` 写 `"BroadBandCividec"`，图存为 `work/afe/BroadBandCividec/plots/schematic.png`。
+
 ![ChargeSensitiveCremat 原理图](../../images/readout/schematic-ChargeSensitiveCremat.png)
 
 Cremat CR-110-R2.2 电荷灵敏前放，空载增益 `1.4 V/pC`，衰减时间 `140 us`。输入电容 `Cin`（`12.24 pF`）与等效输入电压噪声电阻 `Rs`（`43.1 Ohm`）接在反相增益 `-3000` 的第一级 `E1` 前，跨接 `Cf`（`1.4 pF`）与 `Rf`（`100 MOhm`）并联反馈以及无噪声极点 `Rp`（`1 kOhm`，`noisy=0`）、`Cp`（`401.3 pF`），再经增益 `+2` 的第二级 `E3` 与 `50 Ohm` 输出电阻 `Rout` 输出。
+
+图由 `raser readout --draw schematic <实验文件夹>` 画出，该实验 `config.json` 的 `readout.amplifier` 写 `"ChargeSensitiveCremat"`，图存为 `work/afe/ChargeSensitiveCremat/plots/schematic.png`。
 
 ### 输入与输出文件格式
 
@@ -470,9 +477,10 @@ Cremat CR-110-R2.2 电荷灵敏前放，空载增益 `1.4 V/pC`，衰减时间 `
 | --- | --- | --- |
 | `waveform_<事例号>.png`, `.pdf` | 上下两幅共用时间轴的单事例波形图：上幅为该事例各保存通道对应电极的输入感应电流，下幅为含噪声的放大器输出电压；多通道按 Okabe–Ito 依次取色并在图例标注通道名 | `Time [ns]`, `Current [μA]`, `Amplitude [mV]` |
 | `draw` 传入的 `figure_path`（文档图像为 `afe-schematic-<组件名>.png`） | 子电路原理图：包含标题 `<文件名词干>`、端口圆圈（`in`、`out`）、各元件符号、元件名与格式化数值标签（`value_text`，无噪电阻标注 `no noise`）、接地符号及直角连接导线（隐藏坐标轴，`dpi=160`） | 内部排布坐标为无量纲网格步（输入端口 `in` 位于 `(0.0, 0.0)`），图像尺寸为 `(0.75 * width + 1, 0.75 * height + 1)` $\text{in}$ |
+| `network_layout.png`, `.pdf` | 阻性层俯视图（无总标题，符合 [出图](../supports/figures.md)）：器件外框与 RC 格点网格线、按格点跨度填充的读出焊盘或条（颜色与 `sharing`、`waveforms` 一致）、斜线填充的接地接触，图右侧图例下方以 10 pt 注记尺寸、网格规格、方阻及来源、耦合介质或直接接触、接地情况（无接地接触时显式标出提示）；单点模式标出冲击点，扫描模式画中线扫描路径（由 `draw_network.layout` 经 `raser.supports.figures.save` 写出；长宽比大于 `2.5` 的细长条阵不强行等比例） | `x [μm]`, `y [μm]`；右侧注记中的 $\Omega$/sq、$\mu\text{m}$、$\text{pF/mm}^2$ |
 | `network_sharing.png`, `.pdf` | 左右两幅共用冲击点横坐标：左幅为各读出电极波形的最大绝对值随冲击点 $x$，右幅为各读出电极波形对时间的积分随 $x$（由 `draw_network.sharing` 经 `raser.supports.figures.save` 写出） | `x of the impulse [μm]`, `Amplitude [mV]`, `Integral of the waveform [mV ns]` |
-| `network_waveforms.png`, `.pdf` | 一个冲击点上各读出电极的输出波形，时间轴取到所有电极最后一次超过全局最大绝对值 `1%` 时刻的 `1.5` 倍（不超过总窗口；全零时画满总窗口；由 `draw_network.waveforms` 经 `raser.supports.figures.save` 写出） | `Time [ns]`, `Amplitude [mV]` |
-| `network_schematic.png` | 器件网络的电路图，取 `circuit.outputs` 前两个读出节点为端口，标各元件名与数值（由 `draw_network.schematic` 按元件名前缀加布局提示后调用 `schematic.draw` 绘制） | 内部排布坐标为无量纲网格步（元件数值标注 $\Omega$、$\text{F}$ 等单位） |
+| `network_waveforms.png`, `.pdf` | 一个冲击点上各读出电极的输出波形，各电极按 Okabe–Ito 色板取色并按 `-`、`--`、`-.`、`:` 每 4 个电极循环线型（有助于辨认线型不同的重合波形；每 4 个电极线型重复、每 8 个电极颜色与线型同时重复），时间轴取到所有电极最后一次超过全局最大绝对值 `1%` 时刻的 `1.5` 倍（不超过总窗口；全零时画满总窗口；由 `draw_network.waveforms` 经 `raser.supports.figures.save` 写出） | `Time [ns]`, `Amplitude [mV]` |
+| `network_schematic.png` | 器件网络的电路图，取 `circuit.outputs` 前两个读出节点为端口，标各元件名与数值（由 `draw_network.schematic` 按元件名前缀加布局提示后调用 `schematic.draw` 绘制）；超过 RC 格点数或元件数上限时打印一行 INFO 并跳过 | 内部排布坐标为无量纲网格步（元件数值标注 $\Omega$、$\text{F}$ 等单位） |
 
 ## 参考文献
 

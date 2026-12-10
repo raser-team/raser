@@ -33,10 +33,11 @@ def _device(acceptors: str | None = None) -> dict[str, Any]:
 
 def _read(device: dict[str, Any]) -> dict[str, Any]:
     """What a solve of `device` reads from it: its dimension, its mobility
-    model, its acceptors and its solver settings."""
+    model, its bandgap narrowing, its acceptors and its solver settings."""
     reading = Reading(Detector(device["det_name"], device))
     reading.dimension
     reading.mobility_model
+    reading.bandgap_narrowing
     reading.device_dict["doping"]["Acceptors"]
     reading.device_dict.get("field", {}).get("solver")
     return reading.read
@@ -228,6 +229,126 @@ def test_a_devsim_node_is_the_field_of_the_mobility_model_it_was_solved_with(pro
     assert "mobility_model" not in reading.read["attributes"]
     hemt_node = _node(project, hemt, read=reading.read)
     assert field.find(_settings(hemt), hemt) == hemt_node
+
+
+# Deliberate change: find without the `"bandgap_narrowing" not in read["attributes"]`
+# check, or solve/find ignoring the field/config.json bandgap_narrowing override.
+def test_a_devsim_node_is_the_field_of_the_bandgap_narrowing_it_was_solved_with(
+    project: Path, solved: dict[str, list[Any]]
+) -> None:
+    plain = _device()
+    slotboom = {**plain, "bandgap_narrowing": "Slotboom"}
+    before = _read(plain)
+    del before["attributes"]["bandgap_narrowing"]
+
+    # An old DEVSIM node without bandgap_narrowing is rejected for both settings.
+    _node(project, plain, "-bias", "200", read=before)
+    assert field.find(_settings(plain, "-bias", "200"), plain) is None
+    assert field.find(_settings(slotboom, "-bias", "200"), slotboom) is None
+
+    # A node noting bandgap_narrowing=None matches None alone, not Slotboom.
+    plain_node = _node(project, plain, "-bias", "200")
+    assert field.find(_settings(plain, "-bias", "200"), plain) == plain_node
+    assert field.find(_settings(slotboom, "-bias", "200"), slotboom) is None
+
+    # field/config.json override: same effective value reuses node, different builds a new node.
+    same_override = {**_parsed(plain, "-bias", "200"), "bandgap_narrowing": None}
+    field.solve(same_override)
+    assert solved["reads"] == []
+    assert solved["parts"] == [str(plain_node)]
+
+    slotboom_override = {**_parsed(plain, "-bias", "200"), "bandgap_narrowing": "Slotboom"}
+    field.solve(slotboom_override)
+    assert solved["reads"] == [200.0]
+    new_node = field.find(_settings(slotboom, "-bias", "200"), slotboom)
+    assert new_node is not None and new_node != plain_node
+    assert field.find(field._settings(slotboom_override, plain), slotboom) == new_node
+
+    # TCAD import without bandgap_narrowing in attributes is still accepted.
+    imported = {**_settings(plain, "-bias", "300"), "imported": "sha256:tdr-bgn", "flip": False}
+    inputs = {"settings": imported, "read": before}
+    part = nodes.start(project / "field" / "nodes" / nodes.node_of(inputs), "field", inputs, {"code": "abc"})
+    tcad = nodes.finish(part)
+    assert field.find(imported, plain) == tcad
+
+    # Scanning bandgap_narrowing creates two distinct views in field/points.json (no clobber).
+    table = json.loads((project / "field" / "points.json").read_text())
+    assert "voltage_200" in table
+    assert "bandgap_narrowing_Slotboom_voltage_200" in table
+    assert table["voltage_200"]["node"] == plain_node.name
+    assert table["bandgap_narrowing_Slotboom_voltage_200"]["node"] == new_node.name
+    assert table["bandgap_narrowing_Slotboom_voltage_200"]["values"]["bandgap_narrowing"] == "Slotboom"
+
+    # outdated() rejects legacy read missing bandgap_narrowing and treats omitted vs explicit None as equal.
+    base_options: dict[str, Any] = {"mode": "full", "irradiation_flux": None}
+    rec_base: dict[str, Any] = {"options": base_options, "files": {"device": plain}}
+    assert field.outdated({**rec_base, "read": before}, rec_base) is not None
+    assert (
+        field.outdated(
+            {**rec_base, "read": _read(plain)},
+            {**rec_base, "options": {**base_options, "bandgap_narrowing": None}},
+        )
+        is None
+    )
+
+
+# Deliberate change: start() omitting bandgap_narrowing from overlay["set"].
+def test_shared_field_start_passes_effective_bandgap_narrowing_over_standalone_config(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plain = _device()
+    captured: list[dict[str, Any]] = []
+    monkeypatch.setattr(field, "execute", lambda _wf, kw, register=True: captured.append(kw))
+
+    for parent_override, standalone_bgn, expected_bgn in (
+        ({}, "Slotboom", None),
+        ({"bandgap_narrowing": "Slotboom"}, None, "Slotboom"),
+    ):
+        captured.clear()
+        parent_options = {"mode": "full", "irradiation_flux": None, **parent_override}
+        field.start({"batch": False, "mem": 1}, parent_options, {"device": plain})
+        overlay = captured[0]["overlay"]
+        child_config = {
+            "set": {"mode": "full", "irradiation_flux": None, "bandgap_narrowing": standalone_bgn},
+            "scan": {},
+        }
+        _, points, asked = workflow._points(
+            field.WORKFLOW,
+            {"det_name": plain["det_name"]},
+            child_config,
+            overlay["set"],
+            overlay_scan=overlay["scan"],
+        )
+        child_options = points[asked[0]][0]
+        child_device = field._effective_device(child_options, plain)
+        assert field.signal_device(child_device).bandgap_narrowing == expected_bgn
+
+
+# Deliberate change: point_name/_view validating raw device before applying override,
+# or outdated() raising on a legacy record with invalid temperature string.
+def test_field_view_and_outdated_handle_cold_bgn_disable_and_legacy_invalid_record(
+    project: Path, solved: dict[str, list[Any]]
+) -> None:
+    cold_slotboom = {**_device(), "bandgap_narrowing": "Slotboom", "temperature": 240.0}
+    disabled_cold = {**_parsed(cold_slotboom, "-bias", "200"), "bandgap_narrowing": None}
+    field.solve(disabled_cold)
+    table = json.loads((project / "field" / "points.json").read_text())
+    assert "bandgap_narrowing_null_voltage_200" in table
+    assert table["bandgap_narrowing_null_voltage_200"]["values"]["bandgap_narrowing"] is None
+    eff_cold = field._effective_device(disabled_cold, cold_slotboom)
+    found = field.find(field._settings(disabled_cold, eff_cold), eff_cold)
+    assert found is not None
+    assert table["bandgap_narrowing_null_voltage_200"]["node"] == found.name
+
+    base_options: dict[str, Any] = {"mode": "full", "irradiation_flux": None}
+    valid_now = {**_device(), "bandgap_narrowing": "Slotboom", "temperature": 300.0}
+    legacy_bad = {**valid_now, "temperature": "300"}
+    rec_now: dict[str, Any] = {"options": base_options, "files": {"device": valid_now}}
+    rec_old: dict[str, Any] = {"options": base_options, "files": {"device": legacy_bad}}
+    assert field.outdated(rec_old, rec_now) is not None
+    assert field.outdated({**rec_old, "read": _read(valid_now)}, rec_now) is not None
+    with pytest.raises(ValueError, match="finite numeric temperature"):
+        field.outdated(rec_now, rec_old)
 
 
 # Deliberate change: _flux_of_run giving the flux without asking for the model.

@@ -19,7 +19,6 @@ from types import SimpleNamespace
 
 import h5py
 import numpy as np
-import ROOT
 
 from raser.core.seeding import (
     MAX_INT64,
@@ -33,9 +32,7 @@ from raser.core.seeding import (
 from ..deposit.deposits import EventDeposits, read_deposits
 from ..field.resistive_layer import shares
 from ..model.material import Material
-from . import draw
 from .currents import CurrentsWriter, SparseEventCurrents, append_sparse_currents
-from .draw_drift_path import draw_drift_path
 from .drift import (
     Cluster,
     Drifted,
@@ -47,7 +44,20 @@ from .drift import (
 )
 from .trapping import Trapping
 
-ROOT.gROOT.SetBatch(True)
+
+def _root():
+    """Load PyROOT only when ROOT histograms are constructed."""
+    import ROOT
+
+    ROOT.gROOT.SetBatch(True)
+    return ROOT
+
+
+def draw_drift_path(*args, **kwargs):
+    """Load draw_drift_path on demand so importing cal_current does not pull in PyROOT."""
+    from .draw_drift_path import draw_drift_path as _draw_drift_path
+
+    return _draw_drift_path(*args, **kwargs)
 
 # smaller steps no longer change the waveforms: the CFD time moves by less
 # than 1 ps and the rise time by less than 2 % behind a 2 GHz front end
@@ -626,16 +636,19 @@ class CalCurrent:
         self.positive_cu = []
         self.negative_cu = []
         self.sum_cu = []
+        root = _root()
 
         for i in range(read_ele_num):
-            self.positive_cu.append(ROOT.TH1F("charge+"+str(i+1), " No."+str(i+1)+"Positive Current",
+            self.positive_cu.append(root.TH1F("charge+"+str(i+1), " No."+str(i+1)+"Positive Current",
                                         self.n_bin, self.t_start, self.t_end))
-            self.negative_cu.append(ROOT.TH1F("charge-"+str(i+1), " No."+str(i+1)+"Negative Current",
+            self.negative_cu.append(root.TH1F("charge-"+str(i+1), " No."+str(i+1)+"Negative Current",
                                         self.n_bin, self.t_start, self.t_end))
-            self.sum_cu.append(ROOT.TH1F("charge"+str(i+1),"Total Current"+" No."+str(i+1)+"electrode",
+            self.sum_cu.append(root.TH1F("charge"+str(i+1),"Total Current"+" No."+str(i+1)+"electrode",
                                     self.n_bin, self.t_start, self.t_end))
             
     def draw_currents(self, path, event):
+        from . import draw
+
         gain = getattr(self, "gain_current", None)
         draw.draw_currents(
             path, event, self.t_start, (self.t_end - self.t_start) / self.n_bin,
@@ -645,9 +658,13 @@ class CalCurrent:
         )
 
     def charge_collection_strip(self, path, event):
+        from . import draw
+
         draw.charge_collection_strip(path, event, self.charge, self.l_x, self.x_ele_num, self.p_x)
 
     def charge_collection_pixel(self, path, event):
+        from . import draw
+
         draw.charge_collection_pixel(
             path, event, self.charge, self.l_x, self.l_y, self.x_ele_num, self.y_ele_num, self.p_x, self.p_y
         )
@@ -801,8 +818,14 @@ class CalCurrentGain(CalCurrent):
                 if len(path) < 2:
                     continue
 
-                active_pairs = abs(carrier_system.carriers[carrier_idx])
+                initial_pairs = abs(carrier_system.carriers[carrier_idx])
+                active_pairs = initial_pairs
                 pending_pairs = 0.0
+                pending_peak_alpha = 0.0
+                # Completed groups on this path: (segment, pairs, tail_candidate).
+                # Threshold flushes are never folded; zone-boundary and end-of-path
+                # tails smaller than 1e-6 of the path total fold into a neighbor.
+                path_groups: list[tuple[tuple[float, ...], float, bool]] = []
                 # The steps the pending pairs grew on, with how many on each.
                 pending: list[tuple[tuple[float, ...], float]] = []
                 if active_pairs <= 0:
@@ -811,6 +834,16 @@ class CalCurrentGain(CalCurrent):
                 # the share of the cluster still mobile, averaged over each step
                 remaining = carrier_system.remaining[carrier_idx]
                 untrapped = np.ones(len(path) - 1) if remaining is None else remaining / carrier_system.carriers[carrier_idx]
+
+                def close_pending(*, tail_candidate: bool) -> None:
+                    nonlocal pending_pairs, pending, pending_peak_alpha
+                    if pending_pairs <= 0:
+                        return
+                    path_groups.append((where_grown(pending), pending_pairs, tail_candidate))
+                    pending_pairs = 0.0
+                    pending = []
+                    pending_peak_alpha = 0.0
+
                 for point0, point1, share in zip(path[:-1], path[1:], untrapped):
                     move = point1 - point0
                     if not math.isfinite(move[3]):
@@ -821,6 +854,7 @@ class CalCurrentGain(CalCurrent):
                         field = math.hypot(*vector)
                         if not math.isfinite(field):
                             raise ValueError(f"non-finite field on local gain step starting at {point0[:3]} um")
+                        alpha = 0.0
                         exponent = 0.0
                         if field:
                             alpha = cal_coefficient(field, charge_sign, my_d.temperature)
@@ -831,19 +865,48 @@ class CalCurrentGain(CalCurrent):
 
                         growth = active_pairs * math.expm1(exponent)
                         new_pairs = growth * share
+                        # Close a pending group when leaving a gain zone (zero growth or
+                        # alpha drops by >= 1e3 from the group peak) or entering one from
+                        # a low-field zone (alpha jumps >= 1e3) so separated layers never merge.
+                        if pending_pairs > 0 and (
+                            new_pairs <= 0
+                            or alpha < 1e-3 * pending_peak_alpha
+                            or (pending_peak_alpha > 0 and alpha > 1e3 * pending_peak_alpha)
+                        ):
+                            close_pending(tail_candidate=True)
                         if new_pairs > 0:
                             active_pairs += growth
                             pending_pairs += new_pairs
+                            pending_peak_alpha = max(pending_peak_alpha, alpha)
                             segment = (*(point0 + first * move), *(point0 + last * move))
                             pending.append((segment, new_pairs))
-                            if pending_pairs < min_pairs:
-                                continue
-                        if pending_pairs > 0:
-                            emit(where_grown(pending), pending_pairs)
-                            pending_pairs, pending = 0.0, []
+                            if pending_pairs >= min_pairs:
+                                close_pending(tail_candidate=False)
 
-                if pending_pairs > 0:
-                    emit(where_grown(pending), pending_pairs)
+                close_pending(tail_candidate=True)
+                path_total = sum(pairs for _, pairs, _ in path_groups)
+                if path_total < 1e-6 * initial_pairs:
+                    continue
+                emitted: list[tuple[tuple[float, ...], float]] = []
+                deferred_tail = 0.0
+                for segment, pairs, tail_candidate in path_groups:
+                    if tail_candidate and pairs < 1e-6 * path_total:
+                        if emitted:
+                            prev_seg, prev_pairs = emitted[-1]
+                            emitted[-1] = (prev_seg, prev_pairs + pairs)
+                        else:
+                            deferred_tail += pairs
+                    else:
+                        emitted.append((segment, pairs + deferred_tail))
+                        deferred_tail = 0.0
+                if deferred_tail > 0:
+                    if emitted:
+                        prev_seg, prev_pairs = emitted[-1]
+                        emitted[-1] = (prev_seg, prev_pairs + deferred_tail)
+                    else:
+                        emitted = [(segment, pairs) for segment, pairs, _ in path_groups]
+                for segment, pairs in emitted:
+                    emit(segment, pairs)
 
         logger.info("local gain emitted segments: %d", (len(gain_starts) - num_starts) // emit_slices)
 
@@ -862,11 +925,12 @@ class CalCurrentGain(CalCurrent):
         """
         self.positive_cu=[]
         self.negative_cu=[]
+        root = _root()
 
         for i in range(read_ele_num):
-            self.positive_cu.append(ROOT.TH1F("gain_charge_tmp+"+str(i+1)," No."+str(i+1)+"Gain Positive Current",
+            self.positive_cu.append(root.TH1F("gain_charge_tmp+"+str(i+1)," No."+str(i+1)+"Gain Positive Current",
                                         self.n_bin, self.t_start, self.t_end))
-            self.negative_cu.append(ROOT.TH1F("gain_charge_tmp-"+str(i+1)," No."+str(i+1)+"Gain Negative Current",
+            self.negative_cu.append(root.TH1F("gain_charge_tmp-"+str(i+1)," No."+str(i+1)+"Gain Negative Current",
                                         self.n_bin, self.t_start, self.t_end))
 
 # the window takes in all but this share of a laser pulse
@@ -1243,6 +1307,8 @@ def write_laser_deposit_currents(deposits_path, currents_path, my_d, my_f, plot_
         append_sparse_currents(written, first.electrodes, first.t_bin, event)
         if plot_path is not None:
             os.makedirs(plot_path, exist_ok=True)
+            from . import draw
+
             parts_of = [lambda part: part._hole_rows[:, 1:-1], lambda part: part._electron_rows[:, 1:-1]]
             if hasattr(first, "gain_current"):
                 parts_of += [

@@ -13,6 +13,7 @@ from itertools import chain
 import devsim
 import numpy as np
 
+from raser.core.model.band_structure import silicon_thermal_velocities
 from raser.core.model.constants import ELECTRON_MASS_KG, ELEMENTARY_CHARGE_C, PLANCK_J_S
 
 from .model_create import (
@@ -31,13 +32,22 @@ CARRIERS = ("Electrons", "Holes")
 
 
 def hptm_thermal_velocities(temperature: float) -> tuple[float, float]:
-    """Electron and hole thermal velocities [cm/s], Sentaurus silicon defaults."""
-    scale = (temperature / 300.0) ** 0.5
-    return 2.0420e7 * scale, 1.5626e7 * scale
+    """Electron and hole thermal velocities [cm/s] in silicon, Green (1990) Eqs. (10)-(12) and Table I."""
+    return silicon_thermal_velocities(temperature)
 
 
 def hurkx_field_scale(k_t: float, tunnel_mass: float) -> float:
-    """Hurkx field scale E_0 [V/cm] for kT [J] and mass in electron rest masses."""
+    """Hurkx field scale E_0 = sqrt(8 m* (kT)^3)/(q hbar) [V/cm] for kT [J] and mass in m_0.
+
+    Equivalence with Hurkx, Klaassen and Knuvers, IEEE Trans. Electron Devices
+    39 (1992) 331, Eqs. (A2)-(A4): the paper defines
+    F_Gamma = sqrt(24 m* (kT)^3)/(q hbar) = sqrt(3) * E_0.
+    With x = |E| / E_0 = sqrt(3) * |E| / F_Gamma, the low-field saddle-point
+    branch sqrt(pi) * x * exp(x^2 / 3) * (1 + erf((a / x - x) / 2)) reduces
+    as a -> inf to 2 * sqrt(3 * pi) * (|E| / F_Gamma) * exp((|E| / F_Gamma)^2),
+    matching Eq. (A2) identically, and the high-field endpoint branch matches
+    Eq. (A4) identically.
+    """
     hbar = PLANCK_J_S / (2 * np.pi)
     return (8 * ELECTRON_MASS_KG * tunnel_mass * k_t**3) ** 0.5 / (100 * ELEMENTARY_CHARGE_C * hbar)
 
@@ -160,8 +170,19 @@ def register_hurkx_assembly(device, region):
     devsim.custom_equation(name=f"Hptm:{device}:{region}", procedure=assemble)
 
 
-def create_hurkx_gamma(device, region, name, carrier, level):
-    """Dimensionless Hurkx factor for one band, with smooth numerical junctions."""
+def create_hurkx_gamma(device, region, name, carrier, level, dos=None):
+    """Dimensionless Hurkx factor for one band, with smooth numerical junctions.
+
+    `level` is the trap energy relative to midgap E_m [J] (positive toward the
+    carrier's band edge: E_t_Ip for electrons, -E_t_Ip for holes). `dos` is
+    the effective density of states of the carrier's band ("N_c" for electrons,
+    "N_v" for holes), so both the trap depth (E_g/2 - level)/(kT) and the
+    quasi-Fermi distance -log(carrier / dos) share the same band-edge energy
+    reference (Hurkx, Klaassen & Knuvers 1992 Eqs. (7), (9a)-(9b)).
+    """
+    if dos is None:
+        dos = "N_c" if carrier == "Electrons" else "N_v"
+
     def add(suffix, expression):
         model = name + suffix
         CreateNodeModel(device, region, model, expression)
@@ -173,11 +194,14 @@ def create_hurkx_gamma(device, region, name, carrier, level):
     s = add("SmallField", f"min(max({HURKX_FIELD_SQUARED} / 1e-10, 0), 1)")
     x = add("Field", f"ifelse({HURKX_FIELD_SQUARED} > 1e-10, "
             f"max({HURKX_FIELD_SQUARED}, 1e-10)^0.5, 1e-5 * {s}^2 * (2.5 - 1.5 * {s}))")
-    # Eq. (377): the barrier ends at the higher of the trap and the
-    # carrier quasi-Fermi level. Round the max over 1e-4 kT.
-    offset = add("FermiOffset", f"log({carrier} / n_i) - ({level}) / k_T")
+    # Hurkx, Klaassen & Knuvers (1992) Eqs. (7), (9a)-(9b): the tunneling barrier
+    # in kT units is max(0, min((E_edge - E_t)/kT, ln(N_band / carrier))).
+    # With trap_depth = (E_g/2 - level)/k_T and fermi_depth = -log(carrier / dos),
+    # offset = trap_depth - fermi_depth; round max(offset, 0) over 1e-4 kT.
+    trap_depth = f"(E_g/2 - ({level})) / k_T"
+    offset = add("FermiOffset", f"{trap_depth} + log({carrier} / {dos})")
     part = f"ifelse({offset} > 1e-4, {offset}, max({offset} + 1e-4, 0)^2 / 4e-4)"
-    depth = add("Depth", f"(E_g/2 - ({level})) / k_T - ({part})")
+    depth = add("Depth", f"{trap_depth} - ({part})")
     a = add("SafeDepth", f"max({depth}, 1e-4)")
     cutoff = add("Cutoff", f"min(max({depth} / 1e-4, 0), 1)")
     b = add("Boundary", f"{a}^0.5")
@@ -209,11 +233,10 @@ def floored(expression):
 def irradiation_defects(device, region, label, custom_defect=None):
     """The defects of the irradiation model `label`, as a list of dicts.
 
-    A label that names no built-in model takes `custom_defect` as the list.
+    A label that names no built-in model takes a non-empty `custom_defect`
+    list; otherwise a ValueError is raised.
     """
-    if label == 'XingChen':
-        return CreateIrradiationModel_XingChen(device, region)
-    elif label == 'Perugia':
+    if label == 'Perugia':
         return CreateIrradiationModel_Perugia(device, region)
     elif label == 'Schwandt':
         return CreateIrradiationModel_Schwandt(device, region)
@@ -221,7 +244,12 @@ def irradiation_defects(device, region, label, custom_defect=None):
         if devsim.get_material(device=device, region=region) == "Diamond":
             return CreateIntrinsicModel_DiamondCommonDefect(device, region)
         return CreateIntrinsicModel_SiCCommonDefect(device, region)
-    return custom_defect
+    if custom_defect:
+        return custom_defect
+    raise ValueError(
+        f"unknown irradiation_model {label!r}: expected 'Schwandt', 'Perugia', "
+        "'CommonDefect', or a non-empty custom_defect list"
+    )
 
 
 def set_fluence(device, region, defects, flux):
@@ -235,18 +263,31 @@ def set_defect_parameters(device, region, defects, flux):
     """Set the parameters the defect terms read: the capture cross sections
     sigma_n_irr_<name>, sigma_p_irr_<name> [cm^2], the trap concentration
     N_t_irr_<name> [cm^-3] at the fluence `flux` [cm^-2], the level E_t_<name>
-    [J], and CarrierFloor [cm^-3] in a diamond region."""
+    [J] (as a node model anchored to E_g for band-edge defects or a region
+    parameter for midgap-referenced E_t_ev defects), and CarrierFloor [cm^-3]
+    in a diamond region."""
     if devsim.get_material(device=device, region=region) == "Diamond":
         devsim.set_parameter(device=device, region=region, name="CarrierFloor", value=CARRIER_FLOOR)
     for defect in defects:
         name = defect["name"]
         devsim.set_parameter(device=device, region=region, name="sigma_n_irr_"+name, value=defect["sigma_n_irr"])
         devsim.set_parameter(device=device, region=region, name="sigma_p_irr_"+name, value=defect["sigma_p_irr"])
-        devsim.set_parameter(device=device, region=region, name="E_t_"+name, value=defect["E_t_ev"] * ELEMENTARY_CHARGE_C)
+        if "band_edge" in defect:
+            band_edge = defect["band_edge"]
+            depth_j = defect["depth_ev"] * ELEMENTARY_CHARGE_C
+            if band_edge == "Ec":
+                expr = f"E_g/2 - {depth_j:.17g}"
+            elif band_edge == "Ev":
+                expr = f"-E_g/2 + {depth_j:.17g}"
+            else:
+                raise ValueError(f"defect {name!r} has invalid band_edge {band_edge!r}; expected 'Ec' or 'Ev'")
+            CreateNodeModel(device, region, f"E_t_{name}", expr)
+        else:
+            devsim.set_parameter(device=device, region=region, name="E_t_"+name, value=defect["E_t_ev"] * ELEMENTARY_CHARGE_C)
     set_fluence(device, region, defects, flux)
 
 
-def CreateIrradiation(device, region, label="XingChen", flux=1e15, custom_defect = {}):
+def CreateIrradiation(device, region, label="Schwandt", flux=1e15, custom_defect=None):
 
     # if not InEdgeModelList(device, region, "ElectricField"):
     #     CreateEdgeModel(device, region, "ElectricField", "(Potential@n0-Potential@n1)*EdgeInverseLength")
@@ -278,12 +319,21 @@ def CreateIrradiation(device, region, label="XingChen", flux=1e15, custom_defect
     for defect in defects:
         name = defect["name"]
         r_n = f"({v_n} * sigma_n_irr_{name})"
-        n_1 = "(N_c * exp(-(E_g/2 - E_t_{name})/k_T))".format(name=name)#e_n
         r_p = f"({v_p} * sigma_p_irr_{name})"
-        p_1 = "(N_v * exp(-(E_t_{name} - (-E_g/2))/k_T))".format(name=name)#e_p
+        if "band_edge" in defect:
+            depth_j = defect["depth_ev"] * ELEMENTARY_CHARGE_C
+            if defect["band_edge"] == "Ec":
+                n_1 = f"(N_c * exp(-({depth_j:.17g})/k_T))"
+                p_1 = f"(N_v * exp(-(E_g - ({depth_j:.17g}))/k_T))"
+            else:
+                n_1 = f"(N_c * exp(-(E_g - ({depth_j:.17g}))/k_T))"
+                p_1 = f"(N_v * exp(-({depth_j:.17g})/k_T))"
+        else:
+            n_1 = "(N_c * exp(-(E_g/2 - E_t_{name})/k_T))".format(name=name)
+            p_1 = "(N_v * exp(-(E_t_{name} - (-E_g/2))/k_T))".format(name=name)
         if label == "Schwandt" and name == "Ip":
-            gamma_n = create_hurkx_gamma(device, region, "HurkxGamma_n", "Electrons", "E_t_Ip")
-            gamma_p = create_hurkx_gamma(device, region, "HurkxGamma_p", "Holes", "-E_t_Ip")
+            gamma_n = create_hurkx_gamma(device, region, "HurkxGamma_n", "Electrons", "E_t_Ip", dos="N_c")
+            gamma_p = create_hurkx_gamma(device, region, "HurkxGamma_p", "Holes", "-E_t_Ip", dos="N_v")
             for coefficient, base, gamma, carrier in (
                 ("HptmCapture_n_Ip", r_n, gamma_n, "Electrons"),
                 ("HptmCapture_p_Ip", r_p, gamma_p, "Holes"),
@@ -339,47 +389,34 @@ def CreateIrradiation(device, region, label="XingChen", flux=1e15, custom_defect
     CreateNodeModel(device, region, "TrappingRate_p", TrappingRate_p)
 
 
-def CreateIrradiationModel_XingChen(device, region):
-    """
-    Si Irradiation model
-    """
-    
-    defects = []
-    defects.append({"name" : "E30K", "type" : "donor", "E_t_ev" : 0.56-0.1,   "g_int" : 2.0810, "sigma_n_irr" : 2.300e-14, "sigma_p_irr" : 2.920e-16,})
-    defects.append({"name" : "V3", "type" : "acceptor",   "E_t_ev" : 0.56-0.458, "g_int" : 1.6504, "sigma_n_irr" : 2.551e-14, "sigma_p_irr" : 1.551e-13,})
-    defects.append({"name" : "Ip", "type" : "acceptor",   "E_t_ev" : 0.56-0.545, "g_int" : 0.6936, "sigma_n_irr" : 4.478e-15, "sigma_p_irr" : 6.709e-15,})
-    defects.append({"name" : "H220", "type" : "donor", "E_t_ev" : -0.56+0.48, "g_int" : 2.6112, "sigma_n_irr" : 4.166e-15, "sigma_p_irr" : 1.965e-16,})
-    defects.append({"name" : "CiOi", "type" : "donor", "E_t_ev" : -0.56+0.36, "g_int" : 1.6511, "sigma_n_irr" : 3.230e-17, "sigma_p_irr" : 2.036e-14,})
-
-    return defects
-
-
 def CreateIrradiationModel_Perugia(device, region):
-    """
-    Si Irradiation model
-    """
+    """Perugia p-type FZ silicon three-trap bulk damage model.
 
-    defects = []
-    defects.append({"name" : "DA1", "type" : "acceptor", "E_t_ev" : 0.56-0.42, "g_int" : 1.613, "sigma_n_irr" : 1e-15,     "sigma_p_irr" : 1e-14,})
-    defects.append({"name" : "DA2", "type" : "acceptor", "E_t_ev" : 0.56-0.46, "g_int" : 0.9,   "sigma_n_irr" : 7e-15,     "sigma_p_irr" : 7e-14,})
-    defects.append({"name" : "DD", "type" : "donor",  "E_t_ev" : -0.56+0.36, "g_int" : 0.9,   "sigma_n_irr" : 3.23e-13,  "sigma_p_irr" : 3.23e-14,})
-
-    return defects
+    Source: F. Moscatelli et al., IEEE Trans. Nucl. Sci. 63(5), 2716-2723
+    (2016), Table III (p. 2721), doi:10.1109/TNS.2016.2599560.
+    Valid up to fluence <= 7e15 n/cm^2 (Tables IV and V for higher fluences
+    modify the Ec - 0.46 eV cross sections and are not implemented here).
+    """
+    return [
+        {"name": "DA1", "type": "acceptor", "band_edge": "Ec", "depth_ev": 0.42, "g_int": 1.613, "sigma_n_irr": 1e-15, "sigma_p_irr": 1e-14},
+        {"name": "DA2", "type": "acceptor", "band_edge": "Ec", "depth_ev": 0.46, "g_int": 0.9, "sigma_n_irr": 7e-15, "sigma_p_irr": 7e-14},
+        {"name": "DD", "type": "donor", "band_edge": "Ev", "depth_ev": 0.36, "g_int": 0.9, "sigma_n_irr": 3.23e-13, "sigma_p_irr": 3.23e-14},
+    ]
 
 
 def CreateIrradiationModel_Schwandt(device, region):
-    """
-    Si Irradiation model
-    """
+    """Hamburg Penta Trap Model (HPTM) for proton-irradiated silicon.
 
-    defects = []
-    defects.append({"name" : "E30K", "type" : "donor", "E_t_ev" : 0.56-0.1,   "g_int" : 0.0497, "sigma_n_irr" : 2.300e-14, "sigma_p_irr" : 2.920e-16,})
-    defects.append({"name" : "V3", "type" : "acceptor",   "E_t_ev" : 0.56-0.458, "g_int" : 0.6447, "sigma_n_irr" : 2.551e-14, "sigma_p_irr" : 1.511e-13,})
-    defects.append({"name" : "Ip", "type" : "acceptor",   "E_t_ev" : 0.56-0.545, "g_int" : 0.4335, "sigma_n_irr" : 4.478e-15, "sigma_p_irr" : 6.709e-15,})
-    defects.append({"name" : "H220", "type" : "donor", "E_t_ev" : -0.56+0.48, "g_int" : 0.5978, "sigma_n_irr" : 4.166e-15, "sigma_p_irr" : 1.965e-16,})
-    defects.append({"name" : "CiOi", "type" : "donor", "E_t_ev" : -0.56+0.36, "g_int" : 0.3780, "sigma_n_irr" : 3.230e-17, "sigma_p_irr" : 2.036e-14,})
-
-    return defects
+    Source: J. Schwandt et al., 2018 IEEE NSS/MIC,
+    doi:10.1109/NSSMIC.2018.8824412, arXiv:1904.10234.
+    """
+    return [
+        {"name": "E30K", "type": "donor", "band_edge": "Ec", "depth_ev": 0.100, "g_int": 0.0497, "sigma_n_irr": 2.300e-14, "sigma_p_irr": 2.920e-16},
+        {"name": "V3", "type": "acceptor", "band_edge": "Ec", "depth_ev": 0.458, "g_int": 0.6447, "sigma_n_irr": 2.551e-14, "sigma_p_irr": 1.511e-13},
+        {"name": "Ip", "type": "acceptor", "band_edge": "Ec", "depth_ev": 0.545, "g_int": 0.4335, "sigma_n_irr": 4.478e-15, "sigma_p_irr": 6.709e-15},
+        {"name": "H220", "type": "donor", "band_edge": "Ev", "depth_ev": 0.480, "g_int": 0.5978, "sigma_n_irr": 4.166e-15, "sigma_p_irr": 1.965e-16},
+        {"name": "CiOi", "type": "donor", "band_edge": "Ev", "depth_ev": 0.360, "g_int": 0.3780, "sigma_n_irr": 3.230e-17, "sigma_p_irr": 2.036e-14},
+    ]
 
 def CreateIntrinsicModel_SiCCommonDefect(device, region):
     """

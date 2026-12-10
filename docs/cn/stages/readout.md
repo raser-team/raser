@@ -58,9 +58,11 @@ raser rdo work/my-PiN/signal -s 2 --seed 1
 
 ### 画原理图和冲击响应
 
-`raser readout --draw <对象>` 画本环节的对象：前端电路的原理图和冲击响应。前端电路图和冲击响应只取决于电路和它的参数，是资产，放在 `work/<电路名>/` 下，被各实验的 `readout` 引用。
+`raser readout --draw schematic [<实验文件夹>]` 画放大器链上各部件的原理图，`raser readout --draw impulse_response [<实验文件夹>]` 画放大器链对 $1\ \text{fC}$ 冲击的输出电压：在第一个时间箱置入非零电流，经 `spice.solve` 的箱中心 PWL 电流源在链输入端注入底宽 $20\ \text{ps}$、峰值 $100\ \mu\text{A}$、面积为 $1\ \text{fC}$ 的对称三角电流脉冲，时间箱宽 $10\ \text{ps}$、共 $2000$ 箱，不加噪声。放大器链取实验文件夹 `config.json` 里的 `readout.amplifier`，没写时报错退出；省略实验文件夹时的规则同其他环节命令（见 [命令行接口](../cli.md)）。图存进 `work/afe/<链名>/plots/`：只取决于放大器链的 `schematic.png` 和输入端只接 $0.001\ \text{pF}$（不接器件）的 `impulse_response.png`，以及 `impulse_response_<器件>.png`，在不接器件的那条旁边再画输入端接上该器件结电容（`Detector.capacitance`，优先取器件文件的 `capacitance_pF`，否则按平行板估算，见 [core/device.md](../core/device.md)）的一条；当 `det_model` 含 `3d`（不区分大小写）且器件文件未给出 `capacitance_pF` 时，`Detector.capacitance` 为 `None`，只画不接器件的那条。
 
-阻性层器件（器件文件有 `resistive_layer`）另有一个对象 `network`：`raser readout --draw network [路径]` 只解器件电路与 `readout.amplifier` 的放大器链，不读 `deposit` 和 `current` 的结果。冲击的位置是器件上的一个点，用几何坐标 $(x, y)$ 给出，单位 $\mu\text{m}$，坐标系与 `current` 相同（$0 \le x \le l_x$，$0 \le y \le l_y$）；条形器件只用 $x$。$1\ \text{fC}$ 的电荷在第一个时间箱里以矩形电流脉冲注入这一点，按它到相邻 RC 格点中心的距离线性分给这些 RC 格点的节点；时间箱宽 $10\ \text{ps}$、共 $2000$ 箱；方阻取 `readout.sheet_resistance`，没有时取器件文件。给出 `--at <x>,<y>` 时冲击这一点，`network_waveforms.png` 画每个读出电极（条或焊盘）的输出波形；不给时沿 $x$ 以 RC 格点宽度为步长扫过器件中线（$y = l_y/2$），`network_waveforms.png` 画扫描中点那一个冲击点的波形，另画 `network_sharing.png`：各读出电极的波形幅度和波形积分随冲击点 $x$ 的曲线。两种情形都画 `network_schematic.png`：器件网络的电路图，标上各元件的数值。
+阻性层器件（器件文件有 `resistive_layer`）另有一个对象 `network`：`raser readout --draw network [路径]` 只解器件电路与 `readout.amplifier` 的放大器链，不读 `deposit` 和 `current` 的结果。冲击的位置是器件上的一个点，用几何坐标 $(x, y)$ 给出，单位 $\mu\text{m}$，坐标系与 `current` 相同（$0 \le x \le l_x$，$0 \le y \le l_y$）；条形器件只用 $x$。$1\ \text{fC}$ 的电荷在第一个时间箱里以矩形电流脉冲注入这一点，按它到相邻 RC 格点中心的距离线性分给这些 RC 格点的节点；时间箱宽 $10\ \text{ps}$、共 $2000$ 箱；方阻取 `readout.sheet_resistance`，没有时取器件文件。给出 `--at <x>,<y>` 时冲击这一点，`network_waveforms.png` 画每个读出电极（条或焊盘）的输出波形；不给时沿 $x$ 以 RC 格点宽度为步长扫过器件中线（$y = l_y/2$），`network_waveforms.png` 画扫描中点那一个冲击点的波形，另画 `network_sharing.png`：各读出电极的波形幅度和波形积分随冲击点 $x$ 的曲线。两种情形都画 `network_layout.png`：按真实物理坐标（$\mu\text{m}$）画器件外框、RC 格点网格、读出条或焊盘、接地接触，并在图右侧图例下方以 10 pt 注记方阻、耦合介质与网格规格（图上不写总标题，符合 [出图](../supports/figures.md)）；单点模式在图上标出冲击点，扫描模式画出中线扫描路径。两种情形也都画 `network_schematic.png`：器件网络的电路图，标上各元件的数值；RC 格点数或元件数超过阈值时打印一行 `INFO` 并跳过这张图，只保留 `network_layout.png`。
+
+`--draw` 接受 `schematic`、`impulse_response`、`network`；`--at` 只与 `--draw network` 连用；仿真链专用运行参数（`--scan`、`-b/--batch`、`--dry-run`、`-t/--test`、`-s/--jobs`、`--seed`、`--same-seeds`、`-mem`、`-g4_vis`）传入 `--draw network` 时直接拒绝而不静默忽略。冲击点解析为 1 个或 2 个有限浮点数，多于 2 个、空值、`NaN` 或 `Inf` 都报错；点落在 RC 格点范围之外时按 `shares` 的报错写明越界坐标与阵列范围。实验文件夹的 `config.json` 给出器件与 `readout.amplifier` 等设置（支持 `readout.amplifier` 字典内的元件值覆盖，但不接受 `field.device` 覆盖），命令行用 `--set field.voltage=...`、`--set field.irradiation_flux=...`、`--set field.mode=...`、`--set readout.amplifier=...`、`--set readout.amplifier.<级>.<元件>=...`、`--set readout.sheet_resistance=...` 覆盖；以器件名、含 `device.json` 的器件项目目录或器件 JSON 文件为目标时读取 `<器件 project>/signal/config.json`，没有它时用 `--set readout.amplifier=<链名>` 给出放大器链；项目目录没有 `device.json` 而有 `signal/config.json` 时（如 `raser new --from HEPHY-SiC-AC-LGAD` 复制出的项目），按其 `signal` 实验文件夹解析，与直接给 `signal` 子目录得到同一器件、放大器链与 project。实验文件夹 `config.json` 的 `workflow`（缺省 `"signal"`）不是已注册的工作流时报错，与 `raser readout <实验文件夹>` 一致；按 `signal` 解析项目目录时，由 `workflow` 得到的 project 不是该项目目录本身也报错，节点不会写到项目目录之外。实验文件夹的 project 与主链一致（取实验目录的父级），产物写在 `<project>/network/<节点号>/`，同参数的再次运行在节点有 `network.h5` 且 `plots/` 下有该模式应有的全部图（`network_layout`、`network_waveforms` 与扫描时 `network_sharing` 的 `.png` 和 `.pdf`，电路未超原理图上限时的 `network_schematic.png`）时复用该节点；缺任一张时从 `network.h5` 把全部图画进 `plots.part/`，核对齐全后先把旧 `plots/` 移到 `plots.old/`、再把 `plots.part/` 换成 `plots/`，最后删去 `plots.old/`。画图或核对失败时旧 `plots/` 原样保留；换入失败时把 `plots.old/` 换回 `plots/`；中断后遗留的 `plots.old/` 在下次运行时、判断能否复用节点之前，于 `plots/` 不在时换回、在时删去，遗留的 `plots.part/` 同时删去；恢复后图已齐全的节点直接复用，不再重画。
 
 ## 规则
 
@@ -70,6 +72,8 @@ raser rdo work/my-PiN/signal -s 2 --seed 1
 | --- | --- | --- | --- |
 | `STAGES["readout"]` | `("rdo", "the waveforms of the electronics, after all before them", ...)` | 无 | `src/raser/stages/stage_commands.py`：`raser readout` 的短命令、帮助说明与参数挂载函数 |
 | `PART_EDGE` | `1e-3` | 无量纲 | `src/raser/core/readout/job.py`：`write_waveforms` 保存输出通道、以及条形行局部电路扩展收敛判定用的相对最大电压摆幅阈值 |
+| `NETWORK_DT_S`, `NETWORK_BINS`, `NETWORK_CHARGE_C` | `10e-12`, `2000`, `1e-15` | $\text{s}$, 箱, $\text{C}$ | `src/raser/stages/readout.py`：`--draw network` 的时间箱宽度、箱数与注入电荷量 |
+| `MAX_SCHEMATIC_1D_NODES`, `MAX_SCHEMATIC_2D_NODES`, `MAX_SCHEMATIC_ELEMENTS` | `40`, `16`, `80` | 个 | `src/raser/core/readout/draw_network.py`：绘制 `network_schematic.png` 的 RC 格点数（一维条阵、二维网格）与元件数上限，超过时打印 `INFO` 并跳过 |
 
 ### 环节命令的解析与启动（`stage_commands.run`）
 
@@ -219,7 +223,7 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
 
 ### 源文件分工
 
-- `src/raser/stages/readout.py`：`waveforms(kwargs, position=None)` 做多位置预检，构造 `Detector` 与电极名，按有无 `resistive_layer` 组装器件等效电路，加载前端子电路链，判定脉冲方向并调用 `write_waveforms`。
+- `src/raser/stages/readout.py`：`waveforms(kwargs, position=None)` 做多位置预检，构造 `Detector` 与电极名，按有无 `resistive_layer` 组装器件等效电路，加载前端子电路链，判定脉冲方向并调用 `write_waveforms`；`draw_network(kwargs)` 解析目标与 `--set` 覆盖，组装阻性层电路与放大器链，解析冲击点或扫描线，解 `impulse_response` 并写出 `network.h5`、`node.json` 与各图。
 - `src/raser/stages/chain.py`：定义按需导入 `readout` 模块的入口 `_waveforms`。
 - `src/raser/stages/stage_commands.py`：注册各环节命令；解析目标实验，核对实验含目标环节，设截止环节并切入实验文件夹执行。
 - `src/raser/stages/files.py`：给出各环节在当前作业下的输入输出文件路径。
@@ -258,7 +262,10 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
 
 | 段.键 | 示例里的值 | 单位 | 含义 |
 | --- | --- | --- | --- |
-| `[路径]` | 当前文件夹 | 无 | 实验文件夹 |
+| `[路径]` | 当前文件夹 | 无 | 实验文件夹、器件项目目录，或一个器件名或器件文件。省略路径时，`--draw network` 使用当前目录，其余模式要求当前目录有 `config.json` |
+| `--draw network` | 无（不画） | 无 | 绘制阻性层器件的冲激响应、俯视布局和小型网络的电路图 |
+| `--at <x,y>` | 无（沿中线扫描） | $\mu\text{m}$ | `--draw network` 的冲击点，2 个有限浮点数为 $(x, y)$，1 个为 $x$ 且 $y = l_y/2$；非数字、空值、多于 2 个或 `NaN`/`Inf` 报错，落在 RC 格点范围外报错；只与 `--draw network` 连用 |
+| `--set <地址>=<值>` | 无（读取实验设置） | 随设置而定 | 只覆盖本次 `--draw network` 的设置，可重复传入 |
 | `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | 无 | 以 `"+"` 连接的 `readout/<名称>.cir` 子电路链，前几项是双端口放大级，末项是单端口负载 |
 | `readout.sheet_resistance` | `null`（取器件文件里阻性层的方块电阻） | $\Omega$ | 覆盖阻性层器件的方阻；对常规器件给出会抛出 `ValueError` |
 | `readout.cable` | `null`（不接线缆） | 无 | 读出线缆组件槽位：填线缆组件名（如 `"Belden8259"`）或含 `name` 与 `length_m` 的对象；显式写 `null` 时不接线缆 |
@@ -296,4 +303,4 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
 
 - **写：`nodes/readout/<节点号>/node.json`**。记下本节点的输入，以及代码版本、运行环境和运行状态。
 - **写：`points.json` 与 `points/<点名>/readout/<作业号>`**。参数表记各点 `readout` 用的节点号；视图软链接指向该节点。
-- **写：`<器件 project>/network/<节点号>/`**（只在 `--draw network` 时）。`network.h5`、`node.json`，以及 `plots/` 下的 `network_schematic.png`、`network_waveforms.png` 和扫描时的 `network_sharing.png`；`network.h5` 的属性 `dt`（$\text{s}$）、`charge`（$\text{C}$）、`electrodes` 与 `device_circuit`，数据集 `point` 形状为 `(points, 2)`，单位 $\mu\text{m}$，是各冲击点的 $(x, y)$，数据集 `voltage` 形状为 `(points, outputs, bins)`，单位 $\text{V}$，是冲击各点时各读出电极在时间箱中心的输出电压。
+- **写：`<器件 project>/network/<节点号>/`**（只在 `--draw network` 时）。`network.h5`、`node.json`，以及 `plots/` 下的 `network_layout.png`（与 `.pdf`）、`network_waveforms.png`（与 `.pdf`）和扫描时的 `network_sharing.png`（与 `.pdf`），小网络的 `network_schematic.png`；`network.h5` 的属性 `dt`（$\text{s}$）、`charge`（$\text{C}$）、`electrodes` 与 `device_circuit`，数据集 `point` 形状为 `(points, 2)`，单位 $\mu\text{m}$，是各冲击点的 $(x, y)$，数据集 `voltage` 形状为 `(points, outputs, bins)`，单位 $\text{V}$，是冲击各点时各读出电极在时间箱中心的输出电压。

@@ -484,3 +484,58 @@ def test_removed_cli_flags_exit_with_argparse_error_and_leave_config_unchanged(
 
     assert stopped.value.code == 2
     assert (experiment / "config.json").read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        (["-b", "model", "--draw", "Si"], "raser model: does not support -b/--batch"),
+        (["-t", "model", "--draw", "Si"], "raser model: does not support -t/--test"),
+        (
+            ["-b", "device", "--draw", "HPK-Si-PiN"],
+            "raser device: does not support -b/--batch",
+        ),
+        (
+            ["-b", "-t", "device", "--draw", "HPK-Si-PiN"],
+            "raser device: does not support -b/--batch, -t/--test",
+        ),
+        (
+            ["-b", "field", "--draw", "HPK-Si-PiN"],
+            "raser field --draw: does not support -b/--batch",
+        ),
+        (
+            ["field", "--draw", "HPK-Si-PiN", "--dry-run"],
+            "raser field --draw: does not support --dry-run",
+        ),
+        (
+            ["-b", "-t", "field", "--draw", "HPK-Si-PiN"],
+            "raser field --draw: does not support -b/--batch, -t/--test, --dry-run",
+        ),
+        (
+            ["-b", "-t", "readout", "--draw", "schematic"],
+            "raser readout --draw: does not support -b/--batch, -t/--test, --dry-run",
+        ),
+        (
+            ["readout", "--draw", "schematic", "--dry-run"],
+            "raser readout --draw: does not support --dry-run",
+        ),
+        (
+            ["rdo", "--draw", "impulse_response", "-b"],
+            "raser readout --draw: does not support -b/--batch",
+        ),
+    ],
+)
+def test_draw_commands_reject_batch_and_dry_run_options(
+    work_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    argv: list[str],
+    expected: str,
+) -> None:
+    work_root.mkdir(parents=True, exist_ok=True)
+    monkeypatch.chdir(work_root)
+
+    with pytest.raises(SystemExit) as caught:
+        main(argv)
+
+    assert str(caught.value) == expected
+    assert not list(work_root.rglob("*.png"))

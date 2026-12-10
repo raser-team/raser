@@ -171,7 +171,9 @@ def _ramp_on_a_line(monkeypatch: pytest.MonkeyPatch, fails_at: float | None = No
     bias = {"value": 0.0}
     started: list[dict[str, list[float]]] = []
 
-    def solve(**_: Any) -> None:
+    def solve(*, type: str, **_: Any) -> None:
+        if type == "transient_dc":
+            raise RuntimeError("Convergence failure")
         started.append({name: list(values) for name, values in state.items()})
         if bias["value"] == fails_at:
             for name in state:
@@ -189,6 +191,7 @@ def _ramp_on_a_line(monkeypatch: pytest.MonkeyPatch, fails_at: float | None = No
     devsim = SimpleNamespace(
         error=RuntimeError,
         set_parameter=set_parameter,
+        circuit_alter=lambda **_: None,
         solve=solve,
         get_dimension=lambda **_: 1,
         get_contact_list=lambda **_: ["top", "bot"],
@@ -246,6 +249,195 @@ def test_the_try_after_a_failed_step_starts_from_the_solved_biases_again(
         "Electrons": [2.0, 2.0, 2.0],
         "Holes": [2.0, 2.0, 2.0],
     }
+
+
+def _ramp_with_transient_retry(
+    monkeypatch: pytest.MonkeyPatch, failure: str | None = None
+):
+    """Record the actual potentials and carriers presented to each solver."""
+
+    def nodes_at(bias: float) -> dict[str, list[float]]:
+        return {
+            "Potential": [0.0, bias / 2, bias],
+            "Electrons": [10.0 + bias] * 3,
+            "Holes": [20.0 + bias] * 3,
+        }
+
+    state = nodes_at(0.0)
+    bias = 0.0
+    damping = "log_damp"
+    warmed = False
+    attempts: list[dict[str, Any]] = []
+    equation_updates: list[str] = []
+    circuit_changes: list[dict[str, Any]] = []
+
+    def set_parameter(*, value: float, **_: Any) -> None:
+        nonlocal bias
+        bias = value
+
+    def set_equation(*, variable_update: str, **_: Any) -> None:
+        nonlocal damping
+        damping = variable_update
+        equation_updates.append(damping)
+
+    def solve(*, type: str, tdelta: float | None = None, **_: Any) -> None:
+        nonlocal warmed
+        attempts.append(
+            {
+                "kind": type,
+                "bias": bias,
+                "damping": damping,
+                "tdelta": tdelta,
+                "nodes": {name: list(values) for name, values in state.items()},
+            }
+        )
+        if type == "transient_dc":
+            state.update(nodes_at(10.0))
+        elif type == "transient_bdf1":
+            state.update(nodes_at(20.0))
+            if failure == "bdf1":
+                raise RuntimeError("BDF1 produced a non-finite update")
+            warmed = True
+        else:
+            if bias == 3.0 and (not warmed or failure == "second_dc"):
+                state.update(nodes_at(30.0))
+                reason = "second DC" if warmed else "initial DC"
+                raise RuntimeError(f"Convergence failure in {reason}")
+            state.update(nodes_at(bias))
+
+    backend = SimpleNamespace(
+        error=RuntimeError,
+        set_parameter=set_parameter,
+        circuit_alter=lambda **kwargs: circuit_changes.append(kwargs),
+        solve=solve,
+        get_dimension=lambda **_: 1,
+        get_contact_list=lambda **_: ["top", "bot"],
+        get_contact_equation_list=lambda **_: (
+            "ElectronContinuityEquation",
+            "HoleContinuityEquation",
+        ),
+        get_contact_current=lambda **asked: 1.0 if asked["contact"] == "top" else -1.0,
+        get_node_model_values=lambda **asked: state[asked["name"]],
+        set_node_values=lambda **asked: state.update(
+            {asked["name"]: list(asked["values"])}
+        ),
+        get_equation_command=lambda **_: {"variable_update": damping},
+        equation=set_equation,
+        write_devices=lambda **_: None,
+    )
+    monkeypatch.setattr(loop_section, "devsim", backend)
+    monkeypatch.setattr(
+        loop_section.physics_drift_diffusion, "PrintCurrents", lambda **_: None
+    )
+    paras = {
+        "absolute_error_VoltageSteps": 1e20,
+        "relative_error_VoltageSteps": 1e-4,
+        "maximum_iterations_VoltageSteps": 100,
+    }
+    ramp = loop_section.loop_section(paras, "d", "r", None, False, "folder")
+    for bias_to_keep in (0.0, 1.0):
+        ramp.loop_solver("bot", bias_to_keep, area_factor=1.0, on_curve=False)
+    return ramp, attempts, equation_updates, circuit_changes
+
+
+def test_dc_retry_starts_from_the_saved_nodes_and_extrapolates_the_trial_potential(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ramp, attempts, equation_updates, circuit_changes = _ramp_with_transient_retry(
+        monkeypatch
+    )
+    ramp.loop_solver("bot", 3.0, area_factor=1.0)
+
+    history = next(attempt for attempt in attempts if attempt["kind"] == "transient_dc")
+    assert (history["bias"], history["damping"]) == (1.0, "log_damp")
+    assert history["nodes"] == {
+        "Potential": [0.0, 0.5, 1.0],
+        "Electrons": [11.0] * 3,
+        "Holes": [21.0] * 3,
+    }
+    steps = [attempt for attempt in attempts if attempt["kind"] == "transient_bdf1"]
+    assert [step["tdelta"] for step in steps] == [1e-13, 1e-11, 1e-9, 1e-7, 1e-5, 1e-3]
+    assert all((step["bias"], step["damping"]) == (3.0, "default") for step in steps)
+    assert steps[0]["nodes"] == {
+        "Potential": [0.0, 1.5, 3.0],
+        "Electrons": [11.0] * 3,
+        "Holes": [21.0] * 3,
+    }
+    assert (attempts[-1]["kind"], attempts[-1]["damping"]) == ("dc", "log_damp")
+    assert attempts[-1]["nodes"]["Electrons"] == [30.0] * 3
+    assert equation_updates == ["default", "log_damp"]
+    assert circuit_changes == []
+    assert ramp.get_voltage_values() == [3.0]
+    assert ramp.get_current_values() == [-2.0]
+
+
+def test_bdf1_error_restores_damping_and_propagates_the_initial_dc_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ramp, attempts, equation_updates, _ = _ramp_with_transient_retry(
+        monkeypatch, "bdf1"
+    )
+
+    with pytest.raises(
+        RuntimeError, match="Convergence failure in initial DC"
+    ) as failure:
+        ramp.loop_solver("bot", 3.0, area_factor=1.0)
+
+    assert str(failure.value.__cause__) == "BDF1 produced a non-finite update"
+    assert equation_updates == ["default", "log_damp"]
+    assert [bias for bias, _ in ramp.solved] == [0.0, 1.0]
+    assert ramp.solved[-1][1]["Electrons"].tolist() == [11.0] * 3
+    assert ramp.get_voltage_values() == []
+
+    ramp.loop_solver("bot", 2.0, area_factor=1.0)
+    assert (attempts[-1]["bias"], attempts[-1]["damping"]) == (2.0, "log_damp")
+    assert attempts[-1]["nodes"] == {
+        "Potential": [0.0, 1.0, 2.0],
+        "Electrons": [11.0] * 3,
+        "Holes": [21.0] * 3,
+    }
+    assert ramp.get_voltage_values() == [2.0]
+
+
+def test_second_dc_failure_allows_a_smaller_step_without_changing_the_circuit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ramp, attempts, _, circuit_changes = _ramp_with_transient_retry(
+        monkeypatch, "second_dc"
+    )
+
+    with pytest.raises(RuntimeError, match="Convergence failure in second DC"):
+        ramp.loop_solver("bot", 3.0, area_factor=1.0)
+
+    assert circuit_changes == []
+    assert [bias for bias, _ in ramp.solved] == [0.0, 1.0]
+    assert ramp.get_voltage_values() == []
+    ramp.loop_solver("bot", 2.0, area_factor=1.0)
+    assert attempts[-1]["nodes"] == {
+        "Potential": [0.0, 1.0, 2.0],
+        "Electrons": [11.0] * 3,
+        "Holes": [21.0] * 3,
+    }
+    assert ramp.get_voltage_values() == [2.0]
+
+
+def test_avalanche_scan_uses_dc_continuation_after_a_failed_step(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ramp, attempts, equation_updates, circuit_changes = _ramp_with_transient_retry(monkeypatch)
+    monkeypatch.setattr(loop_section.initial, "PotentialOnlyInitialSolution", lambda **_: None)
+    monkeypatch.setattr(loop_section.initial, "DriftDiffusionInitialSolution", lambda **_: None)
+    monkeypatch.setattr(loop_section, "delete_init", lambda **_: None)
+    monkeypatch.setattr(ramp, "_initial_solve", lambda _: None)
+    ramp.initial_solver("bot", None, None, 0.0, "vanOverstraeten", None)
+
+    with pytest.raises(RuntimeError, match="Convergence failure in initial DC"):
+        ramp.loop_solver("bot", 3.0, area_factor=1.0)
+
+    assert [attempt["kind"] for attempt in attempts] == ["dc", "dc", "dc"]
+    assert equation_updates == []
+    assert circuit_changes == []
+    assert [bias for bias, _ in ramp.solved] == [0.0, 1.0]
 
 
 def test_field_solver_uses_enabled_avalanche_and_includes_final_bias() -> None:

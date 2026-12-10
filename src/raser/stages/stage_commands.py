@@ -18,8 +18,8 @@ from raser.lifecycle.workflow import of_run
 from raser.lifecycle.workflow import read_config
 from raser.lifecycle.workflow import run_arguments
 from raser.stages import chain
-from raser.supports.paths import project_root_context
 from raser.supports.paths import project_of
+from raser.supports.paths import project_root_context
 
 # stage -> its short command and what it does; its settings are in config.json
 STAGES = {
@@ -31,6 +31,18 @@ STAGES = {
     "reconstruction": ("reco", "every event of the waveforms as a row of its table, after all before them"),
     "analysis": ("ana", "the results of the points, after all before them"),
 }
+
+# Run options that belong to the simulation chain and are not accepted by `--draw network`.
+_DISALLOWED_DRAW_OPTIONS = (
+    ("batch", "-b/--batch", lambda v: bool(v)),
+    ("dry_run", "--dry-run", lambda v: bool(v)),
+    ("test", "-t/--test", lambda v: bool(v)),
+    ("jobs", "-s/--jobs", lambda v: v is not None),
+    ("seed", "--seed", lambda v: v is not None),
+    ("mem", "-mem", lambda v: v is not None and v != 1),
+    ("g4_vis", "-g4_vis", lambda v: bool(v)),
+    ("run_job", "--run-job", lambda v: v is not None),
+)
 
 
 def _experiment(target):
@@ -50,8 +62,57 @@ def _experiment(target):
     return project_of(target) / "signal", ["signal"], target
 
 
+def _reject_chain_options(kwargs):
+    """Refuse simulation-chain run options passed to `--draw network` instead
+    of silently ignoring them."""
+    given = [
+        flag
+        for key, flag, active in _DISALLOWED_DRAW_OPTIONS
+        if active(kwargs.get(key))
+    ]
+    if given:
+        joined = ", ".join(given)
+        raise SystemExit(
+            f"--draw network does not take {joined}; pass only [path], --at and --set"
+        )
+
+
 def run(stage, kwargs):
-    folder, words, device = _experiment(kwargs["target"])
+    target = kwargs["target"]
+    draw = kwargs.get("draw") if stage == "readout" else None
+    if stage == "readout":
+        if kwargs.get("at") is not None and draw != "network":
+            raise SystemExit("--at can only be used with --draw network")
+        if kwargs.get("set") and draw != "network":
+            raise SystemExit("--set can only be used with --draw network")
+        if draw == "network":
+            _reject_chain_options(kwargs)
+            from raser.stages import readout
+
+            return readout.draw_network({**kwargs, "target": target or "."})
+    if draw:
+        flags = [
+            f
+            for f, on in (("-b/--batch", kwargs.get("batch")), ("-t/--test", kwargs.get("test")), ("--dry-run", kwargs.get("dry_run")))
+            if on
+        ]
+        if flags:
+            raise SystemExit(f"raser readout --draw: does not support {', '.join(flags)}")
+    if target is None:
+        if not (Path.cwd() / "config.json").is_file():
+            raise SystemExit(
+                f"raser {stage}: give an experiment folder or a device, "
+                "or run in an experiment folder with config.json"
+            )
+        target = "."
+    folder, words, device = _experiment(target)
+    project = folder.parents[len(words) - 1]
+    components = kwargs["_components_of"][words[0]]
+    if draw:
+        from raser.stages import readout
+
+        with project_root_context(project, components):
+            return readout.draw(folder, device, kwargs)
     workflow = WORKFLOWS[" ".join(words)]
     # The stages this command runs: those its config.json chooses.
     config = read_config(workflow, folder)
@@ -63,15 +124,23 @@ def run(stage, kwargs):
             f"{folder}: the experiment {' '.join(words)} has no {stage} slice; its slices: {names}"
         )
     # Its files are found as its own command finds them; the jobs are its own.
-    project = folder.parents[len(words) - 1]
     options = {**kwargs, "det_name": device, "until": stage, "_entry_command_prefix": (words[0],)}
     if (folder / "config.json").is_file():
         # A job on the cluster starts the command again from the experiment
         # folder: the target is written as the whole path.
         argv = kwargs.get("_argv") or []
-        options["_argv"] = [str(folder) if word == kwargs["target"] else word for word in argv]
+        if kwargs["target"] is not None:
+            options["_argv"] = [str(folder) if word == kwargs["target"] else word for word in argv]
+        else:
+            commands = {stage, STAGES[stage][0]}
+            at = next((index for index, word in enumerate(argv) if word in commands), None)
+            options["_argv"] = (
+                argv
+                if at is None
+                else [*argv[: at + 1], str(folder), *argv[at + 1 :]]
+            )
     here = os.getcwd()
-    with project_root_context(project, kwargs["_components_of"][words[0]]):
+    with project_root_context(project, components):
         if folder.is_dir():
             os.chdir(folder)  # the experiment of this folder, wherever it is
         try:
@@ -85,7 +154,30 @@ def register(subparsers):
         parser = subparsers.add_parser(
             stage, aliases=[short], help=f"stage: {does}, in an experiment or a device's signal"
         )
-        parser.add_argument("target", help="experiment folder, or a device for work/<device>/signal")
+        parser.add_argument(
+            "target",
+            nargs="?",
+            help="experiment folder, or a device for work/<device>/signal; defaults to "
+            "'.' when config.json is in the current folder",
+        )
         chain.run_arguments(parser)
         run_arguments(parser)
+        if stage == "readout":
+            parser.add_argument(
+                "--draw",
+                choices=("schematic", "impulse_response", "network"),
+                help="draw the amplifier chain's schematic or response to a 1 fC impulse, "
+                "or the device's resistive-layer network",
+            )
+            parser.add_argument(
+                "--at",
+                default=None,
+                help="impulse point x,y [um] (or x [um] for strips) for --draw network",
+            )
+            parser.add_argument(
+                "--set",
+                action="append",
+                metavar="ADDRESS=VALUE",
+                help="override a setting for --draw network",
+            )
         parser.set_defaults(_run=partial(run, stage))

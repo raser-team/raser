@@ -17,6 +17,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any
 
+from ..model.band_structure import BANDGAP_NARROWING, SLOTBOOM_MIN_TEMPERATURE_K
 from ..model.constants import VACUUM_PERMITTIVITY_F_PER_M
 from ..model.material import Material, RELATIVE_PERMITTIVITY
 from raser.supports.paths import component_file_path
@@ -140,6 +141,7 @@ class Detector:
     y_ele_num: int
     p_x: float
     p_y: float
+    bandgap_narrowing: str | None
 
     def __init__(self, device_name, device_dict=None):
         path = device_file(device_name)
@@ -236,6 +238,44 @@ class Detector:
                 raise ValueError("gain is enabled but {} has no avalanche model".format(self.material))
         else:
             self.avalanche_model = self.device_dict.get('avalanche_model')
+
+        has_bgn_key = "bandgap_narrowing" in self.device_dict
+        raw_bgn = self.device_dict.get("bandgap_narrowing")
+        known_bgn = {name for models in BANDGAP_NARROWING.values() for name in models}
+        if raw_bgn is not None and (not isinstance(raw_bgn, str) or raw_bgn not in known_bgn):
+            raise ValueError(
+                f"bandgap_narrowing must be null or one of {sorted(known_bgn)}, got {raw_bgn!r}"
+            )
+        if self.irradiation_model == "Schwandt":
+            if has_bgn_key and raw_bgn != "Slotboom":
+                raise ValueError(
+                    "irradiation_model 'Schwandt' requires bandgap_narrowing='Slotboom' "
+                    f"(explicit {raw_bgn!r} is not allowed)"
+                )
+            effective_bgn: str | None = "Slotboom"
+        else:
+            effective_bgn = raw_bgn
+        if effective_bgn is not None and effective_bgn not in BANDGAP_NARROWING.get(self.material, {}):
+            raise ValueError(
+                f"bandgap_narrowing {effective_bgn!r} is not supported for material {self.material!r}"
+            )
+        if effective_bgn == "Slotboom":
+            raw_temp = self.device_dict["temperature"]
+            if (
+                isinstance(raw_temp, bool)
+                or not isinstance(raw_temp, (int, float))
+                or not math.isfinite(raw_temp)
+            ):
+                raise ValueError(
+                    f"bandgap_narrowing 'Slotboom' requires a finite numeric temperature, got {raw_temp!r}"
+                )
+            temperature = float(raw_temp)
+            if temperature < SLOTBOOM_MIN_TEMPERATURE_K:
+                raise ValueError(
+                    f"bandgap_narrowing 'Slotboom' requires temperature >= {SLOTBOOM_MIN_TEMPERATURE_K} K "
+                    f"(Slotboom 1977 Eq. (1)), got {temperature} K"
+                )
+        self.bandgap_narrowing = effective_bgn
 
         if self.electrodes == 'pad':
             self.p_x = self.device_dict['l_x']
