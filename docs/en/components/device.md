@@ -159,7 +159,9 @@ Physical models are registered by name and selected by name in device files; eac
 
 ![HPK-Si-PiN doping profile along depth](../../images/field/doping-HPK-Si-PiN.png)
 
-Three-region depth doping profile of `HPK-Si-PiN`: `0–1 um` at the surface is an $n^+$ layer with `Donors` at $1.0\times 10^{19}\ \text{cm}^{-3}$, `1–50 um` is the active bulk with `Acceptors` at $5\times 10^{12}\ \text{cm}^{-3}$, and `50–151 um` is a $p^+$ substrate at $1.0\times 10^{18}\ \text{cm}^{-3}$ (`l_z = 50` `um` is the active layer thickness, while the `field` mesh extends to the back electrode at the bottom of the substrate).
+Three-region depth doping profile of `HPK-Si-PiN`: `0–1 um` at the surface is an $n^+$ layer with `Donors` at $1.0\times 10^{19}\ \text{cm}^{-3}$, `1–50 um` is the active bulk with `Acceptors` at $5\times 10^{12}\ \text{cm}^{-3}$, and `50–150 um` (the range shown) is a $p^+$ substrate at $1.0\times 10^{18}\ \text{cm}^{-3}$ (`l_z = 50` `um` is the active layer thickness, while the `field` mesh extends to the back electrode at `150 um`, the bottom of the substrate; the doping expression of the device file runs to `151 um`, and the part beyond the mesh is not drawn).
+
+Drawn by `raser field HPK-Si-PiN`: the `plots/doping.png` in the field node.
 
 ### `deposit` Stage (`stages/deposit`, `core/deposit`)
 

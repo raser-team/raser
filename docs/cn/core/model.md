@@ -389,6 +389,7 @@ SRH 复合率公式见文献 [1]（第 1.5.4 节）与原始文献 [14]，Hurkx 
 - `formula.py`：提供将 DEVSIM 表达式文本同时编译为 Python 求值函数与 DEVSIM 符号表达式字符串的 `Formula` 类，以及词法替换函数 `_substitute`、括号配对扫描函数 `_closing`、Python 三元表达式转换函数 `_python` 与 `ifelse` 条件内局部替换函数 `_substitute_in_conditions`。
 - `material.py`：定义静态相对介电常数字典 `RELATIVE_PERMITTIVITY`、碰撞电离模型注册表 `AVALANCHE_MODELS` 与 `Material` 类（含 `mat_database`、`cal_mobility`、`cal_coefficient`、`draw_velocity`），以及绘制 `"Si"`（$300\ \text{K}, 5\times 10^{12}\ \text{cm}^{-3}$）和 `"SiC"`（$300\ \text{K}, 5\times 10^{13}\ \text{cm}^{-3}$）漂移速度图的脚本入口 `main`。
 - `constants.py`：定义全包共用的 CODATA 2018 基本物理常数 `ELEMENTARY_CHARGE_C`、`BOLTZMANN_J_PER_K`、`BOLTZMANN_EV_PER_K`、`PLANCK_J_S`、`LIGHT_SPEED_M_S`、`ELECTRON_MASS_KG`、`VACUUM_PERMITTIVITY_F_PER_M` 与 `VACUUM_PERMITTIVITY_F_PER_CM`。
+- `draw.py`：`raser model --draw` 的入口；`drift_velocity` 算漂移速度，`ionization_coefficients` 按 `AVALANCHE_MODELS` 里该材料的每个模型算碰撞电离系数。
 - `mobility.py`：定义迁移率公式字典 `MOBILITY`，键为 `(材料, 模型名)`，值为电子与空穴各一个自变量为 `["T", "N", "E"]` 的 `Formula`。
 - `impact_ionization.py`：从 `constants.py` 导入玻尔兹曼常数 `BOLTZMANN_EV_PER_K`，并定义 4H-SiC 缺省晶向偏角 `OFF_AXIS_DEG`、硅的 van Overstraeten–de Man 与 Okuto–Crowell 碰撞电离公式字典 `VAN_OVERSTRAETEN`、`OKUTO`，4H-SiC 的 Thornber 参数集注册表 `THORNBER_PARAMETERS` 与其工厂函数 `thornber`（`THORNBER = thornber("Konstantinov")`），以及带缓存的 4H-SiC Hatakeyama 碰撞电离公式生成函数 `hatakeyama`。
 - `band_structure.py`：构建硅（Green 1990 有效态密度与热速度、Varshni/Thurmond 随温禁带、Slotboom 1976/1977 禁带变窄）、4H-SiC 与金刚石的能带公式字典 `BAND_STRUCTURE`、禁带变窄公式字典 `BANDGAP_NARROWING`、`SLOTBOOM_MIN_TEMPERATURE_K`、`slotboom_reference_shift_j` 与 `silicon_thermal_velocities`。
@@ -404,7 +405,7 @@ SRH 复合率公式见文献 [1]（第 1.5.4 节）与原始文献 [14]，Hurkx 
 
 ## 接口
 
-使用者在器件文件中能设并与本包模型相关的只有下表列出的键，其余全部模型参数（相对介电常数、有效质量、各迁移率模型系数、碰撞电离参数与 $4.0^\circ$ 偏轴角、能带参数、掺杂能级与简并度、SRH 寿命、TAT 特征场强 `F_gamma`）均写死在代码中；其中写入 DEVSIM 区域参数的副本可在场求解中被 `parameter` 键覆盖，一个器件文件只设一个（见上文内置常数）。命令行用 `raser model --draw <模型>` 绘制模型曲线（见 [命令行接口](../cli.md)）；场求解与载流子输运的命令行用法分别见 [../stages/field.md](../stages/field.md) 与 [../stages/current.md](../stages/current.md)。
+使用者在器件文件中能设并与本包模型相关的只有下表列出的键，其余全部模型参数（相对介电常数、有效质量、各材料缺省选用的迁移率模型及各模型系数、碰撞电离参数与 $4.0^\circ$ 偏轴角、能带参数、掺杂能级与简并度、SRH 寿命、TAT 特征场强 `F_gamma`）均写死在代码中；其中写入 DEVSIM 区域参数的副本可在场求解中被 `parameter` 键覆盖，一个器件文件只设一个（见上文内置常数）。命令行用 `raser model --draw <材料>` 绘制模型曲线（见 [命令行接口](../cli.md)）；场求解与载流子输运的命令行用法分别见 [../stages/field.md](../stages/field.md) 与 [../stages/current.md](../stages/current.md)。
 
 ### 器件文件读取的键
 
@@ -427,7 +428,7 @@ SRH 复合率公式见文献 [1]（第 1.5.4 节）与原始文献 [14]，Hurkx 
 
 ### 绘图输出
 
-命令行使用 `raser model --draw <模型>` 绘制迁移率、漂移速度、碰撞电离系数等物理模型随电场、温度或掺杂浓度的曲线（见 [命令行接口](../cli.md)）。在 Python 中也可调用 `Material(<材料名>).draw_velocity(temperature, Neff)`（例如 `Material("SiC").draw_velocity(300, 1e14)`），通过 [../supports/README.md](../supports/README.md) 的 `output(__file__, "model")` 在 `<项目根>/model/model/` 下生成漂移速度图；项目根取环境变量 `RASER_PROJECT_PATH`，未设时为当前目录：
+命令行使用 `raser model --draw <材料>`（`Si`、`SiC` 或 `Diamond`）在 `work/model/<材料>/plots/` 下画两张图（见 [命令行接口](../cli.md)）：`drift_velocity.png` 是该材料缺省迁移率模型给出的电子和空穴漂移速度 $E\,\mu(E)$ 随电场（$10^2$ 至 $10^6\ \text{V/cm}$，双对数）的曲线，温度取 $250$、$300$、$350\ \text{K}$，有效掺杂取 Si $10^{12}$、SiC $10^{14}$、Diamond $10^{12}\ \text{cm}^{-3}$；`ionization_coefficient.png` 是 $300\ \text{K}$ 下该材料每个碰撞电离模型（`AVALANCHE_MODELS`）的电子和空穴碰撞电离系数随电场（$10^5$ 至 $10^{6.5}\ \text{V/cm}$）的曲线，没有碰撞电离模型的材料（Diamond）不画这张。另有一条只供 Python 调用的路径，图名、位置和电场范围都与命令行不同： `Material(<材料名>).draw_velocity(temperature, Neff)`（例如 `Material("SiC").draw_velocity(300, 1e14)`），通过 [../supports/README.md](../supports/README.md) 的 `output(__file__, "model")` 在 `<项目根>/model/model/` 下生成漂移速度图；项目根取环境变量 `RASER_PROJECT_PATH`，未设时为当前目录：
 
 | 文件名 | 内容 | 单位 |
 | --- | --- | --- |

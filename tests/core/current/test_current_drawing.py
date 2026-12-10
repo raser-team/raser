@@ -4,6 +4,7 @@ import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
 import pytest
@@ -11,6 +12,7 @@ import pytest
 from raser.core.current.cal_current import write_induced_currents
 from raser.core.current.draw import ELECTRON_CHARGE
 from raser.core.current.draw import draw_currents
+from raser.core.current.draw_drift_path import draw_drift_path
 from raser.core.deposit.deposits import Deposits, EventDeposits, write_deposits
 from raser.core.model.constants import ELEMENTARY_CHARGE_C
 
@@ -147,3 +149,43 @@ def test_the_legend_leaves_the_top_to_a_curve_that_runs_along_it() -> None:
 
 def test_the_electron_charge_is_the_codata_2018_value() -> None:
     assert ELECTRON_CHARGE == ELEMENTARY_CHARGE_C
+
+
+def test_the_legend_of_the_drift_paths_lies_above_a_frame_the_paths_fill(monkeypatch, tmp_path) -> None:
+    pytest.importorskip("ROOT")
+    import ROOT
+
+    my_d = SimpleNamespace(l_x=100.0, l_y=100.0, l_z=50.0)
+    deposits = [(50.0, 50.0, 25.0 + 0.1 * k) for k in range(5)]
+    hole_paths = []
+    electron_paths = []
+    for x in np.linspace(0.0, 100.0, 41):
+        hole_paths.append([(x, 50.0, z, index) for index, z in enumerate(np.linspace(25.0, 50.0, 50))])
+        electron_paths.append([(x, 50.0, z, index) for index, z in enumerate(np.linspace(25.0, 0.0, 50))])
+    my_current = SimpleNamespace(
+        hole_system=SimpleNamespace(paths=hole_paths),
+        electron_system=SimpleNamespace(paths=electron_paths),
+    )
+    recorded: dict[str, Any] = {}
+
+    def record(canvas, folder, name, *suffixes):
+        pad = canvas.GetPad(2)
+        legends = [item for item in pad.GetListOfPrimitives() if isinstance(item, ROOT.TLegend)]
+        recorded["legends"] = len(legends)
+        recorded["margins"] = (pad.GetLeftMargin(), pad.GetRightMargin(), pad.GetTopMargin())
+        if legends:
+            legend = legends[0]
+            recorded["box"] = (legend.GetX1NDC(), legend.GetY1NDC(), legend.GetX2NDC(), legend.GetY2NDC())
+            recorded["entries"] = legend.GetListOfPrimitives().GetSize()
+        return tmp_path / "x.png"
+
+    monkeypatch.setattr("raser.supports.figures.save_canvas", record)
+
+    draw_drift_path(my_d, deposits, None, my_current, tmp_path, 1)
+
+    left, right, top = recorded["margins"]
+    x1, y1, x2, y2 = recorded["box"]
+    assert recorded["legends"] == 1
+    assert y1 >= 1 - top
+    assert left <= x1 and x2 <= 1 - right
+    assert recorded["entries"] == 3

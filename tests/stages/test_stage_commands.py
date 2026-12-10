@@ -132,6 +132,54 @@ def test_raser_field_on_an_experiment_solves_the_fields_its_points_need_and_runs
     assert sorted(path.name for path in experiment.iterdir()) == ["config.json"]
 
 
+def test_raser_field_in_an_experiment_folder_takes_that_folder_without_a_target(
+    work_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from raser.stages import field
+
+    started: list[float] = []
+    monkeypatch.setattr(field.SHARED, "ready", lambda options, files: None)
+    monkeypatch.setattr(field.SHARED, "start", lambda kwargs, options, files: started.append(options["field.voltage"]))
+    monkeypatch.setattr(jobs, "run_indexed_jobs", lambda *a, **k: pytest.fail("submitted"))
+    experiment = work_root / "HPK-Si-PiN" / "signal"
+    experiment.mkdir(parents=True)
+    (experiment / "config.json").write_text(json.dumps(_config(WORKFLOW, {"field.voltage": [100, 300]})))
+    monkeypatch.chdir(experiment)
+
+    assert main(["-b", "fld"]) == 0
+
+    assert sorted(started) == [100, 300]
+    assert sorted(path.name for path in experiment.iterdir()) == ["config.json"]
+
+
+def test_a_stage_command_in_an_experiment_folder_takes_that_folder_without_a_target(
+    work_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], signal_config
+) -> None:
+    monkeypatch.setattr(jobs, "run_indexed_jobs", lambda *a, **k: None)
+    experiment = work_root / "HPK-Si-PiN" / "signal"
+    signal_config(experiment, "HPK-Si-PiN")
+    monkeypatch.chdir(experiment)
+
+    assert main(["rdo", "--dry-run"]) == 0
+
+    assert _slices(capsys.readouterr().out) == ["deposit", "field", "current", "readout"]
+
+    assert main(["digi", "--dry-run"]) == 0
+
+    assert _slices(capsys.readouterr().out) == [
+        "deposit",
+        "field",
+        "current",
+        "readout",
+        "digitizer",
+    ]
+
+
+def test_a_stage_command_without_a_target_outside_an_experiment_names_both_ways(work_root: Path) -> None:
+    with pytest.raises(SystemExit, match="give an experiment folder or a device"):
+        main(["rdo", "--dry-run"])
+
+
 def test_raser_field_on_the_field_itself_names_its_device(work_root: Path) -> None:
     folder = work_root / "HPK-Si-PiN" / "field"
     folder.mkdir(parents=True)

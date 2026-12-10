@@ -15,8 +15,6 @@ When looking up a component, the project folder's own component takes priority; 
 
 ## Component File Contents
 
-Below are the verbatim `.cir` files and corresponding schematics for the three stages in the default front-end chain `SantaCruz+Gali52+Termination50`:
-
 ### `SantaCruz`
 
 ```spice
@@ -43,6 +41,8 @@ L2 8 7 2.2u
 
 Schematic of the `SantaCruz` amplifier stage: the signal travels from `in` through `C1` (`3.3 nF`) to the base of `x1`, and from the collector through `C5` (`3.3 nF`) to `out`; `R13` (`1 MOhm`) references the input to DC ground; `R1` (`475 Ohm`) in series with `R2` (`3 kOhm`) $\parallel$ `C2` (`3.3 nF`) connects the collector back to the base for transimpedance feedback; `VCC` (`2.25 V`) supplies power through `L2` (`2.2 uH`), `R3` (`63.7 Ohm`), and `L1` (`47 uH`), where `L1` blocks high-frequency signals from entering the supply and `C3` (`1 nF`), `C4` (`1 nF`), `C7` (`10 nF`), and `C8` (`10 nF`) provide decoupling; `x1` references the `BFR840L3RHESD` subcircuit and `.MODEL` definitions placed before the main subcircuit in the same file.
 
+Drawn by `raser readout --draw schematic <experiment folder>` with `readout.amplifier` set to `"SantaCruz"` in that experiment's `config.json`; the figure is written to `work/afe/SantaCruz/plots/schematic.png`.
+
 ### `Gali52`
 
 ```spice
@@ -61,6 +61,8 @@ Rout c out 50
 
 Schematic of the `Gali52` amplifier stage: `E1` is a voltage-controlled voltage source with inverting gain `-27.17` (after voltage division between the `50 Ohm` output resistance `Rout` and a `50 Ohm` load, the effective gain is `-13.585`, i.e., `22.66 dB`), `Rp` (`1 Ohm`) and `Cp` (`112.9 pF`) form a single-pole low-pass filter at $1/(2\pi R_p C_p) = 1.41\ \text{GHz}$, `E2` (gain `1`) buffers the signal before outputting through `Rout`, and both the input resistance `Rin` and output resistance `Rout` are `50 Ohm`.
 
+Drawn by `raser readout --draw schematic <experiment folder>` with `readout.amplifier` set to `"Gali52"` in that experiment's `config.json`; the figure is written to `work/afe/Gali52/plots/schematic.png`.
+
 ### `Termination50`
 
 ```spice
@@ -72,6 +74,8 @@ R1 in 0 50
 ![Termination50 schematic](../../images/readout/schematic-Termination50.png)
 
 Schematic of the `Termination50` termination load: a `50 Ohm` resistor `R1` to ground, serving as the final stage of the readout chain with only a single input port `in`.
+
+Drawn by `raser readout --draw schematic <experiment folder>` with `readout.amplifier` set to `"Termination50"` in that experiment's `config.json`; the figure is written to `work/afe/Termination50/plots/schematic.png`.
 
 ### `Belden8259`
 
@@ -252,6 +256,10 @@ The depletion-layer junction capacitance `Ctop_depleted` now connects between th
 
 Schematic of the `BroadBandCividec` amplifier stage: `Rbias` is the `1 MOhm` input DC bias resistor and `Cin` is the `1 nF` AC coupling capacitor; the `50 Ohm` input impedance is split into two parallel resistors—`Rn` (`325.4 Ohm`) generating thermal noise and noiseless `Rq` (`59.08 Ohm`, `noisy=0`)—so that the input current noise over the `2 GHz` single-pole bandwidth matches the manufacturer specification of `0.4 uA rms`; `E1` has gain `200` (halved to `100`, i.e., `40 dB`, by the `50 Ohm` output resistance `Rout` and `50 Ohm` load), and `Rp` (`1 Ohm`) with `Cp` (`79.58 pF`) sets the `2 GHz` single pole.
 
+Drawn by `raser readout --draw schematic <experiment folder>` with `readout.amplifier` set to `"BroadBandCividec"` in that experiment's `config.json`; the figure is written to `work/afe/BroadBandCividec/plots/schematic.png`.
+
 ![ChargeSensitiveCremat schematic](../../images/readout/schematic-ChargeSensitiveCremat.png)
 
 Schematic of the `ChargeSensitiveCremat` amplifier stage: `Cin` (`12.24 pF`) and the series equivalent input voltage-noise resistor `Rs` (`43.1 Ohm`) precede the first stage `E1` of inverting gain `-3000`, bridged by the `Cf` (`1.4 pF`) and `Rf` (`100 MOhm`) feedback loop and the noiseless pole `Rp` (`1 kOhm`, `noisy=0`), `Cp` (`401.3 pF`), followed by the second stage `E3` of gain `+2` and the `50 Ohm` output resistance `Rout`.
+
+Drawn by `raser readout --draw schematic <experiment folder>` with `readout.amplifier` set to `"ChargeSensitiveCremat"` in that experiment's `config.json`; the figure is written to `work/afe/ChargeSensitiveCremat/plots/schematic.png`.

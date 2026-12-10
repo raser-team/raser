@@ -56,11 +56,11 @@ $$P(t) = \frac{2\sqrt{\ln 2}}{\sqrt{\pi}\,\text{FWHM}_t}\exp\!\left(-\frac{4\ln 
 
 ### 代码执行步骤与内置常数
 
-单个 `tct` 扫描点的作业按以下顺序走完八个环节：
+当前实现中，单个 `tct` 扫描点的作业在已准备好的共享场之上按以下顺序运行 `current`、`readout` 两个切片（不含独立的 `deposit` 切片）：
 
-1. **检查与求解共享场（`field`）**：主命令在作业开始前检查 `<project>/field/` 下是否存在匹配当前器件、偏压 `voltage`（$\text{V}$）与辐照注量 `irradiation_flux`（$\text{cm}^{-2}$，$1\ \text{MeV}$ 中子等效注量）的场节点；未就绪则在作业开始前补算，存进 `<project>/field/nodes/<节点号>/`（写入期间带 `.part` 后缀，含 `node.json`）。
-2. **生成激光载流子群（`deposit`）**：`deposit` 环节按器件文件构造 `Detector`，按激光组件构造 `LaserInjection`，并打印一行所用激光的组件名、入射方向、波长和焦点位置（绝对坐标 $\mu\text{m}$ 与 `fx_rel`、`fy_rel`、`fz_rel`）。对生效的每种吸收机制（$\alpha \ne 0$ 时算单光子，`tech == "TPA"` 时加双光子），沿光路总长 $L$ 取 $\lceil 50 L / \min(L, l_R, 10^6/\alpha) \rceil + 1$ 个采样点梯形积分求出总对数 $N_{\text{tot}}$；将横截面按 `4` 个等份额同心环（归一化半径 $\rho_r = \sqrt{-\ln(1 - (r + 0.5)/4)/k}$，$r = 0, 1, 2, 3$，单光子 $k = 2$、双光子 $k = 4$）和 `8` 个等角扇区（$\phi_m = (m + 0.5)\pi/4$，$m = 0, \dots, 7$）切分为 `32` 个单元，沿光路按等份额切分为 $N_{\text{slab}} = \lceil \max(N_{\text{tot}} / \text{pairs\_per\_group},\, \text{groups}) / 32 \rceil$ 层，在每个位于器件横向边界内的单元中心放置一个携带 $N_{\text{tot}} / (32 N_{\text{slab}})$ 对电子-空穴、时刻为 `central_time`（$\text{s}$）的载流子群，经 `laser_deposits` 写入 `deposit` 节点的 `deposit.h5`，并在节点内绘制 `draw_nocarrier3D`、`draw_nocarrier2D` 初始载流子分布图。
-3. **无扩散漂移、脉冲卷积与画图（`current`）**：`current` 环节读取 `deposit` 节点的 `deposit.h5` 并加载共享场 `DevsimField`，在 `CalCurrentLaser`（`diffusion=False`）中完成全部载流子群的漂移、雪崩倍增与 Shockley-Ramo 感应电流分箱，再按单箱采样数 $S = \max(1, \lceil 20\,\Delta t_{\text{bin}} / \text{FWHM}_t \rceil)$ 算出式 (5) 的脉冲权重矩阵右乘电流波形，写入 `current` 节点的 `current.h5`，并在节点内绘制非零电极感应电流波形图。
+1. **准备共享场（`field`）**：作业不补算场。先运行 `raser field <器件>`（如 `raser field NJU-PiN`），把匹配当前器件、偏压 `voltage`（$\text{V}$）与辐照注量 `irradiation_flux`（$\text{cm}^{-2}$，$1\ \text{MeV}$ 中子等效注量）的场存进 `<project>/field/nodes/<节点号>/`（写入期间带 `.part` 后缀，含 `node.json`）；`current` 环节找不到这样的场节点时报错 ``no field of <器件> ready for this run: solve it with `raser field <器件>` ``。
+2. **生成激光载流子群（在 `current` 环节内）**：`current` 环节按器件文件构造 `Detector`，按激光组件构造 `LaserInjection`，并打印一行所用激光的组件名、入射方向、波长和焦点位置（绝对坐标 $\mu\text{m}$ 与 `fx_rel`、`fy_rel`、`fz_rel`）。对生效的每种吸收机制（$\alpha \ne 0$ 时算单光子，`tech == "TPA"` 时加双光子），沿光路总长 $L$ 取 $\lceil 50 L / \min(L, l_R, 10^6/\alpha) \rceil + 1$ 个采样点梯形积分求出总对数 $N_{\text{tot}}$；将横截面按 `4` 个等份额同心环（归一化半径 $\rho_r = \sqrt{-\ln(1 - (r + 0.5)/4)/k}$，$r = 0, 1, 2, 3$，单光子 $k = 2$、双光子 $k = 4$）和 `8` 个等角扇区（$\phi_m = (m + 0.5)\pi/4$，$m = 0, \dots, 7$）切分为 `32` 个单元，沿光路按等份额切分为 $N_{\text{slab}} = \lceil \max(N_{\text{tot}} / \text{pairs\_per\_group},\, \text{groups}) / 32 \rceil$ 层，在每个位于器件横向边界内的单元中心放置一个携带 $N_{\text{tot}} / (32 N_{\text{slab}})$ 对电子-空穴、时刻为 `central_time`（$\text{s}$）的载流子群，直接交给下一步漂移，不写 `deposit` 节点；漂移完成后在 `current` 节点的 `plots/` 里用 `draw_nocarrier3D`、`draw_nocarrier2D` 画初始载流子分布图。
+3. **无扩散漂移、脉冲卷积与画图（`current`）**：`current` 环节为这些载流子群加载共享场 `DevsimField`，在 `CalCurrentLaser`（`diffusion=False`）中完成全部载流子群的漂移、雪崩倍增与 Shockley-Ramo 感应电流分箱，再按单箱采样数 $S = \max(1, \lceil 20\,\Delta t_{\text{bin}} / \text{FWHM}_t \rceil)$ 算出式 (5) 的脉冲权重矩阵右乘电流波形，写入 `current` 节点的 `current.h5`，并在节点内绘制非零电极感应电流波形图。
 4. **前端电路读出（`readout`）**：`readout` 环节读取 `current` 节点的 `current.h5`，组装器件等效电路与 `amplifier` 子电路链，调用 `ngspice` 求解输出电压波形并按由作业种子派生的 `readout` 噪声种子叠加频域热噪声，写入 `readout` 节点的 `readout.h5`。
 5. **数字化与触发（`digitizer`、`trigger`）**：`digitizer` 按数字化器组件（默认 `MXR608A`）的模拟带宽、采样和量化（时钟相位与孔径抖动由作业种子派生的 `digitizer` 种子抽取）把模拟波形转为量化码写入 `digitizer` 节点的 `digitizer.h5`；`trigger` 按触发条件判定记录哪些事例，将被记录事例的事例号数据集 `event`（`int64`）写入 `trigger` 节点的 `trigger.h5`。
 6. **波形特征提取（`reconstruction`）**：`reconstruction` 环节读取 `digitizer.h5` 中被 `trigger.h5` 记录的事例，按 `lsb_V`、`offset_V` 把量化码换回电压（$\text{V}$），采样时刻为 `t0 + k·sampling_period`，扣除基线、翻正脉冲并提取幅度、定时量、面积与团簇特征，将找到种子的事例记为 `selected`，写入 `reconstruction` 节点的 `reconstruction.h5`。
@@ -83,9 +83,8 @@ $$P(t) = \frac{2\sqrt{\ln 2}}{\sqrt{\pi}\,\text{FWHM}_t}\exp\!\left(-\frac{4\ln 
 
 ### 环节
 
-- [`field`](../stages/field.md)：在 `<project>/field/nodes/<节点号>/` 下求解或复用被测器件在目标偏压与辐照注量下的电场、权重场与器件等效电路参数。
-- [`deposit`](../stages/deposit.md)：读取激光组件，按式 (1)–(4) 生成各焦点位置下激光注入的电子-空穴对载流子群，写入 `deposit.h5` 并绘制初始载流子分布图。
-- [`current`](../stages/current.md)：读取 `deposit.h5` 中的激光载流子群，在求解场中无扩散漂移并与激光高斯时间包络按式 (5) 卷积，写出 `current.h5` 与电流波形图。
+- [`field`](../stages/field.md)：由 `raser field <器件>` 预先在 `<project>/field/nodes/<节点号>/` 下求解或复用被测器件在目标偏压与辐照注量下的电场、权重场与器件等效电路参数。
+- [`current`](../stages/current.md)：读取激光组件，在环节内按式 (1)–(4) 生成激光载流子群并在求解场中无扩散漂移、与激光高斯时间包络按式 (5) 卷积，不写独立的 `deposit.h5`，直接写出 `current.h5`、初始载流子分布图与电流波形图。
 - [`readout`](../stages/readout.md)：将卷积后的感应电流送入器件等效电路与前端放大器链，用 `ngspice` 求解输出电压波形并叠加电路热噪声，写出 `readout.h5`。
 - [`digitizer`](../stages/digitizer.md)：按数字化器组件（默认 `MXR608A`）的模拟带宽、采样率与量化位数把模拟波形转为量化码数字波形，写出 `digitizer.h5`。
 - [`trigger`](../stages/trigger.md)：按触发条件判选被记录的事例，将事例号数据集 `event`（`int64`）写入 `trigger.h5`。
@@ -104,21 +103,24 @@ $$P(t) = \frac{2\sqrt{\ln 2}}{\sqrt{\pi}\,\text{FWHM}_t}\exp\!\left(-\frac{4\ln 
 
 `tct` 和 [`signal`](signal.md) 按扫描轴分界：扫的是激光相对器件的位置（`fx_rel`、`fy_rel`、`fz_rel`），用 `tct`；扫的是激光本身的性质（脉冲能量 `pulse_energy`、波长 `wavelength`）或器件的设置（偏压 `voltage`、辐照注量 `irradiation_flux`），用 [`signal`](signal.md)。
 
-对被测器件运行 `tct` 时，在 `config.json` 的 `deposit` 段里选定激光组件并把位置坐标写成列表作为扫描轴（例如在 `deposit.laser` 中设 `"name": "PIL037_top_SiC"`、`"fz_rel": [0.1, 0.3, 0.5, 0.7, 0.9]` 扫描激光焦点深度相对器件厚度的比例），然后运行：
+对被测器件运行 `tct` 时，先用 `raser field` 准备好匹配偏压与辐照注量的共享场，再在 `config.json` 的 `deposit` 段里选定激光组件并把位置坐标写成列表作为扫描轴（例如在 `deposit.laser` 中设 `"name": "PIL037_top_SiC"`、`"fz_rel": [0.1, 0.3, 0.5, 0.7, 0.9]` 扫描激光焦点深度相对器件厚度的比例），然后运行：
 
 ```bash
+raser field <器件>
 raser tct <器件>
+# 例如：
+raser field NJU-PiN
 raser tct NJU-PiN
 ```
 
-按 [架构总纲](../architecture.md#project) 的分段格式，实验文件夹 `<project>/tct/config.json` 的配置结构如下。下面只摘和本页有关的段；`examples/NJU-PiN/tct/config.json` 里八段都写全。
+按 [架构总纲](../architecture.md#project) 的分段格式，实验文件夹 `<project>/tct/config.json` 包含 `field`、`deposit`、`readout` 三个环节配置段。`examples/NJU-PiN/tct/config.json` 提供这三个配置段，其中 `deposit.laser` 写字符串 `"PIL037_top_SiC"`（不扫描），`field.voltage` 为 `null`（取器件文件 `NJU-PiN.json` 的默认偏压 `-500.0 V`，所以先运行不带 `-bias` 的 `raser field NJU-PiN` 解出的场正好匹配）。若打开深度扫描，可写成下例：
 
 ```json
 {
   "workflow": "tct",
   "device": "NJU-PiN",
   "field": {
-    "voltage": -500.0
+    "voltage": null
   },
   "deposit": {
     "laser": {
@@ -136,14 +138,14 @@ raser tct NJU-PiN
 
 `deposit` 段里的 `laser` 写成带 `name` 的对象时，`name` 选用激光组件，其余键覆盖这个组件文件里的同名键，和命令行的 `deposit.laser.fz_rel` 一一对应；只选组件、不改键时写成字符串 `"laser": "PIL037_top_SiC"`。
 
-使用者在 `tct` 中能设的配置键如下表（激光组件各键定义见 [能量沉积组件（`components/deposit`）](../components/deposit.md#激光与吸收系数表)，其余各环节设置写在各自的段里，见 [仿真链与环节入口（`stages`）](../stages/README.md)）。“示例里的值”是 `examples/NJU-PiN/tct/config.json` 写的值；`config.json` 缺了要用的键时报错，指出缺的“段.键”：
+使用者在 `tct` 中能设的配置键如下表（激光组件各键定义见 [能量沉积组件（`components/deposit`）](../components/deposit.md#激光与吸收系数表)，其余各环节设置写在各自的段里，见 [仿真链与环节入口（`stages`）](../stages/README.md)）。“示例里的值”取自 `examples/NJU-PiN/tct/config.json`（该示例不扫描，焦点坐标沿用激光组件 `PIL037_top_SiC` 默认值；括号内给出上例深度扫描写法）；`config.json` 缺了要用的键时报错，指出缺的“段.键”：
 
 | 段.键 | 示例里的值 | 单位 | 含义 |
 | --- | --- | --- | --- |
-| `deposit.laser` | `{"name": "PIL037_top_SiC", …}` | 无 | 激光组件名称或路径；写成带 `name` 的对象时其余键覆盖组件文件里的同名键 |
-| `deposit.laser.fx_rel` | `0.5` | 无量纲 | 激光焦点在器件 $x$ 方向的相对坐标，绝对位置 $x_{\text{focus}} = \text{fx\_rel}\cdot l_x$（$\mu\text{m}$） |
-| `deposit.laser.fy_rel` | `0.5` | 无量纲 | 激光焦点在器件 $y$ 方向的相对坐标，绝对位置 $y_{\text{focus}} = \text{fy\_rel}\cdot l_y$（$\mu\text{m}$） |
-| `deposit.laser.fz_rel` | `[0.1, 0.3, 0.5, 0.7, 0.9]`（扫描轴） | 无量纲 | 激光焦点在器件深度 $z$ 方向的相对坐标，绝对位置 $z_{\text{focus}} = \text{fz\_rel}\cdot l_z$（$\mu\text{m}$） |
+| `deposit.laser` | `"PIL037_top_SiC"`（扫描可写 `{"name": "PIL037_top_SiC", …}`） | 无 | 激光组件名称或路径；写成带 `name` 的对象时其余键覆盖组件文件里的同名键 |
+| `deposit.laser.fx_rel` | `0.5`（组件默认） | 无量纲 | 激光焦点在器件 $x$ 方向的相对坐标，绝对位置 $x_{\text{focus}} = \text{fx\_rel}\cdot l_x$（$\mu\text{m}$） |
+| `deposit.laser.fy_rel` | `0.5`（组件默认） | 无量纲 | 激光焦点在器件 $y$ 方向的相对坐标，绝对位置 $y_{\text{focus}} = \text{fy\_rel}\cdot l_y$（$\mu\text{m}$） |
+| `deposit.laser.fz_rel` | `0`（组件默认；扫描轴可写 `[0.1, 0.3, 0.5, 0.7, 0.9]`） | 无量纲 | 激光焦点在器件深度 $z$ 方向的相对坐标，绝对位置 $z_{\text{focus}} = \text{fz\_rel}\cdot l_z$（$\mu\text{m}$） |
 | `field.voltage` | `-500.0`（写 `null` 时取器件文件里的偏压） | $\text{V}$ | 被测器件反向偏置电压 |
 | `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | 无 | 以 `+` 连接的前端放大器与终端负载组件链 |
 | `readout.sheet_resistance` | `null`（取器件文件里阻性层的方块电阻） | $\Omega$ | 覆盖含 `resistive_layer` 器件的阻性层方阻 |
@@ -156,14 +158,13 @@ raser tct NJU-PiN
 
 ## 输出
 
-每个激光位置是一个扫描点，各环节结果和 [`signal`](signal.md) 一样存放在 `<project>/tct/` 下（见 [架构总纲](../architecture.md#结果)）：底层存放在 `<project>/tct/nodes/<环节>/<节点号>/`（内含该环节输出文件、本环节图像与 `node.json`；`deposit` 到 `reconstruction` 每个作业一个节点，`analysis` 每个扫描点一个节点），上层通过 `<project>/tct/points/<点名>/<环节>/<作业号>` 软链接视图（`points/<点名>/field`、`points/<点名>/analysis` 各是一个软链接）和 `<project>/tct/points.json` 访问，[`analysis`](../stages/analysis.md) 在各点 `analysis` 节点写出单点结果和分布图，并在 `<project>/tct/analysis/` 下写出跨焦点位置汇总表和收集电荷、信号随焦点位置变化的趋势图。器件共享场节点存放在 `<project>/field/nodes/<节点号>/` 下。
+每个激光位置是一个扫描点，各切片结果存放在 `<project>/tct/` 下（见 [架构总纲](../architecture.md#结果)）：底层存放在 `<project>/tct/nodes/<环节>/<节点号>/`（当前实现写出 `current` 与 `readout` 两个切片节点，不写独立的 `deposit` 节点；内含该环节输出文件、本环节图像与 `node.json`），上层通过 `<project>/tct/points/<点名>/<环节>/<作业号>` 软链接视图和 `<project>/tct/points.json` 访问。器件共享场节点存放在 `<project>/field/nodes/<节点号>/` 下。
 
 ### 数据文件
 
 | 路径 | 写出环节 | 内容与主要字段 | 单位 |
 | --- | --- | --- | --- |
-| `nodes/deposit/<节点号>/deposit.h5` | [`deposit`](../stages/deposit.md) | 激光注入载流子群（记录为事例 `event = 0`）：属性 `generated_events`、`recorded_events`、`emission_probability`（没有出射分布的源为 `1.0`）；数据集 `event`、`count`、`detector`、`x`/`y`/`z`、`x_start`/`y_start`/`z_start`、`t`、`t_fwhm`、`e`、`pairs` | 坐标 $\mu\text{m}$，时间 $\text{s}$，能量 $\text{MeV}$，`pairs` 为对 |
-| `nodes/current/<节点号>/current.h5` | [`current`](../stages/current.md) | 卷积脉冲时间包络后的感应电流文件：属性 `electrodes`、`dt`；数据集 `event`、`t0`、`count`、`pairs`、`sensitive_pairs`、`carriers_without_field`、`charge`、`stored`、`index`、`current` | `dt`、`t0` 为 $\text{s}$，`charge` 为 $\text{C}$，`current` 为 $\text{A}$，`pairs` 为对 |
+| `nodes/current/<节点号>/current.h5` | [`current`](../stages/current.md) | 激光载流子群漂移并卷积脉冲时间包络后的感应电流文件：属性 `electrodes`、`dt`；数据集 `event`、`t0`、`count`、`pairs`、`sensitive_pairs`、`carriers_without_field`、`charge`、`stored`、`index`、`current` | `dt`、`t0` 为 $\text{s}$，`charge` 为 $\text{C}$，`current` 为 $\text{A}$，`pairs` 为对 |
 | `nodes/readout/<节点号>/readout.h5` | [`readout`](../stages/readout.md) | 经器件等效电路与前端放大器链求解的输出电压波形：属性 `electrodes`、`dt`、`pulse_edge`、`device_circuit`；数据集 `event`、`t0`、`count`、`stored`、`index`、`voltage` | `dt`、`t0` 为 $\text{s}$，`voltage` 为 $\text{V}$ |
 | `nodes/digitizer/<节点号>/digitizer.h5` | [`digitizer`](../stages/digitizer.md) | 数字化量化码波形：属性 `electrodes`、`sampling_period`、`lsb_V`、`offset_V`、`bits`、`pulse_edge`、`device`；数据集 `event`、`t0`、`count`、`stored`、`index`、`clipped`、`code`（`int16`） | `sampling_period`、`t0` 为 $\text{s}$，`lsb_V`、`offset_V` 为 $\text{V}$，`bits` 为位，`code` 无量纲 |
 | `nodes/trigger/<节点号>/trigger.h5` | [`trigger`](../stages/trigger.md) | 触发记录事例：数据集 `event`（`int64`，被记录事例的事例号） | 无量纲 |
@@ -175,15 +176,19 @@ raser tct NJU-PiN
 
 | 路径 | 写出环节 / 函数 | 内容 | 坐标与物理量单位 |
 | --- | --- | --- | --- |
-| `nodes/deposit/<节点号>/plots/pair_density_3d.png`、`.pdf`、`.root` | [`deposit`](../stages/deposit.md)（`LaserInjection.draw_nocarrier3D`） | 激光脉冲在器件内生成的初始电子-空穴对的三维体密度（`TH3D`，`50 × 50 × 50` 箱，按吸收公式在各箱中心算出，低于最大值 `10%` 的箱留空） | 三轴 `x [μm]`、`y [μm]`、`z [μm]`，箱内容为对每 $\mu\text{m}^3$ |
-| `nodes/deposit/<节点号>/plots/pair_density.png`、`.pdf`、`.root` | [`deposit`](../stages/deposit.md)（`LaserInjection.draw_nocarrier2D`） | $y = \text{fy\_rel}\cdot l_y$ 的 $x$-$z$ 面（过光轴）上初始电子-空穴对的体密度，按吸收公式在 `200 × 200` 网格上算出（`TH2D`，`COLZ` 色标） | 横轴 `x [μm]`，纵轴 `z [μm]`，色标 `Pair density [μm⁻³]` |
+| `nodes/current/<节点号>/plots/pair_density_3d.png`、`.pdf`、`.root` | [`current`](../stages/current.md)（`LaserInjection.draw_nocarrier3D`） | 激光脉冲在器件内生成的初始电子-空穴对的三维体密度（`TH3D`，`50 × 50 × 50` 箱，按吸收公式在各箱中心算出，低于最大值 `10%` 的箱留空） | 三轴 `x [μm]`、`y [μm]`、`z [μm]`，箱内容为对每 $\mu\text{m}^3$ |
+| `nodes/current/<节点号>/plots/pair_density.png`、`.pdf`、`.root` | [`current`](../stages/current.md)（`LaserInjection.draw_nocarrier2D`） | $y = \text{fy\_rel}\cdot l_y$ 的 $x$-$z$ 面（过光轴）上初始电子-空穴对的体密度，按吸收公式在 `200 × 200` 网格上算出（`TH2D`，`COLZ` 色标） | 横轴 `x [μm]`，纵轴 `z [μm]`，色标 `Pair density [μm⁻³]` |
 | `nodes/current/<节点号>/plots/current_0.png`, `.pdf`, `.root`（多个读出电极时为 `current_0_electrode_<k>`） | [`current`](../stages/current.md)（`draw_currents`） | 第 $k$ 号非零电流电极（从 `1` 起）经激光时间脉冲卷积后的 `electrons`、`holes`、`total`（开启雪崩时含 `gain electrons`、`gain holes`）感应电流波形 | 横轴 `Time [ns]`，纵轴 `Current [μA]` |
 | `analysis/trend.png`、`.pdf` | [`analysis`](../stages/analysis.md) | 跨焦点位置扫描的收集电荷与信号随焦点位置变化曲线 | 横轴相对焦点位置（无量纲），纵轴按对应物理量标注单位 |
 
 ![NJU-PiN 激光注入二维载流子分布](../../images/tct/carriers-2d-NJU-PiN.png)
 
-`NJU-PiN` 在顶面紫外激光 `PIL037_top_SiC` 照射下由 `draw_nocarrier2D` 输出的过光轴 $x$-$z$ 面上初始电子-空穴对的体密度。
+`NJU-PiN` 在顶面紫外激光 `PIL037_top_SiC` 照射下过光轴 $x$-$z$ 面上初始电子-空穴对的体密度：体密度主要集中于 `x = 2500 μm` 的光轴两侧约 `±20 μm` 并向两侧逐渐减小，沿 `z` 贯穿 `0–100 μm`，最大约 `4.6 μm⁻³`。
+
+图由 `raser field NJU-PiN` 求好场后运行 `raser tct NJU-PiN` 画出，是 `nodes/current/<节点号>/plots/pair_density.png`；示例不扫描，激光位置取 `PIL037_top_SiC` 文件里的 `fx_rel = 0.5`、`fy_rel = 0.5`、`fz_rel = 0`。
 
 ![NJU-PiN TCT 感应电流波形](../../images/tct/current-NJU-PiN.png)
 
-`NJU-PiN` 在 `tct` 测试中由 `write_laser_currents` 输出的读出电极电子分量、空穴分量与总感应电流波形。
+`NJU-PiN` 读出电极的电子分量、空穴分量与总感应电流，横轴 `Time [ns]`，纵轴 `Current [μA]`：总电流约 `1.05 ns` 达峰值约 `55 μA`，电子分量约 `1.9 ns` 收完，空穴分量拖尾到约 `3.8 ns`。
+
+图由同一次 `raser tct NJU-PiN` 画出，是 `nodes/current/<节点号>/plots/current_0.png`。

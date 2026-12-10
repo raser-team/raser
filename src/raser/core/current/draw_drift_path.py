@@ -10,10 +10,22 @@ from array import array
 
 import ROOT
 
-from raser.core.current.draw import _place_legend
 from raser.supports import figures
 
 ROOT.gROOT.SetBatch(True)
+
+
+def _legend_above_frame(pad, columns):
+    """A legend in the top margin of `pad`, above its plot frame, as wide as
+    the frame, its entries in `columns` columns: the paths may fill the
+    whole frame, and a legend inside it would cover some of them."""
+    top = 1 - pad.GetTopMargin()
+    legend = ROOT.TLegend(pad.GetLeftMargin(), top + 0.01, 1 - pad.GetRightMargin(), 0.99)
+    legend.SetNColumns(columns)
+    legend.SetFillStyle(0)
+    legend.SetBorderSize(0)
+    return legend
+
 
 def draw_drift_path(my_d, deposits, my_f, my_current, path, event):
     c1 = figures.canvas(columns=1, rows=2)
@@ -162,18 +174,13 @@ def draw_drift_path(my_d, deposits, my_f, my_current, path, event):
         del z_array[:]
     
     c1.cd(2)
-    ROOT.gPad.SetMargin(0.15, 0.1, 0.15, 0.05)
+    ROOT.gPad.SetMargin(0.15, 0.1, 0.15, 0.14)
     mg.GetXaxis().SetTitle(figures.label("x", "um", root=True))
     mg.GetYaxis().SetTitle(figures.label("z", "um", root=True))
     mg.GetXaxis().SetNdivisions(5)
     mg.GetYaxis().SetNdivisions(5)
     mg.Draw("APL")
     c1.Update()
-    
-    # 添加图例
-    legend = _place_legend(ROOT.gPad, [mg], 0.22, 0.18)
-    # the paths may leave no room: a white ground would hide some of them
-    legend.SetFillStyle(0)
     
     # 创建临时图形用于图例
     dummy_hole = ROOT.TGraph()
@@ -183,6 +190,11 @@ def draw_drift_path(my_d, deposits, my_f, my_current, path, event):
     dummy_particle = ROOT.TGraph()
     dummy_particle.SetMarkerColor(deposit_color)
     dummy_particle.SetMarkerStyle(20)
+
+    # 添加图例
+    legend = _legend_above_frame(
+        ROOT.gPad, 5 if hasattr(my_current, 'gain_current') and my_current.gain_current else 3
+    )
 
     legend.AddEntry(dummy_particle, "deposits", "p")
     legend.AddEntry(dummy_hole, "holes", "l")

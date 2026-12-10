@@ -99,6 +99,7 @@ A `Detector` instance provides the following on-demand properties and methods at
 
 - `__init__.py`: package docstring file.
 - `build_device.py`: implements device JSON path resolution `device_file`, JSON loader `device_json`, and the detector data structure `Detector` (including construction validation, electrode-layout properties `is_strip` and `is_pixel`, single-electrode area calculation `_readout_area_um2`, cached junction capacitance property `capacitance`, and external file resolution method `file`).
+- `draw.py`: the entry of `raser device --draw` and its two figures. `doping_at` evaluates the DEVSIM doping expressions of the device file on numpy arrays; it reads numbers, the four operations and powers, comparisons, `&&`, `||`, `!` and the functions `step`, `ifelse`, `exp`, `log`, `sqrt`, `abs`, `erf`, `erfc`, `min`, `max`, `pow`, and stops with an error naming any other name; `strip_bands_um` gives the lateral extent of the read-out electrodes, `doping_profile` and `doping_section` the profile along the depth and the section of one period, and `geometry` and `doping` draw.
 
 ### Core Data Structures
 
@@ -127,7 +128,7 @@ A `Detector` instance provides the following on-demand properties and methods at
 
 ## Interface
 
-Users can configure the device JSON keys listed in the tables below; vacuum permittivity `EPSILON_0_F_PER_M`, layout key constraints `LAYOUT_KEYS`, and unit conversion factors are hardcoded. `core/device` has no standalone command-line stage entry point and is invoked at the start of each simulation stage; see [../stages/field.md](../stages/field.md), [../stages/deposit.md](../stages/deposit.md), [../stages/current.md](../stages/current.md), and [../stages/readout.md](../stages/readout.md) for command-line usage.
+Users can configure the device JSON keys listed in the tables below; vacuum permittivity `EPSILON_0_F_PER_M`, layout key constraints `LAYOUT_KEYS`, and unit conversion factors are hardcoded. `core/device` has no standalone command-line stage entry point and is invoked at the start of each simulation stage; `raser device --draw <device>` only plots the device itself (see Plot outputs below); see [../stages/field.md](../stages/field.md), [../stages/deposit.md](../stages/deposit.md), [../stages/current.md](../stages/current.md), and [../stages/readout.md](../stages/readout.md) for command-line usage.
 
 ### Keys Read from the Device File
 
@@ -216,7 +217,9 @@ The device file has no `mesh` section: geometry (layer thicknesses, materials, a
 
 - **Input files**: UTF-8 encoded device JSON file (`<project>/device.json`, `components/device/<device_name>.json`, or an explicit path) and auxiliary files resolved through `Detector.file(name)`.
 - **Output files and datasets**: None. `core/device` only constructs `Detector` instances in memory and writes no disk data files, attributes, or datasets.
-- **Plot outputs**: None.
+- **Plot outputs**: `raser device --draw <device>` solves no field and draws two figures straight from the device file, into `work/<device>/plots/`:
+  - `geometry.png`: top view, the device outline and the read-out electrodes in the $x$-$y$ plane. The strips of a strip device are drawn as bands running through $y$, placed where the device file puts the read-out electrodes: the cells of each of the `strips` of `resistive_layer` when it has them, otherwise the `yl` to `yh` of the `2D_mesh` contacts listed in `read_out_contact`; a single read-out electrode repeats at every pitch; each pixel of a pixel device is drawn as a cell; both show the first $6$ periods only, with the electrode count and pitch in a small note at the upper left. A `pad` device is one electrode over its whole face, with its size in the same note. When the device file gives no lateral extent of the read-out electrodes (its mesh read from a TDR file or built by a gmsh script), the strips cannot be placed and `geometry.png` exits with an error.
+  - `doping.png`: the doping. A one-dimensional device shows `Donors` and `Acceptors` along the depth as two curves on a logarithmic axis; a standard two- or three-dimensional device shows the net doping $\operatorname{sign}(N_D-N_A)\log_{10}|N_D-N_A|$ (positive n-type, negative p-type) on a section of one electrode period in the lateral coordinate $x$ and the depth (x across, the depth downward from 0 at the top), the depth axis linear; a three-dimensional device is cut at the middle of the period of the other lateral coordinate; a lateral two-dimensional device (`mesh.plugin` is true, such as a column-electrode cell) shows the $x$-$y$ lateral section over one period ($x$ across, $y$ upward from 0 at the bottom). The doping is the device file's expressions evaluated at those points, without a mesh; any non-finite value (NaN or Inf) raises a `ValueError` naming the variable and the device.
 
 ## References
 

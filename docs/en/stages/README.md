@@ -71,7 +71,7 @@ raser readout examples/HPK-Si-PiN/signal
 
 Execution includes only the target stage and all upstream stages it reads directly or indirectly. Any upstream node with the same fingerprint is reused regardless of which scan point or run produced it; missing ones are computed first in chain order, and required fields are solved before jobs start. On multi-position experiments, a stage command runs all positions of that stage: for example, running `raser current` on `cflm` runs `deposit`, `field`, and `current` for all `24` positions. When the experiment class does not include the requested stage, the command exits with an error and lists the stages that the experiment has.
 
-`field` has no upstream stages, so `raser field [path]` simply solves the fields required by each device and scan point of the experiment. `raser <stage> --draw <object>` draws objects belonging to that stage, such as schematics and impulse responses for `readout`, or meshes and doping on mesh nodes for `field`.
+`field` has no upstream stages, so `raser field [path]` simply solves the fields required by each device and scan point of the experiment. `raser <stage> --draw <object>` draws objects belonging to that stage, such as schematics and impulse responses for `readout`, or the mesh of a device and the doping on its mesh nodes for `field`.
 
 ### Nodes, Views, and Reuse
 

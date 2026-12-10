@@ -1,8 +1,8 @@
 # Getting Started
 
-This page starts from installation, runs the `HPK-Si-PiN` example in one command, examines the result of each step in chain order, and then shows how to create your own project and change parameters.
-
 ## 1. Installation
+
+In a clean shell (such as a cluster login node) where `conda` is not on `PATH`, running the script directly exits with `Put conda on PATH or source its conda.sh before running this script.`; add `conda` to `PATH` or `source <conda>/etc/profile.d/conda.sh` first (for example, on the IHEP cluster run `source /cvmfs/common.ihep.ac.cn/software/anaconda/miniconda3-202505/etc/profile.d/conda.sh`), then run the installer:
 
 ```bash
 env/install_conda.sh
@@ -20,6 +20,8 @@ source env/setup_cvmfs.sh
 raser --version
 ```
 
+On a cluster, running the local script `source env/setup.sh` still lets `raser --version` print the version, but outputs `Warning from raser setup: put geant4-config on PATH, or set RASER_GEANT4_INSTALL, GEANT4_INSTALL, or GEANT4_DIR` (Geant4 is unavailable in that state); switching to `source env/setup_cvmfs.sh` (or setting `RASER_GEANT4_INSTALL` explicitly) eliminates this warning.
+
 ## 3. First Run
 
 ```bash
@@ -29,8 +31,6 @@ raser signal HPK-Si-PiN
 This simulates electrons emitted from an Sr90 radioactive source passing through `HPK-Si-PiN`: the electrons deposit charge in the device, the charge drifts to induce current, and the signal is amplified, sampled, triggered, and recorded, finally yielding the charge collection efficiency and the time resolution relative to the true time. All settings are written in `examples/HPK-Si-PiN/signal/config.json`, and the results are also stored under `examples/HPK-Si-PiN/`.
 
 ## 4. Results of Each Step in the Chain
-
-This command runs through all eight stages of the chain in order. Below we inspect what each step computes in the same order.
 
 ### 4.1 field
 
@@ -42,11 +42,11 @@ Dark current under reverse bias.
 
 ![HPK-Si-PiN CV curve](../images/field/cv-HPK-Si-PiN.png)
 
-Capacitance decreases with bias voltage and flattens out once the device is fully depleted.
+The left panel shows the capacitance $C$ and the right panel $1/C^2$ against reverse bias: capacitance decreases with bias voltage and flattens out once the device is fully depleted.
 
 ![HPK-Si-PiN 200 V 1D electric field profile](../images/field/efield-HPK-Si-PiN-200V.png)
 
-Electric field along the depth of the device at `200 V`.
+Electric field along the depth of the device at `200 V`: nonzero only in the `1–50 μm` sensitive region, trapezoidal, with a peak of about `42.5 kV/cm` at `1 μm`.
 
 ### 4.2 deposit and current
 
@@ -54,7 +54,7 @@ Electric field along the depth of the device at `200 V`.
 
 ![HPK-Si-PiN single-event carrier drift path](../images/current/drift-path-HPK-Si-PiN.png)
 
-Drift trajectories of electrons and holes in a single event.
+Drift trajectories of electrons and holes in a single event: the upper panel is the 3D view in `x/y/z [μm]`, the lower panel the projection on the `x–z` plane.
 
 ![HPK-Si-PiN single-event induced current](../images/current/event-HPK-Si-PiN.png)
 
@@ -66,7 +66,7 @@ Induced current on the readout electrode for the same event: electron component,
 
 ![SantaCruz amplifier schematic](../images/readout/schematic-SantaCruz.png)
 
-Amplifier noise is also computed in this step and superimposed on the output waveform.
+Amplifier noise is also computed in this step and superimposed on the output waveform. The single-stage SantaCruz schematic above is not produced by `raser signal`: make a separate copy with `raser new --from HPK-Si-PiN work/santacruz-schematic`, set `readout.amplifier` to `"SantaCruz"` there, and run `raser readout --draw schematic work/santacruz-schematic/signal`, which writes `work/afe/SantaCruz/plots/schematic.png` (keep the three-stage chain in Section 5's `work/my-PiN`, because readout simulation requires a terminal load at the end of the chain). Run directly on the example, `raser readout --draw schematic examples/HPK-Si-PiN/signal` draws the whole chain `SantaCruz+Gali52+Termination50` as three subcircuits side by side and writes `work/afe/SantaCruz+Gali52+Termination50/plots/schematic.png`.
 
 ### 4.4 digitizer
 
@@ -82,7 +82,7 @@ For each recorded event, `reconstruction` extracts these quantities from the wav
 
 ### 4.7 analysis
 
-`analysis` summarizes all events.
+`analysis` summarizes all events. The example runs `1` event per job by default, so the single-point run above only walks through the chain: the efficiency distribution needs at least `2` events and a timing fit at least `20` valid values, and a figure is skipped when its sample is short. The three figures below come from the two-point scan in [stages/analysis.md](stages/analysis.md#running): in the copy `work/my-PiN`, `field.voltage` set to `[100, 200]` and `deposit.events_per_job` to `50`, run with `raser signal my-PiN -s 2 --seed 1`, taken at the 200 V point.
 
 ![HPK-Si-PiN charge collection efficiency distribution](../images/analysis/efficiency-HPK-Si-PiN.png)
 
@@ -90,13 +90,13 @@ Distribution of charge collection efficiency; the dashed line is the mean.
 
 ![HPK-Si-PiN pulse amplitude distribution](../images/analysis/amplitude-HPK-Si-PiN.png)
 
-Pulse amplitude of recorded events; the dashed line is the amplitude threshold.
+Pulse amplitude of selected events; the dashed line is the amplitude threshold. The 200 V point has `100` events, of which `98` have their event IDs recorded by `trigger` and written into `reconstruction.h5` by `reconstruction`, and `65` are selected, so the legend reads `65 of 98 events`.
 
 ![HPK-Si-PiN time difference distribution and truncated Gaussian fit](../images/analysis/time-difference-HPK-Si-PiN.png)
 
 Difference between the times given by various timing methods and the true deposition time. Because simulation knows each event's true deposition time, time resolution can be computed this way; in an experiment the true time is unavailable, so measuring time resolution requires a reference device—see `timeres`.
 
-The results of each step are organized by scan point under `examples/HPK-Si-PiN/signal/points/<point>/<stage>/`, the statistics of each point and the three distributions above are in `points/<point>/analysis/` (the figures in `plots/` there; the point is named `default` when nothing is scanned), and the trend plots across points are placed under `examples/HPK-Si-PiN/signal/analysis/`; see [architecture.md](architecture.md#results) for how they are stored.
+For the first run, the results of each step are organized by scan point under `examples/HPK-Si-PiN/signal/points/<point>/<stage>/` (the point is named `default` when nothing is scanned), with per-point statistics under `points/<point>/analysis/`; the three distributions above come from the two-point scan copy at `work/my-PiN/signal/points/voltage_200/analysis/plots/`, and its cross-point trend plot lies in `work/my-PiN/signal/analysis/` (the cross-point result folder is created only once at least two scan points have finished `analysis`); see [architecture.md](architecture.md#results) for how they are stored.
 
 ## 5. Creating Your Own Project
 
@@ -107,28 +107,32 @@ raser new --from HPK-Si-PiN work/my-PiN
 raser signal my-PiN
 ```
 
-Results are stored in `work/my-PiN/signal/` (containing `points.json`, `nodes/`, `points/<point>/`, and `analysis/`), and the device field is stored in `work/my-PiN/field/`.
+After this single-point run, results are stored in `work/my-PiN/signal/` (containing `points.json`, `nodes/`, and `points/<point>/`; the cross-point result folder `work/my-PiN/signal/analysis/` is created only after the scan of Section 6, once at least two scan points have finished `analysis`), and the device field is stored in `work/my-PiN/field/`.
 
 ## 6. Changing Settings and Running Again
 
-Edit `work/my-PiN/signal/config.json` (for example, change `"voltage"` in the `"field"` section from `200.0` to `100.0`) and run `signal` again; new nodes are written into `work/my-PiN/signal/nodes/`, and `work/my-PiN/signal/points.json` and the `work/my-PiN/signal/points/<point>/` views are updated:
+Edit `work/my-PiN/signal/config.json` (for example, set `field.voltage` to `100`) and run `signal` again; new nodes are written into `work/my-PiN/signal/nodes/`, and `work/my-PiN/signal/points.json` and the `work/my-PiN/signal/points/<point>/` views are updated:
 
 ```bash
 raser signal my-PiN
 ```
 
-To scan multiple bias voltages, write a list (`"voltage": [100, 200]`) in the `"field"` section of `work/my-PiN/signal/config.json` and run again, then inspect each stage's results per point under `work/my-PiN/signal/points/voltage_100/` and `work/my-PiN/signal/points/voltage_200/`, and view trend plots under `work/my-PiN/signal/analysis/` (changing `"voltage"` back to a single number ends the scan):
+To scan multiple bias voltages, write a list (`"voltage": [100, 200]`) in the `"field"` section of `work/my-PiN/signal/config.json` and run again, then inspect each stage's results per point under `work/my-PiN/signal/points/voltage_100/` and `work/my-PiN/signal/points/voltage_200/`, and view the trend plot `trend.png` under the cross-point result folder `work/my-PiN/signal/analysis/` (changing `"voltage"` back to a single number ends the scan); with the default 1 event no time resolution is drawn, so raise `deposit.events_per_job` as in Section 4.7:
 
 ```bash
 raser signal my-PiN
 ```
-
-![HPK-Si-PiN charge collection efficiency and time resolution vs. bias](../images/analysis/trend-HPK-Si-PiN.png)
 
 Print the parameter table of `work/my-PiN` (status and node ID of each experiment, scan point, and stage):
 
 ```bash
 raser status work/my-PiN
+```
+
+Without running simulation, plot only the device's own geometry, electrodes, and doping: the top view `geometry.png` and the doping `doping.png` go into `work/HPK-Si-PiN/plots/`; what they show is in [core/device.md](core/device.md):
+
+```bash
+raser device --draw HPK-Si-PiN
 ```
 
 Add `--seed <integer>` to make results reproducible (for more options and scan usage, see [cli.md](cli.md) and [lifecycle/experiments.md](lifecycle/experiments.md)).

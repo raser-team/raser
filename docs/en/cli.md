@@ -18,19 +18,21 @@
 | `raser deposit [path]` (short command `dep`) | Runs the experiment in the current directory or at the given path up to `deposit` (computing particle energy deposition with Geant4), filling in missing upstream stages automatically | [stages/deposit.md](stages/deposit.md) |
 | `raser current [path]` (short command `cur`) | Runs the experiment in the current directory or at the given path up to `current` (drifting carriers in the fields and computing induced currents on the electrodes), filling in missing upstream stages automatically | [stages/current.md](stages/current.md) |
 | `raser readout [path]` (short command `rdo`) | Runs the experiment in the current directory or at the given path up to `readout` (feeding current into the device equivalent circuit and front-end amplifier to obtain waveforms), filling in missing upstream stages automatically | [stages/readout.md](stages/readout.md) |
+| `raser readout --draw {schematic,impulse_response,network} [path]` | Draws the front-end amplifier chain schematic or impulse response, or the device's resistive-layer network | [stages/readout.md](stages/readout.md) |
 | `raser digitizer [path]` (short command `digi`) | Runs the experiment in the current directory or at the given path up to `digitizer` (converting waveforms into digital waveforms according to oscilloscope or digitizer board sampling and quantization), filling in missing upstream stages automatically | [stages/digitizer.md](stages/digitizer.md) |
 | `raser trigger [path]` (short command `trig`) | Runs the experiment in the current directory or at the given path up to `trigger` (deciding which events are recorded according to real trigger hardware conditions), filling in missing upstream stages automatically | [stages/trigger.md](stages/trigger.md) |
 | `raser reconstruction [path]` (short command `reco`) | Runs the experiment in the current directory or at the given path up to `reconstruction` (extracting hit time and amplitude from waveforms, and performing track fitting in beam tests), filling in missing upstream stages automatically | [stages/reconstruction.md](stages/reconstruction.md) |
 | `raser analysis [path]` (short command `ana`) | Runs the experiment in the current directory or at the given path up to `analysis` (summarizing efficiency and time resolution and writing trend plots under `<experiment>/analysis/`), filling in missing upstream stages automatically | [stages/analysis.md](stages/analysis.md) |
 | `raser status [path]` | Prints the project's parameter table: status and node ID of each experiment, scan point, and stage | [lifecycle/slices.md](lifecycle/slices.md) |
 | `raser new --from <example> <path>` | Copies the `config.json` and `device.json` files of `examples/<example>`, at their places, into a new project, without what runs wrote there; independent of the example thereafter | [lifecycle/experiments.md](lifecycle/experiments.md) |
-| `raser model --draw <model>` | Plots curves such as mobility and impact ionization coefficient versus electric field, temperature, and doping | [core/model.md](core/model.md) |
+| `raser model --draw <material>` | Plots the material's (`Si`, `SiC` or `Diamond`) drift velocity versus electric field and temperature and its impact ionization coefficients versus electric field, into `work/model/<material>/plots/` | [core/model.md](core/model.md) |
+| `raser device --draw <device>` | Plots device geometry, electrodes, and doping, into `work/<device>/plots/` | [core/device.md](core/device.md) |
 | `raser <stage> --draw <object>` | Plots objects of that stage, for example `readout` plots schematics and impulse responses, and `field` plots meshes and doping at mesh nodes | [stages/README.md](stages/README.md) |
 
 ## Global Options
 
-- `-b`: Submits jobs to the cluster queue.
-- `-t`: Combined with `-b`, checks and previews submission details without actually submitting jobs.
+- `-b`: Submits jobs to the cluster queue; incompatible with drawing commands (`model --draw`, `device --draw`, `field --draw`, `readout --draw`), exiting with an error when combined.
+- `-t`: Combined with `-b`, checks and previews submission details without actually submitting jobs; exits with an error when combined with the drawing commands above.
 - `-mem <tier>`: Combined with `-b`, requests `8000 × <tier>` MB of memory per job (default `1`); when `-bb`, `-bbb`, etc. are stacked, the tier is the larger of the count of `b` and `-mem`.
 - `--help`: Prints help for the top-level command or a subcommand and exits.
 - `--version`: Prints the current `raser` version number and exits.
@@ -39,6 +41,6 @@
 
 - `-s`: Sets the number of parallel jobs per scan point.
 - `--seed`: Sets an integer random seed to make simulation results reproducible; when omitted, the run directory is named after the launch timestamp and the master seed is chosen via `secrets.randbits(31)`.
-- `--dry-run`: Prints only the scan points, stages, and job statuses to be run without starting computation.
+- `--dry-run`: Prints only the scan points, stages, and job statuses to be run without starting computation; exits with an error when combined with `field --draw` or `readout --draw`.
 
 Details of configuration file sectioning rules, scan-point expansion, and cluster job scheduling are in [lifecycle/experiments.md](lifecycle/experiments.md) and [lifecycle/jobs.md](lifecycle/jobs.md).
