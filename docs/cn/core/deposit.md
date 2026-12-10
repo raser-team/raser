@@ -152,7 +152,7 @@ $$f = \frac{1}{\pi R^2}\int_{|\mathbf{r}_0 - \mathbf{r}_c| \le R} d^2\mathbf{r}_
 
 $$f_{\text{hole}} = \frac{1 - \cos\theta_c}{2}, \qquad \theta_c = \arctan\frac{r}{L} \tag{22}$$
 
-以库中 `decay/Sr90`（$r = 500\ \mu\text{m}$、$L = 3000\ \mu\text{m}$）为例，$\theta_c = 9.46^\circ$，直线全程在孔内的部分占 $0.68\%$。程序不只取几何张角 $\theta_c$ 发射，是因为较大角度射入孔壁的电子经散射后仍可能从孔内穿出：在 $12^\circ$ 锥内发射的对照里，被下游器件选中的事例有约 $7\%$ 来自几何张角之外，是孔壁散射出来的电子。
+以 [能量沉积组件](../components/deposit.md) 中 `decay/Sr90` 的规划铜准直孔规格（$r = 500\ \mu\text{m}$、$L = 3000\ \mu\text{m}$，尚未接入现行 `decay/Sr90.json`）为例，$\theta_c = 9.46^\circ$，直线全程在孔内的部分占 $0.68\%$。程序不只取几何张角 $\theta_c$ 发射，是因为较大角度射入孔壁的电子经散射后仍可能从孔内穿出：在 $12^\circ$ 锥内发射的对照里，被下游器件选中的事例有约 $7\%$ 来自几何张角之外，是孔壁散射出来的电子。
 
 电子在准直孔材料里时实行射程截断：若它当前能量的 $R_{\text{CSDA}}(E)$ 小于它到最近的孔壁表面或出口面的距离 $d_{\min}(\mathbf{r})$，就终止这条径迹，能量就地沉积：
 
@@ -570,7 +570,7 @@ RASER 按 XML 元素读取 `<setup>` 下的 `<world ref="…"/>` 和 `<structure
 | `particles` | 无（可选） | 无 | 每事例同时发射的粒子列表；每项可覆盖 `par_type`、`par_energy`、`par_randx`、`par_randy`，并用 `offset`（缺省 `[0, 0, 0]`，$\mu\text{m}$）平移发射点与瞄准点 |
 | `nuclides` | 无（可选） | 无 | 静止核素 `[[Z, A], ...]`；给出时每事例等概率取一种衰变一次，发射的粒子由衰变给出 |
 | `par_radius` | `0` | $\mu\text{m}$ | 核素所在圆盘的半径，圆盘垂直于发射轴；带 `collimator`（规划中，现行代码尚未实现）时位于准直孔入口面上、圆心在孔轴上 |
-| `collimator` | 无（可选） | `length`、`radius`、`outer_side` 为 $\mu\text{m}$ | （规划中，现行代码尚未实现）准直孔字典 `{"material": <Geant4 NIST 材料名>, "length": <µm>, "radius": <孔半径 µm>, "outer_side": <外边长 µm>}`；出口中心在源坐标 $z = 0$，对应装置的 `source.at`，准直孔本体在 $z < 0$ 一侧；未给时源朝全空间各向同性发射 |
+| `collimator` | 无（可选） | `length`、`radius`、`outer_side` 为 $\mu\text{m}$ | （规划中，现行代码尚未实现）准直孔字典 `{"material": <Geant4 NIST 材料名>, "length": <µm>, "radius": <孔半径 µm>, "outer_side": <外边长 µm>}`；出口中心在源坐标 $z = 0$，对应装置的 `source.at`，准直孔本体在 $z < 0$ 一侧；现行代码不含实体准直孔，省略此键时仅在未设 `par_cone` 时朝全空间 $4\pi$ 各向同性发射（设 `par_cone` 如现行 `decay/Sr90.json` 时将衰变直接产物限制在轴向锥内）；在规划方案中，省略 `collimator` 且不设发射锥时朝全空间各向同性发射 |
 | `activity` | 无（可选） | $\text{Bq}$ | 每种核素每秒的衰变数；$^{90}\text{Sr}$ 与 $^{90}\text{Y}$ 处于长期平衡，两种核素各按该活度衰变 |
 
 #### `toy_mip` 键
