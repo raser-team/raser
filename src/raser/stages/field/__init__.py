@@ -35,8 +35,13 @@ from raser.lifecycle.workflow import execute
 from raser.lifecycle.workflow import make_shared
 from raser.lifecycle.workflow import of_run
 from raser.lifecycle.workflow import read_config
+from raser.supports import paths
 from raser.supports.paths import project_path
 from raser.supports.paths import project_root_context
+
+# The settings of the field a first `raser field <device>` writes into its
+# config.json, those of the examples: solved in full, at the flux of the device.
+FIRST_SETTINGS = {"mode": "full", "irradiation_flux": None}
 
 
 def signal_device(device: dict, device_name: str | Path | None = None) -> Detector:
@@ -549,6 +554,9 @@ WORKFLOW = Workflow(
     seeds=False,
     outdated=outdated,
     settings=settings,
+    # field/ of the project the command chose (project_of): its config, its
+    # points and its nodes in one place, whatever folder the command runs in.
+    folder=lambda kwargs: project_path("field"),
 )
 
 
@@ -570,6 +578,34 @@ def _refuse_experiment_import(kwargs, folder):
             f"asks for and does not take {' '.join(given)}; import a TCAD field directly with "
             "`raser field <device> -ext=<file>`"
         )
+
+
+def project_of(target):
+    """The project of `raser field <target>`, which holds its config.json,
+    the device it reads, its nodes and its points. A target written as a
+    path: that of supports.paths. A bare device name: the project
+    RASER_PROJECT_PATH gives, when it is set; else the project of the field
+    folder the command runs in when its config.json is the field of that
+    device; else that of the
+    name, work/<name>, examples/<name> or ./<name>, but work/<name> for an
+    example without a field of its own: nothing is written into examples/."""
+    if target is None:
+        return paths.infer_project_root(None)
+    if paths.is_path_input(target):
+        return paths.infer_project_root(target)
+    explicit = os.environ.get("RASER_PROJECT_PATH")
+    if explicit:
+        return Path(explicit).expanduser().resolve()
+    here = Path.cwd()
+    if here.name == "field" and (here / "config.json").is_file():
+        config = json.loads((here / "config.json").read_text())
+        if config.get("workflow") == WORKFLOW.name and config.get("device") == target:
+            return here.parent
+    project = paths.project_of(target)
+    examples = paths.examples_root()
+    if examples is not None and project.parent == examples and not (project / "field" / "config.json").is_file():
+        return paths.work_root() / target
+    return project
 
 
 def run(kwargs):
@@ -603,14 +639,20 @@ def run(kwargs):
             )
         kwargs = {**kwargs, "det_name": "."}
     folder = Path(kwargs["det_name"]).expanduser()
+    target = kwargs["det_name"]
+    if paths.is_path_input(target) and not folder.exists():
+        raise FileNotFoundError(f"{target}: no such file or directory")
     if (folder / "config.json").is_file():
         _refuse_experiment_import(kwargs, folder)
     _tcad_trapping(kwargs)
     if not (folder / "config.json").is_file():
         if not kwargs.get("job_dir"):
-            device = device_json(kwargs["det_name"])
+            device = device_json(target)
             if "direct_edep" in device:
-                signal_device(device, kwargs["det_name"])
+                signal_device(device, target)
+            if not paths.is_path_input(target):
+                # A device by its name: a field without a config.json gets one.
+                kwargs["_first_settings"] = FIRST_SETTINGS
         return execute(WORKFLOW, kwargs)
     config = json.loads((folder / "config.json").read_text())
     words = config["workflow"].split()
@@ -784,4 +826,4 @@ def register(subparsers):
         "TrappingRate_n/p in s^-1) or 'lifetime' (1 / eLifetime and 1 / hLifetime in s)",
     )
     WORKFLOW.attach(parser)
-    parser.set_defaults(_run=lambda kwargs: run(kwargs), _project="det_name")
+    parser.set_defaults(_run=lambda kwargs: run(kwargs), _project="det_name", _project_of=project_of)

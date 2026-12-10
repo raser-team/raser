@@ -42,10 +42,10 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 
 `device_file(device_name)` 与 `device_json(device_name)` 按以下顺序定位并读取器件 JSON 文件：
 
-1. **展开用户目录**：计算 `candidate = Path(device_name).expanduser()`。
-2. **已有目录分支**：若 `candidate.is_dir()` 为真，返回该目录下的 `candidate / "device.json"`。
-3. **显式路径分支**：若 `candidate.suffix` 非空（带文件后缀）或 `len(candidate.parts) > 1`（含多段路径），直接返回 `candidate`。
-4. **项目分支**：调用 [../supports/README.md](../supports/README.md) 的 `project_of(device_name)` 按 `work/<名字>/`、`examples/<名字>/`、`./<名字>/` 的顺序找到 project；project 下有自己的 `device.json` 时返回它；没有时，若 project 里某个实验的 `config.json` 写的 `device` 是另一个名字（从示例复制、改了名的 project），返回组件库里那个器件的文件。
+1. **路径还是名字**：按原样的参数调用 [../supports/README.md](../supports/README.md) 的 `is_path_input(device_name)`：绝对路径、多段、带后缀、以 `./` 或 `../` 开头、以 `/` 结尾都是路径，走步骤 2、3；否则是裸名，走步骤 4、5。当前目录里与裸名同名的子目录不算路径，只是步骤 4 里 `project_of` 最后找的 `./<名字>/`。
+2. **路径指向目录**：计算 `candidate = Path(device_name).expanduser()`，`candidate.is_dir()` 为真时返回 `candidate / "device.json"`。
+3. **路径指向文件**：否则直接返回 `candidate`，`./<无后缀文件>` 也按文件读；这个路径不存在时不再去组件库里找同名器件。
+4. **项目分支**：设了 `RASER_PROJECT_PATH` 时先在这个选定的工程里找：它的 `device.json` 的 `det_name` 就是该名字时返回它，否则有 `<工程>/components/device/<名字>.json` 时返回它，不会先去读别处同名 project 的 `device.json`。都没有时，调用 [../supports/README.md](../supports/README.md) 的 `project_of(device_name)` 按 `work/<名字>/`、`examples/<名字>/`、`./<名字>/` 的顺序找到 project；project 下有自己的 `device.json` 时返回它；没有时，若 project 里某个实验的 `config.json` 写的 `device` 是另一个名字（从示例复制、改了名的 project），返回组件库里那个器件的文件。
 5. **组件目录查找分支**：调用 `component_file_path("device", str(device_name))`，依次在项目组件目录 `<项目根>/components/device/`（项目根取环境变量 `RASER_PROJECT_PATH`，未设时为当前目录，见 [工程支撑](../supports/README.md)）、环境变量 `RASER_COMPONENT_PATH` 列出的各目录与内置 `src/raser/components/device/` 下查找 `<device_name>.json`。若所有候选目录均不存在该文件，`component_file_path` 抛出 `FileNotFoundError`（报错信息为 `Cannot find RASER component device/<device_name>.json:` 及搜索路径列表）。
 6. **加载 JSON 字典**：`device_json(device_name)` 打开 `device_file(device_name)` 返回的路径并调用 `json.load` 解析。若步骤 2 或步骤 3 返回的路径在磁盘上不存在，打开文件时抛出 `FileNotFoundError`；若该路径指向目录而非文件，抛出 `IsADirectoryError`。
 
@@ -91,7 +91,7 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
    - 调用 `Material(self.material)` 获取 `material.permittivity`（`material` 取 `"Si"`、`"SiC"` 或 `"Diamond"`；JSON 未提供 `material`，或材料不在这三种之中（如 `"GaN"`）时抛出 `AttributeError`），调用 `self._readout_area_um2()` 按式 (1) 计算 `area_um2`（$\mu\text{m}^2$），最终按式 (2) 返回结电容（$\text{pF}$）。
 2. **附属文件定位（`Detector.file(name)`）**：
    - 计算 `path = Path(name).expanduser()`；若 `not path.is_absolute()`，将其拼接到器件 JSON 所在目录：`path = Path(self.definition_path).parent / path`。
-   - 调用 `path = path.resolve()`。若 `not path.is_file()`，抛出 `FileNotFoundError`（`Cannot find <path>, named by <definition_path>`）；否则返回解析后的 `Path` 对象。
+   - 调用 `path = path.resolve()`。若 `not path.is_file()`，抛出 `FileNotFoundError`（`Cannot find <path>, named by <definition_path>`）；否则返回解析后的 `Path` 对象。缺的是 `.msh` 文件、且同目录下有同名的 `.py` 脚本（如 `3d_column_series.msh` 旁的 `3d_column_series.py`）时，报错末尾加上 ``; it is made by <脚本>: run `python <脚本>` first``（脚本路径按 shell 规则加引号），提示先运行该脚本生成网格；代码不自动运行脚本。没有同名脚本时报错不变。
 
 ## 软件实现
 

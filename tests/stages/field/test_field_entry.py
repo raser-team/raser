@@ -1,0 +1,518 @@
+"""raser field <device>, through the command line: which project a bare
+device name runs in, and the config.json a first run writes there."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from raser.cli.raser import main
+from raser.lifecycle import workflow
+
+EXAMPLES_ROOT = Path(__file__).resolve().parents[3] / "examples"
+COMPONENTS = Path(__file__).resolve().parents[3] / "src" / "raser" / "components"
+DEVICE = "HPK-Si-LGAD"
+# What the first run writes: the settings of examples/HPK-Si-PiN/field/config.json.
+FIRST = {
+    "workflow": "field",
+    "device": DEVICE,
+    "set": {"irradiation_flux": None, "mode": "full"},
+    "scan": {},
+}
+
+
+@pytest.fixture
+def work(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """work/ of raser, a folder to run in, and no RASER_PROJECT_PATH: the
+    command finds the project itself."""
+    root = tmp_path / "work"
+    here = tmp_path / "here"
+    here.mkdir()
+    monkeypatch.chdir(here)
+    monkeypatch.setenv("RASER_WORK_PATH", str(root))
+    monkeypatch.delenv("RASER_PROJECT_PATH", raising=False)
+    monkeypatch.delenv("RASER_COMPONENT_PATH", raising=False)
+    monkeypatch.setattr(workflow, "_commit", lambda: "abc")
+    return root
+
+
+@pytest.fixture
+def started(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    """The jobs the command starts: the point folder of each and the
+    settings its run.json gives its job."""
+    seen: list[dict[str, Any]] = []
+
+    def start(flow, kwargs, folder, left, alone) -> None:
+        record = json.loads((Path(folder) / "run.json").read_text())
+        options = record["options"]
+        seen.append(
+            {
+                "folder": Path(folder),
+                # where the job finds the device and writes the nodes of the field
+                "project": os.environ.get("RASER_PROJECT_PATH"),
+                "mode": options["mode"],
+                "irradiation_flux": options["irradiation_flux"],
+                # the device the job solves, as its run.json hands it
+                "voltage": record["files"]["device"]["bias"]["voltage"],
+            }
+        )
+
+    monkeypatch.setattr(workflow, "_start", start)
+    return seen
+
+
+def _device(voltage: float) -> dict[str, Any]:
+    """HPK-Si-LGAD of the components, biased at `voltage`."""
+    device = json.loads((COMPONENTS / "device" / f"{DEVICE}.json").read_text())
+    device["bias"]["voltage"] = voltage
+    return device
+
+
+def _config(folder: Path) -> dict[str, Any]:
+    return json.loads((folder / "config.json").read_text())
+
+
+def _write(folder: Path, config: dict[str, Any]) -> str:
+    folder.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(config, indent=2) + "\n"
+    (folder / "config.json").write_text(text)
+    return text
+
+
+def test_a_first_field_of_a_device_writes_its_config_and_solves_it(
+    work: Path, started: list[dict[str, Any]]
+) -> None:
+    # Red before the fix: FileNotFoundError, config.json is not there.
+    assert main(["field", DEVICE]) == 0
+
+    project = work / DEVICE
+    assert _config(project / "field") == FIRST
+    assert len(started) == 1
+    assert started[0]["folder"].is_relative_to(project / "field")
+    assert started[0]["mode"] == "full"
+
+
+def test_a_dry_run_and_a_test_submission_make_nothing(
+    work: Path, started: list[dict[str, Any]], tmp_path: Path
+) -> None:
+    before = sorted(tmp_path.rglob("*"))
+
+    assert main(["field", DEVICE, "--dry-run"]) == 0
+    assert main(["-b", "-t", "field", DEVICE]) == 0
+
+    assert sorted(tmp_path.rglob("*")) == before
+    assert not work.exists()
+    assert started == []
+
+
+def test_the_second_run_reads_the_config_the_first_wrote(
+    work: Path, started: list[dict[str, Any]]
+) -> None:
+    main(["field", DEVICE])
+    written = (work / DEVICE / "field" / "config.json").read_text()
+
+    main(["field", DEVICE])
+
+    assert (work / DEVICE / "field" / "config.json").read_text() == written
+    assert [job["folder"] for job in started] == [started[0]["folder"]] * 2
+
+
+def test_a_field_folder_run_in_is_the_project_of_its_device(
+    work: Path,
+    started: list[dict[str, Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A project named otherwise than its device: work/<device> before the fix.
+    mine = tmp_path / "mine"
+    text = _write(mine / "field", FIRST)
+    monkeypatch.chdir(mine / "field")
+
+    assert main(["field", DEVICE]) == 0
+    assert main([]) == 0  # the command words and the device from its config.json
+
+    assert [job["folder"].is_relative_to(mine / "field") for job in started] == [
+        True,
+        True,
+    ]
+    # Red before the fix: the nodes of the field went to work/<device>.
+    assert [job["project"] for job in started] == [str(mine)] * 2
+    assert (mine / "field" / "config.json").read_text() == text
+    assert not work.exists()
+
+
+@pytest.mark.parametrize("given", ["absolute", "../../custom"])
+def test_raser_project_path_comes_before_the_field_folder_run_in(
+    work: Path,
+    started: list[dict[str, Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    given: str,
+) -> None:
+    # The folder run in is the field of the device, and RASER_PROJECT_PATH
+    # chooses another project, as an absolute path or relative to the folder
+    # run in: the chosen one holds the config, the nodes and the jobs, as
+    # active_project_root of the lifecycle takes it.
+    mine = tmp_path / "mine"
+    _write(mine / "field", FIRST)
+    before = {
+        path: path.read_bytes() if path.is_file() else None for path in mine.rglob("*")
+    }
+    custom = (tmp_path / "custom").resolve()
+    monkeypatch.setenv(
+        "RASER_PROJECT_PATH", str(custom) if given == "absolute" else given
+    )
+    monkeypatch.chdir(mine / "field")
+
+    assert main(["field", DEVICE]) == 0
+
+    assert _config(custom / "field") == FIRST
+    # Red with the folder run in first: the job ran in mine/field. Red with
+    # the relative path kept: a job on a node that starts elsewhere would
+    # read its run.json and nodes from another folder.
+    assert [job["project"] for job in started] == [str(custom)]
+    assert started[0]["folder"].is_absolute()
+    assert started[0]["folder"].is_relative_to(custom / "field")
+    assert {
+        path: path.read_bytes() if path.is_file() else None for path in mine.rglob("*")
+    } == before
+    assert not work.exists()
+
+
+def test_a_field_folder_of_another_device_is_not_its_project(
+    work: Path,
+    started: list[dict[str, Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    other = tmp_path / "other"
+    _write(other / "field", {**FIRST, "device": "HPK-Si-PiN"})
+    monkeypatch.chdir(other / "field")
+
+    assert main(["field", DEVICE]) == 0
+
+    assert _config(work / DEVICE / "field") == FIRST
+    assert started[0]["folder"].is_relative_to(work / DEVICE / "field")
+
+
+def test_the_project_raser_project_path_gives_is_kept(
+    work: Path,
+    started: list[dict[str, Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    custom = tmp_path / "custom"
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(custom))
+
+    assert main(["field", DEVICE]) == 0
+
+    assert _config(custom / "field") == FIRST
+    assert started[0]["folder"].is_relative_to(custom / "field")
+    assert not work.exists()
+
+
+def test_the_device_of_the_project_raser_project_path_gives_is_the_one_solved(
+    work: Path,
+    started: list[dict[str, Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # work/<device> has a device of that name too, at another bias.
+    (work / DEVICE).mkdir(parents=True)
+    (work / DEVICE / "device.json").write_text(json.dumps(_device(100.0)))
+    custom = tmp_path / "custom"
+    (custom / "components" / "device").mkdir(parents=True)
+    (custom / "components" / "device" / f"{DEVICE}.json").write_text(
+        json.dumps(_device(150.0))
+    )
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(custom))
+
+    assert main(["field", DEVICE]) == 0
+
+    assert _config(custom / "field") == FIRST
+    # Red before the fix: 100.0, the device of work/<device>.
+    assert [job["voltage"] for job in started] == [150.0]
+    # the nodes of the job: <project>/field/nodes
+    assert started[0]["project"] == str(custom)
+    assert started[0]["folder"].is_relative_to(custom / "field")
+    assert not (work / DEVICE / "field").exists()
+
+
+@pytest.mark.parametrize("own", [True, False])
+def test_a_folder_of_the_device_name_here_does_not_take_the_place_of_the_chosen_project(
+    work: Path,
+    started: list[dict[str, Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    own: bool,
+) -> None:
+    # ./<device>/ in the folder run in, with a device of its own at 100 V
+    # or with none, and the chosen project with that device at 150 V.
+    here = Path.cwd()
+    (here / DEVICE).mkdir()
+    if own:
+        (here / DEVICE / "device.json").write_text(json.dumps(_device(100.0)))
+    custom = tmp_path / "custom"
+    (custom / "components" / "device").mkdir(parents=True)
+    (custom / "components" / "device" / f"{DEVICE}.json").write_text(
+        json.dumps(_device(150.0))
+    )
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(custom))
+
+    # Red before the fix: the job solved 100.0, or FileNotFoundError for
+    # ./<device>/device.json.
+    assert main(["field", DEVICE]) == 0
+
+    assert [job["voltage"] for job in started] == [150.0]
+    assert started[0]["project"] == str(custom)
+    assert _config(custom / "field") == FIRST
+    assert sorted(path.name for path in (here / DEVICE).iterdir()) == (
+        ["device.json"] if own else []
+    )
+
+
+@pytest.mark.parametrize("chosen", [False, True])
+def test_a_config_of_a_folder_not_named_field_is_not_read(
+    work: Path,
+    started: list[dict[str, Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    chosen: bool,
+) -> None:
+    # The config of a saved field, valid but at another flux: the command
+    # runs in the field of its project, its config, points and nodes in one
+    # folder, and leaves this one as it is.
+    saved = tmp_path / "saved-field"
+    text = _write(saved, {**FIRST, "set": {"irradiation_flux": 1e14, "mode": "full"}})
+    monkeypatch.chdir(saved)
+    project = tmp_path / "custom" if chosen else work / DEVICE
+    if chosen:
+        monkeypatch.setenv("RASER_PROJECT_PATH", str(project))
+
+    assert main(["field", DEVICE]) == 0
+
+    field = project / "field"
+    assert _config(field) == FIRST
+    # Red before the fix: the point (and its points.json) in saved-field
+    # at 1e14, the nodes in <project>/field/nodes.
+    assert [job["irradiation_flux"] for job in started] == [None]
+    assert started[0]["project"] == str(project)
+    assert started[0]["folder"] == field
+    assert sorted(path.name for path in saved.iterdir()) == ["config.json"]
+    assert (saved / "config.json").read_text() == text
+    assert os.environ.get("RASER_PROJECT_PATH") == (str(project) if chosen else None)
+
+
+@pytest.mark.parametrize("written", ["{}\n", None])
+def test_a_shared_field_leaves_an_empty_config_or_a_broken_link_as_it_is(
+    work: Path,
+    started: list[dict[str, Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    written: str | None,
+) -> None:
+    from raser.core.device.build_device import device_json
+    from raser.stages import field
+
+    # The field another experiment of the project solves first.
+    custom = tmp_path / "custom"
+    folder = custom / "field"
+    folder.mkdir(parents=True)
+    if written is None:
+        (folder / "config.json").symlink_to(tmp_path / "gone.json")
+    else:
+        (folder / "config.json").write_text(written)
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(custom))
+
+    with pytest.raises(
+        FileNotFoundError,
+        match="the settings of an experiment are those of its config.json",
+    ):
+        field.start(
+            {"batch": False, "mem": 0},
+            {"mode": "full", "irradiation_flux": None},
+            {"device": device_json(DEVICE)},
+        )
+
+    # Red before the fix: config.json replaced by one with no settings.
+    if written is None:
+        assert (folder / "config.json").is_symlink()
+        assert not (tmp_path / "gone.json").exists()
+    else:
+        assert (folder / "config.json").read_text() == written
+    assert started == []
+
+
+def test_an_example_without_a_field_gets_its_field_in_work(
+    work: Path, started: list[dict[str, Any]]
+) -> None:
+    # examples/HEPHY-SiC-AC-LGAD has a signal and no field: before the fix
+    # the field was the project examples/HEPHY-SiC-AC-LGAD.
+    from raser.supports import paths
+
+    name = "HEPHY-SiC-AC-LGAD"
+    example = paths.examples_root() / name
+    shutil.copytree(EXAMPLES_ROOT / name, example)
+    before = sorted(path.relative_to(example) for path in example.rglob("*"))
+
+    assert main(["field", name]) == 0
+
+    assert _config(work / name / "field") == {**FIRST, "device": name}
+    assert started[0]["folder"].is_relative_to(work / name / "field")
+    assert sorted(path.relative_to(example) for path in example.rglob("*")) == before
+
+
+@pytest.mark.parametrize("written", [f"./{DEVICE}", f"{DEVICE}/", f"../here/{DEVICE}"])
+def test_a_path_that_is_not_there_is_refused_before_anything_is_made(
+    work: Path, started: list[dict[str, Any]], tmp_path: Path, written: str
+) -> None:
+    # A project of that name in work/ is not what a path names.
+    (work / DEVICE).mkdir(parents=True)
+    before = sorted(tmp_path.rglob("*"))
+
+    with pytest.raises(
+        FileNotFoundError, match=rf"^{written}: no such file or directory$"
+    ):
+        main(["field", written])
+
+    assert sorted(tmp_path.rglob("*")) == before
+    assert started == []
+
+
+def test_an_absolute_path_that_is_not_there_is_refused(
+    work: Path, started: list[dict[str, Any]], tmp_path: Path
+) -> None:
+    written = str(tmp_path / "nowhere" / DEVICE)
+
+    with pytest.raises(FileNotFoundError, match="no such file or directory"):
+        main(["field", written])
+
+    assert not (tmp_path / "nowhere").exists()
+
+
+def test_an_empty_config_is_an_error_and_is_left_as_it_is(
+    work: Path, started: list[dict[str, Any]]
+) -> None:
+    folder = work / DEVICE / "field"
+    folder.mkdir(parents=True)
+    (folder / "config.json").write_text("{}\n")
+
+    with pytest.raises(
+        FileNotFoundError,
+        match="the settings of an experiment are those of its config.json",
+    ):
+        main(["field", DEVICE])
+
+    assert (folder / "config.json").read_text() == "{}\n"
+    assert started == []
+
+
+def test_a_broken_link_of_a_config_is_an_error_and_is_left_as_it_is(
+    work: Path, started: list[dict[str, Any]], tmp_path: Path
+) -> None:
+    folder = work / DEVICE / "field"
+    folder.mkdir(parents=True)
+    (folder / "config.json").symlink_to(tmp_path / "gone.json")
+
+    with pytest.raises(
+        FileNotFoundError,
+        match="the settings of an experiment are those of its config.json",
+    ):
+        main(["field", DEVICE])
+
+    assert (folder / "config.json").is_symlink()
+    assert not (tmp_path / "gone.json").exists()
+    assert started == []
+
+
+def test_a_config_another_command_wrote_while_this_one_waited_is_the_one_read(
+    work: Path, started: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Another command writes config.json after this one looked and before it
+    # holds the lock of the config: that config is run, and kept.
+    folder = work / DEVICE / "field"
+    theirs = {
+        **FIRST,
+        "set": {"irradiation_flux": None, "mode": "full", "voltage": -100.0},
+    }
+    lock = workflow._lock
+    texts: list[str] = []
+
+    def write_then_lock(path, what, wait=False):
+        if Path(path).name == ".field.config.lock" and not texts:
+            texts.append(_write(folder, theirs))
+        return lock(path, what, wait)
+
+    monkeypatch.setattr(workflow, "_lock", write_then_lock)
+
+    assert main(["field", DEVICE]) == 0
+
+    assert (folder / "config.json").read_text() == texts[0]
+    assert len(started) == 1
+
+
+def test_a_held_point_stops_the_command_before_the_config_is_written(
+    work: Path, started: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lock = workflow._lock
+
+    def held(path, what, wait=False):
+        if Path(path).name != ".field.config.lock":
+            raise workflow.Running(f"{what} is run by another process now")
+        return lock(path, what, wait)
+
+    monkeypatch.setattr(workflow, "_lock", held)
+
+    with pytest.raises(workflow.Running):
+        main(["field", DEVICE])
+
+    assert not (work / DEVICE / "field" / "config.json").exists()
+    assert started == []
+
+
+def test_a_config_a_shared_field_wrote_takes_the_first_settings_and_is_left_as_it_is(
+    work: Path, started: list[dict[str, Any]]
+) -> None:
+    # A chain command that solved the field first wrote config.json with
+    # no settings: the field it solved is the one this command finds.
+    main(["field", DEVICE])
+    first = started[0]["folder"]
+    shutil.rmtree(work / DEVICE)
+    text = _write(
+        work / DEVICE / "field",
+        {"workflow": "field", "device": DEVICE, "set": {}, "scan": {}},
+    )
+
+    assert main(["field", DEVICE]) == 0
+
+    assert started[1] == {
+        **started[0],
+        "folder": first,
+        "mode": "full",
+        "irradiation_flux": None,
+    }
+    assert (work / DEVICE / "field" / "config.json").read_text() == text
+
+
+def test_a_scan_of_a_shared_field_config_is_not_given_a_setting_too(
+    work: Path, started: list[dict[str, Any]]
+) -> None:
+    _write(
+        work / DEVICE / "field",
+        {
+            "workflow": "field",
+            "device": DEVICE,
+            "set": {},
+            "scan": {"irradiation_flux": [0.0, 1e14]},
+        },
+    )
+
+    assert main(["field", DEVICE]) == 0
+
+    assert sorted(job["irradiation_flux"] for job in started) == [0.0, 1e14]
+    assert {job["mode"] for job in started} == {"full"}

@@ -466,6 +466,8 @@ def test_field_batch_run_without_slices_writes_no_command_or_cwd(
         json.dumps({"workflow": "field", "device": "HPK-Si-PiN", "set": {"irradiation_flux": None, "mode": "full"}, "scan": {}})
     )
     monkeypatch.chdir(tmp_path / "field")
+    # the project the command (or the experiment of the shared field) chose
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
     parser = argparse.ArgumentParser(prog="raser")
     field.register(parser.add_subparsers(dest="_command"))
     field_kwargs = vars(parser.parse_args(["field", "HPK-Si-PiN", "-bias", "200.0", "--mode", "full"]))

@@ -26,3 +26,22 @@ def test_a_project_named_by_its_name_is_taken_from_work_then_examples_then_the_c
     assert paths.infer_project_root("HPK-Si-PiN") == work / "HPK-Si-PiN"
     # A name that no project has: work/<name>, where its first run makes it.
     assert paths.infer_project_root("NJU-PiN") == work / "NJU-PiN"
+
+
+@pytest.mark.parametrize(
+    ("written", "is_path"),
+    [
+        ("HPK-Si-PiN", False),
+        ("./HPK-Si-PiN", True),
+        ("../HPK-Si-PiN", True),
+        ("HPK-Si-PiN/", True),
+        ("work/HPK-Si-PiN", True),
+        ("/tmp/HPK-Si-PiN", True),
+        ("HPK-Si-PiN.json", True),
+        ("..", True),
+        (".", True),
+    ],
+)
+def test_a_name_written_as_a_path_is_told_from_a_bare_name(written: str, is_path: bool) -> None:
+    # Red if ./ or a closing / is dropped, as Path drops them, before the test.
+    assert paths.is_path_input(written) is is_path

@@ -11,6 +11,8 @@ Description:  The detector as its json describes it
 import copy
 import json
 import math
+import os
+import shlex
 import sys
 from dataclasses import dataclass
 from functools import cached_property
@@ -21,7 +23,10 @@ from ..model.band_structure import BANDGAP_NARROWING, SLOTBOOM_MIN_TEMPERATURE_K
 from ..model.constants import VACUUM_PERMITTIVITY_F_PER_M
 from ..model.material import Material, RELATIVE_PERMITTIVITY
 from raser.supports.paths import component_file_path
+from raser.supports.paths import is_path_input
+from raser.supports.paths import optional_component_path
 from raser.supports.paths import project_of
+from raser.supports.paths import project_root
 
 EPSILON_0_F_PER_M = VACUUM_PERMITTIVITY_F_PER_M
 
@@ -85,15 +90,26 @@ def _metal_layers(raw, lx, ly, lz) -> dict[str, tuple[MetalLayer, ...]]:
 
 
 def device_file(device_name):
-    """The json of a device: a file, a folder holding device.json, or a name:
-    the device.json of the project of that name (supports.paths.project_of),
-    else the device the experiments of that project name, else the device
-    of that name in the components."""
-    candidate = Path(device_name).expanduser()
-    if candidate.is_dir():
-        return candidate / "device.json"
-    if candidate.suffix or len(candidate.parts) > 1:
-        return candidate
+    """The json of a device: a path (supports.paths.is_path_input), the file
+    it names or the device.json of the folder it names, or a bare name.
+    For a name, in the project RASER_PROJECT_PATH chooses first: its
+    device.json when that is the device of the name, else its
+    components/device/<name>.json. Then the device.json of the project of
+    that name (supports.paths.project_of), else the device the experiments
+    of that project name, else the device of that name in the components.
+    A folder of the name in the current folder is not a path: it is the
+    last place project_of looks."""
+    if is_path_input(device_name):
+        candidate = Path(device_name).expanduser()
+        return candidate / "device.json" if candidate.is_dir() else candidate
+    if os.environ.get("RASER_PROJECT_PATH"):
+        chosen = project_root()
+        own = chosen / "device.json"
+        if own.is_file() and json.loads(own.read_text()).get("det_name") == str(device_name):
+            return own
+        named = optional_component_path("device", f"{device_name}.json", roots=[chosen / "components"])
+        if named is not None:
+            return named
     project = project_of(str(device_name))
     if (project / "device.json").is_file():
         return project / "device.json"
@@ -171,7 +187,7 @@ class Detector:
         else:
             self.irradiation_model = None
             self.irradiation_flux = 0
-        self.mesher = self.device_dict.get('mesh', {}).get('mesher')
+        self.mesher = (self.device_dict.get('mesh') or {}).get('mesher')
 
         # What follows from several keys.
         self.det_name = self.device_dict.get('det_name', path.stem)
@@ -334,9 +350,14 @@ class Detector:
             path = Path(self.definition_path).parent / path
         path = path.resolve()
         if not path.is_file():
-            raise FileNotFoundError(f"Cannot find {path}, named by {self.definition_path}")
+            message = f"Cannot find {path}, named by {self.definition_path}"
+            # A Gmsh mesh is made by the script of the same name beside it, when there is one.
+            script = path.with_suffix(".py") if path.suffix == ".msh" else None
+            if script is not None and script.is_file():
+                message += f"; it is made by {script}: run `python {shlex.quote(str(script))}` first"
+            raise FileNotFoundError(message)
         return path
 
     def is_plugin(self):
         """Whether the mesh lies in the lateral x-y plane, as the json's mesh block says."""
-        return bool(self.device_dict.get('mesh', {}).get('plugin', False))
+        return bool((self.device_dict.get('mesh') or {}).get('plugin', False))

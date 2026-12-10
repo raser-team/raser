@@ -96,12 +96,13 @@ When the CLI entry point infers the project root from an input argument and temp
 1. **Checking the environment variable and empty input (`infer_project_root(input_value)`)**:
    - If `os.environ.get("RASER_PROJECT_PATH")` is set and non-empty, returns `project_root()` directly;
    - If `input_value is None`, returns `project_root()` directly.
-2. **Distinguishing path inputs from non-path inputs (`_is_path_input(input_value)`)**: Sets `path = Path(input_value)` and tests whether any of the following three conditions holds:
+2. **Distinguishing path inputs from non-path inputs (`is_path_input(input_value)`)**: Sets `path = Path(input_value)` and tests whether any of the following four conditions holds:
    - `path.is_absolute()` is true (absolute path);
-   - `len(path.parts) > 1` (multi-segment path);
-   - `bool(path.suffix)` is true (has a file suffix).
+   - `len(path.parts) != 1` (multi-segment path, or a path with no named part such as `.`);
+   - `bool(path.suffix)` is true (has a file suffix);
+   - the input as written is `..`, begins with `./` or `../`, or ends with `/` (`Path` turns both `./HPK-Si-PiN` and `HPK-Si-PiN/` into `HPK-Si-PiN`, so the string as written is looked at).
 
-   If none of the three holds (a plain name, such as `"HPK-Si-PiN"` or `"bmos"`), looks up the project in order of `work/<name>/` (`work_root() / str(input_value)`), `examples/<name>/` (`REPO_ROOT / "examples" / str(input_value)` in a source tree), and `./<name>/` (`Path.cwd() / str(input_value)`), returning the first existing directory; if none of the three exists, exits with an error (use `raser new --from` to create a new project; see [Experiments, Scan Points, and Seeds](../lifecycle/experiments.md)). For example, `raser signal HPK-Si-PiN` resolves to `examples/HPK-Si-PiN/` when it does not exist under `work/`. If any condition holds, the input is treated as a path: `Path(input_value).expanduser()` is called to expand `~`, step 3 extracts the project root, and `.resolve()` resolves it against `Path.cwd()`.
+   If none of the four holds (a plain name, such as `"HPK-Si-PiN"` or `"bmos"`), looks up the project in order of `work/<name>/` (`work_root() / str(input_value)`), `examples/<name>/` (`REPO_ROOT / "examples" / str(input_value)` in a source tree), and `./<name>/` (`Path.cwd() / str(input_value)`), returning the first existing directory; if none of the three exists, returns `work/<name>/`, which the first run makes (use `raser new --from` to create a project from an example; see [Experiments, Scan Points, and Seeds](../lifecycle/experiments.md)). For example, `raser signal HPK-Si-PiN` resolves to `examples/HPK-Si-PiN/` when it does not exist under `work/`. If any condition holds, the input is treated as a path: `Path(input_value).expanduser()` expands `~`, step 3 extracts the project root, and `.resolve()` resolves it against `Path.cwd()`.
 3. **Extracting the project root from a path input (`_project_root_from_path(path)`)**: Takes the path segment tuple `parts = path.parts`:
    - If `"components" in parts`, takes its first occurrence `index = parts.index("components")`; when `index > 0` (i.e., `"components"` appears after the first segment), returns the parent path preceding the first `"components"`, `Path(*parts[:index])`;
    - Otherwise checks `path.is_dir()`: if the path itself is an existing directory, returns `path`; in all other cases, returns its parent directory `path.parent`.
@@ -134,7 +135,7 @@ Component files and packaged files of benchmark and application classes are loca
 
      where `<parts>` is the passed segments joined with `/`. This happens because no search root contains the component file; verify the component name and subdirectory, or place a custom component in the active project's `components/` directory or `RASER_COMPONENT_PATH`.
 4. **Resolving a file path by component kind (`component_file_path(kind, name_or_path, suffix=".json")`)**:
-   - Calls `_is_path_input(name_or_path)` to check whether `name_or_path` is a path input (absolute path, multi-segment path, or carrying a suffix);
+   - Calls `is_path_input(name_or_path)` to check whether `name_or_path` is a path input (absolute path, multi-segment path, carrying a suffix, or as written beginning with `./` or `../` or ending with `/`);
    - If it is a path input, sets `path = Path(name_or_path).expanduser()` and checks the filesystem directly:
      - Returns `path` when `path.is_file()` is true;
      - Raises `IsADirectoryError: RASER <kind> input must be a file: <path>` when `path.exists()` is true but it is not a file (for example, a directory was passed), so the caller should point to a specific file instead;

@@ -8,6 +8,7 @@ import pytest
 
 from raser.core.device.build_device import Detector
 from raser.core.device.build_device import device_file
+from raser.core.device.build_device import device_json
 from raser.supports.paths import DEFAULT_COMPONENT_ROOT
 from raser.supports.paths import component_path
 
@@ -314,3 +315,79 @@ def test_the_pimg_calorimeter_records_deposits_in_polystyrene() -> None:
     assert calorimeter.electrodes == "pad"
     assert calorimeter.read_ele_num == 1
     assert (calorimeter.voltage, calorimeter.dimension) == (None, None)
+
+
+def test_a_missing_file_named_by_the_root_path_is_not_found_not_a_bad_suffix() -> None:
+    with pytest.raises(FileNotFoundError, match=r"^Cannot find /, named by "):
+        Detector("HPK-Si-LGAD").file("/")
+
+
+def _column_series_in(folder: Path) -> Detector:
+    """3d_column_series.json in `folder`, beside a script of its mesh that
+    leaves a mark when it runs."""
+    folder.mkdir(parents=True)
+    (folder / "3d_column_series.json").write_text((DEVICE_LIBRARY / "3d_column_series.json").read_text())
+    (folder / "3d_column_series.py").write_text("open(__file__ + '.ran', 'w').close()\n")
+    return Detector(str(folder / "3d_column_series.json"))
+
+
+def test_a_missing_gmsh_mesh_names_the_script_beside_it_quoted_and_does_not_run_it(tmp_path: Path) -> None:
+    folder = tmp_path / "a folder"
+    detector = _column_series_in(folder)
+    script = (folder / "3d_column_series.py").resolve()
+    with pytest.raises(FileNotFoundError) as error:
+        detector.file(detector.device_dict["mesh"]["gmsh_mesh"]["file"])
+    assert str(error.value).endswith(f"; it is made by {script}: run `python '{script}'` first")
+    assert not (folder / "3d_column_series.py.ran").exists()
+    assert not (folder / "3d_column_series.msh").exists()
+
+
+def test_a_missing_library_mesh_without_a_script_keeps_the_plain_message() -> None:
+    pixel = Detector("SCIPP-DJ-LGAD-3x3-pixel")
+    with pytest.raises(FileNotFoundError) as error:
+        pixel.file(pixel.device_dict["mesh"]["gmsh_mesh"]["file"])
+    assert "it is made by" not in str(error.value)
+
+
+@pytest.fixture
+def here(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A folder to run in, an empty work/, and a project chosen by
+    RASER_PROJECT_PATH whose components hold HPK-Si-PiN at 150 V."""
+    here = tmp_path / "here"
+    here.mkdir()
+    monkeypatch.chdir(here)
+    monkeypatch.setenv("RASER_WORK_PATH", str(tmp_path / "work"))
+    monkeypatch.delenv("RASER_COMPONENT_PATH", raising=False)
+    custom = tmp_path / "custom"
+    (custom / "components" / "device").mkdir(parents=True)
+    (custom / "components" / "device" / "HPK-Si-PiN.json").write_text(json.dumps({**_content(), "bias": {"electrode": "top", "voltage": 150.0}}))
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(custom))
+    return here
+
+
+@pytest.mark.parametrize("own", [True, False])
+def test_a_folder_of_the_name_here_is_not_the_device_of_a_bare_name(here: Path, own: bool) -> None:
+    # ./HPK-Si-PiN/ with a device of its own at 100 V, or with none: the
+    # bare name is the device of the chosen project.
+    (here / "HPK-Si-PiN").mkdir()
+    if own:
+        (here / "HPK-Si-PiN" / "device.json").write_text(json.dumps({**_content(), "bias": {"electrode": "top", "voltage": 100.0}}))
+
+    # Red before the fix: 100.0, or FileNotFoundError for ./HPK-Si-PiN/device.json.
+    assert device_json("HPK-Si-PiN")["bias"]["voltage"] == 150.0
+    if own:
+        assert device_json("./HPK-Si-PiN")["bias"]["voltage"] == 100.0  # written as a path, it is that folder
+
+
+def test_a_file_written_as_a_path_without_a_suffix_is_that_file(here: Path) -> None:
+    (here / "mine").write_text(json.dumps({**_content(), "bias": {"electrode": "top", "voltage": 42.0}}))
+
+    assert device_file("./mine") == Path("mine")
+    assert device_json("./mine")["bias"]["voltage"] == 42.0
+
+
+def test_a_path_that_is_not_there_is_not_the_component_of_its_name(here: Path) -> None:
+    # The components (the chosen project's and the library's) hold
+    # HPK-Si-PiN: ./HPK-Si-PiN is a path, and it is not there.
+    with pytest.raises(FileNotFoundError, match="HPK-Si-PiN"):
+        device_json("./HPK-Si-PiN")

@@ -4,6 +4,7 @@
 @version    : 2.0
 """
 
+import json
 import math
 import os
 from pathlib import Path
@@ -24,9 +25,29 @@ def mesh_axes(my_d):
     if my_d.dimension == 1:
         return ("z",)
     if my_d.dimension == 2:
-        plugin = my_d.device_dict.get("mesh", {}).get("plugin", False)
+        plugin = (my_d.device_dict.get("mesh") or {}).get("plugin", False)
         return ("x", "y") if plugin else ("z", "x")
     return ("x", "y", "z") if my_d.mesher == "sde" else ("z", "x", "y")
+
+
+# The keys each built-in mesh block of a device json needs.
+_MESH_KEYS = {
+    "1D_mesh": ("mesh_line", "region", "contact"),
+    "2D_mesh": ("mesh_line", "region", "contact"),
+    "gmsh_mesh": ("file", "region", "contact"),
+}
+
+
+def _declared(mesh):
+    """What a mesh block that devsim cannot build from holds, said in its keys."""
+    said = []
+    for key, value in mesh.items():
+        inside = value.items() if isinstance(value, dict) else [(None, value)]
+        for below, leaf in inside:
+            name = f"mesh.{key}" + (f".{below}" if below is not None else "")
+            plain = leaf is None or isinstance(leaf, (str, int, float, bool))
+            said.append(f"{name} = {json.dumps(leaf)}" if plain else name)
+    return ", ".join(said)
 
 
 _HEMT_DOPING_KEYS = ("Acceptors", "Donors", "Acceptors_ir", "Donors_ir")
@@ -112,6 +133,7 @@ class DevsimMesh:
     def mesh_define(self, write=True):
         """Build the mesh and its doping in devsim; with `write`, draw the
         doping and write the mesh into the output directory."""
+        self._check_mesh()
         if self.cells_either_side:
             self.createRowOfCells()
         elif self.dimension == 1:
@@ -133,7 +155,7 @@ class DevsimMesh:
             path = output(__file__, "default")
         else:
             path = str(create_path(Path(self.output_directory)))
-        if ( self.solve_paras["weightfield"] == True or self.solve_paras["ac-weightfield"] == True
+        if ( self.solve_paras["weightfield"] or self.solve_paras["ac-weightfield"]
         ):
             # its regions are dielectric: not written over the mesh of the field
             path = str(create_path(Path(path) / "weightingfield"))
@@ -142,11 +164,42 @@ class DevsimMesh:
 
         devsim.write_devices(file=os.path.join(path, self.det_name+".dat"),type="tecplot")
 
+    def _check_mesh(self):
+        """A ValueError, before devsim is called, when the device json has not
+        the block its mesh is built from or the block lacks a key: mesh.1D_mesh
+        in one dimension, mesh.gmsh_mesh in three, and in two mesh.gmsh_mesh
+        when it is given, else mesh.2D_mesh."""
+        mesh = self.device_dict.get("mesh")
+        # Only the keys the build reads: what a solve reads names its field.
+        if self.dimension == 1:
+            name = "1D_mesh"
+        elif self.dimension == 2:
+            name = "gmsh_mesh" if (mesh or {}).get("gmsh_mesh") else "2D_mesh"
+        elif self.dimension == 3:
+            name = "gmsh_mesh"
+        else:
+            raise ValueError(self.dimension)
+        block = (mesh or {}).get(name)
+        if not block:
+            if "mesh" not in self.device_dict:
+                declared = "the device json has no mesh"
+            elif not mesh:
+                declared = f"its mesh is {json.dumps(mesh)}"
+            else:
+                declared = f"its mesh gives {_declared(mesh)}"
+            raise ValueError(
+                f"{self.det_name}: no mesh.{name} to build its {self.dimension}D mesh in devsim; {declared}. "
+                f"Write mesh.{name} with {', '.join(_MESH_KEYS[name])} into the device json, "
+                f"or import a TCAD field: raser field {self.det_name} -ext=<TCAD_FILE>"
+            )
+        if missing := [f"mesh.{name}.{key}" for key in _MESH_KEYS[name] if key not in block]:
+            raise ValueError(f"{self.det_name}: the device json has no {', '.join(missing)}")
+
     def _regions(self, mesh, keep_air=True):
         """The regions of a mesh block as devsim is given them. For a weighting
         field the material of each is replaced by "gas", a dielectric; "air",
         the space left for an electrode, stays unless `keep_air` is False."""
-        if self.solve_paras["weightfield"] != True:
+        if not self.solve_paras["weightfield"]:
             return mesh["region"]
         return [
             region if keep_air and region["material"] == "air" else {**region, "material": "gas"}
@@ -178,7 +231,7 @@ class DevsimMesh:
         
         for contact in mesh["contact"] :
             devsim.add_2d_contact  (mesh=mesh_name, **contact)
-        if self.solve_paras["ac-weightfield"] == True:
+        if self.solve_paras["ac-weightfield"]:
             print("==============================================")
             for ac_contact in mesh["ac_contact"] :
                 devsim.add_2d_contact  (mesh=mesh_name, **ac_contact)
@@ -334,7 +387,7 @@ class DevsimMesh:
         Doping
         '''
         doping = self.device_dict["doping"]
-        if ( self.solve_paras["weightfield"] == True or self.solve_paras["ac-weightfield"] == True
+        if ( self.solve_paras["weightfield"] or self.solve_paras["ac-weightfield"]
         ):
             # The weighting field is solved without the doping of the device.
             doping = {**doping, "Acceptors": "0", "Donors": "1"}

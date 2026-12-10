@@ -115,7 +115,8 @@ def _context(kwargs):
             else:
                 project = project_of(command).parent if command in APPLICATIONS else work_root()
         else:
-            project = infer_project_root(kwargs[argument])
+            # A command that finds the project of its argument itself, as the field does.
+            project = kwargs.get("_project_of", infer_project_root)(kwargs[argument])
         kwargs["_inferred_project_root"] = True
     with project_root_context(project, kwargs.get("_components", ())):
         yield

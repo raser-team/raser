@@ -366,6 +366,30 @@ def test_an_experiment_folder_still_takes_a_plain_command(
     assert made == [experiment.resolve()]
 
 
+def test_an_experiment_in_the_current_directory_needs_no_argument(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    experiment = project / "experiment"
+    experiment.mkdir()
+    (experiment / "config.json").write_text(json.dumps({"workflow": "chain toy"}))
+    monkeypatch.chdir(experiment)
+    made: list[Path] = []
+    monkeypatch.setitem(field.WORKFLOWS, "chain toy", Workflow(name="chain toy"))
+    monkeypatch.setattr(
+        field, "project_root_context", lambda *args: contextlib.nullcontext()
+    )
+    monkeypatch.setattr(
+        field, "make_shared", lambda workflow, kwargs, folder: made.append(folder)
+    )
+    kwargs = _experiment_parsed(experiment)
+    kwargs["det_name"] = None
+
+    field.run(kwargs)
+
+    assert made == [experiment.resolve()]
+    assert field.project_of(None) == field.paths.infer_project_root(None)
+
+
 def test_import_forwards_tcad_trapping_mode(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
