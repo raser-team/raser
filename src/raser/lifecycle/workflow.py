@@ -2210,6 +2210,11 @@ def publish_latest(root, generation, analysed, pieces=None, side_by_side=True) -
             )
             if states != ["done"] * len(table) or not whole:
                 return False
+        with_analysis = _table_with_analysis(root, generation, table)
+        if with_analysis != table:
+            # The analysis nodes are there: the table of the generation names
+            # them, a node of its own, as it is when a point is analysed.
+            nodes.link(place / "points.json", _table_node(root, with_analysis) / "points.json")
         latest = points / LATEST
         _hold_older_layout(root, os.readlink(latest) if latest.is_symlink() else None)
         before = os.readlink(latest) if latest.is_symlink() else None
@@ -2235,6 +2240,21 @@ def publish_latest(root, generation, analysed, pieces=None, side_by_side=True) -
                 _drop_old_view(old)
     print(f"{latest} -> {generation}")
     return True
+
+
+def _table_with_analysis(root, generation, table) -> dict:
+    """`table`, the points.json of the generation `generation`, with the
+    analysis node of each point that has one: the table names the node of
+    every stage, the analysis of a point too."""
+    place = Path(root) / POINTS / generation
+    rows = {}
+    for name, row in table.items():
+        view = place / name / "analysis"
+        if not view.is_symlink():
+            rows[name] = row
+        else:
+            rows[name] = {**row, "nodes": {**row["nodes"], "analysis": view.resolve().name}}
+    return rows
 
 
 def _hold_older_layout(root, before) -> None:

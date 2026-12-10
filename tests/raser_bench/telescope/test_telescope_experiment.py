@@ -483,7 +483,12 @@ def test_telescope_collect_multi_point_scan_writes_views_and_trend(
     view = _generation(experiment, view=True)
     latest = experiment / "points" / "latest"
     assert os.readlink(latest) == generation
-    assert (experiment / "points.json").resolve() == table.resolve()
+    # the table of the published generation names the analysis node of each point
+    published = json.loads((experiment / "points.json").read_text(encoding="utf-8"))
+    assert {name: row["nodes"]["analysis"] for name, row in published.items()} == {
+        name: (view / name / "analysis").resolve().name for name in point_chains
+    }
+    assert (experiment / "points.json").resolve() != table.resolve()
     assert (experiment / "analysis").resolve() == (view / "analysis").resolve()
     for name in point_chains:
         assert (view / name / "analysis" / "result.json").is_file()

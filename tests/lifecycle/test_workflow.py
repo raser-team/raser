@@ -1289,6 +1289,25 @@ def test_the_points_are_views_of_the_nodes_and_points_json_is_their_table(
             assert json.loads((link / "node.json").read_text())["state"] == "done"
 
 
+def test_the_table_of_a_published_run_names_the_analysis_node_of_its_points(tmp_path: Path) -> None:
+    root = tmp_path / "toy"
+    with workflow_module.views_lock(root):
+        generation = workflow_module._new_generation(root, "seed_1")
+    view = root / "points" / generation
+    table = workflow_module._table_node(root, {"default": {"values": {}, "nodes": {}, "measures": {}}})
+    nodes.link(view / "points.json", table / "points.json")
+    analysis = nodes.node_dir(root, "analysis", "0123456789ab")
+    nodes.finish(nodes.start(analysis, "analysis", {"slice": "analysis"}, {}))
+    nodes.link(view / "default" / "analysis", analysis)
+
+    assert workflow_module.publish_latest(root, generation, analysed=True, pieces=[])
+
+    rows = json.loads((root / "points.json").read_text())
+    assert rows == {"default": {"values": {}, "nodes": {"analysis": "0123456789ab"}, "measures": {}}}
+    assert (view / "points.json").resolve() == (workflow_module._table_node(root, rows) / "points.json").resolve()
+    assert (view / "points.json").resolve() != (table / "points.json").resolve()
+
+
 def test_a_command_that_runs_points_of_its_own_leaves_the_table_of_the_experiment(
     started: list[Any], seeded: list[int], disk: dict[str, Any], ran: list[tuple[str, Any]], tmp_path: Path
 ) -> None:
