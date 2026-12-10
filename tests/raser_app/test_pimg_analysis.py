@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 from pathlib import Path
 
 import h5py
@@ -29,6 +30,7 @@ from raser.core.deposit.deposits import write_deposits
 from raser.core.device import build_device as bdv
 from raser.core.reconstruction.event_table import EventTable
 from raser.core.reconstruction.event_table import write_event_table
+from raser.lifecycle import workflow
 from raser.lifecycle.experiment import REFERENCE
 from raser.stages import chain as chain_stage
 from raser_app.pimg import CALORIMETER
@@ -487,19 +489,33 @@ def test_an_event_missing_a_slot_deposit_is_refused(point, tmp_path) -> None:
         analysis.write_point(point.jobs, point.components, BIN_MM, 0, tmp_path / "out")
 
 
+def _generation(root, view=False):
+    """The generation of the views of a run of the experiment `root`, made
+    the first time; with `view`, its folder."""
+    pointer = root / "points" / ".seed_1"
+    if not pointer.is_symlink():
+        with workflow.views_lock(root):
+            workflow._new_generation(root, "seed_1")
+    return root / "points" / os.readlink(pointer) if view else os.readlink(pointer)
+
+
 def test_collect_writes_one_node_for_the_jobs_of_a_point(point, monkeypatch) -> None:
     point.add_job([(1, 194.0, 78.0), (2, 194.0, 78.0)])
     point.add_job([(1, 194.0, 78.0)])
     config = {"workflow": "pimg", "analysis": {"wepl_bin": BIN_MM, "plots": 1}}
     (point.root / "config.json").write_text(json.dumps(config) + "\n")
-    monkeypatch.setattr(analysis, "complete_points", lambda root: ["default"])
     monkeypatch.setattr(
-        analysis, "jobs_of_points", lambda root: [("default", {}, point.jobs, [])]
+        analysis, "complete_points", lambda root, generation: ["default"]
+    )
+    monkeypatch.setattr(
+        analysis,
+        "jobs_of_points",
+        lambda root, generation: [("default", {}, point.jobs, [])],
     )
 
-    analysis.collect(point.root)
+    analysis.collect(point.root, _generation(point.root))
 
-    view = point.root / "points" / "default" / "analysis"
+    view = _generation(point.root, view=True) / "default" / "analysis"
     assert view.is_symlink()
     assert view.resolve().parent == (point.root / "nodes" / "analysis").resolve()
     events = _events(view)
@@ -510,7 +526,7 @@ def test_collect_writes_one_node_for_the_jobs_of_a_point(point, monkeypatch) -> 
     # another bin width is another node
     config = {"workflow": "pimg", "analysis": {"wepl_bin": 4.0, "plots": 1}}
     (point.root / "config.json").write_text(json.dumps(config) + "\n")
-    analysis.collect(point.root)
+    analysis.collect(point.root, _generation(point.root))
     made = [
         n
         for n in (point.root / "nodes" / "analysis").iterdir()

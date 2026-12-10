@@ -543,19 +543,22 @@ def write_point(jobs, components, bin_mm, drawn, folder):
         left -= len(chosen)
 
 
-def collect(root: str | Path) -> None:
-    """The last stage of pimg: the WEPL map of every point of the experiment
-    in `root` whose jobs are all done, from the deposits and reconstruction
-    tables of its jobs, in the analysis node of the point,
-    nodes/analysis/<node>/, which the view of the point links to.
+def collect(root: str | Path, generation: str) -> None:
+    """The last stage of pimg: the WEPL map of every point of the run whose
+    views are in the generation `generation` and whose jobs are all done,
+    from the deposits and reconstruction tables of its jobs, in the analysis
+    node of the point, nodes/analysis/<node>/, which the view of the point
+    in the generation links to. When every point of the run has its map, the
+    generation is published: points/latest links to it. The points are not
+    put side by side.
 
     The node of a point is named by the jobs it takes together and by the
     analysis settings: other jobs are another node, and another bin width or
     number of pictures is another node. One that is there is used as it is."""
     root = Path(root)
     bin_mm, drawn = settings_of(root)
-    whole = complete_points(root)
-    for name, _, jobs, others in jobs_of_points(root):
+    whole = complete_points(root, generation)
+    for name, _, jobs, others in jobs_of_points(root, generation):
         if name not in whole:
             print(f"{root}: {name}: no analysis yet, its jobs are not all done")
             continue
@@ -569,15 +572,23 @@ def collect(root: str | Path) -> None:
         }
         place = nodes.node_dir(root, "analysis", nodes.node_of(inputs))
         if nodes.found(place, inputs) is None:
-            held = cast("IO[str] | None", nodes.lock(place))
+            # another job that ended at the same time analyses the point: wait for its node
+            held = cast("IO[str] | None", nodes.lock(place, wait=True))
             try:
-                part = nodes.start(
-                    place, "analysis", inputs, {"code": workflow._commit()}
-                )
-                write_point(jobs, components, bin_mm, drawn, part)
-                nodes.finish(part)
+                if nodes.found(place, inputs) is None:
+                    part = nodes.start(
+                        place, "analysis", inputs, {"code": workflow._commit()}
+                    )
+                    write_point(jobs, components, bin_mm, drawn, part)
+                    nodes.finish(part)
             finally:
                 if held is not None:
                     held.close()
-        nodes.link_view(root, name, "analysis", place)
+        if not workflow.show(root, generation, [((name, "analysis"), place)]):
+            print(
+                f"{root}: {generation} is no longer the run of its seed label: "
+                "its views are left as they are"
+            )
+            return
         print(f"{place / 'result.json'}")
+    workflow.publish_latest(root, generation, analysed=True, side_by_side=False)
