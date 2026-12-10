@@ -41,13 +41,11 @@ flowchart LR
 
     "temperature" : 300.0,
     "capacitance_pF" : 3.44162280284,
-    "field_source" : "devsim",
     "field_dimension" : 1,
 
     "area_factor" : 0.0169,
     "default_dimension" : 1,
-    "read_out_contact" : [{"x_span":0, "y_span":0, "name":"top"}],
-    "field_shift_x" : 0
+    "read_out_contact" : [{"x_span":0, "y_span":0, "name":"top"}]
 }
 ```
 
@@ -191,7 +189,7 @@ flowchart LR
      - $d$：耗尽层深度 `depletion_depth`（缺省取 `l_z`），`um`。
 2. **未耗尽层与附加器件电路（`circuit_parameters.py`、`device_circuit.py`、`pulse_edge.py`）**：未耗尽层并联电阻与电容优先取器件文件成对给出的 `undepleted_resistance_ohm`（`Ohm`）和 `undepleted_capacitance_pF`（`pF`）；未给定时取 `field` 解出的 `<V>V.undepleted.json`（比电阻除以器件面积、比电容乘以器件面积，一维取 `area_factor`，二维、三维取 `l_x`×`l_y`；参见 W. Riegler, *Nucl. Instrum. Methods Phys. Res. A* 940 (2019) 453, doi:10.1016/j.nima.2019.06.056），全耗尽时无此层。若器件文件还配置了 `bias_resistance_ohm`、`coupling_capacitance_pF` 或 `resistive_layer`（由 `device_row` 或 `device_grid` 构建阻性网格电路，铝注入碳化硅方阻模型来自 M. Spera et al., *Materials* 12 (2019) 3468, doi:10.3390/ma12213468 / `arXiv:2001.08021`），一并接在放大器链前面（网表结构见 [`readout.md`](readout.md#读进程序以后怎么用)）。有 `resistive_layer` 时，条或 pad 经 `resistive_layer.coupling` 耦合到层上（不写则直接接在层上），层经 `resistive_layer.grounded`（可选）接地；再写不为 `null` 的顶层 `bias_resistance_ohm` 或 `coupling_capacitance_pF` 会报错。`pulse_edges` 根据 `bias.electrode`、`bias.voltage` 与 `read_out_contact` 判定读出电极收集电子还是空穴，确定输出脉冲边沿是 `"rising"` 还是 `"falling"`。
 
-`bias.electrode` 和 `read_out_contact` 里的 `name` 须与 `field` 网格中的接触名一致；有 `resistive_layer` 的器件例外：权重势解在 `resistive_layer.contact` 上，`read_out_contact` 的 `name` 只给 RC 格点命名，不必是网格接触，只写一项时它是前缀，`node` 给出 `node1` … `node<read_ele_num>`；示例文件中保留的 `field_source`、`field_shift_x`、`field_shift_y` 键现不被代码读取，编写新器件文件时可省略。
+`bias.electrode` 和 `read_out_contact` 里的 `name` 须与 `field` 网格中的接触名一致；有 `resistive_layer` 的器件例外：权重势解在 `resistive_layer.contact` 上，`read_out_contact` 的 `name` 只给 RC 格点命名，不必是网格接触，只写一项时它是前缀，`node` 给出 `node1` … `node<read_ele_num>`。
 
 ## 库里有哪些组件
 

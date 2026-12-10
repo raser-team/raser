@@ -30,7 +30,6 @@
     "area_factor" : 4.8,
     "default_dimension" : 2,
     "read_out_contact" : [{"name":"top"}],
-    "field_shift_x" : 0,
 
     "mesh" : {
         "2D_mesh" : {
