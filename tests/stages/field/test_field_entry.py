@@ -489,6 +489,24 @@ def test_the_field_settings_of_an_experiment_are_not_in_the_config_of_a_field(
     assert started == []
 
 
+def test_another_bias_makes_the_field_of_a_folder_out_of_date(
+    work: Path, started: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = work / DEVICE / "field"
+    assert main(["field", DEVICE]) == 0
+    workflow._done(folder, 0).touch()
+    capsys.readouterr()
+    assert main(["status", str(work / DEVICE)]) == 0
+    assert "1/1 done" in capsys.readouterr().out
+
+    _write(folder, _field(voltage=150.0))
+
+    # Red before the fix: still 1/1 done, as the solve at 200 V.
+    assert main(["status", str(work / DEVICE)]) == 0
+    out = capsys.readouterr().out
+    assert f"{folder}: out of date (another voltage)" in out
+
+
 def test_a_config_a_shared_field_wrote_takes_the_first_settings_and_is_left_as_it_is(
     work: Path, started: list[dict[str, Any]]
 ) -> None:

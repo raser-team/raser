@@ -477,17 +477,18 @@ def _parts(kwargs):
 
 
 def _solved_as(options, device):
-    """The settings of a record as its solve takes them: the irradiation
-    flux, that of the device where the record gives none; the mode; the
-    bandgap narrowing of the device with the record's override, so that an
-    override left out and one of null are the same where the device has
-    none; the field settings an experiment has of its own, none where the
-    record gives none. A record written before the field settings were
-    sections gives them under their bare names. The bias is not among them: one node holds
-    the field at every bias it was solved at."""
+    """The settings of a record as its solve takes them: the bias and the
+    irradiation flux, those of the device where the record gives none, as
+    a record written before the field settings were sections does not give
+    the bias; the mode; the bandgap narrowing of the device with the
+    record's override, so that an override left out and one of null are
+    the same where the device has none; the field settings an experiment
+    has of its own, none where the record gives none. Such a record gives
+    them under their bare names. Each bias is a node of its own."""
     my_d = signal_device(_effective_device(options, device))
-    flux = options.get("irradiation_flux")
+    voltage, flux = options.get("voltage"), options.get("irradiation_flux")
     return {
+        "voltage": float(my_d.voltage if voltage is None else voltage),
         "irradiation_flux": float(my_d.irradiation_flux if flux is None else flux),
         "mode": options.get("mode"),
         "bandgap_narrowing": my_d.bandgap_narrowing,
