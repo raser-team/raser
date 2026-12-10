@@ -15,7 +15,11 @@ def test_object_material_must_be_defined_or_known_to_nist(material) -> None:
         GeneralDetectorConstruction,
     )
 
-    devices = {"sensor": SimpleNamespace(l_x=100, l_y=100, l_z=50, material="Si")}
+    devices = {
+        "sensor": SimpleNamespace(
+            l_x=100, l_y=100, l_z=50, material="Si", direct_edep=False
+        )
+    }
     setup = {
         "world": "G4_Galactic",
         "geant4_model": "device",

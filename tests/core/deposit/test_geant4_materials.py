@@ -13,7 +13,9 @@ def _construction(configuration, column):
         GeneralDetectorConstruction,
     )
 
-    device = SimpleNamespace(l_x=100, l_y=100, l_z=50, material="SiC")
+    device = SimpleNamespace(
+        l_x=100, l_y=100, l_z=50, material="SiC", direct_edep=False
+    )
     devices = {"Device": device}
     configuration = {
         "world": "G4_Galactic",
