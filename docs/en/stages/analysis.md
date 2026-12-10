@@ -19,7 +19,7 @@ The experiment folder is `work/my-PiN/signal`. Along the chain, `digitizer` samp
 
 ### Per-Point Statistics and Distribution Plots
 
-Each scan point aggregates all finished jobs that measured the same thing, whatever their seed, events per job and `plots`; the rule is in [Slices and Reruns](../lifecycle/slices.md). The program first computes charge collection efficiency across all events (drawing `efficiency.png` and `efficiency.pdf` when the event count is at least `2`). It then extracts timing quantities from the cluster seed electrode of each selected event and finds the earliest deposit time `truth`, writes `events.h5`, and draws `amplitude.png` and `amplitude.pdf`. Finally, it computes the core width of `time - truth` for `ToA`, `CoG`, and all `CFD*` channels, and draws `time_difference` and `resolution_of_fraction`, each as `.png` and `.pdf`.
+Each scan point aggregates all finished jobs that measured the same thing, whatever their seed, events per job and `plots`; the rule is in [Slices and Reruns](../lifecycle/slices.md). The program first computes charge collection efficiency across the events that put pairs into the drift (`sensitive_pairs > 0`), drawing `efficiency.png` and `efficiency.pdf` when there are at least `2` of them. It then extracts timing quantities from the cluster seed electrode of each selected event and finds the earliest deposit time `truth`, writes `events.h5`, and draws `amplitude.png` and `amplitude.pdf`. Finally, it computes the core width of `time - truth` for `ToA`, `CoG`, and all `CFD*` channels, and draws `time_difference` and `resolution_of_fraction`, each as `.png` and `.pdf`.
 
 The job completes normally when sample sizes are insufficient: if there are fewer than `2` events for efficiency, `0` events in the entire point, or fewer than `20` valid samples in any timing channel, the reason is written into the corresponding `error` field of `result.json` and the affected plots are skipped. When a job records `0` events in `deposit`, its downstream stages are skipped accordingly and it is also skipped during analysis.
 
@@ -146,7 +146,7 @@ For each scan point of the generation `generation` of the run, `collect(root, ge
    ValueError: the jobs of the point were reconstructed with different settings: <settings>
    ```
    Cause: jobs within the same scan point used different reconstruction parameters; rerun reconstruction with uniform settings before analyzing.
-2. **Verify current files and compute per-event collection efficiency (`event_efficiencies`)**: Collection efficiency is computed over all events in the job's `current` node, without passing through trigger; the reconstruction table contains only events recorded by `trigger`, which is a subset of the events in the current file. For each `(place, experiment, nodes, table)` in `tables`, call `job_file(experiment, nodes, "current")` and `read_currents(path).events`, letting `numbers = {event.event for event in events}` and `rows = {int(number) for number in table.columns["event"]}`:
+2. **Verify current files and compute per-event collection efficiency (`event_efficiencies`)**: Collection efficiency is computed over the events in the job's `current` node that put pairs into the drift (`sensitive_pairs > 0`), without passing through trigger; the reconstruction table contains only events recorded by `trigger`, which is a subset of the events in the current file. For each `(place, experiment, nodes, table)` in `tables`, call `job_file(experiment, nodes, "current")` and `read_currents(path).events`, letting `numbers = {event.event for event in events}` and `rows = {int(number) for number in table.columns["event"]}`:
    - If `rows - numbers` is non-empty, raise:
 
      ```text
@@ -261,7 +261,7 @@ One per scan point (2-space indented JSON):
 
 | Top-level key | Subkey | Type | Unit | Write condition and meaning |
 | --- | --- | --- | --- | --- |
-| `reconstruction` | `threshold`, `amplitude_threshold`, `fractions`, `edge` | `float`, `float`, `list[float]`, `list[str]` | $\text{mV}$, $\text{mV}$, None, None | Written when at least `1` job has events; both thresholds rounded via `round(val / 1e-3, 9)` |
+| `reconstruction` | `threshold`, `amplitude_threshold`, `fractions`, `edge` | `float`, `float`, `list[float]`, `list[str]` | $\text{mV}$, $\text{mV}$, None, None | Written when there is a reconstruction table, one with no rows included; both thresholds rounded via `round(val / 1e-3, 9)` |
 | `collection` | `events` | `int` | events | Always written; events in the efficiency sample of this point, without those that put no pair into the drift |
 | `collection` | `left_out` | `int` | events | Written when some event put no pair into the drift; such events have no efficiency, are left out of the sample, and are counted here |
 | `collection` | `mean`, `mean_error`, `spread` | `float` | None | Written when `events >= 2`; mean charge collection efficiency, standard error of the mean, and sample standard deviation (`ddof=1`) |

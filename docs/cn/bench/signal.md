@@ -24,7 +24,7 @@ $$\Delta t = t_{\text{reco}} - t_{\text{truth}}, \qquad t_{\text{truth}} = \min_
 - $t_k$：该事例在 `deposit` 节点的 `deposit.h5` 中第 $k$ 个能量沉积步的全局时刻，$\text{s}$，$t_{\text{truth}}$ 为该事例最早沉积步的时刻 `truth`，$\text{s}$；
 - $\Delta t$：重建时刻相对真实最早沉积时刻的时间差，$\text{s}$。
 
-式 (1) 由 [`core/analysis/collection.py`](../core/analysis.md) 的 `collection_efficiency(charge, pairs)` 对 `current` 节点里的全部事例计算，并由 [`stages/analysis/collection.py`](../stages/analysis.md) 的 `efficiency_spread` 汇总样本均值 `mean`、均值标准误 `mean_error` 与样本标准差 `spread`（自由度修正 `ddof=1`）。式 (2) 由 [`stages/analysis/timing.py`](../stages/analysis.md) 的 `event_times` 与 `time_widths` 计算，对 `trigger` 记录下来且在 `reconstruction` 中找到团簇种子的 `selected` 事例调用 [`core/analysis/resolution.py`](../core/analysis.md) 的 `core_width` 做截断高斯最大似然迭代拟合，给出核心宽度 `sigma` 与 `sigma68`（单位 $\text{s}$）。半导体探测器信号形成与电荷收集测量原理见文献 [1]（G. Lutz, *Semiconductor Radiation Detectors: Device Physics*, Springer (2007), doi:10.1007/978-3-540-71679-2）。
+式 (1) 由 [`core/analysis/collection.py`](../core/analysis.md) 的 `collection_efficiency(charge, pairs)` 对 `current` 节点里有对进入漂移（`sensitive_pairs > 0`）的事例计算，并由 [`stages/analysis/collection.py`](../stages/analysis.md) 的 `efficiency_spread` 汇总样本均值 `mean`、均值标准误 `mean_error` 与样本标准差 `spread`（自由度修正 `ddof=1`）。式 (2) 由 [`stages/analysis/timing.py`](../stages/analysis.md) 的 `event_times` 与 `time_widths` 计算，对 `trigger` 记录下来且在 `reconstruction` 中找到团簇种子的 `selected` 事例调用 [`core/analysis/resolution.py`](../core/analysis.md) 的 `core_width` 做截断高斯最大似然迭代拟合，给出核心宽度 `sigma` 与 `sigma68`（单位 $\text{s}$）。半导体探测器信号形成与电荷收集测量原理见文献 [1]（G. Lutz, *Semiconductor Radiation Detectors: Device Physics*, Springer (2007), doi:10.1007/978-3-540-71679-2）。
 
 局限：式 (2) 直接以仿真记录的真实最早沉积时刻 $t_{\text{truth}}$ 为参考，不含参考探测器时间抖动与符合触发，在真实实验中不可直接观测。
 

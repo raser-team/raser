@@ -19,7 +19,7 @@ raser analysis work/my-PiN/signal -s 2 --seed 1
 
 ### 单点统计与分布图
 
-每个扫描点汇总测的是同一件事的全部已完成作业，不论种子、每个作业的事例数和 `plots`，规则见[片与重跑](../lifecycle/slices.md)。程序先算全部事例的电荷收集效率（事例数不少于 `2` 时画出 `efficiency.png`、`efficiency.pdf`）。再从各选中事例的团簇种子电极读取定时量与最早沉积时刻 `truth`，写入 `events.h5`，画出 `amplitude.png`、`amplitude.pdf`。最后对 `ToA`、`CoG` 与各 `CFD*` 通道计算 `time - truth` 的核心宽度，画出 `time_difference` 与 `resolution_of_fraction`，各有 `.png`、`.pdf`。
+每个扫描点汇总测的是同一件事的全部已完成作业，不论种子、每个作业的事例数和 `plots`，规则见[片与重跑](../lifecycle/slices.md)。程序先算有对进入漂移（`sensitive_pairs > 0`）的事例的电荷收集效率（这样的事例不少于 `2` 个时画出 `efficiency.png`、`efficiency.pdf`）。再从各选中事例的团簇种子电极读取定时量与最早沉积时刻 `truth`，写入 `events.h5`，画出 `amplitude.png`、`amplitude.pdf`。最后对 `ToA`、`CoG` 与各 `CFD*` 通道计算 `time - truth` 的核心宽度，画出 `time_difference` 与 `resolution_of_fraction`，各有 `.png`、`.pdf`。
 
 样本不足时作业照常完成：效率不足 `2` 个事例、全点 `0` 事例，或任一时间通道有效样本不足 `20` 个，原因写进 `result.json` 对应的 `error` 字段，相应的图跳过。某个作业在 `deposit` 里录得 `0` 个事例时，它的下游环节随之跳过，统计时也跳过它。
 
@@ -146,7 +146,7 @@ raser analysis work/my-PiN/signal -s 2 --seed 1
    ValueError: the jobs of the point were reconstructed with different settings: <settings>
    ```
    原因是同一扫描点内不同作业使用了不同的重建参数；用统一参数重跑重建后再分析。
-2. **核对电流文件并计算逐事例收集效率（`event_efficiencies`）**：收集效率按作业 `current` 节点里的全部事例算，不经过触发；重建表里只有被 `trigger` 记录的事例，是电流文件事例的一个子集。对 `tables` 中的每条 `(place, experiment, nodes, table)`，调用 `job_file(experiment, nodes, "current")` 与 `read_currents(path).events`，记 `numbers = {event.event for event in events}`、`rows = {int(number) for number in table.columns["event"]}`：
+2. **核对电流文件并计算逐事例收集效率（`event_efficiencies`）**：收集效率按作业 `current` 节点里有对进入漂移（`sensitive_pairs > 0`）的事例算，不经过触发；重建表里只有被 `trigger` 记录的事例，是电流文件事例的一个子集。对 `tables` 中的每条 `(place, experiment, nodes, table)`，调用 `job_file(experiment, nodes, "current")` 与 `read_currents(path).events`，记 `numbers = {event.event for event in events}`、`rows = {int(number) for number in table.columns["event"]}`：
    - 若 `rows - numbers` 非空，抛出：
 
      ```text
@@ -261,7 +261,7 @@ raser analysis work/my-PiN/signal -s 2 --seed 1
 
 | 顶层键 | 子键 | 类型 | 单位 | 写入条件与含义 |
 | --- | --- | --- | --- | --- |
-| `reconstruction` | `threshold`, `amplitude_threshold`, `fractions`, `edge` | `float`, `float`, `list[float]`, `list[str]` | $\text{mV}$、$\text{mV}$、无、无 | 至少有 `1` 个含事例作业时写入；两阈值按 `round(val / 1e-3, 9)` 舍入 |
+| `reconstruction` | `threshold`, `amplitude_threshold`, `fractions`, `edge` | `float`, `float`, `list[float]`, `list[str]` | $\text{mV}$、$\text{mV}$、无、无 | 有重建表时写入，零行的表也算；两阈值按 `round(val / 1e-3, 9)` 舍入 |
 | `collection` | `events` | `int` | 个 | 总写入；该点收集效率样本的事例数，不含没有对进入漂移的事例 |
 | `collection` | `left_out` | `int` | 个 | 有没有对进入漂移的事例时写入；这类事例没有收集效率，不计入样本，这里记其个数 |
 | `collection` | `mean`, `mean_error`, `spread` | `float` | 无 | `events >= 2` 时写入；电荷收集效率均值、均值标准误与样本标准差（`ddof=1`） |
