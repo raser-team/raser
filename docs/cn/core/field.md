@@ -380,8 +380,8 @@ HEMT 器件由 `run_hemt_transport` 自己处理它的区域、异质结界面�
 `solver_section.main` 分成建器件和求解两段；场节点的节点号由 `read_of` 的结果算出（见 [`stages/field`](../stages/field.md)），`read_of` 只做建器件那一段，导入 TCAD 场时连器件也不建。
 
 1. **建器件**（`solver_section.build(kwargs)`）：做“偏压扫描与收敛”的第 1–4 步，不含第 5 步的初值求解，返回建好的器件（`Reading` 包着的 `Detector`、求解参数、DEVSIM 里的器件名）。这一段读完求解要从器件取的全部属性、键和网格文件，包括后面才用到的 `bias.voltage`、缺陷模型、迁移率模型和雪崩模型；求权重场时还包括 `read_out_contact`、`resistive_layer`、`p_x`、`l_z`、`read_ele_num`。DEVSIM 求解不读实验自带的场设置：`kwargs["own"]` 非空时，建器件前抛出 `ValueError`，写明器件名和这些设置的键名。
-2. **只取读到的内容**（`solver_section.read_of(kwargs)`）：收和 `main` 相同的 `kwargs`，先按求电场、再按求权重场各建一次器件（HEMT 器件由它自己的输运求解器解、没有权重场，只建电场那一次；其余器件建权重场时出的错照常抛出），返回 `{"read": ..., "axes": [...]}`：`read` 是这几次建器件读到的内容之并，格式同 `node.json` 的 `read`；`axes` 同 `mesh_axes`。返回值只含数、字符串、`null`、列表和字典，可直接写成 json。它不写任何文件、不建目录、不求解。导入 TCAD 场时（`kwargs` 的 `input` 给出 TCAD 文件）不建器件，返回 `tcad.read_of` 读到的内容。
-3. **求解**（`solver_section.main(kwargs)`）：先 `build`，再做第 5 步起的各步。HEMT 器件在 `build` 之后由 `run_hemt_transport` 求解。两种器件求解结束时都把 `Reading` 记下的内容与本次 `build` 结束时的比一遍；多出任何一项就抛出 `RuntimeError`，写明器件名和多读的属性或键：节点号按 `read_of` 读到的内容算，而 `read_of` 只跑 `build`，`build` 之后才读的内容不在节点号里。HEMT 器件在求解后向 `node.json` 写入 `axes` 与 `read`，并在 `solved.potential` 记下偏压。
+2. **只取读到的内容**（`solver_section.read_of(kwargs)`）：收和 `main` 相同的 `kwargs`，先按求电场、再按求权重场各建一次器件（HEMT 器件只建电场那一次，见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支)；其余器件建权重场时出的错照常抛出），返回 `{"read": ..., "axes": [...]}`：`read` 是这几次建器件读到的内容之并，格式同 `node.json` 的 `read`；`axes` 同 `mesh_axes`。返回值只含数、字符串、`null`、列表和字典，可直接写成 json。它不写任何文件、不建目录、不求解。导入 TCAD 场时（`kwargs` 的 `input` 给出 TCAD 文件）不建器件，返回 `tcad.read_of` 读到的内容。
+3. **求解**（`solver_section.main(kwargs)`）：先 `build`，再做第 5 步起的各步。HEMT 器件在 `build` 之后由 `run_hemt_transport` 求解。两种器件求解结束时都把 `Reading` 记下的内容与本次 `build` 结束时的比一遍；多出任何一项就抛出 `RuntimeError`，写明器件名和多读的属性或键：节点号按 `read_of` 读到的内容算，而 `read_of` 只跑 `build`，`build` 之后才读的内容不在节点号里。
 4. **补做子任务不改 `read`**：`read_of` 覆盖整套求解，所以在同一个节点上补做 IV 扫描、单点电容、权重场，`read` 都是同一份。
 
 ### 小信号电容与噪声
@@ -494,14 +494,12 @@ HEMT 器件由 `run_hemt_transport` 自己处理它的区域、异质结界面�
 - `tcad.py`：TDR 场导入与其权重场求解。
 - `tdr_reader.py`、`tdr_import.py`：读 TDR 并建 DEVSIM 器件（改写自 DEVSIM LLC 的 tdr-convert 0.1.7，Apache-2.0）。
 - `devsim_draw.py`：IV/CV/噪声曲线（`draw_iv(V, I, path)`、`draw_cv(V, C, path)`、`draw_noise(V, noise, path)`，同时写 `simIV`、`simCV`、`simnoise` 的 `.root`）与 1D/2D/3D 场分布图；1D 的剖面由 `draw_profile(x, curves, ylabel, path, name, *suffixes, log=False, boundaries=())` 画进 `<path>/plots`，在 `boundaries` 的各深度画灰色细虚线；分界由 `doping_boundaries(depth, doping)` 取：相邻网格点净掺杂的绝对值相差 10 倍以上处取两点中点，相距不到 0.5 μm 的合并取平均。权重场求解时掺杂换成了常数，权重势、权重场两张图的分界取自场文件夹的 `NetDoping_0V.pkl`；`draw_electrons`、`draw_holes`、`draw_field` 画一维电子、空穴浓度与电场，`save_field` 把电场随深度写成表。
-- `hemt_solver_2d_transport_v1.py`：2D AlGaN/GaN HEMT 只含电子的直流转移特性求解分支，由 `solver_section.main` 转交，写 `HEMT_TRANSPORT_*` 文件。
-- `hemt_sweep.py`：核对 `raser hemt` 给的漏极偏压与栅压扫描（V），生成含两端与 $0$ 的栅压网格。
-- `hemt_plots.py`：由 HEMT 输运求解调用，积分末态 GaN 的界面过剩电子浓度，并在当前场节点内出图。
+- `hemt_solver_2d_transport_v1.py`、`hemt_sweep.py`、`hemt_plots.py`：`raser hemt` 的直流转移扫描，见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支)。
 
 ### 核心数据结构
 
 - 场 pickle：字典 `{"points", "values", "metadata"}`。`points` 为节点坐标（cm），1D 为长 $N$ 的数组，2D、3D 为 $N$ 个 `[u, v]` 或 `[u, v, w]` 列表，顺序同 `axes`；`values` 为长 $N$ 的 `float64` 数组，单位随量；`metadata` 含 `voltage`（V）、`dimension`，权重势另可含 `cells_either_side`（2D 拼接行）或 `contact_name`（3D）。
-- `node.json`：本包写 `axes`（列表）、`read`（`{"attributes", "keys", "files"}`，值为数、字符串、`null` 或 `"sha256:<hex>"`，缺失项记 `["absent"]`）、`solved`（`potential`、`weighting`、`capacitance`、`undepleted` 各为已求偏压列表，V）；TCAD 导入另写按偏压的 `trapping`：`{"by_bias": {"<偏压>": {"available": bool, "source": "tdr" | "lifetime" | "none"}}}`，同一目录导入多个偏压时各偏压互不覆盖。HEMT 器件求解后写 `axes`、`read` 和 `solved.potential`。节点的其余输入、代码版本、运行环境与运行状态由 [../stages/field.md](../stages/field.md) 的命令写入。
+- `node.json`：本包写 `axes`（列表）、`read`（`{"attributes", "keys", "files"}`，值为数、字符串、`null` 或 `"sha256:<hex>"`，缺失项记 `["absent"]`）、`solved`（`potential`、`weighting`、`capacitance`、`undepleted` 各为已求偏压列表，V）；TCAD 导入另写按偏压的 `trapping`：`{"by_bias": {"<偏压>": {"available": bool, "source": "tdr" | "lifetime" | "none"}}}`，同一目录导入多个偏压时各偏压互不覆盖。节点的其余输入、代码版本、运行环境与运行状态由 [../stages/field.md](../stages/field.md) 的命令写入。
 - `DevsimField`：`axes`；`potential_ranges`、`weighting_ranges`（各轴端点，cm）；`cells_either_side`；`WeightingPotential`（各读出电极的插值器列表）。
 - `DeviceCircuit`：`lines`（SPICE 元件行，地为节点 `0`，电容 F、电阻 $\Omega$）、`sources`（电极名到感应电流源节点对 `(from, to)`）、`outputs`（读出名到第一级放大器输入节点）、`alike`（噪声谱相同的输出分组）。`device_circuit` 等函数另返回记录字典，写明各值及其来源（`"device file"`、`"field"`、`"parallel plate"`、`"chosen"`、`"implanted layer"`）。
 
@@ -575,7 +573,7 @@ HEMT 器件由 `run_hemt_transport` 自己处理它的区域、异质结界面�
 
 | 文件 | 内容、形状、类型 | 单位 |
 | --- | --- | --- |
-| `node.json` | `axes`、`read`、`solved`，见核心数据结构；HEMT 器件的 `solved` 只有 `potential` | 偏压 V |
+| `node.json` | `axes`、`read`、`solved`，见核心数据结构 | 偏压 V |
 | `Potential_<V>V.pkl` | 节点电势，`values` 为 `(N,)` `float64` | `points` cm；V |
 | `Electrons_<V>V.pkl`, `Holes_<V>V.pkl` | 电子、空穴浓度 | cm；$\text{cm}^{-3}$ |
 | `TrappingRate_n_<V>V.pkl`, `TrappingRate_p_<V>V.pkl` | 电子、空穴俘获率（无俘获率的 TCAD 导入场不写出此对文件） | cm；$\text{s}^{-1}$ |
