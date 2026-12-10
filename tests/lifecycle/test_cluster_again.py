@@ -669,7 +669,7 @@ def test_a_queued_job_without_a_generation_does_nothing_in_a_run_of_generations(
 def test_a_job_is_of_a_generation_only_when_its_record_and_the_generation_agree(
     cluster: dict[str, Any], tmp_path: Path
 ) -> None:
-    alone = {"view": None, "options": {}}  # a run of a shared slice for others (register=False): no generation
+    alone: dict[str, Any] = {"view": None, "options": {}}  # a run of a shared slice for others (register=False): no generation
     assert workflow._of_generation(alone, tmp_path / "toy", 0, ".seed_1.20261210_120000_abcdef", TOY.slices) is False
     assert workflow._of_generation(alone, tmp_path / "toy", 0, None, TOY.slices) is True
 
