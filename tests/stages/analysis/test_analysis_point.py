@@ -175,6 +175,7 @@ def test_point_where_no_event_drifts_keeps_the_timing_of_its_recorded_events(tmp
     assert (result["collection"]["events"], result["collection"]["left_out"]) == (0, 30)
     assert (result["timing"]["events"], result["timing"]["selected"]) == (30, 30)
     assert result["energy_resolution"]["amplitude"]["mean"] == pytest.approx(10.0e-3)
+    assert result["energy_resolution"]["charge"] == {"events": 30, "error": "30 values, all of them 0"}
 
 
 def test_analysis_node_of_an_earlier_form_is_analysed_anew(tmp_path, monkeypatch, capsys) -> None:
@@ -437,7 +438,7 @@ def test_the_result_of_other_jobs_is_another_node_and_the_one_of_these_jobs_is_n
     assert json.loads((other / "result.json").read_text())["collection"]["events"] == 60
     assert written == [1, 1]  # the third command found its node
     printed = capsys.readouterr().out
-    assert "default: 100 events of seed 1: 1 job" in printed
+    assert "default: seed 1: 1 job: efficiency of 100 events, 0 left out" in printed
     assert "default: 1 job measured something else and is not counted: source=alpha" in printed
 
 

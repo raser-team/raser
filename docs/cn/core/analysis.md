@@ -215,7 +215,7 @@ $$\frac{\mathrm{WEPL}}{\mathrm{mm}} = \frac{10}{\rho_{\text{w}}/(\mathrm{g/cm^3}
 
 `mad_core_resolution(values)`（`resolution.py`）按以下步骤执行，第 1 步即 `fwhm_over_mean(values)`：
 
-1. **全体样本的 FWHM/均值**：将 `values` 转为 `float64` 数组。`values.ndim != 1` 时抛出 `ValueError: values have shape <values.shape>, expected (events,)`；样本数少于 `2` 时抛出 `TooFewValues: <n> values, a mean and a width need at least 2`（与 `efficiency_spread` 的下限一致，是样本的结果状态）；存在非有限值时抛出 `ValueError: values <indices> are not finite`，不静默剔除；均值为 `0` 时抛出 `ValueError: the mean of the values is 0, FWHM / mean is not defined`。否则按式 (15) 返回 `events`、`mean`、`sigma`、`resolution`。
+1. **全体样本的 FWHM/均值**：将 `values` 转为 `float64` 数组。`values.ndim != 1` 时抛出 `ValueError: values have shape <values.shape>, expected (events,)`；样本数少于 `2` 时抛出 `TooFewValues: <n> values, a mean and a width need at least 2`（与 `efficiency_spread` 的下限一致，是样本的结果状态）；存在非有限值时抛出 `ValueError: values <indices> are not finite`，不静默剔除；全部为 `0` 时抛出 `NoSpread: <n> values, all of them 0`（如没有一个电子–空穴对进入漂移的点）；其余均值为 `0` 时抛出 `ValueError: the mean of the values is 0, FWHM / mean is not defined`。否则按式 (15) 返回 `events`、`mean`、`sigma`、`resolution`。
 2. **核心判据**：取 `median = np.median(values)` 与 `mad_sigma = 1.4826 * np.median(np.abs(values - median))`。`mad_sigma == 0`（过半样本等于中位数）时抛出 `NoSpread: <n> values, more than half of them equal <median>`，不以全体样本代替核心。
 3. **核心样本的 FWHM/均值**：取 `np.abs(values - median) <= 5 * mad_sigma` 的样本，对它们再做第 1 步，按式 (17) 得 `core_events`、`core_mean`、`core_sigma`、`core_resolution`；与第 1 步的键以及 `median`、`mad_sigma` 并成一个字典返回。
 
