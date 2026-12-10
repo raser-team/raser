@@ -156,7 +156,8 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 | `bias` | 无（常规器件必填，含必填子键 `"voltage"`） | `"voltage"` 为 $\text{V}$ | 偏置对象，含加偏压电极名 `"electrode"` 和偏置电压 `"voltage"`；构造时将 `float(bias["voltage"])` 提取为 `voltage` 属性 |
 | `temperature` | 无（下游必填） | $\text{K}$ | 探测器工作温度（原样映射为同名属性） |
 | `doping` | 无（场求解或纯扩散收集必填） | $\text{cm}^{-3}$ | 掺杂对象，含沿深度（单位 $\text{cm}$）的 `"Acceptors"`、`"Donors"` 表达式及可选辐照掺杂项 `"Acceptors_ir"`、`"Donors_ir"`（原样映射为同名属性） |
-| `irradiation` | 缺省时 `irradiation_model = None`、`irradiation_flux = 0` | `"irradiation_flux"` 为 $\text{cm}^{-2}$（`neq/cm^2`） | 辐照对象，给出时须同时含 `"irradiation_model"`（`"XingChen"`、`"Perugia"`、`"Schwandt"`、`"CommonDefect"`）和 `"irradiation_flux"`，提取为 `irradiation_model` 与 `irradiation_flux` 属性 |
+| `irradiation` | 缺省时 `irradiation_model = None`、`irradiation_flux = 0` | `"irradiation_flux"` 为 $\text{cm}^{-2}$（`neq/cm^2`） | 辐照对象，给出时须同时含 `"irradiation_model"`（`"Perugia"`、`"Schwandt"`、`"CommonDefect"`）和 `"irradiation_flux"`，提取为 `irradiation_model` 与 `irradiation_flux` 属性 |
+| `bandgap_narrowing` | `null`（使用 `"Schwandt"` 且未显式写出时自动取 `"Slotboom"`） | 无 | 硅禁带变窄模型名称，可选 `null` 或 `"Slotboom"`（仅 `"Si"` 支持且需 $T \ge 250\ \text{K}$）；构造 `Detector` 时依次校验取值合法性、`"Schwandt"` 显式非 `"Slotboom"`（含显式 `null`）冲突、材料 `"Si"` 与 $T \ge 250\ \text{K}$，不符即抛出 `ValueError` |
 | `mobility_model` | 材料缺省模型 | 无 | 迁移率模型名称，见 [model.md](model.md)；`"Si"`、`"SiC"`、`"Diamond"` 在构造 `Detector` 时校验并归一化为具体模型名，未知名字抛出 `ValueError` |
 | `avalanche_model` | 材料缺省模型 | 无 | 碰撞电离倍增模型名称，取该材料 `AVALANCHE_MODELS` 里的名字（见 [model.md](model.md)） |
 | `enable_gain` | `False` | 无 | 是否启用载流子倍增，转为布尔值即 `has_avalanche` |

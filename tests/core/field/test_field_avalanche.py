@@ -21,11 +21,11 @@ def _devsim_value(text: str, field: float, temperature: float) -> float:
     return float(eval(text.replace("^", "**"), {"__builtins__": {}}, names))
 
 
-@pytest.mark.parametrize("field", [174999.5, 175000.0, 175000.5, 399999.5, 400000.5, 3e5])
+@pytest.mark.parametrize("field", [999.5, 1000.0, 1000.5, 174999.5, 175000.0, 175000.5, 399999.5, 400000.5, 3e5])
 def test_the_solver_takes_the_van_overstraeten_of_the_drift(field: float) -> None:
-    # Either side of the 1.75e5 V/cm cut and of E0 = 4e5 V/cm, where holes change
-    # from the low- to the high-field set (0.9% apart at E0). The solver keeps
-    # its field 1 V/cm above zero only in b/E: 4e-5 at most here.
+    # Across the 1e3 V/cm numerical floor, smooth extrapolation around 1.75e5 V/cm,
+    # and E0 = 4e5 V/cm where holes change from the low- to the high-field set (0.9% apart at E0).
+    # The solver keeps its field 1 V/cm above zero only in b/E: 4e-5 at most above 1e5 V/cm.
     electron, hole = ImpactCoefficients(Material("Si", avalanche_model="vanOverstraeten").impact_ionization)
 
     for text, carrier in ((electron, "electron"), (hole, "hole")):

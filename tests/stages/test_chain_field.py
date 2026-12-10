@@ -251,7 +251,7 @@ def _solved_field(project: Path, device: dict[str, Any], solved: dict[str, list[
     """The node of a field of `device` solved at 200 V, as `raser field` records it,
     in the nodes of the field of the project."""
     read = {
-        "attributes": {"mobility_model": "Selberherr"},
+        "attributes": {"mobility_model": "Selberherr", "bandgap_narrowing": None},
         "keys": {"doping": {"Acceptors": device["doping"]["Acceptors"]}, "field": ["absent"]},
         "files": {},
     }
@@ -404,7 +404,7 @@ def test_the_field_is_solved_for_the_device_as_the_point_changed_it(
     assert call["kwargs"]["_argv"] is None
     assert call["kwargs"]["overlay"] == {
         "scan": {"device.temperature": [280.0]},
-        "set": {"irradiation_flux": None},
+        "set": {"bandgap_narrowing": None, "irradiation_flux": None},
     }
     assert "(device.temperature=280.0)" in out
 
@@ -432,7 +432,7 @@ def test_the_field_is_solved_for_the_device_as_the_point_changed_it(
             "device.read_out_contact": [nested],
             "device.temperature": [280.0],
         },
-        "set": {},
+        "set": {"bandgap_narrowing": None},
     }
     assert f"irradiation_flux={1e13!r}" in out and "device.temperature=280.0" in out
 
@@ -445,7 +445,7 @@ def test_the_field_is_solved_for_the_device_as_the_point_changed_it(
     )
     out = capsys.readouterr().out
     call = asked[0]
-    assert call["kwargs"]["overlay"] == {"scan": {}, "set": {"irradiation_flux": None}}
+    assert call["kwargs"]["overlay"] == {"scan": {}, "set": {"bandgap_narrowing": None, "irradiation_flux": None}}
     assert call["kwargs"]["_argv"] == ["field", device["det_name"], "-bias", "300.0", "--mode", "full"]
     assert "(" not in out
 

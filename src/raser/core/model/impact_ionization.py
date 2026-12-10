@@ -8,12 +8,19 @@ from .formula import Formula
 
 # van Overstraeten and de Man, Solid-State Electronics 13 (1970) 583: a
 # Chynoweth law with a low- and a high-field set of a [1/cm] and b [V/cm],
-# the two met at E0. The temperature dependence through the optical phonon
-# energy hbarOmega [eV] at the reference temperature T0 has no source found
-# yet. Below 1.75e5 V/cm, the lower end of the measured fit, the
-# coefficient is taken to be zero.
+# the two met at E0 = 4.0e5 V/cm (fitted from 1.75e5 V/cm up to 6.0e5 V/cm
+# in the abstract p. 583 / 6.40e5 V/cm in the conclusion p. 605).
+# Temperature scaling gamma(T): the optical-phonon mean free path ratio
+# lambda/lambda0 = tanh(eps_r/(2 k T)) is from Crowell and Sze, Appl. Phys.
+# Lett. 9 (1966) 242, Eq. (1) with eps_r = 0.063 eV from Table I; multiplying
+# both a and b by gamma is derived from a, b proportional to 1/lambda and is
+# not written explicitly in either paper. T0 = 293.0 K is not given in either
+# paper (Crowell and Sze Table I uses 300 K).
+# Below 1.75e5 V/cm the low-field Chynoweth law is extrapolated smoothly;
+# only at E <= 1e3 V/cm (where exp(-b/E) underflows to 0 in float64) is the
+# coefficient set to zero to avoid division by zero at E = 0.
 _VAN_OVERSTRAETEN = (
-    "ifelse(E >= 1.75e5, "
+    "ifelse(E > 1e3, "
     "ifelse(E > E0, gamma*a_high*exp(-(gamma*b_high)/E), gamma*a_low*exp(-(gamma*b_low)/E)), "
     "0)"
 )
@@ -47,11 +54,10 @@ VAN_OVERSTRAETEN = {
 }
 
 
-# Okuto and Crowell, Solid-State Electronics 18 (1975) 161: the pre-factor and
-# the critical field linear in T - T0, the field powers gamma = 1 and
-# delta = 2, as in the silicon defaults of the Okuto-Crowell model of
-# Sentaurus Device. At a field not above 1e5 V/cm the coefficient is taken to
-# be zero.
+# Okuto and Crowell, Solid-State Electronics 18 (1975) 161, Eqs. (7)-(9) and
+# Table 1 (p. 163): the pre-factor and critical field are linear in T - T0
+# with field powers gamma = 1 and delta = 2 (silicon parameters). At a field
+# not above 1e5 V/cm the coefficient is taken to be zero.
 _OKUTO = "ifelse(E > 1e5, a*(1+c*(T-T0))*pow(E,gamma)*exp(-pow(b*(1+d*(T-T0))/E,delta)), 0)"
 
 OKUTO = {

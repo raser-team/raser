@@ -801,8 +801,14 @@ class CalCurrentGain(CalCurrent):
                 if len(path) < 2:
                     continue
 
-                active_pairs = abs(carrier_system.carriers[carrier_idx])
+                initial_pairs = abs(carrier_system.carriers[carrier_idx])
+                active_pairs = initial_pairs
                 pending_pairs = 0.0
+                pending_peak_alpha = 0.0
+                # Completed groups on this path: (segment, pairs, tail_candidate).
+                # Threshold flushes are never folded; zone-boundary and end-of-path
+                # tails smaller than 1e-6 of the path total fold into a neighbor.
+                path_groups: list[tuple[tuple[float, ...], float, bool]] = []
                 # The steps the pending pairs grew on, with how many on each.
                 pending: list[tuple[tuple[float, ...], float]] = []
                 if active_pairs <= 0:
@@ -811,6 +817,16 @@ class CalCurrentGain(CalCurrent):
                 # the share of the cluster still mobile, averaged over each step
                 remaining = carrier_system.remaining[carrier_idx]
                 untrapped = np.ones(len(path) - 1) if remaining is None else remaining / carrier_system.carriers[carrier_idx]
+
+                def close_pending(*, tail_candidate: bool) -> None:
+                    nonlocal pending_pairs, pending, pending_peak_alpha
+                    if pending_pairs <= 0:
+                        return
+                    path_groups.append((where_grown(pending), pending_pairs, tail_candidate))
+                    pending_pairs = 0.0
+                    pending = []
+                    pending_peak_alpha = 0.0
+
                 for point0, point1, share in zip(path[:-1], path[1:], untrapped):
                     move = point1 - point0
                     if not math.isfinite(move[3]):
@@ -821,6 +837,7 @@ class CalCurrentGain(CalCurrent):
                         field = math.hypot(*vector)
                         if not math.isfinite(field):
                             raise ValueError(f"non-finite field on local gain step starting at {point0[:3]} um")
+                        alpha = 0.0
                         exponent = 0.0
                         if field:
                             alpha = cal_coefficient(field, charge_sign, my_d.temperature)
@@ -831,19 +848,48 @@ class CalCurrentGain(CalCurrent):
 
                         growth = active_pairs * math.expm1(exponent)
                         new_pairs = growth * share
+                        # Close a pending group when leaving a gain zone (zero growth or
+                        # alpha drops by >= 1e3 from the group peak) or entering one from
+                        # a low-field zone (alpha jumps >= 1e3) so separated layers never merge.
+                        if pending_pairs > 0 and (
+                            new_pairs <= 0
+                            or alpha < 1e-3 * pending_peak_alpha
+                            or (pending_peak_alpha > 0 and alpha > 1e3 * pending_peak_alpha)
+                        ):
+                            close_pending(tail_candidate=True)
                         if new_pairs > 0:
                             active_pairs += growth
                             pending_pairs += new_pairs
+                            pending_peak_alpha = max(pending_peak_alpha, alpha)
                             segment = (*(point0 + first * move), *(point0 + last * move))
                             pending.append((segment, new_pairs))
-                            if pending_pairs < min_pairs:
-                                continue
-                        if pending_pairs > 0:
-                            emit(where_grown(pending), pending_pairs)
-                            pending_pairs, pending = 0.0, []
+                            if pending_pairs >= min_pairs:
+                                close_pending(tail_candidate=False)
 
-                if pending_pairs > 0:
-                    emit(where_grown(pending), pending_pairs)
+                close_pending(tail_candidate=True)
+                path_total = sum(pairs for _, pairs, _ in path_groups)
+                if path_total < 1e-6 * initial_pairs:
+                    continue
+                emitted: list[tuple[tuple[float, ...], float]] = []
+                deferred_tail = 0.0
+                for segment, pairs, tail_candidate in path_groups:
+                    if tail_candidate and pairs < 1e-6 * path_total:
+                        if emitted:
+                            prev_seg, prev_pairs = emitted[-1]
+                            emitted[-1] = (prev_seg, prev_pairs + pairs)
+                        else:
+                            deferred_tail += pairs
+                    else:
+                        emitted.append((segment, pairs + deferred_tail))
+                        deferred_tail = 0.0
+                if deferred_tail > 0:
+                    if emitted:
+                        prev_seg, prev_pairs = emitted[-1]
+                        emitted[-1] = (prev_seg, prev_pairs + deferred_tail)
+                    else:
+                        emitted = [(segment, pairs) for segment, pairs, _ in path_groups]
+                for segment, pairs in emitted:
+                    emit(segment, pairs)
 
         logger.info("local gain emitted segments: %d", (len(gain_starts) - num_starts) // emit_slices)
 

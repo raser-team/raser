@@ -28,21 +28,22 @@ $$U = U_{\text{SRH}} + U_{\text{const}} + U_r + R_{\text{TAT}} \tag{3}$$
 
 电流按 Scharfetter-Gummel 离散化写在网格边上 [1]：
 
-$$J_n = \frac{q\,\mu_n V_T}{L}\Bigl[n_1 B(-\Delta) - n_0 B(\Delta)\Bigr], \qquad J_p = -\frac{q\,\mu_p V_T}{L}\Bigl[p_1 B(\Delta) - p_0 B(-\Delta)\Bigr] \tag{4}$$
+$$J_n = \frac{q\,\mu_n V_T}{L}\Bigl[n_1 B(-\Delta_n) - n_0 B(\Delta_n)\Bigr], \qquad J_p = -\frac{q\,\mu_p V_T}{L}\Bigl[p_1 B(\Delta_p) - p_0 B(-\Delta_p)\Bigr] \tag{4}$$
 
-$$\Delta = \frac{\psi_0 - \psi_1}{V_T}, \qquad B(x) = \frac{x}{e^{x} - 1}, \qquad V_T = \frac{kT}{q} \tag{5}$$
+$$\Delta_n = \frac{\psi_0 - \psi_1}{V_T} + \frac{\Delta E_{g,0} - \Delta E_{g,1}}{2 k T}, \qquad \Delta_p = \frac{\psi_0 - \psi_1}{V_T} - \frac{\Delta E_{g,0} - \Delta E_{g,1}}{2 k T}, \qquad B(x) = \frac{x}{e^{x} - 1}, \qquad V_T = \frac{kT}{q} \tag{5}$$
 
 其中：
 
 - 下标 $0$、$1$：一条网格边的两个端点；$L$：边长，$\text{cm}$；
 - $\mu_n$、$\mu_p$：电子、空穴迁移率，$\text{cm}^2/(\text{V}\cdot\text{s})$；
-- $k = 1.380649\times10^{-23}\ \text{J/K}$；$T$：器件温度 `temperature`，$\text{K}$。
+- $k = 1.380649\times10^{-23}\ \text{J/K}$；$T$：器件温度 `temperature`，$\text{K}$；
+- $\Delta E_g(N, T)$：禁带变窄量（节点模型 `BandgapNarrowing`，单位 $\text{J}$），见 [model.md](model.md) 式 (19f)–(19h)；未启用禁带变窄（`bandgap_narrowing: null`）时 $\Delta E_g \equiv 0$，$\Delta_n = \Delta_p = (\psi_0 - \psi_1)/V_T$。启用 `"Slotboom"` 时按对称带边移动（$\Delta E_c = -\Delta E_g/2$、$\Delta E_v = +\Delta E_g/2$）进入式 (5)，同时将有效禁带 $E_g = E_{g0}(T) - \Delta E_g$ 与有效本征浓度 $n_i = \sqrt{N_c N_v}\exp(-E_g/(2kT))$（以及 $n_1 = p_1 = n_i$）作为节点模型同步接入接触边界、SRH 与辐照缺陷。在满足平衡边界的零偏热平衡下（非零净掺杂接触，或 $n_i \gg 10^{-10}\ \text{cm}^{-3}$ 的温度区间，覆盖整个 $T \ge 250\ \text{K}$ 的 Slotboom 适用范围），接触边界与体内同取 $n = n_i\exp(\psi/V_T)$、$p = n_i\exp(-\psi/V_T)$（故 $np = n_i^2$、$U_{\text{SRH}} = U_r = 0$）；又因 $n_i \propto \exp(+\Delta E_g/(2kT))$，边两端满足 $n_1/n_0 = \exp\bigl((\psi_1 - \psi_0)/V_T + (\Delta E_{g,1} - \Delta E_{g,0})/(2kT)\bigr) = e^{-\Delta_n}$，代入 $B(-\Delta_n) = e^{\Delta_n}B(\Delta_n)$ 得 $n_1 B(-\Delta_n) - n_0 B(\Delta_n) = 0$，空穴项同理，故 $J_n = J_p = 0$ 严格成立（极低温本征接触 $N_{\text{net}} = 0$ 且 $n_i \lesssim 10^{-10}\ \text{cm}^{-3}$ 时，接触式中的 $10^{-10}\ \text{cm}^{-3}$ 数值偏置会使边界偏离 $np = n_i^2$）。
 
 复合采用 Shockley-Read-Hall 形式 [2]：
 
 $$U_{\text{SRH}} = \frac{np - n_i^2}{\tau_p\,(n + n_1) + \tau_n\,(p + p_1)}, \qquad n_1 = p_1 = n_i \tag{6}$$
 
-其中 $n_i$ 为本征载流子浓度（$\text{cm}^{-3}$，由 [model.md](model.md) 的 `BAND_STRUCTURE` 在温度 $T$ 下给出），$\tau_n$、$\tau_p$ 为寿命（$\text{s}$）。
+其中 $n_i$ 为有效本征载流子浓度（$\text{cm}^{-3}$，由 [model.md](model.md) 的 `BAND_STRUCTURE` 与可选禁带变窄模型在温度 $T$ 下给出），$\tau_n$、$\tau_p$ 为寿命（$\text{s}$）。
 
 代码对应关系：`physics_drift_diffusion.CreateSiliconDriftDiffusion` 依次建立 `CreatePE`（式 1）、`CreateMobility`（式 4 的迁移率）、`CreateBernoulli` 与 `CreateElectronCurrent`/`CreateHoleCurrent`（式 4、5）、`CreateSRH`（式 3、6）、`CreateECE`/`CreateHCE`（式 2）。`create_parameter.create_parameter` 按 DEVSIM 区域材料 `Silicon`、`SiliconCarbide`、`Diamond`、`gas` 写入常数。式 (4) 的迁移率与 [current.md](current.md) 的漂移是同一个式子：器件 `Material` 的 `mobility`（模型由器件文件的可选键 `mobility_model` 选，不写时取材料缺省模型，见 [model.md](model.md)）。`physics_drift_diffusion.CreateMobility` 把它写成边模型 `ElectronMobility`、`HoleMobility`，$T$ 取区域参数 `T`，$E$ 取 `abs(ElectricField)`，边上的值是两端节点按各自净掺杂 `NetDoping@n0`、`NetDoping@n1` 求得的迁移率的平均（先求迁移率再平均，不先平均掺杂，pn 结两端异号的掺杂不会相消）；同一式子取 $N$ = `NetDoping`、$E = 0$ 写成节点模型 `ElectronLowFieldMobility`、`HoleLowFieldMobility`，供式 (18) 与未耗尽体区电阻使用。边模型对电势的导数按链式法则取 $\partial\mu/\partial E \cdot \partial|E|/\partial\psi$，其中 $\partial\mu/\partial E$ 用前向差分 $[\mu(E+h)-\mu(E)]/h$，$h = 10^{-5}|E| + 0.01\ \text{V/cm}$；它只进 Newton 的雅可比，不改变解。寿命取 `SRH_LIFETIME`（Si `7e-3`/`7e-3` s，SiC `2.5e-6`/`0.5e-6` s，Diamond `5.6e-7`/`2.4e-7` s）；SiC 的电子寿命取自 [20]，空穴寿命 `0.5e-6` s 由组里的时间分辨光致发光测量确认 [21]。
 
@@ -68,7 +69,7 @@ SiC 区域另从 $G_{\text{ii}}$ 中减去陷阱辅助隧穿项 $R_{\text{TAT}}$
 
 $$R_{\text{TAT}} = \Gamma(|E|)\,U_{\text{const}}, \qquad \Gamma(F) = 2\sqrt{3\pi}\,\frac{F'}{F_\Gamma}\exp\!\Bigl[\Bigl(\frac{F'}{F_\Gamma}\Bigr)^2\Bigr], \quad F' = \min(F, F_{\text{sat}}) \tag{8}$$
 
-其中 $F_\Gamma = 3.9\times10^4\ \text{V/cm}$，$F_{\text{sat}}$ 缺省 `TAT_SATURATION_FIELD` $= 10^5\ \text{V/cm}$（参数名 `F_sat`，可由器件文件 `parameter` 改写），$\pi$ 取 `3.14159`；$U_{\text{const}}$ 取边的 `n1` 端节点值。
+其中 $F_\Gamma = 3.9\times10^4\ \text{V/cm}$，$F_{\text{sat}}$ 缺省 `TAT_SATURATION_FIELD` $= 10^5\ \text{V/cm}$（参数名 `F_sat`，可由器件文件 `parameter` 改写），$\pi$ 取 `3.14159`；$U_{\text{const}}$ 取边的 `n1` 端节点值。这两个 4H-SiC 数值的出处与说明见 [model.md](model.md)（不与下文硅 HPTM 随温计算的 $F_\Gamma(T)$ 混用）。
 
 `DevsimField` 另提供一维平板倍增的稳态积分，供 [current.md](current.md) 的 `"planar_integral"` 算法使用。沿深度 $z$，从电子离开的一面 $b$ 起积分 [7]：
 
@@ -94,40 +95,37 @@ $$n_{1,i} = N_c \exp\!\Bigl(-\frac{E_g/2 - E_{t,i}}{kT}\Bigr), \qquad p_{1,i} = 
 
 - $\Phi$：辐照注量，$\text{cm}^{-2}$；$g_i$：缺陷引入率（`g_int`），$\text{cm}^{-1}$；$N_{0,i}$：与注量无关的本底浓度（`N_t0`，缺陷字典没写时为 `0`），$\text{cm}^{-3}$；$N_{t,i}$：缺陷浓度，$\text{cm}^{-3}$；
 - $f_i$：缺陷被电子占据的比例（无量纲）；受主型缺陷贡献 $N_t^{-} = \sum N_{t,i} f_i$，施主型缺陷贡献 $N_t^{+} = \sum N_{t,i}(1 - f_i)$；
-- $E_{t,i}$：缺陷能级（`E_t_ev`，以禁带中央为零点、向导带为正，$\text{eV}$，乘以 $1.602176634\times10^{-19}\ \text{J/eV}$ 换成 J）；$E_g$：禁带宽度，J；$N_c$、$N_v$：导带、价带有效态密度，$\text{cm}^{-3}$；
+- $E_{t,i}$：缺陷能级（$\text{J}$）。对内置硅模型 `"Schwandt"` 与 `"Perugia"`，缺陷按原文献以带边为参考锚定：若写成 $E_c - d$（`"band_edge": "Ec", "depth_ev": d`），则 $n_{1,i} = N_c\exp(-qd/(kT))$、$p_{1,i} = N_v\exp(-(E_g - qd)/(kT))$、$E_{t,i} = E_g/2 - qd$；若写成 $E_v + d$（`"band_edge": "Ev", "depth_ev": d`），则 $n_{1,i} = N_c\exp(-(E_g - qd)/(kT))$、$p_{1,i} = N_v\exp(-qd/(kT))$、$E_{t,i} = -E_g/2 + qd$，从而温度或禁带变窄改变 $E_g$ 时，缺陷到其参考带边的距离 $d$ 保持不变。其余缺陷字典仍支持相对禁带中央的 `E_t_ev`（向导带为正，$\text{eV}$，乘以 $1.602176634\times10^{-19}\ \text{J/eV}$ 换算为 $\text{J}$）。$E_g$ 为（有效）禁带宽度（$\text{J}$），$N_c$、$N_v$ 为导带、价带有效态密度（$\text{cm}^{-3}$）；
 - $\sigma_{n,i}$、$\sigma_{p,i}$ 是电子和空穴的俘获截面，单位为 $\text{cm}^2$。载流子 $s=n,p$ 的俘获系数为 $c_{s,i}=v_{\mathrm{th},s}\sigma_{s,i}$。除 HPTM 外，两种载流子均使用 `vel_mean` $=10^7\ \text{cm/s}$。
 - $\Gamma_n$、$\Gamma_p$：电子、空穴俘获率（`TrappingRate_n`、`TrappingRate_p`），$\text{s}^{-1}$，存盘后由 `DevsimField.get_trap_e`、`get_trap_h` 交给 [current.md](current.md)。
 
-`physics_irradiation.CreateIrradiation` 按 `irradiation.irradiation_model` 选缺陷表；`"CommonDefect"` 在 `Diamond` 区域取金刚石本底缺陷表，在其他区域取 SiC 表；其余名字取参数 `custom_defect`，缺省为空表。有 `irradiation` 块且求解电场时建立辐照项；其余情况俘获率为 `0`。缺陷字典的 `"type"` 不是 `"donor"` 或 `"acceptor"` 时抛出 `ValueError`。`"Schwandt"` 是 Hamburg Penta Trap Model [15]，`"XingChen"` 是组里拟合质子辐照硅的结果 [16]，`"Perugia"` 是 p 型 FZ 硅的三能级模型 [17]：
+`physics_irradiation.CreateIrradiation` 按 `irradiation.irradiation_model` 选缺陷表：内置模型为 `"Schwandt"`、`"Perugia"` 与 `"CommonDefect"`（在 `Diamond` 区域取金刚石本底缺陷表，在其他区域取 SiC 表）；非内置名字仅在显式传入非空 `custom_defect` 时采用自定义列表，否则抛出 `ValueError`（已移除的 `"XingChen"` 同样抛出 `ValueError`）。有 `irradiation` 块且求解电场时建立辐照项；其余情况俘获率为 `0`。缺陷字典的 `"type"` 不是 `"donor"` 或 `"acceptor"` 时抛出 `ValueError`。`"Schwandt"` 是 Hamburg Penta Trap Model [15]（本项目对照文献 [15] Fig.1a 与 Fig.3 实算验证后，为 `"Schwandt"` 选用 `"Slotboom"` 禁带变窄口径——文献 [15] 原文未点名 Slotboom，仅给出五缺陷与 Hurkx 参数——因此选用 `"Schwandt"` 且器件文件未写 `bandgap_narrowing` 时自动启用 `"Slotboom"`；显式写成非 `"Slotboom"` 值——包括显式写 `null`——时抛出 `ValueError`，不静默覆盖；校验顺序见 [model.md](model.md)），`"Perugia"` 是 p 型 FZ 硅的三能级体损伤模型，参数逐项取自 Moscatelli 等 2016 [17] 的 Table III（p. 2721，适用注量 $\le 7\times 10^{15}\ \text{n/cm}^2$；原文更高注量对应 Table IV、V 修改 $E_c - 0.46\ \text{eV}$ 截面，本库未实现）：
 
-| 模型 | 缺陷 | 类型 | `E_t_ev` [eV] | `g_int` [$\text{cm}^{-1}$] | $\sigma_n$ [$\text{cm}^2$] | $\sigma_p$ [$\text{cm}^2$] |
+| 模型 | 缺陷 | 类型 | 能级（参考带边或 `E_t_ev`）[eV] | `g_int` [$\text{cm}^{-1}$] | $\sigma_n$ [$\text{cm}^2$] | $\sigma_p$ [$\text{cm}^2$] |
 | --- | --- | --- | --- | --- | --- | --- |
-| `"XingChen"` | `E30K` | 施主 | `0.56-0.1` | `2.0810` | `2.300e-14` | `2.920e-16` |
-| | `V3` | 受主 | `0.56-0.458` | `1.6504` | `2.551e-14` | `1.511e-13` |
-| | `Ip` | 受主 | `0.56-0.545` | `0.6936` | `4.478e-15` | `6.709e-15` |
-| | `H220` | 施主 | `-0.56+0.48` | `2.6112` | `4.166e-15` | `1.965e-16` |
-| | `CiOi` | 施主 | `-0.56+0.36` | `1.6511` | `3.230e-17` | `2.036e-14` |
-| `"Perugia"` | `DA1` | 受主 | `0.56-0.42` | `1.613` | `1e-15` | `1e-14` |
-| | `DA2` | 受主 | `0.56-0.46` | `0.9` | `7e-15` | `7e-14` |
-| | `DD` | 施主 | `-0.56+0.36` | `0.9` | `3.23e-13` | `3.23e-14` |
-| `"Schwandt"` | `E30K` | 施主 | `0.56-0.1` | `0.0497` | `2.300e-14` | `2.920e-16` |
-| | `V3` | 受主 | `0.56-0.458` | `0.6447` | `2.551e-14` | `1.511e-13` |
-| | `Ip` | 受主 | `0.56-0.545` | `0.4335` | `4.478e-15` | `6.709e-15` |
-| | `H220` | 施主 | `-0.56+0.48` | `0.5978` | `4.166e-15` | `1.965e-16` |
-| | `CiOi` | 施主 | `-0.56+0.36` | `0.3780` | `3.230e-17` | `2.036e-14` |
+| `"Perugia"` | `DA1` | 受主 | $E_c - 0.42$ | `1.613` | `1e-15` | `1e-14` |
+| | `DA2` | 受主 | $E_c - 0.46$ | `0.9` | `7e-15` | `7e-14` |
+| | `DD` | 施主 | $E_v + 0.36$ | `0.9` | `3.23e-13` | `3.23e-14` |
+| `"Schwandt"` | `E30K` | 施主 | $E_c - 0.100$ | `0.0497` | `2.300e-14` | `2.920e-16` |
+| | `V3` | 受主 | $E_c - 0.458$ | `0.6447` | `2.551e-14` | `1.511e-13` |
+| | `Ip` | 受主 | $E_c - 0.545$ | `0.4335` | `4.478e-15` | `6.709e-15` |
+| | `H220` | 施主 | $E_v + 0.480$ | `0.5978` | `4.166e-15` | `1.965e-16` |
+| | `CiOi` | 施主 | $E_v + 0.360$ | `0.3780` | `3.230e-17` | `2.036e-14` |
 | `"CommonDefect"`（SiC） | `Z12` | 受主 | `1.63-0.67` | `1` | `3e-16` | `2e-12` |
 | | `EH67` | 施主 | `1.63-1.65` | `1` | `2e-17` | `3e-17` |
 | `"CommonDefect"`（金刚石） | `BoronAcceptor` | 受主 | `-5.47/2+0.37` | `0` | `1.0e-15` | `2.0e-14` |
 | | `SubstitutionalNitrogen_P1` | 施主 | `5.47/2-1.70` | `0` | `2.0e-14` | `1.0e-15` |
 | | `VacancyRelated` | 受主 | `-5.47/2+2.00` | `0` | `1.0e-14` | `1.0e-14` |
 
+> 注：`"Perugia"` 表取自 Moscatelli 等 2016 [17] Table III，仅适用 $\Phi \le 7\times 10^{15}\ \text{n/cm}^2$（更高注量对应原文 Table IV、V，本库未实现）。
+
 金刚石表的本底浓度 `N_t0`：硼 `2.0e14`、氮 `5.0e14`、空位 `1.0e14` $\text{cm}^{-3}$。能级取硼受主 $E_v + 0.37\ \text{eV}$ [23]、替位氮施主 $E_c - 1.70\ \text{eV}$ [24]；空位以负电荷态 $V^-$ 存在 [25]，按受主处理，能级取 $E_v + 2.00\ \text{eV}$。本底浓度、俘获截面与空位能级是待用 IV、TCT、CCE 拟合的起始值。
 
 `Diamond` 区域照 peiyao 的做法处理，以便不掺杂的金刚石能解：式 (11)、(13) 里和式 (12) 分母里的 $n$、$p$ 取 $\max(n, n_f)$、$\max(p, n_f)$，式 (12) 分子的 $np - n_i^2$ 用原值，平衡态时 $U_r = 0$；$n_f$ = `CARRIER_FLOOR` $= 1\ \text{cm}^{-3}$；每个缺陷都按 $N_{t,i} f_i$ 计入俘获电子、按 $N_{t,i}(1 - f_i)$ 计入俘获空穴，不分受主、施主；欧姆接触的电势等于偏压，不掺杂节点在接触处的电子、空穴浓度取 $n_f$；漂移扩散的初值取 $\max(N_{\text{net}}, n_f)$ 与 $\max(-N_{\text{net}}, n_f)$。$n_f$ 与这种计电荷的方式没有出处，是数值上能解的假设。
 
-HPTM（`"Schwandt"`）采用随温度变化的热速度 $v_{\mathrm{th},s}=v_{0,s}\sqrt{T/(300\,\mathrm K)}$。Sentaurus Device V-2023.09 的 `sdevice -P:Silicon` 给出了硅 `Traps` 的默认值（`VthFormula=1`），电子为 $v_{0,n}=2.0420\times10^7\ \mathrm{cm/s}$，空穴为 $v_{0,p}=1.5626\times10^7\ \mathrm{cm/s}$。HPTM 论文 [15] 未给出热速度。
+HPTM（`"Schwandt"`）的电子与空穴热速度 $v_{\mathrm{th},n}(T)$、$v_{\mathrm{th},p}(T)$ 取自 Green 1990 [16]（式 (10)–(12) 与 Table I，见 [model.md](model.md) 式 (19d)–(19e)；$300\ \text{K}$ 时分别为 $2.046\times10^7\ \mathrm{cm/s}$ 与 $1.681\times10^7\ \mathrm{cm/s}$）。HPTM 论文 [15] 未给出热速度。
 
-HPTM 对 `Ip` 使用 Hurkx 陷阱辅助隧穿 [6, 15]。令 $x=|E|/E_0$，其中 $E_0=\sqrt{8m_0m_t(k_BT)^3}/(q\hbar)$，$m_0$ 为电子静质量，$m_t=0.25$。节点场强取相邻网格边（一维）或单元（二维和三维）场强的体积加权均方根。以 $k_BT$ 为单位，电子势垒为 $a_n=\max[0,E_g/(2k_BT)-\max(E_t/(k_BT),\ln(n/n_i))]$，空穴势垒为 $a_p=\max[0,E_g/(2k_BT)-\max(-E_t/(k_BT),\ln(p/n_i))]$。当 $a>0$ 且 $x>0$ 时，令 $b=\sqrt a$、$z=\sqrt{bx}-\sqrt{b^3/x}$，Sentaurus 使用的鞍点近似给出
+HPTM 对 `Ip` 使用 Hurkx、Klaassen 与 Knuvers 1992 [6, 15] 的陷阱辅助隧穿模型（与上文 4H-SiC 式 (8) 的固定参数 $F_\Gamma$ 相互独立；硅隧穿有效质量 $m^* = m_0 m_t$，$m_t = 0.25$ 见文献 [6] p. 331, 334–335）。令 $x = |E|/E_0$，其中特征场强 $E_0 = \sqrt{8 m_0 m_t (k_B T)^3}/(q\hbar) = F_\Gamma(T) / \sqrt{3}$，$F_\Gamma(T) = \sqrt{24 m_0 m_t (k_B T)^3}/(q\hbar)$ 为文献 [6] 附录式 (A3) 的场标度，$m_0$ 为电子静质量。节点场强取相邻网格边（一维）或单元（二维和三维）场强的体积加权均方根。以 $k_BT$ 为单位，按文献 [6] 式 (9a)–(9b) 统一以对应带边为能量基准，电子势垒为 $a_n=\max\!\bigl[0,\min\bigl((E_g/2 - E_t)/(k_BT),\,\ln(N_c/n)\bigr)\bigr]$，空穴势垒为 $a_p=\max\!\bigl[0,\min\bigl((E_g/2 + E_t)/(k_BT),\,\ln(N_v/p)\bigr)\bigr]$。当 $a>0$ 且 $x>0$ 时，令 $b=\sqrt a$、$z=\sqrt{bx}-\sqrt{b^3/x}$，对文献 [6] 式 (7) 的隧穿积分按驻相/鞍点近似（低场段 $x\le b$ 保留积分上限，在 $a\to\infty$ 极限下因 $x^2/3=(|E|/F_\Gamma)^2$ 且 $\sqrt{\pi}\,x\cdot 2 = 2\sqrt{3\pi}\,|E|/F_\Gamma$ 严格退化为文献 [6] 式 (A2)；高场段 $x>b$ 为文献 [6] 附录式 (A4) 的端点展开）给出
 
 $$
 \Gamma_{\mathrm{TAT}}(x,a)=
@@ -524,8 +522,9 @@ HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界�
 | `doping.Acceptors`, `doping.Donors` | 无（必选） | $\text{cm}^{-3}$ | DEVSIM 表达式 |
 | `doping.Acceptors_ir`, `doping.Donors_ir` | 无 | $\text{cm}^{-3}$ | 叠加的附加掺杂表达式 |
 | `doping.by_region.<region>` | 无 | $\text{cm}^{-3}$ | HEMT 区域级掺杂，`<region>` 取 `AlGaN_barrier` 或 `GaN_buffer`；可写 `Acceptors`、`Donors`、`Acceptors_ir`、`Donors_ir`，覆盖顶层同名值 |
-| `irradiation.irradiation_model` | 无块时 `None` | 无 | `"XingChen"`、`"Perugia"`、`"Schwandt"`、`"CommonDefect"`；其他名字为空缺陷表 |
+| `irradiation.irradiation_model` | 无块时 `None` | 无 | `"Perugia"`、`"Schwandt"`、`"CommonDefect"`；未提供 `custom_defect` 时的未知名字（含已移除的 `"XingChen"`）抛出 `ValueError` |
 | `irradiation.irradiation_flux` | 无块时 `0` | $\text{cm}^{-2}$ | `field.irradiation_flux` 为 `null` 时的注量 |
+| `bandgap_narrowing` | `null`（`"Schwandt"` 未显式指定时自动取 `"Slotboom"`） | 无 | 硅禁带变窄模型，可选 `null` 或 `"Slotboom"`（需 `"Si"` 且 $T \ge 250\ \text{K}$）；`"Schwandt"` 显式设为非 `"Slotboom"`（含显式 `null`）抛出 `ValueError` |
 | `mobility_model` | 材料缺省模型 | 无 | 式 (4) 的迁移率模型，见 [model.md](model.md) |
 | `avalanche_model`, `enable_gain` | 材料缺省模型, `False` | 无 | `enable_gain` 为真时启用式 (7)，系数取 `avalanche_model` |
 | `parameter` | 无 | 依参数 | 一个 `{"name", "value"}` 对象，在材料常数之后写入器件区域的一个 DEVSIM 区域参数，如 `{"name": "F_sat", "value": 2e5}`；一个器件文件写一个参数。名字须是该区域已有的参数，否则抛出 `ValueError: the device file sets parameter <name>, which region <region> does not have`。求权重场时区域材料换成介质 `gas`，这个参数不写入 |
@@ -644,8 +643,8 @@ HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界�
 - [13] K. K. Thornber, “Applications of scaling to problems in high-field electronic transport”, J. Appl. Phys. 52 (1981) 279, doi:10.1063/1.328490
 - [14] A. O. Konstantinov, Q. Wahab, N. Nordell, U. Lindefelt, “Ionization rates and critical fields in 4H silicon carbide”, Appl. Phys. Lett. 71 (1997) 90, doi:10.1063/1.119478
 - [15] J. Schwandt, E. Fretwurst, E. Garutti, R. Klanner, C. Scharf, G. Steinbrück, “A new model for the TCAD simulation of the silicon damage by high fluence proton irradiation”, 2018 IEEE NSS/MIC, doi:10.1109/NSSMIC.2018.8824412, arXiv:1904.10234
-- [16] X. Li et al., “Simulation of radiation damage effect on silicon detectors using RASER”, JINST 20 (2025) P12009, doi:10.1088/1748-0221/20/12/P12009, arXiv:2504.20463
-- [17] M. Petasecca, F. Moscatelli, D. Passeri, G. U. Pignatel, “Numerical simulation of radiation damage effects in p-type and n-type FZ silicon detectors”, IEEE Trans. Nucl. Sci. 53 (2006) 2971, doi:10.1109/TNS.2006.881910
+- [16] M. A. Green, “Intrinsic concentration, effective densities of states, and effective mass in silicon”, J. Appl. Phys. 67 (1990) 2944, doi:10.1063/1.345414
+- [17] F. Moscatelli, D. Passeri, A. Morozzi, R. Mendicino, G.-F. Dalla Betta, G. M. Bilei, “Combined Bulk and Surface Radiation Damage Effects at Very High Fluences in Silicon Detectors: Measurements and TCAD Simulations”, IEEE Trans. Nucl. Sci. 63(5) (2016) 2716, Table III, doi:10.1109/TNS.2016.2599560, arXiv:1611.10138
 - [18] W. Riegler, G. Aglieri Rinella, “Point charge potential and weighting field of a pixel or pad in a plane condenser”, Nucl. Instrum. Methods Phys. Res. A 767 (2014) 267, doi:10.1016/j.nima.2014.08.044；显式级数见 W. Riegler, “Time resolution of silicon pixel sensors”, JINST 12 (2017) P11017, 附录 E, doi:10.1088/1748-0221/12/11/P11017
 - [19] J. D. Jackson, *Classical Electrodynamics*, 3rd ed., Wiley (1999), sec. 3.12
 - [20] A. Das, S. P. Duttagupta, “TCAD simulation for alpha-particle spectroscopy using SiC Schottky diode”, Radiat. Prot. Dosim. 167 (2015) 443, doi:10.1093/rpd/ncu369
@@ -654,3 +653,5 @@ HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界�
 - [23] A. T. Collins, A. W. S. Williams, “The nature of the acceptor centre in semiconducting diamond”, J. Phys. C: Solid State Phys. 4 (1971) 1789, doi:10.1088/0022-3719/4/13/030
 - [24] R. G. Farrer, “On the substitutional nitrogen donor in diamond”, Solid State Commun. 7 (1969) 685, doi:10.1016/0038-1098(69)90593-6
 - [25] A. Mainwood, A. M. Stoneham, “Stability of electronic states of the vacancy in diamond”, J. Phys.: Condens. Matter 9 (1997) 2453, doi:10.1088/0953-8984/9/11/013
+- [26] J. W. Slotboom, H. C. de Graaff, “Measurements of Bandgap Narrowing in Si Bipolar Transistors”, Solid-State Electronics 19 (1976) 857, doi:10.1016/0038-1101(76)90043-5
+- [27] J. W. Slotboom, “The $pn$-product in silicon”, Solid-State Electronics 20 (1977) 279, doi:10.1016/0038-1101(77)90108-3

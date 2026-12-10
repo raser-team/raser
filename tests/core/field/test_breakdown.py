@@ -488,7 +488,10 @@ def test_an_irregular_3d_field_breaks_down_in_the_grid_the_current_reads():
     grid = np.linspace(0.0, depth, 30)
     column = [field.Potential(lateral[1], lateral[1], z) for z in grid]
 
-    assert _breakdown_along(points[:2, 2], values[:2], COEFFICIENT, 300.0)[2] == 0.0
+    # Smooth van Overstraeten below 1.75e5 V/cm gives a tiny non-zero integral
+    # (~1.9e-6 << 1) at 1e5 V/cm over 10 um (was exact 0.0 with the 1.75e5 cut).
+    raw_integral = _breakdown_along(points[:2, 2], values[:2], COEFFICIENT, 300.0)[2]
+    assert 0.0 < raw_integral < 1e-5
     assert _breakdown_along(grid, np.array(column), COEFFICIENT, 300.0)[2] > 1
     with pytest.raises(ValueError, match="breaks down at 100.0 V"):
         field.check_breakdown(_device())
@@ -584,7 +587,13 @@ def test_a_reloaded_potential_is_checked_again(tmp_path, first, second):
             with pytest.raises(ValueError, match="breaks down at 100.0 V"):
                 field.check_breakdown(_device())
         else:
-            assert field.check_breakdown(_device()) == 0.0
+            # Smooth van Overstraeten at 1e5 V/cm over 3 um gives ~5.6e-7 << 1
+            # (was exact 0.0 before removing the 1.75e5 V/cm cut).
+            expected_low = _breakdown_along(
+                np.array([0.0, 3.0e-4]), np.array([0.0, -strength * 3.0e-4]), COEFFICIENT, 300.0
+            )[2]
+            assert field.check_breakdown(_device()) == pytest.approx(expected_low, rel=1e-9, abs=0.0)
+            assert expected_low < 1e-5
 
 
 def test_a_breakdown_integral_that_is_not_a_number_is_a_failure():
