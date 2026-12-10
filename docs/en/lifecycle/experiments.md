@@ -21,7 +21,7 @@ The results of an experiment are stored in two layers: content-addressed nodes u
 
 | Path | Contents |
 | --- | --- |
-| `<device_project>/field/nodes/<node_id>/` | Field nodes for this device (containing electric field, weighting field, IV/CV, device parameter circuit diagram, and `node.json`), shared by all experiments on this device |
+| `<device_project>/field/nodes/<node_id>/` | Field nodes for this device (currently containing electric field, weighting field, IV/CV, capacitance and undepleted-layer data files, and `node.json`; the planned device parameter circuit diagram is not yet implemented), shared by all experiments on this device |
 | `<device_project>/field/points.json`, `<device_project>/field/points/<point>` | The parameter table and the views of the fields: the bias, irradiation flux, field mode, the field settings of the experiment's own and node ID of each point; `points/<point>` is a symlink to `../nodes/<node_id>` |
 | `<experiment>/config.json` | Sectioned configuration file listing all settings used by this run, sectioned into the eight stages `field`, `deposit`, `current`, `readout`, `digitizer`, `trigger`, `reconstruction`, and `analysis` |
 | `<experiment>/points.json` | Fixed symlink to `points/latest/points.json`: the parameter table of the last whole run, one row per scan point that run asked for, recording each scan axis value and the node ID used for each stage |

@@ -21,7 +21,7 @@ raser signal my-PiN
 
 | 路径 | 内容 |
 | --- | --- |
-| `<器件 project>/field/nodes/<节点号>/` | 该器件的场节点（含电场、权重场、IV/CV、器件参数电路图及 `node.json`），被这块器件的各个实验共用 |
+| `<器件 project>/field/nodes/<节点号>/` | 该器件的场节点（现行含电场、权重场、IV/CV、电容与未耗尽层数据文件及 `node.json`；规划中的器件参数电路图尚未实现），被这块器件的各个实验共用 |
 | `<器件 project>/field/points.json`、`<器件 project>/field/points/<点名>` | 场的参数表和视图：每个点的偏压、辐照注量、场模式、实验自带的场设置和节点号，`points/<点名>` 是指向 `../nodes/<节点号>` 的软链接 |
 | `<实验>/config.json` | 分段配置文件，写全本次运行用到的设置，按 `field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis` 八个环节分段 |
 | `<实验>/points.json` | 指向 `points/latest/points.json` 的固定软链接：最近一次完整运行的参数表，一行一个这次要的扫描点，记录各扫描轴的取值以及每个环节用的节点号 |
