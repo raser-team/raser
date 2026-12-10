@@ -22,7 +22,7 @@ The results of an experiment are stored in two layers: content-addressed nodes u
 | Path | Contents |
 | --- | --- |
 | `<device_project>/field/nodes/<node_id>/` | Field nodes for this device (containing electric field, weighting field, IV/CV, device parameter circuit diagram, and `node.json`), shared by all experiments on this device |
-| `<device_project>/field/points.json`, `<device_project>/field/points/<point>` | The parameter table and the views of the fields: the bias, irradiation flux, field mode and node ID of each point; `points/<point>` is a symlink to `../nodes/<node_id>` |
+| `<device_project>/field/points.json`, `<device_project>/field/points/<point>` | The parameter table and the views of the fields: the bias, irradiation flux, field mode, the field settings of the experiment's own and node ID of each point; `points/<point>` is a symlink to `../nodes/<node_id>` |
 | `<experiment>/config.json` | Sectioned configuration file listing all settings used by this run, sectioned into the eight stages `field`, `deposit`, `current`, `readout`, `digitizer`, `trigger`, `reconstruction`, and `analysis` |
 | `<experiment>/points.json` | Parameter table computed from `config.json` on each run, one row per scan point, recording each scan axis value and the node ID used for each stage; printed by `raser status` |
 | `<experiment>/nodes/<stage>/<node_id>/` | Stage node folder holding the files written by this stage for that set of inputs, stage plots, and a `node.json`; `deposit` through `reconstruction` have one node per job, and `analysis` has one node per scan point |
@@ -49,7 +49,7 @@ Within a scannable stage section (`field`, `deposit`, `current`, `readout`), a s
 "field": {"voltage": [100, 200], "irradiation_flux": null, "mode": "full"}
 ```
 
-On each run, the program computes `points.json` from `config.json` and updates the symlink views under `points/<point>/`. Point names are named from scan-axis values (such as `voltage_100`, `voltage_200`) as human-readable entry points; after modifying settings or adding a scan axis, a point name may remain unchanged while the node its symlink points to updates accordingly, keeping parameters and results strictly matched by fingerprint.
+On each run, the program computes `points.json` from `config.json` and updates the symlink views under `points/<point>/`. Point names are named from scan-axis values (such as `voltage_100`, `voltage_200`) as human-readable entry points; after modifying settings or adding a scan axis, a point name may remain unchanged while the node its symlink points to updates accordingly, keeping parameters and results strictly matched by fingerprint. A value that is scanned or set has to name a folder, with letters, digits and `._+-` only; a value that is an object, which another command hands over when it solves what it needs first (as the field settings of an experiment's own), names no folder and is not held to this.
 
 ### Node Fingerprints, Cross-Point Reuse, Version Notices, and Node Locks
 

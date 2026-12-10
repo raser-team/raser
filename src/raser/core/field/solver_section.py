@@ -231,6 +231,11 @@ def build(kwargs, write=True):
         MyDetector.p_x, MyDetector.det_name
         mesh_axes(MyDetector)
         return SimpleNamespace(MyDetector=MyDetector, paras=paras, hemt=True)
+    if kwargs.get("own"):
+        raise ValueError(
+            f"{simname}: its field is solved by DEVSIM, which takes no field settings of an experiment's own, "
+            f"as {', '.join(sorted(kwargs['own']))}"
+        )
     if "frequency" in MyDetector.device_dict:
         paras["frequency"] = float(MyDetector.device_dict["frequency"])
     device = MyDetector.device

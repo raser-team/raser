@@ -22,7 +22,7 @@ raser signal my-PiN
 | 路径 | 内容 |
 | --- | --- |
 | `<器件 project>/field/nodes/<节点号>/` | 该器件的场节点（含电场、权重场、IV/CV、器件参数电路图及 `node.json`），被这块器件的各个实验共用 |
-| `<器件 project>/field/points.json`、`<器件 project>/field/points/<点名>` | 场的参数表和视图：每个点的偏压、辐照注量、场模式和节点号，`points/<点名>` 是指向 `../nodes/<节点号>` 的软链接 |
+| `<器件 project>/field/points.json`、`<器件 project>/field/points/<点名>` | 场的参数表和视图：每个点的偏压、辐照注量、场模式、实验自带的场设置和节点号，`points/<点名>` 是指向 `../nodes/<节点号>` 的软链接 |
 | `<实验>/config.json` | 分段配置文件，写全本次运行用到的设置，按 `field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis` 八个环节分段 |
 | `<实验>/points.json` | 参数表，每次运行时从 `config.json` 算出，一行一个扫描点，记录各扫描轴的取值以及每个环节用的节点号；`raser status` 打印这张表 |
 | `<实验>/nodes/<环节>/<节点号>/` | 环节节点文件夹，存放这一环节在该组输入下写出的文件、本环节图像和一份 `node.json`；`deposit` 到 `reconstruction` 每个作业一个节点，`analysis` 每个扫描点一个节点 |
@@ -50,7 +50,7 @@ raser signal my-PiN   # config.json 中 field.voltage 写 100
 raser signal my-PiN   # config.json 中 field.voltage 写 [100, 200]
 ```
 
-每次运行时，程序从 `config.json` 算出 `points.json`，并在 `points/<点名>/` 下更新软链接视图。点名按扫描轴的取值命名（如 `voltage_100`、`voltage_200`），作为给人查看的入口；修改设置或增加扫描轴后，点名可能不变，但软链接指向的节点会随之更新，使参数与结果始终通过指纹严格对应。
+每次运行时，程序从 `config.json` 算出 `points.json`，并在 `points/<点名>/` 下更新软链接视图。点名按扫描轴的取值命名（如 `voltage_100`、`voltage_200`），作为给人查看的入口；修改设置或增加扫描轴后，点名可能不变，但软链接指向的节点会随之更新，使参数与结果始终通过指纹严格对应。扫描或设定的取值要能写成文件夹名，只用字母、数字和 `._+-`；别的命令为自己补算时交来的对象取值（如实验自带的场设置）不起文件夹名，不受此限。
 
 `config.json` 里一个键只有一个位置：把单值改成列表即开始扫描，把扫描着的键改回单个值，扫描就结束。
 
