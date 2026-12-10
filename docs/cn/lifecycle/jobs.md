@@ -274,8 +274,8 @@ not starting raser ...: 8 starts deep
    - 写出 `#!/bin/bash` 后先记录 `raser_x11_sources`（`/tmp/.X11-unix`、`/tmp/.X11-unix/`、`$HOME/.Xauthority`、`${XDG_RUNTIME_DIR:-}`、`${XAUTHORITY:-}`、`${APPTAINERENV_XAUTHORITY:-}`、`${SINGULARITYENV_XAUTHORITY:-}`）；
    - 执行 `unset` 清除 `_WORKER_UNSET` 中的 `7` 个变量，再执行 `export RASER_CLUSTER_JOB=1`；
    - 遍历 `_WORKER_BIND_VARIABLES` 中的 `7` 个变量，对非空变量按 `,` 拆分，滤掉源路径 `${raser_bind%%:*}` 命中 `raser_x11_sources` 的项后重新导出；
-   - `REPO_ROOT is not None`（源码树）时，先 `cd <REPO_ROOT> || exit 1`，再按 `RASER_ENV_ROUTE` 非空与否执行 `. env/setup_cvmfs.sh <route> || exit $?` 或 `. env/setup.sh || exit $?`；`REPO_ROOT is None`（包安装）时，执行 `cd <os.getcwd()> || exit 1`；
-   - 末尾执行 `shlex.join(worker_command)`。
+   - `REPO_ROOT is not None`（源码树）时，先 `cd <REPO_ROOT> || exit 1`，再按 `RASER_ENV_ROUTE` 非空与否执行 `. env/setup_cvmfs.sh <route> || exit $?` 或 `. env/setup.sh || exit $?`；无论是否为源码树，执行命令前均切回提交时的当前工作目录 `cd <os.getcwd()> || exit 1`；
+   - 末尾在提交目录原样执行 `shlex.join(worker_command)`（在 `conda` 路由与包安装下即在该目录运行；SIF 路由 `ubuntu`/`el9` 下 `raser` 经 `raser-exec` 进容器，命令仍在源码树根目录运行）。
 4. **落盘与提交（`scheduler.main`、`gen_job`、`submit_job`）**：
    - `is_test=True` 时只把脚本、可选 `.sub` 正文与提交命令打印到标准输出并返回 `plan`；
    - `is_test=False` 时由 `gen_job` 创建父目录、以 UTF-8 写出 `<command_name>.job`（末尾附换行）并设权限 `0o755`；有 `submit_file` 时以 UTF-8 写出 `.sub`；
@@ -299,7 +299,7 @@ not starting raser ...: 8 starts deep
 ### 模块与函数分工
 
 - `src/raser/lifecycle/jobs.py`：编号作业的计划构建、命令行尾参数清理与本地/集群批量派发。`command_tail` 剥离命令前缀、`--batch`/`--dry-run` 及指定选项；`plan_indexed_jobs` 校验作业数与内存档位，生成 `IndexedJobPlan`；`_run_local_job` 与 `last_line` 负责子进程执行、终端与日志双写，以及跳过 C++ 尾行提取 Python 异常摘要；`run_indexed_jobs` 按 `use_cluster` 经 `scheduler.main` 串行提交集群，或经 `ProcessPoolExecutor` 本地并行执行，并汇总失败作业。
-- `src/raser/lifecycle/scheduler.py`：集群作业目录定位、脚本生成、调度器提交与在轨状态查询。`job_dir` 定位 `<实验>/jobs/`；`plan_job` 组装 `hep_sub` 或 HTCondor 的 `ClusterJobPlan`（含 `200` 字节脚本名截断与内存换算）；`worker_script` 与 `gen_job` 生成清理 X11 变量与容器绑定、导出 `RASER_CLUSTER_JOB=1`、权限 `0o755` 的 bash 脚本；`submit_job` 写宿主机队列 `RASER_SUBMIT_QUEUE` 或调用调度器并解析集群作业号；`main` 统筹规划、预览、写盘与提交；`job_alive` 经 `hep_q` 或 `condor_q` 查询作业是否还在；`run_cmd` 提供通用外部命令的预览与执行。
+- `src/raser/lifecycle/scheduler.py`：集群作业目录定位、脚本生成、调度器提交与在轨状态查询。`job_dir` 定位 `<实验>/jobs/`；`plan_job` 组装 `hep_sub` 或 HTCondor 的 `ClusterJobPlan`（含 `200` 字节脚本名截断与内存换算）；`worker_script` 与 `gen_job` 生成清理 X11 变量与容器绑定、导出 `RASER_CLUSTER_JOB=1`、装好环境后切回提交目录运行命令、权限 `0o755` 的 bash 脚本；`submit_job` 写宿主机队列 `RASER_SUBMIT_QUEUE` 或调用调度器并解析集群作业号；`main` 统筹规划、预览、写盘与提交；`job_alive` 经 `hep_q` 或 `condor_q` 查询作业是否还在；`run_cmd` 提供通用外部命令的预览与执行。
 - `src/raser/lifecycle/workflow.py`（作业调度、锁、日志与续跑部分）：`Running` 与 `_lock` 实现非阻塞文件锁；`_make_shared` 与 `make_shared` 去重触发还没有的器件场求解；`_start`、`_logged`（`_Both`）、`_own_process` 实现三路启动；`_run_job` 运行单个作业并打印 `JOB_ENDED`；`_note_submitted` 与 `_not_submitted` 管理提交记录的原子写入与登录节点重提判定；`_start_again`、`_run_again` 与 `waited_for_by` 实现集群自动重拉与外部等待列表。
 
 ### 核心数据结构

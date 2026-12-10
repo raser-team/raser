@@ -194,3 +194,25 @@ def test_a_long_command_gets_a_job_name_a_folder_allows_and_two_of_them_stay_apa
     assert all(len(name.encode()) <= 255 for name in names)
     assert names[0] != names[1]
     assert short == "signal_run.job"
+
+
+def test_source_tree_worker_script_returns_to_submission_cwd_after_setup_before_running_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    caller_cwd = tmp_path / "work" / "P"
+    caller_cwd.mkdir(parents=True)
+    monkeypatch.setattr(scheduler, "REPO_ROOT", repo)
+    monkeypatch.chdir(caller_cwd)
+
+    script_lines = scheduler.worker_script(
+        ("raser", "signal", "../Q", "-s", "1", "--job-index", "0"), None
+    ).splitlines()
+
+    assert script_lines[-4:] == [
+        f"cd {repo} || exit 1",
+        ". env/setup.sh || exit $?",
+        f"cd {caller_cwd} || exit 1",
+        "raser signal ../Q -s 1 --job-index 0",
+    ]
