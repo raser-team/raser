@@ -122,16 +122,13 @@ Follow the message to run `raser field <det_name>` first, then rerun.
      Remove the setting or scan for `readout.sheet_resistance` and rerun.
    - **Standard device**:
      1. **Irradiation fluence**: Take `my_d.irradiation_flux` ($\text{cm}^{-2}$); if `field.irradiation_flux` is not `null`, use `float(irradiation_flux)` instead.
-     2. **Locate field (`solved_field(my_d, my_d.voltage, flux, mode)`)**: Filter the device's solved fields to those with irradiation fluence equal to `float(flux)` and solve mode equal to `field.mode`, compare device parameters with `changed`, and check that both potential and weighting field are solved at that bias. If missing, raises respectively:
+     2. **Locate the field (`folder_of(kwargs)`)**: Take the node of the field ready for this run at its bias, irradiation fluence, and `field.mode`, and call it `folder`; when there is none, raise
 
         ```text
-        FileNotFoundError: no <mode> field of <det_name> at the irradiation flux <flux> in <root> (flux and mode of those solved: <have>); solve it with `raser field <det_name> -bias <voltage> --mode <mode> -irr <flux>`
-        ValueError: the field in <folder> was solved for another device (<differing>); solve it again with `raser field <det_name> -bias <voltage> --mode <mode>`
-        FileNotFoundError: the field in <folder> is not solved at <voltage> V (solved at: <solved>); solve it with `raser field <det_name> -bias <voltage> --mode <mode>`
-        FileNotFoundError: the field in <folder> has no weighting field at <voltage> V (solved at: <solved>); solve it with `raser field <det_name> -bias <voltage> --mode <mode> -wf`
+        FileNotFoundError: no field of <det_name> ready for this run: solve it with `raser field <det_name>`
         ```
 
-        The four errors indicate, respectively: missing field for that fluence and mode; field solved for previous device parameters; missing electric potential at that bias; missing weighting field at that bias. Run the command shown at the end of the error message (with `-wf` when the weighting field is missing).
+        The conditions a field is ready under, its node naming, and its completion are in [Field Solving Stage (`stages/field`)](field.md).
      3. **Read circuit parameters from the field (`row, solved_f, undepleted = field_circuit(folder, my_d)`)**:
         - When `my_d.is_strip and len(my_d.read_out_contact) == 1 and my_d.read_ele_num > 1 and "resistive_layer" not in my_d.device_dict` (a periodic row of strips with a single repeated readout contact): read `weightingfield/<electrode>/Capacitance_<bias>V.json` as `row` and set `solved_f = None`. If missing, raises:
 

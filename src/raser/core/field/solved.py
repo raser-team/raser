@@ -1,19 +1,11 @@
-"""The solved field that a run of a device takes.
-
-Fields are in <project>/field: the one of the device as it is in that folder,
-those of a scanned irradiation flux in folders inside it. run.json of each
-records the flux, what the solve read from the device, and what is solved.
-"""
+"""Read the node record, capacitance, and undepleted-bulk outputs of a solved field."""
 
 import importlib.util
 import json
 import math
 from pathlib import Path
 
-from raser.supports.paths import project_path
-
 from .assets import voltage_label
-from .reading import changed
 
 NODE_RECORD = "node.json"
 
@@ -151,72 +143,9 @@ def trapping_by_bias(entries):
 HAS_DEVSIM = importlib.util.find_spec("devsim") is not None
 
 
-def _flux(record):
-    """The flux a field was solved at: its option, else that of its device."""
-    asked = record["options"]["irradiation_flux"]
-    if asked is not None:
-        return float(asked)
-    irradiation = record["files"]["device"].get("irradiation", {})
-    return float(irradiation.get("irradiation_flux", 0))
-
-
 def _device_name(record):
     """The name of the device a node.json record was solved for, as its read noted it."""
     return record.get("read", {}).get("attributes", {}).get("det_name", "<device>")
-
-
-def solved_field(my_d, voltage, irradiation_flux, mode):
-    """The folder of the field of `my_d` at this flux, found in this mode,
-    that holds the potential and the weighting field at this bias. An error
-    says what is missing."""
-    root = project_path("field")
-    again = f"raser field {my_d.det_name} -bias {voltage} --mode {mode}"
-    # The options of a solve are in run.json, what it read and solved in node.json.
-    records = {
-        path.parent: {**json.loads(path.read_text()), **record_of(path.parent)}
-        for path in [root / "run.json", *sorted(root.glob("*/run.json"))]
-        if path.is_file()
-    }
-    at_flux = {
-        folder: record
-        for folder, record in records.items()
-        if "options" in record
-        and _flux(record) == float(irradiation_flux)
-        and record["options"].get("mode") == mode
-    }
-    if not at_flux:
-        have = sorted(
-            {(_flux(record), str(record["options"].get("mode"))) for record in records.values() if "options" in record}
-        )
-        raise FileNotFoundError(
-            f"no {mode} field of {my_d.det_name} at the irradiation flux {irradiation_flux:g} "
-            f"in {root} (flux and mode of those solved: {have}); "
-            f"solve it with `{again} -irr {irradiation_flux:g}`"
-        )
-    # Of those, the one solved for the device as it is now; the first when none was.
-    differing_in = {
-        folder: changed(record["read"], my_d) if "read" in record else ["nothing solved yet"]
-        for folder, record in at_flux.items()
-    }
-    folder = next((folder for folder, differing in differing_in.items() if not differing), next(iter(at_flux)))
-    record, differing = at_flux[folder], differing_in[folder]
-    if differing:
-        raise ValueError(
-            f"the field in {folder} was solved for another device ({', '.join(differing)}); "
-            f"solve it again with `{again}`"
-        )
-    solved = record.get("solved", {})
-    if float(voltage) not in solved.get("potential", []):
-        raise FileNotFoundError(
-            f"the field in {folder} is not solved at {voltage} V "
-            f"(solved at: {solved.get('potential', [])}); solve it with `{again}`"
-        )
-    if float(voltage) not in solved.get("weighting", []):
-        raise FileNotFoundError(
-            f"the field in {folder} has no weighting field at {voltage} V "
-            f"(solved at: {solved.get('weighting', [])}); solve it with `{again} -wf`"
-        )
-    return folder
 
 
 def solved_capacitance(folder, voltage):

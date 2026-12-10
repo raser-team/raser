@@ -168,7 +168,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 | 常数名 | 值 | 单位 | 定义位置与含义 |
 | --- | --- | --- | --- |
 | `HAS_DEVSIM` | `importlib.util.find_spec("devsim") is not None` | 无 | `core/field/solved.py`（`stages/field/__init__.py` 导入）；当前环境是否安装 `devsim` |
-| 无辐照回退注量 | `0` | $\text{cm}^{-2}$ | `core/device/build_device.py`、`core/field/solved.py`；器件 JSON 无 `"irradiation"` 段时的默认注量 |
+| 无辐照回退注量 | `0` | $\text{cm}^{-2}$ | `core/device/build_device.py`；器件 JSON 无 `"irradiation"` 段时的默认注量 |
 | `per` 维度映射 | `{1: "cm^2", 2: "cm", 3: "device"}` | 无 | `stages/field/__init__.py` `_capacitance`；按 `my_d.dimension` 写入 `<voltage>V.cv.json` 的比电容归一化基准 |
 | 缺省 `area_factor` | `1.0` | 1D $\text{cm}^2$，2D $\text{cm}$，3D 无量纲 | `stages/field/__init__.py` `_capacitance`；器件 JSON 未给出 `area_factor` 时的默认换算因子 |
 | DEVSIM 保留参数 | `("direct_solver", "solver_callback")` | 无 | `stages/field/__init__.py` `_empty_devsim`；调用 `devsim.reset_devsim()` 前后保留的全局参数名 |
@@ -265,7 +265,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 - `src/raser/stages/field/__init__.py`：实现 `raser field`（`fld`）命令注册与入口路由（`register`、`run`）、场求解调度（`solve`、`settings`、`job_command`）、求解辅助与单点电容写出（`_solver`、`_bias`、`_solved`、`_ramp_or_weighting`、`_capacitance`、`_import`、`_empty_devsim`），以及面向仿真链的共享场就绪检查与补算接口（`_flux_of_run`、`ready`、`start`）。
 - `src/raser/stages/chain.py`：组装仿真链中 `field` 与下游 `current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis` 的衔接，提供单/多器件视图切换 `_of`、场就绪校验函数 `_field`，以及只跑场的应用的片 `field_only`。
 - `src/raser/lifecycle/`（`workflow.py`、`slices.py`）：管理分段 `config.json` 读取、`points.json` 参数表与 `points/<点名>/<环节>/<作业号>` 视图更新、节点指纹计算与 `node.json` 读写、单节点加锁与 `.part` 原子落盘、共享场预检与去重补算（`make_shared`、`_make_shared`），以及本地进程封装与集群唤醒等待命令（`_start`、`_run_job`、`_start_again`）。
-- `src/raser/core/field/`（`solved.py`、`reading.py`、`solver_section.py`、`saved_point.py`、`tcad.py`、`save_milestone.py`、`circuit_parameters.py`、`device_circuit.py`）：被本环节直接调用的底层模块，分别提供共享场定位（`solved_field`）、器件读取追踪比对（`Reading`、`changed`）、默认求解器配置与 DEVSIM 入口（`SOLVER`、`main`）、单点电容求解（`capacitance`）、Sentaurus TDR 导入（`import_field`）、求解状态更新（`save_solved`）与器件参数等效电路构造。
+- `src/raser/core/field/`（`solved.py`、`reading.py`、`solver_section.py`、`saved_point.py`、`tcad.py`、`save_milestone.py`、`circuit_parameters.py`、`device_circuit.py`）：被本环节及下游电路调用的底层模块，分别提供 `HAS_DEVSIM` 与场节点记录/电容/未耗尽层读取（`solved.py`）、器件读取追踪比对（`Reading`、`changed`）、默认求解器配置与 DEVSIM 入口（`SOLVER`、`main`）、单点电容求解（`capacitance`）、Sentaurus TDR 导入（`import_field`）、求解状态更新（`save_solved`）与器件参数等效电路构造。
 
 ### 核心数据结构
 
