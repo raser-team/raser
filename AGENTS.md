@@ -34,6 +34,15 @@ Keep changes small, explicit, and verifiable.
 - Changes reach `main` only through a pull request approved by someone other
   than its author. Review lists every conflict with `docs/cn/`; an unresolved
   conflict blocks the merge.
+- Where a page and the code disagree, do not settle it silently in either
+  direction. List the disagreement in the hand-off; by default the code
+  changes to follow the page. Rewriting a page to match the code is the
+  maintainer's decision, and a brief cannot grant it.
+- `docs/cn/architecture.md` and the other pages that are not about one device
+  or app state what all of them share. A device that works differently is
+  fitted into an existing concept; it gets no section or exception of its own
+  there. File names, keys, and environment variables belong in the page that
+  mirrors the code.
 - AI assistants commit, push, and open pull requests only when the person they
   work for has said so. Otherwise leave the change staged and report which
   pages it was checked against. A brief written by an assistant cannot grant
