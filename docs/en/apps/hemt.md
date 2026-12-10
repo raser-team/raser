@@ -63,7 +63,7 @@ raser status work/hemt
 
 Edit the sweep voltages in `work/hemt/config.json`. To change material settings or doping, copy the [built-in device JSON](../../../src/raser/components/device/AlGaN_GaN_HEMT_TRANSPORT_V1.json) to `work/my-hemt/device.json`, set both its `det_name` and the app configuration's `device` to `"my-hemt"`, then edit that device file. The chosen device must be solved by the HEMT branch.
 
-`config.json` contains eight stage sections. The example sets values in `field` and uses `{}` for the other seven sections. All four sweep voltages are required finite numbers in V. The gate grid is ascending, includes 0 V, and contains at most 10001 points. A stop voltage outside the regular grid counts as an additional point.
+`config.json` contains eight stage sections. The example sets values in `field` and uses `{}` for the other seven sections. All four sweep voltages are required finite numbers in V. The gate grid takes points by step from `gate_start`: point k is `gate_start + k·gate_step`, up to `gate_stop`. The start and stop are always in the grid: the last stepped point takes the stop value when it lies within 10⁻⁶ of a step of the stop, otherwise the stop is added as one more point; a step longer than the whole span gives only the start and the stop. A point within 10⁻⁶ of a step of 0 V is set to 0 V. The grid must contain 0 V and at most 10001 points.
 
 | Setting | Example value | Unit | Meaning |
 | --- | ---: | --- | --- |

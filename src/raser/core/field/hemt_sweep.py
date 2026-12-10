@@ -5,20 +5,8 @@ import math
 
 SWEEP_KEYS = ("drain_bias", "gate_start", "gate_stop", "gate_step")
 MAX_GATE_POINTS = 10_001
-
-
-def _gate_grid_size(start, stop, step):
-    intervals = (stop - start) / step
-    if not math.isfinite(intervals):
-        raise ValueError("Gate sweep span divided by its step must be finite")
-    count = math.floor(intervals + 1e-10) + 1
-    if count > MAX_GATE_POINTS:
-        raise ValueError(f"Gate sweep may contain at most {MAX_GATE_POINTS} points")
-    last = round(start + (count - 1) * step, 10)
-    append_stop = abs(last - stop) > 1e-8 or (stop == 0 and last != 0)
-    if count == MAX_GATE_POINTS and append_stop:
-        raise ValueError(f"Gate sweep may contain at most {MAX_GATE_POINTS} points")
-    return count, append_stop
+# Two voltages closer than this fraction of the step are the same grid point.
+SAME_POINT = 1e-6
 
 
 def sweep_settings(options):
@@ -36,23 +24,33 @@ def sweep_settings(options):
         result[key] = float(value)
     if not 0 <= result["drain_bias"] <= 0.2:
         raise ValueError("field.drain_bias must be in [0, 0.2] V")
-    start, stop, step = (result[key] for key in SWEEP_KEYS[1:])
-    if step <= 0 or start > 0 or stop < 0:
-        raise ValueError("Gate sweep requires a positive step and start <= 0 <= stop")
-    _gate_grid_size(start, stop, step)
-    interval = -start / step
-    if abs(stop) >= 1e-8 and abs(start + round(interval) * step) >= 1e-8:
-        raise ValueError("Gate sweep grid must include Vg=0")
+    gate_voltages(result)
     return result
 
 
 def gate_voltages(settings):
-    """Generate the ascending grid, including its endpoints and zero."""
+    """The ascending gate grid: point k is gate_start + k * gate_step,
+    the first point is gate_start and the last is gate_stop."""
     start, stop, step = (settings[key] for key in SWEEP_KEYS[1:])
-    count, append_stop = _gate_grid_size(start, stop, step)
-    values = [round(start + i * step, 10) for i in range(count)]
-    if append_stop:
+    if step <= 0 or start > 0 or stop < 0:
+        raise ValueError("Gate sweep requires a positive step and start <= 0 <= stop")
+    steps = (stop - start) / step
+    if not math.isfinite(steps):
+        raise ValueError("Gate sweep span divided by its step must be finite")
+    last = math.floor(steps + SAME_POINT)
+    tolerance = SAME_POINT * step
+    stop_on_grid = last > 0 and abs(start + last * step - stop) <= tolerance
+    count = last + 1 + (not stop_on_grid and stop != start)
+    if count > MAX_GATE_POINTS:
+        raise ValueError(f"Gate sweep may contain at most {MAX_GATE_POINTS} points")
+    values = [start]
+    for k in range(1, last + 1):
+        value = start + k * step
+        values.append(0.0 if abs(value) <= tolerance else value)
+    if stop_on_grid:
+        values[-1] = stop
+    elif stop != start:
         values.append(stop)
-    if len(set(values)) != len(values):
-        raise ValueError("Gate sweep step is too small to give distinct voltages")
+    if 0.0 not in values:
+        raise ValueError("Gate sweep grid must include Vg=0")
     return values

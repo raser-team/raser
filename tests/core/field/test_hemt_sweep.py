@@ -52,13 +52,24 @@ def test_sweep_rejects_unusable_voltages(changes, message):
         (-0.5, 0.6, 0.25, [-0.5, -0.25, 0, 0.25, 0.5, 0.6]),
         (-0.6, 0, 0.25, [-0.6, -0.35, -0.1, 0]),
         (-1e-9, 0, 0.25, [-1e-9, 0]),
+        (-1, 0, 2, [-1, 0]),
+        (-1, 0, 1.0000000001, [-1, 0]),
+        (0, 0.500000005, 0.25, [0, 0.25, 0.500000005]),
+        (
+            -0.300000001,
+            0.3,
+            0.1,
+            [-0.300000001, -0.200000001, -0.100000001, 0, 0.099999999, 0.199999999, 0.3],
+        ),
     ],
 )
 def test_grid_includes_the_endpoints_and_zero(start, stop, step, expected):
     settings = sweep_settings(
         {**SWEEP, "gate_start": start, "gate_stop": stop, "gate_step": step}
     )
-    assert gate_voltages(settings) == pytest.approx(expected, abs=1e-12)
+    voltages = gate_voltages(settings)
+    assert voltages == pytest.approx(expected, abs=1e-15)
+    assert voltages[0] == start and voltages[-1] == stop and 0.0 in voltages
 
 
 def test_grid_at_the_point_limit_is_valid():
@@ -67,10 +78,3 @@ def test_grid_at_the_point_limit_is_valid():
     )
     assert len(gate_voltages(settings)) == 10_001
 
-
-def test_grid_rejects_duplicate_rounded_voltages():
-    settings = sweep_settings(
-        {**SWEEP, "gate_start": 0, "gate_stop": 1e-10, "gate_step": 1e-11}
-    )
-    with pytest.raises(ValueError, match="distinct voltages"):
-        gate_voltages(settings)

@@ -63,7 +63,7 @@ raser status work/hemt
 
 在 `work/hemt/config.json` 修改扫描电压。修改材料参数或掺杂时，可将[内置器件 JSON](../../../src/raser/components/device/AlGaN_GaN_HEMT_TRANSPORT_V1.json) 复制到 `work/my-hemt/device.json`，将其 `det_name` 和应用配置的 `device` 都改为 `"my-hemt"`，然后编辑该器件文件。选用的器件须由 HEMT 分支求解。
 
-`config.json` 包含八个环节段。示例的 `field` 段包含设置，其余七段为 `{}`。四个扫描电压均为必填的有限数字，单位为 V。栅压序列递增，包含 0 V，最多 10001 点。终点与等步长网格不重合时将另计为一点。
+`config.json` 包含八个环节段。示例的 `field` 段包含设置，其余七段为 `{}`。四个扫描电压均为必填的有限数字，单位为 V。栅压序列从 `gate_start` 起按步长取点，第 k 点为 `gate_start + k·gate_step`，取到 `gate_stop` 为止。起点和终点总在序列里：最后一个步长点与终点相差不到步长的 10⁻⁶ 时取终点值，否则终点另加一点；步长大于整段时只有起点和终点两点。与 0 V 相差不到步长的 10⁻⁶ 的点取 0 V。序列须含 0 V，最多 10001 点。
 
 | 配置键 | 示例值 | 单位 | 含义 |
 | --- | ---: | --- | --- |
