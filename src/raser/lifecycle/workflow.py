@@ -596,6 +596,9 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
         run_again = [piece for k, piece in enumerate(workflow.slices) if k in again]
         todo.append((folder, left, stale, record, run_again, before, names, (shared, options, files)))
     if kwargs["dry_run"]:
+        if kwargs["batch"]:
+            for folder, left, *_ in todo:
+                _preview(workflow, kwargs, folder, left)
         return None
     if commit.endswith("+dirty"):
         print("warning: the code has uncommitted changes; run.json records this")
@@ -1686,6 +1689,40 @@ def _read_by(workflow, kwargs, given, k, left_out=()) -> dict:
     return {"options": {key: options[key] for key in options if key in mine}, "files": files}
 
 
+def _job_tail(workflow, kwargs, generation) -> list:
+    """The words of the jobs of a seed folder, after the command: what each
+    job runs, in a folder of its own."""
+    tail = workflow.words[1:]
+    if workflow.device and not _is_application(workflow, kwargs):
+        tail.append(kwargs["det_name"])
+    if workflow.command:
+        tail += workflow.command(kwargs)
+    if kwargs.get("job_slices"):
+        tail += ["--job-slices", kwargs["job_slices"]]
+    if generation:
+        tail += ["--generation", generation]
+    return tail
+
+
+def _preview(workflow, kwargs, folder, left) -> None:
+    """What a test run (-t with -b) shows of the jobs `left` of a seed folder:
+    the script, the description and the submit command of each, made as the
+    submission makes them and submitted by none."""
+    generation = _read(Path(folder) / "run.json").get("generation")
+    destination = "." if _is_application(workflow, kwargs) else workflow.words[0]
+    plan = jobs.plan_indexed_jobs(
+        kwargs["_entry_command_prefix"],
+        [*_job_tail(workflow, kwargs, generation), "--job-dir", str(folder)],
+        len(left),
+        use_cluster=True,
+        mem=kwargs["mem"],
+        destination=destination,
+        indices=left,
+    )
+    for command in plan.commands:
+        scheduler.main(destination, command, kwargs["mem"], is_test=True)
+
+
 def _start(workflow, kwargs, folder, left, alone) -> None:
     """Start the jobs `left` of a seed folder; `alone` when the command has no other point."""
     single = kwargs.get("jobs") is None and not kwargs["batch"]
@@ -1696,19 +1733,12 @@ def _start(workflow, kwargs, folder, left, alone) -> None:
         with _logged(Path(folder) / "batch" / "job_0.log"):
             _run_job(workflow, {**kwargs, "job_dir": str(folder), "generation": generation})  # in this process
         return
-    tail = workflow.words[1:]
-    if workflow.device and not _is_application(workflow, kwargs):
-        tail.append(kwargs["det_name"])
-    if workflow.command:
-        tail += workflow.command(kwargs)
-    if kwargs.get("job_slices"):
-        tail += ["--job-slices", kwargs["job_slices"]]
-    if generation:
-        tail += ["--generation", generation]
+    tail = _job_tail(workflow, kwargs, generation)
     if single:  # one point among several: a process of its own, as on the cluster
         _own_process(workflow, kwargs, [*kwargs["_entry_command_prefix"], *tail, "--job-dir", str(folder)])
         return
     names = kwargs["job_slices"].split(",") if kwargs.get("job_slices") else ["job"]
+    destination = "." if _is_application(workflow, kwargs) else workflow.words[0]
     if kwargs["batch"] and os.environ.get("RASER_SUBMIT_QUEUE"):
         print(
             "the jobs go to the queue the host submits: a job that waits for others is not "
@@ -1720,7 +1750,7 @@ def _start(workflow, kwargs, folder, left, alone) -> None:
         len(left),
         use_cluster=kwargs["batch"],
         mem=kwargs["mem"],
-        destination="." if _is_application(workflow, kwargs) else workflow.words[0],
+        destination=destination,
         indices=left,
         log_folder=None if kwargs["batch"] else Path(folder) / "batch",
         submitted=(lambda index, job: _note_submitted(folder, index, names, job, generation)) if kwargs["batch"] else None,

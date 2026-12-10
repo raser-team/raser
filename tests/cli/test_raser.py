@@ -192,7 +192,12 @@ def test_global_test_before_a_command_with_jobs_is_its_dry_run(
         f"  {name:<15}jobs [0, 1]"
         for name in ("deposit", "field", "current", "readout", "digitizer", "trigger", "reconstruction")
     ]
-    assert capsys.readouterr().out.splitlines() == [f"{folder}: jobs [0, 1]", *slices]
+    out = capsys.readouterr().out
+    lines = out.splitlines()
+    assert lines[: 1 + len(slices)] == [f"{folder}: jobs [0, 1]", *slices]
+    # what -t adds: the jobs it would submit, their scripts and submit commands
+    assert out.count("#!/bin/bash") == 2
+    assert out.count("hep_sub ") == 2
     assert sorted(path.name for path in experiment.iterdir()) == ["config.json"]
 
 
