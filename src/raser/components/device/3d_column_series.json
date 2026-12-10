@@ -34,7 +34,7 @@
 
     "temperature" : 300.0,
 
-    "area_factor" : 1,
+    "area_factor" : 0.01,
     "field" : {
         "source" : "devsim",
         "dimension" : 2

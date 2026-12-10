@@ -260,6 +260,20 @@ def _capacitance(kwargs):
     print(point)
 
 
+def _tcad_trapping(kwargs):
+    """Validate and resolve the TCAD trapping rate import mode."""
+    mode = kwargs.get("tcad_trapping")
+    if mode is None:
+        return "tdr"
+    if kwargs.get("input") is None:
+        raise ValueError("--tcad-trapping is only valid with -ext/--extract")
+    if mode not in ("tdr", "lifetime"):
+        raise ValueError(
+            f"unsupported --tcad-trapping mode {mode!r}: choose 'tdr' or 'lifetime'"
+        )
+    return mode
+
+
 def _import(kwargs):
     """The TCAD solution in the file of -ext, into the folder of the run as
     the field at the bias of that file."""
@@ -267,7 +281,12 @@ def _import(kwargs):
 
     my_d = signal_device(kwargs["_files"]["device"], kwargs["det_name"])
     bias = tcad.import_field(
-        kwargs["input"], my_d, kwargs["_run_path"], kwargs["bias"], kwargs["flip"]
+        kwargs["input"],
+        my_d,
+        kwargs["_run_path"],
+        kwargs["bias"],
+        kwargs["flip"],
+        trapping=_tcad_trapping(kwargs),
     )
     print(f"{kwargs['_run_path']}: the field of {kwargs['input']} at {bias} V")
 
@@ -434,9 +453,12 @@ def outdated(old, record):
 
 def job_command(kwargs):
     """The options of a field command that its run does not record."""
+    trapping = _tcad_trapping(kwargs)
     words = [f"-{part}" for part in ("iv", "wf", "noise", "umf", "flip") if kwargs[part]]
     if kwargs["input"] is not None:
         words.append(f"-ext={os.path.abspath(kwargs['input'])}")
+    if kwargs.get("tcad_trapping") is not None:
+        words.append(f"--tcad-trapping={trapping}")
     if kwargs["cv"] is not None:
         words.append("-cv" if kwargs["cv"] is True else f"-cv={kwargs['cv']}")
     if kwargs["bias"] is not None:
@@ -446,13 +468,23 @@ def job_command(kwargs):
 
 def settings(kwargs):
     """What of the command line of a field changes the field it solves: the
-    linear solver -umf asks for, the content of the TCAD file of -ext and,
-    for that file, whether -flip turns it over.
-    Other ones make the folder of the field out of date and solved anew."""
-    if kwargs.get("input") is None:
-        return {"umf": bool(kwargs.get("umf")), "imported": None}
-    imported = hashlib.sha256(Path(kwargs["input"]).read_bytes()).hexdigest()
-    return {"umf": bool(kwargs.get("umf")), "imported": imported, "flip": bool(kwargs.get("flip"))}
+    linear solver -umf asks for, and the content of the TCAD file of -ext
+    with the trapping mode and the direction of its coordinates. Other ones
+    make the folder of the field out of date and solved anew.
+
+    A TCAD import always records its trapping mode and whether its coordinates
+    are flipped, so that a node imported under one mode or direction is not
+    taken for one imported under another. A field solved by devsim records
+    neither."""
+    trapping = _tcad_trapping(kwargs)
+    imported = None
+    if kwargs.get("input") is not None:
+        imported = hashlib.sha256(Path(kwargs["input"]).read_bytes()).hexdigest()
+    result = {"umf": bool(kwargs.get("umf")), "imported": imported}
+    if imported is not None:
+        result["tcad_trapping"] = trapping
+        result["flip"] = bool(kwargs.get("flip"))
+    return result
 
 
 WORKFLOW = Workflow(
@@ -466,11 +498,34 @@ WORKFLOW = Workflow(
 )
 
 
+def _refuse_experiment_import(kwargs, folder):
+    """An experiment folder entry solves the shared fields its config.json
+    asks for; a TCAD import belongs to the field of a device, not to it."""
+    given = [
+        word
+        for word, asked in (
+            ("-ext", kwargs.get("input") is not None),
+            ("--tcad-trapping", kwargs.get("tcad_trapping") is not None),
+            ("-flip", bool(kwargs.get("flip"))),
+        )
+        if asked
+    ]
+    if given:
+        raise ValueError(
+            f"{folder}: an experiment folder entry solves the shared fields its config.json "
+            f"asks for and does not take {' '.join(given)}; import a TCAD field directly with "
+            "`raser field <device> -ext=<file>`"
+        )
+
+
 def run(kwargs):
     """raser field <device>: its field; raser field <experiment folder>: the
     fields the points of that experiment need, as its own command would
     solve them before its jobs start."""
     folder = Path(kwargs["det_name"]).expanduser()
+    if (folder / "config.json").is_file():
+        _refuse_experiment_import(kwargs, folder)
+    _tcad_trapping(kwargs)
     if not (folder / "config.json").is_file():
         if not kwargs.get("job_dir"):
             device = device_json(kwargs["det_name"])
@@ -628,6 +683,14 @@ def register(subparsers):
     )
     parser.add_argument(
         "-flip", help="flip the direction of the electric field", action="store_true"
+    )
+    parser.add_argument(
+        "--tcad-trapping",
+        dest="tcad_trapping",
+        choices=("tdr", "lifetime"),
+        default=None,
+        help="how a TCAD import (-ext) reads trapping rates: 'tdr' (default, custom "
+        "TrappingRate_n/p in s^-1) or 'lifetime' (1 / eLifetime and 1 / hLifetime in s)",
     )
     WORKFLOW.attach(parser)
     parser.set_defaults(_run=lambda kwargs: run(kwargs), _project="det_name")

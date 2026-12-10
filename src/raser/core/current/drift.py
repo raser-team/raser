@@ -8,6 +8,7 @@ import numpy as np
 
 from raser.core.model.constants import BOLTZMANN_EV_PER_K
 from raser.core.model.constants import ELEMENTARY_CHARGE_C
+from raser.core.model.material import Material
 from raser.core.seeding import stream
 
 from .trapping import Trapping, survivors, survivors_and_ends, survivors_at
@@ -32,6 +33,8 @@ class Drifted:
     remaining: list
     # Signed counts at stop time, or None if loss is inactive.
     end_remaining: list | None = None
+    # Sampled counts for planar gain crossings exactly at a step end.
+    planar_end_counts: dict[int, float] | None = None
 
 
 @dataclass
@@ -88,8 +91,8 @@ def max_drift_time_of(my_d, my_f, mobility):
     the times electrons and holes take to drift through the thickness along
     the depth line at the middle of the device: the sum over points `depth_step`
     [um] apart of dz / (mobility |E|), the points where |E| is above
-    min_intensity only. The estimate is made once for a field, kept on it,
-    and logged.
+    min_intensity only. Estimates for a field are keyed by mobility,
+    temperature and device dimensions, and logged when calculated.
     """
     given = getattr(my_d, "max_drift_time_ns", None)
     if given is not None:
@@ -100,9 +103,18 @@ def max_drift_time_of(my_d, my_f, mobility):
                 )
             )
         return float(given) * 1e-9
-    kept = getattr(my_f, "estimated_max_drift_time", None)
-    if kept is not None:
-        return kept
+    owner = getattr(mobility, "__self__", None)
+    function = getattr(mobility, "__func__", None)
+    if isinstance(owner, Material) and function is Material.cal_mobility:
+        mobility_key = (owner.mat_name, owner.mobility_model)
+        owner = None
+    else:
+        owner = mobility if function is None else owner
+        mobility_key = (id(owner), function)
+    key = (mobility_key, my_d.temperature, my_d.l_x, my_d.l_y, my_d.l_z)
+    estimates = getattr(my_f, "_estimated_max_drift_times", None)
+    if estimates is not None and key in estimates:
+        return estimates[key][1]
     count = math.ceil(my_d.l_z / depth_step)
     dz = my_d.l_z / count
     x, y = my_d.l_x / 2, my_d.l_y / 2
@@ -110,12 +122,12 @@ def max_drift_time_of(my_d, my_f, mobility):
     for k in range(count):
         z = (k + 0.5) * dz
         try:
-            field = math.hypot(*my_f.get_e_field_cached(x, y, z))
+            field = math.hypot(*my_f.get_e_field(x, y, z))
         except ValueError:
             continue
         if field > min_intensity:  # false for a field that is not a number
             fields.append(field)
-            dopings.append(float(my_f.get_doping_cached(x, y, z)))
+            dopings.append(float(my_f.get_doping(x, y, z)))
     if not fields:
         raise ValueError(
             "{} has no field above {} V/cm along its depth at the bias {} V: "
@@ -132,7 +144,14 @@ def max_drift_time_of(my_d, my_f, mobility):
         "max_drift_time estimated: electrons %.4g s, holes %.4g s through the thickness, taken %.4g s",
         times["electrons"], times["holes"], estimate,
     )
-    my_f.estimated_max_drift_time = estimate
+    if estimates is None:
+        estimates = {}
+        try:
+            my_f._estimated_max_drift_times = estimates
+        except (AttributeError, TypeError):
+            return estimate
+    # Keep custom owners alive with their entries so their ids cannot be reused.
+    estimates[key] = (owner, estimate)
     return estimate
 
 
@@ -140,21 +159,27 @@ def advance(cluster, my_d, my_f, mobility, delta_t, max_drift_time, diffusion=Tr
     """One step of `drift` for a cluster that has not stopped.
 
     Either the cluster moves by one step, of `delta_t` or less where it
-    crosses the surface of `my_d`, and its path gains the point it reaches;
-    or it stops where it is and `reason` says why. The arguments and the
-    reasons are those of `drift`.
+    reaches `max_drift_time` or crosses the surface of `my_d`, and its path
+    gains the point it reaches; or it stops where it is and `reason` says
+    why. The arguments and the reasons are those of `drift`.
     """
+    if isinstance(delta_t, bool) or not isinstance(delta_t, (int, float)) or not math.isfinite(delta_t) or delta_t <= 0:
+        raise ValueError(f"delta_t must be a positive finite number in s, not {delta_t!r}")
+    if isinstance(max_drift_time, bool) or not isinstance(max_drift_time, (int, float)) or not math.isfinite(max_drift_time):
+        raise ValueError(f"max_drift_time must be a finite number in s, not {max_drift_time!r}")
     size = (my_d.l_x, my_d.l_y, my_d.l_z)
     sign = 1 if cluster.carriers > 0 else -1
     position = cluster.position
-    if cluster.t - cluster.start >= max_drift_time:
+    t_stop = cluster.start + max_drift_time
+    remaining_time = t_stop - cluster.t
+    if remaining_time <= 0:
         cluster.reason = "time_out"
         return
     if my_f.get_conductive(*position):
         cluster.reason = "collected"
         return
     try:
-        field = my_f.get_e_field_cached(*position)
+        field = my_f.get_e_field(*position)
     except ValueError:
         cluster.reason = "no_field"
         return
@@ -167,11 +192,12 @@ def advance(cluster, my_d, my_f, mobility, delta_t, max_drift_time, diffusion=Tr
     if intensity <= min_intensity:
         cluster.reason = "low_field"
         return
-    doping = float(my_f.get_doping_cached(*position))
+    dt_eff = min(delta_t, remaining_time)
+    doping = float(my_f.get_doping(*position))
     mu = mobility(my_d.temperature, doping, cluster.carriers, intensity)
-    step = [sign * component * mu * delta_t * 1e4 for component in field]  # um
+    step = [sign * component * mu * dt_eff * 1e4 for component in field]  # um
     if diffusion:
-        sigma = math.sqrt(2.0 * kboltz * my_d.temperature * mu * delta_t) * 1e4  # um
+        sigma = math.sqrt(2.0 * kboltz * my_d.temperature * mu * dt_eff) * 1e4  # um
         generator = stream("drift") if rng is None else rng
         step = [move + generator.Gaus(0.0, sigma) for move in step]
 
@@ -182,12 +208,23 @@ def advance(cluster, my_d, my_f, mobility, delta_t, max_drift_time, diffusion=Tr
             inside = min(inside, -here / move)
         elif here + move > length:
             inside = min(inside, (length - here) / move)
-    if inside > 0:
-        cluster.position = [here + move * inside for here, move in zip(position, step)]
-        cluster.t += delta_t * inside
+    next_time = t_stop if inside == 1 and dt_eff == remaining_time else cluster.t + dt_eff * inside
+    next_time = min(next_time, t_stop)
+    if next_time > cluster.t:
+        cluster.position = [
+            min(max(here + move * inside, 0.0), length)
+            if 0.0 <= here <= length
+            else here + move * inside
+            for here, move, length in zip(position, step, size)
+        ]
+        cluster.t = next_time
         cluster.path.append((*cluster.position, cluster.t))
+    elif inside == 1:
+        cluster.reason = "time_out"
     if inside < 1:
         cluster.reason = "left_device"
+    elif cluster.t == t_stop:
+        cluster.reason = "time_out"
 
 
 def induced_charges(path, carriers, my_f, electrode, offset=(0.0, 0.0)):

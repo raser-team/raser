@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import sys
 import types
 from pathlib import Path
 from typing import Any
 
+import h5py
 import pytest
 
 from raser.stages import field
@@ -16,12 +18,16 @@ from raser.core.field import saved_point
 from raser.core.field.assets import field_pickle_path
 from raser.core.field.reading import Reading
 from raser.lifecycle import nodes
+from raser.lifecycle.workflow import Workflow
 
 
 def _parsed(*words: str) -> dict[str, Any]:
     """The options a job of the field command receives."""
     argv = ["field", "HPK-Si-PiN", *words]
-    run = {"_run_path": "/no such folder", "_files": {"device": device_json("HPK-Si-PiN")}}
+    run = {
+        "_run_path": "/no such folder",
+        "_files": {"device": device_json("HPK-Si-PiN")},
+    }
     parsed = vars(build_parser().parse_args(argv))
     parsed["mode"] = parsed["mode"] or "full"
     return {**parsed, "_argv": argv, **run}
@@ -39,15 +45,18 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """The project the field is solved in, and what the solve reads from the device."""
     monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
     monkeypatch.setattr("raser.lifecycle.workflow._commit", lambda: "abc")
-    monkeypatch.setattr(
-        field, "_read_of", lambda kwargs: {"read": _read()}
-    )
+    monkeypatch.setattr(field, "_read_of", lambda kwargs: {"read": _read()})
     return tmp_path
 
 
-def _node(project: Path, parsed: dict[str, Any], solved: dict[str, list[float]]) -> Path:
+def _node(
+    project: Path, parsed: dict[str, Any], solved: dict[str, list[float]]
+) -> Path:
     """The whole node of the field under the settings of `parsed`, with `solved` in its node.json."""
-    inputs = {"settings": field._settings(parsed, parsed["_files"]["device"]), "read": _read()}
+    inputs = {
+        "settings": field._settings(parsed, parsed["_files"]["device"]),
+        "read": _read(),
+    }
     folder = project / "field" / "nodes" / nodes.node_of(inputs)
     part = nodes.start(folder, "field", inputs, {"code": "abc"})
     record = nodes.read(part)
@@ -55,7 +64,9 @@ def _node(project: Path, parsed: dict[str, Any], solved: dict[str, list[float]])
     for bias in solved.get("weighting", []):  # of its one read-out electrode
         (part / "weightingfield" / "top").mkdir(parents=True, exist_ok=True)
         field_pickle_path(part / "weightingfield" / "top", "Potential", bias).touch()
-        field_pickle_path(part / "weightingfield" / "top", "Capacitance", bias).with_suffix(".json").touch()
+        field_pickle_path(
+            part / "weightingfield" / "top", "Capacitance", bias
+        ).with_suffix(".json").touch()
     return nodes.finish(part)
 
 
@@ -110,23 +121,37 @@ def _record(change=lambda device: None, flux=None) -> dict[str, Any]:
     return {"options": {"irradiation_flux": flux}, "files": {"device": device}}
 
 
-def test_a_field_is_out_of_date_for_what_its_solve_read_its_flux_and_its_settings() -> None:
+def test_a_field_is_out_of_date_for_what_its_solve_read_its_flux_and_its_settings() -> (
+    None
+):
     solved = Reading(Detector("HPK-Si-PiN"))
     solved.dimension
     solved.device_dict["doping"]["Donors"]
     old = {**_record(), "read": solved.read}
 
     assert field.outdated(old, _record()) is None
-    assert field.outdated(old, _record(lambda device: device.update(capacitance_pF=9.9))) is None
-    assert field.outdated(old, _record(lambda device: device["bias"].update(voltage=1.0))) is None
+    assert (
+        field.outdated(old, _record(lambda device: device.update(capacitance_pF=9.9)))
+        is None
+    )
+    assert (
+        field.outdated(old, _record(lambda device: device["bias"].update(voltage=1.0)))
+        is None
+    )
     assert "doping.Donors" in field.outdated(
         old, _record(lambda device: device["doping"].update(Donors="1e18"))
     )
     assert "flux" in field.outdated(old, _record(flux=1e15))
     assert '"field"' in field.outdated(
-        old, _record(lambda device: device.update(field={"solver": {"ac": {"frequency": 1.0}}}))
+        old,
+        _record(
+            lambda device: device.update(field={"solver": {"ac": {"frequency": 1.0}}})
+        ),
     )
-    assert field.outdated(_record(), _record(lambda device: device["doping"].clear())) is None
+    assert (
+        field.outdated(_record(), _record(lambda device: device["doping"].clear()))
+        is None
+    )
 
 
 @pytest.mark.parametrize(
@@ -143,7 +168,11 @@ def test_a_field_is_out_of_date_for_what_its_solve_read_its_flux_and_its_setting
 def test_a_part_that_node_json_lists_as_solved_is_left_as_it_is(
     solves: list[str], project: Path, options: tuple[str, ...], solved: list[str]
 ) -> None:
-    listed = {"potential": [0.0, 100.0, 200.0], "capacitance": [100.0], "weighting": [100.0, 200.0]}
+    listed = {
+        "potential": [0.0, 100.0, 200.0],
+        "capacitance": [100.0],
+        "weighting": [100.0, 200.0],
+    }
     parsed = _parsed(*options)
     _node(project, parsed, listed)
 
@@ -202,3 +231,158 @@ def test_emptying_devsim_keeps_the_linear_solver_it_had(
 def test_a_mode_that_is_not_there_yet_is_refused() -> None:
     with pytest.raises(NotImplementedError, match="semi_fast mode"):
         field.solve(_parsed("--mode", "semi_fast"))
+
+
+@pytest.mark.parametrize("mode", ["tdr", "lifetime"])
+def test_tcad_trapping_option_without_ext_is_refused(mode: str) -> None:
+    parsed = _parsed("--tcad-trapping", mode)
+    with pytest.raises(ValueError, match="--tcad-trapping is only valid with -ext"):
+        field.settings(parsed)
+    with pytest.raises(ValueError, match="--tcad-trapping is only valid with -ext"):
+        field.job_command(parsed)
+    with pytest.raises(ValueError, match="--tcad-trapping is only valid with -ext"):
+        field.solve(parsed)
+    with pytest.raises(ValueError, match="--tcad-trapping is only valid with -ext"):
+        field.run(parsed)
+
+
+def test_tcad_trapping_mode_and_flip_change_the_node_fingerprint(
+    tmp_path: Path,
+) -> None:
+    tdr = tmp_path / "device.tdr"
+    with h5py.File(tdr, "w") as source:
+        source.create_group("collection/geometry_0/state_0")
+    import_args = ("-ext", str(tdr), "-bias", "100")
+    device = device_json("HPK-Si-PiN")
+
+    non_tcad = field.settings(_parsed("-bias", "100"))
+    assert non_tcad == {"umf": False, "imported": None}
+    assert "tcad_trapping" not in non_tcad
+    assert "flip" not in non_tcad
+
+    default_import = field.settings(_parsed(*import_args))
+    explicit_tdr = field.settings(_parsed(*import_args, "--tcad-trapping", "tdr"))
+    lifetime_import = field.settings(
+        _parsed(*import_args, "--tcad-trapping", "lifetime")
+    )
+    flipped_import = field.settings(_parsed(*import_args, "-flip"))
+
+    assert default_import == explicit_tdr
+    # a TCAD import always records its mode and direction, so that a field
+    # imported before them, or under the other mode, is not reused
+    assert default_import["tcad_trapping"] == "tdr"
+    assert default_import["flip"] is False
+    assert lifetime_import["tcad_trapping"] == "lifetime"
+    assert lifetime_import["imported"] == default_import["imported"]
+    assert flipped_import["flip"] is True
+    assert flipped_import != default_import
+
+    for arguments in (
+        import_args,
+        (*import_args, "--tcad-trapping", "lifetime"),
+        (*import_args, "-flip"),
+    ):
+        node = nodes.node_of(
+            {"settings": field._settings(_parsed(*arguments), device), "read": _read()}
+        )
+        assert node not in {
+            nodes.node_of(
+                {"settings": field._settings(_parsed(*other), device), "read": _read()}
+            )
+            for other in (
+                import_args,
+                (*import_args, "--tcad-trapping", "lifetime"),
+                (*import_args, "-flip"),
+            )
+            if other != arguments
+        }
+
+    cmd_default = field.job_command(_parsed(*import_args))
+    assert all(not word.startswith("--tcad-trapping") for word in cmd_default)
+    cmd_lifetime = field.job_command(
+        _parsed(*import_args, "--tcad-trapping", "lifetime")
+    )
+    assert "--tcad-trapping=lifetime" in cmd_lifetime
+
+
+def _experiment_parsed(folder: Path, *words: str) -> dict[str, Any]:
+    """The options a job of the field command receives for an experiment folder."""
+    argv = ["field", str(folder), *words]
+    parsed = vars(build_parser().parse_args(argv))
+    parsed["mode"] = parsed["mode"] or "full"
+    return {
+        **parsed,
+        "_files": {"device": device_json("HPK-Si-PiN")},
+        "_components_of": {"chain": ()},
+    }
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        ("-ext", "device.tdr"),
+        ("--tcad-trapping", "lifetime"),
+        ("-flip",),
+        ("-ext", "device.tdr", "--tcad-trapping", "lifetime", "-flip"),
+    ],
+)
+@pytest.mark.parametrize("plain_field_there", [False, True])
+def test_an_experiment_folder_refuses_tcad_import_options_at_once(
+    project: Path,
+    options: tuple[str, ...],
+    plain_field_there: bool,
+) -> None:
+    experiment = project / "experiment"
+    experiment.mkdir()
+    (experiment / "config.json").write_text(json.dumps({"workflow": "chain toy"}))
+    if plain_field_there:
+        # a plain field of the device is already there; the refusal does not
+        # depend on whether the shared field exists
+        _node(project, _parsed(), {"potential": [0.0], "weighting": [0.0]})
+
+    with pytest.raises(ValueError, match="experiment folder entry.*does not take"):
+        field.run(_experiment_parsed(experiment, *options))
+
+
+def test_an_experiment_folder_still_takes_a_plain_command(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    experiment = project / "experiment"
+    experiment.mkdir()
+    (experiment / "config.json").write_text(json.dumps({"workflow": "chain toy"}))
+    made: list[Path] = []
+    monkeypatch.setitem(field.WORKFLOWS, "chain toy", Workflow(name="chain toy"))
+    monkeypatch.setattr(
+        field, "project_root_context", lambda *arguments: contextlib.nullcontext()
+    )
+    monkeypatch.setattr(
+        field, "make_shared", lambda workflow, kwargs, folder: made.append(folder)
+    )
+
+    field.run(_experiment_parsed(experiment))
+
+    assert made == [experiment.resolve()]
+
+
+def test_import_forwards_tcad_trapping_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from raser.core.field import tcad
+
+    tdr = tmp_path / "device.tdr"
+    tdr.write_bytes(b"synthetic-tdr-payload")
+    seen: list[tuple[Any, ...]] = []
+
+    def fake_import(path, my_d, folder, asked, flip, trapping="tdr"):
+        seen.append((path, my_d.det_name, folder, asked, flip, trapping))
+        return -200.0
+
+    monkeypatch.setattr(tcad, "import_field", fake_import)
+    parsed = _parsed("-ext", str(tdr), "--tcad-trapping", "lifetime", "-bias", "-200")
+    parsed["_run_path"] = str(tmp_path / "node")
+
+    field._import(parsed)
+
+    assert seen == [
+        (str(tdr), "HPK-Si-PiN", str(tmp_path / "node"), -200.0, False, "lifetime")
+    ]
