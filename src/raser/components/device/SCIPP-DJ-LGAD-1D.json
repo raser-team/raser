@@ -2,7 +2,7 @@
     "det_name" : "SCIPP-DJ-LGAD-1D",
     "det_model" : "lgad",
     "material" : "Si",
-    "comment" : "1D design based on Y. Zhao, S. Ayyoub et al., J. Phys. Conf. Ser. 2374 (2022) 012171, arXiv:2101.00511. The Table 1 nominal peak of 3.0e16 cm^-3 gave a MIP gain of 1.79 at 300 V in a previous 1D RASER DEVSIM calculation with vanOverstraeten. Both gain-layer peaks are calibrated to 4.0e16 cm^-3. At 300 V, the refined mesh gives a peak field of 314.6 kV/cm and MIP gain of 7.57 (approximately 310 kV/cm and 11.3 in Figs. 3 and 5, respectively). The 1D model omits the lateral structure and p-stop.",
+    "comment" : "1D design based on Y. Zhao, S. Ayyoub et al., J. Phys. Conf. Ser. 2374 (2022) 012171, doi:10.1088/1742-6596/2374/1/012171, arXiv:2101.00511. The Table 1 nominal peak of 3.0e16 cm^-3 gave a MIP gain of 1.79 at 300 V in a previous 1D RASER DEVSIM calculation with vanOverstraeten. Both gain-layer peaks are calibrated to 4.0e16 cm^-3. At 300 V, the refined mesh gives a peak field of 314.6 kV/cm and MIP gain of 7.57 (approximately 310 kV/cm and 11.3 in Figs. 3 and 5, respectively). The 1D model omits the lateral structure and p-stop.",
 
     "l_x" : 1300,
     "l_y" : 1300,

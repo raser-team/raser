@@ -341,7 +341,7 @@ G4SETUP = {
 | `device_alone` | 器件单独放在真空（`"G4_Galactic"`）中，源（`decay/Sr90`）在器件前表面上游 `17 mm`，`maxstep = 2 um` | `description`：`The device alone in vacuum` | [`deposit`](../stages/deposit.md)、[`signal`](../bench/signal.md)、[`bmos`](../apps/bmos.md) 默认装置 |
 | `pcb_readout_gdml` | 导入外部 `pcb_readout.gdml` 的 PCB 读出板装置（`"geant4_model": "gdml_import"`），源 `decay/Sr90` | 文件文档字符串：`The readout board of the PCB, imported from pcb_readout.gdml` | [`signal`](../bench/signal.md) |
 | `head_phantom` | `G4_Galactic` 真空中的双层椭球头模，前后各三层追踪器，末端为量能器槽位。源为 `beam/proton_field`，`maxstep = 200 um` | 简化的 FORBILD 头模 | 六层 `pCT_tracker` 的头模几何 |
-| `target_chamber` | 真空（`"G4_Galactic"`）中源 `fusion/pB11_alpha` 在器件前表面上游 `1000000 um`（1 m），`maxstep = 2 um` | 文件文档字符串：飞行距离 1 m 是假设（Giuffrida et al., PRE 101 (2020) 013204） | [`hbf`](../apps/hbf.md) |
+| `target_chamber` | 真空（`"G4_Galactic"`）中源 `fusion/pB11_alpha` 在器件前表面上游 `1000000 um`（1 m），`maxstep = 2 um` | 文件文档字符串：飞行距离 1 m 是假设（Giuffrida et al., PRE 101 (2020) 013204，doi:[10.1103/PhysRevE.101.013204](https://doi.org/10.1103/PhysRevE.101.013204)） | [`hbf`](../apps/hbf.md) |
 | `telescope` | 真空（`"G4_Galactic"`）中沿束流排布 8 个槽位 `ref1`、`ref2`、`ref3`、`dut1`、`dut2`、`ref4`、`ref5`、`ref6`，源后隔 `260 mm` 是第一层，此后每层与前一层背面相隔 `40 mm`，`rotation_z` 都为 `0`，`maxstep = 2 um` | 文件文档字符串 | [`telescope`](../bench/telescope.md) 默认装置 |
 | `time_resolution` | `along_beam` 沿束流依次放置 `Al`（`10 um`）、参考硅器件（槽位 `ref`）、上层开孔板 `pcb1`（`1500 um`）、被测器件（槽位 `dut`）与下层开孔板 `pcb2`（`1500 um`），间隔依次为 `1990`、`0`、`500 um`（见 [`timeres`](../bench/timeres.md)），源 `decay/Sr90` | 文件文档字符串：`The setup of the time-resolution experiment: a reference silicon device and boards` | [`timeres`](../bench/timeres.md) 默认装置 |
 
