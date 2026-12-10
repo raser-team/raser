@@ -182,7 +182,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 
 1. **建立工程上下文**：`register` 在解析器中挂接运行入口。`cli/raser.py` 用本环节的 `project_of(target)` 推算目标所属的工程根目录并进入 `project_root_context`（只写器件名时的规则见上文“器件或工程路径”，路径的解析见[公共基础设施（`supports`）](../supports/README.md)；不给路径时取当前文件夹）。若带有 `--draw <器件>`，搭出该器件的网格，画两张图后返回，不求解。
 2. **检测目标类型（`run(kwargs)`）**：目标写成路径（`supports.paths.is_path_input`）而不存在时，先抛出 `FileNotFoundError(f"{target}: no such file or directory")`。再检查目标路径下是否存在实验的 `config.json`：
-   - **为假（器件名或器件路径）**：新运行先读取器件定义，若出现 `direct_edep` 键则交给 `signal_device` 校验；只写器件名时把 `FIRST_SETTINGS`（`{"mode": "full", "irradiation_flux": null}`）交给 `execute`，作为 `config.json` 不存在时的设置。然后定位第 1 步定下的 project 的 `field/`，按 `field` 段设置进入场节点求解。
+   - **为假（器件名或器件路径）**：新运行先读取器件定义，若出现 `direct_edep` 键则交给 `signal_device` 校验；只写器件名时把 `FIRST_SETTINGS`（`{"field.mode": "full", "field.irradiation_flux": null}`）交给 `execute`，`config.json` 不存在、或它既不设置也不扫描任何键（`field` 段各键都是 `null`，如为别的实验补算共享场时写出的）时用这组设置。带 `-ext` 时先由 `tcad.bias_of` 定出这次的偏压，直接选项 `-bias`、`-irr`、`--mode` 作为这次的 `field.voltage`、`field.irradiation_flux`、`field.mode` 交给 `execute`（见[选项与配置键](#选项与配置键)）。然后定位第 1 步定下的 project 的 `field/`，按 `field` 段设置进入场节点求解。
    - **为真（已有实验文件夹）**：命令带有 `-ext`、`--tcad-trapping` 或 `-flip` 时，先抛出 `ValueError`（实验目录入口只按 `config.json` 求解共享场，TCAD 导入直接对器件使用 `raser field <器件> -ext=<文件>`）；否则读取实验的 `config.json`。
 3. **拦截场文件夹自身**：若目标本身就是场文件夹，抛出 `SystemExit(f"{folder}: this is the field itself; give its device, raser field {config['device']}")`。
 4. **为实验准备共享场**：根据 `config.json` 加载对应的实验类定义，进入该实验所属的工程根目录与组件上下文，调用 `make_shared`：
@@ -248,7 +248,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
    - 调用 `find(asked, device)` 在 `work/<器件>/field/nodes/` 下找设置值相同、已写完、`read` 与器件一致（`changed(read, my_d)` 逐项比对 `"attributes"`、`"keys"` 与外部网格文件 `"files"` 的 SHA-256 哈希）的节点，再核对 `solved.potential` 含该偏压；实验要权重场时（只取场的实验不要），还核对 `solved.weighting` 含该偏压，且每个读出电极的 `weightingfield/<电极>/Potential_<V>V.pkl` 与 `Capacitance_<V>V.json` 都在；找不到节点或有一项不满足时返回 `None`，就绪时返回场节点目录 `folder`。
 4. **去重补算与等待（`_make_shared` 与 `start`）**：
    - 主命令遍历每个待运行扫描点所需的共享场，按器件与 `field` 段设置去重；当某组需求未在本次命令中启动且 `ready(options, files) is None` 时，调用 `start(kwargs, options, files)`：
-     1. 组装 `raser field <device> -bias <偏压> --mode <模式>` 命令参数，只取场的实验再加 `-iv`（若辐照注量不同于器件文件里的值，或扫描点改了器件文件里偏压以外的值，则写入内部 `overlay` 传入，不写回实验配置；实验自带的场设置合成一个对象，记在 `overlay["set"]["own"]`，对象不起文件夹名）。
+     1. 组装 `raser field <device> -bias <偏压> --mode <模式>` 命令参数，只取场的实验再加 `-iv`；把扫描点解析后的整份器件文件放进内部 `overlay` 的 `"files"` 交给子作业（辐照注量不同于器件文件里的值时，另在 `overlay["scan"]` 写 `field.irradiation_flux`；实验自带的场设置合成一个对象，记在 `overlay["set"]["field.own"]`，对象不起文件夹名），不写回实验配置；子作业（`execute(..., register=False)`）不用场自己 `config.json` 的任何设置或扫描，只有一个点：`field/` 本身，或辐照注量的点文件夹。
      2. 写入 `batch=kwargs["batch"]`、`mem=kwargs["mem"]`、`jobs=1`（确保在独立子进程或集群作业中执行，DEVSIM 只在那里加载）、`_argv`（存在 `overlay["scan"]` 时为 `None`，否则为命令词）、`_entry_command_prefix=("field",)`、`overlay=overlay`、`_waiting=kwargs.get("_waiting")`（仅 `-b` 时非空）。
      3. 打印 `"solving the field first: " + " ".join(["raser", *words])`（存在 `overlay["scan"]` 项时在末尾括号中列出），启动场求解。
    - 若 `start` 因另一进程持有节点锁而抛出 `Running`，`_make_shared` 打印 `f"{piece.name}: {running}"` 并跳过；随后主命令检测到 `ready` 为 `None`，将对应下游作业移入等待并打印等待提示。
@@ -295,22 +295,32 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 | `field.irradiation_flux` | `null`（取器件文件里的辐照注量，器件文件没有辐照块时为 `0`） | $\text{cm}^{-2}$ | 辐照注量（`float`，$1\ \text{MeV}$ 中子等效注量）；不为 `0` 时器件文件要有辐照模型 |
 | `field.mode` | `"full"` | 无 | 场获取模式，可选 `"full"`、`"semi_fast"`、`"fast"`；当前只实现 `"full"` |
 
-独立场目录 `field/config.json`（采用顶层 `"set"` / `"scan"` 结构，不含分段前缀）支持可选键 `bandgap_narrowing` 覆盖器件文件的硅禁带变窄模型（省略时沿用器件文件；设为 `"Slotboom"` 或 `null` 时覆盖器件文件，覆盖后的值进入器件 `Reading` 指纹：与器件解析值不同则生成新节点，相同则复用已有节点；校验规则同 [../core/device.md](../core/device.md)）。示例：
+独立求解 `raser field <器件>` 时，`-bias`、`-irr`、`--mode` 依次作为这次的 `field.voltage`、`field.irradiation_flux`、`field.mode`，在展开扫描点之前盖过 `config.json` 里该键的单值或扫描（只用于这次，不写回）：`field.voltage` 写成 `[100, 200]` 而命令给 `-bias 150` 时只规划 `150 V` 一个点。`field.voltage` 就是器件文件里的偏压 `bias.voltage`；`config.json` 另用 `field.device.bias.voltage` 给出不同的值时，规划期报错，指出两者都是器件偏压、只能给一次。`field.mode` 没有值（省略或 `null`，且没给 `--mode`）时，规划期（含 `--dry-run`）报 `config.json has no field.mode`。带 `-ext` 导入 TCAD 文件时，一个文件只有一个偏压：先用 `tcad.bias_of` 定出它（TDR 记有电极电压就取它，给了不同的 `-bias` 报错；没记时须给 `-bias`），这个偏压作为这次的 `field.voltage`，`config.json` 里的偏压扫描不展开。
+
+独立场目录的 `field/config.json` 和实验一样按八段写；它的 `field` 段除 `voltage`、`irradiation_flux`、`mode` 外还接受可选键 `bandgap_narrowing`，只有独立的 `field` 接受（其他实验的 `field` 段写它时读配置即报错），覆盖器件文件的硅禁带变窄模型（省略时沿用器件文件；设为 `"Slotboom"` 或 `null` 时覆盖器件文件，覆盖后的值进入器件 `Reading` 指纹：与器件解析值不同则生成新节点，相同则复用已有节点；校验规则同 [../core/device.md](../core/device.md)）。示例：
 
 ```json
 {
   "workflow": "field",
   "device": "HPK-Si-PiN",
-  "set": {
+  "field": {
+    "voltage": null,
     "irradiation_flux": null,
     "mode": "full",
     "bandgap_narrowing": "Slotboom"
   },
-  "scan": {}
+  "deposit": {},
+  "current": {},
+  "readout": {},
+  "digitizer": {},
+  "trigger": {},
+  "reconstruction": {},
+  "analysis": {},
+  "names": {}
 }
 ```
 
-（若需对比开启与关闭，可改写为 `"scan": {"bandgap_narrowing": ["Slotboom", null]}` 并从 `"set"` 中省略该键；覆盖值偏离器件文件默认解析值时，视图点名会在最前附加 `bandgap_narrowing_<值>_` 并在 `field/points.json` 中记录对应键值，避免两个扫描点互相覆盖。下游实验链自动触发 `raser field` 求共享场时，会把实验端解析出的有效 `bandgap_narrowing` 通过 overlay 显式传给子作业，不受独立 `field/config.json` 反向覆盖。）
+（若需对比开启与关闭，可在 `field` 段写 `"bandgap_narrowing": ["Slotboom", null]`；覆盖值偏离器件文件默认解析值时，视图点名会在最前附加 `bandgap_narrowing_<值>_` 并在 `field/points.json` 中记录对应键值，避免两个扫描点互相覆盖。下游实验链自动触发 `raser field` 求共享场时，把实验端解析出的整份器件文件交给子作业，子作业不读独立 `field/config.json` 的设置，禁带变窄取这份器件文件的。）
 
 `field` 段还有这几类设置，各自做的事如下：
 
@@ -340,7 +350,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
   - `<实验文件夹>/config.json`：按八个环节分段的完整配置文件；在 `raser field <实验文件夹>` 或链命令补算共享场时读取其中的 `field` 段及实验设置。
   - TCAD 导入的 TDR 文件（Sentaurus TDR，HDF5）：由 `settings` 读取全文计算 64 位 SHA-256 哈希，由 `tcad.import_field` 读取网格、电极电压与体区场。
   - `<场节点目录>/<voltage>V.devsim` 与 `<场节点目录>/Conductive_<V>V.pkl`：分别由单点电容（`saved_point.capacitance`）与权重场（`solver_section.main`）子任务读取。
-- **`work/<器件>/field/config.json`**（写者：本环节，只在它不存在时写一次）：场自己的配置，`{"workflow": "field", "device": <器件>, "set": {...}, "scan": {}}`。只写器件名第一次求场时 `set` 为 `{"mode": "full", "irradiation_flux": null}`；为别的实验补算共享场时写出的 `set` 为空。
+- **`work/<器件>/field/config.json`**（写者：本环节，只在它不存在时写一次）：场自己的配置，和实验一样按八段写（见[实验、扫描点与种子](../lifecycle/experiments.md)），`field` 段有 `voltage`、`irradiation_flux`、`mode`，其余七段为 `{}`。只写器件名第一次求场时 `field` 段为 `{"voltage": null, "irradiation_flux": null, "mode": "full"}`，同 `examples/HPK-Si-PiN/field/config.json`；为别的实验补算共享场时写出的 `field` 段各键都是 `null`。
 - **`<场节点目录>/node.json`**（写者：生命周期节点管理与场求解作业）：JSON 对象，原样记录该场节点的输入（`field` 环节用到的设置值与器件组件文件里用到的那一部分，指纹由它们算出），同时另记代码版本、运行环境和运行状态。
 - **`<场节点目录>/<voltage>V.cv.json`**（文件名保留浮点格式，如 `200.0V.cv.json`；写者：单点电容子任务 `_capacitance`）：JSON 对象，包含 `voltage_V`（`float`，$\text{V}$）、`specific_capacitance_pF`（`float`，1D $\text{pF/cm}^2$、2D $\text{pF/cm}$、3D $\text{pF}$）、`per`（`str`，`"cm^2"`/`"cm"`/`"device"`，无）、`area_factor`（`float`，1D $\text{cm}^2$、2D $\text{cm}$、3D 无量纲）、`frequency_Hz`（`float`，$\text{Hz}$）。
 - **器件参数电路图资产**（写者：`field` 环节，位于 `work/<器件>/field/` 下）：标上结电容、耦合电容与未耗尽层数值的器件参数电路图，作为器件资产供 `readout` 环节接进器件电路。

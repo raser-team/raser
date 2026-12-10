@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,8 @@ from raser.lifecycle.workflow import execute
 from raser.stages import chain
 from raser.stages import field
 from raser_bench.signal import WORKFLOW
+
+EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
 
 
 @pytest.fixture
@@ -398,17 +401,32 @@ def test_the_field_is_solved_for_the_device_as_the_point_changed_it(
     call = asked[0]
     assert call["register"] is False
     assert call["kwargs"]["bias"] == 300.0
+    assert call["kwargs"]["field.voltage"] == 300.0
+    assert call["kwargs"]["field.mode"] == "full"
     assert call["kwargs"]["jobs"] == 1
-    assert call["kwargs"]["_argv"] is None
+    # The device as the point changed it is handed whole; the field is
+    # solved in the field folder itself, at the flux of the device.
     assert call["kwargs"]["overlay"] == {
-        "scan": {"device.temperature": [280.0]},
-        "set": {"bandgap_narrowing": None, "irradiation_flux": None},
+        "scan": {},
+        "set": {"field.irradiation_flux": None},
+        "files": {"device": device},
     }
-    assert "(device.temperature=280.0)" in out
+    assert call["kwargs"]["_argv"] == [
+        "field",
+        device["det_name"],
+        "-bias",
+        "300.0",
+        "--mode",
+        "full",
+    ]
+    assert "(" not in out
 
-    # Different irradiation flux and nested list device.* override pass through overlay without comma errors.
+    # Another irradiation flux than the device's is a folder of its own.
     asked.clear()
-    nested = [[0.0, 1.0], [2.0, 3.0]]
+    irradiated = {
+        **device,
+        "irradiation": {"irradiation_model": "Perugia", "irradiation_flux": 0.0},
+    }
     field.start(
         {"batch": True, "mem": 2},
         {
@@ -416,36 +434,117 @@ def test_the_field_is_solved_for_the_device_as_the_point_changed_it(
             "irradiation_flux": 1e13,
             "mode": "full",
             "device.temperature": 280.0,
-            "device.read_out_contact": nested,
         },
-        {"device": {**device, "irradiation": {"irradiation_model": "Perugia", "irradiation_flux": 0.0}}},
+        {"device": irradiated},
     )
     out = capsys.readouterr().out
     call = asked[0]
     assert call["kwargs"]["batch"] is True and call["kwargs"]["mem"] == 2
     assert call["kwargs"]["_argv"] is None
     assert call["kwargs"]["overlay"] == {
-        "scan": {
-            "irradiation_flux": [1e13],
-            "device.read_out_contact": [nested],
-            "device.temperature": [280.0],
-        },
-        "set": {"bandgap_narrowing": None},
+        "scan": {"field.irradiation_flux": [1e13]},
+        "set": {},
+        "files": {"device": irradiated},
     }
-    assert f"irradiation_flux={1e13!r}" in out and "device.temperature=280.0" in out
+    assert f"(field.irradiation_flux={1e13!r})" in out
 
-    # Same flux and no device.* overrides keep _argv and omit parenthesized overlay suffix in log.
-    asked.clear()
-    field.start(
-        {"batch": False, "mem": 1},
-        {"voltage": 300.0, "irradiation_flux": None, "mode": "full"},
-        {"device": device},
+
+def test_a_field_solved_first_for_a_point_is_the_one_that_point_takes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The point changed the doping of HPK-Si-PiN by expressions; the field's
+    # own config.json sets another temperature and bandgap narrowing.
+    from raser.cli.raser import main
+
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(workflow, "_commit", lambda: "abc")
+    own = json.loads((EXAMPLES / "HPK-Si-PiN" / "field" / "config.json").read_text())
+    own["field"] = {
+        **own["field"],
+        "device": {"temperature": 280.0},
+        "bandgap_narrowing": "Slotboom",
+    }
+    (tmp_path / "field").mkdir()
+    (tmp_path / "field" / "config.json").write_text(json.dumps(own))
+    device = device_json("HPK-Si-PiN")
+    device["bias"]["voltage"] = 200.0
+    acceptors = "4e12*(step((50e-4)-x)-step(1e-4-x)) + 1.0e18*(step((151e-4)-x)-step((50e-4)-x))"
+    device["doping"]["Acceptors"] = acceptors
+    options = {
+        "voltage": 200.0,
+        "irradiation_flux": None,
+        "mode": "full",
+        "device.doping.Acceptors": acceptors,
+        "device.doping.Donors": device["doping"]["Donors"],
+    }
+    files = {"device": device}
+
+    def read_of(kwargs: dict[str, Any]) -> dict[str, Any]:
+        solved = kwargs["_files"]["device"]
+        return {
+            "read": {
+                "attributes": {
+                    "mobility_model": "Selberherr",
+                    "bandgap_narrowing": None,
+                },
+                "keys": {
+                    "doping": {"Acceptors": solved["doping"]["Acceptors"]},
+                    "field": ["absent"],
+                },
+                "files": {},
+            }
+        }
+
+    def parts(kwargs: dict[str, Any]) -> None:
+        # the least of a solve that leaves the field ready at 200 V
+        part = Path(kwargs["_run_path"])
+        record = json.loads((part / "node.json").read_text())
+        (part / "node.json").write_text(
+            json.dumps(
+                {**record, "solved": {"potential": [0.0, 200.0], "weighting": [200.0]}}
+            )
+        )
+        (part / "weightingfield" / "top").mkdir(parents=True)
+        field_pickle_path(part / "weightingfield" / "top", "Potential", 200.0).touch()
+        field_pickle_path(
+            part / "weightingfield" / "top", "Capacitance", 200.0
+        ).with_suffix(".json").touch()
+
+    def run_here(prefix, tail, count, **kwargs) -> None:
+        # the job the command would start, in this process
+        assert main([*prefix, *tail]) == 0
+
+    monkeypatch.setattr(field, "_read_of", read_of)
+    monkeypatch.setattr(field, "_parts", parts)
+    monkeypatch.setattr(jobs, "run_indexed_jobs", run_here)
+    assert field.ready(options, files) is None
+
+    field.start({"batch": False, "mem": 1}, options, files)
+
+    folder = field.ready(options, files)
+    assert folder is not None
+    # The point of the field is the field folder itself, of the device of the point.
+    record = json.loads((tmp_path / "field" / "run.json").read_text())
+    assert record["files"]["device"] == device
+    assert record["files"]["device"]["temperature"] == 300.0
+    assert (
+        field.signal_device(
+            field._effective_device(
+                workflow.flat(field.WORKFLOW, record["options"], "field"), device
+            )
+        ).bandgap_narrowing
+        is None
     )
-    out = capsys.readouterr().out
-    call = asked[0]
-    assert call["kwargs"]["overlay"] == {"scan": {}, "set": {"bandgap_narrowing": None, "irradiation_flux": None}}
-    assert call["kwargs"]["_argv"] == ["field", device["det_name"], "-bias", "300.0", "--mode", "full"]
-    assert "(" not in out
+    assert (
+        field.ready(
+            workflow.flat(field.WORKFLOW, record["options"], "field"), record["files"]
+        )
+        == folder
+    )
+    views = json.loads((tmp_path / "field" / "points.json").read_text())
+    assert [view["node"] for view in views.values()] == [folder.name]
+    assert json.loads((tmp_path / "field" / "config.json").read_text()) == own
 
 
 def test_field_batch_run_without_slices_writes_no_command_or_cwd(
@@ -462,27 +561,38 @@ def test_field_batch_run_without_slices_writes_no_command_or_cwd(
     monkeypatch.setattr(field, "_read_of", lambda kwargs: {"read": {}})
     monkeypatch.setattr(field, "_parts", lambda kwargs: None)
     (tmp_path / "field").mkdir()
-    (tmp_path / "field" / "config.json").write_text(
-        json.dumps({"workflow": "field", "device": "HPK-Si-PiN", "set": {"irradiation_flux": None, "mode": "full"}, "scan": {}})
+    shutil.copyfile(
+        EXAMPLES / "HPK-Si-PiN" / "field" / "config.json",
+        tmp_path / "field" / "config.json",
     )
     monkeypatch.chdir(tmp_path / "field")
     # the project the command (or the experiment of the shared field) chose
     monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
     parser = argparse.ArgumentParser(prog="raser")
     field.register(parser.add_subparsers(dest="_command"))
-    field_kwargs = vars(parser.parse_args(["field", "HPK-Si-PiN", "-bias", "200.0", "--mode", "full"]))
+    field_kwargs = field._direct_settings(
+        vars(
+            parser.parse_args(
+                ["field", "HPK-Si-PiN", "-bias", "200.0", "--mode", "full"]
+            )
+        )
+    )
     field_kwargs.update(
         batch=True,
         mem=1,
         jobs=1,
         _argv=None,
         _entry_command_prefix=("field",),
-        overlay={"scan": {"device.temperature": [280.0]}, "set": {"irradiation_flux": None}},
+        overlay={
+            "scan": {},
+            "set": {"field.irradiation_flux": None},
+            "files": {"device": {**device, "temperature": 280.0}},
+        },
     )
 
     execute(field.WORKFLOW, field_kwargs, register=False)
 
-    record = json.loads((tmp_path / "field" / "device.temperature_280" / "run.json").read_text())
+    record = json.loads((tmp_path / "field" / "run.json").read_text())
     assert "command" not in record and "cwd" not in record
 
 

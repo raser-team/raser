@@ -42,9 +42,7 @@ def _field_config(folder: Path) -> None:
     """config.json of the field of HPK-Si-PiN, all of its settings."""
     folder.mkdir(parents=True)
     (folder / "config.json").write_text(
-        json.dumps(
-            {"workflow": "field", "device": "HPK-Si-PiN", "set": {"irradiation_flux": None, "mode": "full"}, "scan": {}}
-        )
+        (EXAMPLES / "HPK-Si-PiN" / "field" / "config.json").read_text()
     )
 
 

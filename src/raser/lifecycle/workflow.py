@@ -306,9 +306,12 @@ def active_project_root(
 def execute(workflow, kwargs, register=True):
     """Run the points of an experiment that a command asks for.
 
-    register=False runs only the points the command itself gives, not the
-    scans of the config, and leaves config.json as it is; a config made now
-    holds only what names the experiment. The command line has no such
+    register=False runs only the point the command itself gives, with the
+    settings of its options and overlay and none of the settings or scans of
+    the config, and the device file the overlay hands it under "files"; it
+    leaves config.json as it is, and a config made now names the experiment
+    and sets nothing. A command whose config sets and scans nothing takes
+    the settings `_first_settings` gives. The command line has no such
     switch: a shared slice that a point of another experiment needs, such
     as its field, is made so, and the experiment of the shared slice does
     not take that point for one of its own."""
@@ -377,20 +380,27 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
         path = root / "config.json"
         if not config and not path.exists() and not path.is_symlink():
             config, made = {**identity, "set": dict(first), "scan": {}}, True
-        elif config and config.get("set") == {}:
-            scanned = config.get("scan", {})
-            config = {**config, "set": {key: value for key, value in first.items() if key not in scanned}}
+        elif config and not config.get("scan") and all(value is None for value in config.get("set", {}).values()):
+            # A config that sets and scans nothing, as one written for a
+            # shared slice of another experiment, takes them too.
+            config = {**config, "set": dict(first)}
     if not config and register:
         raise _no_config(root)
     # The settings and scans another command hands to a run it makes for
-    # itself (register=False), as values; a command gives no overlay.
+    # itself (register=False), as values; a command gives no overlay. Such a
+    # run takes no scan from config.json, and one handed its files whole no
+    # setting either: the overlay and the options give them all.
     overlay = {} if register else (kwargs.get("overlay") or {})
+    if register:
+        own = config
+    else:
+        own = {**config, "scan": {}, **({"set": {}} if overlay.get("files") else {})}
     given = {key: kwargs[key] for key in workflow.keys if kwargs.get(key) is not None}
     fixed_here = dict(overlay.get("set", {}))
     scanned_here = set(overlay.get("scan", {}))
     # Only a list is looked up in the files: any other value is told below as before.
     listed = {key for key, value in fixed_here.items() if isinstance(value, list)}
-    held_here = _held_lists(workflow, kwargs, {**config.get("set", {}), **given}, listed)
+    held_here = _held_lists(workflow, kwargs, {**own.get("set", {}), **given}, listed)
     for key, value in fixed_here.items():
         if workflow.sections and key.split(".")[0] not in workflow.scanned:
             continue  # a setting of the analysis names no folder: any value
@@ -419,10 +429,9 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
     given = {**given, **fixed_here}
     # The stages of this run, chosen from the settings before any point is
     # made: all of them, or only those the settings name.
-    workflow = of_run(workflow, {**config.get("set", {}), **given})
-    point_config = config if register else {**config, "scan": {}}
+    workflow = of_run(workflow, {**own.get("set", {}), **given})
     scan, points, asked = _points(
-        workflow, kwargs, point_config, given, overlay_scan=None if register else overlay.get("scan", {})
+        workflow, kwargs, own, given, overlay_scan=None if register else overlay.get("scan", {})
     )
 
     # The seed folder of this command in every point, and the jobs left in it.
@@ -1507,7 +1516,10 @@ def _point(workflow, kwargs, options, left_out=()) -> tuple[dict, dict]:
                 )
             files[name] = {"device": device_json(kwargs["det_name"] if device is None else device)}
     elif workflow.device:
-        files["device"] = device_json(kwargs["det_name"])
+        # The device a run for another experiment's point is handed, as that
+        # point resolved it; else the one the command names.
+        handed = (kwargs.get("overlay") or {}).get("files", {}).get("device")
+        files["device"] = device_json(kwargs["det_name"]) if handed is None else json.loads(json.dumps(handed))
     for kind, key in workflow.components.items():
         if _is_idle(key, _idle(workflow)):
             continue  # no slice of that stage in this run reads the file

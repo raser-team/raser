@@ -17,13 +17,16 @@ from raser.lifecycle import workflow
 EXAMPLES_ROOT = Path(__file__).resolve().parents[3] / "examples"
 COMPONENTS = Path(__file__).resolve().parents[3] / "src" / "raser" / "components"
 DEVICE = "HPK-Si-LGAD"
-# What the first run writes: the settings of examples/HPK-Si-PiN/field/config.json.
+# What the first run writes: examples/HPK-Si-PiN/field/config.json, of this device.
 FIRST = {
-    "workflow": "field",
+    **json.loads((EXAMPLES_ROOT / "HPK-Si-PiN" / "field" / "config.json").read_text()),
     "device": DEVICE,
-    "set": {"irradiation_flux": None, "mode": "full"},
-    "scan": {},
 }
+
+
+def _field(**given: Any) -> dict[str, Any]:
+    """FIRST with these settings in its field section."""
+    return {**FIRST, "field": {**FIRST["field"], **given}}
 
 
 @pytest.fixture
@@ -55,8 +58,8 @@ def started(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
                 "folder": Path(folder),
                 # where the job finds the device and writes the nodes of the field
                 "project": os.environ.get("RASER_PROJECT_PATH"),
-                "mode": options["mode"],
-                "irradiation_flux": options["irradiation_flux"],
+                "mode": options["field.mode"],
+                "irradiation_flux": options["field.irradiation_flux"],
                 # the device the job solves, as its run.json hands it
                 "voltage": record["files"]["device"]["bias"]["voltage"],
             }
@@ -288,7 +291,7 @@ def test_a_config_of_a_folder_not_named_field_is_not_read(
     # runs in the field of its project, its config, points and nodes in one
     # folder, and leaves this one as it is.
     saved = tmp_path / "saved-field"
-    text = _write(saved, {**FIRST, "set": {"irradiation_flux": 1e14, "mode": "full"}})
+    text = _write(saved, _field(irradiation_flux=1e14))
     monkeypatch.chdir(saved)
     project = tmp_path / "custom" if chosen else work / DEVICE
     if chosen:
@@ -436,10 +439,7 @@ def test_a_config_another_command_wrote_while_this_one_waited_is_the_one_read(
     # Another command writes config.json after this one looked and before it
     # holds the lock of the config: that config is run, and kept.
     folder = work / DEVICE / "field"
-    theirs = {
-        **FIRST,
-        "set": {"irradiation_flux": None, "mode": "full", "voltage": -100.0},
-    }
+    theirs = _field(voltage=-100.0)
     lock = workflow._lock
     texts: list[str] = []
 
@@ -483,10 +483,7 @@ def test_a_config_a_shared_field_wrote_takes_the_first_settings_and_is_left_as_i
     main(["field", DEVICE])
     first = started[0]["folder"]
     shutil.rmtree(work / DEVICE)
-    text = _write(
-        work / DEVICE / "field",
-        {"workflow": "field", "device": DEVICE, "set": {}, "scan": {}},
-    )
+    text = _write(work / DEVICE / "field", _field(mode=None))
 
     assert main(["field", DEVICE]) == 0
 
@@ -502,17 +499,81 @@ def test_a_config_a_shared_field_wrote_takes_the_first_settings_and_is_left_as_i
 def test_a_scan_of_a_shared_field_config_is_not_given_a_setting_too(
     work: Path, started: list[dict[str, Any]]
 ) -> None:
-    _write(
-        work / DEVICE / "field",
-        {
-            "workflow": "field",
-            "device": DEVICE,
-            "set": {},
-            "scan": {"irradiation_flux": [0.0, 1e14]},
-        },
-    )
+    # A config that scans takes no first settings: its mode is the one the
+    # command gives, and none is an error before anything is made.
+    folder = work / DEVICE / "field"
+    text = _write(folder, _field(irradiation_flux=[0.0, 1e14], mode=None))
 
-    assert main(["field", DEVICE]) == 0
+    for words in (["field", DEVICE], ["field", DEVICE, "--dry-run"]):
+        with pytest.raises(ValueError, match=r"^config.json has no field.mode$"):
+            main(words)
 
+    assert sorted(path.name for path in folder.iterdir()) == ["config.json"]
+    assert (folder / "config.json").read_text() == text
+    assert started == []
+    assert main(["field", DEVICE, "--mode", "full"]) == 0
     assert sorted(job["irradiation_flux"] for job in started) == [0.0, 1e14]
     assert {job["mode"] for job in started} == {"full"}
+
+
+def test_a_bias_of_the_command_is_the_one_point_whatever_field_voltage_scans(
+    work: Path, started: list[dict[str, Any]]
+) -> None:
+    _write(work / DEVICE / "field", _field(voltage=[100.0, 200.0]))
+
+    assert main(["field", DEVICE, "-bias", "150"]) == 0
+
+    assert [(job["folder"], job["voltage"]) for job in started] == [
+        (work / DEVICE / "field", 150.0)
+    ]
+
+
+def test_a_bias_given_twice_is_refused_before_anything_is_made(
+    work: Path, started: list[dict[str, Any]]
+) -> None:
+    # field.device.bias.voltage is the bias field.voltage, here -bias, gives.
+    folder = work / DEVICE / "field"
+    _write(folder, _field(device={"bias": {"voltage": [100.0, 200.0]}}))
+
+    with pytest.raises(ValueError, match="are both the bias of the device"):
+        main(["field", DEVICE, "-bias", "150"])
+
+    assert sorted(path.name for path in folder.iterdir()) == ["config.json"]
+    assert started == []
+    # Without -bias, each value is the bias of its point.
+    assert main(["field", DEVICE]) == 0
+    assert sorted(job["voltage"] for job in started) == [100.0, 200.0]
+
+
+def _tdr(path: Path, electrode: str, voltage: float) -> Path:
+    """A TCAD file that holds `voltage` on `electrode`, as Sentaurus writes it."""
+    import h5py
+    import numpy as np
+
+    with h5py.File(path, "w") as source:
+        geometry = source.create_group("collection/geometry_0")
+        geometry.create_group("region_0").attrs["name"] = np.bytes_(electrode)
+        contact = geometry.create_group("state_0/dataset_0")
+        contact.attrs["name"] = np.bytes_("ContactExternalVoltage")
+        contact.attrs["region"] = 0
+        contact.create_dataset("values", data=[voltage])
+    return path
+
+
+@pytest.mark.devsim
+def test_a_tcad_file_is_the_one_point_at_its_own_bias(
+    work: Path, started: list[dict[str, Any]], tmp_path: Path
+) -> None:
+    _write(work / DEVICE / "field", _field(voltage=[100.0, 200.0]))
+    tdr = _tdr(tmp_path / "device.tdr", _device(0.0)["bias"]["electrode"], 150.0)
+
+    with pytest.raises(
+        ValueError, match="was solved with 150.0 V on top, not at 100.0 V"
+    ):
+        main(["field", DEVICE, "-ext", str(tdr), "-bias", "100"])
+    assert started == []
+
+    assert main(["field", DEVICE, "-ext", str(tdr)]) == 0
+    assert [(job["folder"], job["voltage"]) for job in started] == [
+        (work / DEVICE / "field", 150.0)
+    ]
