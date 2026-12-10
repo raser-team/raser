@@ -412,9 +412,6 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
             raise _held_list(key)
         if workflow.sections and isinstance(value, list):
             raise ValueError(f"{key}: a list of values is a scan; pass it in overlay['scan'], not overlay['set']")
-        if isinstance(value, dict):
-            continue  # an object of settings, as the field's own of an experiment, names no folder
-        _check_folder_names(key, [value])
     if workflow.sections:
         # what the overlay gives is a setting or a key under a slot; anything else is told now
         for key in sorted(scanned_here | set(fixed_here)):
@@ -2881,16 +2878,16 @@ _FOLDER_TEXT = re.compile(r"[A-Za-z0-9._+-]+")
 def _check_folder_names(key, values) -> None:
     """Refuse values of `key` that cannot name a folder, as an expression,
     and two values that would name the same folder, as beam/muon and
-    other/muon. What is scanned or set is a number or a short name; an
-    expression, as a doping profile, becomes a parameter with a name in its
-    file, and that number is scanned."""
+    other/muon. What is scanned is a number or a short name; an expression,
+    as a doping profile, becomes a parameter with a name in its file, and
+    that number is scanned."""
     seen: dict[str, object] = {}
     for value in values:
         text = _text(value)
         if not _FOLDER_TEXT.fullmatch(text):
             raise ValueError(
                 f"{key} = {value!r}: the folder of this value would be named {text!r}, which "
-                "holds more than letters, digits and ._+-; scan or set a number or a short name, "
+                "holds more than letters, digits and ._+-; scan a number or a short name, "
                 "and give an expression such as a doping profile a parameter with a name in its file"
             )
         if text in seen and seen[text] != value:

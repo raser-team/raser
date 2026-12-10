@@ -2466,19 +2466,23 @@ def test_a_job_of_slices_run_in_this_process_ends_its_log_with_the_slices_it_ran
     assert f"{workflow_module.JOB_ENDED}: deposits" in log
 
 
-@pytest.mark.parametrize("register", [True, False])
-def test_a_value_that_cannot_name_a_folder_is_refused(
-    started: list[Any], register: bool, tmp_path: Path
+def test_a_scanned_value_that_cannot_name_a_folder_is_refused(
+    started: list[Any], tmp_path: Path
 ) -> None:
-    if register:
-        _gain_config(tmp_path / "toy", scan={"gain": ["5*(step(x)-1)"]})
-        extra: dict[str, Any] = {}
-    else:
-        _gain_config(tmp_path / "toy")
-        extra = {"overlay": {"set": {"gain": "5*(step(x)-1)"}}}
+    _gain_config(tmp_path / "toy", scan={"gain": ["5*(step(x)-1)"]})
     with pytest.raises(ValueError, match="holds more than letters, digits and"):
-        execute(GAIN, _kwargs(gain=None, width=None, jobs=2, **extra), register=register)
+        execute(GAIN, _kwargs(gain=None, width=None, jobs=2))
     assert started == []
+
+
+def test_a_value_of_overlay_set_names_no_folder_and_takes_an_expression(
+    started: list[Any], tmp_path: Path
+) -> None:
+    # what a run of another experiment is told to hold, as deposit.require is
+    _gain_config(tmp_path / "toy")
+    execute(GAIN, _kwargs(gain=None, width=None, overlay={"set": {"gain": "5*(step(x)-1)"}}), register=False)
+
+    assert _options(tmp_path / "toy" / "runs" / "default" / "seed_42")["gain"] == "5*(step(x)-1)"
 
 
 def test_two_values_that_would_name_one_folder_are_refused(started: list[Any], tmp_path: Path) -> None:
