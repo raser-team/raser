@@ -3606,8 +3606,9 @@ def test_scanning_close_float_values_with_real_experiment_config_keeps_separate_
             for piece in SIGNAL.slices
         )
 
-        def fake_analysis(exp_root: Path) -> None:
-            table = json.loads((exp_root / "points.json").read_text(encoding="utf-8"))
+        def fake_analysis(exp_root: Path, generation: str) -> None:
+            view = exp_root / "points" / generation
+            table = json.loads((view / "points.json").read_text(encoding="utf-8"))
             for point, row in table.items():
                 node_dir = exp_root / "nodes" / "analysis" / f"ana_{nodes.node_of({'point': point, 'row': row['nodes']})}"
                 if not (node_dir / "node.json").is_file():
@@ -3617,7 +3618,8 @@ def test_scanning_close_float_values_with_real_experiment_config_keeps_separate_
                         encoding="utf-8",
                     )
                     nodes.finish(part)
-                nodes.link_view(exp_root, point, "analysis", node_dir)
+                nodes.link(view / point / "analysis", node_dir)
+            assert workflow_module.publish_latest(exp_root, generation, analysed=False, pieces=pieces)
 
         flow = replace(SIGNAL, slices=pieces, analysis=fake_analysis)
         kwargs: dict[str, Any] = {
@@ -3637,11 +3639,11 @@ def test_scanning_close_float_values_with_real_experiment_config_keeps_separate_
     field_key = axis.split(".")[-1]
     for point, value in zip(expected_points, values):
         assert table[point]["values"][axis] == value
-        analysis_result = json.loads((root / "points" / point / "analysis" / "result.json").read_text(encoding="utf-8"))
+        analysis_result = json.loads((root / "points" / "latest" / point / "analysis" / "result.json").read_text(encoding="utf-8"))
         assert analysis_result == {"point": point, axis: value}
-        readout_result = json.loads((root / "points" / point / "readout" / "0" / "readout.json").read_text(encoding="utf-8"))
+        readout_result = json.loads((root / "points" / "latest" / point / "readout" / "0" / "readout.json").read_text(encoding="utf-8"))
         assert readout_result[field_key] == value
-        field_link = root / "points" / point / "field"
+        field_link = root / "points" / "latest" / point / "field"
         assert field_link.is_symlink()
         assert nodes.read(field_link.resolve())["inputs"]["voltage"] == (value if axis == "field.voltage" else 200)
     if axis == "field.voltage":
@@ -3729,7 +3731,7 @@ def test_hemt_close_drain_bias_sweeps_keep_separate_field_and_experiment_views(
     }
     assert sorted(field_table) == sorted(expected_field_points)
     for drain, exp_point in ((0.05, "drain_bias_0.05"), (0.05000001, "drain_bias_0.05000001")):
-        summary = json.loads((app_root / "points" / exp_point / "field" / "HEMT_TRANSPORT_summary.json").read_text(encoding="utf-8"))
+        summary = json.loads((app_root / "points" / "latest" / exp_point / "field" / "HEMT_TRANSPORT_summary.json").read_text(encoding="utf-8"))
         assert summary["drain_bias_V"] == drain
     for field_point, drain in expected_field_points.items():
         summary = json.loads((device_project / "field" / "points" / field_point / "HEMT_TRANSPORT_summary.json").read_text(encoding="utf-8"))
@@ -3988,3 +3990,210 @@ def test_a_reused_field_replaces_a_circular_points_symlink(
     assert link.resolve() == expected_node
     table = json.loads((root / "points.json").read_text(encoding="utf-8"))
     assert table[point]["node"] == expected_node.name
+
+
+def _dangling(experiment: Path) -> list[str]:
+    """The links under `experiment` that point to nothing, without following any."""
+    return sorted(
+        os.path.relpath(os.path.join(folder, name), experiment)
+        for folder, folders, files in os.walk(experiment)
+        for name in folders + files
+        if os.path.islink(os.path.join(folder, name)) and not os.path.exists(os.path.join(folder, name))
+    )
+
+
+def _older_layout(experiment: Path) -> tuple[Path, str]:
+    """The views of the experiment as the older layout had them: points.json
+    a file, points/seed_7/<point> folders of links and points/latest -> seed_7;
+    the old view of job 0 of the deposits, and the table."""
+    deposits = os.readlink(experiment / "points" / "latest" / "default" / "deposits" / "0")
+    shutil.rmtree(experiment / "points")
+    (experiment / "points.json").unlink()
+    old = experiment / "points" / "seed_7" / "default" / "deposits"
+    old.mkdir(parents=True)
+    (old / "0").symlink_to(deposits)
+    (experiment / "points" / "latest").symlink_to("seed_7")
+    table = json.dumps({"default": {"values": {}}})
+    (experiment / "points.json").write_text(table)
+    return old / "0", table
+
+
+@pytest.mark.parametrize("failing", ["points/latest", "points.json"])
+def test_an_error_while_the_older_layout_is_taken_over_leaves_its_views_readable(
+    started: list[Any],
+    seeded: list[int],
+    disk: dict[str, Any],
+    ran: list[tuple[str, Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failing: str,
+) -> None:
+    experiment = tmp_path / "toy"
+    _chain_config(experiment)
+    execute(_chain(ran), _chain_kwargs())
+    old, table = _older_layout(experiment)
+    replace_ = os.replace
+
+    def broken(source: Any, target: Any) -> None:
+        if Path(target) == experiment / failing:
+            raise OSError(errno.EIO, "Input/output error")
+        replace_(source, target)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(workflow_module.os, "replace", broken)
+        with pytest.raises(OSError, match="Input/output error"):
+            execute(_chain(ran), _chain_kwargs())
+
+    # what was read before is read as it was, and no link points to nothing
+    assert (experiment / "points.json").read_text() == table
+    assert (old / "node.json").is_file()
+    assert _dangling(experiment) == []
+    if failing == "points/latest":
+        assert os.readlink(experiment / "points" / "latest") == "seed_7"
+
+    execute(_chain(ran), _chain_kwargs())  # the next run takes it over
+
+    assert os.readlink(experiment / "points.json") == "points/latest/points.json"
+    assert not os.path.lexists(experiment / "points" / "seed_7")
+    assert (experiment / "points" / "latest" / "default" / "deposits" / "0" / "node.json").is_file()
+    assert _dangling(experiment) == []
+
+
+def test_a_folder_analysis_of_the_older_layout_stops_the_run_before_the_shared_slices(
+    started: list[Any],
+    seeded: list[int],
+    disk: dict[str, Any],
+    ran: list[tuple[str, Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    chain = _chain(ran)
+    shared = Shared(ready=lambda options, files: None, start=lambda kwargs, options, files: None)
+    field = Slice("field", lambda options: None, shared=shared, needs=())
+    workflow = replace(chain, slices=(chain.slices[0], field, *chain.slices[1:]))
+    monkeypatch.setitem(workflow_module.WORKFLOWS, "toy", workflow)
+    made: list[Any] = []
+
+    def make_shared(*given: Any) -> set[str]:
+        made.append(given)
+        return set()
+
+    monkeypatch.setattr(workflow_module, "_make_shared", make_shared)
+    experiment = _chain_config(tmp_path / "toy")
+    (experiment / "analysis").mkdir()
+    (experiment / "analysis" / "points.json").write_text("[]")
+
+    with pytest.raises(SystemExit, match="analysis is a folder"):
+        execute(workflow, _chain_kwargs())
+
+    assert made == [] and ran == []
+    assert not (experiment / "points").exists()
+    assert (experiment / "analysis" / "points.json").read_text() == "[]"
+
+
+def test_a_generation_without_a_seed_goes_when_another_is_published_and_is_not_made_again(
+    started: list[Any], seeded: list[int], disk: dict[str, Any], ran: list[tuple[str, Any]], tmp_path: Path
+) -> None:
+    experiment = _chain_config(tmp_path / "toy")
+    latest = experiment / "points" / "latest"
+    execute(_chain(ran), _chain_kwargs(seed=None))
+    first = os.readlink(latest)
+    node = (latest / "default" / "deposits" / "0").resolve()
+
+    execute(_chain(ran), _chain_kwargs(seed=None))
+
+    second = os.readlink(latest)
+    assert second != first
+    assert not os.path.lexists(experiment / "points" / first)
+    assert not os.path.lexists(experiment / "points" / f".{workflow_module._tag_of(first)}")
+    # a job of the first run that ends late
+    assert workflow_module.show(experiment, first, [(("default", "deposits", "0"), node)]) is False
+    assert workflow_module.publish_latest(experiment, first, analysed=False) is False
+    assert not os.path.lexists(experiment / "points" / first)
+    assert os.readlink(latest) == second
+
+
+def test_a_run_that_stops_before_the_last_stage_leaves_points_latest_and_keeps_its_generation(
+    started: list[Any], seeded: list[int], disk: dict[str, Any], ran: list[tuple[str, Any]], tmp_path: Path
+) -> None:
+    experiment = _chain_config(tmp_path / "toy")
+    points, latest = experiment / "points", experiment / "points" / "latest"
+    execute(_chain(ran), _chain_kwargs())
+    whole = os.readlink(latest)
+
+    execute(_chain(ran), _chain_kwargs(seed=None, source="alpha", until="currents"))
+
+    (partial,) = [path.name for path in points.iterdir() if not path.is_symlink() and path.name != whole]
+    assert os.readlink(latest) == whole
+    assert (points / partial / "default" / "currents" / "0" / "node.json").is_file()
+    assert (experiment / "points.json").resolve() == (points / whole / "points.json").resolve()
+
+    execute(_chain(ran), _chain_kwargs(seed=43))
+
+    assert os.readlink(latest) not in (whole, partial)
+    assert (points / whole).is_dir()  # of a seed: kept
+    assert (points / partial / "default" / "currents" / "0").is_symlink()  # never shown as the last: kept
+
+
+def test_a_run_that_stops_early_over_stages_done_before_still_leaves_points_latest(
+    started: list[Any], seeded: list[int], disk: dict[str, Any], ran: list[tuple[str, Any]], tmp_path: Path
+) -> None:
+    experiment = _chain_config(tmp_path / "toy")
+    latest = experiment / "points" / "latest"
+    execute(_chain(ran), _chain_kwargs(seed=42))
+    whole = os.readlink(latest)
+
+    # every node it lists is done already, the waveforms of the run before too
+    execute(_chain(ran), _chain_kwargs(seed=42, until="currents"))
+
+    assert os.readlink(latest) == whole
+
+
+def test_two_runs_in_the_same_second_drawing_the_same_random_part_get_generations_of_their_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(workflow_module.time, "strftime", lambda form: "20261210_120000")
+    monkeypatch.setattr(workflow_module.secrets, "token_hex", lambda size: "a" * 2 * size)
+
+    with workflow_module.views_lock(tmp_path):
+        names = [workflow_module._new_generation(tmp_path, "seed_1") for _ in range(3)]
+
+    base = ".seed_1.20261210_120000_aaaaaa"
+    assert names == [base, f"{base}_2", f"{base}_3"]
+    assert all((tmp_path / "points" / name).is_dir() for name in names)
+    assert os.readlink(tmp_path / "points" / ".seed_1") == names[-1]
+    assert not workflow_module.generation_active(tmp_path, names[0])
+
+
+def test_a_file_system_that_cannot_lock_stops_every_writer_of_the_views(
+    started: list[Any],
+    seeded: list[int],
+    disk: dict[str, Any],
+    ran: list[tuple[str, Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    experiment = _chain_config(tmp_path / "toy")
+    execute(_chain(ran), _chain_kwargs())
+    latest = os.readlink(experiment / "points" / "latest")
+    node = (experiment / "points" / "latest" / "default" / "deposits" / "0").resolve()
+    flock = workflow_module.fcntl.flock
+
+    def no_locks(handle: Any, operation: int) -> None:
+        if str(handle.name).endswith("latest.lock"):
+            raise OSError(errno.ENOLCK, "No locks available")
+        flock(handle, operation)
+
+    monkeypatch.setattr(workflow_module.fcntl, "flock", no_locks)
+    del ran[:]
+
+    with pytest.raises(RuntimeError, match="cannot be locked"):
+        execute(_chain(ran), _chain_kwargs(seed=43))
+    with pytest.raises(RuntimeError, match="cannot be locked"):
+        workflow_module.show(experiment, latest, [(("default", "deposits", "1"), node)])
+    with pytest.raises(RuntimeError, match="cannot be locked"):
+        workflow_module.publish_latest(experiment, latest, analysed=False)
+
+    assert ran == []  # refused before any job
+    assert os.readlink(experiment / "points" / "latest") == latest
+    assert not os.path.lexists(experiment / "points" / latest / "default" / "deposits" / "1")

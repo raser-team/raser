@@ -120,6 +120,28 @@ def test_a_scanned_bias_of_one_device_shares_deposits_and_branches_its_own_slice
     assert len(set(seeds_a1)) == 2
 
 
+def test_a_scan_of_both_devices_shows_every_combination_of_their_values(two: dict[str, Any]) -> None:
+    config = json.loads((two["root"] / "config.json").read_text())
+    config["scan"] = {"field.A.voltage": [200, 300], "field.B.voltage": [100, 150]}
+    (two["root"] / "config.json").write_text(json.dumps(config))
+
+    execute(two["workflow"], _kwargs())
+
+    latest = two["root"] / "points" / "latest"
+    table = json.loads((two["root"] / "points.json").read_text())
+    values = sorted((row["values"]["field.A.voltage"], row["values"]["field.B.voltage"]) for row in table.values())
+    assert values == [(200, 100), (200, 150), (300, 100), (300, 150)]
+    for name in table:
+        assert (latest / name / "reconstruction.b2" / "0" / "node.json").is_file()
+    # the points that share the bias of B share the currents of B, whatever the bias of A
+    b1 = {name: (latest / name / "current.b1" / "0").resolve() for name in table}
+    by_b: dict[float, set[Path]] = {}
+    for name, row in table.items():
+        by_b.setdefault(row["values"]["field.B.voltage"], set()).add(b1[name])
+    assert sorted(len(nodes_of_b) for nodes_of_b in by_b.values()) == [1, 1]
+    assert len(set(b1.values())) == 2
+
+
 def test_raser_status_lists_the_slices_of_every_position(two: dict[str, Any]) -> None:
     execute(two["workflow"], _kwargs())
     folder = two["root"] / "runs" / "default" / "seed_1"

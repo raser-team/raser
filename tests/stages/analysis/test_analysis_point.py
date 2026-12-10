@@ -1,3 +1,4 @@
+import errno
 import hashlib
 import json
 import os
@@ -533,3 +534,42 @@ def test_the_points_side_by_side_are_a_node_named_by_the_points_and_their_analys
     assert (_generation(root, view=True) / "analysis").resolve() != place
     assert [row["point"] for row in json.loads((_generation(root, view=True) / "analysis" / "points.json").read_text())] == ["voltage_100", "voltage_300"]
     assert place.is_dir()  # the node of the first order stays
+
+
+def test_a_late_analysis_of_fewer_points_leaves_the_points_side_by_side_of_more(tmp_path, monkeypatch) -> None:
+    root = tmp_path / "work" / "device" / "timeres"
+    _job(root / "seed_1", 0, 1.0, 100, seed=4)
+    _job(root / "voltage_100" / "seed_1", 0, 0.4, 100, seed=5, amplitude_threshold=2)
+    _job(root / "voltage_200" / "seed_1", 0, 0.7, 100, seed=6)
+    points: list[tuple[str, dict, list, list]] = [
+        ("voltage_300", {"voltage": 300.0}, [_of(root / "seed_1", 0)], []),
+        ("voltage_100", {"voltage": 100.0}, [_of(root / "voltage_100" / "seed_1", 0)], []),
+        ("voltage_200", {"voltage": 200.0}, [_of(root / "voltage_200" / "seed_1", 0)], []),
+    ]
+    done = ["voltage_300", "voltage_100", "voltage_200"]
+    monkeypatch.setattr(ana, "batches", lambda jobs: "seed 1: 1 jobs")
+    monkeypatch.setattr(ana, "jobs_of_points", lambda folder, generation: points)
+    monkeypatch.setattr(ana, "complete_points", lambda folder, generation: list(done))
+    view = _generation(root, view=True) / "analysis"
+
+    ana.collect(root, _generation(root))
+    three = os.readlink(view)
+    assert [row["point"] for row in json.loads((view / "points.json").read_text())] == done
+
+    # a job that found two points done, and reaches the points side by side after the one that found three
+    del done[2]
+    ana.collect(root, _generation(root))
+    assert os.readlink(view) == three
+
+    # where the views cannot be locked, no analysis writes them
+    flock = workflow.fcntl.flock
+
+    def no_locks(handle, operation):
+        if str(handle.name).endswith("latest.lock"):
+            raise OSError(errno.ENOLCK, "No locks available")
+        flock(handle, operation)
+
+    monkeypatch.setattr(workflow.fcntl, "flock", no_locks)
+    with pytest.raises(RuntimeError, match="cannot be locked"):
+        ana.collect(root, _generation(root))
+    assert os.readlink(view) == three

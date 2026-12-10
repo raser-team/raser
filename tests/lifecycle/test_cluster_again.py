@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import os
+import threading
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -110,13 +112,13 @@ def test_on_the_cluster_a_command_started_again_submits_only_what_was_never_subm
     assert cluster["submitted"] == ["1"]
 
 
-def _job(cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+def _job(cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch, flow: Workflow = TOY) -> list[list[str]]:
     """Run job 0 of the seed folder here as the cluster would; the commands it starts again."""
     started: list[list[str]] = []
     monkeypatch.setattr(
         workflow.subprocess, "run", lambda words, **kwargs: started.append([*words[3:], kwargs["env"]["RASER_RESUBMIT_DEPTH"]])
     )
-    workflow._run_job(TOY, {"job_dir": str(cluster["folder"]), "job_index": 0, "job_slices": "first,second"})
+    workflow._run_job(flow, {"job_dir": str(cluster["folder"]), "job_index": 0, "job_slices": "first,second"})
     return started
 
 
@@ -278,3 +280,103 @@ def test_a_seed_folder_whose_jobs_all_wait_records_the_command_that_goes_on_in_i
 
     (record,) = [json.loads(path.read_text()) for path in (tmp_path / "toy" / "runs").glob("*/*/run.json")]
     assert record["command"] == ["-b", "toy", "-s", "2"] and cluster["submitted"] == []
+
+
+def _tree(place: Path) -> dict[str, str]:
+    """Every path under `place` and where its link points, without following links."""
+    found = {}
+    for folder, folders, files in os.walk(place):
+        for name in folders + files:
+            path = os.path.join(folder, name)
+            found[os.path.relpath(path, place)] = os.readlink(path) if os.path.islink(path) else ""
+    return found
+
+
+def test_a_late_job_of_a_run_a_newer_command_took_over_links_nothing_and_starts_only_the_newer_run(
+    cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    folder, points = cluster["folder"], tmp_path / "toy" / "points"
+    execute(TOY, _kwargs(jobs=1, _argv=["-b", "toy", "-s", "1", "--seed", "1"]))
+    old = (folder / "run.json").read_text()
+    execute(TOY, _kwargs(jobs=2, _argv=["-b", "toy", "-s", "2", "--seed", "1"]))
+    new = (folder / "run.json").read_text()
+    older, newer = json.loads(old)["generation"], json.loads(new)["generation"]
+    assert older != newer and os.readlink(points / ".seed_1") == newer
+    trees = {older: _tree(points / older), newer: _tree(points / newer)}
+
+    def first(options: dict[str, Any]) -> None:
+        (folder / "run.json").write_text(new)  # the newer command takes the seed folder over meanwhile
+
+    late = replace(TOY, slices=(replace(TOY.slices[0], run=first), TOY.slices[1]))
+    (folder / "run.json").write_text(old)  # the run.json the late job read when it began
+    monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
+    monkeypatch.setenv("RASER_RESUBMIT_DEPTH", "1")
+
+    started = _job(cluster, monkeypatch, late)
+
+    assert {name: _tree(points / name) for name in trees} == trees  # neither generation got a link of it
+    assert not os.path.lexists(points / "latest")
+    # the command started again is the newer one, in its own generation
+    assert started == [["-b", "toy", "-s", "2", "--seed", "1", "--seed-folder", "seed_1", "--generation", newer, "2"]]
+
+
+def test_on_the_cluster_the_job_that_ends_last_publishes_the_run_and_an_earlier_one_does_not(
+    cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    folder, points = cluster["folder"], tmp_path / "toy" / "points"
+    execute(TOY, _kwargs())
+    generation = json.loads((folder / "run.json").read_text())["generation"]
+    monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
+    monkeypatch.setattr(workflow.subprocess, "run", lambda words, **kwargs: None)
+
+    workflow._run_job(TOY, {"job_dir": str(folder), "job_index": 1, "job_slices": "first,second"})
+    assert not os.path.lexists(points / "latest")  # job 0 still runs: nothing half done is shown
+    workflow._run_job(TOY, {"job_dir": str(folder), "job_index": 0, "job_slices": "first,second"})
+
+    assert os.readlink(points / "latest") == generation
+    assert sorted(json.loads((tmp_path / "toy" / "points.json").read_text())) == ["default"]
+    assert sorted(os.listdir(points / "latest" / "default" / "second")) == ["0", "1"]
+
+
+def test_two_jobs_on_the_cluster_that_end_together_publish_the_run_once_both_are_done(
+    cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    folder, points = cluster["folder"], tmp_path / "toy" / "points"
+    execute(TOY, _kwargs())
+    generation = json.loads((folder / "run.json").read_text())["generation"]
+    monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
+    monkeypatch.setattr(workflow.subprocess, "run", lambda words, **kwargs: None)
+    # both jobs have written their marks before either looks whether the run is whole
+    both = threading.Barrier(2, timeout=30)
+    start_again = workflow._start_again
+
+    def after_the_marks(*given: Any, **named: Any) -> None:
+        both.wait()
+        start_again(*given, **named)
+
+    monkeypatch.setattr(workflow, "_start_again", after_the_marks)
+    published: list[bool] = []
+    publish = workflow.publish_latest
+
+    def noted(*given: Any, **named: Any) -> bool:
+        published.append(publish(*given, **named))
+        return published[-1]
+
+    monkeypatch.setattr(workflow, "publish_latest", noted)
+    failures: list[BaseException] = []
+
+    def job(index: int) -> None:
+        try:
+            workflow._run_job(TOY, {"job_dir": str(folder), "job_index": index, "job_slices": "first,second"})
+        except BaseException as error:  # noqa: BLE001 - told by the test below
+            failures.append(error)
+
+    threads = [threading.Thread(target=job, args=(index,)) for index in (0, 1)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert failures == []
+    assert published == [True, True]  # neither gave up
+    assert os.readlink(points / "latest") == generation
