@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import csv
 import json
 
 import pytest
@@ -120,7 +121,7 @@ def test_a_hemt_solve_that_reads_more_than_its_build_is_an_error(
         )
 
 
-def test_the_hemt_solve_records_its_node_and_writes_outputs(
+def test_the_hemt_solve_turns_its_contact_currents_into_the_transfer_curve(
     tmp_path, monkeypatch
 ) -> None:
     import devsim
@@ -140,8 +141,17 @@ def test_the_hemt_solve_records_its_node_and_writes_outputs(
     monkeypatch.setattr(
         hemt_solver_2d_transport_v1, "_solve", lambda *args, **kwargs: None
     )
+    # The drain current at Vg = -0.5, 0, 0.5 V in A/cm, the source current
+    # opposite: 0.25, 0.75 and 1.25 mA/mm, crossing 1 mA/mm at Vg = 0.25 V
+    # with a slope of 1 mA/mm per V.
+    currents = {
+        "drain": iter([2.5e-3, 7.5e-3, 12.5e-3]),
+        "source": iter([-2.5e-3, -7.5e-3, -12.5e-3]),
+    }
     monkeypatch.setattr(
-        hemt_solver_2d_transport_v1, "_contact_current", lambda device, contact: 1e-3
+        hemt_solver_2d_transport_v1,
+        "_contact_current",
+        lambda device, contact: next(currents[contact]),
     )
 
     sweep = {"drain_bias": 0.05, "gate_start": -0.5, "gate_stop": 0.5, "gate_step": 0.5}
@@ -161,13 +171,27 @@ def test_the_hemt_solve_records_its_node_and_writes_outputs(
             devsim.delete_mesh(mesh=DEVICE)
 
     assert summary["status"] == "COMPLETED_EXPLORATORY_TRANSPORT_SWEEP"
+    with (tmp_path / "HEMT_TRANSPORT_IdVg.csv").open(encoding="utf-8") as table:
+        rows = list(csv.DictReader(table))
+    assert [float(row["Vg_V"]) for row in rows] == [-0.5, 0.0, 0.5]
+    assert [float(row["Id_mA_per_mm"]) for row in rows] == pytest.approx(
+        [0.25, 0.75, 1.25], rel=1e-12, abs=0
+    )
+    assert [float(row["source_drain_current_mismatch_relative"]) for row in rows] == [
+        0.0,
+        0.0,
+        0.0,
+    ]
+    assert summary["threshold_constant_current_1mA_per_mm_V"] == pytest.approx(
+        0.25, rel=1e-12, abs=0
+    )
+    assert summary["peak_gm_mS_per_mm"] == pytest.approx(1.0, rel=1e-12, abs=0)
+    assert summary["number_of_gate_points"] == 3
     record = json.loads((tmp_path / "node.json").read_text(encoding="utf-8"))
     assert list(record["axes"]) == ["z", "x"]
     assert record["solved"] == {"potential": [0.0]}
     assert "frequency" not in record["read"]["keys"]
     assert record["read"]["keys"]["parameter"] == ["absent"]
-    assert (tmp_path / "HEMT_TRANSPORT_IdVg.csv").is_file()
-    assert (tmp_path / "HEMT_TRANSPORT_summary.json").is_file()
 
     assert (tmp_path / "HEMT_TRANSPORT_2DEG_sheet_density.csv").is_file()
     for stem in (

@@ -5,18 +5,33 @@ from typing import Any
 
 import pytest
 
-from raser.core.model.hemt_material_params import _hemt_ambacher_values
-from raser.core.model.hemt_material_params import _hemt_literature_values
-from raser.core.model.hemt_material_params import _hemt_nc
+from raser.core.model.hemt_material_params import hemt_region_parameters
 from raser.core.model.hemt_material_params import resolve_hemt_material_values
 
 Q = 1.602176634e-19
-KB = 1.380649e-23
-EPS0 = 8.8541878128e-14
+
+
+def _values(x: float, **settings: Any) -> dict:
+    hemt_physics = {
+        "transport_model": "drift_diffusion_v1",
+        "al_mole_fraction": x,
+        "polarization_parameter_set": "ambacher_1999",
+        "band_parameter_set": "ambacher_1999",
+        "pseudomorphic_barrier": True,
+        "ga_face": True,
+    }
+    hemt_physics.update(settings)
+    return resolve_hemt_material_values(
+        {"temperature": 300.0, "hemt_physics": hemt_physics}
+    )[1]
+
+
+def _nc(material: str, values: dict) -> float:
+    return hemt_region_parameters(300.0, material, values)["N_c"]
 
 
 def test_a_barrier_of_pure_gallium_nitride_has_no_polarization_charge() -> None:
-    values = _hemt_ambacher_values(0.0, pseudomorphic=True, ga_face=True)
+    values = _values(0.0)
 
     assert values["SigmaPol_C_m2"] == pytest.approx(0.0, abs=1e-15)
 
@@ -24,7 +39,7 @@ def test_a_barrier_of_pure_gallium_nitride_has_no_polarization_charge() -> None:
 def test_the_barrier_of_24_percent_aluminium_carries_the_ambacher_sheet_charge() -> (
     None
 ):
-    values = _hemt_ambacher_values(0.24, pseudomorphic=True, ga_face=True)
+    values = _values(0.24)
 
     # Ambacher et al., J. Appl. Phys. 87, 334 (2000), interpolating in x:
     # a = 3.189 - 0.077x angstrom, e31 = -0.49 - 0.11x and e33 = 0.73 + 0.73x
@@ -39,15 +54,15 @@ def test_the_barrier_of_24_percent_aluminium_carries_the_ambacher_sheet_charge()
 
 
 def test_a_relaxed_barrier_keeps_only_its_spontaneous_polarization() -> None:
-    values = _hemt_ambacher_values(0.24, pseudomorphic=False, ga_face=True)
+    values = _values(0.24, pseudomorphic_barrier=False)
 
     assert values["SigmaPol_C_m2"] == pytest.approx(0.052 * 0.24, rel=1e-12, abs=0)
     assert values["Ppz_AlGaN_C_m2"] == pytest.approx(0.0, abs=0)
 
 
 def test_the_nitrogen_face_reverses_the_sign_of_the_sheet_charge() -> None:
-    gallium_face = _hemt_ambacher_values(0.24, pseudomorphic=True, ga_face=True)
-    nitrogen_face = _hemt_ambacher_values(0.24, pseudomorphic=True, ga_face=False)
+    gallium_face = _values(0.24)
+    nitrogen_face = _values(0.24, ga_face=False)
 
     assert nitrogen_face["SigmaPol_C_m2"] == pytest.approx(
         -gallium_face["SigmaPol_C_m2"], rel=1e-12, abs=0
@@ -59,19 +74,9 @@ def test_the_gallium_nitride_conduction_band_holds_the_free_mass_density_of_stat
 ):
     # 2.5e19 cm^-3 is the free electron mass value at 300 K; the GaN electron
     # mass is 0.22 m0, so Nc scales by 0.22**1.5.
-    assert _hemt_nc(300.0) == pytest.approx(2.5e19 * 0.22**1.5, rel=1e-2, abs=0)
-
-
-def _values(x: float, **settings: Any) -> dict:
-    cfg = {
-        "polarization_parameter_set": "ambacher_1999",
-        "band_parameter_set": "ambacher_1999",
-        "pseudomorphic_barrier": True,
-        "ga_face": True,
-    }
-    cfg.update(settings)
-    values = _hemt_ambacher_values(x, cfg["pseudomorphic_barrier"], cfg["ga_face"])
-    return _hemt_literature_values(values, cfg)
+    assert _nc("GaN", _values(0.24)) == pytest.approx(
+        2.5e19 * 0.22**1.5, rel=1e-2, abs=0
+    )
 
 
 def test_the_lee_2002_set_has_its_own_polarization_permittivity_and_band_parameters() -> (
@@ -107,8 +112,10 @@ def test_the_lee_2002_set_has_its_own_polarization_permittivity_and_band_paramet
         0.22 + 0.11 * x, rel=1e-12, abs=0
     )
     # AlGaN Nc scales by (m*/0.22)**1.5 while GaN keeps 0.22 m0.
-    assert _hemt_nc(300.0) * (values["ElectronMassAlGaN_m0"] / 0.22) ** 1.5 > _hemt_nc(
-        300.0
+    assert _nc("AlGaN", values) == pytest.approx(
+        _nc("GaN", values) * (values["ElectronMassAlGaN_m0"] / 0.22) ** 1.5,
+        rel=1e-12,
+        abs=0,
     )
 
 

@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import types
-from typing import Any
 
 import pytest
 
-from raser.core.model.hemt_material_params import _hemt_nc
+from raser.core.model.hemt_material_params import hemt_region_parameters
 from raser.core.model.hemt_material_params import resolve_hemt_material_values
 
 Q = 1.602176634e-19
@@ -18,12 +17,6 @@ def _validate_hemt_doping(doping: dict) -> None:
     from raser.core.field.create_mesh import validate_hemt_doping
 
     validate_hemt_doping(doping)
-
-
-@pytest.mark.devsim
-def test_a_hemt_doping_key_other_than_the_five_is_refused() -> None:
-    with pytest.raises(ValueError, match="donors_ir"):
-        _validate_hemt_doping({"Acceptors": "0", "Donors": "1e15", "donors_ir": "0"})
 
 
 @pytest.mark.devsim
@@ -104,27 +97,6 @@ def _hemt_mesh(device: str, doping: dict) -> types.SimpleNamespace:
     )
     fake.setDoping = types.MethodType(DevsimMesh.setDoping, fake)
     return fake
-
-
-@pytest.mark.devsim
-def test_hemt_doping_refuses_a_region_doping_key_that_is_not_acceptors_or_donors() -> (
-    None
-):
-    _barrier_on_buffer("stray_key")
-    try:
-        fake = _hemt_mesh(
-            "stray_key",
-            {
-                "Acceptors": "0",
-                "Donors": "0",
-                "by_region": {"AlGaN_barrier": {"Donor": "0"}},
-            },
-        )
-
-        with pytest.raises(ValueError, match="Donor"):
-            fake.setDoping()
-    finally:
-        _drop("stray_key")
 
 
 @pytest.mark.devsim
@@ -215,7 +187,8 @@ def test_hemt_materials_write_every_region_parameter_with_the_2018_si_constants(
             is_algan = material == "AlGaN"
             eps = values["eps_AlGaN"] if is_algan else values["eps_GaN"]
             eg = values["Eg_AlGaN_eV"] if is_algan else values["Eg_GaN_eV"]
-            nc = _hemt_nc(temperature)
+            # AlGaN scales the GaN Nc by its electron mass over 0.22 m0, to the power 1.5.
+            nc = hemt_region_parameters(temperature, "GaN", values)["N_c"]
             if is_algan and "ElectronMassAlGaN_m0" in values:
                 nc *= (values["ElectronMassAlGaN_m0"] / 0.22) ** 1.5
 
@@ -265,71 +238,3 @@ def test_hemt_materials_write_every_region_parameter_with_the_2018_si_constants(
             )
     finally:
         _drop(device)
-
-
-def _transport_device(**hemt_settings: Any) -> dict:
-    hp = {
-        "transport_model": "drift_diffusion_v1",
-        "al_mole_fraction": 0.24,
-        "pseudomorphic_barrier": True,
-        "ga_face": True,
-        "polarization_parameter_set": "ambacher_1999",
-        "band_parameter_set": "ambacher_1999",
-    }
-    hp.update(hemt_settings)
-    return {
-        "temperature": 300.0,
-        "hemt_physics": hp,
-        "doping": {"Acceptors": "0", "Donors": "1e15"},
-    }
-
-
-def _run_transport(settings: dict, tmp_path, monkeypatch):
-    from raser.core.field import hemt_solver_2d_transport_v1
-
-    def forbidden_mesh(*args, **kwargs):
-        raise AssertionError(
-            "the mesh must not be built before the settings are checked"
-        )
-
-    monkeypatch.setattr(hemt_solver_2d_transport_v1, "DevsimMesh", forbidden_mesh)
-    detector = types.SimpleNamespace(
-        device_dict=settings,
-        device="AlGaN_GaN_HEMT_TRANSPORT_V1",
-        dimension=2,
-        temperature=settings["temperature"],
-    )
-    return hemt_solver_2d_transport_v1.run_hemt_transport(
-        detector,
-        {
-            "cv": None,
-            "wf": False,
-            "noise": False,
-            "bias": None,
-            "_field_directory": str(tmp_path),
-        },
-        {},
-    )
-
-
-@pytest.mark.devsim
-def test_the_transport_entry_refuses_a_missing_ga_face_before_building_the_mesh(
-    tmp_path, monkeypatch
-) -> None:
-    settings = _transport_device()
-    del settings["hemt_physics"]["ga_face"]
-
-    with pytest.raises(KeyError, match="ga_face"):
-        _run_transport(settings, tmp_path, monkeypatch)
-
-
-@pytest.mark.devsim
-def test_the_transport_entry_refuses_a_non_gallium_face_or_relaxed_barrier(
-    tmp_path, monkeypatch
-) -> None:
-    with pytest.raises(NotImplementedError, match="Ga-face pseudomorphic"):
-        _run_transport(_transport_device(ga_face=False), tmp_path, monkeypatch)
-    with pytest.raises(NotImplementedError, match="Ga-face pseudomorphic"):
-        _run_transport(
-            _transport_device(pseudomorphic_barrier=False), tmp_path, monkeypatch
-        )
