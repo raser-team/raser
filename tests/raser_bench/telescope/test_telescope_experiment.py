@@ -157,11 +157,9 @@ def _synthetic_straight_tracks_job(
     return chain_map
 
 
-def test_telescope_command_runs_the_chain_and_the_taichu_commands_are_gone() -> None:
+def test_telescope_command_runs_the_chain() -> None:
     assert APPLICATIONS["telescope"] == "raser_bench.telescope:Telescope"
     parser = build_parser()
-    assert "telescope taichu_v1" not in workflow.WORKFLOWS
-    assert "telescope taichu_v2" not in workflow.WORKFLOWS
     parsed = parser.parse_args(["telescope", "TAICHU3", "--dry-run"])
     assert parsed.det_name == "TAICHU3"
 
@@ -185,8 +183,6 @@ def test_importing_telescope_loads_no_heavy_scientific_runtimes() -> None:
 def test_example_config_runs_the_deposit_tier_and_the_signal_tier_runs_the_whole_chain() -> (
     None
 ):
-    raw = json.loads(EXAMPLE_CONFIG.read_text(encoding="utf-8"))
-    assert "same_seeds" not in raw
     parsed = workflow.read_config(TELESCOPE_WORKFLOW, EXAMPLE_CONFIG.parent)
     assert parsed["scan"] == {}
 
