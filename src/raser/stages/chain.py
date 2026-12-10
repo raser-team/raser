@@ -603,8 +603,9 @@ def expand(
                     keys=(*read, *reading_hits),
                     new_events=False,
                     needs=last,
-                    # 1: the table of a pixel device holds its 2D clusters.
-                    version=1 if hits is not None and tier == "signal" else 0,
+                    # Version 1 counts clusters within the deposit window and
+                    # stores 2D clusters for explicit signal hits.
+                    version=1 if tier == "deposit" or (hits is not None and tier == "signal") else 0,
                 )
             )
     return tuple(pieces)

@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from raser.core.current.currents import Currents, EventCurrents
-from raser.core.deposit.deposits import Deposits, EventDeposits
+from raser.core.deposit.deposits import Deposits, EventDeposits, read_deposits, write_deposits
 from raser.supports import figures
 from raser.core.reconstruction.event_table import (
     EventTable,
@@ -219,6 +219,28 @@ def test_step_at_30_80_lies_in_pixel_one_one_and_only_steps_of_the_slot_with_pai
     assert weight[0].sum() == 157.0
     assert not fired[1].any()
     assert seed_threshold == 0.0
+
+
+def test_deposit_table_clusters_only_events_inside_the_saved_slot_window(tmp_path) -> None:
+    below = deposit_event(11, [("a", 30, 80, 10, 100)])
+    inside = deposit_event(
+        12, [("a", 30, 80, 10, 100), ("a", 60, 80, 10, 50), ("b", 5, 5, 10, 500)]
+    )
+    above = deposit_event(13, [("a", 30, 80, 10, 100)])
+    below.e, inside.e, above.e = [0.1], [0.15, 0.15, 0.7], [0.6]
+    events = [below, inside, above]
+    reference = table_from_deposits(Deposits(3, {}, "any", None, events), "a", DEVICE)
+    path = tmp_path / "deposit.h5"
+    write_deposits(str(path), Deposits(3, {"a": (0.25, 0.5)}, "any", None, events))
+
+    table = table_from_deposits(read_deposits(str(path)), "a", DEVICE)
+
+    assert table.columns["event"].tolist() == [11, 12, 13]
+    assert table.columns["clusters"].tolist() == [0, 1, 0]
+    assert table.columns["selected"].tolist() == [False, True, False]
+    assert table.columns["cluster_pixels"][1] == 2
+    for column in CLUSTER_COLUMNS:
+        np.testing.assert_equal(table.columns[column][1], reference.columns[column][1])
 
 
 def test_event_table_of_deposits_is_read_back_from_its_file_as_written(
