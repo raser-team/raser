@@ -119,5 +119,5 @@ $$Q_1', Q_3' = \operatorname{percentile}(m, [25, 75]),\qquad \text{lower} = \min
 
   码换回电压：$V = (\texttt{code} - 2^{N-1} + 0.5)\cdot\texttt{lsb\_V} + \texttt{offset\_V}$（单位 $\text{V}$），其中 $N$ 为属性 `bits`；每个存了波形的电极第 $k$ 个点（从 `0` 起）的标称时刻为该电极对应的 `t0` $+ k\cdot$`sampling_period`（单位 $\text{s}$）。第 $i$ 个事例（从 `0` 起）的码从 `code` 里前 $i$ 个事例 `stored * count` 之和处起，依次是该事例 `index` 所列各电极的 `count` 个点。
 - **写：本环节的图**：`samples_<事例号>` 和 `codes`（`codes` 只有真实数字化器），放在本环节节点的 `plots/` 里，样式见[出图](../supports/figures.md)。
-- **写：`nodes/digitizer/<节点号>/node.json`**：记下本环节的输入、代码版本、运行环境和运行状态。写到一半的节点带 `.part` 后缀，写完才改成正式的名字。
+- **写：`nodes/digitizer/<节点号>/node.json`**：记下本环节的输入、代码版本和运行状态。写到一半的节点带 `.part` 后缀，写完才改成正式的名字。
 - **写：`points.json` 与 `points/<点名>/digitizer/<作业号>`**：参数表记各点 `digitizer` 用的节点号；视图软链接指向 `../../../nodes/digitizer/<节点号>`。

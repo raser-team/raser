@@ -75,7 +75,7 @@ Execution includes only the target stage and all upstream stages it reads direct
 
 ### Nodes, Views, and Reuse
 
-Each stage node has four kinds of inputs: the setting values used by the stage, the part of the component files it uses, the node IDs of its upstream nodes, and the seed of measurement stages (`deposit`, `current`) as well as the own seeds of `readout` (NGspice noise) and `digitizer` (clock phase and aperture jitter). A fingerprint is computed from these inputs, and the fingerprint is the node ID. A node folder contains the files written by the stage together with `node.json`; `node.json` records the inputs verbatim, along with the code version, runtime environment, and run status.
+Each stage node has four kinds of inputs: the setting values used by the stage, the part of the component files it uses, the node IDs of its upstream nodes, and the seed of measurement stages (`deposit`, `current`) as well as the own seeds of `readout` (NGspice noise) and `digitizer` (clock phase and aperture jitter). A fingerprint is computed from these inputs, and the fingerprint is the node ID. A node folder contains the files written by the stage together with `node.json`; `node.json` records the inputs verbatim, along with the code version and run status.
 
 - **Reuse**: Matching fingerprints are reused. When a scan affects only downstream settings, upstream nodes are shared across points. Nodes are append-only: reverting a setting points the view back to the original node and reuses it directly.
 - **Staleness**: When the code version differs from the one recorded in the node, only a notice is printed and the result is still reused.

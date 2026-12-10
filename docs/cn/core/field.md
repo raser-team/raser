@@ -496,7 +496,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 ### 核心数据结构
 
 - 场 pickle：字典 `{"points", "values", "metadata"}`。`points` 为节点坐标（cm），1D 为长 $N$ 的数组，2D、3D 为 $N$ 个 `[u, v]` 或 `[u, v, w]` 列表，顺序同 `axes`；`values` 为长 $N$ 的 `float64` 数组，单位随量；`metadata` 含 `voltage`（V）、`dimension`，权重势另可含 `cells_either_side`（2D 拼接行）或 `contact_name`（3D）。
-- `node.json`：本包写 `axes`（列表）、`read`（`{"attributes", "keys", "files"}`，值为数、字符串、`null` 或 `"sha256:<hex>"`，缺失项记 `["absent"]`）、`solved`（`potential`、`weighting`、`capacitance`、`undepleted` 各为已求偏压列表，V）；TCAD 导入另写按偏压的 `trapping`：`{"by_bias": {"<偏压>": {"available": bool, "source": "tdr" | "lifetime" | "none"}}}`，同一目录导入多个偏压时各偏压互不覆盖。节点的其余输入、代码版本、运行环境与运行状态由 [../stages/field.md](../stages/field.md) 的命令写入。
+- `node.json`：本包写 `axes`（列表）、`read`（`{"attributes", "keys", "files"}`，值为数、字符串、`null` 或 `"sha256:<hex>"`，缺失项记 `["absent"]`）、`solved`（`potential`、`weighting`、`capacitance`、`undepleted` 各为已求偏压列表，V）；TCAD 导入另写按偏压的 `trapping`：`{"by_bias": {"<偏压>": {"available": bool, "source": "tdr" | "lifetime" | "none"}}}`，同一目录导入多个偏压时各偏压互不覆盖。节点的其余输入、代码版本与运行状态由 [../stages/field.md](../stages/field.md) 的命令写入。
 - `DevsimField`：`axes`；`potential_ranges`、`weighting_ranges`（各轴端点，cm）；`cells_either_side`；`WeightingPotential`（各读出电极的插值器列表）。
 - `DeviceCircuit`：`lines`（SPICE 元件行，地为节点 `0`，电容 F、电阻 $\Omega$）、`sources`（电极名到感应电流源节点对 `(from, to)`）、`outputs`（读出名到第一级放大器输入节点）、`alike`（噪声谱相同的输出分组）。`device_circuit` 等函数另返回记录字典，写明各值及其来源（`"device file"`、`"field"`、`"parallel plate"`、`"chosen"`、`"implanted layer"`）。
 

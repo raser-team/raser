@@ -107,5 +107,5 @@ raser trig [路径]
 
 - **读：`digitizer` 节点的 `digitizer.h5`**（多位置实验为 `digitizer.<位置>.h5`）：数字波形（真实数字化器为量化码 `code` 与 `sampling_period`、`lsb_V`、`offset_V`、`bits` 等，理想数字化器为电压 `voltage` 与 `sampling_period`，属性 `ideal` 区分两者），由[数字化环节（`stages/digitizer`）](digitizer.md)写出，本环节只读。
 - **写：`nodes/trigger/<节点号>/trigger.h5`**（多位置实验为同节点下的 `trigger.<位置>.h5`）：被记录事例清单，含形状为 `(recorded,)`、类型 `int64`、无单位的数据集 `event`，存通过触发条件的事例编号；形状相同、类型 `float64` 的数据集 `trigger_time`（$\text{s}$），存触发时刻；属性 `events_seen` 为 `digitizer.h5` 里的事例总数；边沿触发另有属性 `slope`、`level_V`（$\text{V}$），是实际用的触发沿和电平，`slope_from`（`"config"` 或 `"pulse_edge"`）和 `level_from`（`"config"`、`"waveforms"` 或 `"none"`）记它们从哪里来，`"none"` 时 `level_V` 为 NaN；下游[事件重建环节（`stages/reconstruction`）](reconstruction.md)据此从 `digitizer.h5` 读取这些事例的数字波形。
-- **写：本环节的图与 `nodes/trigger/<节点号>/node.json`**：节点里另含本环节的图与 `node.json`，记下本环节的输入、代码版本、运行环境和运行状态。写到一半的节点带 `.part` 后缀，写完才改成正式的名字。
+- **写：本环节的图与 `nodes/trigger/<节点号>/node.json`**：节点里另含本环节的图与 `node.json`，记下本环节的输入、代码版本和运行状态。写到一半的节点带 `.part` 后缀，写完才改成正式的名字。
 - **写：`points.json` 与 `points/<点名>/trigger/<作业号>`**：参数表记各点 `trigger` 用的节点号；视图软链接指向 `../../../nodes/trigger/<节点号>`。

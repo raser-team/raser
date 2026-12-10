@@ -34,7 +34,7 @@ One result computed by a stage for a given set of inputs is a node, stored in `<
 
 When the format of the files a stage writes has changed, its format version `Slice.version` (above `0`) enters the inputs too, and what `run.json` records the stage reads: a node of the older format is not reused, a finished run started again runs this stage and the stages that read it again, and the upstream ones are reused as before; the version is a whole number from `0`. At present only a reconstruction of an experiment that declares `reconstruction.hits` as `"signal"` has `1`; its pixel tables hold the 2D cluster columns.
 
-The fingerprint is computed from these inputs, and the fingerprint is the node ID. The node folder contains the files written by this stage and a `node.json`. `node.json` records the inputs verbatim, and additionally records the code version, runtime environment, and run status. A device's field is likewise a node, stored under `work/<device>/field/`.
+The fingerprint is computed from these inputs, and the fingerprint is the node ID. The node folder contains the files written by this stage and a `node.json`. `node.json` records the inputs verbatim, and additionally records the code version and run status. A device's field is likewise a node, stored under `work/<device>/field/`.
 
 Upstream node IDs are inputs to downstream stages. When a node changes, every stage that reads it directly or indirectly receives a new node ID, while the node IDs of all other stages remain unchanged. For example, changing only one setting in the `readout` section reuses the `field`, `deposit`, and `current` nodes as usual, while `readout` and the downstream `digitizer`, `trigger`, `reconstruction`, and `analysis` stages are computed as new nodes.
 
@@ -113,7 +113,7 @@ Adding `--dry-run` before running prints only the scan points, stages, and job s
 ### Propagation of Node IDs
 
 1. A stage has only four inputs: the setting values used by this stage, the part of the component files it uses, the node IDs of the upstream nodes it directly reads, and the parameter-tree slice seed (for `deposit`, `current`, `readout`, and `digitizer`, derived via `numpy.random.SeedSequence` from the master seed, job index, slice name, and the scanned parameters read up to that slice).
-2. The node ID is the fingerprint of these four inputs. The code version, runtime environment, and run status are recorded separately in `node.json`.
+2. The node ID is the fingerprint of these four inputs. The code version and run status are recorded separately in `node.json`.
 3. Upstream node IDs enter downstream inputs, so changes propagate downward along the table in "Stages in the Chain": when a stage's node ID changes, the node IDs of stages that read it change too, all the way to the end of the chain.
 
 ### Reuse and Sharing
@@ -178,7 +178,6 @@ Keys of `node.json`:
 | `inputs.seed` | integer | yes | Plaintext parameter-tree seed of this slice (positive 31-bit integer in $[1, 2^{31}-1]$), only for `deposit`, `current`, `readout`, `digitizer` |
 | `job` | object | no | Job number `index`, master seed `master_seed`, slice seed `seed` (when seeded), and run folder name `run` |
 | `code` | string | no | Code version, with `+dirty` when the working tree has uncommitted changes |
-| `environment` | object | no | Runtime environment |
 | `state` | string | no | `running` (being written in `.part`), `done`, `ended` (this stage left nothing for the stages after it to compute, such as a `deposit` that recorded no event; the later stages of this job have no node) |
 | `notes` | object | no | What the stage left after running |
 
