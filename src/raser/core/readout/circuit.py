@@ -1,7 +1,8 @@
-"""Description of a stage: read from its SPICE file, written back as SPICE.
+"""Parse front-end amplifier SPICE subcircuits and write them back as SPICE.
 
-The description is what goes into run.json and what the scanned options
-address: plain numbers under the names of the elements.
+Each stage is parsed from its `.cir` file into a dictionary of ports,
+elements (plain SI numbers under their designators), and external models for
+chain assembly and netlist generation.
 """
 
 import re
