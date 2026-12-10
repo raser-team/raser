@@ -82,7 +82,7 @@ See [Slices and Reruns](../lifecycle/slices.md) for nodes, fingerprints, and reu
 | `toy` | Toy device with unlimited bandwidth and no aperture jitter | None | Used when oscilloscope details are not of concern |
 | `ideal` | Ideal oscilloscope: no clipping, no quantization distortion, no bandwidth limit, no jitter | None | Baseline when instrument artefacts should not enter the result |
 
-Limitation: `MXR608A` uses a brick-wall filter, for which the datasheet gives a 10–90% rise time of $71.7\ \text{ps}$ ($0.43/B$) [1]; this module's ideal brick wall gives $0.446/B = 74\ \text{ps}$, and the shape of the transition band remains to be determined against the datasheet.
+Limitation: RASER approximates the `MXR608A` analogue front end with an ideal brick wall, giving a 10–90% rise time of $0.446/B = 74\ \text{ps}$. The typical rise time listed on p. 21 of the datasheet [1] is $71.7\ \text{ps}$. The shape of the measured frequency response remains to be established.
 
 ## References
 
