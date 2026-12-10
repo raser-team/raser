@@ -22,7 +22,6 @@
 
     "temperature" : 300.0,
     "capacitance_pF" : 21.6042182632,
-    "field_source" : "devsim",
     "field_dimension" : 1,
 
     "area_factor" : 0.25,

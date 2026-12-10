@@ -277,8 +277,6 @@
         }
     },
     "field": {
-        "source": "devsim",
-        "dimension": 3,
         "solver": {
             "saved_voltage_interval": 25,
             "voltage_step": {

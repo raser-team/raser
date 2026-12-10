@@ -48,7 +48,6 @@
   },
   "temperature": 300.0,
   "U_const": 0.0,
-  "field_source": "devsim",
   "field_dimension": 2,
   "default_dimension": 2,
   "area_factor": 0.4,

@@ -33,10 +33,6 @@
     "local_gain_emit_slices": 4,
 
     "area_factor": 1,
-    "field": {
-        "source": "tcad",
-        "dimension": 3
-    },
     "default_dimension": 3,
     "read_out_contact": [
         {

@@ -25,7 +25,6 @@
     "voltage": 0.0
   },
   "temperature": 300.0,
-  "field_source": "devsim",
   "field_dimension": 2,
   "area_factor": 1,
   "default_dimension": 2,

@@ -41,7 +41,6 @@ Below is `components/device/HPK-Si-PiN.json` from the library. Device files have
 
     "temperature" : 300.0,
     "capacitance_pF" : 3.44162280284,
-    "field_source" : "devsim",
     "field_dimension" : 1,
 
     "area_factor" : 0.0169,
@@ -190,7 +189,7 @@ The two-dimensional field of `HEPHY-SiC-AC-LGAD` uses a lateral mesh spacing of 
      - $d$: depletion depth `depletion_depth` (defaults to `l_z`), `um`.
 2. **Undepleted layer and additional device circuitry (`circuit_parameters.py`, `device_circuit.py`, `pulse_edge.py`)**: Undepleted-layer parallel resistance and capacitance take the paired `undepleted_resistance_ohm` (`Ohm`) and `undepleted_capacitance_pF` (`pF`) from the device file first; when omitted, they are read from `<V>V.undepleted.json` solved by `field` (specific resistance divided by the device area, specific capacitance multiplied by it, `area_factor` in 1D and `l_x`×`l_y` in 2D and 3D; see W. Riegler, *Nucl. Instrum. Methods Phys. Res. A* 940 (2019) 453, doi:10.1016/j.nima.2019.06.056) with no such layer at full depletion. If the device file also configures `bias_resistance_ohm`, `coupling_capacitance_pF`, or `resistive_layer` (building a resistive network circuit via `device_row` or `device_grid`; the aluminum-implanted SiC sheet-resistance model comes from M. Spera et al., *Materials* 12 (2019) 3468, doi:10.3390/ma12213468 / `arXiv:2001.08021`), these elements are placed in front of the amplifier chain (see [`readout.md`](readout.md#how-the-program-uses-the-component) for netlist structure). With `resistive_layer`, the strips or pads are coupled to the layer through `resistive_layer.coupling` (without it they lie on the layer), and the layer is grounded through `resistive_layer.grounded` (optional); writing a top-level `bias_resistance_ohm` or `coupling_capacitance_pF` that is not `null` as well is an error. `pulse_edges` determines from `bias.electrode`, `bias.voltage`, and `read_out_contact` whether a readout electrode collects electrons or holes, setting the output pulse edge to `"rising"` or `"falling"`.
 
-`bias.electrode` and each `name` in `read_out_contact` must match the contact names in the `field` mesh, except in a device with `resistive_layer`: there the weighting potential is solved on `resistive_layer.contact`, and each `name` in `read_out_contact` only names RC nodes and need not be a mesh contact (a single entry is a prefix: `node` gives `node1` … `node<read_ele_num>`); the legacy key `field_source` retained in example files is no longer read by the code and may be omitted when writing new device files.
+`bias.electrode` and each `name` in `read_out_contact` must match the contact names in the `field` mesh, except in a device with `resistive_layer`: there the weighting potential is solved on `resistive_layer.contact`, and each `name` in `read_out_contact` only names RC nodes and need not be a mesh contact (a single entry is a prefix: `node` gives `node1` … `node<read_ele_num>`).
 
 ## Built-in Components
 
