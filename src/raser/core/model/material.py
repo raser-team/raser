@@ -58,18 +58,18 @@ class Material:
             self.impact_ionization = AVALANCHE_MODELS[self.mat_name][self.avalanche_model]
 
     def mat_database(self):
+        if self.mat_name not in RELATIVE_PERMITTIVITY:
+            raise ValueError(f"Material {self.mat_name!r} has no defined properties or transport models")
+        self.permittivity = RELATIVE_PERMITTIVITY[self.mat_name]
         if self.mat_name == "Si":
-            self.permittivity=RELATIVE_PERMITTIVITY["Si"]
             self.avalanche_model = "vanOverstraeten"
             self.mobility_model = 'Selberherr'
-        if self.mat_name == "SiC":
-            self.permittivity=RELATIVE_PERMITTIVITY["SiC"]
+        elif self.mat_name == "SiC":
             self.avalanche_model = 'Hatakeyama'
             self.mobility_model = 'Das'
 
-        if self.mat_name == "Diamond":
+        elif self.mat_name == "Diamond":
             # no avalanche model: an undoped MIM device has no gain
-            self.permittivity=RELATIVE_PERMITTIVITY["Diamond"]
             self.avalanche_model = None
             self.mobility_model = 'Pernegger'
 

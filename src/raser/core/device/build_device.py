@@ -333,11 +333,17 @@ class Detector:
         if depletion_depth <= 0:
             raise ValueError("depletion_depth must be positive")
 
-        material = Material(self.material)
+        material = self.device_dict.get("material")
+        permittivity = RELATIVE_PERMITTIVITY.get(material)
+        if permittivity is None:
+            raise ValueError(
+                f"Relative permittivity is unavailable for material {material!r}. "
+                "Provide capacitance_pF in the device file."
+            )
         area_um2 = self._readout_area_um2()
         capacitance_f = (
             EPSILON_0_F_PER_M
-            * material.permittivity
+            * permittivity
             * area_um2
             * 1e-12
             / (depletion_depth * 1e-6)
