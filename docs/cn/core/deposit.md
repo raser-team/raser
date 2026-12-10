@@ -534,6 +534,8 @@ RASER 按 XML 元素读取 `<setup>` 下的 `<world ref="…"/>` 和 `<structure
 | `gdml.placement_name` | `"ImportedGDML"` | 无 | 导入几何体的物理体名 |
 | `visualization` | `{}` | 无 | 可视化样式：`imported_visible`（`True`）、`imported_force_wireframe`（`True`）、`imported_force_solid`（与线框相反）、`imported_colour_rgba`（`[0.20, 0.85, 0.85, 1.00]`）、`device_visible`（`True`）、`hide_device`（`False`）、`device_force_wireframe`（`False`）、`device_force_solid`（与线框相反）、`device_colour_rgba`（`[1.00, 0.10, 0.10, 0.35]`） |
 
+`patch_pcb_gdml_material.py`（`src/raser_bench/signal/`）从项目的 `g4experiment/pcb_readout_raw.gdml` 读取，把处理结果写到同目录的 `g4experiment/pcb_readout.gdml`；而组件 `pcb_readout_gdml` 的 `gdml.file` 只写 `"pcb_readout.gdml"`，由 `_resolve_gdml_path` 在组件根及其 `g4setup/` 下查找。使用该文件的实验需要把生成的 `pcb_readout.gdml` 放到组件的搜索路径（项目或包内的 `components/g4setup/`），或把 `gdml.file` 改为该文件的绝对路径。
+
 #### 库中装置
 
 | 组件 | 位置 | 说明 |
