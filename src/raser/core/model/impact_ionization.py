@@ -57,8 +57,10 @@ VAN_OVERSTRAETEN = {
 # Okuto and Crowell, Solid-State Electronics 18 (1975) 161, Eqs. (7)-(9) and
 # Table 1 (p. 163): the pre-factor and critical field are linear in T - T0
 # with field powers gamma = 1 and delta = 2 (silicon parameters). At a field
-# not above 1e5 V/cm the coefficient is taken to be zero.
-_OKUTO = "ifelse(E > 1e5, a*(1+c*(T-T0))*pow(E,gamma)*exp(-pow(b*(1+d*(T-T0))/E,delta)), 0)"
+# not above 1e4 V/cm the coefficient is taken to be zero: at 1e5 V/cm the
+# untouched law jumps by 3.8e-6 /cm from zero, while exp(-(4.81e5/1e4)^2)
+# already underflows to 0.0 in float64 at 1e4 V/cm, so no step is introduced.
+_OKUTO = "ifelse(E > 1e4, a*(1+c*(T-T0))*pow(E,gamma)*exp(-pow(b*(1+d*(T-T0))/E,delta)), 0)"
 
 OKUTO = {
     "electron": Formula(_OKUTO, ["E", "T"], T0=300.0, gamma=1.0, delta=2.0, a=0.426, b=4.81e5, c=3.05e-4, d=6.86e-4),

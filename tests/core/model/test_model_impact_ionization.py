@@ -3,7 +3,7 @@ import math
 import numpy as np
 import pytest
 
-from raser.core.model.impact_ionization import OKUTO, THORNBER, VAN_OVERSTRAETEN, thornber
+from raser.core.model.impact_ionization import OKUTO, THORNBER, VAN_OVERSTRAETEN, hatakeyama, thornber
 
 
 def test_van_overstraeten_holes_take_the_low_field_set_below_e0() -> None:
@@ -46,7 +46,29 @@ def test_okuto_electrons_follow_the_squared_exponent_with_linear_temperature_ter
     )
 
     assert OKUTO["electron"].value(E=field, T=temperature) == pytest.approx(expected, rel=1e-12)
-    assert OKUTO["electron"].value(E=1e5, T=temperature) == 0.0
+    assert OKUTO["electron"].value(E=9.9e4, T=temperature) > 0.0
+
+
+def test_okuto_coefficients_have_no_step_at_the_zero_field_threshold() -> None:
+    # Cutting at 1e5 V/cm jumped from 0 to 3.8e-6 /cm; at 1e4 V/cm
+    # exp(-(4.81e5/1e4)^2) has already underflowed to 0.0 in float64.
+    fields = (9.9e4, 1.0e5, 1.01e5)
+    alphas = [OKUTO["electron"].value(E=field, T=300.0) for field in fields]
+
+    assert all(alpha > 0.0 for alpha in alphas)
+    assert alphas[1] == pytest.approx(3.8e-6, rel=0.01)
+    for below, above in zip(alphas, alphas[1:]):
+        assert 1.0 < above / below < 2.0
+    assert OKUTO["electron"].value(E=1e4, T=300.0) == 0.0
+    assert OKUTO["electron"].value(E=1e4 * (1.0 + 1e-9), T=300.0) == 0.0
+
+
+def test_the_hatakeyama_zero_floor_at_1e4_v_per_cm_has_no_step() -> None:
+    # b/E is about 3278 there, so exp(-b/E) underflows to 0.0 before the cut.
+    electron = hatakeyama("electron")
+
+    assert electron.value(E=1e4, T=300.0) == 0.0
+    assert electron.value(E=1e4 * (1.0 + 1e-9), T=300.0) == 0.0
 
 
 @pytest.mark.parametrize("field", [3e6, 5e6])
