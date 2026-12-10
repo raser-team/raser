@@ -311,8 +311,12 @@ def test_a_config_of_a_folder_not_named_field_is_not_read(
     assert os.environ.get("RASER_PROJECT_PATH") == (str(project) if chosen else None)
 
 
-@pytest.mark.parametrize("written", ["{}\n", None])
-def test_a_shared_field_leaves_an_empty_config_or_a_broken_link_as_it_is(
+# The field config.json raser 5db1b2bd3 wrote, before config.json was in sections.
+OLD_FIELD = {"workflow": "field", "device": DEVICE, "set": {"irradiation_flux": None, "mode": "full"}, "scan": {}}
+
+
+@pytest.mark.parametrize("written", ["{}\n", None, json.dumps(OLD_FIELD)])
+def test_a_shared_field_reads_no_config_of_the_field_and_leaves_it_as_it_is(
     work: Path,
     started: list[dict[str, Any]],
     tmp_path: Path,
@@ -322,7 +326,8 @@ def test_a_shared_field_leaves_an_empty_config_or_a_broken_link_as_it_is(
     from raser.core.device.build_device import device_json
     from raser.stages import field
 
-    # The field another experiment of the project solves first.
+    # The field another experiment of the project solves first; the
+    # field's own config.json is empty, a link to nothing, or of an older raser.
     custom = tmp_path / "custom"
     folder = custom / "field"
     folder.mkdir(parents=True)
@@ -332,23 +337,45 @@ def test_a_shared_field_leaves_an_empty_config_or_a_broken_link_as_it_is(
         (folder / "config.json").write_text(written)
     monkeypatch.setenv("RASER_PROJECT_PATH", str(custom))
 
-    with pytest.raises(
-        FileNotFoundError,
-        match="the settings of an experiment are those of its config.json",
-    ):
-        field.start(
-            {"batch": False, "mem": 0},
-            {"mode": "full", "irradiation_flux": None},
-            {"device": device_json(DEVICE)},
-        )
+    # Red before the fix: FileNotFoundError, or "no scan, set in a config.json".
+    field.start(
+        {"batch": False, "mem": 0},
+        {"mode": "full", "irradiation_flux": None},
+        {"device": device_json(DEVICE)},
+    )
 
-    # Red before the fix: config.json replaced by one with no settings.
+    assert [(job["folder"].parent, job["mode"], job["voltage"]) for job in started] == [(folder, "full", 200.0)]
     if written is None:
         assert (folder / "config.json").is_symlink()
         assert not (tmp_path / "gone.json").exists()
     else:
         assert (folder / "config.json").read_text() == written
-    assert started == []
+
+
+def test_a_shared_field_without_a_config_writes_the_first_one_and_status_reads_it(
+    work: Path,
+    started: list[dict[str, Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from raser.core.device.build_device import device_json
+    from raser.stages import field
+
+    custom = tmp_path / "custom"
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(custom))
+    field.start(
+        {"batch": False, "mem": 0},
+        {"mode": "full", "irradiation_flux": None},
+        {"device": device_json(DEVICE)},
+    )
+    capsys.readouterr()
+
+    # Red before the fix: field.mode null, and raser status stopped on it.
+    assert _config(custom / "field") == FIRST
+    assert main(["status", str(custom)]) == 0
+    out = capsys.readouterr().out
+    assert f"{started[0]['folder']}: asked for by another experiment, not in this config" in out
 
 
 def test_an_example_without_a_field_gets_its_field_in_work(
@@ -475,6 +502,25 @@ def test_a_held_point_stops_the_command_before_the_config_is_written(
     assert started == []
 
 
+def test_an_explicit_null_bandgap_narrowing_is_kept_beside_settings_left_out(
+    work: Path, started: list[dict[str, Any]]
+) -> None:
+    from raser.stages import field
+
+    # ITk-md8 has the Schwandt model, whose bandgap narrowing is Slotboom.
+    folder = work / "ITk-md8" / "field"
+    _write(folder, {**FIRST, "device": "ITk-md8", "field": {"bandgap_narrowing": None}})
+
+    assert main(["field", "ITk-md8", "--mode", "full"]) == 0
+
+    record = json.loads((folder / "run.json").read_text())
+    options = workflow.flat(field.WORKFLOW, record["options"], "field")
+    # Red before the fix: the null was dropped and the device's Slotboom solved.
+    assert "bandgap_narrowing" in options and options["bandgap_narrowing"] is None
+    with pytest.raises(ValueError, match="requires bandgap_narrowing='Slotboom'"):
+        field.signal_device(field._effective_device(options, record["files"]["device"]))
+
+
 def test_the_field_settings_of_an_experiment_are_not_in_the_config_of_a_field(
     work: Path, started: list[dict[str, Any]]
 ) -> None:
@@ -505,27 +551,6 @@ def test_another_bias_makes_the_field_of_a_folder_out_of_date(
     assert main(["status", str(work / DEVICE)]) == 0
     out = capsys.readouterr().out
     assert f"{folder}: out of date (another voltage)" in out
-
-
-def test_a_config_a_shared_field_wrote_takes_the_first_settings_and_is_left_as_it_is(
-    work: Path, started: list[dict[str, Any]]
-) -> None:
-    # A chain command that solved the field first wrote config.json with
-    # no settings: the field it solved is the one this command finds.
-    main(["field", DEVICE])
-    first = started[0]["folder"]
-    shutil.rmtree(work / DEVICE)
-    text = _write(work / DEVICE / "field", _field(mode=None))
-
-    assert main(["field", DEVICE]) == 0
-
-    assert started[1] == {
-        **started[0],
-        "folder": first,
-        "mode": "full",
-        "irradiation_flux": None,
-    }
-    assert (work / DEVICE / "field" / "config.json").read_text() == text
 
 
 def test_a_scan_of_a_shared_field_config_is_not_given_a_setting_too(

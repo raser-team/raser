@@ -310,11 +310,12 @@ def execute(workflow, kwargs, register=True):
     """Run the points of an experiment that a command asks for.
 
     register=False runs only the point the command itself gives, with the
-    settings of its options and overlay and none of the settings or scans of
-    the config, and the device file the overlay hands it under "files"; it
-    leaves config.json as it is, and a config made now names the experiment
-    and sets nothing. A command whose config sets and scans nothing takes
-    the settings `_first_settings` gives. The command line has no such
+    settings of its options and overlay and none of the scans of the config;
+    a config made now names the experiment and sets nothing. One that the
+    overlay hands its files whole under "files" takes nothing of config.json
+    and does not read it: it writes the one of `_first_settings` only where
+    there is none, and its folder is named by all it runs with, so that runs
+    with other inputs never share one. The command line has no such
     switch: a shared slice that a point of another experiment needs, such
     as its field, is made so, and the experiment of the shared slice does
     not take that point for one of its own."""
@@ -365,7 +366,9 @@ def execute(workflow, kwargs, register=True):
     project_context = project_root_context(active_project_root(workflow, root, kwargs))
     try:
         with project_context:
-            return _execute(workflow, kwargs, register, root, read_config(workflow, root), identity, release)
+            handed = not register and (kwargs.get("overlay") or {}).get("files")
+            config = {} if handed else read_config(workflow, root)
+            return _execute(workflow, kwargs, register, root, config, identity, release)
     finally:
         release()
 
@@ -373,31 +376,21 @@ def execute(workflow, kwargs, register=True):
 def _execute(workflow, kwargs, register, root, config, identity, release):
     """execute, from the config of the experiment in `root` on; `release`
     lets go of the lock of the config."""
-    # The settings a command gives an experiment of its own whose config.json
-    # is not there: the config it writes below, once its folders are held.
-    # A config.json made for a shared slice of another experiment holds no
-    # settings: it takes them from these, and is left as it is.
-    first = kwargs.get("_first_settings") if register else None
+    # The settings a command gives an experiment whose config.json is not
+    # there: the config it writes below, once its folders are held.
+    first = kwargs.get("_first_settings")
     made = False
-    if first is not None:
-        path = root / "config.json"
-        if not config and not path.exists() and not path.is_symlink():
-            config, made = {**identity, "set": dict(first), "scan": {}}, True
-        elif config and not config.get("scan") and all(value is None for value in config.get("set", {}).values()):
-            # A config that sets and scans nothing, as one written for a
-            # shared slice of another experiment, takes them too.
-            config = {**config, "set": dict(first)}
+    path = root / "config.json"
+    if first is not None and not config and not path.exists() and not path.is_symlink():
+        config, made = {**identity, "set": dict(first), "scan": {}}, True
     if not config and register:
         raise _no_config(root)
     # The settings and scans another command hands to a run it makes for
     # itself (register=False), as values; a command gives no overlay. Such a
-    # run takes no scan from config.json, and one handed its files whole no
-    # setting either: the overlay and the options give them all.
+    # run takes no scan from config.json, and one handed its files whole
+    # nothing of it: the overlay and the options give all its settings.
     overlay = {} if register else (kwargs.get("overlay") or {})
-    if register:
-        own = config
-    else:
-        own = {**config, "scan": {}, **({"set": {}} if overlay.get("files") else {})}
+    own = config if register else {"set": {}, **config, "scan": {}}
     given = {key: kwargs[key] for key in workflow.keys if kwargs.get(key) is not None}
     fixed_here = dict(overlay.get("set", {}))
     scanned_here = set(overlay.get("scan", {}))
@@ -436,6 +429,20 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
     scan, points, asked = _points(
         workflow, kwargs, own, given, overlay_scan=None if register else overlay.get("scan", {})
     )
+    if overlay.get("files"):
+        # A run for a point of another experiment: its folder is named by all
+        # its job reads, so that two runs with other inputs, asked by one
+        # command or by two, never write one run.json.
+        command = workflow.command(kwargs) if workflow.command else []
+        renamed = {
+            name: "shared_" + nodes.node_of({"options": points[name][0], "files": points[name][1], "command": command})
+            for name in points
+        }
+        points = {
+            renamed[name]: (options, files, given_here, [renamed[held] for held in held_in], values)
+            for name, (options, files, given_here, held_in, values) in points.items()
+        }
+        asked = [renamed[name] for name in asked]
 
     # The seed folder of this command in every point, and the jobs left in it.
     # Without seeds the point folder itself holds the run, and its one job.
@@ -589,7 +596,10 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
         _close(held)
         raise
     try:
-        _write_config(workflow, root, config, identity, made)
+        if made:
+            _write_config(workflow, root, config)
+        elif not register and not config and not overlay.get("files"):
+            _write_config(workflow, root, {**identity, "set": {}, "scan": {}})
     except BaseException:
         _close(held)
         raise
@@ -715,21 +725,17 @@ def _close(handles) -> None:
             handle.close()
 
 
-def _write_config(workflow, root, config, identity, made=False):
-    """config.json of an experiment that has none: `config` when the command
-    `made` it of the settings it gives; else one that names it and holds no
-    settings, for a run only for a shared slice of another (register=False),
-    whose overlay gives them all."""
-    if config and not made:
-        return
+def _write_config(workflow, root, config):
+    """config.json of an experiment that has none: `config`, which the
+    command made of the settings it gives, or, for a run of register=False
+    that takes the settings of config.json, one that sets nothing."""
     path = root / "config.json"
     if path.exists() or path.is_symlink():
         # An empty config or a link to nothing is the user's: it is not
         # written over.
         raise _no_config(root)
     root.mkdir(parents=True, exist_ok=True)
-    new = config if made else {**identity, "set": {}, "scan": {}}
-    _write(path, written_config(workflow, new))
+    _write(path, written_config(workflow, config))
 
 
 def _no_config(root):

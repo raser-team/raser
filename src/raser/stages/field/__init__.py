@@ -806,9 +806,9 @@ def view(options, files, iv_only=False):
 
 def start(kwargs, options, files, iv_only=False):
     """`raser field <device> -bias <bias of the point>` for a field that is
-    not ready, of the device file of the point, at the flux of the point in
-    a folder of its own when that is not the device's; as jobs on the
-    cluster when the command has -b. With `iv_only` the field and its IV
+    not ready, of the device file of the point, at the flux of the point;
+    its run in a folder of its own, named by all its job reads; as jobs on
+    the cluster when the command has -b. With `iv_only` the field and its IV
     alone, -iv; the field settings the experiment has of its own,
     options["own"], are handed as one object, field.own."""
     device = _effective_device(options, files["device"])
@@ -823,13 +823,12 @@ def start(kwargs, options, files, iv_only=False):
     parser = argparse.ArgumentParser(prog="raser")
     register(parser.add_subparsers(dest="_command"))
     field_kwargs = _direct_settings(vars(parser.parse_args(words)))
-    overlay: dict[str, dict] = {"scan": {}, "set": {}, "files": {"device": device}}
-    # A flux that is not the device's is solved in a folder of its own.
     flux = _flux_of_run(my_d, options)
-    if flux != float(my_d.irradiation_flux):
-        overlay["scan"]["field.irradiation_flux"] = [flux]
-    else:
-        overlay["set"]["field.irradiation_flux"] = None
+    other_flux = flux != float(my_d.irradiation_flux)
+    overlay: dict[str, dict] = {
+        "set": {"field.irradiation_flux": flux if other_flux else None},
+        "files": {"device": device},
+    }
     own = options.get("own") or {}
     if own:
         overlay["set"]["field.own"] = own
@@ -839,14 +838,16 @@ def start(kwargs, options, files, iv_only=False):
         batch=kwargs["batch"],
         mem=kwargs["mem"],
         jobs=1,
-        _argv=None if overlay["scan"] or own else words,
+        _argv=None if other_flux or own else words,
         _entry_command_prefix=("field",),
         overlay=overlay,
+        # the config.json of the field, where there is none: that of `raser field <device>`
+        _first_settings=FIRST_SETTINGS,
         # the command of the experiment, which the field job starts again when it is done
         _waiting=kwargs.get("_waiting"),
     )
     extra = ", ".join(
-        [*(f"{key}={values[0]!r}" for key, values in overlay["scan"].items()), *(f"{key}={value!r}" for key, value in own.items())]
+        [*([f"field.irradiation_flux={flux!r}"] if other_flux else []), *(f"{key}={value!r}" for key, value in own.items())]
     )
     print("solving the field first: " + " ".join(["raser", *words]) + (f" ({extra})" if extra else ""))
     # The point is this experiment's, not one of the field's own scans.

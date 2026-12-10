@@ -404,10 +404,8 @@ def test_the_field_is_solved_for_the_device_as_the_point_changed_it(
     assert call["kwargs"]["field.voltage"] == 300.0
     assert call["kwargs"]["field.mode"] == "full"
     assert call["kwargs"]["jobs"] == 1
-    # The device as the point changed it is handed whole; the field is
-    # solved in the field folder itself, at the flux of the device.
+    # The device as the point changed it is handed whole, at the flux of the device.
     assert call["kwargs"]["overlay"] == {
-        "scan": {},
         "set": {"field.irradiation_flux": None},
         "files": {"device": device},
     }
@@ -421,7 +419,7 @@ def test_the_field_is_solved_for_the_device_as_the_point_changed_it(
     ]
     assert "(" not in out
 
-    # Another irradiation flux than the device's is a folder of its own.
+    # Another irradiation flux than the device's is handed as a value.
     asked.clear()
     irradiated = {
         **device,
@@ -442,8 +440,7 @@ def test_the_field_is_solved_for_the_device_as_the_point_changed_it(
     assert call["kwargs"]["batch"] is True and call["kwargs"]["mem"] == 2
     assert call["kwargs"]["_argv"] is None
     assert call["kwargs"]["overlay"] == {
-        "scan": {"field.irradiation_flux": [1e13]},
-        "set": {},
+        "set": {"field.irradiation_flux": 1e13},
         "files": {"device": irradiated},
     }
     assert f"(field.irradiation_flux={1e13!r})" in out
@@ -524,8 +521,9 @@ def test_a_field_solved_first_for_a_point_is_the_one_that_point_takes(
 
     folder = field.ready(options, files)
     assert folder is not None
-    # The point of the field is the field folder itself, of the device of the point.
-    record = json.loads((tmp_path / "field" / "run.json").read_text())
+    # The run of the field is in a folder of its own, of the device of the point.
+    (run,) = (tmp_path / "field").glob("shared_*/run.json")
+    record = json.loads(run.read_text())
     assert record["files"]["device"] == device
     assert record["files"]["device"]["temperature"] == 300.0
     assert (
@@ -592,7 +590,8 @@ def test_field_batch_run_without_slices_writes_no_command_or_cwd(
 
     execute(field.WORKFLOW, field_kwargs, register=False)
 
-    record = json.loads((tmp_path / "field" / "run.json").read_text())
+    (run,) = (tmp_path / "field").glob("shared_*/run.json")
+    record = json.loads(run.read_text())
     assert "command" not in record and "cwd" not in record
 
 
@@ -668,3 +667,73 @@ def test_jobs_drifted_in_another_solve_of_the_field_are_not_among_the_jobs_of_th
     assert workflow.batches(jobs) == "seed 2: 1 job, seed 3: 1 job"
     assert workflow.set_apart(others) == ["1 job measured something else and is not counted: other files or another field"]
 
+
+
+@pytest.mark.parametrize("host", [True, False], ids=["queue of the host", "scheduler"])
+def test_two_fields_an_experiment_solves_first_are_run_in_folders_of_their_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], host: bool
+) -> None:
+    # examples/hemt with two drain biases: two fields, neither solved yet,
+    # at the same bias and flux of its device.
+    from raser.cli.raser import main
+
+    app, work = tmp_path / "hemt", tmp_path / "work"
+    app.mkdir()
+    config = json.loads((EXAMPLES / "hemt" / "config.json").read_text())
+    config["field"]["drain_bias"] = [0.05, 0.10]
+    (app / "config.json").write_text(json.dumps(config))
+    monkeypatch.chdir(app)
+    monkeypatch.setenv("RASER_WORK_PATH", str(work))
+    monkeypatch.delenv("RASER_PROJECT_PATH", raising=False)
+    monkeypatch.setattr(workflow, "_commit", lambda: "abc")
+    if host:
+        # A job queued for the host has no name when the command ends.
+        monkeypatch.setenv("RASER_SUBMIT_QUEUE", "1")
+    else:
+        monkeypatch.delenv("RASER_SUBMIT_QUEUE", raising=False)
+    monkeypatch.setattr(workflow.scheduler, "job_alive", lambda job: True)
+    sent: list[list[str]] = []
+
+    def submit(prefix, tail, count, *, indices, submitted, **kwargs) -> None:
+        for index in indices:
+            sent.append([*prefix, *tail, "--job-index", str(index)])
+            submitted(index, None if host else str(len(sent)))
+
+    monkeypatch.setattr(jobs, "run_indexed_jobs", submit)
+
+    # Red before the fix: one folder field/ for both, its run.json that of
+    # the second; or, with the scheduler, the second refused as queued there.
+    assert main(["-b", "field", str(app)]) == 0
+
+    folders = [Path(words[words.index("--job-dir") + 1]) for words in sent]
+    assert len(set(folders)) == 2
+    field_root = work / config["device"] / "field"
+    assert {folder.parent for folder in folders} == {field_root}
+    own = [
+        workflow.flat(field.WORKFLOW, json.loads((folder / "run.json").read_text())["options"], "field")["own"]
+        for folder in folders
+    ]
+    assert sorted(given["drain_bias"] for given in own) == [0.05, 0.10]
+
+    # Each job, when it starts, solves the drain bias of its own run.json.
+    solved: list[float] = []
+
+    def parts(kwargs: dict[str, Any]) -> None:
+        part = Path(kwargs["_run_path"])
+        solved.append(kwargs["own"]["drain_bias"])
+        record = json.loads((part / "node.json").read_text())
+        (part / "node.json").write_text(json.dumps({**record, "solved": {"potential": [float(kwargs["bias"])]}}))
+
+    read = {"attributes": {"mobility_model": "HEMT", "bandgap_narrowing": None}, "keys": {"field": ["absent"]}, "files": {}}
+    monkeypatch.setattr(field, "_read_of", lambda kwargs: {"read": read})
+    monkeypatch.setattr(field, "changed", lambda read, my_d: [])
+    monkeypatch.setattr(field, "_parts", parts)
+    for words in sent:
+        assert main(words) == 0
+    assert sorted(solved) == [0.05, 0.10]
+
+    capsys.readouterr()
+    assert main(["field", str(app), "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert out.count("field ready") == 2 and "to be made" not in out
+    assert len(list((field_root / "nodes").glob("*/node.json"))) == 2
