@@ -1300,7 +1300,9 @@ def write_laser_deposit_currents(deposits_path, currents_path, my_d, my_f, plot_
     current = on_one_axis(lambda part: part.sparse_current)
     event = SparseEventCurrents(
         0, t0, n_bin, index, current, charge,
-        *(sum(getattr(part, name) for part in parts) for name in ("pairs", "sensitive_pairs", "carriers_without_field")),
+        sum(part.pairs for part in parts),
+        sensitive_pairs=sum(part.sensitive_pairs for part in parts),
+        carriers_without_field=sum(part.carriers_without_field for part in parts),
         event_seed=ev_seed,
     )
     with replacing(currents_path) as written:
