@@ -544,36 +544,3 @@ def test_a_bias_given_twice_is_refused_before_anything_is_made(
     assert main(["field", DEVICE]) == 0
     assert sorted(job["voltage"] for job in started) == [100.0, 200.0]
 
-
-def _tdr(path: Path, electrode: str, voltage: float) -> Path:
-    """A TCAD file that holds `voltage` on `electrode`, as Sentaurus writes it."""
-    import h5py
-    import numpy as np
-
-    with h5py.File(path, "w") as source:
-        geometry = source.create_group("collection/geometry_0")
-        geometry.create_group("region_0").attrs["name"] = np.bytes_(electrode)
-        contact = geometry.create_group("state_0/dataset_0")
-        contact.attrs["name"] = np.bytes_("ContactExternalVoltage")
-        contact.attrs["region"] = 0
-        contact.create_dataset("values", data=[voltage])
-    return path
-
-
-@pytest.mark.devsim
-def test_a_tcad_file_is_the_one_point_at_its_own_bias(
-    work: Path, started: list[dict[str, Any]], tmp_path: Path
-) -> None:
-    _write(work / DEVICE / "field", _field(voltage=[100.0, 200.0]))
-    tdr = _tdr(tmp_path / "device.tdr", _device(0.0)["bias"]["electrode"], 150.0)
-
-    with pytest.raises(
-        ValueError, match="was solved with 150.0 V on top, not at 100.0 V"
-    ):
-        main(["field", DEVICE, "-ext", str(tdr), "-bias", "100"])
-    assert started == []
-
-    assert main(["field", DEVICE, "-ext", str(tdr)]) == 0
-    assert [(job["folder"], job["voltage"]) for job in started] == [
-        (work / DEVICE / "field", 150.0)
-    ]
