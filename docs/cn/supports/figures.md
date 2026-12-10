@@ -99,7 +99,7 @@ RASER 画的每一张图，不论出自哪个环节、实验还是资产，也�
 | field | `electric_field_<V>V`、`potential_<V>V` | 电场、电势沿深度的剖面；二维、三维器件再加一条横向剖面和一张二维切面 | 每个偏压一张 |
 | field | `weighting_potential_<电极>_<V>V`、`weighting_field_<电极>_<V>V` | 权重势、权重场沿深度的剖面，二维、三维同上 | 每个读出电极、每档算了权重场的偏压一张 |
 | field | `trapping_rate_<V>V` | 电子和空穴的俘获率沿深度的剖面 | 有辐照时每个偏压一张 |
-| field | `device_circuit_<V>V` | 器件参数电路图：结电容、耦合电容、未耗尽层，标上数值 | 每个偏压一张 |
+| field | `device_circuit_<V>V` | 器件参数电路图：结电容、耦合电容、未耗尽层，标上数值（规划设计，现行代码尚未生成） | 每个偏压一张（待实现） |
 | deposit | `geometry` | Geant4 装置几何和前若干个事例的径迹，白底 | 每个节点一张 |
 | deposit | `deposited_energy` | 本节点全部事例在器件里的沉积能量分布 | 每个节点一张 |
 | current | `drift_path_<事例号>` | 上：器件三维边界和电子、空穴的漂移轨迹；下：在 $x$-$z$ 平面的投影 | 单事例 |
