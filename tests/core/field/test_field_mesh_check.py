@@ -14,12 +14,20 @@ from raser.supports.paths import DEFAULT_COMPONENT_ROOT
 pytestmark = pytest.mark.devsim
 
 SOLVE = {"weightfield": False, "ac-weightfield": False}
-LIBRARY = sorted(path.stem for path in (DEFAULT_COMPONENT_ROOT / "device").glob("*.json"))
+LIBRARY = sorted(
+    path.stem for path in (DEFAULT_COMPONENT_ROOT / "device").glob("*.json")
+)
 # Library devices without a mesh devsim builds: none at all, or the sde mesher.
 WITHOUT_MESH = {
-    "3D-LGAD": ('no mesh.gmsh_mesh to build its 3D mesh', 'mesh.mesher = "sde"'),
-    "TAICHU3": ("no mesh.gmsh_mesh to build its 3D mesh", "the device json has no mesh"),
-    "pCT_tracker": ("no mesh.gmsh_mesh to build its 3D mesh", "the device json has no mesh"),
+    "3D-LGAD": ("no mesh.gmsh_mesh to build its 3D mesh", 'mesh.mesher = "sde"'),
+    "TAICHU3": (
+        "no mesh.gmsh_mesh to build its 3D mesh",
+        "the device json has no mesh",
+    ),
+    "pCT_tracker": (
+        "no mesh.gmsh_mesh to build its 3D mesh",
+        "the device json has no mesh",
+    ),
 }
 
 
@@ -49,7 +57,9 @@ def _defined(name: str, device: dict, cells: int = 0) -> None:
 
 
 @pytest.mark.parametrize("name", sorted(WITHOUT_MESH))
-def test_a_library_device_without_a_devsim_mesh_says_which_block_it_lacks(name: str) -> None:
+def test_a_library_device_without_a_devsim_mesh_says_which_block_it_lacks(
+    name: str,
+) -> None:
     block, declared = WITHOUT_MESH[name]
     with pytest.raises(ValueError) as error:
         _defined(name, device_json(name))
@@ -61,7 +71,9 @@ def test_a_library_device_without_a_devsim_mesh_says_which_block_it_lacks(name: 
 def test_every_other_device_of_the_library_passes_the_check_of_its_mesh() -> None:
     assert not set(WITHOUT_MESH) & set(MESHED)
     dimensions = {name: Detector(name).dimension for name in MESHED}
-    assert {"HPK-Si-PiN", "SCIPP-DJ-LGAD-3-strip", "SCIPP-DJ-LGAD-3x3-pixel"} <= set(MESHED)
+    assert {"HPK-Si-PiN", "SCIPP-DJ-LGAD-3-strip", "SCIPP-DJ-LGAD-3x3-pixel"} <= set(
+        MESHED
+    )
     assert set(dimensions.values()) == {1, 2, 3}
     for name in MESHED:
         _mesh(Detector(name))._check_mesh()  # no error
@@ -76,11 +88,17 @@ def test_the_check_reads_no_key_of_the_mesh_that_its_build_does_not(name: str) -
     reading = Reading(detector)
     _mesh(reading)._check_mesh()
     mesh = detector.device_dict["mesh"]
-    built = {1: {"1D_mesh"}, 2: {"gmsh_mesh"} | (set() if mesh.get("gmsh_mesh") else {"2D_mesh"}), 3: {"gmsh_mesh"}}
+    built = {
+        1: {"1D_mesh"},
+        2: {"gmsh_mesh"} | (set() if mesh.get("gmsh_mesh") else {"2D_mesh"}),
+        3: {"gmsh_mesh"},
+    }
     assert set(reading.read["keys"]["mesh"]) == built[detector.dimension]
 
 
 def test_a_two_dimensional_device_with_a_gmsh_block_needs_that_block_only() -> None:
     device = json.loads(json.dumps(device_json("3d_column_series")))
     assert "2D_mesh" not in device["mesh"]
-    _mesh(Detector("3d_column_series", device))._check_mesh()  # no error: gmsh_mesh is the mesh
+    _mesh(
+        Detector("3d_column_series", device)
+    )._check_mesh()  # no error: gmsh_mesh is the mesh
