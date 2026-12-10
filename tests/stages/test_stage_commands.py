@@ -352,31 +352,22 @@ def test_a_stage_command_on_an_application_with_a_device_omits_the_device_from_j
         assert device not in submitted[0][1]
 
 
-@pytest.mark.parametrize("relative", [False, True], ids=["absolute-work", "relative-work"])
-@pytest.mark.parametrize("app", ["bmos", "cflm"])
-def test_a_stage_command_on_an_application_looks_for_its_field_in_its_device_project(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, app: str, relative: bool
-) -> None:
-    # A relative RASER_WORK_PATH names the work/ of the folder the command is
-    # given in, also after the command moves into the experiment folder.
-    work = tmp_path / "work"
-    examples = tmp_path / "examples"
-    (examples / "NJU-PiN").mkdir(parents=True)
-    experiment = work / app
+def _application_with_its_device_field(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, app: str, device_project: Path
+) -> tuple[list[Path], list[str | None]]:
+    """work/<app> from the example's config.json, with the field of its device
+    ready in `device_project`; what the field and current slices are given."""
+    experiment = tmp_path / "work" / app
     experiment.mkdir(parents=True)
     shutil.copyfile(EXAMPLES / app / "config.json", experiment / "config.json")
-
-    monkeypatch.setenv("RASER_WORK_PATH", "work" if relative else str(work))
-    target = f"work/{app}" if relative else str(experiment)
     monkeypatch.delenv("RASER_PROJECT_PATH", raising=False)
     monkeypatch.delenv("RASER_COMPONENT_PATH", raising=False)
+    monkeypatch.delenv("RASER_CALL_PATH", raising=False)
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(paths, "examples_root", lambda: examples)
-    monkeypatch.setattr(chain, "examples_root", lambda: examples)
     monkeypatch.setattr(workflow_mod, "_commit", lambda: "abc")
     monkeypatch.setattr("raser.core.seeding.seed_generators", lambda seed: None)
 
-    node = work / "NJU-PiN" / "field" / "nodes" / "aaaaaaaaaaaa"
+    node = device_project / "field" / "nodes" / "aaaaaaaaaaaa"
     node.mkdir(parents=True)
     seen_field_projects: list[Path] = []
     seen_current_field_projects: list[str | None] = []
@@ -404,10 +395,30 @@ def test_a_stage_command_on_an_application_looks_for_its_field_in_its_device_pro
     patched_workflows = {**workflow_mod.WORKFLOWS, app: replace(base_flow, slices=stubbed_slices)}
     monkeypatch.setattr(stage_commands, "WORKFLOWS", patched_workflows)
     monkeypatch.setattr(field, "WORKFLOWS", patched_workflows)
+    return seen_field_projects, seen_current_field_projects
+
+
+@pytest.mark.parametrize("relative", [False, True], ids=["absolute-work", "relative-work"])
+@pytest.mark.parametrize("app", ["bmos", "cflm"])
+def test_a_stage_command_on_an_application_looks_for_its_field_in_its_device_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, app: str, relative: bool
+) -> None:
+    # A relative RASER_WORK_PATH names the work/ of the folder the command is
+    # given in, also after the command moves into the experiment folder.
+    work = tmp_path / "work"
+    examples = tmp_path / "examples"
+    (examples / "NJU-PiN").mkdir(parents=True)
+    monkeypatch.setattr(paths, "examples_root", lambda: examples)
+    monkeypatch.setattr(chain, "examples_root", lambda: examples)
+    monkeypatch.setenv("RASER_WORK_PATH", "work" if relative else str(work))
+    target = f"work/{app}" if relative else str(work / app)
+    expected_device_project = (work / "NJU-PiN").resolve()
+    seen_field_projects, seen_current_field_projects = _application_with_its_device_field(
+        tmp_path, monkeypatch, app, expected_device_project
+    )
 
     assert main(["current", target, "--seed", "1"]) == 0
 
-    expected_device_project = (work / "NJU-PiN").resolve()
     assert seen_field_projects
     assert set(seen_field_projects) == {expected_device_project}
     assert len(seen_current_field_projects) == (24 if app == "cflm" else 1)
@@ -416,3 +427,55 @@ def test_a_stage_command_on_an_application_looks_for_its_field_in_its_device_pro
     seen_field_projects.clear()
     assert main(["field", target]) == 0
     assert seen_field_projects == [expected_device_project]
+
+
+def test_installed_as_a_package_a_stage_command_finds_a_device_in_the_folder_it_is_given_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Installed as a package: work/ and ./NJU-PiN are those of the folder the
+    # command is given in, not of the experiment folder it moves into.
+    installed = paths.default_work_root
+    monkeypatch.setattr(paths, "default_work_root", lambda tree=None, cwd=None: installed(None, cwd))
+    monkeypatch.delenv("RASER_WORK_PATH", raising=False)
+    examples = tmp_path / "examples"
+    examples.mkdir()
+    monkeypatch.setattr(paths, "examples_root", lambda: examples)
+    monkeypatch.setattr(chain, "examples_root", lambda: examples)
+    expected_device_project = (tmp_path / "NJU-PiN").resolve()
+    seen_field_projects, seen_current_field_projects = _application_with_its_device_field(
+        tmp_path, monkeypatch, "bmos", expected_device_project
+    )
+
+    assert main(["current", "work/bmos", "--seed", "1"]) == 0
+
+    assert set(seen_field_projects) == {expected_device_project}
+    assert seen_current_field_projects == [str(expected_device_project)]
+    seen_field_projects.clear()
+    assert main(["field", "work/bmos"]) == 0
+    assert seen_field_projects == [expected_device_project]
+
+
+def test_a_job_script_queued_for_the_host_carries_the_folders_the_command_was_planned_with(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The host runs the queued job later, from elsewhere, without
+    # RASER_WORK_PATH: the script itself says where work/ is.
+    examples = tmp_path / "examples"
+    (examples / "NJU-PiN").mkdir(parents=True)
+    monkeypatch.setattr(paths, "examples_root", lambda: examples)
+    monkeypatch.setattr(chain, "examples_root", lambda: examples)
+    monkeypatch.setenv("RASER_WORK_PATH", "work")
+    monkeypatch.setenv("RASER_SCHEDULER", "condor")
+    monkeypatch.setenv("RASER_SUBMIT_QUEUE", str(tmp_path / "queue.txt"))
+    monkeypatch.delenv("RASER_CLUSTER_JOB", raising=False)
+    _application_with_its_device_field(tmp_path, monkeypatch, "bmos", tmp_path / "work" / "NJU-PiN")
+
+    assert main(["-b", "current", "work/bmos", "--seed", "1"]) == 0
+
+    scripts = sorted((tmp_path / "work" / "bmos" / "jobs").glob("*.job"))
+    assert scripts
+    assert len((tmp_path / "queue.txt").read_text().splitlines()) == len(scripts)
+    for script in scripts:
+        lines = script.read_text().splitlines()
+        assert f"export RASER_CALL_PATH={tmp_path}" in lines
+        assert f"export RASER_WORK_PATH={tmp_path / 'work'}" in lines

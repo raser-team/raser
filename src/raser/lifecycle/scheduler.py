@@ -15,7 +15,9 @@ from pathlib import Path
 from typing import Sequence
 
 from raser.supports.paths import REPO_ROOT
+from raser.supports.paths import calling_folder
 from raser.supports.paths import project_path
+from raser.supports.paths import work_root
 
 
 # hep_sub copies the login environment to the worker, which has no display.
@@ -83,6 +85,10 @@ def worker_script(worker_command: Sequence[str], route: str | None) -> str:
         "unset " + " ".join(_WORKER_UNSET),
         # A job on the cluster may start the command again when it is done (lifecycle).
         "export RASER_CLUSTER_JOB=1",
+        # The folders the command was planned with: the host may run the job
+        # later, from elsewhere, with neither of them set.
+        f"export RASER_CALL_PATH={shlex.quote(str(calling_folder().absolute()))}",
+        f"export RASER_WORK_PATH={shlex.quote(str(work_root().absolute()))}",
         "for raser_bind_name in " + " ".join(_WORKER_BIND_VARIABLES) + "; do",
         '    [ -n "${!raser_bind_name}" ] || continue',
         '    IFS=, read -r -a raser_binds <<< "${!raser_bind_name}"',
