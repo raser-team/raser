@@ -27,7 +27,7 @@ raser analysis work/my-PiN/signal -s 2 --seed 1
 
 多位置定时实验里，对每个被 `trigger` 记录的事例、每个槽位，按 `digitizer` 的 `noise_only` 标记分两类：**S**（signal，该槽位在这个事例命中，波形里有信号）和 **B**（background，该槽位在这个事例是纯噪声道，它过阈值靠的是噪声）。`result.json` 的 `timing` 里，对每个槽位写 `signal`（S 的事例数）与 `noise_only`（B 的事例数）；对每个定时通道的槽位间时间差 $\Delta t = t_{\text{DUT}} - t_{\text{ref}}$，分别给出“两个槽位都是 S 的事例”与“全部被记录事例（S + B）”两套核心宽度、`sigma68` 和拟合误差；相对真实沉积时刻的时间差只对 S 有定义（B 没有 `truth`），只用 S。`events.h5` 每个槽位加一列 `noise_only`（`bool`），`time_difference` 图里 $\Delta t$ 的每个子图叠画 S + B（全部被记录事例）、S、B 三条分布，图例写各自事例数，拟合曲线画 S 的。
 
-在上面的例子中（每点 `2` 个作业、共 `100` 个事例），两个点的 `result.json` 关键结果如下：
+在上面的例子中（每点 `2` 个作业、共 `100` 个事例），两个点的 `result.json` 关键结果如下；这些数字是收集效率分母仍取全部对数 `pairs` 时的历史结果，现在的分母 `sensitive_pairs` 下效率会变高、样本可能少几个事例：
 
 - `200 V`（`work/my-PiN/signal/points/latest/voltage_200/analysis/result.json`）：全部 `100` 个事例的电荷收集效率 `mean = 0.9341`（`0.9340594905887982`）、`mean_error = 0.01479`、`spread = 0.1479`；其中 `98` 个由 `trigger` 记录事例号、再由 `reconstruction` 写入 `reconstruction.h5`，这 `98` 个里找到不低于 `10 mV` 幅度阈值的团簇种子的选中事例 `65` 个（`polarity = -1.0`），`ToA` 经 `3` 轮迭代在窗口内保留 `55` 个事例得 `sigma = 96.41 ps`（`9.6413e-11 s`）、`sigma68 = 92.90 ps`，`CFD30` 得 `sigma = 41.49 ps`、`sigma68 = 33.18 ps`。
 - `100 V`（`work/my-PiN/signal/points/latest/voltage_100/analysis/result.json`）：`100` 个事例的收集效率 `mean = 0.9261`（`0.92611169437806`）、`mean_error = 0.01754`、`spread = 0.1754`；选中事例 `60` 个，`CFD30` 得 `sigma = 50.80 ps`、`sigma68 = 47.22 ps`。
