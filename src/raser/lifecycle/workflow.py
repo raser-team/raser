@@ -392,6 +392,8 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
             raise _held_list(key)
         if workflow.sections and isinstance(value, list):
             raise ValueError(f"{key}: a list of values is a scan; pass it in overlay['scan'], not overlay['set']")
+        if isinstance(value, dict):
+            continue  # an object of settings, as the field's own of an experiment, names no folder
         _check_folder_names(key, [value])
     if workflow.sections:
         # what the overlay gives is a setting or a key under a slot; anything else is told now

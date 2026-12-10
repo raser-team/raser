@@ -111,7 +111,9 @@ def _settings(options, device):
     that with what the solve reads name its node: the bias (that of the TCAD
     file for an imported field, else the one given, else the device's), the
     irradiation flux (the device's when none is given), the mode, the linear
-    solver, the content of the TCAD file and whether it is flipped."""
+    solver, the content of the TCAD file and whether it is flipped; and the
+    field settings the experiment has of its own, options["own"], when it
+    has any."""
     my_d = signal_device(_effective_device(options, device))
     if options.get("mode") is None:
         raise ValueError("config.json has no field.mode")
@@ -129,6 +131,7 @@ def _settings(options, device):
             "irradiation_flux": _flux_of_run(my_d, options),
             "mode": options["mode"],
             **settings(options),
+            **({"own": options["own"]} if options.get("own") else {}),
         }
     )
 
@@ -153,21 +156,19 @@ def find(settings, device):
         # "field" in its file, does not say which it was solved with.
         if settings["imported"] is None and "field" not in read["keys"]:
             continue
-        # A DEVSIM node solved before the solve took its mobility or bandgap
-        # narrowing from the device does not say which models it used;
-        # the HEMT solve has its own transport and reads neither.
-        if (
-            settings["imported"] is None
-            and my_d.device_dict.get("hemt_physics", {}).get("transport_model") != "drift_diffusion_v1"
-            and (
-                "mobility_model" not in read["attributes"]
-                or "bandgap_narrowing" not in read["attributes"]
-            )
-        ):
+        if settings["imported"] is None and not _models_recorded(read):
             continue
         if not changed(read, my_d):
             return path.parent
     return None
+
+
+def _models_recorded(read):
+    """Whether a solved node says which mobility and bandgap narrowing models
+    it was solved with: a node solved before the solve took them from the
+    device does not."""
+    attributes = read.get("attributes", {})
+    return "mobility_model" in attributes and "bandgap_narrowing" in attributes
 
 
 def _raw_bgn_name(device):
@@ -181,9 +182,10 @@ def _raw_bgn_name(device):
 
 def point_name(settings, device, options=None):
     """The name of the point of the field under these settings: the bias
-    always, the bandgap narrowing when overridden away from the device's,
-    the flux when it is not the device's, the mode when it is not full, in
-    the order bandgap_narrowing, irradiation_flux, mode, voltage."""
+    and the field settings the experiment has of its own always, the
+    bandgap narrowing when overridden away from the device's, the flux when
+    it is not the device's, the mode when it is not full, in the order of
+    their keys."""
     eff_d = signal_device(_effective_device(options or {}, device))
     named = []
     if options is not None and "bandgap_narrowing" in options:
@@ -196,6 +198,7 @@ def point_name(settings, device, options=None):
     if settings["mode"] != "full":
         named.append(("mode", settings["mode"]))
     named.append(("voltage", settings["voltage"]))
+    named = sorted([*named, *settings.get("own", {}).items()], key=lambda item: item[0])
     return "_".join(f"{key}_{value:g}" if isinstance(value, (int, float)) else f"{key}_{value}" for key, value in named)
 
 
@@ -204,6 +207,7 @@ def _view(settings, device, folder, options=None):
     root = project_path("field")
     name = point_name(settings, device, options)
     values = {key: settings[key] for key in ("voltage", "irradiation_flux", "mode")}
+    values.update(settings.get("own", {}))
     if options is not None and "bandgap_narrowing" in options:
         eff_bgn = signal_device(_effective_device(options, device)).bandgap_narrowing
         if eff_bgn != _raw_bgn_name(device):
@@ -340,12 +344,6 @@ def _complete_import(kwargs):
     print(f"{kwargs['_run_path']}: the weighting field of {kwargs['input']} at {bias} V")
 
 
-def _own_solver(kwargs):
-    """Whether the device is solved by its own transport solver, a HEMT."""
-    physics = kwargs["_files"]["device"].get("hemt_physics", {})
-    return physics.get("transport_model") == "drift_diffusion_v1"
-
-
 def _empty_devsim():
     """devsim holds one device: emptied for the next part, with the linear
     solver it chose when it was loaded, which emptying forgets. With MKL that
@@ -402,7 +400,7 @@ def solve(kwargs):
             nodes.finish(part)
         elif kwargs["input"] is not None and not _weighting_written(folder, device, asked["voltage"]):
             _complete_import({**kwargs, "_run_path": str(folder)})
-        elif kwargs["input"] is not None or _own_solver(kwargs):
+        elif kwargs["input"] is not None:
             print(f"{folder}: already solved")
         else:
             _parts({**kwargs, "_run_path": str(folder)})
@@ -423,24 +421,6 @@ def _parts(kwargs):
     taken from a TCAD file."""
     if kwargs["input"] is not None:
         return _import(kwargs)
-    # Temporary: the HEMT solver is outside this command for now and is only
-    # passed through here; this goes when it is taken into the field solve.
-    if _own_solver(kwargs):
-        dropped = [
-            option
-            for option, asked in (
-                ("-cv", kwargs["cv"] is not None),
-                ("-wf", kwargs["wf"]),
-                ("-noise", kwargs["noise"]),
-            )
-            if asked
-        ]
-        print(
-            f"{kwargs['det_name']} is solved by its own transport solver: only its"
-            " DC sweep is run, without CV, weighting field or noise"
-            + (f"; {' '.join(dropped)} dropped" if dropped else "")
-        )
-        return _ramp_or_weighting({**kwargs, "noise": False}, cv=False, wf=False)
     if kwargs["umf"]:
         # Loading it makes UMFPACK the linear solver of devsim in this process,
         # where devsim would have taken MKL; without MKL devsim loads it itself.
@@ -480,8 +460,8 @@ def outdated(old, record):
     read from the device."""
     old_core = {key: value for key, value in old["options"].items() if key != "bandgap_narrowing"}
     rec_core = {key: value for key, value in record["options"].items() if key != "bandgap_narrowing"}
-    if old_core != rec_core:
-        return "another irradiation flux or another mode"
+    if differ := sorted(key for key in {*old_core, *rec_core} if old_core.get(key) != rec_core.get(key)):
+        return "other settings: " + ", ".join(differ)
     device = _effective_device(record["options"], record["files"]["device"])
     before = _effective_device(old["options"], old["files"]["device"])
     if device.get("field") != before.get("field"):
@@ -495,16 +475,8 @@ def outdated(old, record):
         if my_d.bandgap_narrowing != old_d.bandgap_narrowing:
             return "another bandgap_narrowing"
         return None  # nothing was solved yet
-    is_hemt = my_d.device_dict.get("hemt_physics", {}).get("transport_model") == "drift_diffusion_v1"
     is_imported = record.get("settings", {}).get("imported") is not None
-    if (
-        not is_hemt
-        and not is_imported
-        and (
-            "mobility_model" not in old["read"].get("attributes", {})
-            or "bandgap_narrowing" not in old["read"].get("attributes", {})
-        )
-    ):
+    if not is_imported and not _models_recorded(old["read"]):
         return "the field was solved before mobility_model or bandgap_narrowing was recorded"
     differing = changed(old["read"], my_d)
     return "the device has another " + ", ".join(differing) if differing else None
@@ -681,11 +653,12 @@ def _flux_of_run(my_d, options):
     return flux
 
 
-def ready(options, files):
+def ready(options, files, iv_only=False):
     """The node of the field a point of the chain takes, or None when
     `raser field` has to solve it: there is none under its settings for the
     device as it is, or the one there is has no field at the bias of the
-    point, or not the weighting field and the capacitances of every electrode."""
+    point, or, unless the point takes the field and its IV alone (`iv_only`),
+    not the weighting field and the capacitances of every electrode."""
     device = _effective_device(options, files["device"])
     asked = _settings(options, device)
     folder = find(asked, device)
@@ -693,7 +666,11 @@ def ready(options, files):
         return None
     solved = nodes.read(folder).get("solved", {})
     bias = float(asked["voltage"])
-    if bias not in solved.get("potential", []) or bias not in solved.get("weighting", []):
+    if bias not in solved.get("potential", []):
+        return None
+    if iv_only:
+        return folder
+    if bias not in solved.get("weighting", []):
         return None
     return folder if _weighting_written(folder, device, bias) else None
 
@@ -710,23 +687,27 @@ def folder_of(kwargs):
     return folder
 
 
-def stamp(options, files):
+def stamp(options, files, iv_only=False):
     """What tells one field a point takes from another: its node, or None
     when it is not ready."""
-    folder = ready(options, files)
+    folder = ready(options, files, iv_only)
     return None if folder is None else folder.name
 
 
-def start(kwargs, options, files):
+def start(kwargs, options, files, iv_only=False):
     """`raser field <device> -bias <bias of the point>` for a field that is
     not ready, at the flux of the point in a folder of its own when that is
-    not the device's; as jobs on the cluster when the command has -b."""
+    not the device's; as jobs on the cluster when the command has -b. With
+    `iv_only` the field and its IV alone, -iv; the field settings the
+    experiment has of its own, options["own"], are handed as one object."""
     device = _effective_device(options, files["device"])
     my_d = signal_device(device)
     if options.get("mode") is None:
         raise ValueError("config.json has no field.mode")
     # Every setting of the field is given: its config may hold none.
     words = ["field", device["det_name"], "-bias", str(my_d.voltage), "--mode", options["mode"]]
+    if iv_only:
+        words.append("-iv")
     parser = argparse.ArgumentParser(prog="raser")
     register(parser.add_subparsers(dest="_command"))
     field_kwargs = vars(parser.parse_args(words))
@@ -743,25 +724,46 @@ def start(kwargs, options, files):
     # in a folder of its own; the bias is -bias.
     for address in sorted(key for key in options if key.startswith("device.") and key != "device.bias.voltage"):
         overlay["scan"][address] = [options[address]]
+    own = options.get("own") or {}
+    if own:
+        overlay["set"]["own"] = own
     # jobs=1: each field is solved in a process of its own, as devsim holds
     # one device a process, and the command of the experiment never loads it.
     field_kwargs.update(
         batch=kwargs["batch"],
         mem=kwargs["mem"],
         jobs=1,
-        _argv=None if overlay["scan"] else words,
+        _argv=None if overlay["scan"] or own else words,
         _entry_command_prefix=("field",),
         overlay=overlay,
         # the command of the experiment, which the field job starts again when it is done
         _waiting=kwargs.get("_waiting"),
     )
-    extra = ", ".join(f"{key}={values[0]!r}" for key, values in overlay["scan"].items())
+    extra = ", ".join(
+        [*(f"{key}={values[0]!r}" for key, values in overlay["scan"].items()), *(f"{key}={value!r}" for key, value in own.items())]
+    )
     print("solving the field first: " + " ".join(["raser", *words]) + (f" ({extra})" if extra else ""))
     # The point is this experiment's, not one of the field's own scans.
     execute(WORKFLOW, field_kwargs, register=False)
 
 
-SHARED = Shared(ready=ready, start=start, stamp=stamp)
+def shared(own=(), iv_only=False):
+    """The field the points of an experiment take, shared by the experiments
+    of its device: `own` the bare names of the field settings only that
+    experiment has, which go into the settings of the node; `iv_only` when
+    it takes the field and its IV alone, without the weighting field."""
+
+    def mine(options):
+        return {**options, "own": {key: options[key] for key in own}}
+
+    return Shared(
+        ready=lambda options, files: ready(mine(options), files, iv_only),
+        start=lambda kwargs, options, files: start(kwargs, mine(options), files, iv_only),
+        stamp=lambda options, files: stamp(mine(options), files, iv_only),
+    )
+
+
+SHARED = shared()
 
 
 def register(subparsers):

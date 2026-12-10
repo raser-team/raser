@@ -237,8 +237,8 @@ def _home(kwargs, device):
     )
 
 
-def _tested_field():
-    """The field of the one device of an application, shared as field.SHARED
+def _tested_field(base=field.SHARED):
+    """The field of the one device of an application, shared as `base`
     is: found and solved in the project of that device, work/<device> when
     the device is one of the examples and the command runs outside them."""
 
@@ -249,34 +249,44 @@ def _tested_field():
 
     def ready(options, files):
         with project(files):
-            return field.SHARED.ready(options, files)
+            return base.ready(options, files)
 
     def start(kwargs, options, files):
         with project(files):
-            field.SHARED.start(kwargs, options, files)
+            base.start(kwargs, options, files)
 
     def stamp(options, files):
         with project(files):
-            return field.SHARED.stamp(options, files)
+            return base.stamp(options, files)
 
     return Shared(ready=ready, start=start, stamp=stamp)
 
 
-def _field(kwargs, device=None, name=None):
+def _field(kwargs, device=None, name=None, shared=None):
     """The field the currents take: found, not solved. A command of the
     chain solves it before the jobs start."""
     kwargs = _of(kwargs, device, name)
-    shared = (
-        _shared_field(device, name)
-        if device is not None
-        else (_tested_field() if kwargs.get("_application") else field.SHARED)
-    )
+    if shared is None:
+        shared = (
+            _shared_field(device, name)
+            if device is not None
+            else (_tested_field() if kwargs.get("_application") else field.SHARED)
+        )
     folder = shared.ready(kwargs, kwargs["_files"])
     if folder is None:
         raise FileNotFoundError(
             f"no field of {kwargs['det_name']} ready for this run: solve it with `raser field {kwargs['det_name']}`"
         )
     return {"field": str(folder)}
+
+
+def field_only(keys, own):
+    """The one slice of an application that runs the field of its device
+    alone: `keys` its settings, `own` those of them under field. that only
+    it has, which go into the node of the field. The field is solved up to
+    its bias with its IV, without the weighting field."""
+    shared = _tested_field(field.shared(own=tuple(key.split(".", 1)[1] for key in own), iv_only=True))
+    return Slice("field", partial(_field, shared=shared), keys=keys, shared=shared, needs=())
 
 
 def _currents(kwargs, device=None, position=None, name=None, detector=None):

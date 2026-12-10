@@ -196,7 +196,7 @@ def test_a_node_is_the_field_of_the_solver_settings_it_was_solved_with(project: 
 
 # Deliberate change: find without the rule for the DEVSIM nodes that did not
 # note the mobility model (the `"mobility_model" not in read["attributes"]`
-# test left out), or with it for TCAD imports or the HEMT transport solve too.
+# test left out), or with it for TCAD imports too.
 def test_a_devsim_node_is_the_field_of_the_mobility_model_it_was_solved_with(project: Path) -> None:
     selberherr = _device()
     reggiani = {**selberherr, "mobility_model": "Reggiani"}
@@ -220,12 +220,14 @@ def test_a_devsim_node_is_the_field_of_the_mobility_model_it_was_solved_with(pro
     tcad = nodes.finish(part)
     assert field.find(imported, selberherr) == tcad
 
-    # nor does the HEMT transport solve
+    # a HEMT transport node is no exception: one that did not note them is not taken
     hemt = device_json("AlGaN_GaN_HEMT_TRANSPORT_V1")
     reading = Reading(Detector(hemt["det_name"], hemt))
     reading.device_dict.get("hemt_physics", {}).get("transport_model")
     reading.device_dict.get("field", {}).get("solver")
-    assert "mobility_model" not in reading.read["attributes"]
+    _node(project, hemt, read=json.loads(json.dumps(reading.read)))
+    assert field.find(_settings(hemt), hemt) is None
+    reading.mobility_model, reading.bandgap_narrowing
     hemt_node = _node(project, hemt, read=reading.read)
     assert field.find(_settings(hemt), hemt) == hemt_node
 
@@ -597,3 +599,63 @@ def test_the_view_of_an_experiment_links_the_field_node_of_each_point_and_names_
         point = f"voltage_{voltage}"
         assert (root / "points" / point / "field").resolve() == fields[voltage].resolve()
         assert table[point]["nodes"]["field"] == fields[voltage].name
+
+
+# Deliberate change: _settings leaving the field settings of the experiment's
+# own out of the node, or point_name and _view leaving them out of the point.
+def test_the_field_settings_an_experiment_has_of_its_own_make_nodes_and_points_of_their_own(
+    project: Path, solved: dict[str, list[Any]]
+) -> None:
+    device = _device()
+    for drain in (1.0, 5.0):
+        field.solve({**_parsed(device, "-bias", "200"), "own": {"drain_bias": drain}})
+    field.solve(_parsed(device, "-bias", "200"))
+
+    points = project / "field" / "points"
+    names = sorted(path.name for path in points.iterdir())
+    assert names == [
+        "drain_bias_1_voltage_200",
+        "drain_bias_5_voltage_200",
+        "voltage_200",
+    ]
+    assert len({(points / name).resolve() for name in names}) == 3
+    table = json.loads((project / "field" / "points.json").read_text())
+    assert table["drain_bias_5_voltage_200"]["values"] == {
+        "voltage": 200,
+        "irradiation_flux": 0,
+        "mode": "full",
+        "drain_bias": 5,
+    }
+    assert table["voltage_200"]["values"] == {
+        "voltage": 200,
+        "irradiation_flux": 0,
+        "mode": "full",
+    }
+
+
+# Deliberate change: the shared field of an experiment that takes the field
+# and its IV alone asking for the weighting field too, or leaving its own
+# settings out when it looks for the node.
+def test_the_field_an_experiment_takes_alone_is_ready_with_the_potential_at_its_bias(
+    project: Path, solved: dict[str, list[Any]]
+) -> None:
+    device = _device()
+    for drain in (1.0, 5.0):
+        field.solve({**_parsed(device, "-bias", "200"), "own": {"drain_bias": drain}})
+    folder = (project / "field" / "points" / "drain_bias_5_voltage_200").resolve()
+    record = nodes.read(folder)
+    (folder / "node.json").write_text(
+        json.dumps({**record, "solved": {"potential": [0.0, 200.0]}})
+    )
+
+    alone = field.shared(own=("drain_bias",), iv_only=True)
+    assert (
+        alone.ready({"mode": "full", "drain_bias": 5.0}, {"device": device}) == folder
+    )
+    assert alone.ready({"mode": "full", "drain_bias": 1.0}, {"device": device}) is None
+    assert (
+        field.shared(own=("drain_bias",)).ready(
+            {"mode": "full", "drain_bias": 5.0}, {"device": device}
+        )
+        is None
+    )

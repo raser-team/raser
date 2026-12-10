@@ -6,7 +6,7 @@
 
 ### 实验类、project 与目录布局
 
-每个测试或应用是一个继承 `raser` 实验基类的 Python 类，在类中写明它由哪些环节组成、有哪些器件、各器件是什么角色（如被测器件、参考器件）；类里不写设置的取值，取值只来自 `config.json`，代码不留默认值，缺了要用的键就报错并指出缺的“段.键”。命令行传入的器件替换被测器件（例如 `telescope` 默认以 `TAICHU3` 为参考层、中间放两块被测器件，命令行传入的器件把这两块都换掉）。官方测试类位于 `raser_bench` 包（`signal`、`timeres`、`tct`、`telescope`），输出放在器件的 project 下，即 `work/<器件>/<测试>/`；官方应用类位于 `raser_app` 包（`bmos`、`cflm`、`hbf`、`pimg`），输出放在 `work/<应用>/` 下，器件本身可以作为扫描轴（支持多个器件轴）以对比不同器件的结果。用户自定义的测试或应用同样写成继承实验基类的 Python 类，放在自有包里、在 `pyproject.toml` 的 `[project.entry-points."raser.experiments"]` 下登记，或放在 project 根下的 `*.py` 里由程序自动发现，按名字注册，写法见[架构总纲](../architecture.md#实验是-python-类)。环节名（`field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis`）和它们的短命令（`fld`、`dep`、`cur`、`rdo`、`digi`、`trig`、`reco`、`ana`）、`status`、`new`、`model`、`device` 是保留字，实验文件夹不使用这些名字。
+每个测试或应用是一个继承 `raser` 实验基类的 Python 类，在类中写明它由哪些环节组成、有哪些器件、各器件是什么角色（如被测器件、参考器件）；类里不写设置的取值，取值只来自 `config.json`，代码不留默认值，缺了要用的键就报错并指出缺的“段.键”。命令行传入的器件替换被测器件（例如 `telescope` 默认以 `TAICHU3` 为参考层、中间放两块被测器件，命令行传入的器件把这两块都换掉）。官方测试类位于 `raser_bench` 包（`signal`、`timeres`、`tct`、`telescope`），输出放在器件的 project 下，即 `work/<器件>/<测试>/`；官方应用类位于 `raser_app` 包（`bmos`、`cflm`、`hbf`、`hemt`、`pimg`），输出放在 `work/<应用>/` 下，器件本身可以作为扫描轴（支持多个器件轴）以对比不同器件的结果。用户自定义的测试或应用同样写成继承实验基类的 Python 类，放在自有包里、在 `pyproject.toml` 的 `[project.entry-points."raser.experiments"]` 下登记，或放在 project 根下的 `*.py` 里由程序自动发现，按名字注册，写法见[架构总纲](../architecture.md#实验是-python-类)。环节名（`field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis`）和它们的短命令（`fld`、`dep`、`cur`、`rdo`、`digi`、`trig`、`reco`、`ana`）、`status`、`new`、`model`、`device` 是保留字，实验文件夹不使用这些名字。
 
 `work/` 下的一个器件文件夹或一个应用文件夹构成一个 project；`examples/` 中的每个示例也是一个配好完整 `config.json` 的 project（如 `examples/HPK-Si-PiN/`、`examples/bmos/`）。示例可在 `examples/` 里就地运行，结果存在示例自己的 project 里；要保留示例原样，先用 `raser new --from` 复制一份，再改副本的 `config.json`。实验命令给的是名字时（例如 `raser signal HPK-Si-PiN`、`raser bmos`），先找 `work/<名字>/`，再找 `examples/<名字>/`，最后找当前文件夹下的 `./<名字>/`；三处都没有时报错退出。使用 `raser new --from <示例> <路径>` 可将 `examples/<示例>` 整个复制为新 project，配置完整，之后与示例各自独立：
 
@@ -22,7 +22,7 @@ raser signal my-PiN
 | 路径 | 内容 |
 | --- | --- |
 | `<器件 project>/field/nodes/<节点号>/` | 该器件的场节点（含电场、权重场、IV/CV、器件参数电路图及 `node.json`），被这块器件的各个实验共用 |
-| `<器件 project>/field/points.json`、`<器件 project>/field/points/<点名>` | 场的参数表和视图：每个点的偏压、辐照注量、场模式和节点号，`points/<点名>` 是指向 `../nodes/<节点号>` 的软链接 |
+| `<器件 project>/field/points.json`、`<器件 project>/field/points/<点名>` | 场的参数表和视图：每个点的偏压、辐照注量、场模式、实验自带的场设置和节点号，`points/<点名>` 是指向 `../nodes/<节点号>` 的软链接 |
 | `<实验>/config.json` | 分段配置文件，写全本次运行用到的设置，按 `field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis` 八个环节分段 |
 | `<实验>/points.json` | 参数表，每次运行时从 `config.json` 算出，一行一个扫描点，记录各扫描轴的取值以及每个环节用的节点号；`raser status` 打印这张表 |
 | `<实验>/nodes/<环节>/<节点号>/` | 环节节点文件夹，存放这一环节在该组输入下写出的文件、本环节图像和一份 `node.json`；`deposit` 到 `reconstruction` 每个作业一个节点，`analysis` 每个扫描点一个节点 |
@@ -50,7 +50,7 @@ raser signal my-PiN   # config.json 中 field.voltage 写 100
 raser signal my-PiN   # config.json 中 field.voltage 写 [100, 200]
 ```
 
-每次运行时，程序从 `config.json` 算出 `points.json`，并在 `points/<点名>/` 下更新软链接视图。点名按扫描轴的取值命名（如 `voltage_100`、`voltage_200`），作为给人查看的入口；修改设置或增加扫描轴后，点名可能不变，但软链接指向的节点会随之更新，使参数与结果始终通过指纹严格对应。
+每次运行时，程序从 `config.json` 算出 `points.json`，并在 `points/<点名>/` 下更新软链接视图。点名按扫描轴的取值命名（如 `voltage_100`、`voltage_200`），作为给人查看的入口；修改设置或增加扫描轴后，点名可能不变，但软链接指向的节点会随之更新，使参数与结果始终通过指纹严格对应。扫描或设定的取值要能写成文件夹名，只用字母、数字和 `._+-`；别的命令为自己补算时交来的对象取值（如实验自带的场设置）不起文件夹名，不受此限。
 
 `config.json` 里一个键只有一个位置：把单值改成列表即开始扫描，把扫描着的键改回单个值，扫描就结束。
 

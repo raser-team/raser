@@ -1,18 +1,25 @@
 from __future__ import annotations
 
 import copy
+import csv
+import json
 
 import pytest
 
-from raser.core.device.build_device import device_json
+from raser.core.device import build_device
+from raser.core.device.build_device import Detector, device_json
 from raser.core.field import solver_section
 from raser.core.field import hemt_solver_2d_transport_v1
+from raser.core.field.reading import changed
+from raser.core.field.hemt_plots import interface_sheet_density
 from raser.lifecycle.nodes import node_of
 
 pytestmark = pytest.mark.devsim
 
 DEVICE = "AlGaN_GaN_HEMT_TRANSPORT_V1"
 SETTINGS = {"voltage": 0.0, "irradiation_flux": 0.0, "mode": "full"}
+# The transfer sweep `raser hemt` gives the field, in V.
+SWEEP = {"drain_bias": 0.05, "gate_start": -3.0, "gate_stop": 1.0, "gate_step": 0.25}
 
 
 def _kwargs(device: str, **more) -> dict:
@@ -23,27 +30,21 @@ def _kwargs(device: str, **more) -> dict:
         "noise": False,
         "irradiation_flux": None,
         "bias": None,
+        "own": SWEEP,
         **more,
     }
 
 
 def _node_number(device_dict: dict) -> str:
     kwargs = _kwargs(DEVICE, _files={"device": device_dict})
-    return node_of({"settings": SETTINGS, "read": solver_section.read_of(kwargs)["read"]})
+    return node_of(
+        {"settings": SETTINGS, "read": solver_section.read_of(kwargs)["read"]}
+    )
 
 
-def test_a_different_gate_start_voltage_gives_a_different_node(tmp_path, monkeypatch) -> None:
-    monkeypatch.chdir(tmp_path)
-    before = copy.deepcopy(device_json(DEVICE))
-    after = copy.deepcopy(device_json(DEVICE))
-
-    # gate_start_V is where the transfer sweep starts, so the solved field is another one.
-    after["hemt_physics"]["transport_v1"]["gate_start_V"] = -6.0
-
-    assert _node_number(after) != _node_number(before)
-
-
-def test_a_different_al_mole_fraction_gives_a_different_node(tmp_path, monkeypatch) -> None:
+def test_a_different_al_mole_fraction_gives_a_different_node(
+    tmp_path, monkeypatch
+) -> None:
     monkeypatch.chdir(tmp_path)
     before = copy.deepcopy(device_json(DEVICE))
     after = copy.deepcopy(device_json(DEVICE))
@@ -65,7 +66,9 @@ def test_a_key_the_solve_does_not_read_leaves_the_node(tmp_path, monkeypatch) ->
     assert _node_number(after) == _node_number(before)
 
 
-def test_a_frequency_the_hemt_does_not_read_leaves_the_node(tmp_path, monkeypatch) -> None:
+def test_a_frequency_the_hemt_does_not_read_leaves_the_node(
+    tmp_path, monkeypatch
+) -> None:
     monkeypatch.chdir(tmp_path)
     before = copy.deepcopy(device_json(DEVICE))
     after = copy.deepcopy(device_json(DEVICE))
@@ -76,7 +79,48 @@ def test_a_frequency_the_hemt_does_not_read_leaves_the_node(tmp_path, monkeypatc
     assert _node_number(after) == _node_number(before)
 
 
-def test_a_hemt_solve_that_reads_more_than_its_build_is_an_error(tmp_path, monkeypatch) -> None:
+def test_material_values_the_model_gives_otherwise_put_the_field_out_of_date(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    kwargs = _kwargs(DEVICE, _files={"device": device_json(DEVICE)})
+    read = solver_section.read_of(kwargs)["read"]
+    assert changed(read, Detector(DEVICE, device_json(DEVICE))) == []
+
+    # The same device file, with core/model giving GaN another permittivity.
+    model = build_device.resolve_hemt_material_values
+
+    def other_model(device_dict):
+        temperature, values = model(device_dict)
+        return temperature, {**values, "eps_GaN": values["eps_GaN"] + 0.1}
+
+    monkeypatch.setattr(build_device, "resolve_hemt_material_values", other_model)
+
+    assert changed(read, Detector(DEVICE, device_json(DEVICE))) == ["material_values"]
+
+
+def test_a_region_value_the_model_gives_otherwise_puts_the_field_out_of_date(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    kwargs = _kwargs(DEVICE, _files={"device": device_json(DEVICE)})
+    read = solver_section.read_of(kwargs)["read"]
+
+    # The same material values, with core/model deriving another GaN N_c from them.
+    region = build_device.hemt_region_parameters
+
+    def other_region(temperature, material, values):
+        result = region(temperature, material, values)
+        return {**result, "N_c": result["N_c"] * 1.01} if material == "GaN" else result
+
+    monkeypatch.setattr(build_device, "hemt_region_parameters", other_region)
+
+    assert changed(read, Detector(DEVICE, device_json(DEVICE))) == ["material_values"]
+
+
+def test_a_hemt_solve_that_reads_more_than_its_build_is_an_error(
+    tmp_path, monkeypatch
+) -> None:
     monkeypatch.chdir(tmp_path)
 
     def stub(detector, kwargs, paras):
@@ -96,9 +140,10 @@ def test_a_hemt_solve_that_reads_more_than_its_build_is_an_error(tmp_path, monke
         )
 
 
-def test_the_hemt_solve_records_its_node_and_keeps_its_read_set(tmp_path, monkeypatch) -> None:
+def test_the_hemt_solve_turns_its_contact_currents_into_the_transfer_curve(
+    tmp_path, monkeypatch
+) -> None:
     import devsim
-    import json
 
     monkeypatch.chdir(tmp_path)
     device = copy.deepcopy(device_json(DEVICE))
@@ -110,19 +155,31 @@ def test_the_hemt_solve_records_its_node_and_keeps_its_read_set(tmp_path, monkey
             "drain_ramp_steps": 1,
             "gate_ramp_steps": 1,
             "polarization_ramp_steps": 1,
-            "gate_start_V": -0.5,
-            "gate_stop_V": 0.5,
-            "gate_step_V": 0.5,
         }
     )
-    monkeypatch.setattr(hemt_solver_2d_transport_v1, "_solve", lambda *args, **kwargs: None)
     monkeypatch.setattr(
-        hemt_solver_2d_transport_v1, "_contact_current", lambda device, contact: 1e-3
+        hemt_solver_2d_transport_v1, "_solve", lambda *args, **kwargs: None
     )
-    monkeypatch.setattr(hemt_solver_2d_transport_v1, "_plot_transfer", lambda *args, **kwargs: None)
+    # The drain current at Vg = -0.5, 0, 0.5 V in A/cm, the source current
+    # opposite: 0.25, 0.75 and 1.25 mA/mm, crossing 1 mA/mm at Vg = 0.25 V
+    # with a slope of 1 mA/mm per V.
+    currents = {
+        "drain": iter([2.5e-3, 7.5e-3, 12.5e-3]),
+        "source": iter([-2.5e-3, -7.5e-3, -12.5e-3]),
+    }
+    monkeypatch.setattr(
+        hemt_solver_2d_transport_v1,
+        "_contact_current",
+        lambda device, contact: next(currents[contact]),
+    )
 
+    sweep = {"drain_bias": 0.05, "gate_start": -0.5, "gate_stop": 0.5, "gate_step": 0.5}
     kwargs = _kwargs(
-        DEVICE, _files={"device": device}, _field_directory=str(tmp_path)
+        DEVICE,
+        bias=0.0,
+        own=sweep,
+        _files={"device": device},
+        _field_directory=str(tmp_path),
     )
     try:
         summary = solver_section.main(kwargs)
@@ -133,11 +190,50 @@ def test_the_hemt_solve_records_its_node_and_keeps_its_read_set(tmp_path, monkey
             devsim.delete_mesh(mesh=DEVICE)
 
     assert summary["status"] == "COMPLETED_EXPLORATORY_TRANSPORT_SWEEP"
+    with (tmp_path / "HEMT_TRANSPORT_IdVg.csv").open(encoding="utf-8") as table:
+        rows = list(csv.DictReader(table))
+    assert [float(row["Vg_V"]) for row in rows] == [-0.5, 0.0, 0.5]
+    assert [float(row["Id_mA_per_mm"]) for row in rows] == pytest.approx(
+        [0.25, 0.75, 1.25], rel=1e-12, abs=0
+    )
+    assert [float(row["source_drain_current_mismatch_relative"]) for row in rows] == [
+        0.0,
+        0.0,
+        0.0,
+    ]
+    assert summary["threshold_constant_current_1mA_per_mm_V"] == pytest.approx(
+        0.25, rel=1e-12, abs=0
+    )
+    assert summary["peak_gm_mS_per_mm"] == pytest.approx(1.0, rel=1e-12, abs=0)
+    assert summary["number_of_gate_points"] == 3
     record = json.loads((tmp_path / "node.json").read_text(encoding="utf-8"))
     assert list(record["axes"]) == ["z", "x"]
-    assert "solved" not in record
+    assert record["solved"] == {"potential": [0.0]}
     assert "frequency" not in record["read"]["keys"]
     assert record["read"]["keys"]["parameter"] == ["absent"]
-    assert (tmp_path / "HEMT_TRANSPORT_IdVg.csv").is_file()
-    assert (tmp_path / "HEMT_TRANSPORT_summary.json").is_file()
 
+    assert (tmp_path / "HEMT_TRANSPORT_2DEG_sheet_density.csv").is_file()
+    for stem in (
+        "IdVg",
+        "electron_density_2D",
+        "2DEG_profile",
+        "2DEG_interface_zoom",
+        "2DEG_sheet_density",
+    ):
+        for extension in ("png", "pdf"):
+            plot = tmp_path / f"HEMT_TRANSPORT_{stem}.{extension}"
+            assert plot.stat().st_size > 0
+
+
+def test_sheet_density_groups_nearby_mesh_coordinates_and_omits_shallow_columns():
+    def sample(x, y, n):
+        return {"region": "GaN_buffer", "x_um": x, "y_nm": y, "electrons_cm3": n}
+
+    shallow = [sample(2.5, 20, 3e18), sample(2.5 + 5e-9, 80, 1e18)]
+    profile = [*shallow, sample(2.5 + 8e-9, 500, 1e18)]
+    result = interface_sheet_density(profile, interface_nm=20)
+    assert result == [
+        {"x_um": 2.5, "background_cm3": 1e18, "sheet_density_cm-2": pytest.approx(6e12)}
+    ]
+
+    assert interface_sheet_density(shallow, interface_nm=20) == []

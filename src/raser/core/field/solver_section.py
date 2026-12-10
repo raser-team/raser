@@ -32,6 +32,7 @@ from .create_parameter import create_parameter
 from . import save_milestone
 from . import loop_section
 from . import hemt_solver_2d_transport_v1
+from .hemt_sweep import sweep_settings
 from . import physics_drift_diffusion
 from .assets import field_pickle_path
 from .assets import weighting_contacts
@@ -214,6 +215,8 @@ def build(kwargs, write=True):
     if MyDetector.device_dict.get("hemt_physics", {}).get("transport_model") == "drift_diffusion_v1":
         # What the HEMT solve reads from the device is read here as well,
         # so that all of it is noted before the solve starts.
+        # The transfer sweep is that of `raser hemt`: told before anything is built.
+        sweep_settings(kwargs.get("own") or {})
         hp = MyDetector.device_dict["hemt_physics"]
         for key in ("transport_v1", "al_mole_fraction", "ga_face", "pseudomorphic_barrier",
                     "polarization_parameter_set", "band_parameter_set", "polarization_spread_nm"):
@@ -229,8 +232,14 @@ def build(kwargs, write=True):
         "parameter" in MyDetector.device_dict
         MyDetector.dimension, MyDetector.temperature, MyDetector.device, MyDetector.region
         MyDetector.p_x, MyDetector.det_name
+        MyDetector.material_values, MyDetector.mobility_model, MyDetector.bandgap_narrowing
         mesh_axes(MyDetector)
         return SimpleNamespace(MyDetector=MyDetector, paras=paras, hemt=True)
+    if kwargs.get("own"):
+        raise ValueError(
+            f"{simname}: its field is solved by DEVSIM, which takes no field settings of an experiment's own, "
+            f"as {', '.join(sorted(kwargs['own']))}"
+        )
     if "frequency" in MyDetector.device_dict:
         paras["frequency"] = float(MyDetector.device_dict["frequency"])
     device = MyDetector.device
@@ -383,6 +392,7 @@ def main(kwargs):
             save_milestone.save_record(
                 str(folder), axes=mesh_axes(MyDetector), read=MyDetector.read
             )
+            save_milestone.save_solved(str(folder), "potential", kwargs["bias"])
         return result
     is_cv, is_wf, is_noise = built.is_cv, built.is_wf, built.is_noise
     v_goal, irradiation_flux = built.v_goal, built.irradiation_flux

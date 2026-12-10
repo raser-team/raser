@@ -29,7 +29,10 @@ from . import model_create
 from .create_mesh import DevsimMesh
 from .create_mesh import validate_hemt_doping
 from .create_parameter import create_parameter
-from .hemt_material_params import resolve_hemt_material_values
+from .hemt_plots import interface_sheet_density
+from .hemt_plots import plot_transport
+from .hemt_sweep import gate_voltages
+from .hemt_sweep import sweep_settings
 
 Q = ELEMENTARY_CHARGE_C
 KB = BOLTZMANN_J_PER_K
@@ -200,17 +203,6 @@ def _create_region_models(device, region, material, ef, mobility, cfg, interface
     )
 
 
-def _inclusive_range(start, stop, step):
-    start, stop, step = float(start), float(stop), abs(float(step))
-    if step <= 0 or stop < start:
-        raise ValueError("Invalid gate sweep range/step")
-    count = int(math.floor((stop - start) / step + 1e-10))
-    values = [round(start + i * step, 10) for i in range(count + 1)]
-    if not values or abs(values[-1] - stop) > 1e-8:
-        values.append(stop)
-    return values
-
-
 def _contact_current(device, contact):
     return float(devsim.get_contact_current(
         device=device, contact=contact, equation="ElectronContinuityEquation"
@@ -224,11 +216,11 @@ def _current_balance(source_current, drain_current):
     return abs(a - b) / max(a, b, 1e-30)
 
 
-def _save_csv(path, rows):
-    if not rows:
+def _save_csv(path, rows, fieldnames=None):
+    if not rows and fieldnames is None:
         return
     with Path(path).open("w", newline="", encoding="utf-8") as fp:
-        writer = csv.DictWriter(fp, fieldnames=list(rows[0].keys()))
+        writer = csv.DictWriter(fp, fieldnames=fieldnames if fieldnames is not None else list(rows[0]))
         writer.writeheader()
         writer.writerows(rows)
 
@@ -293,27 +285,6 @@ def _extract_metrics(rows):
     }
 
 
-def _plot_transfer(path, rows):
-    try:
-        import matplotlib
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
-    except Exception as exc:
-        print(f"[HEMT-TRANSPORT] matplotlib unavailable; CSV is saved ({exc})", flush=True)
-        return
-    data = sorted(rows, key=lambda r: r["Vg_V"])
-    fig, ax = plt.subplots(figsize=(7.2, 4.8))
-    ax.plot([r["Vg_V"] for r in data], [r["Id_mA_per_mm"] for r in data], "o-", ms=3)
-    ax.set_xlabel("Gate voltage Vg (V)")
-    ax.set_ylabel("Drain current |Id| (mA/mm)")
-    ax.set_title("AlGaN/GaN HEMT: exploratory DC transfer curve")
-    ax.grid(True, alpha=0.3)
-    fig.tight_layout()
-    fig.savefig(Path(path) / "HEMT_TRANSPORT_IdVg.png", dpi=180)
-    fig.savefig(Path(path) / "HEMT_TRANSPORT_IdVg.pdf")
-    plt.close(fig)
-
-
 def run_hemt_transport(detector, kwargs, paras):
     """Entry point selected only by hemt_physics.transport_model."""
     raw = detector.device_dict
@@ -328,7 +299,6 @@ def run_hemt_transport(detector, kwargs, paras):
     if "doping" not in raw:
         raise KeyError("doping")
     validate_hemt_doping(raw["doping"])
-    resolve_hemt_material_values(raw)
     if not hp["ga_face"] or not hp["pseudomorphic_barrier"]:
         raise NotImplementedError("HEMT_TRANSPORT_V1 currently assumes a Ga-face pseudomorphic barrier")
     if "2D_mesh" not in raw.get("mesh", {}):
@@ -336,7 +306,12 @@ def run_hemt_transport(detector, kwargs, paras):
     if hp.get("transport_model") != "drift_diffusion_v1":
         raise ValueError("Select hemt_physics.transport_model='drift_diffusion_v1'")
     if kwargs.get("bias") not in (None, 0, 0.0):
-        raise ValueError("Use bias=0 for the RASER launcher; drain bias is set in hemt_physics.transport_v1")
+        raise ValueError("Use bias=0 for the RASER launcher; drain bias is set in the app field.drain_bias")
+
+    sweep = sweep_settings(kwargs.get("own") or {})
+    vds_target = sweep["drain_bias"]
+    vg_start, vg_stop, vg_step = (sweep[key] for key in ("gate_start", "gate_stop", "gate_step"))
+    vg_grid = gate_voltages(sweep)
 
     folder = kwargs.get("_field_directory")
     if not folder:
@@ -458,9 +433,6 @@ def run_hemt_transport(detector, kwargs, paras):
         devsim.set_parameter(device=device, region=GAN, name="HEMT_PolScale", value=i / pol_steps)
         _solve(device, solve_cfg, f"polarization ramp {i}/{pol_steps}")
 
-    vds_target = float(cfg.get("drain_bias_V", 0.05))
-    if vds_target < 0 or vds_target > 0.2:
-        raise ValueError("Initial transport branch restricts drain_bias_V to 0..0.2 V")
     vds_steps = max(1, int(cfg.get("drain_ramp_steps", 5)))
     for i in range(1, vds_steps + 1):
         vds = vds_target * i / vds_steps
@@ -470,12 +442,6 @@ def run_hemt_transport(detector, kwargs, paras):
         _set_device_parameter(device, "HT1_drain_FnBias", ef - vds)
         _solve(device, solve_cfg, f"drain bias ramp {i}/{vds_steps}, Vds={vds:.6g} V")
 
-    vg_start = float(cfg.get("gate_start_V", -3.0))
-    vg_stop = float(cfg.get("gate_stop_V", 1.0))
-    vg_step = float(cfg.get("gate_step_V", 0.25))
-    vg_grid = _inclusive_range(vg_start, vg_stop, vg_step)
-    if vg_start > 0 or vg_stop < 0 or not any(abs(v) < 1e-8 for v in vg_grid):
-        raise ValueError("Gate sweep must include Vg=0 and span from a non-positive to a non-negative value")
     # Ramp from Vg=0 to the negative sweep start first.
     # Then sweep monotonically from Vg_start to Vg_stop.
     # This avoids jumping directly from -3 V to +0.25 V.
@@ -519,7 +485,14 @@ def run_hemt_transport(detector, kwargs, paras):
     profiles = _snapshot(device)
     _save_csv(folder / "HEMT_TRANSPORT_final_profile.csv", profiles)
     devsim.write_devices(file=str(folder / "HEMT_TRANSPORT_final.devsim"), type="devsim")
-    _plot_transfer(folder, transfer_sorted)
+    interface_nm = interface_y_cm * 1e7
+    sheet = interface_sheet_density(profiles, interface_nm)
+    _save_csv(
+        folder / "HEMT_TRANSPORT_2DEG_sheet_density.csv",
+        sheet,
+        ("x_um", "background_cm3", "sheet_density_cm-2"),
+    )
+    plot_transport(folder, transfer_sorted, profiles, interface_nm, sheet)
     metrics = _extract_metrics(transfer_sorted)
 
     limitations = [
