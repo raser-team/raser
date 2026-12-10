@@ -699,8 +699,10 @@ def complete_points(root, generation=None, pieces=None) -> list[str]:
             mine = pieces
         # a list over the jobs for the slices run job by job; one node, as of a field, is no job
         by_job = {piece: listed for piece, listed in row["nodes"].items() if isinstance(listed, list)}
-        # a point of shared slices only, as of an app of a field, has no job: it is whole once they are
-        whole = bool(by_job) or _finished(mine, {})
+        # a point of shared slices only, as of an app of a field, has no job: it is whole once they are;
+        # a shared slice the table does not list was not made when the table was written
+        ready = all(piece.name in row["nodes"] for piece in mine if piece.shared is not None)
+        whole = ready and (bool(by_job) or _finished(mine, {}))
         for index in range(max(map(len, by_job.values()), default=0)):
             places = {piece: nodes.node_dir(root, stage_of(piece), listed[index]) for piece, listed in by_job.items()}
             states = {

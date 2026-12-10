@@ -608,6 +608,45 @@ def test_on_the_cluster_a_record_of_another_generation_goes_and_the_job_is_submi
     assert {record["generation"] for record in _records(folder).values()} == {generation}
 
 
+def test_an_app_of_a_field_is_published_once_its_field_is_made_and_not_before(
+    cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    made: dict[str, Path | None] = {"field": tmp_path / "work" / "field" / "nodes" / "old"}
+    shared = Shared(
+        ready=lambda options, files: made["field"],
+        start=lambda kwargs, options, files: None,  # on the cluster: the job of the app waits for it
+        stamp=lambda options, files: None if made["field"] is None else made["field"].name,
+    )
+    app = Workflow(name="toy", slices=(Slice("field", lambda options: None, shared=shared),), device=False, seeds=False)
+    folder, points = tmp_path / "toy" / "runs" / "default", tmp_path / "toy" / "points"
+    argv = ["-b", "toy"]
+    for place in ("old", "new"):
+        (tmp_path / "work" / "field" / "nodes" / place).mkdir(parents=True)
+    execute(app, _kwargs(jobs=None, seed=None, batch=False, _argv=["toy"]))  # an older run, published
+    older = os.readlink(points / "latest")
+
+    # the field of the new settings is not there: it is solved on the cluster first
+    made["field"] = None
+    execute(app, _kwargs(jobs=None, seed=None, _argv=argv))
+    generation = json.loads((folder / "run.json").read_text())["generation"]
+    assert generation != older and cluster["submitted"] == []
+    assert workflow.complete_points(tmp_path / "toy", generation, pieces=app.slices) == []
+    assert os.readlink(points / "latest") == older
+
+    # the field is made; its job starts the command again in the generation
+    made["field"] = tmp_path / "work" / "field" / "nodes" / "new"
+    monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
+    monkeypatch.setattr(workflow.subprocess, "run", lambda words, **kwargs: None)
+    execute(app, _kwargs(jobs=None, seed=None, generation=generation, _argv=argv))
+    assert cluster["submitted"] == ["0"]
+    workflow._run_job(app, {"job_dir": str(folder), "job_index": 0, "generation": generation})
+
+    assert workflow._done(folder, 0).is_file()
+    assert os.readlink(points / "latest") == generation
+    assert json.loads((tmp_path / "toy" / "points.json").read_text())["default"]["nodes"] == {"field": "new"}
+    assert (points / "latest" / "default" / "field").resolve() == made["field"]
+
+
 def test_a_queued_job_without_a_generation_does_nothing_in_a_run_of_generations(
     cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
