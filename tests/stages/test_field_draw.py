@@ -134,7 +134,7 @@ def _write_minimal_3d_gmsh_device(tmp_path: Path) -> Path:
 
 def _node_count(device):
     """The number of nodes devsim gives the mesh of a device."""
-    DevsimMesh(device, {"weightfield": False, "ac-weightfield": False}).mesh_define(write=False)
+    DevsimMesh(device, {"weightfield": False}).mesh_define(write=False)
     try:
         return len(
             devsim.get_node_model_values(
@@ -575,7 +575,7 @@ def test_mesh_of_cleans_up_devsim_when_doping_fails(tmp_path: Path) -> None:
 
 def test_mesh_of_preserves_preexisting_devsim_device_and_mesh() -> None:
     device = Detector("HPK-Si-PiN")
-    DevsimMesh(device, {"weightfield": False, "ac-weightfield": False}).mesh_define(
+    DevsimMesh(device, {"weightfield": False}).mesh_define(
         write=False
     )
     try:

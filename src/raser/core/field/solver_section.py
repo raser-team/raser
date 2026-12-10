@@ -127,7 +127,6 @@ def _legacy_solver_parameters(configuration, *, weightfield):
         "frequency": float(ac["frequency"]),
         "area_factor": float(configuration["area_factor"]),
         "Cylindrical_coordinate": False,
-        "ac-weightfield": False,
         "weightfield": bool(weightfield),
     }
 
@@ -298,21 +297,10 @@ def build(kwargs, write=True):
     MyDetector.bandgap_narrowing
         
     if is_wf is True:
-        readout_contacts=[]
-        if MyDetector.device_dict.get("mesh", {}).get("2D_mesh", {}).get("ac_contact"):
-            print("=========RASER info===================\nACLGAD is simulating\n=============info====================")
-            for read_out_electrode in MyDetector.device_dict["mesh"]["2D_mesh"]["ac_contact"]:
-                readout_contacts.append(read_out_electrode["name"])
-            for i,c in enumerate(readout_contacts):
-                devsim.circuit_element(name="V{}".format(i+1), n1=physics_drift_diffusion.GetContactBiasName(c), n2=0,
-                        value=0.0, acreal=paras['acreal'], acimag=paras['acimag'],)
-        else:
-            print("===============RASER info===================\nNot AC detector\n===========info=============")
-            readout_contacts = weighting_contacts(MyDetector.device_dict)
-            for i,c in enumerate(readout_contacts):
-                devsim.circuit_element(name="V{}".format(i+1), n1=physics_drift_diffusion.GetContactBiasName(c), n2=0,
-                        value=0.0, acreal=paras['acreal'], acimag=paras['acimag'],)
-            
+        readout_contacts = weighting_contacts(MyDetector.device_dict)
+        for i,c in enumerate(readout_contacts):
+            devsim.circuit_element(name="V{}".format(i+1), n1=physics_drift_diffusion.GetContactBiasName(c), n2=0,
+                    value=0.0, acreal=paras['acreal'], acimag=paras['acimag'],)
     else:
         bias_contact = MyDetector.device_dict['bias']['electrode']
         devsim.circuit_element(name="V1", n1=physics_drift_diffusion.GetContactBiasName(bias_contact), n2=0,

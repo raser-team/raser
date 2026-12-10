@@ -13,7 +13,7 @@ from raser.supports.paths import DEFAULT_COMPONENT_ROOT
 # run without devsim collects this file.
 pytestmark = pytest.mark.devsim
 
-SOLVE = {"weightfield": False, "ac-weightfield": False}
+SOLVE = {"weightfield": False}
 LIBRARY = sorted(
     path.stem for path in (DEFAULT_COMPONENT_ROOT / "device").glob("*.json")
 )

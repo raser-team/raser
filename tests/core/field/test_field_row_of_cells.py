@@ -51,7 +51,7 @@ def _nodes(contact: str | None = None) -> np.ndarray:
     return np.round(places * 1e4, 6)
 
 
-WEIGHTING = {"weightfield": True, "ac-weightfield": False}
+WEIGHTING = {"weightfield": True}
 
 
 def _clear() -> None:
