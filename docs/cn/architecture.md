@@ -221,4 +221,4 @@ flowchart LR
 | 器件参数电路图：结电容、耦合电容、未耗尽层，标上数值 | field | 器件和偏压 | `work/<器件>/field/` | readout 接进器件电路 |
 | 前端电路图和冲击响应 | readout | 电路和它的参数 | `work/<电路名>/` | 各实验的 readout |
 | 阻性层器件网络的响应：冲击器件上一点时各读出电极的波形 | readout | 器件、方阻和放大器链 | `work/<器件>/network/<节点号>/` | 核对阻性层的电荷分配 |
-| 放射源的出射分布 | deposit | 源组件 | `work/<源名>/emission/<节点号>/emission.h5` | 各实验的 deposit 从准直孔出口接着发粒子 |
+| 放射源的出射分布（规划中，现行代码尚未实现） | deposit | 源组件 | `work/<源名>/emission/<节点号>/emission.h5` | 各实验的 deposit 从准直孔出口接着发粒子（规划中，现行代码尚未实现） |
