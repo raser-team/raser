@@ -211,6 +211,18 @@ def test_options_are_the_config_then_the_command_line(
     assert _options(experiment / "runs" / "default" / "seed_2") == {"gain": 9, "width": 2.0}
 
 
+def test_a_run_without_a_seed_prints_the_master_seed_it_chose(
+    started: list[Any], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _gain_config(tmp_path / "toy")
+    execute(GAIN, _kwargs(gain=None, width=None, seed=None))
+
+    out = capsys.readouterr().out
+    (folder,) = [path.parent for path in (tmp_path / "toy" / "runs" / "default").glob("*/run.json")]
+    seed = _record(folder)["seed"]
+    assert f"the master seed of this run is {seed}; pass --seed {seed} to repeat it" in out
+
+
 # Deliberate mistake that turns this red: write a config.json with empty set when there is none.
 def test_an_experiment_without_a_config_is_refused_with_its_path_and_raser_new(
     started: list[Any], tmp_path: Path

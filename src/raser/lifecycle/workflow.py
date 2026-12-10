@@ -460,6 +460,10 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
         label, seed = kwargs["seed_folder"], _seed_of(root, kwargs["seed_folder"])
     elif kwargs["seed"] is None:
         label, seed = _new_label(root), secrets.randbits(31)
+        if not kwargs["dry_run"]:
+            # The seed is what makes the run repeatable: a label that only says
+            # when it started does not give it back.
+            print(f"{root}: no --seed, the master seed of this run is {seed}; pass --seed {seed} to repeat it", flush=True)
     else:
         label, seed = f"seed_{kwargs['seed']}", kwargs["seed"]
     # A command a job on the cluster started again goes on in the generation

@@ -85,7 +85,7 @@ When this warning appears, avoid launching concurrent write commands against the
 
 ### Seeds
 
-A run has one master seed, given by `--seed <integer>`; when omitted, the run directory is named after the launch timestamp and the master seed is chosen randomly via `secrets.randbits(31)`. A seeded run forms a deterministic parameter tree: each stage slice's seed depends only on:
+A run has one master seed, given by `--seed <integer>`; when omitted, the run directory is named after the launch timestamp, the master seed is chosen randomly via `secrets.randbits(31)`, and that seed is printed on one line, to be passed back as `--seed <it>` for the same measurement. A seeded run forms a deterministic parameter tree: each stage slice's seed depends only on:
 
 1. the master seed;
 2. the job index (`0` through the job count given to `-s` minus `1`);
