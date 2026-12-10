@@ -232,7 +232,7 @@ $$\text{seed}_{\text{slice}} = 1 + \left(\operatorname{SeedSequence}\!\left(\tex
 | `field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis` | 对象 | 八个环节各一段，写这个环节的全部设置；实验里没有的环节写空对象 |
 | `names` | 对象 | 给长地址起的短名：“段.键”或“段.槽位.键” → 短名，例如 `{"readout.amplifier": "amp"}`；点名里用短名（`amp_SantaCruz`），段里写扫描或点名时两种写法都认 |
 
-`HPK-Si-PiN` 的 `signal` 示例：
+`HPK-Si-PiN` 的 `signal` 示例中的部分设置：
 
 ```json
 {
@@ -246,8 +246,14 @@ $$\text{seed}_{\text{slice}} = 1 + \left(\operatorname{SeedSequence}\!\left(\tex
   },
   "current": {"plots": 100},
   "readout": {"amplifier": "SantaCruz+Gali52+Termination50", "sheet_resistance": null},
-  "digitizer": {},
-  "trigger": {},
+  "digitizer": {
+    "device": "MXR608A", "sampling_rate_GSps": 16,
+    "full_scale_V": 0.04, "offset_V": -0.01, "plots": 100
+  },
+  "trigger": {
+    "device": null, "mode": "edge", "source": "CH1",
+    "slope": "falling", "level_V": -0.002, "channels": null
+  },
   "reconstruction": {
     "threshold": 10.0, "amplitude_threshold": 10.0,
     "fractions": [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9], "edge": null
@@ -262,7 +268,7 @@ $$\text{seed}_{\text{slice}} = 1 + \left(\operatorname{SeedSequence}\!\left(\tex
 1. **一个设置只有一种给法**：`config.json` 是实验设置的唯一来源。在 `config.json` 的环节段里，键写单个值就是固定取值，写列表就是扫描取值；普通命令只读这个文件，不改写它，之后不带选项的命令照常用这些值。链上的设置没有各自单独的命令行选项；只管当次运行的开关（`-g4_vis`、`--g4-vis-driver`）不进 `config.json`。
 2. **两类设置**：`field`、`deposit`、`current`、`readout` 四段的设置定的是测什么，叫物理参数；`digitizer`、`trigger`、`reconstruction`、`analysis` 四段的设置定的是测到的事例怎么分析，叫分析参数。物理参数多给一个值就是多一组实验：它在段里写成列表就是扫描，每个取值一个点，例如 `"field": {"voltage": [100, 200]}`，点名按取值起（`voltage_100`、`voltage_200`）。分析参数不扫描：它的列表就是这个参数自己的值，例如 `reconstruction.fractions`，不是扫描。想换一个分析参数，直接修改 `config.json` 里的值、带上同一个 `--seed` 再跑一次，已经测到的事例照常复用，只重做分析这几环；不给 `--seed` 时每次运行都是一次新的测量。物理参数要固定一个值，就写单值；要扫描多个值，就写成列表。
 3. **取消扫描与改回设置**：把扫描着的键在 `config.json` 里从列表改回单个值，扫描结束。不做扫描的实验只有一个点，叫 `default`；有扫描时没有 `default` 这个点。扫描结束或换了扫描的取值后，`points/` 下不再属于这次实验的点的视图会去掉，节点留着。设置一直留在 `config.json` 里，没有“撤销”这个操作；要改回去，直接把原来的值写回 `config.json`。
-4. **组件里的键**：段里选组件的键叫槽位，例如 `deposit.g4setup`、`digitizer.device`；器件是 `field.device`。槽位缺了或为 `null` 时命令在作业开始前报错，例如 `ValueError: config.json has no deposit.g4setup: it names the g4setup of the experiment`；只有环节页写明可以为 `null` 的槽位例外，它为 `null` 时不读组件文件，例如 `trigger.device` 为 `null` 表示用 `digitizer.device` 里示波器自己的触发（见[触发环节（`stages/trigger`）](../stages/trigger.md)）。放射源由装置文件的 `source` 块用名字指定（`"source": {"name": "decay/Sr90", ...}`），`config.json` 不写源时就用它；把 `g4setup` 写成 `"g4setup": {"name": "device_alone", "source": "decay/Am241"}` 即换成另一个源。组件文件内部的一个键在 `config.json` 里按“段.槽位.键”写进槽位的对象，和组件名并列：例如 `"g4setup": {"name": "device_alone", "source": {"par_radius": 1000}}` 改的是放射源文件里的 `par_radius`（源圆盘半径，$\mu\text{m}$），源仍是装置写的那个，只换掉它的 `par_radius`；源的名字和源里的键都给时，写成 `"source": {"name": "decay/Am241", "par_radius": 1000}`；扫描它时把取值写成列表，点名取地址的末两段（`source.par_radius_1000`）。给槽位换一个组件（把 `deposit.g4setup` 写成 `"time_resolution"`）时，原来写在对象里的键一并去掉，源也回到新装置自己写的那个。地址既不是设置、也不在某个槽位下面时，命令报错并列出该段全部设置。组件里本身是列表的键不能这样覆盖：给它列表时在任何作业开始前报 `ValueError: <地址> holds a list in its component file: …`；要改它，把组件文件复制到 project 里改。
+4. **组件里的键**：段里选组件的键叫槽位，例如 `deposit.g4setup`、`digitizer.device`；器件是 `field.device`。槽位缺了或为 `null` 时命令在作业开始前报错，例如 `ValueError: config.json has no deposit.g4setup: it names the g4setup of the experiment`；只有环节页写明可以为 `null` 的槽位例外，它为 `null` 时不读组件文件，例如 `trigger.device` 为 `null` 表示用示波器自己的触发，条件由 `trigger` 段的其他键给出（见[触发环节（`stages/trigger`）](../stages/trigger.md)）。数字化环节的 `digitizer.full_scale_V` 和 `digitizer.offset_V` 都为 `null` 时，由采样数据确定量程（见[数字化环节](../stages/digitizer.md)）。放射源由装置文件的 `source` 块用名字指定（`"source": {"name": "decay/Sr90", ...}`），`config.json` 不写源时就用它；把 `g4setup` 写成 `"g4setup": {"name": "device_alone", "source": "decay/Am241"}` 即换成另一个源。组件文件内部的一个键在 `config.json` 里按“段.槽位.键”写进槽位的对象，和组件名并列：例如 `"g4setup": {"name": "device_alone", "source": {"par_radius": 1000}}` 改的是放射源文件里的 `par_radius`（源圆盘半径，$\mu\text{m}$），源仍是装置写的那个，只换掉它的 `par_radius`；源的名字和源里的键都给时，写成 `"source": {"name": "decay/Am241", "par_radius": 1000}`；扫描它时把取值写成列表，点名取地址的末两段（`source.par_radius_1000`）。给槽位换一个组件（把 `deposit.g4setup` 写成 `"time_resolution"`）时，原来写在对象里的键一并去掉，源也回到新装置自己写的那个。地址既不是设置、也不在某个槽位下面时，命令报错并列出该段全部设置。组件里本身是列表的键不能这样覆盖：给它列表时在任何作业开始前报 `ValueError: <地址> holds a list in its component file: …`；要改它，把组件文件复制到 project 里改。
 5. **每个环节读自己的段**：环节运行时拿到的是自己那一段的设置，所以 `deposit.plots` 和 `current.plots` 是两个设置。
 6. **缺键与多余的键**：段里没写的键等于 `null`；环节要用它的值而它是 `null` 时报错，指出缺的“段.键”，例如 `ValueError: config.json has no deposit.generated_limit`，在任何作业开始前报出；用不到的键缺了不报错。段里有环节不认识的键会报错，例如 `config.json: no current.plot; the settings of current are plots`；顶层出现上表以外的键也报错。程序写 `config.json` 时把每个键都写出来。
 7. **`null` 是一个取值**：表里写明“`null` 时取……”的键（如 `field.voltage` 取器件文件里的偏压）写 `null` 就按表里说的取值。

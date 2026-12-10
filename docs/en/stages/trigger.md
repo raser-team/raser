@@ -1,6 +1,6 @@
 # Trigger Stage (`stages/trigger`)
 
-`trigger` is the 6th stage of the simulation chain, positioned after the [Digitization Stage (`stages/digitizer`)](digitizer.md) and before the [Event Reconstruction Stage (`stages/reconstruction`)](reconstruction.md), with the command `raser trigger` (short alias `raser trig`). It reads `digitizer.h5` from the `digitizer` node, the `trigger` section of `config.json`, and the trigger conditions in [Trigger Components (`components/trigger`)](../components/trigger.md), deciding which events are recorded just as a real trigger device (such as an oscilloscope trigger) does. Event IDs of recorded events are written into `trigger.h5` of this stage's node (under `nodes/trigger/<node_id>/`), pointed to by the view `points/<point>/trigger/<job>`, and handed off to `reconstruction` (which uses it to read the digital waveforms of those events from `digitizer.h5`). Everything in a real instrument belonging to triggering belongs here.
+`trigger` is the 6th stage of the simulation chain, positioned after the [Digitization Stage (`stages/digitizer`)](digitizer.md) and before the [Event Reconstruction Stage (`stages/reconstruction`)](reconstruction.md), with the command `raser trigger` (short alias `raser trig`). It reads `digitizer.h5` from the `digitizer` node, the trigger condition written in the `trigger` section of `config.json`, or the coincidence condition of a standalone trigger device in [Trigger Components (`components/trigger`)](../components/trigger.md), deciding which events are recorded just as a real trigger device (such as an oscilloscope trigger) does. Event IDs of recorded events are written into `trigger.h5` of this stage's node (under `nodes/trigger/<node_id>/`), pointed to by the view `points/<point>/trigger/<job>`, and handed off to `reconstruction` (which uses it to read the digital waveforms of those events from `digitizer.h5`). Everything in a real instrument belonging to triggering belongs here.
 
 ## Behavior
 
@@ -17,20 +17,37 @@ Omitting the path uses the current folder; providing a path accepts either a rel
 
 ### Amplitude-Threshold Triggering
 
-Following the group's bench measurement settings, the `HPK-Si-PiN` example uses edge triggering on `CH1` of `MXR608A`: falling edge, level $-2\ \text{mV}$. Events whose digital waveform on `CH1` crosses downward past the level are recorded in `trigger.h5`, and those that do not are discarded. To change the level, edit `digitizer.device` in `config.json` and run `raser trig`:
+Following the front-panel settings of the group's bench measurements with `MXR608A`, the `HPK-Si-PiN` example uses edge triggering on `CH1`: falling edge, level $-2\ \text{mV}$. In `config.json` this is written:
 
 ```json
-"digitizer": {
-  "device": {"name": "MXR608A", "trigger": {"level_V": -0.005}},
-  "plots": 100
-}
+"trigger": {"device": null, "mode": "edge", "source": "CH1", "slope": "falling", "level_V": -0.002}
 ```
 
-```bash
-raser trig
+Events whose digital waveform on `CH1` crosses downward past the level are recorded in `trigger.h5`, and those that do not are discarded. To change the level, change `level_V`. Because this modifies the trigger condition, only a new `trigger` node is produced, while `digitizer` and earlier nodes are reused as normal.
+
+### Recording Every Valid Event
+
+`mode = "all"` records every event that stores at least one electrode and is not made up only of noise-only channels. No threshold is evaluated, so `trigger_time` is `NaN`, the attribute `mode = "all"` is written, and no `trigger_amplitude` figure is drawn. `source`, `slope`, `level_V`, and `channels` must be absent (`null`); this is the mode to use with the [ideal oscilloscope](digitizer.md#ideal-oscilloscope), where the 5σ level has no verified noise to come from.
+
+### Level from the Waveforms
+
+When `slope` is `null`, the way the pulse of the source electrode goes is taken: the attribute `pulse_edge` of `digitizer.h5`, which [`readout`](readout.md) sets from the sign of the collected charge and whether the electronics chain inverts. A `slope` written against the `pulse_edge` of the source electrode is used as written, and one line is printed:
+
+```text
+<trigger file>: trigger.slope rising is against the pulses of CH1, which go falling (pulse_edge)
 ```
 
-Because this modifies only the trigger condition, only a new `trigger` node is produced, while `digitizer` and earlier nodes are reused as normal.
+When `level_V` is `null`, the level is set from the waveforms (equations in [Trigger (`core/trigger`)](../core/trigger.md#level-from-the-waveforms)): the command-line pipeline calls `triggered` per job, taking the baseline as the mean and the noise as the sample standard deviation of the source channel's pre-pulse samples over all events in that node (one job, one position), and setting the level to the baseline minus (falling edge) or plus (rising edge) 5 times the noise, so each job of a scan point sets its own level (the `hbf` example sets its level this way). When the point-level entry points `triggered_point` (or `resolve_point_edge`) are called directly, pre-pulse samples are pooled over all jobs of the scan point so every job triggers at the same shared level (point-level entry points are not yet wired into the per-job CLI scheduler). Only the pre-window is used, less the 1 ns pre-ringing of the digitizer's zero-phase brickwall bandwidth filter.
+
+When a key is left empty, one line is printed, for example:
+
+```text
+<trigger file>: trigger on CH1 falling at -0.0021 V (slope from pulse_edge, level from the waveforms: baseline 0 V, noise 0.00042 V)
+```
+
+Identical pre-pulse samples or a sample standard deviation of zero raise an error. Write `trigger.level_V` or use the ideal oscilloscope with `trigger.mode = "all"`. When the source channel has no waveform at all the level stays unset, a file without events is written as usual, and the printed line says `level unset, no waveform`; this check comes before the pre-window, so a pre-window of 1 ns or less does not turn it into an error. A waveform shorter than the pre-window, fewer than two pre-pulse samples, and a non-finite pre-pulse sample are errors.
+
+The automatic level is only for a real digitizer with verified noise. On an ideal digitizer an edge trigger with `level_V` `null` is an error asking for `trigger.level_V` or `mode = "all"`.
 
 ### Coincidence Between Multiple Devices
 
@@ -40,26 +57,55 @@ The two- and three-device setups of `timeres` use the standalone trigger device 
 
 ### Execution Flow
 
-1. Read `digitizer.h5` from the `digitizer` node (converting quantized codes back to voltage in $\text{V}$ using `lsb_V` and `offset_V`), together with the `trigger` section and the trigger conditions from the trigger component.
-2. Evaluate each event against the trigger condition to decide which events are recorded: when `trigger.device` is `null`, use each position's oscilloscope edge or pattern trigger; otherwise use the coincidence condition of the standalone trigger device. See [Trigger (`core/trigger`)](../core/trigger.md) for the equations.
-3. Write the `event` (`int64`) dataset of recorded event IDs and `trigger_time` ($\text{s}$) into `nodes/trigger/<node_id>/trigger.h5` (one file `trigger.<position>.h5` per position in the same node in multi-position experiments), and write this stage's plot `trigger_amplitude`.
+1. Read `digitizer.h5` from the `digitizer` node (a real digitizer's quantized codes `code` converted back to voltage using `lsb_V` and `offset_V`, an ideal digitizer's voltage `voltage` read directly, in $\text{V}$), together with the trigger condition of the `trigger` section or the coincidence condition of the trigger component.
+2. Set an empty `slope` or `level_V` of an edge trigger as [Level from the Waveforms](#level-from-the-waveforms) says.
+3. Evaluate each event against the trigger condition to decide which events are recorded: when `trigger.device` is `null`, use each position's oscilloscope edge or pattern trigger or the `all` mode; otherwise use the coincidence condition of the standalone trigger device. See [Trigger (`core/trigger`)](../core/trigger.md) for the equations.
+4. Write the `event` (`int64`) dataset of recorded event IDs and `trigger_time` ($\text{s}$) into `nodes/trigger/<node_id>/trigger.h5` (one file `trigger.<position>.h5` per position in the same node in multi-position experiments); edge and pattern triggers also draw this stage's plot `trigger_amplitude`, while the `all` mode writes `NaN` as `trigger_time` and draws no such plot. When no event is recorded, print `<path of digitizer.h5>: the trigger recorded 0 of <N> events: <trigger condition>`, where `<N>` is `events_seen`; an edge trigger reads like `edge CH1 falling at -0.002 V` (with a `slope` or `level_V` left empty, the slope and level set from the waveforms, or `level unset, no waveform` when they cannot be set), a pattern trigger like `pattern CH1 low at -0.002 V, CH2 high at 0.002 V`, and the `all` mode `the all trigger`; with the oscilloscope trigger in a multi-position experiment each position prints its own line, and when a scan point is triggered each job's log carries its own line. A standalone trigger device reads `the coincidence of trigger.device`; all positions record the same events, so one line is printed, with the path of the file of the first position the experiment lists that has a `digitizer.<position>.h5`, and `<N>` the number of distinct event numbers over the `digitizer.<position>.h5` files of all positions.
 
 The fingerprint of this stage's node is composed of the setting values used from the `trigger` section, the part of the trigger component used, and the node ID of the upstream `digitizer` node.
 
 ## Software Implementation
 
-- `src/raser/stages/trigger.py`: Module for this stage. `triggered(kwargs, position=None)` uses the oscilloscope's own trigger, one slice per position in multi-position experiments: it reads the `digitizer.h5` of the position and takes the trigger conditions from `trigger` in the content of the `digitizer.device` component, raising an error when the component has no `trigger`; when upstream left no digital waveform file at the position, the slice writes no file and records 0 events. `coincident(kwargs, positions)` uses a standalone trigger device: one slice reads the `digitizer.<position>.h5` of every position and writes the `trigger.<position>.h5` of every position, with settings from the content of the `trigger.device` component, raising an error when there is no such component; a position that left no digital waveform file at all is a slot that hits in no event; when a slot is a noise-only channel in an event, its digital waveform is still evaluated against the threshold as usual. Both functions return the number of recorded events.
+- `src/raser/stages/trigger.py`: Module for this stage. `triggered(kwargs, position=None)` uses the oscilloscope's own trigger, one slice per position in multi-position experiments: it reads the `digitizer.h5` of the position and takes the trigger condition from `mode`, `source`, `slope`, `level_V`, and `channels` of the `trigger` section; when upstream left no digital waveform file at the position, the slice writes no file and records 0 events. `coincident(kwargs, positions)` uses a standalone trigger device: one slice reads the `digitizer.<position>.h5` of every position and writes the `trigger.<position>.h5` of every position, with settings from the content of the `trigger.device` component, raising an error when there is no such component; a position that left no digital waveform file at all is a slot that hits in no event; when a slot is a noise-only channel in an event, its digital waveform is still evaluated against the threshold as usual. Both functions return the number of recorded events.
 - `src/raser/core/trigger/`: Level crossing, edge, pattern, coincidence between slots, and writing; see [Trigger (`core/trigger`)](../core/trigger.md).
 
 ## Interface
 
 ### Settings
 
-The `trigger` section of `config.json` has only one key, the slot `device`: `null` means using the trigger condition of the oscilloscope in `digitizer.device`; otherwise it is the component name of a standalone trigger device or an object with `name`. An error is raised if this key is missing. Settings of this stage live in the `trigger` section of `config.json`. The `trigger` section holds non-scannable analysis parameters; to use another value, edit `config.json` and run again, which reuses the events already measured and redoes only `trigger` and the stages after it. Components for standalone trigger devices are stored under `components/trigger/` and selected via the slot `trigger.device`, with their internal quantities addressed as `"section.slot.key"` (`trigger.device.<key>`, written inside the `device` slot object beside `name`); replacing `trigger.device` with another component string (`"device": "<component_name>"`) switches the entire slot to that component file and drops any previously overridden keys. When a single instrument handles both sampling and triggering (such as the `MXR608A` oscilloscope), its settings are stored once under [`components/digitizer/`](../components/digitizer.md) and read by both `digitizer` and `trigger`, with its trigger conditions in the slot `digitizer.device` addressed as `digitizer.device.trigger.<key>` (for example, `digitizer.device.trigger.level_V`); see [Trigger Components (`components/trigger`)](../components/trigger.md). Common run parameters are documented in [Command-Line Interface (`raser`)](../cli.md), and configuration sections and scanning in [Experiments, Scan Points, and Seeds](../lifecycle/experiments.md).
+The `trigger` section of `config.json` has these keys (units and the values of the example in the table below):
+
+| Key | Unit | Meaning | Value in the `HPK-Si-PiN` example |
+| --- | --- | --- | --- |
+| `device` | None | Slot: `null` for the oscilloscope's own trigger, whose condition the keys below give; otherwise the component name of a standalone trigger device or an object with `name` | `null` |
+| `mode` | None | `"edge"` (edge trigger), `"pattern"` (pattern trigger), or `"all"` (record every valid event) | `"edge"` |
+| `source` | None | Source channel of the edge trigger | `"CH1"` |
+| `slope` | None | Direction in which the edge trigger crosses the level, `"falling"` or `"rising"`; `null` takes the `pulse_edge` of the source electrode | `"falling"` |
+| `level_V` | $\text{V}$ | Level of the edge trigger; `null` sets it from the waveforms | `-0.002` |
+| `channels` | None | Conditions of the channels of the pattern trigger | not written |
+
+- **Edge trigger**: triggers when the source channel `source` crosses the level `level_V` along `slope`. `mode` and `source` must be written; `channels` is not.
+- **All trigger**: records every event with at least one stored electrode that is not noise-only, writes `trigger_time` as `NaN`, `mode = "all"`, and no figure; `source`, `slope`, `level_V`, and `channels` are not written.
+- **Pattern trigger**: lists channels under `channels`, each given a level `level_V` ($\text{V}$) and a `state` (`"low"`: below the level, `"high"`: above the level); triggers at the instant when all channels are simultaneously in their respective states. `mode` and `channels` must be written, and so must the level and state of each channel; `source`, `slope`, and `level_V` are not. For example:
+
+  ```json
+  "trigger": {
+      "device": null,
+      "mode": "pattern",
+      "channels": {
+          "CH1": {"level_V": -0.002, "state": "low"},
+          "CH2": {"level_V": -0.003, "state": "low"}
+      }
+  }
+  ```
+
+Channels are written as `CH1`, `CH2`, ..., where the $n$-th channel is the electrode at index $n-1$ in the `electrodes` attribute of `readout.h5`; when there are more electrodes than one instrument's `channels`, numbering continues onto the next instrument. A key that must be written and is missing is an error that names the missing `trigger.<key>`; a key this trigger does not use, when written, is an error too. When `device` is not `null`, none of `mode`, `source`, `slope`, `level_V`, and `channels` is written; writing one is an error, since only one of the two triggers can be chosen. A digitizer component file that still writes `trigger` is an error of the `digitizer` stage (see [Digitizer Components](../components/digitizer.md#key-meanings)).
+
+Settings of this stage live in the `trigger` section of `config.json`. These are non-scannable analysis parameters. Edit the configuration and run again to reuse the events already measured and redo only `trigger` and the stages after it. Components for standalone devices live in `components/trigger/` and are selected through the `trigger.device` slot. Write component parameters inside the slot object. To switch devices, replace the slot with a new component name or an object with the new `name`, removing the old overrides. See [Command-Line Interface (`raser`)](../cli.md) for common run parameters and [Experiments, Scan Points, and Seeds](../lifecycle/experiments.md) for configuration and scanning.
 
 ### Files Read and Written
 
-- **Read: `digitizer.h5` in the `digitizer` node** (`digitizer.<position>.h5` in multi-position experiments): Digital waveforms (quantized codes `code` together with `sampling_period`, `lsb_V`, `offset_V`, `bits`, etc.), written by the [Digitization Stage (`stages/digitizer`)](digitizer.md), read-only for this stage.
-- **Write: `nodes/trigger/<node_id>/trigger.h5`** (`trigger.<position>.h5` in the same node in multi-position experiments): List of recorded events containing the dimensionless `int64` dataset `event` of shape `(recorded,)`, storing the event IDs that pass the trigger condition, the `float64` dataset `trigger_time` ($\text{s}$) of the same shape, storing the trigger times, and the attribute `events_seen`, giving the total number of events in `digitizer.h5`; downstream [Event Reconstruction Stage (`stages/reconstruction`)](reconstruction.md) uses it to read the digital waveforms of those events from `digitizer.h5`.
+- **Read: `digitizer.h5` in the `digitizer` node** (`digitizer.<position>.h5` in multi-position experiments): Digital waveforms (for a real digitizer the quantized codes `code` together with `sampling_period`, `lsb_V`, `offset_V`, `bits`, etc., for an ideal digitizer the voltage `voltage` together with `sampling_period`, told apart by the attribute `ideal`), written by the [Digitization Stage (`stages/digitizer`)](digitizer.md), read-only for this stage.
+- **Write: `nodes/trigger/<node_id>/trigger.h5`** (`trigger.<position>.h5` in the same node in multi-position experiments): List of recorded events containing the dimensionless `int64` dataset `event` of shape `(recorded,)`, storing the event IDs that pass the trigger condition, the `float64` dataset `trigger_time` ($\text{s}$) of the same shape, storing the trigger times, and the attribute `events_seen`, giving the total number of events in `digitizer.h5`; an edge trigger also writes the attributes `slope` and `level_V` ($\text{V}$), the slope and level used, and `slope_from` (`"config"` or `"pulse_edge"`) and `level_from` (`"config"`, `"waveforms"`, or `"none"`), where they come from, with `level_V` NaN for `"none"`; downstream [Event Reconstruction Stage (`stages/reconstruction`)](reconstruction.md) uses it to read the digital waveforms of those events from `digitizer.h5`.
 - **Write: this stage's plots and `nodes/trigger/<node_id>/node.json`**: The node also contains this stage's plots and `node.json`, recording this stage's inputs, code version, runtime environment, and run status. A partially written node carries the `.part` suffix and is renamed to its final name only after writing finishes.
 - **Write: `points.json` and `points/<point>/trigger/<job>`**: The parameter table records the `trigger` node ID used by each point; the view symlink points to `../../../nodes/trigger/<node_id>`.

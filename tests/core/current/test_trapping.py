@@ -27,10 +27,10 @@ class _Rates:
     def __init__(self, rate):
         self.rate = rate
 
-    def get_trap_e_cached(self, x, y, z):
+    def get_trap_e(self, x, y, z):
         return self.rate
 
-    def get_trap_h_cached(self, x, y, z):
+    def get_trap_h(self, x, y, z):
         return self.rate
 
 
@@ -56,10 +56,10 @@ def test_without_the_new_keys_the_carriers_are_trapped_as_before() -> None:
     rates = np.linspace(1.0e8, 5.0e9, STEPS)
 
     class _Varying:
-        def get_trap_h_cached(self, x, y, z):
+        def get_trap_h(self, x, y, z):
             return rates[int(z)]
 
-        get_trap_e_cached = get_trap_h_cached
+        get_trap_e = get_trap_h
 
     decay = rates * np.diff(path[:, 3])
     expected = _step_average(100.0, decay)
@@ -297,10 +297,10 @@ class _UniformField:
     def __init__(self, rate):
         self.rate = rate
 
-    def get_e_field_cached(self, x, y, z):
+    def get_e_field(self, x, y, z):
         return (0.0, 0.0, 1.0e4)
 
-    def get_doping_cached(self, x, y, z):
+    def get_doping(self, x, y, z):
         return 0.0
 
     def get_conductive(self, x, y, z):
@@ -309,13 +309,10 @@ class _UniformField:
     def get_w_p(self, x, y, z, electrode):
         return 1.0 - z / 50.0
 
-    def get_trap_e_cached(self, x, y, z):
+    def get_trap_e(self, x, y, z):
         return self.rate
 
-    get_trap_h_cached = get_trap_e_cached
-
-    def get_cache_stats(self):
-        return {"hits": 0, "misses": 0, "errors": 0, "fallbacks": 0, "hit_rate": 0.0}
+    get_trap_h = get_trap_e
 
 
 def _detector(**keys):
@@ -520,10 +517,10 @@ class _ArrayRates:
         self.electron = electron
         self.hole = electron if hole is None else hole
 
-    def get_trap_e_cached(self, x, y, z):
+    def get_trap_e(self, x, y, z):
         return self.electron
 
-    def get_trap_h_cached(self, x, y, z):
+    def get_trap_h(self, x, y, z):
         return self.hole
 
 

@@ -19,8 +19,8 @@ from raser.core.deposit.toy_mip import ToyMIPInteraction
 def _drift() -> object:
     sensor = SimpleNamespace(l_x=100.0, l_y=100.0, l_z=50.0, temperature=300.0)
     field = SimpleNamespace(
-        get_e_field_cached=lambda x, y, z: (0.0, 0.0, 1.0e4),
-        get_doping_cached=lambda x, y, z: 0.0,
+        get_e_field=lambda x, y, z: (0.0, 0.0, 1.0e4),
+        get_doping=lambda x, y, z: 0.0,
         get_conductive=lambda x, y, z: False,
     )
     path, _ = drift(50.0, 50.0, 25.0, 0.0, 1.0, sensor, field, lambda *_: 1000.0, 1.0e-12, 100e-9)

@@ -38,10 +38,10 @@ def test_noise_codes_have_spectrum_power():
             "response": "brickwall",
             "aperture_jitter_ps": 0,
             "bandwidth_GHz": 1,
-            "sampling_rate_GSps": 4,
-            "full_scale_V": 10,
-            "offset_V": 0,
         },
+        4,
+        10,
+        0,
     )
     frequencies = np.linspace(0.0, 8e9, 1001)
     density = np.full_like(frequencies, 1e-5)

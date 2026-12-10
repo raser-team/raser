@@ -64,6 +64,22 @@ def test_a_thin_gain_layer_inside_a_thick_bulk_gives_the_gain_of_the_layer() -> 
     )
 
 
+def test_planar_gain_accumulates_two_thin_intervals_at_their_own_field() -> None:
+    fields = (3.0e5, 2.5e5)
+    widths = (0.02e-4, 0.05e-4)
+    field = _field([0.0, 1.0, 1.02, 1.07, 50.0], [1.0e4, *fields, 1.0e4])
+    alpha = Material("Si", avalanche_model="vanOverstraeten").cal_coefficient
+    growth, feedback = 1.0, 0.0
+    for magnitude, width in zip(fields, widths):
+        rate = alpha(magnitude, -1, 300.0) - alpha(magnitude, 1, 300.0)
+        feedback += growth * alpha(magnitude, 1, 300.0) * np.expm1(rate * width) / rate
+        growth *= np.exp(rate * width)
+
+    assert field.planar_gain_at(DEVICE, 25.0) == pytest.approx(
+        growth / (1 - feedback) - 1, rel=1e-12
+    )
+
+
 def test_the_multiplied_carriers_start_in_the_middle_of_the_strongest_field() -> None:
     field = _field([0.0, 1.0, 2.0, 50.0], [1.0e4, 3.0e5, 1.0e4])
 

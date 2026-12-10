@@ -9,7 +9,7 @@ from raser.core.digitizer.digital_waveforms import read_digitized
 from raser.core.digitizer.quantize import to_volts
 from raser.core.readout.waveforms import EventWaveforms
 from raser.core.readout.waveforms import append_waveforms
-from raser.stages.digitizer import digitized
+from raser.stages.digitizer import digitized, digitized_point
 
 DT_S = 50e-12
 BINS = 200
@@ -54,6 +54,9 @@ def make_kwargs(tmp_path: Path, *names: str) -> dict:
             )
         },
         "device": "toy",
+        "sampling_rate_GSps": 20,
+        "full_scale_V": 1.0,
+        "offset_V": 0.0,
         "plots": 2,
         "seed": 7,
         "job_index": 0,
@@ -103,6 +106,106 @@ def test_the_codes_are_the_sampled_pulse_of_the_readout_at_the_sampling_period_o
     assert volts[100:] == pytest.approx(PULSE_V, abs=record.lsb_V)
 
 
+def test_the_ideal_component_passes_the_readout_through_without_codes(
+    tmp_path: Path,
+) -> None:
+    kwargs = make_kwargs(tmp_path)
+    kwargs["device"] = "ideal"
+    kwargs["_files"]["digitizer"] = json.loads(
+        Path("src/raser/components/digitizer/ideal.json").read_text(encoding="utf-8")
+    )
+    kwargs["sampling_rate_GSps"] = None
+    kwargs["full_scale_V"] = None
+    kwargs["offset_V"] = None
+    volts = np.zeros((1, BINS))
+    volts[0, 50:] = 1.0e3
+    append_waveforms(
+        tmp_path / "readout" / "readout.h5",
+        ["a"],
+        DT_S,
+        10 * DT_S,
+        EventWaveforms(3, 0.0, volts),
+        pulse_edge=["falling"],
+    )
+
+    assert digitized(kwargs) is None
+
+    record = read_digitized(tmp_path / "digitizer" / "digitizer.h5")
+    assert record.ideal is True
+    assert record.events[0].code is None
+    np.testing.assert_array_equal(record.events[0].voltage, volts)
+    assert record.range_from == "ideal"
+    pictures = sorted(
+        path.name for path in (tmp_path / "digitizer" / "plots").glob("*.png")
+    )
+    assert pictures == ["samples_3.png"]
+
+
+# Deliberate change: the range of each job set on its own, so the jobs of one
+# scan point disagree on lsb_V and offset_V.
+def test_a_scan_point_digitizes_every_job_with_one_range(tmp_path: Path) -> None:
+    jobs = []
+    for index, amplitude in enumerate((PULSE_V, 3 * PULSE_V)):
+        root = tmp_path / f"job{index}"
+        root.mkdir()
+        kwargs = make_kwargs(root)
+        kwargs["full_scale_V"] = None
+        kwargs["offset_V"] = None
+        write_readout(
+            root / "readout" / "readout.h5", {1: amplitude, 2: FLAT_V}
+        )
+        jobs.append(kwargs)
+
+    resolved = digitized_point(jobs)
+
+    records = [
+        read_digitized(tmp_path / f"job{index}" / "digitizer" / "digitizer.h5")
+        for index in range(2)
+    ]
+    assert resolved.range_from == "waveforms"
+    for record in records:
+        assert record.range_from == "waveforms"
+        assert record.lsb_V == records[0].lsb_V
+        assert record.offset_V == records[0].offset_V
+    assert records[0].lsb_V == pytest.approx(
+        resolved.full_scale_V / (1 << _digitizer_bits()), rel=1e-12
+    )
+
+
+def test_digitized_point_preserves_per_job_plots_and_supports_ideal(
+    tmp_path: Path,
+) -> None:
+    jobs = []
+    for index, plot_count in enumerate((0, 1)):
+        root = tmp_path / f"ideal_job{index}"
+        root.mkdir()
+        kwargs = make_kwargs(root)
+        kwargs["_files"]["digitizer"] = {"ideal": True}
+        kwargs["device"] = "ideal"
+        kwargs["sampling_rate_GSps"] = None
+        kwargs["full_scale_V"] = None
+        kwargs["offset_V"] = None
+        kwargs["plots"] = plot_count
+        write_readout(root / "readout" / "readout.h5", {1: PULSE_V})
+        jobs.append(kwargs)
+
+    assert digitized_point(jobs) is None
+    assert not (tmp_path / "ideal_job0" / "digitizer" / "plots").exists()
+    assert (
+        tmp_path / "ideal_job1" / "digitizer" / "plots" / "samples_1.png"
+    ).exists()
+    for index in range(2):
+        assert read_digitized(
+            tmp_path / f"ideal_job{index}" / "digitizer" / "digitizer.h5"
+        ).ideal is True
+
+
+def _digitizer_bits() -> int:
+    return json.loads(
+        Path("src/raser/components/digitizer/toy.json").read_text(encoding="utf-8")
+    )["bits"]
+
+
 # Deliberate change: the check of the position dropped, so that the missing
 # file is opened or written.
 def test_a_position_without_a_readout_returns_no_events_and_writes_nothing(
@@ -134,3 +237,21 @@ def test_a_missing_component_is_named_in_the_error(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="digitizer.device"):
         digitized(kwargs)
+
+
+# Deliberate change: digitized_point(..., position=None) skips missing readout
+# files instead of raising before writing any job.
+def test_digitized_point_refuses_missing_readout_when_position_is_none(
+    tmp_path: Path,
+) -> None:
+    present = tmp_path / "job_present"
+    absent = tmp_path / "job_absent"
+    present.mkdir()
+    absent.mkdir()
+    kw_present = make_kwargs(present)
+    kw_absent = make_kwargs(absent)
+    write_readout(present / "readout" / "readout.h5", {1: PULSE_V})
+
+    with pytest.raises(FileNotFoundError, match="readout.h5"):
+        digitized_point([kw_present, kw_absent])
+    assert not (present / "digitizer" / "digitizer.h5").exists()

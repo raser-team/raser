@@ -182,7 +182,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 1. **建立工程上下文**：`register` 在解析器中挂接运行入口。`cli/raser.py` 推算目标所属的工程根目录并进入 `project_root_context`（路径解析见[公共基础设施（`supports`）](../supports/README.md)；不给路径时取当前文件夹）。若带有 `--draw <对象>`，直接绘制网格与网格节点上的掺杂后返回。
 2. **检测目标类型（`run(kwargs)`）**：检查目标路径下是否存在实验的 `config.json`：
    - **为假（器件名或器件路径）**：新运行先读取器件定义，若出现 `direct_edep` 键则交给 `signal_device` 校验。然后定位 `work/<器件>/field/`（或当前所在的 `field` 目录），按 `field` 段设置进入场节点求解。
-   - **为真（已有实验文件夹）**：读取实验的 `config.json`。
+   - **为真（已有实验文件夹）**：命令带有 `-ext`、`--tcad-trapping` 或 `-flip` 时，先抛出 `ValueError`（实验目录入口只按 `config.json` 求解共享场，TCAD 导入直接对器件使用 `raser field <器件> -ext=<文件>`）；否则读取实验的 `config.json`。
 3. **拦截场文件夹自身**：若目标本身就是场文件夹，抛出 `SystemExit(f"{folder}: this is the field itself; give its device, raser field {config['device']}")`。
 4. **为实验准备共享场**：根据 `config.json` 加载对应的实验类定义，进入该实验所属的工程根目录与组件上下文，调用 `make_shared`：
    - 按实验 `config.json` 的分段设置展开目标扫描点，实验的 `config.json` **保持原样**。
@@ -194,7 +194,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 
 求解场节点时，按以下顺序核对输入、加锁并启动作业进程：
 
-1. **提取求解开关的指纹项（`settings(kwargs)`）**：令 `imported = None`；若打开了 TCAD 导入（`kwargs.get("input") is not None`），读取 `Path(kwargs["input"]).read_bytes()` 的完整 64 位小写十六进制 SHA-256 摘要赋给 `imported`。返回 `{"umf": bool(kwargs.get("umf")), "imported": imported, "flip": bool(kwargs.get("flip"))}`；未打开 TCAD 导入时没有 `"flip"` 键，UMFPACK 也未打开时为 `{"umf": False, "imported": None}`。
+1. **提取求解开关的指纹项（`settings(kwargs)`）**：先校验 `--tcad-trapping`（未带 `-ext`/`--extract` 传入即抛出 `ValueError`）。令 `imported = None`；若打开了 TCAD 导入（`kwargs.get("input") is not None`），读取 `Path(kwargs["input"]).read_bytes()` 的完整 64 位小写十六进制 SHA-256 摘要赋给 `imported`。返回 `{"umf": bool(kwargs.get("umf")), "imported": imported}`；只要是 TCAD 导入就**始终**再加入 `"tcad_trapping": <模式>`（默认也是 `"tdr"`）与 `"flip": bool(kwargs.get("flip"))`：旧节点没有 `tcad_trapping`，默认模式的旧节点——里面可能把复合率当俘获率——不会因指纹相同被复用，`-flip` 与不翻转也不会共用节点。UMFPACK 与 TCAD 导入都未打开时为 `{"umf": False, "imported": None}`，非 TCAD 的 DEVSIM 场节点不受影响。
 2. **核对节点指纹与复用**：将 `field` 环节用到的设置值（含 `settings`、所选网格及其文件的 SHA-256 哈希）与器件组件文件中 `field` 读取的部分（器件 `"field"` 段，以及 `Reading` 记录进 `"read"` 的器件属性、顶层与一级嵌套 JSON 键）汇总取指纹作为 `<节点号>`。设置值里的偏压在 TCAD 导入时取 `tcad.bias_of` 从 TDR 文件读到的偏压电极电压，辐照注量取 `_flux_of_run` 的返回值：
    - 若对应场节点在 `work/<器件>/field/nodes/<节点号>/` 下已存在且已完成求解，直接复用该节点；若当前代码版本与 `node.json` 记录不一致，打印一条提示，结果照常复用。
    - 若需要求解或补算子任务，对该节点单独加锁（写到一半的节点带 `.part` 后缀，写完才改为正式名字，`find` 跳过带 `.part` 后缀的目录），并在 `node.json` 中记录输入、代码版本、运行环境与运行状态。已有正式名字的节点：TCAD 导入在 `_weighting_written(folder, device, asked["voltage"])` 为假时调用 `_complete_import`，由 `tcad.complete_weighting(kwargs["input"], my_d, folder, kwargs["bias"], kwargs["flip"])` 从同一文件补写所缺的权重场文件，打印 `f"{folder}: the weighting field of {kwargs['input']} at {bias} V"`，为真时与 HEMT 器件一样打印 `f"{folder}: already solved"`；其余器件就地补算它缺的子任务。
@@ -211,7 +211,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
    - 若 `kwargs["mode"] != "full"`，抛出 `NotImplementedError(f"the {kwargs['mode']} mode of a field is not there yet: only field.mode 'full' is")`。
 2. **外部 TCAD 导入分支**：若 `kwargs["input"] is not None`，调用 `_import(kwargs)`：
    - 构造 `my_d = signal_device(kwargs["_files"]["device"], kwargs["det_name"])`；
-   - 调用 `bias = tcad.import_field(kwargs["input"], my_d, kwargs["_run_path"], kwargs["bias"], kwargs["flip"])` 导入体区场、生成导电区、求解各读出电极权重场并更新节点记录中的 `axes`、`read` 与 `solved`；
+   - 调用 `bias = tcad.import_field(kwargs["input"], my_d, kwargs["_run_path"], kwargs["bias"], kwargs["flip"], trapping=_tcad_trapping(kwargs))` 导入体区场（默认 `tdr` 仅读取成对且单位为 `s^-1`/`1/s` 的自定义 `TrappingRate_n`/`TrappingRate_p`，缺失时记无俘获率而不静默兜底；显式指定 `--tcad-trapping lifetime` 时按 `1 / eLifetime`、`1 / hLifetime` 计算单有效寿命近似）、生成导电区、求解各读出电极权重场并更新节点记录中的 `axes`、`read`、`trapping` 与 `solved`；
    - 打印 `f"{kwargs['_run_path']}: the field of {kwargs['input']} at {bias} V"` 并直接返回（跳过 `_solved` 检查与 UMFPACK 加载）。
 3. **HEMT 直流输运分支**：取 `physics = kwargs["_files"]["device"].get("hemt_physics", {})`。若 `physics.get("transport_model") == "drift_diffusion_v1"`：
    - 收集打开的单点电容（`kwargs["cv"] is not None`）、权重场（`kwargs["wf"]`）、噪声（`kwargs["noise"]`）开关组成 `dropped`；
@@ -259,6 +259,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 5. **参数表记录、视图链接与作业内校验（`chain._field`）**：
    - 共享场节点就绪后，主命令将该场节点的 `<节点号>` 写入实验的 `points.json`，将 `points/<点名>/field` 软链接指向该场节点，并将该 `<节点号>` 作为上游节点号传给 `current` 与 `readout` 计算各自的节点指纹。
    - 作业执行 `field` 校验时，`_field(kwargs, device)` 先经 `_of(kwargs, device)` 切换到对应器件视图，再调用 `ready(kwargs, kwargs["_files"])`；返回 `None` 时抛出 `FileNotFoundError(f"no field of {kwargs['det_name']} ready for this run: solve it with `raser field {kwargs['det_name']}`")`。
+   - `current` 与 `readout` 作业找它们读的场时（`folder_of(kwargs)`），场模式取 `field.mode`：这两个环节看到的裸名 `mode` 是 `trigger.mode`。
 
 ## 软件实现
 
@@ -275,7 +276,8 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 | --- | --- | --- | --- | --- |
 | `settings` 字典 | `umf` | `bool` | 无 | 是否打开 UMFPACK 线性求解器开关 |
 | `settings` 字典 | `imported` | `str \| None` | 无 | TCAD 导入的 TDR 文件的完整 64 位 SHA-256 哈希，未导入为 `None` |
-| `settings` 字典 | `flip` | `bool` | 无 | TCAD 导入时是否翻转坐标；未导入时没有这个键 |
+| `settings` 字典 | `tcad_trapping`（仅 TCAD 导入） | `str` | 无 | TCAD 导入时为 `"tdr"`（默认）或 `"lifetime"`，纳入场节点指纹 |
+| `settings` 字典 | `flip`（仅 TCAD 导入） | `bool` | 无 | TCAD 导入时是否反转坐标列序（`-flip`），纳入场节点指纹 |
 | `point` 电容字典 | `voltage_V` | `float` | $\text{V}$ | 单点小信号电容求解偏置电压 |
 | `point` 电容字典 | `specific_capacitance_pF` | `float` | 1D $\text{pF/cm}^2$，2D $\text{pF/cm}$，3D $\text{pF}$ | 网格比电容（3D 为器件电容） |
 | `point` 电容字典 | `per` | `str` | 无 | 比电容归一化基准：`"cm^2"`、`"cm"` 或 `"device"` |
@@ -302,7 +304,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 - **子任务**：IV 扫描从 `0 V` 扫到目标偏压求解电势与电场并输出 IV 曲线；单点电容从已有 `<V>V.devsim` 重载该偏压做小信号电容求解，写出 `<V>V.cv.json`；权重场读取同偏压 `Conductive_<V>V.pkl` 求解各读出电极权重场并存下它到其余电极的电容（单节距重复排布的条形电极另算条间互容），读出取它作结电容。三个都不打开时做整套求解：含沿途 CV 的偏压扫描，在目标偏压求单点电容，再求权重场。
 - **噪声**：偏压扫描各曲线采样点额外求解并绘制器件噪声电流（HEMT `drift_diffusion_v1` 分支下丢弃）。
 - **UMFPACK**：求解前加载 `devsim.umfpack.umfshim`，切至 UMFPACK 线性求解器。
-- **TCAD 导入**：给出 Sentaurus TDR 文件，跳过 DEVSIM 偏压扫描，导入体区场并在其网格上求权重场；坐标翻转只配合 TCAD 导入，反转节点坐标列序，2D 绘图同步交换 `x` 与 `y` 轴。
+- **TCAD 导入**：给出 Sentaurus TDR 文件（`-ext`/`--extract`），跳过 DEVSIM 偏压扫描，导入体区场并在其网格上求权重场；坐标翻转（`-flip`）只配合 TCAD 导入，反转节点坐标列序（2D 绘图交换 `x` 与 `y` 轴，3D 的 `points[:, ::-1]` 与导电区、权重势一致）；俘获率导入模式由 `--tcad-trapping {tdr,lifetime}` 指定（仅可配合 `-ext` 使用，未带 `-ext` 传入即报 `ValueError`）：默认 `tdr` 严格读取单位为 `s^-1` 或 `1/s` 的自定义 `TrappingRate_n`/`TrappingRate_p`（缺失时把该偏压记为 `trapping.by_bias.<V>.available = false` 而不写俘获率文件，重导时删除该偏压旧俘获文件和旧图，下游开启俘获时直接报 `ValueError`），显式传入 `--tcad-trapping lifetime` 时要求单位为 `s` 的正有限 `eLifetime`/`hLifetime` 并按 `1 / eLifetime`、`1 / hLifetime` 写出俘获率。实验目录入口（`raser field <实验目录>`）只按该实验的 `config.json` 求解共享场，不接受 `-ext`、`--tcad-trapping` 或 `-flip`：只要带其中任一项，就在读取 `config.json` 之前立即抛出 `ValueError`，提示 TCAD 导入直接对器件使用 `raser field <器件> -ext=<文件>`；这样不会在已有普通场时静默跳过导入，也不会在无普通场时跑完作业后才报共享场仍未就绪。
 
 单场节点单作业执行、固定子任务顺序 `iv → cv → wf`、整套求解时沿途算 CV、只实现 `field.mode` 为 `"full"`、DEVSIM 重置保留参数列表、集群唤醒重试次数与递归深度上限都写死在代码里。
 

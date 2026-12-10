@@ -12,7 +12,7 @@
 | `raser telescope <device>` | Replaces both middle devices under test in the beam telescope with this device and runs the spatial resolution benchmark | [bench/telescope.md](bench/telescope.md) |
 | `raser bmos` | Runs the Beam Monitor Online System | [apps/bmos.md](apps/bmos.md) |
 | `raser cflm` | Runs the CEPC Fast Luminosity Monitor | [apps/cflm.md](apps/cflm.md) |
-| `raser hbf` | Runs Hydrogen–Boron Fusion (p–¹¹B) | [apps/hbf.md](apps/hbf.md) |
+| `raser hbf` | Simulates signals from hydrogen–boron fusion (p–¹¹B) alpha particles in the configured device | [apps/hbf.md](apps/hbf.md) |
 | `raser pimg` | Runs Proton Imaging | [apps/pimg.md](apps/pimg.md) |
 | `raser field [path]` (short command `fld`) | Uses the current directory if no path is given, or the given relative or absolute path; computes electric field, weighting field, and IV/CV in the device | [stages/field.md](stages/field.md) |
 | `raser deposit [path]` (short command `dep`) | Runs the experiment in the current directory or at the given path up to `deposit` (computing particle energy deposition with Geant4), filling in missing upstream stages automatically | [stages/deposit.md](stages/deposit.md) |

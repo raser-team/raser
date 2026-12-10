@@ -47,14 +47,28 @@ $$\hat V = \left(c - 2^{N-1} + 0.5\right)\text{LSB} + V_{\text{off}} \tag{5}$$
 
 where:
 
-- $V_{\text{FS}}$: full-scale range, $\text{V}$, taken from the component's `full_scale_V`;
-- $N$ is the ADC bit depth, from 1 through 15, taken from the component's `bits`.
+- $V_{\text{FS}}$: full-scale range, $\text{V}$, taken from `digitizer.full_scale_V`, or from the waveforms when it is `null` (see [Range from the Waveforms](#range-from-the-waveforms));
+- $N$: ADC bit depth, from 1 through 15, taken from the component's `bits`;
 - $V$: voltage at the sampling instant, $\text{V}$;
-- $V_{\text{off}}$: center of the range, $\text{V}$, taken from the component's `offset_V`;
+- $V_{\text{off}}$: center of the range, $\text{V}$, taken from `digitizer.offset_V`, which may likewise be `null`;
 - $c$: code, taking values $0, 1, \dots, 2^N - 1$;
 - $\hat V$: voltage reconstructed from the code, $\text{V}$, taken at the midpoint of the bin.
 
-The lower rail maps to code $0$ and the upper rail to $2^N-1$. The clipped count includes samples with $V<V_-$ or $V\ge V_+$. The ADC requires a finite range center, finite rails that strictly bracket the center, and a finite positive $\text{LSB}$. A `NaN` input voltage raises an error. On unclipped samples, the root-mean-square quantization error $V - \hat V$ is $\text{LSB}/\sqrt{12}$ (Ref. [3]).
+The lower rail maps to code $0$ and the upper rail to $2^N-1$. The clipped count includes samples with $V<V_-$ or $V\ge V_+$. The ADC requires a finite range center, finite rails that strictly bracket the center, and a finite positive $\text{LSB}$. Input voltages must be finite. Codes are clipped to $[0, 2^N-1]$ before conversion to `int16`. On unclipped samples, the root-mean-square quantization error $V - \hat V$ is $\text{LSB}/\sqrt{12}$ (Ref. [3]).
+
+### Ideal Oscilloscope
+
+A component that writes `"ideal": true` replaces Eqs. (1)–(5) by a pass-through: no bandwidth limit, no jitter, no clock phase, no clipping, and no quantization. With `digitizer.sampling_rate_GSps` `null`, the `readout` bins are copied unchanged as `float64` voltages, so the whole dynamic range passes without a range or a code. With a positive sampling rate, the waveforms are band-limited interpolated at $t_k = t_0 + (k + \tfrac12)T_s$ with no bandwidth limit, no jitter, and no random phase; when $T_s$ equals the `readout` step these instants are the bin centres and the interpolation adds no ringing. The first sample of every electrode is at $t_0 + \tfrac12 T_s$, so a downstream stage that subtracts half a period recovers `t0` exactly. An ideal file has no finite range, bits, or channels: `lsb_V` and `offset_V` are NaN, `bits` and `channels` are 0, `range_from` is `"ideal"`, and the file stores `voltage` (`float64`) instead of `code`. An ideal digitizer requires both `digitizer.full_scale_V` and `digitizer.offset_V` to be null. The automatic range API and 5σ auto-trigger raise an error for an ideal digitizer. Use `trigger.mode = "all"` or set an explicit `trigger.level_V` for edge triggering.
+
+### Range from the Waveforms
+
+When both `digitizer.full_scale_V` and `digitizer.offset_V` are `null`, `range_from_readout_files` in `job.py` sets one range over the readout file(s) passed to it: it first samples every event with an electrode by Eq. (2), with the same seeds as the main loop, taking the maximum $M_i$ and minimum $m_i$ over each event's electrodes. The per-job entry `write_digitized` passes that job's single readout file so each job sets its own range; the point-level entry `write_digitized_point` (or `resolve_point_range` passing `resolved_range` to `write_digitized`) passes all jobs of a scan point so one `(full_scale_V, offset_V)` is written identically into every job and all jobs share `lsb_V` and `offset_V`. With $M$, $m$ the sets of the $M_i$, $m_i$, $Q_1$, $Q_3$ the quartiles from `np.percentile(..., [25, 75])`, and $\mathrm{IQR} = Q_3 - Q_1$, the far fences are
+
+$$\text{upper} = \max\{M_i : M_i \le Q_3(M) + 3\,\mathrm{IQR}(M)\},\qquad \text{lower} = \min\{m_i : m_i \ge Q_1(m) - 3\,\mathrm{IQR}(m)\}$$
+
+$$V_{\text{FS}} = (\text{upper} - \text{lower})\,\frac{2^N}{2^N - 1},\qquad V_{\text{off}} = \frac{\text{upper} + \text{lower}}{2}$$
+
+The factor $2^N/(2^N - 1)$ puts `upper` inside the top code and `lower` inside code 0, the extra code of margin keeping neither clipped. Events with $M_i > \text{upper}$ or $m_i < \text{lower}$ are counted as beyond the range. Flat waveforms (`upper` equals `lower`), a span too narrow for the floating point to put `upper` and `lower` in the top code and code 0, non-finite maxima or minima, a minimum above its maximum, an invalid bit count, and an event with fewer than 2 sampling points are errors. When none of the given readout files has an event with an electrode the range stays unset, `lsb_V` and `offset_V` are written as NaN and `range_from` as `"none"`, and every file is written as usual.
 
 ### Noise-Only Channels
 
@@ -89,7 +103,7 @@ Limitation: the brick wall of the complete path acts on a record of finite lengt
 
 Each event is processed in the following order:
 
-1. **Read**: Take the voltage sequences (`voltage` in the `readout` file, with time step `dt`) of all electrodes stored for that event, `t0`, and the component keys.
+1. **Read**: Take the voltage sequences (`voltage` in the `readout` file, with time step `dt`) of all electrodes stored for that event, `t0`, the component keys, and the sampling rate and range of the `digitizer` section.
 2. **Grouping and phase**: When the number of channels in the `readout` file's `electrodes` attribute exceeds `channels`, group them into blocks of `channels` in the order of `electrodes`, assigning one identical instrument per group. Draw one $\varphi$ from $U[0, T_s)$ per instrument, and draw one $\delta_k$ from $\mathcal{N}(0, \sigma_a^2)$ for each sample of each electrode.
 3. **Bandwidth and sampling**: Subtract the straight line $l(t)$ connecting the first and last points from each electrode's voltage sequence, take the discrete Fourier transform of the remainder to obtain $X_j$, and evaluate at each sampling instant of Eq. (2):
 
@@ -107,7 +121,8 @@ $\varphi$, $\delta_k$, and noise-only samples are drawn using `digitizer`'s own 
 ### Module and Function Responsibilities
 
 - `__init__.py`: package docstring.
-- `settings.py`: `DigitizerSettings`, constructed from the component dictionary; raises an error on missing keys, extra keys, or out-of-range values.
+- `settings.py`: `DigitizerSettings`, constructed from the component dictionary and the sampling rate and range of the `digitizer` section; raises an error on missing keys, extra keys, or out-of-range values.
+- `range_from_waveforms.py`: the range and center from the maximum and minimum sampled value of each event when the range is left unset.
 - `bandwidth.py`: response of Eq. (1) and band-limited interpolation of Eq. (7).
 - `sampling.py`: grouping, clock phase, and Eq. (2).
 - `quantize.py`: Eqs. (3)–(5).
@@ -121,7 +136,7 @@ $\varphi$, $\delta_k$, and noise-only samples are drawn using `digitizer`'s own 
 
 ### Settings
 
-This module uses the keys of the component other than the trigger conditions: `channels`, `bits`, `max_sampling_rate_GSps`, `response`, `bandwidth_GHz`, `aperture_jitter_ps`, `sampling_rate_GSps`, `full_scale_V`, and `offset_V`; see [digitizer component](../components/digitizer.md#key-meanings) for their units and meanings.
+This module uses the keys of the component: `channels`, `bits`, `max_sampling_rate_GSps`, `response`, `bandwidth_GHz`, and `aperture_jitter_ps`; see [digitizer component](../components/digitizer.md#key-meanings) for their units and meanings. The sampling rate, full scale, and range center `sampling_rate_GSps`, `full_scale_V`, and `offset_V` come from the `digitizer` section of the experiment.
 
 ### Input
 
@@ -145,11 +160,16 @@ The digitizer stage writes this module's output to `nodes/digitizer/<node_id>/di
 | `sampling_period` | `float64` | $\text{s}$ | Sampling period $T_s$ |
 | `lsb_V` | `float64` | $\text{V}$ | Voltage per code step $\text{LSB}$ |
 | `offset_V` | `float64` | $\text{V}$ | Center of the range $V_{\text{off}}$ |
+| `range_from` | string | none | Where the range came from: `"config"`, `"waveforms"`, `"ideal"`, or `"none"` |
+| `ideal` | boolean | none | Whether the ideal oscilloscope wrote the file; when true the file stores `voltage` and no `code` |
+| `range_beyond` | integer | events | Events with sampled extrema outside `lower` or `upper` when the waveforms set the range; 0 when `range_from` is `"config"`, `"ideal"`, or `"none"` |
 | `bits` | integer | bits | ADC bit depth $N$ |
 | `channels` | integer | count | Number of channels per unit |
 | `pre_window` | `float64` | $\text{s}$ | Pre-window length, copied verbatim from the `readout` file |
 | `pulse_edge` | variable-length string array | none | Pulse direction corresponding one-to-one with `electrodes`, copied verbatim from the `readout` file |
 | `device` | string | none | Name of the digitizer component used |
+
+When reading an older fixed-range sparse `digitizer.h5` that has complete, valid core attributes (finite `pre_window >= 0`, finite `sampling_period > 0` and `lsb_V > 0`, finite `offset_V`, positive integer `bits` in 1–15 and `channels`, non-empty `device`, valid `electrodes`, and matching `pulse_edge`) but lacks both `range_from` and `range_beyond`, `read_digitized` treats it as the fixed-range layout with `range_from = "config"` and `range_beyond = 0`; missing only one of the two or any missing or invalid core attribute still raises an error.
 
 **Datasets**
 
@@ -162,16 +182,23 @@ The digitizer stage writes this module's output to `nodes/digitizer/<node_id>/di
 | `t0` | `(sum(stored),)`, `float64` | $\text{s}$ | Time of the first sample $t_0 + \varphi$ for that electrode; electrodes on the same instrument share the same value |
 | `noise_only` | `(sum(stored),)`, `bool` | none | Whether that electrode is a noise-only channel |
 | `clipped` | `(sum(stored),)`, `int64` | samples | Number of original voltages on that electrode outside $[V_-,V_+)$ |
-| `code` | `(sum(stored * count),)`, `int16` | none | Codes $c$, flattened in order of events and stored electrodes, with each electrode occupying `count` samples of its event |
+| `code` | `(sum(stored * count),)`, `int16` | none | Codes $c$, flattened in order of events and stored electrodes, with each electrode occupying `count` samples of its event; a real digitizer only |
+| `voltage` | `(sum(stored * count),)`, `float64` | $\text{V}$ | Stored voltages, flattened as `code`; an ideal digitizer only (`file.attrs["ideal"]` is true) |
 
-Codes are converted back to voltage via Eq. (5); the time of the $k$-th sample on an electrode is that electrode's `t0` $+ k\cdot$`sampling_period`.
+Codes are converted back to voltage via Eq. (5); the time of the $k$-th sample on an electrode is that electrode's `t0` $+ k\cdot$`sampling_period`. An ideal file stores the voltage directly and has no `code` dataset.
+
+Reading and appending check the file layout: a written `ideal` must be a boolean scalar, and a missing one is taken as `False`; a `False` file holds only `code` (16-bit signed integers), a `True` file only `voltage` (64-bit floats), either byte order is read and returned in native order; the attributes of a `True` file must be the values given in [Ideal Oscilloscope](#ideal-oscilloscope), its `voltage` finite, and its `clipped` all 0. `range_from` is compared by content, whether a variable- or a fixed-length string. Each `clipped` value is checked before it is written and must be a whole number from 0 to $2^{63}-1$; a boolean or an array of dates or durations is not one. Ideal settings are checked before the file is created, so a refused first append leaves no file. Anything else is an error.
+
+Each event has nonnegative integer `count` and `stored` values. `index`, `t0`, `clipped`, and `noise_only` each have `sum(stored)` rows, and the waveform dataset (`code` for a real digitizer or `voltage` for an ideal digitizer) has `sum(stored * count)` samples. Within an event, `index` contains distinct integers in `[0, len(electrodes))`. Boolean and floating-point indices are invalid. Each stored waveform has exactly one finite real `t0`. Reading rejects invalid counts, missing or extra rows, and invalid values with a `ValueError` that gives the path and the event ID when identifiable. Appending an event first checks its waveform electrode names and `t0` values.
+
+`write_digitized` enforces the same index rules for noise-only channels. An electrode can store one waveform per event.
 
 ### Plot Output
 
 See [Figures](../supports/figures.md) for style, file names, and locations.
 
-- `samples_<event>`: one for each of the first `plots` events that store waveforms. Each electrode going through `readout` has one line (the band-limited analog waveform, drawn at the bin centres of `readout`) and points of the same colour (the voltages converted back from codes by Eq. (5), drawn at their sampling times); the horizontal axis is time ($\text{ns}$), the vertical axis voltage ($\text{mV}$), and the legend gives the electrode names. Noise-only channels have no analog waveform and are not drawn here.
-- `codes`: one per node when `plots` is greater than `0`. A histogram of the codes of all samples in the node, one bin per code ($0$ to $2^N - 1$), including the codes of noise-only channels; the horizontal axis is the code, and the count axis is titled `Events` as the figure rules say: logarithmic when the bin counts differ widely, otherwise linear with integer ticks only. An event contributes the $K$ samples of each electrode it stores, so a bin counts samples. Clipped samples pile up at code $0$ or code $2^N - 1$.
+- `samples_<event>`: one for each of the first `plots` events that store waveforms. Each electrode going through `readout` has one line (the band-limited analog waveform, drawn at the bin centres of `readout`) and points of the same colour (the voltages converted back from codes by Eq. (5), or the stored voltages of an ideal digitizer, drawn at their sampling times); the horizontal axis is time ($\text{ns}$), the vertical axis voltage ($\text{mV}$), and the legend gives the electrode names. Noise-only channels have no analog waveform and are not drawn here.
+- `codes`: for a real digitizer, one per node when `plots` is greater than `0`; an ideal digitizer has no codes and draws none. A histogram of the codes of all samples in the node, one bin per code ($0$ to $2^N - 1$), including the codes of noise-only channels; the horizontal axis is the code, and the count axis is titled `Events` as the figure rules say: logarithmic when the bin counts differ widely, otherwise linear with integer ticks only. An event contributes the $K$ samples of each electrode it stores, so a bin counts samples. Clipped samples pile up at code $0$ or code $2^N - 1$.
 
 ## References
 

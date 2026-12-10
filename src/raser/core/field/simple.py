@@ -89,27 +89,24 @@ class AnalyticPlanarField:
     def drift_field(self):
         return self._drift_field
 
-    def get_e_field_cached(self, x, y, z):
+    def get_e_field(self, x, y, z):
         z_clamped = min(float(self.thickness_um), max(0.0, float(z)))
         return 0.0, 0.0, float(self.drift_field.get_e_field_z_many([z_clamped])[0])
 
-    def get_doping_cached(self, x, y, z):
+    def get_doping(self, x, y, z):
         return float(self.doping_cm3)
 
-    def get_w_p_cached(self, x, y, z, electrode_idx):
+    def get_w_p(self, x, y, z, electrode_idx):
         if not self._inside_xy(x, y):
             raise ValueError(f"position outside analytic field bounds: {(x, y, z)}")
         z_clamped = min(float(self.thickness_um), max(0.0, float(z)))
         return z_clamped / float(self.thickness_um)
 
-    def get_trap_h_cached(self, x, y, z):
+    def get_trap_h(self, x, y, z):
         return 0.0
 
-    def get_trap_e_cached(self, x, y, z):
+    def get_trap_e(self, x, y, z):
         return 0.0
-
-    def get_cache_stats(self):
-        return {"hits": 0, "misses": 0, "errors": 0, "fallbacks": 0, "hit_rate": 0.0}
 
     def _inside_xy(self, x, y):
         if self.sensor_x_um is not None and not 0.0 <= float(x) <= self.sensor_x_um:
@@ -166,14 +163,14 @@ class AnalyticStripPixelField:
     def drift_field(self):
         return self._drift_field
 
-    def get_e_field_cached(self, x, y, z):
+    def get_e_field(self, x, y, z):
         z_clamped = min(float(self.thickness_um), max(0.0, float(z)))
         return 0.0, 0.0, float(self.drift_field.get_e_field_z_many([z_clamped])[0])
 
-    def get_doping_cached(self, x, y, z):
+    def get_doping(self, x, y, z):
         return float(self.doping_cm3)
 
-    def get_w_p_cached(self, x, y, z, electrode_idx):
+    def get_w_p(self, x, y, z, electrode_idx):
         x_local = float(x) - self._electrode_center_x(electrode_idx)
         y_local = float(y) - self._electrode_center_y(electrode_idx)
         z_clamped = min(float(self.thickness_um), max(0.0, float(z)))
@@ -181,14 +178,11 @@ class AnalyticStripPixelField:
         potential = self._pad_weighting_potential(x_local, y_local, z_from_implant)
         return float(min(1.0, max(0.0, potential)))
 
-    def get_trap_h_cached(self, x, y, z):
+    def get_trap_h(self, x, y, z):
         return 0.0
 
-    def get_trap_e_cached(self, x, y, z):
+    def get_trap_e(self, x, y, z):
         return 0.0
-
-    def get_cache_stats(self):
-        return {"hits": 0, "misses": 0, "errors": 0, "fallbacks": 0, "hit_rate": 0.0}
 
     def _pad_weighting_potential(self, x, y, z):
         thickness = float(self.thickness_um)
@@ -371,7 +365,7 @@ class AnalyticColumn3DField:
         object.__setattr__(self, "_green_norm", green_norm)
         object.__setattr__(self, "_readout_modes", readout_modes)
 
-    def get_e_field_cached(self, x, y, z):
+    def get_e_field(self, x, y, z):
         local_x, local_y = self._local_cell_xy(x, y, 0)
         _, weighting_x, weighting_y = self._weighting(local_x, local_y)
         _, poisson_x, poisson_y = self._poisson(local_x, local_y)
@@ -382,17 +376,17 @@ class AnalyticColumn3DField:
             0.0,
         )
 
-    def get_potential_cached(self, x, y, z):
+    def get_potential(self, x, y, z):
         local_x, local_y = self._local_cell_xy(x, y, 0)
         return (
             -float(self.bias_voltage) * self._weighting(local_x, local_y)[0]
             + self._poisson_voltage_scale() * self._poisson(local_x, local_y)[0]
         )
 
-    def get_doping_cached(self, x, y, z):
+    def get_doping(self, x, y, z):
         return float(self.doping_cm3)
 
-    def get_w_p_cached(self, x, y, z, electrode_idx):
+    def get_w_p(self, x, y, z, electrode_idx):
         local_x, local_y = self._local_cell_xy(x, y, electrode_idx)
         radius = math.hypot(
             local_x - self._configured_readout_x(),
@@ -404,14 +398,11 @@ class AnalyticColumn3DField:
             return 0.0
         return float(min(1.0, max(0.0, self._weighting(local_x, local_y)[0])))
 
-    def get_trap_h_cached(self, x, y, z):
+    def get_trap_h(self, x, y, z):
         return 0.0
 
-    def get_trap_e_cached(self, x, y, z):
+    def get_trap_e(self, x, y, z):
         return 0.0
-
-    def get_cache_stats(self):
-        return {"hits": 0, "misses": 0, "errors": 0, "fallbacks": 0, "hit_rate": 0.0}
 
     def _local_cell_xy(self, x, y, electrode_idx):
         local_x = float(x) - self._electrode_center_x(electrode_idx)

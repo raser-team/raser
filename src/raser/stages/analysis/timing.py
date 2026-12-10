@@ -4,8 +4,8 @@ import numpy as np
 
 from raser.core.analysis.resolution import core_width
 from raser.core.deposit.deposits import read_deposits
-from raser.core.reconstruction.event import cfd_labels
 from raser.core.reconstruction.event_table import EDGE_SIGN
+from raser.core.reconstruction.event_table import constant_fractions
 from raser.core.reconstruction.event_table import read_event_table
 
 from .files import job_file
@@ -29,15 +29,58 @@ def point_tables(jobs, position=None):
         path = job_file(experiment, nodes, name)
         if path is not None:
             tables.append((place, experiment, nodes, read_event_table(path)))
-    settings = {table_setting(table) for *_, table in tables}
-    if len(settings) > 1:
-        raise ValueError(f"the jobs of the point were reconstructed with different settings: {sorted(settings)}")
+    _check_table_settings(tables)
     return tables
 
 
 def table_setting(table):
     """Thresholds [mV], fractions and edge of a table, as one hashable value."""
     return (round(table.threshold / 1.0e-3, 9), round(table.amplitude_threshold / 1.0e-3, 9), table.fractions, tuple(table.edges))
+
+
+def _check_table_settings(tables) -> tuple[str, ...]:
+    settings = set()
+    edge_settings = set()
+    for place, experiment, _, table in tables:
+        setting = table_setting(table)
+        settings.add(setting[:3])
+        if table.edges or len(table):
+            if len(table.edges) != len(table.electrodes) or any(edge not in EDGE_SIGN for edge in table.edges):
+                raise ValueError(f"job {place} in {experiment}: expected one valid edge per electrode")
+            edge_settings.add(setting[3])
+    if len(settings) > 1 or len(edge_settings) > 1:
+        details = sorted({table_setting(table) for *_, table in tables})
+        raise ValueError(f"the jobs of the point were reconstructed with different settings: {details}")
+    return next(iter(edge_settings), ())
+
+
+def _selected_seeds(table, source) -> tuple[np.ndarray, np.ndarray]:
+    rows = table.columns
+    events = rows["event"]
+    chosen = rows["selected"]
+    if "clusters" in rows:
+        clusters = rows["clusters"]
+        if np.any(clusters > 1):
+            raise ValueError(f"{source}: events {events[clusters > 1].tolist()} have more than one cluster")
+        chosen = clusters == 1
+    indices = np.flatnonzero(chosen)
+
+    if "cluster_seed" in rows:
+        seed = rows["cluster_seed"]
+        if seed.shape != events.shape or not np.issubdtype(seed.dtype, np.integer):
+            raise ValueError(f"{source}: cluster_seed must contain one integer per event")
+        invalid = (seed < -1) | (seed >= len(table.electrodes)) | (chosen & (seed == -1))
+        if np.any(invalid):
+            raise ValueError(f"{source}: events {events[invalid].tolist()} have invalid cluster_seed")
+        return indices, seed[indices]
+
+    if not indices.size:
+        return indices, indices
+    amplitudes = rows["amplitude"][indices]
+    missing = np.isnan(amplitudes).all(axis=1)
+    if np.any(missing):
+        raise ValueError(f"{source}: events {events[indices[missing]].tolist()} have all-NaN amplitudes")
+    return indices, np.nanargmax(amplitudes, axis=1)
 
 
 def event_times(tables):
@@ -47,9 +90,12 @@ def event_times(tables):
 
     Every waveform was taken without its baseline and with its pulse turned
     positive; the thresholds and the amplitude are above the baseline.
+    All waveform quantities come from the cluster seed. Legacy tables
+    without cluster_seed use the largest-amplitude electrode instead.
 
-    Returns the number of events, the sign of the pulses (+1 or -1) and, for
-    the selected events, one array per quantity:
+    Returns the number of events, the sign of the pulses (+1 or -1, or None
+    without a common edge and timed events) and, for the selected events,
+    one array per quantity:
         job         place of the job of the event in `jobs`
         event       Geant4 number of the event in its job
         ToA         time of arrival [s]
@@ -63,31 +109,46 @@ def event_times(tables):
     """
     if not tables:
         raise ValueError("the jobs recorded no event")
-    for *_, table in tables:
-        if len(table.electrodes) > 1:
-            raise NotImplementedError(
-                f"{len(table.electrodes)} electrodes; "
-                "the time of an event with several electrodes is not settled"
-            )
-    names = ["job", "event", "ToA", "ToT", "amplitude", "baseline", "noise", "truth", "CoG"]
-    columns: dict[str, list] = {name: [] for name in names}
+    edges = _check_table_settings(tables)
+    _, labels = constant_fractions(tables[0][3].fractions)
+    waveform_names = ("ToA", "ToT", "amplitude", "baseline", "noise", "CoG")
+    columns: dict[str, list[np.ndarray]] = {
+        name: [] for name in ("job", "event", "truth", *waveform_names, *labels)
+    }
+    used_edges: set[str] = set()
     for place, experiment, nodes, table in tables:
-        deposits = slice_file(experiment, nodes, "deposit")
-        earliest = {event.event: min(event.t) for event in read_deposits(str(deposits)).events}
+        source = f"job {place} in {experiment}"
+        if table.hits != "signal":
+            raise ValueError(f"{source}: hits = {table.hits!r}; waveform timing requires hits = 'signal'")
         rows = table.columns
-        chosen = rows["selected"]
-        for number in rows["event"]:
-            if number not in earliest:
-                raise ValueError(f"{deposits}: event {number} is not among the deposits of the job")
-        columns["job"].append(np.full(int(np.sum(chosen)), float(place)))
-        columns["event"].append(rows["event"][chosen].astype("float64"))
-        for name in ("ToA", "ToT", "amplitude", "baseline", "noise", "CoG"):
-            columns[name].append(rows[name][chosen, 0])
-        columns["truth"].append(np.array([earliest[number] for number in rows["event"][chosen]], dtype="float64"))
-        for k, name in enumerate(cfd_labels(table.fractions)):
-            columns.setdefault(name, []).append(rows["CFD"][chosen, 0, k])
+        cfd = rows.get("CFD")
+        expected_shape = (len(table), len(table.electrodes), len(labels))
+        if cfd is None or cfd.shape != expected_shape:
+            actual_shape = "missing" if cfd is None else cfd.shape
+            raise ValueError(f"{source}: CFD has shape {actual_shape}, expected {expected_shape}")
+        chosen, seed = _selected_seeds(table, source)
+        used_edges.update(table.edges[k] for k in np.unique(seed))
+        earliest = {}
+        if len(table):
+            deposits = slice_file(experiment, nodes, "deposit")
+            earliest = {event.event: min(event.t) for event in read_deposits(str(deposits)).events}
+            for number in rows["event"]:
+                if number not in earliest:
+                    raise ValueError(f"{deposits}: event {number} is not among the deposits of the job")
+        events = rows["event"][chosen]
+        columns["job"].append(np.full(len(chosen), float(place)))
+        columns["event"].append(events.astype("float64"))
+        columns["truth"].append(np.array([earliest[number] for number in events], dtype="float64"))
+        for name in waveform_names:
+            columns[name].append(rows[name][chosen, seed])
+        for k, label in enumerate(labels):
+            columns[label].append(cfd[chosen, seed, k])
+    if len(used_edges) > 1:
+        raise ValueError(f"selected cluster seeds have mixed pulse edges: {sorted(used_edges)}")
+    pulse_edges = used_edges or set(edges)
+    polarity = EDGE_SIGN[next(iter(pulse_edges))] if len(pulse_edges) == 1 else None
     count = sum(len(table) for *_, table in tables)
-    return count, EDGE_SIGN[tables[0][3].edges[0]], {name: np.concatenate(values) for name, values in columns.items()}
+    return count, polarity, {name: np.concatenate(values) for name, values in columns.items()}
 
 
 def time_widths(times):
@@ -109,7 +170,7 @@ def point_resolution(jobs):
     Returns a dict:
         events    number of events
         selected  number of them above the amplitude threshold
-        polarity  sign of the pulses, +1 or -1
+        polarity  sign of the pulses, +1 or -1, or None if unavailable
         times     what `time_widths` gives for the selected events
     """
     count, polarity, times = event_times(point_tables(jobs))

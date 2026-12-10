@@ -7,9 +7,13 @@ one potential with the electrode it touches, the rest is dielectric.
 """
 
 import json
+import math
 import os
 import pickle
+import shutil
 import tempfile
+import uuid
+from pathlib import Path
 
 import devsim
 import h5py
@@ -18,6 +22,7 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
 from .assets import field_pickle_path
+from .assets import voltage_label
 from .assets import weighting_contacts
 from .assets import written_whole
 from .circuit_parameters import VACUUM_PERMITTIVITY_F_CM
@@ -26,15 +31,25 @@ from .conductive import conductive
 from .create_mesh import mesh_axes
 from .reading import Reading
 from .save_milestone import save_milestone
-from .save_milestone import save_record
 from .save_milestone import save_solved
+from .save_milestone import tcad_semiconductor_regions
+from .solved import record_of
+from .solved import trapping_by_bias
+from .solved import trapping_records
 from .tdr_import import import_tdr
+from .tdr_reader import read_dataset_metadata
 from .weighting import CONDUCTOR_PERMITTIVITY
+from raser.supports import figures
 
 MICROMETRE = 1e-4  # cm: a TDR file is in micrometres, a field folder in cm
 # What the conductive part is judged from, as a TDR file names them.
 CARRIERS = ("eDensity", "hDensity", "DopingConcentration", "eMobility", "hMobility")
 METALS = ("Aluminum", "Tungsten")
+TRAPPING_MODES = ("tdr", "lifetime")
+TRAPPING_RATE_FIELDS = ("TrappingRate_n", "TrappingRate_p")
+TRAPPING_RATE_UNITS = ("s^-1", "1/s")
+LIFETIME_FIELDS = ("eLifetime", "hLifetime")
+LIFETIME_UNITS = ("s",)
 # Oxynitride, SiOxNy, lies between the oxide and the nitride, about linearly in
 # its nitrogen: the middle, 3.9 + 0.5 * (7.5 - 3.9). SRO, a silicon-rich oxide,
 # lies between the oxide and silicon: a linear mixture with about 14 % of
@@ -47,7 +62,57 @@ PERMITTIVITY = {
     "Nitride": 7.5,
     "Oxynitride": 5.7,
     "SRO": 5.0,
+    "Air": 1.0,
+    "air": 1.0,
 }
+
+# The global linear solver devsim chose when it was loaded. reset_devsim()
+# forgets it, and a second TCAD import in the same process would otherwise
+# solve its weighting field with an unusable "unknown". The solver of another
+# platform is not in this build: a hard-coded one aborts the process instead
+# of raising, so only a solver seen in this process is put back.
+SOLVER_PARAMETERS = ("direct_solver", "solver_callback")
+
+
+def _solver_parameters():
+    """The global linear-solver parameters devsim holds now."""
+    return {
+        name: devsim.get_parameter(name=name)
+        for name in SOLVER_PARAMETERS
+        if name in devsim.get_parameter_list()
+    }
+
+
+def _usable_solver(parameters):
+    """`parameters` when they name a solver that can solve, else None. A
+    "custom" solver without its callback cannot be put back either."""
+    direct = parameters.get("direct_solver")
+    if direct is None or direct == "unknown":
+        return None
+    if direct == "custom" and "solver_callback" not in parameters:
+        return None
+    return parameters
+
+
+def _solver_snapshot():
+    """The solver to put back after reset_devsim(): the one devsim holds now
+    when it is usable, else the one it loaded with."""
+    return _usable_solver(_solver_parameters()) or _usable_solver(
+        _INITIAL_SOLVER_PARAMETERS
+    )
+
+
+def _restore_solver(parameters):
+    """Put `parameters` back as the global linear solver after reset_devsim(),
+    in the order a fresh devsim sets them."""
+    if parameters.get("direct_solver") == "custom":
+        devsim.set_parameter(name="solver_callback", value=parameters["solver_callback"])
+    devsim.set_parameter(name="direct_solver", value=parameters["direct_solver"])
+
+
+# What devsim loaded on this platform, whichever solver that is: "mkl_pardiso"
+# where it is built in, "custom" with its callback where it is not.
+_INITIAL_SOLVER_PARAMETERS = _solver_parameters()
 
 
 def electrode_voltages(tdr):
@@ -352,11 +417,15 @@ def capacitances(device, dimension, held_by, electrode):
 
 
 def _store(path, values, points, bias, dimension):
+    stored_points = np.concatenate(points)
+    if dimension == 1:
+        # a line has one coordinate per node, as save_milestone writes it
+        stored_points = stored_points.reshape(-1)
     with written_whole(path, "wb") as file:
         pickle.dump(
             {
                 "values": np.concatenate(values),
-                "points": np.concatenate(points).tolist(),
+                "points": stored_points.tolist(),
                 "metadata": {"voltage": bias, "dimension": dimension},
             },
             file,
@@ -441,46 +510,344 @@ def _write_weighting(
                 json.dump(stored, stream, indent=1)
 
 
-def import_field(tdr, my_d, folder, asked=None, flip=False):
+def _validated_dataset(device, region, name, meta, allowed_units, *, strictly_positive):
+    """Validate unit, conversion factor, finiteness and sign of one nodal dataset."""
+    if meta["nrows"] != 1:
+        raise ValueError(
+            f"dataset {name} in region {region} has {meta['nrows']} rows: "
+            "expected a scalar nodal dataset (1 row)"
+        )
+    unit = meta["unit"]
+    if unit not in allowed_units:
+        expected = " or ".join(repr(item) for item in allowed_units)
+        raise ValueError(
+            f"dataset {name} in region {region} has unit {unit!r}: expected {expected}"
+        )
+    factor = meta["conversion_factor"]
+    if isinstance(factor, (bool, np.bool_)):
+        raise ValueError(
+            f"dataset {name} in region {region} has conversion factor {factor!r}: "
+            "expected a number, not a boolean"
+        )
+    if not math.isfinite(factor) or factor <= 0.0:
+        raise ValueError(
+            f"dataset {name} in region {region} has invalid conversion factor {factor!r}: "
+            "expected a finite positive number"
+        )
+    raw = np.asarray(devsim.get_node_model_values(device=device, region=region, name=name), dtype=float)
+    if not np.all(np.isfinite(raw)):
+        raise ValueError(f"dataset {name} in region {region} contains non-finite values")
+    # The sign is judged on the raw values first: a tiny negative value times a
+    # tiny positive factor can underflow to -0.0 and slip through >= 0.
+    if strictly_positive:
+        if not np.all(raw > 0.0):
+            raise ValueError(
+                f"dataset {name} in region {region} must be strictly positive "
+                f"(min={float(np.min(raw)):.6g})"
+            )
+    elif not np.all(raw >= 0.0):
+        raise ValueError(
+            f"dataset {name} in region {region} must be non-negative "
+            f"(min={float(np.min(raw)):.6g})"
+        )
+    values = raw * factor
+    if not np.all(np.isfinite(values)):
+        raise ValueError(f"dataset {name} in region {region} contains non-finite values")
+    if strictly_positive:
+        if not np.all(values > 0.0):
+            raise ValueError(
+                f"dataset {name} in region {region} must be strictly positive "
+                f"(min={float(np.min(values)):.6g})"
+            )
+        reciprocal = 1.0 / values
+        if not np.all(np.isfinite(reciprocal)):
+            raise ValueError(
+                f"dataset {name} in region {region} has a reciprocal that is not finite: "
+                "the lifetime is too small for its trapping rate"
+            )
+    elif not np.all(values >= 0.0):
+        raise ValueError(
+            f"dataset {name} in region {region} must be non-negative "
+            f"(min={float(np.min(values)):.6g})"
+        )
+    return values
+
+
+def _resolve_tcad_trapping(tdr, device, trapping):
+    """Extract and validate trapping rates for all semiconductor regions of an imported TDR.
+
+    Returns (trapping_rates_by_region_or_None, node_record_trapping_dict).
+    """
+    if trapping not in TRAPPING_MODES:
+        raise ValueError(
+            f"unsupported TCAD trapping mode {trapping!r}: choose one of {TRAPPING_MODES}"
+        )
+
+    semiconductor_regions = tcad_semiconductor_regions(device)
+    if trapping == "tdr":
+        if not semiconductor_regions:
+            return None, {"available": False, "source": "none"}
+        metadata = read_dataset_metadata(
+            tdr, names=TRAPPING_RATE_FIELDS, regions=semiconductor_regions
+        )
+        present = [
+            (region, name)
+            for region in semiconductor_regions
+            for name in TRAPPING_RATE_FIELDS
+            if (region, name) in metadata
+        ]
+        missing = [
+            (region, name)
+            for region in semiconductor_regions
+            for name in TRAPPING_RATE_FIELDS
+            if (region, name) not in metadata
+        ]
+        if not present:
+            return None, {"available": False, "source": "none"}
+        if missing:
+            missing_desc = ", ".join(f"{region}:{name}" for region, name in missing)
+            raise ValueError(
+                f"{tdr} provides incomplete custom trapping rates (missing {missing_desc}): "
+                "all semiconductor regions must provide both TrappingRate_n and TrappingRate_p in s^-1"
+            )
+        rates = {}
+        for region in semiconductor_regions:
+            rate_n = _validated_dataset(
+                device,
+                region,
+                "TrappingRate_n",
+                metadata[(region, "TrappingRate_n")],
+                TRAPPING_RATE_UNITS,
+                strictly_positive=False,
+            )
+            rate_p = _validated_dataset(
+                device,
+                region,
+                "TrappingRate_p",
+                metadata[(region, "TrappingRate_p")],
+                TRAPPING_RATE_UNITS,
+                strictly_positive=False,
+            )
+            rates[region] = (rate_n, rate_p)
+        return rates, {"available": True, "source": "tdr"}
+
+    if not semiconductor_regions:
+        raise ValueError(
+            f"{tdr} has no semiconductor region with DopingConcentration for lifetime trapping approximation"
+        )
+    metadata = read_dataset_metadata(
+        tdr, names=LIFETIME_FIELDS, regions=semiconductor_regions
+    )
+    missing = [
+        (region, name)
+        for region in semiconductor_regions
+        for name in LIFETIME_FIELDS
+        if (region, name) not in metadata
+    ]
+    if missing:
+        missing_desc = ", ".join(f"{region}:{name}" for region, name in missing)
+        raise ValueError(
+            f"{tdr} cannot use lifetime trapping approximation (missing {missing_desc}): "
+            "all semiconductor regions must provide both eLifetime and hLifetime in s"
+        )
+    rates = {}
+    for region in semiconductor_regions:
+        tau_e = _validated_dataset(
+            device,
+            region,
+            "eLifetime",
+            metadata[(region, "eLifetime")],
+            LIFETIME_UNITS,
+            strictly_positive=True,
+        )
+        tau_h = _validated_dataset(
+            device,
+            region,
+            "hLifetime",
+            metadata[(region, "hLifetime")],
+            LIFETIME_UNITS,
+            strictly_positive=True,
+        )
+        rate_n = 1.0 / tau_e
+        rate_p = 1.0 / tau_h
+        if not np.all(np.isfinite(rate_n)) or not np.all(np.isfinite(rate_p)):
+            raise ValueError(
+                f"inverse lifetime overflowed to non-finite trapping rate in region {region}"
+            )
+        rates[region] = (rate_n, rate_p)
+    return rates, {"available": True, "source": "lifetime"}
+
+
+def _staged_files(staging):
+    """Every file the import wrote in `staging`, with the place it goes."""
+    for root, _, names in os.walk(staging):
+        for name in names:
+            source = Path(root) / name
+            yield source, source.relative_to(staging)
+
+
+def _trapping_files(folder, bias):
+    """The trapping rates and the trapping-rate plot of `bias`: the files an
+    earlier import may have left, which one without trapping rates drops."""
+    files = [field_pickle_path(folder, prefix, bias) for prefix in TRAPPING_RATE_FIELDS]
+    stem = figures.file_name("trapping_rate", (bias, "V"))
+    files.extend(Path(folder) / "plots" / f"{stem}.{suffix}" for suffix in ("png", "pdf"))
+    return files
+
+
+def _publish(staging, folder, removals, record):
+    """Move the files of `staging` into `folder`, drop `removals`, and write
+    `record` as node.json, as one step.
+
+    Every file that a replacement or a removal touches is first copied into
+    .backup-<random> of the folder, so node.json stays readable until its own
+    atomic replacement and nothing is moved out of the node before the last
+    step. A failure at any point deletes the files published so far and puts
+    all backups back. Only a complete rollback removes the backup; when the
+    rollback itself fails the backup is kept and the error names it, since it
+    may hold the only copy of the node."""
+    stamp = uuid.uuid4().hex
+    backup = Path(folder) / f".backup-{stamp}"
+    backup.mkdir()
+    published = []
+    saved = []
+    written = None
+    keep_backup = False
+    try:
+        pairs = [(source, Path(folder) / relative) for source, relative in _staged_files(staging)]
+        for target in [target for _, target in pairs] + list(removals) + [Path(folder) / "node.json"]:
+            if target.exists():
+                kept = backup / target.relative_to(folder)
+                kept.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(target, kept)
+                saved.append((kept, target))
+        for source, target in pairs:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(source, target)
+            published.append(target)
+        for target in removals:
+            target.unlink(missing_ok=True)
+        written = Path(folder) / f".node-{stamp}.json"
+        written.write_text(json.dumps(record, indent=2))
+        os.replace(written, Path(folder) / "node.json")
+        published.append(Path(folder) / "node.json")
+    except BaseException as error:
+        try:
+            for target in published:
+                target.unlink(missing_ok=True)
+            if written is not None:
+                written.unlink(missing_ok=True)
+            for kept, target in saved:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(kept, target)
+        except BaseException as rollback_error:
+            keep_backup = True
+            raise RuntimeError(
+                f"publishing the import in {folder} failed ({error!r}) and putting its "
+                f"files back failed too ({rollback_error!r}): what they held before the "
+                f"import is kept in {backup}"
+            ) from error
+        raise
+    finally:
+        if not keep_backup:
+            shutil.rmtree(backup, ignore_errors=True)
+
+
+def import_field(tdr, my_d, folder, asked=None, flip=False, trapping="tdr"):
     """Put the solution in `tdr` into `folder` as the field of `my_d` at the
     bias of the file, with its conductive part and the weighting potential and
     capacitances (Capacitance_<V>V.json) of each read-out electrode, and list
-    them in node.json as solved. Returns that bias."""
+    them in node.json as solved. Returns that bias.
+
+    Everything is written into a staging folder of the node first and moved
+    in only when the whole import has succeeded: a solve that fails while the
+    weighting field is made leaves the node as it was, without the trapping
+    rates of the bias. The files already in the node are backed up while they
+    are replaced, so an import that fails half way through the move leaves
+    the node as it was instead of with a new .pkl and an old node.json. Each
+    bias keeps its own trapping record in node.json, so importing one bias
+    with trapping rates and another without leaves both readable."""
+    if trapping not in TRAPPING_MODES:
+        raise ValueError(
+            f"unsupported TCAD trapping mode {trapping!r}: choose one of {TRAPPING_MODES}"
+        )
     my_d = Reading(my_d)
     electrode, dimension, read_out, axes = _reads(my_d)
     read_first = json.loads(json.dumps(my_d.read))
     bias = bias_of(tdr, electrode, asked)
-    try:
-        device = import_tdr(tdr, os.path.join(folder, "converted.devsim"))
-        save_milestone(device, bias, str(folder), dimension, None, False, is_tcad=True, is_flip=flip, axes=axes)
-        regions = devsim.get_region_list(device=device)
-        is_conductive = {region: conductive_nodes(device, region) for region in regions}
-        points = _points(device, dimension, flip)
-        _store(
-            field_pickle_path(folder, "Conductive", bias),
-            [is_conductive[region] for region in regions],
-            points,
-            bias,
-            dimension,
-        )
-        _write_weighting(device, dimension, is_conductive, points, read_out, folder, bias)
-    finally:
-        devsim.reset_devsim()
-    # the node is named by what read_of reads
-    more = [
-        f"{kind}.{name}"
-        for kind in ("attributes", "keys", "files")
-        for name, value in json.loads(json.dumps(my_d.read))[kind].items()
-        if read_first[kind].get(name) != value
-    ]
-    if more:
+    folder = Path(folder)
+    # The trapping record of the biases already imported, validated before
+    # anything is written: a damaged record stops the import it would extend.
+    record = record_of(folder)
+    entries = trapping_records(record, folder / "node.json")
+    kept_solver = _solver_snapshot()
+    if kept_solver is None:
         raise RuntimeError(
-            f"{my_d.det_name}: the import read {more} from the device besides what tcad.read_of reads"
+            f"{my_d.det_name}: DEVSIM holds no usable linear solver to put back after "
+            "reset_devsim(), and did not load one either; solve the weighting field on a "
+            "build of DEVSIM that provides a direct solver"
         )
-    save_record(str(folder), axes=list(axes), read=my_d.read)
-    save_solved(str(folder), "potential", bias)
-    save_solved(str(folder), "weighting", bias)
-    return bias
+    _restore_solver(kept_solver)
+    staging = folder / f".import-{uuid.uuid4().hex}"
+    try:
+        staging.mkdir(parents=True)
+        try:
+            device = import_tdr(tdr, str(staging / "converted.devsim"))
+            trapping_rates, trapping_entry = _resolve_tcad_trapping(tdr, device, trapping)
+            save_milestone(
+                device,
+                bias,
+                str(staging),
+                dimension,
+                None,
+                False,
+                is_tcad=True,
+                is_flip=flip,
+                axes=axes,
+                trapping_rates=trapping_rates,
+            )
+            regions = devsim.get_region_list(device=device)
+            is_conductive = {region: conductive_nodes(device, region) for region in regions}
+            points = _points(device, dimension, flip)
+            _store(
+                field_pickle_path(staging, "Conductive", bias),
+                [is_conductive[region] for region in regions],
+                points,
+                bias,
+                dimension,
+            )
+            _write_weighting(device, dimension, is_conductive, points, read_out, staging, bias)
+        finally:
+            devsim.reset_devsim()
+            _restore_solver(kept_solver)
+        # the node is named by what read_of reads
+        more = [
+            f"{kind}.{name}"
+            for kind in ("attributes", "keys", "files")
+            for name, value in json.loads(json.dumps(my_d.read))[kind].items()
+            if read_first[kind].get(name) != value
+        ]
+        if more:
+            raise RuntimeError(
+                f"{my_d.det_name}: the import read {more} from the device besides what tcad.read_of reads"
+            )
+        # A record written under another spelling of the same bias, "57.0"
+        # for an import at 57, is replaced instead of being kept beside it.
+        for label in [label for label in entries if voltage_label(float(label)) == voltage_label(bias)]:
+            del entries[label]
+        entries[voltage_label(bias)] = trapping_entry
+        record["axes"] = list(axes)
+        record["read"] = my_d.read
+        record["trapping"] = trapping_by_bias(entries)
+        solved = record.setdefault("solved", {})
+        for asset in ("potential", "weighting"):
+            if bias not in solved.setdefault(asset, []):
+                solved[asset].append(bias)
+        removals = [] if trapping_entry["available"] else _trapping_files(folder, bias)
+        _publish(staging, folder, removals, record)
+        return bias
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
 
 
 def complete_weighting(tdr, my_d, folder, asked=None, flip=False):

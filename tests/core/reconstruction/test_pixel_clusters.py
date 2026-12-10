@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 
+import h5py
 import numpy as np
 import pytest
 
@@ -16,11 +17,31 @@ from raser.core.reconstruction.pixel_clusters import (
     fired_from_table,
     pixel_cluster_columns,
     pixel_clusters,
+    pixel_origin,
     table_from_deposits,
 )
 
 DEVICE = SimpleNamespace(
-    p_x=25.0, p_y=50.0, l_x=100.0, l_y=200.0, l_z=50.0, x_ele_num=4, y_ele_num=4
+    p_x=25.0,
+    p_y=50.0,
+    l_x=100.0,
+    l_y=200.0,
+    l_z=50.0,
+    x_ele_num=4,
+    y_ele_num=4,
+    is_pixel=True,
+    device_dict={},
+)
+GUARDED_DEVICE = SimpleNamespace(
+    p_x=10.0,
+    p_y=20.0,
+    l_x=50.0,
+    l_y=80.0,
+    l_z=10.0,
+    x_ele_num=4,
+    y_ele_num=3,
+    is_pixel=True,
+    device_dict={},
 )
 
 
@@ -67,6 +88,20 @@ def test_pixels_a_pixel_apart_are_two_clusters_in_ascending_seed_electrode() -> 
 
     assert [(n_c, seed) for _, _, n_c, seed in found] == [(1, 2), (2, 3)]
     assert found[0][:2] == pytest.approx((12.5, 125.0), abs=1e-9)
+
+
+def test_non_positive_weights_cannot_seed_join_or_bridge_clusters() -> None:
+    fired = np.ones((1, 1, 5), dtype=bool)
+    zero = np.zeros_like(fired, dtype="float64")
+    zero_columns = pixel_cluster_columns(fired, zero, 0.0, 10.0, 10.0)
+    assert zero_columns["clusters"].tolist() == [0]
+    assert zero_columns["cluster_seed"].tolist() == [-1]
+
+    split = np.array([[2.0, 0.0, -1.0, 2.0, 2.0]])
+    assert pixel_clusters(fired[0], split, 0.0, 10.0, 10.0) == [
+        (5.0, 5.0, 1, 0),
+        (5.0, 40.0, 2, 3),
+    ]
 
 
 def test_fired_pixels_without_a_pixel_at_the_seed_threshold_are_no_cluster() -> None:
@@ -163,13 +198,7 @@ def test_step_at_30_80_lies_in_pixel_one_one_and_only_steps_of_the_slot_with_pai
                     ("b", 80.0, 160.0, 10.0, 9.0),  # another slot
                     ("a", 80.0, 160.0, 10.0, 0.0),  # no pairs
                     ("a", -1.0, 80.0, 10.0, 7.0),  # outside the device
-                    (
-                        "a",
-                        100.0,
-                        80.0,
-                        10.0,
-                        7.0,
-                    ),  # on the far edge: beyond the last pixel
+                    ("a", 100.0, 80.0, 10.0, 7.0),  # far edge of the last pixel
                 ],
             ),
             deposit_event(9, [("b", 30.0, 80.0, 10.0, 5.0)]),
@@ -180,9 +209,10 @@ def test_step_at_30_80_lies_in_pixel_one_one_and_only_steps_of_the_slot_with_pai
 
     assert events.tolist() == [7, 9]
     assert events.dtype == np.int64
-    assert np.argwhere(fired[0]).tolist() == [[1, 1]]
+    assert np.argwhere(fired[0]).tolist() == [[1, 1], [3, 1]]
     assert weight[0, 1, 1] == pytest.approx(150.0, abs=1e-9)
-    assert weight[0].sum() == pytest.approx(150.0, abs=1e-9)
+    assert weight[0, 3, 1] == 7.0
+    assert weight[0].sum() == 157.0
     assert not fired[1].any()
     assert seed_threshold == 0.0
 
@@ -219,6 +249,143 @@ def test_event_table_of_deposits_is_read_back_from_its_file_as_written(
         assert back.columns[name].dtype == values.dtype
         np.testing.assert_array_equal(back.columns[name], values)
     assert (back.electrodes, back.edges, back.fractions) == ([], [], ())
+    assert back.hits == "deposit"
+
+    with h5py.File(tmp_path / "reconstruction.h5", "r+") as file:
+        del file.attrs["hits"]
+    assert read_event_table(tmp_path / "reconstruction.h5").hits == "deposit"
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_centered_deposits_cluster_with_only_positive_pairs_and_include_far_edges() -> (
+    None
+):
+    edge_x, edge_y = 45.0, 70.0
+    deposits = Deposits(
+        5,
+        {},
+        "any",
+        None,
+        [
+            deposit_event(
+                10,
+                [
+                    ("a", 25.0, 50.0, 10.0, 7.0),  # pixel (2, 2), seen first
+                    ("a", 15.0, 30.0, 0.0, 2.0),
+                    ("a", 19.0, 39.0, 5.0, 5.0),  # pixel (1, 1), also sums to 7
+                    ("a", 19.0, 39.0, 5.0, -9.0),
+                ],
+            ),
+            deposit_event(11, [("a", edge_x, edge_y, 10.0, 4.0)]),
+            deposit_event(
+                12,
+                [
+                    ("a", 2.0, 20.0, 5.0, 3.0),
+                    ("a", 10.0, 4.0, 5.0, 2.0),
+                    ("a", np.nextafter(edge_x, np.inf), 69.0, 5.0, 8.0),
+                    ("a", 44.0, np.nextafter(edge_y, np.inf), 5.0, 16.0),
+                    ("a", 15.0, 30.0, -1.0, 16.0),
+                    ("a", 15.0, 30.0, 11.0, 16.0),
+                ],
+            ),
+            deposit_event(
+                13, [("a", 15.0, 30.0, 5.0, 0.0), ("a", 25.0, 50.0, 5.0, -20.0)]
+            ),
+            deposit_event(
+                14, [("a", 15.0, 30.0, 5.0, 2.0), ("a", 25.0, 50.0, 5.0, 9.0)]
+            ),
+        ],
+    )
+
+    origin = pixel_origin(GUARDED_DEVICE)
+    events, fired, weight, threshold = fired_from_deposits(
+        deposits, "a", GUARDED_DEVICE
+    )
+    table = table_from_deposits(deposits, "a", GUARDED_DEVICE)
+    dense_columns = pixel_cluster_columns(fired, weight, threshold, 10.0, 20.0, *origin)
+
+    assert origin == (5.0, 10.0)
+    assert events.tolist() == [10, 11, 12, 13, 14]
+    assert weight[0, fired[0]].tolist() == [7.0, 7.0]
+    assert table.columns["event"].tolist() == events.tolist()
+    assert table.columns["selected"].tolist() == [True, True, False, False, True]
+    assert table.columns["clusters"].tolist() == [1, 1, 0, 0, 1]
+    assert table.columns["cluster_pixels"].tolist() == [2, 1, 0, 0, 2]
+    assert table.columns["cluster_seed"].tolist() == [4, 11, -1, -1, 8]
+    np.testing.assert_array_equal(
+        table.columns["cluster_x"], [25, 40, np.nan, np.nan, 25]
+    )
+    np.testing.assert_array_equal(
+        table.columns["cluster_y"], [50, 60, np.nan, np.nan, 50]
+    )
+    for name, values in dense_columns.items():
+        np.testing.assert_array_equal(table.columns[name], values)
+
+
+@pytest.mark.parametrize("has_other_slot", [False, True])
+def test_zero_row_deposit_hdf5_preserves_schema_and_hit_source(
+    tmp_path, has_other_slot
+) -> None:
+    events = [deposit_event(1, [("b", 15, 30, 5, 9)])] if has_other_slot else []
+    table = table_from_deposits(
+        Deposits(len(events), {}, "any", None, events), "a", GUARDED_DEVICE
+    )
+    path = tmp_path / "empty.h5"
+    write_event_table(path, table)
+
+    with h5py.File(path) as file:
+        assert file.attrs["hits"] == "deposit"
+    back = read_event_table(path)
+    assert len(back) == 0
+    assert back.hits == "deposit"
+    assert (back.electrodes, back.edges, back.fractions) == ([], [], ())
+    assert (back.threshold, back.amplitude_threshold) == (0.0, 0.0)
+    dtypes = {
+        "event": np.int64,
+        "selected": np.bool_,
+        "clusters": np.int64,
+        "cluster_x": np.float64,
+        "cluster_y": np.float64,
+        "cluster_pixels": np.int64,
+        "cluster_seed": np.int64,
+    }
+    assert set(back.columns) == set(dtypes)
+    for name, dtype in dtypes.items():
+        assert back.columns[name].shape == (0,)
+        assert back.columns[name].dtype == dtype
+
+
+def test_legacy_waveform_table_with_clusters_keeps_signal_source(tmp_path) -> None:
+    path = tmp_path / "signal.h5"
+    table = EventTable(
+        ["e0"],
+        0.01,
+        0.02,
+        (0.5,),
+        ["rising"],
+        {
+            "event": np.array([1]),
+            "traced": np.array([[True]]),
+            "amplitude": np.array([[0.3]]),
+            "clusters": np.array([1]),
+        },
+    )
+    write_event_table(path, table)
+    with h5py.File(path, "r+") as file:
+        assert file.attrs["hits"] == "signal"
+        del file.attrs["hits"]
+    assert read_event_table(path).hits == "signal"
+
+
+@pytest.mark.parametrize(
+    "is_pixel,device_dict", [(False, {}), (True, {"resistive_layer": {}})]
+)
+def test_deposit_clustering_requires_independent_pixels(is_pixel, device_dict) -> None:
+    device = SimpleNamespace(is_pixel=is_pixel, device_dict=device_dict)
+    deposits = Deposits(0, {}, "any", None, [])
+    for build in (table_from_deposits, fired_from_deposits):
+        with pytest.raises(ValueError, match="requires independent readout pixels"):
+            build(deposits, "a", device)
 
 
 @pytest.mark.root

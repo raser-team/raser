@@ -1,6 +1,6 @@
 # 事件重建（`core/reconstruction`）
 
-`src/raser/core/reconstruction/` 承接[触发环节](../stages/trigger.md)记录的事例：从[数字化](digitizer.md)写出的 `digitizer.h5` 里取 `trigger.h5` 所列事例的量化码，按 `lsb_V`、`offset_V` 换回电压（$\text{V}$），第 $k$ 个采样点的时刻是 `t0 + k·sampling_period`（$\text{s}$）。该包从每条波形中扣除脉冲前基线并估计电子学基线噪声，按各电极所选触发边沿将负向脉冲翻转为正向脉冲，提取峰值幅度、前沿过阈到达时间（`ToA`）、过阈持续时间（`ToT`）、过阈区间时间重心（`CoG`）、正向主瓣积分面积（`area`）、恒比定时（`CFD`）以及跨电极团簇（cluster）大小与空间重心，并写出 `reconstruction.h5` 文件（多位置实验为 `reconstruction.<位置>.h5`；另提供面向条形探测器的单事例独立重建类 `InputWaveform`）。输出的事件汇总表 `EventTable` 交给 [统计分析](analysis.md)。
+`src/raser/core/reconstruction/` 承接[触发环节](../stages/trigger.md)记录的事例：从[数字化](digitizer.md)写出的 `digitizer.h5` 里读取 `trigger.h5` 所列事例的波形（真实数字化器取量化码 `code` 并按 `lsb_V`、`offset_V` 换回电压，理想数字化器直接读取 `voltage`，单位 $\text{V}$），第 $k$ 个采样点的时刻是 `t0 + k·sampling_period`（$\text{s}$）。该包从每条波形中扣除脉冲前基线并估计电子学基线噪声，按各电极所选触发边沿将负向脉冲翻转为正向脉冲，提取峰值幅度、前沿过阈到达时间（`ToA`）、过阈持续时间（`ToT`）、过阈区间时间重心（`CoG`）、正向主瓣积分面积（`area`）、恒比定时（`CFD`）以及跨电极团簇（cluster）大小与空间重心，并写出 `reconstruction.h5` 文件（多位置实验为 `reconstruction.<位置>.h5`；另提供面向条形探测器的单事例独立重建类 `InputWaveform`）。输出的事件汇总表 `EventTable` 交给 [统计分析](analysis.md)。
 
 ## 物理
 
@@ -54,7 +54,7 @@ $$t_{\text{ToT}} = t_{\text{cross}}\bigl(V_{\text{th}};\, i_{\text{trail}},\, i_
 - $t_{\text{ToA}}$：上升沿过阈到达时间（`ToA`），$\text{s}$；
 - $t_{\text{ToT}}$：脉冲在阈值以上的持续时间（`ToT`），$\text{s}$。
 
-峰值幅度由 `event.py` 中的 `get_amplitude` 计算，阈值过零插值、到达时间与过阈持续时间分别由 `crossing`、`get_ToA` 与 `get_ToT` 计算。仅当 $A \ge V_{\text{th}}$（`above = True`）时执行定时计算；示例 `config.json` 里 `reconstruction.threshold` 写 `10.0` $\text{mV}$（换算后为 $0.01\ \text{V}$，见 [../stages/reconstruction.md](../stages/reconstruction.md)）。前沿甄别与 `ToT` 测量原理见文献 [1, 2]。
+峰值幅度由 `event.py` 中的 `get_amplitude` 计算，阈值过零插值、到达时间与过阈持续时间分别由 `crossing`、`get_ToA` 与 `get_ToT` 计算。仅当 $A > 0$ 且 $A \ge V_{\text{th}}$（`above = True`）时执行定时计算；示例 `config.json` 里 `reconstruction.threshold` 写 `10.0` $\text{mV}$（换算后为 $0.01\ \text{V}$，见 [../stages/reconstruction.md](../stages/reconstruction.md)）。前沿甄别与 `ToT` 测量原理见文献 [1, 2]。
 
 ### 恒比定时（CFD）
 
@@ -92,11 +92,11 @@ $$Q_{\text{sum}} = \sum_{i = 0}^{N - 1} |v_i| \tag{12}$$
 - $S_{\text{area}}$：正向主瓣的矩形数值积分面积（`area`），$\text{V}\cdot\text{s}$；
 - $Q_{\text{sum}}$：整条波形全部采样点绝对值的离散总和（`InputWaveform.charge`），$\text{V}$。
 
-时间重心由 `event.py` 中的 `get_CoG` 计算，主瓣积分面积由 `event_table.py` 中的 `lobe_area` 计算，两者均在 $A \ge V_{\text{th}}$ 时由 `electrode_row` 调用。离散绝对值总和式 (12) 由 `event.py` 中的 `get_charge` 计算，仅用于 `InputWaveform`。脉冲积分与质心定时测量见文献 [1]。
+时间重心由 `event.py` 中的 `get_CoG` 计算，主瓣积分面积由 `event_table.py` 中的 `lobe_area` 计算，两者均在 $A > 0$ 且 $A \ge V_{\text{th}}$ 时由 `electrode_row` 调用。离散绝对值总和式 (12) 由 `event.py` 中的 `get_charge` 计算，仅用于 `InputWaveform`。脉冲积分与质心定时测量见文献 [1]。
 
 ### 跨电极团簇与空间重心（cluster）
 
-当载流子在相邻读出电极间发生电荷共享或容性耦合时，单次入射会在多个相邻电极上产生过阈信号。跨电极成簇以幅度达到种子阈值 $V_{\text{amp}}$ 的电极为种子，将每个种子及其左右紧邻（电极列表下标相差 $1$）中达到邻近阈值的电极合并为团簇成员集合 $\mathcal{M}$，由此计算团簇电极数、总特征量、一维电极下标重心以及相对真实入射位置的空间误差：
+当载流子在相邻读出电极间发生电荷共享或容性耦合时，单次入射会在多个相邻电极上产生过阈信号。跨电极成簇以幅度为正且达到种子阈值 $V_{\text{amp}}$ 的电极为种子，将每个种子及其左右紧邻（电极列表下标相差 $1$）中达到邻近阈值的电极合并为团簇成员集合 $\mathcal{M}$，由此计算团簇电极数、总特征量、一维电极下标重心以及相对真实入射位置的空间误差：
 
 $$N_{\text{clu}} = |\mathcal{M}|, \qquad W_{\text{clu}} = \sum_{j \in \mathcal{M}} w_j, \qquad x_{\text{clu}} = \frac{\sum_{j \in \mathcal{M}} j\,w_j}{\sum_{j \in \mathcal{M}} w_j} \tag{13}$$
 
@@ -112,13 +112,15 @@ $$\Delta x_{\text{clu}} = x_{\text{clu}} - \frac{x_{\text{true}}}{p_x} \tag{14}$
 - $x_{\text{true}}$：入射粒子真实 $x$ 坐标（`original_x`），与电极间距 $p_x$（`pitch_x`）同单位；
 - $\Delta x_{\text{clu}}$：重建电极重心与归一化真实坐标之差（`gravity_center_*_error`），以电极间距 $p_x$ 为单位（无量纲）。
 
-作业级事件表中的成簇由 `event_table.py` 的 `cluster(amplitudes, threshold, amplitude_threshold)` 计算，只输出 $N_{\text{clu}}$ 与幅度加权的 $x_{\text{clu}}$，示例 `config.json` 里 `reconstruction.amplitude_threshold` 与 `reconstruction.threshold` 都写 `10.0` $\text{mV}$（见 [../stages/reconstruction.md](../stages/reconstruction.md)）。单事例类 `InputWaveform` 则调用 `event.py` 的 `get_total_amp` 与 `get_gravity_center_and_cluster_size` 计算式 (13)，在 `get_total_data` 中按式 (14) 计算位置误差，并用 `get_conjoined_time` 取 `ToA` 与 `CFD50`；其 `data` 字典交给 [统计分析](analysis.md) 的 `WaveformStatistics.fill_data`，键与 `fill_data`、`draw` 读取的键相同。微条探测器电荷共享与重心位置重建见文献 [4]。
+作业级事件表中的成簇由 `event_table.py` 的 `cluster(amplitudes, threshold, amplitude_threshold)` 计算，输出 $N_{\text{clu}}$、幅度加权的 $x_{\text{clu}}$ 与种子下标 `cluster_seed`，示例 `config.json` 里 `reconstruction.amplitude_threshold` 与 `reconstruction.threshold` 都写 `10.0` $\text{mV}$（见 [../stages/reconstruction.md](../stages/reconstruction.md)）。单事例类 `InputWaveform` 则调用 `event.py` 的 `get_total_amp` 与 `get_gravity_center_and_cluster_size` 计算式 (13)，在 `get_total_data` 中按式 (14) 计算位置误差，并用 `get_conjoined_time` 取 `ToA` 与 `CFD50`；其 `data` 字典交给 [统计分析](analysis.md) 的 `WaveformStatistics.fill_data`，键与 `fill_data`、`draw` 读取的键相同。微条探测器电荷共享与重心位置重建见文献 [4]。
 
 ### 像素团簇
 
-像素器件的团簇在二维像素阵列上找：过阈像素按八邻域连通成簇，含有种子像素（幅度达到种子阈值 $V_{\text{amp}}$）的才算团簇；团簇位置取成员像素几何中心的算术平均，这一层的击中时刻取团簇里幅度最大的像素（种子）的定时量：
+像素器件的团簇在二维像素阵列上找：权重为正且过阈的像素按八邻域连通成簇，含有种子像素（权重为正且达到种子阈值 $V_{\text{amp}}$）的才算团簇；团簇位置取成员像素几何中心的算术平均，这一层的击中时刻取团簇里幅度最大的像素（种子）的定时量：
 
-$$(x_p, y_p) = \bigl((i_x + 0.5)\,p_x,\ (i_y + 0.5)\,p_y\bigr), \qquad (\bar{x}_c, \bar{y}_c) = \frac{1}{n_c}\sum_{m=1}^{n_c}(x_{p,m}, y_{p,m}) \tag{15}$$
+$$(x_p, y_p) = \bigl(x_0+(i_x+0.5)\,p_x,\ y_0+(i_y+0.5)\,p_y\bigr), \qquad (\bar{x}_c, \bar{y}_c) = \frac{1}{n_c}\sum_{m=1}^{n_c}(x_{p,m}, y_{p,m}) \tag{15}$$
+
+沉积档在器件平面上居中放置像素阵列，原点为 $x_0=(L_x-n_xp_x)/2$、$y_0=(L_y-n_yp_y)/2$，其中 $L_x,L_y$ 是器件长度，$n_x,n_y$ 是像素数。直接用波形数组成簇时，原点默认为 $(0,0)$。
 
 其中：
 
@@ -140,9 +142,9 @@ $$(x_p, y_p) = \bigl((i_x + 0.5)\,p_x,\ (i_y + 0.5)\,p_y\bigr), \qquad (\bar{x}_
 | `EDGE_SIGN` | `"rising"`: `1.0`；`"falling"`: `-1.0` | 无量纲 | `event_table.py`：将扣除基线后的净波形 `net` 翻转为正向脉冲的极性乘子 |
 | `CFD` | `0.5` | 无量纲 | `event.py`：`InputWaveform` 构造函数的默认恒比定时分数 |
 | `cfd_label(fraction)` | `f"CFD{100 * float(fraction):g}"` | 无 | `event.py`：恒比定时结果的键名，比例先转成 Python `float`（`np.float32` 的比例与它存进表里的 `float64` 值同键），百分数取六位有效数字（`0.5` 为 `"CFD50"`，`0.125` 为 `"CFD12.5"`）；`InputWaveform.data` 用 `cfd_label(CFD)` |
-| `EVENT_COLUMNS` | `("event", "selected", "cluster_size", "cluster_center")` | 无 | `event_table.py`：`EventTable` 中按事例的一维数据集列名元组 |
+| `EVENT_COLUMNS` | `("event", "selected", "cluster_size", "cluster_center", "cluster_seed")` | 无 | `event_table.py`：`EventTable` 中按事例的一维数据集列名元组 |
 | `ELECTRODE_COLUMNS` | `("traced", "baseline", "noise", "amplitude", "above", "ToA", "ToT", "CoG", "area")` | 无 | `event_table.py`：`EventTable` 中按事例与电极的二维数据集列名元组 |
-| `KINDS` | `"event"`, `"cluster_size"`: `"int64"`；`"selected"`, `"traced"`, `"above"`: `"bool"`；其余列缺省: `"float64"` | 无 | `event_table.py`：`event_table` 生成各列 NumPy 数组的数据类型映射 |
+| `KINDS` | `"event"`, `"cluster_size"`, `"cluster_seed"`: `"int64"`；`"selected"`, `"traced"`, `"above"`: `"bool"`；其余列缺省: `"float64"` | 无 | `event_table.py`：`event_table` 生成各列 NumPy 数组的数据类型映射 |
 | `InputWaveform` 多电极种子阈值 | `ToT` 成簇: `10e-9`；`amplitude` 成簇: `amplitude_threshold`；`charge` 成簇: `0.0` | $\text{s}$ / $\text{V}$ / $\text{V}$ | `event.py`：`InputWaveform.get_total_data` 调用 `get_total_amp` 与 `get_gravity_center_and_cluster_size` 时的硬编码阈值 |
 
 ### 每个电极的边沿确定与输入校验
@@ -154,32 +156,34 @@ $$(x_p, y_p) = \bigl((i_x + 0.5)\,p_x,\ (i_y + 0.5)\,p_y\bigr), \qquad (\bar{x}_
    - 若 `given` 不为 `None` 且 `given not in EDGE_SIGN`（即既不是 `"rising"` 也不是 `"falling"`），抛出 `ValueError("edge <given!r>: the thresholds are set on a rising (positive pulses) or a falling (negative pulses) edge")`。
    - 若 `given` 为 `"rising"` 或 `"falling"`，将全部电极的边沿统一设为 `[given] * len(electrodes)`；同时按 `zip(electrodes, derived)` 逐个检查，对所有满足 `edge != given` 的电极生成提示字符串 `"edge <given> given for <name>, whose pulse is <edge>: its pulses are not seen as the readout makes them"` 并收入 `notes` 返回（环节函数 `reconstruct` 会逐条打印该提示，不终止运行）。
 2. **校验电极边沿列表（`event_table`）**：检查传入的 `edges` 是否满足 `len(edges) == len(waveforms.electrodes)` 且每个元素均属于 `EDGE_SIGN`。若不满足，抛出 `ValueError("edges <edges>: one of rising or falling for each of <waveforms.electrodes>")`。校验通过后，生成各电极极性符号列表 `polarity = [EDGE_SIGN[edge] for edge in edges]` 与电极名索引字典 `place = {name: k for k, name in enumerate(waveforms.electrodes)}`。
-3. **校验恒比分数范围（`event_table`）**：筛选 `wrong = [part for part in fractions if not 0 < part < 1]`。若 `wrong` 非空（含 $\le 0$、$\ge 1$ 或 `NaN` 的值），抛出 `ValueError("fractions <wrong>: a constant fraction lies between 0 and 1")`。随后调用 `cfd_labels(fractions)` 求各比例的键名；两个比例的键名相同（含重复的比例）时抛出 `ValueError("fractions <fractions>: two of them have the same key among <labels>")`。
+3. **校验恒比比例（`constant_fractions`）**。接受 `numbers.Real` 类型的有限值，包括 `np.float32` 和 `np.float64`，要求转换为 `float` 后严格位于 `(0, 1)`，并拒绝 `bool` 和 `np.bool_`。非法值触发 `ValueError("fractions <wrong>: a constant fraction lies between 0 and 1")`。`cfd_labels` 按百分数的六位有效数字生成 `CFD<percent>` 键名，键名重复时触发 `ValueError("fractions <fractions>: two of them have the same key among <labels>")`。
 4. **校验非空事例列表（`event_table`）**：若 `not waveforms.events`（输入的 `Waveforms` 对象中没有任何事例），抛出 `ValueError("the readout holds no event")`。
 5. **算基线采样点数（`event_table`）**：$N_{\text{base}} = \lfloor T_{\text{pre}}/\Delta t\,(1+10^{-12}) \rfloor$，$T_{\text{pre}}$ 为 `waveforms.pre_window`，$\Delta t$ 为 `waveforms.dt`；乘 $(1+10^{-12})$ 是为避免 `15e-9/62.5e-12` 这类恰为整数的商在浮点里落成 `239.999…`。$N_{\text{base}} < 2$ 时抛出 `ValueError("the baseline before the pulse holds <N_base> samples of <Ts> s in pre_window <T> s: lengthen readout.pre_window_ns")`，其中 `<Ts>` 是采样间隔、`<T>` 是 `pre_window`，数值都按 Python 的 `:g` 格式。
+
+构造事例行时，电极名必须来自该文件的 `electrodes`，同一事例内各出现一次，并与电压矩阵的行逐一对应。读出波形可以用一个有限实数 `t0` 表示整个事例的起点。逐波形给出 `t0` 时，每条波形必须恰有一个有限实数起点。违反这些条件时，`ValueError` 会给出事例号，以及调用方传入的源文件路径。
 
 ### 单电极基线扣除、边沿搜索与插值特征提取
 
 `event_table` 遍历 `waveforms.events` 中的每个事例 `record`（设总电极数为 $W = \text{len}(\text{waveforms.electrodes})$，当前事例采样点数为 $N = \text{record.voltage.shape}[1]$），按以下顺序处理各电极波形：
 
-1. **计算采样时刻并预填未追踪电极**：对每个已保存电极按式 (1) 计算长度 $N$ 的采样时刻数组 `times = t0 + np.arange(N) * waveforms.dt`，`t0` 取该电极在 `digitizer.h5` 里的 `t0`，`waveforms.dt` 为 `sampling_period`。为全部 $W$ 个电极初始化未追踪缺省字典 `untraced`：`traced = False`、`above = False`，其余数值列（`baseline`、`noise`、`amplitude`、`ToA`、`ToT`、`CoG`、`area`）以及 `len(fractions)` 个 `CFD` 值均填 `NaN`。不在 `record.electrodes` 中的电极（读出环节未保存波形的通道）保持该缺省状态。
+1. **计算采样时刻并预填未追踪电极**：对每个已保存电极（真实设备已由 `code` 换回电压，理想设备直接读取 `voltage`）按式 (1) 计算长度 $N$ 的采样时刻数组 `times = t0 + np.arange(N) * waveforms.dt`，`t0` 取该电极在 `digitizer.h5` 里的 `t0`，`waveforms.dt` 为 `sampling_period`。为全部 $W$ 个电极初始化未追踪缺省字典 `untraced`：`traced = False`、`above = False`，其余数值列（`baseline`、`noise`、`amplitude`、`ToA`、`ToT`、`CoG`、`area`）以及 `len(fractions)` 个 `CFD` 值均填 `NaN`。不在 `record.electrodes` 中的电极（读出环节未保存波形的通道）保持该缺省状态。
 2. **扣除前段内 $N_{\text{base}}$ 点基线并算噪声（`net_pulse(samples, baseline_points)`，`baseline_points` 取 $N_{\text{base}}$）**：对 `zip(record.electrodes, record.voltage)` 中的每个已保存电极 `name`（对应全局列下标 $k = \text{place}[\text{name}]$）及其采样数组 `samples`：
    - 将 `samples` 转换为 `float64` 数组；
    - 若 $\text{len}(\text{samples}) \le \text{baseline\_points}$（即 $N \le N_{\text{base}}$），抛出 `ValueError("<len(samples)> samples, not more than the <baseline_points> of the baseline")`；
    - 取前 $N_{\text{base}}$ 个点计算均值 `baseline = samples[:baseline_points].mean()` 与总体标准差 `noise = samples[:baseline_points].std()`（`ddof=0`），得到 `net = samples - baseline`。
 3. **翻转脉冲极性并定位峰值（`get_amplitude`）**：将净波形乘以该电极的边沿符号 $\text{net}^{+} = \text{polarity}[k] \cdot \text{net}$ 传入 `electrode_row`。调用 `get_amplitude` 求 `peak = int(np.argmax(net+))` 与 `amplitude = net+[peak]`。
 4. **过阈判定与未过阈拒绝（`electrode_row`）**：
-   - 若 `amplitude < threshold`，拒绝提取该电极的定时与面积特征：返回 `above = False`、实测 `amplitude`，并将 `ToA`、`ToT`、`CoG`、`area` 及全部 `len(fractions)` 个 `CFD` 置为 `NaN`（外层合并 `traced = True`、`baseline` 与 `noise`）。
-   - 否则（即 `amplitude >= threshold`；边界情形：若 `amplitude` 为 `NaN`，因 `NaN < threshold` 为假，同样进入此分支），记 `above = True`，依次执行步骤 5 至步骤 9。
+   - 只有 `amplitude > 0` 且 `amplitude >= threshold` 时才记 `above = True`，并执行步骤 5 至 9。
+   - 其余情况记 `above = False`，保留实测 `amplitude`，并将 `ToA`、`ToT`、`CoG`、`area` 和所有 `CFD` 置为 `NaN`。常数零波形在 `threshold = 0` 时也走这条路径，跳过时间重心计算。
 5. **前沿过阈搜索与线性插值（`get_ToA` 与 `crossing`）**：
    - 从下标 $i = \text{peak} - 1$ 起按步长 $-1$ 递减至 $0$；
    - 遇到首个满足 $\text{net}^{+}[i] < \text{threshold}$ 的下标 $i$ 时，立即调用 `crossing(times, net+, threshold, below=i, above=i + 1)`：因 $i$ 是从峰值向回看的首个低于阈值点，必有 $\text{net}^{+}[i+1] \ge \text{threshold}$ 且分母 $\text{net}^{+}[i+1] - \text{net}^{+}[i] > 0$，按式 (5) 与式 (6) 线性插值返回过阈时刻；
    - **拒绝情形**：若 $\text{peak} = 0$，或直至 $i = 0$ 仍有 $\text{net}^{+}[i] \ge \text{threshold}$（脉冲在首个采样箱中心已处于阈值之上，无上升沿过零点），`get_ToA` 返回 `None`，`electrode_row` 将 `ToA` 记为 `NaN`。
 6. **后沿过阈搜索与 `ToT` 计算（`get_ToT`）**：
-   - 内部先调用 `start = get_ToA(times, net+, threshold, peak)`；若 `start is None`（无前沿过阈点），直接返回 `0.0`；
+   - 内部先调用 `start = get_ToA(times, net+, threshold, peak)`；若 `start is None`（无前沿过阈点），直接返回 `None`；
    - 否则从下标 $i = \text{peak} + 1$ 起按步长 $+1$ 递增至 $N - 1$；
    - 遇到首个满足 $\text{net}^{+}[i] < \text{threshold}$ 的下标 $i$ 时，调用 `crossing(times, net+, threshold, below=i, above=i - 1)` 求下降沿过阈时刻并减去 `start` 返回（此时 `below = i`、`above = i - 1`，比例因子 `part` $\in (0, 1]$，与时间差 $\text{times}[i-1] - \text{times}[i] = -\Delta t$ 相乘为负偏移，交点落在 $\text{times}[i-1]$ 与 $\text{times}[i]$ 之间）；
-   - **未回落边界情形**：若 $\text{peak} = N - 1$，或直至波形末尾 $i = N - 1$ 仍未降至 `threshold` 以下，`get_ToT` 返回浮点数 `0.0`。
+   - **未回落情形**：若 $\text{peak} = N - 1$，或直至波形末尾 $i = N - 1$ 仍未降至 `threshold` 以下，`get_ToT` 返回 `None`。两种 `None` 都由 `electrode_row` 记为 `NaN`；`InputWaveform` 记为 `None`，多条事例里只要有一条过阈的条没有 `ToT`，`data` 里按 `ToT` 算的 `ToT`、`gravity_center_ToT`、`gravity_center_ToT_error` 都为 `None`，`cluster_size_ToT` 为 `0`。
 7. **过阈区间扩展与时间重心（`get_CoG`）**：
    - 令 `first = peak`、`last = peak`；
    - 当 $\text{first} > 0$ 且 $\text{net}^{+}[\text{first} - 1] \ge \text{threshold}$ 时循环递减 `first`；当 $\text{last} < N - 1$ 且 $\text{net}^{+}[\text{last} + 1] \ge \text{threshold}$ 时循环递增 `last`；
@@ -201,14 +205,12 @@ $$(x_p, y_p) = \bigl((i_x + 0.5)\,p_x,\ (i_y + 0.5)\,p_y\bigr), \qquad (\bar{x}_
 
 单个事例的全部电极行计算完毕后，`event_table` 提取各电极幅度列表 `amplitudes = [row["amplitude"] for row in rows]`，调用 `cluster(amplitudes, threshold, amplitude_threshold)`：
 
-1. **寻找种子电极**：收集所有满足 $\text{amplitudes}[k] \ge \text{amplitude\_threshold}$ 的电极下标 $k \in \{0, \dots, W - 1\}$ 组成列表 `seeds`（未追踪电极的 `amplitude` 为 `NaN`，比较结果为假）。
-2. **并入左右紧邻过阈电极**：对每个种子 $k \in \text{seeds}$，检查下标 $j \in \{k - 1, k, k + 1\}$。若 $j = k$，或满足 $0 \le j < W$ 且 $\text{amplitudes}[j] \ge \text{threshold}$，则将 $j$ 并入集合并升序排序为 `members`。
-3. **无种子拒绝与特征写出**：
-   - 若 `members` 为空（`seeds` 为空），返回 `(0, NaN)`，该事例记 `selected = False`、`cluster_size = 0`、`cluster_center = NaN`；
-   - 若 `members` 非空，按式 (13) 以成员电极的 `amplitudes[j]` 为权重计算幅度加权下标重心，返回 `(len(members), center)`，该事例记 `selected = True`。
+1. **寻找种子候选电极**。候选电极的幅度须为正且达到 `amplitude_threshold`。
+2. **并入左右紧邻过阈电极**。将候选电极与其幅度为正且达到 `threshold` 的左右紧邻合并，按下标升序排列为 `members`。
+3. **计算团簇量**。有成员时，按式 (13) 计算幅度加权下标重心，取成员中幅度最大的电极下标为 `cluster_seed`，并列时取最小下标。无成员时，返回 `(0, NaN, -1)`，事例的 `selected` 为 `False`。两个阈值都为 `0` 时，常数零波形既不能当种子，也不能成为团簇成员。
 4. **组装数组**：全部事例循环结束后，将各列按 `KINDS.get(name, "float64")` 转为 NumPy 数组，其中 `CFD` 重塑为三维形状 `(len(waveforms.events), W, len(fractions))`，封装为 `EventTable` 返回。
 
-`cluster` 在一维电极列表下标上取 $k - 1$ 与 $k + 1$ 为紧邻，同一事例内所有达到 `amplitude_threshold` 的种子及其紧邻合并为一个团簇。
+`cluster` 在一维电极列表下标上取 $k - 1$ 与 $k + 1$ 为紧邻，同一事例内所有种子候选电极及其过阈紧邻合并为一个团簇。
 
 ### 单事例独立重建类 `InputWaveform`
 
@@ -216,28 +218,28 @@ $$(x_p, y_p) = \bigl((i_x + 0.5)\,p_x,\ (i_y + 0.5)\,p_y\bigr), \qquad (\bar{x}_
 
 1. **单电极扫描**：按式 (1) 计算 `times = t0 + np.arange(len(voltage[0])) * dt`（`dt` 为采样间隔）。对每个电极 $i \in \{0, \dots, \text{read\_ele\_num} - 1\}$ 调用 `get_amplitude(voltage[i])` 得 `(amplitude[i], peak_time[i])`（其中 `peak_time[i]` 存的是峰值箱整数下标 `peak`）：
    - 若 $\text{amplitude}[i] < \text{threshold}$，拒绝该电极，将 `amplitude[i]`、`ToT[i]`、`charge[i]` 置为 `0`，将 `ToA[i]`、`CFD50[i]` 置为 `None`；
-   - 否则分别调用 `get_ToA`、`get_ToT`、`get_charge`（按式 (12) 计算 `np.sum(np.abs(voltage[i]))`）与 `get_CFD50`（比例为 `CFD`）。
+   - 否则分别调用 `get_ToA`、`get_ToT`、`get_charge`（按式 (12) 计算 `np.sum(np.abs(voltage[i]))`）与 `get_CFD50`（比例为 `CFD`）；`get_ToT` 在前沿无过阈点、或记录结束前未降到 `threshold` 以下时返回 `None`，`ToT[i]` 随之为 `None`。
 2. **多通道特征汇总（`get_total_data`）**：初始化 `self.data = {}`，在末尾固定写入 `self.data["original_x"] = original_x`，其余 14 个键按以下三档赋值：
    - **未达种子阈值拒绝档（$\max(\text{self.amplitude}) < \text{self.amplitude\_threshold}$）**：`"cluster_size_ToT"`、`"cluster_size_amplitude"`、`"cluster_charge"` 置为 `0`，其余 11 个键（`"ToA"`、`"ToT"`、`"amplitude"`、`"charge"`、`cfd_label(CFD)`、3 个 `"gravity_center_*"`、3 个 `"gravity_center_*_error"`）全部置为 `None`。
    - **单电极退化档（$\max(\text{self.amplitude}) \ge \text{self.amplitude\_threshold}$ 且 $\text{read\_ele\_num} == 1$）**：`"ToA"`、`"ToT"`、`"amplitude"`、`"charge"`、`cfd_label(CFD)` 取第 `0` 号电极值；3 个 `"gravity_center_*"` 与 3 个 `"gravity_center_*_error"` 均置为 `0`；`"cluster_size_ToT"`、`"cluster_size_amplitude"`、`"cluster_charge"` 均置为 `1`。
    - **多电极条形档（$\text{read\_ele\_num} > 1$）**：
      - `"ToA"` 与 `cfd_label(CFD)` 调用 `get_conjoined_time(time_list, self.amplitude)`：在所有满足 `time_list[idx] is not None` 且 `amplitude[idx] > 0` 的电极中，返回 `amplitude[idx]` 最大的电极对应的时间（无有效电极时返回 `None`；若调用 `get_conjoined_time` 时未传 `amplitude_list`，则在 `remove_none(time_list)` 非空时返回最小值 `min`）。
-     - 分别对 `(self.ToT, 10e-9)`、`(self.amplitude, self.amplitude_threshold)`、`(self.charge, 0.0)` 调用 `get_total_amp(amp_list, amp_thres)` 与 `get_gravity_center_and_cluster_size(amp_list, amp_thres)`：若 $\max(\text{amp\_list}) == 0$ 或不存在严格满足 $\text{amp\_list}[i] > \text{amp\_thres}$ 的种子电极，总和返回 `None`，重心与团簇大小返回 `(None, 0)`；否则将所有满足 $\text{amp\_list}[i] > \text{amp\_thres}$ 的种子 $i$ 及其左右满足 $\text{amp\_list}[i \pm 1] > 0$ 的紧邻并入集合 `new_seeds`，按式 (13) 计算总和、加权下标重心与成员个数（其中 `"cluster_charge"` 存的是 `charge` 团簇的成员电极数 `len(new_seeds)`）。
+     - 若 `self.ToT` 里任一条过阈电极的 `ToT` 为 `None`，`"ToT"` 与 `"gravity_center_ToT"` 置为 `None`、`"cluster_size_ToT"` 置为 `0`，不再对 `self.ToT` 求和或求重心；否则分别对 `(self.ToT, 10e-9)`、`(self.amplitude, self.amplitude_threshold)`、`(self.charge, 0.0)` 调用 `get_total_amp(amp_list, amp_thres)` 与 `get_gravity_center_and_cluster_size(amp_list, amp_thres)`：若 $\max(\text{amp\_list}) == 0$ 或不存在严格满足 $\text{amp\_list}[i] > \text{amp\_thres}$ 的种子电极，总和返回 `None`，重心与团簇大小返回 `(None, 0)`；否则将所有满足 $\text{amp\_list}[i] > \text{amp\_thres}$ 的种子 $i$ 及其左右满足 $\text{amp\_list}[i \pm 1] > 0$ 的紧邻并入集合 `new_seeds`，按式 (13) 计算总和、加权下标重心与成员个数（其中 `"cluster_charge"` 存的是 `charge` 团簇的成员电极数 `len(new_seeds)`）。
      - 对 `ToT`、`amplitude`、`charge` 的重心，若不为 `None`，按式 (14) 计算 `gravity_center_* - original_x / pitch_x` 存入 `"gravity_center_*_error"`，否则存 `None`。
 
 `InputWaveform` 面向一维空间分辨的条形探测器（代码注释 `only available for strip detector`、`assume strip, one dimensional spacial resolution`）；多电极的 `ToA` 与 `CFD50` 由 `get_conjoined_time` 取最大幅度通道的定时；`ToT` 与 `charge` 成簇的种子阈值写死为 `10e-9` $\text{s}$ 与 `0.0` $\text{V}$；`threshold`、`amplitude_threshold` 与 `CFD` 由构造参数给出。
 
 ### 像素成簇（`pixel_clusters.py`）
 
-器件的 `electrodes` 为 `"pixel"` 时，事件表另有五列像素团簇量，由 `pixel_cluster_columns(fired, weight, seed_threshold, p_x, p_y)` 给出：`fired` 是每个事例过阈像素的布尔数组，`weight` 是各像素用来找种子的量，形状都是 `(events, n_x, n_y)`；`seed_threshold` 是种子阈值：
+器件的 `electrodes` 为 `"pixel"` 时，事件表用同名 `cluster_seed` 列记录二维团簇种子，并提供 `clusters`、`cluster_x`、`cluster_y` 与 `cluster_pixels` 四列，由 `pixel_cluster_columns(fired, weight, seed_threshold, p_x, p_y)` 给出：`fired` 是每个事例过阈像素的布尔数组，`weight` 是各像素用来找种子的量，形状都是 `(events, n_x, n_y)`；`seed_threshold` 是种子阈值：
 
 1. **取过阈像素与找种子的量**，有两种来源：
    - `fired_from_table(table, n_x, n_y)`：`fired` 取事件表的 `above`，`weight` 取 `amplitude`（$\text{V}$），按 $k = i_x\,n_y + i_y$ 重排成 `(events, n_x, n_y)`，`seed_threshold` 取 `amplitude_threshold`；电极数不等于 $n_x n_y$ 时抛 `ValueError`。
-   - `fired_from_deposits(deposits, slot, device)`：对沉积文件里探测器名等于 `slot` 的沉积步，`pairs > 0` 且位置在器件内的步所在的像素 $(\lfloor x/p_x \rfloor, \lfloor y/p_y \rfloor)$ 记为过阈，`weight` 取该像素内的电子-空穴对数之和，`seed_threshold` 取 `0`；每个记录事例一行，该槽位没有沉积的事例整行为假。
-2. **成簇与找种子**（`pixel_clusters(fired_event, weight_event, seed_threshold, p_x, p_y)`）：对一个事例的 `(n_x, n_y)` 布尔数组按八邻域找连通分量，只留下含有 `weight >= seed_threshold` 的像素的分量；每个分量按式 (15) 给出 $(\bar{x}_c, \bar{y}_c, n_c)$，种子取分量里 `weight` 最大的像素（并列时取电极下标小的），按种子的电极下标 $k$ 升序排列。
-3. **写列**：`clusters` 为团簇数；恰有 `1` 个团簇时 `cluster_x`、`cluster_y`、`cluster_pixels`、`cluster_seed` 取这个团簇的 $\bar{x}_c$、$\bar{y}_c$、$n_c$ 与种子的电极下标 $k$，否则为 `NaN`、`NaN`、`0`、`-1`。这一层的击中时刻是种子那一列的定时量：`ToA[:, cluster_seed]`、`CFD[:, cluster_seed, :]` 等。
+   - `fired_from_deposits(deposits, slot, device)`：选取指定槽位中位于器件与居中像素阵列内且 `pairs > 0` 的步，按 $(\lfloor(x-x_0)/p_x\rfloor,\lfloor(y-y_0)/p_y\rfloor)$ 归入像素。护边区域的步不计入，阵列最远边界上的步归入最后一格。每个像素的 `weight` 取这些步的电子-空穴对数之和，用于选种子；`seed_threshold` 取 `0`。数组保留每个记录事例的一行。
+2. **成簇与找种子**（`pixel_clusters(fired_event, weight_event, seed_threshold, p_x, p_y)`）：仅在 `fired_event` 为真且 `weight > 0` 的像素上按八邻域找连通分量，并保留至少有一个像素达到 `seed_threshold` 的分量；每个分量按式 (15) 给出 $(\bar{x}_c, \bar{y}_c, n_c)$，种子取分量里 `weight` 最大的像素（并列时取电极下标小的），按种子的电极下标 $k$ 升序排列。
+3. **写列**：`clusters` 为团簇数；恰有 `1` 个团簇时 `cluster_x`、`cluster_y`、`cluster_pixels`、`cluster_seed` 取这个团簇的 $\bar{x}_c$、$\bar{y}_c$、$n_c$ 与种子的电极下标 $k$，否则为 `NaN`、`NaN`、`0`、`-1`。单团簇事例按行读取种子电极的定时量，例如 `ToA[row, cluster_seed[row]]`。
 
-`table_from_deposits(deposits, slot, device)` 用 `fired_from_deposits` 给出只含 `event`、`selected`（`clusters > 0`）与这五列的事件表，没有波形量和定时量。
+`table_from_deposits(deposits, slot, device)` 逐事例在有正对数的像素上成簇，输出含 `event`、`selected`（`clusters > 0`）与这五列的 `hits="deposit"` 事件表。团簇坐标按式 (15) 取成员像素中心的算术平均。槽位在整个作业中没有沉积步时，输出保留全部七列的零行表。槽位有沉积步时，表保留每个记录事例，零对数事例的团簇数为零。这两个沉积入口只接受独立像素器件，条、垫及带 `resistive_layer` 的网格均抛出 `ValueError`。
 
 ## 软件实现
 
@@ -256,7 +258,8 @@ $$(x_p, y_p) = \bigl((i_x + 0.5)\,p_x,\ (i_y + 0.5)\,p_y\bigr), \qquad (\bar{x}_
   - `amplitude_threshold`（`float`，$\text{V}$）：团簇种子电极的基线以上幅度阈值；被 `trigger` 记录的事例里找到种子的记为 `selected`；
   - `fractions`（`tuple[float, ...]`，无量纲）：恒比定时的比例元组；
   - `edges`（`list[str]`，无单位）：各电极使用的触发边沿方向列表，元素为 `"rising"` 或 `"falling"`；
-  - `columns`（`dict[str, np.ndarray]`）：将 `EVENT_COLUMNS`、`ELECTRODE_COLUMNS` 与 `"CFD"` 共 14 个列名映射到对应 NumPy 数组的字典，各数组形状、类型与单位见下节 `reconstruction.h5` 数据集表。
+  - `columns`（`dict[str, np.ndarray]`）：将列名映射到对应 NumPy 数组的字典，各数组形状、类型与单位见下节 `reconstruction.h5` 数据集表；
+  - `hits`（`str`，默认 `"signal"`）：击中来源，`"deposit"` 表示沉积，`"signal"` 表示波形。
 - `InputWaveform`（`event.py`）：单事例独立重建对象，包含以下属性字段：
   - `times`（`np.ndarray`，形状 `(bins,)`，$\text{s}$）：各采样点时刻；
   - `waveforms`（`list[np.ndarray]`，长度为 `read_ele_num`，$\text{V}$）：各电极基线以上正向电压波形；
@@ -327,26 +330,31 @@ $$(x_p, y_p) = \bigl((i_x + 0.5)\,p_x,\ (i_y + 0.5)\,p_y\bigr), \qquad (\bar{x}_
 | `amplitude_threshold` | `float64` | $\text{V}$ | 团簇种子电极的幅度阈值（基线以上） |
 | `fractions` | `float64` 一维数组，形状 `(fractions,)` | 无量纲 | 恒比定时比例数组，与 `CFD` 数据集第 3 维顺序一致 |
 | `edge` | 字符串数组 | 无 | 各电极实际使用的触发边沿方向，元素为 `"rising"` 或 `"falling"`（对应 `EventTable.edges`） |
+| `hits` | 字符串 | 无 | 击中来源，`"deposit"` 或 `"signal"`。读取缺少该属性的旧表时，含 `clusters` 且没有 `traced` 和 `amplitude` 的文件识别为沉积表，其余识别为波形表 |
+
+沉积表的 `electrodes`、`edge` 和 `fractions` 为空数组，两个电压阈值均为 `0.0`。零行沉积表也写入这些属性和七个形状为 `(0,)` 的数据集。
+
+`empty_signal_event_table(threshold=0.0, amplitude_threshold=0.0, fractions=(), electrodes=(), edges=())` 构造 `hits="signal"` 的零行表。它保留传入的阈值（单位 V）、恒比比例、电极顺序和边沿。若提供边沿，每个电极须有一个有效边沿。各事例列的形状为 `(0,)`，各电极列为 `(0, len(electrodes))`，`CFD` 为 `(0, len(electrodes), len(fractions))`。
 
 **数据集（Datasets）**
 
 | 数据集名 | 形状与类型 | 单位 | 含义 |
 | --- | --- | --- | --- |
 | `event` | `(events,)`, `int64` | 无 | Geant4 事例编号 |
-| `selected` | `(events,)`, `bool` | 无 | 被 `trigger` 记录的事例里是否找到团簇种子（即 `cluster_size > 0`，至少一个电极 `amplitude >= amplitude_threshold`） |
+| `selected` | `(events,)`, `bool` | 无 | 沉积表为 `clusters > 0`。波形表为 `cluster_size > 0` |
 | `cluster_size` | `(events,)`, `int64` | 个 | 团簇包含的电极数（无团簇时为 `0`） |
 | `cluster_center` | `(events,)`, `float64` | 电极下标（从 `0` 起） | 团簇的幅度加权电极下标中心（无团簇时为 `NaN`） |
 | `clusters` | `(events,)`, `int64` | 个 | 像素器件才有：二维团簇数（式 (15)） |
-| `cluster_x`, `cluster_y` | `(events,)`, `float64` | $\mu\text{m}$ | 像素器件才有：团簇在器件坐标中的位置；团簇数不是 `1` 时为 `NaN` |
+| `cluster_x`, `cluster_y` | `(events,)`, `float64` | $\mu\text{m}$ | 团簇在器件坐标中的位置。像素坐标要求恰有一个团簇，条只给出 `cluster_x`，焊盘给出有效面中心。未得到坐标的轴填 `NaN` |
 | `cluster_pixels` | `(events,)`, `int64` | 个 | 像素器件才有：团簇的像素数；团簇数不是 `1` 时为 `0` |
-| `cluster_seed` | `(events,)`, `int64` | 无 | 像素器件才有：团簇里幅度最大的像素的电极下标，这一层的击中时刻取该电极的 `ToA`、`CFD` 等列；团簇数不是 `1` 时为 `-1` |
+| `cluster_seed` | `(events,)`, `int64` | 无 | 唯一团簇的种子电极下标，从 0 起。波形表按幅度选种子，沉积表按正对数之和选种子，并列时取最小下标。无唯一团簇时为 `-1` |
 | `traced` | `(events, len(electrodes))`, `bool` | 无 | 输入 `digitizer.h5` 在该事例中是否存有该电极波形；为 `False` 时该电极所有数值列为 `NaN`、`above` 为 `False` |
 | `baseline` | `(events, len(electrodes))`, `float64` | $\text{V}$ | 原始波形开头 $N_{\text{base}}$ 个采样点的算术平均值 |
 | `noise` | `(events, len(electrodes))`, `float64` | $\text{V}$ | 原始波形开头 $N_{\text{base}}$ 个采样点的总体标准差 |
 | `amplitude` | `(events, len(electrodes))`, `float64` | $\text{V}$ | 扣除基线并按 `edge` 翻正后的最大采样值 |
-| `above` | `(events, len(electrodes))`, `bool` | 无 | 脉冲是否达到 `threshold`（无波形或 `amplitude < threshold` 时为 `False`；为 `False` 时 `ToA`、`ToT`、`CoG`、`area`、`CFD` 均为 `NaN`） |
+| `above` | `(events, len(electrodes))`, `bool` | 无 | 波形幅度为正且达到 `threshold` 时为 `True`。为 `False` 时，`ToA`、`ToT`、`CoG`、`area` 和 `CFD` 均为 `NaN` |
 | `ToA` | `(events, len(electrodes))`, `float64` | $\text{s}$ | 上升沿越过 `threshold` 的线性插值时刻（未找到过零点或 `above` 为假时为 `NaN`） |
-| `ToT` | `(events, len(electrodes))`, `float64` | $\text{s}$ | 从 `ToA` 到下降沿越过 `threshold` 的时间差（记录结束前未降到阈值以下或无 `ToA` 时为 `0.0`；`above` 为假时为 `NaN`） |
+| `ToT` | `(events, len(electrodes))`, `float64` | $\text{s}$ | 从 `ToA` 到下降沿越过 `threshold` 的时间差（无 `ToA`、记录结束前未降到阈值以下或 `above` 为假时为 `NaN`） |
 | `CoG` | `(events, len(electrodes))`, `float64` | $\text{s}$ | 包含峰值且连续满足净电压 $\ge \text{threshold}$ 的区间内按采样值加权的时间重心 |
 | `area` | `(events, len(electrodes))`, `float64` | $\text{V}\cdot\text{s}$ | 包含峰值且连续满足净电压 $> 0$ 的正向主瓣矩形积分面积 |
 | `CFD` | `(events, len(electrodes), len(fractions))`, `float64` | $\text{s}$ | 上升沿越过各 `fractions * amplitude` 的线性插值时刻（未找到过零点、峰值 $\le 0$ 或 `above` 为假时为 `NaN`） |
@@ -368,7 +376,7 @@ $$(x_p, y_p) = \bigl((i_x + 0.5)\,p_x,\ (i_y + 0.5)\,p_y\bigr), \qquad (\bar{x}_
 | --- | --- | --- |
 | `features_<事例号>.png`, `.pdf`（或带 `_electrode_<编号>`） | 数字波形的上升沿一段（原极性），标出基线、幅度、阈值线上的 `ToA` 方块和 `reconstruction.fractions` 各比例的 `CFD` 点（`NaN` 不画）；多个存波形电极时每个电极一张，`<编号>` 从 `1` 起 | `Time [ns]`, `Amplitude [mV]` |
 
-`pixel_clusters.py` 的 `draw_hitmap(table, device, path)` 画 `hitmap`（多槽位实验为 `hitmap_<槽位>`）：团簇数为 `1` 的全部事例的 $(\bar{x}_c, \bar{y}_c)$ 二维分布，每个像素一格。
+`pixel_clusters.py` 的 `draw_hitmap(table, device, path)` 画 `hitmap`（多槽位实验为 `hitmap_<槽位>`）：团簇数为 `1` 的全部事例的 $(\bar{x}_c, \bar{y}_c)$ 二维分布，按各方向的像素数在器件全长上等分。
 
 `InputWaveform.data` 汇总后由 [统计分析](analysis.md) 的 `WaveformStatistics.draw` 画图：时间分辨高斯拟合图、幅度与电荷朗道拟合图、团簇大小分布图、空间重心误差图及 $\eta$ 校准图。
 

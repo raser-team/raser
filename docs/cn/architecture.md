@@ -64,7 +64,7 @@ flowchart TD
 - **分段配置文件**：每个实验文件夹里的 `config.json` 写全这次运行用的设置，按环节分段（`field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis` 各一段），命令只读这个文件，不改写它。环节段里，键写单个值是固定取值，写列表是扫描取值（按笛卡尔积展开成扫描点）；分析段（`digitizer`、`trigger`、`reconstruction`、`analysis` 等非扫描段）里的列表仍是参数自身值，不是扫描。运行用到的每个设置都来自配置文件，八段在文件里都写全；页面上的示例只摘和那一页有关的段。
 - **新建 project**：`raser new --from <示例> <路径>` 把示例 project 整个复制过去，配置是完整的，之后和示例互不影响。例如 `raser new --from HPK-Si-PiN work/my-PiN`。
 - **引用器件**：project 文件夹里有自己的器件文件就用自己的；只写名字时到组件库里找。
-- **组件槽位**：段里选组件的键是槽位，例如 `deposit.g4setup`、`deposit.laser`、`readout.amplifier`、`digitizer.device`。槽位写成组件名字符串，或写成带 `name` 的对象，对象里其余的键覆盖组件文件里的同名键：`"laser": {"name": "PIL037_top_SiC", "fz_rel": 0.5}`。在 `config.json` 里按“段.槽位.键”寻址，例如把 `deposit.laser` 下的 `fz_rel` 写成 `[0.1, 0.5]` 扫描，或把 `digitizer.device` 下的 `full_scale_V` 写成 `0.08`；`readout.amplifier` 由几级串成，地址再加一层级名，例如 `readout.amplifier.SantaCruz.R1`。
+- **组件槽位**：段里选组件的键是槽位，例如 `deposit.g4setup`、`deposit.laser`、`readout.amplifier`、`digitizer.device`。槽位写成组件名字符串，或写成带 `name` 的对象，对象里其余的键覆盖组件文件里的同名键：`"laser": {"name": "PIL037_top_SiC", "fz_rel": 0.5}`。在 `config.json` 里按“段.槽位.键”寻址，例如把 `deposit.laser` 下的 `fz_rel` 写成 `[0.1, 0.5]` 扫描，或把 `digitizer.device` 下的 `bits` 写成 `12`；`readout.amplifier` 由几级串成，地址再加一层级名，例如 `readout.amplifier.SantaCruz.R1`。
 - **换组件就是换整套**：把槽位写成组件名字符串（或组件名列表，如 `["SantaCruz+Gali52+Termination50", "BroadBandCividec+Termination50"]` 扫描多个组件）时，槽位整个换成那个组件文件；要同时覆盖内部键，就把该槽位写成带 `name` 的对象，例如 `"laser": {"name": "LA01IR_top_Si", "fz_rel": 0.3}`（扫描槽位组件名列表时不能同时在对象里写内部键覆盖）。要让换上的组件带着别的取值，就另写一个组件文件放进 project，或在 `config.json` 里给它写整套对象。
 
 配置合并、扫描点展开与作业调度的细节见 [lifecycle/experiments.md](lifecycle/experiments.md) 和 [lifecycle/jobs.md](lifecycle/jobs.md)。
@@ -184,7 +184,7 @@ flowchart LR
 
 ## 组件
 
-- **组件目录**：组件放在 `raser/components/`，随包安装，只放定义。`device/` 放器件；其余按读它的环节分文件夹：`deposit/`（Geant4 装置、放射源和束流、激光）、`readout/`（前端放大器和端接电路）、`digitizer/`（采样和量化设置；一台设备同时管采样和触发时，例如示波器，设置放一份在这里，`digitizer` 和 `trigger` 都读它）、`trigger/`（触发条件）。
+- **组件目录**：组件放在 `raser/components/`，随包安装，只放定义。`device/` 放器件；其余按读它的环节分文件夹：`deposit/`（Geant4 装置、放射源和束流、激光）、`readout/`（前端放大器和端接电路）、`digitizer/`（采样和量化设置）、`trigger/`（独立触发设备的符合条件；示波器自己的触发条件写在 `config.json` 的 `trigger` 段）。
 - **出处与对照**：每个组件注明出处；对应真实器件的组件和实测对照；用户可以把自己的设计放进组件库。
 - **几何与网格分离**：器件的几何（各层厚度和材料、电极在哪一面）是器件的固有性质，写在器件文件里，Geant4 用同一份几何。网格属于 `field`：同一个器件可以有几套网格，用哪一套由 `field` 的选项指定。
 - **物理模型与算法开关**：物理模型的代码在 `raser.core.model`，每个模型按名字注册；用户自己的模型同样注册。器件文件里按名字选用模型。每个物理算法都带开关。

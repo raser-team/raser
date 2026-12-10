@@ -1,4 +1,4 @@
-"""Validated trigger conditions from component configuration."""
+"""Validated trigger conditions from the trigger section of config.json."""
 
 from dataclasses import dataclass
 import re
@@ -7,12 +7,16 @@ from raser.core.digitizer.settings import number
 
 
 _CHANNEL_PATTERN = re.compile(r"CH([1-9][0-9]*)")
+_SETTINGS = {"mode", "source", "slope", "level_V", "channels"}
 
 
 @dataclass(frozen=True)
 class TriggerCondition:
+    """One channel of a trigger. An edge whose slope or level_V is None has
+    it set from the file it triggers on (see job.write_triggered)."""
+
     channel: str
-    level_V: float
+    level_V: float | None
     slope: str | None = None
     state: str | None = None
 
@@ -27,40 +31,60 @@ class TriggerConditions:
     conditions: tuple[TriggerCondition, ...]
 
     @classmethod
-    def from_component(cls, values: dict):
-        if not isinstance(values, dict):
-            raise ValueError("trigger condition must be a mapping with key 'mode'")
-        if "mode" not in values:
-            raise ValueError("trigger condition is missing key 'mode'")
+    def from_settings(cls, values: dict):
+        """The condition the keys mode, source, slope, level_V and channels
+        of the trigger section give, each None when it is not written. An
+        edge needs mode and source, a pattern mode and channels; a key the
+        mode does not use must be None. slope and level_V of an edge may be
+        None: they are then set from the waveforms."""
+        if set(values) != _SETTINGS:
+            raise ValueError(f"the trigger condition takes the keys {sorted(_SETTINGS)}")
         mode = values["mode"]
-        if mode not in {"edge", "pattern"}:
-            raise ValueError("key 'mode' must be 'edge' or 'pattern'")
-        if mode == "edge":
-            _check_keys(
-                values, {"mode", "source", "level_V", "slope"}, "trigger condition"
+        if mode is None:
+            raise ValueError(
+                "config.json has no trigger.mode: it is 'edge', 'pattern' or 'all'"
             )
-            channel = _validate_channel(values["source"], "source")
-            level = number(values["level_V"], "level_V")
+        if not isinstance(mode, str) or mode not in {"edge", "pattern", "all"}:
+            raise ValueError("trigger.mode must be 'edge', 'pattern' or 'all'")
+        if mode == "all":
+            for key in ("source", "slope", "level_V", "channels"):
+                if values[key] is not None:
+                    raise ValueError(
+                        f"trigger.{key} is not used by the all trigger: leave it out"
+                    )
+            return cls("all", ())
+        unused = ("channels",) if mode == "edge" else ("source", "slope", "level_V")
+        for key in unused:
+            if values[key] is not None:
+                raise ValueError(f"trigger.{key} is not used by the {mode} trigger: leave it out")
+        if mode == "edge":
+            if values["source"] is None:
+                raise ValueError("config.json has no trigger.source: it is the channel CH<n> of the edge trigger")
+            channel = _validate_channel(values["source"], "trigger.source")
+            level = None if values["level_V"] is None else number(values["level_V"], "trigger.level_V")
             slope = values["slope"]
-            if slope not in {"falling", "rising"}:
-                raise ValueError("key 'slope' must be 'falling' or 'rising'")
+            if slope is not None and (
+                not isinstance(slope, str) or slope not in {"falling", "rising"}
+            ):
+                raise ValueError("trigger.slope must be 'falling' or 'rising'")
             return cls("edge", (TriggerCondition(channel, level, slope=slope),))
 
-        _check_keys(values, {"mode", "channels"}, "trigger condition")
         channels = values["channels"]
+        if channels is None:
+            raise ValueError("config.json has no trigger.channels: it holds the channels of the pattern trigger")
         if not isinstance(channels, dict) or not channels:
-            raise ValueError("key 'channels' must be a non-empty mapping")
+            raise ValueError("trigger.channels must be a non-empty mapping")
         parsed = []
         for raw_channel, condition in channels.items():
-            channel = _validate_channel(raw_channel, "channels")
+            channel = _validate_channel(raw_channel, "trigger.channels")
             if not isinstance(condition, dict):
                 raise ValueError(f"trigger channel {channel!r} must be a mapping")
             _check_keys(condition, {"level_V", "state"}, f"trigger channel {channel!r}")
-            level = number(condition["level_V"], f"channels.{channel}.level_V")
+            level = number(condition["level_V"], f"trigger.channels.{channel}.level_V")
             state = condition["state"]
-            if state not in {"low", "high"}:
+            if not isinstance(state, str) or state not in {"low", "high"}:
                 raise ValueError(
-                    f"key 'channels.{channel}.state' must be 'low' or 'high'"
+                    f"trigger.channels.{channel}.state must be 'low' or 'high'"
                 )
             parsed.append(TriggerCondition(channel, level, state=state))
         parsed.sort(key=lambda item: item.place)
@@ -101,7 +125,7 @@ class TriggerConditions:
 def _validate_channel(value, key):
     match = _CHANNEL_PATTERN.fullmatch(str(value))
     if match is None:
-        raise ValueError(f"key '{key}' must be a channel named CH<n>")
+        raise ValueError(f"{key} must be a channel named CH<n>")
     return str(value)
 
 
