@@ -668,6 +668,8 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
             workflow.analysis(root, generation)
         else:
             publish_latest(root, generation, analysed=False, pieces=workflow.slices)
+    elif generation:
+        show(root, generation, _table_links(root, generation))
     return None
 
 
@@ -1917,10 +1919,12 @@ def _run_one_job_in_project(workflow, kwargs, folder, index, record, root):
         print(f"{root}: {generation} is no longer the run of its seed label: its views are left as they are")
         return
     _start_again(workflow, record, folder, progress=bool(now - marked))
-    if generation and record.get("publish") and os.environ.get("RASER_CLUSTER_JOB"):
+    if generation and os.environ.get("RASER_CLUSTER_JOB"):
         # On the cluster no command waits for the jobs: the one that ends
         # last finds the points whole and publishes them.
-        if workflow.analysis:
+        if not record.get("publish"):
+            show(root, generation, _table_links(root, generation))
+        elif workflow.analysis:
             workflow.analysis(root, generation)
         else:
             publish_latest(root, generation, analysed=False, pieces=workflow.slices)
@@ -2111,6 +2115,9 @@ def publish_latest(root, generation, analysed, pieces=None) -> bool:
         if not table or complete_points(root, generation, pieces) != list(table):
             return False
         across = place / "analysis"
+        for parts, node in _table_links(root, generation):
+            if not (place.joinpath(*parts).is_symlink() and place.joinpath(*parts).resolve() == node.resolve()):
+                nodes.link(place.joinpath(*parts), node)
         if analysed:
             states = [_state(place / name / "analysis") for name in table]
             whole = len(table) == 1 or [row[0] for row in _inputs(across).get("points", [])] == list(table)
@@ -2142,6 +2149,23 @@ def publish_latest(root, generation, analysed, pieces=None) -> bool:
                 _drop_old_view(old)
     print(f"{latest} -> {generation}")
     return True
+
+
+def _table_links(root, generation) -> list:
+    """(path inside the generation, node) for each node of a job that the
+    table of `generation` lists and that is there: a point whose slices
+    other points of the run made, as a point of two devices whose slices
+    are made by the points of each, gets them when they are done."""
+    links = []
+    for name, row in _table(root, generation).items():
+        for piece, listed in row["nodes"].items():
+            if isinstance(listed, str):
+                continue  # a shared slice: linked when the table is written
+            for index, node in enumerate(listed):
+                place = nodes.node_dir(root, stage_of(piece), node)
+                if (place / "node.json").is_file():
+                    links.append(((name, piece, str(index)), place))
+    return links
 
 
 def _state(node) -> str | None:
