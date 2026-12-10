@@ -164,7 +164,7 @@ raser timeres NJU-PiN
 | `reconstruction.fractions` | `[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]` | 无量纲 | 恒比定时（`CFD`）的幅度比例列表，每项须位于 `(0, 1)` 开区间内 |
 | `reconstruction.edge` | `null`（各自沿用对应器件 `readout` 写出的 `pulse_edge`） | 无 | 阈值作用的脉冲边沿方向，可选 `"rising"` 或 `"falling"` |
 
-其余参数（`time_resolution.py` 中 `Al`、`pcb1`、`pcb2` 的尺寸、材料与间隔，世界默认半边长 `25000 um`，两器件内最大步长 `2 um`，材料平均电离能与 Fano 因子，漂移时间窗与时间步长档位，`ngspice` 噪声分析频率范围与 `27 °C` 温度，截断高斯拟合初窗 `median ± 8 * MAD`，最少样本数 `20` 与最大迭代轮数 `6`）固定在代码与默认装置脚本中；重建基线按脉冲前段 `pre_window` 内的 [$N_{\text{base}}$](../core/reconstruction.md#基线扣除与极性翻转) 个采样点估计（由 `readout.pre_window_ns` 与采样周期 $\Delta t$ 按 $\lfloor \text{pre\_window} / \Delta t \cdot (1 + 10^{-12}) \rfloor$ 算出，不少于 `2` 点）。
+其余参数（`time_resolution.py` 中 `Al`、`pcb1`、`pcb2` 的尺寸、材料与间隔，世界默认半边长 `25000 um`，两器件内最大步长 `2 um`，材料平均电离能与 Fano 因子，漂移时间窗与时间步长档位，`ngspice` 噪声分析频率范围与 `27 °C` 温度，截断高斯拟合初窗 `median ± 8 * MAD`，最少样本数 `20` 与最大迭代轮数 `6`）固定在代码与默认装置脚本中；重建基线按脉冲前段 `pre_window` 内的 [$N_{\text{base}}$](../core/reconstruction.md#基线扣除与极性翻转) 个采样点估计（由 `readout.pre_window_ns` 与采样周期 $\Delta t$ 按 $\lfloor \text{pre\_window} / \Delta t \cdot (1 + 10^{-12}) \rfloor$ 算出，少于 `2` 点时报错）。
 
 ## 输出
 
