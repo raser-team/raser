@@ -922,9 +922,6 @@ def register(subparsers):
         help="draw the mesh of DEVICE and the net doping on its nodes into "
         "work/<device>/plots/ (mesh.png, mesh_doping.png), and solve nothing",
     )
-    parser.add_argument(
-        "-v", "--verbose", help="VERBOSE level", action="count", default=0
-    )
     parser.add_argument("-iv", help="the field and its IV", action="store_true")
     parser.add_argument(
         "-cv",
@@ -945,9 +942,6 @@ def register(subparsers):
         "that of the field's config.json when not given",
     )
     parser.add_argument("-bias", help="bias voltage", type=float)
-    parser.add_argument(
-        "-v_current", help="Current voltage for step-by-step simulation", type=float
-    )
     parser.add_argument("-noise", help="Detector Noise simulation", action="store_true")
     parser.add_argument("-umf", help="use umf solver", action="store_true")
     parser.add_argument(
