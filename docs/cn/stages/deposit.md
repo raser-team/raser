@@ -21,7 +21,7 @@ raser dep [路径] [<source>]
 raser deposit examples/HPK-Si-PiN/signal -s 2 --seed 1
 ```
 
-该命令以 `examples/HPK-Si-PiN/signal` 为实验文件夹，仅运行到 `deposit` 环节，在 `examples/HPK-Si-PiN/signal/nodes/deposit/<节点号>/` 下写出 `deposit.h5`、`node.json` 与 `g4_geometry.png`，并在这次运行新建的一代视图里建立 `<点名>/deposit/<作业号>` 软链接；只跑到 `deposit`，`points/latest` 不动。
+该命令以 `examples/HPK-Si-PiN/signal` 为实验文件夹，仅运行到 `deposit` 环节，在 `examples/HPK-Si-PiN/signal/nodes/deposit/<节点号>/` 下写出 `deposit.h5`、`node.json` 与 `plots/g4_geometry.png`，并在这次运行新建的一代视图里建立 `<点名>/deposit/<作业号>` 软链接；只跑到 `deposit`，`points/latest` 不动。
 
 当在 `config.json` 里把 `field.voltage` 设为 `[100, 200]`、`deposit.events_per_job` 设为 `200`（要保留示例原样时先用 `raser new --from` 复制再改副本的 `config.json`）并运行整链偏压扫描命令时：
 
@@ -29,7 +29,7 @@ raser deposit examples/HPK-Si-PiN/signal -s 2 --seed 1
 raser signal HPK-Si-PiN -s 2 --seed 1
 ```
 
-`work/` 下没有 `HPK-Si-PiN` 时，命令在 `examples/HPK-Si-PiN/` 下就地运行。`deposit` 环节使用示例里的 `decay/Sr90` 放射源、`device_alone` 装置和 `fano = true`；由于 `deposit` 不读 `field.voltage`，`100 V`（视图 `points/latest/voltage_100/deposit`）与 `200 V`（视图 `points/latest/voltage_200/deposit`）两个扫描点在确定性参数树上共用同一组 `deposit` 节点（每个作业只算一次；若希望各偏压或多次运行在 `deposit` 上也统计独立，换另一个 `--seed` 分别运行即可）。以单个作业收集 `200` 个有效事例写出的 `deposit.h5` 为例，文件属性（`attrs`）为 `generated_events`（从 `Sr90` 准直孔出射分布发出的衰变数，单位为事例）、`recorded_events = 200`（器件内非零沉积的有效记录事例数，单位为事例）、`emission_probability`（由 `Sr90` 准直孔出射分布给出的每次衰变穿过出口面的概率 $\varepsilon$，无出射分布的源为 `1.0`，无量纲）、`require = "any"`（槽位逻辑式，各槽位能量窗属性 `edep_min.<槽位>`、`edep_max.<槽位>` 与时间窗属性 `coincidence_window_ns` 只在设置对应值时写出），数据集（`datasets`）结构与示例形状如下：
+`work/` 下没有 `HPK-Si-PiN` 时，命令在 `examples/HPK-Si-PiN/` 下就地运行。`deposit` 环节使用示例里的 `decay/Sr90` 放射源、`device_alone` 装置和 `fano = true`；由于 `deposit` 不读 `field.voltage`，`100 V`（这一代的视图 `points/<代>/voltage_100/deposit`）与 `200 V`（`points/<代>/voltage_200/deposit`；只跑 `deposit` 不发布，跑完整条链之后才能经 `points/latest/` 看）两个扫描点在确定性参数树上共用同一组 `deposit` 节点（每个作业只算一次；若希望各偏压或多次运行在 `deposit` 上也统计独立，换另一个 `--seed` 分别运行即可）。以单个作业收集 `200` 个有效事例写出的 `deposit.h5` 为例，文件属性（`attrs`）为 `generated_events`（从 `Sr90` 准直孔出射分布发出的衰变数，单位为事例）、`recorded_events = 200`（器件内非零沉积的有效记录事例数，单位为事例）、`emission_probability`（由 `Sr90` 准直孔出射分布给出的每次衰变穿过出口面的概率 $\varepsilon$，无出射分布的源为 `1.0`，无量纲）、`require = "any"`（槽位逻辑式，各槽位能量窗属性 `edep_min.<槽位>`、`edep_max.<槽位>` 与时间窗属性 `coincidence_window_ns` 只在设置对应值时写出），数据集（`datasets`）结构与示例形状如下：
 
 | 数据集名 | 示例形状 | 类型 | 单位 | 含义 |
 | --- | --- | --- | --- | --- |
