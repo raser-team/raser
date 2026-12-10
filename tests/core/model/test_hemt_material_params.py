@@ -166,8 +166,17 @@ def test_hemt_initialization_refuses_the_ibbetson_option_at_another_aluminium_fr
     settings["hemt_physics"]["band_parameter_set"] = "ibbetson_2000_x034"
     settings["hemt_physics"]["al_mole_fraction"] = 0.30
 
-    with pytest.raises(ValueError, match="x=0.34"):
+    with pytest.raises(ValueError, match="0.338 <= x <= 0.342"):
         resolve_hemt_material_values(settings)
+
+
+def test_the_ibbetson_option_takes_both_ends_of_its_range_and_nothing_beyond() -> None:
+    for x in (0.338, 0.342):
+        values = _values(x, band_parameter_set="ibbetson_2000_x034")
+        assert values["DeltaEc_eV"] == pytest.approx(0.69, rel=0, abs=0)
+    for x in (0.337, 0.343):
+        with pytest.raises(ValueError, match=f"got x={x}"):
+            _values(x, band_parameter_set="ibbetson_2000_x034")
 
 
 def test_hemt_material_values_refuse_a_boolean_or_text_al_mole_fraction() -> None:

@@ -114,8 +114,13 @@ def _hemt_literature_values(v, cfg):
     elif band == "ibbetson_2000_x034":
         # J. P. Ibbetson et al., Appl. Phys. Lett. 77, 250–252 (2000),
         # doi:10.1063/1.126940. Sample-specific values at x = 0.34.
-        if abs(x - 0.34) > 0.002:
-            raise ValueError("Ibbetson sample option requires x=0.34")
+        # The closed range |x-0.34| <= 0.002 takes its ends as written: the
+        # subtraction leaves 0.002 plus a rounding error at 0.338 and 0.342.
+        if abs(x - 0.34) > 0.002 * (1 + 1e-9):
+            raise ValueError(
+                "Ibbetson sample option requires 0.338 <= x <= 0.342 "
+                f"(|x-0.34| <= 0.002), got x={x}"
+            )
         v["DeltaEc_eV"] = 0.69
         v["Eg_AlGaN_eV"] = 4.3
 
