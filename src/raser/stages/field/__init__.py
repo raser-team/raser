@@ -420,7 +420,7 @@ def solve(kwargs):
         print(f"devsim is not installed: the field of {kwargs['det_name']} is found in the fast mode, not the full one")
     if kwargs["mode"] != "full":
         raise NotImplementedError(
-            f"the {kwargs['mode']} mode of a field is not there yet: only `--mode full` is"
+            f"the {kwargs['mode']} mode of a field is not there yet: only field.mode 'full' is"
         )
     raw_device = kwargs["_files"]["device"]
     device = _effective_device(kwargs, raw_device)

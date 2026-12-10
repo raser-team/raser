@@ -232,7 +232,10 @@ def test_emptying_devsim_keeps_the_linear_solver_it_had(
 
 
 def test_a_mode_that_is_not_there_yet_is_refused() -> None:
-    with pytest.raises(NotImplementedError, match="semi_fast mode"):
+    with pytest.raises(
+        NotImplementedError,
+        match=r"^the semi_fast mode of a field is not there yet: only field\.mode 'full' is$",
+    ):
         field.solve(_parsed("--mode", "semi_fast"))
 
 
