@@ -163,6 +163,99 @@ def test_the_first_solve_builds_the_device_once_to_name_the_node_the_second_find
     assert solved["parts"] == [str(folder) + ".part", str(folder)]
 
 
+# Deliberate change: solve reusing an existing field node without calling
+# nodes.code_differs to print the version mismatch notice.
+def test_reusing_a_field_node_prints_a_notice_when_the_code_differs(
+    project: Path,
+    solved: dict[str, list[Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    device = _device()
+    parsed = _parsed(device, "-bias", "200")
+    folder = _node(project, device, "-bias", "200")
+
+    field.solve(parsed)
+    assert solved["parts"] == [str(folder)]
+    assert "was written by" not in capsys.readouterr().out
+
+    monkeypatch.setattr(workflow, "_commit", lambda: "new_commit")
+    field.solve(parsed)
+    out = capsys.readouterr().out
+    assert f"note: field node {folder.name} was written by abc, the code is new_commit now" in out
+    assert solved["reads"] == []
+    assert solved["parts"] == [str(folder), str(folder)]
+    assert nodes.read(folder)["code"] == "abc"
+
+    tdr = project / "solved.tdr"
+    tdr.write_bytes(b"a solution at 200 V")
+    monkeypatch.setattr("raser.core.field.tcad.bias_of", lambda tdr, electrode, asked=None: 200.0)
+    monkeypatch.setattr(workflow, "_commit", lambda: "abc")
+    tdr_folder = _node(project, device, "-ext", str(tdr))
+    (tdr_folder / "weightingfield" / "top").mkdir(parents=True)
+    for name in ("Potential_200V.pkl", "Capacitance_200V.json"):
+        (tdr_folder / "weightingfield" / "top" / name).touch()
+    monkeypatch.setattr(workflow, "_commit", lambda: "newer_commit")
+    field.solve(_parsed(device, "-ext", str(tdr)))
+    tdr_out = capsys.readouterr().out
+    assert f"note: field node {tdr_folder.name} was written by abc, the code is newer_commit now" in tdr_out
+    assert f"{tdr_folder}: already solved" in tdr_out
+
+
+# Deliberate change: view() reusing a ready shared field without calling
+# nodes.code_differs (or printing once per point without deduplicating).
+def test_make_shared_reusing_a_field_node_prints_the_code_differs_notice_once(
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    signal_config,
+) -> None:
+    device = _device()
+    folder = _node(
+        project,
+        device,
+        "-bias",
+        "200",
+        solved={"potential": [0.0, 200.0], "weighting": [200.0]},
+    )
+    (folder / "weightingfield" / "top").mkdir(parents=True)
+    for name in ("Potential_200V.pkl", "Capacitance_200V.json"):
+        (folder / "weightingfield" / "top" / name).touch()
+
+    root = project / "signal"
+    signal_config(
+        root,
+        "HPK-Si-PiN",
+        scan={"readout.amplifier": ["SantaCruz", "Gali52"]},
+    )
+    monkeypatch.chdir(project)
+    monkeypatch.setattr(
+        field.SHARED,
+        "start",
+        lambda *args, **kwargs: pytest.fail("shared field should be reused, not started"),
+    )
+
+    workflow.make_shared(
+        WORKFLOW,
+        {"det_name": "HPK-Si-PiN", "dry_run": False, "batch": False, "mem": 1},
+        root,
+    )
+    assert "was written by" not in capsys.readouterr().out
+
+    monkeypatch.setattr(workflow, "_commit", lambda: "new_commit")
+    workflow.make_shared(
+        WORKFLOW,
+        {"det_name": "HPK-Si-PiN", "dry_run": False, "batch": False, "mem": 1},
+        root,
+    )
+    field.view({"voltage": 200.0, "irradiation_flux": None, "mode": "full"}, {"device": device})
+    out = capsys.readouterr().out
+    expected = f"note: field node {folder.name} was written by abc, the code is new_commit now"
+    assert out.count(expected) == 1
+    assert nodes.read(folder)["code"] == "abc"
+    assert (project / "field" / "points" / "voltage_200").resolve() == folder.resolve()
+
+
 # Deliberate change: find without the test of the name of the folder.
 def test_a_node_that_is_finished_and_not_yet_named_is_not_found(project: Path) -> None:
     device = _device()

@@ -44,6 +44,25 @@ from raser.supports.paths import project_root_context
 # The settings of the field a first `raser field <device>` writes into its
 # config.json, those of the examples: solved in full, at the flux of the device.
 FIRST_SETTINGS = {"field.mode": "full", "field.irradiation_flux": None}
+_NOTED_CODE_DIFFS: set[tuple[Path, object, str]] = set()
+
+
+def _note_code_differs(folder: Path | str, *, once: bool = False) -> None:
+    """Print the code-version mismatch notice for a reused field node."""
+    from raser.lifecycle.workflow import _commit
+
+    folder_path = Path(folder)
+    if not (folder_path / "node.json").is_file():
+        return
+    record = nodes.read(folder_path)
+    code = _commit()
+    if note := nodes.code_differs(record, code):
+        if once:
+            key = (folder_path.resolve(), record.get("code"), code)
+            if key in _NOTED_CODE_DIFFS:
+                return
+            _NOTED_CODE_DIFFS.add(key)
+        print(note)
 
 
 def signal_device(device: dict, device_name: str | Path | None = None) -> Detector:
@@ -401,7 +420,7 @@ def solve(kwargs):
         print(f"devsim is not installed: the field of {kwargs['det_name']} is found in the fast mode, not the full one")
     if kwargs["mode"] != "full":
         raise NotImplementedError(
-            f"the {kwargs['mode']} mode of a field is not there yet: only `--mode full` is"
+            f"the {kwargs['mode']} mode of a field is not there yet: only field.mode 'full' is"
         )
     raw_device = kwargs["_files"]["device"]
     device = _effective_device(kwargs, raw_device)
@@ -420,12 +439,14 @@ def solve(kwargs):
             part = nodes.start(folder, "field", inputs, {"code": _commit()})
             _parts({**kwargs, "_run_path": str(part)})
             nodes.finish(part)
-        elif kwargs["input"] is not None and not _weighting_written(folder, device, asked["voltage"]):
-            _complete_import({**kwargs, "_run_path": str(folder)})
-        elif kwargs["input"] is not None:
-            print(f"{folder}: already solved")
         else:
-            _parts({**kwargs, "_run_path": str(folder)})
+            _note_code_differs(folder)
+            if kwargs["input"] is not None and not _weighting_written(folder, device, asked["voltage"]):
+                _complete_import({**kwargs, "_run_path": str(folder)})
+            elif kwargs["input"] is not None:
+                print(f"{folder}: already solved")
+            else:
+                _parts({**kwargs, "_run_path": str(folder)})
     finally:
         if held is not None:
             held.close()
@@ -826,6 +847,7 @@ def view(options, files, iv_only=False):
     folder = ready(options, files, iv_only)
     if folder is None:
         return
+    _note_code_differs(folder, once=True)
     settings = _settings(options, _effective_device(options, files["device"]))
     try:
         _view(settings, files["device"], folder, options)
