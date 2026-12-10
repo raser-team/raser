@@ -180,7 +180,7 @@ $$\text{ev} = \texttt{event\_seed}(\text{slice\_seed},\ \text{event}), \qquad \t
 | `delta_t` | `2e-12` | `5e-12` | $\text{s}$ | 载流子单步漂移时间步长 $\Delta t$ |
 | `min_intensity` | `1` | `1` | $\text{V/cm}$ | 停止漂移的最低场强阈值（`"low_field"`） |
 | `max_drift_time` | 由键或估计给出 | 由键或估计给出 | $\text{s}$ | 单团簇最大漂移时长上限（`"time_out"`），取自器件文件的 `max_drift_time_ns`，未给时按器件估计，见“单步推进与停止条件”第 1 步 |
-| `depth_step` | `0.1` | `0.1` | $\mu\text{m}$ | `drift.py` 中估计 `max_drift_time` 时沿深度线取场的步长 |
+| `depth_step` | `0.1` | `0.1` | $\mu\text{m}$ | `drift.py` 中估计 `max_drift_time` 时沿每条深度线取场的步长 |
 | `margin` | `10` | `10` | 无量纲 | `drift.py` 中估计 `max_drift_time` 的放大系数，即式 (13) 的 $10$ |
 | `PULSE_LEFT_OUT` | `1e-9` | `1e-9` | 无量纲 | `cal_current.py` 中激光脉冲卷积核截取的伸展之外允许留下的脉冲份额 |
 | `kboltz` | `8.617333262e-5` | `8.617333262e-5` | $\text{eV/K}$ | `drift.py` 中热扩散使用的 CODATA 2018 玻尔兹曼常数（数值等于 $k_B/e$ [$\text{V/K}$]） |
@@ -211,11 +211,11 @@ $$\text{ev} = \texttt{event\_seed}(\text{slice\_seed},\ \text{event}), \qquad \t
 
 1. **超时判定（`"time_out"`）**：`advance` 先校验 `delta_t` 为正有限数、`max_drift_time` 为有限数（否则抛出 `ValueError`），并计算统一截止时刻 $t_{\text{stop}} = t_0 + \text{max\_drift\_time}$ 与剩余时长 $t_{\text{stop}} - t$。若 $t_{\text{stop}} - t \le 0$，立即停止并记 `reason = "time_out"`。`max_drift_time`（$\text{s}$）由器件文件的键 `max_drift_time_ns`（$\text{ns}$，乘 $10^{-9}$ 换算）给出；器件文件给了就用它，没给时按器件估计。`max_drift_time_ns` 不是正的有限数时抛出 `ValueError`：`"max_drift_time_ns of <det_name> must be a positive finite number in ns, not <value>"`。估计取电子、空穴各自走完整个厚度的漂移时间的较大者的 $10$ 倍：
 
-   $$T_c = 10^{-4}\int_{\{z \in [0,\, l_z]\,:\ E(z) > E_{\min}\}} \frac{dz}{\mu_c\bigl(T,\, N_{\text{eff}}(z),\, E(z)\bigr)\,E(z)} \tag{12}$$
+   $$T_c = \max_{(x,y)\in S} 10^{-4}\int_{\{z \in [0,\, l_z]\,:\ E(x,y,z) > E_{\min}\}} \frac{dz}{\mu_c\bigl(T,\, N_{\text{eff}}(x,y,z),\, E(x,y,z)\bigr)\,E(x,y,z)} \tag{12}$$
 
    $$T_{\text{est}} = 10\,\max(T_e,\, T_h) \tag{13}$$
 
-   其中 $T_c$（$\text{s}$）是载流子 $c$（电子记 $e$，空穴记 $h$）走完整个厚度的漂移时间；积分沿器件横向中心 $(l_x/2,\, l_y/2)$ 的深度方向，$z$（$\mu\text{m}$）从 $0$ 到 $l_z$，$10^{-4}$ 为 $\text{cm}/\mu\text{m}$ 换算因子；$E(z)$ 为该线上的场强模长（$\text{V/cm}$），$N_{\text{eff}}(z)$ 为局部净掺杂（$\text{cm}^{-3}$）；$E_{\min}$ 为上表的 `min_intensity`，只积 $E(z) > E_{\min}$ 的部分，低于它载流子本来就停下；$\mu_c$（$\text{cm}^2/(\text{V}\cdot\text{s})$）为该载流子在本器件迁移率模型、温度和局部掺杂下的迁移率；$T_{\text{est}}$（$\text{s}$）为估计值。系数 $10$ 用来覆盖扩散、横向路径和增益载流子的额外路程，整条深度线上都没有 $E(z) > E_{\min}$ 的点时抛出 `ValueError`：`"<det_name> has no field above <min_intensity> V/cm along its depth at the bias <V> V: give max_drift_time_ns in the device file"`。估计值保存在场对象上，按迁移率、温度和器件三轴尺寸区分。同一材料与迁移率模型的各事例共享估计值，自定义迁移率按实例区分。不可写的场对象每次重新估算。每次计算新估计时，日志记录 $T_e$、$T_h$ 与取用值。重新加载电势时会清除旧估计。
+   其中 $T_c$（$\text{s}$）是载流子 $c$（电子记 $e$，空穴记 $h$）走完整个厚度的漂移时间；积分沿横向采样坐标 $(x,y)$ 的深度方向，采样集合 $S$ 为：一维器件只取中心 $(l_x/2,\, l_y/2)$，二维器件取 $x = l_x/4,\, l_x/2,\, 3l_x/4$ 三条，三维器件再乘 $y$ 的三个同样位置（最多 $3\times3$ 条），每条线各算 $T_c$ 后取最大值；$z$（$\mu\text{m}$）从 $0$ 到 $l_z$，$10^{-4}$ 为 $\text{cm}/\mu\text{m}$ 换算因子；$E(x,y,z)$ 为该线上的场强模长（$\text{V/cm}$），$N_{\text{eff}}(x,y,z)$ 为局部净掺杂（$\text{cm}^{-3}$）；$E_{\min}$ 为上表的 `min_intensity`，只积 $E(x,y,z) > E_{\min}$ 的部分，低于它载流子本来就停下；$\mu_c$（$\text{cm}^2/(\text{V}\cdot\text{s})$）为该载流子在本器件迁移率模型、温度和局部掺杂下的迁移率；$T_{\text{est}}$（$\text{s}$）为估计值。系数 $10$ 用来覆盖扩散、横向路径和增益载流子的额外路程，所有采样线都没有 $E(x,y,z) > E_{\min}$ 的点时抛出 `ValueError`：`"<det_name> has no field above <min_intensity> V/cm along its depth at the bias <V> V: give max_drift_time_ns in the device file"`。估计值保存在场对象上，按迁移率、温度和器件三轴尺寸区分。同一材料与迁移率模型的各事例共享估计值，自定义迁移率按实例区分。不可写的场对象每次重新估算。每次计算新估计时，日志记录 $T_e$、$T_h$ 与取用值。重新加载电势时会清除旧估计。
 2. **导电区判定（`"collected"`）**：若 `my_f.get_conductive(x, y, z)` 为真，立即停止并记 `reason = "collected"`。哪里算导电区由场模块在该偏压下划分：所在网格单元的节点全都导电才算，见 [field.md](field.md)。
 3. **无场判定（`"no_field"`）**：调用 `my_f.get_e_field(x, y, z)` 获取 $\mathbf{E} = (E_x, E_y, E_z)$（$\text{V/cm}$）。若抛出 `ValueError`，立即停止并记 `reason = "no_field"`；若任一分量非有限数（`NaN` 或 `Inf`），抛出 `ValueError`。
 4. **低场判定（`"low_field"`）**：计算场强模长 $E = \sqrt{E_x^2 + E_y^2 + E_z^2}$。若 $E \le \text{min\_intensity}$，立即停止并记 `reason = "low_field"`。
