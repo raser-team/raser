@@ -60,6 +60,8 @@ G4SETUP = {
 
 ### 放射源：`decay/Sr90.json`
 
+以下为带铜准直孔的规划设计示例（`collimator`、`emission.h5` 与 `emission_probability` 均在规划中，现行代码尚未实现）：
+
 ```json
 {
     "name" : "Sr90",
@@ -76,7 +78,7 @@ G4SETUP = {
 }
 ```
 
-这是常用的铜准直孔的尺寸，实际使用的源以实物为准。库里的放射源都带着它的准直盖一起描述；没有 `collimator` 键的放射源仍可写，朝全空间发射。
+这是常用的铜准直孔的尺寸，实际使用的源以实物为准。在规划设计中，库里的放射源可带着它的准直盖一起描述；没有 `collimator` 键的放射源仍可写，朝全空间发射。现行代码中的 `src/raser/components/source/decay/Sr90.json` 尚未启用 `collimator`，实际使用 `par_radius: 2500`（直径 $5\ \text{mm}$ 圆盘）与 `par_cone: 15`（轴向 $15^\circ$ 锥），且现行 `deposit.h5` 写 `generated_fraction` 而非 `emission_probability`。
 
 ### 粒子束流：`beam/proton.json`
 
@@ -224,8 +226,8 @@ G4SETUP = {
 | `par_randx`, `par_randy` | `0`, `0` | `um` | 加在发射方向向量（$\mathbf{r}_{\text{out}} - \mathbf{r}_{\text{in}}$，单位 `um`）的 $x$、$y$ 分量上的均匀随机偏移半宽 |
 | `particles` | 无（可选） | `offset` 为 `um` | 多粒子束团字典列表，每事例同时发射列表中的所有粒子；每项可设平移 `"offset"`（默认 `[0, 0, 0]` `um`）并覆盖 `par_type`、`par_energy`、`par_randx`、`par_randy` |
 | `nuclides` | 无（核素衰变 `decay_source` 必填） | 无 | 静止放射性核素 `[Z, A]` 列表，每事例等概率抽取一种核素衰变一次 |
-| `par_radius` | `0` | `um` | 垂直于发射轴线的圆形平面衰变源半径；带 `collimator` 时圆盘位于准直孔入口面上、圆心在孔轴上 |
-| `collimator` | 无（可选） | `length`、`radius`、`outer_side` 为 `um` | 准直孔字典 `{"material": <Geant4 NIST 材料名>, "length": <um>, "radius": <孔半径 um>, "outer_side": <外边长 um>}`；出口面中心在世界原点 $z = 0$，准直孔本体在 $z < 0$ 一侧；未给时朝全空间各向同性发射 |
+| `par_radius` | `0` | `um` | 垂直于发射轴线的圆形平面衰变源半径；带 `collimator`（规划中，现行代码尚未实现）时圆盘位于准直孔入口面上、圆心在孔轴上 |
+| `collimator` | 无（可选） | `length`、`radius`、`outer_side` 为 `um` | （规划中，现行代码尚未实现）准直孔字典 `{"material": <Geant4 NIST 材料名>, "length": <um>, "radius": <孔半径 um>, "outer_side": <外边长 um>}`；出口面中心在世界原点 $z = 0$，准直孔本体在 $z < 0$ 一侧；未给时朝全空间各向同性发射 |
 | `activity` | 无（可选） | `Bq` | 每种核素每秒的衰变数；Sr-90 与 Y-90 处于长期平衡，两种核素各按该活度衰变 |
 
 #### `toy_mip` 键
@@ -266,7 +268,7 @@ G4SETUP = {
 | 常数名或固定项 | 值 | 单位 | 定义位置与含义 |
 | --- | --- | --- | --- |
 | `WORLD_HALF_SIDE` | `25000` | `um` | `src/raser/core/deposit/simulate_deposits.py`，器件、周边物体与源未超出该范围时的 Geant4 世界立方体默认半边长 |
-| `EMISSION_BLOCK_DECAYS` | `1000000` | 衰变 | 带准直孔放射源出射分布每块实际送进 Geant4 的衰变数（落在被发射方向内） |
+| `EMISSION_BLOCK_DECAYS` | `1000000` | 衰变 | 带准直孔放射源出射分布每块实际送进 Geant4 的衰变数（落在被发射方向内；规划中，现行代码尚未实现） |
 | Geant4 `"Diamond"` 密度 | `3.52` | `g/cm^3` | `src/raser/core/deposit/geant4/detector_construction.py`，用碳（`"G4_C"`）构建金刚石探测器材料时的固定密度（PDG 原子与核性质表，diamond） |
 | Geant4 `"SiC"` 密度与原子配比 | `3.211`，`50 : 50` | `g/cm^3`, 无量纲 | `src/raser/core/deposit/geant4/detector_construction.py`，构建碳化硅探测器材料时的固定密度与硅、碳原子数配比（4H-SiC 在 300 K 的密度，引自 Ioffe NSM 数据库 <https://www.ioffe.ru/SVA/NSM/Semicond/SiC/basic.html>，原始出处 Gomes de Mesquita (1967)） |
 | 放射性衰变时间阈值 | `1.0e60` | `year` | `src/raser/core/deposit/geant4/interaction.py`，传给 `SetTimeThresholdForRadioactiveDecay` 以允许任意长寿命核素衰变 |
@@ -288,12 +290,12 @@ G4SETUP = {
    - `world_half_side` 以 `along_beam` 一列的中点 $(0, 0, L_{\text{col}}/2)$ 为世界立方体中心，求一列总长的一半 $L_{\text{col}}/2$、所有项的横向半尺寸加 `offset` 以及源圆盘半径 `par_radius` 的最大延伸距离 `reach`（`um`）：若 $\text{reach} \le 25000\ \mu\text{m}$，世界立方体半边长取 $25000\ \mu\text{m}$，否则取 $2 \times \text{reach}$。
    - 装置从世界原点沿 +z 累加 `along_beam`。敏感体与金属共用 [局部到世界变换](../core/deposit.md)。
    - `GeneralDetectorConstruction` 按 `materials` 建出自定义材料（可用原子数份额、质量分数或 NIST 克隆定义组成；`materials` 中定义的名字和以 `"G4_"` 开头的 NIST 材料名只用于 `objects` 的 `material`，器件的 `material` 只取 `"Si"`、`"SiC"`、`"Diamond"`），并按 `along_beam` 依次在世界体中放置各槽位器件与引用的 `objects` 物体；每个物体在 $z$ 上占据 $[z_i, z_i + d_i]$（`"box"` 取 `size[2]`，`"tube"` 取 `length`，`"ellipsoids"` 取最外层的 $2c$），横向中心位于 `offset`。当 `"box"` 物体给出 `hole` 时，用 `G4SubtractionSolid` 从长方体中心沿 $z$ 轴减去半径为 `hole`（`um`）的贯穿圆柱孔；`"tube"` 物体用 `G4Tubs` 按 `inner_radius`（缺省 `0`）、`outer_radius` 与 `length`（`um`）构建。`"ellipsoids"` 物体使用同心嵌套的 `G4Ellipsoid` 体积。若 `geant4_model == "gdml_import"`，则改由 `GDMLDetectorConstruction` 导入 `gdml.file` 指定的外部 GDML 几何（不用 `along_beam`）。
-3. 源的局部 +z 从 `at` 指向 `towards`。局部 +x 取世界 +x 在横截面上的投影，接近平行时取世界 +y 的投影，局部 +y 由右手规则确定。每粒子偏移、束流发散、核素源发射圆盘及准直锥采用这一坐标系。使用出口面坐标时，`at` 表示出口中心。单槽位 `toy_mip` 省略两点时使用器件局部径迹。显式放置时沿世界射线发射，不可同时设 `start`、`end` 或 `position_range_um`。
+3. 源的局部 +z 从 `at` 指向 `towards`。局部 +x 取世界 +x 在横截面上的投影，接近平行时取世界 +y 的投影，局部 +y 由右手规则确定。每粒子偏移、束流发散、核素源发射圆盘及准直锥采用这一坐标系。规划中带 `collimator` 使用出口面坐标时（现行代码尚未实现），`at` 表示出口中心。单槽位 `toy_mip` 省略两点时使用器件局部径迹。显式放置时沿世界射线发射，不可同时设 `start`、`end` 或 `position_range_um`。
 4. **步长限制、能量窗口筛选与坐标平移（`GeneralSteppingAction`, `GeneralEventAction`, `GeneralG4Interaction`）**：粒子在槽位有源层逻辑体内的单步长度受 `maxstep`（`um`）限制，每一步记下中点位置 $\frac{1}{2}(\mathbf{r}_{\text{in}} + \mathbf{r}_{\text{out}})$、起点位置 $\mathbf{r}_{\text{in}}$（`um`）、全局时刻（`s`）和沉积能量（`MeV`）；写沉积文件时，`deposits.py` 只保留沉积能量大于 $0$ 的步。单个事例按各槽位能量窗 `windows`、逻辑式 `require` 与时间窗 `coincidence_window_ns` 判定是否记录（见 [能量沉积与电离](../core/deposit.md#多器件的记录条件)，被记录的事例保留所有槽位的沉积步）。Geant4 运行结束后，`GeneralG4Interaction` 将每一步的中点和起点从 Geant4 世界坐标按所在槽位的 `facing`、`offset` 与三个转角逆变换到该槽位器件自己的器件坐标（原点在器件前表面一角，有源层范围 $x \in [0, l_x]$、$y \in [0, l_y]$、$z \in [0, l_z]$ `um`），沉积文件的探测器名写槽位名（单器件为 `"Device"`）。
 
 ### 放射源、束流与电离对转化（`nuclide_source.py`、`primary_generator_action.py`、`mip_track.py`、`ionization.py`）
 
-1. **放射性核素衰变源（`kind == "decay_source"` 且含 `nuclides`）**：`NuclideGeneratorAction` 在每个事例中等概率选取 `nuclides` 列表中的一种核素 $[Z, A]$，在垂直于发射轴、半径为 `par_radius`（`um`）的圆盘上均匀抽样静止衰变点，由 Geant4 `G4RadioactiveDecayPhysics` 模拟衰变；`DecayStackingAction` 将衰变留下的基态反冲核（子类型为 `generic` 的离子）直接截断（`fKill`），处于激发能级的反冲核（如 Am-241 衰变留下的 Np-237）停在原地退激，$\alpha$ 粒子（子类型 `static`）照常输运；衰变直接发出的粒子全局起始时刻归零（`0.0 s`），退激发出的保留相对衰变的延迟。不带 `collimator` 时，源在全空间 $4\pi$ 各向同性发射并直接进入实验模拟，沉积文件属性 `emission_probability = 1.0`。带 `collimator` 时，准直孔本体建在 $z \in [-L, 0]$、入口圆盘中心位于 $(0, 0, -L)$（装置中各 `gap` 从准直孔出口面 $z = 0$ 算起），程序仅发射在材料内直线长度 $\ell(\mathbf{r}_0, \hat{\mathbf{d}}) \le R_{\text{CSDA}}(E_{\max})$ 的方向（$E_{\max}$ 取源中各核素 $\beta$ 谱端点能量中最大的一个；占全空间比例写作 `emission.h5` 属性 `generated_fraction`），电子在孔壁材料中实行射程截断（见 [`core/deposit`](../core/deposit.md#放射源) 式 (23)），并在出口面 $z = 0$ 记录非中微子粒子写入按块缓存的出射分布资产 `work/<源名>/emission/<节点号>/emission.h5`（每块实际送进 Geant4 的衰变数固定为 `EMISSION_BLOCK_DECAYS = 1000000`，对应的全空间衰变数为 `decays = EMISSION_BLOCK_DECAYS / generated_fraction`；第 `0` 块另跑前半球对照检验写入 `node.json` 的 `emission_check`）。各实验的 `deposit` 从出口面 $z = 0$ 逐衰变发射出射分布里的粒子，并将出射概率写入沉积文件属性 `emission_probability`（用到多块时取所用各块的 $\sum\texttt{emitted} / \sum\texttt{decays}$）：
+1. **放射性核素衰变源（`kind == "decay_source"` 且含 `nuclides`）**：`NuclideGeneratorAction` 在每个事例中等概率选取 `nuclides` 列表中的一种核素 $[Z, A]$，在垂直于发射轴、半径为 `par_radius`（`um`）的圆盘上均匀抽样静止衰变点，由 Geant4 `G4RadioactiveDecayPhysics` 模拟衰变；`DecayStackingAction` 将衰变留下的基态反冲核（子类型为 `generic` 的离子）直接截断（`fKill`），处于激发能级的反冲核（如 Am-241 衰变留下的 Np-237）停在原地退激，$\alpha$ 粒子（子类型 `static`）照常输运；衰变直接发出的粒子全局起始时刻归零（`0.0 s`），退激发出的保留相对衰变的延迟。**现行代码行为**：目前尚未实现 `collimator`、`emission.h5` 与 `emission_probability`，全部核素源直接进入实验模拟（不带 `par_cone` 时在全空间 $4\pi$ 各向同性发射，带 `par_cone` 如现行 `decay/Sr90` 的 `par_cone = 15` 度时将衰变直接发出的粒子限制在轴向锥内），沉积文件 `deposit.h5` 写入属性 `generated_fraction`（无锥源为 `1.0`，带 `par_cone` 的核素源为 $(1 - \cos(\texttt{par\_cone})) / 2$）。**规划中的准直孔与出射分布路径（现行代码尚未实现）**：不带 `collimator` 时，源在全空间 $4\pi$ 各向同性发射并直接进入实验模拟，沉积文件属性记 `emission_probability = 1.0`。带 `collimator` 时，准直孔本体建在 $z \in [-L, 0]$、入口圆盘中心位于 $(0, 0, -L)$（装置中各 `gap` 从准直孔出口面 $z = 0$ 算起），程序仅发射在材料内直线长度 $\ell(\mathbf{r}_0, \hat{\mathbf{d}}) \le R_{\text{CSDA}}(E_{\max})$ 的方向（$E_{\max}$ 取源中各核素 $\beta$ 谱端点能量中最大的一个；占全空间比例写作 `emission.h5` 属性 `generated_fraction`），电子在孔壁材料中实行射程截断（见 [`core/deposit`](../core/deposit.md#放射源) 式 (23)），并在出口面 $z = 0$ 记录非中微子粒子写入按块缓存的出射分布资产 `work/<源名>/emission/<节点号>/emission.h5`（每块实际送进 Geant4 的衰变数固定为 `EMISSION_BLOCK_DECAYS = 1000000`，对应的全空间衰变数为 `decays = EMISSION_BLOCK_DECAYS / generated_fraction`；第 `0` 块另跑前半球对照检验写入 `node.json` 的 `emission_check`）。各实验的 `deposit` 从出口面 $z = 0$ 逐衰变发射出射分布里的粒子，并将出射概率写入沉积文件属性 `emission_probability`（用到多块时取所用各块的 $\sum\texttt{emitted} / \sum\texttt{decays}$）：
    $$\varepsilon = \frac{\texttt{emitted}}{\texttt{decays}} \tag{3}$$
    其中 $\varepsilon$ 为无量纲出射概率，`emitted` 为穿过出口面的衰变数，`decays` 为本块对应的全空间衰变数（`EMISSION_BLOCK_DECAYS / generated_fraction`；详见 [`core/deposit`](../core/deposit.md#放射源)）。不含 `nuclides` 而给出 `par_type`、`par_energy` 的衰变源按下面粒子束流方式发射单能粒子，不生成出射分布。
 2. **粒子束流（`kind == "beam"`）**：`GeneralPrimaryGeneratorAction` 在每个事例中同时发射 `particles` 列表中的所有粒子（未给 `particles` 时为单粒子）：对每个粒子从随机流 `stream("source")` 抽取横向均匀偏移 $\Delta x \sim \mathcal{U}(-\text{par\_randx}, \text{par\_randx})$、$\Delta y \sim \mathcal{U}(-\text{par\_randy}, \text{par\_randy})$（`um`），加到方向向量 `par_out - par_in` 的 $x$、$y$ 分量上（若 `par_type` 与 `par_energy` 为等长列表，每事例等概率抽取其中一种粒子与对应动能），从 `par_in + offset`（`um`）发射。
@@ -359,7 +361,7 @@ G4SETUP = {
 | 粒子束流（`beam`） | `beam/proton_3GeV_spread` | `3000 MeV` 质子束，横向瞄准展宽半宽 `par_randx = par_randy = 728.6 um` | `description`：`3 GeV protons whose directions spread uniformly by up to 300/7000 = 0.0429 along x and along y...` | 配合 `device_alone` 的 `3 GeV` 展宽质子束测试 |
 | 粒子束流（`beam`） | `beam/proton_field` | `200 MeV` 质子束，横向瞄准展宽半宽为 `par_randx = 40498 um`、`par_randy = 161049 um` | 按 `head_phantom` 中六层 `pCT_tracker` 的有效面选取，在直线传播下，束流的横向包络到 `rear3` 背面仍位于有效面内 | `head_phantom` 默认源 |
 | 放射源（`decay`） | `decay/Am241` | $^{241}\text{Am}$（`[95, 241]`）静止衰变 $\alpha$ 源，`par_radius = 0`，衰变直接发出的粒子在轴向 `par_cone = 1` 度锥内各向同性发出，Np-237 退激发出的粒子不受此锥限制、在全空间各向同性 | `description`：`Am-241 alpha source: every event is one decay of Am-241 at rest, at a point; what the decay emits goes isotropically within 1 degree of the axis` | [`signal`](../bench/signal.md) $\alpha$ 源测试 |
-| 放射源（`decay`） | `decay/Sr90` | $^{90}\text{Sr}$（`[38, 90]`）与 $^{90}\text{Y}$（`[39, 90]`）等概率静止衰变 $\beta$ 源，`par_radius = 0`，带铜（`"G4_Cu"`）准直孔（`length = 3000 um`、`radius = 500 um`、`outer_side = 8000 um`，常用铜准直孔尺寸，实际使用的源以实物为准） | `description`：`Sr-90 beta source: every event is one decay, of Sr-90 or of its daughter Y-90 with the same chance, at the entrance of a 3 mm copper collimator with a 1 mm bore` | [`deposit`](../stages/deposit.md)、[`signal`](../bench/signal.md)、[`timeres`](../bench/timeres.md) 装置写明的源 |
+| 放射源（`decay`） | `decay/Sr90` | $^{90}\text{Sr}$（`[38, 90]`）与 $^{90}\text{Y}$（`[39, 90]`）等概率静止衰变 $\beta$ 源；现行组件 `decay/Sr90.json` 使用 `par_radius = 2500 um`、`par_cone = 15` 度（不含 `collimator`）；规划设计为 `par_radius = 0` 配铜（`"G4_Cu"`）准直孔（`length = 3000 um`、`radius = 500 um`、`outer_side = 8000 um`，常用铜准直孔尺寸，实际使用的源以实物为准；准直孔路径规划中，现行代码尚未实现） | 现行 `description`：`Sr-90 beta source: every event is one decay, of Sr-90 or of its daughter Y-90 with the same chance, on a disk 5 mm across; what the decay emits goes isotropically within 15 degrees of the axis`（规划准直孔版 `description`：`... at the entrance of a 3 mm copper collimator with a 1 mm bore`） | [`deposit`](../stages/deposit.md)、[`signal`](../bench/signal.md)、[`timeres`](../bench/timeres.md) 装置写明的源 |
 | 粒子束流（`beam`） | `fusion/pB11_alpha` | $T_p = 0.675\ \text{MeV}$（$^{12}\text{C}^*$ $16.576\ \text{MeV}$ $2^-$ 共振，Kelley et al., *Nucl. Phys. A* 968 (2017) 71, Table 12.19；Becker et al., *Z. Phys. A* 327 (1987) 341）的 p + $^{11}\text{B}$ → 3α 的 α，`par_type` 与 `par_energy` 各列 `200` 个等概率候选条目供每事例均匀抽取一颗 `"alpha"`（实验室系 $4\pi$ 全立体角积分能量 `0.0609` 至 `6.3229 MeV`），由 `raser_app.hbf.spectrum` 的 `alpha_energies(0.675, 200, 1000000, 1)`（依次为质子动能 $\text{MeV}$、分位点数、反应抽样数、随机种子）算出：经 $^{8}\text{Be}$ 2⁺（$3.03 \pm 0.01\ \text{MeV}$，宽 $1.513 \pm 0.015\ \text{MeV}$，Tilley et al., *Nucl. Phys. A* 745 (2004) 155, Table 8.9）的级联衰变，不含宇称禁戒的 α0、各向同性（未计 $\ell = 3$ 角关联，Stave et al., *Phys. Lett. B* 696 (2011) 26），质量取 AME2020（Wang et al., *Chin. Phys. C* 45 (2021) 030003）与 CODATA 2018；`par_randx = par_randy = 400 um` | `description` | [`hbf`](../apps/hbf.md) |
 | 直线 MIP（`toy`） | `toy/MIP` | 穿过器件中心的直线最小电离径迹，`landau_sampling = true` | `description`：`Straight toy MIP through the active sensor volume with Landau and Fano fluctuations.` | 任意硅或碳化硅器件快速直线 MIP 测试 |
 | 直线 MIP（`toy`） | `toy/MIP_pixel_edge` | 从 `[600.0, 450.0, 0.0]` 到 `[600.0, 450.0, 300.0] um` 的 `50` 段直线 MIP，`landau_sampling = true` | `description`：`Straight toy MIP crossing a pixel boundary.` | 固定垂直径迹 `(600, 450, 0 → 300) µm` 的几何夹具，贯穿全厚度需 `l_x > 600 µm`、`l_y > 450 µm`、`l_z = 300 µm`（厚度更薄时仅部分截断、横向更小时整条径迹在器件外；仅当像素边界恰落在 `x=600 µm` 或 `y=450 µm` 时才位于像素边缘，如 `300 µm` 间距像素阵列） |
