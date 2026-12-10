@@ -4,7 +4,7 @@ A node is a folder <root>/nodes/<stage>/<node>/ (a field: <project>/field/<node>
 with what the stage wrote and a node.json. Its name is the first DIGITS hex
 digits of the fingerprint, the sha256 of the canonical json of its inputs: the
 settings the stage reads, the part of the component files it uses, the nodes
-it reads and its seed. The commit of the code, the environment and the state
+it reads and its seed. The commit of the code and the state
 are in node.json and not in the name.
 
 A node is written as <node>.part/ and takes its name when it is whole. The
@@ -258,7 +258,7 @@ def found(folder, inputs) -> dict | None:
 def start(folder, stage, inputs, noted) -> Path:
     """<folder>.part/, empty but for its node.json in the state "running":
     where the stage writes. What an earlier, interrupted writing left there
-    is removed. `noted` (job, code, environment) is kept and not read into
+    is removed. `noted` (job, code) is kept and not read into
     the name. The caller holds the lock of the node."""
     folder = Path(folder)
     part = folder.with_name(folder.name + ".part")

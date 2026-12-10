@@ -18,11 +18,12 @@ raser signal HPK-Si-PiN -s 2 --seed 1
 work_root()           -> work/
 project_root()        -> examples/HPK-Si-PiN/
 component_file_path() -> src/raser/components/device/HPK-Si-PiN.json
-                         src/raser/components/deposit/   放射源 decay/Sr90、Geant4 装置 device_alone
-                         src/raser/components/readout/   SantaCruz、Gali52、Termination50
+                         src/raser/components/source/    放射源 decay/Sr90
+                         src/raser/components/g4setup/   Geant4 装置 device_alone
+                         src/raser/components/afe/       SantaCruz、Gali52、Termination50
 ```
 
-组件按读它的环节分文件夹：`device/` 放器件，`deposit/` 放 Geant4 装置、放射源和束流、激光，`readout/` 放前端放大器和端接电路，`digitizer/` 放采样和量化设置，`trigger/` 放触发条件（见[架构总纲](../architecture.md#组件)）。
+组件按类别分文件夹：`device/` 放器件，`source/` 放放射源和束流，`g4setup/` 放 Geant4 装置，`g4macro/` 放 Geant4 可视化宏，`laser/` 放激光与吸收系数表，`afe/` 放前端放大器、端接电路与线缆，`digitizer/` 放采样和量化设置，`trigger/` 放触发条件。
 
 ### 项目内输出路径与文件删除保护（`output`）
 

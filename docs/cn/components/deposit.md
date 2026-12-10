@@ -1,6 +1,6 @@
 # 能量沉积组件（`components/deposit`）
 
-能量沉积组件统一存放在 `components/deposit/` 下（见[架构总纲](../architecture.md#组件)），由 [`components/loader.py`](../supports/README.md) 的 `read_g4setup`、`load_source` 与 `load_laser` 定位加载。它们结合 [探测器组件](device.md) 的几何尺寸与材料，分别描述 Geant4 周边几何装置（Python 脚本）、放射源与粒子束流（JSON）以及激光脉冲与材料带间吸收系数表（JSON 与 `.txt`），由 [`deposit`](../stages/deposit.md) 环节（[`core/deposit`](../core/deposit.md)）读取并算出器件内的能量沉积步与初始电子-空穴对，结果交给 [`current`](../stages/current.md)（[`core/current`](../core/current.md)）和 [`analysis`](../stages/analysis.md)（[`core/analysis`](../core/analysis.md)）。
+能量沉积组件按类别存放在 `components/g4setup/`、`components/g4macro/`、`components/source/` 与 `components/laser/` 下（见[架构总纲](../architecture.md#组件)），由 [`components/loader.py`](../supports/README.md) 的 `read_g4setup`、`load_source` 与 `load_laser` 定位加载。它们结合 [探测器组件](device.md) 的几何尺寸与材料，分别描述 Geant4 周边几何装置（Python 脚本）、放射源与粒子束流（JSON）以及激光脉冲与材料带间吸收系数表（JSON 与 `.txt`），由 [`deposit`](../stages/deposit.md) 环节（[`core/deposit`](../core/deposit.md)）读取并算出器件内的能量沉积步与初始电子-空穴对，结果交给 [`current`](../stages/current.md)（[`core/current`](../core/current.md)）和 [`analysis`](../stages/analysis.md)（[`core/analysis`](../core/analysis.md)）。
 
 ```mermaid
 flowchart LR
@@ -248,7 +248,7 @@ G4SETUP = {
 | `direction` | 无（必填） | 无 | 入射面：`"top"`（从 $z = 0$ 沿 $+z$）、`"bottom"`（从 $z = l_z$ 沿 $-z$）或 `"edge"`（从 $x = 0$ 沿 $+x$） |
 | `refractionIndex` | 无（必填） | 无 | 器件材料在该波长下的折射率 $n$ |
 | `wavelength` | 无（必填） | `nm` | 激光波长（读入后乘以 `1e-3` 转为 `um`） |
-| `alpha` | 硅查 `deposit/absorption/<material>.txt` 对数插值；碳化硅按器件温度由 4H-SiC 间接吸收模型计算（见 [`core/deposit`](../core/deposit.md) 式 (7a)、(7b)） | `1/m` | 线性吸收系数 $\alpha$ |
+| `alpha` | 硅查 `laser/absorption/<material>.txt` 对数插值；碳化硅按器件温度由 4H-SiC 间接吸收模型计算（见 [`core/deposit`](../core/deposit.md) 式 (7a)、(7b)） | `1/m` | 线性吸收系数 $\alpha$ |
 | `beta_2` | 无（`"TPA"` 必填） | `m/W` | 双光子吸收系数 $\beta_2$ |
 | `temporal_FWHM` | 无（必填） | `s` | 激光脉冲时间半高全宽 $\text{FWHM}_t$ |
 | `pulse_energy` | 无（必填） | `J` | 单次激光脉冲能量 $E_{\text{pulse}}$ |
@@ -259,7 +259,7 @@ G4SETUP = {
 | `groups` | 无（必填） | 群 | 每种吸收机制划分的最少载流子群数 |
 | `fx_rel`, `fy_rel`, `fz_rel` | 无（必填） | 无 | 焦点在器件坐标系中的相对坐标，绝对位置为 `(fx_rel * l_x, fy_rel * l_y, fz_rel * l_z)`（单位 `um`） |
 
-吸收系数表（`deposit/absorption/<material>.txt`）是空白分隔的两列文本文件，`#` 开头为注释行：第一列是波长（单位 `nm`），第二列是 `300 K` 下的带间吸收系数（单位 `1/cm`）。
+吸收系数表（`laser/absorption/<material>.txt`）是空白分隔的两列文本文件，`#` 开头为注释行：第一列是波长（单位 `nm`），第二列是 `300 K` 下的带间吸收系数（单位 `1/cm`）。
 
 其余参数（世界默认半边长、最大生成事例数上限、Geant4 中金刚石与碳化硅的内置密度、放射性衰变寿命阈值、材料平均电离能、Fano 因子、`toy_mip` 的平均线电离率与 Landau 宽度、激光横截面切分的 `4` 环 $\times$ `8` 扇区及光路积分加密步数）全部写死在代码里，组件文件中不能设置：
 
@@ -309,7 +309,7 @@ G4SETUP = {
 
 ### 激光吸收与载流子群切分（`laser.py`）
 
-1. **吸收系数与高斯光束包络（`absorption_coefficient`、`LaserInjection`）**：`LaserInjection` 将输入的 `wavelength`（`nm`）乘以 $10^{-3}$ 换为波长 $\lambda$（`um`）。若激光文件未给 `alpha`（`1/m`），`absorption_coefficient` 读取 `deposit/absorption/<material>.txt`，在相邻波长间对吸收系数的自然对数做线性插值并乘以 `100.0` 换为 `1/m`（波长大于表上限时取 `0.0`，小于表下限时抛出 `ValueError`）。焦点光斑束腰半径 $w_0$、介质内瑞利长度 $l_R$（未给 `l_Rayleigh` 时）以及沿光路距离 $s$（`um`）处的光斑半径平方 $w^2(s)$ 为：
+1. **吸收系数与高斯光束包络（`absorption_coefficient`、`LaserInjection`）**：`LaserInjection` 将输入的 `wavelength`（`nm`）乘以 $10^{-3}$ 换为波长 $\lambda$（`um`）。若激光文件未给 `alpha`（`1/m`），`absorption_coefficient` 读取 `laser/absorption/<material>.txt`，在相邻波长间对吸收系数的自然对数做线性插值并乘以 `100.0` 换为 `1/m`（波长大于表上限时取 `0.0`，小于表下限时抛出 `ValueError`）。焦点光斑束腰半径 $w_0$、介质内瑞利长度 $l_R$（未给 `l_Rayleigh` 时）以及沿光路距离 $s$（`um`）处的光斑半径平方 $w^2(s)$ 为：
    $$w_0 = \frac{\text{FWHM}_{\text{sp}}}{\sqrt{2\ln 2}}, \qquad l_R = \frac{\pi w_0^2 n}{\lambda}, \qquad w^2(s) = w_0^2\!\left[1 + \left(\frac{s - s_{\text{focus}}}{l_R}\right)^2\right] \tag{5}$$
    其中：
    - $\text{FWHM}_{\text{sp}}$：焦点处光斑空间半高全宽 `spacial_FWHM`，`um`；
@@ -382,4 +382,4 @@ G4SETUP = {
 | 单光子碳化硅（`SiC`） | `PIL037_top_SiC` | `"SPA"`，`375 nm` 顶面（`"top"`）入射，$\alpha$ 由 4H-SiC 吸收模型计算（$300\ \text{K}$ 时 $905\ \text{m}^{-1}$），脉宽 `60 ps`，光斑 `20 um`，脉冲能量 `1.23e-12 J` | `description`：NKT Photonics PILAS PIL037（`375 nm`）数据手册 | 碳化硅器件顶面 [`tct`](../bench/tct.md) 与 [`signal`](../bench/signal.md)（如 `NJU-PiN`） |
 | 双光子硅（`Si`） | `TPA1550_edge_Si` | `"TPA"`，`1550 nm` 侧面（`"edge"`）入射，$\beta_2 = 1.5\times 10^{-11}\ \text{m/W}$，脉宽 `430 fs`，光斑 `1.448 um`，$l_R = 10.73\ \mu\text{m}$，脉冲能量 `5e-11 J` | `description`：TPA-TCT `1550 nm` 飞秒光纤激光器（`arXiv:2412.09017` 第 2.1 节） | 硅器件侧面双光子 [`tct`](../bench/tct.md) |
 | 双光子硅（`Si`） | `TPA1550_top_Si` | `"TPA"`，`1550 nm` 顶面（`"top"`）入射，$\beta_2 = 1.5\times 10^{-11}\ \text{m/W}$，脉宽 `430 fs`，光斑 `1.448 um`，$l_R = 10.73\ \mu\text{m}$，脉冲能量 `1.5e-12 J` | `description`：TPA-TCT `1550 nm` 飞秒光纤激光器（`arXiv:2412.09017` 第 2.1 节） | 硅器件顶面双光子 [`tct`](../bench/tct.md) |
-| 吸收系数表（`deposit/absorption/`） | `Si.txt` | `300 K` 本征硅在波长 `250 nm` 至 `1450 nm` 的带间吸收系数（`1/cm`） | 文件头注释：M. A. Green, *Sol. Energy Mater. Sol. Cells* 92 (2008) 1305, Table 1（doi:10.1016/j.solmat.2008.06.009） | 未显式指定 `alpha` 的硅（`"Si"`）器件激光模拟 |
+| 吸收系数表（`laser/absorption/`） | `Si.txt` | `300 K` 本征硅在波长 `250 nm` 至 `1450 nm` 的带间吸收系数（`1/cm`） | 文件头注释：M. A. Green, *Sol. Energy Mater. Sol. Cells* 92 (2008) 1305, Table 1（doi:10.1016/j.solmat.2008.06.009） | 未显式指定 `alpha` 的硅（`"Si"`）器件激光模拟 |

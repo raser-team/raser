@@ -1,6 +1,6 @@
 # Front-End Readout Circuit Components (`components/readout`)
 
-Front-end readout circuit components are SPICE subcircuit files (`.cir`, stored under `components/readout/`, see [Architecture Overview](../architecture.md#components)). They take the electrode induced currents output by [`current`](../stages/current.md) ([`core/current`](../core/current.md)) and the device equivalent circuit `DeviceCircuit` provided by [`field`](../stages/field.md) ([`core/field`](../core/field.md)) and [Detector Components](device.md). The [`readout`](../stages/readout.md) stage ([`core/readout`](../core/readout.md)) reads the `.cir` files in the `+`-joined order, cascades them into an amplifier and termination-load chain connected after the device equivalent circuit, and hands the netlist to `ngspice` to solve the transient response and frequency-domain thermal noise; the resulting output voltage waveforms are passed to [`digitizer`](../stages/digitizer.md) ([`core/digitizer`](../core/digitizer.md)).
+Front-end readout circuit components are SPICE subcircuit files (`.cir`, stored under `components/afe/`, see [Architecture Overview](../architecture.md#components)). They take the electrode induced currents output by [`current`](../stages/current.md) ([`core/current`](../core/current.md)) and the device equivalent circuit `DeviceCircuit` provided by [`field`](../stages/field.md) ([`core/field`](../core/field.md)) and [Detector Components](device.md). The [`readout`](../stages/readout.md) stage ([`core/readout`](../core/readout.md)) reads the `.cir` files in the `+`-joined order, cascades them into an amplifier and termination-load chain connected after the device equivalent circuit, and hands the netlist to `ngspice` to solve the transient response and frequency-domain thermal noise; the resulting output voltage waveforms are passed to [`digitizer`](../stages/digitizer.md) ([`core/digitizer`](../core/digitizer.md)).
 
 ```mermaid
 flowchart LR
@@ -132,7 +132,7 @@ All remaining parameters related to netlist solving, frequency-domain noise samp
 
 ### Cable Component JSON Keys
 
-Readout cable components are JSON files placed in the same readout component directory (`components/readout/`, with the project directory taking priority over the built-in library) as `.cir` files, with the filename stem as the component name. Four keys are supported in the file (selected via `readout.cable` with per-channel lengths set in `readout.cable.length_m` in stage settings; see [`readout`](../stages/readout.md)):
+Readout cable components are JSON files placed in the same readout component directory (`components/afe/`, with the project directory taking priority over the built-in library) as `.cir` files, with the filename stem as the component name. Four keys are supported in the file (selected via `readout.cable` with per-channel lengths set in `readout.cable.length_m` in stage settings; see [`readout`](../stages/readout.md)):
 
 | Key | Default | Unit | Meaning |
 | --- | --- | --- | --- |
@@ -241,7 +241,7 @@ The depletion-layer junction capacitance `Ctop_depleted` now connects between th
 
 ## Built-in Components
 
-`raser/components/readout/` contains the following 5 SPICE circuit components and 1 cable component:
+`raser/components/afe/` contains the following 5 SPICE circuit components and 1 cable component:
 
 | Component Name | Ports | Circuit Description | Source | Applicable Devices or Experiments |
 | --- | --- | --- | --- | --- |

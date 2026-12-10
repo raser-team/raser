@@ -129,7 +129,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 
 程序先后启动两个单作业进程求解 `100 V` 与 `200 V` 的场，结果存放在 `HPK-Si-PiN` project 的 `field/` 下，两个目标偏压各是一个场节点：
 
-- 场节点的 `node.json` 记下输入（`field` 环节设置值与读取的器件部分）、代码版本、运行环境与运行状态。
+- 场节点的 `node.json` 记下输入（`field` 环节设置值与读取的器件部分）、代码版本与运行状态。
 - 两个节点合起来写出的文件有体区场 `.pkl`（`Potential`、`Electrons`、`Holes`、`TrappingRate_n`、`TrappingRate_p`、`Conductive` 及 `NetDoping_0V.pkl`）、`0V`/`100.0V`/`200.0V` 的 `.devsim` 与 `.dd` 归档、`HPK-Si-PiN.dat`、`0.0V`/`100.0V`/`200.0V.undepleted.json`（`100.0 V` 与 `200.0 V` 均已全耗尽，`undepleted_width_um` 与 `specific_resistance_ohm_cm2` 均为 `0.0`，`specific_capacitance_pF` 为 `null`）、`weightingfield/top/Potential_100V.pkl`、`Potential_200V.pkl` 和 `plots/` 里对应的权重场图，以及标上结电容、耦合电容与未耗尽层数值的器件参数电路图资产。
 - 曲线数据为 `simIV0to100.0.root`、`simIV0to200.0.root`、`simCV0to100.0.root`、`simCV0to200.0.root`；一维分布图都在 `plots/` 里，各有 `.png` 与 `.pdf`：`iv`、`cv`、`doping`，以及 `electric_field_0V`、`electric_field_100V`、`electric_field_200V`、`potential_0V`、`potential_100V`、`potential_200V`、`weighting_potential_top_100V`、`weighting_potential_top_200V`、`weighting_field_top_100V`、`weighting_field_top_200V`（未加辐照，不画俘获率图）。
 - 实验在 `points.json` 中为 `voltage_100` 和 `voltage_200` 两个扫描点记下各自的 `field` 节点号，并将 `points/voltage_100/field`、`points/voltage_200/field` 软链接指向对应的场节点（可用 `raser status` 查看参数表中各点各环节的状态和节点号）。
@@ -156,7 +156,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 - **输入指纹与只增不减**：`field` 节点的输入包括本环节用到的设置值（偏压、辐照注量、场模式、实验自带的场设置、所选网格及其文件的 SHA-256、UMFPACK 线性求解器开关、TCAD 导入文件的 SHA-256 及其坐标是否翻转等）和器件组件文件里 `field` 用到的那一部分（含器件 `"field"` 段的求解器设置及求解期间经 `Reading` 读取的器件属性与 JSON 键）；`field` 的指纹只由这两部分输入算出。`read` 里没有记 `"field"` 段的 DEVSIM 场节点不复用，器件的场另算一个节点；`read` 的属性里没有记 `mobility_model`（迁移率改由器件 `Material` 给出之前求出）或没有记 `bandgap_narrowing`（硅能带与禁带变窄更新之前求出）的场节点同样不复用，TCAD 导入的节点不受此限。偏压在指纹里，每个偏压是一个场节点：补算一个新偏压就多一个节点，已有偏压的节点和读它们的实验照常复用。对这些输入取指纹，指纹就是节点号。指纹相同就复用已有场节点，不论它是在哪个点、哪次运行里算出来的。节点只增不减：修改设置后算出新节点，旧节点保留；把设置改回去，`points.json` 和 `points/<点名>/field` 视图重新指回旧节点。
 - **单节点加锁与 `.part` 后缀**：每个节点单独加锁。写到一半的场节点带 `.part` 后缀，写完才改成正式节点名，正式节点名下总是完整的结果；带 `.part` 后缀的节点不参与复用。正式节点名下的文件不重写：TCAD 导入的场只补它缺的权重场文件；其余子任务各写各的文件，写完才记进 `node.json` 的 `solved`：权重场在每个读出电极的 `weightingfield/<电极>/Potential_<V>V.pkl` 与 `Capacitance_<V>V.json` 都写完之后才记，记了而缺文件的节点重求权重场，求解权重场用的网格文件 `<器件名>.dat` 写在 `weightingfield/` 下；`node.json` 每次整份替换。
 - **视图与点名**：节点放在 `field/nodes/<节点号>/` 下，人看的是 `field/points/<点名>`，指向这个点现在的节点；`field/points.json` 记下每个点的偏压、辐照注量、场模式、禁带变窄覆盖（仅与器件文件不同时记录）、实验自带的场设置和节点号。点名把要写的键按键名的字母序写成 `<键>_<取值>`，用 `_` 连起来，取值的写法与长度上限同实验的点名：偏压和实验自带的场设置总是写；`bandgap_narrowing` 只在被覆盖为与器件文件不同时写（关闭记为 `null`）；辐照注量只在不取器件文件自带的值时写；场模式只在不是 `"full"` 时写。例如 `voltage_200`、`bandgap_narrowing_Slotboom_voltage_200`、`irradiation_flux_1e+15_voltage_200`。器件文件里场读到的内容变了，同一个点名解出新节点，视图改指新节点，旧节点留在 `nodes/` 下；改回去，视图又指回旧节点。`raser field`、实验补算场和实验复用已有场节点时都更新视图；复用时若另一个命令正在写 `field/points`，只打印一条提示。
-- **代码版本不一致只提示**：代码版本、运行环境和运行状态另记在 `node.json` 里，指纹只取输入。当前代码版本和 `node.json` 记录的不一致时，只给一条提示，已有场节点照常复用。
+- **代码版本不一致只提示**：代码版本和运行状态另记在 `node.json` 里，指纹只取输入。当前代码版本和 `node.json` 记录的不一致时，只给一条提示，已有场节点照常复用。
 - **下游环节联动**：下游环节把上游各节点的节点号纳入自己的输入指纹。当 `field` 节点因输入改变而切换为新节点号时，依赖它的 `current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis` 指纹随之改变并算出新节点；`deposit` 节点只取自己的输入，照常复用。
 
 ## 规则
@@ -198,7 +198,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 1. **提取求解开关的指纹项（`settings(kwargs)`）**：先校验 `--tcad-trapping`（未带 `-ext`/`--extract` 传入即抛出 `ValueError`）。令 `imported = None`；若打开了 TCAD 导入（`kwargs.get("input") is not None`），读取 `Path(kwargs["input"]).read_bytes()` 的完整 64 位小写十六进制 SHA-256 摘要赋给 `imported`。返回 `{"umf": bool(kwargs.get("umf")), "imported": imported}`；只要是 TCAD 导入就**始终**再加入 `"tcad_trapping": <模式>`（默认也是 `"tdr"`）与 `"flip": bool(kwargs.get("flip"))`：旧节点没有 `tcad_trapping`，默认模式的旧节点——里面可能把复合率当俘获率——不会因指纹相同被复用，`-flip` 与不翻转也不会共用节点。UMFPACK 与 TCAD 导入都未打开时为 `{"umf": False, "imported": None}`，非 TCAD 的 DEVSIM 场节点不受影响。
 2. **核对节点指纹与复用**：将 `field` 环节用到的设置值（含 `settings`、所选网格及其文件的 SHA-256 哈希）与器件组件文件中 `field` 读取的部分（器件 `"field"` 段，以及 `Reading` 记录进 `"read"` 的器件属性、顶层与一级嵌套 JSON 键）汇总取指纹作为 `<节点号>`。设置值里的偏压在 TCAD 导入时取 `tcad.bias_of` 从 TDR 文件读到的偏压电极电压，辐照注量取 `_flux_of_run` 的返回值：
    - 若对应场节点在 `work/<器件>/field/nodes/<节点号>/` 下已存在且已完成求解，直接复用该节点；若当前代码版本与 `node.json` 记录不一致，打印一条提示，结果照常复用。
-   - 若需要求解或补算子任务，对该节点单独加锁（写到一半的节点带 `.part` 后缀，写完才改为正式名字，`find` 跳过带 `.part` 后缀的目录），并在 `node.json` 中记录输入、代码版本、运行环境与运行状态。已有正式名字的节点：TCAD 导入在 `_weighting_written(folder, device, asked["voltage"])` 为假时调用 `_complete_import`，由 `tcad.complete_weighting(kwargs["input"], my_d, folder, kwargs["bias"], kwargs["flip"])` 从同一文件补写所缺的权重场文件，打印 `f"{folder}: the weighting field of {kwargs['input']} at {bias} V"`，为真时打印 `f"{folder}: already solved"`；其余器件就地补算它缺的子任务。
+   - 若需要求解或补算子任务，对该节点单独加锁（写到一半的节点带 `.part` 后缀，写完才改为正式名字，`find` 跳过带 `.part` 后缀的目录），并在 `node.json` 中记录输入、代码版本与运行状态。已有正式名字的节点：TCAD 导入在 `_weighting_written(folder, device, asked["voltage"])` 为假时调用 `_complete_import`，由 `tcad.complete_weighting(kwargs["input"], my_d, folder, kwargs["bias"], kwargs["flip"])` 从同一文件补写所缺的权重场文件，打印 `f"{folder}: the weighting field of {kwargs['input']} at {bias} V"`，为真时打印 `f"{folder}: already solved"`；其余器件就地补算它缺的子任务。
 3. **启动作业与构造子命令（`job_command(kwargs)`）**：
    - 单个目标、未传 `jobs` 且非 `-b` 时，在当前进程通过 `_logged` 直接调用 `_run_job`；多目标或 `jobs=1`（仿真链 `start` 传入，确保 DEVSIM 只在独立子进程或集群作业里加载）且非 `-b` 时启动独立子进程；`-b` 时提交到集群。
    - 启动独立子进程或集群作业时，由 `job_command(kwargs)` 构造子命令参数，把本节点的 `-bias`、求解开关（`-iv`、`-cv`、`-wf`、`-noise`、`-umf`、`-flip`）与 TCAD 导入文件的绝对路径（`-ext`）传给子命令。
@@ -352,7 +352,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
   - TCAD 导入的 TDR 文件（Sentaurus TDR，HDF5）：由 `settings` 读取全文计算 64 位 SHA-256 哈希，由 `tcad.import_field` 读取网格、电极电压与体区场。
   - `<场节点目录>/<voltage>V.devsim` 与 `<场节点目录>/Conductive_<V>V.pkl`：分别由单点电容（`saved_point.capacitance`）与权重场（`solver_section.main`）子任务读取。
 - **`work/<器件>/field/config.json`**（写者：本环节，只在它不存在时写一次）：场自己的配置，和实验一样按八段写（见[实验、扫描点与种子](../lifecycle/experiments.md)），`field` 段有 `voltage`、`irradiation_flux`、`mode`，其余七段为 `{}`。只写器件名第一次求场时 `field` 段为 `{"voltage": null, "irradiation_flux": null, "mode": "full"}`，同 `examples/HPK-Si-PiN/field/config.json`，为别的实验补算共享场时写出的也是这份。
-- **`<场节点目录>/node.json`**（写者：生命周期节点管理与场求解作业）：JSON 对象，原样记录该场节点的输入（`field` 环节用到的设置值与器件组件文件里用到的那一部分，指纹由它们算出），同时另记代码版本、运行环境和运行状态。
+- **`<场节点目录>/node.json`**（写者：生命周期节点管理与场求解作业）：JSON 对象，原样记录该场节点的输入（`field` 环节用到的设置值与器件组件文件里用到的那一部分，指纹由它们算出），同时另记代码版本和运行状态。
 - **`<场节点目录>/<voltage>V.cv.json`**（文件名保留浮点格式，如 `200.0V.cv.json`；写者：单点电容子任务 `_capacitance`）：JSON 对象，包含 `voltage_V`（`float`，$\text{V}$）、`specific_capacitance_pF`（`float`，1D $\text{pF/cm}^2$、2D $\text{pF/cm}$、3D $\text{pF}$）、`per`（`str`，`"cm^2"`/`"cm"`/`"device"`，无）、`area_factor`（`float`，1D $\text{cm}^2$、2D $\text{cm}$、3D 无量纲）、`frequency_Hz`（`float`，$\text{Hz}$）。
 - **器件参数电路图资产**（写者：`field` 环节，位于 `work/<器件>/field/` 下）：标上结电容、耦合电容与未耗尽层数值的器件参数电路图，作为器件资产供 `readout` 环节接进器件电路。
 - **`work/<器件>/field/points.json` 与 `work/<器件>/field/points/<点名>`**（写者：本环节）：场的参数表与视图。`points.json` 是一个对象，键是点名，每个点有 `values`（`voltage`、`irradiation_flux`、`mode` 的取值）和 `node`（节点号）；`points/<点名>` 是指向 `../nodes/<节点号>` 的软链接。

@@ -41,7 +41,7 @@ raser: error: argument command: invalid choice: '2' (choose from ...)
 
 ### 分段配置与参数扫描
 
-每个实验文件夹里的 `config.json` 是实验设置的唯一来源，按链上的八个环节分段（`field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis` 各一段），写全这次运行用到的全部设置；普通命令只读 `config.json`，不写回它。组件文件按读它的环节分文件夹存放在 `raser/components/` 下（`device/` 放器件，`deposit/`、`readout/`、`digitizer/`、`trigger/` 各放对应环节的组件）。
+每个实验文件夹里的 `config.json` 是实验设置的唯一来源，按链上的八个环节分段（`field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis` 各一段），写全这次运行用到的全部设置；普通命令只读 `config.json`，不写回它。组件文件按类别分文件夹存放在 `raser/components/` 下（`device/` 放器件，`source/` 放放射源和束流，`g4setup/` 放 Geant4 装置，`g4macro/` 放 Geant4 可视化宏，`laser/` 放激光与吸收系数表，`afe/` 放前端放大器、端接电路与线缆，`digitizer/` 放采样和量化设置，`trigger/` 放触发条件）。
 
 在 `config.json` 的可扫描环节段（`field`、`deposit`、`current`、`readout`）里，一个设置写单个值就是固定取值，写列表就是扫描取值：多个扫描轴的列表按笛卡尔积展开成一组扫描点（分析段 `digitizer`、`trigger`、`reconstruction`、`analysis` 里的列表仍是参数自身值，不是扫描）：
 
@@ -67,7 +67,7 @@ raser signal my-PiN   # config.json 中 field.voltage 写 [100, 200]
 3. 上游各节点的节点号；
 4. 测量环节（`deposit`、`current`）的随机种子，以及 `readout`（NGspice 噪声）、`digitizer`（时钟相位、孔径抖动）自己的种子，构成确定性参数树：按走到本环节为止实际读过的扫描参数分支，由主种子、作业号和环节名派生，规则见下面的“种子”一节。不给 `--seed` 时，主种子取启动时的时间戳，每次运行都是一次新的测量；要复用测量环节的节点或沿树分叉扩展扫描，带上同一个 `--seed`。
 
-指纹由这四项输入算出，指纹就是节点号。节点文件夹 `nodes/<环节>/<节点号>/` 里的 `node.json` 把上述输入原样记下来，另外记下代码版本、运行环境和运行状态。
+指纹由这四项输入算出，指纹就是节点号。节点文件夹 `nodes/<环节>/<节点号>/` 里的 `node.json` 把上述输入原样记下来，另外记下代码版本和运行状态。
 
 只要指纹相同，节点即直接复用，不论它是在哪个扫描点、哪次运行里算出来的。有 `--seed` 的运行构成确定性参数树：上游不读下游扫描参数时，天然在树上共享同一节点（只算一次）；分叉后各分支各自独立派生子种子。若希望连上游也统计独立，换另一个 `--seed` 运行即可。例如在 `signal` 上同时把 `field.voltage` 写成 `[100, 200]`、把 `readout` 中某个电阻写成两档取值列表时：`deposit` 不读偏压和电阻，两档偏压、两档电阻共用同 `1` 个 `deposit` 节点；`current` 读 `field` 而不读 `readout` 电阻，各偏压下两档电阻共用，共产生 `2` 个 `current` 节点；`readout` 及下游环节同时读偏压和电阻，产生 `4` 个节点（两档偏压乘两档电阻），各分支各自派生独立子种子。
 
@@ -219,7 +219,7 @@ $$\text{seed}_{\text{slice}} = 1 + \left(\operatorname{SeedSequence}\!\left(\tex
 
 - **`<实验文件夹>/config.json`**：实验分段配置文件，按 `field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis` 八个环节分段记录完整设置；可扫描环节段里键写单值是固定取值，写列表是扫描取值；普通命令只读这个文件，不改写它。
 - **`<实验文件夹>/points.json`**：参数表 JSON 文件，每次运行时由程序从 `config.json` 算出，一行一个扫描点，记录各扫描轴的取值以及每个环节所用的节点号；`raser status` 读取并打印该表。
-- **`<实验文件夹>/nodes/<环节>/<节点号>/` 与 `<器件 project>/field/nodes/<节点号>/`**：按输入指纹命名的节点目录（写到一半时带 `.part` 后缀，写完后改为正式名字，每个节点单独加锁），存放该环节写出的数据文件（如 HDF5 文件与本环节图像，具体格式见 [仿真链与环节入口（`stages`）](../stages/README.md) 与 `docs/cn/core/` 各页）以及一份 `node.json`。`node.json` 原样记录决定节点指纹的四项输入（本环节用到的设置值、组件文件中用到的部分、上游各节点号、本环节的实际整数种子 `inputs.seed`），并在 `job` 下明文记下作业号 `index`、主种子 `master_seed`、实际使用的整数种子 `seed` 及运行标签 `run`，另记代码版本、运行环境和运行状态。
+- **`<实验文件夹>/nodes/<环节>/<节点号>/` 与 `<器件 project>/field/nodes/<节点号>/`**：按输入指纹命名的节点目录（写到一半时带 `.part` 后缀，写完后改为正式名字，每个节点单独加锁），存放该环节写出的数据文件（如 HDF5 文件与本环节图像，具体格式见 [仿真链与环节入口（`stages`）](../stages/README.md) 与 `docs/cn/core/` 各页）以及一份 `node.json`。`node.json` 原样记录决定节点指纹的四项输入（本环节用到的设置值、组件文件中用到的部分、上游各节点号、本环节的实际整数种子 `inputs.seed`），并在 `job` 下明文记下作业号 `index`、主种子 `master_seed`、实际使用的整数种子 `seed` 及运行标签 `run`，另记代码版本和运行状态。
 - **`<实验文件夹>/points/<点名>/<环节>/<作业号>`**：扫描点视图软链接，`<点名>` 按扫描轴取值命名（如 `voltage_100`）；`deposit` 到 `reconstruction` 每个作业一个，指向 `../../../nodes/<环节>/<节点号>`；`points/<点名>/field` 指向 `<器件 project>/field/nodes/<节点号>`，`points/<点名>/analysis` 指向 `../../nodes/analysis/<节点号>`。
 - **`<实验文件夹>/nodes/across/<节点号>/`** 与 **`<实验文件夹>/analysis`**：跨扫描点的统计与趋势图所在的节点，和指向它的软链接；有 `analysis` 节点的点不到两个时没有链接。
 - **`<实验文件夹>/runs/<点名>/<种子标签>/`** 与 **`<器件 project>/field/runs/<点名>/`**：运行记录，`run.json`（含主种子 `seed` 及各作业/各环节实际整数种子表 `job_seeds`）与 `batch/`；删掉不丢结果，节点照常复用。

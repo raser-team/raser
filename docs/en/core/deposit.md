@@ -360,7 +360,7 @@ A negative or nonfinite pair count raises `ValueError`. The file omits groups wi
 1. Let `tsg` be whether `driver.upper()` is in `{"TSG", "TSG_FILE", "TSG_OFFSCREEN"}`. If `output` is given while the driver is neither TSG nor starts with `"OGL"`, raise `ValueError`.
 2. Build and rotate the configuration with `generated = events` and no energy window.
 3. Claim the one Geant4 run of this process (see step 4 of the "Geant4 branch"; when it is already claimed, raise `RuntimeError` and create no session). If the driver is not in `DAWNFILE`, `HEPREPFILE`, `K3DJUPYTER`, `MPLJUPYTER`, `TSG`, `TSG_FILE`, `TSG_OFFSCREEN`, `VRML2FILE`, first create a `G4UIExecutive` session; then construct the same geometry and actions as in the "Geant4 branch".
-4. Open the driver (`register_driver` registers `TSG_OFFSCREEN`, `TSG_QT_GLES`, `OGL`, `VRML2FILE`, and `ATREE` for g4ppyy). When using TSG with `output` given, configure PNG output to `<output>.png`. Run the component macro `deposit/vis_pcb.mac` for `gdml_import`, or `deposit/init_vis.mac` and `deposit/vis.mac` otherwise; raise `FileNotFoundError` if a macro is not found in the component paths. After the macros, a TSG driver applies `offscreen_focus_commands`: a white background and the circle facets (`lineSegmentsPerCircle 36`); for non-`gdml_import` setups it also keeps `world` invisible, sets every Geant4 volume of every object of `layout` to a wireframe (`/vis/geometry/set/forceWireframe <volume name> 0 true`, with each shell `<volume name>.shell<i>` of an `ellipsoids` object too), sets the viewing angle $(70^\circ, 25^\circ)$, and issues `targetPoint` and `zoomTo` from `camera_focus` (with no slots and objects it sets only the background, circle facets, and angle), whereas `gdml_import` keeps the viewpoint and zoom of `vis_pcb.mac`. When using OGL with `output` given, set a white background, vector printing, size `2000 × 2000`, and filename `output`.
+4. Open the driver (`register_driver` registers `TSG_OFFSCREEN`, `TSG_QT_GLES`, `OGL`, `VRML2FILE`, and `ATREE` for g4ppyy). When using TSG with `output` given, configure PNG output to `<output>.png`. Run the component macro `g4macro/vis_pcb.mac` for `gdml_import`, or `g4macro/init_vis.mac` and `g4macro/vis.mac` otherwise; raise `FileNotFoundError` if a macro is not found in the component paths. After the macros, a TSG driver applies `offscreen_focus_commands`: a white background and the circle facets (`lineSegmentsPerCircle 36`); for non-`gdml_import` setups it also keeps `world` invisible, sets every Geant4 volume of every object of `layout` to a wireframe (`/vis/geometry/set/forceWireframe <volume name> 0 true`, with each shell `<volume name>.shell<i>` of an `ellipsoids` object too), sets the viewing angle $(70^\circ, 25^\circ)$, and issues `targetPoint` and `zoomTo` from `camera_focus` (with no slots and objects it sets only the background, circle facets, and angle), whereas `gdml_import` keeps the viewpoint and zoom of `vis_pcb.mac`. When using OGL with `output` given, set a white background, vector printing, size `2000 × 2000`, and filename `output`.
 5. Run `BeamOn(events)`, then refresh the viewer and export the image. If an interactive session was created, enter it and return after the window is closed. If any Geant4 command returns a nonzero status, raise `RuntimeError` (`Geant4 refused the command ...`). Whether or not an error occurred, the objects built are given to Geant4 as in step 9 of the "Geant4 branch"; the visualization manager is the one of the process, which `view_geometry` does not give away and `process.close()` releases.
 
 ## Software Implementation
@@ -405,7 +405,7 @@ The device geometry is layered along depth, with layers outside the active layer
 
 ### Setup
 
-A setup is the dictionary `G4SETUP` inside a `<name>.py` script under `components/deposit/`; when no setup is given, `DEVICE_ALONE` is used (identical to `device_alone.py` except for `name` and `description`).
+A setup is the dictionary `G4SETUP` inside a `<name>.py` script under `components/g4setup/`; when no setup is given, `DEVICE_ALONE` is used (identical to `device_alone.py` except for `name` and `description`).
 
 #### Top-Level Keys of `G4SETUP`
 
@@ -539,11 +539,11 @@ When the selected world volume is named `RASER_GDML_WRAPPER_WORLD`, it becomes t
 
 | Component | Location | Description |
 | --- | --- | --- |
-| `device_alone` | `raser/components/deposit/` | Device placed alone in vacuum, `17 mm` from the source to the device front surface |
+| `device_alone` | `raser/components/g4setup/` | Device placed alone in vacuum, `17 mm` from the source to the device front surface |
 | `head_phantom` | `src/raser/components/g4setup/` | Two concentric ellipsoids, six tracker slots, and a calorimeter slot in `G4_Galactic` vacuum (see [energy deposition components](../components/deposit.md)) |
-| `pcb_readout_gdml` | `src/raser_bench/signal/components/deposit/` | PCB readout board imported from `pcb_readout.gdml` (see [signal](../bench/signal.md)) |
-| `time_resolution` | `src/raser_bench/timeres/components/deposit/` | Aluminum foil, reference silicon device, and two apertured PCB boards arranged along the beam (see [time resolution](../bench/timeres.md)) |
-| `telescope` | `src/raser_bench/telescope/components/deposit/` | 8 slots arranged along the beam in vacuum, defaulting to 3 + 2 + 3 (see [beam telescope](../bench/telescope.md)) |
+| `pcb_readout_gdml` | `src/raser_bench/signal/components/g4setup/` | PCB readout board imported from `pcb_readout.gdml` (see [signal](../bench/signal.md)) |
+| `time_resolution` | `src/raser_bench/timeres/components/g4setup/` | Aluminum foil, reference silicon device, and two apertured PCB boards arranged along the beam (see [time resolution](../bench/timeres.md)) |
+| `telescope` | `src/raser_bench/telescope/components/g4setup/` | 8 slots arranged along the beam in vacuum, defaulting to 3 + 2 + 3 (see [beam telescope](../bench/telescope.md)) |
 
 ### Radioactive Sources and Beams
 
@@ -598,7 +598,7 @@ A `toy_mip` source may contain only the keys in the table below and the common k
 | `toy/MIP` | `toy_mip` | Default track, `landau_sampling = true` |
 | `toy/MIP_pixel_edge`, `toy/MIP_pixel_edge_fast` | `toy_mip` | From $(600, 450, 0)$ to $(600, 450, 300)$ $\mu\text{m}$, `packets` equal to `50` and `5`, the latter without Landau sampling |
 | `toy/MIP_strip_edge` | `toy_mip` | Start $x$ sampled uniformly in $[150, 270]$ $\mu\text{m}$, standard deviation of $dx/dz$ equal to $10$ mrad |
-| `bunch` (`src/raser_app/bmos/components/deposit/`) | `beam` | Three $80\ \text{MeV}$ protons emitted simultaneously side by side (see [`bmos`](../apps/bmos.md)) |
+| `bunch` (`src/raser_app/bmos/components/source/`) | `beam` | Three $80\ \text{MeV}$ protons emitted simultaneously side by side (see [`bmos`](../apps/bmos.md)) |
 
 ### Lasers
 

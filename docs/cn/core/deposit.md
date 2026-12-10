@@ -360,7 +360,7 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 1. 记 `tsg` 为 `driver.upper()` 属于 `{"TSG", "TSG_FILE", "TSG_OFFSCREEN"}`。给了 `output` 而驱动既不是 TSG 也不以 `"OGL"` 开头时抛 `ValueError`。
 2. 以 `generated = events`、无能量窗合成配置并转动。
 3. 占用本进程唯一的一次 Geant4 运行（见“Geant4 分支”第 4 步；已被占用时抛 `RuntimeError`，不建会话）。驱动不在 `DAWNFILE`、`HEPREPFILE`、`K3DJUPYTER`、`MPLJUPYTER`、`TSG`、`TSG_FILE`、`TSG_OFFSCREEN`、`VRML2FILE` 中时，先建 `G4UIExecutive` 会话；再构建与“Geant4 分支”相同的几何和动作。
-4. 打开驱动（`register_driver` 为 g4ppyy 补注册 `TSG_OFFSCREEN`、`TSG_QT_GLES`、`OGL`、`VRML2FILE`、`ATREE`）。TSG 且给了 `output` 时设 PNG 输出 `<output>.png`。`gdml_import` 执行组件 `deposit/vis_pcb.mac`，否则执行 `deposit/init_vis.mac` 与 `deposit/vis.mac`；宏不在组件路径中时抛 `FileNotFoundError`。宏之后，TSG 驱动按 `offscreen_focus_commands` 设白底与圆周分段（`lineSegmentsPerCircle 36`）；非 `gdml_import` 装置另确保 `world` 不可见、把 `layout` 的每个物体的每个 Geant4 体积设为线框（`/vis/geometry/set/forceWireframe <体积名> 0 true`；`ellipsoids` 物体的各壳 `<体积名>.shell<i>` 也逐个设）、设视角 $(70^\circ, 25^\circ)$，并按 `camera_focus` 的包围盒中心下发 `targetPoint`、按缩放下发 `zoomTo`（没有槽位与物体时只设白底、圆周分段与视角）；`gdml_import` 保留 `vis_pcb.mac` 原有的视角与缩放。OGL 且给了 `output` 时设白底、矢量打印、`2000 × 2000`、文件名 `output`。
+4. 打开驱动（`register_driver` 为 g4ppyy 补注册 `TSG_OFFSCREEN`、`TSG_QT_GLES`、`OGL`、`VRML2FILE`、`ATREE`）。TSG 且给了 `output` 时设 PNG 输出 `<output>.png`。`gdml_import` 执行组件 `g4macro/vis_pcb.mac`，否则执行 `g4macro/init_vis.mac` 与 `g4macro/vis.mac`；宏不在组件路径中时抛 `FileNotFoundError`。宏之后，TSG 驱动按 `offscreen_focus_commands` 设白底与圆周分段（`lineSegmentsPerCircle 36`）；非 `gdml_import` 装置另确保 `world` 不可见、把 `layout` 的每个物体的每个 Geant4 体积设为线框（`/vis/geometry/set/forceWireframe <体积名> 0 true`；`ellipsoids` 物体的各壳 `<体积名>.shell<i>` 也逐个设）、设视角 $(70^\circ, 25^\circ)$，并按 `camera_focus` 的包围盒中心下发 `targetPoint`、按缩放下发 `zoomTo`（没有槽位与物体时只设白底、圆周分段与视角）；`gdml_import` 保留 `vis_pcb.mac` 原有的视角与缩放。OGL 且给了 `output` 时设白底、矢量打印、`2000 × 2000`、文件名 `output`。
 5. `BeamOn(events)`，然后刷新视图并导出图片。有会话时进入交互，关窗后返回。任一 Geant4 命令返回非零状态时抛 `RuntimeError`（`Geant4 refused the command ...`）。无论是否出错，建出的对象都按“Geant4 分支”第 9 步交给 Geant4；可视化管理器是进程共用的那一个，`view_geometry` 不交出它，它留给 `process.close()` 释放。
 
 ## 软件实现
@@ -405,7 +405,7 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 
 ### 装置
 
-装置是 `components/deposit/` 下 `<名称>.py` 脚本里的字典 `G4SETUP`，未给装置时用 `DEVICE_ALONE`（除 `name`、`description` 外与 `device_alone.py` 相同）。
+装置是 `components/g4setup/` 下 `<名称>.py` 脚本里的字典 `G4SETUP`，未给装置时用 `DEVICE_ALONE`（除 `name`、`description` 外与 `device_alone.py` 相同）。
 
 #### `G4SETUP` 顶层键
 
@@ -539,11 +539,11 @@ RASER 按 XML 元素读取 `<setup>` 下的 `<world ref="…"/>` 和 `<structure
 
 | 组件 | 位置 | 说明 |
 | --- | --- | --- |
-| `device_alone` | `raser/components/deposit/` | 器件单独放在真空里，源到器件前表面 $17\ \text{mm}$ |
+| `device_alone` | `raser/components/g4setup/` | 器件单独放在真空里，源到器件前表面 $17\ \text{mm}$ |
 | `head_phantom` | `src/raser/components/g4setup/` | `G4_Galactic` 真空中的双层椭球头模、六个追踪器槽位和一个量能器槽位（见[能量沉积组件](../components/deposit.md)） |
-| `pcb_readout_gdml` | `src/raser_bench/signal/components/deposit/` | 导入 `pcb_readout.gdml` 的 PCB 读出板（见 [信号](../bench/signal.md)） |
-| `time_resolution` | `src/raser_bench/timeres/components/deposit/` | 沿束流排布铝片、参考硅器件与两块开孔 PCB 板（见 [时间分辨](../bench/timeres.md)） |
-| `telescope` | `src/raser_bench/telescope/components/deposit/` | 真空中沿束流排布的 8 个槽位，默认 3 + 2 + 3（见 [束流望远镜](../bench/telescope.md)） |
+| `pcb_readout_gdml` | `src/raser_bench/signal/components/g4setup/` | 导入 `pcb_readout.gdml` 的 PCB 读出板（见 [信号](../bench/signal.md)） |
+| `time_resolution` | `src/raser_bench/timeres/components/g4setup/` | 沿束流排布铝片、参考硅器件与两块开孔 PCB 板（见 [时间分辨](../bench/timeres.md)） |
+| `telescope` | `src/raser_bench/telescope/components/g4setup/` | 真空中沿束流排布的 8 个槽位，默认 3 + 2 + 3（见 [束流望远镜](../bench/telescope.md)） |
 
 ### 放射源和束流
 
@@ -598,7 +598,7 @@ RASER 按 XML 元素读取 `<setup>` 下的 `<world ref="…"/>` 和 `<structure
 | `toy/MIP` | `toy_mip` | 缺省径迹，`landau_sampling = true` |
 | `toy/MIP_pixel_edge`、`toy/MIP_pixel_edge_fast` | `toy_mip` | 从 $(600, 450, 0)$ 到 $(600, 450, 300)$ $\mu\text{m}$，`packets` 为 `50` 与 `5`，后者不做 Landau 抽样 |
 | `toy/MIP_strip_edge` | `toy_mip` | 起点 $x$ 在 $[150, 270]$ $\mu\text{m}$ 内抽样，$dx/dz$ 的标准差 $10$ mrad |
-| `bunch`（`src/raser_app/bmos/components/deposit/`） | `beam` | 三个 $80\ \text{MeV}$ 质子并排同时发射（见 [`bmos`](../apps/bmos.md)） |
+| `bunch`（`src/raser_app/bmos/components/source/`） | `beam` | 三个 $80\ \text{MeV}$ 质子并排同时发射（见 [`bmos`](../apps/bmos.md)） |
 
 ### 激光
 
