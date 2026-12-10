@@ -58,7 +58,7 @@ def _point_result(jobs, position, events_path, pictures):
     charges = event_charges(tables, position)
     result["energy_resolution"] = {"charge": energy_resolution(charges)}
     result["deposited_energy"] = energy_spread(event_energies(jobs))
-    if not tables:
+    if not sum(len(table) for *_, table in tables):
         result["timing"] = {"events": 0, "selected": 0, "error": "the jobs recorded no event"}
         missing.append("no time resolution: the jobs recorded no event")
         return result, missing

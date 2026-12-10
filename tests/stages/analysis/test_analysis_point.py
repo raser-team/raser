@@ -15,6 +15,8 @@ from raser.core.readout.waveforms import read_waveforms
 from raser.stages.reconstruction import tabulate
 from raser.core.current.currents import EventCurrents
 from raser.core.current.currents import append_currents
+from raser.core.reconstruction.event_table import empty_signal_event_table
+from raser.core.reconstruction.event_table import write_event_table
 from raser.core.readout.waveforms import EventWaveforms
 from raser.core.readout.waveforms import append_waveforms
 from raser.core.deposit.deposits import Deposits
@@ -178,6 +180,28 @@ def test_point_where_no_event_drifts_keeps_the_timing_of_its_recorded_events(tmp
     with h5py.File(tmp_path / "out" / "events.h5", "r") as file:
         assert file["amplitude"][:] == pytest.approx(np.full(30, 10.0e-3))
     assert result["energy_resolution"]["charge"] == {"events": 30, "error": "30 values, all of them 0"}
+
+
+def test_point_whose_tables_hold_no_row_writes_no_timing(tmp_path) -> None:
+    seed = tmp_path / "seed_1"
+    _job(seed, 0, 1.0, 30, seed=4, sensitive=0.0)
+    # the trigger recorded none of the events: the table of the job has no row
+    write_event_table(
+        _slice(seed, 0, "reconstruction"),
+        empty_signal_event_table(
+            threshold=3.0e-3, amplitude_threshold=5.0e-3, fractions=(0.2, 0.5, 0.8), electrodes=["top"], edges=["falling"]
+        ),
+    )
+
+    error = write_point([_of(seed, 0)], tmp_path / "out")
+
+    assert "no time resolution: the jobs recorded no event" in error
+    result = json.loads((tmp_path / "out" / "result.json").read_text())
+    assert result["timing"] == {"events": 0, "selected": 0, "error": "the jobs recorded no event"}
+    assert (result["collection"]["events"], result["collection"]["left_out"]) == (0, 30)
+    assert "amplitude" not in result["energy_resolution"]
+    assert not (tmp_path / "out" / "events.h5").exists()
+    assert not (tmp_path / "out" / "plots" / "amplitude.png").exists()
 
 
 def test_analysis_node_of_an_earlier_form_is_analysed_anew(tmp_path, monkeypatch, capsys) -> None:
