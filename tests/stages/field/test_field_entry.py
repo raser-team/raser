@@ -305,7 +305,7 @@ def test_a_config_of_a_folder_not_named_field_is_not_read(
     # at 1e14, the nodes in <project>/field/nodes.
     assert [job["irradiation_flux"] for job in started] == [None]
     assert started[0]["project"] == str(project)
-    assert started[0]["folder"] == field
+    assert started[0]["folder"] == field / "runs" / "default"
     assert sorted(path.name for path in saved.iterdir()) == ["config.json"]
     assert (saved / "config.json").read_text() == text
     assert os.environ.get("RASER_PROJECT_PATH") == (str(project) if chosen else None)
