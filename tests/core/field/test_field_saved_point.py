@@ -1,12 +1,42 @@
 from __future__ import annotations
 
+from itertools import pairwise
+
 import devsim
 import pytest
 
+from raser.core.device.build_device import device_json
+from raser.core.field import solver_section
 from raser.core.field.saved_point import load_point
 from raser.core.field.saved_point import save_point
+from raser.stages.field import _solver
 
 pytestmark = pytest.mark.devsim
+
+
+def test_the_bias_ramp_caps_successful_steps_and_reaches_the_target(tmp_path, capsys) -> None:
+    name = "HPK-Si-PiN"
+    definition = device_json(name)
+    hephy = device_json("HEPHY-SiC-AC-LGAD")
+    definition.setdefault("field", {})["solver"] = hephy["field"]["solver"]
+    kwargs = {
+        "target": name, "bias": 6.0, "cv": False, "wf": False, "noise": False,
+        "irradiation_flux": None, "_field_directory": str(tmp_path),
+        "_files": {"device": definition},
+    }
+    solver_section._forget_devices()
+    try:
+        solver_section.main({**kwargs, "solver": _solver(kwargs)})
+    finally:
+        solver_section._forget_devices()
+    voltages = [0.0] + [
+        float(line.split("voltage = ")[1].split(",")[0])
+        for line in capsys.readouterr().out.splitlines()
+        if line.startswith("Convergence success")
+    ]
+
+    assert voltages[-1] == 6.0
+    assert all(0.0 < end - start <= 2.0 for start, end in pairwise(voltages))
 
 
 def _bar(device: str) -> None:
