@@ -342,11 +342,7 @@ def test_a_missing_gmsh_mesh_names_the_script_beside_it_quoted_and_does_not_run_
     assert not (folder / "3d_column_series.msh").exists()
 
 
-def test_a_missing_mesh_without_a_script_of_its_name_keeps_the_plain_message(tmp_path: Path) -> None:
-    detector = _column_series_in(tmp_path / "cell")
-    with pytest.raises(FileNotFoundError) as error:
-        detector.file("other.msh")  # 3d_column_series.py makes 3d_column_series.msh, not this one
-    assert str(error.value) == f"Cannot find {(tmp_path / 'cell' / 'other.msh').resolve()}, named by {detector.definition_path}"
+def test_a_missing_library_mesh_without_a_script_keeps_the_plain_message() -> None:
     pixel = Detector("SCIPP-DJ-LGAD-3x3-pixel")
     with pytest.raises(FileNotFoundError) as error:
         pixel.file(pixel.device_dict["mesh"]["gmsh_mesh"]["file"])

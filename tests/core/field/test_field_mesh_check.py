@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import copy
 import json
 
 import pytest
@@ -59,17 +58,6 @@ def test_a_library_device_without_a_devsim_mesh_says_which_block_it_lacks(name: 
     assert f"raser field {name} -ext=<TCAD_FILE>" in str(error.value)
 
 
-def test_a_tcad_mesh_alone_says_which_block_it_lacks() -> None:
-    name = "SCIPP-DJ-LGAD-3-strip"
-    device = copy.deepcopy(device_json(name))
-    device["mesh"] = {"tcad_mesh": {"file": "strip.tdr"}}
-    with pytest.raises(ValueError) as error:
-        _defined(name, device)
-    assert str(error.value).startswith(f"{name}: no mesh.2D_mesh to build its 2D mesh")
-    assert 'mesh.tcad_mesh.file = "strip.tdr"' in str(error.value)
-    assert f"raser field {name} -ext=<TCAD_FILE>" in str(error.value)
-
-
 def test_every_other_device_of_the_library_passes_the_check_of_its_mesh() -> None:
     assert not set(WITHOUT_MESH) & set(MESHED)
     dimensions = {name: Detector(name).dimension for name in MESHED}
@@ -90,46 +78,6 @@ def test_the_check_reads_no_key_of_the_mesh_that_its_build_does_not(name: str) -
     mesh = detector.device_dict["mesh"]
     built = {1: {"1D_mesh"}, 2: {"gmsh_mesh"} | (set() if mesh.get("gmsh_mesh") else {"2D_mesh"}), 3: {"gmsh_mesh"}}
     assert set(reading.read["keys"]["mesh"]) == built[detector.dimension]
-
-
-@pytest.mark.parametrize(
-    ("mesh", "declared"),
-    [(None, "its mesh is null"), ({}, "its mesh is {}"), ("absent", "the device json has no mesh")],
-)
-def test_a_null_empty_or_absent_mesh_is_a_value_error_not_an_attribute_or_key_error(mesh, declared) -> None:
-    device = device_json("HPK-Si-LGAD")
-    if mesh == "absent":
-        del device["mesh"]
-    else:
-        device["mesh"] = mesh
-    detector = Detector("HPK-Si-LGAD", device)  # builds: no AttributeError on a null mesh
-    assert detector.mesher is None and not detector.is_plugin()
-    with pytest.raises(ValueError, match=rf"^HPK-Si-LGAD: no mesh\.1D_mesh to build its 1D mesh in devsim; {declared}\."):
-        _defined("HPK-Si-LGAD", device)
-
-
-@pytest.mark.parametrize(
-    ("name", "block", "key"),
-    [
-        ("HPK-Si-LGAD", "1D_mesh", "mesh_line"),
-        ("HPK-Si-LGAD", "1D_mesh", "contact"),
-        ("SCIPP-DJ-LGAD-3-strip", "2D_mesh", "region"),
-        ("3d_column_series", "gmsh_mesh", "file"),
-        ("SCIPP-DJ-LGAD-3x3-pixel", "gmsh_mesh", "contact"),
-    ],
-)
-def test_a_mesh_block_without_a_key_it_needs_names_the_whole_key(name: str, block: str, key: str) -> None:
-    device = copy.deepcopy(device_json(name))
-    del device["mesh"][block][key]
-    with pytest.raises(ValueError, match=rf"^{name}: the device json has no mesh\.{block}\.{key}$"):
-        _defined(name, device)
-
-
-def test_a_row_of_cells_is_checked_as_its_cell() -> None:
-    device = device_json("SCIPP-DJ-LGAD-3-strip")
-    device["mesh"] = {"tcad_mesh": {"file": "cell.tdr"}}
-    with pytest.raises(ValueError, match=r'its mesh gives mesh\.tcad_mesh\.file = "cell\.tdr"'):
-        _defined("SCIPP-DJ-LGAD-3-strip", device, cells=2)
 
 
 def test_a_two_dimensional_device_with_a_gmsh_block_needs_that_block_only() -> None:

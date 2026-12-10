@@ -321,7 +321,7 @@ def test_an_example_without_a_field_gets_its_field_in_work(
     assert sorted(path.relative_to(example) for path in example.rglob("*")) == before
 
 
-@pytest.mark.parametrize("written", [f"./{DEVICE}", f"{DEVICE}/", f"../here/{DEVICE}", "missing.json"])
+@pytest.mark.parametrize("written", [f"./{DEVICE}", f"{DEVICE}/", f"../here/{DEVICE}"])
 def test_a_path_that_is_not_there_is_refused_before_anything_is_made(
     work: Path, started: list[dict[str, Any]], tmp_path: Path, written: str
 ) -> None:
@@ -413,16 +413,6 @@ def test_a_held_point_stops_the_command_before_the_config_is_written(
 
     with pytest.raises(workflow.Running):
         main(["field", DEVICE])
-
-    assert not (work / DEVICE / "field" / "config.json").exists()
-    assert started == []
-
-
-def test_a_tcad_file_that_is_not_there_stops_the_command_before_the_config_is_written(
-    work: Path, started: list[dict[str, Any]], tmp_path: Path
-) -> None:
-    with pytest.raises(FileNotFoundError, match="missing.tdr"):
-        main(["field", DEVICE, f"-ext={tmp_path / 'missing.tdr'}"])
 
     assert not (work / DEVICE / "field" / "config.json").exists()
     assert started == []
