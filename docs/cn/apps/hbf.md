@@ -130,7 +130,7 @@ raser hbf
 | 文件名 | 写出环节 | 内容 | 单位 |
 | --- | --- | --- | --- |
 | `deposit.h5`, `current.h5`, `readout.h5`, `digitizer.h5`, `trigger.h5`, `reconstruction.h5` | `deposit` 至 `reconstruction` | 各作业节点内记录的 $\alpha$ 粒子沉积步、AC-LGAD 各像素感应电流、耦合读出电压波形、数字化量化码（格式见[`stages/digitizer`](../stages/digitizer.md)）、被触发记录的事例号 `event`（`int64`）与逐事例像素定时/幅度重建表 | 坐标 $\mu\text{m}$，时间 $\text{s}$，能量 $\text{MeV}$，电流 $\text{A}$，电压 $\text{V}$ |
-| `points/latest/<点名>/analysis/result.json` | [`analysis`](../stages/analysis.md) | `collection` 为每沉积对收集电荷（各电极净感应电荷之和的绝对值除以增益前初始电离对电荷，开启倍增时可超过 `1`）；另含电荷与击中幅度的能量分辨、沉积能量、选中事例数，`pads` 下各焊盘的击中数 `hits` 和其中带 `ToA` 的 `timed`、`ToA` 均值与标准差（流强与击中时刻图只统计 `timed` 的击中），`tof` 下的飞行距离与时间箱 | 时间 $\text{s}$，距离 $\text{m}$，能量 $\text{MeV}$ |
+| `points/latest/<点名>/analysis/result.json` | [`analysis`](../stages/analysis.md) | `collection` 为每进入漂移的沉积对收集电荷（各电极净感应电荷之和的绝对值除以进入漂移的对数，开启倍增时可超过 `1`；对子全生在导电区、没有对进入漂移的事例没有收集效率，不计入样本，其个数记在 `left_out`）；另含电荷与击中幅度的能量分辨、沉积能量、选中事例数，`pads` 下各焊盘的击中数 `hits` 和其中带 `ToA` 的 `timed`、`ToA` 均值与标准差（流强与击中时刻图只统计 `timed` 的击中），`tof` 下的飞行距离与时间箱 | 时间 $\text{s}$，距离 $\text{m}$，能量 $\text{MeV}$ |
 | `points/latest/<点名>/analysis/hits.h5` | [`analysis`](../stages/analysis.md) | 每个击中一行：`job`、`event`、`pad`（`int64`，属性 `pads` 是焊盘名）、`ToA`、`CFD50`、`truth`（该事例最早的沉积时刻）、`amplitude`、`energy_tof` | 时间 $\text{s}$，电压 $\text{V}$，能量 $\text{MeV}$ |
 | `points/latest/<点名>/analysis/plots/` 中的 `hit_time`、`flux`、`energy_tof`（各有 `.png` 和 `.pdf`） | [`analysis`](../stages/analysis.md) | 各焊盘 `ToA` 直方图、各焊盘流强 $\Phi_k(t)$（两张图都是每个焊盘一栏、共用时间轴）、$E_{\text{ToF}}$ 直方图 | |
 

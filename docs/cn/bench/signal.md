@@ -18,7 +18,7 @@ $$\Delta t = t_{\text{reco}} - t_{\text{truth}}, \qquad t_{\text{truth}} = \min_
 
 - $\eta$：单事例电荷收集效率（无量纲；存在雪崩倍增时 $\eta > 1$）；
 - $Q_j$：第 $j$ 个读出电极的带符号净感应电荷，$\text{C}$（由 `current` 节点的 `current.h5` 的 `charge` 数据集给出，含时间窗前后的欠流箱与溢流箱）；
-- $N_{\text{pairs}}$：该事例在器件内电离产生的初始电子-空穴对总数（倍增前），对（由 `current` 节点的 `current.h5` 的 `pairs` 数据集给出）；
+- $N_{\text{pairs}}$：该事例进入漂移的电子-空穴对数（倍增前），对（由 `current` 节点的 `current.h5` 的 `sensitive_pairs` 数据集给出；该文件没有这一列时取同一文件 `pairs` 数据集给出的全部对数）；
 - $e_0$：元电荷，代码中常数 `ELEMENTARY_CHARGE` 取 $1.602176634\times 10^{-19}\ \text{C}$；
 - $t_{\text{reco}}$：由重建波形提取的脉冲定时时刻（过阈时刻 `ToA`、时间重心 `CoG` 或各恒比分数时刻 `CFD10`–`CFD90`），$\text{s}$；
 - $t_k$：该事例在 `deposit` 节点的 `deposit.h5` 中第 $k$ 个能量沉积步的全局时刻，$\text{s}$，$t_{\text{truth}}$ 为该事例最早沉积步的时刻 `truth`，$\text{s}$；

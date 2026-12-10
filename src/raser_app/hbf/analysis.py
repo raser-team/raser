@@ -300,12 +300,15 @@ def write_hbf_point(jobs, folder, time_bin):
 
     missing = []
     result = {}
-    efficiencies = event_efficiencies(tables)
+    no_drift: list[int] = []
+    efficiencies = event_efficiencies(tables, no_drift=no_drift)
     try:
         result["collection"] = efficiency_spread(efficiencies)
     except TooFewValues as too_few:
         result["collection"] = {"events": len(efficiencies), "error": str(too_few)}
         missing.append(f"no efficiency: {too_few}")
+    if no_drift:
+        result["collection"]["left_out"] = len(no_drift)
     result["energy_resolution"] = {
         "charge": energy_resolution(event_charges(tables)),
         "amplitude": energy_resolution(hits["amplitude"]),

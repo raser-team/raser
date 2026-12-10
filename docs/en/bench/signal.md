@@ -18,7 +18,7 @@ where:
 
 - $\eta$: single-event charge collection efficiency (dimensionless; $\eta > 1$ when avalanche multiplication is present);
 - $Q_j$: signed net induced charge on the $j$-th readout electrode, $\text{C}$ (given by the `charge` dataset of `current.h5` in the `current` node, including underflow and overflow bins before and after the time window);
-- $N_{\text{pairs}}$: total number of initial electron-hole pairs ionized inside the device in that event (before multiplication), pairs (given by the `pairs` dataset of `current.h5` in the `current` node);
+- $N_{\text{pairs}}$: number of electron-hole pairs of that event that entered the drift (before multiplication), pairs (given by the `sensitive_pairs` dataset of `current.h5` in the `current` node; all the pairs given by the `pairs` dataset of the same file when the file has no such column);
 - $e_0$: elementary charge; the code constant `ELEMENTARY_CHARGE` is $1.602176634\times 10^{-19}\ \text{C}$;
 - $t_{\text{reco}}$: pulse timing timestamp extracted from the reconstructed waveform (threshold-crossing time `ToA`, time center of gravity `CoG`, or each constant-fraction timestamp `CFD10`–`CFD90`), $\text{s}$;
 - $t_k$: global time of the $k$-th energy deposition step for that event in `deposit.h5` of the `deposit` node, $\text{s}$; $t_{\text{truth}}$ is the time `truth` of the earliest deposition step in that event, $\text{s}$;

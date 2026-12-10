@@ -154,10 +154,11 @@ raser analysis work/my-PiN/signal -s 2 --seed 1
      ```
 
      其中 `<list>` 为 `sorted(rows - numbers)`；原因是该作业的重建表不是由这份电流文件算出来的，重跑该作业的 `current` 及下游即可。电流文件里有、重建表里没有的事例是没被触发记录的事例，属于正常情形。
-   - 否则调用 `collection_efficiency([event.charge for event in events], [event.pairs for event in events])` 计算电流文件里每个事例的无量纲收集效率，全部作业拼接为一维数组 `efficiencies`（`tables` 为空时返回空数组）。
+   - 否则以 `_drifted_pairs(event)` 给出分母：`event.sensitive_pairs` 为 `None` 时取该事例的全部对数 `event.pairs`，否则取进入漂移的对数 `event.sensitive_pairs`；对分母为正的事例调用 `collection_efficiency([event.charge ...], [分母 ...])` 计算无量纲收集效率，全部作业拼接为一维数组 `efficiencies`（`tables` 为空时返回空数组）。分母不为正的事例（求解场漂移下全部电子-空穴对都生在导电区，没有对进入漂移、也感应不出电荷）没有收集效率，不计入样本，其事例号收集到 `no_drift`。
 3. **记录重建参数并统计效率展宽（`efficiency_spread`）**：若 `tables` 非空，将 `table_setting(tables[0][3])` 写入 `result["reconstruction"]`（两阈值单位 `mV`）。对 `efficiencies` 统计样本数 `count = len(efficiencies)`：
    - 若 `count < 2`，`efficiency_spread` 抛出 `TooFewValues`，消息为 `<count> events in the point, a mean and a spread need at least 2`。`write_point` 捕获后写入 `result["collection"] = {"events": count, "error": str(too_few)}`，向 `missing` 追加 `no efficiency: <too_few>`，并跳过 `efficiency.png`。
    - 若 `count >= 2`，计算样本标准差 `spread = float(np.std(efficiencies, ddof=1))`、均值 `mean = float(np.mean(efficiencies))` 与均值标准误 `mean_error = spread / np.sqrt(count)`，写入 `result["collection"]`，并调用 `plots.draw_efficiencies` 画出 `efficiency.png`（`60` 箱直方图，均值处画虚线，`200 dpi`）。
+   - 第 2 步的 `no_drift` 非空时，把它的长度写入 `result["collection"]["left_out"]`，与 `events`、`mean` 等并列。
 4. **全点 0 事例提前结束**：若 `len(efficiencies) == 0`，写入 `result["timing"] = {"events": 0, "selected": 0, "error": "the jobs recorded no event"}`，向 `missing` 追加 `"no time resolution: the jobs recorded no event"`，写出 `result.json` 并返回 `"; ".join(missing)`。
 5. **提取种子电极时间与真值（`event_times`）**。
    - 定时使用 `hits="signal"` 的波形表。`point_tables` 读到 `hits` 为 `deposit` 或 `charge` 的表时，先于其他核对抛出 `ValueError`：`job <作业序号> in <实验文件夹>: hits = '<hits>'; waveform timing requires hits = 'signal'`；这样的位置由声明 `reconstruction.hits` 的实验自己分析。通常按 `selected` 取事例。含 `clusters` 的像素表只取恰有一个团簇的事例，发现多团簇时抛出 `ValueError`。

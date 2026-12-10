@@ -25,17 +25,36 @@ def _job_events(tables, position=None):
         yield events, rows
 
 
-def event_efficiencies(tables, position=None):
-    """Efficiency of every event of the currents of a point, recorded by the
-    trigger or not.
+def _drifted_pairs(event):
+    """The pairs of `event` that entered the drift: those the drift moves where
+    the currents come from a drift in a solved field, every pair of the event
+    otherwise."""
+    return event.pairs if event.sensitive_pairs is None else event.sensitive_pairs
+
+
+def event_efficiencies(tables, position=None, no_drift=None):
+    """Efficiency of every event of the currents of a point that put a pair into
+    the drift, recorded by the trigger or not, over those pairs.
 
     tables   : what `point_tables` gives
     position : the position of a chain of several; None for a chain of one
+    no_drift : a list that takes the event numbers of the events whose pairs
+               all lie where the device conducts: no pair enters the drift, no
+               charge can be induced, and the event has no efficiency
     """
-    efficiencies = [
-        collection_efficiency([event.charge for event in events], [event.pairs for event in events])
-        for events, _ in _job_events(tables, position)
-    ]
+    efficiencies = []
+    for events, _ in _job_events(tables, position):
+        drifted = [_drifted_pairs(event) for event in events]
+        kept = [(event, pairs) for event, pairs in zip(events, drifted) if pairs > 0]
+        if no_drift is not None:
+            no_drift.extend(
+                event.event for event, pairs in zip(events, drifted) if pairs <= 0
+            )
+        efficiencies.append(
+            collection_efficiency(
+                [event.charge for event, _ in kept], [pairs for _, pairs in kept]
+            )
+        )
     return np.concatenate(efficiencies) if efficiencies else np.empty(0)
 
 

@@ -65,7 +65,7 @@ def _slice(folder, index, name):
     return path
 
 
-def _job(folder, index, scale, count, seed, amplitude_threshold=5, jitter=3.0e-11, spread=1.0e-9, fractions=(0.2, 0.5, 0.8)):
+def _job(folder, index, scale, count, seed, amplitude_threshold=5, jitter=3.0e-11, spread=1.0e-9, fractions=(0.2, 0.5, 0.8), sensitive=None):
     """A job `index` of `count` events of the experiment folder `folder`, its slices in the nodes there. Each
     event has 1000 pairs, collects 90 % of them and gives the triangle times
     `scale`; the pulse starts within 30 ps of the deposit, and the deposits
@@ -85,7 +85,14 @@ def _job(folder, index, scale, count, seed, amplitude_threshold=5, jitter=3.0e-1
             _slice(folder, index, "current"),
             ["top"],
             1.0e-11,
-            EventCurrents(number, 0.0, np.zeros((1, 2)), np.array([-900 * E]), 1000.0),
+            EventCurrents(
+                number,
+                0.0,
+                np.zeros((1, 2)),
+                np.array([-900 * E]),
+                1000.0,
+                sensitive_pairs=sensitive,
+            ),
         )
         samples = np.concatenate([np.zeros(BEFORE), scale * TRIANGLE])
         append_waveforms(
@@ -130,6 +137,22 @@ def test_point_takes_its_events_from_the_reconstruction_tables(tmp_path) -> None
         assert list(file["job"][:]) == [0] * 300
         assert list(file["event"][:]) == list(range(300))
         assert file["amplitude"][:] == pytest.approx(np.full(300, 10.0e-3))
+
+
+def test_events_without_a_pair_in_the_drift_are_left_out_and_counted(tmp_path) -> None:
+    seed = tmp_path / "seed_1"
+    _job(seed, 0, 1.0, 300, seed=4)
+    # four events whose pairs all lie where the device conducts enter no
+    # drift and have no collection efficiency
+    _job(seed, 1, 1.0, 4, seed=5, sensitive=0.0)
+
+    error = write_point([_of(seed, 0), _of(seed, 1)], tmp_path / "out")
+
+    assert error is None
+    result = json.loads((tmp_path / "out" / "result.json").read_text())
+    assert result["collection"]["events"] == 300
+    assert result["collection"]["left_out"] == 4
+    assert result["collection"]["mean"] == pytest.approx(0.9)
 
 
 def test_point_with_too_few_selected_events_keeps_its_efficiency_and_tells_why(tmp_path) -> None:
@@ -231,7 +254,13 @@ def _position(folder, nodes, position, scale, count, seed):
             _positioned_slice(folder, nodes, f"current.{position}"),
             ["top"],
             1.0e-11,
-            EventCurrents(number, 0.0, np.zeros((1, 2)), np.array([-900 * E]), 1000.0),
+            EventCurrents(
+                number,
+                0.0,
+                np.zeros((1, 2)),
+                np.array([-900 * E]),
+                1000.0,
+            ),
         )
         samples = np.concatenate([np.zeros(BEFORE), scale * TRIANGLE])
         append_waveforms(

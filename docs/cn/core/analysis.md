@@ -15,7 +15,7 @@ $$\eta = \frac{\left|\sum_{j=1}^{N_{\text{ele}}} Q_j\right|}{N_{\text{pairs}}\,e
 - $\eta$：单个事例的电荷收集效率（无量纲）；
 - $Q_j$：第 $j$ 个读出电极在该事例中的带符号净感应电荷，$\text{C}$（由 [current.md](current.md) 写出）；
 - $N_{\text{ele}}$：读出电极总数（无量纲）；
-- $N_{\text{pairs}}$：该事例在雪崩倍增前产生的初始电子-空穴对总数，对（由 [deposit.md](deposit.md) 电离产生并经 [current.md](current.md) 记录）；
+- $N_{\text{pairs}}$：该事例进入漂移的电子-空穴对数，对：求解场漂移写出的 `current.h5` 把它记为 `sensitive_pairs`（器件内、电极阵列上方且生于非导电区，见 [current.md](current.md)），[../stages/analysis.md](../stages/analysis.md) 取它作分母；文件没有这一列时取该事例雪崩倍增前的全部对数 `pairs`（由 [deposit.md](deposit.md) 电离产生并经 [current.md](current.md) 记录）；
 - $e$：元电荷，代码中常数 `ELEMENTARY_CHARGE` 取 $1.602176634\times 10^{-19}\ \text{C}$，由 `core/model/constants.py` 的 `ELEMENTARY_CHARGE_C` 导入。
 
 式 (1) 由 `collection.py` 中的 `collection_efficiency(charge, pairs)` 计算。半导体辐射探测器的电荷收集效率定义见文献 [1]，元电荷 SI 定值见文献 [2]。
@@ -312,7 +312,7 @@ $$\frac{\mathrm{WEPL}}{\mathrm{mm}} = \frac{10}{\rho_{\text{w}}/(\mathrm{g/cm^3}
 | --- | --- | --- | --- | --- |
 | `current.h5`（[current.md](current.md)） | 数据集 `event` | `(events,)`, `int64` | 无 | 与 `reconstruction.h5` 的 `event` 核对事例号集合完全一致 |
 | `current.h5`（[current.md](current.md)） | 数据集 `charge` | `(events, len(electrodes))`, `float64` | $\text{C}$ | 作为 `collection_efficiency(charge, pairs)` 的 `charge` 输入，其各电极代数和的绝对值也是逐事例收集电荷，交给 `mad_core_resolution` |
-| `current.h5`（[current.md](current.md)） | 数据集 `pairs` | `(events,)`, `float64` | 对 | 作为 `collection_efficiency(charge, pairs)` 的 `pairs` 输入 |
+| `current.h5`（[current.md](current.md)） | 数据集 `pairs`、`sensitive_pairs` | `(events,)`, `float64` | 对 | 作为 `collection_efficiency(charge, pairs)` 的 `pairs` 输入：有 `sensitive_pairs` 时取它（进入漂移的对数），没有时取 `pairs` |
 | `reconstruction.h5`（[reconstruction.md](reconstruction.md)） | 属性 `electrodes` | 字符串数组 | 无 | 读出电极名称顺序，与 `cluster_seed` 电极下标及二维/三维电极列对应 |
 | `reconstruction.h5`（[reconstruction.md](reconstruction.md)） | 属性 `threshold`, `amplitude_threshold`, `fractions`, `edge` | `float64`, `float64`, `float64[]`, 字符串数组 | $\text{V}$, $\text{V}$, 无量纲, 无 | 校验同扫描点各作业重建参数一致，并将两个阈值除以 `1e-3` 换算为 $\text{mV}$ 写入 `result.json` |
 | `reconstruction.h5`（[reconstruction.md](reconstruction.md)） | 数据集 `event`, `selected`, `cluster_seed` | `(events,)`, `int64` / `bool` / `int64` | 无 | 筛选满足 `selected == True`（像素表为单团簇）的事例，并按 `cluster_seed` 指定种子电极（缺该列的旧表回退为该行最大幅度电极） |
@@ -349,8 +349,9 @@ $$\frac{\mathrm{WEPL}}{\mathrm{mm}} = \frac{10}{\rho_{\text{w}}/(\mathrm{g/cm^3}
 | --- | --- | --- | --- |
 | `result.json`: `reconstruction.threshold`, `amplitude_threshold` | `float` | $\text{mV}$ | 重建过阈阈值与团簇种子通道的幅度阈值（有记录事例时写入） |
 | `result.json`: `reconstruction.fractions`, `edge` | `list[float]`, `list[str]` | 无量纲, 无 | 恒比定时比例列表与各电极脉冲边沿方向（有记录事例时写入） |
-| `result.json`: `collection.events` | `int` | 个 | 该扫描点的记录事例总数 |
-| `result.json`: `collection.mean`, `mean_error`, `spread` | `float` | 无量纲 | 全部记录事例 `collection_efficiency` 的均值、均值标准误与样本标准差（`ddof=1`；`events >= 2` 时写入） |
+| `result.json`: `collection.events` | `int` | 个 | 进入收集率样本的事例数（没有对进入漂移的事例不计入，见 `collection.left_out`） |
+| `result.json`: `collection.left_out` | `int` | 个 | 该扫描点没有对进入漂移、因而没有收集效率而未计入样本的事例数（有这类事例时写入） |
+| `result.json`: `collection.mean`, `mean_error`, `spread` | `float` | 无量纲 | 全部把对送进漂移的记录事例 `collection_efficiency` 的均值、均值标准误与样本标准差（`ddof=1`；`events >= 2` 时写入） |
 | `result.json`: `collection.error` | `str` | 无 | `events < 2` 时替代 `mean`、`mean_error`、`spread` 写入的 `TooFewValues` 信息 |
 | `result.json`: `timing.events`, `selected` | `int` | 个 | 该扫描点的记录事例总数与选中事例数 |
 | `result.json`: `timing.polarity` | `float` | 无量纲 | 脉冲边沿极性符号，`"rising"` 为 `1.0`，`"falling"` 为 `-1.0`（有记录事例时写入） |

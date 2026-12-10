@@ -15,7 +15,7 @@ where:
 - $\eta$: charge collection efficiency of a single event (dimensionless);
 - $Q_j$: signed net induced charge on the $j$-th readout electrode in that event, $\text{C}$ (written by [current.md](current.md));
 - $N_{\text{ele}}$: total number of readout electrodes (dimensionless);
-- $N_{\text{pairs}}$: total number of initial electron-hole pairs generated in that event before avalanche multiplication, pairs (ionized by [deposit.md](deposit.md) and recorded via [current.md](current.md));
+- $N_{\text{pairs}}$: number of electron-hole pairs of that event that entered the drift, pairs: the `current.h5` of a solved-field drift records them as `sensitive_pairs` (inside the device, above the electrode array, and born in a non-conducting region, see [current.md](current.md)), and [../stages/analysis.md](../stages/analysis.md) takes them as the denominator; all the pairs the event gave before avalanche multiplication, `pairs`, when the file has no such column (ionized by [deposit.md](deposit.md) and recorded via [current.md](current.md));
 - $e$: elementary charge, taken in code as the constant `ELEMENTARY_CHARGE` equal to $1.602176634\times 10^{-19}\ \text{C}$, imported from `ELEMENTARY_CHARGE_C` in `core/model/constants.py`.
 
 Eq. (1) is computed by `collection_efficiency(charge, pairs)` in `collection.py`. For the definition of charge collection efficiency in semiconductor radiation detectors, see Ref. [1]; for the exact SI value of the elementary charge, see Ref. [2].
@@ -312,7 +312,7 @@ When [../stages/analysis.md](../stages/analysis.md) invokes `collection_efficien
 | --- | --- | --- | --- | --- |
 | `current.h5` ([current.md](current.md)) | Dataset `event` | `(events,)`, `int64` | none | Verified to match the event ID set of `reconstruction.h5` exactly |
 | `current.h5` ([current.md](current.md)) | Dataset `charge` | `(events, len(electrodes))`, `float64` | $\text{C}$ | Passed as `charge` to `collection_efficiency(charge, pairs)`; the absolute value of its sum over the electrodes is also the collected charge of the event, passed to `mad_core_resolution` |
-| `current.h5` ([current.md](current.md)) | Dataset `pairs` | `(events,)`, `float64` | pairs | Passed as `pairs` to `collection_efficiency(charge, pairs)` |
+| `current.h5` ([current.md](current.md)) | Datasets `pairs`, `sensitive_pairs` | `(events,)`, `float64` | pairs | Passed as `pairs` to `collection_efficiency(charge, pairs)`: `sensitive_pairs`, the pairs that entered the drift, when present, `pairs` otherwise |
 | `reconstruction.h5` ([reconstruction.md](reconstruction.md)) | Attribute `electrodes` | string array | none | Readout electrode names in order, matching `cluster_seed` indices and 2D/3D electrode axes |
 | `reconstruction.h5` ([reconstruction.md](reconstruction.md)) | Attributes `threshold`, `amplitude_threshold`, `fractions`, `edge` | `float64`, `float64`, `float64[]`, string array | $\text{V}$, $\text{V}$, dimensionless, none | Verifies that reconstruction parameters agree across all jobs of the scan point, and divides both thresholds by `1e-3` to write them in $\text{mV}$ to `result.json` |
 | `reconstruction.h5` ([reconstruction.md](reconstruction.md)) | Datasets `event`, `selected`, `cluster_seed` | `(events,)`, `int64` / `bool` / `int64` | none | Filters events satisfying `selected == True` (single cluster on pixel tables) and picks the seed electrode via `cluster_seed` (legacy tables without it fall back to the largest-amplitude electrode in the row) |
@@ -349,8 +349,9 @@ In the table below, `result.json` refers to `points/latest/<point>/analysis/resu
 | --- | --- | --- | --- |
 | `result.json`: `reconstruction.threshold`, `amplitude_threshold` | `float` | $\text{mV}$ | Reconstruction crossing threshold and cluster-seed channel amplitude threshold (written when recorded events exist) |
 | `result.json`: `reconstruction.fractions`, `edge` | `list[float]`, `list[str]` | dimensionless, none | Constant-fraction timing fraction list and per-electrode pulse-edge directions (written when recorded events exist) |
-| `result.json`: `collection.events` | `int` | count | Total number of recorded events at the scan point |
-| `result.json`: `collection.mean`, `mean_error`, `spread` | `float` | dimensionless | Mean, standard error of the mean, and sample standard deviation (`ddof=1`) of `collection_efficiency` over all recorded events (written when `events >= 2`) |
+| `result.json`: `collection.events` | `int` | count | Number of events in the efficiency sample (events without a pair in the drift are left out, see `collection.left_out`) |
+| `result.json`: `collection.left_out` | `int` | count | Number of events at the scan point without a pair in the drift, which have no efficiency and are left out of the sample (written when there are any) |
+| `result.json`: `collection.mean`, `mean_error`, `spread` | `float` | dimensionless | Mean, standard error of the mean, and sample standard deviation (`ddof=1`) of `collection_efficiency` over the recorded events that put a pair into the drift (written when `events >= 2`) |
 | `result.json`: `collection.error` | `str` | none | `TooFewValues` message written in place of `mean`, `mean_error`, and `spread` when `events < 2` |
 | `result.json`: `timing.events`, `selected` | `int` | count | Total number of recorded events and number of selected events at the scan point |
 | `result.json`: `timing.polarity` | `float` | dimensionless | Pulse-edge polarity sign: `1.0` for `"rising"`, `-1.0` for `"falling"` (written when recorded events exist) |
