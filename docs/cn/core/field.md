@@ -496,7 +496,7 @@ HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界�
 - `devsim_draw.py`：IV/CV/噪声曲线（`draw_iv(V, I, path)`、`draw_cv(V, C, path)`、`draw_noise(V, noise, path)`，同时写 `simIV`、`simCV`、`simnoise` 的 `.root`）与 1D/2D/3D 场分布图；1D 的剖面由 `draw_profile(x, curves, ylabel, path, name, *suffixes, log=False, boundaries=())` 画进 `<path>/plots`，在 `boundaries` 的各深度画灰色细虚线；分界由 `doping_boundaries(depth, doping)` 取：相邻网格点净掺杂的绝对值相差 10 倍以上处取两点中点，相距不到 0.5 μm 的合并取平均。权重场求解时掺杂换成了常数，权重势、权重场两张图的分界取自场文件夹的 `NetDoping_0V.pkl`；`draw_electrons`、`draw_holes`、`draw_field` 画一维电子、空穴浓度与电场，`save_field` 把电场随深度写成表。
 - `hemt_solver_2d_transport_v1.py`：2D AlGaN/GaN HEMT 只含电子的直流转移特性求解分支，由 `solver_section.main` 转交，写 `HEMT_TRANSPORT_*` 文件。
 - `hemt_material_params.py`：HEMT 两个区域的材料与极化参数。
-- `plot_hemt_transport_csv.py`：独立脚本，读 `work/AlGaN_GaN_HEMT_TRANSPORT_V1/field`（或环境变量 `RASER_HEMT_FIELD_DIR`）下最新的 `HEMT_TRANSPORT_final_profile.csv` 作图。
+- `hemt_plots.py`：由 HEMT 输运求解调用，积分末态 GaN 的界面过剩电子浓度，并在当前场节点内出图。
 
 ### 核心数据结构
 
@@ -600,10 +600,11 @@ HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界�
 | `simCV<min>to<max>.root` | TTree `SicarTestCV`，分支 `voltage`、`CAP` | V, pF |
 | `simnoise<min>to<max>.root` | TTree `SicarTestnoise`，分支 `voltage`、`Current` | V, — |
 | `HEMT_TRANSPORT_IdVg.csv`, `HEMT_TRANSPORT_final_profile.csv`, `HEMT_TRANSPORT_final.devsim`, `HEMT_TRANSPORT_summary.json` | HEMT 分支的转移特性、末态剖面、状态与摘要 | V, mA/mm, $\text{cm}^{-3}$ |
+| `HEMT_TRANSPORT_2DEG_sheet_density.csv` | 每列从界面向 GaN 内积分 60 nm，积分量为高于体区背景的电子浓度。背景取界面以下至少 480 nm 处网格值的中位数。仅有足够深度的列可估算 | μm, cm⁻³, cm⁻² |
 
 ### 画出的图
 
-1D、2D、3D 器件的图都存进场节点目录的 `plots/`，样式见[出图（`supports/figures`）](../supports/figures.md)。
+1D、2D、3D 器件的图都存进场节点目录的 `plots/`，样式见[出图（`supports/figures`）](../supports/figures.md)。HEMT 的图直接写在场节点目录内。
 
 | 文件 | 内容 | 坐标单位 |
 | --- | --- | --- |
@@ -617,6 +618,9 @@ HEMT 器件仍由 `run_hemt_transport` 自己处理它的区域和异质结界�
 | `plots/trapping_rate_<V>V`（`.png/.pdf`） | 2D、3D 电子（蓝）与空穴（红）俘获率的深度剖面，同画一张，对数纵轴；全为零（无辐照）时不画 | μm；$\text{s}^{-1}$ |
 | `plots/weighting_potential_<contact>_<V>V`, `plots/weighting_field_<contact>_<V>V`（均有 `.png/.pdf`） | 2D、3D 每个读出电极的权重势、权重场，三幅同上；轴 `Weighting potential`、`Weighting field [cm⁻¹]` | μm；无、$\text{cm}^{-1}$ |
 | `HEMT_TRANSPORT_IdVg.png/.pdf` | HEMT 转移特性 | V, mA/mm |
+| `HEMT_TRANSPORT_electron_density_2D.png/.pdf` | 末态二维电子浓度，对数色标 | μm, nm, cm⁻³ |
+| `HEMT_TRANSPORT_2DEG_profile.png/.pdf`、`HEMT_TRANSPORT_2DEG_interface_zoom.png/.pdf` | 横向中点附近网格列的 GaN 深度剖面及界面以下 100 nm 放大图 | nm, cm⁻³ |
+| `HEMT_TRANSPORT_2DEG_sheet_density.png/.pdf` | 各横向网格列的末态过剩电子面密度估算 | μm, cm⁻² |
 
 2D、3D 图的切面与剖面按 `mesh_axes` 取，轴标题写器件的轴：横向为 `x [μm]`、`y [μm]`，深度为 `Depth [μm]`。“中点”指该坐标在网格上的最小值与最大值的平均。
 

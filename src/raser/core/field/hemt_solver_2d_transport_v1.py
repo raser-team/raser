@@ -30,6 +30,8 @@ from .create_mesh import DevsimMesh
 from .create_mesh import validate_hemt_doping
 from .create_parameter import create_parameter
 from .hemt_material_params import resolve_hemt_material_values
+from .hemt_plots import interface_sheet_density
+from .hemt_plots import plot_transport
 
 Q = ELEMENTARY_CHARGE_C
 KB = BOLTZMANN_J_PER_K
@@ -224,11 +226,11 @@ def _current_balance(source_current, drain_current):
     return abs(a - b) / max(a, b, 1e-30)
 
 
-def _save_csv(path, rows):
-    if not rows:
+def _save_csv(path, rows, fieldnames=None):
+    if not rows and fieldnames is None:
         return
     with Path(path).open("w", newline="", encoding="utf-8") as fp:
-        writer = csv.DictWriter(fp, fieldnames=list(rows[0].keys()))
+        writer = csv.DictWriter(fp, fieldnames=fieldnames if fieldnames is not None else list(rows[0]))
         writer.writeheader()
         writer.writerows(rows)
 
@@ -291,27 +293,6 @@ def _extract_metrics(rows):
         "threshold_constant_current_1mA_per_mm_V": vth,
         "peak_gm_mS_per_mm": max(gm) if gm else None,
     }
-
-
-def _plot_transfer(path, rows):
-    try:
-        import matplotlib
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
-    except Exception as exc:
-        print(f"[HEMT-TRANSPORT] matplotlib unavailable; CSV is saved ({exc})", flush=True)
-        return
-    data = sorted(rows, key=lambda r: r["Vg_V"])
-    fig, ax = plt.subplots(figsize=(7.2, 4.8))
-    ax.plot([r["Vg_V"] for r in data], [r["Id_mA_per_mm"] for r in data], "o-", ms=3)
-    ax.set_xlabel("Gate voltage Vg (V)")
-    ax.set_ylabel("Drain current |Id| (mA/mm)")
-    ax.set_title("AlGaN/GaN HEMT: exploratory DC transfer curve")
-    ax.grid(True, alpha=0.3)
-    fig.tight_layout()
-    fig.savefig(Path(path) / "HEMT_TRANSPORT_IdVg.png", dpi=180)
-    fig.savefig(Path(path) / "HEMT_TRANSPORT_IdVg.pdf")
-    plt.close(fig)
 
 
 def run_hemt_transport(detector, kwargs, paras):
@@ -519,7 +500,14 @@ def run_hemt_transport(detector, kwargs, paras):
     profiles = _snapshot(device)
     _save_csv(folder / "HEMT_TRANSPORT_final_profile.csv", profiles)
     devsim.write_devices(file=str(folder / "HEMT_TRANSPORT_final.devsim"), type="devsim")
-    _plot_transfer(folder, transfer_sorted)
+    interface_nm = interface_y_cm * 1e7
+    sheet = interface_sheet_density(profiles, interface_nm)
+    _save_csv(
+        folder / "HEMT_TRANSPORT_2DEG_sheet_density.csv",
+        sheet,
+        ("x_um", "background_cm3", "sheet_density_cm-2"),
+    )
+    plot_transport(folder, transfer_sorted, profiles, interface_nm, sheet)
     metrics = _extract_metrics(transfer_sorted)
 
     limitations = [

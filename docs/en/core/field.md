@@ -496,7 +496,7 @@ On constructing `DevsimField(device_name, voltage, read_out_contact, bounds, fie
 - `devsim_draw.py`: IV/CV/noise curves (`draw_iv(V, I, path)`, `draw_cv(V, C, path)`, `draw_noise(V, noise, path)`, which also write the `.root` files `simIV`, `simCV`, `simnoise`) and 1D/2D/3D field plots; 1D profiles are drawn into `<path>/plots` by `draw_profile(x, curves, ylabel, path, name, *suffixes, log=False, boundaries=())`, which draws a thin gray dashed line at each depth of `boundaries`; the boundaries come from `doping_boundaries(depth, doping)`: the midpoint of neighbouring mesh nodes whose net doping differs in magnitude by more than a factor of 10, with boundaries closer than 0.5 μm merged into their mean. The weighting field is solved with a constant doping, so the boundaries of the weighting potential and weighting field come from `NetDoping_0V.pkl` of the field folder; `draw_electrons`, `draw_holes`, `draw_field` plot 1D electron/hole concentrations and electric field, and `save_field` writes electric field versus depth as a table.
 - `hemt_solver_2d_transport_v1.py`: electron-only 2D AlGaN/GaN HEMT DC transfer-characteristic branch, dispatched from `solver_section.main`, writing `HEMT_TRANSPORT_*` files.
 - `hemt_material_params.py`: material and polarization parameters of the two HEMT regions.
-- `plot_hemt_transport_csv.py`: standalone script plotting the latest `HEMT_TRANSPORT_final_profile.csv` under `work/AlGaN_GaN_HEMT_TRANSPORT_V1/field` (or environment variable `RASER_HEMT_FIELD_DIR`).
+- `hemt_plots.py`: called by the HEMT transport solve; integrates the final excess interface electron density in GaN and draws the figures in the current field node.
 
 ### Core Data Structures
 
@@ -600,10 +600,11 @@ Files are written to the field node directory `work/<device>/field/nodes/<node_i
 | `simCV<min>to<max>.root` | TTree `SicarTestCV`, branches `voltage`, `CAP` | V, pF |
 | `simnoise<min>to<max>.root` | TTree `SicarTestnoise`, branches `voltage`, `Current` | V, — |
 | `HEMT_TRANSPORT_IdVg.csv`, `HEMT_TRANSPORT_final_profile.csv`, `HEMT_TRANSPORT_final.devsim`, `HEMT_TRANSPORT_summary.json` | Transfer characteristics, final profile, state, and summary of the HEMT branch | V, mA/mm, $\text{cm}^{-3}$ |
+| `HEMT_TRANSPORT_2DEG_sheet_density.csv` | Per column, the electron concentration above the bulk background integrated 60 nm into GaN from the interface. The background is the median of the mesh values at least 480 nm below the interface. Only columns deep enough are estimated | μm, cm⁻³, cm⁻² |
 
 ### Generated Plots
 
-Figures of 1D, 2D, and 3D devices are all stored in `plots/` of the field node directory, with the style of [Figures (`supports/figures`)](../supports/figures.md).
+Figures of 1D, 2D, and 3D devices are all stored in `plots/` of the field node directory, with the style of [Figures (`supports/figures`)](../supports/figures.md). HEMT figures are written directly in the field node directory.
 
 | File | Content | Axis Units |
 | --- | --- | --- |
@@ -617,6 +618,9 @@ Figures of 1D, 2D, and 3D devices are all stored in `plots/` of the field node d
 | `plots/trapping_rate_<V>V` (`.png/.pdf`) | 2D and 3D electron (blue) and hole (red) trapping rates along the depth in one plot, log vertical axis; not drawn when both are zero (no irradiation) | μm; $\text{s}^{-1}$ |
 | `plots/weighting_potential_<contact>_<V>V`, `plots/weighting_field_<contact>_<V>V` (each `.png/.pdf`) | 2D and 3D weighting potential and weighting field of each read-out electrode, three panels as above; axes `Weighting potential`, `Weighting field [cm⁻¹]` | μm; none, $\text{cm}^{-1}$ |
 | `HEMT_TRANSPORT_IdVg.png/.pdf` | HEMT transfer characteristic | V, mA/mm |
+| `HEMT_TRANSPORT_electron_density_2D.png/.pdf` | Final 2D electron concentration, log color scale | μm, nm, cm⁻³ |
+| `HEMT_TRANSPORT_2DEG_profile.png/.pdf`, `HEMT_TRANSPORT_2DEG_interface_zoom.png/.pdf` | GaN depth profiles of the mesh columns near the lateral middle, and the first 100 nm below the interface | nm, cm⁻³ |
+| `HEMT_TRANSPORT_2DEG_sheet_density.png/.pdf` | Estimated final excess electron sheet density of each lateral mesh column | μm, cm⁻² |
 
 The slices and profiles of 2D and 3D plots follow `mesh_axes`, and the axis titles name the device axes: lateral `x [μm]`, `y [μm]`, depth `Depth [μm]`. The "middle" of a coordinate is the mean of its minimum and maximum on the mesh.
 
