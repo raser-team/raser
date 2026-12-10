@@ -116,11 +116,12 @@ def deposits(kwargs, slots=None, slot_to_device=None):
 def _windows(kwargs, placed):
     """The energy window (edep_min, edep_max) of each slot: deposit.edep_min and
     deposit.edep_max, each side replaced by the slot's own deposit.<slot>.edep_min
-    or deposit.<slot>.edep_max where that is given."""
+    or deposit.<slot>.edep_max where that key is present (an explicit None clears
+    that bound)."""
     bounds = ("edep_min", "edep_max")
     return {
         slot: tuple(
-            kwargs[f"{slot}.{bound}"] if kwargs.get(f"{slot}.{bound}") is not None else kwargs.get(bound)
+            kwargs[f"{slot}.{bound}"] if f"{slot}.{bound}" in kwargs else kwargs.get(bound)
             for bound in bounds
         )
         for slot in placed

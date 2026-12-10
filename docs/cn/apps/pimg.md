@@ -83,7 +83,7 @@ raser pimg
 | `field.tracker.voltage`, `field.tracker.irradiation_flux` | `null`, `null` | $\text{V}$, $\text{neq/cm}^2$ | 跟踪层偏压与辐照注量，只在有跟踪层取 `"charge"` 或 `"signal"` 档时读取 |
 | `deposit.g4setup` | `{"name": "head_phantom", "source": "beam/proton_field"}` | 无 | 人头模型装置与质子束 |
 | `deposit.require` | 七个槽位的 `AND` | 无 | 事例记录条件，必须要求七个槽位全部命中 |
-| `deposit.<槽位>.edep_min`, `deposit.<槽位>.edep_max` | `null`, `null` | $\text{MeV}$ | 各槽位（`front1`–`rear3`、`calorimeter`）的沉积能量窗 |
+| `deposit.<槽位>.edep_min`, `deposit.<槽位>.edep_max` | 不写（沿用全局值） | $\text{MeV}$ | 各槽位（`front1`–`rear3`、`calorimeter`）的沉积能量窗，显式写 `null` 取消对应一侧限制 |
 | `reconstruction.hits` | `"deposit"` | 无 | 六层跟踪层的默认击中档：`"deposit"`、`"charge"` 或 `"signal"` |
 | `reconstruction.<层名>.hits` | `null` | 无 | 单个跟踪层（`front1`–`rear3`）的击中档，`null` 继承 `reconstruction.hits` |
 | `reconstruction.charge_threshold_fC`, `reconstruction.seed_charge_threshold_fC` | `null`, `null` | $\text{fC}$ | `"charge"` 档像素入簇阈值与种子阈值，有层取 `"charge"` 时必填 |

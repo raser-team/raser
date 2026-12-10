@@ -33,23 +33,7 @@
     "require": "any",
     "coincidence_window_ns": null,
     "fano": true,
-    "plots": 0,
-    "ref1.edep_min": null,
-    "ref1.edep_max": null,
-    "ref2.edep_min": null,
-    "ref2.edep_max": null,
-    "ref3.edep_min": null,
-    "ref3.edep_max": null,
-    "dut1.edep_min": null,
-    "dut1.edep_max": null,
-    "dut2.edep_min": null,
-    "dut2.edep_max": null,
-    "ref4.edep_min": null,
-    "ref4.edep_max": null,
-    "ref5.edep_min": null,
-    "ref5.edep_max": null,
-    "ref6.edep_min": null,
-    "ref6.edep_max": null
+    "plots": 0
   },
   "current": {
     "plots": 0

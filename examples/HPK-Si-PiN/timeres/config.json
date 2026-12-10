@@ -18,11 +18,7 @@
     "require": "any",
     "coincidence_window_ns": null,
     "fano": true,
-    "plots": 0,
-    "ref.edep_min": null,
-    "ref.edep_max": null,
-    "dut.edep_min": null,
-    "dut.edep_max": null
+    "plots": 0
   },
   "current": {
     "plots": 0

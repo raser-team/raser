@@ -83,7 +83,7 @@ The main configuration keys a user can set are listed below. "Example value" is 
 | `field.tracker.voltage`, `field.tracker.irradiation_flux` | `null`, `null` | $\text{V}$, $\text{neq/cm}^2$ | Bias and irradiation fluence of the tracking layers, read only when a tracking layer takes `"charge"` or `"signal"` |
 | `deposit.g4setup` | `{"name": "head_phantom", "source": "beam/proton_field"}` | none | Head phantom setup and proton beam |
 | `deposit.require` | `AND` of the seven slots | none | Event recording condition; must take all seven slots |
-| `deposit.<slot>.edep_min`, `deposit.<slot>.edep_max` | `null`, `null` | $\text{MeV}$ | Deposited-energy window of each slot (`front1`–`rear3`, `calorimeter`) |
+| `deposit.<slot>.edep_min`, `deposit.<slot>.edep_max` | Omitted (inherits global bounds) | $\text{MeV}$ | Deposited-energy window of each slot (`front1`–`rear3`, `calorimeter`); explicit `null` clears that bound |
 | `reconstruction.hits` | `"deposit"` | none | Default hit tier of the six tracking layers: `"deposit"`, `"charge"` or `"signal"` |
 | `reconstruction.<layer>.hits` | `null` | none | Hit tier of one tracking layer (`front1`–`rear3`); `null` inherits `reconstruction.hits` |
 | `reconstruction.charge_threshold_fC`, `reconstruction.seed_charge_threshold_fC` | `null`, `null` | $\text{fC}$ | Pixel and seed thresholds of the `"charge"` tier, required when a layer takes `"charge"` |
