@@ -24,12 +24,12 @@ import devsim
 
 from raser.core.model.constants import BOLTZMANN_J_PER_K
 from raser.core.model.constants import ELEMENTARY_CHARGE_C
+from raser.core.model.hemt_material_params import resolve_hemt_material_values
 
 from . import model_create
 from .create_mesh import DevsimMesh
 from .create_mesh import validate_hemt_doping
 from .create_parameter import create_parameter
-from .hemt_material_params import resolve_hemt_material_values
 from .hemt_plots import interface_sheet_density
 from .hemt_plots import plot_transport
 

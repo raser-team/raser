@@ -8,11 +8,12 @@ from raser.core.model.band_structure import (
 from raser.core.model.constants import BOLTZMANN_J_PER_K
 from raser.core.model.constants import ELEMENTARY_CHARGE_C
 from raser.core.model.constants import VACUUM_PERMITTIVITY_F_PER_CM
+from raser.core.model.hemt_material_params import hemt_region_parameters
+from raser.core.model.hemt_material_params import resolve_hemt_material_values
 from raser.core.model.material import RELATIVE_PERMITTIVITY
 from raser.core.model.recombination import SRH_LIFETIME, TAT_SATURATION_FIELD
 
 from . import model_create
-from .hemt_material_params import initialize_hemt_materials
 
 '''  
 Description:  This module creates various physical and material parameters.
@@ -137,6 +138,27 @@ def delete_init(device, region):
     devsim.delete_node_model(device=device, region=region, name="IntrinsicCharge")
     devsim.delete_node_model(device=device, region=region, name="IntrinsicCharge:Potential")
 
+def _initialize_hemt_materials(detector, device):
+    temperature, values = resolve_hemt_material_values(detector.device_dict)
+    materials = {
+        region: devsim.get_material(device=device, region=region)
+        for region in devsim.get_region_list(device=device)
+    }
+    expected = {"AlGaN_barrier": "AlGaN", "GaN_buffer": "GaN"}
+    for region, material in expected.items():
+        if materials.get(region) != material:
+            raise ValueError(
+                f"HEMT region {region!r} must use material {material!r}; got {materials.get(region)!r}"
+            )
+
+    for region, material in expected.items():
+        CreateGlobalConstant(temperature, device, region)
+        for name, value in hemt_region_parameters(temperature, material, values).items():
+            devsim.set_parameter(device=device, region=region, name=name, value=value)
+        model_create.CreateNodeModel(device, region, "U_const", detector.device_dict.get("U_const", 0))
+    return values
+
+
 def create_parameter(MyDetector, device, region):
     if (
         MyDetector.device_dict.get("hemt_physics", {}).get("transport_model")
@@ -144,9 +166,7 @@ def create_parameter(MyDetector, device, region):
     ):
         # Initialize real DEVSIM material regions (AlGaN_barrier/GaN_buffer),
         # not detector.region, which is merely the device name.
-        return initialize_hemt_materials(
-            MyDetector, device, CreateGlobalConstant, model_create.CreateNodeModel
-        )
+        return _initialize_hemt_materials(MyDetector, device)
 
     T = MyDetector.device_dict['temperature']
     CreateGlobalConstant(T, device, region)
