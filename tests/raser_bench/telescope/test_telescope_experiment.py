@@ -458,21 +458,33 @@ def test_telescope_collect_multi_point_scan_writes_views_and_trend(
 
     monkeypatch.setattr(
         telescope_analysis,
-        "complete_points",
-        lambda root, generation: set(point_chains),
-    )
-    monkeypatch.setattr(
-        telescope_analysis,
         "jobs_of_points",
         lambda root, generation: [
-            (name, values, jobs, []) for name, (values, jobs) in point_chains.items()
+            (name, values, jobs, []) for name, (values, jobs) in sorted(point_chains.items())  # in the order of the table
         ],
     )
     monkeypatch.setattr(workflow, "_commit", lambda: "testcommit")
+    monkeypatch.setitem(workflow.WORKFLOWS, "telescope", Telescope.workflow())
+    # the table of the run lists the finished nodes of the jobs of each point
+    rows = {
+        name: {
+            "values": values,
+            "nodes": {piece: [chain[piece] for _, chain in jobs] for piece in jobs[0][1]},
+        }
+        for name, (values, jobs) in point_chains.items()
+    }
+    generation = _generation(experiment)
+    table = workflow._table_node(experiment, rows) / "points.json"
+    assert workflow.show(experiment, generation, [(("points.json",), table)])
+    assert sorted(workflow.complete_points(experiment, generation)) == sorted(point_chains)
 
-    telescope_analysis.collect(experiment, _generation(experiment))
+    telescope_analysis.collect(experiment, generation)
 
     view = _generation(experiment, view=True)
+    latest = experiment / "points" / "latest"
+    assert os.readlink(latest) == generation
+    assert (experiment / "points.json").resolve() == table.resolve()
+    assert (experiment / "analysis").resolve() == (view / "analysis").resolve()
     for name in point_chains:
         assert (view / name / "analysis" / "result.json").is_file()
         assert (view / name / "analysis" / "events.h5").is_file()
