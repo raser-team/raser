@@ -13,6 +13,7 @@ import devsim
 import numpy as np
 
 from ..device.build_device import Detector
+from ..model.material import OXIDE_RELATIVE_PERMITTIVITY
 from raser.supports import figures
 from raser.supports.output import create_path
 from raser.supports.output import output
@@ -196,12 +197,15 @@ class DevsimMesh:
 
     def _regions(self, mesh, keep_air=True):
         """The regions of a mesh block as devsim is given them. For a weighting
-        field the material of each is replaced by "gas", a dielectric; "air",
-        the space left for an electrode, stays unless `keep_air` is False."""
+        field the material of each is replaced by "gas", a dielectric; an oxide
+        keeps its own, which gives its permittivity; "air", the space left for
+        an electrode, stays unless `keep_air` is False."""
         if not self.solve_paras["weightfield"]:
             return mesh["region"]
         return [
-            region if keep_air and region["material"] == "air" else {**region, "material": "gas"}
+            region
+            if region["material"] in OXIDE_RELATIVE_PERMITTIVITY or (keep_air and region["material"] == "air")
+            else {**region, "material": "gas"}
             for region in mesh["region"]
         ]
 
@@ -230,6 +234,14 @@ class DevsimMesh:
         
         for contact in mesh["contact"] :
             devsim.add_2d_contact  (mesh=mesh_name, **contact)
+        if self.solve_paras["weightfield"]:
+            # the interfaces that join the oxides to the semiconductor and to each other
+            oxides = {r["region"] for r in mesh["region"] if r["material"] in OXIDE_RELATIVE_PERMITTIVITY}
+            solved = oxides | {self.region}
+            for interface in mesh.get("interface", []):
+                ends = {interface["region0"], interface["region1"]}
+                if ends & oxides and ends <= solved:
+                    devsim.add_2d_interface(mesh=mesh_name, **interface)
         # HEMT_TRANSPORT_V1_INTERFACE
         if (
             self.device_dict.get("hemt_physics", {}).get("transport_model")

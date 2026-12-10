@@ -39,7 +39,7 @@ def joined_electrodes(conductive, edges, contact_nodes):
         (np.ones(len(edges)), (edges[:, 0], edges[:, 1])), shape=(count, count)
     )
     _, label = connected_components(graph, directed=False)
-    touched = {}
+    touched: dict[int, set[str]] = {}
     for name, indices in contact_nodes.items():
         for index in indices:
             if conductive[index]:
@@ -109,6 +109,9 @@ def take_conductors_into_electrodes(device, region, conductive_file, *, bias, ce
     )
     contact_nodes = {}
     for name in devsim.get_contact_list(device=device):
+        # an electrode on an oxide over the region touches none of its nodes
+        if region not in devsim.get_region_list(device=device, contact=name):
+            continue
         elements = devsim.get_element_node_list(device=device, region=region, contact=name)
         indices = {int(index) for element in elements for index in element}
         if indices:

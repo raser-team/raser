@@ -17,10 +17,8 @@ from devsim import (
     get_material,
     get_parameter,
     interface_equation,
-    set_parameter,
 )
 
-from raser.core.model.constants import VACUUM_PERMITTIVITY_F_PER_CM
 from raser.core.model.material import Material
 from raser.core.model.recombination import SRH
 
@@ -418,7 +416,6 @@ def CreateOxidePotentialOnly(device, region, update_type="default"):
 def CreateWeightingContact(device, contact):
     """The contact holds the potential at its bias, without the built-in
     potential of the doping under it: what a weighting potential asks for."""
-    set_parameter(name = "Permittivity", value=9.76 * VACUUM_PERMITTIVITY_F_PER_CM)
     contact_bias_name  = GetContactBiasName(contact)
     contact_model_name = GetContactNodeModelName(contact)
     eq = "Potential - {0}".format(contact_bias_name)

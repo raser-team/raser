@@ -24,7 +24,7 @@ $$\varepsilon = \varepsilon_r \varepsilon_0 \tag{1}$$
 | `"SiC"` | `9.76` | `"Das"` | `"Hatakeyama"` |
 | `"Diamond"` | `5.7` | `"Pernegger"` | `None` |
 
-相对介电常数定义在 `material.py` 的全局字典 `RELATIVE_PERMITTIVITY` 中，并在 `Material(mat_name).mat_database()` 中赋给 `self.permittivity`。在调用关系上，[device.md](device.md) 的 `Detector.capacitance`（`src/raser/core/device/build_device.py`）读取 `RELATIVE_PERMITTIVITY` 估算平行板结电容；[field.md](field.md) 的 `CreateSiliconConstant`、`CreateSiliconCarbideConstant`、`CreateDiamondConstant`（`src/raser/core/field/create_parameter.py`）读取 `RELATIVE_PERMITTIVITY` 设置 DEVSIM 区域参数 `eps` 与 `Permittivity`；[field.md](field.md) 的 `capacitances`（`src/raser/core/field/solver_section.py`）读取 `Material(MyDetector.material).permittivity`，将真空介电常数下求得的权重场接触电荷换算为周期性条形电极的单位长度互容（$\text{F/cm}$）。硅的相对介电常数见文献 [1]（附录 G）。
+相对介电常数定义在 `material.py` 的全局字典 `RELATIVE_PERMITTIVITY` 中，并在 `Material(mat_name).mat_database()` 中赋给 `self.permittivity`。在调用关系上，[device.md](device.md) 的 `Detector.capacitance`（`src/raser/core/device/build_device.py`）读取 `RELATIVE_PERMITTIVITY` 估算平行板结电容；[field.md](field.md) 的 `CreateSiliconConstant`、`CreateSiliconCarbideConstant`、`CreateDiamondConstant`（`src/raser/core/field/create_parameter.py`）读取 `RELATIVE_PERMITTIVITY` 设置 DEVSIM 区域参数 `eps` 与 `Permittivity`；[field.md](field.md) 的 `create_parameter` 求权重场时读取 `Material(MyDetector.material).permittivity` 设置半导体区域的 `Permittivity`，氧化层区域取同文件的 `OXIDE_RELATIVE_PERMITTIVITY`（`"SiO2"`、`"Oxide"` 均为 `3.9`），TCAD 导入的 `Oxide` 用同一个值。硅的相对介电常数见文献 [1]（附录 G）。
 
 ### 迁移率
 

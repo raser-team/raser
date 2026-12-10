@@ -141,15 +141,15 @@ $$
 
 由 Shockley-Ramo 定理 [8, 9]，读出电极的权重势是该电极置 $1$、其余电极置 $0$、去掉空间电荷后的静电解。偏压下器件里导电的部分对信号相当于导体：代码在每个偏压把节点分成导电与介质两类，导电节点与它接触的电极等势，其余为介质。求解的方程为：
 
-$$\nabla\cdot\bigl(\varepsilon_0\,[1 + 10^{10}\,c_0 c_1]\,\nabla\phi_w\bigr) = 0, \qquad \phi_w\big|_{\text{读出电极}} = 1, \quad \phi_w\big|_{\text{其他电极}} = 0 \tag{15}$$
+$$\nabla\cdot\bigl(\varepsilon_r\varepsilon_0\,[1 + 10^{10}\,c_0 c_1]\,\nabla\phi_w\bigr) = 0, \qquad \phi_w\big|_{\text{读出电极}} = 1, \quad \phi_w\big|_{\text{其他电极}} = 0 \tag{15}$$
 
 其中：
 
 - $\phi_w$：无量纲权重势；
 - $c_0$、$c_1$：一条网格边两端节点的导电标志（`Conductive`，`1.0` 或 `0.0`），来自该偏压的 `Conductive_<V>V.pkl`，判据见式 (18)；两端都导电的边的介电常数放大 `CONDUCTOR_PERMITTIVITY` $= 10^{10}$ 倍，导体内残留的权重势量级为 $10^{-10}$；不接触任何电极的导电区浮空，同时接触两个电极的导电区报错（见“权重场求解”第 4 步）；
-- 介质部分一律取真空介电常数 $\varepsilon_0$：`DevsimMesh._regions` 把所有区域材料换成 `"gas"`（`n_i = 1e-9`），掺杂换成 `Acceptors = "0"`、`Donors = "1"`，权重势与材料无关。
+- $\varepsilon_r$：该点所在区域自己的相对介电常数：半导体区域取器件材料的值（Si `11.9`、SiC `9.76`、Diamond `5.7`），氧化层区域（网格里 `material` 为 `"SiO2"` 或 `"Oxide"`）取 `3.9`（[model.md](model.md) 的 `OXIDE_RELATIVE_PERMITTIVITY`）。`DevsimMesh._regions` 把半导体区域的材料换成 `"gas"`（`n_i = 1e-9`），氧化层区域保留原名；掺杂换成 `Acceptors = "0"`、`Donors = "1"`。只有一种介质时权重势与 $\varepsilon_r$ 的值无关；两种介质的界面上 $\varepsilon_r E_\perp$ 连续。
 
-所以“按电阻率换材料”在代码里的做法是：低电阻率或未耗尽的节点当作导体并入电极，其余（包括耗尽的半导体）当作介电常数为 $\varepsilon_0$ 的介质。`weighting.take_conductors_into_electrodes` 实现这一步。
+所以“按电阻率换材料”在代码里的做法是：低电阻率或未耗尽的节点当作导体并入电极，其余（包括耗尽的半导体和氧化层）当作各自介电常数的介质。`weighting.take_conductors_into_electrodes` 实现这一步。
 
 一个读出电极重复排成一行（`read_out_contact` 只列一项、`read_ele_num > 1`）时，网格只画一个单元。权重势在这个单元左右各拼 $s$ 个单元的一行上求一次，代码按全耗尽器件中权重势随距离衰减的估计取初始的 $s$：
 
@@ -159,11 +159,11 @@ $$s_0 = \Bigl\lceil \frac{d}{\pi\,p}\,\ln\frac{2}{\delta} \Bigr\rceil \tag{16}$$
 
 同一个解给出该条到其余各电极的单位条长互容：
 
-$$C_j = \frac{\varepsilon_r\,|Q_j|}{V_1} \tag{17}$$
+$$C_j = \frac{|Q_j|}{V_1} \tag{17}$$
 
-其中 $Q_j$ 为第 $j$ 个电极上的接触电荷，$V_1 = 1\ \text{V}$ 为读出电极上置的电压，$\varepsilon_r$ 为器件材料的相对介电常数（解在 $\varepsilon_0$ 中求得，再乘回）；二维网格上 $Q_j$ 单位 $\text{C/cm}$、$C_j$ 单位 $\text{F/cm}$，一维网格上为 $\text{C/cm}^2$ 与 $\text{F/cm}^2$，三维为 $\text{C}$ 与 $\text{F}$。离读出条 $k$ 个位置的左右两条合为一个电极 `neighbour<k>`。不成行的器件也按式 (17) 求每个读出电极到其余电极的电容；导电区已并进电极，这就是耗尽部分的电容，读出取它作结电容。
+其中 $Q_j$ 为第 $j$ 个电极上的接触电荷，$V_1 = 1\ \text{V}$ 为读出电极上置的电压；解里各区域已经带着自己的介电常数，电荷就是器件的电荷，不再乘 $\varepsilon_r$；二维网格上 $Q_j$ 单位 $\text{C/cm}$、$C_j$ 单位 $\text{F/cm}$，一维网格上为 $\text{C/cm}^2$ 与 $\text{F/cm}^2$，三维为 $\text{C}$ 与 $\text{F}$。离读出条 $k$ 个位置的左右两条合为一个电极 `neighbour<k>`。不成行的器件也按式 (17) 求每个读出电极到其余电极的电容；导电区已并进电极，这就是耗尽部分的电容，读出取它作结电容。
 
-式 (15)、(17) 在 $\varepsilon_0$ 中求解、再乘回一个 $\varepsilon_r$，只在电极之间的电力线全在同一种介质里时严格成立，平板器件即是。条间的电力线有一部分经表面的氧化层与空气，这部分没有按它们自己的介电常数计，条间电容有偏。各区域用自己介电常数的做法见“分区域求解”第 8 条；TCAD 导入的场已经这样求（“TCAD 场的导入”第 5 步），没有这项偏差。
+内置网格的 `"air"` 区域只用来放电极，里面不解电势，所以经器件表面以外空气的那部分电力线没有计入式 (17)，条间电容偏小。TCAD 导入的场在空气里也解（“TCAD 场的导入”第 5 步）。
 
 阻性电荷共享层（器件文件有 `resistive_layer`）是连续的一片导体，对漂移的载流子是一个平面电极：权重势只求一个，是层所在的接触 `resistive_layer.contact` 置 $1$、其余电极置 $0$ 的解，在器件自己的网格上按式 (15) 求得，一维网格上即平板的权重势。RC 格点不各求权重势；总的感应电流落到哪几个 RC 格点由 [current.md](current.md) 按载流子的横向位置分配。器件文件有 `resistive_layer` 而 `resistive_layer.contact` 缺失、为 `null` 或空串时，`assets.weighting_contacts` 抛出 `ValueError`，写明器件名和这个键。
 
@@ -327,7 +327,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 
 1. **取坐标轴**：`mesh_axes` 给出存盘坐标对应的器件轴：1D 为 `("z",)`；2D 为 `("x", "y")`（`mesh.plugin` 为真，即横向 $x$-$y$ 平面网格）或 `("z", "x")`；3D 为 `("x", "y", "z")`（`mesh.mesher == "sde"`，即 `sde` 生成的网格）或 `("z", "x", "y")`。DEVSIM 内部长度单位为 cm。
 2. **建网格**（`DevsimMesh.mesh_define`）：求单单元拼接的权重场时（$s > 0$）调用 `createRowOfCells`；否则 1D 读器件 JSON 里 `mesh.1D_mesh` 的 `mesh_line`、`region`、`contact`；2D 有 `mesh.gmsh_mesh` 时读 Gmsh 网格文件，否则读 `mesh.2D_mesh`（`mesh_line`、`region`、`contact`）；3D 一律读 `mesh.gmsh_mesh` 的 Gmsh 网格文件。`dimension` 不是 1、2、3 时抛出 `ValueError`。建网格之前先核对器件 JSON 里有没有这套网格：1D 要 `mesh.1D_mesh`，3D 要 `mesh.gmsh_mesh`，2D 有 `mesh.gmsh_mesh` 时要它、否则要 `mesh.2D_mesh`。器件 JSON 没有 `mesh`、`mesh` 为 `null` 或 `{}`、或 `mesh` 里只有别的键（如 `mesh.mesher = "sde"`、`mesh.tcad_mesh.file`，它们描述的是外部 TCAD 网格）时，抛出 `ValueError`，写明器件名、缺的完整键名与 `mesh` 里实际写了什么，提示补上这套网格或改用 `raser field <器件> -ext=<TCAD_FILE>` 导入；这套网格缺 `mesh_line`、`region`、`contact`（Gmsh 网格为 `file`、`region`、`contact`）中的键时，抛出 `ValueError`，列出缺的完整键名（如 `mesh.1D_mesh.contact`）。Gmsh 网格文件不存在时的报错见 [device.md](device.md) 的 `Detector.file`。各区域的名字由网格自己起，与器件名无关；Gmsh 网格文件里物理组的名字写在 `gmsh_name`。代码里没有“主区域”：参数、掺杂、方程、存盘都按区域逐个建，见[分区域求解](#分区域求解)。
-3. **权重场的材料与掺杂**：求权重场时 `_regions` 把每个区域材料换成 `"gas"`（内置 2D 网格里的 `"air"` 区域保留；Gmsh 网格不保留），`setDoping` 把掺杂换成 `Acceptors = "0"`、`Donors = "1"`。
+3. **权重场的材料与掺杂**：求权重场时 `_regions` 把区域材料换成 `"gas"`；`"SiO2"`、`"Oxide"` 区域保留原名，内置 2D 网格里的 `"air"` 区域也保留（Gmsh 网格不保留），`setDoping` 把掺杂换成 `Acceptors = "0"`、`Donors = "1"`。
 4. **掺杂**：`Acceptors` 取 `doping.Acceptors`，有 `doping.Acceptors_ir` 时以 `+` 相接；`Donors` 同理；`NetDoping = Donors - Acceptors`。按区域建的掺杂见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支)。不求权重场的 1D 器件画 `plots/doping`。最后写出 `<det_name>.dat`（Tecplot）。
 5. **单单元拼接**（`createRowOfCells`）：
    - 只支持非 `plugin` 的 2D 网格，否则抛出 `ValueError`；
@@ -339,14 +339,14 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 
 网格里有几个区域就解几个区域，每个区域按自己的 `material` 处理，求解器不挑出其中一个。
 
-1. **区域的类别**：`material` 为 `"Silicon"`、`"SiliconCarbide"`、`"Diamond"` 的是半导体区域；`"air"`、`"SiO2"` 的是绝缘区域。`"gas"` 不是网格里写的材料：它是求权重场时代码给半导体区域换上的电介质替身（第 8 条），器件文件的网格不写它。别的材料名在建网格后抛出 `ValueError`，写明器件名、区域名和材料名。
+1. **区域的类别**：`material` 为 `"Silicon"`、`"SiliconCarbide"`、`"Diamond"` 的是半导体区域；`"air"`、`"SiO2"`、`"Oxide"` 的是绝缘区域。`"gas"` 不是网格里写的材料：它是求权重场时代码给半导体区域换上的电介质替身（第 8 条），器件文件的网格不写它。别的材料名在建网格后抛出 `ValueError`，写明器件名、区域名和材料名。
 2. **参数**：`create_parameter` 对每个区域各调用一次，按该区域的材料写常数。
 3. **掺杂**：`doping` 的表达式是坐标的函数，建在每个半导体区域上；绝缘区域没有掺杂。
 4. **方程**：半导体区域解电势、电子、空穴，即式 (1)–(6)，辐照项、雪崩项、缺陷参数各区域各建一份；绝缘区域只解电势，$\nabla\cdot(\varepsilon\nabla\psi) = 0$。
 5. **界面**：两个区域相接处由网格的 `interface` 列表（内置网格）或物理组（Gmsh 网格）给出。每个界面上电势连续、电位移法向分量连续。半导体与绝缘区域的界面上载流子没有通量；两个半导体区域的界面上电子、空穴浓度连续（同一种材料）。两种不同半导体之间的界面本页不处理，建方程时抛出 `ValueError`。
 6. **电极**：电极属于它的 `region` 键所写的区域。半导体区域上的电极按接触类型（欧姆、肖特基）设电势和载流子；绝缘区域上的电极只设电势 $\psi = V$。
 7. **不与任何东西相连的绝缘区域**：既没有界面也没有电极的绝缘区域，电势没有定解，建方程时抛出 `ValueError`，写明区域名。
-8. **权重场**：半导体区域的材料换成 `"gas"`，只解电势，介电常数取原来那种半导体的值；`"air"`、`"SiO2"` 区域保持原样，用自己的介电常数；界面条件同第 5 条；电极一律设 $\psi_w$ 为 $1$ 或 $0$。
+8. **权重场**：半导体区域的材料换成 `"gas"`，只解电势，介电常数取原来那种半导体的值；`"SiO2"`、`"Oxide"` 区域也解电势，介电常数 `3.9`；界面条件同第 5 条；电极一律设 $\psi_w$ 为 $1$ 或 $0$。氧化层与半导体、氧化层之间的界面取自 `mesh.2D_mesh.interface`（每项 `name`、`region0`、`region1`）；有氧化层区域而一个这样的界面都没有时抛出 `ValueError`，列出氧化层区域名。氧化层目前只在内置二维网格里支持，拼接行（“单单元拼接”）只取半导体区域。`"air"` 区域里不解电势。
 9. **存盘与读取**：存盘遍历所有区域；未耗尽层、导电节点只在半导体区域里找。读回 `<V>V.devsim` 后照同名的 `<V>V.parameters.json` 把参数设回去。
 
 只有一个半导体区域、没有别的区域的网格，结果与此前逐点相同。带 `"air"` 区域的二维网格（`ITk-Si-strip`、`SCIPP-DJ-LGAD-3-strip`、`SiC_DC-RSD_strip`、`NJU-PiN` 的二维网格）此前不解空气里的电势，空气区域只用来放电极；现在空气里也解，表面附近的电场会变，这些网格要补上 `interface`。
@@ -396,7 +396,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 1. **前提**：`Conductive_<V_g>V.pkl` 不存在时抛出 `FileNotFoundError`，提示先求该偏压的场。
 2. **电极**：读出电极取 `read_out_contact` 的 `name`，每个电极接一个电压源。
 3. **行单元数**：`read_out_contact` 只有一项且 `read_ele_num > 1` 时，$s$ 取式 (16)。 器件有 `resistive_layer` 时 $s = 0$，读出电极只取 `resistive_layer.contact` 一个。
-4. **逐个电极**：只解泊松方程（材料 `"gas"`）；`take_conductors_into_electrodes` 读 `Conductive_<V_g>V.pkl`，每个区域节点按最近邻匹配到文件中的点（拼接行先把横向坐标对单元宽度取模），距离超过 $10^{-9}$ 倍网格跨度的节点视为不在网格上，抛出 `ValueError`；然后沿两端都导电的网格边把导电节点连成片，一片里有两个电极的接触节点时抛出 `ValueError`，写明这两个电极、偏压 $V_g$、该片的节点数与坐标范围：这片导电区把两个电极连成一块导体，式 (17) 的互容会被放大约 `CONDUCTOR_PERMITTIVITY` 倍；最后按式 (15) 改写 `PotentialEdgeFlux` 与 `contactcharge_edge`，读出电极置 $1\ \text{V}$ 求解。
+4. **逐个电极**：只解泊松方程（半导体区域材料 `"gas"`，氧化层区域同时解）；`take_conductors_into_electrodes` 读 `Conductive_<V_g>V.pkl`，每个区域节点按最近邻匹配到文件中的点（拼接行先把横向坐标对单元宽度取模），距离超过 $10^{-9}$ 倍网格跨度的节点视为不在网格上，抛出 `ValueError`；然后沿两端都导电的网格边把导电节点连成片，一片里有两个电极的接触节点时抛出 `ValueError`，写明这两个电极、偏压 $V_g$、该片的节点数与坐标范围：这片导电区把两个电极连成一块导体，式 (17) 的互容会被放大约 `CONDUCTOR_PERMITTIVITY` 倍；最后按式 (15) 改写 `PotentialEdgeFlux` 与 `contactcharge_edge`，读出电极置 $1\ \text{V}$ 求解。
 5. **行端检查**（$s > 0$）：取两端各一个单元内 $|\phi_w|$ 的最大值 $r$，按式 (17) 求互容，`neighbours_coupled` 从 `neighbour1` 起数满足 $C_{\text{neighbour}k} \ge$ `crosstalk_tolerance` $\times\sum_j C_j$ 的连续个数 $c$。若 $r >$ `weighting_tolerance` 或 $c = s$：令 $s' = \lceil 1.5\,s\rceil$；$s' > 2s_0$ 时抛出 `ValueError`（行上权重势不衰减，通常是接触读出电极的导电区所致）；否则清空 DEVSIM（保留 `direct_solver`、`solver_callback`）后以 $s'$ 从头重解。
 6. **存盘**：权重势存为 `weightingfield/<contact>/Potential_<V_g>V.pkl`，并写 `weightingfield/weightingfield.dat`；按式 (17) 写 `Capacitance_<V_g>V.json`，先写成 `Capacitance_<V_g>V.json.part`、写完才改名；全部读出电极写完后在 `solved.weighting` 记 $V_g$。节点里已有的文件不改：`Potential_<V_g>V.pkl` 与 `Capacitance_<V_g>V.json` 都在的电极不做第 4、5 步，只缺一个的电极求解后只写所缺的那个，只缺 `Capacitance_<V_g>V.json` 时也不写 `weightingfield.dat`；第 5 步以 $s'$ 重解时各电极的这两个文件都重写。求解权重场的网格写在 `weightingfield/<det_name>.dat`，每次建网格都重写，只补所缺文件时也是。
 
@@ -470,7 +470,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 - `physics_avalanche.py`：碰撞电离产生率与 SiC 陷阱辅助隧穿项。
 - `physics_irradiation.py`：辐照缺陷表、缺陷电荷、复合率与俘获率。
 - `create_mesh.py`：`DevsimMesh` 建网格、掺杂与单单元拼接；`mesh_axes`。
-- `create_parameter.py`：设置 DEVSIM 区域常数。通用路径接受 `Silicon`、`SiliconCarbide`、`Diamond` 和 `gas`，遇到其他材料时抛出包含材料名与区域名的 `ValueError`；HEMT 路径按器件的 AlGaN 和 GaN 区域设置材料常数。
+- `create_parameter.py`：设置 DEVSIM 区域常数。通用路径接受 `Silicon`、`SiliconCarbide`、`Diamond` 和 `gas`（权重场：`gas` 区域取器件材料的介电常数，氧化层区域取 `3.9`），遇到其他材料时抛出包含材料名与区域名的 `ValueError`；HEMT 路径按器件的 AlGaN 和 GaN 区域设置材料常数。
 - `model_create.py`：DEVSIM 节点、边、接触模型的封装（取自 DEVSIM）。
 - `weighting.py`：把导电节点并入电极。
 - `conductive.py`：导电判定与未耗尽体区。
@@ -513,7 +513,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 | `electrodes`, `p_x`, `p_y`, `read_ele_num`, `x_ele_num`, `y_ele_num` | 见 [device.md](device.md) | $\mu\text{m}$ / 个 | 电极布局；`p_x` 为拼接单元宽度 |
 | `area_factor` | `1.0` | 1D $\text{cm}^2$，2D cm，3D 无 | 网格比电流、比电容换成器件值的因子 |
 | `temperature` | 无（必选） | K | 器件温度 |
-| `material` | 无（必选） | 无 | 器件材料，决定式 (17) 的 $\varepsilon_r$ 与平面增益的系数 |
+| `material` | 无（必选） | 无 | 器件材料，决定权重场半导体区域的 $\varepsilon_r$ 与平面增益的系数 |
 | `bias.electrode`, `bias.voltage` | 无（必选） | 无, V | 偏压电极与 `field.voltage` 为 `null` 时的目标偏压 |
 | `read_out_contact` | 无（必选） | 无 | 读出电极列表，每项含 `name`，可选 `x_span`、`y_span`（单元跨度） |
 | `doping.Acceptors`, `doping.Donors` | 无（必选） | $\text{cm}^{-3}$ | DEVSIM 表达式 |

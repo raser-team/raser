@@ -67,7 +67,7 @@ def test_the_gas_region_of_the_weighting_field_takes_no_parameter_of_the_device_
     # The weighting field solves the device with gas in place of its material,
     # and gas has no F_sat: the device file's parameter is left out there.
     create_parameter(
-        SimpleNamespace(device_dict={"temperature": 300.0, "parameter": {"name": "F_sat", "value": 2e5}}),
+        SimpleNamespace(material="SiC", device_dict={"temperature": 300.0, "parameter": {"name": "F_sat", "value": 2e5}}),
         DEVICE,
         REGION,
     )
