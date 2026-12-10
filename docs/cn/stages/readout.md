@@ -14,7 +14,7 @@
 raser signal work/my-PiN/signal -s 2 --seed 1
 ```
 
-`work/` 下没有 `HPK-Si-PiN` 时，命令在 `examples/HPK-Si-PiN/` 下就地运行，实验文件夹是 `examples/HPK-Si-PiN/signal`。`HPK-Si-PiN` 是常规单电极平面器件，器件文件直接给出 `capacitance_pF = 3.44162280284`（`3.44162280284e-12 F`），器件文件里的偏压为 `200 V`。`voltage_200` 点用示例里的放大器链 `SantaCruz+Gali52+Termination50`，`points/voltage_200/readout/0` 指向的节点里，作业 `0` 的 `readout.h5` 属性（`attrs`）为：
+`work/` 下没有 `HPK-Si-PiN` 时，命令在 `examples/HPK-Si-PiN/` 下就地运行，实验文件夹是 `examples/HPK-Si-PiN/signal`。`HPK-Si-PiN` 是常规单电极平面器件，器件文件直接给出 `capacitance_pF = 3.44162280284`（`3.44162280284e-12 F`），器件文件里的偏压为 `200 V`。`voltage_200` 点用示例里的放大器链 `SantaCruz+Gali52+Termination50`，`points/latest/voltage_200/readout/0` 指向的节点里，作业 `0` 的 `readout.h5` 属性（`attrs`）为：
 
 - `dt = 5e-12`（单位 `s`）
 - `pre_window = 1.5e-08`（单位 `s`）
@@ -299,5 +299,5 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
   | 数据集（`datasets`） | `voltage` | `(sum(stored * count),)`，`float64`（`gzip` 压缩） | $\text{V}$ | 按事例和存储通道依次展开的时间箱中心输出电压，每通道占所属事例的 `count` 个点 |
 
 - **写：`nodes/readout/<节点号>/node.json`**。记下本节点的输入，以及代码版本和运行状态。
-- **写：`points.json` 与 `points/<点名>/readout/<作业号>`**。参数表记各点 `readout` 用的节点号；视图软链接指向该节点。
+- **写：`points.json` 与 `points/latest/<点名>/readout/<作业号>`**。参数表记各点 `readout` 用的节点号；视图软链接指向该节点。
 - **写：`<器件 project>/network/<节点号>/`**（只在 `--draw network` 时）。`network.h5`、`node.json`，以及 `plots/` 下的 `network_layout.png`（与 `.pdf`）、`network_waveforms.png`（与 `.pdf`）和扫描时的 `network_sharing.png`（与 `.pdf`），小网络的 `network_schematic.png`；`network.h5` 的属性 `dt`（$\text{s}$）、`charge`（$\text{C}$）、`electrodes` 与 `device_circuit`，数据集 `point` 形状为 `(points, 2)`，单位 $\mu\text{m}$，是各冲击点的 $(x, y)$，数据集 `voltage` 形状为 `(points, outputs, bins)`，单位 $\text{V}$，是冲击各点时各读出电极在时间箱中心的输出电压。

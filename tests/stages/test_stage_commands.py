@@ -265,7 +265,7 @@ def test_ana_is_the_last_stage_of_the_chain_and_the_whole_chain_ends_in_it(
     from raser.stages import analysis
 
     analysed: list[tuple[Path, str]] = []
-    monkeypatch.setattr(analysis, "collect", lambda root: analysed.append((root, os.environ["RASER_COMPONENT_PATH"])))
+    monkeypatch.setattr(analysis, "collect", lambda root, generation: analysed.append((root, os.environ["RASER_COMPONENT_PATH"])))
     monkeypatch.setattr(jobs, "run_indexed_jobs", lambda *a, **k: None)
     experiment = work_root / "HPK-Si-PiN" / "signal"
     signal_config(experiment, "HPK-Si-PiN")

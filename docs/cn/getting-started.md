@@ -96,7 +96,7 @@ analysis 汇总所有事例。示例默认每个作业 `1` 个事例，上面的
 
 各种定时方法给出的时刻相对真实沉积时刻的差。仿真知道每个事例真实的沉积时刻，所以能这样算出时间分辨；实验里拿不到真实时刻，要测时间分辨得用参考器件，见 timeres。
 
-首次运行的每一步结果按扫描点放在 `examples/HPK-Si-PiN/signal/points/<点名>/<环节>/` 下（不扫描时点名是 `default`），各点统计在 `points/<点名>/analysis/` 下；上面三张分布图来自两点扫描副本的 `work/my-PiN/signal/points/voltage_200/analysis/plots/`，该次扫描的跨点趋势图位于 `work/my-PiN/signal/analysis/`（跨点结果目录只有在至少两个扫描点完成 `analysis` 后才创建），存放方式见 [architecture.md](architecture.md#结果)。
+首次运行的每一步结果按扫描点放在 `examples/HPK-Si-PiN/signal/points/latest/<点名>/<环节>/` 下（不扫描时点名是 `default`），各点统计在 `points/latest/<点名>/analysis/` 下；上面三张分布图来自两点扫描副本的 `work/my-PiN/signal/points/latest/voltage_200/analysis/plots/`，该次扫描的跨点趋势图位于 `work/my-PiN/signal/analysis/`（跨点结果目录只有在至少两个扫描点完成 `analysis` 后才创建），存放方式见 [architecture.md](architecture.md#结果)。
 
 ## 5. 建自己的 project
 
@@ -107,17 +107,17 @@ raser new --from HPK-Si-PiN work/my-PiN
 raser signal my-PiN
 ```
 
-单点运行后，结果存在 `work/my-PiN/signal/` 里（下有 `points.json`、`nodes/` 和 `points/<点名>/`；跨点结果目录 `work/my-PiN/signal/analysis/` 要在第 6 节展开扫描、至少两个扫描点完成 `analysis` 后才创建），器件场存在 `work/my-PiN/field/` 里。
+单点运行后，结果存在 `work/my-PiN/signal/` 里（下有 `nodes/`、`points/`、`runs/` 和指向 `points/latest/points.json` 的固定软链接 `points.json`；跨点结果 `work/my-PiN/signal/analysis` 是指向 `points/latest/analysis` 的固定软链接，要在第 6 节展开扫描、至少两个扫描点完成 `analysis` 后才有），器件场存在 `work/my-PiN/field/` 里。
 
 ## 6. 改点东西再跑
 
-把 `work/my-PiN/signal/config.json` 里 `field` 段的 `voltage` 改为 `100` 再跑，新节点写入 `work/my-PiN/signal/nodes/` 并更新 `work/my-PiN/signal/points.json` 和 `work/my-PiN/signal/points/<点名>/` 视图：
+把 `work/my-PiN/signal/config.json` 里 `field` 段的 `voltage` 改为 `100` 再跑，新节点写入 `work/my-PiN/signal/nodes/` 并新建一代视图，跑完后 `work/my-PiN/signal/points/latest` 改指它，`work/my-PiN/signal/points.json` 和 `work/my-PiN/signal/points/latest/<点名>/` 随之更新：
 
 ```bash
 raser signal my-PiN
 ```
 
-把 `field` 段的 `voltage` 改成列表 `[100, 200]` 即展开偏压扫描；再次运行后可在 `work/my-PiN/signal/points/voltage_100/` 和 `work/my-PiN/signal/points/voltage_200/` 下按点看各环节结果，并在跨点结果目录 `work/my-PiN/signal/analysis/` 下看趋势图 `trend.png`；默认 1 个事例画不出时间分辨，要像第 4.7 节那样把 `deposit.events_per_job` 调大：
+把 `field` 段的 `voltage` 改成列表 `[100, 200]` 即展开偏压扫描；再次运行后可在 `work/my-PiN/signal/points/latest/voltage_100/` 和 `work/my-PiN/signal/points/latest/voltage_200/` 下按点看各环节结果，并在跨点结果目录 `work/my-PiN/signal/analysis/` 下看趋势图 `trend.png`；默认 1 个事例画不出时间分辨，要像第 4.7 节那样把 `deposit.events_per_job` 调大：
 
 ```bash
 raser signal my-PiN --seed 12345

@@ -1275,12 +1275,16 @@ def test_the_points_are_views_of_the_nodes_and_points_json_is_their_table(
     fast, unscanned = table["amplifier_fast"]["nodes"], table["amplifier_standard"]["nodes"]
     assert fast["deposits"] == unscanned["deposits"] and fast["currents"] == unscanned["currents"]
     assert fast["waveforms"] != unscanned["waveforms"]
-    assert not os.path.lexists(experiment / "points" / "default")  # no point of a scan is the one without it
+    latest = experiment / "points" / "latest"
+    assert not os.path.lexists(latest / "default")  # no point of a scan is the one without it
+    # the table through the last whole run, itself a link into a node of its own
+    assert os.readlink(experiment / "points.json") == "points/latest/points.json"
+    assert os.readlink(latest / "points.json").startswith("../../nodes/table/")
     for point, nodes_of_point in (("amplifier_fast", fast), ("amplifier_standard", unscanned)):
         for piece, listed in nodes_of_point.items():
             (node,) = listed  # one job
-            link = experiment / "points" / point / piece / "0"
-            assert link.resolve() == (experiment / "nodes" / piece / node).resolve()
+            link = latest / point / piece / "0"
+            assert os.readlink(link) == f"../../../../nodes/{piece}/{node}"
             assert json.loads((link / "node.json").read_text())["state"] == "done"
 
 
@@ -1299,20 +1303,20 @@ def test_a_command_that_runs_points_of_its_own_leaves_the_table_of_the_experimen
 def test_an_experiment_that_begins_to_scan_has_no_default_point_any_more(
     started: list[Any], seeded: list[int], disk: dict[str, Any], ran: list[tuple[str, Any]], tmp_path: Path
 ) -> None:
-    points = tmp_path / "toy" / "points"
+    points = tmp_path / "toy" / "points" / "latest"
     _chain_config(tmp_path / "toy")
     execute(_chain(ran), _chain_kwargs())
     assert (points / "default").is_dir() and not (points / "default").is_symlink()
 
     _chain_config(tmp_path / "toy", scan={"amplifier": ["standard", "fast"]})
     execute(_chain(ran), _chain_kwargs())
-    assert sorted(path.name for path in points.iterdir()) == ["amplifier_fast", "amplifier_standard"]
+    assert _views(points) == ["amplifier_fast", "amplifier_standard"]
 
     # The usual amplifier is no point of this scan: it has no view, though its
     # point still holds the deposits and the currents the two points read.
     _chain_config(tmp_path / "toy", scan={"amplifier": ["fast", "faster"]})
     execute(_chain(ran), _chain_kwargs())
-    assert sorted(path.name for path in points.iterdir()) == ["amplifier_fast", "amplifier_faster"]
+    assert _views(points) == ["amplifier_fast", "amplifier_faster"]
     assert (points / "amplifier_faster" / "deposits" / "0" / "node.json").is_file()
 
 
@@ -1323,8 +1327,12 @@ def test_a_point_that_only_holds_slices_of_the_points_asked_has_no_view(
     execute(_chain(ran), _chain_kwargs())
 
     assert ("deposits", "beta") in ran  # run once, by the point of the usual amplifier
-    points = tmp_path / "toy" / "points"
-    assert sorted(path.name for path in points.iterdir()) == ["amplifier_fast", "amplifier_faster"]
+    assert _views(tmp_path / "toy" / "points" / "latest") == ["amplifier_fast", "amplifier_faster"]
+
+
+def _views(generation: Path) -> list[str]:
+    """The points a generation of views shows."""
+    return sorted(path.name for path in generation.iterdir() if path.is_dir() and path.name != "analysis")
 
 
 def _counting(ran: list[tuple[str, Any]], monkeypatch: pytest.MonkeyPatch) -> Workflow:
@@ -1501,11 +1509,13 @@ def test_a_job_counts_when_its_slices_have_their_nodes_or_one_of_them_ended_it(
     failing = replace(workflow, slices=(workflow.slices[0], _chain(ran, fail="currents").slices[1], workflow.slices[2]))
     with pytest.raises(RuntimeError, match="currents"):
         execute(failing, _counted())
-    assert [len(jobs) for _, _, jobs, _ in workflow_module.jobs_of_points(experiment)] == [0]  # no currents, no waveforms
+    assert not (experiment / "points.json").exists()  # a run that failed is not shown as the last whole one
+    # no currents, no waveforms
+    assert [len(jobs) for _, _, jobs, _ in workflow_module.jobs_of_points(experiment, _shown(experiment))] == [0]
 
     ending = replace(workflow, slices=(replace(workflow.slices[0], run=nothing), *workflow.slices[1:]))
     execute(ending, _counted(seed=7))
-    ((_, _, jobs, _),) = workflow_module.jobs_of_points(experiment)
+    ((_, _, jobs, _),) = workflow_module.jobs_of_points(experiment, _shown(experiment, "seed_7"))
     assert [sorted(mine) for _, mine in jobs] == [["deposits"]]  # it recorded no event
 
 
@@ -1525,7 +1535,12 @@ def test_a_node_still_being_written_is_no_node_of_a_job(
         execute(failing, _counted())
 
     assert len(list((experiment / "nodes" / "waveforms").glob("*.part/node.json"))) == 1  # what the last slice left
-    assert [len(jobs) for _, _, jobs, _ in workflow_module.jobs_of_points(experiment)] == [0]
+    assert [len(jobs) for _, _, jobs, _ in workflow_module.jobs_of_points(experiment, _shown(experiment))] == [0]
+
+
+def _shown(experiment: Path, label: str = "seed_42") -> str:
+    """The generation of the views of the run of `label` now."""
+    return os.readlink(experiment / "points" / f".{label}")
 
 
 def _events_of(experiment: Path, jobs: list[tuple[Path, dict[str, str]]]) -> dict[int, Any]:
@@ -1623,8 +1638,9 @@ def test_a_position_that_ended_does_not_finish_the_job_for_the_other_position(
     with pytest.raises(RuntimeError, match="currents.b"):
         execute(with_runs(ending, **{"currents.b": broken}), _chain_kwargs())
 
-    assert workflow_module.complete_points(experiment) == []  # a ended, b has no currents
-    assert [len(jobs) for _, _, jobs, _ in workflow_module.jobs_of_points(experiment)] == [0]
+    failed = _shown(experiment)
+    assert workflow_module.complete_points(experiment, failed) == []  # a ended, b has no currents
+    assert [len(jobs) for _, _, jobs, _ in workflow_module.jobs_of_points(experiment, failed)] == [0]
 
     execute(ending, _chain_kwargs())
 
@@ -1822,7 +1838,10 @@ def test_each_job_of_a_point_has_nodes_of_its_own(
     _chain_config(tmp_path / "toy")
     execute(_chain(ran), _chain_kwargs(jobs=3))
 
-    table = json.loads((tmp_path / "toy" / "points.json").read_text())["default"]["nodes"]
+    # the jobs on the cluster have not run: the table is in the generation of the run, not yet shown as the last
+    assert not (tmp_path / "toy" / "points.json").exists()
+    generation = tmp_path / "toy" / "points" / _shown(tmp_path / "toy")
+    table = json.loads((generation / "points.json").read_text())["default"]["nodes"]
 
     assert {piece: len(set(listed)) for piece, listed in table.items()} == {
         "deposits": 3,
@@ -1840,7 +1859,9 @@ def test_an_option_set_back_takes_the_nodes_written_before_and_runs_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     times = iter(["first", "second"])  # the names of the runs kept aside
-    monkeypatch.setattr(workflow_module.time, "strftime", lambda form: next(times))
+    monkeypatch.setattr(
+        workflow_module.time, "strftime", lambda form: next(times) if form == "%Y_%m%d_%H%M%S" else "20261210_120000"
+    )
     _chain_config(tmp_path / "toy")
     execute(_chain(ran), _chain_kwargs())
     execute(_chain(ran), _chain_kwargs(source="alpha"))
@@ -1850,7 +1871,7 @@ def test_an_option_set_back_takes_the_nodes_written_before_and_runs_nothing(
 
     assert ran == []
     assert len(list((tmp_path / "toy" / "nodes" / "deposits").glob("*/node.json"))) == 2
-    link = tmp_path / "toy" / "points" / "default" / "deposits" / "0"
+    link = tmp_path / "toy" / "points" / "latest" / "default" / "deposits" / "0"
     assert json.loads((link / "node.json").read_text())["inputs"]["settings"]["source"] == "beta"
 
 
@@ -2753,12 +2774,13 @@ def test_sections_config_drives_the_scan_and_returns_to_default_when_changed_bac
     assert (tmp_path / "toy" / "config.json").read_bytes() == before
     # the point that holds the deposits and the currents of the scan has no amplifier: they do not read it
     assert sorted(seen, key=str) == [("current", 0, None), ("deposit", 7, None), ("readout", 0, "fast"), ("readout", 0, "standard")]
-    assert (tmp_path / "toy" / "points" / "amplifier_fast").is_dir()  # named by the key without its section
+    latest = tmp_path / "toy" / "points" / "latest"
+    assert (latest / "amplifier_fast").is_dir()  # named by the key without its section
 
     config["readout"] = {"amplifier": "fast"}
     (tmp_path / "toy" / "config.json").write_text(json.dumps(config))
     execute(workflow, _chain_kwargs(seed=8))
-    assert sorted(path.name for path in (tmp_path / "toy" / "points").iterdir()) == ["default"]
+    assert _views(latest) == ["default"]
 
 
 def test_a_setting_of_the_analysis_is_not_scanned_and_its_list_is_one_value(
@@ -2781,7 +2803,7 @@ def test_a_setting_of_the_analysis_is_not_scanned_and_its_list_is_one_value(
     execute(workflow, _chain_kwargs())
 
     assert _config(tmp_path)["analysis"] == {"cuts": [3, 4, 5]}
-    assert sorted(path.name for path in (tmp_path / "toy" / "points").iterdir()) == ["default"]  # one run
+    assert _views(tmp_path / "toy" / "points" / "latest") == ["default"]  # one run
 
 
 def test_a_key_set_inside_a_component_stays_in_the_object_of_its_slot_until_the_slot_takes_another(
@@ -2801,7 +2823,7 @@ def test_a_key_set_inside_a_component_stays_in_the_object_of_its_slot_until_the_
     config["readout"] = {"amplifier": {"name": "standard", "marker": ["second", "third"]}}
     (tmp_path / "toy" / "config.json").write_text(json.dumps(config))
     execute(workflow, _chain_kwargs(seed=8))
-    assert (tmp_path / "toy" / "points" / "amplifier.marker_third").is_dir()
+    assert (tmp_path / "toy" / "points" / "latest" / "amplifier.marker_third").is_dir()
 
     config["readout"] = {"amplifier": "fast"}
     (tmp_path / "toy" / "config.json").write_text(json.dumps(config))

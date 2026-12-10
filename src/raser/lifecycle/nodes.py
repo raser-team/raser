@@ -8,8 +8,9 @@ it reads and its seed. The commit of the code and the state
 are in node.json and not in the name.
 
 A node is written as <node>.part/ and takes its name when it is whole. The
-points of an experiment are views: <root>/points/<point>/<stage>/<job> is a
-link to the node of that job, points.json the table of them.
+points of an experiment are views: in a generation of the views of a run,
+<root>/points/<generation>/<point>/<stage>/<job> is a link to the node of that
+job, <root>/points/<generation>/points.json a link to the table of them.
 """
 
 from __future__ import annotations
@@ -197,16 +198,17 @@ def node_dir(root, stage, node) -> Path:
     return Path(root) / "nodes" / stage / node
 
 
-def lock(folder) -> IO[str] | None:
+def lock(folder, wait=False) -> IO[str] | None:
     """Hold the lock of the node `folder` until the handle is closed or the
-    process ends; Running when another process holds it. A file system that
-    cannot lock gets a warning, and the run goes on."""
+    process ends; Running when another process holds it, or with `wait`,
+    once that process lets it go. A file system that cannot lock gets a
+    warning, and the run goes on."""
     folder = Path(folder)
     path = folder.with_name(f".{folder.name}.lock")
     path.parent.mkdir(parents=True, exist_ok=True)
     handle = open(path, "a")
     try:
-        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(handle, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         handle.close()
         raise Running(
@@ -302,10 +304,11 @@ def code_differs(record, code) -> str | None:
 
 
 def link(place, target) -> None:
-    """`place` -> the node `target`, relative; a link that was there follows the new node."""
+    """`place` -> the node `target`, or a file in it, relative; a link that
+    was there follows the new node."""
     link = Path(place)
     target = Path(target)
-    if not target.is_dir():
+    if not target.exists():
         raise FileNotFoundError(f"{target}: no node to link {link} to")
     if os.path.lexists(link) and not link.is_symlink():
         raise FileExistsError(f"{link} is not a link: a point view holds only links")
@@ -314,18 +317,6 @@ def link(place, target) -> None:
     part.unlink(missing_ok=True)
     part.symlink_to(os.path.relpath(target, link.parent))
     os.replace(part, link)
-
-
-def link_view(root, point, stage, target, job=None) -> Path:
-    """<root>/points/<point>/<stage>/<job> -> the node of that job; without a
-    job, for a field or an analysis, <root>/points/<point>/<stage> -> the
-    node. A link that was there follows the new node."""
-    if not point:
-        raise ValueError("a point view needs a name")
-    place = Path(root) / "points" / point / stage
-    place = place if job is None else place / str(int(job))
-    link(place, target)
-    return place
 
 
 def write_points(root, rows) -> Path:

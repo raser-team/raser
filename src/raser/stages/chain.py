@@ -146,11 +146,12 @@ def job_command(kwargs):
     return []
 
 
-def analyse(root):
-    """The last stage, for the experiments whose chain ends in an analysis."""
+def analyse(root, generation):
+    """The last stage, for the experiments whose chain ends in an analysis,
+    of the run whose views are in `generation`."""
     from . import analysis
 
-    return analysis.collect(root)
+    return analysis.collect(root, generation)
 
 
 def _deposits(kwargs, slots=None, slot_to_device=None):

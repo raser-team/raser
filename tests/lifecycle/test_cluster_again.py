@@ -127,9 +127,12 @@ def test_a_job_on_the_cluster_that_made_progress_starts_the_command_again_in_its
     monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
     monkeypatch.setenv("RASER_RESUBMIT_DEPTH", "1")
 
+    generation = json.loads((cluster["folder"] / "run.json").read_text())["generation"]
     started = _job(cluster, monkeypatch)
 
-    assert started == [["-b", "toy", "-s", "2", "--seed", "1", "--seed-folder", "seed_1", "2"]]
+    # in the seed folder and in the generation of the views of its run
+    assert generation.startswith(".seed_1.")
+    assert started == [["-b", "toy", "-s", "2", "--seed", "1", "--seed-folder", "seed_1", "--generation", generation, "2"]]
     assert not list((cluster["folder"] / "batch").glob("*_0.submitted"))  # done: the records go
 
 

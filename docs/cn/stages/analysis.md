@@ -1,6 +1,6 @@
 # 统计分析环节（`stages/analysis`）
 
-`src/raser/stages/analysis/` 是仿真链的第八个环节，命令是 `raser analysis`（短别名 `raser ana`），由[命令行接口（`raser`）](../cli.md)分发。它读取同一扫描点上[能量沉积环节（`stages/deposit`）](deposit.md)、[载流子输运与感应电流环节（`stages/current`）](current.md)与[事件重建环节（`stages/reconstruction`）](reconstruction.md)的节点，调用[统计分析（`core/analysis`）](../core/analysis.md)计算电荷收集效率、能量分辨率估计量与脉冲时间分辨。每个扫描点的结果是一个 `analysis` 节点，从视图 `points/<点名>/analysis` 查看；跨扫描点的汇总表和趋势图写在 `<实验文件夹>/analysis/` 下。结果的存放方式见[架构总纲](../architecture.md#结果)。
+`src/raser/stages/analysis/` 是仿真链的第八个环节，命令是 `raser analysis`（短别名 `raser ana`），由[命令行接口（`raser`）](../cli.md)分发。它读取同一扫描点上[能量沉积环节（`stages/deposit`）](deposit.md)、[载流子输运与感应电流环节（`stages/current`）](current.md)与[事件重建环节（`stages/reconstruction`）](reconstruction.md)的节点，调用[统计分析（`core/analysis`）](../core/analysis.md)计算电荷收集效率、能量分辨率估计量与脉冲时间分辨。每个扫描点的结果是一个 `analysis` 节点，从视图 `points/latest/<点名>/analysis` 查看；跨扫描点的汇总表和趋势图写在 `<实验文件夹>/analysis/` 下。结果的存放方式见[架构总纲](../architecture.md#结果)。
 
 ## 行为
 
@@ -29,10 +29,10 @@ raser analysis work/my-PiN/signal -s 2 --seed 1
 
 在上面的例子中（每点 `2` 个作业、共 `100` 个事例），两个点的 `result.json` 关键结果如下：
 
-- `200 V`（`work/my-PiN/signal/points/voltage_200/analysis/result.json`）：全部 `100` 个事例的电荷收集效率 `mean = 0.9341`（`0.9340594905887982`）、`mean_error = 0.01479`、`spread = 0.1479`；其中 `98` 个由 `trigger` 记录事例号、再由 `reconstruction` 写入 `reconstruction.h5`，这 `98` 个里找到不低于 `10 mV` 幅度阈值的团簇种子的选中事例 `65` 个（`polarity = -1.0`），`ToA` 经 `3` 轮迭代在窗口内保留 `55` 个事例得 `sigma = 96.41 ps`（`9.6413e-11 s`）、`sigma68 = 92.90 ps`，`CFD30` 得 `sigma = 41.49 ps`、`sigma68 = 33.18 ps`。
-- `100 V`（`work/my-PiN/signal/points/voltage_100/analysis/result.json`）：`100` 个事例的收集效率 `mean = 0.9261`（`0.92611169437806`）、`mean_error = 0.01754`、`spread = 0.1754`；选中事例 `60` 个，`CFD30` 得 `sigma = 50.80 ps`、`sigma68 = 47.22 ps`。
+- `200 V`（`work/my-PiN/signal/points/latest/voltage_200/analysis/result.json`）：全部 `100` 个事例的电荷收集效率 `mean = 0.9341`（`0.9340594905887982`）、`mean_error = 0.01479`、`spread = 0.1479`；其中 `98` 个由 `trigger` 记录事例号、再由 `reconstruction` 写入 `reconstruction.h5`，这 `98` 个里找到不低于 `10 mV` 幅度阈值的团簇种子的选中事例 `65` 个（`polarity = -1.0`），`ToA` 经 `3` 轮迭代在窗口内保留 `55` 个事例得 `sigma = 96.41 ps`（`9.6413e-11 s`）、`sigma68 = 92.90 ps`，`CFD30` 得 `sigma = 41.49 ps`、`sigma68 = 33.18 ps`。
+- `100 V`（`work/my-PiN/signal/points/latest/voltage_100/analysis/result.json`）：`100` 个事例的收集效率 `mean = 0.9261`（`0.92611169437806`）、`mean_error = 0.01754`、`spread = 0.1754`；选中事例 `60` 个，`CFD30` 得 `sigma = 50.80 ps`、`sigma68 = 47.22 ps`。
 
-`200 V` 点的三张分布图如下，是 `work/my-PiN/signal/points/voltage_200/analysis/plots/` 里的 `efficiency.png`、`amplitude.png` 和 `time_difference.png`：
+`200 V` 点的三张分布图如下，是 `work/my-PiN/signal/points/latest/voltage_200/analysis/plots/` 里的 `efficiency.png`、`amplitude.png` 和 `time_difference.png`：
 
 ![HPK-Si-PiN 电荷收集效率分布](../../images/analysis/efficiency-HPK-Si-PiN.png)
 
@@ -48,7 +48,7 @@ raser analysis work/my-PiN/signal -s 2 --seed 1
 
 ### 跨扫描点汇总与趋势图
 
-有结果的扫描点多于 `1` 个时，程序在跨点的 `across` 节点 `nodes/across/<节点号>/` 里写出 `points.json`，经软链接 `<实验文件夹>/analysis` 查看。它只保留各点之间取值不同的扫描选项，并汇集每点的效率与时间分辨。取值不同的扫描选项恰好只有 `1` 个、且取值都是非布尔数值时，再按该变量升序画出左右双图 `trend.png`、`trend.pdf`。
+有结果的扫描点多于 `1` 个时，程序在跨点的 `across` 节点 `nodes/across/<节点号>/` 里写出 `points.json`，这一代视图里的 `analysis` 链到它，最近一次完整运行的经固定软链接 `<实验文件夹>/analysis` 查看。它只保留各点之间取值不同的扫描选项，并汇集每点的效率与时间分辨。取值不同的扫描选项恰好只有 `1` 个、且取值都是非布尔数值时，再按该变量升序画出左右双图 `trend.png`、`trend.pdf`。
 
 上面的例子写出的 `work/my-PiN/signal/analysis/points.json` 节选如下（`CoG` 与 `CFD10`–`CFD90` 通道结构与 `ToA` 相同，此处略去）：
 
@@ -118,7 +118,7 @@ raser analysis work/my-PiN/signal -s 2 --seed 1
 
 ### 0 事例作业与缺失文件
 
-`files.py` 的 `job_file(folder, index, name)` 经视图 `points/<点名>/<name>/<作业号>` 找一个作业 `<name>` 节点里的 `<name>.h5`。文件存在时直接返回。不存在时读取同一作业 `deposit` 节点里的 `deposit.h5`（经 `read_deposits`），统计 `recorded = len(deposits.events)`：
+`files.py` 的 `job_file(experiment, nodes, name)` 按作业各片的节点号找一个作业 `<name>` 节点里的 `<name>.h5`。文件存在时直接返回。不存在时读取同一作业 `deposit` 节点里的 `deposit.h5`（经 `read_deposits`），统计 `recorded = len(deposits.events)`：
 
 - `recorded == 0` 时返回 `None`，静默跳过该 0 事例作业；
 - `recorded > 0` 时抛出：
@@ -131,7 +131,7 @@ raser analysis work/my-PiN/signal -s 2 --seed 1
 
 0 事例作业仍是这个点的作业。`points.json` 里一个点的作业都已完成，节点里却找不到任何测这个点的已完成作业时，`collect` 不写这个点的分析节点，抛出 `ValueError: <实验文件夹>: <点名>: its jobs are done, but no finished job in nodes/ measures it`，有不计入的已完成作业时，后面接它们的个数；这说明节点与 `points.json` 对不上，例如多位置链的各位置没有拼成一个作业。
 
-多位置实验按位置各算一份统计，写在 `result.json` 的 `positions.<position>` 下，每份的键与单位置时相同；各位置共用作业的 `deposit.h5`，`truth` 与 `deposited_energy` 都取自它，所以各位置的 `deposited_energy` 相同。位置 `<position>` 的统计读该作业的 `reconstruction.<position>.h5` 与 `current.<position>.h5`，事例表写成 `points/<点名>/analysis/events.<position>.h5`，单点图写在 `points/<点名>/analysis/plots/<position>/` 下；跨点结果也按位置分开，写在 `<实验文件夹>/analysis/<position>/` 下。
+多位置实验按位置各算一份统计，写在 `result.json` 的 `positions.<position>` 下，每份的键与单位置时相同；各位置共用作业的 `deposit.h5`，`truth` 与 `deposited_energy` 都取自它，所以各位置的 `deposited_energy` 相同。位置 `<position>` 的统计读该作业的 `reconstruction.<position>.h5` 与 `current.<position>.h5`，事例表写成 `points/latest/<点名>/analysis/events.<position>.h5`，单点图写在 `points/latest/<点名>/analysis/plots/<position>/` 下；跨点结果也按位置分开，写在 `<实验文件夹>/analysis/<position>/` 下。
 
 ### 单点统计与绘图
 
@@ -245,16 +245,16 @@ raser analysis work/my-PiN/signal -s 2 --seed 1
 
 ### 读入的文件
 
-- **`<实验文件夹>/points.json`**：参数表，给出每个扫描点各环节的节点号。
+- **`points/<代>/points.json`**：这一代的参数表（链到 `nodes/table/<节点号>/points.json`），给出每个扫描点各环节的节点号。
 - **`deposit` 节点里的 `deposit.h5`**：文件格式见[能量沉积与电离（`core/deposit`）](../core/deposit.md)。本环节只读取事例数 `len(events)` 、每个事例最早沉积步时刻 `min(event.t)`（$\text{s}$）与各沉积步能量 `e`（$\text{MeV}$）之和。
 - **`current` 节点里的 `current.h5`**：文件格式见[载流子漂移与感应电流（`core/current`）](../core/current.md)。本环节读取每个事例的 `event`、`charge`（$\text{C}$）与 `pairs`（对）；跨点的电流叠图另读 `dt`、每个事例的 `t0`（$\text{s}$）与各电极电流 `current`（$\text{A}$）。
 - **`reconstruction` 节点里的 `reconstruction.h5`**：文件格式见[事件重建（`core/reconstruction`）](../core/reconstruction.md)。本环节读取属性 `electrodes`、`threshold`（$\text{V}$）、`amplitude_threshold`（$\text{V}$）、`fractions`、`edge`、`hits` 及数据集 `event`、`selected`、`cluster_seed`（旧表可缺）、`clusters`（像素表）、`ToA`、`ToT`、`amplitude`、`baseline`、`noise`、`CoG`、`CFD`。
 
 ### 写出的文件
 
-单点结果写在这个点的 `analysis` 节点里，从 `points/<点名>/analysis/` 查看；节点里另有一份 `node.json`。跨点结果写在 `across` 节点 `nodes/across/<节点号>/` 里，从 `<实验文件夹>/analysis/` 查看；这个节点也有一份 `node.json`，输入是各点的点名、扫描取值和 `analysis` 节点号，按参数表里点的顺序排列。同一组点按同样的分析再跑时复用这个节点。
+单点结果写在这个点的 `analysis` 节点里，从 `points/latest/<点名>/analysis/` 查看；节点里另有一份 `node.json`。跨点结果写在 `across` 节点 `nodes/across/<节点号>/` 里，从 `<实验文件夹>/analysis/`（经 `points/latest/analysis`）查看；这个节点也有一份 `node.json`，输入是各点的点名、扫描取值和 `analysis` 节点号，按参数表里点的顺序排列。同一组点按同样的分析再跑时复用这个节点。
 
-#### `points/<点名>/analysis/result.json`
+#### `points/latest/<点名>/analysis/result.json`
 
 每个扫描点一份（2 空格缩进 JSON）：
 
@@ -273,7 +273,7 @@ raser analysis work/my-PiN/signal -s 2 --seed 1
 | `energy_resolution` | `amplitude` | `dict` | 见含义 | 点上至少有 `1` 个记录事例时写入；选中事例读出幅度的 `mad_core_resolution`，键同 `charge`，带单位的量为 $\text{V}$；同样可只写 `events` 与 `error` |
 | `deposited_energy` | `events`, `mean`, `std` | `int`, `float`, `float` | 个、$\text{MeV}$、$\text{MeV}$ | 总写入；全部记录事例在灵敏层内沉积能量（各沉积步 `e` 之和）的事例数、均值与样本标准差（`ddof=1`）；`events < 2` 时只写 `events` 与 `error`，原文为 `<count> events in the point, a mean and a spread need at least 2` |
 
-#### `points/<点名>/analysis/events.h5`
+#### `points/latest/<点名>/analysis/events.h5`
 
 扫描点至少有 `1` 个事例时写出。文件只含该点全部 `selected` 个选中事例的一维数据集：
 
@@ -309,10 +309,10 @@ raser analysis work/my-PiN/signal -s 2 --seed 1
 
 | 文件路径 | 生成条件 | 内容 | 坐标单位 |
 | --- | --- | --- | --- |
-| `points/<点名>/analysis/plots/efficiency.png`、`.pdf` | 事例数 $\ge 2$ | 全部事例每沉积对收集电荷（无增益时即电荷收集效率）的 `60` 箱直方图、均值黑色虚线；图例写事例数 `<N> events` 与均值 `mean <均值>` | 横轴 `Charge collection efficiency`（存在任一事例值大于 `1 + 10⁻⁶` 时为 `Collected charge per pair`，均无量纲），纵轴 `Events` |
-| `points/<点名>/analysis/plots/amplitude.png`、`.pdf` | 事例数 $\ge 1$ | 选中事例基线以上脉冲幅度的 `60` 箱直方图、`amplitude_threshold` 黑色虚线；图例写 `<n> of <N> events`（`<n>` 为选中数，`<N>` 为由 `trigger` 记录事例号、再由 `reconstruction` 写入 `reconstruction.h5` 的事例数）和阈值 `threshold <阈值> mV` | 横轴 `Amplitude [mV]`，纵轴 `Events` |
-| `points/<点名>/analysis/plots/time_difference.png`、`.pdf` | `timing.times` 全部算出 | 最多 `3 × 4` 子图展示 `ToA`、`CoG` 与前 `10` 个 `CFD*` 通道相对 `truth` 的时间差分布（`mean ± 8 * sigma` 分 `64` 箱）、末轮拟合窗口阴影与黑色截断高斯拟合曲线；每幅小标题写通道名，左上角写 `sigma68`、`sigma` 与窗内事例数；多位置定时实验的 $\Delta t$ 每个子图叠画 S + B（全部被记录事例）、S、B 三条分布（图例写各自事例数），拟合曲线画 S 的，相对 `truth` 的分布只用 S | 横轴 `<通道名> - truth [ps]`，纵轴 `Events` |
-| `points/<点名>/analysis/plots/resolution_of_fraction.png`、`.pdf` | `timing.times` 全部算出 | 各 `CFD*` 通道的截断高斯拟合 `sigma`（黑色实心圆，带误差棒）与 `sigma68`（黑色空心方块）随恒比比例变化 | 横轴 `CFD fraction`（无量纲），纵轴 `Time resolution [ps]` |
+| `points/latest/<点名>/analysis/plots/efficiency.png`、`.pdf` | 事例数 $\ge 2$ | 全部事例每沉积对收集电荷（无增益时即电荷收集效率）的 `60` 箱直方图、均值黑色虚线；图例写事例数 `<N> events` 与均值 `mean <均值>` | 横轴 `Charge collection efficiency`（存在任一事例值大于 `1 + 10⁻⁶` 时为 `Collected charge per pair`，均无量纲），纵轴 `Events` |
+| `points/latest/<点名>/analysis/plots/amplitude.png`、`.pdf` | 事例数 $\ge 1$ | 选中事例基线以上脉冲幅度的 `60` 箱直方图、`amplitude_threshold` 黑色虚线；图例写 `<n> of <N> events`（`<n>` 为选中数，`<N>` 为由 `trigger` 记录事例号、再由 `reconstruction` 写入 `reconstruction.h5` 的事例数）和阈值 `threshold <阈值> mV` | 横轴 `Amplitude [mV]`，纵轴 `Events` |
+| `points/latest/<点名>/analysis/plots/time_difference.png`、`.pdf` | `timing.times` 全部算出 | 最多 `3 × 4` 子图展示 `ToA`、`CoG` 与前 `10` 个 `CFD*` 通道相对 `truth` 的时间差分布（`mean ± 8 * sigma` 分 `64` 箱）、末轮拟合窗口阴影与黑色截断高斯拟合曲线；每幅小标题写通道名，左上角写 `sigma68`、`sigma` 与窗内事例数；多位置定时实验的 $\Delta t$ 每个子图叠画 S + B（全部被记录事例）、S、B 三条分布（图例写各自事例数），拟合曲线画 S 的，相对 `truth` 的分布只用 S | 横轴 `<通道名> - truth [ps]`，纵轴 `Events` |
+| `points/latest/<点名>/analysis/plots/resolution_of_fraction.png`、`.pdf` | `timing.times` 全部算出 | 各 `CFD*` 通道的截断高斯拟合 `sigma`（黑色实心圆，带误差棒）与 `sigma68`（黑色空心方块）随恒比比例变化 | 横轴 `CFD fraction`（无量纲），纵轴 `Time resolution [ps]` |
 | `<实验文件夹>/analysis/trend.png`、`.pdf` | 有结果的扫描点多于 `1` 个、变化选项恰有 `1` 个且取值均为非布尔数值 | 按扫描变量升序绘制左右双图：左图为收集效率或每沉积对收集电荷及误差棒，右图为各 `CFD*` 通道的 `sigma` 及误差棒（多通道对称横向错开以缓解横向叠压，≤9 通道图例置顶部留白区、>9 通道置轴上方外侧），每个通道一条线 | 横轴为已知物理量与单位（如 `Reverse bias [V]`），未登记键写原键名；左图纵轴 `Charge collection efficiency`（存在任一点均值大于 `1 + 10⁻⁶` 时为 `Collected charge per pair`），右图纵轴 `Time resolution [ps]` |
 | `<实验文件夹>/analysis/energy_resolution.png`、`.pdf` | 同 `trend` | 按扫描变量升序，左图收集电荷、右图读出幅度，各画 `resolution`（黑色圆点实线）与 `core_resolution`（蓝色方点虚线）；缺该量结果的点在该幅中省略 | 横轴同 `trend`；纵轴 `Energy resolution of the charge`、`Energy resolution of the amplitude`（无量纲，下限 `0`） |
 | `<实验文件夹>/analysis/currents.png`、`.pdf` | 有结果的扫描点多于 `1` 个，且至少一个点有记录事例 | 每个点一条曲线：该点全部记录事例的平均感应电流（各电极电流之和，对事例取平均）随时间；输入为各作业 `current` 节点里的 `current.h5`；没有记录事例的点省略 | 横轴 `Time [ns]`（自 primary 产生起算，箱中心），纵轴 `Mean induced current [μA]` |

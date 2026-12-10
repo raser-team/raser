@@ -1,11 +1,13 @@
 import hashlib
 import json
+import os
 
 import h5py
 import numpy as np
 import pytest
 
 from raser.lifecycle import nodes
+from raser.lifecycle import workflow
 from raser.stages import analysis as ana
 from raser.stages.analysis.point import write_point
 from raser.core.readout.waveforms import read_waveforms
@@ -24,6 +26,16 @@ E = 1.602176634e-19
 TRIANGLE = 1.0e-3 * np.array([0.0, 0, -2, -4, -6, -8, -10, -8, -6, -4, -2, 0, 0])
 DT = 1.0e-9
 BEFORE = 200  # bins before the triangle
+
+
+def _generation(root, view=False):
+    """The generation of the views of a run of the experiment `root`, made
+    the first time; with `view`, its folder."""
+    pointer = root / "points" / ".seed_1"
+    if not pointer.is_symlink():
+        with workflow.views_lock(root):
+            workflow._new_generation(root, "seed_1")
+    return root / "points" / os.readlink(pointer) if view else os.readlink(pointer)
 
 
 def _nodes(folder, index):
@@ -134,15 +146,15 @@ def test_point_without_selected_events_is_a_result_not_a_failure(tmp_path, monke
     root = tmp_path / "work" / "device" / "signal"
     _job(root / "seed_1", 0, 0.4, 100, seed=5)  # 4 mV, below the amplitude threshold
     monkeypatch.setattr(ana, "batches", lambda jobs: "seed 1: 1 jobs")
-    monkeypatch.setattr(ana, "jobs_of_points", lambda folder: [("default", {}, [_of(root / "seed_1", 0)], [])])
-    monkeypatch.setattr(ana, "complete_points", lambda folder: ["default"])
+    monkeypatch.setattr(ana, "jobs_of_points", lambda folder, generation: [("default", {}, [_of(root / "seed_1", 0)], [])])
+    monkeypatch.setattr(ana, "complete_points", lambda folder, generation: ["default"])
 
-    ana.collect(root)
+    ana.collect(root, _generation(root))
 
     # the result is in the analysis node of the point, which its view links to
-    timing = json.loads((root / "points" / "default" / "analysis" / "result.json").read_text())["timing"]
+    timing = json.loads((_generation(root, view=True) / "default" / "analysis" / "result.json").read_text())["timing"]
     assert timing == {"events": 100, "selected": 0, "polarity": -1.0, "error": "0 values, fewer than 20"}
-    assert (root / "points" / "default" / "analysis").resolve().parent == (root / "nodes" / "analysis").resolve()
+    assert (_generation(root, view=True) / "default" / "analysis").resolve().parent == (root / "nodes" / "analysis").resolve()
     assert "no time resolution: 0 values, fewer than 20" in capsys.readouterr().out
 
 
@@ -151,12 +163,12 @@ def test_point_with_fewer_than_two_events_is_a_result_not_a_failure(tmp_path, mo
     root = tmp_path / "work" / "device" / "timeres"
     _job(root / "seed_1", 0, 1.0, count, seed=4)
     monkeypatch.setattr(ana, "batches", lambda jobs: "seed 1: 1 jobs")
-    monkeypatch.setattr(ana, "jobs_of_points", lambda folder: [("default", {}, [_of(root / "seed_1", 0)], [])])
-    monkeypatch.setattr(ana, "complete_points", lambda folder: ["default"])
+    monkeypatch.setattr(ana, "jobs_of_points", lambda folder, generation: [("default", {}, [_of(root / "seed_1", 0)], [])])
+    monkeypatch.setattr(ana, "complete_points", lambda folder, generation: ["default"])
 
-    ana.collect(root)
+    ana.collect(root, _generation(root))
 
-    result = json.loads((root / "points" / "default" / "analysis" / "result.json").read_text())
+    result = json.loads((_generation(root, view=True) / "default" / "analysis" / "result.json").read_text())
     assert result["collection"] == {"events": count, "error": f"{count} events in the point, a mean and a spread need at least 2"}
     assert (result["timing"]["events"], result["timing"]["selected"], result["timing"]["error"]) == (count, count, why)
     printed = capsys.readouterr().out
@@ -171,15 +183,15 @@ def test_point_whose_jobs_are_done_but_none_measures_it_is_an_error(tmp_path, mo
     root = tmp_path / "work" / "device" / "timeres"
     monkeypatch.setattr(ana, "batches", lambda jobs: "")
     # a point without jobs of its own: the jobs set apart have no settings of the point to differ from
-    monkeypatch.setattr(ana, "jobs_of_points", lambda folder: [("default", {}, [], others)])
-    monkeypatch.setattr(ana, "complete_points", lambda folder: ["default"])
+    monkeypatch.setattr(ana, "jobs_of_points", lambda folder, generation: [("default", {}, [], others)])
+    monkeypatch.setattr(ana, "complete_points", lambda folder, generation: ["default"])
 
     with pytest.raises(ValueError) as raised:
-        ana.collect(root)
+        ana.collect(root, _generation(root))
 
     assert str(raised.value) == f"{root}: default: its jobs are done, but no finished job in nodes/ measures it{after}"
     assert not (root / "nodes" / "analysis").exists()
-    assert not (root / "points" / "default" / "analysis").exists()
+    assert not (_generation(root, view=True) / "default" / "analysis").exists()
 
 
 def _positioned_nodes(folder):
@@ -319,22 +331,22 @@ def test_the_result_of_other_jobs_is_another_node_and_the_one_of_these_jobs_is_n
     asked: list = [[first]]
     written: list = []
     monkeypatch.setattr(ana, "batches", lambda jobs: "seed 1: 1 job")
-    monkeypatch.setattr(ana, "jobs_of_points", lambda folder: [("default", {}, asked[0], [(1, {"source": "alpha"})])])
+    monkeypatch.setattr(ana, "jobs_of_points", lambda folder, generation: [("default", {}, asked[0], [(1, {"source": "alpha"})])])
 
     def counted(jobs, folder):
         written.append(len(jobs))
         return write_point(jobs, folder)
 
-    monkeypatch.setattr(ana, "complete_points", lambda folder: ["default"])
-    view = root / "points" / "default" / "analysis"
+    monkeypatch.setattr(ana, "complete_points", lambda folder, generation: ["default"])
+    view = _generation(root, view=True) / "default" / "analysis"
 
-    ana.collect(root, write=counted)
+    ana.collect(root, _generation(root), write=counted)
     one = view.resolve()
     asked[0] = [second]  # the point measures something else now
-    ana.collect(root, write=counted)
+    ana.collect(root, _generation(root), write=counted)
     other = view.resolve()
     asked[0] = [first]
-    ana.collect(root, write=counted)
+    ana.collect(root, _generation(root), write=counted)
 
     assert one != other and view.resolve() == one
     assert json.loads((one / "result.json").read_text())["collection"]["events"] == 100
@@ -393,26 +405,26 @@ def test_a_result_of_an_earlier_form_stays_and_its_point_is_analysed_anew(tmp_pa
     nodes.finish(part, notes={"error": None})
     left = (earlier / "result.json").read_text()
     monkeypatch.setattr(ana, "batches", lambda jobs: "seed 1: 1 jobs")
-    monkeypatch.setattr(ana, "jobs_of_points", lambda folder: points)
-    monkeypatch.setattr(ana, "complete_points", lambda folder: ["voltage_300", "voltage_100"])
+    monkeypatch.setattr(ana, "jobs_of_points", lambda folder, generation: points)
+    monkeypatch.setattr(ana, "complete_points", lambda folder, generation: ["voltage_300", "voltage_100"])
 
-    ana.collect(root)
+    ana.collect(root, _generation(root))
 
-    view = root / "points" / "voltage_300" / "analysis"
+    view = _generation(root, view=True) / "voltage_300" / "analysis"
     assert view.resolve() != earlier.resolve()
     assert set(json.loads((view / "result.json").read_text())["timing"]["times"]) == {"ToA", "CoG", "CFD20.1", "CFD50"}
     assert (earlier / "result.json").read_text() == left
-    rows = json.loads((root / "analysis" / "points.json").read_text())
+    rows = json.loads((_generation(root, view=True) / "analysis" / "points.json").read_text())
     assert [sorted(key for key in row if key.startswith("CFD")) for row in rows] == [["CFD20.1", "CFD50"]] * 2
-    assert (root / "analysis" / "trend.png").is_file()
+    assert (_generation(root, view=True) / "analysis" / "trend.png").is_file()
 
 
 def test_a_writer_whose_result_lacks_an_item_collect_reads_is_an_error(tmp_path, monkeypatch) -> None:
     root = tmp_path / "work" / "device" / "signal"
     _job(root / "seed_1", 0, 1.0, 100, seed=4)
     monkeypatch.setattr(ana, "batches", lambda jobs: "seed 1: 1 job")
-    monkeypatch.setattr(ana, "jobs_of_points", lambda folder: [("default", {}, [_of(root / "seed_1", 0)], [])])
-    monkeypatch.setattr(ana, "complete_points", lambda folder: ["default"])
+    monkeypatch.setattr(ana, "jobs_of_points", lambda folder, generation: [("default", {}, [_of(root / "seed_1", 0)], [])])
+    monkeypatch.setattr(ana, "complete_points", lambda folder, generation: ["default"])
 
     def without_selected(jobs, folder):
         write_point(jobs, folder)
@@ -423,9 +435,9 @@ def test_a_writer_whose_result_lacks_an_item_collect_reads_is_an_error(tmp_path,
         return None
 
     with pytest.raises(ValueError, match=r"no timing\.selected"):
-        ana.collect(root, write=without_selected)
+        ana.collect(root, _generation(root), write=without_selected)
 
-    view = root / "points" / "default" / "analysis"
+    view = _generation(root, view=True) / "default" / "analysis"
     assert not view.exists()
     assert not [
         node
@@ -440,7 +452,7 @@ def test_a_writer_whose_result_lacks_an_item_collect_reads_is_an_error(tmp_path,
         called.append(folder)
         return write_point(jobs, folder)
 
-    ana.collect(root, write=fixed_writer)
+    ana.collect(root, _generation(root), write=fixed_writer)
     assert len(called) == 1
     published = view.resolve()
     assert json.loads((published / "node.json").read_text())["state"] == "done"
@@ -458,21 +470,21 @@ def test_analysis_holds_the_results_of_the_points_whose_jobs_are_done(tmp_path, 
         ("voltage_200", {"voltage": 200.0, "plots": 0}, [], []),
     ]
     monkeypatch.setattr(ana, "batches", lambda jobs: "seed 1: 1 jobs")
-    monkeypatch.setattr(ana, "jobs_of_points", lambda folder: points)
+    monkeypatch.setattr(ana, "jobs_of_points", lambda folder, generation: points)
 
-    monkeypatch.setattr(ana, "complete_points", lambda folder: ["voltage_300", "voltage_100"])
+    monkeypatch.setattr(ana, "complete_points", lambda folder, generation: ["voltage_300", "voltage_100"])
 
-    ana.collect(root)
+    ana.collect(root, _generation(root))
 
     assert "voltage_200: no analysis yet, its jobs are not all done" in capsys.readouterr().out
-    place = root / "analysis"
-    views = {name: root / "points" / name / "analysis" for name in ("voltage_300", "voltage_100")}
+    place = _generation(root, view=True) / "analysis"
+    views = {name: _generation(root, view=True) / name / "analysis" for name in ("voltage_300", "voltage_100")}
     results = {name: json.loads((view / "result.json").read_text()) for name, view in views.items()}
     assert {name: result["timing"]["selected"] for name, result in results.items()} == {"voltage_300": 100, "voltage_100": 100}
     assert results["voltage_100"]["reconstruction"]["amplitude_threshold"] == 2.0
     assert views["voltage_300"].resolve() != views["voltage_100"].resolve()  # a node for each point
     assert (views["voltage_100"] / "plots" / "time_difference.png").is_file()
-    assert not (root / "points" / "voltage_200").exists()
+    assert not (_generation(root, view=True) / "voltage_200").exists()
     assert {name: result["deposited_energy"] for name, result in results.items()} == {
         name: {"events": 100, "mean": pytest.approx(0.1), "std": pytest.approx(0.0, abs=1e-12)} for name in ("voltage_300", "voltage_100")
     }
@@ -499,25 +511,25 @@ def test_the_points_side_by_side_are_a_node_named_by_the_points_and_their_analys
         ("voltage_100", {"voltage": 100.0}, [_of(root / "voltage_100" / "seed_1", 0)], []),
     ]
     monkeypatch.setattr(ana, "batches", lambda jobs: "seed 1: 1 jobs")
-    monkeypatch.setattr(ana, "jobs_of_points", lambda folder: points)
-    monkeypatch.setattr(ana, "complete_points", lambda folder: ["voltage_300", "voltage_100"])
+    monkeypatch.setattr(ana, "jobs_of_points", lambda folder, generation: points)
+    monkeypatch.setattr(ana, "complete_points", lambda folder, generation: ["voltage_300", "voltage_100"])
 
-    ana.collect(root)
+    ana.collect(root, _generation(root))
 
-    place = (root / "analysis").resolve()
-    assert (root / "analysis").is_symlink() and place.parent == (root / "nodes" / "across").resolve()
-    analysed = [(root / "points" / name / "analysis").resolve().name for name in ("voltage_300", "voltage_100")]
+    place = (_generation(root, view=True) / "analysis").resolve()
+    assert (_generation(root, view=True) / "analysis").is_symlink() and place.parent == (root / "nodes" / "across").resolve()
+    analysed = [(_generation(root, view=True) / name / "analysis").resolve().name for name in ("voltage_300", "voltage_100")]
     assert nodes.read(place)["inputs"]["points"] == [
         ["voltage_300", {"voltage": 300}, analysed[0]],
         ["voltage_100", {"voltage": 100}, analysed[1]],
     ]
     written = (place / "points.json").stat().st_mtime_ns
 
-    ana.collect(root)  # the same points: the node that is there
-    assert (root / "analysis").resolve() == place and (place / "points.json").stat().st_mtime_ns == written
+    ana.collect(root, _generation(root))  # the same points: the node that is there
+    assert (_generation(root, view=True) / "analysis").resolve() == place and (place / "points.json").stat().st_mtime_ns == written
 
     points.reverse()  # another order of the table is another node, the link follows it
-    ana.collect(root)
-    assert (root / "analysis").resolve() != place
-    assert [row["point"] for row in json.loads((root / "analysis" / "points.json").read_text())] == ["voltage_100", "voltage_300"]
+    ana.collect(root, _generation(root))
+    assert (_generation(root, view=True) / "analysis").resolve() != place
+    assert [row["point"] for row in json.loads((_generation(root, view=True) / "analysis" / "points.json").read_text())] == ["voltage_100", "voltage_300"]
     assert place.is_dir()  # the node of the first order stays

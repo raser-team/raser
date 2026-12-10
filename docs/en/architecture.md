@@ -71,7 +71,7 @@ Details of configuration merging, scan-point expansion, and job scheduling are i
 
 ## Results
 
-The results of an experiment are stored in two layers: content-addressed nodes underneath, and human-readable views organized by scan point on top. Parameters and results are matched by fingerprint rather than by folder name. Result files are all in nodes. Outside the nodes are the settings file `config.json`, the parameter table `points.json` rebuilt from the nodes, views made only of symlinks, and the run records `runs/`: each time a command runs, its run record keeps the command, seed, options, number of jobs and each job's log; deleting it loses no result, and the next run reuses the nodes as before. Examples run in place inside `examples/` and store results in their own project, just like an SWB project; projects under `work/` behave the same way.
+The results of an experiment are stored in two layers: content-addressed nodes underneath, and human-readable views organized by scan point on top. Parameters and results are matched by fingerprint rather than by folder name. Result files are all in nodes. Outside the nodes are the settings file `config.json`, the views `points/` made only of symlinks (the parameter table `points.json` is a link too, the table itself a node), and the run records `runs/`: each time a command runs, its run record keeps the command, seed, options, number of jobs and each job's log; deleting it loses no result, and the next run reuses the nodes as before. Examples run in place inside `examples/` and store results in their own project, just like an SWB project; projects under `work/` behave the same way.
 
 ```text
 work/HPK-Si-PiN/                      # device project
@@ -83,25 +83,33 @@ work/HPK-Si-PiN/                      # device project
 │   └── runs/<point>/                 # run records; fields have no seeds
 └── signal/                           # an experiment
     ├── config.json                   # settings, sectioned by stage
-    ├── points.json                   # parameter table
-    ├── nodes/                        # nodes, separated by stage
+    ├── points.json -> points/latest/points.json
+    ├── analysis -> points/latest/analysis
+    ├── nodes/                        # nodes, separated by stage; all result files are here
     │   ├── deposit/<node_id>/        #   files written by this stage, plus a node.json
     │   ├── current/<node_id>/
     │   ├── …
-    │   └── across/<node_id>/         #   cross-point statistics and trend plots
+    │   ├── across/<node_id>/         #   cross-point statistics and trend plots
+    │   └── table/<node_id>/          #   the parameter table points.json of one run
     ├── points/                       # views, all symlinks
-    │   ├── voltage_100/
-    │   │   ├── field -> ../../../field/nodes/<node_id>
-    │   │   ├── deposit/              #   one symlink per job
-    │   │   │   ├── 0 -> ../../../nodes/deposit/<node_id>
-    │   │   │   └── 1 -> ../../../nodes/deposit/<node_id>
-    │   │   ├── …
-    │   │   └── analysis -> ../../nodes/analysis/<node_id>
-    │   └── voltage_200/
-    ├── analysis -> nodes/across/<node_id>
-    └── runs/                         # run records, one folder per point per seed
+    │   ├── latest -> .seed_1.20261210_120000_3fa2c1
+    │   ├── .seed_1 -> .seed_1.20261210_120000_3fa2c1
+    │   └── .seed_1.20261210_120000_3fa2c1/   # a generation of views, one per run
+    │       ├── points.json -> ../../nodes/table/<node_id>/points.json
+    │       ├── analysis -> ../../nodes/across/<node_id>
+    │       ├── voltage_100/
+    │       │   ├── field -> ../../../../field/nodes/<node_id>
+    │       │   ├── deposit/          #   one symlink per job
+    │       │   │   ├── 0 -> ../../../../nodes/deposit/<node_id>
+    │       │   │   └── 1 -> ../../../../nodes/deposit/<node_id>
+    │       │   ├── …
+    │       │   └── analysis -> ../../../nodes/analysis/<node_id>
+    │       └── voltage_200/
+    └── runs/                         # run records, one folder per point per seed label
+        ├── latest.lock               #   the lock of the views
         └── voltage_100/seed_1/
-            ├── run.json              #   command, seed, options, number of jobs
+            ├── run.json              #   command, seed, options, number of jobs, the generation of this run
+            ├── g4_geometry.png       #   only with -g4_vis
             └── batch/                #   each job's log, job lock, done mark and cluster submission record
 ```
 
@@ -118,15 +126,27 @@ A fingerprint is computed from these inputs, and that fingerprint is the node ID
 
 ### Parameter Table
 
-On each run, the program computes `points.json` from `config.json`: one row per scan point, listing the value of each scan axis and the node ID used for each stage. `raser status` prints this table, with each cell showing the status and node ID of that point at that stage.
+On each run, the program computes the parameter table `points.json` of the run from `config.json`: one row per scan point asked for (every cross combination in a multi-device experiment), listing the value of each scan axis and the node ID used for each stage. The table itself is stored as the node `nodes/table/<node_id>/points.json`, its node ID set by its content; `points.json` in the generation of views of the run links to it, and `<experiment>/points.json` links through `points/latest` to the one of the last whole run. `raser status` does not read this table: it counts the jobs of each slice from `config.json` and the run records in `runs/`, as [lifecycle/slices.md](lifecycle/slices.md) describes.
 
 ### Views
 
-`points/<point>/<stage>/` is a folder containing one symlink per job at that scan point, named by the job index and pointing to that job's node at that stage; `field` and `analysis` have only one node per point, so `points/<point>/field` and `points/<point>/analysis` are symlinks directly. `<experiment>/analysis` links to the `across` node of this set of points; with fewer than two points that have an `analysis` node there is no `across` node and no such link. Point names are derived from scan-axis values, such as `voltage_100`, serving as human-readable entry points; if settings change or a scan axis is added, the point name may stay the same while the node it points to updates accordingly, so parameters and results always match. Every point is named by the values of all scan axes; an experiment that scans nothing has one point, named `default`, and with a scan there is no such point.
+Each command run (`raser signal`, `raser dep` and so on) makes a new generation of views under `points/`, `points/.<seed_label>.<time>_<random>/`; once made it is never renamed or used by another run. The seed label is the same as in `runs/`: `seed_<N>`, or without `--seed` the start time with a random suffix. `points/.<seed_label>` links to the generation the seed label runs now: when the same seed label runs again it points to the new generation, and a job of the old generation that ends late (such as a late job on the cluster) finds its generation is no longer the current one and adds no link to any generation.
+
+Inside a generation, `<point>/<stage>/` is a folder containing one symlink per job at that scan point, named by the job index and pointing to that job's node at that stage; `field` and `analysis` have only one node per point, so `<point>/field` and `<point>/analysis` are symlinks directly. When more than one point has an `analysis` node, the `analysis` of the generation links to the `across` node of this set of points; with fewer than two there is no `across` node and no such link.
+
+`points/latest` links to the generation of the last whole run. Only a command that runs the whole chain (an experiment command without `until`, or `raser ana`) changes it, once every point is done; a command that stops at a stage in between (such as `raser dep` or `raser reco`) leaves it as it is. Before changing it the program checks three things under `runs/latest.lock`: the generation is still the current one of its seed label; the job nodes of every point of the table are there; for a chain with an analysis, the `analysis` of every point and (for more than one point) the `across` of all the points are done and linked. If a check fails, `points/latest` keeps pointing to the old generation. `<experiment>/points.json` and `<experiment>/analysis` are fixed symlinks read through `points/latest`, so they follow it as soon as it changes, and always show a whole generation. On a file system that cannot lock, every command that writes the views stops with an error rather than change them without the lock.
+
+When `points/latest` points to a new generation, the old one is retired: a generation without `--seed` is removed with its links, one with `--seed` stays where it is but is no longer current; no node is removed. A generation without `--seed` that never became `points/latest`, because the run is not finished or failed, is kept, so that one can see how far it got.
+
+Point names are derived from scan-axis values, such as `voltage_100`, serving as human-readable entry points; if settings change or a scan axis is added, the point name may stay the same while the node it points to updates accordingly, so parameters and results always match. Every point is named by the values of all scan axes; an experiment that scans nothing has one point, named `default`, and with a scan there is no such point.
+
+An older layout (`<experiment>/points.json` a plain file, `points/<point>/` the views themselves, `points/latest` pointing to a folder such as `seed_7`) is taken over when the next whole run publishes: `points/latest` changes first, then `<experiment>/points.json` becomes the fixed link, and last the old views under `points/` that hold only links are removed; an old folder that holds a plain file is kept and printed. If the older `<experiment>/analysis` is a real folder, the command stops with an error before any field is solved or job runs: move it away first.
+
+`runs/` holds only run records; the one exception is `runs/<point>/<seed_label>/g4_geometry.png`, written by `-g4_vis`.
 
 ### Reuse
 
-Nodes with the same fingerprint are reused regardless of which scan point or run computed them. When a scan only affects downstream settings, upstream nodes are shared across scan points. Nodes are append-only: changing a setting back points the view back to the original node without recomputation.
+Nodes with the same fingerprint are reused regardless of which scan point or run computed them. When a scan only affects downstream settings, upstream nodes are shared across scan points. Nodes are append-only: running again with a setting changed back, the new generation of views points back to the original node without recomputation.
 
 ### Locking
 

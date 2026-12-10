@@ -56,11 +56,11 @@
 | `current` | 2 | `current` 读 `field` 的偏压但不读 `readout` 电阻，两档偏压各分叉出 `1` 个节点并各自派生子种子；两档电阻共用这两个节点 |
 | `readout` 及以后 | 4 | 两档偏压乘两档电阻，各自派生独立的噪声与采样种子 |
 
-每次运行时，程序从 `config.json` 算出参数表 `points.json`：一行一个扫描点，写着各扫描轴的取值，以及每个环节用的节点号。
+每次运行时，程序从 `config.json` 算出这次运行的参数表 `points.json`：一行一个这次要的扫描点，写着各扫描轴的取值，以及每个环节用的节点号。表存成节点 `nodes/table/<节点号>/points.json`，这次运行那一代视图里的 `points.json` 链到它。
 
 ### 视图
 
-`<实验>/points/<点名>/<环节>/` 是一个文件夹，这个点的每个作业在里面有一个以作业号命名的软链接，指向这个作业在这一环节的节点；`field` 和 `analysis` 一个点只有一个节点，`points/<点名>/field`、`points/<点名>/analysis` 直接是软链接。点名按扫描轴的取值起，例如 `voltage_100`，是给人看的入口。每个点都按全部扫描轴的取值起名；不做扫描的实验只有一个点，叫 `default`，有扫描时没有这个点。改了设置或加了扫描轴，点名可能不变，指向的节点会跟着变，参数和结果始终对得上。实验复用已经就绪的共享结果（场）时，它所属一侧的视图（`field/points`）也一起更新。
+每次运行新建一代视图 `<实验>/points/<代>/`，`points/latest` 指向最近一次完整运行的那一代，规则见[架构总纲](../architecture.md#视图)。`<实验>/points/<代>/<点名>/<环节>/` 是一个文件夹，这个点的每个作业在里面有一个以作业号命名的软链接，指向这个作业在这一环节的节点；`field` 和 `analysis` 一个点只有一个节点，`<点名>/field`、`<点名>/analysis` 直接是软链接。点名按扫描轴的取值起，例如 `voltage_100`，是给人看的入口。每个点都按全部扫描轴的取值起名；不做扫描的实验只有一个点，叫 `default`，有扫描时没有这个点。改了设置或加了扫描轴，点名可能不变，指向的节点会跟着变，参数和结果始终对得上。实验复用已经就绪的共享结果（场）时，它所属一侧的视图（`field/points`）也一起更新。
 
 ### `analysis` 统计哪些作业
 
@@ -72,7 +72,7 @@
 | 统计量 | 种子、每个点的作业数、每个作业的事例数 | 合并统计 |
 | 只管画图 | `plots` | 合并统计 |
 
-点测的是什么，以最近一次运行为准。一次运行跑哪些环节由它自己的设置定（例如 `reconstruction.hits=deposit` 只跑 `deposit` 和各位置的 `reconstruction`），每个种子的作业按它自己的 `run.json` 读；环节与最近一次运行不同的作业不算进来，记在 `measured something else and is not counted` 那一行里，例如 `reconstruction.hits=signal`。`analysis` 段的设置不进 `deposit` 到 `reconstruction` 的节点，只改它再跑时这些节点全部复用。同一批事例只算一次，事例以作业最上游的环节 `deposit` 为准：读同一份沉积的两条链（例如一条画了图、一条没画）是一个作业；种子相同、测的是同一件事、事例数由同一个键给出（都是 `events_per_job`，或都是 `generated_per_job`）的几个作业，事例数少的是事例数多的开头一段，只统计事例数最多的那个（事例数按整数比较），事例数相同时取 `plots` 多的。同一个种子下不能混用两种计数方式：既有用 `events_per_job` 的作业、又有用 `generated_per_job` 的作业时，两者有重复的事例而数目不明，`raser ana` 报 `ValueError`，写明是哪个点和这样两个作业的 `deposit` 节点。`points.json` 里这个点的 `nodes` 列着的那个 `deposit` 节点是最近一次运行的，删了它这个点就算没跑完；删掉没列在那里的那个再统计，要留的是它时，先按它的计数方式把这个点重跑一遍，让 `points.json` 改列它，再删另一个。实验自己的环节里不读别的环节的不止一个时，作业没有唯一的最上游环节，`raser ana` 报 `NotImplementedError`。多位置时，上表的 `current` 到 `reconstruction` 每个位置各有一份，名字带上位置，如 `current.a`、`reconstruction.a`；它们都读同一个 `deposit` 节点，这个节点和各位置的节点合起来是一个作业，`raser ana` 按一个作业计。只改 `reconstruction` 的阈值再跑时，新阈值的各位置 `reconstruction` 节点和它们读的上游节点是一个新作业；旧阈值的那个作业不算进来，屏幕上记在 `measured something else and is not counted` 那一行里。一个点的结果写在它的 `analysis` 节点里；节点号由它统计的那些作业决定，换一组设置得到另一个节点，原来的结果留着，设置改回去时 `points/<点名>/analysis` 指回原来的节点。`raser ana` 在屏幕上写出每个点统计的事例数和各次运行的作业数，例如 `default: 200 events of seed 1: 2 jobs, seed 2: 4 jobs`；没给 `--seed` 的运行按启动时间列出；因设置不同没算进来的作业另起一行，写明个数和不同的设置，例如 `default: 2 jobs measured something else and are not counted: source=decay/Am241`；属于这次扫描另一个点的作业算在那个点里，不在这一行里。
+点测的是什么，以最近一次运行为准。一次运行跑哪些环节由它自己的设置定（例如 `reconstruction.hits=deposit` 只跑 `deposit` 和各位置的 `reconstruction`），每个种子的作业按它自己的 `run.json` 读；环节与最近一次运行不同的作业不算进来，记在 `measured something else and is not counted` 那一行里，例如 `reconstruction.hits=signal`。`analysis` 段的设置不进 `deposit` 到 `reconstruction` 的节点，只改它再跑时这些节点全部复用。同一批事例只算一次，事例以作业最上游的环节 `deposit` 为准：读同一份沉积的两条链（例如一条画了图、一条没画）是一个作业；种子相同、测的是同一件事、事例数由同一个键给出（都是 `events_per_job`，或都是 `generated_per_job`）的几个作业，事例数少的是事例数多的开头一段，只统计事例数最多的那个（事例数按整数比较），事例数相同时取 `plots` 多的。同一个种子下不能混用两种计数方式：既有用 `events_per_job` 的作业、又有用 `generated_per_job` 的作业时，两者有重复的事例而数目不明，`raser ana` 报 `ValueError`，写明是哪个点和这样两个作业的 `deposit` 节点。`points.json` 里这个点的 `nodes` 列着的那个 `deposit` 节点是最近一次运行的，删了它这个点就算没跑完；删掉没列在那里的那个再统计，要留的是它时，先按它的计数方式把这个点重跑一遍，让 `points.json` 改列它，再删另一个。实验自己的环节里不读别的环节的不止一个时，作业没有唯一的最上游环节，`raser ana` 报 `NotImplementedError`。多位置时，上表的 `current` 到 `reconstruction` 每个位置各有一份，名字带上位置，如 `current.a`、`reconstruction.a`；它们都读同一个 `deposit` 节点，这个节点和各位置的节点合起来是一个作业，`raser ana` 按一个作业计。只改 `reconstruction` 的阈值再跑时，新阈值的各位置 `reconstruction` 节点和它们读的上游节点是一个新作业；旧阈值的那个作业不算进来，屏幕上记在 `measured something else and is not counted` 那一行里。一个点的结果写在它的 `analysis` 节点里；节点号由它统计的那些作业决定，换一组设置得到另一个节点，原来的结果留着，设置改回去再跑时，新一代视图的 `<点名>/analysis` 指回原来的节点。`raser ana` 在屏幕上写出每个点统计的事例数和各次运行的作业数，例如 `default: 200 events of seed 1: 2 jobs, seed 2: 4 jobs`；没给 `--seed` 的运行按启动时间列出；因设置不同没算进来的作业另起一行，写明个数和不同的设置，例如 `default: 2 jobs measured something else and are not counted: source=decay/Am241`；属于这次扫描另一个点的作业算在那个点里，不在这一行里。
 
 ### 代码版本
 
@@ -90,7 +90,7 @@
 
 ### 查看进度
 
-`raser status [路径]` 打印 project 的参数表：各实验、各扫描点、各环节的状态和节点号。路径可以是实验文件夹、project 文件夹，或 project 的名字（按 `work/<名字>/`、`examples/<名字>/`、`./<名字>/` 的顺序找）。
+`raser status [路径]` 打印 project 各实验、各扫描点、各环节的状态和节点号。点和节点号按 `config.json` 现在要的算，作业的状态按 `runs/` 里的运行记录、完成标记、日志和锁数，不读 `points.json` 和视图。路径可以是实验文件夹、project 文件夹，或 project 的名字（按 `work/<名字>/`、`examples/<名字>/`、`./<名字>/` 的顺序找）。
 
 ```bash
 raser status work/my-PiN
@@ -128,7 +128,7 @@ raser status work/my-PiN
 ### 模块与文件分工
 
 - `src/raser/lifecycle/slices.py`：环节之间的依赖查询（谁读谁、上游的传递闭包），以及一个作业里按依赖顺序逐个运行各环节。
-- `src/raser/lifecycle/nodes.py`：节点本身：输入的规范写法与指纹（`fingerprint`、`node_of`）、基于 `numpy.random.SeedSequence` 的确定性参数树种子派生（`_derive_seed`、`job_seed`、`stage_seed`、`slice_seed`）、节点的加锁与写入（`lock`、`start`、`finish`、`found`）、视图链接（`link_view`）和参数表（`write_points`）。
+- `src/raser/lifecycle/nodes.py`：节点本身：输入的规范写法与指纹（`fingerprint`、`node_of`）、基于 `numpy.random.SeedSequence` 的确定性参数树种子派生（`_derive_seed`、`job_seed`、`stage_seed`、`slice_seed`）、节点的加锁与写入（`lock`、`start`、`finish`、`found`）、视图链接（`link`）和参数表文件（`write_points`）。
 - `src/raser/lifecycle/workflow.py`：判断哪些结果复用、哪些新算，安排扫描点之间的共用和各扫描点的运行顺序；按槽位读器件文件（包括全是参考槽位、不写顶层 `device` 的应用），核对槽位的 `direct_edep` 声明与器件文件，并在任何作业开始前对每个扫描点调用实验的 `validate`。
 - `src/raser/lifecycle/status.py`：`raser status` 子命令。
 - `src/raser/stages/chain.py`：把各环节组装成标准链。
@@ -139,7 +139,7 @@ raser status work/my-PiN
 
 | 选项 | 默认值 | 单位 | 含义 |
 | --- | --- | --- | --- |
-| `raser status [路径]` | 无 | 无 | 打印 project 的参数表：各实验、各扫描点、各环节的状态和节点号 |
+| `raser status [路径]` | 无 | 无 | 按 `config.json` 和 `runs/` 打印 project 各实验、各扫描点、各环节的状态和节点号 |
 | `--seed` | 无 | 无 | 整数随机种子，按参数树确定性派生各作业与各环节的子种子并使结果可重复 |
 | `--dry-run` | 关 | 无 | 只打印将要运行的扫描点、环节和作业状态，打印完即返回 |
 
@@ -147,16 +147,16 @@ raser status work/my-PiN
 
 ### 读写的文件
 
-结果文件都在节点里；节点之外有 `config.json`、从节点重建的 `points.json`、软链接视图和运行记录 `runs/`，记每次跑命令时的命令、种子、选项、作业数和各作业的日志，删掉不丢结果。
+结果文件都在节点里；节点之外有 `config.json`、软链接视图 `points/`（`points.json` 也是链接，表本身是节点）和运行记录 `runs/`，记每次跑命令时的命令、种子、选项、作业数和各作业的日志，删掉不丢结果。
 
 - `<实验>/config.json`：本模块只读。写全这次运行用的设置，按 `field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis` 八段分开，格式见 [实验、扫描点与种子](experiments.md)。
-- `<实验>/points.json`：参数表。每次运行时从 `config.json` 算出，一行一个扫描点，写着各扫描轴的取值和每个环节用的节点号。`raser status` 打印它。
+- `<实验>/nodes/table/<节点号>/points.json`：参数表。每次运行时从 `config.json` 算出，一行一个这次要的扫描点，写着各扫描轴的取值和每个环节用的节点号。`<实验>/points.json` 是指向 `points/latest/points.json` 的固定软链接。
 - `<实验>/nodes/<环节>/<节点号>/`：节点。内有这个环节写出的文件和 `node.json`；写到一半带 `.part` 后缀。
 - `work/<器件>/field/nodes/<节点号>/`：器件的场节点，被这块器件的各个实验引用。
 - `work/<器件>/field/points.json` 与 `work/<器件>/field/points/<点名>`：场的参数表和视图，点名按偏压、辐照注量、场模式起，规则见[场求解环节（`stages/field`）](../stages/field.md)。
-- `<实验>/points/<点名>/<环节>/<作业号>`：视图，指向这个作业在这一环节的节点的软链接；`points/<点名>/field`、`points/<点名>/analysis` 各是一个软链接。
-- `<实验>/nodes/across/<节点号>/` 与 `<实验>/analysis`：跨点节点和指向它的软链接，有 `analysis` 节点的点不到两个时没有链接。
-- `<实验>/runs/<点名>/<种子标签>/`：运行记录，`run.json` 和放各作业日志、作业锁、完成标记与集群提交记录的 `batch/`；场的运行记录在 `work/<器件>/field/runs/<点名>/`。
+- `<实验>/points/<代>/<点名>/<环节>/<作业号>`：视图，指向 `../../../../nodes/<环节>/<节点号>` 的软链接；`<点名>/field` 指向 `../../../../field/nodes/<节点号>`，`<点名>/analysis` 指向 `../../../nodes/analysis/<节点号>`。`points/latest` 和 `points/.<种子标签>` 是指向某一代的软链接；不给 `--seed` 的一代被 `points/latest` 换下时删掉，从未成为 `points/latest` 的留着。
+- `<实验>/nodes/across/<节点号>/` 与 `<实验>/analysis`：跨点节点，一代视图里的 `analysis` 指向它（`../../nodes/across/<节点号>`），`<实验>/analysis` 是指向 `points/latest/analysis` 的固定软链接；有 `analysis` 节点的点不到两个时没有。
+- `<实验>/runs/<点名>/<种子标签>/`：运行记录，`run.json` 和放各作业日志、作业锁、完成标记与集群提交记录的 `batch/`；`runs/` 里除运行记录外只有 `-g4_vis` 写出的 `g4_geometry.png`，`runs/latest.lock` 是视图锁；场的运行记录在 `work/<器件>/field/runs/<点名>/`。
 
 节点里各环节写出的数据文件，格式见 [场求解与加载（`core/field`）](../core/field.md)、[能量沉积与电离（`core/deposit`）](../core/deposit.md)、[载流子漂移与感应电流（`core/current`）](../core/current.md)、[电子学读出（`core/readout`）](../core/readout.md)、[数字化器（`core/digitizer`）](../core/digitizer.md)、[触发环节（`stages/trigger`）](../stages/trigger.md) 和 [事件重建（`core/reconstruction`）](../core/reconstruction.md)。
 

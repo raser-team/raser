@@ -741,7 +741,7 @@ def test_the_view_of_an_experiment_links_the_field_node_of_each_point_and_names_
     table = json.loads((root / "points.json").read_text())
     for voltage in (100, 300):
         point = f"voltage_{voltage}"
-        assert (root / "points" / point / "field").resolve() == fields[voltage].resolve()
+        assert (root / "points" / "latest" / point / "field").resolve() == fields[voltage].resolve()
         assert table[point]["nodes"]["field"] == fields[voltage].name
 
 

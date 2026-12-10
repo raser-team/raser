@@ -45,13 +45,15 @@ def _check_result(result, place):
                     raise ValueError(f"{place / 'result.json'}: no {prefix}collection.{name} (nor collection.error)")
 
 
-def collect(root, write=write_point, settings=None):
-    """The last stage of the chain: the result of every point of the
-    experiment in `root` whose jobs are all done, from the reconstruction
-    tables of its jobs, in the analysis node of the point,
-    nodes/analysis/<node>/, which the view of the point links to; and of
-    several points side by side in nodes/across/<node>/, which
-    <root>/analysis links to.
+def collect(root, generation, write=write_point, settings=None):
+    """The last stage of the chain: the result of every point of the run
+    whose views are in the generation `generation` and whose jobs are all
+    done, from the reconstruction tables of its jobs, in the analysis node
+    of the point, nodes/analysis/<node>/, which the view of the point in the
+    generation links to; and of several points side by side in
+    nodes/across/<node>/, which points/<generation>/analysis links to. When
+    every point of the run has its result, the generation is published:
+    points/latest links to it.
 
     The node of a point is named by the jobs it takes together: other jobs
     are another node, and a result is not written over by that of other
@@ -65,10 +67,10 @@ def collect(root, write=write_point, settings=None):
     settings of the analysis section that `write` uses; they are part of what
     names the node, so other settings are another node."""
     root = Path(root)
-    whole = complete_points(root)
+    whole = complete_points(root, generation)
     code = workflow._commit()
     done, results, done_jobs, analysed = [], [], [], []
-    for name, values, jobs, others in jobs_of_points(root):
+    for name, values, jobs, others in jobs_of_points(root, generation):
         if name not in whole:
             print(f"{root}: {name}: no analysis yet, its jobs are not all done")
             continue
@@ -83,9 +85,14 @@ def collect(root, write=write_point, settings=None):
         if settings is not None:
             inputs["settings"] = settings
         place = nodes.node_dir(root, "analysis", nodes.node_of(inputs))
-        written = nodes.found(place, inputs)
+        written, held = nodes.found(place, inputs), None
         if written is None:
-            held = cast("IO[str] | None", nodes.lock(place))
+            # Another job that ended at the same time analyses the point: this
+            # one waits for it and takes its node, so that the last one of
+            # them finds every point analysed and publishes the run.
+            held = cast("IO[str] | None", nodes.lock(place, wait=True))
+            written = nodes.found(place, inputs)
+        if written is None:
             try:
                 part = nodes.start(place, "analysis", inputs, {"code": code})
                 # too few events for a width or an efficiency is a result of the point;
@@ -103,13 +110,17 @@ def collect(root, write=write_point, settings=None):
                 if held is not None:
                     held.close()
         else:
+            if held is not None:
+                held.close()
             note = nodes.code_differs(written, code)
             if note is not None:
                 print(note)
             error = written["notes"].get("error")
             result = json.loads((place / "result.json").read_text())
             _check_result(result, place)
-        nodes.link_view(root, name, "analysis", place)
+        if not workflow.show(root, generation, [((name, "analysis"), place)]):
+            print(f"{root}: {generation} is no longer the run of its seed label: its views are left as they are")
+            return
         if "positions" in result:
             for position, part in result["positions"].items():
                 print(f"{root}: {name}.{position}: {part['collection']['events']} events of {batches(jobs)}")
@@ -123,18 +134,21 @@ def collect(root, write=write_point, settings=None):
         results.append(result)
         analysed.append(place.name)
     if len(done) > 1:
-        _across(root, done, results, done_jobs, analysed)
+        _across(root, generation, done, results, done_jobs, analysed)
+    workflow.publish_latest(root, generation, analysed=True)
 
 
-def _across(root, done, results, done_jobs, analysed):
+def _across(root, generation, done, results, done_jobs, analysed):
     """The results of several points side by side, in the node
     nodes/across/<node>/, named by the points, their scanned values and
-    their analysis nodes in the order of the table; <root>/analysis links to
-    it. The same points analysed the same way are the node that is there."""
+    their analysis nodes in the order of the table; points/<generation>/analysis
+    links to it while the generation is active. The same points analysed the
+    same way are the node that is there; a link to one of more points, by a
+    job that found more of them done, stays."""
     inputs = {"slice": "across", "points": [[name, values, node] for (name, values), node in zip(done, analysed)]}
     place = nodes.node_dir(root, "across", nodes.node_of(inputs))
     if nodes.found(place, inputs) is None:
-        held = cast("IO[str] | None", nodes.lock(place))
+        held = cast("IO[str] | None", nodes.lock(place, wait=True))
         try:
             if nodes.found(place, inputs) is None:  # written while this one waited for the lock
                 part = nodes.start(place, "across", inputs, {"code": workflow._commit()})
@@ -149,5 +163,13 @@ def _across(root, done, results, done_jobs, analysed):
         finally:
             if held is not None:
                 held.close()
-    nodes.link(root / "analysis", place)
-    print(f"{root / 'analysis'} -> {place}")
+    view = root / workflow.POINTS / generation / "analysis"
+    with workflow.views_lock(root):
+        if not workflow.generation_active(root, generation):
+            print(f"{root}: {generation} is no longer the run of its seed label: its views are left as they are")
+            return
+        there = view.resolve() if view.is_symlink() else None
+        if there is not None and len(workflow._inputs(there).get("points", [])) > len(done):
+            return
+        nodes.link(view, place)
+    print(f"{view} -> {place}")

@@ -1,6 +1,6 @@
 # 仿真链与环节入口（`stages`）
 
-`src/raser/stages/` 承接[命令行接口（`raser`）](../cli.md)分发的环节命令，以及测试、应用的整链运行。仿真链由八个环节组成，依次是 `field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis`，地位相同。每个环节本身是完整的工作流，可以单独跑，也可以从后往前拼起来跑。本包把链组装起来，为每个环节注册命令和选项，把环节命令的路径解析成实验文件夹，并把运行截到目标环节。每个环节在一组输入下算出的结果是一个节点，存在实验文件夹的 `nodes/<环节>/<节点号>/` 下，由视图 `points/<点名>/<环节>/<作业号>` 指向（`deposit` 到 `reconstruction` 每个作业一个节点，`field`、`analysis` 每个扫描点一个）；器件的场节点存在 `<器件 project>/field/nodes/<节点号>/` 下，被这块器件的各个实验共用。被测槽位与参考槽位见[实验、扫描点与种子](../lifecycle/experiments.md)。测试的被测槽位，器件 project 就是命令所在的 project，场在那里求解和查找。参考槽位和应用的被测槽位，器件 project 是这块器件自己的 project；实验不在 `examples/` 下而这块器件只有 `examples/` 里的那份时，改用 `work/<器件>/`，示例里已有的场不拿来用，示例里也不写入任何东西。节点、参数表 `points.json` 与复用交给[片与重跑](../lifecycle/slices.md)，配置与扫描点交给[实验、扫描点与种子](../lifecycle/experiments.md)，作业交给[作业与集群](../lifecycle/jobs.md)。各环节分别是[场求解环节（`stages/field`）](field.md)、[能量沉积环节（`stages/deposit`）](deposit.md)、[载流子输运与感应电流环节（`stages/current`）](current.md)、[电子学读出环节（`stages/readout`）](readout.md)、[数字化环节（`stages/digitizer`）](digitizer.md)、[触发环节（`stages/trigger`）](trigger.md)、[事件重建环节（`stages/reconstruction`）](reconstruction.md)和[统计分析环节（`stages/analysis`）](analysis.md)。
+`src/raser/stages/` 承接[命令行接口（`raser`）](../cli.md)分发的环节命令，以及测试、应用的整链运行。仿真链由八个环节组成，依次是 `field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis`，地位相同。每个环节本身是完整的工作流，可以单独跑，也可以从后往前拼起来跑。本包把链组装起来，为每个环节注册命令和选项，把环节命令的路径解析成实验文件夹，并把运行截到目标环节。每个环节在一组输入下算出的结果是一个节点，存在实验文件夹的 `nodes/<环节>/<节点号>/` 下，由视图 `points/latest/<点名>/<环节>/<作业号>` 指向（`deposit` 到 `reconstruction` 每个作业一个节点，`field`、`analysis` 每个扫描点一个）；器件的场节点存在 `<器件 project>/field/nodes/<节点号>/` 下，被这块器件的各个实验共用。被测槽位与参考槽位见[实验、扫描点与种子](../lifecycle/experiments.md)。测试的被测槽位，器件 project 就是命令所在的 project，场在那里求解和查找。参考槽位和应用的被测槽位，器件 project 是这块器件自己的 project；实验不在 `examples/` 下而这块器件只有 `examples/` 里的那份时，改用 `work/<器件>/`，示例里已有的场不拿来用，示例里也不写入任何东西。节点、参数表 `points.json` 与复用交给[片与重跑](../lifecycle/slices.md)，配置与扫描点交给[实验、扫描点与种子](../lifecycle/experiments.md)，作业交给[作业与集群](../lifecycle/jobs.md)。各环节分别是[场求解环节（`stages/field`）](field.md)、[能量沉积环节（`stages/deposit`）](deposit.md)、[载流子输运与感应电流环节（`stages/current`）](current.md)、[电子学读出环节（`stages/readout`）](readout.md)、[数字化环节（`stages/digitizer`）](digitizer.md)、[触发环节（`stages/trigger`）](trigger.md)、[事件重建环节（`stages/reconstruction`）](reconstruction.md)和[统计分析环节（`stages/analysis`）](analysis.md)。
 
 ## 行为
 
@@ -43,7 +43,7 @@ flowchart LR
 raser signal HPK-Si-PiN -s 2 --seed 1
 ```
 
-`work/` 下没有 `HPK-Si-PiN` 时，命令在示例 project `examples/HPK-Si-PiN/` 上就地运行。它先补算 `100 V` 和 `200 V` 的场，存进 `examples/HPK-Si-PiN/field/`；再在 `points/voltage_100/` 和 `points/voltage_200/` 两个扫描点上按链的顺序跑各环节，每个作业在每个环节的节点写进 `examples/HPK-Si-PiN/signal/nodes/<环节>/<节点号>/`。`200 V` 点作业 `0` 的结果：
+`work/` 下没有 `HPK-Si-PiN` 时，命令在示例 project `examples/HPK-Si-PiN/` 上就地运行。它先补算 `100 V` 和 `200 V` 的场，存进 `examples/HPK-Si-PiN/field/`；再在 `points/latest/voltage_100/` 和 `points/latest/voltage_200/` 两个扫描点上按链的顺序跑各环节，每个作业在每个环节的节点写进 `examples/HPK-Si-PiN/signal/nodes/<环节>/<节点号>/`。`200 V` 点作业 `0` 的结果：
 
 - **`deposit`**：Geant4 生成 `7359` 个事例，记录 `200` 个有效事例（`5476` 条沉积步）。
 - **`current`**：`dt = 5e-12 s`，`electrodes = ['top']`；`200` 个事例的 `charge` 形状 `(200, 1)`，`current` 形状 `(245196,)`；前 `100` 个事例画图。
@@ -161,9 +161,9 @@ raser readout examples/HPK-Si-PiN/signal
 ### 读写的文件
 
 - **`<实验>/config.json`**：这次运行用的全部设置，按八个环节分段，由环节命令读取。
-- **`<实验>/points.json`**：参数表，一行一个扫描点，写着各扫描轴的取值和每个环节用的节点号，每次运行时从 `config.json` 算出。
+- **`<实验>/points.json`**：指向 `points/latest/points.json` 的固定软链接；参数表一行一个扫描点，写着各扫描轴的取值和每个环节用的节点号，每次运行时从 `config.json` 算出，存成节点 `nodes/table/<节点号>/points.json`。
 - **`<实验>/nodes/<环节>/<节点号>/`**：一个环节节点，内有这一环节写出的文件和 `node.json`。
-- **`<实验>/points/<点名>/<环节>/<作业号>`**：指向这个作业在这一环节的节点的软链接；`points/<点名>/field`、`points/<点名>/analysis` 各是一个软链接。点名按扫描轴的取值起，例如 `voltage_100`。
+- **`<实验>/points/<代>/<点名>/<环节>/<作业号>`**：每次运行新建一代视图，其中指向这个作业在这一环节的节点的软链接；`<点名>/field`、`<点名>/analysis` 各是一个软链接。`points/latest` 指向最近一次完整运行的那一代，规则见[架构总纲](../architecture.md#视图)。点名按扫描轴的取值起，例如 `voltage_100`。
 - **`<器件 project>/field/nodes/<节点号>/`**：器件的场节点，格式见[场求解与加载（`core/field`）](../core/field.md)。
 - **`deposit` 节点的沉积文件 `deposit.h5`**：能量沉积步与电子-空穴对；记录事例数为 `0` 时仍写出，并抛出 `Ended` 结束作业。属性有 `generated_events`、`recorded_events`、`emission_probability`（没有出射分布的源为 `1.0`），以及可选的 `edep_min`、`edep_max`（$\text{MeV}$）；数据集按事例存 `event`、`count`，按沉积步存 `detector`、`x`/`y`/`z`（$\mu\text{m}$，可选起点 `x_start`/`y_start`/`z_start`）、`t`（$\text{s}$，可选 `t_fwhm`）、`e`（$\text{MeV}$）、`pairs`（对）。形状、类型和单位见[能量沉积与电离（`core/deposit`）](../core/deposit.md)。
 - **`current` 节点的电流文件 `current.h5`**：各读出电极的时域感应电流与净感应电荷；多位置实验里每个位置一个文件 `current.<位置>.h5`，放在同一个作业的节点里，某位置有沉积时才写。属性有 `electrodes`、`dt`（$\text{s}$）；数据集按事例存 `event`、`t0`（$\text{s}$）、`count`、`pairs`（对）、场漂移时另存 `sensitive_pairs`（对）与 `carriers_without_field`（个）、`charge`（$\text{C}$）、`stored`，按存储电极存 `index`，按时间箱展平存非零电流电极的 `current`（$\text{A}$）。见[载流子漂移与感应电流（`core/current`）](../core/current.md)。
@@ -172,4 +172,4 @@ raser readout examples/HPK-Si-PiN/signal
 - **`reconstruction` 节点的特征表 `reconstruction.h5`**：逐事例波形特征；多位置实验里是 `reconstruction.<位置>.h5`，有对应输入时才写。属性有 `electrodes`、`threshold`（$\text{V}$）、`amplitude_threshold`（$\text{V}$）、`fractions`、`edge`；数据集按事例存 `event`、`selected`、`cluster_size`、`cluster_center`，按事例与电极存 `traced`、`baseline`（$\text{V}$）、`noise`（$\text{V}$）、`amplitude`（$\text{V}$）、`above`、`ToA`（$\text{s}$）、`ToT`（$\text{s}$）、`CoG`（$\text{s}$）、`area`（$\text{V}\cdot\text{s}$），按事例、电极与恒比分数存 `CFD`（$\text{s}$）。见[事件重建（`core/reconstruction`）](../core/reconstruction.md)。
 - **各环节的图**：`plots > 0` 时，`deposit` 和 `current` 把图写进各自的节点。
 - **`analysis` 节点**：每个扫描点一个，内有 `result.json`、`events.h5` 和单点的图，见[统计分析环节（`stages/analysis`）](analysis.md)。
-- **`<实验>/analysis/`**：`analysis` 写出的跨点统计和趋势图。
+- **`<实验>/analysis/`**：指向 `points/latest/analysis` 的固定软链接，即最近一次完整运行的 `across` 节点里 `analysis` 写出的跨点统计和趋势图。

@@ -179,8 +179,9 @@ def test_the_logic_and_the_bound_of_a_slot_make_new_deposits(two: dict[str, Any]
     assert len(set(nodes)) == 4
 
 
-def _own_analysis(root) -> None:
-    return None
+def _own_analysis(root, generation) -> None:
+    """An analysis of nothing: the run is shown once its jobs are done."""
+    workflow.publish_latest(root, generation, analysed=False)
 
 
 class _Analysed(chain.Chain):

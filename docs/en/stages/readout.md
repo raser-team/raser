@@ -14,7 +14,7 @@ For example, running a two-bias scan on `HPK-Si-PiN` (`"voltage": [100, 200]` in
 raser signal my-PiN -s 2 --seed 1
 ```
 
-When run on `examples/HPK-Si-PiN/` directly (without modifying `config.json`), the experiment folder is `examples/HPK-Si-PiN/signal`. `HPK-Si-PiN` is a standard single-electrode planar device whose device file directly specifies `capacitance_pF = 3.44162280284` (`3.44162280284e-12 F`), with a bias of `200 V` in the device file. At the `voltage_200` point using the example amplifier chain `SantaCruz+Gali52+Termination50`, inside the node pointed to by `points/voltage_200/readout/0`, job `0`'s `readout.h5` attributes (`attrs`) are:
+When run on `examples/HPK-Si-PiN/` directly (without modifying `config.json`), the experiment folder is `examples/HPK-Si-PiN/signal`. `HPK-Si-PiN` is a standard single-electrode planar device whose device file directly specifies `capacitance_pF = 3.44162280284` (`3.44162280284e-12 F`), with a bias of `200 V` in the device file. At the `voltage_200` point using the example amplifier chain `SantaCruz+Gali52+Termination50`, inside the node pointed to by `points/latest/voltage_200/readout/0`, job `0`'s `readout.h5` attributes (`attrs`) are:
 
 - `dt = 5e-12` (in `s`)
 - `pre_window = 1.5e-08` (in `s`)
@@ -299,5 +299,5 @@ Only the keys listed below are configurable in this stage; the relative swing th
   | Dataset (`datasets`) | `voltage` | `(sum(stored * count),)`, `float64` (`gzip`-compressed) | $\text{V}$ | Bin-center output voltage flattened sequentially across events and stored channels, with `count` points per channel of an event |
 
 - **Write: `nodes/readout/<node_id>/node.json`**. Records this node's inputs along with the code version and run status.
-- **Write: `points.json` and `points/<point>/readout/<job>`**. The parameter table records the `readout` node ID used by each point; the view symlink points to that node.
+- **Write: `points.json` and `points/latest/<point>/readout/<job>`**. The parameter table records the `readout` node ID used by each point; the view symlink points to that node.
 - **Write: `<device project>/network/<node>/`** (only with `--draw network`). `network.h5`, `node.json`, and under `plots/` `network_layout.png` (and `.pdf`), `network_waveforms.png` (and `.pdf`) and, for a scan, `network_sharing.png` (and `.pdf`), plus `network_schematic.png` for a small network; `network.h5` has the attributes `dt` ($\text{s}$), `charge` ($\text{C}$), `electrodes` and `device_circuit`, the dataset `point` of shape `(points, 2)` in $\mu\text{m}$, the $(x, y)$ of each impulse, and the dataset `voltage` of shape `(points, outputs, bins)` in $\text{V}$, the output voltage of each read-out electrode at the bin centres for the impulse on each point.

@@ -84,7 +84,7 @@ When plotting several curves of the same kind in one figure: ordered curves (suc
 | Curves of the material models | `work/model/<material>/plots/` |
 | Object-only figures from `raser <stage> --draw <object>` | `plots/` inside that object's folder, such as `work/<device>/plots/` |
 
-When inspecting figures by scan point, enter through the view `<experiment>/points/<point>/<stage>/<job>/plots/`, which points to the corresponding node in the table above; `field` and `analysis` have only one node per point, with views `<experiment>/points/<point>/field/plots/` and `<experiment>/points/<point>/analysis/plots/`.
+When inspecting figures by scan point, enter through the view `<experiment>/points/latest/<point>/<stage>/<job>/plots/`, which points to the corresponding node in the table above; `field` and `analysis` have only one node per point, with views `<experiment>/points/latest/<point>/field/plots/` and `<experiment>/points/latest/<point>/analysis/plots/`.
 
 ## Figures per Stage
 

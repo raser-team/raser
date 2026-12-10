@@ -64,7 +64,7 @@ $$P(t) = \frac{2\sqrt{\ln 2}}{\sqrt{\pi}\,\text{FWHM}_t}\exp\!\left(-\frac{4\ln 
 4. **前端电路读出（`readout`）**：`readout` 环节读取 `current` 节点的 `current.h5`，组装器件等效电路与 `amplifier` 子电路链，调用 `ngspice` 求解输出电压波形并按由作业种子派生的 `readout` 噪声种子叠加频域热噪声，写入 `readout` 节点的 `readout.h5`。
 5. **数字化与触发（`digitizer`、`trigger`）**：`digitizer` 按数字化器组件（默认 `MXR608A`）的模拟带宽、采样和量化（时钟相位与孔径抖动由作业种子派生的 `digitizer` 种子抽取）把模拟波形转为量化码写入 `digitizer` 节点的 `digitizer.h5`；`trigger` 按触发条件判定记录哪些事例，将被记录事例的事例号数据集 `event`（`int64`）写入 `trigger` 节点的 `trigger.h5`；`tct` 只用示波器自身的触发，`trigger.device` 须为 `null`，写了触发设备时在读运行计划时报错，`--dry-run` 也一样，不等作业开始。
 6. **波形特征提取（`reconstruction`）**：`reconstruction` 环节读取 `digitizer.h5` 中被 `trigger.h5` 记录的事例，按 `lsb_V`、`offset_V` 把量化码换回电压（$\text{V}$），采样时刻为 `t0 + k·sampling_period`，扣除基线、翻正脉冲并提取幅度、定时量、面积与团簇特征，将找到种子的事例记为 `selected`，写入 `reconstruction` 节点的 `reconstruction.h5`；脉冲低于触发电平时 `trigger.h5` 没有事例，`reconstruction.h5` 是 `0` 行的表，这是测量结果，不是错误。
-7. **单点与位置扫描汇总（`analysis`）**：`analysis` 环节汇总每个焦点扫描点的结果，在各扫描点的 `analysis` 节点（`nodes/analysis/<节点号>/`，视图 `points/<点名>/analysis/`）写出单点 `result.json`、`events.h5` 与分布图，一个事例也没记录的点只写 `result.json`；有两个以上做完的点时，在 `<project>/tct/analysis/` 下写出跨点汇总表 `points.json`，只扫一个数值轴时再画收集效率和各 CFD 时间分辨率随它变化的趋势图 `trend.png`、`trend.pdf`。
+7. **单点与位置扫描汇总（`analysis`）**：`analysis` 环节汇总每个焦点扫描点的结果，在各扫描点的 `analysis` 节点（`nodes/analysis/<节点号>/`，视图 `points/latest/<点名>/analysis/`）写出单点 `result.json`、`events.h5` 与分布图，一个事例也没记录的点只写 `result.json`；有两个以上做完的点时，在 `<project>/tct/analysis/` 下写出跨点汇总表 `points.json`，只扫一个数值轴时再画收集效率和各 CFD 时间分辨率随它变化的趋势图 `trend.png`、`trend.pdf`。
 
 `tct` 涉及的内置常数如下表：
 
@@ -156,7 +156,7 @@ raser tct NJU-PiN
 
 ## 输出
 
-每个激光位置是一个扫描点，各环节结果和 [`signal`](signal.md) 一样存放在 `<project>/tct/` 下（见 [架构总纲](../architecture.md#结果)）：底层存放在 `<project>/tct/nodes/<环节>/<节点号>/`（内含该环节输出文件、本环节图像与 `node.json`；`deposit` 到 `reconstruction` 每个作业一个节点，`analysis` 每个扫描点一个节点），上层通过 `<project>/tct/points/<点名>/<环节>/<作业号>` 软链接视图（`points/<点名>/field`、`points/<点名>/analysis` 各是一个软链接）和 `<project>/tct/points.json` 访问，[`analysis`](../stages/analysis.md) 在各点 `analysis` 节点写出单点结果和分布图，有两个以上做完的点时在 `<project>/tct/analysis/` 下写出跨点汇总表，只扫一个数值轴时再画趋势图。器件共享场节点存放在 `<project>/field/nodes/<节点号>/` 下。
+每个激光位置是一个扫描点，各环节结果和 [`signal`](signal.md) 一样存放在 `<project>/tct/` 下（见 [架构总纲](../architecture.md#结果)）：底层存放在 `<project>/tct/nodes/<环节>/<节点号>/`（内含该环节输出文件、本环节图像与 `node.json`；`deposit` 到 `reconstruction` 每个作业一个节点，`analysis` 每个扫描点一个节点），上层通过 `<project>/tct/points/latest/<点名>/<环节>/<作业号>` 软链接视图（`points/latest/<点名>/field`、`points/latest/<点名>/analysis` 各是一个软链接）和 `<project>/tct/points.json` 访问，[`analysis`](../stages/analysis.md) 在各点 `analysis` 节点写出单点结果和分布图，有两个以上做完的点时在 `<project>/tct/analysis/` 下写出跨点汇总表，只扫一个数值轴时再画趋势图。器件共享场节点存放在 `<project>/field/nodes/<节点号>/` 下。
 
 ### 数据文件
 
@@ -168,7 +168,7 @@ raser tct NJU-PiN
 | `nodes/digitizer/<节点号>/digitizer.h5` | [`digitizer`](../stages/digitizer.md) | 数字化量化码波形：属性 `electrodes`、`sampling_period`、`lsb_V`、`offset_V`、`bits`、`pulse_edge`、`device`；数据集 `event`、`t0`、`count`、`stored`、`index`、`clipped`、`code`（`int16`） | `sampling_period`、`t0` 为 $\text{s}$，`lsb_V`、`offset_V` 为 $\text{V}$，`bits` 为位，`code` 无量纲 |
 | `nodes/trigger/<节点号>/trigger.h5` | [`trigger`](../stages/trigger.md) | 触发记录事例：数据集 `event`（`int64`，被记录事例的事例号）、`trigger_time`（触发时刻） | `event` 无量纲，`trigger_time` 为 $\text{s}$ |
 | `nodes/reconstruction/<节点号>/reconstruction.h5` | [`reconstruction`](../stages/reconstruction.md) | 重建事件特征表：属性 `electrodes`、`threshold`、`amplitude_threshold`、`fractions`、`edge`；数据集 `event`、`selected`、`cluster_size`、`cluster_center`、`cluster_seed`、`traced`、`baseline`、`noise`、`amplitude`、`above`、`ToA`、`ToT`、`CoG`、`area`、`CFD` | 电压与阈值 $\text{V}$，时间 $\text{s}$，面积 $\text{V}\cdot\text{s}$ |
-| `nodes/analysis/<节点号>/result.json`、`events.h5`（视图 `points/<点名>/analysis/`） | [`analysis`](../stages/analysis.md) | 单焦点扫描点汇总结果与 `selected` 事例特征表 | 电压 $\text{V}$，阈值 $\text{mV}$，时间 $\text{s}$，效率无量纲 |
+| `nodes/analysis/<节点号>/result.json`、`events.h5`（视图 `points/latest/<点名>/analysis/`） | [`analysis`](../stages/analysis.md) | 单焦点扫描点汇总结果与 `selected` 事例特征表 | 电压 $\text{V}$，阈值 $\text{mV}$，时间 $\text{s}$，效率无量纲 |
 | `analysis/points.json` | [`analysis`](../stages/analysis.md) | 有两个以上做完的点时写出的跨点汇总表，每点一行：扫描的键、`events`、`efficiency`、`efficiency_error`、`selected`、`energy_resolution` 与各定时量的 `sigma68`、`sigma`、`sigma_error` | 效率无量纲，时间 $\text{s}$ |
 
 ### 图像文件
