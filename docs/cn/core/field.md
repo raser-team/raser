@@ -225,7 +225,7 @@ $$\text{1D:}\quad r = \sum_{k} w_k\,\bar\rho_k, \quad W_{\text{und}} = \sum_k w_
 
 $$C_{\text{node}} = c_A\,w\,l, \qquad R_{\text{row}} = \frac{R_\square}{l}\,w\,\Bigl(1 - \frac{m}{2}\Bigr), \qquad R_{\text{grid}} = R_\square\,\frac{w_\parallel}{w_\perp}\Bigl(1 - \frac{m}{2}\Bigr) \tag{20}$$
 
-其中 $c_A = C_{\text{dep}}/(w\,l)$ 为单位面积耗尽层电容（$\text{F/m}^2$，$C_{\text{dep}}$ 为一个 RC 格点的结电容）；$w$、$l$ 为 RC 格点宽度（`p_x`）与条长（`l_y`），$\text{m}$（网格中为 `p_x`、`p_y`）；$R_\square$ 为方块电阻，$\Omega$；$m \in \{0, 1\}$ 为这对 RC 格点中位于电极下的个数（电极从 RC 格点边缘开始，离邻 RC 格点中心半个 RC 格点）；网格中 $w_\parallel$、$w_\perp$ 为沿电阻方向与垂直方向的 RC 格点宽度。电极下的 RC 格点并成一个节点；给出 `coupling` 时电极经介质耦合到层上，层在电极下连续，每个 RC 格点到电极的电容为 $\varepsilon_0\varepsilon_r w l / t$（$t$ 为 `coupling.thickness`，器件文件里以 $\mu\text{m}$ 给出，代码换成 m）。耦合与接地只取 `resistive_layer.coupling` 与 `resistive_layer.grounded`；器件文件同时写了顶层 `bias_resistance_ohm` 或 `coupling_capacitance_pF`（不为 `null`）时，`device_row` 与 `device_grid` 抛出 `ValueError`。
+其中 $c_A = C_{\text{dep}}/(w\,l)$ 为单位面积耗尽层电容（$\text{F/m}^2$，$C_{\text{dep}}$ 为一个 RC 格点的结电容）；$w$、$l$ 为 RC 格点宽度（`p_x`）与条长（`l_y`），$\text{m}$（网格中为 `p_x`、`p_y`）；$R_\square$ 为方块电阻，$\Omega$；$m \in \{0, 1\}$ 为这对 RC 格点中位于电极下的个数（电极从 RC 格点边缘开始，离邻 RC 格点中心半个 RC 格点）；网格中 $w_\parallel$、$w_\perp$ 为沿电阻方向与垂直方向的 RC 格点宽度。电极下的 RC 格点并成一个节点；给出 `coupling` 时电极经介质耦合到层上，层在电极下连续，每个 RC 格点到电极的电容为 $\varepsilon_0\varepsilon_r w l / t$（$t$ 为 `coupling.thickness`，器件文件里以 $\mu\text{m}$ 给出，代码换成 m）。耦合与接地只取 `resistive_layer.coupling` 与 `resistive_layer.grounded`；器件文件同时写了顶层 `bias_resistance_ohm` 或 `coupling_capacitance_pF`（不为 `null`）时，`device_row` 与 `device_grid` 抛出 `ValueError`。 阻性层的直流通路可经接地触点，或经直接接触该层的读出电极及其外部电路。两种通路都缺少时，构造电路会抛出 `ValueError`。
 
 方块电阻 $R_\square$ 取器件文件 `resistive_layer.sheet_resistance`，没有时由铝注入 4H-SiC 层的模型算出 [11]：
 
@@ -314,7 +314,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 | TCAD 介电常数 | Silicon `11.9`、SiliconCarbide `9.76`、Oxide `3.9`、Nitride `7.5`、Oxynitride `5.7`（介于 Oxide 与 Nitride 之间、随含氮量近似线性，取中点）、SRO `5.0`（硅富氧化物，介于 Oxide 与 Silicon 之间，按线性混合取氧化物里约含 14% 体积的硅）；Aluminum、Tungsten 为导体；Oxynitride、SRO 不是测量值 | 无 | `tcad.PERMITTIVITY`、`METALS` | 无 |
 | TCAD 电极钳位系数 | `1e20` | 无 | `set_up_weighting` 的 `Hold` | 无 |
 | TCAD 权重场收敛 | 绝对 `1e-6`、相对 `1e-6`、`20` 次 | 无 | `solve_weighting` | 无 |
-| `DEFAULT_RELATIVE_PERMITTIVITY` | `11.9` | 无 | `simple.py` 三维柱 | `relative_permittivity` |
+| `DEFAULT_RELATIVE_PERMITTIVITY` | `11.9` | 无 | `simple.py` 三维柱，取材料模型的硅相对介电常数 | `relative_permittivity` |
 | 解析场掺杂 | `1.0e12` | $\text{cm}^{-3}$ | `simple.py` | `input_doping` |
 | `VACUUM_PERMITTIVITY_F_M` | `8.8541878128e-12` | F/m | 阻性层耦合电容 | 无 |
 | 铝注入参考层 | 浓度 `1e20` $\text{cm}^{-3}$、厚 `300e-7` cm、测量温度 `300.0` K、表 `ANNEALED` | 见左 | `implanted_aluminium.py` | 无 |
@@ -364,11 +364,11 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 5. **初值**（`loop_section.initial_solver`）：先只解泊松方程，载流子取本征分布 $n = n_i e^{\psi/V_T}$、$p = n_i^2/n$，用 `initial` 的容差直流求解；再以本征浓度为初值建立式 (1)–(6) 并求解；然后删去本征载流子模型。启用辐照项时，式 (1)–(6) 先在注量为 $0$ 下求解，再把注量逐步升到目标值 $\Phi$：各缺陷的浓度参数 `N_t_irr_<缺陷>` 取 $g_{\text{int}}\Phi_k$，每步以上一步的解为初值，用 `initial` 的容差直流求解。初始步长为 $\Phi\times$ `flux_step.initial`；一步成功，步长乘 `flux_step.increase_factor`，下一步超过 $\Phi$ 时截到 $\Phi$；一步报 `"Convergence failure"`，退回上一步的解，步长乘 `flux_step.decrease_factor` 后重试；步长小于 $10^{-7}\,\Phi$ 时抛出 `RuntimeError`，写明器件名和停下时的注量。只解泊松方程、建立式 (1)–(6)（启用辐照项时在注量 $0$ 下）这两次求解不重试，升注量途中报 `"Convergence failure"` 以外的错也不重试：DEVSIM 报的错都改抛 `RuntimeError`，写明器件名、出错的是哪一次求解和 DEVSIM 的原话，提示先查掺杂（表达式与数值）和重掺杂层两侧的网格；这几处不写 `last_solvable.dd`。
 6. **零偏压**：在 $0\ \text{V}$ 求解并存盘，写 `0V.dd`、`0V.devsim`、`0V.parameters.json`，在 `node.json` 的 `solved.potential` 记 `0.0`。这一步也不重试：DEVSIM 报错或电流不平衡（第 9 步）时先在场节点目录写出出错时的状态 `last_solvable.dd`，再改抛 `RuntimeError`，写明器件名、“0 V 求解”和 DEVSIM 的原话或不平衡的各接触电流。
 7. **目标与停点**：目标偏压 $V_g$ 取 `field.voltage`，为 `null` 时取 `bias.voltage`。一个场节点对应一个目标偏压；节点里存的中间偏压文件是升压到 $V_g$ 途中的存盘点。存盘点为 $\pm k\Delta_s$（$k = 1, \dots, \lfloor |V_g|/\Delta_s\rfloor$，$\Delta_s$ = `saved_voltage_interval`），末点不足 $|V_g|$ 时补上 $V_g$；曲线点同样按 `curve_voltage_interval` 生成。正负号随 $V_g$。间隔为 `0` 时抛出 `ValueError`。
-8. **步进**：初始步长 $\Delta$ = `voltage_step.initial`，符号随 $V_g$。每步试探 $V_t = V_c + \Delta$；若 $|V_t|$ 超过最近的停点（$V_g$、下一个存盘点、下一个曲线点中绝对值最小者），把 $V_t$ 截到该停点。
+8. **步进**：初始步长 $\Delta$ = `voltage_step.initial`；若设置了 `voltage_step.maximum`，则将步长绝对值限制在该值以内。步长符号随 $V_g$。每步试探 $V_t = V_c + \Delta$；若 $|V_t|$ 超过最近的停点（$V_g$、下一个存盘点、下一个曲线点中绝对值最小者），把 $V_t$ 截到该停点。
 9. **单步求解**（`loop_solver`）：初值取上一个解，电子、空穴浓度不低于最小正规浮点数；已有两个解时电势按两点线性外推到 $V_t$。设偏压后用 `voltage_step` 的容差直流求解。求电场时，带电子和空穴连续性方程的各接触电流 $I_c = I_{n,c} + I_{p,c}$（DEVSIM 原始值，未乘 `area_factor`）须满足 $\left|\sum_c I_c\right| \le 10^{-4}\cdot\tfrac12\sum_c |I_c| + B_d$，其中 $B_d$ 为对应网格维数的电流平衡下限。任一接触电流、电流和或绝对值之和的一半为非有限值时也拒绝这一步。
 
    启用雪崩时，直流失败按第 11 步缩步，以保持原有的直流求解路径。其余偏压扫描中的直流求解若报 `"Convergence failure"`，先回到上一个收敛偏压，用该解初始化 DEVSIM 的载流子时间历史。然后在同一试探偏压 $V_t$ 用 BDF1 演化载流子，时间步依次为 $10^{-13}, 10^{-11}, 10^{-9}, 10^{-7}, 10^{-5}, 10^{-3}$ s，电势在演化期间采用完整的牛顿更新。恢复对数阻尼后，以演化结果为初值再次求解直流。保存曲线点和场文件仍要求直流收敛且电流平衡。重试期间沿用电压源的设置。伪瞬态报 DEVSIM 错误时，按原来的直流收敛失败缩步。伪瞬态成功后若直流求解出错，按第 11 步处理。
-10. **成功**（收敛且电流平衡）：$\Delta \leftarrow \Delta \times$ `increase_factor`。$V_t$ 是曲线点时记录电压、电流 $(I_n + I_p)\times$ `area_factor`（A），以及下节的电容、噪声。$V_t$ 是存盘点或 $V_g$ 时存盘，写 `<V_t>V.dd`、`<V_t>V.devsim`、`<V_t>V.parameters.json`，记入 `solved.potential`；到达 $V_g$ 即结束。
+10. **成功**（收敛且电流平衡）：$\Delta \leftarrow \Delta \times$ `increase_factor`，绝对值仍受 `voltage_step.maximum` 限制。$V_t$ 是曲线点时记录电压、电流 $(I_n + I_p)\times$ `area_factor`（A），以及下节的电容、噪声。$V_t$ 是存盘点或 $V_g$ 时存盘，写 `<V_t>V.dd`、`<V_t>V.devsim`、`<V_t>V.parameters.json`，记入 `solved.potential`；到达 $V_g$ 即结束。
 11. **失败**：单步求解出任何 DEVSIM 错误或电流不平衡时先写 `last_solvable.dd`，这一步的电压、电流和解都不记。报错信息含 `"Convergence failure"` 或 `"negative or zero value before update"`，或电流不平衡时，令 $\Delta \leftarrow (V_t - V_c)\times$ `decrease_factor` 后重试；其他 DEVSIM 错误原样抛出。$|\Delta| < 10^{-7}\ \text{V}$ 时停止：最后一次失败是电流不平衡的，抛出 `RuntimeError`，写明器件名、偏压、各接触电流、它们的和与容许值，指向 `last_solvable.dd`；否则抛出 `RuntimeError("Step size too small (less than 1e-7). Exiting loop.")`。
 12. **收尾**：在 `node.json` 写 `read`，画 IV 曲线；CV 模式画 CV 与 $1/C^2$ 曲线；打开噪声开关时画噪声曲线。
 
@@ -384,10 +384,10 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 ### 小信号电容与噪声
 
 1. **扫描中的 CV**：CV 模式（`field` 段未单独打开 IV 扫描、单点电容或权重场子任务时的整套求解）在每个曲线点先 `circuit_alter` 到该偏压，再做频率 $f$ 的交流小信号求解：
-   $$C = \frac{10^{12}}{2\pi f}\,\operatorname{Im}\frac{-I_{V1}}{V_{\text{ac}}}\times\texttt{area\_factor}\quad[\text{pF}]$$
+   $$C = \frac{10^{12}}{2\pi f}\,\operatorname{Im}\frac{-I_{V1}}{V_{\text{ac}}}\times\texttt{area\_factor}$$
 
    其中 $I_{V1}$ 为偏压电路节点 `V1` 上的交流小信号电流，复数（1D 为 $\text{A/cm}^2$，2D 为 $\text{A/cm}$，3D 为 A）；$V_{\text{ac}} =$ `ac.real` $+\,j\,$`ac.imaginary` 为复数交流激励（V）；$f$ 为频率（Hz）。$f$ 不是有限正数、或 $V_{\text{ac}}$ 不是有限的非零值时，在初值求解之前抛出 `ValueError`（`small_signal.settings`）；CV 模式检查这两项，只打开噪声开关时检查 $f$（`small_signal.frequency`）。交流求解给出的电流算不出有限的电容时抛出 `RuntimeError`（`small_signal.capacitance`，单点电容同）。
-   结果画进 CV 图；`cv.json` 由下一步的单点电容写出。
+   给出 `area_factor` 时，CV 记录比电容乘以该因子，纵轴用 pF 和 pF⁻²。省略该键时，1D 和 2D 记录比电容，单位分别为 pF/cm² 和 pF/cm，平方倒数的单位分别为 cm⁴/pF² 和 cm²/pF²；3D 仍用 pF 与 pF⁻²。结果画进 CV 图；`cv.json` 由下一步的单点电容写出。
 2. **单点电容**（`saved_point.capacitance`，单点电容子任务）：读 `<V>V.devsim`（文件名用浮点格式，如 `200.0V.devsim`；不存在时抛出 `FileNotFoundError`，列出已有文件）；频率与激励照上一步检查，在读回存点之前。`.devsim` 只存网格、模型和解，不存参数，所以存盘时把 DEVSIM 里当时的全部参数另写进 `<V>V.parameters.json`：全局参数、器件参数、各区域参数三组，值是数、字符串或布尔的都写，别的类型（回调之类）不写。读回时先设全局参数，载入器件，再设器件参数和各区域参数，然后把各区域的电子、空穴浓度截到不低于最小正规浮点数（约 $2.2\times10^{-308}\ \text{cm}^{-3}$），与升压时每一步初值的做法相同（第 9 步）：存点里低到下溢的浓度读回为 $0$，DEVSIM 不接受从 $0$ 开始的求解；截断只改动低于这个值的浓度，比器件里起作用的载流子浓度小数百个数量级；`<V>V.parameters.json` 不存在时抛出 `FileNotFoundError`，写明这个存点要重解。直流重解前，读回过程为各 HPTM 区域恢复 DEVSIM 的自定义组装回调，使陷阱电荷与复合项继续参与直流和交流求解。然后偏压电极置 $V$、其余置 $0$，用 `voltage_step` 的容差直流求解，按第 9 步检查电流平衡，平衡后再做交流求解，按上式（不乘 `area_factor`）得比电容：1D 为 $\text{pF/cm}^2$，2D 为 $\text{pF/cm}$，3D 为 pF。电流不平衡时抛出 `Unbalanced`。只有存盘点（$0\ \text{V}$、`saved_voltage_interval` 的倍数与目标偏压）有 `.devsim` 文件。
 3. **噪声**：打开噪声开关时在每个曲线点做频率 $f$ 的 DEVSIM 噪声求解（输出节点 `V1.I`），记录电路节点 `V1.I` 的网格值。
 
@@ -470,7 +470,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 - `physics_avalanche.py`：碰撞电离产生率与 SiC 陷阱辅助隧穿项。
 - `physics_irradiation.py`：辐照缺陷表、缺陷电荷、复合率与俘获率。
 - `create_mesh.py`：`DevsimMesh` 建网格、掺杂与单单元拼接；`mesh_axes`。
-- `create_parameter.py`：DEVSIM 区域常数。
+- `create_parameter.py`：设置 DEVSIM 区域常数。通用路径接受 `Silicon`、`SiliconCarbide`、`Diamond` 和 `gas`，遇到其他材料时抛出包含材料名与区域名的 `ValueError`；HEMT 路径按器件的 AlGaN 和 GaN 区域设置材料常数。
 - `model_create.py`：DEVSIM 节点、边、接触模型的封装（取自 DEVSIM）。
 - `weighting.py`：把导电节点并入电极。
 - `conductive.py`：导电判定与未耗尽体区。
@@ -490,7 +490,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 - `simple.py`：解析 toy 场。
 - `tcad.py`：TDR 场导入与其权重场求解。
 - `tdr_reader.py`、`tdr_import.py`：读 TDR 并建 DEVSIM 器件（改写自 DEVSIM LLC 的 tdr-convert 0.1.7，Apache-2.0）。
-- `devsim_draw.py`：IV/CV/噪声曲线（`draw_iv(V, I, path)`、`draw_cv(V, C, path)`、`draw_noise(V, noise, path)`，同时写 `simIV`、`simCV`、`simnoise` 的 `.root`）与 1D/2D/3D 场分布图；1D 的剖面由 `draw_profile(x, curves, ylabel, path, name, *suffixes, log=False, boundaries=(), undepleted=())` 画进 `<path>/plots`，在 `boundaries` 的各深度画灰色细虚线，把 `undepleted` 的每个 `(start, end)` 深度区间画成浅灰带并标图例 `Undepleted`；分界由 `doping_boundaries(depth, doping)` 取：相邻网格点净掺杂的绝对值相差 10 倍以上处取两点中点，相距不到 0.5 μm 的合并取平均。权重场求解时掺杂换成了常数，权重势、权重场两张图的分界取自场文件夹的 `NetDoping_0V.pkl`。
+- `devsim_draw.py`：IV/CV/噪声曲线（`draw_iv(V, I, path)`、`draw_cv(V, C, path, *, per_cm_power=0)`、`draw_noise(V, noise, path)`，同时写 `simIV`、`simCV`、`simnoise` 的 `.root`）与 1D/2D/3D 场分布图；1D 的剖面由 `draw_profile(x, curves, ylabel, path, name, *suffixes, log=False, boundaries=(), undepleted=())` 画进 `<path>/plots`，在 `boundaries` 的各深度画灰色细虚线，把 `undepleted` 的每个 `(start, end)` 深度区间画成浅灰带并标图例 `Undepleted`；分界由 `doping_boundaries(depth, doping)` 取：相邻网格点净掺杂的绝对值相差 10 倍以上处取两点中点，相距不到 0.5 μm 的合并取平均。权重场求解时掺杂换成了常数，权重势、权重场两张图的分界取自场文件夹的 `NetDoping_0V.pkl`。
 - `hemt_solver_2d_transport_v1.py`、`hemt_sweep.py`、`hemt_plots.py`：见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支)。
 
 ### 核心数据结构
@@ -554,6 +554,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 | `initial.absolute_error`, `.relative_error`, `.maximum_iterations` | `1e10`, `1e-4`, `100` | 无, 无, 次 | 初值求解 |
 | `voltage_step.absolute_error`, `.relative_error`, `.maximum_iterations` | `1e20`, `1e-4`, `100` | 无, 无, 次 | 偏压步与单点电容的直流求解 |
 | `voltage_step.initial` | `1.0` | V | 初始步长 |
+| `voltage_step.maximum` | `null` | V | 步长绝对值的上限，须为有限正数；`null` 表示无上限 |
 | `voltage_step.increase_factor`, `.decrease_factor` | `2.0`, `0.5` | 无 | 成功放大、失败缩小倍数 |
 | `flux_step.initial` | `0.01` | 无 | 初值里升注量的初始步长，占目标注量的比例 |
 | `flux_step.increase_factor`, `.decrease_factor` | `2.0`, `0.5` | 无 | 升注量一步成功放大、失败缩小的倍数 |
@@ -584,7 +585,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 | `<V>V.parameters.json`, `0V.parameters.json` | 存 `.devsim` 时 DEVSIM 里的全部参数：`global`、`device`、`regions.<区域名>` 三组，各是参数名到值的表；`.devsim` 不存参数，读回时靠它 | 各参数自己的单位 |
 | `<det_name>.dat`, `weightingfield/<det_name>.dat`, `weightingfield/weightingfield.dat`, `last_solvable.dd`, `converted.devsim` | 网格、求解权重场的网格、权重场、收敛失败前一状态、TCAD 转换结果 | cm, V |
 | `simIV<min>to<max>.root` | TTree `SicarTestIV`，分支 `voltage`、`Current` | V, A |
-| `simCV<min>to<max>.root` | TTree `SicarTestCV`，分支 `voltage`、`CAP` | V, pF |
+| `simCV<min>to<max>.root` | TTree `SicarTestCV`，分支 `voltage`、`CAP` | V，pF、pF/cm 或 pF/cm²，同 CV 图 |
 | `simnoise<min>to<max>.root` | TTree `SicarTestnoise`，分支 `voltage`、`Current` | V, — |
 
 ### 画出的图
@@ -594,7 +595,7 @@ DEVSIM 通用路径求解的 1D、2D、3D 器件，图都存进场节点目录�
 | 文件 | 内容 | 坐标单位 |
 | --- | --- | --- |
 | `plots/iv.png/.pdf` | IV 曲线：反向偏压（取绝对值）对漏电流（取绝对值），对数纵轴；比整条曲线的中位数低 6 个数量级以上的离群点（例如 pA 量级曲线上 0 V 的那一点）图上不画，`simIV` 文件里照旧保留；整条曲线都很小时照原样画；轴 `Reverse bias [V]`、`Leakage current [A]` | V, A |
-| `plots/cv.png/.pdf` | 左：电容随反向偏压，轴 `Capacitance [pF]`；右：$1/C^2$ 随反向偏压，轴 `1/C² [pF⁻²]`；横轴 `Reverse bias [V]` | V, pF, $\text{pF}^{-2}$ |
+| `plots/cv.png/.pdf` | 左：电容随反向偏压；右：$1/C^2$ 随反向偏压；纵轴单位与 CV 数值一致，横轴 `Reverse bias [V]` | V，pF、pF/cm 或 pF/cm²，以及对应的平方倒数单位 |
 | `plots/noise.png/.pdf` | 噪声电流随反向偏压，对数纵轴 `Noise current [A]` | V, A |
 | `plots/doping.png/.pdf` | 1D 施主、受主浓度沿深度，对数纵轴；轴 `Depth [μm]`、`Doping [cm⁻³]` | μm, $\text{cm}^{-3}$ |
 | `plots/potential_<V>V`, `plots/electric_field_<V>V`, `plots/trapping_rate_<V>V`（均有 `.png/.pdf`） | 1D 每档偏压的电势 `Potential [V]`、电场 `Electric field [kV/cm]`、电子（蓝）与空穴（红）俘获率同画一张，对数纵轴 `Trapping rate [s⁻¹]`；两者全为零（无辐照）时不画俘获率；DEVSIM 场的电场图用浅灰带标出未耗尽体区（图例 `Undepleted`）；`<V>` 写成最短形式（`200.0` 写作 `200`） | μm；V、kV/cm、$\text{s}^{-1}$ |

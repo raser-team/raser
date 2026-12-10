@@ -83,11 +83,11 @@ def draw_noise(V, noise, path):
     figures.save(figure, os.path.join(path, "plots"), "noise")
 
 
-def draw_cv(V, C, path):
+def draw_cv(V, C, path, *, per_cm_power=0):
     """Write the CV points as `simCV<min>to<max>.root` and draw `cv` into `<path>/plots`.
 
-    V [V] and C [pF] are lists of the same length; the figure shows C and
-    1/C^2 against |V|.
+    V [V] and C [pF/cm^per_cm_power] are lists of the same length; the figure
+    shows C and 1/C^2 against |V|.
     """
     file = ROOT.TFile(os.path.join(path, "simCV{}to{}.root".format(min(V),max(V))), "RECREATE")
     tree = ROOT.TTree("SicarTestCV", "SicarTest with impactgen")
@@ -107,12 +107,16 @@ def draw_cv(V, C, path):
     bias = np.abs(V)
     capacitance = np.asarray(C, dtype=float)
     figure, (left, right) = figures.new(1, 2)
+    unit = {0: "pF", 1: "pF/cm", 2: "pF/cm$^2$"}[per_cm_power]
+    inverse_square_unit = "pF$^{-2}$"
+    if per_cm_power:
+        inverse_square_unit = f"cm$^{{{2 * per_cm_power}}}$ {inverse_square_unit}"
     left.plot(bias, capacitance, color=figures.TOTAL, marker="o", markersize=3)
     left.set_xlabel(figures.label("Reverse bias", "V"))
-    left.set_ylabel(figures.label("Capacitance", "pF"))
+    left.set_ylabel(f"Capacitance [{unit}]")
     right.plot(bias, 1 / capacitance**2, color=figures.TOTAL, marker="o", markersize=3)
     right.set_xlabel(figures.label("Reverse bias", "V"))
-    right.set_ylabel(r"$1/C^2$ [pF$^{-2}$]")
+    right.set_ylabel(f"$1/C^2$ [{inverse_square_unit}]")
     figures.save(figure, os.path.join(path, "plots"), "cv")
 
 def doping_boundaries(depth, doping):

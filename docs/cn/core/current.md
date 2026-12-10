@@ -445,7 +445,7 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 
 ### 绘图输出
 
-`write_induced_currents(deposits_path, currents_path, my_d, my_f, plots=0, plot_path=None, detector=None, *, seed=None)` 读 `deposits_path` 的沉积文件，把电流写进 `currents_path`；`seed` 为作业种子，缺省取 `current_seed()`，并写入文件的 `seed` 属性与 `event_seed` 数据集；缺省 `plots=0` 时不画图，`plot_path` 不用给。`plots > 0` 时先删掉 `<plot_path>` 里以 `current_`、`drift_path_`、`charge_per_electrode_` 开头的旧图，再为前 `plots` 个事例在 `<plot_path>` 下生成漂移路径图、电流波形图及（条形/像素布局下的）收集电荷图，图名后接事例号 `<event>`，环节传入的 `plots` 是 `current.plots`，`plot_path` 在 `current` 自己的节点里；`write_laser_currents` 与 `write_laser_deposit_currents` 在提供 `plot_path` 时仅生成电流波形图，事例号为 `0`。
+`write_induced_currents(deposits_path, currents_path, my_d, my_f, plots=0, plot_path=None, detector=None, *, seed=None, events=None)` 把电流写进 `currents_path`，事例取自上游传入的 `events`，或在缺省时从 `deposits_path` 读取；`seed` 为作业种子，缺省取 `current_seed()`，并写入文件的 `seed` 属性与 `event_seed` 数据集；缺省 `plots=0` 时不画图，`plot_path` 不用给。`plots > 0` 时先删掉 `<plot_path>` 里以 `current_`、`drift_path_`、`charge_per_electrode_` 开头的旧图，再为前 `plots` 个事例在 `<plot_path>` 下生成漂移路径图、电流波形图及（条形/像素布局下的）收集电荷图，图名后接事例号 `<event>`，环节传入的 `plots` 是 `current.plots`，`plot_path` 在 `current` 自己的节点里；`write_laser_currents` 与 `write_laser_deposit_currents` 在提供 `plot_path` 时仅生成电流波形图，事例号为 `0`。
 
 | 文件名 | 内容 | 单位 |
 | --- | --- | --- |

@@ -68,3 +68,18 @@ def test_the_drift_takes_hatakeyama_at_four_degrees_as_the_solver(field: float) 
 
     assert coefficient(field, -1, 254.0) == pytest.approx(_hatakeyama("n", field, 4.0, 254.0), rel=1e-12)
     assert coefficient(field, +1, 254.0) == pytest.approx(_hatakeyama("p", field, 4.0, 254.0), rel=1e-12)
+
+
+def test_the_high_field_coefficient_reaches_the_real_domain_boundary() -> None:
+    material = Material("SiC")
+    solved = _solver_coefficients(1.2e8, 300.0)
+    angle = math.radians(4.0)
+    for carrier, sign, from_solver in zip(("n", "p"), (-1, 1), solved, strict=True):
+        along_c = (math.cos(angle) / _B[carrier][0]) ** 2
+        along_a = (math.sin(angle) / _B[carrier][1]) ** 2
+        saturation = _A[carrier][0] ** (along_c / (along_c + along_a)) * _A[carrier][1] ** (
+            along_a / (along_c + along_a)
+        )
+        assert material.cal_coefficient(1.2e8, sign, 300.0) == pytest.approx(saturation)
+        assert from_solver == pytest.approx(saturation)
+        assert 0.0 < material.cal_coefficient(8e7, sign, 300.0) < saturation

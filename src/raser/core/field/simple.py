@@ -10,9 +10,10 @@ import numpy as np
 
 from raser.core.model.constants import ELEMENTARY_CHARGE_C
 from raser.core.model.constants import VACUUM_PERMITTIVITY_F_PER_M
+from raser.core.model.material import RELATIVE_PERMITTIVITY
 
 EPSILON_0_F_PER_M = VACUUM_PERMITTIVITY_F_PER_M
-DEFAULT_RELATIVE_PERMITTIVITY = 11.7
+DEFAULT_RELATIVE_PERMITTIVITY = RELATIVE_PERMITTIVITY["Si"]
 
 
 @dataclass(frozen=True)

@@ -498,6 +498,7 @@ def test_current_stage_forwards_seed_to_write_induced_currents(
 ) -> None:
     node = tmp_path / "node"
     node.mkdir()
+    write_deposits(node / "deposit.h5", Deposits(1, {}, "all", None, [_event(0)]))
     kwargs = {
         "job_index": 0,
         "_node_paths": {"deposit": str(node), "current": str(node)},

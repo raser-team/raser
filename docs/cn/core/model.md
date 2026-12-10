@@ -24,7 +24,7 @@ $$\varepsilon = \varepsilon_r \varepsilon_0 \tag{1}$$
 | `"SiC"` | `9.76` | `"Das"` | `"Hatakeyama"` |
 | `"Diamond"` | `5.7` | `"Pernegger"` | `None` |
 
-相对介电常数定义在 `material.py` 的全局字典 `RELATIVE_PERMITTIVITY` 中，并在 `Material(mat_name).mat_database()` 中赋给 `self.permittivity`。在调用关系上，[device.md](device.md) 的 `Detector.capacitance`（`src/raser/core/device/build_device.py`）读取 `Material(self.material).permittivity` 估算平行板结电容；[field.md](field.md) 的 `CreateSiliconConstant`、`CreateSiliconCarbideConstant`、`CreateDiamondConstant`（`src/raser/core/field/create_parameter.py`）读取 `RELATIVE_PERMITTIVITY` 设置 DEVSIM 区域参数 `eps` 与 `Permittivity`；[field.md](field.md) 的 `capacitances`（`src/raser/core/field/solver_section.py`）读取 `Material(MyDetector.material).permittivity`，将真空介电常数下求得的权重场接触电荷换算为周期性条形电极的单位长度互容（$\text{F/cm}$）。硅的相对介电常数见文献 [1]（附录 G）。
+相对介电常数定义在 `material.py` 的全局字典 `RELATIVE_PERMITTIVITY` 中，并在 `Material(mat_name).mat_database()` 中赋给 `self.permittivity`。在调用关系上，[device.md](device.md) 的 `Detector.capacitance`（`src/raser/core/device/build_device.py`）读取 `RELATIVE_PERMITTIVITY` 估算平行板结电容；[field.md](field.md) 的 `CreateSiliconConstant`、`CreateSiliconCarbideConstant`、`CreateDiamondConstant`（`src/raser/core/field/create_parameter.py`）读取 `RELATIVE_PERMITTIVITY` 设置 DEVSIM 区域参数 `eps` 与 `Permittivity`；[field.md](field.md) 的 `capacitances`（`src/raser/core/field/solver_section.py`）读取 `Material(MyDetector.material).permittivity`，将真空介电常数下求得的权重场接触电荷换算为周期性条形电极的单位长度互容（$\text{F/cm}$）。硅的相对介电常数见文献 [1]（附录 G）。
 
 ### 迁移率
 
@@ -351,7 +351,7 @@ SRH 复合率公式见文献 [1]（第 1.5.4 节）与原始文献 [14]，Hurkx 
 
 ### 材料初始化、迁移率与碰撞电离系数计算（`material.py`, `impact_ionization.py`）
 
-1. **构造 `Material` 实例（`Material.__init__` 与 `mat_database`）**：记录 `self.mat_name = mat_name`，调用 `self.mat_database()` 按 `"Si"`、`"SiC"`、`"Diamond"` 三个 `if` 分支写入 `permittivity`、默认 `avalanche_model` 与默认 `mobility_model`。若构造参数 `mobility_model != None`，覆盖 `self.mobility_model`；若 `avalanche_model != None`，覆盖 `self.avalanche_model`。随后在 `MOBILITY` 中取键 `(mat_name, mobility_model)` 存为 `self.mobility`，没有这个键时抛出 `ValueError: Mobility model <self.mobility_model> is not defined for <self.mat_name>`；`avalanche_model` 不为 `None` 时在 `AVALANCHE_MODELS[mat_name]` 中取它存为 `self.impact_ionization`，没有时抛出 `ValueError: Avalanche model <self.avalanche_model> is not defined for <self.mat_name>`，为 `None` 时 `self.impact_ionization` 为 `None`。`mat_name` 取 `"Si"`、`"SiC"`、`"Diamond"` 之一。
+1. **构造 `Material` 实例（`Material.__init__` 与 `mat_database`）**：记录 `self.mat_name = mat_name`，调用 `self.mat_database()` 按 `"Si"`、`"SiC"`、`"Diamond"` 三个 `if` 分支写入 `permittivity`、默认 `avalanche_model` 与默认 `mobility_model`。若构造参数 `mobility_model != None`，覆盖 `self.mobility_model`；若 `avalanche_model != None`，覆盖 `self.avalanche_model`。随后在 `MOBILITY` 中取键 `(mat_name, mobility_model)` 存为 `self.mobility`，没有这个键时抛出 `ValueError: Mobility model <self.mobility_model> is not defined for <self.mat_name>`；`avalanche_model` 不为 `None` 时在 `AVALANCHE_MODELS[mat_name]` 中取它存为 `self.impact_ionization`，没有时抛出 `ValueError: Avalanche model <self.avalanche_model> is not defined for <self.mat_name>`，为 `None` 时 `self.impact_ionization` 为 `None`。`mat_name` 取 `"Si"`、`"SiC"`、`"Diamond"` 之一，其他材料会抛出包含材料名的 `ValueError`。
 2. **求取载流子迁移率（`Material.cal_mobility(temperature, input_doping, charge, electric_field)`）**：
    - 取构造时存下的 `self.mobility`。若 `electric_field < 0`，抛出 `ValueError`（`electric_field must be non-negative, got <electric_field>`）；全部模型的电场模长非负。
    - `charge > 0` 取 `"hole"`，否则取 `"electron"`，以 `value(T=temperature, N=input_doping, E=electric_field)` 求出这个载流子的 `Formula` 并返回。式子里 $t = T / 300$；`"Selberherr"`、`"Das"` 用 $|N|$ 代入式 (3)–(7)，`"Pernegger"` 不含 $N$；`"Reggiani"` 在 $N \ge 0$ 时取 $N_D = N, N_A = 0$，否则取 $N_A = -N, N_D = 0$，代入式 (8)–(10)。
@@ -361,7 +361,7 @@ SRH 复合率公式见文献 [1]（第 1.5.4 节）与原始文献 [14]，Hurkx 
    - `charges` 为 `-1`（电子）或 `+1`（空穴）：返回 `self.impact_ionization["electron"]` 或 `["hole"]` 的 `.value(E=electric_field, T=temperature)`；`charges` 为 `0` 时返回 `0.0`。
    - `"vanOverstraeten"`：式 (11)–(12)。`"Okuto"`：式 (13)，$E \le 1.0\times 10^4\ \text{V/cm}$ 时为 $0$。`"Thornber"`：`THORNBER`，式 (17)，$E = 0$ 处为 $0$。
    - `"Hatakeyama"`：`hatakeyama("electron")` 与 `hatakeyama("hole")` 的 `Formula`，在导入 `material.py` 时以缺省 `angle_deg = OFF_AXIS_DEG` 构造一次。`hatakeyama` 把 `angle_deg`（默认 `4.0` 度）转为弧度，求 `along_0001 = cos(angle)` 与 `along_1120 = sin(angle)`，按式 (14)–(15) 预算常数 `B`、`a`、`A` 与子表达式字符串 `b`；`.value(E=E, T=T)` 求式 (16)。
-   - 在缺省 $4^\circ$ 偏角下，式 (15) 的 $b(E)$ 定义于 $E \lesssim 1.16\times 10^8\ \text{V/cm}$（电子）与 $E \lesssim 9.44\times 10^7\ \text{V/cm}$（空穴）。
+   - 在缺省 $4^\circ$ 偏角下，式 (15) 的根号内项在约 $1.16\times 10^8\ \text{V/cm}$（电子）与 $9.44\times 10^7\ \text{V/cm}$（空穴）变为零。当该项小于或等于零时，漂移和场求解均取 $b=0$，使系数连续达到 $\gamma a$。这项数值处理适用于模型实数定义域的边界及其外侧。
 4. **绘制漂移速度曲线（`Material.draw_velocity(temperature, Neff)`）**：
    - 检查 `plt is None`（环境中未安装 `matplotlib`）；若为 `None`，抛出 `RuntimeError: matplotlib is required for draw_velocity`。
    - 对 `i in range(1001)`、步长 `x_step = 1000`（即 $x = 1000\,i\ \text{V/cm}$，覆盖 $0$ 至 $10^6\ \text{V/cm}$），依次计算电子漂移速度 `y_e = x * self.cal_mobility(temperature, Neff, -1, x)` 与空穴漂移速度 `y_h = x * self.cal_mobility(temperature, Neff, +1, x)`（$\text{cm/s}$）。
@@ -410,7 +410,7 @@ SRH 复合率公式见文献 [1]（第 1.5.4 节）与原始文献 [14]，Hurkx 
 
 | 键名 | 默认值 | 单位 | 含义 |
 | --- | --- | --- | --- |
-| `material` | 无（必选） | 无 | 半导体材料标识，取 `"Si"`、`"SiC"` 或 `"Diamond"`；网格区域里的 `"Silicon"`、`"SiliconCarbide"` 是 DEVSIM 区域材料名，与此键分开。其他取值下 `mat_database` 不设 `mobility_model`，构造 `Material` 时抛出 `AttributeError`。此键决定 `Material`、`RELATIVE_PERMITTIVITY`、`BAND_STRUCTURE`、`DOPANTS`、`SRH_LIFETIME` 的材料分支及缺省 `mobility_model` |
+| `material` | 无（必选） | 无 | 半导体材料标识，取 `"Si"`、`"SiC"` 或 `"Diamond"`；网格区域里的 `"Silicon"`、`"SiliconCarbide"` 是 DEVSIM 区域材料名，与此键分开。其他取值下构造 `Material` 时抛出 `ValueError`。此键决定 `Material`、`RELATIVE_PERMITTIVITY`、`BAND_STRUCTURE`、`DOPANTS`、`SRH_LIFETIME` 的材料分支及缺省 `mobility_model` |
 | `temperature` | 无（必选） | $\text{K}$ | 器件温度 $T$，传入 `Material.cal_mobility`、`Material.cal_coefficient`、`BAND_STRUCTURE`、`free_holes` 及 DEVSIM 区域参数 `"T"` |
 | `mobility_model` | 材料缺省模型 | 无 | 迁移率模型名称（`"Si"`：`"Selberherr"`、`"Reggiani"`；`"SiC"`：`"Das"`；`"Diamond"`：`"Pernegger"`），不写时取材料缺省模型；同一模型进入 DEVSIM 场求解（[field.md](field.md) 的 `CreateMobility`）与 [current.md](current.md) 的漂移与扩散，名字不认识时抛出 `ValueError` |
 | `avalanche_model`, `enable_gain` | 材料缺省模型, `False` | 无 | `has_avalanche` 为真时启用倍增。模型取器件 `Material` 的 `impact_ionization`（`"Si"`：`"vanOverstraeten"`、`"Okuto"`；`"SiC"`：`"Hatakeyama"`、`"Thornber"`；`"Diamond"`：没有，启用增益时抛 `ValueError`）；同一模型进入 DEVSIM 场求解（[field.md](field.md) 的 `physics_avalanche.py` 的 `CreateImpactGeneration`）、[field.md](field.md) 的 `_integrate_planar_gain` 与 [current.md](current.md) 的 `_build_local_gain_carriers`；`enable_gain` 还控制 `TAT_FIELD_ENHANCEMENT` |

@@ -1068,9 +1068,13 @@ def replacing(path):
         shutil.rmtree(folder)
 
 
-def write_induced_currents(deposits_path, currents_path, my_d, my_f, plots=0, plot_path=None, detector=None, *, seed=None):
-    """Drift the pairs of every event of the deposits file in the field and
-    write the currents they induce to the currents file, event by event.
+def write_induced_currents(
+    deposits_path, currents_path, my_d, my_f, plots=0, plot_path=None, detector=None,
+    *, seed=None, events=None,
+):
+    """Drift the pairs of every selected event in the field and write the
+    currents they induce, event by event. Read the deposits file when the
+    caller does not pass selected events.
 
     With `detector`, only the deposits that lie in the detector of that name
     are drifted, and an event without any of them writes no row.
@@ -1092,10 +1096,10 @@ def write_induced_currents(deposits_path, currents_path, my_d, my_f, plots=0, pl
     )
     if slice_seed is not None:
         slice_seed = as_positive_seed(slice_seed, max_value=MAX_INT64)
-    deposits = read_deposits(deposits_path)
-    if not deposits.events:
+    if events is None:
+        events = read_deposits(deposits_path).events
+    if not events:
         raise ValueError(f"{deposits_path} holds no event: there is no current to write")
-    events = deposits.events
     if detector is not None:
         events = [record for record in (deposits_in(record, detector) for record in events) if record.detector]
         if not events:

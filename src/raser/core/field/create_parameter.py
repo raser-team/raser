@@ -166,20 +166,23 @@ def create_parameter(MyDetector, device, region):
         return _initialize_hemt_materials(MyDetector, device)
 
     T = MyDetector.device_dict['temperature']
+    material = devsim.get_material(device=device, region=region)
+    if material not in {"SiliconCarbide", "Silicon", "Diamond", "gas"}:
+        raise ValueError(f"Unknown material {material!r} in region {region!r}")
     CreateGlobalConstant(T, device, region)
-    if devsim.get_material(device=device, region=region) == "SiliconCarbide":
+    if material == "SiliconCarbide":
         CreateSiliconCarbideConstant(T, device, region)
         CreateTAT(T, device, region)
-    elif devsim.get_material(device=device, region=region) == "Silicon":
+    elif material == "Silicon":
         CreateSiliconConstant(T, device, region, bandgap_narrowing=getattr(MyDetector, "bandgap_narrowing", None))
-    elif devsim.get_material(device=device, region=region) == "Diamond":
+    elif material == "Diamond":
         CreateDiamondConstant(T, device, region)
-    elif devsim.get_material(device=device, region=region) == "gas":
+    else:
         CreateGasConstant(T, device, region)
 
     # The weighting field replaces the material by gas, which has none of
     # the semiconductor's parameters: the device file's one is not set there.
-    if "parameter" in MyDetector.device_dict and devsim.get_material(device=device, region=region) != "gas":
+    if "parameter" in MyDetector.device_dict and material != "gas":
         name = MyDetector.device_dict['parameter']['name']
         if name not in devsim.get_parameter_list(device=device, region=region):
             raise ValueError(f"the device file sets parameter {name}, which region {region} does not have")

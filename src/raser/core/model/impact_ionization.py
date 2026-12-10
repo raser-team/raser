@@ -153,17 +153,20 @@ def hatakeyama(carrier, angle_deg=OFF_AXIS_DEG):
         c["a_0001"], math.pow(big_b * along_0001 / c["b_0001"], 2)
     )
     big_a = math.log(c["a_0001"] / c["a_1120"])
-    b = "B*pow(1 - pow(A, 2)*pow(B*along_1120*along_0001*E/(b_1120*b_0001), 2), 0.5)"
+    field_scale = big_a * big_b * along_1120 * along_0001 / (c["b_1120"] * c["b_0001"])
+    scaled_field = "abs(field_scale*E)"
+    radicand = "1 - pow(ifelse(scaled_field < 1, scaled_field, 1), 2)"
+    # At the boundary b tends to zero. Keep the unused square root and its
+    # derivative finite as the solver evaluates both branches of ifelse.
+    b = "B*ifelse(radicand > 0, pow(ifelse(radicand > 0, radicand, 1), 0.5), 0)"
     return Formula(
         _HATAKEYAMA,
         ["E", "T"],
         **_HATAKEYAMA_TEMPERATURE,
         a=a,
         b=b,
+        radicand=radicand,
+        scaled_field=scaled_field,
+        field_scale=field_scale,
         B=big_b,
-        A=big_a,
-        along_1120=along_1120,
-        along_0001=along_0001,
-        b_1120=c["b_1120"],
-        b_0001=c["b_0001"],
     )

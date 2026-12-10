@@ -54,6 +54,7 @@ SOLVER = {
         "relative_error": 1e-4,
         "maximum_iterations": 100,
         "initial": 1.0,
+        "maximum": None,
         "increase_factor": 2.0,
         "decrease_factor": 0.5,
     },
@@ -97,6 +98,11 @@ def _legacy_solver_parameters(configuration, *, weightfield):
     voltage_step = solver["voltage_step"]
     flux_step = solver["flux_step"]
     ac = solver["ac"]
+    maximum = voltage_step.get("maximum")
+    if maximum is not None:
+        maximum = float(maximum)
+        if not math.isfinite(maximum) or maximum <= 0:
+            raise ValueError("voltage_step.maximum must be a finite positive voltage")
     return {
         "absolute_error_Initial": float(initial["absolute_error"]),
         "relative_error_Initial": float(initial["relative_error"]),
@@ -112,6 +118,7 @@ def _legacy_solver_parameters(configuration, *, weightfield):
         "increase_factor": float(voltage_step["increase_factor"]),
         "decrease_factor": float(voltage_step["decrease_factor"]),
         "voltage_step": float(voltage_step["initial"]),
+        "voltage_step_maximum": math.inf if maximum is None else maximum,
         "flux_step_initial": float(flux_step["initial"]),
         "flux_step_increase": float(flux_step["increase_factor"]),
         "flux_step_decrease": float(flux_step["decrease_factor"]),
@@ -271,6 +278,7 @@ def build(kwargs, write=True):
     MyDevsimMesh.mesh_define(write=write)
 
     default_dimension = MyDetector.dimension
+    cv_per_cm_power = 0 if "area_factor" in MyDetector.device_dict else 3 - default_dimension
     if "irradiation" in MyDetector.device_dict and not is_wf:
         irradiation = True
     else:
@@ -520,12 +528,10 @@ def main(kwargs):
         # solve and save at 0V
         if v_goal is None:
             v_goal = float(MyDetector.device_dict['bias']['voltage'])
-        if v_goal > 0:
-            milestone_step = paras['milestone_step']
-            voltage_step = abs(paras['voltage_step'])
-        else:
-            milestone_step = -1 * paras['milestone_step']
-            voltage_step = -abs(paras['voltage_step'])
+        direction = 1 if v_goal > 0 else -1
+        milestone_step = direction * paras["milestone_step"]
+        maximum_step = paras["voltage_step_maximum"]
+        voltage_step = direction * min(abs(paras["voltage_step"]), maximum_step)
 
         step_too_small = False
         unbalanced = None
@@ -544,7 +550,7 @@ def main(kwargs):
             on_curve = bool(curve_points) and v_trial == curve_points[0]
             try:
                 loop.loop_solver(circuit_contact=bias_contact, v_trial=v_trial, area_factor=paras["area_factor"], on_curve=on_curve,)
-                voltage_step = voltage_step * paras['increase_factor']
+                voltage_step = direction * min(abs(voltage_step) * paras["increase_factor"], maximum_step)
                 if on_curve:
                     curve_points.pop(0)
                 print("=========RASER info===========\nConvergence success, voltage = {}, increased voltage step = {}\n================".format(v_trial, voltage_step))
@@ -601,7 +607,12 @@ def main(kwargs):
 
         draw_iv(V=loop.get_voltage_values(), I=loop.get_current_values(),path=path)
         if is_cv is True:
-            draw_cv(V=loop.get_voltage_values(), C=loop.get_cap_values(),path=path)
+            draw_cv(
+                V=loop.get_voltage_values(),
+                C=loop.get_cap_values(),
+                path=path,
+                per_cm_power=built.cv_per_cm_power,
+            )
         if is_noise is True:
             draw_noise(V=loop.get_voltage_values(), noise=loop.get_noise_values(),path=path,)
     T2 =time.time()

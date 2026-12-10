@@ -67,6 +67,9 @@ def resistive_row(
                 raise ValueError(f"Two contacts lie on the RC node {rc_nodes[number]}")
             node[number] = "0"
 
+    if not strips and "0" not in node:
+        raise ValueError("The resistive layer needs a DC path through a grounded contact or a directly connected readout")
+
     capacitance_f = capacitance_per_area_f_m2 * rc_node_width_m * length_m
     # from the middle of an RC node to the middle of the next one; a strip begins
     # at the edge of its first RC node, half an RC node from the middle of a neighbour
@@ -181,6 +184,9 @@ def resistive_grid(
                     if (i, j) in under:
                         raise ValueError(f"Two pads lie over the RC node {i}, {j}")
                     under[i, j] = pad
+
+    if (coupling_per_area_f_m2 is not None or not pads) and not any("0" in row for row in node):
+        raise ValueError("The resistive layer needs a DC path through a grounded contact or a directly connected readout")
 
     area_m2 = widths_m[0] * widths_m[1]
     lines = []

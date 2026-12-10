@@ -22,7 +22,7 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 - $\varepsilon_r$：半导体材料相对介电常数（无量纲），$10^{-12}$ 为 $\text{m}^2/\mu\text{m}^2$ 面积换算因子；
 - $d$：耗尽层厚度 `depletion_depth`，$\mu\text{m}$（$10^{-6}$ 为 $\text{m}/\mu\text{m}$ 长度换算因子）。
 
-面积式 (1) 与电容式 (2) 分别对应 `Detector._readout_area_um2` 与缓存属性 `Detector.capacitance`。当器件 JSON 显式给出 `capacitance_pF` 时，`Detector.capacitance` 直接返回该值；当 `det_model`（转小写后）包含 `"3d"` 时返回 `None`，3D 器件的结电容由器件文件的 `capacitance_pF` 或场求得的电容给出；其余情况按式 (2) 计算，其中耗尽层厚度 `depletion_depth` 缺省取器件厚度 `l_z`（$\mu\text{m}$）。相对介电常数 $\varepsilon_r$ 由 [model.md](model.md) 的 `Material(material).permittivity` 提供（按材料名查 `RELATIVE_PERMITTIVITY`：`"Si"` 取 `11.9`，`"SiC"` 取 `9.76`，`"Diamond"` 取 `5.7`）；表中只有这三种材料，其他材料的器件要取结电容，须在器件文件里给出 `capacitance_pF`。半导体耗尽层平行板结电容与相对介电常数见文献 [1]，真空介电常数 `EPSILON_0_F_PER_M` 取值见文献 [2]。
+面积式 (1) 与电容式 (2) 分别对应 `Detector._readout_area_um2` 与缓存属性 `Detector.capacitance`。当器件 JSON 显式给出 `capacitance_pF` 时，`Detector.capacitance` 直接返回该值；当 `det_model`（转小写后）包含 `"3d"` 时返回 `None`，3D 器件的结电容由器件文件的 `capacitance_pF` 或场求得的电容给出；其余情况按式 (2) 计算，其中耗尽层厚度 `depletion_depth` 缺省取器件厚度 `l_z`（$\mu\text{m}$）。相对介电常数 $\varepsilon_r$ 由 [model.md](model.md) 的 `RELATIVE_PERMITTIVITY[material]` 提供（按材料名查 `RELATIVE_PERMITTIVITY`：`"Si"` 取 `11.9`，`"SiC"` 取 `9.76`，`"Diamond"` 取 `5.7`）；表中只有这三种材料，其他材料的器件要取结电容，须在器件文件里给出 `capacitance_pF`。半导体耗尽层平行板结电容与相对介电常数见文献 [1]，真空介电常数 `EPSILON_0_F_PER_M` 取值见文献 [2]。
 
 ## 算法
 
@@ -88,7 +88,7 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
    - 若 `"capacitance_pF" in self.device_dict`，返回 `float(self.device_dict["capacitance_pF"])`（$\text{pF}$）。
    - 若 `"3d" in self.det_model.lower()`，返回 `None`（若 JSON 未提供 `det_model`，访问 `self.det_model` 抛出 `AttributeError`）。
    - 计算耗尽层厚度 `depletion_depth = float(self.device_dict.get("depletion_depth", self.l_z))`（$\mu\text{m}$）；若 `depletion_depth <= 0`，抛出 `ValueError`（`depletion_depth must be positive`）。
-   - 调用 `Material(self.material)` 获取 `material.permittivity`（`material` 取 `"Si"`、`"SiC"` 或 `"Diamond"`；JSON 未提供 `material`，或材料不在这三种之中时抛出 `AttributeError`），调用 `self._readout_area_um2()` 按式 (1) 计算 `area_um2`（$\mu\text{m}^2$），最终按式 (2) 返回结电容（$\text{pF}$）。
+   - 从 `RELATIVE_PERMITTIVITY` 取材料的相对介电常数；缺少相对介电常数时抛出 `ValueError`，提示为该器件提供 `capacitance_pF`。调用 `self._readout_area_um2()` 按式 (1) 计算有效读出面积，再按式 (2) 返回结电容。
 2. **附属文件定位（`Detector.file(name)`）**：
    - 计算 `path = Path(name).expanduser()`；若 `not path.is_absolute()`，将其拼接到器件 JSON 所在目录：`path = Path(self.definition_path).parent / path`。
    - 调用 `path = path.resolve()`。若 `not path.is_file()`，抛出 `FileNotFoundError`（`Cannot find <path>, named by <definition_path>`）；否则返回解析后的 `Path` 对象。缺的是 `.msh` 文件、且同目录下有同名的 `.py` 脚本（如 `3d_column_series.msh` 旁的 `3d_column_series.py`）时，报错末尾加上 ``; it is made by <脚本>: run `python <脚本>` first``（脚本路径按 shell 规则加引号），提示先运行该脚本生成网格；代码不自动运行脚本。没有同名脚本时报错不变。
@@ -139,7 +139,7 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 | --- | --- | --- | --- |
 | `det_name` | JSON 文件名词干（`path.stem`） | 无 | 探测器名称，构造时同时赋给 `det_name`、`device` |
 | `det_model` | 无（未给 `capacitance_pF` 时访问 `capacitance` 必选；下游必填） | 无 | 探测器模型标识，取 `"planar"`、`"lgad"`、`"ilgad_planar"`、`"strip"`、`"lgadstrip"`、`"pixel"`、`"lgad_pixel"`、`"lgadpixel"`、`"3D_column_series"` 之一；转小写后含 `"3d"` 时平行板电容分支返回 `None` |
-| `material` | 无（`capacitance` 平行板分支及下游必填） | 无 | 半导体材料，取 `"Si"`、`"SiC"`、`"Diamond"` 或 `"GaN"`；平行板电容分支传入 [model.md](model.md) 的 `Material(material)`，相对介电常数只有 `"Si"`、`"SiC"`、`"Diamond"` 三种；`"GaN"` 见 [`apps/hemt`](../apps/hemt.md#组件) |
+| `material` | 无（`capacitance` 平行板分支及下游必填） | 无 | 半导体材料，取 `"Si"`、`"SiC"`、`"Diamond"` 或 `"GaN"`；平行板电容分支查询 [model.md](model.md) 的 `RELATIVE_PERMITTIVITY`，相对介电常数只有 `"Si"`、`"SiC"`、`"Diamond"` 三种；`"GaN"` 见 [`apps/hemt`](../apps/hemt.md#组件) |
 | `l_x`, `l_y`, `l_z` | 无（必填） | $\mu\text{m}$ | 探测器沿 $x$、$y$、$z$ 方向的全尺寸（$z$ 为厚度方向），用于构造 `bound`、缺省电极尺寸与缺省耗尽层深度 |
 | `direct_edep` | 省略时使用常规器件 | 无 | 写为 `true` 时直接记录能量沉积，电极布局须为 `"pad"` |
 | `metal_layers` | 无（可选） | $\mu\text{m}$ | `Detector` 校验并计算每层的局部中心。原始记录保留在 `device_dict`。见 [器件组件](../components/device.md)。 |

@@ -39,7 +39,7 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
 
 上游 `deposit` 在本作业录得 $0$ 个有效事例时，`current` 随之跳过本作业。
 
-多位置实验（如 `cflm` 的 24 个 pad）按位置分别算感应电流。某个位置在本作业里没有 `detector` 等于该位置的沉积步时，这个位置直接记 $0$ 个事例；同一作业的其他位置照常计算。
+本环节从 `deposit.h5` 的 `edep_min.<槽位>`、`edep_max.<槽位>` 属性读取能量窗；设有任一边界时按槽位累加同一事例的沉积能量（MeV），仅漂移总能量大于零且落在含端点区间内的事例。省略一侧边界时不检查该侧；两侧都未设置时不过滤。无名的单器件使用 `Device`；有命名槽位时使用该槽位。某位置无合格事例时记 0 个事例，其他位置照常运行；单电流切片没有合格事例时结束依赖该切片的作业步骤。
 
 沉积文件没有标记提前结束却不含任何记录事例（例如被手动改过），或按 `detector` 过滤后没有沉积步，计算入口报错：
 
@@ -132,9 +132,9 @@ ValueError: <deposits_path> holds no deposit in the detector <detector>: there i
 ### 感应电流计算（`current.currents`）
 
 1. **校验器件**。提供器件定义时先调用 `signal_device`。器件设有 `direct_edep: true` 时抛出含器件名及 `direct_edep` 的 `ValueError`。
-2. **多位置预检**。给了位置时，读入本作业的沉积。没有任何沉积步的 `detector` 含该位置时，返回 `{"events": 0}`。
+2. **槽位筛选**。读取作业沉积，按槽位能量窗筛选事例；标准 `current` 切片使用版本 `1`，使旧的电流节点重新计算。
 3. **写出感应电流（`write_induced_currents`）**：
-   - 读入沉积；没有事例时抛出 `ValueError(f"{deposits_path} holds no event: there is no current to write")`。
+   - 传入已选事例；直接调用写入函数时可从沉积文件读取事例。空输入会抛出 `ValueError(f"{deposits_path} holds no event: there is no current to write")`。
    - 给了 `detector=position` 时，用 `deposits_in(record, detector)` 只留 `record.detector` 等于该位置的沉积步，并滤掉没有沉积步的事例；过滤后为空时抛出 `ValueError(f"{deposits_path} holds no deposit in the detector {detector}: there is no current to write")`。
    - 逐事例构造 `CalCurrent(my_d, my_f, record.pairs, positions, keep_drift_paths=(count < plots), build_histograms=False)`，由同一个 `CurrentsWriter` 经 `writer.append_sparse(sparse_event(record.event, my_current))` 追加写进同目录的临时文件夹，全部事例写完、画完才替换已有的电流文件，中途失败时它不变；`plots > 0` 时开画前先删掉 `plot_path` 里上次留下的 `current_`、`drift_path_`、`charge_per_electrode_` 开头的 `.png`、`.pdf`、`.root` 图，其他文件不动；`count < plots` 时画轨迹图、波形图，以及（`my_d.is_strip` 或 `my_d.is_pixel` 为真时的）各电极电荷图。
    - 全部事例结束后调用 `log_ends(ends, without_field)` 汇总停止原因。
@@ -143,7 +143,7 @@ ValueError: <deposits_path> holds no deposit in the detector <detector>: there i
 
 ### 源文件分工
 
-- `src/raser/stages/current.py`：`solved(my_d, kwargs)` 解析运行辐照注量、调用 `folder_of` 取场目录并构造 `DevsimField`；`currents(kwargs, position=None)` 做多位置预检、构造 `Detector`、拼出输出与绘图路径并调用 `write_induced_currents`。
+- `src/raser/stages/current.py`：`solved(my_d, kwargs)` 解析运行辐照注量、调用 `folder_of` 取场目录并构造 `DevsimField`；`currents(kwargs, position=None)` 做槽位筛选、构造 `Detector`、拼出输出与绘图路径并调用 `write_induced_currents`。
 - `src/raser/stages/chain.py`：定义按需导入 `current` 模块的入口 `_currents` 和作业开始时核对场是否就绪的 `_field`。
 - `src/raser/stages/stage_commands.py`：注册各环节命令；解析目标实验，核对实验含目标环节，设截止环节并切入实验文件夹执行。
 - `src/raser/stages/files.py`：给出本环节在当前作业下的输出文件路径。
