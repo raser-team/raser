@@ -14,7 +14,7 @@ from .ionization import pair_energy_ev
 
 TOY_MIP_PAIRS_PER_UM = {
     "Si": 80.0,
-    "SiC": 80.0,
+    "SiC": 55.0,
 }
 
 
