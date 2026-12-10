@@ -15,6 +15,7 @@ from raser.lifecycle.workflow import RUNS
 from raser.lifecycle.workflow import WORKFLOWS
 from raser.lifecycle.workflow import _outdated
 from raser.lifecycle.workflow import _points
+from raser.lifecycle.workflow import _submitted
 from raser.lifecycle.workflow import active_project_root
 from raser.lifecycle.workflow import experiment_of
 from raser.lifecycle.workflow import flat
@@ -61,11 +62,12 @@ def job_state(done: bool, running: bool, logged: bool, upstream_done: bool) -> s
     return "not started"
 
 
-def _on_cluster(folder: Path, index: int, name: str, asked: dict) -> str | None:
-    """A job submitted for slice `name` that has not run it: "submitted" while
-    the cluster holds it; when it no more does, "failed", and its record goes;
-    "uncertain" when the scheduler cannot be asked. None: never submitted."""
-    record = folder / "batch" / f"{name}_{index}.submitted"
+def _on_cluster(folder: Path, index: int, name: str, generation, asked: dict) -> str | None:
+    """A job submitted for slice `name` in `generation` that has not run it:
+    "submitted" while the cluster holds it; when it no more does, "failed",
+    and its record goes; "uncertain" when the scheduler cannot be asked.
+    None: never submitted."""
+    record = _submitted(folder, index, name, generation)
     if not record.is_file():
         return None
     job = json.loads(record.read_text())["job"]
@@ -107,7 +109,7 @@ def folder_states(workflow, folder: Path, record: dict, ready=None) -> dict[str,
             upstream = piece is None or all(done_of[j] for j in slices.upstream(workflow.slices, k))
             state = job_state(done, running, logged and not done, upstream)
             if not done and not running:
-                state = _on_cluster(folder, i, name, asked) or state
+                state = _on_cluster(folder, i, name, record.get("generation"), asked) or state
             if piece is not None and piece.shared and ready is not None and ready(piece) is None:
                 state = "waiting" if not done else state
             states.setdefault(name, {s: [] for s in STATES})[state].append(i)

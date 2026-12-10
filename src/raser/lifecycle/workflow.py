@@ -885,7 +885,7 @@ def _run_points(workflow, kwargs, todo, label, elsewhere) -> list:
                     record.pop("command", None)
                     record.pop("cwd", None)
                 names_of = names.split(",") if workflow.slices else ["job"]
-                left = _not_submitted(folder, left, names_of, record, experiment_of(folder, workflow.seeds), workflow.slices)
+                left = _not_submitted(folder, left, names_of, record.get("generation"))
             _write_record(folder, record, entry)
             if not left:
                 continue
@@ -1811,10 +1811,10 @@ def _run_one_job(workflow, kwargs, folder, index):
 
 def _of_generation(record, root, index, generation, pieces=None) -> bool:
     """Whether job `index` of the run `record` is a job of `generation`, the
-    one check of the jobs and their submission records: a run without
-    generations (register=False) has jobs of none; else the record is of
-    that run, the generation is active and its table lists the job for the
-    point of the record, job 0 for a point of shared slices only `pieces`."""
+    one check of the jobs: a run without generations (register=False) has
+    jobs of none; else the record is of that run, the generation is active
+    and its table lists the job for the point of the record, job 0 for a
+    point of shared slices only `pieces`."""
     if record.get("generation") is None:
         return generation is None
     if not (generation and generation == record["generation"] and generation_active(root, generation)):
@@ -1859,7 +1859,7 @@ def _run_one_job_in_project(workflow, kwargs, folder, index, record, root):
             seed()
         workflow.job(flat(workflow, options, None))
         _done(folder, index).touch()
-        _submitted(folder, index, "job").unlink(missing_ok=True)
+        _submitted(folder, index, "job", record.get("generation")).unlink(missing_ok=True)
         _start_again(workflow, record, folder, progress=True)
         return
     folders = _slice_folders(workflow, record, folder)
@@ -1944,14 +1944,14 @@ def _run_one_job_in_project(workflow, kwargs, folder, index, record, root):
         _done(folder, index).touch()
     now = {name for name in wanted if slices.mark(folders[name], index, name).exists()}
     print(f"{JOB_ENDED}: {','.join(wanted)}")
+    for name in now:  # its own records: those of another generation have other names
+        _submitted(folder, index, name, generation).unlink(missing_ok=True)
     # The run.json there is now: a newer command of the seed label may have
     # taken it over; its own jobs and their submission records are its own.
     current = _read(folder / "run.json")
     if not _of_generation(current, root, index, generation, workflow.slices):
         print(f"{folder}: {generation} is no longer the run there ({current.get('generation')} is): the job starts no command")
         return
-    for name in now:
-        _submitted(folder, index, name).unlink(missing_ok=True)
     _start_again(workflow, record, folder, progress=bool(now - marked))
     if generation and os.environ.get("RASER_CLUSTER_JOB"):
         # On the cluster no command waits for the jobs: the one that ends
@@ -2405,9 +2405,11 @@ def _slice_folders(workflow, record, folder) -> dict[str, Path]:
     return {name: run_folder(root, point, label) for name, point in record["held_in"].items()}
 
 
-def _submitted(folder, index, name) -> Path:
-    """The record that the slice `name` of a job was submitted to the cluster."""
-    return Path(folder) / "batch" / f"{name}_{index}.submitted"
+def _submitted(folder, index, name, generation) -> Path:
+    """The record that the slice `name` of a job was submitted to the cluster
+    for `generation`, a folder name in points/, so one part of a path."""
+    tail = "" if generation is None else f".{generation}"
+    return Path(folder) / "batch" / f"{name}_{index}{tail}.submitted"
 
 
 def _note_submitted(folder, index, names, job, generation) -> None:
@@ -2421,34 +2423,39 @@ def _note_submitted(folder, index, names, job, generation) -> None:
     for name in names:
         # Written beside it, then put in its place whole: a record is never
         # there half written, and one of an older generation is replaced.
-        path = _submitted(folder, index, name)
+        path = _submitted(folder, index, name, generation)
         part = path.with_name(f"{path.name}.{os.getpid()}.part")
         part.write_text(text)
         os.replace(part, path)
 
 
-def _not_submitted(folder, left, names, record, root, pieces) -> list[int]:
+def _not_submitted(folder, left, names, generation) -> list[int]:
     """The jobs of `left` to submit: not those already submitted for a slice
-    they would run. A record of a submission that is not of the run
-    `record` (_of_generation), as of an older generation, goes and the job
-    is submitted again. On the login node the scheduler is asked about each
+    they would run in `generation`. The command of a generation, holding
+    the folder, removes the records of the others and the old ones without
+    one: their jobs are submitted again. A record that goes while it is
+    read is of a job that ended: not submitted this time. On the login node the scheduler is asked about each
     other: one it no more holds failed, its record goes and it is submitted
     again; one it cannot be asked about stays as it is. A job on the cluster
     that starts the command again does not ask it."""
     on_cluster = bool(os.environ.get("RASER_CLUSTER_JOB"))
+    if generation is not None:
+        for path in (Path(folder) / "batch").glob("*.submitted"):
+            if not path.name.endswith(f".{generation}.submitted"):
+                print(f"{folder}: {path.name} was submitted for another run: its job is submitted again")
+                path.unlink(missing_ok=True)
     asked: dict = {}
-    kept = []
+    kept, gone = [], []
     for index in left:
-        records = [path for name in names if (path := _submitted(folder, index, name)).is_file()]
+        records = [path for name in names if (path := _submitted(folder, index, name, generation)).is_file()]
         if not records:
             kept.append(index)
             continue
-        saved = json.loads(records[0].read_text())
-        if not _of_generation(record, root, index, saved.get("generation"), pieces):
-            print(f"{folder}: job {index} ({saved['job']}) was submitted for another run: it is submitted again")
-            for path in records:
-                path.unlink(missing_ok=True)
-            kept.append(index)
+        try:
+            saved = json.loads(records[0].read_text())
+        except FileNotFoundError:
+            print(f"{folder}: job {index}: its record went while it was read; not submitted this time")
+            gone.append(index)
             continue
         if on_cluster:
             continue
@@ -2462,8 +2469,8 @@ def _not_submitted(folder, left, names, record, root, pieces) -> list[int]:
             kept.append(index)
         elif asked[job] is None:
             print(f"{folder}: job {index} ({job}): the scheduler cannot be asked; left as it is")
-    if len(kept) < len(left):
-        print(f"{folder}: jobs {sorted(set(left) - set(kept))} are submitted already")
+    if already := sorted(set(left) - set(kept) - set(gone)):
+        print(f"{folder}: jobs {already} are submitted already")
     return kept
 
 

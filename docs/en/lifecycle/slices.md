@@ -100,7 +100,7 @@ Each cell shows the status and node ID of that point at that stage. Status is fo
 
 - **`done`**: This job's result at this stage has finished writing.
 - **`running`**: Currently running.
-- **`submitted`**: Submitted to the cluster, and the scheduler confirms it is still on the cluster.
+- **`submitted`**: Submitted to the cluster (a submission record under the generation of the run record), and the scheduler confirms it is still on the cluster.
 - **`uncertain`**: Submitted, but querying the scheduler failed or timed out after `120 s`, so its state cannot be confirmed.
 - **`failed`**: Submitted but no longer found on the cluster while the result is unfinished; or a local job left a log without completing.
 - **`waiting`**: An upstream stage has not finished writing, or a required field is not ready yet.

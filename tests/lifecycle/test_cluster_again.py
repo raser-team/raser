@@ -76,10 +76,11 @@ def test_a_job_submitted_is_recorded_for_each_of_its_slices_with_its_name_on_the
     execute(TOY, _kwargs())
 
     batch = cluster["folder"] / "batch"
+    generation = json.loads((cluster["folder"] / "run.json").read_text())["generation"]
     assert cluster["submitted"] == ["0", "1"]
-    assert json.loads((batch / "second_1.submitted").read_text())["job"] == "101"
+    assert json.loads((batch / f"second_1.{generation}.submitted").read_text())["job"] == "101"
     assert sorted(path.name for path in batch.glob("*.submitted")) == [
-        "first_0.submitted", "first_1.submitted", "second_0.submitted", "second_1.submitted"
+        f"{name}_{index}.{generation}.submitted" for name in ("first", "second") for index in (0, 1)
     ]
 
 
@@ -95,7 +96,7 @@ def test_a_job_submitted_already_is_submitted_again_only_when_the_cluster_no_mor
     execute(TOY, _kwargs(seed_folder="seed_1", generation=generation))  # the command again in its generation
 
     assert cluster["submitted"] == again
-    assert (cluster["folder"] / "batch" / "first_0.submitted").exists()  # recorded anew, or kept
+    assert workflow._submitted(cluster["folder"], 0, "first", generation).exists()  # recorded anew, or kept
 
 
 def test_on_the_cluster_a_command_started_again_submits_only_what_was_never_submitted(
@@ -103,8 +104,8 @@ def test_on_the_cluster_a_command_started_again_submits_only_what_was_never_subm
 ) -> None:
     execute(TOY, _kwargs())
     generation = json.loads((cluster["folder"] / "run.json").read_text())["generation"]
-    (cluster["folder"] / "batch" / "first_1.submitted").unlink()
-    (cluster["folder"] / "batch" / "second_1.submitted").unlink()
+    workflow._submitted(cluster["folder"], 1, "first", generation).unlink()
+    workflow._submitted(cluster["folder"], 1, "second", generation).unlink()
     cluster["submitted"].clear()
     monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
     monkeypatch.setattr(scheduler, "job_alive", lambda job: pytest.fail("asked the scheduler"))
@@ -578,8 +579,9 @@ def test_a_submission_record_without_a_generation_is_of_no_generation_and_the_jo
     folder = cluster["folder"]
     execute(TOY, _kwargs())
     generation = json.loads((folder / "run.json").read_text())["generation"]
-    for path in (folder / "batch").glob("*.submitted"):
-        path.write_text(json.dumps({"job": "100", "time": "2026-11-22 04:30:00"}) + "\n")  # as written before
+    for path in (folder / "batch").glob("*.submitted"):  # as written before: no generation in the name or record
+        path.rename(path.with_name(path.name.replace(f".{generation}", "")))
+        path.with_name(path.name.replace(f".{generation}", "")).write_text(json.dumps({"job": "100", "time": "2026-11-22 04:30:00"}) + "\n")
     cluster["submitted"].clear()
     monkeypatch.setattr(scheduler, "job_alive", lambda job: True)
 
@@ -595,9 +597,11 @@ def test_on_the_cluster_a_record_of_another_generation_goes_and_the_job_is_submi
     folder = cluster["folder"]
     execute(TOY, _kwargs())
     generation = json.loads((folder / "run.json").read_text())["generation"]
+    other = ".seed_1.20261101_120000_abcdef"
     for path in (folder / "batch").glob("*.submitted"):
         record = json.loads(path.read_text())
-        path.write_text(json.dumps({**record, "generation": ".seed_1.20261101_120000_abcdef"}) + "\n")
+        path.unlink()
+        path.with_name(path.name.replace(generation, other)).write_text(json.dumps({**record, "generation": other}) + "\n")
     cluster["submitted"].clear()
     monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
     monkeypatch.setattr(scheduler, "job_alive", lambda job: pytest.fail("asked the scheduler"))
@@ -681,3 +685,58 @@ def test_a_job_is_of_a_generation_only_when_its_record_and_the_generation_agree(
     assert workflow._of_generation(record, tmp_path / "toy", 0, None, TOY.slices) is False
     execute(TOY, _kwargs(jobs=1, _argv=["-b", "toy", "-s", "1", "--seed", "1"]))
     assert workflow._of_generation(record, tmp_path / "toy", 0, generation, TOY.slices) is False
+
+
+def test_a_newer_generation_submitted_between_the_check_and_the_removal_of_an_older_job_keeps_its_records(
+    cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = cluster["folder"]
+    monkeypatch.setattr(scheduler, "job_alive", lambda job: True)
+    execute(TOY, _kwargs(until="first"))  # its jobs run the first slice only
+    older = json.loads((folder / "run.json").read_text())["generation"]
+    newer: dict[str, Any] = {}
+    unlink = Path.unlink
+
+    def switched_first(path: Path, *args: Any, **kwargs: Any) -> None:
+        # the job of the older generation removes its first record: the same command again just before
+        if path.name.endswith(".submitted") and not newer:
+            newer["records"] = {}
+            execute(TOY, _kwargs())
+            newer.update(generation=json.loads((folder / "run.json").read_text())["generation"], records=_records(folder))
+        unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", switched_first)
+    workflow._run_job(TOY, {"job_dir": str(folder), "job_index": 0, "job_slices": "first", "generation": older})
+
+    assert newer["generation"] != older and len(newer["records"]) == 4  # the whole chain, jobs 0 and 1
+    assert _records(folder) == newer["records"]
+
+
+def test_a_record_that_goes_while_the_command_reads_it_is_not_submitted_and_the_others_are_looked_at(
+    cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = cluster["folder"]
+    execute(TOY, _kwargs())
+    generation = json.loads((folder / "run.json").read_text())["generation"]
+    for path in (folder / "batch").glob("*.submitted"):  # job 1 was never submitted
+        if path.name.split(".")[0].endswith("_1"):
+            path.unlink()
+    cluster["submitted"].clear()
+    monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
+    read_text = Path.read_text
+    gone: list[str] = []
+
+    def removed_first(path: Path, *args: Any, **kwargs: Any) -> str:
+        # job 0 ends, or raser status finds it failed, between the listing and the reading
+        if path.name.endswith(".submitted") and not gone:
+            gone.append(path.name)
+            path.unlink()
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", removed_first)
+    execute(TOY, _kwargs(seed_folder="seed_1", generation=generation))
+
+    assert gone == [f"first_0.{generation}.submitted"]
+    assert "job 0: its record went while it was read; not submitted this time" in capsys.readouterr().out
+    assert cluster["submitted"] == ["1"]  # job 1, never submitted, still is
+
