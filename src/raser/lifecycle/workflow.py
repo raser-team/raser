@@ -36,6 +36,8 @@ from raser.supports.paths import project_root_context
 
 
 WORKFLOWS: dict = {}  # the workflows that have a command, by name
+# The sections of a config.json written in sections, in the order it holds them.
+SECTIONS = ("field", "deposit", "current", "readout", "digitizer", "trigger", "reconstruction", "analysis")
 
 
 class Running(SystemExit):
@@ -180,6 +182,10 @@ class Workflow:
     # Settings only this experiment has, beside those of its stages: its
     # config.json writes them like the others, and one missing is told.
     own_keys: tuple = ()
+    # Settings a config.json may leave out: one left out is not there at all,
+    # which is not null, so that a page may give the two different meanings.
+    # A written config.json holds one when it is there, null too.
+    optional: tuple = ()
     # The slots that only record the energy deposited in them, Slot.direct_edep:
     # the device file of each says "direct_edep": true, and only theirs do.
     direct_edep: frozenset = frozenset()
@@ -1383,7 +1389,7 @@ def _points(workflow, kwargs, config, given, overlay_scan=None) -> tuple[dict, d
     if workflow.sections:
         # every setting is there, None where nothing sets it, as config.json holds them:
         # the first command and the ones after it read the same
-        fixed = {**dict.fromkeys(workflow.keys), **fixed}
+        fixed = {**dict.fromkeys(key for key in workflow.keys if key not in workflow.optional), **fixed}
     # Of a group of keys of which one is given, the highest layer that gives
     # one decides; the others of the group from the layers below are left out.
     top_layer = "the command line" if overlay_scan is None else "the overlay"
@@ -2182,7 +2188,10 @@ def read_config(workflow, root) -> dict:
     an experiment written in sections, its settings as "set": address ->
     value, and as "scan": address -> values those of the sections that are
     scanned (Workflow.scanned) whose value is a list. A setting that is not
-    there is null; nothing but its settings is in a section. A slot may hold an object: its
+    there is null, but for an optional one (Workflow.optional), which is
+    then not there; nothing but its settings is in a section. A section of
+    SECTIONS in which the experiment has no setting, no key and no slot, is
+    an empty object or left out. A slot may hold an object: its
     "name" is the component, its other keys are keys inside the file."""
     raw = _read(Path(root) / "config.json")
     if not raw:
@@ -2195,12 +2204,20 @@ def read_config(workflow, root) -> dict:
                 "upstream stages that do not read a scan share their node automatically, and branched stages draw independent seeds"
             )
         return raw
-    known = {"workflow", "device", "names", *workflow.sections}
+    sections = tuple(dict.fromkeys((*SECTIONS, *workflow.sections)))
+    known = {"workflow", "device", "names", *sections}
     if unknown := sorted(set(raw) - known):
         raise ValueError(
             f"{path}: no {', '.join(unknown)} in a config.json; it holds workflow, device, the sections "
-            f"{', '.join(workflow.sections)} and names"
+            f"{', '.join(sections)} and names"
         )
+    configured = {address.split(".", 1)[0] for address in (*workflow.keys, *workflow.slots)}
+    for section in sections:
+        if section not in configured and section in raw and raw[section] != {}:
+            raise ValueError(
+                f"{path}: {workflow.name} has no settings for {section}; "
+                f"{section} in config.json must be an empty object {{}}"
+            )
     settings: dict = {}
     scan: dict = {}
 
@@ -2235,8 +2252,8 @@ def read_config(workflow, root) -> dict:
             "config.json, like the settings of its stages"
         )
     # A setting that is not written is null: the stage that needs a value of it tells.
-    settings = {**{key: None for key in workflow.keys if key not in scan}, **settings}
-    return {**{key: raw[key] for key in raw if key not in workflow.sections}, "set": settings, "scan": scan}
+    settings = {**{key: None for key in workflow.keys if key not in scan and key not in workflow.optional}, **settings}
+    return {**{key: raw[key] for key in raw if key not in sections}, "set": settings, "scan": scan}
 
 
 def _inside_slot(workflow, key) -> bool:
@@ -2247,18 +2264,22 @@ def _inside_slot(workflow, key) -> bool:
 
 def written_config(workflow, config) -> dict:
     """`config` as config.json holds it: for an experiment written in
-    sections, each section with every setting of it, null where none is
-    set and the list of its values where it is scanned; a key inside the
-    file of a slot is in the object of the slot, beside its name."""
+    sections, every section of SECTIONS in that order, each with every
+    setting of it, null where none is set and the list of its values where
+    it is scanned, an empty object where the experiment has none; an
+    optional setting only when it is there. A key inside the file of a slot
+    is in the object of the slot, beside its name."""
     if not workflow.sections:
         return config
     values = {**config.get("set", {}), **config.get("scan", {})}
     out = {key: config[key] for key in ("workflow", "device") if key in config}
-    for section in workflow.sections:
+    for section in dict.fromkeys((*SECTIONS, *workflow.sections)):
         out[section] = {
             key.split(".", 1)[1]: values.get(key)
             for key in workflow.keys
-            if key.startswith(section + ".") and not _inside_slot(workflow, key)
+            if key.startswith(section + ".")
+            and not _inside_slot(workflow, key)
+            and (key in values or key not in workflow.optional)
         }
     for address, value in values.items():
         inside = _inside_slot(workflow, address)
