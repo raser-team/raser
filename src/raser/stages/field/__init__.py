@@ -151,21 +151,22 @@ def find(settings, device):
         # "field" in its file, does not say which it was solved with.
         if settings["imported"] is None and "field" not in read["keys"]:
             continue
-        # A DEVSIM node solved before the solve took its mobility or bandgap
-        # narrowing from the device does not say which models it used;
-        # the HEMT solve has its own transport and reads neither.
-        if (
-            settings["imported"] is None
-            and my_d.device_dict.get("hemt_physics", {}).get("transport_model") != "drift_diffusion_v1"
-            and (
-                "mobility_model" not in read["attributes"]
-                or "bandgap_narrowing" not in read["attributes"]
-            )
-        ):
+        if settings["imported"] is None and not _models_recorded(read, device):
             continue
         if not changed(read, my_d):
             return path.parent
     return None
+
+
+def _models_recorded(read, device):
+    """Whether a solved node says which mobility and bandgap narrowing models
+    it was solved with: a DEVSIM node solved before the solve took them from
+    the device does not. The HEMT solve has its own transport and reads
+    neither."""
+    if device.get("hemt_physics", {}).get("transport_model") == "drift_diffusion_v1":
+        return True
+    attributes = read.get("attributes", {})
+    return "mobility_model" in attributes and "bandgap_narrowing" in attributes
 
 
 def _raw_bgn_name(device):
@@ -341,12 +342,6 @@ def _complete_import(kwargs):
     print(f"{kwargs['_run_path']}: the weighting field of {kwargs['input']} at {bias} V")
 
 
-def _own_solver(kwargs):
-    """Whether the device is solved by its own transport solver, a HEMT."""
-    physics = kwargs["_files"]["device"].get("hemt_physics", {})
-    return physics.get("transport_model") == "drift_diffusion_v1"
-
-
 def _empty_devsim():
     """devsim holds one device: emptied for the next part, with the linear
     solver it chose when it was loaded, which emptying forgets. With MKL that
@@ -403,7 +398,7 @@ def solve(kwargs):
             nodes.finish(part)
         elif kwargs["input"] is not None and not _weighting_written(folder, device, asked["voltage"]):
             _complete_import({**kwargs, "_run_path": str(folder)})
-        elif kwargs["input"] is not None or _own_solver(kwargs):
+        elif kwargs["input"] is not None:
             print(f"{folder}: already solved")
         else:
             _parts({**kwargs, "_run_path": str(folder)})
@@ -424,24 +419,6 @@ def _parts(kwargs):
     taken from a TCAD file."""
     if kwargs["input"] is not None:
         return _import(kwargs)
-    # Temporary: the HEMT solver is outside this command for now and is only
-    # passed through here; this goes when it is taken into the field solve.
-    if _own_solver(kwargs):
-        dropped = [
-            option
-            for option, asked in (
-                ("-cv", kwargs["cv"] is not None),
-                ("-wf", kwargs["wf"]),
-                ("-noise", kwargs["noise"]),
-            )
-            if asked
-        ]
-        print(
-            f"{kwargs['det_name']} is solved by its own transport solver: only its"
-            " DC sweep is run, without CV, weighting field or noise"
-            + (f"; {' '.join(dropped)} dropped" if dropped else "")
-        )
-        return _ramp_or_weighting({**kwargs, "noise": False}, cv=False, wf=False)
     if kwargs["umf"]:
         # Loading it makes UMFPACK the linear solver of devsim in this process,
         # where devsim would have taken MKL; without MKL devsim loads it itself.
@@ -496,16 +473,8 @@ def outdated(old, record):
         if my_d.bandgap_narrowing != old_d.bandgap_narrowing:
             return "another bandgap_narrowing"
         return None  # nothing was solved yet
-    is_hemt = my_d.device_dict.get("hemt_physics", {}).get("transport_model") == "drift_diffusion_v1"
     is_imported = record.get("settings", {}).get("imported") is not None
-    if (
-        not is_hemt
-        and not is_imported
-        and (
-            "mobility_model" not in old["read"].get("attributes", {})
-            or "bandgap_narrowing" not in old["read"].get("attributes", {})
-        )
-    ):
+    if not is_imported and not _models_recorded(old["read"], device):
         return "the field was solved before mobility_model or bandgap_narrowing was recorded"
     differing = changed(old["read"], my_d)
     return "the device has another " + ", ".join(differing) if differing else None

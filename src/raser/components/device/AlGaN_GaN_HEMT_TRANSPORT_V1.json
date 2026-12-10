@@ -205,11 +205,7 @@
     "transport_v1": {
       "mu_n_gan_cm2_Vs": 1000.0,
       "mu_n_algan_cm2_Vs": 300.0,
-      "drain_bias_V": 0.05,
       "drain_ramp_steps": 5,
-      "gate_start_V": -3.0,
-      "gate_stop_V": 1.0,
-      "gate_step_V": 0.25,
       "gate_ramp_steps": 20,
       "polarization_ramp_steps": 20,
       "absolute_error": 1e-12,

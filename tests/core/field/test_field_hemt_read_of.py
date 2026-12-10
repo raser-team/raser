@@ -15,6 +15,8 @@ pytestmark = pytest.mark.devsim
 
 DEVICE = "AlGaN_GaN_HEMT_TRANSPORT_V1"
 SETTINGS = {"voltage": 0.0, "irradiation_flux": 0.0, "mode": "full"}
+# The transfer sweep `raser hemt` gives the field, in V.
+SWEEP = {"drain_bias": 0.05, "gate_start": -3.0, "gate_stop": 1.0, "gate_step": 0.25}
 
 
 def _kwargs(device: str, **more) -> dict:
@@ -25,6 +27,7 @@ def _kwargs(device: str, **more) -> dict:
         "noise": False,
         "irradiation_flux": None,
         "bias": None,
+        "own": SWEEP,
         **more,
     }
 
@@ -34,19 +37,6 @@ def _node_number(device_dict: dict) -> str:
     return node_of(
         {"settings": SETTINGS, "read": solver_section.read_of(kwargs)["read"]}
     )
-
-
-def test_a_different_gate_start_voltage_gives_a_different_node(
-    tmp_path, monkeypatch
-) -> None:
-    monkeypatch.chdir(tmp_path)
-    before = copy.deepcopy(device_json(DEVICE))
-    after = copy.deepcopy(device_json(DEVICE))
-
-    # gate_start_V is where the transfer sweep starts, so the solved field is another one.
-    after["hemt_physics"]["transport_v1"]["gate_start_V"] = -6.0
-
-    assert _node_number(after) != _node_number(before)
 
 
 def test_a_different_al_mole_fraction_gives_a_different_node(
@@ -123,9 +113,6 @@ def test_the_hemt_solve_records_its_node_and_writes_outputs(
             "drain_ramp_steps": 1,
             "gate_ramp_steps": 1,
             "polarization_ramp_steps": 1,
-            "gate_start_V": -0.5,
-            "gate_stop_V": 0.5,
-            "gate_step_V": 0.5,
         }
     )
     monkeypatch.setattr(
@@ -135,7 +122,14 @@ def test_the_hemt_solve_records_its_node_and_writes_outputs(
         hemt_solver_2d_transport_v1, "_contact_current", lambda device, contact: 1e-3
     )
 
-    kwargs = _kwargs(DEVICE, _files={"device": device}, _field_directory=str(tmp_path))
+    sweep = {"drain_bias": 0.05, "gate_start": -0.5, "gate_stop": 0.5, "gate_step": 0.5}
+    kwargs = _kwargs(
+        DEVICE,
+        bias=0.0,
+        own=sweep,
+        _files={"device": device},
+        _field_directory=str(tmp_path),
+    )
     try:
         summary = solver_section.main(kwargs)
     finally:
@@ -147,7 +141,7 @@ def test_the_hemt_solve_records_its_node_and_writes_outputs(
     assert summary["status"] == "COMPLETED_EXPLORATORY_TRANSPORT_SWEEP"
     record = json.loads((tmp_path / "node.json").read_text(encoding="utf-8"))
     assert list(record["axes"]) == ["z", "x"]
-    assert "solved" not in record
+    assert record["solved"] == {"potential": [0.0]}
     assert "frequency" not in record["read"]["keys"]
     assert record["read"]["keys"]["parameter"] == ["absent"]
     assert (tmp_path / "HEMT_TRANSPORT_IdVg.csv").is_file()
