@@ -134,14 +134,25 @@ def collect(root, generation, write=write_point, settings=None):
         results.append(result)
         analysed.append(place.name)
     if len(done) > 1:
-        _across(root, generation, done, results, done_jobs, analysed)
+
+        def side_by_side(part):
+            found = sorted({position for result in results for position in result.get("positions", {})})
+            if not found:
+                write_points(done, results, part)
+                write_signals(done, done_jobs, part)
+            for position in found:
+                write_points(done, [result["positions"][position] for result in results], part / position)
+                write_signals(done, done_jobs, part / position, position=position)
+
+        link_across(root, generation, done, analysed, side_by_side)
     workflow.publish_latest(root, generation, analysed=True)
 
 
-def _across(root, generation, done, results, done_jobs, analysed):
-    """The results of several points side by side, in the node
-    nodes/across/<node>/, named by the points, their scanned values and
-    their analysis nodes in the order of the table; points/<generation>/analysis
+def link_across(root, generation, done, analysed, write):
+    """The results of the points `done`, (name, scanned values) in the order
+    of the table, side by side in the node nodes/across/<node>/, named by
+    the points, their scanned values and their analysis nodes `analysed`;
+    `write(folder)` writes them into the node. points/<generation>/analysis
     links to it while the generation is active. The same points analysed the
     same way are the node that is there; a link to one of more points, by a
     job that found more of them done, stays."""
@@ -152,13 +163,7 @@ def _across(root, generation, done, results, done_jobs, analysed):
         try:
             if nodes.found(place, inputs) is None:  # written while this one waited for the lock
                 part = nodes.start(place, "across", inputs, {"code": workflow._commit()})
-                found = sorted({position for result in results for position in result.get("positions", {})})
-                if not found:
-                    write_points(done, results, part)
-                    write_signals(done, done_jobs, part)
-                for position in found:
-                    write_points(done, [result["positions"][position] for result in results], part / position)
-                    write_signals(done, done_jobs, part / position, position=position)
+                write(part)
                 nodes.finish(part)
         finally:
             if held is not None:
