@@ -76,7 +76,7 @@ warning: <锁文件> cannot be locked here (No locks available): nothing keeps a
 
 传入 `-b`（`--batch`）时，主命令把每个待运行作业写成可执行脚本 `<command_name>.job`（权限 `0o755`），交给 `RASER_SCHEDULER` 指定的集群调度器提交；省略 `-s` 时提交作业 `0`。`-b` 写在子命令前作全局选项时可连写为 `-b`、`-bb`、`-bbb` 等，内存档位取 $\max(\text{-mem},\, \text{全局 } \texttt{b} \text{ 的个数})$，实际向调度器申请 $8000 \times \text{档位}\ \text{MB}$ 内存。顶层 `-t`（`--test`）只在与顶层 `-b` 同时给出时生效，只检查并预览提交信息。
 
-作业脚本与提交文件放在 `<实验>/jobs/`，路径解析见 [公共基础设施（`supports`）](../supports/README.md)。脚本开头先清除登录节点的 X11 环境变量、导出 `RASER_CLUSTER_JOB=1`，再从容器绑定变量中滤掉 X11 挂载项。从源码树运行时，脚本先 `cd` 到仓库根目录，再激活 `env/setup_cvmfs.sh <路线名>`（未设 `RASER_ENV_ROUTE` 时执行 `env/setup.sh`）；以 Python 包安装运行时，脚本 `cd` 到提交时的当前工作目录，沿用调度器环境。
+作业脚本与提交文件放在 `<实验>/jobs/`，路径解析见 [公共基础设施（`supports`）](../supports/README.md)。脚本开头先清除登录节点的 X11 环境变量、导出 `RASER_CLUSTER_JOB=1`，并把规划时的命令所在目录 `RASER_CALL_PATH` 和工作区根目录 `RASER_WORK_PATH` 导出成绝对路径（宿主机稍后在别处执行时两者可能都未设置），再从容器绑定变量中滤掉 X11 挂载项。从源码树运行时，脚本先 `cd` 到仓库根目录，再激活 `env/setup_cvmfs.sh <路线名>`（未设 `RASER_ENV_ROUTE` 时执行 `env/setup.sh`）；以 Python 包安装运行时，脚本 `cd` 到提交时的当前工作目录，沿用调度器环境。
 
 以申请两档内存（`16000 MB`）提交两个作业为例：
 
@@ -254,7 +254,7 @@ not starting raser ...: 8 starts deep
 3. **分三路启动作业（`_start`）**：记 `single = kwargs.get("jobs") is None and not kwargs["batch"]`，`alone = len(todo) == 1`：
    - **当前进程模式（`single and alone`）**：在 `with _logged(<作业日志>):` 上下文中直接调用 `_run_job`。`_logged` 用 `_Both` 把 `sys.stdout` 和 `sys.stderr` 同时写向终端与日志文件；捕获 `BaseException` 时把 `traceback.format_exc()` 写入日志后原样重抛，并在 `finally` 恢复标准流。
    - **独立子进程模式（`single and not alone`）**：拼出作业的子命令词，调用 `_own_process` 转调 `jobs._run_local_job(words, <作业日志>)`。`_run_local_job` 用当前 Python 解释器以 `subprocess.Popen(..., stdout=PIPE, stderr=STDOUT, text=True, bufsize=1)` 行缓冲转发输出到终端与日志。退出码非零时调用 `jobs.last_line(log)`（先取非空行，无文件为 `"no log"`、全空为 `"an empty log"`，逆序找首个匹配 `_RAISED` 的行，未命中取末行），抛出 `RuntimeError(f"the job failed: {jobs.last_line(log)} ({log})")`。
-   - **本地进程池或集群模式（`not single`）**：`-b` 且 `RASER_SUBMIT_QUEUE` 非空时，先打印宿主机队列提示行。随后调用 `jobs.run_indexed_jobs(..., count=len(left), use_cluster=kwargs["batch"], mem=kwargs["mem"], destination=<命令首词>, indices=left, ...)`：
+   - **本地进程池或集群模式（`not single`）**：`-b` 且 `RASER_SUBMIT_QUEUE` 非空时，先打印宿主机队列提示行。随后调用 `jobs.run_indexed_jobs(..., count=len(left), use_cluster=kwargs["batch"], mem=kwargs["mem"], destination=<应用的实验为 "."，其余为命令首词>, indices=left, ...)`：
      - `use_cluster=False` 时，启动 `ProcessPoolExecutor(max_workers=min(len(plan.commands), os.cpu_count() or 4))` 并行执行 `_run_local_job`。全部任务结束后若有异常，为每个带日志的失败作业拼出 `\n  job <index>: <last_line(log)> (<log>)`，抛出 `RuntimeError`（链接首个底层异常）。
      - `use_cluster=True` 时，逐个作业调用 `scheduler.main(destination, command, mem, is_test=False)`；成功时记入 `accepted` 并触发 `submitted(index, getattr(plan, "job_id", None))` 回调写提交记录，失败时记入 `failed` 并继续提交其余作业。循环结束后若 `failed` 非空，按 `RASER_SUBMIT_QUEUE` 是否非空选 `"queued"` 或 `"accepted"` 抛出 `RuntimeError`（链接首个底层异常）。
 4. **多点错误汇总**：`_start` 抛出 `Exception` 时，若只有一个扫描点，立即重抛；若有多个，打印异常回溯，把 `f"  {folder}: {error!r}"` 追加到 `failed`，继续处理其余扫描点。
@@ -272,7 +272,7 @@ not starting raser ...: 8 starts deep
      - 为其他值时抛 `ValueError(f"Unknown scheduler: {scheduler}")`。
 3. **生成工作节点脚本（`scheduler.worker_script`）**：
    - 写出 `#!/bin/bash` 后先记录 `raser_x11_sources`（`/tmp/.X11-unix`、`/tmp/.X11-unix/`、`$HOME/.Xauthority`、`${XDG_RUNTIME_DIR:-}`、`${XAUTHORITY:-}`、`${APPTAINERENV_XAUTHORITY:-}`、`${SINGULARITYENV_XAUTHORITY:-}`）；
-   - 执行 `unset` 清除 `_WORKER_UNSET` 中的 `7` 个变量，再执行 `export RASER_CLUSTER_JOB=1`；
+   - 执行 `unset` 清除 `_WORKER_UNSET` 中的 `7` 个变量，再执行 `export RASER_CLUSTER_JOB=1`，并导出 `RASER_CALL_PATH=<calling_folder() 的绝对路径>` 与 `RASER_WORK_PATH=<work_root() 的绝对路径>`；
    - 遍历 `_WORKER_BIND_VARIABLES` 中的 `7` 个变量，对非空变量按 `,` 拆分，滤掉源路径 `${raser_bind%%:*}` 命中 `raser_x11_sources` 的项后重新导出；
    - `REPO_ROOT is not None`（源码树）时，先 `cd <REPO_ROOT> || exit 1`，再按 `RASER_ENV_ROUTE` 非空与否执行 `. env/setup_cvmfs.sh <route> || exit $?` 或 `. env/setup.sh || exit $?`；无论是否为源码树，执行命令前均切回提交时的当前工作目录 `cd <os.getcwd()> || exit 1`；
    - 末尾在提交目录原样执行 `shlex.join(worker_command)`（在 `conda` 路由与包安装下即在该目录运行；SIF 路由 `ubuntu`/`el9` 下 `raser` 经 `raser-exec` 进容器，命令仍在源码树根目录运行）。
@@ -299,7 +299,7 @@ not starting raser ...: 8 starts deep
 ### 模块与函数分工
 
 - `src/raser/lifecycle/jobs.py`：编号作业的计划构建、命令行尾参数清理与本地/集群批量派发。`command_tail` 剥离命令前缀、`--batch`/`--dry-run` 及指定选项；`plan_indexed_jobs` 校验作业数与内存档位，生成 `IndexedJobPlan`；`_run_local_job` 与 `last_line` 负责子进程执行、终端与日志双写，以及跳过 C++ 尾行提取 Python 异常摘要；`run_indexed_jobs` 按 `use_cluster` 经 `scheduler.main` 串行提交集群，或经 `ProcessPoolExecutor` 本地并行执行，并汇总失败作业。
-- `src/raser/lifecycle/scheduler.py`：集群作业目录定位、脚本生成、调度器提交与在轨状态查询。`job_dir` 定位 `<实验>/jobs/`；`plan_job` 组装 `hep_sub` 或 HTCondor 的 `ClusterJobPlan`（含 `200` 字节脚本名截断与内存换算）；`worker_script` 与 `gen_job` 生成清理 X11 变量与容器绑定、导出 `RASER_CLUSTER_JOB=1`、装好环境后切回提交目录运行命令、权限 `0o755` 的 bash 脚本；`submit_job` 写宿主机队列 `RASER_SUBMIT_QUEUE` 或调用调度器并解析集群作业号；`main` 统筹规划、预览、写盘与提交；`job_alive` 经 `hep_q` 或 `condor_q` 查询作业是否还在；`run_cmd` 提供通用外部命令的预览与执行。
+- `src/raser/lifecycle/scheduler.py`：集群作业目录定位、脚本生成、调度器提交与在轨状态查询。`job_dir` 定位 `<实验>/jobs/`；`plan_job` 组装 `hep_sub` 或 HTCondor 的 `ClusterJobPlan`（含 `200` 字节脚本名截断与内存换算）；`worker_script` 与 `gen_job` 生成清理 X11 变量与容器绑定、导出 `RASER_CLUSTER_JOB=1` 与规划时的绝对命令所在目录和工作区根目录、装好环境后切回提交目录运行命令、权限 `0o755` 的 bash 脚本；`submit_job` 写宿主机队列 `RASER_SUBMIT_QUEUE` 或调用调度器并解析集群作业号；`main` 统筹规划、预览、写盘与提交；`job_alive` 经 `hep_q` 或 `condor_q` 查询作业是否还在；`run_cmd` 提供通用外部命令的预览与执行。
 - `src/raser/lifecycle/workflow.py`（作业调度、锁、日志与续跑部分）：`Running` 与 `_lock` 实现非阻塞文件锁；`_make_shared` 与 `make_shared` 去重触发还没有的器件场求解；`_start`、`_logged`（`_Both`）、`_own_process` 实现三路启动；`_run_job` 运行单个作业并打印 `JOB_ENDED`；`_note_submitted` 与 `_not_submitted` 管理提交记录的原子写入与登录节点重提判定；`_start_again`、`_run_again` 与 `waited_for_by` 实现集群自动重拉与外部等待列表。
 
 ### 核心数据结构
@@ -308,7 +308,7 @@ not starting raser ...: 8 starts deep
 | --- | --- | --- | --- | --- | --- |
 | `IndexedJobPlan` | `jobs.py` | `commands` | `tuple[tuple[str, ...], ...]` | 无 | 每个编号作业的完整命令词元组（末尾含 `--job-index <index>`） |
 | `IndexedJobPlan` | `jobs.py` | `backend` | `str` | 无 | 执行后端，`"cluster"` 或 `"local"` |
-| `IndexedJobPlan` | `jobs.py` | `destination` | `str` | 无 | 作业脚本目录归属的子目录名（命令首词） |
+| `IndexedJobPlan` | `jobs.py` | `destination` | `str` | 无 | 作业脚本目录归属的子目录名：应用的实验（含对应用目录跑的环节命令）为 `"."`，脚本在 `<应用目录>/jobs/`；其余为命令首词 |
 | `IndexedJobPlan` | `jobs.py` | `memory_level` | `int` | 档（`8000 MB`） | 集群作业申请的内存档位（`as_dict()` 导出以上四个字段） |
 | `ClusterJobPlan` | `scheduler.py` | `job_file` | `Path` | 无 | 生成的可执行集群脚本 `<command_name>.job` 路径 |
 | `ClusterJobPlan` | `scheduler.py` | `worker_command` | `tuple[str, ...]` | 无 | 工作节点执行的 `("raser", *command_tokens)` 命令词 |
@@ -347,7 +347,7 @@ not starting raser ...: 8 starts deep
 - **节点**：作业把各环节的结果写进 `<实验>/nodes/<环节>/<节点号>/`；写到一半的节点带 `.part` 后缀，写完才改成正式的名字。每个节点单独加锁。节点与 `node.json` 见 [片与重跑](slices.md)。
 - **作业日志**：每个作业一份纯文本日志，记录标准输出与标准错误（当前进程模式只含 Python 层的输出与回溯）。作业跑完请求的环节后，末尾打印 `raser: the job ran its slices: <逗号分隔的环节名>`；本地作业失败时由 `jobs.last_line` 读出摘要。
 - **提交记录**：集群直接提交并取得作业号后写出的 JSON，含两个字符串字段：`"job"`（集群作业号）和 `"time"`（本地时间，格式 `YYYY-MM-DD HH:MM:SS`）。写入时先写同目录 `<记录名>.<pid>.part`，再经 `os.link` 原子落盘并删掉 `.part`。对应环节算完，或登录节点确认该作业已离开集群后删除。
-- **`<实验>/jobs/<command_name>.job`**：`scheduler.gen_job` 写出的 UTF-8 可执行 bash 脚本（权限 `0o755`）。它清理 X11 环境变量与容器绑定、导出 `RASER_CLUSTER_JOB=1`、按源码树或包安装模式切换目录并激活环境，再执行 `raser <作业命令>`。
+- **`<实验>/jobs/<command_name>.job`**：`scheduler.gen_job` 写出的 UTF-8 可执行 bash 脚本（权限 `0o755`）。它清理 X11 环境变量与容器绑定、导出 `RASER_CLUSTER_JOB=1`、`RASER_CALL_PATH` 与 `RASER_WORK_PATH`、按源码树或包安装模式切换目录并激活环境，再执行 `raser <作业命令>`。
 - **`<实验>/jobs/<command_name>.sub`**：只在 `RASER_SCHEDULER=condor` 时由 `scheduler.main` 写出的 UTF-8 HTCondor 提交描述，记录绝对路径的 `executable`、`output`、`error`、`log`，内存请求 `request_memory`（单位 $\text{MB}$）、`getenv = True`、`+JobFlavour` 与 `queue`。
 - **`<实验>/jobs/<command_name>.out`、`.err`（及 `.log`）**：集群作业的标准输出、标准错误及调度器事件日志（纯文本）。`hep_sub` 按 `-o`/`-e` 在 `<jobs目录>` 下写出带集群作业号的 `.out`/`.err`；`condor` 按 `.sub` 写出 `<command_name>.out`、`<command_name>.err` 与调度器日志 `<command_name>.log`。
 - **`RASER_SUBMIT_QUEUE` 指向的队列文件**：`scheduler.submit_job` 追加写入的 UTF-8 文本，每行一条经 `shlex.join` 转义的调度器提交命令，供宿主机 `raser` 封装函数在容器退出后逐行提交。

@@ -27,15 +27,23 @@ REPO_ROOT = source_tree()
 DEFAULT_COMPONENT_ROOT = PACKAGE_ROOT / "components"
 
 
+def calling_folder():
+    """The folder the command was given in: the current folder, or the one
+    fixed_calling_folder holds while a command runs in another."""
+    return Path(os.environ.get("RASER_CALL_PATH") or Path.cwd())
+
+
 def default_work_root(tree=REPO_ROOT, cwd=None):
-    """work/ of the source tree; installed as a package, work/ of the current
-    folder: never the folder the package is installed in."""
-    return tree / "work" if tree is not None else Path(cwd or Path.cwd()) / "work"
+    """work/ of the source tree; installed as a package, work/ of the folder
+    the command was given in: never the folder the package is installed in."""
+    return tree / "work" if tree is not None else Path(cwd or calling_folder()) / "work"
 
 
 def work_root():
+    """RASER_WORK_PATH, a relative one taken in the folder the command was
+    given in; default_work_root() when it is not set."""
     given = os.environ.get("RASER_WORK_PATH")
-    return Path(given) if given is not None else default_work_root()
+    return calling_folder() / given if given is not None else default_work_root()
 
 
 def examples_root(tree=REPO_ROOT):
@@ -46,12 +54,13 @@ def examples_root(tree=REPO_ROOT):
 
 def named_projects(name: str) -> list[Path]:
     """The places a project given by its name is looked up in, in order:
-    work/<name>, examples/<name>, ./<name>."""
+    work/<name>, examples/<name>, ./<name> of the folder the command was
+    given in."""
     examples = examples_root()
     return [
         work_root() / name,
         *([examples / name] if examples is not None else []),
-        Path.cwd() / name,
+        calling_folder() / name,
     ]
 
 
@@ -122,6 +131,16 @@ def _environment(name: str, value: str | None):
             os.environ.pop(name, None)
         else:
             os.environ[name] = previous
+
+
+@contextmanager
+def fixed_calling_folder():
+    """Holds calling_folder() at the folder it is now, as RASER_CALL_PATH, so
+    that work_root() and the ./<name> of named_projects stay where they were
+    when the current folder changes inside, and in the processes and jobs
+    started there."""
+    with _environment("RASER_CALL_PATH", str(calling_folder().absolute())):
+        yield
 
 
 @contextmanager

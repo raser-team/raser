@@ -19,6 +19,7 @@ from raser.lifecycle.workflow import of_run
 from raser.lifecycle.workflow import read_config
 from raser.lifecycle.workflow import run_arguments
 from raser.stages import chain
+from raser.supports.paths import fixed_calling_folder
 from raser.supports.paths import project_of
 from raser.supports.paths import project_root_context
 
@@ -125,7 +126,13 @@ def run(stage, kwargs):
             f"{folder}: the experiment {' '.join(words)} has no {stage} slice; its slices: {names}"
         )
     # Its files are found as its own command finds them; the jobs are its own.
-    options = {**kwargs, "det_name": device, "until": stage, "_entry_command_prefix": (words[0],)}
+    options = {
+        **kwargs,
+        "det_name": device,
+        "until": stage,
+        "_entry_command_prefix": (words[0],),
+        "_application": workflow.application,
+    }
     if (folder / "config.json").is_file():
         # A job on the cluster starts the command again from the experiment
         # folder: the target is written as the whole path.
@@ -141,7 +148,7 @@ def run(stage, kwargs):
                 else [*argv[: at + 1], str(folder), *argv[at + 1 :]]
             )
     here = os.getcwd()
-    with project_root_context(project, components):
+    with project_root_context(project, components), fixed_calling_folder():
         if folder.is_dir():
             os.chdir(folder)  # the experiment of this folder, wherever it is
         try:

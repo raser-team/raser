@@ -272,7 +272,7 @@ def _field(kwargs, device=None, name=None, shared=None):
     kwargs = _of(kwargs, device, name)
     if shared is None:
         shared = (
-            _shared_field(device, name)
+            _shared_field(device, name, application=bool(kwargs.get("_application")))
             if device is not None
             else (_tested_field() if kwargs.get("_application") else field.SHARED)
         )
@@ -343,11 +343,14 @@ def _reconstruction(kwargs, device=None, position=None, name=None, hits=None, de
     )
 
 
-def _shared_field(device, name=None):
+def _shared_field(device, name=None, application=False):
     """The field of one of several devices, shared as field.SHARED is."""
 
     def seen(options, files):
-        of = _of({**options, "_files": files}, device, name)
+        base = {**options, "_files": files}
+        if application and not base.get("_application"):
+            base["_application"] = True
+        of = _of(base, device, name)
         return of, of["_files"]
 
     def ready(options, files):
@@ -551,7 +554,7 @@ def expand(
                     partial(_field, device=device, name=named if slotted else None) if slotted else _field,
                     keys=(f"{prefix}voltage", f"{prefix}irradiation_flux", "field.mode"),
                     shared=(
-                        _shared_field(device, named)
+                        _shared_field(device, named, application=application)
                         if slotted
                         else (_tested_field() if application else field.SHARED)
                     ),
