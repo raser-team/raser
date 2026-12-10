@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +56,7 @@ from raser.lifecycle.workflow import batches
 from raser.lifecycle.workflow import complete_points
 from raser.lifecycle.workflow import jobs_of_points
 from raser.lifecycle.workflow import set_apart
+from raser.stages.analysis import link_across
 from raser.stages.analysis.across_points import scanned_options
 from raser.stages.analysis.files import job_file
 from raser.stages.analysis.files import slice_file
@@ -466,14 +468,21 @@ def write_points(points, results: list[dict[str, Any]], folder: str | Path) -> N
         plt.close(figure)
 
 
-def collect(root: str | Path) -> None:
-    """Run telescope spatial-resolution analysis for every completed point under `root`."""
+def collect(root: str | Path, generation: str) -> None:
+    """The last stage of telescope: the spatial resolution of every point of
+    the run whose views are in the generation `generation` and whose jobs
+    are all done, in the analysis node of the point, nodes/analysis/<node>/,
+    which the view of the point in the generation links to; and of several
+    points side by side, points.json and the trend, in nodes/across/<node>/,
+    which points/<generation>/analysis links to. When every point of the run
+    has its result, the generation is published: points/latest links to it."""
     root = Path(root)
     drawn = settings_of(root)
-    whole = complete_points(root)
+    whole = complete_points(root, generation)
     done: list[tuple[str, dict[str, Any]]] = []
     results: list[dict[str, Any]] = []
-    for name, values, jobs, others in jobs_of_points(root):
+    analysed: list[str] = []
+    for name, values, jobs, others in jobs_of_points(root, generation):
         if name not in whole:
             print(f"{root}: {name}: no analysis yet, its jobs are not all done")
             continue
@@ -488,19 +497,27 @@ def collect(root: str | Path) -> None:
         place = nodes.node_dir(root, "analysis", nodes.node_of(inputs))
         written = nodes.found(place, inputs)
         if written is None:
-            held: Any = nodes.lock(place)
+            # another job that ended at the same time analyses the point: wait for its node
+            held: Any = nodes.lock(place, wait=True)
             try:
-                part = nodes.start(
-                    place, "analysis", inputs, {"code": workflow._commit()}
-                )
-                error = write_point(jobs, components, drawn, part)
-                nodes.finish(part, notes={"error": error})
+                written = nodes.found(place, inputs)
+                if written is None:
+                    part = nodes.start(
+                        place, "analysis", inputs, {"code": workflow._commit()}
+                    )
+                    error = write_point(jobs, components, drawn, part)
+                    nodes.finish(part, notes={"error": error})
             finally:
                 if held is not None:
                     held.close()
-        else:
+        if written is not None:
             error = written["notes"].get("error")
-        nodes.link_view(root, name, "analysis", place)
+        if not workflow.show(root, generation, [((name, "analysis"), place)]):
+            print(
+                f"{root}: {generation} is no longer the run of its seed label: "
+                "its views are left as they are"
+            )
+            return
         result = json.loads((place / "result.json").read_text(encoding="utf-8"))
         print(
             f"{root}: {name}: {result['selected']}/{result['events']} selected events "
@@ -511,5 +528,9 @@ def collect(root: str | Path) -> None:
         print(f"{place / 'result.json'}")
         done.append((name, values))
         results.append(result)
+        analysed.append(place.name)
     if len(done) > 1:
-        write_points(done, results, root / "analysis")
+        link_across(
+            root, generation, done, analysed, partial(write_points, done, results)
+        )
+    workflow.publish_latest(root, generation, analysed=True)

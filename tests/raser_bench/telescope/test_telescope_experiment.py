@@ -409,6 +409,16 @@ def test_telescope_analysis_handles_zero_selected_events_gracefully(
     assert not list((out_dir / "plots").glob("*.png"))
 
 
+def _generation(root, view=False):
+    """The generation of the views of a run of the experiment `root`, made
+    the first time; with `view`, its folder."""
+    pointer = root / "points" / ".seed_1"
+    if not pointer.is_symlink():
+        with workflow.views_lock(root):
+            workflow._new_generation(root, "seed_1")
+    return root / "points" / os.readlink(pointer) if view else os.readlink(pointer)
+
+
 def test_telescope_collect_multi_point_scan_writes_views_and_trend(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -447,28 +457,35 @@ def test_telescope_collect_multi_point_scan_writes_views_and_trend(
         )
 
     monkeypatch.setattr(
-        telescope_analysis, "complete_points", lambda root: set(point_chains)
+        telescope_analysis,
+        "complete_points",
+        lambda root, generation: set(point_chains),
     )
     monkeypatch.setattr(
         telescope_analysis,
         "jobs_of_points",
-        lambda root: [
+        lambda root, generation: [
             (name, values, jobs, []) for name, (values, jobs) in point_chains.items()
         ],
     )
     monkeypatch.setattr(workflow, "_commit", lambda: "testcommit")
 
-    telescope_analysis.collect(experiment)
+    telescope_analysis.collect(experiment, _generation(experiment))
 
+    view = _generation(experiment, view=True)
     for name in point_chains:
-        assert (experiment / "points" / name / "analysis" / "result.json").is_file()
-        assert (experiment / "points" / name / "analysis" / "events.h5").is_file()
-    points_json = experiment / "analysis" / "points.json"
+        assert (view / name / "analysis" / "result.json").is_file()
+        assert (view / name / "analysis" / "events.h5").is_file()
+    # the points side by side are a node of their own, which the generation links to
+    assert (view / "analysis").resolve().parent == (
+        experiment / "nodes" / "across"
+    ).resolve()
+    points_json = view / "analysis" / "points.json"
     assert points_json.is_file()
     rows = json.loads(points_json.read_text(encoding="utf-8"))
     assert len(rows) == 2
     assert {row["field.dut1.voltage"] for row in rows} == {-50.0, -100.0}
-    assert (experiment / "analysis" / "trend.png").is_file()
+    assert (view / "analysis" / "trend.png").is_file()
 
 
 def test_telescope_gaussian_cluster_residuals_match_analytic_extrapolation_formula(
@@ -573,7 +590,7 @@ def test_telescope_geant4_deposit_tier_end_to_end(
 
     assert main(["telescope", "TAICHU3", "-s", "1"]) == 0
 
-    analysis_view = exp_dir / "points" / "default" / "analysis"
+    analysis_view = exp_dir / "points" / "latest" / "default" / "analysis"
     assert (analysis_view / "events.h5").is_file()
     with h5py.File(analysis_view / "events.h5", "r") as events_file:
         for col in (

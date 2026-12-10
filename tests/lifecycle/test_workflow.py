@@ -3473,14 +3473,14 @@ def test_running_in_a_custom_project_without_env_uses_its_project_components_in_
     monkeypatch.setattr(workflow_module, "_commit", lambda: "abc")
 
     assert cli_raser.main(["telescope", "TAICHU3", "-s", "1", "--seed", "7"]) == 0
-    run_json = json.loads((exp / "seed_7" / "run.json").read_text(encoding="utf-8"))
+    run_json = json.loads((exp / "runs" / "default" / "seed_7" / "run.json").read_text(encoding="utf-8"))
     dut1_entries = [
         item
         for item in run_json["files"]["g4setup"]["along_beam"]
         if isinstance(item, dict) and item.get("slot") == "dut1"
     ]
     assert dut1_entries == [{"slot": "dut1", "rotation_x": 15}]
-    assert (exp / "points" / "default" / "analysis").is_symlink()
+    assert (exp / "points" / "latest" / "default" / "analysis").is_symlink()
 
 
 def test_explicit_project_path_is_respected_by_all_entries_and_app_callbacks(
