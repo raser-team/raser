@@ -384,10 +384,10 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 ### 小信号电容与噪声
 
 1. **扫描中的 CV**：CV 模式（`field` 段未单独打开 IV 扫描、单点电容或权重场子任务时的整套求解）在每个曲线点先 `circuit_alter` 到该偏压，再做频率 $f$ 的交流小信号求解：
-   $$C = \frac{10^{12}}{2\pi f}\,\operatorname{Im}\frac{-I_{V1}}{V_{\text{ac}}}\times\texttt{area\_factor}\quad[\text{pF}]$$
+   $$C = \frac{10^{12}}{2\pi f}\,\operatorname{Im}\frac{-I_{V1}}{V_{\text{ac}}}\times\texttt{area\_factor}$$
 
    其中 $I_{V1}$ 为偏压电路节点 `V1` 上的交流小信号电流，复数（1D 为 $\text{A/cm}^2$，2D 为 $\text{A/cm}$，3D 为 A）；$V_{\text{ac}} =$ `ac.real` $+\,j\,$`ac.imaginary` 为复数交流激励（V）；$f$ 为频率（Hz）。$f$ 不是有限正数、或 $V_{\text{ac}}$ 不是有限的非零值时，在初值求解之前抛出 `ValueError`（`small_signal.settings`）；CV 模式检查这两项，只打开噪声开关时检查 $f$（`small_signal.frequency`）。交流求解给出的电流算不出有限的电容时抛出 `RuntimeError`（`small_signal.capacitance`，单点电容同）。
-   结果画进 CV 图；`cv.json` 由下一步的单点电容写出。
+   给出 `area_factor` 时，CV 记录比电容乘以该因子，纵轴用 pF 和 pF⁻²。省略该键时，1D 和 2D 记录比电容，单位分别为 pF/cm² 和 pF/cm，平方倒数的单位分别为 cm⁴/pF² 和 cm²/pF²；3D 仍用 pF 与 pF⁻²。结果画进 CV 图；`cv.json` 由下一步的单点电容写出。
 2. **单点电容**（`saved_point.capacitance`，单点电容子任务）：读 `<V>V.devsim`（文件名用浮点格式，如 `200.0V.devsim`；不存在时抛出 `FileNotFoundError`，列出已有文件）；频率与激励照上一步检查，在读回存点之前。`.devsim` 只存网格、模型和解，不存参数，所以存盘时把 DEVSIM 里当时的全部参数另写进 `<V>V.parameters.json`：全局参数、器件参数、各区域参数三组，值是数、字符串或布尔的都写，别的类型（回调之类）不写。读回时先设全局参数，载入器件，再设器件参数和各区域参数，然后把各区域的电子、空穴浓度截到不低于最小正规浮点数（约 $2.2\times10^{-308}\ \text{cm}^{-3}$），与升压时每一步初值的做法相同（第 9 步）：存点里低到下溢的浓度读回为 $0$，DEVSIM 不接受从 $0$ 开始的求解；截断只改动低于这个值的浓度，比器件里起作用的载流子浓度小数百个数量级；`<V>V.parameters.json` 不存在时抛出 `FileNotFoundError`，写明这个存点要重解。直流重解前，读回过程为各 HPTM 区域恢复 DEVSIM 的自定义组装回调，使陷阱电荷与复合项继续参与直流和交流求解。然后偏压电极置 $V$、其余置 $0$，用 `voltage_step` 的容差直流求解，按第 9 步检查电流平衡，平衡后再做交流求解，按上式（不乘 `area_factor`）得比电容：1D 为 $\text{pF/cm}^2$，2D 为 $\text{pF/cm}$，3D 为 pF。电流不平衡时抛出 `Unbalanced`。只有存盘点（$0\ \text{V}$、`saved_voltage_interval` 的倍数与目标偏压）有 `.devsim` 文件。
 3. **噪声**：打开噪声开关时在每个曲线点做频率 $f$ 的 DEVSIM 噪声求解（输出节点 `V1.I`），记录电路节点 `V1.I` 的网格值。
 
@@ -490,7 +490,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 - `simple.py`：解析 toy 场。
 - `tcad.py`：TDR 场导入与其权重场求解。
 - `tdr_reader.py`、`tdr_import.py`：读 TDR 并建 DEVSIM 器件（改写自 DEVSIM LLC 的 tdr-convert 0.1.7，Apache-2.0）。
-- `devsim_draw.py`：IV/CV/噪声曲线（`draw_iv(V, I, path)`、`draw_cv(V, C, path)`、`draw_noise(V, noise, path)`，同时写 `simIV`、`simCV`、`simnoise` 的 `.root`）与 1D/2D/3D 场分布图；1D 的剖面由 `draw_profile(x, curves, ylabel, path, name, *suffixes, log=False, boundaries=(), undepleted=())` 画进 `<path>/plots`，在 `boundaries` 的各深度画灰色细虚线，把 `undepleted` 的每个 `(start, end)` 深度区间画成浅灰带并标图例 `Undepleted`；分界由 `doping_boundaries(depth, doping)` 取：相邻网格点净掺杂的绝对值相差 10 倍以上处取两点中点，相距不到 0.5 μm 的合并取平均。权重场求解时掺杂换成了常数，权重势、权重场两张图的分界取自场文件夹的 `NetDoping_0V.pkl`。
+- `devsim_draw.py`：IV/CV/噪声曲线（`draw_iv(V, I, path)`、`draw_cv(V, C, path, *, per_cm_power=0)`、`draw_noise(V, noise, path)`，同时写 `simIV`、`simCV`、`simnoise` 的 `.root`）与 1D/2D/3D 场分布图；1D 的剖面由 `draw_profile(x, curves, ylabel, path, name, *suffixes, log=False, boundaries=(), undepleted=())` 画进 `<path>/plots`，在 `boundaries` 的各深度画灰色细虚线，把 `undepleted` 的每个 `(start, end)` 深度区间画成浅灰带并标图例 `Undepleted`；分界由 `doping_boundaries(depth, doping)` 取：相邻网格点净掺杂的绝对值相差 10 倍以上处取两点中点，相距不到 0.5 μm 的合并取平均。权重场求解时掺杂换成了常数，权重势、权重场两张图的分界取自场文件夹的 `NetDoping_0V.pkl`。
 - `hemt_solver_2d_transport_v1.py`、`hemt_sweep.py`、`hemt_plots.py`：见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支)。
 
 ### 核心数据结构
@@ -584,7 +584,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 | `<V>V.parameters.json`, `0V.parameters.json` | 存 `.devsim` 时 DEVSIM 里的全部参数：`global`、`device`、`regions.<区域名>` 三组，各是参数名到值的表；`.devsim` 不存参数，读回时靠它 | 各参数自己的单位 |
 | `<det_name>.dat`, `weightingfield/<det_name>.dat`, `weightingfield/weightingfield.dat`, `last_solvable.dd`, `converted.devsim` | 网格、求解权重场的网格、权重场、收敛失败前一状态、TCAD 转换结果 | cm, V |
 | `simIV<min>to<max>.root` | TTree `SicarTestIV`，分支 `voltage`、`Current` | V, A |
-| `simCV<min>to<max>.root` | TTree `SicarTestCV`，分支 `voltage`、`CAP` | V, pF |
+| `simCV<min>to<max>.root` | TTree `SicarTestCV`，分支 `voltage`、`CAP` | V，pF、pF/cm 或 pF/cm²，同 CV 图 |
 | `simnoise<min>to<max>.root` | TTree `SicarTestnoise`，分支 `voltage`、`Current` | V, — |
 
 ### 画出的图
@@ -594,7 +594,7 @@ DEVSIM 通用路径求解的 1D、2D、3D 器件，图都存进场节点目录�
 | 文件 | 内容 | 坐标单位 |
 | --- | --- | --- |
 | `plots/iv.png/.pdf` | IV 曲线：反向偏压（取绝对值）对漏电流（取绝对值），对数纵轴；比整条曲线的中位数低 6 个数量级以上的离群点（例如 pA 量级曲线上 0 V 的那一点）图上不画，`simIV` 文件里照旧保留；整条曲线都很小时照原样画；轴 `Reverse bias [V]`、`Leakage current [A]` | V, A |
-| `plots/cv.png/.pdf` | 左：电容随反向偏压，轴 `Capacitance [pF]`；右：$1/C^2$ 随反向偏压，轴 `1/C² [pF⁻²]`；横轴 `Reverse bias [V]` | V, pF, $\text{pF}^{-2}$ |
+| `plots/cv.png/.pdf` | 左：电容随反向偏压；右：$1/C^2$ 随反向偏压；纵轴单位与 CV 数值一致，横轴 `Reverse bias [V]` | V，pF、pF/cm 或 pF/cm²，以及对应的平方倒数单位 |
 | `plots/noise.png/.pdf` | 噪声电流随反向偏压，对数纵轴 `Noise current [A]` | V, A |
 | `plots/doping.png/.pdf` | 1D 施主、受主浓度沿深度，对数纵轴；轴 `Depth [μm]`、`Doping [cm⁻³]` | μm, $\text{cm}^{-3}$ |
 | `plots/potential_<V>V`, `plots/electric_field_<V>V`, `plots/trapping_rate_<V>V`（均有 `.png/.pdf`） | 1D 每档偏压的电势 `Potential [V]`、电场 `Electric field [kV/cm]`、电子（蓝）与空穴（红）俘获率同画一张，对数纵轴 `Trapping rate [s⁻¹]`；两者全为零（无辐照）时不画俘获率；DEVSIM 场的电场图用浅灰带标出未耗尽体区（图例 `Undepleted`）；`<V>` 写成最短形式（`200.0` 写作 `200`） | μm；V、kV/cm、$\text{s}^{-1}$ |

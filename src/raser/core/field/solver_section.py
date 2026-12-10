@@ -271,6 +271,7 @@ def build(kwargs, write=True):
     MyDevsimMesh.mesh_define(write=write)
 
     default_dimension = MyDetector.dimension
+    cv_per_cm_power = 0 if "area_factor" in MyDetector.device_dict else 3 - default_dimension
     if "irradiation" in MyDetector.device_dict and not is_wf:
         irradiation = True
     else:
@@ -601,7 +602,12 @@ def main(kwargs):
 
         draw_iv(V=loop.get_voltage_values(), I=loop.get_current_values(),path=path)
         if is_cv is True:
-            draw_cv(V=loop.get_voltage_values(), C=loop.get_cap_values(),path=path)
+            draw_cv(
+                V=loop.get_voltage_values(),
+                C=loop.get_cap_values(),
+                path=path,
+                per_cm_power=built.cv_per_cm_power,
+            )
         if is_noise is True:
             draw_noise(V=loop.get_voltage_values(), noise=loop.get_noise_values(),path=path,)
     T2 =time.time()
