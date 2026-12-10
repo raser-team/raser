@@ -174,7 +174,7 @@ where `slice_seed` is the job seed and `event` the event number. Each subprocess
 
 The table below lists all built-in physical constants and numerical step parameters in `drift.py`, `cal_current.py`, and `diffusion.py`. They are module constants with no corresponding keys in the device file; the step size is selected from the table by device dimension, the time window is set by the drift result (see the opening of "Induced Charge Binning"), and `max_drift_time` comes from a device-file key or an estimate (see step 1 of "Single-Step Advance and Stop Conditions"):
 
-| Constant | 1D (or selected 2D mesh in the transverse $x$-$y$ plane) | 2D / 3D | Unit | Location and Meaning |
+| Constant | 1D (or a 2D mesh in the device `mesh` section lying in the transverse $x$-$y$ plane, i.e. `mesh.plugin` is true) | 2D / 3D | Unit | Location and Meaning |
 | --- | --- | --- | --- | --- |
 | `t_bin` | `5e-12` | `10e-12` | $\text{s}$ | Output time step of current: induced-current time-bin width (file attribute `dt`) |
 | `delta_t` | `2e-12` | `5e-12` | $\text{s}$ | Single-step carrier drift time step $\Delta t$ |
@@ -195,7 +195,7 @@ The table below lists all built-in physical constants and numerical step paramet
 
 When an event enters `CalCurrent`, it initializes in the following steps:
 
-1. **Select profile**: if the 2D mesh selected in the `field` section lies in the transverse $x$-$y$ plane, use `t_bin[1]` and `delta_t[1]`; otherwise select the profile by `my_d.dimension`.
+1. **Select profile**: if the 2D mesh in the device `mesh` section lies in the transverse $x$-$y$ plane (i.e. `mesh.plugin` is true and `my_d.is_plugin()` returns `True`), use `t_bin[1]` and `delta_t[1]`; otherwise select the profile by `my_d.dimension`.
 2. **The window is set after the drift**: no time window is set at this point. Once all clusters have drifted to a stop, $t_{\text{start}}$, $n_{\text{bin}}$, and $t_{\text{end}}$ are set by Eqs. (10) and (11) at the opening of "Induced Charge Binning".
 3. **Determine readout electrode names**: call `electrode_names(read_out_contact, read_ele_num)`. If `len(read_out_contact) == read_ele_num`, take each entry's `"name"`; if length is `1`, generate `"<name>1"` through `"<name><read_ele_num>"`; otherwise raise `ValueError`. For a single repeated electrode with a `"name"`, the names are not generated at construction but on the first read of `electrodes`, with the same result.
 4. **Total pair count and spatial filtering**: sum all input `ionized_pairs` into `pairs`. Retain only deposition steps $(x, y, z, t)$ satisfying both:
@@ -370,7 +370,7 @@ Users can configure only the keys listed in the table below; the mobility model 
 
 | Key or Derived Attribute | Default | Unit | Meaning |
 | --- | --- | --- | --- |
-| `default_dimension`, `field_dimension` | see [device.md](device.md) | None | Maps to `dimension`, which together with the mesh selected in the `field` section (whether a 2D mesh lies in the transverse $x$-$y$ plane) selects the time-window and step-size profile |
+| `default_dimension`, `field_dimension` | see [device.md](device.md) | None | Maps to `dimension`, which together with the truthiness of `mesh.plugin` (indicating a transverse $x$-$y$ plane for a 2D mesh) selects the time-bin width (`t_bin`) and drift time step (`delta_t`) |
 | `l_x`, `l_y`, `l_z` | None (required) | $\mu\text{m}$ | Device bounds $[0, l_x] \times [0, l_y] \times [0, l_z]$ |
 | `electrodes`, `p_x`, `p_y`, `x_ele_num`, `y_ele_num`, `read_ele_num` | see [device.md](device.md) | $\mu\text{m}$ / count | Layout, pitch, and counts of the centered readout electrode array; `electrodes` (`"strip"`/`"pixel"`) also determines the charge-collection plot type, and `"pixel"` is required for `collect_by_diffusion` |
 | `read_out_contact` | None (required) | None | List of readout electrode dicts, each containing `"name"`; for a single repeated electrode, optional `"y_span"` (default `0`) sets neighbor span along `y` (`x` span comes from `cells_either_side` of the field object) |

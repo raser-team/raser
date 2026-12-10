@@ -174,7 +174,7 @@ $$\text{ev} = \texttt{event\_seed}(\text{slice\_seed},\ \text{event}), \qquad \t
 
 下表列出 `drift.py`、`cal_current.py` 与 `diffusion.py` 中的全部内置物理常数与数值步长参数。它们是模块常量，器件文件里没有对应的键；步长按器件维度取表中的值；时间窗由漂移结果定（见“感应电荷分箱”一节开头），`max_drift_time` 由器件文件的键或估计给出（见“单步推进与停止条件”第 1 步）：
 
-| 常数名 | 1D（或所选二维网格在横向 $x$-$y$ 平面） | 2D / 3D | 单位 | 定义位置与含义 |
+| 常数名 | 1D（或器件 `mesh` 段的二维网格位于横向 $x$-$y$ 平面，即 `mesh.plugin` 为真） | 2D / 3D | 单位 | 定义位置与含义 |
 | --- | --- | --- | --- | --- |
 | `t_bin` | `5e-12` | `10e-12` | $\text{s}$ | current 的输出时间步：感应电流时间箱宽度（文件属性 `dt`） |
 | `delta_t` | `2e-12` | `5e-12` | $\text{s}$ | 载流子单步漂移时间步长 $\Delta t$ |
@@ -195,7 +195,7 @@ $$\text{ev} = \texttt{event\_seed}(\text{slice\_seed},\ \text{event}), \qquad \t
 
 单个事例进入 `CalCurrent` 后按以下步骤初始化：
 
-1. **选取档位**：若 `field` 段选用的二维网格在横向 $x$-$y$ 平面，取 `t_bin[1]`、`delta_t[1]`；否则按 `my_d.dimension` 取对应档位。
+1. **选取档位**：若器件 `mesh` 段的二维网格位于横向 $x$-$y$ 平面（即 `mesh.plugin` 为真，`my_d.is_plugin()` 返回 `True`），取 `t_bin[1]`、`delta_t[1]`；否则按 `my_d.dimension` 取对应档位。
 2. **窗在漂移之后确定**：此时不定时间窗。全部团簇漂移到停止之后，再按“感应电荷分箱”一节开头的式 (10)、(11) 定 $t_{\text{start}}$、$n_{\text{bin}}$ 与 $t_{\text{end}}$。
 3. **确定读出电极名**：调用 `electrode_names(read_out_contact, read_ele_num)`。若 `read_out_contact` 长度等于 `read_ele_num`，取各项 `"name"`；若长度为 `1`，生成 `"<name>1"` 至 `"<name><read_ele_num>"`；其余情况抛出 `ValueError`。单个带 `"name"` 的重复电极在初始化时不生成名字，首次读取 `electrodes` 时才生成，结果相同。
 4. **统计总对数并筛选空间位置**：将全部输入 `ionized_pairs` 之和记为 `pairs`。随后仅保留同时满足以下条件的沉积步 $(x, y, z, t)$：
@@ -370,7 +370,7 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 
 | 键或派生属性 | 默认值 | 单位 | 含义 |
 | --- | --- | --- | --- |
-| `default_dimension`, `field_dimension` | 见 [device.md](device.md) | 无 | 映射为 `dimension`，与 `field` 段选用的网格（二维网格是否在横向 $x$-$y$ 平面）一起决定时间窗与步长档位 |
+| `default_dimension`, `field_dimension` | 见 [device.md](device.md) | 无 | 映射为 `dimension`，与 `mesh.plugin` 的真值（用于二维网格时表示横向 $x$-$y$ 平面）一起决定时间箱宽度（`t_bin`）与漂移时间步长（`delta_t`） |
 | `l_x`, `l_y`, `l_z` | 无（必选） | $\mu\text{m}$ | 器件边界 $[0, l_x] \times [0, l_y] \times [0, l_z]$ |
 | `electrodes`, `p_x`, `p_y`, `x_ele_num`, `y_ele_num`, `read_ele_num` | 见 [device.md](device.md) | $\mu\text{m}$ / 个 | 居中读出电极布局、间距与数量；`electrodes` 为 `"strip"`/`"pixel"` 时同时决定绘图类型，`"pixel"` 为 `collect_by_diffusion` 前提 |
 | `read_out_contact` | 无（必选） | 无 | 读出电极字典列表，每项含 `"name"`；单电极重复排布时可选 `"y_span"`（默认 `0`，控制 `y` 向近邻跨度；`x` 向跨度取场对象 `cells_either_side`） |
