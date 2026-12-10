@@ -6,7 +6,6 @@ import pytest
 
 from raser.core import seeding
 from raser.core.deposit.along_beam import parse_along_beam
-from raser.core.deposit.generation import GENERATED_LIMIT
 from raser.core.deposit.mip_track import LANDAU_WIDTH_MEV_PER_UM
 from raser.core.deposit.mip_track import mip_deposits
 from raser.core.deposit.simulate_deposits import simulate_deposits
@@ -24,7 +23,7 @@ def _mip(
     edep_min=None,
     edep_max=None,
     generated=None,
-    generated_limit=GENERATED_LIMIT,
+    generated_limit=10_000_000,
 ):
     """mip_deposits of the one slot "Device"."""
     return mip_deposits(
@@ -37,7 +36,7 @@ def _mip(
         "all",
         None,
         generated,
-        generated_limit,
+        generated_limit=generated_limit,
     )
 
 
@@ -220,7 +219,8 @@ def _mip_slots(devices, layout, require, windows=None, source=None, generated=1)
     windows = windows or {name: (None, None) for name in devices}
     source = source or {"landau_sampling": False}
     return mip_deposits(
-        devices, layout, source, None, 2.0, windows, require, None, generated=generated
+        devices, layout, source, None, 2.0, windows, require, None, generated=generated,
+        generated_limit=10_000_000,
     )
 
 
@@ -324,7 +324,8 @@ def test_single_slot_toy_mip_refuses_a_tilted_slot() -> None:
     source = {"kind": "toy_mip", "landau_sampling": False}
     with pytest.raises(ValueError, match="single-slot toy MIP does not tilt"):
         simulate_deposits(
-            devices, source, setup, 1, 0, {"Device": (None, None)}, "all", None
+            devices, source, setup, 1, 0, {"Device": (None, None)}, "all", None,
+        generated_limit=10_000_000,
         )
 
 

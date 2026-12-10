@@ -237,7 +237,6 @@ $$h_s(t_0) = h_s \cdot \mathbb{I}\bigl(t_0 \le t_s \le t_0 + W\bigr), \qquad \ex
 | `FANO_FACTOR` | Si `0.115`，SiC `0.128`，Diamond `0.382` | 无 | `ionization.py`，式 (2) 的 $F$ | 无（开关 `deposit.fano` 是环节设置） |
 | `PAIRS_PER_UM` | Si `80.0`，SiC `55.0` | $\mu\text{m}^{-1}$ | `mip_track.py`，式 (4) 的 $n_{\text{MIP}}$ | 无 |
 | `LANDAU_WIDTH_MEV_PER_UM` | Si `1.78e-5`，SiC `2.46e-5` | $\text{MeV}/\mu\text{m}$ | `mip_track.py`，式 (5) 的 $w$ | 无 |
-| `GENERATED_LIMIT` | `10_000_000` | 事例 | `generation.py`，按记录数运行时最多生成的事例数 | 无（环节设置 `deposit.generated_limit`） |
 | `EMISSION_BLOCK_DECAYS` | `1_000_000` | 衰变 | 源出射分布每块实际送进 Geant4 的衰变数（落在被发射方向内） | 无 |
 | `DEVICE_ALONE` | 见下文“装置” | — | `simulate_deposits.py`，未给装置时的装置 | 由 `deposit.g4setup` 整体替换 |
 | `WORLD_HALF_SIDE` | `25000` | $\mu\text{m}$ | `simulate_deposits.py`，世界立方体的缺省半边长 | `gdml_import` 下的 `world_half_size_um` |
@@ -259,7 +258,7 @@ $$h_s(t_0) = h_s \cdot \mathbb{I}\bigl(t_0 \le t_s \le t_0 + W\bigr), \qquad \ex
 
 ### `simulate_deposits` 的分支
 
-`simulate_deposits(devices, source, g4setup, events, g4_seed, windows, require, coincidence_window_ns, fano, generated, generated_limit, picture, drawn, observers=None, primaries=None, *, start_event=0, event_seed=None)` 按以下顺序执行。`devices` 是槽位名到器件的有序字典；`windows` 是槽位名到 `(下限, 上限)`（$\text{MeV}$，`None` 表示该侧不检查）的映射；`require` 是槽位逻辑式字符串；`coincidence_window_ns` 是符合时间窗（$\text{ns}$，`None` 表示不卡时间）；`observers` 与 `primaries` 是实验脚本的入口（见“接口 → 实验脚本的入口”）。`source` 是装置 `source` 块指的源组件连同覆盖的键（由环节读出并套好）。未给装置时取 `DEVICE_ALONE`，它只给几何，等同于 `"along_beam": ["source", {"gap": 17000}, {"slot": "Device"}]`，此时源就是传入的 `source` 参数；只有一块器件的装置槽位名写 `"Device"`、传 `{"Device": my_d}`。装置的槽位名与 `devices` 参数的槽位名必须一一对上，多了、少了都抛 `ValueError`（`the g4setup places <装置的槽位>, the devices are <给的槽位>`）；各槽位在输出中的顺序以 `devices` 参数为准。
+`simulate_deposits(devices, source, g4setup, events, g4_seed, windows, require, coincidence_window_ns, fano, generated, *, generated_limit, picture=None, drawn=0, observers=None, primaries=None, start_event=0, event_seed=None)` 按以下顺序执行。`generated_limit` 没有默认值，必须显式传入（未传时 Python 抛 `TypeError`）。`devices` 是槽位名到器件的有序字典；`windows` 是槽位名到 `(下限, 上限)`（$\text{MeV}$，`None` 表示该侧不检查）的映射；`require` 是槽位逻辑式字符串；`coincidence_window_ns` 是符合时间窗（$\text{ns}$，`None` 表示不卡时间）；`observers` 与 `primaries` 是实验脚本的入口（见“接口 → 实验脚本的入口”）。`source` 是装置 `source` 块指的源组件连同覆盖的键（由环节读出并套好）。未给装置时取 `DEVICE_ALONE`，它只给几何，等同于 `"along_beam": ["source", {"gap": 17000}, {"slot": "Device"}]`，此时源就是传入的 `source` 参数；只有一块器件的装置槽位名写 `"Device"`、传 `{"Device": my_d}`。装置的槽位名与 `devices` 参数的槽位名必须一一对上，多了、少了都抛 `ValueError`（`the g4setup places <装置的槽位>, the devices are <给的槽位>`）；各槽位在输出中的顺序以 `devices` 参数为准。
 
 1. **检查源的类型**：`source["kind"]` 不是 `"toy_mip"`、`"beam"`、`"decay_source"`、`"primaries"` 之一时抛 `ValueError`（`no simulation of deposits for a source of kind ...`）；`source["kind"] == "primaries"` 而未给 `primaries` 时同样抛 `ValueError`。
 2. **检查事例数与记录条件**：
@@ -369,7 +368,7 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 
 - `simulate_deposits.py`：环节入口 `simulate_deposits`、`write_simulated_deposits`，缺省装置 `DEVICE_ALONE`，配置合成 `g4_configuration`，源放置，世界大小 `world_half_side`，出射概率 `emission_probability`（及出射分布资产的按块生成与读取），以及实验脚本入口的内置观察者 `WatchedEnergy`、`PrimaryStart`。
 - `source_pose.py`：源放置 `at`/`towards` 解析及源局部坐标系 `axis_and_plane`、`source_basis`。
-- `generation.py`：事例数检查 `asked`、生成循环 `generation`、`GENERATED_LIMIT` 与生成不足时的错误 `too_few`。
+- `generation.py`：事例数检查 `asked`、生成循环 `generation` 与生成不足时的错误 `too_few`。
 - `mip_track.py`：toy MIP 的径迹与分段 `mip_deposits`。
 - `ionization.py`：`PAIR_ENERGY_EV`、`pair_energy_ev`、`FANO_FACTOR` 与 `ionized_pairs`。
 - `deposits.py`：数据结构 `EventDeposits`、`Deposits`，以及 `deposits_of_steps`、`write_deposits`、`read_deposits`。

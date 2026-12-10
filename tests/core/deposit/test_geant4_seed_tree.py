@@ -53,7 +53,7 @@ try:
     output_path = case.get("output_path")
     file_meta = None
     if output_path is not None:
-        written = write_simulated_deposits(output_path, *args, **kwargs)
+        written = write_simulated_deposits(output_path, *args, **kwargs, generated_limit=10_000_000)
         deposits = read_deposits(output_path)
         with h5py.File(output_path, "r") as file:
             file_meta = {
@@ -64,7 +64,7 @@ try:
                 ),
             }
     else:
-        deposits = simulate_deposits(*args, **kwargs)
+        deposits = simulate_deposits(*args, **kwargs, generated_limit=10_000_000)
     fields = (
         "event", "event_seed", "detector",
         "x", "y", "z", "x_start", "y_start", "z_start", "t", "e", "pairs",

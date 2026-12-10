@@ -94,12 +94,16 @@ args = (devices, case["source"], case["setup"], None, case["seed"], windows,
 kept = observers or None
 try:
     if "path" in case:
-        write_simulated_deposits(case["path"], *args, generated=case["generated"],
-                                 observers=kept)
+        write_simulated_deposits(
+            case["path"], *args, generated=case["generated"], observers=kept,
+            generated_limit=10_000_000,
+        )
         deposits = None
     else:
-        deposits = simulate_deposits(*args, generated=case["generated"],
-                                     observers=kept)
+        deposits = simulate_deposits(
+            *args, generated=case["generated"], observers=kept,
+            generated_limit=10_000_000,
+        )
 except ValueError as error:
     print("REFUSED " + json.dumps(str(error)), flush=True)
     # the Geant4 managers are closed before the interpreter exits

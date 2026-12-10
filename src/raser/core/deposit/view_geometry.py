@@ -54,7 +54,8 @@ def view_geometry(
     layout = layout_of(devices, g4setup)
     windows = {slot: (None, None) for slot in devices}
     configuration = g4_configuration(
-        source, g4setup, layout, None, windows, "any", None, generated=events
+        source, g4setup, layout, None, windows, "any", None, generated=events,
+        generated_limit=events,
     )
     # g4ppyy creates the Geant4 managers when imported.
     from raser.core.deposit.geant4.g4ppyy_runtime import g4b

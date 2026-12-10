@@ -61,7 +61,8 @@ def test_direct_edep_round_trip_preserves_energy_and_zero_pairs(tmp_path: Path) 
     )
     source = {"kind": "toy_mip", "landau_sampling": False, "packets": 2}
     deposits = simulate_deposits(
-        {"Device": device}, source, None, 1, 5, {"Device": (None, None)}, "all", None
+        {"Device": device}, source, None, 1, 5, {"Device": (None, None)}, "all", None,
+        generated_limit=10_000_000,
     )
     path = str(tmp_path / "deposit.h5")
     write_deposits(path, deposits)
@@ -99,7 +100,8 @@ source = {"kind": "beam", "par_type": "proton", "par_energy": 200.0}
 seed_generators(5)
 try:
     deposits = simulate_deposits(
-        devices, source, setup, 3, 5, dict.fromkeys(devices, (None, None)), "all", None
+        devices, source, setup, 3, 5, dict.fromkeys(devices, (None, None)), "all", None,
+        generated_limit=10_000_000,
     )
     print("RESULT " + json.dumps([
         {"detector": event.detector, "e": event.e, "pairs": event.pairs}

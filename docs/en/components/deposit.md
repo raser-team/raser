@@ -261,12 +261,11 @@ Each entry in `materials` specifies `density` and exactly one of `elements`, `ma
 
 The absorption coefficient table (`deposit/absorption/<material>.txt`) is a whitespace-delimited two-column text file with comment lines starting with `#`: the first column is wavelength (in `nm`), and the second column is the interband absorption coefficient at `300 K` (in `1/cm`).
 
-All remaining parameters (default world half-side length, maximum generated-events limit, built-in Geant4 densities of diamond and silicon carbide, radioactive decay lifetime threshold, material mean ionization energy, Fano factor, mean linear ionization rate and Landau width for `toy_mip`, the `4` rings $\times$ `8` sectors cross-section partitioning and optical-path integration refinement factor for lasers) are hardcoded in the code and cannot be set in component files:
+All remaining parameters (default world half-side length, built-in Geant4 densities of diamond and silicon carbide, radioactive decay lifetime threshold, material mean ionization energy, Fano factor, mean linear ionization rate and Landau width for `toy_mip`, the `4` rings $\times$ `8` sectors cross-section partitioning and optical-path integration refinement factor for lasers) are hardcoded in the code and cannot be set in component files:
 
 | Constant or Fixed Item | Value | Unit | Definition Location and Meaning |
 | --- | --- | --- | --- |
 | `WORLD_HALF_SIDE` | `25000` | `um` | `src/raser/core/deposit/simulate_deposits.py`, default half-side length of the Geant4 world cube when the device, surrounding objects, and source do not exceed this range |
-| `GENERATED_LIMIT` | `10000000` | events | `src/raser/core/deposit/generation.py`, default upper limit on source events generated to reach the target number of recorded events |
 | `EMISSION_BLOCK_DECAYS` | `1000000` | decays | Fixed number of decays per block actually sent into Geant4 (those falling within emitted directions) for the emission distribution of a collimated radioactive source |
 | Geant4 `"Diamond"` density | `3.52` | `g/cm^3` | `src/raser/core/deposit/geant4/detector_construction.py`, fixed density when constructing the diamond detector material from carbon (`"G4_C"`) (PDG Atomic and Nuclear Properties table, diamond) |
 | Geant4 `"SiC"` density and atomic ratio | `3.211`, `50 : 50` | `g/cm^3`, dimensionless | `src/raser/core/deposit/geant4/detector_construction.py`, fixed density and silicon-to-carbon atomic ratio when constructing the silicon carbide detector material (4H-SiC density at 300 K from the Ioffe NSM archive <https://www.ioffe.ru/SVA/NSM/Semicond/SiC/basic.html>, originally Gomes de Mesquita (1967)) |

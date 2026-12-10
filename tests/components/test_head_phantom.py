@@ -93,7 +93,7 @@ def test_head_phantom_component_layout_and_beams() -> None:
         windows={},
         require="",
         coincidence_window_ns=None,
-        generated=1,
+        generated=1, generated_limit=10_000_000,
     )
     assert beam["par_in"] == [0.0, 0.0, 0.0]
     assert beam["par_out"] == [0.0, 0.0, 5000000.0]

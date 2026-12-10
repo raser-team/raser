@@ -18,7 +18,6 @@ from raser.core.seeding import (
 
 from .deposits import Deposits, EventDeposits
 from .along_beam import Layout, PlacedSlot
-from .generation import GENERATED_LIMIT
 from .generation import generation
 from .ionization import PAIR_ENERGY_EV
 from .recording import event_recorded, parse_require
@@ -54,8 +53,8 @@ def mip_deposits(
     require: str,
     coincidence_window_ns: float | None,
     generated: int | None = None,
-    generated_limit: int = GENERATED_LIMIT,
     *,
+    generated_limit: int,
     seed: int | None = None,
     start_event: int = 0,
     event_seed: int | None = None,

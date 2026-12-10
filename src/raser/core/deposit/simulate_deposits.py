@@ -19,7 +19,6 @@ from raser.core.seeding import (
 from .along_beam import SLOT_COLOUR, Layout, PlacedSlot, parse_along_beam
 from .deposits import Deposits
 from .deposits import write_deposits
-from .generation import GENERATED_LIMIT
 from .generation import asked
 from .ionization import ionized_pairs
 from .mip_track import mip_deposits
@@ -87,7 +86,8 @@ def g4_configuration(
     require: str,
     coincidence_window_ns: float | None,
     generated: int | None = None,
-    generated_limit: int = GENERATED_LIMIT,
+    *,
+    generated_limit: int,
 ) -> dict:
     """The configuration Geant4 runs with, in the coordinates of Geant4: the
     along_beam column starts at the origin and extends along world +z.
@@ -267,11 +267,11 @@ def simulate_deposits(
     coincidence_window_ns: float | None,
     fano: bool = True,
     generated: int | None = None,
-    generated_limit: int = GENERATED_LIMIT,
+    *,
+    generated_limit: int,
     picture: str | None = None,
     drawn: int = 0,
     observers=None,
-    *,
     start_event: int = 0,
     event_seed: int | None = None,
 ) -> Deposits:
@@ -402,13 +402,13 @@ def _energy_deposits(
         max_step = float(setup["maxstep"])
         return mip_deposits(
             devices, layout, source, events, max_step, windows, require,
-            coincidence_window_ns, generated, generated_limit,
+            coincidence_window_ns, generated, generated_limit=generated_limit,
             seed=slice_seed, start_event=start_event, event_seed=event_seed,
             source_points=source_points(setup),
         )
     configuration = g4_configuration(
         source, g4setup, layout, events, windows, require, coincidence_window_ns,
-        generated, generated_limit,
+        generated=generated, generated_limit=generated_limit,
     )
     # Import only after validating the setup: g4ppyy creates the Geant4 managers.
     from .geant4.interaction import GeneralG4Interaction
@@ -437,11 +437,11 @@ def write_simulated_deposits(
     coincidence_window_ns: float | None,
     fano: bool = True,
     generated: int | None = None,
-    generated_limit: int = GENERATED_LIMIT,
+    *,
+    generated_limit: int,
     picture: str | None = None,
     drawn: int = 0,
     observers=None,
-    *,
     start_event: int = 0,
     event_seed: int | None = None,
 ) -> int:
@@ -449,8 +449,8 @@ def write_simulated_deposits(
     start left there is replaced. Returns the number of recorded events."""
     deposits = simulate_deposits(
         devices, source, g4setup, events, g4_seed, windows, require, coincidence_window_ns,
-        fano, generated, generated_limit, picture, drawn, observers,
-        start_event=start_event, event_seed=event_seed,
+        fano, generated, generated_limit=generated_limit, picture=picture, drawn=drawn,
+        observers=observers, start_event=start_event, event_seed=event_seed,
     )
     write_deposits(deposits_path, deposits)
     return len(deposits.events)
