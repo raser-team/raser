@@ -621,3 +621,73 @@ def test_a_tcad_file_is_planned_on_the_electrode_config_json_biases(
     # Red before the fix: planned at 100 V, the bias of top.
     assert main(["field", "HPK-Si-PiN", "-ext", str(solution)]) == 0
     assert [(job["folder"], job["voltage"]) for job in started] == [(custom / "field", 150.0)]
+
+
+@pytest.mark.parametrize("options", [
+    ("-iv",), ("-cv",), ("-cv", "0"), ("-cv", "200"), ("-wf",),
+    ("-noise",), ("-umf",), ("-bias", "0"), ("-irr", "0"), ("--mode", "full"),
+])
+def test_real_experiment_rejects_direct_field_options(options: tuple[str, ...]) -> None:
+    with pytest.raises(ValueError, match=options[0]) as error:
+        main(["field", "examples/HPK-Si-PiN/signal", *options])
+    assert "raser field <device>" in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("in_folder", "argv"),
+    [
+        (False, ["field", "examples/HPK-Si-PiN/field", "-cv"]),
+        (True, ["field", "-bias", "200"]),
+    ],
+)
+def test_field_folder_is_identified_before_rejecting_options(
+    in_folder: bool, argv: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if in_folder:
+        monkeypatch.chdir("examples/HPK-Si-PiN/field")
+    with pytest.raises(SystemExit, match="this is the field itself; give its device, raser field HPK-Si-PiN"):
+        main(argv)
+
+
+def test_application_advice_names_its_target(tmp_path: Path) -> None:
+    target = tmp_path / "work" / "my-hemt"
+    target.mkdir(parents=True)
+    (target / "config.json").write_text(Path("examples/hemt/config.json").read_text())
+    with pytest.raises(ValueError) as error:
+        main(["field", str(target), "-cv", "--dry-run"])
+    message = str(error.value)
+    assert "raser hemt" in message
+    assert str(target.resolve()) in message
+    assert "raser field" not in message
+
+
+def test_broken_configuration_is_read_before_options(tmp_path: Path) -> None:
+    target = tmp_path / "signal"
+    target.mkdir()
+    config = target / "config.json"
+    config.write_text(Path("examples/HPK-Si-PiN/signal/config.json").read_text() + "{")
+    for options in ([], ["-bias", "200"]):
+        with pytest.raises(json.JSONDecodeError):
+            main(["field", str(target), *options])
+
+
+def test_field_configuration_needs_a_device(tmp_path: Path) -> None:
+    target = tmp_path / "field"
+    target.mkdir()
+    config = json.loads(Path("examples/HPK-Si-PiN/field/config.json").read_text())
+    config["device"] = None
+    (target / "config.json").write_text(json.dumps(config))
+    with pytest.raises(ValueError, match="field has no valid device"):
+        main(["field", str(target), "-bias", "200"])
+
+
+@pytest.mark.parametrize("value", ["", " "])
+def test_empty_workflow_keeps_the_same_error_with_or_without_options(tmp_path: Path, value: str) -> None:
+    target = tmp_path / "signal"
+    target.mkdir()
+    config = json.loads(Path("examples/HPK-Si-PiN/signal/config.json").read_text())
+    config["workflow"] = value
+    (target / "config.json").write_text(json.dumps(config))
+    for options in ([], ["-bias", "200"]):
+        with pytest.raises(KeyError, match=value):
+            main(["field", str(target), *options])

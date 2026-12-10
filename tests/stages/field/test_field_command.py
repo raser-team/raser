@@ -312,7 +312,6 @@ def _experiment_parsed(folder: Path, *words: str) -> dict[str, Any]:
     """The options a job of the field command receives for an experiment folder."""
     argv = ["field", str(folder), *words]
     parsed = vars(build_parser().parse_args(argv))
-    parsed["mode"] = parsed["mode"] or "full"
     return {
         **parsed,
         "_files": {"device": device_json("HPK-Si-PiN")},
