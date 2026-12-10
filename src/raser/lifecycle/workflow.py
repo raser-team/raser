@@ -2318,7 +2318,7 @@ def _check_folder_names(key, values) -> None:
 
 def _text(value) -> str:
     number = isinstance(value, (int, float)) and not isinstance(value, bool)
-    return "%g" % value if number else str(value).rstrip("/").split("/")[-1]
+    return nodes.number_text(value) if number else str(value).rstrip("/").split("/")[-1]
 
 
 def _read(path) -> dict:

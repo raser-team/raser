@@ -59,6 +59,48 @@ def canonical(value) -> object:
     raise TypeError(f"{value!r}: a node reads json values, not {type(value).__name__}")
 
 
+def number_text(value: int | float) -> str:
+    """Format a finite int or float for a point name without losing precision.
+
+    Uses fixed-point notation without trailing zeros when the base-10 exponent is
+    in [-4, 6), and scientific notation otherwise, keeping distinct finite
+    floats distinct while matching `%g` on common values such as 200, 0.05,
+    1e15, and -200.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(f"{value!r}: expected int or float, not {type(value).__name__}")
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError(f"{value!r}: a point name cannot hold a number that is not finite")
+    if value == 0:
+        return "0"
+    sign = "-" if value < 0 else ""
+    if isinstance(value, int):
+        raw = str(abs(value))
+        sci_exp = len(raw) - 1
+        digits = raw.rstrip("0")
+    else:
+        text_repr = repr(abs(value))
+        if "e" in text_repr:
+            mant, exp_str = text_repr.split("e")
+            exp10 = int(exp_str)
+        else:
+            mant, exp10 = text_repr, 0
+        whole, frac = mant.split(".") if "." in mant else (mant, "")
+        raw_digits = whole + frac
+        stripped_leading = raw_digits.lstrip("0")
+        sci_exp = exp10 + len(whole) - 1 - (len(raw_digits) - len(stripped_leading))
+        digits = stripped_leading.rstrip("0")
+    if -4 <= sci_exp < 6:
+        if sci_exp >= len(digits) - 1:
+            return sign + digits + "0" * (sci_exp - len(digits) + 1)
+        if sci_exp >= 0:
+            pos = sci_exp + 1
+            return sign + digits[:pos] + "." + digits[pos:]
+        return sign + "0." + "0" * (-sci_exp - 1) + digits
+    mantissa = digits[0] if len(digits) == 1 else f"{digits[0]}.{digits[1:]}"
+    return f"{sign}{mantissa}e{sci_exp:+03d}"
+
+
 def text(inputs) -> str:
     """The canonical json of the inputs of a node: keys sorted, no spaces."""
     return json.dumps(

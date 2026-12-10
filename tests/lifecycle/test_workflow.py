@@ -3509,3 +3509,203 @@ def test_explicit_project_path_is_respected_by_all_entries_and_app_callbacks(
     assert cli_raser.main(["deposit", str(app_dir), "--dry-run"]) == 0
     assert cli_raser.main(["analysis", str(app_dir), "--dry-run"]) == 0
     assert seen and all(path == explicit for path in seen)
+
+
+@pytest.mark.parametrize(
+    ("axis", "values", "expected_points"),
+    [
+        ("field.voltage", [200, 200.0000001], ["voltage_200", "voltage_200.0000001"]),
+        ("readout.sheet_resistance", [0.05, 0.05000001], ["sheet_resistance_0.05", "sheet_resistance_0.05000001"]),
+    ],
+)
+def test_scanning_close_float_values_with_real_experiment_config_keeps_separate_readable_views(
+    started: list[Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    signal_config,
+    axis: str,
+    values: list[float],
+    expected_points: list[str],
+) -> None:
+    """Scanning two floats that coincide under 6-digit %g on a real experiment config
+    must create distinct views whose results remain independently readable."""
+    from raser.stages import field
+    from raser.supports.paths import project_root_context
+
+    work = tmp_path / "work"
+    monkeypatch.setenv("RASER_WORK_PATH", str(work))
+    monkeypatch.setattr("raser.core.seeding.seed_generators", lambda seed: None)
+    project = work / "HPK-Si-PiN"
+    root = project / "signal"
+    signal_config(root, "HPK-Si-PiN", scan={axis: values})
+
+    with project_root_context(project):
+        def fake_field_ready(options: dict[str, Any], files: dict[str, Any]) -> Path | None:
+            dev = files["device"]
+            settings = field._settings(options, dev)
+            folder = project / "field" / "nodes" / nodes.node_of({"field": settings})
+            if not (folder / "node.json").is_file():
+                nodes.finish(nodes.start(folder, "field", settings, {}))
+            field._view(settings, dev, folder, options)
+            return folder
+
+        shared = Shared(
+            ready=fake_field_ready,
+            start=lambda kwargs, options, files: None,
+            stamp=lambda options, files: str(options.get("voltage")),
+        )
+
+        def run_slice(piece_name: str, is_shared: bool):
+            def _run(options: dict[str, Any]) -> None:
+                if is_shared:
+                    return
+                out = Path(options["_node_paths"][piece_name])
+                (out / f"{piece_name}.json").write_text(
+                    json.dumps(
+                        {
+                            "voltage": options.get("voltage"),
+                            "sheet_resistance": options.get("sheet_resistance"),
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+
+            return _run
+
+        pieces = tuple(
+            replace(
+                piece,
+                run=run_slice(piece.name, piece.shared is not None),
+                shared=shared if piece.shared else None,
+            )
+            for piece in SIGNAL.slices
+        )
+
+        def fake_analysis(exp_root: Path) -> None:
+            table = json.loads((exp_root / "points.json").read_text(encoding="utf-8"))
+            for point, row in table.items():
+                node_dir = exp_root / "nodes" / "analysis" / f"ana_{nodes.node_of({'point': point, 'row': row['nodes']})}"
+                if not (node_dir / "node.json").is_file():
+                    part = nodes.start(node_dir, "analysis", {"point": point}, {})
+                    (part / "result.json").write_text(
+                        json.dumps({"point": point, axis: row["values"][axis]}),
+                        encoding="utf-8",
+                    )
+                    nodes.finish(part)
+                nodes.link_view(exp_root, point, "analysis", node_dir)
+
+        flow = replace(SIGNAL, slices=pieces, analysis=fake_analysis)
+        kwargs: dict[str, Any] = {
+            "det_name": "HPK-Si-PiN",
+            "jobs": None,
+            "batch": False,
+            "mem": 1,
+            "seed": 7,
+            "dry_run": False,
+            "_entry_command_prefix": ("signal",),
+        }
+
+        execute(flow, kwargs)
+
+    table = json.loads((root / "points.json").read_text(encoding="utf-8"))
+    assert sorted(table) == sorted(expected_points)
+    field_key = axis.split(".")[-1]
+    for point, value in zip(expected_points, values):
+        assert table[point]["values"][axis] == value
+        analysis_result = json.loads((root / "points" / point / "analysis" / "result.json").read_text(encoding="utf-8"))
+        assert analysis_result == {"point": point, axis: value}
+        readout_result = json.loads((root / "points" / point / "readout" / "0" / "readout.json").read_text(encoding="utf-8"))
+        assert readout_result[field_key] == value
+        field_link = root / "points" / point / "field"
+        assert field_link.is_symlink()
+        assert nodes.read(field_link.resolve())["inputs"]["voltage"] == (value if axis == "field.voltage" else 200)
+    if axis == "field.voltage":
+        field_points = json.loads((project / "field" / "points.json").read_text(encoding="utf-8"))
+        assert sorted(field_points) == sorted(expected_points)
+        for point, value in zip(expected_points, values):
+            assert (project / "field" / "points" / point).is_symlink()
+            assert field_points[point]["values"]["voltage"] == value
+
+
+def test_hemt_close_drain_bias_sweeps_keep_separate_field_and_experiment_views(
+    started: list[Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Scanning close HEMT field.drain_bias values on examples/hemt/config.json
+    must produce distinct views in both hemt/points and field/points."""
+    import importlib
+
+    from raser.stages import field
+    from raser.supports.paths import project_root_context
+
+    HEMT = importlib.import_module("raser_app.hemt").WORKFLOW
+
+    work = tmp_path / "work"
+    monkeypatch.setenv("RASER_WORK_PATH", str(work))
+    repo = Path(__file__).resolve().parents[2]
+    cfg = json.loads((repo / "examples/hemt/config.json").read_text(encoding="utf-8"))
+    cfg["field"]["drain_bias"] = [0.05, 0.05000001]
+    app_root = work / "hemt"
+    app_root.mkdir(parents=True)
+    (app_root / "config.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+
+    device_project = work / "AlGaN_GaN_HEMT_TRANSPORT_V1"
+
+    def fake_field_ready(options: dict[str, Any], files: dict[str, Any]) -> Path | None:
+        with project_root_context(device_project):
+            dev = files["device"]
+            settings = field._settings(options, dev)
+            folder = device_project / "field" / "nodes" / nodes.node_of({"field": settings})
+            if not (folder / "node.json").is_file():
+                part = nodes.start(folder, "field", settings, {})
+                (part / "HEMT_TRANSPORT_summary.json").write_text(
+                    json.dumps({"drain_bias_V": settings["own"]["drain_bias"]}),
+                    encoding="utf-8",
+                )
+                nodes.finish(part)
+            field._view(settings, dev, folder, options)
+            return folder
+
+    own = HEMT.own_keys
+    bare_own = tuple(key.split(".", 1)[1] for key in own)
+
+    def mine(options: dict[str, Any]) -> dict[str, Any]:
+        return {**options, "own": {key: options[key] for key in bare_own}}
+
+    hemt_shared = Shared(
+        ready=lambda options, files: fake_field_ready(mine(options), files),
+        start=lambda kwargs, options, files: None,
+        stamp=lambda options, files: str(mine(options)["own"]["drain_bias"]),
+    )
+    pieces = tuple(replace(piece, run=lambda options: None, shared=hemt_shared) for piece in HEMT.slices)
+    flow = replace(HEMT, slices=pieces)
+
+    with project_root_context(app_root):
+        execute(
+            flow,
+            {
+                "det_name": None,
+                "jobs": None,
+                "batch": False,
+                "mem": 1,
+                "dry_run": False,
+                "_application": True,
+                "_entry_command_prefix": ("hemt",),
+            },
+        )
+
+    exp_table = json.loads((app_root / "points.json").read_text(encoding="utf-8"))
+    assert sorted(exp_table) == ["drain_bias_0.05", "drain_bias_0.05000001"]
+    field_table = json.loads((device_project / "field" / "points.json").read_text(encoding="utf-8"))
+    expected_field_points = {
+        "drain_bias_0.05_gate_start_-3_gate_step_0.25_gate_stop_1_voltage_0": 0.05,
+        "drain_bias_0.05000001_gate_start_-3_gate_step_0.25_gate_stop_1_voltage_0": 0.05000001,
+    }
+    assert sorted(field_table) == sorted(expected_field_points)
+    for drain, exp_point in ((0.05, "drain_bias_0.05"), (0.05000001, "drain_bias_0.05000001")):
+        summary = json.loads((app_root / "points" / exp_point / "field" / "HEMT_TRANSPORT_summary.json").read_text(encoding="utf-8"))
+        assert summary["drain_bias_V"] == drain
+    for field_point, drain in expected_field_points.items():
+        summary = json.loads((device_project / "field" / "points" / field_point / "HEMT_TRANSPORT_summary.json").read_text(encoding="utf-8"))
+        assert summary["drain_bias_V"] == drain
