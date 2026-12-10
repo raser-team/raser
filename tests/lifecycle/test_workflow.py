@@ -4344,3 +4344,59 @@ def test_a_run_without_seed_never_takes_the_label_of_a_running_one(tmp_path, mon
     assert first == "2026_1210_120000_abab"
     assert (second, third) == (f"{first}_2", f"{first}_4")
     assert workflow_module.generation_active(tmp_path, generation)
+
+
+def test_an_error_while_the_analysis_of_the_old_points_goes_leaves_the_new_generation_published(
+    started: list[Any],
+    seeded: list[int],
+    disk: dict[str, Any],
+    ran: list[tuple[str, Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    generations: list[str] = []
+    chain = replace(_chain(ran), analysis=lambda root, generation: generations.append(generation))
+    experiment = _chain_config(tmp_path / "toy", source=None)
+    config = json.loads((experiment / "config.json").read_text())
+    names = ("source_alpha", "source_beta")
+
+    def analysis(generation: str, name: str) -> Path:
+        inputs = {"slice": "analysis", "point": name, "generation": generation}
+        place = nodes.node_dir(experiment, "analysis", nodes.node_of(inputs))
+        nodes.finish(nodes.start(place, "analysis", inputs, {"code": "abc"}))
+        assert workflow_module.link_analysis(experiment, generation, name, place)
+        return place
+
+    # two points side by side, published
+    (experiment / "config.json").write_text(json.dumps({**config, "scan": {"source": ["alpha", "beta"]}}))
+    execute(chain, _chain_kwargs(seed=1))
+    places = [analysis(generations[0], name) for name in names]
+    inputs = {"slice": "across", "points": [[name, {"source": name[7:]}, place.name] for name, place in zip(names, places)]}
+    across = nodes.node_dir(experiment, "across", nodes.node_of(inputs))
+    nodes.finish(nodes.start(across, "across", inputs, {"code": "abc"}))
+    nodes.link(experiment / "points" / generations[0] / "analysis", across)
+    assert workflow_module.publish_latest(experiment, generations[0], analysed=True, pieces=chain.slices, side_by_side=False)
+    assert (experiment / "analysis").resolve() == across
+
+    # one point: the new generation has nothing side by side, and removing <root>/analysis fails
+    (experiment / "config.json").write_text(json.dumps({**config, "scan": {"source": ["alpha"]}}))
+    execute(chain, _chain_kwargs(seed=2))
+    analysis(generations[1], names[0])
+    unlink = Path.unlink
+
+    def broken(path: Path, missing_ok: bool = False) -> None:
+        if path == experiment / "analysis":
+            raise OSError(errno.EIO, "Input/output error")
+        unlink(path, missing_ok=missing_ok)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "unlink", broken)
+        with pytest.raises(OSError, match="Input/output error"):
+            workflow_module.publish_latest(experiment, generations[1], analysed=True, pieces=chain.slices)
+
+    # what is published: the new generation, the old one retired; nothing of the old points is read
+    assert os.readlink(experiment / "points" / "latest") == generations[1]
+    assert not workflow_module.generation_active(experiment, generations[0])
+    assert list(json.loads((experiment / "points.json").read_text())) == [names[0]]
+    # what failed: <root>/analysis is left a link to nothing
+    assert (experiment / "analysis").is_symlink() and not (experiment / "analysis").exists()
