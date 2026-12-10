@@ -1,6 +1,6 @@
 {
   "det_name": "Su2020-Diamond",
-  "reference": "Su et al., Appl. Phys. Lett. 116, 092104 (2020), doi:10.1063/1.5135105",
+  "reference": "K. Su et al., Appl. Phys. Lett. 116, 092104 (2020), doi:10.1063/1.5135105; contact: ksu@xidian.edu.cn",
   "det_model": "planar",
   "material": "Diamond",
   "l_x": 4600,

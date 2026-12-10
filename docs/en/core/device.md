@@ -209,7 +209,7 @@ The device file has no `mesh` section: geometry (layer thicknesses, materials, a
 | `SICAR-1-PiN` | SiC `planar` device |
 | `SiC_DC-RSD_strip` | SiC `lgadstrip` device |
 | `SCIPP-DJ-LGAD-3-strip` | Si `lgadstrip` device, 3-channel SCIPP DJ-LGAD strip detector (pitch `20 um`, extrapolated from the 1D design to a 2D strip layout) |
-| `Su2020-Diamond` | Diamond `planar` device; single-crystal diamond with double-sided gold contacts ($4600 \times 4600 \times 300\ \mu\text{m}$, $4000 \times 4000 \times 0.15\ \mu\text{m}$ Au on both faces, default bottom bias `+200 V`, K. Su et al., *Appl. Phys. Lett.* 116, 092104 (2020)) |
+| `Su2020-Diamond` | Diamond `planar` device; single-crystal diamond with double-sided gold contacts ($4600 \times 4600 \times 300\ \mu\text{m}$, $4000 \times 4000 \times 0.15\ \mu\text{m}$ Au on both faces, default bottom bias `+200 V`, K. Su et al., *Appl. Phys. Lett.* 116, 092104 (2020), doi:[10.1063/1.5135105](https://doi.org/10.1063/1.5135105), contact `ksu@xidian.edu.cn`) |
 | `TAICHU3` | Si `pixel` device; no built-in solver mesh is configured |
 | `X1` | Si `strip` device, 40 strips with 32 readout channels |
 
