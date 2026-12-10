@@ -395,6 +395,7 @@ SRH 复合率公式见文献 [1]（第 1.5.4 节）与原始文献 [14]，Hurkx 
 - `band_structure.py`：构建硅（Green 1990 有效态密度与热速度、Varshni/Thurmond 随温禁带、Slotboom 1976/1977 禁带变窄）、4H-SiC 与金刚石的能带公式字典 `BAND_STRUCTURE`、禁带变窄公式字典 `BANDGAP_NARROWING`、`SLOTBOOM_MIN_TEMPERATURE_K`、`slotboom_reference_shift_j` 与 `silicon_thermal_velocities`。
 - `dopants.py`：定义掺杂元素数据类 `Dopant`、构造辅助函数 `_donor` 与 `_acceptor` 以及三类材料的掺杂能级注册表 `DOPANTS`。
 - `incomplete_ionization.py`：提供能级浓度修正辅助函数 `_levels`、掺杂电离比例公式生成函数 `ionized_fraction` 与补偿 p 型层自由空穴浓度求解函数 `free_holes`。
+- `hemt_material_params.py`：AlGaN/GaN 两区的 300 K 材料量（有效态密度、禁带、介电常数、导带偏移、极化面电荷、肖特基势垒），按 Al 组分和文献参数集计算，由 HEMT 求解读取，见 [`apps/hemt`](../apps/hemt.md#材料公式)。
 - `recombination.py`：定义 SRH 复合率公式 `SRH`、三类材料的默认载流子寿命字典 `SRH_LIFETIME`、陷阱辅助隧穿默认饱和场强 `TAT_SATURATION_FIELD` 与场增强因子公式 `TAT_FIELD_ENHANCEMENT`。
 
 ### 核心数据结构

@@ -59,6 +59,7 @@ telescope = "raser_bench.telescope:Telescope"
 bmos = "raser_app.bmos:Bmos"
 cflm = "raser_app.cflm:Cflm"
 hbf = "raser_app.hbf:Hbf"
+hemt = "raser_app.hemt:Hemt"
 pimg = "raser_app.pimg:Pimg"
 
 [tool.setuptools]
@@ -158,6 +159,7 @@ modules = [
   "raser_bench.timeres",
   "raser_app.bmos",
   "raser_app.cflm",
+  "raser_app.hemt",
 ]
 
 [tool.mypy]

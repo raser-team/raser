@@ -138,7 +138,7 @@ Users can configure the device JSON keys listed in the tables below; vacuum perm
 | --- | --- | --- | --- |
 | `det_name` | JSON filename stem (`path.stem`) | None | Detector name, assigned to `det_name` and `device` on construction |
 | `det_model` | None (required when accessing `capacitance` without `capacitance_pF`; required downstream) | None | Detector model identifier, one of `"planar"`, `"lgad"`, `"ilgad_planar"`, `"strip"`, `"lgadstrip"`, `"pixel"`, `"lgad_pixel"`, `"lgadpixel"`, `"3D_column_series"`; when lowercased string contains `"3d"`, parallel-plate capacitance returns `None` |
-| `material` | None (required for parallel-plate `capacitance` branch and downstream) | None | Semiconductor material: `"Si"`, `"SiC"`, `"Diamond"`, or `"GaN"`; the parallel-plate branch passes it to `Material(material)` in [model.md](model.md), where relative permittivity is defined only for `"Si"`, `"SiC"`, and `"Diamond"`, so `"GaN"` devices must provide `capacitance_pF` |
+| `material` | None (required for parallel-plate `capacitance` branch and downstream) | None | Semiconductor material: `"Si"`, `"SiC"`, `"Diamond"`, or `"GaN"`; the parallel-plate branch passes it to `Material(material)` in [model.md](model.md), where relative permittivity is defined only for `"Si"`, `"SiC"`, and `"Diamond"`; `"GaN"` is only for the devices of [`raser hemt`](../apps/hemt.md), which solve their field alone and never reach the parallel-plate branch; `Material` has no relative permittivity of GaN |
 | `l_x`, `l_y`, `l_z` | None (required) | $\mu\text{m}$ | Full detector dimensions along $x$, $y$, and $z$ ($z$ is thickness), used to construct `bound`, default electrode sizes, and default depletion depth |
 | `direct_edep` | Ordinary device if omitted | None | Set to `true` to record energy deposits directly. Electrode layout must be `"pad"` |
 | `metal_layers` | None (optional) | $\mu\text{m}$ | `Detector` validates the layers and computes their local centers. The original entries remain in `device_dict`. See [detector components](../components/device.md). |
@@ -192,7 +192,7 @@ The device file has no `mesh` section: geometry (layer thicknesses, materials, a
 | --- | --- |
 | `3D-LGAD` | Si `lgad_pixel` device; the Liu Manwen group (IMECAS) 3D detector in 8-inch CMOS-compatible processing on $30\ \mu\text{m}$ epitaxial silicon (M. Liu et al., `arXiv:2412.13016`; H. Ji, M. Liu et al., `arXiv:2510.10031`), field imported from Sentaurus TCAD |
 | `3d_column_series` | Si `3D_column_series` device |
-| `AlGaN_GaN_HEMT_TRANSPORT_V1` | GaN `planar` device; transport-model verification fixture (not a measured radiation detector) |
+| `AlGaN_GaN_HEMT_TRANSPORT_V1` | GaN `planar` device; transport-model verification fixture (not a measured radiation detector), see [`apps/hemt`](../apps/hemt.md) |
 | `SCIPP-DJ-LGAD-1D` | Si `lgad` device, 1D SCIPP DJ-LGAD with a default reverse bias of `+300 V` on the top electrode. See [device components](../components/device.md#built-in-components) for the gain-layer parameters and calculation results |
 | `HEPHY-SiC-AC-LGAD` | SiC `lgadstrip` device; AC-LGAD design extrapolated from the HEPHY Vienna / IMB-CNM 4H-SiC DC-LGAD layer stack (S. Onder et al., `arXiv:2510.14531`) |
 | `HPK-Si-LGAD` | Si `lgad` device |

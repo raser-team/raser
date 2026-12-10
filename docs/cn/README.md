@@ -67,6 +67,7 @@ RASER 是半导体辐射探测器全链路仿真软件，用一套命令行连�
 - [apps/bmos.md](apps/bmos.md)：`raser bmos`，在线束流监测系统（Beam Monitor Online System）应用。
 - [apps/cflm.md](apps/cflm.md)：`raser cflm`，CEPC 快速亮度监测器（CEPC Fast Luminosity Monitor）应用。
 - [apps/hbf.md](apps/hbf.md)：`raser hbf`，氢硼聚变（Hydrogen–Boron Fusion，p–¹¹B）应用。
+- [apps/hemt.md](apps/hemt.md)：`raser hemt`，AlGaN/GaN 高电子迁移率晶体管直流转移特性应用。
 - [apps/pimg.md](apps/pimg.md)：`raser pimg`，质子成像（Proton Imaging）应用。
 
 ## supports

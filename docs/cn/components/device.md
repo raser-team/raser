@@ -61,7 +61,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | `det_name` | JSON 文件名词干（`path.stem`） | 无 | 探测器名称，同时赋给 `Detector` 的 `det_name`、`device` 属性；网格里的区域不以它命名，见 [`core/field`](../core/field.md) 的建网格一步 |
 | `det_model` | 无（必填） | 无 | 探测器结构模型标识，库中取 `"planar"`、`"lgad"`、`"ilgad_planar"`、`"strip"`、`"lgadstrip"`、`"pixel"`、`"lgad_pixel"`、`"lgadpixel"`、`"3D_column_series"`、`"pad"` 之一；转小写后含 `"3d"` 时不做平行板结电容估算 |
-| `material` | 无（必填） | 无 | 半导体材料名，取 `"Si"`、`"SiC"`、`"Diamond"`（传入 [`core/model`](../core/model.md) 的 `Material` 及 [`core/deposit`](../core/deposit.md)）或 `"GaN"`（HEMT 输运分支）；`direct_edep: true` 的器件写 Geant4 材料名（如 `"G4_POLYSTYRENE"`） |
+| `material` | 无（必填） | 无 | 半导体材料名，取 `"Si"`、`"SiC"`、`"Diamond"`（传入 [`core/model`](../core/model.md) 的 `Material` 及 [`core/deposit`](../core/deposit.md)）或 `"GaN"`；`"GaN"` 只用于 [`raser hemt`](../apps/hemt.md) 的器件，它们只求场，不进平行板电容分支，`Material` 也没有 GaN 的相对介电常数；`direct_edep: true` 的器件写 Geant4 材料名（如 `"G4_POLYSTYRENE"`） |
 | `direct_edep` | 省略（常规器件） | 无 | 只允许写 `true`（写其他值抛 `ValueError`）；为 `true` 时器件直接记录 Geant4 沉积能量（电离对数为 `0`），电极布局须为 `"pad"`，可省略 `bias` 与 `default_dimension`（即使写出也忽略，`voltage`、`dimension` 均为 `None`），并被 `field`、`current`、`readout` 拒绝 |
 | `l_x`, `l_y`, `l_z` | 无（必填） | `um` | 探测器沿 $x$、$y$、$z$ 方向的全尺寸，$z$ 为厚度方向 |
 | `metal_layers` | 无（可选） | `um` | 敏感体两面的矩形金属层。每条记录给出 `name`、`material`、`size: [lx, ly, lz]` 和 `offset: [ox, oy]`，偏移相对于本面的中心。 |
@@ -117,7 +117,7 @@ flowchart LR
 | `frequency` | `field.solver.ac.frequency`（`1000.0`） | `Hz` | 覆盖场求解中小信号交流电容与噪声分析的频率 |
 | `field.solver` | `SOLVER`（见 [`../core/field.md`](../core/field.md)） | 电压 `V`、频率 `Hz`、次数为次 | 深度合并覆盖 DEVSIM 默认求解器参数 `SOLVER` |
 | `field_interpolation_bins` | `None`（3D 插值默认 `{"x": 30, "y": 30, "z": 30}`） | 个 | `DevsimField` 将三维非结构化点云插值到规则网格时的各轴箱数 |
-| `hemt_physics` | 无（可选） | 迁移率 `cm^2/(V s)`、长度 `nm` | `hemt_physics.transport_model == "drift_diffusion_v1"` 时启用二维 AlGaN/GaN HEMT 直流转移特性求解器；这时必须写 `al_mole_fraction`、`pseudomorphic_barrier`、`ga_face`、`polarization_parameter_set`、`band_parameter_set`，含义见 [`core/field`](../core/field.md#分区域求解)。`drift_diffusion_v1` 目前只支持 Ga 面赝晶势垒（`ga_face: true`、`pseudomorphic_barrier: true`），取 `false` 抛出 `NotImplementedError`。漏偏压与栅压扫描不写在器件里，由 [`raser hemt`](../apps/hemt.md) 的 field 设置给出 |
+| `hemt_physics` | 无（可选） | 见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支) | `transport_model` 为 `"drift_diffusion_v1"` 时由二维 AlGaN/GaN 直流转移特性求解器求场；其余各键、漏偏压与栅压扫描见该页 |
 
 物理模型按名字注册，器件文件按名字选用；每种材料有缺省选用的模型（见 [`core/model`](../core/model.md)）。其余与器件物理和等效电路相关的参数（真空介电常数、导电区判定阈值、权重场导电边介电常数放大倍数、铝注入碳化硅阻性层拟合参数）均写死在代码里，器件文件中没有对应的键：
 

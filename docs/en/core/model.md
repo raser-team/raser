@@ -395,6 +395,7 @@ So that carrier drift (Python numerical evaluation) and the DEVSIM field solver 
 - `band_structure.py`: constructs `BAND_STRUCTURE` (with Green 1990 effective densities of states and Varshni/Thurmond band gap for silicon, plus 4H-SiC and diamond), the bandgap-narrowing registry `BANDGAP_NARROWING` (`("Si", "Slotboom")` from Slotboom 1976/1977), `SLOTBOOM_MIN_TEMPERATURE_K`, `slotboom_reference_shift_j`, and `silicon_thermal_velocities`.
 - `dopants.py`: defines the dopant dataclass `Dopant`, helper constructors `_donor` and `_acceptor`, and the dopant-level registry `DOPANTS` for the three materials.
 - `incomplete_ionization.py`: provides the concentration-adjusted level helper `_levels`, ionized-fraction formula generator `ionized_fraction`, and compensated p-type free-hole solver `free_holes`.
+- `hemt_material_params.py`: the 300 K material values of the two AlGaN/GaN regions (effective density of states, band gap, permittivity, conduction-band offset, polarization sheet charge, Schottky barrier), from the Al mole fraction and a literature set, read by the HEMT solve, see [`apps/hemt`](../apps/hemt.md#material-formulas).
 - `recombination.py`: defines the SRH recombination formula `SRH`, the default carrier lifetime dictionary `SRH_LIFETIME` for the three materials, the default trap-assisted tunneling saturation field `TAT_SATURATION_FIELD`, and the field-enhancement formula `TAT_FIELD_ENHANCEMENT`.
 
 ### Core Data Structures

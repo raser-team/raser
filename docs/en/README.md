@@ -67,6 +67,7 @@ Official application classes all live in the `raser_app` package; each applicati
 - [apps/bmos.md](apps/bmos.md): `raser bmos`, Beam Monitor Online System application.
 - [apps/cflm.md](apps/cflm.md): `raser cflm`, CEPC Fast Luminosity Monitor application.
 - [apps/hbf.md](apps/hbf.md): `raser hbf`, Hydrogen–Boron Fusion (p–¹¹B) application.
+- [apps/hemt.md](apps/hemt.md): `raser hemt`, AlGaN/GaN high-electron-mobility transistor DC transfer-characteristic application.
 - [apps/pimg.md](apps/pimg.md): `raser pimg`, Proton Imaging application.
 
 ## supports
