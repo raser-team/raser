@@ -22,14 +22,17 @@ def _job_events(tables, position=None):
         numbers, rows = {event.event for event in events}, {int(number) for number in table.columns["event"]}
         if rows - numbers:
             raise ValueError(f"{path}: events {sorted(rows - numbers)} are in the reconstruction of the job, not in its currents")
-        yield events, rows
+        yield path, events, rows
 
 
-def _drifted_pairs(event):
-    """The pairs of `event` that entered the drift: those the drift moves where
-    the currents come from a drift in a solved field, every pair of the event
-    otherwise."""
-    return event.pairs if event.sensitive_pairs is None else event.sensitive_pairs
+def _drifted_pairs(event, path):
+    """The pairs of `event` that entered the drift, `sensitive_pairs` of its
+    currents in `path`; every writer of currents writes it, and a file without
+    it, or with a value that is not a number of pairs, is an error."""
+    pairs = event.sensitive_pairs
+    if pairs is None or pairs < 0:
+        raise ValueError(f"{path}: event {event.event}: sensitive_pairs is {pairs}, not the number of pairs that entered the drift")
+    return pairs
 
 
 def event_efficiencies(tables, position=None, no_drift=None):
@@ -43,8 +46,8 @@ def event_efficiencies(tables, position=None, no_drift=None):
                charge can be induced, and the event has no efficiency
     """
     efficiencies = []
-    for events, _ in _job_events(tables, position):
-        drifted = [_drifted_pairs(event) for event in events]
+    for path, events, _ in _job_events(tables, position):
+        drifted = [_drifted_pairs(event, path) for event in events]
         kept = [(event, pairs) for event, pairs in zip(events, drifted) if pairs > 0]
         if no_drift is not None:
             no_drift.extend(
@@ -68,7 +71,7 @@ def event_charges(tables, position=None):
     """
     charges = [
         np.abs([np.sum(event.charge) for event in events if event.event in rows])
-        for events, rows in _job_events(tables, position)
+        for _, events, rows in _job_events(tables, position)
     ]
     return np.concatenate(charges) if charges else np.empty(0)
 

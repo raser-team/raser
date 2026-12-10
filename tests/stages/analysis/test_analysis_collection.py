@@ -50,7 +50,7 @@ def _job(folder, index, efficiencies):
             _slice(folder, index, "current"),
             ["top"],
             1.0e-11,
-            EventCurrents(number, 0.0, np.zeros((1, 2)), charge, 1000.0),
+            EventCurrents(number, 0.0, np.zeros((1, 2)), charge, 1000.0, sensitive_pairs=1000.0),
         )
     table = EventTable(["top"], 3.0e-3, 5.0e-3, (0.5,), ["falling"], {"event": np.arange(len(efficiencies))})
     write_event_table(_slice(folder, index, "reconstruction"), table)

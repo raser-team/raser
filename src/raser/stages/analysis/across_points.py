@@ -53,7 +53,8 @@ def scanned_options(points):
 
 def write_points(points, results, folder):
     """Write points.json into `folder`: one row per point with its scanned
-    options and, from its result.json, the number of events, the efficiency
+    options and, from its result.json, the number of events of the efficiency
+    and of those left out of it (`left_out`), the efficiency
     and its error, the number of selected events and for every time its
     sigma68, sigma and sigma_error [s]; and `energy_resolution`: of the charge
     and of the amplitude that have one, the FWHM / mean of all values
@@ -75,6 +76,7 @@ def write_points(points, results, folder):
             "point": name,
             **{key: options.get(key) for key in scanned},
             "events": result["collection"]["events"],
+            "left_out": result["collection"].get("left_out", 0),
             "efficiency": result["collection"].get("mean"),
             "efficiency_error": result["collection"].get("mean_error"),
             "selected": result["timing"]["selected"],
