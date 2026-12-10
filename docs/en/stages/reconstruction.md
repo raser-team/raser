@@ -178,6 +178,8 @@ The hits of one position are one key of the `reconstruction` section that begins
 }
 ```
 
+The `reconstruction` section contains analysis parameters: a list written as `fractions` in the `reconstruction` section of `config.json` is the value of that parameter itself and is not expanded into scan points.
+
 Settings for upstream stages live in their own sections; see [Energy Deposition Stage (`stages/deposit`)](deposit.md), [Carrier Transport and Induced Current Stage (`stages/current`)](current.md), [Electronics Readout Stage (`stages/readout`)](readout.md), [Digitization Stage (`stages/digitizer`)](digitizer.md), and [Trigger Stage (`stages/trigger`)](trigger.md). Shared run parameters (`-s`, `--seed`, `-b`, `-t`, `-mem`, `--dry-run`) are documented in [Command-Line Interface (`raser`)](../cli.md) and [Experiments, Scan Points, and Seeds](../lifecycle/experiments.md).
 
 ### Files Read and Written
