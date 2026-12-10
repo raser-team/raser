@@ -160,7 +160,7 @@ $$\text{seed}_{\text{slice}} = 1 + \left(\operatorname{SeedSequence}\!\left(\tex
    - 单扫描点且省略 `-s`、不加 `-b`：在当前进程经 `_logged` 将 Python 标准输出与标准错误同步写入日志并直接执行 `_run_job`；
    - 多扫描点且省略 `-s`、不加 `-b`：调用 `_own_process` 为每个扫描点启动独立子进程 `jobs._run_local_job`；
    - 传入 `-s` 或 `-b`：调用 `jobs.run_indexed_jobs` 使用本地进程池并行运行或打包提交到集群调度器（启用 `RASER_SUBMIT_QUEUE` 时打印 `the jobs go to the queue the host submits: a job that waits for others is not started again by itself; run the command again when those are done`）。
-   - 另起进程的作业命令都带 `--generation <代>`，即这次运行的那一代。作业开始时若 `run.json` 已不是这一代的（同一种子标签的新命令接过了这个运行目录），或这一代的参数表在这个点没有这个作业号，就打印 `job <作业号> of <运行目录> was started for <代> and is no job of it there now (run.json is of <代>): another command of the seed label took it over; the job does nothing` 后退出，不跑环节、不写视图、也不再拉起命令；作业跑的过程中 `run.json` 被新命令接过时，它写完自己的节点后同样不拉起任何命令，新运行由它自己的作业拉起。
+   - 在实验的一代视图中运行的独立进程作业，命令都带 `--generation <代>`，即这次运行的那一代；当前进程里跑的单个作业也拿这一代核对。为别的实验补算共享场的运行不在任何一代里，它的作业不带代号。作业开始时若 `run.json` 已不是这一代的（同一种子标签的新命令接过了这个运行目录）、这一代已不是种子标签当前的那一代、这一代的参数表在这个点没有这个作业号（只有共用环节的点只有作业 `0`），或作业没带代号（旧版排进队列的），就打印 `job <作业号> of <运行目录> was started for <代> and is no job of it there now (run.json is of <代>): another command of the seed label took it over; the job does nothing` 后退出，不跑环节、不写视图、也不再拉起命令；作业跑的过程中 `run.json` 被新命令接过时，它写完自己的节点后打印 `<运行目录>: <代> is no longer the run there (<代> is): the job starts no command`，不删提交记录、不拉起任何命令，新运行由它自己的作业拉起。
 
 ### 随机种子播种、命名随机流与集群自动续跑
 

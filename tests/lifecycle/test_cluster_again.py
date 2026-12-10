@@ -88,10 +88,11 @@ def test_a_job_submitted_already_is_submitted_again_only_when_the_cluster_no_mor
     cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch, alive: bool | None, again: list[str]
 ) -> None:
     execute(TOY, _kwargs())
+    generation = json.loads((cluster["folder"] / "run.json").read_text())["generation"]
     cluster["submitted"].clear()
     monkeypatch.setattr(scheduler, "job_alive", lambda job: alive)
 
-    execute(TOY, _kwargs())
+    execute(TOY, _kwargs(seed_folder="seed_1", generation=generation))  # the command again in its generation
 
     assert cluster["submitted"] == again
     assert (cluster["folder"] / "batch" / "first_0.submitted").exists()  # recorded anew, or kept
@@ -101,13 +102,14 @@ def test_on_the_cluster_a_command_started_again_submits_only_what_was_never_subm
     cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     execute(TOY, _kwargs())
+    generation = json.loads((cluster["folder"] / "run.json").read_text())["generation"]
     (cluster["folder"] / "batch" / "first_1.submitted").unlink()
     (cluster["folder"] / "batch" / "second_1.submitted").unlink()
     cluster["submitted"].clear()
     monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
     monkeypatch.setattr(scheduler, "job_alive", lambda job: pytest.fail("asked the scheduler"))
 
-    execute(TOY, _kwargs())
+    execute(TOY, _kwargs(seed_folder="seed_1", generation=generation))  # as a job starts it again
 
     assert cluster["submitted"] == ["1"]
 
@@ -118,7 +120,8 @@ def _job(cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch, flow: Workflo
     monkeypatch.setattr(
         workflow.subprocess, "run", lambda words, **kwargs: started.append([*words[3:], kwargs["env"]["RASER_RESUBMIT_DEPTH"]])
     )
-    workflow._run_job(flow, {"job_dir": str(cluster["folder"]), "job_index": 0, "job_slices": "first,second"})
+    generation = json.loads((cluster["folder"] / "run.json").read_text())["generation"]  # the one it was submitted for
+    workflow._run_job(flow, {"job_dir": str(cluster["folder"]), "job_index": 0, "job_slices": "first,second", "generation": generation})
     return started
 
 
@@ -193,7 +196,8 @@ def test_a_command_started_again_that_finds_its_folders_held_is_tried_again(
 
     monkeypatch.setattr(workflow.subprocess, "run", run)
 
-    workflow._run_job(TOY, {"job_dir": str(cluster["folder"]), "job_index": 0, "job_slices": "first,second"})
+    generation = json.loads((cluster["folder"] / "run.json").read_text())["generation"]
+    workflow._run_job(TOY, {"job_dir": str(cluster["folder"]), "job_index": 0, "job_slices": "first,second", "generation": generation})
 
     assert len(tries) == 3
 
@@ -336,9 +340,9 @@ def test_on_the_cluster_the_job_that_ends_last_publishes_the_run_and_an_earlier_
     monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
     monkeypatch.setattr(workflow.subprocess, "run", lambda words, **kwargs: None)
 
-    workflow._run_job(TOY, {"job_dir": str(folder), "job_index": 1, "job_slices": "first,second"})
+    workflow._run_job(TOY, {"job_dir": str(folder), "job_index": 1, "job_slices": "first,second", "generation": generation})
     assert not os.path.lexists(points / "latest")  # job 0 still runs: nothing half done is shown
-    workflow._run_job(TOY, {"job_dir": str(folder), "job_index": 0, "job_slices": "first,second"})
+    workflow._run_job(TOY, {"job_dir": str(folder), "job_index": 0, "job_slices": "first,second", "generation": generation})
 
     assert os.readlink(points / "latest") == generation
     assert sorted(json.loads((tmp_path / "toy" / "points.json").read_text())) == ["default"]
@@ -374,7 +378,9 @@ def test_two_jobs_on_the_cluster_that_end_together_publish_the_run_once_both_are
 
     def job(index: int) -> None:
         try:
-            workflow._run_job(TOY, {"job_dir": str(folder), "job_index": index, "job_slices": "first,second"})
+            workflow._run_job(
+                TOY, {"job_dir": str(folder), "job_index": index, "job_slices": "first,second", "generation": generation}
+            )
         except BaseException as error:  # noqa: BLE001 - told by the test below
             failures.append(error)
 
@@ -498,3 +504,141 @@ def test_a_run_whose_field_is_made_meanwhile_lists_the_nodes_that_read_it_and_is
     assert os.readlink(points / generation / "default" / "second" / "0").endswith(table["second"][0])
     assert os.readlink(points / "latest") == generation
     assert json.loads((tmp_path / "toy" / "points.json").read_text())["default"]["nodes"] == table
+
+
+def _records(folder: Path) -> dict[str, dict[str, Any]]:
+    """The submission records of the seed folder, by name."""
+    return {path.name: json.loads(path.read_text()) for path in sorted((folder / "batch").glob("*.submitted"))}
+
+
+def test_a_submission_is_recorded_with_its_generation_and_the_same_generation_does_not_submit_it_twice(
+    cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = cluster["folder"]
+    execute(TOY, _kwargs())
+    generation = json.loads((folder / "run.json").read_text())["generation"]
+    assert {record["generation"] for record in _records(folder).values()} == {generation}
+    cluster["submitted"].clear()
+    monkeypatch.setattr(scheduler, "job_alive", lambda job: True)
+
+    # the command started again in its generation, the jobs still queued
+    execute(TOY, _kwargs(seed_folder="seed_1", generation=generation))
+
+    assert cluster["submitted"] == []
+    assert {record["generation"] for record in _records(folder).values()} == {generation}
+
+
+def test_the_same_command_again_submits_the_jobs_of_its_new_generation_that_finish_and_publish_it(
+    cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    folder, points = cluster["folder"], tmp_path / "toy" / "points"
+    monkeypatch.setattr(scheduler, "job_alive", lambda job: True)  # the jobs of the first still wait in the queue
+    execute(TOY, _kwargs())
+    older = json.loads((folder / "run.json").read_text())["generation"]
+    cluster["submitted"].clear()
+
+    execute(TOY, _kwargs())
+    newer = json.loads((folder / "run.json").read_text())["generation"]
+
+    assert newer != older and cluster["submitted"] == ["0", "1"]
+    assert {record["generation"] for record in _records(folder).values()} == {newer}
+    monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
+    monkeypatch.setattr(workflow.subprocess, "run", lambda words, **kwargs: None)
+    for index in (0, 1):
+        workflow._run_job(TOY, {"job_dir": str(folder), "job_index": index, "job_slices": "first,second", "generation": newer})
+    assert os.readlink(points / "latest") == newer
+    assert _records(folder) == {}
+
+
+def test_a_job_of_the_older_generation_that_ends_after_the_newer_submitted_leaves_its_records(
+    cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = cluster["folder"]
+    monkeypatch.setattr(scheduler, "job_alive", lambda job: True)
+    execute(TOY, _kwargs())
+    older = json.loads((folder / "run.json").read_text())["generation"]
+    newer: dict[str, Any] = {}
+
+    def first(options: dict[str, Any]) -> None:
+        # the same command again while job 0 of the older generation runs
+        execute(TOY, _kwargs())
+        newer.update(generation=json.loads((folder / "run.json").read_text())["generation"], records=_records(folder))
+
+    late = replace(TOY, slices=(replace(TOY.slices[0], run=first), TOY.slices[1]))
+    workflow._run_job(late, {"job_dir": str(folder), "job_index": 0, "job_slices": "first,second", "generation": older})
+
+    assert newer["generation"] != older
+    assert _records(folder) == newer["records"]  # the records of the newer jobs stay as they were
+    assert {record["generation"] for record in newer["records"].values()} == {newer["generation"]}
+
+
+def test_a_submission_record_without_a_generation_is_of_no_generation_and_the_job_is_submitted_again(
+    cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = cluster["folder"]
+    execute(TOY, _kwargs())
+    generation = json.loads((folder / "run.json").read_text())["generation"]
+    for path in (folder / "batch").glob("*.submitted"):
+        path.write_text(json.dumps({"job": "100", "time": "2026-11-22 04:30:00"}) + "\n")  # as written before
+    cluster["submitted"].clear()
+    monkeypatch.setattr(scheduler, "job_alive", lambda job: True)
+
+    execute(TOY, _kwargs(seed_folder="seed_1", generation=generation))
+
+    assert cluster["submitted"] == ["0", "1"]
+    assert {record["generation"] for record in _records(folder).values()} == {generation}
+
+
+def test_on_the_cluster_a_record_of_another_generation_goes_and_the_job_is_submitted_again(
+    cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = cluster["folder"]
+    execute(TOY, _kwargs())
+    generation = json.loads((folder / "run.json").read_text())["generation"]
+    for path in (folder / "batch").glob("*.submitted"):
+        record = json.loads(path.read_text())
+        path.write_text(json.dumps({**record, "generation": ".seed_1.20261101_120000_abcdef"}) + "\n")
+    cluster["submitted"].clear()
+    monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
+    monkeypatch.setattr(scheduler, "job_alive", lambda job: pytest.fail("asked the scheduler"))
+
+    execute(TOY, _kwargs(seed_folder="seed_1", generation=generation))
+
+    assert cluster["submitted"] == ["0", "1"]
+    assert {record["generation"] for record in _records(folder).values()} == {generation}
+
+
+def test_a_queued_job_without_a_generation_does_nothing_in_a_run_of_generations(
+    cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder, points = cluster["folder"], tmp_path / "toy" / "points"
+    execute(TOY, _kwargs(jobs=1, _argv=["-b", "toy", "-s", "1", "--seed", "1"]))
+    generation = json.loads((folder / "run.json").read_text())["generation"]
+    monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
+    monkeypatch.setattr(workflow.subprocess, "run", lambda words, **kwargs: None)
+    workflow._run_job(TOY, {"job_dir": str(folder), "job_index": 0, "job_slices": "first,second", "generation": generation})
+    assert sorted(os.listdir(points / "latest" / "default" / "second")) == ["0"]
+
+    # a job queued by an older raser, before jobs carried --generation
+    workflow._run_job(TOY, {"job_dir": str(folder), "job_index": 1, "job_slices": "first,second"})
+
+    assert "the job does nothing" in capsys.readouterr().out
+    assert sorted(os.listdir(points / "latest" / "default" / "second")) == ["0"]
+    assert not workflow._done(folder, 1).exists()
+
+
+def test_a_job_is_of_a_generation_only_when_its_record_and_the_generation_agree(
+    cluster: dict[str, Any], tmp_path: Path
+) -> None:
+    alone = {"view": None, "options": {}}  # a run of a shared slice for others (register=False): no generation
+    assert workflow._of_generation(alone, tmp_path / "toy", 0, ".seed_1.20261210_120000_abcdef", TOY.slices) is False
+    assert workflow._of_generation(alone, tmp_path / "toy", 0, None, TOY.slices) is True
+
+    # a record of a generation its seed label no longer runs
+    execute(TOY, _kwargs(jobs=1, _argv=["-b", "toy", "-s", "1", "--seed", "1"]))
+    record = json.loads((cluster["folder"] / "run.json").read_text())
+    generation = record["generation"]
+    assert workflow._of_generation(record, tmp_path / "toy", 0, generation, TOY.slices) is True
+    assert workflow._of_generation(record, tmp_path / "toy", 0, None, TOY.slices) is False
+    execute(TOY, _kwargs(jobs=1, _argv=["-b", "toy", "-s", "1", "--seed", "1"]))
+    assert workflow._of_generation(record, tmp_path / "toy", 0, generation, TOY.slices) is False

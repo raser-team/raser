@@ -882,7 +882,8 @@ def _run_points(workflow, kwargs, todo, label, elsewhere) -> list:
                 else:
                     record.pop("command", None)
                     record.pop("cwd", None)
-                left = _not_submitted(folder, left, names.split(",") if workflow.slices else ["job"])
+                names_of = names.split(",") if workflow.slices else ["job"]
+                left = _not_submitted(folder, left, names_of, record, experiment_of(folder, workflow.seeds), workflow.slices)
             _write_record(folder, record, entry)
             if not left:
                 continue
@@ -1689,9 +1690,12 @@ def _read_by(workflow, kwargs, given, k, left_out=()) -> dict:
 def _start(workflow, kwargs, folder, left, alone) -> None:
     """Start the jobs `left` of a seed folder; `alone` when the command has no other point."""
     single = kwargs.get("jobs") is None and not kwargs["batch"]
+    # A job is of the generation of the run that started it: run.json may be
+    # another run's by the time a job waiting in the queue starts.
+    generation = _read(Path(folder) / "run.json").get("generation")
     if single and alone:
         with _logged(Path(folder) / "batch" / "job_0.log"):
-            _run_job(workflow, {**kwargs, "job_dir": str(folder)})  # in this process
+            _run_job(workflow, {**kwargs, "job_dir": str(folder), "generation": generation})  # in this process
         return
     tail = workflow.words[1:]
     if workflow.device and not _is_application(workflow, kwargs):
@@ -1700,9 +1704,7 @@ def _start(workflow, kwargs, folder, left, alone) -> None:
         tail += workflow.command(kwargs)
     if kwargs.get("job_slices"):
         tail += ["--job-slices", kwargs["job_slices"]]
-    # A job is of the generation of the run that started it: run.json may be
-    # another run's by the time a job waiting in the queue starts.
-    if generation := _read(Path(folder) / "run.json").get("generation"):
+    if generation:
         tail += ["--generation", generation]
     if single:  # one point among several: a process of its own, as on the cluster
         _own_process(workflow, kwargs, [*kwargs["_entry_command_prefix"], *tail, "--job-dir", str(folder)])
@@ -1722,7 +1724,7 @@ def _start(workflow, kwargs, folder, left, alone) -> None:
         destination="." if _is_application(workflow, kwargs) else workflow.words[0],
         indices=left,
         log_folder=None if kwargs["batch"] else Path(folder) / "batch",
-        submitted=(lambda index, job: _note_submitted(folder, index, names, job)) if kwargs["batch"] else None,
+        submitted=(lambda index, job: _note_submitted(folder, index, names, job, generation)) if kwargs["batch"] else None,
     )
 
 
@@ -1793,28 +1795,34 @@ def _run_job(workflow, kwargs):
 def _run_one_job(workflow, kwargs, folder, index):
     record = _read(folder / "run.json")
     root = experiment_of(folder, workflow.seeds)
-    if (given := kwargs.get("generation")) and not _of_generation(record, root, index, given):
+    # A job of a process of its own runs the stages the run's settings chose.
+    workflow = of_run(workflow, record["options"])
+    if not _of_generation(record, root, index, given := kwargs.get("generation"), workflow.slices):
         print(
             f"job {index} of {folder} was started for {given} and is no job of it there now (run.json is of "
             f"{record.get('generation')}): another command of the seed label took it over; the job does nothing"
         )
         return
-    # A job of a process of its own runs the stages the run's settings chose.
-    workflow = of_run(workflow, record["options"])
     with project_root_context(active_project_root(workflow, root, kwargs)):
         _run_one_job_in_project(workflow, kwargs, folder, index, record, root)
 
 
-def _of_generation(record, root, index, generation) -> bool:
-    """Whether job `index` of the run `record` is a job of `generation`:
-    the record is of that run, and the table of the generation lists the
-    job for the point of the record."""
-    if record.get("generation") != generation:
+def _of_generation(record, root, index, generation, pieces=None) -> bool:
+    """Whether job `index` of the run `record` is a job of `generation`, the
+    one check of the jobs and their submission records: a run without
+    generations (register=False) has jobs of none; else the record is of
+    that run, the generation is active and its table lists the job for the
+    point of the record, job 0 for a point of shared slices only `pieces`."""
+    if record.get("generation") is None:
+        return generation is None
+    if not (generation and generation == record["generation"] and generation_active(root, generation)):
         return False
     if record.get("view") is None:
         return True
-    row = _table(root, generation).get(record["view"], {})
-    return any(isinstance(listed, list) and index < len(listed) for listed in row.get("nodes", {}).values())
+    listed = [v for v in _table(root, generation).get(record["view"], {}).get("nodes", {}).values() if isinstance(v, list)]
+    if listed:
+        return any(index < len(v) for v in listed)
+    return index == 0 and bool(pieces) and all(piece.shared is not None for piece in pieces)
 
 
 def _run_one_job_in_project(workflow, kwargs, folder, index, record, root):
@@ -1933,18 +1941,15 @@ def _run_one_job_in_project(workflow, kwargs, folder, index, record, root):
     if whole:
         _done(folder, index).touch()
     now = {name for name in wanted if slices.mark(folders[name], index, name).exists()}
-    for name in now:
-        _submitted(folder, index, name).unlink(missing_ok=True)
     print(f"{JOB_ENDED}: {','.join(wanted)}")
     # The run.json there is now: a newer command of the seed label may have
-    # taken it over; its own jobs start it again, not this one.
+    # taken it over; its own jobs and their submission records are its own.
     current = _read(folder / "run.json")
-    if generation and current.get("generation") != generation:
-        print(f"{folder}: {current.get('generation')} took the run over while this job ran: it starts no command")
+    if not _of_generation(current, root, index, generation, workflow.slices):
+        print(f"{folder}: {generation} is no longer the run there ({current.get('generation')} is): the job starts no command")
         return
-    if generation and not generation_active(root, generation):
-        print(f"{root}: {generation} is no longer the run of its seed label: its views are left as they are")
-        return
+    for name in now:
+        _submitted(folder, index, name).unlink(missing_ok=True)
     _start_again(workflow, record, folder, progress=bool(now - marked))
     if generation and os.environ.get("RASER_CLUSTER_JOB"):
         # On the cluster no command waits for the jobs: the one that ends
@@ -2403,33 +2408,31 @@ def _submitted(folder, index, name) -> Path:
     return Path(folder) / "batch" / f"{name}_{index}.submitted"
 
 
-def _note_submitted(folder, index, names, job) -> None:
+def _note_submitted(folder, index, names, job, generation) -> None:
     """Record that a job was submitted for its slices `names`: what the
-    scheduler named it and when. A job queued for the host has no name yet:
-    nothing is recorded, and nothing starts the command again for it."""
+    scheduler named it, when, and for which generation. A job queued for
+    the host has no name yet: nothing is recorded, and nothing starts the
+    command again for it."""
     if job is None:
         return
-    text = json.dumps({"job": job, "time": time.strftime("%Y-%m-%d %H:%M:%S")}) + "\n"
+    text = json.dumps({"job": job, "time": time.strftime("%Y-%m-%d %H:%M:%S"), "generation": generation}) + "\n"
     for name in names:
-        # Written beside it, then linked in whole: a record is never there half
-        # written, and one already there stays.
+        # Written beside it, then put in its place whole: a record is never
+        # there half written, and one of an older generation is replaced.
         path = _submitted(folder, index, name)
         part = path.with_name(f"{path.name}.{os.getpid()}.part")
         part.write_text(text)
-        try:
-            os.link(part, path)
-        except FileExistsError:
-            pass
-        finally:
-            part.unlink()
+        os.replace(part, path)
 
 
-def _not_submitted(folder, left, names) -> list[int]:
+def _not_submitted(folder, left, names, record, root, pieces) -> list[int]:
     """The jobs of `left` to submit: not those already submitted for a slice
-    they would run. On the login node the scheduler is asked about each: one
-    it no more holds failed, its record goes and it is submitted again; one
-    it cannot be asked about stays as it is. A job on the cluster that
-    starts the command again submits only the jobs never submitted."""
+    they would run. A record of a submission that is not of the run
+    `record` (_of_generation), as of an older generation, goes and the job
+    is submitted again. On the login node the scheduler is asked about each
+    other: one it no more holds failed, its record goes and it is submitted
+    again; one it cannot be asked about stays as it is. A job on the cluster
+    that starts the command again does not ask it."""
     on_cluster = bool(os.environ.get("RASER_CLUSTER_JOB"))
     asked: dict = {}
     kept = []
@@ -2438,9 +2441,16 @@ def _not_submitted(folder, left, names) -> list[int]:
         if not records:
             kept.append(index)
             continue
+        saved = json.loads(records[0].read_text())
+        if not _of_generation(record, root, index, saved.get("generation"), pieces):
+            print(f"{folder}: job {index} ({saved['job']}) was submitted for another run: it is submitted again")
+            for path in records:
+                path.unlink(missing_ok=True)
+            kept.append(index)
+            continue
         if on_cluster:
             continue
-        job = json.loads(records[0].read_text())["job"]
+        job = saved["job"]
         if job not in asked:
             asked[job] = scheduler.job_alive(job)
         if asked[job] is False:

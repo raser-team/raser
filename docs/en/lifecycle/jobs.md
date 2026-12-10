@@ -126,13 +126,13 @@ Skipping the original command record prevents the whole batch from being resubmi
 
 ### Submission Records and Automatic Cluster Resume
 
-After submitting directly to the scheduler and matching `submitted to cluster (\d+)` in the scheduler's stdout, the main command atomically writes a submission record for that job containing the cluster job ID and submission timestamp:
+After submitting directly to the scheduler and matching `submitted to cluster (\d+)` in the scheduler's stdout, the main command atomically writes a submission record for that job containing the cluster job ID, the submission timestamp and the generation of this run (`null` for a run without view generations, such as a field solved for another experiment):
 
 ```json
-{"job": "123456", "time": "2026-11-22 04:30:00"}
+{"job": "123456", "time": "2026-11-22 04:30:00", "generation": ".seed_1.20261122_043000_3fa2c1"}
 ```
 
-Once the job finishes the corresponding stage on the cluster, it deletes this submission record automatically.
+Once the job finishes the corresponding stage on the cluster, it deletes this submission record automatically while the run folder is still of its generation; when a newer command of the same seed label took the run folder over meanwhile, the record is that command's and the job leaves it.
 
 Cluster job scripts export `RASER_CLUSTER_JOB=1`. When a cluster job newly finishes at least one requested stage during its run, it automatically relaunches commands waiting on it in order before exiting:
 
@@ -161,6 +161,7 @@ On rerun, jobs already submitted to the cluster that have not yet finished are h
 | --- | --- | --- | --- |
 | All requested stages are done | Skip | Skip | Skip |
 | Not done, no submission record | Compute missing nodes | Submit | Submit |
+| Not done, submission record exists but is not of the generation of this run (an older generation, or the older format without one) | Run directly | Delete submission record and resubmit | Delete submission record and resubmit |
 | Not done, submission record exists, scheduler confirms still on cluster | Run directly | Skip, print `are submitted already` | Skip |
 | Not done, submission record exists, scheduler confirms no longer on cluster | Run directly | Delete submission record and resubmit | Skip |
 | Not done, submission record exists, scheduler error or `120 s` timeout | Run directly | Leave as is | Skip |
@@ -175,6 +176,14 @@ Terminal notices for each situation are shown below. `<location>` at the start o
   ```
 
   Those jobs are already queued or running on the cluster; the command skips them to avoid duplicate submissions—simply wait for them to finish.
+
+- **Record not of this run**:
+
+  ```text
+  <location>: job 0 (123456) was submitted for another run: it is submitted again
+  ```
+
+  Running the same command again makes a new generation, and a job of the older generation that starts from the queue finds it is no job of this one and exits doing nothing; so the record of the older generation is void and the job is submitted again for this generation, without asking the scheduler.
 
 - **Gone from the cluster**:
 
@@ -247,8 +256,9 @@ For each scan point, execution proceeds in the following order:
 1. **Filtering out jobs waiting on prerequisites**: If a required device field is unavailable or an upstream node being computed by another scan point has not finished writing, those jobs are removed from the pending list, a waiting notice is printed, and the point is recorded in `failed`.
 2. **Recording resume information**: Skipped when `-b` is set and `RASER_SUBMIT_QUEUE` is non-empty; when `-b` is set and `RASER_SUBMIT_QUEUE` is unset or empty, records the original command tokens stripped of internal resume arguments along with `os.getcwd()`, then calls `_not_submitted` to filter pending jobs:
    - keeps any job that has no submission record;
-   - skips directly if a submission record exists and environment variable `RASER_CLUSTER_JOB` is non-empty;
-   - if a submission record exists and `RASER_CLUSTER_JOB` is unset, reads `"job"` from the first record and queries `scheduler.job_alive(job)` with deduplicated caching by job ID: if `False`, prints `is no more on the cluster`, deletes all submission records for that job, and keeps it; if `None`, prints `the scheduler cannot be asked; left as it is` and skips it; if `True`, skips it silently;
+   - if a submission record exists, reads the first record and calls `_of_generation` with its `"generation"` (`None` for the older format without one); when it is not of this run, prints `was submitted for another run: it is submitted again`, deletes all submission records for that job, and keeps it;
+   - skips directly if the record is of this run and environment variable `RASER_CLUSTER_JOB` is non-empty;
+   - if the record is of this run and `RASER_CLUSTER_JOB` is unset, reads `"job"` from the first record and queries `scheduler.job_alive(job)` with deduplicated caching by job ID: if `False`, prints `is no more on the cluster`, deletes all submission records for that job, and keeps it; if `None`, prints `the scheduler cannot be asked; left as it is` and skips it; if `True`, skips it silently;
    - after the loop, if any jobs were skipped, prints `<location>: jobs <sorted_skipped_job_indices> are submitted already`;
    - if no jobs remain after filtering, moves on to the next scan point.
 3. **Three-way job launch (`_start`)**: Let `single = kwargs.get("jobs") is None and not kwargs["batch"]` and `alone = len(todo) == 1`:
@@ -280,7 +290,7 @@ For each scan point, execution proceeds in the following order:
    - when `is_test=True`, only prints the script, optional `.sub` body, and submission command to stdout and returns `plan`;
    - when `is_test=False`, `gen_job` creates parent directories, writes `<command_name>.job` in UTF-8 (with trailing newline), and sets permissions `0o755`; if `submit_file` is present, writes `.sub` in UTF-8;
    - `submit_job` checks `RASER_SUBMIT_QUEUE`: when non-empty, appends `shlex.join(plan.submit_command) + "\n"` and returns `None`; when unset, calls `subprocess.run(plan.submit_command, shell=False, check=True, capture_output=True, text=True)`, prints `result.stdout` verbatim, extracts the job ID with `submitted to cluster (\d+)` (`None` if unmatched), and returns `replace(plan, job_id=...)`.
-5. **Atomically writing submission records (`workflow._note_submitted`)**: Returns immediately when `job is None`. Otherwise formats the JSON line `{"job": <job>, "time": "<YYYY-MM-DD HH:MM:SS>"}\n`, writes a temporary file `<record_name>.<pid>.part` in the same directory, atomically links it into place via `os.link(part, path)` (catching `FileExistsError` if a record already exists and preserving the old record), and deletes `.part` in `finally`.
+5. **Atomically writing submission records (`workflow._note_submitted`)**: Returns immediately when `job is None`. Otherwise formats the JSON line `{"job": <job>, "time": "<YYYY-MM-DD HH:MM:SS>", "generation": <generation or null>}\n`, writes a temporary file `<record_name>.<pid>.part` in the same directory, and puts it in place whole via `os.replace(part, path)` (a record already there of the same name is replaced by the new one).
 6. **Querying cluster job liveness (`scheduler.job_alive`)**: Depending on `RASER_SCHEDULER` (default `"hep_sub"`), runs `["hep_q", "-u", getpass.getuser()]` or `["condor_q", str(job_id), "-af", "ClusterId"]` in a subprocess with `timeout=120`. Returns `None` on `OSError`, `subprocess.TimeoutExpired`, or non-zero exit code; otherwise collects `words[0].split(".")[0]` across all output lines whose first token starts with a digit into set `held` and returns `str(job_id) in held`.
 
 ### Single-Job Execution and Automatic Cluster Resume

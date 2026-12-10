@@ -38,7 +38,8 @@ def started(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
             (Path(tail[-1]) / "batch" / f"job_{index}.done").touch()
 
     def own_process(workflow, kwargs, words):
-        workflow_module._run_job(workflow, {**kwargs, "job_dir": words[-1]})
+        generation = words[words.index("--generation") + 1] if "--generation" in words else None
+        workflow_module._run_job(workflow, {**kwargs, "job_dir": words[-1], "generation": generation})
 
     monkeypatch.setattr(jobs, "run_indexed_jobs", run_indexed_jobs)
     monkeypatch.setattr(workflow_module, "_own_process", own_process)
