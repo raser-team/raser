@@ -217,7 +217,7 @@ def _view_matches(link: Path, points_file: Path, name: str, folder: Path, row: o
         if link.resolve() != folder.resolve():
             return False
         table = json.loads(points_file.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RuntimeError):
         return False
     return isinstance(table, dict) and table.get(name) == row
 

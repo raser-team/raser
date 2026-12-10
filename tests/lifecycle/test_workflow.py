@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import threading
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -3839,14 +3840,11 @@ def test_a_reused_field_gets_back_the_views_that_two_close_values_had_shared(
     assert starts == []
 
 
-@pytest.mark.parametrize("entry", ["_make_shared", "_write_points"])
-def test_a_reused_field_with_read_only_points_lock_is_reused_without_error(
-    started: list[Any],
+def _setup_reused_hemt_field(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
     entry: str,
-) -> None:
+) -> tuple[Path, list[Any], Callable[[], None]]:
     import importlib
 
     from raser.cli.raser import build_parser
@@ -3906,6 +3904,19 @@ def test_a_reused_field_with_read_only_points_lock_is_reused_without_error(
     if entry == "_write_points":
         run()
 
+    return device_project, starts, run
+
+
+@pytest.mark.parametrize("entry", ["_make_shared", "_write_points"])
+def test_a_reused_field_with_read_only_points_lock_is_reused_without_error(
+    started: list[Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    entry: str,
+) -> None:
+    device_project, starts, run = _setup_reused_hemt_field(tmp_path, monkeypatch, entry)
+
     root = device_project / "field"
     lock_file = root / ".points.lock"
     point = "drain_bias_0.05_gate_start_-3_gate_step_0.25_gate_stop_1_voltage_0"
@@ -3928,3 +3939,28 @@ def test_a_reused_field_with_read_only_points_lock_is_reused_without_error(
         assert starts == []
     finally:
         lock_file.chmod(0o644)
+
+
+@pytest.mark.parametrize("entry", ["_make_shared", "_write_points"])
+def test_a_reused_field_replaces_a_circular_points_symlink(
+    started: list[Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    entry: str,
+) -> None:
+    device_project, starts, run = _setup_reused_hemt_field(tmp_path, monkeypatch, entry)
+
+    root = device_project / "field"
+    point = "drain_bias_0.05_gate_start_-3_gate_step_0.25_gate_stop_1_voltage_0"
+    link = root / "points" / point
+    expected_node = link.resolve()
+    link.unlink()
+    link.symlink_to(point)
+
+    run()
+
+    assert starts == []
+    assert link.is_symlink()
+    assert link.resolve() == expected_node
+    table = json.loads((root / "points.json").read_text(encoding="utf-8"))
+    assert table[point]["node"] == expected_node.name
