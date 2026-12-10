@@ -328,9 +328,8 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 1. **取坐标轴**：`mesh_axes` 给出存盘坐标对应的器件轴：1D 为 `("z",)`；2D 为 `("x", "y")`（所选网格在横向 $x$-$y$ 平面）或 `("z", "x")`；3D 为 `("x", "y", "z")`（所选网格由 `sde` 生成）或 `("z", "x", "y")`。DEVSIM 内部长度单位为 cm。
 2. **建网格**（`DevsimMesh.mesh_define`）：求单单元拼接的权重场时（$s > 0$）调用 `createRowOfCells`；否则 1D 用所选一维网格的 `mesh_line`、`region`、`contact`；2D 用所选的 Gmsh 网格文件或内置二维网格（`mesh_line`、`region`、`contact`）；3D 一律读 Gmsh 网格文件。`dimension` 不是 1、2、3 时抛出 `ValueError`。各区域的名字由网格自己起，与器件名无关；Gmsh 网格文件里物理组的名字写在 `gmsh_name`。代码里没有“主区域”：参数、掺杂、方程、存盘都按区域逐个建，见[分区域求解](#分区域求解)。
 3. **权重场的材料与掺杂**：求权重场时 `_regions` 把每个区域材料换成 `"gas"`（内置 2D 网格里的 `"air"` 区域保留；Gmsh 网格不保留），`setDoping` 把掺杂换成 `Acceptors = "0"`、`Donors = "1"`。
-4. **掺杂**：`Acceptors` 取 `doping.Acceptors`，有 `doping.Acceptors_ir` 时以 `+` 相接；`Donors` 同理；`NetDoping = Donors - Acceptors`。HEMT 器件按区域建的掺杂见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支)。不求权重场的 1D 器件画 `plots/doping`。最后写出 `<det_name>.dat`（Tecplot）。
-5. **HEMT 界面**：HEMT 器件的 2D 网格另加异质界面，见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支)。
-6. **单单元拼接**（`createRowOfCells`）：
+4. **掺杂**：`Acceptors` 取 `doping.Acceptors`，有 `doping.Acceptors_ir` 时以 `+` 相接；`Donors` 同理；`NetDoping = Donors - Acceptors`。按区域建的掺杂见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支)。不求权重场的 1D 器件画 `plots/doping`。最后写出 `<det_name>.dat`（Tecplot）。
+5. **单单元拼接**（`createRowOfCells`）：
    - 只支持非 `plugin` 的 2D 网格，否则抛出 `ValueError`；
    - 先建一个单元，读出其节点坐标（深度、横向）；单元宽度与 `p_x` 之差超过 $10^{-6}\,p_x$ 时抛出 `ValueError`；
    - 把单元沿横向复制 $2s + 1$ 份，坐标按 $10^{-9}$ 倍单元宽度取整后合并重合节点；合并后的节点数不等于 $(2s+1)N - 2s\,N_{\text{face}}$（$N_{\text{face}}$ 为一个侧面上的节点数）时抛出 `ValueError`，即两个侧面的节点必须一一对应；
@@ -354,13 +353,11 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 
 `Su2020-Diamond` 的本征 2D 截面在金刚石两面各留 300 µm 绝缘自由边。网格里的 `air` 区域用于建立接触，未声明介质接口。截面的电容单位为 F/cm，乘电极宽度 0.4 cm 得器件估算值。按 16 mm² 电极面积与 300 µm 厚度计算，1D 平行板参考值为 2.692 pF。计算结果包含截面内边缘场，方形电极的其余边缘和角部需要三维模型。
 
-HEMT 器件由 `run_hemt_transport` 自己处理它的区域、异质结界面和材料量，见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支)。
-
 ### 偏压扫描与收敛
 
 `solver_section.main` 求电场时按以下顺序执行：
 
-1. **包装器件**：`Reading(Detector(...))` 记下求解期间读取的属性、键与网格文件哈希。器件文件有 `frequency` 时覆盖小信号频率；`area_factor` 缺省 `1.0`；器件文件 `"field"` 段的 `solver`（求解器设置）也在这里读，使它进入节点号。HEMT 器件转交 `run_hemt_transport`，转交前核对扫描电压、读进节点号的键见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支)。
+1. **包装器件**：`Reading(Detector(...))` 记下求解期间读取的属性、键与网格文件哈希。器件文件有 `frequency` 时覆盖小信号频率；`area_factor` 缺省 `1.0`；器件文件 `"field"` 段的 `solver`（求解器设置）也在这里读，使它进入节点号。转交另一求解器的器件见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支)。
 2. **建网格与常数**：见上节；`create_parameter` 写入温度与材料常数、可选 `parameter`、节点模型 `U_const`。
 3. **辐照与雪崩**：有 `irradiation` 块且不求权重场时启用辐照项；注量取 `field.irradiation_flux`，为 `null` 时取 `irradiation.irradiation_flux`。`has_avalanche` 为真时建雪崩项，模型取 `Detector.avalanche_model`（器件文件不写时为材料缺省模型）。
 4. **电路**：在 `bias.electrode` 上接电压源 `V1`（初始直流 `0`，交流幅值 `ac.real`、`ac.imaginary`）。IV 扫描保持电源直流值为 `0`，器件偏压由同名的器件级参数设置。CV 扫描在每个曲线点的直流和电流平衡通过后，将电源设置到该偏压再求小信号电容。
@@ -380,8 +377,8 @@ HEMT 器件由 `run_hemt_transport` 自己处理它的区域、异质结界面�
 `solver_section.main` 分成建器件和求解两段；场节点的节点号由 `read_of` 的结果算出（见 [`stages/field`](../stages/field.md)），`read_of` 只做建器件那一段，导入 TCAD 场时连器件也不建。
 
 1. **建器件**（`solver_section.build(kwargs)`）：做“偏压扫描与收敛”的第 1–4 步，不含第 5 步的初值求解，返回建好的器件（`Reading` 包着的 `Detector`、求解参数、DEVSIM 里的器件名）。这一段读完求解要从器件取的全部属性、键和网格文件，包括后面才用到的 `bias.voltage`、缺陷模型、迁移率模型和雪崩模型；求权重场时还包括 `read_out_contact`、`resistive_layer`、`p_x`、`l_z`、`read_ele_num`。DEVSIM 求解不读实验自带的场设置：`kwargs["own"]` 非空时，建器件前抛出 `ValueError`，写明器件名和这些设置的键名。
-2. **只取读到的内容**（`solver_section.read_of(kwargs)`）：收和 `main` 相同的 `kwargs`，先按求电场、再按求权重场各建一次器件（HEMT 器件只建电场那一次，见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支)；其余器件建权重场时出的错照常抛出），返回 `{"read": ..., "axes": [...]}`：`read` 是这几次建器件读到的内容之并，格式同 `node.json` 的 `read`；`axes` 同 `mesh_axes`。返回值只含数、字符串、`null`、列表和字典，可直接写成 json。它不写任何文件、不建目录、不求解。导入 TCAD 场时（`kwargs` 的 `input` 给出 TCAD 文件）不建器件，返回 `tcad.read_of` 读到的内容。
-3. **求解**（`solver_section.main(kwargs)`）：先 `build`，再做第 5 步起的各步。HEMT 器件在 `build` 之后由 `run_hemt_transport` 求解。两种器件求解结束时都把 `Reading` 记下的内容与本次 `build` 结束时的比一遍；多出任何一项就抛出 `RuntimeError`，写明器件名和多读的属性或键：节点号按 `read_of` 读到的内容算，而 `read_of` 只跑 `build`，`build` 之后才读的内容不在节点号里。
+2. **只取读到的内容**（`solver_section.read_of(kwargs)`）：收和 `main` 相同的 `kwargs`，先按求电场、再按求权重场各建一次器件（没有权重场的器件只建电场那一次，见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支)；其余器件建权重场时出的错照常抛出），返回 `{"read": ..., "axes": [...]}`：`read` 是这几次建器件读到的内容之并，格式同 `node.json` 的 `read`；`axes` 同 `mesh_axes`。返回值只含数、字符串、`null`、列表和字典，可直接写成 json。它不写任何文件、不建目录、不求解。导入 TCAD 场时（`kwargs` 的 `input` 给出 TCAD 文件）不建器件，返回 `tcad.read_of` 读到的内容。
+3. **求解**（`solver_section.main(kwargs)`）：先 `build`，再做第 5 步起的各步。求解结束时把 `Reading` 记下的内容与本次 `build` 结束时的比一遍；多出任何一项就抛出 `RuntimeError`，写明器件名和多读的属性或键：节点号按 `read_of` 读到的内容算，而 `read_of` 只跑 `build`，`build` 之后才读的内容不在节点号里。
 4. **补做子任务不改 `read`**：`read_of` 覆盖整套求解，所以在同一个节点上补做 IV 扫描、单点电容、权重场，`read` 都是同一份。
 
 ### 小信号电容与噪声
@@ -494,7 +491,7 @@ HEMT 器件由 `run_hemt_transport` 自己处理它的区域、异质结界面�
 - `tcad.py`：TDR 场导入与其权重场求解。
 - `tdr_reader.py`、`tdr_import.py`：读 TDR 并建 DEVSIM 器件（改写自 DEVSIM LLC 的 tdr-convert 0.1.7，Apache-2.0）。
 - `devsim_draw.py`：IV/CV/噪声曲线（`draw_iv(V, I, path)`、`draw_cv(V, C, path)`、`draw_noise(V, noise, path)`，同时写 `simIV`、`simCV`、`simnoise` 的 `.root`）与 1D/2D/3D 场分布图；1D 的剖面由 `draw_profile(x, curves, ylabel, path, name, *suffixes, log=False, boundaries=())` 画进 `<path>/plots`，在 `boundaries` 的各深度画灰色细虚线；分界由 `doping_boundaries(depth, doping)` 取：相邻网格点净掺杂的绝对值相差 10 倍以上处取两点中点，相距不到 0.5 μm 的合并取平均。权重场求解时掺杂换成了常数，权重势、权重场两张图的分界取自场文件夹的 `NetDoping_0V.pkl`；`draw_electrons`、`draw_holes`、`draw_field` 画一维电子、空穴浓度与电场，`save_field` 把电场随深度写成表。
-- `hemt_solver_2d_transport_v1.py`、`hemt_sweep.py`、`hemt_plots.py`：`raser hemt` 的直流转移扫描，见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支)。
+- `hemt_solver_2d_transport_v1.py`、`hemt_sweep.py`、`hemt_plots.py`：见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支)。
 
 ### 核心数据结构
 
@@ -530,7 +527,7 @@ HEMT 器件由 `run_hemt_transport` 自己处理它的区域、异质结界面�
 | `U_const` | `0` | $\text{cm}^{-3}\,\text{s}^{-1}$ | 附加复合率（数值或表达式） |
 | `frequency` | `ac.frequency` | Hz | 小信号与噪声频率 |
 | `field.solver` | `SOLVER` | 见下表 | 逐层覆盖求解器设置 |
-| `hemt_physics` | 无 | 见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支) | `transport_model` 为 `"drift_diffusion_v1"` 时转交 HEMT 求解；各键与 `doping.by_region` 见该页 |
+| `hemt_physics` | 无 | — | 见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支) |
 | `field_interpolation_bins` | `None`（各轴 `30`） | 个 | 3D 非规则点云的规则化箱数，按轴名给的字典，如 `{"x": 60, "y": 60, "z": 60}`；只给某些轴时其余轴取 `30`（由 [../stages/current.md](../stages/current.md) 传入） |
 | `capacitance_pF` | 无 | pF | 单电极结电容，优先于场 |
 | `depletion_depth` | `l_z` | $\mu\text{m}$ | 平行板估计的耗尽深度 |
@@ -592,7 +589,7 @@ HEMT 器件由 `run_hemt_transport` 自己处理它的区域、异质结界面�
 
 ### 画出的图
 
-1D、2D、3D 器件的图都存进场节点目录的 `plots/`，样式见[出图（`supports/figures`）](../supports/figures.md)。HEMT 的文件和图直接写在场节点目录内，见 [`apps/hemt`](../apps/hemt.md#输出)。
+DEVSIM 通用路径求解的 1D、2D、3D 器件，图都存进场节点目录的 `plots/`，样式见[出图（`supports/figures`）](../supports/figures.md)。转交另一求解器的器件的输出见 [`apps/hemt`](../apps/hemt.md#输出)。
 
 | 文件 | 内容 | 坐标单位 |
 | --- | --- | --- |
