@@ -610,3 +610,28 @@ def test_a_collector_that_found_fewer_jobs_leaves_the_analyses_of_one_that_found
     assert {name: len(nodes.read(place)["inputs"]["jobs"]) for name, place in linked.items()} == {"voltage_300": 2, "voltage_100": 2}
     rows = nodes.read((view / "analysis").resolve())["inputs"]["points"]
     assert [[row[0], row[2]] for row in rows] == [[name, place.name] for name, place in linked.items()]
+
+
+# Deliberate change: the second `nodes.found` of collect outside the try that
+# closes the lock: the traceback of its error keeps the lock of the node held.
+def test_the_node_lock_is_released_when_reading_the_node_again_fails(tmp_path, monkeypatch) -> None:
+    root = tmp_path / "work" / "device" / "signal"
+    _job(root, "seed_1/0", 1.0, 100, seed=4)
+    monkeypatch.setattr(ana, "jobs_of_points", lambda folder, generation: [("default", {}, [_of(root, "seed_1/0")], [])])
+    monkeypatch.setattr(ana, "complete_points", lambda folder, generation: ["default"])
+    places: list = []
+
+    def found(place, inputs):
+        places.append(place)
+        if len(places) == 1:
+            return None  # no node yet, so collect takes the lock and looks again
+        raise OSError("node.json cannot be read")
+
+    monkeypatch.setattr(ana.nodes, "found", found)
+    # `failed` keeps the traceback, and with it the frame of collect
+    with pytest.raises(OSError, match="cannot be read") as failed:
+        ana.collect(root, _generation(root))
+    again = ana.nodes.lock(places[0])  # raises nodes.Running while the lock is held
+
+    assert failed.traceback and again is not None
+    again.close()
