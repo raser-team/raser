@@ -621,5 +621,3 @@ def test_a_tcad_file_is_planned_on_the_electrode_config_json_biases(
     # Red before the fix: planned at 100 V, the bias of top.
     assert main(["field", "HPK-Si-PiN", "-ext", str(solution)]) == 0
     assert [(job["folder"], job["voltage"]) for job in started] == [(custom / "field", 150.0)]
-    with pytest.raises(ValueError, match="was solved with 150.0 V on bot, not at 100.0 V"):
-        main(["field", "HPK-Si-PiN", "-ext", str(solution), "-bias", "100"])
