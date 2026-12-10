@@ -65,6 +65,7 @@ def collect(root, write=write_point, settings=None):
     names the node, so other settings are another node."""
     root = Path(root)
     whole = complete_points(root)
+    code = workflow._commit()
     done, results, done_jobs = [], [], []
     for name, values, jobs, others in jobs_of_points(root):
         if name not in whole:
@@ -85,7 +86,7 @@ def collect(root, write=write_point, settings=None):
         if written is None:
             held = cast("IO[str] | None", nodes.lock(place))
             try:
-                part = nodes.start(place, "analysis", inputs, {"code": workflow._commit()})
+                part = nodes.start(place, "analysis", inputs, {"code": code})
                 # too few events for a width or an efficiency is a result of the point;
                 # a fit that fails with enough events raises
                 try:
@@ -101,6 +102,9 @@ def collect(root, write=write_point, settings=None):
                 if held is not None:
                     held.close()
         else:
+            note = nodes.code_differs(written, code)
+            if note is not None:
+                print(note)
             error = written["notes"].get("error")
             result = json.loads((place / "result.json").read_text())
             _check_result(result, place)

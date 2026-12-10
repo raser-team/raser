@@ -345,6 +345,29 @@ def test_the_result_of_other_jobs_is_another_node_and_the_one_of_these_jobs_is_n
     assert "default: 1 job measured something else and is not counted: source=alpha" in printed
 
 
+# Deliberate change: no `nodes.code_differs` in the reuse branch of collect:
+# a result of another code version is reused in silence.
+def test_the_result_of_another_code_version_is_reused_and_noted(tmp_path, monkeypatch, capsys) -> None:
+    root = tmp_path / "work" / "device" / "signal"
+    _job(root / "seed_1", 0, 1.0, 100, seed=4)
+    written: list = []
+
+    def counted(jobs, folder):
+        written.append(len(jobs))
+        return write_point(jobs, folder)
+
+    monkeypatch.setattr(ana, "batches", lambda jobs: "seed 1: 1 job")
+    monkeypatch.setattr(ana, "jobs_of_points", lambda folder: [("default", {}, [_of(root / "seed_1", 0)], [])])
+    monkeypatch.setattr(ana, "complete_points", lambda folder: ["default"])
+    monkeypatch.setattr(ana.workflow, "_commit", lambda: "the old code")
+    ana.collect(root, write=counted)
+    monkeypatch.setattr(ana.workflow, "_commit", lambda: "the new code")
+    ana.collect(root, write=counted)
+
+    assert written == [1]  # the second command found the node of the first
+    assert "was written by the old code, the code is the new code now" in capsys.readouterr().out
+
+
 # Deliberate change: `"form": RESULT_FORM` left out of the inputs of the node
 # in collect (the node of the earlier form is the node of voltage_300, whose
 # row has CFD20 where the row of voltage_100 has CFD20.1: KeyError in the trend).
