@@ -699,8 +699,9 @@ def complete_points(root, generation=None, pieces=None) -> list[str]:
             mine = pieces
         # a list over the jobs for the slices run job by job; one node, as of a field, is no job
         by_job = {piece: listed for piece, listed in row["nodes"].items() if isinstance(listed, list)}
-        whole = True
-        for index in range(max(map(len, by_job.values()))):
+        # a point of shared slices only, as of an app of a field, has no job: it is whole once they are
+        whole = bool(by_job) or _finished(mine, {})
+        for index in range(max(map(len, by_job.values()), default=0)):
             places = {piece: nodes.node_dir(root, stage_of(piece), listed[index]) for piece, listed in by_job.items()}
             states = {
                 piece: nodes.read(place)["state"] for piece, place in places.items() if (place / "node.json").is_file()
