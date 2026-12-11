@@ -1,11 +1,13 @@
 from types import SimpleNamespace
 
 import h5py
+import matplotlib.colors
 import numpy as np
 import pytest
 
 from raser.core.current.currents import Currents, EventCurrents
 from raser.core.deposit.deposits import Deposits, EventDeposits
+from raser.supports import figures
 from raser.core.reconstruction.event_table import (
     EventTable,
     read_event_table,
@@ -488,3 +490,64 @@ def test_the_sign_of_a_net_charge_near_zero_does_not_hang_on_the_order_of_the_pi
 def test_a_net_charge_that_is_not_finite_is_refused_with_its_event_and_electrode(value) -> None:
     with pytest.raises(ValueError, match="event 2: electrode e7 has net charge"):
         table_from_charges(charge_events({0: 4.0}, {7: value, 0: 4.0}), DEVICE, FC, FC)
+
+
+def test_draw_hitmap_uses_linear_axes_and_linear_color_scale(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    deposits = Deposits(
+        3,
+        {},
+        "any",
+        None,
+        [
+            deposit_event(1, [("a", 30.0, 80.0, 10.0, 100.0)]),
+            deposit_event(2, [("a", 30.0, 80.0, 10.0, 50.0)]),
+            # two separated clusters -> excluded from single-cluster hitmap
+            deposit_event(
+                3,
+                [("a", 10.0, 10.0, 10.0, 20.0), ("a", 90.0, 190.0, 10.0, 20.0)],
+            ),
+        ],
+    )
+    table = table_from_deposits(deposits, "a", DEVICE)
+
+    captured: list[tuple[str, str, type, float, str, str, str]] = []
+    real_save = figures.save
+
+    def spy_save(figure, folder, name, *suffixes):
+        axis = figure.axes[0]
+        mesh = axis.collections[0]
+        counts = np.asarray(mesh.get_array())
+        cbar = figure.axes[1]
+        captured.append(
+            (
+                axis.get_xscale(),
+                axis.get_yscale(),
+                type(mesh.norm),
+                float(counts.sum()),
+                axis.get_xlabel(),
+                axis.get_ylabel(),
+                cbar.get_ylabel(),
+            )
+        )
+        return real_save(figure, folder, name, *suffixes)
+
+    monkeypatch.setattr(figures, "save", spy_save)
+
+    png = draw_hitmap(table, DEVICE, tmp_path)
+    slot_png = draw_hitmap(table, DEVICE, tmp_path, "dut1")
+
+    assert png.name == "hitmap.png"
+    assert slot_png.name == "hitmap_dut1.png"
+    for path in (png, png.with_suffix(".pdf"), slot_png, slot_png.with_suffix(".pdf")):
+        assert path.is_file() and path.stat().st_size > 0
+    assert len(captured) == 2
+    for xscale, yscale, norm_type, total, xlabel, ylabel, cbar_label in captured:
+        assert xscale == "linear"
+        assert yscale == "linear"
+        assert norm_type is matplotlib.colors.Normalize
+        assert total == pytest.approx(2.0, abs=1e-9)
+        assert xlabel == "x [μm]"
+        assert ylabel == "y [μm]"
+        assert cbar_label == "Clusters"
