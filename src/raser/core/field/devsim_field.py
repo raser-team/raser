@@ -50,7 +50,7 @@ def _breakdown_of_segment(field, width, alpha_n, alpha_p):
         log_growth = np.concatenate([[0.0], np.cumsum(steps)])
         nearer = log_growth[:-1]
     else:
-        # electrons drift along the field, towards larger depths
+        # electrons drift against the negative field, towards larger depths
         log_growth = np.concatenate([np.cumsum(steps[::-1])[::-1], [0.0]])
         nearer = log_growth[1:]
     # Evaluate each interval's contribution in log space when needed so an
@@ -781,8 +781,8 @@ class DevsimField:
         middle of the device."""
         # gain(z) = K(z) / {1 - int[alpha_p * K dz]} - 1
         # K(z) = exp{int_b^z[(alpha_n - alpha_p) dz]}
-        # b is the face the electrons leave by; a pair made there sends its
-        # hole through the device, a pair made at the other face its electron
+        # b is the electron-exiting end of a run; a pair made there sends its
+        # hole across the run, a pair made at the other end its electron
         if self._planar_gain is not None:
             return
         if "z" not in self.axes:

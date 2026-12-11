@@ -127,7 +127,7 @@ where:
 - $\int_{0}^{W} \alpha_p(z')\,K(z')\,dz'$: breakdown integral (dimensionless, denoted $I_{\text{bd}}$); when $\ge 1$, the device undergoes avalanche breakdown;
 - $M(z)$: total multiplication factor (dimensionless), and $G(z)$ is the number of extra secondary pairs per primary electron-hole pair (value returned by `planar_gain_at`).
 
-In Eq. (9), $G(z)$ gives the net gain for an electron-hole pair created at any depth $z \in [0, W]$. At the two faces of the device, $G(z)$ evaluates to
+In Eq. (9), $G(z)$ gives the net gain for an electron-hole pair created at any depth $z \in [0, W]$. At the two ends of a run of one sign, $G(z)$ evaluates to
 
 $$G(b) = \frac{1}{1 - I_{\text{bd}}} - 1 = \frac{I_{\text{bd}}}{1 - I_{\text{bd}}}$$
 
@@ -282,7 +282,7 @@ Limitation: `"local_path"` computes gain only once along primary carrier paths; 
    - Sets $r_m = \alpha_{n,m} - \alpha_{p,m}$. Where the field changes sign or passes through zero, the column is split into runs of one sign (step 9 of `DevsimField` in [field.md](field.md)); each run accumulates $\ln K(z_m) = \sum r_m \Delta z_m$ starting from its own electron-exiting face, and computes its breakdown integral analytically over the piecewise-constant intervals (the column takes the largest run):
      $$I_{\text{bd}} = \sum_{m=0}^{M-1} \alpha_{p,m}\,K_{\text{near},m} \cdot \begin{cases} \Delta z_m, & r_m = 0 \\ \dfrac{e^{r_m \Delta z_m} - 1}{r_m}, & r_m \ne 0 \end{cases}$$
      where $K_{\text{near},m}$ is the value of $K$ at the end of the interval closer to the electron-exiting face. Raises `ValueError` if $I_{\text{bd}} \ge 1$.
-   - For any creation depth $z$ ($\mu\text{m}$), `planar_gain_at(my_d, z)` takes the interval that $z \times 10^{-4}$ lies in, computes $\ln(1+G)$ at its two ends from the $K$ and $I_{\text{bd}}$ of the run the interval belongs to, interpolates linearly inside the interval, and returns net gain $G(z) = K(z) / (1 - I_{\text{bd}}) - 1$; a zero-field interval returns $0$. `planar_gain(my_d)` returns the net gain at the end of the run of one sign that holds the peak field, away from the gain layer; when the whole column is one run that is a device face, and when the whole column has zero field it is $0$.
+   - For any creation depth $z$ ($\mu\text{m}$), `planar_gain_at(my_d, z)` locates the interval of $z \times 10^{-4}$ via `np.searchsorted(nodes, depth, side="right") - 1` clamped to `[0, len(nodes) - 2]` (an exact interior boundary node therefore selects the interval on the larger-depth side), computes $\ln(1+G)$ at its two ends from the $K$ and $I_{\text{bd}}$ of the run the interval belongs to, interpolates linearly inside the interval, and returns net gain $G(z) = K(z) / (1 - I_{\text{bd}}) - 1$; a zero-field interval returns $0$. `planar_gain(my_d)` returns the in-run net gain at the end of the peak-field run away from the gain layer (using that run's own end value even when the adjacent interval across that boundary node has zero or opposite-sign field); when the whole column is one run that is a device face, and when the whole column has zero field it is $0$.
 2. **Generating gain clusters (`_build_planar_gain_carriers`)**:
    - Takes the primary carrier system matching `planar_gain_carrier` as `source_system` and the opposite-polarity primary system as `other_system`.
    - On a trajectory with $\ge 2$ points, computes depth offsets relative to the gain layer $d_k = z_k - z_{\text{gain}}$ and uses `_first_planar_crossing` to distinguish three cases:

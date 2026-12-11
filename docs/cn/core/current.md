@@ -127,7 +127,7 @@ $$G(z) = M(z) - 1 = \frac{K(z)}{1 - \int_{0}^{W} \alpha_p(z')\,K(z')\,dz'} - 1 \
 - $\int_{0}^{W} \alpha_p(z')\,K(z')\,dz'$：击穿积分（无量纲，记为 $I_{\text{bd}}$），当该值 $\ge 1$ 时器件雪崩击穿；
 - $M(z)$：总倍增因子（无量纲），$G(z)$ 为每对原生电子-空穴额外产生的次级对数（`planar_gain_at` 返回值）。
 
-式 (9) 中的 $G(z)$ 给出在任意深度 $z \in [0, W]$ 处产生电子-空穴对时的净增益。在器件两端面处，$G(z)$ 分别取：靠近电子出射面 $b$ 处的
+式 (9) 中的 $G(z)$ 给出在任意深度 $z \in [0, W]$ 处产生电子-空穴对时的净增益。在同号非零段的两端处，$G(z)$ 分别取：靠近电子出射面 $b$ 处的
 
 $$G(b) = \frac{1}{1 - I_{\text{bd}}} - 1 = \frac{I_{\text{bd}}}{1 - I_{\text{bd}}}$$
 
@@ -282,7 +282,7 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
    - 令 $r_m = \alpha_{n,m} - \alpha_{p,m}$。电场变号或过零处把整列切成同号段（见 [field.md](field.md) 中 `DevsimField` 的第 9 步），每段从本段的电子出射面出发累积各节点 $\ln K(z_m) = \sum r_m \Delta z_m$，并按分段常数精确积分求本段的击穿积分（整列取各段最大值）：
      $$I_{\text{bd}} = \sum_{m=0}^{M-1} \alpha_{p,m}\,K_{\text{near},m} \cdot \begin{cases} \Delta z_m, & r_m = 0 \\ \dfrac{e^{r_m \Delta z_m} - 1}{r_m}, & r_m \ne 0 \end{cases}$$
      其中 $K_{\text{near},m}$ 为区间靠近电子出射面一端的 $K$ 值。若 $I_{\text{bd}} \ge 1$，抛出 `ValueError`。
-   - 对任意产生深度 $z$（$\mu\text{m}$），`planar_gain_at(my_d, z)` 取 $z \times 10^{-4}$ 所在区间，用该区间所属段的 $K$ 与 $I_{\text{bd}}$ 在区间两端求 $\ln(1+G)$、区间内线性插值，返回净增益 $G(z) = K(z) / (1 - I_{\text{bd}}) - 1$；零场区间返回 $0$。`planar_gain(my_d)` 返回峰值场所在同号非零段远离增益层一端的净增益；整列为一段时即器件端面，全列为零场时为 $0$。
+   - 对任意产生深度 $z$（$\mu\text{m}$），`planar_gain_at(my_d, z)` 用 `np.searchsorted(nodes, depth, side="right") - 1`（夹到 `[0, len(nodes) - 2]`）取 $z \times 10^{-4}$ 所在区间（恰好落在两段交界的内部节点上时取较大深度一侧的区间），用该区间所属段的 $K$ 与 $I_{\text{bd}}$ 在区间两端求 $\ln(1+G)$、区间内线性插值，返回净增益 $G(z) = K(z) / (1 - I_{\text{bd}}) - 1$；零场区间返回 $0$。`planar_gain(my_d)` 按峰值场所在同号非零段的段内端值返回远离增益层一端的净增益（即便该段远端节点另一侧紧邻零场或反号区间，仍取本段内侧端值）；整列为一段时即器件端面，全列为零场时为 $0$。
 2. **生成增益团簇（`_build_planar_gain_carriers`）**：
    - 取 `planar_gain_carrier` 对应的原生载流子系统为 `source_system`，另一极性原生载流子系统为 `other_system`。
    - 对点数 $\ge 2$ 的路径，计算各点相对增益层深度的偏移 $d_k = z_k - z_{\text{gain}}$，由 `_first_planar_crossing` 区分三类情形：
