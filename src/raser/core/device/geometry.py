@@ -227,12 +227,13 @@ def electrode_under(x, y, my_d):
 
 def _contact_windows(my_d, repeated):
     """By the name of a contact, the (low, high) [um] across the section that
-    the 2D mesh of the device file gives it; none for a mesh that does not say.
+    the 2D mesh of the device file gives it; none for a mesh that does not say,
+    or for a device that is not solved on that mesh.
     With `repeated`, one listed contact stands for all: the mesh is one pitch
     from 0, and the window is counted from the low edge of a cell."""
     mesh = getattr(my_d, "mesh", None) or {}
     section = mesh.get("2D_mesh")
-    if section is None or mesh.get("plugin") or "gmsh_mesh" in mesh:
+    if section is None or my_d.dimension != 2 or mesh.get("plugin") or mesh.get("gmsh_mesh"):
         return {}
     if repeated:
         across = [line["pos"] * 1e4 for line in section.get("mesh_line", ()) if line["dir"] == "y"]

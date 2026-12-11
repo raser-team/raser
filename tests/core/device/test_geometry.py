@@ -114,6 +114,15 @@ def test_the_cell_of_a_strip_is_wider_than_the_contact_the_field_is_solved_with(
     assert (strip.extent_y, strip.extent_of) == (None, "contact window")
 
 
+def test_a_mesh_the_device_is_not_solved_on_gives_no_contact_window() -> None:
+    device = Detector("NJU-PiN")  # solved in one dimension, with a 2D mesh beside
+    device.mesh["2D_mesh"]["contact"][0].update(yl=0.03, yh=0.04)
+
+    electrode = physical_electrodes(device)[0]
+
+    assert (electrode.extent_x, electrode.extent_of) == (None, None)
+
+
 def test_a_listed_electrode_is_in_the_cell_of_its_contact_whatever_its_place() -> None:
     device = Detector("X1")
     first, second, *rest = device.read_out_contact
