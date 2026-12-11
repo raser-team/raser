@@ -176,6 +176,12 @@ def test_a_material_outside_the_permittivity_table_keeps_its_model() -> None:
     assert device.mobility_model is None
 
 
+def test_taichu3_reference_layer_defaults_to_no_irradiation() -> None:
+    detector = Detector("TAICHU3")
+    assert detector.irradiation_model is None
+    assert detector.irradiation_flux == 0
+
+
 def test_bandgap_narrowing_defaults_and_validation_order() -> None:
     # Default is None for unirradiated Si, SiC and Diamond; Schwandt auto-enables Slotboom.
     assert Detector("HPK-Si-PiN").bandgap_narrowing is None

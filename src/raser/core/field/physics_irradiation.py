@@ -228,17 +228,16 @@ def irradiation_defects(device, region, label, custom_defect=None):
     A label that names no built-in model takes a non-empty `custom_defect`
     list; otherwise a ValueError is raised.
     """
-    if label == 'Perugia':
-        return CreateIrradiationModel_Perugia(device, region)
-    elif label == 'Schwandt':
-        return CreateIrradiationModel_Schwandt(device, region)
-    elif label == 'CommonDefect':
-        if devsim.get_material(device=device, region=region) == "Diamond":
+    if isinstance(label, str) and label in _BUILTIN_DEFECT_TABLES:
+        required, table = _BUILTIN_DEFECT_TABLES[label]
+        material = devsim.get_material(device=device, region=region)
+        if material != required:
             raise ValueError(
-                "CommonDefect has no built-in Diamond defect table; "
-                "use a custom model name and pass custom_defect"
+                f"irradiation_model {label!r} in region {region!r} with material {material!r} "
+                f"requires {required!r}. Use a custom model name and pass custom_defect "
+                "for a material-specific table."
             )
-        return CreateIntrinsicModel_SiCCommonDefect(device, region)
+        return table(device, region)
     if custom_defect:
         return custom_defect
     raise ValueError(
@@ -405,3 +404,10 @@ def CreateIntrinsicModel_SiCCommonDefect(device, region):
     defects.append({"name" : "EH67", "type" : "donor", "E_t_ev" : 1.63-1.65, "g_int" : 1, "sigma_n_irr" : 2e-17, "sigma_p_irr" : 3e-17,})
 
     return defects
+
+
+_BUILTIN_DEFECT_TABLES = {
+    "Perugia": ("Silicon", CreateIrradiationModel_Perugia),
+    "Schwandt": ("Silicon", CreateIrradiationModel_Schwandt),
+    "CommonDefect": ("SiliconCarbide", CreateIntrinsicModel_SiCCommonDefect),
+}
