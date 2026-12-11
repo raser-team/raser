@@ -73,3 +73,20 @@ def test_the_gas_region_of_the_weighting_field_takes_no_parameter_of_the_device_
     )
 
     assert "F_sat" not in devsim.get_parameter_list(device=DEVICE, region=REGION)
+
+
+def test_sic_f_sat_is_accepted_within_a2_bound_and_rejected_above_it(device) -> None:
+    device("SiliconCarbide")
+    create_parameter(
+        SimpleNamespace(device_dict={"temperature": 300.0, "parameter": {"name": "F_sat", "value": 1e5}}),
+        DEVICE,
+        REGION,
+    )
+    assert devsim.get_parameter(device=DEVICE, region=REGION, name="F_sat") == pytest.approx(1e5, rel=1e-12, abs=0)
+
+    with pytest.raises(ValueError, match=r"1e\+07.*2\.57555"):
+        create_parameter(
+            SimpleNamespace(device_dict={"temperature": 300.0, "parameter": {"name": "F_sat", "value": 1e7}}),
+            DEVICE,
+            REGION,
+        )

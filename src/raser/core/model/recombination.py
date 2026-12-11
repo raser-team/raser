@@ -50,3 +50,9 @@ TAT_FIELD_ENHANCEMENT = Formula(
     F_gamma_300=TAT_F_GAMMA_300_K,
     pi=math.pi,
 )
+
+
+def tat_a2_upper_bound(temperature_k: float, barrier_j: float) -> float:
+    """Upper field bound F_Gamma(T)*sqrt(Delta_E/(3*k_B*T)) [V/cm] of Hurkx Eq. (A2)."""
+    f_gamma = TAT_F_GAMMA_300_K * (temperature_k / 300.0) ** 1.5
+    return f_gamma * math.sqrt(barrier_j / (3.0 * BOLTZMANN_J_PER_K * temperature_k))

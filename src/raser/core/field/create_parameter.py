@@ -11,7 +11,7 @@ from raser.core.model.constants import VACUUM_PERMITTIVITY_F_PER_CM
 from raser.core.model.material import Material
 from raser.core.model.material import OXIDE_RELATIVE_PERMITTIVITY
 from raser.core.model.material import RELATIVE_PERMITTIVITY
-from raser.core.model.recombination import SRH_LIFETIME, TAT_SATURATION_FIELD
+from raser.core.model.recombination import SRH_LIFETIME, TAT_SATURATION_FIELD, tat_a2_upper_bound
 
 from . import model_create
 
@@ -130,6 +130,18 @@ def CreateTAT(T, device, region):
     """Empirical cutoff field for the 4H-SiC TAT approximation, overridable by the device."""
     devsim.set_parameter(device=device, region=region, name="F_sat", value=TAT_SATURATION_FIELD)
 
+
+def _validate_sic_tat_saturation_field(f_sat: float, temperature: float) -> None:
+    """Reject 4H-SiC F_sat outside the Hurkx Eq. (A2) saddle-point bound for Delta_E = E_g."""
+    bandgap_j = BAND_STRUCTURE["SiC"]["E_g"].value(T=temperature)
+    upper_bound = tat_a2_upper_bound(temperature, bandgap_j)
+    if f_sat >= upper_bound:
+        raise ValueError(
+            f"4H-SiC F_sat={f_sat:g} V/cm ({f_sat / 1e6:.6g} MV/cm) exceeds the Hurkx Eq. (A2) "
+            f"validity upper bound {upper_bound:.6g} V/cm ({upper_bound / 1e6:.5f} MV/cm) at "
+            f"T={temperature:g} K (for Delta_E = E_g)"
+        )
+
 def delete_init(device, region):
     devsim.delete_node_model(device=device, region=region, name="IntrinsicElectrons")
     devsim.delete_node_model(device=device, region=region, name="IntrinsicHoles")
@@ -198,13 +210,20 @@ def create_parameter(MyDetector, device, region):
 
     # The weighting field replaces the material by gas, which has none of
     # the semiconductor's parameters: the device file's one is not set there.
+    f_sat_overridden = False
     if "parameter" in MyDetector.device_dict and material != "gas":
         name = MyDetector.device_dict['parameter']['name']
         if name not in devsim.get_parameter_list(device=device, region=region):
             raise ValueError(f"the device file sets parameter {name}, which region {region} does not have")
+        value = MyDetector.device_dict['parameter']['value']
+        if material == "SiliconCarbide" and name == "F_sat":
+            _validate_sic_tat_saturation_field(float(value), T)
+            f_sat_overridden = True
         devsim.set_parameter(device=device, region=region,
                              name=name,
-                             value=MyDetector.device_dict['parameter']['value'],)
+                             value=value,)
+    if material == "SiliconCarbide" and not f_sat_overridden:
+        _validate_sic_tat_saturation_field(TAT_SATURATION_FIELD, T)
         
     if "U_const" in MyDetector.device_dict:
         U_const = MyDetector.device_dict["U_const"]
