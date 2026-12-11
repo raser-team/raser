@@ -98,6 +98,8 @@ def test_a_weighting_potential_moved_to_another_electrode_is_covered_at_the_poin
         [0, 1, 0, 1],
     )
     field.placement = Placement(("x", "z"), valid_um=(("x", 40.0, 60.0),))
+    field.read_out_contact, field.cells_either_side = [{"name": "strip"}], 0
+    field.electrode_counts = {}
     field._weighting_ranges_list = [[(-100e-4, 100e-4), (0.0, 2e-4)]]
     field.WeightingPotential = [lambda x, z: 0.5 + 40.0 * x]
     path = np.array([(45.0, 0.0, 1.0, 0.0), (47.0, 0.0, 1.0, 1e-9)])
