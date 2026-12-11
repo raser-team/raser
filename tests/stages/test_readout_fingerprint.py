@@ -418,6 +418,31 @@ def test_cable_json_content_change_invalidates_and_revert_reuses(
     assert node_reverted == node_orig
 
 
+def test_run_without_cable_has_no_cable_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, signal_config
+) -> None:
+    _write_afe(tmp_path / "dev")
+    # The cable JSON is there, but readout.cable stays null: it must not enter
+    # the node inputs.
+    _write_cable(tmp_path / "dev")
+    flow, exp_root, ran = _setup_signal_workflow(
+        tmp_path, monkeypatch, signal_config, "load"
+    )
+
+    _run_signal(flow)
+    assert ran == [
+        "deposit",
+        "field",
+        "current",
+        "readout",
+        "digitizer",
+        "trigger",
+        "reconstruction",
+    ]
+    _, node_json = _readout_node(flow, exp_root)
+    assert "cable" not in node_json["inputs"]["components"]
+
+
 def test_cable_of_uses_recorded_snapshot_when_present(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
