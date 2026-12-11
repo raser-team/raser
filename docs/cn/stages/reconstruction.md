@@ -98,7 +98,7 @@ raser reco work/my-PiN/signal
 
 ### 单作业重建（`reconstruction.run` 与 `reconstruct`）
 
-实验的 `reconstruction.hits` 为 `"deposit"` 时（见[跑整链的实验类](README.md#跑整链的实验类)），本环节不读波形，下面几步都不做：读本作业的 `deposit.h5`，取沉积步标为这个位置的能损（没有一步标为这个位置时，取它所属槽位的，即同一槽位各位置共用的能损），调用[事件重建（`core/reconstruction`）](../core/reconstruction.md)的 `table_from_deposits`，把事件表写进 `reconstruction.h5`。为 `"charge"` 时同样不读波形：读本位置的 `current.h5`（多位置为 `current.<位置>.h5`），对这块像素器件调用 `table_from_charges`，阈值从 $\text{fC}$ 乘 `1e-15` 换成 $\text{C}$；该位置本作业没有电流文件时记 `0` 个事例。
+实验的 `reconstruction.hits` 为 `"deposit"` 时（见[跑整链的实验类](README.md#跑整链的实验类)），本环节不读波形，下面 1–6 步都不做：读本作业的 `deposit.h5`，取沉积步标为这个位置的能损（没有一步标为这个位置时，取它所属槽位的，即同一槽位各位置共用的能损），调用[事件重建（`core/reconstruction`）](../core/reconstruction.md)的 `table_from_deposits`，把事件表写进 `reconstruction.h5`，再执行第 7 步写出像素击中图。为 `"charge"` 时同样不读波形：读本位置的 `current.h5`（多位置为 `current.<位置>.h5`），对这块像素器件调用 `table_from_charges`，阈值从 $\text{fC}$ 乘 `1e-15` 换成 $\text{C}$，写进 `reconstruction.h5` 后执行第 7 步；该位置本作业没有电流文件时记 `0` 个事例且不画图。
 
 1. **多位置预检**：给了位置且该位置本作业没有输入波形时，直接返回 `{"events": 0}`。
 2. **调用重建**：`reconstruct(数字波形, 被记录事例, 输出事件表, float(threshold), float(amplitude_threshold), tuple(float(part) for part in fractions), edge)`。
@@ -125,15 +125,16 @@ raser reco work/my-PiN/signal
    - 触发文件中的事例列表为空时，打印 `<trigger.h5 的路径>: the trigger recorded 0 of <N> events: the event table is empty`（`<N>` 是 `trigger.h5` 的属性 `events_seen`，即 `digitizer.h5` 见过的事例数），照常写出零行表、退出码 0，本点的分析继续；触发条件由 `trigger` 环节在同一份作业日志里打出。调用 `empty_signal_event_table`，沿用同一组阈值、电极、边沿和恒比比例。
    - 对每个事例每个存了波形的电极调用 `net_pulse(samples, baseline_points)`，`baseline_points` 为 $N_{\text{base}}$。采样点数 `<= N_base` 时抛出 `ValueError: <点数> samples, not more than the <baseline_points> of the baseline`，检查模拟时间窗长度与采样间隔 `sampling_period` 是否太短。点数大于 $N_{\text{base}}$ 时扣除前 $N_{\text{base}}$ 点均值 `baseline`（$\text{V}$）、求前 $N_{\text{base}}$ 点总体标准差 `noise`（$\text{V}$），乘以 `EDGE_SIGN[edge]` 翻正后由 `electrode_row` 与 `cluster` 算出单电极特征和跨电极团簇，组成 `EventTable`。
 6. **写出（`write_event_table(path, table)`）**。有独立条或焊盘几何时，先加入位置列，再把 `EventTable` 写进 `reconstruction.h5`。写完后，某个电极有 $k > 0$ 个事例 `above` 为真而 `ToT` 为 `NaN` 时打印 `<digitizer.h5 的路径>: electrode <电极名>: <k> of <m> events above threshold have no ToT: the pulse is above threshold at the start or the end of the record`，`<m>` 是该电极 `above` 为真的事例数；这些事例照样在表里，`ToT` 为 `NaN` 不改变其他列的值。
+7. **写出像素击中图（`_draw_pixel_hitmap` → `draw_hitmap`）**。若器件为独立像素器件（`electrodes == "pixel"` 且不含 `resistive_layer`）、事件表含二维团簇列（`"deposit"`、`"charge"` 或声明了 `reconstruction.hits` 的 `"signal"`），且至少存在 1 个单团簇事例（`clusters == 1` 且 `cluster_x`、`cluster_y` 有限），则向本节点 `plots/` 目录写出 `hitmap.png` 与 `hitmap.pdf`（多位置/多槽位实验为 `hitmap_<位置>.png` 与 `hitmap_<位置>.pdf`，采用线性坐标轴与线性色标）。非像素器件、含 `resistive_layer` 的器件、未启用二维成簇的波形表或无单团簇事例时干净跳过，不画图也不报错。本环节没有 `reconstruction.plots` 开关。
 
 ## 软件实现
 
 ### 源文件分工
 
-- `src/raser/stages/reconstruction.py`：定义 `MILLIVOLT`、单作业重建函数 `reconstruct` 和环节入口 `run`，负责单位换算、反向提示打印和调用核心重建函数。
+- `src/raser/stages/reconstruction.py`：定义 `MILLIVOLT`、`FEMTOCOULOMB`、单作业重建函数 `reconstruct`、像素击中图分发 `_draw_pixel_hitmap` 和环节入口 `run`，负责单位换算、反向提示打印、调用核心重建函数与像素击中图写出。
 - `src/raser/stages/chain.py`：定义按需导入 `reconstruction` 模块的入口 `_reconstruction`。
 - `src/raser/stages/stage_commands.py`：注册各环节命令；解析目标实验，核对实验含目标环节，设截止环节并切入实验文件夹执行。
-- `src/raser/stages/files.py`：给出各环节在当前作业下的输入输出文件路径。
+- `src/raser/stages/files.py`：给出各环节在当前作业下的输入输出文件路径（`output`）和图片目录路径（`plots`）。
 
 ### 核心数据结构
 
@@ -185,5 +186,6 @@ raser reco work/my-PiN/signal
 
 - **读：`trigger` 节点的 `trigger.h5` 与 `digitizer` 节点的 `digitizer.h5`**（多位置实验里为同节点下的 `trigger.<位置>.h5`、`digitizer.<位置>.h5`）。`trigger.h5` 的数据集 `event`（`(recorded,)`，`int64`）给出被记录的事例号；`digitizer.h5` 给出这些事例的量化码 `code`（`int16`，理想示波器的文件改存 `voltage`，`float64`）及属性 `electrodes`、`sampling_period`（$\text{s}$）、`lsb_V`（$\text{V}$）、`offset_V`（$\text{V}$）、`bits`、`pulse_edge`、`pre_window`（$\text{s}$，前段长度，定基线采样点数），格式见[数字化环节（`stages/digitizer`）](digitizer.md)。
 - **写：`nodes/reconstruction/<节点号>/reconstruction.h5`**（多位置实验里同节点下每个位置一个文件 `reconstruction.<位置>.h5`）。波形表的结构见[事件重建（`core/reconstruction`）](../core/reconstruction.md)。触发文件和数字化输入齐备时，零行表也写入相同的六个属性与各数据集。
+- **写：`nodes/reconstruction/<节点号>/plots/hitmap.png`、`.pdf`**（多位置/多槽位实验为同节点 `plots/` 下的 `hitmap_<位置>.png`、`.pdf`）：仅独立像素器件的二维成簇表且至少存在 1 个单团簇事例时写出，采用线性坐标轴与线性色标；无单团簇事例或非像素器件时不写出。
 - **写：`nodes/reconstruction/<节点号>/node.json`**。记下本节点的输入，以及代码版本和运行状态。
 - **写：这一代的 `points/<代>/points.json` 与 `points/<代>/<点名>/reconstruction/<作业号>`**。参数表记各点 `reconstruction` 用的节点号；视图软链接指向该节点。只跑到本环节的命令不发布这一代；跑完整条链发布后，同样的内容经 `points/latest/` 查看。

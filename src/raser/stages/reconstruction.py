@@ -43,6 +43,7 @@ from raser.core.reconstruction.event_table import chosen_edges
 from raser.core.reconstruction.event_table import empty_signal_event_table
 from raser.core.reconstruction.event_table import event_table
 from raser.core.reconstruction.event_table import write_event_table
+from raser.core.reconstruction.pixel_clusters import draw_hitmap
 from raser.core.reconstruction.pixel_clusters import fired_from_table
 from raser.core.reconstruction.pixel_clusters import pixel_cluster_columns
 from raser.core.reconstruction.pixel_clusters import pixel_origin
@@ -51,6 +52,7 @@ from raser.core.reconstruction.pixel_clusters import table_from_deposits
 from raser.core.trigger.job import read_triggered
 from raser.lifecycle.experiment import ONE
 from raser.stages.files import output
+from raser.stages.files import plots
 
 MILLIVOLT = 1.0e-3  # V
 FEMTOCOULOMB = 1.0e-15  # C
@@ -164,6 +166,25 @@ def reconstruct(digitizer_path, trigger_path, path, threshold, amplitude_thresho
     )
 
 
+def _draw_pixel_hitmap(table, device, kwargs, name, position) -> None:
+    """Draw `hitmap` (or `hitmap_<position>`) when a pixel table has one-cluster hits."""
+    if (
+        device is None
+        or not device.is_pixel
+        or "resistive_layer" in device.device_dict
+        or "clusters" not in table.columns
+    ):
+        return
+    one = (
+        (table.columns["clusters"] == 1)
+        & np.isfinite(table.columns["cluster_x"])
+        & np.isfinite(table.columns["cluster_y"])
+    )
+    if not np.any(one):
+        return
+    draw_hitmap(table, device, plots(kwargs, name), position)
+
+
 def run(kwargs, position=None, slot=ONE, hits=None, *, detector=None):
     """The slice of one job: reconstruction.h5, from where its hits come from.
 
@@ -192,25 +213,26 @@ def run(kwargs, position=None, slot=ONE, hits=None, *, detector=None):
     if hits == "deposit":
         deposits = read_deposits(output(kwargs, "deposit"))
         label = detector if detector is not None else (position if position is not None else slot)
-        write_event_table(output(kwargs, name), table_from_deposits(deposits, label, device))
+        table = table_from_deposits(deposits, label, device)
+        write_event_table(output(kwargs, name), table)
+        _draw_pixel_hitmap(table, device, kwargs, name, position)
         return None
     if hits == "charge":
         currents = output(kwargs, f"current{suffix}")
         if (position is not None or (detector is not None and detector != ONE)) and not os.path.exists(currents):
             return {"events": 0}
-        write_event_table(
-            output(kwargs, name),
-            table_from_charges(
-                read_currents(currents),
-                device,
-                float(kwargs["charge_threshold_fC"]) * FEMTOCOULOMB,
-                float(kwargs["seed_charge_threshold_fC"]) * FEMTOCOULOMB,
-            ),
+        table = table_from_charges(
+            read_currents(currents),
+            device,
+            float(kwargs["charge_threshold_fC"]) * FEMTOCOULOMB,
+            float(kwargs["seed_charge_threshold_fC"]) * FEMTOCOULOMB,
         )
+        write_event_table(output(kwargs, name), table)
+        _draw_pixel_hitmap(table, device, kwargs, name, position)
         return None
     if position is not None and not os.path.exists(output(kwargs, f"trigger{suffix}")):
         return {"events": 0}
-    reconstruct(
+    table = reconstruct(
         output(kwargs, f"digitizer{suffix}"),
         output(kwargs, f"trigger{suffix}"),
         output(kwargs, name),
@@ -221,4 +243,5 @@ def run(kwargs, position=None, slot=ONE, hits=None, *, detector=None):
         device=device,
         pixels=hits == "signal" and device is not None and "resistive_layer" not in device.device_dict,
     )
+    _draw_pixel_hitmap(table, device, kwargs, name, position)
     return None

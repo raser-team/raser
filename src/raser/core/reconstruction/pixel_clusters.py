@@ -25,7 +25,9 @@ Columns `pixel_cluster_columns` gives, each of length events:
 
 from __future__ import annotations
 
+import hashlib
 import math
+import re
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -364,6 +366,19 @@ def table_from_charges(
     )
 
 
+_LOWER_WORDS = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+)*")
+
+
+def _hitmap_suffix(slot: str) -> str:
+    """Return a `figures.save`-compatible suffix for `slot`, keeping lowercase
+    `word_word` names unchanged and appending a 6-hex hash when normalizing."""
+    if _LOWER_WORDS.fullmatch(slot):
+        return slot
+    stem = re.sub(r"[^a-z0-9]+", "_", slot.lower()).strip("_") or "slot"
+    digest = hashlib.sha256(slot.encode("utf-8")).hexdigest()[:6]
+    return f"{stem}_{digest}"
+
+
 def draw_hitmap(table: EventTable, device, path, slot: str | None = None) -> Path:
     """Draw the positions of the events with one cluster, a bin per pixel,
     as `hitmap` or `hitmap_<slot>` in the folder `path`; returns the png."""
@@ -381,4 +396,4 @@ def draw_hitmap(table: EventTable, device, path, slot: str | None = None) -> Pat
     axes.set_ylabel(figures.label("y", "um"))
     if slot is None:
         return figures.save(figure, path, "hitmap")
-    return figures.save(figure, path, "hitmap", slot)
+    return figures.save(figure, path, "hitmap", _hitmap_suffix(slot))

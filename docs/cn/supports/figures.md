@@ -111,7 +111,8 @@ RASER 画的每一张图，不论出自哪个环节、实验还是资产，也�
 | readout | `network_layout`、`network_waveforms`、`network_sharing`、`network_schematic` | `raser readout --draw network` 绘制阻性层俯视布局和响应波形，扫描时另绘电荷共享图，小型网络另绘电路图 | 每个网络节点一组 |
 | digitizer | `samples_<事例号>` | 模拟波形叠上数字化后的样点 | 单事例 |
 | trigger | `trigger_amplitude` | 记录与丢弃的事例的幅度分布，画出触发阈值 | 每个节点一张 |
-| reconstruction | `features_<事例号>` | 数字波形的上升沿一段，标出基线、幅度、阈值线上的 ToA，以及配置里 `reconstruction.fractions` 各比例的 CFD 时刻（画成沿上的点，旁边写比例） | 单事例 |
+| reconstruction | `hitmap`、`hitmap_<位置>` | 独立像素器件单团簇击中 $(\bar{x}_c, \bar{y}_c)$ 二维像素分布（线性坐标轴、线性色标；`<位置>` 含大写或连字符时转小写并附 6 位哈希） | 每个独立像素重建节点（有单团簇事例时）一张 |
+| reconstruction | `features_<事例号>` | 数字波形的上升沿一段，标出基线、幅度、阈值线上的 ToA，以及配置里 `reconstruction.fractions` 各比例的 CFD 时刻（规划设计，现行代码尚未生成） | 单事例（待实现） |
 | analysis | `efficiency` | 电荷收集效率（任一事例值大于 `1 + 10⁻⁶` 时标为每沉积对收集电荷 `Collected charge per pair`）分布，虚线为均值 | 每个扫描点一张 |
 | analysis | `amplitude` | 记录事例的幅度分布，虚线为幅度阈值 | 每个扫描点一张 |
 | analysis | `time_difference` | 每种定时方法的时刻减真实时刻的分布和截断高斯拟合，一种方法一幅 | 每个扫描点一张 |
