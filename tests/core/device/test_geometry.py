@@ -114,6 +114,18 @@ def test_the_cell_of_a_strip_is_wider_than_the_contact_the_field_is_solved_with(
     assert (strip.extent_y, strip.extent_of) == (None, "contact window")
 
 
+def test_a_listed_electrode_is_in_the_cell_of_its_contact_whatever_its_place() -> None:
+    device = Detector("X1")
+    first, second, *rest = device.read_out_contact
+    device.read_out_contact = [second, first, *rest]
+
+    swapped = physical_electrodes(device)[0]
+
+    assert swapped.name == "C06"  # the order of the currents is the one listed
+    assert swapped.cell_x == pytest.approx((381.0, 457.2), rel=1e-12, abs=0)
+    assert swapped.extent_x == pytest.approx((410.1, 428.1), rel=1e-12, abs=0)
+
+
 def test_the_metal_of_a_resistive_layer_is_its_pads_not_its_rc_nodes() -> None:
     device = Detector("LBNL-SiC-AC-LGAD")  # 20 x 20 RC nodes 50 um apart, 4 pads
 

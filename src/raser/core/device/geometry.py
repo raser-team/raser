@@ -250,8 +250,10 @@ def _contact_windows(my_d, repeated):
 def physical_electrodes(my_d):
     """The read-out electrodes of a device as they are laid out.
 
-    Without a resistive layer there is one in each cell of the array, number
-    i * y_ele_num + j for the one i-th along x and j-th along y. A resistive
+    Without a resistive layer there is one in each cell of the array, in the
+    order of the currents: number i * y_ele_num + j for the one i-th along x
+    and j-th along y, except that a listed electrode with a contact window is
+    in the cell of that window, in whatever order it is listed. A resistive
     layer is read out on the pads or strips it lists, each over whole RC
     nodes; the RC nodes are the channels of the currents, not electrodes.
     """
@@ -273,8 +275,10 @@ def physical_electrodes(my_d):
         electrodes = []
         for number, name in enumerate(names):
             i, j = divmod(number, my_d.y_ele_num)
-            cell = along_x(i, i)
             window = windows.get(my_d.read_out_contact[0 if repeated else number]["name"])
+            if window is not None and not repeated:
+                i = math.floor((sum(window) / 2 - x_first) / my_d.p_x)
+            cell = along_x(i, i)
             if window is not None and repeated:
                 window = (cell[0] + window[0], cell[0] + window[1])
             electrodes.append(
