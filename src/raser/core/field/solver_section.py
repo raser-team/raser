@@ -44,6 +44,11 @@ from .devsim_draw import draw_noise
 
 os.environ["OMP_NUM_THREADS"] = "1"
 
+# The threads in which devsim evaluates the models of a mesh, at most; the
+# linear solver keeps one. A model on few nodes or edges is not split.
+ASSEMBLY_THREADS = 4
+ASSEMBLY_TASK_SIZE = 1024
+
 
 # The settings of the solver, unless the run gives others.
 SOLVER = {
@@ -69,6 +74,16 @@ SOLVER = {
     # distance away must hold for a signal to be carried over to them.
     "crosstalk_tolerance": 5e-2,
 }
+
+
+def _assembly_threads():
+    """ASSEMBLY_THREADS, or the number of CPUs the process may run on if that
+    is smaller: a batch job that is given one CPU takes one thread."""
+    if hasattr(os, "sched_getaffinity"):
+        cpus = len(os.sched_getaffinity(0))
+    else:
+        cpus = os.cpu_count() or 1
+    return min(ASSEMBLY_THREADS, cpus)
 
 
 def _resolve_impact_model(detector):
@@ -409,6 +424,8 @@ def main(kwargs):
     devsim.set_parameter(name = "extended_solver", value=True)
     devsim.set_parameter(name = "extended_model", value=True)
     devsim.set_parameter(name = "extended_equation", value=True)
+    devsim.set_parameter(name = "threads_available", value=_assembly_threads())
+    devsim.set_parameter(name = "threads_task_size", value=ASSEMBLY_TASK_SIZE)
     
     if is_wf is True: # top priority
         solve_model = "wf"

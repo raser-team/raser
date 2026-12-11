@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 
 from raser.core.field import loop_section
+from raser.core.field import solver_section
 from raser.core.field.solver_section import _resolve_impact_model
 from raser.core.field.solver_section import _voltage_milestones
 
@@ -505,3 +506,17 @@ def test_a_fluence_that_never_solves_stops_with_the_fluence_it_reached() -> None
     assert "stopped at 0 cm^-2" in str(stopped.value)
     assert "1e+15" in str(stopped.value)
     assert 15 <= len(tried) <= 20
+
+
+@pytest.mark.parametrize(("cpus", "threads"), [(1, 1), (2, 2), (24, 4)])
+def test_assembly_takes_no_more_threads_than_the_cpus_it_may_run_on(
+    monkeypatch: pytest.MonkeyPatch, cpus: int, threads: int
+) -> None:
+    monkeypatch.setattr(
+        solver_section.os,
+        "sched_getaffinity",
+        lambda _: set(range(cpus)),
+        raising=False,
+    )
+
+    assert solver_section._assembly_threads() == threads
