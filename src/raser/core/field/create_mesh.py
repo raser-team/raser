@@ -39,6 +39,67 @@ _MESH_KEYS = {
 }
 
 
+def _solved_regions(mesh, region):
+    """The regions a weighting field solves: the semiconductor and every oxide region."""
+    return {
+        entry["region"]
+        for entry in mesh["region"]
+        if entry["material"] in OXIDE_RELATIVE_PERMITTIVITY
+    } | {region}
+
+
+def _coordinate_index(device, region):
+    """The device-wide coordinate index of each node of a region."""
+    return np.asarray(
+        devsim.get_node_model_values(device=device, region=region, name="coordinate_index")
+    ).astype(int)
+
+
+def check_weighting_contacts(device, region, det_name, mesh):
+    """Refuse an electrode whose nodes lie on the interface between solved regions.
+
+    The built-in weighting field reads each contact charge from the one region it
+    is registered on, so neither the two sides of an interface electrode nor a
+    conductive path crossing the interface can be seen. Checking the device-wide
+    `coordinate_index` keeps outer-surface pads valid regardless of oxide thickness.
+    """
+    solved = _solved_regions(mesh, region)
+    if len(solved) <= 1:
+        return
+    index = {name: _coordinate_index(device, name) for name in solved}
+    places = {name: set(index[name].tolist()) for name in solved}
+    for contact in devsim.get_contact_list(device=device):
+        owners = devsim.get_region_list(device=device, contact=contact)
+        if not owners or owners[0] not in solved:
+            continue
+        owner = owners[0]
+        elements = devsim.get_element_node_list(
+            device=device, region=owner, contact=contact
+        )
+        contact_at = {int(index[owner][node]) for element in elements for node in element}
+        across = sorted(other for other in solved - {owner} if contact_at & places[other])
+        if across:
+            raise ValueError(
+                f"{det_name}: the electrode {contact} lies on the interface between "
+                f"{owner} and {', '.join(across)}; the built-in weighting field reads an "
+                "electrode's charge from the one region it is registered on and cannot "
+                "integrate both sides of an electrode on a material interface; put it on "
+                "the outer surface of one region"
+            )
+
+
+def _delete_device_and_mesh(name):
+    """Delete the devsim device and mesh `name`, ignoring each one that was not registered."""
+    for delete, named in (
+        (devsim.delete_device, {"device": name}),
+        (devsim.delete_mesh, {"mesh": name}),
+    ):
+        try:
+            delete(**named)
+        except devsim.error:
+            pass
+
+
 def _declared(mesh):
     """What a mesh block that devsim cannot build from holds, said in its keys."""
     said = []
@@ -221,6 +282,12 @@ class DevsimMesh:
             devsim.add_1d_contact  (mesh=mesh_name, **contact)
         devsim.finalize_mesh(mesh=mesh_name)
         devsim.create_device(mesh=mesh_name, device=mesh_name)
+        if self.solve_paras["weightfield"]:
+            try:
+                check_weighting_contacts(mesh_name, self.region, self.det_name, mesh)
+            except Exception:
+                _delete_device_and_mesh(mesh_name)
+                raise
 
     def create2DMesh(self, mesh_name=None):
         mesh_name = mesh_name or self.device
@@ -255,6 +322,12 @@ class DevsimMesh:
 
         devsim.finalize_mesh(mesh=mesh_name)
         devsim.create_device(mesh=mesh_name, device=mesh_name)
+        if self.solve_paras["weightfield"]:
+            try:
+                check_weighting_contacts(mesh_name, self.region, self.det_name, mesh)
+            except Exception:
+                _delete_device_and_mesh(mesh_name)
+                raise
 
     def createGmshMesh(self, mesh_name=None):
         mesh_name = mesh_name or self.device
@@ -267,6 +340,12 @@ class DevsimMesh:
             devsim.add_gmsh_contact  (mesh=mesh_name, **contact)
         devsim.finalize_mesh(mesh=mesh_name)
         devsim.create_device(mesh=mesh_name, device=mesh_name)
+        if self.solve_paras["weightfield"]:
+            try:
+                check_weighting_contacts(mesh_name, self.region, self.det_name, mesh)
+            except Exception:
+                _delete_device_and_mesh(mesh_name)
+                raise
 
     def createRowOfCells(self):
         """The mesh of the device laid side by side: its own cell in the

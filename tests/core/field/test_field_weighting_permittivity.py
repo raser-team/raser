@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import pickle
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -77,24 +78,36 @@ def _ac_coupled() -> dict:
     return content
 
 
-def _solve_weighting(name: str, content: dict, folder: Path, axes: str) -> None:
-    """The weighting field of a device with no conductive node; devsim holds
-    the solve of the last read-out electrode afterwards."""
+def _solve_weighting(
+    name: str,
+    content: dict,
+    folder: Path,
+    axes: str,
+    conductive: Callable[[np.ndarray], np.ndarray] | None = None,
+) -> None:
+    """The weighting field of the device; `conductive` marks the nodes of the
+    semiconductor that conduct, none of them by default. devsim holds the
+    solve of the last read-out electrode afterwards."""
     import devsim
 
     kwargs = {
         "target": name, "cv": False, "wf": True, "noise": False, "irradiation_flux": None,
         "bias": BIAS, "_files": {"device": content}, "_field_directory": folder,
     }  # fmt: skip
+    folder.mkdir(parents=True, exist_ok=True)
     solver_section.build(kwargs, write=False)
     places = np.column_stack(
         [devsim.get_node_model_values(device=name, region=name, name=axis) for axis in axes]
     )
-    for quantity, voltage in (("Conductive", BIAS), ("NetDoping", 0)):
+    values = np.zeros(len(places)) if conductive is None else conductive(places)
+    for quantity, voltage, of_quantity in (
+        ("Conductive", BIAS, values),
+        ("NetDoping", 0, np.zeros(len(places))),
+    ):
         with open(field_pickle_path(folder, quantity, voltage), "wb") as stream:
             pickle.dump(
                 {
-                    "values": np.zeros(len(places)),
+                    "values": of_quantity,
                     "points": places,
                     "metadata": {"voltage": voltage, "dimension": len(axes)},
                 },
@@ -104,17 +117,99 @@ def _solve_weighting(name: str, content: dict, folder: Path, axes: str) -> None:
     solver_section.main(kwargs)
 
 
+def _oxide_on_sic(pad_face: float, pad_y: tuple[float, float] | None = None) -> dict:
+    """45 um of 4H-SiC under 0.3 um of SiO2, the back electrode under the SiC
+    and a pad on the oxide whose lower face is at `pad_face` (cm): at 0 it is
+    the SiC interface, at -OXIDE_CM the surface a finite oxide thickness
+    above it. `pad_y` (cm) limits it across; without it, it spans the mesh."""
+    content = json.loads(device_file(SIC).read_text(encoding="utf-8"))
+    del content["resistive_layer"]
+    content.pop("area_factor", None)
+    content.update(
+        {
+            "p_x": 20,
+            "read_ele_num": 1,
+            "read_out_contact": [{"x_span": 0, "y_span": 0, "name": "pad"}],
+        }
+    )
+    depth = [
+        (-(OXIDE_CM + AIR_CM), 1.5e-5),
+        (-OXIDE_CM, 1.5e-5),
+        (0.0, 1.5e-5),
+        (SIC_CM, 2e-3),
+        (SIC_CM + AIR_CM, 2e-3),
+    ]
+    across = [(pos, 4e-4) for pos in (0.0, 4e-4, 8e-4, 12e-4, 16e-4, 20e-4)]
+    pad = {
+        "name": "pad",
+        "material": "metal",
+        "region": "SiO2",
+        "xl": pad_face,
+        "xh": pad_face,
+        "bloat": 1e-10,
+    }
+    if pad_y is not None:
+        pad.update({"yl": pad_y[0], "yh": pad_y[1]})
+    content["mesh"] = {
+        "2D_mesh": {
+            "mesh_line": [{"dir": "x", "pos": pos, "ps": ps} for pos, ps in depth]
+            + [{"dir": "y", "pos": pos, "ps": ps} for pos, ps in across],
+            "region": [
+                # an air region on each side of the electrodes: devsim finds a
+                # contact on the boundary of two regions
+                {
+                    "material": "air",
+                    "region": "air1",
+                    "xl": -(OXIDE_CM + AIR_CM),
+                    "xh": -OXIDE_CM,
+                },
+                {"material": "SiO2", "region": "SiO2", "xl": -OXIDE_CM, "xh": 0.0},
+                {"material": "SiliconCarbide", "region": SIC, "xl": 0.0, "xh": SIC_CM},
+                {"material": "air", "region": "air2", "xl": SIC_CM, "xh": SIC_CM + AIR_CM},
+            ],
+            "contact": [
+                pad,
+                {
+                    "name": "bot",
+                    "material": "metal",
+                    "region": SIC,
+                    "xl": SIC_CM,
+                    "xh": SIC_CM,
+                    "bloat": 1e-10,
+                },
+            ],
+            "interface": [{"name": "oxide_sic", "region0": "SiO2", "region1": SIC}],
+        }
+    }
+    return content
+
+
 @pytest.fixture(scope="module")
 def ac_coupled(tmp_path_factory: pytest.TempPathFactory) -> dict:
     """The AC-coupled device, solved: the permittivity of each region as devsim
-    holds it, and (depth, potential) of each region under the centre of pad2,
-    the last pad solved."""
+    holds it, the charge on every electrode of the last pad solved, and
+    (depth, potential) of each region under the centre of pad2, the last pad
+    solved."""
     import devsim
 
+    folder = tmp_path_factory.mktemp("ac_coupled")
     solver_section._empty_devsim()
     try:
-        _solve_weighting(SIC, _ac_coupled(), tmp_path_factory.mktemp("ac_coupled"), "xy")
-        solved: dict = {"permittivity": {}, "under_pad": {}, "global": list(devsim.get_parameter_list())}
+        _solve_weighting(SIC, _ac_coupled(), folder, "xy")
+        solved: dict = {
+            "permittivity": {},
+            "under_pad": {},
+            "folder": str(folder),
+            "global": list(devsim.get_parameter_list()),
+            "charges": {
+                contact: float(
+                    devsim.get_contact_charge(
+                        device=SIC, contact=contact, equation="PotentialEquation"
+                    )
+                )
+                for contact in devsim.get_contact_list(device=SIC)
+            },
+        }
         for region in ("SiO2", SIC):
             solved["permittivity"][region] = float(
                 devsim.get_parameter(device=SIC, region=region, name="Permittivity")
@@ -178,3 +273,147 @@ def test_two_plates_in_one_semiconductor_hold_the_charge_of_their_capacitance(tm
     assert np.abs(potential - (x.max() - x) / thickness).max() < 1e-9
     assert charge == pytest.approx(plates, rel=1e-6, abs=0)
     assert stored["to"]["bot"] == pytest.approx(plates, rel=1e-6, abs=0)
+
+def test_the_pads_of_the_oxide_are_reciprocal_and_hold_no_net_charge(ac_coupled: dict) -> None:
+    folder = Path(ac_coupled["folder"]) / "weightingfield"
+    to = {
+        name: json.loads((folder / name / "Capacitance_200V.json").read_text())["to"]
+        for name in PADS
+    }
+
+    for one in PADS:
+        for other in PADS:
+            if one != other:
+                assert to[one][other] == pytest.approx(to[other][one], rel=1e-9, abs=0)
+    # the last solve puts pad2 at 1 V and reads the charge each electrode holds
+    charges = ac_coupled["charges"]
+    assert sum(charges.values()) == pytest.approx(0, abs=1e-9 * max(map(abs, charges.values())))
+
+
+def test_two_layers_in_series_hold_the_charge_of_their_series_capacitance(tmp_path: Path) -> None:
+    import devsim
+
+    solver_section._empty_devsim()
+    try:
+        _solve_weighting(SIC, _oxide_on_sic(-OXIDE_CM), tmp_path, "xy")
+        charge = {
+            contact: float(
+                devsim.get_contact_charge(device=SIC, contact=contact, equation="PotentialEquation")
+            )
+            for contact in devsim.get_contact_list(device=SIC)
+        }
+    finally:
+        solver_section._empty_devsim()
+    width = 20e-4
+    series = VACUUM_PERMITTIVITY_F_PER_CM / (OXIDE_CM / 3.9 + SIC_CM / 9.76) * width
+    stored = json.loads((tmp_path / "weightingfield" / "pad" / "Capacitance_200V.json").read_text())
+
+    assert abs(charge["pad"]) == pytest.approx(series, rel=1e-6, abs=0)
+    assert abs(charge["bot"]) == pytest.approx(series, rel=1e-6, abs=0)
+    assert stored["to"]["bot"] == pytest.approx(series, rel=1e-6, abs=0)
+    assert charge["pad"] + charge["bot"] == pytest.approx(0, abs=1e-9 * series)
+
+
+def test_an_electrode_on_the_material_interface_is_refused(tmp_path: Path) -> None:
+    """A pad registered on the oxide whose lower face is the SiC interface:
+    its nodes are also nodes of the SiC, and the built-in path could read the
+    charge of one side only. It is refused, with or without a conductive
+    piece; a pad a finite oxide thickness above the interface is an
+    outer-surface electrode and stays."""
+    solver_section._empty_devsim()
+    try:
+        with pytest.raises(ValueError, match=r"pad lies on the interface between SiO2 and "):
+            _solve_weighting(
+                SIC, _oxide_on_sic(0.0, (4e-4, 16e-4)), tmp_path / "on_interface", "xy"
+            )
+    finally:
+        solver_section._empty_devsim()
+
+    # the same pad, a finite oxide thickness above the interface
+    solver_section._empty_devsim()
+    try:
+        _solve_weighting(
+            SIC, _oxide_on_sic(-OXIDE_CM, (4e-4, 16e-4)), tmp_path / "over_oxide", "xy"
+        )
+    finally:
+        solver_section._empty_devsim()
+
+
+def _thin_oxide_over_wide_sic() -> dict:
+    """A 30 cm wide SiC under an oxide so thin that the old node matching by
+    `1e-9 * span` (3e-8 cm here) put the pad's nodes on the SiC surface. The
+    pad is on the oxide's outer surface and must not become an interface
+    electrode or a short to a conductive SiC that reaches the back."""
+    content = json.loads(device_file(SIC).read_text(encoding="utf-8"))
+    del content["resistive_layer"]
+    content.pop("area_factor", None)
+    content.update(
+        {
+            "p_x": 20,
+            "read_ele_num": 1,
+            "read_out_contact": [{"x_span": 0, "y_span": 0, "name": "pad"}],
+        }
+    )
+    gap = 2.5e-8  # cm, below 1e-9 * 30 cm
+    span = 30.0  # cm
+    air = 1e-3
+    depth = [
+        (-(gap + air), 1e-3),
+        (-gap, gap),
+        (0.0, gap),
+        (SIC_CM, 4.5e-5),
+        (SIC_CM + air, 1e-3),
+    ]
+    content["mesh"] = {
+        "2D_mesh": {
+            "mesh_line": [{"dir": "x", "pos": pos, "ps": ps} for pos, ps in depth]
+            + [{"dir": "y", "pos": pos, "ps": ps} for pos, ps in ((0.0, span), (span, span))],
+            "region": [
+                {"material": "air", "region": "air1", "xl": -(gap + air), "xh": -gap},
+                {"material": "SiO2", "region": "SiO2", "xl": -gap, "xh": 0.0},
+                {"material": "SiliconCarbide", "region": SIC, "xl": 0.0, "xh": SIC_CM},
+                {"material": "air", "region": "air2", "xl": SIC_CM, "xh": SIC_CM + air},
+            ],
+            "contact": [
+                {
+                    "name": "pad",
+                    "material": "metal",
+                    "region": "SiO2",
+                    "xl": -gap,
+                    "xh": -gap,
+                    "bloat": 1e-10,
+                },
+                {
+                    "name": "bot",
+                    "material": "metal",
+                    "region": SIC,
+                    "xl": SIC_CM,
+                    "xh": SIC_CM,
+                    "bloat": 1e-10,
+                },
+            ],
+            "interface": [{"name": "oxide_sic", "region0": "SiO2", "region1": SIC}],
+        }
+    }
+    return content
+
+
+def test_a_pad_on_a_thin_oxide_is_not_a_short_to_a_conductive_semiconductor(
+    tmp_path: Path,
+) -> None:
+    import numpy as np
+
+    def column(places: np.ndarray) -> np.ndarray:
+        return np.ones(len(places))
+
+    solver_section._empty_devsim()
+    try:
+        _solve_weighting(
+            SIC,
+            _thin_oxide_over_wide_sic(),
+            tmp_path / "thin_oxide",
+            "xy",
+            conductive=column,
+        )
+    finally:
+        solver_section._empty_devsim()
