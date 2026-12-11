@@ -240,7 +240,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
      - `"E"` 且 `len(words) == 6`：`{"between": words[1:3], "follows": words[3:5], "gain": spice_number(words[5])}`；
      - `"R"` 且 `len(words) == 5` 且 `words[4].lower() == "noisy=0"`：`{"between": words[1:3], "ohm": spice_number(words[3]), "noiseless": True}`；
      - `"R"` 且 `len(words) == 5` 且 `words[4]` 以 `dtemp=` 开头（不分大小写）：`{"between": words[1:3], "ohm": spice_number(words[3]), "dtemp": spice_number(<等号后>)}`；
-     - 首字母属于 `{"R": "ohm", "C": "farad", "L": "henry", "V": "volt"}` 且 `len(words) >= 4`：`{"between": words[1:3], <quantity>: spice_number(words[-1])}`（允许电压源在数值前带 `dc`）。
+     - 首字母属于 `{"R": "ohm", "C": "farad", "L": "henry", "V": "volt"}` 且 `len(words) >= 4`（电阻须 `len(words) == 4`，多出的写法如 `dtemp = -46.15`、`dtemp 73` 无法识别）：`{"between": words[1:3], <quantity>: spice_number(words[-1])}`（允许电压源在数值前带 `dc`）。
      - 其余行无法识别，立即抛出 `ValueError("Cannot read the element <line> of <path>")`；若数值不匹配正则 `([-+]?\d*\.?\d+(?:e[-+]?\d+)?)(meg|[tgkmunpf])?[a-z]*`，`spice_number` 抛出 `ValueError("<text> is not a SPICE number")`。
    - 读完文件后检查主子电路端口列表 `ports`：若未找到 `.subckt <name>` 或 `len(ports) not in (1, 2)`，抛出 `ValueError("<path> has to hold .subckt <name> with the nodes in, or in and out")`。将 `ports` 映射为 `dict(zip(("in", "out"), ports))` 返回。
 2. **组装放大级与末级负载链（`named_chain`、`read_chain`）**：

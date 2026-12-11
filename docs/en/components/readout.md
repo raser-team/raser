@@ -98,6 +98,7 @@ Each `.cir` file must contain a `.subckt <name> <ports...>` block whose name mat
 | `.subckt <filename> in out` / `.subckt <filename> in` | None (required) | None | Main subcircuit header declaration: preceding amplifier stages must declare two ports `in out`, while the termination load at the end of the chain must declare only one port `in` |
 | `R<name> <node1> <node2> <value>` | None | `Ohm` | Resistor with thermal noise (parsed as `{"between": [n1, n2], "ohm": R}`) |
 | `R<name> <node1> <node2> <value> noisy=0` | None | `Ohm` | Noiseless resistor (parsed as `{"between": [n1, n2], "ohm": R, "noiseless": True}`, used to model noiseless equivalent input impedance from active feedback or auxiliary pole resistors) |
+| `R<name> <node1> <node2> <value> dtemp=<difference>` | None | `Ohm`, `°C` | Resistor whose thermal noise is `<difference>` above the circuit temperature (parsed as `{"between": [n1, n2], "ohm": R, "dtemp": <difference>}`); no spaces around the equals sign, and any other form of a resistor line raises `ValueError` |
 | `C<name> <node1> <node2> <value>` | None | `F` | Capacitor (parsed as `{"between": [n1, n2], "farad": C}`) |
 | `L<name> <node1> <node2> <value>` | None | `H` | Inductor (parsed as `{"between": [n1, n2], "henry": L}`) |
 | `V<name> <plus> <minus> [dc] <value>` | None | `V` | DC voltage source (parsed as `{"between": [n+, n-], "volt": V}`) |

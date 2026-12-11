@@ -240,7 +240,7 @@ The table below lists all built-in constants and hard-coded numerical values in 
      - `"E"` with `len(words) == 6`: `{"between": words[1:3], "follows": words[3:5], "gain": spice_number(words[5])}`;
      - `"R"` with `len(words) == 5` and `words[4].lower() == "noisy=0"`: `{"between": words[1:3], "ohm": spice_number(words[3]), "noiseless": True}`;
      - `"R"` with `len(words) == 5` and `words[4]` starting with `dtemp=` (any case): `{"between": words[1:3], "ohm": spice_number(words[3]), "dtemp": spice_number(<after the equals sign>)}`;
-     - First letter in `{"R": "ohm", "C": "farad", "L": "henry", "V": "volt"}` with `len(words) >= 4`: `{"between": words[1:3], <quantity>: spice_number(words[-1])}` (allowing `dc` before the value on voltage sources).
+     - First letter in `{"R": "ohm", "C": "farad", "L": "henry", "V": "volt"}` with `len(words) >= 4` (a resistor needs `len(words) == 4`; other forms such as `dtemp = -46.15` or `dtemp 73` are not recognized): `{"between": words[1:3], <quantity>: spice_number(words[-1])}` (allowing `dc` before the value on voltage sources).
      - Any other line cannot be recognized and immediately raises `ValueError("Cannot read the element <line> of <path>")`; if a value does not match the regular expression `([-+]?\d*\.?\d+(?:e[-+]?\d+)?)(meg|[tgkmunpf])?[a-z]*`, `spice_number` raises `ValueError("<text> is not a SPICE number")`.
    - After reading the file, check the main subcircuit port list `ports`: if `.subckt <name>` was not found or `len(ports) not in (1, 2)`, raise `ValueError("<path> has to hold .subckt <name> with the nodes in, or in and out")`. Map `ports` to `dict(zip(("in", "out"), ports))` and return it.
 2. **Assemble amplifier stages and final load chain (`named_chain`, `read_chain`)**:

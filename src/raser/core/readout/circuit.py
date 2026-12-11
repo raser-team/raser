@@ -90,8 +90,10 @@ def read_subcircuit(path):
                 "ohm": spice_number(words[3]),
                 "dtemp": spice_number(words[4].split("=", 1)[1]),
             }
-        elif letter in QUANTITIES and len(words) >= 4:
-            # a voltage source may say "dc" before its value
+        elif letter in QUANTITIES and len(words) >= 4 and (letter != "R" or len(words) == 4):
+            # a voltage source may say "dc" before its value; a resistor with
+            # more words than the forms above is refused: its last word, such
+            # as a temperature, is not its resistance
             elements[words[0]] = {
                 "between": words[1:3],
                 QUANTITIES[letter]: spice_number(words[-1]),
