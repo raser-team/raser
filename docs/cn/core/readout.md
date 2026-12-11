@@ -295,7 +295,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
 
 1. **对称通道分组与噪声网表求解（`noise_spectra`、`write_noise_netlist`、`output_noise_spectrum`）**：
    - 遍历 `circuit.alike` 中的每个对称通道组 `group`，将该组内所有输出通道映射到组内居中通道 `group[len(group) // 2]`；不在任何组内的通道映射到自身。按 `circuit.outputs` 顺序去重得到实际需要调用 `ngspice` 分析的通道列表 `analysed`。
-   - `write_noise_netlist` 调用 `_chain(chain, circuit)` 写出包含**完整器件电路**与全部通道放大器链的网表。噪声分析固定电路温度为 `27 °C`，给器件电阻设置 `dtemp`，即 `temperature - 300.15`（°C）。`ngspice` 手册 §3.3.1 [8] 定义了 `dtemp`，`ngspice` 41 的电阻噪声计算使用这一参数 [9]。取 `circuit.sources.values()` 的第一对节点接入小信号参考源 `I1 <source_from> <source_to> dc 0 ac 1`。
+   - `write_noise_netlist` 调用 `_chain(chain, circuit)` 写出包含**完整器件电路**与全部通道放大器链的网表。噪声分析固定电路温度为 `27 °C`，给器件电阻设置 `dtemp`，即 `temperature - 300.15`（°C）；若电阻行（含 `+` 续行）未自带 `temp=` 或 `dtemp=`，则把 `dtemp` 加在行尾注释（`;`、`$`、`//`）之前，已写明 `temp=` 或 `dtemp=` 的电阻保持原样（元件自己声明的温度优先）。`ngspice` 手册 §3.3.1 [8] 定义了 `dtemp`，`ngspice` 41 的电阻噪声计算使用这一参数 [9]。取 `circuit.sources.values()` 的第一对节点接入小信号参考源 `I1 <source_from> <source_to> dc 0 ac 1`。
    - 在 `.control` 块中，对 `analysed` 中的第 $k$ 个待分析通道（从 `1` 起）依次写入：
      - `noise v(<node>) I1 dec 50 <lowest_hz:.9g> <highest_hz:.9g>`，其中 $f_{\min} = \text{LOWEST\_NOISE\_HZ} = 10^3\ \text{Hz}$，$f_{\max} = 0.5 / \Delta t$；
      - `setplot noise<2*k - 1>`（每次 `noise` 命令生成两个 plot，奇数号为谱密度，偶数号为积分总噪声）；

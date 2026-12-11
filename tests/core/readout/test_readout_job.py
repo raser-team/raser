@@ -7,7 +7,7 @@ from raser.core.current.currents import EventCurrents, append_currents
 from raser.core.device.build_device import Detector, device_file
 from raser.core.field.circuit_parameters import device_circuit
 from raser.core.field.circuit_parameters import part_of_row
-from raser.core.field.device_circuit import planar_circuit, side_by_side
+from raser.core.field.device_circuit import DeviceCircuit, planar_circuit, side_by_side
 from raser.core.readout import job
 from raser.core.readout.circuit import named_chain
 from raser.core.readout.job import LOWEST_NOISE_HZ, noise_spectra, write_waveforms
@@ -77,6 +77,77 @@ def test_device_resistor_noise_uses_the_device_temperature(tmp_path, monkeypatch
     # resistors at the cold output each contribute half their noise voltage.
     k_b = 1.380649e-23
     expected = np.sqrt(k_b * 50 * np.array([254.0 + 300.15, 4 * 300.15]))
+    assert density[:, 0] == pytest.approx(expected, rel=1e-3)
+
+
+def test_device_resistor_temperature_handles_comments_own_temp_and_continuations():
+    circuit = side_by_side(
+        [
+            DeviceCircuit(
+                lines=(
+                    "Rcold_bias cold_pad 0 50 ; bias",
+                    "Ccold_depleted cold_pad 0 10p",
+                ),
+                sources={"cold": ("0", "cold_pad")},
+                outputs={"cold": "cold_pad"},
+            ),
+            DeviceCircuit(
+                lines=(
+                    "Rdollar_bias dollar_pad 0 50 $ bias",
+                    "Cdollar_depleted dollar_pad 0 10p",
+                ),
+                sources={"dollar": ("0", "dollar_pad")},
+                outputs={"dollar": "dollar_pad"},
+            ),
+            DeviceCircuit(
+                lines=(
+                    "Rslash_bias slash_pad 0 50 // bias",
+                    "Cslash_depleted slash_pad 0 10p",
+                ),
+                sources={"slash": ("0", "slash_pad")},
+                outputs={"slash": "slash_pad"},
+            ),
+            DeviceCircuit(
+                lines=(
+                    "Rown_bias own_pad 0 50 temp=27",
+                    "Cown_depleted own_pad 0 10p",
+                ),
+                sources={"own": ("0", "own_pad")},
+                outputs={"own": "own_pad"},
+            ),
+            DeviceCircuit(
+                lines=(
+                    "Rcont_bias cont_pad 0 ; bias",
+                    "+ 50",
+                    "Ccont_depleted cont_pad 0 10p",
+                ),
+                sources={"cont": ("0", "cont_pad")},
+                outputs={"cont": "cont_pad"},
+            ),
+            DeviceCircuit(
+                lines=(
+                    "Rcont_own_bias cont_own_pad 0 50",
+                    "+ temp=27",
+                    "Ccont_own_depleted cont_own_pad 0 10p",
+                ),
+                sources={"cont_own": ("0", "cont_own_pad")},
+                outputs={"cont_own": "cont_own_pad"},
+            ),
+        ]
+    )
+
+    _, density = noise_spectra(
+        named_chain("Termination50"),
+        circuit,
+        1e3,
+        1e10,
+        device_temperature_K=254.0,
+    )
+
+    k_b = 1.380649e-23
+    cold_50 = np.sqrt(k_b * 50 * (254.0 + 300.15))
+    warm_50 = np.sqrt(k_b * 50 * (300.15 + 300.15))
+    expected = np.array([cold_50, cold_50, cold_50, warm_50, cold_50, warm_50])
     assert density[:, 0] == pytest.approx(expected, rel=1e-3)
 
 

@@ -3,6 +3,7 @@
 import dataclasses
 import math
 import os
+import re
 
 import numpy as np
 
@@ -72,6 +73,52 @@ def _solve_part(chain, currents, event, part_of, hit, cable=None):
             return after
 
 
+_TEMP_PARAMETER = re.compile(r"\bd?temp\s*=", re.IGNORECASE)
+
+
+def _split_spice_comment(line):
+    """Split a SPICE line into (code, comment) at the earliest inline comment marker."""
+    positions = [
+        pos for marker in (";", "$", "//") if (pos := line.find(marker)) != -1
+    ]
+    if not positions:
+        return line, ""
+    cut = min(positions)
+    return line[:cut], line[cut:]
+
+
+def _lines_with_device_dtemp(lines, delta_c):
+    """Append dtemp to device resistor statements without temp= or dtemp=."""
+    result = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        if not line.lstrip().upper().startswith("R"):
+            result.append(line)
+            index += 1
+            continue
+        end = index + 1
+        while end < len(lines) and lines[end].lstrip().startswith("+"):
+            end += 1
+        statement = list(lines[index:end])
+        parts = [_split_spice_comment(item) for item in statement]
+        if any(_TEMP_PARAMETER.search(code) for code, _ in parts):
+            result.extend(statement)
+        else:
+            last_code, last_comment = parts[-1]
+            code_stripped = last_code.rstrip()
+            if last_comment:
+                tail_ws = last_code[len(code_stripped) :]
+                statement[-1] = (
+                    f"{code_stripped} dtemp={delta_c:.17g}{tail_ws}{last_comment}"
+                )
+            else:
+                statement[-1] = f"{code_stripped} dtemp={delta_c:.17g}"
+            result.extend(statement)
+        index = end
+    return tuple(result)
+
+
 def noise_spectra(chain, circuit, lowest_hz, highest_hz, *, device_temperature_K=None):
     """Noise spectrum of every output of the circuit, as
     spice.output_noise_spectrum gives it, shape (outputs, frequencies) in
@@ -79,17 +126,14 @@ def noise_spectra(chain, circuit, lowest_hz, highest_hz, *, device_temperature_K
     group of circuit.alike take the spectrum of the middle one of the
     group, the others their own. Each spectrum analysed takes the whole
     circuit. With a device temperature [K], its resistors use that instance
-    temperature (ngspice manual §3.3.1). The amplifier and load use the
-    circuit temperature."""
+    temperature (ngspice manual §3.3.1), unless a resistor already declares
+    temp= or dtemp=. The amplifier and load use the circuit temperature."""
     if device_temperature_K is not None:
         if not np.isfinite(device_temperature_K) or device_temperature_K <= 0:
             raise ValueError("device_temperature_K must be finite and positive")
         # ngspice 41 uses only dtemp for resistor thermal noise (resnoise.c).
         delta_c = device_temperature_K - (NOISE_CIRCUIT_TEMP_C + 273.15)
-        lines = (
-            f"{line} dtemp={delta_c:.17g}" if line.lstrip().upper().startswith("R") else line
-            for line in circuit.lines
-        )
+        lines = _lines_with_device_dtemp(circuit.lines, delta_c)
         circuit = dataclasses.replace(
             circuit,
             lines=(*lines, f".temp {NOISE_CIRCUIT_TEMP_C:g}"),
