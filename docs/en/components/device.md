@@ -1,6 +1,6 @@
 # Detector Components (`components/device`)
 
-Device component files (`components/device/<device_name>.json` or `device.json` inside a project folder) are located and loaded into memory by `device_file` and `Detector` in [`core/device`](../core/device.md). They define the detector's three-dimensional size, semiconductor material, readout electrode layout, doping profile, bias voltage, operating temperature, irradiation defects, avalanche multiplication model, and device equivalent-circuit parameters, and are used by four stages: [`field`](../stages/field.md) ([`core/field`](../core/field.md)), [`deposit`](../stages/deposit.md) ([`core/deposit`](../core/deposit.md)), [`current`](../stages/current.md) ([`core/current`](../core/current.md)), and [`readout`](../stages/readout.md) ([`core/readout`](../core/readout.md)). Following [Architecture Overview](../architecture.md#components), geometry is separated from the mesh, and the mesh belongs to [`field`](../stages/field.md).
+Device component files (`components/device/<device_name>.json` or `device.json` inside a project folder) are located and loaded into memory by `device_file` and `Detector` in [`core/device`](../core/device.md). They define the detector's three-dimensional size, semiconductor material, readout electrode layout, doping profile, bias voltage, operating temperature, irradiation defects, avalanche multiplication model, and device equivalent-circuit parameters, and are used by four stages: [`field`](../stages/field.md) ([`core/field`](../core/field.md)), [`deposit`](../stages/deposit.md) ([`core/deposit`](../core/deposit.md)), [`current`](../stages/current.md) ([`core/current`](../core/current.md)), and [`readout`](../stages/readout.md) ([`core/readout`](../core/readout.md)). Following [Architecture Overview](../architecture.md#components), the planned design separates geometry from the mesh so that the mesh belongs to [`field`](../stages/field.md) (in the current code, when a device configures a built-in solver mesh, it is still written in a single `mesh` section of the device JSON and read on demand by [`field`](../stages/field.md); separation is not yet implemented).
 
 ```mermaid
 flowchart LR
@@ -17,7 +17,7 @@ When looking up a component, the project folder's own component takes priority; 
 
 ## Component File Contents
 
-Below is `components/device/HPK-Si-PiN.json` from the library. Device files have no `mesh` section: geometry (layer thicknesses, materials, and which face carries the electrodes) is an intrinsic property of the device, and which mesh to use is specified by settings in the [`field`](../stages/field.md) section.
+Below is an excerpt of the core configuration from `components/device/HPK-Si-PiN.json` in the library (this example file also contains a single `mesh` section—`mesh.1D_mesh`, omitted here; the planned design separates meshes out of the device file, leaving only intrinsic geometry such as layer thicknesses, materials, and which face carries the electrodes, with [`field`](../stages/field.md) settings selecting among multiple meshes, though this is not yet implemented in the current code).
 
 ```json
 {
@@ -51,7 +51,7 @@ Below is `components/device/HPK-Si-PiN.json` from the library. Device files have
 
 ## Key Meanings
 
-The only keys users can set in a device JSON file are listed in the tables below.
+The tables below list the general keys used in a device JSON file; devices that configure a built-in solver mesh additionally define it in a single `mesh` section (see [`core/field`](../core/field.md#mesh); separating meshes out of the device file to be selected by `field` settings is planned and not yet implemented).
 
 ### Geometry, Material, and Electrodes
 

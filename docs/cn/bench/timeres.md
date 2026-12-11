@@ -35,7 +35,7 @@ $$\mathcal{L}(\tilde{\mu}, \ln\tilde{\sigma}) = \frac{1}{2}\sum_{i=1}^{n}\left(\
 
 ### `time_resolution` 装置几何
 
-`timeres` 默认加载 Geant4 装置 `time_resolution`（`src/raser_bench/timeres/components/g4setup/time_resolution.py`，见 [能量沉积组件（`components/deposit`）](../components/deposit.md)）。世界体材料为真空 `"G4_Galactic"`，以 `along_beam` 一列的中点为中心，半边长不小于 `WORLD_HALF_SIDE = 25000` $\mu\text{m}$。装置的 `source` 块写 `{"name": "decay/Sr90"}`，这个 $\beta$ 源带铜准直孔（`par_radius = 0`，见 [`../components/deposit.md`](../components/deposit.md)），世界坐标原点 $(0, 0, 0)$ 在准直孔出口面中心，$z$ 轴沿孔轴指向下游，准直孔本体在 $z < 0$ 一侧。
+`timeres` 默认加载 Geant4 装置 `time_resolution`（`src/raser_bench/timeres/components/g4setup/time_resolution.py`，见 [能量沉积组件（`components/deposit`）](../components/deposit.md)）。世界体材料为真空 `"G4_Galactic"`，以 `along_beam` 一列的中点为中心，半边长不小于 `WORLD_HALF_SIDE = 25000` $\mu\text{m}$。装置的 `source` 块写 `{"name": "decay/Sr90"}`：现行 `decay/Sr90` 使用 `par_radius = 2500` $\mu\text{m}$、`par_cone = 15^\circ`（尚无 `collimator`），世界坐标原点 $(0, 0, 0)$ 在源起始面上；带铜准直孔的 `decay/Sr90`（`par_radius = 0`，世界坐标原点在准直孔出口面中心，$z$ 轴沿孔轴指向下游，准直孔本体在 $z < 0$ 一侧，见 [`../components/deposit.md`](../components/deposit.md)）为规划设计，现行代码尚未实现。
 
 装置用 `along_beam` 从源开始沿 $+z$ 依次排布铝片 `Al`、参考器件（槽位 `ref`）、中心开圆孔的上层 PCB 板 `pcb1`、被测器件（槽位 `dut`）和中心开圆孔的下层 PCB 板 `pcb2`：
 
@@ -56,8 +56,8 @@ Geant4 完整模拟 $\beta$ 电子穿过铝片、参考器件（含衬底）、�
 
 | 项（按沿束流顺序） | 类型 | 材料与密度 | 到前一项的间隔 `gap`（$\mu\text{m}$） | 横向尺寸 `size[0] × size[1]`（$\mu\text{m}$） | 厚度 `size[2]` 或 $l_z + t$（$\mu\text{m}$） | 中心圆孔 `hole`（$\mu\text{m}$） |
 | --- | --- | --- | --- | --- | --- | --- |
-| `"source"`（`decay/Sr90`） | 源 | — | — | 准直孔出口面（源内 `par_radius = 0`） | `0` | 无 |
-| `Al` | 周边物体（`box`） | `"G4_Al"` | `1990`（从准直孔出口算起） | $5000 \times 5000$ | `10` | 无 |
+| `"source"`（`decay/Sr90`） | 源 | — | — | 现行源为 `par_radius = 2500` $\mu\text{m}$ 圆盘（`par_cone = 15^\circ`）；规划带准直孔时为出口面（`par_radius = 0`，规划中，现行代码尚未实现） | `0` | 无 |
+| `Al` | 周边物体（`box`） | `"G4_Al"` | `1990`（从源起始面算起；规划带准直孔时从准直孔出口算起） | $5000 \times 5000$ | `10` | 无 |
 | 参考器件（槽位 `ref`，默认 `HPK-Si-LGAD`） | 器件（含灵敏层与以外各层） | 取器件文件 | `0`（紧贴） | 取器件文件（$l_{x,\text{ref}} \times l_{y,\text{ref}}$） | 取器件文件（有源层 $l_{z,\text{ref}}$ 加以外各层 $t_{\text{ref}}$） | 无 |
 | `pcb1` | 周边物体（`box`） | `"SiO2"`（`Si:O = 1:2`，`2.2 g/cm^3`） | `0`（紧贴） | $20000 \times 20000$ | `1500` | `500` |
 | 被测器件（槽位 `dut`，命令行给定） | 器件（含灵敏层与以外各层） | 取器件文件 | `500` | 取器件文件（$l_x \times l_y$） | 取器件文件（有源层 $l_z$ 加以外各层 $t$） | 无 |

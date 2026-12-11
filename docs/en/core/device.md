@@ -177,7 +177,7 @@ Users can configure the device JSON keys listed in the tables below; vacuum perm
 
 #### Physical Models and Solving Dimension
 
-The device file has no `mesh` section: geometry (layer thicknesses, materials, and which face each electrode lies on) is an intrinsic property of the device, whereas meshes belong to `field`, and which mesh to use is specified by the `field` section settings (see [field.md](field.md)). Physical models are registered by name and selected by name in the device file; each material has a default model (see [model.md](model.md)).
+In the current implementation, the mesh is still written in a single `mesh` section of the device JSON (such as `mesh.1D_mesh`, `mesh.2D_mesh`, `mesh.gmsh_mesh`, `mesh.plugin`, and `mesh.mesher`) and read on demand during field solving (see [field.md](field.md)) and by `raser device --draw`. In the planned design (not yet implemented in the current code), meshes are separated out of the device file—leaving only intrinsic device geometry such as layer thicknesses, materials, and which face each electrode lies on—so that meshes belong to `field` and which of multiple meshes to use is specified by the `field` section settings. Physical models are registered by name and selected by name in the device file; each material has a default model (see [model.md](model.md)).
 
 | Key | Default | Unit | Meaning |
 | --- | --- | --- | --- |

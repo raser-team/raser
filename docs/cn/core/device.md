@@ -177,7 +177,7 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 
 #### 物理模型与求解维度
 
-器件文件里没有 `mesh` 段：几何（各层厚度、材料、电极在哪一面）是器件的固有性质，网格属于 `field`，用哪一套网格由 `field` 段的设置指定（见 [field.md](field.md)）。物理模型按名字注册，器件文件按名字选用；每种材料有缺省选用的模型（见 [model.md](model.md)）。
+现行实现中，网格仍写在器件 JSON 的单一 `mesh` 段里（如 `mesh.1D_mesh`、`mesh.2D_mesh`、`mesh.gmsh_mesh`、`mesh.plugin`、`mesh.mesher`），供 [field.md](field.md) 求解时及 `raser device --draw` 按需读取；规划设计是将网格从器件文件拆出（器件文件只保留各层厚度、材料、电极在哪一面等固有几何，网格归属 `field` 并由 `field` 段的设置在多套网格间指定），但该拆出与多套网格选配在现行代码中尚未实现。物理模型按名字注册，器件文件按名字选用；每种材料有缺省选用的模型（见 [model.md](model.md)）。
 
 | 键名 | 默认值 | 单位 | 含义 |
 | --- | --- | --- | --- |
