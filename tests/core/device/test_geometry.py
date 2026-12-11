@@ -2,10 +2,12 @@ from types import SimpleNamespace
 
 import pytest
 
+from raser.core.device.build_device import Detector
 from raser.core.device.geometry import (
     OutsideSection,
     Placement,
     Repeat,
+    electrode_names,
     electrode_under,
     physical_electrodes,
 )
@@ -76,3 +78,23 @@ def test_physical_electrodes_sit_where_a_deposit_finds_them() -> None:
     for number, electrode in enumerate(electrodes):
         i, j = electrode_under(sum(electrode.x) / 2, sum(electrode.y) / 2, device)
         assert i * device.y_ele_num + j == number
+
+
+def test_the_metal_of_a_resistive_layer_is_its_pads_not_its_rc_nodes() -> None:
+    device = Detector("LBNL-SiC-AC-LGAD")  # 20 x 20 RC nodes 50 um apart, 4 pads
+
+    pads = physical_electrodes(device)
+
+    assert [pad.output for pad in pads] == ["pad1", "pad2", "pad3", "pad4"]
+    # 100 um pads at a pitch of 500 um
+    assert (pads[0].x, pads[0].y) == ((200.0, 300.0), (200.0, 300.0))
+    assert (pads[2].x, pads[2].y) == ((700.0, 800.0), (700.0, 800.0))
+    assert len(electrode_names(device.read_out_contact, device.read_ele_num)) == 400
+
+
+def test_a_strip_on_a_resistive_layer_runs_the_length_of_the_device() -> None:
+    strips = physical_electrodes(Detector("SiC_DC-RSD_strip"))
+
+    assert [strip.name for strip in strips] == ["top1", "top2", "top3"]
+    # RC nodes 3 to 5 of 20 um, over the whole 420 um
+    assert (strips[0].x, strips[0].y) == ((60.0, 120.0), (0.0, 420.0))

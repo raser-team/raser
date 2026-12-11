@@ -30,7 +30,7 @@ from raser.core.seeding import (
 )
 
 from ..deposit.deposits import EventDeposits, read_deposits
-from ..device.geometry import electrode_names, electrode_under, first_edge, physical_electrodes
+from ..device.geometry import electrode_names, electrode_under, first_edge
 from ..field.resistive_layer import shares
 from ..model.material import Material
 from .currents import CurrentsWriter, SparseEventCurrents, append_sparse_currents
@@ -1075,7 +1075,7 @@ def write_induced_currents(
     ends: dict[str, list[float]] = {}
     without_field = None
     dt = t_bin[1] if my_d.is_plugin() else t_bin[my_d.dimension]
-    names = [electrode.output for electrode in physical_electrodes(my_d) if electrode.output]
+    names = electrode_names(my_d.read_out_contact, my_d.read_ele_num)
     with replacing(currents_path) as written, CurrentsWriter(
         written, names, dt, seed=slice_seed
     ) as writer:

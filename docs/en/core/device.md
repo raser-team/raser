@@ -57,9 +57,12 @@ The node axes follow from the device definition through `mesh_axes`. The field r
 
 ### Physical Electrodes and Outputs
 
-A physical electrode (`Electrode`) is one piece of read-out metal on the device: it has a name of its own, the cell it takes along $x$ and $y$ in the device frame ($\mu\text{m}$), and an output name. The output name is its channel in the currents file; an electrode that is not read out has none. The channels are in the order of the physical electrodes.
+A physical electrode (`Electrode`) is one piece of read-out metal on the device: it has a name of its own, the rectangle it takes along $x$ and $y$ in the device frame ($\mu\text{m}$), and the name of the output that reads it; an electrode that is not read out has none.
 
-`physical_electrodes` derives the table from the device definition: $N_x \times N_y$ cells centred on the device, the low edge of the first one along an axis at $e_0 = (l - N p)/2$, and cell $(i, j)$ numbered $i N_y + j$. The names come from `electrode_names`: the `name` of each entry when `read_out_contact` lists every electrode, and `<name>1` to `<name><N>` when it lists one. Every physical electrode currently has an output, named like the electrode.
+`physical_electrodes` gives the table from the device definition. The array of cells of a device has $N_x \times N_y$ cells centred on it, the low edge of the first one along an axis at $e_0 = (l - N p)/2$.
+
+- Without a `resistive_layer` there is one electrode in each cell, cell $(i, j)$ numbered $i N_y + j$. The names come from `electrode_names`: the `name` of each entry when `read_out_contact` lists every electrode, and `<name>1` to `<name><N>` when it lists one. The output is named like the electrode, and is its channel in the currents file.
+- With a `resistive_layer` the cells are the RC nodes of the layer, and the metal is the pads (`pads`) or strips (`strips`) the layer lists, each over whole RC nodes; a strip covers the array along $y$. The output is named like the pad or strip, an output of the device circuit. The channels of the currents file are the RC nodes, still named by `electrode_names`. `LBNL-SiC-AC-LGAD`, for one, has 400 channels in its currents file and four pads of $100 \times 100\ \mu\text{m}^2$ of metal. The grounded ring of a resistive layer is not in the table.
 
 Declaring physical electrodes without read-out in the device definition, mapping the contacts of a section to physical electrodes, and recording the d.c. boundary and the port condition on the time scale of the signal separately, is the planned design and is not implemented yet.
 

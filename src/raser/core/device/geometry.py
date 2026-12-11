@@ -142,7 +142,8 @@ class Placement:
 @dataclass(frozen=True)
 class Electrode:
     """A piece of read-out metal of a device: its name, its output channel
-    (None when it is not read out) and the cell it takes along x and y [um]."""
+    (None when it is not read out) and the rectangle it takes along x and y
+    [um]."""
 
     name: str
     output: str | None
@@ -191,20 +192,36 @@ def electrode_under(x, y, my_d):
 
 
 def physical_electrodes(my_d):
-    """The electrodes of a device in the order of their channels, number
-    i * y_ele_num + j for the one i-th along x and j-th along y."""
-    names = electrode_names(my_d.read_out_contact, my_d.read_ele_num)
+    """The read-out metal of a device.
+
+    Without a resistive layer it is one electrode in each cell of the array,
+    number i * y_ele_num + j for the one i-th along x and j-th along y. A
+    resistive layer is read out on the pads or strips it lists, each over
+    whole RC nodes; the RC nodes are the channels of the currents, not metal.
+    """
     x_first = first_edge(my_d.l_x, my_d.p_x, my_d.x_ele_num)
     y_first = first_edge(my_d.l_y, my_d.p_y, my_d.y_ele_num)
-    electrodes = []
-    for number, name in enumerate(names):
-        i, j = divmod(number, my_d.y_ele_num)
-        electrodes.append(
-            Electrode(
-                name,
-                name,
-                (x_first + i * my_d.p_x, x_first + (i + 1) * my_d.p_x),
-                (y_first + j * my_d.p_y, y_first + (j + 1) * my_d.p_y),
-            )
+
+    def electrode(name, x_cells, y_cells):
+        """The one over the cells numbered from x_cells[0] to x_cells[1], and so along y."""
+        return Electrode(
+            name,
+            name,
+            (x_first + x_cells[0] * my_d.p_x, x_first + (x_cells[1] + 1) * my_d.p_x),
+            (y_first + y_cells[0] * my_d.p_y, y_first + (y_cells[1] + 1) * my_d.p_y),
         )
-    return tuple(electrodes)
+
+    layer = getattr(my_d, "resistive_layer", None)
+    if layer is None:
+        names = electrode_names(my_d.read_out_contact, my_d.read_ele_num)
+        cells = (divmod(number, my_d.y_ele_num) for number in range(len(names)))
+        return tuple(electrode(name, (i, i), (j, j)) for name, (i, j) in zip(names, cells))
+    if "pads" in layer:
+        return tuple(
+            electrode(name, span[:2], span[2:]) for name, span in layer["pads"].items()
+        )
+    if "strips" in layer:
+        return tuple(
+            electrode(name, span, (0, my_d.y_ele_num - 1)) for name, span in layer["strips"].items()
+        )
+    raise ValueError(f"the resistive_layer of {my_d.det_name} has neither pads nor strips")
