@@ -226,7 +226,7 @@ $$\text{ev} = \texttt{event\_seed}(\text{slice\_seed},\ \text{event}), \qquad \t
    - 若 $u + \Delta u < 0$，更新 $f \leftarrow \min(f, -u / \Delta u)$；
    - 若 $u + \Delta u > L_u$，更新 $f \leftarrow \min(f, (L_u - u) / \Delta u)$。
 
-   若 $f > 0$，计算候选新时刻 $t_{\text{next}}$（当 $f = 1$ 且本步已截断至剩余时长时直接取 $t_{\text{stop}}$，否则取 $\min(t + f\,\Delta t_{\text{eff}},\, t_{\text{stop}})$）；仅当 $t_{\text{next}} > t$ 时更新 $\mathbf{r} \leftarrow \mathbf{r} + f\,\Delta\mathbf{r}$（原本在 $[0, L_u]$ 内的各轴同时夹回 $[0, L_u]$，避免穿出截断的浮点舍入落到器件边界之外）、$t \leftarrow t_{\text{next}}$ 并将 $(\mathbf{r}, t)$ 追加到轨迹 `path`，避免因浮点舍入追加非严格递增时间戳（若 $f = 1$ 且 $t_{\text{next}} \le t$，直接停止并记 `reason = "time_out"`）。若 $f < 1$，停止并记 `reason = "left_device"`；否则若本步已截断至剩余时长或 $t \ge t_{\text{stop}}$，停止并记 `reason = "time_out"`。
+   若 $f > 0$，计算候选新时刻 $t_{\text{next}}$（当 $f = 1$ 且本步已截断至剩余时长时直接取 $t_{\text{stop}}$，否则取 $\min(t + f\,\Delta t_{\text{eff}},\, t_{\text{stop}})$）；仅当 $t_{\text{next}} > t$ 时更新 $\mathbf{r} \leftarrow \mathbf{r} + f\,\Delta\mathbf{r}$（对于决定截断比例的轴，直接记录所到达的面坐标 $0$ 或 $L_u$；其余原本在器件内的坐标夹到各自的轴范围内）、$t \leftarrow t_{\text{next}}$ 并将 $(\mathbf{r}, t)$ 追加到轨迹 `path`，避免因浮点舍入追加非严格递增时间戳（若 $f = 1$ 且 $t_{\text{next}} \le t$，直接停止并记 `reason = "time_out"`）。若 $f < 1$，停止并记 `reason = "left_device"`；否则若本步已截断至剩余时长或 $t \ge t_{\text{stop}}$，停止并记 `reason = "time_out"`。
 
 ### 俘获存活数计算
 
