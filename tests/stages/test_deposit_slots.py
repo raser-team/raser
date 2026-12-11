@@ -2,16 +2,20 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+from raser.cli.raser import build_parser
 from raser.core.deposit.simulate_deposits import layout_of
 from raser.core.device.build_device import device_json
-from raser.lifecycle.workflow import job_nodes
+from raser.lifecycle.workflow import WORKFLOWS, _points, flat, job_nodes, read_config
 from raser.stages import chain
 from raser.stages import deposit as stage
+from raser.supports.paths import project_root_context
 from raser_bench.signal import WORKFLOW
+from raser_bench.timeres import WORKFLOW as TIMERES_WORKFLOW
 
 
 class _Detector:
@@ -156,3 +160,136 @@ def test_the_energy_window_of_a_slot_replaces_only_its_own_side(monkeypatch: pyt
     args, _ = _recorded(monkeypatch, kwargs, ("ref", "dut"))
     windows = args[6]
     assert windows == {"ref": (0.01, 0.2), "dut": (0.03, 0.5)}
+
+
+def test_explicit_null_on_a_slot_clears_only_that_energy_bound(monkeypatch: pytest.MonkeyPatch) -> None:
+    kwargs = {
+        "require": "any",
+        "edep_min": 0.01,
+        "edep_max": 0.5,
+        "dut.edep_min": None,
+        "ref.edep_max": None,
+    }
+    args, _ = _recorded(monkeypatch, kwargs, ("ref", "dut"))
+    windows = args[6]
+    assert windows == {"ref": (0.01, None), "dut": (None, 0.5)}
+
+
+def test_config_reading_keeps_omitted_slot_bounds_inherited_and_explicit_null_cleared(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    config = {
+        "workflow": "timeres",
+        "device": "HPK-Si-PiN",
+        "field": {
+            "ref.voltage": -100,
+            "ref.irradiation_flux": 0,
+            "dut.voltage": -100,
+            "dut.irradiation_flux": 0,
+            "mode": "full",
+        },
+        "deposit": {
+            "g4setup": "time_resolution",
+            "events_per_job": 10,
+            "generated_per_job": None,
+            "generated_limit": 1000,
+            "edep_min": 0.01,
+            "edep_max": 0.5,
+            "require": "any",
+            "coincidence_window_ns": None,
+            "fano": True,
+            "plots": 0,
+            "dut.edep_min": None,
+            "ref.edep_max": None,
+        },
+        "current": {"plots": 0},
+        "readout": {
+            "amplifier": "SantaCruz+Gali52+Termination50",
+            "sheet_resistance": None,
+            "pre_window_ns": 15.0,
+            "max_post_window_ns": 1000.0,
+            "cable": None,
+        },
+        "digitizer": {
+            "device": "MXR608A",
+            "sampling_rate_GSps": 16,
+            "full_scale_V": 0.04,
+            "offset_V": -0.01,
+            "plots": 0,
+        },
+        "trigger": {
+            "device": None,
+            "mode": "edge",
+            "source": "CH1",
+            "slope": "falling",
+            "level_V": -0.002,
+            "channels": None,
+        },
+        "reconstruction": {
+            "threshold": 10.0,
+            "amplitude_threshold": 10.0,
+            "fractions": [0.5],
+            "edge": None,
+        },
+        "analysis": {},
+        "names": {},
+    }
+    (tmp_path / "config.json").write_text(json.dumps(config), encoding="utf-8")
+    loaded = read_config(TIMERES_WORKFLOW, tmp_path)
+    assert "deposit.ref.edep_min" not in loaded["set"]
+    assert "deposit.dut.edep_max" not in loaded["set"]
+    assert "deposit.dut.edep_min" in loaded["set"] and loaded["set"]["deposit.dut.edep_min"] is None
+    assert "deposit.ref.edep_max" in loaded["set"] and loaded["set"]["deposit.ref.edep_max"] is None
+    with project_root_context(tmp_path, component_apps=("raser_bench/timeres",)):
+        _, points, order = _points(TIMERES_WORKFLOW, {"det_name": "HPK-Si-PiN"}, loaded, {})
+    options = points[order[0]][0]
+    deposit_kwargs = flat(TIMERES_WORKFLOW, options, "deposit")
+    args, _ = _recorded(monkeypatch, deposit_kwargs, ("ref", "dut"))
+    assert args[6] == {"ref": (0.01, None), "dut": (None, 0.5)}
+
+
+@pytest.mark.parametrize(
+    ("example_rel", "component_apps", "slots", "det_name"),
+    [
+        (
+            "examples/HPK-Si-PiN/timeres/config.json",
+            ("raser_bench/timeres",),
+            ("ref", "dut"),
+            "HPK-Si-PiN",
+        ),
+        (
+            "examples/pimg/config.json",
+            ("raser_app/pimg",),
+            ("front1", "front2", "front3", "rear1", "rear2", "rear3", "calorimeter"),
+            None,
+        ),
+        (
+            "examples/telescope/TAICHU3/config.json",
+            ("raser_bench/telescope",),
+            ("ref1", "ref2", "ref3", "dut1", "dut2", "ref4", "ref5", "ref6"),
+            "TAICHU3",
+        ),
+    ],
+)
+def test_shipped_multi_slot_examples_inherit_global_energy_bounds(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+    example_rel: str,
+    component_apps: tuple[str, ...],
+    slots: tuple[str, ...],
+    det_name: str | None,
+) -> None:
+    build_parser()
+    repo_root = Path(__file__).resolve().parents[2]
+    cfg = json.loads((repo_root / example_rel).read_text(encoding="utf-8"))
+    workflow_ = WORKFLOWS[cfg["workflow"]]
+    cfg["deposit"]["edep_min"] = 0.01
+    cfg["deposit"]["edep_max"] = 0.5
+    (tmp_path / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+    loaded = read_config(workflow_, tmp_path)
+    kwargs = {"det_name": det_name} if det_name is not None else {}
+    with project_root_context(tmp_path, component_apps=component_apps):
+        _, points, order = _points(workflow_, kwargs, loaded, {})
+    deposit_kwargs = flat(workflow_, points[order[0]][0], "deposit")
+    args, _ = _recorded(monkeypatch, deposit_kwargs, slots)
+    assert args[6] == {slot: (0.01, 0.5) for slot in slots}

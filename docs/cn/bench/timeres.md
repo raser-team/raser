@@ -150,8 +150,8 @@ raser timeres NJU-PiN
 | `deposit.generated_per_job` | `null`（不用） | 事例 | 每作业由源生成的总事例数（与 `deposit.events_per_job` 互斥） |
 | `deposit.generated_limit` | `10000000` | 事例 | 为录满 `events_per_job` 允许生成的最大源事例数上限 |
 | `deposit.edep_min` | `null`（不设下限） | $\text{MeV}$ | 记录事例的最小沉积能量下限 |
-| `deposit.ref.edep_min` | `null` | $\text{MeV}$ | 只对该槽位生效的沉积能量下限，覆盖 `deposit.edep_min`；沉积低于下限时该槽位不算命中（见 [`stages/deposit`](../stages/deposit.md)），它在这个事例是纯噪声道 |
-| `deposit.dut.edep_min` | `null` | $\text{MeV}$ | 只对该槽位生效的沉积能量下限，覆盖 `deposit.edep_min`；沉积低于下限时该槽位不算命中（见 [`stages/deposit`](../stages/deposit.md)），它在这个事例是纯噪声道 |
+| `deposit.ref.edep_min` | 不写（沿用 `deposit.edep_min`） | $\text{MeV}$ | 只对该槽位生效的沉积能量下限，覆盖 `deposit.edep_min`（显式写 `null` 取消下限）；沉积低于下限时该槽位不算命中（见 [`stages/deposit`](../stages/deposit.md)），它在这个事例是纯噪声道 |
+| `deposit.dut.edep_min` | 不写（沿用 `deposit.edep_min`） | $\text{MeV}$ | 只对该槽位生效的沉积能量下限，覆盖 `deposit.edep_min`（显式写 `null` 取消下限）；沉积低于下限时该槽位不算命中（见 [`stages/deposit`](../stages/deposit.md)），它在这个事例是纯噪声道 |
 | `deposit.edep_max` | `null`（不设上限） | $\text{MeV}$ | 记录事例的最大沉积能量上限 |
 | `deposit.require` | `"any"` | 无 | 记录任一器件有沉积的事例；双器件符合由 `trigger` 判（需要省下游计算时可设成 `"ref AND dut"`：在默认装置上被测器件有沉积的事例里约四分之三参考器件没有沉积，设成 `"ref AND dut"` 后这些事例不进下游，但也就不能用来比较别的触发条件），见 [`stages/deposit`](../stages/deposit.md) |
 | `deposit.coincidence_window_ns` | `null`（不卡时间） | $\text{ns}$ | 符合时间窗宽度（把命中时刻落在同一 $[t_0, t_0 + W]$ 区间内的槽位算作命中；`null` 表示不卡时间） |

@@ -131,7 +131,8 @@ def test_landau_width_scales_with_the_length_of_the_piece() -> None:
 
 
 @pytest.mark.parametrize(
-    # w = (K/2) <Z/A> rho / beta^2, beta = 1, per PDG Ch. 34 Eq. (4a)
+    # Eq. (4a) of docs/cn/core/deposit.md: w = (K/2) <Z/A> rho / beta^2 (beta = 1),
+    # from the definition of xi following Eq. (34.12) in PDG 2024 Sec. 34.2.9
     ("material", "z_over_a", "density", "width"),
     [
         ("Si", 0.4985, 2.329, 1.78e-5),
@@ -168,12 +169,14 @@ def test_drawn_track_starts_in_the_range_and_is_straight() -> None:
         assert np.diff(t.x) == pytest.approx([np.diff(t.x)[0]] * (len(t.x) - 1))
 
 
-@pytest.mark.parametrize("packets", [0, -1])
+@pytest.mark.parametrize("packets", [0, -1, 1.5, True, False, None, "2"])
 def test_a_toy_mip_refuses_no_segments(packets) -> None:
     source = {"landau_sampling": False, "packets": packets}
 
-    with pytest.raises(ValueError, match="packets of the toy MIP source must be positive"):
-        _mip(_device("Si"), source, 1, 50.0)
+    with pytest.raises(
+        ValueError, match="packets of the toy MIP source must be a positive integer"
+    ):
+        _mip(_device("Si"), source, 1, 50.0, generated_limit=10)
 
 
 def test_key_that_is_not_read_is_refused() -> None:

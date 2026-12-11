@@ -761,6 +761,7 @@ class Chain(Experiment):
             # the files the slices of the experiment read: none of the digitizer without one
             components={kind: key for kind, key in COMPONENTS.items() if key.split(".", 1)[0] in stages},
             nullable=nullable_of(devices, direct_edep, hits=declared),
+            optional=_slot_bounds(devices),
             readers=READERS,
             derived=DERIVED,
             open_blocks=OPEN_BLOCKS,
