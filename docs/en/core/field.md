@@ -327,7 +327,7 @@ In the current implementation, the mesh is still written in a single `mesh` sect
 5. **Single-cell stitching** (`createRowOfCells`):
    - Supports only non-`plugin` 2D meshes; otherwise raises `ValueError`;
    - Builds one cell first and reads its node coordinates (depth, lateral); raises `ValueError` if the cell width differs from `p_x` by more than $10^{-6}\,p_x$;
-   - Replicates the cell laterally $2s + 1$ times and merges coincident nodes after rounding coordinates to $10^{-9}$ times the cell width; raises `ValueError` if the merged node count is not $(2s+1)N - 2s\,N_{\text{face}}$ (where $N_{\text{face}}$ is the number of nodes on one side face), meaning nodes on the two side faces must match one-to-one;
+   - Replicates the cell laterally $2s + 1$ times and merges the nodes whose coordinates agree after rounding to $10^{-9}$ times the cell width, keeping the unrounded coordinates (the back face stays on that of the device); raises `ValueError` if the merged node count is not $(2s+1)N - 2s\,N_{\text{face}}$ (where $N_{\text{face}}$ is the number of nodes on one side face), meaning nodes on the two side faces must match one-to-one;
    - The readout electrode of the center cell keeps its original name; the two copies of the readout electrode at distance $k$ cells from the center are merged into `neighbour<k>`; non-readout electrodes are merged into one across all cells; the entire row forms a single region with material `"gas"` and contact material `"metal"`.
 
 ### Solving region by region

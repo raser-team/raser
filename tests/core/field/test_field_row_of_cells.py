@@ -94,6 +94,26 @@ def test_a_cell_laid_side_by_side_is_the_mesh_of_the_row_with_the_listed_electro
 
 
 @pytest.mark.devsim
+def test_the_faces_of_a_row_stay_on_those_of_the_device() -> None:
+    """The depth of ITk-Si-strip, 305 um, is no whole number of the rounding
+    steps of its 75.5 um cell; the load check allows 1e-12 of the depth."""
+    import devsim
+
+    from raser.core.device.build_device import Detector
+    from raser.core.field.create_mesh import DevsimMesh
+
+    strip = Detector("ITk-Si-strip")
+    try:
+        DevsimMesh(strip, WEIGHTING, cells_either_side=1).createRowOfCells()
+        depth = devsim.get_node_model_values(device=strip.device, region=strip.region, name="x")
+    finally:
+        _clear()
+
+    assert min(depth) == 0.0
+    assert max(depth) == pytest.approx(strip.l_z * 1e-4, rel=1e-12, abs=0)
+
+
+@pytest.mark.devsim
 def test_a_mesh_that_is_not_one_pitch_wide_is_not_laid_side_by_side() -> None:
     from raser.core.field.create_mesh import DevsimMesh
 

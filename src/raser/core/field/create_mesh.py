@@ -419,7 +419,9 @@ class DevsimMesh:
             [np.column_stack([depth, across + number * width]) for number in range(copies)]
         )
         grain = 1e-9 * width
-        row, node = np.unique(np.round(places / grain).astype(np.int64), axis=0, return_inverse=True)
+        row, first, node = np.unique(
+            np.round(places / grain).astype(np.int64), axis=0, return_index=True, return_inverse=True
+        )
         node = node.reshape(copies, -1)
         on_a_face = int(np.sum(np.abs(across - across.min()) < grain))
         if len(row) != copies * len(depth) - (copies - 1) * on_a_face:
@@ -439,7 +441,9 @@ class DevsimMesh:
                 name = names.index("neighbour{}".format(apart) if apart else contact)
                 for edge in node[number][of_contact]:
                     elements += [1, name, *edge]
-        coordinates = np.column_stack([row * grain, np.zeros(len(row))]).ravel()
+        # rounding tells the nodes apart; a node stays where it is, so the faces
+        # of the row stay on those of the device
+        coordinates = np.column_stack([places[first], np.zeros(len(row))]).ravel()
         devsim.create_gmsh_mesh(
             mesh=self.device,
             coordinates=coordinates.tolist(),
