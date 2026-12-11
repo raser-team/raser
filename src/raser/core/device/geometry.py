@@ -153,14 +153,25 @@ class Placement:
 
 @dataclass(frozen=True)
 class Electrode:
-    """A piece of read-out metal of a device: its name, its output channel
-    (None when it is not read out) and the rectangle it takes along x and y
-    [um]."""
+    """A read-out electrode in the layout of a device, lengths in um.
+
+    name, output: its name and the output that reads it (None when it is not
+    read out). cell_x, cell_y: the cell of the array it has to itself, one
+    pitch wide; None on a resistive layer, whose electrodes have no cells.
+    extent_x, extent_y: how far the device file says the electrode itself
+    reaches, None where it does not say; extent_of says what that is,
+    "contact window" (the contact the field is solved with), "pad" or "strip"
+    (of a resistive layer), None when neither axis is known. The outline of
+    the metal is not known from a contact window.
+    """
 
     name: str
     output: str | None
-    x: tuple[float, float]
-    y: tuple[float, float]
+    cell_x: tuple[float, float] | None
+    cell_y: tuple[float, float] | None
+    extent_x: tuple[float, float] | None = None
+    extent_y: tuple[float, float] | None = None
+    extent_of: str | None = None
 
 
 def electrode_names(read_out_contact, read_ele_num):
@@ -203,37 +214,73 @@ def electrode_under(x, y, my_d):
     return numbers
 
 
-def physical_electrodes(my_d):
-    """The read-out metal of a device.
+def _contact_windows(my_d, repeated):
+    """By the name of a contact, the (low, high) [um] across the section that
+    the 2D mesh of the device file gives it; none for a mesh that does not say.
+    With `repeated`, one listed contact stands for all: the mesh is one pitch
+    from 0, and the window is counted from the low edge of a cell."""
+    mesh = getattr(my_d, "mesh", None) or {}
+    section = mesh.get("2D_mesh")
+    if section is None or mesh.get("plugin") or "gmsh_mesh" in mesh:
+        return {}
+    if repeated:
+        across = [line["pos"] * 1e4 for line in section.get("mesh_line", ()) if line["dir"] == "y"]
+        if not across or min(across) != 0 or not math.isclose(max(across), my_d.p_x, rel_tol=1e-6):
+            return {}
+    contacts = section.get("contact", ())
+    names = [contact["name"] for contact in contacts]
+    return {
+        contact["name"]: (contact["yl"] * 1e4, contact["yh"] * 1e4)
+        for contact in contacts
+        if names.count(contact["name"]) == 1 and "yl" in contact and "yh" in contact
+    }
 
-    Without a resistive layer it is one electrode in each cell of the array,
-    number i * y_ele_num + j for the one i-th along x and j-th along y. A
-    resistive layer is read out on the pads or strips it lists, each over
-    whole RC nodes; the RC nodes are the channels of the currents, not metal.
+
+def physical_electrodes(my_d):
+    """The read-out electrodes of a device as they are laid out.
+
+    Without a resistive layer there is one in each cell of the array, number
+    i * y_ele_num + j for the one i-th along x and j-th along y. A resistive
+    layer is read out on the pads or strips it lists, each over whole RC
+    nodes; the RC nodes are the channels of the currents, not electrodes.
     """
     x_first = first_edge(my_d.l_x, my_d.p_x, my_d.x_ele_num)
     y_first = first_edge(my_d.l_y, my_d.p_y, my_d.y_ele_num)
 
-    def electrode(name, x_cells, y_cells):
-        """The one over the cells numbered from x_cells[0] to x_cells[1], and so along y."""
-        return Electrode(
-            name,
-            name,
-            (x_first + x_cells[0] * my_d.p_x, x_first + (x_cells[1] + 1) * my_d.p_x),
-            (y_first + y_cells[0] * my_d.p_y, y_first + (y_cells[1] + 1) * my_d.p_y),
-        )
+    def along_x(low, high):
+        """From the low edge of cell `low` to the high edge of cell `high`."""
+        return (x_first + low * my_d.p_x, x_first + (high + 1) * my_d.p_x)
+
+    def along_y(low, high):
+        return (y_first + low * my_d.p_y, y_first + (high + 1) * my_d.p_y)
 
     layer = getattr(my_d, "resistive_layer", None)
     if layer is None:
         names = electrode_names(my_d.read_out_contact, my_d.read_ele_num)
-        cells = (divmod(number, my_d.y_ele_num) for number in range(len(names)))
-        return tuple(electrode(name, (i, i), (j, j)) for name, (i, j) in zip(names, cells))
+        repeated = len(my_d.read_out_contact) != len(names)
+        windows = _contact_windows(my_d, repeated)
+        electrodes = []
+        for number, name in enumerate(names):
+            i, j = divmod(number, my_d.y_ele_num)
+            cell = along_x(i, i)
+            window = windows.get(my_d.read_out_contact[0 if repeated else number]["name"])
+            if window is not None and repeated:
+                window = (cell[0] + window[0], cell[0] + window[1])
+            electrodes.append(
+                Electrode(
+                    name, name, cell, along_y(j, j),
+                    extent_x=window, extent_of=None if window is None else "contact window",
+                )
+            )
+        return tuple(electrodes)
     if "pads" in layer:
         return tuple(
-            electrode(name, span[:2], span[2:]) for name, span in layer["pads"].items()
+            Electrode(name, name, None, None, along_x(*span[:2]), along_y(*span[2:]), "pad")
+            for name, span in layer["pads"].items()
         )
     if "strips" in layer:
         return tuple(
-            electrode(name, span, (0, my_d.y_ele_num - 1)) for name, span in layer["strips"].items()
+            Electrode(name, name, None, None, along_x(*span), along_y(0, my_d.y_ele_num - 1), "strip")
+            for name, span in layer["strips"].items()
         )
     raise ValueError(f"the resistive_layer of {my_d.det_name} has neither pads nor strips")

@@ -87,11 +87,22 @@ def test_physical_electrodes_sit_where_a_deposit_finds_them() -> None:
         f"top{number}" for number in range(1, 7)
     ]
     # the array is centred: 20 um margin along x, 5 um along y
-    assert (electrodes[0].x, electrodes[0].y) == ((20.0, 40.0), (5.0, 35.0))
-    assert (electrodes[3].x, electrodes[3].y) == ((40.0, 60.0), (35.0, 65.0))
+    assert (electrodes[0].cell_x, electrodes[0].cell_y) == ((20.0, 40.0), (5.0, 35.0))
+    assert (electrodes[3].cell_x, electrodes[3].cell_y) == ((40.0, 60.0), (35.0, 65.0))
+    # no mesh says how far the electrodes reach inside their cells
+    assert (electrodes[0].extent_x, electrodes[0].extent_y, electrodes[0].extent_of) == (None, None, None)
     for number, electrode in enumerate(electrodes):
-        i, j = electrode_under(sum(electrode.x) / 2, sum(electrode.y) / 2, device)
+        i, j = electrode_under(sum(electrode.cell_x) / 2, sum(electrode.cell_y) / 2, device)
         assert i * device.y_ele_num + j == number
+
+
+def test_the_cell_of_a_strip_is_wider_than_the_contact_the_field_is_solved_with() -> None:
+    strip = physical_electrodes(Detector("ITk-Si-strip"))[640]  # top641
+
+    assert strip.cell_x == (48320.0, 48395.5)
+    # the mesh puts the contact 29.75 to 45.75 um into each cell
+    assert strip.extent_x == pytest.approx((48349.75, 48365.75), rel=1e-12, abs=0)
+    assert (strip.extent_y, strip.extent_of) == (None, "contact window")
 
 
 def test_the_metal_of_a_resistive_layer_is_its_pads_not_its_rc_nodes() -> None:
@@ -101,8 +112,9 @@ def test_the_metal_of_a_resistive_layer_is_its_pads_not_its_rc_nodes() -> None:
 
     assert [pad.output for pad in pads] == ["pad1", "pad2", "pad3", "pad4"]
     # 100 um pads at a pitch of 500 um
-    assert (pads[0].x, pads[0].y) == ((200.0, 300.0), (200.0, 300.0))
-    assert (pads[2].x, pads[2].y) == ((700.0, 800.0), (700.0, 800.0))
+    assert (pads[0].extent_x, pads[0].extent_y) == ((200.0, 300.0), (200.0, 300.0))
+    assert (pads[2].extent_x, pads[2].extent_y) == ((700.0, 800.0), (700.0, 800.0))
+    assert {(pad.extent_of, pad.cell_x, pad.cell_y) for pad in pads} == {("pad", None, None)}
     assert len(electrode_names(device.read_out_contact, device.read_ele_num)) == 400
 
 
@@ -111,4 +123,5 @@ def test_a_strip_on_a_resistive_layer_runs_the_length_of_the_device() -> None:
 
     assert [strip.name for strip in strips] == ["top1", "top2", "top3"]
     # RC nodes 3 to 5 of 20 um, over the whole 420 um
-    assert (strips[0].x, strips[0].y) == ((60.0, 120.0), (0.0, 420.0))
+    assert (strips[0].extent_x, strips[0].extent_y) == ((60.0, 120.0), (0.0, 420.0))
+    assert strips[0].extent_of == "strip"
