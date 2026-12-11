@@ -296,7 +296,7 @@ def write_triggered(
     An edge whose slope or level is None has it set first (see
     edge_from_digitized_files) unless ``resolved_edge`` is given: the edge
     and its used dict set once for the whole scan point by
-    write_triggered_point. The slope and level used and where they come from
+    edge_from_digitized_files. The slope and level used and where they come from
     are attributes of the file. Returns them for an edge, as a dict with the
     keys slope, level_V [V], slope_from, level_from, pulse_edge (the way the
     pulses of the source electrode go), and baseline_V, noise_V [V], and
@@ -382,32 +382,6 @@ def write_triggered(
     if any(kept or dropped for _, kept, dropped, _ in panels):
         draw_trigger_amplitude(plot_path, panels)
     return used
-
-
-def write_triggered_point(digitizer_paths, trigger_paths, conditions, plot_paths):
-    """Trigger every job of one scan point with the same edge.
-
-    An edge's slope and level are set once from all the jobs' digitizer
-    files, so every job uses exactly the same level and writes its own plot
-    into its ``plot_paths`` entry. Returns ``(edge, used)`` for an edge and
-    None otherwise."""
-    paths = list(digitizer_paths)
-    outputs = list(trigger_paths)
-    folders = list(plot_paths)
-    if not paths:
-        raise ValueError("there is no digitizer file to trigger")
-    if not (len(paths) == len(outputs) == len(folders)):
-        raise ValueError(
-            "digitizer_paths, trigger_paths, and plot_paths must have the same length"
-        )
-    resolved = None
-    if conditions.mode == "edge":
-        resolved = edge_from_digitized_files(paths, conditions.conditions[0])
-    for path, output, plot_path in zip(paths, outputs, folders, strict=True):
-        write_triggered(
-            path, output, conditions, plot_path, resolved_edge=resolved
-        )
-    return resolved
 
 
 def read_triggered(path):

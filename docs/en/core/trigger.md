@@ -31,7 +31,7 @@ If the pattern already holds at the start of the record, it must first cease to 
 
 ### Level from the Waveforms
 
-When the level of an edge trigger is left empty, it is set once from the pre-pulse samples $\hat V_j$ of the source channel across the waveform file(s) passed in: the per-job entry `write_triggered` sets a level from that job's waveforms, while the point-level entries `edge_from_digitized_files` / `write_triggered_point` (or `resolve_point_edge` passing `resolved_edge`) pool the pre-pulse samples over all jobs of a scan point to set one shared level. Only samples before the pulse are used: `sampling_period` apart, `pre_window` long, less the 1 ns pre-ringing of the digitizer's zero-phase brickwall bandwidth filter (and its band-limited resampling):
+When the level of an edge trigger is left empty, it is set once from the pre-pulse samples $\hat V_j$ of the source channel across the waveform file(s) passed in: the per-job entry `write_triggered` sets a level from that job's waveforms, while for point-level calls, `triggered_point` / `resolve_point_edge` in `stages/trigger.py` first call `edge_from_digitized_files` to pool the pre-pulse samples over all jobs of a scan point into one shared level and then pass `resolved_edge` to each job's `write_triggered`. Only samples before the pulse are used: `sampling_period` apart, `pre_window` long, less the 1 ns pre-ringing of the digitizer's zero-phase brickwall bandwidth filter (and its band-limited resampling):
 
 $$b = \frac{1}{n}\sum_j \hat V_j,\qquad s = \sqrt{\frac{1}{n-1}\sum_j (\hat V_j - b)^2},\qquad L = b \mp k s \tag{4}$$
 

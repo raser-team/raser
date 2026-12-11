@@ -62,7 +62,7 @@ $$\hat V = \left(c - 2^{N-1} + 0.5\right)\text{LSB} + V_{\text{off}} \tag{5}$$
 
 ### 量程由波形定
 
-`digitizer.full_scale_V` 和 `digitizer.offset_V` 都为 `null` 时，`job.py` 的 `range_from_readout_files` 按传入的一个或多个读出文件定一次量程：先把各文件中每个带电极事例按式 (2) 采样一遍（种子与主循环一致），取每个事例各电极上的最大值 $M_i$ 和最小值 $m_i$。命令行逐作业入口 `write_digitized` 传入本作业的单个读出文件，各作业独立定量程；点级入口 `write_digitized_point`（或经 `resolve_point_range` 再以 `write_digitized` 的 `resolved_range` 传入）则传入同一扫描点全部作业的文件，把唯一的 `(full_scale_V, offset_V)` 原样写进每个作业，使各作业共用同一组 `lsb_V`、`offset_V`。$M$、$m$ 为各事例 $M_i$、$m_i$ 的集合，$Q_1$、$Q_3$ 为用 `np.percentile(..., [25, 75])` 取的四分位数，$\mathrm{IQR} = Q_3 - Q_1$，远栅栏取
+`digitizer.full_scale_V` 和 `digitizer.offset_V` 都为 `null` 时，`job.py` 的 `range_from_readout_files` 按传入的一个或多个读出文件定一次量程：先把各文件中每个带电极事例按式 (2) 采样一遍（种子与主循环一致），取每个事例各电极上的最大值 $M_i$ 和最小值 $m_i$。命令行逐作业入口 `write_digitized` 传入本作业的单个读出文件，各作业独立定量程；点级调用由 `stages/digitizer.py` 的 `digitized_point` / `resolve_point_range` 先把同一扫描点全部作业的文件传给 `range_from_readout_files` 定一次量程，再以 `resolved_range` 传给各作业的 `write_digitized`，把唯一的 `(full_scale_V, offset_V)` 原样写进每个作业，使各作业共用同一组 `lsb_V`、`offset_V`。$M$、$m$ 为各事例 $M_i$、$m_i$ 的集合，$Q_1$、$Q_3$ 为用 `np.percentile(..., [25, 75])` 取的四分位数，$\mathrm{IQR} = Q_3 - Q_1$，远栅栏取
 
 $$\text{upper} = \max\{M_i : M_i \le Q_3(M) + 3\,\mathrm{IQR}(M)\},\qquad \text{lower} = \min\{m_i : m_i \ge Q_1(m) - 3\,\mathrm{IQR}(m)\}$$
 
