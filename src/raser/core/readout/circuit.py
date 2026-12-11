@@ -5,6 +5,7 @@ elements (plain SI numbers under their designators), and external models for
 chain assembly and netlist generation.
 """
 
+import hashlib
 import re
 from pathlib import Path
 
@@ -136,14 +137,36 @@ def read_chain(paths):
     return {"stages": stages, "load": load}
 
 
+def chain_paths(name):
+    """(part_name, path) for each stage and load of `name`, joined by "+"."""
+    parts = str(name).split("+")
+    return [(part, component_path("afe", f"{part}.cir")) for part in parts]
+
+
 def named_chain(name):
     """Chain, as spice.solve takes it, that a name puts together: the names
     of its stages from the device to the load, joined by "+", the last one the
     load, such as Gali52+Gali52+Termination50. Each is a SPICE file among the
     afe components."""
-    return read_chain(
-        [component_path("afe", f"{part}.cir") for part in name.split("+")]
-    )
+    return read_chain([path for _, path in chain_paths(name)])
+
+
+def read_afe(name):
+    """Snapshot of the front-end amplifier chain `name` for run.json and
+    node.json: its "name", "sha256" mapping each unique component name to the
+    SHA-256 hex digest of its `.cir` file bytes, and the parsed "stages" and
+    "load" from read_chain. Content enters the fingerprint; file paths do not."""
+    resolved = chain_paths(name)
+    digests: dict[str, str] = {}
+    for part, path in resolved:
+        if part not in digests:
+            digests[part] = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    chain = read_chain([path for _, path in resolved])
+    return {
+        "name": str(name),
+        "sha256": digests,
+        **chain,
+    }
 
 
 def subcircuit(name, stage):

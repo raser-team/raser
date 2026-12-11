@@ -358,7 +358,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
 
 ### 模块与函数分工
 
-- `circuit.py`：负责前端放大器 SPICE 子电路文件的解析与重写。`spice_number` 解析带词头的 SPICE 数值；`read_subcircuit` 将单个 `.cir` 文件解析为端口、元件与外部模型字典；`read_chain` 与 `named_chain` 组装多级放大器与末级负载链；`subcircuit` 将子电路字典序列化回 SPICE `.subckt` 文本。
+- `circuit.py`：负责前端放大器 SPICE 子电路文件的解析与重写。`spice_number` 解析带词头的 SPICE 数值；`read_subcircuit` 将单个 `.cir` 文件解析为端口、元件与外部模型字典；`chain_paths`、`read_chain`、`named_chain` 与 `read_afe` 定位并组装多级放大器与末级负载链，并生成带各 `.cir` 字节流 `"sha256"` 摘要的组件快照；`subcircuit` 将子电路字典序列化回 SPICE `.subckt` 文本。
 - `spice.py`：负责拼接完整网表并驱动 `ngspice` 批处理求解。`_bin_centres`、`_current_sources`、`_chain`、`_transient`、`write_netlist`、`write_short_circuit_netlist` 与 `write_noise_netlist` 生成瞬态、短路电流与频域噪声网表；`_ngspice` 与 `_run` 调用 `ngspice -b` 并插值采样；`solve`、`short_circuit_currents` 与 `output_noise_spectrum` 为对外求解入口（其中 `write_short_circuit_netlist` 与 `short_circuit_currents` 命令行不出短路电流，留作脚本与物理契约测试使用）。
 - `spectral_noise.py`：`fft_bin_edges` 生成频格边界，`band_power` 直接积分各格功率，`noise_from_spectrum` 抽取复高斯频谱并经 `irfft` 生成时域噪声波形。
 - `pulse_edge.py`：负责判定各读出通道的输出脉冲极性。`collected_charge_sign` 由器件偏压判定收集载流子符号，`chain_sign` 用 $1\ \text{pF}$ 平板探针电路测定放大器链同相或反相，`pulse_edges` 返回各通道的 `"rising"` 或 `"falling"` 列表。
@@ -372,7 +372,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
 
 ### 核心数据结构
 
-- 子电路与放大器链字典（`circuit.py`）：`read_subcircuit` 返回 `{"ports": {"in": <str>, Optional["out"]: <str>}, "elements": {<designator>: <dict>}, Optional["models"]: list[str]}`，其中电阻值键 `"ohm"` 单位为 $\Omega$、电容值键 `"farad"` 单位为 $\text{F}$、电感值键 `"henry"` 单位为 $\text{H}$、直流电压源键 `"volt"` 单位为 $\text{V}$、压控电压源键 `"gain"` 无量纲；`read_chain` 与 `named_chain` 返回 `{"stages": {<name>: <stage_dict>}, "load": <load_dict>}`。
+- 子电路与放大器链字典（`circuit.py`）：`read_subcircuit` 返回 `{"ports": {"in": <str>, Optional["out"]: <str>}, "elements": {<designator>: <dict>}, Optional["models"]: list[str]}`，其中电阻值键 `"ohm"` 单位为 $\Omega$、电容值键 `"farad"` 单位为 $\text{F}$、电感值键 `"henry"` 单位为 $\text{H}$、直流电压源键 `"volt"` 单位为 $\text{V}$、压控电压源键 `"gain"` 无量纲；`read_chain` 与 `named_chain` 返回 `{"stages": {<name>: <stage_dict>}, "load": <load_dict>}`；`read_afe` 返回 `{"name": <str>, "sha256": {<part>: <hex_str>}, "stages": ..., "load": ...}` 供生命周期 `files["afe"]` 记入 `node.json`。
 - `DeviceCircuit`（定义于 `src/raser/core/field/device_circuit.py`，见 [field.md](field.md)）：冻结数据类，包含器件 SPICE 元件行元组 `lines: tuple[str, ...]`、感应电流源节点对映射 `sources: dict[str, tuple[str, str]]`、读出通道输出节点映射 `outputs: dict[str, str]` 以及共享噪声谱的对称输出通道分组 `alike: tuple[tuple[str, ...], ...]`。
 - `EventWaveforms`（`waveforms.py`）：单事例读出波形记录，包含事例编号 `event: int`（无量纲）、首个时间箱左边界时刻 `t0: float`（$\text{s}$）、存储通道的时间箱中心输出电压矩阵 `voltage: np.ndarray`（形状 `(stored_electrodes, bins)`，`float64`，$\text{V}$）以及与 `voltage` 各行对应的通道名称列表 `electrodes: list[str] | None`（写入时若为 `None` 表示包含文件的全部 `electrodes`）。
 - `Waveforms`（`waveforms.py`）：`read_waveforms` 返回的整文件波形容器，包含全部输出通道名称列表 `electrodes: list[str]`、时间箱宽度 `dt: float`（$\text{s}$）、事例波形列表 `events: list[EventWaveforms]` 与 `electrodes` 顺序对应的脉冲边沿方向列表 `pulse_edge: list[str]`（每项为 `"rising"` 或 `"falling"`），以及前段长度 `pre_window: float`（$\text{s}$）。
