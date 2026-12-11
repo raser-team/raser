@@ -7,6 +7,7 @@ Description:  Initial.py
 
 import devsim
 
+from .create_parameter import oxide_regions
 from .model_create import CreateNodeModel, CreateSolution
 from .physics_drift_diffusion import (
     CreateOxideContact,
@@ -49,10 +50,16 @@ def PotentialOnlyInitialSolution(device, region, paras, circuit_contacts, set_co
     devsim.edge_from_node_model(device=device,region=region,node_model="InitialElectron")
     devsim.edge_from_node_model(device=device,region=region,node_model="InitialHole")
     CreateSiliconPotentialOnly(device, region)
-    # the weighting field of a mesh that has an oxide region is solved in it too
-    with_oxide = paras["weightfield"] is True and "SiO2" in devsim.get_region_list(device=device)
-    if with_oxide:
-        CreateOxidePotentialOnly(device=device, region="SiO2", update_type="default")
+    # the weighting field of a mesh that has oxide regions is solved in them too
+    oxides = oxide_regions(device) if paras["weightfield"] is True else []
+    if oxides:
+        if not devsim.get_interface_list(device=device):
+            raise ValueError(
+                f"{device}: the mesh has the oxide regions {', '.join(oxides)} but no interface "
+                f"joins them to {region}: write it into mesh.2D_mesh.interface of the device json"
+            )
+        for oxide in oxides:
+            CreateOxidePotentialOnly(device=device, region=oxide, update_type="default")
         for interface in devsim.get_interface_list(device=device):
             CreateSiliconOxideInterface(device=device, interface=interface)
     # Set up the contacts applying a bias
@@ -69,8 +76,9 @@ def PotentialOnlyInitialSolution(device, region, paras, circuit_contacts, set_co
             ### it is more correct for the bias to be 0, and it looks like there is side effects
             devsim.set_parameter(device=device, name=GetContactBiasName(i), value="0.0")
             CreateSiliconPotentialOnlyContact(device, region, i, contact_type)
-        if with_oxide:
-            CreateOxideContact(device=device, region="SiO2", contact=i)
+        if oxides:
+            for oxide in oxides:
+                CreateOxideContact(device=device, region=oxide, contact=i)
         elif paras["weightfield"] is True:
             CreateWeightingContact(device, i)
 

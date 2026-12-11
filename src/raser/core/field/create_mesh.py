@@ -13,6 +13,7 @@ import devsim
 import numpy as np
 
 from ..device.build_device import Detector
+from ..model.material import OXIDE_RELATIVE_PERMITTIVITY
 from raser.supports import figures
 from raser.supports.output import create_path
 from raser.supports.output import output
@@ -36,6 +37,67 @@ _MESH_KEYS = {
     "2D_mesh": ("mesh_line", "region", "contact"),
     "gmsh_mesh": ("file", "region", "contact"),
 }
+
+
+def _solved_regions(mesh, region):
+    """The regions a weighting field solves: the semiconductor and every oxide region."""
+    return {
+        entry["region"]
+        for entry in mesh["region"]
+        if entry["material"] in OXIDE_RELATIVE_PERMITTIVITY
+    } | {region}
+
+
+def _coordinate_index(device, region):
+    """The device-wide coordinate index of each node of a region."""
+    return np.asarray(
+        devsim.get_node_model_values(device=device, region=region, name="coordinate_index")
+    ).astype(int)
+
+
+def check_weighting_contacts(device, region, det_name, mesh):
+    """Refuse an electrode whose nodes lie on the interface between solved regions.
+
+    The built-in weighting field reads each contact charge from the one region it
+    is registered on, so neither the two sides of an interface electrode nor a
+    conductive path crossing the interface can be seen. Checking the device-wide
+    `coordinate_index` keeps outer-surface pads valid regardless of oxide thickness.
+    """
+    solved = _solved_regions(mesh, region)
+    if len(solved) <= 1:
+        return
+    index = {name: _coordinate_index(device, name) for name in solved}
+    places = {name: set(index[name].tolist()) for name in solved}
+    for contact in devsim.get_contact_list(device=device):
+        owners = devsim.get_region_list(device=device, contact=contact)
+        if not owners or owners[0] not in solved:
+            continue
+        owner = owners[0]
+        elements = devsim.get_element_node_list(
+            device=device, region=owner, contact=contact
+        )
+        contact_at = {int(index[owner][node]) for element in elements for node in element}
+        across = sorted(other for other in solved - {owner} if contact_at & places[other])
+        if across:
+            raise ValueError(
+                f"{det_name}: the electrode {contact} lies on the interface between "
+                f"{owner} and {', '.join(across)}; the built-in weighting field reads an "
+                "electrode's charge from the one region it is registered on and cannot "
+                "integrate both sides of an electrode on a material interface; put it on "
+                "the outer surface of one region"
+            )
+
+
+def _delete_device_and_mesh(name):
+    """Delete the devsim device and mesh `name`, ignoring each one that was not registered."""
+    for delete, named in (
+        (devsim.delete_device, {"device": name}),
+        (devsim.delete_mesh, {"mesh": name}),
+    ):
+        try:
+            delete(**named)
+        except devsim.error:
+            pass
 
 
 def _declared(mesh):
@@ -196,12 +258,15 @@ class DevsimMesh:
 
     def _regions(self, mesh, keep_air=True):
         """The regions of a mesh block as devsim is given them. For a weighting
-        field the material of each is replaced by "gas", a dielectric; "air",
-        the space left for an electrode, stays unless `keep_air` is False."""
+        field the material of each is replaced by "gas", a dielectric; an oxide
+        keeps its own, which gives its permittivity; "air", the space left for
+        an electrode, stays unless `keep_air` is False."""
         if not self.solve_paras["weightfield"]:
             return mesh["region"]
         return [
-            region if keep_air and region["material"] == "air" else {**region, "material": "gas"}
+            region
+            if region["material"] in OXIDE_RELATIVE_PERMITTIVITY or (keep_air and region["material"] == "air")
+            else {**region, "material": "gas"}
             for region in mesh["region"]
         ]
 
@@ -217,11 +282,32 @@ class DevsimMesh:
             devsim.add_1d_contact  (mesh=mesh_name, **contact)
         devsim.finalize_mesh(mesh=mesh_name)
         devsim.create_device(mesh=mesh_name, device=mesh_name)
+        if self.solve_paras["weightfield"]:
+            try:
+                check_weighting_contacts(mesh_name, self.region, self.det_name, mesh)
+            except Exception:
+                _delete_device_and_mesh(mesh_name)
+                raise
 
     def create2DMesh(self, mesh_name=None):
         mesh_name = mesh_name or self.device
-        devsim.create_2d_mesh(mesh=mesh_name)
         mesh = self.device_dict["mesh"]["2D_mesh"]
+        oxide_interfaces = []
+        if self.solve_paras["weightfield"]:
+            # the interfaces that join the oxides to the semiconductor and to each other
+            oxides = {r["region"] for r in mesh["region"] if r["material"] in OXIDE_RELATIVE_PERMITTIVITY}
+            solved = oxides | {self.region}
+            oxide_interfaces = [
+                interface
+                for interface in mesh.get("interface", [])
+                if (ends := {interface["region0"], interface["region1"]}) & oxides and ends <= solved
+            ]
+            if oxides and not oxide_interfaces:
+                raise ValueError(
+                    f"{mesh_name}: the mesh has the oxide regions {', '.join(sorted(oxides))} but no interface "
+                    f"joins them to {self.region}: write it into mesh.2D_mesh.interface of the device json"
+                )
+        devsim.create_2d_mesh(mesh=mesh_name)
         for mesh_line in mesh["mesh_line"]:
             devsim.add_2d_mesh_line(mesh=mesh_name, **mesh_line)
         for region in self._regions(mesh):
@@ -230,6 +316,8 @@ class DevsimMesh:
         
         for contact in mesh["contact"] :
             devsim.add_2d_contact  (mesh=mesh_name, **contact)
+        for interface in oxide_interfaces:
+            devsim.add_2d_interface(mesh=mesh_name, **interface)
         # HEMT_TRANSPORT_V1_INTERFACE
         if (
             self.device_dict.get("hemt_physics", {}).get("transport_model")
@@ -243,6 +331,12 @@ class DevsimMesh:
 
         devsim.finalize_mesh(mesh=mesh_name)
         devsim.create_device(mesh=mesh_name, device=mesh_name)
+        if self.solve_paras["weightfield"]:
+            try:
+                check_weighting_contacts(mesh_name, self.region, self.det_name, mesh)
+            except Exception:
+                _delete_device_and_mesh(mesh_name)
+                raise
 
     def createGmshMesh(self, mesh_name=None):
         mesh_name = mesh_name or self.device
@@ -255,6 +349,12 @@ class DevsimMesh:
             devsim.add_gmsh_contact  (mesh=mesh_name, **contact)
         devsim.finalize_mesh(mesh=mesh_name)
         devsim.create_device(mesh=mesh_name, device=mesh_name)
+        if self.solve_paras["weightfield"]:
+            try:
+                check_weighting_contacts(mesh_name, self.region, self.det_name, mesh)
+            except Exception:
+                _delete_device_and_mesh(mesh_name)
+                raise
 
     def createRowOfCells(self):
         """The mesh of the device laid side by side: its own cell in the
@@ -272,6 +372,19 @@ class DevsimMesh:
                 "{}: cells are laid side by side only along x on a mesh of depth and x so far".format(
                     self.det_name
                 )
+            )
+        mesh = self.device_dict["mesh"].get("gmsh_mesh") or self.device_dict["mesh"]["2D_mesh"]
+        oxides = [
+            entry["region"]
+            for entry in mesh["region"]
+            if entry["material"] in OXIDE_RELATIVE_PERMITTIVITY
+        ]
+        if oxides:
+            raise ValueError(
+                f"{self.det_name}: a row of cells keeps the {self.region} region of one "
+                f"cell alone and would drop the oxide regions {', '.join(oxides)}: "
+                "solve its weighting field on a mesh that holds the row of cells itself, "
+                "one read-out electrode per cell"
             )
         cell = self.device + "_cell"
         if self.device_dict["mesh"].get("gmsh_mesh", {}):

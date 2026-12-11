@@ -25,6 +25,8 @@ from .mobility import MOBILITY
 # Relative permittivity. Si: Sze and Ng, Physics of Semiconductor Devices,
 # 3rd ed. (2007), appendix G; 4H-SiC: 9.76, along the c axis; diamond: 5.7.
 RELATIVE_PERMITTIVITY = {"Si": 11.9, "SiC": 9.76, "Diamond": 5.7}
+# The insulators a mesh region may be of: silicon dioxide, by either name.
+OXIDE_RELATIVE_PERMITTIVITY = {"SiO2": 3.9, "Oxide": 3.9}
 
 # The impact ionization models each material can select, each name the two
 # Formula of its electrons and its holes.

@@ -8,6 +8,8 @@ from raser.core.model.band_structure import (
 from raser.core.model.constants import BOLTZMANN_J_PER_K
 from raser.core.model.constants import ELEMENTARY_CHARGE_C
 from raser.core.model.constants import VACUUM_PERMITTIVITY_F_PER_CM
+from raser.core.model.material import Material
+from raser.core.model.material import OXIDE_RELATIVE_PERMITTIVITY
 from raser.core.model.material import RELATIVE_PERMITTIVITY
 from raser.core.model.recombination import SRH_LIFETIME, TAT_SATURATION_FIELD
 
@@ -39,11 +41,11 @@ def CreateGlobalConstant(T, device, region):
     devsim.set_parameter(device=device, region=region, name="k_T", value=k * T)
     devsim.set_parameter(device=device, region=region, name="Volt_thermal", value=k * T / q)
 
-def CreateGasConstant(T, device, region):
-    # define gas parameters
+def CreateGasConstant(T, device, region, relative_permittivity):
+    # a dielectric without carriers, of the permittivity of what it stands for
     eps_0 = VACUUM_PERMITTIVITY_F_PER_CM
     devsim.set_parameter(device=device, region=region, name="n_i", value="1e-9")
-    devsim.set_parameter(device=device, region=region, name="Permittivity", value=eps_0)
+    devsim.set_parameter(device=device, region=region, name="Permittivity", value=relative_permittivity * eps_0)
 
 def CreateSiliconCarbideConstant(T, device, region):
     # define SiliconCarbide parameters
@@ -156,6 +158,15 @@ def _initialize_hemt_materials(detector, device):
         model_create.CreateNodeModel(device, region, "U_const", detector.device_dict.get("U_const", 0))
 
 
+def oxide_regions(device):
+    """The regions of `device` that are an oxide."""
+    return [
+        region
+        for region in devsim.get_region_list(device=device)
+        if devsim.get_material(device=device, region=region) in OXIDE_RELATIVE_PERMITTIVITY
+    ]
+
+
 def create_parameter(MyDetector, device, region):
     if (
         MyDetector.device_dict.get("hemt_physics", {}).get("transport_model")
@@ -178,7 +189,12 @@ def create_parameter(MyDetector, device, region):
     elif material == "Diamond":
         CreateDiamondConstant(T, device, region)
     else:
-        CreateGasConstant(T, device, region)
+        # the weighting field: the semiconductor and the oxides over it
+        CreateGasConstant(T, device, region, Material(MyDetector.material).permittivity)
+        for oxide in oxide_regions(device):
+            relative = OXIDE_RELATIVE_PERMITTIVITY[devsim.get_material(device=device, region=oxide)]
+            devsim.set_parameter(device=device, region=oxide, name="Permittivity",
+                                 value=relative * VACUUM_PERMITTIVITY_F_PER_CM)
 
     # The weighting field replaces the material by gas, which has none of
     # the semiconductor's parameters: the device file's one is not set there.

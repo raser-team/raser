@@ -39,7 +39,7 @@ def joined_electrodes(conductive, edges, contact_nodes):
         (np.ones(len(edges)), (edges[:, 0], edges[:, 1])), shape=(count, count)
     )
     _, label = connected_components(graph, directed=False)
-    touched = {}
+    touched: dict[int, set[str]] = {}
     for name, indices in contact_nodes.items():
         for index in indices:
             if conductive[index]:
@@ -63,6 +63,13 @@ def take_conductors_into_electrodes(device, region, conductive_file, *, bias, ce
     conductor that touches no electrode floats. A conductive piece that
     touches two electrodes is an error. `bias` (V) only names the solve in
     that error.
+
+    An electrode on an oxide lies above the region and touches none of its
+    nodes, so it takes no node of `region` into its conductor. One on the
+    material interface is refused when the mesh is built, as the built-in
+    path reads its charge from one region only. A pad a finite oxide
+    thickness away meets no node of the region and is left out, as it should
+    be.
 
     Where the region is a row of cells and the field was solved on one of
     them, `cell_width` is the width of a cell in cm: the electric field
@@ -109,10 +116,14 @@ def take_conductors_into_electrodes(device, region, conductive_file, *, bias, ce
     )
     contact_nodes = {}
     for name in devsim.get_contact_list(device=device):
+        owners = devsim.get_region_list(device=device, contact=name)
+        if not owners or owners[0] != region:
+            # An electrode registered on another region lies above `region`
+            # (an oxide surface) or is on the interface, which the mesh check
+            # refuses: neither contributes nodes of `region`.
+            continue
         elements = devsim.get_element_node_list(device=device, region=region, contact=name)
-        indices = {int(index) for element in elements for index in element}
-        if indices:
-            contact_nodes[name] = indices
+        contact_nodes[name] = {int(node) for element in elements for node in element}
     conductive = np.asarray(
         devsim.get_node_model_values(device=device, region=region, name="Conductive")
     ) > 0.5

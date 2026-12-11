@@ -12,14 +12,21 @@ from .physics_drift_diffusion import GetContactBiasName
 from .physics_irradiation import HURKX_FIELD_SQUARED, register_hurkx_assembly
 
 
-def _plain(names, value_of):
+def _plain(names, value_of, *, skip=()):
     """The parameters among `names` whose value json can hold as it is."""
     kept = {}
     for name in names:
+        if name in skip:
+            continue
         value = value_of(name)
         if isinstance(value, (bool, int, float, str)):
             kept[name] = value
     return kept
+
+
+# The permittivity is a property of each region: a global one is read by every
+# region that has no value of its own, so no path here writes one.
+GLOBAL_PERMITTIVITY = "Permittivity"
 
 
 def parameters_file(saved):
@@ -34,7 +41,11 @@ def save_point(device, saved):
     devsim keeps the mesh, the models and the solution, not the parameters."""
     devsim.write_devices(file=str(saved), type="devsim")
     parameters = {
-        "global": _plain(devsim.get_parameter_list(), lambda name: devsim.get_parameter(name=name)),
+        "global": _plain(
+            devsim.get_parameter_list(),
+            lambda name: devsim.get_parameter(name=name),
+            skip=(GLOBAL_PERMITTIVITY,),
+        ),
         "device": _plain(
             devsim.get_parameter_list(device=device),
             lambda name: devsim.get_parameter(device=device, name=name),
@@ -67,6 +78,9 @@ def load_point(device, saved):
     with open(parameters_file(saved)) as stream:
         parameters = json.load(stream)
     for name, value in parameters["global"].items():
+        # a point saved before the permittivity was per region still has one
+        if name == GLOBAL_PERMITTIVITY:
+            continue
         devsim.set_parameter(name=name, value=value)
     devsim.load_devices(file=str(saved))
     for name, value in parameters["device"].items():

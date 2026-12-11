@@ -21,7 +21,6 @@ import numpy as np
 if __name__ == "__main__":
     __package__ = "raser.core.field"
 
-from ..model.material import Material
 from ..device.build_device import Detector
 from .create_mesh import DevsimMesh
 from . import saved_point
@@ -156,16 +155,15 @@ def left_at_the_ends(device, region, pitch):
 CAPACITANCE_UNIT = {1: "F/cm^2", 2: "F/cm", 3: "F"}
 
 
-def capacitances(device, electrode, relative_permittivity):
+def capacitances(device, electrode):
     """Capacitance from `electrode` to every other one, in a solved weighting
     field, in CAPACITANCE_UNIT of the mesh: `electrode` is at 1 V, the others
-    at 0 V and the charge on each is what it holds. The weighting field is
-    solved in a dielectric of the permittivity of vacuum, so that of the
-    material is put back.
+    at 0 V and the charge on each is what it holds. Every region of the
+    weighting field is solved with its own permittivity, so the charge is
+    that of the device.
     """
     return {
         name: abs(devsim.get_contact_charge(device=device, contact=name, equation="PotentialEquation"))
-        * relative_permittivity
         for name in devsim.get_contact_list(device=device)
         if name != electrode
     }
@@ -310,8 +308,6 @@ def build(kwargs, write=True):
     mesh_axes(MyDetector)
     if cells_either_side:
         MyDetector.p_x, MyDetector.l_z
-    if is_wf:
-        MyDetector.material
     if not is_wf and v_goal is None:
         MyDetector.device_dict['bias']['voltage']
     return SimpleNamespace(**{name: value for name, value in locals().items() if name != "kwargs"}, hemt=False)
@@ -330,8 +326,14 @@ def _merged(read, more):
 
 
 def _forget_devices():
-    """Empty devsim of its devices, meshes and circuit, keeping its settings."""
-    settings = {name: devsim.get_parameter(name=name) for name in devsim.get_parameter_list()}
+    """Empty devsim of its devices, meshes and circuit, keeping its settings.
+    The global permittivity is not one of them: it is a property of each
+    region, and restoring it would give it to every region without its own."""
+    settings = {
+        name: devsim.get_parameter(name=name)
+        for name in devsim.get_parameter_list()
+        if name != saved_point.GLOBAL_PERMITTIVITY
+    }
     devsim.reset_devsim()
     for name, value in settings.items():
         devsim.set_parameter(name=name, value=value)
@@ -461,7 +463,7 @@ def main(kwargs):
 
             if cells_either_side:
                 left = left_at_the_ends(device, region, float(MyDetector.p_x) * 1e-4)
-                to_others = capacitances(device, contact, Material(MyDetector.material).permittivity)
+                to_others = capacitances(device, contact)
                 # The neighbours at the ends of the row hold what would have
                 # gone further: one that is still coupled is not the last.
                 coupled = neighbours_coupled(to_others, crosstalk_tolerance)
@@ -485,7 +487,7 @@ def main(kwargs):
             if has_capacitance:
                 continue
             if not cells_either_side:
-                to_others = capacitances(device, contact, Material(MyDetector.material).permittivity)
+                to_others = capacitances(device, contact)
             stored = {
                 "unit": CAPACITANCE_UNIT[default_dimension],
                 "of": contact,

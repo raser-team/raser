@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from itertools import pairwise
 
 import devsim
@@ -71,6 +72,38 @@ def test_a_saved_point_read_back_evaluates_a_model_on_the_parameters_it_was_save
 
     values = devsim.get_node_model_values(device="saved", region="bar", name="product")
     assert values == pytest.approx([30.0] * len(values), rel=1e-12, abs=0)
+
+
+def test_a_saved_point_holds_no_global_permittivity(tmp_path) -> None:
+    _bar("saved_global")
+    # the permittivity of a region, and one from a time it was global
+    devsim.set_parameter(name="of_everything", value=2.0)
+    devsim.set_parameter(name="Permittivity", value=2.2e-12)
+    devsim.set_parameter(device="saved_global", region="bar", name="Permittivity", value=1.1e-12)
+    save_point("saved_global", tmp_path / "1.0V.devsim")
+    parameters_file = tmp_path / "1.0V.parameters.json"
+    kept = json.loads(parameters_file.read_text())
+
+    assert "Permittivity" not in kept["global"]
+    assert kept["regions"]["bar"]["Permittivity"] == pytest.approx(1.1e-12, rel=1e-12, abs=0)
+
+    # an old point, saved when every region without one read the global value
+    kept["global"]["Permittivity"] = 2.2e-12
+    parameters_file.write_text(json.dumps(kept))
+    solver_section._forget_devices()
+    assert "Permittivity" not in devsim.get_parameter_list()
+
+    load_point("saved_global", tmp_path / "1.0V.devsim")
+    try:
+        assert "Permittivity" not in devsim.get_parameter_list()
+        assert devsim.get_parameter(device="saved_global", region="bar", name="Permittivity") == (
+            pytest.approx(1.1e-12, rel=1e-12, abs=0)
+        )
+        # the rest of the global parameters is read back
+        assert devsim.get_parameter(name="of_everything") == pytest.approx(2.0)
+    finally:
+        devsim.delete_device(device="saved_global")
+        devsim.delete_mesh(mesh="saved_global")
 
 
 def test_a_point_saved_without_its_parameters_is_an_error_that_says_to_solve_again(tmp_path) -> None:

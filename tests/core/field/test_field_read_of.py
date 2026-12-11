@@ -67,7 +67,7 @@ def test_the_read_of_a_device_covers_its_weighting_field_too(tmp_path, monkeypat
     assert "l_z" not in for_the_field["attributes"]
     assert found["attributes"]["l_z"] == 305
     assert found["attributes"]["p_x"] == 75.5
-    # read only after the weighting potential is solved, for the capacitances to the other strips
+    # the permittivity of the weighting field is that of the material
     assert found["attributes"]["material"] == "Si"
 
 
