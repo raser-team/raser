@@ -224,6 +224,7 @@ class GeneralG4Interaction:
             observers=self.observers,
             owners=self.volume_owners,
             **({"particles": g4_dic["particles"]} if "particles" in g4_dic else {}),
+            **({"par_num": g4_dic["par_num"]} if "par_num" in g4_dic else {}),
             **({"seed": self.seed} if self.seed is not None else {}),
             **({"start_event": self.start_event} if self.start_event else {}),
             **({"event_seed": self.event_seed} if self.event_seed is not None else {}),

@@ -3,6 +3,20 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
+from typing import Any
+
+import numpy as np
+
+
+def validate_par_num(value: Any) -> int:
+    """Validate that `par_num` is a positive non-boolean integer."""
+    if (
+        isinstance(value, (bool, np.bool_))
+        or not isinstance(value, (int, np.integer))
+        or int(value) < 1
+    ):
+        raise ValueError(f"par_num must be a positive integer, not {value!r}")
+    return int(value)
 
 
 def asked(events: int | None, generated: int | None, limit: int) -> None:
