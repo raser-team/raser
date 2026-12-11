@@ -235,26 +235,24 @@ def _nonzero_charge_items(charge, electrode_indices=None, limit=None):
     return ((indices[row], values[row]) for row in np.flatnonzero(values))
 
 
-def _pixel_charge_items(charge, x_ele_num, y_ele_num, electrode_indices):
-    if electrode_indices is not None:
-        x_ele_num = _positive_count(x_ele_num, "x_ele_num")
-        y_ele_num = _positive_count(y_ele_num, "y_ele_num")
-    size = x_ele_num * y_ele_num
-    if electrode_indices is None:
-        if len(charge) < size:
-            raise IndexError("charge has fewer entries than pixel cells")
-        charge = charge[:size]
-    return (
-        (idx // y_ele_num, idx % y_ele_num, value)
-        for idx, value in _nonzero_charge_items(charge, electrode_indices, size)
-    )
-
-
 def pixel_cells(charge, x_ele_num, y_ele_num, electrode_indices=None):
     """Pixel (ix, jy, charge) triplets, with only nonzero cells for sparse input."""
     if electrode_indices is not None:
-        return list(_pixel_charge_items(charge, x_ele_num, y_ele_num, electrode_indices))
-    return [(i // y_ele_num, i % y_ele_num, charge[i]) for i in range(x_ele_num * y_ele_num)]
+        x_ele_num = _positive_count(x_ele_num, "x_ele_num")
+        y_ele_num = _positive_count(y_ele_num, "y_ele_num")
+        return [
+            (idx // y_ele_num, idx % y_ele_num, value)
+            for idx, value in _nonzero_charge_items(
+                charge, electrode_indices, x_ele_num * y_ele_num
+            )
+        ]
+    values = np.asarray(charge)
+    if values.ndim != 1:
+        raise ValueError("charge must be one-dimensional")
+    size = x_ele_num * y_ele_num
+    if len(charge) < size:
+        raise IndexError("charge has fewer entries than pixel cells")
+    return [(i // y_ele_num, i % y_ele_num, charge[i]) for i in range(size)]
 
 
 def charge_collection_strip(path, event, charge, l_x, x_ele_num, p_x, electrode_indices=None):
@@ -291,14 +289,15 @@ def charge_collection_strip(path, event, charge, l_x, x_ele_num, p_x, electrode_
 
 def pixel_histogram(charge, l_x, l_y, x_ele_num, y_ele_num, p_x, p_y, electrode_indices=None):
     """The charge [C] of every pixel in fC, on the pixels' x, y [um] edges."""
-    cells = _pixel_charge_items(charge, x_ele_num, y_ele_num, electrode_indices)
+    cells = pixel_cells(charge, x_ele_num, y_ele_num, electrode_indices)
     histogram = ROOT.TH2D(
         "cce", "",
         x_ele_num, array('d', electrode_edges(l_x, x_ele_num, p_x)),
         y_ele_num, array('d', electrode_edges(l_y, y_ele_num, p_y)),
     )
     for ix, jy, value in cells:
-        histogram.SetBinContent(ix + 1, jy + 1, float(value) / figures.UNIT["fC"])
+        if value:
+            histogram.SetBinContent(ix + 1, jy + 1, float(value) / figures.UNIT["fC"])
     # Keep the ROOT entry count of the fully populated grid.
     histogram.SetEntries(x_ele_num * y_ele_num)
     return histogram
@@ -309,7 +308,11 @@ def charge_collection_pixel(path, event, charge, l_x, l_y, x_ele_num, y_ele_num,
     histogram = pixel_histogram(charge, l_x, l_y, x_ele_num, y_ele_num, p_x, p_y, electrode_indices)
     logger.info(
         "Collected charge of the pixels that have any (number from 1: e): %s",
-        {idx + 1: value / ELECTRON_CHARGE for idx, value in _nonzero_charge_items(charge, electrode_indices)},
+        {
+            ix * y_ele_num + jy + 1: value / ELECTRON_CHARGE
+            for ix, jy, value in pixel_cells(charge, x_ele_num, y_ele_num, electrode_indices)
+            if value
+        },
     )
     canvas = figures.canvas()
     canvas.SetLeftMargin(0.12)
