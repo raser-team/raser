@@ -1,6 +1,7 @@
 """The cable between the amplifier and the oscilloscope: a lossless line in
 the netlist, and the losses of its data sheet applied to the waveforms after."""
 
+import hashlib
 import json
 import math
 from dataclasses import dataclass
@@ -84,15 +85,13 @@ def loss_coefficients(attenuation_db_per_m):
     return float(skin), float(dielectric)
 
 
-def read_cable(name):
-    """The cable component of that name: the JSON file among the afe
-    components, with the keys impedance_ohm, velocity_factor,
-    attenuation_db_per_m and source."""
-    path = component_path("afe", f"{name}.json")
-    values = json.loads(path.read_text(encoding="utf-8"))
+def _component(name, values, path=None):
+    """The CableComponent of the data sheet `values`, read from the file
+    `path`; a key it lacks is refused, with that path when there is one."""
     missing = [key for key in KEYS if key not in values]
     if missing:
-        raise ValueError(f"{path} has no {missing}: it needs all of {list(KEYS)}")
+        where = path if path is not None else name
+        raise ValueError(f"{where} has no {missing}: it needs all of {list(KEYS)}")
     skin, dielectric = loss_coefficients(values["attenuation_db_per_m"])
     return CableComponent(
         name=name,
@@ -101,6 +100,37 @@ def read_cable(name):
         skin=skin,
         dielectric=dielectric,
     )
+
+
+def read_cable(name):
+    """The cable component of that name: the JSON file among the afe
+    components, with the keys impedance_ohm, velocity_factor,
+    attenuation_db_per_m and source."""
+    path = component_path("afe", f"{name}.json")
+    return _component(name, json.loads(path.read_text(encoding="utf-8")), path)
+
+
+def read_cable_snapshot(name):
+    """Snapshot of the cable component `name` for run.json and node.json: its
+    "name", the SHA-256 hex digest "sha256" of its JSON file bytes, and the
+    data-sheet values impedance_ohm, velocity_factor, attenuation_db_per_m and
+    source, without its path. Content enters the fingerprint; editing the file
+    gives a new fingerprint, identical content reuses the node."""
+    path = component_path("afe", f"{name}.json")
+    raw = path.read_bytes()
+    values = json.loads(raw)
+    _component(name, values, path)
+    return {
+        "name": name,
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        **{key: values[key] for key in KEYS},
+    }
+
+
+def component_of_snapshot(snapshot):
+    """The CableComponent of the data-sheet values a snapshot of
+    read_cable_snapshot holds."""
+    return _component(str(snapshot["name"]), snapshot)
 
 
 def attenuation_db_per_m(component, frequency_hz):

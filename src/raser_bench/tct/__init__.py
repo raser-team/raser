@@ -18,6 +18,7 @@ KEYS = (
 COMPONENTS = {
     "laser": "deposit.laser",
     "afe": "readout.amplifier",
+    "cable": "readout.cable",
     "digitizer": "digitizer.device",
     "trigger": "trigger.device",
 }
@@ -84,7 +85,7 @@ class Tct(chain.Chain):
             scanned=chain.SCANNED,
             slots=SLOTS,
             components=COMPONENTS,
-            readers={"afe": chain.READERS["afe"]},
+            readers={"afe": chain.READERS["afe"], "cable": chain.READERS["cable"]},
             nullable=NULLABLE,
             in_file=IN_FILE,
             slices=SLICES,

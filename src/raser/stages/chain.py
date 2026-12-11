@@ -13,6 +13,7 @@ import math
 from raser.components.loader import load_component
 from raser.components.loader import read_g4setup
 from raser.core.deposit.source_pose import SOURCE_PLACEMENT_KEYS, source_points
+from raser.core.readout.cable import read_cable_snapshot
 from raser.core.readout.circuit import read_afe
 from raser.lifecycle.experiment import ONE
 from raser.lifecycle.experiment import Experiment
@@ -70,6 +71,7 @@ KEYS = (
 COMPONENTS = {
     "g4setup": "deposit.g4setup",
     "afe": "readout.amplifier",
+    "cable": "readout.cable",
     "digitizer": "digitizer.device",
     "trigger": "trigger.device",
 }
@@ -97,7 +99,18 @@ NULLABLE = (
     "trigger.channels",
     "reconstruction.edge",
 )
-READERS = {"g4setup": read_g4setup, "afe": read_afe}  # kind of file -> what reads the file its setting names
+
+
+def _read_cable(setting):
+    """The snapshot of the cable component the setting names: the name, or the
+    object with its "name" and the length of the cable of each output."""
+    name = setting.get("name") if isinstance(setting, dict) else setting
+    if not isinstance(name, str):
+        raise ValueError("readout.cable needs the name of a cable component")
+    return read_cable_snapshot(name)
+
+
+READERS = {"g4setup": read_g4setup, "afe": read_afe, "cable": _read_cable}  # kind of file -> what reads the file its setting names
 # <section>.<slot> -> the kind of file: a key inside it is <section>.<slot>.<key>
 SLOTS = {
     "field.device": "device",
@@ -545,7 +558,7 @@ def expand(
                             "readout.max_post_window_ns",
                             "readout.cable",
                         ),
-                        kinds=("readout.amplifier",),
+                        kinds=("readout.amplifier", "readout.cable"),
                         new_events=False,
                         needs=(current, name),
                         # Recompute noise with the temperature of the device resistors.

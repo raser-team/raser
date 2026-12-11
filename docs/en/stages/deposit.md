@@ -72,8 +72,8 @@ The table below lists all built-in constants and module-level configuration cons
 | Constant name | Value | Unit | Definition location and meaning |
 | --- | --- | --- | --- |
 | `DEPOSIT_KEYS` | `("g4setup", "events_per_job", "generated_per_job", "generated_limit", "edep_min", "edep_max", "require", "coincidence_window_ns", "fano", "plots")` | None | `stages/chain.py`; tuple of setting keys belonging to the `deposit` stage for computing node fingerprints (plus per-slot overrides `<slot>.edep_min` and `<slot>.edep_max`); a `direct_edep` slot is placed in the setup and has its own energy window as any other slot, and an experiment whose slots are all `direct_edep` has these settings only |
-| `COMPONENTS` | `{"g4setup": "deposit.g4setup", "afe": "readout.amplifier", "digitizer": "digitizer.device", "trigger": "trigger.device"}` | None | `stages/chain.py`; mapping from component kinds (corresponding to `components/<kind>/`, with `deposit` using `g4setup/`) to the setting keys naming them in the standard simulation chain |
-| `READERS` | `{"g4setup": read_g4setup, "afe": read_afe}` | None | `stages/chain.py`; mapping of custom readers for non-JSON component kinds |
+| `COMPONENTS` | `{"g4setup": "deposit.g4setup", "afe": "readout.amplifier", "cable": "readout.cable", "digitizer": "digitizer.device", "trigger": "trigger.device"}` | None | `stages/chain.py`; mapping from component kinds (corresponding to `components/<kind>/`, with `deposit` using `g4setup/`) to the setting keys naming them in the standard simulation chain |
+| `READERS` | `{"g4setup": read_g4setup, "afe": read_afe, "cable": _read_cable}` | None | `stages/chain.py`; mapping of custom readers for non-JSON component kinds |
 | `STAGES["deposit"]` | `("dep", "the energy deposited by the source", (chain.deposit_arguments,))` | None | `stages/stage_commands.py`; short alias, help text, and tuple of CLI option-mounting functions for the `raser deposit` subcommand |
 
 ### Stage Command Target Resolution and Dispatch (`stage_commands.py`)

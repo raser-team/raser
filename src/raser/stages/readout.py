@@ -25,6 +25,7 @@ from raser.core.field.resistive_layer import shares
 from raser.core.readout import draw_chain
 from raser.core.readout import draw_network as network_plots
 from raser.core.readout.cable import Cable
+from raser.core.readout.cable import component_of_snapshot
 from raser.core.readout.cable import read_cable
 from raser.core.readout.circuit import named_chain
 from raser.core.readout.job import write_waveforms
@@ -93,8 +94,14 @@ def cable_of(kwargs, det_name, outputs):
                 f"readout.cable.length_m.{channel} must be a finite "
                 f"non-negative number in m, not {value}"
             )
+    snapshot = (kwargs.get("_files") or {}).get("cable")
+    component = (
+        component_of_snapshot(snapshot)
+        if isinstance(snapshot, dict) and "sha256" in snapshot
+        else read_cable(given["name"])
+    )
     return Cable(
-        read_cable(given["name"]),
+        component,
         {channel: float(lengths[channel]) for channel in outputs},
     )
 
