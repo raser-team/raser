@@ -678,16 +678,21 @@ class DevsimField:
             return self.read_out_contact[i]["name"]
         spans = (self.cells_either_side, self.read_out_contact[0].get("y_span", 0))
         counts = [self.electrode_counts.get(axis, 1) for axis in "xy"]
+        unnumbered = "{} moved by {} um".format(self.read_out_contact[0]["name"], offset)
         numbers = []
         for axis, count, span, moved in zip("xy", counts, spans, offset):
             number = 0
             if count > 1:
+                ends = self.bounds.get(axis) or (None,)
+                # without both ends of the device and the pitch the row is not placed
+                if None in ends or axis not in self.pitch:
+                    return unnumbered
                 pitch = float(self.pitch[axis])
-                low, high = self.bounds[axis]
+                low, high = ends
                 centre = self.placement.to_device_um(axis, (span + 0.5) * pitch) + moved
                 number = math.floor((centre - low - first_edge(high - low, pitch, count)) / pitch)
             if not 0 <= number < count:
-                return "{} moved by {} um".format(self.read_out_contact[0]["name"], offset)
+                return unnumbered
             numbers.append(number)
         return electrode_names(self.read_out_contact, counts[0] * counts[1])[numbers[0] * counts[1] + numbers[1]]
 

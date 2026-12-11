@@ -171,3 +171,21 @@ def test_a_point_without_weighting_potential_names_the_electrode(
 
     with pytest.raises(OutsideSection, match=f"weighting potential of {name}: x, y, z = 501, 10, 2 um"):
         field.get_w_p(501.0, 10.0, 2.0, i, offset)
+
+
+@pytest.mark.parametrize("bounds", [{}, {"x": (None, 30.0)}, {"x": (0.0, None)}])
+def test_a_row_the_bounds_do_not_place_names_its_contact_and_the_shift(
+    bounds: dict,
+) -> None:
+    field = object.__new__(DevsimField)
+    field.read_out_contact = [{"name": "top"}]
+    field.cells_either_side = 0
+    field.pitch, field.electrode_counts = {"x": 10.0}, {"x": 3, "y": 1}
+    field.bounds = bounds
+    field.placement = Placement(("x", "z"), valid_um=(("x", 300.0, 500.0),))
+
+    with pytest.raises(
+        OutsideSection,
+        match=r"weighting potential of top moved by \(20\.0, 0\.0\) um: x, y, z = 501, 10, 2 um",
+    ):
+        field.get_w_p(501.0, 10.0, 2.0, 0, (20.0, 0.0))
