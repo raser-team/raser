@@ -464,12 +464,14 @@ def test_both_faces_of_a_mirrored_column_have_the_gain_of_one_run():
     run = holes * math.expm1((electrons - holes) * 1.9e-4) / (electrons - holes)
     one_run = run / (1 - run)
 
+    # a pair made at the middle sends its electron across a whole run
+    middle = math.exp((electrons - holes) * 1.9e-4) / (1 - run) - 1
     assert one_run == pytest.approx(9.978, rel=1e-3)
     assert field.planar_gain_at(device, 0.0) == pytest.approx(one_run, rel=1e-9)
     assert field.planar_gain_at(device, 3.8) == pytest.approx(one_run, rel=1e-9)
-    assert field.planar_gain(device) == pytest.approx(one_run, rel=1e-9)
-    # a pair made at the middle sends its electron across a whole run
-    middle = math.exp((electrons - holes) * 1.9e-4) / (1 - run) - 1
+    # the bulk of the run that holds the peak field ends at the sign change,
+    # where a pair sends its electron across the whole run
+    assert field.planar_gain(device) == pytest.approx(middle, rel=1e-9)
     assert field.planar_gain_at(device, 1.9) == pytest.approx(middle, rel=1e-9)
 
 

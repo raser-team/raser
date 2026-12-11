@@ -50,7 +50,7 @@ def _breakdown_of_segment(field, width, alpha_n, alpha_p):
         log_growth = np.concatenate([[0.0], np.cumsum(steps)])
         nearer = log_growth[:-1]
     else:
-        # electrons drift along the field, towards larger depths
+        # electrons drift against the negative field, towards larger depths
         log_growth = np.concatenate([np.cumsum(steps[::-1])[::-1], [0.0]])
         nearer = log_growth[1:]
     # Evaluate each interval's contribution in log space when needed so an
@@ -758,8 +758,9 @@ class DevsimField:
     _planar_gain = None
 
     def planar_gain(self, my_d):
-        """Gain of a planar device for the pairs made in its bulk: on the side
-        of the gain layer that is away from the face the layer lies at."""
+        """Gain of a planar device for the pairs made in its bulk: at the far
+        end of the run of one field sign that holds the gain layer, on the
+        side of the layer away from the face the layer lies at."""
         self._integrate_planar_gain(my_d)
         return self._planar_gain
 
@@ -780,8 +781,8 @@ class DevsimField:
         middle of the device."""
         # gain(z) = K(z) / {1 - int[alpha_p * K dz]} - 1
         # K(z) = exp{int_b^z[(alpha_n - alpha_p) dz]}
-        # b is the face the electrons leave by; a pair made there sends its
-        # hole through the device, a pair made at the other face its electron
+        # b is the electron-exiting end of a run; a pair made there sends its
+        # hole across the run, a pair made at the other end its electron
         if self._planar_gain is not None:
             return
         if "z" not in self.axes:
@@ -806,9 +807,16 @@ class DevsimField:
         self._planar_gain_depth = 0.5 * (z[strongest] + z[strongest + 1]) * 1e4  # um
         # Electrons drift against the field, holes along it.
         electrons_to_front = field[strongest] > 0
-        # The carriers of the bulk that multiply are the ones that drift
-        # towards the face the layer lies at.
-        layer_at_front = z[strongest] + z[strongest + 1] <= z[0] + z[-1]
+        # The carriers of the bulk that multiply drift through the gain layer
+        # within the run of one field sign that holds it: a zero field or a
+        # change of sign stops them, so neither the front nor the back of a
+        # plain substrate beyond it takes part in the gain.
+        segments = _same_sign_segments(field)
+        run = next(((start, end) for start, end in segments if start <= strongest < end), None)
+        # all intervals have zero field: no carrier drifts or multiplies, and
+        # the polarity keeps the whole-column halves it had before
+        seg_start, seg_end = (0, len(field)) if run is None else run
+        layer_at_front = z[strongest] + z[strongest + 1] <= z[seg_start] + z[seg_end]
         self._planar_gain_carrier = -1 if electrons_to_front == layer_at_front else +1
         if math.isnan(det):
             raise ValueError(
@@ -823,8 +831,11 @@ class DevsimField:
 
         # the gain at every depth comes with the one integration
         self._planar_gain_profile = (z, log_gain)
-        bulk = log_gain[-1, 1] if layer_at_front else log_gain[0, 0]
-        self._planar_gain = float(math.expm1(bulk))
+        if run is None:
+            self._planar_gain = 0.0
+        else:
+            bulk = log_gain[seg_end - 1, 1] if layer_at_front else log_gain[seg_start, 0]
+            self._planar_gain = float(math.expm1(bulk))
 
     def planar_gain_depth(self, my_d):
         """The depth in um that the carriers of the planar gain start from:
