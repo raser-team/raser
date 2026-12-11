@@ -358,7 +358,8 @@ def test_strips_of_a_row_have_the_bias_resistance_and_coupling_of_the_device():
         row=ROW,
     )
 
-    assert "Rtop2_bias top2_pad 0 1500000" in circuit.lines
+    # ITk-Si-strip is at 254 K, 46.15 K below the circuit
+    assert any(line.startswith("Rtop2_bias top2_pad 0 1500000 dtemp=") for line in circuit.lines)
     assert "Ctop2_coupling top2_pad top2_port 1e-11" in circuit.lines
     assert "Ctop1_top2 top1_pad top2_pad" in " ".join(circuit.lines)
     assert circuit.outputs == {"top1": "top1_port", "top2": "top2_port"}

@@ -272,7 +272,7 @@ Only the keys listed below are configurable in this stage; the relative swing th
 | `field.voltage` | `200.0` (uses the bias from the device file when set to `null`) | $\text{V}$ | Belongs to the `field` section: bias voltage used to locate the field and determine collected charge polarity |
 | `field.irradiation_flux` | `null` (uses the irradiation fluence from the device file, or `0` if the device file has no irradiation block) | $\text{cm}^{-2}$ | Belongs to the `field` section: irradiation fluence used during field lookup |
 | Device file keys `read_out_contact`, `read_ele_num`, `electrodes`, `l_y`, `p_x`, `p_y`, `x_ele_num`, `y_ele_num` | See the `components/device` page | $\mu\text{m}$ / count | Define readout electrode names, layout (`"pad"`, `"strip"`, `"pixel"`), strip length, and RC node dimensions |
-| Device file key `temperature` | See the device file | $\text{K}$ | Operating temperature of the device resistors in noise analysis |
+| Device file key `temperature` | See the device file | $\text{K}$ | Operating temperature of the device resistors in noise analysis; written into each resistor line when the device circuit is made, so a run without noise needs the key too |
 | Device file key `capacitance_pF` | None (optional) | $\text{pF}$ | Directly specified single-electrode depleted junction capacitance (or resistive-layer RC node capacitance), taking precedence over field capacitance and parallel-plate estimates |
 | Device file key `bias_resistance_ohm` | Omitted (optional) | $\Omega$ | Per-electrode bias resistance of a standard device; required whenever `coupling_capacitance_pF` is provided |
 | Device file key `coupling_capacitance_pF` | Omitted (optional) | $\text{pF}$ | Per-electrode AC coupling capacitance of a standard device |

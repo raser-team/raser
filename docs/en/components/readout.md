@@ -123,7 +123,7 @@ All remaining parameters related to netlist solving, frequency-domain noise samp
 | --- | --- | --- | --- |
 | `LOWEST_NOISE_HZ` | `1e3` | `Hz` | `src/raser/core/readout/job.py`, lower frequency bound of `ngspice` frequency-domain noise analysis (upper bound is the Nyquist frequency $0.5 / \Delta t$) |
 | `PER_DECADE` | `50` | points/decade | `src/raser/core/readout/spice.py`, number of frequency sample points per decade in `ngspice` `noise` analysis |
-| `ngspice` noise analysis temperature | `27` (`300.15`) | `°C` (`K`) | `src/raser/core/readout/job.py`, circuit temperature for front-end amplifiers and the termination. Device resistors use the device file's `temperature` |
+| `ngspice` noise analysis temperature | `27` (`300.15`) | `°C` (`K`) | `src/raser/core/readout/spice.py`, circuit temperature of the noise netlist, for front-end amplifiers and the termination. Device resistors use the device file's `temperature` |
 | `RECORD` | `256` | multiple | `src/raser/core/readout/spectral_noise.py`, ratio of the frequency-domain record length to the waveform time-bin count when `noise_from_spectrum` synthesizes time-domain Gaussian noise |
 | `PART_EDGE` | `1e-3` | dimensionless | `src/raser/core/readout/job.py`, voltage-swing fraction relative to the event's largest-swing channel used to retain output channel waveforms and to stop strip-row local circuit expansion |
 | Pulse-polarity probe parameters | probe capacitance `1e-12`, injected charge `1e-15`, `dt = 10e-12`, `2000` bins (injected at bin `5`) | `F`, `C`, `s`, bins | `src/raser/core/readout/pulse_edge.py`, fixed probe input used by `chain_sign` to test whether an amplifier chain is non-inverting or inverting |

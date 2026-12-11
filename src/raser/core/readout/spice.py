@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
+from raser.core.field.device_circuit import CIRCUIT_TEMPERATURE_C
 from raser.supports.dependency import MissingDependency
 
 from .circuit import subcircuit
@@ -266,6 +267,8 @@ def write_noise_netlist(chain, circuit, lowest_hz, highest_hz, raws):
     those of write_netlist; raws are the files ngspice writes the spectra to,
     by the names of the outputs analysed."""
     lines, nodes = _chain(chain, circuit)
+    # the dtemp of the resistors of the device counts from it
+    lines.append(f".temp {CIRCUIT_TEMPERATURE_C:g}")
     node_of = dict(zip(circuit.outputs, nodes))
     # the analysis asks for a source, which leaves the noise at the output
     # as it is: the place of an induced current

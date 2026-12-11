@@ -114,7 +114,7 @@ $$v_{\text{noise}}[m] = \frac{1}{N_{\text{rec}}} \sum_{n=0}^{N_{\text{rec}}-1} \
 - $X_k$：单边复傅里叶谱系数（代码变量 `spectrum`），$\text{V}$；$\widetilde{X}_n$ 为按共轭对称展开的双边频谱；
 - $v_{\text{noise}}[m]$：第 $m$ 个时间箱中心合成的时域高斯噪声电压，$\text{V}$。
 
-频域噪声谱由 `spice.py` 的 `output_noise_spectrum` 与 `job.py` 的 `noise_spectra` 调用 `ngspice` 在频段 $10^3\ \text{Hz}$（`LOWEST_NOISE_HZ`）至 $0.5 / \Delta t$ 上求解。器件等效电路的电阻使用器件文件的 `temperature`（K），前端放大器和终端使用 `ngspice` 的电路温度（$27\ ^\circ\text{C}$）；频带功率积分与时域随机合成由 `spectral_noise.py` 的 `band_power` 与 `noise_from_spectrum` 实现。`write_waveforms` 的 `noise_seed` 是必给参数，由环节传入 `readout` 自己的种子（NGspice 噪声），这个种子进 `readout` 节点的指纹；为整数时叠加噪声，为 `None` 时输出无噪声波形。导体热噪声与频域传输噪声分析见文献 [2, 4, 5]，由单边功率谱密度经复高斯频谱逆变换生成平稳高斯噪声时序的方法见文献 [6]。
+频域噪声谱由 `spice.py` 的 `output_noise_spectrum` 与 `job.py` 的 `noise_spectra` 调用 `ngspice` 在频段 $10^3\ \text{Hz}$（`LOWEST_NOISE_HZ`）至 $0.5 / \Delta t$ 上求解。器件等效电路的电阻取器件文件的 `temperature`（K），生成电阻行时就写进行内（见[器件场](field.md)的器件电路参数）；前端放大器和终端取电路温度（$27\ ^\circ\text{C}$）；频带功率积分与时域随机合成由 `spectral_noise.py` 的 `band_power` 与 `noise_from_spectrum` 实现。`write_waveforms` 的 `noise_seed` 是必给参数，由环节传入 `readout` 自己的种子（NGspice 噪声），这个种子进 `readout` 节点的指纹；为整数时叠加噪声，为 `None` 时输出无噪声波形。导体热噪声与频域传输噪声分析见文献 [2, 4, 5]，由单边功率谱密度经复高斯频谱逆变换生成平稳高斯噪声时序的方法见文献 [6]。
 
 ### 读出线缆
 
@@ -218,7 +218,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
 | `PART_EDGE` | `1e-3` | 无量纲 | `job.py`，存储输出通道波形及停止条形行局部电路扩展的摆幅占当事例最大摆幅的比例阈值 |
 | `PER_DECADE` | `50` | 点/十倍频程 | `spice.py`，`ngspice` `noise` 分析每十倍频程的对数采样频率点数 |
 | 前置静默箱点 `(t, I)` | `(dt / 2, 0)` | $\text{s}$, $\text{A}$ | `spice.py`，`_current_sources` 在每个 PWL 电流源开头添加的零电流锚点 |
-| 噪声分析交流源与温度 | `dc 0 ac 1`, `27` | $\text{A}$, $^\circ\text{C}$ | `spice.py`，`write_noise_netlist` 注入的小信号源幅值及 `ngspice` 缺省电路温度（用于前端放大器和终端） |
+| 噪声分析交流源与温度 | `dc 0 ac 1`, `27` | $\text{A}$, $^\circ\text{C}$ | `spice.py`，`write_noise_netlist` 写进网表的小信号源幅值与电路温度 `.temp`（前端放大器和终端的温度）；器件电阻的 `dtemp` 相对它计 |
 | `RECORD` | `256` | 无量纲 | `spectral_noise.py`，`noise_from_spectrum` 频域合成记录长度相对于波形箱数 `bins` 的倍数 |
 | `NO_ANSWER_V` | `1e-9` | $\text{V}$ | `pulse_edge.py`，`chain_sign` 判定放大器链对探针电荷有响应的最小输出摆幅阈值 |
 | `chain_sign` 探针参数 | `dt = 10e-12`, `bins = 2000`, 第 `5` 箱注入 `1e-15` $\text{C}$, 电容 `1e-12` $\text{F}$ | $\text{s}$, 箱, $\text{C}$, $\text{F}$ | `pulse_edge.py`，测试放大器链净极性的单电极平板探针输入 |
@@ -296,7 +296,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
 
 1. **对称通道分组与噪声网表求解（`noise_spectra`、`write_noise_netlist`、`output_noise_spectrum`）**：
    - 遍历 `circuit.alike` 中的每个对称通道组 `group`，将该组内所有输出通道映射到组内居中通道 `group[len(group) // 2]`；不在任何组内的通道映射到自身。按 `circuit.outputs` 顺序去重得到实际需要调用 `ngspice` 分析的通道列表 `analysed`。
-   - `write_noise_netlist` 调用 `_chain(chain, circuit)` 写出包含**完整器件电路**与全部通道放大器链的网表。噪声分析固定电路温度为 `27 °C`，给器件电阻设置 `dtemp`，即 `temperature - 300.15`（°C）；若电阻行（含 `+` 续行）未自带 `temp=` 或 `dtemp=`，则把 `dtemp` 加在行尾注释（`;`、`$`、`//`）之前，已写明 `temp=` 或 `dtemp=` 的电阻保持原样（元件自己声明的温度优先）。`ngspice` 手册 §3.3.1 [8] 定义了 `dtemp`，`ngspice` 41 的电阻噪声计算使用这一参数 [9]。取 `circuit.sources.values()` 的第一对节点接入小信号参考源 `I1 <source_from> <source_to> dc 0 ac 1`。
+   - `write_noise_netlist` 调用 `_chain(chain, circuit)` 写出包含**完整器件电路**与全部通道放大器链的网表。器件电路与放大级的元件行原样写入，网表另加一行 `.temp 27` 定下电路温度。器件电阻的温度已在它自己的行里：`ngspice` 41 的电阻热噪声只认实例参数 `dtemp`（相对电路温度的差，°C）[8, 9]，`temp=` 不改变它的噪声。脚本里直接用 `DeviceCircuit(lines=...)` 给手写元件行时，行照原样进网表；电阻不在电路温度上的，由写的人在行内给 `dtemp=<T - 300.15>`。取 `circuit.sources.values()` 的第一对节点接入小信号参考源 `I1 <source_from> <source_to> dc 0 ac 1`。
    - 在 `.control` 块中，对 `analysed` 中的第 $k$ 个待分析通道（从 `1` 起）依次写入：
      - `noise v(<node>) I1 dec 50 <lowest_hz:.9g> <highest_hz:.9g>`，其中 $f_{\min} = \text{LOWEST\_NOISE\_HZ} = 10^3\ \text{Hz}$，$f_{\max} = 0.5 / \Delta t$；
      - `setplot noise<2*k - 1>`（每次 `noise` 命令生成两个 plot，奇数号为谱密度，偶数号为积分总噪声）；

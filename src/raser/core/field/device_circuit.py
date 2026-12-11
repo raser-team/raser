@@ -1,6 +1,11 @@
 """The circuit of a device in the SPICE netlist: a planar one with one read-out electrode, and several."""
 
+import math
 from dataclasses import dataclass
+
+# the temperature of the circuit in ngspice [C], which the dtemp of a resistor
+# counts from (ngspice User's Manual, "Resistors")
+CIRCUIT_TEMPERATURE_C = 27.0
 
 
 @dataclass(frozen=True)
@@ -28,12 +33,28 @@ class DeviceCircuit:
     alike: tuple[tuple[str, ...], ...] = ()
 
 
+def resistor(name, first, second, ohm, temperature_k=None):
+    """SPICE line of a resistor of a device, between the nodes first and
+    second. Its thermal noise is at temperature_k [K]; None: at the circuit
+    temperature. ngspice 41 takes the temperature of that noise from dtemp
+    alone, the difference from the circuit temperature."""
+    line = f"{name} {first} {second} {ohm:.9g}"
+    if temperature_k is None:
+        return line
+    if not math.isfinite(temperature_k) or temperature_k <= 0:
+        raise ValueError(
+            f"The device temperature must be finite and positive, in K, not {temperature_k}"
+        )
+    return f"{line} dtemp={temperature_k - (CIRCUIT_TEMPERATURE_C + 273.15):.17g}"
+
+
 def planar_circuit(
     electrode,
     depleted_capacitance_f,
     back="0",
     bias_resistance_ohm=None,
     coupling_capacitance_f=None,
+    temperature_k=None,
 ):
     """DeviceCircuit of a planar device with one read-out electrode.
 
@@ -48,6 +69,7 @@ def planar_circuit(
     coupling_capacitance_f : capacitance on the device between the electrode
         and the read-out [F]. None: the electrode itself is read out. It
         needs the bias resistance, or the electrode has no DC potential.
+    temperature_k : temperature of the bias resistance, as resistor takes it.
 
     The induced current is that of the depleted layer alone, with the
     undepleted layer taken as a conductor, and its source lies across the
@@ -61,7 +83,11 @@ def planar_circuit(
     pad = f"{electrode}_pad"
     lines = [f"C{electrode}_depleted {pad} {back} {depleted_capacitance_f:.9g}"]
     if bias_resistance_ohm is not None:
-        lines.append(f"R{electrode}_bias {pad} 0 {bias_resistance_ohm:.9g}")
+        lines.append(
+            resistor(
+                f"R{electrode}_bias", pad, "0", bias_resistance_ohm, temperature_k
+            )
+        )
     output = pad
     if coupling_capacitance_f is not None:
         output = f"{electrode}_port"

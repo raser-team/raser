@@ -6,8 +6,10 @@ import pytest
 from raser.core.current.currents import EventCurrents, append_currents
 from raser.core.device.build_device import Detector, device_file
 from raser.core.field.circuit_parameters import device_circuit
+from raser.core.field.circuit_parameters import device_grid
+from raser.core.field.circuit_parameters import device_row
 from raser.core.field.circuit_parameters import part_of_row
-from raser.core.field.device_circuit import DeviceCircuit, planar_circuit, side_by_side
+from raser.core.field.device_circuit import planar_circuit, side_by_side
 from raser.core.readout import job
 from raser.core.readout.circuit import named_chain
 from raser.core.readout.job import LOWEST_NOISE_HZ, noise_spectra, write_waveforms
@@ -38,117 +40,110 @@ def _step_event(event, t0, bins, current_a):
     return times, EventCurrents(event, t0, current, np.zeros(1), 0.0)
 
 
-def test_device_resistor_noise_uses_the_device_temperature(tmp_path, monkeypatch):
-    currents_path = tmp_path / "currents.h5"
-    waveforms_path = tmp_path / "waveforms.h5"
-    circuit = side_by_side(
-        [
-            planar_circuit("cold", 10e-12, bias_resistance_ohm=50),
-            planar_circuit("reference", 10e-12),
-        ]
-    )
-    event = EventCurrents(0, 0.0, np.zeros((2, 20)), np.zeros(2), 0.0)
-    append_currents(currents_path, list(circuit.sources), DT_S, event)
-
-    spectra = []
-    original_noise_spectra = job.noise_spectra
-
-    def capture_spectra(*args, **kwargs):
-        result = original_noise_spectra(*args, **kwargs)
-        spectra.append(result)
-        return result
-
-    monkeypatch.setattr(job, "noise_spectra", capture_spectra)
-    write_waveforms(
-        currents_path,
-        waveforms_path,
-        named_chain("Termination50"),
-        circuit,
-        123,
-        None,
-        pre_window_s=0.0,
-        post_window_s=0.0,
-        device_temperature_K=254.0,
-    )
-
-    assert len(spectra) == 1
-    _, density = spectra[0]
-    # At 1 kHz the capacitors have negligible admittance. The two 50 Ohm
-    # resistors at the cold output each contribute half their noise voltage.
-    k_b = 1.380649e-23
-    expected = np.sqrt(k_b * 50 * np.array([254.0 + 300.15, 4 * 300.15]))
-    assert density[:, 0] == pytest.approx(expected, rel=1e-3)
+# a 50 Ohm resistor of a device at 254 K beside the 50 Ohm termination at the
+# circuit temperature, 300.15 K, both across the output: at 1 kHz, where no
+# capacitance matters, sqrt(k 50 Ohm (254 K + 300.15 K))
+COLD_50_OHM_V = 0.61850076e-9
 
 
-def test_device_resistor_temperature_handles_comments_own_temp_and_continuations():
-    circuit = side_by_side(
-        [
-            DeviceCircuit(
-                lines=(
-                    "Rcold_bias cold_pad 0 50 ; bias",
-                    "Ccold_depleted cold_pad 0 10p",
-                ),
-                sources={"cold": ("0", "cold_pad")},
-                outputs={"cold": "cold_pad"},
-            ),
-            DeviceCircuit(
-                lines=(
-                    "Rdollar_bias dollar_pad 0 50 $ bias",
-                    "Cdollar_depleted dollar_pad 0 10p",
-                ),
-                sources={"dollar": ("0", "dollar_pad")},
-                outputs={"dollar": "dollar_pad"},
-            ),
-            DeviceCircuit(
-                lines=(
-                    "Rslash_bias slash_pad 0 50 // bias",
-                    "Cslash_depleted slash_pad 0 10p",
-                ),
-                sources={"slash": ("0", "slash_pad")},
-                outputs={"slash": "slash_pad"},
-            ),
-            DeviceCircuit(
-                lines=(
-                    "Rown_bias own_pad 0 50 temp=27",
-                    "Cown_depleted own_pad 0 10p",
-                ),
-                sources={"own": ("0", "own_pad")},
-                outputs={"own": "own_pad"},
-            ),
-            DeviceCircuit(
-                lines=(
-                    "Rcont_bias cont_pad 0 ; bias",
-                    "+ 50",
-                    "Ccont_depleted cont_pad 0 10p",
-                ),
-                sources={"cont": ("0", "cont_pad")},
-                outputs={"cont": "cont_pad"},
-            ),
-            DeviceCircuit(
-                lines=(
-                    "Rcont_own_bias cont_own_pad 0 50",
-                    "+ temp=27",
-                    "Ccont_own_depleted cont_own_pad 0 10p",
-                ),
-                sources={"cont_own": ("0", "cont_own_pad")},
-                outputs={"cont_own": "cont_own_pad"},
-            ),
-        ]
+def _at_254_k(name, **keys):
+    """A device of the library at 254 K, with some keys of its file replaced."""
+    content = json.loads(device_file(name).read_text(encoding="utf-8"))
+    if keys.get("electrodes") == "pixel":
+        content.pop("read_ele_num")
+    return Detector(name, {**content, "temperature": 254.0, **keys})
+
+
+def _noise_at_1_khz(circuit):
+    _, density = noise_spectra(named_chain("Termination50"), circuit, 1e3, 1e4)
+    return density[0, 0]
+
+
+def test_noise_of_a_bias_resistor_is_at_the_device_temperature():
+    my_d = _at_254_k("HPK-Si-PiN", capacitance_pF=10.0, bias_resistance_ohm=50.0)
+
+    circuit, _ = device_circuit(my_d, ["top"])
+
+    assert _noise_at_1_khz(circuit) == pytest.approx(COLD_50_OHM_V, rel=1e-6, abs=0)
+
+
+# from the ground contact on RC node 0 to the strip on the RC nodes 2 to 4 the
+# layer has the width of one RC node, 0.01 squares, when the strip touches it,
+# and of one and a half when it is coupled through a dielectric, here of so
+# large a permittivity that it is a short at 1 kHz
+@pytest.mark.parametrize(
+    "layer",
+    [
+        {"sheet_resistance": 5000.0},
+        {
+            "sheet_resistance": 10000.0 / 3,
+            "coupling": {"thickness": 1.0, "permittivity": 1e13},
+        },
+    ],
+    ids=["in contact", "coupled"],
+)
+def test_noise_of_a_resistive_row_is_at_the_device_temperature(layer):
+    my_d = _at_254_k(
+        "SiC_DC-RSD_strip",
+        p_x=10,
+        l_y=1000,
+        capacitance_pF=0.0123,
+        resistive_layer={"strips": {"pad": [2, 4]}, "grounded": {"end": [0, 0]}, **layer},
     )
 
-    _, density = noise_spectra(
-        named_chain("Termination50"),
-        circuit,
-        1e3,
-        1e10,
-        device_temperature_K=254.0,
+    circuit, _ = device_row(my_d, [f"n{k}" for k in range(8)])
+
+    assert _noise_at_1_khz(circuit) == pytest.approx(COLD_50_OHM_V, rel=1e-6, abs=0)
+
+
+def test_noise_of_a_resistive_grid_is_at_the_device_temperature():
+    # from the pad to the ground contact on the opposite corner there are two
+    # ways, each half a square along x and half a square along y: 50 Ohm in all
+    # at 100 Ohm a square
+    my_d = _at_254_k(
+        "SiC_DC-RSD_strip",
+        electrodes="pixel",
+        p_x=100,
+        p_y=100,
+        x_ele_num=2,
+        y_ele_num=2,
+        capacitance_pF=0.1,
+        resistive_layer={
+            "sheet_resistance": 100.0,
+            "pads": {"pad": [0, 0, 0, 0]},
+            "grounded": {"corner": [[1, 1, 1, 1]]},
+        },
     )
 
-    k_b = 1.380649e-23
-    cold_50 = np.sqrt(k_b * 50 * (254.0 + 300.15))
-    warm_50 = np.sqrt(k_b * 50 * (300.15 + 300.15))
-    expected = np.array([cold_50, cold_50, cold_50, warm_50, cold_50, warm_50])
-    assert density[:, 0] == pytest.approx(expected, rel=1e-3)
+    circuit, _ = device_grid(my_d, ["a", "b", "c", "d"])
+
+    assert _noise_at_1_khz(circuit) == pytest.approx(COLD_50_OHM_V, rel=1e-6, abs=0)
+
+
+def test_noise_of_an_undepleted_layer_is_at_the_device_temperature():
+    # a depleted layer of 1 F is a short at 1 kHz: the output sees the
+    # resistance of the undepleted layer
+    my_d = _at_254_k("HPK-Si-PiN", capacitance_pF=1e12)
+
+    circuit, _ = device_circuit(my_d, ["top"], solved_undepleted=(50.0, 1e-12))
+
+    assert _noise_at_1_khz(circuit) == pytest.approx(COLD_50_OHM_V, rel=1e-6, abs=0)
+
+
+def test_device_at_the_circuit_temperature_has_the_noise_of_one_without_a_temperature():
+    spectra = [
+        noise_spectra(
+            named_chain("Termination50"),
+            planar_circuit(
+                "top", 10e-12, bias_resistance_ohm=50, temperature_k=temperature_k
+            ),
+            1e3,
+            1e10,
+        )[1]
+        for temperature_k in (300.15, None)
+    ]
+
+    assert np.array_equal(*spectra)
 
 
 def test_each_event_of_the_currents_file_gets_its_waveform(tmp_path):
