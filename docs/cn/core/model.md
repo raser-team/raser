@@ -281,7 +281,7 @@ $$p = \frac{2 s}{t + \sqrt{t^2 + 4}} \tag{24}$$
 | `"Diamond"` | `"N"` | `"donor"` | `((1.7, 1.0),)` | `2.0` | `0.0` |
 | `"Diamond"` | `"P"` | `"donor"` | `((0.60, 1.0),)` | `2.0` | `0.0` |
 
-掺杂参数表定义在 `dopants.py` 的 `DOPANTS` 与 `Dopant` 中，电离比例公式构造函数 `ionized_fraction(material, element, concentration_cm3=0.0)`（返回自变量为 `["carriers", "N_band", "T"]` 的 `Formula`）与自由空穴求解函数 `free_holes(material, element, acceptors_cm3, donors_cm3, temperature_k)` 定义在 `incomplete_ionization.py` 中。在调用关系上，[field.md](field.md) 的 `holes`（`src/raser/core/field/implanted_aluminium.py`，由 `sheet_resistance` 调用，进而供 `src/raser/core/field/circuit_parameters.py` 构造阻性层等效电路）调用 `free_holes("SiC", "Al", acceptors_cm3, donors_cm3, temperature_k)` 计算铝注入 4H-SiC 层的自由空穴浓度。简并因子、硅中杂质电离能与玻尔兹曼不完全电离统计见文献 [1]（第 1.4.3 节），电离能随浓度的 $N^{1/3}$ 下降定律见文献 [9]，4H-SiC 杂质格位电离能与不完全电离综述见文献 [8]（第 10.1–10.2 节，其中氮施主取自 Schöner 等的拟合，硼只取浅受主能级 $311\ \text{meV}$），4H-SiC 铝受主电离能浓度依赖关系与补偿电中性方程见文献 [10]，金刚石中硼、氮、磷的电离能分别见文献 [11, 12, 13]。
+掺杂参数表定义在 `dopants.py` 的 `DOPANTS` 与 `Dopant` 中，自由空穴求解函数 `free_holes(material, element, acceptors_cm3, donors_cm3, temperature_k)` 定义在 `incomplete_ionization.py` 中。在调用关系上，[field.md](field.md) 的 `holes`（`src/raser/core/field/implanted_aluminium.py`，由 `sheet_resistance` 调用，进而供 `src/raser/core/field/circuit_parameters.py` 构造阻性层等效电路）调用 `free_holes("SiC", "Al", acceptors_cm3, donors_cm3, temperature_k)` 计算铝注入 4H-SiC 层的自由空穴浓度。简并因子、硅中杂质电离能与玻尔兹曼不完全电离统计见文献 [1]（第 1.4.3 节），电离能随浓度的 $N^{1/3}$ 下降定律见文献 [9]，4H-SiC 杂质格位电离能与不完全电离综述见文献 [8]（第 10.1–10.2 节，其中氮施主取自 Schöner 等的拟合，硼只取浅受主能级 $311\ \text{meV}$），4H-SiC 铝受主电离能浓度依赖关系与补偿电中性方程见文献 [10]，金刚石中硼、氮、磷的电离能分别见文献 [11, 12, 13]。
 
 ### SRH 复合
 
@@ -370,8 +370,7 @@ SRH 复合率公式见文献 [1]（第 1.5.4 节）与原始文献 [14]，Hurkx 
 ### 不完全电离与自由空穴浓度求解（`incomplete_ionization.py`）
 
 1. **计算浓度修正能级（`_levels(dopant, concentration_cm3)`）**：计算 Pearson–Bardeen 电离能下降量 $\Delta E_{\text{fall}} = \text{dopant.fall\_ev\_cm} \cdot N^{1/3}$（$\text{eV}$），将 `dopant.levels` 中每个能级 $(\Delta E_{0,i}, f_i)$ 变换为 $(\Delta E_{0,i} - \Delta E_{\text{fall}}, f_i)$ 列表。
-2. **生成电离比例 `Formula`（`ionized_fraction(material, element, concentration_cm3=0.0)`）**：从 `DOPANTS[material][element]` 查出 `Dopant`（未知的材料或元素名会抛出 `KeyError`）。遍历 `_levels(dopant, concentration_cm3)` 的第 $i$ 个能级，令 $n_{1,i}$ 子式为 `N_band*exp(-E<i>/(k*T))`，生成带零载流子下溢保护的项 `ifelse(carriers > 0, f<i>*N_band*exp(-E<i>/(k*T))/(N_band*exp(-E<i>/(k*T)) + g*carriers), f<i>)`，用 `" + "` 拼接全部能级项，构造自变量为 `["carriers", "N_band", "T"]` 的 `Formula` 返回。
-3. **求解补偿受主层自由空穴浓度（`free_holes(material, element, acceptors_cm3, donors_cm3, temperature_k)`）**：
+2. **求解补偿受主层自由空穴浓度（`free_holes(material, element, acceptors_cm3, donors_cm3, temperature_k)`）**：
    - 读取 `dopant = DOPANTS[material][element]`（未知材料或元素抛出 `KeyError`）。
    - 校验 `dopant.kind != "acceptor" or len(dopant.levels) != 1`；若不满足单能级受主条件（如施主 `"N"`、`"P"`），抛出 `ValueError: <element> in <material> is not an acceptor of one level`。
    - `acceptors_cm3 < donors_cm3` 时抛出 `ValueError`，写明两个浓度。
@@ -390,13 +389,13 @@ SRH 复合率公式见文献 [1]（第 1.5.4 节）与原始文献 [14]，Hurkx 
 - `impact_ionization.py`：从 `constants.py` 导入玻尔兹曼常数 `BOLTZMANN_EV_PER_K`，并定义 4H-SiC 缺省晶向偏角 `OFF_AXIS_DEG`、硅的 van Overstraeten–de Man 与 Okuto–Crowell 碰撞电离公式字典 `VAN_OVERSTRAETEN`、`OKUTO`，4H-SiC 的 Thornber 参数集注册表 `THORNBER_PARAMETERS` 与其工厂函数 `thornber`（`THORNBER = thornber("Konstantinov")`），以及带缓存的 4H-SiC Hatakeyama 碰撞电离公式生成函数 `hatakeyama`。
 - `band_structure.py`：构建硅（Green 1990 有效态密度与热速度、Varshni/Thurmond 随温禁带、Slotboom 1976/1977 禁带变窄）、4H-SiC 与金刚石的能带公式字典 `BAND_STRUCTURE`、禁带变窄公式字典 `BANDGAP_NARROWING`、`SLOTBOOM_MIN_TEMPERATURE_K`、`slotboom_reference_shift_j` 与 `silicon_thermal_velocities`。
 - `dopants.py`：定义掺杂元素数据类 `Dopant`、构造辅助函数 `_donor` 与 `_acceptor` 以及三类材料的掺杂能级注册表 `DOPANTS`。
-- `incomplete_ionization.py`：提供能级浓度修正辅助函数 `_levels`、掺杂电离比例公式生成函数 `ionized_fraction` 与补偿 p 型层自由空穴浓度求解函数 `free_holes`。
+- `incomplete_ionization.py`：提供能级浓度修正辅助函数 `_levels` 与补偿 p 型层自由空穴浓度求解函数 `free_holes`。
 - `hemt_material_params.py`：见 [`apps/hemt`](../apps/hemt.md#材料公式)。
 - `recombination.py`：定义 SRH 复合率公式 `SRH`、三类材料的默认载流子寿命字典 `SRH_LIFETIME`、陷阱辅助隧穿默认饱和场强 `TAT_SATURATION_FIELD` 与场增强因子公式 `TAT_FIELD_ENHANCEMENT`。
 
 ### 核心数据结构
 
-- `Formula`（`formula.py`）：跨求解器物理公式对象，包含自变量名元组 `variables`（`tuple[str, ...]`，自变量单位依具体物理量而定：`E` 与 `F_sat` 为 $\text{V/cm}$，`T` 为 $\text{K}$，`N`、`n`、`p`、`n_i`、`n1`、`p1`、`carriers`、`N_band` 为 $\text{cm}^{-3}$，`tau_n`、`tau_p` 为 $\text{s}$）、展开参数后的 DEVSIM 表达式文本 `text`（`str`）以及预编译 Python 字节码 `_code`（`code` 对象）。
+- `Formula`（`formula.py`）：跨求解器物理公式对象，包含自变量名元组 `variables`（`tuple[str, ...]`，自变量单位依具体物理量而定：`E` 与 `F_sat` 为 $\text{V/cm}$，`T` 为 $\text{K}$，`N`、`n`、`p`、`n_i`、`n1`、`p1` 为 $\text{cm}^{-3}$，`tau_n`、`tau_p` 为 $\text{s}$）、展开参数后的 DEVSIM 表达式文本 `text`（`str`）以及预编译 Python 字节码 `_code`（`code` 对象）。
 - `Material`（`material.py`）：材料物性与输运计算实例，包含材料名称 `mat_name`（`str`）、相对介电常数 `permittivity`（`float`，无量纲）、迁移率模型名 `mobility_model`（`str`）、碰撞电离模型名 `avalanche_model`（`str | None`），以及 `mobility_model` 对应的电子、空穴迁移率 `mobility`（`dict[str, Formula]`，键为 `"electron"`、`"hole"`）与 `avalanche_model` 对应的电子、空穴碰撞电离系数 `impact_ionization`（`dict[str, Formula] | None`，无碰撞电离模型时为 `None`）；场求解与漂移都取这两项。
 - `Dopant`（`dopants.py`）：冻结数据类（`@dataclass(frozen=True)`），包含杂质类型 `kind`（`str`，取 `"donor"` 或 `"acceptor"`）、能级与格位占比元组 `levels`（`tuple[tuple[float, float], ...]`，每项为 `(零掺杂电离能 [eV], 格位占比 [无量纲])`）、简并因子 `degeneracy`（`float`，无量纲）以及电离能随浓度下降系数 `fall_ev_cm`（`float`，默认 `0.0`，单位 $\text{eV}\cdot\text{cm}$）。
 
