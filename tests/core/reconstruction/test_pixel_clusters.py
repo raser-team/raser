@@ -238,6 +238,38 @@ def test_deposit_table_clusters_only_events_inside_the_saved_slot_window(tmp_pat
         np.testing.assert_equal(table.columns[column][1], reference.columns[column][1])
 
 
+def windowed_deposits(tmp_path, window, energies):
+    """One step in slot "a" per energy [MeV], written and read back."""
+    events = []
+    for number, energy in enumerate(energies, start=1):
+        record = deposit_event(number, [("a", 30, 80, 10, 100)])
+        record.e = [energy]
+        events.append(record)
+    path = tmp_path / "deposit.h5"
+    write_deposits(str(path), Deposits(len(events), {"a": window}, "any", None, events))
+    return read_deposits(str(path))
+
+
+# Deliberate mistake that turns this red: either bound of the window left out of it.
+def test_deposit_energy_equal_to_a_window_bound_makes_a_cluster(tmp_path) -> None:
+    deposits = windowed_deposits(tmp_path, (0.25, 0.5), [0.2499, 0.25, 0.5, 0.5001])
+
+    table = table_from_deposits(deposits, "a", DEVICE)
+
+    assert table.columns["clusters"].tolist() == [0, 1, 1, 0]
+
+
+# Deliberate mistake that turns this red: a row kept for each event of a slot
+# that has deposits but no event inside its window.
+def test_slot_with_every_event_outside_its_window_gives_no_rows(tmp_path) -> None:
+    deposits = windowed_deposits(tmp_path, (0.7, None), [0.1, 0.6])
+
+    table = table_from_deposits(deposits, "a", DEVICE)
+
+    assert set(table.columns) == {"event", "selected", *CLUSTER_COLUMNS}
+    assert {values.shape for values in table.columns.values()} == {(0,)}
+
+
 def test_event_table_of_deposits_is_read_back_from_its_file_as_written(
     tmp_path,
 ) -> None:
