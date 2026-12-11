@@ -6,6 +6,8 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sys
+import types
 from pathlib import Path
 from typing import Any
 
@@ -692,3 +694,44 @@ def test_empty_workflow_keeps_the_same_error_with_or_without_options(tmp_path: P
     for options in ([], ["-bias", "200"]):
         with pytest.raises(KeyError, match=value):
             main(["field", str(target), *options])
+
+
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [
+        (["-mem", "2"], "-mem"),
+        (["-iv"], "-iv"),
+        (["-cv"], "-cv"),
+        (["-cv", "0"], "-cv"),
+        (["-cv", "200"], "-cv"),
+        (["-wf"], "-wf"),
+        (["-noise"], "-noise"),
+        (["-umf"], "-umf"),
+        (["-bias", "0"], "-bias"),
+        (["-bias", "100"], "-bias"),
+        (["-irr", "0"], "-irr/--irradiation_flux"),
+        (["--irradiation_flux", "1e15"], "-irr/--irradiation_flux"),
+        (["--mode", "full"], "--mode"),
+        (["-ext", "device.tdr"], "-ext/--extract"),
+        (["-flip"], "-flip"),
+        (["--tcad-trapping", "lifetime"], "--tcad-trapping"),
+        (["--generation", "g1"], "--generation"),
+        (["--job-dir", "run_0"], "--job-dir"),
+        (["--job-index", "0"], "--job-index"),
+        (["-cv", "-bias", "0", "-umf"], "-cv, -umf, -bias"),
+    ],
+)
+def test_field_draw_rejects_solve_import_and_mem_options(
+    work: Path, monkeypatch: pytest.MonkeyPatch, options: list[str], expected: str
+) -> None:
+    monkeypatch.setitem(
+        sys.modules,
+        "raser.stages.field.draw",
+        types.SimpleNamespace(draw=lambda *_args, **_kwargs: pytest.fail("draw() ran")),
+    )
+
+    with pytest.raises(SystemExit) as caught:
+        main(["field", "--draw", "HPK-Si-PiN", *options])
+
+    assert str(caught.value) == f"raser field --draw: does not support {expected}"
+    assert not (work / "HPK-Si-PiN").exists()

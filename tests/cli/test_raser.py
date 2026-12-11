@@ -248,6 +248,50 @@ def test_a_test_run_after_the_command_with_its_own_batch_previews_the_submission
 
 
 @pytest.mark.parametrize(
+    ("argv", "expected_command"),
+    [
+        (["-t", "field", "HPK-Si-PiN"], "field"),
+        (["-t", "fld", "HPK-Si-PiN"], "field"),
+        (["-t", "signal", "HPK-Si-PiN", "-s", "2", "--seed", "1"], "signal"),
+        (["-t", "field", "--draw", "HPK-Si-PiN"], "field"),
+    ],
+)
+def test_test_flag_without_batch_is_refused_before_running(
+    work_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    signal_config,
+    argv: list[str],
+    expected_command: str,
+) -> None:
+    monkeypatch.setattr(field, "run", lambda *_args, **_kwargs: pytest.fail("field.run called"))
+    monkeypatch.setattr(jobs, "run_indexed_jobs", lambda *_args, **_kwargs: pytest.fail("jobs ran"))
+    experiment = work_root / "HPK-Si-PiN" / "signal"
+    signal_config(experiment, "HPK-Si-PiN")
+
+    with pytest.raises(SystemExit) as caught:
+        main(argv)
+
+    assert str(caught.value) == f"raser {expected_command}: -t/--test requires -b/--batch"
+    assert sorted(path.name for path in experiment.iterdir()) == ["config.json"]
+    assert not (work_root / "HPK-Si-PiN" / "field").exists()
+
+
+def test_test_flag_without_batch_inside_experiment_folder_is_refused(
+    work_root: Path, monkeypatch: pytest.MonkeyPatch, signal_config
+) -> None:
+    monkeypatch.setattr(jobs, "run_indexed_jobs", lambda *_args, **_kwargs: pytest.fail("jobs ran"))
+    experiment = work_root / "HPK-Si-PiN" / "signal"
+    signal_config(experiment, "HPK-Si-PiN")
+    monkeypatch.chdir(experiment)
+
+    with pytest.raises(SystemExit) as caught:
+        main(["-t"])
+
+    assert str(caught.value) == "raser signal: -t/--test requires -b/--batch"
+    assert sorted(path.name for path in experiment.iterdir()) == ["config.json"]
+
+
+@pytest.mark.parametrize(
     "flags",
     [
         ["-t", "signal", "HPK-Si-PiN", "-b"],
