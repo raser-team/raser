@@ -311,8 +311,8 @@ class _Strips(_Field):
     wide, and is zero beside it.
     """
 
-    def get_w_p(self, x, y, z, electrode):
-        return 1.0 - z / 50.0 if abs(x - 50.0) < 10.0 else 0.0
+    def get_w_p(self, x, y, z, electrode, offset=(0.0, 0.0)):
+        return 1.0 - z / 50.0 if abs(x - offset[0] - 50.0) < 10.0 else 0.0
 
 
 def test_a_hole_under_the_next_strip_induces_on_that_strip_not_on_the_one_of_the_field() -> None:

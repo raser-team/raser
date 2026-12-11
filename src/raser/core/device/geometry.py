@@ -99,11 +99,14 @@ class Placement:
         ):
             object.__setattr__(self, name, value)
 
-    def section_cm(self, x, y, z, *, repeat=True):
+    def section_cm(self, x, y, z, *, repeat=True, point=None):
         """The node coordinates [cm] of the device point x, y, z [cm].
-        Without `repeat` a repeating section is not taken back into its cell."""
+        Without `repeat` a repeating section is not taken back into its cell.
+        `point` [cm] is the point the valid range is asked about, when x, y, z
+        is that point moved to the electrode whose potential the section
+        holds."""
         if self.valid_um:
-            self._check_valid((x, y, z))
+            self._check_valid((x, y, z) if point is None else point)
         place = self._select((x, y, z))
         if self._moves:
             place = tuple(u0 + sign * (r - r0) for r, (r0, sign, u0) in zip(place, self._moves))

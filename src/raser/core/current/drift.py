@@ -250,9 +250,9 @@ def induced_charges(path, carriers, my_f, electrode, offset=(0.0, 0.0)):
     asked for minus those of that one: its weighting potential is the one
     of `my_f` moved by `offset`.
     """
-    potential = np.array([
-        my_f.get_w_p(x - offset[0], y - offset[1], z, electrode) for x, y, z, _ in path
-    ])
+    # the field is asked at the point itself, so that what it covers is judged there
+    moved = (offset,) if any(offset) else ()
+    potential = np.array([my_f.get_w_p(x, y, z, electrode, *moved) for x, y, z, _ in path])
     return carriers * e0 * np.diff(potential)
 
 

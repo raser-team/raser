@@ -673,11 +673,14 @@ class DevsimField:
                 vector = list(placement.to_device_vector(field))
                 yield low + (high - low) * a, low + (high - low) * b, vector
 
-    def get_w_p(self, x, y, z, i): # used in cal current
+    def get_w_p(self, x, y, z, i, offset=(0.0, 0.0)): # used in cal current
+        """The weighting potential of electrode `i` at x, y, z [um]. With
+        `offset` [um], that of the electrode this far along x and y from it."""
         if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
             return 0.0
-        x, y, z = x/1e4, y/1e4, z/1e4 # um to cm
-        place = self.placement.section_cm(x, y, z, repeat=False)
+        point = (x/1e4, y/1e4, z/1e4) # um to cm
+        x, y, z = (x - offset[0])/1e4, (y - offset[1])/1e4, point[2]
+        place = self.placement.section_cm(x, y, z, repeat=False, point=point)
         for axis, (low, high) in enumerate(self._weighting_ranges_list[i]):
             value = place[axis]
             if not low <= value <= high:

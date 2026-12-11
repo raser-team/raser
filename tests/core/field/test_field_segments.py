@@ -4,6 +4,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from raser.core.current.drift import induced_charges
 from raser.core.device.geometry import OutsideSection, Placement
 from raser.core.field.devsim_field import DevsimField
 
@@ -82,3 +83,28 @@ def test_point_and_segment_queries_read_through_one_placement(tmp_path: Path) ->
         field.get_potential(13.0, 0.0, 0.5)
     with pytest.raises(OutsideSection):
         list(field.field_segments(start, (13.0, 0.0, 0.5)))
+
+
+def test_a_weighting_potential_moved_to_another_electrode_is_covered_at_the_point(
+    tmp_path: Path,
+) -> None:
+    # the section holds the electrode of the cell at x = 0..10 um; the placement
+    # holds between x = 40 and 60 um, where the electrodes 40 and 50 um along are
+    field = _field(
+        tmp_path,
+        [(x, z) for x in (0, 10) for z in (0, 2)],
+        [0, 1, 0, 1],
+    )
+    field.placement = Placement(("x", "z"), valid_um=(("x", 40.0, 60.0),))
+    field._weighting_ranges_list = [[(-100e-4, 100e-4), (0.0, 2e-4)]]
+    field.WeightingPotential = [lambda x, z: 0.5 + 40.0 * x]
+    path = np.array([(45.0, 0.0, 1.0, 0.0), (47.0, 0.0, 1.0, 1e-9)])
+
+    # 40 um along: the potential is read at x = 5 and 7 um, outside the range
+    charge = induced_charges(path, 1.0, field, 0, offset=(40.0, 0.0))
+
+    assert charge.sum() / 1.602176634e-19 == pytest.approx(40.0 * 2e-4, rel=1e-9, abs=0)
+    # a point outside is named as it is, not as moved to the electrode
+    outside = np.array([(65.0, 3.0, 1.0, 0.0), (66.0, 3.0, 1.0, 1e-9)])
+    with pytest.raises(OutsideSection, match=r"x, y, z = 65, 3, 1 um"):
+        induced_charges(outside, 1.0, field, 0, offset=(40.0, 0.0))
