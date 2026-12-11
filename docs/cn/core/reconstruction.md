@@ -366,11 +366,14 @@ $$(x_p, y_p) = \bigl(x_0+(i_x+0.5)\,p_x,\ y_0+(i_y+0.5)\,p_y\bigr), \qquad (\bar
 
 ### 绘图输出
 
-`pixel_clusters.py` 的 `draw_hitmap(table, device, path, slot=None)` 按[出图](../supports/figures.md)约定绘制像素器件单团簇击中的二维空间分布（`hitmap.png` 与 `.pdf`；传入 `slot` 时为 `hitmap_<slot>.png` 与 `.pdf`）：从事件表 `table` 筛选 `clusters == 1` 的全部事例，以线性横纵坐标 `x [μm]`（范围 `[0, device.l_x]`，共 `device.x_ele_num` 个等宽像素箱）与 `y [μm]`（范围 `[0, device.l_y]`，共 `device.y_ele_num` 个等宽像素箱）绘制二维直方图，采用 `viridis` 色表与线性色标 `Clusters`。[事件重建环节](../stages/reconstruction.md)仅在独立像素器件的二维成簇表（`"deposit"`、`"charge"`，或声明 `reconstruction.hits` 的 `"signal"`）且至少存在 1 个单团簇事例时将该图写入节点 `plots/` 目录，其余情形跳过不绘制。
+`pixel_clusters.py` 的 `draw_hitmap(table, device, path, slot=None)` 按[出图](../supports/figures.md)约定绘制像素器件单团簇击中的二维空间分布（`hitmap.png` 与 `.pdf`；传入 `slot` 时为 `hitmap_<位置>.png` 与 `.pdf`，若 `<位置>` 含大写字母或连字符等非小写单词字符，则先转为小写下划线并附加 6 位 SHA-256 哈希以避免重名）：从事件表 `table` 筛选 `clusters == 1` 的全部事例，以线性横纵坐标 `x [μm]`（范围 `[0, device.l_x]`，共 `device.x_ele_num` 个等宽像素箱）与 `y [μm]`（范围 `[0, device.l_y]`，共 `device.y_ele_num` 个等宽像素箱）绘制二维直方图，采用 `viridis` 色表与线性色标 `Clusters`。[事件重建环节](../stages/reconstruction.md)仅在独立像素器件的二维成簇表（`"deposit"`、`"charge"`，或声明 `reconstruction.hits` 的 `"signal"`）且至少存在 1 个单团簇事例时将该图写入节点 `plots/` 目录，其余情形跳过不绘制。
+
+> **规划设计（现行代码尚未实现）**：单事例波形特征图 `features_<事例号>.png`/`.pdf`（原拟由 `core/reconstruction/draw.py` 的 `draw_features` 在数字波形上升沿一段上标出基线、幅度、阈值线上的 `ToA` 及各比例 `CFD` 点，按 `reconstruction.plots` 控制）目前仅保留为规划设计，现行代码尚未实现也不设 `reconstruction.plots`。
 
 | 文件名 | 内容 | 单位 |
 | --- | --- | --- |
-| `hitmap.png`, `.pdf`（多槽位/多位置实验为 `hitmap_<槽位>.png`, `.pdf`） | 独立像素器件中 `clusters == 1` 事例的 $(\bar{x}_c, \bar{y}_c)$ 二维像素击中计数分布（线性坐标轴、线性色标） | `x [μm]`, `y [μm]`, `Clusters` |
+| `hitmap.png`, `.pdf`（多位置实验为 `hitmap_<位置>.png`, `.pdf`，含非小写字符时转小写并附 6 位哈希） | 独立像素器件中 `clusters == 1` 事例的 $(\bar{x}_c, \bar{y}_c)$ 二维像素击中计数分布（线性坐标轴、线性色标） | `x [μm]`, `y [μm]`, `Clusters` |
+| `features_<事例号>.png`, `.pdf`（规划设计，待实现） | 数字波形上升沿一段，标出基线、幅度、`ToA` 与各比例 `CFD` 点 | `Time [ns]`, `Amplitude [mV]` |
 
 `InputWaveform.data` 汇总后由 [统计分析](analysis.md) 的 `WaveformStatistics.draw` 画图：时间分辨高斯拟合图、幅度与电荷朗道拟合图、团簇大小分布图、空间重心误差图及 $\eta$ 校准图。
 

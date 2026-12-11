@@ -568,7 +568,7 @@ def _pixel_geometry(*, resistive: bool = False) -> dict:
 def _setup_pixel_device(tmp_path, monkeypatch: pytest.MonkeyPatch, device: dict) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("RASER_WORK_PATH", str(tmp_path))
-    project = tmp_path / "Pixel"
+    project = tmp_path / device.get("det_name", "Pixel")
     project.mkdir(exist_ok=True)
     (project / "device.json").write_text(json.dumps(device), encoding="utf-8")
 
@@ -739,3 +739,78 @@ def test_non_pixel_resistive_and_plain_signal_skip_hitmap(
         }
         assert reconstruction.run(kwargs, hits=hits) is None
         assert not (node / "plots").exists()
+
+
+def test_pixel_hitmap_normalizes_uppercase_and_hyphen_positions_without_collision(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    device = _pixel_geometry()
+    _setup_pixel_device(tmp_path, monkeypatch, device)
+    node = tmp_path / "node"
+    node.mkdir()
+    write_deposits(
+        node / "deposit.h5",
+        Deposits(
+            1,
+            {},
+            "any",
+            None,
+            [
+                _deposit_event(
+                    1,
+                    [
+                        ("DUT", 10.0, 20.0, 5.0, 100.0),
+                        ("dut", 10.0, 20.0, 5.0, 100.0),
+                        ("dut-1", 10.0, 20.0, 5.0, 100.0),
+                    ],
+                )
+            ],
+        ),
+    )
+    for pos in ("dut", "DUT", "dut-1"):
+        kwargs = {
+            "_node_paths": {"deposit": str(node), f"reconstruction.{pos}": str(node)},
+            "det_name": "Pixel",
+            "_files": {"device": device},
+        }
+        assert reconstruction.run(kwargs, position=pos, slot=pos, hits="deposit") is None
+    pngs = sorted(p.name for p in (node / "plots").glob("hitmap_*.png"))
+    assert len(pngs) == 3
+    assert "hitmap_dut.png" in pngs
+    assert any(name.startswith("hitmap_dut_") and name != "hitmap_dut.png" for name in pngs)
+    assert any(name.startswith("hitmap_dut_1_") for name in pngs)
+
+
+def test_strip_device_skips_hitmap(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    strip = {
+        "det_name": "Strip",
+        "l_x": 120.0,
+        "l_y": 80.0,
+        "l_z": 10.0,
+        "default_dimension": 1,
+        "bias": {"voltage": 0.0},
+        "electrodes": "strip",
+        "read_ele_num": 2,
+        "p_x": 40.0,
+    }
+    _setup_pixel_device(tmp_path, monkeypatch, strip)
+    node = tmp_path / "strip_node"
+    node.mkdir()
+    _digitized(
+        node / "digitizer.h5",
+        {1: {"left": (0.0, 1.0), "right": (0.0, 0.5)}},
+        ["left", "right"],
+        offset=-0.5 * LSB,
+    )
+    _triggered(node / "trigger.h5", [1], 1)
+    kwargs = {
+        "_node_paths": dict.fromkeys(("digitizer", "trigger", "reconstruction"), str(node)),
+        "det_name": "Strip",
+        "_files": {"device": strip},
+        "threshold": 0.0,
+        "amplitude_threshold": 0.0,
+        "fractions": FRACTIONS,
+        "edge": None,
+    }
+    assert reconstruction.run(kwargs) is None
+    assert not (node / "plots").exists()
