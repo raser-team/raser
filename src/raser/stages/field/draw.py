@@ -129,7 +129,7 @@ def mesh_of(device_name):
     had_mesh = my_d.device in devsim.get_mesh_list()
     region_blocks = []
     try:
-        DevsimMesh(my_d, {"weightfield": False, "ac-weightfield": False}).mesh_define(
+        DevsimMesh(my_d, {"weightfield": False}).mesh_define(
             write=False
         )
         regions = [

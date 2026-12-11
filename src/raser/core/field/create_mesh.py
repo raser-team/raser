@@ -155,8 +155,7 @@ class DevsimMesh:
             path = output(__file__, "default")
         else:
             path = str(create_path(Path(self.output_directory)))
-        if ( self.solve_paras["weightfield"] or self.solve_paras["ac-weightfield"]
-        ):
+        if self.solve_paras["weightfield"]:
             # its regions are dielectric: not written over the mesh of the field
             path = str(create_path(Path(path) / "weightingfield"))
         else:
@@ -231,17 +230,10 @@ class DevsimMesh:
         
         for contact in mesh["contact"] :
             devsim.add_2d_contact  (mesh=mesh_name, **contact)
-        if self.solve_paras["ac-weightfield"]:
-            print("==============================================")
-            for ac_contact in mesh["ac_contact"] :
-                devsim.add_2d_contact  (mesh=mesh_name, **ac_contact)
-            for interface in mesh["interface"]:
-                devsim.add_2d_interface(mesh=mesh_name, **interface)
         # HEMT_TRANSPORT_V1_INTERFACE
         if (
             self.device_dict.get("hemt_physics", {}).get("transport_model")
             == "drift_diffusion_v1"
-            and not self.solve_paras.get("ac-weightfield", False)
         ):
             interfaces = mesh.get("interface", [])
             if not interfaces:
@@ -356,7 +348,6 @@ class DevsimMesh:
             self.device_dict.get("hemt_physics", {}).get("transport_model")
             == "drift_diffusion_v1"
             and not self.solve_paras.get("weightfield", False)
-            and not self.solve_paras.get("ac-weightfield", False)
         ):
             doping = self.device_dict["doping"]
             validate_hemt_doping(doping)
@@ -387,8 +378,7 @@ class DevsimMesh:
         Doping
         '''
         doping = self.device_dict["doping"]
-        if ( self.solve_paras["weightfield"] or self.solve_paras["ac-weightfield"]
-        ):
+        if self.solve_paras["weightfield"]:
             # The weighting field is solved without the doping of the device.
             doping = {**doping, "Acceptors": "0", "Donors": "1"}
         if 'Acceptors_ir' in doping:
