@@ -6,7 +6,7 @@
 
 ### Current Source Injection into Device Circuit Nodes
 
-As carriers drift and multiply in the depleted layer of the device, they induce time-binned currents on the readout electrodes. In the equivalent circuit, the induced current on each readout electrode with at least one nonzero bin is represented as an independent piecewise-linear (PWL) current source connected across the corresponding node pair $(n_{\text{from},k}, n_{\text{to},k})$ of the device circuit, with a zero-current bin prepended before the first time bin so that the circuit starts from a quiescent steady state:
+As carriers drift and multiply in the depleted layer of the device, they induce time-binned currents on the readout electrodes. In the equivalent circuit, each readout electrode is represented as an independent current source connected across the corresponding node pair $(n_{\text{from},k}, n_{\text{to},k})$ of the device circuit: electrodes with at least one nonzero bin use a piecewise-linear (PWL) waveform with a zero-current bin prepended before the first time bin so that the circuit starts from a quiescent steady state, while electrodes whose bins are all zero are written as `I<k> <from> <to> DC 0`:
 
 $$t_{-1} = \frac{1}{2}\Delta t, \qquad t_m = \left(m + \frac{3}{2}\right)\Delta t \quad (m = 0, 1, \dots, n_{\text{bin}} - 1) \tag{1}$$
 
@@ -266,7 +266,7 @@ The table below lists all built-in constants and hard-coded numerical values in 
      - If `currents.shape[1] == 0`, raise `ValueError("The currents have no time bin")`;
      - If `len(electrodes) != len(currents)`, raise `ValueError("<len(currents)> currents for <len(electrodes)> electrodes")`;
      - If `sorted(electrodes) != sorted(circuit.sources)`, raise `ValueError("The currents are of the electrodes <electrodes>; the device has current sources for <sources>")`;
-     - According to Eqs. (1) and (2), emit `I<k> <source_from> <source_to> PWL(<dt/2:.9g> 0 <t_0:.9g> <i_0:.9g> ...)` for the $k$-th electrode (starting at `1`) if at least one of its bins is nonzero.
+     - According to Eqs. (1) and (2), emit the current source for the $k$-th electrode (starting at `1`): `I<k> <source_from> <source_to> PWL(<dt/2:.9g> 0 <t_0:.9g> <i_0:.9g> ...)` if at least one of its bins is nonzero, or `I<k> <source_from> <source_to> DC 0` if all bins are zero.
    - **Control block (`_transient`)**: Append `.save v(<node_1>) ...` (saving only the exported output node vectors so multi-channel netlists do not exhaust memory), `.control`, `tran <dt:.9g> <dt * (bins + 1):.9g> 0 <dt / 4:.9g>` (the output step, the stop time, the start time and the longest step), `unset wr_singlescale wr_vecnames`, `wrdata <raw> v(<node_1>) ...`, `.endc`, and `.end`. `wr_singlescale` (one time column only) and `wr_vecnames` (a line of vector names on top) are the two `ngspice` variables that change the table of `wrdata`; a user's `.spiceinit` may have set them, and they are unset here.
 
 The short-circuit current netlist `write_short_circuit_netlist` contains only the device circuit and shorting branches: its first line is `device > short`, a zero-voltage source `Vshort<k> <output> 0 0` is placed on each device output node after the current sources, and `_transient` saves and exports the branch current vectors `i(Vshort<k>)` (not called by the command-line workflow; kept for scripts and physics-contract tests).

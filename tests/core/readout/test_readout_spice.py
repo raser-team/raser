@@ -233,3 +233,29 @@ def test_a_run_keeps_only_the_outputs_it_writes(tmp_path):
 
     saved = [line for line in netlist.splitlines() if line.startswith(".save")]
     assert saved == [".save v(out1) v(out2)"]
+
+
+def test_zero_current_source_stays_addressable_by_other_elements():
+    circuit = DeviceCircuit(
+        lines=(
+            "C1 p1 0 1p",
+            "C2 p2 0 1p",
+            "C3 p3 0 1p",
+            "R12 p1 p2 500",
+            "R23 p2 p3 500",
+            "Bmonitor sense 0 V=i(I2)*1000",
+        ),
+        sources={"s1": ("0", "p1"), "s2": ("0", "p2"), "s3": ("0", "p3")},
+        outputs={"s1": "p1", "s2": "p2", "s3": "p3", "monitor": "sense"},
+    )
+    times = -0.5e-9 + (np.arange(128) + 0.5) * DT_S
+    pulse = np.where((times > 0) & (times < 0.1e-9), 1e-6, 0.0)
+    zero = np.zeros_like(pulse)
+
+    voltage = solve(
+        ON_THE_LOAD, ["s1", "s2", "s3"], DT_S, [pulse, zero, zero], circuit
+    )
+
+    assert voltage.shape == (4, 128)
+    assert np.max(np.abs(voltage[0])) > 1e-6
+    assert voltage[3] == pytest.approx(0.0, abs=1e-15)

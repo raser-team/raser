@@ -38,14 +38,15 @@ def _current_sources(electrodes, dt, currents, circuit):
         )
     lines = []
     for k, (electrode, current) in enumerate(zip(electrodes, currents), start=1):
+        source_from, source_to = circuit.sources[electrode]
         if not current.any():
+            lines.append(f"I{k} {source_from} {source_to} DC 0")
             continue
         # the bin added in front carries no current: ngspice takes the first
         # value of a source as a current that has been flowing forever
         points = f"{dt / 2:.9g} 0 " + " ".join(
             f"{t:.9g} {i:.9g}" for t, i in zip(since_start, current)
         )
-        source_from, source_to = circuit.sources[electrode]
         lines.append(f"I{k} {source_from} {source_to} PWL({points})")
     return lines
 

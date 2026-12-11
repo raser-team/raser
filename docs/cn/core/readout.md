@@ -6,7 +6,7 @@
 
 ### 电流源注入器件电路节点
 
-载流子在器件耗尽层中漂移与倍增时，在各读出电极上产生时域分箱感应电流。在等效电路中，有非零感应电流的读出电极用独立电流源表示，跨接在器件电路对应节点对 $(n_{\text{from},k}, n_{\text{to},k})$ 之间，采用分段线性（PWL）波形，并在首个时间箱前补一个零电流箱使电路从静止稳态起算：
+载流子在器件耗尽层中漂移与倍增时，在各读出电极上产生时域分箱感应电流。在等效电路中，各读出电极用独立电流源表示，跨接在器件电路对应节点对 $(n_{\text{from},k}, n_{\text{to},k})$ 之间：有非零感应电流的电极采用分段线性（PWL）波形，并在首个时间箱前补一个零电流箱使电路从静止稳态起算；全程为零的电极写成零直流电流源 `I<k> <from> <to> DC 0`：
 
 $$t_{-1} = \frac{1}{2}\Delta t, \qquad t_m = \left(m + \frac{3}{2}\right)\Delta t \quad (m = 0, 1, \dots, n_{\text{bin}} - 1) \tag{1}$$
 
@@ -266,7 +266,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
      - 若 `currents.shape[1] == 0`，抛出 `ValueError("The currents have no time bin")`；
      - 若 `len(electrodes) != len(currents)`，抛出 `ValueError("<len(currents)> currents for <len(electrodes)> electrodes")`；
      - 若 `sorted(electrodes) != sorted(circuit.sources)`，抛出 `ValueError("The currents are of the electrodes <electrodes>; the device has current sources for <sources>")`；
-     - 按式 (1)、式 (2) 为第 $k$ 个电极（从 `1` 起）在其电流至少有一箱非零时写出 `I<k> <source_from> <source_to> PWL(<dt/2:.9g> 0 <t_0:.9g> <i_0:.9g> ...)`。
+     - 按式 (1)、式 (2) 为第 $k$ 个电极（从 `1` 起）写出电流源：若电流至少有一箱非零，写出 `I<k> <source_from> <source_to> PWL(<dt/2:.9g> 0 <t_0:.9g> <i_0:.9g> ...)`；若全程为零，写出 `I<k> <source_from> <source_to> DC 0`。
    - **控制块（`_transient`）**：追加 `.save v(<node_1>) ...`（仅保存待导出的输出节点向量，避免多通道网表耗尽内存）、`.control`、`tran <dt:.9g> <dt * (bins + 1):.9g> 0 <dt / 4:.9g>`（依次为输出步长、终止时间、起始时间、最大步长）、`unset wr_singlescale wr_vecnames`、`wrdata <raw> v(<node_1>) ...`、`.endc`、`.end`。`wr_singlescale`（只写一列时间）与 `wr_vecnames`（加一行向量名）是 `ngspice` 里改变 `wrdata` 表格的两个变量，使用者的 `.spiceinit` 可能设了它们，这里取消。
 
 短路电流网表 `write_short_circuit_netlist` 只含器件电路与短路支路，首行写 `device > short`，在电流源后对每个器件输出节点接入零电压源 `Vshort<k> <output> 0 0`，并在 `_transient` 中保存和导出支路电流向量 `i(Vshort<k>)`（命令行不出短路电流，留作脚本与物理契约测试使用）。
