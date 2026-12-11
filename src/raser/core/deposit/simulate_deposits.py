@@ -106,6 +106,8 @@ def g4_configuration(
     the events to generate, `generated` or at most generated_limit.
     """
     asked(events, generated, generated_limit)
+    if "par_num" in source and "particles" in source:
+        raise ValueError("source cannot specify both 'par_num' and 'particles'")
     placed = sorted(
         {key for one in (source, *source.get("particles", ())) for key in one}
         & set(_PLACEMENT_KEYS)
@@ -154,7 +156,7 @@ def g4_configuration(
                 }
             )
         configuration["particles"] = particles
-    else:
+    elif "nuclides" not in configuration:
         configuration["par_num"] = validate_par_num(configuration.get("par_num", 1))
     configuration["recorded_events"] = None if events is None else int(events)
     configuration["total_events"] = int(generated_limit if generated is None else generated)

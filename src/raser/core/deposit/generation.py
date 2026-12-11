@@ -7,6 +7,8 @@ from typing import Any
 
 import numpy as np
 
+_UNSET = object()
+
 
 def validate_par_num(value: Any) -> int:
     """Validate that `par_num` is a positive non-boolean integer."""

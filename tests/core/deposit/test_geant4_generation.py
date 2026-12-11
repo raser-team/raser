@@ -162,3 +162,53 @@ def test_geant4_on_axis_beam_first_step_starts_on_top_face() -> None:
         assert event["y_start"][first] == pytest.approx(device.l_y / 2.0, abs=1e-6)
         assert event["z_start"][first] == pytest.approx(0.0, abs=1e-6)
         assert 0.0 < 2.0 * (event["z"][first] - event["z_start"][first]) <= 2.0 + 1e-6
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"particles": [], "par_num": 1},
+        {"particles": None, "par_num": 1},
+        {"particles": [{"par_num": 2}]},
+    ],
+)
+def test_primary_action_rejects_conflicting_keys(kwargs):
+    from raser.core.deposit.geant4.primary_generator_action import (
+        GeneralPrimaryGeneratorAction,
+    )
+
+    with pytest.raises(ValueError, match="par_num"):
+        GeneralPrimaryGeneratorAction(None, None, 0, 0, None, None, None, **kwargs)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"particles": [], "par_num": 1},
+        {"particles": None, "par_num": 1},
+        {"nuclides": {}, "par_num": 1},
+        {"particles": [{"par_num": 2}]},
+    ],
+)
+def test_action_initialization_rejects_conflicting_keys(kwargs):
+    from raser.core.deposit.geant4.action_initialization import (
+        GeneralActionInitialization,
+    )
+
+    with pytest.raises(ValueError, match="par_num"):
+        GeneralActionInitialization(*([None] * 11), **kwargs)
+
+
+@pytest.mark.parametrize(
+    "configuration",
+    [
+        {"particles": None, "par_num": 1},
+        {"nuclides": {}, "par_num": 1},
+        {"particles": [{"par_num": 2}]},
+    ],
+)
+def test_interaction_rejects_conflicting_keys(configuration):
+    from raser.core.deposit.geant4.interaction import GeneralG4Interaction
+
+    with pytest.raises(ValueError, match="par_num"):
+        GeneralG4Interaction(None, None, configuration, 0)

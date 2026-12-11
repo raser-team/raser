@@ -71,6 +71,10 @@ class GeneralG4Interaction:
                 windows [MeV], require and coincidence_window_ns, which
                 decide the events that are recorded
         """
+        if "par_num" in g4_dic and ("particles" in g4_dic or "nuclides" in g4_dic):
+            raise ValueError("par_num cannot be used with particles or nuclides")
+        if any("par_num" in one for one in (g4_dic.get("particles") or ())):
+            raise ValueError("particle entries in 'particles' cannot specify 'par_num'")
         # picture: the path, without its extension, of a png of the geometry
         # and the first `drawn` recorded events, drawn off screen during the
         # run; None or drawn 0 draws nothing

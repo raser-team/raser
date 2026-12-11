@@ -8,7 +8,7 @@ Description:  primary_generator_action.py
 import math
 
 from raser.core.deposit.geant4.g4ppyy_runtime import g4b, reseed_clhep
-from raser.core.deposit.generation import validate_par_num
+from raser.core.deposit.generation import _UNSET, validate_par_num
 from raser.core.deposit.source_pose import axis_and_plane
 from raser.core.seeding import (
     MAX_INT64,
@@ -24,10 +24,14 @@ g4b.include("G4VUserPrimaryGeneratorAction.hh")
 
 class GeneralPrimaryGeneratorAction(g4b.G4VUserPrimaryGeneratorAction):
     "My Primary Generator Action"
-    def __init__(self,par_in,par_out,par_randx,par_randy,par_type,par_energy,geant4_model,particles=None,seed=None,start_event=0,event_seed=None,observers=None,par_num=1):
+    def __init__(self,par_in,par_out,par_randx,par_randy,par_type,par_energy,geant4_model,particles=_UNSET,seed=None,start_event=0,event_seed=None,observers=None,par_num=_UNSET):
+        if particles is not _UNSET and par_num is not _UNSET:
+            raise ValueError("cannot specify both 'particles' and 'par_num'")
+        if particles is not _UNSET and particles is not None and any("par_num" in particle for particle in particles):
+            raise ValueError("particle entries in 'particles' cannot specify 'par_num'")
         super().__init__()
         self.geant4_model=geant4_model
-        self.par_num = validate_par_num(par_num)
+        self.par_num = validate_par_num(1 if par_num is _UNSET else par_num)
         # seed: the seed of the job; every event draws from
         # event_seed(seed, event.GetEventID()); event_seed replays one event
         # from that plain integer seed directly
@@ -46,9 +50,7 @@ class GeneralPrimaryGeneratorAction(g4b.G4VUserPrimaryGeneratorAction):
         # single beam configuration repeated `par_num` times per event. A
         # particle has par_in and par_out [um], par_randx and par_randy [um],
         # par_type and par_energy [MeV].
-        if particles is not None:
-            if self.par_num != 1:
-                raise ValueError("cannot specify both 'particles' and 'par_num'")
+        if particles is not _UNSET and particles is not None:
             self.shots = [self._shot(particle) for particle in particles]
         else:
             single = self._shot({

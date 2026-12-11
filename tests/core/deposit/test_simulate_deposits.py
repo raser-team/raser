@@ -398,3 +398,8 @@ def test_par_num_validation_and_conflicts() -> None:
                 "par_num": 2,
             }
         )
+
+
+def test_null_particles_conflicts_with_explicit_par_num():
+    with pytest.raises(ValueError, match="par_num"):
+        _configuration({**SOURCE, "par_num": 1, "particles": None})
