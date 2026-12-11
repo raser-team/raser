@@ -31,7 +31,7 @@ $$t_{\text{trig}} = \min\Bigl\{\, t \;:\; t \in \bigcap_{s} I_s \Bigr\},\qquad t
 
 ### 由波形定电平
 
-边沿触发的电平留空时，按所传入波形中信源通道的脉冲前样点 $\hat V_j$ 定一次电平：命令行逐作业入口 `write_triggered` 用本作业的波形各定一次；点级入口 `edge_from_digitized_files` / `write_triggered_point`（或经 `resolve_point_edge` 以 `resolved_edge` 传入）则汇合同一扫描点全部作业的脉冲前样点定一个共享电平。只用脉冲前的样点：按 `sampling_period` 取样，长度为 `pre_window`，再减去数字化器零相位砖墙带宽滤波（及带限重采样）在脉冲前的 1 ns 预振铃：
+边沿触发的电平留空时，按所传入波形中信源通道的脉冲前样点 $\hat V_j$ 定一次电平：命令行逐作业入口 `write_triggered` 用本作业的波形各定一次；点级调用由 `stages/trigger.py` 的 `triggered_point` / `resolve_point_edge` 先经 `edge_from_digitized_files` 汇合同一扫描点全部作业的脉冲前样点定一个共享电平，再以 `resolved_edge` 传给各作业的 `write_triggered`。只用脉冲前的样点：按 `sampling_period` 取样，长度为 `pre_window`，再减去数字化器零相位砖墙带宽滤波（及带限重采样）在脉冲前的 1 ns 预振铃：
 
 $$b = \frac{1}{n}\sum_j \hat V_j,\qquad s = \sqrt{\frac{1}{n-1}\sum_j (\hat V_j - b)^2},\qquad L = b \mp k s \tag{4}$$
 

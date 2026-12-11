@@ -44,14 +44,6 @@ def load_component(kind: str, selector: str | Path) -> tuple[Path, dict[str, Any
     return path, _read_json(path)
 
 
-def load_source(selector: str | Path) -> tuple[Path, dict[str, Any]]:
-    return load_component("source", selector)
-
-
-def load_laser(selector: str | Path) -> tuple[Path, dict[str, Any]]:
-    return load_component("laser", selector)
-
-
 # A Python component is run once for a path and its content: (path, sha256) -> module.
 _LOADED: dict[tuple[str, str], ModuleType] = {}
 
@@ -71,7 +63,7 @@ def load_python_component(kind: str, selector: str | Path) -> tuple[Path, Module
         module = ModuleType(f"raser_{kind}_{digest[:16]}")
         module.__file__ = str(path)
         exec(compile(source, str(path), "exec"), module.__dict__)
-        module.SHA256 = digest
+        setattr(module, "SHA256", digest)
         _LOADED[key] = module
     return path, _LOADED[key]
 

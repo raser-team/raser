@@ -1,6 +1,6 @@
 # 公共基础设施（`supports`）
 
-`src/raser/supports/` 处于 RASER 软件分层的最底层（分层边界见[架构总纲](../architecture.md)），只导入 Python 标准库和 `psutil`；出图（`figures`）另外导入 matplotlib 和 ROOT。它承接[命令行接口（`raser`）](../cli.md)传入的命令目标参数、运行环境变量、退出清理请求与异常拦截，执行工作区与项目路径解析（`paths`）、项目内输出边界检查与文件删除（`output`）、缺失依赖报告（`dependency`）、进程退出清理回调（`process`）、函数内存占用采样（`memory_decorator`）及各环节共用的出图样式与存图（[`figures`](figures.md)），把解析好的 `Path` 对象、目录与文件操作、依赖异常及内存诊断交给[实验、扫描点与种子](../lifecycle/experiments.md)、[仿真链与环节入口（`stages`）](../stages/README.md)、[器件模型（`core/device`）](../core/device.md)等上层模块，以及 `components` 和测试包 `raser_bench`、应用包 `raser_app`。
+`src/raser/supports/` 处于 RASER 软件分层的最底层（分层边界见[架构总纲](../architecture.md)），只导入 Python 标准库和 `psutil`；出图（`figures`）另外导入 matplotlib 和 ROOT。它承接[命令行接口（`raser`）](../cli.md)传入的命令目标参数、运行环境变量、退出清理请求与异常拦截，执行工作区与项目路径解析（`paths`）、项目内输出边界检查与目录创建（`output`）、缺失依赖报告（`dependency`）、进程退出清理回调（`process`）、函数内存占用采样（`memory_decorator`）及各环节共用的出图样式与存图（[`figures`](figures.md)），把解析好的 `Path` 对象、目录操作、依赖异常及内存诊断交给[实验、扫描点与种子](../lifecycle/experiments.md)、[仿真链与环节入口（`stages`）](../stages/README.md)、[器件模型（`core/device`）](../core/device.md)等上层模块，以及 `components` 和测试包 `raser_bench`、应用包 `raser_app`。
 
 ## 行为
 
@@ -25,14 +25,13 @@ component_file_path() -> src/raser/components/device/HPK-Si-PiN.json
 
 组件按类别分文件夹：`device/` 放器件，`source/` 放放射源和束流，`g4setup/` 放 Geant4 装置，`g4macro/` 放 Geant4 可视化宏，`laser/` 放激光与吸收系数表，`afe/` 放前端放大器、端接电路与线缆，`digitizer/` 放采样和量化设置，`trigger/` 放触发条件。
 
-### 项目内输出路径与文件删除保护（`output`）
+### 项目内输出路径保护（`output`）
 
-各环节与核心模块在当前项目下构造输出目录或清理旧文件时，通过 `raser.supports.output` 校验相对路径片段与删除目标。路径片段含绝对路径或 `".."`、归属者名称为空，或删除目标解析后落在 `project_root()` 之外时，操作在访问磁盘前即抛出 `ValueError` 中止：
+各环节与核心模块在当前项目下构造输出目录时，通过 `raser.supports.output` 校验相对路径片段。路径片段含绝对路径或 `".."` 时，操作在访问磁盘前即抛出 `ValueError` 中止：
 
 ```text
-owned_path("field", "nodes", "<节点号>") -> <器件 project>/field/nodes/<节点号>/
-owned_path("field", "../out")   -> ValueError: Output label must remain inside the project: ../out
-delete_file("/tmp/test.h5")     -> ValueError: File removal must remain inside the project: /tmp/test.h5
+output(__file__, "nodes", "<节点号>") -> <器件 project>/<模块工作目录>/nodes/<节点号>/
+output(__file__, "../out")            -> ValueError: Output label must remain inside the project: ../out
 ```
 
 ### 缺失依赖捕获与提示（`dependency`）
@@ -120,7 +119,7 @@ Memory increase: RSS = 1.50 MB, VMS = 0.00 MB
 1. **组装并去重搜索根目录（`component_roots(extra_roots=None)`）**：
    - 按从高到低的固定顺序收集四层目录到列表 `roots`：
      1. `project_path("components")`：当前项目的 `components/` 目录；
-     2. `_as_path_list(extra_roots)`：`extra_roots` 为 `None` 时取 `[]`，为单个 `str | os.PathLike` 时取 `[Path(extra_roots)]`，为列表时逐项转为 `Path`；测试类与应用类分别在与 `raser` 平级的 `raser_bench`（`src/raser_bench/`）和 `raser_app`（`src/raser_app/`）包里，调用 `app_component_roots(app_name, *app_names)` 时，会将一个或多个测试或应用的 `app_component_root(name)`（按各自包的根目录定位，即 `<包根>/<名字>/components`）作为 `extra_roots` 传给 `component_roots()`；
+     2. `_as_path_list(extra_roots)`：`extra_roots` 为 `None` 时取 `[]`，为单个 `str | os.PathLike` 时取 `[Path(extra_roots)]`，为列表时逐项转为 `Path`；测试类与应用类分别在与 `raser` 平级的 `raser_bench`（`src/raser_bench/`）和 `raser_app`（`src/raser_app/`）包里，可通过 `app_component_root(name)`（按各自包的根目录定位，即 `<包根>/<名字>/components`）将测试或应用的组件目录作为 `extra_roots` 传给 `component_roots()`；
      3. `os.environ.get("RASER_COMPONENT_PATH", "")`：按 `os.pathsep`（Linux 与 macOS 上为 `:`，Windows 上为 `;`）切分，过滤掉空字符串片段后逐项转为 `Path(path)`；
      4. `DEFAULT_COMPONENT_ROOT`：包内置的 `PACKAGE_ROOT / "components"`。
    - 遍历 `roots`，以字符串 `key = str(root)` 在集合 `seen` 中去重，保留首次出现的位置，返回 `deduped`（`list[Path]`）。
@@ -147,7 +146,7 @@ Memory increase: RSS = 1.50 MB, VMS = 0.00 MB
 
 ### 模块工作路径与项目内输出边界保护
 
-`paths.py` 与 `output.py` 按以下步骤推导模块工作目录并约束目录创建与文件删除：
+`paths.py` 与 `output.py` 按以下步骤推导模块工作目录并约束目录创建：
 
 1. **计算模块工作目录名与路径（`module_work_name(current_file_path)`、`module_work_path(current_file_path, *labels)`）**：
    - 将 `current_file_path` 解析为绝对路径 `path = Path(current_file_path).resolve()`；
@@ -156,17 +155,9 @@ Memory increase: RSS = 1.50 MB, VMS = 0.00 MB
    - 若文件不在上述三个包的根目录之下，返回文件名词干 `path.stem`；
    - `module_work_path(current_file_path, *labels)` 返回 `project_path(module_work_name(current_file_path), *labels)`。
 2. **校验项目内相对路径片段（`_relative_parts(parts)`）**：将各段转为字符串元组 `values = tuple(str(part) for part in parts)`，对每一项令 `path = Path(value)`。若 `path.is_absolute()` 为真或 `".." in path.parts`，抛出 `ValueError: Output label must remain inside the project: <value>`。原因是输出路径必须留在项目目录之内，应改用项目内的相对路径片段。校验全部通过后返回 `values`。
-3. **构造带归属者的项目内路径（`owned_path(owner, *parts)`）**：
-   - 调用 `labels = _relative_parts((owner, *parts))` 校验 `owner` 与 `*parts` 中的每一段（含绝对路径或 `".."` 时按第 2 步抛出 `ValueError`）；
-   - 检查 `if not owner`：若 `owner` 为空字符串，抛出 `ValueError: Output owner must be named`，原因是输出目录必须明确归属者，应传入非空的模块名或环节名；
-   - 返回 `project_root().joinpath(*labels)`。
-4. **创建目录与兼容模块输出目录（`create_path(path)`、`output(current_file_path, *label)`）**：
+3. **创建目录与兼容模块输出目录（`create_path(path)`、`output(current_file_path, *label)`）**：
    - `create_path(path)` 对 `destination = Path(path)` 执行 `destination.mkdir(parents=True, exist_ok=True)`，按需创建目标目录及所有缺失的父目录，并返回 `destination`（`Path`）；
    - `output(current_file_path, *label)` 先调用 `_relative_parts(label)` 校验所有子目录标签（若含绝对路径或 `".."`，同样抛出 `ValueError: Output label must remain inside the project: <value>`，改为合法的相对子目录标签即可），再按 `path = module_work_path(current_file_path, *_relative_parts(label))` 生成路径，调用 `create_path(path)` 确保目录存在，最后返回解析后的绝对路径字符串 `str(path.resolve())`。
-5. **受边界保护的单文件删除（`delete_file(path)`）**：
-   - 将目标路径与当前项目根目录分别解析为 `target = Path(path).resolve()` 和 `project_root().resolve()`，调用 `target.relative_to(project_root().resolve())` 校验包含关系；
-   - 若抛出 `ValueError`（解析后的目标位于项目根目录之外），捕获并抛出 `ValueError: File removal must remain inside the project: <target>`；原因是该函数只删除项目根目录内的文件，核对文件路径或确认 `RASER_PROJECT_PATH` 指向正确项目即可；
-   - 若目标位于项目根目录之内且 `target.exists()` 为真，调用 `target.unlink()` 删除该文件。
 
 ### 缺失依赖报告、进程退出清理与内存采样
 
@@ -209,8 +200,8 @@ Memory increase: RSS = 1.50 MB, VMS = 0.00 MB
 
 ### 源文件分工
 
-- `src/raser/supports/paths.py`：定义 `PACKAGE_ROOT`、`REPO_ROOT`、`DEFAULT_COMPONENT_ROOT`；实现源码树判定（`source_tree`）、工作区与项目根目录解析（`default_work_root`、`work_root`、`project_root`、`project_path`、`infer_project_root`，按名字找 project 的 `examples_root`、`named_projects`、`project_of`）、命令所在目录（`calling_folder`）、环境变量上下文管理器（`project_root_context`、`fixed_calling_folder`、`_environment`）、组件与测试、应用包内文件路径定位（`component_roots`、`app_component_root`、`app_component_roots`、`app_file_path`、`component_candidates`、`component_path`、`optional_component_path`、`component_file_path`）以及模块工作目录推导（`module_work_name`、`module_work_path`）。
-- `src/raser/supports/output.py`：实现项目内相对路径片段校验（`_relative_parts`）、带归属者的项目内路径构造（`owned_path`）、兼容旧调用的模块输出目录创建（`output`）、按需目录创建（`create_path`）以及限制在项目根目录之内的单文件删除（`delete_file`）。
+- `src/raser/supports/paths.py`：定义 `PACKAGE_ROOT`、`REPO_ROOT`、`DEFAULT_COMPONENT_ROOT`；实现源码树判定（`source_tree`）、工作区与项目根目录解析（`default_work_root`、`work_root`、`project_root`、`project_path`、`infer_project_root`，按名字找 project 的 `examples_root`、`named_projects`、`project_of`）、命令所在目录（`calling_folder`）、环境变量上下文管理器（`project_root_context`、`fixed_calling_folder`、`_environment`）、组件与测试、应用包内文件路径定位（`component_roots`、`app_component_root`、`app_file_path`、`component_candidates`、`component_path`、`optional_component_path`、`component_file_path`）以及模块工作目录推导（`module_work_name`、`module_work_path`）。
+- `src/raser/supports/output.py`：实现项目内相对路径片段校验（`_relative_parts`）、兼容旧调用的模块输出目录创建（`output`）以及按需目录创建（`create_path`）。
 - `src/raser/supports/dependency.py`：定义缺失依赖异常 `MissingDependency`，以及 PyROOT 模块名集合 `ROOT_MODULES` 和预构造异常实例 `ROOT_MISSING`。
 - `src/raser/supports/process.py`：维护模块级清理回调列表 `_callbacks`，提供去重注册函数 `at_process_end` 和后进先出清理函数 `close`。
 - `src/raser/supports/memory_decorator.py`：提供函数装饰器 `memory_decorator`，通过 `psutil.Process().memory_info()` 在函数执行前后采样并打印进程的 `RSS` 与 `VMS`。
@@ -242,9 +233,9 @@ Memory increase: RSS = 1.50 MB, VMS = 0.00 MB
 
 ### 读写与检查的文件及目录
 
-`supports` 为各环节与命令检查、创建或删除以下路径：
+`supports` 为各环节与命令检查或创建以下路径：
 
 - **`<REPO_ROOT>/pyproject.toml`**：由 `source_tree()` 通过 `.is_file()` 只读检查是否存在，配合 `PACKAGE_ROOT.parent.name == "src"` 判定当前是否运行于源码树中（TOML 文本文件）。
 - **组件候选文件 `<component_root>/<kind>/<name><suffix>`**：由 `component_path()`、`optional_component_path()` 与 `component_file_path()` 按 `<project_root>/components/`、`extra_roots`、`RASER_COMPONENT_PATH`、`<PACKAGE_ROOT>/components/` 的顺序检查 `.exists()` 或 `.is_file()` 并返回 `Path`（`suffix` 默认为 `".json"`），文件内容与字段单位由调用方环节或组件模块解析。
 - **测试类与应用类的包内文件 `<包根>/<名字>/<filename>`**：由 `app_file_path()` 按 `raser_bench`（`src/raser_bench/`）或 `raser_app`（`src/raser_app/`）各自包的根目录检查 `.exists()` 并返回 `Path`，供测试或应用读取各自目录下的内置配置或数据文件。
-- **项目内输出目录 `<project_root>/<owner>/<parts...>` 与 `<project_root>/<module_work_name>/<label...>`**：由 `owned_path()`、`module_work_path()` 构造路径，`create_path()` 与 `output()` 调用 `mkdir(parents=True, exist_ok=True)` 创建目录；项目根目录内的单文件 `<project_root>/<相对路径>` 由 `delete_file()` 校验归属后调用 `unlink()` 删除。
+- **项目内输出目录 `<project_root>/<module_work_name>/<label...>`**：由 `module_work_path()` 构造路径，`create_path()` 与 `output()` 调用 `mkdir(parents=True, exist_ok=True)` 创建目录。

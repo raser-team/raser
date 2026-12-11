@@ -9,11 +9,11 @@ import pytest
 from raser.cli.raser import main
 
 from raser.supports.output import create_path
-from raser.supports.output import delete_file
-from raser.supports.output import owned_path
+from raser.supports.output import output
 from raser.supports.memory_decorator import memory_decorator
 from raser.supports.paths import component_file_path
 from raser.supports.paths import infer_project_root
+from raser.supports.paths import project_path
 from raser.supports.paths import project_root
 from raser.supports.paths import project_root_context
 
@@ -37,26 +37,23 @@ def test_project_context_and_component_lookup_use_the_active_project(
     assert "RASER_PROJECT_PATH" not in __import__("os").environ
 
 
-def test_output_paths_remain_under_the_declared_owner(
+def test_output_paths_remain_under_the_active_project(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
-    artifact = owned_path("signal", "run-1", "batch")
+    artifact = project_path("signal", "run-1", "batch")
     assert artifact == tmp_path / "signal" / "run-1" / "batch"
     assert create_path(artifact).is_dir()
 
-    marker = artifact / "marker"
-    marker.write_text("value", encoding="utf-8")
-    delete_file(marker)
-    assert not marker.exists()
+    module_dir = Path(output(__file__, "run-1", "batch"))
+    assert module_dir == (tmp_path / "test_paths_output" / "run-1" / "batch").resolve()
+    assert module_dir.is_dir()
 
     with pytest.raises(ValueError, match="inside the project"):
-        owned_path("signal", "../outside")
+        output(__file__, "../outside")
     with pytest.raises(ValueError, match="inside the project"):
-        owned_path("signal", "/outside")
-    with pytest.raises(ValueError, match="removal must remain inside"):
-        delete_file(tmp_path.parent / "outside")
+        output(__file__, "/outside")
 
 
 def test_memory_diagnostic_preserves_the_wrapped_result(

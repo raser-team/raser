@@ -20,9 +20,9 @@ from raser.core.trigger.level import level_from_waveforms, samples_before_pulse
 from raser.core.trigger import job
 from raser.core.trigger.draw import amplitude
 from raser.core.trigger.job import (
+    edge_from_digitized_files,
     read_triggered,
     write_triggered,
-    write_triggered_point,
 )
 
 
@@ -1004,10 +1004,13 @@ def test_a_scan_point_triggers_every_job_with_one_level(tmp_path):
         paths.append(path)
     outputs = [tmp_path / f"trigger{index}.h5" for index in range(len(paths))]
     plot_paths = [tmp_path / f"plots{index}" for index in range(len(paths))]
+    condition = _from({"mode": "edge", "source": "CH1"})
 
-    resolved, used = write_triggered_point(
-        paths, outputs, _from({"mode": "edge", "source": "CH1"}), plot_paths
-    )
+    resolved, used = edge_from_digitized_files(paths, condition.conditions[0])
+    for path, output, plot_dir in zip(paths, outputs, plot_paths, strict=True):
+        write_triggered(
+            path, output, condition, plot_dir, resolved_edge=(resolved, used)
+        )
 
     expected, _, _ = level_from_waveforms(_pooled_before(paths), "falling")
     assert resolved.channel == "CH1"
@@ -1025,11 +1028,9 @@ def test_a_point_refuses_files_of_different_pulse_edges_and_kinds(tmp_path):
     _write(first, [[1.0, -1.0]])
     _store(second, _waves(2, -0.020, seed=13), "rising")
     with pytest.raises(ValueError, match="pulse_edge"):
-        write_triggered_point(
+        edge_from_digitized_files(
             [first, second],
-            [tmp_path / "a.h5", tmp_path / "b.h5"],
-            _from({"mode": "edge", "source": "CH1"}),
-            [tmp_path / "plots_a", tmp_path / "plots_b"],
+            _from({"mode": "edge", "source": "CH1"}).conditions[0],
         )
 
 
@@ -1060,11 +1061,9 @@ def test_edge_from_digitized_files_rejects_mismatched_source_electrode_names(tmp
     _write(first, [[1.0, -1.0]], electrodes=["a"], file_electrodes=["a"])
     _write(second, [[1.0, -1.0]], electrodes=["b"], file_electrodes=["b"])
     with pytest.raises(ValueError, match="source electrode name differs"):
-        write_triggered_point(
+        edge_from_digitized_files(
             [first, second],
-            [tmp_path / "t0.h5", tmp_path / "t1.h5"],
-            _from({"mode": "edge", "source": "CH1"}),
-            [tmp_path / "p0", tmp_path / "p1"],
+            _from({"mode": "edge", "source": "CH1"}).conditions[0],
         )
 
 

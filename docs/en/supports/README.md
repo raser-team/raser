@@ -1,6 +1,6 @@
 # Common Infrastructure (`supports`)
 
-`src/raser/supports/` sits at the bottom layer of the RASER software hierarchy (see [Architecture Overview](../architecture.md) for layer boundaries) and imports only the Python standard library and `psutil`; plotting (`figures`) additionally imports matplotlib and ROOT. It handles command target arguments, runtime environment variables, exit cleanup requests, and exception interception passed from [Command-Line Interface (`raser`)](../cli.md); performs workspace and project path resolution (`paths`), in-project output boundary checks and file deletion (`output`), missing-dependency reporting (`dependency`), process-exit cleanup callbacks (`process`), function memory-usage sampling (`memory_decorator`), and shared figure styling and saving across stages ([`figures`](figures.md)); and supplies resolved `Path` objects, directory and file operations, dependency exceptions, and memory diagnostics to upper layers such as [Experiments, Scan Points, and Seeds](../lifecycle/experiments.md), [Simulation Chain and Stage Entry Points (`stages`)](../stages/README.md), and [Device Model (`core/device`)](../core/device.md), as well as `components`, the benchmark package `raser_bench`, and the application package `raser_app`.
+`src/raser/supports/` sits at the bottom layer of the RASER software hierarchy (see [Architecture Overview](../architecture.md) for layer boundaries) and imports only the Python standard library and `psutil`; plotting (`figures`) additionally imports matplotlib and ROOT. It handles command target arguments, runtime environment variables, exit cleanup requests, and exception interception passed from [Command-Line Interface (`raser`)](../cli.md); performs workspace and project path resolution (`paths`), in-project output boundary checks and directory creation (`output`), missing-dependency reporting (`dependency`), process-exit cleanup callbacks (`process`), function memory-usage sampling (`memory_decorator`), and shared figure styling and saving across stages ([`figures`](figures.md)); and supplies resolved `Path` objects, directory operations, dependency exceptions, and memory diagnostics to upper layers such as [Experiments, Scan Points, and Seeds](../lifecycle/experiments.md), [Simulation Chain and Stage Entry Points (`stages`)](../stages/README.md), and [Device Model (`core/device`)](../core/device.md), as well as `components`, the benchmark package `raser_bench`, and the application package `raser_app`.
 
 ## Behavior
 
@@ -25,14 +25,13 @@ component_file_path() -> src/raser/components/device/HPK-Si-PiN.json
 
 Components are grouped into folders by kind: `device/` holds devices, `source/` holds radioactive sources and beams, `g4setup/` holds Geant4 setups, `g4macro/` holds Geant4 visualization macros, `laser/` holds lasers and absorption tables, `afe/` holds front-end amplifiers, termination circuits, and cables, `digitizer/` holds sampling and quantization settings, and `trigger/` holds trigger conditions.
 
-### In-Project Output Paths and File Deletion Protection (`output`)
+### In-Project Output Path Protection (`output`)
 
-When stages and core modules construct output directories or remove old files under the active project, they validate relative path segments and deletion targets through `raser.supports.output`. If a path segment is an absolute path or contains `".."`, if the owner name is empty, or if a resolved deletion target lies outside `project_root()`, the operation aborts with `ValueError` before touching disk:
+When stages and core modules construct output directories under the active project, they validate relative path segments through `raser.supports.output`. If a path segment is an absolute path or contains `".."`, the operation aborts with `ValueError` before touching disk:
 
 ```text
-owned_path("field", "nodes", "<node_id>") -> <device_project>/field/nodes/<node_id>/
-owned_path("field", "../out")    -> ValueError: Output label must remain inside the project: ../out
-delete_file("/tmp/test.h5")      -> ValueError: File removal must remain inside the project: /tmp/test.h5
+output(__file__, "nodes", "<node_id>") -> <device_project>/<module_work_dir>/nodes/<node_id>/
+output(__file__, "../out")             -> ValueError: Output label must remain inside the project: ../out
 ```
 
 ### Missing Dependency Catching and Reporting (`dependency`)
@@ -120,7 +119,7 @@ Component files and packaged files of benchmark and application classes are loca
 1. **Assembling and deduplicating search root directories (`component_roots(extra_roots=None)`)**:
    - Collects four tiers of directories into list `roots` in fixed order from highest to lowest priority:
      1. `project_path("components")`: the `components/` directory of the active project;
-     2. `_as_path_list(extra_roots)`: `[]` when `extra_roots` is `None`, `[Path(extra_roots)]` for a single `str | os.PathLike`, or item-by-item `Path` conversion for a list; benchmark and application classes live in the sibling packages `raser_bench` (`src/raser_bench/`) and `raser_app` (`src/raser_app/`) alongside `raser`, and calling `app_component_roots(app_name, *app_names)` passes one or more benchmarks' or apps' `app_component_root(name)` (resolved from each package's own root, i.e., `<package_root>/<name>/components`) as `extra_roots` to `component_roots()`;
+     2. `_as_path_list(extra_roots)`: `[]` when `extra_roots` is `None`, `[Path(extra_roots)]` for a single `str | os.PathLike`, or item-by-item `Path` conversion for a list; benchmark and application classes live in the sibling packages `raser_bench` (`src/raser_bench/`) and `raser_app` (`src/raser_app/`) alongside `raser`, and `app_component_root(name)` (resolved from each package's own root, i.e., `<package_root>/<name>/components`) can be passed in `extra_roots` to `component_roots()`;
      3. `os.environ.get("RASER_COMPONENT_PATH", "")`: split by `os.pathsep` (`:` on Linux and macOS, `;` on Windows), dropping empty string segments and converting each remaining entry to `Path(path)`;
      4. `DEFAULT_COMPONENT_ROOT`: the package's built-in `PACKAGE_ROOT / "components"`.
    - Iterates over `roots`, deduplicating by string `key = str(root)` in set `seen` while preserving first appearance, and returns `deduped` (`list[Path]`).
@@ -147,7 +146,7 @@ Component files and packaged files of benchmark and application classes are loca
 
 ### Module Work Paths and In-Project Output Boundary Protection
 
-`paths.py` and `output.py` derive module work directories and enforce directory-creation and file-deletion boundaries in the following steps:
+`paths.py` and `output.py` derive module work directories and enforce directory-creation boundaries in the following steps:
 
 1. **Computing module work directory name and path (`module_work_name(current_file_path)`, `module_work_path(current_file_path, *labels)`)**:
    - Resolves `current_file_path` to an absolute path `path = Path(current_file_path).resolve()`;
@@ -156,17 +155,9 @@ Component files and packaged files of benchmark and application classes are loca
    - If the file does not lie under any of the three package roots above, returns the filename stem `path.stem`;
    - `module_work_path(current_file_path, *labels)` returns `project_path(module_work_name(current_file_path), *labels)`.
 2. **Validating in-project relative path segments (`_relative_parts(parts)`)**: Converts each segment into string tuple `values = tuple(str(part) for part in parts)` and sets `path = Path(value)` for each entry. If `path.is_absolute()` is true or `".." in path.parts`, raises `ValueError: Output label must remain inside the project: <value>`. Output paths must stay within the project directory, so relative path segments inside the project must be used. Returns `values` once all checks pass.
-3. **Constructing an owned in-project path (`owned_path(owner, *parts)`)**:
-   - Calls `labels = _relative_parts((owner, *parts))` to validate `owner` and every segment in `*parts` (raising `ValueError` as in step 2 if any segment is absolute or contains `".."`);
-   - Checks `if not owner`: if `owner` is an empty string, raises `ValueError: Output owner must be named`, because every output directory must name a non-empty module or stage owner;
-   - Returns `project_root().joinpath(*labels)`.
-4. **Creating directories and legacy module output directories (`create_path(path)`, `output(current_file_path, *label)`)**:
+3. **Creating directories and legacy module output directories (`create_path(path)`, `output(current_file_path, *label)`)**:
    - `create_path(path)` calls `destination.mkdir(parents=True, exist_ok=True)` on `destination = Path(path)`, creating the target directory and any missing parent directories as needed, and returns `destination` (`Path`);
    - `output(current_file_path, *label)` first validates all subdirectory labels via `_relative_parts(label)` (likewise raising `ValueError: Output label must remain inside the project: <value>` if any is absolute or contains `".."`, resolved by passing valid relative subdirectory labels), constructs `path = module_work_path(current_file_path, *_relative_parts(label))`, ensures the directory exists with `create_path(path)`, and returns the resolved absolute path string `str(path.resolve())`.
-5. **Boundary-protected single-file deletion (`delete_file(path)`)**:
-   - Resolves the target path and active project root as `target = Path(path).resolve()` and `project_root().resolve()`, and verifies containment via `target.relative_to(project_root().resolve())`;
-   - If `ValueError` is raised (the resolved target lies outside the project root), catches it and raises `ValueError: File removal must remain inside the project: <target>`; this function deletes only files inside the project root, so verify the file path or confirm `RASER_PROJECT_PATH` points to the intended project;
-   - If the target lies inside the project root and `target.exists()` is true, calls `target.unlink()` to remove the file.
 
 ### Missing Dependency Reporting, Process-Exit Cleanup, and Memory Sampling
 
@@ -209,8 +200,8 @@ Component files and packaged files of benchmark and application classes are loca
 
 ### Source File Responsibilities
 
-- `src/raser/supports/paths.py`: defines `PACKAGE_ROOT`, `REPO_ROOT`, and `DEFAULT_COMPONENT_ROOT`; implements source tree detection (`source_tree`), workspace and project root resolution (`default_work_root`, `work_root`, `project_root`, `project_path`, `infer_project_root`, and `examples_root`, `named_projects`, `project_of`, which find a project by its name), the folder the command is given in (`calling_folder`), environment-variable context management (`project_root_context`, `fixed_calling_folder`, `_environment`), component and benchmark/app packaged file lookup (`component_roots`, `app_component_root`, `app_component_roots`, `app_file_path`, `component_candidates`, `component_path`, `optional_component_path`, `component_file_path`), and module work directory derivation (`module_work_name`, `module_work_path`).
-- `src/raser/supports/output.py`: implements in-project relative path segment validation (`_relative_parts`), owned in-project path construction (`owned_path`), backward-compatible module output directory creation (`output`), on-demand directory creation (`create_path`), and project-root-bounded single-file deletion (`delete_file`).
+- `src/raser/supports/paths.py`: defines `PACKAGE_ROOT`, `REPO_ROOT`, and `DEFAULT_COMPONENT_ROOT`; implements source tree detection (`source_tree`), workspace and project root resolution (`default_work_root`, `work_root`, `project_root`, `project_path`, `infer_project_root`, and `examples_root`, `named_projects`, `project_of`, which find a project by its name), the folder the command is given in (`calling_folder`), environment-variable context management (`project_root_context`, `fixed_calling_folder`, `_environment`), component and benchmark/app packaged file lookup (`component_roots`, `app_component_root`, `app_file_path`, `component_candidates`, `component_path`, `optional_component_path`, `component_file_path`), and module work directory derivation (`module_work_name`, `module_work_path`).
+- `src/raser/supports/output.py`: implements in-project relative path segment validation (`_relative_parts`), backward-compatible module output directory creation (`output`), and on-demand directory creation (`create_path`).
 - `src/raser/supports/dependency.py`: defines the missing-dependency exception `MissingDependency`, the PyROOT module name set `ROOT_MODULES`, and the preconstructed exception instance `ROOT_MISSING`.
 - `src/raser/supports/process.py`: maintains the module-level cleanup callback list `_callbacks`, providing deduplicated registration `at_process_end` and LIFO cleanup `close`.
 - `src/raser/supports/memory_decorator.py`: provides the function decorator `memory_decorator`, sampling and printing process `RSS` and `VMS` before and after function execution via `psutil.Process().memory_info()`.
@@ -242,9 +233,9 @@ The only three environment variables users can set are listed in the table below
 
 ### Files and Directories Read, Written, and Checked
 
-`supports` checks, creates, or deletes the following paths for stages and commands:
+`supports` checks or creates the following paths for stages and commands:
 
 - **`<REPO_ROOT>/pyproject.toml`**: checked read-only for existence via `.is_file()` by `source_tree()`, paired with `PACKAGE_ROOT.parent.name == "src"` to determine whether RASER is running from a source tree (TOML text file).
 - **Component candidate files `<component_root>/<kind>/<name><suffix>`**: checked via `.exists()` or `.is_file()` by `component_path()`, `optional_component_path()`, and `component_file_path()` in order `<project_root>/components/`, `extra_roots`, `RASER_COMPONENT_PATH`, `<PACKAGE_ROOT>/components/`, returning `Path` (`suffix` defaults to `".json"`); file contents and field units are parsed by the calling stage or component module.
 - **Packaged files of benchmark and application classes `<package_root>/<name>/<filename>`**: checked via `.exists()` by `app_file_path()` against each package's own root directory in `raser_bench` (`src/raser_bench/`) or `raser_app` (`src/raser_app/`), returning `Path` for benchmarks or apps to read built-in configuration or data files under their respective directories.
-- **In-project output directories `<project_root>/<owner>/<parts...>` and `<project_root>/<module_work_name>/<label...>`**: constructed by `owned_path()` and `module_work_path()`, and created via `mkdir(parents=True, exist_ok=True)` by `create_path()` and `output()`; single files `<project_root>/<relative_path>` inside the project root are validated for containment and deleted via `unlink()` by `delete_file()`.
+- **In-project output directories `<project_root>/<module_work_name>/<label...>`**: constructed by `module_work_path()`, and created via `mkdir(parents=True, exist_ok=True)` by `create_path()` and `output()`.

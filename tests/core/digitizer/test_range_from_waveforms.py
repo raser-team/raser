@@ -10,7 +10,6 @@ from raser.core.digitizer.digital_waveforms import read_digitized
 from raser.core.digitizer.job import (
     range_from_readout_files,
     write_digitized,
-    write_digitized_point,
 )
 from raser.core.digitizer.quantize import quantize
 from raser.core.digitizer.range_from_waveforms import range_from_waveforms
@@ -211,23 +210,28 @@ def test_range_from_waveforms_refuses_bad_bounds(maxima, minima, bits, message):
         range_from_waveforms(maxima, minima, bits)
 
 
-def test_a_scan_point_writes_one_range_into_every_job(tmp_path, capsys):
+def test_a_scan_point_writes_one_range_into_every_job(tmp_path):
     settings = _settings()
     first = _readout(tmp_path / "first.h5", PEAKS[:6])
     second = _readout(tmp_path / "second.h5", PEAKS[6:])
-    resolved = range_from_readout_files([first, second], settings, [SEED, SEED + 1])
+    seeds = [SEED, SEED + 1]
+    resolved = range_from_readout_files([first, second], settings, seeds)
     outputs = [tmp_path / "first_digitized.h5", tmp_path / "second_digitized.h5"]
 
-    write_digitized_point(
-        [first, second],
-        outputs,
-        settings,
-        "test",
-        [SEED, SEED + 1],
-        0,
-        [None, None],
-        lambda event: [],
-    )
+    for readout_path, digitizer_path, seed in zip(
+        [first, second], outputs, seeds, strict=True
+    ):
+        write_digitized(
+            readout_path,
+            digitizer_path,
+            settings,
+            "test",
+            seed,
+            0,
+            None,
+            lambda event: [],
+            resolved_range=resolved,
+        )
 
     records = [read_digitized(path) for path in outputs]
     codes = 1 << settings.bits
@@ -238,7 +242,6 @@ def test_a_scan_point_writes_one_range_into_every_job(tmp_path, capsys):
         assert record.range_beyond == resolved.beyond
     assert records[0].lsb_V == records[1].lsb_V
     assert records[0].offset_V == records[1].offset_V
-    assert "the scan point: range from the waveforms" in capsys.readouterr().out
 
 
 def test_a_scan_point_refuses_bad_inputs(tmp_path):
@@ -266,18 +269,15 @@ def test_a_scan_point_refuses_bad_inputs(tmp_path):
             lambda event: [],
             resolved_range=resolved,
         )
-    assert (
-        write_digitized_point(
-            [path],
-            [tmp_path / "ideal_pt.h5"],
-            ideal,
-            "ideal",
-            [0],
-            0,
-            [None],
-            lambda event: [],
-        )
-        is None
+    write_digitized(
+        path,
+        tmp_path / "ideal_pt.h5",
+        ideal,
+        "ideal",
+        0,
+        0,
+        None,
+        lambda event: [],
     )
     assert read_digitized(tmp_path / "ideal_pt.h5").ideal is True
 
