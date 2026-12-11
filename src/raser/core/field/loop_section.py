@@ -21,7 +21,7 @@ from .create_parameter import delete_init
 from .physics_irradiation import irradiation_defects, project_hurkx_field, set_fluence
 from raser.supports.memory_decorator import memory_decorator
 
-# The smallest step in fluence, as a fraction of the target fluence.
+# The smallest continuation step, as a fraction of the target.
 SMALLEST_FLUX_STEP = 1e-7
 
 # Time steps [s] for relaxing the carriers before retrying a failed DC solve.
@@ -76,8 +76,8 @@ def check_balance(device, v):
         )
 
 
-def raise_fluence(target, first_share, increase, decrease, solve, restore):
-    """Raise the fluence from 0 to `target` [cm^-2] in steps.
+def raise_fluence(target, first_share, increase, decrease, solve, restore, *, background=False):
+    """Raise fluence [cm^-2], or the dimensionless defect scale, from 0 to `target`.
 
     The first step is `target * first_share`. A step that `solve(flux)` solves
     (returns True) is kept and the next step is `increase` times larger; the
@@ -85,7 +85,7 @@ def raise_fluence(target, first_share, increase, decrease, solve, restore):
     False) is undone by `restore()` and tried again with `decrease` times the
     failed step. A step below `SMALLEST_FLUX_STEP * target` raises RuntimeError.
 
-    Returns the list of fluences [cm^-2] that were solved, in order.
+    Returns the accepted fluences or scales, in order.
     """
     reached = 0.0
     step = target * first_share
@@ -100,6 +100,8 @@ def raise_fluence(target, first_share, increase, decrease, solve, restore):
             restore()
             step = (trial - reached) * decrease
             if step < SMALLEST_FLUX_STEP * target:
+                if background:
+                    raise RuntimeError(f"Defect scale step too small: stopped at {reached:.6g} of the target {target:.6g}")
                 raise RuntimeError(
                     "Fluence step too small: stopped at {:.6g} cm^-2 of the target {:.6g} cm^-2".format(reached, target)
                 )
@@ -142,38 +144,53 @@ class loop_section:
         self.electrons = []
         self.holes = []
 
-    def _raise_initial_fluence(self, irradiation_model, irradiation_flux):
-        """Raise the fluence of the initial solution from 0 to `irradiation_flux` [cm^-2]."""
-        defects = irradiation_defects(self.device, self.region, irradiation_model)
+    def _raise_initial_fluence(self, defects, irradiation_flux, *, background):
+        """Load trap concentrations from zero at 0 V using converged DC steps."""
+        target = 1.0 if background else irradiation_flux
+        quantity = "defect scale" if background else "fluence"
+        unit = "" if background else " cm^-2"
         names = ("Potential", "Electrons", "Holes")
         kept = {}
+        reached = 0.0
 
         def keep():
             for name in names:
                 kept[name] = np.array(devsim.get_node_model_values(device=self.device, region=self.region, name=name))
 
-        def solve(flux):
-            set_fluence(self.device, self.region, defects, flux)
+        def apply(trial):
+            if background:
+                set_fluence(self.device, self.region, defects, irradiation_flux, scale=trial)
+            else:
+                set_fluence(self.device, self.region, defects, trial)
+
+        def restore():
+            apply(reached)
+            for name in names:
+                devsim.set_node_values(device=self.device, region=self.region, name=name, values=list(kept[name]))
+            if self.hurkx:
+                project_hurkx_field(self.device, self.region)
+
+        def solve(trial):
+            nonlocal reached
             try:
+                apply(trial)
                 devsim.solve(type="dc", absolute_error=self.paras['absolute_error_Initial'], relative_error=self.paras['relative_error_Initial'], maximum_iterations=self.paras['maximum_iterations_Initial'],)
             except devsim.error as error:
                 if "Convergence failure" in str(error):
                     return False
+                restore()
                 raise RuntimeError(
-                    f"the initial solve of the drift-diffusion equations at a fluence of {flux:.3g} cm^-2 "
+                    f"the initial solve of the drift-diffusion equations at {quantity} {trial:.3g}{unit} "
                     f"{NOT_RETRIED}: {error}. {LOOK_AT}"
                 ) from error
             keep()
-            print(f"{self.device}: the initial solution at a fluence of {flux:.3g} cm^-2 of {irradiation_flux:.3g}")
+            reached = trial
+            print(f"{self.device}: the initial solution at {quantity} {trial:.3g}{unit} of {target:.3g}")
             return True
-
-        def restore():
-            for name in names:
-                devsim.set_node_values(device=self.device, region=self.region, name=name, values=list(kept[name]))
 
         keep()
         try:
-            raise_fluence(irradiation_flux, self.paras["flux_step_initial"], self.paras["flux_step_increase"], self.paras["flux_step_decrease"], solve, restore)
+            raise_fluence(target, self.paras["flux_step_initial"], self.paras["flux_step_increase"], self.paras["flux_step_decrease"], solve, restore, background=background)
         except RuntimeError as error:
             raise RuntimeError(f"{self.device}: {error}") from error
 
@@ -186,7 +203,7 @@ class loop_section:
         except devsim.error as error:
             raise RuntimeError(f"{self.device}: {solve} {NOT_RETRIED}: {error}. {LOOK_AT}") from error
 
-    def initial_solver(self, contact, set_contact_type, irradiation_model, irradiation_flux, impact_model, mobility_model,):
+    def initial_solver(self, contact, set_contact_type, irradiation_model, irradiation_flux, impact_model, mobility_model, *, custom_defect=None):
         self.has_avalanche = impact_model is not None
         initial.PotentialOnlyInitialSolution(device=self.device, region=self.region, circuit_contacts=contact, paras=self.paras, set_contact_type=set_contact_type,)
         self._initial_solve("the initial solve of the Poisson equation alone")
@@ -195,13 +212,20 @@ class loop_section:
             pass
         else:
             print("======RASER info ===========\nradiation\n================info=================")
-            raised = irradiation_model is not None and irradiation_flux > 0
+            defects = (
+                irradiation_defects(self.device, self.region, irradiation_model, custom_defect)
+                if irradiation_model is not None else []
+            )
+            background = any(defect.get("N_t0", 0.0) > 0 for defect in defects)
+            raised = bool(defects) and (background or irradiation_flux > 0)
             initial.DriftDiffusionInitialSolution(device=self.device, region=self.region, circuit_contacts=contact,paras=self.paras,set_contact_type=set_contact_type,
-                                                irradiation_model=irradiation_model,irradiation_flux=0 if raised else irradiation_flux,impact_model=impact_model,mobility_model=mobility_model,)
+                                                irradiation_model=irradiation_model,irradiation_flux=0 if raised else irradiation_flux,impact_model=impact_model,mobility_model=mobility_model,custom_defect=custom_defect)
             self.hurkx = irradiation_model == "Schwandt"
+            if background:
+                set_fluence(self.device, self.region, defects, irradiation_flux, scale=0.0)
             self._initial_solve("the initial solve of the drift-diffusion equations")
             if raised:
-                self._raise_initial_fluence(irradiation_model, irradiation_flux)
+                self._raise_initial_fluence(defects, irradiation_flux, background=background)
             if self.hurkx:
                 project_hurkx_field(self.device, self.region)
 
