@@ -135,7 +135,7 @@ ValueError: <deposits_path> holds no deposit in the detector <detector>: there i
 3. **写出感应电流（`write_induced_currents`）**：
    - 传入已选事例；直接调用写入函数时可从沉积文件读取事例。空输入会抛出 `ValueError(f"{deposits_path} holds no event: there is no current to write")`。
    - 给了 `detector=position` 时，用 `deposits_in(record, detector)` 只留 `record.detector` 等于该位置的沉积步，并滤掉没有沉积步的事例；该函数按保留索引一并保留 `x_start`、`y_start`、`z_start` 等可选列。过滤后为空时抛出 `ValueError(f"{deposits_path} holds no deposit in the detector {detector}: there is no current to write")`。
-   - 逐事例构造 `CalCurrent(my_d, my_f, record.pairs, positions, keep_drift_paths=(count < plots), build_histograms=False)`，由同一个 `CurrentsWriter` 经 `writer.append_sparse(sparse_event(record.event, my_current))` 追加写进同目录的临时文件夹，全部事例写完、画完才替换已有的电流文件，中途失败时它不变；`plots > 0` 时开画前先删掉 `plot_path` 里上次留下的 `current_`、`drift_path_`、`charge_per_electrode_` 开头的 `.png`、`.pdf`、`.root` 图，其他文件不动；`count < plots` 时画轨迹图、波形图，以及（`my_d.is_strip` 或 `my_d.is_pixel` 为真时的）各电极电荷图。
+   - 逐事例构造 `CalCurrent(my_d, my_f, record.pairs, positions, keep_drift_paths=(count < plots), build_histograms=False)`：事例带步起点时按 `record.x_start`、`y_start`、`z_start` 传 `step_starts`，让跨越导电边界的能损步先切分；激光脉冲与无起点的事例传 `None`。由同一个 `CurrentsWriter` 经 `writer.append_sparse(sparse_event(record.event, my_current))` 追加写进同目录的临时文件夹，全部事例写完、画完才替换已有的电流文件，中途失败时它不变；`plots > 0` 时开画前先删掉 `plot_path` 里上次留下的 `current_`、`drift_path_`、`charge_per_electrode_` 开头的 `.png`、`.pdf`、`.root` 图，其他文件不动；`count < plots` 时画轨迹图、波形图，以及（`my_d.is_strip` 或 `my_d.is_pixel` 为真时的）各电极电荷图。
    - 全部事例结束后调用 `log_ends(ends, without_field)` 汇总停止原因。
 
 ## 软件实现

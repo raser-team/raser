@@ -201,9 +201,11 @@ $$\text{ev} = \texttt{event\_seed}(\text{slice\_seed},\ \text{event}), \qquad \t
 4. **统计总对数并筛选空间位置**：将全部输入 `ionized_pairs` 之和记为 `pairs`。随后仅保留同时满足以下条件的沉积步 $(x, y, z, t)$：
    - 位于器件边界内：$0 \le x \le l_x$、$0 \le y \le l_y$、$0 \le z \le l_z$；
    - 位于居中电极阵列投影范围内（[器件模型](device.md#物理电极与输出)的 `electrode_under`）：对 $x$、$y$ 轴分别令首电极左边界 $u_{\text{first}} = (l_u - N_u p_u)/2$，计算电极索引 $i_u = \lfloor (u - u_{\text{first}})/p_u \rfloor$（最远边界 $u = u_{\text{first}} + N_u p_u$ 归入 $N_u - 1$），要求 $0 \le i_x < N_x$ 且 $0 \le i_y < N_y$。阵列投影外的护边沉积计入 `pairs`，但不启动漂移。
-5. **统计灵敏对数并启动漂移**：在通过筛选的沉积步中，将满足 `not my_f.get_conductive(x, y, z)` 的对数之和记为 `sensitive_pairs`。将通过筛选的各步分别以 `-n_pairs` 与 `+n_pairs` 构造电子与空穴团簇，先将全部电子团簇逐个完整漂移至停止，再将全部空穴团簇逐个完整漂移至停止（固定随机流抽取顺序）。
+5. **统计灵敏对数并启动漂移**：在通过筛选的沉积步（以及切分后的子段）中，将满足 `not my_f.get_conductive(x, y, z)` 的对数之和记为 `sensitive_pairs`。将通过筛选的各步分别以 `-n_pairs` 与 `+n_pairs` 构造电子与空穴团簇，先将全部电子团簇逐个完整漂移至停止，再将全部空穴团簇逐个完整漂移至停止（固定随机流抽取顺序）。
 
-对于横跨导电区与耗尽区边界的粒子步，模块另提供辅助函数 `split_at_conductor_edges(start, middle, pairs, conducts, spacing, tolerance)`：先还原步末点 $\mathbf{r}_{\text{end}} = 2\mathbf{r}_{\text{mid}} - \mathbf{r}_{\text{start}}$，以不大于 `spacing`（默认 `0.05` $\mu\text{m}$）的间距采样 `conducts(x, y, z)`，对导电状态发生跳变的相邻采样区间用二分法细化至长度 $\le$ `tolerance`（默认 `1e-4` $\mu\text{m}$），将整步切分为若干子段并按各段长度比例分配对数、置于子段中点。局限：厚度小于 `spacing` 的导电层可能未被采样命中而漏检。
+对于横跨导电区与耗尽区边界的粒子步，辅助函数 `split_at_conductor_edges(start, middle, pairs, conducts, spacing, tolerance)` 先还原步末点 $\mathbf{r}_{\text{end}} = 2\mathbf{r}_{\text{mid}} - \mathbf{r}_{\text{start}}$，以不大于 `spacing`（默认 `0.05` $\mu\text{m}$）的间距采样 `conducts(x, y, z)`，对导电状态发生跳变的相邻采样区间用二分法细化至长度 $\le$ `tolerance`（默认 `1e-4` $\mu\text{m}$），将整步切分为若干子段并按各段长度比例分配对数、置于子段中点。局限：厚度小于 `spacing` 的导电层可能未被采样命中而漏检。
+
+`CalCurrent` 接受可选关键字参数 `step_starts`：与 `track_position` 等长的列表，元素为每一步的起点 `(x, y, z)` [$\mu\text{m}$] 或 `None`。长度不一致时抛出 `ValueError`；元素为 `None` 的步保持原样，整步按其中点判断是否导电。提供了起点时，`CalCurrent` 在筛选与建簇之前对每一步调用 `split_at_conductor_edges(start, (x, y, z), n_pairs, my_f.get_conductive)`，每个子段沿用原步的产生时刻 $t$，分别做器件边界与电极阵列投影筛选，并按子段中点统计 `sensitive_pairs`；`pairs` 仍为输入总对数，各子段对数之和等于原步对数。起点与中点重合的零长步不切分，返回原来的单段并保留全部对数，不做除零运算。`write_induced_currents` 在事例带 `x_start`、`y_start`、`z_start` 时按步传 `list(zip(x_start, y_start, z_start))`；没有起点信息的旧调用与激光脉冲传 `None`，行为不变。
 
 `deposits_in(record, detector)` 只保留 `record.detector` 等于给定名的沉积步，并按保留索引一并保留可选列 `pairs`、`x_start`、`y_start`、`z_start`、`t_fwhm`、`track_id`、`parent_id`、`pdg`（原记录中为 `None` 的列仍为 `None`），不静默丢列。
 
