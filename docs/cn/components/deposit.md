@@ -199,7 +199,7 @@ G4SETUP = {
 | --- | --- | --- | --- |
 | `world_half_size_um` | 无（可选） | `um` | 覆盖非包装世界模式下世界立方体的半边长 |
 | `gdml.file` | 无（必填） | 无 | 要导入的 GDML 文件路径 |
-| `gdml.top_volume` | `None` | 无 | 要导入的顶层逻辑体积名，未指定或未匹配时取 GDML 的世界体积 |
+| `gdml.top_volume` | `None` | 无 | 要导入的顶层逻辑体积名，未指定时取 GDML 的世界体积，给出文件中不存在的逻辑体积名时抛 `ValueError` |
 | `gdml.validate` | `False` | 无 | 读取时是否校验 GDML schema |
 | `gdml.auto_center` | `True` | 无 | 是否把导入内容（各子体，没有时为导入体自己）由 Geant4 给出的包围盒中心放到 `gdml.position_um`，见 [能量沉积与电离](../core/deposit.md) |
 | `gdml.position_um` | `[0.0, 0.0, 0.0]` | `um` | 导入几何体的平移向量 `[x, y, z]` |

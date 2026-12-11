@@ -199,7 +199,7 @@ Each entry in `materials` specifies `density` and exactly one of `elements`, `ma
 | --- | --- | --- | --- |
 | `world_half_size_um` | None (optional) | `um` | Overrides the world cube half-side length in non-wrapper-world mode |
 | `gdml.file` | None (required) | None | Path to the GDML file to import |
-| `gdml.top_volume` | `None` | None | Top-level logical volume name to import; uses the GDML world volume if unspecified or unmatched |
+| `gdml.top_volume` | `None` | None | Top-level logical volume name to import; uses the GDML world volume if unspecified, and raises `ValueError` for a name that is not a logical volume of the file |
 | `gdml.validate` | `False` | None | Whether to validate the GDML schema when reading |
 | `gdml.auto_center` | `True` | None | Whether to put the center of the bounding box Geant4 gives for the imported content (the daughters, or the imported volume itself when it has none) at `gdml.position_um`; see [Energy Deposition and Ionization](../core/deposit.md) |
 | `gdml.position_um` | `[0.0, 0.0, 0.0]` | `um` | Translation vector `[x, y, z]` of the imported geometry |
