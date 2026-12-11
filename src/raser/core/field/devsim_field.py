@@ -683,12 +683,11 @@ class DevsimField:
         for axis, count, span, moved in zip("xy", counts, spans, offset):
             number = 0
             if count > 1:
-                ends = self.bounds.get(axis) or (None,)
+                low, high = self.bounds.get(axis) or (None, None)
                 # without both ends of the device and the pitch the row is not placed
-                if None in ends or axis not in self.pitch:
+                if low is None or high is None or axis not in self.pitch:
                     return unnumbered
                 pitch = float(self.pitch[axis])
-                low, high = ends
                 centre = self.placement.to_device_um(axis, (span + 0.5) * pitch) + moved
                 number = math.floor((centre - low - first_edge(high - low, pitch, count)) / pitch)
             if not 0 <= number < count:
