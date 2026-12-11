@@ -151,7 +151,7 @@ def test_deposits_file_round_trips_track_metadata_and_rejects_mismatches(tmp_pat
     )
     events[0].pairs = [5500.0, 8300.0]
     events[1].pairs = [3800.0]
-    deposits = Deposits(2, {"ref": (None, None), "dut": (None, None)}, "any", None, events)
+    deposits = Deposits(2, {"ref": (0.01, None), "dut": (None, 0.2)}, "any", None, events)
     path = tmp_path / "tracks.h5"
 
     write_deposits(path, deposits)
