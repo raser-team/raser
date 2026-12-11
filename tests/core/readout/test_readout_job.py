@@ -11,7 +11,7 @@ from raser.core.field.device_circuit import planar_circuit, side_by_side
 from raser.core.readout import job
 from raser.core.readout.circuit import named_chain
 from raser.core.readout.job import LOWEST_NOISE_HZ, noise_spectra, write_waveforms
-from raser.core.readout.waveforms import read_circuit_values, read_noise_spectra, read_waveforms
+from raser.core.readout.waveforms import read_circuit_values, read_waveforms
 
 pytestmark = pytest.mark.ngspice
 
@@ -38,7 +38,7 @@ def _step_event(event, t0, bins, current_a):
     return times, EventCurrents(event, t0, current, np.zeros(1), 0.0)
 
 
-def test_device_resistor_noise_uses_the_device_temperature(tmp_path):
+def test_device_resistor_noise_uses_the_device_temperature(tmp_path, monkeypatch):
     currents_path = tmp_path / "currents.h5"
     waveforms_path = tmp_path / "waveforms.h5"
     circuit = side_by_side(
@@ -50,6 +50,15 @@ def test_device_resistor_noise_uses_the_device_temperature(tmp_path):
     event = EventCurrents(0, 0.0, np.zeros((2, 20)), np.zeros(2), 0.0)
     append_currents(currents_path, list(circuit.sources), DT_S, event)
 
+    spectra = []
+    original_noise_spectra = job.noise_spectra
+
+    def capture_spectra(*args, **kwargs):
+        result = original_noise_spectra(*args, **kwargs)
+        spectra.append(result)
+        return result
+
+    monkeypatch.setattr(job, "noise_spectra", capture_spectra)
     write_waveforms(
         currents_path,
         waveforms_path,
@@ -62,7 +71,8 @@ def test_device_resistor_noise_uses_the_device_temperature(tmp_path):
         device_temperature_K=254.0,
     )
 
-    _, density = read_noise_spectra(waveforms_path)
+    assert len(spectra) == 1
+    _, density = spectra[0]
     # At 1 kHz the capacitors have negligible admittance. The two 50 Ohm
     # resistors at the cold output each contribute half their noise voltage.
     k_b = 1.380649e-23
