@@ -69,7 +69,9 @@ SiC 区域另从 $G_{\text{ii}}$ 中减去陷阱辅助隧穿项 $R_{\text{TAT}}$
 
 $$R_{\text{TAT}} = \Gamma(|E|)\,U_{\text{const}}, \qquad \Gamma(F) = 2\sqrt{3\pi}\,\frac{F'}{F_\Gamma}\exp\!\Bigl[\Bigl(\frac{F'}{F_\Gamma}\Bigr)^2\Bigr], \quad F' = \min(F, F_{\text{sat}}) \tag{8}$$
 
-其中 $F_\Gamma = 3.9\times10^4\ \text{V/cm}$，$F_{\text{sat}}$ 缺省 `TAT_SATURATION_FIELD` $= 10^5\ \text{V/cm}$（参数名 `F_sat`，可由器件文件 `parameter` 改写），$\pi$ 取 `3.14159`；$U_{\text{const}}$ 取边的 `n1` 端节点值。这两个 4H-SiC 数值的出处与说明见 [model.md](model.md)（不与下文硅 HPTM 随温计算的 $F_\Gamma(T)$ 混用）。
+$F_\Gamma(T)$ 取区域温度 `T`，按 Hurkx 等 [6] 第 338 页式 (A3) 计算。式 (8) 采用该文的式 (A2)，隧穿质量输入取 Son 等测得的 4H-SiC 纵向电子有效质量 $0.29\,m_0$，见 [model.md](model.md)。`F_sat` 的默认值 $10^5\ \text{V/cm}$ 为经验截断场强，可通过器件文件的 `parameter` 改写。$U_{\text{const}}$ 取边的 `n1` 端节点值。
+
+器件库的 `SICAR-1-PiN` 默认通过 `U_const` 在连续性方程中加入均匀产生率。`SICAR-1` 还启用式 (8) 的场增强。两者的 `U_const` 仍为历史经验值，详见 [device.md](../components/device.md)。用一维 DEVSIM 比较 Zhao 等 Fig. 2 时，均匀产生率可使 PiN 的漏电流接近实测量级，但默认模型给出的 50–400 V 电流增幅偏小。LGAD 的峰场在 400 V 接近 $2.89\times10^6\ \text{V/cm}$，放开截断外推式 (A2) 得到约 $2.0\times10^3\ \text{A/cm}^2$，实测约 $3.05\times10^{-7}\ \text{A/cm}^2$。该峰场下需要式 (A4) 所用的陷阱能级信息。保留历史截断供现有场求解使用，缺陷产生率与截断场强均待标定。[Zhao 等（2024）](https://doi.org/10.1109/TNS.2024.3471863)
 
 `DevsimField` 另提供一维平板倍增的稳态积分，供 [current.md](current.md) 的 `"planar_integral"` 算法使用。沿深度 $z$，从电子离开的一面 $b$ 起积分 [7]：
 
@@ -120,7 +122,7 @@ $$n_{1,i} = N_c \exp\!\Bigl(-\frac{E_g/2 - E_{t,i}}{kT}\Bigr), \qquad p_{1,i} = 
 
 HPTM（`"Schwandt"`）的电子与空穴热速度 $v_{\mathrm{th},n}(T)$、$v_{\mathrm{th},p}(T)$ 取自 Green 1990 [16]（式 (10)–(12) 与 Table I，见 [model.md](model.md) 式 (19d)–(19e)；$300\ \text{K}$ 时分别为 $2.046\times10^7\ \mathrm{cm/s}$ 与 $1.681\times10^7\ \mathrm{cm/s}$）。HPTM 论文 [15] 未给出热速度。
 
-HPTM 对 `Ip` 使用 Hurkx、Klaassen 与 Knuvers 1992 [6, 15] 的陷阱辅助隧穿模型（与上文 4H-SiC 式 (8) 的固定参数 $F_\Gamma$ 相互独立；硅隧穿有效质量 $m^* = m_0 m_t$，$m_t = 0.25$ 见文献 [6] p. 331, 334–335）。令 $x = |E|/E_0$，其中特征场强 $E_0 = \sqrt{8 m_0 m_t (k_B T)^3}/(q\hbar) = F_\Gamma(T) / \sqrt{3}$，$F_\Gamma(T) = \sqrt{24 m_0 m_t (k_B T)^3}/(q\hbar)$ 为文献 [6] 附录式 (A3) 的场标度，$m_0$ 为电子静质量。节点场强取相邻网格边（一维）或单元（二维和三维）场强的体积加权均方根。以 $k_BT$ 为单位，按文献 [6] 式 (9a)–(9b) 统一以对应带边为能量基准，电子势垒为 $a_n=\max\!\bigl[0,\min\bigl((E_g/2 - E_t)/(k_BT),\,\ln(N_c/n)\bigr)\bigr]$，空穴势垒为 $a_p=\max\!\bigl[0,\min\bigl((E_g/2 + E_t)/(k_BT),\,\ln(N_v/p)\bigr)\bigr]$。当 $a>0$ 且 $x>0$ 时，令 $b=\sqrt a$、$z=\sqrt{bx}-\sqrt{b^3/x}$，对文献 [6] 式 (7) 的隧穿积分按驻相/鞍点近似（低场段 $x\le b$ 保留积分上限，在 $a\to\infty$ 极限下因 $x^2/3=(|E|/F_\Gamma)^2$ 且 $\sqrt{\pi}\,x\cdot 2 = 2\sqrt{3\pi}\,|E|/F_\Gamma$ 严格退化为文献 [6] 式 (A2)；高场段 $x>b$ 为文献 [6] 附录式 (A4) 的端点展开）给出
+HPTM 对 `Ip` 使用 Hurkx、Klaassen 与 Knuvers 1992 [6, 15] 的陷阱辅助隧穿模型（与上文 4H-SiC 式 (8) 的场强标度 相互独立；硅隧穿有效质量 $m^* = m_0 m_t$，$m_t = 0.25$ 见文献 [6] p. 331, 334–335）。令 $x = |E|/E_0$，其中特征场强 $E_0 = \sqrt{8 m_0 m_t (k_B T)^3}/(q\hbar) = F_\Gamma(T) / \sqrt{3}$，$F_\Gamma(T) = \sqrt{24 m_0 m_t (k_B T)^3}/(q\hbar)$ 为文献 [6] 附录式 (A3) 的场标度，$m_0$ 为电子静质量。节点场强取相邻网格边（一维）或单元（二维和三维）场强的体积加权均方根。以 $k_BT$ 为单位，按文献 [6] 式 (9a)–(9b) 统一以对应带边为能量基准，电子势垒为 $a_n=\max\!\bigl[0,\min\bigl((E_g/2 - E_t)/(k_BT),\,\ln(N_c/n)\bigr)\bigr]$，空穴势垒为 $a_p=\max\!\bigl[0,\min\bigl((E_g/2 + E_t)/(k_BT),\,\ln(N_v/p)\bigr)\bigr]$。当 $a>0$ 且 $x>0$ 时，令 $b=\sqrt a$、$z=\sqrt{bx}-\sqrt{b^3/x}$，对文献 [6] 式 (7) 的隧穿积分按驻相/鞍点近似（低场段 $x\le b$ 保留积分上限，在 $a\to\infty$ 极限下因 $x^2/3=(|E|/F_\Gamma)^2$ 且 $\sqrt{\pi}\,x\cdot 2 = 2\sqrt{3\pi}\,|E|/F_\Gamma$ 严格退化为文献 [6] 式 (A2)；高场段 $x>b$ 为文献 [6] 附录式 (A4) 的端点展开）给出
 
 $$
 \Gamma_{\mathrm{TAT}}(x,a)=
@@ -290,7 +292,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 | `n1`, `p1` | $n_i$ | $\text{cm}^{-3}$ | SRH 陷阱取本征能级 | 无 |
 | `n_i`（`gas`） | `1e-9` | $\text{cm}^{-3}$ | 权重场介质 | 无 |
 | `F_sat` | `1e5` | V/cm | `TAT_SATURATION_FIELD` | `parameter: {"name": "F_sat", ...}` |
-| `F_gamma` | `3.9e4` | V/cm | 式 (8) | 无 |
+| `F_gamma` | $3.97255\times10^5$ (300 K) | V/cm | 式 (8) | 无 |
 | `EDGE_FIELD` 偏移 | `1` | V/cm | 电离系数中 $|E| + 1$ | 无 |
 | 缺陷能量换算 `e` | `1.602176634e-19` | J/eV | `CreateIrradiation` | 无 |
 | `CONDUCTOR_PERMITTIVITY` | `1e10` | 无 | 式 (15)，DEVSIM 与 TCAD 权重场 | 无 |

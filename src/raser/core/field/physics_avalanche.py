@@ -64,7 +64,8 @@ def CreateImpactGeneration(device, region, impact_ionization):
     #devsim.edge_model(device=device,region=region,name="ImpactGen_p:Potential",equation="-ImpactGen_n:Potential")
 
 def CreateFESRH(device,region):
-    R_TAT="({0})*(U_const@n1)".format(TAT_FIELD_ENHANCEMENT.devsim(E="abs(ElectricField)", F_sat="F_sat"))
+    enhancement = TAT_FIELD_ENHANCEMENT.devsim(E="abs(ElectricField)", F_sat="F_sat", T="T")
+    R_TAT = f"({enhancement})*(U_const@n1)"
     CreateEdgeModel(device,region,"R_TAT",R_TAT)
     CreateEdgeModelDerivatives(device,region,"R_TAT",R_TAT,"Potential")
     CreateEdgeModelDerivatives(device,region,"R_TAT",R_TAT,"Electrons")

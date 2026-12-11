@@ -92,7 +92,7 @@ flowchart LR
 | `gain_max_carriers` | `50000` | 团簇 | 多维场 `"local_path"` 倍增模式下单事例允许生成的最大增益团簇数；$\le 0$ 时不设上限 |
 | `local_gain_emit_slices` | `1` | 团簇 | 多维场 `"local_path"` 倍增模式下每次发射沿子段等分生成的子团簇数（至少为 `1`） |
 | `U_const` | `0` | `cm^-3 s^-1` | 场求解中附加到 SRH 复合率上的常数或节点表达式；碳化硅中同时与场增强因子构成 `R_TAT` |
-| `parameter` | 无（可选） | 依参数而定 | 向 DEVSIM 求解区域写入的参数字典 `{"name": <str>, "value": <float>}`（如碳化硅陷阱辅助隧穿饱和场强 `"F_sat"`，默认 `1e5 V/cm`） |
+| `parameter` | 无（可选） | 依参数而定 | 向 DEVSIM 求解区域写入的参数字典 `{"name": <str>, "value": <float>}`（如碳化硅陷阱辅助隧穿的经验截断场强 `"F_sat"`，默认 `1e5 V/cm`） |
 
 ### 器件电路
 
@@ -126,7 +126,7 @@ flowchart LR
 | `RESISTIVITY` | `10.0` | `Ohm cm` | `src/raser/core/field/conductive.py:10`，判定网格节点为高导电区的电阻率上限 |
 | `UNDEPLETED` | `0.5` | 无量纲 | `src/raser/core/field/conductive.py:11`，判定有净掺杂节点尚未耗尽的载流子浓度与净掺杂浓度之比下限 |
 | `CONDUCTOR_PERMITTIVITY` | `1e10` | 无量纲 | `src/raser/core/field/weighting.py:15`，求解权重场时两个导电节点之间边的介电常数放大倍数 |
-| `TAT_SATURATION_FIELD` | `1e5` | `V/cm` | `src/raser/core/model/recombination.py:34`、`src/raser/core/field/create_parameter.py:124`，碳化硅陷阱辅助隧穿默认饱和场强 `F_sat` |
+| `TAT_SATURATION_FIELD` | `1e5` | `V/cm` | [4H-SiC 场增强](../core/model.md#srh-复合)的历史经验截断场强 |
 | `BOLTZMANN_EV_K` | `8.617333262e-5` | `eV/K` | `src/raser/core/field/implanted_aluminium.py:16`，铝注入碳化硅激活率 Arrhenius 拟合使用的玻尔兹曼常数 |
 | `IMPLANTED_CM3`, `THICKNESS_CM`, `MEASURED_K`, `ZERO_CELSIUS_K` | `1e20`, `300e-7`, `300.0`, `273.15` | `cm^-3`, `cm`, `K`, `K` | `src/raser/core/field/implanted_aluminium.py:19-30`，铝注入 4H-SiC 阻性层方阻实验标定基准参数 |
 
@@ -219,6 +219,8 @@ flowchart LR
 | `pCT_calorimeter` | 聚苯乙烯（`G4_POLYSTYRENE`）`pad` 量能器（$110000 \times 410000 \times 255000\ \mu\text{m}$），`direct_edep: true`：只记录 Geant4 沉积能量，不做场、电流与读出 | 无公开论文：来源为 `pimg` 头模的末端量能器构型 | [`pimg`](../apps/pimg.md)（末端量能器槽 `calorimeter`） |
 | `TAICHU3` | Si `pixel` 器件（$1500 \times 1500 \times 20\ \mu\text{m}$，$60 \times 60$ 像素，间距 $25 \times 25\ \mu\text{m}$） | TAICHU3（太初 3 号）CMOS 像素传感器（组件型号 `TAICHU3`） | [`telescope`](../bench/telescope.md)（默认参考层与示例传感器）；未配置内置求解网格 |
 | `X1` | Si `strip` 器件（40 条，节距 $76.2\ \mu\text{m}$、条长 $2825\ \mu\text{m}$、衬底厚 $150\ \mu\text{m}$） | 参数由维护者提供（40 条、节距 $76.2\ \mu\text{m}$、条长 $2825\ \mu\text{m}$、厚 $150\ \mu\text{m}$、$18\ \mu\text{m}$ n⁺、$2\ \mu\text{m}$ p-stop、中央 32 条读出、$50.05\ \text{pF}$ / $1.82\ \text{M}\Omega$，背偏 $-200\ \text{V}$）；体区与盒形注入浓度为通用理想化假设 | `raser field` |
+
+`SICAR-1-PiN` 和 `SICAR-1` 的 `U_const = -5e10` $\text{cm}^{-3}\,\text{s}^{-1}$ 均为历史经验值，缺陷产生率待定。`SICAR-1` 的 `F_sat = 1e5` $\text{V/cm}$ 也是历史经验截断值。Zhao 等的 Fig. 2 给出实测漏电流，跨器件比较时用圆片面积 $\pi(0.05\ \text{cm})^2$ 将实测值换成电流密度，仿真值按各文件的 `area_factor = 0.01` $\text{cm}^2$ 换算。场求解及校准限制见 [field.md](../core/field.md)。[Zhao 等（2024）](https://doi.org/10.1109/TNS.2024.3471863)
 
 `X1` 的二维截面包含全部 40 条，n⁺ 注入宽 $18\ \mu\text{m}$，相邻条之间的 p-stop 宽 $2\ \mu\text{m}$。只为中间 32 条（`C05`–`C36`）计算读出权重场，两侧各 4 条自由条（`T01`–`T08`）在场求解中取参考电位（对最外读出条 `C05`/`C36` 存在额外屏蔽边界）。每个读出通道使用 $50.05\ \text{pF}$ 交流耦合电容和 $1.82\ \text{M}\Omega$ 偏置电阻。p 型体区按假设电阻率 $2\ \text{k}\Omega\,\text{cm}$ 估算为 $6.7\times10^{12}\ \text{cm}^{-3}$，n⁺、背部 p⁺（$10^{19}\ \text{cm}^{-3}$）及 p-stop（$4\times10^{16}\ \text{cm}^{-3}$）均采用 $1\ \mu\text{m}$ 理想化均匀盒形分布，未建表面氧化层与界面电荷（权重场中 p-stop 按浮空导体处理，条间电容视为下限）。截面沿条长外推，侧边和表面间隙视为绝缘边界。全宽 40 条网格共 20,735 节点 / 39,984 三角形，可使用 `raser field X1 -bias -200 -iv` 完成 $0 \to -200\ \text{V}$ 扫压。
 

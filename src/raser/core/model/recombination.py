@@ -6,6 +6,14 @@ trap level [cm^-3] and the lifetimes tau_n, tau_p [s] (Sze and Ng, Physics
 of Semiconductor Devices, 3rd ed. (2007), section 1.5.4).
 """
 
+import math
+
+from .constants import (
+    BOLTZMANN_J_PER_K,
+    ELECTRON_MASS_KG,
+    ELEMENTARY_CHARGE_C,
+    PLANCK_J_S,
+)
 from .formula import Formula
 
 SRH = Formula(
@@ -23,18 +31,22 @@ SRH_LIFETIME = {
     "Diamond": {"tau_n": 5.6e-7, "tau_p": 2.4e-7},
 }
 
-# The field enhancement of trap-assisted tunnelling, Gamma = 2 sqrt(3 pi)
-# F / F_gamma exp((F / F_gamma)^2) (Hurkx, Klaassen and Knuvers, IEEE Trans.
-# Electron Devices 39 (1992) 331, Eq. (A2)), held at its value at the field
-# F_sat [V/cm] above it, by default TAT_SATURATION_FIELD (a device file may
-# set another). F_gamma = 3.9e4 V/cm, F_sat = 1e5 V/cm and pi as 3.14159 are
-# the historical 4H-SiC values in this repository; neither F_gamma = 3.9e4 V/cm
-# nor the F_sat saturation cap has a literature source (Hurkx Eq. (A3) gives
-# F_gamma = sqrt(24 m (kT)^3)/(q hbar), of order 4e5 V/cm here).
+# Hurkx, Klaassen and Knuvers, IEEE Trans. Electron Devices 39 (1992) 338,
+# Eqs. (A2)-(A3). Use the longitudinal 4H-SiC electron mass measured by
+# Son et al., Appl. Phys. Lett. 66 (1995) 1074, doi:10.1063/1.113576,
+# as the tunnelling mass in units of m_0.
+SIC_TAT_TUNNEL_MASS = 0.29
+TAT_F_GAMMA_300_K = math.sqrt(
+    24 * SIC_TAT_TUNNEL_MASS * ELECTRON_MASS_KG * (BOLTZMANN_J_PER_K * 300) ** 3
+) / (100 * ELEMENTARY_CHARGE_C * (PLANCK_J_S / (2 * math.pi)))  # V/cm
+
+# Historical empirical cutoff of the (A2) approximation. Hurkx uses a
+# trap-energy-dependent expression (A4) in the strong-field limit.
 TAT_SATURATION_FIELD = 1e5
 TAT_FIELD_ENHANCEMENT = Formula(
-    "ifelse(E < F_sat, 2*(3*pi)^0.5*E/F_gamma*exp((E/F_gamma)^2), 2*(3*pi)^0.5*F_sat/F_gamma*exp((F_sat/F_gamma)^2))",
-    ["E", "F_sat"],
-    F_gamma=3.9e4,
-    pi=3.14159,
+    "2*(3*pi)^0.5*scaled_field*exp(scaled_field^2)",
+    ["E", "F_sat", "T"],
+    scaled_field="ifelse(E < F_sat, E, F_sat)/(F_gamma_300*(T/300)^1.5)",
+    F_gamma_300=TAT_F_GAMMA_300_K,
+    pi=math.pi,
 )

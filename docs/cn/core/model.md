@@ -285,11 +285,11 @@ $$p = \frac{2 s}{t + \sqrt{t^2 + 4}} \tag{24}$$
 
 ### SRH 复合
 
-非平衡电子与空穴通过禁带中的局域深能级陷阱中心发生间接复合或热产生（Shockley-Read-Hall 过程）；在强电场下的 4H-SiC 中，局部电场还通过陷阱辅助隧穿（Trap-Assisted Tunneling, TAT）引入带场强饱和上限的 Hurkx 场增强因子。SRH 净复合率 $U_{\text{SRH}}$ 与 TAT 场增强因子 $\Gamma_{\text{TAT}}(E, F_{\text{sat}})$ 分别为：
+非平衡电子与空穴通过禁带中的局域深能级陷阱中心发生间接复合或热产生（Shockley-Read-Hall 过程）；在强电场下的 4H-SiC 中，局部电场还通过陷阱辅助隧穿（Trap-Assisted Tunneling, TAT）引入带场强饱和上限的 Hurkx 场增强因子。SRH 净复合率 $U_{\text{SRH}}$ 与 TAT 场增强因子 $\Gamma_{\text{TAT}}(E, T, F_{\text{sat}})$ 分别为：
 
 $$U_{\text{SRH}} = \frac{n p - n_i^2}{\tau_p (n + n_1) + \tau_n (p + p_1)} \tag{25}$$
 
-$$\Gamma_{\text{TAT}}(E, F_{\text{sat}}) = \begin{cases} 2\sqrt{3\pi}\,\dfrac{E}{F_\gamma}\exp\!\left[\left(\dfrac{E}{F_\gamma}\right)^2\right], & E < F_{\text{sat}} \\ 2\sqrt{3\pi}\,\dfrac{F_{\text{sat}}}{F_\gamma}\exp\!\left[\left(\dfrac{F_{\text{sat}}}{F_\gamma}\right)^2\right], & E \ge F_{\text{sat}} \end{cases} \tag{26}$$
+$$\Gamma_{\text{TAT}}(E, T, F_{\text{sat}}) = \begin{cases} 2\sqrt{3\pi}\,\dfrac{E}{F_\gamma}\exp\!\left[\left(\dfrac{E}{F_\gamma}\right)^2\right], & E < F_{\text{sat}} \\ 2\sqrt{3\pi}\,\dfrac{F_{\text{sat}}}{F_\gamma}\exp\!\left[\left(\dfrac{F_{\text{sat}}}{F_\gamma}\right)^2\right], & E \ge F_{\text{sat}} \end{cases} \tag{26}$$
 
 其中：
 
@@ -300,15 +300,14 @@ $$\Gamma_{\text{TAT}}(E, F_{\text{sat}}) = \begin{cases} 2\sqrt{3\pi}\,\dfrac{E}
 - $\tau_n, \tau_p$：电子与空穴的 SRH 寿命，$\text{s}$；`SRH_LIFETIME` 中 `"Si"` 取 $\tau_n = 7\times 10^{-3}\ \text{s}$、$\tau_p = 7\times 10^{-3}\ \text{s}$，`"SiC"` 取 $\tau_n = 2.5\times 10^{-6}\ \text{s}$、$\tau_p = 0.5\times 10^{-6}\ \text{s}$，`"Diamond"` 取 $\tau_n = 5.6\times 10^{-7}\ \text{s}$、$\tau_p = 2.4\times 10^{-7}\ \text{s}$，均为与温度无关的定值；
 - $\Gamma_{\text{TAT}}$：陷阱辅助隧穿无量纲场增强因子（代码中为 `TAT_FIELD_ENHANCEMENT`）；
 - $E$：电场模长，$\text{V/cm}$；
-- $F_{\text{sat}}$：4H-SiC 的 TAT 场增强数值饱和上限场强，$\text{V/cm}$，缺省取 `TAT_SATURATION_FIELD = 1e5` $\text{V/cm}$（文献 [15] 原文没有饱和截断，该上限是本库为 4H-SiC 加入的数值保护）；
-- $F_\gamma$：4H-SiC 的 TAT 特征场强，代码中固定为 `F_gamma = 3.9e4` $\text{V/cm}$（文献 [15] 式 (A3) 仅给出理论式 $F_\Gamma = \sqrt{24\,m_0 m_t (kT)^3}/(q\hbar)$，其中 $m^* = m_0 m_t$ 为隧穿有效质量，对应量级约 $4\times 10^5\ \text{V/cm}$；`3.9e4` 为本库 4H-SiC 历史拟合值，未找到对应文献出处，不与硅 HPTM 随温计算的 $F_\Gamma(T)$ 混用）；
-- $\pi$：圆周率近似常数，代码中固定为 `pi = 3.14159`。
+- $F_{\text{sat}}$：4H-SiC 场增强因子采用的经验截断场强，单位为 $\text{V/cm}$，默认 `TAT_SATURATION_FIELD = 1e5`。文献 [15] 用式 (A2) 近似较低场强的增强因子，强场下采用依赖陷阱能级的式 (A4)。
+- $F_\gamma(T) = \sqrt{24\,m^*(k_BT)^3}/(q\hbar)$：Hurkx 等 [15] 第 338 页式 (A3) 的特征场强。Son 等 [29] 用回旋共振测得的 4H-SiC 纵向电子有效质量为 $0.29\,m_0$，这里以该质量作为隧穿模型的输入。采用 SI 常数计算后除以 100 转为 $\text{V/cm}$，在 $300\ \text{K}$ 时得 $3.97255\times10^5\ \text{V/cm}$。式 (26) 中的圆周率取自 `math.pi`。
 
-`SRH`（自变量为 `["n", "p", "n_i", "n1", "p1", "tau_n", "tau_p"]` 的 `Formula`）、`SRH_LIFETIME`、`TAT_SATURATION_FIELD` 与 `TAT_FIELD_ENHANCEMENT`（自变量为 `["E", "F_sat"]` 的 `Formula`）均定义在 `recombination.py` 中。在调用关系上：
+`SRH`（自变量为 `["n", "p", "n_i", "n1", "p1", "tau_n", "tau_p"]` 的 `Formula`）、`SRH_LIFETIME`、`TAT_SATURATION_FIELD` 与 `TAT_FIELD_ENHANCEMENT`（自变量为 `["E", "F_sat", "T"]` 的 `Formula`）均定义在 `recombination.py` 中。在调用关系上：
 
 - [field.md](field.md) 的 `CreateSiliconConstant`、`CreateSiliconCarbideConstant`、`CreateDiamondConstant` 与 `CreateTAT`（`src/raser/core/field/create_parameter.py`）读取 `SRH_LIFETIME` 设置 DEVSIM 区域参数 `taun`、`taup`（同时将 `n1`、`p1` 设为 `n_i`），并在 `"SiliconCarbide"` 区域将 `F_sat` 设为 `TAT_SATURATION_FIELD`（可被器件文件的 `parameter` 键覆盖）；
 - [field.md](field.md) 的 `CreateSRH`（`src/raser/core/field/physics_drift_diffusion.py`）调用 `SRH.devsim(n="Electrons", p="Holes", n_i="n_i", n1="n1", p1="p1", tau_n="taun", tau_p="taup")` 生成节点模型 `USRH`，与附加复合项 `U_const`（以及开启辐照时由 `src/raser/core/field/physics_irradiation.py` 生成的辐照缺陷复合率 `U_r`，见 [field.md](field.md)）相加构成连续性方程源项 `ElectronGeneration` 与 `HoleGeneration`；
-- [field.md](field.md) 的 `CreateFESRH`（`src/raser/core/field/physics_avalanche.py`）在 `"SiliconCarbide"` 区域开启碰撞电离模型时，调用 `TAT_FIELD_ENHANCEMENT.devsim(E="abs(ElectricField)", F_sat="F_sat")` 构造边模型 `R_TAT = (TAT_FIELD_ENHANCEMENT)*(U_const@n1)`，并从 `Ion_coeff_rate` 中减去 `R_TAT`。
+- [field.md](field.md) 的 `CreateFESRH`（`src/raser/core/field/physics_avalanche.py`）在 `"SiliconCarbide"` 区域开启碰撞电离模型时，调用 `TAT_FIELD_ENHANCEMENT.devsim(E="abs(ElectricField)", F_sat="F_sat", T="T")` 构造边模型 `R_TAT = (TAT_FIELD_ENHANCEMENT)*(U_const@n1)`，并从 `Ion_coeff_rate` 中减去 `R_TAT`。
 
 SRH 复合率公式见文献 [1]（第 1.5.4 节）与原始文献 [14]，Hurkx 陷阱辅助隧穿场增强公式见文献 [15]；4H-SiC 的电子寿命 $2.5\ \mu\text{s}$ 见文献 [19]，空穴寿命 $0.5\ \mu\text{s}$ 见文献 [21]（组里时间分辨光致发光测量确认）。
 
@@ -332,7 +331,7 @@ SRH 复合率公式见文献 [1]（第 1.5.4 节）与原始文献 [14]，Hurkx 
 | `_K_J_PER_K` | — | — | — | `1.380649e-23` | $\text{J/K}$ | `constants.py` 定义（`BOLTZMANN_J_PER_K`）、`band_structure.py` 以 `_K_J_PER_K` 引用，计算 $n_i(T)$ 的 CODATA 2018 玻尔兹曼常数；$E_g$ 的 eV→J 换算直接使用上表的 `ELEMENTARY_CHARGE_C` |
 | `SRH_LIFETIME`（`tau_n`, `tau_p`） | `7e-3`, `7e-3` | `2.5e-6`, `0.5e-6` | `5.6e-7`, `2.4e-7` | — | $\text{s}$ | `recombination.py`，电子与空穴默认 SRH 寿命 |
 | `TAT_SATURATION_FIELD` | — | `1e5` | — | — | $\text{V/cm}$ | `recombination.py`，4H-SiC 陷阱辅助隧穿场增强默认饱和场强（可通过器件文件 `parameter` 键覆盖 `"F_sat"`） |
-| `F_gamma`, `pi` | — | `3.9e4`, `3.14159` | — | — | $\text{V/cm}$, 无量纲 | `recombination.py`（`TAT_FIELD_ENHANCEMENT`），TAT 特征场强与圆周率常数 |
+| `SIC_TAT_TUNNEL_MASS`, `TAT_F_GAMMA_300_K` | — | `0.29`, $3.97255\times10^5$ | — | $m_0$, $\text{V/cm}$ | `recombination.py`，式 (26) 的质量参数与 300 K 特征场强 |
 
 ### 单一公式双端编译与求值（`formula.py`）
 
@@ -460,3 +459,4 @@ SRH 复合率公式见文献 [1]（第 1.5.4 节）与原始文献 [14]，Hurkx 
 - [26] C. D. Thurmond, “The Standard Thermodynamic Functions for the Formation of Electrons and Holes in Ge, Si, GaAs, and GaP”, J. Electrochem. Soc. 122 (1975) 1133, doi:10.1149/1.2134410
 - [27] J. W. Slotboom, H. C. de Graaff, “Measurements of Bandgap Narrowing in Si Bipolar Transistors”, Solid-State Electronics 19 (1976) 857, doi:10.1016/0038-1101(76)90043-5
 - [28] J. W. Slotboom, “The $pn$-product in silicon”, Solid-State Electronics 20 (1977) 279, doi:10.1016/0038-1101(77)90108-3
+- [29] N. T. Son et al., “Electron effective masses in 4H SiC”, Appl. Phys. Lett. 66 (1995) 1074–1076, doi:[10.1063/1.113576](https://doi.org/10.1063/1.113576)

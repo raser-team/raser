@@ -41,25 +41,52 @@ def test_the_solver_takes_the_srh_of_core_model(monkeypatch: pytest.MonkeyPatch,
     )
 
 
-_TAT_BEFORE = (
-    "ifelse(abs(ElectricField)<F_sat,2*(3*3.14159)^0.5*abs(ElectricField)/3.9e4*exp((abs(ElectricField)/3.9e4)^2)"
-    "*(U_const_n1),2*(3*3.14159)^0.5*abs(F_sat)/3.9e4*exp((F_sat/3.9e4)^2)*(U_const_n1))"
-)
-
-
-@pytest.mark.parametrize("field", [-3e4, 9.9e4, 1.01e5, 3e5])
+@pytest.mark.parametrize("field", [-3e4, 0.0, 9.9e4, 1.01e5, 3e5])
 @pytest.mark.parametrize("saturation", [1e5, 2e5])
+@pytest.mark.parametrize("temperature", [250.0, 300.0])
 def test_the_solver_takes_the_tat_of_core_model(
-    monkeypatch: pytest.MonkeyPatch, field: float, saturation: float
+    monkeypatch: pytest.MonkeyPatch, field: float, saturation: float, temperature: float
 ) -> None:
-    # Hurkx's field enhancement, held at F_sat above it; a device file may set F_sat.
     models: dict[str, str] = {}
-    monkeypatch.setattr(physics_avalanche, "CreateEdgeModel", lambda d, r, name, text: models.__setitem__(name, text))
-    monkeypatch.setattr(physics_avalanche, "CreateEdgeModelDerivatives", lambda *args: None)
+    monkeypatch.setattr(
+        physics_avalanche,
+        "CreateEdgeModel",
+        lambda d, r, name, text: models.__setitem__(name, text),
+    )
+    monkeypatch.setattr(
+        physics_avalanche, "CreateEdgeModelDerivatives", lambda *args: None
+    )
     physics_avalanche.CreateFESRH("device", "region")
-    point = {"ElectricField": field, "F_sat": saturation, "U_const_n1": 2.5e12, "abs": abs, "exp": math.exp, "ifelse": lambda c, a, b: a if c else b}
+    generation_rate = -2.5e12
+    point = {
+        "ElectricField": field,
+        "F_sat": saturation,
+        "T": temperature,
+        "U_const_n1": generation_rate,
+        "abs": abs,
+        "exp": math.exp,
+        "ifelse": lambda c, a, b: a if c else b,
+    }
 
-    solver = eval(models["R_TAT"].replace("@n1", "_n1").replace("^", "**"), {"__builtins__": {}}, point)
+    solver = eval(
+        models["R_TAT"].replace("@n1", "_n1").replace("^", "**"),
+        {"__builtins__": {}},
+        point,
+    )
 
-    assert solver == pytest.approx(eval(_TAT_BEFORE.replace("^", "**"), {"__builtins__": {}}, point), rel=1e-12)
-    assert solver == pytest.approx(TAT_FIELD_ENHANCEMENT.value(E=abs(field), F_sat=saturation) * 2.5e12, rel=1e-12)
+    # Hurkx (A2) with the (A3) scale evaluated independently at 300 K.
+    f_gamma = 397_254.997071081 * (temperature / 300) ** 1.5
+    scaled_field = min(abs(field), saturation) / f_gamma
+    expected = (
+        generation_rate
+        * 2
+        * math.sqrt(3 * math.pi)
+        * scaled_field
+        * math.exp(scaled_field**2)
+    )
+    assert solver == pytest.approx(expected, rel=1e-12)
+    assert solver == pytest.approx(
+        TAT_FIELD_ENHANCEMENT.value(E=abs(field), F_sat=saturation, T=temperature)
+        * generation_rate,
+        rel=1e-12,
+    )

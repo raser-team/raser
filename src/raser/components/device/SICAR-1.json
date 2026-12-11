@@ -3,7 +3,7 @@
     "det_model" : "lgad",
     "material" : "SiC",
 
-    "comment" : "4H-SiC LGAD SICAR-1 of IHEP, grown fully by epitaxy: K. Wang et al., arXiv:2306.09576, and S. Zhao et al., arXiv:2405.18112. From the papers: P++ 0.3 um, N+ gain layer 1 um of 1.4e17 to 1.48e17 cm^-3, N- bulk 50 um, then a buffer and the N++ substrate. l_z = 51.3 um is the P++ layer, the gain layer and the bulk; the mesh goes on through the buffer and the substrate to the back contact at 66.3 um. Not in the papers: the bulk cut into 2.1e14 (1.3 to 13.3 um), 4.8e14 (13.3 to 24.3 um) and 1.8e16 cm^-3 (24.3 to 51.3 um), kept from the earlier device file of the group, where it has no source; with it the depletion stops near 25 um. The buffer of 5 um and 1e18 cm^-3 and the 10 um of substrate of 1e19 cm^-3 are assumed. S. Zhao et al., arXiv:2507.12238 gives another bulk, 3.8e14 cm^-3, and gain layer, 8.6e16 cm^-3.",
+    "comment" : "4H-SiC LGAD SICAR-1 of IHEP, grown fully by epitaxy: K. Wang et al., arXiv:2306.09576, and S. Zhao et al., arXiv:2405.18112. From the papers: P++ 0.3 um, N+ gain layer 1 um of 1.4e17 to 1.48e17 cm^-3, N- bulk 50 um, then a buffer and the N++ substrate. l_z = 51.3 um is the P++ layer, the gain layer and the bulk; the mesh goes on through the buffer and the substrate to the back contact at 66.3 um. Not in the papers: the bulk cut into 2.1e14 (1.3 to 13.3 um), 4.8e14 (13.3 to 24.3 um) and 1.8e16 cm^-3 (24.3 to 51.3 um), kept from the earlier device file of the group, where it has no source; with it the depletion stops near 25 um. The buffer of 5 um and 1e18 cm^-3 and the 10 um of substrate of 1e19 cm^-3 are assumed. S. Zhao et al., arXiv:2507.12238 gives another bulk, 3.8e14 cm^-3, and gain layer, 8.6e16 cm^-3. U_const is a historical uniform generation-rate placeholder, pending defect calibration against measured I-V. F_sat is a historical empirical cutoff of the lower-field Hurkx approximation.",
 
     "l_x" : 1000,
     "l_y" : 1000,
@@ -17,7 +17,7 @@
     "U_const":-5e10,
     "avalanche_model" : "Hatakeyama",
     "enable_gain" : true,
-    "parameter":{"name":"F_sat","value":1e5,"unit":"V/cm","description":"saturation electricfield of TAT"},
+    "parameter":{"name":"F_sat","value":1e5,"unit":"V/cm","description":"historical empirical TAT cutoff, pending calibration"},
 
     "bias" : {
         "electrode" : "top",

@@ -3,7 +3,7 @@
     "det_model" : "planar",
     "material" : "SiC",
 
-    "comment" : "The p-i-n beside SICAR-1, the same layers without the N+ gain layer: S. Zhao et al., arXiv:2405.18112. The bulk starts under the P++ layer at 0.3 um and is cut as in SICAR-1, 0.95 um higher; l_z = 50.35 um is the P++ layer and the bulk, and the mesh goes on through the buffer and the substrate to the back contact at 65.35 um.",
+    "comment" : "The p-i-n beside SICAR-1, the same layers without the N+ gain layer: S. Zhao et al., arXiv:2405.18112. The bulk starts under the P++ layer at 0.3 um and is cut as in SICAR-1, 0.95 um higher; l_z = 50.35 um is the P++ layer and the bulk, and the mesh goes on through the buffer and the substrate to the back contact at 65.35 um. U_const is a historical uniform generation-rate placeholder, pending defect calibration against measured I-V.",
 
     "l_x" : 1000,
     "l_y" : 1000,

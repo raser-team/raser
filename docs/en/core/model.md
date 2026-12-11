@@ -285,11 +285,11 @@ The dopant table is defined in `DOPANTS` and `Dopant` in `dopants.py`; the free-
 
 ### SRH Recombination
 
-Non-equilibrium electrons and holes undergo indirect recombination or thermal generation via localized deep-level trap centers in the band gap (Shockley-Read-Hall process); in 4H-SiC at high electric fields, the local field also introduces a Hurkx trap-assisted tunneling (TAT) field-enhancement factor with a saturation field cap. The SRH net recombination rate $U_{\text{SRH}}$ and the TAT field-enhancement factor $\Gamma_{\text{TAT}}(E, F_{\text{sat}})$ are:
+Non-equilibrium electrons and holes undergo indirect recombination or thermal generation via localized deep-level trap centers in the band gap (Shockley-Read-Hall process); in 4H-SiC at high electric fields, the local field also introduces a Hurkx trap-assisted tunneling (TAT) field-enhancement factor with a saturation field cap. The SRH net recombination rate $U_{\text{SRH}}$ and the TAT field-enhancement factor $\Gamma_{\text{TAT}}(E, T, F_{\text{sat}})$ are:
 
 $$U_{\text{SRH}} = \frac{n p - n_i^2}{\tau_p (n + n_1) + \tau_n (p + p_1)} \tag{25}$$
 
-$$\Gamma_{\text{TAT}}(E, F_{\text{sat}}) = \begin{cases} 2\sqrt{3\pi}\,\dfrac{E}{F_\gamma}\exp\!\left[\left(\dfrac{E}{F_\gamma}\right)^2\right], & E < F_{\text{sat}} \\ 2\sqrt{3\pi}\,\dfrac{F_{\text{sat}}}{F_\gamma}\exp\!\left[\left(\dfrac{F_{\text{sat}}}{F_\gamma}\right)^2\right], & E \ge F_{\text{sat}} \end{cases} \tag{26}$$
+$$\Gamma_{\text{TAT}}(E, T, F_{\text{sat}}) = \begin{cases} 2\sqrt{3\pi}\,\dfrac{E}{F_\gamma}\exp\!\left[\left(\dfrac{E}{F_\gamma}\right)^2\right], & E < F_{\text{sat}} \\ 2\sqrt{3\pi}\,\dfrac{F_{\text{sat}}}{F_\gamma}\exp\!\left[\left(\dfrac{F_{\text{sat}}}{F_\gamma}\right)^2\right], & E \ge F_{\text{sat}} \end{cases} \tag{26}$$
 
 where:
 
@@ -300,15 +300,14 @@ where:
 - $\tau_n, \tau_p$: electron and hole SRH lifetimes, $\text{s}$; in `SRH_LIFETIME`, `"Si"` uses $\tau_n = 7\times 10^{-3}\ \text{s}$, $\tau_p = 7\times 10^{-3}\ \text{s}$, `"SiC"` uses $\tau_n = 2.5\times 10^{-6}\ \text{s}$, $\tau_p = 0.5\times 10^{-6}\ \text{s}$, and `"Diamond"` uses $\tau_n = 5.6\times 10^{-7}\ \text{s}$, $\tau_p = 2.4\times 10^{-7}\ \text{s}$, all temperature-independent constants;
 - $\Gamma_{\text{TAT}}$: dimensionless trap-assisted tunneling field-enhancement factor (`TAT_FIELD_ENHANCEMENT` in code);
 - $E$: electric field magnitude, $\text{V/cm}$;
-- $F_{\text{sat}}$: numerical upper saturation field cap for 4H-SiC TAT enhancement, $\text{V/cm}$, defaulting to `TAT_SATURATION_FIELD = 1e5` $\text{V/cm}$ (Ref. [15] has no saturation cap; this is a numerical guard added in this codebase for 4H-SiC);
-- $F_\gamma$: characteristic TAT field for 4H-SiC, fixed in code to `F_gamma = 3.9e4` $\text{V/cm}$ (Ref. [15] Eq. (A3) gives only $F_\Gamma = \sqrt{24\,m_0 m_t (kT)^3}/(q\hbar)$ with tunneling effective mass $m^* = m_0 m_t$, on the order of $4\times 10^5\ \text{V/cm}$; `3.9e4` is a historical 4H-SiC fit value in this codebase with no verified literature source and is separate from silicon HPTM's temperature-dependent $F_\Gamma(T)$);
-- $\pi$: approximate value of pi, fixed in code to `pi = 3.14159`.
+- $F_{\text{sat}}$: empirical cutoff field for the 4H-SiC enhancement, in $\text{V/cm}$, defaulting to `TAT_SATURATION_FIELD = 1e5`. Ref. [15] approximates the enhancement by Eq. (A2) at lower fields and uses the trap-energy-dependent Eq. (A4) at higher fields.
+- $F_\gamma(T) = \sqrt{24\,m^*(k_BT)^3}/(q\hbar)$ is the characteristic field in Hurkx et al. [15, p. 338, Eq. (A3)]. The model uses $0.29\,m_0$ for tunneling, the longitudinal electron effective mass of 4H-SiC measured by cyclotron resonance by Son et al. [29]. The SI result is divided by 100 to give $3.97255\times10^5\ \text{V/cm}$ at $300\ \text{K}$. Equation (26) uses `math.pi`.
 
-`SRH` (a `Formula` in independent variables `["n", "p", "n_i", "n1", "p1", "tau_n", "tau_p"]`), `SRH_LIFETIME`, `TAT_SATURATION_FIELD`, and `TAT_FIELD_ENHANCEMENT` (a `Formula` in independent variables `["E", "F_sat"]`) are all defined in `recombination.py`. In call relationships:
+`SRH` (a `Formula` in independent variables `["n", "p", "n_i", "n1", "p1", "tau_n", "tau_p"]`), `SRH_LIFETIME`, `TAT_SATURATION_FIELD`, and `TAT_FIELD_ENHANCEMENT` (a `Formula` in independent variables `["E", "F_sat", "T"]`) are all defined in `recombination.py`. In call relationships:
 
 - `CreateSiliconConstant`, `CreateSiliconCarbideConstant`, `CreateDiamondConstant`, and `CreateTAT` (`src/raser/core/field/create_parameter.py`) in [field.md](field.md) read `SRH_LIFETIME` to set DEVSIM region parameters `taun` and `taup` (while setting `n1` and `p1` to `n_i`), and in `"SiliconCarbide"` regions set `F_sat` to `TAT_SATURATION_FIELD` (overridable via the `parameter` key in the device file);
 - `CreateSRH` (`src/raser/core/field/physics_drift_diffusion.py`) in [field.md](field.md) calls `SRH.devsim(n="Electrons", p="Holes", n_i="n_i", n1="n1", p1="p1", tau_n="taun", tau_p="taup")` to create node model `USRH`, which is added to the additional recombination term `U_const` (and, when irradiation is enabled, the irradiation-defect recombination rate `U_r` generated by `src/raser/core/field/physics_irradiation.py`, see [field.md](field.md)) to form the continuity-equation source terms `ElectronGeneration` and `HoleGeneration`;
-- `CreateFESRH` (`src/raser/core/field/physics_avalanche.py`) in [field.md](field.md), when impact ionization is enabled in a `"SiliconCarbide"` region, calls `TAT_FIELD_ENHANCEMENT.devsim(E="abs(ElectricField)", F_sat="F_sat")` to build the edge model `R_TAT = (TAT_FIELD_ENHANCEMENT)*(U_const@n1)` and subtracts `R_TAT` from `Ion_coeff_rate`.
+- `CreateFESRH` (`src/raser/core/field/physics_avalanche.py`) in [field.md](field.md), when impact ionization is enabled in a `"SiliconCarbide"` region, calls `TAT_FIELD_ENHANCEMENT.devsim(E="abs(ElectricField)", F_sat="F_sat", T="T")` to build the edge model `R_TAT = (TAT_FIELD_ENHANCEMENT)*(U_const@n1)` and subtracts `R_TAT` from `Ion_coeff_rate`.
 
 The SRH recombination formula is from Ref. [1] (Sec. 1.5.4) and the original paper [14], and the Hurkx trap-assisted tunneling field-enhancement formula is from Ref. [15]; the electron lifetime $2.5\ \mu\text{s}$ of 4H-SiC is from Ref. [19], and the hole lifetime $0.5\ \mu\text{s}$ is from Ref. [21] (confirmed by our group's time-resolved photoluminescence measurements).
 
@@ -332,7 +331,7 @@ The table below lists all built-in physical constants and hardcoded numerical pa
 | `_K_J_PER_K` | — | — | — | `1.380649e-23` | $\text{J/K}$ | defined in `constants.py` (`BOLTZMANN_J_PER_K`) and referenced as `_K_J_PER_K` in `band_structure.py`; CODATA 2018 Boltzmann constant for $n_i(T)$. The eV→J conversion of $E_g$ uses `ELEMENTARY_CHARGE_C` from the table above directly |
 | `SRH_LIFETIME` (`tau_n`, `tau_p`) | `7e-3`, `7e-3` | `2.5e-6`, `0.5e-6` | `5.6e-7`, `2.4e-7` | — | $\text{s}$ | `recombination.py`, default electron and hole SRH lifetimes |
 | `TAT_SATURATION_FIELD` | — | `1e5` | — | — | $\text{V/cm}$ | `recombination.py`, default saturation field for 4H-SiC trap-assisted tunneling enhancement (overridable as `"F_sat"` via the device file `parameter` key) |
-| `F_gamma`, `pi` | — | `3.9e4`, `3.14159` | — | — | $\text{V/cm}$, dimensionless | `recombination.py` (`TAT_FIELD_ENHANCEMENT`), TAT characteristic field and pi constant |
+| `SIC_TAT_TUNNEL_MASS`, `TAT_F_GAMMA_300_K` | — | `0.29`, $3.97255\times10^5$ | — | $m_0$, $\text{V/cm}$ | `recombination.py`, the mass and the 300 K characteristic field for Eq. (26) |
 
 ### Dual-Target Formula Compilation and Evaluation (`formula.py`)
 
@@ -460,3 +459,4 @@ On the command line, `raser model --draw <material>` (`Si`, `SiC`, or `Diamond`)
 - [26] C. D. Thurmond, “The Standard Thermodynamic Functions for the Formation of Electrons and Holes in Ge, Si, GaAs, and GaP”, J. Electrochem. Soc. 122 (1975) 1133, doi:10.1149/1.2134410
 - [27] J. W. Slotboom, H. C. de Graaff, “Measurements of Bandgap Narrowing in Si Bipolar Transistors”, Solid-State Electronics 19 (1976) 857, doi:10.1016/0038-1101(76)90043-5
 - [28] J. W. Slotboom, “The $pn$-product in silicon”, Solid-State Electronics 20 (1977) 279, doi:10.1016/0038-1101(77)90108-3
+- [29] N. T. Son et al., “Electron effective masses in 4H SiC”, Appl. Phys. Lett. 66 (1995) 1074–1076, doi:[10.1063/1.113576](https://doi.org/10.1063/1.113576)

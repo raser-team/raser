@@ -127,7 +127,7 @@ def CreateSiliconConstant(T, device, region, bandgap_narrowing=None):
     devsim.edge_from_node_model(device=device, region=region, node_model="BandgapNarrowing")
 
 def CreateTAT(T, device, region):
-    '''saturation field of the trap assisted tunneling in SiC; a device file may set another'''
+    """Empirical cutoff field for the 4H-SiC TAT approximation, overridable by the device."""
     devsim.set_parameter(device=device, region=region, name="F_sat", value=TAT_SATURATION_FIELD)
 
 def delete_init(device, region):
