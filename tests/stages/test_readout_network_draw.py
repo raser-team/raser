@@ -7,8 +7,14 @@ import pytest
 
 from raser.cli.raser import build_parser
 from raser.cli.raser import main
+from raser.core.device.build_device import Detector
 from raser.core.device.build_device import device_file
+from raser.core.field.assets import field_pickle_path
+from raser.lifecycle import nodes
+from raser.stages import chain
+from raser.stages import field
 from raser.stages import readout
+from raser.supports import paths
 
 DT_S = readout.NETWORK_DT_S
 BINS = readout.NETWORK_BINS
@@ -550,3 +556,224 @@ def test_replacing_the_figures_never_loses_the_old_ones(tmp_path, monkeypatch):
     assert all(path.read_text() == "new" for path in plots.iterdir())
     assert not (plots.parent / "plots.part").exists()
     assert not (plots.parent / "plots.old").exists()
+
+
+def _solved_strip_field(project, device):
+    """Create a complete ready field node for `device` under `project/field`."""
+    device = dict(device)
+    device.setdefault("resistive_layer", {})
+    my_d = Detector(device["det_name"], device)
+    bias = float(device["bias"]["voltage"])
+    read = {
+        "attributes": {
+            "mobility_model": my_d.mobility_model,
+            "bandgap_narrowing": my_d.bandgap_narrowing,
+        },
+        "keys": {"field": ["absent"]},
+        "files": {},
+    }
+    inputs = {"settings": field._settings({"mode": "full"}, device), "read": read}
+    folder = project / "field" / "nodes" / nodes.node_of(inputs)
+    part = nodes.start(folder, "field", inputs, {"code": "abc"})
+    record = nodes.read(part)
+    (part / "node.json").write_text(
+        json.dumps(
+            {
+                **record,
+                "solved": {
+                    "potential": [bias],
+                    "weighting": [bias],
+                    "undepleted": [bias],
+                },
+            }
+        )
+    )
+    (part / f"{bias}V.undepleted.json").write_text(
+        json.dumps({"undepleted_width_um": 0.0})
+    )
+    wf = part / "weightingfield" / "top"
+    wf.mkdir(parents=True, exist_ok=True)
+    field_pickle_path(wf, "Potential", bias).touch()
+    field_pickle_path(wf, "Capacitance", bias).with_suffix(".json").write_text("{}")
+    return nodes.finish(part)
+
+
+def _strip_device_with_contact():
+    device = _strip_device()
+    device["resistive_layer"]["contact"] = "top"
+    return device
+
+
+@pytest.mark.parametrize("app", ["hbf", "bmos", "cflm"])
+def test_application_folder_finds_shared_field_in_device_project(
+    tmp_path, monkeypatch, app
+):
+    work = tmp_path / "work"
+    examples = tmp_path / "examples"
+    examples.mkdir()
+    monkeypatch.setattr(paths, "work_root", lambda: work)
+    monkeypatch.setattr(paths, "examples_root", lambda: examples)
+    monkeypatch.setattr(chain, "work_root", lambda: work)
+    monkeypatch.setattr(chain, "examples_root", lambda: examples)
+    monkeypatch.setenv("RASER_WORK_PATH", str(work))
+    monkeypatch.delenv("RASER_PROJECT_PATH", raising=False)
+    monkeypatch.setattr(readout, "impulse_response", _fake_response)
+
+    device = _strip_device_with_contact()
+    device_project = work / device["det_name"]
+    device_project.mkdir(parents=True)
+    (device_project / "device.json").write_text(json.dumps(device))
+    field_node = _solved_strip_field(device_project, device)
+
+    app_dir = work / app
+    app_dir.mkdir(parents=True)
+    (app_dir / "config.json").write_text(
+        json.dumps(
+            {
+                "workflow": app,
+                "device": device["det_name"],
+                "field": {"voltage": None, "irradiation_flux": None, "mode": "full"},
+                "readout": {"amplifier": "Termination50"},
+            }
+        )
+    )
+
+    assert main(["rdo", "--draw", "network", str(app_dir), "--at", "75"]) == 0
+
+    assert not (work / "network").exists()
+    assert not (device_project / "network").exists()
+    (node,) = [p for p in (app_dir / "network").iterdir() if p.is_dir()]
+    record = json.loads((node / "node.json").read_text())
+    assert record["inputs"]["field_node"] == field_node.name
+    assert (node / "plots" / "network_layout.png").is_file()
+    assert (node / "plots" / "network_waveforms.png").is_file()
+
+
+def test_application_alias_device_uses_det_name_field_and_never_reads_examples(
+    tmp_path, monkeypatch
+):
+    work = tmp_path / "work"
+    examples = tmp_path / "examples"
+    monkeypatch.setattr(paths, "work_root", lambda: work)
+    monkeypatch.setattr(paths, "examples_root", lambda: examples)
+    monkeypatch.setattr(chain, "work_root", lambda: work)
+    monkeypatch.setattr(chain, "examples_root", lambda: examples)
+    monkeypatch.setenv("RASER_WORK_PATH", str(work))
+    monkeypatch.delenv("RASER_PROJECT_PATH", raising=False)
+    monkeypatch.setattr(readout, "impulse_response", _fake_response)
+
+    device = _strip_device_with_contact()
+    # An example field exists, but work/hbf must never read from examples/.
+    ex_dev = examples / device["det_name"]
+    ex_dev.mkdir(parents=True)
+    (ex_dev / "device.json").write_text(json.dumps(device))
+    _solved_strip_field(ex_dev, device)
+
+    alias = work / "tested-alias"
+    alias.mkdir(parents=True)
+    (alias / "device.json").write_text(json.dumps(device))
+
+    app_dir = work / "hbf"
+    app_dir.mkdir(parents=True)
+    (app_dir / "config.json").write_text(
+        json.dumps(
+            {
+                "workflow": "hbf",
+                "device": "tested-alias",
+                "field": {"voltage": None, "irradiation_flux": None, "mode": "full"},
+                "readout": {"amplifier": "Termination50"},
+            }
+        )
+    )
+
+    with pytest.raises(FileNotFoundError, match=device["det_name"]):
+        main(["rdo", "--draw", "network", str(app_dir), "--at", "75"])
+
+    # Once solved in the device project under work/, it succeeds; never in alias/.
+    work_dev = work / device["det_name"]
+    work_dev.mkdir(parents=True)
+    (work_dev / "device.json").write_text(json.dumps(device))
+    field_node = _solved_strip_field(work_dev, device)
+
+    assert main(["rdo", "--draw", "network", str(app_dir), "--at", "75"]) == 0
+    (node,) = [p for p in (app_dir / "network").iterdir() if p.is_dir()]
+    assert json.loads((node / "node.json").read_text())["inputs"]["field_node"] == field_node.name
+    assert not (alias / "network").exists()
+
+    # Running directly on an example application folder may use the example device field
+    # when no work/<device> overrides it.
+    ex_app = examples / "hbf"
+    ex_app.mkdir(parents=True)
+    (ex_app / "config.json").write_text(
+        json.dumps(
+            {
+                "workflow": "hbf",
+                "device": device["det_name"],
+                "field": {"voltage": None, "irradiation_flux": None, "mode": "full"},
+                "readout": {"amplifier": "Termination50"},
+            }
+        )
+    )
+    monkeypatch.setattr(paths, "work_root", lambda: tmp_path / "empty_work")
+    monkeypatch.setattr(chain, "work_root", lambda: tmp_path / "empty_work")
+    monkeypatch.setenv("RASER_WORK_PATH", str(tmp_path / "empty_work"))
+    ex_field_node = next((ex_dev / "field" / "nodes").iterdir())
+
+    assert main(["rdo", "--draw", "network", str(ex_app), "--at", "75"]) == 0
+    (ex_node,) = [p for p in (ex_app / "network").iterdir() if p.is_dir()]
+    assert json.loads((ex_node / "node.json").read_text())["inputs"]["field_node"] == ex_field_node.name
+
+
+def test_standard_test_experiment_finds_field_in_its_own_project(
+    tmp_path, monkeypatch
+):
+    work = tmp_path / "work"
+    monkeypatch.setenv("RASER_WORK_PATH", str(work))
+    monkeypatch.delenv("RASER_PROJECT_PATH", raising=False)
+    monkeypatch.setattr(readout, "impulse_response", _fake_response)
+
+    device = _strip_device_with_contact()
+    # A work/<device> field exists, yet a custom test project must use its own field.
+    work_dev = work / device["det_name"]
+    work_dev.mkdir(parents=True)
+    (work_dev / "device.json").write_text(json.dumps(device))
+    _solved_strip_field(work_dev, device)
+
+    custom = tmp_path / "custom_project"
+    exp = custom / "signal"
+    exp.mkdir(parents=True)
+    (custom / "device.json").write_text(json.dumps(device))
+    (exp / "config.json").write_text(
+        json.dumps(
+            {
+                "workflow": "signal",
+                "device": device["det_name"],
+                "field": {"voltage": None, "irradiation_flux": None, "mode": "full"},
+                "readout": {"amplifier": "Termination50"},
+            }
+        )
+    )
+    custom_field = _solved_strip_field(custom, device)
+
+    assert main(["rdo", "--draw", "network", str(exp), "--at", "75"]) == 0
+    (node,) = [p for p in (custom / "network").iterdir() if p.is_dir()]
+    assert json.loads((node / "node.json").read_text())["inputs"]["field_node"] == custom_field.name
+
+
+def test_redirected_signal_config_with_another_workflow_is_refused(tmp_path):
+    project = tmp_path / "project"
+    (project / "signal").mkdir(parents=True)
+    (project / "signal" / "config.json").write_text(
+        json.dumps(
+            {
+                "workflow": "hbf",
+                "device": "HEPHY-SiC-AC-LGAD",
+                "readout": {"amplifier": "SantaCruz+Gali52+Termination50"},
+            }
+        )
+    )
+
+    with pytest.raises(SystemExit, match="is not the signal experiment"):
+        main(["rdo", "--draw", "network", str(project), "--at", "100"])
+
+    assert not [path for path in tmp_path.rglob("network") if path.is_dir()]
