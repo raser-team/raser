@@ -81,12 +81,12 @@ class EventDeposits:
     z_start: list[float] | None = None
     # FWHM [s] of the times around t at which the pairs are made; None: at t
     t_fwhm: list[float] | None = None
+    # the seed the deposits of this event were drawn from; None when unseeded
+    event_seed: int | None = None
     # Geant4 track ID, parent track ID, and PDG particle code of every step
     track_id: list[int] | None = None
     parent_id: list[int] | None = None
     pdg: list[int] | None = None
-    # the seed the deposits of this event were drawn from; None when unseeded
-    event_seed: int | None = None
 
 
 @dataclass(frozen=True)
@@ -183,6 +183,12 @@ def deposits_of_steps(
         pdgs,
         strict=True,
     ):
+        for name, column in zip(_TRACK_FIELDS, (event_track_ids, event_parent_ids, event_pdgs)):
+            if column is not None:
+                if len(column) != len(event_energies):
+                    raise ValueError(f"event {number} has inconsistent length for {name}")
+                if any(not _is_non_bool_int(value) for value in column):
+                    raise ValueError(f"event {number} has non-integer values in {name}")
         kept = [k for k, energy in enumerate(event_energies) if energy > 0]
         if not kept:
             continue
@@ -292,6 +298,13 @@ def write_deposits(path: str, deposits: Deposits) -> None:
                 raise ValueError(
                     f"event {record.event} has non-integer values in {name}"
                 )
+    track_arrays = {
+        name: np.array(
+            [int(value) for record in events for value in getattr(record, name)],
+            dtype="int64",
+        )
+        for name in optional_int
+    }
     with h5py.File(str(path), "w") as file:
         file.attrs["generated_events"] = deposits.generated_events
         file.attrs["recorded_events"] = len(events)
@@ -322,10 +335,7 @@ def write_deposits(path: str, deposits: Deposits) -> None:
                 dtype="float64",
             )
         for name in optional_int:
-            file[name] = np.array(
-                [int(value) for record in events for value in getattr(record, name)],
-                dtype="int64",
-            )
+            file[name] = track_arrays[name]
 
 
 def read_deposits(path: str) -> Deposits:
@@ -345,6 +355,10 @@ def read_deposits(path: str) -> Deposits:
         seed = int(file.attrs["seed"]) if "seed" in file.attrs else None
         numbers = file["event"][()]
         counts = file["count"][()]
+        total_steps = sum(int(count) for count in counts)
+        for name in _TRACK_FIELDS:
+            if name in file and file[name].shape != (total_steps,):
+                raise ValueError(f"{name} shape does not match total step count {total_steps}")
         event_seeds = file["event_seed"][()] if "event_seed" in file else [None] * len(numbers)
         detector = file["detector"].asstr()[()]
         columns = {name: file[name][()] for name in (*_NUMBERS, "pairs")}
@@ -398,17 +412,13 @@ def track_energy_summary(event: EventDeposits) -> tuple[TrackEnergySummary, ...]
             f"event {event.event} has no track_id/parent_id/pdg track metadata"
         )
     step_count = len(event.e)
-    for name in _TRACK_FIELDS:
-        if len(getattr(event, name)) != step_count:
+    for name in ("detector", *_NUMBERS, "pairs", *_STARTS, "t_fwhm", *_TRACK_FIELDS):
+        column = getattr(event, name)
+        if column is not None and len(column) != step_count:
             raise ValueError(
                 f"event {event.event} has {step_count} deposits and "
-                f"{len(getattr(event, name))} values of {name}"
+                f"{len(column)} values of {name}"
             )
-    if event.pairs is not None and len(event.pairs) != step_count:
-        raise ValueError(
-            f"event {event.event} has {step_count} deposits and "
-            f"{len(event.pairs)} values of pairs"
-        )
     grouped_meta: dict[int, tuple[int, int]] = {}
     grouped_energies: dict[int, list[float]] = {}
     grouped_pairs: dict[int, list[float]] = {}
