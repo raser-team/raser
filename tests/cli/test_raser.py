@@ -625,3 +625,50 @@ def test_draw_commands_reject_batch_and_dry_run_options(
 
     assert str(caught.value) == expected
     assert not list(work_root.rglob("*.png"))
+
+
+@pytest.mark.parametrize(
+    "raw_seed",
+    [
+        "-1",
+        str(2**63),
+        "1" + "0" * 199,
+        "1" + "0" * 209,
+        "1" + "0" * 4999,
+        "1.5",
+        "abc",
+    ],
+)
+def test_out_of_range_seed_is_rejected_at_argument_parsing(
+    work_root: Path,
+    signal_config,
+    capsys: pytest.CaptureFixture,
+    raw_seed: str,
+) -> None:
+    experiment = work_root / "HPK-Si-PiN" / "signal"
+    signal_config(experiment, "HPK-Si-PiN")
+
+    for argv in (
+        ["signal", "HPK-Si-PiN", "--seed", raw_seed, "--dry-run"],
+        ["deposit", str(experiment), "--seed", raw_seed, "--dry-run"],
+    ):
+        with pytest.raises(SystemExit) as stopped:
+            main(argv)
+        assert stopped.value.code == 2
+        err = capsys.readouterr().err
+        assert "argument --seed" in err
+        assert f"[0, {2**63 - 1}]" in err
+    assert sorted(path.name for path in experiment.iterdir()) == ["config.json"]
+
+
+@pytest.mark.parametrize("raw_seed", ["0", str(2**31 - 1), str(2**63 - 1)])
+def test_valid_boundary_seeds_are_accepted_by_cli(
+    work_root: Path,
+    signal_config,
+    raw_seed: str,
+) -> None:
+    experiment = work_root / "HPK-Si-PiN" / "signal"
+    signal_config(experiment, "HPK-Si-PiN")
+
+    assert main(["signal", "HPK-Si-PiN", "--seed", raw_seed, "--dry-run"]) == 0
+    assert main(["deposit", str(experiment), "--seed", raw_seed, "--dry-run"]) == 0

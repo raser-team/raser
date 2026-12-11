@@ -25,6 +25,7 @@ from typing import Callable, Collection, IO, Mapping
 import raser
 from raser.components import load_component
 from raser.core.device.build_device import device_json
+from raser.core.seeding import MAX_INT64
 from raser.lifecycle import jobs
 from raser.lifecycle import nodes
 from raser.lifecycle import scheduler
@@ -38,6 +39,38 @@ from raser.supports.paths import project_root_context
 WORKFLOWS: dict = {}  # the workflows that have a command, by name
 # The sections of a config.json written in sections, in the order it holds them.
 SECTIONS = ("field", "deposit", "current", "readout", "digitizer", "trigger", "reconstruction", "analysis")
+# Upper bound of `--seed` (inclusive): matches signed 64-bit HDF5/CLHEP seed ceiling
+# (`seeding.MAX_INT64`) and keeps `seed_<seed>` <= 24 B so submission records stay well under NAME_MAX.
+MAX_SEED = MAX_INT64
+
+
+def validate_seed(value: object) -> int:
+    """Validate a master seed integer in [0, MAX_SEED]."""
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= MAX_SEED:
+        preview = (
+            f"<int ({value.bit_length()} bits)>"
+            if isinstance(value, int) and not isinstance(value, bool) and abs(value) >= 10**40
+            else repr(value)
+        )
+        raise ValueError(f"seed must be an integer in [0, {MAX_SEED}], not {preview}")
+    return value
+
+
+def _parse_seed(raw: str) -> int:
+    """Parse and validate a CLI `--seed` integer in [0, MAX_SEED]."""
+    preview = raw if len(raw) <= 40 else f"{raw[:20]}... ({len(raw)} chars)"
+    try:
+        value = int(raw)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"seed must be an integer in [0, {MAX_SEED}], got {preview!r}"
+        ) from None
+    try:
+        return validate_seed(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"seed must be an integer in [0, {MAX_SEED}], got {preview}"
+        ) from None
 
 
 class Running(SystemExit):
@@ -257,7 +290,7 @@ def run_arguments(parser, seeds=True):
     gets them from `Workflow.attach`."""
     if seeds:
         parser.add_argument("-s", "--jobs", type=int)
-        parser.add_argument("--seed", type=int)
+        parser.add_argument("--seed", type=_parse_seed)
         # A job on the cluster that starts the command again goes on in the seed
         # folder of the command, whatever names it, not in a new one.
         parser.add_argument("--seed-folder", help=argparse.SUPPRESS)
@@ -465,7 +498,8 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
             # when it started does not give it back.
             print(f"{root}: no --seed, the master seed of this run is {seed}; pass --seed {seed} to repeat it", flush=True)
     else:
-        label, seed = f"seed_{kwargs['seed']}", kwargs["seed"]
+        seed = validate_seed(kwargs["seed"])
+        label = f"seed_{seed}"
     # A command a job on the cluster started again goes on in the generation
     # of the views its run made, while that is the run of its label.
     resumed = kwargs.get("generation") if workflow.slices and register else None
