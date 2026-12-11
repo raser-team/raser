@@ -85,7 +85,7 @@ When this warning appears, avoid launching concurrent write commands against the
 
 ### Seeds
 
-A run has one master seed, given by `--seed <integer>`; when omitted, the run directory is named after the launch timestamp, the master seed is chosen randomly via `secrets.randbits(31)`, and that seed is printed on one line, to be passed back as `--seed <it>` for the same measurement. A seeded run forms a deterministic parameter tree: each stage slice's seed depends only on:
+A run has one master seed, given by `--seed <integer>` within the inclusive range $[0, 2^{63}-1]$ (`0` through `9223372036854775807`, matching `MAX_SEED` / `seeding.MAX_INT64` for signed 64-bit downstream compatibility and capping `seed_<seed>` at `24` bytes); negative numbers, non-integers, and values above $2^{63}-1$ are rejected at CLI parsing (and `execute`) with an error stating the valid range. When omitted, the run directory is named after the launch timestamp, the master seed is chosen randomly via `secrets.randbits(31)` (in $[0, 2^{31}-1]$), and that seed is printed on one line, to be passed back as `--seed <it>` for the same measurement. A seeded run forms a deterministic parameter tree: each stage slice's seed depends only on:
 
 1. the master seed;
 2. the job index (`0` through the job count given to `-s` minus `1`);
@@ -129,6 +129,7 @@ The table below lists the built-in constants and fixed runtime parameters in `sr
 | `_STARTS` | `4` | attempts | Maximum number of attempts by `_run_again` in `workflow.py` to relaunch a waiting command or this experiment's command when a cluster job finishes |
 | `_PAUSE` | `30` | $\text{s}$ | Sleep interval between consecutive relaunch attempts in `_run_again` in `workflow.py` |
 | `_WAITING_DEPTH` | `8` | levels | Maximum recursion depth for `_start_again` in `workflow.py` to automatically relaunch external waiting commands on the cluster |
+| `MAX_SEED` | $2^{63}-1$ (`9223372036854775807`) | None | `workflow.py` (reusing `seeding.MAX_INT64`); inclusive upper bound of `--seed` ($[0, 2^{63}-1]$), keeping `seed_<seed>`, generation names, and submission records well below `NAME_MAX=255` |
 | Derived seed modulus | $2^{31}-1$ (`2147483647`) | None | Modulus in `nodes.py` (`SeedSequence`) and `seeding.py` (`SHA-256`) for mapping derived integers to positive 31-bit integer seeds (range $[1, 2^{31}-1]$ after adding `1`) |
 
 ### Command-Line Completion and Entry-Point Dispatch
@@ -213,7 +214,7 @@ The table below lists the shared run options and configuration sections users ca
 | `-t`, `--test` (top-level position) | `False` | None | Takes effect when combined with `-b`, whether that `-b` is before or after the subcommand: sets `dry_run` to `True` to only check and preview submission details |
 | `raser new --from <example> <path>` | None (required) | None | Copies all of `examples/<example>` into a new project at `<path>` with a complete `config.json`, independent of the example thereafter |
 | `-s`, `--jobs <integer>` | `None` (treated as `1`) | jobs | Sets the number of parallel jobs per scan point, with job indices `0` through `<integer>-1` |
-| `--seed <integer>` | `None` (timestamped run directory, `secrets.randbits(31)` master seed) | None | Sets an integer random seed to make the measurement stages (`deposit`, `current`) and `readout` noise reproducible |
+| `--seed <integer>` | `None` (timestamped run directory, `secrets.randbits(31)` master seed) | None | Sets an integer random seed in $[0, 2^{63}-1]$ (`0` through `9223372036854775807`; negative or out-of-range values are rejected during CLI parsing) to make measurement stages (`deposit`, `current`, `readout`, `digitizer`) reproducible |
 | `--dry-run` | `False` | None | Prints only the scan points, stages, and job statuses to be run and returns immediately |
 | `-b`, `--batch` (subcommand position) | `False` | None | Submits pending jobs to the cluster queue |
 | `-mem <tier>` | `1` | `8000 MB` | Memory tier requested per job in cluster mode (actually requests `8000 * <tier>` $\text{MB}$); must be a positive integer; passing a non-positive integer raises `ValueError: Indexed job memory level must be positive` on submission |
