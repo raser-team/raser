@@ -20,7 +20,8 @@ from .across_points import write_signals
 # The form of result.json, an input of the analysis node: a node of another
 # form is not the node of the point, and the point is analysed anew.
 # 2: a constant-fraction time is under the key of its fraction (event.cfd_label).
-RESULT_FORM = 2
+# 3: the efficiency is over the pairs that entered the drift; collection.left_out.
+RESULT_FORM = 3
 
 
 def _check_result(result, place):
@@ -43,6 +44,12 @@ def _check_result(result, place):
             for name in ("mean", "mean_error"):
                 if name not in collection:
                     raise ValueError(f"{place / 'result.json'}: no {prefix}collection.{name} (nor collection.error)")
+
+
+def _efficiency_events(result):
+    """The events of the efficiency of `result`, and those left out of it."""
+    collection = result["collection"]
+    return f"efficiency of {collection['events']} events, {collection.get('left_out', 0)} left out"
 
 
 def collect(root, generation, write=write_point, settings=None):
@@ -127,9 +134,9 @@ def collect(root, generation, write=write_point, settings=None):
             return
         if "positions" in result:
             for position, part in result["positions"].items():
-                print(f"{root}: {name}.{position}: {part['collection']['events']} events of {batches(jobs)}")
+                print(f"{root}: {name}.{position}: {batches(jobs)}: {_efficiency_events(part)}")
         else:
-            print(f"{root}: {name}: {result['collection']['events']} events of {batches(jobs)}")
+            print(f"{root}: {name}: {batches(jobs)}: {_efficiency_events(result)}")
         if error is not None:
             print(f"{place}: {error}")
         print(f"{place / 'result.json'}")

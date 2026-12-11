@@ -77,6 +77,8 @@ def test_values_that_are_not_finite_or_have_mean_zero_are_errors() -> None:
         fwhm_over_mean(np.array([1.0, np.nan, 2.0]))
     with pytest.raises(ValueError, match="mean of the values is 0"):
         fwhm_over_mean(np.array([-1.0, 1.0]))
+    with pytest.raises(NoSpread, match="2 values, all of them 0"):
+        fwhm_over_mean(np.zeros(2))
 
 
 def test_sigma_is_the_population_standard_deviation() -> None:

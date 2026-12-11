@@ -15,6 +15,8 @@ from raser.core.readout.waveforms import read_waveforms
 from raser.stages.reconstruction import tabulate
 from raser.core.current.currents import EventCurrents
 from raser.core.current.currents import append_currents
+from raser.core.reconstruction.event_table import empty_signal_event_table
+from raser.core.reconstruction.event_table import write_event_table
 from raser.core.readout.waveforms import EventWaveforms
 from raser.core.readout.waveforms import append_waveforms
 from raser.core.deposit.deposits import Deposits
@@ -65,9 +67,10 @@ def _slice(folder, index, name):
     return path
 
 
-def _job(folder, index, scale, count, seed, amplitude_threshold=5, jitter=3.0e-11, spread=1.0e-9, fractions=(0.2, 0.5, 0.8)):
+def _job(folder, index, scale, count, seed, amplitude_threshold=5, jitter=3.0e-11, spread=1.0e-9, fractions=(0.2, 0.5, 0.8), sensitive=1000.0):
     """A job `index` of `count` events of the experiment folder `folder`, its slices in the nodes there. Each
-    event has 1000 pairs, collects 90 % of them and gives the triangle times
+    event has 1000 pairs, `sensitive` of them in the drift, collects 90 % of
+    those and gives the triangle times
     `scale`; the pulse starts within 30 ps of the deposit, and the deposits
     are spread over 1 ns. Its reconstruction has the thresholds 3 mV and
     `amplitude_threshold` mV, on the falling edge, and the constant
@@ -85,7 +88,14 @@ def _job(folder, index, scale, count, seed, amplitude_threshold=5, jitter=3.0e-1
             _slice(folder, index, "current"),
             ["top"],
             1.0e-11,
-            EventCurrents(number, 0.0, np.zeros((1, 2)), np.array([-900 * E]), 1000.0),
+            EventCurrents(
+                number,
+                0.0,
+                np.zeros((1, 2)),
+                np.array([-0.9 * E * (sensitive or 0.0)]),
+                1000.0,
+                sensitive_pairs=sensitive,
+            ),
         )
         samples = np.concatenate([np.zeros(BEFORE), scale * TRIANGLE])
         append_waveforms(
@@ -130,6 +140,96 @@ def test_point_takes_its_events_from_the_reconstruction_tables(tmp_path) -> None
         assert list(file["job"][:]) == [0] * 300
         assert list(file["event"][:]) == list(range(300))
         assert file["amplitude"][:] == pytest.approx(np.full(300, 10.0e-3))
+
+
+def test_events_without_a_pair_in_the_drift_are_left_out_and_counted(tmp_path) -> None:
+    seed = tmp_path / "seed_1"
+    _job(seed, 0, 1.0, 300, seed=4)
+    # four events whose pairs all lie where the device conducts enter no
+    # drift and have no collection efficiency
+    _job(seed, 1, 1.0, 4, seed=5, sensitive=0.0)
+
+    error = write_point([_of(seed, 0), _of(seed, 1)], tmp_path / "out")
+
+    assert error is None
+    result = json.loads((tmp_path / "out" / "result.json").read_text())
+    assert result["collection"]["events"] == 300
+    assert result["collection"]["left_out"] == 4
+    assert result["collection"]["mean"] == pytest.approx(0.9)
+
+
+@pytest.mark.parametrize("sensitive", [None, -1.0])
+def test_currents_without_the_pairs_that_entered_the_drift_are_an_error(tmp_path, sensitive) -> None:
+    seed = tmp_path / "seed_1"
+    _job(seed, 0, 1.0, 30, seed=4, sensitive=sensitive)
+
+    with pytest.raises(ValueError, match=f"event 0: sensitive_pairs is {sensitive}"):
+        write_point([_of(seed, 0)], tmp_path / "out")
+
+
+def test_point_where_no_event_drifts_keeps_the_timing_of_its_recorded_events(tmp_path) -> None:
+    seed = tmp_path / "seed_1"
+    _job(seed, 0, 1.0, 30, seed=4, sensitive=0.0)
+
+    write_point([_of(seed, 0)], tmp_path / "out")
+
+    result = json.loads((tmp_path / "out" / "result.json").read_text())
+    assert (result["collection"]["events"], result["collection"]["left_out"]) == (0, 30)
+    assert (result["timing"]["events"], result["timing"]["selected"]) == (30, 30)
+    assert result["energy_resolution"]["amplitude"]["events"] == 30
+    with h5py.File(tmp_path / "out" / "events.h5", "r") as file:
+        assert file["amplitude"][:] == pytest.approx(np.full(30, 10.0e-3))
+    assert result["energy_resolution"]["charge"] == {"events": 30, "error": "30 values, all of them 0"}
+
+
+def test_point_whose_tables_hold_no_row_writes_no_timing(tmp_path) -> None:
+    seed = tmp_path / "seed_1"
+    _job(seed, 0, 1.0, 30, seed=4, sensitive=0.0)
+    # the trigger recorded none of the events: the table of the job has no row
+    write_event_table(
+        _slice(seed, 0, "reconstruction"),
+        empty_signal_event_table(
+            threshold=3.0e-3, amplitude_threshold=5.0e-3, fractions=(0.2, 0.5, 0.8), electrodes=["top"], edges=["falling"]
+        ),
+    )
+
+    error = write_point([_of(seed, 0)], tmp_path / "out")
+
+    assert "no time resolution: the jobs recorded no event" in error
+    result = json.loads((tmp_path / "out" / "result.json").read_text())
+    assert result["timing"] == {"events": 0, "selected": 0, "error": "the jobs recorded no event"}
+    assert (result["collection"]["events"], result["collection"]["left_out"]) == (0, 30)
+    assert "amplitude" not in result["energy_resolution"]
+    assert not (tmp_path / "out" / "events.h5").exists()
+    assert not (tmp_path / "out" / "plots" / "amplitude.png").exists()
+
+
+def test_analysis_node_of_an_earlier_form_is_analysed_anew(tmp_path, monkeypatch, capsys) -> None:
+    root = tmp_path / "work" / "device" / "signal"
+    _job(root / "seed_1", 0, 1.0, 30, seed=4)
+    _job(root / "seed_1", 1, 1.0, 4, seed=5, sensitive=0.0)
+    jobs = [_of(root / "seed_1", 0), _of(root / "seed_1", 1)]
+    monkeypatch.setattr(ana, "batches", lambda jobs: "seed 1: 2 jobs")
+    monkeypatch.setattr(ana, "jobs_of_points", lambda folder, generation: [("default", {}, jobs, [])])
+    monkeypatch.setattr(ana, "complete_points", lambda folder, generation: ["default"])
+    # the node an analysis of form 2 left, over every pair of the events
+    with monkeypatch.context() as earlier:
+        earlier.setattr(ana, "RESULT_FORM", 2)
+        ana.collect(root, _generation(root))
+    view = _generation(root, view=True) / "default" / "analysis"
+    old = view.resolve()
+    stale = json.loads((old / "result.json").read_text())
+    stale["collection"] = {"left_out": 0, "events": 34, "mean": 0.79, "mean_error": 0.05, "spread": 0.3}
+    (old / "result.json").write_text(json.dumps(stale))
+    capsys.readouterr()
+
+    ana.collect(root, _generation(root))
+
+    assert view.resolve() != old
+    collection = json.loads((view.resolve() / "result.json").read_text())["collection"]
+    assert (collection["events"], collection["left_out"]) == (30, 4)
+    assert collection["mean"] == pytest.approx(0.9)
+    assert "default: seed 1: 2 jobs: efficiency of 30 events, 4 left out" in capsys.readouterr().out
 
 
 def test_point_with_too_few_selected_events_keeps_its_efficiency_and_tells_why(tmp_path) -> None:
@@ -231,7 +331,14 @@ def _position(folder, nodes, position, scale, count, seed):
             _positioned_slice(folder, nodes, f"current.{position}"),
             ["top"],
             1.0e-11,
-            EventCurrents(number, 0.0, np.zeros((1, 2)), np.array([-900 * E]), 1000.0),
+            EventCurrents(
+                number,
+                0.0,
+                np.zeros((1, 2)),
+                np.array([-900 * E]),
+                1000.0,
+                sensitive_pairs=1000.0,
+            ),
         )
         samples = np.concatenate([np.zeros(BEFORE), scale * TRIANGLE])
         append_waveforms(
@@ -357,7 +464,7 @@ def test_the_result_of_other_jobs_is_another_node_and_the_one_of_these_jobs_is_n
     assert json.loads((other / "result.json").read_text())["collection"]["events"] == 60
     assert written == [1, 1]  # the third command found its node
     printed = capsys.readouterr().out
-    assert "default: 100 events of seed 1: 1 job" in printed
+    assert "default: seed 1: 1 job: efficiency of 100 events, 0 left out" in printed
     assert "default: 1 job measured something else and is not counted: source=alpha" in printed
 
 

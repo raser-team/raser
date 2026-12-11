@@ -29,11 +29,13 @@ def _result(rng, width):
 def test_points_hold_both_resolutions_of_each_quantity_that_has_one(tmp_path) -> None:
     rng = np.random.default_rng(5)
     results = [_result(rng, 2.0), _result(rng, 4.0)]
+    results[0]["collection"]["left_out"] = 3
     points = [("voltage_100", {"field.voltage": 100}), ("voltage_200", {"field.voltage": 200})]
 
     write_points(points, results, tmp_path)
 
     rows = json.loads((tmp_path / "points.json").read_text())
+    assert [row["left_out"] for row in rows] == [3, 0]
     for row, result in zip(rows, results):
         assert set(row["energy_resolution"]) == {"charge"}  # one value has no width
         assert row["energy_resolution"]["charge"] == {

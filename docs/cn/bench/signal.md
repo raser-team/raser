@@ -18,13 +18,13 @@ $$\Delta t = t_{\text{reco}} - t_{\text{truth}}, \qquad t_{\text{truth}} = \min_
 
 - $\eta$：单事例电荷收集效率（无量纲；存在雪崩倍增时 $\eta > 1$）；
 - $Q_j$：第 $j$ 个读出电极的带符号净感应电荷，$\text{C}$（由 `current` 节点的 `current.h5` 的 `charge` 数据集给出，含时间窗前后的欠流箱与溢流箱）；
-- $N_{\text{pairs}}$：该事例在器件内电离产生的初始电子-空穴对总数（倍增前），对（由 `current` 节点的 `current.h5` 的 `pairs` 数据集给出）；
+- $N_{\text{pairs}}$：该事例进入漂移的电子-空穴对数（倍增前），对（由 `current` 节点的 `current.h5` 的 `sensitive_pairs` 数据集给出，含生在非导电区、因场强过低没有移动的对；缺这一列时报错）；
 - $e_0$：元电荷，代码中常数 `ELEMENTARY_CHARGE` 取 $1.602176634\times 10^{-19}\ \text{C}$；
 - $t_{\text{reco}}$：由重建波形提取的脉冲定时时刻（过阈时刻 `ToA`、时间重心 `CoG` 或各恒比分数时刻 `CFD10`–`CFD90`），$\text{s}$；
 - $t_k$：该事例在 `deposit` 节点的 `deposit.h5` 中第 $k$ 个能量沉积步的全局时刻，$\text{s}$，$t_{\text{truth}}$ 为该事例最早沉积步的时刻 `truth`，$\text{s}$；
 - $\Delta t$：重建时刻相对真实最早沉积时刻的时间差，$\text{s}$。
 
-式 (1) 由 [`core/analysis/collection.py`](../core/analysis.md) 的 `collection_efficiency(charge, pairs)` 对 `current` 节点里的全部事例计算，并由 [`stages/analysis/collection.py`](../stages/analysis.md) 的 `efficiency_spread` 汇总样本均值 `mean`、均值标准误 `mean_error` 与样本标准差 `spread`（自由度修正 `ddof=1`）。式 (2) 由 [`stages/analysis/timing.py`](../stages/analysis.md) 的 `event_times` 与 `time_widths` 计算，对 `trigger` 记录下来且在 `reconstruction` 中找到团簇种子的 `selected` 事例调用 [`core/analysis/resolution.py`](../core/analysis.md) 的 `core_width` 做截断高斯最大似然迭代拟合，给出核心宽度 `sigma` 与 `sigma68`（单位 $\text{s}$）。半导体探测器信号形成与电荷收集测量原理见文献 [1]（G. Lutz, *Semiconductor Radiation Detectors: Device Physics*, Springer (2007), doi:10.1007/978-3-540-71679-2）。
+式 (1) 由 [`core/analysis/collection.py`](../core/analysis.md) 的 `collection_efficiency(charge, pairs)` 对 `current` 节点里有对进入漂移（`sensitive_pairs > 0`）的事例计算，并由 [`stages/analysis/collection.py`](../stages/analysis.md) 的 `efficiency_spread` 汇总样本均值 `mean`、均值标准误 `mean_error` 与样本标准差 `spread`（自由度修正 `ddof=1`）。式 (2) 由 [`stages/analysis/timing.py`](../stages/analysis.md) 的 `event_times` 与 `time_widths` 计算，对 `trigger` 记录下来且在 `reconstruction` 中找到团簇种子的 `selected` 事例调用 [`core/analysis/resolution.py`](../core/analysis.md) 的 `core_width` 做截断高斯最大似然迭代拟合，给出核心宽度 `sigma` 与 `sigma68`（单位 $\text{s}$）。半导体探测器信号形成与电荷收集测量原理见文献 [1]（G. Lutz, *Semiconductor Radiation Detectors: Device Physics*, Springer (2007), doi:10.1007/978-3-540-71679-2）。
 
 局限：式 (2) 直接以仿真记录的真实最早沉积时刻 $t_{\text{truth}}$ 为参考，不含参考探测器时间抖动与符合触发，在真实实验中不可直接观测。
 
@@ -68,7 +68,7 @@ $$\Delta t = t_{\text{reco}} - t_{\text{truth}}, \qquad t_{\text{truth}} = \min_
 4. **等效电路与前端放大器读出（`readout`）**：`stages/readout.py` 构建器件等效电路 `DeviceCircuit` 并按 `+` 拆分加载 `amplifier` 指定的 SPICE 子电路链，调用 `ngspice` 求解瞬态响应与频域热噪声谱（以由作业种子派生的 `readout` 噪声种子独立合成时域高斯热噪声叠入波形），仅保存最大电压摆幅 $\ge 10^{-3} V_{\max}$ 的通道写入 `readout` 节点的 `readout.h5`。
 5. **数字化与触发（`digitizer`、`trigger`）**：`digitizer` 按数字化器组件（默认 `MXR608A`）的模拟带宽、采样和量化（时钟相位与孔径抖动由作业种子派生的 `digitizer` 种子抽取）把模拟波形转为量化码写入 `digitizer` 节点的 `digitizer.h5`；`trigger` 按触发条件判定记录哪些事例，将被记录事例的事例号数据集 `event`（`int64`）写入 `trigger` 节点的 `trigger.h5`。
 6. **波形特征提取与成簇（`reconstruction`）**：`stages/reconstruction.py` 读取 `digitizer.h5` 中被 `trigger.h5` 记录的事例，按 `lsb_V`、`offset_V` 把量化码换回电压（$\text{V}$），采样时刻为 `t0 + k·sampling_period`；将 `threshold` 与 `amplitude_threshold` 从 $\text{mV}$ 乘以 $10^{-3}$ 换为 $\text{V}$，扣除前段内 [$N_{\text{base}}$](../core/reconstruction.md#基线扣除与极性翻转) 个采样点的均值基线并按脉冲边沿 `edge` 翻正，提取幅度、`ToA`、`ToT`、`CoG`、`area` 及各 `fractions` 对应的 `CFD` 时刻，以幅度不低于 `amplitude_threshold` 的电极为种子跨电极成簇并将找到种子的事例记为 `selected`，写入 `reconstruction` 节点的 `reconstruction.h5`。
-7. **收集效率与时间分辨统计（`analysis`）**：`stages/analysis` 汇总各扫描点所有已完成作业，用 `current` 节点里的全部事例按式 (1) 计算收集效率分布，用 `selected` 事例按式 (2) 计算时间分辨，在各扫描点的 `analysis` 节点（`nodes/analysis/<节点号>/`，视图 `points/latest/<点名>/analysis/`）写出单点 `result.json`、`events.h5` 与分布图，并在 `<实验>/analysis/` 下写出多扫描点对比文件 `points.json`、`trend.png`、`trend.pdf`。
+7. **收集效率与时间分辨统计（`analysis`）**：`stages/analysis` 汇总各扫描点所有已完成作业，用 `current` 节点里有对进入漂移的全部事例按式 (1) 计算收集效率分布（其余事例的个数记为 `left_out`），用 `selected` 事例按式 (2) 计算时间分辨，在各扫描点的 `analysis` 节点（`nodes/analysis/<节点号>/`，视图 `points/latest/<点名>/analysis/`）写出单点 `result.json`、`events.h5` 与分布图，并在 `<实验>/analysis/` 下写出多扫描点对比文件 `points.json`、`trend.png`、`trend.pdf`。
 
 全链路涉及的内置常数如下表：
 
@@ -198,7 +198,7 @@ raser signal HPK-Si-PiN
 | `nodes/reconstruction/<节点号>/reconstruction.h5` | [`reconstruction`](../stages/reconstruction.md) | 重建事件特征表：属性 `electrodes`、`threshold`、`amplitude_threshold`、`fractions`、`edge`；数据集 `event`、`selected`、`cluster_size`、`cluster_center`、`traced`、`baseline`、`noise`、`amplitude`、`above`、`ToA`、`ToT`、`CoG`、`area`、`CFD` | 电压与阈值 $\text{V}$，时间 $\text{s}$，面积 $\text{V}\cdot\text{s}$ |
 | `nodes/analysis/<节点号>/result.json`（视图 `points/latest/<点名>/analysis/result.json`） | [`analysis`](../stages/analysis.md) | 单扫描点汇总：含 `reconstruction` 设置、`collection`（`events`、`mean`、`mean_error`、`spread`）和 `timing`（`events`、`selected`、`polarity` 及 `ToA`、`CoG`、`CFD*` 的 `mean`、`sigma`、`sigma_error`、`sigma68`、`window`） | 阈值 $\text{mV}$，效率无量纲，时间与分辨 $\text{s}$ |
 | `nodes/analysis/<节点号>/events.h5`（视图 `points/latest/<点名>/analysis/events.h5`） | [`analysis`](../stages/analysis.md) | 单扫描点全部 `selected` 事例的一维数据集：`job`、`event`、`ToA`、`ToT`、`amplitude`、`baseline`、`noise`、`truth`、`CoG`、`CFD<percent>` | 电压 $\text{V}$，时间 $\text{s}$ |
-| `analysis/points.json` | [`analysis`](../stages/analysis.md) | 多扫描点（已完成点数 $> 1$）对比表：每点一行，含 `"point"`、扫描键值、`"events"`、`"efficiency"`、`"efficiency_error"`、`"selected"` 及各定时通道的 `"sigma68"`、`"sigma"`、`"sigma_error"` | 效率无量纲，时间分辨 $\text{s}$ |
+| `analysis/points.json` | [`analysis`](../stages/analysis.md) | 多扫描点（已完成点数 $> 1$）对比表：每点一行，含 `"point"`、扫描键值、`"events"`（收集效率样本的事例数）、`"left_out"`、`"efficiency"`、`"efficiency_error"`、`"selected"` 及各定时通道的 `"sigma68"`、`"sigma"`、`"sigma_error"` | 效率无量纲，时间分辨 $\text{s}$ |
 
 ### 图像文件
 
@@ -208,7 +208,7 @@ raser signal HPK-Si-PiN
 | `nodes/current/<节点号>/plots/drift_path_<event>.png`, `.pdf`, `.root` | [`current`](../stages/current.md) | 前 `current.plots` 个记录事例的三维器件边界与载流子漂移轨迹图（上）及 $x$-$z$ 平面投影图（下） | 空间轴 $\mu\text{m}$ |
 | `nodes/current/<节点号>/plots/current_<event>.png`, `.pdf`, `.root`（多个读出电极时为 `current_<event>_electrode_<k>`） | [`current`](../stages/current.md) | 前 `current.plots` 个记录事例中非零电流电极 $k$ 的 `electrons`、`holes`、`total`（及雪崩增益）感应电流波形 | 横轴 `Time [ns]`，纵轴 `Current [μA]` |
 | `nodes/current/<节点号>/plots/charge_per_electrode_<event>.png`, `.pdf`, `.root` | [`current`](../stages/current.md) | 条形（`strip`）或像素（`pixel`）器件在前 `current.plots` 个记录事例中各电极收集到的电荷分布 | 电极编号（无量纲），电荷 `Charge [fC]` |
-| `nodes/analysis/<节点号>/plots/efficiency.png`、`.pdf`（视图 `points/latest/<点名>/analysis/plots/efficiency.png`、`.pdf`） | [`analysis`](../stages/analysis.md) | 扫描点 `current` 节点全部事例（事例数 $\ge 2$）的电荷收集效率 `60` 箱直方图，黑色虚线标出均值；图例写事例数 `<N> events` 与均值 `mean <均值>` | 横轴 `Charge collection efficiency`（无量纲），纵轴 `Events` |
+| `nodes/analysis/<节点号>/plots/efficiency.png`、`.pdf`（视图 `points/latest/<点名>/analysis/plots/efficiency.png`、`.pdf`） | [`analysis`](../stages/analysis.md) | 扫描点 `current` 节点里有对进入漂移的全部事例（收集效率样本事例数 $\ge 2$）的电荷收集效率 `60` 箱直方图，黑色虚线标出均值；没有对进入漂移、记在 `left_out` 的事例不在图中；图例写事例数 `<N> events` 与均值 `mean <均值>` | 横轴 `Charge collection efficiency`（无量纲），纵轴 `Events` |
 | `nodes/analysis/<节点号>/plots/amplitude.png`、`.pdf`（视图 `points/latest/<点名>/analysis/plots/amplitude.png`、`.pdf`） | [`analysis`](../stages/analysis.md) | 扫描点全部 `selected` 事例基线以上脉冲幅度的 `60` 箱直方图，黑色虚线标出 `amplitude_threshold`；图例写 `<n> of <N> events` 与 `threshold <阈值> mV` | 横轴 `Amplitude [mV]`，纵轴 `Events` |
 | `nodes/analysis/<节点号>/plots/time_difference.png`、`.pdf`（视图 `points/latest/<点名>/analysis/plots/time_difference.png`、`.pdf`） | [`analysis`](../stages/analysis.md) | `3 × 4` 子图展示 `ToA`、`CoG` 与各 `CFD*` 通道的 `time - truth` 分布（`mean ± 8 * sigma` 内 `64` 箱）、末轮拟合窗口阴影与黑色截断高斯拟合曲线；每幅小标题写通道名，左上角写 `sigma68`、`sigma` 与窗内事例数 | 横轴 `<通道> - truth [ps]`，纵轴 `Events` |
 | `nodes/analysis/<节点号>/plots/resolution_of_fraction.png`、`.pdf`（视图 `points/latest/<点名>/analysis/plots/resolution_of_fraction.png`、`.pdf`） | [`analysis`](../stages/analysis.md) | 各 `CFD*` 通道的时间分辨 `sigma`（黑色实心圆，带误差棒）与 `sigma68`（黑色空心方块）随恒比分数变化的曲线 | 横轴 `CFD fraction`（无量纲），纵轴 `Time resolution [ps]` |

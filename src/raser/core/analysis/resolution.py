@@ -176,6 +176,8 @@ def fwhm_over_mean(values):
     if not np.all(np.isfinite(values)):
         raise ValueError(f"values {np.flatnonzero(~np.isfinite(values)).tolist()} are not finite")
     mean, sigma = float(np.mean(values)), float(np.std(values))
+    if mean == 0.0 and sigma == 0.0:
+        raise NoSpread(f"{len(values)} values, all of them 0")
     if mean == 0.0:
         raise ValueError("the mean of the values is 0, FWHM / mean is not defined")
     return {

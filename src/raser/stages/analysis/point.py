@@ -37,7 +37,8 @@ def _point_result(jobs, position, events_path, pictures):
     events is an error.
     """
     tables = point_tables(jobs, position)
-    efficiencies = event_efficiencies(tables, position)
+    no_drift: list[int] = []
+    efficiencies = event_efficiencies(tables, position, no_drift)
     result = {}
     if tables:
         threshold, amplitude_threshold, fractions, edge = table_setting(tables[0][3])
@@ -52,10 +53,12 @@ def _point_result(jobs, position, events_path, pictures):
         missing.append(f"no efficiency: {too_few}")
     else:
         plots.draw_efficiencies(efficiencies, pictures)
+    if no_drift:
+        result["collection"]["left_out"] = len(no_drift)
     charges = event_charges(tables, position)
     result["energy_resolution"] = {"charge": energy_resolution(charges)}
     result["deposited_energy"] = energy_spread(event_energies(jobs))
-    if not len(efficiencies):
+    if not sum(len(table) for *_, table in tables):
         result["timing"] = {"events": 0, "selected": 0, "error": "the jobs recorded no event"}
         missing.append("no time resolution: the jobs recorded no event")
         return result, missing
@@ -97,9 +100,12 @@ def write_point(jobs, folder):
                     and edge the tables of the jobs were made with; not
                     there when the jobs recorded no event
         collection  what `efficiency_spread` gives for the events of the
-                    point; the efficiency is of the currents and does not
-                    see the reconstruction. With fewer than 2 events,
-                    `events` and `error` in place of the rest
+                    point that put a pair into the drift; the efficiency is
+                    of the currents and does not see the reconstruction. With
+                    fewer than 2 such events, `events` and `error` in place
+                    of the rest. `left_out` the number of events whose pairs
+                    all lie where the device conducts, which have no
+                    efficiency, present when there are any
         energy_resolution  `charge` and `amplitude`, each what
                     `mad_core_resolution` gives (`events`, `mean`, `sigma`,
                     `resolution`, `median`, `mad_sigma`, `core_events`,

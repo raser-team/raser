@@ -6,7 +6,7 @@
 
 ### 电荷收集效率
 
-半导体探测器在单个事例中的电荷收集效率（Charge Collection Efficiency, CCE）定义为全部读出电极收集到的带符号净感应电荷代数和的绝对值与雪崩倍增前初始电离电子-空穴对总电荷量之比。该定义不区分电极所收集载流子的极性；当器件存在雪崩倍增时，收集效率可大于 $1$：
+半导体探测器在单个事例中的电荷收集效率（Charge Collection Efficiency, CCE）定义为全部读出电极收集到的带符号净感应电荷代数和的绝对值与该事例进入漂移的电子-空穴对（雪崩倍增前）总电荷量之比。该定义不区分电极所收集载流子的极性；当器件存在雪崩倍增时，收集效率可大于 $1$：
 
 $$\eta = \frac{\left|\sum_{j=1}^{N_{\text{ele}}} Q_j\right|}{N_{\text{pairs}}\,e} \tag{1}$$
 
@@ -15,7 +15,7 @@ $$\eta = \frac{\left|\sum_{j=1}^{N_{\text{ele}}} Q_j\right|}{N_{\text{pairs}}\,e
 - $\eta$：单个事例的电荷收集效率（无量纲）；
 - $Q_j$：第 $j$ 个读出电极在该事例中的带符号净感应电荷，$\text{C}$（由 [current.md](current.md) 写出）；
 - $N_{\text{ele}}$：读出电极总数（无量纲）；
-- $N_{\text{pairs}}$：该事例在雪崩倍增前产生的初始电子-空穴对总数，对（由 [deposit.md](deposit.md) 电离产生并经 [current.md](current.md) 记录）；
+- $N_{\text{pairs}}$：该事例进入漂移的电子-空穴对数（雪崩倍增前），对：`current.h5` 把它记为 `sensitive_pairs`，即器件内、电极阵列上方且生于非导电区的对（见 [current.md](current.md)）；生在非导电区、因场强过低在移动前就停下的对也算在内，它们是真实的收集损失，在分子里贡献零电荷。[../stages/analysis.md](../stages/analysis.md) 取它作分母，文件缺这一列或值为 `NaN`、负数时报错；全部对数 `pairs`（由 [deposit.md](deposit.md) 电离产生并经 [current.md](current.md) 记录）含生在导电区的对，不作分母；
 - $e$：元电荷，代码中常数 `ELEMENTARY_CHARGE` 取 $1.602176634\times 10^{-19}\ \text{C}$，由 `core/model/constants.py` 的 `ELEMENTARY_CHARGE_C` 导入。
 
 式 (1) 由 `collection.py` 中的 `collection_efficiency(charge, pairs)` 计算。半导体辐射探测器的电荷收集效率定义见文献 [1]，元电荷 SI 定值见文献 [2]。
@@ -176,7 +176,7 @@ $$\frac{\mathrm{WEPL}}{\mathrm{mm}} = \frac{10}{\rho_{\text{w}}/(\mathrm{g/cm^3}
 1. 将输入转为 `float64` 数组。`charge` 可为 `(events, electrodes)` 的带符号电极净电荷或 `(events,)` 的逐事例带符号总净电荷，单位为库仑。`pairs` 的形状必须为 `(events,)`，其事例数须与 `charge` 一致。形状不符或任一输入含 `NaN` 或无穷值时抛出 `ValueError`。
 2. `pairs` 中每个事例的初始电子-空穴对数必须为正。存在零或负值时抛出 `ValueError`，消息列出对应事例下标。
 3. 二维 `charge` 沿电极轴求代数和，一维 `charge` 直接提供代数和，两者都按式 (1) 先取绝对值再除以 `pairs * ELEMENTARY_CHARGE`，返回形状为 `(events,)` 的无量纲数组。
-4. **扫描点汇总与少事例处理**：在下游 [../stages/analysis.md](../stages/analysis.md) 的 `efficiency_spread(efficiencies)` 中，当扫描点汇总的记录事例数 `count = len(efficiencies) < 2` 时，抛出 `TooFewValues: <count> events in the point, a mean and a spread need at least 2`；环节入口 `write_point` 捕获该异常后，在 `result.json` 的 `"collection"` 段记录 `{"events": count, "error": str(too_few)}` 并跳过生成 `efficiency.png`。当 `count >= 2` 时，计算无偏样本标准差 `spread = float(np.std(efficiencies, ddof=1))` 与均值标准误 `spread / np.sqrt(count)`。
+4. **扫描点汇总与少事例处理**：在下游 [../stages/analysis.md](../stages/analysis.md) 的 `efficiency_spread(efficiencies)` 中，当扫描点收集效率样本的事例数 `count = len(efficiencies) < 2` 时，抛出 `TooFewValues: <count> events in the point, a mean and a spread need at least 2`；环节入口 `write_point` 捕获该异常后，在 `result.json` 的 `"collection"` 段记录 `{"events": count, "error": str(too_few)}` 并跳过生成 `efficiency.png`。当 `count >= 2` 时，计算无偏样本标准差 `spread = float(np.std(efficiencies, ddof=1))` 与均值标准误 `spread / np.sqrt(count)`。
 
 ### 单轮截断高斯拟合与拟合失败处理
 
@@ -215,7 +215,7 @@ $$\frac{\mathrm{WEPL}}{\mathrm{mm}} = \frac{10}{\rho_{\text{w}}/(\mathrm{g/cm^3}
 
 `mad_core_resolution(values)`（`resolution.py`）按以下步骤执行，第 1 步即 `fwhm_over_mean(values)`：
 
-1. **全体样本的 FWHM/均值**：将 `values` 转为 `float64` 数组。`values.ndim != 1` 时抛出 `ValueError: values have shape <values.shape>, expected (events,)`；样本数少于 `2` 时抛出 `TooFewValues: <n> values, a mean and a width need at least 2`（与 `efficiency_spread` 的下限一致，是样本的结果状态）；存在非有限值时抛出 `ValueError: values <indices> are not finite`，不静默剔除；均值为 `0` 时抛出 `ValueError: the mean of the values is 0, FWHM / mean is not defined`。否则按式 (15) 返回 `events`、`mean`、`sigma`、`resolution`。
+1. **全体样本的 FWHM/均值**：将 `values` 转为 `float64` 数组。`values.ndim != 1` 时抛出 `ValueError: values have shape <values.shape>, expected (events,)`；样本数少于 `2` 时抛出 `TooFewValues: <n> values, a mean and a width need at least 2`（与 `efficiency_spread` 的下限一致，是样本的结果状态）；存在非有限值时抛出 `ValueError: values <indices> are not finite`，不静默剔除；全部为 `0` 时抛出 `NoSpread: <n> values, all of them 0`（如没有一个电子–空穴对进入漂移的点）；其余均值为 `0` 时抛出 `ValueError: the mean of the values is 0, FWHM / mean is not defined`。否则按式 (15) 返回 `events`、`mean`、`sigma`、`resolution`。
 2. **核心判据**：取 `median = np.median(values)` 与 `mad_sigma = 1.4826 * np.median(np.abs(values - median))`。`mad_sigma == 0`（过半样本等于中位数）时抛出 `NoSpread: <n> values, more than half of them equal <median>`，不以全体样本代替核心。
 3. **核心样本的 FWHM/均值**：取 `np.abs(values - median) <= 5 * mad_sigma` 的样本，对它们再做第 1 步，按式 (17) 得 `core_events`、`core_mean`、`core_sigma`、`core_resolution`；与第 1 步的键以及 `median`、`mad_sigma` 并成一个字典返回。
 
@@ -312,7 +312,7 @@ $$\frac{\mathrm{WEPL}}{\mathrm{mm}} = \frac{10}{\rho_{\text{w}}/(\mathrm{g/cm^3}
 | --- | --- | --- | --- | --- |
 | `current.h5`（[current.md](current.md)） | 数据集 `event` | `(events,)`, `int64` | 无 | 与 `reconstruction.h5` 的 `event` 核对事例号集合完全一致 |
 | `current.h5`（[current.md](current.md)） | 数据集 `charge` | `(events, len(electrodes))`, `float64` | $\text{C}$ | 作为 `collection_efficiency(charge, pairs)` 的 `charge` 输入，其各电极代数和的绝对值也是逐事例收集电荷，交给 `mad_core_resolution` |
-| `current.h5`（[current.md](current.md)） | 数据集 `pairs` | `(events,)`, `float64` | 对 | 作为 `collection_efficiency(charge, pairs)` 的 `pairs` 输入 |
+| `current.h5`（[current.md](current.md)） | 数据集 `sensitive_pairs` | `(events,)`, `float64` | 对 | 进入漂移的对数，作为 `collection_efficiency(charge, pairs)` 的 `pairs` 输入；缺这一列或值为 `NaN`、负数时报错 |
 | `reconstruction.h5`（[reconstruction.md](reconstruction.md)） | 属性 `electrodes` | 字符串数组 | 无 | 读出电极名称顺序，与 `cluster_seed` 电极下标及二维/三维电极列对应 |
 | `reconstruction.h5`（[reconstruction.md](reconstruction.md)） | 属性 `threshold`, `amplitude_threshold`, `fractions`, `edge` | `float64`, `float64`, `float64[]`, 字符串数组 | $\text{V}$, $\text{V}$, 无量纲, 无 | 校验同扫描点各作业重建参数一致，并将两个阈值除以 `1e-3` 换算为 $\text{mV}$ 写入 `result.json` |
 | `reconstruction.h5`（[reconstruction.md](reconstruction.md)） | 数据集 `event`, `selected`, `cluster_seed` | `(events,)`, `int64` / `bool` / `int64` | 无 | 筛选满足 `selected == True`（像素表为单团簇）的事例，并按 `cluster_seed` 指定种子电极（缺该列的旧表回退为该行最大幅度电极） |
@@ -349,8 +349,9 @@ $$\frac{\mathrm{WEPL}}{\mathrm{mm}} = \frac{10}{\rho_{\text{w}}/(\mathrm{g/cm^3}
 | --- | --- | --- | --- |
 | `result.json`: `reconstruction.threshold`, `amplitude_threshold` | `float` | $\text{mV}$ | 重建过阈阈值与团簇种子通道的幅度阈值（有记录事例时写入） |
 | `result.json`: `reconstruction.fractions`, `edge` | `list[float]`, `list[str]` | 无量纲, 无 | 恒比定时比例列表与各电极脉冲边沿方向（有记录事例时写入） |
-| `result.json`: `collection.events` | `int` | 个 | 该扫描点的记录事例总数 |
-| `result.json`: `collection.mean`, `mean_error`, `spread` | `float` | 无量纲 | 全部记录事例 `collection_efficiency` 的均值、均值标准误与样本标准差（`ddof=1`；`events >= 2` 时写入） |
+| `result.json`: `collection.events` | `int` | 个 | 进入收集效率样本的事例数（没有对进入漂移的事例不计入，见 `collection.left_out`） |
+| `result.json`: `collection.left_out` | `int` | 个 | 该扫描点没有对进入漂移、因而没有收集效率而未计入样本的事例数（有这类事例时写入） |
+| `result.json`: `collection.mean`, `mean_error`, `spread` | `float` | 无量纲 | 全部把对送进漂移的记录事例 `collection_efficiency` 的均值、均值标准误与样本标准差（`ddof=1`；`events >= 2` 时写入） |
 | `result.json`: `collection.error` | `str` | 无 | `events < 2` 时替代 `mean`、`mean_error`、`spread` 写入的 `TooFewValues` 信息 |
 | `result.json`: `timing.events`, `selected` | `int` | 个 | 该扫描点的记录事例总数与选中事例数 |
 | `result.json`: `timing.polarity` | `float` | 无量纲 | 脉冲边沿极性符号，`"rising"` 为 `1.0`，`"falling"` 为 `-1.0`（有记录事例时写入） |
@@ -360,7 +361,7 @@ $$\frac{\mathrm{WEPL}}{\mathrm{mm}} = \frac{10}{\rho_{\text{w}}/(\mathrm{g/cm^3}
 | `result.json`: `energy_resolution.amplitude` | `dict` | 见右 | 点上至少有 `1` 个记录事例时写入；选中事例读出幅度的 `mad_core_resolution`，键同 `charge`，带单位的量为 $\text{V}$；样本不足或无核心时只写 `events` 与 `error` |
 | `points.json`: `[i].energy_resolution` | `dict` | 无量纲 | 总写入；键 `charge`、`amplitude`，各为 `{"resolution", "core_resolution"}`；没有结果的量省略，二者都没有时为 `{}` |
 | `points.json`: `[i].point`, `[i].<scanned_key>` | `str`, 随选项 | 无, 随选项 | 有结果的扫描点多于 `1` 个时写出；点名与在各点间取值变化的扫描选项键值 |
-| `points.json`: `[i].events`, `efficiency`, `efficiency_error`, `selected` | `int`, `float \| null` | 个, 无量纲 | 该点的总记录事例数、平均电荷收集效率及标准误（无结果时为 `null`）与选中事例数 |
+| `points.json`: `[i].events`, `left_out`, `efficiency`, `efficiency_error`, `selected` | `int`, `float \| null` | 个, 无量纲 | 该点收集效率样本的事例数、未计入样本的事例数（没有时为 `0`）、平均电荷收集效率及标准误（无结果时为 `null`）与选中事例数 |
 | `points.json`: `[i].<channel>` | `dict` | $\text{s}$ | 该点各时间通道的 `{"sigma68", "sigma", "sigma_error"}`（该点无时间分辨结果时省略） |
 
 ### 绘图输出
@@ -380,7 +381,7 @@ $$\frac{\mathrm{WEPL}}{\mathrm{mm}} = \frac{10}{\rho_{\text{w}}/(\mathrm{g/cm^3}
 | `residual_<槽位>` | `draw_residual` 对每块被测器件用有限残差绘制 `64` 箱直方图，左侧为 `residual_x`，右侧为 `residual_y`。拟合成功时采用 `mean ± 8 * sigma` 的范围，绘制末轮窗口阴影和截断高斯曲线，并在图例标出 $\sigma_{\text{Tol}}$。样本不足或退化时按样本最小值和最大值绘制直方图，相等时向两侧各扩展 `max(abs(min) * 0.1, 1.0)` μm。 | 横轴 `Residual x [μm]`、`Residual y [μm]`，纵轴 `Events` |
 | `strip_order_vs_angle.png`、`.pdf` | `strip_angle/timing.py` 的 `draw_order_vs_angle(entries, path)` 将图片写入调用者传入的目录 `path`（非 stage 输出）：画 `LCR`、`RCL`、`other` 各一列小图，该类事例占比随真值角的变化，每个比例一条线 | 横轴 `true angle [degree]`，纵轴 `share of events`（`0` 到 `1`） |
 | `strip_dt_vs_angle.png`、`.pdf` | `strip_angle/timing.py` 的 `draw_dt_vs_angle(entries, path)` 将图片写入调用者传入的目录 `path`（非 stage 输出）：画 $t_R - t_L$ 的均值（误差棒为标准差）随真值角的变化，每个比例一条线 | 横轴 `true angle [degree]`，纵轴 `t_R - t_L [ns]` |
-| `efficiency.png`、`.pdf` | `stages/analysis` 在记录事例数 $\ge 2$ 时绘制全部记录事例的电荷收集效率 `60` 箱直方图与均值黑色竖虚线；图例写 `<N> events` 与 `mean <均值>` | 横轴 `Charge collection efficiency`（无量纲），纵轴 `Events` |
+| `efficiency.png`、`.pdf` | `stages/analysis` 在收集效率样本事例数 $\ge 2$ 时绘制样本内全部事例的电荷收集效率 `60` 箱直方图与均值黑色竖虚线；图例写 `<N> events` 与 `mean <均值>` | 横轴 `Charge collection efficiency`（无量纲），纵轴 `Events` |
 | `amplitude.png`、`.pdf` | `stages/analysis` 在记录事例数 $\ge 1$ 时绘制选中事例脉冲幅度 `60` 箱直方图与 `amplitude_threshold` 黑色竖虚线；图例写 `<n> of <N> events` 与 `threshold <阈值> mV` | 横轴 `Amplitude [mV]`，纵轴 `Events` |
 | `time_difference.png`、`.pdf` | `stages/analysis` 在时间通道拟合成功时以 `3 × 4` 子图绘制 `ToA`、`CoG` 及前 `10` 个 `CFD*` 通道在 `mean ± 8 * sigma` 内的 `64` 箱时间差直方图、末轮窗口阴影与黑色截断高斯曲线；每幅小标题写通道名，左上角写 `sigma68`、`sigma` 与窗内事例数 | 横轴 `<channel> - truth [ps]`，纵轴 `Events` |
 | `resolution_of_fraction.png`、`.pdf` | `stages/analysis` 绘制各 `CFD*` 通道的截断高斯 `sigma`（黑色实心圆，带误差棒）与 `sigma68`（黑色空心方块）随恒比比例变化图 | 横轴 `CFD fraction`（无量纲），纵轴 `Time resolution [ps]` |

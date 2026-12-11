@@ -1,5 +1,6 @@
 import hashlib
 
+import h5py
 import numpy as np
 import pytest
 
@@ -50,9 +51,27 @@ def _job(folder, index, efficiencies):
             _slice(folder, index, "current"),
             ["top"],
             1.0e-11,
-            EventCurrents(number, 0.0, np.zeros((1, 2)), charge, 1000.0),
+            EventCurrents(number, 0.0, np.zeros((1, 2)), charge, 1000.0, sensitive_pairs=1000.0),
         )
     table = EventTable(["top"], 3.0e-3, 5.0e-3, (0.5,), ["falling"], {"event": np.arange(len(efficiencies))})
+    write_event_table(_slice(folder, index, "reconstruction"), table)
+
+
+def _drifted_job(folder, index, pairs, drifted, efficiency):
+    """A job of one event that gave `pairs` pairs, of which `drifted` entered
+    the drift, and whose charge is `efficiency` times the charge of those
+    `drifted` pairs."""
+    folder.mkdir(parents=True, exist_ok=True)
+    charge = np.array([-drifted * E * efficiency])
+    append_currents(
+        _slice(folder, index, "current"),
+        ["top"],
+        1.0e-11,
+        EventCurrents(
+            0, 0.0, np.zeros((1, 2)), charge, pairs, sensitive_pairs=drifted
+        ),
+    )
+    table = EventTable(["top"], 3.0e-3, 5.0e-3, (0.5,), ["falling"], {"event": np.arange(1)})
     write_event_table(_slice(folder, index, "reconstruction"), table)
 
 
@@ -90,3 +109,32 @@ def test_job_with_events_but_no_reconstruction_file_is_an_error(tmp_path) -> Non
 
     with pytest.raises(FileNotFoundError, match="the job recorded 1 events but left no reconstruction file"):
         point_efficiency([_of(folder, 0), _of(folder, 1)])
+
+
+def test_efficiency_divides_by_the_pairs_that_entered_the_drift(tmp_path) -> None:
+    folder = tmp_path / "seed_1"
+    # 1000 pairs of the event, 250 of them born where the drift moves them,
+    # and a charge worth 0.8 of those 250
+    _drifted_job(folder, 0, pairs=1000.0, drifted=250.0, efficiency=0.8)
+
+    assert event_efficiencies(point_tables([_of(folder, 0)])) == pytest.approx([0.8])
+
+
+def test_currents_row_of_nan_in_the_pairs_that_entered_the_drift_is_an_error(tmp_path) -> None:
+    folder = tmp_path / "seed_1"
+    _drifted_job(folder, 0, pairs=1000.0, drifted=250.0, efficiency=0.8)
+    path = _slice(folder, 0, "current")
+    append_currents(
+        path,
+        ["top"],
+        1.0e-11,
+        EventCurrents(1, 0.0, np.zeros((1, 2)), np.array([-500 * E * 0.9]), 1000.0, sensitive_pairs=500.0),
+    )
+    # the column is there, and a row of it is NaN, as a file of another writer leaves it
+    with h5py.File(path, "r+") as file:
+        file["sensitive_pairs"][1] = np.nan
+    table = EventTable(["top"], 3.0e-3, 5.0e-3, (0.5,), ["falling"], {"event": np.arange(2)})
+    write_event_table(_slice(folder, 0, "reconstruction"), table)
+
+    with pytest.raises(ValueError, match="event 1: sensitive_pairs is None"):
+        event_efficiencies(point_tables([_of(folder, 0)]))
