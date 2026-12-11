@@ -215,6 +215,8 @@ def main(argv=None):
     elif kwargs["test"] and kwargs["batch"]:
         # -t after the subcommand, with its -b: the same preview.
         kwargs["dry_run"] = True
+    elif kwargs["test"]:
+        raise SystemExit(f"raser {command}: -t/--test requires -b/--batch")
 
     kwargs["_argv"] = argv
     kwargs["_entry_command_prefix"] = (command,)
