@@ -47,7 +47,7 @@ $$\hat V = \left(c - 2^{N-1} + 0.5\right)\text{LSB} + V_{\text{off}} \tag{5}$$
 
 其中：
 
-- $V_{\text{FS}}$：满量程，$\text{V}$，取 `digitizer.full_scale_V`，为 `null` 时由波形定（见[量程由波形定](#量程由波形定)）；
+- $V_{\text{FS}}$：满量程，$\text{V}$，取槽位覆盖值或共用的 `digitizer.full_scale_V`，生效值为 `null` 时由波形定（见[量程由波形定](#量程由波形定)）；
 - $N$：ADC 位数，取组件的 `bits`，范围为 1 至 15 位；
 - $V$：采样时刻的电压，$\text{V}$；
 - $V_{\text{off}}$：量程中心，$\text{V}$，取 `digitizer.offset_V`，同样可为 `null`；

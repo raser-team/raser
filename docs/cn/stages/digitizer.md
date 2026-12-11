@@ -27,7 +27,9 @@ raser digi
 
 ### 按槽位设置满量程
 
-在多位置实验中，`digitizer.full_scale_V` 是各槽位共用的满量程。要为单个槽位覆盖，在 `config.json` 的 `digitizer` 段填写 `"<槽位>.full_scale_V"`，例如 `{"full_scale_V": 0.04, "dut.full_scale_V": 0.08, "offset_V": 0.0}`。此时 `dut` 取 `0.08 V`，其余槽位取 `0.04 V`。各槽位共用 `offset_V`。切片在量化和计算节点指纹时读取本槽位的覆盖值。
+在多位置实验中，`digitizer.full_scale_V` 是各槽位共用的满量程。要覆盖某个槽位，在 `config.json` 的 `digitizer` 段填写 `"<槽位>.full_scale_V"`。例如 `pimg` 的 `"tracker.full_scale_V": 0.08` 作用于 `tracker` 的所有跟踪层中运行数字化的位置。键中的名称取自实验的器件槽位表，如 `tracker`。各槽位共用 `offset_V`。各位置的数字化切片在量化和计算节点指纹时读取所属槽位的覆盖值。
+
+多位置实验中，参与数字化的槽位若与 `digitizer` 段名或其中的通用键同名，建立工作流时报错并指出有冲突的键名。
 
 ### 量程留空
 
@@ -72,7 +74,7 @@ $$Q_1', Q_3' = \operatorname{percentile}(m, [25, 75]),\qquad \text{lower} = \min
 
 ## 软件实现
 
-- `src/raser/stages/digitizer.py`：本环节的模块，读入 `readout` 节点的波形、`digitizer` 段和组件，按上面的流程调用 `core/digitizer` 的采样与量化，写出数字波形文件和图。函数 `digitized(kwargs, position=None)`：设备名取 `device`，采样率、满量程和量程中心分别取 `sampling_rate_GSps`、`full_scale_V` 和 `offset_V`，画图的事例数取 `plots`，种子取 `seed`，组件内容由 lifecycle 交来（已并入 `config.json` 中 `digitizer.device.<键>` 的覆盖）。`digitizer.plots` 缺失或写 `null` 时，主命令在作业开始前报出完整地址；`digitizer.sampling_rate_GSps` 属于可空设置，在选定真实数字化器组件并构建设置时要求为正数（理想示波器允许为 `null` 以原样透传读出时间箱）；`digitizer.device` 没给或写 `null` 时，主命令同样先报 `config.json has no digitizer.device: it names the digitizer of the experiment`。多位置实验里一个位置一片；上游在这个位置没留下 `readout.<位置>.h5` 时，本片不写文件，记 0 个事例。纯噪声道的列表暂不接：现在每个事例都没有纯噪声道。
+- `src/raser/stages/digitizer.py`：本环节的模块，读入 `readout` 节点的波形、`digitizer` 段和组件，按上面的流程调用 `core/digitizer` 的采样与量化，写出数字波形文件和图。函数 `digitized(kwargs, position=None, *, slot=None)` 的设备名取自 `device`，采样率和量程中心分别取自 `sampling_rate_GSps` 和 `offset_V`，满量程取自 `slot` 指定的覆盖值或共用的 `full_scale_V`，画图的事例数取 `plots`，种子取 `seed`，组件内容由 lifecycle 交来（已并入 `config.json` 中 `digitizer.device.<键>` 的覆盖）。`digitizer.plots` 缺失或写 `null` 时，主命令在作业开始前报出完整地址；`digitizer.sampling_rate_GSps` 属于可空设置，在选定真实数字化器组件并构建设置时要求为正数（理想示波器允许为 `null` 以原样透传读出时间箱）；`digitizer.device` 没给或写 `null` 时，主命令同样先报 `config.json has no digitizer.device: it names the digitizer of the experiment`。多位置实验里一个位置一片；上游在这个位置没留下 `readout.<位置>.h5` 时，本片不写文件，记 0 个事例。纯噪声道的列表暂不接：现在每个事例都没有纯噪声道。
 - `src/raser/core/digitizer/`：带宽、采样与量化的计算，见[数字化器（`core/digitizer`）](../core/digitizer.md)。
 
 ## 接口
@@ -86,7 +88,7 @@ $$Q_1', Q_3' = \operatorname{percentile}(m, [25, 75]),\qquad \text{lower} = \min
 | `digitizer.device` | `"MXR608A"` | 必填 | 无 | 选用的数字化器组件名，对应 `components/digitizer/<组件名>.json`；也可写成带 `name` 的对象，其余键覆盖组件文件里的同名键 |
 | `digitizer.sampling_rate_GSps` | `16` | 真实组件必填，`ideal` 取 `null` | $\text{GS/s}$ | 采样率；真实组件必填且不超过组件的 `max_sampling_rate_GSps`，理想示波器可省略或写 `null`（原样透传） |
 | `digitizer.full_scale_V` | `0.04` | `null` | $\text{V}$ | 各槽位共用的满量程，可为 `null` |
-| `digitizer.<槽位>.full_scale_V` | — | 继承共用值 | $\text{V}$ | 多位置实验中该槽位的满量程，可为 `null` |
+| `digitizer.<槽位>.full_scale_V` | — | 继承共用值 | $\text{V}$ | 多位置实验中该器件槽位下所有数字化位置的满量程，可为 `null` |
 | `digitizer.offset_V` | `-0.01` | `null` | $\text{V}$ | 作业级量程中心，可为 `null` |
 | `digitizer.plots` | `100`（`timeres`、`bmos`、`cflm` 示例为 `0`） | 必填 | 事例（个） | 每个作业画 `samples_<事例号>` 的事例数上限 |
 

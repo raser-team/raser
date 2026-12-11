@@ -142,7 +142,7 @@ raser cflm
 
 其余参数（24 个焊盘位置命名 `I_-3_0` 至 `II_2_1` 及 6 行 2 列索引范围、世界立方体半边长 `2000 mm`、绕 $Z$ 轴旋转角 $3\pi/2\ \text{rad}$、沉积步固定时刻 `0.0 s`、电离对数 Fano 抽样开关 `fano = True`、漂移时间窗与时间步长档位、`ngspice` 噪声分析频率范围与前端温度 `27 °C`）全部写死在代码里。
 
-各焊盘可以在 `digitizer` 段填写 `"<焊盘位置>.full_scale_V"` 来设置满量程，例如 `"I_-3_0.full_scale_V": 0.08`。其余焊盘继承共用值。见[数字化环节](../stages/digitizer.md#按槽位设置满量程)。
+所有焊盘属于 `Device` 槽位。在 `digitizer` 段填写 `"Device.full_scale_V": 0.08` 时，全部焊盘使用该满量程。见[数字化环节](../stages/digitizer.md#按槽位设置满量程)。
 
 ## 输出
 

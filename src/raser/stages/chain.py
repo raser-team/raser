@@ -67,6 +67,10 @@ KEYS = (
     "reconstruction.fractions",
     "reconstruction.edge",
 )
+_DIGITIZER_RESERVED_SLOT_NAMES = {
+    "digitizer",
+    *(key.split(".")[1] for key in KEYS if key.startswith("digitizer.")),
+}
 # kind of file -> the setting naming it; a setting that is null names no file
 COMPONENTS = {
     "g4setup": "deposit.g4setup",
@@ -258,10 +262,10 @@ def _waveforms(kwargs, device=None, position=None, name=None):
     return readout.waveforms(_of(kwargs, device, name), position)
 
 
-def _digitized(kwargs, device=None, position=None, name=None):
+def _digitized(kwargs, device=None, position=None, name=None, *, slot=None):
     from . import digitizer
 
-    return digitizer.digitized(_of(kwargs, device, name), position)
+    return digitizer.digitized(_of(kwargs, device, name), position, slot=slot)
 
 
 def _triggered(kwargs, device=None, position=None, name=None):
@@ -370,13 +374,16 @@ def _signal_positions(devices, direct_edep=()) -> tuple:
 
 
 def digitizer_full_scale_keys(devices, direct_edep=()) -> tuple:
-    """Optional full-scale overrides for digitized positions of a multi-position run."""
+    """Optional full-scale overrides for device slots in a multi-position run."""
     if len(_positions(devices)) < 2:
         return ()
-    return tuple(
-        f"digitizer.{position}.full_scale_V"
-        for position in _signal_positions(devices, direct_edep)
-    )
+    slots = _signal(devices, direct_edep)
+    for slot in slots:
+        if slot in _DIGITIZER_RESERVED_SLOT_NAMES:
+            raise ValueError(
+                f"digitizer.{slot}: detector slot {slot!r} conflicts with a reserved digitizer name"
+            )
+    return tuple(f"digitizer.{slot}.full_scale_V" for slot in slots)
 
 
 def hits_keys_of(devices, direct_edep=()) -> tuple:
@@ -472,6 +479,7 @@ def expand(
     several = len(devices) > 1
     slotted = several or any(named is not None for named, _ in devices.values())
     places = sum(len(positions) for _, positions in devices.values()) > 1
+    full_scale_keys = digitizer_full_scale_keys(devices, direct_edep)
     tiers = _tiers(hits, _signal_positions(devices, direct_edep))
     # Of an experiment that declares the hits, each position's reconstruction
     # reads them, and with several positions its own.
@@ -504,6 +512,11 @@ def expand(
         )
     ]
     for device, (named, positions) in _signal(devices, direct_edep).items():
+        full_scale_key = f"digitizer.{device}.full_scale_V"
+        digitizer_slot = device if full_scale_key in full_scale_keys else None
+        digitizer_run = (
+            _digitized if digitizer_slot is None else partial(_digitized, slot=digitizer_slot)
+        )
         prefix = f"field.{device}." if several else "field."
         name = f"field.{device}" if several else "field"
         # The field is shared by the experiments of a device, in work/<device>/field;
@@ -583,12 +596,12 @@ def expand(
                 pieces.append(
                     Slice(
                         digitizer,
-                        at_of(_digitized),
+                        at_of(digitizer_run),
                         keys=(
                             "digitizer.device",
                             "digitizer.sampling_rate_GSps",
                             "digitizer.full_scale_V",
-                            *((f"digitizer.{at}.full_scale_V",) if at else ()),
+                            *((full_scale_key,) if digitizer_slot is not None else ()),
                             "digitizer.offset_V",
                             "digitizer.plots",
                         ),

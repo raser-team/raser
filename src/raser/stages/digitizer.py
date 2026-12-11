@@ -9,8 +9,8 @@ from raser.stages.files import output
 from raser.stages.files import plots
 
 
-def _settings(kwargs, position=None):
-    """The component name, its values, and the settings for one position."""
+def _settings(kwargs, slot=None):
+    """The component name, its values, and the settings for a device slot."""
     for key in ("sampling_rate_GSps", "full_scale_V", "offset_V"):
         if key not in kwargs:
             raise ValueError(
@@ -20,11 +20,11 @@ def _settings(kwargs, position=None):
         raise ValueError("the digitizer slice needs the component digitizer.device")
     component = str(kwargs["device"])
     values = kwargs["_files"]["digitizer"]
-    # The chain also flattens options named after the shared detector device.
-    # A position's override must stay local even when it has that same name.
+    # The chain can flatten a detector slot's override into the bare key.
+    # The section-qualified value is the common default.
     full_scale = kwargs.get("digitizer.full_scale_V", kwargs["full_scale_V"])
-    if position is not None:
-        full_scale = kwargs.get(f"{position}.full_scale_V", full_scale)
+    if slot is not None:
+        full_scale = kwargs.get(f"{slot}.full_scale_V", full_scale)
     settings = DigitizerSettings.from_component(
         component,
         values,
@@ -35,7 +35,7 @@ def _settings(kwargs, position=None):
     return component, values, settings
 
 
-def digitized(kwargs, position=None):
+def digitized(kwargs, position=None, *, slot=None):
     """The output voltages of the electronics sampled and quantized by the
     digitizer component of the slot digitizer.device, whose content lifecycle
     gives as kwargs["_files"]["digitizer"] and whose name is kwargs["device"]:
@@ -44,16 +44,16 @@ def digitized(kwargs, position=None):
     jitter are drawn from kwargs["seed"], an integer; no electrode is
     digitized as noise only.
 
-    With a position, the slice digitizer.<position> on the file of
-    readout.<position>; a position that left no readout leaves no file and
-    {"events": 0} with its mark.
+    With a position, digitizer.<position> reads readout.<position>. A position
+    that left no readout leaves no file and {"events": 0} with its mark. Its
+    device slot supplies an optional override of the common full scale.
 
     A missing kwargs["sampling_rate_GSps"], ["full_scale_V"] or ["offset_V"],
     or a missing content of the component, is a ValueError naming it. The range
     may be null in both ["full_scale_V"] and ["offset_V"]: then the samples of
     the node set it, and a node without a waveform leaves it unset. The optional
     kwargs["_resolved_range"] is the one range of the scan point."""
-    component, _, settings = _settings(kwargs, position)
+    component, _, settings = _settings(kwargs, slot)
     upstream = "readout" if position is None else f"readout.{position}"
     name = "digitizer" if position is None else f"digitizer.{position}"
     if position is not None and not os.path.exists(output(kwargs, upstream)):
@@ -72,14 +72,14 @@ def digitized(kwargs, position=None):
     return None
 
 
-def resolve_point_range(readout_paths, kwargs, position=None):
+def resolve_point_range(readout_paths, kwargs, slot=None):
     """The range of a scan point's position, set from its readout files.
 
     ``kwargs`` gives the settings shared by the jobs of the point. Returns
     None for an ideal digitizer or when ``full_scale_V`` is given in config.
     The seeds are kwargs["_seeds"] when lifecycle supplies one per file,
     otherwise kwargs["seed"] for every file."""
-    _, _, settings = _settings(kwargs, position)
+    _, _, settings = _settings(kwargs, slot)
     if settings.ideal or settings.full_scale_V is not None:
         return None
     paths = list(readout_paths)
@@ -89,7 +89,7 @@ def resolve_point_range(readout_paths, kwargs, position=None):
     return range_from_readout_files(paths, settings, seeds)
 
 
-def digitized_point(job_kwargs_list, position=None):
+def digitized_point(job_kwargs_list, position=None, *, slot=None):
     """Write every job of one scan point with the same range.
 
     When the range is null on a real digitizer, it is set once from all the
@@ -101,9 +101,9 @@ def digitized_point(job_kwargs_list, position=None):
     jobs = list(job_kwargs_list)
     if not jobs:
         raise ValueError("there is no job to digitize")
-    component, _, settings = _settings(jobs[0], position)
+    component, _, settings = _settings(jobs[0], slot)
     for job in jobs:
-        other_component, _, other = _settings(job, position)
+        other_component, _, other = _settings(job, slot)
         if other_component != component or other != settings:
             raise ValueError(
                 "the jobs of a scan point must use the same digitizer settings"
@@ -121,7 +121,7 @@ def digitized_point(job_kwargs_list, position=None):
     resolved = resolve_point_range(
         [output(job, upstream) for job in selected],
         {**jobs[0], "_seeds": [int(job["seed"]) for job in selected]},
-        position,
+        slot,
     )
     if resolved is not None:
         if resolved.range_from == "none":
@@ -133,5 +133,5 @@ def digitized_point(job_kwargs_list, position=None):
                 "events go beyond it"
             )
     for job in selected:
-        digitized({**job, "_resolved_range": resolved}, position)
+        digitized({**job, "_resolved_range": resolved}, position, slot=slot)
     return resolved

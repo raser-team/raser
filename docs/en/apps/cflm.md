@@ -142,7 +142,7 @@ The configuration keys users can set in the `cflm` workflow and the setup keys i
 
 All other parameters (naming of the 24 pad positions `I_-3_0` through `II_2_1` and the 6-row × 2-column index ranges, world cube half-side `2000 mm`, $Z$-axis rotation angle $3\pi/2\ \text{rad}$, fixed deposition-step time `0.0 s`, Fano sampling switch `fano = True`, drift time-window and time-step profiles, `ngspice` noise-analysis frequency range and front-end temperature of `27 °C`) are hardcoded in the source code.
 
-To set the full scale for one pad, use `"<pad position>.full_scale_V"` in the `digitizer` section, for example `"I_-3_0.full_scale_V": 0.08`. The other pads inherit the common value. See [Digitizer Stage](../stages/digitizer.md#full-scale-by-slot).
+All pads belong to the `Device` slot. Setting `"Device.full_scale_V": 0.08` in the `digitizer` section applies that full scale to every pad. See [Digitizer Stage](../stages/digitizer.md#full-scale-by-slot).
 
 ## Outputs
 

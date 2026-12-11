@@ -47,7 +47,7 @@ $$\hat V = \left(c - 2^{N-1} + 0.5\right)\text{LSB} + V_{\text{off}} \tag{5}$$
 
 where:
 
-- $V_{\text{FS}}$: full-scale range, $\text{V}$, taken from `digitizer.full_scale_V`, or from the waveforms when it is `null` (see [Range from the Waveforms](#range-from-the-waveforms));
+- $V_{\text{FS}}$: full-scale range, $\text{V}$, taken from the slot override or the common `digitizer.full_scale_V`, or from the waveforms when the effective value is `null` (see [Range from the Waveforms](#range-from-the-waveforms));
 - $N$: ADC bit depth, from 1 through 15, taken from the component's `bits`;
 - $V$: voltage at the sampling instant, $\text{V}$;
 - $V_{\text{off}}$: center of the range, $\text{V}$, taken from `digitizer.offset_V`, which may likewise be `null`;

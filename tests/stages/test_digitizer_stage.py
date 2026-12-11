@@ -1,16 +1,24 @@
 from pathlib import Path
 
 import json
+from dataclasses import replace
 
 import numpy as np
 import pytest
 
+from raser.components.loader import load_component
 from raser.core.digitizer.digital_waveforms import read_digitized
 from raser.core.digitizer.quantize import to_volts
 from raser.core.readout.waveforms import EventWaveforms
 from raser.core.readout.waveforms import append_waveforms
-from raser.lifecycle.experiment import ONE, Slot
-from raser.lifecycle.workflow import flat, read_config, written_config
+from raser.lifecycle.experiment import ONE, REFERENCE, Slot
+from raser.lifecycle.workflow import (
+    _read_by,
+    flat,
+    job_nodes,
+    read_config,
+    written_config,
+)
 from raser.stages.chain import Chain
 from raser.stages.digitizer import digitized, digitized_point
 
@@ -24,6 +32,15 @@ FLAT_V = 0.0
 class DigitizerPositions(Chain):
     name = "digitizer_positions"
     devices = {ONE: Slot(positions=("ref", ONE))}
+
+
+class SharedDetectorDigitizers(Chain):
+    name = "shared_detector_digitizers"
+    application = True
+    devices = {
+        "pCT_tracker": Slot(REFERENCE, "pCT_tracker", positions=("front1", "front2")),
+        "reference": Slot(REFERENCE, "pCT_tracker", positions=("pCT_tracker",)),
+    }
 
 
 def _trace(amplitude_V: float) -> np.ndarray:
@@ -250,7 +267,7 @@ def test_a_position_reads_and_writes_the_files_named_with_it(tmp_path: Path) -> 
 def test_full_scale_is_shared_or_overridden_by_slot(
     tmp_path: Path, overrides: dict, digitize_point: bool
 ) -> None:
-    """The same pulse clips only in the slot with the narrower full scale."""
+    """Every position of the narrower slot clips the same 150 samples."""
     positions = ("ref", ONE)
     workflow = DigitizerPositions.workflow()
     kwargs = make_kwargs(
@@ -269,8 +286,6 @@ def test_full_scale_is_shared_or_overridden_by_slot(
     config = read_config(workflow, tmp_path)
     assert written_config(workflow, config)["digitizer"] == panel
     pieces = {piece.name: piece for piece in workflow.slices}
-    assert f"digitizer.{ONE}.full_scale_V" in pieces[f"digitizer.{ONE}"].keys
-    assert f"digitizer.{ONE}.full_scale_V" not in pieces["digitizer.ref"].keys
     kwargs.update(flat(workflow, config["set"], "digitizer"))
     kwargs["_files"][ONE] = {"device": {"det_name": "HPK-Si-PiN"}}
     for position in positions:
@@ -278,15 +293,88 @@ def test_full_scale_is_shared_or_overridden_by_slot(
             tmp_path / f"readout.{position}" / f"readout.{position}.h5", {1: PULSE_V}
         )
         if digitize_point:
-            assert digitized_point([kwargs], position) is None
+            assert digitized_point([kwargs], position, slot=ONE) is None
         else:
             assert pieces[f"digitizer.{position}"].run(kwargs) is None
         record = read_digitized(
             tmp_path / f"digitizer.{position}" / f"digitizer.{position}.h5"
         )
-        full_scale = panel.get(f"{position}.full_scale_V", panel["full_scale_V"])
+        assert record.events[0].clipped[0] == (150 if overrides else 0)
+        full_scale = panel.get(f"{ONE}.full_scale_V", panel["full_scale_V"])
         assert record.lsb_V * (1 << record.bits) == pytest.approx(full_scale)
-        assert bool(record.events[0].clipped[0]) == (-PULSE_V > full_scale / 2)
+
+
+def test_full_scale_changes_nodes_only_in_its_slot() -> None:
+    workflow = replace(SharedDetectorDigitizers.workflow(), components={}, in_file={})
+
+    def node_ids(full_scale: float) -> dict[str, str]:
+        options = {
+            "digitizer.full_scale_V": 0.04,
+            "digitizer.pCT_tracker.full_scale_V": full_scale,
+        }
+        reads = {
+            piece.name: {**_read_by(workflow, {}, options, k), "axes": {}}
+            for k, piece in enumerate(workflow.slices)
+        }
+        planned = job_nodes(workflow, {"seed": 7, "slices": reads}, 0)
+        return {name: node for name, (_, node) in planned.items()}
+
+    before, after = node_ids(0.02), node_ids(0.012)
+    assert {name for name in before if before[name] != after[name]} == {
+        f"{stage}.{at}"
+        for stage in ("digitizer", "trigger", "reconstruction")
+        for at in ("front1", "front2")
+    }
+
+
+def test_full_scale_does_not_follow_a_shared_detector_or_position_name(
+    tmp_path: Path,
+) -> None:
+    workflow = SharedDetectorDigitizers.workflow()
+    position = "pCT_tracker"
+    kwargs = make_kwargs(tmp_path, f"readout.{position}", f"digitizer.{position}")
+    detector = load_component("device", "pCT_tracker")[1]
+    kwargs["_files"].update(
+        {
+            "pCT_tracker": {"device": detector},
+            "reference": {"device": detector},
+        }
+    )
+    options = {
+        "digitizer.full_scale_V": 0.04,
+        "digitizer.pCT_tracker.full_scale_V": 0.012,
+    }
+    kwargs.update(flat(workflow, options, "digitizer"))
+    kwargs["plots"] = 0
+    write_readout(
+        tmp_path / f"readout.{position}" / f"readout.{position}.h5", {1: PULSE_V}
+    )
+
+    piece = next(
+        piece for piece in workflow.slices if piece.name == f"digitizer.{position}"
+    )
+    assert piece.run(kwargs) is None
+
+    record = read_digitized(
+        tmp_path / f"digitizer.{position}" / f"digitizer.{position}.h5"
+    )
+    assert record.events[0].clipped[0] == 0
+    assert record.lsb_V * (1 << record.bits) == pytest.approx(0.04)
+
+
+@pytest.mark.parametrize(
+    "slot",
+    ["device", "digitizer", "plots", "offset_V", "full_scale_V", "sampling_rate_GSps"],
+)
+def test_full_scale_refuses_slot_names_that_collide_with_digitizer_keys(
+    slot: str,
+) -> None:
+    class CollidingSlot(Chain):
+        name = "colliding_digitizer_slot"
+        devices = {slot: Slot(), "ref": Slot(REFERENCE, "HPK-Si-LGAD")}
+
+    with pytest.raises(ValueError, match=rf"digitizer\.{slot}.*conflict"):
+        CollidingSlot.workflow()
 
 
 def test_a_missing_component_is_named_in_the_error(tmp_path: Path) -> None:
