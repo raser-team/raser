@@ -689,7 +689,7 @@ The fraction of generated events that are recorded is `recorded_events / generat
 | `detector` | `(sum(count),)`, variable-length `str` | none | Name of the detector where the step occurs: `"Device"` for a single device, or the slot name for multiple devices |
 | `x`, `y`, `z` | `(sum(count),)`, `float64` | $\mu\text{m}$ | Step midpoint in the device coordinates of its device |
 | `t` | `(sum(count),)`, `float64` | $\text{s}$ | Time since primary particle creation; global time of the pre-step point for Geant4, `0.0` for toy MIP, `central_time` for lasers |
-| `e` | `(sum(count),)`, `float64` | $\text{MeV}$ | Deposited energy; for lasers, pair count multiplied by ionization energy |
+| `e` | `(sum(count),)`, `float64` | $\text{MeV}$ | Deposited energy; for lasers, pair count multiplied by ionization energy; `deposits_of_steps` and `write_deposits` reject non-finite values (`NaN`, `inf`, `-inf`) with `ValueError` (leaving any existing file untouched) |
 | `pairs` | `(sum(count),)`, `float64` | pairs | Number of electron-hole pairs |
 | `x_start`, `y_start`, `z_start` | `(sum(count),)`, `float64` (optional) | $\mu\text{m}$ | Step start point, written when present on all events; step end point is `2 * (x, y, z) - start` |
 | `t_fwhm` | `(sum(count),)`, `float64` (optional) | $\text{s}$ | Gaussian FWHM broadening of generation time around `t`, written when present on all events (`laser_deposits`) |

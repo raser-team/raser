@@ -229,3 +229,22 @@ def test_event_seed_retains_its_position():
     event = EventDeposits(1, [], [], [], [], [], [], None, None, None, None, None, 111)
     assert event.event_seed == 111
     assert event.track_id is None
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_write_deposits_rejects_nonfinite_energy_and_preserves_existing_file(
+    tmp_path, bad
+) -> None:
+    path = tmp_path / "deposit.h5"
+    good = _track_event()
+    write_deposits(path, Deposits(1, {}, "any", None, [good]))
+    original = path.read_bytes()
+    with pytest.raises(ValueError, match="non-finite deposited energy"):
+        write_deposits(path, Deposits(1, {}, "any", None, [replace(good, e=[bad])]))
+    assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_deposits_of_steps_rejects_nonfinite_energy(bad) -> None:
+    with pytest.raises(ValueError, match="non-finite deposited energy"):
+        deposits_of_steps("Device", [1], [[(0.0, 0.0, 0.0)]], [[bad]], [[0.0]])
