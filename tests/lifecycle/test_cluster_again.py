@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import json
 import os
 import threading
@@ -761,3 +762,92 @@ def test_a_job_index_outside_the_jobs_of_its_point_or_holder_does_nothing(
     assert [workflow._of_generation(holder, tmp_path / "toy", i, generation, TOY.slices) for i in (-1, 0, 1)] == [
         False, True, False
     ]
+
+
+def test_a_resumed_run_that_cannot_lock_its_folder_stops_when_a_newer_generation_takes_over(
+    cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = cluster["folder"]
+    monkeypatch.setattr(scheduler, "job_alive", lambda job: True)
+    execute(TOY, _kwargs())
+    older = json.loads((folder / "run.json").read_text())["generation"]
+    real_lock, real_filter = workflow._lock, workflow._not_submitted
+    state: dict[str, Any] = {}
+
+    def lock_with_folder_failure(path: Any, what: Any, wait: bool = False) -> Any:
+        if Path(path).resolve() == workflow._folder_lock(folder).resolve() and "failed" not in state:
+            state["failed"] = True
+            with monkeypatch.context() as patched:
+                patched.setattr(
+                    workflow.fcntl,
+                    "flock",
+                    lambda *a, **k: (_ for _ in ()).throw(OSError(errno.ENOLCK, os.strerror(errno.ENOLCK))),
+                )
+                return real_lock(path, what, wait)
+        return real_lock(path, what, wait)
+
+    def switch_before_filter(*args: Any, **kwargs: Any) -> list[int]:
+        if "switched" not in state:
+            state["switched"] = True
+            cluster["submitted"].clear()
+            execute(TOY, _kwargs())
+            state["newer"] = json.loads((folder / "run.json").read_text())["generation"]
+            state["newer_records"] = _records(folder)
+            cluster["submitted"].clear()
+        return real_filter(*args, **kwargs)
+
+    monkeypatch.setattr(workflow, "_lock", lock_with_folder_failure)
+    monkeypatch.setattr(workflow, "_not_submitted", switch_before_filter)
+
+    execute(TOY, _kwargs(seed_folder="seed_1", generation=older))
+
+    out = capsys.readouterr().out
+    assert state["failed"] and state["newer"] != older
+    assert "cannot be locked here" in out
+    assert "is no longer the run of seed_1: a newer command took it over; nothing to go on with" in out
+    assert _records(folder) == state["newer_records"]
+    assert json.loads((folder / "run.json").read_text())["generation"] == state["newer"]
+    assert workflow.generation_active(tmp_path / "toy", state["newer"])
+    assert cluster["submitted"] == []
+
+
+def test_unlocked_run_keeps_other_generations_records_while_locked_switch_clears_them(
+    cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = cluster["folder"]
+    monkeypatch.setattr(scheduler, "job_alive", lambda job: True)
+    execute(TOY, _kwargs())
+    older = json.loads((folder / "run.json").read_text())["generation"]
+    cluster["submitted"].clear()
+
+    # Normal locked switch clears the older generation's records and submits the newer one.
+    execute(TOY, _kwargs())
+    newer = json.loads((folder / "run.json").read_text())["generation"]
+    assert newer != older
+    assert cluster["submitted"] == ["0", "1"]
+    assert {record["generation"] for record in _records(folder).values()} == {newer}
+
+    # Without the folder lock, an active run leaves records of other generations untouched.
+    foreign = ".seed_1.20261101_120000_abcdef"
+    foreign_record = folder / "batch" / f"first_0.{foreign}.submitted"
+    foreign_record.write_text(json.dumps({"job": "99", "time": "2026-11-01 12:00:00", "generation": foreign}) + "\n")
+    real_lock = workflow._lock
+
+    def unlocked_folder(path: Any, what: Any, wait: bool = False) -> Any:
+        if Path(path).resolve() == workflow._folder_lock(folder).resolve():
+            with monkeypatch.context() as patched:
+                patched.setattr(
+                    workflow.fcntl,
+                    "flock",
+                    lambda *a, **k: (_ for _ in ()).throw(OSError(errno.ENOLCK, os.strerror(errno.ENOLCK))),
+                )
+                return real_lock(path, what, wait)
+        return real_lock(path, what, wait)
+
+    cluster["submitted"].clear()
+    monkeypatch.setattr(workflow, "_lock", unlocked_folder)
+    execute(TOY, _kwargs(seed_folder="seed_1", generation=newer))
+
+    assert foreign_record.is_file()
+    assert cluster["submitted"] == []
+    assert {record["generation"] for record in _records(folder).values()} == {newer, foreign}

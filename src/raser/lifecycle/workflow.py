@@ -701,18 +701,19 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
         # points of its own beside them (register=False) has no views.
         if generation:
             _write_points(workflow, kwargs, root, scan, asked, todo, generation, table=not resumed)
-        failed = _run_points(workflow, kwargs, todo, label, elsewhere)
+        failed = _run_points(workflow, kwargs, todo, label, elsewhere, root=root, held=held)
     finally:
         _close(held)
     if failed:
         raise SystemExit("\n".join([f"{len(failed)} of {len(todo)} points failed:", *failed]))
-    if generation and whole:
-        if workflow.analysis:
-            workflow.analysis(root, generation)
+    if generation and _active_generation(root, generation):
+        if whole:
+            if workflow.analysis:
+                workflow.analysis(root, generation)
+            else:
+                publish_latest(root, generation, analysed=False, pieces=workflow.slices)
         else:
-            publish_latest(root, generation, analysed=False, pieces=workflow.slices)
-    elif generation:
-        show(root, generation, _table_links(root, generation))
+            show(root, generation, _table_links(root, generation))
     return None
 
 
@@ -841,14 +842,40 @@ def _no_config(root):
     )
 
 
-def _run_points(workflow, kwargs, todo, label, elsewhere) -> list:
+def _active_generation(root, generation) -> bool:
+    """Whether `generation` is still the active run of its seed label under
+    `views_lock`; None (runs without view generations) is always active."""
+    if generation is None:
+        return True
+    with views_lock(root):
+        return generation_active(root, generation)
+
+
+def _check_active_generation(root, generation) -> bool:
+    """Return True if `generation` is active, else print the takeover notice."""
+    if _active_generation(root, generation):
+        return True
+    print(
+        f"{root}: {generation} is no longer the run of {_tag_of(generation)}: "
+        "a newer command took it over; nothing to go on with"
+    )
+    return False
+
+
+def _run_points(workflow, kwargs, todo, label, elsewhere, root=None, held=None) -> list:
     """Start the jobs of every point of `todo`, in folders this command
     holds; what failed, a line each. `elsewhere` holds the keys of the shared
     slices another command is making: nothing starts this command again when
     one of them is done."""
     failed: list = []
     submitted_folders: set[Path] = set()
-    for folder, left, stale, record, run_again, before, names, (shared, options, files) in todo:
+    if root is None and todo:
+        root = experiment_of(todo[0][0], workflow.seeds)
+    locked_list = [handle is not None for handle in held] if held is not None else [True] * len(todo)
+    for (folder, left, stale, record, run_again, before, names, (shared, options, files)), folder_locked in zip(
+        todo, locked_list, strict=True
+    ):
+        generation = record.get("generation")
         if (stale or run_again) and (running := _running_jobs(folder)):
             # A job that runs read the old settings: the folder stays as it is.
             said = (
@@ -858,6 +885,8 @@ def _run_points(workflow, kwargs, todo, label, elsewhere) -> list:
             print(said)
             failed.append(f"  {said}")
             continue
+        if not _check_active_generation(root, generation):
+            return failed
         slices.forget(run_again, folder)
         if workflow.slices and not stale and (folder / "batch").is_dir():
             # A job killed after the mark of its last slice and before its own.
@@ -900,6 +929,8 @@ def _run_points(workflow, kwargs, todo, label, elsewhere) -> list:
             else:
                 print(f"{folder}: jobs {waiting} wait for {needed}; run the command again when it is done")
                 failed.append(f"  {folder}: jobs {waiting} wait for {needed}")
+        if not _check_active_generation(root, generation):
+            return failed
         if stale and workflow.seeds:
             folder.rename(folder.with_name(f"{label}_{time.strftime('%Y_%m%d_%H%M%S')}"))
         elif stale:  # a point without seeds has no folder of its own to set aside
@@ -928,12 +959,28 @@ def _run_points(workflow, kwargs, todo, label, elsewhere) -> list:
                     record.pop("command", None)
                     record.pop("cwd", None)
                 names_of = names.split(",") if workflow.slices else ["job"]
-                left = _not_submitted(folder, left, names_of, record.get("generation"))
-            _write_record(folder, record, entry)
+                left = _not_submitted(folder, left, names_of, generation, folder_locked)
+                if not _check_active_generation(root, generation):
+                    return failed
+            active = (root, generation) if generation is not None else None
+            if not _write_record(folder, record, entry, active=active):
+                print(
+                    f"{root}: {generation} is no longer the run of {_tag_of(generation)}: "
+                    "a newer command took it over; nothing to go on with"
+                )
+                return failed
             if not left:
                 continue
+            if not _check_active_generation(root, generation):
+                return failed
             try:
-                _start(workflow, {**kwargs, "job_slices": names}, folder, left, alone=len(todo) == 1)
+                _start(
+                    workflow,
+                    {**kwargs, "job_slices": names, "_generation": generation},
+                    folder,
+                    left,
+                    alone=len(todo) == 1,
+                )
                 if kwargs["batch"] and not os.environ.get("RASER_SUBMIT_QUEUE") and record.get("command"):
                     submitted_folders.add(folder)
             except Exception as error:
@@ -1768,7 +1815,7 @@ def _start(workflow, kwargs, folder, left, alone) -> None:
     single = kwargs.get("jobs") is None and not kwargs["batch"]
     # A job is of the generation of the run that started it: run.json may be
     # another run's by the time a job waiting in the queue starts.
-    generation = _read(Path(folder) / "run.json").get("generation")
+    generation = kwargs["_generation"] if "_generation" in kwargs else _read(Path(folder) / "run.json").get("generation")
     if single and alone:
         with _logged(Path(folder) / "batch" / "job_0.log"):
             _run_job(workflow, {**kwargs, "job_dir": str(folder), "generation": generation})  # in this process
@@ -2517,17 +2564,19 @@ def _note_submitted(folder, index, names, job, generation) -> None:
         os.replace(part, path)
 
 
-def _not_submitted(folder, left, names, generation) -> list[int]:
+def _not_submitted(folder, left, names, generation, locked=True) -> list[int]:
     """The jobs of `left` to submit: not those already submitted for a slice
     they would run in `generation`. The command of a generation, holding
     the folder, removes the records of the others and the old ones without
-    one: their jobs are submitted again. A record that goes while it is
+    one: their jobs are submitted again; when the folder lock could not be
+    taken, other generations' records are left alone so a newer run's are
+    never removed concurrently. A record that goes while it is
     read is of a job that ended: not submitted this time. On the login node the scheduler is asked about each
     other: one it no more holds failed, its record goes and it is submitted
     again; one it cannot be asked about stays as it is. A job on the cluster
     that starts the command again does not ask it."""
     on_cluster = bool(os.environ.get("RASER_CLUSTER_JOB"))
-    if generation is not None:
+    if generation is not None and locked:
         for path in (Path(folder) / "batch").glob("*.submitted"):
             if not path.name.endswith(f".{generation}.submitted"):
                 print(f"{folder}: {path.name} was submitted for another run: its job is submitted again")
@@ -2956,15 +3005,18 @@ def _write(path, content) -> None:
         raise
 
 
-def _write_record(folder, record, entry) -> None:
+def _write_record(folder, record, entry, active=None) -> bool:
     """run.json of `folder` holding `record`; `entry`, a command that waits
     for the jobs of the folder, joins the commands listed there now. The list
     is read again under its lock, so that a job taking a command off it and
     this command adding one do not write over each other. Any stale `waiting`
     field in `record` is ignored so the on-disk list under the lock is always
-    authoritative."""
+    authoritative. When `active` is `(root, generation)`, nothing is written
+    and False is returned if that generation is no longer active."""
     held = _lock(_waiting_lock(folder), f"the waiting list of {folder}", wait=True)
     try:
+        if active is not None and not _active_generation(*active):
+            return False
         listed = _read(folder / "run.json").get("waiting", [])
         payload = {key: value for key, value in record.items() if key != "waiting"}
         if entry is not None:
@@ -2973,6 +3025,7 @@ def _write_record(folder, record, entry) -> None:
             # A run that no command waits for keeps those that wait for the folder.
             payload["waiting"] = listed
         _write(folder / "run.json", payload)
+        return True
     finally:
         _close([held])
 
