@@ -98,7 +98,7 @@ def _device(**keys):
         "y_ele_num": 1,
         "read_ele_num": 1,
         "read_out_contact": [{"x_span": 0, "y_span": 0, "name": "top"}],
-        "irradiation_model": "CommonDefect",
+        "irradiation_model": "Perugia",
         "trapping_model": {"mode": "stochastic"},
         "det_model": "planar",
         "voltage": 200.0,

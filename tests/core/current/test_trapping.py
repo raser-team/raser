@@ -64,7 +64,7 @@ def test_without_the_new_keys_the_carriers_are_trapped_as_before() -> None:
     decay = rates * np.diff(path[:, 3])
     expected = _step_average(100.0, decay)
 
-    settings = Trapping.from_device(_device(irradiation_model="CommonDefect"))
+    settings = Trapping.from_device(_device(irradiation_model="Perugia"))
 
     assert settings.active
     assert np.array_equal(surviving(path, 100.0, _Varying(), settings), expected)
@@ -76,7 +76,7 @@ def test_trapping_follows_the_switch_and_not_the_name_of_the_irradiation_model()
     path = _path()
     field = _Rates(2.0e9)
 
-    off = Trapping.from_device(_device(irradiation_model="CommonDefect", enable_trapping=False))
+    off = Trapping.from_device(_device(irradiation_model="Perugia", enable_trapping=False))
     on = Trapping.from_device(_device(enable_trapping=True))
 
     assert not off.active
@@ -348,8 +348,8 @@ def test_the_induced_charge_follows_the_trapping_switch_through_the_current() ->
     free = _charge(_detector())
     trapped = _charge(_detector(enable_trapping=True))
 
-    assert _charge(_detector(irradiation_model="CommonDefect", enable_trapping=False)) == free
-    assert _charge(_detector(irradiation_model="CommonDefect")) == trapped
+    assert _charge(_detector(irradiation_model="Perugia", enable_trapping=False)) == free
+    assert _charge(_detector(irradiation_model="Perugia")) == trapped
     assert abs(trapped) < 0.8 * abs(free)
     seeding.seed_generators(2)
     stochastic = _charge(_detector(enable_trapping=True, trapping_model={"mode": "stochastic"}))
