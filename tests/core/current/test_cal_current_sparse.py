@@ -11,6 +11,7 @@ from raser.core.current.cal_current import CalCurrent, spread_over_bins, write_i
 from raser.core.current.currents import read_sparse_currents
 from raser.core.current.drift import Drifted, e0, induced_charges
 from raser.core.deposit.deposits import Deposits, EventDeposits, write_deposits
+from raser.core.device.geometry import OutsideSection
 
 PITCH_UM = 25.0
 DEPTH_UM = 150.0
@@ -454,3 +455,23 @@ def test_a_failed_batch_drawn_beside_its_currents_removes_only_old_pictures(tmp_
     ]
     for name in ("current_run.h5", "current_run.h5.partial"):
         assert (tmp_path / name).read_bytes() == b"an earlier run"
+
+
+class _Uncovered(_PixelField):
+    def get_w_p(self, x, y, z, electrode, offset=(0.0, 0.0)):
+        raise OutsideSection(f"x, y, z = {x:g}, {y:g}, {z:g} um is outside")
+
+
+@pytest.mark.parametrize("number, name", [(1, "top2"), (2, "top3")])
+def test_a_point_without_weighting_potential_names_the_electrode(number: int, name: str) -> None:
+    current = object.__new__(cal_current.CalCurrent)
+    current.read_out_contact, current.read_ele_num = [{"name": "top"}], 3
+    current.n_bin, current.t_start, current.t_end, current.t_bin = 2, 0.0, 2e-9, 1e-9
+    current.electrodes_near = lambda *args: [(number, 0, (0.0, 0.0))]
+    path = np.array([(65.0, 3.0, 1.0, 0.0), (66.0, 3.0, 1.0, 1e-9)])
+    system = SimpleNamespace(carriers=[1.0], remaining=[None], paths=[path])
+
+    with pytest.raises(OutsideSection, match=f"weighting potential of {name}: x, y, z = 65, 3, 1 um") as raised:
+        current.binned_sparse(SimpleNamespace(), _Uncovered(), system)
+
+    assert isinstance(raised.value.__cause__, OutsideSection)
