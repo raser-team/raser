@@ -143,7 +143,9 @@ def test_the_ideal_component_passes_the_readout_through_without_codes(
 
 # Deliberate change: the range of each job set on its own, so the jobs of one
 # scan point disagree on lsb_V and offset_V.
-def test_a_scan_point_digitizes_every_job_with_one_range(tmp_path: Path) -> None:
+def test_a_scan_point_digitizes_every_job_with_one_range(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     jobs = []
     for index, amplitude in enumerate((PULSE_V, 3 * PULSE_V)):
         root = tmp_path / f"job{index}"
@@ -157,6 +159,7 @@ def test_a_scan_point_digitizes_every_job_with_one_range(tmp_path: Path) -> None
         jobs.append(kwargs)
 
     resolved = digitized_point(jobs)
+    assert "the scan point: range from the waveforms" in capsys.readouterr().out
 
     records = [
         read_digitized(tmp_path / f"job{index}" / "digitizer" / "digitizer.h5")
