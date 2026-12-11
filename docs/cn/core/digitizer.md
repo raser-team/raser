@@ -130,7 +130,7 @@ $\varphi$、$\delta_k$ 和纯噪声由 `digitizer` 自己的种子抽取。这�
 - `digital_waveforms.py`：数字波形文件的写与读。
 - `job.py`：`write_digitized`，一个作业从 `readout` 文件到数字波形文件。
 - `draw.py`：本环节的图。
-- `regincr.py`、`regincr_sim.py`：legacy：`pymtl3` 的 8 位寄存器自增器示例，留作将来纯数字逻辑的参考，和采样量化无关。
+- `regincr.py`：legacy：`pymtl3` 的 8 位寄存器自增器示例，留作将来纯数字逻辑的参考，和采样量化无关。
 
 ## 接口
 
