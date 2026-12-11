@@ -61,6 +61,8 @@ class Placement:
     def __post_init__(self):
         if len(set(self.axes)) != len(self.axes) or not set(self.axes) <= set("xyz"):
             raise ValueError(f"axes of a section are different ones of x, y, z, not {self.axes}")
+        if len(self.reference_um) != 3:
+            raise ValueError(f"reference_um {self.reference_um} needs x, y and z")
         if self.origin_cm and len(self.origin_cm) != len(self.axes):
             raise ValueError(f"origin_cm {self.origin_cm} needs one value for each of {self.axes}")
         if not set(self.mirrored) <= set(self.axes):
@@ -74,6 +76,10 @@ class Placement:
         )
         folds = []
         for repeat in self.repeats:
+            if not (math.isfinite(repeat.pitch_cm) and repeat.pitch_cm > 0):
+                raise ValueError(
+                    f"the period along {repeat.axis} is a positive length, not {repeat.pitch_cm} cm"
+                )
             column = self.axes.index(repeat.axis)
             if moves[column] != (0.0, 1.0, 0.0):
                 raise ValueError(
@@ -123,7 +129,13 @@ class Placement:
 
     def to_device_vector(self, vector):
         """A vector given along the node columns, as its x, y, z of the
-        device: B v. A direction the section has not is zero."""
+        device: B v. A direction the section has not is zero; `vector` has
+        one component for each node column."""
+        if len(vector) != len(self._indices):
+            raise ValueError(
+                f"a vector of the section along {self.axes} has {len(self._indices)} "
+                f"components, not {len(vector)}"
+            )
         components = [0.0, 0.0, 0.0]
         for index, sign, value in zip(self._indices, self._signs, vector):
             components[index] = sign * value

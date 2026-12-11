@@ -57,6 +57,20 @@ def test_a_repeating_axis_takes_no_mirror_of_its_own() -> None:
         Placement(("z", "x"), mirrored=("x",), repeats=(Repeat("x", 0.0, 1e-3, 0.0),))
 
 
+def test_a_missing_component_is_not_taken_as_zero() -> None:
+    placement = Placement(("z", "x"))
+    with pytest.raises(ValueError, match="has 2 components, not 1"):
+        placement.to_device_vector((5.0,))
+    with pytest.raises(ValueError, match="needs x, y and z"):
+        Placement(("z", "x"), reference_um=(100.0, 0.0))
+
+
+@pytest.mark.parametrize("pitch_cm", [0.0, -75.5e-4, float("nan"), float("inf")])
+def test_a_period_is_a_positive_length(pitch_cm: float) -> None:
+    with pytest.raises(ValueError, match="period along x is a positive length"):
+        Placement(("z", "x"), repeats=(Repeat("x", 0.0, pitch_cm, 0.0),))
+
+
 def test_physical_electrodes_sit_where_a_deposit_finds_them() -> None:
     device = SimpleNamespace(
         read_out_contact=[{"name": "top"}],
