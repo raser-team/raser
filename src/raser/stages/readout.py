@@ -13,7 +13,7 @@ import h5py
 import numpy as np
 
 from raser.core.current.cal_current import electrode_names
-from raser.core.current.currents import read_currents
+from raser.core.current.currents import read_currents_dt
 from raser.core.device import build_device as bdv
 from raser.core.device.build_device import device_json
 from raser.core.field.circuit_parameters import device_circuit
@@ -216,7 +216,7 @@ def waveforms(kwargs, position=None):
         chain = {"stages": afe["stages"], "load": afe["load"]}
     else:
         chain = named_chain(str(kwargs["amplifier"]))
-    dt = read_currents(output(kwargs, current)).dt
+    dt = read_currents_dt(output(kwargs, current))
     if "resistive_layer" in my_d.device_dict:
         farad = float(values["rc_node_capacitance"]["farad"])
     else:

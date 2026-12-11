@@ -83,7 +83,7 @@ def test_readout_rejects_direct_edep_before_checking_currents(
         readout, "output", lambda *args: pytest.fail("used an output path")
     )
     monkeypatch.setattr(
-        readout, "read_currents", lambda *args: pytest.fail("read currents")
+        readout, "read_currents_dt", lambda *args: pytest.fail("read currents")
     )
     monkeypatch.setattr(
         readout, "write_waveforms", lambda *args: pytest.fail("wrote waveforms")
