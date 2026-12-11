@@ -417,3 +417,29 @@ def test_a_pad_on_a_thin_oxide_is_not_a_short_to_a_conductive_semiconductor(
         )
     finally:
         solver_section._empty_devsim()
+
+
+def test_missing_oxide_interface_fails_before_mesh_creation_and_allows_retry(
+    tmp_path: Path,
+) -> None:
+    """An oxide mesh that omits mesh.2D_mesh.interface is refused before any
+    DEVSIM mesh or device is created, so fixing the interface lets the same
+    device name solve in the same process without resetting DEVSIM, and
+    pre-existing output files cannot bypass the check."""
+    broken = _oxide_on_sic(-OXIDE_CM)
+    del broken["mesh"]["2D_mesh"]["interface"]
+    fixed = _oxide_on_sic(-OXIDE_CM)
+    folder = tmp_path / "missing_interface"
+
+    solver_section._empty_devsim()
+    try:
+        with pytest.raises(ValueError, match=r"SiO2.*mesh\.2D_mesh\.interface"):
+            _solve_weighting(SIC, broken, folder, "xy")
+
+        _solve_weighting(SIC, fixed, folder, "xy")
+
+        solver_section._empty_devsim()
+        with pytest.raises(ValueError, match=r"SiO2.*mesh\.2D_mesh\.interface"):
+            _solve_weighting(SIC, broken, folder, "xy")
+    finally:
+        solver_section._empty_devsim()

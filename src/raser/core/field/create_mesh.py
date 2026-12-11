@@ -291,8 +291,23 @@ class DevsimMesh:
 
     def create2DMesh(self, mesh_name=None):
         mesh_name = mesh_name or self.device
-        devsim.create_2d_mesh(mesh=mesh_name)
         mesh = self.device_dict["mesh"]["2D_mesh"]
+        oxide_interfaces = []
+        if self.solve_paras["weightfield"]:
+            # the interfaces that join the oxides to the semiconductor and to each other
+            oxides = {r["region"] for r in mesh["region"] if r["material"] in OXIDE_RELATIVE_PERMITTIVITY}
+            solved = oxides | {self.region}
+            oxide_interfaces = [
+                interface
+                for interface in mesh.get("interface", [])
+                if (ends := {interface["region0"], interface["region1"]}) & oxides and ends <= solved
+            ]
+            if oxides and not oxide_interfaces:
+                raise ValueError(
+                    f"{mesh_name}: the mesh has the oxide regions {', '.join(sorted(oxides))} but no interface "
+                    f"joins them to {self.region}: write it into mesh.2D_mesh.interface of the device json"
+                )
+        devsim.create_2d_mesh(mesh=mesh_name)
         for mesh_line in mesh["mesh_line"]:
             devsim.add_2d_mesh_line(mesh=mesh_name, **mesh_line)
         for region in self._regions(mesh):
@@ -301,14 +316,8 @@ class DevsimMesh:
         
         for contact in mesh["contact"] :
             devsim.add_2d_contact  (mesh=mesh_name, **contact)
-        if self.solve_paras["weightfield"]:
-            # the interfaces that join the oxides to the semiconductor and to each other
-            oxides = {r["region"] for r in mesh["region"] if r["material"] in OXIDE_RELATIVE_PERMITTIVITY}
-            solved = oxides | {self.region}
-            for interface in mesh.get("interface", []):
-                ends = {interface["region0"], interface["region1"]}
-                if ends & oxides and ends <= solved:
-                    devsim.add_2d_interface(mesh=mesh_name, **interface)
+        for interface in oxide_interfaces:
+            devsim.add_2d_interface(mesh=mesh_name, **interface)
         # HEMT_TRANSPORT_V1_INTERFACE
         if (
             self.device_dict.get("hemt_physics", {}).get("transport_model")
