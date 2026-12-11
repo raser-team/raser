@@ -1,6 +1,6 @@
 # CEPC 快速亮度监测器（`apps/cflm`）
 
-`cflm`（CEPC Fast Luminosity Monitor，CEPC 快速亮度监测器，`raser_app` 包）模拟对撞机束团中的丢失电子撞击铜束流管后，在管外壁两侧 `24` 块探测焊盘（pad）中留下的信号响应。它以单块探测焊盘器件（Si 或 4H-SiC）为主体，读取 [探测器组件（`components/device`）](../components/device.md)、包内铜束流管与丢失电子配置 `cflm_p1.json`、[前端读出电路组件（`components/readout`）](../components/readout.md)、[数字化器组件（`components/digitizer`）](../components/digitizer.md) 与 [触发组件（`components/trigger`）](../components/trigger.md)，依次走完八个环节：每个作业有 `1` 个 [`deposit`](../stages/deposit.md) 节点（运行 Geant4 一次算出全部 `24` 块焊盘的能量沉积，写入同一个 `deposit.h5`），全部焊盘共用同 `1` 个 [`field`](../stages/field.md) 场节点；[`current`](../stages/current.md)、[`readout`](../stages/readout.md)、[`digitizer`](../stages/digitizer.md)、[`trigger`](../stages/trigger.md) 与 [`reconstruction`](../stages/reconstruction.md) 每个作业各 `1` 个节点，节点内为 `24` 个焊盘位置 `<pos>`（`I_-3_0` 至 `II_2_1`）分别写出 `current.<pos>.h5`、`readout.<pos>.h5`、`digitizer.<pos>.h5`、`trigger.<pos>.h5`、`reconstruction.<pos>.h5`；输出各焊盘的感应电流、读出电压波形与重建特征表。局限：`analysis` 现在只统计单电极的结果，多电极、多位置的统计（例如 telescope 的残差、cflm 各焊盘的汇总）还没做。
+`cflm`（CEPC Fast Luminosity Monitor，CEPC 快速亮度监测器，`raser_app` 包）模拟对撞机束团中的丢失电子撞击铜束流管后，在管外壁两侧 `24` 块探测焊盘（pad）中留下的信号响应。它以单块探测焊盘器件（Si 或 4H-SiC）为主体，读取 [探测器组件（`components/device`）](../components/device.md)、包内铜束流管与丢失电子配置 `cflm_p1.json`、[前端读出电路组件（`components/readout`）](../components/readout.md)、[数字化器组件（`components/digitizer`）](../components/digitizer.md) 与 [触发组件（`components/trigger`）](../components/trigger.md)，依次走完从 [`field`](../stages/field.md) 到 [`reconstruction`](../stages/reconstruction.md) 的七个环节：全部焊盘共用同 `1` 个单焊盘 [`field`](../stages/field.md) 场节点，每个作业有 `1` 个 [`deposit`](../stages/deposit.md) 节点（运行 Geant4 一次算出全部 `24` 块焊盘的能量沉积，写入同一个 `deposit.h5`），而 [`current`](../stages/current.md)、[`readout`](../stages/readout.md)、[`digitizer`](../stages/digitizer.md)、[`trigger`](../stages/trigger.md) 与 [`reconstruction`](../stages/reconstruction.md) 则由 `chain.expand` 按 `24` 个焊盘位置 `<pos>`（`I_-3_0` 至 `II_2_1`）各建 `24` 个切片 `current.<pos>`、`readout.<pos>`、`digitizer.<pos>`、`trigger.<pos>`、`reconstruction.<pos>`（每个切片各自落在 `nodes/<环节>/<节点号>/` 节点内，分别写出 `current.<pos>.h5`、`readout.<pos>.h5`、`digitizer.<pos>.h5`、`trigger.<pos>.h5`、`reconstruction.<pos>.h5`）；输出各焊盘的感应电流、读出电压波形与重建特征表。局限：`cflm` 尚未接入 [`analysis`](../stages/analysis.md)（`Cflm.stages` 不含 `analysis` 且 `Workflow.analysis` 为 `None`），通用 `analysis` 的多焊盘汇总（例如 cflm 各焊盘的汇总）也还没做。
 
 ## 装置与通用范式
 
@@ -50,20 +50,20 @@ $$x = \frac{l_x}{2} - Y + (i + 0.5)\,l_x, \qquad y = \frac{l_y}{2} + Z - \bigl(1
 
 ### 代码执行步骤与内置常数
 
-`cflm` 在 `src/raser_app/cflm/` 中定义，为全部 `24` 块焊盘位置 `PADS`（`I_-3_0` 至 `II_2_1`）按节点组织八个环节：每个扫描点共用 `1` 个单焊盘 `field` 场节点与 `1` 个 `analysis` 节点；每个作业有 `1` 个 `deposit` 节点（全部 `24` 块焊盘的沉积写在同一个 `deposit.h5`），以及 `current`、`readout`、`digitizer`、`trigger`、`reconstruction` 各 `1` 个节点（节点内为有沉积的焊盘各写一个带 `.<pos>` 后缀的 `.h5` 文件），按以下顺序执行：
+`cflm` 在 `src/raser_app/cflm/__init__.py` 中定义，由 `chain.expand(devices, deposit=_deposits, application=cls.application)` 为全部 `24` 块焊盘位置 `PADS`（`I_-3_0` 至 `II_2_1`）展开七个环节的切片（`Cflm.stages` 为 `field` 至 `reconstruction`，未接 `analysis`）：每个扫描点共用 `1` 个单焊盘共享 `field` 切片（对应器件 project 下的场节点）；每个作业有 `1` 个 `deposit` 切片（`1` 个 `deposit` 节点，全部 `24` 块焊盘的沉积写在同一个 `deposit.h5`），以及 `current.<pos>`、`readout.<pos>`、`digitizer.<pos>`、`trigger.<pos>`、`reconstruction.<pos>` 各 `24` 个按焊盘拆分的切片（共 `120` 个位置切片，各自落在对应的 `nodes/<环节>/<节点号>/` 节点内），按以下顺序执行：
 
 1. **模拟束团丢失电子并写出 24 块焊盘沉积（`deposit` 节点，`deposits.deposits`）**：构造单焊盘 `Detector`，读取 `src/raser_app/cflm/cflm_p1.json`，调用 `cflm_p1.simulate_bunches(g4_dic, seed, my_d)` 运行 Geant4 `FTFP_BERT` 物理列表与 `G4StepLimiterPhysics`。`simulate_bunches` 先占用本进程唯一的一次 Geant4 运行（已被占用时抛 `RuntimeError`，见[能量沉积与电离（`core/deposit`）](../core/deposit.md)的“Geant4 分支”第 4 步）；运行结束或中途失败，建出的物理列表、几何、动作初始化及其动作都交给 Geant4 删除，随机引擎留到进程结束（CLHEP 只借用它的指针），Python 都不再删；探测器的构造函数自己出错时，交给 Geant4 的是已建出的物理体、逻辑体和实体，探测器对象仍由 Python 删除。在 `bunch_deposits` 中遍历每个束团和全部 `24` 块焊盘，跳过 `energy <= 0` 的占位步（无沉积焊盘在 `simulate_bunches` 中填 `[[0, 0, 0]]` 和 `[0]`），对其余有效步用式 (2) 的 `pad_frame` 转为焊盘局部坐标 $(x, y, z)$，将 `detector` 记为 `<side>_<i>_<j>`、时刻 `t` 记为 `0.0` $\text{s}$，调用 `ionized_pairs(event, my_d.material)`（默认 `fano=True`）抽样电子-空穴对数 `pairs`，写入 `deposit` 节点的 `deposit.h5`。若所有束团在 24 块焊盘中均无有效沉积（`not found.events`），抛出 `Ended` 提前结束作业。
 2. **复用或补算单焊盘共享场（`field` 节点）**：复用单焊盘器件在 `work/<det_name>/field/nodes/<节点号>/` 下的电场、权重场与等效电路参数，由全部 `24` 块焊盘共用；找不到场时，所需的场在作业开始前补算，存进器件 project 的 `field/`。
-3. **24 路载流子漂移（`current` 节点）**：在作业的 `current` 节点内遍历 `24` 个焊盘位置 `<pos>`（`I_-3_0` 至 `II_2_1`），先检查 `deposit.h5` 中是否存在 `detector == <pos>` 的沉积步；若该焊盘在本作业无沉积，不写对应的 `.h5` 文件；若有沉积，调用 `write_induced_currents(..., detector=position)` 仅漂移属于该焊盘的沉积步，写出 `current.<pos>.h5`（当 `current.plots > 0` 时在 `nodes/current/<节点号>/plots/<pos>/` 下绘图）。
-4. **24 路电子学读出、数字化、触发与事件重建（`readout`、`digitizer`、`trigger`、`reconstruction` 节点）**：各环节每个作业 `1` 个节点；对每个有上游 `.h5` 文件的位置 `<pos>`，依次在各自节点内执行：`readout` 调用 `ngspice` 求解前端放大器链输出电压波形并叠加频域热噪声，写出 `readout.<pos>.h5`；`digitizer` 按模拟带宽、采样率与量化位数把波形量化为码，写出 `digitizer.<pos>.h5`（格式见[`stages/digitizer`](../stages/digitizer.md)）；`trigger` 按触发条件判选被记录的事例，写出含事例号数据集 `event`（`int64`）的 `trigger.<pos>.h5`；`reconstruction` 读 `digitizer.<pos>.h5` 里被 `trigger.<pos>.h5` 记录的事例，按 `lsb_V`、`offset_V` 把量化码换回电压（$\text{V}$，采样时刻为 `t0 + k·sampling_period`），扣除前段内的基线提取幅度与定时特征，将找到团簇种子的事例记为 `selected`，写出 `reconstruction.<pos>.h5`。无上游文件的焊盘不写对应 `.h5` 文件。
-5. **统计（`analysis` 节点）**：每个扫描点 `1` 个 `analysis` 节点。局限：`analysis` 现在只统计单电极的结果，多电极、多位置的统计（例如 telescope 的残差、cflm 各焊盘的汇总）还没做。
+3. **24 路载流子漂移（`current.<pos>` 切片）**：为 `24` 个焊盘位置 `<pos>`（`I_-3_0` 至 `II_2_1`）各建 `1` 个 `current.<pos>` 切片，各自对应 `nodes/current/<节点号>/` 下的独立节点并派生各自切片种子；每个 `current.<pos>` 切片先检查 `deposit.h5` 中是否存在 `detector == <pos>` 的沉积步：若该焊盘在本作业无沉积，返回 `{"events": 0}` 且不写 `current.<pos>.h5`；若有沉积，调用 `write_induced_currents(..., detector=position)` 仅漂移属于该焊盘的沉积步，写出 `nodes/current/<节点号>/current.<pos>.h5`（当 `current.plots > 0` 时在该节点的 `plots/` 下绘图）。
+4. **24 路电子学读出、数字化、触发与事件重建（`readout.<pos>`、`digitizer.<pos>`、`trigger.<pos>`、`reconstruction.<pos>` 切片）**：每个焊盘位置 `<pos>` 在这四个环节各自拥有独立切片与各自对应的 `nodes/<环节>/<节点号>/` 节点（并各用独立派生切片种子）；上游 `<pos>` 未留下对应 `.h5` 文件时，下游切片直接返回 `{"events": 0}` 且不写 `.h5` 文件；否则依次在各自节点内执行：`readout.<pos>` 调用 `ngspice` 求解前端放大器链输出电压波形并叠加频域热噪声，写出 `readout.<pos>.h5`；`digitizer.<pos>` 按模拟带宽、采样率与量化位数把波形量化为码，写出 `digitizer.<pos>.h5`（格式见[`stages/digitizer`](../stages/digitizer.md)）；`trigger.<pos>` 按触发条件判选被记录的事例，写出含事例号数据集 `event`（`int64`）与 `trigger_time`（`float64`）的 `trigger.<pos>.h5`；`reconstruction.<pos>` 读 `digitizer.<pos>.h5` 里被 `trigger.<pos>.h5` 记录的事例，按 `lsb_V`、`offset_V` 把量化码换回电压（$\text{V}$，采样时刻为 `t0 + k·sampling_period`），扣除前段内的基线提取幅度与定时特征，将找到团簇种子的事例记为 `selected`，写出 `reconstruction.<pos>.h5`。
+5. **统计（尚未接入）**：`Cflm.stages` 不含 `analysis` 且 `Workflow.analysis` 为 `None`，运行 `raser cflm` 不执行 `analysis`（`examples/cflm/config.json` 中保留 `"analysis": {}` 仅因配置段全集取自 `chain.SECTIONS`，该段处于空闲状态）。局限：`cflm` 尚未接入 `analysis`，通用 `analysis` 对 cflm 24 块焊盘的汇总统计也还没做。
 
 `cflm` 中的内置常数如下表：
 
 | 常数名或固定项 | 取值 | 单位 | 定义位置与含义 |
 | --- | --- | --- | --- |
 | `PADS` | `24` 个位置（`I_-3_0` 至 `II_2_1`） | 个 | `src/raser_app/cflm/__init__.py`，两侧（`I`、`II`）$\times$ `6` 行（`i = -3..2`）$\times$ `2` 列（`j = 0..1`）焊盘位置元组 |
-| 环节节点布局 | 每作业 `deposit` 至 `reconstruction` 各 `1` 个节点；每扫描点 `field`、`analysis` 各 `1` 个节点 | 节点 | `src/raser_app/cflm/__init__.py`，`deposit` 节点写单份 `deposit.h5`，`current` 至 `reconstruction` 节点内按 `24` 块焊盘位置各写带 `.<pos>` 后缀的文件 |
+| 环节切片与节点布局 | 每扫描点 `1` 个共享 `field` 切片；每作业 `1` 个 `deposit` 切片，`current` 至 `reconstruction` 各 `24` 个 `<环节>.<pos>` 切片（共 `122` 个切片）；未设 `analysis` | 切片 / 节点 | `src/raser_app/cflm/__init__.py` 与 `src/raser/stages/chain.py` 的 `chain.expand`，`deposit` 节点写单份 `deposit.h5`，`current.<pos>` 至 `reconstruction.<pos>` 各在自己的 `nodes/<环节>/<节点号>/` 节点内写对应 `.<pos>.h5` |
 | 世界立方体半边长 | `2000` | $\text{mm}$ | `src/raser_app/cflm/cflm_p1.py`，Geant4 世界体半尺寸 |
 | 束流管与焊盘旋转角 | `3 * pi / 2`（`270`） | $\text{rad}$（$\text{deg}$） | `src/raser_app/cflm/cflm_p1.py`，将焊盘局部坐标旋转贴合铜管两侧外壁的绕 $Z$ 轴旋转角 |
 | Geant4 `"SiC"` 密度与配比 | `3.211`（Ioffe NSM 数据库），原子数 `1 : 1`（质量分数 Si `0.7005`、C `0.2995`） | $\text{g/cm}^3$ | `src/raser/core/deposit/geant4/detector_construction.py` 的 `SIC`，cflm 的 `pad_material` 由 `material_of` 构建碳化硅焊盘材料 |
@@ -75,11 +75,11 @@ $$x = \frac{l_x}{2} - Y + (i + 0.5)\,l_x, \qquad y = \frac{l_y}{2} + Z - \bigl(1
 
 - [`deposit`](../stages/deposit.md)：由 `src/raser_app/cflm/deposits.py` 替换标准单器件沉积，每个作业 `1` 个节点，在铜束流管几何下模拟束团丢失电子簇射并把全部 `24` 块焊盘的沉积步写入同一个 `deposit.h5`。
 - [`field`](../stages/field.md)：复用单块焊盘器件在 `work/<det_name>/field/nodes/<节点号>/` 下的场节点，供全部 `24` 块焊盘共用；找不到场时在作业开始前补算，存进器件 project 的 `field/`。
-- [`current`](../stages/current.md)：每个作业 `1` 个节点，在节点内按 `24` 个焊盘位置 `<pos>` 分别筛选沉积步并在共享场中漂移载流子，写出各焊盘的 `current.<pos>.h5`。
-- [`readout`](../stages/readout.md)：每个作业 `1` 个节点，在节点内把有沉积焊盘的感应电流送入器件等效电路与前端放大器链，求解输出电压波形并叠加频域热噪声，写出 `readout.<pos>.h5`。
-- [`digitizer`](../stages/digitizer.md)、[`trigger`](../stages/trigger.md)：每个作业各 `1` 个节点，在节点内对各焊盘输出波形执行数字化采样量化写出 `digitizer.<pos>.h5`，再按触发条件判选被记录的事例写出 `trigger.<pos>.h5`。
-- [`reconstruction`](../stages/reconstruction.md)：每个作业 `1` 个节点，在节点内读各焊盘 `digitizer.<pos>.h5` 中被 `trigger.<pos>.h5` 记录的事例，把量化码换回电压（$\text{V}$），提取脉冲幅度、`ToA`、`ToT`、`CoG`、`area` 与 `CFD` 特征表，写出 `reconstruction.<pos>.h5`。
-- [`analysis`](../stages/analysis.md)：每个扫描点 `1` 个节点。局限：`analysis` 现在只统计单电极的结果，多电极、多位置的统计（例如 telescope 的残差、cflm 各焊盘的汇总）还没做。
+- [`current`](../stages/current.md)：按 `24` 个焊盘位置 `<pos>` 各建 `1` 个 `current.<pos>` 切片（各自对应独立节点），筛选 `deposit.h5` 中属于该焊盘的沉积步并在共享场中漂移载流子，写出对应节点的 `current.<pos>.h5`（该焊盘无沉积时不写 `.h5`）。
+- [`readout`](../stages/readout.md)：按 `24` 个焊盘位置各建 `1` 个 `readout.<pos>` 切片（各自对应独立节点），把有对应 `current.<pos>.h5` 焊盘的感应电流送入器件等效电路与前端放大器链，求解输出电压波形并叠加频域热噪声，写出 `readout.<pos>.h5`。
+- [`digitizer`](../stages/digitizer.md)、[`trigger`](../stages/trigger.md)：按 `24` 个焊盘位置各建 `1` 个 `digitizer.<pos>` 与 `trigger.<pos>` 切片（各自对应独立节点），对有上游文件的焊盘执行数字化采样量化写出 `digitizer.<pos>.h5`，再按触发条件判选被记录的事例写出 `trigger.<pos>.h5`。
+- [`reconstruction`](../stages/reconstruction.md)：按 `24` 个焊盘位置各建 `1` 个 `reconstruction.<pos>` 切片（各自对应独立节点），读各焊盘 `digitizer.<pos>.h5` 中被 `trigger.<pos>.h5` 记录的事例，把量化码换回电压（$\text{V}$），提取脉冲幅度、`ToA`、`ToT`、`CoG`、`area` 与 `CFD` 特征表，写出 `reconstruction.<pos>.h5`。
+- [`analysis`](../stages/analysis.md)：`cflm` 尚未接入 `analysis`（`Cflm.stages` 不含该环节且 `Workflow.analysis` 为 `None`），不运行该环节。局限：多电极、多位置的汇总统计（例如 cflm 各焊盘的汇总）还没做。
 
 ### 组件
 
@@ -144,11 +144,11 @@ raser cflm
 
 ## 输出
 
-结果存放在 `work/cflm/` 下（存放结构见[架构总纲](../architecture.md#结果)）：各环节节点在 `work/cflm/nodes/<环节>/<节点号>/`（各含一份 `node.json`；`deposit` 到 `reconstruction` 每个作业一个节点，`analysis` 每个扫描点一个节点），按扫描点视图为 `work/cflm/points/latest/<点名>/<环节>/<作业号>`（软链接，`points/latest/<点名>/field` 和 `points/latest/<点名>/analysis` 各是一个软链接），参数表为 `work/cflm/points.json`，跨点统计与趋势图在 `work/cflm/analysis/`，单焊盘器件的场节点存放在 `work/<器件>/field/nodes/<节点号>/`。
+结果存放在 `work/cflm/` 下（存放结构见[架构总纲](../architecture.md#结果)）：各环节节点在 `work/cflm/nodes/<环节>/<节点号>/`（各含一份 `node.json`；每作业 `deposit` 占 `1` 个节点，`current`、`readout`、`digitizer`、`trigger`、`reconstruction` 按 `24` 个焊盘位置 `<pos>` 各占 `24` 个节点，即按 `stage_of("<环节>.<pos>") == "<环节>"` 存放在各自指纹节点下），按扫描点视图为 `work/cflm/points/latest/<点名>/deposit/<作业号>` 以及 `work/cflm/points/latest/<点名>/<环节>.<pos>/<作业号>`（软链接，`points/latest/<点名>/field` 是指向共享场节点的软链接），参数表为 `work/cflm/points.json`，单焊盘器件的场节点存放在 `work/<器件>/field/nodes/<节点号>/`；因未接入 `analysis`，不生成 `analysis` 节点、`points/latest/<点名>/analysis` 或 `work/cflm/analysis/`。
 
 ### 数据与图像文件
 
-`<pos>` 取 `I_-3_0` 至 `II_2_1` 共 `24` 个焊盘位置名：
+`<pos>` 取 `I_-3_0` 至 `II_2_1` 共 `24` 个焊盘位置名（以下 `current` 至 `reconstruction` 各自在对应 `<环节>.<pos>` 切片的独立节点 `<节点号>` 下写出）：
 
 | 文件名 | 写出环节 / 脚本 | 内容与主要字段 | 单位 |
 | --- | --- | --- | --- |
@@ -156,7 +156,7 @@ raser cflm
 | `nodes/current/<节点号>/current.<pos>.h5` | [`current`](../stages/current.md) | 焊盘 `<pos>` 在有沉积束团中的感应电流与净电荷（该焊盘无沉积时不写对应 `.h5`）：属性 `electrodes`、`dt`；数据集 `event`、`t0`、`count`、`pairs`、`sensitive_pairs`、`carriers_without_field`、`charge`、`stored`、`index`、`current` | `dt`、`t0` 为 $\text{s}$，`charge` 为 $\text{C}$，`current` 为 $\text{A}$ |
 | `nodes/readout/<节点号>/readout.<pos>.h5` | [`readout`](../stages/readout.md) | 焊盘 `<pos>` 经器件等效电路与前端放大器链求解并叠加频域热噪声后的输出电压波形（无对应电流文件时不写对应 `.h5`）：属性 `electrodes`、`dt`、`pulse_edge`、`device_circuit`；数据集 `event`、`t0`、`count`、`stored`、`index`、`voltage` | `dt`、`t0` 为 $\text{s}$，`voltage` 为 $\text{V}$ |
 | `nodes/digitizer/<节点号>/digitizer.<pos>.h5` | [`digitizer`](../stages/digitizer.md) | 焊盘 `<pos>` 经模拟带宽、采样与量化得到的数字波形（无对应读出文件时不写对应 `.h5`；格式见[`stages/digitizer`](../stages/digitizer.md)）：属性 `electrodes`、`sampling_period`、`lsb_V`、`offset_V`、`bits`、`pulse_edge`、`device`；数据集 `event`、`t0`、`count`、`stored`、`index`、`clipped`、`code` | `sampling_period`、`t0` 为 $\text{s}$，`lsb_V`、`offset_V` 为 $\text{V}$，`bits` 为位，`code` 无量纲 |
-| `nodes/trigger/<节点号>/trigger.<pos>.h5` | [`trigger`](../stages/trigger.md) | 焊盘 `<pos>` 按触发条件判选后被记录事例的事例号数据集 `event`（`int64`；无对应数字波形文件时不写对应 `.h5`） | 无 |
+| `nodes/trigger/<节点号>/trigger.<pos>.h5` | [`trigger`](../stages/trigger.md) | 焊盘 `<pos>` 按触发条件判选后被记录事例的事例号数据集 `event`（`int64`）与 `trigger_time`（`float64`；无对应数字波形文件时不写对应 `.h5`） | 时间 $\text{s}$ |
 | `nodes/reconstruction/<节点号>/reconstruction.<pos>.h5` | [`reconstruction`](../stages/reconstruction.md) | 焊盘 `<pos>` 对 `digitizer.<pos>.h5` 中被 `trigger.<pos>.h5` 记录事例重建的事件特征表（无对应输入时不写对应 `.h5`）：属性 `electrodes`、`threshold`、`amplitude_threshold`、`fractions`、`edge`；数据集 `event`、`selected`、`cluster_size`、`cluster_center`、`traced`、`baseline`、`noise`、`amplitude`、`above`、`ToA`、`ToT`、`CoG`、`area`、`CFD` | 电压与阈值 $\text{V}$，时间 $\text{s}$，面积 $\text{V}\cdot\text{s}$ |
-| `points/latest/<点名>/analysis/result.json`, `events.h5` 及单点图；`work/cflm/analysis/points.json`, `trend.png`, `trend.pdf` | [`analysis`](../stages/analysis.md) | 局限：`analysis` 现在只统计单电极的结果，多电极、多位置的统计（例如 telescope 的残差、cflm 各焊盘的汇总）还没做。 | 电荷 $\text{C}$，电压 $\text{V}$，时间 $\text{s}$ |
-| `nodes/current/<节点号>/plots/<pos>/drift_path_<event>.png`, `.pdf`, `.root` 与 `current_<event>.png`, `.pdf`, `.root` | [`current`](../stages/current.md) | 当 `current.plots > 0` 时，为每个有沉积焊盘 `<pos>` 的前 `plots` 个束团绘制的三维/$x$-$z$ 载流子漂移路径图与电极感应电流波形图 | 空间坐标 $\mu\text{m}$，时间 `Time [ns]`，电流 `Current [μA]` |
+| 无输出文件（未接入 `analysis`） | [`analysis`](../stages/analysis.md) | 局限：`Cflm.stages` 不含 `analysis` 且 `Workflow.analysis` 为 `None`，cflm 多焊盘汇总统计尚未实现，不生成 `analysis` 节点、单点 `analysis` 视图或 `work/cflm/analysis/`。 | 无 |
+| `nodes/current/<节点号>/plots/drift_path_<event>.png`, `.pdf`, `.root` 与 `current_<event>.png`, `.pdf`, `.root` | [`current`](../stages/current.md) | 当 `current.plots > 0` 时，在对应 `current.<pos>` 节点内为焊盘 `<pos>` 的前 `plots` 个有沉积束团绘制的三维/$x$-$z$ 载流子漂移路径图与电极感应电流波形图 | 空间坐标 $\mu\text{m}$，时间 `Time [ns]`，电流 `Current [μA]` |
