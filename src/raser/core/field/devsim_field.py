@@ -32,7 +32,6 @@ from .interpolation import interpolate_3d
 from .interpolation import resampled_axes_3d
 from .solved import load_json_record
 from .solved import trapping_record_at
-from raser.supports.paths import project_path
 ROOT.gROOT.SetBatch(True)
 
 verbose = 0
@@ -143,8 +142,8 @@ def _breakdown_along(depths, potential, cal_coefficient, temperature):
 class DevsimField:
     _select_axes: Callable[[tuple[float, float, float]], tuple[float, ...]]
 
-    def __init__(self, device_name, voltage, read_out_contact, irradiation_flux=0,
-                 bounds=None, field_set="default", field_directory=None,
+    def __init__(self, device_name, voltage, read_out_contact,
+                 bounds=None, field_directory=None,
                  interpolation_bins=None, pitch=None, electrode_counts=None):
         self.name = device_name
         # the pitch of the read-out electrodes along x and y [um], as {"x": p_x, "y": p_y}
@@ -152,27 +151,19 @@ class DevsimField:
         # how many read-out electrodes the row has along x and y, as {"x": n_x, "y": n_y}
         self.electrode_counts = electrode_counts or {}
         self.voltage = voltage
-        self.irradiation_flux = irradiation_flux
         self.read_out_contact = read_out_contact
         self.interpolation_bins = interpolation_bins
 
         self.bounds = bounds or {}
-        
-        explicit_directory = field_directory is not None
-        path = str(
-            Path(field_directory)
-            if explicit_directory
-            else project_path("field", field_set)
-        ) + os.sep
+
+        if field_directory is None:
+            raise ValueError("field_directory is required to load a solved field")
+        path = str(Path(field_directory)) + os.sep
 
         # The weighting potential of each read-out electrode at the bias of the field.
         WeightingPotentialFiles = []
         for contact in read_out_contact:
             WeightingPotentialFiles.append(path + "weightingfield/{}/Potential_{}V.pkl".format(contact['name'], voltage))
-
-        # TODO: Select assets only through an explicit field set.
-        if irradiation_flux != 0 and field_set == "default" and not explicit_directory:
-            path = str(project_path("field", str(irradiation_flux))) + os.sep
 
         # The device axis along each coordinate of the stored points.
         record = os.path.join(path, "node.json")

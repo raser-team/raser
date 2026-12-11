@@ -119,15 +119,14 @@ Drawn by `raser signal my-PiN -s 2 --seed 1` (`my-PiN` copied with `raser new --
 
 ### Field Lookup and Interpolated Field Construction (`current.solved`)
 
-1. **Irradiation fluence**: Take `my_d.irradiation_flux` (in $\text{cm}^{-2}$); when `field.irradiation_flux` is not `null`, use `float(irradiation_flux)` instead.
-2. **Locate the field folder (`folder_of(kwargs)`)**: Take the node of the field ready for this run at its bias, irradiation fluence, and `field.mode`; when there is none, raise
+1. **Locate the field folder (`folder_of(kwargs)`)**: Take the node of the field ready for this run at its bias, `field.irradiation_flux` (or `irradiation_flux` from the device file when `null`, $0\ \text{cm}^{-2}$ if no irradiation block), and `field.mode`; when there is none, raise
 
    ```text
    FileNotFoundError: no field of <det_name> ready for this run: solve it with `raser field <det_name>`
    ```
 
    The conditions a field is ready under, its node naming, and its completion are in [Field Solving Stage (`stages/field`)](field.md).
-3. **Construct interpolated field**: Call `devfield.DevsimField` with the device, bias, fluence, device bounds, field folder, and interpolation settings. Pass the readout contacts, pitches, and electrode counts for a device without a resistive layer. With `resistive_layer`, use its `contact`, the lateral device dimensions, and one electrode per axis to validate the full-width weighting-potential mesh. Induced charge is distributed over the original RC grid using its pitch and node counts.
+2. **Construct interpolated field**: Call `devfield.DevsimField` with the device, bias, readout contacts, device bounds, field folder, interpolation settings, pitches, and electrode counts. Pass the readout contacts, pitches, and electrode counts for a device without a resistive layer. With `resistive_layer`, use its `contact`, the lateral device dimensions, and one electrode per axis to validate the full-width weighting-potential mesh. Induced charge is distributed over the original RC grid using its pitch and node counts.
 
 ### Induced Current Calculation (`current.currents`)
 
@@ -143,7 +142,7 @@ Drawn by `raser signal my-PiN -s 2 --seed 1` (`my-PiN` copied with `raser new --
 
 ### Source File Responsibilities
 
-- `src/raser/stages/current.py`: `solved(my_d, kwargs)` resolves the run irradiation fluence, takes the field folder with `folder_of`, and constructs `DevsimField`; `currents(kwargs, position=None)` performs slot event selection, constructs `Detector`, assembles output and plot paths, and calls `write_induced_currents`.
+- `src/raser/stages/current.py`: `solved(my_d, kwargs)` takes the field folder with `folder_of` and constructs `DevsimField`; `currents(kwargs, position=None)` performs slot event selection, constructs `Detector`, assembles output and plot paths, and calls `write_induced_currents`.
 - `src/raser/stages/chain.py`: Defines the lazy-import entry point `_currents` for the `current` module and `_field` for verifying field readiness at job startup.
 - `src/raser/stages/stage_commands.py`: Registers stage commands; resolves the target experiment, verifies it includes the target stage, sets the cutoff stage, and switches into the experiment folder to run.
 - `src/raser/stages/files.py`: Provides the output file paths for this stage in the current job.
@@ -156,7 +155,7 @@ Drawn by `raser signal my-PiN -s 2 --seed 1` (`my-PiN` copied with `raser new --
 | --- | --- | --- | --- |
 | `"det_name"` | `str` | None | Current device name |
 | `"_files"` | `dict` | None | Component file contents; `kwargs["_files"]["device"]` is the device JSON dictionary already updated with the run's bias voltage (in $\text{V}$) |
-| `"irradiation_flux"` | `float \| None` | $\text{cm}^{-2}$ | Run irradiation fluence ($1\ \text{MeV}$ neutron-equivalent fluence); when `None`, `solved` falls back to `my_d.irradiation_flux` |
+| `"irradiation_flux"` | `float \| None` | $\text{cm}^{-2}$ | Run irradiation fluence ($1\ \text{MeV}$ neutron-equivalent fluence); passed to `folder_of` to locate the field node (uses `irradiation_flux` from the device file when `None`) |
 | `"plots"` | `int` | events | Maximum number of events per job for which single-event drift-path and current plots are drawn |
 
 ## Interface

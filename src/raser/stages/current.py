@@ -12,11 +12,7 @@ from raser.stages.files import plots
 
 
 def solved(my_d, kwargs):
-    """The solved field of the device at its bias; the flux is of the field
-    the run takes, not of the device."""
-    flux = my_d.irradiation_flux
-    if kwargs.get("irradiation_flux") is not None:
-        flux = float(kwargs["irradiation_flux"])
+    """The solved field of the device at its bias."""
     electrodes = my_d.read_out_contact
     pitch = {"x": my_d.p_x, "y": my_d.p_y}
     electrode_counts = {"x": my_d.x_ele_num, "y": my_d.y_ele_num}
@@ -33,7 +29,6 @@ def solved(my_d, kwargs):
         my_d.device,
         my_d.voltage,
         electrodes,
-        irradiation_flux=flux,
         bounds=my_d.bound,
         field_directory=directory,
         interpolation_bins=my_d.device_dict.get("field_interpolation_bins"),

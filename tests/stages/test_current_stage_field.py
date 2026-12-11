@@ -122,3 +122,27 @@ def test_a_2d_field_of_a_resistive_layer_is_not_read_as_one_cell(
             field_directory=tmp_path,
             pitch={"x": 120.0, "y": 120.0},
         )
+
+
+def test_solved_does_not_forward_removed_field_set_or_flux_kwargs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen_kwargs: list[dict] = []
+
+    def field(name, voltage, electrodes, **kwargs):
+        seen_kwargs.append(kwargs)
+        return "field"
+
+    monkeypatch.setattr("raser.stages.current.devfield.DevsimField", field)
+    monkeypatch.setattr("raser.stages.current.folder_of", lambda kwargs: "folder")
+    device = SimpleNamespace(
+        device="d", voltage=200.0, read_out_contact=[{"name": "top"}],
+        bound={}, device_dict={}, l_x=300.0, l_y=100.0,
+        p_x=20.0, p_y=100.0, x_ele_num=1, y_ele_num=1,
+    )  # fmt: skip
+
+    assert current.solved(device, {"irradiation_flux": 1e15}) == "field"
+    assert len(seen_kwargs) == 1
+    assert seen_kwargs[0]["field_directory"] == "folder"
+    assert "irradiation_flux" not in seen_kwargs[0]
+    assert "field_set" not in seen_kwargs[0]
