@@ -4,13 +4,17 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from raser.core.device.geometry import OutsideSection, Placement
 from raser.core.field.devsim_field import DevsimField
 
 
-def _field(tmp_path: Path, points, values) -> DevsimField:
+def _field(tmp_path: Path, points, values, *, row=None) -> DevsimField:
     field = object.__new__(DevsimField)
     field.axes = ("x", "z")
     field.read_out_contact = []
+    if row is not None:  # the keys of a row of equal electrodes
+        field.read_out_contact = [{"name": "strip"}]
+        field.bounds, field.pitch, field.electrode_counts = row
     path = tmp_path / "potential.pkl"
     path.write_bytes(
         pickle.dumps(
@@ -44,13 +48,37 @@ def test_periodic_segment_keeps_each_side_of_a_pitch_boundary(tmp_path: Path) ->
         tmp_path,
         [(x, z) for x in (0, 5, 10) for z in (0, 2)],
         [0, 0, 5, 5, 15, 15],
+        row=({"x": (0, 20)}, {"x": 10}, {"x": 2}),
     )
-    field.read_out_contact = [{"name": "strip"}]
-    field.bounds = {"x": (0, 20)}
-    field.pitch = {"x": 10}
-    field.electrode_counts = {"x": 2}
 
     pieces = list(field.field_segments((9.9, 0, 1), (10.1, 0, 1)))
     assert np.array([(a, b, *e) for a, b, e in pieces]) == pytest.approx(
         np.array([[0, 0.5, -2e4, 0, 0], [0.5, 1, -1e4, 0, 0]])
     )
+
+
+def test_point_and_segment_queries_read_through_one_placement(tmp_path: Path) -> None:
+    # the field of the two triangles, seen in a mirror at x = 10 um of the device
+    field = _field(tmp_path, [(0, 0), (0, 1), (-2, 0.5), (3, 0.5)], [0, 1, 2.5, 6.5])
+    field.placement = Placement(
+        ("x", "z"),
+        reference_um=(10.0, 0.0, 0.0),
+        mirrored=("x",),
+        valid_um=(("x", 7.0, 12.0),),
+    )
+    # a short segment inside the right-hand triangle, 1.5 to 1.0 um in the section
+    start, end = np.array((8.5, 0.0, 0.4)), np.array((9.0, 0.0, 0.6))
+    ((low, high, vector),) = field.field_segments(start, end)
+    assert (low, high) == (0.0, 1.0)
+
+    at_the_middle = field.get_e_field(*(start + end) / 2)
+    assert vector == pytest.approx(at_the_middle, rel=1e-9, abs=1e-6)
+    # in the section the field is (-2, -1) V/um; the mirror flips x alone
+    assert vector == pytest.approx((2e4, 0.0, -1e4), rel=1e-9, abs=1e-6)
+    drop = field.get_potential(*start) - field.get_potential(*end)
+    assert np.dot(vector, (end - start) * 1e-4) == pytest.approx(drop, rel=1e-9, abs=0)
+
+    with pytest.raises(OutsideSection):
+        field.get_potential(13.0, 0.0, 0.5)
+    with pytest.raises(OutsideSection):
+        list(field.field_segments(start, (13.0, 0.0, 0.5)))

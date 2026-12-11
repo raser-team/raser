@@ -642,7 +642,7 @@ class DevsimField:
                 mesh = Delaunay(self.potential_points)
             self._simplex_field = SimplexField(mesh, self.potential_values)
 
-        placement = self._placement(self._folded_axes())
+        placement = self.placement
         start, stop = (
             np.array(placement.section_cm(*(np.asarray(point)[:3] / 1e4), repeat=False))
             for point in (start, end)
