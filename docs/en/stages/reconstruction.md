@@ -153,7 +153,7 @@ When `reconstruction.hits` of the experiment is `"deposit"` (see [Experiment cla
 
 ### Options and Configuration Keys
 
-Only the keys listed below are configurable in this stage. Settings are stored in the `reconstruction` section of `config.json` (a non-scannable analysis section, so a list such as `reconstruction.fractions` is a single setting value, not a scan). The "Value in example" column shows what `examples/HPK-Si-PiN/signal/config.json` sets; if `config.json` is missing a required key, an error is raised naming the missing `"section.key"`.
+Only the keys listed below are configurable in this stage. Settings are stored in the `reconstruction` section of `config.json`. The "Value in example" column shows what `examples/HPK-Si-PiN/signal/config.json` sets; if `config.json` is missing a required key, an error is raised naming the missing `"section.key"`.
 
 | Section.key | Value in example | Unit | Meaning |
 | --- | --- | --- | --- |
