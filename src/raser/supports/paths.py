@@ -200,12 +200,6 @@ def app_file_path(app_name: str, filename: str):
     raise FileNotFoundError(f"Cannot find RASER app file: {path}")
 
 
-def app_component_roots(app_name: str, *app_names: str):
-    roots = [app_component_root(app_name)]
-    roots.extend(app_component_root(name) for name in app_names)
-    return component_roots(roots)
-
-
 def component_candidates(*parts: str, roots=None):
     search_roots = component_roots() if roots is None else list(roots)
     return [root.joinpath(*parts) for root in search_roots]

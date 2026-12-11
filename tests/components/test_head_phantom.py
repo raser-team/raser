@@ -1,7 +1,7 @@
 import subprocess
 import sys
 
-from raser.components.loader import load_source, read_g4setup
+from raser.components.loader import load_component, read_g4setup
 from raser.core.deposit.along_beam import (
     check_materials,
     check_objects,
@@ -33,8 +33,8 @@ def test_head_phantom_loads_without_geant4() -> None:
 def test_head_phantom_component_layout_and_beams() -> None:
     setup = read_g4setup("head_phantom")
     tracker = Detector("pCT_tracker")
-    _, protons = load_source("beam/proton_field")
-    _, electrons = load_source("beam/electron_5GeV_spread")
+    _, protons = load_component("source", "beam/proton_field")
+    _, electrons = load_component("source", "beam/electron_5GeV_spread")
 
     assert tracker.material == "Si" and tracker.is_pixel
     assert (tracker.l_x, tracker.l_y, tracker.l_z) == (88008, 349980, 400)

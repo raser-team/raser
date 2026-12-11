@@ -1,6 +1,6 @@
 # 能量沉积组件（`components/deposit`）
 
-能量沉积组件按类别存放在 `components/g4setup/`、`components/g4macro/`、`components/source/` 与 `components/laser/` 下（见[架构总纲](../architecture.md#组件)），由 [`components/loader.py`](../supports/README.md) 的 `read_g4setup`、`load_source` 与 `load_laser` 定位加载。它们结合 [探测器组件](device.md) 的几何尺寸与材料，分别描述 Geant4 周边几何装置（Python 脚本）、放射源与粒子束流（JSON）以及激光脉冲与材料带间吸收系数表（JSON 与 `.txt`），由 [`deposit`](../stages/deposit.md) 环节（[`core/deposit`](../core/deposit.md)）读取并算出器件内的能量沉积步与初始电子-空穴对，结果交给 [`current`](../stages/current.md)（[`core/current`](../core/current.md)）和 [`analysis`](../stages/analysis.md)（[`core/analysis`](../core/analysis.md)）。
+能量沉积组件按类别存放在 `components/g4setup/`、`components/g4macro/`、`components/source/` 与 `components/laser/` 下（见[架构总纲](../architecture.md#组件)），由 [`components/loader.py`](../supports/README.md) 的 `read_g4setup` 与 `load_component`（按 `"source"`、`"laser"` 类别）定位加载。它们结合 [探测器组件](device.md) 的几何尺寸与材料，分别描述 Geant4 周边几何装置（Python 脚本）、放射源与粒子束流（JSON）以及激光脉冲与材料带间吸收系数表（JSON 与 `.txt`），由 [`deposit`](../stages/deposit.md) 环节（[`core/deposit`](../core/deposit.md)）读取并算出器件内的能量沉积步与初始电子-空穴对，结果交给 [`current`](../stages/current.md)（[`core/current`](../core/current.md)）和 [`analysis`](../stages/analysis.md)（[`core/analysis`](../core/analysis.md)）。
 
 ```mermaid
 flowchart LR
