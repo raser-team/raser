@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -508,10 +509,16 @@ def test_a_fluence_that_never_solves_stops_with_the_fluence_it_reached() -> None
     assert 15 <= len(tried) <= 20
 
 
+def _clear_batch_cpu_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for var in ("PYTHON_CPU_COUNT", "SLURM_CPUS_PER_TASK", "PBS_NP", "NSLOTS", "_CONDOR_JOB_AD"):
+        monkeypatch.delenv(var, raising=False)
+
+
 @pytest.mark.parametrize(("cpus", "threads"), [(1, 1), (2, 2), (24, 4)])
 def test_assembly_takes_no_more_threads_than_the_cpus_it_may_run_on(
     monkeypatch: pytest.MonkeyPatch, cpus: int, threads: int
 ) -> None:
+    _clear_batch_cpu_env(monkeypatch)
     monkeypatch.setattr(
         solver_section.saved_point.os,
         "sched_getaffinity",
@@ -525,6 +532,7 @@ def test_assembly_takes_no_more_threads_than_the_cpus_it_may_run_on(
 def test_assembly_threads_falls_back_cleanly_on_missing_empty_or_denied_affinity(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    _clear_batch_cpu_env(monkeypatch)
     os_mod = solver_section.saved_point.os
 
     # Empty affinity set falls back to cpu_count()
@@ -543,4 +551,27 @@ def test_assembly_threads_falls_back_cleanly_on_missing_empty_or_denied_affinity
     # Missing sched_getaffinity with cpu_count() returning None clamps to 1
     monkeypatch.delattr(os_mod, "sched_getaffinity", raising=False)
     monkeypatch.setattr(os_mod, "cpu_count", lambda: None)
+    assert solver_section._assembly_threads() == 1
+
+
+def test_assembly_threads_respects_batch_cpu_env_and_condor_job_ad(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _clear_batch_cpu_env(monkeypatch)
+    os_mod = solver_section.saved_point.os
+    monkeypatch.setattr(os_mod, "sched_getaffinity", lambda _: set(range(64)), raising=False)
+
+    assert solver_section._assembly_threads() == 4
+
+    monkeypatch.setenv("PYTHON_CPU_COUNT", "1")
+    assert solver_section._assembly_threads() == 1
+
+    monkeypatch.delenv("PYTHON_CPU_COUNT")
+    monkeypatch.setenv("SLURM_CPUS_PER_TASK", "2")
+    assert solver_section._assembly_threads() == 2
+
+    monkeypatch.delenv("SLURM_CPUS_PER_TASK")
+    ad = tmp_path / ".job.ad"
+    ad.write_text('RequestCpus = 2\nCpusProvisioned = 1\n', encoding="utf-8")
+    monkeypatch.setenv("_CONDOR_JOB_AD", str(ad))
     assert solver_section._assembly_threads() == 1

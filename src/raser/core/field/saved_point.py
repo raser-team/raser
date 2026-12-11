@@ -1,7 +1,9 @@
 """A bias point that a field solve has saved, taken up again."""
 
 import json
+import math
 import os
+import re
 from pathlib import Path
 
 import devsim
@@ -37,6 +39,52 @@ THREAD_PARAMETERS = ("threads_available", "threads_task_size")
 SKIPPED_GLOBALS = (GLOBAL_PERMITTIVITY, *THREAD_PARAMETERS)
 
 
+_BATCH_CPU_ENV_VARS = (
+    "PYTHON_CPU_COUNT",
+    "SLURM_CPUS_PER_TASK",
+    "PBS_NP",
+    "NSLOTS",
+)
+_CONDOR_CPU_RE = re.compile(
+    r"^\s*(?:CpusProvisioned|RequestCpus)\s*=\s*([0-9]+(?:\.[0-9]+)?)\s*$",
+    re.IGNORECASE,
+)
+
+
+def _positive_int(text: str | None) -> int | None:
+    if not text:
+        return None
+    try:
+        value = float(text.strip())
+    except ValueError:
+        return None
+    if not math.isfinite(value) or value < 1.0:
+        return None
+    return int(value)
+
+
+def _batch_cpu_limit() -> int | None:
+    """Smallest positive CPU cap advertised by batch environment variables or
+    the HTCondor job ClassAd, if any."""
+    caps: list[int] = []
+    for var in _BATCH_CPU_ENV_VARS:
+        cap = _positive_int(os.environ.get(var))
+        if cap is not None:
+            caps.append(cap)
+    job_ad = os.environ.get("_CONDOR_JOB_AD")
+    if job_ad:
+        try:
+            for line in Path(job_ad).read_text(encoding="utf-8", errors="ignore").splitlines():
+                match = _CONDOR_CPU_RE.match(line)
+                if match:
+                    cap = _positive_int(match.group(1))
+                    if cap is not None:
+                        caps.append(cap)
+        except OSError:
+            pass
+    return min(caps) if caps else None
+
+
 def assembly_threads() -> int:
     """ASSEMBLY_THREADS, or the number of CPUs the process may run on if that
     is smaller: a batch job that is given one CPU takes one thread."""
@@ -48,6 +96,9 @@ def assembly_threads() -> int:
             cpus = 0
     if cpus < 1:
         cpus = os.cpu_count() or 1
+    batch_cap = _batch_cpu_limit()
+    if batch_cap is not None:
+        cpus = min(cpus, batch_cap)
     return max(1, min(ASSEMBLY_THREADS, cpus))
 
 
