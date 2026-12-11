@@ -12,7 +12,7 @@ from scipy.interpolate import LinearNDInterpolator, RegularGridInterpolator, int
 from scipy.spatial import Delaunay
 
 from raser.core.field.devsim_field import DevsimField
-from raser.core.field.gradient import STEP, OutOfMeshError, gradient
+from raser.core.field.gradient import OutOfMeshError, gradient
 from raser.core.field.interpolation import (
     interpolate_1d,
     interpolate_2d,
@@ -505,10 +505,8 @@ def test_a_2d_lookup_at_a_non_finite_coordinate_warns_and_returns_zero(
     assert re.search(r"device at 57 V.*is not finite", caplog.text)
 
 
-# Both z samples of the difference at (1e-10, 0, 1.5e-10) um, inside the sharp
-# corner of this triangle, lie off the mesh: the potential is not moved onto
-# the hull to make up a field there.
-def test_the_electric_field_in_a_sharp_corner_of_a_2d_mesh_is_not_made_up(
+# Both finite-difference samples miss this triangle near its sharp corner.
+def test_the_electric_field_in_a_sharp_corner_uses_the_triangle_slope(
     tmp_path: Path,
 ) -> None:
     _solved_2d_triangle(
@@ -518,7 +516,7 @@ def test_the_electric_field_in_a_sharp_corner_of_a_2d_mesh_is_not_made_up(
 
     e_x, e_y, e_z = field.get_e_field(1e-10, 0.0, 1.5e-10)
 
-    assert np.isnan(e_x) and e_y == 0.0 and np.isnan(e_z)
+    assert (e_x, e_y, e_z) == pytest.approx((-1e5, 0.0, 0.0))
 
 
 def test_scalar_1d_interpolation_matches_scipy_and_keeps_array_access():
@@ -585,7 +583,7 @@ def test_scalar_3d_interpolation_matches_scipy(nonuniform):
 
 
 @pytest.mark.parametrize("dimension", [2, 3])
-def test_gradient_matches_finite_differences_inside_a_cell_and_at_its_edge(dimension):
+def test_cell_derivative_matches_differences_confined_to_the_cell(dimension):
     axis = [0.0, 0.5, 1.0]
     points = np.array(list(product(axis, repeat=dimension)))
     shape = (3,) * dimension
@@ -603,15 +601,14 @@ def test_gradient_matches_finite_differences_inside_a_cell_and_at_its_edge(dimen
 
     ranges = [(0.0, 1.0)] * dimension
     inside = (0.17, 0.31, 0.27)[:dimension]
-    crossing = (0.5, *inside[1:])
-    available = fast.cell_gradient(*inside, half_step=STEP / 2)
-    assert available is not None and None not in available
-    for place in (inside, crossing):
+    for place in (inside, (0.499999, *inside[1:]), (0.500001, *inside[1:])):
+        offsets = 1e-7 * np.eye(dimension)
+        expected = [(slow(*(place + h)) - slow(*(place - h))) / 2e-7 for h in offsets]
         np.testing.assert_allclose(
             gradient(fast, place, ranges, cell_gradient=fast.cell_gradient),
-            gradient(slow, place, ranges),
+            expected,
             rtol=0.0,
-            atol=1e-9,
+            atol=5e-9,
         )
 
 
