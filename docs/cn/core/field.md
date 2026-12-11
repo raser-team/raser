@@ -121,7 +121,7 @@ $$n_{1,i} = N_c \exp\!\Bigl(-\frac{E_g/2 - E_{t,i}}{kT}\Bigr), \qquad p_{1,i} = 
 
 金刚石表的本底浓度 `N_t0`：硼 `2.0e14`、氮 `5.0e14`、空位 `1.0e14` $\text{cm}^{-3}$。能级取硼受主 $E_v + 0.37\ \text{eV}$ [23]、替位氮施主 $E_c - 1.70\ \text{eV}$ [24]；空位以负电荷态 $V^-$ 存在 [25]，按受主处理，能级取 $E_v + 2.00\ \text{eV}$。本底浓度、俘获截面与空位能级是待用 IV、TCT、CCE 拟合的起始值。
 
-`Diamond` 区域照 peiyao 的做法处理，以便不掺杂的金刚石能解：式 (11)、(13) 里和式 (12) 分母里的 $n$、$p$ 取 $\max(n, n_f)$、$\max(p, n_f)$，式 (12) 分子的 $np - n_i^2$ 用原值，平衡态时 $U_r = 0$；$n_f$ = `CARRIER_FLOOR` $= 1\ \text{cm}^{-3}$；每个缺陷都按 $N_{t,i} f_i$ 计入俘获电子、按 $N_{t,i}(1 - f_i)$ 计入俘获空穴，不分受主、施主；欧姆接触的电势等于偏压，不掺杂节点在接触处的电子、空穴浓度取 $n_f$；漂移扩散的初值取 $\max(N_{\text{net}}, n_f)$ 与 $\max(-N_{\text{net}}, n_f)$。$n_f$ 与这种计电荷的方式没有出处，是数值上能解的假设。
+金刚石与硅、碳化硅使用相同的缺陷电荷定义。空施主贡献正电荷，满受主贡献负电荷，两类缺陷均可俘获电子和空穴。式 (11)–(13) 使用求解所得的电子和空穴浓度。金刚石欧姆接触的电势等于偏压，不掺杂节点在接触处的电子和空穴浓度为 $n_f=1\ \text{cm}^{-3}$，漂移扩散初值为 $\max(N_{\text{net}},n_f)$ 和 $\max(-N_{\text{net}},n_f)$。
 
 HPTM（`"Schwandt"`）的电子与空穴热速度 $v_{\mathrm{th},n}(T)$、$v_{\mathrm{th},p}(T)$ 取自 Green 1990 [16]（式 (10)–(12) 与 Table I，见 [model.md](model.md) 式 (19d)–(19e)；$300\ \text{K}$ 时分别为 $2.046\times10^7\ \mathrm{cm/s}$ 与 $1.681\times10^7\ \mathrm{cm/s}$）。HPTM 论文 [15] 未给出热速度。
 
@@ -361,7 +361,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 2. **建网格与常数**：见上节；`create_parameter` 写入温度与材料常数、可选 `parameter`、节点模型 `U_const`。
 3. **辐照与雪崩**：有 `irradiation` 块且不求权重场时启用辐照项；注量取 `field.irradiation_flux`，为 `null` 时取 `irradiation.irradiation_flux`。`has_avalanche` 为真时建雪崩项，模型取 `Detector.avalanche_model`（器件文件不写时为材料缺省模型）。
 4. **电路**：在 `bias.electrode` 上接电压源 `V1`（初始直流 `0`，交流幅值 `ac.real`、`ac.imaginary`）。IV 扫描保持电源直流值为 `0`，器件偏压由同名的器件级参数设置。CV 扫描在每个曲线点的直流和电流平衡通过后，将电源设置到该偏压再求小信号电容。
-5. **初值**（`loop_section.initial_solver`）：先只解泊松方程，载流子取本征分布 $n = n_i e^{\psi/V_T}$、$p = n_i^2/n$，用 `initial` 的容差直流求解；再以本征浓度为初值建立式 (1)–(6) 并求解；然后删去本征载流子模型。启用辐照项时，式 (1)–(6) 先在注量为 $0$ 下求解，再把注量逐步升到目标值 $\Phi$：各缺陷的浓度参数 `N_t_irr_<缺陷>` 取 $g_{\text{int}}\Phi_k$，每步以上一步的解为初值，用 `initial` 的容差直流求解。初始步长为 $\Phi\times$ `flux_step.initial`；一步成功，步长乘 `flux_step.increase_factor`，下一步超过 $\Phi$ 时截到 $\Phi$；一步报 `"Convergence failure"`，退回上一步的解，步长乘 `flux_step.decrease_factor` 后重试；步长小于 $10^{-7}\,\Phi$ 时抛出 `RuntimeError`，写明器件名和停下时的注量。只解泊松方程、建立式 (1)–(6)（启用辐照项时在注量 $0$ 下）这两次求解不重试，升注量途中报 `"Convergence failure"` 以外的错也不重试：DEVSIM 报的错都改抛 `RuntimeError`，写明器件名、出错的是哪一次求解和 DEVSIM 的原话，提示先查掺杂（表达式与数值）和重掺杂层两侧的网格；这几处不写 `last_solvable.dd`。
+5. **初值**（`loop_section.initial_solver`）：先只解泊松方程，再建立式 (1)–(6) 并在 0 V 求直流解，最后删去本征载流子模型。若有正注量 $\Phi$ 或有缺陷的本底浓度 $N_{0,i}>0$，第一次漂移扩散求解将所有陷阱浓度设为零，然后逐步增加至目标浓度。只有注量项时，参数 `N_t_irr_<缺陷>` 仍按 $g_i\Phi_k$ 随注量增加。有本底缺陷时，从 $s=0$ 增至 $s=1$，各缺陷共用同一个比例，浓度为 $s(N_{0,i}+g_i\Phi)$。`initial_solver` 的 Python 参数 `custom_defect` 使用与 `CreateIrradiation` 相同的缺陷列表。每一步用前一次收敛解和 `initial` 的容差求解。第一步长为目标值乘以 `flux_step.initial`。一步收敛后，下一步长乘以 `flux_step.increase_factor`，最后一步截到目标值。一步报 `Convergence failure` 时，恢复前一次收敛解及其陷阱浓度，再用 `flux_step.decrease_factor` 缩小步长重试。步长小于目标值的 $10^{-7}$ 时抛出 `RuntimeError`，写明器件名和最后收敛的注量或浓度比例。泊松和第一次漂移扩散求解失败时直接报错。延拓中其他 DEVSIM 错误恢复前一次收敛状态后直接报错。错误包含器件名与 DEVSIM 原文，提示检查掺杂和网格。这些错误均不写入 `last_solvable.dd`。
 6. **零偏压**：在 $0\ \text{V}$ 求解并存盘，写 `0V.dd`、`0V.devsim`、`0V.parameters.json`，在 `node.json` 的 `solved.potential` 记 `0.0`。这一步也不重试：DEVSIM 报错或电流不平衡（第 9 步）时先在场节点目录写出出错时的状态 `last_solvable.dd`，再改抛 `RuntimeError`，写明器件名、“0 V 求解”和 DEVSIM 的原话或不平衡的各接触电流。
 7. **目标与停点**：目标偏压 $V_g$ 取 `field.voltage`，为 `null` 时取 `bias.voltage`。一个场节点对应一个目标偏压；节点里存的中间偏压文件是升压到 $V_g$ 途中的存盘点。存盘点为 $\pm k\Delta_s$（$k = 1, \dots, \lfloor |V_g|/\Delta_s\rfloor$，$\Delta_s$ = `saved_voltage_interval`），末点不足 $|V_g|$ 时补上 $V_g$；曲线点同样按 `curve_voltage_interval` 生成。正负号随 $V_g$。间隔为 `0` 时抛出 `ValueError`。
 8. **步进**：初始步长 $\Delta$ = `voltage_step.initial`；若设置了 `voltage_step.maximum`，则将步长绝对值限制在该值以内。步长符号随 $V_g$。每步试探 $V_t = V_c + \Delta$；若 $|V_t|$ 超过最近的停点（$V_g$、下一个存盘点、下一个曲线点中绝对值最小者），把 $V_t$ 截到该停点。
@@ -556,8 +556,8 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 | `voltage_step.initial` | `1.0` | V | 初始步长 |
 | `voltage_step.maximum` | `null` | V | 步长绝对值的上限，须为有限正数；`null` 表示无上限 |
 | `voltage_step.increase_factor`, `.decrease_factor` | `2.0`, `0.5` | 无 | 成功放大、失败缩小倍数 |
-| `flux_step.initial` | `0.01` | 无 | 初值里升注量的初始步长，占目标注量的比例 |
-| `flux_step.increase_factor`, `.decrease_factor` | `2.0`, `0.5` | 无 | 升注量一步成功放大、失败缩小的倍数 |
+| `flux_step.initial` | `0.01` | 无 | 0 V 延拓的第一步占目标注量或浓度比例的份额 |
+| `flux_step.increase_factor`, `.decrease_factor` | `2.0`, `0.5` | 无 | 0 V 延拓一步成功时放大、失败时缩小步长的倍数 |
 | `saved_voltage_interval` | `100.0` | V | 存盘间隔 |
 | `curve_voltage_interval` | `10.0` | V | IV/CV/噪声曲线点间隔 |
 | `ac.real`, `ac.imaginary` | `1.0`, `0.0` | V | 小信号激励 |

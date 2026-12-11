@@ -305,14 +305,14 @@ def CreatePE(device, region, irradiation_model):
              time_node_model="", variable_update="log_damp",)
 
 
-def CreateSiliconDriftDiffusion(device, region, mobility_model=None, irradiation_model=None, irradiation_flux=1e15, impact_model=None):
+def CreateSiliconDriftDiffusion(device, region, mobility_model=None, irradiation_model=None, irradiation_flux=1e15, impact_model=None, *, custom_defect=None):
     material = Material(
         RASER_MATERIAL[get_material(device=device, region=region)],
         mobility_model=mobility_model,
         avalanche_model=impact_model,
     )
     if irradiation_model is not None:
-        CreateIrradiation(device, region, label=irradiation_model, flux=irradiation_flux)
+        CreateIrradiation(device, region, label=irradiation_model, flux=irradiation_flux, custom_defect=custom_defect)
     else:
         CreateNodeModel(device, region, "TrappingRate_n", "0")
         CreateNodeModel(device, region, "TrappingRate_p", "0")

@@ -23,8 +23,6 @@ from .model_create import (
     CreateNodeModelDerivative,
 )
 
-CARRIER_FLOOR = 1.0  # cm^-3
-
 HURKX_FIELD_SQUARED = "HurkxFieldSquared"
 HURKX_PROJECTION = "HurkxFieldProjection"
 HPTM_TUNNEL_MASS = 0.25  # electron rest masses, Schwandt et al. (2018)
@@ -224,12 +222,6 @@ def create_hurkx_gamma(device, region, name, carrier, level, dos=None):
     return add("", f"{cutoff}^2 * (3 - 2 * {cutoff}) * ((1 - {blend}) * ({gamma_left}) + {blend} * ({gamma_right}))")
 
 
-def floored(expression):
-    """`expression` with the densities Electrons and Holes held at CarrierFloor or above."""
-    return (expression.replace("Electrons", "ifelse(Electrons > CarrierFloor, Electrons, CarrierFloor)")
-            .replace("Holes", "ifelse(Holes > CarrierFloor, Holes, CarrierFloor)"))
-
-
 def irradiation_defects(device, region, label, custom_defect=None):
     """The defects of the irradiation model `label`, as a list of dicts.
 
@@ -252,11 +244,12 @@ def irradiation_defects(device, region, label, custom_defect=None):
     )
 
 
-def set_fluence(device, region, defects, flux):
+def set_fluence(device, region, defects, flux, *, scale=1.0):
     """Set the trap concentration N_t_irr_<name> [cm^-3] of every defect to
-    its background N_t0 [cm^-3] plus g_int [cm^-1] times the fluence `flux` [cm^-2]."""
+    `scale` times (N_t0 [cm^-3] + g_int [cm^-1] * flux [cm^-2])."""
     for defect in defects:
-        devsim.set_parameter(device=device, region=region, name="N_t_irr_" + defect["name"], value=defect.get("N_t0", 0.0) + defect["g_int"] * flux)
+        density = defect.get("N_t0", 0.0) + defect["g_int"] * flux
+        devsim.set_parameter(device=device, region=region, name="N_t_irr_" + defect["name"], value=scale * density)
 
 
 def set_defect_parameters(device, region, defects, flux):
@@ -264,10 +257,7 @@ def set_defect_parameters(device, region, defects, flux):
     sigma_n_irr_<name>, sigma_p_irr_<name> [cm^2], the trap concentration
     N_t_irr_<name> [cm^-3] at the fluence `flux` [cm^-2], the level E_t_<name>
     [J] (as a node model anchored to E_g for band-edge defects or a region
-    parameter for midgap-referenced E_t_ev defects), and CarrierFloor [cm^-3]
-    in a diamond region."""
-    if devsim.get_material(device=device, region=region) == "Diamond":
-        devsim.set_parameter(device=device, region=region, name="CarrierFloor", value=CARRIER_FLOOR)
+    parameter for midgap-referenced E_t_ev defects)."""
     for defect in defects:
         name = defect["name"]
         devsim.set_parameter(device=device, region=region, name="sigma_n_irr_"+name, value=defect["sigma_n_irr"])
@@ -296,9 +286,6 @@ def CreateIrradiation(device, region, label="Schwandt", flux=1e15, custom_defect
     # TODO: change labels into formal names
     defects = irradiation_defects(device, region, label, custom_defect)
 
-    # In a diamond region the carrier densities in the defect terms are held
-    # at CARRIER_FLOOR or above.
-    diamond = devsim.get_material(device=device, region=region) == "Diamond"
     set_defect_parameters(device, region, defects, flux)
 
     v_n = v_p = "vel_mean"
@@ -348,22 +335,9 @@ def CreateIrradiation(device, region, label="Schwandt", flux=1e15, custom_defect
         trap_n = f"+{r_n}*{n_t_irr_p[1:]}"
         trap_p = f"+{r_p}*{n_t_irr_n[1:]}"
         U_r_i="+(N_t_irr_{name}*{r_n}*{r_p}*(Electrons*Holes-n_i^2)/({r_n}*(Electrons+{n_1})+{r_p}*(Holes+{p_1})))".format(name=name,r_n=r_n,n_1=n_1,r_p=r_p,p_1=p_1)
-        if diamond:
-            n_t_irr_n, n_t_irr_p, trap_n, trap_p = (
-                floored(expression)
-                for expression in (n_t_irr_n, n_t_irr_p, trap_n, trap_p)
-            )
-            # The numerator keeps the true n p - n_i^2, so that U_r vanishes in equilibrium.
-            denominator = floored("({r_n}*(Electrons+{n_1})+{r_p}*(Holes+{p_1}))".format(r_n=r_n,n_1=n_1,r_p=r_p,p_1=p_1))
-            U_r_i = "+(N_t_irr_{name}*{r_n}*{r_p}*(Electrons*Holes-n_i^2)/{denominator})".format(name=name,r_n=r_n,r_p=r_p,denominator=denominator)
-
         # The charge a defect carries: an acceptor is negative while it holds
         # an electron, a donor positive while it holds none.
-        if diamond:
-            # peiyao's charge: every defect adds N f to TrappedElectrons and N (1 - f) to TrappedHoles
-            TrappedElectrons=TrappedElectrons+n_t_irr_n
-            TrappedHoles=TrappedHoles+n_t_irr_p
-        elif defect.get("type") == "acceptor":
+        if defect.get("type") == "acceptor":
             TrappedElectrons=TrappedElectrons+n_t_irr_n
         elif defect.get("type") == "donor":
             TrappedHoles=TrappedHoles+n_t_irr_p
