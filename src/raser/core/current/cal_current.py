@@ -513,9 +513,8 @@ class CalCurrent:
         and the offset `induced_charges` takes. A device that lists every
         electrode gives them all. Where one listed electrode repeats, its
         weighting potential is the same for every electrode: the field holds
-        it once, on a row of cells that starts at 0 of its section with the
-        electrode in the middle one, and the offset moves an electrode from
-        where the placement of the field puts that one.
+        it once, on a row from 0 of its section with the electrode in the
+        middle cell; the offset moves an electrode from where that one is placed.
         The electrodes of the cells the potential is on are given, counted
         from the one above the start: further away it is left out as nothing.
         """
