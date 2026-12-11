@@ -163,12 +163,12 @@ $$\text{ev} = \texttt{event\_seed}(\text{slice\_seed},\ \text{event}), \qquad \t
 | --- | --- | --- |
 | 原生漂移扩散 | `("drift", "electron")`, `("drift", "hole")` | `advance` 的单步高斯位移 |
 | 增益漂移扩散 | `("gain_drift", "electron")`, `("gain_drift", "hole")` | 增益团簇的单步高斯位移 |
-| 随机俘获 | `("trap", "electron")`, `("trap", "hole")` | `stochastic_survivors` 的俘获与寿命抽样 |
+| 随机俘获 | `("trap", "electron")`, `("trap", "hole")` | `_stochastic_survivors`（经 `survivors_and_ends` 调入；`stochastic_survivors` 留作脚本接口）的俘获与寿命抽样 |
 | 增益随机俘获 | `("gain_trap", "electron")`, `("gain_trap", "hole")` | 增益团簇的随机俘获 |
 | 纯扩散 | `("diffusion",)` | `collect_by_diffusion` 的二维随机游走 |
 | 空间涨落单元 | `derive_seed(spatial_seed, "trap_cell", spatial_variation.seed, i, j, k)` | 单元 $g_c$ 的第一个高斯数 |
 
-`write_induced_currents`、`write_laser_currents` 与 `write_laser_deposit_currents` 在给定 `seed` 时以它为作业种子 `slice_seed`，否则取 `current_seed()`，并在移除已有输出文件之前校验 `slice_seed` 为不超过 `2**63 - 1` 的正整数；`current.h5` 的文件属性 `seed` 与数据集 `event_seed` 以明文 `int64` 记下实际取用的整数。高级用户不调用 `seed_generators`，直接把文件里的 `event_seed` 传给 `CalCurrent(..., seed=ev_seed)` 即可逐位复现该事例。激光沉积按宽度升序分组：第 0 组使用事例种子，第 `k >= 1` 组使用 `subprocess_seed(ev_seed, "width", k)`，各组均以作业种子为 `spatial_seed`；复现多宽度事例时须分别按各组种子计算并叠加。显式传入 `seed` 而省略 `spatial_seed` 时，`spatial_seed` 固定取该 `seed`，不再读取进程全局 `current_seed()`；带空间涨落的单事例复现须显式传 `spatial_seed=文件属性 seed`。
+`write_induced_currents`、`write_laser_currents`（命令行流程不调用，供只算电流、不落 `deposit.h5` 的脚本与测试直接使用）与 `write_laser_deposit_currents` 在给定 `seed` 时以它为作业种子 `slice_seed`，否则取 `current_seed()`，并在移除已有输出文件之前校验 `slice_seed` 为不超过 `2**63 - 1` 的正整数；`current.h5` 的文件属性 `seed` 与数据集 `event_seed` 以明文 `int64` 记下实际取用的整数。高级用户不调用 `seed_generators`，直接把文件里的 `event_seed` 传给 `CalCurrent(..., seed=ev_seed)` 即可逐位复现该事例。激光沉积按宽度升序分组：第 0 组使用事例种子，第 `k >= 1` 组使用 `subprocess_seed(ev_seed, "width", k)`，各组均以作业种子为 `spatial_seed`；复现多宽度事例时须分别按各组种子计算并叠加。显式传入 `seed` 而省略 `spatial_seed` 时，`spatial_seed` 固定取该 `seed`，不再读取进程全局 `current_seed()`；带空间涨落的单事例复现须显式传 `spatial_seed=文件属性 seed`。
 
 ### 内置常数
 
@@ -330,7 +330,7 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 
 ### 纯扩散收集
 
-`collect_by_diffusion(my_d, pairs, positions, window, step, *, seed=None, rng=None)`（`diffusion.py`）模拟低偏压无场像素传感器中电子的纯扩散收集：
+现行命令行链不调用 `collect_by_diffusion`（及辅助函数 `time_bin`），本节接口留作脚本与测试直接使用。`collect_by_diffusion(my_d, pairs, positions, window, step, *, seed=None, rng=None)`（`diffusion.py`）模拟低偏压无场像素传感器中电子的纯扩散收集：
 
 1. **校验与几何预计算**：要求 `my_d.is_pixel` 为真且器件定义了 `e_width_x`、`e_width_y`（$\mu\text{m}$）。计算像素内收集区边缘留白 `low_x = (p_x - e_width_x)/2`、`low_y = (p_y - e_width_y)/2`，以及居中像素阵列起点 `first_x = (l_x - x_ele_num * p_x)/2`、`first_y = (l_y - y_ele_num * p_y)/2`。
 2. **零场迁移率与步长标准差**：取有效掺杂 $N_{\text{eff}} = \text{Donors} - \text{Acceptors}$（$\text{cm}^{-3}$），调用 `Material(material, mobility_model=mobility_model).cal_mobility(T, N_eff, -1, 0)` 求零场电子迁移率 $\mu_n(0)$，按式 (3) 计算单步时间 `step`（$\text{s}$）的高斯位移标准差 $\sigma$（$\mu\text{m}$）。
@@ -347,10 +347,10 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 
 ### 模块与函数分工
 
-- `drift.py`：实现单团簇输运与单步物理量计算。`advance` 执行单步推进与停止判定，`drift` 循环推进单团簇至停止；`induced_charges` 计算路径各步在指定电极上的 Shockley-Ramo 感应电荷；`surviving` 只返回步内平均存活载流子数，`surviving_and_ends` 返回 `(步内平均, 步末存活数)`，`surviving_at` 计算确定性模式下步内任意时刻存活数，三者均交给 `trapping.py`。
-- `trapping.py`：`Trapping` 读器件的俘获与寿命衰减设置；`survivors_and_ends` 返回 `(步内平均, 步末存活数)`，`survivors` 只返回步内平均存活数，`survivors_at` 算确定性模式下步内任意时刻存活数，`stochastic_survivors` 只返回随机抽样的步内平均存活数，`spatial_factor` 给空间涨落因子。
-- `cal_current.py`：实现事例级输运调度、分箱、雪崩倍增、激光卷积与批处理写出。`CalCurrent` 完成时间窗设定、空间筛选、载流子漂移与分箱；`CalCurrentGain` 继承 `CalCurrent`，按 `gain_algorithm` 执行 `"planar_integral"` 或 `"local_path"` 倍增；`CalCurrentLaser` 结合 `pulse_in_bins` 执行激光脉冲卷积；`spread_over_bins`、`fill_histogram`、`electrode_names`、`split_at_conductor_edges`、`deposits_in` 与 `log_ends` 为支撑函数；`write_induced_currents`、`write_laser_currents` 与 `write_laser_deposit_currents` 负责将事例结果写出到 HDF5 文件并触发绘图；`write_induced_currents` 以 `build_histograms=False` 逐事例构造 `CalCurrent`，只在画图的事例保留漂移路径（`"local_path"` 增益强制保留），经 `CurrentsWriter.append_sparse` 直接写出稀疏行，写出时不展开全电极数组，`plots > 0` 时画图仍展开。事例先写进同目录的临时文件夹，全部事例写完、画完才替换 `currents_path`，中途失败时原有的目标文件不变。
-- `diffusion.py`：提供 `time_bin` 与 `collect_by_diffusion`，实现无场像素传感器的二维纯扩散收集。
+- `drift.py`：实现单团簇输运与单步物理量计算。`advance` 执行单步推进与停止判定，`drift` 循环推进单团簇至停止（命令行流程由 `CalCurrent` 逐簇调用 `advance`，`drift` 留作脚本与测试接口）；`induced_charges` 计算路径各步在指定电极上的 Shockley-Ramo 感应电荷；`surviving` 只返回步内平均存活载流子数（命令行流程用 `surviving_and_ends`/`surviving_at`，`surviving` 留作脚本与测试接口），`surviving_and_ends` 返回 `(步内平均, 步末存活数)`，`surviving_at` 计算确定性模式下步内任意时刻存活数，三者均交给 `trapping.py`。
+- `trapping.py`：`Trapping` 读器件的俘获与寿命衰减设置；`survivors_and_ends` 返回 `(步内平均, 步末存活数)`（随机模式分派到内部 `_stochastic_survivors`），`survivors` 只返回步内平均存活数，`survivors_at` 算确定性模式下步内任意时刻存活数，`stochastic_survivors` 只返回随机抽样的步内平均存活数（命令行流程由 `survivors_and_ends` 分派；`survivors` 与 `stochastic_survivors` 命令行不调用，留作脚本与测试接口），`spatial_factor` 给空间涨落因子。
+- `cal_current.py`：实现事例级输运调度、分箱、雪崩倍增、激光卷积与批处理写出。`CalCurrent` 完成时间窗设定、空间筛选、载流子漂移与分箱；`CalCurrentGain` 继承 `CalCurrent`，按 `gain_algorithm` 执行 `"planar_integral"` 或 `"local_path"` 倍增；`CalCurrentLaser` 结合 `pulse_in_bins` 执行激光脉冲卷积；`spread_over_bins`、`fill_histogram`、`electrode_names`、`split_at_conductor_edges`、`deposits_in` 与 `log_ends` 为支撑函数；`write_induced_currents`、`write_laser_currents` 与 `write_laser_deposit_currents` 负责将事例结果写出到 HDF5 文件并触发绘图（命令行 TCT 流程走 `write_laser_deposit_currents`，`write_laser_currents` 留作只算电流、不落 `deposit.h5` 的脚本与测试接口）；`write_induced_currents` 以 `build_histograms=False` 逐事例构造 `CalCurrent`，只在画图的事例保留漂移路径（`"local_path"` 增益强制保留），经 `CurrentsWriter.append_sparse` 直接写出稀疏行，写出时不展开全电极数组，`plots > 0` 时画图仍展开。事例先写进同目录的临时文件夹，全部事例写完、画完才替换 `currents_path`，中途失败时原有的目标文件不变。
+- `diffusion.py`：提供 `time_bin` 与 `collect_by_diffusion`，实现无场像素传感器的二维纯扩散收集（现行命令行链不调用，留作脚本与测试接口）。
 - `currents.py` 负责 `current.h5` 的逐事例追加写入，以及全电极、稀疏和时间箱宽度的读取接口。
 - `draw.py` 与 `draw_drift_path.py`：使用 PyROOT 并经[出图（`supports/figures`）](../supports/figures.md)取样式、存图，绘制感应电流波形（`draw_currents`）、条形/像素收集电荷（`charge_collection_strip`、`charge_collection_pixel`）与三维/$x$-$z$ 漂移路径（`draw_drift_path`）。
 
@@ -398,7 +398,7 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 
 ### `current.h5` 文件格式
 
-`append_currents(path, electrodes, dt, record)` 追加一个 `EventCurrents`，`append_sparse_currents(path, electrodes, dt, record)` 追加一个 `SparseEventCurrents`（字段见下节）。批量写入时，用 `with CurrentsWriter(path, electrodes, dt) as writer`，逐事例调用 `writer.append(record)`（稠密输入）或 `writer.append_sparse(record)`（稀疏输入）。同一个写入器只在首次追加时检查或创建文件头，并在后续事例中复用打开的文件。写入器关闭后再次写入或重入上下文会抛出带文件路径的 `ValueError`。
+`append_currents(path, electrodes, dt, record)` 追加一个 `EventCurrents`，`append_sparse_currents(path, electrodes, dt, record)` 追加一个 `SparseEventCurrents`（字段见下节）。批量写入时，用 `with CurrentsWriter(path, electrodes, dt) as writer`，逐事例调用 `writer.append(record)`（稠密输入）或 `writer.append_sparse(record)`（稀疏输入）。命令行流程由 `CurrentsWriter` 或 `append_sparse_currents` 写出，`append_currents` 命令行不调用，留作单次追加稠密记录的脚本与测试接口。同一个写入器只在首次追加时检查或创建文件头，并在后续事例中复用打开的文件。写入器关闭后再次写入或重入上下文会抛出带文件路径的 `ValueError`。
 
 新文件在首次追加时创建，电极名称按顺序写入 UTF-8 的 `electrodes` 数据集。每个事例只存储至少一个时间箱的电流非零或净电荷非零的电极。一维 `charge` 和各电极的 `current` 波形均按 `index` 的顺序写入。全零事例仍写入事例记录，`stored` 为零，对应的下标、波形和电荷为空。
 
@@ -422,7 +422,7 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 | 数据集名 | 形状与类型 | 单位 | 含义 |
 | --- | --- | --- | --- |
 | `electrodes` | `(n_electrodes,)`, UTF-8 字符串 | 无 | 稀疏布局使用的读出电极名称列表，按电极下标排列 |
-| `event` | `(events,)`, `int64` | 无 | 事例编号（`write_laser_currents` 与 `write_laser_deposit_currents` 写入时为 `0`） |
+| `event` | `(events,)`, `int64` | 无 | 事例编号（`write_laser_currents`［仅脚本使用］与 `write_laser_deposit_currents` 写入时为 `0`） |
 | `event_seed` | `(events,)`, `int64`（可选） | 无 | 该事例的明文整数种子 `event_seed(seed, event)`；写 `seed` 属性时存在 |
 | `t0` | `(events,)`, `float64` | $\text{s}$ | 该事例首个时间箱左边界时刻（等于 `t_start`） |
 | `count` | `(events,)`, `int64` | 箱 | 该事例的时间箱数（等于 `n_bin`） |
@@ -438,6 +438,8 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 
 ### 稀疏读取接口
 
+本节稀疏读取接口（`read_sparse_currents`、`SparseCurrents`、`read_sparse_charges`、`iter_sparse_charges`、`SparseCharges`、`SparseEventCharges`）命令行流程不调用（环节仍通过 `read_currents` 读入），留作脚本与测试读取大 `current.h5` 文件的接口。
+
 - `read_sparse_currents(path)` 返回 `SparseCurrents(electrodes, n_electrodes, dt, events, seed)`，`seed` 为作业种子。每个 `SparseEventCurrents` 含事例号、`t0`、时间箱数 `count`、严格递增的零起始电极下标 `index`、形状为 `(len(index), count)` 的波形（A）、与下标一一对应的净电荷（C）、`pairs`、可选漂移字段和明文事例种子 `event_seed`（文件未带种子时为 `None`）。二维电荷布局还保留净电荷非零但没有存储波形的电极，该行波形填零；一维布局沿用文件中的电极下标。
 - `read_sparse_charges(path, *, include_electrodes=True)` 返回 `SparseCharges(electrodes, n_electrodes, dt, events)`。`iter_sparse_charges(path)` 逐事例返回相同的 `SparseEventCharges`，记录包含事例号、`index`、`charge`、`pairs` 和可选漂移字段。二维布局逐事例读取电荷，只保留非零值；一维布局保留与 `index` 对应的所有电荷。迭代器和 `include_electrodes=False` 都跳过电极名称数据集的解码，后者将 `electrodes` 返回为空列表。
 - 两类稀疏读取器都检查文件布局及每个事例的电极下标。空事例仍返回一条记录，下标和电荷为空，波形形状为 `(0, count)`。仅电荷的接口检查波形数据集的形状，跳过波形值的读取。
@@ -445,7 +447,7 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 
 ### 绘图输出
 
-`write_induced_currents(deposits_path, currents_path, my_d, my_f, plots=0, plot_path=None, detector=None, *, seed=None, events=None)` 把电流写进 `currents_path`，事例取自上游传入的 `events`，或在缺省时从 `deposits_path` 读取；`seed` 为作业种子，缺省取 `current_seed()`，并写入文件的 `seed` 属性与 `event_seed` 数据集；缺省 `plots=0` 时不画图，`plot_path` 不用给。`plots > 0` 时先删掉 `<plot_path>` 里以 `current_`、`drift_path_`、`charge_per_electrode_` 开头的旧图，再为前 `plots` 个事例在 `<plot_path>` 下生成漂移路径图、电流波形图及（条形/像素布局下的）收集电荷图，图名后接事例号 `<event>`，环节传入的 `plots` 是 `current.plots`，`plot_path` 在 `current` 自己的节点里；`write_laser_currents` 与 `write_laser_deposit_currents` 在提供 `plot_path` 时仅生成电流波形图，事例号为 `0`。
+`write_induced_currents(deposits_path, currents_path, my_d, my_f, plots=0, plot_path=None, detector=None, *, seed=None, events=None)` 把电流写进 `currents_path`，事例取自上游传入的 `events`，或在缺省时从 `deposits_path` 读取；`seed` 为作业种子，缺省取 `current_seed()`，并写入文件的 `seed` 属性与 `event_seed` 数据集；缺省 `plots=0` 时不画图，`plot_path` 不用给。`plots > 0` 时先删掉 `<plot_path>` 里以 `current_`、`drift_path_`、`charge_per_electrode_` 开头的旧图，再为前 `plots` 个事例在 `<plot_path>` 下生成漂移路径图、电流波形图及（条形/像素布局下的）收集电荷图，图名后接事例号 `<event>`，环节传入的 `plots` 是 `current.plots`，`plot_path` 在 `current` 自己的节点里；`write_laser_currents`（命令行不调用，供脚本与测试直接使用）与 `write_laser_deposit_currents` 在提供 `plot_path` 时仅生成电流波形图，事例号为 `0`。
 
 | 文件名 | 内容 | 单位 |
 | --- | --- | --- |
