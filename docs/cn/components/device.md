@@ -112,7 +112,7 @@ flowchart LR
 | `default_dimension` | 无（未给 `field_dimension` 的常规器件必填） | 无 | 默认场求解维度，取 `1`、`2` 或 `3`；`direct_edep: true` 时可省略（写出时忽略） |
 | `field_dimension` | 取 `default_dimension` | 无 | 覆盖 `default_dimension` 的场求解维度 |
 | `area_factor` | `1.0` | 1D 为 `cm^2`，2D 为 `cm`，3D 无量纲 | 将一维或二维求解的比电流、比电容与未耗尽层比阻抗换算为整块器件总值的面积或长度因子 |
-| `frequency` | `field.solver.ac.frequency`（`1000.0`） | `Hz` | 覆盖场求解中小信号交流电容与噪声分析的频率 |
+| `frequency` | `field.solver.ac.frequency`（`1000.0`） | `Hz` | 覆盖场求解中小信号交流电容的频率 |
 | `field.solver` | `SOLVER`（见 [`../core/field.md`](../core/field.md)） | 电压 `V`、频率 `Hz`、次数为次 | 深度合并覆盖 DEVSIM 默认求解器参数 `SOLVER` |
 | `field_interpolation_bins` | `None`（3D 插值默认 `{"x": 30, "y": 30, "z": 30}`） | 个 | `DevsimField` 将三维非结构化点云插值到规则网格时的各轴箱数 |
 | `hemt_physics` | 无（可选） | — | 见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支) |

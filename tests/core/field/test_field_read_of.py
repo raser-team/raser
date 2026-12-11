@@ -18,7 +18,6 @@ def _kwargs(device: str, **more) -> dict:
         "target": device,
         "cv": None,
         "wf": False,
-        "noise": False,
         "irradiation_flux": None,
         "bias": None,
         **more,

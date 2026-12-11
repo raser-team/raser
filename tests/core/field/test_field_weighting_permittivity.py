@@ -91,7 +91,7 @@ def _solve_weighting(
     import devsim
 
     kwargs = {
-        "target": name, "cv": False, "wf": True, "noise": False, "irradiation_flux": None,
+        "target": name, "cv": False, "wf": True, "irradiation_flux": None,
         "bias": BIAS, "_files": {"device": content}, "_field_directory": folder,
     }  # fmt: skip
     folder.mkdir(parents=True, exist_ok=True)

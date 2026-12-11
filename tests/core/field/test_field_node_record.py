@@ -56,7 +56,7 @@ def test_the_weighting_field_is_listed_when_every_electrode_is_written_and_leave
     device = device_json("HPK-Si-PiN")
     device["read_out_contact"] = [{**device["read_out_contact"][0], "name": name} for name in ("top", "bot")]
     kwargs = {
-        "target": "HPK-Si-PiN", "cv": False, "wf": False, "noise": False, "irradiation_flux": None,
+        "target": "HPK-Si-PiN", "cv": False, "wf": False, "irradiation_flux": None,
         "bias": 200.0, "_files": {"device": device}, "_field_directory": tmp_path,
     }  # fmt: skip
     write = save_milestone.save_milestone

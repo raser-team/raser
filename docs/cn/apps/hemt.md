@@ -31,7 +31,7 @@
 3. **掺杂**：只建在 `AlGaN_barrier`、`GaN_buffer` 两个区域上，各取 `doping.by_region.<区域>` 的值，那里没写的取 `doping` 里的同名键，都没写取 `"0"`；有 `Acceptors_ir`、`Donors_ir` 时同样先取区域里的、再取 `doping` 里的，以 `+` 相接。顶层 `doping` 只允许 `Acceptors`、`Donors`、`Acceptors_ir`、`Donors_ir`、`by_region` 五个键，写了别的键（包括大小写拼错的键名）抛出 `ValueError`；网格缺这两个区域、`by_region` 写了别的区域，或某个区域里写了这四个以外的键，也抛出 `ValueError`；`doping`、`by_region` 或 `by_region.<区域>` 不是映射，或掺杂值是 `null`、布尔值，抛出 `TypeError`；非零的 `Acceptors_ir`、`Donors_ir`（顶层或区域级）抛出 `NotImplementedError`，只有数值零放行。
 4. **异质界面**：2D 网格另加器件 `mesh.2D_mesh` 中的 `interface`，没有界面时抛出 `ValueError`。
 5. **材料量**：`create_parameter` 把 `material_values` 里该区域材料的各量原样写入两个区域，其中有按上节公式算出的 $N_c$、禁带、介电常数、导带偏移 `EcOffset_eV`、极化面电荷 `SigmaPol_C_cm2` 与肖特基势垒 `SchottkyPhiBn_eV`。`al_mole_fraction` 与 `temperature` 须为数值，布尔值和数字字符串抛出 `TypeError`；缺键抛出 `KeyError`，开关不是布尔值抛出 `TypeError`；温度不是 300 K、$x$ 不在 $[0, 1]$、参数集名字不认得、两个区域的材料不是 `AlGaN`、`GaN` 时抛出 `ValueError`。材料参数模块本身支持 `ga_face` 为 `false`，但 `drift_diffusion_v1` 只支持 Ga 面赝晶势垒：`ga_face` 或 `pseudomorphic_barrier` 取 `false` 时抛出 `NotImplementedError`。器件文件写了 `parameter` 时抛出 `NotImplementedError`。
-6. **只读建过的**：求解结束时把求解读到的内容与 `build` 结束时的比一遍，多读任何一项抛出 `RuntimeError`。这条分支只做直流转移扫描，求解器收到 `-cv`、`-wf` 或 `-noise` 时抛出 `NotImplementedError`；`raser field <实验目录>` 入口拒绝这些开关，并提示在该实验目录运行 `raser hemt`。
+6. **只读建过的**：求解结束时把求解读到的内容与 `build` 结束时的比一遍，多读任何一项抛出 `RuntimeError`。这条分支只做直流转移扫描，求解器收到 `-cv` 或 `-wf` 时抛出 `NotImplementedError`；`raser field <实验目录>` 入口拒绝这些开关，并提示在该实验目录运行 `raser hemt`。
 
 ### 组件
 

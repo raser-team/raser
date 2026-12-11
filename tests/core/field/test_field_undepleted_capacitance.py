@@ -113,7 +113,7 @@ def solve(
     solver = copy.deepcopy(solver_section.SOLVER)
     solver["saved_voltage_interval"] = 2.0
     kwargs = {
-        "target": NAME, "cv": False, "noise": False, "irradiation_flux": None,
+        "target": NAME, "cv": False, "irradiation_flux": None,
         "_field_directory": str(folder), "solver": solver,
     }  # fmt: skip
     solver_section._forget_devices()
@@ -364,7 +364,7 @@ def _strips(folder: Path) -> dict:
         bot,
     ]
     return {
-        "target": STRIPS, "cv": False, "wf": True, "noise": False, "irradiation_flux": None,
+        "target": STRIPS, "cv": False, "wf": True, "irradiation_flux": None,
         "bias": STRIPS_V, "_files": {"device": content}, "_field_directory": folder,
     }  # fmt: skip
 

@@ -112,7 +112,7 @@ The tables below list the general keys used in a device JSON file; devices that 
 | `default_dimension` | None (required for ordinary devices without `field_dimension`) | None | Default field-solving dimension: `1`, `2`, or `3`; may be omitted when `direct_edep: true` (ignored if present) |
 | `field_dimension` | `default_dimension` | None | Field-solving dimension overriding `default_dimension` |
 | `area_factor` | `1.0` | `cm^2` for 1D, `cm` for 2D, dimensionless for 3D | Area or length factor converting specific current, specific capacitance, and undepleted specific impedance from 1D or 2D solutions to full-device totals |
-| `frequency` | `field.solver.ac.frequency` (`1000.0`) | `Hz` | Overrides the small-signal AC capacitance and noise analysis frequency in field solving |
+| `frequency` | `field.solver.ac.frequency` (`1000.0`) | `Hz` | Overrides the small-signal AC capacitance frequency in field solving |
 | `field.solver` | `SOLVER` (see [`../core/field.md`](../core/field.md)) | `V` for voltage, `Hz` for frequency, count for iterations | Deep-merged overrides for the default DEVSIM solver parameters `SOLVER` |
 | `field_interpolation_bins` | `None` (`{"x": 30, "y": 30, "z": 30}` by default for 3D interpolation) | count | Per-axis bin counts used by `DevsimField` when interpolating a 3D unstructured point cloud onto a regular grid |
 | `hemt_physics` | None (optional) | — | See [`apps/hemt`](../apps/hemt.md#the-hemt-branch-of-the-field-solve) |
