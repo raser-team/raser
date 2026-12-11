@@ -138,6 +138,56 @@ def test_a_listed_electrode_is_in_the_cell_of_its_contact_whatever_its_place() -
     assert swapped.extent_x == pytest.approx((410.1, 428.1), rel=1e-12, abs=0)
 
 
+def _contact(device: Detector, name: str) -> dict:
+    return next(c for c in device.mesh["2D_mesh"]["contact"] if c["name"] == name)
+
+
+def _swap_and_drop_the_window_of_c05(device: Detector) -> None:
+    first, second, *rest = device.read_out_contact
+    device.read_out_contact = [second, first, *rest]
+    window = _contact(device, "C05")
+    del window["yl"], window["yh"]
+
+
+def _read_out_t01_for_c05(device: Detector) -> None:
+    device.read_out_contact[0] = {"name": "T01"}
+
+
+def _turn_the_window_of_c05_upside_down(device: Detector) -> None:
+    _contact(device, "C05").update(yl=0.046, yh=0.029)
+
+
+@pytest.mark.parametrize(
+    "change, message",
+    [
+        # C06 by its window and C05, listed second without one, both in cell 1
+        (
+            _swap_and_drop_the_window_of_c05,
+            r"C06 and C05 of X1 fall in the same cell, 381 to 457\.2 um along x: "
+            r"C06 by its contact window, 410\.1 to 428\.1 um, C05 by its place in read_out_contact",
+        ),
+        # a guard strip four cells before the first read-out strip
+        (
+            _read_out_t01_for_c05,
+            r"T01 of X1 is read out, but its contact window, 29\.1 to 47\.1 um along x is in cell -4, "
+            r"outside the 32 cells from 304\.8 to 2743\.2 um",
+        ),
+        (
+            _turn_the_window_of_c05_upside_down,
+            r"the contact window of C05 in the 2D mesh of X1 runs from 460 down to 290 um",
+        ),
+    ],
+)
+def test_a_listed_electrode_that_has_no_cell_of_its_own_is_named(
+    change, message: str
+) -> None:
+    device = Detector("X1")
+    change(device)
+
+    with pytest.raises(ValueError, match=message):
+        physical_electrodes(device)
+
+
 def test_the_metal_of_a_resistive_layer_is_its_pads_not_its_rc_nodes() -> None:
     device = Detector("LBNL-SiC-AC-LGAD")  # 20 x 20 RC nodes 50 um apart, 4 pads
 

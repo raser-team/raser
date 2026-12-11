@@ -274,13 +274,34 @@ def physical_electrodes(my_d):
         names = electrode_names(my_d.read_out_contact, my_d.read_ele_num)
         repeated = len(my_d.read_out_contact) != len(names)
         windows = _contact_windows(my_d, repeated)
-        electrodes = []
+        electrodes, taken = [], {}
         for number, name in enumerate(names):
             i, j = divmod(number, my_d.y_ele_num)
-            window = windows.get(my_d.read_out_contact[0 if repeated else number]["name"])
+            contact = my_d.read_out_contact[0 if repeated else number]["name"]
+            window, how = windows.get(contact), "its place in read_out_contact"
+            if window is not None and window[0] > window[1]:
+                raise ValueError(
+                    "the contact window of {} in the 2D mesh of {} runs from {:g} down to {:g} um: "
+                    "its yl is above its yh".format(contact, my_d.det_name, *window)
+                )
             if window is not None and not repeated:
                 i = math.floor((sum(window) / 2 - x_first) / my_d.p_x)
+                how = "its contact window, {:g} to {:g} um".format(*window)
+                if not 0 <= i < my_d.x_ele_num:
+                    raise ValueError(
+                        "{} of {} is read out, but {} along x is in cell {}, outside the {} cells "
+                        "from {:g} to {:g} um".format(
+                            name, my_d.det_name, how, i, my_d.x_ele_num, *along_x(0, my_d.x_ele_num - 1)
+                        )
+                    )
             cell = along_x(i, i)
+            if (i, j) in taken:
+                raise ValueError(
+                    "{} and {} of {} fall in the same cell, {:g} to {:g} um along x: {} by {}, {} by {}".format(
+                        taken[i, j][0], name, my_d.det_name, *cell, *taken[i, j], name, how
+                    )
+                )
+            taken[i, j] = (name, how)
             if window is not None and repeated:
                 window = (cell[0] + window[0], cell[0] + window[1])
             electrodes.append(
