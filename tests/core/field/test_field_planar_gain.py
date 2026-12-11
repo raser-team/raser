@@ -152,6 +152,65 @@ def test_the_gain_is_integrated_once() -> None:
     assert field.planar_gain(DEVICE) == first
 
 
+def test_a_zero_field_substrate_behind_the_bulk_leaves_the_gain_of_the_run() -> None:
+    # 50 um of drift layer, then a 15 um undepleted substrate at zero field:
+    # the bulk pairs enter the layer from the drift layer's far end, not from
+    # the substrate
+    depleted = _field([0.0, 1.0, 2.0, 50.0], [1.0e4, 3.0e5, 1.0e4])
+    field = _field([0.0, 1.0, 2.0, 50.0, 65.0], [1.0e4, 3.0e5, 1.0e4, 0.0])
+
+    assert field.planar_gain(DEVICE) == pytest.approx(
+        _closed_form(3.0e5, 1.0), rel=1e-6
+    )
+    assert field.planar_gain(DEVICE) == pytest.approx(depleted.planar_gain(DEVICE), rel=1e-12)
+    assert field.planar_gain_at(DEVICE, 25.0) == pytest.approx(
+        field.planar_gain(DEVICE), rel=1e-9
+    )
+
+
+def test_a_weak_reverse_field_in_the_substrate_still_ends_the_run() -> None:
+    # the high-doped substrate is not fully field-free: -10 V/cm is another
+    # run of one sign, and the gain layer does not lie in it
+    depleted = _field([0.0, 1.0, 2.0, 50.0], [1.0e4, 3.0e5, 1.0e4])
+    field = _field([0.0, 1.0, 2.0, 50.0, 65.0], [1.0e4, 3.0e5, 1.0e4, -10.0])
+
+    assert field.planar_gain(DEVICE) == pytest.approx(
+        _closed_form(3.0e5, 1.0), rel=1e-6
+    )
+    assert field.planar_gain(DEVICE) == pytest.approx(depleted.planar_gain(DEVICE), rel=1e-12)
+
+
+def test_a_front_zero_field_substrate_does_not_flip_the_carrier_or_the_end() -> None:
+    # 0-100 um undepleted substrate, then the 1 um gain layer and the drift
+    # layer: inside the depleted run the layer is in its front half, though
+    # it lies in the back half of the whole device
+    field = _field([0.0, 100.0, 101.0, 150.0], [0.0, 3.0e5, 1.0e4])
+
+    assert field.planar_gain_carrier(DEVICE) == -1
+    assert field.planar_gain(DEVICE) == pytest.approx(
+        _closed_form(3.0e5, 1.0), rel=1e-6
+    )
+
+
+def test_a_front_zero_field_substrate_with_the_layer_in_the_back_half() -> None:
+    # the mirror image: inside the depleted run the layer is in its back half
+    field = _field([0.0, 100.0, 149.0, 150.0], [0.0, 1.0e4, 3.0e5])
+
+    assert field.planar_gain_carrier(DEVICE) == +1
+    assert field.planar_gain(DEVICE) == pytest.approx(
+        _closed_form(-3.0e5, 1.0), rel=1e-6
+    )
+
+
+def test_an_all_zero_field_has_no_gain() -> None:
+    field = _field([0.0, 1.0, 65.0], [0.0, 0.0])
+
+    assert field.planar_gain(DEVICE) == 0.0
+    assert field.planar_gain_at(DEVICE, 20.0) == 0.0
+    assert field.planar_gain_depth(DEVICE) == pytest.approx(0.5)
+    assert field.planar_gain_carrier(DEVICE) == +1
+
+
 def test_gain_is_the_planar_integral_in_one_dimension_and_follows_drift_paths_elsewhere() -> None:
     assert gain_algorithm(SimpleNamespace(axes=("z",))) == "planar_integral"
     assert gain_algorithm(SimpleNamespace(axes=("x", "z"))) == "local_path"

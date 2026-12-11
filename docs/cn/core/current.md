@@ -114,7 +114,7 @@ $$\frac{dN}{ds} = \alpha(E, T)\,N \tag{7}$$
 - $\alpha(E, T)$：碰撞电离系数，$\text{cm}^{-1}$（电子记 $\alpha_n$，空穴记 $\alpha_p$）；
 - $E$：局部电场模长，$\text{V/cm}$；$T$：器件温度，$\text{K}$。
 
-多维场（`local_path`）沿原生电子和空穴的路径分别做确定性的单程积分。一维平板器件（`planar_integral`）同时计入电子与空穴的双向电离反馈。以电子出射面为起点 $b$（峰值场强处 $E_z > 0$ 时取前表面 $z_0$，$E_z < 0$ 时取后表面 $z_M$），沿从 $b$ 指向对面的深度坐标 $z \in [0, W]$（$\text{cm}$，$W$ 为网格深度跨度），在深度 $z$ 处产生一对电子-空穴所对应的稳态倍增因子 $M(z)$ 与净增对数（净增益）$G(z)$ 为：
+多维场（`local_path`）沿原生电子和空穴的路径分别做确定性的单程积分。一维平板器件（`planar_integral`）同时计入电子与空穴的双向电离反馈。以峰值场所在同号非零段的电子出射面为起点 $b$（该段峰值场强处 $E_z > 0$ 时取段的小深度端 $z_0$，$E_z < 0$ 时取段的大深度端 $z_M$），沿从 $b$ 指向该段另一端的深度坐标 $z \in [0, W]$（$\text{cm}$，$W$ 为该段的深度跨度），在深度 $z$ 处产生一对电子-空穴所对应的稳态倍增因子 $M(z)$ 与净增对数（净增益）$G(z)$ 为：
 
 $$K(z) = \exp\!\left(\int_{0}^{z} \bigl[\alpha_n(z') - \alpha_p(z')\bigr]\,dz'\right) \tag{8}$$
 
@@ -131,9 +131,9 @@ $$G(z) = M(z) - 1 = \frac{K(z)}{1 - \int_{0}^{W} \alpha_p(z')\,K(z')\,dz'} - 1 \
 
 $$G(b) = \frac{1}{1 - I_{\text{bd}}} - 1 = \frac{I_{\text{bd}}}{1 - I_{\text{bd}}}$$
 
-（对应空穴从 $b$ 出发穿过整个器件，当 $\alpha_p > 0$ 时非零）与对侧表面处的 $G(\text{opposite}) = K(W)/(1 - I_{\text{bd}}) - 1$（对应电子从对侧表面出发穿过整个器件，当 $\alpha_n > 0$ 时非零）。体区主倍增载流子从远离增益层的面出发、向增益层漂移并穿过它，`planar_gain` 返回它在该面处的 $G$；另一种载流子则从增益层所在的面出发穿过增益层，得到另一侧端面的 $G$。两者分别对应 $G(b)$ 与 $G(\text{opposite})$ 之一，具体见下表。
+（对应空穴从 $b$ 出发穿过整个同号非零段，当 $\alpha_p > 0$ 时非零）与该段对侧端的 $G(\text{opposite}) = K(W)/(1 - I_{\text{bd}}) - 1$（对应电子从该端出发穿过整段，当 $\alpha_n > 0$ 时非零）。体区主倍增载流子从该段中远离增益层的一端出发、向增益层漂移并穿过它，`planar_gain` 返回它在该端的 $G$；另一种载流子则从增益层所在的段端出发穿过增益层，得到该段另一端的 $G$。两者分别对应 $G(b)$ 与 $G(\text{opposite})$ 之一，具体见下表。
 
-$E_z > 0$ 时电子向小 $z$ 漂移、$b = z_0$；$E_z < 0$ 时电子向大 $z$ 漂移、$b = z_M$。增益层在前半侧（$z_{m^*} + z_{m^*+1} \le z_0 + z_M$）或后半侧时，四种组合如下表（$z_{\text{gain}}$ 为增益层中心深度，$z < z_{\text{gain}}$ 为靠近 $z_0$ 的一侧）：
+$E_z > 0$ 时电子向小 $z$ 漂移、$b = z_0$；$E_z < 0$ 时电子向大 $z$ 漂移、$b = z_M$，$z_0$ 与 $z_M$ 为峰值场所在同号非零段的两端。增益层在该段前半侧（$z_{m^*} + z_{m^*+1} \le z_0 + z_M$）或后半侧时，四种组合如下表（$z_{\text{gain}}$ 为增益层中心深度，$z < z_{\text{gain}}$ 为靠近 $z_0$ 的一侧）：
 
 | 峰值场方向 | 增益层位置 | 电子出射面 $b$ | 体区主倍增载流子 `planar_gain_carrier` 与穿过方向 | 另一种载流子从增益层所在面穿过的方向与净增益 |
 | --- | --- | --- | --- | --- |
@@ -278,11 +278,11 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 1. **一次剖面积分（`DevsimField._integrate_planar_gain`，首次调用后缓存）**：
    - 检查 `"z"` 位于 `my_f.axes` 中，否则抛出 `ValueError`。沿器件中心线 $(x, y) = (0.5 l_x, 0.5 l_y)$ 取出电势网格的唯一深度节点 $z_0 < z_1 < \dots < z_M$（$\text{cm}$），查询各点电势 $U_m$（$\text{V}$）。
    - 在每个网格区间 $[z_m, z_{m+1}]$（宽度 $\Delta z_m = z_{m+1} - z_m$）内取分段常数电场 $E_m = -(U_{m+1} - U_m) / \Delta z_m$（$\text{V/cm}$），调用 `cal_coefficient(|E_m|, ±1, T)` 得 $\alpha_{n,m}$、$\alpha_{p,m}$（$\text{cm}^{-1}$）。
-   - 取 $|E_m|$ 最大的区间 $m^*$，令增益层中心深度 $z_{\text{gain}} = 0.5(z_{m^*} + z_{m^*+1})\times 10^4$（$\mu\text{m}$）。由 $E_{m^*} > 0$ 判断电子是否向前表面 $z_0$ 漂移，由 $z_{m^*} + z_{m^*+1} \le z_0 + z_M$ 判断增益层是否位于前半侧，从而确定从体区向增益层漂移的载流子极性 `planar_gain_carrier`（电子 `-1`，空穴 `+1`）。
+   - 取 $|E_m|$ 最大的区间 $m^*$，令增益层中心深度 $z_{\text{gain}} = 0.5(z_{m^*} + z_{m^*+1})\times 10^4$（$\mu\text{m}$）。由 $E_{m^*} > 0$ 判断电子是否向段的小深度端漂移，由 $z_{m^*} + z_{m^*+1} \le z_{\text{seg},0} + z_{\text{seg},M}$ 判断增益层是否位于其所在同号非零段的前半侧（$z_{\text{seg},0}$、$z_{\text{seg},M}$ 为该段两端），从而确定从体区向增益层漂移的载流子极性 `planar_gain_carrier`（电子 `-1`，空穴 `+1`）。全列为零场时无同号非零段，极性按整列前后半侧判定。
    - 令 $r_m = \alpha_{n,m} - \alpha_{p,m}$。电场变号或过零处把整列切成同号段（见 [field.md](field.md) 中 `DevsimField` 的第 9 步），每段从本段的电子出射面出发累积各节点 $\ln K(z_m) = \sum r_m \Delta z_m$，并按分段常数精确积分求本段的击穿积分（整列取各段最大值）：
      $$I_{\text{bd}} = \sum_{m=0}^{M-1} \alpha_{p,m}\,K_{\text{near},m} \cdot \begin{cases} \Delta z_m, & r_m = 0 \\ \dfrac{e^{r_m \Delta z_m} - 1}{r_m}, & r_m \ne 0 \end{cases}$$
      其中 $K_{\text{near},m}$ 为区间靠近电子出射面一端的 $K$ 值。若 $I_{\text{bd}} \ge 1$，抛出 `ValueError`。
-   - 对任意产生深度 $z$（$\mu\text{m}$），`planar_gain_at(my_d, z)` 取 $z \times 10^{-4}$ 所在区间，用该区间所属段的 $K$ 与 $I_{\text{bd}}$ 在区间两端求 $\ln(1+G)$、区间内线性插值，返回净增益 $G(z) = K(z) / (1 - I_{\text{bd}}) - 1$；零场区间返回 $0$。`planar_gain(my_d)` 返回体区远端表面处的净增益。
+   - 对任意产生深度 $z$（$\mu\text{m}$），`planar_gain_at(my_d, z)` 取 $z \times 10^{-4}$ 所在区间，用该区间所属段的 $K$ 与 $I_{\text{bd}}$ 在区间两端求 $\ln(1+G)$、区间内线性插值，返回净增益 $G(z) = K(z) / (1 - I_{\text{bd}}) - 1$；零场区间返回 $0$。`planar_gain(my_d)` 返回峰值场所在同号非零段远离增益层一端的净增益；整列为一段时即器件端面，全列为零场时为 $0$。
 2. **生成增益团簇（`_build_planar_gain_carriers`）**：
    - 取 `planar_gain_carrier` 对应的原生载流子系统为 `source_system`，另一极性原生载流子系统为 `other_system`。
    - 对点数 $\ge 2$ 的路径，计算各点相对增益层深度的偏移 $d_k = z_k - z_{\text{gain}}$，由 `_first_planar_crossing` 区分三类情形：
