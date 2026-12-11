@@ -13,14 +13,16 @@ import os
 import logging
 import math
 import re
-from operator import itemgetter
 from pathlib import Path
-from typing import Callable, NoReturn
+from typing import NoReturn
 
 import numpy as np
 import ROOT
 from scipy.spatial import Delaunay
 from scipy.spatial import cKDTree
+from ..device.geometry import Placement
+from ..device.geometry import Repeat
+from ..device.geometry import first_edge
 from ..model.material import Material
 from .assets import field_pickle_path
 from .gradient import gradient
@@ -140,7 +142,7 @@ def _breakdown_along(depths, potential, cal_coefficient, temperature):
 
 
 class DevsimField:
-    _select_axes: Callable[[tuple[float, float, float]], tuple[float, ...]]
+    placement: Placement
 
     def __init__(self, device_name, voltage, read_out_contact,
                  bounds=None, field_directory=None,
@@ -332,17 +334,7 @@ class DevsimField:
         self.potential_ranges = ranges
         self.potential_points = stored["points"].reshape(-1, dimension)
         self.potential_values = stored["values"]
-        indices = tuple("xyz".index(axis) for axis in self.axes)
-        if len(indices) == 1:
-            index = indices[0]
-            self._select_axes = lambda position: (position[index],)
-        else:
-            self._select_axes = itemgetter(*indices)
-        self._lookup_folds = [
-            (self.axes.index(axis), low + round((high - low) / pitch) // 2 * pitch, start, pitch)
-            for axis, low, high, start, pitch in folded
-        ]
-        self._components = tuple((indices.index(i) if i in indices else len(indices)) for i in range(3))
+        self.placement = self._placement(folded)
         # Reloading the potential invalidates the derived results.
         self._estimated_max_drift_times = {}
         self._breakdown_cache = {}
@@ -437,9 +429,21 @@ class DevsimField:
                         )
                     )
                 pitch = float(self.pitch[axis]) * 1e-4
-                first = start + ((end - start) - int(self.electrode_counts[axis]) * pitch) / 2
+                first = start + first_edge(end - start, pitch, int(self.electrode_counts[axis]))
                 folded.append((axis, low, high, first, pitch))
         return folded
+
+    def _placement(self, folded):
+        """The section of the field placed in the device: its columns along
+        `axes` from the corner of the device, repeating along the folded
+        axes, where the middle cell of the mesh is used."""
+        return Placement(
+            self.axes,
+            repeats=tuple(
+                Repeat(axis, first, pitch, low + round((high - low) / pitch) // 2 * pitch)
+                for axis, low, high, first, pitch in folded
+            ),
+        )
 
     def _check_mesh_against_pitch(self, ranges, folded, file):
         """The mesh of the electric field against the pitch of the read-out
@@ -572,13 +576,7 @@ class DevsimField:
         solved on, a position is taken back into one cell of that mesh, the
         middle one if it holds several. A cell is one pitch wide.
         """
-        place = self._select_axes((x, y, z))
-        if self._lookup_folds:
-            folded = list(place)
-            for index, middle, start, pitch in self._lookup_folds:
-                folded[index] = middle + (folded[index] - start) % pitch
-            return tuple(folded)
-        return place
+        return self.placement.section_cm(x, y, z)
 
     def _lookup(self, quantity, interpolator, ranges, x, y, z):
         """Read a quantity at the given position in um, warning on an invalid read."""
@@ -634,9 +632,7 @@ class DevsimField:
             self.Potential, self._in_the_cell(x, y, z), self.potential_ranges,
             cell_gradient=self._cell_gradient,
         )
-        ex, ey, ez = self._components
-        components = (*nabla_U, -0.0)
-        return -components[ex], -components[ey], -components[ez]
+        return self.placement.to_device_vector([-slope for slope in nabla_U])
 
     def field_segments(self, start, end):
         """Yield in-mesh fractions and cell fields for a 2D/3D segment in um."""
@@ -646,13 +642,16 @@ class DevsimField:
                 mesh = Delaunay(self.potential_points)
             self._simplex_field = SimplexField(mesh, self.potential_values)
 
-        indices = ["xyz".index(axis) for axis in self.axes]
-        start = np.asarray(start)[indices] / 1e4
-        delta = np.asarray(end)[indices] / 1e4 - start
+        placement = self._placement(self._folded_axes())
+        start, stop = (
+            np.array(placement.section_cm(*(np.asarray(point)[:3] / 1e4), repeat=False))
+            for point in (start, end)
+        )
+        delta = stop - start
         cuts = {0.0, 1.0}
-        folded = self._folded_axes()
-        for axis, _, _, origin, pitch in folded:
-            index = self.axes.index(axis)
+        for repeat in placement.repeats:
+            index = self.axes.index(repeat.axis)
+            origin, pitch = repeat.first_cm, repeat.pitch_cm
             if delta[index] == 0:
                 continue
             lo, hi = sorted((start[index], start[index] + delta[index]))
@@ -663,23 +662,22 @@ class DevsimField:
         for low, high in zip(boundaries, boundaries[1:]):
             first = start + low * delta
             last = start + high * delta
-            for axis, mesh_low, mesh_high, origin, pitch in folded:
-                index = self.axes.index(axis)
+            for repeat in placement.repeats:
+                index = self.axes.index(repeat.axis)
+                origin, pitch = repeat.first_cm, repeat.pitch_cm
                 copy = math.floor(((first[index] + last[index]) / 2 - origin) / pitch)
-                shift = mesh_low + round((mesh_high - mesh_low) / pitch) // 2 * pitch - origin - copy * pitch
+                shift = repeat.origin_cm - origin - copy * pitch
                 first[index] += shift
                 last[index] += shift
             for a, b, field in self._simplex_field.segments(first, last):
-                vector = [0.0, 0.0, 0.0]
-                for index, component in zip(indices, field):
-                    vector[index] = component
+                vector = list(placement.to_device_vector(field))
                 yield low + (high - low) * a, low + (high - low) * b, vector
 
     def get_w_p(self, x, y, z, i): # used in cal current
         if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
             return 0.0
         x, y, z = x/1e4, y/1e4, z/1e4 # um to cm
-        place = self._select_axes((x, y, z))
+        place = self.placement.section_cm(x, y, z, repeat=False)
         for axis, (low, high) in enumerate(self._weighting_ranges_list[i]):
             value = place[axis]
             if not low <= value <= high:

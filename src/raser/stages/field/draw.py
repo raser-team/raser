@@ -16,7 +16,7 @@ from mpl_toolkits.mplot3d.axes3d import Axes3D
 
 from raser.core.device.build_device import Detector
 from raser.core.field.create_mesh import DevsimMesh
-from raser.core.field.create_mesh import mesh_axes
+from raser.core.device.geometry import mesh_axes
 from raser.supports import figures
 from raser.supports.paths import work_root
 

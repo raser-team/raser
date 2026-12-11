@@ -1,0 +1,207 @@
+"""Where a point of a device lies in a field section, and which physical
+electrode it is under.
+
+Device coordinates are in um: the front face of the box is z = 0, the depth
+runs along +z, x and y start at the low edges. Node coordinates of a field
+section are in cm. See docs/cn/core/device.md.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from operator import itemgetter
+
+
+def mesh_axes(my_d):
+    """The device axis that each coordinate of the device's mesh runs along."""
+    if my_d.dimension == 1:
+        return ("z",)
+    if my_d.dimension == 2:
+        plugin = (my_d.device_dict.get("mesh") or {}).get("plugin", False)
+        return ("x", "y") if plugin else ("z", "x")
+    return ("x", "y", "z") if my_d.mesher == "sde" else ("z", "x", "y")
+
+
+class OutsideSection(ValueError):
+    """A point of the device outside the range a placement is valid in."""
+
+
+@dataclass(frozen=True)
+class Repeat:
+    """A section repeating along the device axis `axis`: the cell of the
+    device that starts at `first_cm`, and every cell a whole number of
+    pitches from it, is the cell of the mesh that starts at `origin_cm`."""
+
+    axis: str
+    first_cm: float
+    pitch_cm: float
+    origin_cm: float
+
+
+@dataclass(frozen=True)
+class Placement:
+    """A field section placed in a device, u = u0 + B^T (r - r0).
+
+    axes: the device axis of each node column. reference_um: r0, as x, y, z.
+    origin_cm: u0, one for each column, zeros when empty. mirrored: the axes
+    whose node column runs against the device axis. repeats: the axes along
+    which the section repeats; there r0 and u0 are those of the cell that
+    holds the point. valid_um: (axis, low, high) of the part of the device
+    the placement holds in; the whole device when empty.
+    """
+
+    axes: tuple[str, ...]
+    reference_um: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    origin_cm: tuple[float, ...] = ()
+    mirrored: tuple[str, ...] = ()
+    repeats: tuple[Repeat, ...] = ()
+    valid_um: tuple[tuple[str, float, float], ...] = ()
+
+    def __post_init__(self):
+        if len(set(self.axes)) != len(self.axes) or not set(self.axes) <= set("xyz"):
+            raise ValueError(f"axes of a section are different ones of x, y, z, not {self.axes}")
+        if self.origin_cm and len(self.origin_cm) != len(self.axes):
+            raise ValueError(f"origin_cm {self.origin_cm} needs one value for each of {self.axes}")
+        if not set(self.mirrored) <= set(self.axes):
+            raise ValueError(f"mirrored {self.mirrored} names an axis the section {self.axes} has not")
+        indices = tuple("xyz".index(axis) for axis in self.axes)
+        origin = self.origin_cm or (0.0,) * len(indices)
+        signs = tuple(-1.0 if axis in self.mirrored else 1.0 for axis in self.axes)
+        moves = tuple(
+            (self.reference_um[index] / 1e4, sign, u0)
+            for index, sign, u0 in zip(indices, signs, origin)
+        )
+        folds = []
+        for repeat in self.repeats:
+            column = self.axes.index(repeat.axis)
+            if moves[column] != (0.0, 1.0, 0.0):
+                raise ValueError(
+                    f"the section repeats along {repeat.axis}: it takes no reference point, "
+                    "origin or mirror of its own along it"
+                )
+            folds.append((column, repeat.origin_cm, repeat.first_cm, repeat.pitch_cm))
+        if len(indices) == 1:
+            only = indices[0]
+
+            def select(position):
+                return (position[only],)
+
+        else:
+            select = itemgetter(*indices)
+        # looked up at every step of every carrier: worked out once
+        for name, value in (
+            ("_indices", indices),
+            ("_signs", signs),
+            ("_select", select),
+            ("_moves", moves if any(move != (0.0, 1.0, 0.0) for move in moves) else ()),
+            ("_folds", tuple(folds)),
+        ):
+            object.__setattr__(self, name, value)
+
+    def section_cm(self, x, y, z, *, repeat=True):
+        """The node coordinates [cm] of the device point x, y, z [cm].
+        Without `repeat` a repeating section is not taken back into its cell."""
+        if self.valid_um:
+            self._check_valid((x, y, z))
+        place = self._select((x, y, z))
+        if self._moves:
+            place = tuple(u0 + sign * (r - r0) for r, (r0, sign, u0) in zip(place, self._moves))
+        if repeat and self._folds:
+            folded = list(place)
+            for column, origin, first, pitch in self._folds:
+                folded[column] = origin + (folded[column] - first) % pitch
+            return tuple(folded)
+        return place
+
+    def to_section(self, x, y, z):
+        """The node coordinates [cm] of the device point x, y, z [um]."""
+        return self.section_cm(x / 1e4, y / 1e4, z / 1e4)
+
+    def to_device_vector(self, vector):
+        """A vector given along the node columns, as its x, y, z of the
+        device: B v. A direction the section has not is zero."""
+        components = [0.0, 0.0, 0.0]
+        for index, sign, value in zip(self._indices, self._signs, vector):
+            components[index] = sign * value
+        return tuple(components)
+
+    def _check_valid(self, position):
+        for axis, low, high in self.valid_um:
+            value = position["xyz".index(axis)]
+            if not low / 1e4 <= value <= high / 1e4:
+                raise OutsideSection(
+                    "x, y, z = {:g}, {:g}, {:g} um is outside the section placed from "
+                    "{:g} to {:g} um along {}".format(*(c * 1e4 for c in position), low, high, axis)
+                )
+
+
+@dataclass(frozen=True)
+class Electrode:
+    """A piece of read-out metal of a device: its name, its output channel
+    (None when it is not read out) and the cell it takes along x and y [um]."""
+
+    name: str
+    output: str | None
+    x: tuple[float, float]
+    y: tuple[float, float]
+
+
+def electrode_names(read_out_contact, read_ele_num):
+    """Names of the readout electrodes, in the order of the currents.
+
+    A device that lists every electrode gives their names. One that lists a
+    single electrode repeated over strips or pixels gives that name with
+    the number of the electrode, counted from 1 like the listed ones.
+    """
+    if len(read_out_contact) == read_ele_num:
+        return [contact["name"] for contact in read_out_contact]
+    if len(read_out_contact) == 1:
+        return [
+            "{}{}".format(read_out_contact[0]["name"], number + 1)
+            for number in range(read_ele_num)
+        ]
+    raise ValueError(
+        "{} readout contacts cannot name {} electrodes".format(
+            len(read_out_contact), read_ele_num
+        )
+    )
+
+
+def first_edge(length, pitch, count):
+    """The low edge of the first of `count` cells of width `pitch` centred on
+    a device `length` wide, in the unit of the arguments."""
+    return (length - count * pitch) / 2
+
+
+def electrode_under(x, y, my_d):
+    """Numbers along x and y of the electrode a position [um] is under."""
+    numbers = []
+    for here, length, pitch, count in (
+        (x, my_d.l_x, my_d.p_x, my_d.x_ele_num), (y, my_d.l_y, my_d.p_y, my_d.y_ele_num)
+    ):
+        edge = first_edge(length, pitch, count)
+        number = math.floor((here - edge) / pitch)
+        # the far edge of the last electrode belongs to it
+        numbers.append(count - 1 if here == edge + count * pitch else number)
+    return numbers
+
+
+def physical_electrodes(my_d):
+    """The electrodes of a device in the order of their channels, number
+    i * y_ele_num + j for the one i-th along x and j-th along y."""
+    names = electrode_names(my_d.read_out_contact, my_d.read_ele_num)
+    x_first = first_edge(my_d.l_x, my_d.p_x, my_d.x_ele_num)
+    y_first = first_edge(my_d.l_y, my_d.p_y, my_d.y_ele_num)
+    electrodes = []
+    for number, name in enumerate(names):
+        i, j = divmod(number, my_d.y_ele_num)
+        electrodes.append(
+            Electrode(
+                name,
+                name,
+                (x_first + i * my_d.p_x, x_first + (i + 1) * my_d.p_x),
+                (y_first + j * my_d.p_y, y_first + (j + 1) * my_d.p_y),
+            )
+        )
+    return tuple(electrodes)

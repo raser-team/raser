@@ -1,0 +1,78 @@
+from types import SimpleNamespace
+
+import pytest
+
+from raser.core.device.geometry import (
+    OutsideSection,
+    Placement,
+    Repeat,
+    electrode_under,
+    physical_electrodes,
+)
+
+
+def test_a_mirrored_section_runs_backwards_and_flips_only_the_normal_field() -> None:
+    # a section of depth and x, its x = 30 um node column placed at x = 100 um
+    placement = Placement(
+        ("z", "x"),
+        reference_um=(100.0, 0.0, 0.0),
+        origin_cm=(0.0, 30e-4),
+        mirrored=("x",),
+    )
+    # 4 um beyond the reference in the device is 4 um before it in the section
+    assert placement.to_section(104.0, 7.0, 12.0) == pytest.approx(
+        (12e-4, 26e-4), rel=1e-12, abs=0
+    )
+    # along the node columns: 5 into the depth, 3 along the section's x
+    assert placement.to_device_vector((5.0, 3.0)) == (-3.0, 0.0, 5.0)
+
+
+def test_points_a_pitch_apart_read_the_same_node_of_a_repeating_section() -> None:
+    # cells 75.5 um wide from x = 10 um; the mesh cell used starts at 0
+    placement = Placement(
+        ("z", "x"), repeats=(Repeat("x", 10e-4, 75.5e-4, 0.0),)
+    )
+    first = placement.to_section(44.25, 0.0, 12.25)
+    second = placement.to_section(44.25 + 75.5, 0.0, 12.25)
+    assert first == pytest.approx((12.25e-4, 34.25e-4), rel=1e-12, abs=0)
+    assert second == pytest.approx(first, rel=1e-12, abs=0)
+    # a weighting potential is asked for where the point is, not in the cell
+    unfolded = placement.section_cm(119.75e-4, 0.0, 12.25e-4, repeat=False)
+    assert unfolded == pytest.approx((12.25e-4, 119.75e-4), rel=1e-12, abs=0)
+
+
+def test_a_point_outside_the_range_of_a_placement_is_named() -> None:
+    placement = Placement(("z", "x"), valid_um=(("x", 0.0, 100.0),))
+    assert placement.to_section(100.0, 0.0, 1.0) == pytest.approx(
+        (1e-4, 100e-4), rel=1e-12, abs=0
+    )
+    with pytest.raises(OutsideSection, match=r"x, y, z = 101, 2, 1 um .* along x"):
+        placement.to_section(101.0, 2.0, 1.0)
+
+
+def test_a_repeating_axis_takes_no_mirror_of_its_own() -> None:
+    with pytest.raises(ValueError, match="repeats along x"):
+        Placement(("z", "x"), mirrored=("x",), repeats=(Repeat("x", 0.0, 1e-3, 0.0),))
+
+
+def test_physical_electrodes_sit_where_a_deposit_finds_them() -> None:
+    device = SimpleNamespace(
+        read_out_contact=[{"name": "top"}],
+        read_ele_num=6,
+        l_x=100.0,
+        l_y=70.0,
+        p_x=20.0,
+        p_y=30.0,
+        x_ele_num=3,
+        y_ele_num=2,
+    )
+    electrodes = physical_electrodes(device)
+    assert [electrode.output for electrode in electrodes] == [
+        f"top{number}" for number in range(1, 7)
+    ]
+    # the array is centred: 20 um margin along x, 5 um along y
+    assert (electrodes[0].x, electrodes[0].y) == ((20.0, 40.0), (5.0, 35.0))
+    assert (electrodes[3].x, electrodes[3].y) == ((40.0, 60.0), (35.0, 65.0))
+    for number, electrode in enumerate(electrodes):
+        i, j = electrode_under(sum(electrode.x) / 2, sum(electrode.y) / 2, device)
+        assert i * device.y_ele_num + j == number

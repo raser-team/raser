@@ -21,16 +21,6 @@ from . import devsim_draw
 from . import model_create
 
 
-def mesh_axes(my_d):
-    """The device axis that each coordinate of the device's mesh runs along."""
-    if my_d.dimension == 1:
-        return ("z",)
-    if my_d.dimension == 2:
-        plugin = (my_d.device_dict.get("mesh") or {}).get("plugin", False)
-        return ("x", "y") if plugin else ("z", "x")
-    return ("x", "y", "z") if my_d.mesher == "sde" else ("z", "x", "y")
-
-
 # The keys each built-in mesh block of a device json needs.
 _MESH_KEYS = {
     "1D_mesh": ("mesh_line", "region", "contact"),

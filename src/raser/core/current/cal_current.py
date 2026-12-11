@@ -30,6 +30,7 @@ from raser.core.seeding import (
 )
 
 from ..deposit.deposits import EventDeposits, read_deposits
+from ..device.geometry import electrode_names, electrode_under, first_edge, physical_electrodes
 from ..field.resistive_layer import shares
 from ..model.material import Material
 from .currents import CurrentsWriter, SparseEventCurrents, append_sparse_currents
@@ -98,27 +99,6 @@ def fill_histogram(histogram, bins):
     """
     for index, value in enumerate(bins):
         histogram.SetBinContent(index, float(value))
-
-
-def electrode_names(read_out_contact, read_ele_num):
-    """Names of the readout electrodes, in the order of the currents.
-
-    A device that lists every electrode gives their names. One that lists a
-    single electrode repeated over strips or pixels gives that name with
-    the number of the electrode, counted from 1 like the listed ones.
-    """
-    if len(read_out_contact) == read_ele_num:
-        return [contact["name"] for contact in read_out_contact]
-    if len(read_out_contact) == 1:
-        return [
-            "{}{}".format(read_out_contact[0]["name"], number + 1)
-            for number in range(read_ele_num)
-        ]
-    raise ValueError(
-        "{} readout contacts cannot name {} electrodes".format(
-            len(read_out_contact), read_ele_num
-        )
-    )
 
 
 # a step is sampled for conductor edges this often: a conducting layer
@@ -205,10 +185,6 @@ def gain_algorithm(my_f):
     their drift paths.
     """
     return "planar_integral" if len(my_f.axes) == 1 else "local_path"
-
-
-def _array_origin(length, pitch, count):
-    return (length - count * pitch) / 2
 
 
 def _dense(rows_of, count, width):
@@ -446,25 +422,8 @@ class CalCurrent:
 
     def _is_in_field_range(self, x, y, my_d):
         """Whether the position is over one of the electrodes."""
-        x_num, y_num = self.electrode_under(x, y, my_d)
+        x_num, y_num = electrode_under(x, y, my_d)
         return 0 <= x_num < my_d.x_ele_num and 0 <= y_num < my_d.y_ele_num
-
-    @staticmethod
-    def electrode_under(x, y, my_d):
-        """Numbers along x and y of the electrode a position is under.
-
-        The electrodes, x_ele_num by y_ele_num at pitches p_x and p_y, are
-        centred on the device.
-        """
-        numbers = []
-        for here, length, pitch, count in (
-            (x, my_d.l_x, my_d.p_x, my_d.x_ele_num), (y, my_d.l_y, my_d.p_y, my_d.y_ele_num)
-        ):
-            first_edge = _array_origin(length, pitch, count)
-            number = math.floor((here - first_edge) / pitch)
-            # the far edge of the last electrode belongs to it
-            numbers.append(count - 1 if here == first_edge + count * pitch else number)
-        return numbers
 
     def drift_all(
         self, my_d, my_f, starts, carriers, *, primary=False,
@@ -561,11 +520,11 @@ class CalCurrent:
         """
         if len(self.read_out_contact) != 1:
             return [(number, number, (0.0, 0.0)) for number in range(len(self.read_out_contact))]
-        x_num, y_num = self.electrode_under(x, y, my_d)
+        x_num, y_num = electrode_under(x, y, my_d)
         x_span = my_f.cells_either_side
         y_span = self.read_out_contact[0].get('y_span', 0)
-        x_first = _array_origin(my_d.l_x, my_d.p_x, my_d.x_ele_num)
-        y_first = _array_origin(my_d.l_y, my_d.p_y, my_d.y_ele_num)
+        x_first = first_edge(my_d.l_x, my_d.p_x, my_d.x_ele_num)
+        y_first = first_edge(my_d.l_y, my_d.p_y, my_d.y_ele_num)
         near = []
         for i in range(max(x_num - x_span, 0), min(x_num + x_span, my_d.x_ele_num - 1) + 1):
             for j in range(max(y_num - y_span, 0), min(y_num + y_span, my_d.y_ele_num - 1) + 1):
@@ -1116,7 +1075,7 @@ def write_induced_currents(
     ends: dict[str, list[float]] = {}
     without_field = None
     dt = t_bin[1] if my_d.is_plugin() else t_bin[my_d.dimension]
-    names = electrode_names(my_d.read_out_contact, my_d.read_ele_num)
+    names = [electrode.output for electrode in physical_electrodes(my_d) if electrode.output]
     with replacing(currents_path) as written, CurrentsWriter(
         written, names, dt, seed=slice_seed
     ) as writer:
