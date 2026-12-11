@@ -16,7 +16,7 @@ where:
 - $B$: analog bandwidth, $\text{Hz}$, taken from the component's `bandwidth_GHz` (multiplied by $10^9$);
 - $H(f)$: response (dimensionless), zero-phase.
 
-`"brickwall"` is an ideal brick wall, with a step-response $10\%$–$90\%$ rise time of $0.446/B$ ($74\ \text{ps}$ at $B = 6\ \text{GHz}$) and about $9\%$ pre- and post-ringing. `MXR608A` uses brick-wall filtering, for which the datasheet gives a rise time of $71.7\ \text{ps}$ ($0.43/B$) [1]. The ideal brick wall is an approximation to be verified: the shape of the transition band remains to be determined against the datasheet. `"none"` imposes no bandwidth limit and is used for the toy device.
+`"brickwall"` is an ideal brick wall, with a step-response $10\%$–$90\%$ rise time of $0.446/B$ ($74\ \text{ps}$ at $B = 6\ \text{GHz}$) and about $9\%$ pre- and post-ringing. RASER approximates the `MXR608A` analogue front end with a brick wall. Page 21 of the Keysight datasheet [1] gives a $-3\ \text{dB}$ bandwidth of $6\ \text{GHz}$ at $50\ \Omega$ and a typical $10\%$–$90\%$ rise time of $71.7\ \text{ps}$. The shape of the measured frequency response remains to be established. `"none"` imposes no bandwidth limit and is used for the toy device.
 
 ### Sampling
 

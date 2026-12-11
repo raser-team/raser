@@ -548,6 +548,8 @@ def expand(
                         kinds=("readout.amplifier",),
                         new_events=False,
                         needs=(current, name),
+                        # Recompute noise with the temperature of the device resistors.
+                        version=2,
                     )
                 )
                 # What the digitizer draws, its clock phase and its jitter, is of

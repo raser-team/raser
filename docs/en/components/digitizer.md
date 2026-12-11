@@ -41,7 +41,7 @@ A component file `components/digitizer/<device>.json` describes one instrument; 
 
 An ideal digitizer clips nothing, has no finite bit depth or quantization distortion, no bandwidth limit, and no jitter. `ideal` must be a boolean, and no other key may accompany it: the hardware keys of a real device are refused rather than ignored. `digitizer.full_scale_V` and `digitizer.offset_V` must both stay `null`; `digitizer.sampling_rate_GSps` may be `null`, which passes the `readout` bins through unchanged, or a positive number, which resamples them without bandwidth limiting, jitter, or random clock phase. The automatic range from the waveforms and the 5σ automatic trigger are only for a real digitizer with verified noise; on an ideal digitizer use `trigger.mode = "all"` or write `trigger.level_V` (see [the settings of the trigger stage](../stages/trigger.md#settings)).
 
-The keys of `MXR608A` are fixed by the instrument itself and take values from the datasheet [1]. Aperture jitter `aperture_jitter_ps` is set to `0.15`: the datasheet specifies a within-channel intrinsic jitter of $150$–$181\ \text{fs}$ rms for 8-channel models [1]. Panel settings such as the sampling rate and the range are written in the `digitizer` section of the experiment's `config.json`, the trigger condition in the `trigger` section; the `HPK-Si-PiN` example writes $16\ \text{GSa/s}$ and a range of $-30$ to $+10\ \text{mV}$ (see the [settings of the digitizer stage](../stages/digitizer.md#settings)).
+The keys of `MXR608A` are fixed by the instrument itself and take values from the datasheet [1]. `aperture_jitter_ps = 0.15` uses intra-channel intrinsic jitter as a proxy for aperture jitter. Page 23 of the datasheet [1] lists a typical $150\ \text{fs}$ rms at `100 ns/div` for eight-channel models and $181\ \text{fs}$ rms at `1 ms/div`. The trigger voltage and slope are adjustable panel settings (pp. 24–25 of [1]). Panel settings such as the sampling rate and the range are written in the `digitizer` section of the experiment's `config.json`, the trigger condition in the `trigger` section; the `HPK-Si-PiN` example writes $16\ \text{GSa/s}$ and a range of $-30$ to $+10\ \text{mV}$ (see the [settings of the digitizer stage](../stages/digitizer.md#settings)).
 
 ## Key Meanings
 
@@ -82,7 +82,7 @@ See [Slices and Reruns](../lifecycle/slices.md) for nodes, fingerprints, and reu
 | `toy` | Toy device with unlimited bandwidth and no aperture jitter | None | Used when oscilloscope details are not of concern |
 | `ideal` | Ideal oscilloscope: no clipping, no quantization distortion, no bandwidth limit, no jitter | None | Baseline when instrument artefacts should not enter the result |
 
-Limitation: `MXR608A` uses a brick-wall filter, for which the datasheet gives a 10–90% rise time of $71.7\ \text{ps}$ ($0.43/B$) [1]; this module's ideal brick wall gives $0.446/B = 74\ \text{ps}$, and the shape of the transition band remains to be determined against the datasheet.
+Limitation: RASER approximates the `MXR608A` analogue front end with an ideal brick wall, giving a 10–90% rise time of $0.446/B = 74\ \text{ps}$. The typical rise time listed on p. 21 of the datasheet [1] is $71.7\ \text{ps}$. The shape of the measured frequency response remains to be established.
 
 ## References
 

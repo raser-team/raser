@@ -120,7 +120,7 @@ The configuration keys that users can set in `bmos` are listed below (see [Simul
 | `reconstruction.fractions` | `[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]` | dimensionless | List of amplitude fractions for constant-fraction timing (`CFD`); each entry must lie in the open interval `(0, 1)` |
 | `reconstruction.edge` | `null` (inherits `pulse_edge` written by `readout`) | None | Pulse edge direction on which thresholds act, `"rising"` or `"falling"` |
 
-All other parameters (default Geant4 world half-side `25000 um`, material mean ionization energy and Fano factor, drift time-window and time-step profiles, thermal diffusion flag `diffusion = True`, `ngspice` noise-analysis frequency range and `27 °C` temperature, minimum sample count `20` and maximum iteration rounds `6` for the truncated-Gaussian fit) are hardcoded in the source code.
+All other parameters (default Geant4 world half-side `25000 um`, material mean ionization energy and Fano factor, drift time-window and time-step profiles, thermal diffusion flag `diffusion = True`, `ngspice` noise-analysis frequency range and front-end temperature of `27 °C`, minimum sample count `20` and maximum iteration rounds `6` for the truncated-Gaussian fit) are hardcoded in the source code.
 
 ## Outputs
 

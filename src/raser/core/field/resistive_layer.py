@@ -3,7 +3,7 @@ or the pads of a grid, read out through the layer."""
 
 import numpy as np
 
-from .device_circuit import DeviceCircuit
+from .device_circuit import DeviceCircuit, resistor
 
 
 def resistive_row(
@@ -15,6 +15,7 @@ def resistive_row(
     strips,
     grounded=None,
     back="0",
+    temperature_k=None,
 ):
     """DeviceCircuit of a resistive layer with strips in contact with it, the
     back of its depleted layer on the node `back`.
@@ -38,6 +39,7 @@ def resistive_row(
         and not read out; none if not given.
     back : node at the back of the depleted layer, as planar_circuit takes
         it: ground "0", or "undepleted", shared with the undepleted layer.
+    temperature_k : temperature of the layer, as resistor takes it.
 
     The layer ends open at both ends of the row. A positive current flows
     into the RC node.
@@ -88,8 +90,13 @@ def resistive_row(
         width_m = rc_node_width_m * (1 - on_strips / 2)
         if width_m > 0:
             lines.append(
-                f"Rlayer_{name} {node[number]} {node[number + 1]} "
-                f"{square_ohm * width_m:.9g}"
+                resistor(
+                    f"Rlayer_{name}",
+                    node[number],
+                    node[number + 1],
+                    square_ohm * width_m,
+                    temperature_k,
+                )
             )
         else:
             raise ValueError(
@@ -135,6 +142,7 @@ def resistive_grid(
     coupling_per_area_f_m2=None,
     grounded=None,
     back="0",
+    temperature_k=None,
 ):
     """DeviceCircuit of a resistive layer cut into a grid of RC nodes, with pads
     that are read out, the back of its depleted layer on the node `back`.
@@ -157,6 +165,7 @@ def resistive_grid(
         read out, by its name, the list of its rectangles, each as a pad.
     back : node at the back of the depleted layer, as planar_circuit takes
         it: ground "0", or "undepleted", shared with the undepleted layer.
+    temperature_k : temperature of the layer, as resistor takes it.
 
     The layer ends open at its four sides. A positive current flows into the
     RC node.
@@ -217,8 +226,13 @@ def resistive_grid(
                     )
                 squares = widths_m[axis] / widths_m[1 - axis] * (1 - on_contacts / 2)
                 lines.append(
-                    f"R{'xy'[axis]}layer_{name} {here} {there} "
-                    f"{sheet_resistance_ohm * squares:.9g}"
+                    resistor(
+                        f"R{'xy'[axis]}layer_{name}",
+                        here,
+                        there,
+                        sheet_resistance_ohm * squares,
+                        temperature_k,
+                    )
                 )
     return DeviceCircuit(
         lines=tuple(lines),

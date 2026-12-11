@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
+from raser.core.field.device_circuit import CIRCUIT_TEMPERATURE_C
 from raser.supports.dependency import MissingDependency
 
 from .circuit import subcircuit
@@ -38,12 +39,15 @@ def _current_sources(electrodes, dt, currents, circuit):
         )
     lines = []
     for k, (electrode, current) in enumerate(zip(electrodes, currents), start=1):
+        source_from, source_to = circuit.sources[electrode]
+        if not current.any():
+            lines.append(f"I{k} {source_from} {source_to} DC 0")
+            continue
         # the bin added in front carries no current: ngspice takes the first
         # value of a source as a current that has been flowing forever
         points = f"{dt / 2:.9g} 0 " + " ".join(
             f"{t:.9g} {i:.9g}" for t, i in zip(since_start, current)
         )
-        source_from, source_to = circuit.sources[electrode]
         lines.append(f"I{k} {source_from} {source_to} PWL({points})")
     return lines
 
@@ -263,6 +267,8 @@ def write_noise_netlist(chain, circuit, lowest_hz, highest_hz, raws):
     those of write_netlist; raws are the files ngspice writes the spectra to,
     by the names of the outputs analysed."""
     lines, nodes = _chain(chain, circuit)
+    # the dtemp of the resistors of the device counts from it
+    lines.append(f".temp {CIRCUIT_TEMPERATURE_C:g}")
     node_of = dict(zip(circuit.outputs, nodes))
     # the analysis asks for a source, which leaves the noise at the output
     # as it is: the place of an induced current
@@ -283,8 +289,8 @@ def write_noise_netlist(chain, circuit, lowest_hz, highest_hz, raws):
 
 def output_noise_spectrum(chain, circuit, lowest_hz, highest_hz, outputs=None):
     """Noise of the circuit at outputs, as ngspice calculates it from the
-    thermal noise of the resistors and the noise of the device models, at
-    27 degrees Celsius: the frequencies [Hz], from lowest_hz to highest_hz, and
+    thermal noise of the resistors and the noise of the device models:
+    the frequencies [Hz], from lowest_hz to highest_hz, and
     the amplitude spectral density at them [V / sqrt(Hz)], shape (outputs,
     frequencies). chain and circuit are those of write_netlist; the device and
     the load are part of the circuit.

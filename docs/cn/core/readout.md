@@ -6,7 +6,7 @@
 
 ### 电流源注入器件电路节点
 
-载流子在器件耗尽层中漂移与倍增时，在各读出电极上产生时域分箱感应电流。在等效电路中，每个读出电极的感应电流表示为跨接在器件电路对应节点对 $(n_{\text{from},k}, n_{\text{to},k})$ 之间的独立分段线性（PWL）电流源，并在首个时间箱前补一个零电流箱使电路从静止稳态起算：
+载流子在器件耗尽层中漂移与倍增时，在各读出电极上产生时域分箱感应电流。在等效电路中，各读出电极用独立电流源表示，跨接在器件电路对应节点对 $(n_{\text{from},k}, n_{\text{to},k})$ 之间：有非零感应电流的电极采用分段线性（PWL）波形，并在首个时间箱前补一个零电流箱使电路从静止稳态起算；全程为零的电极写成零直流电流源 `I<k> <from> <to> DC 0`：
 
 $$t_{-1} = \frac{1}{2}\Delta t, \qquad t_m = \left(m + \frac{3}{2}\right)\Delta t \quad (m = 0, 1, \dots, n_{\text{bin}} - 1) \tag{1}$$
 
@@ -114,7 +114,7 @@ $$v_{\text{noise}}[m] = \frac{1}{N_{\text{rec}}} \sum_{n=0}^{N_{\text{rec}}-1} \
 - $X_k$：单边复傅里叶谱系数（代码变量 `spectrum`），$\text{V}$；$\widetilde{X}_n$ 为按共轭对称展开的双边频谱；
 - $v_{\text{noise}}[m]$：第 $m$ 个时间箱中心合成的时域高斯噪声电压，$\text{V}$。
 
-频域噪声谱由 `spice.py` 的 `output_noise_spectrum` 与 `job.py` 的 `noise_spectra` 调用 `ngspice` 在固定温度 $27\ ^\circ\text{C}$、频段 $10^3\ \text{Hz}$（`LOWEST_NOISE_HZ`）至 $0.5 / \Delta t$ 上求解；频带功率积分与时域随机合成由 `spectral_noise.py` 的 `band_power` 与 `noise_from_spectrum` 实现。`write_waveforms` 的 `noise_seed` 是必给参数，由环节传入 `readout` 自己的种子（NGspice 噪声），这个种子进 `readout` 节点的指纹；为整数时叠加噪声，为 `None` 时输出无噪声波形。导体热噪声与频域传输噪声分析见文献 [2, 4, 5]，由单边功率谱密度经复高斯频谱逆变换生成平稳高斯噪声时序的方法见文献 [6]。
+频域噪声谱由 `spice.py` 的 `output_noise_spectrum` 与 `job.py` 的 `noise_spectra` 调用 `ngspice` 在频段 $10^3\ \text{Hz}$（`LOWEST_NOISE_HZ`）至 $0.5 / \Delta t$ 上求解。器件等效电路的电阻取器件文件的 `temperature`（K），生成电阻行时就写进行内（见[器件场](field.md)的器件电路参数）；前端放大器和终端取电路温度（$27\ ^\circ\text{C}$）；频带功率积分与时域随机合成由 `spectral_noise.py` 的 `band_power` 与 `noise_from_spectrum` 实现。`write_waveforms` 的 `noise_seed` 是必给参数，由环节传入 `readout` 自己的种子（NGspice 噪声），这个种子进 `readout` 节点的指纹；为整数时叠加噪声，为 `None` 时输出无噪声波形。导体热噪声与频域传输噪声分析见文献 [2, 4, 5]，由单边功率谱密度经复高斯频谱逆变换生成平稳高斯噪声时序的方法见文献 [6]。
 
 ### 读出线缆
 
@@ -218,7 +218,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
 | `PART_EDGE` | `1e-3` | 无量纲 | `job.py`，存储输出通道波形及停止条形行局部电路扩展的摆幅占当事例最大摆幅的比例阈值 |
 | `PER_DECADE` | `50` | 点/十倍频程 | `spice.py`，`ngspice` `noise` 分析每十倍频程的对数采样频率点数 |
 | 前置静默箱点 `(t, I)` | `(dt / 2, 0)` | $\text{s}$, $\text{A}$ | `spice.py`，`_current_sources` 在每个 PWL 电流源开头添加的零电流锚点 |
-| 噪声分析交流源与温度 | `dc 0 ac 1`, `27` | $\text{A}$, $^\circ\text{C}$ | `spice.py`，`write_noise_netlist` 注入的小信号源幅值及 `ngspice` 默认噪声分析温度 |
+| 噪声分析交流源与温度 | `dc 0 ac 1`, `27` | $\text{A}$, $^\circ\text{C}$ | `spice.py`，`write_noise_netlist` 写进网表的小信号源幅值与电路温度 `.temp`（前端放大器和终端的温度）；器件电阻的 `dtemp` 相对它计 |
 | `RECORD` | `256` | 无量纲 | `spectral_noise.py`，`noise_from_spectrum` 频域合成记录长度相对于波形箱数 `bins` 的倍数 |
 | `NO_ANSWER_V` | `1e-9` | $\text{V}$ | `pulse_edge.py`，`chain_sign` 判定放大器链对探针电荷有响应的最小输出摆幅阈值 |
 | `chain_sign` 探针参数 | `dt = 10e-12`, `bins = 2000`, 第 `5` 箱注入 `1e-15` $\text{C}$, 电容 `1e-12` $\text{F}$ | $\text{s}$, 箱, $\text{C}$, $\text{F}$ | `pulse_edge.py`，测试放大器链净极性的单电极平板探针输入 |
@@ -239,7 +239,8 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
      - `"X"`：`{"model": words[-1], "nodes": words[1:-1]}`；
      - `"E"` 且 `len(words) == 6`：`{"between": words[1:3], "follows": words[3:5], "gain": spice_number(words[5])}`；
      - `"R"` 且 `len(words) == 5` 且 `words[4].lower() == "noisy=0"`：`{"between": words[1:3], "ohm": spice_number(words[3]), "noiseless": True}`；
-     - 首字母属于 `{"R": "ohm", "C": "farad", "L": "henry", "V": "volt"}` 且 `len(words) >= 4`：`{"between": words[1:3], <quantity>: spice_number(words[-1])}`（允许电压源在数值前带 `dc`）。
+     - `"R"` 且 `len(words) == 5` 且 `words[4]` 以 `dtemp=` 开头（不分大小写）：`{"between": words[1:3], "ohm": spice_number(words[3]), "dtemp": spice_number(<等号后>)}`；
+     - 首字母属于 `{"R": "ohm", "C": "farad", "L": "henry", "V": "volt"}` 且 `len(words) >= 4`（电阻须 `len(words) == 4`，多出的写法如 `dtemp = -46.15`、`dtemp 73` 无法识别）：`{"between": words[1:3], <quantity>: spice_number(words[-1])}`（允许电压源在数值前带 `dc`）。
      - 其余行无法识别，立即抛出 `ValueError("Cannot read the element <line> of <path>")`；若数值不匹配正则 `([-+]?\d*\.?\d+(?:e[-+]?\d+)?)(meg|[tgkmunpf])?[a-z]*`，`spice_number` 抛出 `ValueError("<text> is not a SPICE number")`。
    - 读完文件后检查主子电路端口列表 `ports`：若未找到 `.subckt <name>` 或 `len(ports) not in (1, 2)`，抛出 `ValueError("<path> has to hold .subckt <name> with the nodes in, or in and out")`。将 `ports` 映射为 `dict(zip(("in", "out"), ports))` 返回。
 2. **组装放大级与末级负载链（`named_chain`、`read_chain`）**：
@@ -266,7 +267,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
      - 若 `currents.shape[1] == 0`，抛出 `ValueError("The currents have no time bin")`；
      - 若 `len(electrodes) != len(currents)`，抛出 `ValueError("<len(currents)> currents for <len(electrodes)> electrodes")`；
      - 若 `sorted(electrodes) != sorted(circuit.sources)`，抛出 `ValueError("The currents are of the electrodes <electrodes>; the device has current sources for <sources>")`；
-     - 按式 (1)、式 (2) 为第 $k$ 个电极（从 `1` 起）写出 `I<k> <source_from> <source_to> PWL(<dt/2:.9g> 0 <t_0:.9g> <i_0:.9g> ...)`。
+     - 按式 (1)、式 (2) 为第 $k$ 个电极（从 `1` 起）写出电流源：若电流至少有一箱非零，写出 `I<k> <source_from> <source_to> PWL(<dt/2:.9g> 0 <t_0:.9g> <i_0:.9g> ...)`；若全程为零，写出 `I<k> <source_from> <source_to> DC 0`。
    - **控制块（`_transient`）**：追加 `.save v(<node_1>) ...`（仅保存待导出的输出节点向量，避免多通道网表耗尽内存）、`.control`、`tran <dt:.9g> <dt * (bins + 1):.9g> 0 <dt / 4:.9g>`（依次为输出步长、终止时间、起始时间、最大步长）、`unset wr_singlescale wr_vecnames`、`wrdata <raw> v(<node_1>) ...`、`.endc`、`.end`。`wr_singlescale`（只写一列时间）与 `wr_vecnames`（加一行向量名）是 `ngspice` 里改变 `wrdata` 表格的两个变量，使用者的 `.spiceinit` 可能设了它们，这里取消。
 
 短路电流网表 `write_short_circuit_netlist` 只含器件电路与短路支路，首行写 `device > short`，在电流源后对每个器件输出节点接入零电压源 `Vshort<k> <output> 0 0`，并在 `_transient` 中保存和导出支路电流向量 `i(Vshort<k>)`（命令行不出短路电流，留作脚本与物理契约测试使用）。
@@ -295,13 +296,13 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
 
 1. **对称通道分组与噪声网表求解（`noise_spectra`、`write_noise_netlist`、`output_noise_spectrum`）**：
    - 遍历 `circuit.alike` 中的每个对称通道组 `group`，将该组内所有输出通道映射到组内居中通道 `group[len(group) // 2]`；不在任何组内的通道映射到自身。按 `circuit.outputs` 顺序去重得到实际需要调用 `ngspice` 分析的通道列表 `analysed`。
-   - `write_noise_netlist` 调用 `_chain(chain, circuit)` 写出包含**完整器件电路**与全部通道放大器链的网表，取 `circuit.sources.values()` 的第一对节点接入小信号参考源 `I1 <source_from> <source_to> dc 0 ac 1`。
+   - `write_noise_netlist` 调用 `_chain(chain, circuit)` 写出包含**完整器件电路**与全部通道放大器链的网表。器件电路与放大级的元件行原样写入，网表另加一行 `.temp 27` 定下电路温度。器件电阻的温度已在它自己的行里：`ngspice` 41 的电阻热噪声只认实例参数 `dtemp`（相对电路温度的差，°C）[8, 9]，`temp=` 不改变它的噪声。脚本里直接用 `DeviceCircuit(lines=...)` 给手写元件行时，行照原样进网表；电阻不在电路温度上的，由写的人在行内给 `dtemp=<T - 300.15>`。取 `circuit.sources.values()` 的第一对节点接入小信号参考源 `I1 <source_from> <source_to> dc 0 ac 1`。
    - 在 `.control` 块中，对 `analysed` 中的第 $k$ 个待分析通道（从 `1` 起）依次写入：
      - `noise v(<node>) I1 dec 50 <lowest_hz:.9g> <highest_hz:.9g>`，其中 $f_{\min} = \text{LOWEST\_NOISE\_HZ} = 10^3\ \text{Hz}$，$f_{\max} = 0.5 / \Delta t$；
      - `setplot noise<2*k - 1>`（每次 `noise` 命令生成两个 plot，奇数号为谱密度，偶数号为积分总噪声）；
      - `wrdata <raw_k> onoise_spectrum`。
    - 调用 `ngspice -b` 执行噪声网表，读取各通道的频率列（$\text{Hz}$）与单边输出电压噪声幅度谱密度列（$\text{V}/\sqrt{\text{Hz}}$），按对称映射还原为形状 `(len(circuit.outputs), frequencies)` 的谱密度数组 `densities`。
-   - `ngspice` 频域噪声分析在 $27\ ^\circ\text{C}$ 下执行，噪声谱覆盖 `LOWEST_NOISE_HZ = 1e3` $\text{Hz}$ 至 $0.5 / \Delta t$；每个输出通道给出其自身的总输出噪声谱。接有读出线缆时，每个通道的输出噪声幅度谱密度先乘以对应线缆传递因子的模 $|H_r(f)|$，再按补长后的总箱数 $n_{\text{tot}}$ 调用 `noise_from_spectrum` 合成时域噪声；各通道线长不同时各自使用自己的 $|H_r(f)|$ 加权谱。
+   - `ngspice` 频域噪声分析采用上述电阻温度，噪声谱覆盖 `LOWEST_NOISE_HZ = 1e3` $\text{Hz}$ 至 $0.5 / \Delta t$；每个输出通道给出其自身的总输出噪声谱。接有读出线缆时，每个通道的输出噪声幅度谱密度先乘以对应线缆传递因子的模 $|H_r(f)|$，再按补长后的总箱数 $n_{\text{tot}}$ 调用 `noise_from_spectrum` 合成时域噪声；各通道线长不同时各自使用自己的 $|H_r(f)|$ 加权谱。
 2. **频带功率积分与复高斯谱逆变换（`band_power`、`noise_from_spectrum`）**：
    - `band_power(frequencies_hz, power_density, edges_hz)` 在谱的采样点处切分频格，对重叠的各段求梯形面积并在格内相加。
    - `noise_from_spectrum(frequencies_hz, density, bins, dt, generator)` 在长度 $N_{\text{rec}} = 256\,n_{\text{bin}}$ 上生成频格边界，按式 (10)、(11) 求 `in_band` 与 `sigma`。
@@ -379,7 +380,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
 
 ## 接口
 
-命令与 `readout` 段的设置（如 `readout.amplifier`、`readout.sheet_resistance`）见 [../stages/readout.md](../stages/readout.md)，器件等效电路 `DeviceCircuit` 的参数提取与构建见 [field.md](field.md)，前端读出电路组件的详细图文说明见 [../components/readout.md](../components/readout.md)。使用者能设的只有下表列出的器件文件键、`.cir` 组件文件键，以及放大级元件数值的覆盖；页内其余参数（`LOWEST_NOISE_HZ`、`PART_EDGE`、`PER_DECADE`、噪声分析温度、`RECORD`、`NO_ANSWER_V`、探针电路参数）均写死在代码里。
+命令与 `readout` 段的设置（如 `readout.amplifier`、`readout.sheet_resistance`）见 [../stages/readout.md](../stages/readout.md)，器件等效电路 `DeviceCircuit` 的参数提取与构建见 [field.md](field.md)，前端读出电路组件的详细图文说明见 [../components/readout.md](../components/readout.md)。使用者能设的只有下表列出的器件文件键、`.cir` 组件文件键，以及放大级元件数值的覆盖；页内其余参数（`LOWEST_NOISE_HZ`、`PART_EDGE`、`PER_DECADE`、`RECORD`、`NO_ANSWER_V`、探针电路参数）均写死在代码里。
 
 放大级元件数值的覆盖：`read_subcircuit` 读出的各放大级描述（元件名下的纯数值）写进 `readout` 节点的 `node.json`，实验 `config.json` 在 `readout.amplifier` 槽位里按 `readout.amplifier.<放大级名>.<元件名>` 寻址改写或扫描这些数值（`readout.amplifier` 是槽位，放大器链加一层级名），例如写成 `{"name": "ChargeSensitiveCremat", "ChargeSensitiveCremat": {"Cf": 2e-12}}` 或把 `Cf` 写成 `[1.4e-12, 2e-12, 3e-12]`。`<放大级名>` 是放大级在链中的名字，即 `.cir` 文件名词干，同一文件在链中重复出现时第二个起带后缀（`Gali52_2`）；`<元件名>` 是 `.cir` 里的元件名（如 `Cf`、`Rf`、`E1`）。值是国际单位制下的纯数字，按元件种类分别为电阻 $\Omega$、电容 $\text{F}$、电感 $\text{H}$、直流电压源 $\text{V}$、压控电压源增益（无量纲），写成 `2e-12` 这样的十进制数；SPICE 词头写法（`2p`）用在 `.cir` 文件里。改电路结构（增删元件、改节点）则复制 `.cir` 另存为新名字（文件名词干与 `.subckt` 名一致），放进 project 的 `components/afe/`，组件查找先查 project 再查库内，链名里换成新名字。换放大器链时把 `readout.amplifier` 写成新的组件名字符串，扫放大器链时写成组件名列表（如 `["SantaCruz+Gali52+Termination50", "BroadBandCividec+Termination50"]`），这时槽位整个换成那套组件（扫描槽位组件名列表时不能同时在对象里写内部元件覆盖）。
 
@@ -391,6 +392,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
 | `bias.electrode` | 无（必选） | 无 | 施加偏置电压的电极名称（其余电极接地），由 `collected_charge_sign` 读取 |
 | `bias.voltage` | 无（必选） | $\text{V}$ | 偏置电压，与 `bias.electrode` 共同决定读出电极收集电子（`-1`）或空穴（`+1`） |
 | `read_out_contact` | 无（必选） | 无 | 读出电极字典列表，每项含 `"name"`；长度为 `1` 时扩展到全部输出通道，否则长度须等于 `len(circuit.outputs)` |
+| `temperature` | 无（仿真链必选） | $\text{K}$ | 器件工作温度，用于噪声网表中的器件电阻 |
 | `capacitance_pF`, `bias_resistance_ohm`, `coupling_capacitance_pF`, `undepleted_resistance_ohm`, `undepleted_capacitance_pF`, `resistive_layer` | 见 [field.md](field.md) | $\text{pF}$, $\Omega$ | 由 [field.md](field.md) 的 `circuit_parameters.py` 读取以构建传入本包的 `DeviceCircuit` 与 `circuit_values`（写入 `readout.h5` 的 `device_circuit` 属性） |
 
 ### 组件文件的键
@@ -404,6 +406,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
 | `.subckt <文件名> in out` / `.subckt <文件名> in` | 无（必选） | 无 | 主子电路端口声明：前序放大级必须声明双端口 `in out`，末级终端负载必须仅声明单端口 `in` |
 | `R<名> <节点1> <节点2> <数值>` | 无 | $\Omega$ | 含热噪声的电阻（解析为 `{"between": [n1, n2], "ohm": R}`） |
 | `R<名> <节点1> <节点2> <数值> noisy=0` | 无 | $\Omega$ | 无热噪声的电阻（解析为 `{"between": [n1, n2], "ohm": R, "noiseless": True}`） |
+| `R<名> <节点1> <节点2> <数值> dtemp=<差>` | 无 | $\Omega$, $^\circ\text{C}$ | 热噪声温度比电路温度高 `<差>` 的电阻（解析为 `{"between": [n1, n2], "ohm": R, "dtemp": <差>}`） |
 | `C<名> <节点1> <节点2> <数值>` | 无 | $\text{F}$ | 电容（解析为 `{"between": [n1, n2], "farad": C}`） |
 | `L<名> <节点1> <节点2> <数值>` | 无 | $\text{H}$ | 电感（解析为 `{"between": [n1, n2], "henry": L}`） |
 | `V<名> <正节点> <负节点> [dc] <数值>` | 无 | $\text{V}$ | 直流电压源（解析为 `{"between": [n+, n-], "volt": V}`） |
@@ -491,3 +494,5 @@ Cremat CR-110-R2.2 电荷灵敏前放，空载增益 `1.4 V/pC`，衰减时间 `
 - [5] H. Nyquist, “Thermal Agitation of Electric Charge in Conductors”, Phys. Rev. 32 (1928) 110, doi:10.1103/PhysRev.32.110
 - [6] S. O. Rice, “Mathematical Analysis of Random Noise”, Bell Syst. Tech. J. 23 (1944) 282, doi:10.1002/j.1538-7305.1944.tb00874.x
 - [7] Belden, *Belden 8259 产品数据表*, https://www.belden.com/products/cable/coax-triax-cable/50-ohm-coax-cable/8259
+- [8] ngspice User’s Manual, §3.3.1, “Resistors”, https://ngspice.sourceforge.io/docs/ngspice-manual.pdf
+- [9] ngspice 41, `RESnoise`, https://github.com/ngspice/ngspice/blob/ngspice-41/src/spicelib/devices/res/resnoise.c

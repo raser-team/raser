@@ -91,13 +91,14 @@ R1 in 0 50
 
 ### 子电路端口与元件行语法
 
-每个 `.cir` 文件必须包含一个与文件名词干（`path.stem`）同名的 `.subckt <名称> <端口...>` 块，接地节点固定为 `"0"`。主子电路内支持以下 7 种元件行格式（`src/raser/core/readout/circuit.py`）：
+每个 `.cir` 文件必须包含一个与文件名词干（`path.stem`）同名的 `.subckt <名称> <端口...>` 块，接地节点固定为 `"0"`。主子电路内支持以下 8 种元件行格式（`src/raser/core/readout/circuit.py`）：
 
 | SPICE 元件行格式 | 默认值 | 单位 | 含义 |
 | --- | --- | --- | --- |
 | `.subckt <文件名> in out` / `.subckt <文件名> in` | 无（必填） | 无 | 主子电路头部声明：前序放大器级必须声明双端口 `in out`，链末端的终端负载必须只声明单端口 `in` |
 | `R<名> <节点1> <节点2> <数值>` | 无 | `Ohm` | 含热噪声的电阻（解析为 `{"between": [n1, n2], "ohm": R}`） |
 | `R<名> <节点1> <节点2> <数值> noisy=0` | 无 | `Ohm` | 无热噪声的电阻（解析为 `{"between": [n1, n2], "ohm": R, "noiseless": True}`，用于模拟有源反馈形成的无热噪声等效输入阻抗或极点辅助电阻） |
+| `R<名> <节点1> <节点2> <数值> dtemp=<差>` | 无 | `Ohm`、`°C` | 热噪声温度比电路温度高 `<差>` 的电阻（解析为 `{"between": [n1, n2], "ohm": R, "dtemp": <差>}`）；等号两侧不留空格，电阻行的其他写法报 `ValueError` |
 | `C<名> <节点1> <节点2> <数值>` | 无 | `F` | 电容（解析为 `{"between": [n1, n2], "farad": C}`） |
 | `L<名> <节点1> <节点2> <数值>` | 无 | `H` | 电感（解析为 `{"between": [n1, n2], "henry": L}`） |
 | `V<名> <正节点> <负节点> [dc] <数值>` | 无 | `V` | 直流电压源（解析为 `{"between": [n+, n-], "volt": V}`） |
@@ -123,7 +124,7 @@ R1 in 0 50
 | --- | --- | --- | --- |
 | `LOWEST_NOISE_HZ` | `1e3` | `Hz` | `src/raser/core/readout/job.py`，`ngspice` 频域噪声分析的起始频率下限（上限为奈奎斯特频率 $0.5 / \Delta t$） |
 | `PER_DECADE` | `50` | 点/十倍频程 | `src/raser/core/readout/spice.py`，`ngspice` `noise` 分析每十倍频程的采样频率点数 |
-| `ngspice` 噪声分析温度 | `27`（`300.15`） | `°C`（`K`） | `src/raser/core/readout/spice.py`，`ngspice` 频域噪声分析的固定工作温度，与器件文件的 `temperature` 无关 |
+| `ngspice` 噪声分析温度 | `27`（`300.15`） | `°C`（`K`） | `src/raser/core/readout/spice.py` 写进噪声网表的电路温度，适用于前端放大器和终端。器件电阻取器件文件的 `temperature` |
 | `RECORD` | `256` | 倍 | `src/raser/core/readout/spectral_noise.py`，`noise_from_spectrum` 合成时域高斯噪声时的频域记录长度相对于波形时间箱数的倍数 |
 | `PART_EDGE` | `1e-3` | 无量纲 | `src/raser/core/readout/job.py`，保存输出通道波形及停止条形行局部电路扩展的电压摆幅占当事例最大通道摆幅的比例阈值 |
 | 脉冲方向探测参数 | 探针电容 `1e-12`、注入电荷 `1e-15`、`dt = 10e-12`、`2000` 箱（第 `5` 箱注入） | `F`, `C`, `s`, 箱 | `src/raser/core/readout/pulse_edge.py`，`chain_sign` 测试放大器链同相或反相的固定探针输入 |
@@ -204,7 +205,7 @@ wrdata out.raw v(out1)
 1. **外部模型与各级子电路（`_chain`、`subcircuit`）**：首行是标题行 `device > SantaCruz > Gali52 > load`。随后写出各组件 `"models"` 中的外部定义（如 `BFR840L3RHESD`，相同的模型块在整张网表中去重只出现一次），再依次写出 `.subckt SantaCruz`、`.subckt Gali52` 和末级负载 `.subckt load`（末级不论文件名叫什么，在网表里固定命名为 `load`；主子电路内每个元件名前自动加上 SPICE 类型字母前缀 `R_`、`C_`、`L_`、`V_`、`E_`、`X_`，数值格式化为 `.9g` 的标准国际单位）。
 2. **串联实例（`_chain`）**：对 `circuit.outputs` 的第 $k$ 个输出通道（从 `1` 起），`X<k>_1` 的输入端接器件输出节点（这里是 `top_pad`，由读出电极名 `top` 加 `_pad` 构成），级间节点命名为 `in<k>_<j>`（$j = 2, \dots, N_{\text{stages}}$），末级放大器输出与负载 `Xload<k>` 接在 `out<k>` 上（若链中无放大级而只有负载，负载直接接在器件输出节点上）。
 3. **器件等效电路（`circuit.lines`）**：写出 [`core/field/circuit_parameters.py`](../core/field.md) 构造的 `DeviceCircuit.lines`。全耗尽平板器件为接在 `top_pad` 与地 `0` 之间的结电容 `Ctop_depleted top_pad 0 3.4416228e-12`（单位 `F`）。
-4. **分段线性感应电流源（`_current_sources`）**：写出 `I<k> <from> <to> PWL(...)`，正电流从 `<from>` 流向 `<to>`（全耗尽时从 `0` 流向 `top_pad`）。为避免 `ngspice` 将首个点当作一直流过的稳态直流电流，代码在最前面补 1 个零电流箱（中心时刻 $0.5\,\Delta t = 2.5\times 10^{-12}\ \text{s}$ 处取 `0 A`），随后第 $m$ 个时间箱（$m = 0, \dots, n_{\text{bin}} - 1$）的中心时刻为 $t_m = (m + 1.5)\,\Delta t$（单位 `s`），取值为该箱的平均感应电流（单位 `A`，上例演示三箱电流 `2`、`5`、`1 uA`）。
+4. **分段线性感应电流源（`_current_sources`）**：写出 `I<k> <from> <to> PWL(...)`（全程为零的电流源写成 `I<k> <from> <to> DC 0`），正电流从 `<from>` 流向 `<to>`（全耗尽时从 `0` 流向 `top_pad`）。为避免 `ngspice` 将首个点当作一直流过的稳态直流电流，代码在最前面补 1 个零电流箱（中心时刻 $0.5\,\Delta t = 2.5\times 10^{-12}\ \text{s}$ 处取 `0 A`），随后第 $m$ 个时间箱（$m = 0, \dots, n_{\text{bin}} - 1$）的中心时刻为 $t_m = (m + 1.5)\,\Delta t$（单位 `s`），取值为该箱的平均感应电流（单位 `A`，上例演示三箱电流 `2`、`5`、`1 uA`）。
 5. **瞬态求解与插值输出（`_transient`、`_run`）**：`.save` 仅保留待导出的输出节点电压，`tran <dt> <dt * (bins + 1)>` 以感应电流箱宽 $\Delta t$（`5e-12 s`）为步长求解 $(n_{\text{bin}} + 1)\,\Delta t$ 时长并通过 `wrdata` 导出；`_run` 调用 `ngspice -b` 后将输出电压线性插值回各时间箱中心 $t_m = (m + 1.5)\,\Delta t$，得到形状 `(outputs, bins)` 的输出电压波形（单位 `V`）。
 
 对于单接触多条形器件，`write_waveforms`（`job.py`）通过 `_solve_part` 围绕有非零感应电流的受击条，从两侧 `margin = 1` 起逐次将 `margin` 倍增扩展局部电路，直至摆幅 $\ge \text{PART\_EDGE} \times V_{\max}$（`PART_EDGE = 1e-3`）的所有通道在相邻两次扩展间的最大电压变化 $< 10^{-3} V_{\max}$ 或覆盖整行；每个事例仅将最大绝对电压摆幅 $\ge 10^{-3} V_{\max}$（且 $V_{\max} > 0$）的通道写入 `readout.h5`。
@@ -217,14 +218,14 @@ wrdata out.raw v(out1)
 Ctop_depleted top_pad undepleted 3.4416228e-12
 R_undepleted undepleted 0 1000
 C_undepleted undepleted 0 2e-12
-I1 undepleted top_pad PWL(2.5e-12 0 7.5e-12 0 1.25e-11 0 1.75e-11 0)
+I1 undepleted top_pad PWL(2.5e-12 0 7.5e-12 2e-06 1.25e-11 5e-06 1.75e-11 1e-06)
 ```
 
 耗尽层结电容 `Ctop_depleted` 改接在读出电极 `top_pad` 与节点 `undepleted` 之间；`undepleted` 与地 `0` 之间接入并联的未耗尽层电阻 `R_undepleted`（`Ohm`）和电容 `C_undepleted`（`F`）；感应电流源 `I1` 接在 `undepleted` 与 `top_pad` 之间，仅跨过耗尽层。器件有多个读出电极时，各电极的耗尽层电容都接到这一个 `undepleted` 节点。这相当于在耗尽层和背电极之间串联了一级并联 RC 阻抗，对信号产生分压与 RC 时间常数展宽，并由 `R_undepleted` 在频域噪声分析中引入热噪声。
 
 ### 频域噪声分析与时域合成（`spice.py`、`job.py`、`spectral_noise.py`）
 
-1. **求解单边电压噪声谱密度（`noise_spectra`、`output_noise_spectrum`）**：仅当运行传入整数 `noise_seed` 时叠加噪声（`noise_seed` 为 `None` 时输出无噪声波形）。代码对同一套器件电路加放大器链在首个感应电流源节点对之间放一个交流源 `I1 <from> <to> dc 0 ac 1`，对每个等效电路对称组 `circuit.alike` 取中间通道 `group[len(group) // 2]`，调用 `ngspice -b` 在固定温度 `27 °C` 下执行 `noise v(<node>) I1 dec 50 1000 <0.5/dt>`，算出从 $f_{\min} = 10^3\ \text{Hz}$ 到奈奎斯特频率 $f_{\max} = 0.5 / \Delta t\ \text{Hz}$、每十倍频程 `50` 点的单边输出电压噪声幅度谱密度 $S_V(f)$（单位 $\text{V}/\sqrt{\text{Hz}}$）。
+1. **求解单边电压噪声谱密度（`noise_spectra`、`output_noise_spectrum`）**：仅当运行传入整数 `noise_seed` 时叠加噪声（`noise_seed` 为 `None` 时输出无噪声波形）。代码对同一套器件电路加放大器链在首个感应电流源节点对之间放一个交流源 `I1 <from> <to> dc 0 ac 1`，对每个等效电路对称组 `circuit.alike` 取中间通道 `group[len(group) // 2]`，调用 `ngspice -b` 用器件文件的 `temperature` 求器件电阻的噪声，前端和终端取 `27 °C`，并执行 `noise v(<node>) I1 dec 50 1000 <0.5/dt>`，算出从 $f_{\min} = 10^3\ \text{Hz}$ 到奈奎斯特频率 $f_{\max} = 0.5 / \Delta t\ \text{Hz}$、每十倍频程 `50` 点的单边输出电压噪声幅度谱密度 $S_V(f)$（单位 $\text{V}/\sqrt{\text{Hz}}$）。
 2. **频带功率积分与复高斯谱抽样（`band_power`、`noise_from_spectrum`）**：对单事例长度 $n_{\text{bin}}$ 的每条保存波形，在长度 $N_{\text{rec}} = 256\,n_{\text{bin}}$（`RECORD = 256`）、频率步长 $\Delta f = 1 / (N_{\text{rec}}\,\Delta t)$（`Hz`）的实傅里叶频率网格 $f_k = k\,\Delta f$（$k = 0, 1, \dots, \lfloor N_{\text{rec}}/2 \rfloor$）上，由梯形积分累积功率函数 $P(f) = \int_0^f S_V^2(f')\,df'$（谱范围外功率密度置 `0`，单位 $\text{V}^2$）计算第 $k$ 个频带的功率 $\Delta P_k$ 与复高斯谱标准差 $\sigma_k$：
    $$\Delta P_k = P\!\left(f_k + \tfrac{1}{2}\Delta f\right) - P\!\left(\max\!\left(f_k - \tfrac{1}{2}\Delta f,\, 0\right)\right), \qquad \sigma_k = \frac{1}{2}\,N_{\text{rec}}\sqrt{\Delta P_k} \tag{1}$$
    其中：

@@ -199,6 +199,19 @@ def _rsd_pad_device():
     )
 
 
+@pytest.mark.parametrize(
+    ("build", "device", "rc_nodes"),
+    [(device_row, _rsd_strip_device, 20), (device_grid, _rsd_pad_device, 4)],
+    ids=["row", "grid"],
+)
+def test_resistive_layer_of_a_device_with_true_for_a_temperature_is_refused(build, device, rc_nodes):
+    my_d = device()
+    my_d.device_dict["temperature"] = True
+
+    with pytest.raises(ValueError, match="device temperature"):
+        build(my_d, [f"n{k}" for k in range(rc_nodes)])
+
+
 def test_strips_of_a_device_share_the_charge_through_the_layer_it_gives():
     rc_nodes = [f"n{k}" for k in range(20)]
     circuit, values = device_row(_rsd_strips(sheet_resistance=1000.0), rc_nodes)

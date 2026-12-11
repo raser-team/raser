@@ -126,6 +126,24 @@ def test_stage_read_from_its_spice_file(tmp_path):
     assert voltage[0][off_the_jump] == pytest.approx(expected[off_the_jump], abs=3e-8)
 
 
+def test_temperature_of_a_resistor_stays_with_its_stage(tmp_path):
+    path = tmp_path / "stage.cir"
+    path.write_text(".subckt stage in\nR1 in 0 50 dtemp=-46.15\n.ends stage\n")
+
+    stage = read_subcircuit(path)
+
+    assert "R_R1 in 0 50 dtemp=-46.149999999999999\n" in subcircuit("stage", stage)
+
+
+@pytest.mark.parametrize("written", ["dtemp = -46.15", "dtemp 73"], ids=["spaces", "no equals sign"])
+def test_temperature_written_apart_from_its_name_is_not_taken_for_the_resistance(tmp_path, written):
+    path = tmp_path / "stage.cir"
+    path.write_text(f".subckt stage in\nR1 in 0 50 {written}\n.ends stage\n")
+
+    with pytest.raises(ValueError, match="Cannot read the element 'R1 in 0 50 dtemp"):
+        read_subcircuit(path)
+
+
 def test_element_the_description_cannot_hold_is_refused(tmp_path):
     path = tmp_path / "stage.cir"
     path.write_text(".subckt stage in out\nQ1 out in 0 some_transistor\n.ends stage\n")

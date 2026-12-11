@@ -209,6 +209,17 @@ def test_electrodes_of_a_device_not_fully_depleted_share_its_undepleted_layer():
     }
 
 
+@pytest.mark.parametrize("bias", [{}, {"bias_resistance_ohm": 50.0}], ids=["no resistor", "bias resistor"])
+@pytest.mark.parametrize(
+    "temperature",
+    [0, -10, float("nan"), True, None, "254"],
+    ids=["zero", "negative", "nan", "true", "null", "string"],
+)
+def test_device_temperature_that_is_not_a_positive_number_is_refused(temperature, bias):
+    with pytest.raises(ValueError, match="device temperature"):
+        device_circuit(_device(temperature=temperature, **bias), ["top"])
+
+
 def _strips(**keys):
     """ITk-Si-strip with strips 5 mm long."""
     content = json.loads(device_file("ITk-Si-strip").read_text(encoding="utf-8"))
@@ -358,7 +369,8 @@ def test_strips_of_a_row_have_the_bias_resistance_and_coupling_of_the_device():
         row=ROW,
     )
 
-    assert "Rtop2_bias top2_pad 0 1500000" in circuit.lines
+    # ITk-Si-strip is at 254 K, 46.15 K below the circuit
+    assert any(line.startswith("Rtop2_bias top2_pad 0 1500000 dtemp=") for line in circuit.lines)
     assert "Ctop2_coupling top2_pad top2_port 1e-11" in circuit.lines
     assert "Ctop1_top2 top1_pad top2_pad" in " ".join(circuit.lines)
     assert circuit.outputs == {"top1": "top1_port", "top2": "top2_port"}

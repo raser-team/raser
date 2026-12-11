@@ -77,13 +77,13 @@ The fingerprint of this stage's node is composed of the setting values in the `d
 
 The `digitizer` section of `config.json` has five keys: the slot `device`, `sampling_rate_GSps`, `full_scale_V`, `offset_V`, and `plots`. "Value in example" shows the value written in `examples/HPK-Si-PiN/signal/config.json`. Omitted range keys are treated as `null`, and `sampling_rate_GSps` may also be omitted (treated as `null` pass-through) when using the ideal oscilloscope. For other required keys, an omitted key raises an error identifying the missing `section.key`.
 
-| Section.Key | Value in example | Unit | Meaning |
-| --- | --- | --- | --- |
-| `digitizer.device` | `"MXR608A"` | None | Selected digitizer component name, corresponding to `components/digitizer/<component_name>.json`; may also be written as an object with `name`, where the remaining keys override the same-named keys in the component file |
-| `digitizer.sampling_rate_GSps` | `16` | $\text{GS/s}$ | Sampling rate; required and at most the component's `max_sampling_rate_GSps` for a real digitizer, optional (`null` pass-through) for the ideal oscilloscope |
-| `digitizer.full_scale_V` | `0.04` | $\text{V}$ | Full scale, may be `null` |
-| `digitizer.offset_V` | `-0.01` | $\text{V}$ | Range center, may be `null` |
-| `digitizer.plots` | `100` (`0` in the `timeres`, `bmos`, and `cflm` examples) | Events | Upper limit on the number of events per job for which `samples_<event>` is drawn |
+| Section.Key | Value in example | When omitted | Unit | Meaning |
+| --- | --- | --- | --- | --- |
+| `digitizer.device` | `"MXR608A"` | Required | None | Selected digitizer component name, corresponding to `components/digitizer/<component_name>.json`; may also be written as an object with `name`, where the remaining keys override the same-named keys in the component file |
+| `digitizer.sampling_rate_GSps` | `16` | Required for real components, `null` for `ideal` | $\text{GS/s}$ | Sampling rate; required and at most the component's `max_sampling_rate_GSps` for a real digitizer, optional (`null` pass-through) for the ideal oscilloscope |
+| `digitizer.full_scale_V` | `0.04` | `null` | $\text{V}$ | Job-level full scale, may be `null` |
+| `digitizer.offset_V` | `-0.01` | `null` | $\text{V}$ | Job-level range center, may be `null` |
+| `digitizer.plots` | `100` (`0` in the `timeres`, `bmos`, and `cflm` examples) | Required | Events | Upper limit on the number of events per job for which `samples_<event>` is drawn |
 
 Fixed instrument parameters come from the component file. To override them in `config.json`, write `digitizer.device` as an object with `name`, for example `{"name": "MXR608A", "bits": 12}`, to represent a hypothetical instrument. Write the sampling rate, full scale, and range center directly in the `digitizer` section. Replacing the slot with another component string (`"device": "<component_name>"`) switches the entire slot to that component file and drops any previously overridden keys; to override keys on the new instrument, write the object form `{"name": "<component_name>", ...}`. See [Digitizer Components](../components/digitizer.md#key-meanings) for the name, unit, and meaning of each key. Write the oscilloscope's trigger conditions in the `trigger` section (see [the settings of the trigger stage](trigger.md#settings)). Common run parameters are documented in [Command-Line Interface (`raser`)](../cli.md), and configuration sections and scanning in [Experiments, Scan Points, and Seeds](../lifecycle/experiments.md).
 

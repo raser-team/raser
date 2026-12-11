@@ -14,7 +14,9 @@ from .assets import field_pickle_path
 from .assets import weighting_contacts
 from .resistive_layer import resistive_grid
 from .resistive_layer import resistive_row
+from .device_circuit import device_temperature_k
 from .device_circuit import planar_circuit
+from .device_circuit import resistor
 from .device_circuit import row_of_electrodes
 from .device_circuit import side_by_side
 from .solved import solved_undepleted
@@ -313,8 +315,10 @@ def device_circuit(
     at least neighbours_coupled places from both ends have the same circuit;
     nearer the ends the strips the same number of places from either end
     mirror each other: those are alike.
+    Every resistor is at the temperature of the device file.
     The record says what the circuit does not have.
     """
+    temperature_k = device_temperature_k(my_d.device_dict["temperature"])
     bias_ohm, coupling_f = bias_and_coupling(my_d)
     undepleted, undepleted_from = undepleted_layer_of(my_d, solved_undepleted)
     back = "0" if undepleted is None else "undepleted"
@@ -343,6 +347,7 @@ def device_circuit(
                     back=back,
                     bias_resistance_ohm=bias_ohm,
                     coupling_capacitance_f=coupling_f,
+                    temperature_k=temperature_k,
                 )
                 for electrode in electrodes
             ]
@@ -381,6 +386,7 @@ def device_circuit(
                     back=back,
                     bias_resistance_ohm=bias_ohm,
                     coupling_capacitance_f=coupling_f,
+                    temperature_k=temperature_k,
                 )
             )
             # the strips left out are on virtual ground
@@ -414,7 +420,7 @@ def device_circuit(
         )
     circuit = dataclasses.replace(circuit, alike=alike)
     if undepleted is not None:
-        lines = _undepleted_lines(undepleted)
+        lines = _undepleted_lines(undepleted, temperature_k)
         if row is not None and rest > 0:
             rest_f = sum(
                 farad - _to_others(between_f, place, whole)
@@ -442,13 +448,13 @@ def _to_others(between_f, place, strips):
     return sum(between_f[:place]) + sum(between_f[: strips - 1 - place])
 
 
-def _undepleted_lines(undepleted):
+def _undepleted_lines(undepleted, temperature_k):
     """SPICE lines of the undepleted layer of the whole device, its
-    resistance [Ohm] and capacitance [F] between the node "undepleted" and
-    ground."""
+    resistance [Ohm] at temperature_k [K] and capacitance [F] between the
+    node "undepleted" and ground."""
     resistance_ohm, capacitance_f = undepleted
     return [
-        f"R_undepleted undepleted 0 {resistance_ohm:.9g}",
+        resistor("R_undepleted", "undepleted", "0", resistance_ohm, temperature_k),
         f"C_undepleted undepleted 0 {capacitance_f:.9g}",
     ]
 
@@ -545,6 +551,7 @@ def device_row(my_d, rc_nodes, solved_f=None, sheet_ohm=None, solved_undepleted=
     device_grid are.
     """
     _refuse_top_level_bias_and_coupling(my_d)
+    temperature_k = device_temperature_k(my_d.device_dict["temperature"])
     layer = my_d.device_dict["resistive_layer"]
     farad, capacitance_from = junction_capacitance(my_d, solved_f)
     ohm, resistance_from = sheet_resistance(my_d, sheet_ohm)
@@ -576,15 +583,25 @@ def device_row(my_d, rc_nodes, solved_f=None, sheet_ohm=None, solved_undepleted=
             coupling,
             {name: [(first, last, 0, 0)] for name, (first, last) in grounded.items()},
             back=back,
+            temperature_k=temperature_k,
         )
     else:
         coupling = None
         circuit = resistive_row(
-            rc_nodes, width_m, length_m, ohm, per_area, strips, grounded, back=back
+            rc_nodes,
+            width_m,
+            length_m,
+            ohm,
+            per_area,
+            strips,
+            grounded,
+            back=back,
+            temperature_k=temperature_k,
         )
     if undepleted is not None:
         circuit = dataclasses.replace(
-            circuit, lines=circuit.lines + tuple(_undepleted_lines(undepleted))
+            circuit,
+            lines=circuit.lines + tuple(_undepleted_lines(undepleted, temperature_k)),
         )
         _warn_undepleted(my_d, undepleted)
     values = {
@@ -625,6 +642,7 @@ def device_grid(my_d, rc_nodes, solved_f=None, sheet_ohm=None, solved_undepleted
     dielectric under the pads, the pads are coupled through it.
     """
     _refuse_top_level_bias_and_coupling(my_d)
+    temperature_k = device_temperature_k(my_d.device_dict["temperature"])
     layer = my_d.device_dict["resistive_layer"]
     farad, capacitance_from = junction_capacitance(my_d, solved_f)
     ohm, resistance_from = sheet_resistance(my_d, sheet_ohm)
@@ -645,10 +663,12 @@ def device_grid(my_d, rc_nodes, solved_f=None, sheet_ohm=None, solved_undepleted
             for name, spans in layer.get("grounded", {}).items()
         },
         back=back,
+        temperature_k=temperature_k,
     )
     if undepleted is not None:
         circuit = dataclasses.replace(
-            circuit, lines=circuit.lines + tuple(_undepleted_lines(undepleted))
+            circuit,
+            lines=circuit.lines + tuple(_undepleted_lines(undepleted, temperature_k)),
         )
         _warn_undepleted(my_d, undepleted)
     values = {

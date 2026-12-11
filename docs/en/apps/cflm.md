@@ -140,7 +140,7 @@ The configuration keys users can set in the `cflm` workflow and the setup keys i
 | `BeamOn`, `NumofGun` (`cflm_p1.json`) | `1`, `3` | bunches, particles | Number of bunches simulated per job and number of lost electrons emitted simultaneously per bunch |
 | `par_type`, `par_energy`, `par_in`, `par_direct`, `maxStep` (`cflm_p1.json`) | `"e-"`, `[21.906, 25.9726, 24.7832]`, 3 origin/direction sets, `2` | None, $\text{GeV}$, $\text{mm}$, dimensionless, $\mu\text{m}$ | Lost-electron particle type, per-particle kinetic energies, starting coordinates, momentum directions, and maximum step size inside pads |
 
-All other parameters (naming of the 24 pad positions `I_-3_0` through `II_2_1` and the 6-row × 2-column index ranges, world cube half-side `2000 mm`, $Z$-axis rotation angle $3\pi/2\ \text{rad}$, fixed deposition-step time `0.0 s`, Fano sampling switch `fano = True`, drift time-window and time-step profiles, `ngspice` noise-analysis frequency range and `27 °C` temperature) are hardcoded in the source code.
+All other parameters (naming of the 24 pad positions `I_-3_0` through `II_2_1` and the 6-row × 2-column index ranges, world cube half-side `2000 mm`, $Z$-axis rotation angle $3\pi/2\ \text{rad}$, fixed deposition-step time `0.0 s`, Fano sampling switch `fano = True`, drift time-window and time-step profiles, `ngspice` noise-analysis frequency range and front-end temperature of `27 °C`) are hardcoded in the source code.
 
 ## Outputs
 
