@@ -15,11 +15,14 @@ def _numbers(events, limit=10):
     return numbers
 
 
-def test_a_count_is_taken_the_way_asked_validated_it() -> None:
-    # asked() reads "2" and 2.5 as int(); generation() must count the same way
-    assert asked("2", None, 10) is None
-    assert _numbers("2") == [0, 1]
-    assert _numbers(2.5) == [0, 1]
+@pytest.mark.parametrize("bad", ["2", 2.5, 2.0, True, False])
+def test_non_integer_counts_are_rejected(bad) -> None:
+    with pytest.raises(ValueError, match="recorded events asked for must be an integer"):
+        asked(bad, None, 10)
+    with pytest.raises(ValueError, match="recorded events asked for must be an integer"):
+        _numbers(bad)
+    with pytest.raises(ValueError, match="generated events asked for must be an integer"):
+        list(generation(None, bad, 10, lambda: 0))
 
 
 def test_integer_counts_are_unchanged() -> None:
@@ -27,7 +30,7 @@ def test_integer_counts_are_unchanged() -> None:
     assert list(generation(None, 2, 10, lambda: 0)) == [0, 1]
 
 
-def test_the_limit_is_taken_the_way_asked_validated_it() -> None:
-    # asked() reads 2.5 as the 2 it counts; the third event is over the limit
-    with pytest.raises(RuntimeError, match="limit of 2 generated events"):
-        _numbers(5, limit=2.5)
+@pytest.mark.parametrize("bad", ["2", 2.5, 2.0, True, False])
+def test_non_integer_limit_is_rejected(bad) -> None:
+    with pytest.raises(ValueError, match="generated_limit asked for must be an integer"):
+        _numbers(5, limit=bad)

@@ -130,7 +130,7 @@ Upon entering the `deposit` stage of a single job, the lifecycle has already wri
      ValueError: events_per_job (<events>) and generated_per_job (<generated>): a job records a number of events or generates one, so exactly one of them is set
      ```
      Cause: a job may specify either a target recorded event count or a generated event count, not both or neither (for example, after manually editing the `deposit` section of `config.json`); set exactly one of them in the configuration or command.
-   - Reads `limit = int(kwargs["generated_limit"])`. The key must be a number: with `null`, the main command raises `config.json has no deposit.generated_limit` before any job starts.
+   - Validates that `events`, `generated`, and `kwargs["generated_limit"]` are positive non-boolean integers (rejecting booleans, floats such as `2.5` or `2.0`, and strings such as `"2"`), and sets `limit = int(kwargs["generated_limit"])`. With `null` for `deposit.generated_limit`, the main command raises `config.json has no deposit.generated_limit` before any job starts.
 3. **Dispatch `-g4_vis` visualization mode**:
    - If `kwargs.get("g4_vis")` is true:
      - Takes `driver = kwargs["g4_vis_driver"]` and initializes `picture = None`.
@@ -220,6 +220,11 @@ Terminal errors raised when options are misconfigured or fail at runtime:
     ValueError: events_per_job (<events>) and generated_per_job (<generated>): a job records a number of events or generates one, so exactly one of them is set
     ```
     Set exactly one of the two in the configuration or command.
+  - Non-integer value (booleans, floats such as `2.5` or `2.0`, or strings such as `"2"`):
+    ```text
+    ValueError: the recorded events asked for must be an integer, not <value>
+    ValueError: the generated events asked for must be an integer, not <value>
+    ```
   - Value less than `1`:
     ```text
     ValueError: the recorded events asked for are <number>: at least 1
@@ -232,8 +237,9 @@ Terminal errors raised when options are misconfigured or fail at runtime:
     RuntimeError: <recorded> of the <events> events asked for were recorded when the limit of <generated> generated events was reached: <ratio> of the generated events are recorded. Ask for fewer events, or raise generated_limit
     ```
     Cause: the recording efficiency is too low (e.g., small source solid angle, thin device, narrow energy window, or strict recording condition); reduce `deposit.events_per_job`, widen `deposit.edep_min`/`deposit.edep_max` (or per-slot energy windows), relax `deposit.require` / `deposit.coincidence_window_ns`, or increase `deposit.generated_limit`.
-  - Value less than `1`:
+  - Non-integer value or value less than `1`:
     ```text
+    ValueError: the generated_limit asked for must be an integer, not <value>
     ValueError: the generated_limit asked for are <number>: at least 1
     ```
     Change `deposit.generated_limit` to a positive integer at least `1`.

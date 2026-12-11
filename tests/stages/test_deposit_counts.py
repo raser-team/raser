@@ -61,3 +61,13 @@ def test_one_count_and_only_one(tmp_path) -> None:
     # a job that recorded nothing ends after writing its file
     with pytest.raises(Ended):
         deposits(_options(tmp_path, generated_per_job=1, edep_min=100.0))
+
+
+@pytest.mark.parametrize("bad", [2.5, 2.0, "2", True, False])
+def test_non_integer_event_counts_are_rejected(tmp_path, bad) -> None:
+    with pytest.raises(ValueError, match="recorded events asked for must be an integer"):
+        deposits(_options(tmp_path, events_per_job=bad))
+    with pytest.raises(ValueError, match="generated events asked for must be an integer"):
+        deposits(_options(tmp_path, generated_per_job=bad))
+    with pytest.raises(ValueError, match="generated_limit asked for must be an integer"):
+        deposits(_options(tmp_path, events_per_job=1, generated_limit=bad))

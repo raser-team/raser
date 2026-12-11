@@ -45,6 +45,7 @@ recorded_events / generated_events; the events recorded per emission of the sour
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from typing import Any
 
 import h5py
@@ -60,6 +61,14 @@ _TRACK_FIELDS = ("track_id", "parent_id", "pdg")
 def _is_non_bool_int(value: Any) -> bool:
     return not isinstance(value, (bool, np.bool_)) and isinstance(
         value, (int, np.integer)
+    )
+
+
+def _is_finite_number(value: Any) -> bool:
+    return (
+        not isinstance(value, (bool, np.bool_))
+        and isinstance(value, (int, float, np.integer, np.floating))
+        and math.isfinite(float(value))
     )
 
 
@@ -164,6 +173,8 @@ def deposits_of_steps(
                     raise ValueError(f"event {number} has inconsistent length for {name}")
                 if any(not _is_non_bool_int(value) for value in column):
                     raise ValueError(f"event {number} has non-integer values in {name}")
+        if any(not _is_finite_number(energy) for energy in event_energies):
+            raise ValueError(f"event {number} has non-finite deposited energy in e")
         kept = [k for k, energy in enumerate(event_energies) if energy > 0]
         if not kept:
             continue
@@ -268,6 +279,10 @@ def write_deposits(path: str, deposits: Deposits) -> None:
                     f"event {record.event} has {len(record.e)} deposits and "
                     f"{len(getattr(record, name))} values of {name}"
                 )
+        if any(not _is_finite_number(value) for value in record.e):
+            raise ValueError(
+                f"event {record.event} has non-finite deposited energy in e"
+            )
         for name in optional_int:
             if any(not _is_non_bool_int(value) for value in getattr(record, name)):
                 raise ValueError(

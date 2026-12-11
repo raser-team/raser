@@ -8,6 +8,7 @@ that owns the stage. Nothing is written onto the device.
 import os
 
 from raser.core.device import build_device as bdv
+from raser.core.deposit.generation import asked
 from raser.core.deposit.simulate_deposits import write_simulated_deposits
 from raser.core.deposit.view_geometry import view_geometry
 from raser.lifecycle.slices import Ended
@@ -73,7 +74,9 @@ def deposits(kwargs, slots=None, slot_to_device=None):
     fano = kwargs["fano"]
     if not isinstance(fano, bool):
         raise ValueError(f"deposit.fano is {fano!r}: true or false")
-    limit = int(kwargs["generated_limit"])
+    raw_limit = kwargs["generated_limit"]
+    asked(events, generated, raw_limit)
+    limit = int(raw_limit)
     if kwargs.get("g4_vis"):
         # A window to turn the Geant4 geometry and the tracks in: the job ends
         # when it is closed. An off-screen driver writes the picture instead.

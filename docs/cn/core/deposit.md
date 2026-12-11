@@ -368,7 +368,7 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 
 - `simulate_deposits.py`：环节入口 `simulate_deposits`、`write_simulated_deposits`，缺省装置 `DEVICE_ALONE`，配置合成 `g4_configuration`，源放置，世界大小 `world_half_side`，生成比例 `generated_fraction`（规划中另含出射概率 `emission_probability` 及出射分布资产的按块生成与读取，现行代码尚未实现），以及实验脚本入口的内置观察者 `WatchedEnergy`、`PrimaryStart`（命令行流程不调用，留作实验脚本通过 `observers=` 与测试直接使用）。
 - `source_pose.py`：源放置 `at`/`towards` 解析及源局部坐标系 `axis_and_plane`、`source_basis`。
-- `generation.py`：事例数检查 `asked`、生成循环 `generation` 与生成不足时的错误 `too_few`。
+- `generation.py`：事例数检查 `asked`（要求 `events`、`generated`、`generated_limit` 为非布尔正整数，拒绝布尔、浮点数如 `2.5`/`2.0` 与字符串如 `"2"`）、生成循环 `generation` 与生成不足时的错误 `too_few`。
 - `mip_track.py`：toy MIP 的径迹与分段 `mip_deposits`。
 - `ionization.py`：`PAIR_ENERGY_EV`、`pair_energy_ev`、`FANO_FACTOR` 与 `ionized_pairs`。
 - `deposits.py`：数据结构 `EventDeposits`、`Deposits`，以及 `deposits_of_steps`、`joined`、`write_deposits`、`read_deposits`。
@@ -689,7 +689,7 @@ RASER 按 XML 元素读取 `<setup>` 下的 `<world ref="…"/>` 和 `<structure
 | `detector` | `(sum(count),)`, 变长 `str` | 无 | 沉积步所在的探测器名：单器件写 `"Device"`，多器件写槽位名 |
 | `x`, `y`, `z` | `(sum(count),)`, `float64` | $\mu\text{m}$ | 所在器件的器件坐标中的步中点 |
 | `t` | `(sum(count),)`, `float64` | $\text{s}$ | 自初级粒子产生起的时间；Geant4 取步前点的全局时间，toy MIP 为 `0.0`，激光为 `central_time` |
-| `e` | `(sum(count),)`, `float64` | $\text{MeV}$ | 沉积能量；激光为对数乘电离能 |
+| `e` | `(sum(count),)`, `float64` | $\text{MeV}$ | 沉积能量；激光为对数乘电离能；`deposits_of_steps` 与 `write_deposits` 拒绝非有限值（`NaN`、`inf`、`-inf`）并抛 `ValueError`（写盘失败不破坏原有文件） |
 | `pairs` | `(sum(count),)`, `float64` | 对 | 电子-空穴对数 |
 | `x_start`, `y_start`, `z_start` | `(sum(count),)`, `float64`（可选） | $\mu\text{m}$ | 步起点，所有事例都有时写；步终点为 `2 * (x, y, z) - start` |
 | `t_fwhm` | `(sum(count),)`, `float64`（可选） | $\text{s}$ | 产生时刻围绕 `t` 的高斯展宽 FWHM，所有事例都有时写（`laser_deposits`） |
