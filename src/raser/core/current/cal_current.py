@@ -981,17 +981,31 @@ def gaussian_pulse(fwhm):
 
 
 def deposits_in(record, detector):
-    """The deposits of an event that lie in the detector of this name."""
+    """The deposits of an event that lie in the detector of this name, every
+    optional column of the kept steps kept with them."""
     kept = [k for k, name in enumerate(record.detector) if name == detector]
     names, x, y, z, t, e = (
         [column[k] for k in kept]
         for column in (record.detector, record.x, record.y, record.z, record.t, record.e)
     )
+    optional = {
+        name: None if column is None else [column[k] for k in kept]
+        for name, column in (
+            ("pairs", record.pairs),
+            ("x_start", record.x_start),
+            ("y_start", record.y_start),
+            ("z_start", record.z_start),
+            ("t_fwhm", record.t_fwhm),
+            ("track_id", record.track_id),
+            ("parent_id", record.parent_id),
+            ("pdg", record.pdg),
+        )
+    }
     return EventDeposits(
         record.event,
         names, x, y, z, t, e,
-        pairs=None if record.pairs is None else [record.pairs[k] for k in kept],
         event_seed=record.event_seed,
+        **optional,
     )
 
 

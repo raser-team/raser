@@ -205,6 +205,8 @@ $$\text{ev} = \texttt{event\_seed}(\text{slice\_seed},\ \text{event}), \qquad \t
 
 对于横跨导电区与耗尽区边界的粒子步，模块另提供辅助函数 `split_at_conductor_edges(start, middle, pairs, conducts, spacing, tolerance)`：先还原步末点 $\mathbf{r}_{\text{end}} = 2\mathbf{r}_{\text{mid}} - \mathbf{r}_{\text{start}}$，以不大于 `spacing`（默认 `0.05` $\mu\text{m}$）的间距采样 `conducts(x, y, z)`，对导电状态发生跳变的相邻采样区间用二分法细化至长度 $\le$ `tolerance`（默认 `1e-4` $\mu\text{m}$），将整步切分为若干子段并按各段长度比例分配对数、置于子段中点。局限：厚度小于 `spacing` 的导电层可能未被采样命中而漏检。
 
+`deposits_in(record, detector)` 只保留 `record.detector` 等于给定名的沉积步，并按保留索引一并保留可选列 `pairs`、`x_start`、`y_start`、`z_start`、`t_fwhm`、`track_id`、`parent_id`、`pdg`（原记录中为 `None` 的列仍为 `None`），不静默丢列。
+
 ### 单步推进与停止条件
 
 单个团簇从 $(\mathbf{r}_0, t_0)$ 出发，在 `drift` 循环中反复调用 `advance` 直至 `reason` 非空。每一步按以下严格顺序执行：

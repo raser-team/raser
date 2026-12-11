@@ -205,6 +205,8 @@ When an event enters `CalCurrent`, it initializes in the following steps:
 
 For particle steps straddling a conductive/depleted boundary, the module also provides helper `split_at_conductor_edges(start, middle, pairs, conducts, spacing, tolerance)`: it reconstructs the step endpoint $\mathbf{r}_{\text{end}} = 2\mathbf{r}_{\text{mid}} - \mathbf{r}_{\text{start}}$, samples `conducts(x, y, z)` at spacing no larger than `spacing` (default `0.05` $\mu\text{m}$), bisects each adjacent sampling interval where the conductive state changes down to width $\le$ `tolerance` (default `1e-4` $\mu\text{m}$), splits the step into sub-segments, and allocates pairs proportionally to segment length at each sub-segment's midpoint. Limitation: conductive layers thinner than `spacing` may be missed by the initial sampling.
 
+`deposits_in(record, detector)` keeps only the deposit steps whose `record.detector` equals the given name, and keeps the optional columns `pairs`, `x_start`, `y_start`, `z_start`, `t_fwhm`, `track_id`, `parent_id`, and `pdg` at the retained indices (a column that was `None` stays `None`) instead of dropping them silently.
+
 ### Single-Step Advance and Stop Conditions
 
 Starting from $(\mathbf{r}_0, t_0)$, a single cluster repeatedly calls `advance` inside the `drift` loop until `reason` is non-empty. Each step executes in the following strict order:
