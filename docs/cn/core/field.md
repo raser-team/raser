@@ -71,7 +71,14 @@ $$R_{\text{TAT}} = \Gamma(|E|)\,U_{\text{const}}, \qquad \Gamma(F) = 2\sqrt{3\pi
 
 $F_\Gamma(T)$ 取区域温度 `T`，按 Hurkx 等 [6] 第 338 页式 (A3) 计算。式 (8) 采用该文的式 (A2)，隧穿质量输入取 Son 等测得的 4H-SiC 纵向电子有效质量 $0.29\,m_0$，见 [model.md](model.md)。`F_sat` 的默认值 $10^5\ \text{V/cm}$ 为经验截断场强，可通过器件文件的 `parameter` 改写；式 (A2) 仅在 $F' < F_\Gamma(T)\sqrt{\Delta E/(3k_BT)}$ 内有效，组装 `SiliconCarbide` 区域参数时取 $\Delta E = E_g$ 校验 `F_sat`（300 K 时上界约 $2.57555\ \text{MV/cm}$），达到或超过该上界则抛出写明上界与给定值的 `ValueError`。$U_{\text{const}}$ 取边的 `n1` 端节点值。
 
-器件库的 `SICAR-1-PiN` 默认通过 `U_const` 在连续性方程中加入均匀产生率。`SICAR-1` 还启用式 (8) 的场增强。两者的 `U_const` 仍为历史经验值，详见 [device.md](../components/device.md)。用一维 DEVSIM 比较 Zhao 等 Fig. 2 时，均匀产生率可使 PiN 的漏电流接近实测量级，但默认模型给出的 50–400 V 电流增幅偏小。LGAD 的峰场在 400 V 接近 $2.89\times10^6\ \text{V/cm}$，放开截断外推式 (A2) 得到约 $2.0\times10^3\ \text{A/cm}^2$，实测约 $3.05\times10^{-7}\ \text{A/cm}^2$。该峰场下需要式 (A4) 所用的陷阱能级信息。保留历史截断供现有场求解使用，缺陷产生率与截断场强均待标定。[Zhao 等（2024）](https://doi.org/10.1109/TNS.2024.3471863)
+器件库的 `SICAR-1-PiN` 默认通过 `U_const` 在连续性方程中加入均匀产生率。`SICAR-1` 还启用式 (8) 的场增强。两者的 `U_const` 仍为历史经验值，详见 [device.md](../components/device.md)。用一维 DEVSIM 比较 Zhao 等 Fig. 2 时，均匀产生率可使 PiN 的漏电流接近实测量级，但默认模型给出的 50–400 V 电流增幅偏小。对 `SICAR-1`（300 K、400 V），按式 (A3) 改算 $F_\Gamma$ 后默认漏电流密度从 $273.676\ \text{nA/cm}^2$ 降至 $0.109382\ \text{nA/cm}^2$（约降 2502 倍），比实测读图值低约 2702 倍，原因是 `U_const` 待定（现有一维均匀源项尚无法从现有数据单独标定）；若在未加 `ValueError` 校验时放开截断设 `F_sat=1e7` V/cm，外推式 (A2) 收敛解的峰场为 $2.37934\ \text{MV/cm}$（该场强下式 (A2) 要求势垒超过 $2.782\ \text{eV}$，仍不适用于中禁带陷阱）、漏电流密度达 $2014.75\ \text{A/cm}^2$，而默认解峰场为 $2.88764\ \text{MV/cm}$，超过取禁带宽度的式 (A2) 上界，高场下需要式 (A4) 所用的陷阱能级信息。保留历史截断供现有场求解使用，缺陷产生率与截断场强均待标定。[Zhao 等（2024）](https://doi.org/10.1109/TNS.2024.3471863)
+
+| `SICAR-1`（300 K，400 V）工况 | 收敛峰场（MV/cm） | 漏电流密度 |
+| --- | ---: | ---: |
+| 改前默认 | 2.88764 | 273.676 nA/cm² |
+| 改后默认 | 2.88764 | 0.109382 nA/cm² |
+| 改后 `F_sat=1e7` | 2.37934 | 2014.75 A/cm² |
+| Zhao sample 5 | — | 读图 295.56 nA/cm²，正文 305 nA/cm² |
 
 `DevsimField` 另提供一维平板倍增的稳态积分，供 [current.md](current.md) 的 `"planar_integral"` 算法使用。沿深度 $z$，从电子离开的一面 $b$ 起积分 [7]：
 
