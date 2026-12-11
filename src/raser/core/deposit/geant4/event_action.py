@@ -58,6 +58,9 @@ class GeneralEventAction(g4b.G4UserEventAction):
         self.start_step: dict[str, list] = {slot: [] for slot in self.slots}
         self.energy_step: dict[str, list] = {slot: [] for slot in self.slots}
         self.time_step: dict[str, list] = {slot: [] for slot in self.slots}
+        self.track_id_step: dict[str, list[int]] = {slot: [] for slot in self.slots}
+        self.parent_id_step: dict[str, list[int]] = {slot: [] for slot in self.slots}
+        self.pdg_step: dict[str, list[int]] = {slot: [] for slot in self.slots}
         ev_seed = self.event_seed
         if ev_seed is None:
             slice_seed = self.seed if self.seed is not None else current_seed()
@@ -122,7 +125,7 @@ class GeneralEventAction(g4b.G4UserEventAction):
             self.coincidence_window_ns,
         )
 
-    def RecordDevice(self, slot, edep, point_in, point_out, time):
+    def RecordDevice(self, slot, edep, point_in, point_out, time, track_id, parent_id, pdg):
         # the energy of a step is put at its middle [um]: its ends lie on the
         # surfaces of the device, where rounding can leave them outside it
         self.p_step[slot].append([(point_in.getX()+point_out.getX())*500,
@@ -131,6 +134,9 @@ class GeneralEventAction(g4b.G4UserEventAction):
         self.start_step[slot].append([point_in.getX()*1000, point_in.getY()*1000, point_in.getZ()*1000])
         self.energy_step[slot].append(edep)
         self.time_step[slot].append(time/g4b.s)
+        self.track_id_step[slot].append(int(track_id))
+        self.parent_id_step[slot].append(int(parent_id))
+        self.pdg_step[slot].append(int(pdg))
 
     def save_geant4_events(self, eventID):
         # every slot keeps its steps in a recorded event, also one that was not hit
@@ -140,3 +146,6 @@ class GeneralEventAction(g4b.G4UserEventAction):
             self.records.starts[slot].append(self.start_step[slot])
             self.records.energies[slot].append(self.energy_step[slot])
             self.records.times[slot].append(self.time_step[slot])
+            self.records.track_ids[slot].append(self.track_id_step[slot])
+            self.records.parent_ids[slot].append(self.parent_id_step[slot])
+            self.records.pdgs[slot].append(self.pdg_step[slot])

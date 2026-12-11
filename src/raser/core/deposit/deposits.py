@@ -17,6 +17,9 @@ Datasets, one value per deposit:
               A writer that does not know them leaves them out.
     t_fwhm    FWHM [s] of the Gaussian spread of the times, around t, at which
               the pairs of the deposit are made; without it they are made at t
+    track_id  Geant4 track ID of the step (optional; populated for Geant4)
+    parent_id Geant4 parent track ID of the step (optional; 0 for primaries)
+    pdg       PDG particle code of the step (optional; populated for Geant4)
     t         time since the primary was generated [s]
     e         deposited energy [MeV]; of a laser, the pairs times the pair
               energy of the material, not the energy of the absorbed light
@@ -42,6 +45,8 @@ recorded_events / generated_events; the events recorded per emission of the sour
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
+from typing import Any
 
 import h5py
 import numpy as np
@@ -50,6 +55,13 @@ from raser.core.seeding import MAX_INT64, as_positive_seed
 
 _NUMBERS = ("x", "y", "z", "t", "e")
 _STARTS = ("x_start", "y_start", "z_start")
+_TRACK_FIELDS = ("track_id", "parent_id", "pdg")
+
+
+def _is_non_bool_int(value: Any) -> bool:
+    return not isinstance(value, (bool, np.bool_)) and isinstance(
+        value, (int, np.integer)
+    )
 
 
 @dataclass
@@ -69,8 +81,36 @@ class EventDeposits:
     z_start: list[float] | None = None
     # FWHM [s] of the times around t at which the pairs are made; None: at t
     t_fwhm: list[float] | None = None
+    # Geant4 track ID, parent track ID, and PDG particle code of every step
+    track_id: list[int] | None = None
+    parent_id: list[int] | None = None
+    pdg: list[int] | None = None
     # the seed the deposits of this event were drawn from; None when unseeded
     event_seed: int | None = None
+
+
+@dataclass(frozen=True)
+class TrackEnergySummary:
+    track_id: int
+    parent_id: int
+    pdg: int
+    steps: int
+    e_dep_MeV: float
+    pairs: float | None = None
+
+
+@dataclass(frozen=True)
+class EventEnergyClosure:
+    event: int
+    tracks: tuple[TrackEnergySummary, ...]
+    particle_edep: dict[int, float]
+    track_count: int
+    step_count: int
+    event_edep_MeV: float
+    track_sum_MeV: float
+    step_sum_MeV: float
+    closure_error_MeV: float
+    step_closure_error_MeV: float
 
 
 @dataclass
@@ -101,20 +141,47 @@ def deposits_of_steps(
     energies,
     times,
     starts=None,
+    track_ids=None,
+    parent_ids=None,
+    pdgs=None,
 ) -> list[EventDeposits]:
     """Deposits of one detector from the steps recorded event by event.
 
     positions[i][k] is the (x, y, z) [um] of step k of event i in the
     coordinates of the detector, energies[i][k] its energy [MeV] and
     times[i][k] its time [s], and starts[i][k], if given, where the step
-    starts. Steps that deposit no energy are left out, and so are events left
-    without a deposit.
+    starts. track_ids, parent_ids, and pdgs, if given, carry per-step track
+    identifiers. Steps that deposit no energy are left out, and so are events
+    left without a deposit.
     """
     events = []
     if starts is None:
         starts = [None] * len(positions)
-    for number, event_positions, event_energies, event_times, event_starts in zip(
-        event_numbers, positions, energies, times, starts, strict=True
+    if track_ids is None:
+        track_ids = [None] * len(positions)
+    if parent_ids is None:
+        parent_ids = [None] * len(positions)
+    if pdgs is None:
+        pdgs = [None] * len(positions)
+    for (
+        number,
+        event_positions,
+        event_energies,
+        event_times,
+        event_starts,
+        event_track_ids,
+        event_parent_ids,
+        event_pdgs,
+    ) in zip(
+        event_numbers,
+        positions,
+        energies,
+        times,
+        starts,
+        track_ids,
+        parent_ids,
+        pdgs,
+        strict=True,
     ):
         kept = [k for k, energy in enumerate(event_energies) if energy > 0]
         if not kept:
@@ -122,6 +189,9 @@ def deposits_of_steps(
         x_start = None if event_starts is None else [float(event_starts[k][0]) for k in kept]
         y_start = None if event_starts is None else [float(event_starts[k][1]) for k in kept]
         z_start = None if event_starts is None else [float(event_starts[k][2]) for k in kept]
+        track_id = None if event_track_ids is None else [int(event_track_ids[k]) for k in kept]
+        parent_id = None if event_parent_ids is None else [int(event_parent_ids[k]) for k in kept]
+        pdg = None if event_pdgs is None else [int(event_pdgs[k]) for k in kept]
         events.append(
             EventDeposits(
                 int(number),
@@ -134,6 +204,9 @@ def deposits_of_steps(
                 x_start=x_start,
                 y_start=y_start,
                 z_start=z_start,
+                track_id=track_id,
+                parent_id=parent_id,
+                pdg=pdg,
             )
         )
     return events
@@ -153,9 +226,15 @@ def joined(per_detector: list[list[EventDeposits]]) -> list[EventDeposits]:
             into = by_number[event.event]
             for name in ("detector", *_NUMBERS):
                 getattr(into, name).extend(getattr(event, name))
-            for name in _STARTS:
-                if getattr(into, name) is not None:
-                    getattr(into, name).extend(getattr(event, name))
+            for name in (*_STARTS, *_TRACK_FIELDS):
+                into_col = getattr(into, name)
+                ev_col = getattr(event, name)
+                if (into_col is None) != (ev_col is None):
+                    raise ValueError(
+                        f"event {event.event} has inconsistent optional column {name}"
+                    )
+                if into_col is not None:
+                    into_col.extend(ev_col)
             if into.event_seed != event.event_seed:
                 raise ValueError(
                     f"event {event.event} has conflicting event_seed values: "
@@ -167,15 +246,21 @@ def joined(per_detector: list[list[EventDeposits]]) -> list[EventDeposits]:
 def write_deposits(path: str, deposits: Deposits) -> None:
     """Write `deposits` to the file at `path`, replacing it. The events are
     checked first: a column that does not hold one value for each deposit of
-    its event, an event without pairs, and starts or time spreads that some
-    events have and others lack are errors, and the file is left as it was."""
+    its event, an event without pairs, and starts, time spreads, or track
+    identifiers that some events have and others lack are errors, and the file
+    is left as it was."""
     events = deposits.events
-    optional = [
+    optional_float = [
         name
         for name in (*_STARTS, "t_fwhm")
         if events and all(getattr(record, name) is not None for record in events)
     ]
-    for name in (*_STARTS, "t_fwhm"):
+    optional_int = [
+        name
+        for name in _TRACK_FIELDS
+        if events and all(getattr(record, name) is not None for record in events)
+    ]
+    for name in (*_STARTS, "t_fwhm", *_TRACK_FIELDS):
         given = [getattr(record, name) is not None for record in events]
         if any(given) and not all(given):
             raise ValueError(f"some events have {name} and some do not")
@@ -196,11 +281,16 @@ def write_deposits(path: str, deposits: Deposits) -> None:
                 f"event {record.event} has no electron-hole pairs: "
                 "only deposits whose ionization was drawn are written"
             )
-        for name in ("detector", *_NUMBERS, "pairs", *optional):
+        for name in ("detector", *_NUMBERS, "pairs", *optional_float, *optional_int):
             if len(getattr(record, name)) != len(record.e):
                 raise ValueError(
                     f"event {record.event} has {len(record.e)} deposits and "
                     f"{len(getattr(record, name))} values of {name}"
+                )
+        for name in optional_int:
+            if any(not _is_non_bool_int(value) for value in getattr(record, name)):
+                raise ValueError(
+                    f"event {record.event} has non-integer values in {name}"
                 )
     with h5py.File(str(path), "w") as file:
         file.attrs["generated_events"] = deposits.generated_events
@@ -226,10 +316,15 @@ def write_deposits(path: str, deposits: Deposits) -> None:
             data=[name for record in events for name in record.detector],
             dtype=h5py.string_dtype(),
         )
-        for name in (*_NUMBERS, "pairs", *optional):
+        for name in (*_NUMBERS, "pairs", *optional_float):
             file[name] = np.array(
                 [value for record in events for value in getattr(record, name)],
                 dtype="float64",
+            )
+        for name in optional_int:
+            file[name] = np.array(
+                [int(value) for record in events for value in getattr(record, name)],
+                dtype="int64",
             )
 
 
@@ -253,7 +348,11 @@ def read_deposits(path: str) -> Deposits:
         event_seeds = file["event_seed"][()] if "event_seed" in file else [None] * len(numbers)
         detector = file["detector"].asstr()[()]
         columns = {name: file[name][()] for name in (*_NUMBERS, "pairs")}
-        optional = {name: file[name][()] for name in (*_STARTS, "t_fwhm") if name in file}
+        optional = {
+            name: file[name][()]
+            for name in (*_STARTS, "t_fwhm", *_TRACK_FIELDS)
+            if name in file
+        }
     events = []
     first = 0
     for number, count, one_seed in zip(numbers, counts, event_seeds, strict=True):
@@ -272,6 +371,9 @@ def read_deposits(path: str) -> Deposits:
                 y_start=optional["y_start"][first:last].tolist() if "y_start" in optional else None,
                 z_start=optional["z_start"][first:last].tolist() if "z_start" in optional else None,
                 t_fwhm=optional["t_fwhm"][first:last].tolist() if "t_fwhm" in optional else None,
+                track_id=optional["track_id"][first:last].tolist() if "track_id" in optional else None,
+                parent_id=optional["parent_id"][first:last].tolist() if "parent_id" in optional else None,
+                pdg=optional["pdg"][first:last].tolist() if "pdg" in optional else None,
                 event_seed=None if one_seed is None else int(one_seed),
             )
         )
@@ -287,3 +389,99 @@ def read_deposits(path: str) -> Deposits:
         dropped_primaries,
         vetoed_events,
     )
+
+
+def track_energy_summary(event: EventDeposits) -> tuple[TrackEnergySummary, ...]:
+    """Aggregate per-step deposited energy [MeV] and pairs by Geant4 track_id."""
+    if event.track_id is None or event.parent_id is None or event.pdg is None:
+        raise ValueError(
+            f"event {event.event} has no track_id/parent_id/pdg track metadata"
+        )
+    step_count = len(event.e)
+    for name in _TRACK_FIELDS:
+        if len(getattr(event, name)) != step_count:
+            raise ValueError(
+                f"event {event.event} has {step_count} deposits and "
+                f"{len(getattr(event, name))} values of {name}"
+            )
+    if event.pairs is not None and len(event.pairs) != step_count:
+        raise ValueError(
+            f"event {event.event} has {step_count} deposits and "
+            f"{len(event.pairs)} values of pairs"
+        )
+    grouped_meta: dict[int, tuple[int, int]] = {}
+    grouped_energies: dict[int, list[float]] = {}
+    grouped_pairs: dict[int, list[float]] = {}
+    for index, (raw_tid, raw_pid, raw_pdg, raw_e) in enumerate(
+        zip(event.track_id, event.parent_id, event.pdg, event.e, strict=True)
+    ):
+        if not (
+            _is_non_bool_int(raw_tid)
+            and _is_non_bool_int(raw_pid)
+            and _is_non_bool_int(raw_pdg)
+        ):
+            raise ValueError(f"event {event.event} has non-integer track metadata")
+        tid, pid, pdg = int(raw_tid), int(raw_pid), int(raw_pdg)
+        meta = grouped_meta.get(tid)
+        if meta is None:
+            grouped_meta[tid] = (pid, pdg)
+            grouped_energies[tid] = []
+            grouped_pairs[tid] = []
+        elif meta != (pid, pdg):
+            raise ValueError(
+                f"event {event.event} track {tid} has conflicting parent_id/pdg: "
+                f"{meta} vs {(pid, pdg)}"
+            )
+        grouped_energies[tid].append(float(raw_e))
+        if event.pairs is not None:
+            grouped_pairs[tid].append(float(event.pairs[index]))
+    return tuple(
+        TrackEnergySummary(
+            track_id=tid,
+            parent_id=grouped_meta[tid][0],
+            pdg=grouped_meta[tid][1],
+            steps=len(grouped_energies[tid]),
+            e_dep_MeV=math.fsum(grouped_energies[tid]),
+            pairs=None if event.pairs is None else math.fsum(grouped_pairs[tid]),
+        )
+        for tid in sorted(grouped_meta)
+    )
+
+
+def event_energy_closure(
+    event: EventDeposits,
+    event_edep_MeV: float | None = None,
+) -> EventEnergyClosure:
+    """Summarize per-track energy deposition and verify closure against event energy."""
+    tracks = track_energy_summary(event)
+    step_sum = math.fsum(float(energy) for energy in event.e)
+    track_sum = math.fsum(track.e_dep_MeV for track in tracks)
+    if event_edep_MeV is None:
+        reference = step_sum
+    else:
+        if isinstance(event_edep_MeV, (bool, np.bool_)):
+            raise ValueError(
+                f"event_edep_MeV must be a finite non-negative number, not {event_edep_MeV!r}"
+            )
+        reference = float(event_edep_MeV)
+        if not math.isfinite(reference) or reference < 0:
+            raise ValueError(
+                f"event_edep_MeV must be a finite non-negative number, not {event_edep_MeV!r}"
+            )
+    return EventEnergyClosure(
+        event=event.event,
+        tracks=tracks,
+        particle_edep={track.track_id: track.e_dep_MeV for track in tracks},
+        track_count=len(tracks),
+        step_count=len(event.e),
+        event_edep_MeV=reference,
+        track_sum_MeV=track_sum,
+        step_sum_MeV=step_sum,
+        closure_error_MeV=abs(reference - track_sum),
+        step_closure_error_MeV=abs(reference - step_sum),
+    )
+
+
+def deposits_energy_closure(deposits: Deposits) -> list[EventEnergyClosure]:
+    """Compute per-event track-level energy closure across all recorded events."""
+    return [event_energy_closure(event) for event in deposits.events]

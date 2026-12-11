@@ -212,3 +212,6 @@ class RecordedSteps:
         }
         self.energies: dict[str, list[list[float]]] = {slot: [] for slot in self.slots}
         self.times: dict[str, list[list[float]]] = {slot: [] for slot in self.slots}
+        self.track_ids: dict[str, list[list[int]]] = {slot: [] for slot in self.slots}
+        self.parent_ids: dict[str, list[list[int]]] = {slot: [] for slot in self.slots}
+        self.pdgs: dict[str, list[list[int]]] = {slot: [] for slot in self.slots}

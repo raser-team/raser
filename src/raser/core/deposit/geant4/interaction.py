@@ -316,6 +316,9 @@ class GeneralG4Interaction:
                     records.energies[slot],
                     records.times[slot],
                     [[placed.to_device(*point) for point in event] for event in records.starts[slot]],
+                    track_ids=records.track_ids[slot],
+                    parent_ids=records.parent_ids[slot],
+                    pdgs=records.pdgs[slot],
                 )
             )
         return Deposits(

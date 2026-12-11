@@ -28,8 +28,16 @@ class GeneralSteppingAction(g4b.G4UserSteppingAction):
 
         # a step belongs to the slot its front point lies in
         if self.volume_name in self.fEventAction.slots: # important, no if => no signal
+            track = step.GetTrack()
             self.fEventAction.RecordDevice(
-                self.volume_name, edep, point_in, point_out, point_pre.GetGlobalTime()
+                self.volume_name,
+                edep,
+                point_in,
+                point_out,
+                point_pre.GetGlobalTime(),
+                int(track.GetTrackID()),
+                int(track.GetParentID()),
+                int(track.GetDefinition().GetPDGEncoding()),
             )
         # the observers watch slots and objects alike; the step is given
         # under the name of the slot or object its volume belongs to, at its
