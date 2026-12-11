@@ -244,7 +244,7 @@ $$a(T_a) = \min\!\Bigl[1,\ \exp\Bigl(b + \frac{s}{k_B T_a}\Bigr)\Bigr] \tag{22}$
 
 ### 解析场
 
-`simple.py` 给出一维漂移场配上平板、条/像素、三维柱电极权重势的闭式 toy 场，接口与 `DevsimField` 的查询方法同名。
+`simple.py` 给出一维漂移场配上平板、条/像素、三维柱电极权重势的闭式 toy 场，接口与 `DevsimField` 的查询方法同名。本模块只供脚本与测试直接构造对照场，不参与 `raser` 命令行流程，也不被任何环节导入。
 
 线性耗尽场（`LinearDepletionField1D`，代码注释称仿照 Allpix² [12]）：
 
@@ -414,7 +414,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 1. **场节点**：偏压、辐照注量、场模式与 `read` 记下的器件及网格部分（求解期间读到的器件属性、器件文件的键及其值如 `doping`、`bias`、`irradiation`、`mesh`，以及通过 `Detector.file` 读取的网格文件哈希；规划中的由 `field` 段单独选配多套网格的输入尚未实现）都是场节点的输入，节点号由它们的指纹给出（见 [../stages/field.md](../stages/field.md)）；改了其中任何一项就得到新节点。本包从给定的场节点目录 `field/nodes/<节点号>/` 读取。
 2. **资产检查**：`solved.potential` 或 `solved.weighting` 中没有该偏压时抛出 `FileNotFoundError`。
 3. **俘获记录的校验**：`node.json` 的 `trapping` 若是按偏压记录的表 `{"by_bias": {"<偏压>": {"available": bool, "source": "tdr"|"lifetime"|"none"}}}`，按偏压写成文件名的标签取对应项：`voltage_label(float(key))` 与 `voltage_label(偏压)` 相同即命中，与 `field_pickle_path` 的文件名口径一致，因此 `"57"`、`"57.0"` 与 `57` 命中同一条记录，`-100.12345678901234` 也命中文件名保留的 `"-100.123456789"`。记录缺省（`trapping` 键不存在，旧节点或未导入俘获率之前的格式）时按有俘获率处理；`trapping` 键存在但值为 `null` 不是缺省，立即抛 `ValueError`。偏压键必须能转成有限浮点数（拒绝 `"nan"`、`"inf"`、`"-inf"`），且不同键不得拥有同一个 `voltage_label`（如同时出现 `"57"` 与 `"57.0"`，或 `"-100.12345678901234"` 与 `"-100.123456789"`）。表结构不对、`available` 不是严格布尔（`0`、`"false"` 都不行）、或 `source` 与 `available` 不配套时立即抛出 `ValueError` 并写明 `node.json` 路径；JSON 损坏、顶层不是对象，或任意层级出现重复的 JSON 键（同一对象把同一个键写两次，标准 `json` 会静默采用后一条）同样抛 `ValueError` 并写明路径，绝不采用后一条。某偏压记为 `available=false` 但磁盘上仍有该偏压的 `TrappingRate_n/p_<V>V.pkl` 时抛 `ValueError`，绝不静默忽略；记为可用或未记录时仍要求两份 `.pkl` 存在，缺失抛 `FileNotFoundError`。
-4. **电容与未耗尽层**：`solved_capacitance` 返回 `specific_capacitance_pF × area_factor × 1e-12`（F）；`solved_undepleted` 返回 $(r/A,\ c\cdot A\cdot10^{-12})$（$\Omega$、F），$A$ 见式 (19)，未耗尽宽度为 `0` 时返回 `None`；对应偏压未求解时抛出 `FileNotFoundError`。
+4. **电容与未耗尽层**：`solved_capacitance` 返回 `specific_capacitance_pF × area_factor × 1e-12`（F），命令行流程不调用，留作库函数供脚本与测试直接使用；`solved_undepleted` 返回 $(r/A,\ c\cdot A\cdot10^{-12})$（$\Omega$、F），$A$ 见式 (19)，未耗尽宽度为 `0` 时返回 `None`；对应偏压未求解时抛出 `FileNotFoundError`。
 5. **电路取值**（`field_circuit`）：
    - 条形行（只列一个读出电极、`read_ele_num > 1`、无 `resistive_layer`）读这个电极的 `Capacitance_<V>V.json`，文件不存在时抛出 `FileNotFoundError`，文件里没有 `neighbours_coupled`（TCAD 导入的场不拼行，不存条间互容）时抛出 `ValueError`。
    - 有 `resistive_layer` 的器件读 `resistive_layer.contact` 的 `Capacitance_<V>V.json`，取这一个值。
@@ -479,7 +479,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 - `small_signal.py`：小信号频率与激励的检查（`frequency`、`settings`），由电流求电容（`capacitance`）。
 - `reading.py`：`Reading` 包装器，记下求解期间读取的器件部分。
 - `solved.py`：读场节点的电容与未耗尽层；`HAS_DEVSIM`（是否装有 DEVSIM）。
-- `assets.py`：场文件名（`voltage_label`、`field_pickle_path`、`resolve_field_pickle`）。
+- `assets.py`：场文件名（`voltage_label`、`field_pickle_path`、`resolve_field_pickle`；其中 `resolve_field_pickle` 留作库函数，命令行流程不调用，供脚本与测试直接使用）。
 - `devsim_field.py`：`DevsimField` 插值查询与平面增益。
 - `interpolation.py`：1D/2D/3D 插值器。
 - `gradient.py`：限定在网格范围内的中心差分梯度。

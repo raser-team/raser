@@ -366,7 +366,7 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 
 ### 各文件的分工
 
-- `simulate_deposits.py`：环节入口 `simulate_deposits`、`write_simulated_deposits`，缺省装置 `DEVICE_ALONE`，配置合成 `g4_configuration`，源放置，世界大小 `world_half_side`，生成比例 `generated_fraction`（规划中另含出射概率 `emission_probability` 及出射分布资产的按块生成与读取，现行代码尚未实现），以及实验脚本入口的内置观察者 `WatchedEnergy`、`PrimaryStart`。
+- `simulate_deposits.py`：环节入口 `simulate_deposits`、`write_simulated_deposits`，缺省装置 `DEVICE_ALONE`，配置合成 `g4_configuration`，源放置，世界大小 `world_half_side`，生成比例 `generated_fraction`（规划中另含出射概率 `emission_probability` 及出射分布资产的按块生成与读取，现行代码尚未实现），以及实验脚本入口的内置观察者 `WatchedEnergy`、`PrimaryStart`（命令行流程不调用，留作实验脚本通过 `observers=` 与测试直接使用）。
 - `source_pose.py`：源放置 `at`/`towards` 解析及源局部坐标系 `axis_and_plane`、`source_basis`。
 - `generation.py`：事例数检查 `asked`、生成循环 `generation` 与生成不足时的错误 `too_few`。
 - `mip_track.py`：toy MIP 的径迹与分段 `mip_deposits`。
@@ -374,7 +374,7 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 - `deposits.py`：数据结构 `EventDeposits`、`Deposits`，以及 `deposits_of_steps`、`write_deposits`、`read_deposits`。
 - `laser.py`：`absorption_coefficient`、`LaserInjection`（载流子群、`deposits()`、`timePulse`、两张群分布图）、`laser_deposits` 与 `gaussian_time_pulse`（按 `temporal_FWHM` 计算的归一化高斯时间脉冲，供 `LaserInjection.timePulse` 使用）。
 - `view_geometry.py`：`view_geometry`。
-- `vis_focus.py`：离屏视图的白底、视角、圆周分段、装置包围盒 `apparatus_bounds`、可见场景包围球半径 `scene_radius_um`、对焦与缩放 `camera_focus`、命令列表 `offscreen_focus_commands`、物体体积名 `object_volume_name`/`object_volume_names` 与世界半边长 `world_half_side_for_vis`。
+- `vis_focus.py`：离屏视图的白底、视角、圆周分段、装置包围盒 `apparatus_bounds`、可见场景包围球半径 `scene_radius_um`、对焦与缩放 `camera_focus`、命令列表 `offscreen_focus_commands`、物体体积名 `object_volume_name`/`object_volume_names`（链上用 `geant4_volumes` 取「体积名→归属」表，`object_volume_names` 命令行流程不调用，供只取「物体名→逻辑体积名」字典的脚本与测试直接使用）与世界半边长 `world_half_side_for_vis`。
 - `geant4/interaction.py`：`GeneralG4Interaction`，一次 Geant4 运行的建立、运行、记录与释放。
 - `geant4/detector_construction.py`、`geant4/g4_gdml_import.py`：几何与材料；后者导入外部 GDML。
 - `geant4/action_initialization.py`、`primary_generator_action.py`、`nuclide_source.py`、`event_action.py`、`stepping_action.py`、`run_action.py`：Geant4 用户动作，分别负责组装、束流发射、核素与衰变产物、事例记录、步记录和运行设置。
@@ -485,7 +485,7 @@ $$m_i = \frac{n_i A_i}{\sum_j n_j A_j} \tag{25}$$
 
 `objects` 里的 `material` 可以写 `materials` 中定义的名字，也可以直接写 Geant4 NIST 材料名（以 `"G4_"` 开头）；这两类名字只用于 `objects`，器件的 `material` 只取 `"Si"`、`"SiC"`、`"Diamond"`。`objects` 将物体名映射到形状、尺寸、材料与可选 `colour`；物体不写位置，位置由 `along_beam` 给出。`"box"` 沿 $z$ 占的厚度为 `size[2]`，`"tube"` 沿 $z$ 占的厚度为 `length`。
 
-`"ellipsoids"` 的最外层沿 $x$、$y$、$z$ 的全宽依次为 $2a$、$2b$、$2c$。Geant4 将内层同心放置在上一层的逻辑体积中，各层材料填充到下一层的表面。程序对每层启用 `checkOverlaps`。内层体积使用 `<物体名>.shell1`、`<物体名>.shell2` 等名称，这些名称不能与装置中放置的物体或槽位重名。`ellipsoid_path_lengths` 返回从外到内的各层材料弦长，输入 $(x, y)$ 相对于椭球中心，输入和返回值都用 $\mu\text{m}$。
+`"ellipsoids"` 的最外层沿 $x$、$y$、$z$ 的全宽依次为 $2a$、$2b$、$2c$。Geant4 将内层同心放置在上一层的逻辑体积中，各层材料填充到下一层的表面。程序对每层启用 `checkOverlaps`。内层体积使用 `<物体名>.shell1`、`<物体名>.shell2` 等名称，这些名称不能与装置中放置的物体或槽位重名。`ellipsoid_path_lengths` 返回从外到内的各层材料弦长，输入 $(x, y)$ 相对于椭球中心，输入和返回值都用 $\mu\text{m}$；该函数命令行流程不调用，留作库函数供体模或几何脚本与测试直接使用。
 
 | 键 | 所属字典 / 适用形状 | 缺省 | 单位 | 含义 |
 | --- | --- | --- | --- | --- |
@@ -720,12 +720,14 @@ RASER 按 XML 元素读取 `<setup>` 下的 `<world ref="…"/>` 和 `<structure
 - **`step(event, volume, e, x, y, z, t)`**：在类属性 `watched` 给出的物体或槽位里每走一步调用一次；`volume` 为这一步所在 Geant4 体积所属的物体名或槽位名，是装置里的原名而非编码后的体积名（椭球物体内层壳里的步也算该物体；名为 `head.shell1` 的独立物体只算它自己），`e` 为这一步沉积的能量（$\text{MeV}$），$(x, y, z)$ 为步位置的世界坐标（$\mu\text{m}$），`t` 为这一步前点的全局时间（$\text{s}$），不返回任何值。观察者通过类属性 `watched = ("pcb1", "ref", ...)` 给出要看的名字。
 - **`event(event, energies, first_times)`**：事例结束时调用一次；`energies`、`first_times` 分别为槽位名到该槽位有源层总沉积能量（$\text{MeV}$）与最早沉积时刻（$\text{s}$）的字典。返回 `False` 表示不记录这个事例（即使它满足记录条件），返回 `None` 或 `True` 不改变结果。
 
-观察者自己记下的数据留在观察者对象本身，供实验脚本在模拟结束后取用。库中自带两个现成的观察者：
+观察者自己记下的数据留在观察者对象本身，供实验脚本在模拟结束后取用。库中自带两个现成的观察者（命令行流程不传入 `observers`，也不构造这两个内置观察者，留作脚本与测试直接使用）：
 
 | 类名 | 用法与记录内容 |
 | --- | --- |
 | `WatchedEnergy(names)` | 记录每个被记录事例在 `names` 所列物体或槽位中的总沉积能量（$\text{MeV}$）与最早沉积时刻（$\text{s}$；只计沉积能量大于 `0` 的步，没有这样的步时为 `nan`） |
 | `PrimaryStart()` | 用 `launched` 记录每个被记录事例实际送入 Geant4 的初级粒子出发状态 `(particle, x, y, z, dx, dy, dz, ekin, t)`，即全部 `primary` 减掉之后剩下的粒子 |
+
+脚本示例：`watched = WatchedEnergy(["pcb1"]); starts = PrimaryStart(); write_simulated_deposits(..., observers=(watched, starts))`，模拟结束后分别按事例号读取 `watched.energies`、`watched.first_times` 与 `starts.starts`（均只含被记录事例）。
 
 全部观察者 `primary` 一共减掉的粒子数与满足记录条件后被 `event` 返回 `False` 否决的事例数记入 `Deposits` 与 `deposit.h5` 的属性 `dropped_primaries`、`vetoed_events`（没有观察者时均为 `0`）；`generated_events` 仍计全部生成的事例。
 
