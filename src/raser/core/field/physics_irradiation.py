@@ -234,7 +234,10 @@ def irradiation_defects(device, region, label, custom_defect=None):
         return CreateIrradiationModel_Schwandt(device, region)
     elif label == 'CommonDefect':
         if devsim.get_material(device=device, region=region) == "Diamond":
-            return CreateIntrinsicModel_DiamondCommonDefect(device, region)
+            raise ValueError(
+                "CommonDefect has no built-in Diamond defect table; "
+                "use a custom model name and pass custom_defect"
+            )
         return CreateIntrinsicModel_SiCCommonDefect(device, region)
     if custom_defect:
         return custom_defect
@@ -400,18 +403,5 @@ def CreateIntrinsicModel_SiCCommonDefect(device, region):
     defects = []
     defects.append({"name" : "Z12", "type" : "acceptor",  "E_t_ev" : 1.63-0.67, "g_int" : 1, "sigma_n_irr" : 3e-16, "sigma_p_irr" : 2e-12,})
     defects.append({"name" : "EH67", "type" : "donor", "E_t_ev" : 1.63-1.65, "g_int" : 1, "sigma_n_irr" : 2e-17, "sigma_p_irr" : 3e-17,})
-
-    return defects
-
-
-def CreateIntrinsicModel_DiamondCommonDefect(device, region):
-    """
-    Diamond background defects
-    """
-
-    defects = []
-    defects.append({"name" : "BoronAcceptor", "type" : "acceptor", "E_t_ev" : -5.47/2+0.37, "g_int" : 0, "N_t0" : 2.0e14, "sigma_n_irr" : 1.0e-15, "sigma_p_irr" : 2.0e-14,})
-    defects.append({"name" : "SubstitutionalNitrogen_P1", "type" : "donor", "E_t_ev" : 5.47/2-1.70, "g_int" : 0, "N_t0" : 5.0e14, "sigma_n_irr" : 2.0e-14, "sigma_p_irr" : 1.0e-15,})
-    defects.append({"name" : "VacancyRelated", "type" : "acceptor", "E_t_ev" : -5.47/2+2.00, "g_int" : 0, "N_t0" : 1.0e14, "sigma_n_irr" : 1.0e-14, "sigma_p_irr" : 1.0e-14,})
 
     return defects

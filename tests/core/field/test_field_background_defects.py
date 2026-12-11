@@ -29,21 +29,21 @@ def _written_parameters(
     return parameters
 
 
-def test_diamond_carries_its_background_defects_without_any_flux(
+def test_diamond_rejects_common_defect_without_a_builtin_table(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    parameters = _written_parameters(monkeypatch, "Diamond", 0.0)
-
-    assert parameters["N_t_irr_BoronAcceptor"] == 2.0e14
-    assert parameters["N_t_irr_SubstitutionalNitrogen_P1"] == 5.0e14
-    assert parameters["N_t_irr_VacancyRelated"] == 1.0e14
+    with pytest.raises(
+        ValueError, match="CommonDefect has no built-in Diamond defect table"
+    ):
+        _written_parameters(monkeypatch, "Diamond", 0.0)
 
 
 @pytest.mark.parametrize(("flux", "expected"), [(0.0, 0.0), (1e14, 1e14)])
-def test_silicon_carbide_keeps_its_defects_proportional_to_flux(
-    monkeypatch: pytest.MonkeyPatch, flux: float, expected: float
+@pytest.mark.parametrize("material", ["Silicon", "SiliconCarbide"])
+def test_common_defect_keeps_its_sic_table_proportional_to_flux(
+    monkeypatch: pytest.MonkeyPatch, material: str, flux: float, expected: float
 ) -> None:
-    parameters = _written_parameters(monkeypatch, "SiliconCarbide", flux)
+    parameters = _written_parameters(monkeypatch, material, flux)
 
     assert {name for name in parameters if name.startswith("N_t_irr_")} == {
         "N_t_irr_Z12",
