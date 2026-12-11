@@ -13,6 +13,7 @@ import math
 from raser.components.loader import load_component
 from raser.components.loader import read_g4setup
 from raser.core.deposit.source_pose import SOURCE_PLACEMENT_KEYS, source_points
+from raser.core.readout.circuit import read_afe
 from raser.lifecycle.experiment import ONE
 from raser.lifecycle.experiment import Experiment
 from raser.lifecycle.slices import Shared
@@ -68,6 +69,7 @@ KEYS = (
 # kind of file -> the setting naming it; a setting that is null names no file
 COMPONENTS = {
     "g4setup": "deposit.g4setup",
+    "afe": "readout.amplifier",
     "digitizer": "digitizer.device",
     "trigger": "trigger.device",
 }
@@ -95,7 +97,7 @@ NULLABLE = (
     "trigger.channels",
     "reconstruction.edge",
 )
-READERS = {"g4setup": read_g4setup}  # kind of file -> what reads the file its setting names
+READERS = {"g4setup": read_g4setup, "afe": read_afe}  # kind of file -> what reads the file its setting names
 # <section>.<slot> -> the kind of file: a key inside it is <section>.<slot>.<key>
 SLOTS = {
     "field.device": "device",
@@ -543,6 +545,7 @@ def expand(
                             "readout.max_post_window_ns",
                             "readout.cable",
                         ),
+                        kinds=("readout.amplifier",),
                         new_events=False,
                         needs=(current, name),
                     )

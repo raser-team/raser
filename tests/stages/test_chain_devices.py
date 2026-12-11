@@ -302,7 +302,7 @@ def test_a_tct_run_reads_its_laser(tmp_path: Path, write_config) -> None:
     kwargs = {"det_name": "HPK-Si-PiN"}
 
     _, files = workflow._point(TCT, kwargs, settings)
-    assert set(files) == {"device", "laser", "digitizer"}
+    assert set(files) == {"device", "laser", "afe", "digitizer"}
 
     _, changed_files = workflow._point(TCT, kwargs, {**settings, "deposit.laser.pulse_energy": 2.46e-12})
     assert changed_files["laser"]["pulse_energy"] == 2.46e-12
@@ -366,7 +366,7 @@ TRACK_SETTINGS = {
     "deposit.fano": True,
     "deposit.plots": 0,
     "current.plots": 0,
-    "readout.amplifier": "standard",
+    "readout.amplifier": "Termination50",
     "readout.pre_window_ns": 15.0,
     "readout.max_post_window_ns": 1000.0,
     "digitizer.device": "MXR608A",

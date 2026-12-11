@@ -239,7 +239,14 @@ def test_a_field_not_ready_is_started_once_for_the_points_that_share_it_and_thei
         lambda prefix, tail, count, **kwargs: submitted.append(list(tail)),
     )
     experiment["state"]["ready"] = False
-    signal_config(experiment["root"], "dev", scan={"field.voltage": [100, 300], "readout.amplifier": ["a", "b"]})
+    signal_config(
+        experiment["root"],
+        "dev",
+        scan={
+            "field.voltage": [100, 300],
+            "readout.amplifier": ["Termination50", "SantaCruz+Gali52+Termination50"],
+        },
+    )
 
     with pytest.raises(SystemExit, match="wait for field, shared with other experiments"):
         execute(experiment["workflow"], _kwargs(batch=True, jobs=1))

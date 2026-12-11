@@ -145,7 +145,7 @@ R1 in 0 50
 
 ### 读入与解析子电路链（`circuit.py`）
 
-1. **按 `+` 拆分链名（`named_chain`、`read_chain`）**：`named_chain(name)` 按 `"+"` 拆开 `amplifier` 设置，对每一段调用 `component_path("readout", f"{part}.cir")` 定位文件并传给 `read_chain(paths)`。
+1. **按 `+` 拆分链名（`chain_paths`、`named_chain`、`read_chain`、`read_afe`）**：`chain_paths(name)` 按 `"+"` 拆开 `amplifier` 设置，对每一段调用 `component_path("afe", f"{part}.cir")` 按 `project`、`RASER_COMPONENT_PATH`、内置组件库的顺序定位文件；`named_chain(name)` 把路径列表传给 `read_chain(paths)` 返回电路字典；`read_afe(name)` 另对链中每个不重复 `.cir` 组件文件读取字节流算 SHA-256 摘要，返回 `{"name": str(name), "sha256": {<组件名>: <64位十六进制摘要>}, "stages": ..., "load": ...}` 供节点指纹与 `node.json` 快照使用（文件内容进指纹，文件路径不进；`.include` 引用的文件内容不进指纹）。
 2. **解析单级文件（`read_subcircuit`）**：逐行读取 `.cir` 文件，先按 `";"` 截去行尾原理图布局提示，忽略空行与 `"*"` 开头的注释行。在 `.subckt <文件名> ...` 与 `.ends` 之外的所有非注释行（辅助 `.subckt` 与 `.MODEL` 定义）原样保存在 `"models"` 列表中；在主子电路内，调用 `spice_number` 把元件数值换算成标准国际单位（$\Omega$、$\text{F}$、$\text{H}$、$\text{V}$）。
 3. **端口校验与重名编号（`read_chain`）**：链的前 $N - 1$ 项必须含两个端口 `in` 和 `out`（否则抛出 `ValueError`），按顺序存入 `"stages"`，若同一放大级在链中重复出现则从第 2 个起自动追加 `_2`、`_3` 后缀；链的最后一项必须只含单端口 `in` 作为终端负载 `"load"`（若含 `out` 则抛出 `ValueError`；若某放大级名为 `"load"` 则在拼网表时抛出 `ValueError`）。
 

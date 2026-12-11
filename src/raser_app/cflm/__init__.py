@@ -41,6 +41,7 @@ class Cflm(Experiment):
             scanned=chain.SCANNED,
             slots={key: kind for key, kind in chain.SLOTS.items() if not key.startswith("deposit.")},
             components={kind: key for kind, key in chain.COMPONENTS.items() if not key.startswith("deposit.")},
+            readers={kind: reader for kind, reader in chain.READERS.items() if kind != "g4setup"},
             nullable=chain.NULLABLE,
             in_file=chain.IN_FILE,
             # Its own deposits until the Geant4 world scripts place the pads.
