@@ -1,6 +1,6 @@
 # 出图（`supports/figures`）
 
-RASER 画的每一张图，不论出自哪个环节、实验还是资产，也不论用 matplotlib 还是 ROOT 画，都经 `raser.supports.figures` 取样式、存文件。这一页规定图的格式、尺寸与字体、坐标轴、颜色、文件名和存放位置，并列出每个环节至少要画的图。图归谁、放在哪个节点见[架构总纲](../architecture.md#结果)。
+RASER 画的每一张图，不论出自哪个环节、实验还是资产，也不论用 matplotlib 还是 ROOT 画，都经 `raser.supports.figures` 取样式、存文件。
 
 ## 格式
 
@@ -88,7 +88,7 @@ RASER 画的每一张图，不论出自哪个环节、实验还是资产，也�
 
 ## 各环节的图
 
-每个环节至少画下面这些图。“单事例”的图画前 `<环节>.plots` 个记录事例，这个选项和它的默认值写在各环节页里；其余每个节点画一张。实验和应用（telescope、tct、bmos、cflm 等）自己特有的图照同样的规矩画，放在它们读写的那个环节的节点里。field 沿深度的各张剖面图（`doping`、`potential`、`electric_field`、`trapping_rate`、`weighting_potential`、`weighting_field`）在器件内部的每一处分界画一条竖线；分界取掺杂浓度在相邻网格点之间变化一个数量级以上的位置，例如 PN 结、高阻层与衬底的交界。
+除各实验和应用特有的图外，各环节按以下清单出图。“单事例”的图画前 `<环节>.plots` 个记录事例，这个选项和它的默认值写在各环节页里；其余每个节点画一张。实验和应用（telescope、tct、bmos、cflm 等）自己特有的图照同样的规矩画，放在它们读写的那个环节的节点里。field 沿深度的各张剖面图（`doping`、`potential`、`electric_field`、`trapping_rate`、`weighting_potential`、`weighting_field`）在器件内部的每一处分界画一条竖线；分界取掺杂浓度在相邻网格点之间变化一个数量级以上的位置，例如 PN 结、高阻层与衬底的交界。
 
 | 环节 | 图名 | 画的是 | 张数 |
 | --- | --- | --- | --- |
@@ -111,7 +111,7 @@ RASER 画的每一张图，不论出自哪个环节、实验还是资产，也�
 | readout | `network_layout`、`network_waveforms`、`network_sharing`、`network_schematic` | `raser readout --draw network` 绘制阻性层俯视布局和响应波形，扫描时另绘电荷共享图，小型网络另绘电路图 | 每个网络节点一组 |
 | digitizer | `samples_<事例号>` | 模拟波形叠上数字化后的样点 | 单事例 |
 | trigger | `trigger_amplitude` | 记录与丢弃的事例的幅度分布，画出触发阈值 | 每个节点一张 |
-| reconstruction | `hitmap`、`hitmap_<位置>` | 独立像素器件单团簇击中 $(\bar{x}_c, \bar{y}_c)$ 二维像素分布（线性坐标轴、线性色标；`<位置>` 含大写或连字符时转小写并附 6 位哈希） | 每个独立像素重建节点（有单团簇事例时）一张 |
+| reconstruction | `hitmap`、`hitmap_<位置>` | 独立像素器件单团簇击中 $(\bar{x}_c, \bar{y}_c)$ 二维像素分布（线性坐标轴、线性色标；`<位置>` 仅含 `[a-z0-9]` 及单个内部 `_` 时原样保留，否则转为小写下划线并附原始槽位名 UTF-8 SHA-256 前 6 位十六进制） | 每个独立像素重建节点（有单团簇事例时）一张 |
 | reconstruction | `features_<事例号>` | 数字波形的上升沿一段，标出基线、幅度、阈值线上的 ToA，以及配置里 `reconstruction.fractions` 各比例的 CFD 时刻（规划设计，现行代码尚未生成） | 单事例（待实现） |
 | analysis | `efficiency` | 电荷收集效率（任一事例值大于 `1 + 10⁻⁶` 时标为每沉积对收集电荷 `Collected charge per pair`）分布，虚线为均值 | 每个扫描点一张 |
 | analysis | `amplitude` | 记录事例的幅度分布，虚线为幅度阈值 | 每个扫描点一张 |

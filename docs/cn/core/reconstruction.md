@@ -248,7 +248,7 @@ $$(x_p, y_p) = \bigl(x_0+(i_x+0.5)\,p_x,\ y_0+(i_y+0.5)\,p_y\bigr), \qquad (\bar
 ### 模块与函数分工
 
 - `event.py`：实现单电极脉冲基线扣除、阈值过零线性插值、恒比定时、时间重心计算以及单事例独立重建类。`net_pulse` 计算并扣除脉冲前 $N_{\text{base}}$ 点基线、给出基线噪声；`get_amplitude`、`crossing`、`get_ToA`、`get_ToT`、`get_CFD50`、`get_CoG` 与 `get_charge` 提取单条正向波形的特征量；`InputWaveform` 配合 `get_conjoined_time`、`get_total_amp`、`get_gravity_center_and_cluster_size` 与 `remove_none` 汇总单事例多条形通道特征。
-- `pixel_clusters.py`：实现像素器件的二维成簇。`pixel_clusters` 按八邻域成簇；`fired_from_table`、`fired_from_deposits` 给出过阈像素；`pixel_cluster_columns` 给出事件表的五列；`table_from_deposits` 由沉积文件、`table_from_charges` 由电流文件的净电荷直接给出事件表；`draw_hitmap` 画击中图。
+- `pixel_clusters.py`：实现像素器件的二维成簇。`pixel_clusters` 按八邻域成簇；`fired_from_table`、`fired_from_deposits` 给出过阈像素；`pixel_cluster_columns` 给出事件表的五列；`table_from_deposits` 由沉积文件、`table_from_charges` 由电流文件的净电荷直接给出事件表；`draw_hitmap` 按像素网格绘制独立像素器件单团簇的二维击中分布（线性坐标轴与线性色标）。
 - `event_table.py`：实现作业级多事例特征提取、跨电极成簇与 `reconstruction.h5` 文件读写。`lobe_area` 计算包含峰值的正向主瓣积分面积；`electrode_row` 汇总单电极的过阈判定与全部特征列；`cluster` 执行跨电极一维成簇并计算幅度加权中心；`chosen_edges` 解析并校验各电极触发边沿；`event_table` 将整个作业的 `Waveforms` 重建为 `EventTable`；`write_event_table` 与 `read_event_table` 负责 HDF5 事件表文件的一次性写出与读取。
 - `draw.py`（规划设计，现行代码尚未实现）：规划提供 `draw_features`，调用 `raser.supports.figures` 在数字波形的上升沿一段上标出基线、幅度、阈值线上的 `ToA` 与 `reconstruction.fractions` 各比例的 `CFD` 时刻，并存为 `.png` 与 `.pdf`。
 
@@ -367,9 +367,9 @@ $$(x_p, y_p) = \bigl(x_0+(i_x+0.5)\,p_x,\ y_0+(i_y+0.5)\,p_y\bigr), \qquad (\bar
 
 ### 绘图输出
 
-`pixel_clusters.py` 的 `draw_hitmap(table, device, path, slot=None)` 按[出图](../supports/figures.md)约定绘制像素器件单团簇击中的二维空间分布（`hitmap.png` 与 `.pdf`；传入 `slot` 时为 `hitmap_<位置>.png` 与 `.pdf`，若 `<位置>` 含大写字母或连字符等非小写单词字符，则先转为小写下划线并附加 6 位 SHA-256 哈希以避免重名）：从事件表 `table` 筛选 `clusters == 1` 的全部事例，以线性横纵坐标 `x [μm]`（范围 `[0, device.l_x]`，共 `device.x_ele_num` 个等宽像素箱）与 `y [μm]`（范围 `[0, device.l_y]`，共 `device.y_ele_num` 个等宽像素箱）绘制二维直方图，采用 `viridis` 色表与线性色标 `Clusters`。[事件重建环节](../stages/reconstruction.md)仅在独立像素器件的二维成簇表（`"deposit"`、`"charge"`，或声明 `reconstruction.hits` 的 `"signal"`）且至少存在 1 个单团簇事例时将该图写入节点 `plots/` 目录，其余情形跳过不绘制。
+`pixel_clusters.py` 的 `draw_hitmap(table, device, path, slot=None)` 按[出图](../supports/figures.md)约定绘制像素器件单团簇击中的二维空间分布（`hitmap.png` 与 `.pdf`；传入 `slot` 时为 `hitmap_<位置>.png` 与 `.pdf`：`<位置>` 符合正则 `[a-z0-9]+(?:_[a-z0-9]+)*`——小写字母、数字 `0–9` 及单个内部 `_`，如 `ref1`、`dut1`——时原样保留不加哈希；否则把连续非 `[a-z0-9]` 字符折叠为 `_`、去掉首尾 `_`（为空时取 `slot`），再附原始槽位名 UTF-8 字节的 SHA-256 小写十六进制前 6 位，如 `DUT` 变为 `hitmap_dut_<6位哈希>`、`dut-1` 变为 `hitmap_dut_1_<6位哈希>`）：从事件表 `table` 筛选 `clusters == 1` 的全部事例，以线性横纵坐标 `x [μm]`（范围 `[0, device.l_x]`，共 `device.x_ele_num` 个等宽像素箱）与 `y [μm]`（范围 `[0, device.l_y]`，共 `device.y_ele_num` 个等宽像素箱；落在该范围之外的坐标由 `hist2d` 忽略）绘制二维直方图，采用 `viridis` 色表与连续线性色标 `Clusters`（数值范围按各像素箱计数的最小到最大值自动映射，不设固定上下限或手动截断、使用默认连续刻度）。[事件重建环节](../stages/reconstruction.md)仅在独立像素器件的二维成簇表（`"deposit"`、`"charge"`，或声明 `reconstruction.hits` 的 `"signal"`）且至少存在 1 个单团簇事例时将该图写入节点 `plots/` 目录，不满足时不写图、不报错。
 
-> **规划设计（现行代码尚未实现）**：以下单事例波形特征图 `features_<事例号>`（`draw.py` 的 `draw_features` 及 `reconstruction.plots`）为既有规划设计，现行代码尚未实现，当前配置与 `event_table` 尚无 `plots` / `plot_path` 参数。
+> **规划设计（现行代码尚未实现）**：以下单事例波形特征图 `features_<事例号>`（`draw.py` 的 `draw_features` 及 `reconstruction.plots`）尚未实现，当前配置与 `event_table` 无 `plots` / `plot_path` 参数。
 
 `event_table`（规划设计）有两个必给参数 `plots`（`int`，每个作业最多绘制特征图的事例数，单位为个）和 `plot_path`（`str | Path`，输出图片目录路径，无单位；由[事件重建环节](../stages/reconstruction.md)传入 `reconstruction.plots` 与该节点下的 `plots/` 目录）。当 `plots <= 0` 时不画图，也不使用 `plot_path`；当 `plots > 0` 时，程序为每个作业的前 `plots` 个事例调用 `core/reconstruction/draw.py` 中的 `draw_features`，按该事例存了数字波形的电极逐个绘图，并经 `raser.supports.figures` 在 `plot_path` 下同时存为 `.png`（200 dpi）和 `.pdf` 两份文件：单个存波形电极时文件名为 `features_<事例号>`（`<事例号>` 为 `record.event`，无单位）；有多个存波形电极时每个电极画一张，文件名后接 `_electrode_<编号>`（`<编号>` 为该电极在 `waveforms.electrodes` 中从 `1` 起的序号，无量纲）。
 
@@ -382,7 +382,7 @@ $$(x_p, y_p) = \bigl(x_0+(i_x+0.5)\,p_x,\ y_0+(i_y+0.5)\,p_y\bigr), \qquad (\bar
 
 | 文件名 | 内容 | 单位 |
 | --- | --- | --- |
-| `hitmap.png`, `.pdf`（多位置实验为 `hitmap_<位置>.png`, `.pdf`，含非小写字符时转小写并附 6 位哈希） | 独立像素器件中 `clusters == 1` 事例的 $(\bar{x}_c, \bar{y}_c)$ 二维像素击中计数分布（线性坐标轴、线性色标） | `x [μm]`, `y [μm]`, `Clusters` |
+| `hitmap.png`, `.pdf`（多位置实验为 `hitmap_<位置>.png`, `.pdf`；`<位置>` 不符合 `[a-z0-9]+(?:_[a-z0-9]+)*` 时转为小写下划线并附原始名 UTF-8 SHA-256 前 6 位十六进制） | 独立像素器件中 `clusters == 1` 事例的 $(\bar{x}_c, \bar{y}_c)$ 二维像素击中计数分布（线性坐标轴、线性色标） | `x [μm]`, `y [μm]`, `Clusters` |
 | `features_<事例号>.png`, `.pdf`（或带 `_electrode_<编号>`；规划设计，待实现） | 数字波形的上升沿一段（原极性），标出基线、幅度、阈值线上的 `ToA` 方块和 `reconstruction.fractions` 各比例的 `CFD` 点（`NaN` 不画）；多个存波形电极时每个电极一张，`<编号>` 从 `1` 起 | `Time [ns]`, `Amplitude [mV]` |
 
 `InputWaveform.data` 汇总后由 [统计分析](analysis.md) 的 `WaveformStatistics.draw` 画图：时间分辨高斯拟合图、幅度与电荷朗道拟合图、团簇大小分布图、空间重心误差图及 $\eta$ 校准图。
