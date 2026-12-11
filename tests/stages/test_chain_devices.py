@@ -176,6 +176,8 @@ def test_the_field_of_each_device_is_stamped_as_that_device_sees_it(monkeypatch:
     assert pieces["field.B"].shared.stamp(options, files) == "devB at 200.0"
 
 
+# Deliberate mistake that turns this red: `chain._slot_bounds` returning `()`
+# so `chain.keys_of` and `chain.expand` omit `deposit.<pos>.edep_min/max`.
 def test_the_energy_bound_of_a_slot_is_a_setting_of_the_deposits_of_several_devices() -> None:
     assert "deposit.a1.edep_min" in chain.keys_of(DEVICES) and "deposit.b2.edep_max" in chain.keys_of(DEVICES)
     assert "deposit.a1.edep_min" in chain.expand(DEVICES)[0].keys
@@ -183,6 +185,8 @@ def test_the_energy_bound_of_a_slot_is_a_setting_of_the_deposits_of_several_devi
     assert not any(key.startswith("deposit.A.") for key in chain.keys_of({"A": ("devA", ["a1"])}))
 
 
+# Deliberate mistake that turns this red: `chain._slot_bounds` accepting an
+# unconfigured slot such as `"deposit.C.edep_min"` instead of rejecting it.
 def test_a_slot_the_experiment_does_not_have_is_told_with_its_key(two: dict[str, Any]) -> None:
     config = json.loads((two["root"] / "config.json").read_text())
     config["set"]["deposit.C.edep_min"] = 0.03
@@ -203,6 +207,9 @@ def _deposit_node(two: dict[str, Any], **given: Any) -> str:
     return str(workflow.job_nodes(two["workflow"], record, 0)["deposit"][1])
 
 
+# Deliberate mistake that turns this red: moving `deposit.require`,
+# `deposit.coincidence_window_ns`, and `_slot_bounds` off the `deposit` slice
+# onto a downstream slice so changing them reuses the same deposit node.
 def test_the_logic_and_the_bound_of_a_slot_make_new_deposits(two: dict[str, Any]) -> None:
     nodes = [
         _deposit_node(two),

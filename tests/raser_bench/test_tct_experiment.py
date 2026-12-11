@@ -248,3 +248,31 @@ def test_a_pulse_of_no_energy_records_no_event_and_ends_the_job(
         tct_laser.deposits(kwargs)
 
     assert read_deposits(output(kwargs, "deposit")).events == []
+
+
+def test_tct_deposits_uses_laser_deposits_and_prints_focus_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    node = tmp_path / "deposit"
+    node.mkdir()
+    device = SimpleNamespace(material="Si", l_x=100.0, l_y=100.0, l_z=50.0)
+    monkeypatch.setattr(tct_laser, "signal_device", lambda files, name: device)
+    drawn: list[tuple[str, str]] = []
+    monkeypatch.setattr(LaserInjection, "draw_nocarrier3D", lambda self, path: drawn.append(("3d", str(path))))
+    monkeypatch.setattr(LaserInjection, "draw_nocarrier2D", lambda self, path: drawn.append(("2d", str(path))))
+
+    with open(component_path("laser", "LA01IR_top_Si.json")) as file:
+        laser = {**json.load(file), "pulse_energy": 1e-12, "groups": 32, "pairs_per_group": 1e9}
+    kwargs = {
+        "_files": {"device": {}, "laser": laser},
+        "_node_paths": {"deposit": str(node)},
+        "laser": "LA01IR_top_Si",
+    }
+
+    tct_laser.deposits(kwargs)
+
+    out = capsys.readouterr().out
+    assert "laser LA01IR_top_Si: top, 1064 nm, focus at x, y, z = " in out
+    assert "(fx_rel, fy_rel, fz_rel = " in out
+    assert drawn == [("3d", str(node / "plots")), ("2d", str(node / "plots"))]
+    assert len(read_deposits(output(kwargs, "deposit")).events) == 1

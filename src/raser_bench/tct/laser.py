@@ -7,7 +7,7 @@ Written into the nodes of the job:
 
 from raser.core.current.cal_current import write_laser_deposit_currents
 from raser.core.deposit.deposits import write_deposits
-from raser.core.deposit.laser import LaserInjection
+from raser.core.deposit.laser import laser_deposits
 from raser.lifecycle.slices import Ended
 from raser.stages.current import solved
 from raser.stages.field import signal_device
@@ -22,19 +22,16 @@ def deposits(kwargs):
     event and ends the job here."""
     files = kwargs["_files"]
     my_d = signal_device(files["device"], kwargs.get("det_name"))
-    my_l = LaserInjection(my_d, dict(files["laser"]), kwargs["laser"])
-    print(
-        f"laser {kwargs['laser']}: {my_l.direction}, {my_l.wavelength * 1e3:.0f} nm, "
-        f"focus at x, y, z = {my_l.fx_abs:.6g}, {my_l.fy_abs:.6g}, {my_l.fz_abs:.6g} um "
-        f"(fx_rel, fy_rel, fz_rel = {my_l.fx_rel:.6g}, {my_l.fy_rel:.6g}, {my_l.fz_rel:.6g})"
+    pulse = laser_deposits(
+        my_d,
+        dict(files["laser"]),
+        kwargs["laser"],
+        describe=True,
+        plot_path=plots(kwargs, "deposit"),
     )
-    pulse = my_l.deposits()
     write_deposits(output(kwargs, "deposit"), pulse)
     if not pulse.events:
         raise Ended
-    path = plots(kwargs, "deposit")
-    my_l.draw_nocarrier3D(path)
-    my_l.draw_nocarrier2D(path)
 
 
 def currents(kwargs):

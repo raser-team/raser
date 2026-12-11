@@ -142,6 +142,8 @@ def _recorded(monkeypatch: pytest.MonkeyPatch, kwargs: dict[str, Any], slots: tu
     return seen[0]
 
 
+# Deliberate change: `stages.deposit.deposits` hardcoding `"any"` and `None`
+# instead of forwarding `kwargs["require"]` and `kwargs.get("coincidence_window_ns")`.
 def test_the_logic_and_the_time_window_reach_the_recording(monkeypatch: pytest.MonkeyPatch) -> None:
     args, kwargs = _recorded(
         monkeypatch, {"require": "ref AND dut", "coincidence_window_ns": 2.5}, ("ref", "dut")
@@ -155,6 +157,8 @@ def test_the_logic_and_the_time_window_reach_the_recording(monkeypatch: pytest.M
     assert kwargs["picture"] is None and kwargs["drawn"] == 0
 
 
+# Deliberate change: `stages.deposit._windows` ignoring `deposit.<slot>.edep_min`
+# and `deposit.<slot>.edep_max` and using only `kwargs.get(bound)` for every slot.
 def test_the_energy_window_of_a_slot_replaces_only_its_own_side(monkeypatch: pytest.MonkeyPatch) -> None:
     kwargs = {"require": "any", "edep_min": 0.01, "edep_max": 0.5, "dut.edep_min": 0.03, "ref.edep_max": 0.2}
     args, _ = _recorded(monkeypatch, kwargs, ("ref", "dut"))

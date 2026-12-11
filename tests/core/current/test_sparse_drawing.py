@@ -134,6 +134,10 @@ def test_pixel_cells_preserve_dense_cells_and_sparse_nonzero_input_order() -> No
     sparse = pixel_cells(charge[indices], 2, 3, electrode_indices=indices)
     assert sparse == [(1, 1, -3), (0, 1, 2)]
     assert sorted(sparse) == [cell for cell in dense if cell[2] != 0]
+    with pytest.raises(ValueError, match="charge must be one-dimensional"):
+        pixel_cells([[1.0]], 2, 3)
+    with pytest.raises(IndexError, match="fewer entries"):
+        pixel_cells([1.0], 2, 3)
 
 
 def _check_files(folder: Path, stems) -> None:

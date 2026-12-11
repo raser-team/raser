@@ -8,6 +8,7 @@ Description:  laser.py
 import math
 from collections.abc import Callable
 from numbers import Real
+from pathlib import Path
 from typing import Protocol
 
 import ROOT
@@ -120,9 +121,27 @@ def gaussian_time_pulse(t, fwhm):
     )
 
 
-def laser_deposits(my_d, laser_dic: dict, name: str) -> Deposits:
+def laser_deposits(
+    my_d,
+    laser_dic: dict,
+    name: str,
+    *,
+    describe: bool = False,
+    plot_path: str | Path | None = None,
+) -> Deposits:
     """Return the carrier groups of one laser pulse as event 0."""
-    return LaserInjection(my_d, laser_dic, name).deposits()
+    my_l = LaserInjection(my_d, laser_dic, name)
+    if describe:
+        print(
+            f"laser {name}: {my_l.direction}, {my_l.wavelength * 1e3:.0f} nm, "
+            f"focus at x, y, z = {my_l.fx_abs:.6g}, {my_l.fy_abs:.6g}, {my_l.fz_abs:.6g} um "
+            f"(fx_rel, fy_rel, fz_rel = {my_l.fx_rel:.6g}, {my_l.fy_rel:.6g}, {my_l.fz_rel:.6g})"
+        )
+    pulse = my_l.deposits()
+    if plot_path is not None and pulse.events:
+        my_l.draw_nocarrier3D(plot_path)
+        my_l.draw_nocarrier2D(plot_path)
+    return pulse
 
 
 class _LaserDevice(Protocol):

@@ -65,7 +65,7 @@ def test_a_position_with_a_deposit_drifts_its_own_and_its_readout_reads_its_curr
     )
     monkeypatch.setattr(readout, "pulse_edges", lambda my_d, chain, outputs: [])
     monkeypatch.setattr(readout, "named_chain", lambda name: None)
-    monkeypatch.setattr(readout, "read_currents", lambda path: type("Currents", (), {"dt": 1e-11})())
+    monkeypatch.setattr(readout, "read_currents_dt", lambda path: 1e-11)
     monkeypatch.setattr(readout, "post_window", lambda *args: 0.0)
     monkeypatch.setattr(readout, "write_waveforms", lambda currents, out, *args, **options: read.append((currents, out)))
     node = tmp_path / "node"
