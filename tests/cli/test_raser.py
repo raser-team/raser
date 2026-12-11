@@ -192,8 +192,87 @@ def test_global_test_before_a_command_with_jobs_is_its_dry_run(
         f"  {name:<15}jobs [0, 1]"
         for name in ("deposit", "field", "current", "readout", "digitizer", "trigger", "reconstruction")
     ]
-    assert capsys.readouterr().out.splitlines() == [f"{folder}: jobs [0, 1]", *slices]
+    out = capsys.readouterr().out
+    lines = out.splitlines()
+    assert lines[: 1 + len(slices)] == [f"{folder}: jobs [0, 1]", *slices]
+    # what -t adds: the jobs it would submit, their scripts and submit commands,
+    # given the slices a submission hands them
+    assert out.count("#!/bin/bash") == 2
+    assert out.count("hep_sub ") == 2
+    commands = [line for line in lines if line.startswith("raser ")]
+    assert len(commands) == 2
+    assert all(" --job-slices " in line for line in commands)
     assert sorted(path.name for path in experiment.iterdir()) == ["config.json"]
+
+
+def test_a_test_run_of_a_finished_point_previews_no_job(
+    work_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, signal_config
+) -> None:
+    def run_jobs(prefix, tail, count, *, use_cluster, mem, **kwargs):
+        names = tail[tail.index("--job-slices") + 1].split(",") if "--job-slices" in tail else ["job"]
+        folder = Path(tail[-1])
+        for name in names:
+            for index in range(count):
+                mark = folder / "batch" / f"{name}_{index}.done"
+                mark.parent.mkdir(parents=True, exist_ok=True)
+                mark.write_text("{}")
+
+    monkeypatch.setattr(jobs, "run_indexed_jobs", run_jobs)
+    experiment = work_root / "HPK-Si-PiN" / "signal"
+    signal_config(experiment, "HPK-Si-PiN")
+    run = ["signal", "HPK-Si-PiN", "-s", "2", "--seed", "1"]
+    assert main(["-b", *run]) == 0
+    capsys.readouterr()
+
+    assert main(["-t", "-b", *run]) == 0
+
+    out = capsys.readouterr().out
+    assert f"{experiment / 'runs' / 'default' / 'seed_1'}: jobs []" in out
+    assert "#!/bin/bash" not in out
+    assert "hep_sub " not in out
+
+
+def test_a_test_run_after_the_command_with_its_own_batch_previews_the_submission(
+    work_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, signal_config
+) -> None:
+    monkeypatch.setattr(jobs, "run_indexed_jobs", lambda *args, **kwargs: pytest.fail("submitted"))
+    experiment = work_root / "HPK-Si-PiN" / "signal"
+    signal_config(experiment, "HPK-Si-PiN")
+
+    assert main(["-t", "signal", "HPK-Si-PiN", "-s", "2", "--seed", "1", "-b"]) == 0
+
+    out = capsys.readouterr().out
+    assert out.count("#!/bin/bash") == 2
+    assert out.count("hep_sub ") == 2
+    assert sorted(path.name for path in experiment.iterdir()) == ["config.json"]
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        ["-t", "signal", "HPK-Si-PiN", "-b"],
+        ["-t", "-b", "signal", "HPK-Si-PiN"],
+        ["signal", "HPK-Si-PiN", "--dry-run"],
+    ],
+)
+def test_a_dry_run_with_job_dir_writes_nothing_and_runs_no_job(
+    work_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+    signal_config,
+    flags: list[str],
+) -> None:
+    monkeypatch.setattr(jobs, "run_indexed_jobs", lambda *args, **kwargs: pytest.fail("submitted"))
+    experiment = work_root / "HPK-Si-PiN" / "signal"
+    signal_config(experiment, "HPK-Si-PiN")
+    job_dir = experiment / "runs" / "default" / "seed_1"
+
+    assert main([*flags, "--job-dir", str(job_dir)]) == 0
+
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 1
+    assert str(job_dir) in lines[0] and "dry run" in lines[0]
+    assert [path.relative_to(experiment).as_posix() for path in experiment.rglob("*")] == ["config.json"]
 
 
 def test_inside_an_experiment_folder_the_command_and_device_come_from_its_config(

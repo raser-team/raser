@@ -341,6 +341,9 @@ def execute(workflow, kwargs, register=True):
         kwargs["det_name"] = named
 
     if kwargs.get("job_dir"):
+        if kwargs.get("dry_run"):
+            print(f"{kwargs['job_dir']}: job {kwargs.get('job_index') or 0} dry run; nothing is run")
+            return None
         return _run_job(workflow, kwargs)  # one of the jobs started below
 
     # The experiment: a folder with a config.json, here or at the default place.
@@ -412,9 +415,6 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
             raise _held_list(key)
         if workflow.sections and isinstance(value, list):
             raise ValueError(f"{key}: a list of values is a scan; pass it in overlay['scan'], not overlay['set']")
-        if isinstance(value, dict):
-            continue  # an object of settings, as the field's own of an experiment, names no folder
-        _check_folder_names(key, [value])
     if workflow.sections:
         # what the overlay gives is a setting or a key under a slot; anything else is told now
         for key in sorted(scanned_here | set(fixed_here)):
@@ -460,6 +460,10 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
         label, seed = kwargs["seed_folder"], _seed_of(root, kwargs["seed_folder"])
     elif kwargs["seed"] is None:
         label, seed = _new_label(root), secrets.randbits(31)
+        if not kwargs["dry_run"]:
+            # The seed is what makes the run repeatable: a label that only says
+            # when it started does not give it back.
+            print(f"{root}: no --seed, the master seed of this run is {seed}; pass --seed {seed} to repeat it", flush=True)
     else:
         label, seed = f"seed_{kwargs['seed']}", kwargs["seed"]
     # A command a job on the cluster started again goes on in the generation
@@ -596,6 +600,11 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
         run_again = [piece for k, piece in enumerate(workflow.slices) if k in again]
         todo.append((folder, left, stale, record, run_again, before, names, (shared, options, files)))
     if kwargs["dry_run"]:
+        # -t shows the jobs a cluster submission would start; --dry-run alone plans only.
+        if kwargs["batch"] and kwargs.get("test"):
+            for folder, left, _, _, _, _, names, _ in todo:
+                if left:  # a point with nothing left to run has no job to show
+                    _preview(workflow, {**kwargs, "job_slices": names}, folder, left)
         return None
     if commit.endswith("+dirty"):
         print("warning: the code has uncommitted changes; run.json records this")
@@ -1686,6 +1695,40 @@ def _read_by(workflow, kwargs, given, k, left_out=()) -> dict:
     return {"options": {key: options[key] for key in options if key in mine}, "files": files}
 
 
+def _job_tail(workflow, kwargs, generation) -> list:
+    """The words of the jobs of a seed folder, after the command: what each
+    job runs, in a folder of its own."""
+    tail = workflow.words[1:]
+    if workflow.device and not _is_application(workflow, kwargs):
+        tail.append(kwargs["det_name"])
+    if workflow.command:
+        tail += workflow.command(kwargs)
+    if kwargs.get("job_slices"):
+        tail += ["--job-slices", kwargs["job_slices"]]
+    if generation:
+        tail += ["--generation", generation]
+    return tail
+
+
+def _preview(workflow, kwargs, folder, left) -> None:
+    """What a test run (-t with -b) shows of the jobs `left` of a seed folder:
+    the script, the description and the submit command of each, and submits
+    none of them."""
+    generation = _read(Path(folder) / "run.json").get("generation")
+    destination = "." if _is_application(workflow, kwargs) else workflow.words[0]
+    plan = jobs.plan_indexed_jobs(
+        kwargs["_entry_command_prefix"],
+        [*_job_tail(workflow, kwargs, generation), "--job-dir", str(folder)],
+        len(left),
+        use_cluster=True,
+        mem=kwargs["mem"],
+        destination=destination,
+        indices=left,
+    )
+    for command in plan.commands:
+        scheduler.main(destination, command, kwargs["mem"], is_test=True)
+
+
 def _start(workflow, kwargs, folder, left, alone) -> None:
     """Start the jobs `left` of a seed folder; `alone` when the command has no other point."""
     single = kwargs.get("jobs") is None and not kwargs["batch"]
@@ -1696,19 +1739,12 @@ def _start(workflow, kwargs, folder, left, alone) -> None:
         with _logged(Path(folder) / "batch" / "job_0.log"):
             _run_job(workflow, {**kwargs, "job_dir": str(folder), "generation": generation})  # in this process
         return
-    tail = workflow.words[1:]
-    if workflow.device and not _is_application(workflow, kwargs):
-        tail.append(kwargs["det_name"])
-    if workflow.command:
-        tail += workflow.command(kwargs)
-    if kwargs.get("job_slices"):
-        tail += ["--job-slices", kwargs["job_slices"]]
-    if generation:
-        tail += ["--generation", generation]
+    tail = _job_tail(workflow, kwargs, generation)
     if single:  # one point among several: a process of its own, as on the cluster
         _own_process(workflow, kwargs, [*kwargs["_entry_command_prefix"], *tail, "--job-dir", str(folder)])
         return
     names = kwargs["job_slices"].split(",") if kwargs.get("job_slices") else ["job"]
+    destination = "." if _is_application(workflow, kwargs) else workflow.words[0]
     if kwargs["batch"] and os.environ.get("RASER_SUBMIT_QUEUE"):
         print(
             "the jobs go to the queue the host submits: a job that waits for others is not "
@@ -1720,7 +1756,7 @@ def _start(workflow, kwargs, folder, left, alone) -> None:
         len(left),
         use_cluster=kwargs["batch"],
         mem=kwargs["mem"],
-        destination="." if _is_application(workflow, kwargs) else workflow.words[0],
+        destination=destination,
         indices=left,
         log_folder=None if kwargs["batch"] else Path(folder) / "batch",
         submitted=(lambda index, job: _note_submitted(folder, index, names, job, generation)) if kwargs["batch"] else None,
@@ -2210,6 +2246,11 @@ def publish_latest(root, generation, analysed, pieces=None, side_by_side=True) -
             )
             if states != ["done"] * len(table) or not whole:
                 return False
+        with_analysis = _table_with_analysis(root, generation, table)
+        if with_analysis != table:
+            # The analysis nodes are there: the table of the generation names
+            # them, a node of its own, as it is when a point is analysed.
+            nodes.link(place / "points.json", _table_node(root, with_analysis) / "points.json")
         latest = points / LATEST
         _hold_older_layout(root, os.readlink(latest) if latest.is_symlink() else None)
         before = os.readlink(latest) if latest.is_symlink() else None
@@ -2235,6 +2276,21 @@ def publish_latest(root, generation, analysed, pieces=None, side_by_side=True) -
                 _drop_old_view(old)
     print(f"{latest} -> {generation}")
     return True
+
+
+def _table_with_analysis(root, generation, table) -> dict:
+    """`table`, the points.json of the generation `generation`, with the
+    analysis node of each point that has one: the table names the node of
+    every stage, the analysis of a point too."""
+    place = Path(root) / POINTS / generation
+    rows = {}
+    for name, row in table.items():
+        view = place / name / "analysis"
+        if not view.is_symlink():
+            rows[name] = row
+        else:
+            rows[name] = {**row, "nodes": {**row["nodes"], "analysis": view.resolve().name}}
+    return rows
 
 
 def _hold_older_layout(root, before) -> None:
@@ -2827,16 +2883,16 @@ _FOLDER_TEXT = re.compile(r"[A-Za-z0-9._+-]+")
 def _check_folder_names(key, values) -> None:
     """Refuse values of `key` that cannot name a folder, as an expression,
     and two values that would name the same folder, as beam/muon and
-    other/muon. What is scanned or set is a number or a short name; an
-    expression, as a doping profile, becomes a parameter with a name in its
-    file, and that number is scanned."""
+    other/muon. What is scanned is a number or a short name; an expression,
+    as a doping profile, becomes a parameter with a name in its file, and
+    that number is scanned."""
     seen: dict[str, object] = {}
     for value in values:
         text = _text(value)
         if not _FOLDER_TEXT.fullmatch(text):
             raise ValueError(
                 f"{key} = {value!r}: the folder of this value would be named {text!r}, which "
-                "holds more than letters, digits and ._+-; scan or set a number or a short name, "
+                "holds more than letters, digits and ._+-; scan a number or a short name, "
                 "and give an expression such as a doping profile a parameter with a name in its file"
             )
         if text in seen and seen[text] != value:

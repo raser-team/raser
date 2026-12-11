@@ -211,6 +211,18 @@ def test_options_are_the_config_then_the_command_line(
     assert _options(experiment / "runs" / "default" / "seed_2") == {"gain": 9, "width": 2.0}
 
 
+def test_a_run_without_a_seed_prints_the_master_seed_it_chose(
+    started: list[Any], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _gain_config(tmp_path / "toy")
+    execute(GAIN, _kwargs(gain=None, width=None, seed=None))
+
+    out = capsys.readouterr().out
+    (folder,) = [path.parent for path in (tmp_path / "toy" / "runs" / "default").glob("*/run.json")]
+    seed = _record(folder)["seed"]
+    assert f"the master seed of this run is {seed}; pass --seed {seed} to repeat it" in out
+
+
 # Deliberate mistake that turns this red: write a config.json with empty set when there is none.
 def test_an_experiment_without_a_config_is_refused_with_its_path_and_raser_new(
     started: list[Any], tmp_path: Path
@@ -1287,6 +1299,25 @@ def test_the_points_are_views_of_the_nodes_and_points_json_is_their_table(
             link = latest / point / piece / "0"
             assert os.readlink(link) == f"../../../../nodes/{piece}/{node}"
             assert json.loads((link / "node.json").read_text())["state"] == "done"
+
+
+def test_the_table_of_a_published_run_names_the_analysis_node_of_its_points(tmp_path: Path) -> None:
+    root = tmp_path / "toy"
+    with workflow_module.views_lock(root):
+        generation = workflow_module._new_generation(root, "seed_1")
+    view = root / "points" / generation
+    table = workflow_module._table_node(root, {"default": {"values": {}, "nodes": {}, "measures": {}}})
+    nodes.link(view / "points.json", table / "points.json")
+    analysis = nodes.node_dir(root, "analysis", "0123456789ab")
+    nodes.finish(nodes.start(analysis, "analysis", {"slice": "analysis"}, {}))
+    nodes.link(view / "default" / "analysis", analysis)
+
+    assert workflow_module.publish_latest(root, generation, analysed=True, pieces=[])
+
+    rows = json.loads((root / "points.json").read_text())
+    assert rows == {"default": {"values": {}, "nodes": {"analysis": "0123456789ab"}, "measures": {}}}
+    assert (view / "points.json").resolve() == (workflow_module._table_node(root, rows) / "points.json").resolve()
+    assert (view / "points.json").resolve() != (table / "points.json").resolve()
 
 
 def test_a_command_that_runs_points_of_its_own_leaves_the_table_of_the_experiment(
@@ -2435,19 +2466,23 @@ def test_a_job_of_slices_run_in_this_process_ends_its_log_with_the_slices_it_ran
     assert f"{workflow_module.JOB_ENDED}: deposits" in log
 
 
-@pytest.mark.parametrize("register", [True, False])
-def test_a_value_that_cannot_name_a_folder_is_refused(
-    started: list[Any], register: bool, tmp_path: Path
+def test_a_scanned_value_that_cannot_name_a_folder_is_refused(
+    started: list[Any], tmp_path: Path
 ) -> None:
-    if register:
-        _gain_config(tmp_path / "toy", scan={"gain": ["5*(step(x)-1)"]})
-        extra: dict[str, Any] = {}
-    else:
-        _gain_config(tmp_path / "toy")
-        extra = {"overlay": {"set": {"gain": "5*(step(x)-1)"}}}
+    _gain_config(tmp_path / "toy", scan={"gain": ["5*(step(x)-1)"]})
     with pytest.raises(ValueError, match="holds more than letters, digits and"):
-        execute(GAIN, _kwargs(gain=None, width=None, jobs=2, **extra), register=register)
+        execute(GAIN, _kwargs(gain=None, width=None, jobs=2))
     assert started == []
+
+
+def test_a_value_of_overlay_set_names_no_folder_and_takes_an_expression(
+    started: list[Any], tmp_path: Path
+) -> None:
+    # what a run of another experiment is told to hold, as deposit.require is
+    _gain_config(tmp_path / "toy")
+    execute(GAIN, _kwargs(gain=None, width=None, overlay={"set": {"gain": "5*(step(x)-1)"}}), register=False)
+
+    assert _options(tmp_path / "toy" / "runs" / "default" / "seed_42")["gain"] == "5*(step(x)-1)"
 
 
 def test_two_values_that_would_name_one_folder_are_refused(started: list[Any], tmp_path: Path) -> None:

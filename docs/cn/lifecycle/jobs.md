@@ -74,7 +74,7 @@ warning: <锁文件> cannot be locked here (No locks available): nothing keeps a
 
 ### 集群提交与宿主机提交队列
 
-传入 `-b`（`--batch`）时，主命令把每个待运行作业写成可执行脚本 `<command_name>.job`（权限 `0o755`），交给 `RASER_SCHEDULER` 指定的集群调度器提交；省略 `-s` 时提交作业 `0`。`-b` 写在子命令前作全局选项时可连写为 `-b`、`-bb`、`-bbb` 等，内存档位取 $\max(\text{-mem},\, \text{全局 } \texttt{b} \text{ 的个数})$，实际向调度器申请 $8000 \times \text{档位}\ \text{MB}$ 内存。顶层 `-t`（`--test`）只在与顶层 `-b` 同时给出时生效，只检查并预览提交信息。
+传入 `-b`（`--batch`）时，主命令把每个待运行作业写成可执行脚本 `<command_name>.job`（权限 `0o755`），交给 `RASER_SCHEDULER` 指定的集群调度器提交；省略 `-s` 时提交作业 `0`。`-b` 写在子命令前作全局选项时可连写为 `-b`、`-bb`、`-bbb` 等，内存档位取 $\max(\text{-mem},\, \text{全局 } \texttt{b} \text{ 的个数})$，实际向调度器申请 $8000 \times \text{档位}\ \text{MB}$ 内存。顶层 `-t`（`--test`）在与 `-b` 同时给出时生效（`-b` 写在子命令前作全局选项或写在子命令后都算），只检查并预览提交信息，不写脚本也不提交。
 
 作业脚本与提交文件放在 `<实验>/jobs/`，路径解析见 [公共基础设施（`supports`）](../supports/README.md)。脚本开头先清除登录节点的 X11 环境变量、导出 `RASER_CLUSTER_JOB=1`，并把规划时的命令所在目录 `RASER_CALL_PATH` 和工作区根目录 `RASER_WORK_PATH` 导出成绝对路径（宿主机稍后在别处执行时两者可能都未设置），再从容器绑定变量中滤掉 X11 挂载项。从源码树运行时，脚本先 `cd` 到仓库根目录，再激活 `env/setup_cvmfs.sh <路线名>`（未设 `RASER_ENV_ROUTE` 时执行 `env/setup.sh`）；以 Python 包安装运行时，脚本 `cd` 到提交时的当前工作目录，沿用调度器环境。
 
@@ -244,11 +244,11 @@ not starting raser ...: 8 starts deep
 
 ### 加锁与器件场准备
 
-1. **分流单作业入口**：主命令派发出的单个作业进程直接转入 `_run_job` 运行这个作业。
+1. **分流单作业入口**：主命令派发出的单个作业进程若同时带了 `--dry-run`（或 `-t` 与 `-b`），只打印一行预演说明后直接返回，不加锁、不写文件也不提交；否则直接转入 `_run_job` 运行这个作业。
 2. **加锁（`_lock`）**：打开锁文件后执行 `fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)`：
    - 捕获 `BlockingIOError` 时关闭句柄，抛出 `Running(f"{what} is run by another process now; run the command again when it is done")`。`Running` 继承 `SystemExit`，只输出这一行就退出。
    - 捕获 `OSError` 且 `error.errno` 在 `{ENOLCK, ENOTSUP, EOPNOTSUPP, EINVAL}` 中时，打印 `warning: <path> cannot be locked here (<error.strerror>): nothing keeps another command off it` 并返回 `None`；其他 `OSError` 原样抛出。
-3. **预览返回**：`kwargs["dry_run"]` 为真时，打印规划后直接返回。
+3. **预览返回**：`kwargs["dry_run"]` 为真时，打印规划后直接返回；带 `-t` 时再打印每个还有剩余作业的点对应的候选作业脚本、提交说明和提交命令（预览先于 `_make_shared` 与等待、已提交过滤执行，缺共享场时真实提交会先启动场作业并延后下游作业，且真实提交会按本次运行的新一代写 `--generation`，而预览沿用 `run.json` 里的已有代号），只打印、不写脚本也不提交。
 4. **准备器件场（`_make_shared`）**：
    - 遍历各扫描点要读的器件场，同样输入的只处理一次；
    - 对还没有的器件场调用其求解入口（`-b` 时连同等待它的本实验命令和工作目录一起传入）；若捕获 `Running`，打印 `f"{名字}: {running}"` 并继续，下游扫描点随后进入等待；
@@ -351,7 +351,7 @@ not starting raser ...: 8 starts deep
 | `-b`, `--batch`（子命令选项） | 关 | 无 | 把待运行作业提交到集群；省略 `-s` 时提交作业 `0` |
 | `-b`, `--batch`（顶层全局选项） | `0`（计数） | 档（`8000 MB`） | 写在子命令前，可连写为 `-b`、`-bb`、`-bbb` 等；开启集群提交，内存档位取 $\max(\text{-mem},\, \text{计数})$ |
 | `-mem` | `1` | 档（`8000 MB`） | 每个集群作业申请的内存档位，须为正整数；实际申请 $8000 \times \text{档位}\ \text{MB}$ |
-| `-t`, `--test`（顶层全局选项） | 关 | 无 | 只能写在子命令前，只在与顶层 `-b`/`--batch` 同时给出时生效：只检查并预览提交信息 |
+| `-t`, `--test`（顶层全局选项） | 关 | 无 | 只能写在子命令前，与 `-b`/`--batch` 同时给出时生效（`-b` 写在子命令前后都算）：只检查并预览提交信息，不写脚本也不提交 |
 | `RASER_SCHEDULER` | `"hep_sub"` | 无 | 集群调度器后端：`"hep_sub"`（调用 `hep_sub`/`hep_q`）或 `"condor"`（调用 `condor_submit`/`condor_q`） |
 | `RASER_CONDOR_JOB_FLAVOUR` | `"workday"` | 无 | 只在 `RASER_SCHEDULER=condor` 时生效，写入 `.sub` 的 `+JobFlavour`；允许值为 `"espresso"`、`"microcentury"`、`"longlunch"`、`"workday"`、`"tomorrow"`、`"testmatch"`、`"nextweek"` |
 | `RASER_ENV_ROUTE` | 未设置 | 无 | 只在从源码树提交集群作业时读取：非空（如 `conda`、`ubuntu`、`el9`）则脚本执行 `. env/setup_cvmfs.sh <路线名>`，未设或为空则执行 `. env/setup.sh` |

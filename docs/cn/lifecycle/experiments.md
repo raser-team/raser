@@ -88,7 +88,7 @@ warning: <锁文件路径> cannot be locked here (Operation not supported): noth
 
 ### 种子
 
-一次运行有一个主种子：`--seed <整数>` 给出；不给时以启动时间命名运行目录，并由 `secrets.randbits(31)` 随机选定主种子。带 `--seed` 的运行构成确定性参数树：每个作业的每个环节，它的种子由四项决定：
+一次运行有一个主种子：`--seed <整数>` 给出；不给时以启动时间命名运行目录，并由 `secrets.randbits(31)` 随机选定主种子，同时把选定的主种子打印一行，可用 `--seed <它>` 重跑同一次测量。带 `--seed` 的运行构成确定性参数树：每个作业的每个环节，它的种子由四项决定：
 
 1. 主种子；
 2. 作业号（`0` 至 `-s` 给的作业数减 `1`）；
@@ -155,7 +155,7 @@ $$\text{seed}_{\text{slice}} = 1 + \left(\operatorname{SeedSequence}\!\left(\tex
 
 1. **定位 project 与读取分段 `config.json`**：测试类实验的文件夹是 `<器件 project>/<测试>/`，应用类实验的文件夹就是 `<应用 project>/`，project 按上一节的查找顺序定（如 `work/HPK-Si-PiN/signal/`、`examples/HPK-Si-PiN/signal/`、`work/bmos/`）。以只读方式读取实验根目录下的 `config.json`（含 `field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis` 八段），普通命令不改写它。实验根目录下没有 `config.json` 时抛 `FileNotFoundError`，信息里给出它的路径和 `raser new --from <示例> <路径>`，不新建文件。例外是只写器件名的 `raser field <器件>`（见[场求解环节](../stages/field.md)）：它的 `field/config.json` 不存在（不是空的 `{}`，也不是断开的软链接；这两种照样报上面的错，文件不动）时，命令以 `field.mode` 为 `"full"`、`field.irradiation_flux` 为 `null` 为设置，在持有配置锁、占住要写的点文件夹之后按八段写出这份 `config.json`（同 `examples/HPK-Si-PiN/field/config.json`），`--dry-run` 只打印、不写；锁内重读到别的进程已写出的配置时照用不改。为别的实验补算共享场时不读场的 `config.json`：它不存在时写出与上面相同的这份，已有的（含空的 `{}` 和断开的软链接）不读也不改。可扫描环节段里的单值是该设置的固定取值，列表是该设置的扫描取值；非扫描分析段里的列表是该参数自身的取值；同一地址不能既是单值又是列表。展开扫描点之前，实验类声明了按设置选环节时（目前只有链实验的 `reconstruction.hits`，见[仿真链与环节入口](../stages/README.md#跑整链的实验类)），按 `config.json` 的设置定一次这次运行跑哪些环节。
 2. **展开扫描点并计算各环节节点号**：对扫描轴取值的笛卡尔积逐组合生成扫描点，按本环节用到的设置值、组件文件（project 自有器件文件或 `raser/components/` 下对应环节组件）中用到的部分、上游各节点号及种子（由主种子、作业号、走到本环节为止实际读过的扫描参数及环节名经 `numpy.random.SeedSequence` 在参数树上派生）计算各环节节点号，把参数表写进 `nodes/table/<节点号>/` 并新建一代视图 `points/<代>/`，链接已有的 `<点名>/<环节>/<作业号>`；`run.json` 同时以 `job_seeds` 记录各作业/各环节实际使用的明文整数种子。
-3. **比对节点指纹与代码版本 `_commit()`**：获取当前代码版本标识 `_commit()`（当 `REPO_ROOT is None` 时取 `f"raser {raser.__version__}"`；否则在 `REPO_ROOT` 下执行 `git rev-parse HEAD` 与 `git status --short`，工作树干净时取提交哈希，有未提交改动时附加 `"+dirty"`；源码树不是 git 仓库（例如从压缩包解出来的）时拿不到提交号，同样取 `f"raser {raser.__version__}"`）。若目标节点 `nodes/<环节>/<节点号>/`（或 `<器件 project>/field/nodes/<节点号>/`）已存在，直接复用该节点；若其 `node.json` 记录的代码版本与当前 `_commit()` 不一致，打印提示后照常复用。若 `--dry-run` 为真，打印各扫描点、环节和作业规划后直接返回。
+3. **比对节点指纹与代码版本 `_commit()`**：获取当前代码版本标识 `_commit()`（当 `REPO_ROOT is None` 时取 `f"raser {raser.__version__}"`；否则在 `REPO_ROOT` 下执行 `git rev-parse HEAD` 与 `git status --short`，工作树干净时取提交哈希，有未提交改动时附加 `"+dirty"`；源码树不是 git 仓库（例如从压缩包解出来的）时拿不到提交号，同样取 `f"raser {raser.__version__}"`）。若目标节点 `nodes/<环节>/<节点号>/`（或 `<器件 project>/field/nodes/<节点号>/`）已存在，直接复用该节点；若其 `node.json` 记录的代码版本与当前 `_commit()` 不一致，打印提示后照常复用。若 `--dry-run` 为真，打印各扫描点、环节和作业规划后直接返回；随 `-t` 给出时，再按 `-b` 的作业打印各作业的脚本、提交说明和提交命令，只打印、不提交。
 4. **节点加锁、`.part` 写入与启动本地或集群作业**：对待计算的每个节点调用 `_lock` 以追加模式打开锁文件并执行 `fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)`（捕获 `BlockingIOError` 时关闭句柄并抛出 `Running`；捕获 `errno` 属于 `(errno.ENOLCK, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EINVAL)` 的 `OSError` 时打印警告并返回 `None`）。计算期间节点带 `.part` 后缀，写出数据文件与 `node.json` 后原子改名为正式节点目录。本地与集群作业按以下规则启动（详见 [作业、日志、锁、断点续跑与集群提交](jobs.md)）：
    - 单扫描点且省略 `-s`、不加 `-b`：在当前进程经 `_logged` 将 Python 标准输出与标准错误同步写入日志并直接执行 `_run_job`；
    - 多扫描点且省略 `-s`、不加 `-b`：调用 `_own_process` 为每个扫描点启动独立子进程 `jobs._run_local_job`；
@@ -212,7 +212,7 @@ $$\text{seed}_{\text{slice}} = 1 + \left(\operatorname{SeedSequence}\!\left(\tex
 | `--version`（顶层位置） | 无 | 无 | 打印当前 `raser` 版本号并退出 |
 | `-h`, `--help` | 无 | 无 | 打印顶层或子命令的帮助信息并退出 |
 | `-b`, `--batch`（顶层位置） | `0` | 档（`8000 MB`/档） | 可连写累计计数（如 `-b`、`-bb`、`-bbb`）；计数非 `0` 时开启集群提交，并将内存档位更新为 `max(-mem, b 的个数)` |
-| `-t`, `--test`（顶层位置） | `False` | 无 | 只在与顶层 `-b` 联用时生效：将 `dry_run` 设为 `True`，只检查并预览提交信息 |
+| `-t`, `--test`（顶层位置） | `False` | 无 | 与 `-b` 联用时生效（`-b` 写在子命令前后都算）：将 `dry_run` 设为 `True`，只检查并预览提交信息 |
 | `raser new --from <示例> <路径>` | 无（必选参数） | 无 | 将 `examples/<示例>` 整个复制为 `<路径>` 下的新 project，带完整 `config.json`，之后与示例各自独立 |
 | `-s`, `--jobs <整数>` | `None`（按 `1` 处理） | 个 | 指定每个扫描点并行运行的作业数，作业号为 `0` 至 `<整数>-1` |
 | `--seed <整数>` | `None`（启动时间命名目录，`secrets.randbits(31)` 选主种子） | 无 | 指定整数随机种子，按参数树确定性派生各作业与各环节的子种子并使结果可重复 |
@@ -224,7 +224,7 @@ $$\text{seed}_{\text{slice}} = 1 + \left(\operatorname{SeedSequence}\!\left(\tex
 ### 读写的文件与目录
 
 - **`<实验文件夹>/config.json`**：实验分段配置文件，按 `field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis` 八个环节分段记录完整设置；可扫描环节段里键写单值是固定取值，写列表是扫描取值；普通命令只读这个文件，不改写它。
-- **`<实验文件夹>/nodes/table/<节点号>/points.json`**：参数表 JSON 文件，每次运行时由程序从 `config.json` 算出，一行一个这次要的扫描点（多器件时是各器件取值的每种组合），记录各扫描轴的取值以及每个环节所用的节点号；`raser status` 不读它，而是按 `config.json` 和 `runs/` 数作业。
+- **`<实验文件夹>/nodes/table/<节点号>/points.json`**：参数表 JSON 文件，每次运行时由程序从 `config.json` 算出，一行一个这次要的扫描点（多器件时是各器件取值的每种组合），记录各扫描轴的取值以及每个环节所用的节点号；点做完 `analysis` 后，这一代发布时表里该点还记下它的 `analysis` 节点号，表因此改写成新节点、`points/<代>/points.json` 改链到它；`raser status` 不读它，而是按 `config.json` 和 `runs/` 数作业。
 - **`<实验文件夹>/nodes/<环节>/<节点号>/` 与 `<器件 project>/field/nodes/<节点号>/`**：按输入指纹命名的节点目录（写到一半时带 `.part` 后缀，写完后改为正式名字，每个节点单独加锁），存放该环节写出的数据文件（如 HDF5 文件与本环节图像，具体格式见 [仿真链与环节入口（`stages`）](../stages/README.md) 与 `docs/cn/core/` 各页）以及一份 `node.json`。`node.json` 原样记录决定节点指纹的四项输入（本环节用到的设置值、组件文件中用到的部分、上游各节点号、本环节的实际整数种子 `inputs.seed`），并在 `job` 下明文记下作业号 `index`、主种子 `master_seed`、实际使用的整数种子 `seed` 及运行标签 `run`，另记代码版本和运行状态。
 - **`<实验文件夹>/points/<代>/<点名>/<环节>/<作业号>`**：扫描点视图软链接，`<点名>` 按扫描轴取值命名（如 `voltage_100`）；`deposit` 到 `reconstruction` 每个作业一个，指向 `../../../../nodes/<环节>/<节点号>`；`<点名>/field` 指向 `../../../../field/nodes/<节点号>`，`<点名>/analysis` 指向 `../../../nodes/analysis/<节点号>`。同一代里的 `points.json` 指向 `../../nodes/table/<节点号>/points.json`。
 - **`<实验文件夹>/points/latest`、`<实验文件夹>/points/.<种子标签>`、`<实验文件夹>/points.json`、`<实验文件夹>/analysis`**：分别指向最近一次完整运行的那一代、种子标签当前的那一代、`points/latest/points.json` 和 `points/latest/analysis` 的软链接。不给 `--seed` 的一代被 `points/latest` 换下时删掉；从未成为 `points/latest`（没跑完或失败）的留着。发布时只有改指 `points/latest` 这一步改变读到的内容：`points.json`、`analysis` 两个固定链接在这之前就建好（旧版布局的表先复制进旧的那一代再换成链接），旧的那一代也在这之前失去 `points/.<种子标签>`，所以之后哪一步出错都不会让它再被发布。改指之后的清理出错时（如新的一代没有并排的 `analysis`，删 `<实验文件夹>/analysis` 时遇到 `EIO`），命令报错退出，但新的一代已发布、旧的一代已退役，读到的只有新一代的内容，不混读旧数据；`analysis` 这时可能留成读不到东西的悬空链接，下一次发布照常删掉它或让它指向有内容的 `analysis`。
