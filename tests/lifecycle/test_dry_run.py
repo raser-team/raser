@@ -32,11 +32,11 @@ def test_dry_run_names_the_seed_folder_of_every_point_and_writes_nothing(
 
     slices = [f"  {name:<15}jobs [0, 1]" for name in ("field", "current", "readout", "digitizer", "trigger", "reconstruction")]
     assert lines == [
-        f"{experiment / 'seed_42'}: jobs [0, 1]",
+        f"{experiment / 'runs' / 'default' / 'seed_42'}: jobs [0, 1]",
         f"  {'deposit':<12}jobs [0, 1]",
-        f"{experiment / 'voltage_200' / 'seed_42'}: jobs [0, 1]",
+        f"{experiment / 'runs' / 'voltage_200' / 'seed_42'}: jobs [0, 1]",
         *slices,
-        f"{experiment / 'voltage_300' / 'seed_42'}: jobs [0, 1]",
+        f"{experiment / 'runs' / 'voltage_300' / 'seed_42'}: jobs [0, 1]",
         *slices,
     ]
     assert sorted(path.name for path in experiment.iterdir()) == ["config.json"]
@@ -66,11 +66,11 @@ def test_tct_dry_run_names_the_point_folders_under_the_tct_experiment(
     # the laser pulse reads no field: one deposit for both voltages
     slices = [f"  {name:<15}jobs [0]" for name in ("field", "current", "readout", "digitizer", "trigger", "reconstruction")]
     assert lines == [
-        f"{experiment / 'seed_42'}: jobs [0]",
+        f"{experiment / 'runs' / 'default' / 'seed_42'}: jobs [0]",
         f"  {'deposit':<12}jobs [0]",
-        f"{experiment / 'voltage_200' / 'seed_42'}: jobs [0]",
+        f"{experiment / 'runs' / 'voltage_200' / 'seed_42'}: jobs [0]",
         *slices,
-        f"{experiment / 'voltage_300' / 'seed_42'}: jobs [0]",
+        f"{experiment / 'runs' / 'voltage_300' / 'seed_42'}: jobs [0]",
         *slices,
     ]
     assert sorted(path.name for path in experiment.iterdir()) == ["config.json"]

@@ -33,7 +33,11 @@ def experiment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, signal_config) -
     monkeypatch.setattr("raser.core.seeding.seed_generators", lambda seed: None)
     # the job of each point runs here, not in a process of its own
     monkeypatch.setattr(
-        workflow, "_own_process", lambda flow, kwargs, words: workflow._run_job(flow, {**kwargs, "job_dir": words[-1]})
+        workflow,
+        "_own_process",
+        lambda flow, kwargs, words: workflow._run_job(
+            flow, {**kwargs, "job_dir": words[-1], "generation": words[words.index("--generation") + 1]}
+        ),
     )
     ran: list[str] = []
     seeds: list[tuple[str, str, int]] = []  # slice, point folder, the seed it ran with
@@ -70,7 +74,7 @@ def _kwargs(**given: Any) -> dict[str, Any]:
 
 
 def _held_in(root: Path, point: str) -> dict[str, str]:
-    return json.loads((root / point / "seed_1" / "run.json").read_text())["held_in"]
+    return json.loads((root / "runs" / point / "seed_1" / "run.json").read_text())["held_in"]
 
 
 def test_a_field_solved_again_runs_what_reads_it_again_and_keeps_the_deposits(experiment: dict[str, Any]) -> None:
@@ -141,7 +145,7 @@ def test_another_digitizer_runs_the_digitizer_and_what_follows_it_alone(
     execute(experiment["workflow"], _kwargs())
 
     assert experiment["ran"] == ["digitizer", "trigger", "reconstruction"]
-    files = json.loads((experiment["root"] / "seed_1" / "run.json").read_text())["files"]
+    files = json.loads((experiment["root"] / "runs" / "default" / "seed_1" / "run.json").read_text())["files"]
     # the file of the digitizer is read for the run; trigger.device is null and names none
     assert files["digitizer"]["bits"] == 14 and "trigger" not in files
 
@@ -201,7 +205,7 @@ def test_a_scanned_bias_shares_upstream_deposits_and_branches_downstream_slices_
     drawn_current = {point: seed for name, point, seed in experiment["seeds"] if name == "current"}
     assert len(drawn_deposit) == 1
     assert drawn_current["voltage_100"] != drawn_current["voltage_300"]
-    record_100 = json.loads((experiment["root"] / "voltage_100" / "seed_1" / "run.json").read_text())
+    record_100 = json.loads((experiment["root"] / "runs" / "voltage_100" / "seed_1" / "run.json").read_text())
     assert "same_seeds" not in record_100 and "measured" not in record_100
     assert record_100["job_seeds"]["0"]["deposit"] == drawn_deposit[0] == nodes.slice_seed(1, 0, "deposit", {})
     assert record_100["job_seeds"]["0"]["current"] == drawn_current["voltage_100"] == nodes.slice_seed(
@@ -522,7 +526,7 @@ def test_a_field_solved_first_for_a_point_is_the_one_that_point_takes(
     folder = field.ready(options, files)
     assert folder is not None
     # The run of the field is in a folder of its own, of the device of the point.
-    (run,) = (tmp_path / "field").glob("shared_*/run.json")
+    (run,) = (tmp_path / "field" / "runs").glob("shared_*/run.json")
     record = json.loads(run.read_text())
     assert record["files"]["device"] == device
     assert record["files"]["device"]["temperature"] == 300.0
@@ -590,7 +594,7 @@ def test_field_batch_run_without_slices_writes_no_command_or_cwd(
 
     execute(field.WORKFLOW, field_kwargs, register=False)
 
-    (run,) = (tmp_path / "field").glob("shared_*/run.json")
+    (run,) = (tmp_path / "field" / "runs").glob("shared_*/run.json")
     record = json.loads(run.read_text())
     assert "command" not in record and "cwd" not in record
 
@@ -708,7 +712,7 @@ def test_two_fields_an_experiment_solves_first_are_run_in_folders_of_their_own(
     folders = [Path(words[words.index("--job-dir") + 1]) for words in sent]
     assert len(set(folders)) == 2
     field_root = work / config["device"] / "field"
-    assert {folder.parent for folder in folders} == {field_root}
+    assert {folder.parent for folder in folders} == {field_root / "runs"}
     own = [
         workflow.flat(field.WORKFLOW, json.loads((folder / "run.json").read_text())["options"], "field")["own"]
         for folder in folders

@@ -22,6 +22,14 @@ from raser.stages import field
 from raser_bench.signal import WORKFLOW
 
 
+def _part_of(path: str) -> str | None:
+    """The node a writer's part <node>.<process>_<random>.part is of; None
+    for a path that is no part."""
+    if not path.endswith(".part"):
+        return None
+    return path.removesuffix(".part").rsplit(".", 1)[0]
+
+
 def _device(acceptors: str | None = None) -> dict[str, Any]:
     device = device_json("HPK-Si-PiN")
     device["bias"]["voltage"] = 200.0
@@ -152,7 +160,7 @@ def test_the_first_solve_builds_the_device_once_to_name_the_node_the_second_find
     field.solve(parsed)
 
     assert solved["reads"] == [200.0]
-    assert solved["parts"] == [str(folder) + ".part"]
+    assert [_part_of(path) for path in solved["parts"]] == [str(folder)]
     assert solved["had_node_json"] == [True]
     assert nodes.read(folder)["state"] == "done"
     assert not list((project / "field" / "nodes").glob("*.part"))
@@ -160,7 +168,8 @@ def test_the_first_solve_builds_the_device_once_to_name_the_node_the_second_find
     field.solve(parsed)
 
     assert solved["reads"] == [200.0]
-    assert solved["parts"] == [str(folder) + ".part", str(folder)]
+    assert [_part_of(path) for path in solved["parts"]] == [str(folder), None]
+    assert solved["parts"][1] == str(folder)
 
 
 # Deliberate change: solve reusing an existing field node without calling
@@ -528,7 +537,7 @@ def test_an_imported_field_is_named_by_the_bias_of_its_file_and_is_imported_once
     field.solve(_parsed(device, "-ext", str(tdr)))
 
     assert nodes.read(node)["inputs"]["settings"]["voltage"] == -210
-    assert solved["parts"] == [str(node) + ".part"]
+    assert [_part_of(path) for path in solved["parts"]] == [str(node)]
 
 
 def _slab_from_tdr(_tdr: str, converted: str) -> str:
@@ -717,7 +726,11 @@ def test_the_view_of_an_experiment_links_the_field_node_of_each_point_and_names_
     monkeypatch.setattr(workflow, "device_json", lambda name: {"det_name": name, "bias": {"voltage": 200.0}})
     monkeypatch.setattr("raser.core.seeding.seed_generators", lambda seed: None)
     monkeypatch.setattr(
-        workflow, "_own_process", lambda flow, kwargs, words: workflow._run_job(flow, {**kwargs, "job_dir": words[-1]})
+        workflow,
+        "_own_process",
+        lambda flow, kwargs, words: workflow._run_job(
+            flow, {**kwargs, "job_dir": words[-1], "generation": words[words.index("--generation") + 1]}
+        ),
     )
     fields = {}
     for voltage in (100, 300):
@@ -741,7 +754,7 @@ def test_the_view_of_an_experiment_links_the_field_node_of_each_point_and_names_
     table = json.loads((root / "points.json").read_text())
     for voltage in (100, 300):
         point = f"voltage_{voltage}"
-        assert (root / "points" / point / "field").resolve() == fields[voltage].resolve()
+        assert (root / "points" / "latest" / point / "field").resolve() == fields[voltage].resolve()
         assert table[point]["nodes"]["field"] == fields[voltage].name
 
 

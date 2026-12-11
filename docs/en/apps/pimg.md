@@ -93,7 +93,7 @@ The main configuration keys a user can set are listed below. "Example value" is 
 
 ## Output
 
-Results are stored under `work/pimg/` (see [Architecture Overview](../architecture.md#results) for the storage layout): per-stage nodes are stored by input fingerprint under `work/pimg/nodes/<stage>/<node>/` (each carrying a `node.json`; one node per job from `deposit` through `reconstruction`, and one node per scan point for `analysis`), symlink views named by scan point are placed at `work/pimg/points/<point>/<stage>/<job>` (`points/<point>/analysis` is a single symlink), and the parameter table is written to `work/pimg/points.json`. The analysis node is named by the jobs of the scan point together with the two settings of the `analysis` section; another bin width or number of pictures is another node.
+Results are stored under `work/pimg/` (see [Architecture Overview](../architecture.md#results) for the storage layout): per-stage nodes are stored by input fingerprint under `work/pimg/nodes/<stage>/<node>/` (each carrying a `node.json`; one node per job from `deposit` through `reconstruction`, and one node per scan point for `analysis`), symlink views named by scan point are placed at `work/pimg/points/latest/<point>/<stage>/<job>` (`points/latest/<point>/analysis` is a single symlink), and the parameter table is written to `work/pimg/points.json`. The analysis node is named by the jobs of the scan point together with the two settings of the `analysis` section; another bin width or number of pictures is another node. `pimg` writes no summary across scan points, so there is no `across` node and no `work/pimg/analysis`; once every point of the run has its analysis node, `points/latest` is switched to this generation.
 
 The output data files and images:
 

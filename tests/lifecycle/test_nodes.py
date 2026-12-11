@@ -117,10 +117,38 @@ def test_what_an_interrupted_writing_left_is_not_in_the_node_written_after_it(
     (nodes.start(folder, "deposit", inputs, {}) / "half.h5").write_text("half")
 
     assert nodes.found(folder, inputs) is None
-    whole = nodes.finish(nodes.start(folder, "deposit", inputs, {}), "ended")
+    held = nodes.lock(folder)
+    whole = nodes.finish(nodes.start(folder, "deposit", inputs, {}, held), "ended")
+    held.close()
 
     assert sorted(path.name for path in whole.iterdir()) == ["node.json"]
     assert nodes.read(whole)["state"] == "ended"
+    assert sorted(path.name for path in whole.parent.iterdir() if path.is_dir()) == [folder.name]
+
+
+def test_two_writers_without_a_lock_each_write_a_whole_part_and_the_node_is_the_first_whole_one(
+    tmp_path: Path,
+) -> None:
+    """On a file system that cannot lock, two writers of the same inputs
+    interleave: neither removes the part of the other, the first to finish
+    names the node, and the second takes it and leaves no part behind."""
+    inputs = {"slice": "across", "points": [["a", {}, "0123456789ab"]]}
+    folder = nodes.node_dir(tmp_path, "across", nodes.node_of(inputs))
+    first = nodes.start(folder, "across", inputs, {})
+    (first / "points.json").write_text("[]")
+    second = nodes.start(folder, "across", inputs, {})
+    assert first != second and (first / "points.json").is_file()
+    (second / "points.json").write_text("[]")
+    (second / "trend.png").write_bytes(b"second")
+    assert nodes.finish(second) == folder
+    (first / "trend.png").write_bytes(b"first")
+
+    assert nodes.finish(first) == folder
+
+    assert nodes.found(folder, inputs)["state"] == "done"
+    assert sorted(path.name for path in folder.iterdir()) == ["node.json", "points.json", "trend.png"]
+    assert (folder / "trend.png").read_bytes() == b"second"
+    assert [path.name for path in folder.parent.iterdir()] == [folder.name]
 
 
 def test_a_node_that_read_other_inputs_under_the_same_name_is_refused(
@@ -162,45 +190,28 @@ def test_a_second_process_does_not_write_a_node_that_is_being_written(
 def test_the_view_of_a_point_links_each_job_to_its_node_and_follows_a_new_one(
     tmp_path: Path,
 ) -> None:
-    first = nodes.finish(
-        nodes.start(
-            nodes.node_dir(tmp_path, "deposit", "a" * 12), "deposit", {"seed": 1}, {}
-        )
-    )
-    other = nodes.finish(
-        nodes.start(
-            nodes.node_dir(tmp_path, "deposit", "b" * 12), "deposit", {"seed": 2}, {}
-        )
-    )
-    field = nodes.finish(
-        nodes.start(
-            tmp_path.parent / "field" / ("c" * 12), "field", {"voltage": 100}, {}
-        )
-    )
+    experiment = tmp_path / "dev" / "signal"
+    first = nodes.finish(nodes.start(nodes.node_dir(experiment, "deposit", "a" * 12), "deposit", {"seed": 1}, {}))
+    other = nodes.finish(nodes.start(nodes.node_dir(experiment, "deposit", "b" * 12), "deposit", {"seed": 2}, {}))
+    field = nodes.finish(nodes.start(tmp_path / "dev" / "field" / "nodes" / ("c" * 12), "field", {"voltage": 100}, {}))
+    view = experiment / "points" / ".seed_1.20261210_120000_abcdef" / "voltage_100"
 
-    nodes.link_view(tmp_path, "voltage_100", "deposit", first, job=0)
-    link = nodes.link_view(tmp_path, "voltage_100", "deposit", first, job=1)
-    nodes.link_view(tmp_path, "voltage_100", "deposit", other, job=1)
-    nodes.link_view(tmp_path, "voltage_100", "field", field)
+    nodes.link(view / "deposit" / "0", first)
+    nodes.link(view / "deposit" / "1", first)
+    nodes.link(view / "deposit" / "1", other)  # a link that was there follows the new node
+    nodes.link(view / "field", field)
+    nodes.link(view.parent / "points.json", first / "node.json")  # a file in a node
 
-    view = tmp_path / "points" / "voltage_100"
-    assert (view / "deposit" / "0").resolve() == first.resolve()
-    assert link == view / "deposit" / "1" and link.resolve() == other.resolve()
-    assert not os.path.isabs(os.readlink(link))
-    assert (view / "field").is_symlink() and (
-        view / "field"
-    ).resolve() == field.resolve()
+    assert os.readlink(view / "deposit" / "0") == "../../../../nodes/deposit/" + "a" * 12
+    assert os.readlink(view / "deposit" / "1") == "../../../../nodes/deposit/" + "b" * 12
+    assert os.readlink(view / "field") == "../../../../field/nodes/" + "c" * 12
+    assert (view / "field").resolve() == field.resolve()
+    assert (view.parent / "points.json").resolve() == (first / "node.json").resolve()
     with pytest.raises(FileNotFoundError, match="no node to link"):
-        nodes.link_view(
-            tmp_path,
-            "voltage_100",
-            "deposit",
-            tmp_path / "nodes" / "deposit" / "missing",
-            job=2,
-        )
+        nodes.link(view / "deposit" / "2", experiment / "nodes" / "deposit" / "missing")
     (view / "current").mkdir()
     with pytest.raises(FileExistsError, match="holds only links"):
-        nodes.link_view(tmp_path, "voltage_100", "current", first)
+        nodes.link(view / "current", first)
 
 
 def test_the_table_of_points_holds_the_values_and_the_nodes_of_every_job(

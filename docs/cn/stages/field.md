@@ -1,6 +1,6 @@
 # 场求解环节（`stages/field`）
 
-本环节由命令 `raser field [路径]`（短别名 `raser fld`，详见[命令行接口（`raser`）](../cli.md)）驱动，也在[仿真链与环节入口（`stages`）](README.md)的八环节仿真链（`field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis`）中与[能量沉积环节（`stages/deposit`）](deposit.md)同处最前端。本环节调度 DEVSIM 求解（或从 Sentaurus TDR 文件导入）器件在给定偏压与辐照注量下的电势、电场、载流子浓度、俘获率、导电区标志、读出电极权重场、IV/CV/噪声曲线，以及标上数值的器件参数电路图（结电容、耦合电容、未耗尽层），也支持通过 `raser field --draw <器件>` 不求解、只画出该器件的网格和网格节点上的掺杂。算出的场作为器件资产，按输入指纹存放在各实验共用的场节点 `work/<器件>/field/nodes/<节点号>/`（就地运行示例时为 `examples/<器件>/field/nodes/<节点号>/`）下，由实验的 `points.json` 参数表记录节点号并通过 `points/<点名>/field` 软链接视图引用（结果布局见[架构总纲](../architecture.md#结果)）。它向[载流子输运与感应电流环节（`stages/current`）](current.md)交付电场、权重场、导电区与俘获率以漂移载流子，向[电子学读出环节（`stages/readout`）](readout.md)交付器件参数电路图及结电容、条间互容和未耗尽层参数以组装器件等效电路；场节点号变化时，上述下游环节以及[数字化环节（`stages/digitizer`）](digitizer.md)、[触发环节（`stages/trigger`）](trigger.md)、[事件重建环节（`stages/reconstruction`）](reconstruction.md)和[统计分析环节（`stages/analysis`）](analysis.md)随之算出新节点。
+本环节由命令 `raser field [路径]`（短别名 `raser fld`，详见[命令行接口（`raser`）](../cli.md)）驱动，也在[仿真链与环节入口（`stages`）](README.md)的八环节仿真链（`field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis`）中与[能量沉积环节（`stages/deposit`）](deposit.md)同处最前端。本环节调度 DEVSIM 求解（或从 Sentaurus TDR 文件导入）器件在给定偏压与辐照注量下的电势、电场、载流子浓度、俘获率、导电区标志、读出电极权重场、IV/CV/噪声曲线，以及标上数值的器件参数电路图（结电容、耦合电容、未耗尽层），也支持通过 `raser field --draw <器件>` 不求解、只画出该器件的网格和网格节点上的掺杂。算出的场作为器件资产，按输入指纹存放在各实验共用的场节点 `work/<器件>/field/nodes/<节点号>/`（就地运行示例时为 `examples/<器件>/field/nodes/<节点号>/`）下，由实验的 `points.json` 参数表记录节点号并通过 `points/latest/<点名>/field` 软链接视图引用（结果布局见[架构总纲](../architecture.md#结果)）。它向[载流子输运与感应电流环节（`stages/current`）](current.md)交付电场、权重场、导电区与俘获率以漂移载流子，向[电子学读出环节（`stages/readout`）](readout.md)交付器件参数电路图及结电容、条间互容和未耗尽层参数以组装器件等效电路；场节点号变化时，上述下游环节以及[数字化环节（`stages/digitizer`）](digitizer.md)、[触发环节（`stages/trigger`）](trigger.md)、[事件重建环节（`stages/reconstruction`）](reconstruction.md)和[统计分析环节（`stages/analysis`）](analysis.md)随之算出新节点。
 
 ## 行为
 
@@ -106,7 +106,7 @@ RuntimeError: field was made in this process and is still not ready for a point 
 
 原因：刚跑完的场求解结果里缺少当前扫描点所需的偏压或资产。检查场求解日志与节点记录查明缺少什么。
 
-共享场节点就绪后，实验把该扫描点对应的 `field` 节点号记入 `points.json`，并将视图软链接 `points/<点名>/field` 指向 `work/<器件>/field/nodes/<节点号>/`。作业执行 `field` 环节校验时再次确认该场节点就绪；若未找到满足当前偏压与辐照注量的就绪场，作业报错中止：
+共享场节点就绪后，实验把该扫描点对应的 `field` 节点号记入这次运行的参数表，并将这一代视图里的软链接 `<点名>/field` 指向 `work/<器件>/field/nodes/<节点号>/`。作业执行 `field` 环节校验时再次确认该场节点就绪；若未找到满足当前偏压与辐照注量的就绪场，作业报错中止：
 
 ```text
 FileNotFoundError: no field of <det_name> ready for this run: solve it with `raser field <det_name>`
@@ -132,7 +132,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 - 场节点的 `node.json` 记下输入（`field` 环节设置值与读取的器件部分）、代码版本与运行状态。
 - 两个节点合起来写出的文件有体区场 `.pkl`（`Potential`、`Electrons`、`Holes`、`TrappingRate_n`、`TrappingRate_p`、`Conductive` 及 `NetDoping_0V.pkl`）、`0V`/`100.0V`/`200.0V` 的 `.devsim` 与 `.dd` 归档、`HPK-Si-PiN.dat`、`0.0V`/`100.0V`/`200.0V.undepleted.json`（`100.0 V` 与 `200.0 V` 均已全耗尽，`undepleted_width_um` 与 `specific_resistance_ohm_cm2` 均为 `0.0`，`specific_capacitance_pF` 为 `null`）、`weightingfield/top/Potential_100V.pkl`、`Potential_200V.pkl` 和 `plots/` 里对应的权重场图，以及标上结电容、耦合电容与未耗尽层数值的器件参数电路图资产。
 - 曲线数据为 `simIV0to100.0.root`、`simIV0to200.0.root`、`simCV0to100.0.root`、`simCV0to200.0.root`；一维分布图都在 `plots/` 里，各有 `.png` 与 `.pdf`：`iv`、`cv`、`doping`，以及 `electric_field_0V`、`electric_field_100V`、`electric_field_200V`、`potential_0V`、`potential_100V`、`potential_200V`、`weighting_potential_top_100V`、`weighting_potential_top_200V`、`weighting_field_top_100V`、`weighting_field_top_200V`（未加辐照，不画俘获率图）。
-- 实验在 `points.json` 中为 `voltage_100` 和 `voltage_200` 两个扫描点记下各自的 `field` 节点号，并将 `points/voltage_100/field`、`points/voltage_200/field` 软链接指向对应的场节点（可用 `raser status` 查看参数表中各点各环节的状态和节点号）。
+- 实验在参数表 `points.json` 中为 `voltage_100` 和 `voltage_200` 两个扫描点记下各自的 `field` 节点号，并将 `points/latest/voltage_100/field`、`points/latest/voltage_200/field` 软链接指向对应的场节点（可用 `raser status` 查看各点各环节的状态和节点号）。
 - 场文件夹自己也有给人看的视图：`field/points/voltage_100`、`field/points/voltage_200` 分别链到这两个节点，`field/points.json` 记下每个点的偏压、辐照注量、场模式和节点号。
 
 下面三张图由 `raser new --from HPK-Si-PiN work/my-PiN` 复制示例、把副本 `config.json` 的 `field.voltage` 设为 `[100, 200]` 后运行 `raser signal my-PiN -s 2 --seed 1` 补算场时画出，取自 `200 V` 场节点的 `work/my-PiN/field/points/voltage_200/plots/iv.png`、`cv.png` 和 `electric_field_200V.png`。
@@ -153,8 +153,8 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 
 场节点的身份由它的输入指纹决定（详见[片与重跑](../lifecycle/slices.md)与[架构总纲](../architecture.md#节点)）：
 
-- **输入指纹与只增不减**：`field` 节点的输入包括本环节用到的设置值（偏压、辐照注量、场模式、实验自带的场设置、所选网格及其文件的 SHA-256、UMFPACK 线性求解器开关、TCAD 导入文件的 SHA-256 及其坐标是否翻转等）和器件组件文件里 `field` 用到的那一部分（含器件 `"field"` 段的求解器设置及求解期间经 `Reading` 读取的器件属性与 JSON 键）；`field` 的指纹只由这两部分输入算出。`read` 里没有记 `"field"` 段的 DEVSIM 场节点不复用，器件的场另算一个节点；`read` 的属性里没有记 `mobility_model`（迁移率改由器件 `Material` 给出之前求出）或没有记 `bandgap_narrowing`（硅能带与禁带变窄更新之前求出）的场节点同样不复用，TCAD 导入的节点不受此限。偏压在指纹里，每个偏压是一个场节点：补算一个新偏压就多一个节点，已有偏压的节点和读它们的实验照常复用。对这些输入取指纹，指纹就是节点号。指纹相同就复用已有场节点，不论它是在哪个点、哪次运行里算出来的。节点只增不减：修改设置后算出新节点，旧节点保留；把设置改回去，`points.json` 和 `points/<点名>/field` 视图重新指回旧节点。
-- **单节点加锁与 `.part` 后缀**：每个节点单独加锁。写到一半的场节点带 `.part` 后缀，写完才改成正式节点名，正式节点名下总是完整的结果；带 `.part` 后缀的节点不参与复用。正式节点名下的文件不重写：TCAD 导入的场只补它缺的权重场文件；其余子任务各写各的文件，写完才记进 `node.json` 的 `solved`：权重场在每个读出电极的 `weightingfield/<电极>/Potential_<V>V.pkl` 与 `Capacitance_<V>V.json` 都写完之后才记，记了而缺文件的节点重求权重场，求解权重场用的网格文件 `<器件名>.dat` 写在 `weightingfield/` 下；`node.json` 每次整份替换。
+- **输入指纹与只增不减**：`field` 节点的输入包括本环节用到的设置值（偏压、辐照注量、场模式、实验自带的场设置、所选网格及其文件的 SHA-256、UMFPACK 线性求解器开关、TCAD 导入文件的 SHA-256 及其坐标是否翻转等）和器件组件文件里 `field` 用到的那一部分（含器件 `"field"` 段的求解器设置及求解期间经 `Reading` 读取的器件属性与 JSON 键）；`field` 的指纹只由这两部分输入算出。`read` 里没有记 `"field"` 段的 DEVSIM 场节点不复用，器件的场另算一个节点；`read` 的属性里没有记 `mobility_model`（迁移率改由器件 `Material` 给出之前求出）或没有记 `bandgap_narrowing`（硅能带与禁带变窄更新之前求出）的场节点同样不复用，TCAD 导入的节点不受此限。偏压在指纹里，每个偏压是一个场节点：补算一个新偏压就多一个节点，已有偏压的节点和读它们的实验照常复用。对这些输入取指纹，指纹就是节点号。指纹相同就复用已有场节点，不论它是在哪个点、哪次运行里算出来的。节点只增不减：修改设置后算出新节点，旧节点保留；把设置改回去，`points.json` 和 `points/latest/<点名>/field` 视图重新指回旧节点。
+- **单节点加锁与 `.part` 后缀**：每个节点单独加锁。写到一半的场节点带 `.part` 后缀（每个写者一份 `<节点号>.<进程号>_<随机数>.part`，持锁的写者先删掉中断的写者留下的那些），写完才改成正式节点名，正式节点名下总是完整的结果；带 `.part` 后缀的节点不参与复用。正式节点名下的文件不重写：TCAD 导入的场只补它缺的权重场文件；其余子任务各写各的文件，写完才记进 `node.json` 的 `solved`：权重场在每个读出电极的 `weightingfield/<电极>/Potential_<V>V.pkl` 与 `Capacitance_<V>V.json` 都写完之后才记，记了而缺文件的节点重求权重场，求解权重场用的网格文件 `<器件名>.dat` 写在 `weightingfield/` 下；`node.json` 每次整份替换。
 - **视图与点名**：节点放在 `field/nodes/<节点号>/` 下，人看的是 `field/points/<点名>`，指向这个点现在的节点；`field/points.json` 记下每个点的偏压、辐照注量、场模式、禁带变窄覆盖（仅与器件文件不同时记录）、实验自带的场设置和节点号。点名把要写的键按键名的字母序写成 `<键>_<取值>`，用 `_` 连起来，取值的写法与长度上限同实验的点名：偏压和实验自带的场设置总是写；`bandgap_narrowing` 只在被覆盖为与器件文件不同时写（关闭记为 `null`）；辐照注量只在不取器件文件自带的值时写；场模式只在不是 `"full"` 时写。例如 `voltage_200`、`bandgap_narrowing_Slotboom_voltage_200`、`irradiation_flux_1e+15_voltage_200`。器件文件里场读到的内容变了，同一个点名解出新节点，视图改指新节点，旧节点留在 `nodes/` 下；改回去，视图又指回旧节点。`raser field`、实验补算场和实验复用已有场节点时都更新视图；复用时若另一个命令正在写 `field/points`，只打印一条提示。
 - **代码版本不一致只提示**：代码版本和运行状态另记在 `node.json` 里，指纹只取输入。当前代码版本和 `node.json` 记录的不一致时，只给一条提示，已有场节点照常复用。
 - **下游环节联动**：下游环节把上游各节点的节点号纳入自己的输入指纹。当 `field` 节点因输入改变而切换为新节点号时，依赖它的 `current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis` 指纹随之改变并算出新节点；`deposit` 节点只取自己的输入，照常复用。
@@ -186,6 +186,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
    - **为真（已有实验文件夹）**：读取 `config.json`，保留文件读取和解析错误。
 3. **拦截场文件夹自身**：目标是场文件夹时，先检查 `device` 是非空字符串，再提示 `raser field <器件>`；配置无有效器件时指出配置错误。
 4. **为实验准备共享场**：先拒绝 `-ext`、`--tcad-trapping`、`-flip`，再拒绝 `-iv`、`-cv`、`-wf`、`-noise`、`-umf`、`-bias`、`-irr`、`--mode`；其余运行选项照常使用。已注册且有自有 `field.*` 设置的应用提示在目标目录运行应用命令，普通实验提示使用 `raser field <器件>`（TCAD 导入选项提示 `raser field <器件> -ext=<文件>`），未注册的工作流只列出被拒选项。然后加载对应实验类定义，进入该实验所属的工程根目录与组件上下文，调用 `make_shared`：
+   - 先像实验命令一样核对视图布局：`<实验>/analysis` 或 `<实验>/points.json` 是真文件夹、`points` 不是文件夹、`points/latest` 或 `points/.<种子标签>` 不是软链接时报 `SystemExit`，什么都不求；`--dry-run` 也一样。
    - 按实验 `config.json` 的分段设置展开目标扫描点，实验的 `config.json` **保持原样**。
    - 收集各扫描点所需的共享场需求。
    - 若 `kwargs["dry_run"]` 为真：逐点检查 `ready(options, files) is not None`，打印 `f"{root}: {piece.name} {state} for {options}"`（`state` 为 `"ready"` 或 `"to be made"`）后返回。
@@ -254,7 +255,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
    - 若 `start` 因另一进程持有节点锁而抛出 `Running`，`_make_shared` 打印 `f"{piece.name}: {running}"` 并跳过；随后主命令检测到 `ready` 为 `None`，将对应下游作业移入等待并打印等待提示。
    - 若非 `-b` 且非 `--dry-run`，`start` 返回后再次检查 `ready(options, files)`；仍为 `None` 时抛出 `RuntimeError(f"{piece.name} was made in this process and is still not ready for a point of {root}: waiting would not help")`。
 5. **参数表记录、视图链接与作业内校验（`chain._field`）**：
-   - 共享场节点就绪后，主命令将该场节点的 `<节点号>` 写入实验的 `points.json`，将 `points/<点名>/field` 软链接指向该场节点，并将该 `<节点号>` 作为上游节点号传给 `current` 与 `readout` 计算各自的节点指纹。
+   - 共享场节点就绪后，主命令将该场节点的 `<节点号>` 写入这次运行的参数表，将这一代视图里的 `<点名>/field` 软链接指向该场节点，并将该 `<节点号>` 作为上游节点号传给 `current` 与 `readout` 计算各自的节点指纹。
    - 作业执行 `field` 校验时，`_field(kwargs, device)` 先经 `_of(kwargs, device)` 切换到对应器件视图，再调用 `ready(kwargs, kwargs["_files"])`；返回 `None` 时抛出 `FileNotFoundError(f"no field of {kwargs['det_name']} ready for this run: solve it with `raser field {kwargs['det_name']}`")`。
    - `current` 与 `readout` 作业找它们读的场时（`folder_of(kwargs)`），场模式取 `field.mode`：这两个环节看到的裸名 `mode` 是 `trigger.mode`。
 
@@ -264,7 +265,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 
 - `src/raser/stages/field/__init__.py`：实现 `raser field`（`fld`）命令注册与入口路由（`register`、`run`）、场求解调度（`solve`、`settings`、`job_command`）、求解辅助与单点电容写出（`_solver`、`_bias`、`_solved`、`_ramp_or_weighting`、`_capacitance`、`_import`、`_empty_devsim`），以及面向仿真链的共享场就绪检查与补算接口（`_flux_of_run`、`ready`、`start`）。
 - `src/raser/stages/chain.py`：组装仿真链中 `field` 与下游 `current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis` 的衔接，提供单/多器件视图切换 `_of`、场就绪校验函数 `_field`，以及只跑场的应用的片 `field_only`。
-- `src/raser/lifecycle/`（`workflow.py`、`slices.py`）：管理分段 `config.json` 读取、`points.json` 参数表与 `points/<点名>/<环节>/<作业号>` 视图更新、节点指纹计算与 `node.json` 读写、单节点加锁与 `.part` 原子落盘、共享场预检与去重补算（`make_shared`、`_make_shared`），以及本地进程封装与集群唤醒等待命令（`_start`、`_run_job`、`_start_again`）。
+- `src/raser/lifecycle/`（`workflow.py`、`slices.py`）：管理分段 `config.json` 读取、参数表节点与一代视图 `points/<代>/<点名>/<环节>/<作业号>` 的建立与发布、节点指纹计算与 `node.json` 读写、单节点加锁与 `.part` 原子落盘、共享场预检与去重补算（`make_shared`、`_make_shared`），以及本地进程封装与集群唤醒等待命令（`_start`、`_run_job`、`_start_again`）。
 - `src/raser/core/field/`（`solved.py`、`reading.py`、`solver_section.py`、`saved_point.py`、`tcad.py`、`save_milestone.py`、`circuit_parameters.py`、`device_circuit.py`）：被本环节及下游电路调用的底层模块，分别提供 `HAS_DEVSIM` 与场节点记录/电容/未耗尽层读取（`solved.py`）、器件读取追踪比对（`Reading`、`changed`）、默认求解器配置与 DEVSIM 入口（`SOLVER`、`main`）、单点电容求解（`capacitance`）、Sentaurus TDR 导入（`import_field`）、求解状态更新（`save_solved`）与器件参数等效电路构造。
 
 ### 核心数据结构
@@ -342,7 +343,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 
 ### 读写的文件
 
-以下共享场节点文件位于 `<场节点目录>`（即 `work/<器件>/field/nodes/<节点号>/`，示例就地运行时为 `examples/<器件>/field/nodes/<节点号>/`；写入期间目录带 `.part` 后缀并单独加锁）内，实验侧通过 `<实验文件夹>/points.json` 和 `<实验文件夹>/points/<点名>/field` 引用。
+以下共享场节点文件位于 `<场节点目录>`（即 `work/<器件>/field/nodes/<节点号>/`，示例就地运行时为 `examples/<器件>/field/nodes/<节点号>/`；写入期间目录带 `.part` 后缀并单独加锁）内，实验侧通过参数表和一代视图里的 `<点名>/field` 引用。
 
 #### 本环节直接读写的文件
 
@@ -356,7 +357,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 - **`<场节点目录>/<voltage>V.cv.json`**（文件名保留浮点格式，如 `200.0V.cv.json`；写者：单点电容子任务 `_capacitance`）：JSON 对象，包含 `voltage_V`（`float`，$\text{V}$）、`specific_capacitance_pF`（`float`，1D $\text{pF/cm}^2$、2D $\text{pF/cm}$、3D $\text{pF}$）、`per`（`str`，`"cm^2"`/`"cm"`/`"device"`，无）、`area_factor`（`float`，1D $\text{cm}^2$、2D $\text{cm}$、3D 无量纲）、`frequency_Hz`（`float`，$\text{Hz}$）。
 - **器件参数电路图资产**（写者：`field` 环节，位于 `work/<器件>/field/` 下）：标上结电容、耦合电容与未耗尽层数值的器件参数电路图，作为器件资产供 `readout` 环节接进器件电路。
 - **`work/<器件>/field/points.json` 与 `work/<器件>/field/points/<点名>`**（写者：本环节）：场的参数表与视图。`points.json` 是一个对象，键是点名，每个点有 `values`（`voltage`、`irradiation_flux`、`mode` 的取值）和 `node`（节点号）；`points/<点名>` 是指向 `../nodes/<节点号>` 的软链接。
-- **`<实验文件夹>/points.json` 与 `<实验文件夹>/points/<点名>/field`**（写者：生命周期实验调度）：`points.json` 为实验参数表，一行一个扫描点，记录各扫描轴取值与包括 `field` 在内的每个环节节点号（由 `raser status` 打印）；`points/<点名>/field` 为指向 `work/<器件>/field/nodes/<节点号>/` 的软链接视图。
+- **`<实验文件夹>/points/<代>/points.json` 与 `<实验文件夹>/points/<代>/<点名>/field`**（写者：生命周期实验调度）：`points.json` 链到实验参数表节点 `nodes/table/<节点号>/points.json`，一行一个扫描点，记录各扫描轴取值与包括 `field` 在内的每个环节节点号；`<点名>/field` 为指向 `../../../../field/nodes/<节点号>` 的软链接视图。
 
 #### `core/field` 写出的场数据、归档与图
 

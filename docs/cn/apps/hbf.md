@@ -123,15 +123,15 @@ raser hbf
 
 ## 输出
 
-结果存放在 `work/hbf/` 下（存放结构见[架构总纲](../architecture.md#结果)）：各环节节点按输入指纹存放在 `work/hbf/nodes/<环节>/<节点号>/`（各带一份 `node.json`；`deposit` 到 `reconstruction` 每个作业一个节点，`analysis` 每个扫描点一个节点），按扫描点命名的软链接视图位于 `work/hbf/points/<点名>/<环节>/<作业号>`（`points/<点名>/field` 和 `points/<点名>/analysis` 各是一个软链接），参数表为 `work/hbf/points.json`，器件场节点存放在 `work/<器件>/field/nodes/<节点号>/`，跨点统计与趋势图存放在 `work/hbf/analysis/` 下。
+结果存放在 `work/hbf/` 下（存放结构见[架构总纲](../architecture.md#结果)）：各环节节点按输入指纹存放在 `work/hbf/nodes/<环节>/<节点号>/`（各带一份 `node.json`；`deposit` 到 `reconstruction` 每个作业一个节点，`analysis` 每个扫描点一个节点），按扫描点命名的软链接视图位于 `work/hbf/points/latest/<点名>/<环节>/<作业号>`（`points/latest/<点名>/field` 和 `points/latest/<点名>/analysis` 各是一个软链接），参数表为 `work/hbf/points.json`，器件场节点存放在 `work/<器件>/field/nodes/<节点号>/`，跨点统计与趋势图存放在 `work/hbf/analysis/` 下。
 
 输出的数据文件与图像如下表：
 
 | 文件名 | 写出环节 | 内容 | 单位 |
 | --- | --- | --- | --- |
 | `deposit.h5`, `current.h5`, `readout.h5`, `digitizer.h5`, `trigger.h5`, `reconstruction.h5` | `deposit` 至 `reconstruction` | 各作业节点内记录的 $\alpha$ 粒子沉积步、AC-LGAD 各像素感应电流、耦合读出电压波形、数字化量化码（格式见[`stages/digitizer`](../stages/digitizer.md)）、被触发记录的事例号 `event`（`int64`）与逐事例像素定时/幅度重建表 | 坐标 $\mu\text{m}$，时间 $\text{s}$，能量 $\text{MeV}$，电流 $\text{A}$，电压 $\text{V}$ |
-| `points/<点名>/analysis/result.json` | [`analysis`](../stages/analysis.md) | `collection` 为每沉积对收集电荷（各电极净感应电荷之和的绝对值除以增益前初始电离对电荷，开启倍增时可超过 `1`）；另含电荷与击中幅度的能量分辨、沉积能量、选中事例数，`pads` 下各焊盘的击中数 `hits` 和其中带 `ToA` 的 `timed`、`ToA` 均值与标准差（流强与击中时刻图只统计 `timed` 的击中），`tof` 下的飞行距离与时间箱 | 时间 $\text{s}$，距离 $\text{m}$，能量 $\text{MeV}$ |
-| `points/<点名>/analysis/hits.h5` | [`analysis`](../stages/analysis.md) | 每个击中一行：`job`、`event`、`pad`（`int64`，属性 `pads` 是焊盘名）、`ToA`、`CFD50`、`truth`（该事例最早的沉积时刻）、`amplitude`、`energy_tof` | 时间 $\text{s}$，电压 $\text{V}$，能量 $\text{MeV}$ |
-| `points/<点名>/analysis/plots/` 中的 `hit_time`、`flux`、`energy_tof`（各有 `.png` 和 `.pdf`） | [`analysis`](../stages/analysis.md) | 各焊盘 `ToA` 直方图、各焊盘流强 $\Phi_k(t)$（两张图都是每个焊盘一栏、共用时间轴）、$E_{\text{ToF}}$ 直方图 | |
+| `points/latest/<点名>/analysis/result.json` | [`analysis`](../stages/analysis.md) | `collection` 为每沉积对收集电荷（各电极净感应电荷之和的绝对值除以增益前初始电离对电荷，开启倍增时可超过 `1`）；另含电荷与击中幅度的能量分辨、沉积能量、选中事例数，`pads` 下各焊盘的击中数 `hits` 和其中带 `ToA` 的 `timed`、`ToA` 均值与标准差（流强与击中时刻图只统计 `timed` 的击中），`tof` 下的飞行距离与时间箱 | 时间 $\text{s}$，距离 $\text{m}$，能量 $\text{MeV}$ |
+| `points/latest/<点名>/analysis/hits.h5` | [`analysis`](../stages/analysis.md) | 每个击中一行：`job`、`event`、`pad`（`int64`，属性 `pads` 是焊盘名）、`ToA`、`CFD50`、`truth`（该事例最早的沉积时刻）、`amplitude`、`energy_tof` | 时间 $\text{s}$，电压 $\text{V}$，能量 $\text{MeV}$ |
+| `points/latest/<点名>/analysis/plots/` 中的 `hit_time`、`flux`、`energy_tof`（各有 `.png` 和 `.pdf`） | [`analysis`](../stages/analysis.md) | 各焊盘 `ToA` 直方图、各焊盘流强 $\Phi_k(t)$（两张图都是每个焊盘一栏、共用时间轴）、$E_{\text{ToF}}$ 直方图 | |
 
 关于 `collection` 的示例数值：默认器件 `LBNL-SiC-AC-LGAD` 在 `500 V`、无辐照俘获下采用一维平面倍增模型（前表面起 `P++` `0–0.3 μm`、`N+` 增益层 `0.3–0.8 μm`、`N-` 体区 `0.8–75.8 μm`，体区额外倍增对数 $G_{\text{bulk}} \approx 5.6650$，即平台 $1 + G_{\text{bulk}} \approx 6.6650$）。实跑默认 `5` 事例（`--seed 12345`）时，在 `target_chamber` 设 `maxstep = 2 μm` 的离散步长下，5 颗 $\alpha$ 记录到的最浅沉积步中点深度为 `0.899 μm`（均落在 `0.8 μm` 之后的体区增益平台且充分收集），因此给出 `collection.mean = 6.6650`、`collection.spread = 5.0e-13`（与数值舍入误差量级相符，并非程序出错）；当事例间的沉积加权增益或收集程度存在差异时，可能产生物理展宽（例如另一组不同种子与历史版本的 20 事例运行 `-s 4 --seed 1` 给出 `mean = 6.16`、`spread = 1.64`）。

@@ -390,15 +390,16 @@ def write_hbf_point(jobs, folder, time_bin):
     return "; ".join(missing) or None
 
 
-def analyse(root):
-    """The last stage of hbf: the result of every point of the experiment in
-    `root`, with the time bin of the flux from analysis.time_bin_ns [ns]."""
+def analyse(root, generation):
+    """The last stage of hbf: the result of every point of the run of the
+    experiment in `root` whose views are in `generation`, with the time bin of the flux from analysis.time_bin_ns [ns]."""
     config = json.loads((Path(root) / "config.json").read_text())
     if "analysis" not in config or "time_bin_ns" not in config["analysis"]:
         raise KeyError("analysis.time_bin_ns: the time bin of the flux [ns]")
     time_bin_ns = _check_time_bin(config["analysis"]["time_bin_ns"], scale=1.0e-9)
     return collect(
         root,
+        generation,
         write=partial(write_hbf_point, time_bin=time_bin_ns * 1.0e-9),
         settings={"time_bin_ns": time_bin_ns},
     )

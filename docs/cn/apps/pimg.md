@@ -93,7 +93,7 @@ raser pimg
 
 ## 输出
 
-结果存放在 `work/pimg/` 下（存放结构见[架构总纲](../architecture.md#结果)）：各环节节点按输入指纹存放在 `work/pimg/nodes/<环节>/<节点号>/`（各带一份 `node.json`；`deposit` 到 `reconstruction` 每个作业一个节点，`analysis` 每个扫描点一个节点），按扫描点命名的软链接视图位于 `work/pimg/points/<点名>/<环节>/<作业号>`（`points/<点名>/analysis` 是一个软链接），参数表为 `work/pimg/points.json`。分析节点由扫描点的作业和 `analysis` 段的两个设置共同命名，换箱宽或张数是另一个节点。
+结果存放在 `work/pimg/` 下（存放结构见[架构总纲](../architecture.md#结果)）：各环节节点按输入指纹存放在 `work/pimg/nodes/<环节>/<节点号>/`（各带一份 `node.json`；`deposit` 到 `reconstruction` 每个作业一个节点，`analysis` 每个扫描点一个节点），按扫描点命名的软链接视图位于 `work/pimg/points/latest/<点名>/<环节>/<作业号>`（`points/latest/<点名>/analysis` 是一个软链接），参数表为 `work/pimg/points.json`。分析节点由扫描点的作业和 `analysis` 段的两个设置共同命名，换箱宽或张数是另一个节点。`pimg` 不写跨扫描点的汇总，没有 `across` 节点和 `work/pimg/analysis`；这次运行的每个点都有了分析节点，`points/latest` 就改指这一代。
 
 输出的数据文件与图像如下表：
 

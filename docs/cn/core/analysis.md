@@ -304,7 +304,7 @@ $$\frac{\mathrm{WEPL}}{\mathrm{mm}} = \frac{10}{\rho_{\text{w}}/(\mathrm{g/cm^3}
 
 ### 输入与输出文件
 
-[../stages/analysis.md](../stages/analysis.md) 调用 `collection_efficiency` 与 `core_width` 时读取同一扫描点上 `deposit`、`current`、`reconstruction` 三个节点里的 HDF5 文件，分别从 `points/<点名>/deposit/`、`points/<点名>/current/`、`points/<点名>/reconstruction/` 查看。单点结果 `events.h5` 与 `result.json` 写在这个点的 `analysis` 节点里，从 `points/<点名>/analysis/` 查看；跨点结果 `points.json` 写在 `<实验文件夹>/analysis/` 下。
+[../stages/analysis.md](../stages/analysis.md) 调用 `collection_efficiency` 与 `core_width` 时读取同一扫描点上 `deposit`、`current`、`reconstruction` 三个节点里的 HDF5 文件，分别从 `points/latest/<点名>/deposit/`、`points/latest/<点名>/current/`、`points/latest/<点名>/reconstruction/` 查看。单点结果 `events.h5` 与 `result.json` 写在这个点的 `analysis` 节点里，从 `points/latest/<点名>/analysis/` 查看；跨点结果 `points.json` 写在 `<实验文件夹>/analysis/` 下。
 
 #### 上游输入文件的属性与数据集
 
@@ -326,7 +326,7 @@ $$\frac{\mathrm{WEPL}}{\mathrm{mm}} = \frac{10}{\rho_{\text{w}}/(\mathrm{g/cm^3}
 
 #### 输出文件 `events.h5`
 
-当扫描点总记录事例数 $\ge 1$ 时，写出 `points/<点名>/analysis/events.h5`。文件无 HDF5 属性，包含以下长度等于选中事例数 `selected` 的一维数据集：
+当扫描点总记录事例数 $\ge 1$ 时，写出 `points/latest/<点名>/analysis/events.h5`。文件无 HDF5 属性，包含以下长度等于选中事例数 `selected` 的一维数据集：
 
 | 数据集名 | 形状与类型 | 单位 | 含义 |
 | --- | --- | --- | --- |
@@ -343,7 +343,7 @@ $$\frac{\mathrm{WEPL}}{\mathrm{mm}} = \frac{10}{\rho_{\text{w}}/(\mathrm{g/cm^3}
 
 #### 输出文件 `result.json` 与 `points.json` 中的统计量
 
-下表中 `result.json` 指 `points/<点名>/analysis/result.json`，`points.json` 指 `<实验文件夹>/analysis/points.json`。
+下表中 `result.json` 指 `points/latest/<点名>/analysis/result.json`，`points.json` 指 `<实验文件夹>/analysis/points.json`。
 
 | 文件与键路径 | 类型或形状 | 单位 | 含义 |
 | --- | --- | --- | --- |
@@ -365,7 +365,7 @@ $$\frac{\mathrm{WEPL}}{\mathrm{mm}} = \frac{10}{\rho_{\text{w}}/(\mathrm{g/cm^3}
 
 ### 绘图输出
 
-下表列出 `WaveformStatistics.draw(output_path, tag, vis)` 直接生成的 ROOT 统计图、`strip_angle/timing.py` 写入调用者传入目录 `path` 的 Matplotlib 定时图，以及 [../stages/analysis.md](../stages/analysis.md) 基于 `collection_efficiency` 与 `core_width` 输出生成的 Matplotlib 统计图；后两类各有 `.png`、`.pdf`，其中 stage 输出的 `trend` 写在 `<实验文件夹>/analysis/` 下，其余 stage 图写在 `points/<点名>/analysis/` 下：
+下表列出 `WaveformStatistics.draw(output_path, tag, vis)` 直接生成的 ROOT 统计图、`strip_angle/timing.py` 写入调用者传入目录 `path` 的 Matplotlib 定时图，以及 [../stages/analysis.md](../stages/analysis.md) 基于 `collection_efficiency` 与 `core_width` 输出生成的 Matplotlib 统计图；后两类各有 `.png`、`.pdf`，其中 stage 输出的 `trend` 写在 `<实验文件夹>/analysis/` 下，其余 stage 图写在 `points/latest/<点名>/analysis/` 下：
 
 | 文件名 | 内容 | 坐标单位 |
 | --- | --- | --- |

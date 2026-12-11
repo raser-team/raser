@@ -21,7 +21,7 @@ raser cur [路径]
 raser current work/my-PiN/signal -s 2 --seed 1
 ```
 
-程序先确认器件 `field/` 里有两档偏压的场节点，没有就在作业开始前补算，存进器件 project 的 `field/`；`deposit` 不读 `field.voltage`，因此同 `--seed` 下两个扫描点在参数树上共用同 `2` 个 `deposit` 节点，到 `current` 起分叉为 `voltage_100`、`voltage_200` 共 `4` 个节点（每点 $2$ 个，各分支派生独立子种子），`points/voltage_100/current/<作业号>`、`points/voltage_200/current/<作业号>` 指向各作业的 `current` 节点。之后再跑完整的 `raser signal`，这些节点指纹不变，直接复用，只接着算 `readout` 及以后的环节。
+程序先确认器件 `field/` 里有两档偏压的场节点，没有就在作业开始前补算，存进器件 project 的 `field/`；`deposit` 不读 `field.voltage`，因此同 `--seed` 下两个扫描点在参数树上共用同 `2` 个 `deposit` 节点，到 `current` 起分叉为 `voltage_100`、`voltage_200` 共 `4` 个节点（每点 $2$ 个，各分支派生独立子种子），`points/latest/voltage_100/current/<作业号>`、`points/latest/voltage_200/current/<作业号>` 指向各作业的 `current` 节点。之后再跑完整的 `raser signal`，这些节点指纹不变，直接复用，只接着算 `readout` 及以后的环节。
 
 ### 找到场节点，构造插值场
 
@@ -180,4 +180,4 @@ ValueError: <deposits_path> holds no deposit in the detector <detector>: there i
 - **写：`nodes/current/<节点号>/current.h5`**（多位置实验里同节点下每个位置一个文件 `current.<位置>.h5`）。上游 `deposit` 有记录事例、且（多位置实验中）该位置本作业有沉积步时写出，逐事例写入临时文件，全部写入和绘图成功后才替换旧文件。它交给 `readout` 求输出波形，`charge`（$\text{C}$）与 `pairs`（对）也交给 `analysis` 算电荷收集效率；HDF5 属性（`n_electrodes`、`dt`［$\text{s}$］）与全部数据集的形状、类型与单位见[载流子漂移与感应电流（`core/current`）](../core/current.md)。
 - **写：`nodes/current/<节点号>/plots/` 里的单事例图**。`plots > 0` 时为前 `plots` 个事例写出（写前先删掉这个文件夹里上次留下的同类图），每张图有 `.png`、`.pdf`、`.root` 三份：三维与 $x$-$z$ 平面漂移路径图 `drift_path_<事例号>`（坐标单位 $\mu\text{m}$）、电流分量波形图 `current_<事例号>`（多个读出电极时各非零电流电极一张 `current_<事例号>_electrode_<k>`，`<k>` 从 `1` 起；横轴 `Time [ns]`、纵轴 `Current [μA]`），以及条形（`strip`）或像素（`pixel`）器件的各电极电荷图 `charge_per_electrode_<事例号>`（数值为各电极的净电荷，单位 $\text{fC}$）；内容与坐标单位见[载流子漂移与感应电流（`core/current`）](../core/current.md)。
 - **写：`nodes/current/<节点号>/node.json`**。记下本节点的输入，以及代码版本和运行状态。
-- **写：`points.json` 与 `points/<点名>/current/<作业号>`**。参数表记各点 `current` 用的节点号；视图软链接指向 `../../../nodes/current/<节点号>`。
+- **写：这一代的 `points/<代>/points.json` 与 `points/<代>/<点名>/current/<作业号>`**。参数表记各点 `current` 用的节点号；视图软链接指向 `../../../../nodes/current/<节点号>`。只跑到本环节的命令不发布这一代；跑完整条链发布后，同样的内容经 `points/latest/` 查看。

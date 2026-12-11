@@ -45,12 +45,15 @@ def _check_result(result, place):
                     raise ValueError(f"{place / 'result.json'}: no {prefix}collection.{name} (nor collection.error)")
 
 
-def collect(root, write=write_point, settings=None):
-    """The last stage of the chain: the result of every point of the
-    experiment in `root` whose jobs are all done, from the reconstruction
-    tables of its jobs, in the analysis node of the point,
-    nodes/analysis/<node>/, which the view of the point links to; and of
-    several points side by side in <root>/analysis.
+def collect(root, generation, write=write_point, settings=None):
+    """The last stage of the chain: the result of every point of the run
+    whose views are in the generation `generation` and whose jobs are all
+    done, from the reconstruction tables of its jobs, in the analysis node
+    of the point, nodes/analysis/<node>/, which the view of the point in the
+    generation links to; and of several points side by side in
+    nodes/across/<node>/, which points/<generation>/analysis links to. When
+    every point of the run has its result, the generation is published:
+    points/latest links to it.
 
     The node of a point is named by the jobs it takes together: other jobs
     are another node, and a result is not written over by that of other
@@ -64,10 +67,10 @@ def collect(root, write=write_point, settings=None):
     settings of the analysis section that `write` uses; they are part of what
     names the node, so other settings are another node."""
     root = Path(root)
-    whole = complete_points(root)
+    whole = complete_points(root, generation)
     code = workflow._commit()
-    done, results, done_jobs = [], [], []
-    for name, values, jobs, others in jobs_of_points(root):
+    done, results, done_jobs, analysed = [], [], [], []
+    for name, values, jobs, others in jobs_of_points(root, generation):
         if name not in whole:
             print(f"{root}: {name}: no analysis yet, its jobs are not all done")
             continue
@@ -82,11 +85,21 @@ def collect(root, write=write_point, settings=None):
         if settings is not None:
             inputs["settings"] = settings
         place = nodes.node_dir(root, "analysis", nodes.node_of(inputs))
-        written = nodes.found(place, inputs)
+        written, held = nodes.found(place, inputs), None
         if written is None:
-            held = cast("IO[str] | None", nodes.lock(place))
+            # Another job that ended at the same time analyses the point: this
+            # one waits for it and takes its node, so that the last one of
+            # them finds every point analysed and publishes the run.
+            held = cast("IO[str] | None", nodes.lock(place, wait=True))
             try:
-                part = nodes.start(place, "analysis", inputs, {"code": code})
+                written = nodes.found(place, inputs)
+            except BaseException:
+                if held is not None:
+                    held.close()
+                raise
+        if written is None:
+            try:
+                part = nodes.start(place, "analysis", inputs, {"code": code}, held)
                 # too few events for a width or an efficiency is a result of the point;
                 # a fit that fails with enough events raises
                 try:
@@ -102,13 +115,16 @@ def collect(root, write=write_point, settings=None):
                 if held is not None:
                     held.close()
         else:
+            if held is not None:
+                held.close()
             note = nodes.code_differs(written, code)
             if note is not None:
                 print(note)
             error = written["notes"].get("error")
             result = json.loads((place / "result.json").read_text())
             _check_result(result, place)
-        nodes.link_view(root, name, "analysis", place)
+        if not workflow.link_analysis(root, generation, name, place):
+            return
         if "positions" in result:
             for position, part in result["positions"].items():
                 print(f"{root}: {name}.{position}: {part['collection']['events']} events of {batches(jobs)}")
@@ -120,12 +136,56 @@ def collect(root, write=write_point, settings=None):
         done.append((name, values))
         done_jobs.append(jobs)
         results.append(result)
+        analysed.append(place.name)
     if len(done) > 1:
-        found = sorted({position for result in results for position in result.get("positions", {})})
-        if not found:
-            write_points(done, results, root / "analysis")
-            write_signals(done, done_jobs, root / "analysis")
-        else:
+
+        def side_by_side(part):
+            found = sorted({position for result in results for position in result.get("positions", {})})
+            if not found:
+                write_points(done, results, part)
+                write_signals(done, done_jobs, part)
             for position in found:
-                write_points(done, [result["positions"][position] for result in results], root / "analysis" / position)
-                write_signals(done, done_jobs, root / "analysis" / position, position=position)
+                write_points(done, [result["positions"][position] for result in results], part / position)
+                write_signals(done, done_jobs, part / position, position=position)
+
+        link_across(root, generation, done, analysed, side_by_side)
+    workflow.publish_latest(root, generation, analysed=True)
+
+
+def link_across(root, generation, done, analysed, write):
+    """The results of the points `done`, (name, scanned values) in the order
+    of the table, side by side in the node nodes/across/<node>/, named by
+    the points, their scanned values and their analysis nodes `analysed`;
+    `write(folder)` writes them into the node. points/<generation>/analysis
+    links to it, under views_lock, while the generation is active and each
+    of the points links the analysis node its row names. The same points
+    analysed the same way are the node that is there; a link to one of more
+    points, by a job that found more of them done, stays."""
+    inputs = {
+        "slice": "across",
+        "points": [[name, values, node] for (name, values), node in zip(done, analysed, strict=True)],
+    }
+    place = nodes.node_dir(root, "across", nodes.node_of(inputs))
+    if nodes.found(place, inputs) is None:
+        held = cast("IO[str] | None", nodes.lock(place, wait=True))
+        try:
+            if nodes.found(place, inputs) is None:  # written while this one waited for the lock
+                part = nodes.start(place, "across", inputs, {"code": workflow._commit()}, held)
+                write(part)
+                nodes.finish(part)
+        finally:
+            if held is not None:
+                held.close()
+    view = root / workflow.POINTS / generation / "analysis"
+    with workflow.views_lock(root):
+        if not workflow.generation_active(root, generation):
+            print(f"{root}: {generation} is no longer the run of its seed label: its views are left as they are")
+            return
+        there = view.resolve() if view.is_symlink() else None
+        if there is not None and len(workflow._inputs(there).get("points", [])) > len(done):
+            return
+        if workflow._analyses(root, generation, [name for name, _ in done]) != list(analysed):
+            print(f"{root}: the points of {generation} link other analyses now: {place} is not linked")
+            return
+        nodes.link(view, place)
+    print(f"{view} -> {place}")
