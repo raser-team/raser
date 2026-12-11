@@ -17,6 +17,11 @@ def _git(*args: str) -> subprocess.CompletedProcess[str]:
         ["git", *args],
         capture_output=True,
         text=True,
+        env={
+            **os.environ,
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+        },
         check=False,
     )
 
