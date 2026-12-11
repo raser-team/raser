@@ -1427,3 +1427,24 @@ def test_load_and_query_use_identical_um_to_cm_division_at_nonzero_and_upper_fac
     assert field.get_doping(0.0, 0.0, 48.0) == pytest.approx(7.0, rel=1e-12, abs=0)
     assert field.get_w_p(0.0, 0.0, 48.0, 0) == 0.0
     assert math.isfinite(field.get_e_field(0.0, 0.0, 48.0)[2])
+
+
+def test_devsim_field_requires_field_directory_and_drops_dead_set_and_flux_args(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(ValueError, match="field_directory"):
+        DevsimField("device", 57, [{"name": "top"}])
+
+    _solved(tmp_path, ["z"])
+    field = _field(tmp_path)
+    assert not hasattr(field, "irradiation_flux")
+
+    for removed in ("field_set", "irradiation_flux"):
+        with pytest.raises(TypeError, match=removed):
+            DevsimField(
+                "device",
+                57,
+                [{"name": "top"}],
+                field_directory=tmp_path,
+                **{removed: "unused"},
+            )

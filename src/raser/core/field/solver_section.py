@@ -125,7 +125,6 @@ def _legacy_solver_parameters(configuration, *, weightfield):
         "acimag": float(ac["imaginary"]),
         "frequency": float(ac["frequency"]),
         "area_factor": float(configuration["area_factor"]),
-        "Cylindrical_coordinate": False,
         "weightfield": bool(weightfield),
     }
 

@@ -119,15 +119,14 @@ ValueError: <deposits_path> holds no deposit in the detector <detector>: there i
 
 ### 场定位与插值场构造（`current.solved`）
 
-1. **辐照注量**：取 `my_d.irradiation_flux`（单位 $\text{cm}^{-2}$）；`field.irradiation_flux` 不为 `null` 时改用 `float(irradiation_flux)`。
-2. **定位场目录（`folder_of(kwargs)`）**：按本次运行的偏压、辐照注量与 `field.mode` 取已就绪的场节点；没有时报
+1. **定位场目录（`folder_of(kwargs)`）**：按本次运行的偏压、`field.irradiation_flux`（为 `null` 时取器件文件的 `irradiation_flux`，无辐照块时为 $0\ \text{cm}^{-2}$）与 `field.mode` 取已就绪的场节点；没有时报
 
    ```text
    FileNotFoundError: no field of <det_name> ready for this run: solve it with `raser field <det_name>`
    ```
 
    场的就绪条件、节点命名与补算见 [场求解环节（`stages/field`）](field.md)。
-3. **构造插值场**：调用 `devfield.DevsimField`，传入器件、偏压、辐照注量、器件范围、场目录及插值网格设置。普通器件传入读出接触、节距和电极数。器件有 `resistive_layer` 时使用该层的 `contact`，以器件横向尺寸和每轴一个电极检查整面权重势的网格。感应电荷仍按原有 RC 格点的节距和数量分配。
+2. **构造插值场**：调用 `devfield.DevsimField`，传入器件、偏压、读出电极、器件范围、场目录、插值网格设置、节距与电极数。普通器件传入读出接触、节距和电极数。器件有 `resistive_layer` 时使用该层的 `contact`，以器件横向尺寸和每轴一个电极检查整面权重势的网格。感应电荷仍按原有 RC 格点的节距和数量分配。
 
 ### 感应电流计算（`current.currents`）
 
@@ -143,7 +142,7 @@ ValueError: <deposits_path> holds no deposit in the detector <detector>: there i
 
 ### 源文件分工
 
-- `src/raser/stages/current.py`：`solved(my_d, kwargs)` 解析运行辐照注量、调用 `folder_of` 取场目录并构造 `DevsimField`；`currents(kwargs, position=None)` 做槽位筛选、构造 `Detector`、拼出输出与绘图路径并调用 `write_induced_currents`。
+- `src/raser/stages/current.py`：`solved(my_d, kwargs)` 调用 `folder_of` 取场目录并构造 `DevsimField`；`currents(kwargs, position=None)` 做槽位筛选、构造 `Detector`、拼出输出与绘图路径并调用 `write_induced_currents`。
 - `src/raser/stages/chain.py`：定义按需导入 `current` 模块的入口 `_currents` 和作业开始时核对场是否就绪的 `_field`。
 - `src/raser/stages/stage_commands.py`：注册各环节命令；解析目标实验，核对实验含目标环节，设截止环节并切入实验文件夹执行。
 - `src/raser/stages/files.py`：给出本环节在当前作业下的输出文件路径。
@@ -156,7 +155,7 @@ ValueError: <deposits_path> holds no deposit in the detector <detector>: there i
 | --- | --- | --- | --- |
 | `"det_name"` | `str` | 无 | 当前器件名称 |
 | `"_files"` | `dict` | 无 | 组件文件内容，`kwargs["_files"]["device"]` 是已写入本次偏压（单位 $\text{V}$）的器件 JSON 字典 |
-| `"irradiation_flux"` | `float \| None` | $\text{cm}^{-2}$ | 本次运行的辐照注量（$1\ \text{MeV}$ 中子等效注量）；为 `None` 时 `solved` 取 `my_d.irradiation_flux` |
+| `"irradiation_flux"` | `float \| None` | $\text{cm}^{-2}$ | 本次运行的辐照注量（$1\ \text{MeV}$ 中子等效注量）；由 `folder_of` 用于定位场节点（为 `None` 时取器件文件的 `irradiation_flux`） |
 | `"plots"` | `int` | 事例（个） | 每个作业画单事例漂移路径与电流图的事例数上限 |
 
 ## 接口
