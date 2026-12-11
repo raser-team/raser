@@ -9,7 +9,8 @@ section are in cm. See docs/cn/core/device.md.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from operator import itemgetter
 
 
@@ -57,6 +58,13 @@ class Placement:
     mirrored: tuple[str, ...] = ()
     repeats: tuple[Repeat, ...] = ()
     valid_um: tuple[tuple[str, float, float], ...] = ()
+    _indices: tuple[int, ...] = field(init=False, repr=False, compare=False)
+    _signs: tuple[float, ...] = field(init=False, repr=False, compare=False)
+    _select: Callable[[tuple[float, float, float]], tuple[float, ...]] = field(
+        init=False, repr=False, compare=False
+    )
+    _moves: tuple[tuple[float, float, float], ...] = field(init=False, repr=False, compare=False)
+    _folds: tuple[tuple[int, float, float, float], ...] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self):
         if len(set(self.axes)) != len(self.axes) or not set(self.axes) <= set("xyz"):
@@ -159,9 +167,10 @@ class Placement:
             value = position["xyz".index(axis)]
             # a point on an edge may come out one float spacing beyond it
             if not math.nextafter(low / um_per_unit, -math.inf) <= value <= math.nextafter(high / um_per_unit, math.inf):
+                x, y, z = (c * um_per_unit for c in position)
                 raise OutsideSection(
-                    "x, y, z = {:.17g}, {:.17g}, {:.17g} um is outside the section placed from "
-                    "{:g} to {:g} um along {}".format(*(c * um_per_unit for c in position), low, high, axis)
+                    f"x, y, z = {x:.17g}, {y:.17g}, {z:.17g} um is outside the section placed from "
+                    f"{low:g} to {high:g} um along {axis}"
                 )
 
 
@@ -273,7 +282,8 @@ def physical_electrodes(my_d):
         names = electrode_names(my_d.read_out_contact, my_d.read_ele_num)
         repeated = len(my_d.read_out_contact) != len(names)
         windows = _contact_windows(my_d, repeated)
-        electrodes, placed = [], {}
+        electrodes: list[Electrode] = []
+        placed: dict[tuple[int, int], str] = {}
         for number, name in enumerate(names):
             i, j = divmod(number, my_d.y_ele_num)
             contact = my_d.read_out_contact[0 if repeated else number]["name"]
