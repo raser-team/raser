@@ -225,7 +225,6 @@ raser dep work/my-PiN/signal -g4_vis --g4-vis-driver TSG_OFFSCREEN
     ValueError: the recorded events asked for must be an integer, not <value>
     ValueError: the generated events asked for must be an integer, not <value>
     ```
-    与库内其余整数设置一致，只接受非布尔正整数（不接受浮点数与数字字符串）。
   - 取值小于 `1`：
     ```text
     ValueError: the recorded events asked for are <number>: at least 1

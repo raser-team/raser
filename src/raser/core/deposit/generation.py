@@ -66,7 +66,7 @@ def generation(
         yield from range(int(generated))
         return
     # asked() has refused a call with neither count, so `events` is not None;
-    # it validated both counts by int(), which is also how they are counted.
+    # both counts have been validated as positive non-boolean integers.
     assert events is not None
     target = int(events)
     cap = int(limit)

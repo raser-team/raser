@@ -225,7 +225,6 @@ Terminal errors raised when options are misconfigured or fail at runtime:
     ValueError: the recorded events asked for must be an integer, not <value>
     ValueError: the generated events asked for must be an integer, not <value>
     ```
-    Consistent with other integer settings in RASER, only positive non-boolean integers are accepted (floats and numeric strings are rejected).
   - Value less than `1`:
     ```text
     ValueError: the recorded events asked for are <number>: at least 1
