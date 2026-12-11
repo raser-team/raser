@@ -20,11 +20,10 @@
     "enable_gain": true,
     "area_factor": 1,
     "default_dimension": 3,
-    "capacitance_pF": 0.0008145852787776002,
     "p_y": 20,
     "x_ele_num": 3,
     "y_ele_num": 3,
-    "comment": "Model of the segmented SCIPP DJ-LGAD concept. S. Ayyoub et al., arXiv:2101.00511, Fig. 2, Table 1 and p. 5, give a 20 um channel pitch, 50 um thickness, continuous 3e12 cm^-3 n isolation layer and a 1 um wide and deep p-stop at 1e13 cm^-3. The paper gives the surface n++ concentration (1e19 cm^-3) and the two buried Gaussian profiles. See also Y. Zhao et al., J. Phys. Conf. Ser. 2374 (2022) 012171, doi:10.1088/1742-6596/2374/1/012171. RASER repeats the channel pitch in both directions to form a 3 by 3 array. Each 18 by 18 um n++ implant is 1 um deep and has an equal-size metal window, leaving 2 um gaps. The p-stop grid counts intersections once. The window, implant dimensions and grid layout are model choices. DEVSIM x is depth and y,z are transverse coordinates, in cm. The external SCIPP-DJ-LGAD-3x3-pixel.msh uses the device name for its silicon volume group. The frontend capacitance is a pitch-area parallel-plate estimate. The model represents the backside contact by a 1 um p+ layer at 1e19 cm^-3, and omits guard rings and oxide charge.",
+    "comment": "Model of the segmented SCIPP DJ-LGAD concept. S. Ayyoub et al., arXiv:2101.00511, Fig. 2, Table 1 and p. 5, give a 20 um channel pitch, 50 um thickness, continuous 3e12 cm^-3 n isolation layer and a 1 um wide and deep p-stop at 1e13 cm^-3. The paper gives the surface n++ concentration (1e19 cm^-3) and the two buried Gaussian profiles. See also Y. Zhao et al., J. Phys. Conf. Ser. 2374 (2022) 012171, doi:10.1088/1742-6596/2374/1/012171. RASER repeats the channel pitch in both directions to form a 3 by 3 array. Each 18 by 18 um n++ implant is 1 um deep and has an equal-size metal window, leaving 2 um gaps. The p-stop grid counts intersections once. The window, implant dimensions and grid layout are model choices. DEVSIM x is depth and y,z are transverse coordinates, in cm. The external SCIPP-DJ-LGAD-3x3-pixel.msh uses bulk for the silicon volume group and top1 through top9 and bot for the contacts. Readout takes each pixel total from its weighting field. The model represents the backside contact by a 1 um p+ layer at 1e19 cm^-3, and omits guard rings and oxide charge.",
     "read_out_contact": [
         {
             "x_span": 0,
@@ -79,7 +78,7 @@
                 {
                     "region": "SCIPP-DJ-LGAD-3x3-pixel",
                     "material": "Silicon",
-                    "gmsh_name": "SCIPP-DJ-LGAD-3x3-pixel"
+                    "gmsh_name": "bulk"
                 }
             ],
             "contact": [
