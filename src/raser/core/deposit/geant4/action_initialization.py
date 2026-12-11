@@ -6,6 +6,7 @@ Description:  action_initialization.py
 '''
 
 from raser.core.deposit.geant4.g4ppyy_runtime import g4b
+from raser.core.deposit.generation import _UNSET, validate_par_num
 from raser.core.deposit.source_pose import axis_and_plane
 
 from .event_action import GeneralEventAction
@@ -18,9 +19,17 @@ g4b.include("G4VUserActionInitialization.hh")
 
 class GeneralActionInitialization(g4b.G4VUserActionInitialization):
     def __init__(self, par_in, par_out, par_randx, par_randy, par_type, par_energy,
-                 records, windows, tree, coincidence_window_ns, geant4_model, particles=None, nuclides=None, recorded_events=None, seed=None, start_event=0, event_seed=None, observers=None, owners=None,):
+                 records, windows, tree, coincidence_window_ns, geant4_model, particles=_UNSET, nuclides=_UNSET, recorded_events=None, seed=None, start_event=0, event_seed=None, observers=None, owners=None, par_num=_UNSET):
+        if particles is not _UNSET and par_num is not _UNSET:
+            raise ValueError("cannot specify both 'particles' and 'par_num'")
+        if nuclides is not _UNSET and par_num is not _UNSET:
+            raise ValueError("par_num cannot be used with nuclides")
+        if particles is not _UNSET and particles is not None and any("par_num" in one for one in particles):
+            raise ValueError("particle entries in 'particles' cannot specify 'par_num'")
         super().__init__()
-        self.particles = particles
+        self.particles = None if particles is _UNSET else particles
+        nuclides = None if nuclides is _UNSET else nuclides
+        self.par_num = validate_par_num(1 if par_num is _UNSET else par_num)
         # seed: the seed of the job, which each event derives its own event_seed
         # from; event_seed replays one event from that plain integer seed
         self.seed = seed
@@ -88,11 +97,11 @@ class GeneralActionInitialization(g4b.G4VUserActionInitialization):
                                                         self.par_type,
                                                         self.par_energy,
                                                         self.geant4_model,
-                                                        self.particles,
                                                         seed=self.seed,
                                                         start_event=self.start_event,
                                                         event_seed=self.event_seed,
-                                                        observers=self.observers,)
+                                                        observers=self.observers,
+                                                        **({"particles": self.particles} if self.particles is not None else {"par_num": self.par_num}),)
         self.primary_action = primary_action
         self.actions.append(primary_action)
         self.SetUserAction(primary_action)

@@ -1,3 +1,7 @@
+from dataclasses import replace
+
+import h5py
+import numpy as np
 import pytest
 
 from raser.core.deposit.deposits import Deposits
@@ -116,3 +120,112 @@ def test_joined_events_put_the_slots_one_after_another_in_the_order_given() -> N
     assert events[1].detector == ["dut", "ref"]
     assert events[1].e == [0.02, 0.01]
     assert events[0].detector == ["ref"] and events[2].detector == ["dut"]
+
+
+def test_deposits_file_round_trips_track_metadata_and_rejects_mismatches(tmp_path) -> None:
+    import h5py
+    import numpy as np
+
+    events = joined(
+        [
+            deposits_of_steps(
+                "ref",
+                [1, 2],
+                [[[1.0, 2.0, 3.0], [1.5, 2.5, 4.0]], [[2.0, 3.0, 5.0]]],
+                [[0.02, 0.0], [0.05]],
+                [[1.0e-12, 2.0e-12], [3.0e-12]],
+                track_ids=[[1, 1], [1]],
+                parent_ids=[[0, 0], [0]],
+                pdgs=[[11, 11], [1000020040]],
+            ),
+            deposits_of_steps(
+                "dut",
+                [1],
+                [[[3.0, 4.0, 5.0]]],
+                [[0.03]],
+                [[4.0e-12]],
+                track_ids=[[2]],
+                parent_ids=[[1]],
+                pdgs=[[11]],
+            ),
+        ]
+    )
+    events[0].pairs = [5500.0, 8300.0]
+    events[1].pairs = [3800.0]
+    deposits = Deposits(2, {"ref": (0.01, None), "dut": (None, 0.2)}, "any", None, events)
+    path = tmp_path / "tracks.h5"
+
+    write_deposits(path, deposits)
+    assert read_deposits(path) == deposits
+    with h5py.File(path, "r") as file:
+        for name in ("track_id", "parent_id", "pdg"):
+            assert file[name].dtype == np.dtype("int64")
+
+    kept = path.read_bytes()
+    deposits.events[1].track_id = None
+    with pytest.raises(ValueError, match="track_id"):
+        write_deposits(path, deposits)
+    assert path.read_bytes() == kept
+
+    deposits.events[1].track_id = [True]  # type: ignore[list-item]
+    with pytest.raises(ValueError, match="track_id"):
+        write_deposits(path, deposits)
+    assert path.read_bytes() == kept
+
+
+@pytest.mark.parametrize("name", ["track_ids", "parent_ids", "pdgs"])
+@pytest.mark.parametrize("values", [[1, 2], [], [1.9], [True]])
+@pytest.mark.parametrize("energy", [0.0, 0.1])
+def test_track_columns_are_checked_before_filtering(name, values, energy):
+    columns = {"track_ids": [[1]], "parent_ids": [[0]], "pdgs": [[11]]}
+    columns[name] = [values]
+    with pytest.raises(ValueError):
+        deposits_of_steps("Device", [1], [[(0, 0, 0)]], [[energy]], [[0]], **columns)
+
+
+def _track_event():
+    return EventDeposits(
+        1,
+        ["Device"],
+        [0.0],
+        [0.0],
+        [0.0],
+        [0.0],
+        [0.1],
+        [1.0],
+        track_id=[1],
+        parent_id=[0],
+        pdg=[11],
+    )
+
+
+@pytest.mark.parametrize("field", ["track_id", "parent_id", "pdg"])
+@pytest.mark.parametrize("shape", [(0,), (2,), (1, 1)])
+def test_read_rejects_misaligned_track_datasets(tmp_path, field, shape):
+    path = tmp_path / "deposit.h5"
+    write_deposits(path, Deposits(1, {}, "any", None, [_track_event()]))
+    with h5py.File(path, "a") as file:
+        del file[field]
+        file[field] = np.zeros(shape, dtype=np.int64)
+    with pytest.raises(ValueError, match=field):
+        read_deposits(path)
+
+
+@pytest.mark.parametrize("field", ["track_id", "parent_id", "pdg"])
+@pytest.mark.parametrize("value", [-(2**63) - 1, 2**63])
+def test_out_of_range_track_values_preserve_existing_file(tmp_path, field, value):
+    path = tmp_path / "deposit.h5"
+    event = _track_event()
+    write_deposits(path, Deposits(1, {}, "any", None, [event]))
+    original = path.read_bytes()
+    with pytest.raises((ValueError, OverflowError)):
+        write_deposits(
+            path, Deposits(1, {}, "any", None, [replace(event, **{field: [value]})])
+        )
+    assert path.read_bytes() == original
+
+
+def test_event_seed_retains_its_position():
+    event = EventDeposits(1, [], [], [], [], [], [], None, None, None, None, None, 111)
+    assert event.event_seed == 111
+    assert event.track_id is None

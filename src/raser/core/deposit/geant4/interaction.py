@@ -71,6 +71,10 @@ class GeneralG4Interaction:
                 windows [MeV], require and coincidence_window_ns, which
                 decide the events that are recorded
         """
+        if "par_num" in g4_dic and ("particles" in g4_dic or "nuclides" in g4_dic):
+            raise ValueError("par_num cannot be used with particles or nuclides")
+        if any("par_num" in one for one in (g4_dic.get("particles") or ())):
+            raise ValueError("particle entries in 'particles' cannot specify 'par_num'")
         # picture: the path, without its extension, of a png of the geometry
         # and the first `drawn` recorded events, drawn off screen during the
         # run; None or drawn 0 draws nothing
@@ -224,6 +228,7 @@ class GeneralG4Interaction:
             observers=self.observers,
             owners=self.volume_owners,
             **({"particles": g4_dic["particles"]} if "particles" in g4_dic else {}),
+            **({"par_num": g4_dic["par_num"]} if "par_num" in g4_dic else {}),
             **({"seed": self.seed} if self.seed is not None else {}),
             **({"start_event": self.start_event} if self.start_event else {}),
             **({"event_seed": self.event_seed} if self.event_seed is not None else {}),
@@ -315,6 +320,9 @@ class GeneralG4Interaction:
                     records.energies[slot],
                     records.times[slot],
                     [[placed.to_device(*point) for point in event] for event in records.starts[slot]],
+                    track_ids=records.track_ids[slot],
+                    parent_ids=records.parent_ids[slot],
+                    pdgs=records.pdgs[slot],
                 )
             )
         return Deposits(

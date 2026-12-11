@@ -19,7 +19,7 @@ from raser.core.seeding import (
 from .along_beam import SLOT_COLOUR, Layout, PlacedSlot, parse_along_beam
 from .deposits import Deposits
 from .deposits import write_deposits
-from .generation import asked
+from .generation import asked, validate_par_num
 from .ionization import ionized_pairs
 from .mip_track import mip_deposits
 from .recording import check_condition
@@ -106,6 +106,8 @@ def g4_configuration(
     the events to generate, `generated` or at most generated_limit.
     """
     asked(events, generated, generated_limit)
+    if "par_num" in source and "particles" in source:
+        raise ValueError("source cannot specify both 'par_num' and 'particles'")
     placed = sorted(
         {key for one in (source, *source.get("particles", ())) for key in one}
         & set(_PLACEMENT_KEYS)
@@ -132,11 +134,17 @@ def g4_configuration(
         points = ([0.0, 0.0, 0.0], [0.0, 0.0, float(front)])
     at, towards = points
     configuration["par_in"], configuration["par_out"] = at, towards
+    if "nuclides" in configuration and "par_num" in configuration:
+        raise ValueError("par_num cannot be used with nuclides")
     if "particles" in configuration:
+        if "par_num" in configuration:
+            raise ValueError("source cannot specify both 'par_num' and 'particles'")
         axis, first, second = axis_and_plane(at, towards)
         particles = []
         for one in configuration["particles"]:
             one = dict(one)
+            if "par_num" in one:
+                raise ValueError("particle entries in 'particles' cannot specify 'par_num'")
             x, y, z = vector3(one.pop("offset", [0, 0, 0]), "particle offset")
             offset = [x * a + y * b + z * c for a, b, c in zip(first, second, axis)]
             particles.append(
@@ -148,6 +156,8 @@ def g4_configuration(
                 }
             )
         configuration["particles"] = particles
+    elif "nuclides" not in configuration:
+        configuration["par_num"] = validate_par_num(configuration.get("par_num", 1))
     configuration["recorded_events"] = None if events is None else int(events)
     configuration["total_events"] = int(generated_limit if generated is None else generated)
     configuration["windows"] = dict(windows)
