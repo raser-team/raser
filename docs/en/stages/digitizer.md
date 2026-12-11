@@ -25,6 +25,10 @@ raser digi
 
 Because this modifies a setting used by `digitizer`, a new `digitizer` node is produced, while `readout` and earlier nodes keep unchanged fingerprints and are reused as usual. The `digitizer` section holds non-scannable analysis parameters. To use another value, edit `config.json` and run again with the same `--seed` to reuse measured events and rerun only `digitizer` and later stages (see [Experiments, Scan Points, and Seeds](../lifecycle/experiments.md)).
 
+### Full Scale by Slot
+
+In a multi-position experiment, `digitizer.full_scale_V` sets the common full scale. To override it for a slot, write `"<slot>.full_scale_V"` in the `digitizer` section of `config.json`. For example, with `{"full_scale_V": 0.04, "dut.full_scale_V": 0.08, "offset_V": 0.0}`, `dut` uses `0.08 V` and the other slots use `0.04 V`. All slots share `offset_V`. Each slice reads its own override for quantization and its node fingerprint.
+
 ### Leaving the Range Unset
 
 When both `digitizer.full_scale_V` and `digitizer.offset_V` are `null`, the command-line pipeline calls `digitized` per job, setting the range once from the sampled values of all events in that node (one job, one position) so each job of a scan point sets its own `lsb_V` and `offset_V`; when the point-level entry points `digitized_point` (or `resolve_point_range`) are called directly, one shared range is set from all events of all jobs of the scan point and every job writes the same `lsb_V` and `offset_V` (point-level entry points are not yet wired into the per-job CLI scheduler). Every event with an electrode is first sampled with the same arguments and seeds as the main loop, taking the maximum $M_i$ and minimum $m_i$ over its electrodes. The Tukey far fences keep the few outlying events from stretching the range, with $M$, $m$ the sets of the $M_i$, $m_i$ and the quartiles from `np.percentile(..., [25, 75])`:
@@ -75,13 +79,14 @@ The fingerprint of this stage's node is composed of the setting values in the `d
 
 ### Settings
 
-The `digitizer` section of `config.json` has five keys: the slot `device`, `sampling_rate_GSps`, `full_scale_V`, `offset_V`, and `plots`. "Value in example" shows the value written in `examples/HPK-Si-PiN/signal/config.json`. Omitted range keys are treated as `null`, and `sampling_rate_GSps` may also be omitted (treated as `null` pass-through) when using the ideal oscilloscope. For other required keys, an omitted key raises an error identifying the missing `section.key`.
+The `digitizer` section of `config.json` has five common keys. Multi-position experiments also accept full-scale overrides for individual slots. "Value in example" shows the value written in `examples/HPK-Si-PiN/signal/config.json`. An omitted slot override inherits the common value, and omitted common range keys are treated as `null`. When a slot's effective full scale and the common range center are both `null`, the waveforms set the range as described above. The ideal oscilloscope also allows `sampling_rate_GSps` to be omitted (`null` pass-through). For other required keys, an omitted key raises an error identifying the missing `section.key`.
 
 | Section.Key | Value in example | When omitted | Unit | Meaning |
 | --- | --- | --- | --- | --- |
 | `digitizer.device` | `"MXR608A"` | Required | None | Selected digitizer component name, corresponding to `components/digitizer/<component_name>.json`; may also be written as an object with `name`, where the remaining keys override the same-named keys in the component file |
 | `digitizer.sampling_rate_GSps` | `16` | Required for real components, `null` for `ideal` | $\text{GS/s}$ | Sampling rate; required and at most the component's `max_sampling_rate_GSps` for a real digitizer, optional (`null` pass-through) for the ideal oscilloscope |
-| `digitizer.full_scale_V` | `0.04` | `null` | $\text{V}$ | Job-level full scale, may be `null` |
+| `digitizer.full_scale_V` | `0.04` | `null` | $\text{V}$ | Common full scale for all slots, may be `null` |
+| `digitizer.<slot>.full_scale_V` | — | Inherits the common value | $\text{V}$ | Full scale of this slot in a multi-position experiment, may be `null` |
 | `digitizer.offset_V` | `-0.01` | `null` | $\text{V}$ | Job-level range center, may be `null` |
 | `digitizer.plots` | `100` (`0` in the `timeres`, `bmos`, and `cflm` examples) | Required | Events | Upper limit on the number of events per job for which `samples_<event>` is drawn |
 

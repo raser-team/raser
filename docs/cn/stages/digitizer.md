@@ -25,6 +25,10 @@ raser digi
 
 改的是 `digitizer` 用到的设置，所以得到新的 `digitizer` 节点；`readout` 及更早的节点指纹不变，照常复用。`digitizer` 段是分析参数，不展开扫描（其中的列表仍是参数自身值，不是扫描）；在 `config.json` 中改写一个值并带上同一个 `--seed` 重跑，已经测到的事例复用，只重做 `digitizer` 及之后的环节（见[实验、扫描点与种子](../lifecycle/experiments.md)）。
 
+### 按槽位设置满量程
+
+在多位置实验中，`digitizer.full_scale_V` 是各槽位共用的满量程。要为单个槽位覆盖，在 `config.json` 的 `digitizer` 段填写 `"<槽位>.full_scale_V"`，例如 `{"full_scale_V": 0.04, "dut.full_scale_V": 0.08, "offset_V": 0.0}`。此时 `dut` 取 `0.08 V`，其余槽位取 `0.04 V`。各槽位共用 `offset_V`。切片在量化和计算节点指纹时读取本槽位的覆盖值。
+
 ### 量程留空
 
 `digitizer.full_scale_V` 和 `digitizer.offset_V` 都写 `null` 时，命令行流水线按作业调用 `digitized`，由本节点（一个作业、一个位置）全部事例的采样值定一次量程，同一扫描点的每个作业各定自己的 `lsb_V` 和 `offset_V`；若直接调用本模块的点级入口 `digitized_point`（或 `resolve_point_range`），则由同一扫描点全部作业的全部事例定一次共享量程，各作业写同一组 `lsb_V` 和 `offset_V`（点级入口尚未接入命令行单作业调度）。先按主循环同样的参数和种子把每个带电极的事例采样一遍，取每个事例各电极上的最大值 $M_i$ 和最小值 $m_i$。用 Tukey 远栅栏挡掉离群的几个事例，$M$、$m$ 为各事例的 $M_i$、$m_i$ 的集合，分位数取 `np.percentile(..., [25, 75])`：
@@ -75,13 +79,14 @@ $$Q_1', Q_3' = \operatorname{percentile}(m, [25, 75]),\qquad \text{lower} = \min
 
 ### 设置
 
-`config.json` 的 `digitizer` 段有五个键：槽位 `device`、`sampling_rate_GSps`、`full_scale_V`、`offset_V` 和 `plots`。“示例里的值”是 `examples/HPK-Si-PiN/signal/config.json` 写的值；未填写的量程键按 `null` 处理，理想示波器下 `sampling_rate_GSps` 也可省略（按 `null` 原样透传）。其他必填键缺失时，错误会指出缺失的“段.键”。
+`config.json` 的 `digitizer` 段有五个通用键。多位置实验还可填写各槽位的满量程覆盖值。“示例里的值”是 `examples/HPK-Si-PiN/signal/config.json` 写的值。未填写的槽位满量程继承共用值，未填写的共用量程键按 `null` 处理。对每个槽位，最终的满量程和共用的量程中心同时为 `null` 时，按上面的规则从波形定量程。理想示波器下 `sampling_rate_GSps` 也可省略（按 `null` 原样透传）。其他必填键缺失时，错误会指出缺失的“段.键”。
 
 | 段.键 | 示例里的值 | 省略时 | 单位 | 含义 |
 | --- | --- | --- | --- | --- |
 | `digitizer.device` | `"MXR608A"` | 必填 | 无 | 选用的数字化器组件名，对应 `components/digitizer/<组件名>.json`；也可写成带 `name` 的对象，其余键覆盖组件文件里的同名键 |
 | `digitizer.sampling_rate_GSps` | `16` | 真实组件必填，`ideal` 取 `null` | $\text{GS/s}$ | 采样率；真实组件必填且不超过组件的 `max_sampling_rate_GSps`，理想示波器可省略或写 `null`（原样透传） |
-| `digitizer.full_scale_V` | `0.04` | `null` | $\text{V}$ | 作业级满量程，可为 `null` |
+| `digitizer.full_scale_V` | `0.04` | `null` | $\text{V}$ | 各槽位共用的满量程，可为 `null` |
+| `digitizer.<槽位>.full_scale_V` | — | 继承共用值 | $\text{V}$ | 多位置实验中该槽位的满量程，可为 `null` |
 | `digitizer.offset_V` | `-0.01` | `null` | $\text{V}$ | 作业级量程中心，可为 `null` |
 | `digitizer.plots` | `100`（`timeres`、`bmos`、`cflm` 示例为 `0`） | 必填 | 事例（个） | 每个作业画 `samples_<事例号>` 的事例数上限 |
 

@@ -9,8 +9,8 @@ from raser.stages.files import output
 from raser.stages.files import plots
 
 
-def _settings(kwargs):
-    """The component name, its values, and the settings of one job."""
+def _settings(kwargs, position=None):
+    """The component name, its values, and the settings for one position."""
     for key in ("sampling_rate_GSps", "full_scale_V", "offset_V"):
         if key not in kwargs:
             raise ValueError(
@@ -20,11 +20,16 @@ def _settings(kwargs):
         raise ValueError("the digitizer slice needs the component digitizer.device")
     component = str(kwargs["device"])
     values = kwargs["_files"]["digitizer"]
+    # The chain also flattens options named after the shared detector device.
+    # A position's override must stay local even when it has that same name.
+    full_scale = kwargs.get("digitizer.full_scale_V", kwargs["full_scale_V"])
+    if position is not None:
+        full_scale = kwargs.get(f"{position}.full_scale_V", full_scale)
     settings = DigitizerSettings.from_component(
         component,
         values,
         kwargs["sampling_rate_GSps"],
-        kwargs["full_scale_V"],
+        full_scale,
         kwargs["offset_V"],
     )
     return component, values, settings
@@ -48,7 +53,7 @@ def digitized(kwargs, position=None):
     may be null in both ["full_scale_V"] and ["offset_V"]: then the samples of
     the node set it, and a node without a waveform leaves it unset. The optional
     kwargs["_resolved_range"] is the one range of the scan point."""
-    component, _, settings = _settings(kwargs)
+    component, _, settings = _settings(kwargs, position)
     upstream = "readout" if position is None else f"readout.{position}"
     name = "digitizer" if position is None else f"digitizer.{position}"
     if position is not None and not os.path.exists(output(kwargs, upstream)):
@@ -67,14 +72,14 @@ def digitized(kwargs, position=None):
     return None
 
 
-def resolve_point_range(readout_paths, kwargs):
-    """The one range of a scan point, set from all its readout files.
+def resolve_point_range(readout_paths, kwargs, position=None):
+    """The range of a scan point's position, set from its readout files.
 
     ``kwargs`` gives the settings shared by the jobs of the point. Returns
     None for an ideal digitizer or when ``full_scale_V`` is given in config.
     The seeds are kwargs["_seeds"] when lifecycle supplies one per file,
     otherwise kwargs["seed"] for every file."""
-    _, _, settings = _settings(kwargs)
+    _, _, settings = _settings(kwargs, position)
     if settings.ideal or settings.full_scale_V is not None:
         return None
     paths = list(readout_paths)
@@ -96,9 +101,9 @@ def digitized_point(job_kwargs_list, position=None):
     jobs = list(job_kwargs_list)
     if not jobs:
         raise ValueError("there is no job to digitize")
-    component, _, settings = _settings(jobs[0])
+    component, _, settings = _settings(jobs[0], position)
     for job in jobs:
-        other_component, _, other = _settings(job)
+        other_component, _, other = _settings(job, position)
         if other_component != component or other != settings:
             raise ValueError(
                 "the jobs of a scan point must use the same digitizer settings"
@@ -116,6 +121,7 @@ def digitized_point(job_kwargs_list, position=None):
     resolved = resolve_point_range(
         [output(job, upstream) for job in selected],
         {**jobs[0], "_seeds": [int(job["seed"]) for job in selected]},
+        position,
     )
     if resolved is not None:
         if resolved.range_from == "none":

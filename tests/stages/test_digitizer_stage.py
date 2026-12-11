@@ -9,6 +9,9 @@ from raser.core.digitizer.digital_waveforms import read_digitized
 from raser.core.digitizer.quantize import to_volts
 from raser.core.readout.waveforms import EventWaveforms
 from raser.core.readout.waveforms import append_waveforms
+from raser.lifecycle.experiment import ONE, Slot
+from raser.lifecycle.workflow import flat, read_config, written_config
+from raser.stages.chain import Chain
 from raser.stages.digitizer import digitized, digitized_point
 
 DT_S = 50e-12
@@ -16,6 +19,11 @@ BINS = 200
 # pulse of the traces, V: down from the bin 50 on
 PULSE_V = -0.010
 FLAT_V = 0.0
+
+
+class DigitizerPositions(Chain):
+    name = "digitizer_positions"
+    devices = {ONE: Slot(positions=("ref", ONE))}
 
 
 def _trace(amplitude_V: float) -> np.ndarray:
@@ -231,6 +239,54 @@ def test_a_position_reads_and_writes_the_files_named_with_it(tmp_path: Path) -> 
     assert (tmp_path / "digitizer.A" / "digitizer.A.h5").exists()
     assert (tmp_path / "digitizer.A" / "plots" / "samples_1.png").exists()
     assert not (tmp_path / "digitizer" / "digitizer.h5").exists()
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [{}, {f"{ONE}.full_scale_V": 0.012}],
+    ids=("shared", "slot-override"),
+)
+@pytest.mark.parametrize("digitize_point", [False, True], ids=("job", "point"))
+def test_full_scale_is_shared_or_overridden_by_slot(
+    tmp_path: Path, overrides: dict, digitize_point: bool
+) -> None:
+    """The same pulse clips only in the slot with the narrower full scale."""
+    positions = ("ref", ONE)
+    workflow = DigitizerPositions.workflow()
+    kwargs = make_kwargs(
+        tmp_path,
+        *(f"{stage}.{at}" for at in positions for stage in ("readout", "digitizer")),
+    )
+    panel = {
+        "device": kwargs["device"],
+        "sampling_rate_GSps": kwargs["sampling_rate_GSps"],
+        "offset_V": kwargs["offset_V"],
+        "full_scale_V": 0.04,
+        "plots": 0,
+        **overrides,
+    }
+    (tmp_path / "config.json").write_text(json.dumps({"digitizer": panel}))
+    config = read_config(workflow, tmp_path)
+    assert written_config(workflow, config)["digitizer"] == panel
+    pieces = {piece.name: piece for piece in workflow.slices}
+    assert f"digitizer.{ONE}.full_scale_V" in pieces[f"digitizer.{ONE}"].keys
+    assert f"digitizer.{ONE}.full_scale_V" not in pieces["digitizer.ref"].keys
+    kwargs.update(flat(workflow, config["set"], "digitizer"))
+    kwargs["_files"][ONE] = {"device": {"det_name": "HPK-Si-PiN"}}
+    for position in positions:
+        write_readout(
+            tmp_path / f"readout.{position}" / f"readout.{position}.h5", {1: PULSE_V}
+        )
+        if digitize_point:
+            assert digitized_point([kwargs], position) is None
+        else:
+            assert pieces[f"digitizer.{position}"].run(kwargs) is None
+        record = read_digitized(
+            tmp_path / f"digitizer.{position}" / f"digitizer.{position}.h5"
+        )
+        full_scale = panel.get(f"{position}.full_scale_V", panel["full_scale_V"])
+        assert record.lsb_V * (1 << record.bits) == pytest.approx(full_scale)
+        assert bool(record.events[0].clipped[0]) == (-PULSE_V > full_scale / 2)
 
 
 def test_a_missing_component_is_named_in_the_error(tmp_path: Path) -> None:

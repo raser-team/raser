@@ -369,6 +369,16 @@ def _signal_positions(devices, direct_edep=()) -> tuple:
     return tuple(position for _, positions in _signal(devices, direct_edep).values() for position in positions)
 
 
+def digitizer_full_scale_keys(devices, direct_edep=()) -> tuple:
+    """Optional full-scale overrides for digitized positions of a multi-position run."""
+    if len(_positions(devices)) < 2:
+        return ()
+    return tuple(
+        f"digitizer.{position}.full_scale_V"
+        for position in _signal_positions(devices, direct_edep)
+    )
+
+
 def hits_keys_of(devices, direct_edep=()) -> tuple:
     """The settings of an experiment that declares `reconstruction.hits`:
     the charge thresholds, and with several positions the hits of each,
@@ -384,13 +394,15 @@ def nullable_of(devices, direct_edep=(), hits=False) -> tuple:
     keys_of builds those keys; with `hits` declared, hits_keys_of too."""
     declared = hits_keys_of(devices, direct_edep) if hits else ()
     bounds = _slot_bounds(devices)
+    full_scales = digitizer_full_scale_keys(devices, direct_edep)
     if len(devices) < 2:
-        return (*NULLABLE, *bounds, *declared)
+        return (*NULLABLE, *bounds, *full_scales, *declared)
     own = ("voltage", "irradiation_flux")
     return (
         *NULLABLE,
         *(f"field.{device}.{key}" for device in _signal(devices, direct_edep) for key in own),
         *bounds,
+        *full_scales,
         *declared,
     )
 
@@ -576,6 +588,7 @@ def expand(
                             "digitizer.device",
                             "digitizer.sampling_rate_GSps",
                             "digitizer.full_scale_V",
+                            *((f"digitizer.{at}.full_scale_V",) if at else ()),
                             "digitizer.offset_V",
                             "digitizer.plots",
                         ),
@@ -645,15 +658,17 @@ def keys_of(devices, direct_edep=()) -> tuple:
     the deposits only."""
     signal = _signal(devices, direct_edep)
     bounds = _slot_bounds(devices)
+    full_scales = digitizer_full_scale_keys(devices, direct_edep)
     if devices and not signal:
         return (*DEPOSIT_KEYS, *bounds)
     if len(devices) < 2:
-        return (*KEYS, *bounds)
+        return (*KEYS, *bounds, *full_scales)
     own = ("field.voltage", "field.irradiation_flux")
     return (
         *(key for key in KEYS if key not in own),
         *(f"field.{device}.{key.split('.', 1)[1]}" for device in signal for key in own),
         *bounds,
+        *full_scales,
     )
 
 
@@ -780,7 +795,7 @@ class Chain(Experiment):
             # the files the slices of the experiment read: none of the digitizer without one
             components={kind: key for kind, key in COMPONENTS.items() if key.split(".", 1)[0] in stages},
             nullable=nullable_of(devices, direct_edep, hits=declared),
-            optional=_slot_bounds(devices),
+            optional=(*_slot_bounds(devices), *digitizer_full_scale_keys(devices, direct_edep)),
             readers=READERS,
             derived=DERIVED,
             open_blocks=OPEN_BLOCKS,

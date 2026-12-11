@@ -142,6 +142,8 @@ raser cflm
 
 其余参数（24 个焊盘位置命名 `I_-3_0` 至 `II_2_1` 及 6 行 2 列索引范围、世界立方体半边长 `2000 mm`、绕 $Z$ 轴旋转角 $3\pi/2\ \text{rad}$、沉积步固定时刻 `0.0 s`、电离对数 Fano 抽样开关 `fano = True`、漂移时间窗与时间步长档位、`ngspice` 噪声分析频率范围与前端温度 `27 °C`）全部写死在代码里。
 
+各焊盘可以在 `digitizer` 段填写 `"<焊盘位置>.full_scale_V"` 来设置满量程，例如 `"I_-3_0.full_scale_V": 0.08`。其余焊盘继承共用值。见[数字化环节](../stages/digitizer.md#按槽位设置满量程)。
+
 ## 输出
 
 结果存放在 `work/cflm/` 下（存放结构见[架构总纲](../architecture.md#结果)）：各环节节点在 `work/cflm/nodes/<环节>/<节点号>/`（各含一份 `node.json`；`deposit` 到 `reconstruction` 每个作业一个节点，`analysis` 每个扫描点一个节点），按扫描点视图为 `work/cflm/points/latest/<点名>/<环节>/<作业号>`（软链接，`points/latest/<点名>/field` 和 `points/latest/<点名>/analysis` 各是一个软链接），参数表为 `work/cflm/points.json`，跨点统计与趋势图在 `work/cflm/analysis/`，单焊盘器件的场节点存放在 `work/<器件>/field/nodes/<节点号>/`。
