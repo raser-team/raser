@@ -53,6 +53,8 @@ import numpy as np
 
 from raser.core.seeding import MAX_INT64, as_positive_seed
 
+from .recording import slot_hits
+
 _NUMBERS = ("x", "y", "z", "t", "e")
 _STARTS = ("x_start", "y_start", "z_start")
 _TRACK_FIELDS = ("track_id", "parent_id", "pdg")
@@ -116,6 +118,15 @@ class Deposits:
     dropped_primaries: int = 0
     # events vetoed by the observers' event methods
     vetoed_events: int = 0
+
+
+def hits_slot(deposits: Deposits, record: EventDeposits, slot: str) -> bool:
+    """Whether the event `record` of `deposits` hits `slot`: the energy it
+    deposits there [MeV] is above 0 and inside the window of the slot, as the
+    deposit slice judged it when it recorded the event."""
+    energy = sum(e for name, e in zip(record.detector, record.e, strict=True) if name == slot)
+    window = deposits.windows.get(slot, (None, None))
+    return slot in slot_hits({slot: window}, {slot: energy}, {slot: 0.0})
 
 
 def deposits_of_steps(

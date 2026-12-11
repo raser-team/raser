@@ -42,7 +42,7 @@ def view_geometry(
     session and returns when it is closed. output is the path of the
     picture without its extension, for the TSG and OGL drivers only; None
     writes no picture. The macros
-    g4macro/init_vis.mac, vis.mac and vis_pcb.mac are found among the
+    g4macro/init_vis.mac and vis.mac are found among the
     components. No deposits are returned.
     """
     tsg = driver.upper() in _TSG_DRIVERS
@@ -89,11 +89,8 @@ def view_geometry(
             if output and tsg:
                 command("/vis/tsg/offscreen/set/format zb_png")
                 command(f"/vis/tsg/offscreen/set/file {output}.png")
-            if self.geant4_model == "gdml_import":
-                command(f"/control/execute {component_path('g4macro', 'vis_pcb.mac')}")
-            else:
-                command(f"/control/execute {component_path('g4macro', 'init_vis.mac')}")
-                command(f"/control/execute {component_path('g4macro', 'vis.mac')}")
+            command(f"/control/execute {component_path('g4macro', 'init_vis.mac')}")
+            command(f"/control/execute {component_path('g4macro', 'vis.mac')}")
             if tsg:
                 for focus_command in offscreen_focus_commands(
                     self.layout,

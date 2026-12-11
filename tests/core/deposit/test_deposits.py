@@ -8,6 +8,7 @@ from raser.core.deposit.deposits import Deposits
 from raser.core.deposit.deposits import EventDeposits
 from raser.core.deposit.deposits import deposits_of_steps
 from raser.core.deposit.deposits import joined
+from raser.core.deposit.deposits import hits_slot
 from raser.core.deposit.deposits import read_deposits
 from raser.core.deposit.deposits import write_deposits
 
@@ -248,3 +249,15 @@ def test_write_deposits_rejects_nonfinite_energy_and_preserves_existing_file(
 def test_deposits_of_steps_rejects_nonfinite_energy(bad) -> None:
     with pytest.raises(ValueError, match="non-finite deposited energy"):
         deposits_of_steps("Device", [1], [[(0.0, 0.0, 0.0)]], [[bad]], [[0.0]])
+
+
+def test_slot_hits_follow_the_window_saved_in_the_file(tmp_path):
+    event = EventDeposits(
+        7, ["ref", "dut"], [0.0, 0.0], [0.0, 0.0], [1.0, 1.0],
+        [0.0, 1e-9], [0.2, 0.01], [100.0, 10.0],
+    )
+    path = tmp_path / "deposit.h5"
+    write_deposits(str(path), Deposits(5, {"dut": (0.05, None)}, "any", None, [event]))
+    found = read_deposits(str(path))
+    assert hits_slot(found, found.events[0], "ref")
+    assert not hits_slot(found, found.events[0], "dut")

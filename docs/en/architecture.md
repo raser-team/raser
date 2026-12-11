@@ -45,17 +45,14 @@ flowchart TD
 - **Device under test as the subject**: The device given on the command line replaces the device under test. For example, `telescope` uses `TAICHU3` as reference layers by default with two devices under test in the middle, and the device given on the command line replaces both of them.
 - **Benchmark class outputs**: Placed under the device's project, i.e., `work/<device>/<bench>/`, keeping all benchmark results for the same device together.
 - **Application class outputs**: Placed under `work/<app>/`; the device can be a scan axis (multiple device axes are supported) to compare the results obtained with different devices installed. An application of reference slots only writes no top-level `device` in `config.json`; each slot reads its own device file.
-- **Custom experiment registration**: A user's own benchmark or application is written as such a class and registered by name in one of two ways, with the official `raser_bench` and `raser_app` using the first:
-  - Placed in the user's own package and registered via entry points in the package's `pyproject.toml`, one experiment per line, where the name is the command word:
+- **Custom experiment registration**: A user's own benchmark or application is written as such a class and registered by name just like the official `raser_bench` and `raser_app` packages: placed in the user's own package and registered via entry points in the package's `pyproject.toml`, one experiment per line, where the name is the command word:
 
-    ```toml
-    [project.entry-points."raser.experiments"]
-    my-scan = "mypackage.experiments:MyScan"
-    ```
+  ```toml
+  [project.entry-points."raser.experiments"]
+  my-scan = "mypackage.experiments:MyScan"
+  ```
 
-    Once the package is installed, `raser my-scan` is ready to use.
-  - Placed in a project folder: classes inheriting from the experiment base class inside `*.py` files at the project root are auto-discovered, with the class name converted to lowercase with hyphens as the command word (`MyScan` becomes `my-scan`), available only inside that project.
-  - When both locations define an experiment with the same name, the one in the project folder takes priority; if a name collides with a stage name, a short command, `status`, `new`, `model`, or `device`, an error is raised.
+  Once the package is installed, `raser my-scan` is ready to use. If a name collides with a stage name, a short command, `status`, `new`, `model`, `device`, or another registered experiment, an error is raised.
 
 ## project
 

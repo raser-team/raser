@@ -182,7 +182,7 @@ class WaveformStatistics:
         histo=ROOT.TH1F("","",n2_bin,bin_edges(x2_min,x2_max,n2_bin))
         for i in range(0,len(data)):
             histo.Fill(data[i])
-        fit_func_1,_,_,sigma,sigma_error=fit_data_normal(histo,x2_min,x2_max)# in nanosecond
+        fit_func_1,_,_,sigma,sigma_error=fit_data_normal(histo,x2_min,x2_max)# in second
         sigma=sigma*1e12 # in picosecond
         sigma_error=sigma_error*1e12
 

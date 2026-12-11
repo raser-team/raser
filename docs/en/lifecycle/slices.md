@@ -28,11 +28,11 @@ To run only up to a specific stage in the chain, invoke that stage's command, fo
 One result computed by a stage for a given set of inputs is a node, stored in `<experiment>/nodes/<stage>/<node_id>/`. `deposit` through `reconstruction` have one node per job, and `field` and `analysis` have one node per scan point; the upstream nodes of `analysis` are the per-job nodes of that point, so its fingerprint records which jobs it aggregated. A node's inputs consist of four items:
 
 - the setting values used by this stage;
-- the part of the component files used by this stage;
+- the whole content of the component files: `.cir` files and cable JSON are digested over all their bytes (comments, whitespace and key order included), and the other components by their parsed content;
 - the node IDs of its upstream nodes;
 - the stage slice seed (for measurement stages `deposit` and `current`, as well as `readout`'s NGspice noise and `digitizer`'s clock phase and aperture jitter), derived on the deterministic parameter tree via `numpy.random.SeedSequence` from the master seed, the job index, the slice name, and only the scanned parameters read up to that slice (see [Experiments, Scan Points, and Seeds](experiments.md#seeds)).
 
-When the format of the files a stage writes has changed, its format version `Slice.version` (above `0`) enters the inputs too, and what `run.json` records the stage reads: a node of the older format is not reused, a finished run started again runs this stage and the stages that read it again, and the upstream ones are reused as before; the version is a whole number from `0`. The standard `current` and a reconstruction of an experiment that declares `reconstruction.hits` as `"signal"` have `1`; the latter's pixel tables hold the 2D cluster columns. A `readout` has `2`: the thermal noise of the device resistors is computed at the device temperature.
+When the format of the files a stage writes has changed, its format version `Slice.version` (above `0`) enters the inputs too, and what `run.json` records the stage reads: a node of the older format is not reused, a finished run started again runs this stage and the stages that read it again, and the upstream ones are reused as before; the version is a whole number from `0`. The standard `current`, and a reconstruction of an experiment that declares `reconstruction.hits` as `"signal"` or `"deposit"`, have `1`; the `"signal"` pixel tables hold the 2D cluster columns, and the `"deposit"` clusters take the events inside the slot energy window. A `readout` has `2`: the thermal noise of the device resistors is computed at the device temperature.
 
 The fingerprint is computed from these inputs, and the fingerprint is the node ID. The node folder contains the files written by this stage and a `node.json`. `node.json` records the inputs verbatim, and additionally records the code version and run status. A device's field is likewise a node, stored under `work/<device>/field/`.
 
@@ -172,7 +172,7 @@ Keys of `node.json`:
 | `node` | string | no | Node ID |
 | `fingerprint` | string | no | Full fingerprint, `64` hex digits; checked before reuse, an error if the name matches and the fingerprint does not |
 | `inputs.settings` | object | yes | Keys and values this stage reads from its section of `config.json` |
-| `inputs.components` | object | yes | Slot → the part of the component file that is used |
+| `inputs.components` | object | yes | Slot → the whole-content snapshot of the component file (whole-file byte digest for `.cir` and cable JSON, parsed content for the others) |
 | `inputs.upstream` | object | yes | Upstream stage read directly → node ID; fields are listed by slot; `analysis` lists the node IDs of the jobs of this point |
 | `inputs.version` | integer | yes | Format version of the stage, present only for stages above `0` |
 | `inputs.seed` | integer | yes | Plaintext parameter-tree seed of this slice (positive 31-bit integer in $[1, 2^{31}-1]$), only for `deposit`, `current`, `readout`, `digitizer` |

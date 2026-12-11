@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from raser.core.readout.cable import SPEED_OF_LIGHT
 from raser.lifecycle import nodes
 from raser.lifecycle import workflow
 from raser.lifecycle.slices import Shared
@@ -43,11 +44,30 @@ def _write_afe(root: Path) -> dict[str, Path]:
     return files
 
 
+def _write_cable(root: Path, name: str = "BeldenX") -> Path:
+    afe = root / "components" / "afe"
+    afe.mkdir(parents=True, exist_ok=True)
+    path = afe / f"{name}.json"
+    path.write_text(
+        json.dumps(
+            {
+                "impedance_ohm": 50,
+                "velocity_factor": 0.66,
+                "attenuation_db_per_m": {"100": 0.177, "1000": 0.748},
+                "source": "test data sheet",
+            }
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
 def _setup_signal_workflow(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     signal_config,
     amplifier: str,
+    settings: dict | None = None,
 ) -> tuple[Any, Path, list[str]]:
     project = tmp_path / "dev"
     project.mkdir(parents=True, exist_ok=True)
@@ -92,7 +112,7 @@ def _setup_signal_workflow(
     )
     flow = replace(SIGNAL, slices=pieces, analysis=None)
     exp_root = project / "signal"
-    signal_config(exp_root, "dev", **{"readout.amplifier": amplifier})
+    signal_config(exp_root, "dev", **{"readout.amplifier": amplifier, **(settings or {})})
     return flow, exp_root, ran
 
 
@@ -278,6 +298,8 @@ def test_tct_and_cflm_also_register_afe_reader() -> None:
     for wf in (TCT, CFLM):
         assert wf.components["afe"] == "readout.amplifier"
         assert "afe" in wf.readers
+        assert wf.components["cable"] == "readout.cable"
+        assert "cable" in wf.readers
 
 
 def test_waveforms_uses_recorded_afe_snapshot_when_present(
@@ -330,3 +352,126 @@ def test_waveforms_uses_recorded_afe_snapshot_when_present(
     )
 
     assert seen == [{"stages": afe_snapshot["stages"], "load": afe_snapshot["load"]}]
+
+
+def test_cable_json_content_change_invalidates_and_revert_reuses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, signal_config
+) -> None:
+    _write_afe(tmp_path / "dev")
+    cable = _write_cable(tmp_path / "dev")
+    flow, exp_root, ran = _setup_signal_workflow(
+        tmp_path,
+        monkeypatch,
+        signal_config,
+        "load",
+        settings={
+            "readout.cable": {"name": "BeldenX", "length_m": {"top": 1.5}}
+        },
+    )
+
+    _run_signal(flow)
+    assert ran == [
+        "deposit",
+        "field",
+        "current",
+        "readout",
+        "digitizer",
+        "trigger",
+        "reconstruction",
+    ]
+    node_orig, nj_orig = _readout_node(flow, exp_root)
+    cable_orig = nj_orig["inputs"]["components"]["cable"]
+    assert cable_orig["name"] == "BeldenX"
+    assert cable_orig["sha256"] == _sha256(cable)
+    assert cable_orig["velocity_factor"] == 0.66
+    assert cable_orig["attenuation_db_per_m"] == {"100": 0.177, "1000": 0.748}
+
+    # Unchanged JSON reuses every node deterministically.
+    ran.clear()
+    _run_signal(flow)
+    assert ran == []
+    node_same, _ = _readout_node(flow, exp_root)
+    assert node_same == node_orig
+
+    # Editing a value in the same-name JSON invalidates readout and downstream,
+    # keeping deposit/current.
+    ran.clear()
+    orig_text = cable.read_text(encoding="utf-8")
+    cable.write_text(
+        orig_text.replace('"velocity_factor": 0.66', '"velocity_factor": 0.70'),
+        encoding="utf-8",
+    )
+    _run_signal(flow)
+    assert ran == ["readout", "digitizer", "trigger", "reconstruction"]
+    node_edited, nj_edited = _readout_node(flow, exp_root)
+    assert node_edited != node_orig
+    cable_edited = nj_edited["inputs"]["components"]["cable"]
+    assert cable_edited["sha256"] == _sha256(cable)
+    assert cable_edited["velocity_factor"] == 0.70
+
+    # Reverting the JSON back to its original content reuses the original node.
+    ran.clear()
+    cable.write_text(orig_text, encoding="utf-8")
+    _run_signal(flow)
+    assert ran == []
+    node_reverted, _ = _readout_node(flow, exp_root)
+    assert node_reverted == node_orig
+
+
+def test_run_without_cable_has_no_cable_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, signal_config
+) -> None:
+    _write_afe(tmp_path / "dev")
+    # The cable JSON is there, but readout.cable stays null: it must not enter
+    # the node inputs.
+    _write_cable(tmp_path / "dev")
+    flow, exp_root, ran = _setup_signal_workflow(
+        tmp_path, monkeypatch, signal_config, "load"
+    )
+
+    _run_signal(flow)
+    assert ran == [
+        "deposit",
+        "field",
+        "current",
+        "readout",
+        "digitizer",
+        "trigger",
+        "reconstruction",
+    ]
+    _, node_json = _readout_node(flow, exp_root)
+    assert "cable" not in node_json["inputs"]["components"]
+
+
+def test_cable_of_uses_recorded_snapshot_when_present(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from raser.stages import readout
+
+    monkeypatch.setattr(
+        readout,
+        "read_cable",
+        lambda name: (_ for _ in ()).throw(
+            AssertionError("should not read disk when _files['cable'] is present")
+        ),
+    )
+    cable = readout.cable_of(
+        {
+            "cable": {"name": "BeldenX", "length_m": {"top": 1.5}},
+            "_files": {
+                "cable": {
+                    "name": "BeldenX",
+                    "sha256": "0" * 64,
+                    "impedance_ohm": 50,
+                    "velocity_factor": 0.5,
+                    "attenuation_db_per_m": {"100": 0.177, "1000": 0.748},
+                    "source": "test data sheet",
+                }
+            },
+        },
+        "dev",
+        ["top"],
+    )
+
+    assert cable.component.impedance_ohm == 50.0
+    assert cable.delay_s("top") == pytest.approx(1.5 / (SPEED_OF_LIGHT * 0.5))

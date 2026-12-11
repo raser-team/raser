@@ -134,8 +134,8 @@ def test_gdml_import_preserves_macro_viewpoint_and_zoom():
     commands = offscreen_focus_commands(
         layout, world_half_side_for_vis(layout, gdml), gdml=True
     )
-    # vis_pcb.mac sets the viewpoint and zoom for GDML assemblies; offscreen
-    # commands only apply the white background and the circle facets.
+    # vis.mac sets the viewpoint and Geant4 default full-scene framing for GDML
+    # assemblies; offscreen commands only apply the white background and circle facets.
     assert commands == [
         "/vis/viewer/set/background 1 1 1",
         f"/vis/viewer/set/lineSegmentsPerCircle {LINE_SEGMENTS_PER_CIRCLE}",

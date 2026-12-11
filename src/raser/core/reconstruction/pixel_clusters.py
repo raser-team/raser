@@ -36,6 +36,7 @@ import numpy as np
 from raser.core.current.currents import Currents
 from raser.core.deposit.deposits import Deposits
 from raser.core.deposit.deposits import EventDeposits
+from raser.core.deposit.deposits import hits_slot
 from raser.supports import figures
 
 from .event_table import EventTable
@@ -241,32 +242,17 @@ def _deposit_weights(
     return weights
 
 
-def fired_from_deposits(
-    deposits: Deposits, slot: str, device
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
-    """Recorded events, dense hit flags, positive pair sums, and seed threshold."""
-    _require_independent_pixels(device)
-    first_x, first_y = pixel_origin(device)
-    events = np.array([record.event for record in deposits.events], dtype="int64")
-    weight = np.zeros((len(events), device.x_ele_num, device.y_ele_num))
-    for row, record in enumerate(deposits.events):
-        for (x, y), pairs in _deposit_weights(
-            record, slot, device, first_x, first_y
-        ).items():
-            weight[row, x, y] = pairs
-    return events, weight > 0, weight, 0.0
-
-
 def table_from_deposits(deposits: Deposits, slot: str, device) -> EventTable:
-    """Cluster deposits event by event, or return zero rows for an absent slot."""
+    """Cluster events in the saved slot energy window.
+
+    Keep the row of each recorded event when the slot is hit at least once.
+    """
     _require_independent_pixels(device)
     first_x, first_y = pixel_origin(device)
-    records = (
-        deposits.events
-        if any(slot in record.detector for record in deposits.events)
-        else []
-    )
-    events = np.array([record.event for record in records], dtype="int64")
+    records = [(record, hits_slot(deposits, record, slot)) for record in deposits.events]
+    if not any(hit for _, hit in records):
+        records = []
+    events = np.array([record.event for record, _ in records], dtype="int64")
     columns = _cluster_columns(
         len(events),
         (
@@ -279,7 +265,9 @@ def table_from_deposits(deposits: Deposits, slot: str, device) -> EventTable:
                 first_x,
                 first_y,
             )
-            for record in records
+            if hit
+            else []
+            for record, hit in records
         ),
     )
     return EventTable(

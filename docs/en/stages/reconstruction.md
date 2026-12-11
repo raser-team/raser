@@ -153,7 +153,7 @@ When `reconstruction.hits` of the experiment is `"deposit"` (see [Experiment cla
 
 ### Options and Configuration Keys
 
-Only the keys listed below are configurable in this stage. Settings are stored in the `reconstruction` section of `config.json` (a non-scannable analysis section, so a list such as `reconstruction.fractions` is a single setting value, not a scan). The "Value in example" column shows what `examples/HPK-Si-PiN/signal/config.json` sets; if `config.json` is missing a required key, an error is raised naming the missing `"section.key"`.
+Only the keys listed below are configurable in this stage. Settings are stored in the `reconstruction` section of `config.json`. The "Value in example" column shows what `examples/HPK-Si-PiN/signal/config.json` sets; if `config.json` is missing a required key, an error is raised naming the missing `"section.key"`.
 
 | Section.key | Value in example | Unit | Meaning |
 | --- | --- | --- | --- |
@@ -166,7 +166,7 @@ Only the keys listed below are configurable in this stage. Settings are stored i
 | `reconstruction.<position>.hits` | None | None | Only of an experiment that declares `reconstruction.hits` and has more than `1` signal position: where the hits of this position come from, as above; `null` takes `reconstruction.hits` |
 | `reconstruction.charge_threshold_fC`, `reconstruction.seed_charge_threshold_fC` | None | $\text{fC}$ | Only of an experiment that declares `reconstruction.hits`, read by `"charge"` positions only: the net-charge thresholds of a fired pixel and of a cluster seed; when a position takes `"charge"` they must be finite, the first above `0` and the second not below it, or the run is refused before it starts; with no `"charge"` position they may be `null` |
 
-The hits of one position are one key of the `reconstruction` section that begins with the name of the position, `"<position>.hits"`, not a nested object; omitted or `null`, it inherits `hits`. The section below has position `rear` read the net charge and position `front` inherit `"deposit"` (the other settings of the section are written as usual). An experiment that declares `reconstruction.hits` gives its own `analysis`; see [Experiment classes that run the chain](README.md#experiment-classes-that-run-the-chain). In such an experiment a reconstruction that takes `"signal"` has format version `1`, and its pixel tables hold the 2D cluster columns: a node written earlier from the same inputs is not reused, the reconstruction is computed again, and `trigger` and the nodes above it are reused as before (see [Nodes and Fingerprints](../lifecycle/slices.md#nodes-and-fingerprints)).
+The hits of one position are one key of the `reconstruction` section that begins with the name of the position, `"<position>.hits"`, not a nested object; omitted or `null`, it inherits `hits`. The section below has position `rear` read the net charge and position `front` inherit `"deposit"` (the other settings of the section are written as usual). An experiment that declares `reconstruction.hits` gives its own `analysis`; see [Experiment classes that run the chain](README.md#experiment-classes-that-run-the-chain). In such an experiment a reconstruction that takes `"signal"` has format version `1`, and its pixel tables hold the 2D cluster columns: a node written earlier from the same inputs is not reused, the reconstruction is computed again, and `trigger` and the nodes above it are reused as before (see [Nodes and Fingerprints](../lifecycle/slices.md#nodes-and-fingerprints)). Reconstruction from `"deposit"` also uses version `1`. Earlier nodes with matching inputs are recomputed using the slot energy window from `deposit.h5`.
 
 ```json
 "reconstruction": {
@@ -177,6 +177,8 @@ The hits of one position are one key of the `reconstruction` section that begins
   "seed_charge_threshold_fC": 1.0
 }
 ```
+
+The `reconstruction` section contains analysis parameters: a list written as `fractions` in the `reconstruction` section of `config.json` is the value of that parameter itself and is not expanded into scan points.
 
 Settings for upstream stages live in their own sections; see [Energy Deposition Stage (`stages/deposit`)](deposit.md), [Carrier Transport and Induced Current Stage (`stages/current`)](current.md), [Electronics Readout Stage (`stages/readout`)](readout.md), [Digitization Stage (`stages/digitizer`)](digitizer.md), and [Trigger Stage (`stages/trigger`)](trigger.md). Shared run parameters (`-s`, `--seed`, `-b`, `-t`, `-mem`, `--dry-run`) are documented in [Command-Line Interface (`raser`)](../cli.md) and [Experiments, Scan Points, and Seeds](../lifecycle/experiments.md).
 
