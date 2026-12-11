@@ -106,6 +106,20 @@ def test_a_mesh_that_is_not_one_pitch_wide_is_not_laid_side_by_side() -> None:
         _clear()
 
 
+@pytest.mark.devsim
+def test_a_cell_whose_mesh_has_an_oxide_is_not_laid_side_by_side() -> None:
+    from raser.core.field.create_mesh import DevsimMesh
+
+    device = _strips(1)
+    device.device_dict["mesh"]["2D_mesh"]["region"].append(
+        {"material": "Oxide", "region": "passivation", "xl": -1e-4, "xh": 0.0}
+    )
+    # the row keeps the semiconductor region alone: it would give the
+    # capacitance of a uniform dielectric
+    with pytest.raises(ValueError, match="oxide regions passivation"):
+        DevsimMesh(device, WEIGHTING, cells_either_side=1).createRowOfCells()
+
+
 @pytest.mark.parametrize(
     ("depth", "pitch", "tolerance"), [(305.0, 75.5, 5e-2), (50.0, 25.0, 1e-2), (300.0, 20.0, 1e-3)]
 )

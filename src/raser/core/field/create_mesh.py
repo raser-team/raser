@@ -285,6 +285,19 @@ class DevsimMesh:
                     self.det_name
                 )
             )
+        mesh = self.device_dict["mesh"].get("gmsh_mesh") or self.device_dict["mesh"]["2D_mesh"]
+        oxides = [
+            entry["region"]
+            for entry in mesh["region"]
+            if entry["material"] in OXIDE_RELATIVE_PERMITTIVITY
+        ]
+        if oxides:
+            raise ValueError(
+                f"{self.det_name}: a row of cells keeps the {self.region} region of one "
+                f"cell alone and would drop the oxide regions {', '.join(oxides)}: "
+                "solve its weighting field on a mesh that holds the row of cells itself, "
+                "one read-out electrode per cell"
+            )
         cell = self.device + "_cell"
         if self.device_dict["mesh"].get("gmsh_mesh", {}):
             self.createGmshMesh(cell)
