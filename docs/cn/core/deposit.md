@@ -371,7 +371,7 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 - `generation.py`：事例数检查 `asked`、生成循环 `generation` 与生成不足时的错误 `too_few`。
 - `mip_track.py`：toy MIP 的径迹与分段 `mip_deposits`。
 - `ionization.py`：`PAIR_ENERGY_EV`、`pair_energy_ev`、`FANO_FACTOR` 与 `ionized_pairs`。
-- `deposits.py`：数据结构 `EventDeposits`、`Deposits`、`TrackEnergySummary`、`EventEnergyClosure`，以及 `deposits_of_steps`、`joined`、`write_deposits`、`read_deposits`、逐轨迹能量汇总 `track_energy_summary` 与事件能量闭合校验 `event_energy_closure`、`deposits_energy_closure`。
+- `deposits.py`：数据结构 `EventDeposits`、`Deposits`，以及 `deposits_of_steps`、`joined`、`write_deposits`、`read_deposits`。
 - `laser.py`：`absorption_coefficient`、`LaserInjection`（载流子群、`deposits()`、`timePulse`、两张群分布图）、`laser_deposits` 与 `gaussian_time_pulse`（按 `temporal_FWHM` 计算的归一化高斯时间脉冲，供 `LaserInjection.timePulse` 使用）。
 - `view_geometry.py`：`view_geometry`。
 - `vis_focus.py`：离屏视图的白底、视角、圆周分段、装置包围盒 `apparatus_bounds`、可见场景包围球半径 `scene_radius_um`、对焦与缩放 `camera_focus`、命令列表 `offscreen_focus_commands`、物体体积名 `object_volume_name`/`object_volume_names`（链上用 `geant4_volumes` 取「体积名→归属」表，`object_volume_names` 命令行流程不调用，供只取「物体名→逻辑体积名」字典的脚本与测试直接使用）与世界半边长 `world_half_side_for_vis`。
@@ -384,8 +384,6 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 ### 核心数据结构
 
 - `EventDeposits`：一个事例的沉积。`event`（事例号）；每步一项的列表 `detector`（探测器名）、`x`、`y`、`z`（器件坐标中的步中点，$\mu\text{m}$）、`t`（$\text{s}$）、`e`（$\text{MeV}$）；`pairs`（对，电离抽样前为 `None`）；`x_start`、`y_start`、`z_start`（步起点，$\mu\text{m}$，未知时为 `None`）；`t_fwhm`（产生时刻围绕 `t` 的高斯展宽 FWHM，$\text{s}$，`None` 表示都在 `t` 产生）；`event_seed`（事例种子，未播种时为 `None`）；`track_id`、`parent_id`、`pdg`（Geant4 步的轨迹号、父轨迹号与粒子 PDG 编码，无轨迹元数据如 `toy_mip` 与激光时为 `None`）。
-- `TrackEnergySummary`：单条轨迹在一个事例内的汇总。`track_id`（轨迹号）、`parent_id`（父轨迹号）、`pdg`（粒子 PDG 编码）、`steps`（沉积步数）、`e_dep_MeV`（该轨迹在器件内各步沉积能量总和，$\text{MeV}$）与 `pairs`（该轨迹产生电子-空穴对总和，未电离时为 `None`）。
-- `EventEnergyClosure`：单个事例的逐轨迹能量闭合校验结果。`event`（事例号）、`tracks`（按 `track_id` 升序排列的 `TrackEnergySummary` 元组）、`particle_edep`（`track_id` 到 `e_dep_MeV` 的字典）、`track_count`（轨迹数）、`step_count`（沉积步数）、`event_edep_MeV`（事例基准总沉积能量，未显式传入时取 `step_sum_MeV`，$\text{MeV}$）、`track_sum_MeV`（各轨迹沉积能量总和，$\text{MeV}$）、`step_sum_MeV`（各步沉积能量总和，$\text{MeV}$）、`closure_error_MeV`（$|E_{\text{event}} - \sum_{\text{track}} E_{\text{track}}|$，$\text{MeV}$）与 `step_closure_error_MeV`（$|E_{\text{event}} - \sum_{\text{step}} E_{\text{step}}|$，$\text{MeV}$）。调用 `track_energy_summary` / `event_energy_closure` / `deposits_energy_closure` 时，若事例缺少 `track_id`/`parent_id`/`pdg`、列长度不一致或同一 `track_id` 的 `parent_id`/`pdg` 冲突，均抛 `ValueError`。
 - `Deposits`：一个作业的沉积。`generated_events`（源发出的全部生成事例数）、`windows`（槽位名到 `(edep_min, edep_max)` 的字典，$\text{MeV}$，各侧可为 `None`）、`require`（槽位逻辑式字符串）、`coincidence_window_ns`（时间窗，$\text{ns}$，可为 `None`）、`events`（`EventDeposits` 列表）、`generated_fraction`（缺省 `1.0`，源发射中本次生成的部分比例）、`seed`（作业明文正整数种子，未播种或独立明文事例种子重放时为 `None`）、`dropped_primaries`（全部观察者 `primary` 方法一共减掉的初级粒子数，无观察者时为 `0`）、`vetoed_events`（满足记录条件后被观察者 `event` 方法返回 `False` 否决的事例数，无观察者时为 `0`）。
 - `LaserInjection`：`track_position`（每群 `[x, y, z, t]`，$\mu\text{m}$、$\text{s}$）、`ionized_pairs`（每群对数）、`time_FWHM`（每群时间展宽，$\text{s}$），以及 `temporal_FWHM`、`timePulse` 等供电流卷积使用的属性。
 

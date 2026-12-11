@@ -45,7 +45,6 @@ recorded_events / generated_events; the events recorded per emission of the sour
 from __future__ import annotations
 
 from dataclasses import dataclass
-import math
 from typing import Any
 
 import h5py
@@ -87,30 +86,6 @@ class EventDeposits:
     track_id: list[int] | None = None
     parent_id: list[int] | None = None
     pdg: list[int] | None = None
-
-
-@dataclass(frozen=True)
-class TrackEnergySummary:
-    track_id: int
-    parent_id: int
-    pdg: int
-    steps: int
-    e_dep_MeV: float
-    pairs: float | None = None
-
-
-@dataclass(frozen=True)
-class EventEnergyClosure:
-    event: int
-    tracks: tuple[TrackEnergySummary, ...]
-    particle_edep: dict[int, float]
-    track_count: int
-    step_count: int
-    event_edep_MeV: float
-    track_sum_MeV: float
-    step_sum_MeV: float
-    closure_error_MeV: float
-    step_closure_error_MeV: float
 
 
 @dataclass
@@ -403,95 +378,3 @@ def read_deposits(path: str) -> Deposits:
         dropped_primaries,
         vetoed_events,
     )
-
-
-def track_energy_summary(event: EventDeposits) -> tuple[TrackEnergySummary, ...]:
-    """Aggregate per-step deposited energy [MeV] and pairs by Geant4 track_id."""
-    if event.track_id is None or event.parent_id is None or event.pdg is None:
-        raise ValueError(
-            f"event {event.event} has no track_id/parent_id/pdg track metadata"
-        )
-    step_count = len(event.e)
-    for name in ("detector", *_NUMBERS, "pairs", *_STARTS, "t_fwhm", *_TRACK_FIELDS):
-        column = getattr(event, name)
-        if column is not None and len(column) != step_count:
-            raise ValueError(
-                f"event {event.event} has {step_count} deposits and "
-                f"{len(column)} values of {name}"
-            )
-    grouped_meta: dict[int, tuple[int, int]] = {}
-    grouped_energies: dict[int, list[float]] = {}
-    grouped_pairs: dict[int, list[float]] = {}
-    for index, (raw_tid, raw_pid, raw_pdg, raw_e) in enumerate(
-        zip(event.track_id, event.parent_id, event.pdg, event.e, strict=True)
-    ):
-        if not (
-            _is_non_bool_int(raw_tid)
-            and _is_non_bool_int(raw_pid)
-            and _is_non_bool_int(raw_pdg)
-        ):
-            raise ValueError(f"event {event.event} has non-integer track metadata")
-        tid, pid, pdg = int(raw_tid), int(raw_pid), int(raw_pdg)
-        meta = grouped_meta.get(tid)
-        if meta is None:
-            grouped_meta[tid] = (pid, pdg)
-            grouped_energies[tid] = []
-            grouped_pairs[tid] = []
-        elif meta != (pid, pdg):
-            raise ValueError(
-                f"event {event.event} track {tid} has conflicting parent_id/pdg: "
-                f"{meta} vs {(pid, pdg)}"
-            )
-        grouped_energies[tid].append(float(raw_e))
-        if event.pairs is not None:
-            grouped_pairs[tid].append(float(event.pairs[index]))
-    return tuple(
-        TrackEnergySummary(
-            track_id=tid,
-            parent_id=grouped_meta[tid][0],
-            pdg=grouped_meta[tid][1],
-            steps=len(grouped_energies[tid]),
-            e_dep_MeV=math.fsum(grouped_energies[tid]),
-            pairs=None if event.pairs is None else math.fsum(grouped_pairs[tid]),
-        )
-        for tid in sorted(grouped_meta)
-    )
-
-
-def event_energy_closure(
-    event: EventDeposits,
-    event_edep_MeV: float | None = None,
-) -> EventEnergyClosure:
-    """Summarize per-track energy deposition and verify closure against event energy."""
-    tracks = track_energy_summary(event)
-    step_sum = math.fsum(float(energy) for energy in event.e)
-    track_sum = math.fsum(track.e_dep_MeV for track in tracks)
-    if event_edep_MeV is None:
-        reference = step_sum
-    else:
-        if isinstance(event_edep_MeV, (bool, np.bool_)):
-            raise ValueError(
-                f"event_edep_MeV must be a finite non-negative number, not {event_edep_MeV!r}"
-            )
-        reference = float(event_edep_MeV)
-        if not math.isfinite(reference) or reference < 0:
-            raise ValueError(
-                f"event_edep_MeV must be a finite non-negative number, not {event_edep_MeV!r}"
-            )
-    return EventEnergyClosure(
-        event=event.event,
-        tracks=tracks,
-        particle_edep={track.track_id: track.e_dep_MeV for track in tracks},
-        track_count=len(tracks),
-        step_count=len(event.e),
-        event_edep_MeV=reference,
-        track_sum_MeV=track_sum,
-        step_sum_MeV=step_sum,
-        closure_error_MeV=abs(reference - track_sum),
-        step_closure_error_MeV=abs(reference - step_sum),
-    )
-
-
-def deposits_energy_closure(deposits: Deposits) -> list[EventEnergyClosure]:
-    """Compute per-event track-level energy closure across all recorded events."""
-    return [event_energy_closure(event) for event in deposits.events]

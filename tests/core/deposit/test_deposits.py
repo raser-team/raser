@@ -6,12 +6,9 @@ import pytest
 
 from raser.core.deposit.deposits import Deposits
 from raser.core.deposit.deposits import EventDeposits
-from raser.core.deposit.deposits import deposits_energy_closure
 from raser.core.deposit.deposits import deposits_of_steps
-from raser.core.deposit.deposits import event_energy_closure
 from raser.core.deposit.deposits import joined
 from raser.core.deposit.deposits import read_deposits
-from raser.core.deposit.deposits import track_energy_summary
 from raser.core.deposit.deposits import write_deposits
 
 
@@ -176,63 +173,6 @@ def test_deposits_file_round_trips_track_metadata_and_rejects_mismatches(tmp_pat
     assert path.read_bytes() == kept
 
 
-def test_track_energy_summary_and_event_energy_closure() -> None:
-    event = EventDeposits(
-        event=7,
-        detector=["Device", "Device", "Device", "Device"],
-        x=[0.0, 0.0, 1.0, 0.0],
-        y=[0.0, 0.0, 1.0, 0.0],
-        z=[1.0, 2.0, 2.5, 3.0],
-        t=[0.0, 1.0e-12, 1.5e-12, 2.0e-12],
-        e=[0.1, 0.25, 0.05, 0.4],
-        pairs=[1000.0, 2500.0, 500.0, 4000.0],
-        track_id=[1, 1, 2, 3],
-        parent_id=[0, 0, 1, 0],
-        pdg=[1000020040, 1000020040, 11, 1000020040],
-    )
-    summaries = track_energy_summary(event)
-    assert [(s.track_id, s.parent_id, s.pdg, s.steps) for s in summaries] == [
-        (1, 0, 1000020040, 2),
-        (2, 1, 11, 1),
-        (3, 0, 1000020040, 1),
-    ]
-    assert summaries[0].e_dep_MeV == pytest.approx(0.35, abs=1e-15)
-    assert summaries[0].pairs == pytest.approx(3500.0, abs=1e-12)
-
-    closure = event_energy_closure(event)
-    assert closure.track_count == 3
-    assert closure.step_count == 4
-    assert closure.particle_edep == pytest.approx({1: 0.35, 2: 0.05, 3: 0.4})
-    assert closure.event_edep_MeV == pytest.approx(0.8, abs=1e-15)
-    assert closure.closure_error_MeV < 1e-15
-    assert closure.step_closure_error_MeV < 1e-15
-
-    explicit = event_energy_closure(event, event_edep_MeV=0.81)
-    assert explicit.closure_error_MeV == pytest.approx(0.01, abs=1e-15)
-
-    closures = deposits_energy_closure(Deposits(1, {}, "any", None, [event]))
-    assert len(closures) == 1 and closures[0] == closure
-
-    missing_meta = EventDeposits(0, ["Device"], [0.0], [0.0], [1.0], [0.0], [0.1])
-    with pytest.raises(ValueError, match="track_id"):
-        track_energy_summary(missing_meta)
-
-    conflicting = EventDeposits(
-        0,
-        ["Device", "Device"],
-        [0.0, 0.0],
-        [0.0, 0.0],
-        [1.0, 2.0],
-        [0.0, 1.0e-12],
-        [0.1, 0.2],
-        track_id=[1, 1],
-        parent_id=[0, 1],
-        pdg=[11, 11],
-    )
-    with pytest.raises(ValueError, match="conflicting"):
-        track_energy_summary(conflicting)
-
-
 @pytest.mark.parametrize("name", ["track_ids", "parent_ids", "pdgs"])
 @pytest.mark.parametrize("values", [[1, 2], [], [1.9], [True]])
 @pytest.mark.parametrize("energy", [0.0, 0.1])
@@ -257,31 +197,6 @@ def _track_event():
         parent_id=[0],
         pdg=[11],
     )
-
-
-@pytest.mark.parametrize(
-    "field",
-    [
-        "detector",
-        "x",
-        "y",
-        "z",
-        "t",
-        "e",
-        "pairs",
-        "x_start",
-        "y_start",
-        "z_start",
-        "t_fwhm",
-        "track_id",
-        "parent_id",
-        "pdg",
-    ],
-)
-def test_closure_rejects_all_misaligned_columns(field):
-    event = _track_event()
-    with pytest.raises(ValueError):
-        track_energy_summary(replace(event, **{field: [0, 0]}))
 
 
 @pytest.mark.parametrize("field", ["track_id", "parent_id", "pdg"])

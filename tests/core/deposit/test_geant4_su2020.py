@@ -123,7 +123,7 @@ import json
 import sys
 
 from raser.components.loader import read_g4setup
-from raser.core.deposit.deposits import deposits_energy_closure, read_deposits
+from raser.core.deposit.deposits import read_deposits
 from raser.core.deposit.simulate_deposits import PrimaryStart, write_simulated_deposits
 from raser.core.device.build_device import Detector
 from raser.core.seeding import seed_generators
@@ -152,7 +152,6 @@ write_simulated_deposits(
     observers=[primary_start],
 )
 deposits = read_deposits(case["path"])
-closures = deposits_energy_closure(deposits)
 payload = {
     "events": [
         {
@@ -166,6 +165,10 @@ payload = {
             "track_id": ev.track_id,
             "parent_id": ev.parent_id,
             "pdg": ev.pdg,
+            "event_edep_MeV": sum(ev.e),
+            "primary_tracks": sorted({
+                tid for tid, pid in zip(ev.track_id, ev.parent_id, strict=True) if pid == 0
+            }),
         }
         for ev in deposits.events
     ],
@@ -173,19 +176,6 @@ payload = {
         str(k): [list(item) for item in v]
         for k, v in primary_start.starts.items()
     },
-    "closures": [
-        {
-            "event": c.event,
-            "track_count": c.track_count,
-            "step_count": c.step_count,
-            "event_edep_MeV": c.event_edep_MeV,
-            "track_sum_MeV": c.track_sum_MeV,
-            "closure_error_MeV": c.closure_error_MeV,
-            "step_closure_error_MeV": c.step_closure_error_MeV,
-            "primary_tracks": [t.track_id for t in c.tracks if t.parent_id == 0],
-        }
-        for c in closures
-    ],
 }
 print("RESULT " + json.dumps(payload))
 process.close()
@@ -207,7 +197,7 @@ def _run_multi(case):
     )
 
 
-def test_su2020_diamond_multi_primary_energy_closure_and_determinism(tmp_path) -> None:
+def test_su2020_diamond_multi_primary_track_metadata_and_determinism(tmp_path) -> None:
     base_source = {
         "kind": "beam",
         "par_type": "alpha",
@@ -251,17 +241,18 @@ def test_su2020_diamond_multi_primary_energy_closure_and_determinism(tmp_path) -
     )
     assert three_a == three_b
     assert len(three_a["events"]) == 6
-    for ev, closure in zip(three_a["events"], three_a["closures"]):
+    for ev in three_a["events"]:
         starts = three_a["starts"][str(ev["event"])]
         assert len(starts) == 3
         directions = {tuple(item[4:7]) for item in starts}
         assert len(directions) == 3
-        assert len(closure["primary_tracks"]) == 3
-        assert closure["closure_error_MeV"] < 1e-12
-        assert closure["step_closure_error_MeV"] < 1e-12
+        assert len(ev["primary_tracks"]) == 3
+        assert len(ev["track_id"]) == len(ev["e"])
+        assert len(ev["parent_id"]) == len(ev["e"])
+        assert len(ev["pdg"]) == len(ev["e"])
 
-    mean_one = np.mean([c["event_edep_MeV"] for c in omitted["closures"]])
-    mean_three = np.mean([c["event_edep_MeV"] for c in three_a["closures"]])
+    mean_one = np.mean([ev["event_edep_MeV"] for ev in omitted["events"]])
+    mean_three = np.mean([ev["event_edep_MeV"] for ev in three_a["events"]])
     assert mean_three == pytest.approx(3.0 * mean_one, rel=0.05)
 
     mixed = _run_multi(
@@ -284,4 +275,4 @@ def test_su2020_diamond_multi_primary_energy_closure_and_determinism(tmp_path) -
         item[0] for items in mixed["starts"].values() for item in items
     }
     assert pdgs_launched == {1000020040, 2212}
-    assert all(c["closure_error_MeV"] < 1e-12 for c in mixed["closures"])
+    assert all(len(ev["primary_tracks"]) >= 1 for ev in mixed["events"])
