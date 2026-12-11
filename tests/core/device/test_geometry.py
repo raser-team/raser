@@ -163,18 +163,17 @@ def _turn_the_window_of_c05_upside_down(device: Detector) -> None:
         # C06 by its window and C05, listed second without one, both in cell 1
         (
             _swap_and_drop_the_window_of_c05,
-            r"C06 and C05 of X1 fall in the same cell, 381 to 457\.2 um along x: "
-            r"C06 by its contact window, 410\.1 to 428\.1 um, C05 by its place in read_out_contact",
+            r"C06 by its contact window and C05 by its place in read_out_contact "
+            r"are both in cell 1 of X1",
         ),
         # a guard strip four cells before the first read-out strip
         (
             _read_out_t01_for_c05,
-            r"T01 of X1 is read out, but its contact window, 29\.1 to 47\.1 um along x is in cell -4, "
-            r"outside the 32 cells from 304\.8 to 2743\.2 um",
+            r"T01 by its contact window is in cell -4, outside the 32 cells of X1 along x",
         ),
         (
             _turn_the_window_of_c05_upside_down,
-            r"the contact window of C05 in the 2D mesh of X1 runs from 460 down to 290 um",
+            r"the contact window of C05 in X1 has its yl above its yh",
         ),
     ],
 )
