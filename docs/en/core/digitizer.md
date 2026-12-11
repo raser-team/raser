@@ -130,7 +130,7 @@ $\varphi$, $\delta_k$, and noise-only samples are drawn using `digitizer`'s own 
 - `digital_waveforms.py`: writing and reading digital waveform files.
 - `job.py`: `write_digitized`, a single job from a `readout` file to a digital waveform file.
 - `draw.py`: plots for this stage.
-- `regincr.py`: legacy: `pymtl3` 8-bit register-incrementer example kept as reference for future pure-digital logic, unrelated to sampling and quantization.
+- `regincr.py` is a legacy `pymtl3` example of an 8-bit register incrementer, retained as a digital-logic reference.
 
 ## Interface
 
