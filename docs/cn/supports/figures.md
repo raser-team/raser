@@ -1,6 +1,6 @@
 # 出图（`supports/figures`）
 
-RASER 画的每一张图，不论出自哪个环节、实验还是资产，也不论用 matplotlib 还是 ROOT 画，都经 `raser.supports.figures` 取样式、存文件。图归谁、放在哪个节点见[架构总纲](../architecture.md#结果)。
+RASER 画的每一张图，不论出自哪个环节、实验还是资产，也不论用 matplotlib 还是 ROOT 画，都经 `raser.supports.figures` 取样式、存文件。
 
 ## 格式
 
@@ -88,7 +88,7 @@ RASER 画的每一张图，不论出自哪个环节、实验还是资产，也�
 
 ## 各环节的图
 
-每个环节至少画下面这些图。“单事例”的图画前 `<环节>.plots` 个记录事例，这个选项和它的默认值写在各环节页里；其余每个节点画一张。实验和应用（telescope、tct、bmos、cflm 等）自己特有的图照同样的规矩画，放在它们读写的那个环节的节点里。field 沿深度的各张剖面图（`doping`、`potential`、`electric_field`、`trapping_rate`、`weighting_potential`、`weighting_field`）在器件内部的每一处分界画一条竖线；分界取掺杂浓度在相邻网格点之间变化一个数量级以上的位置，例如 PN 结、高阻层与衬底的交界。
+除各实验和应用特有的图外，各环节按以下清单出图。“单事例”的图画前 `<环节>.plots` 个记录事例，这个选项和它的默认值写在各环节页里；其余每个节点画一张。实验和应用（telescope、tct、bmos、cflm 等）自己特有的图照同样的规矩画，放在它们读写的那个环节的节点里。field 沿深度的各张剖面图（`doping`、`potential`、`electric_field`、`trapping_rate`、`weighting_potential`、`weighting_field`）在器件内部的每一处分界画一条竖线；分界取掺杂浓度在相邻网格点之间变化一个数量级以上的位置，例如 PN 结、高阻层与衬底的交界。
 
 | 环节 | 图名 | 画的是 | 张数 |
 | --- | --- | --- | --- |

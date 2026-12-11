@@ -153,7 +153,7 @@ raser reco work/my-PiN/signal
 
 ### 选项与配置键
 
-本环节能设的只有下表这些；毫伏到伏的换算因子 `1.0e-3` $\text{V/mV}$、方向极性乘子都写死在代码里。设置写在 `config.json` 的 `reconstruction` 段，普通命令只读不写回。“示例里的值”是 `examples/HPK-Si-PiN/signal/config.json` 写的值；`config.json` 缺了要用的键时报错，指出缺的“段.键”。
+本环节能设的只有下表这些，写在 `config.json` 的 `reconstruction` 段，普通命令只读不写回。“示例里的值”是 `examples/HPK-Si-PiN/signal/config.json` 写的值；`config.json` 缺了要用的键时报错，指出缺的“段.键”。
 
 | 段.键 | 示例里的值 | 单位 | 含义 |
 | --- | --- | --- | --- |
@@ -186,6 +186,6 @@ raser reco work/my-PiN/signal
 
 - **读：`trigger` 节点的 `trigger.h5` 与 `digitizer` 节点的 `digitizer.h5`**（多位置实验里为同节点下的 `trigger.<位置>.h5`、`digitizer.<位置>.h5`）。`trigger.h5` 的数据集 `event`（`(recorded,)`，`int64`）给出被记录的事例号；`digitizer.h5` 给出这些事例的量化码 `code`（`int16`，理想示波器的文件改存 `voltage`，`float64`）及属性 `electrodes`、`sampling_period`（$\text{s}$）、`lsb_V`（$\text{V}$）、`offset_V`（$\text{V}$）、`bits`、`pulse_edge`、`pre_window`（$\text{s}$，前段长度，定基线采样点数），格式见[数字化环节（`stages/digitizer`）](digitizer.md)。
 - **写：`nodes/reconstruction/<节点号>/reconstruction.h5`**（多位置实验里同节点下每个位置一个文件 `reconstruction.<位置>.h5`）。波形表的结构见[事件重建（`core/reconstruction`）](../core/reconstruction.md)。触发文件和数字化输入齐备时，零行表也写入相同的六个属性与各数据集。
-- **写：`nodes/reconstruction/<节点号>/plots/hitmap.png`、`.pdf`**（多位置/多槽位实验为同节点 `plots/` 下的 `hitmap_<位置>.png`、`.pdf`，槽位名规范化与哈希规则同上）：仅独立像素器件的二维成簇表且至少存在 1 个单团簇事例时写出，采用线性坐标轴与线性色标。
+- **写：`nodes/reconstruction/<节点号>/plots/hitmap.png`、`.pdf`**（多位置/多槽位实验为同节点 `plots/` 下的 `hitmap_<位置>.png`、`.pdf`；触发条件、槽位名哈希与绘图规格见上文第 7 步）。
 - **写：`nodes/reconstruction/<节点号>/node.json`**。记下本节点的输入，以及代码版本和运行状态。
 - **写：这一代的 `points/<代>/points.json` 与 `points/<代>/<点名>/reconstruction/<作业号>`**。参数表记各点 `reconstruction` 用的节点号；视图软链接指向该节点。只跑到本环节的命令不发布这一代；跑完整条链发布后，同样的内容经 `points/latest/` 查看。
