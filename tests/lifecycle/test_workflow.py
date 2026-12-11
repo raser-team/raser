@@ -4435,3 +4435,37 @@ def test_an_error_while_the_analysis_of_the_old_points_goes_leaves_the_new_gener
     assert list(json.loads((experiment / "points.json").read_text())) == [names[0]]
     # what failed: <root>/analysis is left a link to nothing
     assert (experiment / "analysis").is_symlink() and not (experiment / "analysis").exists()
+
+
+def test_master_seed_range_rejects_out_of_bounds_and_keeps_submission_record_names_within_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from raser.lifecycle import scheduler
+
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
+    monkeypatch.setenv("RASER_WORK_PATH", str(tmp_path))
+    monkeypatch.delenv("RASER_SUBMIT_QUEUE", raising=False)
+    monkeypatch.delenv("RASER_CLUSTER_JOB", raising=False)
+    monkeypatch.setattr(workflow_module, "_commit", lambda: "abc")
+    monkeypatch.setattr(scheduler, "submit_job", lambda plan: "101")
+    experiment = _experiment_config(tmp_path / "toy")
+    monkeypatch.chdir(experiment)
+    flow = Workflow(name="toy", device=False, slices=(Slice("reconstruction", lambda options: None),))
+
+    for bad in (-1, True, 2**63, 10**199):
+        with pytest.raises(ValueError, match=rf"0, {2**63 - 1}"):
+            execute(flow, _kwargs(seed=bad, batch=True, _argv=["toy", "-b", "--seed", str(bad)]))
+    assert not (experiment / "runs").exists()
+
+    for good in (0, 2**31 - 1, 2**63 - 1):
+        execute(flow, _kwargs(seed=good, batch=True, _argv=["toy", "-b", "--seed", str(good)]))
+        folder = experiment / "runs" / "default" / f"seed_{good}"
+        record = _record(folder)
+        assert record["seed"] == good
+        generation = record["generation"]
+        assert generation.startswith(f".seed_{good}.")
+        submitted = list((folder / "batch").glob("*.submitted"))
+        assert len(submitted) == 1
+        name_max = os.pathconf(folder / "batch", "PC_NAME_MAX")
+        part_bytes = len(os.fsencode(f"{submitted[0].name}.{os.getpid()}.part"))
+        assert part_bytes < min(255, name_max)
