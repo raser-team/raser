@@ -124,7 +124,7 @@ raser analysis work/my-PiN/signal -s 2 --seed 1
 - `recorded > 0` 时抛出：
 
   ```text
-  FileNotFoundError: <path>: job <index> recorded <recorded> events but left no <name> file
+  FileNotFoundError: <path>: the job recorded <recorded> events but left no <name> file
   ```
 
   原因是该作业本应生成下游文件却缺失（例如文件被误删）；补齐缺失文件。
