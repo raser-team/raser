@@ -127,6 +127,16 @@ class Placement:
         """The node coordinates [cm] of the device point x, y, z [um]."""
         return self.section_cm(x / 1e4, y / 1e4, z / 1e4)
 
+    def to_device_um(self, axis, value):
+        """The device coordinate [um] along `axis` of what a section that does
+        not repeat there has at `value` [um]; `value` itself along an axis the
+        section has not."""
+        move = self._moves[self.axes.index(axis)] if self._moves and axis in self.axes else None
+        if move is None or move == (0.0, 1.0, 0.0):
+            return value
+        r0, sign, u0 = move
+        return (r0 + sign * (value / 1e4 - u0)) * 1e4
+
     def to_device_vector(self, vector):
         """A vector given along the node columns, as its x, y, z of the
         device: B v. A direction the section has not is zero; `vector` has

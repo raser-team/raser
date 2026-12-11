@@ -513,8 +513,9 @@ class CalCurrent:
         and the offset `induced_charges` takes. A device that lists every
         electrode gives them all. Where one listed electrode repeats, its
         weighting potential is the same for every electrode: the field holds
-        it once, on a row of cells that starts at 0 with the electrode in
-        the middle one, and the offset moves an electrode onto that cell.
+        it once, on a row of cells that starts at 0 of its section with the
+        electrode in the middle one, and the offset moves an electrode from
+        where the placement of the field puts that one.
         The electrodes of the cells the potential is on are given, counted
         from the one above the start: further away it is left out as nothing.
         """
@@ -525,6 +526,10 @@ class CalCurrent:
         y_span = self.read_out_contact[0].get('y_span', 0)
         x_first = first_edge(my_d.l_x, my_d.p_x, my_d.x_ele_num)
         y_first = first_edge(my_d.l_y, my_d.p_y, my_d.y_ele_num)
+        # zero where the section sits at the zero of the device
+        x_held, y_held = (x_span + 0.5) * my_d.p_x, (y_span + 0.5) * my_d.p_y
+        x_first += x_held - my_f.placement.to_device_um("x", x_held)
+        y_first += y_held - my_f.placement.to_device_um("y", y_held)
         near = []
         for i in range(max(x_num - x_span, 0), min(x_num + x_span, my_d.x_ele_num - 1) + 1):
             for j in range(max(y_num - y_span, 0), min(y_num + y_span, my_d.y_ele_num - 1) + 1):

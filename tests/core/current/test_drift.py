@@ -13,6 +13,7 @@ from raser.core.current.drift import Cluster, advance, drift, e0
 from raser.core.current.drift import induced_charges
 from raser.core.current.drift import max_drift_time_of
 from raser.core.current.drift import surviving, surviving_and_ends
+from raser.core.device.geometry import Placement
 from raser.core.field.devsim_field import DevsimField
 
 MOBILITY = 1000.0  # cm^2/V/s
@@ -134,6 +135,7 @@ def test_timeout_step_at_nonzero_start_time_stays_strictly_increasing_and_finite
     class _PlanarField(_Field):
         axes = ("z",)
         cells_either_side = 0
+        placement = Placement(("z",))
 
     device = SimpleNamespace(
         dimension=1,

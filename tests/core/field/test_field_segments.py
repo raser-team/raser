@@ -1,9 +1,11 @@
 import pickle
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
+from raser.core.current.cal_current import CalCurrent
 from raser.core.current.drift import induced_charges
 from raser.core.device.geometry import OutsideSection, Placement
 from raser.core.field.devsim_field import DevsimField
@@ -108,3 +110,29 @@ def test_a_weighting_potential_moved_to_another_electrode_is_covered_at_the_poin
     outside = np.array([(65.0, 3.0, 1.0, 0.0), (66.0, 3.0, 1.0, 1e-9)])
     with pytest.raises(OutsideSection, match=r"x, y, z = 65, 3, 1 um"):
         induced_charges(outside, 1.0, field, 0, offset=(40.0, 0.0))
+
+
+@pytest.mark.parametrize("x, number, moved", [(5.0, 0, -10.0), (15.0, 1, 0.0)])
+def test_the_strips_of_a_mirrored_section_are_moved_from_where_it_holds_one(
+    x: float, number: int, moved: float
+) -> None:
+    # two strips at a pitch of 10 um; the section holds one at u = 0..10 um and
+    # u = 20 - x, so that it sits on the second strip of the device
+    field = object.__new__(DevsimField)
+    field.read_out_contact = [{"name": "top"}]
+    field.cells_either_side = 0
+    field.placement = Placement(("x", "z"), reference_um=(20.0, 0.0, 0.0), mirrored=("x",))
+    field._weighting_ranges_list = [[(0.0, 10e-4), (0.0, 10e-4)]]
+    field.WeightingPotential = [lambda u, z: 1.0 - z / 10e-4]
+    current = object.__new__(CalCurrent)
+    current.read_out_contact = field.read_out_contact
+    device = SimpleNamespace(l_x=20.0, p_x=10.0, x_ele_num=2, l_y=10.0, p_y=10.0, y_ele_num=1)
+
+    ((found, in_field, offset),) = current.electrodes_near(x, 5.0, device, field)
+
+    assert found == number
+    assert offset == pytest.approx((moved, 0.0))
+    assert field.get_w_p(x, 5.0, 2.0, in_field, offset) == pytest.approx(0.8)
+    path = np.array([(x, 5.0, 2.0, 0.0), (x, 5.0, 8.0, 1e-9)])
+    charge = induced_charges(path, 1.0, field, in_field, offset).sum()
+    assert charge / 1.602176634e-19 == pytest.approx(-0.6, rel=1e-9, abs=0)

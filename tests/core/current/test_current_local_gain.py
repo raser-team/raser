@@ -13,6 +13,7 @@ from raser.core import seeding
 from raser.core.current import cal_current
 from raser.core.current.cal_current import CalCurrent
 from raser.core.current.drift import max_drift_time_of
+from raser.core.device.geometry import Placement
 from raser.core.field.devsim_field import DevsimField
 from raser.core.model.material import Material
 
@@ -26,6 +27,7 @@ class _Field:
 
     axes: tuple[str, ...] = ("x", "z")
     cells_either_side = 0
+    placement = Placement(("z",))
     interfaces: tuple[float, ...] = ()
 
     def field_segments(self, start, end):
