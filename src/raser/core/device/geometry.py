@@ -154,7 +154,8 @@ class Placement:
     def _check_valid(self, position):
         for axis, low, high in self.valid_um:
             value = position["xyz".index(axis)]
-            if not low / 1e4 <= value <= high / 1e4:
+            # a point on an edge may come out one float spacing beyond it
+            if not math.nextafter(low / 1e4, -math.inf) <= value <= math.nextafter(high / 1e4, math.inf):
                 raise OutsideSection(
                     "x, y, z = {:g}, {:g}, {:g} um is outside the section placed from "
                     "{:g} to {:g} um along {}".format(*(c * 1e4 for c in position), low, high, axis)

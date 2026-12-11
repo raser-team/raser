@@ -52,6 +52,15 @@ def test_a_point_outside_the_range_of_a_placement_is_named() -> None:
         placement.to_section(101.0, 2.0, 1.0)
 
 
+def test_an_edge_reached_by_rounding_is_inside_the_range() -> None:
+    placement = Placement(("x",), valid_um=(("x", 48320.0, 48471.0),))
+    edge = 48470.98 + 0.01 + 0.01  # one float spacing above 48471
+    assert edge > 48471.0
+    assert placement.to_section(edge, 24000.0, 12.25) == pytest.approx((4.8471,), rel=1e-12, abs=0)
+    with pytest.raises(OutsideSection, match="x, y, z = 48500"):
+        placement.to_section(48500.0, 24000.0, 12.25)
+
+
 def test_a_repeating_axis_takes_no_mirror_of_its_own() -> None:
     with pytest.raises(ValueError, match="repeats along x"):
         Placement(("z", "x"), mirrored=("x",), repeats=(Repeat("x", 0.0, 1e-3, 0.0),))
