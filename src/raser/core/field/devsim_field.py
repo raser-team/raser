@@ -20,8 +20,10 @@ import numpy as np
 import ROOT
 from scipy.spatial import Delaunay
 from scipy.spatial import cKDTree
+from ..device.geometry import OutsideSection
 from ..device.geometry import Placement
 from ..device.geometry import Repeat
+from ..device.geometry import electrode_names
 from ..device.geometry import first_edge
 from ..model.material import Material
 from .assets import field_pickle_path
@@ -673,14 +675,39 @@ class DevsimField:
                 vector = list(placement.to_device_vector(field))
                 yield low + (high - low) * a, low + (high - low) * b, vector
 
+    def _electrode_name(self, i, offset):
+        """The electrode asked for as electrode `i` of the field moved by
+        `offset` [um], named as the currents name it."""
+        if len(self.read_out_contact) != 1:
+            return self.read_out_contact[i]["name"]
+        spans = (self.cells_either_side, self.read_out_contact[0].get("y_span", 0))
+        counts = [self.electrode_counts.get(axis, 1) for axis in "xy"]
+        numbers = []
+        for axis, count, span, moved in zip("xy", counts, spans, offset):
+            number = 0
+            if count > 1:
+                pitch = float(self.pitch[axis])
+                low, high = self.bounds[axis]
+                centre = self.placement.to_device_um(axis, (span + 0.5) * pitch) + moved
+                number = math.floor((centre - low - first_edge(high - low, pitch, count)) / pitch)
+            if not 0 <= number < count:
+                return "{} moved by {} um".format(self.read_out_contact[0]["name"], offset)
+            numbers.append(number)
+        return electrode_names(self.read_out_contact, counts[0] * counts[1])[numbers[0] * counts[1] + numbers[1]]
+
     def get_w_p(self, x, y, z, i, offset=(0.0, 0.0)): # used in cal current
         """The weighting potential of electrode `i` at x, y, z [um]. With
-        `offset` [um], that of the electrode this far along x and y from it."""
+        `offset` [um], that of the electrode this far along x and y from it.
+        A point the placement does not hold at is reported with the electrode."""
         if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
             return 0.0
         point = (x/1e4, y/1e4, z/1e4) # um to cm
         x, y, z = (x - offset[0])/1e4, (y - offset[1])/1e4, point[2]
-        place = self.placement.section_cm(x, y, z, repeat=False, point=point)
+        try:
+            place = self.placement.section_cm(x, y, z, repeat=False, point=point)
+        except OutsideSection as error:
+            name = self._electrode_name(i, offset)
+            raise OutsideSection(f"weighting potential of {name}: {error}") from error
         for axis, (low, high) in enumerate(self._weighting_ranges_list[i]):
             value = place[axis]
             if not low <= value <= high:

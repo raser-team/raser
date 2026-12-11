@@ -30,7 +30,7 @@ from raser.core.seeding import (
 )
 
 from ..deposit.deposits import EventDeposits, read_deposits
-from ..device.geometry import OutsideSection, electrode_names, electrode_under, first_edge
+from ..device.geometry import electrode_names, electrode_under, first_edge
 from ..field.resistive_layer import shares
 from ..model.material import Material
 from .currents import CurrentsWriter, SparseEventCurrents, append_sparse_currents
@@ -537,16 +537,6 @@ class CalCurrent:
                 near.append((i * my_d.y_ele_num + j, 0, offset))
         return near
 
-    def induced_on(self, number, path, carriers, my_f, in_field, offset):
-        """`induced_charges` for the electrode `number` among the currents, or
-        None for the plane electrode of a resistive layer. A point the
-        weighting potential does not cover is reported with the electrode."""
-        try:
-            return induced_charges(path, carriers, my_f, in_field, offset)
-        except OutsideSection as error:
-            name = "the resistive layer" if number is None else self.electrodes[number]
-            raise OutsideSection(f"weighting potential of {name}: {error}") from error
-
     def binned(self, my_d, my_f, carrier_system):
         """Binned current of the clusters of one sign.
 
@@ -577,7 +567,7 @@ class CalCurrent:
                 continue
             carriers = born if remaining is None else remaining
             if getattr(my_d, "resistive_layer", None) is not None:
-                induced = self.induced_on(None, path, carriers, my_f, 0, (0.0, 0.0))
+                induced = induced_charges(path, carriers, my_f, 0)
                 for value, start, end in zip(induced, path[:-1], path[1:]):
                     middle = (0.5 * (start[0] + end[0]), 0.5 * (start[1] + end[1]))
                     for number, share in shares(my_d, middle).items():
@@ -588,7 +578,7 @@ class CalCurrent:
                             )
                 continue
             for number, in_field, offset in self.electrodes_near(path[0][0], path[0][1], my_d, my_f):
-                induced = self.induced_on(number, path, carriers, my_f, in_field, offset)
+                induced = induced_charges(path, carriers, my_f, in_field, offset)
                 if not np.any(induced):
                     continue
                 bins = bins_for(number)

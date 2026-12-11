@@ -136,3 +136,28 @@ def test_the_strips_of_a_mirrored_section_are_moved_from_where_it_holds_one(
     path = np.array([(x, 5.0, 2.0, 0.0), (x, 5.0, 8.0, 1e-9)])
     charge = induced_charges(path, 1.0, field, in_field, offset).sum()
     assert charge / 1.602176634e-19 == pytest.approx(-0.6, rel=1e-9, abs=0)
+
+
+@pytest.mark.parametrize(
+    "contacts, i, offset, name",
+    [
+        # listed electrodes, each with its own potential
+        (("C05", "C06"), 0, (0.0, 0.0), "C05"),
+        (("C05", "C06"), 1, (0.0, 0.0), "C06"),
+        # one listed electrode for three strips of 10 um: number 0 of the field
+        (("top",), 0, (0.0, 0.0), "top1"),
+        (("top",), 0, (20.0, 0.0), "top3"),
+    ],
+)
+def test_a_point_without_weighting_potential_names_the_electrode(
+    contacts: tuple[str, ...], i: int, offset: tuple[float, float], name: str
+) -> None:
+    field = object.__new__(DevsimField)
+    field.read_out_contact = [{"name": contact} for contact in contacts]
+    field.cells_either_side = 0
+    field.pitch, field.electrode_counts = {"x": 10.0}, {"x": 3, "y": 1}
+    field.bounds = {"x": (0.0, 30.0), "y": (0.0, 20.0)}
+    field.placement = Placement(("x", "z"), valid_um=(("x", 300.0, 500.0),))
+
+    with pytest.raises(OutsideSection, match=f"weighting potential of {name}: x, y, z = 501, 10, 2 um"):
+        field.get_w_p(501.0, 10.0, 2.0, i, offset)
