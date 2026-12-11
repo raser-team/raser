@@ -14,6 +14,7 @@ from .assets import field_pickle_path
 from .assets import weighting_contacts
 from .resistive_layer import resistive_grid
 from .resistive_layer import resistive_row
+from .device_circuit import device_temperature_k
 from .device_circuit import planar_circuit
 from .device_circuit import resistor
 from .device_circuit import row_of_electrodes
@@ -317,7 +318,7 @@ def device_circuit(
     Every resistor is at the temperature of the device file.
     The record says what the circuit does not have.
     """
-    temperature_k = float(my_d.device_dict["temperature"])
+    temperature_k = device_temperature_k(my_d.device_dict["temperature"])
     bias_ohm, coupling_f = bias_and_coupling(my_d)
     undepleted, undepleted_from = undepleted_layer_of(my_d, solved_undepleted)
     back = "0" if undepleted is None else "undepleted"
@@ -550,7 +551,7 @@ def device_row(my_d, rc_nodes, solved_f=None, sheet_ohm=None, solved_undepleted=
     device_grid are.
     """
     _refuse_top_level_bias_and_coupling(my_d)
-    temperature_k = float(my_d.device_dict["temperature"])
+    temperature_k = device_temperature_k(my_d.device_dict["temperature"])
     layer = my_d.device_dict["resistive_layer"]
     farad, capacitance_from = junction_capacitance(my_d, solved_f)
     ohm, resistance_from = sheet_resistance(my_d, sheet_ohm)
@@ -641,7 +642,7 @@ def device_grid(my_d, rc_nodes, solved_f=None, sheet_ohm=None, solved_undepleted
     dielectric under the pads, the pads are coupled through it.
     """
     _refuse_top_level_bias_and_coupling(my_d)
-    temperature_k = float(my_d.device_dict["temperature"])
+    temperature_k = device_temperature_k(my_d.device_dict["temperature"])
     layer = my_d.device_dict["resistive_layer"]
     farad, capacitance_from = junction_capacitance(my_d, solved_f)
     ohm, resistance_from = sheet_resistance(my_d, sheet_ohm)

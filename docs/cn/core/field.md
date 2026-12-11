@@ -176,7 +176,7 @@ $\rho_0$ 是固定的，不随信号频率变：电阻率为 $\rho$ 的区域在
 
 器件在电子学网表中表示为电容、电阻与感应电流源组成的网络（`DeviceCircuit`）。每个读出电极 `<e>` 的耗尽层电容 $C_{\text{dep}}$ 接在 `<e>_pad` 与耗尽层背面的节点 `undepleted` 之间，感应电流源与它并联；所有读出电极共用这一个 `undepleted` 节点。未耗尽体区为 $R_{\text{und}} \parallel C_{\text{und}}$，接在 `undepleted` 与地之间。可选的偏置电阻 $R_{\text{bias}}$ 从 `<e>_pad` 接地，可选的耦合电容 $C_{\text{c}}$ 接在 `<e>_pad` 与读出端 `<e>_port` 之间。
 
-器件的每个电阻（偏置电阻、阻性层的各段、未耗尽体区）热噪声在器件温度上：生成它的元件行时就在行尾写 `dtemp=<temperature - 300.15>`，`temperature` 是器件文件的键（K，有限正数，否则抛出 `ValueError`），`300.15` 是电路温度 $27\ ^\circ\text{C}$（`CIRCUIT_TEMPERATURE_C`）。`dtemp` 不改变阻值。`planar_circuit`、`resistive_row` 与 `resistive_grid` 用参数 `temperature_k` 接收它，缺省 `None` 时电阻在电路温度上。
+器件的每个电阻（偏置电阻、阻性层的各段、未耗尽体区）热噪声在器件温度上：生成它的元件行时就在行尾写 `dtemp=<temperature - 300.15>`，`temperature` 是器件文件的键（K，有限正数；布尔值、字符串、`null` 都不算数，不符合时抛出 `ValueError`，没有电阻的器件同样检查），`300.15` 是电路温度 $27\ ^\circ\text{C}$（`CIRCUIT_TEMPERATURE_C`）。`dtemp` 不改变阻值。`planar_circuit`、`resistive_row` 与 `resistive_grid` 用参数 `temperature_k` 接收它，缺省 `None` 时电阻在电路温度上。
 
 结电容 $C_{\text{dep}}$ 由 `junction_capacitance` 依次取：器件文件 `capacitance_pF`（实测值）、场在该偏压给出的电容、`Detector.capacitance` 的平行板估计（读出面积除以 `depletion_depth`，缺省 `l_z`）；三者都没有时抛出 `ValueError`。场电容是权重场按式 (17) 存下的 `Capacitance_<V>V.json` 的 `total` 乘 `area_factor`：常规器件每个读出电极取自己的，有 `resistive_layer` 的器件取 `resistive_layer.contact` 的那一个；DEVSIM 求解的场与 TCAD 导入的场都写这个文件。场节点在该偏压没有权重场时，结电容取平行板估计。
 

@@ -1,6 +1,7 @@
 """The circuit of a device in the SPICE netlist: a planar one with one read-out electrode, and several."""
 
 import math
+import numbers
 from dataclasses import dataclass
 
 # the temperature of the circuit in ngspice [C], which the dtemp of a resistor
@@ -33,6 +34,21 @@ class DeviceCircuit:
     alike: tuple[tuple[str, ...], ...] = ()
 
 
+def device_temperature_k(value):
+    """The temperature of a device [K] as a float; ValueError unless value is
+    a finite positive number. A bool or a string is not a number here."""
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, numbers.Real)
+        or not math.isfinite(value)
+        or value <= 0
+    ):
+        raise ValueError(
+            f"The device temperature must be a finite positive number in K, not {value!r}"
+        )
+    return float(value)
+
+
 def resistor(name, first, second, ohm, temperature_k=None):
     """SPICE line of a resistor of a device, between the nodes first and
     second. Its thermal noise is at temperature_k [K]; None: at the circuit
@@ -41,11 +57,8 @@ def resistor(name, first, second, ohm, temperature_k=None):
     line = f"{name} {first} {second} {ohm:.9g}"
     if temperature_k is None:
         return line
-    if not math.isfinite(temperature_k) or temperature_k <= 0:
-        raise ValueError(
-            f"The device temperature must be finite and positive, in K, not {temperature_k}"
-        )
-    return f"{line} dtemp={temperature_k - (CIRCUIT_TEMPERATURE_C + 273.15):.17g}"
+    difference_c = device_temperature_k(temperature_k) - (CIRCUIT_TEMPERATURE_C + 273.15)
+    return f"{line} dtemp={difference_c:.17g}"
 
 
 def planar_circuit(
@@ -75,6 +88,9 @@ def planar_circuit(
     undepleted layer taken as a conductor, and its source lies across the
     depleted layer. A positive current flows into the electrode.
     """
+    if temperature_k is not None:
+        # also where there is no resistor to carry it
+        device_temperature_k(temperature_k)
     if coupling_capacitance_f is not None and bias_resistance_ohm is None:
         raise ValueError(
             "A coupling capacitance needs a bias resistance: without it the "
