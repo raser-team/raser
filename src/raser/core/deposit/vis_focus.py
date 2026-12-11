@@ -277,8 +277,8 @@ def world_half_side_for_vis(
     layout: Layout | None, g4_dic: Mapping[str, Any]
 ) -> float | None:
     """Half the side [um] of the world of a standard setup. None with no
-    layout, and under `gdml_import`, whose view keeps the zoom of
-    `vis_pcb.mac` and reads no world size."""
+    layout, and under `gdml_import`, whose view keeps the viewpoint set by
+    `vis.mac` and Geant4's default framing and reads no world size."""
     if layout is None or g4_dic.get("geant4_model") == "gdml_import":
         return None
     return float(world_half_side(layout, dict(g4_dic)))
