@@ -34,6 +34,8 @@ from raser.core.readout.window import post_window
 from raser.lifecycle import nodes
 from raser.lifecycle.workflow import WORKFLOWS
 from raser.lifecycle.workflow import _commit
+from raser.lifecycle.workflow import active_project_root
+from raser.stages import chain as stages_chain
 from raser.stages.field import folder_of
 from raser.stages.field import signal_device
 from raser.stages.files import field_project
@@ -337,12 +339,12 @@ def _signal_config(project):
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
 
-def _network_config(target):
-    """The device selector, its project folder, workflow command name, and
-    config.json from an experiment folder, a project folder, a device file,
-    or a device name. A project folder without a device.json, such as one
-    `raser new --from` copies from examples/, is read as its signal
-    experiment folder."""
+def _resolve_network_config(target, kwargs=None):
+    """The device selector, its project folder, workflow command name,
+    config.json, and whether it is an application experiment from an
+    experiment folder, a project folder, a device file, or a device name. A
+    project folder without a device.json, such as one `raser new --from`
+    copies from examples/, is read as its signal experiment folder."""
     folder = Path(target).expanduser()
     redirected = (
         folder.is_dir()
@@ -363,18 +365,17 @@ def _network_config(target):
                 f"{folder / 'config.json'}: {workflow!r} is not a workflow; "
                 f"known: {sorted(WORKFLOWS)}"
             )
-        words = workflow.split()
-        # Match stage_commands.run: the project is the parent above the workflow path.
-        project = folder.resolve().parents[len(words) - 1]
+        flow = WORKFLOWS[workflow]
+        project = active_project_root(flow, folder, kwargs)
         if redirected and project != Path(target).expanduser().resolve():
             raise SystemExit(
                 f"{folder / 'config.json'}: the workflow {workflow!r} is not the "
                 f"signal experiment of {target}"
             )
-        return device, project, words[0], config
+        return device, project, flow.words[0], config, flow.application
     if folder.is_dir() and (folder / "device.json").is_file():
         project = folder.resolve()
-        return str(project), project, "signal", _signal_config(project)
+        return str(project), project, "signal", _signal_config(project), False
     selector = str(folder) if folder.is_file() else target
     try:
         loaded = device_json(selector)
@@ -392,7 +393,16 @@ def _network_config(target):
         # any other device file keeps its network nodes under the project of
         # its det_name, so that a library component folder is never written to
         project = project_of(loaded.get("det_name", folder.stem))
-    return selector, project, "signal", _signal_config(project)
+    return selector, project, "signal", _signal_config(project), False
+
+
+def _network_config(target):
+    """The device selector, its project folder, workflow command name, and
+    config.json from an experiment folder, a project folder, a device file,
+    or a device name. A project folder without a device.json, such as one
+    `raser new --from` copies from examples/, is read as its signal
+    experiment folder."""
+    return _resolve_network_config(target)[:4]
 
 
 def _finite(value, address, positive=False):
@@ -407,11 +417,14 @@ def _finite(value, address, positive=False):
     return float(value)
 
 
-def _network_settings(target, overrides, components_of=None):
-    """What --draw network reads: the device, its project, its component roots,
-    the bias, the irradiation flux, the field mode, the amplifier chain, the
-    sheet resistance, and all amplifier element overrides."""
-    device_selector, project, workflow_word, config = _network_config(target)
+def _network_settings(target, overrides, components_of=None, kwargs=None):
+    """What --draw network reads: the device, its project, whether it is an
+    application experiment, its component roots, the bias, the irradiation flux,
+    the field mode, the amplifier chain, the sheet resistance, and all amplifier
+    element overrides."""
+    device_selector, project, workflow_word, config, application = (
+        _resolve_network_config(target, kwargs)
+    )
     field, readout, config_amp_overrides = _config_sections(config)
     amp_overrides = dict(config_amp_overrides)
     for address, value in overrides.items():
@@ -473,6 +486,7 @@ def _network_settings(target, overrides, components_of=None):
         "device_name": det_name,
         "device": device,
         "project": Path(project),
+        "application": application,
         "components": components,
         "voltage": voltage,
         "irradiation_flux": flux,
@@ -692,7 +706,7 @@ def _replace_plots(plots_dir, my_d, circuit, points_um, voltage, mode, sheet_ohm
 def draw_network(kwargs):
     """`raser readout --draw network [path]`: the response of the network of
     the resistive layer of a device to a charge on a point, or to a scan of
-    the middle line. Writes <device project>/network/<node>/ and returns it.
+    the middle line. Writes <project>/network/<node>/ and returns it.
 
     Point mode comes with --at <x>,<y> [um], a single x for the middle line;
     without --at the point scans the middle line along x, one RC cell at a
@@ -704,6 +718,7 @@ def draw_network(kwargs):
         kwargs.get("target", "."),
         _set_values(kwargs.get("set")),
         kwargs.get("_components_of"),
+        kwargs,
     )
     det_name = settings["device_name"]
     device = settings["device"]
@@ -728,12 +743,17 @@ def draw_network(kwargs):
         "_files": {"device": device},
         "bias": None,
         "irradiation_flux": settings["irradiation_flux"],
+        "field.mode": settings["mode"],
         "mode": settings["mode"],
         "input": None,
         "umf": False,
     }
     with project_root_context(settings["project"], settings["components"]):
-        field_dir = folder_of(field_kwargs)
+        scoped = stages_chain._of(
+            field_kwargs, None, application=settings["application"]
+        )
+        with field_project(scoped):
+            field_dir = folder_of(scoped)
         row, solved_f, undepleted = field_circuit(field_dir, my_d)
         chain = named_chain(settings["amplifier"])
     circuit, values = _device_circuit_of(
