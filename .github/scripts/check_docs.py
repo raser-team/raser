@@ -192,7 +192,17 @@ def check_links(root: Path) -> tuple[list[str], int]:
 
 
 def _git(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["git", *args], capture_output=True, text=True, check=False)
+    return subprocess.run(
+        ["git", *args],
+        capture_output=True,
+        text=True,
+        env={
+            **os.environ,
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+        },
+        check=False,
+    )
 
 
 def _resolve_pr_diff_base(base: str, head: str) -> str:
