@@ -70,7 +70,7 @@ When the underlying filesystem does not support `flock` (the system call returns
 warning: <lock_file> cannot be locked here (No locks available): nothing keeps another command off it
 ```
 
-This means the network filesystem hosting the experiment directory does not support file locks, leaving concurrent writes unprotected. In that case, avoid issuing concurrent write commands to the same experiment manually; use read-only `raser status` or `--dry-run` to check progress.
+This means the network filesystem hosting the experiment directory does not support file locks, leaving concurrent writes unprotected. In that case, avoid issuing concurrent write commands to the same experiment manually; use `raser status` or `--dry-run` to check progress. `raser status` removes the submission records of jobs the scheduler confirms have left the cluster.
 
 ### Cluster Submission and Host Submission Queue
 
@@ -126,13 +126,13 @@ Skipping the original command record prevents the whole batch from being resubmi
 
 ### Submission Records and Automatic Cluster Resume
 
-After submitting directly to the scheduler and matching `submitted to cluster (\d+)` in the scheduler's stdout, the main command atomically writes a submission record for that job containing the cluster job ID and submission timestamp:
+After submitting directly to the scheduler and matching `submitted to cluster (\d+)` in the scheduler's stdout, the main command atomically writes a submission record `batch/<slice>_<job>.<generation>.submitted` for each slice of that job, named with the generation of this run; it holds the cluster job ID, the submission timestamp and that generation. A run without view generations (such as a field solved for another experiment) has no generation in the name, `batch/<slice>_<job>.submitted`, and `null` in the record:
 
 ```json
-{"job": "123456", "time": "2026-11-22 04:30:00"}
+{"job": "123456", "time": "2026-11-22 04:30:00", "generation": ".seed_1.20261122_043000_3fa2c1"}
 ```
 
-Once the job finishes the corresponding stage on the cluster, it deletes this submission record automatically.
+Once the job finishes the corresponding stage, it deletes the submission records under its own generation. A newer command of the same seed label that takes the run folder over writes records named with the newer generation, out of reach of the jobs of the older one; the records of the older one are cleared by the command that switches the generation and submits directly to the cluster, not by local execution or `RASER_SUBMIT_QUEUE` queueing.
 
 Cluster job scripts export `RASER_CLUSTER_JOB=1`. When a cluster job newly finishes at least one requested stage during its run, it automatically relaunches commands waiting on it in order before exiting:
 
@@ -161,6 +161,7 @@ On rerun, jobs already submitted to the cluster that have not yet finished are h
 | --- | --- | --- | --- |
 | All requested stages are done | Skip | Skip | Skip |
 | Not done, no submission record | Compute missing nodes | Submit | Submit |
+| Not done, submission record exists but is not of the generation of this run (an older generation, or the older format without one) | Run directly | Delete submission record and resubmit | Delete submission record and resubmit |
 | Not done, submission record exists, scheduler confirms still on cluster | Run directly | Skip, print `are submitted already` | Skip |
 | Not done, submission record exists, scheduler confirms no longer on cluster | Run directly | Delete submission record and resubmit | Skip |
 | Not done, submission record exists, scheduler error or `120 s` timeout | Run directly | Leave as is | Skip |
@@ -175,6 +176,14 @@ Terminal notices for each situation are shown below. `<location>` at the start o
   ```
 
   Those jobs are already queued or running on the cluster; the command skips them to avoid duplicate submissions—simply wait for them to finish.
+
+- **Record not of this run**:
+
+  ```text
+  <location>: <record_name> was submitted for another run: its job is submitted again
+  ```
+
+  Running the same command again makes a new generation, and a job of the older generation that starts from the queue finds it is no job of this one and exits doing nothing; so the command that switches the generation and submits directly to the cluster first deletes the records in `batch/` that are not of this generation (those of older generations, and the older format without one in the name), then submits the job again for this generation, without asking the scheduler; local execution and `RASER_SUBMIT_QUEUE` queueing do not go through this step.
 
 - **Gone from the cluster**:
 
@@ -191,6 +200,14 @@ Terminal notices for each situation are shown below. `<location>` at the start o
   ```
 
   Calling `hep_q` or `condor_q` failed, the command was not found, or it timed out after `120 s`; the program keeps the submission record and leaves the job unchanged. Switch to a login node with the scheduler client, check `RASER_SCHEDULER`, and rerun once the scheduler recovers; if you have confirmed manually that the job ended, remove its submission record and rerun.
+
+- **Record gone while it was read**:
+
+  ```text
+  <location>: job 0: its record went while it was read; not submitted this time
+  ```
+
+  The record was deleted between listing and reading it: the job just finished, or `raser status` found it gone from the cluster. It is not submitted this time and the other jobs are handled; the next resume handles it as things are then.
 
 - **Waiting on a device field or upstream node**:
 
@@ -246,10 +263,12 @@ For each scan point, execution proceeds in the following order:
 
 1. **Filtering out jobs waiting on prerequisites**: If a required device field is unavailable or an upstream node being computed by another scan point has not finished writing, those jobs are removed from the pending list, a waiting notice is printed, and the point is recorded in `failed`.
 2. **Recording resume information**: Skipped when `-b` is set and `RASER_SUBMIT_QUEUE` is non-empty; when `-b` is set and `RASER_SUBMIT_QUEUE` is unset or empty, records the original command tokens stripped of internal resume arguments along with `os.getcwd()`, then calls `_not_submitted` to filter pending jobs:
-   - keeps any job that has no submission record;
-   - skips directly if a submission record exists and environment variable `RASER_CLUSTER_JOB` is non-empty;
-   - if a submission record exists and `RASER_CLUSTER_JOB` is unset, reads `"job"` from the first record and queries `scheduler.job_alive(job)` with deduplicated caching by job ID: if `False`, prints `is no more on the cluster`, deletes all submission records for that job, and keeps it; if `None`, prints `the scheduler cannot be asked; left as it is` and skips it; if `True`, skips it silently;
-   - after the loop, if any jobs were skipped, prints `<location>: jobs <sorted_skipped_job_indices> are submitted already`;
+   - when this run has a generation, first deletes every submission record in `batch/` whose name does not end with `.<this generation>.submitted` (those of other generations, and the older format without one in the name), printing `<record_name> was submitted for another run: its job is submitted again` for each;
+   - keeps any job that has no submission record under this generation;
+   - when the first record is gone by the time it is read (`FileNotFoundError`), prints `job <index>: its record went while it was read; not submitted this time` and does not submit it this time;
+   - skips directly if environment variable `RASER_CLUSTER_JOB` is non-empty;
+   - if `RASER_CLUSTER_JOB` is unset, reads `"job"` from the first record and queries `scheduler.job_alive(job)` with deduplicated caching by job ID: if `False`, prints `is no more on the cluster`, deletes all submission records for that job, and keeps it; if `None`, prints `the scheduler cannot be asked; left as it is` and skips it; if `True`, skips it silently;
+   - after the loop, if any jobs were skipped as submitted, prints `<location>: jobs <sorted_skipped_job_indices> are submitted already`;
    - if no jobs remain after filtering, moves on to the next scan point.
 3. **Three-way job launch (`_start`)**: Let `single = kwargs.get("jobs") is None and not kwargs["batch"]` and `alone = len(todo) == 1`:
    - **Current-process mode (`single and alone`)**: Calls `_run_job` directly inside `with _logged(<job_log>):`. `_logged` uses `_Both` to mirror `sys.stdout` and `sys.stderr` to both the terminal and the log file; on `BaseException`, writes `traceback.format_exc()` to the log before re-raising unchanged, and restores standard streams in `finally`.
@@ -280,13 +299,13 @@ For each scan point, execution proceeds in the following order:
    - when `is_test=True`, only prints the script, optional `.sub` body, and submission command to stdout and returns `plan`;
    - when `is_test=False`, `gen_job` creates parent directories, writes `<command_name>.job` in UTF-8 (with trailing newline), and sets permissions `0o755`; if `submit_file` is present, writes `.sub` in UTF-8;
    - `submit_job` checks `RASER_SUBMIT_QUEUE`: when non-empty, appends `shlex.join(plan.submit_command) + "\n"` and returns `None`; when unset, calls `subprocess.run(plan.submit_command, shell=False, check=True, capture_output=True, text=True)`, prints `result.stdout` verbatim, extracts the job ID with `submitted to cluster (\d+)` (`None` if unmatched), and returns `replace(plan, job_id=...)`.
-5. **Atomically writing submission records (`workflow._note_submitted`)**: Returns immediately when `job is None`. Otherwise formats the JSON line `{"job": <job>, "time": "<YYYY-MM-DD HH:MM:SS>"}\n`, writes a temporary file `<record_name>.<pid>.part` in the same directory, atomically links it into place via `os.link(part, path)` (catching `FileExistsError` if a record already exists and preserving the old record), and deletes `.part` in `finally`.
+5. **Atomically writing submission records (`workflow._note_submitted`)**: Returns immediately when `job is None`. Otherwise formats the JSON line `{"job": <job>, "time": "<YYYY-MM-DD HH:MM:SS>", "generation": <generation or null>}\n`, the record name comes from `_submitted(<run_folder>, <index>, <slice>, <generation>)` (see above; the generation is the name of its folder of views under `points/`, one part of a path, usable as a file name as it is); writes a temporary file `<record_name>.<pid>.part` in the same directory, and puts it in place whole via `os.replace(part, path)` (a record already there of the same name is replaced by the new one).
 6. **Querying cluster job liveness (`scheduler.job_alive`)**: Depending on `RASER_SCHEDULER` (default `"hep_sub"`), runs `["hep_q", "-u", getpass.getuser()]` or `["condor_q", str(job_id), "-af", "ClusterId"]` in a subprocess with `timeout=120`. Returns `None` on `OSError`, `subprocess.TimeoutExpired`, or non-zero exit code; otherwise collects `words[0].split(".")[0]` across all output lines whose first token starts with a digit into set `held` and returns `str(job_id) in held`.
 
 ### Single-Job Execution and Automatic Cluster Resume
 
 1. **Running stages**: After a single-job process enters `workflow._run_job`, it runs the stages requested for this invocation in dependency order, skipping any already finished.
-2. **Wrapping up**: Removes submission records for completed stages; prints `f"{JOB_ENDED}: {','.join(wanted)}"`; calls `_start_again(..., progress=<whether requested stages were newly completed>)`.
+2. **Wrapping up**: Prints `f"{JOB_ENDED}: {','.join(wanted)}"`; removes the submission records of completed stages under the generation of this job; reads `run.json` again and checks with `_of_generation` that the job is still of its generation, else prints `<run_folder>: <generation> is no longer the run there (<generation> is): the job starts no command` and returns; if it is, calls `_start_again(..., progress=<whether requested stages were newly completed>)`, the command started again carrying `--seed-folder <seed_label>` and `--generation <generation>`; on the cluster, with a generation, it then publishes by the run record: a run not asked to publish only writes the views of its generation, one with an analysis calls it, otherwise `publish_latest` is called.
 3. **Automatic cluster resume (`_start_again` and `_run_again`)**:
    - returns immediately if `RASER_CLUSTER_JOB` is unset or `progress` is false;
    - reads the current recursion depth `depth = int(os.environ.get("RASER_RESUBMIT_DEPTH", "0"))`;
@@ -346,7 +365,7 @@ When dispatching jobs, the main command also passes a hidden internal option `--
 
 - **Nodes**: Jobs write each stage's results into `<experiment>/nodes/<stage>/<node_id>/`; half-written nodes carry a `.part` suffix and are renamed to their final names upon completion. Each node is locked individually. See [Slices and Reruns](slices.md) for nodes and `node.json`.
 - **Job logs**: One plain-text log per job recording stdout and stderr (current-process mode contains only Python-layer output and tracebacks). After finishing all requested stages, the job prints `raser: the job ran its slices: <comma-separated stage names>` at the end; on local job failure, `jobs.last_line` reads the summary from it.
-- **Submission records**: JSON written after direct cluster submission obtains a job ID, containing two string fields: `"job"` (cluster job ID) and `"time"` (local time formatted as `YYYY-MM-DD HH:MM:SS`). Written first to `<record_name>.<pid>.part` in the same directory, atomically placed via `os.link`, and `.part` is then removed. Deleted once the corresponding stage finishes or the login node confirms the job has left the cluster.
+- **Submission records**: JSON written after direct cluster submission obtains a job ID, `batch/<slice>_<job>.<generation>.submitted` (`batch/<slice>_<job>.submitted` for a run without generations), containing `"job"` (cluster job ID), `"time"` (local time formatted as `YYYY-MM-DD HH:MM:SS`) and `"generation"` (the generation or `null`). Written first to `<record_name>.<pid>.part` in the same directory and put in place whole via `os.replace`. A job deletes those of its own generation once the stage finishes; the command that switches the generation and submits directly to the cluster deletes those of other generations and of the older format, not local execution or `RASER_SUBMIT_QUEUE` queueing; the login node or `raser status` deletes one whose job has left the cluster.
 - **`<experiment>/jobs/<command_name>.job`**: UTF-8 executable bash script (mode `0o755`) written by `scheduler.gen_job`. It clears X11 environment variables and container binds, exports `RASER_CLUSTER_JOB=1`, `RASER_CALL_PATH` and `RASER_WORK_PATH`, changes directory and activates the environment according to source-tree or package-install mode, and executes `raser <job_command>`.
 - **`<experiment>/jobs/<command_name>.sub`**: UTF-8 HTCondor submission description written by `scheduler.main` only when `RASER_SCHEDULER=condor`, recording absolute paths for `executable`, `output`, `error`, and `log`, memory request `request_memory` (in $\text{MB}$), `getenv = True`, `+JobFlavour`, and `queue`.
 - **`<experiment>/jobs/<command_name>.out`, `.err` (and `.log`)**: Cluster job stdout, stderr, and scheduler event logs (plain text). `hep_sub` writes `.out`/`.err` carrying the cluster job ID under `<jobs_dir>` via `-o`/`-e`; `condor` writes `<command_name>.out`, `<command_name>.err`, and scheduler log `<command_name>.log` as specified in `.sub`.

@@ -436,7 +436,7 @@ def solve(kwargs):
         if not (folder / "node.json").is_file():
             from raser.lifecycle.workflow import _commit
 
-            part = nodes.start(folder, "field", inputs, {"code": _commit()})
+            part = nodes.start(folder, "field", inputs, {"code": _commit()}, held)
             _parts({**kwargs, "_run_path": str(part)})
             nodes.finish(part)
         else:

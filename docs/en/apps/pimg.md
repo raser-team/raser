@@ -83,7 +83,7 @@ The main configuration keys a user can set are listed below. "Example value" is 
 | `field.tracker.voltage`, `field.tracker.irradiation_flux` | `null`, `null` | $\text{V}$, $\text{neq/cm}^2$ | Bias and irradiation fluence of the tracking layers, read only when a tracking layer takes `"charge"` or `"signal"` |
 | `deposit.g4setup` | `{"name": "head_phantom", "source": "beam/proton_field"}` | none | Head phantom setup and proton beam |
 | `deposit.require` | `AND` of the seven slots | none | Event recording condition; must take all seven slots |
-| `deposit.<slot>.edep_min`, `deposit.<slot>.edep_max` | `null`, `null` | $\text{MeV}$ | Deposited-energy window of each slot (`front1`–`rear3`, `calorimeter`) |
+| `deposit.<slot>.edep_min`, `deposit.<slot>.edep_max` | Omitted (inherits global bounds) | $\text{MeV}$ | Deposited-energy window of each slot (`front1`–`rear3`, `calorimeter`); explicit `null` clears that bound |
 | `reconstruction.hits` | `"deposit"` | none | Default hit tier of the six tracking layers: `"deposit"`, `"charge"` or `"signal"` |
 | `reconstruction.<layer>.hits` | `null` | none | Hit tier of one tracking layer (`front1`–`rear3`); `null` inherits `reconstruction.hits` |
 | `reconstruction.charge_threshold_fC`, `reconstruction.seed_charge_threshold_fC` | `null`, `null` | $\text{fC}$ | Pixel and seed thresholds of the `"charge"` tier, required when a layer takes `"charge"` |
@@ -93,7 +93,7 @@ The main configuration keys a user can set are listed below. "Example value" is 
 
 ## Output
 
-Results are stored under `work/pimg/` (see [Architecture Overview](../architecture.md#results) for the storage layout): per-stage nodes are stored by input fingerprint under `work/pimg/nodes/<stage>/<node>/` (each carrying a `node.json`; one node per job from `deposit` through `reconstruction`, and one node per scan point for `analysis`), symlink views named by scan point are placed at `work/pimg/points/<point>/<stage>/<job>` (`points/<point>/analysis` is a single symlink), and the parameter table is written to `work/pimg/points.json`. The analysis node is named by the jobs of the scan point together with the two settings of the `analysis` section; another bin width or number of pictures is another node.
+Results are stored under `work/pimg/` (see [Architecture Overview](../architecture.md#results) for the storage layout): per-stage nodes are stored by input fingerprint under `work/pimg/nodes/<stage>/<node>/` (each carrying a `node.json`; one node per job from `deposit` through `reconstruction`, and one node per scan point for `analysis`), symlink views named by scan point are placed at `work/pimg/points/latest/<point>/<stage>/<job>` (`points/latest/<point>/analysis` is a single symlink), and the parameter table is written to `work/pimg/points.json`. The analysis node is named by the jobs of the scan point together with the two settings of the `analysis` section; another bin width or number of pictures is another node. `pimg` writes no summary across scan points, so there is no `across` node and no `work/pimg/analysis`; once every point of the run has its analysis node, `points/latest` is switched to this generation.
 
 The output data files and images:
 

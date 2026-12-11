@@ -25,9 +25,11 @@ from .source_pose import axis_and_plane
 
 # Electron-hole pairs a MIP creates per um of track.
 PAIRS_PER_UM = {"Si": 80.0, "SiC": 55.0}
-# Width of the Landau fluctuation of the energy loss [MeV/um]:
-# w = (K/2) <Z/A> rho / beta^2 with beta = 1, K/2 = 0.1535 MeV cm^2/g,
-# per PDG Ch. 34 Eq. (4a); 10^-4 turns per cm into per um.
+# Landau scale per unit track length [MeV/um], Eq. (4a) of
+# docs/cn/core/deposit.md: w = (K/2) <Z/A> rho / beta^2 with beta = 1,
+# K/2 = 0.1535 MeV cm^2/g, from the definition of xi = (K/2) <Z/A> z^2 x / beta^2
+# immediately following Eq. (34.12) in PDG 2024 Sec. 34.2.9 (x in g/cm^2);
+# 10^-4 turns per cm into per um.
 LANDAU_WIDTH_MEV_PER_UM = {"Si": 1.78e-5, "SiC": 2.46e-5}
 
 _SOURCE_KEYS = {
@@ -74,9 +76,9 @@ def mip_deposits(
                               drawn uniformly in it
         direction_sigma_mrad  {"x": sigma, "y": sigma}: the slopes dx/dz and
                               dy/dz are drawn around 0
-        packets               number of deposits of a track; without it the
-                              track is cut into pieces no longer than
-                              max_step [um]
+        packets               number of deposits of a track, a positive
+                              integer; without it the track is cut into
+                              pieces no longer than max_step [um]
     With a position range or a drawn slope the end follows from the start
     and the slope. Only the part of the track inside the active box
     [0, l_x] x [0, l_y] x [0, l_z] of the device deposits: it is cut into the
@@ -107,10 +109,8 @@ def mip_deposits(
         )
     if "landau_sampling" not in source:
         raise ValueError("the toy MIP source must say landau_sampling: true or false")
-    if "packets" in source and int(source["packets"]) < 1:
-        raise ValueError(
-            f"packets of the toy MIP source must be positive, not {source['packets']!r}"
-        )
+    if "packets" in source:
+        _packets(source)
     slots = list(devices)
     for slot in slots:
         material = devices[slot].material
@@ -215,9 +215,19 @@ def _energies(material, source, generator, count, piece):
     return energies
 
 
+def _packets(source):
+    """The positive integer number of segments source asks for."""
+    value = source["packets"]
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(
+            f"packets of the toy MIP source must be a positive integer, not {value!r}"
+        )
+    return value
+
+
 def _count(source, length, max_step):
     if "packets" in source:
-        return int(source["packets"])
+        return _packets(source)
     return math.ceil(length / max_step)
 
 

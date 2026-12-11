@@ -1,6 +1,6 @@
 # 数字化环节（`stages/digitizer`）
 
-`digitizer` 是仿真链的第 5 个环节，排在[电子学读出环节（`stages/readout`）](readout.md)之后、[触发环节（`stages/trigger`）](trigger.md)之前，命令是 `raser digitizer`（短命令 `raser digi`）。它读 `readout` 节点里放大后的波形、`config.json` 的 `digitizer` 段，以及 `digitizer` 段选用的[数字化器组件（`components/digitizer`）](../components/digitizer.md)，即一台示波器或数字化板的设置。它让每个电极的波形依次经过设备的模拟带宽、采样和量化，得到每个事例整段的数字波形，计算交给[数字化器（`core/digitizer`）](../core/digitizer.md)。数字波形写进本环节的节点 `nodes/digitizer/<节点号>/`，由视图 `points/<点名>/digitizer/<作业号>` 指向，交给 `trigger`。真实设备里属于模拟带宽、采样、量化的事都归这里。
+`digitizer` 是仿真链的第 5 个环节，排在[电子学读出环节（`stages/readout`）](readout.md)之后、[触发环节（`stages/trigger`）](trigger.md)之前，命令是 `raser digitizer`（短命令 `raser digi`）。它读 `readout` 节点里放大后的波形、`config.json` 的 `digitizer` 段，以及 `digitizer` 段选用的[数字化器组件（`components/digitizer`）](../components/digitizer.md)，即一台示波器或数字化板的设置。它让每个电极的波形依次经过设备的模拟带宽、采样和量化，得到每个事例整段的数字波形，计算交给[数字化器（`core/digitizer`）](../core/digitizer.md)。数字波形写进本环节的节点 `nodes/digitizer/<节点号>/`，由视图 `points/latest/<点名>/digitizer/<作业号>` 指向，交给 `trigger`。真实设备里属于模拟带宽、采样、量化的事都归这里。
 
 ## 行为
 
@@ -120,4 +120,4 @@ $$Q_1', Q_3' = \operatorname{percentile}(m, [25, 75]),\qquad \text{lower} = \min
   码换回电压：$V = (\texttt{code} - 2^{N-1} + 0.5)\cdot\texttt{lsb\_V} + \texttt{offset\_V}$（单位 $\text{V}$），其中 $N$ 为属性 `bits`；每个存了波形的电极第 $k$ 个点（从 `0` 起）的标称时刻为该电极对应的 `t0` $+ k\cdot$`sampling_period`（单位 $\text{s}$）。第 $i$ 个事例（从 `0` 起）的码从 `code` 里前 $i$ 个事例 `stored * count` 之和处起，依次是该事例 `index` 所列各电极的 `count` 个点。
 - **写：本环节的图**：`samples_<事例号>` 和 `codes`（`codes` 只有真实数字化器），放在本环节节点的 `plots/` 里，样式见[出图](../supports/figures.md)。
 - **写：`nodes/digitizer/<节点号>/node.json`**：记下本环节的输入、代码版本和运行状态。写到一半的节点带 `.part` 后缀，写完才改成正式的名字。
-- **写：`points.json` 与 `points/<点名>/digitizer/<作业号>`**：参数表记各点 `digitizer` 用的节点号；视图软链接指向 `../../../nodes/digitizer/<节点号>`。
+- **写：这一代的 `points/<代>/points.json` 与 `points/<代>/<点名>/digitizer/<作业号>`**：参数表记各点 `digitizer` 用的节点号；视图软链接指向 `../../../../nodes/digitizer/<节点号>`。只跑到本环节的命令不发布这一代；跑完整条链发布后，同样的内容经 `points/latest/` 查看。

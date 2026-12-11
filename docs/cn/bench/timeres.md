@@ -150,8 +150,8 @@ raser timeres NJU-PiN
 | `deposit.generated_per_job` | `null`（不用） | 事例 | 每作业由源生成的总事例数（与 `deposit.events_per_job` 互斥） |
 | `deposit.generated_limit` | `10000000` | 事例 | 为录满 `events_per_job` 允许生成的最大源事例数上限 |
 | `deposit.edep_min` | `null`（不设下限） | $\text{MeV}$ | 记录事例的最小沉积能量下限 |
-| `deposit.ref.edep_min` | `null` | $\text{MeV}$ | 只对该槽位生效的沉积能量下限，覆盖 `deposit.edep_min`；沉积低于下限时该槽位不算命中（见 [`stages/deposit`](../stages/deposit.md)），它在这个事例是纯噪声道 |
-| `deposit.dut.edep_min` | `null` | $\text{MeV}$ | 只对该槽位生效的沉积能量下限，覆盖 `deposit.edep_min`；沉积低于下限时该槽位不算命中（见 [`stages/deposit`](../stages/deposit.md)），它在这个事例是纯噪声道 |
+| `deposit.ref.edep_min` | 不写（沿用 `deposit.edep_min`） | $\text{MeV}$ | 只对该槽位生效的沉积能量下限，覆盖 `deposit.edep_min`（显式写 `null` 取消下限）；沉积低于下限时该槽位不算命中（见 [`stages/deposit`](../stages/deposit.md)），它在这个事例是纯噪声道 |
+| `deposit.dut.edep_min` | 不写（沿用 `deposit.edep_min`） | $\text{MeV}$ | 只对该槽位生效的沉积能量下限，覆盖 `deposit.edep_min`（显式写 `null` 取消下限）；沉积低于下限时该槽位不算命中（见 [`stages/deposit`](../stages/deposit.md)），它在这个事例是纯噪声道 |
 | `deposit.edep_max` | `null`（不设上限） | $\text{MeV}$ | 记录事例的最大沉积能量上限 |
 | `deposit.require` | `"any"` | 无 | 记录任一器件有沉积的事例；双器件符合由 `trigger` 判（需要省下游计算时可设成 `"ref AND dut"`：在默认装置上被测器件有沉积的事例里约四分之三参考器件没有沉积，设成 `"ref AND dut"` 后这些事例不进下游，但也就不能用来比较别的触发条件），见 [`stages/deposit`](../stages/deposit.md) |
 | `deposit.coincidence_window_ns` | `null`（不卡时间） | $\text{ns}$ | 符合时间窗宽度（把命中时刻落在同一 $[t_0, t_0 + W]$ 区间内的槽位算作命中；`null` 表示不卡时间） |
@@ -168,15 +168,15 @@ raser timeres NJU-PiN
 
 ## 输出
 
-结果存放在被测器件 project 下的 `<project>/timeres/`（如 `work/<被测器件>/timeres/`，`examples/` 下就地运行时为 `examples/<被测器件>/timeres/`），存放结构见 [架构总纲](../architecture.md#结果)。各环节按输入指纹写入 `<project>/timeres/nodes/<环节>/<节点号>/`（内含该环节输出文件、本环节图像与 `node.json`；`deposit` 到 `reconstruction` 每个作业一个节点，`analysis` 每个扫描点一个节点），按扫描点在 `<project>/timeres/points/<点名>/<环节>/<作业号>` 生成软链接视图（`points/<点名>/field`、`points/<点名>/analysis` 各是一个软链接）并在 `<project>/timeres/points.json` 记录参数表；各扫描点的单点统计和分布图存放在各自的 `analysis` 节点（视图 `<project>/timeres/points/<点名>/analysis/`）中，跨点统计汇总与趋势图存放在 `<project>/timeres/analysis/` 下。被测器件与参考器件的共享场节点各自存放在对应器件 project 下的 `field/nodes/<节点号>/` 中（如 `work/<被测器件>/field/nodes/<节点号>/` 与 `work/HPK-Si-LGAD/field/nodes/<节点号>/`）。
+结果存放在被测器件 project 下的 `<project>/timeres/`（如 `work/<被测器件>/timeres/`，`examples/` 下就地运行时为 `examples/<被测器件>/timeres/`），存放结构见 [架构总纲](../architecture.md#结果)。各环节按输入指纹写入 `<project>/timeres/nodes/<环节>/<节点号>/`（内含该环节输出文件、本环节图像与 `node.json`；`deposit` 到 `reconstruction` 每个作业一个节点，`analysis` 每个扫描点一个节点），按扫描点在 `<project>/timeres/points/latest/<点名>/<环节>/<作业号>` 生成软链接视图（`points/latest/<点名>/field`、`points/latest/<点名>/analysis` 各是一个软链接）并在 `<project>/timeres/points.json` 记录参数表；各扫描点的单点统计和分布图存放在各自的 `analysis` 节点（视图 `<project>/timeres/points/latest/<点名>/analysis/`）中，跨点统计汇总与趋势图存放在 `<project>/timeres/analysis/` 下。被测器件与参考器件的共享场节点各自存放在对应器件 project 下的 `field/nodes/<节点号>/` 中（如 `work/<被测器件>/field/nodes/<节点号>/` 与 `work/HPK-Si-LGAD/field/nodes/<节点号>/`）。
 
 ### 数据与图像文件
 
 上游各环节节点的数据文件结构与 [`signal`](signal.md#输出) 一致，两块器件各有一份；`deposit` 节点的 `deposit.h5` 按 `detector` 区分两块器件的沉积步，每个位置的 `digitizer.<位置>.h5` 含 `deposit` 记录的全部事例，未命中的事例其电极标 `noise_only`。[`analysis`](../stages/analysis.md) 写出：
 
-- `nodes/analysis/<节点号>/result.json`（视图 `points/<点名>/analysis/result.json`）：单扫描点的总事例数、通过符合并选中的事例数、`timing` 里每个槽位的 `signal`（S 的事例数）与 `noise_only`（B 的事例数），以及 `ToA`、`CoG`、`CFD10`–`CFD90` 每个定时通道的三个时间差分布各自的核心宽度、`sigma68` 和拟合误差，单位 $\text{s}$；其中 $t_{\text{DUT}} - t_{\text{ref}}$ 分别给出“两个槽位都是 S 的事例”与“全部被记录事例（S + B）”两套，$t_{\text{DUT}} - t_{\text{truth,DUT}}$ 和 $t_{\text{ref}} - t_{\text{truth,ref}}$ 只用 S。
-- `nodes/analysis/<节点号>/events.h5`（视图 `points/<点名>/analysis/events.h5`）：单扫描点每个 `selected` 符合事例两块器件各自的 `ToA`、`ToT`、`amplitude`、`baseline`、`noise`、`truth`、`CoG`、`CFD10`–`CFD90` 和 `noise_only`（`bool`），电压 $\text{V}$，时间 $\text{s}$。
-- `nodes/analysis/<节点号>/time_difference.png`、`.pdf`（视图 `points/<点名>/analysis/time_difference.png`、`.pdf`）：单扫描点各定时通道三个时间差的分布、末轮拟合窗口和截断高斯拟合曲线，横轴 `<通道> - truth [ps]`，纵轴 `Events`；其中 $\Delta t$ 的每个子图叠画 S + B（全部被记录事例）、S、B 三条，图例写各自事例数，拟合曲线画 S 的。
-- `nodes/analysis/<节点号>/resolution_of_fraction.png`、`.pdf`（视图 `points/<点名>/analysis/resolution_of_fraction.png`、`.pdf`）：单扫描点各 `CFD*` 通道三个分布的核心宽度随恒比分数的变化，横轴 `CFD fraction`，纵轴 `Time resolution [ps]`。
+- `nodes/analysis/<节点号>/result.json`（视图 `points/latest/<点名>/analysis/result.json`）：单扫描点的总事例数、通过符合并选中的事例数、`timing` 里每个槽位的 `signal`（S 的事例数）与 `noise_only`（B 的事例数），以及 `ToA`、`CoG`、`CFD10`–`CFD90` 每个定时通道的三个时间差分布各自的核心宽度、`sigma68` 和拟合误差，单位 $\text{s}$；其中 $t_{\text{DUT}} - t_{\text{ref}}$ 分别给出“两个槽位都是 S 的事例”与“全部被记录事例（S + B）”两套，$t_{\text{DUT}} - t_{\text{truth,DUT}}$ 和 $t_{\text{ref}} - t_{\text{truth,ref}}$ 只用 S。
+- `nodes/analysis/<节点号>/events.h5`（视图 `points/latest/<点名>/analysis/events.h5`）：单扫描点每个 `selected` 符合事例两块器件各自的 `ToA`、`ToT`、`amplitude`、`baseline`、`noise`、`truth`、`CoG`、`CFD10`–`CFD90` 和 `noise_only`（`bool`），电压 $\text{V}$，时间 $\text{s}$。
+- `nodes/analysis/<节点号>/time_difference.png`、`.pdf`（视图 `points/latest/<点名>/analysis/time_difference.png`、`.pdf`）：单扫描点各定时通道三个时间差的分布、末轮拟合窗口和截断高斯拟合曲线，横轴 `<通道> - truth [ps]`，纵轴 `Events`；其中 $\Delta t$ 的每个子图叠画 S + B（全部被记录事例）、S、B 三条，图例写各自事例数，拟合曲线画 S 的。
+- `nodes/analysis/<节点号>/resolution_of_fraction.png`、`.pdf`（视图 `points/latest/<点名>/analysis/resolution_of_fraction.png`、`.pdf`）：单扫描点各 `CFD*` 通道三个分布的核心宽度随恒比分数的变化，横轴 `CFD fraction`，纵轴 `Time resolution [ps]`。
 - 三块器件时，`result.json` 里每个定时通道给出三对时间差分布的核心宽度 $\sigma_{12}$、$\sigma_{13}$、$\sigma_{23}$，按式 (4) 解出的 $\sigma_1$、$\sigma_2$、$\sigma_3$，以及三块器件各自相对真实沉积时刻的分布的核心宽度；`time_difference` 画出这六个分布（三对时间差加三块各自相对真实沉积时刻）。
 - `analysis/points.json`、`analysis/trend.png`、`analysis/trend.pdf`：多扫描点下存放在 `<project>/timeres/analysis/` 的各定时通道三个分布核心宽度对比表（$\text{s}$）和随扫描变量变化的趋势图（$\text{ps}$）。

@@ -144,7 +144,7 @@ raser cflm
 
 ## 输出
 
-结果存放在 `work/cflm/` 下（存放结构见[架构总纲](../architecture.md#结果)）：各环节节点在 `work/cflm/nodes/<环节>/<节点号>/`（各含一份 `node.json`；`deposit` 到 `reconstruction` 每个作业一个节点，`analysis` 每个扫描点一个节点），按扫描点视图为 `work/cflm/points/<点名>/<环节>/<作业号>`（软链接，`points/<点名>/field` 和 `points/<点名>/analysis` 各是一个软链接），参数表为 `work/cflm/points.json`，跨点统计与趋势图在 `work/cflm/analysis/`，单焊盘器件的场节点存放在 `work/<器件>/field/nodes/<节点号>/`。
+结果存放在 `work/cflm/` 下（存放结构见[架构总纲](../architecture.md#结果)）：各环节节点在 `work/cflm/nodes/<环节>/<节点号>/`（各含一份 `node.json`；`deposit` 到 `reconstruction` 每个作业一个节点，`analysis` 每个扫描点一个节点），按扫描点视图为 `work/cflm/points/latest/<点名>/<环节>/<作业号>`（软链接，`points/latest/<点名>/field` 和 `points/latest/<点名>/analysis` 各是一个软链接），参数表为 `work/cflm/points.json`，跨点统计与趋势图在 `work/cflm/analysis/`，单焊盘器件的场节点存放在 `work/<器件>/field/nodes/<节点号>/`。
 
 ### 数据与图像文件
 
@@ -158,5 +158,5 @@ raser cflm
 | `nodes/digitizer/<节点号>/digitizer.<pos>.h5` | [`digitizer`](../stages/digitizer.md) | 焊盘 `<pos>` 经模拟带宽、采样与量化得到的数字波形（无对应读出文件时不写对应 `.h5`；格式见[`stages/digitizer`](../stages/digitizer.md)）：属性 `electrodes`、`sampling_period`、`lsb_V`、`offset_V`、`bits`、`pulse_edge`、`device`；数据集 `event`、`t0`、`count`、`stored`、`index`、`clipped`、`code` | `sampling_period`、`t0` 为 $\text{s}$，`lsb_V`、`offset_V` 为 $\text{V}$，`bits` 为位，`code` 无量纲 |
 | `nodes/trigger/<节点号>/trigger.<pos>.h5` | [`trigger`](../stages/trigger.md) | 焊盘 `<pos>` 按触发条件判选后被记录事例的事例号数据集 `event`（`int64`；无对应数字波形文件时不写对应 `.h5`） | 无 |
 | `nodes/reconstruction/<节点号>/reconstruction.<pos>.h5` | [`reconstruction`](../stages/reconstruction.md) | 焊盘 `<pos>` 对 `digitizer.<pos>.h5` 中被 `trigger.<pos>.h5` 记录事例重建的事件特征表（无对应输入时不写对应 `.h5`）：属性 `electrodes`、`threshold`、`amplitude_threshold`、`fractions`、`edge`；数据集 `event`、`selected`、`cluster_size`、`cluster_center`、`traced`、`baseline`、`noise`、`amplitude`、`above`、`ToA`、`ToT`、`CoG`、`area`、`CFD` | 电压与阈值 $\text{V}$，时间 $\text{s}$，面积 $\text{V}\cdot\text{s}$ |
-| `points/<点名>/analysis/result.json`, `events.h5` 及单点图；`work/cflm/analysis/points.json`, `trend.png`, `trend.pdf` | [`analysis`](../stages/analysis.md) | 局限：`analysis` 现在只统计单电极的结果，多电极、多位置的统计（例如 telescope 的残差、cflm 各焊盘的汇总）还没做。 | 电荷 $\text{C}$，电压 $\text{V}$，时间 $\text{s}$ |
+| `points/latest/<点名>/analysis/result.json`, `events.h5` 及单点图；`work/cflm/analysis/points.json`, `trend.png`, `trend.pdf` | [`analysis`](../stages/analysis.md) | 局限：`analysis` 现在只统计单电极的结果，多电极、多位置的统计（例如 telescope 的残差、cflm 各焊盘的汇总）还没做。 | 电荷 $\text{C}$，电压 $\text{V}$，时间 $\text{s}$ |
 | `nodes/current/<节点号>/plots/<pos>/drift_path_<event>.png`, `.pdf`, `.root` 与 `current_<event>.png`, `.pdf`, `.root` | [`current`](../stages/current.md) | 当 `current.plots > 0` 时，为每个有沉积焊盘 `<pos>` 的前 `plots` 个束团绘制的三维/$x$-$z$ 载流子漂移路径图与电极感应电流波形图 | 空间坐标 $\mu\text{m}$，时间 `Time [ns]`，电流 `Current [μA]` |

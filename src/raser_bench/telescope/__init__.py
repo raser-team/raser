@@ -4,10 +4,10 @@ from raser.lifecycle.experiment import REFERENCE, Slot
 from raser.stages import chain
 
 
-def _analyse(root):
+def _analyse(root, generation):
     from . import analysis
 
-    return analysis.collect(root)
+    return analysis.collect(root, generation)
 
 
 class Telescope(chain.Chain):

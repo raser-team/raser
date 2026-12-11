@@ -18,21 +18,7 @@
     "require": "front1 AND front2 AND front3 AND rear1 AND rear2 AND rear3 AND calorimeter",
     "coincidence_window_ns": null,
     "fano": true,
-    "plots": 0,
-    "front1.edep_min": null,
-    "front1.edep_max": null,
-    "front2.edep_min": null,
-    "front2.edep_max": null,
-    "front3.edep_min": null,
-    "front3.edep_max": null,
-    "rear1.edep_min": null,
-    "rear1.edep_max": null,
-    "rear2.edep_min": null,
-    "rear2.edep_max": null,
-    "rear3.edep_min": null,
-    "rear3.edep_max": null,
-    "calorimeter.edep_min": null,
-    "calorimeter.edep_max": null
+    "plots": 0
   },
   "current": {
     "plots": 0

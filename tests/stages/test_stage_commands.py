@@ -65,7 +65,7 @@ def test_a_stage_command_on_a_device_runs_its_signal_up_to_that_stage(
 
     assert main(["current", "HPK-Si-PiN", "--seed", "1", "--dry-run"]) == 0
     out = capsys.readouterr().out
-    assert out.splitlines()[0].startswith(f"{work_root / 'HPK-Si-PiN' / 'signal' / 'seed_1'}: ")
+    assert out.splitlines()[0].startswith(f"{work_root / 'HPK-Si-PiN' / 'signal' / 'runs' / 'default' / 'seed_1'}: ")
     assert _slices(out) == ["deposit", "field", "current"]
 
     assert main(["dep", "HPK-Si-PiN", "--seed", "1", "--dry-run"]) == 0  # the short command
@@ -221,7 +221,7 @@ def test_a_batch_stage_command_given_a_relative_folder_records_where_it_is(
 
     assert main(["-b", "cur", "work/HPK-Si-PiN/signal", "--seed", "1"]) == 0
 
-    record = json.loads((experiment / "seed_1" / "run.json").read_text())
+    record = json.loads((experiment / "runs" / "default" / "seed_1" / "run.json").read_text())
     target = record["command"][record["command"].index("cur") + 1]
     assert Path(record["cwd"], target).resolve() == experiment.resolve()
 
@@ -265,7 +265,7 @@ def test_ana_is_the_last_stage_of_the_chain_and_the_whole_chain_ends_in_it(
     from raser.stages import analysis
 
     analysed: list[tuple[Path, str]] = []
-    monkeypatch.setattr(analysis, "collect", lambda root: analysed.append((root, os.environ["RASER_COMPONENT_PATH"])))
+    monkeypatch.setattr(analysis, "collect", lambda root, generation: analysed.append((root, os.environ["RASER_COMPONENT_PATH"])))
     monkeypatch.setattr(jobs, "run_indexed_jobs", lambda *a, **k: None)
     experiment = work_root / "HPK-Si-PiN" / "signal"
     signal_config(experiment, "HPK-Si-PiN")
@@ -298,7 +298,7 @@ def test_gen_takes_the_place_of_the_events_a_job_records_and_both_at_once_are_re
 
     assert main(["dep", "HPK-Si-PiN", "--seed", "1", "-s", "2"]) == 0
 
-    options = json.loads((experiment / "seed_1" / "run.json").read_text())["options"]
+    options = json.loads((experiment / "runs" / "default" / "seed_1" / "run.json").read_text())["options"]
     assert options["deposit.generated_per_job"] == 30 and "deposit.events_per_job" not in options
     signal_config(experiment, "HPK-Si-PiN", **{"deposit.generated_per_job": 30, "deposit.events_per_job": 5})
     with pytest.raises(ValueError, match="deposit.events_per_job and deposit.generated_per_job are given at once"):

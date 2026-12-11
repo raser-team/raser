@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 from pathlib import Path
 
 import h5py
@@ -29,6 +30,7 @@ from raser.core.deposit.deposits import write_deposits
 from raser.core.device import build_device as bdv
 from raser.core.reconstruction.event_table import EventTable
 from raser.core.reconstruction.event_table import write_event_table
+from raser.lifecycle import workflow
 from raser.lifecycle.experiment import REFERENCE
 from raser.stages import chain as chain_stage
 from raser_app.pimg import CALORIMETER
@@ -487,19 +489,33 @@ def test_an_event_missing_a_slot_deposit_is_refused(point, tmp_path) -> None:
         analysis.write_point(point.jobs, point.components, BIN_MM, 0, tmp_path / "out")
 
 
+def _generation(root, view=False):
+    """The generation of the views of a run of the experiment `root`, made
+    the first time; with `view`, its folder."""
+    pointer = root / "points" / ".seed_1"
+    if not pointer.is_symlink():
+        with workflow.views_lock(root):
+            workflow._new_generation(root, "seed_1")
+    return root / "points" / os.readlink(pointer) if view else os.readlink(pointer)
+
+
 def test_collect_writes_one_node_for_the_jobs_of_a_point(point, monkeypatch) -> None:
     point.add_job([(1, 194.0, 78.0), (2, 194.0, 78.0)])
     point.add_job([(1, 194.0, 78.0)])
     config = {"workflow": "pimg", "analysis": {"wepl_bin": BIN_MM, "plots": 1}}
     (point.root / "config.json").write_text(json.dumps(config) + "\n")
-    monkeypatch.setattr(analysis, "complete_points", lambda root: ["default"])
     monkeypatch.setattr(
-        analysis, "jobs_of_points", lambda root: [("default", {}, point.jobs, [])]
+        analysis, "complete_points", lambda root, generation: ["default"]
+    )
+    monkeypatch.setattr(
+        analysis,
+        "jobs_of_points",
+        lambda root, generation: [("default", {}, point.jobs, [])],
     )
 
-    analysis.collect(point.root)
+    analysis.collect(point.root, _generation(point.root))
 
-    view = point.root / "points" / "default" / "analysis"
+    view = _generation(point.root, view=True) / "default" / "analysis"
     assert view.is_symlink()
     assert view.resolve().parent == (point.root / "nodes" / "analysis").resolve()
     events = _events(view)
@@ -510,13 +526,55 @@ def test_collect_writes_one_node_for_the_jobs_of_a_point(point, monkeypatch) -> 
     # another bin width is another node
     config = {"workflow": "pimg", "analysis": {"wepl_bin": 4.0, "plots": 1}}
     (point.root / "config.json").write_text(json.dumps(config) + "\n")
-    analysis.collect(point.root)
+    analysis.collect(point.root, _generation(point.root))
     made = [
         n
         for n in (point.root / "nodes" / "analysis").iterdir()
         if not n.name.startswith(".")
     ]
     assert len(made) == 2
+
+
+def _publishable(root: Path, jobs: list[tuple[Path, dict]], config: dict) -> str:
+    """A generation of `root` whose table lists the point default with the
+    finished nodes of `jobs`, as a run of the chain leaves it before analysis."""
+    (root / "config.json").write_text(json.dumps(config) + "\n")
+    for _, chain in jobs:
+        for piece, node in chain.items():
+            place = root / "nodes" / piece.split(".")[0] / node
+            place.mkdir(parents=True, exist_ok=True)
+            record = place / "node.json"
+            written = json.loads(record.read_text()) if record.is_file() else {}
+            record.write_text(json.dumps({**written, "state": "done"}) + "\n")
+    pieces = sorted({piece for _, chain in jobs for piece in chain})
+    rows = {"default": {"values": {}, "nodes": {piece: [chain[piece] for _, chain in jobs] for piece in pieces}}}
+    generation = _generation(root)
+    table = workflow._table_node(root, rows) / "points.json"
+    assert workflow.show(root, generation, [(("points.json",), table)])
+    return generation
+
+
+def test_collect_publishes_the_generation_once_its_point_is_analysed(point, monkeypatch) -> None:
+    point.add_job([(1, 194.0, 78.0), (2, 194.0, 78.0)])
+    config = json.loads((Path(__file__).parents[2] / "examples" / "pimg" / "config.json").read_text())
+    config["analysis"] = {"wepl_bin": BIN_MM, "plots": 0}
+    monkeypatch.setitem(workflow.WORKFLOWS, "pimg", Pimg.workflow())
+    generation = _publishable(point.root, point.jobs, config)
+    monkeypatch.setattr(
+        analysis,
+        "jobs_of_points",
+        lambda root, generation: [("default", {}, point.jobs, [])],
+    )
+    assert workflow.complete_points(point.root, generation) == ["default"]
+    assert not (point.root / "points" / "latest").is_symlink()
+
+    analysis.collect(point.root, generation)
+
+    latest = point.root / "points" / "latest"
+    assert os.readlink(latest) == generation
+    assert (point.root / "points.json").resolve() == (latest / "points.json").resolve()
+    assert (latest / "default" / "analysis").resolve().parent == (point.root / "nodes" / "analysis").resolve()
+    assert not os.path.lexists(point.root / "analysis")  # pimg puts no points side by side
 
 
 @pytest.mark.parametrize(

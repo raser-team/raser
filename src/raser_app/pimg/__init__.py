@@ -131,10 +131,10 @@ def _validate(options, files, left_out) -> None:
         proton_beam_energy(files["source"])
 
 
-def _analysis(root):
+def _analysis(root, generation):
     from . import analysis
 
-    analysis.collect(root)
+    analysis.collect(root, generation)
 
 
 class Pimg(chain.Chain):

@@ -143,7 +143,7 @@ def test_invalid_time_bin_is_refused_before_writing_any_files(
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         with pytest.raises(ValueError, match=r"analysis\.time_bin_ns"):
-            analyse(root)
+            analyse(root, ".seed_1.20261210_000000_000000")
     assert not caught
     assert list(root.iterdir()) == [config_file]
 
@@ -174,7 +174,7 @@ def test_subnormal_ns_time_bin_underflowing_seconds_is_refused_cleanly(tmp_path)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         with pytest.raises(ValueError, match=r"analysis\.time_bin_ns"):
-            analyse(root)
+            analyse(root, ".seed_1.20261210_000000_000000")
     assert not caught
     assert list(root.iterdir()) == [config_file]
 

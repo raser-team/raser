@@ -20,10 +20,10 @@ from raser.lifecycle.slices import Slice
 from raser.lifecycle.workflow import SECTIONS
 from raser.lifecycle.workflow import Workflow
 from raser.stages import field
+from raser.stages.files import field_project
 from raser.supports.paths import examples_root
 from raser.supports.paths import project_of
 from raser.supports.paths import project_root
-from raser.supports.paths import project_root_context
 from raser.supports.paths import work_root
 
 # What is measured is set up to the readout; from the digitizer on the events are analysed.
@@ -146,11 +146,12 @@ def job_command(kwargs):
     return []
 
 
-def analyse(root):
-    """The last stage, for the experiments whose chain ends in an analysis."""
+def analyse(root, generation):
+    """The last stage, for the experiments whose chain ends in an analysis,
+    of the run whose views are in `generation`."""
     from . import analysis
 
-    return analysis.collect(root)
+    return analysis.collect(root, generation)
 
 
 def _deposits(kwargs, slots=None, slot_to_device=None):
@@ -167,9 +168,7 @@ def _field_project(name, device, application=False):
     device `name` names. A reference device, `device` its row of the table, or
     a tested slot of an application, `application`, whose project is one of the
     examples is taken from work/ while the command of the experiment runs
-    outside them. A tested slot, `device` None, is the project of the device
-    of the command; with no name, the options of a run that do not hold that
-    device, it is the project the command runs in."""
+    outside them. Without a name the field stays in the active project."""
     if name is None:
         return project_root()
     project = project_of(name)
@@ -184,102 +183,40 @@ def _field_project(name, device, application=False):
     return project
 
 
-def _of(kwargs, device, name=None):
-    """The options and files of a job as one device of it sees them: its
-    own options without the prefix <device>., its file as files["device"].
-    `name` is the device its row of the table names, None for the slot the
-    command tests, whose device is the one the command names. The tested slot
-    of an application reads its field in the project of its device."""
+def _of(kwargs, device, name=None, *, application=None):
+    """Options and files as one slot sees them. A reference names its own
+    project, an application's tested slot takes the resolved device's name,
+    and a benchmark's tested slot uses the active device project."""
+    if application is None:
+        application = bool(kwargs.get("_application"))
     if device is None:
-        if not kwargs.get("_application"):
+        if not application:
             return kwargs
-        return {
-            **kwargs,
-            "_field_project": str(
-                _field_project(kwargs.get("det_name"), None, application=True)
-            ),
-        }
+        target = kwargs["_files"]["device"]["det_name"]
+        return {**kwargs, "_field_project": str(_field_project(target, None, application=True))}
     prefix = device + "."
     seen = {**kwargs, **{key[len(prefix):]: value for key, value in kwargs.items() if key.startswith(prefix)}}
     device_file = kwargs["_files"][device]["device"]
-    det_name = kwargs.get("det_name") if name is None else name
-    field_target = (
-        name
-        if name is not None
-        else ((det_name or device_file.get("det_name")) if kwargs.get("_application") else None)
-    )
+    target = name if name is not None else (device_file["det_name"] if application else None)
     return {
         **seen,
         "_files": {**kwargs["_files"], "device": device_file},
-        "det_name": det_name,
-        # Where the field of this device is solved and found, see files.field_project.
-        "_field_project": str(
-            _field_project(field_target, name, application=bool(kwargs.get("_application")))
-        ),
+        "det_name": kwargs.get("det_name") if name is None else name,
+        "_field_project": str(_field_project(target, name, application=application)),
     }
 
 
-def _home(kwargs, device):
-    """The project of a slot's field, where it is solved and found,
-    whichever project the command of the experiment runs in; `kwargs` is
-    what _of gives, `device` the row of the table of the slot."""
-    if device is None and not kwargs.get("_application"):
-        return project_root_context(project_root())
-    target = (
-        device
-        if device is not None
-        else (kwargs.get("det_name") or ((kwargs.get("_files") or {}).get("device") or {}).get("det_name"))
-    )
-    return project_root_context(
-        _field_project(
-            target, device, application=bool(kwargs.get("_application"))
-        )
-    )
-
-
-def _tested_field(base=field.SHARED):
-    """The field of the one device of an application, shared as `base`
-    is: found and solved in the project of that device, work/<device> when
-    the device is one of the examples and the command runs outside them."""
-
-    def project(files):
-        return project_root_context(
-            _field_project(files["device"]["det_name"], None, application=True)
-        )
-
-    def ready(options, files):
-        with project(files):
-            return base.ready(options, files)
-
-    def start(kwargs, options, files):
-        with project(files):
-            base.start(kwargs, options, files)
-
-    def stamp(options, files):
-        with project(files):
-            return base.stamp(options, files)
-
-    def view(options, files):
-        with project(files):
-            base.view(options, files)
-
-    return Shared(ready=ready, start=start, stamp=stamp, view=view)
-
-
 def _field(kwargs, device=None, name=None, shared=None):
-    """The field the currents take: found, not solved. A command of the
-    chain solves it before the jobs start."""
-    kwargs = _of(kwargs, device, name)
+    """The field the currents take. The chain solves it before jobs start."""
     if shared is None:
-        shared = (
-            _shared_field(device, name, application=bool(kwargs.get("_application")))
-            if device is not None
-            else (_tested_field() if kwargs.get("_application") else field.SHARED)
-        )
-    folder = shared.ready(kwargs, kwargs["_files"])
+        shared = _shared_field(device, name, application=bool(kwargs.get("_application")))
+    files = kwargs["_files"]
+    folder = shared.ready(kwargs, files)
     if folder is None:
+        device_file = files["device"] if device is None else files[device]["device"]
+        detector = name or kwargs.get("det_name") or device_file["det_name"]
         raise FileNotFoundError(
-            f"no field of {kwargs['det_name']} ready for this run: solve it with `raser field {kwargs['det_name']}`"
+            f"no field of {detector} ready for this run: solve it with `raser field {detector}`"
         )
     return {"field": str(folder)}
 
@@ -289,7 +226,8 @@ def field_only(keys, own):
     alone: `keys` its settings, `own` those of them under field. that only
     it has, which go into the node of the field. The field is solved up to
     its bias with its IV, without the weighting field."""
-    shared = _tested_field(field.shared(own=tuple(key.split(".", 1)[1] for key in own), iv_only=True))
+    base = field.shared(own=tuple(key.split(".", 1)[1] for key in own), iv_only=True)
+    shared = _shared_field(None, application=True, base=base)
     return Slice("field", partial(_field, shared=shared), keys=keys, shared=shared, needs=())
 
 
@@ -343,37 +281,35 @@ def _reconstruction(kwargs, device=None, position=None, name=None, hits=None, de
     )
 
 
-def _shared_field(device, name=None, application=False):
-    """The field of one of several devices, shared as field.SHARED is."""
+def _shared_field(device, name=None, *, application=False, base=None):
+    """Use the same slot options and project for every shared field operation."""
+    if base is None:
+        base = field.SHARED if device is None else field
+    if device is None and not application:
+        return base
 
     def seen(options, files):
-        base = {**options, "_files": files}
-        if application and not base.get("_application"):
-            base["_application"] = True
-        of = _of(base, device, name)
-        return of, of["_files"]
+        return _of({**options, "_files": files}, device, name, application=application)
 
     def ready(options, files):
-        of, files = seen(options, files)
-        with _home(of, name):
-            return field.ready(of, files)
+        of = seen(options, files)
+        with field_project(of):
+            return base.ready(of, of["_files"])
 
     def start(kwargs, options, files):
-        # The device of the command names the tested slot's field, though the
-        # options of a point do not hold it.
-        of, files = seen({**options, "det_name": kwargs.get("det_name")}, files)
-        with _home(of, name):
-            field.start(kwargs, of, files)
+        of = seen(options, files)
+        with field_project(of):
+            base.start(kwargs, of, of["_files"])
 
     def stamp(options, files):
-        of, files = seen(options, files)
-        with _home(of, name):
-            return field.stamp(of, files)
+        of = seen(options, files)
+        with field_project(of):
+            return base.stamp(of, of["_files"])
 
     def view(options, files):
-        of, files = seen(options, files)
-        with _home(of, name):
-            field.view(of, files)
+        of = seen(options, files)
+        with field_project(of):
+            base.view(of, of["_files"])
 
     return Shared(ready=ready, start=start, stamp=stamp, view=view)
 
@@ -548,16 +484,14 @@ def expand(
         # the one its row of the table names, None for the one the command tests.
         # A device all of whose positions take their hits from the deposits has none.
         if any(tiers[position] != "deposit" for position in positions):
+            slot = device if slotted else None
+            shared = _shared_field(slot, named, application=application)
             pieces.append(
                 Slice(
                     name,
-                    partial(_field, device=device, name=named if slotted else None) if slotted else _field,
+                    partial(_field, device=slot, name=named, shared=shared),
                     keys=(f"{prefix}voltage", f"{prefix}irradiation_flux", "field.mode"),
-                    shared=(
-                        _shared_field(device, named, application=application)
-                        if slotted
-                        else (_tested_field() if application else field.SHARED)
-                    ),
+                    shared=shared,
                     needs=(),
                 )
             )
@@ -827,6 +761,7 @@ class Chain(Experiment):
             # the files the slices of the experiment read: none of the digitizer without one
             components={kind: key for kind, key in COMPONENTS.items() if key.split(".", 1)[0] in stages},
             nullable=nullable_of(devices, direct_edep, hits=declared),
+            optional=_slot_bounds(devices),
             readers=READERS,
             derived=DERIVED,
             open_blocks=OPEN_BLOCKS,

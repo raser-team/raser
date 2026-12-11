@@ -789,7 +789,7 @@ def draw_network(kwargs):
         if record is not None:
             shutil.rmtree(node_dir)
 
-        part = nodes.start(node_dir, "network", inputs, noted={"code": code})
+        part = nodes.start(node_dir, "network", inputs, noted={"code": code}, held=held)
         voltage = impulse_response(
             my_d,
             circuit,

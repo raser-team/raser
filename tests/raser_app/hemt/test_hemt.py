@@ -38,7 +38,7 @@ def test_a_sweep_solved_is_done_and_another_sweep_is_another_field(
         config["field"]["gate_start"] = gate_start
         (location / "config.json").write_text(json.dumps(config))
         assert main(["hemt"]) == 0
-        return (location / "points" / "default" / "field").resolve().name
+        return (location / "points" / "latest" / "default" / "field").resolve().name
 
     first = run(-0.5)
     capsys.readouterr()

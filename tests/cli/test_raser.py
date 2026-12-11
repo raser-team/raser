@@ -112,7 +112,7 @@ def test_an_application_runs_in_its_own_project_with_the_device_its_config_names
     assert main([app, "--dry-run"]) == 0
 
     printed = Path(capsys.readouterr().out.splitlines()[0].split(":")[0])
-    assert printed.parent.resolve() == experiment.resolve()
+    assert printed.parents[2].resolve() == experiment.resolve()
     assert set(named) == {"NJU-PiN"}
 
 
@@ -187,7 +187,7 @@ def test_global_test_before_a_command_with_jobs_is_its_dry_run(
 
     assert main(["-t", "-b", "signal", "HPK-Si-PiN", "-s", "2", "--seed", "1"]) == 0
 
-    folder = experiment / "seed_1"
+    folder = experiment / "runs" / "default" / "seed_1"
     slices = [
         f"  {name:<15}jobs [0, 1]"
         for name in ("deposit", "field", "current", "readout", "digitizer", "trigger", "reconstruction")
@@ -200,10 +200,14 @@ def test_inside_an_experiment_folder_the_command_and_device_come_from_its_config
     work_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, signal_config
 ) -> None:
     submitted: list[tuple[list[str], bool, int]] = []
+    generations: list[tuple[str, str]] = []
 
     def fake_run_indexed_jobs(prefix, tail, count, *, use_cluster, mem, **kwargs):
-        submitted.append(([*prefix, *tail[:-2]], use_cluster, mem))
+        words = tail[:-2]
+        at = words.index("--generation")
+        submitted.append(([*prefix, *words[:at], *words[at + 2 :]], use_cluster, mem))
         job_dir = Path(tail[-1])
+        generations.append((words[at + 1], json.loads((job_dir / "run.json").read_text())["generation"]))
         slices_arg = tail[tail.index("--job-slices") + 1] if "--job-slices" in tail else ""
         if slices_arg == "deposit":
             for idx in range(count):
@@ -227,11 +231,11 @@ def test_inside_an_experiment_folder_the_command_and_device_come_from_its_config
         for name in ("field", "current", "readout", "digitizer", "trigger", "reconstruction")
     ]
     assert capsys.readouterr().out.splitlines() == [
-        f"{experiment / 'seed_2'}: jobs [0, 1]",
+        f"{experiment / 'runs' / 'default' / 'seed_2'}: jobs [0, 1]",
         f"  {'deposit':<12}jobs [0, 1]",
-        f"{experiment / 'voltage_200' / 'seed_2'}: jobs [0, 1]",
+        f"{experiment / 'runs' / 'voltage_200' / 'seed_2'}: jobs [0, 1]",
         *slices,
-        f"{experiment / 'voltage_300' / 'seed_2'}: jobs [0, 1]",
+        f"{experiment / 'runs' / 'voltage_300' / 'seed_2'}: jobs [0, 1]",
         *slices,
     ]
     submitted.clear()
@@ -245,6 +249,9 @@ def test_inside_an_experiment_folder_the_command_and_device_come_from_its_config
         (["signal", "HPK-Si-PiN", *downstream], True, 2),
         (["signal", "HPK-Si-PiN", *downstream], True, 2),
     ]
+    # every job is sent with the generation of the run that starts it
+    assert [given for given, _ in generations[-3:]] == [recorded for _, recorded in generations[-3:]]
+    assert len({given for given, _ in generations[-3:]}) == 1
     assert (experiment / "config.json").read_bytes() == before
 
 
@@ -269,7 +276,7 @@ def test_the_shortcut_inside_an_application_runs_it_in_its_own_project(
 
     assert seen and set(seen) == {str(experiment)}
     printed = Path(capsys.readouterr().out.splitlines()[0].split(":")[0])
-    assert printed.parent.resolve() == experiment.resolve()
+    assert printed.parents[2].resolve() == experiment.resolve()
 
 
 @pytest.mark.parametrize("command", ["reconstruction", "reco"])
@@ -331,7 +338,7 @@ def test_a_stage_command_given_inside_an_experiment_folder_is_not_taken_for_its_
     assert main([command, str(experiment), "--seed", "1", "--dry-run"]) == 0
 
     assert (
-        capsys.readouterr().out.splitlines()[0].startswith(f"{experiment / 'seed_1'}: ")
+        capsys.readouterr().out.splitlines()[0].startswith(f"{experiment / 'runs' / 'default' / 'seed_1'}: ")
     )
 
 

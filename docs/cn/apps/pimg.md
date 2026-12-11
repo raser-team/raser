@@ -83,7 +83,7 @@ raser pimg
 | `field.tracker.voltage`, `field.tracker.irradiation_flux` | `null`, `null` | $\text{V}$, $\text{neq/cm}^2$ | 跟踪层偏压与辐照注量，只在有跟踪层取 `"charge"` 或 `"signal"` 档时读取 |
 | `deposit.g4setup` | `{"name": "head_phantom", "source": "beam/proton_field"}` | 无 | 人头模型装置与质子束 |
 | `deposit.require` | 七个槽位的 `AND` | 无 | 事例记录条件，必须要求七个槽位全部命中 |
-| `deposit.<槽位>.edep_min`, `deposit.<槽位>.edep_max` | `null`, `null` | $\text{MeV}$ | 各槽位（`front1`–`rear3`、`calorimeter`）的沉积能量窗 |
+| `deposit.<槽位>.edep_min`, `deposit.<槽位>.edep_max` | 不写（沿用全局值） | $\text{MeV}$ | 各槽位（`front1`–`rear3`、`calorimeter`）的沉积能量窗，显式写 `null` 取消对应一侧限制 |
 | `reconstruction.hits` | `"deposit"` | 无 | 六层跟踪层的默认击中档：`"deposit"`、`"charge"` 或 `"signal"` |
 | `reconstruction.<层名>.hits` | `null` | 无 | 单个跟踪层（`front1`–`rear3`）的击中档，`null` 继承 `reconstruction.hits` |
 | `reconstruction.charge_threshold_fC`, `reconstruction.seed_charge_threshold_fC` | `null`, `null` | $\text{fC}$ | `"charge"` 档像素入簇阈值与种子阈值，有层取 `"charge"` 时必填 |
@@ -93,7 +93,7 @@ raser pimg
 
 ## 输出
 
-结果存放在 `work/pimg/` 下（存放结构见[架构总纲](../architecture.md#结果)）：各环节节点按输入指纹存放在 `work/pimg/nodes/<环节>/<节点号>/`（各带一份 `node.json`；`deposit` 到 `reconstruction` 每个作业一个节点，`analysis` 每个扫描点一个节点），按扫描点命名的软链接视图位于 `work/pimg/points/<点名>/<环节>/<作业号>`（`points/<点名>/analysis` 是一个软链接），参数表为 `work/pimg/points.json`。分析节点由扫描点的作业和 `analysis` 段的两个设置共同命名，换箱宽或张数是另一个节点。
+结果存放在 `work/pimg/` 下（存放结构见[架构总纲](../architecture.md#结果)）：各环节节点按输入指纹存放在 `work/pimg/nodes/<环节>/<节点号>/`（各带一份 `node.json`；`deposit` 到 `reconstruction` 每个作业一个节点，`analysis` 每个扫描点一个节点），按扫描点命名的软链接视图位于 `work/pimg/points/latest/<点名>/<环节>/<作业号>`（`points/latest/<点名>/analysis` 是一个软链接），参数表为 `work/pimg/points.json`。分析节点由扫描点的作业和 `analysis` 段的两个设置共同命名，换箱宽或张数是另一个节点。`pimg` 不写跨扫描点的汇总，没有 `across` 节点和 `work/pimg/analysis`；这次运行的每个点都有了分析节点，`points/latest` 就改指这一代。
 
 输出的数据文件与图像如下表：
 

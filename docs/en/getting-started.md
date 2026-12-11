@@ -96,7 +96,7 @@ Pulse amplitude of selected events; the dashed line is the amplitude threshold. 
 
 Difference between the times given by various timing methods and the true deposition time. Because simulation knows each event's true deposition time, time resolution can be computed this way; in an experiment the true time is unavailable, so measuring time resolution requires a reference device—see `timeres`.
 
-For the first run, the results of each step are organized by scan point under `examples/HPK-Si-PiN/signal/points/<point>/<stage>/` (the point is named `default` when nothing is scanned), with per-point statistics under `points/<point>/analysis/`; the three distributions above come from the two-point scan copy at `work/my-PiN/signal/points/voltage_200/analysis/plots/`, and its cross-point trend plot lies in `work/my-PiN/signal/analysis/` (the cross-point result folder is created only once at least two scan points have finished `analysis`); see [architecture.md](architecture.md#results) for how they are stored.
+For the first run, the results of each step are organized by scan point under `examples/HPK-Si-PiN/signal/points/latest/<point>/<stage>/` (the point is named `default` when nothing is scanned), with per-point statistics under `points/latest/<point>/analysis/`; the three distributions above come from the two-point scan copy at `work/my-PiN/signal/points/latest/voltage_200/analysis/plots/`, and its cross-point trend plot lies in `work/my-PiN/signal/analysis/` (the cross-point results are written in the generation once at least two scan points have finished `analysis`; the root `analysis` shows them the first time only once all scan points this run asked for have finished and the generation is published); see [architecture.md](architecture.md#results) for how they are stored.
 
 ## 5. Creating Your Own Project
 
@@ -107,17 +107,17 @@ raser new --from HPK-Si-PiN work/my-PiN
 raser signal my-PiN
 ```
 
-After this single-point run, results are stored in `work/my-PiN/signal/` (containing `points.json`, `nodes/`, and `points/<point>/`; the cross-point result folder `work/my-PiN/signal/analysis/` is created only after the scan of Section 6, once at least two scan points have finished `analysis`), and the device field is stored in `work/my-PiN/field/`.
+After this single-point run, results are stored in `work/my-PiN/signal/` (containing `nodes/`, `points/`, `runs/`, and the fixed symlink `points.json` into `points/latest/points.json`; the cross-point results `work/my-PiN/signal/analysis` are a fixed symlink into `points/latest/analysis`, there only after the scan of Section 6, once all scan points this run asked for have finished `analysis` and are published), and the device field is stored in `work/my-PiN/field/`.
 
 ## 6. Changing Settings and Running Again
 
-Edit `work/my-PiN/signal/config.json` (for example, set `field.voltage` to `100`) and run `signal` again; new nodes are written into `work/my-PiN/signal/nodes/`, and `work/my-PiN/signal/points.json` and the `work/my-PiN/signal/points/<point>/` views are updated:
+Edit `work/my-PiN/signal/config.json` (for example, set `field.voltage` to `100`) and run `signal` again; new nodes are written into `work/my-PiN/signal/nodes/`, and `work/my-PiN/signal/points.json` and the `work/my-PiN/signal/points/latest/<point>/` views are updated:
 
 ```bash
 raser signal my-PiN
 ```
 
-To scan multiple bias voltages, write a list (`"voltage": [100, 200]`) in the `"field"` section of `work/my-PiN/signal/config.json` and run again, then inspect each stage's results per point under `work/my-PiN/signal/points/voltage_100/` and `work/my-PiN/signal/points/voltage_200/`, and view the trend plot `trend.png` under the cross-point result folder `work/my-PiN/signal/analysis/` (changing `"voltage"` back to a single number ends the scan); with the default 1 event no time resolution is drawn, so raise `deposit.events_per_job` as in Section 4.7:
+To scan multiple bias voltages, write a list (`"voltage": [100, 200]`) in the `"field"` section of `work/my-PiN/signal/config.json` and run again, then inspect each stage's results per point under `work/my-PiN/signal/points/latest/voltage_100/` and `work/my-PiN/signal/points/latest/voltage_200/`, and view the trend plot `trend.png` under the cross-point result folder `work/my-PiN/signal/analysis/` (changing `"voltage"` back to a single number ends the scan); with the default 1 event no time resolution is drawn, so raise `deposit.events_per_job` as in Section 4.7:
 
 ```bash
 raser signal my-PiN --seed 12345

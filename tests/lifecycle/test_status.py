@@ -22,7 +22,7 @@ CHAIN = Workflow(
 
 
 def _folder(tmp_path: Path, jobs: int) -> tuple[Path, dict]:
-    folder = tmp_path / "toy" / "seed_1"
+    folder = tmp_path / "toy" / "runs" / "default" / "seed_1"
     (folder / "batch").mkdir(parents=True)
     record = {"seed": 1, "point": "", "jobs": jobs, "held_in": dict.fromkeys(("deposit", "field", "current"), "")}
     (folder / "run.json").write_text(json.dumps(record))
@@ -64,7 +64,7 @@ def test_a_seed_folder_run_with_other_options_is_out_of_date_not_done(tmp_path: 
     plain = Workflow(name="toy", job=print, keys=("x",), device=False)
     (tmp_path / "toy").mkdir()
     (tmp_path / "toy" / "config.json").write_text(json.dumps({"workflow": "toy", "set": {"x": 2}}))
-    folder = tmp_path / "toy" / "seed_1"
+    folder = tmp_path / "toy" / "runs" / "default" / "seed_1"
     (folder / "batch").mkdir(parents=True)
     (folder / "run.json").write_text(json.dumps({"seed": 1, "point": "", "options": {"x": 1}, "files": {}, "jobs": 1}))
     mark(folder, 0).touch()
@@ -75,17 +75,16 @@ def test_a_seed_folder_run_with_other_options_is_out_of_date_not_done(tmp_path: 
     assert lines[1].split() == ["job", "1/1", "done,", "out", "of", "date"]
 
 
-def test_an_experiment_inside_is_no_seed_folder_and_a_point_without_runs_is_not_started(tmp_path: Path, monkeypatch) -> None:
+def test_a_point_without_runs_is_not_started(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
     plain = Workflow(name="toy", job=print, keys=("x",), device=False)
     root = tmp_path / "toy"
-    (root / "analysis").mkdir(parents=True)
+    root.mkdir()
     (root / "config.json").write_text(json.dumps({"workflow": "toy", "scan": {"x": [1, 2]}}))
-    (root / "analysis" / "run.json").write_text(json.dumps({"point": "", "options": {}}))  # no seed
 
     lines = status._lines(plain, root, {})
 
-    assert lines == [f"{root / 'x_1'}: not started", f"{root / 'x_2'}: not started"]
+    assert lines == [f"{root / 'runs' / 'x_1'}: not started", f"{root / 'runs' / 'x_2'}: not started"]
 
 
 def test_a_point_on_disk_that_the_config_does_not_ask_for_is_listed_as_another_experiments(
@@ -94,16 +93,17 @@ def test_a_point_on_disk_that_the_config_does_not_ask_for_is_listed_as_another_e
     monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
     field = Workflow(name="toy", job=print, keys=("x",), device=False, seeds=False)
     root = tmp_path / "toy"
-    (root / "x_2" / "batch").mkdir(parents=True)
+    (root / "runs" / "x_2" / "batch").mkdir(parents=True)
+    (root / "runs" / "default").mkdir(parents=True)
     (root / "config.json").write_text(json.dumps({"workflow": "toy", "set": {"x": 1}, "scan": {}}))
-    (root / "run.json").write_text(json.dumps({"point": "", "options": {"x": 1}, "files": {}}))
-    (root / "x_2" / "run.json").write_text(json.dumps({"point": "x_2", "options": {"x": 2}, "files": {}}))
-    mark(root / "x_2", 0).touch()
+    (root / "runs" / "default" / "run.json").write_text(json.dumps({"point": "", "options": {"x": 1}, "files": {}}))
+    (root / "runs" / "x_2" / "run.json").write_text(json.dumps({"point": "x_2", "options": {"x": 2}, "files": {}}))
+    mark(root / "runs" / "x_2", 0).touch()
 
     lines = status._lines(field, root, {})
 
-    assert f"{root / 'x_2'}: asked for by another experiment, not in this config" in lines
-    assert lines[lines.index(f"{root / 'x_2'}: asked for by another experiment, not in this config") + 1].split()[:2] == ["job", "1/1"]
+    assert f"{root / 'runs' / 'x_2'}: asked for by another experiment, not in this config" in lines
+    assert lines[lines.index(f"{root / 'runs' / 'x_2'}: asked for by another experiment, not in this config") + 1].split()[:2] == ["job", "1/1"]
 
 
 def test_a_job_submitted_to_the_cluster_is_submitted_failed_or_uncertain_as_the_scheduler_says(
@@ -119,6 +119,33 @@ def test_a_job_submitted_to_the_cluster_is_submitted_failed_or_uncertain_as_the_
     assert states["deposit"]["submitted"] == [0]
     assert states["deposit"]["failed"] == [1] and not (folder / "batch" / "deposit_1.submitted").exists()
     assert states["deposit"]["uncertain"] == [2] and (folder / "batch" / "deposit_2.submitted").exists()
+
+
+def test_a_submitted_record_that_goes_while_status_reads_it_leaves_its_job_in_its_own_state(
+    tmp_path: Path, monkeypatch
+) -> None:
+    folder, record = _folder(tmp_path, 2)
+    for i in (0, 1):
+        (folder / "batch" / f"deposit_{i}.submitted").write_text(json.dumps({"job": str(100 + i)}))
+    monkeypatch.setattr(status.scheduler, "job_alive", lambda job: True)
+    read_text = Path.read_text
+    gone: list[str] = []
+
+    def removed_first(path: Path, *args, **kwargs) -> str:
+        # the generation is switched and its records cleared between the check and the read
+        if path.name == "deposit_0.submitted" and not gone:
+            gone.append(path.name)
+            path.unlink()
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", removed_first)
+
+    states = status.folder_states(CHAIN, folder, record, ready=lambda piece: True)
+
+    assert gone == ["deposit_0.submitted"]
+    assert states["deposit"]["not started"] == [0]
+    assert states["deposit"]["submitted"] == [1]
+    assert states["deposit"]["failed"] == [] and states["deposit"]["uncertain"] == []
 
 
 def test_a_job_that_ran_only_the_slices_it_was_asked_leaves_the_later_ones_not_started(tmp_path: Path) -> None:
@@ -182,7 +209,7 @@ def test_the_names_of_the_slices_stand_in_one_column_whatever_their_length(tmp_p
         slices=(Slice("deposit", print, needs=()), Slice("reconstruction.left", print, needs=("deposit",))),
         device=False,
     )
-    folder = tmp_path / "toy" / "seed_1"
+    folder = tmp_path / "toy" / "runs" / "default" / "seed_1"
     (folder / "batch").mkdir(parents=True)
     record = _record(1, "", 1)
     record["held_in"] = {"deposit": "", "reconstruction.left": ""}
@@ -236,8 +263,8 @@ def test_a_run_that_scanned_nothing_is_listed_with_its_nodes_after_the_config_sc
     root = tmp_path / "toy"
     root.mkdir()
     (root / "config.json").write_text(json.dumps({"workflow": "toy", "scan": {"x": [1]}}))
-    plain = _run(root / "2026_1129_202359", _record(11, "", 1))
-    scanned = _run(root / "x_1" / "2026_1129_204311", _record(22, "x_1", 1))
+    plain = _run(root / "runs" / "default" / "2026_1129_202359", _record(11, "", 1))
+    scanned = _run(root / "runs" / "x_1" / "2026_1129_204311", _record(22, "x_1", 1))
 
     lines = status._lines(CHAIN, root, {})
 
@@ -273,8 +300,8 @@ def test_a_run_recorded_before_the_parameter_tree_is_listed_with_unknown_nodes_b
     (root / "config.json").write_text(json.dumps({"workflow": "toy", "scan": {"x": [1, 2]}}))
     legacy = _record(11, "x_1", 2)
     legacy["slices"] = {name: {"options": {"x": 1}, "files": {}} for name in legacy["slices"]}
-    old = _run(root / "x_1" / "seed_11", legacy)
-    new = _run(root / "x_2" / "seed_22", _record(22, "x_2", 1, x=2))
+    old = _run(root / "runs" / "x_1" / "seed_11", legacy)
+    new = _run(root / "runs" / "x_2" / "seed_22", _record(22, "x_2", 1, x=2))
     mark(old, 0, "deposit").touch()
 
     lines = status._lines(CHAIN, root, {})
@@ -300,7 +327,7 @@ def test_an_out_of_date_run_shows_the_field_it_recorded_not_the_one_ready_now(tm
     (root / "config.json").write_text(json.dumps({"workflow": "toy", "set": {"x": 2}}))
     record = _record(11, "", 1)
     record["slices"]["field"] = record["slices"]["current"] = {**record["slices"]["deposit"], "shared": {"field": "A"}}
-    folder = _run(root / "seed_11", record)
+    folder = _run(root / "runs" / "default" / "seed_11", record)
 
     lines = status._lines(chain, root, {})
 

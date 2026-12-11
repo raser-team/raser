@@ -14,7 +14,7 @@ BUILT_IN_MESH_DEVICES = (
     "SCIPP-DJ-LGAD-3-strip",
 )
 
-NO_DOPING_SOLVE = {"weightfield": False, "ac-weightfield": False}
+NO_DOPING_SOLVE = {"weightfield": False}
 
 
 def _clear() -> None:
