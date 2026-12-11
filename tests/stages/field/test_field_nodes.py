@@ -235,7 +235,7 @@ def test_make_shared_reusing_a_field_node_prints_the_code_differs_notice_once(
     signal_config(
         root,
         "HPK-Si-PiN",
-        scan={"readout.amplifier": ["SantaCruz", "Gali52"]},
+        scan={"readout.amplifier": ["SantaCruz+Gali52+Termination50", "BroadBandCividec+Termination50"]},
     )
     monkeypatch.chdir(project)
     monkeypatch.setattr(

@@ -298,7 +298,7 @@ def test_a_run_written_before_the_2d_clusters_runs_its_signal_reconstruction_aga
         **dict.fromkeys(real.keys),
         "field.mode": "full", "deposit.g4setup": "device_alone", "deposit.require": "any",
         "deposit.events_per_job": 1, "deposit.generated_limit": 1000, "deposit.fano": True, "deposit.plots": 0,
-        "current.plots": 0, "readout.amplifier": "standard", "readout.pre_window_ns": 15.0,
+        "current.plots": 0, "readout.amplifier": "Termination50", "readout.pre_window_ns": 15.0,
         "readout.max_post_window_ns": 1000.0, "digitizer.device": "MXR608A", "digitizer.sampling_rate_GSps": 16,
         "digitizer.full_scale_V": 0.04, "digitizer.offset_V": -0.01, "digitizer.plots": 0, "trigger.device": None,
         "reconstruction.threshold": 0.3, "reconstruction.amplitude_threshold": 1.0,
