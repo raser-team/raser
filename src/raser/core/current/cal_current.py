@@ -1031,6 +1031,27 @@ def deposits_in(record, detector):
     )
 
 
+def step_starts_of(record):
+    """The (x, y, z) start of every step of an event, or None if it has none.
+
+    An event carries all three start columns or none: a partial position
+    would move or drop a step without saying so, so it raises ValueError
+    naming the missing columns.
+    """
+    starts = (record.x_start, record.y_start, record.z_start)
+    names = ("x_start", "y_start", "z_start")
+    missing = [name for name, column in zip(names, starts) if column is None]
+    if len(missing) == len(names):
+        return None
+    if missing:
+        raise ValueError(
+            "event {} has some step starts but not {}: give x_start, y_start, and z_start, or none".format(
+                record.event, ", ".join(missing)
+            )
+        )
+    return list(zip(*starts))
+
+
 def log_ends(ends, without_field):
     """Log why the clusters of a job stopped: `ends` as CalCurrent.ends,
     summed over the events, and `without_field` (event, (x, y, z)) of the
@@ -1123,13 +1144,7 @@ def write_induced_currents(
             drawn = count < plots
             ev_seed = None if slice_seed is None else event_seed(slice_seed, record.event)
             positions = [list(point) for point in zip(record.x, record.y, record.z, record.t)]
-            step_starts = (
-                list(zip(record.x_start, record.y_start, record.z_start))
-                if record.x_start is not None
-                and record.y_start is not None
-                and record.z_start is not None
-                else None
-            )
+            step_starts = step_starts_of(record)
             my_current = CalCurrent(
                 my_d, my_f, record.pairs, positions, keep_drift_paths=drawn, build_histograms=False,
                 seed=ev_seed, spatial_seed=slice_seed, step_starts=step_starts,

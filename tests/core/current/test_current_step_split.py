@@ -151,6 +151,18 @@ def test_a_split_step_induces_the_charge_of_its_depleted_part() -> None:
     )
 
 
+def test_split_parts_keep_the_time_of_their_step() -> None:
+    device = _device(1, 1, y_span=0)
+    step_time = 3.5e-12
+    current = CalCurrent(
+        device, _ConductiveBelow(10.5), [100.0], [(X_UM, Y_UM, 10.0, step_time)],
+        diffusion=False, build_histograms=False, step_starts=[(X_UM, Y_UM, 15.0)],
+    )
+
+    assert [path[0, 3] for path in current.electron_system.paths] == [step_time, step_time]
+    assert [path[0, 3] for path in current.hole_system.paths] == [step_time, step_time]
+
+
 def test_a_step_inside_the_depleted_region_is_unchanged_bit_for_bit() -> None:
     device = _device(1, 1, y_span=0)
     field = _ConductiveBelow(9.5)
@@ -194,6 +206,61 @@ def test_step_starts_shorter_than_the_track_positions_are_refused() -> None:
             [(X_UM, Y_UM, 50.0, 0.0), (X_UM, Y_UM, 60.0, 0.0)],
             diffusion=False, build_histograms=False, step_starts=[(X_UM, Y_UM, 70.0)],
         )
+
+
+@pytest.mark.parametrize("missing", ["x_start", "y_start", "z_start"])
+def test_a_partial_set_of_step_starts_is_refused_naming_the_missing_column(tmp_path, missing) -> None:
+    device = _device(1, 1, y_span=0)
+    columns = {"x_start": [X_UM], "y_start": [Y_UM], "z_start": [15.0]}
+    columns.pop(missing)
+    record = EventDeposits(
+        event=3, detector=["d"], x=[X_UM], y=[Y_UM], z=[10.0], t=[0.0], e=[0.01],
+        pairs=[100.0], **columns,
+    )
+    write_deposits(str(tmp_path / "deposit.h5"), Deposits(1, {}, "any", None, [record]))
+
+    with pytest.raises(ValueError, match=f"not {missing}"):
+        write_induced_currents(
+            str(tmp_path / "deposit.h5"), str(tmp_path / "current.h5"), device, _ConductiveBelow(10.5)
+        )
+
+
+def test_an_event_without_any_step_starts_keeps_its_middle_decision(tmp_path) -> None:
+    device = _device(1, 1, y_span=0)
+    record = EventDeposits(
+        event=3, detector=["d"], x=[X_UM], y=[Y_UM], z=[10.0], t=[0.0], e=[0.01], pairs=[100.0],
+    )
+    write_deposits(str(tmp_path / "deposit.h5"), Deposits(1, {}, "any", None, [record]))
+
+    write_induced_currents(
+        str(tmp_path / "deposit.h5"), str(tmp_path / "current.h5"), device, _ConductiveBelow(10.5)
+    )
+
+    written = read_sparse_currents(str(tmp_path / "current.h5")).events[0]
+    assert written.sensitive_pairs == 0.0
+
+
+def test_written_currents_keep_the_step_time_and_filter_each_part_on_its_own(tmp_path) -> None:
+    # z 15 -> 5 um and x 30 -> 50 um through the conductor edge at 10.5 um:
+    # the 45 pairs of the first part drift from (34.5, 32.5, 12.75), inside
+    # the only electrode's projection; the second part is at x = 44.5, outside
+    # it. The step was made at 3.5 ps after the event start.
+    device = _device(1, 1, y_span=0)
+    record = EventDeposits(
+        event=3, detector=["d"], x=[40.0], y=[Y_UM], z=[10.0], t=[3.5e-12], e=[0.01],
+        pairs=[100.0], x_start=[30.0], y_start=[Y_UM], z_start=[15.0],
+    )
+    write_deposits(str(tmp_path / "deposit.h5"), Deposits(1, {}, "any", None, [record]))
+
+    write_induced_currents(
+        str(tmp_path / "deposit.h5"), str(tmp_path / "current.h5"), device, _ConductiveBelow(10.5)
+    )
+
+    written = read_sparse_currents(str(tmp_path / "current.h5")).events[0]
+    assert written.t0 == pytest.approx(3.5e-12, rel=1e-12, abs=0)
+    assert written.pairs == 100.0
+    assert written.sensitive_pairs == pytest.approx(45.0, abs=1e-2)
+    assert np.any(written.charge)
 
 
 def test_written_currents_split_the_steps_of_a_deposit_file(tmp_path) -> None:
