@@ -41,19 +41,21 @@ def gdml_world_half_side(my_d, configuration):
     return WORLD_HALF_SIDE if reach <= WORLD_HALF_SIDE else 2 * reach
 
 
-def _as_bool(value, default=False):
+def _as_bool(value, default=False, *, key):
     if value is None:
         return default
     if isinstance(value, bool):
         return value
     if isinstance(value, (int, float)):
+        if isinstance(value, float) and not math.isfinite(value):
+            raise ValueError(f"{key} has invalid boolean value {value!r}")
         return bool(value)
     text = str(value).strip().lower()
     if text in {'1', 'true', 'yes', 'y', 'on'}:
         return True
     if text in {'0', 'false', 'no', 'n', 'off'}:
         return False
-    return default
+    raise ValueError(f"{key} has invalid boolean value {value!r}")
 
 
 def _resolve_gdml_path(path_text: str) -> str:
@@ -225,7 +227,7 @@ class GDMLDetectorConstruction(GeneralDetectorConstruction):
             zero = (0.0, 0.0, 0.0)
             position_um = _placement_vector(self.gdml_cfg.get('position_um', zero), 'position_um')
             rotation_xyz = _placement_vector(self.gdml_cfg.get('rotation_xyz', zero), 'rotation_xyz')
-            auto_center = _as_bool(self.gdml_cfg.get('auto_center', True), True)
+            auto_center = _as_bool(self.gdml_cfg.get('auto_center', True), True, key='gdml.auto_center')
             if auto_center:
                 _validate_gdml_positions(root, namespace, self.gdml_path)
             if 'world_half_size_um' in g4_dic:
@@ -312,15 +314,15 @@ class GDMLDetectorConstruction(GeneralDetectorConstruction):
         if not self.visual_cfg:
             return
 
-        imported_visible = _as_bool(self.visual_cfg.get('imported_visible', True), True)
-        imported_wireframe = _as_bool(self.visual_cfg.get('imported_force_wireframe', True), True)
-        imported_solid = _as_bool(self.visual_cfg.get('imported_force_solid', not imported_wireframe), not imported_wireframe,)
+        imported_visible = _as_bool(self.visual_cfg.get('imported_visible', True), True, key='visualization.imported_visible')
+        imported_wireframe = _as_bool(self.visual_cfg.get('imported_force_wireframe', True), True, key='visualization.imported_force_wireframe')
+        imported_solid = _as_bool(self.visual_cfg.get('imported_force_solid', not imported_wireframe), not imported_wireframe, key='visualization.imported_force_solid')
         imported_rgba = self.visual_cfg.get('imported_colour_rgba', [0.20, 0.85, 0.85, 1.00])
 
-        device_visible = _as_bool(self.visual_cfg.get('device_visible', True), True)
-        hide_device = _as_bool(self.visual_cfg.get('hide_device', False), False)
-        device_wireframe = _as_bool(self.visual_cfg.get('device_force_wireframe', False), False)
-        device_solid = _as_bool(self.visual_cfg.get('device_force_solid', not device_wireframe), not device_wireframe,)
+        device_visible = _as_bool(self.visual_cfg.get('device_visible', True), True, key='visualization.device_visible')
+        hide_device = _as_bool(self.visual_cfg.get('hide_device', False), False, key='visualization.hide_device')
+        device_wireframe = _as_bool(self.visual_cfg.get('device_force_wireframe', False), False, key='visualization.device_force_wireframe')
+        device_solid = _as_bool(self.visual_cfg.get('device_force_solid', not device_wireframe), not device_wireframe, key='visualization.device_force_solid')
         device_rgba = self.visual_cfg.get('device_colour_rgba', [1.00, 0.10, 0.10, 0.35])
 
         if imported_visible:
@@ -350,7 +352,7 @@ class GDMLDetectorConstruction(GeneralDetectorConstruction):
                     pass
 
     def _read_gdml(self, root: ET.Element, namespace: str):
-        validate = _as_bool(self.gdml_cfg.get('validate', False), False)
+        validate = _as_bool(self.gdml_cfg.get('validate', False), False, key='gdml.validate')
         parser = g4b.G4GDMLParser()
         parser.SetOverlapCheck(False)
         if namespace:
