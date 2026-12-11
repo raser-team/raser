@@ -106,6 +106,45 @@ def test_a_saved_point_holds_no_global_permittivity(tmp_path) -> None:
         devsim.delete_mesh(mesh="saved_global")
 
 
+def test_a_saved_point_caps_assembly_threads_to_the_current_process(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from raser.core.field import saved_point
+
+    _bar("saved_threads")
+    devsim.set_parameter(name="threads_available", value=4)
+    devsim.set_parameter(name="threads_task_size", value=1024)
+    save_point("saved_threads", tmp_path / "1.0V.devsim")
+    parameters_file = tmp_path / "1.0V.parameters.json"
+    kept = json.loads(parameters_file.read_text())
+
+    assert "threads_available" not in kept["global"]
+    assert "threads_task_size" not in kept["global"]
+
+    # Simulate an older saved point created by a 4-CPU job loaded on a 1-CPU slot
+    kept["global"]["threads_available"] = 4
+    kept["global"]["threads_task_size"] = 2048
+    parameters_file.write_text(json.dumps(kept))
+
+    monkeypatch.setattr(
+        saved_point.os,
+        "sched_getaffinity",
+        lambda _: {0},
+        raising=False,
+    )
+    solver_section._forget_devices()
+    assert devsim.get_parameter(name="threads_available") == 1
+    assert devsim.get_parameter(name="threads_task_size") == saved_point.ASSEMBLY_TASK_SIZE
+
+    load_point("saved_threads", tmp_path / "1.0V.devsim")
+    try:
+        assert devsim.get_parameter(name="threads_available") == 1
+        assert devsim.get_parameter(name="threads_task_size") == saved_point.ASSEMBLY_TASK_SIZE
+    finally:
+        devsim.delete_device(device="saved_threads")
+        devsim.delete_mesh(mesh="saved_threads")
+
+
 def test_a_point_saved_without_its_parameters_is_an_error_that_says_to_solve_again(tmp_path) -> None:
     _bar("bare")
     devsim.write_devices(file=str(tmp_path / "1.0V.devsim"), type="devsim")

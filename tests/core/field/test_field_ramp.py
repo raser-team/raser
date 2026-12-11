@@ -513,10 +513,34 @@ def test_assembly_takes_no_more_threads_than_the_cpus_it_may_run_on(
     monkeypatch: pytest.MonkeyPatch, cpus: int, threads: int
 ) -> None:
     monkeypatch.setattr(
-        solver_section.os,
+        solver_section.saved_point.os,
         "sched_getaffinity",
         lambda _: set(range(cpus)),
         raising=False,
     )
 
     assert solver_section._assembly_threads() == threads
+
+
+def test_assembly_threads_falls_back_cleanly_on_missing_empty_or_denied_affinity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    os_mod = solver_section.saved_point.os
+
+    # Empty affinity set falls back to cpu_count()
+    monkeypatch.setattr(os_mod, "sched_getaffinity", lambda _: set(), raising=False)
+    monkeypatch.setattr(os_mod, "cpu_count", lambda: 2)
+    assert solver_section._assembly_threads() == 2
+
+    # PermissionError from sched_getaffinity falls back to cpu_count()
+    def _deny(_pid: int) -> set[int]:
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(os_mod, "sched_getaffinity", _deny, raising=False)
+    monkeypatch.setattr(os_mod, "cpu_count", lambda: 8)
+    assert solver_section._assembly_threads() == 4
+
+    # Missing sched_getaffinity with cpu_count() returning None clamps to 1
+    monkeypatch.delattr(os_mod, "sched_getaffinity", raising=False)
+    monkeypatch.setattr(os_mod, "cpu_count", lambda: None)
+    assert solver_section._assembly_threads() == 1

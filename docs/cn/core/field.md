@@ -302,7 +302,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 | `ELEMENTARY_CHARGE_C` | `1.602176634e-19` | C | `conductive.py`（本地别名 `ELEMENTARY_CHARGE`）、`simple.py` | 无 |
 | 接触 $n_0$ 偏移 | `1e-10` | $\text{cm}^{-3}$ | 欧姆接触浓度 | 无 |
 | 最小偏压步长 | `1e-7` | V | 偏压扫描放弃条件 | 无 |
-| 装配线程数 `ASSEMBLY_THREADS`、任务粒度 `ASSEMBLY_TASK_SIZE` | `4`（进程可用的 CPU 更少时取 CPU 数）、`1024` | 个 | `solver_section.main`：DEVSIM 的 `threads_available`、`threads_task_size`，节点和边上的模型分线程求值，线性求解仍单线程；解与单线程相同 | 无 |
+| 装配线程数 `ASSEMBLY_THREADS`、任务粒度 `ASSEMBLY_TASK_SIZE` | `4`（进程可用的 CPU 更少时取 CPU 数，至少 `1`）、`1024` | 个 | `solver_section.main` 与 `saved_point.load_point`：DEVSIM 的 `threads_available`、`threads_task_size`，节点和边上的模型分线程求值，线性求解保持 `OMP_NUM_THREADS=1`；存点不保存/恢复线程参数，每次按当前进程可用 CPU 设定 | 无 |
 | 电流平衡容差 `BALANCE_TOLERANCE` | `1e-4` | 无 | 偏压扫描每步与单点电容的电流平衡 | 无 |
 | 电流平衡下限 `BALANCE_FLOOR` | 各维均为 `1e-18` | 1D $\text{A/cm}^2$、2D $\text{A/cm}$、3D A | 以 DEVSIM 原始接触电流的单位计入容差，允许舍入噪声 | 无 |
 | 最小注量步长 | `1e-7` 倍目标注量 | $\text{cm}^{-2}$ | 初值里升注量的放弃条件 | 无 |

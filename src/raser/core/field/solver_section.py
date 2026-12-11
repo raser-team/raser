@@ -44,10 +44,8 @@ from .devsim_draw import draw_noise
 
 os.environ["OMP_NUM_THREADS"] = "1"
 
-# The threads in which devsim evaluates the models of a mesh, at most; the
-# linear solver keeps one. A model on few nodes or edges is not split.
-ASSEMBLY_THREADS = 4
-ASSEMBLY_TASK_SIZE = 1024
+ASSEMBLY_THREADS = saved_point.ASSEMBLY_THREADS
+ASSEMBLY_TASK_SIZE = saved_point.ASSEMBLY_TASK_SIZE
 
 
 # The settings of the solver, unless the run gives others.
@@ -77,13 +75,7 @@ SOLVER = {
 
 
 def _assembly_threads():
-    """ASSEMBLY_THREADS, or the number of CPUs the process may run on if that
-    is smaller: a batch job that is given one CPU takes one thread."""
-    if hasattr(os, "sched_getaffinity"):
-        cpus = len(os.sched_getaffinity(0))
-    else:
-        cpus = os.cpu_count() or 1
-    return min(ASSEMBLY_THREADS, cpus)
+    return saved_point.assembly_threads()
 
 
 def _resolve_impact_model(detector):
@@ -342,15 +334,21 @@ def _merged(read, more):
 def _forget_devices():
     """Empty devsim of its devices, meshes and circuit, keeping its settings.
     The global permittivity is not one of them: it is a property of each
-    region, and restoring it would give it to every region without its own."""
+    region, and restoring it would give it to every region without its own.
+    Assembly thread counts are capped to the current process's available CPUs."""
+    previous = devsim.get_parameter_list()
+    had_threads = "threads_available" in previous
     settings = {
         name: devsim.get_parameter(name=name)
-        for name in devsim.get_parameter_list()
-        if name != saved_point.GLOBAL_PERMITTIVITY
+        for name in previous
+        if name not in saved_point.SKIPPED_GLOBALS
     }
     devsim.reset_devsim()
     for name, value in settings.items():
         devsim.set_parameter(name=name, value=value)
+    if had_threads:
+        devsim.set_parameter(name="threads_available", value=_assembly_threads())
+        devsim.set_parameter(name="threads_task_size", value=ASSEMBLY_TASK_SIZE)
 
 
 def _check_read_all(MyDetector, read_when_built):

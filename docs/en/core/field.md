@@ -302,7 +302,7 @@ The quantities in the table below are written into the code. The "Key" column st
 | `ELEMENTARY_CHARGE_C` | `1.602176634e-19` | C | `conductive.py` (local alias `ELEMENTARY_CHARGE`), `simple.py` | None |
 | Contact $n_0$ offset | `1e-10` | $\text{cm}^{-3}$ | Ohmic contact concentration | None |
 | Minimum bias step size | `1e-7` | V | Bias sweep abort condition | None |
-| Assembly threads `ASSEMBLY_THREADS`, task size `ASSEMBLY_TASK_SIZE` | `4` (the number of CPUs the process may run on, if fewer), `1024` | count | `solver_section.main`: DEVSIM's `threads_available` and `threads_task_size`; the models on nodes and edges are evaluated in several threads, the linear solver keeps one; the solution is that of one thread | none |
+| Assembly threads `ASSEMBLY_THREADS`, task size `ASSEMBLY_TASK_SIZE` | `4` (or the number of CPUs the process may run on if fewer, at least `1`), `1024` | count | `solver_section.main` and `saved_point.load_point`: DEVSIM's `threads_available` and `threads_task_size`; models on nodes and edges are evaluated in several threads while the linear solver keeps `OMP_NUM_THREADS=1`; saved points do not persist thread counts and each run caps them to the current process's available CPUs | none |
 | Current balance tolerance `BALANCE_TOLERANCE` | `1e-4` | None | Current balance of every bias step and of the single-point capacitance | None |
 | Current balance floor `BALANCE_FLOOR` | `1e-18` in each dimension | 1D $\text{A/cm}^2$, 2D $\text{A/cm}$, 3D A | Absolute tolerance for rounding noise in DEVSIM's raw contact current units | None |
 | Minimum fluence step | `1e-7` of the target fluence | $\text{cm}^{-2}$ | Abort condition of the fluence steps of the initial solution | None |

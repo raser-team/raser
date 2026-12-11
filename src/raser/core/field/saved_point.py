@@ -1,6 +1,7 @@
 """A bias point that a field solve has saved, taken up again."""
 
 import json
+import os
 from pathlib import Path
 
 import devsim
@@ -28,6 +29,27 @@ def _plain(names, value_of, *, skip=()):
 # region that has no value of its own, so no path here writes one.
 GLOBAL_PERMITTIVITY = "Permittivity"
 
+# The threads in which devsim evaluates the models of a mesh, at most; the
+# linear solver keeps one. A model on few nodes or edges is not split.
+ASSEMBLY_THREADS = 4
+ASSEMBLY_TASK_SIZE = 1024
+THREAD_PARAMETERS = ("threads_available", "threads_task_size")
+SKIPPED_GLOBALS = (GLOBAL_PERMITTIVITY, *THREAD_PARAMETERS)
+
+
+def assembly_threads() -> int:
+    """ASSEMBLY_THREADS, or the number of CPUs the process may run on if that
+    is smaller: a batch job that is given one CPU takes one thread."""
+    cpus = 0
+    if hasattr(os, "sched_getaffinity"):
+        try:
+            cpus = len(os.sched_getaffinity(0))
+        except OSError:
+            cpus = 0
+    if cpus < 1:
+        cpus = os.cpu_count() or 1
+    return max(1, min(ASSEMBLY_THREADS, cpus))
+
 
 def parameters_file(saved):
     """<V>V.parameters.json beside the saved <V>V.devsim."""
@@ -44,7 +66,7 @@ def save_point(device, saved):
         "global": _plain(
             devsim.get_parameter_list(),
             lambda name: devsim.get_parameter(name=name),
-            skip=(GLOBAL_PERMITTIVITY,),
+            skip=SKIPPED_GLOBALS,
         ),
         "device": _plain(
             devsim.get_parameter_list(device=device),
@@ -78,10 +100,13 @@ def load_point(device, saved):
     with open(parameters_file(saved)) as stream:
         parameters = json.load(stream)
     for name, value in parameters["global"].items():
-        # a point saved before the permittivity was per region still has one
-        if name == GLOBAL_PERMITTIVITY:
+        # a point saved before the permittivity was per region still has one,
+        # and thread counts belong to the current process, not the saved point
+        if name in SKIPPED_GLOBALS:
             continue
         devsim.set_parameter(name=name, value=value)
+    devsim.set_parameter(name="threads_available", value=assembly_threads())
+    devsim.set_parameter(name="threads_task_size", value=ASSEMBLY_TASK_SIZE)
     devsim.load_devices(file=str(saved))
     for name, value in parameters["device"].items():
         devsim.set_parameter(device=device, name=name, value=value)
