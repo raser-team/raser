@@ -30,7 +30,6 @@ def _solve(folder) -> None:
             "target": "HPK-Si-PiN",
             "cv": None,
             "wf": False,
-            "noise": False,
             "irradiation_flux": None,
             "bias": 10.0,
             "_field_directory": str(folder),

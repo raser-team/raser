@@ -21,7 +21,7 @@ def test_the_bias_ramp_caps_successful_steps_and_reaches_the_target(tmp_path, ca
     hephy = device_json("HEPHY-SiC-AC-LGAD")
     definition.setdefault("field", {})["solver"] = hephy["field"]["solver"]
     kwargs = {
-        "target": name, "bias": 6.0, "cv": False, "wf": False, "noise": False,
+        "target": name, "bias": 6.0, "cv": False, "wf": False,
         "irradiation_flux": None, "_field_directory": str(tmp_path),
         "_files": {"device": definition},
     }
@@ -122,7 +122,7 @@ def test_a_saved_point_whose_electrons_underflowed_gives_its_capacitance(tmp_pat
 
     solver_section._forget_devices()  # a saved point holds one device
     folder = tmp_path / "field"
-    kwargs = {"target": "HPK-Si-PiN", "cv": None, "wf": False, "noise": False}
+    kwargs = {"target": "HPK-Si-PiN", "cv": None, "wf": False}
     solver_section.main({**kwargs, "irradiation_flux": None, "bias": 10.0, "_field_directory": str(folder)})
     # as a saved point of an undoped diamond reads back: some densities 0
     electrons = devsim.get_node_model_values(device="HPK-Si-PiN", region="HPK-Si-PiN", name="Electrons")
@@ -143,7 +143,7 @@ def test_a_saved_point_has_one_capacitance_under_any_excitation(tmp_path) -> Non
 
     solver_section._forget_devices()  # a saved point holds one device
     folder = tmp_path / "field"
-    kwargs = {"target": "HPK-Si-PiN", "cv": None, "wf": False, "noise": False}
+    kwargs = {"target": "HPK-Si-PiN", "cv": None, "wf": False}
     solver_section.main({**kwargs, "irradiation_flux": None, "bias": 10.0, "_field_directory": str(folder)})
     solver_section._forget_devices()
 

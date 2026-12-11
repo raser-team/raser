@@ -114,18 +114,15 @@ NOT_RETRIED = "failed and is not retried"
 LOOK_AT = "Look at the doping (its expressions and values) and at the mesh on either side of the heavily doped layers"
 
 class loop_section:
-    def __init__(self, paras, device, region, solve_model, irradiation, path, with_noise=False):
+    def __init__(self, paras, device, region, solve_model, irradiation, path):
         self.paras = paras
         self.path = path
-        self.with_noise = with_noise
         self.step_model  = False
         self.solve_model = solve_model
         if solve_model == "cv":  # checked before the first solve
             self.frequency_hz, self.excitation_v = small_signal.settings(
                 paras["frequency"], paras["acreal"], paras["acimag"]
             )
-        elif with_noise and solve_model != "wf":  # "wf" runs no noise solve
-            self.frequency_hz = small_signal.frequency(paras["frequency"])
         self.device = device
         self.region = region
         self.irradiation = irradiation
@@ -135,7 +132,6 @@ class loop_section:
         self.solved = []  # the last two solved biases: (bias, {solution name: node values})
         self.current = []
         self.capacitance = []
-        self.noise = []
         self.voltage_milestone = []
         self.positions_mid = []
         self.intensities = []
@@ -335,10 +331,6 @@ class loop_section:
                 )
                 cap = 1e12 * small_signal.capacitance(current, self.excitation_v, self.frequency_hz) # pF/cm^dim
                 self.capacitance.append(cap*area_factor)
-            if self.with_noise:
-                devsim.solve(type="noise", frequency=self.frequency_hz, output_node="V1.I")
-                noise=devsim.get_circuit_node_value(node="V1.I")
-                self.noise.append(noise)
 
     def get_voltage_values(self):
         return self.voltage
@@ -346,5 +338,3 @@ class loop_section:
         return self.current
     def get_cap_values(self):
         return self.capacitance
-    def get_noise_values(self):
-        return self.noise

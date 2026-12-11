@@ -628,7 +628,7 @@ def test_a_tcad_file_is_planned_on_the_electrode_config_json_biases(
 
 @pytest.mark.parametrize("options", [
     ("-iv",), ("-cv",), ("-cv", "0"), ("-cv", "200"), ("-wf",),
-    ("-noise",), ("-umf",), ("-bias", "0"), ("-irr", "0"), ("--mode", "full"),
+    ("-umf",), ("-bias", "0"), ("-irr", "0"), ("--mode", "full"),
 ])
 def test_real_experiment_rejects_direct_field_options(options: tuple[str, ...]) -> None:
     with pytest.raises(ValueError, match=options[0]) as error:
@@ -705,7 +705,6 @@ def test_empty_workflow_keeps_the_same_error_with_or_without_options(tmp_path: P
         (["-cv", "0"], "-cv"),
         (["-cv", "200"], "-cv"),
         (["-wf"], "-wf"),
-        (["-noise"], "-noise"),
         (["-umf"], "-umf"),
         (["-bias", "0"], "-bias"),
         (["-bias", "100"], "-bias"),

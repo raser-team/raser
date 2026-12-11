@@ -40,7 +40,7 @@ from .weighting import take_conductors_into_electrodes
 from raser.supports.output import create_path
 from .devsim_draw import draw_cv
 from .devsim_draw import draw_iv
-from .devsim_draw import draw_noise
+
 
 os.environ["OMP_NUM_THREADS"] = "1"
 
@@ -201,7 +201,6 @@ def build(kwargs, write=True):
     simname = kwargs['target']
     is_cv = kwargs['cv']
     is_wf = kwargs["wf"]
-    is_noise = kwargs["noise"]
     irradiation_flux = kwargs["irradiation_flux"]
     v_goal = kwargs["bias"]
     
@@ -391,7 +390,7 @@ def main(kwargs):
             )
             save_milestone.save_solved(str(folder), "potential", kwargs["bias"])
         return result
-    is_cv, is_wf, is_noise = built.is_cv, built.is_wf, built.is_noise
+    is_cv, is_wf = built.is_cv, built.is_wf
     v_goal, irradiation_flux = built.v_goal, built.irradiation_flux
     device, region = built.device, built.region
     field_directory, cells_either_side = built.field_directory, built.cells_either_side
@@ -422,7 +421,7 @@ def main(kwargs):
     path = str(create_path(field_directory))
     save_milestone.save_record(path, axes=mesh_axes(MyDetector))
 
-    loop=loop_section.loop_section(paras=paras,device=device,region=region,solve_model=solve_model,irradiation=irradiation,path=path,with_noise=is_noise,)
+    loop=loop_section.loop_section(paras=paras,device=device,region=region,solve_model=solve_model,irradiation=irradiation,path=path,)
    
     if is_wf is True:
         v_trial=1
@@ -602,8 +601,6 @@ def main(kwargs):
                 path=path,
                 per_cm_power=built.cv_per_cm_power,
             )
-        if is_noise is True:
-            draw_noise(V=loop.get_voltage_values(), noise=loop.get_noise_values(),path=path,)
     T2 =time.time()
     print("=========RASER info===========\nSimulation finish ,total used time: {}s !^w^!\n================".format(T2-T1))
 

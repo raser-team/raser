@@ -95,7 +95,6 @@ Beyond figures specific to individual experiments and applications, each stage d
 | field | `doping` | Doping concentration profile along depth | One per node |
 | field | `iv` | Leakage current versus reverse bias | One per node |
 | field | `cv` | Left: capacitance versus reverse bias; right: $1/C^2$ versus reverse bias | One per node |
-| field | `noise` | Noise current versus reverse bias | One per node when noise is computed |
 | field | `electric_field_<V>V`, `potential_<V>V` | Electric field and potential profiles along depth; 2D and 3D devices add a transverse profile and a 2D slice | One per bias |
 | field | `weighting_potential_<electrode>_<V>V`, `weighting_field_<electrode>_<V>V` | Weighting potential and weighting field profiles along depth; same for 2D and 3D devices | One per readout electrode and per bias with a weighting field solved |
 | field | `trapping_rate_<V>V` | Electron and hole trapping rate profiles along depth | One per bias when irradiated |

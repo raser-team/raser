@@ -39,17 +39,15 @@ def solved(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 
 @pytest.mark.parametrize(
-    ("solve_model", "with_noise", "each_step"),
+    ("solve_model", "each_step"),
     [
-        (None, False, ["dc"]),
-        ("cv", False, ["dc", "ac"]),
-        (None, True, ["dc", "noise"]),
-        ("cv", True, ["dc", "ac", "noise"]),
-        ("wf", True, ["dc"]),
+        (None, ["dc"]),
+        ("cv", ["dc", "ac"]),
+        ("wf", ["dc"]),
     ],
 )
 def test_every_bias_step_gives_one_value_of_each_curve_that_was_asked_for(
-    solved: list[str], solve_model: Any, with_noise: bool, each_step: list[str]
+    solved: list[str], solve_model: Any, each_step: list[str]
 ) -> None:
     paras = {
         "absolute_error_VoltageSteps": 1.0,
@@ -59,7 +57,7 @@ def test_every_bias_step_gives_one_value_of_each_curve_that_was_asked_for(
         "acreal": 1.0,
         "acimag": 0.0,
     }
-    ramp = loop_section.loop_section(paras, "d", "r", solve_model, False, "folder", with_noise)
+    ramp = loop_section.loop_section(paras, "d", "r", solve_model, False, "folder")
 
     for bias in (1.0, 2.0):
         ramp.loop_solver(circuit_contact="top", v_trial=bias, area_factor=1.0)
@@ -68,7 +66,6 @@ def test_every_bias_step_gives_one_value_of_each_curve_that_was_asked_for(
     assert ramp.get_voltage_values() == [1.0, 2.0]
     assert len(ramp.get_current_values()) == (0 if solve_model == "wf" else 2)
     assert len(ramp.get_cap_values()) == 2 * each_step.count("ac")
-    assert len(ramp.get_noise_values()) == 2 * each_step.count("noise")
 
 
 def test_the_capacitance_of_a_step_is_the_current_of_the_source_over_its_excitation(
@@ -149,17 +146,6 @@ def test_only_a_capacitance_curve_refuses_an_excitation_of_zero_before_any_solve
             loop_section.loop_section(paras, "d", "r", solve_model, False, "folder")
     else:
         loop_section.loop_section(paras, "d", "r", solve_model, False, "folder")
-    assert solved == []
-
-
-@pytest.mark.parametrize("frequency_hz", [0.0, math.nan, math.inf])
-def test_a_noise_curve_refuses_a_frequency_it_cannot_be_solved_at_before_any_solve(
-    solved: list[str], frequency_hz: float
-) -> None:
-    paras = {"frequency": frequency_hz, "acreal": 1.0, "acimag": 0.0}
-
-    with pytest.raises(ValueError, match="frequency"):
-        loop_section.loop_section(paras, "d", "r", None, False, "folder", with_noise=True)
     assert solved == []
 
 

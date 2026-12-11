@@ -31,7 +31,7 @@ def _device() -> dict:
 
 def _kwargs(folder: Path, wf: bool) -> dict:
     return {
-        "target": "HPK-Si-PiN", "cv": False, "wf": wf, "noise": False, "irradiation_flux": None,
+        "target": "HPK-Si-PiN", "cv": False, "wf": wf, "irradiation_flux": None,
         "bias": BIAS, "_files": {"device": _device()}, "_field_directory": folder,
     }  # fmt: skip
 

@@ -280,7 +280,6 @@ def _device_loop(name: str, voltage: float, folder: Path):
             "target": name,
             "cv": True,
             "wf": False,
-            "noise": False,
             "irradiation_flux": None,
             "bias": voltage,
             "_field_directory": folder,

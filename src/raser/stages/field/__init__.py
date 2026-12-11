@@ -550,7 +550,7 @@ def outdated(old, record):
 def job_command(kwargs):
     """The options of a field command that its run does not record."""
     trapping = _tcad_trapping(kwargs)
-    words = [f"-{part}" for part in ("iv", "wf", "noise", "umf", "flip") if kwargs[part]]
+    words = [f"-{part}" for part in ("iv", "wf", "umf", "flip") if kwargs[part]]
     if kwargs["input"] is not None:
         words.append(f"-ext={os.path.abspath(kwargs['input'])}")
     if kwargs.get("tcad_trapping") is not None:
@@ -643,7 +643,6 @@ def _refuse_experiment_import(kwargs, folder, experiment=None):
                 ("-iv", kwargs.get("iv")),
                 ("-cv", kwargs.get("cv") is not None),
                 ("-wf", kwargs.get("wf")),
-                ("-noise", kwargs.get("noise")),
                 ("-umf", kwargs.get("umf")),
                 ("-bias", kwargs.get("bias") is not None),
                 ("-irr", kwargs.get("irradiation_flux") is not None),
@@ -715,7 +714,6 @@ _DISALLOWED_DRAW_OPTIONS = (
     ("iv", "-iv", bool),
     ("cv", "-cv", lambda value: value is not None),
     ("wf", "-wf", bool),
-    ("noise", "-noise", bool),
     ("umf", "-umf", bool),
     ("bias", "-bias", lambda value: value is not None),
     ("irradiation_flux", "-irr/--irradiation_flux", lambda value: value is not None),
@@ -986,7 +984,6 @@ def register(subparsers):
         "that of the field's config.json when not given",
     )
     parser.add_argument("-bias", help="bias voltage", type=float)
-    parser.add_argument("-noise", help="Detector Noise simulation", action="store_true")
     parser.add_argument("-umf", help="use umf solver", action="store_true")
     parser.add_argument(
         "-ext",

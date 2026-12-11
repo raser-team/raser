@@ -135,7 +135,6 @@ def _import_kwargs(tdr: Path, device: Path) -> dict:
         "target": device,
         "cv": None,
         "wf": False,
-        "noise": False,
         "irradiation_flux": None,
         "bias": None,
         "input": str(tdr),

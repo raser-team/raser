@@ -294,7 +294,7 @@ def run_hemt_transport(detector, kwargs, paras):
 
     if int(detector.dimension) != 2:
         raise ValueError("HEMT_TRANSPORT_V1 requires a 2D device")
-    if any(bool(kwargs.get(k)) for k in ("cv", "wf", "noise")):
+    if any(bool(kwargs.get(k)) for k in ("cv", "wf")):
         raise NotImplementedError("HEMT_TRANSPORT_V1 supports DC transfer sweeps only")
     if "doping" not in raw:
         raise KeyError("doping")

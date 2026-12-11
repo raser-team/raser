@@ -18,7 +18,7 @@ BIAS = 200.0
 def _kwargs(folder: Path) -> dict:
     content = json.loads(device_file("Su2020-Diamond").read_text(encoding="utf-8"))
     return {
-        "target": "Su2020-Diamond", "cv": False, "wf": True, "noise": False, "irradiation_flux": None,
+        "target": "Su2020-Diamond", "cv": False, "wf": True, "irradiation_flux": None,
         "bias": BIAS, "_files": {"device": content}, "_field_directory": folder,
     }  # fmt: skip
 

@@ -2,7 +2,7 @@
 # -*- encoding: utf-8 -*-
 
 """
-Description:  This module is for drawing IV, CV, noise and field plots.
+Description:  This module is for drawing IV, CV and field plots.
 @Date       : 2023
 @Author     : Tao Yang, Xingchen Li, Zaiyi Li
 @version    : 2.0
@@ -53,34 +53,6 @@ def draw_iv(V, I, path):  # noqa: E741
     axis.set_xlabel(figures.label("Reverse bias", "V"))
     axis.set_ylabel(figures.label("Leakage current", "A"))
     figures.save(figure, os.path.join(path, "plots"), "iv")
-
-
-def draw_noise(V, noise, path):
-    """Write the noise points as `simnoise<min>to<max>.root` and draw `noise` into `<path>/plots`.
-
-    V [V] and noise [A] are lists of the same length.
-    """
-    file = ROOT.TFile(os.path.join(path, "simnoise{}to{}.root".format(min(V),max(V))), "RECREATE")
-    tree = ROOT.TTree("SicarTestnoise", "SicarTest with impactgen")
-    x = array('d', [0])
-    y = array('d', [0])
-
-    tree.Branch("voltage", x, "x/D")
-    tree.Branch("Current", y, "y/D")
-
-    for point in zip(V,noise):
-        x[0], y[0] = point
-        tree.Fill()
-
-    file.Write()
-    file.Close()
-
-    figure, axis = figures.new()
-    axis.plot(np.abs(V), np.abs(noise), color=figures.TOTAL, marker="o", markersize=3)
-    axis.set_yscale("log")
-    axis.set_xlabel(figures.label("Reverse bias", "V"))
-    axis.set_ylabel(figures.label("Noise current", "A"))
-    figures.save(figure, os.path.join(path, "plots"), "noise")
 
 
 def draw_cv(V, C, path, *, per_cm_power=0):
