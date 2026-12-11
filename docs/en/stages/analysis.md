@@ -124,7 +124,7 @@ The table below lists all built-in constants and hardcoded parameters used in `s
 - When `recorded > 0`, raises:
 
   ```text
-  FileNotFoundError: <path>: job <index> recorded <recorded> events but left no <name> file
+  FileNotFoundError: <path>: the job recorded <recorded> events but left no <name> file
   ```
 
   Cause: the job should have produced a downstream file that is missing (for example, deleted by mistake); restore the missing file.
