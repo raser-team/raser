@@ -21,26 +21,8 @@ from .physics_drift_diffusion import (
 )
 from .physics_irradiation import CARRIER_FLOOR
 
-def switch_cylindrical_coordinate(device, region):
-    devsim.set_parameter(device=device, name="raxis_variable", value="x")
-    devsim.set_parameter(device=device, name="raxis_zero",     value=0)
-    devsim.cylindrical_node_volume(device=device, region=region)
-    devsim.cylindrical_edge_couple(device=device, region=region)
-    devsim.cylindrical_surface_area(device=device, region=region)
-    devsim.set_parameter(name="node_volume_model",value="CylindricalNodeVolume")
-    devsim.set_parameter(name="edge_couple_model",value="CylindricalEdgeCouple")
-    devsim.set_parameter(name="edge_node0_volume_model",value="CylindricalEdgeNodeVolume@n0")
-    devsim.set_parameter(name="edge_node1_volume_model",value="CylindricalEdgeNodeVolume@n1")
-    devsim.set_parameter(name="element_edge_couple_model",value="ElementCylindricalEdgeCouple")
-    devsim.set_parameter(name="element_node0_volume_model",value="ElementCylindricalNodeVolume@en0")
-    devsim.set_parameter(name="element_node1_volume_model",value="ElementCylindricalNodeVolume@en1")
-
 
 def PotentialOnlyInitialSolution(device, region, paras, circuit_contacts, set_contact_type=None):
-    if paras["Cylindrical_coordinate"] is True:
-        switch_cylindrical_coordinate(device,region)
-    else:
-        pass
     # Create Potential, Potential@n0, Potential@n1
     CreateSolution(device, region, "Potential")
     
@@ -75,10 +57,6 @@ def PotentialOnlyInitialSolution(device, region, paras, circuit_contacts, set_co
             CreateWeightingContact(device, i)
 
 def DriftDiffusionInitialSolution(device, region, paras, irradiation_model=None, irradiation_flux=1e15, impact_model=None, mobility_model=None, circuit_contacts=None, set_contact_type=None,):
-    if paras["Cylindrical_coordinate"] is True:
-        switch_cylindrical_coordinate(device,region)
-    else:
-        pass
     ####
     #### drift diffusion solution variables
     ####

@@ -18,7 +18,7 @@ pytestmark = pytest.mark.devsim
 DEVICE, REGION = "mobility", "bulk"
 LENGTH = 1e-4  # cm
 STEP = 1e-5  # cm, ten edges
-PARAS = {"Cylindrical_coordinate": False, "weightfield": False}
+PARAS = {"weightfield": False}
 SOLVER_MATERIAL = {"Si": "Silicon", "SiC": "SiliconCarbide", "Diamond": "Diamond"}
 
 
