@@ -341,6 +341,9 @@ def execute(workflow, kwargs, register=True):
         kwargs["det_name"] = named
 
     if kwargs.get("job_dir"):
+        if kwargs.get("dry_run"):
+            print(f"{kwargs['job_dir']}: job {kwargs.get('job_index') or 0} dry run; nothing is run")
+            return None
         return _run_job(workflow, kwargs)  # one of the jobs started below
 
     # The experiment: a folder with a config.json, here or at the default place.

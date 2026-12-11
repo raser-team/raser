@@ -244,7 +244,7 @@ The table below lists the built-in constants in `jobs.py`, `scheduler.py`, and t
 
 ### Locking and Device Field Preparation
 
-1. **Dispatching single-job entry**: A single-job process dispatched by the main command jumps directly into `_run_job` to execute that job.
+1. **Dispatching single-job entry**: A single-job process dispatched by the main command prints a single dry-run notice line and returns immediately without locking, writing files, or submitting when `--dry-run` (or `-t` with `-b`) is also passed; otherwise it jumps directly into `_run_job` to execute that job.
 2. **Locking (`_lock`)**: Opens the lock file and calls `fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)`:
    - on `BlockingIOError`, closes the handle and raises `Running(f"{what} is run by another process now; run the command again when it is done")`. `Running` inherits from `SystemExit` and exits after printing only this line;
    - on `OSError` with `error.errno` in `{ENOLCK, ENOTSUP, EOPNOTSUPP, EINVAL}`, prints `warning: <path> cannot be locked here (<error.strerror>): nothing keeps another command off it` and returns `None`; any other `OSError` propagates unchanged.

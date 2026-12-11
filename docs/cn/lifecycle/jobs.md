@@ -244,7 +244,7 @@ not starting raser ...: 8 starts deep
 
 ### 加锁与器件场准备
 
-1. **分流单作业入口**：主命令派发出的单个作业进程直接转入 `_run_job` 运行这个作业。
+1. **分流单作业入口**：主命令派发出的单个作业进程若同时带了 `--dry-run`（或 `-t` 与 `-b`），只打印一行预演说明后直接返回，不加锁、不写文件也不提交；否则直接转入 `_run_job` 运行这个作业。
 2. **加锁（`_lock`）**：打开锁文件后执行 `fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)`：
    - 捕获 `BlockingIOError` 时关闭句柄，抛出 `Running(f"{what} is run by another process now; run the command again when it is done")`。`Running` 继承 `SystemExit`，只输出这一行就退出。
    - 捕获 `OSError` 且 `error.errno` 在 `{ENOLCK, ENOTSUP, EOPNOTSUPP, EINVAL}` 中时，打印 `warning: <path> cannot be locked here (<error.strerror>): nothing keeps another command off it` 并返回 `None`；其他 `OSError` 原样抛出。

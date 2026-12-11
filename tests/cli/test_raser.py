@@ -247,6 +247,34 @@ def test_a_test_run_after_the_command_with_its_own_batch_previews_the_submission
     assert sorted(path.name for path in experiment.iterdir()) == ["config.json"]
 
 
+@pytest.mark.parametrize(
+    "flags",
+    [
+        ["-t", "signal", "HPK-Si-PiN", "-b"],
+        ["-t", "-b", "signal", "HPK-Si-PiN"],
+        ["signal", "HPK-Si-PiN", "--dry-run"],
+    ],
+)
+def test_a_dry_run_with_job_dir_writes_nothing_and_runs_no_job(
+    work_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+    signal_config,
+    flags: list[str],
+) -> None:
+    monkeypatch.setattr(jobs, "run_indexed_jobs", lambda *args, **kwargs: pytest.fail("submitted"))
+    experiment = work_root / "HPK-Si-PiN" / "signal"
+    signal_config(experiment, "HPK-Si-PiN")
+    job_dir = experiment / "runs" / "default" / "seed_1"
+
+    assert main([*flags, "--job-dir", str(job_dir)]) == 0
+
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 1
+    assert str(job_dir) in lines[0] and "dry run" in lines[0]
+    assert [path.relative_to(experiment).as_posix() for path in experiment.rglob("*")] == ["config.json"]
+
+
 def test_inside_an_experiment_folder_the_command_and_device_come_from_its_config(
     work_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, signal_config
 ) -> None:
