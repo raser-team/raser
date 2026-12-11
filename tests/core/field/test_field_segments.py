@@ -6,9 +6,10 @@ import numpy as np
 import pytest
 
 from raser.core.current.cal_current import CalCurrent
-from raser.core.current.drift import induced_charges
+from raser.core.current.drift import Drifted, induced_charges
 from raser.core.device.geometry import OutsideSection, Placement
 from raser.core.field.devsim_field import DevsimField
+from raser.core.model.constants import ELEMENTARY_CHARGE_C
 
 
 def _field(tmp_path: Path, points, values, *, row=None) -> DevsimField:
@@ -135,9 +136,16 @@ def test_the_strips_of_a_mirrored_section_are_moved_from_where_it_holds_one(
     assert found == number
     assert offset == pytest.approx((moved, 0.0))
     assert field.get_w_p(x, 5.0, 2.0, in_field, offset) == pytest.approx(0.8)
+    assert field.get_w_p(x, 5.0, 8.0, in_field, offset) == pytest.approx(0.2)
     path = np.array([(x, 5.0, 2.0, 0.0), (x, 5.0, 8.0, 1e-9)])
     charge = induced_charges(path, 1.0, field, in_field, offset).sum()
-    assert charge / 1.602176634e-19 == pytest.approx(-0.6, rel=1e-9, abs=0)
+    assert charge / ELEMENTARY_CHARGE_C == pytest.approx(-0.6, rel=1e-9, abs=0)
+    current.read_ele_num = 2
+    current.t_start, current.t_end = 0.0, 1e-9
+    current.n_bin, current.t_bin = 2, 0.5e-9
+    rows = current.binned_sparse(device, field, Drifted([1.0], [path], ["collected"], [None]))
+    assert list(rows) == [number]
+    assert rows[number] * current.t_bin / ELEMENTARY_CHARGE_C == pytest.approx([0, -0.3, -0.3, 0])
 
 
 @pytest.mark.parametrize(

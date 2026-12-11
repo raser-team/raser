@@ -583,7 +583,7 @@ class DevsimField:
     def _lookup(self, quantity, interpolator, ranges, x, y, z):
         """Read a quantity at the given position in um, warning on an invalid read."""
         if math.isfinite(x) and math.isfinite(y) and math.isfinite(z):
-            place = self._in_the_cell(x / 1e4, y / 1e4, z / 1e4)
+            place = self.placement.to_section(x, y, z)
             for i, (low, high) in enumerate(ranges):
                 value = place[i]
                 if not low <= value <= high:
@@ -620,18 +620,15 @@ class DevsimField:
         input: position in um
         output: potential in V
         """
-        x, y, z = x/1e4, y/1e4, z/1e4 # um to cm
-        return self.Potential(*self._in_the_cell(x, y, z))
+        return self.Potential(*self.placement.to_section(x, y, z))
     
     def get_e_field(self, x, y, z):
         """
         input: position in um
         output: intensity in V/cm
         """ 
-        x, y, z = x / 1e4, y / 1e4, z / 1e4  # um to cm
-
         nabla_U = gradient(
-            self.Potential, self._in_the_cell(x, y, z), self.potential_ranges,
+            self.Potential, self.placement.to_section(x, y, z), self.potential_ranges,
             cell_gradient=self._cell_gradient,
         )
         return self.placement.to_device_vector([-slope for slope in nabla_U])
@@ -646,7 +643,7 @@ class DevsimField:
 
         placement = self.placement
         start, stop = (
-            np.array(placement.section_cm(*(np.asarray(point)[:3] / 1e4), repeat=False))
+            np.array(placement.to_section(*point[:3], repeat=False))
             for point in (start, end)
         )
         delta = stop - start
@@ -676,8 +673,7 @@ class DevsimField:
                 yield low + (high - low) * a, low + (high - low) * b, vector
 
     def _electrode_name(self, i, offset):
-        """The electrode asked for as electrode `i` of the field moved by
-        `offset` [um], named as the currents name it."""
+        """Name the physical electrode read with field index `i` and shift [um]."""
         if len(self.read_out_contact) != 1:
             return self.read_out_contact[i]["name"]
         spans = (self.cells_either_side, self.read_out_contact[0].get("y_span", 0))
@@ -701,10 +697,8 @@ class DevsimField:
         A point the placement does not hold at is reported with the electrode."""
         if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
             return 0.0
-        point = (x/1e4, y/1e4, z/1e4) # um to cm
-        x, y, z = (x - offset[0])/1e4, (y - offset[1])/1e4, point[2]
         try:
-            place = self.placement.section_cm(x, y, z, repeat=False, point=point)
+            place = self.placement.to_section(x, y, z, repeat=False, offset=offset)
         except OutsideSection as error:
             name = self._electrode_name(i, offset)
             raise OutsideSection(f"weighting potential of {name}: {error}") from error
@@ -720,15 +714,15 @@ class DevsimField:
         # exclude non-physical values
         if U_w < 0:
             if verbose > 0:
-                print('U_w is negative at',x*1e4,y*1e4,z*1e4,i,'as',U_w)
+                print('U_w is negative at',x,y,z,i,'as',U_w)
             return 0
         elif U_w > 1:
             if verbose > 0:
-                print('U_w is greater than 1 at',x*1e4,y*1e4,z*1e4,i,'as',U_w)
+                print('U_w is greater than 1 at',x,y,z,i,'as',U_w)
             return 1
         elif U_w != U_w:
             if verbose > 0:
-                print('U_w is nan at',x*1e4,y*1e4,z*1e4,i)
+                print('U_w is nan at',x,y,z,i)
             return 0
         else:
             return U_w
@@ -742,8 +736,7 @@ class DevsimField:
         in the weighting field, where an edge conducts when both its nodes
         do; a position outside the mesh is answered by the nearest node
         """
-        x, y, z = x/1e4, y/1e4, z/1e4 # um to cm
-        place = self._in_the_cell(x, y, z)
+        place = self.placement.to_section(x, y, z)
         if len(place) == 1:
             after = int(np.searchsorted(self.conductive_line, place[0]))
             if 0 < after < len(self.conductive_line):

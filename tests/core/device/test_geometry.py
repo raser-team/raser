@@ -1,3 +1,4 @@
+import math
 from types import SimpleNamespace
 
 import pytest
@@ -52,11 +53,13 @@ def test_a_point_outside_the_range_of_a_placement_is_named() -> None:
         placement.to_section(101.0, 2.0, 1.0)
 
 
-def test_an_edge_reached_by_rounding_is_inside_the_range() -> None:
+@pytest.mark.parametrize("edge, toward", [(48320.0, -math.inf), (48471.0, math.inf)])
+def test_an_edge_reached_by_rounding_is_inside_the_range(edge: float, toward: float) -> None:
     placement = Placement(("x",), valid_um=(("x", 48320.0, 48471.0),))
-    edge = 48470.98 + 0.01 + 0.01  # one float spacing above 48471
-    assert edge > 48471.0
-    assert placement.to_section(edge, 24000.0, 12.25) == pytest.approx((4.8471,), rel=1e-12, abs=0)
+    adjacent = math.nextafter(edge, toward)
+    assert placement.to_section(adjacent, 24000.0, 12.25) == (adjacent / 1e4,)
+    with pytest.raises(OutsideSection):
+        placement.to_section(math.nextafter(adjacent, toward), 24000.0, 12.25)
     with pytest.raises(OutsideSection, match="x, y, z = 48500"):
         placement.to_section(48500.0, 24000.0, 12.25)
 

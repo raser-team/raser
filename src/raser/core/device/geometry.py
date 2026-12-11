@@ -112,7 +112,10 @@ class Placement:
         is that point moved to the electrode whose potential the section
         holds."""
         if self.valid_um:
-            self._check_valid((x, y, z) if point is None else point)
+            self._check_valid((x, y, z) if point is None else point, 1e4)
+        return self._coordinates(x, y, z, repeat)
+
+    def _coordinates(self, x, y, z, repeat):
         place = self._select((x, y, z))
         if self._moves:
             place = tuple(u0 + sign * (r - r0) for r, (r0, sign, u0) in zip(place, self._moves))
@@ -123,14 +126,14 @@ class Placement:
             return tuple(folded)
         return place
 
-    def to_section(self, x, y, z):
-        """The node coordinates [cm] of the device point x, y, z [um]."""
-        return self.section_cm(x / 1e4, y / 1e4, z / 1e4)
+    def to_section(self, x, y, z, *, repeat=True, offset=(0.0, 0.0)):
+        """Node coordinates [cm], checking the device point [um] before shifting it."""
+        if self.valid_um:
+            self._check_valid((x, y, z), 1.0)
+        return self._coordinates((x - offset[0]) / 1e4, (y - offset[1]) / 1e4, z / 1e4, repeat)
 
     def to_device_um(self, axis, value):
-        """The device coordinate [um] along `axis` of what a section that does
-        not repeat there has at `value` [um]; `value` itself along an axis the
-        section has not."""
+        """Map a section coordinate [um] back to its device axis before repetition."""
         move = self._moves[self.axes.index(axis)] if self._moves and axis in self.axes else None
         if move is None or move == (0.0, 1.0, 0.0):
             return value
@@ -151,14 +154,14 @@ class Placement:
             components[index] = sign * value
         return tuple(components)
 
-    def _check_valid(self, position):
+    def _check_valid(self, position, um_per_unit):
         for axis, low, high in self.valid_um:
             value = position["xyz".index(axis)]
             # a point on an edge may come out one float spacing beyond it
-            if not math.nextafter(low / 1e4, -math.inf) <= value <= math.nextafter(high / 1e4, math.inf):
+            if not math.nextafter(low / um_per_unit, -math.inf) <= value <= math.nextafter(high / um_per_unit, math.inf):
                 raise OutsideSection(
-                    "x, y, z = {:g}, {:g}, {:g} um is outside the section placed from "
-                    "{:g} to {:g} um along {}".format(*(c * 1e4 for c in position), low, high, axis)
+                    "x, y, z = {:.17g}, {:.17g}, {:.17g} um is outside the section placed from "
+                    "{:g} to {:g} um along {}".format(*(c * um_per_unit for c in position), low, high, axis)
                 )
 
 
@@ -251,10 +254,8 @@ def _contact_windows(my_d, repeated):
 def physical_electrodes(my_d):
     """The read-out electrodes of a device as they are laid out.
 
-    Without a resistive layer there is one in each cell of the array, in the
-    order of the currents: number i * y_ele_num + j for the one i-th along x
-    and j-th along y, except that a listed electrode with a contact window is
-    in the cell of that window, in whatever order it is listed. A resistive
+    The table follows current-channel order. A named contact window locates
+    its electrode; repeated electrodes follow the cell order. A resistive
     layer is read out on the pads or strips it lists, each over whole RC
     nodes; the RC nodes are the channels of the currents, not electrodes.
     """
