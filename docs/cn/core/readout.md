@@ -239,6 +239,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
      - `"X"`：`{"model": words[-1], "nodes": words[1:-1]}`；
      - `"E"` 且 `len(words) == 6`：`{"between": words[1:3], "follows": words[3:5], "gain": spice_number(words[5])}`；
      - `"R"` 且 `len(words) == 5` 且 `words[4].lower() == "noisy=0"`：`{"between": words[1:3], "ohm": spice_number(words[3]), "noiseless": True}`；
+     - `"R"` 且 `len(words) == 5` 且 `words[4]` 以 `dtemp=` 开头（不分大小写）：`{"between": words[1:3], "ohm": spice_number(words[3]), "dtemp": spice_number(<等号后>)}`；
      - 首字母属于 `{"R": "ohm", "C": "farad", "L": "henry", "V": "volt"}` 且 `len(words) >= 4`：`{"between": words[1:3], <quantity>: spice_number(words[-1])}`（允许电压源在数值前带 `dc`）。
      - 其余行无法识别，立即抛出 `ValueError("Cannot read the element <line> of <path>")`；若数值不匹配正则 `([-+]?\d*\.?\d+(?:e[-+]?\d+)?)(meg|[tgkmunpf])?[a-z]*`，`spice_number` 抛出 `ValueError("<text> is not a SPICE number")`。
    - 读完文件后检查主子电路端口列表 `ports`：若未找到 `.subckt <name>` 或 `len(ports) not in (1, 2)`，抛出 `ValueError("<path> has to hold .subckt <name> with the nodes in, or in and out")`。将 `ports` 映射为 `dict(zip(("in", "out"), ports))` 返回。
@@ -405,6 +406,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
 | `.subckt <文件名> in out` / `.subckt <文件名> in` | 无（必选） | 无 | 主子电路端口声明：前序放大级必须声明双端口 `in out`，末级终端负载必须仅声明单端口 `in` |
 | `R<名> <节点1> <节点2> <数值>` | 无 | $\Omega$ | 含热噪声的电阻（解析为 `{"between": [n1, n2], "ohm": R}`） |
 | `R<名> <节点1> <节点2> <数值> noisy=0` | 无 | $\Omega$ | 无热噪声的电阻（解析为 `{"between": [n1, n2], "ohm": R, "noiseless": True}`） |
+| `R<名> <节点1> <节点2> <数值> dtemp=<差>` | 无 | $\Omega$, $^\circ\text{C}$ | 热噪声温度比电路温度高 `<差>` 的电阻（解析为 `{"between": [n1, n2], "ohm": R, "dtemp": <差>}`） |
 | `C<名> <节点1> <节点2> <数值>` | 无 | $\text{F}$ | 电容（解析为 `{"between": [n1, n2], "farad": C}`） |
 | `L<名> <节点1> <节点2> <数值>` | 无 | $\text{H}$ | 电感（解析为 `{"between": [n1, n2], "henry": L}`） |
 | `V<名> <正节点> <负节点> [dc] <数值>` | 无 | $\text{V}$ | 直流电压源（解析为 `{"between": [n+, n-], "volt": V}`） |

@@ -239,6 +239,7 @@ The table below lists all built-in constants and hard-coded numerical values in 
      - `"X"`: `{"model": words[-1], "nodes": words[1:-1]}`;
      - `"E"` with `len(words) == 6`: `{"between": words[1:3], "follows": words[3:5], "gain": spice_number(words[5])}`;
      - `"R"` with `len(words) == 5` and `words[4].lower() == "noisy=0"`: `{"between": words[1:3], "ohm": spice_number(words[3]), "noiseless": True}`;
+     - `"R"` with `len(words) == 5` and `words[4]` starting with `dtemp=` (any case): `{"between": words[1:3], "ohm": spice_number(words[3]), "dtemp": spice_number(<after the equals sign>)}`;
      - First letter in `{"R": "ohm", "C": "farad", "L": "henry", "V": "volt"}` with `len(words) >= 4`: `{"between": words[1:3], <quantity>: spice_number(words[-1])}` (allowing `dc` before the value on voltage sources).
      - Any other line cannot be recognized and immediately raises `ValueError("Cannot read the element <line> of <path>")`; if a value does not match the regular expression `([-+]?\d*\.?\d+(?:e[-+]?\d+)?)(meg|[tgkmunpf])?[a-z]*`, `spice_number` raises `ValueError("<text> is not a SPICE number")`.
    - After reading the file, check the main subcircuit port list `ports`: if `.subckt <name>` was not found or `len(ports) not in (1, 2)`, raise `ValueError("<path> has to hold .subckt <name> with the nodes in, or in and out")`. Map `ports` to `dict(zip(("in", "out"), ports))` and return it.
@@ -405,6 +406,7 @@ Each `.cir` component file must contain one main subcircuit `.subckt <filename> 
 | `.subckt <filename> in out` / `.subckt <filename> in` | none (required) | none | Main subcircuit port declaration: preceding amplifier stages must declare two ports `in out`, while the final termination load must declare only the single port `in` |
 | `R<name> <node1> <node2> <value>` | none | $\Omega$ | Resistor with thermal noise (parsed as `{"between": [n1, n2], "ohm": R}`) |
 | `R<name> <node1> <node2> <value> noisy=0` | none | $\Omega$ | Resistor without thermal noise (parsed as `{"between": [n1, n2], "ohm": R, "noiseless": True}`) |
+| `R<name> <node1> <node2> <value> dtemp=<difference>` | none | $\Omega$, $^\circ\text{C}$ | Resistor whose thermal noise is `<difference>` above the circuit temperature (parsed as `{"between": [n1, n2], "ohm": R, "dtemp": <difference>}`) |
 | `C<name> <node1> <node2> <value>` | none | $\text{F}$ | Capacitor (parsed as `{"between": [n1, n2], "farad": C}`) |
 | `L<name> <node1> <node2> <value>` | none | $\text{H}$ | Inductor (parsed as `{"between": [n1, n2], "henry": L}`) |
 | `V<name> <pos_node> <neg_node> [dc] <value>` | none | $\text{V}$ | DC voltage source (parsed as `{"between": [n+, n-], "volt": V}`) |

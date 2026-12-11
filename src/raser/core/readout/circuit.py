@@ -84,6 +84,12 @@ def read_subcircuit(path):
                 "ohm": spice_number(words[3]),
                 "noiseless": True,
             }
+        elif letter == "R" and len(words) == 5 and words[4].lower().startswith("dtemp="):
+            elements[words[0]] = {
+                "between": words[1:3],
+                "ohm": spice_number(words[3]),
+                "dtemp": spice_number(words[4].split("=", 1)[1]),
+            }
         elif letter in QUANTITIES and len(words) >= 4:
             # a voltage source may say "dc" before its value
             elements[words[0]] = {
@@ -180,6 +186,10 @@ def subcircuit(name, stage):
                                                   resistance without thermal
                                                   noise, "noisy=0" in SPICE: an
                                                   impedance that feedback makes
+        {"between": [node, node], "ohm": R, "dtemp": D}
+                                                  resistor whose thermal noise
+                                                  is D [C] above the circuit
+                                                  temperature
         {"between": [node, node], "farad": C}     capacitor [F]
         {"between": [node, node], "henry": L}     inductor [H]
         {"between": [plus, minus], "volt": V}     DC voltage source [V]
@@ -225,6 +235,8 @@ def subcircuit(name, stage):
             raise ValueError(
                 f"Element {designator} of {name} is noiseless: only a resistor can be"
             )
+        if "dtemp" in element:
+            noise += f" dtemp={element['dtemp']:.17g}"
         lines.append(
             f"{KINDS[quantity]}_{designator} {first} {second} "
             f"{element[quantity]:.9g}{noise}"
