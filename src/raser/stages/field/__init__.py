@@ -707,6 +707,28 @@ def project_of(target):
     return project
 
 
+_DISALLOWED_DRAW_OPTIONS = (
+    ("batch", "-b/--batch", bool),
+    ("test", "-t/--test", bool),
+    ("dry_run", "--dry-run", bool),
+    ("mem", "-mem", lambda value: value is not None and value != 1),
+    ("iv", "-iv", bool),
+    ("cv", "-cv", lambda value: value is not None),
+    ("wf", "-wf", bool),
+    ("noise", "-noise", bool),
+    ("umf", "-umf", bool),
+    ("bias", "-bias", lambda value: value is not None),
+    ("irradiation_flux", "-irr/--irradiation_flux", lambda value: value is not None),
+    ("mode", "--mode", lambda value: value is not None),
+    ("input", "-ext/--extract", lambda value: value is not None),
+    ("flip", "-flip", bool),
+    ("tcad_trapping", "--tcad-trapping", lambda value: value is not None),
+    ("generation", "--generation", lambda value: value is not None),
+    ("job_dir", "--job-dir", lambda value: value is not None),
+    ("job_index", "--job-index", lambda value: value is not None),
+)
+
+
 def run(kwargs):
     """raser field <device>: its field; raser field <experiment folder>: the
     fields the points of that experiment need, as its own command would
@@ -715,9 +737,9 @@ def run(kwargs):
     drawn = kwargs.get("draw")
     if drawn is not None:
         flags = [
-            f
-            for f, on in (("-b/--batch", kwargs.get("batch")), ("-t/--test", kwargs.get("test")), ("--dry-run", kwargs.get("dry_run")))
-            if on
+            flag
+            for key, flag, active in _DISALLOWED_DRAW_OPTIONS
+            if active(kwargs.get(key))
         ]
         if flags:
             raise SystemExit(f"raser field --draw: does not support {', '.join(flags)}")
