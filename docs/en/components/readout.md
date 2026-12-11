@@ -91,7 +91,7 @@ Front-end circuit components are `.cir` text files; users can define and modify 
 
 ### Subcircuit Ports and Element Line Syntax
 
-Each `.cir` file must contain a `.subckt <name> <ports...>` block whose name matches the filename stem (`path.stem`), with the ground node fixed to `"0"`. Seven element line formats are supported inside the main subcircuit (`src/raser/core/readout/circuit.py`):
+Each `.cir` file must contain a `.subckt <name> <ports...>` block whose name matches the filename stem (`path.stem`), with the ground node fixed to `"0"`. Eight element line formats are supported inside the main subcircuit (`src/raser/core/readout/circuit.py`):
 
 | SPICE Element Line Format | Default | Unit | Meaning |
 | --- | --- | --- | --- |
