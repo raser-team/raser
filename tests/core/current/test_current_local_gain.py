@@ -76,7 +76,8 @@ def test_a_gain_that_needs_more_clusters_than_allowed_stops_with_an_error() -> N
         CalCurrent(_device(gain_max_carriers=1), _Field(), PAIRS, STARTS, diffusion=False)
 
 
-def test_pairs_too_few_to_emit_on_the_way_are_emitted_at_the_end_of_the_path() -> None:
+def test_pairs_too_few_to_emit_on_the_way_are_emitted_at_the_end_of_the_path(caplog) -> None:
+    caplog.set_level("INFO", logger=cal_current.__name__)
     # with a threshold no segment reaches, every gain pair is still made: each
     # electron multiplies over the depth z it drifts, each hole over 50 um - z
     alpha = Material("Si", avalanche_model="vanOverstraeten").cal_coefficient
@@ -90,6 +91,10 @@ def test_pairs_too_few_to_emit_on_the_way_are_emitted_at_the_end_of_the_path() -
 
     assert sum(current.gain_current.hole_system.carriers) == pytest.approx(expected, rel=1e-6)
     assert len(current.gain_current.hole_system.carriers) == 6
+    gain_message, = [m for m in caplog.messages if m.startswith("Avalanche generated ")]
+    pairs, clusters = gain_message.removeprefix("Avalanche generated ").split(" electron-hole pairs in ")
+    assert float(pairs) == pytest.approx(expected, rel=1e-5)
+    assert clusters == "6 clusters"
     # each path's pairs start at their pair-weighted middle: growing as
     # exp(alpha s) over the length L a cluster drifts, s from its start,
     # they start L exp(alpha L) / (exp(alpha L) - 1) - 1 / alpha from it

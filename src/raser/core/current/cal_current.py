@@ -685,8 +685,8 @@ class CalCurrentGain(CalCurrent):
         else:
             self._build_planar_gain_carriers(my_d, my_f, my_current, gain_starts, gain_pairs)
 
-        logger.info("gain carriers generated: %d", len(gain_starts))
         self.clusters = len(gain_starts)
+        logger.info("Avalanche generated %.6g electron-hole pairs in %d clusters", sum(gain_pairs), self.clusters)
 
         self.electron_system = self.drift_all(
             my_d, my_f, gain_starts, [-pairs for pairs in gain_pairs],
