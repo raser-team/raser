@@ -45,17 +45,14 @@ flowchart TD
 - **被测器件是主体**：命令行给的器件替换的是被测器件。例如 `telescope` 默认用 `TAICHU3` 做参考层，中间放两块被测器件，命令行给的器件把这两块都换掉。
 - **测试类的输出**：放在器件的 project 下，即 `work/<器件>/<测试>/`，同一块器件的各种测试结果放在一起。
 - **应用类的输出**：放在 `work/<应用>/` 下，器件可以是扫描轴（可以有多个器件轴），用来比较不同器件放上去的结果。全是参考槽位的应用，`config.json` 不写顶层 `device`，每个槽位读自己的器件文件。
-- **自定义实验注册**：用户自己的测试或应用就是写一个这样的类，按名字注册，有两种放法，官方的 `raser_bench`、`raser_app` 走第一种：
-  - 放在自己的包里，在包的 `pyproject.toml` 里用入口点登记，每行一个实验，名字就是命令词：
+- **自定义实验注册**：用户自己的测试或应用就是写一个这样的类，按名字注册，与官方的 `raser_bench`、`raser_app` 一样放在自己的包里，在包的 `pyproject.toml` 里用入口点登记，每行一个实验，名字就是命令词：
 
-    ```toml
-    [project.entry-points."raser.experiments"]
-    my-scan = "mypackage.experiments:MyScan"
-    ```
+  ```toml
+  [project.entry-points."raser.experiments"]
+  my-scan = "mypackage.experiments:MyScan"
+  ```
 
-    装好这个包后，`raser my-scan` 就能用。
-  - 放在 project 文件夹里：project 根下的 `*.py` 文件中继承实验基类的类自动发现，类名转成小写加连字符作命令词（`MyScan` 是 `my-scan`），只在这个 project 里可用。
-  - 两处有同名的实验时，project 文件夹里的优先；名字和环节名、短命令、`status`、`new`、`model`、`device` 重名时报错。
+  装好这个包后，`raser my-scan` 就能用。名字和环节名、短命令、`status`、`new`、`model`、`device` 或其他已注册实验重名时报错。
 
 ## project
 
