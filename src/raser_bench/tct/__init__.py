@@ -15,7 +15,12 @@ KEYS = (
     "deposit.laser",
     *(key for key in chain.KEYS if key.split(".")[0] in ("readout", "digitizer", "trigger", "reconstruction")),
 )
-COMPONENTS = {"laser": "deposit.laser", "digitizer": "digitizer.device", "trigger": "trigger.device"}
+COMPONENTS = {
+    "laser": "deposit.laser",
+    "afe": "readout.amplifier",
+    "digitizer": "digitizer.device",
+    "trigger": "trigger.device",
+}
 # <section>.<slot> -> the kind of file: a key inside the laser is deposit.laser.<key>
 SLOTS = {
     "field.device": "device",
@@ -79,6 +84,7 @@ class Tct(chain.Chain):
             scanned=chain.SCANNED,
             slots=SLOTS,
             components=COMPONENTS,
+            readers={"afe": chain.READERS["afe"]},
             nullable=NULLABLE,
             in_file=IN_FILE,
             slices=SLICES,

@@ -168,7 +168,7 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
           在器件文件里补 `capacitance_pF`，或运行 `raser field <det_name> -bias <voltage> -cv <voltage>` 解电容。
         - `row` 非 `None` 时要求 `row["unit"] == "F/cm"`，否则抛出 `ValueError: The capacitances of the row are in <unit>`。通过后按条长 `l_y * 1e-4`（$\text{cm}$）换算近邻条间互容、组装 `row_of_electrodes`，并定义 `part_of(hit, margin) = part_of_row(my_d, electrodes, hit, margin, solved_f, row)`。
 4. **放大器链与脉冲方向**：
-   - `chain = named_chain(str(kwargs["amplifier"]))` 按 `"+"` 拆开 `amplifier`，从组件目录依次加载 `afe/<part>.cir`（子电路语法与内置组件见[前端读出电路组件（`components/readout`）](../components/readout.md)）。找不到时抛出 `FileNotFoundError: Cannot find RASER component afe/<part>.cir:`，检查子电路名的拼写，或确认文件放进了 `afe/`。
+   - 生命周期在准备节点输入时经 `READERS["afe"]`（`read_afe`）按 `"+"` 拆开 `amplifier`，从组件目录（优先 project 的 `components/afe/`，再 `RASER_COMPONENT_PATH` 与内置 `afe/`）依次解析 `afe/<part>.cir`（子电路语法与内置组件见[前端读出电路组件（`components/readout`）](../components/readout.md)），算出各 `.cir` 文件字节流的 SHA-256 摘要 `"sha256"` 与解析后的 `"stages"`、`"load"`，一并写入 `files["afe"]`（不含磁盘路径）；`waveforms` 优先取 `kwargs["_files"]["afe"]` 里记下的 `"stages"` 与 `"load"`，未传入时回退调用 `named_chain(str(kwargs["amplifier"]))`。找不到 `.cir` 时抛出 `FileNotFoundError: Cannot find RASER component afe/<part>.cir:`，检查子电路名的拼写，或确认文件放进了 `afe/`。
    - `pulse_edges(my_d, chain, list(circuit.outputs))` 给出与 `circuit.outputs` 一一对应的脉冲方向。
 5. **读出线缆、校验线长与换算损耗**：
    - `readout.cable` 为 `null` 时不接线缆；否则按槽位名字读取组件目录下的 `afe/<线缆名>.json`（键格式见[前端读出电路组件（`components/readout`）](../components/readout.md)），取特性阻抗 $Z_0$（$\Omega$）、速度因子 $\text{VF}$ 与两个频率处的衰减，按[电子学读出（`core/readout`）](../core/readout.md)式 (13)–(15) 换算传播速度 $v$（$\text{m/s}$）与损耗系数 $a_s$、$a_d$。
@@ -221,7 +221,7 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
 ### 源文件分工
 
 - `src/raser/stages/readout.py`：`waveforms(kwargs, position=None)` 做多位置预检，构造 `Detector` 与电极名，按有无 `resistive_layer` 组装器件等效电路，加载前端子电路链，判定脉冲方向并调用 `write_waveforms`；`draw_network(kwargs)` 解析目标与 `--set` 覆盖，组装阻性层电路与放大器链，解析冲击点或扫描线，解 `impulse_response` 并写出 `network.h5`、`node.json` 与各图。
-- `src/raser/stages/chain.py`：定义按需导入 `readout` 模块的入口 `_waveforms`。
+- `src/raser/stages/chain.py`：定义按需导入 `readout` 模块的入口 `_waveforms`，在 `COMPONENTS["afe"]` 与 `READERS["afe"]` 注册 `readout.amplifier` → `read_afe`，并在 `readout` 切片设置 `kinds=("readout.amplifier",)`（`tct` 与 `cflm` 同样接入 `"afe"` 读取器）。
 - `src/raser/stages/stage_commands.py`：注册各环节命令；解析目标实验，核对实验含目标环节，设截止环节并切入实验文件夹执行。
 - `src/raser/stages/files.py`：给出各环节在当前作业下的输入输出文件路径。
 
@@ -232,7 +232,7 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
 | 键名 | 类型 | 单位 | 含义 |
 | --- | --- | --- | --- |
 | `"det_name"` | `str` | 无 | 当前器件名称 |
-| `"_files"` | `dict` | 随器件键 | 组件文件内容，`_files["device"]` 是已写入本次偏压的器件配置字典 |
+| `"_files"` | `dict` | 随器件键 | 组件文件内容，`_files["device"]` 是已写入本次偏压的器件配置字典；由生命周期调度时 `_files["afe"]` 还带放大器链快照（`name`、`sha256`、`stages`、`load`） |
 | `"amplifier"` | `str` | 无 | 以 `"+"` 连接的前端放大器与末级负载子电路链 |
 | `"sheet_resistance"` | `float \| None` | $\Omega$ | 阻性层器件的方阻覆盖值 |
 | `"irradiation_flux"` | `float \| None` | $\text{cm}^{-2}$ | 本次运行的辐照注量（`field.irradiation_flux`，$1\ \text{MeV}$ 中子等效注量）；为 `None` 时取 `my_d.irradiation_flux` |
@@ -298,6 +298,6 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
   | 数据集（`datasets`） | `index` | `(sum(stored),)`，`int64` | 无 | 被存储通道在 `electrodes` 中从 `0` 起的下标，按 `stored` 切分到各事例 |
   | 数据集（`datasets`） | `voltage` | `(sum(stored * count),)`，`float64`（`gzip` 压缩） | $\text{V}$ | 按事例和存储通道依次展开的时间箱中心输出电压，每通道占所属事例的 `count` 个点 |
 
-- **写：`nodes/readout/<节点号>/node.json`**。记下本节点的输入，以及代码版本和运行状态。
+- **写：`nodes/readout/<节点号>/node.json`**。记下本节点的输入，以及代码版本和运行状态。其中 `inputs.components.afe` 由 `read_afe` 写入放大器链名 `"name"`、链上每个不重复 `.cir` 组件文件字节流的 SHA-256 摘要映射 `"sha256"` 与解析后的 `"stages"`、`"load"`（不含磁盘路径）；改动链中任意 `.cir` 文件内容或用同名本地/`RASER_COMPONENT_PATH` 文件覆写时，`readout` 与下游节点都会算出新节点号并重算（内容未变时确定性复用原节点），上游 `deposit` 与 `current` 不读 `afe`、照常复用。
 - **写：这一代的 `points/<代>/points.json` 与 `points/<代>/<点名>/readout/<作业号>`**。参数表记各点 `readout` 用的节点号；视图软链接指向该节点。只跑到本环节的命令不发布这一代；跑完整条链发布后，同样的内容经 `points/latest/` 查看。
 - **写：`<project>/network/<节点号>/`**（只在 `--draw network` 时；器件目标时为 `<器件 project>`，实验目标时为实验自身的 `<project>`；写到一半是持锁写者自己的 `<节点号>.<进程号>_<随机数>.part`，见[片与重跑](../lifecycle/slices.md#加锁)）。`network.h5`、`node.json`，以及 `plots/` 下的 `network_layout.png`（与 `.pdf`）、`network_waveforms.png`（与 `.pdf`）和扫描时的 `network_sharing.png`（与 `.pdf`），小网络的 `network_schematic.png`；`network.h5` 的属性 `dt`（$\text{s}$）、`charge`（$\text{C}$）、`electrodes` 与 `device_circuit`，数据集 `point` 形状为 `(points, 2)`，单位 $\mu\text{m}$，是各冲击点的 $(x, y)$，数据集 `voltage` 形状为 `(points, outputs, bins)`，单位 $\text{V}$，是冲击各点时各读出电极在时间箱中心的输出电压。

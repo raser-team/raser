@@ -211,7 +211,11 @@ def waveforms(kwargs, position=None):
         def part_of(hit, margin):
             return part_of_row(my_d, electrodes, hit, margin, solved_f, row, solved_undepleted=undepleted)
 
-    chain = named_chain(str(kwargs["amplifier"]))
+    afe = kwargs.get("_files", {}).get("afe")
+    if isinstance(afe, dict) and "stages" in afe and "load" in afe:
+        chain = {"stages": afe["stages"], "load": afe["load"]}
+    else:
+        chain = named_chain(str(kwargs["amplifier"]))
     dt = read_currents(output(kwargs, current)).dt
     if "resistive_layer" in my_d.device_dict:
         farad = float(values["rc_node_capacitance"]["farad"])
