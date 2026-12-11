@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from raser.core.deposit.along_beam import parse_along_beam
@@ -369,3 +370,31 @@ def test_an_event_draws_the_same_pairs_whatever_else_is_recorded() -> None:
     # the window drops some tracks; those it keeps drew the same pairs
     assert 0 < len(some) < len(everything)
     assert all(some[number] == everything[number] for number in some)
+
+
+def test_par_num_validation_and_conflicts() -> None:
+    assert _configuration({**SOURCE})["par_num"] == 1
+    assert _configuration({**SOURCE, "par_num": 1})["par_num"] == 1
+    assert _configuration({**SOURCE, "par_num": np.int64(4)})["par_num"] == 4
+
+    for bad in (0, -2, True, False, 1.5, "3", None):
+        with pytest.raises(ValueError, match="par_num"):
+            _configuration({**SOURCE, "par_num": bad})
+
+    for conflicting in (1, 2, 3):
+        with pytest.raises(ValueError, match="particles"):
+            _configuration(
+                {**SOURCE, "par_num": conflicting, "particles": [{}, {}]}
+            )
+
+    with pytest.raises(ValueError, match="par_num"):
+        _configuration({**SOURCE, "particles": [{"par_num": 2}]})
+
+    with pytest.raises(ValueError, match="nuclides"):
+        _configuration(
+            {
+                "kind": "decay_source",
+                "nuclides": [[95, 241]],
+                "par_num": 2,
+            }
+        )
