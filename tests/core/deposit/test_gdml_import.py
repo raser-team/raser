@@ -286,6 +286,31 @@ def test_rejects_invalid_auto_center_coordinates(
     importer.parser.Read.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("setup", "settings", "message"),
+    [
+        ({}, {"auto_center": "flase"}, "gdml.auto_center has invalid boolean value 'flase'"),
+        ({}, {"auto_center": float("nan")}, "gdml.auto_center has invalid boolean value nan"),
+        ({}, {"validate": "maybe"}, "gdml.validate has invalid boolean value 'maybe'"),
+        (
+            {"visualization": {"hide_device": "ture"}},
+            {},
+            "visualization.hide_device has invalid boolean value 'ture'",
+        ),
+    ],
+)
+def test_rejects_a_switch_that_is_not_a_boolean_word(
+    tmp_path: Path,
+    importer: SimpleNamespace,
+    setup: dict[str, object],
+    settings: dict[str, object],
+    message: str,
+) -> None:
+    path = _sample(tmp_path / "assembly.gdml")
+    with pytest.raises(ValueError, match=message):
+        importer.construct(path, setup=setup, **settings)
+
+
 def test_world_reference_must_name_a_structure_volume(
     tmp_path: Path, importer: SimpleNamespace
 ) -> None:
