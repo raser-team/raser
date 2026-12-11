@@ -161,7 +161,7 @@ flowchart LR
 
 图由 `raser field HPK-Si-PiN` 画出，是场节点里的 `plots/doping.png`。
 
-`HEPHY-SiC-AC-LGAD` 的二维场使用 $20\ \mu\text{m}$ 的横向网格间距，与 RC 格点节距相同。掺杂沿深度变化，顶面和底面的直流接触覆盖器件全宽。独立求解用 `raser field HEPHY-SiC-AC-LGAD`，读取示例中的 `field/config.json`，偏压取器件文件中的默认值。
+`HEPHY-SiC-AC-LGAD` 的二维场使用 $20\ \mu\text{m}$ 的横向网格间距，与 RC 格点节距相同。掺杂沿深度变化，顶面和底面的直流接触覆盖器件全宽。独立求解用 `raser field HEPHY-SiC-AC-LGAD`，`work/` 下没有时读取示例中的 `field/config.json`，偏压取器件文件中的默认值。
 
 ### `deposit` 环节（`stages/deposit`、`core/deposit`）
 

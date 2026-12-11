@@ -161,7 +161,7 @@ Three-region depth doping profile of `HPK-Si-PiN`: `0–1 um` at the surface is 
 
 Drawn by `raser field HPK-Si-PiN`: the `plots/doping.png` in the field node.
 
-The two-dimensional field of `HEPHY-SiC-AC-LGAD` uses a lateral mesh spacing of $20\ \mu\text{m}$, equal to the RC node pitch. The doping varies with depth, and the top and bottom DC contacts span the full device width. For a standalone solve, `raser field HEPHY-SiC-AC-LGAD` reads the example's `field/config.json` and takes the default bias from the device file.
+The two-dimensional field of `HEPHY-SiC-AC-LGAD` uses a lateral mesh spacing of $20\ \mu\text{m}$, equal to the RC node pitch. The doping varies with depth, and the top and bottom DC contacts span the full device width. For a standalone solve, `raser field HEPHY-SiC-AC-LGAD` reads the example's `field/config.json` when `HEPHY-SiC-AC-LGAD` is not under `work/`, and takes the default bias from the device file.
 
 ### `deposit` Stage (`stages/deposit`, `core/deposit`)
 
