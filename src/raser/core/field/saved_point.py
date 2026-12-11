@@ -1,9 +1,10 @@
 """A bias point that a field solve has saved, taken up again."""
 
 import json
-import math
 import os
 import re
+import stat
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 import devsim
@@ -45,43 +46,85 @@ _BATCH_CPU_ENV_VARS = (
     "PBS_NP",
     "NSLOTS",
 )
+_POS_INT_RE = re.compile(r"^[0-9]+$")
 _CONDOR_CPU_RE = re.compile(
-    r"^\s*(?:CpusProvisioned|RequestCpus)\s*=\s*([0-9]+(?:\.[0-9]+)?)\s*$",
+    r"^\s*(?:CpusProvisioned|RequestCpus)\s*=\s*"
+    r"([+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)\s*$",
     re.IGNORECASE,
 )
+_MAX_JOB_AD_BYTES = 64 * 1024
 
 
-def _positive_int(text: str | None) -> int | None:
+def _positive_env_int(text: str | None) -> int | None:
     if not text:
         return None
+    stripped = text.strip()
+    if not _POS_INT_RE.fullmatch(stripped):
+        return None
+    value = int(stripped)
+    return value if value >= 1 else None
+
+
+def _condor_cpu_cap(text: str) -> int | None:
     try:
-        value = float(text.strip())
-    except ValueError:
+        value = Decimal(text)
+    except InvalidOperation:
         return None
-    if not math.isfinite(value) or value < 1.0:
+    if not value.is_finite() or value <= 0:
         return None
-    return int(value)
+    # A fractional positive CPU share still needs at least one thread; whole
+    # allocations truncate downward.
+    return max(1, int(value))
 
 
-def _batch_cpu_limit() -> int | None:
+def _read_regular_file_bounded(path: str, max_bytes: int) -> str | None:
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > max_bytes:
+            return None
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            chunk = os.read(fd, max_bytes - total + 1)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                return None
+            chunks.append(chunk)
+        return b"".join(chunks).decode("utf-8", errors="ignore")
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
+def _batch_cpu_limit(current_cap: int | None = None) -> int | None:
     """Smallest positive CPU cap advertised by batch environment variables or
     the HTCondor job ClassAd, if any."""
     caps: list[int] = []
     for var in _BATCH_CPU_ENV_VARS:
-        cap = _positive_int(os.environ.get(var))
+        cap = _positive_env_int(os.environ.get(var))
         if cap is not None:
             caps.append(cap)
+    known_min = min(caps) if caps else None
+    if current_cap is not None:
+        known_min = current_cap if known_min is None else min(known_min, current_cap)
     job_ad = os.environ.get("_CONDOR_JOB_AD")
-    if job_ad:
-        try:
-            for line in Path(job_ad).read_text(encoding="utf-8", errors="ignore").splitlines():
+    if job_ad and (known_min is None or known_min > 1):
+        content = _read_regular_file_bounded(job_ad, _MAX_JOB_AD_BYTES)
+        if content is not None:
+            for line in content.splitlines():
                 match = _CONDOR_CPU_RE.match(line)
                 if match:
-                    cap = _positive_int(match.group(1))
+                    cap = _condor_cpu_cap(match.group(1))
                     if cap is not None:
                         caps.append(cap)
-        except OSError:
-            pass
     return min(caps) if caps else None
 
 
@@ -96,7 +139,7 @@ def assembly_threads() -> int:
             cpus = 0
     if cpus < 1:
         cpus = os.cpu_count() or 1
-    batch_cap = _batch_cpu_limit()
+    batch_cap = _batch_cpu_limit(current_cap=cpus)
     if batch_cap is not None:
         cpus = min(cpus, batch_cap)
     return max(1, min(ASSEMBLY_THREADS, cpus))
