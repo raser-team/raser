@@ -2,6 +2,7 @@
 
 import dataclasses
 import math
+from pathlib import Path
 
 import pytest
 
@@ -140,6 +141,21 @@ def test_gdml_import_preserves_macro_viewpoint_and_zoom():
         "/vis/viewer/set/background 1 1 1",
         f"/vis/viewer/set/lineSegmentsPerCircle {LINE_SEGMENTS_PER_CIRCLE}",
     ]
+
+
+def test_vis_pcb_macro_is_found_without_bench_component_roots(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from raser.supports import paths as raser_paths
+
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
+    monkeypatch.delenv("RASER_COMPONENT_PATH", raising=False)
+    macro = raser_paths.component_path("g4macro", "vis_pcb.mac")
+    assert macro == raser_paths.DEFAULT_COMPONENT_ROOT / "g4macro" / "vis_pcb.mac"
+    assert macro.is_file()
+    assert not (
+        raser_paths.app_component_root("raser_bench/signal") / "g4macro" / "vis_pcb.mac"
+    ).exists()
 
 
 def test_zero_radius_falls_back_to_min_zoom_and_invalid_parameters_are_refused():
