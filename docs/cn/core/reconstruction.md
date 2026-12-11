@@ -233,13 +233,12 @@ $$(x_p, y_p) = \bigl(x_0+(i_x+0.5)\,p_x,\ y_0+(i_y+0.5)\,p_y\bigr), \qquad (\bar
 
 器件的 `electrodes` 为 `"pixel"` 时，事件表用同名 `cluster_seed` 列记录二维团簇种子，并提供 `clusters`、`cluster_x`、`cluster_y` 与 `cluster_pixels` 四列，由 `pixel_cluster_columns(fired, weight, seed_threshold, p_x, p_y)` 给出：`fired` 是每个事例过阈像素的布尔数组，`weight` 是各像素用来找种子的量，形状都是 `(events, n_x, n_y)`；`seed_threshold` 是种子阈值：
 
-1. **取过阈像素与找种子的量**，有两种来源：
+1. **取过阈像素与找种子的量**：
    - `fired_from_table(table, n_x, n_y)`：`fired` 取事件表的 `above`，`weight` 取 `amplitude`（$\text{V}$），按 $k = i_x\,n_y + i_y$ 重排成 `(events, n_x, n_y)`，`seed_threshold` 取 `amplitude_threshold`；电极数不等于 $n_x n_y$ 时抛 `ValueError`。
-   - `fired_from_deposits(deposits, slot, device)`：选取指定槽位中位于器件与居中像素阵列内且 `pairs > 0` 的步，按 $(\lfloor(x-x_0)/p_x\rfloor,\lfloor(y-y_0)/p_y\rfloor)$ 归入像素。护边区域的步不计入，阵列最远边界上的步归入最后一格。每个像素的 `weight` 取这些步的电子-空穴对数之和，用于选种子；`seed_threshold` 取 `0`。数组保留每个记录事例的一行。
 2. **成簇与找种子**（`pixel_clusters(fired_event, weight_event, seed_threshold, p_x, p_y)`）：仅在 `fired_event` 为真且 `weight > 0` 的像素上按八邻域找连通分量，并保留至少有一个像素达到 `seed_threshold` 的分量；每个分量按式 (15) 给出 $(\bar{x}_c, \bar{y}_c, n_c)$，种子取分量里 `weight` 最大的像素（并列时取电极下标小的），按种子的电极下标 $k$ 升序排列。
 3. **写列**：`clusters` 为团簇数；恰有 `1` 个团簇时 `cluster_x`、`cluster_y`、`cluster_pixels`、`cluster_seed` 取这个团簇的 $\bar{x}_c$、$\bar{y}_c$、$n_c$ 与种子的电极下标 $k$，否则为 `NaN`、`NaN`、`0`、`-1`。单团簇事例按行读取种子电极的定时量，例如 `ToA[row, cluster_seed[row]]`。启用二维成簇的像素波形表（实验声明 `reconstruction.hits` 且取 `"signal"`）里，`cluster_seed` 被二维种子替换，`cluster_size`、`cluster_center` 仍是式 (13) 按电极下标的一维摘要，不随二维成簇改写：两个分开的团簇时 `cluster_center` 可落在两者之间。像素的团簇数、位置与大小读 `clusters`、`cluster_x`、`cluster_y`、`cluster_pixels`。
 
-`table_from_deposits(deposits, slot, device)` 从 `deposit.h5` 读取指定槽位的能量窗。每个事例在该槽位的沉积能量之和必须大于零，并且处于文件所给的上下限内（含边界）。通过判定的事例在有正对数的像素上成簇，团簇坐标按式 (15) 取成员像素中心的算术平均。输出为 `hits="deposit"` 的事件表，含 `event`、`selected`（`clusters > 0`）和五个团簇列。该槽位有合格事例时仍保留每个记录事例一行，窗外事例的团簇数为零。整份作业没有合格事例时写出保留七列的零行表。这两个沉积入口只接受独立像素器件，其他器件会引发 `ValueError`。
+`table_from_deposits(deposits, slot, device)` 从 `deposit.h5` 读取指定槽位的能量窗。每个事例在该槽位的沉积能量之和必须大于零，并且处于文件所给的上下限内（含边界）。通过判定的事例取该槽位中位于器件与居中像素阵列内且 `pairs > 0` 的步，按 $(\lfloor(x-x_0)/p_x\rfloor,\lfloor(y-y_0)/p_y\rfloor)$ 归入像素，护边区域的步不计入，阵列最远边界上的步归入最后一格。每个像素的权重取这些步的电子-空穴对数之和，用于选种子，种子阈值为 `0`。有权重的像素成簇，团簇坐标按式 (15) 取成员像素中心的算术平均。输出为 `hits="deposit"` 的事件表，含 `event`、`selected`（`clusters > 0`）和五个团簇列。该槽位有合格事例时仍保留每个记录事例一行，窗外事例的团簇数为零。整份作业没有合格事例时写出保留七列的零行表。这个沉积入口只接受独立像素器件，其他器件会引发 `ValueError`。
 
 `table_from_charges(currents, device, threshold, seed_threshold)` 用电流文件里各电极的净电荷 $Q_k$（$\text{C}$）成簇。事例的符号 $s=\operatorname{sign}(\sum_k Q_k)$，像素权重 $w_k = sQ_k$，$w_k \ge$ `threshold` 的像素过阈，团簇须含 $w_k \ge$ `seed_threshold` 的像素；总净电荷为 `0` 的事例没有过阈像素。求和用 `math.fsum`，近零净电荷的符号不随像素顺序变；净电荷非有限（`NaN`、`inf`）时抛出 `ValueError`，报出事例号与电极名。阈值须有限、`threshold > 0`、`seed_threshold >= threshold`，电极数须等于 $n_x n_y$，否则抛出 `ValueError`；只接受独立像素器件。输出 `hits="charge"` 的事件表，每个事例一行，含 `event`、`selected`、五个团簇列和形状为 `(events, electrodes)` 的 `charge`（$\text{C}$），`electrodes` 取电流文件的电极名，两个阈值写进 `charge_threshold` 与 `seed_charge_threshold`。
 
@@ -248,7 +247,7 @@ $$(x_p, y_p) = \bigl(x_0+(i_x+0.5)\,p_x,\ y_0+(i_y+0.5)\,p_y\bigr), \qquad (\bar
 ### 模块与函数分工
 
 - `event.py`：实现单电极脉冲基线扣除、阈值过零线性插值、恒比定时、时间重心计算以及单事例独立重建类。`net_pulse` 计算并扣除脉冲前 $N_{\text{base}}$ 点基线、给出基线噪声；`get_amplitude`、`crossing`、`get_ToA`、`get_ToT`、`get_CFD50`、`get_CoG` 与 `get_charge` 提取单条正向波形的特征量；`InputWaveform` 配合 `get_conjoined_time`、`get_total_amp`、`get_gravity_center_and_cluster_size` 与 `remove_none` 汇总单事例多条形通道特征。
-- `pixel_clusters.py`：实现像素器件的二维成簇。`pixel_clusters` 按八邻域成簇；`fired_from_table`、`fired_from_deposits` 给出过阈像素；`pixel_cluster_columns` 给出事件表的五列；`table_from_deposits` 由沉积文件、`table_from_charges` 由电流文件的净电荷直接给出事件表；`draw_hitmap` 按像素网格绘制独立像素器件单团簇的二维击中分布（线性坐标轴与线性色标）。
+- `pixel_clusters.py`：实现像素器件的二维成簇。`pixel_clusters` 按八邻域成簇；`fired_from_table` 给出过阈像素；`pixel_cluster_columns` 给出事件表的五列；`table_from_deposits` 由沉积文件、`table_from_charges` 由电流文件的净电荷直接给出事件表；`draw_hitmap` 按像素网格绘制独立像素器件单团簇的二维击中分布（线性坐标轴与线性色标）。
 - `event_table.py`：实现作业级多事例特征提取、跨电极成簇与 `reconstruction.h5` 文件读写。`lobe_area` 计算包含峰值的正向主瓣积分面积；`electrode_row` 汇总单电极的过阈判定与全部特征列；`cluster` 执行跨电极一维成簇并计算幅度加权中心；`chosen_edges` 解析并校验各电极触发边沿；`event_table` 将整个作业的 `Waveforms` 重建为 `EventTable`；`write_event_table` 与 `read_event_table` 负责 HDF5 事件表文件的一次性写出与读取。
 - `draw.py`（规划设计，现行代码尚未实现）：规划提供 `draw_features`，调用 `raser.supports.figures` 在数字波形的上升沿一段上标出基线、幅度、阈值线上的 `ToA` 与 `reconstruction.fractions` 各比例的 `CFD` 时刻，并存为 `.png` 与 `.pdf`。
 

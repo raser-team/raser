@@ -242,22 +242,6 @@ def _deposit_weights(
     return weights
 
 
-def fired_from_deposits(
-    deposits: Deposits, slot: str, device
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
-    """Recorded events, dense hit flags, positive pair sums, and seed threshold."""
-    _require_independent_pixels(device)
-    first_x, first_y = pixel_origin(device)
-    events = np.array([record.event for record in deposits.events], dtype="int64")
-    weight = np.zeros((len(events), device.x_ele_num, device.y_ele_num))
-    for row, record in enumerate(deposits.events):
-        for (x, y), pairs in _deposit_weights(
-            record, slot, device, first_x, first_y
-        ).items():
-            weight[row, x, y] = pairs
-    return events, weight > 0, weight, 0.0
-
-
 def table_from_deposits(deposits: Deposits, slot: str, device) -> EventTable:
     """Cluster events in the saved slot energy window.
 

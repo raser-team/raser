@@ -16,7 +16,6 @@ from raser.core.reconstruction.event_table import (
 from raser.core.reconstruction.pixel_clusters import (
     CLUSTER_COLUMNS,
     draw_hitmap,
-    fired_from_deposits,
     fired_from_table,
     pixel_cluster_columns,
     pixel_clusters,
@@ -185,9 +184,7 @@ def test_electrode_four_of_a_2_by_3_array_is_pixel_one_one() -> None:
         fired_from_table(table, 2, 2)
 
 
-def test_step_at_30_80_lies_in_pixel_one_one_and_only_steps_of_the_slot_with_pairs_count() -> (
-    None
-):
+def test_only_steps_of_the_slot_with_pairs_inside_the_array_make_clusters() -> None:
     deposits = Deposits(
         2,
         {},
@@ -209,16 +206,14 @@ def test_step_at_30_80_lies_in_pixel_one_one_and_only_steps_of_the_slot_with_pai
         ],
     )
 
-    events, fired, weight, seed_threshold = fired_from_deposits(deposits, "a", DEVICE)
+    table = table_from_deposits(deposits, "a", DEVICE)
 
-    assert events.tolist() == [7, 9]
-    assert events.dtype == np.int64
-    assert np.argwhere(fired[0]).tolist() == [[1, 1], [3, 1]]
-    assert weight[0, 1, 1] == pytest.approx(150.0, abs=1e-9)
-    assert weight[0, 3, 1] == 7.0
-    assert weight[0].sum() == 157.0
-    assert not fired[1].any()
-    assert seed_threshold == 0.0
+    assert table.columns["event"].tolist() == [7, 9]
+    assert table.columns["event"].dtype == np.int64
+    # Pixels (1, 1) and (3, 1): the other slot, the step without pairs and the
+    # step outside the device would each add a cluster.
+    assert table.columns["clusters"].tolist() == [2, 0]
+    assert table.columns["selected"].tolist() == [True, False]
 
 
 def test_deposit_table_clusters_only_events_inside_the_saved_slot_window(tmp_path) -> None:
@@ -324,16 +319,10 @@ def test_centered_deposits_cluster_with_only_positive_pairs_and_include_far_edge
     )
 
     origin = pixel_origin(GUARDED_DEVICE)
-    events, fired, weight, threshold = fired_from_deposits(
-        deposits, "a", GUARDED_DEVICE
-    )
     table = table_from_deposits(deposits, "a", GUARDED_DEVICE)
-    dense_columns = pixel_cluster_columns(fired, weight, threshold, 10.0, 20.0, *origin)
 
     assert origin == (5.0, 10.0)
-    assert events.tolist() == [10, 11, 12, 13, 14]
-    assert weight[0, fired[0]].tolist() == [7.0, 7.0]
-    assert table.columns["event"].tolist() == events.tolist()
+    assert table.columns["event"].tolist() == [10, 11, 12, 13, 14]
     assert table.columns["selected"].tolist() == [True, True, False, False, True]
     assert table.columns["clusters"].tolist() == [1, 1, 0, 0, 1]
     assert table.columns["cluster_pixels"].tolist() == [2, 1, 0, 0, 2]
@@ -344,8 +333,6 @@ def test_centered_deposits_cluster_with_only_positive_pairs_and_include_far_edge
     np.testing.assert_array_equal(
         table.columns["cluster_y"], [50, 60, np.nan, np.nan, 50]
     )
-    for name, values in dense_columns.items():
-        np.testing.assert_array_equal(table.columns[name], values)
 
 
 @pytest.mark.parametrize("has_other_slot", [False, True])
@@ -409,9 +396,8 @@ def test_legacy_waveform_table_with_clusters_keeps_signal_source(tmp_path) -> No
 def test_deposit_clustering_requires_independent_pixels(is_pixel, device_dict) -> None:
     device = SimpleNamespace(is_pixel=is_pixel, device_dict=device_dict)
     deposits = Deposits(0, {}, "any", None, [])
-    for build in (table_from_deposits, fired_from_deposits):
-        with pytest.raises(ValueError, match="requires independent readout pixels"):
-            build(deposits, "a", device)
+    with pytest.raises(ValueError, match="requires independent readout pixels"):
+        table_from_deposits(deposits, "a", device)
 
 
 @pytest.mark.root
