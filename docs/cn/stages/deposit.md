@@ -130,7 +130,7 @@ raser dep work/my-PiN/signal -g4_vis --g4-vis-driver TSG_OFFSCREEN
      ValueError: events_per_job (<events>) and generated_per_job (<generated>): a job records a number of events or generates one, so exactly one of them is set
      ```
      原因是单个作业只能指定目标记录事例数或指定生成事例数之一（例如手动修改了 `config.json` 的 `deposit` 段导致两者同时为空或同时非空）；在配置或命令中仅设置其一即可。
-   - 读取 `limit = int(kwargs["generated_limit"])`。这个键必须写数，写 `null` 时主命令在任何作业开始前报 `config.json has no deposit.generated_limit`。
+   - 校验 `events`、`generated` 与 `kwargs["generated_limit"]` 均为非布尔正整数（拒绝布尔值、`float` 如 `2.5` 或 `2.0`、以及字符串如 `"2"`），并取 `limit = int(kwargs["generated_limit"])`。`deposit.generated_limit` 写 `null` 时主命令在任何作业开始前报 `config.json has no deposit.generated_limit`。
 3. **分流 `-g4_vis` 可视化模式**：
    - 若 `kwargs.get("g4_vis")` 为真：
      - 取驱动名 `driver = kwargs["g4_vis_driver"]`，令 `picture = None`。
@@ -220,6 +220,12 @@ raser dep work/my-PiN/signal -g4_vis --g4-vis-driver TSG_OFFSCREEN
     ValueError: events_per_job (<events>) and generated_per_job (<generated>): a job records a number of events or generates one, so exactly one of them is set
     ```
     需在配置或命令中仅设置其中一个。
+  - 取值不是非布尔整数（如布尔值、浮点数 `2.5` 或 `2.0`、字符串 `"2"`）：
+    ```text
+    ValueError: the recorded events asked for must be an integer, not <value>
+    ValueError: the generated events asked for must be an integer, not <value>
+    ```
+    与库内其余整数设置一致，只接受非布尔正整数（不接受浮点数与数字字符串）。
   - 取值小于 `1`：
     ```text
     ValueError: the recorded events asked for are <number>: at least 1
@@ -232,8 +238,9 @@ raser dep work/my-PiN/signal -g4_vis --g4-vis-driver TSG_OFFSCREEN
     RuntimeError: <recorded> of the <events> events asked for were recorded when the limit of <generated> generated events was reached: <ratio> of the generated events are recorded. Ask for fewer events, or raise generated_limit
     ```
     原因是记录率过低（如放射源立体角小、器件薄、能量窗过窄或记录条件苛刻）；可减小 `deposit.events_per_job`、放宽 `deposit.edep_min`/`deposit.edep_max`（或各槽位能量窗）、放宽 `deposit.require` / `deposit.coincidence_window_ns` 或调大 `deposit.generated_limit`。
-  - 取值小于 `1`：
+  - 取值不是非布尔整数或小于 `1`：
     ```text
+    ValueError: the generated_limit asked for must be an integer, not <value>
     ValueError: the generated_limit asked for are <number>: at least 1
     ```
     将 `deposit.generated_limit` 改为不小于 `1` 的正整数即可。

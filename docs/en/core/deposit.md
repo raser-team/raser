@@ -368,7 +368,7 @@ A negative or nonfinite pair count raises `ValueError`. The file omits groups wi
 
 - `simulate_deposits.py`: stage entry points `simulate_deposits` and `write_simulated_deposits`, default setup `DEVICE_ALONE`, configuration builder `g4_configuration`, source placement, world sizing `world_half_side`, generated fraction `generated_fraction` (plus planned emission probability `emission_probability` and block-by-block generation and reading of emission distribution assets, not yet implemented in the current code), and the built-in observers `WatchedEnergy` and `PrimaryStart` for experiment scripts (not called by the command-line workflow; kept for direct use via `observers=` in experiment scripts and tests).
 - `source_pose.py`: source placement (`at`/`towards`) parsing and source local frame `axis_and_plane`, `source_basis`.
-- `generation.py`: event-count validation `asked`, generation loop `generation`, and insufficient-event error `too_few`.
+- `generation.py`: event-count validation `asked` (requiring positive non-boolean integers for `events`, `generated`, and `generated_limit`, rejecting booleans, floats such as `2.5`/`2.0`, and strings such as `"2"`), generation loop `generation`, and insufficient-event error `too_few`.
 - `mip_track.py`: toy MIP tracks and segmentation `mip_deposits`.
 - `ionization.py`: `PAIR_ENERGY_EV`, `pair_energy_ev`, `FANO_FACTOR`, and `ionized_pairs`.
 - `deposits.py`: data structures `EventDeposits` and `Deposits`, along with `deposits_of_steps`, `joined`, `write_deposits`, and `read_deposits`.

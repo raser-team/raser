@@ -211,6 +211,15 @@ def test_tracks_are_generated_until_enough_are_recorded() -> None:
     ):
         with pytest.raises(ValueError, match="at least 1"):
             _mip(_device("Si"), source, max_step=50.0, **counts)
+    for bad in (2.5, 2.0, "2", True, False):
+        bad_cases: tuple[dict[str, object], ...] = (
+            {"events": bad},
+            {"events": None, "generated": bad},
+            {"events": 1, "generated_limit": bad},
+        )
+        for bad_counts in bad_cases:
+            with pytest.raises(ValueError, match="must be an integer"):
+                _mip(_device("Si"), source, max_step=50.0, **bad_counts)
 
 
 def _column(**slots):
