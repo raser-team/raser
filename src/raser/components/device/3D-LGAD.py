@@ -10,6 +10,7 @@ import gmsh
 FINE = 0.1  # cell size on the column, the shell and the tip [um]
 COARSE = 4.0  # cell size far from them [um]
 GRADING = 5.0  # distance over which the size grows from FINE to COARSE [um]
+RIM = 0.05  # chord on the front rim of the column [um]
 
 
 def write(device: dict, output: Path) -> None:
@@ -62,6 +63,11 @@ def write(device: dict, output: Path) -> None:
                 center.append(tag)
             elif low > bottom - 1e-6 or (high < 1e-6 and reach > half - 1e-6):
                 trench.append(tag)
+        for _, tag in model.getEntities(1):  # the front rim of the column
+            *_, high, y1, z1 = model.getBoundingBox(1, tag)
+            if high < 1e-6 and abs(max(y1, z1) - half - radius) < 1e-6:
+                segments = math.ceil(occ.getMass(1, tag) / RIM)
+                model.mesh.setTransfiniteCurve(tag, segments + 1)
         model.addPhysicalGroup(2, center, name="center")
         model.addPhysicalGroup(2, trench, name="trench")
 

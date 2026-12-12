@@ -72,7 +72,7 @@ def test_center_stays_on_the_column(mesh: dict) -> None:
 
 def test_center_covers_the_disk(mesh: dict) -> None:
     faces = mesh["points"][mesh["contacts"]["center"]]
-    assert 0.95 < _area(faces) / (np.pi * 0.25**2) <= 1
+    assert 0.98 < _area(faces) / (np.pi * 0.25**2) <= 1
 
 
 def test_trench_covers_the_front_ring_and_back(mesh: dict) -> None:
