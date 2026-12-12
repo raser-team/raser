@@ -195,6 +195,7 @@ def _create_region_models(device, region, material, ef, mobility, cfg, interface
     devsim.equation(
         device=device, region=region, name="ElectronContinuityEquation",
         variable_name="HEMT_Fn", node_model="ElectronGeneration",
+        # Low channel density near pinch-off weakens the constraint on HEMT_Fn.
         edge_model="ElectronCurrent", variable_update="log_damp",
     )
 

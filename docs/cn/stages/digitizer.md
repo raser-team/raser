@@ -25,9 +25,15 @@ raser digi
 
 改的是 `digitizer` 用到的设置，所以得到新的 `digitizer` 节点；`readout` 及更早的节点指纹不变，照常复用。`digitizer` 段是分析参数，不展开扫描（其中的列表仍是参数自身值，不是扫描）；在 `config.json` 中改写一个值并带上同一个 `--seed` 重跑，已经测到的事例复用，只重做 `digitizer` 及之后的环节（见[实验、扫描点与种子](../lifecycle/experiments.md)）。
 
+### 按槽位设置满量程
+
+在多位置实验中，`digitizer.full_scale_V` 是各槽位共用的满量程。要覆盖某个槽位，在 `config.json` 的 `digitizer` 段填写 `"<槽位>.full_scale_V"`。例如 `pimg` 的 `"tracker.full_scale_V": 0.08` 作用于 `tracker` 的所有跟踪层中运行数字化的位置。键中的名称取自实验的器件槽位表，如 `tracker`。各槽位共用 `offset_V`。各位置的数字化切片在量化和计算节点指纹时读取所属槽位的覆盖值。
+
+多位置实验中，参与数字化的槽位若与 `digitizer` 段名或其中的通用键同名，建立工作流时报错并指出有冲突的键名。
+
 ### 量程留空
 
-`digitizer.full_scale_V` 和 `digitizer.offset_V` 都写 `null` 时，命令行流水线按作业调用 `digitized`，由本节点（一个作业、一个位置）全部事例的采样值定一次量程，同一扫描点的每个作业各定自己的 `lsb_V` 和 `offset_V`；若直接调用本模块的点级入口 `digitized_point`（或 `resolve_point_range`），则由同一扫描点全部作业的全部事例定一次共享量程，各作业写同一组 `lsb_V` 和 `offset_V`（点级入口尚未接入命令行单作业调度）。先按主循环同样的参数和种子把每个带电极的事例采样一遍，取每个事例各电极上的最大值 $M_i$ 和最小值 $m_i$。用 Tukey 远栅栏挡掉离群的几个事例，$M$、$m$ 为各事例的 $M_i$、$m_i$ 的集合，分位数取 `np.percentile(..., [25, 75])`：
+多位置实验中某个槽位写了 `digitizer.<槽位>.full_scale_V` 时，该槽位下的位置按它量化，量程不留空。`digitizer.full_scale_V` 和 `digitizer.offset_V` 都写 `null` 时，命令行流水线按作业调用 `digitized`，由本节点（一个作业、一个位置）全部事例的采样值定一次量程，同一扫描点的每个作业各定自己的 `lsb_V` 和 `offset_V`；若直接调用本模块的点级入口 `digitized_point`（或 `resolve_point_range`），则由同一扫描点全部作业的全部事例定一次共享量程，各作业写同一组 `lsb_V` 和 `offset_V`（点级入口尚未接入命令行单作业调度）。先按主循环同样的参数和种子把每个带电极的事例采样一遍，取每个事例各电极上的最大值 $M_i$ 和最小值 $m_i$。用 Tukey 远栅栏挡掉离群的几个事例，$M$、$m$ 为各事例的 $M_i$、$m_i$ 的集合，分位数取 `np.percentile(..., [25, 75])`：
 
 $$Q_1, Q_3 = \operatorname{percentile}(M, [25, 75]),\qquad \text{upper} = \max\{M_i : M_i \le Q_3 + 3(Q_3 - Q_1)\}$$
 
@@ -54,7 +60,7 @@ $$Q_1', Q_3' = \operatorname{percentile}(m, [25, 75]),\qquad \text{lower} = \min
 1. **读入**：读 `readout` 节点的波形文件、`digitizer` 段的设置（采样率、量程和量程中心也在这里），以及 `digitizer.device` 指定的数字化器组件。组件按名字查找：project 文件夹里自己的组件优先，找不到再到组件库找。
 2. **分组与相位**：一台设备的所有通道共用一个采样时钟。`readout.h5` 属性 `electrodes` 里的通道数多于组件的 `channels` 时，按 `electrodes` 的顺序每 `channels` 个分为一组，每组一台同型号设备，各台的时钟相位各自抽取。
 3. **带宽与采样**：按组件的 `response`（`"brickwall"` 或 `"none"`）限带宽，在采样时刻 $t_k = t_0 + \varphi + k\,T_s + \delta_k$ 按带限插值取电压（$\text{V}$）：$t_0$ 为 `readout.h5` 里该事例的 `t0`（$\text{s}$），$T_s = 10^{-9}/$`digitizer.sampling_rate_GSps`（$\text{s}$），$\varphi$ 在 $[0, T_s)$ 上均匀分布，$\delta_k$ 是均方根为 `aperture_jitter_ps`（$\text{ps}$）的高斯孔径抖动。每个电极取 $\lfloor n_{\text{bin}}\,\Delta t / T_s \rfloor$ 个点（$n_{\text{bin}}$、$\Delta t$ 为该事例 `readout` 波形的箱数和箱宽）。式子见[数字化器（`core/digitizer`）](../core/digitizer.md)。
-4. **量化**：$\text{LSB} = $`digitizer.full_scale_V`$/2^N$（$\text{V}$），$N$ 为组件的 `bits`；码 $= \lfloor(V - $`digitizer.offset_V`$)/\text{LSB}\rfloor + 2^{N-1}$，截到 $[0,\ 2^N - 1]$。每个电极被截的点数逐个记下。
+4. **量化**：$\text{LSB} = $`digitizer.full_scale_V`$/2^N$（$\text{V}$，多位置实验中取该位置所属槽位的 `digitizer.<槽位>.full_scale_V`），$N$ 为组件的 `bits`；码 $= \lfloor(V - $`digitizer.offset_V`$)/\text{LSB}\rfloor + 2^{N-1}$，截到 $[0,\ 2^N - 1]$。每个电极被截的点数逐个记下。
 5. **纯噪声道**：该事例列为纯噪声的道按其噪声谱资产抽出采样点上的噪声，再量化；点数和时钟相位与同一事例的其他道相同。多位置实验里，某槽位在 `deposit` 记录的某个事例未命中时，该槽位的全部电极均列为纯噪声道，点数、时钟相位与同一事例其他槽位相同。
 6. **写出**：把数字波形文件 `digitizer.h5` 和本环节的图写进 `digitizer` 节点（多位置实验里每个位置的 `digitizer.<位置>.h5` 含 `deposit` 记录的全部事例，未命中的事例其电极标 `noise_only`）。图有两种：前 `digitizer.plots` 个存了波形的事例各一张 `samples_<事例号>`（带宽滤波后的模拟波形叠上数字化后的样点），以及真实数字化器每个节点一张 `codes`（码的直方图；理想数字化器没有码，只画 `samples_<事例号>`）；`digitizer.plots` 为 `0` 时都不画。
 
@@ -68,20 +74,21 @@ $$Q_1', Q_3' = \operatorname{percentile}(m, [25, 75]),\qquad \text{lower} = \min
 
 ## 软件实现
 
-- `src/raser/stages/digitizer.py`：本环节的模块，读入 `readout` 节点的波形、`digitizer` 段和组件，按上面的流程调用 `core/digitizer` 的采样与量化，写出数字波形文件和图。函数 `digitized(kwargs, position=None)`：设备名取 `device`，采样率、满量程和量程中心分别取 `sampling_rate_GSps`、`full_scale_V` 和 `offset_V`，画图的事例数取 `plots`，种子取 `seed`，组件内容由 lifecycle 交来（已并入 `config.json` 中 `digitizer.device.<键>` 的覆盖）。`digitizer.plots` 缺失或写 `null` 时，主命令在作业开始前报出完整地址；`digitizer.sampling_rate_GSps` 属于可空设置，在选定真实数字化器组件并构建设置时要求为正数（理想示波器允许为 `null` 以原样透传读出时间箱）；`digitizer.device` 没给或写 `null` 时，主命令同样先报 `config.json has no digitizer.device: it names the digitizer of the experiment`。多位置实验里一个位置一片；上游在这个位置没留下 `readout.<位置>.h5` 时，本片不写文件，记 0 个事例。纯噪声道的列表暂不接：现在每个事例都没有纯噪声道。
+- `src/raser/stages/digitizer.py`：本环节的模块，读入 `readout` 节点的波形、`digitizer` 段和组件，按上面的流程调用 `core/digitizer` 的采样与量化，写出数字波形文件和图。函数 `digitized(kwargs, position=None, *, slot=None)` 的设备名取自 `device`，采样率和量程中心分别取自 `sampling_rate_GSps` 和 `offset_V`，满量程取自 `slot` 指定的覆盖值或共用的 `full_scale_V`，画图的事例数取 `plots`，种子取 `seed`，组件内容由 lifecycle 交来（已并入 `config.json` 中 `digitizer.device.<键>` 的覆盖）。`digitizer.plots` 缺失或写 `null` 时，主命令在作业开始前报出完整地址；`digitizer.sampling_rate_GSps` 属于可空设置，在选定真实数字化器组件并构建设置时要求为正数（理想示波器允许为 `null` 以原样透传读出时间箱）；`digitizer.device` 没给或写 `null` 时，主命令同样先报 `config.json has no digitizer.device: it names the digitizer of the experiment`。多位置实验里一个位置一片；上游在这个位置没留下 `readout.<位置>.h5` 时，本片不写文件，记 0 个事例。纯噪声道的列表暂不接：现在每个事例都没有纯噪声道。
 - `src/raser/core/digitizer/`：带宽、采样与量化的计算，见[数字化器（`core/digitizer`）](../core/digitizer.md)。
 
 ## 接口
 
 ### 设置
 
-`config.json` 的 `digitizer` 段有五个键：槽位 `device`、`sampling_rate_GSps`、`full_scale_V`、`offset_V` 和 `plots`。“示例里的值”是 `examples/HPK-Si-PiN/signal/config.json` 写的值；未填写的量程键按 `null` 处理，理想示波器下 `sampling_rate_GSps` 也可省略（按 `null` 原样透传）。其他必填键缺失时，错误会指出缺失的“段.键”。
+`config.json` 的 `digitizer` 段有五个通用键。多位置实验还可填写各槽位的满量程覆盖值。“示例里的值”是 `examples/HPK-Si-PiN/signal/config.json` 写的值。未填写的槽位满量程继承共用值，未填写的共用量程键按 `null` 处理。对每个槽位，最终的满量程和共用的量程中心同时为 `null` 时，按上面的规则从波形定量程。理想示波器下 `sampling_rate_GSps` 也可省略（按 `null` 原样透传）。其他必填键缺失时，错误会指出缺失的“段.键”。
 
 | 段.键 | 示例里的值 | 省略时 | 单位 | 含义 |
 | --- | --- | --- | --- | --- |
 | `digitizer.device` | `"MXR608A"` | 必填 | 无 | 选用的数字化器组件名，对应 `components/digitizer/<组件名>.json`；也可写成带 `name` 的对象，其余键覆盖组件文件里的同名键 |
 | `digitizer.sampling_rate_GSps` | `16` | 真实组件必填，`ideal` 取 `null` | $\text{GS/s}$ | 采样率；真实组件必填且不超过组件的 `max_sampling_rate_GSps`，理想示波器可省略或写 `null`（原样透传） |
-| `digitizer.full_scale_V` | `0.04` | `null` | $\text{V}$ | 作业级满量程，可为 `null` |
+| `digitizer.full_scale_V` | `0.04` | `null` | $\text{V}$ | 各槽位共用的满量程，可为 `null` |
+| `digitizer.<槽位>.full_scale_V` | — | 继承共用值 | $\text{V}$ | 多位置实验中该器件槽位下所有数字化位置的满量程，可为 `null` |
 | `digitizer.offset_V` | `-0.01` | `null` | $\text{V}$ | 作业级量程中心，可为 `null` |
 | `digitizer.plots` | `100`（`timeres`、`bmos`、`cflm` 示例为 `0`） | 必填 | 事例（个） | 每个作业画 `samples_<事例号>` 的事例数上限 |
 
