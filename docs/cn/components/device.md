@@ -228,9 +228,9 @@ flowchart LR
 
 运行器件文件旁的 `3D-LGAD.py` 生成 `3D-LGAD.msh`，再运行 `raser field 3D-LGAD -bias 57 -iv`。网格不随库提供。脚本默认写入同一目录，`--output <路径>` 可另选文件。脚本只支持方形像素，从 JSON 顶层读取 `l_x`、`l_y`、`l_z`、`column_width_um`（柱直径）、`column_depth_um`、`column_diffusion_um`（壳厚）、`trench_width_um` 和 `trench_depth_um`。几何尺寸放不下时脚本报 `ValueError`。修改尺寸时须同步修改 `doping` 里的坐标、半径和深度，脚本不检查表达式。
 
-Gmsh 在 45° 扇区内用圆弧界定柱面与扩散壳。柱外以 0.1 µm 的径向间距布置同心环，最外一圈半径为 0.95 µm。脚本用 Frontal-Delaunay 三角形连接圆环和半边长 1.5 µm 的正方形，在外侧用矩形分区过渡到方槽，再镜像复制扇区。沿深度分层拉伸横截面，在柱底附近加密，每个三棱柱分为三个四面体。柱身和壳侧面贴合圆周，末端球面按分层节点的掺杂近似。Gmsh 2.2 的坐标依次为深度、像素 x、像素 y（cm）。外延层和衬底连同电极都属于 `bulk`，掺杂区共用硅节点。柱内优先，柱外先判断球内的 `Si_ColShell_Tip`，再判断球外的 `Si_ColShell_Side`。节点恰好位于边界时计入内侧，施主表达式将两个半径分别增加 0.0001 µm，以避免舍入误差。
+Gmsh 的 OCC 内核用一次 `occ.fragment` 把四个实体嵌入 $35 \times 35 \times 35\ \mu\text{m}$ 的像素块：深 $30\ \mu\text{m}$、四边各让出半个槽宽的外延块，半径 $0.25\ \mu\text{m}$、长 $25\ \mu\text{m}$ 的中心柱，半径 $0.75\ \mu\text{m}$、长 $24.75\ \mu\text{m}$ 的壳柱，以及球心在深 $24.75\ \mu\text{m}$ 的轴上、半径 $0.75\ \mu\text{m}$ 的球。柱面、柱端、壳柱面和球面都成为网格内的界面，壳底的球冠因此贴体。离这些面 $0.1\ \mu\text{m}$ 以内的单元尺寸为 $0.1\ \mu\text{m}$，到 $5\ \mu\text{m}$ 处线性增大到 $4\ \mu\text{m}$（`Distance` 与 `Threshold` 场）。三维剖分用 Delaunay（`Mesh.Algorithm3D = 1`），再做一次 `Mesh.Optimize`。Gmsh 2.2 的坐标依次为深度、像素 x、像素 y（cm）。外延层和衬底连同电极都属于 `bulk`，掺杂区共用硅节点。柱内优先，柱外先判断球内的 `Si_ColShell_Tip`，再判断球外的 `Si_ColShell_Side`。节点恰好位于边界时计入内侧，施主表达式将两个半径分别增加 0.0001 µm，以避免舍入误差。
 
-`center` 只含正面中心柱内的三角形，三个顶点都在半径 $0.25\ \mu\text{m}$ 的圆内或圆周上，32 条弦围成的接触面积占圆面积的 99.36%。`trench` 包括正面的方形槽环和深 $35\ \mu\text{m}$ 的整个背面。深槽接地，`center` 按 [场求解](../core/field.md) 的默认步进从 0 升至 +57 V。导入按 x、y、深度排列的 Sentaurus 外场时，应使用保留 `mesh.mesher = "sde"` 的独立器件文件。
+`center` 只含正面中心柱内的三角形，三个顶点都在半径 $0.25\ \mu\text{m}$ 的圆内或圆周上，圆周在加密尺寸 0.1 µm 下分成 16 段，接触面积占圆面积的 97.45%。`trench` 包括正面的方形槽环和深 $35\ \mu\text{m}$ 的整个背面。深槽接地，`center` 按 [场求解](../core/field.md) 的默认步进从 0 升至 +57 V。导入按 x、y、深度排列的 Sentaurus 外场时，应使用保留 `mesh.mesher = "sde"` 的独立器件文件。
 
 四面体的几何体积取顶点行列式绝对值的六分之一。DEVSIM 在斜边网格上的 `NodeVolume` 总和可能偏大，影响电荷积分。三维场的均匀重采样还会降低柱周峰场。峰场与单电子倍增对网格间距敏感，须用原始网格比较加密前后的结果。局部 `vanOverstraeten` 模型的击穿积分达到 1 时，该路径没有有限的稳态倍增。
 

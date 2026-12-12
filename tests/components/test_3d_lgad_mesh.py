@@ -10,10 +10,12 @@ import numpy as np
 import pytest
 
 from raser.core.device.build_device import Detector, device_file, device_json
+from raser.core.field.devsim_draw import field_strength_at_nodes
 
 pytestmark = pytest.mark.devsim
 NAME = "3D-LGAD"
 TOL = 1e-8  # um
+SPREAD = 0.04  # of the peak field between sectors
 
 
 @pytest.fixture(scope="module")
@@ -70,7 +72,7 @@ def test_center_stays_on_the_column(mesh: dict) -> None:
 
 def test_center_covers_the_disk(mesh: dict) -> None:
     faces = mesh["points"][mesh["contacts"]["center"]]
-    assert 0.98 < _area(faces) / (np.pi * 0.25**2) <= 1
+    assert 0.95 < _area(faces) / (np.pi * 0.25**2) <= 1
 
 
 def test_trench_covers_the_front_ring_and_back(mesh: dict) -> None:
@@ -143,21 +145,26 @@ def test_peak_field_around_the_column_at_57_volts(mesh: dict, tmp_path: Path) ->
         )
     finally:
         solver_section._empty_devsim()
-    _check_angular_peaks(mesh["points"], potential)
+    _check_angular_peaks(mesh["points"], mesh["cells"], potential)
 
 
-def _check_angular_peaks(points: np.ndarray, potential: np.ndarray) -> None:
-    # Native radial differences at mid-column. Compare all 32 directions,
-    # including each with its quarter-turn around the square pixel.
+def _check_angular_peaks(
+    points: np.ndarray, cells: np.ndarray, potential: np.ndarray
+) -> None:
+    # Mean node field in rings 0.05 um wide from 0.8 to 1.2 um round the
+    # middle of the column; the peak of that radial profile in each of eight
+    # sectors of 45 degrees.
     depth, x, y = points.T
     r = np.hypot(x - 17.5, y - 17.5)
-    angle = np.arctan2(y - 17.5, x - 17.5)
-    rings = []
-    for radius in np.arange(0.55, 0.96, 0.1):
-        take = (abs(r - radius) < TOL) & (abs(depth - 12) < TOL)
-        assert take.sum() == 32
-        rings.append(potential[take][np.argsort(angle[take])])
-    peak = np.max(abs(np.diff(rings, axis=0)) / 1e-5, axis=0)  # V/cm
+    field = field_strength_at_nodes(points / 1e4, cells, potential)  # V/cm
+    take = (depth > 5) & (depth < 20) & (r > 0.8) & (r < 1.2)
+    sector = np.floor(np.arctan2(y - 17.5, x - 17.5) / (np.pi / 4))
+    ring = np.floor((r - 0.8) / 0.05)
+    peak = np.array(
+        [
+            max(field[take & (sector == s) & (ring == k)].mean() for k in range(8))
+            for s in range(-4, 4)
+        ]
+    )
     assert peak.min() > 1e5
-    assert np.ptp(peak) / peak.mean() < 0.1
-    np.testing.assert_allclose(peak, np.roll(peak, 8), rtol=1e-4)
+    assert np.ptp(peak) / peak.mean() < SPREAD
