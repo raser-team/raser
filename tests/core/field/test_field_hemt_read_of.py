@@ -41,6 +41,17 @@ def _node_number(device_dict: dict) -> str:
     )
 
 
+def test_only_the_changed_generation_rate_invalidates_the_hemt_field() -> None:
+    device = device_json(DEVICE)
+    zero = {**device, "G_const": 0}
+    rates = {**device, "G_const": {"GaN": 1e12}}
+    read = solver_section.read_of(_kwargs(DEVICE, _files={"device": device}))["read"]
+    assert read["keys"]["G_const"] == {"AlGaN": 0, "GaN": 0}
+    assert changed(read, Detector(DEVICE, zero)) == []
+    assert changed(read, Detector(DEVICE, rates)) == ["G_const.GaN"]
+    assert _node_number(device) == _node_number(zero) != _node_number(rates)
+
+
 def test_a_different_al_mole_fraction_gives_a_different_node(
     tmp_path, monkeypatch
 ) -> None:
@@ -146,6 +157,7 @@ def test_the_hemt_solve_turns_its_contact_currents_into_the_transfer_curve(
 
     monkeypatch.chdir(tmp_path)
     device = copy.deepcopy(device_json(DEVICE))
+    device["G_const"] = {"GaN": 1e12}
     transport = device["hemt_physics"]["transport_v1"]
     # A short sweep: the solves themselves are stubbed out, the mesh, the material
     # parameters, the region models and the CSV/summary writers are real.
@@ -182,6 +194,11 @@ def test_the_hemt_solve_turns_its_contact_currents_into_the_transfer_curve(
     )
     try:
         summary = solver_section.main(kwargs)
+        for region, rate in (("GaN_buffer", 1e12), ("AlGaN_barrier", 0)):
+            source = devsim.get_node_model_values(
+                device=DEVICE, region=region, name="ElectronGeneration"
+            )
+            assert set(source) == {1.602176634e-19 * rate}
     finally:
         if DEVICE in devsim.get_device_list():
             devsim.delete_device(device=DEVICE)
