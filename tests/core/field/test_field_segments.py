@@ -1,4 +1,5 @@
 import pickle
+from itertools import product
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -9,12 +10,14 @@ from raser.core.current.cal_current import CalCurrent
 from raser.core.current.drift import Drifted, induced_charges
 from raser.core.device.geometry import OutsideSection, Placement
 from raser.core.field.devsim_field import DevsimField
+from raser.core.field.gradient import OutOfMeshError
 from raser.core.model.constants import ELEMENTARY_CHARGE_C
 
 
-def _field(tmp_path: Path, points, values, *, row=None) -> DevsimField:
+def _field(tmp_path: Path, points, values, axes=("x", "z"), *, row=None) -> DevsimField:
     field = object.__new__(DevsimField)
-    field.axes = ("x", "z")
+    field.axes = axes
+    field.interpolation_bins = None
     field.read_out_contact = []
     if row is not None:  # the keys of a row of equal electrodes
         field.read_out_contact = [{"name": "strip"}]
@@ -23,7 +26,9 @@ def _field(tmp_path: Path, points, values, *, row=None) -> DevsimField:
     path.write_bytes(
         pickle.dumps(
             dict(
-                points=np.array(points) * 1e-4, values=values, metadata={"dimension": 2}
+                points=np.array(points) * 1e-4,
+                values=values,
+                metadata={"dimension": len(axes)},
             )
         )
     )
@@ -47,6 +52,82 @@ def test_triangles_clip_a_segment_and_use_the_field_of_each_piece(
     assert reverse[::-1] == pytest.approx(segments)
 
 
+def test_interval_fields_at_a_knot_and_on_both_sides(tmp_path: Path) -> None:
+    field = _field(tmp_path, [2, 0, 1], [4, 0, 1], ("z",))
+    for start, end in [(-1, 3), (3, -1)]:
+        pieces = list(field.field_segments((0, 0, start), (0, 0, end)))
+        assert len(pieces) == 2
+        integral = sum(e[2] * (b - a) * (end - start) / 1e4 for a, b, e in pieces)
+        assert integral == pytest.approx(-4 if end > start else 4)
+        for a, b, e in pieces:
+            for fraction in (0.01, 0.5, 0.99):
+                z = start + (end - start) * (a + fraction * (b - a))
+                assert field.get_e_field(0, 0, z) == tuple(e)
+                assert e[2] == pytest.approx(-1e4 if z < 1 else -3e4)
+    for z, expected in [(0, -1e4), (1, -3e4), (2 + 1e-12, -3e4)]:
+        assert field.get_e_field(0, 0, z)[2] == pytest.approx(expected)
+    with pytest.raises(OutOfMeshError):
+        field.get_e_field(0, 0, 2 + 1e-10)
+
+
+def test_triangle_fields_up_to_the_shared_edge_and_hull(tmp_path: Path) -> None:
+    field = _field(tmp_path, [(0, 0), (0, 1), (-2, 0.5), (3, 0.5)], [0, 1, 2.5, 6.5])
+    for x, expected in [(-0.01, 1e4), (0.01, -2e4), (0.75, -2e4)]:
+        ((_, _, e),) = field.field_segments((x, 0, 0.49), (x, 0, 0.51))
+        assert field.get_e_field(x, 0, 0.5) == tuple(e)
+        assert e == pytest.approx((expected, 0, -1e4))
+    for x, z in [(0, 0), (0, 0.5), (0, 1), (-2, 0.5), (1.5, 0.75)]:
+        ex, ey, ez = field.get_e_field(x, 0, z)
+        assert min(abs(ex - 1e4), abs(ex + 2e4)) < 1e-10
+        assert (ey, ez) == pytest.approx((0, -1e4))
+    with pytest.raises(OutOfMeshError):
+        field.get_e_field(3.001, 0, 0.5)
+
+
+def test_rounded_hull_vertex_uses_the_adjacent_triangle(tmp_path: Path) -> None:
+    points = [(50, 60.001), (55, 55), (60, 50.001)]
+    field = _field(tmp_path, points, [x for x, _ in points])
+    assert field.get_e_field(55, 0, 55) == pytest.approx((-1e4, 0, 0), abs=1e-7)
+
+
+def test_nonplanar_rectangle_uses_the_original_diagonal(tmp_path: Path) -> None:
+    points = list(product((0, 1), repeat=2))
+    field = _field(tmp_path, points, [x * z for x, z in points])
+    # Approach both possible diagonals. Each short segment stays in its triangle.
+    for x, z in [(0.49, 0.5), (0.51, 0.5), (0.8, 0.2 + 0.01)]:
+        p = np.array([x, 0, z])
+        step = np.array([0.001, 0, 0.002])
+        ((_, _, e),) = field.field_segments(p - step, p + step)
+        assert field.get_e_field(*p) == tuple(e)
+        assert np.dot(e, 2 * step / 1e4) == pytest.approx(
+            field.get_potential(*(p - step)) - field.get_potential(*(p + step))
+        )
+        assert not np.allclose(e, (-1e4 * z, 0, -1e4 * x))
+
+
+def test_3d_point_field_uses_the_trilinear_potential(tmp_path: Path) -> None:
+    points = list(product((0, 1, 2), (0, 1), (0, 1)))
+    # Inside each box psi = interpolated(x^2) + xyz, coordinates in um.
+    field = _field(
+        tmp_path, points, [x * x + x * y * z for x, y, z in points], ("x", "y", "z")
+    )
+    for x in (0, 0.99, 1, 1.01, 2):
+        y, z = 0.3, 0.7
+        slope = 1 if x < 1 else 3
+        assert field.get_e_field(x, y, z) == pytest.approx(
+            -1e4 * np.array([slope + y * z, x * z, x * y])
+        )
+    start, end = np.array([0.43, 0.31, 0.75]), np.array([0.44, 0.32, 0.76])
+    ((_, _, e),) = field.field_segments(start, end)
+    assert not np.allclose(e, field.get_e_field(*((start + end) / 2)))
+    mesh = field._simplex_field.mesh
+    cell = mesh.find_simplex((start + end) / 2e4)
+    vertices = mesh.simplices[cell]
+    assert np.diff(mesh.points[vertices], axis=0) @ e == pytest.approx(
+        -np.diff(field.potential_values[vertices])
+    )
+
+
 def test_periodic_segment_keeps_each_side_of_a_pitch_boundary(tmp_path: Path) -> None:
     field = _field(
         tmp_path,
@@ -59,6 +140,8 @@ def test_periodic_segment_keeps_each_side_of_a_pitch_boundary(tmp_path: Path) ->
     assert np.array([(a, b, *e) for a, b, e in pieces]) == pytest.approx(
         np.array([[0, 0.5, -2e4, 0, 0], [0.5, 1, -1e4, 0, 0]])
     )
+    for x, piece in [(9.99, 0), (10.0, 1), (10.01, 1)]:
+        assert field.get_e_field(x, 0, 1) == tuple(pieces[piece][2])
 
 
 def test_point_and_segment_queries_read_through_one_placement(tmp_path: Path) -> None:

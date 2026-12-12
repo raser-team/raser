@@ -201,9 +201,13 @@ $$\text{ev} = \texttt{event\_seed}(\text{slice\_seed},\ \text{event}), \qquad \t
 4. **统计总对数并筛选空间位置**：将全部输入 `ionized_pairs` 之和记为 `pairs`。随后仅保留同时满足以下条件的沉积步 $(x, y, z, t)$：
    - 位于器件边界内：$0 \le x \le l_x$、$0 \le y \le l_y$、$0 \le z \le l_z$；
    - 位于居中电极阵列投影范围内（[器件模型](device.md#物理电极与输出)的 `electrode_under`）：对 $x$、$y$ 轴分别令首电极左边界 $u_{\text{first}} = (l_u - N_u p_u)/2$，计算电极索引 $i_u = \lfloor (u - u_{\text{first}})/p_u \rfloor$（最远边界 $u = u_{\text{first}} + N_u p_u$ 归入 $N_u - 1$），要求 $0 \le i_x < N_x$ 且 $0 \le i_y < N_y$。阵列投影外的护边沉积计入 `pairs`，但不启动漂移。
-5. **统计灵敏对数并启动漂移**：在通过筛选的沉积步中，将满足 `not my_f.get_conductive(x, y, z)` 的对数之和记为 `sensitive_pairs`。将通过筛选的各步分别以 `-n_pairs` 与 `+n_pairs` 构造电子与空穴团簇，先将全部电子团簇逐个完整漂移至停止，再将全部空穴团簇逐个完整漂移至停止（固定随机流抽取顺序）。
+5. **统计灵敏对数并启动漂移**：在通过筛选的沉积步（以及切分后的子段）中，将满足 `not my_f.get_conductive(x, y, z)` 的对数之和记为 `sensitive_pairs`。将通过筛选的各步分别以 `-n_pairs` 与 `+n_pairs` 构造电子与空穴团簇，先将全部电子团簇逐个完整漂移至停止，再将全部空穴团簇逐个完整漂移至停止（固定随机流抽取顺序）。
 
-对于横跨导电区与耗尽区边界的粒子步，模块另提供辅助函数 `split_at_conductor_edges(start, middle, pairs, conducts, spacing, tolerance)`：先还原步末点 $\mathbf{r}_{\text{end}} = 2\mathbf{r}_{\text{mid}} - \mathbf{r}_{\text{start}}$，以不大于 `spacing`（默认 `0.05` $\mu\text{m}$）的间距采样 `conducts(x, y, z)`，对导电状态发生跳变的相邻采样区间用二分法细化至长度 $\le$ `tolerance`（默认 `1e-4` $\mu\text{m}$），将整步切分为若干子段并按各段长度比例分配对数、置于子段中点。局限：厚度小于 `spacing` 的导电层可能未被采样命中而漏检。
+对于横跨导电区与耗尽区边界的粒子步，辅助函数 `split_at_conductor_edges(start, middle, pairs, conducts, spacing, tolerance)` 先还原步末点 $\mathbf{r}_{\text{end}} = 2\mathbf{r}_{\text{mid}} - \mathbf{r}_{\text{start}}$，以不大于 `spacing`（默认 `0.05` $\mu\text{m}$）的间距采样 `conducts(x, y, z)`，对导电状态发生跳变的相邻采样区间用二分法细化至长度 $\le$ `tolerance`（默认 `1e-4` $\mu\text{m}$），将整步切分为若干子段并按各段长度比例分配对数、置于子段中点。局限：厚度小于 `spacing` 的导电层可能未被采样命中而漏检。
+
+`CalCurrent` 接受可选关键字参数 `step_starts`：与 `track_position` 等长的列表，元素为每一步的起点 `(x, y, z)` [$\mu\text{m}$] 或 `None`。长度不一致时抛出 `ValueError`；元素为 `None` 的步保持原样，整步按其中点判断是否导电。提供了起点时，`CalCurrent` 在筛选与建簇之前对每一步调用 `split_at_conductor_edges(start, (x, y, z), n_pairs, my_f.get_conductive)`，每个子段沿用原步的产生时刻 $t$，分别做器件边界与电极阵列投影筛选，并按子段中点统计 `sensitive_pairs`；`pairs` 仍为输入总对数，各子段对数之和等于原步对数。起点与中点重合的零长步不切分，返回原来的单段并保留全部对数，不做除零运算。`write_induced_currents` 在事例同时带 `x_start`、`y_start`、`z_start` 时按步传 `list(zip(x_start, y_start, z_start))`；三列全无时传 `None`，只有一部分时抛出 `ValueError` 并写明缺哪一列，不静默退回按中点判断。激光沉积的起点与位置重合，零长步不切分；`CalCurrentLaser` 直接构造时不传 `step_starts`。
+
+`deposits_in(record, detector)` 只保留 `record.detector` 等于给定名的沉积步，并按保留索引一并保留可选列 `pairs`、`x_start`、`y_start`、`z_start`、`t_fwhm`、`track_id`、`parent_id`、`pdg`（原记录中为 `None` 的列仍为 `None`），不静默丢列。
 
 ### 单步推进与停止条件
 
@@ -226,7 +230,7 @@ $$\text{ev} = \texttt{event\_seed}(\text{slice\_seed},\ \text{event}), \qquad \t
    - 若 $u + \Delta u < 0$，更新 $f \leftarrow \min(f, -u / \Delta u)$；
    - 若 $u + \Delta u > L_u$，更新 $f \leftarrow \min(f, (L_u - u) / \Delta u)$。
 
-   若 $f > 0$，计算候选新时刻 $t_{\text{next}}$（当 $f = 1$ 且本步已截断至剩余时长时直接取 $t_{\text{stop}}$，否则取 $\min(t + f\,\Delta t_{\text{eff}},\, t_{\text{stop}})$）；仅当 $t_{\text{next}} > t$ 时更新 $\mathbf{r} \leftarrow \mathbf{r} + f\,\Delta\mathbf{r}$（原本在 $[0, L_u]$ 内的各轴同时夹回 $[0, L_u]$，避免穿出截断的浮点舍入落到器件边界之外）、$t \leftarrow t_{\text{next}}$ 并将 $(\mathbf{r}, t)$ 追加到轨迹 `path`，避免因浮点舍入追加非严格递增时间戳（若 $f = 1$ 且 $t_{\text{next}} \le t$，直接停止并记 `reason = "time_out"`）。若 $f < 1$，停止并记 `reason = "left_device"`；否则若本步已截断至剩余时长或 $t \ge t_{\text{stop}}$，停止并记 `reason = "time_out"`。
+   若 $f > 0$，计算候选新时刻 $t_{\text{next}}$（当 $f = 1$ 且本步已截断至剩余时长时直接取 $t_{\text{stop}}$，否则取 $\min(t + f\,\Delta t_{\text{eff}},\, t_{\text{stop}})$）；仅当 $t_{\text{next}} > t$ 时更新 $\mathbf{r} \leftarrow \mathbf{r} + f\,\Delta\mathbf{r}$（对于决定截断比例的轴，直接记录所到达的面坐标 $0$ 或 $L_u$；其余原本在器件内的坐标夹到各自的轴范围内）、$t \leftarrow t_{\text{next}}$ 并将 $(\mathbf{r}, t)$ 追加到轨迹 `path`，避免因浮点舍入追加非严格递增时间戳（若 $f = 1$ 且 $t_{\text{next}} \le t$，直接停止并记 `reason = "time_out"`）。若 $f < 1$，停止并记 `reason = "left_device"`；否则若本步已截断至剩余时长或 $t \ge t_{\text{stop}}$，停止并记 `reason = "time_out"`。
 
 ### 俘获存活数计算
 
@@ -306,6 +310,8 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
    $$\eta_j = \alpha_c(|\mathbf E_j|, T)\,\max(0, q_c\,\Delta\mathbf r_j\cdot\mathbf E_j/|\mathbf E_j|).$$
    零场取零。横向扩散位移的场向投影为零。对于沿单一方向完整穿过高场层的轨迹，细分漂移步或加入横向扩散都不改变穿层的电离积分。扩散影响终点、反向运动或经过的电场单元时，积分仍可能变化。
 4. 每个子段产生的对数为 $u_k N_{\text{act}}\operatorname{expm1}(\eta_j)$，同类载流子的增长参与后续子段计算。累积对数达到 `gain_pair_threshold`（默认 `0.05`），或跨越倍增区边界（进入无增长子段，或局部 $\alpha_c$ 相对当前累积组峰值下降或跃升不少于 $10^3$ 倍），以及到达路径末尾时封存当前累积组及其质心位置；整条轨迹结束后先汇总总产生对数，若整条轨迹总产生对数低于初始载流子对数 $|N_0|$ 的 $10^{-6}$，则不生成次级团簇（避免为未进倍增区的极弱场路径耗费团簇配额）；否则将其中因跨区边界或路径末尾封存且小于整条轨迹总产生对数 $10^{-6}$ 的极小低场尾量并入相邻发射组以保持电荷守恒，其余各组按各自质心发射。单个子段上的 `local_gain_emit_slices` 份团簇均分在其时空区间上。跨多个子段的团簇从各段时空中心按新增对数加权的质心出发。团簇数超过正的 `gain_max_carriers`（默认 `50000`）时抛出 `ValueError`。
+
+增益日志分别记录雪崩新增的电子–空穴对总数和承载这些电荷的数值团簇数。计算某条电极相对于初级电荷的有效增益时，使用该电极净感应电荷的绝对值除以初级对数与元电荷的乘积。
 
 ### 激光时间脉冲卷积
 

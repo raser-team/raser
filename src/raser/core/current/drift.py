@@ -211,11 +211,17 @@ def advance(cluster, my_d, my_f, mobility, delta_t, max_drift_time, diffusion=Tr
 
     # the share of the step that lies inside the device
     inside = 1.0
-    for here, move, length in zip(position, step, size):
+    crossings = []
+    for axis, (here, move, length) in enumerate(zip(position, step, size)):
         if here + move < 0:
-            inside = min(inside, -here / move)
+            face = 0.0
         elif here + move > length:
-            inside = min(inside, (length - here) / move)
+            face = length
+        else:
+            continue
+        fraction = (face - here) / move
+        crossings.append((axis, fraction, face))
+        inside = min(inside, fraction)
     next_time = t_stop if inside == 1 and dt_eff == remaining_time else cluster.t + dt_eff * inside
     next_time = min(next_time, t_stop)
     if next_time > cluster.t:
@@ -225,6 +231,9 @@ def advance(cluster, my_d, my_f, mobility, delta_t, max_drift_time, diffusion=Tr
             else here + move * inside
             for here, move, length in zip(position, step, size)
         ]
+        for axis, fraction, face in crossings:
+            if fraction == inside:
+                cluster.position[axis] = face
         cluster.t = next_time
         cluster.path.append((*cluster.position, cluster.t))
     elif inside == 1:

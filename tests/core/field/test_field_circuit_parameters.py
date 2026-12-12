@@ -41,6 +41,15 @@ def test_junction_capacitance_of_the_parallel_plate_where_there_is_no_other():
     assert source == "parallel plate"
 
 
+def test_scipp_pixel_without_a_field_estimates_the_capacitance_of_one_pitch():
+    device = Detector("SCIPP-DJ-LGAD-3x3-pixel")
+    farad, source = junction_capacitance(device)
+
+    # A 20 x 20 um pixel on 50 um silicon, before a weighting field is available.
+    assert source == "parallel plate"
+    assert farad == pytest.approx(8.43e-16, rel=1e-3, abs=0)
+
+
 @pytest.mark.ngspice
 def test_sensor_of_a_device_has_its_junction_capacitance_on_every_electrode():
     # 20 pF on a 50 Ohm load: each electrode answers its step with 1 ns

@@ -328,7 +328,6 @@ class DevsimField:
         else:
             potential = self._interpolate(stored)
         self.Potential = potential
-        self._cell_gradient = potential.cell_gradient if dimension > 1 else None
         self._grid_locator = potential.locator if dimension == 3 else None
         self._potential_triangles = triangles
         self._potential_simplex_hint = simplex_hint
@@ -629,17 +628,21 @@ class DevsimField:
         """ 
         nabla_U = gradient(
             self.Potential, self.placement.to_section(x, y, z), self.potential_ranges,
-            cell_gradient=self._cell_gradient,
+            cell_gradient=self.Potential.cell_gradient,
         )
         return self.placement.to_device_vector([-slope for slope in nabla_U])
 
     def field_segments(self, start, end):
-        """Yield in-mesh fractions and cell fields for a 2D/3D segment in um."""
-        if self._simplex_field is None:
-            mesh = self._potential_triangles
-            if mesh is None:
-                mesh = Delaunay(self.potential_points)
-            self._simplex_field = SimplexField(mesh, self.potential_values)
+        """Yield in-mesh fractions and cell fields for a segment in um."""
+        if len(self.axes) == 1:
+            segments = self.Potential.segments
+        else:
+            if self._simplex_field is None:
+                mesh = self._potential_triangles
+                if mesh is None:
+                    mesh = Delaunay(self.potential_points)
+                self._simplex_field = SimplexField(mesh, self.potential_values)
+            segments = self._simplex_field.segments
 
         placement = self.placement
         start, stop = (
@@ -668,7 +671,7 @@ class DevsimField:
                 shift = repeat.origin_cm - origin - copy * pitch
                 first[index] += shift
                 last[index] += shift
-            for a, b, field in self._simplex_field.segments(first, last):
+            for a, b, field in segments(first, last):
                 vector = list(placement.to_device_vector(field))
                 yield low + (high - low) * a, low + (high - low) * b, vector
 

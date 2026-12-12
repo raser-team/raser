@@ -263,11 +263,11 @@ $$\mathbf E_{\text{器件}} = B\, \mathbf E_{\text{截面}} \tag{4}$$
 | `LBNL-SiC-AC-LGAD` | SiC `lgad_pixel` 器件；LBNL / NCSU / BNL 合作（T. Yang et al., `arXiv:2610.27535`；IEEE Electron Device Lett. 46 (2025) 845） |
 | `NJU-PiN` | SiC `planar` 器件 |
 | `pCT_tracker` | Si `pixel` 器件；头模追踪器模型（`386 × 1535` 像素，间距 `228 um`） |
-| `SCIPP-DJ-LGAD-3x3-pixel` | Si `lgadpixel` 器件，3×3 阵列 SCIPP DJ-LGAD 像素（间距 `20 × 20 um`，由一维设计外推为三维像素）；三维网格依赖外部 `.msh` 文件 `SCIPP-DJ-LGAD-3x3-pixel.msh`（不在库中） |
+| `SCIPP-DJ-LGAD-3x3-pixel` | Si `lgadpixel` 器件，3×3 阵列 SCIPP DJ-LGAD 像素（间距 `20 × 20 um`，将论文的通道节距用于两个像素方向）；三维网格依赖外部 `.msh` 文件 `SCIPP-DJ-LGAD-3x3-pixel.msh`（不在库中） |
 | `SICAR-1` | SiC `lgad` 器件 |
 | `SICAR-1-PiN` | SiC `planar` 器件 |
 | `SiC_DC-RSD_strip` | SiC `lgadstrip` 器件 |
-| `SCIPP-DJ-LGAD-3-strip` | Si `lgadstrip` 器件，三通道 SCIPP DJ-LGAD 条形探测器（间距 `20 um`，由一维设计外推为二维条带） |
+| `SCIPP-DJ-LGAD-3-strip` | Si `lgadstrip` 器件，三通道 SCIPP DJ-LGAD 条形探测器（间距 `20 um`，采用论文的通道节距，5 mm 条长为模型选择） |
 | `Su2020-Diamond` | Diamond `planar` 器件；单晶金刚石双面金电极（$4600 \times 4600 \times 300\ \mu\text{m}$，双面 $4000 \times 4000 \times 0.15\ \mu\text{m}$ Au，底极默认 `+200 V`，K. Su et al., *Appl. Phys. Lett.* 116, 092104 (2020)，doi:[10.1063/1.5135105](https://doi.org/10.1063/1.5135105)，联系人 `ksu@xidian.edu.cn`） |
 | `TAICHU3` | Si `pixel` 器件；未配置内置求解网格 |
 | `X1` | Si `strip` 器件，40 条，32 条读出 |

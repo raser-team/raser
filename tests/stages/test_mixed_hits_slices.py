@@ -188,7 +188,7 @@ def test_a_declared_signal_reconstruction_is_not_taken_from_a_node_written_befor
     plain = Plain.workflow()
     assert all(piece.version == 0 for piece in plain.slices if piece.name == "reconstruction")
     assert {piece.name: piece.version for piece in plain.slices if piece.version} == {
-        "current": 1,
+        "current": 2,
         "readout": 2,
     }
 

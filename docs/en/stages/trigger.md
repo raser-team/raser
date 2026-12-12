@@ -51,6 +51,8 @@ The automatic level is only for a real digitizer with verified noise. On an idea
 
 ### Coincidence Between Multiple Devices
 
+The current `timeres` has two slots, `ref` and `dut`. The three-device setup described below would use the same coincidence device and awaits implementation. See [Three Devices](../bench/timeres.md#three-devices-design-not-implemented).
+
 The two- and three-device setups of `timeres` use the standalone trigger device `coincidence`: each slot is assigned a threshold, and whether the whole event is recorded is decided from the logic expression and coincidence window, with every position recording the same set of events. See [Trigger Components](../components/trigger.md#coincidence-conditions) for the syntax.
 
 ## Rules

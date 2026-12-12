@@ -32,7 +32,7 @@
 - 上游各节点的节点号；
 - 测量环节（`deposit`、`current`）的种子，以及 `readout`（NGspice 噪声）、`digitizer`（时钟相位、孔径抖动）自己的种子，构成确定性参数树：只由主种子、作业号、环节名以及走到本环节为止实际读过的扫描参数经 `numpy.random.SeedSequence` 派生，且实际整数种子明文记入 `run.json`（`job_seeds`）与 `node.json`（`inputs.seed`、`job.seed`），见[实验、扫描点与种子](experiments.md#种子)。
 
-环节写出的文件格式改过时，它的格式版本 `Slice.version`（大于 `0`）也进输入，并记进 `run.json` 里这个环节读的东西：旧格式的节点不再复用，已跑完的运行原样再跑时这个环节和读它的下游重算，上游照常复用；版本须为不小于 `0` 的整数。标准 `current`，以及声明了 `reconstruction.hits` 且取 `"signal"` 或 `"deposit"` 的重建为 `1`；`"signal"` 的像素表带二维团簇列，`"deposit"` 的团簇按槽位能量窗筛选事例。`readout` 为 `2`：器件电阻的热噪声按器件温度计算。
+环节写出的文件格式改过时，它的格式版本 `Slice.version`（大于 `0`）也进输入，并记进 `run.json` 里这个环节读的东西：旧格式的节点不再复用，已跑完的运行原样再跑时这个环节和读它的下游重算，上游照常复用；版本须为不小于 `0` 的整数。标准 `current` 为 `2`：能损步按导电边界切开。声明了 `reconstruction.hits` 且取 `"signal"` 或 `"deposit"` 的重建为 `1`；`"signal"` 的像素表带二维团簇列，`"deposit"` 的团簇按槽位能量窗筛选事例。`readout` 为 `2`：器件电阻的热噪声按器件温度计算。
 
 指纹由这些输入算出，指纹就是节点号。节点文件夹里有这个环节写出的文件和一份 `node.json`。`node.json` 原样记下输入，另记代码版本和运行状态。器件的场同样是节点，存在 `work/<器件>/field/` 下。
 
