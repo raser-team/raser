@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import math
+import os
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from raser.core.field import loop_section
+from raser.core.field import saved_point
 from raser.core.field.solver_section import _resolve_impact_model
 from raser.core.field.solver_section import _voltage_milestones
 
@@ -491,3 +494,235 @@ def test_a_fluence_that_never_solves_stops_with_the_fluence_it_reached() -> None
     assert "stopped at 0 cm^-2" in str(stopped.value)
     assert "1e+15" in str(stopped.value)
     assert 15 <= len(tried) <= 20
+
+
+def _clear_batch_cpu_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for var in (
+        "PYTHON_CPU_COUNT",
+        "SLURM_CPUS_PER_TASK",
+        "PBS_NP",
+        "NSLOTS",
+        "_CONDOR_JOB_AD",
+        "RASER_LOCAL_WORKERS",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+
+@pytest.mark.parametrize(
+    ("workers", "slot", "expected"),
+    [
+        ("1", None, 4),
+        ("6", None, 4),
+        ("8", None, 3),
+        ("8", "24", 3),
+        ("16", None, 1),
+        ("32", None, 1),
+        ("4", "1", 1),
+        ("4", "12", 3),
+        ("0", None, 4),
+        ("-2", None, 4),
+        ("1.5", None, 4),
+        ("abc", None, 4),
+        ("9" * 5000, None, 1),
+    ],
+    ids=[
+        "one", "six", "eight", "eight-in-slot", "sixteen", "thirty-two", "one-cpu-slot",
+        "twelve-cpu-slot", "zero", "negative", "fractional", "text", "long-number",
+    ],
+)
+def test_assembly_threads_share_cpus_among_local_workers(
+    monkeypatch: pytest.MonkeyPatch, workers: str, slot: str | None, expected: int
+) -> None:
+    _clear_batch_cpu_env(monkeypatch)
+    monkeypatch.setattr(
+        saved_point.os,
+        "sched_getaffinity",
+        lambda _: set(range(24)),
+        raising=False,
+    )
+    monkeypatch.setenv("RASER_LOCAL_WORKERS", workers)
+    if slot is not None:
+        monkeypatch.setenv("SLURM_CPUS_PER_TASK", slot)
+
+    assert saved_point.assembly_threads() == expected
+    assert saved_point.assembly_threads(16) == 16
+
+
+def test_assembly_threads_divide_the_condor_slot_before_capping_threads(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _clear_batch_cpu_env(monkeypatch)
+    monkeypatch.setattr(
+        saved_point.os,
+        "sched_getaffinity",
+        lambda _: set(range(24)),
+        raising=False,
+    )
+    ad = tmp_path / "job.ad"
+    ad.write_text("CpusProvisioned = 13\nRequestCpus = 12\n")
+    monkeypatch.setenv("_CONDOR_JOB_AD", str(ad))
+    monkeypatch.setenv("RASER_LOCAL_WORKERS", "4")
+
+    assert saved_point.assembly_threads() == 3
+
+
+@pytest.mark.parametrize(("cpus", "threads"), [(1, 1), (2, 2), (24, 4)])
+def test_assembly_takes_no_more_threads_than_the_cpus_it_may_run_on(
+    monkeypatch: pytest.MonkeyPatch, cpus: int, threads: int
+) -> None:
+    _clear_batch_cpu_env(monkeypatch)
+    monkeypatch.setattr(
+        saved_point.os,
+        "sched_getaffinity",
+        lambda _: set(range(cpus)),
+        raising=False,
+    )
+
+    assert saved_point.assembly_threads() == threads
+
+
+def test_assembly_threads_falls_back_cleanly_on_missing_empty_or_denied_affinity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _clear_batch_cpu_env(monkeypatch)
+    os_mod = saved_point.os
+
+    # Empty affinity set falls back to cpu_count()
+    monkeypatch.setattr(os_mod, "sched_getaffinity", lambda _: set(), raising=False)
+    monkeypatch.setattr(os_mod, "cpu_count", lambda: 2)
+    assert saved_point.assembly_threads() == 2
+
+    # PermissionError from sched_getaffinity falls back to cpu_count()
+    def _deny(_pid: int) -> set[int]:
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(os_mod, "sched_getaffinity", _deny, raising=False)
+    monkeypatch.setattr(os_mod, "cpu_count", lambda: 8)
+    assert saved_point.assembly_threads() == 4
+
+    # Missing sched_getaffinity with cpu_count() returning None clamps to 1
+    monkeypatch.delattr(os_mod, "sched_getaffinity", raising=False)
+    monkeypatch.setattr(os_mod, "cpu_count", lambda: None)
+    assert saved_point.assembly_threads() == 1
+
+
+def test_assembly_threads_respects_batch_cpu_env_and_condor_job_ad(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _clear_batch_cpu_env(monkeypatch)
+    os_mod = saved_point.os
+    monkeypatch.setattr(os_mod, "sched_getaffinity", lambda _: set(range(64)), raising=False)
+
+    # OMP_NUM_THREADS=1 is reserved for the linear solver and must not cap assembly threads
+    monkeypatch.setenv("OMP_NUM_THREADS", "1")
+    assert saved_point.assembly_threads() == 4
+
+    # Positive integer environment variables cap assembly threads; invalid strings are ignored
+    for bad in ("0", "000", "-2", "1.5", "1e0", "4(x2)", "abc", ""):
+        monkeypatch.setenv("SLURM_CPUS_PER_TASK", bad)
+        assert saved_point.assembly_threads() == 4
+    # Overlong digit strings (>4300 digits) must not raise ValueError in Python 3.11+
+    monkeypatch.setenv("SLURM_CPUS_PER_TASK", "9" * 5000)
+    assert saved_point.assembly_threads() == 4
+    monkeypatch.setenv("SLURM_CPUS_PER_TASK", "002")
+    assert saved_point.assembly_threads() == 2
+    monkeypatch.delenv("SLURM_CPUS_PER_TASK")
+
+    for var, value, expected in (
+        ("PYTHON_CPU_COUNT", "1", 1),
+        ("SLURM_CPUS_PER_TASK", "2", 2),
+        ("PBS_NP", "3", 3),
+        ("NSLOTS", "2", 2),
+    ):
+        monkeypatch.setenv(var, value)
+        assert saved_point.assembly_threads() == expected
+        monkeypatch.delenv(var)
+
+    # Smaller affinity is never raised by a larger batch hint
+    monkeypatch.setattr(os_mod, "sched_getaffinity", lambda _: {0, 1}, raising=False)
+    monkeypatch.setenv("SLURM_CPUS_PER_TASK", "8")
+    assert saved_point.assembly_threads() == 2
+    monkeypatch.delenv("SLURM_CPUS_PER_TASK")
+    monkeypatch.setattr(os_mod, "sched_getaffinity", lambda _: set(range(64)), raising=False)
+
+    # HTCondor ClassAd: each attribute works independently and smallest value wins regardless of order
+    ad_req_only = tmp_path / "req_only.ad"
+    ad_req_only.write_text("RequestCpus = 2\n", encoding="utf-8")
+    monkeypatch.setenv("_CONDOR_JOB_AD", str(ad_req_only))
+    assert saved_point.assembly_threads() == 2
+
+    ad_prov_only = tmp_path / "prov_only.ad"
+    ad_prov_only.write_text("CpusProvisioned = 1\n", encoding="utf-8")
+    monkeypatch.setenv("_CONDOR_JOB_AD", str(ad_prov_only))
+    assert saved_point.assembly_threads() == 1
+
+    ad_first_smaller = tmp_path / "first_smaller.ad"
+    ad_first_smaller.write_text("RequestCpus = 1\nCpusProvisioned = 4\n", encoding="utf-8")
+    monkeypatch.setenv("_CONDOR_JOB_AD", str(ad_first_smaller))
+    assert saved_point.assembly_threads() == 1
+
+    ad_second_smaller = tmp_path / "second_smaller.ad"
+    ad_second_smaller.write_text("RequestCpus = 4\nCpusProvisioned = 1\n", encoding="utf-8")
+    monkeypatch.setenv("_CONDOR_JOB_AD", str(ad_second_smaller))
+    assert saved_point.assembly_threads() == 1
+
+    # Scientific notation (including huge exponents), fractional positive share; expressions/strings ignored
+    ad_sci = tmp_path / "sci.ad"
+    ad_sci.write_text("RequestCpus = 1.0e+00\n", encoding="utf-8")
+    monkeypatch.setenv("_CONDOR_JOB_AD", str(ad_sci))
+    assert saved_point.assembly_threads() == 1
+
+    ad_huge = tmp_path / "huge.ad"
+    ad_huge.write_text("RequestCpus = 1e1000000000\n", encoding="utf-8")
+    monkeypatch.setenv("_CONDOR_JOB_AD", str(ad_huge))
+    assert saved_point.assembly_threads() == 4
+
+    ad_frac = tmp_path / "frac.ad"
+    ad_frac.write_text("CpusProvisioned = 0.5\n", encoding="utf-8")
+    monkeypatch.setenv("_CONDOR_JOB_AD", str(ad_frac))
+    assert saved_point.assembly_threads() == 1
+
+    ad_expr = tmp_path / "expr.ad"
+    ad_expr.write_text('RequestCpus = ifthenelse(isUndefined(Cpus), 1, 2)\nCpusProvisioned = "1"\n', encoding="utf-8")
+    monkeypatch.setenv("_CONDOR_JOB_AD", str(ad_expr))
+    assert saved_point.assembly_threads() == 4
+
+    # Minimum of environment variable and ClassAd wins in both directions (including both > 1)
+    ad_three = tmp_path / "three.ad"
+    ad_three.write_text("RequestCpus = 3\n", encoding="utf-8")
+    monkeypatch.setenv("SLURM_CPUS_PER_TASK", "3")
+    monkeypatch.setenv("_CONDOR_JOB_AD", str(ad_req_only))
+    assert saved_point.assembly_threads() == 2
+    monkeypatch.setenv("SLURM_CPUS_PER_TASK", "2")
+    monkeypatch.setenv("_CONDOR_JOB_AD", str(ad_three))
+    assert saved_point.assembly_threads() == 2
+    monkeypatch.setenv("SLURM_CPUS_PER_TASK", "1")
+    assert saved_point.assembly_threads() == 1
+    monkeypatch.delenv("SLURM_CPUS_PER_TASK")
+
+    # Missing path, directory, oversized file, FIFO, and unreadable ClassAd fall back cleanly
+    monkeypatch.setenv("_CONDOR_JOB_AD", str(tmp_path / "missing.ad"))
+    assert saved_point.assembly_threads() == 4
+
+    monkeypatch.setenv("_CONDOR_JOB_AD", str(tmp_path))
+    assert saved_point.assembly_threads() == 4
+
+    oversized = tmp_path / "oversized.ad"
+    oversized.write_text("RequestCpus = 1\n" + ("# padding\n" * 8000), encoding="utf-8")
+    monkeypatch.setenv("_CONDOR_JOB_AD", str(oversized))
+    assert saved_point.assembly_threads() == 4
+
+    if hasattr(os, "mkfifo"):
+        fifo = tmp_path / "pipe.ad"
+        os.mkfifo(fifo)
+        monkeypatch.setenv("_CONDOR_JOB_AD", str(fifo))
+        assert saved_point.assembly_threads() == 4
+
+    # Unreadable ClassAd preserves other valid environment caps
+    def _deny_open(*_args: Any, **_kwargs: Any) -> int:
+        raise PermissionError("denied")
+
+    monkeypatch.setenv("SLURM_CPUS_PER_TASK", "2")
+    monkeypatch.setenv("_CONDOR_JOB_AD", str(ad_prov_only))
+    monkeypatch.setattr(os_mod, "open", _deny_open)
+    assert saved_point.assembly_threads() == 2
