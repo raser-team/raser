@@ -27,6 +27,7 @@ def gradient(function, point, ranges, *, cell_gradient=None):
     outside the ranges raises `OutOfMeshError`, so callers can distinguish it
     from a failed read inside the mesh.
 
+    With a cell derivative, evaluate it directly at the checked point.
     Every axis is checked before `function` is called at all: a function
     that is only known inside the mesh would otherwise raise its own error
     for a point that another axis already puts outside it.
@@ -52,15 +53,11 @@ def gradient(function, point, ranges, *, cell_gradient=None):
                     f"{value} is outside the mesh, which runs from {low} to {high}"
                 )
             point[axis] = low if value < low else high
-    interior = cell_gradient(*point, half_step=STEP / 2) if cell_gradient is not None else None
-    if interior is not None and None not in interior:
-        return interior
+    if cell_gradient is not None:
+        return cell_gradient(*point)
 
     components = []
     for axis, (low, high) in enumerate(ranges):
-        if interior is not None and interior[axis] is not None:
-            components.append(interior[axis])
-            continue
         below, above = point[axis] - STEP / 2, point[axis] + STEP / 2
         width = STEP
         if below < low or above > high:
