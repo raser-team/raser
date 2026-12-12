@@ -234,7 +234,7 @@ class StripRegressor:
         if a["xmean"].ndim != 1 or a["ymean"].ndim != 1:
             raise ValueError("Model normalization vectors must be one-dimensional")
         width, targets = len(a["xmean"]), len(a["ymean"])
-        expected = {
+        expected: dict[str, tuple[int, ...]] = {
             "xmean": (width,),
             "xstd": (width,),
             "ymean": (targets,),

@@ -166,7 +166,7 @@ def score(rows, truth, records):
             "strict_accepted_fraction": None,
         }
 
-    groups = {}
+    groups: dict[str, list[dict]] = {}
     for row in rows:
         cells = records[row["event_id"]].get("projected_cell_crossings")
         if cells is not None:
