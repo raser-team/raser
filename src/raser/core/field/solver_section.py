@@ -44,6 +44,9 @@ from .devsim_draw import draw_iv
 
 os.environ["OMP_NUM_THREADS"] = "1"
 
+ASSEMBLY_THREADS = saved_point.ASSEMBLY_THREADS
+ASSEMBLY_TASK_SIZE = saved_point.ASSEMBLY_TASK_SIZE
+
 
 # The settings of the solver, unless the run gives others.
 SOLVER = {
@@ -69,6 +72,10 @@ SOLVER = {
     # distance away must hold for a signal to be carried over to them.
     "crosstalk_tolerance": 5e-2,
 }
+
+
+def _assembly_threads():
+    return saved_point.assembly_threads()
 
 
 def _resolve_impact_model(detector):
@@ -326,15 +333,21 @@ def _merged(read, more):
 def _forget_devices():
     """Empty devsim of its devices, meshes and circuit, keeping its settings.
     The global permittivity is not one of them: it is a property of each
-    region, and restoring it would give it to every region without its own."""
+    region, and restoring it would give it to every region without its own.
+    Assembly thread counts are capped to the current process's available CPUs."""
+    previous = devsim.get_parameter_list()
+    had_threads = "threads_available" in previous
     settings = {
         name: devsim.get_parameter(name=name)
-        for name in devsim.get_parameter_list()
-        if name != saved_point.GLOBAL_PERMITTIVITY
+        for name in previous
+        if name not in saved_point.SKIPPED_GLOBALS
     }
     devsim.reset_devsim()
     for name, value in settings.items():
         devsim.set_parameter(name=name, value=value)
+    if had_threads:
+        devsim.set_parameter(name="threads_available", value=_assembly_threads())
+        devsim.set_parameter(name="threads_task_size", value=ASSEMBLY_TASK_SIZE)
 
 
 def _check_read_all(MyDetector, read_when_built):
@@ -408,6 +421,8 @@ def main(kwargs):
     devsim.set_parameter(name = "extended_solver", value=True)
     devsim.set_parameter(name = "extended_model", value=True)
     devsim.set_parameter(name = "extended_equation", value=True)
+    devsim.set_parameter(name = "threads_available", value=_assembly_threads())
+    devsim.set_parameter(name = "threads_task_size", value=ASSEMBLY_TASK_SIZE)
     
     if is_wf is True: # top priority
         solve_model = "wf"
