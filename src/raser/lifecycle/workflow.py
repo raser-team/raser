@@ -173,6 +173,8 @@ class Workflow:
     # default settings.
     settings: Callable | None = None
     command: Callable | None = None  # extra words of the job command
+    # extra run-resource words appended to child job commands, excluded from shared folder hashes
+    runtime_command: Callable | None = None
     # the options of a command -> its experiment folder, for an experiment that
     # is not at work/<device>/<words>, such as one inside another experiment
     folder: Callable | None = None
@@ -1784,6 +1786,8 @@ def _job_tail(workflow, kwargs, generation) -> list:
         tail.append(kwargs["det_name"])
     if workflow.command:
         tail += workflow.command(kwargs)
+    if workflow.runtime_command:
+        tail += workflow.runtime_command(kwargs)
     if kwargs.get("job_slices"):
         tail += ["--job-slices", kwargs["job_slices"]]
     if generation:

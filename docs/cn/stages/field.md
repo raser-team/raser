@@ -199,8 +199,9 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 1. **提取求解开关的指纹项（`settings(kwargs)`）**：先校验 `--tcad-trapping`（未带 `-ext`/`--extract` 传入即抛出 `ValueError`）。令 `imported = None`；若打开了 TCAD 导入（`kwargs.get("input") is not None`），读取 `Path(kwargs["input"]).read_bytes()` 的完整 64 位小写十六进制 SHA-256 摘要赋给 `imported`。返回 `{"umf": bool(kwargs.get("umf")), "imported": imported}`；只要是 TCAD 导入就**始终**再加入 `"tcad_trapping": <模式>`（默认也是 `"tdr"`）与 `"flip": bool(kwargs.get("flip"))`：旧节点没有 `tcad_trapping`，默认模式的旧节点——里面可能把复合率当俘获率——不会因指纹相同被复用，`-flip` 与不翻转也不会共用节点。UMFPACK 与 TCAD 导入都未打开时为 `{"umf": False, "imported": None}`，非 TCAD 的 DEVSIM 场节点不受影响。
 2. **核对节点指纹与复用**：将 `field` 环节用到的设置值（含偏压、辐照注量、场模式、实验自带场设置，以及 `settings` 返回的线性求解器/TCAD 开关；规划中的 `field` 所选网格选项尚未实现）与器件组件文件中 `field` 读取的部分（器件 `"field"` 段，以及 `Reading` 记录进 `"read"` 的器件属性、顶层与一级嵌套 JSON 键及外部网格文件 SHA-256 哈希）汇总取指纹作为 `<节点号>`。设置值里的偏压在 TCAD 导入时取 `tcad.bias_of` 从 TDR 文件读到的偏压电极电压，辐照注量取 `_flux_of_run` 的返回值：
    - 若对应场节点在 `work/<器件>/field/nodes/<节点号>/` 下已存在且已完成求解，直接复用该节点；若当前代码版本与 `node.json` 记录不一致，打印一条提示，结果照常复用。
-   - 若需要求解或补算子任务，对该节点单独加锁（写到一半的节点带 `.part` 后缀，写完才改为正式名字，`find` 跳过带 `.part` 后缀的目录），并在 `node.json` 中记录输入、代码版本与运行状态。已有正式名字的节点：TCAD 导入在 `_weighting_written(folder, device, asked["voltage"])` 为假时调用 `_complete_import`，由 `tcad.complete_weighting(kwargs["input"], my_d, folder, kwargs["bias"], kwargs["flip"])` 从同一文件补写所缺的权重场文件，打印 `f"{folder}: the weighting field of {kwargs['input']} at {bias} V"`，为真时打印 `f"{folder}: already solved"`；其余器件就地补算它缺的子任务。
-3. **启动作业与构造子命令（`job_command(kwargs)`）**：
+   - 若需要求解或补算子任务，对该节点单独加锁（写到一半的节点带 `.part` 后缀，写完才改为正式名字，`find` 跳过带 `.part` 后缀的目录），并在 `node.json` 中记录输入、代码版本与运行状态。已有正式名字的节点：TCAD 导入在 `_weighting_written(folder, device, asked["voltage"])` 为假时调用 `_complete_import`，由 `tcad.complete_weighting(kwargs["input"], my_d, folder, kwargs["bias"], kwargs["flip"], threads=kwargs.get("threads"))` 从同一文件补写所缺的权重场文件，打印 `f"{folder}: the weighting field of {kwargs['input']} at {bias} V"`，为真时打印 `f"{folder}: already solved"`；其余器件就地补算它缺的子任务。
+3. **启动作业与构造子命令**
+   - `job_runtime_command(kwargs)` 将显式指定的 `--threads <N>` 追加到 `job_command(kwargs)` 生成的参数之后。该选项只传给子作业，不参与共享场运行目录 `field/runs/shared_<编号>/` 的指纹计算。
    - 单个目标、未传 `jobs` 且非 `-b` 时，在当前进程通过 `_logged` 直接调用 `_run_job`；多目标或 `jobs=1`（仿真链 `start` 传入，确保 DEVSIM 只在独立子进程或集群作业里加载）且非 `-b` 时启动独立子进程；`-b` 时提交到集群。
    - 启动独立子进程或集群作业时，由 `job_command(kwargs)` 构造子命令参数，把本节点的 `-bias`、求解开关（`-iv`、`-cv`、`-wf`、`-noise`、`-umf`、`-flip`）与 TCAD 导入文件的绝对路径（`-ext`）传给子命令。
 
@@ -213,7 +214,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
    - 若 `kwargs["mode"] != "full"`，抛出 `NotImplementedError(f"the {kwargs['mode']} mode of a field is not there yet: only field.mode 'full' is")`。
 2. **外部 TCAD 导入分支**：若 `kwargs["input"] is not None`，调用 `_import(kwargs)`：
    - 构造 `my_d = signal_device(kwargs["_files"]["device"], kwargs["det_name"])`；
-   - 调用 `bias = tcad.import_field(kwargs["input"], my_d, kwargs["_run_path"], kwargs["bias"], kwargs["flip"], trapping=_tcad_trapping(kwargs))` 导入体区场（默认 `tdr` 仅读取成对且单位为 `s^-1`/`1/s` 的自定义 `TrappingRate_n`/`TrappingRate_p`，缺失时记无俘获率而不静默兜底；显式指定 `--tcad-trapping lifetime` 时按 `1 / eLifetime`、`1 / hLifetime` 计算单有效寿命近似）、生成导电区、求解各读出电极权重场并更新节点记录中的 `axes`、`read`、`trapping` 与 `solved`；
+   - 调用 `bias = tcad.import_field(kwargs["input"], my_d, kwargs["_run_path"], kwargs["bias"], kwargs["flip"], trapping=_tcad_trapping(kwargs), threads=kwargs.get("threads"))` 导入体区场（默认 `tdr` 仅读取成对且单位为 `s^-1`/`1/s` 的自定义 `TrappingRate_n`/`TrappingRate_p`，缺失时记无俘获率而不静默兜底；显式指定 `--tcad-trapping lifetime` 时按 `1 / eLifetime`、`1 / hLifetime` 计算单有效寿命近似）、生成导电区、求解各读出电极权重场并更新节点记录中的 `axes`、`read`、`trapping` 与 `solved`；
    - 打印 `f"{kwargs['_run_path']}: the field of {kwargs['input']} at {bias} V"` 并直接返回（跳过 `_solved` 检查与 UMFPACK 加载）。
 3. **切线性求解器与解析偏压、求解器配置**：
    - 若 `kwargs["umf"]` 为真，导入 `devsim.umfpack.umfshim` 将本进程 DEVSIM 线性求解器设为 UMFPACK。
@@ -231,7 +232,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
    - 若 `done > 0`，调用 `_empty_devsim()`：从 `devsim.get_parameter_list()` 读取存在的 `"direct_solver"` 与 `"solver_callback"`，调用 `devsim.reset_devsim()`，再把这两个参数写回 DEVSIM。
    - 若 `part == "cv"`，调用 `_capacitance(kwargs)`：
      1. 令 `my_d = signal_device(kwargs["_files"]["device"], kwargs["det_name"])`、`voltage = _bias(kwargs)`（`kwargs["cv"] is True`）或 `float(kwargs["cv"])`（$\text{V}$）、`folder = Path(kwargs["_run_path"])`；
-     2. 调用 `value, frequency = saved_point.capacitance(my_d, folder, voltage, _solver(kwargs))` 加载 `folder / f"{float(voltage)}V.devsim"`（缺失时抛出 `FileNotFoundError`）；
+     2. 调用 `value, frequency = saved_point.capacitance(my_d, folder, voltage, _solver(kwargs), threads=kwargs.get("threads"))` 加载 `folder / f"{float(voltage)}V.devsim"`（缺失时抛出 `FileNotFoundError`）；
      3. 构造 `point = {"voltage_V": voltage, "specific_capacitance_pF": value, "per": {1: "cm^2", 2: "cm", 3: "device"}[my_d.dimension], "area_factor": float(my_d.device_dict.get("area_factor", 1.0)), "frequency_Hz": frequency}`；
      4. 将 `point` 写入 `folder / f"{voltage}V.cv.json"`，调用 `save_solved(str(folder), "capacitance", voltage)` 更新节点记录，并打印 `point`。
    - 若 `part` 为 `"iv"` 或 `"wf"`，调用 `_ramp_or_weighting(kwargs, cv=not named, wf=(part == "wf"))`，将 `target=kwargs["det_name"]`、`bias=_bias(kwargs)`、`cv`、`wf`、`solver=_solver(kwargs)`、`_field_directory=kwargs["_run_path"]` 合并后传给 `solver_section.main`。
@@ -249,7 +250,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
    - 调用 `find(asked, device)` 在 `work/<器件>/field/nodes/` 下找设置值相同、已写完、`read` 与器件一致（`changed(read, my_d)` 逐项比对 `"attributes"`、`"keys"` 与外部网格文件 `"files"` 的 SHA-256 哈希）的节点，再核对 `solved.potential` 含该偏压；实验要权重场时（只取场的实验不要），还核对 `solved.weighting` 含该偏压，且每个读出电极的 `weightingfield/<电极>/Potential_<V>V.pkl` 与 `Capacitance_<V>V.json` 都在；找不到节点或有一项不满足时返回 `None`，就绪时返回场节点目录 `folder`。
 4. **去重补算与等待（`_make_shared` 与 `start`）**：
    - 主命令遍历每个待运行扫描点所需的共享场，按器件与 `field` 段设置去重；当某组需求未在本次命令中启动且 `ready(options, files) is None` 时，调用 `start(kwargs, options, files)`：
-     1. 组装 `raser field <device> -bias <偏压> --mode <模式>` 命令参数，只取场的实验再加 `-iv`；把扫描点解析后的整份器件文件放进内部 `overlay` 的 `"files"` 交给子作业（`overlay["set"]["field.irradiation_flux"]` 是这个点的辐照注量，与器件文件里的值相同时为 `null`；实验自带的场设置合成一个对象，记在 `overlay["set"]["field.own"]`），不写回实验配置；子作业（`execute(..., register=False)`）不读场自己的 `config.json`，只有一个点，文件夹是 `field/shared_<编号>/`，`<编号>` 是这个点的设置、器件文件与命令选项的指纹（同节点号的算法）：输入相同的补算用同一个文件夹，输入不同的各有各的 `run.json`。场的 `config.json` 不存在时，子作业写出第一次 `raser field <器件>` 写的那份（`FIRST_SETTINGS`），供 `raser status` 读；已有的（含空的 `{}`、断开的软链接和旧格式）不读也不改。
+     1. 组装 `raser field <device> -bias <偏压> --mode <模式>` 命令参数，只求场的实验加上 `-iv`，显式指定线程数时加上 `--threads <N>`；把扫描点解析后的整份器件文件放进内部 `overlay` 的 `"files"` 交给子作业（`overlay["set"]["field.irradiation_flux"]` 是这个点的辐照注量，与器件文件里的值相同时为 `null`；实验自带的场设置合成一个对象，记在 `overlay["set"]["field.own"]`），不写回实验配置；子作业（`execute(..., register=False)`）不读场自己的 `config.json`，只有一个点，文件夹是 `field/runs/shared_<编号>/`，`<编号>` 是这个点的设置、器件文件与 `job_command` 选项的指纹（计算方法与节点号相同，不含 `--threads`）：输入相同的补算用同一个文件夹，输入不同的各有各的 `run.json`。场的 `config.json` 不存在时，子作业写出第一次 `raser field <器件>` 写的那份（`FIRST_SETTINGS`），供 `raser status` 读；已有的（含空的 `{}`、断开的软链接和旧格式）不读也不改。
      2. 写入 `batch=kwargs["batch"]`、`mem=kwargs["mem"]`、`jobs=1`（确保在独立子进程或集群作业中执行，DEVSIM 只在那里加载）、`_argv`（辐照注量不同于器件文件或有实验自带的场设置时为 `None`，否则为命令词）、`_first_settings=FIRST_SETTINGS`、`_entry_command_prefix=("field",)`、`overlay=overlay`、`_waiting=kwargs.get("_waiting")`（仅 `-b` 时非空）。
      3. 打印 `"solving the field first: " + " ".join(["raser", *words])`（辐照注量不同于器件文件时的 `field.irradiation_flux=<值>` 和实验自带的场设置在末尾括号中列出），启动场求解。
    - 若 `start` 因另一进程持有节点锁而抛出 `Running`，`_make_shared` 打印 `f"{piece.name}: {running}"` 并跳过；随后主命令检测到 `ready` 为 `None`，将对应下游作业移入等待并打印等待提示。
@@ -263,7 +264,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 
 ### 源文件分工
 
-- `src/raser/stages/field/__init__.py`：实现 `raser field`（`fld`）命令注册与入口路由（`register`、`run`）、场求解调度（`solve`、`settings`、`job_command`）、求解辅助与单点电容写出（`_solver`、`_bias`、`_solved`、`_ramp_or_weighting`、`_capacitance`、`_import`、`_empty_devsim`），以及面向仿真链的共享场就绪检查与补算接口（`_flux_of_run`、`ready`、`start`）。
+- `src/raser/stages/field/__init__.py`：实现 `raser field`（`fld`）命令注册与入口路由（`register`、`run`）、场求解调度（`solve`、`settings`、`job_command`、`job_runtime_command`）、求解辅助与单点电容写出（`_solver`、`_bias`、`_solved`、`_ramp_or_weighting`、`_capacitance`、`_import`、`_empty_devsim`），以及面向仿真链的共享场就绪检查与补算接口（`_flux_of_run`、`ready`、`start`）。
 - `src/raser/stages/chain.py`：组装仿真链中 `field` 与下游 `current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis` 的衔接，提供单/多器件视图切换 `_of`、场就绪校验函数 `_field`，以及只跑场的应用的片 `field_only`。
 - `src/raser/lifecycle/`（`workflow.py`、`slices.py`）：管理分段 `config.json` 读取、参数表节点与一代视图 `points/<代>/<点名>/<环节>/<作业号>` 的建立与发布、节点指纹计算与 `node.json` 读写、单节点加锁与 `.part` 原子落盘、共享场预检与去重补算（`make_shared`、`_make_shared`），以及本地进程封装与集群唤醒等待命令（`_start`、`_run_job`、`_start_again`）。
 - `src/raser/core/field/`（`solved.py`、`reading.py`、`solver_section.py`、`saved_point.py`、`tcad.py`、`save_milestone.py`、`circuit_parameters.py`、`device_circuit.py`）：被本环节及下游电路调用的底层模块，分别提供 `HAS_DEVSIM` 与场节点记录/电容/未耗尽层读取（`solved.py`）、器件读取追踪比对（`Reading`、`changed`）、默认求解器配置与 DEVSIM 入口（`SOLVER`、`main`）、单点电容求解（`capacitance`）、Sentaurus TDR 导入（`import_field`）、求解状态更新（`save_solved`）与器件参数等效电路构造。
@@ -287,6 +288,10 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 ### 选项与配置键
 
 命令是 `raser field [路径]`：不给路径就是当前文件夹，给了就是相对或绝对路径，可为器件名、器件 project 路径或含 `config.json` 的实验文件夹路径；传入场文件夹本身会中止。`raser field --draw <器件>` 不求解，不读实验设置，按器件文件 `mesh` 段写的那套网格搭出该器件的网格，画两张图存进 `work/<器件>/plots/`：`mesh.png` 是网格的形状（一维横轴是各节点的深度、纵轴是该节点到下一节点的距离，两轴都线性，二维画三角形网格，三维画器件表面的三角形面片），`mesh_doping.png` 是各网格节点上的净掺杂 $N_D-N_A$，按浓度着色：二维器件在网格的三角形上、三维器件在网格里离 $y$ 范围中点最近的那层节点上的四面体面上，按节点值线性插值，铺到在横向、深度上都比最小的三角形更细的规则网格上画出，所需像素超过 $5\times10^7$ 时报错退出，写出所需行列数、最窄三角形的横向跨度和最扁三角形的深度跨度；三维图内写出这层的 $y$，这层上没有四面体面时报错退出。二维纵深网格与三维切面都是横轴器件横向坐标 $x$、纵轴深度（0 在上向下增大）；二维横向网格（`mesh.plugin` 为真，如柱电极单元）按物理坐标画 $x$-$y$ 平面（横轴 $x$、纵轴 $y$，0 在下向上增大）。含多个半导体区域的器件会读取全部含 `NetDoping` 模型的区域、跳过无掺杂空气区，并逐区插值合成到同一张掺杂图上；任一节点的 `NetDoping` 为非有限值（NaN 或 Inf）时报错退出。器件文件 `mesh` 段写 `"mesher": "sde"` 的器件，网格来自 Sentaurus 的 TDR 文件，RASER 不自己搭网格，命令报错退出：`<器件>: its mesh is "mesher": "sde", read from a Sentaurus TDR file; RASER builds no mesh of it to draw`。`mesh` 段只有 `tcad_mesh` 或 `plugin`、没有 RASER 自己搭的网格（二维要 `gmsh_mesh` 或 `2D_mesh`，三维要 `gmsh_mesh`）的器件同样报错退出：`<器件>: its mesh is "<键>", which RASER does not build; RASER draws no mesh of this kind`。独立运行使用直接命令行选项 `-bias`、`-irr`、`--mode`、`-iv`、`-cv`、`-wf`、`-noise`、`-umf`、`-ext`、`-flip`；公共运行与集群选项 `-b`/`--batch`、`-t`、`-mem`、`--dry-run` 见[命令行接口（`raser`）](../cli.md)与[实验、扫描点与种子](../lifecycle/experiments.md)；其中 `-b`/`--batch`、`-t`/`--test`、`--dry-run`、非默认 `-mem` 以及独立场求解/导入选项（`-iv`、`-cv`、`-wf`、`-noise`、`-umf`、`-bias`、`-irr`/`--irradiation_flux`、`--mode`、`-ext`/`--extract`、`-flip`、`--tcad-trapping`）与 `--draw` 联用时报错退出。
+
+`raser field` 对器件和实验目录都接受 `--threads <N>`，与 `--draw` 同用时报错。`N` 必须是正整数。求解器直接使用指定数量的 DEVSIM 装配线程，可以超过 4。该设置同样适用于 `-cv` 恢复存点、HEMT 求场、TCAD 导入和计算缺少的权重场。省略该选项时，程序按照 CPU 亲和性和批作业核数中较小的值分配线程。本地进程池并行求场时，各作业均分可用核数，向下取整后限制在 1 到 4 之间。现有命令行按顺序求场，详见[装配线程的计算方法](../core/field.md)。
+
+实验目录和集群提交入口把显式指定的线程数传给求场作业。`--threads` 不写入 `config.json`、`run.json`、场节点的 `node.json` 或存点的 `*.parameters.json`，也不参与 `field/runs/shared_<编号>/` 的指纹计算。只改变线程数时，程序复用相同的场节点和共享场运行目录，仍在排队或运行的作业不会重复提交。
 
 实验中的 `field` 段设置取自实验 `config.json`（单值是固定取值，列表是扫描取值；普通命令只读不写回）；独立求解 `raser field <器件>` 则由上述直接命令行选项指定。代码不留默认值（只写器件名第一次求场时写出的 `field/config.json` 例外，见上文“器件或工程路径”）：表里“示例里的值”是 `examples/HPK-Si-PiN/signal/config.json` 写的值；`config.json` 缺了要用的键时报错，指出缺的“段.键”。
 

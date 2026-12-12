@@ -8,12 +8,15 @@ import os
 import shutil
 import sys
 import types
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from raser.cli.raser import build_parser
 from raser.cli.raser import main
+from raser.lifecycle import scheduler
 from raser.lifecycle import workflow
 
 EXAMPLES_ROOT = Path(__file__).resolve().parents[3] / "examples"
@@ -700,6 +703,7 @@ def test_empty_workflow_keeps_the_same_error_with_or_without_options(tmp_path: P
     ("options", "expected"),
     [
         (["-mem", "2"], "-mem"),
+        (["--threads", "2"], "--threads"),
         (["-iv"], "-iv"),
         (["-cv"], "-cv"),
         (["-cv", "0"], "-cv"),
@@ -735,3 +739,131 @@ def test_field_draw_rejects_solve_import_and_mem_options(
 
     assert str(caught.value) == f"raser field --draw: does not support {expected}"
     assert not (work / "HPK-Si-PiN").exists()
+
+
+@pytest.mark.parametrize("threads", [1, 8, 16])
+def test_field_parser_accepts_positive_thread_counts(threads: int) -> None:
+    parsed = build_parser().parse_args(["field", "HPK-Si-PiN", "--threads", str(threads)])
+    assert parsed.threads == threads
+
+
+@pytest.mark.parametrize("threads", ["0", "-2", "1.5", "abc"])
+def test_field_parser_rejects_invalid_thread_counts(
+    threads: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as error:
+        main(["field", "HPK-Si-PiN", "--threads", threads])
+
+    assert error.value.code == 2
+    assert "argument --threads: must be a positive integer" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("shared", [False, True], ids=["device", "experiment-folder"])
+@pytest.mark.parametrize("threads", [None, 16], ids=["default", "explicit"])
+def test_field_batch_forwards_only_an_explicit_thread_count(
+    work: Path, monkeypatch: pytest.MonkeyPatch, signal_config, shared: bool, threads: int | None
+) -> None:
+    from raser.stages import field
+
+    name = "HPK-Si-PiN"
+    project = work / name
+    if shared:
+        signal_config(project / "signal", name)
+    target = str(project / "signal") if shared else name
+    submitted: list[list[str]] = []
+    handed: list[int | None] = []
+
+    def submit(_destination, command, _mem, is_test=False):
+        submitted.append(list(command))
+        return types.SimpleNamespace(job_id="100")
+
+    def record_job(options: dict[str, Any]) -> None:
+        handed.append(options.get("threads"))
+
+    monkeypatch.setattr(scheduler, "main", submit)
+    monkeypatch.setattr(field, "WORKFLOW", replace(field.WORKFLOW, job=record_job))
+
+    flag = [] if threads is None else ["--threads", str(threads)]
+    assert main(["field", target, "-b", *flag]) == 0
+    (child,) = submitted
+    assert vars(build_parser().parse_args(child)).get("threads") == threads
+    assert any(word.startswith("--threads") for word in child) == (threads is not None)
+    record = Path(child[child.index("--job-dir") + 1]) / "run.json"
+    assert "threads" not in record.read_text()
+    assert main(child) == 0
+    assert handed == [threads]
+
+
+def test_field_shared_batch_reuses_same_folder_when_only_threads_changes(
+    work: Path, monkeypatch: pytest.MonkeyPatch, signal_config
+) -> None:
+    name = "HPK-Si-PiN"
+    project = work / name
+    signal_config(project / "signal", name)
+    submitted: list[list[str]] = []
+
+    def submit(_destination, command, _mem, is_test=False):
+        submitted.append(list(command))
+        return types.SimpleNamespace(job_id=str(100 + len(submitted)))
+
+    monkeypatch.setattr(scheduler, "main", submit)
+    monkeypatch.setattr(scheduler, "job_alive", lambda _job_id: True)
+
+    assert main(["field", str(project / "signal"), "-b", "--threads", "16"]) == 0
+    assert len(submitted) == 1
+    assert "--threads" in submitted[0]
+    shared_folders = sorted((project / "field" / "runs").glob("shared_*"))
+    assert len(shared_folders) == 1
+    record = shared_folders[0] / "run.json"
+    assert "threads" not in record.read_text()
+
+    # Rerunning without --threads or with another --threads reuses the same
+    # shared_<id> run folder and does not submit a duplicate cluster job.
+    assert main(["field", str(project / "signal"), "-b"]) == 0
+    assert main(["field", str(project / "signal"), "-b", "--threads", "4"]) == 0
+    assert len(submitted) == 1
+    assert sorted((project / "field" / "runs").glob("shared_*")) == shared_folders
+    assert "threads" not in record.read_text()
+
+
+@pytest.mark.devsim
+def test_thread_override_is_used_for_solve_and_cv_without_changing_the_field_node(
+    work: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import devsim
+
+    from raser.core.field import solver_section
+
+    monkeypatch.setenv("SLURM_CPUS_PER_TASK", "1")
+    monkeypatch.setenv("RASER_LOCAL_WORKERS", "8")
+    name = "HPK-Si-PiN"
+    folder = work / name / "field"
+    command = ["field", name, "-bias", "10"]
+    solver_section._empty_devsim()
+    try:
+        assert main([*command, "-iv", "--threads", "8"]) == 0
+        assert devsim.get_parameter(name="threads_available") == 8
+        (node_file,) = (folder / "nodes").glob("*/node.json")
+        saved = node_file.with_name("10.0V.parameters.json")
+        before = node_file.read_bytes()
+        parameters = saved.read_bytes()
+        config = (folder / "config.json").read_bytes()
+        for content in (before, parameters, config):
+            assert b"threads" not in content
+
+        capsys.readouterr()
+        assert main([*command, "-iv", "--threads", "1"]) == 0
+        assert "already solved" in capsys.readouterr().out
+        assert list((folder / "nodes").glob("*/node.json")) == [node_file]
+        assert node_file.read_bytes() == before
+        assert saved.read_bytes() == parameters
+        assert (folder / "config.json").read_bytes() == config
+
+        solver_section._empty_devsim()
+        assert main([*command, "-cv", "--threads", "16"]) == 0
+        assert devsim.get_parameter(name="threads_available") == 16
+        assert node_file.with_name("10.0V.cv.json").is_file()
+        assert list((folder / "nodes").glob("*/node.json")) == [node_file]
+        assert b"threads" not in node_file.read_bytes()
+    finally:
+        solver_section._empty_devsim()

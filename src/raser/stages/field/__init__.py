@@ -328,7 +328,9 @@ def _capacitance(kwargs):
     my_d = signal_device(kwargs["_files"]["device"], kwargs["det_name"])
     voltage = _bias(kwargs) if kwargs["cv"] is None or kwargs["cv"] is True else float(kwargs["cv"])
     folder = Path(kwargs["_run_path"])
-    value, frequency = saved_point.capacitance(my_d, folder, voltage, _solver(kwargs))
+    value, frequency = saved_point.capacitance(
+        my_d, folder, voltage, _solver(kwargs), threads=kwargs.get("threads")
+    )
     point = {
         "voltage_V": voltage,
         "specific_capacitance_pF": value,
@@ -368,6 +370,7 @@ def _import(kwargs):
         kwargs["bias"],
         kwargs["flip"],
         trapping=_tcad_trapping(kwargs),
+        threads=kwargs.get("threads"),
     )
     print(f"{kwargs['_run_path']}: the field of {kwargs['input']} at {bias} V")
 
@@ -380,7 +383,8 @@ def _complete_import(kwargs):
 
     my_d = signal_device(kwargs["_files"]["device"], kwargs["det_name"])
     bias = tcad.complete_weighting(
-        kwargs["input"], my_d, kwargs["_run_path"], kwargs["bias"], kwargs["flip"]
+        kwargs["input"], my_d, kwargs["_run_path"], kwargs["bias"], kwargs["flip"],
+        threads=kwargs.get("threads"),
     )
     print(f"{kwargs['_run_path']}: the weighting field of {kwargs['input']} at {bias} V")
 
@@ -562,6 +566,13 @@ def job_command(kwargs):
     return words
 
 
+def job_runtime_command(kwargs):
+    """Run-resource options forwarded to field child jobs, kept out of shared folder hashes."""
+    if (threads := kwargs.get("threads")) is not None:
+        return ["--threads", str(threads)]
+    return []
+
+
 def settings(kwargs):
     """What of the command line of a field changes the field it solves: the
     linear solver -umf asks for, and the content of the TCAD file of -ext
@@ -601,6 +612,7 @@ WORKFLOW = Workflow(
     name="field",
     job=solve,
     command=job_command,
+    runtime_command=job_runtime_command,
     keys=("field.voltage", "field.irradiation_flux", "field.mode", "field.bandgap_narrowing", "field.own"),
     optional=("field.bandgap_narrowing", "field.own"),
     # field.own: the field settings an experiment has of its own, as one
@@ -712,6 +724,7 @@ _DISALLOWED_DRAW_OPTIONS = (
     ("test", "-t/--test", bool),
     ("dry_run", "--dry-run", bool),
     ("mem", "-mem", lambda value: value is not None and value != 1),
+    ("threads", "--threads", lambda value: value is not None),
     ("iv", "-iv", bool),
     ("cv", "-cv", lambda value: value is not None),
     ("wf", "-wf", bool),
@@ -897,6 +910,8 @@ def start(kwargs, options, files, iv_only=False):
     words = ["field", device["det_name"], "-bias", str(my_d.voltage), "--mode", options["mode"]]
     if iv_only:
         words.append("-iv")
+    if (threads := kwargs.get("threads")) is not None:
+        words.extend(["--threads", str(threads)])
     parser = argparse.ArgumentParser(prog="raser")
     register(parser.add_subparsers(dest="_command"))
     field_kwargs = _direct_settings(vars(parser.parse_args(words)))
@@ -951,6 +966,16 @@ def shared(own=(), iv_only=False):
 SHARED = shared()
 
 
+def _parse_threads(text: str) -> int:
+    try:
+        threads = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError("must be a positive integer") from None
+    if threads < 1:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return threads
+
+
 def register(subparsers):
     parser = subparsers.add_parser(
         "field", aliases=["fld"], help="stage: the fields of a device, its weighting fields and IV/CV"
@@ -984,6 +1009,12 @@ def register(subparsers):
         choices=("full", "semi_fast", "fast"),
         help="how the field is found: solved in full, the planar field with a solved weighting field, or closed forms; "
         "that of the field's config.json when not given",
+    )
+    parser.add_argument(
+        "--threads",
+        metavar="N",
+        type=_parse_threads,
+        help="DEVSIM assembly threads (default: up to four, shared among local jobs)",
     )
     parser.add_argument("-bias", help="bias voltage", type=float)
     parser.add_argument("-noise", help="Detector Noise simulation", action="store_true")

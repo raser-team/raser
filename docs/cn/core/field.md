@@ -302,7 +302,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 | `ELEMENTARY_CHARGE_C` | `1.602176634e-19` | C | `conductive.py`（本地别名 `ELEMENTARY_CHARGE`）、`simple.py` | 无 |
 | 接触 $n_0$ 偏移 | `1e-10` | $\text{cm}^{-3}$ | 欧姆接触浓度 | 无 |
 | 最小偏压步长 | `1e-7` | V | 偏压扫描放弃条件 | 无 |
-| 装配线程数 `ASSEMBLY_THREADS`、任务粒度 `ASSEMBLY_TASK_SIZE` | 默认上限 `4`、`1024` | 个 | `solver_section.main`、`saved_point.load_point`、`tcad.import_field`、`tcad.complete_weighting`：DEVSIM 模型装配（线性求解保持 `OMP_NUM_THREADS=1`） | `threads` |
+| 装配线程数 `ASSEMBLY_THREADS`、任务粒度 `ASSEMBLY_TASK_SIZE` | 默认上限 `4`、`1024` | 个 | `solver_section.main`、`saved_point.load_point`、`tcad.import_field`、`tcad.complete_weighting`：DEVSIM 模型装配（线性求解保持 `OMP_NUM_THREADS=1`） | `--threads` |
 | 电流平衡容差 `BALANCE_TOLERANCE` | `1e-4` | 无 | 偏压扫描每步与单点电容的电流平衡 | 无 |
 | 电流平衡下限 `BALANCE_FLOOR` | 各维均为 `1e-18` | 1D $\text{A/cm}^2$、2D $\text{A/cm}$、3D A | 以 DEVSIM 原始接触电流的单位计入容差，允许舍入噪声 | 无 |
 | 最小注量步长 | `1e-7` 倍目标注量 | $\text{cm}^{-2}$ | 初值里升注量的放弃条件 | 无 |
@@ -322,7 +322,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 
 求解器的收敛设置 `SOLVER` 可由器件文件 `field.solver` 改写，见 [接口](#求解器设置-solver)。
 
-`saved_point.assembly_threads(threads=None)` 计算每个进程的 DEVSIM 装配线程数。显式指定正整数 `threads` 时，`threads_available` 直接采用该值。省略时，线程数为 `max(1, min(4, available_cpus // P))`。
+`saved_point.assembly_threads(threads=None)` 计算每个进程的 DEVSIM 装配线程数。命令行通过 `--threads N` 显式指定正整数时，`threads_available` 直接采用该值。省略时，线程数为 `max(1, min(4, available_cpus // P))`。
 
 - `available_cpus` 取 CPU 亲和性允许的核数与批作业分配核数中的最小值。亲和性不可用或为空时，使用 `os.cpu_count()`，至少为 1。批作业核数取自正整数环境变量 `PYTHON_CPU_COUNT`、`SLURM_CPUS_PER_TASK`、`PBS_NP`、`NSLOTS`，以及 `_CONDOR_JOB_AD` 指向的常规文件（最大 64 KiB）中的 `CpusProvisioned` 和 `RequestCpus`。后两项只读取数值，不计算 ClassAd 表达式。
 - `P` 是本地进程池通过 `RASER_LOCAL_WORKERS` 传给子进程的并发数，缺失或无效时取 1。现有命令行按顺序求场，通常 `P = 1`。例如 24 核下并行调度 8 个求场进程，每个进程默认使用 3 个线程。

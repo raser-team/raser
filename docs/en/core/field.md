@@ -302,7 +302,7 @@ The quantities in the table below are written into the code. The "Key" column st
 | `ELEMENTARY_CHARGE_C` | `1.602176634e-19` | C | `conductive.py` (local alias `ELEMENTARY_CHARGE`), `simple.py` | None |
 | Contact $n_0$ offset | `1e-10` | $\text{cm}^{-3}$ | Ohmic contact concentration | None |
 | Minimum bias step size | `1e-7` | V | Bias sweep abort condition | None |
-| Assembly threads `ASSEMBLY_THREADS`, task size `ASSEMBLY_TASK_SIZE` | Default cap `4`, `1024` | count | `solver_section.main`, `saved_point.load_point`, `tcad.import_field`, `tcad.complete_weighting`: DEVSIM model assembly (linear solve keeps `OMP_NUM_THREADS=1`) | `threads` |
+| Assembly threads `ASSEMBLY_THREADS`, task size `ASSEMBLY_TASK_SIZE` | Default cap `4`, `1024` | count | `solver_section.main`, `saved_point.load_point`, `tcad.import_field`, `tcad.complete_weighting`: DEVSIM model assembly (linear solve keeps `OMP_NUM_THREADS=1`) | `--threads` |
 | Current balance tolerance `BALANCE_TOLERANCE` | `1e-4` | None | Current balance of every bias step and of the single-point capacitance | None |
 | Current balance floor `BALANCE_FLOOR` | `1e-18` in each dimension | 1D $\text{A/cm}^2$, 2D $\text{A/cm}$, 3D A | Absolute tolerance for rounding noise in DEVSIM's raw contact current units | None |
 | Minimum fluence step | `1e-7` of the target fluence | $\text{cm}^{-2}$ | Abort condition of the fluence steps of the initial solution | None |
@@ -322,7 +322,7 @@ The quantities in the table below are written into the code. The "Key" column st
 
 The solver convergence settings `SOLVER` can be overridden via `field.solver` in the device file; see [Interface](#solver-settings-solver).
 
-`saved_point.assembly_threads(threads=None)` computes the number of DEVSIM assembly threads per process. An explicit positive integer `threads` sets `threads_available` directly. The default is `max(1, min(4, available_cpus // P))`.
+`saved_point.assembly_threads(threads=None)` computes the number of DEVSIM assembly threads per process. An explicit `--threads N` sets `threads_available` to the positive integer `N`. The default is `max(1, min(4, available_cpus // P))`.
 
 - `available_cpus` is the minimum of the process affinity count and the batch CPU limits. If affinity is unavailable or empty, the count comes from `os.cpu_count()`, with a minimum of one. Batch limits include positive integers in `PYTHON_CPU_COUNT`, `SLURM_CPUS_PER_TASK`, `PBS_NP` and `NSLOTS`, and numeric literals for `CpusProvisioned` and `RequestCpus` in the regular file named by `_CONDOR_JOB_AD` (up to 64 KiB). The solver does not evaluate ClassAd expressions.
 - `P` is the concurrency that the local process pool passes to its children in `RASER_LOCAL_WORKERS`. Missing or invalid values default to one. Current CLI commands solve fields serially, so typically `P = 1`. Eight concurrent field workers on 24 CPUs use three threads each by default.

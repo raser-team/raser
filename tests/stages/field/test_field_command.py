@@ -402,16 +402,25 @@ def test_import_forwards_tcad_trapping_mode(
     tdr.write_bytes(b"synthetic-tdr-payload")
     seen: list[tuple[Any, ...]] = []
 
-    def fake_import(path, my_d, folder, asked, flip, trapping="tdr"):
-        seen.append((path, my_d.det_name, folder, asked, flip, trapping))
+    def fake_import(path, my_d, folder, asked, flip, trapping="tdr", *, threads=None):
+        seen.append((path, my_d.det_name, folder, asked, flip, trapping, threads))
         return -200.0
 
     monkeypatch.setattr(tcad, "import_field", fake_import)
-    parsed = _parsed("-ext", str(tdr), "--tcad-trapping", "lifetime", "-bias", "-200")
+    parsed = _parsed(
+        "-ext", str(tdr), "--tcad-trapping", "lifetime", "-bias", "-200", "--threads", "8"
+    )
     parsed["_run_path"] = str(tmp_path / "node")
 
     field._import(parsed)
 
     assert seen == [
-        (str(tdr), "HPK-Si-PiN", str(tmp_path / "node"), -200.0, False, "lifetime")
+        (str(tdr), "HPK-Si-PiN", str(tmp_path / "node"), -200.0, False, "lifetime", 8)
     ]
+
+
+def test_threads_belongs_to_job_runtime_command_not_job_command() -> None:
+    parsed = _parsed("-bias", "100", "--threads", "8")
+    assert "--threads" not in field.job_command(parsed)
+    assert field.job_runtime_command(parsed) == ["--threads", "8"]
+    assert field.job_runtime_command(_parsed("-bias", "100")) == []
