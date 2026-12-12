@@ -18,6 +18,7 @@ not a claim to reproduce a real recessed/annealed ohmic contact profile.
 import csv
 import json
 import math
+import sys
 from pathlib import Path
 
 import devsim
@@ -50,19 +51,13 @@ def _edge(device, region, name, expression):
 
 
 def _solve(device, cfg, stage):
-    opts = cfg.get("solver", {})
-    args = {
-        "type": "dc",
-        "absolute_error": float(opts.get("absolute_error", 1e-12)),
-        "relative_error": float(opts.get("relative_error", 1e-7)),
-        "maximum_iterations": int(opts.get("maximum_iterations", 100)),
-    }
+    args = {"type": "dc", **cfg["solver"]}
     try:
         devsim.solve(**args)
     except Exception as exc:
         raise RuntimeError(
-            f"HEMT_TRANSPORT_V1 solve failed during {stage}; "
-            f"solver options={args}"
+            f"HEMT_TRANSPORT_V1 solve failed during {stage} for {device}: "
+            f"{exc} (solver options={args})"
         ) from exc
 
 
@@ -196,10 +191,12 @@ def _create_region_models(device, region, material, ef, mobility, cfg, interface
         variable_name="Potential", node_model="PotentialNodeCharge",
         edge_model="PotentialEdgeFlux", variable_update="log_damp",
     )
+    # In a depleted barrier the conductivity scales with n but q*G does not.
+    # Damp the quasi-Fermi update before evaluating the next carrier density.
     devsim.equation(
         device=device, region=region, name="ElectronContinuityEquation",
         variable_name="HEMT_Fn", node_model="ElectronGeneration",
-        edge_model="ElectronCurrent", variable_update="default",
+        edge_model="ElectronCurrent", variable_update="log_damp",
     )
 
 
@@ -405,6 +402,9 @@ def run_hemt_transport(detector, kwargs, paras):
         "solver": {
             "absolute_error": float(cfg.get("absolute_error", 1e-12)),
             "relative_error": float(cfg.get("relative_error", 1e-7)),
+            # Stop divergent steps before reassembly. Use the exponential
+            # range of a double in thermal-voltage units for both potentials.
+            "maximum_error": vt * math.log(sys.float_info.max),
             "maximum_iterations": int(cfg.get("maximum_iterations", 100)),
         }
     }

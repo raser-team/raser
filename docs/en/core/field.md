@@ -489,7 +489,7 @@ On constructing `DevsimField(device_name, voltage, read_out_contact, bounds, fie
 - `tcad.py`: TDR field import and weighting field solving.
 - `tdr_reader.py`, `tdr_import.py`: TDR reading and DEVSIM device creation (adapted from DEVSIM LLC's tdr-convert 0.1.7, Apache-2.0).
 - `devsim_draw.py`: IV/CV curves (`draw_iv(V, I, path)`, `draw_cv(V, C, path, *, per_cm_power=0)`, which also write the `.root` files `simIV`, `simCV`) and 1D/2D/3D field plots; 1D profiles are drawn into `<path>/plots` by `draw_profile(x, curves, ylabel, path, name, *suffixes, log=False, boundaries=(), undepleted=())`, which draws a thin gray dashed line at each depth of `boundaries` and a light gray band labelled `Undepleted` for each `(start, end)` depth interval of `undepleted`; the boundaries come from `doping_boundaries(depth, doping)`: the midpoint of neighbouring mesh nodes whose net doping differs in magnitude by more than a factor of 10, with boundaries closer than 0.5 μm merged into their mean. The weighting field is solved with a constant doping, so the boundaries of the weighting potential and weighting field come from `NetDoping_0V.pkl` of the field folder.
-- `hemt_solver_2d_transport_v1.py`, `hemt_sweep.py`, `hemt_plots.py`: see [`apps/hemt`](../apps/hemt.md#the-hemt-branch-of-the-field-solve).
+- [`apps/hemt`](../apps/hemt.md#the-hemt-branch-of-the-field-solve) describes the roles of `hemt_solver_2d_transport_v1.py`, `hemt_sweep.py` and `hemt_plots.py`. The [sweep steps](../apps/hemt.md#stages) explain logarithmic damping of both potentials and how the solver stops the sweep and reports divergence or failure to converge.
 
 ### Core Data Structures
 

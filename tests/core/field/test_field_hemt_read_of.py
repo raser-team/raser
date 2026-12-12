@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import csv
 import json
+import math
 
 import pytest
 
@@ -12,6 +13,7 @@ from raser.core.field import solver_section
 from raser.core.field import hemt_solver_2d_transport_v1
 from raser.core.field.reading import changed
 from raser.core.field.hemt_plots import interface_sheet_density
+from raser.core.model.constants import ELEMENTARY_CHARGE_C
 from raser.lifecycle.nodes import node_of
 
 pytestmark = pytest.mark.devsim
@@ -148,6 +150,57 @@ def test_a_hemt_solve_that_reads_more_than_its_build_is_an_error(
                 _field_directory=str(tmp_path),
             )
         )
+
+
+@pytest.mark.slow
+def test_bulk_generation_in_both_regions_gives_a_rising_transfer_curve(tmp_path):
+    import devsim
+
+    solver_section._empty_devsim()
+    device = {**device_json(DEVICE), "G_const": 1e12}
+    kwargs = _kwargs(
+        DEVICE,
+        bias=0.0,
+        own={**SWEEP, "gate_start": -0.5, "gate_stop": 0.5},
+        _files={"device": device},
+        _field_directory=str(tmp_path),
+    )
+    try:
+        summary = solver_section.main(kwargs)
+        assert summary["status"] == "COMPLETED_EXPLORATORY_TRANSPORT_SWEEP"
+        for region in ("AlGaN_barrier", "GaN_buffer"):
+            source = devsim.get_node_model_values(
+                device=DEVICE, region=region, name="ElectronGeneration"
+            )
+            assert set(source) == {ELEMENTARY_CHARGE_C * 1e12}
+    finally:
+        solver_section._forget_devices()
+
+    with (tmp_path / "HEMT_TRANSPORT_IdVg.csv").open(encoding="utf-8") as table:
+        rows = list(csv.DictReader(table))
+    assert [float(row["Vg_V"]) for row in rows] == [-0.5, -0.25, 0, 0.25, 0.5]
+    currents = [float(row["Id_mA_per_mm"]) for row in rows]
+    assert all(math.isfinite(i) and i > 0 for i in currents)
+    assert all(a < b for a, b in zip(currents, currents[1:]))
+
+
+@pytest.mark.slow
+def test_unconverged_hemt_stops_without_publishing_a_sweep(tmp_path):
+    solver_section._empty_devsim()
+    device = {**device_json(DEVICE), "G_const": 1e12}
+    device["hemt_physics"]["transport_v1"]["maximum_iterations"] = 1
+    kwargs = _kwargs(
+        DEVICE, bias=0.0, _files={"device": device}, _field_directory=str(tmp_path)
+    )
+    try:
+        with pytest.raises(
+            RuntimeError, match="solve failed during initial equilibrium"
+        ):
+            solver_section.main(kwargs)
+    finally:
+        solver_section._forget_devices()
+    assert not (tmp_path / "HEMT_TRANSPORT_IdVg.csv").exists()
+    assert not (tmp_path / "node.json").exists()
 
 
 def test_the_hemt_solve_turns_its_contact_currents_into_the_transfer_curve(
