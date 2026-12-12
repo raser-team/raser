@@ -16,9 +16,11 @@ pytestmark = pytest.mark.devsim
 NAME = "3D-LGAD"
 TOL = 1e-8  # um
 # Largest spread between eight sectors of 45 degrees round the column axis, as
-# a fraction of their mean. At 57 V, FINE 0.1 and 0.05 um give 2.29% and 3.41%
-# along the column, 8.05% and 6.59% at the tip; 10% is the limit of the
-# earlier per-direction test.
+# a fraction of their mean. At 57 V on the earlier mesh with 16 rim segments,
+# FINE 0.1 and 0.05 um gave 2.29% and 3.41% along the column, 8.05% and 6.59%
+# at the tip; 10% is the limit of the earlier per-direction test. The tip check
+# finds only gross deviations: a 3% rise of the tip field in one sector failed
+# it once in 16 trials on those solutions.
 SPREAD = 0.04
 TIP_SPREAD = 0.10
 
