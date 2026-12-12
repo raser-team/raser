@@ -123,10 +123,50 @@ def device_file(device_name):
     return component_file_path("device", str(device_name))
 
 
+def constant_generation(settings, material):
+    """Return the field input G and the recombination expression U in cm^-3 s^-1."""
+    rate = settings.get("G_const", {})
+    if isinstance(rate, dict):
+        rate = rate.get(material, 0.0)
+    if isinstance(rate, str):
+        rate = rate.strip()
+    if isinstance(rate, bool) or not isinstance(rate, (int, float, str)) or rate == "":
+        raise ValueError(
+            f"G_const for {material} must be a number or a node expression"
+        )
+    try:
+        rate = float(rate)
+    except ValueError:
+        pass  # DEVSIM parses nonnumeric node expressions.
+    except OverflowError as exc:
+        raise ValueError(f"G_const for {material} is out of range") from exc
+    else:
+        if not math.isfinite(rate):
+            raise ValueError(f"G_const for {material} must be finite")
+    return rate, f"-({rate})"
+
+
+def validate_device_keys(settings):
+    if "U_const" in settings:
+        raise ValueError('Replace "U_const" with "G_const" using the opposite sign.')
+    rates = settings.get("G_const", {})
+    if isinstance(rates, dict):
+        for material in rates:
+            if material not in {"Si", "SiC", "Diamond", "GaN", "AlGaN"}:
+                raise ValueError(
+                    f"unknown semiconductor material {material!r} in G_const"
+                )
+            constant_generation(settings, material)
+    else:
+        constant_generation(settings, settings.get("material"))
+
+
 def device_json(device_name):
     """The content of the json of a device."""
     with open(device_file(device_name)) as f:
-        return json.load(f)
+        content = json.load(f)
+    validate_device_keys(content)
+    return content
 
 
 class Detector:
@@ -166,6 +206,8 @@ class Detector:
         # The device keeps a copy of its own: what it was handed stays apart.
         if device_dict is None:
             device_dict = device_json(device_name)
+        else:
+            validate_device_keys(device_dict)
         self.device_dict = copy.deepcopy(device_dict)
         self.definition_path = path.resolve()
 

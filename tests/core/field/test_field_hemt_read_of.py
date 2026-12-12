@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import csv
 import json
+import math
 
 import pytest
 
@@ -12,6 +13,7 @@ from raser.core.field import solver_section
 from raser.core.field import hemt_solver_2d_transport_v1
 from raser.core.field.reading import changed
 from raser.core.field.hemt_plots import interface_sheet_density
+from raser.core.model.constants import ELEMENTARY_CHARGE_C
 from raser.lifecycle.nodes import node_of
 
 pytestmark = pytest.mark.devsim
@@ -39,6 +41,17 @@ def _node_number(device_dict: dict) -> str:
     return node_of(
         {"settings": SETTINGS, "read": solver_section.read_of(kwargs)["read"]}
     )
+
+
+def test_only_the_changed_generation_rate_invalidates_the_hemt_field() -> None:
+    device = device_json(DEVICE)
+    zero = {**device, "G_const": 0}
+    rates = {**device, "G_const": {"GaN": 1e12}}
+    read = solver_section.read_of(_kwargs(DEVICE, _files={"device": device}))["read"]
+    assert read["keys"]["G_const"] == {"AlGaN": 0, "GaN": 0}
+    assert changed(read, Detector(DEVICE, zero)) == []
+    assert changed(read, Detector(DEVICE, rates)) == ["G_const.GaN"]
+    assert _node_number(device) == _node_number(zero) != _node_number(rates)
 
 
 def test_a_different_al_mole_fraction_gives_a_different_node(
@@ -139,6 +152,57 @@ def test_a_hemt_solve_that_reads_more_than_its_build_is_an_error(
         )
 
 
+@pytest.mark.slow
+def test_bulk_generation_in_both_regions_gives_a_rising_transfer_curve(tmp_path):
+    import devsim
+
+    solver_section._empty_devsim()
+    device = {**device_json(DEVICE), "G_const": 1e12}
+    kwargs = _kwargs(
+        DEVICE,
+        bias=0.0,
+        own={**SWEEP, "gate_start": -0.5, "gate_stop": 0.5},
+        _files={"device": device},
+        _field_directory=str(tmp_path),
+    )
+    try:
+        summary = solver_section.main(kwargs)
+        assert summary["status"] == "COMPLETED_EXPLORATORY_TRANSPORT_SWEEP"
+        for region in ("AlGaN_barrier", "GaN_buffer"):
+            source = devsim.get_node_model_values(
+                device=DEVICE, region=region, name="ElectronGeneration"
+            )
+            assert set(source) == {ELEMENTARY_CHARGE_C * 1e12}
+    finally:
+        solver_section._forget_devices()
+
+    with (tmp_path / "HEMT_TRANSPORT_IdVg.csv").open(encoding="utf-8") as table:
+        rows = list(csv.DictReader(table))
+    assert [float(row["Vg_V"]) for row in rows] == [-0.5, -0.25, 0, 0.25, 0.5]
+    currents = [float(row["Id_mA_per_mm"]) for row in rows]
+    assert all(math.isfinite(i) and i > 0 for i in currents)
+    assert all(a < b for a, b in zip(currents, currents[1:]))
+
+
+@pytest.mark.slow
+def test_unconverged_hemt_stops_without_publishing_a_sweep(tmp_path):
+    solver_section._empty_devsim()
+    device = {**device_json(DEVICE), "G_const": 1e12}
+    device["hemt_physics"]["transport_v1"]["maximum_iterations"] = 1
+    kwargs = _kwargs(
+        DEVICE, bias=0.0, _files={"device": device}, _field_directory=str(tmp_path)
+    )
+    try:
+        with pytest.raises(
+            RuntimeError, match="solve failed during initial equilibrium"
+        ):
+            solver_section.main(kwargs)
+    finally:
+        solver_section._forget_devices()
+    assert not (tmp_path / "HEMT_TRANSPORT_IdVg.csv").exists()
+    assert not (tmp_path / "node.json").exists()
+
+
 def test_the_hemt_solve_turns_its_contact_currents_into_the_transfer_curve(
     tmp_path, monkeypatch
 ) -> None:
@@ -146,6 +210,7 @@ def test_the_hemt_solve_turns_its_contact_currents_into_the_transfer_curve(
 
     monkeypatch.chdir(tmp_path)
     device = copy.deepcopy(device_json(DEVICE))
+    device["G_const"] = {"GaN": 1e12}
     transport = device["hemt_physics"]["transport_v1"]
     # A short sweep: the solves themselves are stubbed out, the mesh, the material
     # parameters, the region models and the CSV/summary writers are real.
@@ -182,6 +247,11 @@ def test_the_hemt_solve_turns_its_contact_currents_into_the_transfer_curve(
     )
     try:
         summary = solver_section.main(kwargs)
+        for region, rate in (("GaN_buffer", 1e12), ("AlGaN_barrier", 0)):
+            source = devsim.get_node_model_values(
+                device=DEVICE, region=region, name="ElectronGeneration"
+            )
+            assert set(source) == {1.602176634e-19 * rate}
     finally:
         if DEVICE in devsim.get_device_list():
             devsim.delete_device(device=DEVICE)

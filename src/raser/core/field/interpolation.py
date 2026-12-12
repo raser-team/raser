@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from fractions import Fraction
 from math import isfinite
 from numbers import Integral, Real
@@ -37,6 +37,32 @@ class _Linear1D(interp1d):
             i = bisect_right(xs, x) - 1
             return ys[i] + (x - xs[i]) * slopes[i]
         return super().__call__(x)
+
+    def _slope(self, i):
+        if self._slopes is not None:
+            return self._slopes[i]
+        return (self._ys[i + 1] - self._ys[i]) / (self._xs[i + 1] - self._xs[i])
+
+    def cell_gradient(self, x):
+        xs = self._xs
+        i = bisect_left(xs, x) - 1 if x == xs[-1] else bisect_right(xs, x) - 1
+        return (self._slope(i),)
+
+    def segments(self, start, end):
+        """Clip a path in cm to its intersected intervals, in path order."""
+        a, b = start[0], end[0]
+        xs = self._xs
+        if a == b:
+            if xs[0] <= a <= xs[-1]:
+                yield 0.0, 1.0, (-self.cell_gradient(a)[0],)
+            return
+        low, high = sorted((a, b))
+        cells = range(max(0, bisect_right(xs, low) - 1), min(len(xs) - 1, bisect_left(xs, high)))
+        for i in cells if a < b else reversed(cells):
+            left, right = max(low, xs[i]), min(high, xs[i + 1])
+            if left < right:
+                first, last = sorted(((left - a) / (b - a), (right - a) / (b - a)))
+                yield first, last, (-self._slope(i),)
 
 
 def interpolate_1d(data: Mapping[str, Any]):
@@ -89,19 +115,18 @@ def _rectangular_lookup(points, values):
     return at
 
 
+def _simplex_gradients(mesh, values):
+    vertices = values[mesh.simplices]
+    return np.einsum(
+        "mi,mij->mj", vertices[:, :-1] - vertices[:, -1:], mesh.transform[:, :-1]
+    )
+
+
 def _walk_2d(tri, values, hint):
     transforms = tri.transform.reshape(-1, 6).tolist()
     vertex_values = values[tri.simplices].tolist()
     neighbors = tri.neighbors.tolist()
     tolerance = 100 * np.finfo(float).eps.item()
-    margins = [
-        (max(abs(a), abs(b)), max(abs(c), abs(d)), max(abs(a + c), abs(b + d)))
-        for a, b, c, d, _, _ in transforms
-    ]
-    gradients = [
-        ((va - vc) * a + (vb - vc) * c, (va - vc) * b + (vb - vc) * d)
-        for (va, vb, vc), (a, b, c, d, _, _) in zip(vertex_values, transforms)
-    ]
 
     def weights(simplex, x, y):
         a, b, c, d, x0, y0 = transforms[simplex]
@@ -109,7 +134,7 @@ def _walk_2d(tri, values, hint):
         u, v = a * dx + b * dy, c * dx + d * dy
         return u, v, 1.0 - u - v
 
-    def at(x, y, *, half_step=0.0):
+    def at(x, y, *, cell=False):
         simplex = hint[0]
         for _ in range(12):
             a, b, c, d, x0, y0 = transforms[simplex]
@@ -141,13 +166,8 @@ def _walk_2d(tri, values, hint):
                 return None
             u, v, w = weights(simplex, x, y)
         hint[0] = simplex
-        if half_step:
-            eu, ev, ew = margins[simplex]
-            if u >= half_step * eu and v >= half_step * ev and w >= half_step * ew:
-                dx, dy = gradients[simplex]
-                if isfinite(dx) and isfinite(dy):
-                    return dx, dy
-            return None
+        if cell:
+            return simplex
         a, b, c = vertex_values[simplex]
         return u * a + v * b + w * c
 
@@ -188,11 +208,24 @@ def _interpolate_2d(data, *, triangles=None, on_hull=False, simplex_hint=None):
         value = walk(x, y)
         if value is not None:
             return value
-        if hull is not None:
+        if on_hull and hull is not None:
             return hull(x, y)
         return float("nan")
 
-    setattr(at, "cell_gradient", walk)
+    gradients = _simplex_gradients(tri, values).tolist()
+
+    def cell_gradient(x, y):
+        nonlocal hull
+        cell = walk(x, y, cell=True)
+        if cell is None:
+            if hull is None:
+                hull = _hull_reader(tri, points, values)
+            cell = hull(x, y, cell=True)
+            if cell is None:
+                return (float("nan"), float("nan"))
+        return gradients[cell]
+
+    setattr(at, "cell_gradient", cell_gradient)
     return at
 
 
@@ -241,8 +274,8 @@ def _hull_reader(tri, points, values):
     length2 = np.einsum("ij,ij->i", ab, ab)
     tolerance = 1e-12 * max(np.ptp(points, axis=0).max(), np.abs(points).max(), 1e-12)
 
-    def at(x, y):
-        value = float("nan")
+    def at(x, y, *, cell=False):
+        value = None if cell else float("nan")
         if not (np.isfinite(x) and np.isfinite(y)):
             return value
         # measure from the nearer end of each edge, so that an end is exact
@@ -279,6 +312,8 @@ def _hull_reader(tri, points, values):
             nearest,
             key=lambda i: tuple(sorted((tuple(points[a[i]]), tuple(points[b[i]])))),
         )
+        if cell:
+            return simplex[edge]
         va, vb, se, ue = values[a[edge]], values[b[edge]], s[edge], u[edge]
         if se < ue:
             mixed = (1.0 - se) * va + se * vb
@@ -298,10 +333,7 @@ class SimplexField:
     def __init__(self, mesh: Delaunay, values: np.ndarray):
         self.mesh = mesh
         self.hull: np.ndarray | None = None
-        vertices = values[mesh.simplices]
-        self.field = np.einsum(
-            "mi,mij->mj", vertices[:, -1:] - vertices[:, :-1], mesh.transform[:, :-1]
-        )
+        self.field = -_simplex_gradients(mesh, values)
 
     @staticmethod
     def _clip(offset, rate, low, high):
@@ -338,9 +370,12 @@ class SimplexField:
                 continue
             middle = (low + high) / 2
             place = start + middle * delta
-            cell = int(self.mesh.find_simplex(place, tol=1e-10))
+            cell = int(self.mesh.find_simplex(place))
             if cell < 0:
-                raise ValueError(f"could not locate a potential cell at {place} cm")
+                # A clipped midpoint on the hull may lie just outside by roundoff.
+                cell = int(self.mesh.find_simplex(place, tol=1e-10))
+                if cell < 0:
+                    raise ValueError(f"could not locate a potential cell at {place} cm")
             gradients = self.mesh.transform[cell, :-1]
             weights = gradients @ (place - self.mesh.transform[cell, -1])
             rates = gradients @ delta
@@ -457,7 +492,7 @@ def interpolate_3d(
         def at_constant(x, y, z):
             return constant
 
-        setattr(at_constant, "cell_gradient", None)
+        setattr(at_constant, "cell_gradient", lambda x, y, z: (0.0, 0.0, 0.0))
         setattr(at_constant, "locator", None)
         return at_constant
     grid_axes, grid = _grid_data(points, values)
@@ -506,7 +541,7 @@ def _axis_position(nodes):
                 i = count - 1
             elif x < coordinates[i]:
                 i -= 1
-            elif x > coordinates[i + 1]:
+            elif i + 1 < count and x >= coordinates[i + 1]:
                 i += 1
             inv = inverse[i]
             if x == coordinates[i]:
@@ -579,11 +614,9 @@ def _trilinear(locator, grid, interpolator):
             return (a0 * rv + a1 * v) * (1 - u) + (b0 * rv + b1 * v) * u
         return _read_rgi(interpolator, x, y, z)
 
-    def cell_gradient(x, y, z, *, half_step):
+    def cell_gradient(x, y, z):
         (i, u, dx), (j, v, dy), (k, w, dz) = locator(x, y, z)
-        # A difference within a single cell equals the bilinear blend of
-        # its four parallel edge slopes. A crossing uses finite differences.
-        hx, hy, hz = half_step * dx, half_step * dy, half_step * dz
+        # Each component blends the four parallel edge slopes of this box.
         a = i * yz + j * nz + k
         b = a + yz
         a00, a01 = values[a], values[a + 1]
@@ -597,12 +630,7 @@ def _trilinear(locator, grid, interpolator):
         gy += ((b10 - b00) * rw + (b11 - b01) * w) * u
         gz = ((a01 - a00) * rv + (a11 - a10) * v) * ru
         gz += ((b01 - b00) * rv + (b11 - b10) * v) * u
-        gx, gy, gz = gx * dx, gy * dy, gz * dz
-        return (
-            gx if hx <= u <= 1 - hx and isfinite(gx) else None,
-            gy if hy <= v <= 1 - hy and isfinite(gy) else None,
-            gz if hz <= w <= 1 - hz and isfinite(gz) else None,
-        )
+        return gx * dx, gy * dy, gz * dz
 
     setattr(at, "cell_gradient", cell_gradient)
     setattr(at, "locator", locator)

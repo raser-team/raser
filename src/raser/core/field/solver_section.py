@@ -25,8 +25,8 @@ from ..device.build_device import Detector
 from .create_mesh import DevsimMesh
 from . import saved_point
 from . import tcad
-from .create_mesh import mesh_axes
-from .reading import Reading
+from ..device.geometry import mesh_axes
+from .reading import Reading, generation_term
 from .create_parameter import create_parameter
 from . import save_milestone
 from . import loop_section
@@ -230,11 +230,13 @@ def build(kwargs, write=True):
         if isinstance(doping, dict):
             for key in ("by_region", "Donors", "Acceptors", "Donors_ir", "Acceptors_ir"):
                 doping.get(key)
-        MyDetector.device_dict.get("temperature"), MyDetector.device_dict.get("U_const")
+        MyDetector.device_dict.get("temperature")
+        for material in MyDetector.material_values:
+            generation_term(MyDetector, material)
         "parameter" in MyDetector.device_dict
         MyDetector.dimension, MyDetector.temperature, MyDetector.device, MyDetector.region
         MyDetector.p_x, MyDetector.det_name
-        MyDetector.material_values, MyDetector.mobility_model, MyDetector.bandgap_narrowing
+        MyDetector.mobility_model, MyDetector.bandgap_narrowing
         mesh_axes(MyDetector)
         return SimpleNamespace(MyDetector=MyDetector, paras=paras, hemt=True)
     if kwargs.get("own"):

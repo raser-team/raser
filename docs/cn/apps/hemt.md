@@ -6,7 +6,7 @@
 
 示例器件的横截面宽 5 µm。AlGaN 势垒层厚 20 nm，GaN 缓冲层厚 1980 nm，Al 摩尔分数为 0.24。栅极覆盖顶面横向 2 至 3 µm，源极和漏极分别连接缓冲层左右侧壁。器件文件保留两层区域、电极和异质界面在 `mesh.2D_mesh` 中的坐标，单位为 cm。二维漏极电流按垂直于横截面的单位宽度归一化，求解器以 A/cm 记录电流，转移特性使用 mA/mm。
 
-`drift_diffusion_v1` 求解 Ga 面赝晶异质结中的电子漂移扩散，要求电势和电子准费米势连续。输运使用 DEVSIM 的三维费米统计近似。极化面电荷以 GaN 侧的归一化半高斯体电荷表示，缺省宽度为 5 nm。结果适用于检查输运模型的数值行为。模型省略空穴输运、量子限域、自热、栅极漏电、碰撞电离和辐照陷阱。
+`drift_diffusion_v1` 求解 Ga 面赝晶异质结中的电子漂移扩散，要求电势和电子准费米势连续。输运使用 DEVSIM 的三维费米统计近似。极化面电荷以 GaN 侧的归一化半高斯体电荷表示，缺省宽度为 5 nm。结果适用于检查输运模型的数值行为。模型省略空穴输运、量子限域、自热、栅极漏电、碰撞电离和辐照陷阱。电子连续性方程的体产生项为 $q$ 乘以该区域的 [`G_const`](../core/field.md)，缺省为零。
 
 ### 材料公式
 
@@ -20,6 +20,8 @@
 
 - 应用只调度[场求解](../stages/field.md)的共享切片。`raser hemt` 的四个扫描电压是它独有的场设置，进入场节点的指纹和场的点视图名（写法见[输出](#输出)），换一组扫描得到另一个节点；场只求到偏压处的电势和 IV，不求权重场。
 - 求解先建立无极化平衡，将栅极接触电势从 0 V 逐步调至肖特基基线，然后逐步施加界面极化和漏极偏压。正式扫描前，外加栅压从 0 V 逐步调至扫描起点，之后按递增栅压求解。
+- GaN 和 AlGaN 可以同时设置非零 `G_const`。求解器只计算电子输运，势垒区的产生项没有配对的空穴项。势垒区电子浓度很低时，产生项可能使电子准费米势的牛顿步过大。DEVSIM 对电势和电子准费米势都使用对数阻尼（`log_damp`）。
+- 如果某一步达到迭代上限 `maximum_iterations` 时仍未收敛，求解器会停止扫描并抛出 `RuntimeError`，其中注明失败的步骤。
 - `hemt_plots.py` 生成图像和面密度估算。扫描写完后发布场节点，`node.json` 记录网格轴 `axes`、器件读取项 `read` 和 `solved.potential`。
 
 ### 场求解里的 HEMT 分支
@@ -27,7 +29,7 @@
 `hemt_physics.transport_model` 为 `"drift_diffusion_v1"` 的器件由 `solver_section` 转交 `hemt_solver_2d_transport_v1.run_hemt_transport`，其余器件仍由 DEVSIM 的通用路径求解，它们收到实验独有的场设置时抛出 `ValueError`。
 
 1. **核对扫描**：转交前 `hemt_sweep.sweep_settings` 核对 `raser hemt` 给的四个扫描电压，缺一项时抛出 `ValueError`，指向 `raser hemt` 的 `config.json`。所以 `raser field AlGaN_GaN_HEMT_TRANSPORT_V1` 和以本器件跑的链式实验都在读器件时报错并指向 `raser hemt`。
-2. **读进节点号的键**：`hemt_physics` 的 `transport_v1`、`al_mole_fraction`、`ga_face`、`pseudomorphic_barrier`、`polarization_parameter_set`、`band_parameter_set`、`polarization_spread_nm`；`mesh.2D_mesh`、`mesh.plugin`、`mesh.gmsh_mesh`；`doping` 及其 `by_region`、`Donors`、`Acceptors`、`Donors_ir`、`Acceptors_ir`；`area_factor`、`U_const`、`parameter` 的存在性；温度与维数。其中 `transport_v1`、`mesh.2D_mesh`、`doping.by_region` 按整块 JSON 哈希计入。另记下器件的 `mobility_model`、`bandgap_narrowing`（GaN 器件两者都是 `null`）和 `material_values`，即按[材料公式](#材料公式)给 `AlGaN`、`GaN` 两种材料各算出的、求解原样写入 DEVSIM 的全部区域量的哈希：器件文件不变而模型给出的任一区域量变了，场节点也过期。这条分支没有权重场，节点号只按求电场建一次器件读到的内容算。
+2. **读进节点号的键**：`hemt_physics` 的 `transport_v1`、`al_mole_fraction`、`ga_face`、`pseudomorphic_barrier`、`polarization_parameter_set`、`band_parameter_set`、`polarization_spread_nm`；`mesh.2D_mesh`、`mesh.plugin`、`mesh.gmsh_mesh`；`doping` 及其 `by_region`、`Donors`、`Acceptors`、`Donors_ir`、`Acceptors_ir`；`area_factor`、按 `AlGaN` 和 `GaN` 分别解析的 `G_const`、`parameter` 的存在性；温度与维数。其中 `transport_v1`、`mesh.2D_mesh`、`doping.by_region` 按整块 JSON 哈希计入。另记下器件的 `mobility_model`、`bandgap_narrowing`（GaN 器件两者都是 `null`）和 `material_values`，即按[材料公式](#材料公式)给 `AlGaN`、`GaN` 两种材料各算出的、求解原样写入 DEVSIM 的全部区域量的哈希：器件文件不变而模型给出的任一区域量变了，场节点也过期。这条分支没有权重场，节点号只按求电场建一次器件读到的内容算。
 3. **掺杂**：只建在 `AlGaN_barrier`、`GaN_buffer` 两个区域上，各取 `doping.by_region.<区域>` 的值，那里没写的取 `doping` 里的同名键，都没写取 `"0"`；有 `Acceptors_ir`、`Donors_ir` 时同样先取区域里的、再取 `doping` 里的，以 `+` 相接。顶层 `doping` 只允许 `Acceptors`、`Donors`、`Acceptors_ir`、`Donors_ir`、`by_region` 五个键，写了别的键（包括大小写拼错的键名）抛出 `ValueError`；网格缺这两个区域、`by_region` 写了别的区域，或某个区域里写了这四个以外的键，也抛出 `ValueError`；`doping`、`by_region` 或 `by_region.<区域>` 不是映射，或掺杂值是 `null`、布尔值，抛出 `TypeError`；非零的 `Acceptors_ir`、`Donors_ir`（顶层或区域级）抛出 `NotImplementedError`，只有数值零放行。
 4. **异质界面**：2D 网格另加器件 `mesh.2D_mesh` 中的 `interface`，没有界面时抛出 `ValueError`。
 5. **材料量**：`create_parameter` 把 `material_values` 里该区域材料的各量原样写入两个区域，其中有按上节公式算出的 $N_c$、禁带、介电常数、导带偏移 `EcOffset_eV`、极化面电荷 `SigmaPol_C_cm2` 与肖特基势垒 `SchottkyPhiBn_eV`。`al_mole_fraction` 与 `temperature` 须为数值，布尔值和数字字符串抛出 `TypeError`；缺键抛出 `KeyError`，开关不是布尔值抛出 `TypeError`；温度不是 300 K、$x$ 不在 $[0, 1]$、参数集名字不认得、两个区域的材料不是 `AlGaN`、`GaN` 时抛出 `ValueError`。材料参数模块本身支持 `ga_face` 为 `false`，但 `drift_diffusion_v1` 只支持 Ga 面赝晶势垒：`ga_face` 或 `pseudomorphic_barrier` 取 `false` 时抛出 `NotImplementedError`。器件文件写了 `parameter` 时抛出 `NotImplementedError`。

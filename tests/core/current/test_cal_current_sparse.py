@@ -11,6 +11,7 @@ from raser.core.current.cal_current import CalCurrent, spread_over_bins, write_i
 from raser.core.current.currents import read_sparse_currents
 from raser.core.current.drift import Drifted, e0, induced_charges
 from raser.core.deposit.deposits import Deposits, EventDeposits, write_deposits
+from raser.core.device.geometry import Placement
 
 PITCH_UM = 25.0
 DEPTH_UM = 150.0
@@ -30,6 +31,7 @@ class _ConstantMobility:
 
 class _PixelField:
     cells_either_side = 1
+    placement = Placement(("z",))
 
     def get_e_field(self, x, y, z):
         return 0.0, 0.0, 1e4
@@ -40,7 +42,8 @@ class _PixelField:
     def get_conductive(self, x, y, z):
         return False
 
-    def get_w_p(self, x, y, z, electrode):
+    def get_w_p(self, x, y, z, electrode, offset=(0.0, 0.0)):
+        x, y = x - offset[0], y - offset[1]
         center = 1.5 * PITCH_UM
         weight = np.exp(
             -0.5 * (((x - center) / PITCH_UM) ** 2 + ((y - center) / PITCH_UM) ** 2)
@@ -51,7 +54,7 @@ class _PixelField:
 class _SlabField(_PixelField):
     cells_either_side = 0
 
-    def get_w_p(self, x, y, z, electrode):
+    def get_w_p(self, x, y, z, electrode, offset=(0.0, 0.0)):
         return 1.0 - z / DEPTH_UM
 
 
@@ -61,7 +64,7 @@ class _LowField(_PixelField):
 
 
 class _FlatWeightingField(_PixelField):
-    def get_w_p(self, x, y, z, electrode):
+    def get_w_p(self, x, y, z, electrode, offset=(0.0, 0.0)):
         return 0.0
 
 

@@ -6,6 +6,7 @@ import logging
 import math
 from pathlib import Path
 
+from ..device.geometry import mesh_axes
 from ..model.constants import VACUUM_PERMITTIVITY_F_PER_CM
 from ..model.constants import VACUUM_PERMITTIVITY_F_PER_M
 from ..model.material import Material
@@ -26,21 +27,6 @@ VACUUM_PERMITTIVITY_F_M = VACUUM_PERMITTIVITY_F_PER_M
 VACUUM_PERMITTIVITY_F_CM = VACUUM_PERMITTIVITY_F_PER_CM
 
 logger = logging.getLogger(__name__)
-
-
-def _mesh_axes(my_d):
-    """The device axis that each coordinate of the device's mesh runs along.
-
-    A copy of create_mesh.mesh_axes, which this module cannot import: the
-    module of create_mesh needs devsim, and the circuit of a run does not.
-    The two must stay the same.
-    """
-    if my_d.dimension == 1:
-        return ("z",)
-    if my_d.dimension == 2:
-        plugin = my_d.device_dict.get("mesh", {}).get("plugin", False)
-        return ("x", "y") if plugin else ("z", "x")
-    return ("x", "y", "z") if my_d.mesher == "sde" else ("z", "x", "y")
 
 
 def undepleted_area_cm2(my_d):
@@ -236,7 +222,7 @@ def field_circuit(folder, my_d):
         else:
             capacitance = by_contact
     undepleted = None
-    if "z" in _mesh_axes(my_d):
+    if "z" in mesh_axes(my_d):
         undepleted = solved_undepleted(
             Path(folder), my_d.voltage, undepleted_area_cm2(my_d)
         )

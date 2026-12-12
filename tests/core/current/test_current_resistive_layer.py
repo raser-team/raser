@@ -8,6 +8,7 @@ import pytest
 from raser.core.current.cal_current import CalCurrent
 from raser.core.current.cal_current import spread_over_bins
 from raser.core.current.drift import induced_charges
+from raser.core.device.geometry import Placement
 
 E0 = 1.602176634e-19
 CARRIERS = 100.0
@@ -20,6 +21,7 @@ class _Slab:
     the same for every electrode asked for."""
 
     cells_either_side = 0
+    placement = Placement(("z",))
 
     def get_w_p(self, x, y, z, electrode):
         return 1.0 - z / DEPTH_UM
@@ -29,6 +31,7 @@ class _Pair:
     """Two electrodes facing each other: 1 - z/50 on the first, z/50 on the second."""
 
     cells_either_side = 0
+    placement = Placement(("z",))
 
     def get_w_p(self, x, y, z, electrode):
         return 1.0 - z / DEPTH_UM if electrode == 0 else z / DEPTH_UM

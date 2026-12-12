@@ -30,8 +30,10 @@ def _written_parameters(monkeypatch: pytest.MonkeyPatch, flux: float) -> dict[st
 @pytest.mark.parametrize(
     ("model", "material", "required"),
     [
-        ("CommonDefect", "Silicon", "SiliconCarbide"),
-        ("CommonDefect", "Diamond", "SiliconCarbide"),
+        ("CommonDefect", "Silicon", None),
+        ("CommonDefect", "Diamond", None),
+        ("CommonDefect", "GaN", None),
+        ("CommonDefect", "AlGaN", None),
         ("Schwandt", "SiliconCarbide", "Silicon"),
         ("Schwandt", "Diamond", "Silicon"),
         ("Perugia", "SiliconCarbide", "Silicon"),
@@ -42,7 +44,7 @@ def test_incompatible_material_rejected_before_writing_traps(
     monkeypatch: pytest.MonkeyPatch,
     model: str,
     material: str,
-    required: str,
+    required: str | None,
 ) -> None:
     monkeypatch.setattr(
         physics_irradiation.devsim, "get_material", lambda **_: material
@@ -52,9 +54,12 @@ def test_incompatible_material_rejected_before_writing_traps(
         "set_parameter",
         lambda **_: pytest.fail("wrote trap parameters"),
     )
-    with pytest.raises(
-        ValueError, match=rf"{model!r}.*material {material!r}.*requires {required!r}"
-    ):
+    message = (
+        rf"CommonDefect defect table is not defined for material {material!r} in region 'r'"
+        if required is None
+        else rf"{model!r}.*material {material!r}.*requires {required!r}"
+    )
+    with pytest.raises(ValueError, match=message):
         physics_irradiation.CreateIrradiation("d", "r", label=model, flux=0.0)
 
 

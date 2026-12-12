@@ -197,13 +197,17 @@ $$\text{ev} = \texttt{event\_seed}(\text{slice\_seed},\ \text{event}), \qquad \t
 
 1. **选取档位**：若器件 `mesh` 段的二维网格位于横向 $x$-$y$ 平面（即 `mesh.plugin` 为真，`my_d.is_plugin()` 返回 `True`），取 `t_bin[1]`、`delta_t[1]`；否则按 `my_d.dimension` 取对应档位。
 2. **窗在漂移之后确定**：此时不定时间窗。全部团簇漂移到停止之后，再按“感应电荷分箱”一节开头的式 (10)、(11) 定 $t_{\text{start}}$、$n_{\text{bin}}$ 与 $t_{\text{end}}$。
-3. **确定读出电极名**：调用 `electrode_names(read_out_contact, read_ele_num)`。若 `read_out_contact` 长度等于 `read_ele_num`，取各项 `"name"`；若长度为 `1`，生成 `"<name>1"` 至 `"<name><read_ele_num>"`；其余情况抛出 `ValueError`。单个带 `"name"` 的重复电极在初始化时不生成名字，首次读取 `electrodes` 时才生成，结果相同。
+3. **确定读出电极名**：电流文件的通道名由 `electrode_names(read_out_contact, read_ele_num)` 给出（带 `resistive_layer` 的器件，通道是 RC 格点，与[金属焊盘](device.md#物理电极与输出)是两张表）。若 `read_out_contact` 长度等于 `read_ele_num`，取各项 `"name"`；若长度为 `1`，生成 `"<name>1"` 至 `"<name><read_ele_num>"`；其余情况抛出 `ValueError`。单个带 `"name"` 的重复电极在初始化时不生成名字，首次读取 `electrodes` 时才生成，结果相同。
 4. **统计总对数并筛选空间位置**：将全部输入 `ionized_pairs` 之和记为 `pairs`。随后仅保留同时满足以下条件的沉积步 $(x, y, z, t)$：
    - 位于器件边界内：$0 \le x \le l_x$、$0 \le y \le l_y$、$0 \le z \le l_z$；
-   - 位于居中电极阵列投影范围内：对 $x$、$y$ 轴分别令首电极左边界 $u_{\text{first}} = (l_u - N_u p_u)/2$，计算电极索引 $i_u = \lfloor (u - u_{\text{first}})/p_u \rfloor$（最远边界 $u = u_{\text{first}} + N_u p_u$ 归入 $N_u - 1$），要求 $0 \le i_x < N_x$ 且 $0 \le i_y < N_y$。阵列投影外的护边沉积计入 `pairs`，但不启动漂移。
-5. **统计灵敏对数并启动漂移**：在通过筛选的沉积步中，将满足 `not my_f.get_conductive(x, y, z)` 的对数之和记为 `sensitive_pairs`。将通过筛选的各步分别以 `-n_pairs` 与 `+n_pairs` 构造电子与空穴团簇，先将全部电子团簇逐个完整漂移至停止，再将全部空穴团簇逐个完整漂移至停止（固定随机流抽取顺序）。
+   - 位于居中电极阵列投影范围内（[器件模型](device.md#物理电极与输出)的 `electrode_under`）：对 $x$、$y$ 轴分别令首电极左边界 $u_{\text{first}} = (l_u - N_u p_u)/2$，计算电极索引 $i_u = \lfloor (u - u_{\text{first}})/p_u \rfloor$（最远边界 $u = u_{\text{first}} + N_u p_u$ 归入 $N_u - 1$），要求 $0 \le i_x < N_x$ 且 $0 \le i_y < N_y$。阵列投影外的护边沉积计入 `pairs`，但不启动漂移。
+5. **统计灵敏对数并启动漂移**：在通过筛选的沉积步（以及切分后的子段）中，将满足 `not my_f.get_conductive(x, y, z)` 的对数之和记为 `sensitive_pairs`。将通过筛选的各步分别以 `-n_pairs` 与 `+n_pairs` 构造电子与空穴团簇，先将全部电子团簇逐个完整漂移至停止，再将全部空穴团簇逐个完整漂移至停止（固定随机流抽取顺序）。
 
-对于横跨导电区与耗尽区边界的粒子步，模块另提供辅助函数 `split_at_conductor_edges(start, middle, pairs, conducts, spacing, tolerance)`：先还原步末点 $\mathbf{r}_{\text{end}} = 2\mathbf{r}_{\text{mid}} - \mathbf{r}_{\text{start}}$，以不大于 `spacing`（默认 `0.05` $\mu\text{m}$）的间距采样 `conducts(x, y, z)`，对导电状态发生跳变的相邻采样区间用二分法细化至长度 $\le$ `tolerance`（默认 `1e-4` $\mu\text{m}$），将整步切分为若干子段并按各段长度比例分配对数、置于子段中点。局限：厚度小于 `spacing` 的导电层可能未被采样命中而漏检。
+对于横跨导电区与耗尽区边界的粒子步，辅助函数 `split_at_conductor_edges(start, middle, pairs, conducts, spacing, tolerance)` 先还原步末点 $\mathbf{r}_{\text{end}} = 2\mathbf{r}_{\text{mid}} - \mathbf{r}_{\text{start}}$，以不大于 `spacing`（默认 `0.05` $\mu\text{m}$）的间距采样 `conducts(x, y, z)`，对导电状态发生跳变的相邻采样区间用二分法细化至长度 $\le$ `tolerance`（默认 `1e-4` $\mu\text{m}$），将整步切分为若干子段并按各段长度比例分配对数、置于子段中点。局限：厚度小于 `spacing` 的导电层可能未被采样命中而漏检。
+
+`CalCurrent` 接受可选关键字参数 `step_starts`：与 `track_position` 等长的列表，元素为每一步的起点 `(x, y, z)` [$\mu\text{m}$] 或 `None`。长度不一致时抛出 `ValueError`；元素为 `None` 的步保持原样，整步按其中点判断是否导电。提供了起点时，`CalCurrent` 在筛选与建簇之前对每一步调用 `split_at_conductor_edges(start, (x, y, z), n_pairs, my_f.get_conductive)`，每个子段沿用原步的产生时刻 $t$，分别做器件边界与电极阵列投影筛选，并按子段中点统计 `sensitive_pairs`；`pairs` 仍为输入总对数，各子段对数之和等于原步对数。起点与中点重合的零长步不切分，返回原来的单段并保留全部对数，不做除零运算。`write_induced_currents` 在事例同时带 `x_start`、`y_start`、`z_start` 时按步传 `list(zip(x_start, y_start, z_start))`；三列全无时传 `None`，只有一部分时抛出 `ValueError` 并写明缺哪一列，不静默退回按中点判断。激光沉积的起点与位置重合，零长步不切分；`CalCurrentLaser` 直接构造时不传 `step_starts`。
+
+`deposits_in(record, detector)` 只保留 `record.detector` 等于给定名的沉积步，并按保留索引一并保留可选列 `pairs`、`x_start`、`y_start`、`z_start`、`t_fwhm`、`track_id`、`parent_id`、`pdg`（原记录中为 `None` 的列仍为 `None`），不静默丢列。
 
 ### 单步推进与停止条件
 
@@ -226,7 +230,7 @@ $$\text{ev} = \texttt{event\_seed}(\text{slice\_seed},\ \text{event}), \qquad \t
    - 若 $u + \Delta u < 0$，更新 $f \leftarrow \min(f, -u / \Delta u)$；
    - 若 $u + \Delta u > L_u$，更新 $f \leftarrow \min(f, (L_u - u) / \Delta u)$。
 
-   若 $f > 0$，计算候选新时刻 $t_{\text{next}}$（当 $f = 1$ 且本步已截断至剩余时长时直接取 $t_{\text{stop}}$，否则取 $\min(t + f\,\Delta t_{\text{eff}},\, t_{\text{stop}})$）；仅当 $t_{\text{next}} > t$ 时更新 $\mathbf{r} \leftarrow \mathbf{r} + f\,\Delta\mathbf{r}$（原本在 $[0, L_u]$ 内的各轴同时夹回 $[0, L_u]$，避免穿出截断的浮点舍入落到器件边界之外）、$t \leftarrow t_{\text{next}}$ 并将 $(\mathbf{r}, t)$ 追加到轨迹 `path`，避免因浮点舍入追加非严格递增时间戳（若 $f = 1$ 且 $t_{\text{next}} \le t$，直接停止并记 `reason = "time_out"`）。若 $f < 1$，停止并记 `reason = "left_device"`；否则若本步已截断至剩余时长或 $t \ge t_{\text{stop}}$，停止并记 `reason = "time_out"`。
+   若 $f > 0$，计算候选新时刻 $t_{\text{next}}$（当 $f = 1$ 且本步已截断至剩余时长时直接取 $t_{\text{stop}}$，否则取 $\min(t + f\,\Delta t_{\text{eff}},\, t_{\text{stop}})$）；仅当 $t_{\text{next}} > t$ 时更新 $\mathbf{r} \leftarrow \mathbf{r} + f\,\Delta\mathbf{r}$（对于决定截断比例的轴，直接记录所到达的面坐标 $0$ 或 $L_u$；其余原本在器件内的坐标夹到各自的轴范围内）、$t \leftarrow t_{\text{next}}$ 并将 $(\mathbf{r}, t)$ 追加到轨迹 `path`，避免因浮点舍入追加非严格递增时间戳（若 $f = 1$ 且 $t_{\text{next}} \le t$，直接停止并记 `reason = "time_out"`）。若 $f < 1$，停止并记 `reason = "left_device"`；否则若本步已截断至剩余时长或 $t \ge t_{\text{stop}}$，停止并记 `reason = "time_out"`。
 
 ### 俘获存活数计算
 
@@ -255,10 +259,11 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 1. **确定待算电极与权重势平移量（`electrodes_near`）**：
    - 若 `len(read_out_contact) != 1`，计算所有读出电极，权重势偏移量均为 $(0, 0)$。
    - 若 `len(read_out_contact) == 1`（单个重复电极），由路径起点 $(x_0, y_0)$ 求所在电极编号 $(i_x, i_y)$，仅计算满足 $i \in [\max(i_x - s_x, 0),\, \min(i_x + s_x, N_x - 1)]$、$j \in [\max(i_y - s_y, 0),\, \min(i_y + s_y, N_y - 1)]$ 的近邻电极，其中 $s_x = \text{my\_f.cells\_either\_side}$，$s_y = \text{read\_out\_contact}[0].\text{get}(\text{"y\_span"}, 0)$。电极序号为 $i \cdot N_y + j$，查询场中第 `0` 号权重势，平移偏移量为：
-     $$\Delta x_{\text{off}} = x_{\text{first}} + (i - s_x)\,p_x, \qquad \Delta y_{\text{off}} = y_{\text{first}} + (j - s_y)\,p_y$$
+     $$\Delta x_{\text{off}} = x_{\text{first}} + (i - s_x)\,p_x + (u_x - r_x(u_x)), \qquad \Delta y_{\text{off}} = y_{\text{first}} + (j - s_y)\,p_y + (u_y - r_y(u_y))$$
+     其中 $u_x = (s_x + \tfrac12)\,p_x$ 是场里那个电极在截面上的中心，$r_x(u_x)$ 是场的[放置](device.md#场截面的放置)把它放到的器件坐标（`my_f.placement`），$y$ 同理；两者的差使平移从放置后的那个电极算起。缺省放置下 $r(u) = u$，截面没有的轴也取 $r(u) = u$。
      范围外的电极忽略为零。近邻以轨迹起点确定，与沉积筛选使用同一居中索引。轨迹跨过像素边界时，仍对这些电极使用整条路径计算权重势差。
    - 若器件有 `resistive_layer`，读出电极是阻性层的 RC 格点，权重势只有阻性层这一个平面电极的（见 [field.md](field.md) 的“权重势”），偏移量为 $(0, 0)$。每一步按第 2 步算出这个平面电极上的感应电荷 $\Delta Q_k$，再按这一步中点的横向位置 $\bigl(\tfrac{x_k + x_{k+1}}{2}, \tfrac{y_k + y_{k+1}}{2}\bigr)$ 分给 RC 格点：第 $n$ 个格点得 $s_n\,\Delta Q_k$，份额 $s_n$ 即 [readout.md](readout.md) 式 (5)–(7) 按到相邻格点中心的距离线性分配的份额，各格点之和为 $\Delta Q_k$。中点落在格点阵列之外时抛出 `ValueError`，写明坐标和阵列的范围。
-2. **计算每步感应电荷（`induced_charges`）**：对每个待算电极，在路径各点查询 $\phi_{w,k} = \text{my\_f.get\_w\_p}(x_k - \Delta x_{\text{off}},\, y_k - \Delta y_{\text{off}},\, z_k,\, e_{\text{field}})$，计算第 $k$ 步感应电荷 $\Delta Q_k = N_k e_0 (\phi_{w,k+1} - \phi_{w,k})$（$\text{C}$），其中开启俘获或寿命衰减时取步内权重 $\bar{N}_k$，两者均关闭时取 $N_0$。
+2. **计算每步感应电荷（`induced_charges`）**：对每个待算电极，在路径各点查询 $\phi_{w,k} = \text{my\_f.get\_w\_p}(x_k,\, y_k,\, z_k,\, e_{\text{field}},\, (\Delta x_{\text{off}}, \Delta y_{\text{off}}))$（即场中那个电极在 $(x_k - \Delta x_{\text{off}},\, y_k - \Delta y_{\text{off}},\, z_k)$ 处的权重势；偏移为零时不传最后一个参数；点在放置的有效范围外时场抛出 `OutsideSection`，见 [field.md](field.md) 的 `DevsimField`），计算第 $k$ 步感应电荷 $\Delta Q_k = N_k e_0 (\phi_{w,k+1} - \phi_{w,k})$（$\text{C}$），其中开启俘获或寿命衰减时取步内权重 $\bar{N}_k$，两者均关闭时取 $N_0$。
 3. **按时间占比分配到各箱（`spread_over_bins`）**：先要求步末时刻严格大于步首时刻（$t_{k+1} > t_k$ 且有限，否则抛出 `ValueError`）。令箱宽 $\Delta t_{\text{bin}} = (t_{\text{end}} - t_{\text{start}}) / n_{\text{bin}}$（按式 (10)、(11) 即等于 $t_{\text{bin}}$），等效单箱电流 $v_k = \Delta Q_k / t_{\text{bin}}$。计算该步 $[t_k, t_{k+1}]$ 覆盖的逻辑箱号范围 $m_{\text{first}} = \lfloor (t_k - t_{\text{start}}) / \Delta t_{\text{bin}} \rfloor$ 至 $m_{\text{last}} = \lfloor (t_{k+1} - t_{\text{start}}) / \Delta t_{\text{bin}} \rfloor$。对每个 $m \in [m_{\text{first}}, m_{\text{last}}]$：
    - 重叠区间为 $[a_m, b_m] = \bigl[\max(t_k,\, t_{\text{start}} + m\,\Delta t_{\text{bin}}),\, \min(t_{k+1},\, t_{\text{start}} + (m + 1)\,\Delta t_{\text{bin}})\bigr]$；
    - 时间占比 $w_m = \max(b_m - a_m,\, 0) / (t_{k+1} - t_k)$；
@@ -305,6 +310,8 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
    $$\eta_j = \alpha_c(|\mathbf E_j|, T)\,\max(0, q_c\,\Delta\mathbf r_j\cdot\mathbf E_j/|\mathbf E_j|).$$
    零场取零。横向扩散位移的场向投影为零。对于沿单一方向完整穿过高场层的轨迹，细分漂移步或加入横向扩散都不改变穿层的电离积分。扩散影响终点、反向运动或经过的电场单元时，积分仍可能变化。
 4. 每个子段产生的对数为 $u_k N_{\text{act}}\operatorname{expm1}(\eta_j)$，同类载流子的增长参与后续子段计算。累积对数达到 `gain_pair_threshold`（默认 `0.05`），或跨越倍增区边界（进入无增长子段，或局部 $\alpha_c$ 相对当前累积组峰值下降或跃升不少于 $10^3$ 倍），以及到达路径末尾时封存当前累积组及其质心位置；整条轨迹结束后先汇总总产生对数，若整条轨迹总产生对数低于初始载流子对数 $|N_0|$ 的 $10^{-6}$，则不生成次级团簇（避免为未进倍增区的极弱场路径耗费团簇配额）；否则将其中因跨区边界或路径末尾封存且小于整条轨迹总产生对数 $10^{-6}$ 的极小低场尾量并入相邻发射组以保持电荷守恒，其余各组按各自质心发射。单个子段上的 `local_gain_emit_slices` 份团簇均分在其时空区间上。跨多个子段的团簇从各段时空中心按新增对数加权的质心出发。团簇数超过正的 `gain_max_carriers`（默认 `50000`）时抛出 `ValueError`。
+
+增益日志分别记录雪崩新增的电子–空穴对总数和承载这些电荷的数值团簇数。计算某条电极相对于初级电荷的有效增益时，使用该电极净感应电荷的绝对值除以初级对数与元电荷的乘积。
 
 ### 激光时间脉冲卷积
 

@@ -644,7 +644,7 @@ def test_mesh_of_reads_multiregion_hemt_and_draws_each_region(monkeypatch) -> No
 def test_lateral_2d_mesh_draws_xy_plane(monkeypatch) -> None:
     import matplotlib.pyplot as plt
 
-    from raser.core.field.create_mesh import mesh_axes
+    from raser.core.device.geometry import mesh_axes
 
     axes = mesh_axes(Detector("3d_column_series"))
     assert axes == ("x", "y")

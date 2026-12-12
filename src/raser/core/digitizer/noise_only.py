@@ -11,25 +11,7 @@ from raser.core.readout.spectral_noise import (
 
 from .bandwidth import response_values
 from .quantize import quantize
-from .settings import DigitizerSettings, number
-
-
-def noise_only_channels(deposited_keV, trigger_places, cut_keV):
-    """Return non-trigger channels whose deposited energy is below ``cut_keV``.
-
-    ``deposited_keV`` has one energy per electrode, ``trigger_places`` is a
-    sequence of electrode indices (possibly empty), ``cut_keV`` is a finite number.
-    """
-    cut = number(cut_keV, "cut_keV")
-    energies = np.asarray(deposited_keV, dtype=np.float64)
-    if energies.ndim != 1:
-        raise ValueError("deposited_keV must be one-dimensional")
-    trigger = {int(place) for place in trigger_places}
-    return [
-        place
-        for place, energy in enumerate(energies)
-        if place not in trigger and energy < cut
-    ]
+from .settings import DigitizerSettings
 
 
 def prepare_sampled_power(frequencies_hz, density, response, bandwidth_hz):

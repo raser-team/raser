@@ -289,8 +289,16 @@ def test_rejects_invalid_auto_center_coordinates(
 @pytest.mark.parametrize(
     ("setup", "settings", "message"),
     [
-        ({}, {"auto_center": "flase"}, "gdml.auto_center has invalid boolean value 'flase'"),
-        ({}, {"auto_center": float("nan")}, "gdml.auto_center has invalid boolean value nan"),
+        (
+            {},
+            {"auto_center": "flase"},
+            "gdml.auto_center has invalid boolean value 'flase'",
+        ),
+        (
+            {},
+            {"auto_center": float("nan")},
+            "gdml.auto_center has invalid boolean value nan",
+        ),
         ({}, {"validate": "maybe"}, "gdml.validate has invalid boolean value 'maybe'"),
         (
             {"visualization": {"hide_device": "ture"}},

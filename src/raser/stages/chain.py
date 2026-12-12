@@ -539,7 +539,7 @@ def expand(
                         keys=("current.plots",) if current_keys is None else tuple(current_keys),
                         counts=("current.plots",) if current_counts is None else tuple(current_counts),
                         needs=("deposit", name),
-                        version=1 if currents is None else 0,
+                        version=2 if currents is None else 0,
                     )
                 )
                 last = (current,)

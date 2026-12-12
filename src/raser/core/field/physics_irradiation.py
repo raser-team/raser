@@ -228,6 +228,15 @@ def irradiation_defects(device, region, label, custom_defect=None):
     A label that names no built-in model takes a non-empty `custom_defect`
     list; otherwise a ValueError is raised.
     """
+    if label == "CommonDefect":
+        material = devsim.get_material(device=device, region=region)
+        table = _COMMON_DEFECT_TABLES.get(material)
+        if table is None:
+            raise ValueError(
+                f"CommonDefect defect table is not defined for material {material!r} "
+                f"in region {region!r}"
+            )
+        return table(device, region)
     if isinstance(label, str) and label in _BUILTIN_DEFECT_TABLES:
         required, table = _BUILTIN_DEFECT_TABLES[label]
         material = devsim.get_material(device=device, region=region)
@@ -409,5 +418,12 @@ def CreateIntrinsicModel_SiCCommonDefect(device, region):
 _BUILTIN_DEFECT_TABLES = {
     "Perugia": ("Silicon", CreateIrradiationModel_Perugia),
     "Schwandt": ("Silicon", CreateIrradiationModel_Schwandt),
-    "CommonDefect": ("SiliconCarbide", CreateIntrinsicModel_SiCCommonDefect),
+}
+
+_COMMON_DEFECT_TABLES = {
+    "SiliconCarbide": CreateIntrinsicModel_SiCCommonDefect,
+    "Silicon": None,
+    "Diamond": None,
+    "GaN": None,
+    "AlGaN": None,
 }

@@ -16,6 +16,7 @@ from raser.core.current.trapping import (
     survivors_and_ends,
     survivors_at,
 )
+from raser.core.device.geometry import Placement
 
 STEPS = 50
 STEP = 1.0e-10  # s
@@ -292,6 +293,7 @@ class _UniformField:
     """10 kV/cm along z, trapped at `rate`; weighting potential falls linearly from z = 0."""
 
     cells_either_side = 0
+    placement = Placement(("z",))
     axes = ("z",)
 
     def __init__(self, rate):
