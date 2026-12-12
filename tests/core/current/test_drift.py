@@ -13,6 +13,7 @@ from raser.core.current.drift import Cluster, advance, drift, e0
 from raser.core.current.drift import induced_charges
 from raser.core.current.drift import max_drift_time_of
 from raser.core.current.drift import surviving, surviving_and_ends
+from raser.core.device.geometry import Placement
 from raser.core.field.devsim_field import DevsimField
 
 MOBILITY = 1000.0  # cm^2/V/s
@@ -134,6 +135,7 @@ def test_timeout_step_at_nonzero_start_time_stays_strictly_increasing_and_finite
     class _PlanarField(_Field):
         axes = ("z",)
         cells_either_side = 0
+        placement = Placement(("z",))
 
     device = SimpleNamespace(
         dimension=1,
@@ -311,8 +313,8 @@ class _Strips(_Field):
     wide, and is zero beside it.
     """
 
-    def get_w_p(self, x, y, z, electrode):
-        return 1.0 - z / 50.0 if abs(x - 50.0) < 10.0 else 0.0
+    def get_w_p(self, x, y, z, electrode, offset=(0.0, 0.0)):
+        return 1.0 - z / 50.0 if abs(x - offset[0] - 50.0) < 10.0 else 0.0
 
 
 def test_a_hole_under_the_next_strip_induces_on_that_strip_not_on_the_one_of_the_field() -> None:

@@ -29,7 +29,7 @@ from ..model.material import OXIDE_RELATIVE_PERMITTIVITY
 from .circuit_parameters import VACUUM_PERMITTIVITY_F_CM
 from .circuit_parameters import WEIGHTING_CAPACITANCE_UNIT
 from .conductive import conductive
-from .create_mesh import mesh_axes
+from ..device.geometry import mesh_axes
 from .reading import Reading
 from .save_milestone import save_milestone
 from .save_milestone import save_solved

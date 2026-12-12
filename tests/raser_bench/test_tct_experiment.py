@@ -14,6 +14,7 @@ from raser.core.current import draw as current_draw
 from raser.core.current.currents import read_currents
 from raser.core.deposit.deposits import read_deposits
 from raser.core.deposit.laser import LaserInjection
+from raser.core.device.geometry import Placement
 from raser.core.readout.waveforms import EventWaveforms, append_waveforms
 from raser.core.reconstruction.event_table import read_event_table
 from raser.lifecycle import workflow
@@ -33,6 +34,7 @@ class _UniformField:
     """A planar 1D field: E along z, the weighting potential falling linearly from z = 0."""
 
     cells_either_side = 0
+    placement = Placement(("z",))
     axes = ("z",)
 
     def __init__(self, thickness: float) -> None:

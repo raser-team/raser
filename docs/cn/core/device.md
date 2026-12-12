@@ -24,6 +24,64 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 
 面积式 (1) 与电容式 (2) 分别对应 `Detector._readout_area_um2` 与缓存属性 `Detector.capacitance`。当器件 JSON 显式给出 `capacitance_pF` 时，`Detector.capacitance` 直接返回该值；当 `det_model`（转小写后）包含 `"3d"` 时返回 `None`，3D 器件的结电容由器件文件的 `capacitance_pF` 或场求得的电容给出；其余情况按式 (2) 计算，其中耗尽层厚度 `depletion_depth` 缺省取器件厚度 `l_z`（$\mu\text{m}$）。相对介电常数 $\varepsilon_r$ 由 [model.md](model.md) 的 `RELATIVE_PERMITTIVITY[material]` 提供（按材料名查 `RELATIVE_PERMITTIVITY`：`"Si"` 取 `11.9`，`"SiC"` 取 `9.76`，`"Diamond"` 取 `5.7`）；表中只有这三种材料，其他材料的器件要取结电容，须在器件文件里给出 `capacitance_pF`。半导体耗尽层平行板结电容与相对介电常数见文献 [1]，真空介电常数 `EPSILON_0_F_PER_M` 取值见文献 [2]。
 
+### 器件坐标与沿深度的范围
+
+器件局部坐标 $\mathbf r = (x, y, z)$ 的单位是 $\mu\text{m}$。盒形器件的正面在 $z = 0$，深度沿 $+z$，$x$、$y$ 从器件的两条低端边起算。槽位保存世界与器件之间的刚体变换，`PlacedSlot.to_world` 与 `to_device` 互为逆变换，倾斜的槽位也一样（见 [能量沉积](deposit.md)）。
+
+一个器件沿深度有四个范围，各有用途，可以取不同的值：
+
+| 范围 | 含义 | 现行取值 |
+| --- | --- | --- |
+| 材料占据 | 装置里放了材料的体积 | $0 \le z \le l_z$，外加 `metal_layers` |
+| 能损记录 | 记录能损步的体积 | $0 \le z \le l_z$ |
+| 载流子输运 | 允许载流子漂移的体积 | $0 \le z \le l_z$ |
+| 场网格 | 场节点覆盖的范围 | 由网格决定，可以超过 $l_z$ |
+
+各层（有源层、缓冲层、衬底）在器件定义里分别给出、前三个范围分别取用，是规划设计，现行代码尚未实现。
+
+### 场截面的放置
+
+场节点是在一个截面上解出的：节点坐标 $\mathbf u$ 的单位是 cm，各列沿 `node.json` 的 `axes` 所列的器件轴。放置（`Placement`）把器件里的点换成节点坐标，把节点上的电场换回器件系：
+
+$$\mathbf u = \mathbf u_0 + 10^{-4}\, B^{\mathsf T} (\mathbf r - \mathbf r_0) \tag{3}$$
+
+$$\mathbf E_{\text{器件}} = B\, \mathbf E_{\text{截面}} \tag{4}$$
+
+其中 $\mathbf r_0$ 是放在器件里的截面参考点（$\mu\text{m}$），$\mathbf u_0$ 是它对应的节点坐标（cm），$B$ 的每一列是节点一个轴在器件系里的单位方向，取某一器件轴的正向或反向。反向的列就是镜像：镜面法向的电场分量变号，切向分量保持。电势与权重势是标量，按式 (3) 查到什么就是什么。截面没有的方向上电场分量为 $0$，二维直截面适用于沿这个方向近似平移不变的区间。
+
+沿一个横向轴周期重复的截面，$\mathbf r_0$ 取该点所在单元的左边 $e_0 + k p$（$e_0$ 为第一个读出电极的左边，$p$ 为节距，$k = \lfloor (r - e_0)/p \rfloor$），$\mathbf u_0$ 取网格中间那个单元的左边。相隔整数个节距的两点因此查到相同的节点坐标。
+
+反过来，`to_device_um` 把某个轴上的截面坐标换回器件坐标（截面没有的轴原样返回）；电流级用它找出场里那个重复电极放在器件的哪里（见 [感应电流](current.md)）。
+
+放置可以给出它在器件里的有效范围（包含两端。以微米输入时，在换算为厘米之前判断。端点外一个浮点间隔仍在范围内，两个间隔即超出范围）；范围外的点抛出 `OutsideSection`，写明器件坐标、轴和范围。读某个电极的权重势要把查询位置平移到场里那个电极上，范围仍按器件里的原始点判断，报错写的也是原始点。`reference_um` 不是三个分量、`origin_cm` 或待换算矢量的分量数与节点列数不同、周期不是有限的正数时，抛出 `ValueError`。
+
+节点轴由 `mesh_axes` 按器件定义给出。场读取载入电势时建出放置（见 [器件场](field.md#插值与查询)）：$\mathbf r_0$、$\mathbf u_0$ 为零，$B$ 按 `axes` 取正向，器件比网格宽的轴按周期重复。在器件定义里指定原点与镜像、并把实际用的放置记进场节点，是规划设计，现行代码尚未实现。
+
+### 物理电极与输出
+
+物理电极（`Electrode`）是器件布局里的一个读出电极：有自己的名字、读出它的输出名（没有读出的电极输出名为空），和两类沿 $x$、$y$ 的范围（器件系，$\mu\text{m}$）：
+
+| 字段 | 含义 | 没有时 |
+| --- | --- | --- |
+| `cell_x`、`cell_y` | 单元范围：阵列里分给这个电极的一个节距单元。用于判断沉积在哪个电极下、给通道排序，它比电极本身宽 | 阻性层上的焊盘和条没有单元，两项为空 |
+| `extent_x`、`extent_y` | 器件文件给出的电极本身的范围；`extent_of` 说明它是什么 | 器件文件没给的轴为空；两个轴都没给时 `extent_of` 也为空 |
+
+`extent_of` 取值：`"contact window"` 是求场用的接触窗，不代表金属的外形（金属外形器件文件里没有）；`"pad"`、`"strip"` 是阻性层列出的焊盘和条。
+
+`physical_electrodes` 按器件定义给出这张表。它只覆盖按单元阵列或阻性层读出的器件：HEMT（`AlGaN_GaN_HEMT_TRANSPORT_V1`，三个端口对一个单元，抛出 `ValueError`）和直接能损器件（`pCT_calorimeter`，没有 `read_out_contact`，抛出 `AttributeError`）不在其内。器件上的单元阵列有 $N_x \times N_y$ 个单元，居中排在器件上，沿一个轴的第一个单元左边为 $e_0 = (l - N p)/2$。
+
+- 没有 `resistive_layer` 的器件，每个单元上一个电极，第 $(i, j)$ 个单元的序号是 $i N_y + j$。名字由 `electrode_names` 给出：`read_out_contact` 逐个列出时取各项的 `name`；只列一个时取 `<name>1` 到 `<name><N>`。表的顺序就是这个名字顺序；逐个列出且有接触窗的电极，单元取它的同名接触窗中点所在的那个，与列出顺序无关；中点在阵列外，或两个电极落在同一单元（例如一个按接触窗、另一个没有接触窗而按列出位置），抛出 `ValueError`，写明接触名和各自的单元从何而来。输出名与电极名相同，也是电流文件里的通道名。接触窗取自 `mesh.2D_mesh` 里同名接触的 `yl`、`yh`（截面横向即器件的 $x$；`yl` 大于 `yh` 时抛出 `ValueError`，写明接触名）：只列一个读出电极代表整排时，要求这套网格横向正好是从 $0$ 起的一个节距，接触窗从每个单元左边算起。看器件实际求场用的网格：不是这种内置二维截面（一维、Gmsh、`mesh.plugin`，哪怕器件文件里另写了一份 `2D_mesh`）、或没有这个接触的 `yl`、`yh` 时，范围为空。沿 $y$ 的范围二维截面给不出，为空。
+- 有 `resistive_layer` 的器件，单元阵列是阻性层的 RC 格点，电极是阻性层列出的焊盘（`pads`）或条（`strips`），各盖住整数个格点；条沿 $y$ 盖满阵列。输出名是它的名字，即器件电路里的输出。电流文件的通道是 RC 格点，仍由 `electrode_names` 命名。阻性层的接地环不在这张表里。
+
+两个例子：
+
+| 器件、电极 | 单元范围 $x$ / $y$ | 电极范围 $x$ / $y$ | `extent_of` |
+| --- | --- | --- | --- |
+| `ITk-Si-strip` 的 `top641`（共 1282 条） | 48320–48395.5 / 0–48000 | 48349.75–48365.75 / 未知 | `"contact window"` |
+| `LBNL-SiC-AC-LGAD` 的 `pad1`（共 4 个焊盘，电流通道 400 个） | 无 | 200–300 / 200–300 | `"pad"` |
+
+器件定义里声明没有读出的物理电极、把截面上的接触映到物理电极、分别记录直流边界与信号时间尺度的端口条件，是规划设计，现行代码尚未实现。
+
 ## 算法
 
 ### 内置常数
@@ -99,6 +157,7 @@ $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times
 
 - `__init__.py`：包说明文件。
 - `build_device.py`：实现器件 JSON 路径定位函数 `device_file`、JSON 读取函数 `device_json` 以及探测器数据结构 `Detector`（含构造校验、电极布局判断属性 `is_strip` 与 `is_pixel`、单电极面积计算 `_readout_area_um2`、缓存结电容属性 `capacitance`、材料区域量 `material_values`（只有带 `hemt_physics` 的器件有，见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支)） 与外部文件解析方法 `file`）。
+- `geometry.py`：器件坐标到场节点坐标的放置 `Placement`（周期重复 `Repeat`、范围外报错 `OutsideSection`）、节点轴序 `mesh_axes`、物理电极表 `physical_electrodes`（数据结构 `Electrode`）、通道名 `electrode_names`、阵列首边 `first_edge` 与点所在单元的序号 `electrode_under`。
 - `draw.py`：`raser device --draw` 的入口与两张图。`doping_at` 在 numpy 数组上求器件文件里的 DEVSIM 掺杂表达式，认得数字、四则与乘方、比较、`&&`、`||`、`!` 和函数 `step`、`ifelse`、`exp`、`log`、`sqrt`、`abs`、`erf`、`erfc`、`min`、`max`、`pow`，遇到别的名字报错并指名；`strip_bands_um` 取读出电极的横向范围，`doping_profile`、`doping_section` 取一维剖面和一个周期的截面，`geometry`、`doping` 画图。
 
 ### 核心数据结构

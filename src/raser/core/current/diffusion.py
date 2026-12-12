@@ -76,7 +76,7 @@ def collect_by_diffusion(my_d, pairs, positions, window, step, *, seed=None, rng
             raise ValueError(f"the device file of {my_d.det_name} has no {key} [um]")
     low_x = (my_d.p_x - my_d.e_width_x) / 2
     low_y = (my_d.p_y - my_d.e_width_y) / 2
-    # the pixels are centred on the device, as CalCurrent.electrode_under has them
+    # the pixels are centred on the device, as electrode_under has them
     first_x = (my_d.l_x - my_d.x_ele_num * my_d.p_x) / 2
     first_y = (my_d.l_y - my_d.y_ele_num * my_d.p_y) / 2
 

@@ -24,6 +24,64 @@ where:
 
 Area Eq. (1) and capacitance Eq. (2) correspond respectively to `Detector._readout_area_um2` and the cached property `Detector.capacitance`. When the device JSON explicitly provides `capacitance_pF`, `Detector.capacitance` returns that value directly; when `det_model` (lowercased) contains `"3d"`, it returns `None`, and the junction capacitance of a 3D device is supplied either by `capacitance_pF` in the device file or by the field solve; otherwise it computes Eq. (2) with `depletion_depth` defaulting to device thickness `l_z` ($\mu\text{m}$). The relative permittivity $\varepsilon_r$ is supplied by `RELATIVE_PERMITTIVITY[material]` in [model.md](model.md) (looking up `RELATIVE_PERMITTIVITY` by material name: `11.9` for `"Si"`, `9.76` for `"SiC"`, `5.7` for `"Diamond"`); only these three materials are in the table, so a device of another material gives `capacitance_pF` in the device file when its junction capacitance is to be taken. Parallel-plate depletion-layer capacitance and relative permittivity of semiconductors are from Ref. [1], and the value of vacuum permittivity `EPSILON_0_F_PER_M` is from Ref. [2].
 
+### Device Coordinates and Extents Along the Depth
+
+Device coordinates $\mathbf r = (x, y, z)$ are in $\mu\text{m}$. The front face of a box device is at $z = 0$, the depth runs along $+z$, and $x$ and $y$ start at the two low edges of the device. A slot holds the rigid transform between the world and the device; `PlacedSlot.to_world` and `to_device` are inverses of each other, for a tilted slot as well (see [energy deposition](deposit.md)).
+
+A device has four extents along its depth, each with its own use, and they may differ:
+
+| Extent | Meaning | Current value |
+| --- | --- | --- |
+| Material | The volume the setup fills with material | $0 \le z \le l_z$, plus `metal_layers` |
+| Deposit recording | The volume whose energy-loss steps are recorded | $0 \le z \le l_z$ |
+| Carrier transport | The volume carriers may drift in | $0 \le z \le l_z$ |
+| Field mesh | What the field nodes cover | Set by the mesh, may exceed $l_z$ |
+
+Giving the layers (active layer, buffer, substrate) separately in the device definition, and taking the first three extents from them separately, is the planned design and is not implemented yet.
+
+### Placement of a Field Section
+
+A field node is solved on a section: the node coordinates $\mathbf u$ are in cm, each column along the device axis listed in `axes` of `node.json`. A placement (`Placement`) turns a point of the device into node coordinates, and the field at the node back into the device frame:
+
+$$\mathbf u = \mathbf u_0 + 10^{-4}\, B^{\mathsf T} (\mathbf r - \mathbf r_0) \tag{3}$$
+
+$$\mathbf E_{\text{device}} = B\, \mathbf E_{\text{section}} \tag{4}$$
+
+where $\mathbf r_0$ is the reference point of the section as placed in the device ($\mu\text{m}$), $\mathbf u_0$ the node coordinate there (cm), and each column of $B$ the unit direction in the device frame of one node axis, along or against a device axis. A column against its axis is a mirror image: the field component normal to the mirror changes sign and the tangential ones stay. The potential and the weighting potential are scalars and are whatever Eq. (3) looks up. The field component along a direction the section does not have is $0$, and a straight two-dimensional section applies over the interval where the device is nearly invariant along that direction.
+
+For a section that repeats along a lateral axis, $\mathbf r_0$ is the low edge $e_0 + k p$ of the cell the point is in ($e_0$ the low edge of the first read-out electrode, $p$ the pitch, $k = \lfloor (r - e_0)/p \rfloor$) and $\mathbf u_0$ the low edge of the middle cell of the mesh. Two points a whole number of pitches apart therefore look up the same node coordinate.
+
+The other way, `to_device_um` turns a section coordinate along an axis back into the device coordinate (unchanged along an axis the section does not have); the current stage uses it to find where in the device the repeated electrode of the field sits (see [induced current](current.md)).
+
+A placement may give the range of the device it is valid in (including both ends. For inputs in micrometres, coverage is checked before conversion to centimetres. One float spacing beyond an endpoint is accepted and two spacings are outside); a point outside raises `OutsideSection`, naming the device coordinate, the axis and the range. Reading the weighting potential of a given electrode moves the look-up onto the electrode the field holds; the range is still judged at the point of the device itself, and that point is the one the error names. A `reference_um` without three components, an `origin_cm` or a vector to be turned whose number of components differs from the number of node columns, and a period that is not a finite positive length raise `ValueError`.
+
+The node axes follow from the device definition through `mesh_axes`. The field reader builds the placement when it loads the potential (see [device field](field.md#interpolation-and-queries)): $\mathbf r_0$ and $\mathbf u_0$ are zero, $B$ runs along the axes of `axes`, and an axis along which the device is wider than the mesh repeats. Giving an origin and a mirror in the device definition, and recording the placement used in the field node, is the planned design and is not implemented yet.
+
+### Physical Electrodes and Outputs
+
+A physical electrode (`Electrode`) is one read-out electrode in the layout of a device: it has a name of its own, the name of the output that reads it (an electrode that is not read out has none), and two kinds of range along $x$ and $y$ (device frame, $\mu\text{m}$):
+
+| Field | Meaning | When there is none |
+| --- | --- | --- |
+| `cell_x`, `cell_y` | The cell: the one pitch of the array that belongs to this electrode. It says which electrode a deposit is under and orders the channels, and is wider than the electrode itself | The pads and strips on a resistive layer have no cell; both are empty |
+| `extent_x`, `extent_y` | How far the electrode itself reaches according to the device file; `extent_of` says what that is | An axis the device file does not give is empty; with neither axis `extent_of` is empty too |
+
+Values of `extent_of`: `"contact window"` is the contact the field is solved with, which is not the outline of the metal (the device file does not hold that outline); `"pad"` and `"strip"` are the pads and strips a resistive layer lists.
+
+`physical_electrodes` gives the table from the device definition. It covers devices read out on an array of cells or on a resistive layer only: not a HEMT (`AlGaN_GaN_HEMT_TRANSPORT_V1`, three terminals on one cell, raises `ValueError`) and not a direct energy-deposit device (`pCT_calorimeter`, which has no `read_out_contact`, raises `AttributeError`). The array of cells of a device has $N_x \times N_y$ cells centred on it, the low edge of the first one along an axis at $e_0 = (l - N p)/2$.
+
+- Without a `resistive_layer` there is one electrode in each cell, cell $(i, j)$ numbered $i N_y + j$. The names come from `electrode_names`: the `name` of each entry when `read_out_contact` lists every electrode, and `<name>1` to `<name><N>` when it lists one. The table is in the order of these names; a listed electrode with a contact window has the cell the middle of its own contact is in, in whatever order it is listed; a middle outside the array, or two electrodes in one cell (say one by its contact window and one without a window by its place in the list), raises `ValueError`, naming the contacts and where each cell comes from. The output is named like the electrode, and is its channel in the currents file. The contact window is the `yl`, `yh` of the contact of that name in `mesh.2D_mesh` (across the section is $x$ of the device; a `yl` above its `yh` raises `ValueError`, naming the contact): when one listed electrode stands for a whole row, the mesh has to be exactly one pitch across from $0$, and the window is counted from the low edge of each cell. It is the mesh the device is solved on that counts: the range is empty when that is not such a built-in two-dimensional section (one-dimensional, Gmsh, `mesh.plugin`, even with a `2D_mesh` written beside it in the device file) or gives the contact no `yl`, `yh`. A two-dimensional section says nothing along $y$, which is empty.
+- With a `resistive_layer` the array of cells is the RC nodes of the layer, and the electrodes are the pads (`pads`) or strips (`strips`) the layer lists, each over whole RC nodes; a strip covers the array along $y$. The output is named like the pad or strip, an output of the device circuit. The channels of the currents file are the RC nodes, still named by `electrode_names`. The grounded ring of a resistive layer is not in the table.
+
+Two examples:
+
+| Device, electrode | Cell $x$ / $y$ | Electrode $x$ / $y$ | `extent_of` |
+| --- | --- | --- | --- |
+| `top641` of `ITk-Si-strip` (1282 strips) | 48320–48395.5 / 0–48000 | 48349.75–48365.75 / unknown | `"contact window"` |
+| `pad1` of `LBNL-SiC-AC-LGAD` (4 pads, 400 current channels) | none | 200–300 / 200–300 | `"pad"` |
+
+Declaring physical electrodes without read-out in the device definition, mapping the contacts of a section to physical electrodes, and recording the d.c. boundary and the port condition on the time scale of the signal separately, is the planned design and is not implemented yet.
+
 ## Algorithms
 
 ### Built-in Constants
@@ -99,6 +157,7 @@ A `Detector` instance provides the following on-demand properties and methods at
 
 - `__init__.py`: package docstring file.
 - `build_device.py`: implements device JSON path resolution `device_file`, JSON loader `device_json`, and the detector data structure `Detector` (including construction validation, electrode-layout properties `is_strip` and `is_pixel`, single-electrode area calculation `_readout_area_um2`, cached junction capacitance property `capacitance`, material region values `material_values` (only on a device with `hemt_physics`, see [`apps/hemt`](../apps/hemt.md#the-hemt-branch-of-the-field-solve)), and external file resolution method `file`).
+- `geometry.py`: the placement `Placement` from device coordinates to field node coordinates (periodic repetition `Repeat`, out-of-range error `OutsideSection`), the node axis order `mesh_axes`, the physical electrode table `physical_electrodes` (data structure `Electrode`), the channel names `electrode_names`, the first edge of an array `first_edge` and the numbers of the cell a point is in `electrode_under`.
 - `draw.py`: the entry of `raser device --draw` and its two figures. `doping_at` evaluates the DEVSIM doping expressions of the device file on numpy arrays; it reads numbers, the four operations and powers, comparisons, `&&`, `||`, `!` and the functions `step`, `ifelse`, `exp`, `log`, `sqrt`, `abs`, `erf`, `erfc`, `min`, `max`, `pow`, and stops with an error naming any other name; `strip_bands_um` gives the lateral extent of the read-out electrodes, `doping_profile` and `doping_section` the profile along the depth and the section of one period, and `geometry` and `doping` draw.
 
 ### Core Data Structures

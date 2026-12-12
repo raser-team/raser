@@ -10,6 +10,7 @@ import pytest
 from raser.core import seeding
 from raser.core.current.cal_current import CalCurrent, CalCurrentGain
 from raser.core.current.drift import Drifted
+from raser.core.device.geometry import Placement
 from raser.core.model.material import Material
 
 GAIN = 3.0
@@ -19,6 +20,7 @@ class _UniformField:
     """10 kV/cm along z; weighting potential falls linearly from z = 0."""
 
     cells_either_side = 0
+    placement = Placement(("z",))
 
     axes = ("z",)
 

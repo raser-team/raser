@@ -13,14 +13,18 @@ import os
 import logging
 import math
 import re
-from operator import itemgetter
 from pathlib import Path
-from typing import Callable, NoReturn
+from typing import NoReturn
 
 import numpy as np
 import ROOT
 from scipy.spatial import Delaunay
 from scipy.spatial import cKDTree
+from ..device.geometry import OutsideSection
+from ..device.geometry import Placement
+from ..device.geometry import Repeat
+from ..device.geometry import electrode_names
+from ..device.geometry import first_edge
 from ..model.material import Material
 from .assets import field_pickle_path
 from .gradient import gradient
@@ -140,7 +144,7 @@ def _breakdown_along(depths, potential, cal_coefficient, temperature):
 
 
 class DevsimField:
-    _select_axes: Callable[[tuple[float, float, float]], tuple[float, ...]]
+    placement: Placement
 
     def __init__(self, device_name, voltage, read_out_contact,
                  bounds=None, field_directory=None,
@@ -332,17 +336,7 @@ class DevsimField:
         self.potential_ranges = ranges
         self.potential_points = stored["points"].reshape(-1, dimension)
         self.potential_values = stored["values"]
-        indices = tuple("xyz".index(axis) for axis in self.axes)
-        if len(indices) == 1:
-            index = indices[0]
-            self._select_axes = lambda position: (position[index],)
-        else:
-            self._select_axes = itemgetter(*indices)
-        self._lookup_folds = [
-            (self.axes.index(axis), low + round((high - low) / pitch) // 2 * pitch, start, pitch)
-            for axis, low, high, start, pitch in folded
-        ]
-        self._components = tuple((indices.index(i) if i in indices else len(indices)) for i in range(3))
+        self.placement = self._placement(folded)
         # Reloading the potential invalidates the derived results.
         self._estimated_max_drift_times = {}
         self._breakdown_cache = {}
@@ -437,9 +431,21 @@ class DevsimField:
                         )
                     )
                 pitch = float(self.pitch[axis]) * 1e-4
-                first = start + ((end - start) - int(self.electrode_counts[axis]) * pitch) / 2
+                first = start + first_edge(end - start, pitch, int(self.electrode_counts[axis]))
                 folded.append((axis, low, high, first, pitch))
         return folded
+
+    def _placement(self, folded):
+        """The section of the field placed in the device: its columns along
+        `axes` from the corner of the device, repeating along the folded
+        axes, where the middle cell of the mesh is used."""
+        return Placement(
+            self.axes,
+            repeats=tuple(
+                Repeat(axis, first, pitch, low + round((high - low) / pitch) // 2 * pitch)
+                for axis, low, high, first, pitch in folded
+            ),
+        )
 
     def _check_mesh_against_pitch(self, ranges, folded, file):
         """The mesh of the electric field against the pitch of the read-out
@@ -572,18 +578,12 @@ class DevsimField:
         solved on, a position is taken back into one cell of that mesh, the
         middle one if it holds several. A cell is one pitch wide.
         """
-        place = self._select_axes((x, y, z))
-        if self._lookup_folds:
-            folded = list(place)
-            for index, middle, start, pitch in self._lookup_folds:
-                folded[index] = middle + (folded[index] - start) % pitch
-            return tuple(folded)
-        return place
+        return self.placement.section_cm(x, y, z)
 
     def _lookup(self, quantity, interpolator, ranges, x, y, z):
         """Read a quantity at the given position in um, warning on an invalid read."""
         if math.isfinite(x) and math.isfinite(y) and math.isfinite(z):
-            place = self._in_the_cell(x / 1e4, y / 1e4, z / 1e4)
+            place = self.placement.to_section(x, y, z)
             for i, (low, high) in enumerate(ranges):
                 value = place[i]
                 if not low <= value <= high:
@@ -620,23 +620,18 @@ class DevsimField:
         input: position in um
         output: potential in V
         """
-        x, y, z = x/1e4, y/1e4, z/1e4 # um to cm
-        return self.Potential(*self._in_the_cell(x, y, z))
+        return self.Potential(*self.placement.to_section(x, y, z))
     
     def get_e_field(self, x, y, z):
         """
         input: position in um
         output: intensity in V/cm
         """ 
-        x, y, z = x / 1e4, y / 1e4, z / 1e4  # um to cm
-
         nabla_U = gradient(
-            self.Potential, self._in_the_cell(x, y, z), self.potential_ranges,
+            self.Potential, self.placement.to_section(x, y, z), self.potential_ranges,
             cell_gradient=self._cell_gradient,
         )
-        ex, ey, ez = self._components
-        components = (*nabla_U, -0.0)
-        return -components[ex], -components[ey], -components[ez]
+        return self.placement.to_device_vector([-slope for slope in nabla_U])
 
     def field_segments(self, start, end):
         """Yield in-mesh fractions and cell fields for a 2D/3D segment in um."""
@@ -646,13 +641,16 @@ class DevsimField:
                 mesh = Delaunay(self.potential_points)
             self._simplex_field = SimplexField(mesh, self.potential_values)
 
-        indices = ["xyz".index(axis) for axis in self.axes]
-        start = np.asarray(start)[indices] / 1e4
-        delta = np.asarray(end)[indices] / 1e4 - start
+        placement = self.placement
+        start, stop = (
+            np.array(placement.to_section(*point[:3], repeat=False))
+            for point in (start, end)
+        )
+        delta = stop - start
         cuts = {0.0, 1.0}
-        folded = self._folded_axes()
-        for axis, _, _, origin, pitch in folded:
-            index = self.axes.index(axis)
+        for repeat in placement.repeats:
+            index = self.axes.index(repeat.axis)
+            origin, pitch = repeat.first_cm, repeat.pitch_cm
             if delta[index] == 0:
                 continue
             lo, hi = sorted((start[index], start[index] + delta[index]))
@@ -663,23 +661,51 @@ class DevsimField:
         for low, high in zip(boundaries, boundaries[1:]):
             first = start + low * delta
             last = start + high * delta
-            for axis, mesh_low, mesh_high, origin, pitch in folded:
-                index = self.axes.index(axis)
+            for repeat in placement.repeats:
+                index = self.axes.index(repeat.axis)
+                origin, pitch = repeat.first_cm, repeat.pitch_cm
                 copy = math.floor(((first[index] + last[index]) / 2 - origin) / pitch)
-                shift = mesh_low + round((mesh_high - mesh_low) / pitch) // 2 * pitch - origin - copy * pitch
+                shift = repeat.origin_cm - origin - copy * pitch
                 first[index] += shift
                 last[index] += shift
             for a, b, field in self._simplex_field.segments(first, last):
-                vector = [0.0, 0.0, 0.0]
-                for index, component in zip(indices, field):
-                    vector[index] = component
+                vector = list(placement.to_device_vector(field))
                 yield low + (high - low) * a, low + (high - low) * b, vector
 
-    def get_w_p(self, x, y, z, i): # used in cal current
+    def _electrode_name(self, i, offset):
+        """Name the physical electrode read with field index `i` and shift [um]."""
+        if len(self.read_out_contact) != 1:
+            return self.read_out_contact[i]["name"]
+        spans = (self.cells_either_side, self.read_out_contact[0].get("y_span", 0))
+        counts = [self.electrode_counts.get(axis, 1) for axis in "xy"]
+        unnumbered = "{} moved by {} um".format(self.read_out_contact[0]["name"], offset)
+        numbers = []
+        for axis, count, span, moved in zip("xy", counts, spans, offset):
+            number = 0
+            if count > 1:
+                low, high = self.bounds.get(axis) or (None, None)
+                # without both ends of the device and the pitch the row is not placed
+                if low is None or high is None or axis not in self.pitch:
+                    return unnumbered
+                pitch = float(self.pitch[axis])
+                centre = self.placement.to_device_um(axis, (span + 0.5) * pitch) + moved
+                number = math.floor((centre - low - first_edge(high - low, pitch, count)) / pitch)
+            if not 0 <= number < count:
+                return unnumbered
+            numbers.append(number)
+        return electrode_names(self.read_out_contact, counts[0] * counts[1])[numbers[0] * counts[1] + numbers[1]]
+
+    def get_w_p(self, x, y, z, i, offset=(0.0, 0.0)): # used in cal current
+        """The weighting potential of electrode `i` at x, y, z [um]. With
+        `offset` [um], that of the electrode this far along x and y from it.
+        A point the placement does not hold at is reported with the electrode."""
         if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
             return 0.0
-        x, y, z = x/1e4, y/1e4, z/1e4 # um to cm
-        place = self._select_axes((x, y, z))
+        try:
+            place = self.placement.to_section(x, y, z, repeat=False, offset=offset)
+        except OutsideSection as error:
+            name = self._electrode_name(i, offset)
+            raise OutsideSection(f"weighting potential of {name}: {error}") from error
         for axis, (low, high) in enumerate(self._weighting_ranges_list[i]):
             value = place[axis]
             if not low <= value <= high:
@@ -692,15 +718,15 @@ class DevsimField:
         # exclude non-physical values
         if U_w < 0:
             if verbose > 0:
-                print('U_w is negative at',x*1e4,y*1e4,z*1e4,i,'as',U_w)
+                print('U_w is negative at',x,y,z,i,'as',U_w)
             return 0
         elif U_w > 1:
             if verbose > 0:
-                print('U_w is greater than 1 at',x*1e4,y*1e4,z*1e4,i,'as',U_w)
+                print('U_w is greater than 1 at',x,y,z,i,'as',U_w)
             return 1
         elif U_w != U_w:
             if verbose > 0:
-                print('U_w is nan at',x*1e4,y*1e4,z*1e4,i)
+                print('U_w is nan at',x,y,z,i)
             return 0
         else:
             return U_w
@@ -714,8 +740,7 @@ class DevsimField:
         in the weighting field, where an edge conducts when both its nodes
         do; a position outside the mesh is answered by the nearest node
         """
-        x, y, z = x/1e4, y/1e4, z/1e4 # um to cm
-        place = self._in_the_cell(x, y, z)
+        place = self.placement.to_section(x, y, z)
         if len(place) == 1:
             after = int(np.searchsorted(self.conductive_line, place[0]))
             if 0 < after < len(self.conductive_line):

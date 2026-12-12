@@ -25,7 +25,7 @@ from ..device.build_device import Detector
 from .create_mesh import DevsimMesh
 from . import saved_point
 from . import tcad
-from .create_mesh import mesh_axes
+from ..device.geometry import mesh_axes
 from .reading import Reading
 from .create_parameter import create_parameter
 from . import save_milestone

@@ -130,7 +130,7 @@ def test_the_spans_of_a_3d_slice_are_x_and_z_not_the_slice_normal_y() -> None:
 def test_draw_field_map_takes_the_aspect_of_a_real_device_mesh(
     name, axes, spans_um, aspect, tmp_path: Path, monkeypatch
 ) -> None:
-    from raser.core.field.create_mesh import mesh_axes
+    from raser.core.device.geometry import mesh_axes
 
     detector = (
         _column_series_detector(tmp_path / "column")

@@ -22,6 +22,7 @@ from raser.core.current.diffusion import collect_by_diffusion
 from raser.core.deposit.deposits import Deposits
 from raser.core.deposit.deposits import EventDeposits
 from raser.core.deposit.deposits import write_deposits
+from raser.core.device.geometry import Placement
 from raser.core.seeding import event_seed
 from raser.stages import current as current_stage
 
@@ -37,6 +38,7 @@ class _Field:
     """10 kV/cm along z, trapping everywhere, and planar gain at 1 um."""
 
     cells_either_side = 0
+    placement = Placement(("z",))
     axes: tuple[str, ...] = ("z",)
 
     def get_e_field(self, x, y, z):

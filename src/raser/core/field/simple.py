@@ -97,7 +97,7 @@ class AnalyticPlanarField:
     def get_doping(self, x, y, z):
         return float(self.doping_cm3)
 
-    def get_w_p(self, x, y, z, electrode_idx):
+    def get_w_p(self, x, y, z, electrode_idx, offset=(0.0, 0.0)):
         if not self._inside_xy(x, y):
             raise ValueError(f"position outside analytic field bounds: {(x, y, z)}")
         z_clamped = min(float(self.thickness_um), max(0.0, float(z)))
@@ -171,9 +171,9 @@ class AnalyticStripPixelField:
     def get_doping(self, x, y, z):
         return float(self.doping_cm3)
 
-    def get_w_p(self, x, y, z, electrode_idx):
-        x_local = float(x) - self._electrode_center_x(electrode_idx)
-        y_local = float(y) - self._electrode_center_y(electrode_idx)
+    def get_w_p(self, x, y, z, electrode_idx, offset=(0.0, 0.0)):
+        x_local = float(x) - offset[0] - self._electrode_center_x(electrode_idx)
+        y_local = float(y) - offset[1] - self._electrode_center_y(electrode_idx)
         z_clamped = min(float(self.thickness_um), max(0.0, float(z)))
         z_from_implant = float(self.thickness_um) - z_clamped
         potential = self._pad_weighting_potential(x_local, y_local, z_from_implant)
@@ -387,8 +387,8 @@ class AnalyticColumn3DField:
     def get_doping(self, x, y, z):
         return float(self.doping_cm3)
 
-    def get_w_p(self, x, y, z, electrode_idx):
-        local_x, local_y = self._local_cell_xy(x, y, electrode_idx)
+    def get_w_p(self, x, y, z, electrode_idx, offset=(0.0, 0.0)):
+        local_x, local_y = self._local_cell_xy(x - offset[0], y - offset[1], electrode_idx)
         radius = math.hypot(
             local_x - self._configured_readout_x(),
             local_y - self._configured_readout_y(),
