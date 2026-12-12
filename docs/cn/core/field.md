@@ -302,7 +302,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 | `ELEMENTARY_CHARGE_C` | `1.602176634e-19` | C | `conductive.py`（本地别名 `ELEMENTARY_CHARGE`）、`simple.py` | 无 |
 | 接触 $n_0$ 偏移 | `1e-10` | $\text{cm}^{-3}$ | 欧姆接触浓度 | 无 |
 | 最小偏压步长 | `1e-7` | V | 偏压扫描放弃条件 | 无 |
-| 装配线程数 `ASSEMBLY_THREADS`、任务粒度 `ASSEMBLY_TASK_SIZE` | `4`（按进程 CPU 亲和性（不可用或为空时回退 `os.cpu_count()`）与可解析的批作业核数提示取小值封顶，至少 `1`；读取正整数环境变量 `PYTHON_CPU_COUNT`、`SLURM_CPUS_PER_TASK`、`PBS_NP`、`NSLOTS` 以及 `_CONDOR_JOB_AD` 指向的常规 ClassAd 文件中数值字面量的 `CpusProvisioned`/`RequestCpus`，不求值 ClassAd 表达式）、`1024` | 个 | `solver_section.main` 与 `saved_point.load_point`：DEVSIM 的 `threads_available`、`threads_task_size`，节点和边上的模型分线程求值，线性求解保持 `OMP_NUM_THREADS=1`；存点不保存/恢复线程参数，每次按当前进程可用核数与可解析批作业提示重新设定 | 无 |
+| 装配线程数 `ASSEMBLY_THREADS`、任务粒度 `ASSEMBLY_TASK_SIZE` | 默认上限 `4`、`1024` | 个 | `solver_section.main`、`saved_point.load_point`、`tcad.import_field`、`tcad.complete_weighting`：DEVSIM 模型装配（线性求解保持 `OMP_NUM_THREADS=1`） | `threads` |
 | 电流平衡容差 `BALANCE_TOLERANCE` | `1e-4` | 无 | 偏压扫描每步与单点电容的电流平衡 | 无 |
 | 电流平衡下限 `BALANCE_FLOOR` | 各维均为 `1e-18` | 1D $\text{A/cm}^2$、2D $\text{A/cm}$、3D A | 以 DEVSIM 原始接触电流的单位计入容差，允许舍入噪声 | 无 |
 | 最小注量步长 | `1e-7` 倍目标注量 | $\text{cm}^{-2}$ | 初值里升注量的放弃条件 | 无 |
@@ -321,6 +321,13 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 | 铝注入参考层 | 浓度 `1e20` $\text{cm}^{-3}$、厚 `300e-7` cm、测量温度 `300.0` K、表 `ANNEALED` | 见左 | `implanted_aluminium.py` | 无 |
 
 求解器的收敛设置 `SOLVER` 可由器件文件 `field.solver` 改写，见 [接口](#求解器设置-solver)。
+
+`saved_point.assembly_threads(threads=None)` 计算每个进程的 DEVSIM 装配线程数。显式指定正整数 `threads` 时，`threads_available` 直接采用该值。省略时，线程数为 `max(1, min(4, available_cpus // P))`。
+
+- `available_cpus` 取 CPU 亲和性允许的核数与批作业分配核数中的最小值。亲和性不可用或为空时，使用 `os.cpu_count()`，至少为 1。批作业核数取自正整数环境变量 `PYTHON_CPU_COUNT`、`SLURM_CPUS_PER_TASK`、`PBS_NP`、`NSLOTS`，以及 `_CONDOR_JOB_AD` 指向的常规文件（最大 64 KiB）中的 `CpusProvisioned` 和 `RequestCpus`。后两项只读取数值，不计算 ClassAd 表达式。
+- `P` 是本地进程池通过 `RASER_LOCAL_WORKERS` 传给子进程的并发数，缺失或无效时取 1。现有命令行按顺序求场，通常 `P = 1`。例如 24 核下并行调度 8 个求场进程，每个进程默认使用 3 个线程。
+
+求场和加载存点（`saved_point.load_point`、`saved_point.capacitance`）时，`saved_point.configure_assembly(threads=None)` 按本次设置配置线程。存点不保存也不恢复线程参数。线性求解保持 `OMP_NUM_THREADS=1`。
 
 ### 网格
 
@@ -445,7 +452,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 
 ### TCAD 场的导入
 
-`tcad.import_field(tdr, my_d, folder, asked, flip, trapping="tdr")`：
+`tcad.import_field(tdr, my_d, folder, asked, flip, trapping="tdr", *, threads=None)`：
 
 0. **读器件**：`tcad.read_of(my_d)` 只读导入要用的 `bias.electrode`、`dimension`、`read_out_contact` 与坐标轴，返回 `{"read": ..., "axes": [...]}`。`import_field` 先做这一步。TCAD 文件的内容不进 `read`，它的 SHA-256、`trapping` 模式与 `-flip` 记在场节点的设置里，也参与节点号。
 1. **偏压**：读 `/collection/geometry_0/state_0` 中名为 `ContactExternalVoltage` 的数据集，取 `bias.electrode` 的电压。文件没有电极电压且 `field.voltage` 为 `null` 时、没有该电极时、或给出的偏压与文件不符时抛出 `ValueError`。
@@ -458,7 +465,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 6. **记录的合并与失败隔离**：全部文件先写进节点目录内的临时暂存目录（`.import-<随机串>/`），权重场求解、全部校验都完成后进入发布：先把所有将被替换或删除的既有目标文件用 `shutil.copy2` 复制到节点目录内的 `.backup-<随机串>/`，再把暂存目录中的文件逐个 `os.replace` 移入，最后把新的 `node.json` 写入 `.node-<随机串>.json` 并原子替换到目标。备份用复制而不是移走，旧 `node.json` 在最后一步原子替换之前始终可读。发布过程中任一步抛出 `BaseException` 时，删除本次已发布的新文件、按原路径把全部备份 `os.replace` 还原，再原样抛出，因此原本可读的节点在发布失败后逐文件保持原样，`node.json` 不变。只有全部还原成功才删除 `.backup-<随机串>/`；若还原自身也抛异常，保留该备份不删，并抛出写明原始错误、还原错误与备份路径的 `RuntimeError`，绝不删掉可能仅存的副本。重导某偏压且本次无俘获率时，删除该偏压可能残留的 `TrappingRate_n/p_<V>V.pkl` 与 `plots/trapping_rate_<V>V.{png,pdf}`（同样先备份，失败时还原）。模块导入时抓取一份 DEVSIM 在该平台原生加载的全局求解器快照 `_INITIAL_SOLVER_PARAMETERS`（`direct_solver` 与 `solver_callback`，Linux 上通常是 `mkl_pardiso`，macOS/UMFPACK 构建上是 `custom` 与其回调）。每次 `import_field` 入口在当前 `direct_solver` 有效时保存当前参数，否则取该快照，在 `devsim.reset_devsim()` 之后、`solve_weighting` 之前恢复；两者都缺失或为 `"unknown"` 时在写任何文件前抛出 `RuntimeError`，绝不硬编码 `"mkl_pardiso"` 去触发未安装求解器的进程 `SIGABRT`。同一进程连续导入不会因全局求解器被清空而在权重场求解时报 `direct_solver="unknown"`。
 7. **记录**：写 `node.json` 的 `axes`、`read`，以及按偏压合并的 `trapping`：`{"by_bias": {"<偏压>": {"available": bool, "source": "tdr"|"lifetime"|"none"}}}`（偏压键用 `voltage_label`，与文件名的偏压写法一致），在 `solved.potential` 与 `solved.weighting` 记该偏压。导入途中读到的内容多于第 0 步时抛出 `RuntimeError`，写明器件名和多读的键：节点号是按第 0 步读到的内容算的。
 
-`tcad.complete_weighting(tdr, my_d, folder, asked, flip)` 给已导入的场节点补权重场文件：按第 1、2 步重读同一个 TDR 文件（`converted.devsim` 写在临时目录），按第 4 步判定导电区，按第 5 步对每个读出电极只写 `folder` 里没有的 `Potential_<V>V.pkl` 与 `Capacitance_<V>V.json`，两个都在的电极不求解，已有的文件不改，然后在 `solved.weighting` 记该偏压。第 5 步写 `Capacitance_<V>V.json` 之前导入的节点由它补上这个文件。`Conductive_<V>V.pkl`、`weightingfield/<contact>/Potential_<V>V.pkl` 与 `Capacitance_<V>V.json` 都先写成 `<文件名>.part`、写完才改名：写到一半出错时删掉 `.part`，正式文件名下不会留下写了一半的文件，再导入一次照缺文件补写。
+`tcad.complete_weighting(tdr, my_d, folder, asked, flip, *, threads=None)` 给已导入的场节点补权重场文件：按第 1、2 步重读同一个 TDR 文件（`converted.devsim` 写在临时目录），按第 4 步判定导电区，按第 5 步对每个读出电极只写 `folder` 里没有的 `Potential_<V>V.pkl` 与 `Capacitance_<V>V.json`，两个都在的电极不求解，已有的文件不改，然后在 `solved.weighting` 记该偏压。第 5 步写 `Capacitance_<V>V.json` 之前导入的节点由它补上这个文件。`Conductive_<V>V.pkl`、`weightingfield/<contact>/Potential_<V>V.pkl` 与 `Capacitance_<V>V.json` 都先写成 `<文件名>.part`、写完才改名：写到一半出错时删掉 `.part`，正式文件名下不会留下写了一半的文件，再导入一次照缺文件补写。
 
 ## 软件实现
 

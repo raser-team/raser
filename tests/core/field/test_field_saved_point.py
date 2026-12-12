@@ -106,8 +106,9 @@ def test_a_saved_point_holds_no_global_permittivity(tmp_path) -> None:
         devsim.delete_mesh(mesh="saved_global")
 
 
-def test_a_saved_point_caps_assembly_threads_to_the_current_process(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("threads", [None, 16])
+def test_a_saved_point_sets_assembly_threads_for_the_current_solve(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, threads: int | None
 ) -> None:
     from raser.core.field import saved_point
 
@@ -136,9 +137,12 @@ def test_a_saved_point_caps_assembly_threads_to_the_current_process(
     assert devsim.get_parameter(name="threads_available") == 1
     assert devsim.get_parameter(name="threads_task_size") == saved_point.ASSEMBLY_TASK_SIZE
 
-    load_point("saved_threads", tmp_path / "1.0V.devsim")
+    if threads is None:
+        load_point("saved_threads", tmp_path / "1.0V.devsim")
+    else:
+        load_point("saved_threads", tmp_path / "1.0V.devsim", threads=threads)
     try:
-        assert devsim.get_parameter(name="threads_available") == 1
+        assert devsim.get_parameter(name="threads_available") == (threads or 1)
         assert devsim.get_parameter(name="threads_task_size") == saved_point.ASSEMBLY_TASK_SIZE
     finally:
         devsim.delete_device(device="saved_threads")

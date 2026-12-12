@@ -2672,3 +2672,35 @@ def test_an_air_region_with_semiconductor_data_is_refused_by_an_import(
     with pytest.raises(ValueError, match="no semiconductor region"):
         import_field(tdr, my_d, folder)
     assert list(folder.iterdir()) == []
+
+
+@pytest.mark.devsim
+def test_tcad_import_and_complete_weighting_apply_assembly_threads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import devsim
+
+    from raser.core.field import tcad
+
+    my_d = _synthetic_tcad_detector(tmp_path, 2)
+    tdr = _write_2d_tcad_tdr(tmp_path / "threads.tdr", with_oxide=False)
+    folder = tmp_path / "field"
+    folder.mkdir()
+
+    seen: list[int] = []
+    real_write_weighting = tcad._write_weighting
+
+    def capture_threads(*args, **kwargs):
+        seen.append(int(devsim.get_parameter(name="threads_available")))
+        return real_write_weighting(*args, **kwargs)
+
+    monkeypatch.setattr(tcad, "_write_weighting", capture_threads)
+
+    tcad.import_field(tdr, my_d, folder, threads=7)
+    assert seen == [7]
+
+    # Remove the written weighting file so complete_weighting solves it again.
+    for path in (folder / "weightingfield").rglob("*.pkl"):
+        path.unlink()
+    tcad.complete_weighting(tdr, my_d, folder, threads=5)
+    assert seen == [7, 5]

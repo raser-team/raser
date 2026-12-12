@@ -74,10 +74,6 @@ SOLVER = {
 }
 
 
-def _assembly_threads():
-    return saved_point.assembly_threads()
-
-
 def _resolve_impact_model(detector):
     return detector.avalanche_model if detector.has_avalanche else None
 
@@ -347,8 +343,7 @@ def _forget_devices():
     for name, value in settings.items():
         devsim.set_parameter(name=name, value=value)
     if had_threads:
-        devsim.set_parameter(name="threads_available", value=_assembly_threads())
-        devsim.set_parameter(name="threads_task_size", value=ASSEMBLY_TASK_SIZE)
+        saved_point.configure_assembly()
 
 
 def _check_read_all(MyDetector, read_when_built):
@@ -392,6 +387,7 @@ def read_of(kwargs):
 
 def main(kwargs):
     built = build(kwargs)
+    saved_point.configure_assembly(kwargs.get("threads"))
     MyDetector, paras = built.MyDetector, built.paras
     read_when_built = json.loads(json.dumps(MyDetector.read))
     if built.hemt:
@@ -422,8 +418,6 @@ def main(kwargs):
     devsim.set_parameter(name = "extended_solver", value=True)
     devsim.set_parameter(name = "extended_model", value=True)
     devsim.set_parameter(name = "extended_equation", value=True)
-    devsim.set_parameter(name = "threads_available", value=_assembly_threads())
-    devsim.set_parameter(name = "threads_task_size", value=ASSEMBLY_TASK_SIZE)
     
     if is_wf is True: # top priority
         solve_model = "wf"

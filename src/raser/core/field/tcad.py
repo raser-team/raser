@@ -31,6 +31,7 @@ from .circuit_parameters import WEIGHTING_CAPACITANCE_UNIT
 from .conductive import conductive
 from .create_mesh import mesh_axes
 from .reading import Reading
+from .saved_point import configure_assembly
 from .save_milestone import save_milestone
 from .save_milestone import save_solved
 from .save_milestone import tcad_semiconductor_regions
@@ -754,7 +755,7 @@ def _publish(staging, folder, removals, record):
             shutil.rmtree(backup, ignore_errors=True)
 
 
-def import_field(tdr, my_d, folder, asked=None, flip=False, trapping="tdr"):
+def import_field(tdr, my_d, folder, asked=None, flip=False, trapping="tdr", *, threads: int | None = None):
     """Put the solution in `tdr` into `folder` as the field of `my_d` at the
     bias of the file, with its conductive part and the weighting potential and
     capacitances (Capacitance_<V>V.json) of each read-out electrode, and list
@@ -817,6 +818,7 @@ def import_field(tdr, my_d, folder, asked=None, flip=False, trapping="tdr"):
                 bias,
                 dimension,
             )
+            configure_assembly(threads)
             _write_weighting(device, dimension, is_conductive, points, read_out, staging, bias)
         finally:
             devsim.reset_devsim()
@@ -851,7 +853,7 @@ def import_field(tdr, my_d, folder, asked=None, flip=False, trapping="tdr"):
         shutil.rmtree(staging, ignore_errors=True)
 
 
-def complete_weighting(tdr, my_d, folder, asked=None, flip=False):
+def complete_weighting(tdr, my_d, folder, asked=None, flip=False, *, threads: int | None = None):
     """Add to `folder`, the field of `my_d` imported from `tdr`, the weighting
     potentials and capacitances (Capacitance_<V>V.json) of its read-out
     electrodes that it lacks, and list the weighting field in node.json as
@@ -866,6 +868,7 @@ def complete_weighting(tdr, my_d, folder, asked=None, flip=False):
             region: conductive_nodes(device, region)
             for region in devsim.get_region_list(device=device)
         }
+        configure_assembly(threads)
         _write_weighting(
             device,
             dimension,

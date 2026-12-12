@@ -10,6 +10,8 @@ from pathlib import Path
 import devsim
 import numpy as np
 
+from raser.supports.process import LOCAL_WORKERS_ENV, positive_env_int
+
 from . import small_signal
 from .loop_section import check_balance
 from .physics_drift_diffusion import GetContactBiasName
@@ -46,7 +48,6 @@ _BATCH_CPU_ENV_VARS = (
     "PBS_NP",
     "NSLOTS",
 )
-_POS_INT_RE = re.compile(r"^[0-9]+$")
 _CONDOR_CPU_RE = re.compile(
     r"^\s*(?:CpusProvisioned|RequestCpus)\s*=\s*"
     r"([+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)\s*$",
@@ -55,25 +56,17 @@ _CONDOR_CPU_RE = re.compile(
 _MAX_JOB_AD_BYTES = 64 * 1024
 
 
-def _positive_env_int(text: str | None) -> int | None:
-    if not text:
-        return None
-    stripped = text.strip()
-    if not _POS_INT_RE.fullmatch(stripped):
-        return None
-    value = int(stripped)
-    return value if value >= 1 else None
-
-
-def _condor_cpu_cap(text: str) -> int | None:
+def _condor_cpu_cap(text: str, cap: int) -> int | None:
     try:
         value = Decimal(text)
     except InvalidOperation:
         return None
     if not value.is_finite() or value <= 0:
         return None
+    if value >= cap:
+        return cap
     # A fractional positive CPU share still needs at least one thread; whole
-    # allocations truncate downward.
+    # allocations below the cap truncate downward.
     return max(1, int(value))
 
 
@@ -104,33 +97,31 @@ def _read_regular_file_bounded(path: str, max_bytes: int) -> str | None:
         os.close(fd)
 
 
-def _batch_cpu_limit(current_cap: int | None = None) -> int | None:
-    """Smallest positive CPU cap advertised by batch environment variables or
-    the HTCondor job ClassAd, if any."""
-    caps: list[int] = []
+def _batch_cpu_limit(current_cap: int) -> int:
+    """Limit the available CPU count by any batch environment or HTCondor hint."""
+    caps = [current_cap]
     for var in _BATCH_CPU_ENV_VARS:
-        cap = _positive_env_int(os.environ.get(var))
+        cap = positive_env_int(os.environ.get(var), cap=current_cap)
         if cap is not None:
             caps.append(cap)
-    known_min = min(caps) if caps else None
-    if current_cap is not None:
-        known_min = current_cap if known_min is None else min(known_min, current_cap)
+    known_min = min(caps)
     job_ad = os.environ.get("_CONDOR_JOB_AD")
-    if job_ad and (known_min is None or known_min > 1):
+    if job_ad and known_min > 1:
         content = _read_regular_file_bounded(job_ad, _MAX_JOB_AD_BYTES)
         if content is not None:
             for line in content.splitlines():
                 match = _CONDOR_CPU_RE.match(line)
                 if match:
-                    cap = _condor_cpu_cap(match.group(1))
+                    cap = _condor_cpu_cap(match.group(1), known_min)
                     if cap is not None:
                         caps.append(cap)
-    return min(caps) if caps else None
+    return min(caps)
 
 
-def assembly_threads() -> int:
-    """ASSEMBLY_THREADS, or the number of CPUs the process may run on if that
-    is smaller: a batch job that is given one CPU takes one thread."""
+def assembly_threads(threads: int | None = None) -> int:
+    """Use the explicit count or cap each worker at its share of available CPUs."""
+    if threads is not None:
+        return threads
     cpus = 0
     if hasattr(os, "sched_getaffinity"):
         try:
@@ -139,10 +130,15 @@ def assembly_threads() -> int:
             cpus = 0
     if cpus < 1:
         cpus = os.cpu_count() or 1
-    batch_cap = _batch_cpu_limit(current_cap=cpus)
-    if batch_cap is not None:
-        cpus = min(cpus, batch_cap)
-    return max(1, min(ASSEMBLY_THREADS, cpus))
+    cpus = _batch_cpu_limit(cpus)
+    workers = positive_env_int(os.environ.get(LOCAL_WORKERS_ENV), cap=cpus) or 1
+    return max(1, min(ASSEMBLY_THREADS, cpus // workers))
+
+
+def configure_assembly(threads: int | None = None) -> None:
+    """Apply the thread count and task size to this DEVSIM process."""
+    devsim.set_parameter(name="threads_available", value=assembly_threads(threads))
+    devsim.set_parameter(name="threads_task_size", value=ASSEMBLY_TASK_SIZE)
 
 
 def parameters_file(saved):
@@ -178,7 +174,7 @@ def save_point(device, saved):
         json.dump(parameters, stream, indent=1)
 
 
-def load_point(device, saved):
+def load_point(device, saved, *, threads: int | None = None):
     """Read the state `save_point` wrote back into devsim: the global
     parameters, the device, then its parameters and those of its regions.
     The electron and hole densities are held no lower than the smallest
@@ -199,8 +195,7 @@ def load_point(device, saved):
         if name in SKIPPED_GLOBALS:
             continue
         devsim.set_parameter(name=name, value=value)
-    devsim.set_parameter(name="threads_available", value=assembly_threads())
-    devsim.set_parameter(name="threads_task_size", value=ASSEMBLY_TASK_SIZE)
+    configure_assembly(threads)
     devsim.load_devices(file=str(saved))
     for name, value in parameters["device"].items():
         devsim.set_parameter(device=device, name=name, value=value)
@@ -220,7 +215,7 @@ def load_point(device, saved):
             register_hurkx_assembly(device, region)
 
 
-def capacitance(my_d, folder, voltage, solver):
+def capacitance(my_d, folder, voltage, solver, *, threads: int | None = None):
     """The specific capacitance at one saved bias in V, as the mesh gives it:
     pF/cm^2 of a one-dimensional mesh, pF/cm of a two-dimensional one, pF of
     a three-dimensional one. The saved state is read back, settled at its
@@ -245,7 +240,7 @@ def capacitance(my_d, folder, voltage, solver):
         acreal=excitation.real,
         acimag=excitation.imag,
     )
-    load_point(my_d.device, saved)
+    load_point(my_d.device, saved, threads=threads)
     for contact in devsim.get_contact_list(device=my_d.device):
         devsim.set_parameter(
             device=my_d.device,

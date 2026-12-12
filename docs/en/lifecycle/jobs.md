@@ -18,7 +18,7 @@ When `-b` is not passed, the main command executes pending jobs locally in one o
 
   This means the subprocess for that job exited with a non-zero exit code. Open the job log in parentheses for the full traceback, fix the issue, and rerun the original command verbatim (with the same `--seed`); already completed nodes are reused by fingerprint.
 
-- **`-s <count>` passed**: Whether there is one scan point or many, each scan point runs its pending jobs (job indices `0` through `<count> - 1`) in parallel using a local process pool (`ProcessPoolExecutor`). The maximum concurrency is $\min(\text{pending jobs},\, \text{CPU cores or } 4)$. If a job in the pool exits with a non-zero exit code, the remaining jobs run to completion, and the main command exits with an error summarizing the failed jobs' exception lines and log paths:
+- **`-s <count>` passed**: Whether there is one scan point or many, each scan point runs its pending jobs (job indices `0` through `<count> - 1`) in parallel using a local process pool (`ProcessPoolExecutor`). The maximum concurrency is $\min(\text{pending jobs},\, \text{CPU cores or } 4)$. The pool passes its concurrency to each child in `RASER_LOCAL_WORKERS`, leaving the parent environment unchanged. Nested pools multiply their concurrency limits. Each concurrent field worker uses its share of the available CPUs to set its default assembly thread count. If a job in the pool exits with a non-zero exit code, the remaining jobs run to completion, and the main command exits with an error summarizing the failed jobs' exception lines and log paths:
 
   ```text
   RuntimeError: Local jobs failed for indices [1]
