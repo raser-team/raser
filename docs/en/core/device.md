@@ -217,7 +217,7 @@ Users can configure the device JSON keys listed in the tables below; vacuum perm
 | `bias` | None (required for ordinary devices, with required subkey `"voltage"`) | `"voltage"` in $\text{V}$ | Bias object containing biased electrode name `"electrode"` and bias voltage `"voltage"`; `float(bias["voltage"])` is extracted as attribute `voltage` on construction |
 | `temperature` | None (required downstream) | $\text{K}$ | Detector operating temperature (mapped verbatim as an attribute) |
 | `doping` | None (required for field solving or diffusion-only collection) | $\text{cm}^{-3}$ | Doping object containing `"Acceptors"` and `"Donors"` expressions along depth (in $\text{cm}$) and optional irradiation doping terms `"Acceptors_ir"`, `"Donors_ir"` (mapped verbatim as an attribute) |
-| `irradiation` | When absent, `irradiation_model = None`, `irradiation_flux = 0` | `"irradiation_flux"` in $\text{cm}^{-2}$ (`neq/cm^2`) | Irradiation object; when present, must contain both `"irradiation_model"` (`"Perugia"`, `"Schwandt"`, `"CommonDefect"`) and `"irradiation_flux"`, extracted as `irradiation_model` and `irradiation_flux` |
+| `irradiation` | When absent, `irradiation_model = None`, `irradiation_flux = 0` | `"irradiation_flux"` in $\text{cm}^{-2}$ (`neq/cm^2`) | Irradiation object; when present, must contain both `"irradiation_model"` (`"Perugia"` and `"Schwandt"` for `Silicon` regions only, `"CommonDefect"` for `SiliconCarbide` regions only) and `"irradiation_flux"`, extracted as `irradiation_model` and `irradiation_flux` |
 | `bandgap_narrowing` | `null` (`"Slotboom"` automatically when `"Schwandt"` is used and the key is omitted) | None | Silicon bandgap-narrowing model name: `null` or `"Slotboom"` (supported only for `"Si"` with $T \ge 250\ \text{K}$); validated on `Detector` construction in order (allowed value, `"Schwandt"` conflict including explicit `null`, `"Si"` material, $T \ge 250\ \text{K}$), raising `ValueError` on violation |
 | `mobility_model` | The material's default | None | Mobility model name, see [model.md](model.md); `"Si"`, `"SiC"` and `"Diamond"` are validated and normalized to a concrete name when the `Detector` is built, an unknown name raising `ValueError` |
 | `avalanche_model` | The material's default | None | Impact ionization multiplication model name, one of the names in `AVALANCHE_MODELS` of the material (see [model.md](model.md)) |
@@ -269,7 +269,7 @@ In the current implementation, the mesh is still written in a single `mesh` sect
 | `SiC_DC-RSD_strip` | SiC `lgadstrip` device |
 | `SCIPP-DJ-LGAD-3-strip` | Si `lgadstrip` device, 3-channel SCIPP DJ-LGAD strip detector (pitch `20 um`, extrapolated from the 1D design to a 2D strip layout) |
 | `Su2020-Diamond` | Diamond `planar` device; single-crystal diamond with double-sided gold contacts ($4600 \times 4600 \times 300\ \mu\text{m}$, $4000 \times 4000 \times 0.15\ \mu\text{m}$ Au on both faces, default bottom bias `+200 V`, K. Su et al., *Appl. Phys. Lett.* 116, 092104 (2020), doi:[10.1063/1.5135105](https://doi.org/10.1063/1.5135105), contact `ksu@xidian.edu.cn`) |
-| `TAICHU3` | Si `pixel` device; no built-in solver mesh is configured |
+| `TAICHU3` | Si `pixel` device. The device has no built-in field mesh or `irradiation` block. Its default fluence is `0` |
 | `X1` | Si `strip` device, 40 strips with 32 readout channels |
 
 ### Input/Output Files and Plot Outputs

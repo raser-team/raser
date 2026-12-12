@@ -217,7 +217,7 @@ $$\mathbf E_{\text{器件}} = B\, \mathbf E_{\text{截面}} \tag{4}$$
 | `bias` | 无（常规器件必填，含必填子键 `"voltage"`） | `"voltage"` 为 $\text{V}$ | 偏置对象，含加偏压电极名 `"electrode"` 和偏置电压 `"voltage"`；构造时将 `float(bias["voltage"])` 提取为 `voltage` 属性 |
 | `temperature` | 无（下游必填） | $\text{K}$ | 探测器工作温度（原样映射为同名属性） |
 | `doping` | 无（场求解或纯扩散收集必填） | $\text{cm}^{-3}$ | 掺杂对象，含沿深度（单位 $\text{cm}$）的 `"Acceptors"`、`"Donors"` 表达式及可选辐照掺杂项 `"Acceptors_ir"`、`"Donors_ir"`（原样映射为同名属性） |
-| `irradiation` | 缺省时 `irradiation_model = None`、`irradiation_flux = 0` | `"irradiation_flux"` 为 $\text{cm}^{-2}$（`neq/cm^2`） | 辐照对象，给出时须同时含 `"irradiation_model"`（`"Perugia"`、`"Schwandt"`、`"CommonDefect"`）和 `"irradiation_flux"`，提取为 `irradiation_model` 与 `irradiation_flux` 属性 |
+| `irradiation` | 缺省时 `irradiation_model = None`、`irradiation_flux = 0` | `"irradiation_flux"` 为 $\text{cm}^{-2}$（`neq/cm^2`） | 辐照对象，给出时须同时含 `"irradiation_model"`（`"Perugia"` 和 `"Schwandt"` 仅适用于 `Silicon` 区域，`"CommonDefect"` 仅适用于 `SiliconCarbide` 区域）和 `"irradiation_flux"`，提取为 `irradiation_model` 与 `irradiation_flux` 属性 |
 | `bandgap_narrowing` | `null`（使用 `"Schwandt"` 且未显式写出时自动取 `"Slotboom"`） | 无 | 硅禁带变窄模型名称，可选 `null` 或 `"Slotboom"`（仅 `"Si"` 支持且需 $T \ge 250\ \text{K}$）；构造 `Detector` 时依次校验取值合法性、`"Schwandt"` 显式非 `"Slotboom"`（含显式 `null`）冲突、材料 `"Si"` 与 $T \ge 250\ \text{K}$，不符即抛出 `ValueError` |
 | `mobility_model` | 材料缺省模型 | 无 | 迁移率模型名称，见 [model.md](model.md)；`"Si"`、`"SiC"`、`"Diamond"` 在构造 `Detector` 时校验并归一化为具体模型名，未知名字抛出 `ValueError` |
 | `avalanche_model` | 材料缺省模型 | 无 | 碰撞电离倍增模型名称，取该材料 `AVALANCHE_MODELS` 里的名字（见 [model.md](model.md)） |
@@ -269,7 +269,7 @@ $$\mathbf E_{\text{器件}} = B\, \mathbf E_{\text{截面}} \tag{4}$$
 | `SiC_DC-RSD_strip` | SiC `lgadstrip` 器件 |
 | `SCIPP-DJ-LGAD-3-strip` | Si `lgadstrip` 器件，三通道 SCIPP DJ-LGAD 条形探测器（间距 `20 um`，由一维设计外推为二维条带） |
 | `Su2020-Diamond` | Diamond `planar` 器件；单晶金刚石双面金电极（$4600 \times 4600 \times 300\ \mu\text{m}$，双面 $4000 \times 4000 \times 0.15\ \mu\text{m}$ Au，底极默认 `+200 V`，K. Su et al., *Appl. Phys. Lett.* 116, 092104 (2020)，doi:[10.1063/1.5135105](https://doi.org/10.1063/1.5135105)，联系人 `ksu@xidian.edu.cn`） |
-| `TAICHU3` | Si `pixel` 器件；未配置内置求解网格 |
+| `TAICHU3` | Si `pixel` 器件。器件没有内置场网格，也没有配置 `irradiation`，默认辐照注量为 `0` |
 | `X1` | Si `strip` 器件，40 条，32 条读出 |
 
 ### 输入输出文件与绘图输出
