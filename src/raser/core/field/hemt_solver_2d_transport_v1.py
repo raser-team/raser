@@ -18,7 +18,6 @@ not a claim to reproduce a real recessed/annealed ohmic contact profile.
 import csv
 import json
 import math
-import sys
 from pathlib import Path
 
 import devsim
@@ -402,9 +401,6 @@ def run_hemt_transport(detector, kwargs, paras):
         "solver": {
             "absolute_error": float(cfg.get("absolute_error", 1e-12)),
             "relative_error": float(cfg.get("relative_error", 1e-7)),
-            # Stop divergent steps before reassembly. Use the exponential
-            # range of a double in thermal-voltage units for both potentials.
-            "maximum_error": vt * math.log(sys.float_info.max),
             "maximum_iterations": int(cfg.get("maximum_iterations", 100)),
         }
     }
