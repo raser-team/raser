@@ -217,7 +217,7 @@ class CalCurrent:
 
     def __init__(
         self, my_d, my_f, ionized_pairs, track_position, keep_drift_paths=True, diffusion=True,
-        *, build_histograms=True, seed=None, spatial_seed=None,
+        *, build_histograms=True, seed=None, spatial_seed=None, step_starts=None,
     ):
         self.seed: int | None = (
             None if seed is None else as_positive_seed(seed, max_value=MAX_INT64)
@@ -233,9 +233,15 @@ class CalCurrent:
         self.diffusion = bool(diffusion)
         self.build_histograms = bool(build_histograms)
         self.pairs = float(sum(ionized_pairs))  # electron-hole pairs given, before gain
+        if step_starts is not None and len(step_starts) != len(track_position):
+            raise ValueError(
+                "{} step starts for {} track positions: give one start, or None, per position".format(
+                    len(step_starts), len(track_position)
+                )
+            )
         if my_d.has_avalanche and gain_algorithm(my_f) == "local_path":
             self.keep_drift_paths = True
-        self._run_current_calculation(my_d, my_f, ionized_pairs, track_position)
+        self._run_current_calculation(my_d, my_f, ionized_pairs, track_position, step_starts)
 
     @cached_property
     def electrodes(self):
@@ -262,7 +268,7 @@ class CalCurrent:
     def charge(self):
         return self._dense_rows(self.sparse_charge)
 
-    def _run_current_calculation(self, my_d, my_f, ionized_pairs, track_position):
+    def _run_current_calculation(self, my_d, my_f, ionized_pairs, track_position, step_starts=None):
         logger.info("current calculation start...")
         # A field of more dimensions is checked for breakdown before any
         # carrier drifts, so a broken-down device stops without a signal.
@@ -288,14 +294,30 @@ class CalCurrent:
         if len(self.read_out_contact) != 1 or "name" not in self.read_out_contact[0]:
             self.electrodes = electrode_names(self.read_out_contact, self.read_ele_num)
         
-        # the carriers to drift: those created inside the detector, over an electrode
+        # the carriers to drift: those created inside the detector, over an
+        # electrode. A step with a known start is split where it crosses an
+        # edge of the conducting region, so its parts keep their share of the
+        # pairs instead of the whole step taking the state of its middle.
         starts = []
         pairs = []
-        for position, n_pairs in zip(track_position, ionized_pairs):
+        for index, (position, n_pairs) in enumerate(zip(track_position, ionized_pairs)):
             x, y, z, t = position
-            if self._is_in_sensor(x, y, z, my_d) and self._is_in_field_range(x, y, my_d):
-                starts.append((x, y, z, t))
-                pairs.append(n_pairs)
+            start = None if step_starts is None else step_starts[index]
+            if start is None:
+                parts = [((x, y, z), n_pairs)]
+            else:
+                parts = [
+                    ((part_x, part_y, part_z), part_pairs)
+                    for part_x, part_y, part_z, part_pairs in split_at_conductor_edges(
+                        start, (x, y, z), n_pairs, my_f.get_conductive
+                    )
+                ]
+            for (part_x, part_y, part_z), part_pairs in parts:
+                if self._is_in_sensor(part_x, part_y, part_z, my_d) and self._is_in_field_range(
+                    part_x, part_y, my_d
+                ):
+                    starts.append((part_x, part_y, part_z, t))
+                    pairs.append(part_pairs)
 
         # the pairs the drift moves: born where the device does not conduct, by
         # the test drift makes before the first step
@@ -981,18 +1003,53 @@ def gaussian_pulse(fwhm):
 
 
 def deposits_in(record, detector):
-    """The deposits of an event that lie in the detector of this name."""
+    """The deposits of an event that lie in the detector of this name, every
+    optional column of the kept steps kept with them."""
     kept = [k for k, name in enumerate(record.detector) if name == detector]
     names, x, y, z, t, e = (
         [column[k] for k in kept]
         for column in (record.detector, record.x, record.y, record.z, record.t, record.e)
     )
+    optional = {
+        name: None if column is None else [column[k] for k in kept]
+        for name, column in (
+            ("pairs", record.pairs),
+            ("x_start", record.x_start),
+            ("y_start", record.y_start),
+            ("z_start", record.z_start),
+            ("t_fwhm", record.t_fwhm),
+            ("track_id", record.track_id),
+            ("parent_id", record.parent_id),
+            ("pdg", record.pdg),
+        )
+    }
     return EventDeposits(
         record.event,
         names, x, y, z, t, e,
-        pairs=None if record.pairs is None else [record.pairs[k] for k in kept],
         event_seed=record.event_seed,
+        **optional,
     )
+
+
+def step_starts_of(record):
+    """The (x, y, z) start of every step of an event, or None if it has none.
+
+    An event carries all three start columns or none: a partial position
+    would move or drop a step without saying so, so it raises ValueError
+    naming the missing columns.
+    """
+    starts = (record.x_start, record.y_start, record.z_start)
+    names = ("x_start", "y_start", "z_start")
+    missing = [name for name, column in zip(names, starts) if column is None]
+    if len(missing) == len(names):
+        return None
+    if missing:
+        raise ValueError(
+            "event {} has some step starts but not {}: give x_start, y_start, and z_start, or none".format(
+                record.event, ", ".join(missing)
+            )
+        )
+    return list(zip(*starts))
 
 
 def log_ends(ends, without_field):
@@ -1087,9 +1144,10 @@ def write_induced_currents(
             drawn = count < plots
             ev_seed = None if slice_seed is None else event_seed(slice_seed, record.event)
             positions = [list(point) for point in zip(record.x, record.y, record.z, record.t)]
+            step_starts = step_starts_of(record)
             my_current = CalCurrent(
                 my_d, my_f, record.pairs, positions, keep_drift_paths=drawn, build_histograms=False,
-                seed=ev_seed, spatial_seed=slice_seed,
+                seed=ev_seed, spatial_seed=slice_seed, step_starts=step_starts,
             )
             for reason, (clusters, carriers) in my_current.ends.items():
                 total = ends.setdefault(reason, [0, 0.0])

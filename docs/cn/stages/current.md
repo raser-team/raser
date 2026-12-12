@@ -131,11 +131,11 @@ ValueError: <deposits_path> holds no deposit in the detector <detector>: there i
 ### 感应电流计算（`current.currents`）
 
 1. **校验器件**。提供器件定义时先调用 `signal_device`。器件设有 `direct_edep: true` 时抛出含器件名及 `direct_edep` 的 `ValueError`。
-2. **槽位筛选**。读取作业沉积，按槽位能量窗筛选事例；标准 `current` 切片使用版本 `1`，使旧的电流节点重新计算。
+2. **槽位筛选**。读取作业沉积，按槽位能量窗筛选事例；标准 `current` 切片使用版本 `2`，使旧的电流节点重新计算。
 3. **写出感应电流（`write_induced_currents`）**：
    - 传入已选事例；直接调用写入函数时可从沉积文件读取事例。空输入会抛出 `ValueError(f"{deposits_path} holds no event: there is no current to write")`。
-   - 给了 `detector=position` 时，用 `deposits_in(record, detector)` 只留 `record.detector` 等于该位置的沉积步，并滤掉没有沉积步的事例；过滤后为空时抛出 `ValueError(f"{deposits_path} holds no deposit in the detector {detector}: there is no current to write")`。
-   - 逐事例构造 `CalCurrent(my_d, my_f, record.pairs, positions, keep_drift_paths=(count < plots), build_histograms=False)`，由同一个 `CurrentsWriter` 经 `writer.append_sparse(sparse_event(record.event, my_current))` 追加写进同目录的临时文件夹，全部事例写完、画完才替换已有的电流文件，中途失败时它不变；`plots > 0` 时开画前先删掉 `plot_path` 里上次留下的 `current_`、`drift_path_`、`charge_per_electrode_` 开头的 `.png`、`.pdf`、`.root` 图，其他文件不动；`count < plots` 时画轨迹图、波形图，以及（`my_d.is_strip` 或 `my_d.is_pixel` 为真时的）各电极电荷图。
+   - 给了 `detector=position` 时，用 `deposits_in(record, detector)` 只留 `record.detector` 等于该位置的沉积步，并滤掉没有沉积步的事例；该函数按保留索引一并保留 `x_start`、`y_start`、`z_start` 等可选列。过滤后为空时抛出 `ValueError(f"{deposits_path} holds no deposit in the detector {detector}: there is no current to write")`。
+   - 逐事例构造 `CalCurrent(my_d, my_f, record.pairs, positions, keep_drift_paths=(count < plots), build_histograms=False)`：事例同时带 `x_start`、`y_start`、`z_start` 时按这三列传 `step_starts`，让跨越导电边界的能损步先切分；三列全无时传 `None`，只有一部分时抛出 `ValueError` 并写明缺哪一列。激光沉积的起点与位置重合，零长步不切分；`CalCurrentLaser` 直接构造时不传 `step_starts`。由同一个 `CurrentsWriter` 经 `writer.append_sparse(sparse_event(record.event, my_current))` 追加写进同目录的临时文件夹，全部事例写完、画完才替换已有的电流文件，中途失败时它不变；`plots > 0` 时开画前先删掉 `plot_path` 里上次留下的 `current_`、`drift_path_`、`charge_per_electrode_` 开头的 `.png`、`.pdf`、`.root` 图，其他文件不动；`count < plots` 时画轨迹图、波形图，以及（`my_d.is_strip` 或 `my_d.is_pixel` 为真时的）各电极电荷图。
    - 全部事例结束后调用 `log_ends(ends, without_field)` 汇总停止原因。
 
 ## 软件实现
