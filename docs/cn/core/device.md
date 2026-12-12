@@ -250,7 +250,7 @@ $$\mathbf E_{\text{器件}} = B\, \mathbf E_{\text{截面}} \tag{4}$$
 
 | 组件名 | 说明 |
 | --- | --- |
-| `3D-LGAD` | Si `lgad_pixel` 器件；刘曼文团队（IMECAS）8 英寸 CMOS 兼容工艺在 $30\ \mu\text{m}$ 外延硅上的 3D 探测器（M. Liu et al., `arXiv:2412.13016`；H. Ji, M. Liu et al., `arXiv:2510.10031`），场由外部 Sentaurus TCAD 导入 |
+| `3D-LGAD` | Si `lgad_pixel` 器件；刘曼文团队（IMECAS）8 英寸 CMOS 兼容工艺在 $30\ \mu\text{m}$ 外延硅上的 3D 探测器（M. Liu et al., `arXiv:2412.13016`；H. Ji, M. Liu et al., `arXiv:2510.10031`），[贴体网格](../components/device.md)由同目录的 `3D-LGAD.py` 生成 |
 | `3d_column_series` | Si `3D_column_series` 器件 |
 | `AlGaN_GaN_HEMT_TRANSPORT_V1` | GaN `planar` 器件；输运模型验证夹具（非实测辐射探测器），迁移率取 H.-T. Kwak 等，*Appl. Sci.* 8, 974 (2018)，doi:[10.3390/app8060974](https://doi.org/10.3390/app8060974) 表 2，极化与能带取 Ambacher 等 1999/2000，见 [`apps/hemt`](../apps/hemt.md) |
 | `SCIPP-DJ-LGAD-1D` | Si `lgad` 器件，一维 SCIPP DJ-LGAD，顶电极默认反偏 `+300 V`。增益层参数和计算结果见[器件组件](../components/device.md#库里有哪些组件) |

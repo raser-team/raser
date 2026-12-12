@@ -3,7 +3,7 @@
     "det_model": "lgad_pixel",
     "electrodes": "pixel",
     "material": "Si",
-    "comment": "IMECAS 8-inch CMOS-compatible 3D detector on 30 um epitaxial silicon (M. Liu et al., arXiv:2412.13016; H. Ji, M. Liu et al., arXiv:2510.10031). The field is imported from an external Sentaurus TCAD solution.",
+    "comment": "IMECAS 8-inch CMOS-compatible 3D-trench detector on 30 um epitaxial silicon (M. Liu et al., arXiv:2412.13016; H. Ji, M. Liu et al., arXiv:2510.10031), one pixel of layout A21-21. From arXiv:2412.13016: pixel 35x35 um, square trench round a central column, electrode width 0.5 um (Table I), p-type epitaxy of 30 um and 2e13 cm^-3 on a p-type substrate of 2e19 cm^-3, trench 35 um deep, column 25 um deep, boron in the trench and phosphorus in the column (Sec. III). The doping of the electrodes is that of the TCAD simulation of this sensor by Zhong Dai, read from the datasets DonorConcentration and AcceptorConcentration of its TDR file (HDF5) output/field/3d_lgad_pixel/57V.tdr of 2026-04-23 (sha256 b479f88c81d185cc3e1a7a4d3aa4deffcf612de792d5d7ba5a66973959ad6be7; not under version control): a round column with 2e20 cm^-3 of donors; round it a shell 0.5 um thick, with 3e17 cm^-3 inside a sphere of radius 0.75 um centred half a column width above the end of the column, which closes the shell below and reaches up the column to 0.96 um above its end, and 5e17 cm^-3 outside the sphere; 2e19 cm^-3 of acceptors in the trench. The papers give about 4e20 cm^-3 of phosphorus and 2.8e21 cm^-3 of boron for the polysilicon and no depth of diffusion. Bandgap narrowing of the heavy doping: Slotboom and de Graaff, Solid-State Electron. 19 (1976) 857; the papers name no model. Simplifications: of the trench the pixel holds half its width; polysilicon is taken as silicon; of the substrate, 695 um thick, the mesh holds the part down to the bottom of the trench, with the contact trench on its back face; the front face has no oxide or interface charge. DEVSIM coordinates (x,y,z) are (depth,pixel_x,pixel_y) in cm. The mesh 3D-LGAD.msh is not shipped with the library: 3D-LGAD.py beside this file makes it.",
 
     "l_x": 35.0,
     "l_y": 35.0,
@@ -14,9 +14,15 @@
     "x_ele_num": 1,
     "y_ele_num": 1,
 
+    "trench_width_um": 0.5,
+    "column_width_um": 0.5,
+    "column_depth_um": 25,
+    "column_diffusion_um": 0.5,
+    "trench_depth_um": 35,
+
     "doping": {
-        "Acceptors": "2e13",
-        "Donors": "0"
+        "Acceptors": "2e13 + 2e19*step(step(x-30e-4) + step(0.25e-4-y) + step(y-34.75e-4) + step(0.25e-4-z) + step(z-34.75e-4) - 0.5)",
+        "Donors": "2e20*step(25e-4-x)*step(0.2501e-4*0.2501e-4 - ((y-17.5e-4)*(y-17.5e-4) + (z-17.5e-4)*(z-17.5e-4))) + (1 - step(25e-4-x)*step(0.2501e-4*0.2501e-4 - ((y-17.5e-4)*(y-17.5e-4) + (z-17.5e-4)*(z-17.5e-4))))*(3e17*step(0.7501e-4*0.7501e-4 - (x-24.75e-4)*(x-24.75e-4) - ((y-17.5e-4)*(y-17.5e-4) + (z-17.5e-4)*(z-17.5e-4))) + (1 - step(0.7501e-4*0.7501e-4 - (x-24.75e-4)*(x-24.75e-4) - ((y-17.5e-4)*(y-17.5e-4) + (z-17.5e-4)*(z-17.5e-4))))*5e17*step(24.75e-4-x)*step(0.7501e-4*0.7501e-4 - ((y-17.5e-4)*(y-17.5e-4) + (z-17.5e-4)*(z-17.5e-4))))"
     },
 
     "bias": {
@@ -25,6 +31,7 @@
     },
 
     "temperature": 300.0,
+    "bandgap_narrowing": "Slotboom",
 
     "avalanche_model": "vanOverstraeten",
     "enable_gain": true,
@@ -48,6 +55,15 @@
     },
 
     "mesh": {
-        "mesher": "sde"
+        "gmsh_mesh": {
+            "file": "3D-LGAD.msh",
+            "region": [
+                {"region": "3D-LGAD", "material": "Silicon", "gmsh_name": "bulk"}
+            ],
+            "contact": [
+                {"name": "center", "region": "3D-LGAD", "material": "metal", "gmsh_name": "center"},
+                {"name": "trench", "region": "3D-LGAD", "material": "metal", "gmsh_name": "trench"}
+            ]
+        }
     }
 }

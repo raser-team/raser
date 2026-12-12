@@ -220,9 +220,13 @@ def test_the_surface_of_the_tetrahedral_mesh_is_its_single_faces(tmp_path: Path)
 def test_a_device_whose_mesh_is_read_from_a_tdr_file_cannot_be_drawn(tmp_path, monkeypatch):
     monkeypatch.setenv("RASER_WORK_PATH", str(tmp_path))
     monkeypatch.setenv("MPLBACKEND", "Agg")
+    device = Detector("3D-LGAD").device_dict
+    device["mesh"] = {"mesher": "sde"}
+    path = tmp_path / "3D-LGAD.json"
+    path.write_text(json.dumps(device))
 
     with pytest.raises(SystemExit) as caught:
-        main(["field", "--draw", "3D-LGAD"])
+        main(["field", "--draw", str(path)])
 
     message = str(caught.value)
     assert "3D-LGAD" in message

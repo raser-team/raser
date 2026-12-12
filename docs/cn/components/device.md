@@ -197,7 +197,7 @@ flowchart LR
 
 | 组件名 | 说明 | 出处 | 适用的器件或实验 |
 | --- | --- | --- | --- |
-| `3D-LGAD` | Si `lgad_pixel` 器件（$35 \times 35 \times 30\ \mu\text{m}$，3D） | 刘曼文团队（IMECAS）8 英寸 CMOS 兼容工艺在 $30\ \mu\text{m}$ 外延硅上的 3D 探测器：M. Liu et al., `arXiv:2412.13016`；H. Ji, M. Liu et al., `arXiv:2510.10031`；场由外部 Sentaurus TCAD 解导入 | |
+| `3D-LGAD` | Si `lgad_pixel` 器件（$35 \times 35 \times 30\ \mu\text{m}$，3D） | 刘曼文团队（IMECAS）8 英寸 CMOS 兼容工艺在 $30\ \mu\text{m}$ 外延硅上的 3D 探测器：M. Liu et al., `arXiv:2412.13016`；H. Ji, M. Liu et al., `arXiv:2510.10031`；四周封闭深槽围一根中心柱，三维 Gmsh 网格由同目录的 `3D-LGAD.py` 生成（见表下） | |
 | `3d_column_series` | Si `3D_column_series` 器件（$50 \times 50 \times 100\ \mu\text{m}$ 的一个柱单元，柱半径 $3\ \mu\text{m}$；节距 `p_x`、`p_y` 等于单元宽 $50\ \mu\text{m}$；二维横截面，Gmsh 网格） | 无公开论文：横截面设计由维护者提供，同目录的 `3d_column_series.py` 生成其网格 | |
 | `AlGaN_GaN_HEMT_TRANSPORT_V1` | GaN `planar` 器件（二维 AlGaN/GaN HEMT 直流转移特性模型），输运模型验证夹具，非实测辐射探测器 | 迁移率取 H.-T. Kwak 等，*Appl. Sci.* 8, 974 (2018)，doi:[10.3390/app8060974](https://doi.org/10.3390/app8060974) 表 2；极化与能带取 O. Ambacher 等，*J. Appl. Phys.* 85, 3222 (1999)，doi:[10.1063/1.369664](https://doi.org/10.1063/1.369664) 与 87, 334 (2000)，doi:[10.1063/1.371866](https://doi.org/10.1063/1.371866)；`hemt_physics.model_provenance` 记这一步的来源 | [`raser hemt`](../apps/hemt.md)（`drift_diffusion_v1` 直流转移扫描） |
 | `SCIPP-DJ-LGAD-1D` | Si `lgad` 器件，默认由 `top` 施加 $+300\ \text{V}$ 反偏。两层高斯增益层峰位分别为 $4.0$ 和 $5.5\ \mu\text{m}$，标准差均为 $0.17\ \mu\text{m}$。$3.5$–$6.0\ \mu\text{m}$ 内的网格间距为 $0.05\ \mu\text{m}$ | Y. Zhao, S. Ayyoub et al., *J. Phys. Conf. Ser.* 2374 (2022) 012171，doi:[10.1088/1742-6596/2374/1/012171](https://doi.org/10.1088/1742-6596/2374/1/012171)，`arXiv:2101.00511`。论文 Table 1 的标称峰浓 $3.0\times 10^{16}\ \text{cm}^{-3}$ 在先前的 RASER 一维 DEVSIM、`vanOverstraeten` 计算中给出 300 V 的 MIP 增益 1.79。库中两层峰浓均标定为 $4.0\times10^{16}\ \text{cm}^{-3}$。加密网格后，在 300 V 下算得峰场 $314.6\ \text{kV/cm}$、MIP 增益 7.57。论文 Fig. 3 和 Fig. 5 的对应读图值约为 $310\ \text{kV/cm}$ 和 11.3。 | |
@@ -223,3 +223,30 @@ flowchart LR
 `X1` 的二维截面包含全部 40 条，n⁺ 注入宽 $18\ \mu\text{m}$，相邻条之间的 p-stop 宽 $2\ \mu\text{m}$。只为中间 32 条（`C05`–`C36`）计算读出权重场，两侧各 4 条自由条（`T01`–`T08`）在场求解中取参考电位（对最外读出条 `C05`/`C36` 存在额外屏蔽边界）。每个读出通道使用 $50.05\ \text{pF}$ 交流耦合电容和 $1.82\ \text{M}\Omega$ 偏置电阻。p 型体区按假设电阻率 $2\ \text{k}\Omega\,\text{cm}$ 估算为 $6.7\times10^{12}\ \text{cm}^{-3}$，n⁺、背部 p⁺（$10^{19}\ \text{cm}^{-3}$）及 p-stop（$4\times10^{16}\ \text{cm}^{-3}$）均采用 $1\ \mu\text{m}$ 理想化均匀盒形分布，未建表面氧化层与界面电荷（权重场中 p-stop 按浮空导体处理，条间电容视为下限）。截面沿条长外推，侧边和表面间隙视为绝缘边界。全宽 40 条网格共 20,735 节点 / 39,984 三角形，可使用 `raser field X1 -bias -200 -iv` 完成 $0 \to -200\ \text{V}$ 扫压。
 
 `3d_column_series` 是 n 型体（施主 $10^{13}\ \text{cm}^{-3}$）里一个 $50 \times 50\ \mu\text{m}$ 柱单元的二维横截面：中心是 $p^+$ 读出柱 `readout`，四角是 $n^+$ 接地柱 `ground`，柱半径 $3\ \mu\text{m}$（网格里挖去的圆，即电极），柱心 $3.5\ \mu\text{m}$ 以内掺杂 $10^{19}\ \text{cm}^{-3}$（读出柱为受主，接地柱为施主），偏压 $-50\ \text{V}$ 加在读出柱上。场只在横截面内、沿深度为零，漂移时限由器件文件的 `max_drift_time_ns`（$20\ \text{ns}$）给出。网格 `3d_column_series.msh` 不随库提供，由同目录的脚本 `3d_column_series.py` 按器件文件里的 `column_cell_x_um`、`column_cell_y_um`、`column_radius_um`、`readout_column_x_um`、`readout_column_y_um`、`ground_columns_um` 用 Gmsh 生成。横截面假定柱贯穿全厚，柱端与正背面的效应不在内。
+
+### `3D-LGAD` 的贴体网格
+
+运行器件文件旁的 `3D-LGAD.py` 生成 `3D-LGAD.msh`，再运行 `raser field 3D-LGAD -bias 57 -iv`。网格不随库提供。脚本默认写入同一目录，`--output <路径>` 可另选文件。脚本只支持方形像素，从 JSON 顶层读取 `l_x`、`l_y`、`l_z`、`column_width_um`（柱直径）、`column_depth_um`、`column_diffusion_um`（壳厚）、`trench_width_um` 和 `trench_depth_um`。几何尺寸放不下时脚本报 `ValueError`。修改尺寸时须同步修改 `doping` 里的坐标、半径和深度，脚本不检查表达式。
+
+Gmsh 在 45° 扇区内用圆弧界定柱面与扩散壳。柱外以 0.1 µm 的径向间距布置同心环，最外一圈半径为 0.95 µm。脚本用 Frontal-Delaunay 三角形连接圆环和半边长 1.5 µm 的正方形，在外侧用矩形分区过渡到方槽，再镜像复制扇区。沿深度分层拉伸横截面，在柱底附近加密，每个三棱柱分为三个四面体。柱身和壳侧面贴合圆周，末端球面按分层节点的掺杂近似。Gmsh 2.2 的坐标依次为深度、像素 x、像素 y（cm）。外延层和衬底连同电极都属于 `bulk`，掺杂区共用硅节点。柱内优先，柱外先判断球内的 `Si_ColShell_Tip`，再判断球外的 `Si_ColShell_Side`。节点恰好位于边界时计入内侧，施主表达式将两个半径分别增加 0.0001 µm，以避免舍入误差。
+
+`center` 只含正面中心柱内的三角形，三个顶点都在半径 $0.25\ \mu\text{m}$ 的圆内或圆周上，32 条弦围成的接触面积占圆面积的 99.36%。`trench` 包括正面的方形槽环和深 $35\ \mu\text{m}$ 的整个背面。深槽接地，`center` 按 [场求解](../core/field.md) 的默认步进从 0 升至 +57 V。导入按 x、y、深度排列的 Sentaurus 外场时，应使用保留 `mesh.mesher = "sde"` 的独立器件文件。
+
+四面体的几何体积取顶点行列式绝对值的六分之一。DEVSIM 在斜边网格上的 `NodeVolume` 总和可能偏大，影响电荷积分。三维场的均匀重采样还会降低柱周峰场。峰场与单电子倍增对网格间距敏感，须用原始网格比较加密前后的结果。局部 `vanOverstraeten` 模型的击穿积分达到 1 时，该路径没有有限的稳态倍增。
+
+57 V 下的八分之一像素对照中，径向和柱端深度方向的目标间距从 0.10 µm 减至 0.05 µm，圆周从 32 段增加到 64 段，节点峰场从 543 升至 586 kV/cm，尚未收敛。深 12 µm、从槽内壁沿像素 x 方向到柱面的单电子倍增从 1.0800 变为 1.0802。柱轴上从柱底到衬底的击穿积分从 1.22 升至 1.30，均超过 1。
+
+| 量 | 取值 | 来源 |
+| --- | --- | --- |
+| 像素、外延层厚、外延掺杂 | $35 \times 35\ \mu\text{m}$（版图 A21-21）、$30\ \mu\text{m}$、p 型 $2 \times 10^{13}\ \text{cm}^{-3}$ | `arXiv:2412.13016` 表 I 与第 III 节 |
+| 槽宽、柱直径、柱深、槽深 | $0.5\ \mu\text{m}$、$0.5\ \mu\text{m}$、$25\ \mu\text{m}$、$35\ \mu\text{m}$ | `arXiv:2412.13016` 表 I 与第 III 节 |
+| p 型衬底掺杂 | $2 \times 10^{19}\ \text{cm}^{-3}$ | `arXiv:2412.13016` 第 III 节 |
+| 中心柱施主 | 圆柱，$2 \times 10^{20}\ \text{cm}^{-3}$ | 钟岱的 TCAD 仿真（见表下） |
+| 柱外扩散壳 | 厚 $0.5\ \mu\text{m}$；球心在柱底以上半个柱直径处、半径 $0.75\ \mu\text{m}$（柱半径加壳厚）的球内施主 $3 \times 10^{17}\ \text{cm}^{-3}$，球外 $5 \times 10^{17}\ \text{cm}^{-3}$。球在柱底以下 $0.5\ \mu\text{m}$ 处封住壳，沿柱面向上到柱底以上 $0.96\ \mu\text{m}$ | 同上 |
+| 深槽受主 | $2 \times 10^{19}\ \text{cm}^{-3}$ | 同上 |
+| 重掺杂的禁带变窄 | `"bandgap_narrowing": "Slotboom"` | Slotboom 与 de Graaff，*Solid-State Electron.* 19 (1976) 857 |
+| 衬底厚度（论文值 $695\ \mu\text{m}$） | 网格取到深槽底部的 $5\ \mu\text{m}$，背面接触与深槽同电位 | 简化 |
+| 槽、多晶硅 | 像素只含一半槽宽；多晶硅按硅处理 | 简化 |
+| 正面 | 无氧化层与界面电荷 | 简化 |
+
+电极掺杂取自钟岱对该器件的 TCAD 仿真结果 `output/field/3d_lgad_pixel/57V.tdr`（2026-04-23，未入版本库，sha256 `b479f88c…ad6be7`），用 HDF5 读出各区域的 `DonorConcentration` 与 `AcceptorConcentration`。TDR 里 $3 \times 10^{17}$ 的节点在柱面上最高到柱底以上 $0.957\ \mu\text{m}$（$0.25 + \sqrt{0.75^2 - 0.25^2}$），在壳外表面上到柱底以上 $0.25\ \mu\text{m}$，在轴上最低到柱底以下 $0.5\ \mu\text{m}$，都与这个球面相容。论文给的多晶硅浓度是磷约 $4 \times 10^{20}$、硼约 $2.8 \times 10^{21}\ \text{cm}^{-3}$（`arXiv:2510.10031` 第 II 节），没有给扩散深度。
