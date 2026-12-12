@@ -4,8 +4,9 @@ from pathlib import Path
 import pytest
 
 from raser.core.device.build_device import Detector, device_json
-from raser.core.field import solver_section
+from raser.core.field import physics_drift_diffusion, solver_section
 from raser.core.field.reading import changed
+from raser.core.model.constants import ELEMENTARY_CHARGE_C
 
 
 def test_old_recombination_key_is_rejected_on_load_and_replay(tmp_path: Path) -> None:
@@ -74,5 +75,18 @@ def test_sic_generation_enters_only_the_carrier_equations() -> None:
                     -5e10
                 }
                 assert built.MyDetector.read["keys"]["G_const"] == {"SiC": 5e10}
+                # At n = p = n_i the SRH rate vanishes, isolating the bulk source.
+                for carrier in ("Electrons", "Holes"):
+                    devsim.node_model(**region, name=carrier, equation="n_i")
+                physics_drift_diffusion.CreateSRH(**region, irradiation_model=None)
+                source = ELEMENTARY_CHARGE_C * 5e10
+                assert {
+                    name: set(devsim.get_node_model_values(**region, name=name))
+                    for name in ("USRH", "ElectronGeneration", "HoleGeneration")
+                } == {
+                    "USRH": {0.0},
+                    "ElectronGeneration": {source},
+                    "HoleGeneration": {-source},
+                }
         finally:
             solver_section._forget_devices()
