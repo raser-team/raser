@@ -3764,8 +3764,8 @@ def test_hemt_close_drain_bias_sweeps_keep_separate_field_and_experiment_views(
     assert sorted(exp_table) == ["drain_bias_0.05", "drain_bias_0.05000001"]
     field_table = json.loads((device_project / "field" / "points.json").read_text(encoding="utf-8"))
     expected_field_points = {
-        "drain_bias_0.05_gate_start_-3_gate_step_0.25_gate_stop_1_voltage_0": 0.05,
-        "drain_bias_0.05000001_gate_start_-3_gate_step_0.25_gate_stop_1_voltage_0": 0.05000001,
+        "drain_bias_0.05_gate_start_-7_gate_step_0.25_gate_stop_1_voltage_0": 0.05,
+        "drain_bias_0.05000001_gate_start_-7_gate_step_0.25_gate_stop_1_voltage_0": 0.05000001,
     }
     assert sorted(field_table) == sorted(expected_field_points)
     for drain, exp_point in ((0.05, "drain_bias_0.05"), (0.05000001, "drain_bias_0.05000001")):
@@ -3848,7 +3848,7 @@ def test_a_reused_field_gets_back_the_views_that_two_close_values_had_shared(
     argv = ["field", name, "-bias", "0", "--mode", "full"]
     with project_root_context(device_project):
         for drain in (0.05, 0.05000001):
-            own = {"drain_bias": drain, "gate_start": -3.0, "gate_stop": 1.0, "gate_step": 0.25}
+            own = {"drain_bias": drain, "gate_start": -7.0, "gate_stop": 1.0, "gate_step": 0.25}
             options = {**vars(build_parser().parse_args(argv)), "_argv": argv, "_run_path": "", "own": own}
             field.solve({**options, "_files": {"device": device_json(name)}})
 
@@ -3873,7 +3873,7 @@ def test_a_reused_field_gets_back_the_views_that_two_close_values_had_shared(
     root = device_project / "field"
     table = json.loads((root / "points.json").read_text())
     first, second = (
-        f"drain_bias_{drain}_gate_start_-3_gate_step_0.25_gate_stop_1_voltage_0" for drain in ("0.05", "0.05000001")
+        f"drain_bias_{drain}_gate_start_-7_gate_step_0.25_gate_stop_1_voltage_0" for drain in ("0.05", "0.05000001")
     )
     nodes_of = {point: table[point]["node"] for point in (first, second)}
     later = root / "nodes" / nodes_of[second]
@@ -3947,7 +3947,7 @@ def _setup_reused_hemt_field(
     device_project = work / name
     argv = ["field", name, "-bias", "0", "--mode", "full"]
     with project_root_context(device_project):
-        own = {"drain_bias": 0.05, "gate_start": -3.0, "gate_stop": 1.0, "gate_step": 0.25}
+        own = {"drain_bias": 0.05, "gate_start": -7.0, "gate_stop": 1.0, "gate_step": 0.25}
         options = {**vars(build_parser().parse_args(argv)), "_argv": argv, "_run_path": "", "own": own}
         field.solve({**options, "_files": {"device": device_json(name)}})
 
@@ -3983,7 +3983,7 @@ def test_a_reused_field_with_read_only_points_lock_is_reused_without_error(
 
     root = device_project / "field"
     lock_file = root / ".points.lock"
-    point = "drain_bias_0.05_gate_start_-3_gate_step_0.25_gate_stop_1_voltage_0"
+    point = "drain_bias_0.05_gate_start_-7_gate_step_0.25_gate_stop_1_voltage_0"
     assert lock_file.is_file()
     try:
         # Already matching view: skips the lock without even warning.
@@ -4015,7 +4015,7 @@ def test_a_reused_field_replaces_a_circular_points_symlink(
     device_project, starts, run = _setup_reused_hemt_field(tmp_path, monkeypatch, entry)
 
     root = device_project / "field"
-    point = "drain_bias_0.05_gate_start_-3_gate_step_0.25_gate_stop_1_voltage_0"
+    point = "drain_bias_0.05_gate_start_-7_gate_step_0.25_gate_stop_1_voltage_0"
     link = root / "points" / point
     expected_node = link.resolve()
     link.unlink()

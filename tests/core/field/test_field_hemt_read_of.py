@@ -8,6 +8,7 @@ import pytest
 
 from raser.core.device import build_device
 from raser.core.device.build_device import Detector, device_json
+from raser.core.field.create_mesh import DevsimMesh
 from raser.core.field import solver_section
 from raser.core.field import hemt_solver_2d_transport_v1
 from raser.core.field.reading import changed
@@ -139,6 +140,31 @@ def test_a_hemt_solve_that_reads_more_than_its_build_is_an_error(
         )
 
 
+@pytest.mark.parametrize(("contact", "wall_cm"), [("source", 0.0), ("drain", 5e-4)])
+def test_ohmic_contact_covers_the_entire_gan_sidewall(
+    contact: str, wall_cm: float, tmp_path, monkeypatch
+) -> None:
+    import devsim
+
+    monkeypatch.chdir(tmp_path)
+    region = "GaN_buffer"
+    try:
+        DevsimMesh(Detector(DEVICE), {"weightfield": False}).mesh_define(write=False)
+        x = devsim.get_node_model_values(device=DEVICE, region=region, name="x")
+        wall = {i for i, position in enumerate(x) if position == wall_cm}
+        edges = devsim.get_element_node_list(
+            device=DEVICE, region=region, contact=contact
+        )
+        nodes = {node for edge in edges for node in edge}
+        assert len(nodes) > 1
+        assert nodes == wall
+    finally:
+        if DEVICE in devsim.get_device_list():
+            devsim.delete_device(device=DEVICE)
+        if DEVICE in devsim.get_mesh_list():
+            devsim.delete_mesh(mesh=DEVICE)
+
+
 def test_the_hemt_solve_turns_its_contact_currents_into_the_transfer_curve(
     tmp_path, monkeypatch
 ) -> None:
@@ -182,6 +208,11 @@ def test_the_hemt_solve_turns_its_contact_currents_into_the_transfer_curve(
     )
     try:
         summary = solver_section.main(kwargs)
+        for region in ("AlGaN_barrier", "GaN_buffer"):
+            equation = devsim.get_equation_command(
+                device=DEVICE, region=region, name="ElectronContinuityEquation"
+            )
+            assert equation["variable_update"] == "log_damp"
     finally:
         if DEVICE in devsim.get_device_list():
             devsim.delete_device(device=DEVICE)

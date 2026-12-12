@@ -6,7 +6,7 @@
     "irradiation_flux": null,
     "mode": "full",
     "drain_bias": 0.05,
-    "gate_start": -3.0,
+    "gate_start": -7.0,
     "gate_stop": 1.0,
     "gate_step": 0.25
   },
