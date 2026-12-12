@@ -1,6 +1,8 @@
 # Time Resolution Test (`bench/timeres`)
 
-`timeres` (Time Resolution, in the `raser_bench` package) is a benchmark class inheriting from the `raser` experiment base class (see [Architecture Overview](../architecture.md#experiments-are-python-classes)) that outputs the time-difference distribution between the device under test (DUT) and a reference device, as well as each device's time-difference distribution relative to its true deposition time; three devices can also be placed to solve for each device's individual time resolution from the three pairwise time differences (see [Three Devices](#three-devices)). The devices are specified by a device list—every listed device is built as a real device from its device file; the default is the command-line DUT plus the reference device `HPK-Si-LGAD`. Because β particles must traverse every device in the list sequentially to trigger, the list should not be too long. All devices are placed inside the same `time_resolution` Geant4 setup, where particles emitted from the same $\beta$ radioactive source (default `decay/Sr90`) pass through the reference device and the DUT in sequence.
+`timeres` (Time Resolution, in the `raser_bench` package) inherits from the `raser` experiment base class and reports the time difference between the device under test (DUT) and the reference, along with each device's time difference relative to its true deposition time. It currently has two fixed slots, `ref` and `dut`. The reference is `HPK-Si-LGAD`, and the command line selects the DUT. In the default `time_resolution` Geant4 setup, β particles from `decay/Sr90` pass through the reference and DUT in sequence. See the [Architecture Overview](../architecture.md#experiments-are-python-classes).
+
+**Device list (design, not implemented).** The setup builds one physical device from its own device file for every entry in the list. The list should stay short because β particles must pass through every listed device in sequence to trigger. With three devices, the three pairwise time differences give their individual time resolutions. See [Three Devices](#three-devices-design-not-implemented).
 
 `timeres` reads [detector components (`components/device`)](../components/device.md), [energy deposition components (`components/deposit`)](../components/deposit.md), [front-end readout circuit components (`components/readout`)](../components/readout.md), [digitizer components (`components/digitizer`)](../components/digitizer.md), and [trigger components (`components/trigger`)](../components/trigger.md), and executes all eight stages in sequence: [`field`](../stages/field.md), [`deposit`](../stages/deposit.md), [`current`](../stages/current.md), [`readout`](../stages/readout.md), [`digitizer`](../stages/digitizer.md), [`trigger`](../stages/trigger.md), [`reconstruction`](../stages/reconstruction.md), and [`analysis`](../stages/analysis.md). Apart from [`deposit`](../stages/deposit.md), which is shared by both devices, each device individually runs `field`, `current`, `readout`, `digitizer`, `trigger`, and `reconstruction`, with `trigger` requiring both devices to exceed the amplitude threshold in the same event (coincidence). In the example each job records `10000` valid events and disables per-event plotting (`deposit.plots = 0`, `current.plots = 0`), producing the DUT time resolution for leading-edge timing (`ToA`), center-of-gravity timing (`CoG`), and each constant-fraction timing (`CFD`) fraction.
 
@@ -63,15 +65,15 @@ Geant4 fully simulates energy deposition, multiple scattering, and secondary par
 | DUT (slot `dut`, given on CLI) | Device (active layer and other layers) | From device file | `500` | From device file ($l_x \times l_y$) | From device file (active layer $l_z$ plus other layers $t$) | None |
 | `pcb2` | Surrounding object (`box`) | `"SiO2"` (`Si:O = 1:2`, `2.2 g/cm^3`) | `0` (flush) | $20000 \times 20000$ | `1500` | `500` |
 
-### Three Devices
+### Three Devices (Design, Not Implemented)
 
-When the device list contains three devices, they may be one DUT plus two reference devices or three DUTs—the algorithm is identical. The three devices are arranged sequentially along the $+z$ incidence axis, each built from its own device file, with surrounding aluminum foil and PCBs placed following the two-device layout. An event is recorded only when all three devices exceed the amplitude threshold in the same event.
+The three-device design can use one DUT and two reference devices or three DUTs. The devices sit along the $+z$ incidence axis, each built from its own device file, with the aluminum foil and PCBs following the two-device layout. The proposed coincidence trigger requires all three devices to cross threshold in the same event.
 
 Label the three devices 1, 2, and 3. For each timing channel, [`analysis`](../stages/analysis.md) fits the three pairwise time-difference distributions $\Delta t_{12} = t_1 - t_2$, $\Delta t_{13} = t_1 - t_3$, and $\Delta t_{23} = t_2 - t_3$ to obtain core widths $\sigma_{12}$, $\sigma_{13}$, and $\sigma_{23}$. When the timings of the three devices are mutually independent:
 
 $$\sigma_{12}^2 = \sigma_1^2 + \sigma_2^2, \qquad \sigma_{13}^2 = \sigma_1^2 + \sigma_3^2, \qquad \sigma_{23}^2 = \sigma_2^2 + \sigma_3^2 \tag{3}$$
 
-Solving for the individual time resolutions of the three devices gives:
+The three pairwise core widths give these estimates of the individual timing variances:
 
 $$\sigma_1^2 = \frac{\sigma_{12}^2 + \sigma_{13}^2 - \sigma_{23}^2}{2}, \qquad \sigma_2^2 = \frac{\sigma_{12}^2 + \sigma_{23}^2 - \sigma_{13}^2}{2}, \qquad \sigma_3^2 = \frac{\sigma_{13}^2 + \sigma_{23}^2 - \sigma_{12}^2}{2} \tag{4}$$
 
@@ -81,9 +83,9 @@ where:
 - $\sigma_{12}$, $\sigma_{13}$, $\sigma_{23}$: core widths of the three pairwise time-difference distributions fitted with Eq. (2), $\text{s}$;
 - $\sigma_1$, $\sigma_2$, $\sigma_3$: individual time resolutions of the three devices, $\text{s}$.
 
-Statistical fluctuations can make the right-hand side of Eq. (4) less than $0$. In that case the computed value is still output along with a warning.
+Statistical fluctuations can make the right-hand side of Eq. (4) less than $0$. The design calls for reporting the negative variance estimate (in $\text{s}^2$) with a warning. In this case there is no real-valued time resolution.
 
-Each of the three devices' time-difference distributions relative to its own true deposition time is still produced and fitted in the same way as for two devices. Thus, with three devices, each timing channel has six distributions in total: the three pairwise time differences $\Delta t_{12}$, $\Delta t_{13}$, $\Delta t_{23}$, plus $t_1 - t_{\text{truth},1}$, $t_2 - t_{\text{truth},2}$, and $t_3 - t_{\text{truth},3}$.
+Each of the three devices' time-difference distributions relative to its own true deposition time would use the same fit as in the two-device setup. In this design, each timing channel has six distributions in total: the three pairwise time differences $\Delta t_{12}$, $\Delta t_{13}$, $\Delta t_{23}$, plus $t_1 - t_{\text{truth},1}$, $t_2 - t_{\text{truth},2}$, and $t_3 - t_{\text{truth},3}$.
 
 ### Execution Steps and Built-in Constants
 
@@ -131,19 +133,21 @@ The built-in constants in `timeres` are listed below:
 
 ## Usage and Configuration
 
-Run the time-resolution test directly on a DUT, or write lists in scannable stage sections of `config.json` (for example `"voltage": [-300, -500]` in `field`) to scan parameters such as bias voltage; the device passed on the command line replaces the DUT role while the reference device defaults to `HPK-Si-LGAD`:
+Run the time-resolution test on the DUT directly or after changing thresholds and other settings in `config.json`. To scan the DUT bias, set `dut.voltage` in the `field` section to a list such as `[-300, -500]`. The reference device defaults to `HPK-Si-LGAD`.
 
 ```bash
 raser timeres HPK-Si-PiN
 raser timeres NJU-PiN
 ```
 
-The experiment directory `<project>/timeres/config.json` stores settings sectioned by stage (see [Architecture Overview](../architecture.md#project) for the format). The device list is defined in the `timeres` experiment class, where the command-line device replaces the DUT and the reference device defaults to `HPK-Si-LGAD`. Bias voltage, irradiation fluence, amplifier chain, trigger threshold, and reconstruction threshold are configured individually for each device in the list. The table below lists the keys for one device; with multiple devices, each device has its own set. "Example Value" shows the value written in `examples/HPK-Si-PiN/timeres/config.json`; if `config.json` is missing a required key, an error is raised naming the missing "section.key":
+**Per-device settings (design, not implemented).** The `timeres` experiment class defines the device list, with the command line selecting the DUT and `HPK-Si-LGAD` as the default reference. Each listed device has its own set of settings for bias voltage, irradiation fluence, amplifier chain, trigger threshold, and reconstruction threshold.
+
+The `<project>/timeres/config.json` file groups settings by stage (see [Architecture Overview](../architecture.md#project) for the format). The `ref` and `dut` slots each have their own bias voltage and irradiation fluence. They share `readout.amplifier` and the reconstruction thresholds. The example values come from `examples/HPK-Si-PiN/timeres/config.json`. A missing required setting raises an error naming its "section.key".
 
 | Section.Key | Example Value | Unit | Meaning |
 | --- | --- | --- | --- |
-| `field.voltage` | `200.0` (uses bias from the DUT device file if set to `null`) | $\text{V}$ | DUT bias voltage |
-| `field.irradiation_flux` | `null` (uses irradiation fluence from the device file, or `0` if the device file has no irradiation block) | $\text{cm}^{-2}$ | DUT irradiation fluence ($1\ \text{MeV}$ neutron-equivalent fluence) |
+| `field.ref.voltage`, `field.dut.voltage` | Both `null` (use the bias from the corresponding device file) | $\text{V}$ | Device bias voltage for each slot |
+| `field.ref.irradiation_flux`, `field.dut.irradiation_flux` | Both `null` (use the fluence from the corresponding device file, or `0` if it has no irradiation block) | $\text{cm}^{-2}$ | Device irradiation fluence for each slot ($1\ \text{MeV}$ neutron-equivalent fluence) |
 | `deposit.g4setup` | `"time_resolution"` | None | Geant4 setup component name or path; the setup's `source` block names the source it uses |
 | `deposit.g4setup.source` | not written (`"decay/Sr90"` from `time_resolution`) | None | Replaces the whole source: radioactive source or beam component name or path; the setup's `at` and `towards` is kept |
 | `deposit.events_per_job` | `10000` | events | Number of valid deposited events to record per job (mutually exclusive with `deposit.generated_per_job`) |
@@ -158,7 +162,7 @@ The experiment directory `<project>/timeres/config.json` stores settings section
 | `deposit.fano` | `true` | None | Whether to enable Fano fluctuation sampling when converting deposited energy to ionized pairs |
 | `deposit.plots` | `0` | events | Number of leading recorded events per job for which Geant4 geometry and track plots are drawn |
 | `current.plots` | `0` | events | Number of leading recorded events per job for which carrier drift path and current plots are drawn |
-| `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | None | Front-end amplifier and termination load component chain joined by `+` |
+| `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | None | Front-end amplifier and termination load component chain shared by both slots, joined by `+` |
 | `reconstruction.threshold` | `10.0` | $\text{mV}$ | Threshold-crossing level for extracting `ToA`, `ToT`, `CoG`, `area`, and adding neighboring electrodes to a cluster |
 | `reconstruction.amplitude_threshold` | `10.0` | $\text{mV}$ | Pulse amplitude threshold for cluster seed channels; events recorded by `trigger` in which a seed is found are marked `selected` (whether an event is recorded is decided by `trigger` according to the trigger conditions) |
 | `reconstruction.fractions` | `[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]` | dimensionless | List of amplitude fractions for constant-fraction timing (`CFD`); each entry must lie in the open interval `(0, 1)` |
@@ -168,7 +172,7 @@ All other parameters (dimensions, materials, and gaps of `Al`, `pcb1`, and `pcb2
 
 ## Outputs
 
-Results are stored under `<project>/timeres/` inside the DUT's project directory (such as `work/<dut>/timeres/`, or `examples/<dut>/timeres/` when run in place under `examples/`); see [Architecture Overview](../architecture.md#results) for the storage layout. Each stage writes by input fingerprint to `<project>/timeres/nodes/<stage>/<node>/` (containing that stage's output files, stage plots, and `node.json`; one node per job from `deposit` through `reconstruction`, and one node per scan point for `analysis`), per-scan-point symlink views are created at `<project>/timeres/points/latest/<point>/<stage>/<job>` (`points/latest/<point>/field` and `points/latest/<point>/analysis` are each a single symlink) with the parameter table recorded in `<project>/timeres/points.json`; each scan point's single-point statistics and distribution plots are stored in its own `analysis` node (view `<project>/timeres/points/latest/<point>/analysis/`), and cross-point statistical summaries and trend plots are stored under `<project>/timeres/analysis/`. The shared field nodes of the DUT and reference device are stored under `field/nodes/<node>/` in each device's own project directory (such as `work/<dut>/field/nodes/<node>/` and `work/HPK-Si-LGAD/field/nodes/<node>/`).
+Results are stored under `<project>/timeres/` inside the DUT's project directory (such as `work/<dut>/timeres/`, or `examples/<dut>/timeres/` when run in place under `examples/`); see [Architecture Overview](../architecture.md#results) for the storage layout. Each stage writes by input fingerprint to `<project>/timeres/nodes/<stage>/<node>/` (containing that stage's output files, stage plots, and `node.json`; one node per job from `deposit` through `reconstruction`, and one node per scan point for `analysis`), per-scan-point symlink views are created at `<project>/timeres/points/latest/<point>/<stage>/<job>` (the shared fields are linked at `points/latest/<point>/field.dut` and `points/latest/<point>/field.ref`, and the single-point analysis is linked at `points/latest/<point>/analysis`) with the parameter table recorded in `<project>/timeres/points.json`; each scan point's single-point statistics and distribution plots are stored in its own `analysis` node (view `<project>/timeres/points/latest/<point>/analysis/`), and cross-point statistical summaries and trend plots are stored under `<project>/timeres/analysis/`. The shared field nodes of the DUT and reference device are stored under `field/nodes/<node>/` in each device's own project directory (such as `work/<dut>/field/nodes/<node>/` and `work/HPK-Si-LGAD/field/nodes/<node>/`).
 
 ### Data and Plot Files
 
@@ -178,5 +182,5 @@ Data files in upstream stage nodes follow the same format as [`signal`](signal.m
 - `nodes/analysis/<node>/events.h5` (view `points/latest/<point>/analysis/events.h5`): `ToA`, `ToT`, `amplitude`, `baseline`, `noise`, `truth`, `CoG`, `CFD10`–`CFD90`, and `noise_only` (`bool`) for both devices on every `selected` coincidence event of one scan point, with voltages in $\text{V}$ and times in $\text{s}$.
 - `nodes/analysis/<node>/time_difference.png`, `.pdf` (view `points/latest/<point>/analysis/time_difference.png`, `.pdf`): per-scan-point distributions of the three time differences, final-round fit windows, and truncated-Gaussian fit curves for each timing channel, with horizontal axis `<channel> - truth [ps]` and vertical axis `Events`; each $\Delta t$ subplot overlays S + B (all recorded events), S, and B with their respective event counts in the legend, and draws the fit curve for S.
 - `nodes/analysis/<node>/resolution_of_fraction.png`, `.pdf` (view `points/latest/<point>/analysis/resolution_of_fraction.png`, `.pdf`): per-scan-point core widths of the three distributions versus constant fraction across all `CFD*` channels, with horizontal axis `CFD fraction` and vertical axis `Time resolution [ps]`.
-- With three devices, `result.json` reports for each timing channel the core widths $\sigma_{12}$, $\sigma_{13}$, $\sigma_{23}$ of the three pairwise time-difference distributions, the individual resolutions $\sigma_1$, $\sigma_2$, $\sigma_3$ solved via Eq. (4), and the core widths of each device's time difference relative to its own true deposition time; `time_difference` plots all six distributions (three pairwise time differences plus three individual differences relative to true deposition time).
+- **Three-device outputs (design, not implemented).** With three devices, `result.json` reports for each timing channel the core widths $\sigma_{12}$, $\sigma_{13}$, $\sigma_{23}$ of the three pairwise time-difference distributions, the individual resolutions $\sigma_1$, $\sigma_2$, $\sigma_3$ solved via Eq. (4), and the core widths of each device's time difference relative to its own true deposition time; `time_difference` plots all six distributions (three pairwise time differences plus three individual differences relative to true deposition time).
 - `analysis/points.json`, `analysis/trend.png`, `analysis/trend.pdf`: multi-scan-point comparison table of the core widths of the three distributions for every timing channel (in $\text{s}$) and trend curves versus the scan variable (in $\text{ps}$), stored under `<project>/timeres/analysis/`.

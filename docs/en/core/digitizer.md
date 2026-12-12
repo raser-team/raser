@@ -126,7 +126,7 @@ $\varphi$, $\delta_k$, and noise-only samples are drawn using `digitizer`'s own 
 - `bandwidth.py`: response of Eq. (1) and band-limited interpolation of Eq. (7).
 - `sampling.py`: grouping, clock phase, and Eq. (2).
 - `quantize.py`: Eqs. (3)–(5).
-- `noise_only.py`: Eq. (6), codes for noise-only channels, and the decision function `noise_only_channels`.
+- `noise_only.py`: Eq. (6) and codes for noise-only channels.
 - `digital_waveforms.py`: writing and reading digital waveform files.
 - `job.py`: `write_digitized`, a single job from a `readout` file to a digital waveform file.
 - `draw.py`: plots for this stage.
@@ -145,8 +145,7 @@ This module uses the keys of the component: `channels`, `bits`, `max_sampling_ra
 Noise-only channels additionally require:
 
 - **Noise spectrum asset**: a device, bias, and amplifier chain uniquely determine the noise spectrum $S_V(f)$ of each output, computed by `readout` and shared across experiments; read-only for this module. One spectrum per output (frequencies and amplitude spectral density), covering $10^3\ \text{Hz}$ up to the Nyquist frequency $1/(2\Delta t)$ of the `readout` time step, the same noise content as that of channels going through `readout`.
-- **Noise-only channel list**: indices of electrodes listed as noise-only for each event, supplied by upstream or `stages/digitizer`.
-- **`noise_only_channels(deposited_keV, trigger_places, cut_keV)`**: `deposited_keV` is the deposited energy ($\text{keV}$, indexed by electrode) in the region corresponding to each electrode for that event, `trigger_places` are the electrode indices used by the trigger, and `cut_keV` is the user-specified energy cut; returns the indices of electrodes whose deposited energy is below the cut and not in `trigger_places`. In addition, when a slot is not hit in an event, all electrodes of that slot are listed as noise-only channels, as determined by `stages/digitizer` from the `detector` and `e` columns of `deposit.h5` and the lower bound in energy.
+- **Noise-only channel list**: indices of electrodes listed as noise-only for each event, supplied by upstream or `stages/digitizer`. When a slot is not hit in an event, all electrodes of that slot are listed as noise-only channels, as determined by `stages/digitizer` from the `detector` and `e` columns of `deposit.h5` and the lower bound in energy.
 
 ### Output: `digitizer.h5`
 

@@ -3,7 +3,6 @@ import pytest
 
 from raser.core.digitizer.noise_only import (
     noise_codes,
-    noise_only_channels,
     prepare_sampled_power,
 )
 from raser.core.digitizer.quantize import to_volts
@@ -55,12 +54,6 @@ def test_noise_codes_have_spectrum_power():
         )
         values.extend(to_volts(codes, settings.bits, settings.lsb_V, settings.offset_V))
     assert np.var(values) == pytest.approx(density[0] ** 2 * 1e9, rel=0.05)
-
-
-def test_noise_only_channel_selection():
-    assert noise_only_channels([0.2, 3.0, 0.1], [1], 1.0) == [0, 2]
-    assert noise_only_channels([0.2, 0.3], [], 0.25) == [0]
-    assert noise_only_channels([0.0, 0.0, 5.0], [0], 1.0) == [1]
 
 
 # Deliberate change that breaks the folding tests: the alias sum of equation (6)

@@ -126,7 +126,7 @@ $\varphi$、$\delta_k$ 和纯噪声由 `digitizer` 自己的种子抽取。这�
 - `bandwidth.py`：式 (1) 的响应与式 (7) 的带限插值。
 - `sampling.py`：分组、相位与式 (2)。
 - `quantize.py`：式 (3)–(5)。
-- `noise_only.py`：式 (6)、纯噪声道的码，以及判断函数 `noise_only_channels`。
+- `noise_only.py`：式 (6) 与纯噪声道的码。
 - `digital_waveforms.py`：数字波形文件的写与读。
 - `job.py`：`write_digitized`，一个作业从 `readout` 文件到数字波形文件。
 - `draw.py`：本环节的图。
@@ -145,8 +145,7 @@ $\varphi$、$\delta_k$ 和纯噪声由 `digitizer` 自己的种子抽取。这�
 纯噪声道另需：
 
 - **噪声谱资产**：一种器件、偏压和放大器链唯一确定各输出的噪声谱 $S_V(f)$，由 `readout` 算出，实验通用；本模块只读。每个输出一条谱（频率、幅度谱密度），频段从 $10^3\ \text{Hz}$ 到 `readout` 时间步的奈奎斯特频率 $1/(2\Delta t)$，和走 `readout` 的道所含的噪声成分相同。
-- **纯噪声道列表**：每个事例列为纯噪声的电极下标，由上游或 `stages/digitizer` 给出。
-- **`noise_only_channels(deposited_keV, trigger_places, cut_keV)`**：`deposited_keV` 为该事例每个电极对应区域里的沉积能量（$\text{keV}$，按电极下标），`trigger_places` 为触发用到的电极下标，`cut_keV` 为使用者给的能量 cut；返回沉积能量低于 cut、且不在 `trigger_places` 里的电极下标。此外，某槽位在某事例未命中时，该槽位的全部电极列为纯噪声道，由 `stages/digitizer` 按 `deposit.h5` 的 `detector`、`e` 两列和能量下限判断。
+- **纯噪声道列表**：每个事例列为纯噪声的电极下标，由上游或 `stages/digitizer` 给出。某槽位在某事例未命中时，该槽位的全部电极列为纯噪声道，由 `stages/digitizer` 按 `deposit.h5` 的 `detector`、`e` 两列和能量下限判断。
 
 ### 输出：`digitizer.h5`
 
