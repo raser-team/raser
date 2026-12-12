@@ -19,7 +19,7 @@ The electron mobility of each region is one of two constants in `hemt_physics.tr
 ### Stages
 
 - The app schedules only the shared slice of [field solving](../stages/field.md). The four sweep voltages of `raser hemt` are field settings it alone has: they enter the fingerprint of the field node and the name of the field's point view (written as in [Outputs](#outputs)), and another sweep gives another node. The field is solved for the potential and the IV up to its bias, without the weighting field.
-- The solve establishes unpolarized equilibrium, ramps the gate contact potential from 0 V to the Schottky baseline, and then ramps the interface polarization and drain bias. Before the sweep, the applied gate bias ramps from 0 V to the sweep start, then the solve proceeds in ascending gate voltage.
+- The solve establishes unpolarized equilibrium, ramps the gate contact potential from 0 V to the Schottky baseline, and then ramps the interface polarization and drain bias. Before the sweep, the applied gate bias ramps from 0 V to the sweep start, then the solve proceeds in ascending gate voltage. In the off state the low channel electron density leaves the electron quasi-Fermi potential weakly constrained. Newton updates for both the electrostatic and electron quasi-Fermi potentials use `log_damp` to limit large steps and reduce the risk of overflow in the electron density calculation. Damping leaves the transport equations unchanged.
 - `hemt_plots.py` produces the plots and the sheet-density estimate. The node is published after the sweep; its `node.json` records the mesh `axes`, the device inputs under `read`, and `solved.potential`.
 
 ### The HEMT Branch of the Field Solve

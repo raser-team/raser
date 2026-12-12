@@ -182,6 +182,11 @@ def test_the_hemt_solve_turns_its_contact_currents_into_the_transfer_curve(
     )
     try:
         summary = solver_section.main(kwargs)
+        for region in ("AlGaN_barrier", "GaN_buffer"):
+            equation = devsim.get_equation_command(
+                device=DEVICE, region=region, name="ElectronContinuityEquation"
+            )
+            assert equation["variable_update"] == "log_damp"
     finally:
         if DEVICE in devsim.get_device_list():
             devsim.delete_device(device=DEVICE)
