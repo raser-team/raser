@@ -4,14 +4,14 @@
     "electrodes" : "strip",
     "material" : "SiC",
 
-    "comment" : "DC-coupled resistive readout (DC-RSD): L. Menzio et al., Nucl. Instrum. Methods Phys. Res. A 1041 (2022) 167374. The three strips lie on the P++ layer (3e19 cm^-3, 0.3 um), which carries the charge between them with chosen default sheet resistance 1000.0 Ohm/sq (not measured; overridable via readout.sheet_resistance) and has no other contact to ground. The 50 um epitaxy comprises the 0.3 um P++ layer, a 0.5 um gain layer (0.3-0.8 um, 3.6e17 cm^-3 active donors, assuming 90% activation of nominal 4e17 cm^-3 as in LBNL-SiC-AC-LGAD), and a 49.2 um drift layer (1.8e14 cm^-3) over a 5 um buffer (1e19 cm^-3) and 10 um substrate (1e19 cm^-3). With Hatakeyama at 300 K, DEVSIM reaches full depletion by 500 V; at 600 V the peak field is 3.524 MV/cm, breakdown integral I_bd = 0.860 < 1, and bulk multiplication M = 7.14 (planar_gain = M - 1 = 6.14).",
+    "comment" : "The DC-coupled resistive readout (DC-RSD) readout scheme follows L. Menzio et al., Nucl. Instrum. Methods Phys. Res. A 1041 (2022) 167374 (readout concept only; the detector design below is not from Menzio et al.). The 4H-SiC strip detector geometry, doping, sheet resistance, and bias are defined by the maintainer: 4 readout strips (60 um wide, 120 um pitch, 1500 um strip length) and grounded guard rings on both lateral ends (20 um wide, separated from the outer strips by 60 um gaps) on a 580 um wide P++ resistive layer (3e19 cm^-3, 0.3 um, 29 RC nodes of 20 um, chosen default sheet resistance 1000.0 Ohm/sq, not measured and overridable via readout.sheet_resistance; area_factor = 0.15 cm). The 50 um epitaxy comprises the 0.3 um P++ layer, a 0.5 um gain layer (0.3-0.8 um, 3.6e17 cm^-3 active donors, assuming 90% activation of nominal 4e17 cm^-3 as in LBNL-SiC-AC-LGAD), and a 49.2 um drift layer (1.8e14 cm^-3) over a 5 um buffer (1e19 cm^-3) and 10 um substrate (1e19 cm^-3). With Hatakeyama at 300 K, DEVSIM leaves 0.44 um undepleted at 500 V and reaches full depletion by 600 V; at 600 V the peak field is 3.523 MV/cm, breakdown integral I_bd = 0.859 < 1, and bulk multiplication M = 7.09 (planar_gain = M - 1 = 6.09).",
 
-    "l_x" : 420,
-    "l_y" : 420,
+    "l_x" : 580,
+    "l_y" : 1500,
     "l_z" : 65.0,
 
     "p_x" : 20,
-    "read_ele_num" : 21,
+    "read_ele_num" : 29,
 
     "doping":{
         "Acceptors" : "3.0e19*step(0.3e-4-x)",
@@ -31,7 +31,7 @@
     "temperature" : 300.0,
 
 
-    "area_factor" : 0.042,
+    "area_factor" : 0.15,
     "default_dimension" : 2,
     "read_out_contact" : [{"x_span":0, "y_span":0, "name":"node"}],
 
@@ -39,9 +39,14 @@
         "sheet_resistance" : 1000.0,
         "contact" : "top",
         "strips" : {
-            "top1" : [3, 5],
-            "top2" : [9, 11],
-            "top3" : [15, 17]
+            "top1" : [4, 6],
+            "top2" : [10, 12],
+            "top3" : [16, 18],
+            "top4" : [22, 24]
+        },
+        "grounded" : {
+            "left" : [0, 0],
+            "right" : [28, 28]
         }
     },
 
@@ -58,7 +63,7 @@
                 {"dir" : "x", "pos" : 66e-4,   "ps" : 1e-4},
 
                 {"dir" : "y", "pos" : 0,           "ps" : 2e-3},
-                {"dir" : "y", "pos" : 4.2e-2,      "ps" : 2e-3}
+                {"dir" : "y", "pos" : 5.8e-2,      "ps" : 2e-3}
             ],
             "region" : [
                 {
