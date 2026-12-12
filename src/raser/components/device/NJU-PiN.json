@@ -12,7 +12,7 @@
         "Donors" : "5.2e13*step(x-1e-4)*step(100e-4-x) + 1.0e18*step(x-100e-4)"
     },
 
-    "U_const":-5e10,
+    "G_const": 5e10,
     "avalanche_model":"Hatakeyama",
 
     "bias" : {

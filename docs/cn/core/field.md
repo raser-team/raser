@@ -23,7 +23,7 @@ $$U = U_{\text{SRH}} + U_{\text{const}} + U_r + R_{\text{TAT}} \tag{3}$$
 - $N_{\text{net}} = N_D - N_A$：净掺杂（`NetDoping = Donors - Acceptors`），$\text{cm}^{-3}$；
 - $N_t^{+}$、$N_t^{-}$：带正电的施主型缺陷与带负电的受主型缺陷浓度（`TrappedHoles`、`TrappedElectrons`），$\text{cm}^{-3}$，见式 (11)；无辐照模型时为零；
 - $\mathbf{J}_n$、$\mathbf{J}_p$：电子、空穴电流密度，$\text{A/cm}^2$；
-- $U$：净复合率，$\text{cm}^{-3}\,\text{s}^{-1}$；$U_{\text{const}}$ 为器件文件 `U_const` 给出的附加复合率（数值或 DEVSIM 表达式，缺省 `0`）；$U_r$ 为辐照缺陷的复合率，见式 (12)；$R_{\text{TAT}}$ 为 SiC 在启用雪崩项时的陷阱辅助隧穿项，见式 (8)；
+- $U$：净复合率，$\text{cm}^{-3}\,\text{s}^{-1}$；$U_{\text{const}}$ 为附加复合率，等于器件文件中体产生率 `G_const` 的相反数；$U_r$ 为辐照缺陷的复合率，见式 (12)；$R_{\text{TAT}}$ 为 SiC 在启用雪崩项时的陷阱辅助隧穿项，见式 (8)；
 - $G_{\text{ii}}$：碰撞电离产生率，$\text{cm}^{-3}\,\text{s}^{-1}$，见式 (7)；不启用雪崩项时为零。
 
 电流按 Scharfetter-Gummel 离散化写在网格边上 [1]：
@@ -99,7 +99,7 @@ $$n_{1,i} = N_c \exp\!\Bigl(-\frac{E_g/2 - E_{t,i}}{kT}\Bigr), \qquad p_{1,i} = 
 - $\sigma_{n,i}$、$\sigma_{p,i}$ 是电子和空穴的俘获截面，单位为 $\text{cm}^2$。载流子 $s=n,p$ 的俘获系数为 $c_{s,i}=v_{\mathrm{th},s}\sigma_{s,i}$。除 HPTM 外，两种载流子均使用 `vel_mean` $=10^7\ \text{cm/s}$。
 - $\Gamma_n$、$\Gamma_p$：电子、空穴俘获率（`TrappingRate_n`、`TrappingRate_p`），$\text{s}^{-1}$，存盘后由 `DevsimField.get_trap_e`、`get_trap_h` 交给 [current.md](current.md)。
 
-`physics_irradiation.CreateIrradiation` 按 `irradiation.irradiation_model` 选缺陷表：内置模型为 `"Schwandt"`、`"Perugia"` 与 `"CommonDefect"`（在硅和 SiC 区域沿用 SiC 表，在 `Diamond` 区域抛出 `ValueError`，提示显式传入自定义缺陷列表）；非内置名字仅在显式传入非空 `custom_defect` 时采用自定义列表，否则抛出 `ValueError`（已移除的 `"XingChen"` 同样抛出 `ValueError`）。有 `irradiation` 块且求解电场时建立辐照项；其余情况俘获率为 `0`。缺陷字典的 `"type"` 不是 `"donor"` 或 `"acceptor"` 时抛出 `ValueError`。`"Schwandt"` 是 Hamburg Penta Trap Model [15]（本项目对照文献 [15] Fig.1a 与 Fig.3 实算验证后，为 `"Schwandt"` 选用 `"Slotboom"` 禁带变窄口径——文献 [15] 原文未点名 Slotboom，仅给出五缺陷与 Hurkx 参数——因此选用 `"Schwandt"` 且器件文件未写 `bandgap_narrowing` 时自动启用 `"Slotboom"`；显式写成非 `"Slotboom"` 值——包括显式写 `null`——时抛出 `ValueError`，不静默覆盖；校验顺序见 [model.md](model.md)），`"Perugia"` 是 p 型 FZ 硅的三能级体损伤模型，参数逐项取自 Moscatelli 等 2016 [17] 的 Table III（p. 2721，适用注量 $\le 7\times 10^{15}\ \text{n/cm}^2$；原文更高注量对应 Table IV、V 修改 $E_c - 0.46\ \text{eV}$ 截面，本库未实现）：
+`physics_irradiation.CreateIrradiation` 根据 `irradiation.irradiation_model` 和 DEVSIM 区域材料选择缺陷表。`"Schwandt"` 和 `"Perugia"` 仅适用于 `Silicon`，材料不符时抛出 `ValueError`。`"CommonDefect"` 按半导体区域的材料查表。目前只有 `SiliconCarbide` 有内置表，其他半导体材料的表均未定义。求解器在写入缺陷参数前对未定义的表抛出 `ValueError`。非内置名字仅在显式传入非空 `custom_defect` 时采用自定义列表，否则抛出 `ValueError`（已移除的 `"XingChen"` 同样抛出 `ValueError`）。有 `irradiation` 块且求解电场时建立辐照项；其余情况俘获率为 `0`。缺陷字典的 `"type"` 不是 `"donor"` 或 `"acceptor"` 时抛出 `ValueError`。`"Schwandt"` 是 Hamburg Penta Trap Model [15]（本项目对照文献 [15] Fig.1a 与 Fig.3 实算验证后，为 `"Schwandt"` 选用 `"Slotboom"` 禁带变窄口径——文献 [15] 原文未点名 Slotboom，仅给出五缺陷与 Hurkx 参数——因此选用 `"Schwandt"` 且器件文件未写 `bandgap_narrowing` 时自动启用 `"Slotboom"`；显式写成非 `"Slotboom"` 值——包括显式写 `null`——时抛出 `ValueError`，不静默覆盖；校验顺序见 [model.md](model.md)），`"Perugia"` 是 p 型 FZ 硅的三能级体损伤模型，参数逐项取自 Moscatelli 等 2016 [17] 的 Table III（p. 2721，适用注量 $\le 7\times 10^{15}\ \text{n/cm}^2$；原文更高注量对应 Table IV、V 修改 $E_c - 0.46\ \text{eV}$ 截面，本库未实现）：
 
 | 模型 | 缺陷 | 类型 | 能级（参考带边或 `E_t_ev`）[eV] | `g_int` [$\text{cm}^{-1}$] | $\sigma_n$ [$\text{cm}^2$] | $\sigma_p$ [$\text{cm}^2$] |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -299,6 +299,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 | `ELEMENTARY_CHARGE_C` | `1.602176634e-19` | C | `conductive.py`（本地别名 `ELEMENTARY_CHARGE`）、`simple.py` | 无 |
 | 接触 $n_0$ 偏移 | `1e-10` | $\text{cm}^{-3}$ | 欧姆接触浓度 | 无 |
 | 最小偏压步长 | `1e-7` | V | 偏压扫描放弃条件 | 无 |
+| 装配线程数 `ASSEMBLY_THREADS`、任务粒度 `ASSEMBLY_TASK_SIZE` | 默认上限 `4`、`1024` | 个 | `solver_section.main`、`saved_point.load_point`、`tcad.import_field`、`tcad.complete_weighting`：DEVSIM 模型装配（线性求解保持 `OMP_NUM_THREADS=1`） | `--threads` |
 | 电流平衡容差 `BALANCE_TOLERANCE` | `1e-4` | 无 | 偏压扫描每步与单点电容的电流平衡 | 无 |
 | 电流平衡下限 `BALANCE_FLOOR` | 各维均为 `1e-18` | 1D $\text{A/cm}^2$、2D $\text{A/cm}$、3D A | 以 DEVSIM 原始接触电流的单位计入容差，允许舍入噪声 | 无 |
 | 最小注量步长 | `1e-7` 倍目标注量 | $\text{cm}^{-2}$ | 初值里升注量的放弃条件 | 无 |
@@ -317,6 +318,13 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 | 铝注入参考层 | 浓度 `1e20` $\text{cm}^{-3}$、厚 `300e-7` cm、测量温度 `300.0` K、表 `ANNEALED` | 见左 | `implanted_aluminium.py` | 无 |
 
 求解器的收敛设置 `SOLVER` 可由器件文件 `field.solver` 改写，见 [接口](#求解器设置-solver)。
+
+`saved_point.assembly_threads(threads=None)` 计算每个进程的 DEVSIM 装配线程数。命令行通过 `--threads N` 显式指定正整数时，`threads_available` 直接采用该值。省略时，线程数为 `max(1, min(4, available_cpus // P))`。
+
+- `available_cpus` 取 CPU 亲和性允许的核数与批作业分配核数中的最小值。亲和性不可用或为空时，使用 `os.cpu_count()`，至少为 1。批作业核数取自正整数环境变量 `PYTHON_CPU_COUNT`、`SLURM_CPUS_PER_TASK`、`PBS_NP`、`NSLOTS`，以及 `_CONDOR_JOB_AD` 指向的常规文件（最大 64 KiB）中的 `CpusProvisioned` 和 `RequestCpus`。后两项只读取数值，不计算 ClassAd 表达式。
+- `P` 是本地进程池通过 `RASER_LOCAL_WORKERS` 传给子进程的并发数，缺失或无效时取 1。现有命令行按顺序求场，通常 `P = 1`。例如 24 核下并行调度 8 个求场进程，每个进程默认使用 3 个线程。
+
+求场和加载存点（`saved_point.load_point`、`saved_point.capacitance`）时，`saved_point.configure_assembly(threads=None)` 按本次设置配置线程。存点不保存也不恢复线程参数。线性求解保持 `OMP_NUM_THREADS=1`。
 
 ### 网格
 
@@ -355,7 +363,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 `solver_section.main` 求电场时按以下顺序执行：
 
 1. **包装器件**：`Reading(Detector(...))` 记下求解期间读取的属性、键与网格文件哈希。器件文件有 `frequency` 时覆盖小信号频率；`area_factor` 缺省 `1.0`；器件文件 `"field"` 段的 `solver`（求解器设置）也在这里读，使它进入节点号。转交另一求解器的器件见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支)。
-2. **建网格与常数**：见上节；`create_parameter` 写入温度与材料常数、可选 `parameter`、节点模型 `U_const`。
+2. **建网格与常数**：见上节；`create_parameter` 写入温度与材料常数、可选 `parameter`。仅半导体区域建立节点模型 `U_const`。绝缘区和权重场的 `gas` 区没有体产生项或缺陷表。场输入按材料记录解析后的 `G_const`，省略与显式零共用同一场节点。
 3. **辐照与雪崩**：有 `irradiation` 块且不求权重场时启用辐照项；注量取 `field.irradiation_flux`，为 `null` 时取 `irradiation.irradiation_flux`。`has_avalanche` 为真时建雪崩项，模型取 `Detector.avalanche_model`（器件文件不写时为材料缺省模型）。
 4. **电路**：在 `bias.electrode` 上接电压源 `V1`（初始直流 `0`，交流幅值 `ac.real`、`ac.imaginary`）。IV 扫描保持电源直流值为 `0`，器件偏压由同名的器件级参数设置。CV 扫描在每个曲线点的直流和电流平衡通过后，将电源设置到该偏压再求小信号电容。
 5. **初值**（`loop_section.initial_solver`）：先只解泊松方程（硅与碳化硅的载流子取本征分布 $n=n_ie^{\psi/V_T}$、$p=n_i^2/n$），再以本征浓度为初值（金刚石除外，其初值按上文取 $\max(\pm N_{\text{net}},n_f)$）建立式 (1)–(6) 并在 0 V 求直流解，最后删去本征载流子模型。若有正注量 $\Phi$ 或有缺陷的本底浓度 $N_{0,i}>0$，第一次漂移扩散求解将所有陷阱浓度设为零，然后逐步增加至目标浓度。只有注量项时，参数 `N_t_irr_<缺陷>` 仍按 $g_i\Phi_k$ 随注量增加。有本底缺陷时，从 $s=0$ 增至 $s=1$，各缺陷共用同一个比例，浓度为 $s(N_{0,i}+g_i\Phi)$。`initial_solver` 的 Python 参数 `custom_defect` 使用与 `CreateIrradiation` 相同的缺陷列表。每一步用前一次收敛解和 `initial` 的容差求解。第一步长为目标值乘以 `flux_step.initial`。一步收敛后，下一步长乘以 `flux_step.increase_factor`，最后一步截到目标值。一步报 `Convergence failure` 时，恢复前一次收敛解及其陷阱浓度，再用 `flux_step.decrease_factor` 缩小步长重试。步长小于目标值的 $10^{-7}$ 时抛出 `RuntimeError`，写明器件名和最后收敛的注量或浓度比例。泊松和第一次漂移扩散求解失败时直接报错。延拓中其他 DEVSIM 错误恢复前一次收敛状态后直接报错。错误包含器件名与 DEVSIM 原文，提示检查掺杂和网格。这些错误均不写入 `last_solvable.dd`。
@@ -442,7 +450,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 
 ### TCAD 场的导入
 
-`tcad.import_field(tdr, my_d, folder, asked, flip, trapping="tdr")`：
+`tcad.import_field(tdr, my_d, folder, asked, flip, trapping="tdr", *, threads=None)`：
 
 0. **读器件**：`tcad.read_of(my_d)` 只读导入要用的 `bias.electrode`、`dimension`、`read_out_contact` 与坐标轴，返回 `{"read": ..., "axes": [...]}`。`import_field` 先做这一步。TCAD 文件的内容不进 `read`，它的 SHA-256、`trapping` 模式与 `-flip` 记在场节点的设置里，也参与节点号。
 1. **偏压**：读 `/collection/geometry_0/state_0` 中名为 `ContactExternalVoltage` 的数据集，取 `bias.electrode` 的电压。文件没有电极电压且 `field.voltage` 为 `null` 时、没有该电极时、或给出的偏压与文件不符时抛出 `ValueError`。
@@ -455,7 +463,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 6. **记录的合并与失败隔离**：全部文件先写进节点目录内的临时暂存目录（`.import-<随机串>/`），权重场求解、全部校验都完成后进入发布：先把所有将被替换或删除的既有目标文件用 `shutil.copy2` 复制到节点目录内的 `.backup-<随机串>/`，再把暂存目录中的文件逐个 `os.replace` 移入，最后把新的 `node.json` 写入 `.node-<随机串>.json` 并原子替换到目标。备份用复制而不是移走，旧 `node.json` 在最后一步原子替换之前始终可读。发布过程中任一步抛出 `BaseException` 时，删除本次已发布的新文件、按原路径把全部备份 `os.replace` 还原，再原样抛出，因此原本可读的节点在发布失败后逐文件保持原样，`node.json` 不变。只有全部还原成功才删除 `.backup-<随机串>/`；若还原自身也抛异常，保留该备份不删，并抛出写明原始错误、还原错误与备份路径的 `RuntimeError`，绝不删掉可能仅存的副本。重导某偏压且本次无俘获率时，删除该偏压可能残留的 `TrappingRate_n/p_<V>V.pkl` 与 `plots/trapping_rate_<V>V.{png,pdf}`（同样先备份，失败时还原）。模块导入时抓取一份 DEVSIM 在该平台原生加载的全局求解器快照 `_INITIAL_SOLVER_PARAMETERS`（`direct_solver` 与 `solver_callback`，Linux 上通常是 `mkl_pardiso`，macOS/UMFPACK 构建上是 `custom` 与其回调）。每次 `import_field` 入口在当前 `direct_solver` 有效时保存当前参数，否则取该快照，在 `devsim.reset_devsim()` 之后、`solve_weighting` 之前恢复；两者都缺失或为 `"unknown"` 时在写任何文件前抛出 `RuntimeError`，绝不硬编码 `"mkl_pardiso"` 去触发未安装求解器的进程 `SIGABRT`。同一进程连续导入不会因全局求解器被清空而在权重场求解时报 `direct_solver="unknown"`。
 7. **记录**：写 `node.json` 的 `axes`、`read`，以及按偏压合并的 `trapping`：`{"by_bias": {"<偏压>": {"available": bool, "source": "tdr"|"lifetime"|"none"}}}`（偏压键用 `voltage_label`，与文件名的偏压写法一致），在 `solved.potential` 与 `solved.weighting` 记该偏压。导入途中读到的内容多于第 0 步时抛出 `RuntimeError`，写明器件名和多读的键：节点号是按第 0 步读到的内容算的。
 
-`tcad.complete_weighting(tdr, my_d, folder, asked, flip)` 给已导入的场节点补权重场文件：按第 1、2 步重读同一个 TDR 文件（`converted.devsim` 写在临时目录），按第 4 步判定导电区，按第 5 步对每个读出电极只写 `folder` 里没有的 `Potential_<V>V.pkl` 与 `Capacitance_<V>V.json`，两个都在的电极不求解，已有的文件不改，然后在 `solved.weighting` 记该偏压。第 5 步写 `Capacitance_<V>V.json` 之前导入的节点由它补上这个文件。`Conductive_<V>V.pkl`、`weightingfield/<contact>/Potential_<V>V.pkl` 与 `Capacitance_<V>V.json` 都先写成 `<文件名>.part`、写完才改名：写到一半出错时删掉 `.part`，正式文件名下不会留下写了一半的文件，再导入一次照缺文件补写。
+`tcad.complete_weighting(tdr, my_d, folder, asked, flip, *, threads=None)` 给已导入的场节点补权重场文件：按第 1、2 步重读同一个 TDR 文件（`converted.devsim` 写在临时目录），按第 4 步判定导电区，按第 5 步对每个读出电极只写 `folder` 里没有的 `Potential_<V>V.pkl` 与 `Capacitance_<V>V.json`，两个都在的电极不求解，已有的文件不改，然后在 `solved.weighting` 记该偏压。第 5 步写 `Capacitance_<V>V.json` 之前导入的节点由它补上这个文件。`Conductive_<V>V.pkl`、`weightingfield/<contact>/Potential_<V>V.pkl` 与 `Capacitance_<V>V.json` 都先写成 `<文件名>.part`、写完才改名：写到一半出错时删掉 `.part`，正式文件名下不会留下写了一半的文件，再导入一次照缺文件补写。
 
 ## 软件实现
 
@@ -489,7 +497,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 - `tcad.py`：TDR 场导入与其权重场求解。
 - `tdr_reader.py`、`tdr_import.py`：读 TDR 并建 DEVSIM 器件（改写自 DEVSIM LLC 的 tdr-convert 0.1.7，Apache-2.0）。
 - `devsim_draw.py`：IV/CV 曲线（`draw_iv(V, I, path)`、`draw_cv(V, C, path, *, per_cm_power=0)`，同时写 `simIV`、`simCV` 的 `.root`）与 1D/2D/3D 场分布图；1D 的剖面由 `draw_profile(x, curves, ylabel, path, name, *suffixes, log=False, boundaries=(), undepleted=())` 画进 `<path>/plots`，在 `boundaries` 的各深度画灰色细虚线，把 `undepleted` 的每个 `(start, end)` 深度区间画成浅灰带并标图例 `Undepleted`；分界由 `doping_boundaries(depth, doping)` 取：相邻网格点净掺杂的绝对值相差 10 倍以上处取两点中点，相距不到 0.5 μm 的合并取平均。权重场求解时掺杂换成了常数，权重势、权重场两张图的分界取自场文件夹的 `NetDoping_0V.pkl`。
-- `hemt_solver_2d_transport_v1.py`、`hemt_sweep.py`、`hemt_plots.py`：见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支)。
+- `hemt_solver_2d_transport_v1.py`、`hemt_sweep.py`、`hemt_plots.py` 的分工见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支)。[扫描步骤](../apps/hemt.md#环节)说明了电势和电子准费米势的对数阻尼，以及达到迭代上限仍未收敛时求解器如何停止扫描并报错。
 
 ### 核心数据结构
 
@@ -516,13 +524,13 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 | `read_out_contact` | 无（必选） | 无 | 读出电极列表，每项含 `name`，可选 `x_span`、`y_span`（单元跨度） |
 | `doping.Acceptors`, `doping.Donors` | 无（必选） | $\text{cm}^{-3}$ | DEVSIM 表达式 |
 | `doping.Acceptors_ir`, `doping.Donors_ir` | 无 | $\text{cm}^{-3}$ | 叠加的附加掺杂表达式 |
-| `irradiation.irradiation_model` | 无块时 `None` | 无 | `"Perugia"`、`"Schwandt"`、`"CommonDefect"`（金刚石区域抛出 `ValueError`）；未提供 `custom_defect` 时的未知名字（含已移除的 `"XingChen"`）抛出 `ValueError` |
+| `irradiation.irradiation_model` | 无块时 `None` | 无 | `"Perugia"` 和 `"Schwandt"` 仅适用于 `Silicon` 区域，材料不符时抛出 `ValueError`。`"CommonDefect"` 按区域材料查表，缺表时报错。使用未知名称（含已移除的 `"XingChen"`）且未提供非空 `custom_defect` 时也抛出 `ValueError` |
 | `irradiation.irradiation_flux` | 无块时 `0` | $\text{cm}^{-2}$ | `field.irradiation_flux` 为 `null` 时的注量 |
 | `bandgap_narrowing` | `null`（`"Schwandt"` 未显式指定时自动取 `"Slotboom"`） | 无 | 硅禁带变窄模型，可选 `null` 或 `"Slotboom"`（需 `"Si"` 且 $T \ge 250\ \text{K}$）；`"Schwandt"` 显式设为非 `"Slotboom"`（含显式 `null`）抛出 `ValueError` |
 | `mobility_model` | 材料缺省模型 | 无 | 式 (4) 的迁移率模型，见 [model.md](model.md) |
 | `avalanche_model`, `enable_gain` | 材料缺省模型, `False` | 无 | `enable_gain` 为真时启用式 (7)，系数取 `avalanche_model` |
 | `parameter` | 无 | 依参数 | 一个 `{"name", "value"}` 对象，在材料常数之后写入器件区域的一个 DEVSIM 区域参数，如 `{"name": "F_sat", "value": 2e5}`；一个器件文件写一个参数。名字须是该区域已有的参数，否则抛出 `ValueError: the device file sets parameter <name>, which region <region> does not have`。求权重场时区域材料换成介质 `gas`，这个参数不写入 |
-| `U_const` | `0` | $\text{cm}^{-3}\,\text{s}^{-1}$ | 附加复合率（数值或表达式） |
+| `G_const` | `0` | $\text{cm}^{-3}\,\text{s}^{-1}$ | 正值表示均匀体载流子产生率，与 TCAD 的 `ConstantCarrierGeneration` 同号。内部使用 `U_const = -G_const`。数值或 DEVSIM 节点表达式字符串适用于所有半导体区域。按材料设置时使用字典，例如 `{"GaN": 1e12, "AlGaN": 0}`。省略该键或某种材料时，该材料取 `0`。材料键使用 `Si`、`SiC`、`Diamond`、`GaN` 或 `AlGaN`。加载器拒绝旧键 `U_const`，迁移时将数值取反，表达式整体取反。 |
 | `frequency` | `ac.frequency` | Hz | 小信号频率 |
 | `field.solver` | `SOLVER` | 见下表 | 逐层覆盖求解器设置 |
 | `hemt_physics` | 无 | — | 见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支) |

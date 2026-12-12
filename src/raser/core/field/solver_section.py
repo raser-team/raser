@@ -26,7 +26,7 @@ from .create_mesh import DevsimMesh
 from . import saved_point
 from . import tcad
 from ..device.geometry import mesh_axes
-from .reading import Reading
+from .reading import Reading, generation_term
 from .create_parameter import create_parameter
 from . import save_milestone
 from . import loop_section
@@ -43,6 +43,9 @@ from .devsim_draw import draw_iv
 
 
 os.environ["OMP_NUM_THREADS"] = "1"
+
+ASSEMBLY_THREADS = saved_point.ASSEMBLY_THREADS
+ASSEMBLY_TASK_SIZE = saved_point.ASSEMBLY_TASK_SIZE
 
 
 # The settings of the solver, unless the run gives others.
@@ -230,11 +233,13 @@ def build(kwargs, write=True):
         if isinstance(doping, dict):
             for key in ("by_region", "Donors", "Acceptors", "Donors_ir", "Acceptors_ir"):
                 doping.get(key)
-        MyDetector.device_dict.get("temperature"), MyDetector.device_dict.get("U_const")
+        MyDetector.device_dict.get("temperature")
+        for material in MyDetector.material_values:
+            generation_term(MyDetector, material)
         "parameter" in MyDetector.device_dict
         MyDetector.dimension, MyDetector.temperature, MyDetector.device, MyDetector.region
         MyDetector.p_x, MyDetector.det_name
-        MyDetector.material_values, MyDetector.mobility_model, MyDetector.bandgap_narrowing
+        MyDetector.mobility_model, MyDetector.bandgap_narrowing
         mesh_axes(MyDetector)
         return SimpleNamespace(MyDetector=MyDetector, paras=paras, hemt=True)
     if kwargs.get("own"):
@@ -326,15 +331,20 @@ def _merged(read, more):
 def _forget_devices():
     """Empty devsim of its devices, meshes and circuit, keeping its settings.
     The global permittivity is not one of them: it is a property of each
-    region, and restoring it would give it to every region without its own."""
+    region, and restoring it would give it to every region without its own.
+    Assembly thread counts are capped to the current process's available CPUs."""
+    previous = devsim.get_parameter_list()
+    had_threads = "threads_available" in previous
     settings = {
         name: devsim.get_parameter(name=name)
-        for name in devsim.get_parameter_list()
-        if name != saved_point.GLOBAL_PERMITTIVITY
+        for name in previous
+        if name not in saved_point.SKIPPED_GLOBALS
     }
     devsim.reset_devsim()
     for name, value in settings.items():
         devsim.set_parameter(name=name, value=value)
+    if had_threads:
+        saved_point.configure_assembly()
 
 
 def _check_read_all(MyDetector, read_when_built):
@@ -378,6 +388,7 @@ def read_of(kwargs):
 
 def main(kwargs):
     built = build(kwargs)
+    saved_point.configure_assembly(kwargs.get("threads"))
     MyDetector, paras = built.MyDetector, built.paras
     read_when_built = json.loads(json.dumps(MyDetector.read))
     if built.hemt:

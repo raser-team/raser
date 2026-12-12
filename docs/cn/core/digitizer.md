@@ -47,7 +47,7 @@ $$\hat V = \left(c - 2^{N-1} + 0.5\right)\text{LSB} + V_{\text{off}} \tag{5}$$
 
 其中：
 
-- $V_{\text{FS}}$：满量程，$\text{V}$，取 `digitizer.full_scale_V`，为 `null` 时由波形定（见[量程由波形定](#量程由波形定)）；
+- $V_{\text{FS}}$：满量程，$\text{V}$，取槽位覆盖值或共用的 `digitizer.full_scale_V`，生效值为 `null` 时由波形定（见[量程由波形定](#量程由波形定)）；
 - $N$：ADC 位数，取组件的 `bits`，范围为 1 至 15 位；
 - $V$：采样时刻的电压，$\text{V}$；
 - $V_{\text{off}}$：量程中心，$\text{V}$，取 `digitizer.offset_V`，同样可为 `null`；
@@ -130,7 +130,7 @@ $\varphi$、$\delta_k$ 和纯噪声由 `digitizer` 自己的种子抽取。这�
 - `digital_waveforms.py`：数字波形文件的写与读。
 - `job.py`：`write_digitized`，一个作业从 `readout` 文件到数字波形文件。
 - `draw.py`：本环节的图。
-- `regincr.py`：legacy：`pymtl3` 的 8 位寄存器自增器示例，留作将来纯数字逻辑的参考，和采样量化无关。
+- `regincr.py`：保留的 legacy 示例，用 `pymtl3` 实现 8 位寄存器自增，供纯数字逻辑开发参考。
 
 ## 接口
 

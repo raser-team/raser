@@ -170,7 +170,7 @@ def test_hemt_materials_write_every_region_parameter_with_the_2018_si_constants(
         settings = _material_settings(pol, band)
         temperature, values = resolve_hemt_material_values(settings)
         detector = types.SimpleNamespace(
-            device_dict={**settings, "U_const": 0},
+            device_dict={**settings, "G_const": {"GaN": 1e12, "AlGaN": "2e10 + 3e10"}},
             device=device,
             material_values={
                 material: hemt_region_parameters(temperature, material, values)
@@ -188,6 +188,10 @@ def test_hemt_materials_write_every_region_parameter_with_the_2018_si_constants(
                 )
 
             is_algan = material == "AlGaN"
+            rates = devsim.get_node_model_values(
+                device=device, region=region, name="U_const"
+            )
+            assert set(rates) == ({-5e10} if is_algan else {-1e12})
             eps = values["eps_AlGaN"] if is_algan else values["eps_GaN"]
             eg = values["Eg_AlGaN_eV"] if is_algan else values["Eg_GaN_eV"]
             # AlGaN scales the GaN Nc by its electron mass over 0.22 m0, to the power 1.5.

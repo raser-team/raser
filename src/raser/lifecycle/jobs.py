@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
 
+from raser.supports.process import LOCAL_WORKERS_ENV, positive_env_int
+
 
 @dataclass(frozen=True)
 class IndexedJobPlan:
@@ -77,15 +79,21 @@ def plan_indexed_jobs(
     )
 
 
-def _run_local_job(command: tuple[str, ...], log: Path | None = None) -> None:
+def _run_local_job(
+    command: tuple[str, ...], log: Path | None = None, *, workers: int = 1
+) -> None:
     """Run a job command here; with `log`, what it prints goes to the
     terminal and into that file both."""
     words = [sys.executable, "-m", "raser.cli.raser", *command]
+    env = None
+    if workers > 1:
+        inherited = positive_env_int(os.environ.get(LOCAL_WORKERS_ENV), cap=sys.maxsize) or 1
+        env = {**os.environ, LOCAL_WORKERS_ENV: str(inherited * workers)}
     if log is None:
-        subprocess.run(words, shell=False, check=True)
+        subprocess.run(words, shell=False, check=True, env=env)
         return
     with open(log, "w") as file, subprocess.Popen(
-        words, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1
+        words, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, env=env
     ) as process:
         assert process.stdout is not None
         for line in process.stdout:
@@ -161,7 +169,10 @@ def run_indexed_jobs(
     logs = [None if log_folder is None else Path(log_folder) / f"job_{index}.log" for index in numbers]
     max_processes = min(len(plan.commands), os.cpu_count() or 4)
     with ProcessPoolExecutor(max_workers=max_processes) as executor:
-        futures = [executor.submit(_run_local_job, command, *([log] if log else [])) for command, log in zip(plan.commands, logs)]
+        futures = [
+            executor.submit(_run_local_job, command, log, workers=max_processes)
+            for command, log in zip(plan.commands, logs)
+        ]
     errors = {
         index: (error, log)
         for index, future, log in zip(numbers, futures, logs)

@@ -10,15 +10,13 @@ from raser.core.field import loop_section, physics_irradiation
 from raser.core.model.constants import ELEMENTARY_CHARGE_C
 
 
-def _written_parameters(
-    monkeypatch: pytest.MonkeyPatch, material: str, flux: float
-) -> dict[str, Any]:
+def _written_parameters(monkeypatch: pytest.MonkeyPatch, flux: float) -> dict[str, Any]:
     parameters: dict[str, Any] = {}
     devsim = SimpleNamespace(
         set_parameter=lambda device, region, name, value: parameters.__setitem__(
             name, value
         ),
-        get_material=lambda device, region: material,
+        get_material=lambda device, region: "SiliconCarbide",
     )
     monkeypatch.setattr(physics_irradiation, "devsim", devsim)
     monkeypatch.setattr(physics_irradiation, "CreateNodeModel", lambda *args: None)
@@ -29,21 +27,47 @@ def _written_parameters(
     return parameters
 
 
-def test_diamond_rejects_common_defect_without_a_builtin_table(
+@pytest.mark.parametrize(
+    ("model", "material", "required"),
+    [
+        ("CommonDefect", "Silicon", None),
+        ("CommonDefect", "Diamond", None),
+        ("CommonDefect", "GaN", None),
+        ("CommonDefect", "AlGaN", None),
+        ("Schwandt", "SiliconCarbide", "Silicon"),
+        ("Schwandt", "Diamond", "Silicon"),
+        ("Perugia", "SiliconCarbide", "Silicon"),
+        ("Perugia", "Diamond", "Silicon"),
+    ],
+)
+def test_incompatible_material_rejected_before_writing_traps(
     monkeypatch: pytest.MonkeyPatch,
+    model: str,
+    material: str,
+    required: str | None,
 ) -> None:
-    with pytest.raises(
-        ValueError, match="CommonDefect has no built-in Diamond defect table"
-    ):
-        _written_parameters(monkeypatch, "Diamond", 0.0)
+    monkeypatch.setattr(
+        physics_irradiation.devsim, "get_material", lambda **_: material
+    )
+    monkeypatch.setattr(
+        physics_irradiation.devsim,
+        "set_parameter",
+        lambda **_: pytest.fail("wrote trap parameters"),
+    )
+    message = (
+        rf"CommonDefect defect table is not defined for material {material!r} in region 'r'"
+        if required is None
+        else rf"{model!r}.*material {material!r}.*requires {required!r}"
+    )
+    with pytest.raises(ValueError, match=message):
+        physics_irradiation.CreateIrradiation("d", "r", label=model, flux=0.0)
 
 
 @pytest.mark.parametrize(("flux", "expected"), [(0.0, 0.0), (1e14, 1e14)])
-@pytest.mark.parametrize("material", ["Silicon", "SiliconCarbide"])
 def test_common_defect_keeps_its_sic_table_proportional_to_flux(
-    monkeypatch: pytest.MonkeyPatch, material: str, flux: float, expected: float
+    monkeypatch: pytest.MonkeyPatch, flux: float, expected: float
 ) -> None:
-    parameters = _written_parameters(monkeypatch, material, flux)
+    parameters = _written_parameters(monkeypatch, flux)
 
     assert {name for name in parameters if name.startswith("N_t_irr_")} == {
         "N_t_irr_Z12",
@@ -51,6 +75,8 @@ def test_common_defect_keeps_its_sic_table_proportional_to_flux(
     }
     assert parameters["N_t_irr_Z12"] == expected
     assert parameters["N_t_irr_EH67"] == expected
+    assert parameters["E_t_Z12"] / ELEMENTARY_CHARGE_C == pytest.approx(0.96)
+    assert parameters["E_t_EH67"] / ELEMENTARY_CHARGE_C == pytest.approx(-0.02)
 
 
 @pytest.mark.parametrize("kind", ["donor", "acceptor"])

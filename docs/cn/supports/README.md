@@ -203,7 +203,7 @@ Memory increase: RSS = 1.50 MB, VMS = 0.00 MB
 - `src/raser/supports/paths.py`：定义 `PACKAGE_ROOT`、`REPO_ROOT`、`DEFAULT_COMPONENT_ROOT`；实现源码树判定（`source_tree`）、工作区与项目根目录解析（`default_work_root`、`work_root`、`project_root`、`project_path`、`infer_project_root`，按名字找 project 的 `examples_root`、`named_projects`、`project_of`）、命令所在目录（`calling_folder`）、环境变量上下文管理器（`project_root_context`、`fixed_calling_folder`、`_environment`）、组件与测试、应用包内文件路径定位（`component_roots`、`app_component_root`、`app_file_path`、`component_candidates`、`component_path`、`optional_component_path`、`component_file_path`）以及模块工作目录推导（`module_work_name`、`module_work_path`）。
 - `src/raser/supports/output.py`：实现项目内相对路径片段校验（`_relative_parts`）、兼容旧调用的模块输出目录创建（`output`）以及按需目录创建（`create_path`）。
 - `src/raser/supports/dependency.py`：定义缺失依赖异常 `MissingDependency`，以及 PyROOT 模块名集合 `ROOT_MODULES` 和预构造异常实例 `ROOT_MISSING`。
-- `src/raser/supports/process.py`：维护模块级清理回调列表 `_callbacks`，提供去重注册函数 `at_process_end` 和后进先出清理函数 `close`。
+- `src/raser/supports/process.py`：维护模块级清理回调列表 `_callbacks`，提供去重注册函数 `at_process_end` 和后进先出清理函数 `close`。解析资源环境变量时，`positive_env_int` 读取正整数，并按调用方给出的上限截断。
 - `src/raser/supports/memory_decorator.py`：提供函数装饰器 `memory_decorator`，通过 `psutil.Process().memory_info()` 在函数执行前后采样并打印进程的 `RSS` 与 `VMS`。
 
 ### 核心数据结构

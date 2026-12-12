@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
+from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -116,6 +118,38 @@ def test_failed_local_task_does_not_stop_the_remaining_tasks(
 
     worker = (sys.executable, "-m", "raser.cli.raser", "signal", "HPK-Si-PiN")
     assert sorted(started) == [(*worker, "--job-index", str(i)) for i in range(3)]
+
+
+@pytest.mark.parametrize(("parent", "expected"), [(None, "3"), ("2", "6"), ("0", "3")])
+def test_local_pool_passes_its_concurrency_in_the_child_environment(
+    monkeypatch: pytest.MonkeyPatch, parent: str | None, expected: str
+) -> None:
+    key = "RASER_LOCAL_WORKERS"
+    if parent is None:
+        monkeypatch.delenv(key, raising=False)
+    else:
+        monkeypatch.setenv(key, parent)
+    seen: list[tuple[str, str | None]] = []
+
+    def run(command: list[str], *, env: Mapping[str, str] | None = None, **_kwargs) -> None:
+        seen.append((command[-1], (os.environ if env is None else env).get(key)))
+
+    # Keep the worker callable and subprocess boundary under test.
+    monkeypatch.setattr(jobs, "ProcessPoolExecutor", ThreadPoolExecutor)
+    monkeypatch.setattr(jobs.os, "cpu_count", lambda: 3)
+    monkeypatch.setattr(jobs.subprocess, "run", run)
+
+    jobs.run_indexed_jobs(
+        ["signal"],
+        ["HPK-Si-PiN"],
+        4,
+        use_cluster=False,
+        mem=1,
+        destination="signal",
+    )
+
+    assert sorted(seen) == [(str(i), expected) for i in range(4)]
+    assert os.environ.get(key) == parent
 
 
 def test_chosen_indices_run_alone_and_failures_name_the_task_index(
