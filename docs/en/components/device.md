@@ -238,6 +238,8 @@ Each tetrahedron occupies one sixth of the absolute vertex determinant. DEVSIM c
 
 In one eighth of the pixel at 57 V, halving the target spacing radially and in depth near the tip from 0.10 to 0.05 µm and doubling the rim resolution from 32 to 64 segments raised the nodal peak from 543 to 586 kV/cm. It has yet to converge. At depth 12 µm the multiplication of a single electron from the inner trench wall to the column along pixel x changed from 1.0800 to 1.0802. On the axis between the column end and the substrate the breakdown integral increased from 1.22 to 1.30, both above unity.
 
+The tests in `tests/components/test_3d_lgad_mesh.py` require `center` to cover more than 98% of the disk and check the 57 V solution for symmetry about the column axis. Along the column, node fields at depths 5–20 µm and 0.8–1.2 µm off the axis are averaged in rings 0.05 µm wide; across eight sectors of 45° the peaks of the radial profiles must spread by less than 4% of their mean. At the tip, the largest node field per sector at depths 24–27 µm within 1 µm of the axis must spread by less than 10%. With `FINE` at 0.1 and 0.05 µm the spread is 2.29% and 3.41% along the column, 8.05% and 6.59% at the tip.
+
 | Quantity | Value | Source |
 | --- | --- | --- |
 | Pixel, epitaxy thickness, epitaxy doping | $35 \times 35\ \mu\text{m}$ (layout A21-21), $30\ \mu\text{m}$, p-type $2 \times 10^{13}\ \text{cm}^{-3}$ | `arXiv:2412.13016`, Table I and Sec. III |

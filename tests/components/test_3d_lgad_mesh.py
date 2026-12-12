@@ -15,7 +15,12 @@ from raser.core.field.devsim_draw import field_strength_at_nodes
 pytestmark = pytest.mark.devsim
 NAME = "3D-LGAD"
 TOL = 1e-8  # um
-SPREAD = 0.04  # of the peak field between sectors
+# Largest spread between eight sectors of 45 degrees round the column axis, as
+# a fraction of their mean. At 57 V, FINE 0.1 and 0.05 um give 2.29% and 3.41%
+# along the column, 8.05% and 6.59% at the tip; 10% is the limit of the
+# earlier per-direction test.
+SPREAD = 0.04
+TIP_SPREAD = 0.10
 
 
 @pytest.fixture(scope="module")
@@ -151,14 +156,13 @@ def test_peak_field_around_the_column_at_57_volts(mesh: dict, tmp_path: Path) ->
 def _check_angular_peaks(
     points: np.ndarray, cells: np.ndarray, potential: np.ndarray
 ) -> None:
-    # Mean node field in rings 0.05 um wide from 0.8 to 1.2 um round the
-    # middle of the column; the peak of that radial profile in each of eight
-    # sectors of 45 degrees.
     depth, x, y = points.T
     r = np.hypot(x - 17.5, y - 17.5)
     field = field_strength_at_nodes(points / 1e4, cells, potential)  # V/cm
-    take = (depth > 5) & (depth < 20) & (r > 0.8) & (r < 1.2)
     sector = np.floor(np.arctan2(y - 17.5, x - 17.5) / (np.pi / 4))
+    # Along the column: mean node field in rings 0.05 um wide from 0.8 to
+    # 1.2 um, depth 5 to 20 um; the peak of that radial profile per sector.
+    take = (depth > 5) & (depth < 20) & (r > 0.8) & (r < 1.2)
     ring = np.floor((r - 0.8) / 0.05)
     peak = np.array(
         [
@@ -166,5 +170,11 @@ def _check_angular_peaks(
             for s in range(-4, 4)
         ]
     )
+    # At the tip: the largest node field per sector, depth 24 to 27 um within
+    # 1 um of the axis, which holds the peak field of the pixel.
+    tip = (depth > 24) & (depth < 27) & (r < 1)
+    top = np.array([field[tip & (sector == s)].max() for s in range(-4, 4)])
+    print("sector spread", np.ptp(peak) / peak.mean(), "tip", np.ptp(top) / top.mean())
     assert peak.min() > 1e5
     assert np.ptp(peak) / peak.mean() < SPREAD
+    assert np.ptp(top) / top.mean() < TIP_SPREAD
