@@ -389,7 +389,7 @@ def test_an_example_without_a_field_gets_its_field_in_work(
     # and no field: before the fix the field was the project of that example.
     from raser.supports import paths
 
-    name = "HEPHY-SiC-AC-LGAD"
+    name = "Virtual-HEPHY-SiC-AC-LGAD"
     example = paths.examples_root() / name
     shutil.copytree(EXAMPLES_ROOT / name / "signal", example / "signal")
     before = sorted(path.relative_to(example) for path in example.rglob("*"))

@@ -362,10 +362,10 @@ def test_every_rc_node_has_its_depleted_layer_to_an_undepleted_back(back, layers
 
 
 def _hephy_sic_ac_lgad():
-    """The HEPHY SiC AC-LGAD of the library, read from its own file."""
+    """The virtual HEPHY SiC AC-LGAD of the library, read from its own file."""
     return Detector(
-        "HEPHY-SiC-AC-LGAD",
-        json.loads(device_file("HEPHY-SiC-AC-LGAD").read_text(encoding="utf-8")),
+        "Virtual-HEPHY-SiC-AC-LGAD",
+        json.loads(device_file("Virtual-HEPHY-SiC-AC-LGAD").read_text(encoding="utf-8")),
     )
 
 

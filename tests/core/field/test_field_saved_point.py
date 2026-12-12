@@ -18,7 +18,7 @@ pytestmark = pytest.mark.devsim
 def test_the_bias_ramp_caps_successful_steps_and_reaches_the_target(tmp_path, capsys) -> None:
     name = "HPK-Si-PiN"
     definition = device_json(name)
-    hephy = device_json("HEPHY-SiC-AC-LGAD")
+    hephy = device_json("Virtual-HEPHY-SiC-AC-LGAD")
     definition.setdefault("field", {})["solver"] = hephy["field"]["solver"]
     kwargs = {
         "target": name, "bias": 6.0, "cv": False, "wf": False,

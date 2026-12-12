@@ -254,7 +254,7 @@ $$\mathbf E_{\text{器件}} = B\, \mathbf E_{\text{截面}} \tag{4}$$
 | `3d_column_series` | Si `3D_column_series` 器件 |
 | `AlGaN_GaN_HEMT_TRANSPORT_V1` | GaN `planar` 器件；输运模型验证夹具（非实测辐射探测器），迁移率取 H.-T. Kwak 等，*Appl. Sci.* 8, 974 (2018)，doi:[10.3390/app8060974](https://doi.org/10.3390/app8060974) 表 2，极化与能带取 Ambacher 等 1999/2000，见 [`apps/hemt`](../apps/hemt.md) |
 | `SCIPP-DJ-LGAD-1D` | Si `lgad` 器件，一维 SCIPP DJ-LGAD，顶电极默认反偏 `+300 V`。增益层参数和计算结果见[器件组件](../components/device.md#库里有哪些组件) |
-| `HEPHY-SiC-AC-LGAD` | SiC `lgadstrip` 器件；基于 HEPHY Vienna / IMB-CNM 4H-SiC DC-LGAD 外延堆叠（S. Onder et al., `arXiv:2510.14531`）外推的 AC-LGAD 设计 |
+| `Virtual-HEPHY-SiC-AC-LGAD` | SiC `lgadstrip` 器件；基于 HEPHY Vienna / IMB-CNM 4H-SiC DC-LGAD 外延堆叠（S. Onder et al., `arXiv:2510.14531`）外推的 AC-LGAD 设计 |
 | `HPK-Si-LGAD` | Si `lgad` 器件 |
 | `HPK-Si-PiN` | Si `planar` 器件 |
 | `IMB-CNM-iLGAD` | Si `ilgad_planar` 器件 |

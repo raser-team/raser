@@ -124,7 +124,7 @@ def test_the_spans_of_a_3d_slice_are_x_and_z_not_the_slice_normal_y() -> None:
         # The 60 um wide strip device is three 20 um pitches, and its 2D mesh
         # is one pitch: 50 um in depth and 20 um across, 2.5:1.
         ("SCIPP-DJ-LGAD-3-strip", ("z", "x"), (20.0, 50.0), 1.0),
-        ("HEPHY-SiC-AC-LGAD", ("z", "x"), (300.0, 45.0), "auto"),
+        ("Virtual-HEPHY-SiC-AC-LGAD", ("z", "x"), (300.0, 45.0), "auto"),
     ],
 )
 def test_draw_field_map_takes_the_aspect_of_a_real_device_mesh(

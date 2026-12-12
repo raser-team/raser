@@ -3782,12 +3782,12 @@ def test_a_point_name_too_long_for_a_file_system_is_refused_before_anything_is_w
 ) -> None:
     from raser.supports.paths import project_root_context
 
-    project = tmp_path / "HEPHY-SiC-AC-LGAD"
+    project = tmp_path / "Virtual-HEPHY-SiC-AC-LGAD"
     root = project / "signal"
-    signal_config(root, "HEPHY-SiC-AC-LGAD", scan={"readout.sheet_resistance": [10**199 + 1]})
+    signal_config(root, "Virtual-HEPHY-SiC-AC-LGAD", scan={"readout.sheet_resistance": [10**199 + 1]})
     before = sorted(root.rglob("*"))
     kwargs: dict[str, Any] = {
-        "det_name": "HEPHY-SiC-AC-LGAD", "jobs": None, "batch": False, "mem": 1, "seed": 7,
+        "det_name": "Virtual-HEPHY-SiC-AC-LGAD", "jobs": None, "batch": False, "mem": 1, "seed": 7,
         "dry_run": False, "_entry_command_prefix": ("signal",),
     }  # fmt: skip
 
