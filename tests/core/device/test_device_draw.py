@@ -72,8 +72,10 @@ def test_the_strips_of_several_read_out_electrodes_are_those_electrodes(tmp_path
 def test_the_strips_of_a_resistive_layer_span_their_cells() -> None:
     bands = strip_bands_um(Detector("SiC_DC-RSD_strip"))
 
-    assert len(bands) == 3
-    for band, expected in zip(bands, [(60.0, 120.0), (180.0, 240.0), (300.0, 360.0)]):
+    assert len(bands) == 4
+    for band, expected in zip(
+        bands, [(80.0, 140.0), (200.0, 260.0), (320.0, 380.0), (440.0, 500.0)]
+    ):
         assert band == pytest.approx(expected, rel=1e-12, abs=0)
 
 

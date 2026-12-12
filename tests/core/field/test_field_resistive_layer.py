@@ -437,6 +437,12 @@ def test_the_charge_under_a_pad_of_the_hephy_sic_ac_lgad_leaves_through_its_grou
 def test_sic_dc_rsd_strip_uses_default_sheet_resistance_and_allows_override():
     device = Detector("SiC_DC-RSD_strip")
 
+    assert device.l_x == 580
+    assert device.l_y == 1500
+    assert device.l_z == 65.0
+    assert device.area_factor == 0.15
+    assert device.read_ele_num == 29
+    assert device.resistive_layer["grounded"] == {"left": [0, 0], "right": [28, 28]}
     assert sheet_resistance(device) == (1000.0, "device file")
     assert sheet_resistance(device, chosen_ohm=2500.0) == (2500.0, "chosen")
 
@@ -445,10 +451,24 @@ def test_sic_dc_rsd_strip_uses_default_sheet_resistance_and_allows_override():
 
     assert values["sheet_resistance"] == {"ohm": 1000.0, "from": "device file"}
     assert list(circuit.sources) == rc_nodes
-    assert list(circuit.outputs) == ["top1", "top2", "top3"]
+    assert list(circuit.outputs) == ["top1", "top2", "top3", "top4"]
+    assert circuit.sources["node1"] == ("0", "0")
+    assert circuit.sources["node29"] == ("0", "0")
 
-    # RC node 6 (index 6, 130 um) lies between top1 (3..5, up to 120 um) and
-    # top2 (9..11, from 180 um), closer to top1; all charge leaves through the strips.
-    charges = _charges(circuit, "node7")
-    assert sum(charges) == pytest.approx(1.0, rel=0.01)
-    assert charges[0] > charges[1] > charges[2] > 0.0
+    # RC node 7 (node8, centre 150 um) lies between top1 (4..6, 80..140 um) and
+    # top2 (10..12, 200..260 um), closer to top1; guard rings drain part of the charge.
+    charges = _charges(circuit, "node8")
+    assert 0.0 < sum(charges) < 1.0
+    assert charges[0] > charges[1] > charges[2] > charges[3] > 0.0
+
+    # RC node 14 (node15, centre 290 um) lies midway between top2 and top3: symmetric.
+    mid_charges = _charges(circuit, "node15")
+    assert mid_charges[0] == pytest.approx(mid_charges[3], rel=1e-4)
+    assert mid_charges[1] == pytest.approx(mid_charges[2], rel=1e-4)
+    assert mid_charges[1] > mid_charges[0] > 0.0
+
+    # RC node 2 (node3, centre 50 um) lies between the left guard ring (0) and top1 (4..6):
+    # more than half of the charge drains directly into the grounded guard ring.
+    edge_charges = _charges(circuit, "node3")
+    assert sum(edge_charges) < 0.5
+    assert sum(edge_charges) < sum(charges)
