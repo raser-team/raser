@@ -1,0 +1,21 @@
+{
+  "workflow": "hemt",
+  "device": "AlGaN_GaN_HEMT_TRANSPORT_V1",
+  "field": {
+    "voltage": null,
+    "irradiation_flux": null,
+    "mode": "full",
+    "drain_bias": 0.05,
+    "gate_start": -3.0,
+    "gate_stop": 1.0,
+    "gate_step": 0.25
+  },
+  "deposit": {},
+  "current": {},
+  "readout": {},
+  "digitizer": {},
+  "trigger": {},
+  "reconstruction": {},
+  "analysis": {},
+  "names": {}
+}

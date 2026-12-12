@@ -1,0 +1,8 @@
+{
+    "channels": 8,
+    "bits": 10,
+    "max_sampling_rate_GSps": 16,
+    "response": "brickwall",
+    "bandwidth_GHz": 6,
+    "aperture_jitter_ps": 0.15
+}

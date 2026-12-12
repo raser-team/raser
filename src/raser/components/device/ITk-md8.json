@@ -2,13 +2,14 @@
     "det_name" : "ITk-md8",
     "det_model" : "planar",
     "material" : "Si",
+    "comment" : "ATLAS ITk MD8 silicon planar diode (component model ITk-md8). The 320 um thickness follows M. Mikestikova et al., arXiv:2504.20755, Section 2.",
 
-    "l_x" : 1300,
-    "l_y" : 1300,
-    "l_z" : 50,
+    "l_x" : 8000,
+    "l_y" : 8000,
+    "l_z" : 320,
 
     "doping": {
-        "Acceptors" : "4e12*step(x-1e-4)+1e15*step(x-300e-4)",
+        "Acceptors" : "4e12*step(x-1e-4)+1e15*step(x-315e-4)",
         "Donors" : "1e19*step(1e-4-x)"
     },
 
@@ -23,16 +24,15 @@
         "irradiation_flux" : 1e15
     },
 
-    "area_factor" : 1.73,
+    "area_factor" : 0.64,
     "default_dimension" : 1,
     "read_out_contact" : [{"x_span":0, "y_span":0, "name":"top"}],
-    "field_shift_x" : 0,
 
     "mesh" : {
         "1D_mesh" : {
             "mesh_line" : [
                 {"pos" : 0,      "ps" : 5e-5, "tag" : "top"},
-                {"pos" : 305e-4, "ps" : 5e-5, "tag" : "bot"}
+                {"pos" : 320e-4, "ps" : 5e-5, "tag" : "bot"}
             ],
             "region" : [
                 {

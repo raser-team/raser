@@ -34,6 +34,11 @@ raser-venv/
 # Simulation outputs and working directories
 output/
 work/
+# The example projects: their settings are tracked, what a run writes is not.
+/examples/**
+!/examples/**/
+!/examples/**/config.json
+!/examples/**/device.json
 
 # Python bytecode/cache files
 **/__pycache__

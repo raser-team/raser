@@ -1,1 +1,1 @@
-"""Single-layer strip waveform features and calibrated estimators."""
+"""Reconstruction: the quantities of one event from its waveforms."""

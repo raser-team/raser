@@ -1,0 +1,69 @@
+{
+  "workflow": "hbf",
+  "device": "LBNL-SiC-AC-LGAD",
+  "field": {
+    "voltage": null,
+    "irradiation_flux": null,
+    "mode": "full"
+  },
+  "deposit": {
+    "g4setup": {
+      "name": "target_chamber",
+      "source": "fusion/pB11_alpha"
+    },
+    "events_per_job": 5,
+    "generated_per_job": null,
+    "generated_limit": 10000000,
+    "edep_min": null,
+    "edep_max": null,
+    "require": "any",
+    "coincidence_window_ns": null,
+    "fano": true,
+    "plots": 1
+  },
+  "current": {
+    "plots": 1
+  },
+  "readout": {
+    "amplifier": "SantaCruz+Gali52+Termination50",
+    "sheet_resistance": null,
+    "pre_window_ns": 15.0,
+    "max_post_window_ns": 1000.0,
+    "cable": null
+  },
+  "digitizer": {
+    "device": "MXR608A",
+    "sampling_rate_GSps": 16,
+    "full_scale_V": null,
+    "offset_V": null,
+    "plots": 1
+  },
+  "trigger": {
+    "device": null,
+    "mode": "edge",
+    "source": "CH1",
+    "slope": "rising",
+    "level_V": null,
+    "channels": null
+  },
+  "reconstruction": {
+    "threshold": 10.0,
+    "amplitude_threshold": 10.0,
+    "fractions": [
+      0.1,
+      0.2,
+      0.3,
+      0.4,
+      0.5,
+      0.6,
+      0.7,
+      0.8,
+      0.9
+    ],
+    "edge": null
+  },
+  "analysis": {
+    "time_bin_ns": 1.0
+  },
+  "names": {}
+}

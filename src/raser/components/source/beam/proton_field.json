@@ -1,0 +1,9 @@
+{
+    "name" : "proton_field",
+    "kind" : "beam",
+    "description" : "200 MeV protons with transverse aim half-widths of 40498 and 161049 um at the front face of front1 in head_phantom. The straight-ray envelope stays within the active area of the six pCT_tracker layers through the back face of rear3.",
+    "par_type" : "proton",
+    "par_energy" : 200.0,
+    "par_randx" : 40498,
+    "par_randy" : 161049
+}
