@@ -194,3 +194,9 @@ The `plots/` directory of each stage node contains the following plots (see [Plo
 | deposit | `g4_geometry` | Geant4 geometry of the telescope and tracks of the first `deposit.plots` events | One per node |
 | analysis | `track_job<job>_<event>` | Left: $x$-$z$; right: $y$-$z$. Cluster centroids of each layer (filled for reference layers, open for DUTs) and the fitted straight line from Eq. (2) (`z [mm]`, `x [μm]`, `y [μm]`) | At most `analysis.plots` selected events, job after job |
 | analysis | `residual_<slot>` | Left: $r_x$; right: $r_y$. DUT residual distributions (`Residual x [μm]`, `Events`) with Gaussian fit curves and $\sigma_{\text{Tol}}$ labeled | One per DUT |
+
+## Single-layer strip angle entry
+
+The [single-layer strip workflow](../apps/single-strip.md) calibrates and applies
+waveform-based slope and entrance-position estimators to explicitly observed
+strip channels.

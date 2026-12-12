@@ -194,3 +194,8 @@ raser telescope <器件>
 | deposit | `g4_geometry` | 望远镜的 Geant4 几何和前 `deposit.plots` 个事例的径迹 | 每个节点一张 |
 | analysis | `track_job<作业号>_<事例号>` | 左：$x$-$z$；右：$y$-$z$。各层团簇重心（参考层实心、被测器件空心）与式 (2) 的拟合直线（`z [mm]`、`x [μm]`、`y [μm]`） | 跨作业依次取，最多 `analysis.plots` 个选中事例 |
 | analysis | `residual_<槽位>` | 左：$r_x$；右：$r_y$。被测器件残差分布（`Residual x [μm]`、`Events`）与高斯拟合曲线，标出 $\sigma_{\text{Tol}}$ | 每块被测器件一张 |
+
+## 单层条形测角入口
+
+三道波形的单层测角、两路／三路读出对照及使用示例见
+[单层条形探测器测角](../apps/single-strip.md)。

@@ -122,8 +122,27 @@ def _context(kwargs):
         yield
 
 
+class _Parser(argparse.ArgumentParser):
+    def parse_args(self, args=None, namespace=None):
+        argv = list(sys.argv[1:] if args is None else args)
+        if len(argv) >= 2 and argv[0] == "telescope" and argv[1] == "joint-strip":
+            parsed = _joint_strip_parser().parse_args(argv[2:], namespace)
+            parsed._command = "telescope"
+            parsed.global_batch = 0
+            parsed.test = False
+            parsed._run = _run_joint_strip
+            return parsed
+        return super().parse_args(args, namespace)
+
+
+def _run_joint_strip(kwargs):
+    from raser.apps.telescope import single_strip
+
+    return single_strip.main(kwargs)
+
+
 def build_parser():
-    parser = argparse.ArgumentParser(prog="raser")
+    parser = _Parser(prog="raser")
     parser.add_argument(
         "--version", action="version", version=f"%(prog)s {raser.__version__}"
     )
@@ -189,6 +208,49 @@ def _experiment_arguments(argv):
     ):
         lead += 1
     return [*argv[:lead], *words, *device, *argv[lead:]]
+
+
+def _joint_strip_parser():
+    parser = argparse.ArgumentParser(prog="raser telescope joint-strip")
+    actions = parser.add_subparsers(dest="joint_action", required=True)
+    for action in ("features", "calibrate", "predict", "evaluate"):
+        command = actions.add_parser(action)
+        command.add_argument("--dataset", required=True, help="strip waveform manifest")
+        command.add_argument("--output", required=True, help="new output file")
+        if action in ("features", "calibrate"):
+            command.add_argument(
+                "--estimator",
+                choices=(
+                    "template",
+                    "difference-peak",
+                    "difference-waveform",
+                    "ridge",
+                    "mlp",
+                ),
+                default="template",
+            )
+            command.add_argument(
+                "--feature-config", help="feature windows and numerical settings"
+            )
+        if action in ("calibrate", "evaluate"):
+            command.add_argument(
+                "--labels", required=True, help="separate slope and entrance labels"
+            )
+        if action == "calibrate":
+            command.add_argument(
+                "--interval-dataset", help="independent template interval calibration"
+            )
+            command.add_argument(
+                "--interval-labels", help="independent interval labels"
+            )
+            command.add_argument(
+                "--representation", choices=("summary", "waveform"), default="waveform"
+            )
+            command.add_argument("--seed", type=int, default=20261120)
+            command.add_argument("--epochs", type=int, default=220)
+        if action in ("predict", "evaluate"):
+            command.add_argument("--model", required=True)
+    return parser
 
 
 def main(argv=None):
