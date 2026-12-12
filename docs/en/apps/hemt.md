@@ -71,7 +71,7 @@ Edit the sweep voltages in `work/hemt/config.json`. To change material settings 
 | `field.voltage` | `null` | V | Use the device bias, which is 0 V in the example. A nonzero value raises an error |
 | `field.irradiation_flux` | `null` | cm⁻² | Use the device fluence. This solve uses zero fluence, which can also be set with `0` |
 | `field.drain_bias` | `0.05` | V | Drain bias relative to the source, in the range 0 to 0.2 V |
-| `field.gate_start` | `-3.0` | V | Starting gate voltage, at or below 0 V |
+| `field.gate_start` | `-7.0` | V | Starting gate voltage, at or below 0 V. The example starts in pinch-off to capture the gate voltage at which the drain current crosses 1 mA/mm. |
 | `field.gate_stop` | `1.0` | V | Final gate voltage, at or above 0 V |
 | `field.gate_step` | `0.25` | V | Positive gate voltage step |
 

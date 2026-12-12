@@ -71,7 +71,7 @@ raser status work/hemt
 | `field.voltage` | `null` | V | 取器件偏压，示例器件为 0 V。非零值会使求解报错 |
 | `field.irradiation_flux` | `null` | cm⁻² | 取器件辐照注量。此求解使用零注量，可填 `0` |
 | `field.drain_bias` | `0.05` | V | 漏极相对源极的偏压，范围 0 至 0.2 V |
-| `field.gate_start` | `-3.0` | V | 栅压扫描起点，小于或等于 0 V |
+| `field.gate_start` | `-7.0` | V | 栅压扫描起点，小于或等于 0 V。示例从夹断区开始扫描，以便识别漏极电流跨过 1 mA/mm 的栅压。 |
 | `field.gate_stop` | `1.0` | V | 栅压扫描终点，大于或等于 0 V |
 | `field.gate_step` | `0.25` | V | 栅压扫描步长，须为正值 |
 
