@@ -1,7 +1,4 @@
-"""Legacy pymtl3 example kept as a reference for future pure digital logic.
-
-It is unrelated to analogue sampling and quantisation.
-"""
+"""Legacy pymtl3 example of an 8-bit register incrementer, retained as a digital-logic reference."""
 
 # =========================================================================
 # RegIncr

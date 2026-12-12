@@ -47,7 +47,7 @@ $$\hat V = \left(c - 2^{N-1} + 0.5\right)\text{LSB} + V_{\text{off}} \tag{5}$$
 
 where:
 
-- $V_{\text{FS}}$: full-scale range, $\text{V}$, taken from `digitizer.full_scale_V`, or from the waveforms when it is `null` (see [Range from the Waveforms](#range-from-the-waveforms));
+- $V_{\text{FS}}$: full-scale range, $\text{V}$, taken from the slot override or the common `digitizer.full_scale_V`, or from the waveforms when the effective value is `null` (see [Range from the Waveforms](#range-from-the-waveforms));
 - $N$: ADC bit depth, from 1 through 15, taken from the component's `bits`;
 - $V$: voltage at the sampling instant, $\text{V}$;
 - $V_{\text{off}}$: center of the range, $\text{V}$, taken from `digitizer.offset_V`, which may likewise be `null`;
@@ -130,7 +130,7 @@ $\varphi$, $\delta_k$, and noise-only samples are drawn using `digitizer`'s own 
 - `digital_waveforms.py`: writing and reading digital waveform files.
 - `job.py`: `write_digitized`, a single job from a `readout` file to a digital waveform file.
 - `draw.py`: plots for this stage.
-- `regincr.py`: legacy: `pymtl3` 8-bit register-incrementer example kept as reference for future pure-digital logic, unrelated to sampling and quantization.
+- `regincr.py` is a legacy `pymtl3` example of an 8-bit register incrementer, retained as a digital-logic reference.
 
 ## Interface
 
