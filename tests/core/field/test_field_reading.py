@@ -59,10 +59,17 @@ def test_a_field_is_out_of_date_only_for_what_its_solve_read() -> None:
     assert now(lambda content: content["bias"].update(voltage=-321.0)) == []
     assert now(lambda content: content.update(capacitance_pF=9.9)) == []
     assert now(lambda content: content["doping"].update(Acceptors="1e13")) == []
-    assert now(lambda content: content["doping"].update(Donors="1e18")) == ["doping.Donors"]
-    assert now(lambda content: content["mesh"]["1D_mesh"]["mesh_line"].pop()) == ["mesh.1D_mesh"]
-    assert now(lambda content: content.update(irradiation={"irradiation_flux": 1e15,
-                                                           "irradiation_model": "Perugia"})) == ["irradiation"]
+    assert now(lambda content: content["doping"].update(Donors="1e18")) == [
+        "doping.Donors"
+    ]
+    assert now(lambda content: content["mesh"]["1D_mesh"]["mesh_line"].pop()) == [
+        "mesh.1D_mesh"
+    ]
+    assert now(
+        lambda content: content.update(
+            irradiation={"irradiation_flux": 1e15, "irradiation_model": "Perugia"}
+        )
+    ) == ["irradiation"]
     assert now(lambda content: content.update(field_dimension=2)) == ["dimension"]
 
 
@@ -93,42 +100,64 @@ def test_a_file_the_device_names_is_noted_by_its_content(tmp_path: Path) -> None
     assert changed(read, Detector(tmp_path)) == ["strip.msh"]
 
 
-SOLVE = ("solver_section", "create_mesh", "create_parameter", "initial", "loop_section",
-         "model_create", "physics_drift_diffusion", "physics_irradiation",
-         "physics_avalanche", "hemt_solver_2d_transport_v1")
+SOLVE = (
+    "solver_section",
+    "create_mesh",
+    "create_parameter",
+    "initial",
+    "loop_section",
+    "model_create",
+    "physics_drift_diffusion",
+    "physics_irradiation",
+    "physics_avalanche",
+    "hemt_solver_2d_transport_v1",
+)
 
 
 @pytest.mark.parametrize("module", SOLVE)
 def test_the_solve_takes_its_device_only_through_the_reading(module: str) -> None:
     import raser.core.field
 
-    source = (Path(raser.core.field.__file__).parent / f"{module}.py").read_text(encoding="utf-8")
+    source = (Path(raser.core.field.__file__).parent / f"{module}.py").read_text(
+        encoding="utf-8"
+    )
     source = source.replace(
-        'MyDetector = Reading(Detector(simname, kwargs.get("_files", {}).get("device")))', ""
+        'MyDetector = Reading(Detector(simname, kwargs.get("_files", {}).get("device")))',
+        "",
     )
 
-    for way_around in ("Detector(", "device_file(", "load_definition(", "resolve_device(",
-                       "definition_path", "json.load("):
+    for way_around in (
+        "Detector(",
+        "device_file(",
+        "load_definition(",
+        "resolve_device(",
+        "definition_path",
+        "json.load(",
+    ):
         assert way_around not in source
 
 
-def test_a_key_or_attribute_that_was_absent_or_null_is_told_from_one_that_is_gone() -> None:
-    content = {**_content(), "U_const": None, "a.b": 1}
+def test_a_key_or_attribute_that_was_absent_or_null_is_told_from_one_that_is_gone() -> (
+    None
+):
+    content = {**_content(), "bandgap_narrowing": None, "a.b": 1}
     device = Reading(Detector("HPK-Si-PiN", content))
     json_of_device = device.device_dict
-    json_of_device.get("U_const")
+    json_of_device.get("bandgap_narrowing")
     json_of_device.get("parameter")
     json_of_device["a.b"]
     getattr(device, "no_such_attribute", None)
     read = json.loads(json.dumps(device.read))
 
     def now(change) -> list[str]:
-        other = {**_content(), "U_const": None, "a.b": 1}
+        other = {**_content(), "bandgap_narrowing": None, "a.b": 1}
         change(other)
         return changed(read, Detector("HPK-Si-PiN", other))
 
     assert now(lambda other: None) == []
-    assert now(lambda other: other.pop("U_const")) == ["U_const"]
+    assert now(lambda other: other.pop("bandgap_narrowing")) == ["bandgap_narrowing"]
     assert now(lambda other: other.update(parameter=None)) == ["parameter"]
     assert now(lambda other: other.update({"a.b": 2})) == ["a.b"]
-    assert now(lambda other: other.update(no_such_attribute=None)) == ["no_such_attribute"]
+    assert now(lambda other: other.update(no_such_attribute=None)) == [
+        "no_such_attribute"
+    ]

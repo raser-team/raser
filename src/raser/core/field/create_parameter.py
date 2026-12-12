@@ -14,6 +14,8 @@ from raser.core.model.material import RELATIVE_PERMITTIVITY
 from raser.core.model.recombination import SRH_LIFETIME, TAT_SATURATION_FIELD
 
 from . import model_create
+from .physics_drift_diffusion import RASER_MATERIAL
+from .reading import generation_term
 
 '''  
 Description:  This module creates various physical and material parameters.
@@ -155,7 +157,9 @@ def _initialize_hemt_materials(detector, device):
         CreateGlobalConstant(temperature, device, region)
         for name, value in detector.material_values[material].items():
             devsim.set_parameter(device=device, region=region, name=name, value=value)
-        model_create.CreateNodeModel(device, region, "U_const", detector.device_dict.get("U_const", 0))
+        model_create.CreateNodeModel(
+            device, region, "U_const", generation_term(detector, material)
+        )
 
 
 def oxide_regions(device):
@@ -196,18 +200,15 @@ def create_parameter(MyDetector, device, region):
             devsim.set_parameter(device=device, region=oxide, name="Permittivity",
                                  value=relative * VACUUM_PERMITTIVITY_F_PER_CM)
 
-    # The weighting field replaces the material by gas, which has none of
-    # the semiconductor's parameters: the device file's one is not set there.
-    if "parameter" in MyDetector.device_dict and material != "gas":
+        return
+
+    if "parameter" in MyDetector.device_dict:
         name = MyDetector.device_dict['parameter']['name']
         if name not in devsim.get_parameter_list(device=device, region=region):
             raise ValueError(f"the device file sets parameter {name}, which region {region} does not have")
         devsim.set_parameter(device=device, region=region,
                              name=name,
                              value=MyDetector.device_dict['parameter']['value'],)
-        
-    if "U_const" in MyDetector.device_dict:
-        U_const = MyDetector.device_dict["U_const"]
-        model_create.CreateNodeModel(device, region, "U_const", U_const)
-    else:
-        model_create.CreateNodeModel(device, region, "U_const", 0)
+
+    term = generation_term(MyDetector, RASER_MATERIAL[material])
+    model_create.CreateNodeModel(device, region, "U_const", term)
