@@ -10,6 +10,8 @@ import json
 import types
 from pathlib import Path
 
+from ..device.build_device import constant_generation
+
 
 ABSENT = ["absent"]  # noted for a key or attribute that was looked for and is not there
 
@@ -109,6 +111,15 @@ class Reading:
         return value
 
 
+def generation_term(detector, material):
+    """Note only the resolved rate for this semiconductor, not the raw JSON."""
+    device = detector._d if isinstance(detector, Reading) else detector
+    rate, term = constant_generation(device.device_dict, material)
+    if isinstance(detector, Reading):
+        detector.read["keys"].setdefault("G_const", {})[material] = rate
+    return term
+
+
 def changed(read, my_d):
     """The attributes, json keys and files noted in `read` that are now other in `my_d`."""
 
@@ -125,7 +136,10 @@ def changed(read, my_d):
             if now(my_d.device_dict, key) != value:
                 differing.append(key)
             continue
-        inside = my_d.device_dict.get(key)
+        if key == "G_const":
+            inside = {m: constant_generation(my_d.device_dict, m)[0] for m in value}
+        else:
+            inside = my_d.device_dict.get(key)
         differing += [
             f"{key}.{inner}" for inner, entry in value.items() if now(inside, inner) != entry
         ]

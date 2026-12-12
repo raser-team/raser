@@ -190,7 +190,7 @@ def _create_region_models(device, region, material, ef, mobility, cfg, interface
         "(HEMT_Fn@n1-HEMT_Fn@n0)*EdgeInverseLength",
     )
 
-    _node(device, region, "ElectronGeneration", "0")
+    _node(device, region, "ElectronGeneration", "-ElectronCharge*U_const")
     devsim.equation(
         device=device, region=region, name="PotentialEquation",
         variable_name="Potential", node_model="PotentialNodeCharge",
