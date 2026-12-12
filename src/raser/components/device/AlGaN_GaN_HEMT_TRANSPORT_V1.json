@@ -50,6 +50,11 @@
       "mesh_line": [
         {
           "dir": "x",
+          "pos": -2e-06,
+          "ps": 2e-06
+        },
+        {
+          "dir": "x",
           "pos": 0,
           "ps": 2e-06
         },
@@ -76,6 +81,11 @@
         {
           "dir": "x",
           "pos": 0.0005,
+          "ps": 2e-06
+        },
+        {
+          "dir": "x",
+          "pos": 0.000502,
           "ps": 2e-06
         },
         {
@@ -128,6 +138,18 @@
           "xh": 0.0005,
           "yl": -1e-06,
           "yh": 0
+        },
+        {
+          "material": "air",
+          "region": "air_left",
+          "xl": -2e-06,
+          "xh": 0
+        },
+        {
+          "material": "air",
+          "region": "air_right",
+          "xl": 0.0005,
+          "xh": 0.000502
         }
       ],
       "contact": [

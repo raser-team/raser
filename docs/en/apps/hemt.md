@@ -4,7 +4,7 @@
 
 ## Setup and Standard Practice
 
-The example cross section is 5 µm wide. The AlGaN barrier is 20 nm thick, the GaN buffer is 1980 nm thick, and the Al mole fraction is 0.24. The gate covers 2 to 3 µm along the top surface. The source and drain contact the left and right buffer sidewalls. The device keeps the regions, contacts and heterointerface in its `mesh.2D_mesh`, whose coordinates are in cm. The two-dimensional drain current is normalized per out-of-plane width. The solver records current in A/cm and reports the transfer curve in mA/mm.
+The example cross section is 5 µm wide. The AlGaN barrier is 20 nm thick, the GaN buffer is 1980 nm thick, and the Al mole fraction is 0.24. The gate covers 2 to 3 µm along the top surface. The source and drain cover the entire left and right GaN buffer sidewalls, respectively, from the heterointerface to the bottom of the buffer (depths of 20 to 2000 nm). One column of `air` cells outside each wall makes the entire wall a region boundary for the ohmic contact. Air is excluded from the transport solve. The device keeps the regions, contacts and heterointerface in its `mesh.2D_mesh`, whose coordinates are in cm. The two-dimensional drain current is normalized per out-of-plane width. The solver records current in A/cm and reports the transfer curve in mA/mm.
 
 The `drift_diffusion_v1` solver models electron drift and diffusion for a Ga-face pseudomorphic barrier, with continuous electrostatic and electron quasi-Fermi potentials. It uses the DEVSIM approximation to three-dimensional Fermi statistics. A normalized half-Gaussian on the GaN side spreads the polarization sheet charge, with a default width of 5 nm. The results help examine the numerical behavior of the transport model. The model omits hole transport, quantum confinement, self-heating, gate leakage, impact ionization and radiation trapping.
 
@@ -19,7 +19,7 @@ The electron mobility of each region is one of two constants in `hemt_physics.tr
 ### Stages
 
 - The app schedules only the shared slice of [field solving](../stages/field.md). The four sweep voltages of `raser hemt` are field settings it alone has: they enter the fingerprint of the field node and the name of the field's point view (written as in [Outputs](#outputs)), and another sweep gives another node. The field is solved for the potential and the IV up to its bias, without the weighting field.
-- The solve establishes unpolarized equilibrium, ramps the gate contact potential from 0 V to the Schottky baseline, and then ramps the interface polarization and drain bias. Before the sweep, the applied gate bias ramps from 0 V to the sweep start, then the solve proceeds in ascending gate voltage.
+- The solve establishes unpolarized equilibrium, ramps the gate contact potential from 0 V to the Schottky baseline, and then ramps the interface polarization and drain bias. Before the sweep, the applied gate bias ramps from 0 V to the sweep start, then the solve proceeds in ascending gate voltage. In the off state the low channel electron density leaves the electron quasi-Fermi potential weakly constrained. Newton updates for both the electrostatic and electron quasi-Fermi potentials use `log_damp` to limit large steps and reduce the risk of overflow in the electron density calculation. Damping leaves the transport equations unchanged.
 - `hemt_plots.py` produces the plots and the sheet-density estimate. The node is published after the sweep; its `node.json` records the mesh `axes`, the device inputs under `read`, and `solved.potential`.
 
 ### The HEMT Branch of the Field Solve
@@ -71,7 +71,7 @@ Edit the sweep voltages in `work/hemt/config.json`. To change material settings 
 | `field.voltage` | `null` | V | Use the device bias, which is 0 V in the example. A nonzero value raises an error |
 | `field.irradiation_flux` | `null` | cm⁻² | Use the device fluence. This solve uses zero fluence, which can also be set with `0` |
 | `field.drain_bias` | `0.05` | V | Drain bias relative to the source, in the range 0 to 0.2 V |
-| `field.gate_start` | `-3.0` | V | Starting gate voltage, at or below 0 V |
+| `field.gate_start` | `-7.0` | V | Starting gate voltage, at or below 0 V. The example starts in pinch-off to capture the gate voltage at which the drain current crosses 1 mA/mm. |
 | `field.gate_stop` | `1.0` | V | Final gate voltage, at or above 0 V |
 | `field.gate_step` | `0.25` | V | Positive gate voltage step |
 

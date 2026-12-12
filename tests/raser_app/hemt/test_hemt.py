@@ -1,6 +1,7 @@
 """`raser hemt` solves the field of its device once for a sweep, and a
 sweep of other voltages is another field."""
 
+import csv
 import json
 from pathlib import Path
 
@@ -20,6 +21,26 @@ def _nodes(work: Path) -> set[str]:
         for path in (work / DEVICE / "field" / "nodes").iterdir()
         if path.is_dir()
     }
+
+
+def test_example_sweep_crosses_the_constant_current_threshold(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("RASER_WORK_PATH", str(tmp_path / "work"))
+    monkeypatch.delenv("RASER_PROJECT_PATH", raising=False)
+    (tmp_path / "config.json").write_text(EXAMPLE.read_text())
+    assert main(["hemt"]) == 0
+
+    field = tmp_path / "points" / "latest" / "default" / "field"
+    with (field / "HEMT_TRANSPORT_IdVg.csv").open() as table:
+        rows = list(csv.DictReader(table))
+    currents = {float(row["Vg_V"]): float(row["Id_mA_per_mm"]) for row in rows}
+    assert 0 < currents[-7.0] < 1 < currents[-3.0] < currents[0.0]
+    summary = json.loads((field / "HEMT_TRANSPORT_summary.json").read_text())
+    assert -7.0 < summary["threshold_constant_current_1mA_per_mm_V"] < -3.0
+    for row in rows:
+        assert float(row["Id_signed_A_per_cm"]) == pytest.approx(
+            -float(row["Is_signed_A_per_cm"]), abs=0, rel=1e-3
+        )
 
 
 def test_a_sweep_solved_is_done_and_another_sweep_is_another_field(
