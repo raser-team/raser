@@ -246,7 +246,7 @@ In the current implementation, the mesh is still written in a single `mesh` sect
 
 ### Library Components
 
-`src/raser/components/device/` contains the following 21 detector component files:
+The table lists 22 device models from `src/raser/components/device/`.
 
 | Component Name | Description |
 | --- | --- |
@@ -261,6 +261,7 @@ In the current implementation, the mesh is still written in a single `mesh` sect
 | `ITk-md8` | Si `planar` device |
 | `ITk-Si-strip` | Si `strip` device |
 | `LBNL-SiC-AC-LGAD` | SiC `lgad_pixel` device; LBNL / NCSU / BNL collaboration (T. Yang et al., `arXiv:2610.27535`; IEEE Electron Device Lett. 46 (2025) 845) |
+| `Virtual-LBNL-SiC-DC-RSD` | Virtual SiC `lgad_pixel` with the 400 RC cells and four pads of `LBNL-SiC-AC-LGAD`. The pads contact the resistive sheet directly. |
 | `NJU-PiN` | SiC `planar` device |
 | `pCT_tracker` | Si `pixel` device; head phantom tracker model (`386 × 1535` pixels, pitch `228 um`) |
 | `SCIPP-DJ-LGAD-3x3-pixel` | Si `lgadpixel` device, 3×3 array of SCIPP DJ-LGAD pixels (pitch `20 × 20 um`, using the published channel pitch in both pixel directions); the 3D mesh depends on the external `.msh` file `SCIPP-DJ-LGAD-3x3-pixel.msh` (not shipped with the library) |
