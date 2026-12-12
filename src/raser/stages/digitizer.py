@@ -20,9 +20,7 @@ def _settings(kwargs, slot=None):
         raise ValueError("the digitizer slice needs the component digitizer.device")
     component = str(kwargs["device"])
     values = kwargs["_files"]["digitizer"]
-    # The chain can flatten a detector slot's override into the bare key.
-    # The section-qualified value is the common default.
-    full_scale = kwargs.get("digitizer.full_scale_V", kwargs["full_scale_V"])
+    full_scale = kwargs["full_scale_V"]
     if slot is not None:
         full_scale = kwargs.get(f"{slot}.full_scale_V", full_scale)
     settings = DigitizerSettings.from_component(

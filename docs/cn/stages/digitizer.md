@@ -33,7 +33,7 @@ raser digi
 
 ### 量程留空
 
-`digitizer.full_scale_V` 和 `digitizer.offset_V` 都写 `null` 时，命令行流水线按作业调用 `digitized`，由本节点（一个作业、一个位置）全部事例的采样值定一次量程，同一扫描点的每个作业各定自己的 `lsb_V` 和 `offset_V`；若直接调用本模块的点级入口 `digitized_point`（或 `resolve_point_range`），则由同一扫描点全部作业的全部事例定一次共享量程，各作业写同一组 `lsb_V` 和 `offset_V`（点级入口尚未接入命令行单作业调度）。先按主循环同样的参数和种子把每个带电极的事例采样一遍，取每个事例各电极上的最大值 $M_i$ 和最小值 $m_i$。用 Tukey 远栅栏挡掉离群的几个事例，$M$、$m$ 为各事例的 $M_i$、$m_i$ 的集合，分位数取 `np.percentile(..., [25, 75])`：
+多位置实验中某个槽位写了 `digitizer.<槽位>.full_scale_V` 时，该槽位下的位置按它量化，量程不留空。`digitizer.full_scale_V` 和 `digitizer.offset_V` 都写 `null` 时，命令行流水线按作业调用 `digitized`，由本节点（一个作业、一个位置）全部事例的采样值定一次量程，同一扫描点的每个作业各定自己的 `lsb_V` 和 `offset_V`；若直接调用本模块的点级入口 `digitized_point`（或 `resolve_point_range`），则由同一扫描点全部作业的全部事例定一次共享量程，各作业写同一组 `lsb_V` 和 `offset_V`（点级入口尚未接入命令行单作业调度）。先按主循环同样的参数和种子把每个带电极的事例采样一遍，取每个事例各电极上的最大值 $M_i$ 和最小值 $m_i$。用 Tukey 远栅栏挡掉离群的几个事例，$M$、$m$ 为各事例的 $M_i$、$m_i$ 的集合，分位数取 `np.percentile(..., [25, 75])`：
 
 $$Q_1, Q_3 = \operatorname{percentile}(M, [25, 75]),\qquad \text{upper} = \max\{M_i : M_i \le Q_3 + 3(Q_3 - Q_1)\}$$
 
@@ -60,7 +60,7 @@ $$Q_1', Q_3' = \operatorname{percentile}(m, [25, 75]),\qquad \text{lower} = \min
 1. **读入**：读 `readout` 节点的波形文件、`digitizer` 段的设置（采样率、量程和量程中心也在这里），以及 `digitizer.device` 指定的数字化器组件。组件按名字查找：project 文件夹里自己的组件优先，找不到再到组件库找。
 2. **分组与相位**：一台设备的所有通道共用一个采样时钟。`readout.h5` 属性 `electrodes` 里的通道数多于组件的 `channels` 时，按 `electrodes` 的顺序每 `channels` 个分为一组，每组一台同型号设备，各台的时钟相位各自抽取。
 3. **带宽与采样**：按组件的 `response`（`"brickwall"` 或 `"none"`）限带宽，在采样时刻 $t_k = t_0 + \varphi + k\,T_s + \delta_k$ 按带限插值取电压（$\text{V}$）：$t_0$ 为 `readout.h5` 里该事例的 `t0`（$\text{s}$），$T_s = 10^{-9}/$`digitizer.sampling_rate_GSps`（$\text{s}$），$\varphi$ 在 $[0, T_s)$ 上均匀分布，$\delta_k$ 是均方根为 `aperture_jitter_ps`（$\text{ps}$）的高斯孔径抖动。每个电极取 $\lfloor n_{\text{bin}}\,\Delta t / T_s \rfloor$ 个点（$n_{\text{bin}}$、$\Delta t$ 为该事例 `readout` 波形的箱数和箱宽）。式子见[数字化器（`core/digitizer`）](../core/digitizer.md)。
-4. **量化**：$\text{LSB} = $`digitizer.full_scale_V`$/2^N$（$\text{V}$），$N$ 为组件的 `bits`；码 $= \lfloor(V - $`digitizer.offset_V`$)/\text{LSB}\rfloor + 2^{N-1}$，截到 $[0,\ 2^N - 1]$。每个电极被截的点数逐个记下。
+4. **量化**：$\text{LSB} = $`digitizer.full_scale_V`$/2^N$（$\text{V}$，多位置实验中取该位置所属槽位的 `digitizer.<槽位>.full_scale_V`），$N$ 为组件的 `bits`；码 $= \lfloor(V - $`digitizer.offset_V`$)/\text{LSB}\rfloor + 2^{N-1}$，截到 $[0,\ 2^N - 1]$。每个电极被截的点数逐个记下。
 5. **纯噪声道**：该事例列为纯噪声的道按其噪声谱资产抽出采样点上的噪声，再量化；点数和时钟相位与同一事例的其他道相同。多位置实验里，某槽位在 `deposit` 记录的某个事例未命中时，该槽位的全部电极均列为纯噪声道，点数、时钟相位与同一事例其他槽位相同。
 6. **写出**：把数字波形文件 `digitizer.h5` 和本环节的图写进 `digitizer` 节点（多位置实验里每个位置的 `digitizer.<位置>.h5` 含 `deposit` 记录的全部事例，未命中的事例其电极标 `noise_only`）。图有两种：前 `digitizer.plots` 个存了波形的事例各一张 `samples_<事例号>`（带宽滤波后的模拟波形叠上数字化后的样点），以及真实数字化器每个节点一张 `codes`（码的直方图；理想数字化器没有码，只画 `samples_<事例号>`）；`digitizer.plots` 为 `0` 时都不画。
 
