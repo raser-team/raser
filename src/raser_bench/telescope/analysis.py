@@ -482,6 +482,7 @@ def collect(root: str | Path, generation: str) -> None:
     done: list[tuple[str, dict[str, Any]]] = []
     results: list[dict[str, Any]] = []
     analysed: list[str] = []
+    point_nodes: list[tuple[str, Path]] = []
     for name, values, jobs, others in jobs_of_points(root, generation):
         if name not in whole:
             print(f"{root}: {name}: no analysis yet, its jobs are not all done")
@@ -512,8 +513,6 @@ def collect(root: str | Path, generation: str) -> None:
                     held.close()
         if written is not None:
             error = written["notes"].get("error")
-        if not workflow.link_analysis(root, generation, name, place):
-            return
         result = json.loads((place / "result.json").read_text(encoding="utf-8"))
         print(
             f"{root}: {name}: {result['selected']}/{result['events']} selected events "
@@ -525,8 +524,12 @@ def collect(root: str | Path, generation: str) -> None:
         done.append((name, values))
         results.append(result)
         analysed.append(place.name)
+        point_nodes.append((name, place))
     if len(done) > 1:
-        link_across(
+        if not link_across(
             root, generation, done, analysed, partial(write_points, done, results)
-        )
+        ):
+            return
+    elif point_nodes and not workflow.link_analyses(root, generation, point_nodes):
+        return
     workflow.publish_latest(root, generation, analysed=True)

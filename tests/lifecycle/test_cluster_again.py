@@ -4,6 +4,7 @@ import errno
 import json
 import os
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,6 +13,7 @@ from typing import Any
 import pytest
 
 from raser.lifecycle import scheduler
+from raser.lifecycle import slices
 from raser.lifecycle import workflow
 from raser.lifecycle.slices import Shared
 from raser.lifecycle.slices import Slice
@@ -41,13 +43,20 @@ def cluster(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
             json.dumps({"workflow": name, "set": {}, "scan": {}})
         )
     submitted: list[str] = []
+    field_job: dict[str, Any] = {}
 
     def main(destination, command, mem, is_test=False):
         submitted.append(command[-1])
+        if "--run-id" in command:
+            field_job.update(
+                job_dir=command[command.index("--job-dir") + 1],
+                run_id=command[command.index("--run-id") + 1],
+                job_index=int(command[-1]),
+            )
         return SimpleNamespace(job_id=str(100 + int(command[-1])))
 
     monkeypatch.setattr(scheduler, "main", main)
-    return {"submitted": submitted, "folder": tmp_path / "toy" / "runs" / "default" / "seed_1"}
+    return {"submitted": submitted, "folder": tmp_path / "toy" / "runs" / "default" / "seed_1", "field_job": field_job}
 
 
 def _kwargs(**given: Any) -> dict[str, Any]:
@@ -256,9 +265,9 @@ def test_a_shared_job_done_starts_the_commands_that_wait_for_it_and_not_itself(
 
     if fails:
         with pytest.raises(RuntimeError):
-            workflow._run_job(replace(FIELD, job=job), {"job_dir": str(tmp_path / "shared" / "runs" / "default"), "job_index": 0})
+            workflow._run_job(replace(FIELD, job=job), cluster["field_job"])
     else:
-        workflow._run_job(replace(FIELD, job=job), {"job_dir": str(tmp_path / "shared" / "runs" / "default"), "job_index": 0})
+        workflow._run_job(replace(FIELD, job=job), cluster["field_job"])
 
     waiting = json.loads((tmp_path / "shared" / "runs" / "default" / "run.json").read_text()).get("waiting", [])
     if fails:
@@ -274,7 +283,7 @@ def test_status_names_the_commands_that_wait_for_a_shared_job(cluster: dict[str,
     execute(FIELD, _field_kwargs(_waiting=WAITER))
     record = json.loads((tmp_path / "shared" / "runs" / "default" / "run.json").read_text())
 
-    lines = status._folder_lines(FIELD, tmp_path / "shared" / "runs" / "default", record, None, None)
+    lines = status._folder_lines(FIELD, tmp_path / "shared" / "runs" / "default", record, lambda run: (None, None))
 
     assert "  waited for by: (in /work) raser -b signal D -s 2 " + " ".join(GOING_ON) in lines
 
@@ -465,7 +474,7 @@ def test_a_command_that_waits_from_before_the_generations_is_not_started(
     monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
     monkeypatch.setattr(workflow.subprocess, "run", lambda words, **kwargs: pytest.fail("started a command"))
 
-    workflow._run_job(FIELD, {"job_dir": str(tmp_path / "shared" / "runs" / "default"), "job_index": 0})
+    workflow._run_job(FIELD, cluster["field_job"])
 
     assert "it waits from before the generations of the views; run it again" in capsys.readouterr().out
 
@@ -851,3 +860,309 @@ def test_unlocked_run_keeps_other_generations_records_while_locked_switch_clears
     assert foreign_record.is_file()
     assert cluster["submitted"] == []
     assert {record["generation"] for record in _records(folder).values()} == {newer, foreign}
+
+
+def test_changing_only_analysis_while_a_job_runs_keeps_the_running_jobs_record(
+    cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    folder = cluster["folder"]
+    published: list[str] = []
+
+    def analyse(root: Path, generation: str) -> None:
+        if workflow.publish_latest(root, generation, analysed=False):
+            published.append(generation)
+
+    def first_in_g1(options: dict[str, Any]) -> None:
+        # While G1 is running first, G2 changes only until="first" (analysis=False).
+        execute(flow_g2, _kwargs(jobs=1, until="first", _argv=["-b", "toy", "-s", "1", "--seed", "1"]))
+
+    flow_g1 = Workflow(
+        name="toy",
+        slices=(Slice("first", first_in_g1), Slice("second", lambda options: None)),
+        device=False,
+        analysis=analyse,
+    )
+    flow_g2 = Workflow(
+        name="toy",
+        slices=(Slice("first", lambda options: None), Slice("second", lambda options: None)),
+        device=False,
+        analysis=analyse,
+    )
+    monkeypatch.setitem(workflow.WORKFLOWS, "toy", flow_g1)
+    execute(flow_g1, _kwargs(jobs=1, _argv=["-b", "toy", "-s", "1", "--seed", "1"]))
+    gen_g1 = json.loads((folder / "run.json").read_text())["generation"]
+
+    monkeypatch.setitem(workflow.WORKFLOWS, "toy", flow_g2)
+    workflow._run_job(flow_g1, {"job_dir": str(folder), "job_index": 0, "job_slices": "first,second", "generation": gen_g1})
+
+    gen_g2 = json.loads((folder / "run.json").read_text())["generation"]
+    assert gen_g2 != gen_g1
+    assert not workflow._done(folder, 0).exists()
+    assert published == []
+    assert not (folder / "batch" / "first_0.done").exists()
+    assert sorted(path.name for path in (folder / "batch").glob("*.submitted")) == [f"first_0.{gen_g2}.submitted"]
+
+
+def test_only_the_current_generation_publishes_a_concurrent_deposit_mark(
+    cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = cluster["folder"]
+    done = folder / "batch" / "deposit_0.done"
+    ran: list[int] = []
+    flow = replace(TOY, slices=(Slice("deposit", lambda opts: ran.append(opts["seed"])),))
+
+    def submit() -> dict[str, Any]:
+        execute(flow, _kwargs(jobs=1, _argv=["-b", "toy", "--seed", "1"]))
+        generation = json.loads((folder / "run.json").read_text())["generation"]
+        return {"job_dir": str(folder), "generation": generation, "job_index": 0, "job_slices": "deposit"}
+
+    # Both writers can reuse the same node without ever competing for its lock.
+    workflow._run_job(flow, submit())
+    notes = json.loads(done.read_text())
+    done.unlink()
+    workflow._done(folder, 0).unlink()
+    older = submit()
+    first_ready, both_ready = threading.Event(), threading.Event()
+    parts: list[Path] = []
+    published: list[Path] = []
+    write, rename = Path.write_text, os.replace
+
+    def pause_after_write(path: Path, *args: Any, **kwargs: Any) -> int:
+        size = write(path, *args, **kwargs)
+        if path.name.startswith("deposit_0.done.") and path.suffix == ".part":
+            parts.append(path)
+            if len(parts) == 1:
+                first_ready.set()
+                assert both_ready.wait(10)
+            else:
+                both_ready.set()
+                first.result(timeout=10)  # the old writer gets to publish first
+        return size
+
+    def observe(source, target, *args, **kwargs):
+        result = rename(source, target, *args, **kwargs)
+        if target == done:
+            published.append(source)
+            if first.done():
+                # Both paths that can transfer ownership must still be locked at replace.
+                with pytest.raises(workflow.Running):
+                    workflow._lock(workflow._waiting_lock(folder), "record")
+                with pytest.raises(workflow.Running):
+                    workflow._lock(folder.parents[1] / "latest.lock", "generation")
+        return result
+
+    monkeypatch.setattr(Path, "write_text", pause_after_write)
+    monkeypatch.setattr(os, "replace", observe)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(workflow._run_job, flow, older)
+        assert first_ready.wait(10)
+        newer = submit()
+        assert newer["generation"] != older["generation"]
+        workflow._run_job(flow, newer)
+        first.result(timeout=10)
+
+    assert len(ran) == 1
+    assert len(parts) == len(set(parts)) == 2
+    assert published == [parts[1]]
+    assert not any(path.exists() for path in parts)
+    assert json.loads(done.read_text()) == notes
+    assert workflow._done(folder, 0).is_file()
+    assert _records(folder) == {}
+
+
+def test_an_ended_upstream_slice_cannot_mark_the_next_generations_job(
+    cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = cluster["folder"]
+
+    def no_events(options):
+        raise slices.Ended
+
+    flow = replace(TOY, slices=(replace(TOY.slices[0], run=no_events), TOY.slices[1]))
+    execute(flow, _kwargs(jobs=1))
+    older = json.loads((folder / "run.json").read_text())["generation"]
+    notes = slices.notes
+
+    def switch_after_read(*args):
+        earlier = notes(*args)
+        assert earlier["ended"]
+        execute(flow, _kwargs(jobs=1))
+        return earlier
+
+    monkeypatch.setattr(slices, "notes", switch_after_read)
+    workflow._run_job(flow, {"job_dir": str(folder), "generation": older})
+    assert json.loads((folder / "run.json").read_text())["generation"] != older
+    assert not slices.mark(folder, 0, "second").exists()
+    assert not workflow._done(folder, 0).exists()
+
+
+def test_a_stale_rename_between_lock_check_and_write_does_not_crash_or_mark_new_folder(
+    cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    flow = Workflow(
+        name="toy",
+        slices=(Slice("first", lambda options: None, keys=("x",)),),
+        keys=("x",),
+        device=False,
+    )
+    (tmp_path / "toy" / "config.json").write_text(json.dumps({"workflow": "toy", "set": {"x": "old"}, "scan": {}}))
+    monkeypatch.setitem(workflow.WORKFLOWS, "toy", flow)
+    execute(flow, _kwargs(jobs=1, x=None, _argv=["-b", "toy", "-s", "1", "--seed", "1"]))
+    folder = cluster["folder"]
+    gen_g1 = json.loads((folder / "run.json").read_text())["generation"]
+
+    # G2 (stale=True) renames seed_1; simulate G1 arriving right before G2 writes its run.json.
+    (tmp_path / "toy" / "config.json").write_text(json.dumps({"workflow": "toy", "set": {"x": "new"}, "scan": {}}))
+    execute(flow, _kwargs(jobs=1, x=None, _argv=["-b", "toy", "-s", "1", "--seed", "1"]))
+    removed = [path for path in folder.glob("run*.json") if not path.is_symlink()]
+    for path in list(folder.glob("run*.json")):
+        path.unlink()
+    assert removed
+
+    workflow._run_job(flow, {"job_dir": str(folder), "job_index": 0, "job_slices": "first", "generation": gen_g1})
+    assert "the job does nothing" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("fallback", [False, True], ids=["tagged", "run.json"])
+def test_old_job_exits_when_the_folder_moves_before_opening_its_record(
+    cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], fallback: bool
+) -> None:
+    execute(TOY, _kwargs())
+    folder = cluster["folder"]
+    generation = json.loads((folder / "run.json").read_text())["generation"]
+    target = workflow._record_path(folder, generation)
+    if fallback:
+        # An older run with only run.json in the folder.
+        target.replace(folder / "run.json")
+        target = folder / "run.json"
+    aside = folder.with_name("seed_1_old")
+    read_text = Path.read_text
+
+    def move_before_read(path: Path, *args: Any, **kwargs: Any) -> str:
+        if path == target and folder.exists():
+            folder.rename(aside)
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", move_before_read)
+    workflow._run_job(TOY, {"job_dir": str(folder), "job_index": 0, "generation": generation})
+
+    assert aside.is_dir() and not folder.exists()
+    assert "the job does nothing" in capsys.readouterr().out
+    assert not list((aside / "batch").glob("*.done"))
+
+
+def test_a_stale_rename_during_slice_execution_does_not_mark_the_new_folder(
+    cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def first_then_rename(options: dict[str, Any]) -> None:
+        (tmp_path / "toy" / "config.json").write_text(json.dumps({"workflow": "toy", "set": {"x": "new"}, "scan": {}}))
+        # Simulate G1 acquiring its job lock right after G2's _running_jobs check.
+        monkeypatch.setattr(workflow, "_running_jobs", lambda path: [])
+        execute(flow_g2, _kwargs(jobs=1, x=None, _argv=["-b", "toy", "-s", "1", "--seed", "1"]))
+
+    flow_g1 = Workflow(
+        name="toy",
+        slices=(Slice("first", first_then_rename, keys=("x",)),),
+        keys=("x",),
+        device=False,
+    )
+    flow_g2 = Workflow(
+        name="toy",
+        slices=(Slice("first", lambda options: None, keys=("x",)),),
+        keys=("x",),
+        device=False,
+    )
+    (tmp_path / "toy" / "config.json").write_text(json.dumps({"workflow": "toy", "set": {"x": "old"}, "scan": {}}))
+    monkeypatch.setitem(workflow.WORKFLOWS, "toy", flow_g1)
+    execute(flow_g1, _kwargs(jobs=1, x=None, _argv=["-b", "toy", "-s", "1", "--seed", "1"]))
+    folder = cluster["folder"]
+    gen_g1 = json.loads((folder / "run.json").read_text())["generation"]
+
+    monkeypatch.setitem(workflow.WORKFLOWS, "toy", flow_g2)
+    with pytest.raises(RuntimeError, match="run.json changed"):
+        workflow._run_job(flow_g1, {"job_dir": str(folder), "job_index": 0, "job_slices": "first", "generation": gen_g1})
+
+    assert not (folder / "batch" / "first_0.done").exists()
+    assert not (folder / "batch" / "job_0.done").exists()
+
+
+def test_same_second_default_seed_runs_keep_separate_folders_and_immutable_records(
+    cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(
+        workflow.time,
+        "strftime",
+        lambda fmt: "2026_1211_100000" if fmt == "%Y_%m%d_%H%M%S" else "20261211_100000",
+    )
+    for _ in range(2):
+        execute(TOY, _kwargs(jobs=1, seed=None, _argv=["-b", "toy", "-s", "1"]))
+
+    runs = sorted(path for path in (tmp_path / "toy" / "runs" / "default").iterdir() if path.is_dir())
+    assert len(runs) == 2
+    records = [json.loads((path / "run.json").read_text()) for path in runs]
+    assert len({record["generation"] for record in records}) == 2
+    assert len({record["seed"] for record in records}) == 2
+    for path, record in zip(runs, records, strict=True):
+        assert (path / f"run.{record['generation'].lstrip('.')}.json").is_file()
+
+
+def test_cross_workspace_waiting_command_keeps_its_calling_folder_work_root_and_component_path(
+    cluster: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from raser.supports import paths
+
+    outer = tmp_path / "outer"
+    producer = tmp_path / "producer"
+    exp = outer / "work" / "bmos"
+    exp.mkdir(parents=True)
+    producer.mkdir(parents=True)
+    waiter_extras = outer / "extras"
+    waiter_extras.mkdir()
+
+    waiting_record: list[dict[str, Any]] = []
+    unready = Shared(
+        ready=lambda options, files: None,
+        start=lambda kwargs, options, files: waiting_record.append(kwargs["_waiting"]),
+    )
+    waiter_flow = Workflow(
+        name="waiter",
+        slices=(Slice("field", lambda options: None, shared=unready), Slice("current", lambda options: None)),
+        device=False,
+    )
+    (exp / "config.json").write_text(json.dumps({"workflow": "waiter", "set": {}, "scan": {}}))
+
+    monkeypatch.chdir(exp)
+    monkeypatch.setenv("RASER_WORK_PATH", str(outer / "work"))
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(exp))
+    monkeypatch.setenv("RASER_COMPONENT_PATH", str(waiter_extras))
+    monkeypatch.setenv("RASER_CALL_PATH", str(outer))
+    execute(waiter_flow, _kwargs(jobs=1, seed=1, _argv=["-b", "current", str(exp), "--seed", "1"]))
+
+    assert len(waiting_record) == 1
+    entry = waiting_record[0]
+
+    # Now producer's shared field job finishes in producer's exported environment.
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    execute(FIELD, _field_kwargs(_waiting=entry))
+    monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
+    monkeypatch.setenv("RASER_CALL_PATH", str(producer))
+    monkeypatch.setenv("RASER_WORK_PATH", str(producer / "work"))
+    monkeypatch.setenv("RASER_COMPONENT_PATH", str(producer / "extras"))
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path / "shared_proj"))
+    restarted_envs: list[dict[str, str]] = []
+
+    def fake_run(words, **kwargs):
+        restarted_envs.append(dict(kwargs["env"]))
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(workflow.subprocess, "run", fake_run)
+    workflow._run_job(FIELD, cluster["field_job"])
+
+    assert len(restarted_envs) == 1
+    env = restarted_envs[0]
+    assert env["RASER_CALL_PATH"] == str(outer)
+    assert env["RASER_WORK_PATH"] == str(outer / "work")
+    assert env["RASER_PROJECT_PATH"] == str(exp)
+    assert env["RASER_COMPONENT_PATH"] == str(waiter_extras)
+    assert paths.Path(env["RASER_CALL_PATH"]) == outer

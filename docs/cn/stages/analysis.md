@@ -190,7 +190,7 @@ raser analysis work/my-PiN/signal -s 2 --seed 1
 
 ### 跨扫描点汇总
 
-一个点的 `analysis` 节点写好后，`collect` 在视图锁下把这一代里这个点的 `analysis` 链过去；这一代里它已链到统计了更多作业的节点时（同一代里稍晚拉起的收集找到了更多已完成作业），那份留着，`collect` 打印两份的节点号后停下，不再写跨点汇总。全部扫描点处理完后，有结果的点多于 `1` 个时，`collect` 调用 `link_across`；它在视图锁下核对要并排的各点及其 `analysis` 节点号仍与这一代各点链着的相同，不同就打印原因、不链 `analysis`，它在新的 `across` 节点里调用 `write_points(done, results, folder)`：
+全部完成扫描点的 `analysis` 节点写好后，若还有多于 `1` 个点有结果，`collect` 先在新的 `across` 节点里写好跨点汇总，再在视图锁下经 `link_across`（单点时直接经 `workflow.link_analyses`）把这一代全部单点的 `analysis` 链接与（若有）跨点 `analysis` 链接一次核对并切换过去：只要任意一点已链到统计了更多作业的节点，或这一代 `analysis` 已链到更多点，就全部保持原状、打印原因并停下，不让已发布的单点与跨点结果错配，也不让中途失败改写已公开视图。在新的 `across` 节点里 `write_points(done, results, folder)` 按以下步骤执行：
 
 - 调用 `scanned_options(done)`：取所有点 `options` 键的排序并集，保留满足 `len({json.dumps(options.get(key)) for _, options in done}) > 1` 的键列表 `scanned`。
 - 为每个点构造一行记录，包含 `"point"`、每个变化扫描选项的当前值、`"events"`、`"efficiency"`（无 `mean` 时为 `None`）、`"efficiency_error"`（无 `mean_error` 时为 `None`）、`"selected"`，以及 `timing.times` 中每个通道的 `{"sigma68", "sigma", "sigma_error"}`（单位 `s`；有 `times` 时才写时间键），以 2 空格缩进写出 `points.json`。
@@ -206,7 +206,7 @@ raser analysis work/my-PiN/signal -s 2 --seed 1
 
 ### 模块与文件分工
 
-- `src/raser/stages/analysis/__init__.py`：注册子命令 `analysis`（短别名 `ana`），实现作业函数 `collect`（编排单点分析与跨点汇总；单点写法由参数 `write` 给出，缺省 `write_point`）；`link_across(root, generation, done, analysed, write)` 把几个点并排写进 `across` 节点（`write(folder)` 写节点内容）并把这一代的 `analysis` 链过去，[`telescope`](../bench/telescope.md) 的跨点汇总也用它。
+- `src/raser/stages/analysis/__init__.py`：注册子命令 `analysis`（短别名 `ana`），实现作业函数 `collect`（先算齐全部单点与跨点节点，再在视图锁下统一切换这一代视图；单点写法由参数 `write` 给出，缺省 `write_point`）；`link_across(root, generation, done, analysed, write)` 把几个点并排写进 `across` 节点（`write(folder)` 写节点内容）并经 `workflow.link_analyses` 一次把这一代各点的 `analysis` 与跨点 `analysis` 链过去，[`telescope`](../bench/telescope.md) 的跨点汇总也用它。
 - `src/raser/stages/analysis/files.py`：提供 `slice_file` 与 `job_file`，找到一个作业的上游文件，并在文件缺失时核查该作业 `deposit` 节点里的 `deposit.h5`，区分正常 0 事例作业与缺失报错。
 - `src/raser/stages/analysis/collection.py`：提供 `event_efficiencies` 与 `efficiency_spread`，核对电流与重建事例号一致，调用 `collection_efficiency` 计算逐事例收集效率并汇总均值、均值标准误与样本标准差。 另提供 `event_charges`（逐事例收集电荷，与 `event_efficiencies` 共用事例号核对）与 `energy_resolution`（对一组样本调用 `mad_core_resolution`，把样本不足与无核心转成 `error`）。
 - `src/raser/stages/analysis/signals.py`：提供 `event_energies`（逐事例灵敏层沉积能量）、`energy_spread`（均值与样本标准差）与 `mean_current`（一个点全部记录事例的平均感应电流，按重叠比例并到公共时间轴）。

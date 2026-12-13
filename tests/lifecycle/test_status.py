@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -164,7 +167,7 @@ def test_a_run_recorded_with_the_slice_names_of_an_older_raser_is_out_of_date(tm
     folder, record = _folder(tmp_path, 1)
     record["held_in"] = dict.fromkeys(("deposits", "field", "currents"), "")
 
-    lines = status._folder_lines(CHAIN, folder, record, None, lambda piece: True)
+    lines = status._folder_lines(CHAIN, folder, record, lambda run: (None, lambda piece: True))
 
     assert lines == [f"{folder}: out of date (recorded with the slices ['currents', 'deposits', 'field'])"]
 
@@ -216,7 +219,7 @@ def test_the_names_of_the_slices_stand_in_one_column_whatever_their_length(tmp_p
     record["slices"] = {"deposit": record["slices"]["deposit"], "reconstruction.left": record["slices"]["deposit"]}
     found = workflow_module.job_nodes(long, record, 0)
 
-    lines = status._folder_lines(long, folder, record, None, lambda piece: True)
+    lines = status._folder_lines(long, folder, record, lambda run: (None, lambda piece: True))
 
     assert lines[1:] == [
         f"  deposit             0/1 done; not started [0]  node {found['deposit'][1]}",
@@ -280,7 +283,7 @@ def test_the_nodes_of_the_jobs_of_a_slice_stand_in_the_order_of_the_jobs(tmp_pat
     folder = _run(tmp_path / "toy" / "seed_1", record)
     first, second = (workflow_module.job_nodes(CHAIN, record, i)["deposit"][1] for i in (0, 1))
 
-    lines = status._folder_lines(CHAIN, folder, record, None, lambda piece: f"/fields/{piece.name}_node")
+    lines = status._folder_lines(CHAIN, folder, record, lambda run: (None, lambda piece: f"/fields/{piece.name}_node"))
 
     assert first != second
     assert _nodes_in(lines, folder) == {
@@ -335,3 +338,222 @@ def test_an_out_of_date_run_shows_the_field_it_recorded_not_the_one_ready_now(tm
     found = workflow_module.job_nodes(chain, record, 0)
     assert found["current"][0]["upstream"]["field"] == "A"
     assert _nodes_in(lines, folder) == {"deposit": found["deposit"][1], "field": "A", "current": found["current"][1]}
+
+
+def _submitted_once(tmp_path: Path, monkeypatch, workflow: Workflow, config: dict) -> tuple[Path, Callable[[], None], list, list]:
+    """An experiment of `workflow` whose seed 1 was submitted to a scheduler
+    that holds every job it was given; and the same command again."""
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
+    for name in ("RASER_CLUSTER_JOB", "RASER_RESUBMIT_DEPTH", "RASER_SUBMIT_QUEUE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(workflow_module, "_commit", lambda: "abc")
+    monkeypatch.setattr("raser.core.seeding.seed_generators", lambda seed: None)
+    root = tmp_path / workflow.name
+    root.mkdir()
+    (root / "config.json").write_text(json.dumps({"workflow": workflow.name, "scan": {}, **config}))
+    queued: list[str] = []
+    queried: list[str] = []
+
+    def submit(*args: Any, **kwargs: Any) -> SimpleNamespace:
+        queued.append(str(100 + len(queued)))
+        return SimpleNamespace(job_id=queued[-1])
+
+    def alive(job: str) -> bool:
+        queried.append(job)
+        return job in queued
+
+    monkeypatch.setattr(status.scheduler, "main", submit)
+    monkeypatch.setattr(status.scheduler, "job_alive", alive)
+    argv = ["-b", workflow.name, "--seed", "1"]
+    kwargs = {"jobs": 1, "batch": True, "mem": 1, "seed": 1, "dry_run": False, "_entry_command_prefix": (workflow.name,), "_argv": argv}
+
+    def again() -> None:
+        workflow_module.execute(workflow, dict(kwargs))
+
+    again()
+    return root, again, queued, queried
+
+
+def _switched_on(monkeypatch, method: str, record: Path, again: Callable[[], None]) -> list[str]:
+    """Path.`method` on `record` first runs the command `again`, which starts a new generation."""
+    original = getattr(Path, method)
+    switched: list[str] = []
+
+    def hooked(path: Path, *args: Any, **kwargs: Any) -> Any:
+        if path == record and not switched:
+            switched.append(path.name)
+            again()
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, method, hooked)
+    return switched
+
+
+def _slice_line(lines: list[str], name: str) -> str:
+    return next(line for line in lines if line.strip().startswith(f"{name} ")).strip().split("  node ")[0]
+
+
+@pytest.mark.parametrize("method", ["read_text", "is_file"])
+def test_a_generation_switched_while_status_reads_shows_the_jobs_of_the_new_one(tmp_path: Path, monkeypatch, method) -> None:
+    toy = Workflow(name="toy", slices=(Slice("first", print),), device=False)
+    root, again, queued, queried = _submitted_once(tmp_path, monkeypatch, toy, {"set": {}})
+    folder = root / "runs" / "default" / "seed_1"
+    (record,) = (folder / "batch").glob("*.submitted")
+    (folder / "batch" / "job_0.log").write_text("RuntimeError: an older job\n")  # read alone: failed
+
+    with monkeypatch.context() as patched:
+        switched = _switched_on(patched, method, record, again)
+        lines = status._lines(toy, root, {})
+
+    assert switched == [record.name] and not record.exists()
+    assert _slice_line(lines, "first") == "first 0/1 done; submitted [0]"
+    assert queried == [queued[-1]] == ["101"]  # the job of the new generation, asked once
+
+
+def test_a_generation_that_keeps_switching_is_read_a_bounded_number_of_times(tmp_path: Path, monkeypatch) -> None:
+    folder, record = _folder(tmp_path, 2)
+    record["generation"] = "gen_0"
+    for i in (0, 1):
+        (folder / "batch" / f"deposit_{i}.gen_0.submitted").write_text(json.dumps({"job": str(100 + i)}))
+    monkeypatch.setattr(status.scheduler, "job_alive", lambda job: True)
+    reads: list[str] = []
+
+    def switching(path: Path) -> dict:
+        reads.append(f"gen_{len(reads) + 1}")
+        return {**record, "generation": reads[-1]}
+
+    monkeypatch.setattr(status, "_read", switching)
+
+    states = status.folder_states(CHAIN, folder, record, ready=lambda piece: True)
+
+    assert len(reads) == status.GENERATION_READS - 1
+    assert states["deposit"]["not started"] == [0, 1]  # read last in gen_2, which submitted nothing
+    assert sorted(path.name for path in (folder / "batch").glob("*.submitted")) == [
+        "deposit_0.gen_0.submitted",
+        "deposit_1.gen_0.submitted",
+    ]
+
+
+def test_a_run_json_switched_to_other_slices_is_out_of_date_by_them(tmp_path: Path) -> None:
+    two = Workflow(name="toy", slices=(Slice("deposit", print), Slice("current", print)), device=False)
+    folder = tmp_path / "toy" / "runs" / "default" / "seed_1"
+    (folder / "batch").mkdir(parents=True)
+    old = {"seed": 1, "point": "", "jobs": 1, "generation": "g0", "held_in": {"deposit": "", "current": ""}}
+    (folder / "run.json").write_text(json.dumps({**old, "generation": "g1", "held_in": {"deposit": ""}}))
+
+    lines = status._folder_lines(two, folder, old, lambda run: (None, None))
+
+    assert lines == [f"{folder}: out of date (recorded with the slices ['deposit'])"]
+
+
+def test_an_out_of_date_run_switched_to_one_of_the_config_is_read_as_the_new_one(tmp_path: Path, monkeypatch) -> None:
+    first = Slice("first", print, keys=("mode",))
+    second = Slice("second", print, keys=("mode",))
+    toy = Workflow(
+        name="toy",
+        keys=("mode", "only_first"),
+        slices=(first, second),
+        reslice=lambda options: (first,) if options.get("only_first") else (first, second),
+        device=False,
+    )
+    root, again, queued, queried = _submitted_once(tmp_path, monkeypatch, toy, {"set": {"only_first": False, "mode": "old"}})
+    folder = root / "runs" / "default" / "seed_1"
+    (record,) = (folder / "batch").glob("first_0.*.submitted")
+    # The config now asks for one slice and another mode: the run on disk is out of date until run again.
+    (root / "config.json").write_text(json.dumps({"workflow": "toy", "set": {"only_first": True, "mode": "new"}, "scan": {}}))
+
+    with monkeypatch.context() as patched:
+        switched = _switched_on(patched, "read_text", record, again)
+        lines = status._lines(toy, root, {})
+
+    assert switched == [record.name]
+    assert not any("out of date" in line for line in lines), lines
+    assert not any(line.strip().startswith("second ") for line in lines), lines
+    assert _slice_line(lines, "first") == "first 0/1 done; submitted [0]"
+    assert queried == [queued[-1]]
+
+
+@pytest.mark.parametrize("filename", ["job_1.seed_1.A.lock", "job_1.lock", "job_1.log"])
+def test_status_keeps_earlier_jobs_when_the_folder_moves_before_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, filename: str
+) -> None:
+    folder, record = _folder(tmp_path, 2)
+    record["generation"] = ".seed_1.A"
+    (folder / "run.json").write_text(json.dumps(record))
+    mark(folder, 0, "deposit").touch()
+    target = folder / "batch" / filename
+    target.touch()
+    is_file = Path.is_file
+    aside = folder.with_name("seed_1_old")
+
+    def checked(path: Path) -> bool:
+        exists = is_file(path)
+        if path == target and exists:
+            folder.rename(aside)
+        return exists
+
+    monkeypatch.setattr(Path, "is_file", checked)
+    states = status.folder_states(CHAIN, folder, record)
+
+    assert (aside / "batch" / filename).exists()
+    assert states["deposit"]["done"] == [0]
+    assert states["deposit"]["not started"] == [1]
+
+
+@pytest.mark.parametrize("point", ["default", "x_2", None])
+def test_status_continues_when_a_listed_run_moves_before_the_first_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, point: str | None
+) -> None:
+    folder, record = _folder(tmp_path, 1)
+    root = tmp_path / "toy"
+    (root / "config.json").write_text(json.dumps({"workflow": "toy", "set": {"x": 1}}))
+    (folder / "run.json").write_text(json.dumps({**record, "options": {"x": 1}, "files": {}}))
+    mark(folder, 0, "deposit").touch()
+    other = folder
+    if point:
+        other = root / "runs" / point / "seed_2"
+        other.mkdir(parents=True)
+        (other / "run.json").write_text(json.dumps({**record, "point": "x_2" if point == "x_2" else "", "seed": 2}))
+
+    def move_aside() -> None:
+        other.rename(other.with_name(other.name + "_old"))
+
+    switched = _switched_on(monkeypatch, "read_text", other / "run.json", move_aside)
+
+    lines = status._lines(CHAIN, root, {})
+
+    assert switched == ["run.json"]
+    if point:
+        assert _slice_line(lines, "deposit") == "deposit 1/1 done"
+        assert not any("seed_2" in line for line in lines)
+    else:
+        assert lines == [f"{folder.parent}: not started"]
+
+
+def test_folder_moved_aside_during_status_reread_does_not_abort(tmp_path: Path, monkeypatch) -> None:
+    """Moving a stale seed folder aside between is_file() and read_text() during
+    status's post-scan run.json re-check must not abort raser status."""
+    toy = Workflow(name="toy", slices=(Slice("first", print),), device=False)
+    root, _again, _queued, _queried = _submitted_once(tmp_path, monkeypatch, toy, {"set": {}})
+    folder = root / "runs" / "default" / "seed_1"
+    run_json = folder / "run.json"
+    aside = folder.with_name("seed_1.20261211_120000")
+    original_read_text = Path.read_text
+    seen_reread = 0
+
+    def hooked_read_text(path: Path, *args: Any, **kwargs: Any) -> str:
+        nonlocal seen_reread
+        if path == run_json:
+            seen_reread += 1
+            if seen_reread == 2 and folder.exists():
+                folder.rename(aside)
+        return original_read_text(path, *args, **kwargs)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "read_text", hooked_read_text)
+        lines = status._lines(toy, root, {})
+
+    assert seen_reread == 2
+    assert aside.is_dir() and not folder.exists()
+    assert _slice_line(lines, "first") == "first 0/1 done; submitted [0]"

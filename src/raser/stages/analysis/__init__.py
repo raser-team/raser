@@ -76,7 +76,7 @@ def collect(root, generation, write=write_point, settings=None):
     root = Path(root)
     whole = complete_points(root, generation)
     code = workflow._commit()
-    done, results, done_jobs, analysed = [], [], [], []
+    done, results, done_jobs, analysed, point_nodes = [], [], [], [], []
     for name, values, jobs, others in jobs_of_points(root, generation):
         if name not in whole:
             print(f"{root}: {name}: no analysis yet, its jobs are not all done")
@@ -130,8 +130,6 @@ def collect(root, generation, write=write_point, settings=None):
             error = written["notes"].get("error")
             result = json.loads((place / "result.json").read_text())
             _check_result(result, place)
-        if not workflow.link_analysis(root, generation, name, place):
-            return
         if "positions" in result:
             for position, part in result["positions"].items():
                 print(f"{root}: {name}.{position}: {batches(jobs)}: {_efficiency_events(part)}")
@@ -144,6 +142,7 @@ def collect(root, generation, write=write_point, settings=None):
         done_jobs.append(jobs)
         results.append(result)
         analysed.append(place.name)
+        point_nodes.append((name, place))
     if len(done) > 1:
 
         def side_by_side(part):
@@ -155,19 +154,22 @@ def collect(root, generation, write=write_point, settings=None):
                 write_points(done, [result["positions"][position] for result in results], part / position)
                 write_signals(done, done_jobs, part / position, position=position)
 
-        link_across(root, generation, done, analysed, side_by_side)
+        if not link_across(root, generation, done, analysed, side_by_side):
+            return
+    elif point_nodes and not workflow.link_analyses(root, generation, point_nodes):
+        return
     workflow.publish_latest(root, generation, analysed=True)
 
 
-def link_across(root, generation, done, analysed, write):
+def link_across(root, generation, done, analysed, write) -> bool:
     """The results of the points `done`, (name, scanned values) in the order
     of the table, side by side in the node nodes/across/<node>/, named by
     the points, their scanned values and their analysis nodes `analysed`;
-    `write(folder)` writes them into the node. points/<generation>/analysis
-    links to it, under views_lock, while the generation is active and each
-    of the points links the analysis node its row names. The same points
-    analysed the same way are the node that is there; a link to one of more
-    points, by a job that found more of them done, stays."""
+    `write(folder)` writes them into the node. Once the `across` node is
+    written, points/<generation>/<point>/analysis and points/<generation>/analysis
+    are linked together under views_lock via `workflow.link_analyses`, while the
+    generation is active, no point links an analysis of more jobs, and any
+    existing `across` link does not hold more points."""
     inputs = {
         "slice": "across",
         "points": [[name, values, node] for (name, values), node in zip(done, analysed, strict=True)],
@@ -183,16 +185,8 @@ def link_across(root, generation, done, analysed, write):
         finally:
             if held is not None:
                 held.close()
-    view = root / workflow.POINTS / generation / "analysis"
-    with workflow.views_lock(root):
-        if not workflow.generation_active(root, generation):
-            print(f"{root}: {generation} is no longer the run of its seed label: its views are left as they are")
-            return
-        there = view.resolve() if view.is_symlink() else None
-        if there is not None and len(workflow._inputs(there).get("points", [])) > len(done):
-            return
-        if workflow._analyses(root, generation, [name for name, _ in done]) != list(analysed):
-            print(f"{root}: the points of {generation} link other analyses now: {place} is not linked")
-            return
-        nodes.link(view, place)
-    print(f"{view} -> {place}")
+    point_nodes = [
+        (name, nodes.node_dir(root, "analysis", node))
+        for (name, _), node in zip(done, analysed, strict=True)
+    ]
+    return workflow.link_analyses(root, generation, point_nodes, across=place)

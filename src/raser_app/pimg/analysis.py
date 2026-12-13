@@ -558,6 +558,7 @@ def collect(root: str | Path, generation: str) -> None:
     root = Path(root)
     bin_mm, drawn = settings_of(root)
     whole = complete_points(root, generation)
+    point_nodes: list[tuple[str, Path]] = []
     for name, _, jobs, others in jobs_of_points(root, generation):
         if name not in whole:
             print(f"{root}: {name}: no analysis yet, its jobs are not all done")
@@ -584,7 +585,8 @@ def collect(root: str | Path, generation: str) -> None:
             finally:
                 if held is not None:
                     held.close()
-        if not workflow.link_analysis(root, generation, name, place):
-            return
         print(f"{place / 'result.json'}")
+        point_nodes.append((name, place))
+    if point_nodes and not workflow.link_analyses(root, generation, point_nodes):
+        return
     workflow.publish_latest(root, generation, analysed=True, side_by_side=False)

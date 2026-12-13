@@ -15,7 +15,7 @@ import subprocess
 import sys
 import time
 import traceback
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from dataclasses import field
 from dataclasses import replace
@@ -24,6 +24,8 @@ from typing import Callable, Collection, IO, Mapping
 
 import raser
 from raser.components import load_component
+from raser.components.loader import component_directory
+from raser.components.loader import config_path
 from raser.core.device.build_device import device_json, validate_device_keys
 from raser.core.seeding import MAX_INT64
 from raser.lifecycle import jobs
@@ -31,9 +33,13 @@ from raser.lifecycle import nodes
 from raser.lifecycle import scheduler
 from raser.lifecycle import slices
 from raser.supports.paths import REPO_ROOT
+from raser.supports.paths import calling_folder
+from raser.supports.paths import is_path_input
 from raser.supports.paths import project_of
 from raser.supports.paths import project_path
+from raser.supports.paths import project_root
 from raser.supports.paths import project_root_context
+from raser.supports.paths import work_root
 
 
 WORKFLOWS: dict = {}  # the workflows that have a command, by name
@@ -111,10 +117,10 @@ def _running_jobs(folder) -> list[int]:
             try:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                running.append(int(path.stem.split("_")[1]))
+                running.append(int(path.stem.split("_")[1].split(".")[0]))
             except OSError:
                 pass  # a file system that cannot lock tells nothing
-    return sorted(running)
+    return sorted(set(running))
 
 
 def _folder_lock(folder) -> Path:
@@ -127,6 +133,15 @@ def _waiting_lock(folder) -> Path:
     """The lock of the list of commands that wait for the jobs of a folder, beside it."""
     folder = Path(folder)
     return folder.parent / f".{folder.name}.waiting.lock"
+
+
+@contextmanager
+def _record_lock(folder, root=None):
+    """Serialize run.json switches and mark publication. Lock the views
+    second for runs whose generation can also change under points/."""
+    held = _lock(_waiting_lock(folder), f"the run record of {folder}", wait=True)
+    with held or nullcontext(), views_lock(root) if root is not None else nullcontext():
+        yield
 
 
 @dataclass(frozen=True)
@@ -298,6 +313,7 @@ def run_arguments(parser, seeds=True):
         parser.add_argument("--seed-folder", help=argparse.SUPPRESS)
     # ... and in the generation of the views of that run, while it is the run of its label.
     parser.add_argument("--generation", help=argparse.SUPPRESS)
+    parser.add_argument("--run-id", help=argparse.SUPPRESS)
     parser.add_argument("-b", "--batch", action="store_true")
     parser.add_argument("-mem", type=int, default=1)
     parser.add_argument("--dry-run", action="store_true")
@@ -338,9 +354,8 @@ def active_project_root(
     """The project root for running `workflow` in `root`: an explicit external
     RASER_PROJECT_PATH wins; otherwise project_of_experiment(workflow, root)."""
     if not (kwargs or {}).get("_inferred_project_root"):
-        explicit = os.environ.get("RASER_PROJECT_PATH")
-        if explicit:
-            return Path(explicit).expanduser().resolve()
+        if os.environ.get("RASER_PROJECT_PATH"):
+            return project_root().resolve()
     is_app = _is_application(workflow, kwargs) if application is None else application
     return project_of_experiment(workflow, root, application=is_app)
 
@@ -376,10 +391,11 @@ def execute(workflow, kwargs, register=True):
         kwargs["det_name"] = named
 
     if kwargs.get("job_dir"):
+        folder = calling_folder() / Path(kwargs["job_dir"]).expanduser()
         if kwargs.get("dry_run"):
-            print(f"{kwargs['job_dir']}: job {kwargs.get('job_index') or 0} dry run; nothing is run")
+            print(f"{folder}: job {kwargs.get('job_index') or 0} dry run; nothing is run")
             return None
-        return _run_job(workflow, kwargs)  # one of the jobs started below
+        return _run_job(workflow, {**kwargs, "job_dir": str(folder)})  # one of the jobs started below
 
     # The experiment: a folder with a config.json, here or at the default place.
     # Its options are the config's "set".
@@ -412,7 +428,7 @@ def execute(workflow, kwargs, register=True):
 
     project_context = project_root_context(active_project_root(workflow, root, kwargs))
     try:
-        with project_context:
+        with project_context, component_directory(root):
             config = {} if handed else read_config(workflow, root)
             return _execute(workflow, kwargs, register, root, config, identity, release)
     finally:
@@ -512,6 +528,7 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
     # and so is any when the code has uncommitted changes; the old one is kept.
     commit = _commit()
     todo = []
+    plan_meta = []
     # The slices this command runs: all, or one and those it reads.
     runs = set(range(len(workflow.slices)))
     if kwargs.get("until"):
@@ -635,6 +652,7 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
         ]
         run_again = [piece for k, piece in enumerate(workflow.slices) if k in again]
         todo.append((folder, left, stale, record, run_again, before, names, (shared, options, files)))
+        plan_meta.append((old, wanted))
     if kwargs["dry_run"]:
         # -t shows the jobs a cluster submission would start; --dry-run alone plans only.
         if kwargs["batch"] and kwargs.get("test"):
@@ -688,22 +706,46 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
             "seed_folder": label or None,
             "generation": generation,
             "project": os.environ.get("RASER_PROJECT_PATH"),
+            "call_path": str(calling_folder().absolute()),
+            "work_path": str(work_root().absolute()),
+            "component_path": os.environ.get("RASER_COMPONENT_PATH"),
         }
         elsewhere = _make_shared(
             workflow, {**kwargs, "_waiting": waiting} if kwargs["batch"] else kwargs, [need for *_, need in todo], root
         )
-        for folder, left, stale, record, run_again, before, names, (shared, options, files) in todo:
-            _stamp(workflow, record, options, files)  # of what was made just now
+        snapshots = _shared_snapshot(workflow, todo)
+        for idx, (folder, left, stale, record, run_again, before, names, (shared, options, files)) in enumerate(todo):
+            before_slices = json.dumps(record.get("slices"), sort_keys=True)
+            _stamp(workflow, record, options, files, snapshot=snapshots.get(id(record)))  # of what was made just now
+            if json.dumps(record.get("slices"), sort_keys=True) != before_slices:
+                old_rec, wanted_pieces = plan_meta[idx]
+                if workflow.slices and old_rec and not stale:
+                    again = slices.to_run_again(workflow.slices, old_rec, record)
+                    to_run = slices.left(workflow.slices, folder, range(kwargs.get("jobs") or 1), again)
+                    left = sorted(set().union(*(to_run[piece.name] for piece in wanted_pieces)))
+                    shared = [
+                        piece
+                        for k, piece in enumerate(workflow.slices)
+                        if piece.shared
+                        and any(
+                            to_run[later.name]
+                            for later in wanted_pieces
+                            if (j := workflow.slices.index(later)) == k or k in slices.upstream(workflow.slices, j)
+                        )
+                    ]
+                    run_again = [piece for k, piece in enumerate(workflow.slices) if k in again]
+                    todo[idx] = (folder, left, stale, record, run_again, before, names, (shared, options, files))
             if generation:
                 record.update(generation=generation, publish=whole)
+                record.pop("run_id", None)
             else:
                 record.pop("generation", None)
                 record.pop("publish", None)
         # The table is of the points of the experiment: a command that runs
         # points of its own beside them (register=False) has no views.
         if generation:
-            _write_points(workflow, kwargs, root, scan, asked, todo, generation, table=not resumed)
-        failed = _run_points(workflow, kwargs, todo, label, elsewhere, root=root, held=held)
+            _write_points(workflow, kwargs, root, scan, asked, todo, generation, table=not resumed, snapshots=snapshots)
+        failed = _run_points(workflow, kwargs, todo, label, elsewhere, root=root, held=held, snapshots=snapshots)
     finally:
         _close(held)
     if failed:
@@ -774,7 +816,7 @@ def _finished(pieces, states) -> bool:
     )
 
 
-def _write_points(workflow, kwargs, root, scan, asked, todo, generation, table=True) -> None:
+def _write_points(workflow, kwargs, root, scan, asked, todo, generation, table=True, snapshots=None) -> None:
     """The views of the run in its generation: per point asked, a link to the
     node of each slice of each job that is there already, and with `table`
     points.json, the values of the scanned options and the nodes of each
@@ -783,10 +825,15 @@ def _write_points(workflow, kwargs, root, scan, asked, todo, generation, table=T
     the generation is not published, links the table again: a shared slice
     made meanwhile, as a field, changes the nodes of the slices that read it."""
     records = {record["point"]: record for _, _, _, record, *_ in todo}
+    if snapshots is None:
+        snapshots = _shared_snapshot(workflow, todo)
+        for _, _, _, record, _, _, _, (_, options, files) in todo:
+            _stamp(workflow, record, options, files, snapshot=snapshots.get(id(record)))
     rows: dict = {}
     links: list = []
     for name in asked:
         record = records[name]
+        point_snap = snapshots.get(id(record), {})
         nodes_of: dict = {}
         for index in range(kwargs.get("jobs") or 1):
             for piece, (_, node) in job_nodes(workflow, record, index).items():
@@ -799,9 +846,9 @@ def _write_points(workflow, kwargs, root, scan, asked, todo, generation, table=T
             if piece.shared is None:
                 continue
             seen = flat(workflow, record["options"], stage_of(piece.name))
-            place = piece.shared.ready(seen, record["files"])
+            place = point_snap.get(piece.name, (None, None))[0]
             if place is not None:
-                piece.shared.view(seen, record["files"])
+                piece.shared.view_at(seen, record["files"], place)
                 links.append(((record["view"], piece.name), Path(place)))
                 nodes_of[piece.name] = Path(place).name
         measures = {
@@ -864,11 +911,13 @@ def _check_active_generation(root, generation) -> bool:
     return False
 
 
-def _run_points(workflow, kwargs, todo, label, elsewhere, root=None, held=None) -> list:
+def _run_points(workflow, kwargs, todo, label, elsewhere, root=None, held=None, snapshots=None) -> list:
     """Start the jobs of every point of `todo`, in folders this command
     holds; what failed, a line each. `elsewhere` holds the keys of the shared
     slices another command is making: nothing starts this command again when
     one of them is done."""
+    if snapshots is None:
+        snapshots = _shared_snapshot(workflow, todo)
     failed: list = []
     submitted_folders: set[Path] = set()
     if root is None and todo:
@@ -896,10 +945,12 @@ def _run_points(workflow, kwargs, todo, label, elsewhere, root=None, held=None) 
             for i in range(kwargs.get("jobs") or 1):
                 if all(slices.mark(held_by[piece.name], i, piece.name).exists() for piece in workflow.slices):
                     _done(folder, i).touch()
+        point_snap = snapshots.get(id(record), {})
         unready = [
             piece
             for piece in shared
-            if piece.shared.ready(flat(workflow, options, stage_of(piece.name)), files) is None
+            if point_snap.get(piece.name, (None, None))[0] is None
+            or _shared_stamp_diverged(piece, record, point_snap.get(piece.name, (None, None))[1])
         ]
         waiting = [
             i
@@ -934,11 +985,16 @@ def _run_points(workflow, kwargs, todo, label, elsewhere, root=None, held=None) 
         if not _check_active_generation(root, generation):
             return failed
         if stale and workflow.seeds:
-            folder.rename(folder.with_name(f"{label}_{time.strftime('%Y_%m%d_%H%M%S')}"))
+            kept = folder.with_name(f"{label}_{time.strftime('%Y_%m%d_%H%M%S')}")
+            number = 1
+            while kept.exists():
+                number += 1
+                kept = folder.with_name(f"{label}_{time.strftime('%Y_%m%d_%H%M%S')}_{number}")
+            folder.rename(kept)
         elif stale:  # a point without seeds has no folder of its own to set aside
             slices.forget(workflow.slices, folder)
             for i in left:
-                _done(folder, i).unlink(missing_ok=True)
+                (folder / "batch" / f"job_{i}.log").unlink(missing_ok=True)
         # The command that waits for this job, kept over a new run of it.
         entry = kwargs.get("_waiting") if left else None
         if left or (waiting and kwargs["batch"]):  # a run whose jobs all wait goes on from its record
@@ -948,6 +1004,14 @@ def _run_points(workflow, kwargs, todo, label, elsewhere, root=None, held=None) 
             record["jobs"] = max(record.get("jobs", 0), kwargs.get("jobs") or 1)
             if workflow.seeds:
                 record["job_seeds"] = _job_seeds(workflow, record, record["jobs"])
+            if not record.get("generation"):
+                old_on_disk = _read(folder / "run.json")
+                reuse_id = (
+                    old_on_disk.get("run_id")
+                    if not stale and old_on_disk.get("run_id") and _what_a_job_reads(old_on_disk) == _what_a_job_reads(record)
+                    else None
+                )
+                record["run_id"] = reuse_id or _new_run_id(folder)
             if kwargs["batch"] and os.environ.get("RASER_SUBMIT_QUEUE"):
                 # Jobs the host submits are not recorded: a job that started the
                 # command again would submit them all once more.
@@ -961,7 +1025,7 @@ def _run_points(workflow, kwargs, todo, label, elsewhere, root=None, held=None) 
                     record.pop("command", None)
                     record.pop("cwd", None)
                 names_of = names.split(",") if workflow.slices else ["job"]
-                left = _not_submitted(folder, left, names_of, generation, folder_locked)
+                left = _not_submitted(folder, left, names_of, generation or record.get("run_id"), folder_locked)
                 if not _check_active_generation(root, generation):
                     return failed
             active = (root, generation) if generation is not None else None
@@ -978,7 +1042,7 @@ def _run_points(workflow, kwargs, todo, label, elsewhere, root=None, held=None) 
             try:
                 _start(
                     workflow,
-                    {**kwargs, "job_slices": names, "_generation": generation},
+                    {**kwargs, "job_slices": names, "_generation": generation, "_run_id": record.get("run_id")},
                     folder,
                     left,
                     alone=len(todo) == 1,
@@ -994,19 +1058,76 @@ def _run_points(workflow, kwargs, todo, label, elsewhere, root=None, held=None) 
     return failed
 
 
-def _stamp(workflow, record, options, files) -> None:
+def _shared_snapshot(workflow, todo) -> dict[int, dict[str, tuple[Path | None, object]]]:
+    """Read the readiness and stamp of each shared slice a point reads once
+    per distinct input set so stamping, table writing, and job starting agree."""
+    shared_pieces = [piece for piece in workflow.slices if piece.shared is not None]
+    if not shared_pieces:
+        return {}
+    seen_cache: dict[tuple[str, str], tuple[Path | None, object]] = {}
+    snapshot: dict[int, dict[str, tuple[Path | None, object]]] = {}
+    for _, _, _, record, _, _, names, (shared, _, _) in todo:
+        if record.get("view") is not None:
+            needed_names = {piece.name for piece in shared_pieces}
+        else:
+            wanted_names = {name for name in names.split(",") if name}
+            needed_idx = {
+                j
+                for k, piece in enumerate(workflow.slices)
+                if piece.name in wanted_names
+                for j in slices.upstream(workflow.slices, k) | {k}
+            }
+            needed_names = {workflow.slices[j].name for j in needed_idx if workflow.slices[j].shared is not None}
+            needed_names.update(piece.name for piece in shared)
+        point_snap: dict[str, tuple[Path | None, object]] = {}
+        for piece in shared_pieces:
+            if piece.name not in needed_names:
+                continue
+            assert piece.shared is not None
+            seen = flat(workflow, record["options"], stage_of(piece.name))
+            cache_key = (piece.name, json.dumps([seen, record["files"]], sort_keys=True, default=str))
+            if cache_key not in seen_cache:
+                place, stamped = piece.shared.snapshot(seen, record["files"])
+                seen_cache[cache_key] = (None if place is None else Path(place), stamped)
+            point_snap[piece.name] = seen_cache[cache_key]
+        snapshot[id(record)] = point_snap
+    return snapshot
+
+
+def _shared_stamp_diverged(piece, record, stamped) -> bool:
+    """Whether `record` recorded another stamp for `piece` than the snapshot."""
+    reads = record.get("slices", {}).get(piece.name)
+    if not isinstance(reads, dict) or "shared" not in reads:
+        return False
+    return reads["shared"].get(piece.name) != stamped
+
+
+def _stamp(workflow, record, options, files, snapshot=None) -> None:
     """Write into what each slice of `record` reads the stamps of the shared
     slices it reads, itself or through others: a shared slice made again
     runs it again."""
     for k, piece in enumerate(workflow.slices):
         shared = [j for j in sorted(slices.upstream(workflow.slices, k) | {k}) if workflow.slices[j].shared]
         if shared:
-            record["slices"][piece.name]["shared"] = {
-                workflow.slices[j].name: workflow.slices[j].shared.stamp(
-                    flat(workflow, options, stage_of(workflow.slices[j].name)), files
-                )
-                for j in shared
-            }
+            if snapshot is not None:
+                if not any(workflow.slices[j].name in snapshot for j in shared):
+                    continue
+                existing = record["slices"][piece.name].get("shared", {})
+                record["slices"][piece.name]["shared"] = {
+                    workflow.slices[j].name: (
+                        snapshot[workflow.slices[j].name][1]
+                        if workflow.slices[j].name in snapshot
+                        else existing.get(workflow.slices[j].name)
+                    )
+                    for j in shared
+                }
+            else:
+                record["slices"][piece.name]["shared"] = {
+                    workflow.slices[j].name: workflow.slices[j].shared.stamp(
+                        flat(workflow, options, stage_of(workflow.slices[j].name)), files
+                    )
+                    for j in shared
+                }
 
 
 def _shared_key(piece, options, files) -> str:
@@ -1027,8 +1148,9 @@ def _make_shared(workflow, kwargs, needs, root) -> set[str]:
         for piece in shared:
             same = _shared_key(piece, options, files)
             seen = flat(workflow, options, stage_of(piece.name))
-            if piece.shared.ready(seen, files) is not None:
-                piece.shared.view(seen, files)
+            place = piece.shared.ready(seen, files)
+            if place is not None:
+                piece.shared.view_at(seen, files, place)
             elif same not in started:
                 started.add(same)
                 try:
@@ -1056,7 +1178,8 @@ def make_shared(workflow, kwargs, root) -> None:
     if workflow.application and not kwargs.get("_application"):
         kwargs = {**kwargs, "_application": True}
     config = read_config(workflow, root)
-    _, points, asked = _points(workflow, kwargs, config, {})
+    with component_directory(root):
+        _, points, asked = _points(workflow, kwargs, config, {})
     shared = [piece for piece in workflow.slices if piece.shared]
     needs = [(shared, *points[name][:2]) for name in asked]
     if kwargs["dry_run"]:
@@ -1080,7 +1203,8 @@ def finished(workflow, kwargs, root) -> list[tuple[str, dict, list[tuple[Path, i
         kwargs = {**kwargs, "_application": True}
     config = read_config(workflow, root)
     workflow = of_run(workflow, config.get("set", {}))
-    _, points, asked = _points(workflow, kwargs, config, {})
+    with component_directory(root):
+        _, points, asked = _points(workflow, kwargs, config, {})
     result = []
     for name in asked:
         options, files = points[name][:2]
@@ -1528,7 +1652,9 @@ def _outdated(workflow, old, record) -> str | None:
     changed = [
         key
         for key in record
-        if old.get(key) != record[key] and not (workflow.slices and key in ("commit", "view", "analysis", "generation", "publish"))
+        if old.get(key) != record[key]
+        and key != "run_id"
+        and not (workflow.slices and key in ("commit", "view", "analysis", "generation", "publish"))
     ]
     return "other " + ", ".join(changed) if changed else None
 
@@ -1668,6 +1794,10 @@ def _point(workflow, kwargs, options, left_out=()) -> tuple[dict, dict]:
 
     # The json files the run uses: the device, and the files its options name.
     files = {}
+    # An application names its device in config.json, a benchmark on the command line.
+    target = kwargs.get("det_name")
+    if target is not None and _is_application(workflow, kwargs) and is_path_input(target):
+        target = config_path(target)
     if len(workflow.devices) > 1 or (workflow.devices and not workflow.device):
         for name, (device, _) in workflow.devices.items():
             if device is None and not workflow.device:
@@ -1675,13 +1805,13 @@ def _point(workflow, kwargs, options, left_out=()) -> tuple[dict, dict]:
                     f"{workflow.name}: the slot {name} takes the device of the command, "
                     "and this command names none"
                 )
-            files[name] = {"device": device_json(kwargs["det_name"] if device is None else device)}
+            files[name] = {"device": device_json(target if device is None else device)}
     elif workflow.device:
         # The device a run for another experiment's point is handed, as that
         # point resolved it; else the one the command names.
         handed = (kwargs.get("overlay") or {}).get("files", {}).get("device")
         files["device"] = (
-            device_json(kwargs["det_name"]) if handed is None
+            device_json(target) if handed is None
             else validate_device_keys(handed, kwargs.get("det_name") or "recorded device")
         )
     for kind, key in workflow.components.items():
@@ -1781,7 +1911,7 @@ def _read_by(workflow, kwargs, given, k, left_out=()) -> dict:
     return {"options": {key: options[key] for key in options if key in mine}, "files": files}
 
 
-def _job_tail(workflow, kwargs, generation) -> list:
+def _job_tail(workflow, kwargs, generation, run_id=None) -> list:
     """The words of the jobs of a seed folder, after the command: what each
     job runs, in a folder of its own."""
     tail = workflow.words[1:]
@@ -1795,6 +1925,8 @@ def _job_tail(workflow, kwargs, generation) -> list:
         tail += ["--job-slices", kwargs["job_slices"]]
     if generation:
         tail += ["--generation", generation]
+    elif run_id:
+        tail += ["--run-id", run_id]
     return tail
 
 
@@ -1802,11 +1934,12 @@ def _preview(workflow, kwargs, folder, left) -> None:
     """What a test run (-t with -b) shows of the jobs `left` of a seed folder:
     the script, the description and the submit command of each, and submits
     none of them."""
-    generation = _read(Path(folder) / "run.json").get("generation")
+    record = _read(Path(folder) / "run.json")
+    generation, run_id = record.get("generation"), record.get("run_id")
     destination = "." if _is_application(workflow, kwargs) else workflow.words[0]
     plan = jobs.plan_indexed_jobs(
         kwargs["_entry_command_prefix"],
-        [*_job_tail(workflow, kwargs, generation), "--job-dir", str(folder)],
+        [*_job_tail(workflow, kwargs, generation, run_id), "--job-dir", str(folder)],
         len(left),
         use_cluster=True,
         mem=kwargs["mem"],
@@ -1820,14 +1953,16 @@ def _preview(workflow, kwargs, folder, left) -> None:
 def _start(workflow, kwargs, folder, left, alone) -> None:
     """Start the jobs `left` of a seed folder; `alone` when the command has no other point."""
     single = kwargs.get("jobs") is None and not kwargs["batch"]
-    # A job is of the generation of the run that started it: run.json may be
-    # another run's by the time a job waiting in the queue starts.
-    generation = kwargs["_generation"] if "_generation" in kwargs else _read(Path(folder) / "run.json").get("generation")
+    # A job is of the generation or run_id of the run that started it: run.json
+    # may point to a newer run by the time a job waiting in the queue starts.
+    current = _read(Path(folder) / "run.json")
+    generation = kwargs["_generation"] if "_generation" in kwargs else current.get("generation")
+    run_id = kwargs["_run_id"] if "_run_id" in kwargs else current.get("run_id")
     if single and alone:
         with _logged(Path(folder) / "batch" / "job_0.log"):
-            _run_job(workflow, {**kwargs, "job_dir": str(folder), "generation": generation})  # in this process
+            _run_job(workflow, {**kwargs, "job_dir": str(folder), "generation": generation, "run_id": run_id})
         return
-    tail = _job_tail(workflow, kwargs, generation)
+    tail = _job_tail(workflow, kwargs, generation, run_id)
     if single:  # one point among several: a process of its own, as on the cluster
         _own_process(workflow, kwargs, [*kwargs["_entry_command_prefix"], *tail, "--job-dir", str(folder)])
         return
@@ -1847,7 +1982,7 @@ def _start(workflow, kwargs, folder, left, alone) -> None:
         destination=destination,
         indices=left,
         log_folder=None if kwargs["batch"] else Path(folder) / "batch",
-        submitted=(lambda index, job: _note_submitted(folder, index, names, job, generation)) if kwargs["batch"] else None,
+        submitted=(lambda index, job: _note_submitted(folder, index, names, job, generation, run_id)) if kwargs["batch"] else None,
     )
 
 
@@ -1899,15 +2034,17 @@ def _own_process(workflow, kwargs, words) -> None:
 
 
 def _run_job(workflow, kwargs):
-    """One job: its options, files and seed come from the run.json of its seed folder.
+    """One job: its options, files and seed come from the record of its run.
 
     Each slice's seed is derived deterministically from the run's master seed,
     the job index, the slice name and the scanned options read up to that slice,
     so upstream slices that do not read a downstream scan share one node and
     branched slices draw independent child seeds."""
     folder, index = Path(kwargs["job_dir"]), kwargs.get("job_index") or 0
+    tag = _record_tag(kwargs.get("generation"), kwargs.get("run_id"))
+    lock_name = f"job_{index}.{tag}.lock" if tag else f"job_{index}.lock"
     # The same job run twice at once, as when it is submitted twice: the second stops.
-    held = _lock(folder / "batch" / f"job_{index}.lock", f"job {index} of {folder}")
+    held = _lock(folder / "batch" / lock_name, f"job {index} of {folder}")
     try:
         _run_one_job(workflow, kwargs, folder, index)
     finally:
@@ -1916,14 +2053,18 @@ def _run_job(workflow, kwargs):
 
 
 def _run_one_job(workflow, kwargs, folder, index):
-    record = _read(folder / "run.json")
+    given, run_id = kwargs.get("generation"), kwargs.get("run_id")
+    record = _read_record(folder, generation=given, run_id=run_id)
+    current = _read(folder / "run.json")
     root = experiment_of(folder, workflow.seeds)
-    # A job of a process of its own runs the stages the run's settings chose.
-    workflow = of_run(workflow, record["options"])
-    if not _of_generation(record, root, index, given := kwargs.get("generation"), workflow.slices):
+    belongs = bool(record) and _same_run(current, record)
+    if belongs:
+        workflow = of_run(workflow, record["options"])
+    if not belongs or not _of_generation(current, root, index, given, workflow.slices):
         print(
-            f"job {index} of {folder} was started for {given} and is no job of it there now (run.json is of "
-            f"{record.get('generation')}): another command of the seed label took it over; the job does nothing"
+            f"job {index} of {folder} was started for {given or run_id} and is no job of it there now "
+            f"(run.json is of {current.get('generation') or current.get('run_id')}): "
+            "another command of the seed label took it over; the job does nothing"
         )
         return
     with project_root_context(active_project_root(workflow, root, kwargs)):
@@ -1956,6 +2097,36 @@ def _run_one_job_in_project(workflow, kwargs, folder, index, record, root):
     options["_run_path"] = str(folder)
     options["_run_batch_path"] = str(folder / "batch")
     options["_files"] = record["files"]
+    generation = record.get("generation")
+    run_tag = generation or record.get("run_id")
+    read = _what_a_job_reads(record) if workflow.slices else None
+
+    @contextmanager
+    def publish(piece=None):
+        """Hold the record and the generation fixed through the final rename or touch."""
+        with _record_lock(folder, root if generation else None):
+            current = _read(folder / "run.json")
+            valid = _same_run(current, record) and _of_generation(current, root, index, generation, workflow.slices)
+            if read is not None:
+                own = _read_record(folder, generation=generation, run_id=record.get("run_id"))
+                changed = any(_what_a_job_reads(run) != read for run in (own, current) if run)
+                if piece is not None and changed:
+                    if not valid:
+                        _taken_over(folder, record, current)
+                    raise RuntimeError(
+                        f"run.json changed while {piece.name} of job {index} ran: "
+                        "the slice is not marked done; run the command again"
+                    )
+                valid = valid and bool(own) and not changed
+            if piece is None and not valid:
+                _taken_over(folder, record, current)
+            yield valid
+
+    def finish(whole) -> bool:
+        with publish() as current:
+            if whole and current:
+                _done(folder, index).touch()
+            return current
 
     def seed(piece=None) -> None:
         """Seed the generators for this job, or for one slice of it. A slice
@@ -1980,9 +2151,9 @@ def _run_one_job_in_project(workflow, kwargs, folder, index, record, root):
         if workflow.seeds:
             seed()
         workflow.job(flat(workflow, options, None))
-        _done(folder, index).touch()
-        _submitted(folder, index, "job", record.get("generation")).unlink(missing_ok=True)
-        _start_again(workflow, record, folder, progress=True)
+        _submitted(folder, index, "job", run_tag).unlink(missing_ok=True)
+        if finish(True):
+            _start_again(workflow, record, folder, progress=True)
         return
     folders = _slice_folders(workflow, record, folder)
     planned = job_nodes(workflow, record, index)
@@ -2022,7 +2193,9 @@ def _run_one_job_in_project(workflow, kwargs, folder, index, record, root):
                 part = nodes.start(place, stage, inputs, noted, held)
                 options["_node_paths"][piece.name] = str(part)
                 try:
-                    left, state = piece.run(flat(workflow, options, stage_of(piece.name))) or {}, "done"
+                    shared_nodes = dict(record["slices"][piece.name].get("shared", {}))
+                    run_options = {**options, "_shared_nodes": shared_nodes} if shared_nodes else options
+                    left, state = piece.run(flat(workflow, run_options, stage_of(piece.name))) or {}, "done"
                 except slices.Ended:
                     left, state = {}, "ended"
                 finally:
@@ -2040,18 +2213,9 @@ def _run_one_job_in_project(workflow, kwargs, folder, index, record, root):
         if workflow.seeds:
             seed(piece.name)
 
-    read = _what_a_job_reads(record)
-
-    def publish(piece) -> bool:
-        """Whether `piece` ran by the run.json there is now. If another
-        command changed it meanwhile, the node the slice wrote stays, named
-        by what it read, and the slice has no mark in this run."""
-        return _what_a_job_reads(_read(folder / "run.json")) == read
-
     marked = {name for name in wanted if slices.mark(folders[name], index, name).exists()}
-    generation = record.get("generation")
     try:
-        whole = slices.run(workflow.slices, folders, index, options, wanted, before, publish, call)
+        whole = slices.run(workflow.slices, folders, index, options, wanted, before, publish, call, part_dir=folder.parent)
     finally:
         # The view of this point holds the nodes of the slices another point
         # ran too, in the generation of its run while that is the active one.
@@ -2062,17 +2226,13 @@ def _run_one_job_in_project(workflow, kwargs, folder, index, record, root):
         ]
         if view is not None and generation and made:
             show(root, generation, made)
-    if whole:
-        _done(folder, index).touch()
     now = {name for name in wanted if slices.mark(folders[name], index, name).exists()}
     print(f"{JOB_ENDED}: {','.join(wanted)}")
     for name in now:  # its own records: those of another generation have other names
-        _submitted(folder, index, name, generation).unlink(missing_ok=True)
+        _submitted(folder, index, name, run_tag).unlink(missing_ok=True)
     # The run.json there is now: a newer command of the seed label may have
     # taken it over; its own jobs and their submission records are its own.
-    current = _read(folder / "run.json")
-    if not _of_generation(current, root, index, generation, workflow.slices):
-        print(f"{folder}: {generation} is no longer the run there ({current.get('generation')} is): the job starts no command")
+    if not finish(whole):
         return
     _start_again(workflow, record, folder, progress=bool(now - marked))
     if generation and os.environ.get("RASER_CLUSTER_JOB"):
@@ -2179,6 +2339,134 @@ def _swap(link, target) -> None:
         raise
 
 
+def _across_matches(across, analyses) -> bool:
+    """The cross-point rows name the point analyses in table order."""
+    rows = _inputs(across).get("points", [])
+    return [(row[0], row[2]) for row in rows] == list(analyses)
+
+
+@contextmanager
+def _analysis_links(place, targets):
+    """Build one set of links off the public paths, discarding it on failure."""
+    staged = place / f".analyses.{secrets.token_hex(8)}"
+    staged.mkdir()
+    try:
+        for view, target in targets.items():
+            nodes.link(staged / view.relative_to(place), target)
+        yield staged
+    except BaseException:
+        shutil.rmtree(staged)
+        raise
+
+
+def _refresh_analyses(root, place, table, targets) -> None:
+    """Switch the analyses of an already published generation and its table
+    with one rename. Keep old directories until the generation is retired:
+    a reader may have followed .analyses just before the switch."""
+    current = place / ".analyses"
+    with _analysis_links(place, targets) as staged:
+        rows = _table_with_analysis(staged, table)
+        nodes.link(staged / "points.json", _table_node(root, rows) / "points.json")
+
+        # On the first refresh route the existing links through the common
+        # pointer without changing what any of them reads, even on a retry.
+        views = [*targets, place / "points.json"]
+        if not current.is_symlink():
+            old = {view: view.resolve(strict=True) for view in views if view.is_symlink()}
+            with _analysis_links(place, old) as initial:
+                current.symlink_to(initial.name)
+        added: list[Path] = []
+        try:
+            for view in views:
+                relative = os.path.relpath(current / view.relative_to(place), view.parent)
+                if view.is_symlink() and os.readlink(view) == relative:
+                    continue
+                if not os.path.lexists(view):
+                    view.parent.mkdir(exist_ok=True)
+                    added.append(view)
+                _swap(view, relative)
+            if place / "analysis" in added and not (root / "analysis").is_symlink():
+                _swap(root / "analysis", os.path.join(POINTS, LATEST, "analysis"))
+                added.append(root / "analysis")
+            _swap(current, staged.name)
+        except BaseException:
+            for view in added:
+                view.unlink(missing_ok=True)
+            raise
+
+
+def link_analyses(root, generation, point_nodes, across=None) -> bool:
+    """Link the analysis node of every point in `point_nodes` (`(name, node)`)
+    and, when given, the cross-point node `across` into `points/<generation>`
+    together under views_lock, so a published generation never shows a point
+    and a cross-point summary from different sets of jobs. Leaves every link
+    untouched when `generation` is inactive, any point already links an analysis
+    of more jobs, or the cross-point rows disagree with the proposed links.
+    Once published, the generation switches its table with these links."""
+    root = Path(root)
+    if not point_nodes and across is None:
+        return True
+    points = root / POINTS / generation
+    across_view = points / "analysis"
+    with views_lock(root):
+        if not generation_active(root, generation):
+            print(f"{root}: {generation} is no longer the run of its seed label: its views are left as they are")
+            return False
+        for name, node in point_nodes:
+            view = points / name / "analysis"
+            there = view.resolve() if view.is_symlink() else None
+            if there is not None and there.name != Path(node).name:
+                if len(_inputs(there).get("jobs", [])) > len(_inputs(node).get("jobs", [])):
+                    print(f"{view}: the analysis of more jobs, {there.name}, stays; {Path(node).name} goes no further")
+                    return False
+        there_across = across_view.resolve() if across_view.is_symlink() else None
+        if there_across is not None and len(_inputs(there_across).get("points", [])) > len(point_nodes):
+            other = Path(across).name if across is not None else f"{len(point_nodes)} points"
+            print(f"{across_view}: the analysis of more points, {there_across.name}, stays; {other} goes no further")
+            return False
+        targets = {points / name / "analysis": Path(node) for name, node in point_nodes}
+        if across is not None:
+            targets[across_view] = Path(across)
+        for view, target in targets.items():
+            if not target.exists():
+                raise FileNotFoundError(f"{target}: no node to link {view} to")
+            if os.path.lexists(view) and not view.is_symlink():
+                raise FileExistsError(f"{view} is not a link: a point view holds only links")
+        table = _table(root, generation)
+        proposed = {name: Path(node).name for name, node in point_nodes}
+        names = [name for name in (table or proposed) if name in proposed]
+        if len(names) != len(point_nodes):
+            print(f"{points}: the analyses must name distinct points of this run; the views stay as they are")
+            return False
+        summary = across if across is not None else there_across
+        if summary is not None and not _across_matches(summary, [(name, proposed[name]) for name in names]):
+            print(f"{summary}: its rows do not name the point analyses in table order; the views stay as they are")
+            return False
+        latest = root / POINTS / LATEST
+        if latest.is_symlink() and os.readlink(latest) == generation:
+            if not table or (summary is not None and names != list(table)):
+                print(f"{points}: the analyses do not cover the published table; the views stay as they are")
+                return False
+            # An analysis without a cross-point summary can update a subset.
+            for name in table:
+                view = points / name / "analysis"
+                if view not in targets and view.is_symlink():
+                    targets[view] = view.resolve(strict=True)
+            if there_across is not None:
+                targets.setdefault(across_view, there_across)
+            if not all(_state(target) == "done" for target in targets.values()):
+                print(f"{points}: the analyses are not all done; the views stay as they are")
+                return False
+            if any(view.resolve() != target.resolve() for view, target in targets.items()):
+                _refresh_analyses(root, points, table, targets)
+        else:
+            for view, target in targets.items():
+                nodes.link(view, target)
+    if across is not None:
+        print(f"{across_view} -> {across}")
+    return True
+
+
 def link_analysis(root, generation, name, node) -> bool:
     """points/<generation>/<name>/analysis -> the analysis node `node` of
     the point `name`, under views_lock, while the generation is active and
@@ -2186,19 +2474,7 @@ def link_analysis(root, generation, name, node) -> bool:
     goes on with the point. Two collectors of the same generation may find
     different jobs done: the one that found fewer leaves the link of the
     other and goes no further."""
-    root = Path(root)
-    view = root / POINTS / generation / name / "analysis"
-    with views_lock(root):
-        if not generation_active(root, generation):
-            print(f"{root}: {generation} is no longer the run of its seed label: its views are left as they are")
-            return False
-        there = view.resolve() if view.is_symlink() else None
-        if there is not None and there.name != Path(node).name:
-            if len(_inputs(there).get("jobs", [])) > len(_inputs(node).get("jobs", [])):
-                print(f"{view}: the analysis of more jobs, {there.name}, stays; {Path(node).name} goes no further")
-                return False
-        nodes.link(view, node)
-    return True
+    return link_analyses(root, generation, [(name, node)])
 
 
 def _analyses(root, generation, names) -> list:
@@ -2325,16 +2601,15 @@ def publish_latest(root, generation, analysed, pieces=None, side_by_side=True) -
                 nodes.link(place.joinpath(*parts), node)
         if analysed:
             states = [_state(place / name / "analysis") for name in table]
-            rows = _inputs(across).get("points", [])
             # the points side by side are those the points link, analysis by analysis
             whole = (
                 not side_by_side
                 or len(table) == 1
-                or [[row[0], row[2]] for row in rows] == [list(pair) for pair in zip(table, _analyses(root, generation, table))]
+                or _across_matches(across, zip(table, _analyses(root, generation, table)))
             )
             if states != ["done"] * len(table) or not whole:
                 return False
-        with_analysis = _table_with_analysis(root, generation, table)
+        with_analysis = _table_with_analysis(place, table)
         if with_analysis != table:
             # The analysis nodes are there: the table of the generation names
             # them, a node of its own, as it is when a point is analysed.
@@ -2352,7 +2627,8 @@ def publish_latest(root, generation, analysed, pieces=None, side_by_side=True) -
             pointer = points / f".{_tag_of(before)}"
             if pointer.is_symlink() and os.readlink(pointer) == before:
                 pointer.unlink()  # retired before points/latest leaves it: it is never published again
-        _swap(latest, generation)
+        if before != generation:
+            _swap(latest, generation)
         if not across.is_dir() and shown.is_symlink():
             shown.unlink()
         if before and before != generation and before.startswith("."):
@@ -2366,11 +2642,10 @@ def publish_latest(root, generation, analysed, pieces=None, side_by_side=True) -
     return True
 
 
-def _table_with_analysis(root, generation, table) -> dict:
-    """`table`, the points.json of the generation `generation`, with the
+def _table_with_analysis(place, table) -> dict:
+    """`table`, the points.json of the view in `place`, with the
     analysis node of each point that has one: the table names the node of
     every stage, the analysis of a point too."""
-    place = Path(root) / POINTS / generation
     rows = {}
     for name, row in table.items():
         view = place / name / "analysis"
@@ -2529,7 +2804,7 @@ def _what_a_job_reads(record) -> str:
         {
             key: value
             for key, value in record.items()
-            if key not in ("jobs", "job_seeds", "command", "cwd", "generation", "publish")
+            if key not in ("jobs", "job_seeds", "command", "cwd", "generation", "publish", "run_id", "waiting", "analysis")
         },
         sort_keys=True,
     )
@@ -2554,18 +2829,22 @@ def _submitted(folder, index, name, generation) -> Path:
     return Path(folder) / "batch" / f"{name}_{index}{tail}.submitted"
 
 
-def _note_submitted(folder, index, names, job, generation) -> None:
+def _note_submitted(folder, index, names, job, generation, run_id=None) -> None:
     """Record that a job was submitted for its slices `names`: what the
-    scheduler named it, when, and for which generation. A job queued for
-    the host has no name yet: nothing is recorded, and nothing starts the
+    scheduler named it, when, and for which generation or run_id. A job queued
+    for the host has no name yet: nothing is recorded, and nothing starts the
     command again for it."""
     if job is None:
         return
-    text = json.dumps({"job": job, "time": time.strftime("%Y-%m-%d %H:%M:%S"), "generation": generation}) + "\n"
+    payload = {"job": job, "time": time.strftime("%Y-%m-%d %H:%M:%S"), "generation": generation}
+    if run_id is not None:
+        payload["run_id"] = run_id
+    text = json.dumps(payload) + "\n"
+    tag = generation or run_id
     for name in names:
         # Written beside it, then put in its place whole: a record is never
         # there half written, and one of an older generation is replaced.
-        path = _submitted(folder, index, name, generation)
+        path = _submitted(folder, index, name, tag)
         part = path.with_name(f"{path.name}.{os.getpid()}.part")
         part.write_text(text)
         os.replace(part, path)
@@ -2618,6 +2897,17 @@ def _not_submitted(folder, left, names, generation, locked=True) -> list[int]:
     return kept
 
 
+def _same_run(current, record) -> bool:
+    return current.get("generation") == record.get("generation") and current.get("run_id") == record.get("run_id")
+
+
+def _taken_over(folder, record, current) -> None:
+    print(
+        f"{folder}: {record.get('generation') or record.get('run_id')} is no longer the run there "
+        f"({current.get('generation') or current.get('run_id')} is): the job starts no command"
+    )
+
+
 def _start_again(workflow, record, folder, progress) -> None:
     """On the cluster, after a job that wrote a mark it had not: the command
     of the run again, in the same seed folder, so that the jobs that wait
@@ -2628,21 +2918,37 @@ def _start_again(workflow, record, folder, progress) -> None:
     depth = int(os.environ.get("RASER_RESUBMIT_DEPTH", "0"))
     # The commands that wait for this job, as for a field others share; what
     # they start counts its own depth from here.
-    for entry in _read(folder / "run.json").get("waiting", []):
+    current = _read(folder / "run.json")
+    if not _same_run(current, record):
+        _taken_over(folder, record, current)
+        return
+    for entry in current.get("waiting", []):
         words = _resume_words(entry["command"], entry["seed_folder"], entry.get("generation"))
         if "generation" not in entry:
             # written by an older version: started again, it would make a new generation
             print(f"not starting raser {' '.join(words)}: it waits from before the generations of the views; run it again")
         elif depth >= _WAITING_DEPTH:
             print(f"not starting raser {' '.join(words)}: {depth} starts deep")
-        elif _run_again(words, entry["cwd"], depth, entry.get("project")):
-            held = _lock(_waiting_lock(folder), f"the waiting list of {folder}", wait=True)
-            try:
-                done = _read(folder / "run.json")
-                done["waiting"] = [other for other in done.get("waiting", []) if other != entry]
-                _write(folder / "run.json", done)
-            finally:
-                _close([held])
+        else:
+            overrides = {
+                key: entry[field]
+                for field, key in (
+                    ("call_path", "RASER_CALL_PATH"),
+                    ("work_path", "RASER_WORK_PATH"),
+                    ("component_path", "RASER_COMPONENT_PATH"),
+                )
+                if field in entry
+            }
+            if _run_again(words, entry["cwd"], depth, entry.get("project"), env_overrides=overrides or None):
+                with _record_lock(folder):
+                    link = folder / "run.json"
+                    dest = link.resolve() if link.is_symlink() else link
+                    done = _read(dest)
+                    if not _same_run(done, record):
+                        _taken_over(folder, record, done)
+                        return
+                    done["waiting"] = [other for other in done.get("waiting", []) if other != entry]
+                    _write(dest, done)
     # Its own command, for the jobs of the run that wait for this one; a job
     # of a workflow without slices leaves none waiting.
     if not workflow.slices or not record.get("command"):
@@ -2677,16 +2983,22 @@ def waited_for_by(record) -> list[str]:
     ]
 
 
-def _run_again(words, cwd, depth, project) -> bool:
+def _run_again(words, cwd, depth, project, env_overrides=None) -> bool:
     """Start `raser <words>` in `cwd` one start deeper, in `project`; whether
-    it started. The command runs in the project it was made in, not in the
-    one this job runs in; no project, its environment holds none."""
+    it started. The command runs in the project and workspace it was made in,
+    not in those this job runs in; no project or component path, its
+    environment holds none."""
     print("starting the command again: raser " + " ".join(words))
     environment = {**os.environ, "RASER_RESUBMIT_DEPTH": str(depth + 1)}
     if project is None:
         environment.pop("RASER_PROJECT_PATH", None)
     else:
         environment["RASER_PROJECT_PATH"] = str(project)
+    for key, value in (env_overrides or {}).items():
+        if value is None:
+            environment.pop(key, None)
+        else:
+            environment[key] = str(value)
     # Another job that ended at the same time may hold the folders: try again a few times.
     for attempt in range(_STARTS):
         if attempt:
@@ -2703,14 +3015,14 @@ _WAITING_DEPTH = 8  # the most starts deep a job starts the commands that wait f
 
 
 def _without_seed_folder(argv) -> list[str]:
-    """The words of a command without --seed-folder and --generation and their values."""
+    """The words of a command without --seed-folder, --generation and --run-id and their values."""
     words, skip = [], False
     for word in argv:
         if skip:
             skip = False
-        elif word in ("--seed-folder", "--generation"):
+        elif word in ("--seed-folder", "--generation", "--run-id"):
             skip = True
-        elif not word.startswith(("--seed-folder=", "--generation=")):
+        elif not word.startswith(("--seed-folder=", "--generation=", "--run-id=")):
             words.append(word)
     return words
 
@@ -2996,7 +3308,10 @@ def _text(value) -> str:
 
 
 def _read(path) -> dict:
-    return json.loads(path.read_text()) if path.is_file() else {}
+    try:
+        return json.loads(path.read_text()) if path.is_file() else {}
+    except FileNotFoundError:  # the run folder moved between the check and the read
+        return {}
 
 
 def _write(path, content) -> None:
@@ -3012,29 +3327,68 @@ def _write(path, content) -> None:
         raise
 
 
+def _record_tag(generation=None, run_id=None) -> str | None:
+    """Identifier of a per-run record: `generation` or `run_id`."""
+    tag = generation or run_id
+    return tag.lstrip(".") if tag else None
+
+
+def _record_path(folder, generation=None, run_id=None) -> Path:
+    """Per-run record file `run.<tag>.json`, or `run.json` when untagged."""
+    folder = Path(folder)
+    tag = _record_tag(generation, run_id)
+    return folder / (f"run.{tag}.json" if tag else "run.json")
+
+
+def _read_record(folder, generation=None, run_id=None) -> dict:
+    """A job reads only its own submission. Untagged commands have no such record."""
+    if not (generation or run_id):
+        return {}
+    found = _read(_record_path(folder, generation=generation, run_id=run_id))
+    if found.get("generation") != generation or found.get("run_id") != run_id:
+        return {}
+    return found
+
+
+def _new_run_id(folder) -> str:
+    """Fresh record identifier for a run without a view generation."""
+    base = f"{time.strftime('%Y%m%d_%H%M%S')}_{secrets.token_hex(3)}"
+    name, number = base, 1
+    while _record_path(folder, run_id=name).exists():
+        number += 1
+        name = f"{base}_{number}"
+    return name
+
+
 def _write_record(folder, record, entry, active=None) -> bool:
-    """run.json of `folder` holding `record`; `entry`, a command that waits
-    for the jobs of the folder, joins the commands listed there now. The list
-    is read again under its lock, so that a job taking a command off it and
-    this command adding one do not write over each other. Any stale `waiting`
-    field in `record` is ignored so the on-disk list under the lock is always
-    authoritative. When `active` is `(root, generation)`, nothing is written
-    and False is returned if that generation is no longer active."""
-    held = _lock(_waiting_lock(folder), f"the waiting list of {folder}", wait=True)
-    try:
-        if active is not None and not _active_generation(*active):
+    """Write `run.<tag>.json` of `folder` holding `record`, with `run.json`
+    pointing to it; `entry`, a command that waits for the jobs of the folder,
+    joins the commands listed there now. The list is read again under its lock,
+    so that a job taking a command off it and this command adding one do not
+    write over each other. Any stale `waiting` field in `record` is ignored so
+    the on-disk list under the lock is always authoritative. When `active` is
+    `(root, generation)`, nothing is written and False is returned if that
+    generation is no longer active."""
+    with _record_lock(folder, active[0] if active else None):
+        if active is not None and not generation_active(*active):
             return False
-        listed = _read(folder / "run.json").get("waiting", [])
+        previous = _read(folder / "run.json")
+        listed = previous.get("waiting", [])
         payload = {key: value for key, value in record.items() if key != "waiting"}
         if entry is not None:
             payload["waiting"] = listed + [entry] * (entry not in listed)
         elif listed:
             # A run that no command waits for keeps those that wait for the folder.
             payload["waiting"] = listed
-        _write(folder / "run.json", payload)
+        target = _record_path(folder, generation=payload.get("generation"), run_id=payload.get("run_id"))
+        _write(target, payload)
+        if target != folder / "run.json":
+            if payload.get("run_id") and previous.get("run_id") != payload["run_id"]:
+                # An old job may have finished since the command checked its lock.
+                for mark in (folder / "batch").glob("job_*.done"):
+                    mark.unlink(missing_ok=True)
+            _swap(folder / "run.json", target.name)
         return True
-    finally:
-        _close([held])
 
 
 def _commit() -> str:

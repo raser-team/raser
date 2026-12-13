@@ -54,7 +54,7 @@ def _deposits(kwargs):
 def _currents(kwargs):
     from . import laser
 
-    laser.currents(kwargs)
+    laser.currents(chain._of(kwargs, None))
 
 
 SLICES = chain.expand(

@@ -873,3 +873,22 @@ def test_close_field_voltages_keep_distinct_point_views_and_common_names(project
         assert link.is_symlink()
         assert nodes.read(link.resolve())["inputs"]["own"]["drain_bias"] == drain
         assert table[point]["values"]["drain_bias"] == drain
+
+
+def test_a_point_stamps_and_links_the_one_field_it_found_when_another_appears_meanwhile(tmp_path, monkeypatch):
+    """The stamp and the link of a point come from one look at the nodes: a
+    second field that turns up after the first look is not the one recorded."""
+    first, second = tmp_path / "aaaa00000001", tmp_path / "bbbb00000002"
+    looks = iter([first, second, second])
+    monkeypatch.setattr(field, "ready", lambda options, files, iv_only=False: next(looks))
+    linked = []
+    monkeypatch.setattr(field, "_note_code_differs", lambda folder, once=False: None)
+    monkeypatch.setattr(field, "_settings", lambda options, device: {})
+    monkeypatch.setattr(field, "_effective_device", lambda options, device: device)
+    monkeypatch.setattr(field, "_view", lambda settings, device, folder, options=None: linked.append(folder))
+
+    folder, stamped = field.SHARED.snapshot({}, {"device": {}})
+    field.SHARED.view_at({}, {"device": {}}, folder)
+
+    assert (folder, stamped) == (first, first.name)
+    assert linked == [first]

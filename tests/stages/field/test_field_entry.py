@@ -5,11 +5,13 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import sys
 import types
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -719,6 +721,7 @@ def test_empty_workflow_keeps_the_same_error_with_or_without_options(tmp_path: P
         (["-flip"], "-flip"),
         (["--tcad-trapping", "lifetime"], "--tcad-trapping"),
         (["--generation", "g1"], "--generation"),
+        (["--run-id", "r1"], "--run-id"),
         (["--job-dir", "run_0"], "--job-dir"),
         (["--job-index", "0"], "--job-index"),
         (["-cv", "-bias", "0", "-umf"], "-cv, -umf, -bias"),
@@ -738,6 +741,269 @@ def test_field_draw_rejects_solve_import_and_mem_options(
 
     assert str(caught.value) == f"raser field --draw: does not support {expected}"
     assert not (work / "HPK-Si-PiN").exists()
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_queued_field_job_stops_when_another_bias_is_submitted(
+    work: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], legacy: bool
+) -> None:
+    from raser.stages import field
+
+    name = "HPK-Si-PiN"
+    submitted: list[list[str]] = []
+    solved: list[tuple[float, float, float, bool, bool]] = []
+
+    def fake_main(destination: Any, command: Any, mem: Any, is_test: bool = False) -> SimpleNamespace:
+        submitted.append(list(command))
+        return SimpleNamespace(job_id=str(100 + len(submitted)))
+
+    def fake_solve(options: dict[str, Any]) -> None:
+        solved.append(
+            (options["bias"], options["voltage"], options["_files"]["device"]["bias"]["voltage"], options["iv"], options["wf"])
+        )
+
+    monkeypatch.setattr(scheduler, "main", fake_main)
+    monkeypatch.setattr(scheduler, "job_alive", lambda job: True)
+    monkeypatch.setattr(field, "WORKFLOW", replace(field.WORKFLOW, job=fake_solve))
+
+    assert main(["-b", "field", name, "-bias", "100", "-iv"]) == 0
+    folder = work / name / "field" / "runs" / "default"
+    first = (folder / "run.json").resolve()
+    assert main(["-b", "field", name, "-bias", "200", "-wf"]) == 0
+    assert len(submitted) == 2
+    assert json.loads(first.read_text())["options"]["field.voltage"] == 100
+    new_id = json.loads((folder / "run.json").read_text())["run_id"]
+    old = submitted[0].copy()
+    if legacy:
+        start = old.index("--run-id")
+        del old[start : start + 2]
+    capsys.readouterr()
+    assert main(old) == 0
+    assert solved == []
+    assert "the job does nothing" in capsys.readouterr().out
+    assert not (folder / "batch" / "job_0.done").exists()
+    assert workflow._submitted(folder, 0, "job", new_id).is_file()
+    assert main(["status", str(work / name / "field")]) == 0
+    assert "1/1 done" not in capsys.readouterr().out
+
+    assert main(submitted[1]) == 0
+    assert solved == [(200.0, 200.0, 200.0, False, True)]
+    assert (folder / "batch" / "job_0.done").is_file()
+    capsys.readouterr()
+    assert main(["status", str(work / name / "field")]) == 0
+    assert "1/1 done" in capsys.readouterr().out
+
+
+def test_sif_host_queued_field_job_without_submitted_record_skips_an_old_bias(
+    work: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from raser.stages import field
+
+    queue = tmp_path / "submit_queue.txt"
+    solved: list[tuple[float, float]] = []
+
+    def fake_main(destination: Any, command: Any, mem: Any, is_test: bool = False) -> SimpleNamespace:
+        existing = queue.read_text() if queue.exists() else ""
+        queue.write_text(existing + shlex.join(["raser", *command]) + "\n")
+        return SimpleNamespace(job_id=None)
+
+    def fake_solve(options: dict[str, Any]) -> None:
+        solved.append((float(options["voltage"]), float(options["_files"]["device"]["bias"]["voltage"])))
+
+    monkeypatch.setenv("RASER_SUBMIT_QUEUE", str(queue))
+    monkeypatch.setattr(scheduler, "main", fake_main)
+    monkeypatch.setattr(field, "WORKFLOW", replace(field.WORKFLOW, job=fake_solve))
+
+    assert main(["-b", "field", DEVICE, "-bias", "100"]) == 0
+    folder = work / DEVICE / "field" / "runs" / "default"
+    assert list((folder / "batch").glob("*.submitted")) == []
+
+    # Simulate the first job taking its job lock right after the second run checks _running_jobs.
+    real_running = workflow._running_jobs
+    seen: list[Path] = []
+    held: list[Any] = []
+
+    def running_then_lock(path: Path) -> list[int]:
+        seen.append(path)
+        result = real_running(path)
+        if len(seen) == 1:
+            record = json.loads((folder / "run.json").read_text())
+            tag = record.get("generation") or record.get("run_id")
+            lock_name = f"job_0.{tag.lstrip('.')}.lock" if tag else "job_0.lock"
+            held.append(workflow._lock(folder / "batch" / lock_name, "job 0"))
+        return result
+
+    monkeypatch.setattr(workflow, "_running_jobs", running_then_lock)
+    try:
+        assert main(["-b", "field", DEVICE, "-bias", "200"]) == 0
+    finally:
+        for handle in held:
+            if handle is not None:
+                handle.close()
+
+    assert list((folder / "batch").glob("*.submitted")) == []
+    old, new = queue.read_text().splitlines()
+    assert main(shlex.split(old)[1:]) == 0
+    assert solved == []
+    assert not workflow._done(folder, 0).exists()
+    assert main(shlex.split(new)[1:]) == 0
+    assert solved == [(200.0, 200.0)]
+    assert workflow._done(folder, 0).is_file()
+
+
+def test_concurrent_field_jobs_of_different_runs_do_not_collide_on_job_lock(
+    work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from raser.stages import field
+
+    submitted: list[list[str]] = []
+    solved: list[float] = []
+
+    def fake_main(destination: Any, command: Any, mem: Any, is_test: bool = False) -> SimpleNamespace:
+        submitted.append(list(command))
+        return SimpleNamespace(job_id=str(100 + len(submitted)))
+
+    monkeypatch.setattr(scheduler, "main", fake_main)
+    assert main(["-b", "field", DEVICE, "-bias", "100"]) == 0
+
+    def solve_second(options: dict[str, Any]) -> None:
+        solved.append(float(options["voltage"]))
+
+    def solve_first(options: dict[str, Any]) -> None:
+        solved.append(float(options["voltage"]))
+        # The new command checked for running jobs just before the first job started.
+        monkeypatch.setattr(workflow, "_running_jobs", lambda path: [])
+        assert main(["-b", "field", DEVICE, "-bias", "200"]) == 0
+        # While job 1 still holds its lock, job 2 runs concurrently without Running collision.
+        monkeypatch.setattr(field, "WORKFLOW", replace(field.WORKFLOW, job=solve_second))
+        assert main(submitted[1]) == 0
+
+    monkeypatch.setattr(field, "WORKFLOW", replace(field.WORKFLOW, job=solve_first))
+    assert main(submitted[0]) == 0
+    assert solved == [100.0, 200.0]
+
+
+def test_field_job_finishing_before_record_switch_cannot_complete_the_next_bias(
+    work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from raser.lifecycle import status
+    from raser.stages import field
+
+    name = "HPK-Si-PiN"
+    folder = work / name / "field" / "runs" / "default"
+    submitted: list[list[str]] = []
+    solved: list[float] = []
+
+    def submit(destination, command, mem, is_test=False):
+        submitted.append(list(command))
+        return SimpleNamespace(job_id=str(100 + len(submitted)))
+
+    monkeypatch.setattr(scheduler, "main", submit)
+    monkeypatch.setattr(scheduler, "job_alive", lambda job: True)
+    monkeypatch.setattr(field, "WORKFLOW", replace(field.WORKFLOW, job=lambda opts: solved.append(opts["voltage"])))
+    assert main(["-b", "field", name, "-bias", "100", "-iv"]) == 0
+    write_record = workflow._write_record
+    touch = Path.touch
+    protected: list[float] = []
+
+    def touch_while_current(path: Path, *args: Any, **kwargs: Any) -> None:
+        if path == workflow._done(folder, 0):
+            # A switch cannot enter between the final identity check and this write.
+            try:
+                handle = workflow._lock(workflow._waiting_lock(folder), "switch")
+            except workflow.Running:
+                protected.append(solved[-1])
+            else:
+                if handle is not None:
+                    handle.close()
+        touch(path, *args, **kwargs)
+
+    def finish_first(*args: Any, **kwargs: Any) -> bool:
+        # The second command has checked the job locks, but run.json still belongs to the first.
+        assert main(submitted[0]) == 0
+        assert workflow._done(folder, 0).is_file()
+        return write_record(*args, **kwargs)
+
+    monkeypatch.setattr(Path, "touch", touch_while_current)
+    monkeypatch.setattr(workflow, "_write_record", finish_first)
+    assert main(["-b", "field", name, "-bias", "200", "-wf"]) == 0
+    current = json.loads((folder / "run.json").read_text())
+    assert len(submitted) == 2 and solved == [100.0]
+    assert current["options"]["field.voltage"] == 200
+    assert workflow._submitted(folder, 0, "job", current["run_id"]).is_file()
+    states = status.folder_states(field.WORKFLOW, folder, current)["job"]
+    assert (states["done"], states["submitted"]) == ([], [0])
+    assert not workflow._done(folder, 0).exists()
+    assert main(submitted[1]) == 0
+    assert solved == [100.0, 200.0]
+    assert protected == solved
+    assert status.folder_states(field.WORKFLOW, folder, current)["job"]["done"] == [0]
+
+
+@pytest.mark.parametrize("when", ["solving", "resuming", "removing"])
+def test_superseded_sliceless_field_job_leaves_the_new_waiting_list_alone(
+    work: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], when: str
+) -> None:
+    from raser.stages import field
+
+    submitted: list[list[str]] = []
+    started_again: list[list[str]] = []
+
+    def fake_main(destination: Any, command: Any, mem: Any, is_test: bool = False) -> SimpleNamespace:
+        submitted.append(list(command))
+        return SimpleNamespace(job_id=str(200 + len(submitted)))
+
+    def fake_run_again(words, *_args, **_kwargs) -> bool:
+        started_again.append(list(words))
+        if when == "removing":
+            switch_bias()
+        return True
+
+    monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
+    monkeypatch.setattr(scheduler, "main", fake_main)
+    monkeypatch.setattr(workflow, "_run_again", fake_run_again)
+    assert main(["-b", "field", DEVICE, "-bias", "100"]) == 0
+    folder = work / DEVICE / "field" / "runs" / "default"
+    waiter = {"command": ["signal", DEVICE], "cwd": str(work), "seed_folder": "seed_1", "generation": ".seed_1.A"}
+
+    def switch_bias() -> None:
+        monkeypatch.setattr(workflow, "_running_jobs", lambda path: [])
+        assert main(["-b", "field", DEVICE, "-bias", "200"]) == 0
+        run_b_path = (folder / "run.json").resolve()
+        run_b = json.loads(run_b_path.read_text())
+        run_b["waiting"] = [waiter]
+        run_b_path.write_text(json.dumps(run_b))
+
+    if when == "removing":
+        # The same command still needs to wait on the new bias while its first resume returns.
+        workflow._write_record(folder, json.loads((folder / "run.json").read_text()), waiter)
+
+    def solve_first(options: dict[str, Any]) -> None:
+        assert options["voltage"] == 100
+        if when == "solving":
+            switch_bias()
+
+    start_again = workflow._start_again
+
+    def resume(*args: Any, **kwargs: Any) -> None:
+        if when == "resuming":
+            switch_bias()
+        start_again(*args, **kwargs)
+
+    monkeypatch.setattr(workflow, "_start_again", resume)
+    monkeypatch.setattr(field, "WORKFLOW", replace(field.WORKFLOW, job=solve_first))
+    capsys.readouterr()
+    assert main(submitted[0]) == 0
+    out = capsys.readouterr().out
+    assert "is no longer the run there" in out
+    if when == "removing":
+        assert started_again == [["signal", DEVICE, "--seed-folder", "seed_1", "--generation", ".seed_1.A"]]
+    else:
+        assert started_again == []
+    current = json.loads((folder / "run.json").read_text())
+    assert current["waiting"] == [waiter]
+    assert workflow._submitted(folder, 0, "job", current["run_id"]).is_file()
+    assert not (folder / "batch" / "job_0.done").exists()
 
 
 @pytest.mark.parametrize("threads", [1, 8, 16])

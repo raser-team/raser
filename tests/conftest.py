@@ -83,6 +83,7 @@ def fields_ready(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempP
     node = tmp_path_factory.mktemp("field") / "field" / "nodes" / "aaaaaaaaaaaa"
     node.mkdir(parents=True)
     monkeypatch.setattr(field.SHARED, "ready", lambda options, files: node)
+    monkeypatch.setattr(field.SHARED, "snapshot_of", None)
 
 
 @pytest.fixture

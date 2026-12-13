@@ -76,7 +76,7 @@ warning: <锁文件> cannot be locked here (No locks available): nothing keeps a
 
 传入 `-b`（`--batch`）时，主命令把每个待运行作业写成可执行脚本 `<command_name>.job`（权限 `0o755`），交给 `RASER_SCHEDULER` 指定的集群调度器提交；省略 `-s` 时提交作业 `0`。`-b` 写在子命令前作全局选项时可连写为 `-b`、`-bb`、`-bbb` 等，内存档位取 $\max(\text{-mem},\, \text{全局 } \texttt{b} \text{ 的个数})$，实际向调度器申请 $8000 \times \text{档位}\ \text{MB}$ 内存。顶层 `-t`（`--test`）在与 `-b` 同时给出时生效（`-b` 写在子命令前作全局选项或写在子命令后都算），只检查并预览提交信息，不写脚本也不提交；不带 `-b` 单独给出时报错退出。
 
-作业脚本与提交文件放在 `<实验>/jobs/`，路径解析见 [公共基础设施（`supports`）](../supports/README.md)。脚本开头先清除登录节点的 X11 环境变量、导出 `RASER_CLUSTER_JOB=1`，并把规划时的命令所在目录 `RASER_CALL_PATH` 和工作区根目录 `RASER_WORK_PATH` 导出成绝对路径（宿主机稍后在别处执行时两者可能都未设置），再从容器绑定变量中滤掉 X11 挂载项。从源码树运行时，脚本先 `cd` 到仓库根目录，再激活 `env/setup_cvmfs.sh <路线名>`（未设 `RASER_ENV_ROUTE` 时执行 `env/setup.sh`）；以 Python 包安装运行时，脚本 `cd` 到提交时的当前工作目录，沿用调度器环境。
+作业脚本与提交文件放在 `<实验>/jobs/`，路径解析见 [公共基础设施（`supports`）](../supports/README.md)。脚本开头先清除登录节点的 X11 环境变量、导出 `RASER_CLUSTER_JOB=1`，并把规划时的命令所在目录 `RASER_CALL_PATH` 和工作区根目录 `RASER_WORK_PATH` 导出成绝对路径，设了 `RASER_PROJECT_PATH` 或 `RASER_COMPONENT_PATH` 时也把它们按命令所在目录化成绝对路径一并导出（宿主机稍后在别处执行时可能未设或仍持有相对值），再从容器绑定变量中滤掉 X11 挂载项。从源码树运行时，脚本先 `cd` 到仓库根目录，再激活 `env/setup_cvmfs.sh <路线名>`（未设 `RASER_ENV_ROUTE` 时执行 `env/setup.sh`）；以 Python 包安装运行时，脚本 `cd` 到提交时的当前工作目录，沿用调度器环境。
 
 以申请两档内存（`16000 MB`）提交两个作业为例：
 
@@ -126,17 +126,17 @@ the jobs go to the queue the host submits: a job that waits for others is not st
 
 ### 提交记录与集群自动续跑
 
-直接向调度器提交、并从调度器标准输出中匹配到 `submitted to cluster (\d+)` 后，主命令为这个作业的每个环节原子写出一份提交记录 `batch/<环节>_<作业号>.<代>.submitted`，名字里带这次运行的那一代；内容是集群作业号、提交时间和这一代。没有视图代的运行（如为别的实验补算的场）名字里没有代，为 `batch/<环节>_<作业号>.submitted`，内容里的代记 `null`：
+直接向调度器提交、并从调度器标准输出中匹配到 `submitted to cluster (\d+)` 后，主命令为这个作业的每个环节原子写出一份提交记录 `batch/<环节>_<作业号>.<代>.submitted`，名字里带这次运行的那一代；内容是集群作业号、提交时间和这一代。没有视图代的运行（如 `raser field` 或为别的实验补算的场）分配独立的运行标识 `run_id`，记录为 `batch/<环节>_<作业号>.<run_id>.submitted`，内容里 `"generation"` 为 `null` 并附加 `"run_id"`：
 
 ```json
 {"job": "123456", "time": "2026-11-22 04:30:00", "generation": ".seed_1.20261122_043000_3fa2c1"}
 ```
 
-作业跑完对应环节后，删除自己那一代名下的提交记录。同一种子标签的新命令接过运行目录后，写的是名字带新代号的记录，旧代作业删不到；旧代的记录由直接向集群提交的切代命令清掉，本地执行和 `RASER_SUBMIT_QUEUE` 排队不经过这一步。
+不同提交按代号或运行标识写入各自的 `run.<代>.json` 或 `run.<run_id>.json`（`<代>` 去掉前导 `.`），再原子切换软链接 `run.json` 指过去；已有作业通过 `--generation` 或 `--run-id` 读取属于自己那一次提交的记录，保证**作业读取的内容不被另一次提交改写**（即使在 `RASER_SUBMIT_QUEUE` 宿主机队列无 `.submitted`、仅改 `analysis` 标志、或在检查与写入之间切换配置的并发窗口下亦如此）。同一次运行内允许原地更新可变控制字段：无代运行若未过期且作业读取的内容未变，沿用同一 `run_id` 原地更新 `run.<run_id>.json`（如作业数或 `waiting` 列表）；集群自动续跑沿用同一代更新 `run.<代>.json`；`_start_again` 也在锁内原地更新当前记录的 `waiting` 列表。作业跑完对应环节后，只删除自己那一代/`run_id` 名下的提交记录；同一种子标签的新命令接过运行目录或切换 `run_id` 后，写的是名字带新代号/新 `run_id` 的记录，旧作业删不到；旧记录由直接向集群提交的切代命令清掉，本地执行和 `RASER_SUBMIT_QUEUE` 排队不经过这一步。
 
 集群作业脚本导出了 `RASER_CLUSTER_JOB=1`。集群作业在本次执行中新算完了至少一个所请求的环节时，退出前按顺序自动重新拉起等待它的命令：
 
-1. **外部等待命令**：例如实验在 `-b` 模式下触发了还没有的器件场求解（见 [场求解环节（`stages/field`）](../stages/field.md)），这个实验的命令和工作目录记为等待场作业的命令。命令所在的 project（`RASER_PROJECT_PATH`）也一并记下。场作业跑完后在原工作目录、原 project 下重启该命令，不沿用场作业自己的 project；记下时没有 project 的，重启时环境里也没有。退出码为 `0` 后把它从等待列表中移除。递归深度上限为 `8` 层。等待列表写在场的 `run.json` 里；命令往列表里添加、场作业从列表里移除，都先拿场文件夹旁的一把锁（拿不到就等），在锁里重读列表再写回，两边不会互相覆盖；场重跑时这次没有命令要等的，原有的等待列表照留。`run.json` 和 `config.json` 都先写进同目录的临时文件，再整体替换原文件，同时读它的命令或作业看到的是旧文件或新文件，读不到写了一半的。
+1. **外部等待命令**：例如实验在 `-b` 模式下触发了还没有的器件场求解（见 [场求解环节（`stages/field`）](../stages/field.md)），这个实验的命令和工作目录记为等待场作业的命令。命令所在的 project（`RASER_PROJECT_PATH`）、命令所在目录（`RASER_CALL_PATH`）、工作区根目录（`RASER_WORK_PATH`）与组件搜索路径（`RASER_COMPONENT_PATH`）也一并记下。场作业跑完后在原工作目录、原 project 与原工作区环境下重启该命令，不沿用场作业自己的 project、调用目录、工作区或组件路径；记下时没有 project 或组件路径的，重启时环境里也没有。退出码为 `0` 后把它从等待列表中移除。递归深度上限为 `8` 层。等待列表写在 `run.json` 所指的场运行记录里；命令往列表里添加、场作业从列表里移除，都先拿场文件夹旁的一把锁（拿不到就等），在锁里经 `run.json` 软链接定位实际目标文件重读列表再写回，两边不会互相覆盖；场重跑时这次没有命令要等的，原有的等待列表照留。`run.<代>.json`/`run.<run_id>.json`、`run.json` 软链接和 `config.json` 都先写进同目录的临时文件，再整体替换原文件或原链接，同时读它的命令或作业看到的是旧记录或新记录，读不到写了一半的，新写入也绝不改写旧代或旧 `run_id` 的独立记录文件。
 2. **本实验命令**：`-b` 直接提交时，主命令记下原命令和工作目录。用于跨扫描点共用的上游节点算完后，自动提交等待它的下游扫描点。命令在记录的工作目录、作业自己的 project 下重启。递归深度上限等于链上环节的个数。
 
 每次自动拉起前打印 `starting the command again: raser <命令>`，并把子进程环境变量 `RASER_RESUBMIT_DEPTH` 加 `1`。为应对同时结束的另一作业还占着锁，每次拉起最多尝试 `4` 次，相邻两次之间等待 `30 s`。自动拉起运行在集群节点上，`RASER_CLUSTER_JOB=1` 仍有效，因此已有提交记录的作业直接跳过，只提交此前没提交过的作业。
@@ -292,27 +292,28 @@ not starting raser ...: 8 starts deep
      - 为其他值时抛 `ValueError(f"Unknown scheduler: {scheduler}")`。
 3. **生成工作节点脚本（`scheduler.worker_script`）**：
    - 写出 `#!/bin/bash` 后先记录 `raser_x11_sources`（`/tmp/.X11-unix`、`/tmp/.X11-unix/`、`$HOME/.Xauthority`、`${XDG_RUNTIME_DIR:-}`、`${XAUTHORITY:-}`、`${APPTAINERENV_XAUTHORITY:-}`、`${SINGULARITYENV_XAUTHORITY:-}`）；
-   - 执行 `unset` 清除 `_WORKER_UNSET` 中的 `7` 个变量，再执行 `export RASER_CLUSTER_JOB=1`，并导出 `RASER_CALL_PATH=<calling_folder() 的绝对路径>` 与 `RASER_WORK_PATH=<work_root() 的绝对路径>`；
+   - 执行 `unset` 清除 `_WORKER_UNSET` 中的 `7` 个变量，再执行 `export RASER_CLUSTER_JOB=1`，并导出 `RASER_CALL_PATH=<calling_folder() 的绝对路径>` 与 `RASER_WORK_PATH=<work_root() 的绝对路径>`；若当前环境设了非空的 `RASER_PROJECT_PATH` 或 `RASER_COMPONENT_PATH`，也分别把 `project_root().absolute()` 与 `resolved_component_path_env(...)` 的绝对路径一并导出；
    - 遍历 `_WORKER_BIND_VARIABLES` 中的 `7` 个变量，对非空变量按 `,` 拆分，滤掉源路径 `${raser_bind%%:*}` 命中 `raser_x11_sources` 的项后重新导出；
    - `REPO_ROOT is not None`（源码树）时，先 `cd <REPO_ROOT> || exit 1`，再按 `RASER_ENV_ROUTE` 非空与否执行 `. env/setup_cvmfs.sh <route> || exit $?` 或 `. env/setup.sh || exit $?`；无论是否为源码树，执行命令前均切回提交时的当前工作目录 `cd <os.getcwd()> || exit 1`；
-   - 末尾在提交目录原样执行 `shlex.join(worker_command)`（在 `conda` 路由与包安装下即在该目录运行；SIF 路由 `ubuntu`/`el9` 下 `raser` 经 `raser-exec` 进容器，命令仍在源码树根目录运行）。
+   - 末尾在提交目录原样执行 `shlex.join(worker_command)`（在 `conda` 路由、SIF 路由 `ubuntu`/`el9` 与包安装下均在该目录运行；SIF 路由下 `raser-exec` 在容器内激活环境后切回调用目录）。
 4. **落盘与提交（`scheduler.main`、`gen_job`、`submit_job`）**：
    - `is_test=True` 时只把脚本、可选 `.sub` 正文与提交命令打印到标准输出并返回 `plan`；
    - `is_test=False` 时由 `gen_job` 创建父目录、以 UTF-8 写出 `<command_name>.job`（末尾附换行）并设权限 `0o755`；有 `submit_file` 时以 UTF-8 写出 `.sub`；
-   - `submit_job` 检查 `RASER_SUBMIT_QUEUE`：非空时以追加模式写入 `shlex.join(plan.submit_command) + "\n"` 并返回 `None`；未设时调用 `subprocess.run(plan.submit_command, shell=False, check=True, capture_output=True, text=True)`，原样打印 `result.stdout`，用 `submitted to cluster (\d+)` 提取作业号（未匹配时为 `None`），经 `replace(plan, job_id=...)` 返回。
-5. **原子写提交记录（`workflow._note_submitted`）**：`job is None` 时直接返回。否则拼出 JSON 行 `{"job": <job>, "time": "<YYYY-MM-DD HH:MM:SS>", "generation": <代或 null>}\n`，记录名由 `_submitted(<运行目录>, <作业号>, <环节>, <代>)` 给出（见上文；代是 `points/` 下那一代视图的目录名，只占路径的一段。由于 `--seed` 限定在 $[0, 2^{63}-1]$ 内、`seed_<种子>` 至多 `24` 字节，代目录名 `.seed_<种子>.<时间>_<6位十六进制>` 约 `48` 字节、无 `--seed` 时间标签约 `45` 字节，组合 `<环节>_<作业号>.<代>.submitted` 及其同目录临时文件名 `<记录名>.<pid>.part` 均远低于常见文件系统的 `NAME_MAX = 255` 字节上限，不会因种子过长触发 `ENAMETOOLONG`）；先写同目录临时文件 `<记录名>.<pid>.part`，再经 `os.replace(part, path)` 整体换上（同名旧记录被新记录替换）。
+   - `submit_job` 检查 `RASER_SUBMIT_QUEUE`：非空时按 `calling_folder() / Path(queue).expanduser()` 解析队列路径（相对路径写在命令所在目录，不随 `cd` 落进实验目录），以追加模式写入 `shlex.join(plan.submit_command) + "\n"` 并返回 `None`；未设时调用 `subprocess.run(plan.submit_command, shell=False, check=True, capture_output=True, text=True)`，原样打印 `result.stdout`，用 `submitted to cluster (\d+)` 提取作业号（未匹配时为 `None`），经 `replace(plan, job_id=...)` 返回。
+5. **原子写提交记录（`workflow._note_submitted`）**：`job is None` 时直接返回。否则拼出 JSON 行 `{"job": <job>, "time": "<YYYY-MM-DD HH:MM:SS>", "generation": <代或 null>}`（无视图代时附带 `"run_id"`）加换行，记录名由 `_submitted(<运行目录>, <作业号>, <环节>, <代或 run_id>)` 给出（见上文；代是 `points/` 下那一代视图的目录名，只占路径的一段。由于 `--seed` 限定在 $[0, 2^{63}-1]$ 内、`seed_<种子>` 至多 `24` 字节，代目录名 `.seed_<种子>.<时间>_<6位十六进制>` 约 `48` 字节、无 `--seed` 时间标签约 `45` 字节，组合 `<环节>_<作业号>.<代>.submitted` 及其同目录临时文件名 `<记录名>.<pid>.part` 均远低于常见文件系统的 `NAME_MAX = 255` 字节上限，不会因种子过长触发 `ENAMETOOLONG`）；先写同目录临时文件 `<记录名>.<pid>.part`，再经 `os.replace(part, path)` 整体换上（同名旧记录被新记录替换）。
 6. **查询集群作业存活（`scheduler.job_alive`）**：按 `RASER_SCHEDULER`（默认 `"hep_sub"`）选 `["hep_q", "-u", getpass.getuser()]` 或 `["condor_q", str(job_id), "-af", "ClusterId"]`，以 `timeout=120` 执行子进程。抛出 `OSError`、`subprocess.TimeoutExpired` 或返回码非 `0` 时返回 `None`；否则收集所有首词以数字开头的输出行中 `words[0].split(".")[0]` 构成集合 `held`，返回 `str(job_id) in held`。
 
 ### 单作业执行与集群自动续跑
 
-1. **执行各环节**：单个作业进程进入 `workflow._run_job` 后，按依赖顺序运行本次请求的环节，跳过已算完的。
-2. **收尾**：打印 `f"{JOB_ENDED}: {','.join(wanted)}"`；删除本作业这一代名下已算完环节的提交记录；重读 `run.json`，用 `_of_generation` 核对作业仍属于这一代，不属于时打印 `<运行目录>: <代> is no longer the run there (<代> is): the job starts no command` 并返回；属于时调用 `_start_again(..., progress=<本次是否新算完了所请求的环节>)`，续跑命令带 `--seed-folder <种子标签>` 与 `--generation <代>`；在集群上且有代时，再按运行记录发布：不要求发布的只写这一代的视图，有分析的调用分析，否则调用 `publish_latest`。
+1. 作业进入 `workflow._run_job` 后，按 `--generation` 或 `--run-id` 取得作业锁 `batch/job_<作业号>.<标识>.lock`（无标识时为 `batch/job_<作业号>.lock`）。程序核对作业携带的标识、本次提交的 `run.<标识>.json` 和当前 `run.json`。缺少标识、记录缺失或三者不一致时，作业直接退出，即使旧记录仍在也不执行。通过检查的作业按依赖顺序执行请求的环节，跳过已经完成的环节。
+2. 分片作业结束时打印 `f"{JOB_ENDED}: {','.join(wanted)}"`。作业只删除自己这一代或 `run_id` 名下已完成环节的提交记录。程序取得运行目录旁的等待列表锁，有视图代时再取得视图锁。在锁内重读 `run.json`，核对运行标识和作业号，全部环节完成且作业仍有效时才写入 `job_<作业号>.done`。无视图代的命令切换 `run_id` 时，在同一把等待列表锁内清除旧的整作业完成标记，再切换 `run.json`。这样，旧作业在切换前写入的标记会被清除，切换后结束的旧作业也无法写入标记。
+   已被接管的作业打印 `<运行目录>: <标识> is no longer the run there (<标识> is): the job starts no command` 后退出。仍然有效的作业释放锁后调用 `_start_again(..., progress=<本次是否新算完了所请求的环节>)`，续跑命令带 `--seed-folder <种子标签>` 与 `--generation <代>`。在集群上且有代时，程序再按运行记录发布。不要求发布的只写这一代的视图，有分析的调用分析，否则调用 `publish_latest`。
 3. **集群自动续跑（`_start_again` 与 `_run_again`）**：
    - 未设 `RASER_CLUSTER_JOB` 或 `progress` 为假时直接返回；
-   - 读当前递归深度 `depth = int(os.environ.get("RASER_RESUBMIT_DEPTH", "0"))`；
-   - **外部等待命令**：逐条读出等待列表的命令词：`depth >= 8` 时打印 `not starting raser <words>: <depth> starts deep`；否则调用 `_run_again(words, entry["cwd"], depth, entry.get("project"))`，返回 `True` 后把该条目从等待列表移除；
+   - 程序读取当前递归深度 `depth = int(os.environ.get("RASER_RESUBMIT_DEPTH", "0"))`。读取等待列表和移除等待项时，程序再次核对运行标识。标识已经变化时，旧作业停止处理，保留新运行的等待列表。
+   - **外部等待命令**：逐条读出等待列表的命令词：`depth >= 8` 时打印 `not starting raser <words>: <depth> starts deep`；否则把等待条目里记录的 `RASER_CALL_PATH`、`RASER_WORK_PATH` 与 `RASER_COMPONENT_PATH`（若记录有对应字段）连同 `entry.get("project")` 一起作为位置参数传给 `_run_again(words, entry["cwd"], depth, entry.get("project"), overrides)`，返回 `True` 后把该条目从等待列表移除；
    - **本实验命令**：记有原命令时，先检查 `depth >= <链上环节的个数>`，满足时打印 `not starting the command again: <depth> starts deep, as many as the slices of the chain` 并返回；否则调用 `_run_again(<原命令词>, <原工作目录>, depth, <当前 RASER_PROJECT_PATH>)`；
-   - `_run_again(words, cwd, depth, project)` 打印 `starting the command again: raser <words>`，在子进程环境中把 `RASER_RESUBMIT_DEPTH` 置为 `str(depth + 1)`，`project` 非空时把 `RASER_PROJECT_PATH` 置为它，为空时从环境中去掉 `RASER_PROJECT_PATH`，循环 `attempt` $\in \{0, 1, 2, 3\}$：非首次尝试前 `time.sleep(30)`，以 `cwd` 启动 `raser` 子进程（`check=False`），返回码为 `0` 立即返回 `True`；`4` 次全非零则打印 `the command did not start again in 4 tries: give it again when the jobs it waits for are done` 并返回 `False`。
+   - `_run_again(words, cwd, depth, project, env_overrides=None)` 打印 `starting the command again: raser <words>`，在子进程环境中把 `RASER_RESUBMIT_DEPTH` 置为 `str(depth + 1)`，`project` 非空时把 `RASER_PROJECT_PATH` 置为它，为空时从环境中去掉 `RASER_PROJECT_PATH`，对 `env_overrides` 中的键非空时设为该值、为空时从环境中去掉，循环 `attempt` $\in \{0, 1, 2, 3\}$：非首次尝试前 `time.sleep(30)`，以 `cwd` 启动 `raser` 子进程（`check=False`），返回码为 `0` 立即返回 `True`；`4` 次全非零则打印 `the command did not start again in 4 tries: give it again when the jobs it waits for are done` 并返回 `False`。
 
 ## 软件实现
 
@@ -356,18 +357,18 @@ not starting raser ...: 8 starts deep
 | `RASER_SCHEDULER` | `"hep_sub"` | 无 | 集群调度器后端：`"hep_sub"`（调用 `hep_sub`/`hep_q`）或 `"condor"`（调用 `condor_submit`/`condor_q`） |
 | `RASER_CONDOR_JOB_FLAVOUR` | `"workday"` | 无 | 只在 `RASER_SCHEDULER=condor` 时生效，写入 `.sub` 的 `+JobFlavour`；允许值为 `"espresso"`、`"microcentury"`、`"longlunch"`、`"workday"`、`"tomorrow"`、`"testmatch"`、`"nextweek"` |
 | `RASER_ENV_ROUTE` | 未设置 | 无 | 只在从源码树提交集群作业时读取：非空（如 `conda`、`ubuntu`、`el9`）则脚本执行 `. env/setup_cvmfs.sh <路线名>`，未设或为空则执行 `. env/setup.sh` |
-| `RASER_SUBMIT_QUEUE` | 未设置 | 无 | 宿主机提交队列文件路径（SIF 路线由 `env/setup.sh` 的 `raser` 封装自动设置）；非空时把提交命令追加写入该文件，由宿主机提交，并跳过原命令的记录 |
+| `RASER_SUBMIT_QUEUE` | 未设置 | 无 | 宿主机提交队列文件路径（SIF 路线由 `env/setup.sh` 的 `raser` 封装自动设置）；相对路径按命令所在目录解析；非空时把提交命令追加写入该文件，由宿主机提交，并跳过原命令的记录 |
 | `RASER_CLUSTER_JOB` | 未设置 | 无 | 集群作业脚本自动导出为 `"1"`，表示当前进程在集群工作节点上；开启作业完成后的自动续跑，并跳过已有提交记录的作业；通常由程序自动设置 |
 | `RASER_RESUBMIT_DEPTH` | `"0"` | 层 | 集群自动重新拉起命令的当前递归深度，每拉起一层加 `1`；通常由程序自动设置 |
 
-主命令派发作业时还自动传一个隐藏的内部选项 `--job-index <作业号>`。
+主命令派发作业时还自动传递隐藏的内部选项 `--job-dir <运行目录>`、`--job-index <作业号>`，以及按运行隔离记录时使用的 `--generation <代>` 或 `--run-id <run_id>`。`--job-dir` 使用相对路径时，预演和实际执行都以调用目录为起点解析路径。
 
 ### 读写的文件
 
 - **节点**：作业把各环节的结果写进 `<实验>/nodes/<环节>/<节点号>/`；写到一半的节点带 `.part` 后缀，写完才改成正式的名字。每个节点单独加锁。节点与 `node.json` 见 [片与重跑](slices.md)。
 - **作业日志**：每个作业一份纯文本日志，记录标准输出与标准错误（当前进程模式只含 Python 层的输出与回溯）。作业跑完请求的环节后，末尾打印 `raser: the job ran its slices: <逗号分隔的环节名>`；本地作业失败时由 `jobs.last_line` 读出摘要。
-- **提交记录**：集群直接提交并取得作业号后写出的 JSON，`batch/<环节>_<作业号>.<代>.submitted`（没有代的运行为 `batch/<环节>_<作业号>.submitted`），含 `"job"`（集群作业号）、`"time"`（本地时间，格式 `YYYY-MM-DD HH:MM:SS`）和 `"generation"`（代或 `null`）。写入时先写同目录 `<记录名>.<pid>.part`，再经 `os.replace` 整体换上；因 `--seed` 限定在 $[0, 2^{63}-1]$（见 [实验、扫描点与种子](experiments.md#种子)），提交记录与 `.part` 临时文件名长度均保持在 `NAME_MAX = 255` 字节内。作业算完对应环节后删自己这一代的；持有运行目录锁且直接向集群提交的切代命令删别的代的和旧格式的（未持运行目录锁降级时不删别代记录），本地执行和 `RASER_SUBMIT_QUEUE` 排队不经过这一步；登录节点或 `raser status` 确认该作业已离开集群后删除。
-- **`<实验>/jobs/<command_name>.job`**：`scheduler.gen_job` 写出的 UTF-8 可执行 bash 脚本（权限 `0o755`）。它清理 X11 环境变量与容器绑定、导出 `RASER_CLUSTER_JOB=1`、`RASER_CALL_PATH` 与 `RASER_WORK_PATH`、按源码树或包安装模式切换目录并激活环境，再执行 `raser <作业命令>`。
+- **提交记录**：集群直接提交并取得作业号后写出的 JSON，`batch/<环节>_<作业号>.<代>.submitted`（无视图代的运行为 `batch/<环节>_<作业号>.<run_id>.submitted`，旧版无标识格式为 `batch/<环节>_<作业号>.submitted`），含 `"job"`（集群作业号）、`"time"`（本地时间，格式 `YYYY-MM-DD HH:MM:SS`）和 `"generation"`（代或 `null`，有 `run_id` 时另含 `"run_id"`）。写入时先写同目录 `<记录名>.<pid>.part`，再经 `os.replace` 整体换上；因 `--seed` 限定在 $[0, 2^{63}-1]$（见 [实验、扫描点与种子](experiments.md#种子)），提交记录与 `.part` 临时文件名长度均保持在 `NAME_MAX = 255` 字节内。作业算完对应环节后删自己这一代/`run_id` 的；持有运行目录锁且直接向集群提交的切代命令删别的代/别的 `run_id` 的和旧格式的（未持运行目录锁降级时不删别代记录），本地执行和 `RASER_SUBMIT_QUEUE` 排队不经过这一步；登录节点或 `raser status` 确认该作业已离开集群后删除。
+- **`<实验>/jobs/<command_name>.job`**：`scheduler.gen_job` 写出的 UTF-8 可执行 bash 脚本（权限 `0o755`）。它清理 X11 环境变量与容器绑定、导出 `RASER_CLUSTER_JOB=1`、`RASER_CALL_PATH`、`RASER_WORK_PATH` 及已设置的绝对 `RASER_PROJECT_PATH`/`RASER_COMPONENT_PATH`、按源码树或包安装模式切换目录并激活环境，再执行 `raser <作业命令>`。
 - **`<实验>/jobs/<command_name>.sub`**：只在 `RASER_SCHEDULER=condor` 时由 `scheduler.main` 写出的 UTF-8 HTCondor 提交描述，记录绝对路径的 `executable`、`output`、`error`、`log`，内存请求 `request_memory`（单位 $\text{MB}$）、`getenv = True`、`+JobFlavour` 与 `queue`。
 - **`<实验>/jobs/<command_name>.out`、`.err`（及 `.log`）**：集群作业的标准输出、标准错误及调度器事件日志（纯文本）。`hep_sub` 按 `-o`/`-e` 在 `<jobs目录>` 下写出带集群作业号的 `.out`/`.err`；`condor` 按 `.sub` 写出 `<command_name>.out`、`<command_name>.err` 与调度器日志 `<command_name>.log`。
 - **`RASER_SUBMIT_QUEUE` 指向的队列文件**：`scheduler.submit_job` 追加写入的 UTF-8 文本，每行一条经 `shlex.join` 转义的调度器提交命令，供宿主机 `raser` 封装函数在容器退出后逐行提交。

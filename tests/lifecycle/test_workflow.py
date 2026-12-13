@@ -39,7 +39,11 @@ def started(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
 
     def own_process(workflow, kwargs, words):
         generation = words[words.index("--generation") + 1] if "--generation" in words else None
-        workflow_module._run_job(workflow, {**kwargs, "job_dir": words[-1], "generation": generation})
+        run_id = words[words.index("--run-id") + 1] if "--run-id" in words else None
+        workflow_module._run_job(
+            workflow,
+            {**kwargs, "job_dir": words[-1], "generation": generation, "run_id": run_id},
+        )
 
     monkeypatch.setattr(jobs, "run_indexed_jobs", run_indexed_jobs)
     monkeypatch.setattr(workflow_module, "_own_process", own_process)
@@ -60,6 +64,12 @@ def _kwargs(**given: Any) -> dict[str, Any]:
     kwargs = {"jobs": None, "batch": False, "mem": 1, "seed": 42, "dry_run": False}
     kwargs.update(_entry_command_prefix=("toy",))
     return {**kwargs, **given}
+
+
+def _submitted_run_id(started: list[Any], folder: str) -> str:
+    """Replay the identity sent to the job pool when this folder was submitted."""
+    (tail,) = [tail for _, tail, _, _ in started if tail[-1] == folder]
+    return tail[tail.index("--run-id") + 1]
 
 
 def _experiment_config(
@@ -101,9 +111,10 @@ def test_s_starts_that_many_jobs_of_the_same_command_in_the_seed_folder(
     execute(workflow, _kwargs(det_name="dev", jobs=3))
 
     folder = tmp_path / "toy" / "run" / "runs" / "default" / "seed_42"
-    tail = ["run", "dev", "--fast", "--job-dir", str(folder)]
+    record = json.loads((folder / "run.json").read_text())
+    tail = ["run", "dev", "--fast", "--run-id", record["run_id"], "--job-dir", str(folder)]
     assert started == [(("toy",), tail, [0, 1, 2], False)]
-    assert json.loads((folder / "run.json").read_text())["seed"] == 42
+    assert record["seed"] == 42
 
 
 def test_without_s_the_single_job_runs_in_this_process_without_a_job_index(
@@ -162,7 +173,7 @@ def test_job_seeds_differ_within_a_run_repeat_exactly_and_do_not_overlap_between
         folder = str(tmp_path / "toy" / "runs" / "default" / f"seed_{run_seed}")
         seeded.clear()
         for index in (0, 1):
-            execute(TOY, _kwargs(job_dir=folder, job_index=index))
+            execute(TOY, _kwargs(job_dir=folder, job_index=index, run_id=_submitted_run_id(started, folder)))
         return list(seeded)
 
     first, again, neighbour = seeds_of(42), seeds_of(42), seeds_of(43)
@@ -259,7 +270,7 @@ def test_a_job_receives_the_options_recorded_in_its_seed_folder(
     execute(workflow, _kwargs(gain=9, jobs=2))
 
     folder = str(tmp_path / "toy" / "runs" / "default" / "seed_42")
-    execute(workflow, _kwargs(gain=None, job_dir=folder, job_index=1))
+    execute(workflow, _kwargs(gain=None, job_dir=folder, job_index=1, run_id=_submitted_run_id(started, folder)))
 
     assert received[0]["gain"] == 9
 
@@ -341,7 +352,7 @@ def test_a_job_reads_its_files_from_run_json_and_not_from_disk(
     disk["marker"] = "edited after the run was created"
 
     folder = str(tmp_path / "toy" / "runs" / "default" / "seed_42")
-    execute(workflow, _kwargs(amplifier=None, job_dir=folder, job_index=0))
+    execute(workflow, _kwargs(amplifier=None, job_dir=folder, job_index=0, run_id=_submitted_run_id(started, folder)))
 
     assert received[0]["_files"] == {
         "afe": {"kind": "afe", "selector": "standard", "marker": "first"}
@@ -702,17 +713,16 @@ def test_finished_leaves_out_a_folder_kept_aside_and_takes_any_commit(
     assert _finished(tmp_path / "toy") == [("", 5, ["seed_1:0", "seed_2:0"])]
 
 
-def _point_seeds(seeded: list[int], experiment: Path, **given: Any) -> list[list[int]]:
+def _point_seeds(started: list[Any], seeded: list[int], experiment: Path, **given: Any) -> list[list[int]]:
     """Job seeds of the two points of a gain scan, for job indices 0 and 1."""
     execute(GAIN, _kwargs(gain=None, width=None, jobs=2, **given))
     seeds = []
     for point in ("gain_5", "gain_7"):
         seeded.clear()
+        folder = str(experiment / "runs" / point / "seed_42")
+        run_id = _submitted_run_id(started, folder)
         for index in (0, 1):
-            folder = str(experiment / "runs" / point / "seed_42")
-            execute(
-                GAIN, _kwargs(gain=None, width=None, job_dir=folder, job_index=index)
-            )
+            execute(GAIN, _kwargs(gain=None, width=None, job_dir=folder, job_index=index, run_id=run_id))
         seeds.append(list(seeded))
     return seeds
 
@@ -721,7 +731,7 @@ def test_points_draw_independent_deterministic_job_seeds_and_record_job_seeds(
     started: list[Any], seeded: list[int], tmp_path: Path
 ) -> None:
     _gain_config(tmp_path / "toy", scan={"gain": [5, 7]})
-    five, seven = _point_seeds(seeded, tmp_path / "toy")
+    five, seven = _point_seeds(started, seeded, tmp_path / "toy")
     assert not set(five) & set(seven)
     assert five[0] != five[1]
     assert five == [nodes.job_seed(42, 0, {"gain": 5}), nodes.job_seed(42, 1, {"gain": 5})]
@@ -786,7 +796,9 @@ def test_without_seeds_the_job_of_every_point_runs_in_the_point_folder_at_every_
         str(experiment / "runs" / "x_2"),
     ] * 2
     assert "seed" not in received[0]
-    assert _record(experiment / "runs" / "x_2") == {
+    record = _record(experiment / "runs" / "x_2")
+    assert record["run_id"]
+    assert {k: v for k, v in record.items() if k != "run_id"} == {
         "point": "x_2", "commit": "abc", "options": {"x": 2}, "files": {}, "jobs": 1,
     }
     assert [(name, len(done)) for name, _, done in
@@ -920,8 +932,9 @@ def test_each_of_several_points_runs_in_a_process_of_its_own_and_one_failing_lea
     def own_process(workflow, kwargs, words: list[str]) -> None:
         """What the command `words` does in its process, and how it ends there."""
         commands.append(words)
+        run_id = words[words.index("--run-id") + 1] if "--run-id" in words else None
         try:
-            execute(workflow, _plain(job_dir=words[-1]))
+            execute(workflow, _plain(job_dir=words[-1], run_id=run_id))
         except RuntimeError as error:
             raise workflow_module.subprocess.CalledProcessError(1, words) from error
 
@@ -933,7 +946,14 @@ def test_each_of_several_points_runs_in_a_process_of_its_own_and_one_failing_lea
 
     assert ran == [1, 2, 3]
     assert commands == [
-        ["toy", "--job-dir", str(experiment / "runs" / name)] for name in ("x_1", "x_2", "x_3")
+        [
+            "toy",
+            "--run-id",
+            _record(experiment / "runs" / name)["run_id"],
+            "--job-dir",
+            str(experiment / "runs" / name),
+        ]
+        for name in ("x_1", "x_2", "x_3")
     ]
     assert "1 of 3 points failed" in str(stopped.value)
     assert str(experiment / "runs" / "x_2") in str(stopped.value)
@@ -3219,7 +3239,7 @@ def test_a_command_added_while_a_job_takes_another_off_the_waiting_list_stays_on
     workflow_module._write(folder / "run.json", {"waiting": [done_one]})
     monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
     monkeypatch.delenv("RASER_RESUBMIT_DEPTH", raising=False)
-    monkeypatch.setattr(workflow_module, "_run_again", lambda *args: True)
+    monkeypatch.setattr(workflow_module, "_run_again", lambda *args, **kwargs: True)
 
     # The job has read the list it takes done_one off; the command adds new_one now.
     job_read, command_wrote = threading.Event(), threading.Event()
@@ -3293,7 +3313,7 @@ def test_stale_rerun_record_does_not_revive_drained_waiter_or_drop_new_one(
     old_snapshot = workflow_module._read(folder / "run.json")
 
     monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
-    monkeypatch.setattr(workflow_module, "_run_again", lambda *args: True)
+    monkeypatch.setattr(workflow_module, "_run_again", lambda *args, **kwargs: True)
     workflow_module._start_again(Workflow(name="toy", device=False), old_snapshot, folder, progress=True)
     assert workflow_module._read(folder / "run.json")["waiting"] == []
 
@@ -4275,6 +4295,19 @@ def test_an_analysis_that_puts_no_points_side_by_side_publishes_a_run_of_several
     assert os.readlink(experiment / "points" / "latest") == generation
     assert not os.path.lexists(experiment / "analysis")
 
+    # Updating one point must carry the other point into the new table and links.
+    latest = experiment / "points" / "latest"
+    beta = (latest / "source_beta" / "analysis").resolve(strict=True)
+    updated = {"slice": "analysis", "point": "source_alpha", "jobs": [0, 1]}
+    alpha = nodes.node_dir(experiment, "analysis", nodes.node_of(updated))
+    nodes.finish(nodes.start(alpha, "analysis", updated, {"code": "abc"}))
+    assert workflow_module.link_analysis(experiment, generation, "source_alpha", alpha)
+    rows = json.loads((experiment / "points.json").read_text())
+    for name, node in (("source_alpha", alpha), ("source_beta", beta)):
+        assert (latest / name / "analysis").resolve(strict=True) == node
+        assert rows[name]["nodes"]["analysis"] == node.name
+    assert not os.path.lexists(experiment / "analysis")
+
 
 def test_a_run_whose_points_side_by_side_name_other_analyses_than_its_points_is_not_published(
     started: list[Any], seeded: list[int], disk: dict[str, Any], ran: list[tuple[str, Any]], tmp_path: Path
@@ -4469,3 +4502,360 @@ def test_master_seed_range_rejects_out_of_bounds_and_keeps_submission_record_nam
         name_max = os.pathconf(folder / "batch", "PC_NAME_MAX")
         part_bytes = len(os.fsencode(f"{submitted[0].name}.{os.getpid()}.part"))
         assert part_bytes < min(255, name_max)
+
+
+def test_field_ready_between_stamp_and_write_points_matches_pre_ready_nodes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When a shared field becomes ready after _stamp and before _write_points,
+    the table, physical stage read, node.json upstream stamp, and downstream node ID
+    must all match the pre-ready run."""
+    from raser.core.device.build_device import device_json
+    from raser.stages import chain
+    from raser.stages import field as field_stage
+    from raser.stages.files import field_project
+
+    project = tmp_path / "proj"
+    exp = project / "signal"
+    exp.mkdir(parents=True)
+    device = device_json("HPK-Si-PiN")
+    device["bias"]["voltage"] = 200.0
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(project))
+    monkeypatch.setattr(workflow_module, "_commit", lambda: "abc")
+    monkeypatch.setattr("raser.core.seeding.seed_generators", lambda seed: None)
+
+    field_node = project / "field" / "nodes" / "abcd"
+
+    def make_field_node() -> None:
+        field_node.mkdir(parents=True, exist_ok=True)
+        (field_node / "node.json").write_text(json.dumps({"state": "done"}))
+
+    monkeypatch.setattr(field_stage, "ready", lambda options, files, iv_only=False: field_node if field_node.is_dir() else None)
+    monkeypatch.setattr(field_stage, "stamp", lambda options, files, iv_only=False: "abcd" if field_node.is_dir() else None)
+    monkeypatch.setattr(field_stage, "view", lambda options, files, iv_only=False, folder=None: None)
+
+    used_fields: list[str] = []
+
+    def run_current(options: dict[str, Any]) -> dict[str, Any]:
+        seen = chain._of(options, None)
+        with field_project(seen):
+            fld = field_stage.folder_of(seen)
+        used_fields.append(fld.name)
+        (Path(options["_node_paths"]["current"]) / "used-field").write_text(fld.name)
+        return {}
+
+    field_slice = Slice("field", lambda options: None, shared=field_stage.SHARED, needs=())
+    current_slice = Slice("current", run_current, needs=("field",))
+    flow = Workflow(name="toy", slices=(field_slice, current_slice), device=False, seeds=False)
+
+    # Pre-ready reference downstream node ID and measures
+    make_field_node()
+    ref_record: dict[str, Any] = {
+        "point": "default",
+        "view": "default",
+        "commit": "abc",
+        "options": {"field.mode": "full"},
+        "files": {"device": device},
+        "held_in": {"field": "default", "current": "default"},
+        "slices": {
+            "field": {"options": {"field.mode": "full"}, "files": {"device": device}},
+            "current": {"options": {"field.mode": "full"}, "files": {"device": device}},
+        },
+    }
+    workflow_module._stamp(flow, ref_record, ref_record["options"], ref_record["files"])
+    expected_inputs, expected_node = workflow_module.job_nodes(flow, ref_record, 0)["current"]
+    expected_measure = workflow_module.measured_thing(flow, expected_inputs)
+    shutil.rmtree(field_node)
+
+    with workflow_module.views_lock(exp):
+        generation = workflow_module._new_generation(exp, "run")
+    folder = workflow_module.run_folder(exp, "default")
+    record: dict[str, Any] = {
+        "point": "default",
+        "view": "default",
+        "generation": generation,
+        "publish": True,
+        "commit": "abc",
+        "options": {"field.mode": "full"},
+        "files": {"device": device},
+        "held_in": {"field": "default", "current": "default"},
+        "slices": {
+            "field": {"options": {"field.mode": "full"}, "files": {"device": device}},
+            "current": {"options": {"field.mode": "full"}, "files": {"device": device}},
+        },
+    }
+    workflow_module._stamp(flow, record, record["options"], record["files"])
+    make_field_node()
+
+    todo: list[tuple[Any, ...]] = [
+        (folder, [0], False, record, [], [], "field,current", ([field_slice], record["options"], record["files"]))
+    ]
+    kwargs: dict[str, Any] = {"batch": True, "mem": 1, "_argv": [], "_entry_command_prefix": ("signal",)}
+    monkeypatch.setattr(
+        workflow_module,
+        "_start",
+        lambda _f, _kw, _folder, _left, alone: workflow_module._run_job(
+            _f, {"job_dir": str(_folder), "job_index": 0, "job_slices": _kw["job_slices"], "generation": generation}
+        ),
+    )
+    workflow_module._write_points(flow, kwargs, exp, [], ["default"], todo, generation)
+    assert workflow_module._run_points(flow, kwargs, todo, "", set()) == []
+    assert workflow_module.publish_latest(exp, generation, analysed=False, pieces=flow.slices)
+
+    row = workflow_module._table(exp)["default"]
+    current_dir = nodes.node_dir(exp, "current", row["nodes"]["current"][0])
+    assert row["nodes"]["field"] == "abcd"
+    assert used_fields == ["abcd"]
+    assert (current_dir / "used-field").read_text() == "abcd"
+    assert nodes.read(current_dir)["inputs"]["upstream"]["field"] == "abcd"
+    assert row["nodes"]["current"] == [expected_node]
+    assert row["measures"]["current"] == expected_measure
+    assert (exp / "points" / "latest" / "default" / "field").resolve() == field_node
+    assert (exp / "points" / "latest" / "default" / "current" / "0").resolve() == current_dir
+
+
+def test_field_ready_after_table_write_uses_same_snapshot_and_waits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When a shared field becomes ready after the command's readiness snapshot
+    (and after _write_points), _run_points keeps the point waiting instead of
+    starting a job with an empty field fingerprint."""
+    project = tmp_path / "proj"
+    exp = project / "signal"
+    exp.mkdir(parents=True)
+    field_node = project / "field" / "nodes" / "abcd"
+    ran_current: list[str] = []
+
+    shared = Shared(
+        ready=lambda options, files: field_node if field_node.is_dir() else None,
+        start=lambda kwargs, options, files: None,
+        stamp=lambda options, files: "abcd" if field_node.is_dir() else None,
+    )
+    def run_current(options: dict[str, Any]) -> None:
+        ran_current.append("ran")
+
+    field_slice = Slice("field", lambda options: None, shared=shared, needs=())
+    current_slice = Slice("current", run_current, needs=("field",))
+    flow = Workflow(name="toy", slices=(field_slice, current_slice), device=False, seeds=False)
+
+    monkeypatch.setattr(workflow_module, "_commit", lambda: "abc")
+    with workflow_module.views_lock(exp):
+        generation = workflow_module._new_generation(exp, "run")
+    folder = workflow_module.run_folder(exp, "default")
+    record: dict[str, Any] = {
+        "point": "default",
+        "view": "default",
+        "generation": generation,
+        "publish": True,
+        "commit": "abc",
+        "options": {},
+        "files": {},
+        "held_in": {"field": "default", "current": "default"},
+        "slices": {"field": {"options": {}, "files": {}}, "current": {"options": {}, "files": {}}},
+    }
+    todo: list[tuple[Any, ...]] = [(folder, [0], False, record, [], [], "field,current", ([field_slice], {}, {}))]
+    kwargs: dict[str, Any] = {"batch": False, "mem": 1, "_argv": [], "_entry_command_prefix": ("signal",)}
+
+    workflow_module._stamp(flow, record, {}, {})
+    workflow_module._write_points(flow, kwargs, exp, [], ["default"], todo, generation)
+    # Field completes between _write_points and _run_points
+    field_node.mkdir(parents=True)
+
+    failed = workflow_module._run_points(flow, kwargs, todo, "", set())
+    assert len(failed) == 1 and "wait for field" in failed[0]
+    assert ran_current == []
+    assert "field" not in json.loads((exp / "points" / generation / "points.json").read_text())["default"]["nodes"]
+    assert not (exp / "points" / "latest").exists()
+
+
+def _across_node(root: Path, generation: str, points: list[tuple[str, Path]]) -> Path:
+    table = json.loads((root / "points" / generation / "points.json").read_text())
+    inputs = {"slice": "across", "points": [[name, table[name]["values"], node.name] for name, node in points]}
+    place = nodes.node_dir(root, "across", nodes.node_of(inputs))
+    return nodes.finish(nodes.start(place, "across", inputs, {"code": "abc"}))
+
+
+def test_link_analyses_leaves_every_point_untouched_when_any_point_already_has_more_jobs(
+    started: list[Any],
+    seeded: list[int],
+    disk: dict[str, Any],
+    ran: list[tuple[str, Any]],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    generations: list[str] = []
+    chain = replace(_chain(ran), analysis=lambda root, generation: generations.append(generation))
+    experiment = _chain_config(tmp_path / "toy", source=None)
+    config = json.loads((experiment / "config.json").read_text())
+    (experiment / "config.json").write_text(json.dumps({**config, "scan": {"source": ["alpha", "beta"]}}))
+    execute(chain, _chain_kwargs())
+    (generation,) = generations
+    names = ("source_alpha", "source_beta")
+
+    def analysis(name: str, jobs: int) -> Path:
+        inputs = {"slice": "analysis", "point": name, "jobs": list(range(jobs))}
+        place = nodes.node_dir(experiment, "analysis", nodes.node_of(inputs))
+        nodes.finish(nodes.start(place, "analysis", inputs, {"code": "abc"}))
+        return place
+
+    one = [analysis(name, 1) for name in names]
+    two = [analysis(name, 2) for name in names]
+    assert workflow_module.link_analysis(experiment, generation, names[0], one[0])
+    assert workflow_module.link_analysis(experiment, generation, names[1], two[1])
+    fewer = [(names[0], two[0]), (names[1], one[1])]
+    across = _across_node(experiment, generation, fewer)
+
+    assert workflow_module.link_analyses(experiment, generation, fewer, across=across) is False
+    both = list(zip(names, two))
+    # No point would lose jobs, but the second row still names the smaller analysis.
+    assert workflow_module.link_analyses(experiment, generation, both, across=across) is False
+    view = experiment / "points" / generation
+    assert (view / names[0] / "analysis").resolve() == one[0].resolve()
+    assert (view / names[1] / "analysis").resolve() == two[1].resolve()
+    assert not os.path.lexists(view / "analysis")
+
+    # Once an across node covering two points is linked, linking fewer points prints the reason and leaves links untouched.
+    across = _across_node(experiment, generation, both)
+    assert workflow_module.link_analyses(experiment, generation, both, across=across) is True
+    assert [(row[0], row[2]) for row in nodes.read(view / "analysis")["inputs"]["points"]] == [
+        (name, (view / name / "analysis").resolve().name) for name in names
+    ]
+    capsys.readouterr()
+    assert workflow_module.link_analyses(experiment, generation, [(names[0], two[0])]) is False
+    assert f"the analysis of more points, {across.name}, stays" in capsys.readouterr().out
+    assert (view / "analysis").resolve() == across.resolve()
+
+
+@pytest.mark.parametrize("failure", ["second", "table", "route", "switch", None])
+def test_link_analyses_switches_the_published_links_and_table_together(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str | None
+) -> None:
+    root = tmp_path / "toy"
+    with workflow_module.views_lock(root):
+        generation = workflow_module._new_generation(root, "seed_1")
+    view = root / "points" / generation
+    latest = root / "points" / "latest"
+    table = {f"voltage_{v}": {"values": {"voltage": v}, "nodes": {}} for v in (100, 300)}
+    nodes.link(view / "points.json", workflow_module._table_node(root, table) / "points.json")
+
+    def analyses(count: int) -> list[tuple[str, Path]]:
+        result = []
+        for name in table:
+            inputs = {"slice": "analysis", "point": name, "jobs": list(range(count))}
+            place = nodes.node_dir(root, "analysis", nodes.node_of(inputs))
+            result.append((name, nodes.finish(nodes.start(place, "analysis", inputs, {"code": "abc"}))))
+        return result
+
+    one, two = analyses(1), analyses(2)
+    first, second = (_across_node(root, generation, points) for points in (one, two))
+    assert workflow_module.link_analyses(root, generation, one, first)
+    assert workflow_module.publish_latest(root, generation, analysed=True, pieces=[])
+
+    def snapshot() -> tuple:
+        rows = json.loads((root / "points.json").read_text())
+        return (
+            [(latest / name / "analysis").resolve(strict=True).name for name in table],
+            (root / "analysis").resolve(strict=True).name,
+            [row[2] for row in nodes.read(root / "analysis")["inputs"]["points"]],
+            [rows[name]["nodes"]["analysis"] for name in table],
+        )
+
+    old_ids, new_ids = [[node.name for _, node in points] for points in (one, two)]
+    old = (old_ids, first.name, old_ids, old_ids)
+    new = (new_ids, second.name, new_ids, new_ids)
+    assert snapshot() == old
+    observed: list[tuple] = []
+    original = os.replace
+
+    def replace_and_read(source: Path, target: Path) -> None:
+        if (
+            (failure == "second" and len(observed) == 1)
+            or (failure == "table" and target.name == "points.json" and view in target.parents)
+            or (failure == "route" and target == view / "voltage_300" / "analysis")
+            or (failure == "switch" and target == view / ".analyses")
+        ):
+            raise OSError(errno.EIO, f"{failure} replace", str(target))
+        original(source, target)
+        if view in target.parents:
+            observed.append(snapshot())
+
+    monkeypatch.setattr(os, "replace", replace_and_read)
+    if failure:
+        with pytest.raises(OSError, match=f"{failure} replace") as error:
+            workflow_module.link_analyses(root, generation, two, second)
+        assert error.value.errno == errno.EIO
+        assert observed and observed == [old] * len(observed)
+        assert snapshot() == old
+        assert not _dangling(root)
+        observed.clear()
+        failure = None
+    assert workflow_module.link_analyses(root, generation, two, second)
+    assert observed == [old] * (len(observed) - 1) + [new]
+    assert snapshot() == new
+    assert os.readlink(latest) == generation
+
+
+def test_shared_snapshot_skips_holder_point_that_does_not_read_shared_slice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An upstream holder point running only slices independent of a shared
+    slice must not query that shared slice's readiness snapshot."""
+    seen_voltages: list[int] = []
+    fields = {
+        v: tmp_path / "fields" / f"v{v}" / "field" / "nodes" / f"node{v:09d}"
+        for v in (100, 300)
+    }
+    for path in fields.values():
+        path.mkdir(parents=True)
+
+    def ready(options: dict[str, Any], files: dict[str, Any]) -> Path:
+        voltage = int(options["voltage"])
+        seen_voltages.append(voltage)
+        return fields[voltage]
+
+    shared = Shared(
+        ready=ready,
+        start=lambda kwargs, options, files: None,
+        stamp=lambda options, files: str(options["voltage"]),
+    )
+    flow = Workflow(
+        name="toy",
+        slices=(
+            Slice("deposit", lambda options: None, keys=()),
+            Slice("field", lambda options: None, keys=("voltage",), shared=shared),
+            Slice("current", lambda options: None, needs=("deposit", "field"), keys=()),
+        ),
+        keys=("voltage",),
+        device=False,
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(workflow_module, "_commit", lambda: "abc")
+    monkeypatch.setattr("raser.core.seeding.seed_generators", lambda seed: None)
+    monkeypatch.setattr(
+        workflow_module,
+        "_own_process",
+        lambda flow_arg, kwargs_arg, words: workflow_module._run_job(
+            flow_arg, {**kwargs_arg, "job_dir": words[-1], "generation": words[words.index("--generation") + 1]}
+        ),
+    )
+    root = tmp_path / "toy"
+    root.mkdir()
+    (root / "config.json").write_text(
+        json.dumps({"workflow": "toy", "set": {"voltage": 200}, "scan": {"voltage": [100, 300]}})
+    )
+
+    execute(
+        flow,
+        {
+            "jobs": None,
+            "batch": False,
+            "mem": 1,
+            "seed": 1,
+            "dry_run": False,
+            "_argv": ["toy"],
+            "_entry_command_prefix": ("toy",),
+        },
+    )
+
+    assert set(seen_voltages) == {100, 300}
+    assert 200 not in seen_voltages
