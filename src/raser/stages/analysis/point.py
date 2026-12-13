@@ -8,6 +8,8 @@ import h5py
 from raser.core.analysis.resolution import TooFewValues
 
 from . import plots
+from . import strip_position
+from . import waveform_distributions
 from .collection import efficiency_spread
 from .collection import energy_resolution
 from .collection import event_charges
@@ -79,6 +81,8 @@ def _point_result(jobs, position, events_path, pictures):
         result["timing"]["times"] = widths
         plots.draw_differences(times, widths, pictures)
         plots.draw_fractions(widths, pictures)
+    waveform_distributions.write_waveform_distributions(result, jobs, position, tables, charges, times, pictures)
+    strip_position.write_strip_position(result, tables, pictures, position)
     return result, missing
 
 
@@ -118,10 +122,17 @@ def write_point(jobs, folder):
                     recorded events deposited in the sensitive layers, or
                     `events` and `error` in place of the last two for fewer
                     than 2 events
-        timing      events, selected, polarity and times, as
-                    `point_resolution` gives them [s]; or `error` in place of
-                    `times` when the selected events give no width, and of
-                    `polarity` too when the point has no event
+        timing      events, selected, polarity, times (as `point_resolution`
+                    gives them [s]), and `binned_times` (binned Gaussian fits);
+                    or `error` in place of `times` when the selected events give
+                    no width, and of `polarity` too when the point has no event
+        landau      Landau fits (`charge`, `area`, `amplitude`, `ToT`) from
+                    `WaveformStatistics.amplitude_fit`, or `events` and `error`
+        clusters    cluster-size histogram summary from `WaveformStatistics`
+                    when the table has more than one electrode
+        spatial_resolution  strip centroid distribution, Gaussian residual fit,
+                    and eta-corrected residual fit per weight (`amplitude`,
+                    `area`, `ToT`) for multi-strip signal tables
 
     events.h5: one dataset per quantity of `event_times`, one value per
     selected event; the times are in s, the voltages in V.

@@ -24,6 +24,18 @@ from raser.core.deposit.deposits import EventDeposits
 from raser.core.deposit.deposits import write_deposits
 
 E = 1.602176634e-19
+_PAD_DEVICE = {
+    "det_name": "TestPad",
+    "det_model": "ilgad_planar",
+    "material": "Silicon",
+    "electrodes": "pad",
+    "l_x": 1000.0,
+    "l_y": 1000.0,
+    "l_z": 50.0,
+    "bias": {"voltage": -100.0},
+    "default_dimension": 1,
+    "read_out_contact": [{"name": "top"}],
+}
 # a negative triangle [V]: 2 mV per bin up to 10 mV in bin 6, then down again;
 # its half height is 4 ns after its start
 TRIANGLE = 1.0e-3 * np.array([0.0, 0, -2, -4, -6, -8, -10, -8, -6, -4, -2, 0, 0])
@@ -106,13 +118,22 @@ def _job(folder, index, scale, count, seed, amplitude_threshold=5, jitter=3.0e-1
             EventWaveforms(number, starts[number] - BEFORE * DT, np.array([samples])),
             pulse_edge=["falling"],
         )
-    write_deposits(str(_slice(folder, index, "deposit")), Deposits(50, {}, "any", None, deposits))
+    deposit_path = _slice(folder, index, "deposit")
+    write_deposits(str(deposit_path), Deposits(50, {}, "any", None, deposits))
+    job_nodes = _nodes(folder, index)
+    (deposit_path.parent / "node.json").write_text(
+        json.dumps({"inputs": {"components": {"device": _PAD_DEVICE}}})
+    )
+    (_slice(folder, index, "current").parent / "node.json").write_text(
+        json.dumps({"inputs": {"upstream": {"deposit": job_nodes["deposit"], "field": "0" * 12}}})
+    )
     if count:
         tabulate(
             read_waveforms(_slice(folder, index, "readout")), _slice(folder, index, "readout"), _slice(folder, index, "reconstruction"), 3, amplitude_threshold, fractions, "falling"
         )
 
 
+@pytest.mark.root
 def test_point_takes_its_events_from_the_reconstruction_tables(tmp_path) -> None:
     seed = tmp_path / "seed_1"
     _job(seed, 0, 1.0, 300, seed=4)  # 10 mV
@@ -142,6 +163,7 @@ def test_point_takes_its_events_from_the_reconstruction_tables(tmp_path) -> None
         assert file["amplitude"][:] == pytest.approx(np.full(300, 10.0e-3))
 
 
+@pytest.mark.root
 def test_events_without_a_pair_in_the_drift_are_left_out_and_counted(tmp_path) -> None:
     seed = tmp_path / "seed_1"
     _job(seed, 0, 1.0, 300, seed=4)
@@ -167,6 +189,7 @@ def test_currents_without_the_pairs_that_entered_the_drift_are_an_error(tmp_path
         write_point([_of(seed, 0)], tmp_path / "out")
 
 
+@pytest.mark.root
 def test_point_where_no_event_drifts_keeps_the_timing_of_its_recorded_events(tmp_path) -> None:
     seed = tmp_path / "seed_1"
     _job(seed, 0, 1.0, 30, seed=4, sensitive=0.0)
@@ -204,6 +227,7 @@ def test_point_whose_tables_hold_no_row_writes_no_timing(tmp_path) -> None:
     assert not (tmp_path / "out" / "plots" / "amplitude.png").exists()
 
 
+@pytest.mark.root
 def test_analysis_node_of_an_earlier_form_is_analysed_anew(tmp_path, monkeypatch, capsys) -> None:
     root = tmp_path / "work" / "device" / "signal"
     _job(root / "seed_1", 0, 1.0, 30, seed=4)
@@ -349,6 +373,9 @@ def _position(folder, nodes, position, scale, count, seed):
             EventWaveforms(number, starts[number] - BEFORE * DT, np.array([samples])),
             pulse_edge=["falling"],
         )
+    (_positioned_slice(folder, nodes, f"current.{position}").parent / "node.json").write_text(
+        json.dumps({"inputs": {"upstream": {"deposit": nodes["deposit"], f"field.{position}": "0" * 12}}})
+    )
     tabulate(
         read_waveforms(_positioned_slice(folder, nodes, f"readout.{position}")),
         _positioned_slice(folder, nodes, f"readout.{position}"),
@@ -361,12 +388,16 @@ def test_each_position_has_its_own_statistics(tmp_path) -> None:
     seed = tmp_path / "seed_1"
     seed.mkdir()
     nodes = _positioned_nodes(seed)
+    deposit_path = _positioned_slice(seed, nodes, "deposit")
     write_deposits(
-        str(_positioned_slice(seed, nodes, "deposit")),
+        str(deposit_path),
         Deposits(50, {}, "any", None, [
             EventDeposits(number, ["Device"], [0.0], [0.0], [1.0], [0.0], [0.1], [1000.0])
             for number in range(5)
         ]),
+    )
+    (deposit_path.parent / "node.json").write_text(
+        json.dumps({"inputs": {"components": {"a": {"device": _PAD_DEVICE}, "b": {"device": _PAD_DEVICE}}}})
     )
     _position(seed, nodes, "a", 1.0, 3, seed=4)
     _position(seed, nodes, "b", 1.0, 5, seed=5)
@@ -394,6 +425,7 @@ def test_enough_events_whose_fit_fails_are_an_error(tmp_path) -> None:
 
 
 # Deliberate change: the efficiency of the recorded events only, or the charges of all the currents.
+@pytest.mark.root
 def test_the_efficiency_counts_every_current_and_the_charge_the_recorded_events(tmp_path) -> None:
     seed = tmp_path / "seed_1"
     _job(seed, 0, 1.0, 30, seed=4)
@@ -432,6 +464,7 @@ def test_jobs_reconstructed_with_other_thresholds_are_refused(tmp_path) -> None:
         write_point([_of(seed, 0), _of(seed, 1)], tmp_path / "out")
 
 
+@pytest.mark.root
 def test_the_result_of_other_jobs_is_another_node_and_the_one_of_these_jobs_is_not_written_twice(
     tmp_path, monkeypatch, capsys
 ) -> None:
@@ -470,6 +503,7 @@ def test_the_result_of_other_jobs_is_another_node_and_the_one_of_these_jobs_is_n
 
 # Deliberate change: no `nodes.code_differs` in the reuse branch of collect:
 # a result of another code version is reused in silence.
+@pytest.mark.root
 def test_the_result_of_another_code_version_is_reused_and_noted(tmp_path, monkeypatch, capsys) -> None:
     root = tmp_path / "work" / "device" / "signal"
     _job(root, "seed_1/0", 1.0, 100, seed=4)
@@ -494,6 +528,7 @@ def test_the_result_of_another_code_version_is_reused_and_noted(tmp_path, monkey
 # Deliberate change: `"form": RESULT_FORM` left out of the inputs of the node
 # in collect (the node of the earlier form is the node of voltage_300, whose
 # row has CFD20 where the row of voltage_100 has CFD20.1: KeyError in the trend).
+@pytest.mark.root
 def test_a_result_of_an_earlier_form_stays_and_its_point_is_analysed_anew(tmp_path, monkeypatch) -> None:
     root = tmp_path / "work" / "device" / "timeres"
     _job(root, "seed_1/0", 1.0, 100, seed=4, fractions=(0.201, 0.5))
@@ -530,6 +565,7 @@ def test_a_result_of_an_earlier_form_stays_and_its_point_is_analysed_anew(tmp_pa
     assert (_generation(root, view=True) / "analysis" / "trend.png").is_file()
 
 
+@pytest.mark.root
 def test_a_writer_whose_result_lacks_an_item_collect_reads_is_an_error(tmp_path, monkeypatch) -> None:
     root = tmp_path / "work" / "device" / "signal"
     _job(root, "seed_1/0", 1.0, 100, seed=4)
@@ -570,6 +606,7 @@ def test_a_writer_whose_result_lacks_an_item_collect_reads_is_an_error(tmp_path,
     assert json.loads((published / "result.json").read_text())["timing"]["selected"] == 100
 
 
+@pytest.mark.root
 def test_analysis_holds_the_results_of_the_points_whose_jobs_are_done(tmp_path, monkeypatch, capsys) -> None:
     root = tmp_path / "work" / "device" / "timeres"
     _job(root, "seed_1/0", 1.0, 100, seed=4)
@@ -613,6 +650,7 @@ def test_analysis_holds_the_results_of_the_points_whose_jobs_are_done(tmp_path, 
     assert rows[1]["efficiency"] == pytest.approx(0.9)
 
 
+@pytest.mark.root
 def test_the_points_side_by_side_are_a_node_named_by_the_points_and_their_analyses(tmp_path, monkeypatch) -> None:
     root = tmp_path / "work" / "device" / "timeres"
     _job(root, "seed_1/0", 1.0, 100, seed=4)
@@ -646,6 +684,7 @@ def test_the_points_side_by_side_are_a_node_named_by_the_points_and_their_analys
     assert place.is_dir()  # the node of the first order stays
 
 
+@pytest.mark.root
 def test_a_late_analysis_of_fewer_points_leaves_the_points_side_by_side_of_more(tmp_path, monkeypatch) -> None:
     root = tmp_path / "work" / "device" / "timeres"
     _job(root, "seed_1/0", 1.0, 100, seed=4)
@@ -685,6 +724,7 @@ def test_a_late_analysis_of_fewer_points_leaves_the_points_side_by_side_of_more(
     assert os.readlink(view) == three
 
 
+@pytest.mark.root
 def test_a_collector_that_found_fewer_jobs_leaves_the_analyses_of_one_that_found_more(tmp_path, monkeypatch) -> None:
     root = tmp_path / "work" / "device" / "timeres"
     for index in (0, 1):
@@ -721,6 +761,7 @@ def test_a_collector_that_found_fewer_jobs_leaves_the_analyses_of_one_that_found
 
 # Deliberate change: the second `nodes.found` of collect outside the try that
 # closes the lock: the traceback of its error keeps the lock of the node held.
+@pytest.mark.root
 def test_the_node_lock_is_released_when_reading_the_node_again_fails(tmp_path, monkeypatch) -> None:
     root = tmp_path / "work" / "device" / "signal"
     _job(root, "seed_1/0", 1.0, 100, seed=4)
@@ -744,6 +785,7 @@ def test_the_node_lock_is_released_when_reading_the_node_again_fails(tmp_path, m
     again.close()
 
 
+@pytest.mark.root
 def test_a_second_collect_failing_midway_keeps_published_single_and_across_views_consistent(tmp_path, monkeypatch) -> None:
     root = tmp_path / "work" / "device" / "timeres"
     for index in (0, 1):
@@ -827,3 +869,28 @@ def test_a_second_collect_failing_midway_keeps_published_single_and_across_views
     published = json.loads((root / "points.json").read_text())
     assert [published[name]["nodes"]["analysis"] for name in names] == second_ids
     assert workflow.publish_latest(root, generation, analysed=True)
+
+
+def test_form_4_reanalyses_a_node_written_with_form_3(tmp_path, monkeypatch) -> None:
+    assert ana.RESULT_FORM == 4
+    root = tmp_path / "work" / "device" / "signal"
+    _job(root, "seed_1/0", 1.0, 10, seed=4)
+    jobs = [_of(root, "seed_1/0")]
+    monkeypatch.setattr(ana, "batches", lambda j: "seed 1: 1 job")
+    monkeypatch.setattr(ana, "jobs_of_points", lambda folder, generation: [("default", {}, jobs, [])])
+    monkeypatch.setattr(ana, "complete_points", lambda folder, generation: ["default"])
+
+    old_inputs = {"slice": "analysis", "form": 3, "jobs": sorted(sorted(chain.items()) for _, chain in jobs)}
+    old_dir = nodes.node_dir(root, "analysis", nodes.node_of(old_inputs))
+    part = nodes.start(old_dir, "analysis", old_inputs, {"code": "form3"})
+    write_point(jobs, part)
+    old_result = json.loads((part / "result.json").read_text())
+    del old_result["landau"]
+    (part / "result.json").write_text(json.dumps(old_result))
+    nodes.finish(part, notes={"error": None})
+
+    ana.collect(root, _generation(root))
+
+    view = (_generation(root, view=True) / "default" / "analysis").resolve()
+    assert view != old_dir.resolve()
+    assert "landau" in json.loads((view / "result.json").read_text())
