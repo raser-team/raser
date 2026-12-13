@@ -107,6 +107,13 @@ raser new --from HPK-Si-PiN work/my-PiN
 raser signal my-PiN
 ```
 
+This is the source route (clone the repository, then install). A `raser` installed with pip or from the conda environment file is an installed package; it carries no `examples/`, and `raser new --from` exits with code 1 and `raser is installed as a package, which carries no examples/`. Take `examples/` from the source archive of the same version (its git tag), and in the folder that is to hold the project copy the two kinds of files `raser new` copies; the commands afterwards are unchanged:
+
+```bash
+rsync -a --include='*/' --include='config.json' --include='device.json' --exclude='*' examples/HPK-Si-PiN/ work/my-PiN/
+raser signal my-PiN
+```
+
 After this single-point run, results are stored in `work/my-PiN/signal/` (containing `nodes/`, `points/`, `runs/`, and the fixed symlink `points.json` into `points/latest/points.json`; the cross-point results `work/my-PiN/signal/analysis` are a fixed symlink into `points/latest/analysis`, there only after the scan of Section 6, once all scan points this run asked for have finished `analysis` and are published), and the device field is stored in `work/my-PiN/field/`.
 
 ## 6. Changing Settings and Running Again
