@@ -378,12 +378,12 @@ def test_a_real_strip_device_draws_a_network_of_one_real_impulse(tmp_path, monke
 
 def test_a_project_folder_without_device_json_reads_as_its_signal_experiment(tmp_path):
     build_parser()  # registers the workflows, as the raser command does
-    # the layout of `raser new --from HEPHY-SiC-AC-LGAD <project>`
+    # the layout of `raser new --from Virtual-HEPHY-SiC-AC-LGAD <project>`
     project = tmp_path / "project"
     (project / "signal").mkdir(parents=True)
     config = {
         "workflow": "signal",
-        "device": "HEPHY-SiC-AC-LGAD",
+        "device": "Virtual-HEPHY-SiC-AC-LGAD",
         "readout": {"amplifier": "SantaCruz+Gali52+Termination50"},
     }
     (project / "signal" / "config.json").write_text(json.dumps(config))
@@ -392,7 +392,7 @@ def test_a_project_folder_without_device_json_reads_as_its_signal_experiment(tmp
     from_signal = readout._network_config(str(project / "signal"))
 
     assert from_project == from_signal
-    assert from_project == ("HEPHY-SiC-AC-LGAD", project.resolve(), "signal", config)
+    assert from_project == ("Virtual-HEPHY-SiC-AC-LGAD", project.resolve(), "signal", config)
 
 
 @pytest.mark.parametrize(
@@ -405,12 +405,12 @@ def test_a_project_folder_without_device_json_reads_as_its_signal_experiment(tmp
 def test_a_signal_config_of_no_workflow_or_another_project_is_refused(
     tmp_path, workflow, inside, refusal
 ):
-    # `raser new --from HEPHY-SiC-AC-LGAD`, with the workflow of its signal changed
+    # `raser new --from Virtual-HEPHY-SiC-AC-LGAD`, with the workflow of its signal changed
     project = tmp_path / "parent" / "project"
     (project / "signal").mkdir(parents=True)
     config = {
         "workflow": workflow,
-        "device": "HEPHY-SiC-AC-LGAD",
+        "device": "Virtual-HEPHY-SiC-AC-LGAD",
         "readout": {"amplifier": "SantaCruz+Gali52+Termination50"},
     }
     (project / "signal" / "config.json").write_text(json.dumps(config))
@@ -767,7 +767,7 @@ def test_redirected_signal_config_with_another_workflow_is_refused(tmp_path):
         json.dumps(
             {
                 "workflow": "hbf",
-                "device": "HEPHY-SiC-AC-LGAD",
+                "device": "Virtual-HEPHY-SiC-AC-LGAD",
                 "readout": {"amplifier": "SantaCruz+Gali52+Termination50"},
             }
         )

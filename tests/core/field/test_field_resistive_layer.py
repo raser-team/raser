@@ -362,10 +362,10 @@ def test_every_rc_node_has_its_depleted_layer_to_an_undepleted_back(back, layers
 
 
 def _hephy_sic_ac_lgad():
-    """The HEPHY SiC AC-LGAD of the library, read from its own file."""
+    """The virtual HEPHY SiC AC-LGAD of the library, read from its own file."""
     return Detector(
-        "HEPHY-SiC-AC-LGAD",
-        json.loads(device_file("HEPHY-SiC-AC-LGAD").read_text(encoding="utf-8")),
+        "Virtual-HEPHY-SiC-AC-LGAD",
+        json.loads(device_file("Virtual-HEPHY-SiC-AC-LGAD").read_text(encoding="utf-8")),
     )
 
 
@@ -432,6 +432,28 @@ def test_the_charge_under_a_pad_of_the_hephy_sic_ac_lgad_leaves_through_its_grou
     peaks = np.abs(voltage).max(axis=1)
     assert peaks[1] > 2 * peaks[0]
     assert peaks[1] > 2 * peaks[2]
+
+
+def test_lbnl_pads_pass_net_charge_only_with_direct_contact():
+    # Inject 1 fC inside pad1 at (225, 225) um, after a quiet interval.
+    nodes = [f"node{k}" for k in range(1, 401)]
+    currents = np.zeros((len(nodes), BINS))
+    currents[4 * 20 + 4, 10:20] = PULSE[:10]
+    ac, _ = device_grid(Detector("LBNL-SiC-AC-LGAD"), nodes)
+    dc, _ = device_grid(Detector("Virtual-LBNL-SiC-DC-RSD"), nodes)
+    assert list(ac.outputs) == list(dc.outputs) == ["pad1", "pad2", "pad3", "pad4"]
+    assert ac.sources["node1"] == dc.sources["node1"] == ("0", "0")
+    assert dc.sources["node85"] == ("0", dc.outputs["pad1"])
+
+    ac_v = solve(ON_THE_LOAD, nodes, DT_S, currents, ac)
+    dc_v = solve(ON_THE_LOAD, nodes, DT_S, currents, dc)
+    assert ac_v[0].min() < 0 < ac_v[0].max()
+    assert np.all(np.abs(ac_v.sum(axis=1)) < 0.02 * np.abs(ac_v).sum(axis=1))
+    # The nearby pad collects most of the charge. The grounded ring drains the rest.
+    q_fc = dc_v.sum(axis=1) * DT_S / 50.0 * 1e15
+    assert 0.5 < q_fc[0] < q_fc.sum() < 1.0
+    assert q_fc[1] == pytest.approx(q_fc[3], rel=1e-4)
+    assert q_fc[1] > q_fc[2] > 0
 
 
 def test_sic_dc_rsd_strip_uses_default_sheet_resistance_and_allows_override():

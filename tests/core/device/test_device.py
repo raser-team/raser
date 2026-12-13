@@ -16,8 +16,8 @@ from raser.supports.paths import component_path
 DEVICE_LIBRARY = DEFAULT_COMPONENT_ROOT / "device"
 _DOCS = Path(__file__).resolve().parents[3] / "docs"
 COMPONENT_PAGES = (
-    (_DOCS / "cn" / "components" / "device.md", "22 个探测器组件"),
-    (_DOCS / "en" / "components" / "device.md", "22 detector components"),
+    (_DOCS / "cn" / "components" / "device.md", "23 个探测器组件"),
+    (_DOCS / "en" / "components" / "device.md", "23 detector components"),
 )
 
 
@@ -219,7 +219,7 @@ def test_bandgap_narrowing_defaults_and_validation_order() -> None:
 
 
 def test_every_device_file_in_the_library_parses_names_itself_and_builds() -> None:
-    """Every component is a real detector: the file parses, `det_name` is the
+    """Each built-in device file parses, `det_name` is the
     file stem so the name on the command line is the one in the file, no
     placeholder mesh is named, and `Detector(name)` reads that same file."""
     paths = sorted(DEVICE_LIBRARY.glob("*.json"))
@@ -232,6 +232,18 @@ def test_every_device_file_in_the_library_parses_names_itself_and_builds() -> No
         assert "foo.msh" not in json.dumps(content), path
         assert device_file(path.stem).resolve() == path.resolve(), path
         Detector(path.stem)
+
+
+def test_virtual_lbnl_dc_rsd_changes_only_the_pad_connection() -> None:
+    ac = device_json("LBNL-SiC-AC-LGAD")
+    dc = device_json("Virtual-LBNL-SiC-DC-RSD")
+
+    assert ac["resistive_layer"].pop("coupling") == {"thickness": 0.3, "permittivity": 3.9}
+    for device in (ac, dc):
+        device.pop("comment")
+        name = device.pop("det_name")
+        assert device["mesh"]["1D_mesh"]["region"][0].pop("region") == name
+    assert dc == ac
 
 
 def test_every_built_in_mesh_names_its_device_and_reaches_only_listed_regions() -> None:
