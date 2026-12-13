@@ -213,7 +213,7 @@ FALL_TO_THREE_QUARTERS = [1.0, -0.75, -0.75, -0.75]
 FALL_TO_QUARTER = [1.0, -0.25, -0.25, -0.25]
 
 
-def _two_slot_files(tmp_path):
+def _two_slot_files(tmp_path, ref_pulse=FALL_AT_1):
     dut = tmp_path / "dut.h5"
     ref = tmp_path / "ref.h5"
     _write_events(
@@ -229,7 +229,7 @@ def _two_slot_files(tmp_path):
         ref,
         ["c"],
         {
-            1: {"c": (FALL_AT_1, 0.2 * NS)},
+            1: {"c": (ref_pulse, 0.2 * NS)},
             2: {"c": (FLAT, 0.2 * NS)},
             3: {},
             4: {"c": (FALL_AT_0, 0.2 * NS)},
@@ -288,9 +288,11 @@ def test_the_trigger_files_of_all_slots_are_identical(tmp_path):
 
 
 def test_a_stricter_level_in_one_slot_removes_the_event(tmp_path):
-    paths = _two_slot_files(tmp_path)
+    # the pulse of the ref slot stops at -0.5 V, so the level -0.75 V is one
+    # the ADC can hold and that pulse never crosses
+    paths = _two_slot_files(tmp_path, FALL_TO_HALF)
     loose, _ = _run(tmp_path, paths, level_V={"dut": 0.0, "ref": 0.0})
-    strict, _ = _run(tmp_path, paths, level_V={"dut": 0.0, "ref": -1.5})
+    strict, _ = _run(tmp_path, paths, level_V={"dut": 0.0, "ref": -0.75})
     np.testing.assert_array_equal(loose["dut"].event, [1])
     assert strict["dut"].event.size == 0
 

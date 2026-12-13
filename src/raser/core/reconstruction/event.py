@@ -1,5 +1,7 @@
 """One event: from the waveforms of its electrodes to its quantities."""
 
+import math
+
 import numpy as np
 
 CFD = 0.5 # partition
@@ -143,21 +145,29 @@ class InputWaveform:
 
         self.data["original_x"] = self.original_x
 
-def net_pulse(samples, baseline_points):
+def baseline_points(pre_window, dt):
+    """The samples before the pulse: floor(pre_window / dt), with the factor
+    that keeps an integer quotient, such as 15e-9 / 62.5e-12, from falling
+    to 239.999... in floating point."""
+    return math.floor(pre_window / dt * (1 + 1e-12))
+
+
+def net_pulse(samples, count):
     """The samples without their baseline.
 
-    The baseline is the mean of the first `baseline_points` samples, which
-    lie in the part before the pulse (`pre_window`), and the noise their standard deviation about it.
+    The baseline is the mean of the first `count` samples, which lie in the
+    part before the pulse (`baseline_points` of the pre-window), and the
+    noise their standard deviation about it.
 
     Returns (net, baseline, noise); net = samples - baseline.
     """
     samples = np.asarray(samples, dtype="float64")
-    if len(samples) <= baseline_points:
+    if len(samples) <= count:
         raise ValueError(
-            f"{len(samples)} samples, not more than the {baseline_points} of the baseline"
+            f"{len(samples)} samples, not more than the {count} of the baseline"
         )
-    baseline = samples[:baseline_points].mean()
-    noise = samples[:baseline_points].std()
+    baseline = samples[:count].mean()
+    noise = samples[:count].std()
     return samples - baseline, baseline, noise
 
 def crossing(times, samples, threshold, below, above):

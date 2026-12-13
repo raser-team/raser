@@ -72,6 +72,7 @@ def triggered(kwargs, position=None):
         conditions,
         plots(kwargs, name),
         resolved_edge=kwargs.get("_resolved_edge"),
+        slot=upstream,
     )
     if used is not None:
         condition = conditions.conditions[0]

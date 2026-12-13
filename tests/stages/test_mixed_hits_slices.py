@@ -274,7 +274,7 @@ def test_a_run_written_before_the_2d_clusters_runs_its_signal_reconstruction_aga
         ran.append("trigger")
         Path(output(kwargs, "trigger")).write_bytes(b"")
 
-    def recorded_waveforms(digitizer_path, trigger_path) -> Waveforms:
+    def recorded_waveforms(digitizer_path, trigger_path, amplitudes=(), slot=None, edge=None) -> Waveforms:
         from raser.core.current.currents import read_currents
 
         held = read_currents(digitizer_path)

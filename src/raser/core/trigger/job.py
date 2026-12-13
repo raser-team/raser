@@ -6,6 +6,7 @@ import h5py
 import numpy as np
 
 from raser.core.digitizer.digital_waveforms import read_digitized, trace_volts
+from raser.core.digitizer.digital_waveforms import require_representable
 
 from .coincidence import CoincidenceSettings, coincidence_time
 from .conditions import TriggerCondition
@@ -135,12 +136,19 @@ def write_coincidence(
             f"digitizer_paths and trigger_paths must have exactly the slots {slots}"
         )
     waveforms = {
-        slot: read_digitized(digitizer_paths[slot])
+        slot: read_digitized(digitizer_paths[slot], f"digitizer.{slot}")
         for slot in slots
         if digitizer_paths[slot] is not None
     }
     events = {}
     for slot, digitized in waveforms.items():
+        require_representable(
+            digitized,
+            settings.level_V[slot],
+            digitizer_paths[slot],
+            "key 'level_V'",
+            f"digitizer.{slot}",
+        )
         numbers = [event.event for event in digitized.events]
         if len(set(numbers)) != len(numbers):
             raise ValueError(f"{digitizer_paths[slot]} has an event number twice")
@@ -290,6 +298,7 @@ def write_triggered(
     conditions: TriggerConditions,
     plot_path,
     resolved_edge=None,
+    slot="digitizer",
 ):
     """Write event numbers and trigger times to ``trigger.h5``.
 
@@ -297,12 +306,13 @@ def write_triggered(
     edge_from_digitized_files) unless ``resolved_edge`` is given: the edge
     and its used dict set once for the whole scan point by
     edge_from_digitized_files. The slope and level used and where they come from
-    are attributes of the file. Returns them for an edge, as a dict with the
-    keys slope, level_V [V], slope_from, level_from, pulse_edge (the way the
-    pulses of the source electrode go), and baseline_V, noise_V [V], and
-    samples_used when the level is set from the waveforms; None for a
-    pattern or the all trigger."""
-    digitized = read_digitized(digitizer_path)
+    are attributes of the file. ``slot`` names the slot of the digitized file
+    in the error of a level its ADC cannot represent. Returns them for an
+    edge, as a dict with the keys slope, level_V [V], slope_from, level_from,
+    pulse_edge (the way the pulses of the source electrode go), and
+    baseline_V, noise_V [V], and samples_used when the level is set from the
+    waveforms; None for a pattern or the all trigger."""
+    digitized = read_digitized(digitizer_path, slot)
     for condition in conditions:
         if condition.place >= len(digitized.electrodes):
             raise ValueError(
@@ -350,6 +360,14 @@ def write_triggered(
                     f"of another file, not {digitized.pulse_edge[condition.place]!r}"
                 )
         conditions = TriggerConditions("edge", (edge,))
+    for condition in conditions:
+        if conditions.mode == "edge":
+            what = f"trigger.level_V of {condition.channel}"
+        else:
+            what = f"trigger.channels.{condition.channel}.level_V"
+        require_representable(
+            digitized, condition.level_V, digitizer_path, what, slot
+        )
     recorded = []
     for event in digitized.events:
         trigger_time = _trigger_time(event, digitized, conditions)

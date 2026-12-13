@@ -37,8 +37,11 @@ from raser.core.deposit.deposits import read_deposits
 from raser.core.device import build_device as bdv
 from raser.core.current.currents import read_currents
 from raser.core.digitizer.digital_waveforms import read_digitized, trace_volts
+from raser.core.digitizer.digital_waveforms import require_reachable_amplitude
 from raser.core.readout.waveforms import EventWaveforms
 from raser.core.readout.waveforms import Waveforms
+from raser.core.reconstruction.event import baseline_points
+from raser.core.reconstruction.event import net_pulse
 from raser.core.reconstruction.event_table import chosen_edges
 from raser.core.reconstruction.event_table import empty_signal_event_table
 from raser.core.reconstruction.event_table import event_table
@@ -58,18 +61,51 @@ MILLIVOLT = 1.0e-3  # V
 FEMTOCOULOMB = 1.0e-15  # C
 
 
-def recorded_waveforms(digitizer_path, trigger_path):
+def _capacities(digitized, edges):
+    """(edge, baseline [V]) of every stored trace of a digitized file.
+
+    A baseline is what `net_pulse` subtracts from that trace, over the
+    ``baseline_points`` of the pre-window, the count `event_table` takes; the
+    edge is the one its own electrode is read with, ``edges`` mapping an
+    electrode to it, so a baseline is never paired with another electrode's
+    edge. A trace shorter than that count contributes nothing; event_table is
+    what refuses it."""
+    count = baseline_points(digitized.pre_window, digitized.sampling_period)
+    pairs: list[tuple[str, float]] = []
+    if count < 2:
+        return pairs
+    for event in digitized.events:
+        for row, name in enumerate(event.electrodes):
+            samples = trace_volts(digitized, event, row)
+            if samples.size > count:
+                pairs.append((edges[name], net_pulse(samples, count)[1]))
+    return pairs
+
+
+def recorded_waveforms(digitizer_path, trigger_path, amplitudes=(), slot="digitizer", edge=None):
     """The digitized waveforms of the events the trigger recorded, their
     voltages [V], decoded for a real digitizer or read directly for an ideal one.
     The k-th sample of an electrode, from 0, is at its t0 + k sampling_period [s].
-    A digitizer file without events is a ValueError."""
+    A digitizer file without events is a ValueError.
+
+    ``amplitudes`` are the ``(what, threshold_V)`` settings of the table: a
+    threshold has to be finite and no larger than the amplitude the slot's
+    ADC can give above its baseline on the edges ``edge`` chooses, as
+    ``chosen_edges`` takes it; ``slot`` names the slot of the digitized file
+    in their error."""
     recorded = set(read_triggered(trigger_path).event.tolist())
     try:
-        digitized = read_digitized(digitizer_path)
+        digitized = read_digitized(digitizer_path, slot)
     except FileNotFoundError as error:
         if recorded:
             raise ValueError(f"{digitizer_path}: triggered events {sorted(recorded)} have no digitized waveforms") from error
         raise
+    chosen = chosen_edges(edge, digitized.pulse_edge, digitized.electrodes)[0]
+    capacities = _capacities(digitized, dict(zip(digitized.electrodes, chosen)))
+    for what, threshold_V in amplitudes:
+        require_reachable_amplitude(
+            digitized, threshold_V, digitizer_path, what, slot, capacities, chosen
+        )
     if not digitized.events:
         raise ValueError(f"{digitizer_path} holds no event")
     missing = recorded.difference(record.event for record in digitized.events)
@@ -153,11 +189,22 @@ def tabulate(waveforms, source, path, threshold, amplitude_threshold, fractions,
     return table
 
 
-def reconstruct(digitizer_path, trigger_path, path, threshold, amplitude_threshold, fractions, edge, *, device=None, pixels=False):
+def reconstruct(digitizer_path, trigger_path, path, threshold, amplitude_threshold, fractions, edge, *, device=None, pixels=False, slot="digitizer"):
     """Write the table of the events of one job the trigger recorded into
     `path`, as `tabulate` does of their digitized waveforms.
-    A trigger that recorded none of the events leaves an empty table and a note."""
-    waveforms = recorded_waveforms(digitizer_path, trigger_path)
+    A trigger that recorded none of the events leaves an empty table and a note.
+    A threshold that is not finite, or above the amplitude the slot's ADC can
+    give, is a ValueError, as `recorded_waveforms` takes it."""
+    waveforms = recorded_waveforms(
+        digitizer_path,
+        trigger_path,
+        amplitudes=(
+            ("reconstruction.threshold", threshold * MILLIVOLT),
+            ("reconstruction.amplitude_threshold", amplitude_threshold * MILLIVOLT),
+        ),
+        slot=slot,
+        edge=edge,
+    )
     if not waveforms.events:
         seen = read_triggered(trigger_path).events_seen
         print(f"{trigger_path}: the trigger recorded 0 of {seen} events: the event table is empty")
@@ -242,6 +289,7 @@ def run(kwargs, position=None, slot=ONE, hits=None, *, detector=None):
         kwargs.get("edge"),
         device=device,
         pixels=hits == "signal" and device is not None and "resistive_layer" not in device.device_dict,
+        slot=f"digitizer{suffix}",
     )
     _draw_pixel_hitmap(table, device, kwargs, name, position)
     return None
