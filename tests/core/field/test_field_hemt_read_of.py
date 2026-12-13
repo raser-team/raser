@@ -73,10 +73,51 @@ def test_a_key_the_solve_does_not_read_leaves_the_node(tmp_path, monkeypatch) ->
     before = copy.deepcopy(device_json(DEVICE))
     after = copy.deepcopy(device_json(DEVICE))
 
-    # model_provenance is a note on the device; the solve does not read it, so the field is the same.
-    after["hemt_physics"]["model_provenance"] = "another note"
+    # comment is a note on the device; adding it in any allowed section leaves the field node unchanged.
+    after["hemt_physics"]["comment"] = "another note"
+    after["hemt_physics"]["transport_v1"]["comment"] = "transport note"
+    after["doping"]["comment"] = "doping note"
+    after["doping"]["by_region"]["comment"] = "region map note"
+    after["doping"]["by_region"]["GaN_buffer"]["comment"] = "buffer note"
+    after["mesh"]["2D_mesh"]["comment"] = "mesh note"
 
+    before_read = solver_section.read_of(_kwargs(DEVICE, _files={"device": before}))["read"]
     assert _node_number(after) == _node_number(before)
+    assert changed(before_read, Detector(DEVICE, after)) == []
+
+    # Changing a real doping value inside by_region still invalidates the node.
+    changed_doping = copy.deepcopy(after)
+    changed_doping["doping"]["by_region"]["GaN_buffer"]["Donors"] = "2.0e15"
+    assert _node_number(changed_doping) != _node_number(before)
+
+
+def test_hemt_mesh_line_comment_preserves_node_and_devsim_arguments(
+    tmp_path, monkeypatch
+):
+    import devsim
+    from raser.core.field.create_mesh import DevsimMesh
+
+    monkeypatch.chdir(tmp_path)
+    device = device_json(DEVICE)
+    node = _node_number(device)
+    line = device["mesh"]["2D_mesh"]["mesh_line"][0]
+    expected = {"mesh": DEVICE, **line}
+    line["comment"] = "mesh line note"
+    assert _node_number(device) == node
+
+    calls = []
+    add_line = devsim.add_2d_mesh_line
+
+    def record(**kwargs):
+        calls.append(kwargs)
+        return add_line(**kwargs)
+
+    monkeypatch.setattr(devsim, "add_2d_mesh_line", record)
+    try:
+        DevsimMesh(Detector(DEVICE, device), {"weightfield": False}).create2DMesh()
+        assert calls[0] == expected
+    finally:
+        solver_section._empty_devsim()
 
 
 def test_a_frequency_the_hemt_does_not_read_leaves_the_node(
@@ -138,7 +179,7 @@ def test_a_hemt_solve_that_reads_more_than_its_build_is_an_error(
 
     def stub(detector, kwargs, paras):
         # a key the build did not read, read by the solve
-        detector.device_dict["hemt_physics"]["model_provenance"]
+        detector.device_dict["det_model"]
         return None
 
     monkeypatch.setattr(hemt_solver_2d_transport_v1, "run_hemt_transport", stub)

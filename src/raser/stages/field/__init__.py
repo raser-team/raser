@@ -22,7 +22,9 @@ from typing import IO
 from typing import cast
 
 from raser.core.device.build_device import Detector
+from raser.core.device.build_device import SOLVER
 from raser.core.device.build_device import device_json
+from raser.core.device.build_device import validate_device_keys
 from raser.core.field.assets import field_pickle_path
 from raser.core.field.assets import weighting_contacts
 from raser.core.field.reading import changed
@@ -79,7 +81,9 @@ def signal_device(device: dict, device_name: str | Path | None = None) -> Detect
 def _solver(kwargs):
     """The settings of the solver: its own, with those the device file gives
     in "field": {"solver": ...} laid over them."""
-    from raser.core.field.solver_section import SOLVER
+    source = kwargs.get("det_name") or kwargs["_files"]["device"].get("det_name", "<device>")
+
+    device = validate_device_keys(kwargs["_files"]["device"], source)
 
     def over(base, given):
         merged = dict(base)
@@ -88,7 +92,7 @@ def _solver(kwargs):
             merged[key] = over(merged[key], value) if both else value
         return merged
 
-    return over(copy.deepcopy(SOLVER), kwargs["_files"]["device"].get("field", {}).get("solver", {}))
+    return over(copy.deepcopy(SOLVER), device.get("field", {}).get("solver", {}))
 
 
 def _bias(kwargs):
@@ -501,7 +505,7 @@ def _parts(kwargs):
     return None
 
 
-def _solved_as(options, device):
+def _solved_as(options, my_d):
     """The settings of a record as its solve takes them: the bias and the
     irradiation flux, those of the device where the record gives none, as
     a record written before the field settings were sections does not give
@@ -510,7 +514,6 @@ def _solved_as(options, device):
     the same where the device has none; the field settings an experiment
     has of its own, none where the record gives none. Such a record gives
     them under their bare names. Each bias is a node of its own."""
-    my_d = signal_device(_effective_device(options, device))
     voltage, flux = options.get("voltage"), options.get("irradiation_flux")
     if voltage is None:
         voltage = my_d.voltage
@@ -530,18 +533,17 @@ def outdated(old, record):
     device."""
     options = flat(WORKFLOW, record["options"], "field")
     before_options = flat(WORKFLOW, old["options"], "field")
-    device = _effective_device(options, record["files"]["device"])
-    before = _effective_device(before_options, old["files"]["device"])
     try:
-        old_settings = _solved_as(before_options, old["files"]["device"])
+        before = signal_device(_effective_device(before_options, old["files"]["device"]))
+        old_settings = _solved_as(before_options, before)
     except ValueError:
         return "the earlier run recorded an invalid device configuration"
-    now = _solved_as(options, record["files"]["device"])
+    my_d = signal_device(_effective_device(options, record["files"]["device"]))
+    now = _solved_as(options, my_d)
     if differing := [key for key in now if now[key] != old_settings[key]]:
         return "another " + ", ".join(differing)
-    if device.get("field") != before.get("field"):
+    if my_d.device_dict.get("field") != before.device_dict.get("field"):
         return 'other settings under "field" in the device file'
-    my_d = signal_device(device)
     if "read" not in old:
         return None  # nothing was solved yet
     is_imported = record.get("settings", {}).get("imported") is not None

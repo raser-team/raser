@@ -24,7 +24,7 @@ from typing import Callable, Collection, IO, Mapping
 
 import raser
 from raser.components import load_component
-from raser.core.device.build_device import device_json
+from raser.core.device.build_device import device_json, validate_device_keys
 from raser.core.seeding import MAX_INT64
 from raser.lifecycle import jobs
 from raser.lifecycle import nodes
@@ -1680,7 +1680,10 @@ def _point(workflow, kwargs, options, left_out=()) -> tuple[dict, dict]:
         # The device a run for another experiment's point is handed, as that
         # point resolved it; else the one the command names.
         handed = (kwargs.get("overlay") or {}).get("files", {}).get("device")
-        files["device"] = device_json(kwargs["det_name"]) if handed is None else json.loads(json.dumps(handed))
+        files["device"] = (
+            device_json(kwargs["det_name"]) if handed is None
+            else validate_device_keys(handed, kwargs.get("det_name") or "recorded device")
+        )
     for kind, key in workflow.components.items():
         if _is_idle(key, _idle(workflow)):
             continue  # no slice of that stage in this run reads the file

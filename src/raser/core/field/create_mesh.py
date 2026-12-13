@@ -13,6 +13,7 @@ import devsim
 import numpy as np
 
 from ..device.build_device import Detector
+from ..device.build_device import HEMT_DOPING_REGIONS as _HEMT_DOPING_REGIONS
 from ..model.material import OXIDE_RELATIVE_PERMITTIVITY
 from raser.supports import figures
 from raser.supports.output import create_path
@@ -103,7 +104,6 @@ def _declared(mesh):
 
 
 _HEMT_DOPING_KEYS = ("Acceptors", "Donors", "Acceptors_ir", "Donors_ir")
-_HEMT_DOPING_REGIONS = ("AlGaN_barrier", "GaN_buffer")
 
 
 def _require_doping_value(value, name):
@@ -191,7 +191,7 @@ class DevsimMesh:
         elif self.dimension == 1:
             self.create1DMesh()
         elif self.dimension == 2:
-            if self.device_dict.get("mesh", {}).get("gmsh_mesh", {}):
+            if self.device_dict["mesh"].get("gmsh_mesh"):
                 self.createGmshMesh()
             else:
                 self.create2DMesh()
@@ -363,7 +363,10 @@ class DevsimMesh:
                     self.det_name
                 )
             )
-        mesh = self.device_dict["mesh"].get("gmsh_mesh") or self.device_dict["mesh"]["2D_mesh"]
+        mesh = (
+            self.device_dict["mesh"].get("gmsh_mesh")
+            or self.device_dict["mesh"]["2D_mesh"]
+        )
         oxides = [
             entry["region"]
             for entry in mesh["region"]
@@ -377,7 +380,7 @@ class DevsimMesh:
                 "one read-out electrode per cell"
             )
         cell = self.device + "_cell"
-        if self.device_dict["mesh"].get("gmsh_mesh", {}):
+        if self.device_dict["mesh"].get("gmsh_mesh"):
             self.createGmshMesh(cell)
         else:
             self.create2DMesh(cell)

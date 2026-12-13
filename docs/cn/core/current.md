@@ -56,7 +56,7 @@ $$N(t) = N_0 \exp\!\left(-\int_{t_0}^{t} \Gamma\bigl(\mathbf{r}(t')\bigr)\,dt'\r
 
 - `enable_trapping` 为真时按场的俘获率 $\Gamma$ 俘获，为假时 $\Gamma = 0$；与 `irradiation_model` 的名字无关。键没写时沿用原规则：`irradiation_model` 非 `None` 即俘获，否则不俘获。
 - `enable_lifetime_decay` 为真时再加有限寿命衰减，电子、空穴的寿命 $\tau$ 取 `electron_lifetime`、`hole_lifetime`（$\text{s}$），两个键都须写；缺省为假。
-- `trapping_model` 块给出 `mode`、俘获率倍率与空间涨落；缺省为 `"deterministic"`、倍率 $1$、无空间涨落。器件文件顶层或 `trapping_model` 内出现已废弃的 `electron_release_time` 或 `hole_release_time` 时抛出 `ValueError`。
+- `trapping_model` 块给出 `mode`、俘获率倍率与空间涨落；缺省为 `"deterministic"`、倍率 $1$、无空间涨落。在器件顶层或 `trapping_model` 内使用已废弃的 `electron_release_time` 或 `hole_release_time`，加载器均会抛出 `ValueError`。说明键的处理见[器件文件加载规则](device.md#器件文件查找与读取)。
 
 一个载流子被移出自由运动的总速率为
 

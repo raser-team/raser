@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from raser.core.device.build_device import Detector, device_json
 from raser.core.field.devsim_field import DevsimField
 from raser.core.field.interpolation import interpolate_3d
 
@@ -701,6 +702,20 @@ def test_3d_field_rejects_repeated_axes(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="3D interpolation axes"):
         DevsimField("synthetic", 57, [{"name": "center"}], field_directory=tmp_path)
+
+
+def test_3d_interpolation_bins_ignores_comment_key(depth_cloud) -> None:
+    points, potential = depth_cloud
+    name = "SCIPP-DJ-LGAD-3x3-pixel"
+    device = device_json(name)
+    device["field_interpolation_bins"] = {**DEPTH_BINS, "comment": "denser along depth"}
+    bins = Detector(name, device).field_interpolation_bins
+    interpolator = interpolate_3d({"points": points, "values": potential}, bins=bins)
+    for query in DEPTH_QUERIES:
+        x_cm, y_cm, z_cm = (coord * 1e-4 for coord in query)
+        assert interpolator(x_cm, y_cm, z_cm) == pytest.approx(
+            _depth_profile(*query), abs=0.025
+        )
 
 
 @pytest.mark.parametrize(

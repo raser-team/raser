@@ -125,7 +125,6 @@ def _write_minimal_3d_gmsh_device(tmp_path: Path) -> Path:
                 ],
             }
         },
-        "field": {"source": "devsim", "dimension": 3},
     }
     path = tmp_path / "tiny_3d.json"
     path.write_text(json.dumps(device), encoding="utf-8")

@@ -219,7 +219,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 3. **切线性求解器与解析偏压、求解器配置**：
    - 若 `kwargs["umf"]` 为真，导入 `devsim.umfpack.umfshim` 将本进程 DEVSIM 线性求解器设为 UMFPACK。
    - `_bias(kwargs)`：若 `kwargs["bias"] is not None`，取 `float(kwargs["bias"])`（$\text{V}$）；否则取 `signal_device(kwargs["_files"]["device"], kwargs["det_name"]).voltage`（$\text{V}$）。
-   - `_solver(kwargs)`：深拷贝 `core/field/solver_section.SOLVER`，将 `kwargs["_files"]["device"].get("field", {}).get("solver", {})` 递归深度合并到其上（同键且两端均为 `dict` 时递归合并，否则直接替换）。
+   - `_solver(kwargs)` 将加载后的 `field.solver` 逐层合并到 `SOLVER` 的独立副本。新旧运行的 `field` 设置也在按相同规则加载后比较。
 4. **规划子任务并跳过已完成项**：
    - 按顺序生成 `named`：`kwargs["iv"]` 为真加 `"iv"`、`kwargs["cv"] is not None` 加 `"cv"`、`kwargs["wf"]` 为真加 `"wf"`。
    - 令 `cv_at = _bias(kwargs)`（当 `kwargs["cv"] is True`）或 `kwargs["cv"]`（$\text{V}$）。

@@ -5,19 +5,22 @@ from dataclasses import KW_ONLY, dataclass
 
 import numpy as np
 
+from raser.core.device.build_device import TRAPPING_MODEL_TREE
 from raser.core.seeding import MAX_INT64, as_positive_seed, current_seed, derive_seed, generator_for_seed, reset_count, stream
 
 MODES = ("deterministic", "stochastic")
-MODEL_KEYS = {
-    "enabled",
-    "lifetime_enabled",
-    "mode",
-    "trapping_rate_scale",
-    "spatial_variation",
-}
-SPATIAL_KEYS = {"enabled", "seed", "cell_size_um", "lognormal_sigma", "interface"}
-INTERFACE_KEYS = {"enabled", "depth_um", "profile_um", "factor"}
+MODEL_KEYS = set(TRAPPING_MODEL_TREE)
+SPATIAL_KEYS = set(TRAPPING_MODEL_TREE["spatial_variation"])
+INTERFACE_KEYS = set(TRAPPING_MODEL_TREE["spatial_variation"]["interface"])
 max_binomial = 2**31 - 1  # the most carriers ROOT draws a binomial of
+
+
+def _check_keys(mapping, allowed, where, my_d):
+    unknown = set(mapping) - allowed
+    if unknown:
+        source = getattr(my_d, "definition_path", None) or getattr(my_d, "det_name", None)
+        prefix = f"{source}: " if source else ""
+        raise ValueError("{}`{}` has no key {}".format(prefix, where, sorted(unknown)))
 
 
 @dataclass(frozen=True)
@@ -60,13 +63,7 @@ class Trapping:
     def from_device(cls, my_d):
         """The settings in the keys of `my_d`; see docs/cn/core/current.md."""
         model = getattr(my_d, "trapping_model", None) or {}
-        unknown = set(model) - MODEL_KEYS
-        if unknown:
-            raise ValueError("`trapping_model` has no key {}".format(sorted(unknown)))
-        device = getattr(my_d, "device_dict", None) or {}
-        for key in ("electron_release_time", "hole_release_time"):
-            if hasattr(my_d, key) or key in device:
-                raise ValueError(f"`{key}` is a retired trapping key")
+        _check_keys(model, MODEL_KEYS, "trapping_model", my_d)
 
         trap = _switch(my_d, "enable_trapping", my_d.irradiation_model is not None)
         if model.get("enabled", True) is False:
@@ -89,9 +86,9 @@ class Trapping:
             raise ValueError("`trapping_model.mode` must be one of {}, not {!r}".format(MODES, mode))
 
         scale = {"electron": 1.0, "hole": 1.0}
-        for carrier, value in (model.get("trapping_rate_scale") or {}).items():
-            if carrier not in scale:
-                raise ValueError("`trapping_model.trapping_rate_scale` has no key {!r}".format(carrier))
+        raw_scale = model.get("trapping_rate_scale") or {}
+        _check_keys(raw_scale, set(scale), "trapping_model.trapping_rate_scale", my_d)
+        for carrier, value in raw_scale.items():
             scale[carrier] = _non_negative(value, "trapping_model.trapping_rate_scale." + carrier)
 
         return cls(trap, lifetime, mode, scale=scale, spatial=_spatial(model, my_d))
@@ -140,9 +137,7 @@ def _required(block, key, where):
 def _spatial(model, my_d):
     block = model.get("spatial_variation") or {}
     where = "trapping_model.spatial_variation"
-    unknown = set(block) - SPATIAL_KEYS
-    if unknown:
-        raise ValueError("`{}` has no key {}".format(where, sorted(unknown)))
+    _check_keys(block, SPATIAL_KEYS, where, my_d)
     if not block.get("enabled", False):
         return None
     seed = _required(block, "seed", where)
@@ -154,13 +149,13 @@ def _spatial(model, my_d):
     interface = None
     block_i = block.get("interface") or {}
     where_i = where + ".interface"
-    unknown = set(block_i) - INTERFACE_KEYS
-    if unknown:
-        raise ValueError("`{}` has no key {}".format(where_i, sorted(unknown)))
+    _check_keys(block_i, INTERFACE_KEYS, where_i, my_d)
     if block_i.get("enabled", False):
         depth = _non_negative(_required(block_i, "depth_um", where_i), where_i + ".depth_um")
         profile = _positive(_required(block_i, "profile_um", where_i), where_i + ".profile_um")
         factor = _required(block_i, "factor", where_i)
+        if isinstance(factor, dict):
+            _check_keys(factor, {"electron", "hole"}, where_i + ".factor", my_d)
         factor = {
             carrier: _non_negative(_required(factor, carrier, where_i + ".factor"), where_i + ".factor." + carrier)
             for carrier in ("electron", "hole")

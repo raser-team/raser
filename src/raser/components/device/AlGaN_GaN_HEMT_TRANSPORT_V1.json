@@ -221,7 +221,7 @@
     "band_parameter_set": "ambacher_1999",
     "polarization_spread_nm": 5.0,
     "transport_model": "drift_diffusion_v1",
-    "model_provenance": "Exploratory electron-only 2D drift-diffusion branch; mobilities from Kwak et al. 2018 Table 2, polarization and band parameters from Ambacher et al. 1999/2000",
+    "comment": "Exploratory electron-only 2D drift-diffusion branch; mobilities from Kwak et al. 2018 Table 2, polarization and band parameters from Ambacher et al. 1999/2000",
     "transport_v1": {
       "mu_n_gan_cm2_Vs": 1000.0,
       "mu_n_algan_cm2_Vs": 300.0,

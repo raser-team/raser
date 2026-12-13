@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import json
 import types
 
 import pytest
 
+from raser.core.device.build_device import Detector
+from raser.core.device.build_device import device_file
+from raser.core.device.build_device import device_json
 from raser.core.model.hemt_material_params import hemt_region_parameters
 from raser.core.model.hemt_material_params import resolve_hemt_material_values
 
@@ -22,10 +26,25 @@ def _validate_hemt_doping(doping: dict) -> None:
 @pytest.mark.devsim
 def test_a_null_or_boolean_hemt_doping_value_is_refused() -> None:
     for value in (None, True, False):
-        with pytest.raises(TypeError):
+        with pytest.raises(TypeError, match="Donors"):
             _validate_hemt_doping({"Acceptors": "0", "Donors": value})
-        with pytest.raises(TypeError):
+        with pytest.raises(TypeError, match=r"doping\.by_region\[GaN_buffer\]\.Donors"):
             _validate_hemt_doping({"by_region": {"GaN_buffer": {"Donors": value}}})
+
+
+def test_hemt_misspelled_region_fails_at_device_load_before_solver(tmp_path) -> None:
+    content = json.loads(device_file("AlGaN_GaN_HEMT_TRANSPORT_V1").read_text(encoding="utf-8"))
+    content["doping"]["by_region"]["GaN_bufer"] = content["doping"]["by_region"].pop("GaN_buffer")
+    path = tmp_path / "hemt_typo_region.json"
+    path.write_text(json.dumps(content), encoding="utf-8")
+
+    for call in (lambda: device_json(path), lambda: Detector(path, content)):
+        with pytest.raises(ValueError) as exc:
+            call()
+        message = str(exc.value)
+        assert "hemt_typo_region.json" in message
+        assert "doping.by_region" in message
+        assert "GaN_bufer" in message
 
 
 @pytest.mark.devsim
@@ -49,6 +68,40 @@ def test_zero_irradiation_doping_is_accepted() -> None:
             "by_region": {"GaN_buffer": {"Acceptors_ir": 0.0}},
         }
     )
+
+
+@pytest.mark.devsim
+def test_hemt_doping_validation_ignores_comment_keys() -> None:
+    doping = {
+        "Acceptors": "0",
+        "Donors": "1e15",
+        "comment": "top doping note",
+        "by_region": {
+            "comment": "region map note",
+            "GaN_buffer": {"Donors": "2e15", "comment": "buffer doping note"},
+        },
+    }
+    hemt = "AlGaN_GaN_HEMT_TRANSPORT_V1"
+    doping = Detector(hemt, {**device_json(hemt), "doping": doping}).doping
+    _validate_hemt_doping(doping)
+
+    import devsim
+
+    device = "hemt_comment_doping_test"
+    _drop(device)
+    _barrier_on_buffer(device)
+    try:
+        _hemt_mesh(device, doping).setDoping()
+        donors_buf = devsim.get_node_model_values(
+            device=device, region="GaN_buffer", name="Donors"
+        )
+        donors_bar = devsim.get_node_model_values(
+            device=device, region="AlGaN_barrier", name="Donors"
+        )
+        assert donors_buf and all(value == pytest.approx(2e15) for value in donors_buf)
+        assert donors_bar and all(value == pytest.approx(1e15) for value in donors_bar)
+    finally:
+        _drop(device)
 
 
 def _barrier_on_buffer(device: str) -> None:

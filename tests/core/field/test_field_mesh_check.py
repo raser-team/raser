@@ -7,6 +7,7 @@ import pytest
 from raser.core.device.build_device import Detector
 from raser.core.device.build_device import device_json
 from raser.core.field.reading import Reading
+from raser.lifecycle.nodes import node_of
 from raser.supports.paths import DEFAULT_COMPONENT_ROOT
 
 # create_mesh imports devsim at the top: imported in each test, so that a
@@ -102,3 +103,46 @@ def test_a_two_dimensional_device_with_a_gmsh_block_needs_that_block_only() -> N
     _mesh(
         Detector("3d_column_series", device)
     )._check_mesh()  # no error: gmsh_mesh is the mesh
+
+
+def test_comment_only_gmsh_mesh_falls_back_to_2d_mesh_like_empty_dict() -> None:
+    base = device_json("X1")
+    empty_gmsh = json.loads(json.dumps(base))
+    empty_gmsh["mesh"]["gmsh_mesh"] = {}
+    commented_gmsh = json.loads(json.dumps(base))
+    commented_gmsh["mesh"]["gmsh_mesh"] = {"comment": "备用网格未配置"}
+
+    read_empty = Reading(Detector("X1", empty_gmsh))
+    read_commented = Reading(Detector("X1", commented_gmsh))
+    _mesh(read_empty)._check_mesh()
+    _mesh(read_commented)._check_mesh()
+    assert read_empty.read == read_commented.read
+
+    partial_gmsh = json.loads(json.dumps(base))
+    partial_gmsh["mesh"]["gmsh_mesh"] = {"file": "x1.msh", "comment": "incomplete"}
+    with pytest.raises(ValueError, match="mesh.gmsh_mesh.region, mesh.gmsh_mesh.contact"):
+        _mesh(Detector("X1", partial_gmsh))._check_mesh()
+
+
+def test_x1_comment_on_absent_mesh_preserves_read_and_node(tmp_path, monkeypatch):
+    from raser.core.field.solver_section import read_of
+
+    monkeypatch.chdir(tmp_path)
+    device = device_json("X1")
+    assert "gmsh_mesh" not in device["mesh"]
+    args = dict(
+        target="X1",
+        cv=None,
+        wf=False,
+        irradiation_flux=None,
+        bias=None,
+        _files={"device": device},
+    )
+    settings = {"voltage": -200.0, "irradiation_flux": 0.0, "mode": "full"}
+    before = read_of(args)["read"]
+    device["mesh"]["gmsh_mesh"] = {"comment": "备用网格未配置"}
+    after = read_of(args)["read"]
+    assert before == after
+    assert node_of({"settings": settings, "read": before}) == node_of(
+        {"settings": settings, "read": after}
+    )

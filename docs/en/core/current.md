@@ -56,7 +56,7 @@ Trapping and lifetime decay are set by the following device keys, whose notation
 
 - When `enable_trapping` is true, carriers are trapped at the field's trapping rate $\Gamma$; when false, $\Gamma = 0$; the name of `irradiation_model` plays no part. When the key is absent the former rule holds: trapping occurs if `irradiation_model` is not `None`, and not otherwise.
 - When `enable_lifetime_decay` is true, finite-lifetime decay is added, with the lifetime $\tau$ of electrons and holes taken from `electron_lifetime` and `hole_lifetime` ($\text{s}$); both keys must be written. The default is false.
-- The `trapping_model` block gives `mode`, the trapping-rate scale, and the spatial variation; defaults are `"deterministic"`, scale $1$, and no spatial variation. The retired keys `electron_release_time` and `hole_release_time` raise `ValueError` at the top level of the device file or inside `trapping_model`.
+- The `trapping_model` block gives `mode`, the trapping-rate scale, and the spatial variation; defaults are `"deterministic"`, scale $1$, and no spatial variation. The loader raises `ValueError` for the retired keys `electron_release_time` and `hole_release_time` both at the top level and inside `trapping_model`. See [device file loading](device.md#device-file-lookup-and-reading) for comment handling.
 
 The total rate at which a carrier leaves free motion is
 

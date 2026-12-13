@@ -17,7 +17,7 @@
     "G_const": 5e10,
     "avalanche_model" : "Hatakeyama",
     "enable_gain" : true,
-    "parameter":{"name":"F_sat","value":1e5,"unit":"V/cm","description":"saturation electricfield of TAT"},
+    "parameter":{"name":"F_sat","value":1e5,"comment":"saturation electricfield of TAT [V/cm]"},
 
     "bias" : {
         "electrode" : "top",

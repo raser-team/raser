@@ -9,6 +9,7 @@ import pytest
 from raser.core.device.build_device import Detector
 from raser.core.device.build_device import device_file
 from raser.core.device.build_device import device_json
+from raser.core.device.build_device import validate_device_keys
 from raser.supports.paths import DEFAULT_COMPONENT_ROOT
 from raser.supports.paths import component_path
 
@@ -240,8 +241,9 @@ def test_virtual_lbnl_dc_rsd_changes_only_the_pad_connection() -> None:
 
     assert ac["resistive_layer"].pop("coupling") == {"thickness": 0.3, "permittivity": 3.9}
     for device in (ac, dc):
-        device.pop("comment")
+        assert "comment" not in device
         name = device.pop("det_name")
+        assert json.loads(device_file(name).read_text(encoding="utf-8"))["comment"]
         assert device["mesh"]["1D_mesh"]["region"][0].pop("region") == name
     assert dc == ac
 
@@ -379,6 +381,27 @@ def test_a_missing_library_mesh_without_a_script_keeps_the_plain_message() -> No
     assert "it is made by" not in str(error.value)
 
 
+def test_the_scipp_pixel_mesh_keys_are_read_from_the_device_file(tmp_path: Path) -> None:
+    # Exercise the optional pixel geometry keys on a copy of the library device.
+    keys = {
+        "window_um": 18,
+        "implant_depth_um": 1,
+        "back_layer_depth_um": 1,
+        "p_stop_width_um": 1,
+        "gain_layer_depths_um": [4.0, 5.5],
+        "gain_layer_sigma_um": 0.17,
+    }
+    content = json.loads(device_file("SCIPP-DJ-LGAD-3x3-pixel").read_text(encoding="utf-8"))
+    path = tmp_path / "SCIPP-DJ-LGAD-3x3-pixel.json"
+    path.write_text(json.dumps({**content, **keys}), encoding="utf-8")
+
+    loaded = device_json(path)
+    assert {key: loaded[key] for key in keys} == keys
+
+    device = Detector(path)
+    assert {key: getattr(device, key) for key in keys} == keys
+
+
 @pytest.fixture
 def here(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A folder to run in, an empty work/, and a project chosen by
@@ -421,3 +444,335 @@ def test_a_path_that_is_not_there_is_not_the_component_of_its_name(here: Path) -
     # HPK-Si-PiN: ./HPK-Si-PiN is a path, and it is not there.
     with pytest.raises(FileNotFoundError, match="HPK-Si-PiN"):
         device_json("./HPK-Si-PiN")
+
+
+def test_every_library_device_json_passes_unknown_key_validation() -> None:
+    paths = sorted(DEVICE_LIBRARY.glob("*.json"))
+    assert paths
+    for path in paths:
+        data = device_json(path)
+        assert data["det_name"] == path.stem
+        Detector(path)
+
+
+@pytest.mark.parametrize(
+    ("section_path", "bad_key", "extra"),
+    [
+        ("top", "voltag", {"voltag": 100.0}),
+        ("top", "electron_release_time", {"electron_release_time": 1.0e-9}),
+        ("top", "hole_release_time", {"hole_release_time": None}),
+        ("bias", "voltag", {"bias": {"electrode": "top", "voltage": 100.0, "voltag": 1}}),
+        ("doping", "Donor", {"doping": {"Donors": "1e12", "Acceptors": "0", "Donor": "0"}}),
+        (
+            "doping",
+            "by_region",
+            {"doping": {"Donors": "0", "Acceptors": "0", "by_region": {"GaN_bufer": {"Donors": "2e15"}}}},
+        ),
+        (
+            "irradiation",
+            "fluence",
+            {"irradiation": {"irradiation_model": "Schwandt", "irradiation_flux": 1e15, "fluence": 1e15}},
+        ),
+        ("field", "solvr", {"field": {"solvr": {}}}),
+        ("mesh", "3D_mesh", {"mesh": {"3D_mesh": {}}}),
+        ("mesh.1D_mesh", "regions", {"mesh": {"1D_mesh": {"mesh_line": [], "region": [], "contact": [], "regions": []}}}),
+        ("mesh.2D_mesh", "interfaces", {"mesh": {"2D_mesh": {"mesh_line": [], "region": [], "contact": [], "interfaces": []}}}),
+        ("mesh.gmsh_mesh", "filename", {"mesh": {"gmsh_mesh": {"file": "a.msh", "region": [], "contact": [], "filename": "a"}}}),
+        ("mesh.tcad_mesh", "flie", {"mesh": {"tcad_mesh": {"flie": "strip.tdr"}}}),
+        ("parameter", "unit", {"parameter": {"name": "F_sat", "value": 1e5, "unit": "V/cm"}}),
+        ("field_interpolation_bins", "w", {"field_interpolation_bins": {"x": 10, "y": 10, "z": 10, "w": 1}}),
+        ("read_out_contact[0]", "x_spn", {"read_out_contact": [{"name": "top", "x_spn": 0}]}),
+        ("resistive_layer", "sheet_res", {"resistive_layer": {"contact": "node", "sheet_res": 1000}}),
+        (
+            "resistive_layer.coupling",
+            "eps",
+            {"resistive_layer": {"contact": "node", "coupling": {"thickness": 0.3, "permittivity": 3.9, "eps": 1}}},
+        ),
+        (
+            "hemt_physics",
+            "model_provenance",
+            {"hemt_physics": {"transport_model": "drift_diffusion_v1", "model_provenance": "x"}},
+        ),
+        (
+            "hemt_physics.transport_v1",
+            "mu_p",
+            {"hemt_physics": {"transport_model": "drift_diffusion_v1", "transport_v1": {"mu_p": 10.0}}},
+        ),
+    ],
+)
+def test_unknown_device_keys_report_filename_and_key_name(
+    tmp_path: Path, section_path: str, bad_key: str, extra: dict
+) -> None:
+    path = tmp_path / "typo_device.json"
+    content = {**_content(), **extra}
+    path.write_text(json.dumps(content), encoding="utf-8")
+
+    with pytest.raises(ValueError) as exc_json:
+        device_json(path)
+    assert "typo_device.json" in str(exc_json.value)
+    assert bad_key in str(exc_json.value)
+    if section_path != "top":
+        assert section_path in str(exc_json.value)
+
+    with pytest.raises(ValueError) as exc_det:
+        Detector(path, content)
+    assert "typo_device.json" in str(exc_det.value)
+    assert bad_key in str(exc_det.value)
+
+
+def test_comment_key_is_allowed_in_top_level_and_nested_sections(tmp_path: Path) -> None:
+    path = tmp_path / "commented_device.json"
+    content = {
+        **_content(),
+        "comment": "top note",
+        "bias": {"electrode": "top", "voltage": 100.0, "comment": "bias note"},
+        "doping": {
+            "Donors": "1e12",
+            "Acceptors": "0",
+            "Donors_ir": "0",
+            "Acceptors_ir": "0",
+            "comment": "doping note",
+        },
+        "mesh": {"tcad_mesh": {"file": "strip.tdr", "comment": "tcad note"}, "comment": "mesh note"},
+        "field_interpolation_bins": {"x": 10, "y": 10, "z": 10, "comment": "bins note"},
+        "parameter": {"name": "F_sat", "value": 1e5, "comment": "saturation electricfield of TAT [V/cm]"},
+        "read_out_contact": [{"name": "top", "x_span": 0, "y_span": 0, "comment": "contact note"}],
+    }
+    path.write_text(json.dumps(content), encoding="utf-8")
+
+    loaded = device_json(path)
+    assert "comment" not in json.dumps(loaded)
+    assert Detector(path, content).device_dict == loaded
+    assert Detector(path).det_name == "HPK-Si-PiN"
+
+
+def test_hemt_doping_by_region_rejects_unknown_region_and_inner_key_at_load_time(
+    tmp_path: Path,
+) -> None:
+    base = json.loads(device_file("AlGaN_GaN_HEMT_TRANSPORT_V1").read_text(encoding="utf-8"))
+
+    bad_region = json.loads(json.dumps(base))
+    bad_region["doping"]["by_region"]["GaN_bufer"] = bad_region["doping"]["by_region"].pop(
+        "GaN_buffer"
+    )
+    region_path = tmp_path / "hemt_bad_region.json"
+    region_path.write_text(json.dumps(bad_region), encoding="utf-8")
+    for call in (lambda: device_json(region_path), lambda: Detector(region_path, bad_region)):
+        with pytest.raises(ValueError) as exc:
+            call()
+        message = str(exc.value)
+        assert "hemt_bad_region.json" in message
+        assert "doping.by_region" in message
+        assert "GaN_bufer" in message
+
+    bad_inner = json.loads(json.dumps(base))
+    bad_inner["doping"]["by_region"]["GaN_buffer"]["Donor"] = "1e15"
+    inner_path = tmp_path / "hemt_bad_inner.json"
+    inner_path.write_text(json.dumps(bad_inner), encoding="utf-8")
+    for call in (lambda: device_json(inner_path), lambda: Detector(inner_path, bad_inner)):
+        with pytest.raises(ValueError) as exc:
+            call()
+        message = str(exc.value)
+        assert "hemt_bad_inner.json" in message
+        assert "doping.by_region.GaN_buffer" in message
+        assert "Donor" in message
+
+    commented = json.loads(json.dumps(base))
+    commented["doping"]["comment"] = "doping note"
+    commented["doping"]["by_region"]["comment"] = "region table note"
+    commented["doping"]["by_region"]["GaN_buffer"]["comment"] = "buffer note"
+    ok_path = tmp_path / "hemt_commented.json"
+    ok_path.write_text(json.dumps(commented), encoding="utf-8")
+    assert device_json(ok_path)["doping"] == device_json("AlGaN_GaN_HEMT_TRANSPORT_V1")["doping"]
+    assert Detector(ok_path).det_name == "AlGaN_GaN_HEMT_TRANSPORT_V1"
+
+
+def test_field_solver_rejects_misspelled_nested_key_and_allows_comment(tmp_path: Path) -> None:
+    base = json.loads(device_file("Su2020-Diamond").read_text(encoding="utf-8"))
+
+    typo = json.loads(json.dumps(base))
+    vs = typo["field"]["solver"]["voltage_step"]
+    vs["maximum_iteratons"] = vs.pop("maximum_iterations")
+    typo_path = tmp_path / "su2020_solver_typo.json"
+    typo_path.write_text(json.dumps(typo), encoding="utf-8")
+
+    for call in (lambda: device_json(typo_path), lambda: Detector(typo_path, typo)):
+        with pytest.raises(ValueError) as exc:
+            call()
+        message = str(exc.value)
+        assert "su2020_solver_typo.json" in message
+        assert "field.solver.voltage_step" in message
+        assert "maximum_iteratons" in message
+
+    commented = json.loads(json.dumps(base))
+    commented["field"]["solver"]["comment"] = "solver note"
+    commented["field"]["solver"]["voltage_step"]["comment"] = "step note"
+    ok_path = tmp_path / "su2020_solver_comment.json"
+    ok_path.write_text(json.dumps(commented), encoding="utf-8")
+    assert device_json(ok_path)["field"]["solver"]["voltage_step"]["maximum_iterations"] == 150
+    assert Detector(ok_path).det_name == "Su2020-Diamond"
+
+
+def test_metal_layers_rejects_misspelled_key_and_allows_comment_at_load_time(
+    tmp_path: Path,
+) -> None:
+    base = json.loads(device_file("Su2020-Diamond").read_text(encoding="utf-8"))
+    expected = Detector("Su2020-Diamond").metal_layers
+
+    typo = json.loads(json.dumps(base))
+    first = typo["metal_layers"]["front"][0]
+    first["offest"] = first.pop("offset")
+    typo_path = tmp_path / "su2020_metal_typo.json"
+    typo_path.write_text(json.dumps(typo), encoding="utf-8")
+
+    for call in (lambda: device_json(typo_path), lambda: Detector(typo_path, typo)):
+        with pytest.raises(ValueError) as exc:
+            call()
+        message = str(exc.value)
+        assert "su2020_metal_typo.json" in message
+        assert "metal_layers.front[0]" in message
+        assert "offest" in message
+
+    commented = json.loads(json.dumps(base))
+    commented["metal_layers"]["comment"] = "metal note"
+    commented["metal_layers"]["front"][0]["comment"] = "front gold note"
+    ok_path = tmp_path / "su2020_metal_comment.json"
+    ok_path.write_text(json.dumps(commented), encoding="utf-8")
+    assert device_json(ok_path)["metal_layers"] == base["metal_layers"]
+    assert Detector(ok_path).metal_layers == expected
+
+
+@pytest.mark.parametrize("index", [0, 1])
+def test_empty_front_metal_layer_reports_its_original_index(tmp_path: Path, index: int) -> None:
+    device = device_json("Su2020-Diamond")
+    front = device["metal_layers"]["front"][:index]
+    device["metal_layers"]["front"] = [*front, {"comment": "x"}]
+    path = tmp_path / "Su2020-Diamond.json"
+    path.write_text(json.dumps(device), encoding="utf-8")
+
+    with pytest.raises(ValueError) as exc:
+        Detector(path)
+    assert str(exc.value) == f"{path}: metal_layers.front[{index}] entries require name, material, size and offset"
+    assert device_json(path)["metal_layers"]["front"] == [*front, {}]
+
+
+def test_trapping_model_rejects_misspelled_key_and_allows_comment_at_load_time(
+    tmp_path: Path,
+) -> None:
+    base = _content()
+
+    typo = {**base, "trapping_model": {"enabled": True, "coment": "note"}}
+    typo_path = tmp_path / "hpk_trapping_typo.json"
+    typo_path.write_text(json.dumps(typo), encoding="utf-8")
+    for call in (lambda: device_json(typo_path), lambda: Detector(typo_path, typo)):
+        with pytest.raises(ValueError) as exc:
+            call()
+        message = str(exc.value)
+        assert "hpk_trapping_typo.json" in message
+        assert "trapping_model" in message
+        assert "coment" in message
+
+    deep_typo = {
+        **base,
+        "trapping_model": {
+            "spatial_variation": {
+                "enabled": True,
+                "seed": 1,
+                "cell_size_um": 10.0,
+                "lognormal_sigma": 0.1,
+                "interface": {
+                    "enabled": True,
+                    "depth_um": 2.0,
+                    "profile_um": 1.0,
+                    "factor": {"elektron": 2.0, "hole": 2.0},
+                },
+            }
+        },
+    }
+    deep_path = tmp_path / "hpk_trapping_deep_typo.json"
+    deep_path.write_text(json.dumps(deep_typo), encoding="utf-8")
+    for call in (lambda: device_json(deep_path), lambda: Detector(deep_path, deep_typo)):
+        with pytest.raises(ValueError) as exc:
+            call()
+        message = str(exc.value)
+        assert "hpk_trapping_deep_typo.json" in message
+        assert "trapping_model.spatial_variation.interface.factor" in message
+        assert "elektron" in message
+
+    commented = {
+        **base,
+        "trapping_model": {
+            "enabled": True,
+            "comment": "trapping note",
+            "trapping_rate_scale": {"electron": 1.0, "comment": "scale note"},
+        },
+    }
+    ok_path = tmp_path / "hpk_trapping_comment.json"
+    ok_path.write_text(json.dumps(commented), encoding="utf-8")
+    assert device_json(ok_path)["trapping_model"] == {"enabled": True, "trapping_rate_scale": {"electron": 1.0}}
+    assert Detector(ok_path).det_name == "HPK-Si-PiN"
+
+
+@pytest.mark.parametrize(
+    ("name", "table"),
+    [
+        ("Virtual-HEPHY-SiC-AC-LGAD", "strips"),
+        ("Virtual-HEPHY-SiC-AC-LGAD", "grounded"),
+        ("LBNL-SiC-AC-LGAD", "pads"),
+    ],
+)
+def test_electrode_table_keeps_only_electrodes(name, table):
+    plain = device_json(name)
+    device = device_json(name)
+    device["resistive_layer"][table]["comment"] = "electrode positions"
+    assert Detector(name, device).device_dict == plain
+
+
+@pytest.mark.parametrize("loader", ["device_json", "Detector"])
+@pytest.mark.parametrize(
+    ("name", "section", "key"),
+    [
+        ("AlGaN_GaN_HEMT_TRANSPORT_V1", "mesh.2D_mesh.mesh_line[0]", "coment"),
+        ("HPK-Si-PiN", "trapping_model", "electron_release_time"),
+    ],
+)
+def test_unknown_mesh_line_or_trapping_key_fails_at_load(
+    tmp_path, loader, name, section, key
+):
+    device = device_json(name)
+    if section == "trapping_model":
+        device[section] = {key: 1e-9}
+    else:
+        device["mesh"]["2D_mesh"]["mesh_line"][0][key] = "mesh line note"
+    path = tmp_path / f"{name}.json"
+    path.write_text(json.dumps(device))
+
+    with pytest.raises(ValueError) as exc:
+        if loader == "device_json":
+            device_json(path)
+        else:
+            Detector(path, device)
+    assert str(exc.value) == f"{path}: {section}: unknown key(s) {key}"
+
+
+def test_strip_layout_keys_preserve_pad_source_and_reject_nested_typos() -> None:
+    # Only the relevant part of the long-strip layout is needed for the key check.
+    layout: dict = {
+        "outer_pad_provenance": "Unno 2023 Sec. 2.1 does not specify the outer pad offset.",
+        "rows": [{"name": "row1", "field_shaping_strips": {"ac_pad": "GND"}}],
+        "inter_row_regions": [{"name": "1B/2A", "kind": "unresolved"}],
+    }
+    data = {"layout": layout, "mesh": {"2D_mesh": {"symmetric_triangles": True}}}
+    assert validate_device_keys(data, "ATLAS18LS") == data
+
+    layout["outer_pad_provenence"] = layout.pop("outer_pad_provenance")
+    with pytest.raises(
+        ValueError, match=r"layout: unknown key\(s\) outer_pad_provenence"
+    ):
+        validate_device_keys(data, "ATLAS18LS")
+    del layout["outer_pad_provenence"]
+    layout["rows"][0]["field_shaping_strips"]["ac_padd"] = "GND"
+    with pytest.raises(
+        ValueError, match=r"layout\.rows\[0\]\.field_shaping_strips: .*ac_padd"
+    ):
+        validate_device_keys(data, "ATLAS18LS")
