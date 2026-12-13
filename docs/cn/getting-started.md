@@ -107,6 +107,13 @@ raser new --from HPK-Si-PiN work/my-PiN
 raser signal my-PiN
 ```
 
+以上是源码路线（克隆仓库后安装）。用 pip 或 conda 环境文件装到的 `raser` 是已安装包，包里没有 `examples/`，`raser new --from` 会以退出码 1 报 `raser is installed as a package, which carries no examples/`。这时从同版本的源码归档（该版本的 git 标签）取出 `examples/`，在要放 project 的文件夹里复制与 `raser new` 相同的两类文件，之后命令不变：
+
+```bash
+rsync -a --include='*/' --include='config.json' --include='device.json' --exclude='*' examples/HPK-Si-PiN/ work/my-PiN/
+raser signal my-PiN
+```
+
 单点运行后，结果存在 `work/my-PiN/signal/` 里（下有 `nodes/`、`points/`、`runs/` 和指向 `points/latest/points.json` 的固定软链接 `points.json`；跨点结果 `work/my-PiN/signal/analysis` 是指向 `points/latest/analysis` 的固定软链接，要在第 6 节展开扫描、这次请求的全部扫描点都完成 `analysis` 并发布后才有），器件场存在 `work/my-PiN/field/` 里。
 
 ## 6. 改点东西再跑
