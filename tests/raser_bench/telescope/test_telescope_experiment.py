@@ -925,3 +925,96 @@ def test_points_json_keeps_unfitted_axes_and_the_trend_draws_only_fits(
         out,
     )
     assert not (out / "trend.png").exists()
+
+
+def test_telescope_second_collect_failing_midway_keeps_published_views_consistent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    taichu3, g4setup = _load_taichu3_and_setup()
+    slots = list(Telescope.devices)
+    components = {
+        "g4setup": g4setup,
+        **{slot: {"device": taichu3} for slot in slots},
+    }
+    devices = telescope_analysis.devices_of(components, slots)
+    layout = layout_of(devices, g4setup)
+
+    experiment = tmp_path / "TAICHU3" / "telescope"
+    experiment.mkdir(parents=True)
+    shutil.copyfile(EXAMPLE_CONFIG, experiment / "config.json")
+
+    names = ("dut1_voltage_-100", "dut1_voltage_-50")
+    point_chains: dict[str, tuple[dict[str, float], list[tuple[Path, dict[str, str]]]]] = {}
+    for idx, (point_name, voltage) in enumerate(zip(names, (-100.0, -50.0))):
+        jobs = [
+            (
+                experiment,
+                _synthetic_straight_tracks_job(
+                    experiment,
+                    components,
+                    devices,
+                    layout,
+                    seed=400 + idx * 10 + j,
+                    n_events=300,
+                    seed_tag=f"{point_name}_j{j}",
+                ),
+            )
+            for j in range(2)
+        ]
+        point_chains[point_name] = ({"field.dut1.voltage": voltage}, jobs)
+
+    def snapshot(count: int):
+        return [(name, point_chains[name][0], point_chains[name][1][:count], []) for name in names]
+
+    rows = {
+        name: {
+            "values": point_chains[name][0],
+            "nodes": {piece: [chain[piece] for _, chain in point_chains[name][1][:1]] for piece in point_chains[name][1][0][1]},
+        }
+        for name in names
+    }
+    generation = _generation(experiment)
+    table = workflow._table_node(experiment, rows) / "points.json"
+    assert workflow.show(experiment, generation, [(("points.json",), table)])
+
+    monkeypatch.setattr(workflow, "_commit", lambda: "testcommit")
+    monkeypatch.setitem(workflow.WORKFLOWS, "telescope", Telescope.workflow())
+    monkeypatch.setattr(telescope_analysis, "complete_points", lambda root, gen: list(names))
+    monkeypatch.setattr(workflow, "complete_points", lambda root, gen, pieces=None: list(names))
+    monkeypatch.setattr(telescope_analysis, "jobs_of_points", lambda root, gen: snapshot(1))
+
+    telescope_analysis.collect(experiment, generation)
+
+    view = _generation(experiment, view=True)
+    assert os.readlink(experiment / "points" / "latest") == generation
+    first_ids = [(view / name / "analysis").resolve().name for name in names]
+    first_across = (view / "analysis").resolve().name
+    assert [len(nodes.read(view / name / "analysis")["inputs"]["jobs"]) for name in names] == [1, 1]
+    assert [row[2] for row in nodes.read(experiment / "analysis")["inputs"]["points"]] == first_ids
+
+    monkeypatch.setattr(telescope_analysis, "jobs_of_points", lambda root, gen: snapshot(2))
+    orig_write = telescope_analysis.write_point
+
+    def fail_second(jobs, comps, drawn, folder):
+        if jobs == point_chains[names[1]][1]:
+            raise RuntimeError("injected telescope point failure")
+        return orig_write(jobs, comps, drawn, folder)
+
+    monkeypatch.setattr(telescope_analysis, "write_point", fail_second)
+    with pytest.raises(RuntimeError, match="injected telescope point failure"):
+        telescope_analysis.collect(experiment, generation)
+
+    assert [(view / name / "analysis").resolve().name for name in names] == first_ids
+    assert (view / "analysis").resolve().name == first_across
+    assert [len(nodes.read(experiment / "points" / "latest" / name / "analysis")["inputs"]["jobs"]) for name in names] == [1, 1]
+    assert [row[2] for row in nodes.read(experiment / "analysis")["inputs"]["points"]] == first_ids
+    assert workflow.publish_latest(experiment, generation, analysed=True)
+
+    monkeypatch.setattr(telescope_analysis, "write_point", orig_write)
+    telescope_analysis.collect(experiment, generation)
+
+    second_ids = [(view / name / "analysis").resolve().name for name in names]
+    assert second_ids != first_ids
+    assert [len(nodes.read(experiment / "points" / "latest" / name / "analysis")["inputs"]["jobs"]) for name in names] == [2, 2]
+    assert [row[2] for row in nodes.read(experiment / "analysis")["inputs"]["points"]] == second_ids
+    assert workflow.publish_latest(experiment, generation, analysed=True)

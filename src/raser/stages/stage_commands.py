@@ -6,6 +6,7 @@ The target is an experiment folder, which its config.json names the
 workflow and the device of, or a device, whose experiment is the signal of
 its project, <project>/signal, run with the config.json there."""
 
+import argparse
 import json
 import os
 from functools import partial
@@ -62,6 +63,75 @@ def _experiment(target):
             "nor a device; give one of them, e.g. work/<device>/signal or HPK-Si-PiN"
         ) from None
     return project_of(target) / "signal", ["signal"], target
+
+
+def _attach_stage_arguments(parser, stage: str) -> None:
+    parser.add_argument(
+        "target",
+        nargs="?",
+        help="experiment folder, or a device for work/<device>/signal; defaults to "
+        "'.' when config.json is in the current folder",
+    )
+    chain.run_arguments(parser)
+    run_arguments(parser)
+    if stage == "readout":
+        parser.add_argument(
+            "--draw",
+            choices=("schematic", "impulse_response", "network"),
+            help="draw the amplifier chain's schematic or response to a 1 fC impulse, "
+            "or the device's resistive-layer network",
+        )
+        parser.add_argument(
+            "--at",
+            default=None,
+            help="impulse point x,y [um] (or x [um] for strips) for --draw network",
+        )
+        parser.add_argument(
+            "--set",
+            action="append",
+            metavar="ADDRESS=VALUE",
+            help="override a setting for --draw network",
+        )
+
+
+class _SilentParser(argparse.ArgumentParser):
+    def error(self, message: str):
+        raise ValueError(message)
+
+
+def _stage_parser(stage: str) -> argparse.ArgumentParser:
+    parser = _SilentParser(add_help=False)
+    _attach_stage_arguments(parser, stage)
+    return parser
+
+
+def _replace_stage_target(argv: list[str], stage: str, target: str | None, folder: Path) -> list[str]:
+    """Rewrite only the positional stage target token to `folder` without altering option values."""
+    commands = {stage, STAGES[stage][0]}
+    at = next((index for index, word in enumerate(argv) if word in commands), None)
+    if at is None:
+        return list(argv)
+    if target is None:
+        return [*argv[: at + 1], str(folder), *argv[at + 1 :]]
+    parser = _stage_parser(stage)
+    sentinel = "__raser_stage_target_sentinel__"
+    while sentinel in argv:
+        sentinel += "_"
+    tail = list(argv[at + 1 :])
+    for pos, word in enumerate(tail):
+        if word != target:
+            continue
+        probe = list(tail)
+        probe[pos] = sentinel
+        try:
+            parsed = parser.parse_args(probe)
+        except ValueError:
+            continue
+        if parsed.target == sentinel:
+            updated = list(argv)
+            updated[at + 1 + pos] = str(folder)
+            return updated
+    return list(argv)
 
 
 def _reject_chain_options(kwargs):
@@ -135,18 +205,9 @@ def run(stage, kwargs):
     }
     if (folder / "config.json").is_file():
         # A job on the cluster starts the command again from the experiment
-        # folder: the target is written as the whole path.
+        # folder: only the positional target is written as the whole path.
         argv = kwargs.get("_argv") or []
-        if kwargs["target"] is not None:
-            options["_argv"] = [str(folder) if word == kwargs["target"] else word for word in argv]
-        else:
-            commands = {stage, STAGES[stage][0]}
-            at = next((index for index, word in enumerate(argv) if word in commands), None)
-            options["_argv"] = (
-                argv
-                if at is None
-                else [*argv[: at + 1], str(folder), *argv[at + 1 :]]
-            )
+        options["_argv"] = _replace_stage_target(argv, stage, kwargs["target"], folder)
     here = os.getcwd()
     with project_root_context(project, components), fixed_calling_folder():
         if folder.is_dir():
@@ -162,30 +223,5 @@ def register(subparsers):
         parser = subparsers.add_parser(
             stage, aliases=[short], help=f"stage: {does}, in an experiment or a device's signal"
         )
-        parser.add_argument(
-            "target",
-            nargs="?",
-            help="experiment folder, or a device for work/<device>/signal; defaults to "
-            "'.' when config.json is in the current folder",
-        )
-        chain.run_arguments(parser)
-        run_arguments(parser)
-        if stage == "readout":
-            parser.add_argument(
-                "--draw",
-                choices=("schematic", "impulse_response", "network"),
-                help="draw the amplifier chain's schematic or response to a 1 fC impulse, "
-                "or the device's resistive-layer network",
-            )
-            parser.add_argument(
-                "--at",
-                default=None,
-                help="impulse point x,y [um] (or x [um] for strips) for --draw network",
-            )
-            parser.add_argument(
-                "--set",
-                action="append",
-                metavar="ADDRESS=VALUE",
-                help="override a setting for --draw network",
-            )
+        _attach_stage_arguments(parser, stage)
         parser.set_defaults(_run=partial(run, stage))

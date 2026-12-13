@@ -14,7 +14,7 @@ flowchart LR
     RES --> CUR["current / analysis"]
 ```
 
-When looking up a component, the project folder's own component takes priority; if not found, it is searched by name in the component library.
+When looking up a component, the project folder's own component takes priority; if not found, it is searched by name in `RASER_COMPONENT_PATH` and the built-in component library; relative directories in `RASER_COMPONENT_PATH` are resolved from the folder the command is given in (`calling_folder()`; see [Common Infrastructure (`supports`)](../supports/README.md)), while explicit relative component file paths written in `config.json` still resolve relative to the experiment folder.
 
 ## Component File Contents
 

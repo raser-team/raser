@@ -14,7 +14,7 @@ flowchart LR
     RES --> CUR["current / analysis"]
 ```
 
-查找组件时，project 文件夹里自己的组件优先，找不到再到组件库按名字找。
+查找组件时，project 文件夹里自己的组件优先，找不到再到 `RASER_COMPONENT_PATH` 与内置组件库按名字找；`RASER_COMPONENT_PATH` 中的相对目录按命令所在目录（`calling_folder()`，见[公共基础设施（`supports`）](../supports/README.md)）解析，写在 `config.json` 里的显式相对组件文件路径仍相对实验目录解析。
 
 ## 组件文件原文
 

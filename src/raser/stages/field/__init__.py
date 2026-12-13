@@ -705,9 +705,8 @@ def project_of(target):
         return paths.infer_project_root(None)
     if paths.is_path_input(target):
         return paths.infer_project_root(target)
-    explicit = os.environ.get("RASER_PROJECT_PATH")
-    if explicit:
-        return Path(explicit).expanduser().resolve()
+    if os.environ.get("RASER_PROJECT_PATH"):
+        return paths.project_root().resolve()
     here = Path.cwd()
     if here.name == "field" and (here / "config.json").is_file():
         config = json.loads((here / "config.json").read_text())
@@ -737,6 +736,7 @@ _DISALLOWED_DRAW_OPTIONS = (
     ("flip", "-flip", bool),
     ("tcad_trapping", "--tcad-trapping", lambda value: value is not None),
     ("generation", "--generation", lambda value: value is not None),
+    ("run_id", "--run-id", lambda value: value is not None),
     ("job_dir", "--job-dir", lambda value: value is not None),
     ("job_index", "--job-index", lambda value: value is not None),
 )
@@ -772,7 +772,7 @@ def run(kwargs):
                 "raser field: give a device or an experiment folder, or --draw DEVICE"
             )
         kwargs = {**kwargs, "det_name": "."}
-    folder = Path(kwargs["det_name"]).expanduser()
+    folder = paths.calling_folder() / Path(kwargs["det_name"]).expanduser()
     target = kwargs["det_name"]
     if paths.is_path_input(target) and not folder.exists():
         raise FileNotFoundError(f"{target}: no such file or directory")
@@ -860,6 +860,20 @@ def folder_of(kwargs):
     circuit from; an error when it is not there, as the command of the chain
     solves it before its jobs start. Its mode is field.mode: the bare "mode"
     a slice other than the field sees is trigger.mode."""
+    if "_field_node" in kwargs:
+        expected = kwargs["_field_node"]
+        name = kwargs["_files"]["device"]["det_name"]
+        if expected is None:
+            raise FileNotFoundError(
+                f"no field of {name} was recorded for this run: solve it and run the command again"
+            )
+        folder = ready({**kwargs, "mode": kwargs["field.mode"]}, kwargs["_files"])
+        if folder is None or folder.name != expected:
+            found = None if folder is None else folder.name
+            raise FileNotFoundError(
+                f"the recorded field {expected} of {name} does not match the ready field {found!r}"
+            )
+        return folder
     folder = ready({**kwargs, "mode": kwargs["field.mode"]}, kwargs["_files"])
     if folder is None:
         name = kwargs["_files"]["device"]["det_name"]
@@ -874,12 +888,21 @@ def stamp(options, files, iv_only=False):
     return None if folder is None else folder.name
 
 
-def view(options, files, iv_only=False):
+def snapshot(options, files, iv_only=False):
+    """The node of the field a point takes and its stamp, from one look at the
+    nodes: a stamp and a link made from two looks may be of two nodes."""
+    folder = ready(options, files, iv_only)
+    return folder, (None if folder is None else folder.name)
+
+
+def view(options, files, iv_only=False, folder=None):
     """field/points for the field a point takes, when it is ready: a field
     that is reused gets the link and the row that solving it gives. While
     another command writes field/points, or when field/points cannot be written,
-    this one says so and goes on."""
-    folder = ready(options, files, iv_only)
+    this one says so and goes on. `folder` is the node the caller has taken the
+    point to read; without it the node is looked for."""
+    if folder is None:
+        folder = ready(options, files, iv_only)
     if folder is None:
         return
     _note_code_differs(folder, once=True)
@@ -960,6 +983,8 @@ def shared(own=(), iv_only=False):
         start=lambda kwargs, options, files: start(kwargs, mine(options), files, iv_only),
         stamp=lambda options, files: stamp(mine(options), files, iv_only),
         view=lambda options, files: view(mine(options), files, iv_only),
+        snapshot_of=lambda options, files: snapshot(mine(options), files, iv_only),
+        view_at_of=lambda options, files, folder: view(mine(options), files, iv_only, folder),
     )
 
 

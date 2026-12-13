@@ -74,7 +74,8 @@ def project_of(name: str) -> Path:
 
 
 def project_root():
-    return Path(os.environ.get("RASER_PROJECT_PATH", Path.cwd()))
+    given = os.environ.get("RASER_PROJECT_PATH")
+    return calling_folder() / Path(given).expanduser() if given else Path.cwd()
 
 
 def project_path(*parts: str):
@@ -97,13 +98,14 @@ def is_path_input(value: str | os.PathLike):
     )
 
 
-def _project_root_from_path(path: Path):
+def _project_root_from_path(path: Path, base: Path | None = None):
     parts = path.parts
     if "components" in parts:
         index = parts.index("components")
         if index > 0:
             return Path(*parts[:index])
-    return path if path.is_dir() else path.parent
+    target = base / path if base is not None and not path.is_absolute() else path
+    return path if target.is_dir() else path.parent
 
 
 def infer_project_root(input_value: str | os.PathLike | None):
@@ -112,7 +114,10 @@ def infer_project_root(input_value: str | os.PathLike | None):
     if input_value is None:
         return project_root()
     if is_path_input(input_value):
-        return _project_root_from_path(Path(input_value).expanduser()).resolve()
+        raw = Path(input_value).expanduser()
+        base = calling_folder()
+        extracted = _project_root_from_path(raw, base=base)
+        return (extracted if extracted.is_absolute() else base / extracted).resolve()
     return project_of(str(input_value))
 
 
@@ -143,16 +148,25 @@ def fixed_calling_folder():
         yield
 
 
+def resolved_component_path_env(value: str | None) -> str | None:
+    """Resolve relative entries in a RASER_COMPONENT_PATH string against calling_folder()."""
+    if not value:
+        return value
+    base = calling_folder().absolute()
+    parts = [str(base / Path(part).expanduser()) for part in value.split(os.pathsep) if part]
+    return os.pathsep.join(parts)
+
+
 @contextmanager
 def project_root_context(
     project_path_value: str | os.PathLike | None,
     component_apps: tuple[str, ...] = (),
 ):
     project = None if project_path_value is None else str(project_path_value)
-    components = None
+    previous = resolved_component_path_env(os.environ.get("RASER_COMPONENT_PATH"))
+    components: str | None = previous
     if component_apps:
         roots = [str(app_component_root(app)) for app in component_apps]
-        previous = os.environ.get("RASER_COMPONENT_PATH")
         if previous:
             roots.append(previous)
         components = os.pathsep.join(roots)
@@ -175,7 +189,8 @@ def component_roots(
     roots = [project_path("components")]
     roots.extend(_as_path_list(extra_roots))
     env_paths = os.environ.get("RASER_COMPONENT_PATH", "")
-    roots.extend(Path(path) for path in env_paths.split(os.pathsep) if path)
+    base = calling_folder()
+    roots.extend(base / Path(path).expanduser() for path in env_paths.split(os.pathsep) if path)
     roots.append(DEFAULT_COMPONENT_ROOT)
 
     deduped = []

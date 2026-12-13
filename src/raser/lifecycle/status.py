@@ -8,7 +8,10 @@ from __future__ import annotations
 import fcntl
 import json
 from pathlib import Path
+from typing import Any
+from typing import NamedTuple
 
+from raser.components.loader import component_directory
 from raser.lifecycle import scheduler
 from raser.lifecycle import slices
 from raser.lifecycle.workflow import JOB_ENDED
@@ -16,6 +19,7 @@ from raser.lifecycle.workflow import RUNS
 from raser.lifecycle.workflow import WORKFLOWS
 from raser.lifecycle.workflow import _outdated
 from raser.lifecycle.workflow import _points
+from raser.lifecycle.workflow import _read
 from raser.lifecycle.workflow import _submitted
 from raser.lifecycle.workflow import active_project_root
 from raser.lifecycle.workflow import experiment_of
@@ -31,13 +35,20 @@ from raser.supports.paths import named_projects
 from raser.supports.paths import work_root
 
 STATES = ("done", "running", "submitted", "uncertain", "failed", "waiting", "not started")
+# The most times a folder is read: again from its run.json while another
+# command of its seed label switched the generation of the run meanwhile.
+GENERATION_READS = 3
 
 
 def _held(lock: Path) -> bool:
     """Whether another process holds the lock file `lock`."""
     if not lock.is_file():
         return False
-    with open(lock, "a") as handle:
+    try:
+        handle = open(lock, "r+")  # never create a lock in a replacement folder
+    except FileNotFoundError:
+        return False
+    with handle:
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -85,22 +96,69 @@ def _on_cluster(folder: Path, index: int, name: str, generation, asked: dict) ->
     return "failed"
 
 
+class _Run(NamedTuple):
+    """A run read in one generation: its workflow with the slices it chose,
+    its record, why it is out of date, the `ready` of its shared slices and
+    the states of its jobs (none when its slices have other names)."""
+
+    workflow: Any
+    record: dict
+    why: str | None
+    ready: Any
+    states: dict[str, dict[str, list[int]]]
+
+
+def _settled(workflow, folder: Path, record: dict, view) -> _Run:
+    """The run of `folder` from `record`; read again from the run.json there
+    while another command switched its generation or run_id, at most
+    GENERATION_READS reads in all. `view(record)` is why that run is out of
+    date (None when it is not) and the `ready` of its shared slices."""
+    reads = 1
+    while True:
+        why, ready = view(record)
+        run = of_run(workflow, record.get("options") or {})
+        # A run of an older raser, whose slices had other names, has no states.
+        named = not run.slices or set(record.get("held_in", {})) == {piece.name for piece in run.slices}
+        states = _states(run, folder, record, ready) if named else {}
+        if reads == GENERATION_READS:
+            return _Run(run, record, why, ready, states)
+        try:
+            latest = _read(folder / "run.json")
+        except FileNotFoundError:
+            latest = {}
+        tag = record.get("generation") or record.get("run_id")
+        latest_tag = latest.get("generation") or latest.get("run_id")
+        if not latest or latest_tag == tag:
+            return _Run(run, record, why, ready, states)
+        record, reads = latest, reads + 1
+
+
 def folder_states(workflow, folder: Path, record: dict, ready=None) -> dict[str, dict[str, list[int]]]:
     """Per slice (or "job" for a workflow without slices), the job indices in each state.
 
     `ready(piece)` is the node a shared slice takes for this point, None
     while it is not ready."""
+    return _settled(workflow, folder, record, lambda _: (None, ready)).states
+
+
+def _states(workflow, folder: Path, record: dict, ready) -> dict[str, dict[str, list[int]]]:
+    """folder_states of `record` as it is."""
     root = experiment_of(folder, workflow.seeds)
     label = folder.name if workflow.seeds else ""
     count = record.get("jobs") or 1
     pieces = workflow.slices or (None,)
     states: dict[str, dict[str, list[int]]] = {}
     asked: dict = {}
+    tag = record.get("generation") or record.get("run_id")
+    lock_suffix = f".{tag.lstrip('.')}" if tag else ""
     for i in range(count):
-        running = _held(folder / "batch" / f"job_{i}.lock")
+        running = _held(folder / "batch" / f"job_{i}{lock_suffix}.lock") or _held(folder / "batch" / f"job_{i}.lock")
         log = folder / "batch" / f"job_{i}.log"
         # A job that ran all it was asked, as only the deposits, did not fail.
-        logged = log.is_file() and (not workflow.slices or JOB_ENDED not in log.read_text(errors="replace"))
+        try:
+            logged = log.is_file() and (not workflow.slices or JOB_ENDED not in log.read_text(errors="replace"))
+        except FileNotFoundError:  # the run folder moved after is_file()
+            logged = False
         done_of: dict[int, bool] = {}
         for k, piece in enumerate(pieces):
             name = piece.name if piece else "job"
@@ -113,7 +171,7 @@ def folder_states(workflow, folder: Path, record: dict, ready=None) -> dict[str,
             upstream = piece is None or all(done_of[j] for j in slices.upstream(workflow.slices, k))
             state = job_state(done, running, logged and not done, upstream)
             if not done and not running:
-                state = _on_cluster(folder, i, name, record.get("generation"), asked) or state
+                state = _on_cluster(folder, i, name, tag, asked) or state
             if piece is not None and piece.shared and ready is not None and ready(piece) is None:
                 state = "waiting" if not done else state
             states.setdefault(name, {s: [] for s in STATES})[state].append(i)
@@ -147,15 +205,13 @@ def _nodes(workflow, record: dict, ready, why: str | None) -> dict[str, list[str
     return found
 
 
-def _folder_lines(workflow, folder: Path, record: dict, why: str | None, ready, note: str = "") -> list[str]:
-    """The lines of one seed or point folder: its slices, their jobs and their nodes."""
-    workflow = of_run(workflow, record.get("options") or {})
-    held_in = record.get("held_in", {})
-    if workflow.slices and set(held_in) != {piece.name for piece in workflow.slices}:
-        # A run of an older raser, whose slices had other names.
-        return [f"{folder}: out of date (recorded with the slices {sorted(held_in)})" + note]
+def _folder_lines(workflow, folder: Path, record: dict, view, note: str = "") -> list[str]:
+    """The lines of one seed or point folder: its slices, their jobs and their
+    nodes. `view` as for _settled."""
+    workflow, record, why, ready, states = _settled(workflow, folder, record, view)
+    if not states:
+        return [f"{folder}: out of date (recorded with the slices {sorted(record.get('held_in', {}))})" + note]
     lines = [f"{folder}:" + (f" out of date ({why})" if why else "") + note, *waited_for_by(record)]
-    states = folder_states(workflow, folder, record, ready)
     node_of = _nodes(workflow, record, ready, why) if workflow.slices else {}
     width = max(map(len, states), default=0) + 1  # the names in one column, whatever their length
     for piece_name, by_state in states.items():
@@ -185,28 +241,35 @@ def _lines(workflow, root: Path, kwargs) -> list[str]:
     # The points are read from what config.json asks now; each run folder is
     # read with the slices its own run.json chose.
     workflow = of_run(workflow, config.get("set", {}))
-    _, points, asked = _points(workflow, kwargs, config, {})
-    lines = []
+    with component_directory(root):
+        _, points, asked = _points(workflow, kwargs, config, {})
+    lines: list[str] = []
     for name in asked:
         options, files = points[name][:2]
         now = json.loads(json.dumps({"options": options, "files": files}))
-        runs = _runs(workflow, root, name)
-        if not runs:
-            lines.append(f"{run_folder(root, name)}: not started")
-        for path in runs:
-            record, folder = json.loads(path.read_text()), path.parent
+        ready = _ready(workflow, options, files)
+        before = len(lines)
+        for path in _runs(workflow, root, name):
+            record, folder = _read(path), path.parent
+            if not record:
+                continue  # moved aside since the directory listing
             if workflow.seeds and folder.name.startswith("seed_") and folder.name != f"seed_{record['seed']}":
                 continue  # kept aside by a rerun
-            any_code = {**record, "commit": ""}
-            why = _outdated(workflow, any_code, {**any_code, **now})
-            lines += _folder_lines(workflow, folder, record, why, _ready(workflow, options, files))
+            # the code a run was made with does not make it out of date here
+            lines += _folder_lines(
+                workflow, folder, record, lambda run: (_outdated(workflow, {**run, "commit": ""}, {**run, "commit": "", **now}), ready)
+            )
+        if len(lines) == before:
+            lines.append(f"{run_folder(root, name)}: not started")
     # Points on disk that the config does not ask for: those of a run with
     # another scan, as the point of a run that scanned nothing once the
     # config scans; and those made for another experiment, as a field one
     # of its points needs.
     pattern = "*/*/run.json" if workflow.seeds else "*/run.json"
     for path in sorted((root / RUNS).glob(pattern)):
-        record = json.loads(path.read_text())
+        record = _read(path)
+        if not record:
+            continue
         if workflow.seeds and "seed" not in record:
             continue  # not a seed folder: an experiment inside this one, such as its analysis
         point = str(record.get("point"))
@@ -216,8 +279,9 @@ def _lines(workflow, root: Path, kwargs) -> list[str]:
         if workflow.seeds and path.parent.name.startswith("seed_") and path.parent.name != f"seed_{record['seed']}":
             continue  # kept aside by a rerun
         note = " not in this config" if point == "" else " asked for by another experiment, not in this config"
-        ready = _ready(workflow, record["options"], record["files"]) if workflow.slices else None
-        lines += _folder_lines(workflow, path.parent, record, None, ready, note)
+        lines += _folder_lines(
+            workflow, path.parent, record, lambda run: (None, _ready(workflow, run["options"], run["files"]) if workflow.slices else None), note
+        )
     return lines
 
 

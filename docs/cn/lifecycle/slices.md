@@ -56,11 +56,11 @@
 | `current` | 2 | `current` 读 `field` 的偏压但不读 `readout` 电阻，两档偏压各分叉出 `1` 个节点并各自派生子种子；两档电阻共用这两个节点 |
 | `readout` 及以后 | 4 | 两档偏压乘两档电阻，各自派生独立的噪声与采样种子 |
 
-每次运行时，程序从 `config.json` 算出这次运行的参数表 `points.json`：一行一个这次要的扫描点，写着各扫描轴的取值，以及每个环节用的节点号。表存成节点 `nodes/table/<节点号>/points.json`，这次运行那一代视图里的 `points.json` 链到它。
+每次运行时，程序从 `config.json` 算出这次运行的参数表 `points.json`：一行一个这次要的扫描点，写着各扫描轴的取值，以及每个环节用的节点号。表存成节点 `nodes/table/<节点号>/points.json`，这次运行那一代视图里的 `points.json` 链到它。同一轮命令在给运行记录打上共享片指纹、写参数表与视图链接以及判断下游作业是否就绪开工时，共用同一次共享片就绪快照；作业运行下游环节读取共享场时亦核对与运行记录中该片记下的场节点号一致。
 
 ### 视图
 
-每次运行新建一代视图 `<实验>/points/<代>/`，`points/latest` 指向最近一次完整运行的那一代，规则见[架构总纲](../architecture.md#视图)。`<实验>/points/<代>/<点名>/<环节>/` 是一个文件夹，这个点的每个作业在里面有一个以作业号命名的软链接，指向这个作业在这一环节的节点；`field` 和 `analysis` 一个点只有一个节点，`<点名>/field`、`<点名>/analysis` 直接是软链接。一个点的环节由别的点算时（交叉组合的点），程序按参数表补上它的链接。点名按扫描轴的取值起，例如 `voltage_100`，是给人看的入口。每个点都按全部扫描轴的取值起名；不做扫描的实验只有一个点，叫 `default`，有扫描时没有这个点。改了设置或加了扫描轴，点名可能不变，指向的节点会跟着变，参数和结果始终对得上。实验复用已经就绪的共享场时，也会更新场所在 project 的 `field/points`。检查、启动、记录和更新视图时，环节使用同一套[场 project 选择规则](../stages/README.md)。
+每次运行新建一代视图 `<实验>/points/<代>/`，`points/latest` 指向最近一次完整运行的那一代，规则见[架构总纲](../architecture.md#视图)。`<实验>/points/<代>/<点名>/<环节>/` 是一个文件夹，这个点的每个作业在里面有一个以作业号命名的软链接，指向这个作业在这一环节的节点；`field` 和 `analysis` 一个点只有一个节点，`<点名>/field`、`<点名>/analysis` 都是软链接。重新统计已发布的一代时，单点分析、跨点汇总与参数表[一起切换](experiments.md)。一个点的环节由别的点算时（交叉组合的点），程序按参数表补上它的链接。点名按扫描轴的取值起，例如 `voltage_100`，是给人看的入口。每个点都按全部扫描轴的取值起名；不做扫描的实验只有一个点，叫 `default`，有扫描时没有这个点。改了设置或加了扫描轴，点名可能不变，指向的节点会跟着变，参数和结果始终对得上。实验复用已经就绪的共享场时，也会更新场所在 project 的 `field/points`。检查、启动、记录和更新视图时，环节使用同一套[场 project 选择规则](../stages/README.md)。
 
 ### `analysis` 统计哪些作业
 
@@ -90,7 +90,9 @@
 
 ### 查看进度
 
-`raser status [路径]` 打印 project 各实验、各扫描点、各环节的状态和节点号。点和节点号按 `config.json` 现在要的算，作业的状态按 `runs/` 里的运行记录、完成标记、日志和锁数，不读 `points.json` 和视图。路径可以是实验文件夹、project 文件夹，或 project 的名字（按 `work/<名字>/`、`examples/<名字>/`、`./<名字>/` 的顺序找）。
+`raser status [路径]` 打印 project 各实验、各扫描点、各环节的状态和节点号。点和节点号按 `config.json` 现在要的算，作业的状态按 `runs/` 里的运行记录、完成标记、日志和锁数，不读 `points.json` 和视图；读一个文件夹的途中同一种子标签的另一条命令换了运行的代或 `run_id`（`run.json` 里的 `generation` / `run_id`）时，按新的 `run.json` 把这个文件夹重读一遍，连第一次在内至多读 3 次；若重读时旧目录刚被移走而新 `run.json` 尚未写出，则保留本次已读结果并继续。路径可以是实验文件夹、project 文件夹，或 project 的名字（按 `work/<名字>/`、`examples/<名字>/`、`./<名字>/` 的顺序找）。
+
+如果换代时目录改名，尚未打开的锁和日志按缺失处理，已经读取的作业状态仍然保留。首次读取前就已移走的运行记录不参与统计。当前配置的扫描点没有可用记录时，命令显示 `not started`。
 
 ```bash
 raser status work/my-PiN
@@ -154,9 +156,11 @@ raser status work/my-PiN
 - `<实验>/nodes/<环节>/<节点号>/`：节点。内有这个环节写出的文件和 `node.json`；写到一半带 `.part` 后缀。
 - `work/<器件>/field/nodes/<节点号>/`：器件的场节点，被这块器件的各个实验引用。
 - `work/<器件>/field/points.json` 与 `work/<器件>/field/points/<点名>`：场的参数表和视图，点名按偏压、辐照注量、场模式起，规则见[场求解环节（`stages/field`）](../stages/field.md)。
-- `<实验>/points/<代>/<点名>/<环节>/<作业号>`：视图，指向 `../../../../nodes/<环节>/<节点号>` 的软链接；`<点名>/field` 指向 `../../../../field/nodes/<节点号>`，`<点名>/analysis` 指向 `../../../nodes/analysis/<节点号>`。`points/latest` 和 `points/.<种子标签>` 是指向某一代的软链接；不给 `--seed` 的一代被 `points/latest` 换下时删掉，从未成为 `points/latest` 的留着。
-- `<实验>/nodes/across/<节点号>/` 与 `<实验>/analysis`：跨点节点，一代视图里的 `analysis` 指向它（`../../nodes/across/<节点号>`），`<实验>/analysis` 是指向 `points/latest/analysis` 的固定软链接；有 `analysis` 节点的点不到两个或分析不把各点并排时没有。
-- `<实验>/runs/<点名>/<种子标签>/`：运行记录，`run.json` 和放各作业日志、作业锁、完成标记与集群提交记录的 `batch/`；`runs/` 里除运行记录外只有 `-g4_vis` 写出的 `g4_geometry.png`，`runs/latest.lock` 是视图锁；场的运行记录在 `work/<器件>/field/runs/<点名>/`。
+- `<实验>/points/<代>/<点名>/<环节>/<作业号>`：视图，指向 `../../../../nodes/<环节>/<节点号>` 的软链接；`<点名>/field` 指向 `../../../../field/nodes/<节点号>`，`<点名>/analysis` 指向 `<实验>/nodes/analysis/<节点号>`。`points/latest` 和 `points/.<种子标签>` 是指向某一代的软链接；不给 `--seed` 的一代被 `points/latest` 换下时删掉，从未成为 `points/latest` 的留着。
+- `<实验>/nodes/across/<节点号>/` 与 `<实验>/analysis`：跨点节点，一代视图里的 `analysis` 指向它，`<实验>/analysis` 是指向 `points/latest/analysis` 的固定软链接；有 `analysis` 节点的点不到两个或分析不把各点并排时没有。
+- `<实验>/runs/<点名>/<种子标签>/`：运行记录，每次运行写入自己的 `run.<代>.json` 或 `run.<run_id>.json` 并由 `run.json` 软链接指向最新的一份，以及放各作业日志、按运行隔离的作业锁、完成标记与集群提交记录的 `batch/`；`runs/` 里除运行记录外只有 `-g4_vis` 写出的 `g4_geometry.png`，`runs/latest.lock` 是视图锁；场的运行记录在 `work/<器件>/field/runs/<点名>/`。
+
+各作业把环节完成标记写入运行目录旁各自独立的临时文件 `<环节>_<作业号>.done.<随机串>.part`。旧运行目录改名时，临时文件仍在原处。作业取得等待列表锁，有视图代时再取得视图锁，在锁内核对运行标识、作业号和环节输入，再将临时文件原子替换为 `batch/<环节>_<作业号>.done`。即使两次运行复用同一节点，也只有当前运行的作业可以发布标记。上游没有记录到事例而跳过的环节也遵守这项规则。
 
 节点里各环节写出的数据文件，格式见 [场求解与加载（`core/field`）](../core/field.md)、[能量沉积与电离（`core/deposit`）](../core/deposit.md)、[载流子漂移与感应电流（`core/current`）](../core/current.md)、[电子学读出（`core/readout`）](../core/readout.md)、[数字化器（`core/digitizer`）](../core/digitizer.md)、[触发环节（`stages/trigger`）](../stages/trigger.md) 和 [事件重建（`core/reconstruction`）](../core/reconstruction.md)。
 

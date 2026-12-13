@@ -742,3 +742,88 @@ def test_the_node_lock_is_released_when_reading_the_node_again_fails(tmp_path, m
 
     assert failed.traceback and again is not None
     again.close()
+
+
+def test_a_second_collect_failing_midway_keeps_published_single_and_across_views_consistent(tmp_path, monkeypatch) -> None:
+    root = tmp_path / "work" / "device" / "timeres"
+    for index in (0, 1):
+        _job(root, f"seed_1/{index}", 1.0, 100, seed=4 + index)
+        _job(root, f"voltage_100/seed_1/{index}", 0.4, 100, seed=6 + index, amplitude_threshold=2)
+
+    names = ("voltage_100", "voltage_300")
+
+    def snapshot(jobs_count: int):
+        return [
+            ("voltage_100", {"voltage": 100.0}, [_of(root, f"voltage_100/seed_1/{i}") for i in range(jobs_count)], []),
+            ("voltage_300", {"voltage": 300.0}, [_of(root, f"seed_1/{i}") for i in range(jobs_count)], []),
+        ]
+
+    rows = {
+        "voltage_100": {"values": {"voltage": 100.0}, "nodes": {"deposit": [_of(root, "voltage_100/seed_1/0")[1]["deposit"]]}},
+        "voltage_300": {"values": {"voltage": 300.0}, "nodes": {"deposit": [_of(root, "seed_1/0")[1]["deposit"]]}},
+    }
+    generation = _generation(root)
+    table = workflow._table_node(root, rows) / "points.json"
+    assert workflow.show(root, generation, [(("points.json",), table)])
+
+    monkeypatch.setattr(ana, "batches", lambda jobs: f"seed 1: {len(jobs)} jobs")
+    monkeypatch.setattr(ana, "complete_points", lambda folder, gen: list(names))
+    monkeypatch.setattr(workflow, "complete_points", lambda folder, gen, pieces=None: list(names))
+    monkeypatch.setattr(ana, "jobs_of_points", lambda folder, gen: snapshot(1))
+
+    ana.collect(root, generation)
+
+    view = _generation(root, view=True)
+    assert os.readlink(root / "points" / "latest") == generation
+    first_ids = [(view / name / "analysis").resolve().name for name in names]
+    first_across = (view / "analysis").resolve().name
+    assert [len(nodes.read(view / name / "analysis")["inputs"]["jobs"]) for name in names] == [1, 1]
+    assert [row[2] for row in nodes.read(root / "analysis")["inputs"]["points"]] == first_ids
+    assert workflow.publish_latest(root, generation, analysed=True)
+
+    # Second collect finds 2 jobs per point, then fails on the 2nd point writer.
+    monkeypatch.setattr(ana, "jobs_of_points", lambda folder, gen: snapshot(2))
+
+    def fail_second(jobs, folder):
+        if len(jobs) == 2 and jobs == snapshot(2)[1][2]:
+            raise RuntimeError("injected point writer error")
+        return write_point(jobs, folder)
+
+    with pytest.raises(RuntimeError, match="injected point writer error"):
+        ana.collect(root, generation, write=fail_second)
+
+    assert os.readlink(root / "points" / "latest") == generation
+    assert [(view / name / "analysis").resolve().name for name in names] == first_ids
+    assert (view / "analysis").resolve().name == first_across
+    assert [len(nodes.read(root / "points" / "latest" / name / "analysis")["inputs"]["jobs"]) for name in names] == [1, 1]
+    assert [row[2] for row in nodes.read(root / "analysis")["inputs"]["points"]] == first_ids
+    assert workflow.publish_latest(root, generation, analysed=True)
+
+    # Also failing during across writing keeps all single-point links at [1, 1].
+    def fail_across(*args, **kwargs):
+        raise RuntimeError("injected across writer error")
+
+    monkeypatch.setattr(ana, "write_points", fail_across)
+    with pytest.raises(RuntimeError, match="injected across writer error"):
+        ana.collect(root, generation)
+
+    assert [(view / name / "analysis").resolve().name for name in names] == first_ids
+    assert (view / "analysis").resolve().name == first_across
+    assert workflow.publish_latest(root, generation, analysed=True)
+
+    # Once healthy, second collect atomically updates both points and across to [2, 2].
+    monkeypatch.undo()
+    monkeypatch.setattr(ana, "batches", lambda jobs: f"seed 1: {len(jobs)} jobs")
+    monkeypatch.setattr(ana, "complete_points", lambda folder, gen: list(names))
+    monkeypatch.setattr(workflow, "complete_points", lambda folder, gen, pieces=None: list(names))
+    monkeypatch.setattr(ana, "jobs_of_points", lambda folder, gen: snapshot(2))
+
+    ana.collect(root, generation)
+
+    second_ids = [(view / name / "analysis").resolve().name for name in names]
+    assert second_ids != first_ids
+    assert [len(nodes.read(root / "points" / "latest" / name / "analysis")["inputs"]["jobs"]) for name in names] == [2, 2]
+    assert [row[2] for row in nodes.read(root / "analysis")["inputs"]["points"]] == second_ids
+    published = json.loads((root / "points.json").read_text())
+    assert [published[name]["nodes"]["analysis"] for name in names] == second_ids
+    assert workflow.publish_latest(root, generation, analysed=True)

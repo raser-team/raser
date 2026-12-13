@@ -6,6 +6,8 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -13,6 +15,19 @@ from typing import Any
 from raser.supports.paths import component_file_path
 from raser.supports.paths import component_path
 from raser.supports.paths import component_roots
+
+
+_EXPERIMENT = ContextVar[Path | None]("component_directory", default=None)
+
+
+@contextmanager
+def component_directory(root: Path):
+    """Resolve explicit paths for a config and its nested readers in its experiment."""
+    token = _EXPERIMENT.set(Path(root).absolute())
+    try:
+        yield
+    finally:
+        _EXPERIMENT.reset(token)
 
 
 def _read_json(path: Path) -> dict[str, Any]:
@@ -34,13 +49,21 @@ def _explicit(selector: str | Path) -> bool:
     )
 
 
+def config_path(selector: str | Path) -> Path:
+    """An explicit file path, leaving the original selector in the run record."""
+    root = _EXPERIMENT.get()
+    path = Path(selector).expanduser()
+    return root / path if root is not None else path
+
+
+def _file(kind: str, selector: str | Path, suffix: str) -> Path:
+    if _explicit(selector):
+        return component_file_path(kind, config_path(selector), suffix)
+    return component_path(kind, f"{selector}{suffix}")
+
+
 def load_component(kind: str, selector: str | Path) -> tuple[Path, dict[str, Any]]:
-    explicit = _explicit(selector)
-    path = (
-        component_file_path(kind, selector)
-        if explicit
-        else component_path(kind, str(selector) + ".json")
-    )
+    path = _file(kind, selector, ".json")
     return path, _read_json(path)
 
 
@@ -53,7 +76,7 @@ def load_python_component(kind: str, selector: str | Path) -> tuple[Path, Module
     among the component roots, or the path given. It is loaded from its path
     under a name of its own and is not put into sys.modules, so two
     experiments' scripts of one name do not take each other's place."""
-    path = component_file_path(kind, selector, ".py") if _explicit(selector) else component_path(kind, f"{selector}.py")
+    path = _file(kind, selector, ".py")
     # The bytes are read once: what runs is what the digest is of, never a
     # cached bytecode of the file as it was before.
     source = path.read_bytes()
@@ -78,7 +101,7 @@ def read_g4setup(selector: str | Path) -> dict[str, Any]:
     stale = None
     if _explicit(selector):
         if Path(selector).suffix == ".json":
-            stale = Path(selector).expanduser()
+            stale = config_path(selector)
     else:
         # the first root that has the g4setup decides, as for any component
         for root in component_roots():

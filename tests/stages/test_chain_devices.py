@@ -1127,6 +1127,8 @@ def test_the_field_of_an_application_with_one_device_is_looked_for_in_the_projec
         return None
 
     monkeypatch.setattr(field.SHARED, "ready", ready)
+
+    monkeypatch.setattr(field.SHARED, "snapshot_of", None)
     files = {"device": {"det_name": "NJU-PiN"}}
     shared = {piece.name: piece for piece in chain.expand(None, application=True)}["field"].shared
     shared.ready({}, files)

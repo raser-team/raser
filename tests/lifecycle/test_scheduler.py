@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import shlex
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -168,7 +169,7 @@ def test_an_installed_raser_records_its_version_and_runs_its_workers_in_the_fold
     monkeypatch.setattr(scheduler, "REPO_ROOT", None)
     monkeypatch.chdir(tmp_path)
     script = scheduler.worker_script(("raser", "signal", "dev"), None)
-    assert f"cd {tmp_path} || exit 1" in script and "env/setup" not in script
+    assert f"cd {shlex.quote(str(tmp_path))} || exit 1" in script and "env/setup" not in script
 
 
 @pytest.mark.parametrize("scheduler_name", ["hep_sub", "condor"])
@@ -211,8 +212,62 @@ def test_source_tree_worker_script_returns_to_submission_cwd_after_setup_before_
     ).splitlines()
 
     assert script_lines[-4:] == [
-        f"cd {repo} || exit 1",
+        f"cd {shlex.quote(str(repo))} || exit 1",
         ". env/setup.sh || exit $?",
-        f"cd {caller_cwd} || exit 1",
+        f"cd {shlex.quote(str(caller_cwd))} || exit 1",
         "raser signal ../Q -s 1 --job-index 0",
     ]
+
+
+def test_source_tree_sif_raser_exec_returns_to_submission_cwd_and_keeps_component_path(
+    tmp_path: Path,
+) -> None:
+    import os
+    import shlex
+    import shutil
+    import subprocess
+    import sys
+
+    repo = tmp_path / "repo"
+    (repo / "env").mkdir(parents=True)
+    shutil.copy2(Path(__file__).parents[2] / "env" / "setup.sh", repo / "env" / "setup.sh")
+    submission = tmp_path / "work" / "alternate"
+    submission.mkdir(parents=True)
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    apptainer = fake_bin / "apptainer"
+    apptainer.write_text('#!/bin/bash\nshift 2\nexec "$@"\n', encoding="utf-8")
+    apptainer.chmod(0o755)
+    sif = tmp_path / "dummy.sif"
+    sif.write_text("", encoding="utf-8")
+    custom_components = str(tmp_path / "extras")
+
+    py_probe = (
+        "import os; "
+        "print('CWD=' + os.getcwd()); "
+        "print('COMP=' + os.environ.get('RASER_COMPONENT_PATH', ''))"
+    )
+    shell_cmd = (
+        f"export RASER_ENV_ROUTE=el9 RASER_SIF_IMAGE={shlex.quote(str(sif))} && "
+        f"cd {shlex.quote(str(repo))} && . env/setup.sh >/dev/null && "
+        f"export RASER_COMPONENT_PATH={shlex.quote(custom_components)} && "
+        f"cd {shlex.quote(str(submission))} && "
+        f"raser-exec {shlex.quote(sys.executable)} -c {shlex.quote(py_probe)}"
+    )
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith(("RASER_", "APPTAINER", "SINGULARITY"))
+    }
+    env["PATH"] = f"{fake_bin}:{env.get('PATH', '')}"
+    result = subprocess.run(
+        ["/bin/bash", "--noprofile", "--norc", "-c", shell_cmd],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    lines = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+    assert Path(lines["CWD"]) == submission
+    assert lines["COMP"] == custom_components

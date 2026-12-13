@@ -748,3 +748,34 @@ def test_two_fields_an_experiment_solves_first_are_run_in_folders_of_their_own(
     out = capsys.readouterr().out
     assert out.count("field ready") == 2 and "to be made" not in out
     assert len(list((field_root / "nodes").glob("*/node.json"))) == 2
+
+
+def test_folder_of_refuses_empty_or_mismatched_recorded_field_stamp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When the chain passes a recorded upstream field stamp via _of, folder_of
+    must reject an empty stamp or a ready node whose ID differs."""
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
+    device = device_json("HPK-Si-PiN")
+    device["bias"]["voltage"] = 200.0
+    ready_dir = _solved_field(tmp_path, device)
+    options = {"field.mode": "full", "mode": "edge", "_files": {"device": device}}
+
+    empty = chain._of({**options, "_shared_nodes": {"field": None}}, None)
+    with pytest.raises(FileNotFoundError, match="no field of HPK-Si-PiN was recorded"):
+        field.folder_of(empty)
+
+    mismatched = chain._of({**options, "_shared_nodes": {"field": "deadbeef0000"}}, None)
+    with pytest.raises(FileNotFoundError, match="does not match the ready field"):
+        field.folder_of(mismatched)
+
+    matched = chain._of({**options, "_shared_nodes": {"field": ready_dir.name}}, None)
+    assert field.folder_of(matched) == ready_dir
+
+    from raser_bench import tct
+    from raser_bench.tct import laser as tct_laser
+
+    seen: list[dict] = []
+    monkeypatch.setattr(tct_laser, "currents", lambda kw: seen.append(kw))
+    tct._currents({**options, "_shared_nodes": {"field": ready_dir.name}})
+    assert seen and seen[0].get("_field_node") == ready_dir.name

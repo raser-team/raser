@@ -291,6 +291,28 @@ def test_test_flag_without_batch_inside_experiment_folder_is_refused(
     assert sorted(path.name for path in experiment.iterdir()) == ["config.json"]
 
 
+def test_relative_job_dir_uses_the_calling_folder_after_chdir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    signal = tmp_path / "examples" / "HPK-Si-PiN" / "signal"
+    signal.mkdir(parents=True)
+    shutil.copyfile(EXAMPLES_ROOT / "HPK-Si-PiN" / "signal" / "config.json", signal / "config.json")
+    monkeypatch.setenv("RASER_CALL_PATH", str(tmp_path))
+    monkeypatch.setenv("RASER_PROJECT_PATH", "examples/HPK-Si-PiN")
+    monkeypatch.chdir(signal)
+    relative = "examples/HPK-Si-PiN/field/runs/default"
+    args = ["field", "HPK-Si-PiN", "--job-dir", relative, "--run-id", "R", "--job-index", "0"]
+
+    assert main([*args, "--dry-run"]) == 0
+    preview = capsys.readouterr().out
+    assert not (tmp_path / relative).exists()
+    assert main(args) == 0
+    assert (tmp_path / relative / "batch" / "job_0.R.lock").is_file()
+    assert not (signal / "examples").exists()
+    assert str(tmp_path / relative) in preview
+    assert "the job does nothing" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize(
     "flags",
     [

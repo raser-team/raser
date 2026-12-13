@@ -151,7 +151,7 @@ fi
 PYTHONPATH=$dir_raser/src:$dir_raser${PYTHONPATH:+:$PYTHONPATH}
 export PATH PYTHONPATH LD_LIBRARY_PATH GEANT4_INSTALL=$geant4_prefix GEANT4_DIR=$geant4_prefix
 export RASER_WORK_PATH=${RASER_WORK_PATH:-$dir_raser/work}
-export RASER_COMPONENT_PATH=$dir_raser/src/raser/components
+export RASER_COMPONENT_PATH=${RASER_COMPONENT_PATH:-$dir_raser/src/raser/components}
 export RASER_SETTING_PATH=$RASER_COMPONENT_PATH OPENBLAS_NUM_THREADS=1 MPLCONFIGDIR=$raser_mplconfigdir
 
 unalias raser raser-test mesh raser-shell raser-exec 2>/dev/null || true
@@ -199,7 +199,7 @@ if [ -n "$raser_sif_host" ]; then
             return 2
         fi
         raser_apptainer exec "$RASER_SIF_IMAGE" \
-            bash -lc 'cd "$1" || exit $?; shift; . env/setup.sh || exit $?; exec "$@"' bash "$dir_raser" "$@"
+            bash -lc 'raser_repo=$1; raser_pwd=$2; shift 2; cd "$raser_repo" || exit $?; . env/setup.sh || exit $?; cd "$raser_pwd" || exit $?; exec "$@"' bash "$dir_raser" "$PWD" "$@"
     }
 
     raser() {

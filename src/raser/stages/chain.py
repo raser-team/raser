@@ -208,17 +208,25 @@ def _of(kwargs, device, name=None, *, application=None):
     and a benchmark's tested slot uses the active device project."""
     if application is None:
         application = bool(kwargs.get("_application"))
+    shared_nodes = kwargs.get("_shared_nodes")
+    field_slice = "field" if device is None else f"field.{device}"
+    extra = (
+        {"_field_node": shared_nodes[field_slice]}
+        if isinstance(shared_nodes, Mapping) and field_slice in shared_nodes
+        else {}
+    )
     if device is None:
         if not application:
-            return kwargs
+            return {**kwargs, **extra} if extra else kwargs
         target = kwargs["_files"]["device"]["det_name"]
-        return {**kwargs, "_field_project": str(_field_project(target, None, application=True))}
+        return {**kwargs, **extra, "_field_project": str(_field_project(target, None, application=True))}
     prefix = device + "."
     seen = {**kwargs, **{key[len(prefix):]: value for key, value in kwargs.items() if key.startswith(prefix)}}
     device_file = kwargs["_files"][device]["device"]
     target = name if name is not None else (device_file["det_name"] if application else None)
     return {
         **seen,
+        **extra,
         "_files": {**kwargs["_files"], "device": device_file},
         "det_name": kwargs.get("det_name") if name is None else name,
         "_field_project": str(_field_project(target, name, application=application)),
@@ -330,7 +338,27 @@ def _shared_field(device, name=None, *, application=False, base=None):
         with field_project(of):
             base.view(of, of["_files"])
 
-    return Shared(ready=ready, start=start, stamp=stamp, view=view)
+    def snapshot(options, files):
+        of = seen(options, files)
+        with field_project(of):
+            return base.snapshot(of, of["_files"])
+
+    def view_at(options, files, folder):
+        of = seen(options, files)
+        with field_project(of):
+            if hasattr(base, "view_at"):
+                base.view_at(of, of["_files"], folder)
+            else:
+                base.view(of, of["_files"], folder=folder)
+
+    return Shared(
+        ready=ready,
+        start=start,
+        stamp=stamp,
+        view=view,
+        snapshot_of=snapshot,
+        view_at_of=view_at,
+    )
 
 
 DEPOSIT_KEYS = tuple(key for key in KEYS if key.startswith("deposit."))

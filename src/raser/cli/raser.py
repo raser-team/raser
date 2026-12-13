@@ -20,6 +20,7 @@ from raser.supports.dependency import MissingDependency
 from raser.supports.paths import infer_project_root
 from raser.supports.paths import project_of
 from raser.supports.paths import REPO_ROOT
+from raser.supports.paths import project_root
 from raser.supports.paths import project_root_context
 from raser.supports.paths import work_root
 
@@ -99,9 +100,8 @@ def _application(command: str) -> bool:
 
 @contextmanager
 def _context(kwargs):
-    explicit = os.environ.get("RASER_PROJECT_PATH")
-    if explicit:
-        project = Path(explicit).expanduser().resolve()
+    if os.environ.get("RASER_PROJECT_PATH"):
+        project = project_root().resolve()
     else:
         argument = kwargs.get("_project")
         if argument is None:

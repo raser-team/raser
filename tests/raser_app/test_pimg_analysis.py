@@ -30,6 +30,7 @@ from raser.core.deposit.deposits import write_deposits
 from raser.core.device import build_device as bdv
 from raser.core.reconstruction.event_table import EventTable
 from raser.core.reconstruction.event_table import write_event_table
+from raser.lifecycle import nodes
 from raser.lifecycle import workflow
 from raser.lifecycle.experiment import REFERENCE
 from raser.stages import chain as chain_stage
@@ -793,3 +794,75 @@ def test_pimg_cli_dry_run_accepts_example_and_refuses_non_proton_source(
     (project / "config.json").write_text(json.dumps(bad), encoding="utf-8")
     with pytest.raises(ValueError, match="pimg requires a proton beam"):
         raser_main(["pimg", "--dry-run", "--seed", "7"])
+
+
+def test_pimg_second_collect_failing_midway_keeps_published_views_consistent(
+    point, monkeypatch
+) -> None:
+    root = point.root
+    config = json.loads((Path(__file__).parents[2] / "examples" / "pimg" / "config.json").read_text())
+    config["analysis"] = {"wepl_bin": BIN_MM, "plots": 0}
+    (root / "config.json").write_text(json.dumps(config) + "\n")
+
+    for _ in range(4):
+        point.add_job([(1, 194.0, 78.0), (2, 194.0, 78.0)])
+    for _, chain in point.jobs:
+        for piece, node in chain.items():
+            place = root / "nodes" / piece.split(".")[0] / node
+            record = place / "node.json"
+            written = json.loads(record.read_text()) if record.is_file() else {}
+            record.write_text(json.dumps({**written, "state": "done"}) + "\n")
+
+    point_jobs = {"p1": point.jobs[:2], "p2": point.jobs[2:4]}
+    names = ("p1", "p2")
+    pieces = sorted({piece for _, chain in point.jobs for piece in chain})
+    rows = {
+        name: {
+            "values": {"x": idx},
+            "nodes": {piece: [chain[piece] for _, chain in point_jobs[name][:1]] for piece in pieces},
+        }
+        for idx, name in enumerate(names)
+    }
+    generation = _generation(root)
+    table = workflow._table_node(root, rows) / "points.json"
+    assert workflow.show(root, generation, [(("points.json",), table)])
+
+    def snapshot(count: int):
+        return [(name, {"x": idx}, point_jobs[name][:count], []) for idx, name in enumerate(names)]
+
+    monkeypatch.setitem(workflow.WORKFLOWS, "pimg", Pimg.workflow())
+    monkeypatch.setattr(analysis, "complete_points", lambda r, g: list(names))
+    monkeypatch.setattr(workflow, "complete_points", lambda r, g, pieces=None: list(names))
+    monkeypatch.setattr(analysis, "jobs_of_points", lambda r, g: snapshot(1))
+
+    analysis.collect(root, generation)
+
+    view = _generation(root, view=True)
+    assert os.readlink(root / "points" / "latest") == generation
+    first_ids = [(view / name / "analysis").resolve().name for name in names]
+    assert [len(nodes.read(view / name / "analysis")["inputs"]["jobs"]) for name in names] == [1, 1]
+
+    monkeypatch.setattr(analysis, "jobs_of_points", lambda r, g: snapshot(2))
+    orig_write = analysis.write_point
+
+    def fail_second(jobs, comps, bin_mm, drawn, folder):
+        if jobs == point_jobs["p2"]:
+            raise RuntimeError("injected pimg point failure")
+        return orig_write(jobs, comps, bin_mm, drawn, folder)
+
+    monkeypatch.setattr(analysis, "write_point", fail_second)
+    with pytest.raises(RuntimeError, match="injected pimg point failure"):
+        analysis.collect(root, generation)
+
+    assert os.readlink(root / "points" / "latest") == generation
+    assert [(view / name / "analysis").resolve().name for name in names] == first_ids
+    assert [len(nodes.read(root / "points" / "latest" / name / "analysis")["inputs"]["jobs"]) for name in names] == [1, 1]
+    assert workflow.publish_latest(root, generation, analysed=True, side_by_side=False)
+
+    monkeypatch.setattr(analysis, "write_point", orig_write)
+    analysis.collect(root, generation)
+
+    second_ids = [(view / name / "analysis").resolve().name for name in names]
+    assert second_ids != first_ids
+    assert [len(nodes.read(root / "points" / "latest" / name / "analysis")["inputs"]["jobs"]) for name in names] == [2, 2]
+    assert workflow.publish_latest(root, generation, analysed=True, side_by_side=False)

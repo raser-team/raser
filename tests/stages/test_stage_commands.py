@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 from dataclasses import replace
 from pathlib import Path
@@ -13,6 +14,7 @@ from raser_app.cflm import WORKFLOW as CFLM
 from raser_bench.signal import WORKFLOW
 from raser.cli.raser import build_parser
 from raser.cli.raser import main
+from raser.components import load_component
 from raser.lifecycle import jobs
 from raser.lifecycle import workflow as workflow_mod
 from raser.lifecycle.workflow import read_config
@@ -125,6 +127,7 @@ def test_raser_field_on_an_experiment_solves_the_fields_its_points_need_and_runs
 
     started: list[float] = []
     monkeypatch.setattr(field.SHARED, "ready", lambda options, files: None)
+    monkeypatch.setattr(field.SHARED, "snapshot_of", None)
     monkeypatch.setattr(field.SHARED, "start", lambda kwargs, options, files: started.append(options["field.voltage"]))
     monkeypatch.setattr(jobs, "run_indexed_jobs", lambda *a, **k: pytest.fail("submitted"))
     experiment = work_root / "HPK-Si-PiN" / "signal"
@@ -145,6 +148,7 @@ def test_raser_field_in_an_experiment_folder_takes_that_folder_without_a_target(
 
     started: list[float] = []
     monkeypatch.setattr(field.SHARED, "ready", lambda options, files: None)
+    monkeypatch.setattr(field.SHARED, "snapshot_of", None)
     monkeypatch.setattr(field.SHARED, "start", lambda kwargs, options, files: started.append(options["field.voltage"]))
     monkeypatch.setattr(jobs, "run_indexed_jobs", lambda *a, **k: pytest.fail("submitted"))
     experiment = work_root / "HPK-Si-PiN" / "signal"
@@ -233,6 +237,7 @@ def test_raser_field_on_an_experiment_solves_only_the_points_from_config_json(
 
     started: list[float] = []
     monkeypatch.setattr(field.SHARED, "ready", lambda options, files: None)
+    monkeypatch.setattr(field.SHARED, "snapshot_of", None)
     monkeypatch.setattr(field.SHARED, "start", lambda kwargs, options, files: started.append(options["field.voltage"]))
     experiment = work_root / "HPK-Si-PiN" / "signal"
     experiment.mkdir(parents=True)
@@ -375,6 +380,8 @@ def _application_with_its_device_field(
         return node
 
     monkeypatch.setattr(field.SHARED, "ready", ready)
+
+    monkeypatch.setattr(field.SHARED, "snapshot_of", None)
     monkeypatch.setattr(field.SHARED, "stamp", lambda options, files: "aaaaaaaaaaaa")
 
     build_parser()  # the commands' parsers register their workflows
@@ -475,5 +482,206 @@ def test_a_job_script_queued_for_the_host_carries_the_folders_the_command_was_pl
     assert len((tmp_path / "queue.txt").read_text().splitlines()) == len(scripts)
     for script in scripts:
         lines = script.read_text().splitlines()
-        assert f"export RASER_CALL_PATH={tmp_path}" in lines
-        assert f"export RASER_WORK_PATH={tmp_path / 'work'}" in lines
+        assert f"export RASER_CALL_PATH={shlex.quote(str(tmp_path))}" in lines
+        assert f"export RASER_WORK_PATH={shlex.quote(str(tmp_path / 'work'))}" in lines
+
+
+def test_relative_project_path_survives_host_submit_queue_and_worker_script(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("RASER_PROJECT_PATH", "override")
+    monkeypatch.setenv("RASER_SCHEDULER", "condor")
+    monkeypatch.setenv("RASER_SUBMIT_QUEUE", str(tmp_path / "queue.txt"))
+    monkeypatch.delenv("RASER_CLUSTER_JOB", raising=False)
+    monkeypatch.delenv("RASER_COMPONENT_PATH", raising=False)
+    monkeypatch.delenv("RASER_CALL_PATH", raising=False)
+    monkeypatch.chdir(tmp_path)
+
+    experiment = tmp_path / "work" / "bmos"
+    experiment.mkdir(parents=True)
+    shutil.copyfile(EXAMPLES / "bmos" / "config.json", experiment / "config.json")
+    (tmp_path / "override").mkdir()
+    node = tmp_path / "work" / "NJU-PiN" / "field" / "nodes" / "aaaaaaaaaaaa"
+    node.mkdir(parents=True)
+    monkeypatch.setattr(workflow_mod, "_commit", lambda: "abc")
+    monkeypatch.setattr(field.SHARED, "ready", lambda o, f: node)
+    monkeypatch.setattr(field.SHARED, "snapshot_of", None)
+    monkeypatch.setattr(field.SHARED, "stamp", lambda o, f: "aaaaaaaaaaaa")
+
+    assert main(["-b", "current", "work/bmos", "--seed", "1"]) == 0
+
+    scripts = sorted((tmp_path / "override" / "jobs").glob("*.job"))
+    assert scripts
+    lines = scripts[0].read_text().splitlines()
+    assert f"export RASER_PROJECT_PATH={shlex.quote(str(tmp_path / 'override'))}" in lines
+
+
+def test_relative_component_path_from_calling_folder_and_config_path_from_experiment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from raser.components import loader
+
+    examples = tmp_path / "examples"
+    (examples / "NJU-PiN").mkdir(parents=True)
+    monkeypatch.setattr(paths, "examples_root", lambda: examples)
+    monkeypatch.setattr(chain, "examples_root", lambda: examples)
+    monkeypatch.setenv("RASER_WORK_PATH", str(tmp_path / "work"))
+    _application_with_its_device_field(tmp_path, monkeypatch, "bmos", tmp_path / "work" / "NJU-PiN")
+
+    extras = tmp_path / "extras" / "g4setup"
+    extras.mkdir(parents=True)
+    builtin = Path(__file__).resolve().parents[2] / "src" / "raser" / "components" / "g4setup" / "device_alone.py"
+    custom = extras / "device_alone.py"
+    custom.write_text(builtin.read_text().replace("G4SETUP = {", "G4SETUP = {'_custom': True, "))
+
+    loaded_paths: list[Path] = []
+    real_load = loader.load_python_component
+
+    def spy_load(kind: str, selector: str | Path):
+        path, module = real_load(kind, selector)
+        loaded_paths.append(path.resolve())
+        return path, module
+
+    monkeypatch.setattr(loader, "load_python_component", spy_load)
+
+    # RASER_COMPONENT_PATH relative entry resolves from calling_folder() even after stage chdir
+    monkeypatch.setenv("RASER_COMPONENT_PATH", "extras")
+    assert main(["deposit", "work/bmos", "--dry-run"]) == 0
+    assert loaded_paths and set(loaded_paths) == {custom.resolve()}
+
+    # Explicit relative component path written in config.json stays relative to the experiment folder
+    loaded_paths.clear()
+    monkeypatch.delenv("RASER_COMPONENT_PATH", raising=False)
+    exp_local = tmp_path / "work" / "bmos" / "local_g4" / "device_alone.py"
+    exp_local.parent.mkdir(parents=True)
+    exp_local.write_text(builtin.read_text().replace("G4SETUP = {", "G4SETUP = {'_from_exp': True, "))
+    # Put a decoy with the same relative path under calling_folder() to ensure config.json reads the experiment's own file
+    caller_decoy = tmp_path / "local_g4" / "device_alone.py"
+    caller_decoy.parent.mkdir(parents=True)
+    caller_decoy.write_text(builtin.read_text().replace("G4SETUP = {", "G4SETUP = {'_from_caller': True, "))
+    config_path = tmp_path / "work" / "bmos" / "config.json"
+    config = json.loads(config_path.read_text())
+    config["deposit"]["g4setup"] = "local_g4/device_alone.py"
+    config_path.write_text(json.dumps(config))
+    assert main(["deposit", "work/bmos", "--dry-run"]) == 0
+    assert loaded_paths and set(loaded_paths) == {exp_local.resolve()}
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["deposit", "bmos", "--dry-run"],
+        ["bmos", "--dry-run"],
+        ["status", "bmos"],
+        ["field", "bmos", "--dry-run"],
+    ],
+)
+@pytest.mark.parametrize("decoys", [False, True], ids=["experiment-only", "same-name"])
+def test_config_component_paths_are_relative_to_the_experiment_for_every_command(
+    work_root: Path, monkeypatch: pytest.MonkeyPatch, argv: list[str], decoys: bool
+) -> None:
+    experiment = work_root / "bmos"
+    inputs = experiment / "inputs"
+    inputs.mkdir(parents=True)
+    monkeypatch.chdir(work_root)
+    monkeypatch.delenv("RASER_CALL_PATH", raising=False)
+    components = paths.DEFAULT_COMPONENT_ROOT
+    config = json.loads((EXAMPLES / "bmos" / "config.json").read_text())
+    config["deposit"]["g4setup"] = {"name": "inputs/setup.py", "source": "inputs/source.json"}
+    config["digitizer"]["device"] = "inputs/digitizer.json"
+    files = {
+        "setup.py": components / "g4setup" / "device_alone.py",
+        "source.json": app_component_root("raser_app/bmos") / "source" / "bunch.json",
+        "digitizer.json": components / "digitizer" / "MXR608A.json",
+    }
+    if decoys:
+        monkeypatch.setenv("RASER_PROJECT_PATH", str(work_root))
+        config["device"] = "inputs/detector.json"
+        files["detector.json"] = components / "device" / "NJU-PiN.json"
+        caller = work_root / "inputs"
+        caller.mkdir()
+        (caller / "setup.py").write_text(files["setup.py"].read_text() + "\n# caller\n")
+        shutil.copyfile(components / "source" / "decay" / "Am241.json", caller / "source.json")
+        shutil.copyfile(components / "digitizer" / "ideal.json", caller / "digitizer.json")
+        shutil.copyfile(components / "device" / "HPK-Si-PiN.json", caller / "detector.json")
+    for name, source in files.items():
+        shutil.copyfile(source, inputs / name)
+    (experiment / "config.json").write_text(json.dumps(config))
+    opened: set[Path] = set()
+    original = open
+
+    def observe(path, *args, **kwargs):
+        if isinstance(path, Path) and path.name in files:
+            opened.add(path.resolve())
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr("builtins.open", observe)
+    monkeypatch.setattr("io.open", observe)
+    assert main(argv) == 0
+    assert opened == {inputs / name for name in files}
+    assert Path.cwd() == work_root
+    if decoys:
+        assert load_component("digitizer", "inputs/digitizer.json")[0].resolve() == caller / "digitizer.json"
+
+
+def test_relative_submit_queue_writes_to_calling_folder_not_experiment_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    examples = tmp_path / "examples"
+    (examples / "NJU-PiN").mkdir(parents=True)
+    monkeypatch.setattr(paths, "examples_root", lambda: examples)
+    monkeypatch.setattr(chain, "examples_root", lambda: examples)
+    monkeypatch.setenv("RASER_WORK_PATH", str(tmp_path / "work"))
+    monkeypatch.setenv("RASER_SCHEDULER", "condor")
+    monkeypatch.setenv("RASER_SUBMIT_QUEUE", "queue.txt")
+    monkeypatch.delenv("RASER_CLUSTER_JOB", raising=False)
+    _application_with_its_device_field(tmp_path, monkeypatch, "bmos", tmp_path / "work" / "NJU-PiN")
+
+    assert main(["-b", "current", "work/bmos", "--seed", "1"]) == 0
+
+    assert (tmp_path / "queue.txt").is_file()
+    assert not (tmp_path / "work" / "bmos" / "queue.txt").exists()
+
+
+def test_numeric_experiment_directory_rewrites_only_target_not_same_valued_seed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+    from raser.lifecycle import scheduler
+
+    monkeypatch.setenv("RASER_WORK_PATH", str(tmp_path / "work"))
+    monkeypatch.delenv("RASER_PROJECT_PATH", raising=False)
+    monkeypatch.delenv("RASER_COMPONENT_PATH", raising=False)
+    monkeypatch.delenv("RASER_CALL_PATH", raising=False)
+    monkeypatch.delenv("RASER_SUBMIT_QUEUE", raising=False)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(workflow_mod, "_commit", lambda: "abc")
+    monkeypatch.setattr(scheduler, "main", lambda *a, **k: SimpleNamespace(job_id="42"))
+    node = tmp_path / "work" / "NJU-PiN" / "field" / "nodes" / "aaaaaaaaaaaa"
+    node.mkdir(parents=True)
+    monkeypatch.setattr(field.SHARED, "ready", lambda o, f: node)
+    monkeypatch.setattr(field.SHARED, "snapshot_of", None)
+    monkeypatch.setattr(field.SHARED, "stamp", lambda o, f: "aaaaaaaaaaaa")
+
+    num_dir = tmp_path / "1"
+    num_dir.mkdir()
+    shutil.copyfile(EXAMPLES / "bmos" / "config.json", num_dir / "config.json")
+
+    assert main(["-b", "current", "1", "--seed", "1"]) == 0
+    recorded = json.loads((num_dir / "runs" / "default" / "seed_1" / "run.json").read_text())["command"]
+    assert recorded == ["-b", "current", str(num_dir.resolve()), "--seed", "1"]
+    assert main(recorded) == 0
+
+    assert main(["-b", "current", "--seed", "1", "1"]) == 0
+    recorded_after = json.loads((num_dir / "runs" / "default" / "seed_1" / "run.json").read_text())["command"]
+    assert recorded_after == ["-b", "current", "--seed", "1", str(num_dir.resolve())]
+    assert main(recorded_after) == 0
+
+    for argv, expected in (
+        (["current", "-bs", "3", "1"], ["current", "-bs", "3", str(num_dir.resolve())]),
+        (["current", "-bs", "1", "1"], ["current", "-bs", "1", str(num_dir.resolve())]),
+        (["current", "-m", "2", "1"], ["current", "-m", "2", str(num_dir.resolve())]),
+        (["current", "-me", "2", "1"], ["current", "-me", "2", str(num_dir.resolve())]),
+        (["current", "--dr", "1"], ["current", "--dr", str(num_dir.resolve())]),
+    ):
+        assert stage_commands._replace_stage_target(argv, "current", "1", num_dir.resolve()) == expected

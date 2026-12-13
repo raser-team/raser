@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -28,6 +30,27 @@ class Shared:
     # (options, files) of a point whose one is ready: its owner brings the
     # views it keeps of it up to date, as making it would have
     view: Callable = lambda options, files: None
+    # (options, files) of a point -> (folder, stamp) from one look at the
+    # shared thing, so that the folder a point links and the stamp it records
+    # are of the same one; None where `ready` and `stamp` are enough
+    snapshot_of: Callable | None = None
+    # (options, files, folder) of a point whose one is ready at `folder`: as
+    # `view`, for that folder and not for another one found since
+    view_at_of: Callable | None = None
+
+    def snapshot(self, options, files):
+        """The folder of a point and what stamps it, from one look."""
+        if self.snapshot_of is not None:
+            return self.snapshot_of(options, files)
+        folder = self.ready(options, files)
+        return folder, (None if folder is None else self.stamp(options, files))
+
+    def view_at(self, options, files, folder) -> None:
+        """Bring the views up to date for the shared thing at `folder`."""
+        if self.view_at_of is not None:
+            self.view_at_of(options, files, folder)
+        else:
+            self.view(options, files)
 
 
 @dataclass(frozen=True)
@@ -139,7 +162,16 @@ def forget(slices, folder) -> None:
 
 
 def run(
-    slices, folders, index, options, wanted, before, publish=lambda piece: True, call=lambda piece, options: piece.run(options)
+    slices,
+    folders,
+    index,
+    options,
+    wanted,
+    before,
+    publish=lambda piece: nullcontext(True),
+    call=lambda piece, options: piece.run(options),
+    *,
+    part_dir=None,
 ) -> bool:
     """Run the `wanted` slices of one job that have no mark, in order; True
     when every slice of the job is done.
@@ -149,8 +181,9 @@ def run(
     differ. A slice starts only when the ones it reads (Slice.needs) are done
     there, and is not run when one of them raised `Ended`, which the mark of
     that one says.
-    `before` is called with a slice before it runs; `publish` after, and
-    False from it stops the job without the mark of the slice. `call` runs a
+    `before` is called with a slice before it runs. The `publish` context
+    guards the replacement of its mark, yielding False to stop a superseded
+    job. `part_dir` stays in place when a run folder moves. `call` runs a
     slice with the options and returns what goes with its mark; it may say
     {"ended": True} where the slice would raise `Ended`."""
     for k, piece in enumerate(slices):
@@ -164,21 +197,23 @@ def run(
                     f"which is not done in {folders[earlier.name]}"
                 )
         done = mark(folders[piece.name], index, piece.name)
-        if any(notes(folders[earlier.name], index, earlier.name).get("ended") for earlier in earlier_ones):
-            done.touch()  # an earlier slice ended the job
-            continue
-        before(piece)
+        left: dict = {}
+        if not any(notes(folders[earlier.name], index, earlier.name).get("ended") for earlier in earlier_ones):
+            before(piece)
+            try:
+                left = call(piece, options) or {}
+            except Ended:
+                left = {"ended": True}
+        # Different submissions hold different job locks even when they reuse
+        # one node. Only the file being published is shared.
+        part = (part_dir or done.parent) / f"{done.name}.{secrets.token_hex(8)}.part"
+        part.touch(exist_ok=False)
         try:
-            left = call(piece, options) or {}
-        except Ended:
-            left = {"ended": True}
-        if not publish(piece):
-            raise RuntimeError(
-                f"run.json changed while {piece.name} of job {index} ran: its output is set aside "
-                "as .stale and not marked done; run the command again"
-            )
-        # Written whole or not at all: a mark cut short would read as no notes.
-        part = done.with_name(done.name + ".part")
-        part.write_text(json.dumps(left) if left else "")
-        os.replace(part, done)
+            part.write_text(json.dumps(left) if left else "")
+            with publish(piece) as current:
+                if not current:
+                    return False
+                os.replace(part, done)
+        finally:
+            part.unlink(missing_ok=True)
     return all(mark(folders[piece.name], index, piece.name).exists() for piece in slices)
