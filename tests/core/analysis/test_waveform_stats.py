@@ -514,8 +514,8 @@ def test_each_strip_figure_gets_a_canvas_name_of_its_own(tmp_path, monkeypatch) 
     names = []
     original = waveform_stats._canvas
 
-    def recorded(width, height):
-        canvas = original(width, height)
+    def recorded():
+        canvas = original()
         names.append(canvas.GetName())
         return canvas
 
@@ -551,7 +551,7 @@ def test_waveform_statistics_uses_electrodes_and_does_not_mutate_device() -> Non
 # amplitude_fit (mpv and xi come back 1e15 times too large), or drop
 # `LANDAU_PEAK * sigma` in fit_data_landau (mpv equals location).
 @pytest.mark.root
-def test_amplitude_fit_recovers_landau_mpv_and_xi_in_si_units(tmp_path) -> None:
+def test_amplitude_fit_recovers_landau_mpv_and_xi_in_si_units(tmp_path, check_root_figure) -> None:
     true_mpv_fc = 24.0
     true_xi_fc = 3.5
     true_location_fc = true_mpv_fc - LANDAU_PEAK * true_xi_fc
@@ -573,7 +573,7 @@ def test_amplitude_fit_recovers_landau_mpv_and_xi_in_si_units(tmp_path) -> None:
         unit="fC",
         x_title="Collected charge [fC]",
         filename="landau_charge",
-        save_formats=("png", "pdf"),
+        save_formats=("png", "pdf", "root"),
     )
 
     assert fitted["events"] > 4500
@@ -582,8 +582,22 @@ def test_amplitude_fit_recovers_landau_mpv_and_xi_in_si_units(tmp_path) -> None:
     assert fitted["location"] == pytest.approx(
         fitted["mpv"] - LANDAU_PEAK * fitted["xi"], rel=1e-6
     )
-    assert (tmp_path / "landau_charge.png").is_file()
-    assert (tmp_path / "landau_charge.pdf").is_file()
+    check_root_figure(tmp_path, "landau_charge")
+
+    # 60 events in 100 bins: no bin is 30 times the lowest one, so the count
+    # axis stays linear and its ticks are integers.
+    sparse = stats.amplitude_fit(
+        samples_c[:60],
+        "charge",
+        "landau",
+        scale=1e15,
+        unit="fC",
+        x_title="Collected charge [fC]",
+        filename="landau_sparse",
+        save_formats=("png", "pdf", "root"),
+    )
+    assert sparse["events"] == 60
+    check_root_figure(tmp_path, "landau_sparse")
 
     too_few = stats.amplitude_fit(
         [1e-15] * 10 + [None, float("nan")],
@@ -856,3 +870,33 @@ elif method == "ita_calibration":
         text=True,
     )
     assert completed.returncode == 0, completed.stderr
+
+
+# Deliberate change: a default put in place of an empty `save_formats` in one
+# of the five methods (`save_formats or ("png", "pdf", "root")`): that method
+# writes files nobody asked for.
+@pytest.mark.root
+def test_methods_given_no_format_fit_and_fill_without_writing_a_file(tmp_path) -> None:
+    rand = ROOT.TRandom3(42)
+    device = SimpleNamespace(electrodes="strip", l_x=400.0, l_y=1000.0, read_ele_num=5, p_x=80.0)
+    stats = WaveformStatistics(device, 3.0e-3, 5.0e-3)
+    stats.output_path = str(tmp_path)
+    charges = [value for value in (rand.Landau(24.0, 3.5) for _ in range(5000)) if value < 120.0]
+    times = [rand.Gaus(0.0, 30.0) for _ in range(2000)]
+    truth = np.array([rand.Uniform(2.0, 3.0) for _ in range(2000)])
+    measured = truth + np.array([rand.Gaus(0.0, 0.05) for _ in range(2000)])
+
+    landau = stats.amplitude_fit(charges, "charge", "landau", save_formats=())
+    timing = stats.time_resolution_fit(times, "CFD50", "binned", save_formats=())
+    centre = stats.gravity_center_fill(list(measured), "gravity_center", "strip", save_formats=())
+    residual = stats.gravity_center_error_fit(
+        list(measured - truth), "gravity_center_error", "strip", save_formats=(), pitch_um=80.0
+    )
+    eta = stats.ita_calibration(list(truth), list(measured), 80.0, "eta_calibration", "strip", save_formats=())
+
+    assert landau["xi"] == pytest.approx(3.5, rel=0.08)
+    assert timing["sigma"] == pytest.approx(30.0, rel=0.08)
+    assert centre["events"] == 2000 and centre["mean"] == pytest.approx(2.5, abs=0.03)
+    assert residual["sigma_um"] == pytest.approx(0.05 * 80.0, rel=0.1)
+    assert eta["events"] == 2000
+    assert not list(tmp_path.iterdir())

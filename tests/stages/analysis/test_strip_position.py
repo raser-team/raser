@@ -240,25 +240,25 @@ def test_a_strip_point_takes_its_figures_and_its_fits_from_waveform_statistics(t
     # eta-corrected residual plot
     taken = {(call["name"], call["keywords"]["filename"], tuple(call["keywords"]["save_formats"])) for call in calls}
     assert {name for name, _, _ in taken} == set(METHODS)
-    assert {formats for _, _, formats in taken} == {("png", "pdf")}
+    assert {formats for _, _, formats in taken} == {("png", "pdf", "root")}
     plots = tmp_path / "out" / "plots"
     expected_names = {
         ("gravity_center_error_fit", f"gravity_center_error_{weight}")
-        for weight in ("amplitude", "area", "ToT")
+        for weight in ("amplitude", "area", "tot")
     } | {
         ("gravity_center_error_fit", f"eta_corrected_error_{weight}")
         for weight in ("amplitude", "area")
     } | {
         (name, f"{stem}_{weight}")
-        for weight in ("amplitude", "area", "ToT")
+        for weight in ("amplitude", "area", "tot")
         for name, stem in (("gravity_center_fill", "gravity_center"), ("ita_calibration", "eta_calibration"))
     }
     assert {(name, filename) for name, filename, _ in taken} == expected_names
     for _, filename in expected_names:
-        for suffix in ("png", "pdf"):
+        for suffix in ("png", "pdf", "root"):
             assert (plots / f"{filename}.{suffix}").is_file()
-    assert not (plots / "eta_corrected_error_ToT.png").exists()
-    assert not (plots / "eta_corrected_error_ToT.pdf").exists()
+    assert not (plots / "eta_corrected_error_tot.png").exists()
+    assert not (plots / "eta_corrected_error_tot.pdf").exists()
 
 
 @pytest.mark.root
@@ -456,7 +456,7 @@ def test_a_single_remaining_device_does_not_bypass_a_missing_slot(tmp_path) -> N
 
 
 @pytest.mark.root
-def test_a_fixed_focus_is_not_given_an_eta_correction(tmp_path, monkeypatch) -> None:
+def test_a_fixed_focus_is_not_given_an_eta_correction(tmp_path, monkeypatch, check_root_figure) -> None:
     # every event hits the same place, as a focused laser of a TCT does: the
     # truth does not fill the cell, and the CDF inversion must not run
     job, _ = _job(tmp_path / "seed_1", device_json("SCIPP-DJ-LGAD-3-strip"), focus=30.0)
@@ -473,8 +473,8 @@ def test_a_fixed_focus_is_not_given_an_eta_correction(tmp_path, monkeypatch) -> 
     }
     assert not (tmp_path / "out" / "plots" / "eta_corrected_error_amplitude.png").exists()
     # the raw residual and the calibration map stay, for a non-uniform beam
-    assert (tmp_path / "out" / "plots" / "gravity_center_error_amplitude.png").is_file()
-    assert (tmp_path / "out" / "plots" / "eta_calibration_amplitude.png").is_file()
+    for stem in ("gravity_center_amplitude", "gravity_center_error_amplitude", "eta_calibration_amplitude"):
+        check_root_figure(tmp_path / "out" / "plots", stem)
 
 
 @pytest.mark.root

@@ -266,7 +266,7 @@ def test_cluster_quantities_uses_2d_eight_neighbour_cluster_for_pixels(tmp_path)
 # or stop passing `cluster_size` skip for pad devices.
 @pytest.mark.root
 def test_write_point_runs_waveform_statistics_for_strip_and_skips_cluster_size_for_pad(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, check_root_figure
 ) -> None:
     import ROOT
 
@@ -406,12 +406,13 @@ def test_write_point_runs_waveform_statistics_for_strip_and_skips_cluster_size_f
         "landau_charge",
         "landau_area",
         "landau_amplitude",
-        "landau_ToT",
-        "binned_time_difference",
+        "landau_tot",
         "cluster_size",
     ):
-        assert (plots_dir / f"{stem}.png").is_file()
-        assert (plots_dir / f"{stem}.pdf").is_file()
+        check_root_figure(plots_dir, stem)
+    # one pad per time: ToA, CoG, CFD20 and CFD50 side by side
+    assert len(result["timing"]["binned_times"]) == 4
+    check_root_figure(plots_dir, "binned_time_difference", columns=4)
 
     # Now verify single-electrode pad skips cluster_size plot and result["clusters"]
     called_methods.clear()
@@ -464,7 +465,7 @@ def test_write_point_runs_waveform_statistics_for_strip_and_skips_cluster_size_f
     assert "clusters" not in pad_result
     assert "cluster_size_fill" not in called_methods
     assert not (out_pad / "plots" / "cluster_size.png").exists()
-    assert (out_pad / "plots" / "binned_time_difference.png").is_file()
+    check_root_figure(out_pad / "plots", "binned_time_difference", columns=3)
 
 
 # Deliberate change: drop per-position device resolution in `write_waveform_distributions`

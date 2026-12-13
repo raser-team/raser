@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import itertools
 import json
 import math
 from collections import deque
@@ -11,6 +10,7 @@ from pathlib import Path
 import numpy as np
 
 from raser.core.analysis.resolution import MINIMUM_EVENTS
+from raser.core.analysis.waveform_stats import SAVE_FORMATS
 from raser.core.analysis.waveform_stats import WaveformStatistics
 from raser.core.device.build_device import Detector
 from raser.core.reconstruction.event_table import cluster_members
@@ -18,7 +18,6 @@ from raser.supports import figures
 
 from .files import device_of
 
-_CANVAS_COUNTER = itertools.count()
 _EIGHT_NEIGHBOURS = (
     (-1, -1), (-1, 0), (-1, 1),
     (0, -1),           (0, 1),
@@ -167,27 +166,13 @@ def _fit_binned_times(stats: WaveformStatistics, timed: dict[str, np.ndarray], p
     if not drawn:
         return binned_times
 
-    import ROOT
-
-    ROOT.gROOT.SetBatch(True)
-    ROOT.gStyle.SetOptStat(0)
     cols = min(4, len(drawn))
     rows = math.ceil(len(drawn) / cols)
-    canvas = ROOT.TCanvas(
-        f"binned_time_diff_{next(_CANVAS_COUNTER)}",
-        "",
-        figures.CANVAS_WIDTH * cols,
-        figures.CANVAS_HEIGHT * rows,
-    )
-
+    canvas = figures.canvas(cols, rows)
     try:
-        canvas.SetCanvasSize(figures.CANVAS_WIDTH * cols, figures.CANVAS_HEIGHT * rows)
-        if cols > 1 or rows > 1:
-            canvas.Divide(cols, rows)
         for idx, channel in enumerate(drawn):
             stats.draw_time_resolution_fit(drawings[channel], canvas.cd(idx + 1))
-        canvas.SaveAs(str(pictures / "binned_time_difference.png"))
-        canvas.SaveAs(str(pictures / "binned_time_difference.pdf"))
+        figures.save_canvas(canvas, pictures, "binned_time_difference")
     finally:
         canvas.Close()
         stats._kept.clear()
@@ -222,7 +207,7 @@ def write_waveform_distributions(result, jobs, position, tables, charges, timed,
             unit="fC",
             x_title="Collected charge [fC]",
             filename="landau_charge",
-            save_formats=("png", "pdf"),
+            save_formats=SAVE_FORMATS,
         ),
         "area": stats.amplitude_fit(
             cluster_areas,
@@ -232,7 +217,7 @@ def write_waveform_distributions(result, jobs, position, tables, charges, timed,
             unit="mV ns",
             x_title="Pulse area [mV ns]",
             filename="landau_area",
-            save_formats=("png", "pdf"),
+            save_formats=SAVE_FORMATS,
         ),
         "amplitude": stats.amplitude_fit(
             cluster_amplitudes,
@@ -242,7 +227,7 @@ def write_waveform_distributions(result, jobs, position, tables, charges, timed,
             unit="mV",
             x_title="Amplitude [mV]",
             filename="landau_amplitude",
-            save_formats=("png", "pdf"),
+            save_formats=SAVE_FORMATS,
         ),
         "ToT": stats.amplitude_fit(
             cluster_tots,
@@ -251,8 +236,8 @@ def write_waveform_distributions(result, jobs, position, tables, charges, timed,
             scale=1.0 / figures.UNIT["ns"],
             unit="ns",
             x_title="ToT [ns]",
-            filename="landau_ToT",
-            save_formats=("png", "pdf"),
+            filename="landau_tot",
+            save_formats=SAVE_FORMATS,
         ),
     }
 
@@ -270,6 +255,6 @@ def write_waveform_distributions(result, jobs, position, tables, charges, timed,
             "cluster_size",
             "cluster",
             filename="cluster_size",
-            save_formats=("png", "pdf"),
+            save_formats=SAVE_FORMATS,
             x_title="Cluster size",
         )

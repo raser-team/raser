@@ -35,6 +35,7 @@ from raser.core.analysis.eta_position import readout_strip_count
 from raser.core.analysis.eta_position import strip_electrode_centers
 from raser.core.analysis.eta_position import truth_covers_a_cell
 from raser.core.analysis.eta_position import weighted_cluster_centers
+from raser.core.analysis.waveform_stats import SAVE_FORMATS
 from raser.core.analysis.waveform_stats import WaveformStatistics
 from raser.core.deposit.deposits import read_deposits
 
@@ -43,7 +44,6 @@ from .files import slice_file
 
 # The formats of the strip figures: the result page of a point shows the png
 # and the paper takes the pdf.
-SAVE_FORMATS = ("png", "pdf")
 # The tag the stage hands the figures of WaveformStatistics, which take one
 # even when the file name is given.
 TAG = "strip"
@@ -163,19 +163,19 @@ def _weight_result(stats, centres, truth, weight, pitch_um, origin_x_um, strips)
     """What one weight gives: the figure and the fit of its clusters, the fit
     of its residual, and the correction of its residual by the eta map."""
     stats.gravity_center_fill(
-        centres, f"gravity_center_{weight}", TAG, filename=f"gravity_center_{weight}",
+        centres, f"gravity_center_{weight}", TAG, filename=f"gravity_center_{weight.lower()}",
         save_formats=SAVE_FORMATS, x_title="Cluster centre [strip]", electrodes_count=strips,
     )
     truth_axis = (truth - origin_x_um) / pitch_um
     entry = stats.gravity_center_error_fit(
         centres - truth_axis, f"gravity_center_error_{weight}", TAG,
-        filename=f"gravity_center_error_{weight}", save_formats=SAVE_FORMATS,
+        filename=f"gravity_center_error_{weight.lower()}", save_formats=SAVE_FORMATS,
         x_title="Centroid residual [pitch]", pitch_um=pitch_um,
     )
     entry["eta_corrected"] = _eta_corrected(stats, centres, truth_axis, weight, pitch_um)
     stats.ita_calibration(
         centres, truth, pitch_um, f"eta_calibration_{weight}", TAG, origin_x=origin_x_um,
-        filename=f"eta_calibration_{weight}", save_formats=SAVE_FORMATS,
+        filename=f"eta_calibration_{weight.lower()}", save_formats=SAVE_FORMATS,
     )
     return entry
 
@@ -213,7 +213,7 @@ def _eta_corrected(stats, centres, truth_axis, weight, pitch_um):
         }
     entry = stats.gravity_center_error_fit(
         corrected - paired_truth, f"eta_corrected_error_{weight}", TAG,
-        filename=f"eta_corrected_error_{weight}", save_formats=SAVE_FORMATS,
+        filename=f"eta_corrected_error_{weight.lower()}", save_formats=SAVE_FORMATS,
         x_title="Centroid residual after eta [pitch]", pitch_um=pitch_um,
     )
     if "error" not in entry:

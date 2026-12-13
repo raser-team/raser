@@ -16,9 +16,16 @@ from typing import Any
 import numpy as np
 
 from raser.core.analysis.resolution import MINIMUM_EVENTS
+from raser.supports import figures
 
 # where the Landau density of ROOT peaks for location 0 and width 1 (TMath::Landau)
 LANDAU_PEAK = -0.22278298
+# the formats `supports.figures` saves a ROOT canvas in
+SAVE_FORMATS = ("png", "pdf", "root")
+# the room above the tallest bin or curve of a count axis: a factor of its
+# height on a linear axis, a factor of its value on a log axis
+LINEAR_HEADROOM = 1.1
+LOG_HEADROOM = 2.0
 _CANVAS_COUNTER = itertools.count()
 # PyROOT, imported by the first fit or figure that needs it
 _IMPORTED_ROOT = None
@@ -69,24 +76,17 @@ def _finite_values(values, *, strict: bool = False) -> list[float]:
     return cleaned
 
 
-def _canvas(width: int = 800, height: int = 600):
-    """A canvas of a figure, under a name no other figure of the process took."""
-    return _root().TCanvas(f"waveform_stats_{next(_CANVAS_COUNTER)}", "", 200, 10, width, height)
+def _frame(pad) -> None:
+    """Room in `pad` for the axis titles of `supports.figures`."""
+    pad.SetLeftMargin(0.12)
+    pad.SetBottomMargin(0.13)
 
 
-def _new_canvas(width: int = 800, height: int = 600):
-    root = _root()
-    root.gROOT.SetBatch(True)
-    canvas = _canvas(width, height)
-    try:
-        root.gStyle.SetOptStat(0)
-        canvas.SetGrid()
-        canvas.SetLeftMargin(0.2)
-        canvas.SetTopMargin(0.12)
-        canvas.SetBottomMargin(0.2)
-    except BaseException:
-        canvas.Close()
-        raise
+def _canvas():
+    """The canvas of `supports.figures` for one figure, with room for its axis titles."""
+    _root().gROOT.SetBatch(True)
+    canvas = figures.canvas()
+    _frame(canvas)
     return canvas
 
 
@@ -101,32 +101,63 @@ def _figure_stem(tag, model, filename):
 
 
 def save_canvas(canvas, output_path: str | Path, stem: str, save_formats) -> None:
-    """Write `canvas` as `<stem>.<format>` in `output_path` for each of
-    `save_formats`, in that order; the caller closes the canvas."""
+    """Write `canvas` into `output_path`: for `SAVE_FORMATS`, `<stem>.png`,
+    `.pdf` and `.root` by `supports.figures`, whose file names are lowercase
+    words; for any other `save_formats`, `<stem>.<format>` for each of them,
+    in that order. The caller closes the canvas."""
+    if tuple(save_formats) == SAVE_FORMATS:
+        figures.save_canvas(canvas, output_path, stem)
+        return
     destination = Path(output_path)
     destination.mkdir(parents=True, exist_ok=True)
     for ext in save_formats:
         canvas.SaveAs(str(destination / f"{stem}.{ext}"))
 
 
-def _style_histogram(histo, x_title: str, y_title: str = "Events", *, x_ndiv: int = 510) -> None:
+def _style_histogram(histo, x_title: str, y_title: str = "Events") -> None:
+    """The axis titles of `histo` and the style of `supports.figures`, read
+    from gStyle as the canvas of the figure set it: call it after the canvas
+    is made."""
+    histo.UseCurrentStyle()
     histo.GetXaxis().SetTitle(x_title)
     histo.GetYaxis().SetTitle(y_title)
-    histo.GetXaxis().SetTitleFont(42)
-    histo.GetXaxis().SetLabelFont(42)
-    histo.GetYaxis().SetTitleFont(42)
-    histo.GetYaxis().SetLabelFont(42)
-    histo.GetXaxis().SetTitleOffset(1.2)
-    histo.GetXaxis().SetTitleSize(0.07)
-    histo.GetXaxis().SetLabelSize(0.05)
-    histo.GetXaxis().SetNdivisions(x_ndiv)
-    histo.GetYaxis().SetTitleOffset(1.1)
-    histo.GetYaxis().SetTitleSize(0.07)
-    histo.GetYaxis().SetLabelSize(0.05)
-    histo.GetYaxis().SetNdivisions(505)
-    histo.GetXaxis().CenterTitle()
-    histo.GetYaxis().CenterTitle()
-    histo.SetLineWidth(2)
+    colour = figures.root_color(figures.HISTOGRAM)
+    histo.SetLineColor(colour)
+    histo.SetFillColor(colour)
+
+
+def _style_fit(fit_func) -> None:
+    fit_func.SetLineColor(figures.root_color(figures.TOTAL))
+    fit_func.SetLineStyle(1)
+    fit_func.SetLineWidth(2)
+
+
+def _count_axis(pad, histo, *curves) -> None:
+    """The count axis of `histo` in `pad` as `supports.figures` has it: log
+    when the bins call for it (`figures.log_counts`), linear with integer
+    ticks otherwise. The tallest bin and the top of every curve of `curves`
+    lie inside the frame, with room above them."""
+    counts = [histo.GetBinContent(index) for index in range(1, histo.GetNbinsX() + 1)]
+    top = max([max(counts), *(curve.GetMaximum(curve.GetXmin(), curve.GetXmax()) for curve in curves)])
+    if figures.log_counts(counts):
+        pad.SetLogy(1)
+        histo.SetMinimum(0.5 * min(count for count in counts if count > 0))
+        histo.SetMaximum(LOG_HEADROOM * top)
+        return
+    axis = histo.GetYaxis()
+    axis.SetLimits(0.0, LINEAR_HEADROOM * top)
+    figures.integers(axis)
+    histo.SetMinimum(axis.GetXmin())
+    histo.SetMaximum(axis.GetXmax())
+
+
+def _note():
+    """A TLatex in pad coordinates in the label size of `supports.figures`."""
+    tex = _root().TLatex()
+    tex.SetNDC(1)
+    tex.SetTextFont(43)
+    tex.SetTextSize(figures.LABEL_PIXELS)
+    return tex
 
 
 def bin_edges(low, high, bins):
@@ -349,34 +380,30 @@ class WaveformStatistics:
                 self.data[key] = []
                 self.data[key].append(data[key])
 
-    def draw_time_resolution_fit(self, drawing, pad, *, text_size: int = 22, held=None):
+    def draw_time_resolution_fit(self, drawing, pad, *, held=None):
         """Draw the binned-time fit `drawing` of `time_resolution_fit` into
         `pad`: its histogram, Gaussian curve, legend and width.
 
         `drawing` is an item of the `keep` list that `time_resolution_fit`
         fills; a figure of several channels therefore fits each channel once.
+        `pad` is a canvas of `supports.figures` or a pad of one.
         `held` is the list the drawn objects are kept alive in, `_kept` of
         this instance when not given."""
         histo, fit_func_1, sigma_ps, sigma_error_ps, x_title = drawing
         root = _root()
         pad.cd()
-        pad.SetGrid()
-        pad.SetLeftMargin(0.2)
-        pad.SetTopMargin(0.12)
-        pad.SetBottomMargin(0.2)
+        _frame(pad)
         _style_histogram(histo, x_title)
-        leg = root.TLegend(0.68, 0.70, 0.88, 0.86)
-        leg.SetBorderSize(0)
+        _style_fit(fit_func_1)
+        _count_axis(pad, histo, fit_func_1)
+        leg = root.TLegend(0.70, 0.74, 0.88, 0.86)
         leg.AddEntry(fit_func_1, "Fit", "L")
-        leg.AddEntry(histo, "Sim", "L")
+        leg.AddEntry(histo, "Sim", "F")
         histo.Draw()
         fit_func_1.Draw("same")
         leg.Draw("same")
-        tex = root.TLatex()
-        tex.SetNDC(1)
-        tex.SetTextFont(43)
-        tex.SetTextSize(text_size)
-        tex.DrawLatexNDC(0.24, 0.80, f"#sigma = {sigma_ps:.2f} #pm {sigma_error_ps:.2f} ps")
+        tex = _note()
+        tex.DrawLatexNDC(0.16, 0.82, f"#sigma = {sigma_ps:.2f} #pm {sigma_error_ps:.2f} ps")
         (self._kept if held is None else held).extend((histo, fit_func_1, leg, tex))
 
     def time_resolution_fit(
@@ -440,9 +467,9 @@ class WaveformStatistics:
         elif save_formats:
             # the legend and the text live as long as this list, past the save
             held: list[Any] = []
-            canvas = _new_canvas()
+            canvas = _canvas()
             try:
-                self.draw_time_resolution_fit(drawing, canvas, text_size=25, held=held)
+                self.draw_time_resolution_fit(drawing, canvas, held=held)
                 stem = _figure_stem(tag, model, filename)
                 save_canvas(canvas, self.output_path, stem, save_formats)
             finally:
@@ -509,23 +536,21 @@ class WaveformStatistics:
             }
 
         if save_formats:
-            canvas = _new_canvas()
+            canvas = _canvas()
             try:
                 _style_histogram(histo, x_title or f"{model} [{unit}]")
+                _style_fit(fit_func_1)
+                _count_axis(canvas, histo, fit_func_1)
 
-                leg = root.TLegend(0.68, 0.70, 0.88, 0.86)
-                leg.SetBorderSize(0)
+                leg = root.TLegend(0.70, 0.74, 0.88, 0.86)
                 leg.AddEntry(fit_func_1, "Fit", "L")
-                leg.AddEntry(histo, "Sim", "L")
+                leg.AddEntry(histo, "Sim", "F")
 
                 histo.Draw()
                 fit_func_1.Draw("same")
                 leg.Draw("same")
 
-                tex = root.TLatex()
-                tex.SetNDC(1)
-                tex.SetTextFont(43)
-                tex.SetTextSize(24)
+                tex = _note()
                 tex.DrawLatexNDC(0.54, 0.62, f"MPV = {float(mpv_scaled):.3g} {unit}")
                 tex.DrawLatexNDC(0.54, 0.54, f"#xi = {float(xi_scaled):.3g} #pm {float(xi_error_scaled):.2g} {unit}")
 
@@ -562,7 +587,7 @@ class WaveformStatistics:
         model, tag        : the quantity, and the run the figure is named by
         filename          : the figure name without extension; `<tag>_<model>`
                             when not given
-        save_formats      : the extensions written into `output_path`
+        save_formats      : the formats written into `output_path`, see `save_canvas`
         x_title           : the x axis title; `model` when not given
         electrodes_count  : read-out electrodes the bins are counted from;
                             the device's when not given
@@ -588,18 +613,13 @@ class WaveformStatistics:
             for value in data:
                 histo.Fill(value)
 
-            canvas = _canvas(800, 600)
+            canvas = _canvas()
             try:
-                root.gStyle.SetOptStat(0)
-                canvas.SetGrid()
-                canvas.SetLeftMargin(0.2)
-                canvas.SetTopMargin(0.12)
-                canvas.SetBottomMargin(0.2)
-
                 _style_histogram(histo, model if x_title is None else x_title)
+                _count_axis(canvas, histo)
 
-                leg = root.TLegend(0.75, 0.6, 0.85, 0.8)
-                leg.AddEntry(histo, "Sim", "L")
+                leg = root.TLegend(0.70, 0.80, 0.88, 0.86)
+                leg.AddEntry(histo, "Sim", "F")
 
                 histo.Draw()
                 leg.Draw("same")
@@ -633,13 +653,13 @@ class WaveformStatistics:
             histo.Fill(value)
 
         if save_formats:
-            canvas = _new_canvas()
+            canvas = _canvas()
             try:
                 _style_histogram(histo, x_title or model)
+                _count_axis(canvas, histo)
 
-                leg = root.TLegend(0.72, 0.74, 0.88, 0.86)
-                leg.SetBorderSize(0)
-                leg.AddEntry(histo, "Sim", "L")
+                leg = root.TLegend(0.70, 0.80, 0.88, 0.86)
+                leg.AddEntry(histo, "Sim", "F")
 
                 histo.Draw()
                 leg.Draw("same")
@@ -675,7 +695,7 @@ class WaveformStatistics:
         model, tag   : the quantity, and the run the figure is named by
         filename     : the figure name without extension; `<tag>_<model>`
                        when not given
-        save_formats : the extensions written into `output_path`
+        save_formats : the formats written into `output_path`, see `save_canvas`
         x_title      : the x axis title; `model` when not given
         pitch_um     : the read-out pitch [um]; its value puts the width in
                        um beside the width in pitches
@@ -742,27 +762,20 @@ class WaveformStatistics:
             if pitch is not None and not (np.isfinite(pitch) and pitch > 0):
                 raise ValueError(f"pitch_um {pitch_um!r}: a positive length in um")
 
-            canvas = _canvas(800, 600)
+            canvas = _canvas()
             try:
-                root.gStyle.SetOptStat(0)
-                canvas.SetGrid()
-                canvas.SetLeftMargin(0.2)
-                canvas.SetTopMargin(0.12)
-                canvas.SetBottomMargin(0.2)
-
                 _style_histogram(histo, model if x_title is None else x_title)
+                _style_fit(fit_func_1)
+                _count_axis(canvas, histo, fit_func_1)
 
-                leg = root.TLegend(0.75, 0.6, 0.85, 0.8)
+                leg = root.TLegend(0.70, 0.74, 0.88, 0.86)
                 leg.AddEntry(fit_func_1, "Fit", "L")
-                leg.AddEntry(histo, "Sim", "L")
+                leg.AddEntry(histo, "Sim", "F")
                 histo.Draw()
                 fit_func_1.Draw("same")
                 leg.Draw("same")
-                tex = root.TLatex()
-                tex.SetNDC(1)
-                tex.SetTextFont(43)
-                tex.SetTextSize(25)
-                tex.DrawLatexNDC(0.65, 0.6, f"#sigma = {sigma:.3f} #pm {sigma_error:.3f} pitch")
+                tex = _note()
+                tex.DrawLatexNDC(0.60, 0.66, f"#sigma = {sigma:.3f} #pm {sigma_error:.3f} pitch")
                 result = {
                     "events": len(data),
                     "mean": float(mean),
@@ -778,7 +791,7 @@ class WaveformStatistics:
                             "pitch_um": pitch,
                         }
                     )
-                    tex.DrawLatexNDC(0.65, 0.5, f"#sigma = {sigma * pitch:.3f} #pm {sigma_error * pitch:.3f} #mum")
+                    tex.DrawLatexNDC(0.60, 0.59, f"#sigma = {sigma * pitch:.3f} #pm {sigma_error * pitch:.3f} #mum")
                 save_canvas(canvas, self.output_path, _figure_stem(tag, model, filename), save_formats)
             finally:
                 canvas.Close()
@@ -811,7 +824,7 @@ class WaveformStatistics:
                        truth already measured from the first strip
         filename     : the figure name without extension; `<tag>_<model>`
                        when not given
-        save_formats : the extensions written into `output_path`
+        save_formats : the formats written into `output_path`, see `save_canvas`
 
         An event with a reconstructed or a true value that is `None` or not
         finite is left out. Returns {"events"} of the events drawn.
@@ -845,21 +858,14 @@ class WaveformStatistics:
             for reconstructed, truth in pairs:
                 histo.Fill(cell_offset((truth - origin) / pitch), cell_offset(reconstructed))
 
-            _style_histogram(
-                histo,
-                "True intra-cell offset [pitch]",
-                "Reconstructed intra-cell offset [pitch]",
-                x_ndiv=505,
-            )
-
-            canvas = _canvas(800, 1000)
+            canvas = _canvas()
             try:
-                root.gStyle.SetOptStat(0)
-                canvas.SetGrid()
-                canvas.SetLeftMargin(0.2)
-                canvas.SetTopMargin(0.12)
-                canvas.SetBottomMargin(0.2)
-
+                canvas.SetRightMargin(0.15)
+                _style_histogram(
+                    histo,
+                    "True intra-cell offset [pitch]",
+                    "Reconstructed intra-cell offset [pitch]",
+                )
                 histo.Draw("COLZ")
                 save_canvas(canvas, self.output_path, _figure_stem(tag, model, filename), save_formats)
             finally:
