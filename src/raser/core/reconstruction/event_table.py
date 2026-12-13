@@ -72,6 +72,7 @@ import numpy as np
 from raser.core.digitizer.digital_waveforms import finite_starts
 
 from .event import cfd_labels
+from .event import baseline_points
 from .event import get_amplitude
 from .event import get_CFD50
 from .event import get_CoG
@@ -255,9 +256,7 @@ def event_table(waveforms, threshold, amplitude_threshold, fractions, edges, *, 
     fractions, _ = constant_fractions(fractions)
     if not waveforms.events:
         raise ValueError("the readout holds no event")
-    # the factor keeps a quotient that is an integer, such as 15e-9 / 62.5e-12,
-    # from falling to 239.999... in floating point
-    n_base = math.floor(waveforms.pre_window / waveforms.dt * (1 + 1e-12))
+    n_base = baseline_points(waveforms.pre_window, waveforms.dt)
     if n_base < 2:
         raise ValueError(
             f"the baseline before the pulse holds {n_base} samples of "

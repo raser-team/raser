@@ -26,7 +26,7 @@ $$v_i = s_{\text{edge}}\,(V_i - B) \tag{3}$$
 - $s_{\text{edge}}$：触发边沿极性系数（无量纲），由 `EDGE_SIGN` 给出，上升沿 `"rising"` 取 $+1.0$，下降沿 `"falling"` 取 $-1.0$；
 - $v_i$：扣除基线并翻转为正向后的净电压采样值（`net`），$\text{V}$。
 
-基线扣除与噪声计算对应 `event.py` 中的 `net_pulse(samples, baseline_points)`，`baseline_points` 必填，由 `event_table` 按上式算出。采样时刻计算与极性翻转在 `event_table.py` 的 `event_table` 中执行；各电极边沿方向由 `chosen_edges` 确定，`reconstruction.edge` 为 `null` 时沿用输入波形文件为各电极记下的 `pulse_edge`（读出链按器件与电子学派生）。所选边沿与某电极脉冲的实际方向相反时，该电极的脉冲留在基线以下：`amplitude` 是基线以上最大的采样，只有噪声或过冲的量级，通常低于 `threshold`，于是 `above = False`，定时与面积列为 `NaN`；过冲达到 `threshold` 时，定时量按过冲算出。`InputWaveform` 则假定输入 `voltage` 已为扣除基线后的正向脉冲。半导体探测器脉冲基线恢复与噪声表征见文献 [1]。
+基线扣除与噪声计算对应 `event.py` 中的 `net_pulse(samples, count)`，`count` 必填，由 `baseline_points(pre_window, dt)` 按上式算出，`event_table` 与重建入口共用这一个函数。采样时刻计算与极性翻转在 `event_table.py` 的 `event_table` 中执行；各电极边沿方向由 `chosen_edges` 确定，`reconstruction.edge` 为 `null` 时沿用输入波形文件为各电极记下的 `pulse_edge`（读出链按器件与电子学派生）。所选边沿与某电极脉冲的实际方向相反时，该电极的脉冲留在基线以下：`amplitude` 是基线以上最大的采样，只有噪声或过冲的量级，通常低于 `threshold`，于是 `above = False`，定时与面积列为 `NaN`；过冲达到 `threshold` 时，定时量按过冲算出。`InputWaveform` 则假定输入 `voltage` 已为扣除基线后的正向脉冲。半导体探测器脉冲基线恢复与噪声表征见文献 [1]。
 
 局限：数字化器取 `"brickwall"` 响应时，在整条记录上做频域截断，这是非因果的，脉冲前沿的振铃会漏进前段末尾，正负交替；它对基线均值影响小，会抬高基线噪声的估计。
 

@@ -127,7 +127,7 @@ $\varphi$、$\delta_k$ 和纯噪声由 `digitizer` 自己的种子抽取。这�
 - `sampling.py`：分组、相位与式 (2)。
 - `quantize.py`：式 (3)–(5)。
 - `noise_only.py`：式 (6) 与纯噪声道的码。
-- `digital_waveforms.py`：数字波形文件的写与读。
+- `digital_waveforms.py`：数字波形文件的写与读。读入时，码超出该文件 `bits` 的 $0$ 到 $2^N-1$、`pulse_edge` 不是一条条文本或取值不是 `"rising"`/`"falling"`、以及有码却写着 `range_from = "none"`，都报错并写明文件、槽位、电极、给定值和应有范围；非法方向不当作下降沿。`rails_V` 给出文件能表示的电压区间 $[\texttt{offset\_V} - \texttt{lsb\_V}\cdot 2^N/2,\ \texttt{offset\_V} + \texttt{lsb\_V}\cdot 2^N/2]$：`require_representable` 用它在触发入口拒绝区间外的电平；`require_reachable_amplitude` 先在重建入口拒绝非有限阈值，再按边沿和基线定可达幅度：基线取重建实际使用的每条已存迹线的脉冲前均值（直接复用 `core/reconstruction` 的 `net_pulse`，纯噪声迹线也计入，不另筛迹线；链条静止电平是多少就取多少，不由常量假定），每条基线只与它自己电极在 `chosen_edges` 里的边沿配对、再对这些配对取最大（不把一条基线配到别的电极的边沿上）；一条迹线都没有时上限取 $(2^N-1)\cdot\texttt{lsb\_V}$（码中心跨度，任意两个码中心之差都不超过它），样点只落在码中心，上升沿最多到（最高码中心 − 基线）、下降沿最多到（基线 − 最低码中心），阈值超出这些迹线与所用边沿给出的最大可达幅度就报错。
 - `job.py`：`write_digitized`，一个作业从 `readout` 文件到数字波形文件。
 - `draw.py`：本环节的图。
 - `regincr.py`：保留的 legacy 示例，用 `pymtl3` 实现 8 位寄存器自增，供纯数字逻辑开发参考。

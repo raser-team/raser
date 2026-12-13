@@ -49,6 +49,8 @@ raser trig [路径]
 
 自动电平只用于带已验证噪声的真实数字化器。理想数字化器上边沿触发的 `level_V` 留 `null` 时报错，要求写出 `trigger.level_V` 或改用 `mode = "all"`。
 
+电平（写明的或由波形定出的）超出该槽位数字波形文件能表示的电压区间（`offset_V` ± `full_scale_V`/2）时报错，写明槽位、给定值和区间，例如 `ValueError: <digitizer.h5 路径>: slot digitizer.<位置>: trigger.level_V of CH1 = -5 V is outside the -1 V to 1 V the ADC of the slot represents`。这个区间外的电平数字化后没有样点能到达，触发只会静默地一个事例也不记。码型触发各通道的电平、独立触发设备各槽位的 `level_V` 同样检查。
+
 ### 几块器件之间的符合
 
 当前的 `timeres` 使用 `ref`、`dut` 两个槽位。以下提到的三块器件使用相同的符合设备，属于尚未实现的设计。见[三块器件](../bench/timeres.md#三块器件设计当前未实现)。

@@ -49,6 +49,8 @@ Identical pre-pulse samples or a sample standard deviation of zero raise an erro
 
 The automatic level is only for a real digitizer with verified noise. On an ideal digitizer an edge trigger with `level_V` `null` is an error asking for `trigger.level_V` or `mode = "all"`.
 
+A level, written or set from the waveforms, outside the voltage interval its slot's digital waveform file represents (`offset_V` ± `full_scale_V`/2) is an error naming the slot, the given value, and the interval, for example `ValueError: <digitizer.h5 path>: slot digitizer.<position>: trigger.level_V of CH1 = -5 V is outside the -1 V to 1 V the ADC of the slot represents`. No sample survives digitization at a level outside that interval, so the trigger would silently record no event at all. The levels of a pattern trigger's channels and the `level_V` of a standalone trigger device's slots are checked the same way.
+
 ### Coincidence Between Multiple Devices
 
 The current `timeres` has two slots, `ref` and `dut`. The three-device setup described below would use the same coincidence device and awaits implementation. See [Three Devices](../bench/timeres.md#three-devices-design-not-implemented).
