@@ -42,7 +42,7 @@ def junction_capacitance(my_d, solved_f=None):
     """Capacitance [F] of the depleted layer under one read-out electrode, and
     where it is from, for the record of the run:
 
-    "device file" : capacitance_pF of the device file, a measured value;
+    "device file" : explicit capacitance_pF of the device file;
     "field" : solved_f, the capacitance [F] the field gives at the bias of the
         run, as field_circuit takes it, when the device file has none;
     "parallel plate" : the estimate of the device from its read-out area and

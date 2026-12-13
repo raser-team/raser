@@ -169,7 +169,7 @@ def test_a_planar_device_not_fully_depleted_is_read_out_through_its_undepleted_b
     # HPK-Si-PiN at 100 V with 10 um undepleted, as its field gives it: the
     # circuit of the device gets the R and C of that bulk for its area, 556
     # Ohm and 4.4 pF. All of 1 fC still leaves through the 50 Ohm, but held
-    # back: on average after 2.2 ns, where the depleted device alone, 3.44
+    # back: on average after 2.2 ns, where the depleted device alone, 3.56
     # pF on 50 Ohm, lets it out after 0.26 ns
     field = tmp_path / "field"
     field.mkdir()
@@ -303,7 +303,7 @@ def test_a_row_of_strips_is_read_out_through_the_capacitances_its_field_stored(
 def test_a_device_without_a_measured_capacitance_takes_the_one_its_field_solved(
     tmp_path, monkeypatch
 ):
-    # HPK-Si-PiN without its measured 3.44 pF, its weighting field solved at
+    # HPK-Si-PiN with its weighting field solved at
     # 200 V with 1000 pF per cm^2 on 0.0169 cm^2: 16.9 pF. 1 fC in 50 ps on 50 Ohm, far
     # quicker than the 0.85 ns of 50 Ohm on 16.9 pF: the peak is Q / C
     field = tmp_path / "field"
@@ -332,7 +332,7 @@ def test_a_device_without_a_measured_capacitance_takes_the_one_its_field_solved(
     )
     monkeypatch.setattr(readout, "folder_of", lambda kwargs: field)
     device = json.loads(device_file("HPK-Si-PiN").read_text(encoding="utf-8"))
-    device.pop("capacitance_pF")
+    assert "capacitance_pF" not in device
     dt = 5e-12
     current = np.zeros((1, 400))
     current[0, :10] = -1e-15 / (10 * dt)

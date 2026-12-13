@@ -15,11 +15,27 @@ from raser.core.readout.spice import solve
 
 
 def _device(**keys):
-    """HPK-Si-PiN, 1.3 mm x 1.3 mm of 50 um silicon, without the capacitance
-    of its file."""
     content = json.loads(device_file("HPK-Si-PiN").read_text(encoding="utf-8"))
-    content.pop("capacitance_pF", None)
     return Detector("HPK-Si-PiN", {**content, **keys})
+
+
+@pytest.mark.parametrize(
+    "name, relative, area_m2, thickness_m",
+    [
+        ("HPK-Si-PiN", 11.9, 1.3e-3**2, 50e-6),
+        ("HPK-Si-LGAD", 11.9, 1.3e-3**2, 50e-6),
+        ("NJU-PiN", 9.76, 5e-3**2, 100e-6),
+    ],
+)
+def test_library_planar_capacitance_follows_field_then_geometry(
+    name, relative, area_m2, thickness_m
+):
+    device = Detector(name)
+    estimate, source = junction_capacitance(device)
+    assert source == "parallel plate"
+    expected = 8.8541878128e-12 * relative * area_m2 / thickness_m
+    assert estimate == pytest.approx(expected, rel=1e-12, abs=0)
+    assert junction_capacitance(device, 3.9e-12) == (3.9e-12, "field")
 
 
 def test_junction_capacitance_is_the_measured_one_before_any_other():

@@ -8,6 +8,7 @@ import h5py
 import numpy as np
 import pytest
 
+from raser.core.field.solver_section import _empty_devsim
 from raser.core.field.tcad import bias_of
 
 
@@ -96,7 +97,7 @@ def test_the_weighting_potential_falls_across_the_dielectric_and_is_flat_in_a_co
             devsim.get_node_model_values(device="bar", region="bulk", name="Potential")
         )
     finally:
-        devsim.reset_devsim()
+        _empty_devsim()
 
     assert of_top == pytest.approx(np.clip(1 - x / 6.0, 0, 1), abs=1e-6)
     assert of_bottom == pytest.approx(np.clip(x / 6.0, 0, 1), abs=1e-6)
@@ -187,7 +188,10 @@ def test_an_import_records_what_read_of_reads(
 
 def test_tcad_materials_have_their_permittivities_or_conduct() -> None:
     from raser.core.field.tcad import METALS, PERMITTIVITY
+    from raser.core.model.material import RELATIVE_PERMITTIVITY
 
+    assert PERMITTIVITY["Silicon"] == RELATIVE_PERMITTIVITY["Si"]
+    assert PERMITTIVITY["SiliconCarbide"] == RELATIVE_PERMITTIVITY["SiC"]
     assert "Tungsten" in METALS
     # an oxynitride between the oxide and the nitride, a silicon-rich oxide
     # between the oxide and silicon
@@ -312,7 +316,7 @@ def test_a_1d_tcad_field_is_that_of_its_semiconductor_alone(
             "imported", -5.0, str(tmp_path), 1, None, False, is_tcad=True
         )
     finally:
-        devsim.reset_devsim()
+        _empty_devsim()
 
     potential = pickle.loads(
         field_pickle_path(tmp_path, "Potential", -5.0).read_bytes()
@@ -381,7 +385,7 @@ def test_a_flipped_3d_tcad_field_lies_on_the_points_of_its_conductive_part(
             axes=["x", "y", "z"],
         )
     finally:
-        devsim.reset_devsim()
+        _empty_devsim()
 
     potential = pickle.loads(
         field_pickle_path(tmp_path, "Potential", -5.0).read_bytes()
@@ -517,7 +521,7 @@ def test_tcad_weighting_capacitances_match_analytic_parallel_plate_and_series_di
         with pytest.raises(ValueError, match=r"contact top.*has no nodes"):
             capacitances("bar1d", 1, empty_top, "top")
     finally:
-        devsim.reset_devsim()
+        _empty_devsim()
 
     expected_1d = VACUUM_PERMITTIVITY_F_CM * PERMITTIVITY["Silicon"] / (6.0 * 1e-4)
     assert cap_top["bottom"] == pytest.approx(expected_1d, rel=1e-6, abs=0)
@@ -564,7 +568,7 @@ def test_tcad_weighting_capacitances_match_analytic_parallel_plate_and_series_di
         solve_weighting("stack2d", held_by, "top")
         cap_2d = capacitances("stack2d", 2, held_by, "top")
     finally:
-        devsim.reset_devsim()
+        _empty_devsim()
 
     expected_2d = (
         VACUUM_PERMITTIVITY_F_CM
@@ -622,7 +626,7 @@ def test_tcad_weighting_capacitances_satisfy_reciprocity_and_refuse_shorted_elec
         solve_weighting("strips3", held_by, "left")
         to_left = capacitances("strips3", 2, held_by, "left")
     finally:
-        devsim.reset_devsim()
+        _empty_devsim()
 
     assert to_mid["left"] == pytest.approx(to_mid["right"], rel=1e-5, abs=0)
     assert to_mid["left"] == pytest.approx(to_left["mid"], rel=1e-5, abs=0)
@@ -640,7 +644,7 @@ def test_tcad_weighting_capacitances_satisfy_reciprocity_and_refuse_shorted_elec
         with pytest.raises(ValueError, match="conductive piece.*joins the electrodes"):
             capacitances("shorted", 2, held_by, "mid")
     finally:
-        devsim.reset_devsim()
+        _empty_devsim()
 
 
 @pytest.mark.devsim
@@ -744,7 +748,7 @@ def test_tcad_weighting_capacitances_with_floating_conductor_conserve_flux_and_r
         solve_weighting("no_float", held_by, "mid")
         base_mid = capacitances("no_float", 2, held_by, "mid")
     finally:
-        devsim.reset_devsim()
+        _empty_devsim()
 
     _three_strip_2d("with_float")
     try:
@@ -803,7 +807,7 @@ def test_tcad_weighting_capacitances_with_floating_conductor_conserve_flux_and_r
         solve_weighting("with_float", held_by, "left")
         float_left = capacitances("with_float", 2, held_by, "left")
     finally:
-        devsim.reset_devsim()
+        _empty_devsim()
 
     assert active_flux * VACUUM_PERMITTIVITY_F_CM == pytest.approx(
         sum(float_mid.values()), rel=1e-5, abs=0
@@ -833,7 +837,6 @@ def test_import_field_for_resistive_layer_writes_layer_contact_and_matches_analy
     from raser.core.field.circuit_parameters import field_circuit
 
     content = json.loads(device_file("HPK-Si-PiN").read_text(encoding="utf-8"))
-    content.pop("capacitance_pF", None)
     content["bias"] = {"electrode": "top", "voltage": 200.0}
     content["read_out_contact"] = [{"x_span": 0, "y_span": 0, "name": "node"}]
     content["resistive_layer"] = {"sheet_resistance": 630.0, "contact": "top"}

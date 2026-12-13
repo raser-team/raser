@@ -152,7 +152,7 @@ R1 in 0 50
 
 ### 拼网表与瞬态求解（`spice.py`、`job.py`）
 
-下面是对 `HPK-Si-PiN`（结电容 `3.4416228 pF`，全耗尽）和默认链 `SantaCruz+Gali52+Termination50` 生成的瞬态网表（顶部 `BFR840L3RHESD` 模型的内部元件行略去）：
+下面是对 `HPK-Si-PiN`（结电容 `3.6078997 pF`，全耗尽）和默认链 `SantaCruz+Gali52+Termination50` 生成的瞬态网表（顶部 `BFR840L3RHESD` 模型的内部元件行略去）：
 
 ```spice
 device > SantaCruz > Gali52 > load
@@ -190,7 +190,7 @@ R_R1 in 0 50
 X1_1 top_pad in1_2 SantaCruz
 X1_2 in1_2 out1 Gali52
 Xload1 out1 load
-Ctop_depleted top_pad 0 3.4416228e-12
+Ctop_depleted top_pad 0 3.6078997e-12
 I1 0 top_pad PWL(2.5e-12 0 7.5e-12 2e-06 1.25e-11 5e-06 1.75e-11 1e-06)
 .save v(out1)
 .control
@@ -204,7 +204,7 @@ wrdata out.raw v(out1)
 
 1. **外部模型与各级子电路（`_chain`、`subcircuit`）**：首行是标题行 `device > SantaCruz > Gali52 > load`。随后写出各组件 `"models"` 中的外部定义（如 `BFR840L3RHESD`，相同的模型块在整张网表中去重只出现一次），再依次写出 `.subckt SantaCruz`、`.subckt Gali52` 和末级负载 `.subckt load`（末级不论文件名叫什么，在网表里固定命名为 `load`；主子电路内每个元件名前自动加上 SPICE 类型字母前缀 `R_`、`C_`、`L_`、`V_`、`E_`、`X_`，数值格式化为 `.9g` 的标准国际单位）。
 2. **串联实例（`_chain`）**：对 `circuit.outputs` 的第 $k$ 个输出通道（从 `1` 起），`X<k>_1` 的输入端接器件输出节点（这里是 `top_pad`，由读出电极名 `top` 加 `_pad` 构成），级间节点命名为 `in<k>_<j>`（$j = 2, \dots, N_{\text{stages}}$），末级放大器输出与负载 `Xload<k>` 接在 `out<k>` 上（若链中无放大级而只有负载，负载直接接在器件输出节点上）。
-3. **器件等效电路（`circuit.lines`）**：写出 [`core/field/circuit_parameters.py`](../core/field.md) 构造的 `DeviceCircuit.lines`。全耗尽平板器件为接在 `top_pad` 与地 `0` 之间的结电容 `Ctop_depleted top_pad 0 3.4416228e-12`（单位 `F`）。
+3. **器件等效电路（`circuit.lines`）**：写出 [`core/field/circuit_parameters.py`](../core/field.md) 构造的 `DeviceCircuit.lines`。全耗尽平板器件为接在 `top_pad` 与地 `0` 之间的结电容 `Ctop_depleted top_pad 0 3.6078997e-12`（单位 `F`）。
 4. **分段线性感应电流源（`_current_sources`）**：写出 `I<k> <from> <to> PWL(...)`（全程为零的电流源写成 `I<k> <from> <to> DC 0`），正电流从 `<from>` 流向 `<to>`（全耗尽时从 `0` 流向 `top_pad`）。为避免 `ngspice` 将首个点当作一直流过的稳态直流电流，代码在最前面补 1 个零电流箱（中心时刻 $0.5\,\Delta t = 2.5\times 10^{-12}\ \text{s}$ 处取 `0 A`），随后第 $m$ 个时间箱（$m = 0, \dots, n_{\text{bin}} - 1$）的中心时刻为 $t_m = (m + 1.5)\,\Delta t$（单位 `s`），取值为该箱的平均感应电流（单位 `A`，上例演示三箱电流 `2`、`5`、`1 uA`）。
 5. **瞬态求解与插值输出（`_transient`、`_run`）**：`.save` 仅保留待导出的输出节点电压，`tran <dt> <dt * (bins + 1)>` 以感应电流箱宽 $\Delta t$（`5e-12 s`）为步长求解 $(n_{\text{bin}} + 1)\,\Delta t$ 时长并通过 `wrdata` 导出；`_run` 调用 `ngspice -b` 后将输出电压线性插值回各时间箱中心 $t_m = (m + 1.5)\,\Delta t$，得到形状 `(outputs, bins)` 的输出电压波形（单位 `V`）。
 
@@ -215,7 +215,7 @@ wrdata out.raw v(out1)
 当器件存在未耗尽体区（例如未耗尽层电阻 `1000 Ohm`、电容 `2 pF`）时，网表中器件电路与电流源四行变为：
 
 ```spice
-Ctop_depleted top_pad undepleted 3.4416228e-12
+Ctop_depleted top_pad undepleted 3.6078997e-12
 R_undepleted undepleted 0 1000
 C_undepleted undepleted 0 2e-12
 I1 undepleted top_pad PWL(2.5e-12 0 7.5e-12 2e-06 1.25e-11 5e-06 1.75e-11 1e-06)

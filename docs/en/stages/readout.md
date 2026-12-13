@@ -14,13 +14,13 @@ For example, running a two-bias scan on `HPK-Si-PiN` (`"voltage": [100, 200]` in
 raser signal my-PiN -s 2 --seed 1
 ```
 
-When run on `examples/HPK-Si-PiN/` directly (without modifying `config.json`), the experiment folder is `examples/HPK-Si-PiN/signal`. `HPK-Si-PiN` is a standard single-electrode planar device whose device file directly specifies `capacitance_pF = 3.44162280284` (`3.44162280284e-12 F`), with a bias of `200 V` in the device file. At the `voltage_200` point using the example amplifier chain `SantaCruz+Gali52+Termination50`, inside the node pointed to by `points/latest/voltage_200/readout/0`, job `0`'s `readout.h5` attributes (`attrs`) are:
+When run on `examples/HPK-Si-PiN/` directly (without modifying `config.json`), the experiment folder is `examples/HPK-Si-PiN/signal`. `HPK-Si-PiN` is a standard single-electrode planar device using the weighting-field capacitance at `200 V` (about `3.60790 pF` in this example). At the `voltage_200` point using the example amplifier chain `SantaCruz+Gali52+Termination50`, inside the node pointed to by `points/latest/voltage_200/readout/0`, job `0`'s `readout.h5` attributes (`attrs`) are:
 
 - `dt = 5e-12` (in `s`)
 - `pre_window = 1.5e-08` (in `s`)
 - `electrodes = ['top']`
 - `pulse_edge = ['falling']`
-- `device_circuit = '{"junction_capacitance": {"farad": {"top": 3.44162280284e-12}, "from": "device file"}, "between_electrodes": null, "bias_resistance": null, "coupling_capacitance": null, "undepleted_layer": null}'`
+- `device_circuit = '{"junction_capacitance": {"farad": {"top": 3.6078997035238106e-12}, "from": "field"}, "between_electrodes": null, "bias_resistance": null, "coupling_capacitance": null, "undepleted_layer": null}'`
 
 The datasets (`datasets`) are:
 
