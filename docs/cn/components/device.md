@@ -40,7 +40,6 @@ flowchart LR
     },
 
     "temperature" : 300.0,
-    "capacitance_pF" : 3.44162280284,
     "field_dimension" : 1,
 
     "area_factor" : 0.0169,
@@ -48,6 +47,8 @@ flowchart LR
     "read_out_contact" : [{"x_span":0, "y_span":0, "name":"top"}]
 }
 ```
+
+库中的 `HPK-Si-PiN`、`HPK-Si-LGAD` 和 `NJU-PiN` 省略 `capacitance_pF`。读出优先使用该偏压下的权重场电容。没有权重场时，平行板估算与场求解共用材料表中的相对介电常数（Si 为 11.9，SiC 为 9.76）。两个 HPK 器件的估算值均为 3.56133 pF，NJU 为 21.60422 pF。用户显式指定的电容仍优先。
 
 ## 键的含义
 

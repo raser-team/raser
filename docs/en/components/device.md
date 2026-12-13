@@ -40,7 +40,6 @@ Below is an excerpt of the core configuration from `components/device/HPK-Si-PiN
     },
 
     "temperature" : 300.0,
-    "capacitance_pF" : 3.44162280284,
     "field_dimension" : 1,
 
     "area_factor" : 0.0169,
@@ -48,6 +47,8 @@ Below is an excerpt of the core configuration from `components/device/HPK-Si-PiN
     "read_out_contact" : [{"x_span":0, "y_span":0, "name":"top"}]
 }
 ```
+
+The library omits `capacitance_pF` for `HPK-Si-PiN`, `HPK-Si-LGAD` and `NJU-PiN`. Readout uses the weighting-field capacitance at the selected bias when available. Otherwise the parallel-plate estimate uses the same material table as the field solver (11.9 for Si and 9.76 for SiC), giving 3.56133 pF for both HPK devices and 21.60422 pF for NJU. An explicit user override still takes precedence.
 
 ## Key Meanings
 

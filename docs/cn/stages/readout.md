@@ -14,13 +14,13 @@
 raser signal work/my-PiN/signal -s 2 --seed 1
 ```
 
-`work/` 下没有 `HPK-Si-PiN` 时，命令在 `examples/HPK-Si-PiN/` 下就地运行，实验文件夹是 `examples/HPK-Si-PiN/signal`。`HPK-Si-PiN` 是常规单电极平面器件，器件文件直接给出 `capacitance_pF = 3.44162280284`（`3.44162280284e-12 F`），器件文件里的偏压为 `200 V`。`voltage_200` 点用示例里的放大器链 `SantaCruz+Gali52+Termination50`，`points/latest/voltage_200/readout/0` 指向的节点里，作业 `0` 的 `readout.h5` 属性（`attrs`）为：
+`work/` 下没有 `HPK-Si-PiN` 时，命令在 `examples/HPK-Si-PiN/` 下就地运行，实验文件夹是 `examples/HPK-Si-PiN/signal`。`HPK-Si-PiN` 是常规单电极平面器件，在 `200 V` 下使用权重场给出的结电容（本例约 `3.60790 pF`）。`voltage_200` 点用示例里的放大器链 `SantaCruz+Gali52+Termination50`，`points/latest/voltage_200/readout/0` 指向的节点里，作业 `0` 的 `readout.h5` 属性（`attrs`）为：
 
 - `dt = 5e-12`（单位 `s`）
 - `pre_window = 1.5e-08`（单位 `s`）
 - `electrodes = ['top']`
 - `pulse_edge = ['falling']`
-- `device_circuit = '{"junction_capacitance": {"farad": {"top": 3.44162280284e-12}, "from": "device file"}, "between_electrodes": null, "bias_resistance": null, "coupling_capacitance": null, "undepleted_layer": null}'`
+- `device_circuit = '{"junction_capacitance": {"farad": {"top": 3.6078997035238106e-12}, "from": "field"}, "between_electrodes": null, "bias_resistance": null, "coupling_capacitance": null, "undepleted_layer": null}'`
 
 数据集（`datasets`）如下：
 

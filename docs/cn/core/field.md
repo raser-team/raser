@@ -178,7 +178,7 @@ $\rho_0$ 是固定的，不随信号频率变：电阻率为 $\rho$ 的区域在
 
 器件的每个电阻（偏置电阻、阻性层的各段、未耗尽体区）热噪声在器件温度上：生成它的元件行时就在行尾写 `dtemp=<temperature - 300.15>`，`temperature` 是器件文件的键（K，有限正数；布尔值、字符串、`null` 都不算数，不符合时抛出 `ValueError`，没有电阻的器件同样检查），`300.15` 是电路温度 $27\ ^\circ\text{C}$（`CIRCUIT_TEMPERATURE_C`）。`dtemp` 不改变阻值。`planar_circuit`、`resistive_row` 与 `resistive_grid` 用参数 `temperature_k` 接收它，缺省 `None` 时电阻在电路温度上。
 
-结电容 $C_{\text{dep}}$ 由 `junction_capacitance` 依次取：器件文件 `capacitance_pF`（实测值）、场在该偏压给出的电容、`Detector.capacitance` 的平行板估计（读出面积除以 `depletion_depth`，缺省 `l_z`）；三者都没有时抛出 `ValueError`。场电容是权重场按式 (17) 存下的 `Capacitance_<V>V.json` 的 `total` 乘 `area_factor`：常规器件每个读出电极取自己的，有 `resistive_layer` 的器件取 `resistive_layer.contact` 的那一个；DEVSIM 求解的场与 TCAD 导入的场都写这个文件。场节点在该偏压没有权重场时，结电容取平行板估计。
+结电容 $C_{\text{dep}}$ 由 `junction_capacitance` 依次取：器件文件 `capacitance_pF`（用户指定值）、场在该偏压给出的电容、`Detector.capacitance` 的平行板估计（读出面积除以 `depletion_depth`，缺省 `l_z`）；三者都没有时抛出 `ValueError`。场电容是权重场按式 (17) 存下的 `Capacitance_<V>V.json` 的 `total` 乘 `area_factor`：常规器件每个读出电极取自己的，有 `resistive_layer` 的器件取 `resistive_layer.contact` 的那一个；DEVSIM 求解的场与 TCAD 导入的场都写这个文件。场节点在该偏压没有权重场时，结电容取平行板估计。
 
 $C_{\text{dep}}$ 是读出网表里一条支路的参数，不是器件端口上量到的电容。它与权重场同源：未耗尽的导电节点并进电极后，式 (17) 给出耗尽部分的几何电容，网表把它与未耗尽体区的 $R_{\text{und}} \parallel C_{\text{und}}$ 串联，平板下这个网络与 Riegler 的含时权重场 [10] 等价。LCR 表量的、`saved_point.capacitance` 与 `loop_section` 的小信号解给出的，是整个器件的端口导纳
 
@@ -309,7 +309,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 | `STEP` | `1.0e-5` | cm | 未提供单元导数时的差分步长 | 无 |
 | 三维规则化箱数 | `x: 30`, `y: 30`, `z: 30` | 个 | `interpolate_3d` | `field_interpolation_bins` |
 | IDW 近邻数、幂次、零距离 | `8`、`2`、`1e-15` | 个、无、cm | `_idw_grid_3d` | 无 |
-| TCAD 介电常数 | Silicon `11.9`、SiliconCarbide `9.76`、Oxide `3.9`、Nitride `7.5`、Oxynitride `5.7`（介于 Oxide 与 Nitride 之间、随含氮量近似线性，取中点）、SRO `5.0`（硅富氧化物，介于 Oxide 与 Silicon 之间，按线性混合取氧化物里约含 14% 体积的硅）；Aluminum、Tungsten 为导体；Oxynitride、SRO 不是测量值 | 无 | `tcad.PERMITTIVITY`、`METALS` | 无 |
+| TCAD 介电常数 | Silicon `11.9`、SiliconCarbide `9.76`（两者均使用材料模型的 `RELATIVE_PERMITTIVITY`）、Oxide `3.9`、Nitride `7.5`、Oxynitride `5.7`（介于 Oxide 与 Nitride 之间、随含氮量近似线性，取中点）、SRO `5.0`（硅富氧化物，介于 Oxide 与 Silicon 之间，按线性混合取氧化物里约含 14% 体积的硅）；Aluminum、Tungsten 为导体；Oxynitride、SRO 不是测量值 | 无 | `tcad.PERMITTIVITY`、`METALS` | 无 |
 | TCAD 电极钳位系数 | `1e20` | 无 | `set_up_weighting` 的 `Hold` | 无 |
 | TCAD 权重场收敛 | 绝对 `1e-6`、相对 `1e-6`、`20` 次 | 无 | `solve_weighting` | 无 |
 | `DEFAULT_RELATIVE_PERMITTIVITY` | `11.9` | 无 | `simple.py` 三维柱，取材料模型的硅相对介电常数 | `relative_permittivity` |

@@ -49,7 +49,7 @@ raser signal HPK-Si-PiN -s 2 --seed 1
 
 - **`deposit`**：Geant4 生成 `7359` 个事例，记录 `200` 个有效事例（`5476` 条沉积步）。
 - **`current`**：`dt = 5e-12 s`，`electrodes = ['top']`；`200` 个事例的 `charge` 形状 `(200, 1)`，`current` 形状 `(245196,)`；前 `100` 个事例画图。
-- **`readout`**：用器件电容 `3.44162280284e-12 F` 与 `SantaCruz+Gali52+Termination50`，写出 `pulse_edge = ['falling']` 和 `voltage`，形状 `(245196,)`。
+- **`readout`**：用器件电容 `3.6078997e-12 F` 与 `SantaCruz+Gali52+Termination50`，写出 `pulse_edge = ['falling']` 和 `voltage`，形状 `(245196,)`。
 - **`digitizer`**：按 `MXR608A` 的采样率、带宽和量程把 `200` 个事例的波形采样、量化，写出 `digitizer.h5`。
 - **`trigger`**：按幅度阈值判断，把越过阈值的事例号写进 `trigger.h5`，只有它们进入 `reconstruction`。
 - **`reconstruction`**：按 `threshold = 0.01 V`、`amplitude_threshold = 0.01 V` 写出被记录事例的特征表，`CFD` 形状 `(<被记录事例数>, 1, 9)`（`9` 档恒比分数）。

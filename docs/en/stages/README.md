@@ -49,7 +49,7 @@ When `HPK-Si-PiN` is not present under `work/`, the command runs in place in the
 
 - **`deposit`**: Geant4 generates `7359` events and records `200` valid events (`5476` deposit steps).
 - **`current`**: `dt = 5e-12 s`, `electrodes = ['top']`; for `200` events, `charge` has shape `(200, 1)` and `current` has shape `(245196,)`; plots are drawn for the first `100` events.
-- **`readout`**: Uses device capacitance `3.44162280284e-12 F` and `SantaCruz+Gali52+Termination50`, writing `pulse_edge = ['falling']` and `voltage` of shape `(245196,)`.
+- **`readout`**: Uses device capacitance `3.6078997e-12 F` and `SantaCruz+Gali52+Termination50`, writing `pulse_edge = ['falling']` and `voltage` of shape `(245196,)`.
 - **`digitizer`**: Samples and quantizes the waveforms of the `200` events according to `MXR608A`'s sampling rate, bandwidth, and full-scale range, writing `digitizer.h5`.
 - **`trigger`**: Applies the amplitude threshold and writes the IDs of events exceeding the threshold into `trigger.h5`; only those events enter `reconstruction`.
 - **`reconstruction`**: Uses `threshold = 0.01 V` and `amplitude_threshold = 0.01 V` to write the feature table for the recorded events, with `CFD` of shape `(<recorded_events>, 1, 9)` (`9` constant fractions).

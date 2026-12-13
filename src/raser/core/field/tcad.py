@@ -26,6 +26,7 @@ from .assets import voltage_label
 from .assets import weighting_contacts
 from .assets import written_whole
 from ..model.material import OXIDE_RELATIVE_PERMITTIVITY
+from ..model.material import RELATIVE_PERMITTIVITY
 from .circuit_parameters import VACUUM_PERMITTIVITY_F_CM
 from .circuit_parameters import WEIGHTING_CAPACITANCE_UNIT
 from .conductive import conductive
@@ -58,8 +59,8 @@ LIFETIME_UNITS = ("s",)
 # silicon by volume in the oxide.
 # Neither is a measured value of the device.
 PERMITTIVITY = {
-    "Silicon": 11.9,
-    "SiliconCarbide": 9.76,
+    "Silicon": RELATIVE_PERMITTIVITY["Si"],
+    "SiliconCarbide": RELATIVE_PERMITTIVITY["SiC"],
     "Oxide": OXIDE_RELATIVE_PERMITTIVITY["Oxide"],
     "Nitride": 7.5,
     "Oxynitride": 5.7,
