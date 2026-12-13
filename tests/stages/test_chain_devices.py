@@ -1006,7 +1006,9 @@ def test_make_shared_selects_points_only_from_config_json(
         _kwargs(dry_run=True, scan=["field.A.voltage=400"], set=["field.B.voltage=500"]),
         tmp_path,
     )
-    dry_out = capsys.readouterr().out
+    dry_out = "\n".join(
+        line.removeprefix(f"{tmp_path}: ") for line in capsys.readouterr().out.splitlines()
+    )
     assert "200" in dry_out and "300" in dry_out
     assert "400" not in dry_out and "500" not in dry_out
     assert started == []
