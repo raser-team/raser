@@ -105,13 +105,15 @@ $$\mathbf E_{\text{器件}} = B\, \mathbf E_{\text{截面}} \tag{4}$$
 3. **路径指向文件**：否则直接返回 `candidate`，`./<无后缀文件>` 也按文件读；这个路径不存在时不再去组件库里找同名器件。
 4. **项目分支**：设了 `RASER_PROJECT_PATH` 时先在这个选定的工程里找：它的 `device.json` 的 `det_name` 就是该名字时返回它，否则有 `<工程>/components/device/<名字>.json` 时返回它，不会先去读别处同名 project 的 `device.json`。都没有时，调用 [../supports/README.md](../supports/README.md) 的 `project_of(device_name)` 按 `work/<名字>/`、`examples/<名字>/`、`./<名字>/` 的顺序找到 project；project 下有自己的 `device.json` 时返回它；没有时，若 project 里某个实验的 `config.json` 写的 `device` 是另一个名字（从示例复制、改了名的 project），返回组件库里那个器件的文件。
 5. **组件目录查找分支**：调用 `component_file_path("device", str(device_name))`，依次在项目组件目录 `<项目根>/components/device/`（项目根取环境变量 `RASER_PROJECT_PATH`，未设时为当前目录，见 [工程支撑](../supports/README.md)）、环境变量 `RASER_COMPONENT_PATH` 列出的各目录与内置 `src/raser/components/device/` 下查找 `<device_name>.json`。若所有候选目录均不存在该文件，`component_file_path` 抛出 `FileNotFoundError`（报错信息为 `Cannot find RASER component device/<device_name>.json:` 及搜索路径列表）。
-6. **加载 JSON 字典**：`device_json(device_name)` 打开 `device_file(device_name)` 返回的路径并调用 `json.load` 解析。若步骤 2 或步骤 3 返回的路径在磁盘上不存在，打开文件时抛出 `FileNotFoundError`；若该路径指向目录而非文件，抛出 `IsADirectoryError`。
+6. **加载并校验 JSON 字典**：`device_json(device_name)` 打开 `device_file(device_name)` 返回的路径，调用 `json.load` 解析，再调用 `validate_device_keys(data, path)` 校验顶层及全部固定结构嵌套段：包含 `bias`、`doping`（常规器件仅放行 `Donors`/`Acceptors`/`Donors_ir`/`Acceptors_ir`，仅当 `hemt_physics.transport_model == "drift_diffusion_v1"` 时放行 `by_region`、区域名 `AlGaN_barrier`/`GaN_buffer` 及区域内四键）、`irradiation`、`field` 及 `field.solver`（对照默认 `SOLVER` 树逐层校验）、`mesh` 及 `1D_mesh`/`2D_mesh`/`gmsh_mesh`/`tcad_mesh` 及其网格条目、`parameter`、`field_interpolation_bins`、`read_out_contact` 条目、`resistive_layer` 及 `coupling`、`hemt_physics` 及 `transport_v1`、`metal_layers` 及 `front`/`back` 条目、`trapping_model`（对照 `TRAPPING_MODEL_TREE` 逐层校验）。加载器会移除器件文件任意层级的 `comment`，因此说明不影响计算结果和节点复用。对象成员的值为空对象时，该成员按缺省处理。列表中的空对象保留在原索引处，供后续校验。出现未知键时在加载阶段（`device_json` 与 `Detector` 两入口）即抛出 `ValueError` 并写出文件名、段路径与未知键名（格式 `<path>: unknown key(s) <键>` 或 `<path>: <段>: unknown key(s) <键>`）；`metal_layers` 的必填键与几何检查在构造 `Detector` 时执行，`trapping_model` 的取值与开关检查在电流阶段 `Trapping.from_device` 执行，若绕过加载器直接调用其未知键报错同样带上器件或文件标识。若步骤 2 或步骤 3 返回的路径在磁盘上不存在，打开文件时抛出 `FileNotFoundError`；若该路径指向目录而非文件，抛出 `IsADirectoryError`。
+
+多排条形器件的 `layout` 包含中央截面（`sections.central`）、各排（`rows`）、排间区域（`inter_row_regions`）和焊盘参数。加载器逐层检查键名，保留外端焊盘资料说明 `layout.outer_pad_provenance` 和二维网格选项 `mesh.2D_mesh.symmetric_triangles`。
 
 ### `Detector` 构造、派生属性与布局校验
 
 `Detector(device_name, device_dict=None)` 按以下严格顺序初始化实例属性：
 
-1. **解析路径与保存字典副本**：调用 `path = device_file(device_name)`（按名称查找失败时在此步抛出 `FileNotFoundError`）。若 `device_dict is None`，调用 `device_json(device_name)` 从磁盘读取字典。将 `copy.deepcopy(device_dict)` 赋给 `self.device_dict`，使器件对象持有的字典与外部传入字典隔离；将 `path.resolve()` 赋给 `self.definition_path`。
+1. **解析路径与保存字典副本**：调用 `path = device_file(device_name)`（按名称查找失败时在此步抛出 `FileNotFoundError`）。若 `device_dict is None`，调用 `device_json(device_name)` 从磁盘读取并校验字典；否则调用 `validate_device_keys(device_dict, path)` 对传入字典做同样的未知键校验。将加载器返回的独立字典保存为 `self.device_dict`，并将 `path.resolve()` 保存为 `self.definition_path`。
 2. **映射顶层键为同名属性**：执行 `self.__dict__.update(self.device_dict)`，将 JSON 顶层的所有键值直接写入实例属性字典。
 3. **校验直接沉积开关并提取偏压与辐照键**：
    - 省略 `direct_edep` 时，`Detector.direct_edep` 为 `False`。写入该键时只接受 JSON 布尔值 `true`，其他值抛出 `ValueError`。
@@ -200,15 +202,23 @@ $$\mathbf E_{\text{器件}} = B\, \mathbf E_{\text{截面}} \tag{4}$$
 | `det_model` | 无（未给 `capacitance_pF` 时访问 `capacitance` 必选；下游必填） | 无 | 探测器模型标识，取 `"planar"`、`"lgad"`、`"ilgad_planar"`、`"strip"`、`"lgadstrip"`、`"pixel"`、`"lgad_pixel"`、`"lgadpixel"`、`"3D_column_series"` 之一；转小写后含 `"3d"` 时平行板电容分支返回 `None` |
 | `material` | 无（`capacitance` 平行板分支及下游必填） | 无 | 半导体材料，取 `"Si"`、`"SiC"`、`"Diamond"` 或 `"GaN"`；平行板电容分支查询 [model.md](model.md) 的 `RELATIVE_PERMITTIVITY`，相对介电常数只有 `"Si"`、`"SiC"`、`"Diamond"` 三种；`"GaN"` 见 [`apps/hemt`](../apps/hemt.md#组件) |
 | `l_x`, `l_y`, `l_z` | 无（必填） | $\mu\text{m}$ | 探测器沿 $x$、$y$、$z$ 方向的全尺寸（$z$ 为厚度方向），用于构造 `bound`、缺省电极尺寸与缺省耗尽层深度 |
+| `window_um` | 无（可选） | $\mu\text{m}$ | 像素正面注入窗的边长 |
+| `implant_depth_um` | 无（可选） | $\mu\text{m}$ | n++ 注入的深度 |
+| `back_layer_depth_um` | 无（可选） | $\mu\text{m}$ | 背面 p+ 层的厚度 |
+| `p_stop_width_um` | 无（可选） | $\mu\text{m}$ | 相邻窗之间 p-stop 的宽度 |
+| `gain_layer_depths_um` | 无（可选） | $\mu\text{m}$ | 各增益层的峰深，列表 |
+| `gain_layer_sigma_um` | 无（可选） | $\mu\text{m}$ | 增益层掺杂高斯分布的标准差 |
 | `direct_edep` | 省略时使用常规器件 | 无 | 写为 `true` 时直接记录能量沉积，电极布局须为 `"pad"` |
-| `metal_layers` | 无（可选） | $\mu\text{m}$ | `Detector` 校验并计算每层的局部中心。原始记录保留在 `device_dict`。见 [器件组件](../components/device.md)。 |
+| `metal_layers` | 无（可选） | $\mu\text{m}$ | `Detector` 校验并计算每层的局部中心。`device_dict` 保留加载时移除说明后的记录。见 [器件组件](../components/device.md)。 |
 | `electrodes` | `"pad"` | 无 | 读出电极排布方式，取 `"pad"`、`"strip"` 或 `"pixel"` |
 | `read_ele_num` | `"pad"` 下为 `1`；`"pixel"` 下为 `x_ele_num * y_ele_num` | 个 | 读出电极总数，`"strip"` 布局必填（`"pad"` 与 `"pixel"` 布局禁止在 JSON 中出现） |
 | `x_ele_num`, `y_ele_num` | `"pad"` 下为 `1, 1`；`"strip"` 下为 `read_ele_num, 1` | 个 | $x$、$y$ 方向的读出电极数，`"pixel"` 布局必填（`"pad"` 与 `"strip"` 布局禁止在 JSON 中出现） |
 | `p_x` | `"pad"` 下取 `l_x` | $\mu\text{m}$ | $x$ 方向读出电极间距，`"strip"` 或 `"pixel"` 布局必填（`"pad"` 布局禁止在 JSON 中出现） |
 | `p_y` | `"pad"`、`"strip"` 下取 `l_y` | $\mu\text{m}$ | $y$ 方向读出电极间距，`"pixel"` 布局必填（`"pad"` 与 `"strip"` 布局禁止在 JSON 中出现） |
 | `read_out_contact` | 无（下游必填） | 无 | 读出接触电极列表，每项含 `"name"` 及可选邻近扩展单元数 `"x_span"`、`"y_span"`（原样映射为同名属性） |
-| `comment` | 无（可选） | 无 | 器件说明文本（原样映射为同名属性） |
+| `comment` | 无（可选） | 无 | 器件说明文本（加载时移除） |
+
+在 `SCIPP-DJ-LGAD-3x3-pixel` 中指定这六个可选几何参数时，`Detector` 会将它们保存为同名属性。修改这些值不会改变已有的外部网格。
 
 #### 偏压、掺杂、辐照与倍增
 
@@ -217,7 +227,7 @@ $$\mathbf E_{\text{器件}} = B\, \mathbf E_{\text{截面}} \tag{4}$$
 | `bias` | 无（常规器件必填，含必填子键 `"voltage"`） | `"voltage"` 为 $\text{V}$ | 偏置对象，含加偏压电极名 `"electrode"` 和偏置电压 `"voltage"`；构造时将 `float(bias["voltage"])` 提取为 `voltage` 属性 |
 | `temperature` | 无（下游必填） | $\text{K}$ | 探测器工作温度（原样映射为同名属性） |
 | `doping` | 无（场求解或纯扩散收集必填） | $\text{cm}^{-3}$ | 掺杂对象，含沿深度（单位 $\text{cm}$）的 `"Acceptors"`、`"Donors"` 表达式及可选辐照掺杂项 `"Acceptors_ir"`、`"Donors_ir"`（原样映射为同名属性） |
-| `G_const` | `0` | $\text{cm}^{-3}\,\text{s}^{-1}$ | 正值表示均匀体载流子产生率，与 TCAD 的 `ConstantCarrierGeneration` 同号。内部使用 `U_const = -G_const`。数值或 DEVSIM 节点表达式字符串适用于所有半导体区域。按材料设置时使用字典，例如 `{"GaN": 1e12, "AlGaN": 0}`。省略该键或某种材料时，该材料取 `0`。材料键使用 `Si`、`SiC`、`Diamond`、`GaN` 或 `AlGaN`。加载器拒绝旧键 `U_const`，迁移时将数值取反，表达式整体取反。 |
+| `G_const` | `0` | $\text{cm}^{-3}\,\text{s}^{-1}$ | 正值表示均匀体载流子产生率，与 TCAD 的 `ConstantCarrierGeneration` 同号。内部使用 `U_const = -G_const`。数值或 DEVSIM 节点表达式字符串适用于所有半导体区域。按材料设置时使用字典，例如 `{"GaN": 1e12, "AlGaN": 0}`。省略该键或某种材料时，该材料取 `0`。材料键使用 `Si`、`SiC`、`Diamond`、`GaN` 或 `AlGaN`。加载器拒绝旧键 `U_const`，迁移时将数值取反，表达式整体取反。加载器忽略材料表中的 `comment`。每个材料的产生率必须是有限数值或非空节点表达式，空对象也会触发 `ValueError`。 |
 | `irradiation` | 缺省时 `irradiation_model = None`、`irradiation_flux = 0` | `"irradiation_flux"` 为 $\text{cm}^{-2}$（`neq/cm^2`） | 辐照对象，给出时须同时含 `"irradiation_model"`（`"Perugia"` 和 `"Schwandt"` 仅适用于 `Silicon` 区域）和 `"irradiation_flux"`，提取为 `irradiation_model` 与 `irradiation_flux` 属性。`"CommonDefect"` 按半导体区域的材料查表。目前只有 `SiliconCarbide` 有内置表，其他半导体材料的表均未定义。求解器在写入缺陷参数前对未定义的表抛出 `ValueError`。 |
 | `bandgap_narrowing` | `null`（使用 `"Schwandt"` 且未显式写出时自动取 `"Slotboom"`） | 无 | 硅禁带变窄模型名称，可选 `null` 或 `"Slotboom"`（仅 `"Si"` 支持且需 $T \ge 250\ \text{K}$）；构造 `Detector` 时依次校验取值合法性、`"Schwandt"` 显式非 `"Slotboom"`（含显式 `null`）冲突、材料 `"Si"` 与 $T \ge 250\ \text{K}$，不符即抛出 `ValueError` |
 | `mobility_model` | 材料缺省模型 | 无 | 迁移率模型名称，见 [model.md](model.md)；`"Si"`、`"SiC"`、`"Diamond"` 在构造 `Detector` 时校验并归一化为具体模型名，未知名字抛出 `ValueError` |

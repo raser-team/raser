@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from raser.core.current.currents import EventCurrents, append_currents
+from raser.core.device.build_device import device_json
 from raser.core.deposit.deposits import Deposits, EventDeposits, write_deposits
 from raser.core.digitizer.digital_waveforms import DigitizerFileSettings
 from raser.core.digitizer.digital_waveforms import EventDigitized
@@ -545,8 +546,8 @@ def test_events_whose_pulse_does_not_fall_have_no_ToT_and_are_counted(tmp_path, 
     ) in capsys.readouterr().out
 
 
-def _pixel_geometry(*, resistive: bool = False) -> dict:
-    geometry: dict = {
+def _pixel_geometry() -> dict:
+    return {
         "det_name": "Pixel",
         "det_model": "pixel",
         "electrodes": "pixel",
@@ -560,9 +561,6 @@ def _pixel_geometry(*, resistive: bool = False) -> dict:
         "default_dimension": 2,
         "bias": {"voltage": 100.0},
     }
-    if resistive:
-        geometry["resistive_layer"] = {}
-    return geometry
 
 
 def _setup_pixel_device(tmp_path, monkeypatch: pytest.MonkeyPatch, device: dict) -> None:
@@ -713,24 +711,24 @@ def test_pixel_reconstruction_skips_hitmap_without_single_cluster_events(
 def test_non_pixel_resistive_and_plain_signal_skip_hitmap(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    names = ["p0", "p1", "p2", "p3"]
-    for label, device, hits in (
-        ("resistive", _pixel_geometry(resistive=True), "signal"),
-        ("plain_signal", _pixel_geometry(), None),
+    resistive = device_json("LBNL-SiC-AC-LGAD")
+    for label, device, hits, names in (
+        ("resistive", resistive, "signal", list(resistive["resistive_layer"]["pads"])),
+        ("plain_signal", _pixel_geometry(), None, ["p0", "p1", "p2", "p3"]),
     ):
         _setup_pixel_device(tmp_path, monkeypatch, device)
         node = tmp_path / label
         node.mkdir()
         _digitized(
             node / "digitizer.h5",
-            {1: {"p0": (0.0, 1.0), "p1": (0.0, 0.0), "p2": (0.0, 0.0), "p3": (0.0, 0.0)}},
+            {1: {name: (0.0, float(i == 0)) for i, name in enumerate(names)}},
             names,
             offset=-0.5 * LSB,
         )
         _triggered(node / "trigger.h5", [1], 1)
         kwargs = {
             "_node_paths": dict.fromkeys(("digitizer", "trigger", "reconstruction"), str(node)),
-            "det_name": "Pixel",
+            "det_name": device["det_name"],
             "_files": {"device": device},
             "threshold": 3.0,
             "amplitude_threshold": 5.0,

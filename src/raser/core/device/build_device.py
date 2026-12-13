@@ -8,7 +8,6 @@ Description:  The detector as its json describes it
 @version    : 3.0
 """
 
-import copy
 import json
 import math
 import os
@@ -38,6 +37,195 @@ LAYOUT_KEYS = {
     'pixel': ('x_ele_num', 'y_ele_num', 'p_x', 'p_y'),
 }
 
+_DEVICE_FIELDS = frozenset(
+    {
+        "det_name",
+        "det_model",
+        "material",
+        "l_x",
+        "l_y",
+        "l_z",
+        "direct_edep",
+        "electrodes",
+        "read_ele_num",
+        "x_ele_num",
+        "y_ele_num",
+        "p_x",
+        "p_y",
+        "e_width_x",
+        "e_width_y",
+        "default_dimension",
+        "field_dimension",
+        "temperature",
+        "area_factor",
+        "capacitance_pF",
+        "depletion_depth",
+        "depletion_voltage",
+        "input_doping",
+        "relative_permittivity",
+        "frequency",
+        "G_const",
+        "mobility_model",
+        "enable_gain",
+        "avalanche_model",
+        "bandgap_narrowing",
+        "back_layer_depth_um",
+        "gain_layer_depths_um",
+        "gain_layer_sigma_um",
+        "implant_depth_um",
+        "p_stop_width_um",
+        "window_um",
+        "column_radius_um",
+        "column_cell_x_um",
+        "column_cell_y_um",
+        "readout_column_x_um",
+        "readout_column_y_um",
+        "ground_columns_um",
+        "weighting_series_terms",
+        "max_drift_time_ns",
+        "gain_max_carriers",
+        "gain_pair_threshold",
+        "local_gain_emit_slices",
+        "enable_trapping",
+        "enable_lifetime_decay",
+        "electron_lifetime",
+        "hole_lifetime",
+        "bias_resistance_ohm",
+        "coupling_capacitance_pF",
+        "undepleted_resistance_ohm",
+        "undepleted_capacitance_pF",
+    }
+)
+HEMT_DOPING_REGIONS = ("AlGaN_barrier", "GaN_buffer")
+# Default DEVSIM solver settings; field.solver overrides these keys recursively.
+SOLVER: dict[str, Any] = {
+    "initial": {"absolute_error": 1e10, "relative_error": 1e-4, "maximum_iterations": 100},
+    "voltage_step": {
+        "absolute_error": 1e20,
+        "relative_error": 1e-4,
+        "maximum_iterations": 100,
+        "initial": 1.0,
+        "maximum": None,
+        "increase_factor": 2.0,
+        "decrease_factor": 0.5,
+    },
+    "flux_step": {"initial": 0.01, "increase_factor": 2.0, "decrease_factor": 0.5},
+    "saved_voltage_interval": 100.0,
+    "curve_voltage_interval": 10.0,
+    "ac": {"real": 1.0, "imaginary": 0.0, "frequency": 1000.0},
+    "weighting_tolerance": 5e-2,
+    "crosstalk_tolerance": 5e-2,
+}
+
+
+_CARRIER_KEYS: dict[str, Any] = {"electron": None, "hole": None}
+_METAL_LAYER_KEYS = frozenset({"name", "material", "size", "offset"})
+TRAPPING_MODEL_TREE: dict[str, Any] = {
+    "enabled": None, "lifetime_enabled": None, "mode": None,
+    "trapping_rate_scale": _CARRIER_KEYS,
+    "spatial_variation": {
+        "enabled": None, "seed": None, "cell_size_um": None, "lognormal_sigma": None,
+        "interface": {"enabled": None, "depth_um": None, "profile_um": None, "factor": _CARRIER_KEYS},
+    },
+}
+
+
+# A dictionary describes an object's keys, a list describes its entries.
+# None leaves the value to its consumer (including maps keyed by electrode name).
+_DOPING = dict.fromkeys(("Donors", "Acceptors", "Donors_ir", "Acceptors_ir"))
+_BOUNDS_2D = dict.fromkeys(("xl", "xh", "yl", "yh", "bloat"))
+_DEVICE_TREE: dict[str, Any] = {
+    **dict.fromkeys(_DEVICE_FIELDS),
+    "bias": dict.fromkeys(("electrode", "voltage")),
+    "doping": _DOPING,
+    "irradiation": dict.fromkeys(("irradiation_model", "irradiation_flux")),
+    "field": {"solver": SOLVER},
+    "layout": {
+        **dict.fromkeys(("ac_pad_um", "outer_near_pad_um", "pad_spacing_um",
+                         "outer_pad_provenance", "allow_predecessor_inheritance")),
+        "sections": {"central": dict.fromkeys(("name", "depth_um", "translation_invariant_axis"))},
+        "rows": [{
+            **dict.fromkeys(("name", "ends", "y_um", "readout_strips")),
+            "field_shaping_strips": dict.fromkeys(("left", "right", "ac_pad")),
+        }],
+        "inter_row_regions": [dict.fromkeys((
+            "name", "kind", "center_y_um", "evidence", "provenance", "standalone", "mirror_proven",
+            "has_bias_rail", "has_resistors", "staggered_ac_pads", "implant_gap_um",
+            "tip_to_near_ac_pad_um", "near_ac_pad_from_center_um", "far_ac_pad_from_center_um",
+        ))],
+    },
+    "mesh": {
+        "1D_mesh": {
+            "mesh_line": [dict.fromkeys(("pos", "ns", "ps", "tag"))],
+            "region": [dict.fromkeys(("material", "region", "tag1", "tag2"))],
+            "contact": [dict.fromkeys(("material", "name", "tag"))],
+        },
+        "2D_mesh": {
+            "symmetric_triangles": None,
+            "mesh_line": [dict.fromkeys(("dir", "pos", "ns", "ps"))],
+            "region": [{**_BOUNDS_2D, **dict.fromkeys(("material", "region"))}],
+            "contact": [{**_BOUNDS_2D, **dict.fromkeys(("material", "name", "region"))}],
+            "interface": [{**_BOUNDS_2D, **dict.fromkeys(("name", "region0", "region1"))}],
+        },
+        "gmsh_mesh": {
+            "file": None,
+            "region": [dict.fromkeys(("gmsh_name", "material", "region"))],
+            "contact": [dict.fromkeys(("gmsh_name", "material", "name", "region"))],
+        },
+        "tcad_mesh": {"file": None}, "mesher": None, "plugin": None,
+    },
+    "parameter": dict.fromkeys(("name", "value")),
+    "field_interpolation_bins": dict.fromkeys(("x", "y", "z")),
+    "read_out_contact": [dict.fromkeys(("name", "x_span", "y_span"))],
+    "resistive_layer": {
+        **dict.fromkeys(("contact", "sheet_resistance", "implanted", "thickness", "anneal",
+                         "grounded", "strips", "pads")),
+        "coupling": dict.fromkeys(("thickness", "permittivity")),
+    },
+    "hemt_physics": {
+        **dict.fromkeys(("al_mole_fraction", "ga_face", "pseudomorphic_barrier",
+                         "polarization_parameter_set", "band_parameter_set",
+                         "polarization_spread_nm", "transport_model")),
+        "transport_v1": dict.fromkeys(("mu_n_gan_cm2_Vs", "mu_n_algan_cm2_Vs", "drain_ramp_steps",
+                                       "gate_ramp_steps", "polarization_ramp_steps", "absolute_error",
+                                       "relative_error", "maximum_iterations")),
+    },
+    "metal_layers": dict.fromkeys(("front", "back"), [dict.fromkeys(_METAL_LAYER_KEYS)]),
+    "trapping_model": TRAPPING_MODEL_TREE,
+}
+
+
+def validate_device_keys(device_dict: Any, source: Any) -> dict:
+    """Return a fresh device configuration, omitting documentation and empty blocks."""
+    if not isinstance(device_dict, dict):
+        raise ValueError(f"{source}: device definition must be a JSON object")
+
+    def read(value: Any, schema: Any, path: str) -> Any:
+        if isinstance(value, list):
+            item_schema = schema[0] if isinstance(schema, list) else None
+            return [read(item, item_schema, f"{path}[{i}]") for i, item in enumerate(value)]
+        if not isinstance(value, dict):
+            return value
+        content = {key: item for key, item in value.items() if key != "comment"}
+        if isinstance(schema, dict) and (unknown := sorted(content.keys() - schema)):
+            where = f"{source}: {path}" if path else str(source)
+            hint = " (front and/or back)" if path == "metal_layers" else ""
+            raise ValueError(f"{where}: unknown key(s) {', '.join(unknown)}{hint}")
+        result = {}
+        for key, item in content.items():
+            child = schema.get(key) if isinstance(schema, dict) else None
+            item = read(item, child, f"{path}.{key}" if path else key)
+            if item != {}:
+                result[key] = item
+        return result
+
+    _validate_generation(device_dict)
+    tree = _DEVICE_TREE
+    hemt = device_dict.get("hemt_physics")
+    if isinstance(hemt, dict) and hemt.get("transport_model") == "drift_diffusion_v1":
+        tree = {**tree, "doping": {**_DOPING, "by_region": dict.fromkeys(HEMT_DOPING_REGIONS, _DOPING)}}
+    return read(device_dict, tree, "")
+
 
 @dataclass(frozen=True)
 class MetalLayer:
@@ -55,19 +243,22 @@ def _layer_vector(value, length, label):
     return value
 
 
-def _metal_layers(raw, lx, ly, lz) -> dict[str, tuple[MetalLayer, ...]]:
+def _metal_layers(raw, lx, ly, lz, source=None) -> dict[str, tuple[MetalLayer, ...]]:
+    prefix = f"{source}: " if source is not None else ""
     if not isinstance(raw, dict) or raw.keys() - {"front", "back"}:
-        raise ValueError("metal_layers must be an object with front and/or back lists")
+        raise ValueError(f"{prefix}metal_layers must be an object with front and/or back lists")
     names = set()
     faces = {}
     for side, z, sign in (("front", 0.0, -1), ("back", lz, 1)):
         entries = raw.get(side, [])
         if not isinstance(entries, list):
-            raise ValueError(f"metal_layers.{side} must be a list")
+            raise ValueError(f"{prefix}metal_layers.{side} must be a list")
         layers = []
-        for entry in entries:
-            if not isinstance(entry, dict) or set(entry) != {"name", "material", "size", "offset"}:
-                raise ValueError(f"metal_layers.{side} entries require name, material, size and offset")
+        for index, entry in enumerate(entries):
+            if not isinstance(entry, dict) or set(entry) != _METAL_LAYER_KEYS:
+                raise ValueError(
+                    f"{prefix}metal_layers.{side}[{index}] entries require name, material, size and offset"
+                )
             name, material = entry["name"], entry["material"]
             if any(not isinstance(v, str) or not v.strip() for v in (name, material)):
                 raise ValueError("metal layer name and material must be nonempty strings")
@@ -146,12 +337,14 @@ def constant_generation(settings, material):
     return rate, f"-({rate})"
 
 
-def validate_device_keys(settings):
+def _validate_generation(settings):
     if "U_const" in settings:
         raise ValueError('Replace "U_const" with "G_const" using the opposite sign.')
     rates = settings.get("G_const", {})
     if isinstance(rates, dict):
         for material in rates:
+            if material == "comment":
+                continue
             if material not in {"Si", "SiC", "Diamond", "GaN", "AlGaN"}:
                 raise ValueError(
                     f"unknown semiconductor material {material!r} in G_const"
@@ -163,10 +356,10 @@ def validate_device_keys(settings):
 
 def device_json(device_name):
     """The content of the json of a device."""
-    with open(device_file(device_name)) as f:
-        content = json.load(f)
-    validate_device_keys(content)
-    return content
+    path = device_file(device_name)
+    with open(path) as f:
+        data = json.load(f)
+    return validate_device_keys(data, path)
 
 
 class Detector:
@@ -204,11 +397,9 @@ class Detector:
         path = device_file(device_name)
         # A run hands in the content it recorded; otherwise the file is read.
         # The device keeps a copy of its own: what it was handed stays apart.
-        if device_dict is None:
-            device_dict = device_json(device_name)
-        else:
-            validate_device_keys(device_dict)
-        self.device_dict = copy.deepcopy(device_dict)
+        self.device_dict = (
+            device_json(device_name) if device_dict is None else validate_device_keys(device_dict, path)
+        )
         self.definition_path = path.resolve()
 
         # Every key of the json is an attribute of the same name.
@@ -244,7 +435,9 @@ class Detector:
             self.dimension = self.device_dict['default_dimension']
         self.bound = {'x':(0, self.l_x), 'y':(0, self.l_y), 'z':(0, self.l_z)}
         self.metal_layers = (
-            _metal_layers(self.device_dict["metal_layers"], self.l_x, self.l_y, self.l_z)
+            _metal_layers(
+                self.device_dict["metal_layers"], self.l_x, self.l_y, self.l_z, source=path
+            )
             if "metal_layers" in self.device_dict else None
         )
 
@@ -377,7 +570,7 @@ class Detector:
             raise ValueError("depletion_depth must be positive")
 
         material = self.device_dict.get("material")
-        permittivity = RELATIVE_PERMITTIVITY.get(material)
+        permittivity = RELATIVE_PERMITTIVITY.get(material) if material is not None else None
         if permittivity is None:
             raise ValueError(
                 f"Relative permittivity is unavailable for material {material!r}. "

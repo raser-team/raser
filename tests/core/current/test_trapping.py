@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from raser.core import seeding
+from raser.core.device.build_device import Detector, device_json
 from raser.core.current.cal_current import CalCurrent
 from raser.core.current.drift import surviving
 from raser.core.current.trapping import (
@@ -217,6 +218,40 @@ def test_unknown_keys_and_modes_are_refused() -> None:
         Trapping.from_device(
             _device(trapping_model={"spatial_variation": {"enabled": True, "seed": 1, "lognormal_sigma": 0.2}})
         )
+    with pytest.raises(ValueError, match=r"HPK-Si-PiN.*trapping_model.*coment"):
+        Trapping.from_device(_device(det_name="HPK-Si-PiN", trapping_model={"enabled": True, "coment": "note"}))
+
+    plain = Trapping.from_device(_device(enable_trapping=True, trapping_model={"enabled": True, "spatial_variation": SPATIAL}))
+    commented_spatial = {
+        "enabled": True,
+        "seed": 5,
+        "cell_size_um": 10.0,
+        "lognormal_sigma": 0.2,
+        "comment": "spatial note",
+        "interface": {
+            "enabled": True,
+            "depth_um": 4.0,
+            "profile_um": 1.0,
+            "comment": "interface note",
+            "factor": {"electron": 2.0, "hole": 3.0, "comment": "factor note"},
+        },
+    }
+    commented = Trapping.from_device(
+        Detector(
+            "HPK-Si-PiN",
+            dict(
+                device_json("HPK-Si-PiN"),
+                enable_trapping=True,
+                trapping_model={
+                    "enabled": True,
+                    "comment": "note",
+                    "trapping_rate_scale": {"electron": 1.0, "comment": "scale note"},
+                    "spatial_variation": commented_spatial,
+                },
+            ),
+        )
+    )
+    assert commented == plain
 
 
 SPATIAL = {
@@ -557,27 +592,12 @@ def test_a_rate_that_is_not_one_finite_non_negative_number_is_still_refused(bad)
         survivors_and_ends(path, -100.0, _ArrayRates(bad), Trapping())
 
 
-def test_retired_release_keys_are_refused_without_carriers_and_at_the_top_level() -> None:
+def test_retired_release_keys_are_refused_in_trapping_model_without_carriers() -> None:
     # the trapping settings are read before the empty-event early return
     for model in ({"electron_release_time": 1.0e-9}, {"hole_release_time": 1.0e-9}):
         key = next(iter(model))
         with pytest.raises(ValueError, match=key):
             CalCurrent(_detector(trapping_model=model), _UniformField(1.0e12), [], [])
-
-    # a key put at the top level of the device is refused with carriers too
-    for key in ("electron_release_time", "hole_release_time"):
-        device = _detector(**{key: 1.0e-9})
-        with pytest.raises(ValueError, match=key):
-            CalCurrent(
-                device,
-                _UniformField(1.0e12),
-                [100.0],
-                [[50.0, 50.0, 25.0, 0.0]],
-                diffusion=False,
-            )
-        # and when the device carries its settings in a dictionary
-        with pytest.raises(ValueError, match=key):
-            Trapping.from_device(_device(device_dict={key: 1.0e-9}))
 
 
 def test_a_retired_fourth_positional_argument_is_refused_instead_of_taken_as_the_scale() -> None:
@@ -587,13 +607,3 @@ def test_a_retired_fourth_positional_argument_is_refused_instead_of_taken_as_the
     settings = Trapping(True, None, "stochastic", scale={"electron": 1.0e-9, "hole": 1.0e-9})
     assert settings.scale == {"electron": 1.0e-9, "hole": 1.0e-9}
     assert settings.spatial is None
-
-
-def test_retired_release_keys_are_refused_when_their_top_level_value_is_none() -> None:
-    for key in ("electron_release_time", "hole_release_time"):
-        device = _detector()
-        setattr(device, key, None)
-        with pytest.raises(ValueError, match=key):
-            CalCurrent(device, _UniformField(1.0e12), [], [])
-        with pytest.raises(ValueError, match=key):
-            Trapping.from_device(_device(**{key: None}))

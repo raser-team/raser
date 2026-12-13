@@ -22,6 +22,7 @@ if __name__ == "__main__":
     __package__ = "raser.core.field"
 
 from ..device.build_device import Detector
+from ..device.build_device import SOLVER
 from .create_mesh import DevsimMesh
 from . import saved_point
 from . import tcad
@@ -46,32 +47,6 @@ os.environ["OMP_NUM_THREADS"] = "1"
 
 ASSEMBLY_THREADS = saved_point.ASSEMBLY_THREADS
 ASSEMBLY_TASK_SIZE = saved_point.ASSEMBLY_TASK_SIZE
-
-
-# The settings of the solver, unless the run gives others.
-SOLVER = {
-    "initial": {"absolute_error": 1e10, "relative_error": 1e-4, "maximum_iterations": 100},
-    "voltage_step": {
-        "absolute_error": 1e20,
-        "relative_error": 1e-4,
-        "maximum_iterations": 100,
-        "initial": 1.0,
-        "maximum": None,
-        "increase_factor": 2.0,
-        "decrease_factor": 0.5,
-    },
-    # Raising the fluence in the initial solution; "initial" is the first step as a fraction of the target fluence.
-    "flux_step": {"initial": 0.01, "increase_factor": 2.0, "decrease_factor": 0.5},
-    "saved_voltage_interval": 100.0,
-    "curve_voltage_interval": 10.0,  # between two points of the IV and CV curves
-    "ac": {"real": 1.0, "imaginary": 0.0, "frequency": 1000.0},
-    # What may be left of the weighting potential of an electrode at the ends
-    # of the row of cells it is solved on.
-    "weighting_tolerance": 5e-2,
-    # The part of the capacitance of an electrode that the neighbours a
-    # distance away must hold for a signal to be carried over to them.
-    "crosstalk_tolerance": 5e-2,
-}
 
 
 def _resolve_impact_model(detector):

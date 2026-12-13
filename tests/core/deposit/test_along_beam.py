@@ -161,8 +161,13 @@ def test_metal_volume_cannot_take_another_slots_name() -> None:
 
 
 def test_gdml_does_not_accept_devices_declaring_metal_layers() -> None:
+    setup = {"geant4_model": "gdml_import"}
     with pytest.raises(ValueError, match="GDML imports take no device metal_layers"):
-        layout_of({"Device": _coated()}, {"geant4_model": "gdml_import"})
+        layout_of({"Device": _coated(front=[FRONT])}, setup)
+    for uncoated in (_coated(), _coated(comment="uncoated")):
+        slot = layout_of({"Device": uncoated}, setup).slot("Device")
+        assert slot.active_z == (0.0, 30.0)
+        assert list(slot.metal_volumes()) == []
 
 
 @pytest.mark.parametrize("rotation_z", [0, 90, 180, 270])

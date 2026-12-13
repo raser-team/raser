@@ -419,6 +419,45 @@ def test_import_forwards_tcad_trapping_mode(
     ]
 
 
+def test_solver_merge_rejects_unknown_key_and_strips_comment() -> None:
+    diamond = device_json("Su2020-Diamond")
+    typo = json.loads(json.dumps(diamond))
+    vs = typo["field"]["solver"]["voltage_step"]
+    vs["maximum_iteratons"] = vs.pop("maximum_iterations")
+    with pytest.raises(ValueError) as exc:
+        field._solver({"det_name": "Su2020-Diamond", "_files": {"device": typo}})
+    message = str(exc.value)
+    assert "Su2020-Diamond" in message
+    assert "field.solver.voltage_step" in message
+    assert "maximum_iteratons" in message
+
+    commented = json.loads(json.dumps(diamond))
+    commented["field"]["solver"]["comment"] = "solver note"
+    commented["field"]["solver"]["voltage_step"]["comment"] = "step note"
+    merged = field._solver({"det_name": "Su2020-Diamond", "_files": {"device": commented}})
+    assert merged["voltage_step"]["maximum_iterations"] == 150
+    assert "comment" not in merged
+    assert "comment" not in merged["voltage_step"]
+
+
+def test_voltage_step_comment_does_not_expire_a_diamond_field():
+    diamond = device_json("Su2020-Diamond")
+    noted = json.loads(json.dumps(diamond))
+    noted["field"]["solver"]["voltage_step"]["comment"] = "step note"
+    detector = Reading(Detector("Su2020-Diamond", diamond))
+    detector.mobility_model
+    detector.bandgap_narrowing
+    detector.device_dict["field"]["solver"]
+    old = {"options": {}, "files": {"device": diamond}, "read": detector.read}
+    record = {"options": {}, "files": {"device": noted}}
+    assert field.outdated(old, record) is None
+    assert field.outdated({**record, "read": detector.read}, old) is None
+    noted["field"]["solver"]["voltage_step"]["maximum_iterations"] += 1
+    assert (
+        field.outdated(old, record) == 'other settings under "field" in the device file'
+    )
+
+
 def test_threads_belongs_to_job_runtime_command_not_job_command() -> None:
     parsed = _parsed("-bias", "100", "--threads", "8")
     assert "--threads" not in field.job_command(parsed)

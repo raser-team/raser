@@ -416,6 +416,16 @@ def test_shared_field_start_passes_effective_bandgap_narrowing_over_standalone_c
         assert field.signal_device(handed).bandgap_narrowing == expected_bgn
 
 
+def test_shared_field_point_records_the_loaded_device():
+    name = "Su2020-Diamond"
+    plain = device_json(name)
+    device = device_json(name)
+    device["field"]["solver"]["voltage_step"]["comment"] = "step note"
+    kwargs = {"det_name": name, "overlay": {"files": {"device": device}}}
+    _, files = workflow._point(field.WORKFLOW, kwargs, {})
+    assert files["device"] == plain
+
+
 def test_a_record_is_out_of_date_for_its_settings_as_the_solve_takes_them() -> None:
     # A record of before the sections, with the bias and the flux of the
     # device, and one of now that writes them out.

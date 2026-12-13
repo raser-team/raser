@@ -21,6 +21,16 @@ def test_old_recombination_key_is_rejected_on_load_and_replay(tmp_path: Path) ->
         Detector(path, content)
 
 
+def test_generation_map_ignores_notes_but_keeps_the_material_rate() -> None:
+    name = "SICAR-1-PiN"
+    settings = device_json(name)
+    rate = settings["G_const"]
+    settings["G_const"] = {"SiC": rate, "comment": "bulk generation"}
+    device = Detector(name, settings)
+    assert device.device_dict["G_const"] == {"SiC": rate}
+    assert "comment" in settings["G_const"]
+
+
 @pytest.mark.parametrize(
     "rate",
     [

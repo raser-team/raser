@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -137,11 +138,9 @@ def test_the_solve_takes_its_device_only_through_the_reading(module: str) -> Non
         assert way_around not in source
 
 
-def test_a_key_or_attribute_that_was_absent_or_null_is_told_from_one_that_is_gone() -> (
-    None
-):
+def test_a_key_or_attribute_that_was_absent_or_null_is_told_from_one_that_is_gone() -> None:
     content = {**_content(), "bandgap_narrowing": None, "a.b": 1}
-    device = Reading(Detector("HPK-Si-PiN", content))
+    device = Reading(SimpleNamespace(device_dict=content, **content))
     json_of_device = device.device_dict
     json_of_device.get("bandgap_narrowing")
     json_of_device.get("parameter")
@@ -152,7 +151,7 @@ def test_a_key_or_attribute_that_was_absent_or_null_is_told_from_one_that_is_gon
     def now(change) -> list[str]:
         other = {**_content(), "bandgap_narrowing": None, "a.b": 1}
         change(other)
-        return changed(read, Detector("HPK-Si-PiN", other))
+        return changed(read, SimpleNamespace(device_dict=other, **other))
 
     assert now(lambda other: None) == []
     assert now(lambda other: other.pop("bandgap_narrowing")) == ["bandgap_narrowing"]

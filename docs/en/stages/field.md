@@ -219,7 +219,7 @@ Holding the node lock, a field-solving job enters `solve(kwargs)` and executes i
 3. **Select linear solver and resolve bias and solver config**:
    - If `kwargs["umf"]` is true, import `devsim.umfpack.umfshim` to set this process's DEVSIM linear solver to UMFPACK.
    - `_bias(kwargs)`: returns `float(kwargs["bias"])` ($\text{V}$) if `kwargs["bias"] is not None`, otherwise `signal_device(kwargs["_files"]["device"], kwargs["det_name"]).voltage` ($\text{V}$).
-   - `_solver(kwargs)`: deep-copies `core/field/solver_section.SOLVER` and recursively deep-merges `kwargs["_files"]["device"].get("field", {}).get("solver", {})` on top of it (recursively merging when both sides of a key are `dict`, otherwise replacing directly).
+   - `_solver(kwargs)` recursively merges the loaded `field.solver` settings into a copy of `SOLVER`. The stage also loads the old and new device records before comparing their `field` settings.
 4. **Plan subtasks and skip completed ones**:
    - Build `named` in order: add `"iv"` if `kwargs["iv"]`, `"cv"` if `kwargs["cv"] is not None`, and `"wf"` if `kwargs["wf"]`.
    - Set `cv_at = _bias(kwargs)` (when `kwargs["cv"] is True`) or `kwargs["cv"]` ($\text{V}$).
