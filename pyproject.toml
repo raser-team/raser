@@ -123,6 +123,7 @@ name = "Below the stages nothing knows a stage"
 type = "forbidden"
 source_modules = [
   "raser.core",
+  "raser.components",
   "raser.supports",
   "raser.lifecycle",
 ]
@@ -133,6 +134,7 @@ name = "Nothing below the command line imports it"
 type = "forbidden"
 source_modules = [
   "raser.core",
+  "raser.components",
   "raser.supports",
   "raser.lifecycle",
   "raser.stages",
