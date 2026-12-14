@@ -96,7 +96,7 @@ Memory increase: RSS = 1.50 MB, VMS = 0.00 MB
 1. **检查环境变量与空输入（`infer_project_root(input_value)`）**：
    - 若 `os.environ.get("RASER_PROJECT_PATH")` 已设置且非空，直接返回 `project_root()`；
    - 若 `input_value is None`，直接返回 `project_root()`。
-2. **区分路径输入与名字（`is_path_input(input_value)`）**：这是全库唯一的“写的是路径还是名字”的判据，环节、实验与组件加载器都调它。令 `text = os.fspath(input_value)`，满足以下任一条为路径：
+2. **区分路径输入与名字（`is_path_input(input_value)`）**：这是全库唯一的“写的是路径还是名字”的判据，环节、实验与组件加载器都调它。`input_value` 不是字符串（如 `Path` 对象）时一律是路径，`Path("world")` 是路径。是字符串时按文本判：令 `text = input_value`，满足以下任一条为路径：
    - `Path(text).is_absolute()` 为真（绝对路径）；
    - `text` 含 `/` 或 `\`（多段路径，包括以 `./` 或 `../` 开头、以 `/` 结尾的写法；`Path` 会把 `./HPK-Si-PiN` 和 `HPK-Si-PiN/` 都化成 `HPK-Si-PiN`，所以看原样写的字符串）；
    - `text` 是 `.` 或 `..`；
@@ -144,7 +144,6 @@ Memory increase: RSS = 1.50 MB, VMS = 0.00 MB
      - `path.exists()` 为真但不是文件（例如传了目录）时，抛出 `IsADirectoryError: RASER <kind> input must be a file: <path>`，应改为指向具体文件；
      - `path.exists()` 为假时，抛出 `FileNotFoundError: Cannot find RASER <kind> file: <path>`，应核对文件路径。
    - 若 `name_or_path` 是纯组件名，转调并返回 `component_path(kind, str(name_or_path) + suffix)`；未找到时按第 3 步抛出 `component_path()` 的 `FileNotFoundError`。
-5. **定位测试类与应用类的包内文件（`app_file_path(app_name, filename)`）**：测试类在 `raser_bench` 包（`src/raser_bench/`）、应用类在 `raser_app` 包（`src/raser_app/`），与 `raser` 平级，按各自包的根目录构造 `path = <包根>/<名字>/<filename>`。`app_name` 写成 `"<包名>/<名字>"`，例如 `"raser_app/cflm"`、`"raser_bench/signal"`。当 `path.exists()` 为真时返回 `path`；目标不存在时抛出 `FileNotFoundError: Cannot find RASER app file: <path>`。原因是测试或应用名、文件名有误，或该数据文件未打进安装包，核对拼写并确认文件存在于对应包目录即可。
 
 ### 组件文件的读取（`components`）
 
@@ -157,7 +156,7 @@ Memory increase: RSS = 1.50 MB, VMS = 0.00 MB
 
 找不到的名字抛 `FileNotFoundError: Cannot find RASER component <类别>/<名字><后缀>:`，后面列出检查过的全部路径；找不到的路径抛 `FileNotFoundError: Cannot find RASER <类别> file: <路径>`，路径指向目录时抛 `IsADirectoryError`（见上一节第 4 步）。
 
-GDML 文件也是组件：`gdml_import` 装置里的 `gdml.file` 只写文件名（带 `.gdml`，如 `pcb_readout.gdml`）时，由 `component_path("g4setup", <文件名>)` 的同一套查找在 `components/g4setup/` 下找（项目、测试类或应用类自己的、`RASER_COMPONENT_PATH`、包内），不到别处找；写绝对路径或含 `/` 的路径则按路径用。文件名带扩展名，所以这里不用 `is_path_input` 分辨名字与路径；见[能量沉积与电离](../core/deposit.md)。
+GDML 文件也是组件：`gdml_import` 装置里的 `gdml.file` 只写文件名（带 `.gdml`，如 `pcb_readout.gdml`）时，由 `component_path("g4setup", <文件名>)` 的同一套查找在 `components/g4setup/` 下找（项目、测试类或应用类自己的、`RASER_COMPONENT_PATH`、包内），不到别处找；写绝对路径或含 `/` 的路径则按路径用。`gdml.file` 的值总是文件，不经 `is_path_input` 的路径与名字判据；见[能量沉积与电离](../core/deposit.md)。
 
 ### 模块工作路径与项目内输出边界保护
 
@@ -215,7 +214,7 @@ GDML 文件也是组件：`gdml_import` 装置里的 `gdml.file` 只写文件名
 
 ### 源文件分工
 
-- `src/raser/supports/paths.py`：定义 `PACKAGE_ROOT`、`REPO_ROOT`、`DEFAULT_COMPONENT_ROOT`；实现源码树判定（`source_tree`）、工作区与项目根目录解析（`default_work_root`、`work_root`、`project_root`、`project_path`、`infer_project_root`、判断写的是路径还是名字的 `is_path_input`，按名字找 project 的 `examples_root`、`named_projects`、`project_of`）、命令所在目录（`calling_folder`）、环境变量上下文管理器（`resolved_component_path_env`、`project_root_context`、`fixed_calling_folder`、`_environment`）、组件与测试、应用包内文件路径定位（`component_roots`、`app_component_root`、`app_file_path`、`component_candidates`、`component_path`、`optional_component_path`、`component_file_path`）以及模块工作目录推导（`module_work_name`、`module_work_path`）。
+- `src/raser/supports/paths.py`：定义 `PACKAGE_ROOT`、`REPO_ROOT`、`DEFAULT_COMPONENT_ROOT`；实现源码树判定（`source_tree`）、工作区与项目根目录解析（`default_work_root`、`work_root`、`project_root`、`project_path`、`infer_project_root`、判断写的是路径还是名字的 `is_path_input`，按名字找 project 的 `examples_root`、`named_projects`、`project_of`）、命令所在目录（`calling_folder`）、环境变量上下文管理器（`resolved_component_path_env`、`project_root_context`、`fixed_calling_folder`、`_environment`）、组件与测试、应用包内文件路径定位（`component_roots`、`app_component_root`、`component_candidates`、`component_path`、`optional_component_path`、`component_file_path`）以及模块工作目录推导（`module_work_name`、`module_work_path`）。
 - `src/raser/supports/components.py`：组件文件的读取（`component_directory`、`config_path`、`load_component`、`load_python_component`、`read_g4setup`），找文件用 `paths.py` 的 `component_path` 与 `is_path_input`。
 - `src/raser/supports/output.py`：实现项目内相对路径片段校验（`_relative_parts`）、兼容旧调用的模块输出目录创建（`output`）以及按需目录创建（`create_path`）。
 - `src/raser/supports/dependency.py`：定义缺失依赖异常 `MissingDependency`，以及 PyROOT 模块名集合 `ROOT_MODULES` 和预构造异常实例 `ROOT_MISSING`。
@@ -253,5 +252,4 @@ GDML 文件也是组件：`gdml_import` 装置里的 `gdml.file` 只写文件名
 
 - **`<REPO_ROOT>/pyproject.toml`**：由 `source_tree()` 通过 `.is_file()` 只读检查是否存在，配合 `PACKAGE_ROOT.parent.name == "src"` 判定当前是否运行于源码树中（TOML 文本文件）。
 - **组件候选文件 `<component_root>/<kind>/<name><suffix>`**：由 `component_path()`、`optional_component_path()` 与 `component_file_path()` 按 `<project_root>/components/`、`extra_roots`、`RASER_COMPONENT_PATH`、`<PACKAGE_ROOT>/components/` 的顺序检查 `.exists()` 或 `.is_file()` 并返回 `Path`（`suffix` 默认为 `".json"`），文件内容与字段单位由调用方环节或组件模块解析。
-- **测试类与应用类的包内文件 `<包根>/<名字>/<filename>`**：由 `app_file_path()` 按 `raser_bench`（`src/raser_bench/`）或 `raser_app`（`src/raser_app/`）各自包的根目录检查 `.exists()` 并返回 `Path`，供测试或应用读取各自目录下的内置配置或数据文件。
 - **项目内输出目录 `<project_root>/<module_work_name>/<label...>`**：由 `module_work_path()` 构造路径，`create_path()` 与 `output()` 调用 `mkdir(parents=True, exist_ok=True)` 创建目录。
