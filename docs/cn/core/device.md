@@ -100,7 +100,7 @@ $$\mathbf E_{\text{器件}} = B\, \mathbf E_{\text{截面}} \tag{4}$$
 
 `device_file(device_name)` 与 `device_json(device_name)` 按以下顺序定位并读取器件 JSON 文件：
 
-1. **路径还是名字**：按原样的参数调用 [../supports/README.md](../supports/README.md) 的 `is_path_input(device_name)`：绝对路径、多段、带后缀、以 `./` 或 `../` 开头、以 `/` 结尾都是路径，走步骤 2、3；否则是裸名，走步骤 4、5。当前目录里与裸名同名的子目录不算路径，只是步骤 4 里 `project_of` 最后找的 `./<名字>/`。
+1. **路径还是名字**：按原样的参数调用 [../supports/README.md](../supports/README.md) 的 `is_path_input(device_name)`：绝对路径、含 `/` 或 `\` 的多段、`.` 与 `..`、以已知文件扩展名（`.json`、`.cir`、`.msh` 等，全表见 `supports`）结尾的都是路径，走步骤 2、3；否则是裸名，走步骤 4、5。含小数点的版本号不是扩展名：`SICAR-1.4-PiN` 是裸名，`./SICAR-1.4-PiN.json` 是路径。当前目录里与裸名同名的子目录不算路径，只是步骤 4 里 `project_of` 最后找的 `./<名字>/`。
 2. **路径指向目录**：计算 `candidate = Path(device_name).expanduser()`，`candidate.is_dir()` 为真时返回 `candidate / "device.json"`。
 3. **路径指向文件**：否则直接返回 `candidate`，`./<无后缀文件>` 也按文件读；这个路径不存在时不再去组件库里找同名器件。
 4. **项目分支**：设了 `RASER_PROJECT_PATH` 时先在这个选定的工程里找：它的 `device.json` 的 `det_name` 就是该名字时返回它，否则有 `<工程>/components/device/<名字>.json` 时返回它，不会先去读别处同名 project 的 `device.json`。都没有时，调用 [../supports/README.md](../supports/README.md) 的 `project_of(device_name)` 按 `work/<名字>/`、`examples/<名字>/`、`./<名字>/` 的顺序找到 project；project 下有自己的 `device.json` 时返回它；没有时，若 project 里某个实验的 `config.json` 写的 `device` 是另一个名字（从示例复制、改了名的 project），返回组件库里那个器件的文件。

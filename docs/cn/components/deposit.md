@@ -1,6 +1,6 @@
 # 能量沉积组件（`components/deposit`）
 
-能量沉积组件按类别存放在 `components/g4setup/`、`components/g4macro/`、`components/source/` 与 `components/laser/` 下（见[架构总纲](../architecture.md#组件)），由 [`components/loader.py`](../supports/README.md) 的 `read_g4setup` 与 `load_component`（按 `"source"`、`"laser"` 类别）定位加载。它们结合 [探测器组件](device.md) 的几何尺寸与材料，分别描述 Geant4 周边几何装置（Python 脚本）、放射源与粒子束流（JSON）以及激光脉冲与材料带间吸收系数表（JSON 与 `.txt`），由 [`deposit`](../stages/deposit.md) 环节（[`core/deposit`](../core/deposit.md)）读取并算出器件内的能量沉积步与初始电子-空穴对，结果交给 [`current`](../stages/current.md)（[`core/current`](../core/current.md)）和 [`analysis`](../stages/analysis.md)（[`core/analysis`](../core/analysis.md)）。
+能量沉积组件按类别存放在 `components/g4setup/`、`components/g4macro/`、`components/source/` 与 `components/laser/` 下（见[架构总纲](../architecture.md#组件)），由 [`supports/components.py`](../supports/README.md#组件文件的读取components) 的 `read_g4setup` 与 `load_component`（按 `"source"`、`"laser"` 类别）定位加载。它们结合 [探测器组件](device.md) 的几何尺寸与材料，分别描述 Geant4 周边几何装置（Python 脚本）、放射源与粒子束流（JSON）以及激光脉冲与材料带间吸收系数表（JSON 与 `.txt`），由 [`deposit`](../stages/deposit.md) 环节（[`core/deposit`](../core/deposit.md)）读取并算出器件内的能量沉积步与初始电子-空穴对，结果交给 [`current`](../stages/current.md)（[`core/current`](../core/current.md)）和 [`analysis`](../stages/analysis.md)（[`core/analysis`](../core/analysis.md)）。
 
 ```mermaid
 flowchart LR
@@ -14,7 +14,7 @@ flowchart LR
     RES --> CUR["current / analysis"]
 ```
 
-查找组件时，project 文件夹里自己的组件优先，找不到再到 `RASER_COMPONENT_PATH` 与内置组件库按名字找；`RASER_COMPONENT_PATH` 中的相对目录按命令所在目录（`calling_folder()`，见[公共基础设施（`supports`）](../supports/README.md)）解析，写在 `config.json` 里的显式相对组件文件路径仍相对实验目录解析。
+查找组件时，project 文件夹里自己的 `components/<类别>/` 优先，找不到再到测试类或应用类自己的 `components/<类别>/`、`RASER_COMPONENT_PATH` 与包内 `raser/components/<类别>/` 按名字找（写的是名字还是路径，由[公共基础设施（`supports`）](../supports/README.md)的 `is_path_input` 判定：`SICAR-1.4-PiN` 是名字，`./SICAR-1.4-PiN.json` 是路径）；`RASER_COMPONENT_PATH` 中的相对目录按命令所在目录（`calling_folder()`，见[公共基础设施（`supports`）](../supports/README.md)）解析，写在 `config.json` 里的显式相对组件文件路径仍相对实验目录解析。
 
 ## 组件文件原文
 
@@ -198,7 +198,7 @@ G4SETUP = {
 | 键名 | 默认值 | 单位 | 含义 |
 | --- | --- | --- | --- |
 | `world_half_size_um` | 无（可选） | `um` | 覆盖非包装世界模式下世界立方体的半边长 |
-| `gdml.file` | 无（必填） | 无 | 要导入的 GDML 文件路径 |
+| `gdml.file` | 无（必填） | 无 | 要导入的 GDML 文件名或路径；只写文件名时在 `components/g4setup/` 下找，规则见 [能量沉积与电离](../core/deposit.md) |
 | `gdml.top_volume` | `None` | 无 | 要导入的顶层逻辑体积名，未指定时取 GDML 的世界体积，给出文件中不存在的逻辑体积名时抛 `ValueError` |
 | `gdml.validate` | `False` | 无 | 读取时是否校验 GDML schema |
 | `gdml.auto_center` | `True` | 无 | 是否把导入内容（各子体，没有时为导入体自己）由 Geant4 给出的包围盒中心放到 `gdml.position_um`，见 [能量沉积与电离](../core/deposit.md) |

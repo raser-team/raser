@@ -137,7 +137,7 @@ Physical models are registered by name and selected by name in device files; eac
 
 1. **Resolving the file path (`device_file`)**:
    - If the input path is an existing folder, returns `device.json` inside that folder;
-   - If the input has a file suffix or multiple path segments, returns that path directly;
+   - If `is_path_input` judges the input to be a path (criterion in [Common Infrastructure (`supports`)](../supports/README.md)), returns that path directly;
    - If `<work_root>/<device_name>/device.json` exists, returns that project's custom device file;
    - Otherwise calls `component_file_path("device", str(device_name))` to return `device/<device_name>.json` from the component search paths.
 2. **Validating layout and deriving attributes (`Detector.__init__`)**:
