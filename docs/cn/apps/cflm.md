@@ -31,7 +31,7 @@ $$x = \frac{l_x}{2} - Y + (i + 0.5)\,l_x, \qquad y = \frac{l_y}{2} + Z - \bigl(1
 
 ### 铜束流管、24 块焊盘与丢失电子配置（`cflm_p1.json`）
 
-组件 `src/raser_app/cflm/components/source/cflm_p1.json` 与 `cflm_p1.py` 定义了 Geant4 束流管几何与丢失电子粒子枪参数；`cflm` 像 `bmos` 一样把 `src/raser_app/cflm` 登记为自己的组件根（`Cflm.components = ("raser_app/cflm",)`），`cflm_p1.py` 经统一的组件加载器（`load_component("source", "cflm_p1")`，见[公共基础设施（`supports`）](../supports/README.md)）读它：先找当前项目的 `components/source/cflm_p1.json`，再找 `cflm` 自己的这一份，再找 `RASER_COMPONENT_PATH`，最后找包内 `raser/components/source/`；项目里放同名文件即可换掉铜束流管与丢失电子配置：
+组件 `src/raser_app/cflm/components/source/cflm_p1.json` 与 `cflm_p1.py` 定义了 Geant4 束流管几何与丢失电子粒子枪参数；`cflm` 像 `bmos` 一样把 `src/raser_app/cflm` 登记为自己的组件根（`Cflm.components = ("raser_app/cflm",)`），`deposits.py` 经统一的组件加载器（`load_component("source", "cflm_p1")`，见[公共基础设施（`supports`）](../supports/README.md)）读它：先找当前项目的 `components/source/cflm_p1.json`，再找 `cflm` 自己的这一份，再找 `RASER_COMPONENT_PATH`，最后找包内 `raser/components/source/`；项目里放同名文件即可换掉铜束流管与丢失电子配置：
 
 - **世界与铜束流管（`world`、`pipe`、`vacuum`）**：
   - 世界立方体 `world`：材料 `"G4_AIR"`，半尺寸为 $2000\ \text{mm} \times 2000\ \text{mm} \times 2000\ \text{mm}$；
