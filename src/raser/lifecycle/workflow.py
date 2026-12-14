@@ -2067,7 +2067,9 @@ def _run_one_job(workflow, kwargs, folder, index):
             "another command of the seed label took it over; the job does nothing"
         )
         return
-    with project_root_context(active_project_root(workflow, root, kwargs)):
+    # As in a command that runs its points itself: a relative path of the
+    # experiment is taken in the experiment folder.
+    with project_root_context(active_project_root(workflow, root, kwargs)), component_directory(root):
         _run_one_job_in_project(workflow, kwargs, folder, index, record, root)
 
 

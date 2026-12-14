@@ -1166,3 +1166,23 @@ def test_cross_workspace_waiting_command_keeps_its_calling_folder_work_root_and_
     assert env["RASER_PROJECT_PATH"] == str(exp)
     assert env["RASER_COMPONENT_PATH"] == str(waiter_extras)
     assert paths.Path(env["RASER_CALL_PATH"]) == outer
+
+
+def test_a_job_on_its_own_takes_a_relative_path_of_the_experiment_in_the_experiment_folder(
+    cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Red before: a job run by itself, as on the cluster, held no experiment
+    # folder, so geom/pcb.gdml was taken in the folder the job was started in.
+    from raser.supports.components import config_path
+
+    taken: list[Path] = []
+    flow = replace(TOY, slices=(Slice("first", lambda options: taken.append(config_path("geom/pcb.gdml"))), TOY.slices[1]))
+    execute(flow, _kwargs(jobs=1, _argv=["-b", "toy", "--seed", "1"]))
+    generation = json.loads((cluster["folder"] / "run.json").read_text())["generation"]
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+
+    workflow._run_job(flow, {"job_dir": str(cluster["folder"]), "job_index": 0, "job_slices": "first,second", "generation": generation})
+
+    assert taken == [(tmp_path / "toy" / "geom" / "pcb.gdml").absolute()]
