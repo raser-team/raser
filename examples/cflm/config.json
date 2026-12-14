@@ -6,7 +6,9 @@
     "irradiation_flux": null,
     "mode": "full"
   },
-  "deposit": {},
+  "deposit": {
+    "source": "cflm_p1"
+  },
   "current": {
     "plots": 0
   },

@@ -38,17 +38,28 @@ class Cflm(Experiment):
         full_scales = chain.digitizer_full_scale_keys(devices)
         return Workflow(
             name=cls.name,
-            keys=(*(key for key in chain.KEYS if not key.startswith("deposit.")), *full_scales),
+            keys=(*(key for key in chain.KEYS if not key.startswith("deposit.")), "deposit.source", *full_scales),
             sections=chain.SECTIONS,
             scanned=chain.SCANNED,
             slots={key: kind for key, kind in chain.SLOTS.items() if not key.startswith("deposit.")},
-            components={kind: key for kind, key in chain.COMPONENTS.items() if not key.startswith("deposit.")},
+            # The bunch, a source component, is named in config.json as tct names its laser.
+            components={
+                "source": "deposit.source",
+                **{kind: key for kind, key in chain.COMPONENTS.items() if not key.startswith("deposit.")},
+            },
             readers={kind: reader for kind, reader in chain.READERS.items() if kind != "g4setup"},
             nullable=(*chain.NULLABLE, *full_scales),
             optional=full_scales,
             in_file=chain.IN_FILE,
             # Its own deposits until the Geant4 world scripts place the pads.
-            slices=chain.expand(devices, deposit=_deposits, application=cls.application),
+            slices=chain.expand(
+                devices,
+                deposit=_deposits,
+                application=cls.application,
+                deposit_keys=("deposit.source",),
+                deposit_kinds=("source",),
+                deposit_counts=(),
+            ),
             devices=devices,
         )
 
