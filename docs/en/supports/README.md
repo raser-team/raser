@@ -98,7 +98,7 @@ When the CLI entry point infers the project root from an input argument and temp
    - If `input_value is None`, returns `project_root()` directly.
 2. **Distinguishing paths from names (`is_path_input(input_value)`)**: This is the one criterion in the whole library for "is what is written a path or a name"; the stages, the experiments and the component loader all call it. An `input_value` that is not a string (such as a `Path` object) is always a path: `Path("world")` is a path. A string is judged by its text: with `text = input_value`, it is a path if any of the following holds:
    - `Path(text).is_absolute()` is true (absolute path);
-   - `text` begins with `./` or `../`, or ends with `/` (`Path` turns both `./HPK-Si-PiN` and `HPK-Si-PiN/` into `HPK-Si-PiN`, so the string as written is looked at);
+   - `text` begins with `./`, `../` or `~` (`~`, `~/x`, `~user/x`, expanded by the caller with `expanduser`), or ends with `/` (`Path` turns both `./HPK-Si-PiN` and `HPK-Si-PiN/` into `HPK-Si-PiN`, so the string as written is looked at);
    - `text` is `.` or `..`;
    - `text` ends with a known file extension (case-insensitive; `PATH_EXTENSIONS`): `.json`, `.cir`, `.lib`, `.gdml`, `.xml`, `.mac`, `.msh`, `.tdr`, `.h5`, `.py`, `.txt`.
 

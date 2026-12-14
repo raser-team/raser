@@ -46,6 +46,9 @@ def test_a_project_named_by_its_name_is_taken_from_work_then_examples_then_the_c
         ("SICAR-1.4-PiN.JSON", True),
         ("decay/Sr90", False),
         ("work/HPK-Si-PiN", False),
+        # the home folder, written with ~: paths
+        ("~/x", True),
+        ("~", True),
         # what is not a string is a path
         (Path("x"), True),
     ],

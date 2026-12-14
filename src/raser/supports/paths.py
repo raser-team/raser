@@ -89,8 +89,8 @@ PATH_EXTENSIONS = (".json", ".cir", ".lib", ".gdml", ".xml", ".mac", ".msh", ".t
 def is_path_input(value: str | os.PathLike):
     """Whether `value` is written as a path, not a name; the one rule of
     raser for it. Anything that is not a string, a Path, is a path. A
-    string is a path when it is absolute, . or .., begins with ./ or ../,
-    ends with /, or ends with one of PATH_EXTENSIONS; anything else is a
+    string is a path when it is absolute, . or .., begins with ./ or ../
+    or ~ (~, ~/x, ~user/x), ends with /, or ends with one of PATH_EXTENSIONS; anything else is a
     name, also one with a / inside, decay/Sr90 or some/dir, and one with a
     dot that is no extension, SICAR-1.4-PiN."""
     if not isinstance(value, str):
@@ -98,7 +98,7 @@ def is_path_input(value: str | os.PathLike):
     return (
         Path(value).is_absolute()
         or value in (".", "..")
-        or value.startswith(("./", "../"))
+        or value.startswith(("./", "../", "~"))
         or value.endswith("/")
         or value.lower().endswith(PATH_EXTENSIONS)
     )

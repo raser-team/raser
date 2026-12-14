@@ -98,7 +98,7 @@ Memory increase: RSS = 1.50 MB, VMS = 0.00 MB
    - 若 `input_value is None`，直接返回 `project_root()`。
 2. **区分路径输入与名字（`is_path_input(input_value)`）**：这是全库唯一的“写的是路径还是名字”的判据，环节、实验与组件加载器都调它。`input_value` 不是字符串（如 `Path` 对象）时一律是路径，`Path("world")` 是路径。是字符串时按文本判：令 `text = input_value`，满足以下任一条为路径：
    - `Path(text).is_absolute()` 为真（绝对路径）；
-   - `text` 以 `./` 或 `../` 开头，或以 `/` 结尾（`Path` 会把 `./HPK-Si-PiN` 和 `HPK-Si-PiN/` 都化成 `HPK-Si-PiN`，所以看原样写的字符串）；
+   - `text` 以 `./`、`../` 或 `~` 开头（`~`、`~/x`、`~user/x`，由调用方 `expanduser` 展开），或以 `/` 结尾（`Path` 会把 `./HPK-Si-PiN` 和 `HPK-Si-PiN/` 都化成 `HPK-Si-PiN`，所以看原样写的字符串）；
    - `text` 是 `.` 或 `..`；
    - `text` 以已知文件扩展名结尾（不分大小写，即 `PATH_EXTENSIONS`）：`.json`、`.cir`、`.lib`、`.gdml`、`.xml`、`.mac`、`.msh`、`.tdr`、`.h5`、`.py`、`.txt`。
 
