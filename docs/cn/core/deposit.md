@@ -376,7 +376,7 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 - `view_geometry.py`：`view_geometry`。
 - `vis_focus.py`：离屏视图的白底、视角、圆周分段、装置包围盒 `apparatus_bounds`、可见场景包围球半径 `scene_radius_um`、对焦与缩放 `camera_focus`、命令列表 `offscreen_focus_commands`、物体体积名 `object_volume_name`/`object_volume_names`（链上用 `geant4_volumes` 取「体积名→归属」表，`object_volume_names` 命令行流程不调用，供只取「物体名→逻辑体积名」字典的脚本与测试直接使用）与世界半边长 `world_half_side_for_vis`。
 - `geant4/interaction.py`：`GeneralG4Interaction`，一次 Geant4 运行的建立、运行、记录与释放。
-- `geant4/detector_construction.py`、`geant4/g4_gdml_import.py`：几何与材料；后者导入外部 GDML。
+- `geant4/detector_construction.py`、`geant4/g4_gdml_import.py`：几何与材料；后者导入外部 GDML，GDML 文件名经组件加载器在 `components/g4setup/` 下找。
 - `geant4/action_initialization.py`、`primary_generator_action.py`、`nuclide_source.py`、`event_action.py`、`stepping_action.py`、`run_action.py`：Geant4 用户动作，分别负责组装、束流发射、核素与衰变产物、事例记录、步记录和运行设置。
 - `geant4/drivers.py`：为 g4ppyy 注册可视化驱动。`geant4/g4ppyy_runtime.py`：先导入 h5py 再导入 g4ppyy（CVMFS 上的 Geant4 会把 LCG 的 HDF5 带进进程，之后才导入的 h5py 把 HDF5 调用接到它上面，报 `ValueError: Not a datatype`），`claim_run()` 占用本进程唯一的一次 Geant4 运行，再次调用或在管理器释放之后调用抛 `RuntimeError`；`process.close()` 时先释放可视化管理器（g4ppyy 登记在它上面的图形系统由它删除）再释放运行管理器；`hand_to_geant4(value)` 把 `value` 里 Python 持有的 Geant4 对象交给 Geant4 删除，字典、列表、元组、集合任意嵌套都逐个交出。
 - `toy_mip.py`：`ToyMIPLineSource`、`ToyMIPInteraction`，供算法测试用的直线 toy MIP 载流子团。`energy_loss.py`：Fano 抽样 `sample_fano_pairs` 与 Landau 抽样 `sample_landau_energy_loss`。
@@ -525,7 +525,7 @@ RASER 按 XML 元素读取 `<setup>` 下的 `<world ref="…"/>` 和 `<structure
 | 键 | 默认值 | 单位 | 含义 |
 | --- | --- | --- | --- |
 | `world_half_size_um` | 由 `gdml_world_half_side` 计算 | $\mu\text{m}$ | 覆盖世界立方体的半边长，须为正的有限数值 |
-| `gdml.file` | 无（必填） | 无 | GDML 文件路径；依次按绝对路径、各组件根下的该路径、各组件根下 `g4setup/<file>`、`src/raser/<file>` 查找；为空抛 `ValueError`，找不到抛 `FileNotFoundError` |
+| `gdml.file` | 无（必填） | 无 | GDML 文件名或路径；只写文件名（如 `pcb_readout.gdml`）时经组件加载器在项目或包内的 `components/g4setup/` 下按组件搜索顺序找，写绝对路径或含 `/` 的路径则按路径用；为空抛 `ValueError`，找不到抛 `FileNotFoundError` 并列出检查过的路径 |
 | `gdml.top_volume` | `None` | 无 | 要放置的逻辑体名，省略时放置 GDML 的世界体。给出文件中不存在的逻辑体名时抛 `ValueError` |
 | `gdml.validate` | `False` | 无 | 读取时是否校验 GDML schema。取值须为布尔、有限数或 `"true"`/`"false"`/`"yes"`/`"no"`/`"y"`/`"n"`/`"on"`/`"off"`/`"1"`/`"0"` 之一，否则抛 `ValueError`（`gdml.auto_center` 与 `visualization` 的开关同此） |
 | `gdml.auto_center` | `True` | 无 | 开启时，导入体内容的包围盒中心经放置旋转后落在 `gdml.position_um`。Geant4 用 `BoundingLimits` 计算导入逻辑体按放置旋转和平移后的各直接子体的包围盒；无子体时使用该逻辑体自身的实体。RASER 在导入前用 Geant4 的单位表检查 `<position>` 的长度单位（例如 `cm`、`um`、`micrometer`，缺省为 `mm`），并检查换算后的坐标是否有限。坐标使用表达式时，可关闭此项并指定 `gdml.position_um` |
@@ -534,7 +534,7 @@ RASER 按 XML 元素读取 `<setup>` 下的 `<world ref="…"/>` 和 `<structure
 | `gdml.placement_name` | `"ImportedGDML"` | 无 | 导入几何体的物理体名 |
 | `visualization` | `{}` | 无 | 可视化样式：`imported_visible`（`True`）、`imported_force_wireframe`（`True`）、`imported_force_solid`（与线框相反）、`imported_colour_rgba`（`[0.20, 0.85, 0.85, 1.00]`）、`device_visible`（`True`）、`hide_device`（`False`）、`device_force_wireframe`（`False`）、`device_force_solid`（与线框相反）、`device_colour_rgba`（`[1.00, 0.10, 0.10, 0.35]`） |
 
-`patch_pcb_gdml_material.py`（`src/raser_bench/signal/`）从项目的 `g4experiment/pcb_readout_raw.gdml` 读取，把处理结果写到同目录的 `g4experiment/pcb_readout.gdml`；而组件 `pcb_readout_gdml` 的 `gdml.file` 只写 `"pcb_readout.gdml"`，由 `_resolve_gdml_path` 在组件根及其 `g4setup/` 下查找。使用该文件的实验需要把生成的 `pcb_readout.gdml` 放到组件的搜索路径（项目或包内的 `components/g4setup/`），或把 `gdml.file` 改为该文件的绝对路径。
+组件 `pcb_readout_gdml` 的 `gdml.file` 只写 `"pcb_readout.gdml"`。使用它的实验把 `pcb_readout.gdml` 放进组件搜索路径，即项目或包内的 `components/g4setup/`，或把 `gdml.file` 改为该文件的绝对路径。
 
 #### 库中装置
 
