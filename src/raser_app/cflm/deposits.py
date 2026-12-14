@@ -7,8 +7,6 @@ nothing in any pad is counted in the generated events of the file and has
 no record in it.
 """
 
-import json
-
 from raser.stages.files import output
 from raser.core.device import build_device as bdv
 from raser.core.deposit.deposits import Deposits
@@ -16,7 +14,7 @@ from raser.core.deposit.deposits import EventDeposits
 from raser.core.deposit.deposits import write_deposits
 from raser.core.deposit.ionization import ionized_pairs
 from raser.lifecycle.slices import Ended
-from raser.supports.paths import app_file_path
+from raser.supports.components import load_component
 
 from . import cflm_p1
 
@@ -66,8 +64,7 @@ def bunch_deposits(my_d, g4_dic, seed):
 
 def deposits(kwargs):
     my_d = bdv.Detector(kwargs["det_name"], kwargs["_files"]["device"])
-    with open(app_file_path("raser_app/cflm", "cflm_p1.json")) as file:
-        g4_dic = json.load(file)
+    _, g4_dic = load_component("source", "cflm_p1")
     found = bunch_deposits(my_d, g4_dic, kwargs["seed"])
     write_deposits(output(kwargs, "deposit"), found)
     if not found.events:

@@ -27,6 +27,7 @@ class Cflm(Experiment):
     name = "cflm"
     help = "CEPC Fast Luminosity Monitor"
     application = True
+    components = ("raser_app/cflm",)
     stages = ("field", "deposit", "current", "readout", "digitizer", "trigger", "reconstruction")
     # One device, the device of the command, in 24 positions: the pads.
     devices = {"Device": Slot(positions=PADS)}

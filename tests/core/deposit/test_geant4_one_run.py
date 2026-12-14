@@ -17,7 +17,8 @@ from raser.core.deposit.geant4.g4ppyy_runtime import g4b
 from raser.core.deposit.simulate_deposits import simulate_deposits
 from raser.core.deposit.view_geometry import view_geometry
 from raser.supports import process
-from raser.supports.paths import app_file_path
+from raser.supports.components import load_component
+from raser.supports.paths import project_root_context
 from raser_app.cflm import cflm_p1
 
 BEAM = {"kind": "beam", "par_type": "pi-", "par_energy": 10000.0}
@@ -47,8 +48,8 @@ def view(driver="TSG_OFFSCREEN", output="picture"):
     print("RESULT picture", os.path.getsize("picture.png") > 0, "manager", owned)
 
 def cflm(material=None):
-    with open(app_file_path("raser_app/cflm", "cflm_p1.json")) as file:
-        bunches = json.load(file)
+    with project_root_context(None, ("raser_app/cflm",)):
+        _, bunches = load_component("source", "cflm_p1")
     energies = cflm_p1.simulate_bunches(bunches, 1, device("NJU-PiN", material))[2]
     pads = [pad for side in energies.values() for pad in side.values()]
     print("RESULT", len(pads), "pads", sorted(set(map(len, pads))), "bunches")

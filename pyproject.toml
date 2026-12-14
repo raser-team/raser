@@ -74,8 +74,8 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 raser = ["components/**/*"]
-raser_bench = ["*/*.json", "*/components/**/*"]
-raser_app = ["*/*.json", "*/components/**/*"]
+raser_bench = ["*/components/**/*"]
+raser_app = ["*/components/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
