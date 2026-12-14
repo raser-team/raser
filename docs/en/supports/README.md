@@ -98,11 +98,11 @@ When the CLI entry point infers the project root from an input argument and temp
    - If `input_value is None`, returns `project_root()` directly.
 2. **Distinguishing paths from names (`is_path_input(input_value)`)**: This is the one criterion in the whole library for "is what is written a path or a name"; the stages, the experiments and the component loader all call it. An `input_value` that is not a string (such as a `Path` object) is always a path: `Path("world")` is a path. A string is judged by its text: with `text = input_value`, it is a path if any of the following holds:
    - `Path(text).is_absolute()` is true (absolute path);
-   - `text` contains `/` or `\` (a multi-part path, including the forms beginning with `./` or `../` and ending with `/`; `Path` turns both `./HPK-Si-PiN` and `HPK-Si-PiN/` into `HPK-Si-PiN`, so the string as written is looked at);
+   - `text` begins with `./` or `../`, or ends with `/` (`Path` turns both `./HPK-Si-PiN` and `HPK-Si-PiN/` into `HPK-Si-PiN`, so the string as written is looked at);
    - `text` is `.` or `..`;
-   - `text` ends with a known file extension (case-insensitive): `.json`, `.cir`, `.lib`, `.gdml`, `.xml`, `.mac`, `.msh`, `.tdr`, `.h5`, `.py`, `.txt`.
+   - `text` ends with a known file extension (case-insensitive; `PATH_EXTENSIONS`): `.json`, `.cir`, `.lib`, `.gdml`, `.xml`, `.mac`, `.msh`, `.tdr`, `.h5`, `.py`, `.txt`.
 
-   Everything else is a name. A dot in the text does not make a path: the `.4-PiN` of `SICAR-1.4-PiN` is not a known extension, so it is a name; `SICAR-1.4-PiN.json` ends with `.json` and `./SICAR-1.4-PiN` contains `/`, so both are paths.
+   Everything else is a name. A dot in the text does not make a path: the `.4-PiN` of `SICAR-1.4-PiN` is not a known extension, so it is a name; `SICAR-1.4-PiN.json` ends with `.json` and `./SICAR-1.4-PiN` begins with `./`, so both are paths. A `/` inside does not make a path either: `decay/Sr90` is a name, and the component is found under `components/source/` at the subpath `decay/Sr90.json`; the project argument `some/dir` is a name, looked up below in `work/some/dir/`, `examples/some/dir/` and `./some/dir/`. To give a relative path, begin it with `./` or `../`, or give it a known extension.
 
    For a name (such as `"HPK-Si-PiN"` or `"bmos"`), looks up the project in order of `work/<name>/` (`work_root() / str(input_value)`), `examples/<name>/` (`REPO_ROOT / "examples" / str(input_value)` in a source tree), and `./<name>/` (`calling_folder() / str(input_value)`, in the folder the command is given in), returning the first existing directory; if none of the three exists, returns `work/<name>/`, which the first run makes (use `raser new --from` to create a project from an example; see [Experiments, Scan Points, and Seeds](../lifecycle/experiments.md)). For example, `raser signal HPK-Si-PiN` resolves to `examples/HPK-Si-PiN/` when it does not exist under `work/`. For a path, `Path(input_value).expanduser()` expands `~`, step 3 extracts the project root from the input path (checking `calling_folder()` for directory detection on relative paths), and any relative result is anchored at `calling_folder()` before `.resolve()` makes it absolute.
 3. **Extracting the project root from a path input (`_project_root_from_path(path)`)**: Takes the path segment tuple `parts = path.parts`:
@@ -131,7 +131,7 @@ Component files and packaged files of benchmark and application classes are loca
    - If none of the candidates exist: `optional_component_path()` returns `None`; `component_path()` raises `FileNotFoundError` listing all inspected paths:
 
      ```text
-     FileNotFoundError: Cannot find RASER component <parts>:
+     FileNotFoundError: Cannot find RASER component <parts> (looked up as a name; to give a path, begin it with ./):
        - <candidate_1>
        - <candidate_2>
      ```
@@ -154,7 +154,7 @@ Component files and packaged files of benchmark and application classes are loca
 3. **Reading a script (`load_python_component(kind, selector)`)**: the suffix is `.py`; finds `<kind>/<name>.py` (or the path given). The bytes of the file are read once and their SHA-256 is computed; the script runs once per (path, digest), and its module is kept under a name of its own, not in `sys.modules`, so scripts of the same name in two experiments do not take each other's place; the module carries the attribute `SHA256`.
 4. **Reading a g4setup (`read_g4setup(selector)`)**: returns a copy of the `G4SETUP` of the script, with `"file"` (the name or path as written) and `"sha256"` added; the `build()` of the script is not called here, the `deposit` stage takes it when it runs. For a name, each search root is looked at for `g4setup/<name>.json` and `g4setup/<name>.py`: when the first root that has the g4setup holds a `.json` (alone, or beside the `.py` in the same root), or the path given ends with `.json`, it raises `ValueError: <path>: a g4setup is a script now; write it as <name>.py with its keys in G4SETUP`; a g4setup can only be a script.
 
-A name that is not found raises `FileNotFoundError: Cannot find RASER component <kind>/<name><suffix>:` followed by every path searched; a path that is not found raises `FileNotFoundError: Cannot find RASER <kind> file: <path>`, and a path that points at a directory raises `IsADirectoryError` (step 4 of the previous section).
+A name that is not found raises `FileNotFoundError: Cannot find RASER component <kind>/<name><suffix> (looked up as a name; to give a path, begin it with ./):` followed by every path searched; a path that is not found raises `FileNotFoundError: Cannot find RASER <kind> file: <path>`, and a path that points at a directory raises `IsADirectoryError` (step 4 of the previous section).
 
 GDML files are components too: when `gdml.file` of a `gdml_import` apparatus is only a file name (with `.gdml`, such as `pcb_readout.gdml`), the same search as `component_path("g4setup", <file name>)` finds it under `components/g4setup/` (the project, the benchmark's or application's own, `RASER_COMPONENT_PATH`, the package) and nowhere else; an absolute path or a path containing `/` is used as a path, and a relative one (such as `geom/pcb.gdml`) is taken by `config_path` like the other explicit paths of `config.json`: in the experiment folder while the experiment runs, in the current folder outside an experiment. The value of `gdml.file` is always a file, so it does not go through the path-or-name criterion of `is_path_input`; see [Energy Deposition and Ionization](../core/deposit.md).
 

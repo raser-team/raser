@@ -423,6 +423,22 @@ def test_a_path_that_is_not_there_is_refused_before_anything_is_made(
     assert started == []
 
 
+# Red before: some/dir was a path, refused as a folder that is not there,
+# and the error did not say how to give a path.
+def test_a_device_written_with_a_slash_inside_is_a_name_and_with_dot_slash_a_path(
+    work: Path, started: list[dict[str, Any]]
+) -> None:
+    with pytest.raises(
+        FileNotFoundError,
+        match=r"device/some/dir\.json \(looked up as a name; to give a path, begin it with \./\)",
+    ):
+        main(["field", "some/dir"])
+    with pytest.raises(FileNotFoundError, match=r"^\./some/dir: no such file or directory$"):
+        main(["field", "./some/dir"])
+
+    assert started == []
+
+
 def test_an_absolute_path_that_is_not_there_is_refused(
     work: Path, started: list[dict[str, Any]], tmp_path: Path
 ) -> None:

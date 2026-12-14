@@ -15,6 +15,7 @@ from typing import Any
 from raser.supports.paths import component_file_path
 from raser.supports.paths import component_path
 from raser.supports.paths import component_roots
+from raser.supports.paths import is_path_input
 
 
 _EXPERIMENT = ContextVar[Path | None]("component_directory", default=None)
@@ -38,17 +39,6 @@ def _read_json(path: Path) -> dict[str, Any]:
     return value
 
 
-def _explicit(selector: str | Path) -> bool:
-    """Whether `selector` is a path rather than a name."""
-    candidate = Path(selector)
-    return bool(
-        hasattr(selector, "__fspath__")
-        or candidate.is_absolute()
-        or (candidate.parts and candidate.parts[0] in {".", ".."})
-        or candidate.suffix
-    )
-
-
 def config_path(selector: str | Path) -> Path:
     """An explicit file path, leaving the original selector in the run record."""
     root = _EXPERIMENT.get()
@@ -57,7 +47,7 @@ def config_path(selector: str | Path) -> Path:
 
 
 def _file(kind: str, selector: str | Path, suffix: str) -> Path:
-    if _explicit(selector):
+    if is_path_input(selector):
         return component_file_path(kind, config_path(selector), suffix)
     return component_path(kind, f"{selector}{suffix}")
 
@@ -99,8 +89,8 @@ def read_g4setup(selector: str | Path) -> dict[str, Any]:
     the deposits slice takes it when it runs. A g4setup that is a json file
     is refused: g4setups are scripts."""
     stale = None
-    if _explicit(selector):
-        if Path(selector).suffix == ".json":
+    if is_path_input(selector):
+        if Path(selector).suffix.lower() == ".json":
             stale = config_path(selector)
     else:
         # the first root that has the g4setup decides, as for any component

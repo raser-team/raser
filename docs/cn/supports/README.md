@@ -98,11 +98,11 @@ Memory increase: RSS = 1.50 MB, VMS = 0.00 MB
    - 若 `input_value is None`，直接返回 `project_root()`。
 2. **区分路径输入与名字（`is_path_input(input_value)`）**：这是全库唯一的“写的是路径还是名字”的判据，环节、实验与组件加载器都调它。`input_value` 不是字符串（如 `Path` 对象）时一律是路径，`Path("world")` 是路径。是字符串时按文本判：令 `text = input_value`，满足以下任一条为路径：
    - `Path(text).is_absolute()` 为真（绝对路径）；
-   - `text` 含 `/` 或 `\`（多段路径，包括以 `./` 或 `../` 开头、以 `/` 结尾的写法；`Path` 会把 `./HPK-Si-PiN` 和 `HPK-Si-PiN/` 都化成 `HPK-Si-PiN`，所以看原样写的字符串）；
+   - `text` 以 `./` 或 `../` 开头，或以 `/` 结尾（`Path` 会把 `./HPK-Si-PiN` 和 `HPK-Si-PiN/` 都化成 `HPK-Si-PiN`，所以看原样写的字符串）；
    - `text` 是 `.` 或 `..`；
-   - `text` 以已知文件扩展名结尾（不分大小写）：`.json`、`.cir`、`.lib`、`.gdml`、`.xml`、`.mac`、`.msh`、`.tdr`、`.h5`、`.py`、`.txt`。
+   - `text` 以已知文件扩展名结尾（不分大小写，即 `PATH_EXTENSIONS`）：`.json`、`.cir`、`.lib`、`.gdml`、`.xml`、`.mac`、`.msh`、`.tdr`、`.h5`、`.py`、`.txt`。
 
-   其余一律是名字。判据不看“有没有小数点”：`SICAR-1.4-PiN` 的 `.4-PiN` 不是已知扩展名，所以是名字；`SICAR-1.4-PiN.json` 以 `.json` 结尾、`./SICAR-1.4-PiN` 含 `/`，都是路径。
+   其余一律是名字。判据不看“有没有小数点”：`SICAR-1.4-PiN` 的 `.4-PiN` 不是已知扩展名，所以是名字；`SICAR-1.4-PiN.json` 以 `.json` 结尾、`./SICAR-1.4-PiN` 以 `./` 开头，都是路径。中间含 `/` 也不算路径：`decay/Sr90` 是名字，组件在 `components/source/` 下按子路径 `decay/Sr90.json` 找；项目参数 `some/dir` 是名字，按下文在 `work/some/dir/`、`examples/some/dir/`、`./some/dir/` 找。要按相对路径给，写成以 `./` 或 `../` 开头，或带已知扩展名。
 
    判为名字时（例如 `"HPK-Si-PiN"`、`"bmos"`），按 `work/<名字>/`（`work_root() / str(input_value)`）、`examples/<名字>/`（源码树下 `REPO_ROOT / "examples" / str(input_value)`）、`./<名字>/`（命令所在目录下的 `calling_folder() / str(input_value)`）的顺序查找 project，返回第一个存在的目录；三处都没有时返回 `work/<名字>/`，由第一次运行建出（从示例新建 project 用 `raser new --from`，见[实验、扫描点与种子](../lifecycle/experiments.md)）。例如 `raser signal HPK-Si-PiN` 在 `work/` 下没有它时解析到 `examples/HPK-Si-PiN/`。判为路径时，先对 `Path(input_value)` 调用 `.expanduser()` 展开 `~`，按第 3 步从输入路径提取项目根目录（判断是否为目录时对相对路径按 `calling_folder()` 解析），再对相对结果经 `calling_folder()` 补全并调用 `.resolve()` 化为绝对路径。
 3. **从路径输入提取项目根目录（`_project_root_from_path(path)`）**：取路径分段元组 `parts = path.parts`：
@@ -131,7 +131,7 @@ Memory increase: RSS = 1.50 MB, VMS = 0.00 MB
    - 若所有候选路径都不存在：`optional_component_path()` 返回 `None`；`component_path()` 抛出 `FileNotFoundError` 并列出检查过的全部路径：
 
      ```text
-     FileNotFoundError: Cannot find RASER component <parts>:
+     FileNotFoundError: Cannot find RASER component <parts> (looked up as a name; to give a path, begin it with ./):
        - <candidate_1>
        - <candidate_2>
      ```
@@ -154,7 +154,7 @@ Memory increase: RSS = 1.50 MB, VMS = 0.00 MB
 3. **读脚本（`load_python_component(kind, selector)`）**：后缀为 `.py`，找到 `<类别>/<名字>.py`（或给定的路径）。文件字节读一次，计算 SHA-256，按（路径，摘要）各执行一次，模块以自己的名字存放，不进 `sys.modules`，所以两个实验里同名的脚本互不顶替；模块上带 `SHA256` 属性。
 4. **读 g4setup（`read_g4setup(selector)`）**：返回脚本的 `G4SETUP` 的副本，加 `"file"`（按写法的名字或路径）与 `"sha256"`，不调用脚本里的 `build()`，由 `deposit` 环节运行时取用。按名字找时，先在各搜索根里看 `g4setup/<名字>.json` 与 `g4setup/<名字>.py`：第一个有这个 g4setup 的根里若是 `.json`（单独，或与 `.py` 同根并存），或给定的路径以 `.json` 结尾，抛 `ValueError: <路径>: a g4setup is a script now; write it as <名字>.py with its keys in G4SETUP`；g4setup 只能是脚本。
 
-找不到的名字抛 `FileNotFoundError: Cannot find RASER component <类别>/<名字><后缀>:`，后面列出检查过的全部路径；找不到的路径抛 `FileNotFoundError: Cannot find RASER <类别> file: <路径>`，路径指向目录时抛 `IsADirectoryError`（见上一节第 4 步）。
+找不到的名字抛 `FileNotFoundError: Cannot find RASER component <类别>/<名字><后缀> (looked up as a name; to give a path, begin it with ./):`，后面列出检查过的全部路径；找不到的路径抛 `FileNotFoundError: Cannot find RASER <类别> file: <路径>`，路径指向目录时抛 `IsADirectoryError`（见上一节第 4 步）。
 
 GDML 文件也是组件：`gdml_import` 装置里的 `gdml.file` 只写文件名（带 `.gdml`，如 `pcb_readout.gdml`）时，由 `component_path("g4setup", <文件名>)` 的同一套查找在 `components/g4setup/` 下找（项目、测试类或应用类自己的、`RASER_COMPONENT_PATH`、包内），不到别处找；写绝对路径或含 `/` 的路径则按路径用，其中相对路径（如 `geom/pcb.gdml`）与 `config.json` 里其他显式路径一样经 `config_path` 解析：实验运行时相对实验目录，在实验之外相对当前目录。`gdml.file` 的值总是文件，不经 `is_path_input` 的路径与名字判据；见[能量沉积与电离](../core/deposit.md)。
 
