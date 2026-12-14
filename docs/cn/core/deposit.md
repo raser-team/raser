@@ -525,7 +525,7 @@ RASER 按 XML 元素读取 `<setup>` 下的 `<world ref="…"/>` 和 `<structure
 | 键 | 默认值 | 单位 | 含义 |
 | --- | --- | --- | --- |
 | `world_half_size_um` | 由 `gdml_world_half_side` 计算 | $\mu\text{m}$ | 覆盖世界立方体的半边长，须为正的有限数值 |
-| `gdml.file` | 无（必填） | 无 | GDML 文件名或路径；只写文件名（如 `pcb_readout.gdml`）时经组件加载器在项目或包内的 `components/g4setup/` 下按组件搜索顺序找，写绝对路径或含 `/` 的路径则按路径用；为空抛 `ValueError`，找不到抛 `FileNotFoundError` 并列出检查过的路径 |
+| `gdml.file` | 无（必填） | 无 | GDML 文件名或路径；只写文件名（如 `pcb_readout.gdml`）时经组件加载器在项目或包内的 `components/g4setup/` 下按组件搜索顺序找，写绝对路径或含 `/` 的路径则按路径用，其中相对路径（如 `geom/pcb.gdml`）经 `config_path` 在实验运行时相对实验目录、在实验之外相对当前目录；为空抛 `ValueError`，找不到抛 `FileNotFoundError` 并列出检查过的路径 |
 | `gdml.top_volume` | `None` | 无 | 要放置的逻辑体名，省略时放置 GDML 的世界体。给出文件中不存在的逻辑体名时抛 `ValueError` |
 | `gdml.validate` | `False` | 无 | 读取时是否校验 GDML schema。取值须为布尔、有限数或 `"true"`/`"false"`/`"yes"`/`"no"`/`"y"`/`"n"`/`"on"`/`"off"`/`"1"`/`"0"` 之一，否则抛 `ValueError`（`gdml.auto_center` 与 `visualization` 的开关同此） |
 | `gdml.auto_center` | `True` | 无 | 开启时，导入体内容的包围盒中心经放置旋转后落在 `gdml.position_um`。Geant4 用 `BoundingLimits` 计算导入逻辑体按放置旋转和平移后的各直接子体的包围盒；无子体时使用该逻辑体自身的实体。RASER 在导入前用 Geant4 的单位表检查 `<position>` 的长度单位（例如 `cm`、`um`、`micrometer`，缺省为 `mm`），并检查换算后的坐标是否有限。坐标使用表达式时，可关闭此项并指定 `gdml.position_um` |

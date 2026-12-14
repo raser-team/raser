@@ -13,7 +13,8 @@ from tempfile import TemporaryDirectory
 from typing import cast
 
 from raser.core.deposit.geant4.g4ppyy_runtime import g4b, volumes_to_geant4_on_error
-from raser.supports.paths import component_candidates
+from raser.supports.components import config_path
+from raser.supports.paths import component_path
 
 from ..simulate_deposits import WORLD_HALF_SIDE
 from .detector_construction import GeneralDetectorConstruction
@@ -59,23 +60,20 @@ def _as_bool(value, default=False, *, key):
 
 
 def _resolve_gdml_path(path_text: str) -> str:
+    """The GDML file gdml.file names. A file name, pcb_readout.gdml, is a
+    component: it is looked up in components/g4setup/ of the component
+    roots, the project's first and the package's last. An absolute path,
+    or one with a /, is a path: a relative one is taken as config_path
+    takes the explicit paths of a config, in the experiment folder while
+    the experiment runs."""
     if not path_text:
         raise ValueError('g4setup is missing gdml.file')
-    if os.path.isabs(path_text) and os.path.exists(path_text):
-        return path_text
-    candidates: list[str] = []
-    candidates.extend(str(path) for path in component_candidates(path_text))
-    candidates.extend(str(path) for path in component_candidates('g4setup', path_text))
-    repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
-    candidates.append(os.path.join(repo_root, path_text))
-
-    for candidate in candidates:
-        if os.path.exists(candidate):
-            return os.path.abspath(candidate)
-
-    searched = '\n  - '.join(candidates)
-    raise FileNotFoundError(
-        f"Cannot find GDML file: {path_text}\nSearched:\n  - {searched}")
+    if os.path.isabs(path_text) or '/' in path_text:
+        path = config_path(path_text)
+        if not path.is_file():
+            raise FileNotFoundError(f"Cannot find GDML file: {path_text}\nSearched:\n  - {path}")
+        return str(path.absolute())
+    return str(component_path('g4setup', path_text).absolute())
 
 
 def _gdml_world_and_volumes(

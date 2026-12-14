@@ -156,7 +156,7 @@ Memory increase: RSS = 1.50 MB, VMS = 0.00 MB
 
 找不到的名字抛 `FileNotFoundError: Cannot find RASER component <类别>/<名字><后缀>:`，后面列出检查过的全部路径；找不到的路径抛 `FileNotFoundError: Cannot find RASER <类别> file: <路径>`，路径指向目录时抛 `IsADirectoryError`（见上一节第 4 步）。
 
-GDML 文件也是组件：`gdml_import` 装置里的 `gdml.file` 只写文件名（带 `.gdml`，如 `pcb_readout.gdml`）时，由 `component_path("g4setup", <文件名>)` 的同一套查找在 `components/g4setup/` 下找（项目、测试类或应用类自己的、`RASER_COMPONENT_PATH`、包内），不到别处找；写绝对路径或含 `/` 的路径则按路径用。`gdml.file` 的值总是文件，不经 `is_path_input` 的路径与名字判据；见[能量沉积与电离](../core/deposit.md)。
+GDML 文件也是组件：`gdml_import` 装置里的 `gdml.file` 只写文件名（带 `.gdml`，如 `pcb_readout.gdml`）时，由 `component_path("g4setup", <文件名>)` 的同一套查找在 `components/g4setup/` 下找（项目、测试类或应用类自己的、`RASER_COMPONENT_PATH`、包内），不到别处找；写绝对路径或含 `/` 的路径则按路径用，其中相对路径（如 `geom/pcb.gdml`）与 `config.json` 里其他显式路径一样经 `config_path` 解析：实验运行时相对实验目录，在实验之外相对当前目录。`gdml.file` 的值总是文件，不经 `is_path_input` 的路径与名字判据；见[能量沉积与电离](../core/deposit.md)。
 
 ### 模块工作路径与项目内输出边界保护
 

@@ -1,5 +1,3 @@
-import os
-
 import pytest
 
 pytestmark = pytest.mark.geant4
@@ -58,25 +56,53 @@ def test_the_content_is_centred_at_the_same_point_in_every_unit(
     assert _content_center_um(board) == pytest.approx([0.0, 0.0, 0.0], abs=1e-9)
 
 
-def test_resolve_gdml_path_searches_g4setup_under_component_roots(
-    tmp_path, monkeypatch
-) -> None:
-    from raser.core.deposit.geant4.g4_gdml_import import _resolve_gdml_path
-    from raser.supports import paths as raser_paths
+@pytest.fixture
+def elsewhere(tmp_path, monkeypatch):
+    """A current folder outside the repository, with a project of its own."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("RASER_COMPONENT_PATH", raising=False)
+    monkeypatch.delenv("RASER_CALL_PATH", raising=False)
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path / "project"))
+    return tmp_path
 
-    monkeypatch.setattr(raser_paths, "component_roots", lambda: [tmp_path])
+
+# Deliberate mistake that turns this red: the file name looked up in the
+# component roots themselves, not in their g4setup/.
+def test_a_gdml_file_name_is_found_in_components_g4setup_of_the_project(elsewhere) -> None:
+    from raser.core.deposit.geant4.g4_gdml_import import _resolve_gdml_path
 
     with pytest.raises(ValueError, match=r"gdml\.file"):
         _resolve_gdml_path("")
 
-    legacy_dir = tmp_path / "g4experiment"
-    legacy_dir.mkdir()
-    (legacy_dir / "board.gdml").write_text("<gdml/>", encoding="utf-8")
-    with pytest.raises(FileNotFoundError, match=r"g4setup"):
+    beside = elsewhere / "project" / "components" / "board.gdml"
+    beside.parent.mkdir(parents=True)
+    beside.write_text("<gdml/>", encoding="utf-8")
+    with pytest.raises(FileNotFoundError, match=r"g4setup/board\.gdml"):
         _resolve_gdml_path("board.gdml")
 
-    setup_dir = tmp_path / "g4setup"
-    setup_dir.mkdir()
-    target = setup_dir / "board.gdml"
+    target = elsewhere / "project" / "components" / "g4setup" / "board.gdml"
+    target.parent.mkdir()
     target.write_text("<gdml/>", encoding="utf-8")
-    assert _resolve_gdml_path("board.gdml") == os.path.abspath(str(target))
+    assert _resolve_gdml_path("board.gdml") == str(target)
+
+
+# Deliberate mistake that turns this red: a path with a / looked up under
+# the component roots, or under src/raser/, instead of where it is written.
+def test_a_gdml_path_with_a_slash_is_taken_where_the_experiment_is(elsewhere) -> None:
+    from raser.core.deposit.geant4.g4_gdml_import import _resolve_gdml_path
+    from raser.supports.components import component_directory
+
+    here = elsewhere / "geom" / "board.gdml"
+    here.parent.mkdir()
+    here.write_text("<gdml/>", encoding="utf-8")
+    assert _resolve_gdml_path("geom/board.gdml") == str(here)
+
+    experiment = elsewhere / "project" / "signal"
+    inside = experiment / "geom" / "board.gdml"
+    inside.parent.mkdir(parents=True)
+    inside.write_text("<gdml/>", encoding="utf-8")
+    with component_directory(experiment):
+        assert _resolve_gdml_path("geom/board.gdml") == str(inside)
+
+    with pytest.raises(FileNotFoundError, match=r"elsewhere\.gdml"):
+        _resolve_gdml_path("geom/elsewhere.gdml")
