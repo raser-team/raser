@@ -86,9 +86,9 @@ _THORNBER_HIGH_FIELD = "ifelse(E > 1e-100, E / eps_i * exp(-eps_i * E_R / pow(E 
 # of 10 eV for electrons and 7 eV for holes, mean free paths 29.9 and 32.5
 # Angstrom, and E_r = 0.12 eV; E_kT = 0. Electrons take only the high-field
 # asymptote, Eq. (3) on p. 91, whose printed numerator is 3 eps_i E_r, so
-# E_R = 3 x 0.12 eV. The printed hole Eq. (2) has no factor 3 (it reads E_R =
-# 0.12 eV); E_R = 0.36 eV for holes follows Burin et al., arXiv:2410.06798, who
-# take the missing 3 for a typographical error.
+# E_R = 3 x 0.12 eV. In the printed hole Eq. (2) the divisor after the division
+# sign is missing, so no E_R can be read from it; Burin et al., arXiv:2410.06798,
+# infer that the missing divisor is 3 E_r, and holes take E_R = 3 x 0.12 = 0.36 eV.
 THORNBER_PARAMETERS = {
     "Konstantinov": {
         "electron": {"eps_i": 10.0, "mfp": 2.99e-7, "E_R": 0.36, "high_field_only": True},

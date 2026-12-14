@@ -126,7 +126,7 @@ $$a = a_{1120}^{(B\sin\theta / b_{1120})^2}\,a_{0001}^{(B\cos\theta / b_{0001})^
 
 $$\alpha(E, T) = \begin{cases} 0, & E \le 10^4\ \text{V/cm} \\ \gamma(T)\,a\exp\!\left(-\dfrac{\gamma(T)\,b(E)}{E}\right), & E > 10^4\ \text{V/cm} \end{cases} \tag{16}$$
 
-4. **Thornber 模型（`"Thornber"`，`"SiC"` 可选）**：取 Thornber 的形式 [23]，参数取 Konstantinov 等对 4H-SiC 的测量 [24]（式 (2)(3) 在 p. 91，参数句在 p. 92）：电子 $E_R = 3\times 0.12\ \text{eV}$ 取自原文式 (3) 分子的 $3\epsilon_{in}E_r$，空穴的原文式 (2) 印刷式无因子 3（对应 $0.12\ \text{eV}$），$0.36\ \text{eV}$ 沿用 Burin 等 [8] 的读法，按作者命名为 `THORNBER_PARAMETERS["Konstantinov"]`，由 `thornber("Konstantinov")` 构造 `THORNBER`，与温度无关，$E = 0$ 处取 $0$，即式子的极限。$\alpha_p$ 是 Thornber 式取 $E_{kT} = 0$；$\alpha_n$ 是它的高场极限 $qE\lambda_n \gg E_R$，按 [24] 对电子只用高场渐近：
+4. **Thornber 模型（`"Thornber"`，`"SiC"` 可选）**：取 Thornber 的形式 [23]，参数取 Konstantinov 等对 4H-SiC 的测量 [24]（式 (2)(3) 在 p. 91，参数句在 p. 92）：电子 $E_R = 3\times 0.12\ \text{eV}$ 取自原文式 (3) 分子的 $3\epsilon_{in}E_r$，原文 p. 92 给出光学声子能量 $E_r = 0.12\ \text{eV}$，空穴的原文式 (2) 在除号后缺印除数，Burin 等 [8] 推测缺印的是 $3E_r$，空穴据此同取 $E_R = 3\times 0.12 = 0.36\ \text{eV}$，按作者命名为 `THORNBER_PARAMETERS["Konstantinov"]`，由 `thornber("Konstantinov")` 构造 `THORNBER`，与温度无关，$E = 0$ 处取 $0$，即式子的极限。$\alpha_p$ 是 Thornber 式取 $E_{kT} = 0$；$\alpha_n$ 是它的高场极限 $qE\lambda_n \gg E_R$，按 [24] 对电子只用高场渐近：
 
 $$\alpha_n(E) = \frac{qE}{\epsilon_{in}}\exp\!\Bigl[-\frac{\epsilon_{in}E_R}{(qE\lambda_n)^2}\Bigr], \qquad \alpha_p(E) = \frac{qE}{\epsilon_{ip}}\exp\!\Bigl[-\frac{\epsilon_{ip}E_R}{qE\lambda_p\,(E_R + qE\lambda_p)}\Bigr] \tag{17}$$
 

@@ -77,7 +77,7 @@ def test_thornber_coefficients_of_4h_sic_take_the_konstantinov_parameters(field:
     # and p. 92 parameter sentence: electrons 10.0 eV and 29.9 Angstrom,
     # high-field asymptote only, numerator 3 x 0.12 eV; holes 7.0 eV and
     # 32.5 Angstrom, with E_R = 0.36 eV after Burin et al., arXiv:2410.06798
-    # (the printed hole Eq. (2) has no factor 3); E_kT = 0. The fields lie in
+    # (the divisor after the division sign of the printed hole Eq. (2) is missing); E_kT = 0. The fields lie in
     # the measured ranges, 2.5-10 MV/cm for electrons and 1.5-10 MV/cm for
     # holes. In eV and cm, q F lambda = F lambda.
     electron = field / 10.0 * math.exp(-10.0 * 0.36 / (field * 29.9e-8) ** 2)
