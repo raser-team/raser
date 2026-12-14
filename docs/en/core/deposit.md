@@ -534,7 +534,7 @@ When the selected world volume is named `RASER_GDML_WRAPPER_WORLD`, it becomes t
 | `gdml.placement_name` | `"ImportedGDML"` | none | Physical volume name of the imported geometry |
 | `visualization` | `{}` | none | Visualization style: `imported_visible` (`True`), `imported_force_wireframe` (`True`), `imported_force_solid` (opposite of wireframe), `imported_colour_rgba` (`[0.20, 0.85, 0.85, 1.00]`), `device_visible` (`True`), `hide_device` (`False`), `device_force_wireframe` (`False`), `device_force_solid` (opposite of wireframe), `device_colour_rgba` (`[1.00, 0.10, 0.10, 0.35]`) |
 
-The `gdml.file` of the `pcb_readout_gdml` component is only `"pcb_readout.gdml"`. An experiment using it puts `pcb_readout.gdml` on the component search path, that is, in the `components/g4setup/` of the project or of the package, or sets `gdml.file` to the absolute path of the file.
+The `gdml.file` of the `pcb_readout_gdml` component is only `"pcb_readout.gdml"`. The repository does not carry `pcb_readout.gdml`: an experiment using it brings the file and puts it in the `components/g4setup/` of the project, or writes its path in `gdml.file`.
 
 #### Built-in Setups
 

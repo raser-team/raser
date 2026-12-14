@@ -1,5 +1,6 @@
-"""The readout board of the PCB, imported from pcb_readout.gdml, which
-patch_pcb_gdml_material.py writes from pcb_readout_raw.gdml.
+"""The readout board of the PCB, imported from pcb_readout.gdml, which the
+repository does not carry: put it in components/g4setup/ of the project,
+or write its path in gdml.file.
 
 What surrounds the device in Geant4; reading it imports no Geant4."""
 
