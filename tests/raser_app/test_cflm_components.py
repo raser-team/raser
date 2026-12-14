@@ -23,11 +23,21 @@ def elsewhere(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 # Deliberate mistake that turns this red: Cflm.components left out, or
 # cflm_p1.json put back beside cflm_p1.py.
-def test_the_bunch_of_cflm_is_found_from_a_folder_outside_the_repository(elsewhere: Path) -> None:
+def test_the_bunch_of_cflm_is_found_from_a_folder_outside_the_repository(
+    elsewhere: Path,
+) -> None:
     with project_root_context(elsewhere / "project", Cflm.components):
         path, bunch = load_component("source", "cflm_p1")
 
-    assert path == PACKAGES_ROOT / "raser_app" / "cflm" / "components" / "source" / "cflm_p1.json"
+    assert (
+        path
+        == PACKAGES_ROOT
+        / "raser_app"
+        / "cflm"
+        / "components"
+        / "source"
+        / "cflm_p1.json"
+    )
     # the three lost electrons of the bunch, each with its energy
     assert bunch["par_type"] == "e-"
     assert bunch["NumofGun"] == len(bunch["par_energy"]) == 3
@@ -39,7 +49,10 @@ def test_a_project_file_of_the_name_replaces_the_bunch_of_cflm(elsewhere: Path) 
     project = elsewhere / "project"
     own = project / "components" / "source" / "cflm_p1.json"
     own.parent.mkdir(parents=True)
-    own.write_text(json.dumps({"par_type": "e+", "NumofGun": 1, "par_energy": [5.0]}), encoding="utf-8")
+    own.write_text(
+        json.dumps({"par_type": "e+", "NumofGun": 1, "par_energy": [5.0]}),
+        encoding="utf-8",
+    )
 
     with project_root_context(project, Cflm.components):
         path, bunch = load_component("source", "cflm_p1")

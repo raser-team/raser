@@ -68,7 +68,9 @@ def elsewhere(tmp_path, monkeypatch):
 
 # Deliberate mistake that turns this red: the file name looked up in the
 # component roots themselves, not in their g4setup/.
-def test_a_gdml_file_name_is_found_in_components_g4setup_of_the_project(elsewhere) -> None:
+def test_a_gdml_file_name_is_found_in_components_g4setup_of_the_project(
+    elsewhere,
+) -> None:
     from raser.core.deposit.geant4.g4_gdml_import import _resolve_gdml_path
 
     with pytest.raises(ValueError, match=r"gdml\.file"):
