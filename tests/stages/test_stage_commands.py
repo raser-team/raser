@@ -14,7 +14,7 @@ from raser_app.cflm import WORKFLOW as CFLM
 from raser_bench.signal import WORKFLOW
 from raser.cli.raser import build_parser
 from raser.cli.raser import main
-from raser.components import load_component
+from raser.supports.components import load_component
 from raser.lifecycle import jobs
 from raser.lifecycle import workflow as workflow_mod
 from raser.lifecycle.workflow import read_config
@@ -519,7 +519,7 @@ def test_relative_project_path_survives_host_submit_queue_and_worker_script(
 def test_relative_component_path_from_calling_folder_and_config_path_from_experiment(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from raser.components import loader
+    from raser.supports import components as loader
 
     examples = tmp_path / "examples"
     (examples / "NJU-PiN").mkdir(parents=True)

@@ -23,9 +23,9 @@ from pathlib import Path
 from typing import Callable, Collection, IO, Mapping
 
 import raser
-from raser.components import load_component
-from raser.components.loader import component_directory
-from raser.components.loader import config_path
+from raser.supports.components import load_component
+from raser.supports.components import component_directory
+from raser.supports.components import config_path
 from raser.core.device.build_device import device_json, validate_device_keys
 from raser.core.seeding import MAX_INT64
 from raser.lifecycle import jobs

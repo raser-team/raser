@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 
 from raser.cli.raser import APPLICATIONS, build_parser
-from raser.components.loader import load_component, read_g4setup
+from raser.supports.components import load_component, read_g4setup
 from raser.core.deposit.deposits import Deposits, EventDeposits, write_deposits
 from raser.core.deposit.simulate_deposits import layout_of
 from raser.core.reconstruction.event_table import EventTable, write_event_table

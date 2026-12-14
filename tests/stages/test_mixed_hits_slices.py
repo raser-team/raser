@@ -529,7 +529,7 @@ def test_deposit_hits_of_two_positions_of_one_slot_are_the_steps_of_each(
 def test_deposit_hits_of_aliased_single_position_and_empty_sibling_do_not_miss_or_leak(
     tmp_path: Path,
 ) -> None:
-    from raser.components import load_component
+    from raser.supports.components import load_component
     from raser.core.deposit.deposits import Deposits
     from raser.core.deposit.deposits import EventDeposits
     from raser.core.deposit.deposits import write_deposits

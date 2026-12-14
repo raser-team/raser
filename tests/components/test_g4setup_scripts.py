@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from raser.components import loader
+from raser.supports import components as loader
 from raser.lifecycle import workflow
 from raser.lifecycle.workflow import Workflow
 from raser.lifecycle.workflow import execute

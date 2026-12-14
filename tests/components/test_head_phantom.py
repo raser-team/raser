@@ -1,7 +1,7 @@
 import subprocess
 import sys
 
-from raser.components.loader import load_component, read_g4setup
+from raser.supports.components import load_component, read_g4setup
 from raser.core.deposit.along_beam import (
     check_materials,
     check_objects,
@@ -23,7 +23,7 @@ def test_head_phantom_loads_without_geant4() -> None:
             "import sys\n"
             "sys.modules['g4ppyy'] = None\n"
             "sys.modules['raser.core.deposit.geant4.g4ppyy_runtime'] = None\n"
-            "from raser.components.loader import read_g4setup\n"
+            "from raser.supports.components import read_g4setup\n"
             "assert read_g4setup('head_phantom')['world'] == 'G4_Galactic'\n",
         ],
         check=True,

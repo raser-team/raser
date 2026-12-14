@@ -10,8 +10,8 @@ from collections.abc import Mapping
 from functools import partial
 import math
 
-from raser.components.loader import load_component
-from raser.components.loader import read_g4setup
+from raser.supports.components import load_component
+from raser.supports.components import read_g4setup
 from raser.core.deposit.source_pose import SOURCE_PLACEMENT_KEYS, source_points
 from raser.core.readout.cable import read_cable_snapshot
 from raser.core.readout.circuit import read_afe

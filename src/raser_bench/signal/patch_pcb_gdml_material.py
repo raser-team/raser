@@ -3,7 +3,7 @@ import re
 import sys
 from pathlib import Path
 
-from raser.components.loader import load_python_component
+from raser.supports.components import load_python_component
 from raser.supports.paths import project_path
 
 # TODO: Receive the Signal-owned GDML configuration path from the caller.

@@ -2,7 +2,7 @@ from ctypes import c_double
 
 import pytest
 
-from raser.components.loader import read_g4setup
+from raser.supports.components import read_g4setup
 from raser.core.deposit.simulate_deposits import layout_of, world_half_side
 from raser.core.device.build_device import Detector
 
