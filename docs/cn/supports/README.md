@@ -149,6 +149,8 @@ Memory increase: RSS = 1.50 MB, VMS = 0.00 MB
 
 `src/raser/components/` 只放组件本身：JSON、网表 `.cir`、GDML、宏文件 `.mac`、吸收系数表 `.txt`，以及设计上就是脚本的 `g4setup/*.py`；读取它们的代码在 `src/raser/supports/components.py`，找文件用的 `component_roots`、`component_path` 在相邻的 `supports/paths.py`。组件按“类别 + 名字”寻址，文件是 `<类别>/<名字><后缀>`（`device/HPK-Si-PiN.json`、`g4setup/device_alone.py`），查找顺序见上一节：先当前项目的 `components/<类别>/`，再测试类或应用类自己的 `components/<类别>/`（经 `RASER_COMPONENT_PATH` 前部），再 `RASER_COMPONENT_PATH` 中用户给的目录，最后包内的 `raser/components/<类别>/`。
 
+读一个 JSON 组件用 `from raser.supports.components import load_component`，调 `load_component(kind, selector)`：`kind` 是类别文件夹名（`device`、`source`、`g4setup` 等），`selector` 是组件名（如 `"cflm_p1"`、`"decay/Sr90"`）或路径（如 `"./my_source.json"`），返回 `(文件路径, 内容字典)`。
+
 1. **名字还是路径**：`selector` 交给 `is_path_input`（见上节第 2 步），只有这一处判据。名字走 `component_path(kind, f"{selector}{suffix}")`，按上述顺序找；路径先经 `config_path(selector)` 定位，再交给 `component_file_path`：`config_path` 在 `component_directory(root)` 上下文内把相对路径接到实验目录 `root` 下，上下文外原样使用，实验命令在本进程里跑扫描点时和独立作业进程（`--job-dir`，本地或集群）都进入这个上下文，因此 `config.json` 里的显式相对路径相对实验目录，不相对命令所在目录。
 2. **读 JSON（`load_component(kind, selector)`）**：后缀为 `.json`，返回 `(路径, 内容)`。内容不是 JSON 对象时抛 `TypeError: Component definition must be a JSON object: <path>`。
 3. **读脚本（`load_python_component(kind, selector)`）**：后缀为 `.py`，找到 `<类别>/<名字>.py`（或给定的路径）。文件字节读一次，计算 SHA-256，按（路径，摘要）各执行一次，模块以自己的名字存放，不进 `sys.modules`，所以两个实验里同名的脚本互不顶替；模块上带 `SHA256` 属性。
