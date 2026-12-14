@@ -208,13 +208,6 @@ def app_component_root(app_name: str):
     return PACKAGES_ROOT / app_name / "components"
 
 
-def app_file_path(app_name: str, filename: str):
-    path = PACKAGES_ROOT / app_name / filename
-    if path.exists():
-        return path
-    raise FileNotFoundError(f"Cannot find RASER app file: {path}")
-
-
 def component_candidates(*parts: str, roots=None):
     search_roots = component_roots() if roots is None else list(roots)
     return [root.joinpath(*parts) for root in search_roots]
