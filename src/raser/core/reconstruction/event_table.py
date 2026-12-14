@@ -194,6 +194,21 @@ def electrode_row(times, dt, net, threshold, fractions):
     return row, [nothing if time is None else time for time in constant]
 
 
+def cluster_members(amplitudes, threshold, amplitude_threshold) -> list[int]:
+    """Sorted electrode indices of the event's cluster.
+
+    Positive amplitudes that reach the corresponding thresholds define
+    candidate seeds and their immediate neighbours.
+    """
+    seeds = [k for k, amplitude in enumerate(amplitudes) if amplitude > 0 and amplitude >= amplitude_threshold]
+    return sorted(
+        {
+            j for k in seeds for j in (k - 1, k, k + 1)
+            if j == k or (0 <= j < len(amplitudes) and amplitudes[j] > 0 and amplitudes[j] >= threshold)
+        }
+    )
+
+
 def cluster(amplitudes, threshold, amplitude_threshold) -> tuple[int, float, int]:
     """Size, amplitude-weighted centre and seed index of the event's cluster.
 
@@ -201,13 +216,7 @@ def cluster(amplitudes, threshold, amplitude_threshold) -> tuple[int, float, int
     candidate seeds and their immediate neighbours. The member with the
     largest amplitude is the seed, with ties going to the smallest index.
     """
-    seeds = [k for k, amplitude in enumerate(amplitudes) if amplitude > 0 and amplitude >= amplitude_threshold]
-    members = sorted(
-        {
-            j for k in seeds for j in (k - 1, k, k + 1)
-            if j == k or (0 <= j < len(amplitudes) and amplitudes[j] > 0 and amplitudes[j] >= threshold)
-        }
-    )
+    members = cluster_members(amplitudes, threshold, amplitude_threshold)
     if not members:
         return 0, float("nan"), -1
     weights = np.array([amplitudes[j] for j in members], dtype="float64")

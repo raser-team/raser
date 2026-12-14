@@ -21,7 +21,8 @@ from .across_points import write_signals
 # form is not the node of the point, and the point is analysed anew.
 # 2: a constant-fraction time is under the key of its fraction (event.cfd_label).
 # 3: the efficiency is over the pairs that entered the drift; collection.left_out.
-RESULT_FORM = 3
+# 4: add WaveformStatistics Landau, binned timing, cluster size and strip centroid/eta outputs.
+RESULT_FORM = 4
 
 
 def _check_result(result, place):

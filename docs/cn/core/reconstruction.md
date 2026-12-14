@@ -1,6 +1,6 @@
 # 事件重建（`core/reconstruction`）
 
-`src/raser/core/reconstruction/` 承接[触发环节](../stages/trigger.md)记录的事例：从[数字化](digitizer.md)写出的 `digitizer.h5` 里读取 `trigger.h5` 所列事例的波形（真实数字化器取量化码 `code` 并按 `lsb_V`、`offset_V` 换回电压，理想数字化器直接读取 `voltage`，单位 $\text{V}$），第 $k$ 个采样点的时刻是 `t0 + k·sampling_period`（$\text{s}$）。该包从每条波形中扣除脉冲前基线并估计电子学基线噪声，按各电极所选触发边沿将负向脉冲翻转为正向脉冲，提取峰值幅度、前沿过阈到达时间（`ToA`）、过阈持续时间（`ToT`）、过阈区间时间重心（`CoG`）、正向主瓣积分面积（`area`）、恒比定时（`CFD`）以及跨电极团簇（cluster）大小与空间重心，并写出 `reconstruction.h5` 文件（多位置实验为 `reconstruction.<位置>.h5`；另提供面向条形探测器的单事例独立重建类 `InputWaveform`）。输出的事件汇总表 `EventTable` 交给 [统计分析](analysis.md)。
+`src/raser/core/reconstruction/` 承接[触发环节](../stages/trigger.md)记录的事例：从[数字化](digitizer.md)写出的 `digitizer.h5` 里读取 `trigger.h5` 所列事例的波形（真实数字化器取量化码 `code` 并按 `lsb_V`、`offset_V` 换回电压，理想数字化器直接读取 `voltage`，单位 $\text{V}$），第 $k$ 个采样点的时刻是 `t0 + k·sampling_period`（$\text{s}$）。该包从每条波形中扣除脉冲前基线并估计电子学基线噪声，按各电极所选触发边沿将负向脉冲翻转为正向脉冲，提取峰值幅度、前沿过阈到达时间（`ToA`）、过阈持续时间（`ToT`）、过阈区间时间重心（`CoG`）、正向主瓣积分面积（`area`）、恒比定时（`CFD`）以及跨电极团簇（cluster）大小与空间重心，并写出 `reconstruction.h5` 文件（多位置实验为 `reconstruction.<位置>.h5`；另保留供外部 Python 脚本直接处理的单事例独立重建类 `InputWaveform`，仿真链不调用它）。输出的事件汇总表 `EventTable` 交给 [统计分析](analysis.md)。
 
 ## 物理
 
@@ -112,7 +112,7 @@ $$\Delta x_{\text{clu}} = x_{\text{clu}} - \frac{x_{\text{true}}}{p_x} \tag{14}$
 - $x_{\text{true}}$：入射粒子真实 $x$ 坐标（`original_x`），与电极间距 $p_x$（`pitch_x`）同单位；
 - $\Delta x_{\text{clu}}$：重建电极重心与归一化真实坐标之差（`gravity_center_*_error`），以电极间距 $p_x$ 为单位（无量纲）。
 
-作业级事件表中的成簇由 `event_table.py` 的 `cluster(amplitudes, threshold, amplitude_threshold)` 计算，输出 $N_{\text{clu}}$、幅度加权的 $x_{\text{clu}}$ 与种子下标 `cluster_seed`，示例 `config.json` 里 `reconstruction.amplitude_threshold` 与 `reconstruction.threshold` 都写 `10.0` $\text{mV}$（见 [../stages/reconstruction.md](../stages/reconstruction.md)）。单事例类 `InputWaveform` 则调用 `event.py` 的 `get_total_amp` 与 `get_gravity_center_and_cluster_size` 计算式 (13)，在 `get_total_data` 中按式 (14) 计算位置误差，并用 `get_conjoined_time` 取 `ToA` 与 `CFD50`；其 `data` 字典交给 [统计分析](analysis.md) 的 `WaveformStatistics.fill_data`，键与 `fill_data`、`draw` 读取的键相同。微条探测器电荷共享与重心位置重建见文献 [4]。
+作业级事件表中的成簇由 `event_table.py` 的 `cluster(amplitudes, threshold, amplitude_threshold)` 计算，输出 $N_{\text{clu}}$、幅度加权的 $x_{\text{clu}}$ 与种子下标 `cluster_seed`，示例 `config.json` 里 `reconstruction.amplitude_threshold` 与 `reconstruction.threshold` 都写 `10.0` $\text{mV}$（见 [../stages/reconstruction.md](../stages/reconstruction.md)）；下游统计分析直接读取事件表的列，不再经 `InputWaveform` 逐事例重算。单事例独立类 `InputWaveform` 则调用 `event.py` 的 `get_total_amp` 与 `get_gravity_center_and_cluster_size` 计算式 (13)，在 `get_total_data` 中按式 (14) 计算位置误差，并用 `get_conjoined_time` 取 `ToA` 与 `cfd_label(CFD)`；外部脚本可将其 `data` 字典交给 [统计分析](analysis.md) 的 `WaveformStatistics.fill_data`。微条探测器电荷共享与重心位置重建见文献 [4]。
 
 ### 像素团簇
 
@@ -216,7 +216,7 @@ $$(x_p, y_p) = \bigl(x_0+(i_x+0.5)\,p_x,\ y_0+(i_y+0.5)\,p_y\bigr), \qquad (\bar
 
 `InputWaveform(voltage, t0, dt, original_x, threshold, amplitude_threshold, pitch_x, pitch_y, CFD=0.5)`（`event.py`）供 Python 脚本对已扣除基线且翻正的二维电压矩阵 `voltage`（形状 `(read_ele_num, bins)`）直接提取单事例量：
 
-1. **单电极扫描**：按式 (1) 计算 `times = t0 + np.arange(len(voltage[0])) * dt`（`dt` 为采样间隔）。对每个电极 $i \in \{0, \dots, \text{read\_ele\_num} - 1\}$ 调用 `get_amplitude(voltage[i])` 得 `(amplitude[i], peak_time[i])`（其中 `peak_time[i]` 存的是峰值箱整数下标 `peak`）：
+1. **单电极扫描**：以 `t0` 为首采样箱左边界、`dt` 为采样箱宽，计算箱中心时刻 `times = t0 + (np.arange(len(voltage[0])) + 0.5) * dt`。对每个电极 $i \in \{0, \dots, \text{read\_ele\_num} - 1\}$ 调用 `get_amplitude(voltage[i])` 得 `(amplitude[i], peak_time[i])`（其中 `peak_time[i]` 存的是峰值箱整数下标 `peak`）：
    - 若 $\text{amplitude}[i] < \text{threshold}$，拒绝该电极，将 `amplitude[i]`、`ToT[i]`、`charge[i]` 置为 `0`，将 `ToA[i]`、`CFD50[i]` 置为 `None`；
    - 否则分别调用 `get_ToA`、`get_ToT`、`get_charge`（按式 (12) 计算 `np.sum(np.abs(voltage[i]))`）与 `get_CFD50`（比例为 `CFD`）；`get_ToT` 在前沿无过阈点、或记录结束前未降到 `threshold` 以下时返回 `None`，`ToT[i]` 随之为 `None`。
 2. **多通道特征汇总（`get_total_data`）**：初始化 `self.data = {}`，在末尾固定写入 `self.data["original_x"] = original_x`，其余 14 个键按以下三档赋值：
@@ -227,7 +227,7 @@ $$(x_p, y_p) = \bigl(x_0+(i_x+0.5)\,p_x,\ y_0+(i_y+0.5)\,p_y\bigr), \qquad (\bar
      - 若 `self.ToT` 里任一条过阈电极的 `ToT` 为 `None`，`"ToT"` 与 `"gravity_center_ToT"` 置为 `None`、`"cluster_size_ToT"` 置为 `0`，不再对 `self.ToT` 求和或求重心；否则分别对 `(self.ToT, 10e-9)`、`(self.amplitude, self.amplitude_threshold)`、`(self.charge, 0.0)` 调用 `get_total_amp(amp_list, amp_thres)` 与 `get_gravity_center_and_cluster_size(amp_list, amp_thres)`：若 $\max(\text{amp\_list}) == 0$ 或不存在严格满足 $\text{amp\_list}[i] > \text{amp\_thres}$ 的种子电极，总和返回 `None`，重心与团簇大小返回 `(None, 0)`；否则将所有满足 $\text{amp\_list}[i] > \text{amp\_thres}$ 的种子 $i$ 及其左右满足 $\text{amp\_list}[i \pm 1] > 0$ 的紧邻并入集合 `new_seeds`，按式 (13) 计算总和、加权下标重心与成员个数（其中 `"cluster_charge"` 存的是 `charge` 团簇的成员电极数 `len(new_seeds)`）。
      - 对 `ToT`、`amplitude`、`charge` 的重心，若不为 `None`，按式 (14) 计算 `gravity_center_* - original_x / pitch_x` 存入 `"gravity_center_*_error"`，否则存 `None`。
 
-`InputWaveform` 面向一维空间分辨的条形探测器（代码注释 `only available for strip detector`、`assume strip, one dimensional spacial resolution`）；多电极的 `ToA` 与 `CFD50` 由 `get_conjoined_time` 取最大幅度通道的定时；`ToT` 与 `charge` 成簇的种子阈值写死为 `10e-9` $\text{s}$ 与 `0.0` $\text{V}$；`threshold`、`amplitude_threshold` 与 `CFD` 由构造参数给出。
+`InputWaveform` 面向一维空间分辨的条形探测器（代码注释 `only available for strip detector`、`assume strip, one dimensional spacial resolution`），仅用于链外单事例脚本（仿真链内各环节统一使用 `EventTable`）；多电极的 `ToA` 与 `cfd_label(CFD)` 由 `get_conjoined_time` 取最大幅度通道的定时；`ToT` 与 `charge` 成簇的种子阈值写死为 `10e-9` $\text{s}$ 与 `0.0` $\text{V}$；`threshold`、`amplitude_threshold` 与 `CFD` 由构造参数给出。
 
 ### 像素成簇（`pixel_clusters.py`）
 
@@ -248,7 +248,7 @@ $$(x_p, y_p) = \bigl(x_0+(i_x+0.5)\,p_x,\ y_0+(i_y+0.5)\,p_y\bigr), \qquad (\bar
 
 - `event.py`：实现单电极脉冲基线扣除、阈值过零线性插值、恒比定时、时间重心计算以及单事例独立重建类。`net_pulse` 计算并扣除脉冲前 $N_{\text{base}}$ 点基线、给出基线噪声；`get_amplitude`、`crossing`、`get_ToA`、`get_ToT`、`get_CFD50`、`get_CoG` 与 `get_charge` 提取单条正向波形的特征量；`InputWaveform` 配合 `get_conjoined_time`、`get_total_amp`、`get_gravity_center_and_cluster_size` 与 `remove_none` 汇总单事例多条形通道特征。
 - `pixel_clusters.py`：实现像素器件的二维成簇。`pixel_clusters` 按八邻域成簇；`fired_from_table` 给出过阈像素；`pixel_cluster_columns` 给出事件表的五列；`table_from_deposits` 由沉积文件、`table_from_charges` 由电流文件的净电荷直接给出事件表；`draw_hitmap` 按像素网格绘制独立像素器件单团簇的二维击中分布（线性坐标轴与线性色标）。
-- `event_table.py`：实现作业级多事例特征提取、跨电极成簇与 `reconstruction.h5` 文件读写。`lobe_area` 计算包含峰值的正向主瓣积分面积；`electrode_row` 汇总单电极的过阈判定与全部特征列；`cluster` 执行跨电极一维成簇并计算幅度加权中心；`chosen_edges` 解析并校验各电极触发边沿；`event_table` 将整个作业的 `Waveforms` 重建为 `EventTable`；`write_event_table` 与 `read_event_table` 负责 HDF5 事件表文件的一次性写出与读取。
+- `event_table.py`：实现作业级多事例特征提取、跨电极成簇与 `reconstruction.h5` 文件读写。`lobe_area` 计算包含峰值的正向主瓣积分面积；`electrode_row` 汇总单电极的过阈判定与全部特征列；`cluster_members` 与 `cluster` 执行跨电极一维成簇并计算幅度加权中心；`chosen_edges` 解析并校验各电极触发边沿；`event_table` 将整个作业的 `Waveforms` 重建为 `EventTable`；`write_event_table` 与 `read_event_table` 负责 HDF5 事件表文件的一次性写出与读取。
 - `draw.py`（规划设计，现行代码尚未实现）：规划提供 `draw_features`，调用 `raser.supports.figures` 在数字波形的上升沿一段上标出基线、幅度、阈值线上的 `ToA` 与 `reconstruction.fractions` 各比例的 `CFD` 时刻，并存为 `.png` 与 `.pdf`。
 
 ### 核心数据结构
@@ -384,7 +384,7 @@ $$(x_p, y_p) = \bigl(x_0+(i_x+0.5)\,p_x,\ y_0+(i_y+0.5)\,p_y\bigr), \qquad (\bar
 | `hitmap.png`, `.pdf`（多位置实验为 `hitmap_<位置>.png`, `.pdf`；`<位置>` 不符合 `[a-z0-9]+(?:_[a-z0-9]+)*` 时转为小写下划线并附原始名 UTF-8 SHA-256 前 6 位十六进制） | 独立像素器件中 `clusters == 1` 事例的 $(\bar{x}_c, \bar{y}_c)$ 二维像素击中计数分布（线性坐标轴、线性色标） | `x [μm]`, `y [μm]`, `Clusters` |
 | `features_<事例号>.png`, `.pdf`（或带 `_electrode_<编号>`；规划设计，待实现） | 数字波形的上升沿一段（原极性），标出基线、幅度、阈值线上的 `ToA` 方块和 `reconstruction.fractions` 各比例的 `CFD` 点（`NaN` 不画）；多个存波形电极时每个电极一张，`<编号>` 从 `1` 起 | `Time [ns]`, `Amplitude [mV]` |
 
-`InputWaveform.data` 汇总后由 [统计分析](analysis.md) 的 `WaveformStatistics.draw` 画图：时间分辨高斯拟合图、幅度与电荷朗道拟合图、团簇大小分布图、空间重心误差图及 $\eta$ 校准图。
+仿真链内的波形统计图由 [统计分析](analysis.md) 直接读取 `EventTable`（`reconstruction.h5`）并联立 `current.h5`、`deposit.h5` 绘制；链外 Python 脚本把 `InputWaveform.data` 喂给 `WaveformStatistics.fill_data` 后，仍可调用 `WaveformStatistics.draw` 画出时间分辨高斯拟合图、幅度与电荷朗道拟合图、团簇大小分布图、空间重心误差图及 $\eta$ 校准图。
 
 ## 参考文献
 

@@ -15,6 +15,8 @@ from raser.core.reconstruction.event import net_pulse
 from raser.core.reconstruction import event_table as event_table_module
 from raser.core.reconstruction.event_table import ELECTRODE_COLUMNS
 from raser.core.reconstruction.event_table import EVENT_COLUMNS
+from raser.core.reconstruction.event_table import cluster
+from raser.core.reconstruction.event_table import cluster_members
 from raser.core.reconstruction.event_table import constant_fractions
 from raser.core.reconstruction.event_table import empty_signal_event_table
 from raser.core.reconstruction.event_table import event_table
@@ -369,3 +371,27 @@ def test_numpy_real_fractions_keep_their_order_and_column_names() -> None:
 def test_invalid_or_colliding_fractions_are_rejected(fractions) -> None:
     with pytest.raises(ValueError, match="fraction"):
         constant_fractions(fractions)
+
+
+@pytest.mark.parametrize(
+    ("amplitudes", "threshold", "amplitude_threshold", "expected_members", "expected_seed"),
+    [
+        ([4.0, 4.0, 10.0, 4.0, 4.0], 3.0, 5.0, [1, 2, 3], 2),
+        ([10.0, 0.0, 10.0], 3.0, 5.0, [0, 2], 0),
+        ([2.0, 4.0, 4.0], 3.0, 5.0, [], -1),
+    ],
+)
+def test_cluster_members_matches_cluster_membership_and_seed(
+    amplitudes, threshold, amplitude_threshold, expected_members, expected_seed
+) -> None:
+    members = cluster_members(amplitudes, threshold, amplitude_threshold)
+    size, center, seed = cluster(amplitudes, threshold, amplitude_threshold)
+
+    assert members == expected_members
+    assert size == len(members)
+    assert seed == expected_seed
+    if members:
+        weights = np.array([amplitudes[j] for j in members], dtype="float64")
+        assert center == pytest.approx(float(np.dot(members, weights) / weights.sum()))
+    else:
+        assert np.isnan(center)

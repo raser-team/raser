@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ctypes
 import json
 import os
 import sys
@@ -123,3 +124,107 @@ def device_project(tmp_path: Path) -> Path:
         encoding="utf-8",
     )
     return project
+
+
+@pytest.fixture
+def check_root_figure():
+    """A check that a figure drawn with ROOT is as docs/cn/supports/figures.md
+    says: `check(folder, stem, columns=1, rows=1)` reads `<stem>.png`, `.pdf`
+    and `.root` in `folder` and fails when one is missing, when the png or
+    the saved canvas is not 1200 x 800 pixels per pad, when a pad with a
+    histogram or a graph has no ticks on its top or right side, or when an
+    axis title or label is not in font 43. A histogram whose y axis is titled
+    `Events` is a count axis: its pad is log exactly when `figures.log_counts`
+    of its bins says so, a linear one has integer major ticks only, and the
+    tallest bin and the top of every fitted curve lie inside the frame."""
+
+    def check(folder, stem: str, columns: int = 1, rows: int = 1) -> None:
+        import ROOT
+        from PIL import Image
+
+        from raser.supports import figures
+
+        folder = Path(folder)
+        missing = [suffix for suffix in ("png", "pdf", "root") if not (folder / f"{stem}.{suffix}").is_file()]
+        assert not missing, f"{stem}: no {missing} in {folder}"
+        size = (figures.CANVAS_WIDTH * columns, figures.CANVAS_HEIGHT * rows)
+        with Image.open(folder / f"{stem}.png") as image:
+            assert image.size == size, f"{stem}.png is {image.size}, not {size}"
+
+        saved = ROOT.TFile.Open(str(folder / f"{stem}.root"))
+        try:
+            canvases = [key.ReadObj() for key in saved.GetListOfKeys() if key.GetClassName() == "TCanvas"]
+            assert len(canvases) == 1, f"{stem}.root holds {len(canvases)} canvases"
+            canvas = canvases[0]
+            assert (canvas.GetWw(), canvas.GetWh()) == size, f"{stem}: canvas of {canvas.GetWw()} x {canvas.GetWh()}"
+            drawn = 0
+            pads = [canvas]
+            while pads:
+                pad = pads.pop()
+                frames = []
+                counted = []
+                curves = []
+                for item in pad.GetListOfPrimitives():
+                    if item.InheritsFrom("TPad"):
+                        pads.append(item)
+                    elif item.InheritsFrom("TF1"):
+                        curves.append(item)
+                    elif item.InheritsFrom("TH1"):
+                        frames.append(item)
+                        if item.GetYaxis().GetTitle() == "Events":
+                            counted.append(item)
+                            curves.extend(
+                                fit for fit in item.GetListOfFunctions() if fit.InheritsFrom("TF1")
+                            )
+                    elif item.InheritsFrom("TGraph") or item.InheritsFrom("TMultiGraph") or item.InheritsFrom("THStack"):
+                        frames.append(item.GetHistogram())
+                if not frames:
+                    continue
+                drawn += 1
+                assert (pad.GetTickx(), pad.GetTicky()) == (1, 1), f"{stem}: ticks {pad.GetTickx()}, {pad.GetTicky()}"
+                for frame in frames:
+                    for axis in (frame.GetXaxis(), frame.GetYaxis()):
+                        fonts = (axis.GetTitleFont(), axis.GetLabelFont())
+                        assert fonts == (43, 43), f"{stem}: axis fonts {fonts} of {frame.ClassName()}"
+                if not counted:
+                    continue
+                counts = [
+                    histogram.GetBinContent(index)
+                    for histogram in counted
+                    for index in range(1, histogram.GetNbinsX() + 1)
+                ]
+                log = figures.log_counts(counts)
+                assert bool(pad.GetLogy()) == log, (
+                    f"{stem}: GetLogy {pad.GetLogy()} where log_counts is {log} "
+                    f"(bins from {min(count for count in counts if count > 0)} to {max(counts)})"
+                )
+                low = 10 ** pad.GetUymin() if log else pad.GetUymin()
+                high = 10 ** pad.GetUymax() if log else pad.GetUymax()
+                assert max(counts) < high, f"{stem}: tallest bin {max(counts)} above the frame top {high}"
+                for curve in curves:
+                    left = max(curve.GetXmin(), pad.GetUxmin())
+                    right = min(curve.GetXmax(), pad.GetUxmax())
+                    top = curve.GetMaximum(left, right)
+                    assert top < high, f"{stem}: fitted curve reaches {top}, the frame ends at {high}"
+                if not log:
+                    divisions = counted[0].GetYaxis().GetNdivisions()
+                    primary = abs(divisions) % 100
+                    if divisions > 0:
+                        first, last, steps, step = (
+                            ctypes.c_double(),
+                            ctypes.c_double(),
+                            ctypes.c_int(),
+                            ctypes.c_double(),
+                        )
+                        ROOT.THLimitsFinder.Optimize(low, high, primary, first, last, steps, step, "")
+                        start, width = first.value, step.value
+                    else:
+                        start, width = low, (high - low) / primary
+                    assert width == round(width) and start == round(start), (
+                        f"{stem}: count ticks every {width} from {start}, not integers"
+                    )
+            assert drawn >= 1, f"{stem}.root has no pad with a histogram or a graph"
+        finally:
+            saved.Close()
+
+    return check

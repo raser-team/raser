@@ -35,7 +35,7 @@ class InputWaveform:
         the thresholds are in its unit
     t0 : left edge of the first time bin [s]
     dt : width of a time bin [s]
-    original_x : x of the track, in the unit of pitch_x
+    original_x : x of the track, in the same length unit as pitch_x [um]
     """
     def __init__(self, voltage, t0, dt, original_x, threshold, amplitude_threshold, pitch_x, pitch_y, CFD=CFD,):
         read_ele_num = len(voltage)
