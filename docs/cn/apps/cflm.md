@@ -166,7 +166,7 @@ raser analysis ./cflm -s 8 --seed 1
 | `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | 无 | 以 `+` 连接的前端放大器与终端负载组件链 |
 | `readout.sheet_resistance` | `null`（取器件文件里阻性层的方块电阻） | $\Omega$ | 覆盖含 `resistive_layer` 焊盘器件的阻性层方阻 |
 | `digitizer.device`, `sampling_rate_GSps`, `full_scale_V`, `offset_V` | `"MXR608A"`, `16`, `null`, `null` | 无, GSa/s, V, V | 数字化器型号（10 位）、采样率、满量程与偏置（均为 `null` 时按全作业 24 焊盘采样极值自动共定量程） |
-| `trigger.mode`, `source`, `slope`, `level_V` | `"edge"`, `"CH1"`, `null`, `null` | 无, 无, 无, V | 每个焊盘位置的边沿触发：通道、斜率与电平（均为 `null` 时沿用 `pulse_edge` 并汇总 24 焊盘脉冲前样点按对齐 `lsb_V` 的 5σ 定共用电平） |
+| `trigger.mode`, `source`, `slope`, `level_V` | `"edge"`, `"CH1"`, `null`, `null` | 无, 无, 无, V | 每个焊盘在 `CH1` 上使用边沿触发。`slope` 和 `level_V` 均为 `null` 时，触发方向由 `pulse_edge` 决定。程序汇总 24 个焊盘的脉冲前样点，计算共用的 5σ 电平，再向远离基线的方向取整到 3 位有效数字。取整规则与量程无关 |
 | `reconstruction.threshold` | `10.0` | $\text{mV}$ | 提取 `ToA`、`ToT`、`CoG`、`area` 及邻近电极入簇的过阈阈值。默认自动量程按 24 焊盘全采样极值定出并覆盖上升脉冲；若手动改为窄固定量程（例如 `full_scale_V = 0.04`、`offset_V = -0.01`，最高码中心约 $0.00998\ \text{V}$），当单条上升轨迹基线高于 $-0.01953125\ \text{mV}$ 使可达幅度不足 10 mV 时，`reconstruction` 以阈值超出可达范围抛出 `ValueError` |
 | `reconstruction.amplitude_threshold` | `10.0` | $\text{mV}$ | 团簇种子通道的幅度阈值；在被 `trigger` 记录的事例里找到种子的记为 `selected`（事例记不记录由 `trigger` 决定） |
 | `reconstruction.fractions` | `[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]` | 无量纲 | 恒比定时（`CFD`）的幅度比例列表，每项须位于 `(0, 1)` 开区间内 |

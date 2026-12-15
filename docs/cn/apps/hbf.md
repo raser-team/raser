@@ -115,7 +115,7 @@ raser hbf
 | `digitizer.full_scale_V`, `digitizer.offset_V` | `null`, `null` | $\text{V}$ | 量程由每个作业的波形各定一次（见[数字化环节](../stages/digitizer.md)）；$\alpha$ 脉冲高到伏量级，事先不知道大小 |
 | `digitizer.sampling_rate_GSps` | `16` | $\text{GS/s}$ | 采样率 |
 | `trigger.mode`, `trigger.source`, `trigger.slope` | `"edge"`, `"CH1"`, `"rising"` | 无 | 在 `CH1` 上升沿触发 |
-| `trigger.level_V` | `null` | $\text{V}$ | 电平由每个作业的波形各定一次，取基线加 5 倍噪声并按该作业量程的 `lsb_V` 网格向上对齐（见[触发环节](../stages/trigger.md#由波形定电平)）；噪声均方根 $2.2$ 至 $2.7\ \text{mV}$，电平约 $11$ 至 $14\ \text{mV}$ |
+| `trigger.level_V` | `null` | $\text{V}$ | 每个作业根据波形确定一次触发电平。程序将基线与 5 倍噪声相加，再将电平向上取整到 3 位有效数字，取整方向远离基线。取整规则与量程无关（见[触发环节](../stages/trigger.md#由波形定电平)）。噪声均方根 $2.2$ 至 $2.7\ \text{mV}$，电平约 $11$ 至 $14\ \text{mV}$ |
 | `reconstruction.threshold`, `reconstruction.amplitude_threshold` | `10.0`, `10.0` | $\text{mV}$ | 像素波形过阈定时阈值与团簇种子通道幅度阈值（在被 `trigger` 记录的事例里找到种子的记为 `selected`） |
 | `analysis.time_bin_ns` | `1.0` | $\text{ns}$ | 式 (1) 流强的时间箱宽 $\Delta t$，须为正有限实数（非布尔、换算为秒后大于零，且所涉时间箱数乘焊盘数不超过 $10^7$），否则在写结果前报错 |
 

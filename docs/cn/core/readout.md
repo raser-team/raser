@@ -335,7 +335,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
      - 在感应电流前添加 $n_{\text{pre}}$ 个零电流箱，末尾按式 (22) 添加零电流箱，直到总箱数达到 $n_{\text{tot}}$。
      - 若 `hit` 为空（无信号事例），令 `solved = {}`，保留时间窗长度和起点，无需分配补长后的电流数组；否则当 `part_of is None` 时调用 `_solve` 求解全电路，当 `part_of` 非 `None` 时调用 `_solve_part` 求解局部扩展电路（均按补长后的总箱数 $n_{\text{tot}}$ 求解）；
      - 计算已求解通道的最大绝对电压摆幅 `swing = {name: np.abs(voltage).max() for name, voltage in solved.items()}` 与最大值 `largest = max(swing.values(), default=0.0)`；
-     - 按 `circuit.outputs` 的顺序筛选满足 `name in solved and largest > 0 and swing[name] >= PART_EDGE * largest` 的通道列表 `names`，组装形状为 `(len(names), bins)` 的电压矩阵 `voltage`（无信号事例时 `names = []`，`voltage` 形状为 `(0, bins)`）；
+     - 按 `circuit.outputs` 的顺序筛选满足 `name in solved and largest > 0 and swing[name] >= PART_EDGE * largest` 的通道列表 `names`，组装电压矩阵 `voltage`。所有事例的列数均为式 (22) 的 $n_{\text{tot}}$，矩阵形状为 `(len(names), n_tot)`。无信号事例的 `names = []`，矩阵形状为 `(0, n_tot)`。
      - 若配置了读出线缆且 `names` 非空，对每个存储通道以第一个时间箱的电压 $V_{r,0}$ 为参照，将 $V_r - V_{r,0}$ 在两倍长度上补零后做实傅里叶变换，乘以式 (15) 的传递因子 $H_r(f)$，逆变换回时域取前 $n_{\text{tot}}$ 个点，再加回 $V_{r,0}$（因 $H_r(0) = 1$，参照电平不变；补零到两倍长度使色散不绕回窗口开头）；
      - 若 `noise_seed is not None` 且 `names` 非空，程序按线缆损耗加权后的频谱在作业内缓存 `band_power` 的积分结果。相同频谱只积分一次，`noise_from_bin_power` 仍按事例和通道独立抽取噪声并加到 `voltage` 上。
      - 主线程将该事例追加到 HDF5 文件。`t0` 为 `current` 的 `t0` 减 $n_{\text{pre}}\,\Delta t$，`count` 为 $n_{\text{tot}}$（式 (22)），`readout.h5` 写入属性 `pre_window`（$n_{\text{pre}}\Delta t$，式 (21)）。
