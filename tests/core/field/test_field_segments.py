@@ -129,6 +129,18 @@ def test_3d_point_field_uses_the_trilinear_potential(tmp_path: Path) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "invalid, error", [(np.nan, ValueError), (np.inf, OverflowError)]
+)
+def test_a_planar_segment_still_checks_the_unused_coordinate(tmp_path, invalid, error):
+    field = _field(tmp_path, [(0, 0), (0, 1), (1, 0)], [0, 1, 2])
+    start, end = (0.1, 0, 0.25), (0.5, 0, 0.25)
+    ((low, high, vector, _),) = field.field_segments(start, end)
+    assert (low, high, *vector) == pytest.approx((0, 1, -2e4, 0, -1e4))
+    with pytest.raises(error):
+        list(field.field_segments(start, (end[0], invalid, end[2])))
+
+
 def test_periodic_segment_keeps_each_side_of_a_pitch_boundary(tmp_path: Path) -> None:
     field = _field(
         tmp_path,

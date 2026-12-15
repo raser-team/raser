@@ -795,7 +795,12 @@ class DevsimField:
         tetrahedral = isinstance(self._simplex_field, _TetrahedralField)
 
         def place_at(fraction, low, high, shifts):
-            at = Fraction(low) + (Fraction(high) - Fraction(low)) * Fraction(fraction)
+            if fraction == 0:
+                at = Fraction(low)
+            elif fraction == 1:
+                at = Fraction(high)
+            else:
+                at = Fraction(low) + (Fraction(high) - Fraction(low)) * Fraction(fraction)
             if at == 0 or at == 1:
                 point = given[int(at)]
             else:
@@ -826,22 +831,25 @@ class DevsimField:
         # is read there only where an end placed at that fraction is it.
         # Along an axis the path does not move, it is on the path only where
         # it equals the end in cm.
-        origin_um = [Fraction(x) for x in given[0]]
-        span_um = [Fraction(b) - a for a, b in zip(origin_um, given[1])]
-        lead_um = max(range(3), key=lambda i: abs(span_um[i]))
-        origin_cm = [Fraction(x) for x in start.tolist()]
-        span_cm = [Fraction(b) - a for a, b in zip(origin_cm, stop.tolist())]
-        lead_cm = max(range(len(span_cm)), key=lambda j: abs(span_cm[j]))
-        repeated = {repeat.axis: repeat for repeat in placement.repeats}
-        mirrored = set(placement.mirrored)
-        moves = [
-            (
-                Fraction(placement.reference_um["xyz".index(axis)] / 1e4),
-                -1 if axis in mirrored else 1,
-                Fraction(placement.origin_cm[j] if placement.origin_cm else 0.0),
-            )
-            for j, axis in enumerate(self.axes)
-        ]
+        # Only tetrahedra use vertex_fraction. Keep Fraction's rejection of
+        # non-finite endpoints even when there is no vertex to match.
+        if tetrahedral or not all(map(math.isfinite, itertools.chain(*given))):
+            origin_um = [Fraction(x) for x in given[0]]
+            span_um = [Fraction(b) - a for a, b in zip(origin_um, given[1])]
+            lead_um = max(range(3), key=lambda i: abs(span_um[i]))
+            origin_cm = [Fraction(x) for x in start.tolist()]
+            span_cm = [Fraction(b) - a for a, b in zip(origin_cm, stop.tolist())]
+            lead_cm = max(range(len(span_cm)), key=lambda j: abs(span_cm[j]))
+            repeated = {repeat.axis: repeat for repeat in placement.repeats}
+            mirrored = set(placement.mirrored)
+            moves = [
+                (
+                    Fraction(placement.reference_um["xyz".index(axis)] / 1e4),
+                    -1 if axis in mirrored else 1,
+                    Fraction(placement.origin_cm[j] if placement.origin_cm else 0.0),
+                )
+                for j, axis in enumerate(self.axes)
+            ]
 
         def vertex_fraction(corner, low, high, first, copies, place):
             vertex = list(origin_um)
