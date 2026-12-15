@@ -2,19 +2,193 @@ from __future__ import annotations
 
 import json
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pytest
+from matplotlib.colors import AsinhNorm
 from matplotlib.figure import Figure
+from matplotlib.patches import Circle
 
 from raser.cli.raser import main
 from raser.core.device.build_device import Detector
 from raser.core.device.build_device import device_file
 from raser.core.device.draw import doping
 from raser.core.device.draw import doping_at
+from raser.core.device.draw import doping_expressions
 from raser.core.device.draw import doping_profile
 from raser.core.device.draw import doping_section
+from raser.core.device.draw import draw_inputs
+from raser.core.device.draw import geometry
 from raser.core.device.draw import strip_bands_um
 from raser.supports import figures
+
+
+@pytest.fixture
+def drawn(monkeypatch, tmp_path):
+    saved = []
+    monkeypatch.setattr(figures, "save", lambda fig, *args: saved.append(fig))
+
+    def capture(plot, device):
+        plot(device, tmp_path)
+        return saved[-1]
+
+    yield capture
+    for fig in saved:
+        plt.close(fig)
+
+
+@pytest.mark.parametrize(
+    "name,lower", [("HPK-Si-PiN", 1e11), ("SCIPP-DJ-LGAD-1D", 1e9)]
+)
+def test_doping_keeps_zero_steps_and_clips_only_the_view(drawn, name, lower):
+    device = Detector(name)
+    axis = drawn(doping, device).axes[0]
+    _, donors, acceptors = doping_profile(device)
+    assert axis.get_yscale() == "log"
+    assert axis.get_ylim() == pytest.approx((lower, 10**19.5))
+    for line, samples in zip(axis.lines, (donors, acceptors), strict=True):
+        np.testing.assert_array_equal(line.get_ydata(), samples)
+    zero_y = axis.transData.transform((10, 0))[1]
+    assert np.isfinite(zero_y) and zero_y < axis.bbox.ymin
+
+
+@pytest.mark.parametrize(
+    "value,scale,limits",
+    [("0", "linear", None), ("1e12", "log", (1e11, 1e13)), ("1e8", "log", (1e7, 1e9))],
+)
+def test_uniform_doping(drawn, value, scale, limits):
+    device = Detector("HPK-Si-PiN")
+    device.device_dict["doping"] = {"Donors": value, "Acceptors": "0"}
+    axis = drawn(doping, device).axes[0]
+    assert axis.get_yscale() == scale
+    if limits:
+        assert axis.get_ylim() == pytest.approx(limits)
+    else:
+        assert axis.get_ylim()[0] < 0 < axis.get_ylim()[1]
+    np.testing.assert_array_equal(axis.lines[1].get_ydata(), 0)
+
+
+@pytest.mark.parametrize("name", ["3d_column_series", "TAICHU3", "Su2020-Diamond"])
+def test_net_doping_preserves_concentrations_and_marks_symmetric_decades(drawn, name):
+    device = Detector(name)
+    axis, bar = drawn(doping, device).axes
+    image = axis.collections[0]
+    _, _, net = doping_section(device)
+    np.testing.assert_array_equal(image.get_array(), net)
+    assert isinstance(image.norm, AsinhNorm)
+    assert bar.get_ylabel() == r"Net doping $N_D - N_A$ [$\mathrm{cm}^{-3}$]"
+    ticks = bar.get_yticks()
+    np.testing.assert_array_equal(ticks, -ticks[::-1])
+    assert 0 in ticks
+    if net.any():
+        positive = ticks[ticks > 0]
+        assert positive[0] == pytest.approx(10 * image.norm.linear_width)
+        assert positive[-1] == 10 ** np.ceil(np.log10(abs(net).max()))
+        assert np.all(np.log10(positive) == np.round(np.log10(positive)))
+    else:
+        assert image.get_clim() == (-1, 1)
+        assert image.norm.linear_width == 1
+        assert list(ticks) == [0]
+
+
+@pytest.mark.parametrize("name", ["AlGaN_GaN_HEMT_TRANSPORT_V1", "pCT_calorimeter"])
+def test_devices_without_one_doping_pair_still_raise(name):
+    with pytest.raises(ValueError, match="not one expression pair"):
+        doping_expressions(Detector(name))
+
+
+@pytest.mark.parametrize(
+    "name,width,height,markers",
+    [
+        ("HPK-Si-PiN", 1300, 1300, ""),
+        ("Su2020-Diamond", 4600, 4600, ""),
+        ("3D-LGAD", 35, 35, ""),
+        ("ITk-Si-strip", 453, 453, "⋯⋮"),
+        ("TAICHU3", 150, 150, "⋯⋮"),
+        ("SCIPP-DJ-LGAD-3x3-pixel", 58, 58, ""),
+        ("3d_column_series", 50, 50, ""),
+        ("ATLAS18LS", 453, 453, ""),
+        ("ATLAS18SS", 453, 453, ""),
+    ],
+)
+def test_geometry_uses_physical_scales_and_marks_both_ends(
+    drawn, name, width, height, markers
+):
+    device = Detector(name)
+    fig = drawn(geometry, device)
+    volume, plan = fig.axes
+    assert volume.name == "3d"
+    box = volume.get_box_aspect()
+    assert box / box[0] == pytest.approx([1, height / width, device.l_z / width])
+    assert volume.get_xlim() == pytest.approx((0, width))
+    assert volume.get_ylim() == pytest.approx((0, height))
+    assert volume.get_zlim() == pytest.approx((device.l_z, 0))
+    assert plan.get_aspect() == 1
+    assert [t.get_text() for t in fig.legends[0].texts] == [
+        "Readout electrode",
+        "Substrate / inter-electrode gap",
+        "Backplane / bias contact",
+    ]
+    for marker in "⋯⋮":
+        positions = [t.get_position() for t in plan.texts if t.get_text() == marker]
+        if marker in markers:
+            assert len(positions) == 2
+            coord = 0 if marker == "⋯" else 1
+            assert positions[0][coord] < 0.5 < positions[1][coord]
+        else:
+            assert not positions
+    if device.electrodes == "pad" or name == "3D-LGAD":
+        assert plan.get_ylim() == pytest.approx((device.l_z, 0))
+        assert plan.get_ylabel() == figures.label("z", "um")
+        if name == "Su2020-Diamond":
+            assert plan.lines[1].get_xdata() == pytest.approx((300, 4300))
+            assert plan.lines[1].get_ydata() == pytest.approx((300, 300))
+            assert plan.texts[1].get_text() == "Readout electrode"
+    elif "layout" in device.device_dict:
+        rows = device.layout["rows"]
+        assert plan.get_xlim() == pytest.approx((0, device.l_x / 1000))
+        assert plan.get_ylim() == pytest.approx((0, device.l_y / 1000))
+        assert len(plan.patches) == len(rows) + 1
+        for rect, row in zip(plan.patches[:-1], rows, strict=True):
+            assert [rect.get_y(), rect.get_y() + rect.get_height()] == pytest.approx(
+                np.array(row["y_um"]) / 1000
+            )
+        locator = plan.patches[-1]
+        assert locator.get_center() == pytest.approx(
+            (device.l_x / 2000, np.mean(rows[0]["y_um"]) / 1000)
+        )
+        assert (locator.get_width(), locator.get_height()) == pytest.approx(
+            (0.453, 0.453)
+        )
+        assert any(t.get_text() == "3D slice" for t in plan.texts)
+        assert all(
+            f"{device.p_y / 1000:.1f} mm" in t.get_text()
+            and "1280 strips" in t.get_text()
+            for t in plan.texts[: len(rows)]
+        )
+    else:
+        assert plan.get_xlim() == pytest.approx((0, width))
+        assert plan.get_ylim() == pytest.approx((0, height))
+        if name == "ITk-Si-strip":
+            assert len(plan.patches) == 6
+            assert plan.patches[0].get_width() == pytest.approx(16)
+        if name == "TAICHU3":
+            assert len(plan.patches) == 36
+            assert plan.patches[0].get_width() == device.e_width_x
+
+
+def test_column_dimensions_follow_the_file_and_change_the_draw_node(drawn):
+    device = Detector("3d_column_series")
+    original = draw_inputs(device)
+    device.device_dict["column_radius_um"] = 2.5
+    assert draw_inputs(device) != original
+    plan = drawn(geometry, device).axes[1]
+    circles = [p for p in plan.patches if isinstance(p, Circle)]
+    assert {tuple(c.center) for c in circles} == {
+        (device.readout_column_x_um, device.readout_column_y_um),
+        *map(tuple, device.ground_columns_um),
+    }
+    assert all(c.radius == 2.5 for c in circles)
 
 
 def test_step_and_the_doping_profile_of_a_known_device() -> None:

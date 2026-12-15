@@ -1252,6 +1252,7 @@ def _mesh_check_inputs(my_d, files):
     """Canonical inputs that uniquely identify a `field --draw` mesh-check node."""
     inputs = {
         "kind": "field_mesh_check",
+        "net_doping_scale": "asinh",
         "det_name": my_d.det_name,
         "dimension": my_d.dimension,
         "axes": list(mesh_axes(my_d)) if my_d.dimension in (1, 2, 3) else None,

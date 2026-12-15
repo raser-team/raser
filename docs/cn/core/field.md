@@ -625,14 +625,16 @@ DEVSIM 通用路径求解的 1D、2D、3D 器件，图都存进场节点目录�
 | --- | --- | --- |
 | `plots/iv.png/.pdf` | IV 曲线：反向偏压（取绝对值）对漏电流（取绝对值），对数纵轴；比整条曲线的中位数低 6 个数量级以上的离群点（例如 pA 量级曲线上 0 V 的那一点）图上不画，`iv.csv` 里照旧保留；整条曲线都很小时照原样画；轴 `Reverse bias [V]`、`Leakage current [A]` | V, A |
 | `plots/cv.png/.pdf` | 左：电容随反向偏压；右：$1/C^2$ 随反向偏压；纵轴单位与 CV 数值一致，横轴 `Reverse bias [V]` | V，pF、pF/cm 或 pF/cm²，以及对应的平方倒数单位 |
-| `plots/doping.png/.pdf` | 1D 施主、受主浓度沿深度，对数纵轴；轴 `Depth [μm]`、`Doping [cm⁻³]` | μm, $\text{cm}^{-3}$ |
-| `plots/mesh.png/.pdf`, `plots/mesh_doping.png/.pdf` | 1D、2D、3D DEVSIM 建网与设置掺杂后在运行期自动生成的网格形态图与节点净掺杂图（3D 优先取最近 `y` 层的共面四面体面，无共面层时按 `y` 中面求交插值切面并保持 `5e7` 像素上限；外部 TCAD 导入 `-ext` 与 `sde` 器件显式跳过 `mesh_draw`；1D 仍保留上行 `doping.png/.pdf` 深度剖面） | μm；无或 $\operatorname{sign}(N_D-N_A)\log_{10}|N_D-N_A|$ |
+| `plots/doping.png/.pdf` | 一维节点的原始施主、受主浓度随深度的变化，虚线标出掺杂边界。与[器件图](device.md#输入输出文件与绘图输出)共用对数范围和零值处理，两者全零时使用线性轴 | μm，$\mathrm{cm}^{-3}$ |
+| `plots/mesh.png/.pdf`, `plots/mesh_doping.png/.pdf` | DEVSIM 建网并设置掺杂后输出网格图和节点净掺杂图。外部 TCAD 导入 `-ext` 与 `sde` 器件跳过这两张图。一维保留上行的施主、受主图 | μm，$\mathrm{cm}^{-3}$ |
 | `plots/device_circuit_<V>V`（软链接至 `device_circuit_<V>V_<C[:12]>.png/.pdf`，附 `.json`） | 权重场（及需要场未耗尽层时的 `<V>V.undepleted.json`；无 `z` 轴或器件自带未耗尽层时只需权重场）完成后按 `field_circuit` 与 `device_circuit_of` 真实网表支路生成的器件参数等效电路原理图与参数表（复用场节点但电路参数变化时生成新 `<C[:12]>` 并更新软链接、保留旧图且场节点指纹不变；`direct_edep`、HEMT、`outer_edge_section`、无 `strips`/`pads` 合成阻性层与不含条间互容的 TCAD 重复条行导入显式跳过） | 原理图与参数表（F/pF/fF、Ω/kΩ/MΩ、Ω/sq、pF/mm²、V、K） |
 | `plots/potential_<V>V`, `plots/electric_field_<V>V`, `plots/trapping_rate_<V>V`（均有 `.png/.pdf`） | 1D 每档偏压的电势 `Potential [V]`、电场 `Electric field [kV/cm]`、电子（蓝）与空穴（红）俘获率同画一张，对数纵轴 `Trapping rate [s⁻¹]`；两者全为零（无辐照）时不画俘获率；DEVSIM 场的电场图用浅灰带标出未耗尽体区（图例 `Undepleted`）；`<V>` 写成最短形式（`200.0` 写作 `200`） | μm；V、kV/cm、$\text{s}^{-1}$ |
 | `plots/weighting_potential_<contact>_<V>V`, `plots/weighting_field_<contact>_<V>V`（均有 `.png/.pdf`） | 1D 每个读出电极、每档算了权重场的偏压的权重势 `Weighting potential`、权重场 `Weighting field [cm⁻¹]`；与其他图同在 `plots/`，不在 `weightingfield/<contact>/` 下 | μm；无、$\text{cm}^{-1}$ |
 | `plots/potential_<V>V`, `plots/electric_field_<V>V`（均有 `.png/.pdf`） | 2D、3D 每档偏压一张，三幅并排：左为二维切面（viridis 色图，色标为该量），中为深度剖面，右为横向剖面；轴 `Potential [V]`、`Electric field [kV/cm]` | μm；V、kV/cm |
 | `plots/trapping_rate_<V>V`（`.png/.pdf`） | 2D、3D 电子（蓝）与空穴（红）俘获率的深度剖面，同画一张，对数纵轴；全为零（无辐照）时不画 | μm；$\text{s}^{-1}$ |
 | `plots/weighting_potential_<contact>_<V>V`, `plots/weighting_field_<contact>_<V>V`（均有 `.png/.pdf`） | 2D、3D 每个读出电极的权重势、权重场，三幅同上；轴 `Weighting potential`、`Weighting field [cm⁻¹]` | μm；无、$\text{cm}^{-1}$ |
+
+运行期与 `raser field --draw` 的 `mesh_doping` 都按节点净掺杂 $N_D-N_A$（$\mathrm{cm}^{-3}$）着色，使用[器件图](device.md#输入输出文件与绘图输出)的对称 `AsinhNorm` 和浓度刻度。一维散点图的纵轴也使用反双曲正弦刻度。二维和三维先在各区域的三角形内按实际浓度线性插值，再映射为颜色。三维优先使用最接近 $y$ 中点的节点层的共面四面体面。若有跨层四面体则在该层求交，若没有共面面片则在中点求交。规则图像网格超过 $5\times10^7$ 像素时报错。
 
 一维电场的符号约定：DEVSIM 场取边模型 `ElectricField = (Potential@n0 - Potential@n1) * EdgeInverseLength`，其中 n0、n1 是网格边沿 x 递增的两端，所以图上的 $E_x = -\mathrm{d}\psi/\mathrm{d}x$，正值指向深度增大的方向（x 从 $0$ 到 $l_z$），不取绝对值；TCAD 导入的场直接画文件里的 `ElectricField_0`（或标量 `ElectricField`），代码不翻转符号。DEVSIM 一维场的电场图另把未耗尽体区的深度区间画成浅灰色带，图例标 `Undepleted`：区间由 `conductive.undepleted_intervals` 取式 (19a) 的体区节点（多子未耗尽且 $\rho \ge 10\ \Omega\cdot\text{cm}$，电极下的重掺杂层不算），两端都是体区节点的网格区间，全耗尽时为空、图面不增加元素。
 

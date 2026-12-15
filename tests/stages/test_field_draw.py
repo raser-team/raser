@@ -145,6 +145,7 @@ def test_the_command_draws_the_mesh_and_the_doping_into_plots(tmp_path, monkeypa
     node_dir = node_json.parent
     record = json.loads(node_json.read_text(encoding="utf-8"))
     assert record["stage"] == "field_mesh_check"
+    assert record["inputs"]["net_doping_scale"] == "asinh"
     assert record["state"] == "done"
     assert node_dir.name == record["fingerprint"][:12]
     plots = node_dir / "plots"
