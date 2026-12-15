@@ -433,6 +433,7 @@ TRACK_SETTINGS = {
     "deposit.plots": 0,
     "current.plots": 0,
     "readout.amplifier": "Termination50",
+    "readout.small_signal": False,
     "readout.pre_window_ns": 15.0,
     "readout.max_post_window_ns": 1000.0,
     "digitizer.device": "MXR608A",
