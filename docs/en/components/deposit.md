@@ -1,6 +1,6 @@
 # Energy Deposition Components (`components/deposit`)
 
-Energy deposition components are stored by kind under `components/g4setup/`, `components/g4macro/`, `components/source/`, and `components/laser/` (see [Architecture Overview](../architecture.md#components)) and located and loaded by `read_g4setup` and `load_component` (with kind `"source"` or `"laser"`) in [`components/loader.py`](../supports/README.md). Combined with the geometry dimensions and material of [Detector Components](device.md), they respectively describe the surrounding Geant4 geometry setup (Python scripts), radioactive sources and particle beams (JSON), and laser pulses and material interband absorption coefficient tables (JSON and `.txt`). They are read by the [`deposit`](../stages/deposit.md) stage ([`core/deposit`](../core/deposit.md)) to compute energy deposition steps and initial electron-hole pairs inside the device, and the results are handed off to [`current`](../stages/current.md) ([`core/current`](../core/current.md)) and [`analysis`](../stages/analysis.md) ([`core/analysis`](../core/analysis.md)).
+Energy deposition components are stored by kind under `components/g4setup/`, `components/g4macro/`, `components/source/`, and `components/laser/` (see [Architecture Overview](../architecture.md#components)) and located and loaded by `read_g4setup` and `load_component` (with kind `"source"` or `"laser"`) in [`supports/components.py`](../supports/README.md#reading-component-files-components). Combined with the geometry dimensions and material of [Detector Components](device.md), they respectively describe the surrounding Geant4 geometry setup (Python scripts), radioactive sources and particle beams (JSON), and laser pulses and material interband absorption coefficient tables (JSON and `.txt`). They are read by the [`deposit`](../stages/deposit.md) stage ([`core/deposit`](../core/deposit.md)) to compute energy deposition steps and initial electron-hole pairs inside the device, and the results are handed off to [`current`](../stages/current.md) ([`core/current`](../core/current.md)) and [`analysis`](../stages/analysis.md) ([`core/analysis`](../core/analysis.md)).
 
 ```mermaid
 flowchart LR
@@ -14,7 +14,7 @@ flowchart LR
     RES --> CUR["current / analysis"]
 ```
 
-When looking up a component, the project folder's own component takes priority; if not found, it is searched by name in `RASER_COMPONENT_PATH` and the built-in component library; relative directories in `RASER_COMPONENT_PATH` are resolved from the folder the command is given in (`calling_folder()`; see [Common Infrastructure (`supports`)](../supports/README.md)), while explicit relative component file paths written in `config.json` still resolve relative to the experiment folder.
+When looking up a component, the project folder's own `components/<kind>/` takes priority; if not found, it is searched by name in the benchmark's or application's own `components/<kind>/`, `RASER_COMPONENT_PATH` and the packaged `raser/components/<kind>/` (whether what is written is a name or a path is decided by `is_path_input` of [Common Infrastructure (`supports`)](../supports/README.md): `SICAR-1.4-PiN` is a name, `./SICAR-1.4-PiN.json` is a path); relative directories in `RASER_COMPONENT_PATH` are resolved from the folder the command is given in (`calling_folder()`; see [Common Infrastructure (`supports`)](../supports/README.md)), while explicit relative component file paths written in `config.json` still resolve relative to the experiment folder.
 
 ## Component File Contents
 
@@ -198,7 +198,7 @@ Each entry in `materials` specifies `density` and exactly one of `elements`, `ma
 | Key | Default | Unit | Meaning |
 | --- | --- | --- | --- |
 | `world_half_size_um` | None (optional) | `um` | Overrides the world cube half-side length in non-wrapper-world mode |
-| `gdml.file` | None (required) | None | Path to the GDML file to import |
+| `gdml.file` | None (required) | None | Name or path of the GDML file to import; a bare file name is found under `components/g4setup/`, rules in [Energy Deposition and Ionization](../core/deposit.md) |
 | `gdml.top_volume` | `None` | None | Top-level logical volume name to import; uses the GDML world volume if unspecified, and raises `ValueError` for a name that is not a logical volume of the file |
 | `gdml.validate` | `False` | None | Whether to validate the GDML schema when reading |
 | `gdml.auto_center` | `True` | None | Whether to put the center of the bounding box Geant4 gives for the imported content (the daughters, or the imported volume itself when it has none) at `gdml.position_um`; see [Energy Deposition and Ionization](../core/deposit.md) |
@@ -341,7 +341,7 @@ All remaining parameters (default world half-side length, built-in Geant4 densit
 | Component Name | Description | Source | Applicable Devices or Experiments |
 | --- | --- | --- | --- |
 | `device_alone` | Device placed alone in vacuum (`"G4_Galactic"`), source (`decay/Sr90`) `17 mm` upstream of the device front surface, `maxstep = 2 um` | `description`: `The device alone in vacuum` | Default setup for [`deposit`](../stages/deposit.md), [`signal`](../bench/signal.md), [`bmos`](../apps/bmos.md) |
-| `pcb_readout_gdml` | PCB readout board setup importing external `pcb_readout.gdml` (`"geant4_model": "gdml_import"`), source `decay/Sr90` | File docstring: `The readout board of the PCB, imported from pcb_readout.gdml` | [`signal`](../bench/signal.md) |
+| `pcb_readout_gdml` | PCB readout board setup importing external `pcb_readout.gdml` (not carried by the repository: bring it and put it in the `components/g4setup/` of the project, or write its path in `gdml.file`; `"geant4_model": "gdml_import"`), source `decay/Sr90` | File docstring: `The readout board of the PCB, imported from pcb_readout.gdml` | [`signal`](../bench/signal.md) |
 | `head_phantom` | Two concentric ellipsoids in `G4_Galactic` vacuum, with three tracker layers on each side and a downstream calorimeter slot. Source `beam/proton_field`, `maxstep = 200 um` | Simplified FORBILD head phantom | Head phantom geometry with six `pCT_tracker` layers |
 | `target_chamber` | Source `fusion/pB11_alpha` in vacuum (`"G4_Galactic"`) `1000000 um` (1 m) upstream of the device front face, `maxstep = 2 um` | File docstring: the 1 m flight distance is an assumption (Giuffrida et al., PRE 101 (2020) 013204, doi:[10.1103/PhysRevE.101.013204](https://doi.org/10.1103/PhysRevE.101.013204)) | [`hbf`](../apps/hbf.md) |
 | `telescope` | In vacuum (`"G4_Galactic"`), 8 slots `ref1`, `ref2`, `ref3`, `dut1`, `dut2`, `ref4`, `ref5`, `ref6` arranged along the beam, the first layer `260 mm` after the source and each further layer `40 mm` behind the back of the one before it, `rotation_z` all `0`, `maxstep = 2 um` | File docstring | Default setup for [`telescope`](../bench/telescope.md) |

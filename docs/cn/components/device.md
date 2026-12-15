@@ -137,7 +137,7 @@ flowchart LR
 
 1. **解析文件路径（`device_file`）**：
    - 若输入路径是已存在的文件夹，返回该文件夹下的 `device.json`；
-   - 若输入带文件后缀或含多段路径，直接返回该路径；
+   - 若 `is_path_input` 判输入为路径（判据见[公共基础设施（`supports`）](../supports/README.md)），直接返回该路径；
    - 若 `<work_root>/<device_name>/device.json` 存在，返回该项目自定义的器件文件；
    - 否则调用 `component_file_path("device", str(device_name))` 在组件搜索路径下返回 `device/<device_name>.json`。
 2. **校验布局与生成派生属性（`Detector.__init__`）**：

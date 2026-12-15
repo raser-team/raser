@@ -11,7 +11,7 @@ from raser.core.deposit.along_beam import parse_along_beam
 from raser.core.deposit.along_beam import slot_names
 from raser.core.deposit.simulate_deposits import layout_of
 from raser.core.device.build_device import Detector, device_json
-from raser.supports.paths import app_file_path
+from raser.supports.paths import app_component_root
 
 OBJECTS = {
     "A": {"shape": "box", "size": [100, 100, 5], "material": "G4_Al"},
@@ -29,7 +29,7 @@ def _setup(column):
 
 
 def test_fronts_of_the_time_resolution_setup_add_up_along_the_beam() -> None:
-    path = app_file_path("raser_bench/timeres", "components/g4setup/time_resolution.py")
+    path = app_component_root("raser_bench/timeres") / "g4setup" / "time_resolution.py"
     spec = importlib.util.spec_from_file_location("time_resolution_setup", path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)

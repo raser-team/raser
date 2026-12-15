@@ -23,9 +23,9 @@ from pathlib import Path
 from typing import Callable, Collection, IO, Mapping
 
 import raser
-from raser.components import load_component
-from raser.components.loader import component_directory
-from raser.components.loader import config_path
+from raser.supports.components import load_component
+from raser.supports.components import component_directory
+from raser.supports.components import config_path
 from raser.core.device.build_device import device_json, validate_device_keys
 from raser.core.seeding import MAX_INT64
 from raser.lifecycle import jobs
@@ -2067,7 +2067,9 @@ def _run_one_job(workflow, kwargs, folder, index):
             "another command of the seed label took it over; the job does nothing"
         )
         return
-    with project_root_context(active_project_root(workflow, root, kwargs)):
+    # As in a command that runs its points itself: a relative path of the
+    # experiment is taken in the experiment folder.
+    with project_root_context(active_project_root(workflow, root, kwargs)), component_directory(root):
         _run_one_job_in_project(workflow, kwargs, folder, index, record, root)
 
 

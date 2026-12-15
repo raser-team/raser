@@ -8,7 +8,7 @@
 
 每个测试或应用是一个继承 `raser` 实验基类的 Python 类，在类中写明它由哪些环节组成、有哪些器件、各器件是什么角色（如被测器件、参考器件）；类里不写设置的取值，取值只来自 `config.json`，代码不留默认值，缺了要用的键就报错并指出缺的“段.键”。命令行传入的器件替换被测器件（例如 `telescope` 默认以 `TAICHU3` 为参考层、中间放两块被测器件，命令行传入的器件把这两块都换掉）。官方测试类位于 `raser_bench` 包（`signal`、`timeres`、`tct`、`telescope`），输出放在器件的 project 下，即 `work/<器件>/<测试>/`；官方应用类位于 `raser_app` 包（`bmos`、`cflm`、`hbf`、`hemt`、`pimg`），输出放在 `work/<应用>/` 下，器件本身可以作为扫描轴（支持多个器件轴）以对比不同器件的结果。用户自定义的测试或应用同样写成继承实验基类的 Python 类，放在自有包里、在 `pyproject.toml` 的 `[project.entry-points."raser.experiments"]` 下按名字登记，写法见[架构总纲](../architecture.md#实验是-python-类)。环节名（`field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis`）和它们的短命令（`fld`、`dep`、`cur`、`rdo`、`digi`、`trig`、`reco`、`ana`）、`status`、`new`、`model`、`device` 是保留字，实验文件夹不使用这些名字。
 
-`work/` 下的一个器件文件夹或一个应用文件夹构成一个 project；`examples/` 中的每个示例也是一个配好完整 `config.json` 的 project（如 `examples/HPK-Si-PiN/`、`examples/bmos/`）。示例可在 `examples/` 里就地运行，结果存在示例自己的 project 里；要保留示例原样，先用 `raser new --from` 复制一份，再改副本的 `config.json`。实验命令给的是名字时（例如 `raser signal HPK-Si-PiN`、`raser bmos`），先找 `work/<名字>/`，再找 `examples/<名字>/`，最后找当前文件夹下的 `./<名字>/`；三处都没有时报错退出。使用 `raser new --from <示例> <路径>` 可将 `examples/<示例>` 整个复制为新 project，配置完整，之后与示例各自独立：
+`work/` 下的一个器件文件夹或一个应用文件夹构成一个 project；`examples/` 中的每个示例也是一个配好完整 `config.json` 的 project（如 `examples/HPK-Si-PiN/`、`examples/bmos/`）。示例可在 `examples/` 里就地运行，结果存在示例自己的 project 里；要保留示例原样，先用 `raser new --from` 复制一份，再改副本的 `config.json`。实验命令给的是名字时（例如 `raser signal HPK-Si-PiN`、`raser bmos`），先找 `work/<名字>/`，再找 `examples/<名字>/`，最后找当前文件夹下的 `./<名字>/`；三处都没有时报错退出。写的是名字还是路径，按[公共基础设施（`supports`）](../supports/README.md)第 2 步的判据定。使用 `raser new --from <示例> <路径>` 可将 `examples/<示例>` 整个复制为新 project，配置完整，之后与示例各自独立：
 
 ```bash
 raser new --from HPK-Si-PiN work/my-PiN
@@ -244,7 +244,7 @@ $$\text{seed}_{\text{slice}} = 1 + \left(\operatorname{SeedSequence}\!\left(\tex
 | 键 | 类型 | 含义 |
 | --- | --- | --- |
 | `workflow` | 字符串 | 实验的命令词，例如 `"signal"` |
-| `device` | 字符串 | 器件名；不带器件的应用没有这一项 |
+| `device` | 字符串 | 器件名或路径（按 `is_path_input` 判，`sub/x` 是名字，`./sub/x.json` 是路径，相对路径相对实验目录）；不带器件的应用没有这一项 |
 | `field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis` | 对象 | 八个环节各一段，写这个环节的全部设置；实验在某段没有设置（该段没有键也没有槽位，即使实验跑这个环节，如 `tct` 的 `current`、`analysis`）时，这一段写空对象 `{}` 或省略，写成别的值（非空对象、`null`、列表、数字、字符串）时报 `ValueError: <路径>: <实验> has no settings for <段>; <段> in config.json must be an empty object {}` |
 | `names` | 对象 | 给长地址起的短名：“段.键”或“段.槽位.键” → 短名，例如 `{"readout.amplifier": "amp"}`；点名里用短名（`amp_SantaCruz`），段里写扫描或点名时两种写法都认 |
 

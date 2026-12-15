@@ -82,19 +82,25 @@ def project_path(*parts: str):
     return project_root().joinpath(*parts)
 
 
+# The extensions that make a string a file path, of any case.
+PATH_EXTENSIONS = (".json", ".cir", ".lib", ".gdml", ".xml", ".mac", ".msh", ".tdr", ".h5", ".py", ".txt")
+
+
 def is_path_input(value: str | os.PathLike):
-    """Whether `value` is written as a path, not a bare name: absolute, of
-    more than one part, with a suffix, or as it is written beginning with
-    ./ or ../ or ending with /, which Path drops."""
-    text = os.fspath(value)
-    path = Path(text)
+    """Whether `value` is written as a path, not a name; the one rule of
+    raser for it. Anything that is not a string, a Path, is a path. A
+    string is a path when it is absolute, . or .., begins with ./ or ../
+    or ~ (~, ~/x, ~user/x), ends with /, or ends with one of PATH_EXTENSIONS; anything else is a
+    name, also one with a / inside, decay/Sr90 or some/dir, and one with a
+    dot that is no extension, SICAR-1.4-PiN."""
+    if not isinstance(value, str):
+        return True
     return (
-        path.is_absolute()
-        or len(path.parts) != 1
-        or bool(path.suffix)
-        or path.name == ".."
-        or text.startswith(("./", "../"))
-        or text.endswith("/")
+        Path(value).is_absolute()
+        or value in (".", "..")
+        or value.startswith(("./", "../", "~"))
+        or value.endswith("/")
+        or value.lower().endswith(PATH_EXTENSIONS)
     )
 
 
@@ -208,13 +214,6 @@ def app_component_root(app_name: str):
     return PACKAGES_ROOT / app_name / "components"
 
 
-def app_file_path(app_name: str, filename: str):
-    path = PACKAGES_ROOT / app_name / filename
-    if path.exists():
-        return path
-    raise FileNotFoundError(f"Cannot find RASER app file: {path}")
-
-
 def component_candidates(*parts: str, roots=None):
     search_roots = component_roots() if roots is None else list(roots)
     return [root.joinpath(*parts) for root in search_roots]
@@ -242,7 +241,8 @@ def component_path(*parts: str, roots=None):
             return candidate
     searched = "\n  - ".join(str(candidate) for candidate in candidates)
     raise FileNotFoundError(
-        f"Cannot find RASER component {'/'.join(parts)}:\n  - {searched}"
+        f"Cannot find RASER component {'/'.join(parts)} (looked up as a name; "
+        f"to give a path, begin it with ./):\n  - {searched}"
     )
 
 

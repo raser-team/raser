@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 from typing import NamedTuple
 
-from raser.components.loader import component_directory
+from raser.supports.components import component_directory
 from raser.lifecycle import scheduler
 from raser.lifecycle import slices
 from raser.lifecycle.workflow import JOB_ENDED

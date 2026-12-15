@@ -12,7 +12,7 @@ RUN = """
 import json
 import sys
 
-from raser.components.loader import read_g4setup
+from raser.supports.components import read_g4setup
 from raser.core.deposit.simulate_deposits import layout_of, simulate_deposits
 from raser.core.device.build_device import Detector, device_json
 from raser.core.seeding import seed_generators
@@ -122,7 +122,7 @@ MULTI_RUN = """
 import json
 import sys
 
-from raser.components.loader import read_g4setup
+from raser.supports.components import read_g4setup
 from raser.core.deposit.deposits import read_deposits
 from raser.core.deposit.simulate_deposits import PrimaryStart, write_simulated_deposits
 from raser.core.device.build_device import Detector

@@ -142,7 +142,7 @@ def test_a_decay_kills_the_ground_state_nucleus_and_keeps_the_de_excitation_dela
 RUN = """
 import json
 import sys
-from raser.components.loader import read_g4setup
+from raser.supports.components import read_g4setup
 from raser.core.device.build_device import Detector
 from raser.core.deposit.simulate_deposits import simulate_deposits
 from raser.core.seeding import seed_generators

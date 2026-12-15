@@ -96,13 +96,15 @@ Memory increase: RSS = 1.50 MB, VMS = 0.00 MB
 1. **检查环境变量与空输入（`infer_project_root(input_value)`）**：
    - 若 `os.environ.get("RASER_PROJECT_PATH")` 已设置且非空，直接返回 `project_root()`；
    - 若 `input_value is None`，直接返回 `project_root()`。
-2. **区分路径输入与非路径输入（`is_path_input(input_value)`）**：令 `path = Path(input_value)`。判断是否满足以下四个条件之一：
-   - `path.is_absolute()` 为真（绝对路径）；
-   - `len(path.parts) != 1`（包含多级路径，或是 `.` 这样没有一段名字的路径）；
-   - `bool(path.suffix)` 为真（带文件后缀）；
-   - 按原样写的输入是 `..`、以 `./` 或 `../` 开头，或以 `/` 结尾（`Path` 会把 `./HPK-Si-PiN` 和 `HPK-Si-PiN/` 都化成 `HPK-Si-PiN`，所以看原样写的字符串）。
+2. **区分路径输入与名字（`is_path_input(input_value)`）**：这是全库唯一的“写的是路径还是名字”的判据，环节、实验与组件加载器都调它。`input_value` 不是字符串（如 `Path` 对象）时一律是路径，`Path("world")` 是路径。是字符串时按文本判：令 `text = input_value`，满足以下任一条为路径：
+   - `Path(text).is_absolute()` 为真（绝对路径）；
+   - `text` 以 `./`、`../` 或 `~` 开头（`~`、`~/x`、`~user/x`，由调用方 `expanduser` 展开），或以 `/` 结尾（`Path` 会把 `./HPK-Si-PiN` 和 `HPK-Si-PiN/` 都化成 `HPK-Si-PiN`，所以看原样写的字符串）；
+   - `text` 是 `.` 或 `..`；
+   - `text` 以已知文件扩展名结尾（不分大小写，即 `PATH_EXTENSIONS`）：`.json`、`.cir`、`.lib`、`.gdml`、`.xml`、`.mac`、`.msh`、`.tdr`、`.h5`、`.py`、`.txt`。
 
-   若四者均不满足（纯名字，例如 `"HPK-Si-PiN"`、`"bmos"`），按 `work/<名字>/`（`work_root() / str(input_value)`）、`examples/<名字>/`（源码树下 `REPO_ROOT / "examples" / str(input_value)`）、`./<名字>/`（命令所在目录下的 `calling_folder() / str(input_value)`）的顺序查找 project，返回第一个存在的目录；三处都没有时返回 `work/<名字>/`，由第一次运行建出（从示例新建 project 用 `raser new --from`，见[实验、扫描点与种子](../lifecycle/experiments.md)）。例如 `raser signal HPK-Si-PiN` 在 `work/` 下没有它时解析到 `examples/HPK-Si-PiN/`。若满足任一条件，判定为路径输入，先对 `Path(input_value)` 调用 `.expanduser()` 展开 `~`，按第 3 步从输入路径提取项目根目录（判断是否为目录时对相对路径按 `calling_folder()` 解析），再对相对结果经 `calling_folder()` 补全并调用 `.resolve()` 化为绝对路径。
+   其余一律是名字。判据不看“有没有小数点”：`SICAR-1.4-PiN` 的 `.4-PiN` 不是已知扩展名，所以是名字；`SICAR-1.4-PiN.json` 以 `.json` 结尾、`./SICAR-1.4-PiN` 以 `./` 开头，都是路径。中间含 `/` 也不算路径：`decay/Sr90` 是名字，组件在 `components/source/` 下按子路径 `decay/Sr90.json` 找；项目参数 `some/dir` 是名字，按下文在 `work/some/dir/`、`examples/some/dir/`、`./some/dir/` 找。要按相对路径给，写成以 `./` 或 `../` 开头，或带已知扩展名。
+
+   判为名字时（例如 `"HPK-Si-PiN"`、`"bmos"`），按 `work/<名字>/`（`work_root() / str(input_value)`）、`examples/<名字>/`（源码树下 `REPO_ROOT / "examples" / str(input_value)`）、`./<名字>/`（命令所在目录下的 `calling_folder() / str(input_value)`）的顺序查找 project，返回第一个存在的目录；三处都没有时返回 `work/<名字>/`，只返回路径、不建目录：实验命令随后在它先读不到的那一步报错退出（报什么取决于实验先读哪一项），只有 `raser field <器件>` 第一次求场时会把 config 写进 `work/<器件>/field/`（见[场求解环节（`stages/field`）](../stages/field.md)）；从示例新建 project 用 `raser new --from`（见[实验、扫描点与种子](../lifecycle/experiments.md)）。例如 `raser signal HPK-Si-PiN` 在 `work/` 下没有它时解析到 `examples/HPK-Si-PiN/`。判为路径时，先对 `Path(input_value)` 调用 `.expanduser()` 展开 `~`，按第 3 步从输入路径提取项目根目录（判断是否为目录时对相对路径按 `calling_folder()` 解析），再对相对结果经 `calling_folder()` 补全并调用 `.resolve()` 化为绝对路径。
 3. **从路径输入提取项目根目录（`_project_root_from_path(path)`）**：取路径分段元组 `parts = path.parts`：
    - 若 `"components" in parts`，取首次出现的位置 `index = parts.index("components")`；当 `index > 0`（即 `"components"` 位于首段之后）时，返回第一个 `"components"` 之前的父路径 `Path(*parts[:index])`；
    - 否则检查 `path.is_dir()`：若路径本身是已存在的目录，返回 `path`；其余情况返回其父目录 `path.parent`。
@@ -129,20 +131,34 @@ Memory increase: RSS = 1.50 MB, VMS = 0.00 MB
    - 若所有候选路径都不存在：`optional_component_path()` 返回 `None`；`component_path()` 抛出 `FileNotFoundError` 并列出检查过的全部路径：
 
      ```text
-     FileNotFoundError: Cannot find RASER component <parts>:
+     FileNotFoundError: Cannot find RASER component <parts> (looked up as a name; to give a path, begin it with ./):
        - <candidate_1>
        - <candidate_2>
      ```
 
      其中 `<parts>` 是用 `/` 拼接的传入片段。原因是各级搜索根目录里都没有这个组件文件；核对组件名称与子目录，或把自定义组件放到当前项目的 `components/` 目录或 `RASER_COMPONENT_PATH` 中。
 4. **按组件类别解析文件路径（`component_file_path(kind, name_or_path, suffix=".json")`）**：
-   - 调用 `is_path_input(name_or_path)` 判断 `name_or_path` 是否属于路径输入（绝对路径、含多级路径、带后缀，或按原样写以 `./`、`../` 开头或以 `/` 结尾）；
+   - 调用 `is_path_input(name_or_path)` 判断 `name_or_path` 是路径还是名字（判据见上文第 2 步，`SICAR-1.4-PiN` 是名字，`./SICAR-1.4-PiN.json` 是路径）；
    - 若属于路径输入，令 `path = Path(name_or_path).expanduser()` 直接检查文件系统：
      - `path.is_file()` 为真时，返回 `path`；
      - `path.exists()` 为真但不是文件（例如传了目录）时，抛出 `IsADirectoryError: RASER <kind> input must be a file: <path>`，应改为指向具体文件；
      - `path.exists()` 为假时，抛出 `FileNotFoundError: Cannot find RASER <kind> file: <path>`，应核对文件路径。
    - 若 `name_or_path` 是纯组件名，转调并返回 `component_path(kind, str(name_or_path) + suffix)`；未找到时按第 3 步抛出 `component_path()` 的 `FileNotFoundError`。
-5. **定位测试类与应用类的包内文件（`app_file_path(app_name, filename)`）**：测试类在 `raser_bench` 包（`src/raser_bench/`）、应用类在 `raser_app` 包（`src/raser_app/`），与 `raser` 平级，按各自包的根目录构造 `path = <包根>/<名字>/<filename>`。`app_name` 写成 `"<包名>/<名字>"`，例如 `"raser_app/cflm"`、`"raser_bench/signal"`。当 `path.exists()` 为真时返回 `path`；目标不存在时抛出 `FileNotFoundError: Cannot find RASER app file: <path>`。原因是测试或应用名、文件名有误，或该数据文件未打进安装包，核对拼写并确认文件存在于对应包目录即可。
+
+### 组件文件的读取（`components`）
+
+`src/raser/components/` 只放组件本身：JSON、网表 `.cir`、GDML、宏文件 `.mac`、吸收系数表 `.txt`，以及设计上就是脚本的 `g4setup/*.py`；读取它们的代码在 `src/raser/supports/components.py`，找文件用的 `component_roots`、`component_path` 在相邻的 `supports/paths.py`。组件按“类别 + 名字”寻址，文件是 `<类别>/<名字><后缀>`（`device/HPK-Si-PiN.json`、`g4setup/device_alone.py`），查找顺序见上一节：先当前项目的 `components/<类别>/`，再测试类或应用类自己的 `components/<类别>/`（经 `RASER_COMPONENT_PATH` 前部），再 `RASER_COMPONENT_PATH` 中用户给的目录，最后包内的 `raser/components/<类别>/`。
+
+读一个 JSON 组件用 `from raser.supports.components import load_component`，调 `load_component(kind, selector)`：`kind` 是类别文件夹名（`device`、`source` 等），`selector` 是组件名（如 `"cflm_p1"`、`"decay/Sr90"`）或路径（如 `"./my_source.json"`），返回 `(文件路径, 内容字典)`。`g4setup` 是脚本，不走这里，由 `read_g4setup(selector)` 读，给它 JSON 会报错。
+
+1. **名字还是路径**：`selector` 交给 `is_path_input`（见上节第 2 步），只有这一处判据。名字走 `component_path(kind, f"{selector}{suffix}")`，按上述顺序找；路径先经 `config_path(selector)` 定位，再交给 `component_file_path`：`config_path` 在 `component_directory(root)` 上下文内把相对路径接到实验目录 `root` 下，上下文外原样使用，实验命令在本进程里跑扫描点时和独立作业进程（`--job-dir`，本地或集群）都进入这个上下文，因此 `config.json` 里的显式相对路径相对实验目录，不相对命令所在目录。
+2. **读 JSON（`load_component(kind, selector)`）**：后缀为 `.json`，返回 `(路径, 内容)`。内容不是 JSON 对象时抛 `TypeError: Component definition must be a JSON object: <path>`。
+3. **读脚本（`load_python_component(kind, selector)`）**：后缀为 `.py`，找到 `<类别>/<名字>.py`（或给定的路径）。文件字节读一次，计算 SHA-256，按（路径，摘要）各执行一次，模块以自己的名字存放，不进 `sys.modules`，所以两个实验里同名的脚本互不顶替；模块上带 `SHA256` 属性。
+4. **读 g4setup（`read_g4setup(selector)`）**：返回脚本的 `G4SETUP` 的副本，加 `"file"`（按写法的名字或路径）与 `"sha256"`，不调用脚本里的 `build()`，由 `deposit` 环节运行时取用。按名字找时，先在各搜索根里看 `g4setup/<名字>.json` 与 `g4setup/<名字>.py`：第一个有这个 g4setup 的根里若是 `.json`（单独，或与 `.py` 同根并存），或给定的路径以 `.json` 结尾，抛 `ValueError: <路径>: a g4setup is a script now; write it as <名字>.py with its keys in G4SETUP`；g4setup 只能是脚本。
+
+找不到的名字抛 `FileNotFoundError: Cannot find RASER component <类别>/<名字><后缀> (looked up as a name; to give a path, begin it with ./):`，后面列出检查过的全部路径；找不到的路径抛 `FileNotFoundError: Cannot find RASER <类别> file: <路径>`，路径指向目录时抛 `IsADirectoryError`（见上一节第 4 步）。
+
+GDML 文件也是组件：`gdml_import` 装置里的 `gdml.file` 只写文件名（带 `.gdml`，如 `pcb_readout.gdml`）时，由 `component_path("g4setup", <文件名>)` 的同一套查找在 `components/g4setup/` 下找（项目、测试类或应用类自己的、`RASER_COMPONENT_PATH`、包内），不到别处找；写绝对路径或含 `/` 的路径则按路径用，其中相对路径（如 `geom/pcb.gdml`）与 `config.json` 里其他显式路径一样经 `config_path` 解析：实验运行时相对实验目录，在实验之外相对当前目录。`gdml.file` 的值总是文件，不经 `is_path_input` 的路径与名字判据；见[能量沉积与电离](../core/deposit.md)。
 
 ### 模块工作路径与项目内输出边界保护
 
@@ -200,7 +216,8 @@ Memory increase: RSS = 1.50 MB, VMS = 0.00 MB
 
 ### 源文件分工
 
-- `src/raser/supports/paths.py`：定义 `PACKAGE_ROOT`、`REPO_ROOT`、`DEFAULT_COMPONENT_ROOT`；实现源码树判定（`source_tree`）、工作区与项目根目录解析（`default_work_root`、`work_root`、`project_root`、`project_path`、`infer_project_root`，按名字找 project 的 `examples_root`、`named_projects`、`project_of`）、命令所在目录（`calling_folder`）、环境变量上下文管理器（`resolved_component_path_env`、`project_root_context`、`fixed_calling_folder`、`_environment`）、组件与测试、应用包内文件路径定位（`component_roots`、`app_component_root`、`app_file_path`、`component_candidates`、`component_path`、`optional_component_path`、`component_file_path`）以及模块工作目录推导（`module_work_name`、`module_work_path`）。
+- `src/raser/supports/paths.py`：定义 `PACKAGE_ROOT`、`REPO_ROOT`、`DEFAULT_COMPONENT_ROOT`；实现源码树判定（`source_tree`）、工作区与项目根目录解析（`default_work_root`、`work_root`、`project_root`、`project_path`、`infer_project_root`、判断写的是路径还是名字的 `is_path_input`，按名字找 project 的 `examples_root`、`named_projects`、`project_of`）、命令所在目录（`calling_folder`）、环境变量上下文管理器（`resolved_component_path_env`、`project_root_context`、`fixed_calling_folder`、`_environment`）、组件与测试、应用包内文件路径定位（`component_roots`、`app_component_root`、`component_candidates`、`component_path`、`optional_component_path`、`component_file_path`）以及模块工作目录推导（`module_work_name`、`module_work_path`）。
+- `src/raser/supports/components.py`：组件文件的读取（`component_directory`、`config_path`、`load_component`、`load_python_component`、`read_g4setup`），找文件用 `paths.py` 的 `component_path` 与 `is_path_input`。
 - `src/raser/supports/output.py`：实现项目内相对路径片段校验（`_relative_parts`）、兼容旧调用的模块输出目录创建（`output`）以及按需目录创建（`create_path`）。
 - `src/raser/supports/dependency.py`：定义缺失依赖异常 `MissingDependency`，以及 PyROOT 模块名集合 `ROOT_MODULES` 和预构造异常实例 `ROOT_MISSING`。
 - `src/raser/supports/process.py`：维护模块级清理回调列表 `_callbacks`，提供去重注册函数 `at_process_end` 和后进先出清理函数 `close`。解析资源环境变量时，`positive_env_int` 读取正整数，并按调用方给出的上限截断。
@@ -237,5 +254,4 @@ Memory increase: RSS = 1.50 MB, VMS = 0.00 MB
 
 - **`<REPO_ROOT>/pyproject.toml`**：由 `source_tree()` 通过 `.is_file()` 只读检查是否存在，配合 `PACKAGE_ROOT.parent.name == "src"` 判定当前是否运行于源码树中（TOML 文本文件）。
 - **组件候选文件 `<component_root>/<kind>/<name><suffix>`**：由 `component_path()`、`optional_component_path()` 与 `component_file_path()` 按 `<project_root>/components/`、`extra_roots`、`RASER_COMPONENT_PATH`、`<PACKAGE_ROOT>/components/` 的顺序检查 `.exists()` 或 `.is_file()` 并返回 `Path`（`suffix` 默认为 `".json"`），文件内容与字段单位由调用方环节或组件模块解析。
-- **测试类与应用类的包内文件 `<包根>/<名字>/<filename>`**：由 `app_file_path()` 按 `raser_bench`（`src/raser_bench/`）或 `raser_app`（`src/raser_app/`）各自包的根目录检查 `.exists()` 并返回 `Path`，供测试或应用读取各自目录下的内置配置或数据文件。
 - **项目内输出目录 `<project_root>/<module_work_name>/<label...>`**：由 `module_work_path()` 构造路径，`create_path()` 与 `output()` 调用 `mkdir(parents=True, exist_ok=True)` 创建目录。

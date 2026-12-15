@@ -6,7 +6,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from raser.components.loader import load_component
+from raser.supports.components import load_component
 from raser.core.digitizer.digital_waveforms import read_digitized
 from raser.core.digitizer.quantize import to_volts
 from raser.core.readout.waveforms import EventWaveforms
