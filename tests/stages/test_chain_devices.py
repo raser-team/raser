@@ -1544,7 +1544,7 @@ def test_timeres_runs_coincidence_device_and_per_slot_amplitude_threshold(
     versions = {piece.name: piece.version for piece in flow.slices}
     assert versions["current.ref"] == versions["current.dut"] == 3
     assert versions["readout.ref"] == versions["readout.dut"] == 5
-    assert versions["digitizer.ref"] == versions["digitizer.dut"] == 5
+    assert versions["digitizer.ref"] == versions["digitizer.dut"] == 6
     assert versions["trigger"] == 1
     needs = {piece.name: piece.needs for piece in flow.slices}
     # Either slot may need the other one's readout window for every event.
@@ -1564,7 +1564,7 @@ def test_timeres_runs_coincidence_device_and_per_slot_amplitude_threshold(
     assert slice_ops.reads(flow.slices, "reconstruction.dut.amplitude_threshold", dut_i)
 
 
-def test_digitizer_v5_invalidates_v4_node_and_preserves_upstream_reuse(
+def test_digitizer_v6_invalidates_v5_node_and_preserves_upstream_reuse(
     tmp_path: Path,
 ) -> None:
     from raser.lifecycle import nodes
@@ -1583,31 +1583,31 @@ def test_digitizer_v5_invalidates_v4_node_and_preserves_upstream_reuse(
                 "files": {},
                 "shared": {"field": "field_node_a"} if piece.name == "current" else {},
                 "axes": {},
-                "version": 4 if piece.name == "digitizer" else piece.version,
+                "version": 5 if piece.name == "digitizer" else piece.version,
             }
             for piece in SIGNAL.slices
             if not piece.shared
         },
     }
-    jn_v4 = workflow.job_nodes(SIGNAL, record, 0, recorded_version=True)
+    jn_v5 = workflow.job_nodes(SIGNAL, record, 0, recorded_version=True)
     for stage in ("deposit", "current", "readout", "digitizer"):
-        inputs, node_id = jn_v4[stage]
+        inputs, node_id = jn_v5[stage]
         folder = nodes.node_dir(tmp_path, stage, node_id)
-        part = nodes.start(folder, stage, inputs, {"code": "v4-hist", "job": {"index": 0}})
+        part = nodes.start(folder, stage, inputs, {"code": "v5-hist", "job": {"index": 0}})
         nodes.finish(part)
 
-    jn_v5 = workflow.job_nodes(SIGNAL, record, 0, recorded_version=False)
+    jn_v6 = workflow.job_nodes(SIGNAL, record, 0, recorded_version=False)
     for stage in ("deposit", "current", "readout"):
-        assert jn_v5[stage][1] == jn_v4[stage][1]
-        assert nodes.found(nodes.node_dir(tmp_path, stage, jn_v5[stage][1]), jn_v5[stage][0]) is not None
+        assert jn_v6[stage][1] == jn_v5[stage][1]
+        assert nodes.found(nodes.node_dir(tmp_path, stage, jn_v6[stage][1]), jn_v6[stage][0]) is not None
 
-    dig_v4_inputs, dig_v4_id = jn_v4["digitizer"]
     dig_v5_inputs, dig_v5_id = jn_v5["digitizer"]
-    assert dig_v5_inputs["version"] == 5
-    assert dig_v5_id != dig_v4_id
-    assert nodes.found(nodes.node_dir(tmp_path, "digitizer", dig_v5_id), dig_v5_inputs) is None
-    assert workflow.measured_thing(SIGNAL, dig_v5_inputs) != workflow.measured_thing(
-        SIGNAL, dig_v4_inputs
+    dig_v6_inputs, dig_v6_id = jn_v6["digitizer"]
+    assert dig_v6_inputs["version"] == 6
+    assert dig_v6_id != dig_v5_id
+    assert nodes.found(nodes.node_dir(tmp_path, "digitizer", dig_v6_id), dig_v6_inputs) is None
+    assert workflow.measured_thing(SIGNAL, dig_v6_inputs) != workflow.measured_thing(
+        SIGNAL, dig_v5_inputs
     )
 
 

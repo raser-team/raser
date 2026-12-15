@@ -192,7 +192,7 @@ def test_a_declared_signal_reconstruction_is_not_taken_from_a_node_written_befor
     assert {piece.name: piece.version for piece in plain.slices if piece.version} == {
         "current": 3,
         "readout": 5,
-        "digitizer": 5,
+        "digitizer": 6,
         "trigger": 1,
         "reconstruction": 2,
     }

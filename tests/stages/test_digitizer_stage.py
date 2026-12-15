@@ -10,6 +10,7 @@ import h5py
 import numpy as np
 import pytest
 
+from raser.core.digitizer.bandwidth import bandlimited_interpolate
 from raser.core.digitizer.job import write_digitized
 from raser.core.digitizer.settings import DigitizerSettings
 from raser.core.digitizer import job as digitizer_job
@@ -887,11 +888,14 @@ def test_slot_range_keys_are_inherited_one_by_one(
         assert record.lsb_V * (1 << record.bits) == pytest.approx(full_scale, rel=1e-12)
         assert record.offset_V == pytest.approx(offset, abs=0)
     else:
-        # set by the step of -10 mV, not by the common centre of -10 mV
-        assert record.offset_V == pytest.approx(PULSE_V / 2, abs=2e-3)
-        # the extremes of the step fall in code 0 and the top code, unclipped
+        # The sampled step needs just over 12 mV and is centred near -5 mV.
+        assert record.offset_V == -0.005
+        assert record.lsb_V * (1 << record.bits) == 0.02
         codes = record.events[0].code
-        assert (codes.min(), codes.max()) == (0, (1 << record.bits) - 1)
+        volts = to_volts(codes, record.bits, record.lsb_V, record.offset_V)
+        times = record.events[0].t0[0] + np.arange(BINS) * DT_S
+        expected = bandlimited_interpolate(_trace(PULSE_V), DT_S, "none", None, times)
+        np.testing.assert_allclose(volts, expected, rtol=0, atol=record.lsb_V / 2)
         assert record.events[0].clipped.tolist() == [0]
 
 

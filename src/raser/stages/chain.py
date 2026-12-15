@@ -716,7 +716,8 @@ def expand(
                         # 3: noise_correlation of each window length, noise_count.
                         # 4: noise_baseline_rms_V.
                         # 5: automatic range from all sampled waveforms (including pure-noise windows).
-                        version=5,
+                        # 6: standard full scale and offset steps.
+                        version=6,
                     )
                 )
                 if coincidence and at is not None:
